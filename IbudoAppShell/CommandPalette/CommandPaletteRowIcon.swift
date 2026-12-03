@@ -2,7 +2,7 @@ import IbudoCommands
 import IbudoCore
 import SwiftUI
 
-/// One symbol per row kind, or per command category for commands. No per-command glyphs.
+/// One symbol per row kind; commands use a per-action override, else their pane or category icon.
 enum CommandPaletteRowIcon {
   static func symbol(for row: RootSearchRow) -> String {
     switch row.kind {
@@ -15,14 +15,19 @@ enum CommandPaletteRowIcon {
     case .recentLocation: "clock"
     case .diagnostic: "stethoscope"
     case .action:
-      isDiffAction(row)
-        ? PaneKind.diff.symbolName
-        : categorySymbol(row.actionCategory ?? ActionCategory(rawValue: row.category))
+      actionID(of: row).flatMap(overrideSymbol(for:))
+        ?? (isDiffAction(row)
+          ? PaneKind.diff.symbolName
+          : categorySymbol(row.actionCategory ?? ActionCategory(rawValue: row.category)))
     }
   }
 
+  private static func actionID(of row: RootSearchRow) -> ActionID? {
+    row.actionID ?? row.primaryAction.actionID
+  }
+
   private static func isDiffAction(_ row: RootSearchRow) -> Bool {
-    guard let id = (row.actionID ?? row.primaryAction.actionID)?.rawValue else { return false }
+    guard let id = actionID(of: row)?.rawValue else { return false }
     return id == "git.open_diff_pane" || id.hasPrefix("git.diff.")
   }
 

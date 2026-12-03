@@ -254,15 +254,17 @@ final class CommandPaletteOverlayTests: XCTestCase {
 
   func testRowIconsUseKindThenCommandCategory() {
     let command = RootSearchRowFixture.action(
-      actionCategory: .git)
+      actionID: "git.create_branch", actionCategory: .git)
     XCTAssertEqual(CommandPaletteRowIcon.symbol(for: command), "arrow.triangle.branch")
     XCTAssertEqual(
       CommandPaletteRowIcon.symbol(
-        for: RootSearchRowFixture.action(category: "Navigation", actionCategory: nil)),
+        for: RootSearchRowFixture.action(
+          actionID: "command_palette.open", category: "Navigation", actionCategory: nil)),
       "command")
     // Non-command action rows (remote tools) fall back to the row's category.
     XCTAssertEqual(
-      CommandPaletteRowIcon.symbol(for: RootSearchRowFixture.action(category: "Terminal")),
+      CommandPaletteRowIcon.symbol(
+        for: RootSearchRowFixture.action(actionID: "tmux.attach", category: "Terminal")),
       "terminal")
     for category in ActionCategory.allCases {
       XCTAssertFalse(CommandPaletteRowIcon.categorySymbol(category).isEmpty)
@@ -270,6 +272,47 @@ final class CommandPaletteOverlayTests: XCTestCase {
     XCTAssertNotNil(CommandPaletteRowIcon.tint(for: .ssh))
     XCTAssertNotNil(CommandPaletteRowIcon.tint(for: .comment))
     XCTAssertNil(CommandPaletteRowIcon.tint(for: .action))
+  }
+
+  func testActionIconOverridesWinOverCategory() throws {
+    XCTAssertEqual(
+      CommandPaletteRowIcon.symbol(
+        for: RootSearchRowFixture.action(actionID: "ssh.upload_files", actionCategory: .ssh)),
+      "arrow.up.doc")
+    XCTAssertEqual(
+      CommandPaletteRowIcon.symbol(
+        for: RootSearchRowFixture.action(actionID: "git.diff.refresh", actionCategory: .git)),
+      "arrow.clockwise")
+    XCTAssertEqual(
+      CommandPaletteRowIcon.symbol(
+        for: RootSearchRowFixture.action(actionID: "browser.back", actionCategory: .browser)),
+      "chevron.backward")
+  }
+
+  func testSidebarToggleIconsMatchTheirSidebarModes() throws {
+    let toggles: [ActionID: PanelModeID] = [
+      "workspace_tab.toggle_files_sidebar": .files,
+      "workspace_tab.toggle_git_sidebar": .git,
+      "workspace_tab.toggle_snippets_sidebar": .snippets,
+      "workspace_tab.toggle_ports_sidebar": .ports,
+      "workspace_tab.toggle_activity_sidebar": .activity,
+      "workspace_tab.show_activity_sidebar": .activity,
+      "workspace_tab.toggle_ssh_sidebar": .ssh,
+    ]
+    for (actionID, mode) in toggles {
+      let descriptor = try XCTUnwrap(
+        RightSidebarModeDescriptor.defaultModes.first { $0.id == mode })
+      XCTAssertEqual(
+        CommandPaletteRowIcon.overrideSymbol(for: actionID), descriptor.symbolName,
+        actionID.rawValue)
+    }
+  }
+
+  func testEveryIconOverrideIsARegisteredBuiltInAction() throws {
+    let registry = try ActionRegistry.builtIns()
+    for actionID in CommandPaletteRowIcon.actionSymbols.keys {
+      XCTAssertTrue(registry.contains(id: actionID), actionID.rawValue)
+    }
   }
 
   func testPaneCommandRowsShareThePaneKindIcons() {
