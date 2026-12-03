@@ -1,0 +1,103 @@
+import IbudoCommands
+import SwiftUI
+
+struct CommandPaletteRow: View {
+  let row: RootSearchRow
+  let isSelected: Bool
+
+  var body: some View {
+    HStack(spacing: 10) {
+      CommandPaletteRowIconTile(row: row)
+
+      HStack(spacing: 8) {
+        Text(row.title)
+          .font(AppChromeStyle.titleFont(size: 13, weight: .regular))
+          .lineLimit(1)
+          .layoutPriority(1)
+
+        // Only `ActionRootSearchSource` rows hide the subtitle; it is just their category.
+        if row.actionCategory == nil, let subtitle = row.subtitle {
+          Text(subtitle)
+            .font(AppChromeStyle.bodyFont(size: 12))
+            .foregroundStyle(AppChromeStyle.tertiaryText)
+            .lineLimit(1)
+            .truncationMode(.tail)
+        }
+      }
+
+      Spacer(minLength: 8)
+
+      CommandPaletteRowTrailing(row: row)
+    }
+    .padding(.horizontal, 10)
+    .frame(height: CommandPaletteListLayout.rowHeight)
+    .background {
+      if isSelected {
+        let shape = RoundedRectangle(
+          cornerRadius: CommandPaletteListLayout.rowHighlightCornerRadius, style: .continuous)
+        shape.fill(AppChromeStyle.selectedFill)
+        shape.strokeBorder(AppChromeStyle.selectedStroke, lineWidth: 1)
+      }
+    }
+    .padding(.horizontal, CommandPaletteListLayout.rowHighlightHorizontalInset)
+    .contentShape(Rectangle())
+  }
+}
+
+/// Right-hand column of a row: the shortcut as keys, else the row's type label.
+struct CommandPaletteRowTrailing: View {
+  let row: RootSearchRow
+
+  var body: some View {
+    if let shortcut = row.shortcut {
+      CommandPaletteShortcutKeys(display: shortcut)
+    } else {
+      Text(row.typeLabel)
+        .font(AppChromeStyle.labelFont(size: 12, weight: .regular))
+        .foregroundStyle(AppChromeStyle.secondaryText)
+        .lineLimit(1)
+        .fixedSize()
+    }
+  }
+}
+
+struct CommandPaletteShortcutKeys: View {
+  let display: ShortcutDisplay
+
+  var body: some View {
+    HStack(spacing: 8) {
+      ForEach(Array(display.strokes.enumerated()), id: \.offset) { strokeIndex, keys in
+        HStack(spacing: 3) {
+          ForEach(Array(keys.enumerated()), id: \.offset) { _, key in
+            CommandPaletteKeyCap(
+              text: key, isLeader: display.isLeaderSequence && strokeIndex == 0)
+          }
+        }
+      }
+    }
+    .fixedSize()
+  }
+}
+
+struct CommandPaletteKeyCap: View {
+  let text: String
+  var isLeader = false
+
+  var body: some View {
+    let shape = RoundedRectangle(cornerRadius: 4, style: .continuous)
+    Text(text)
+      .font(AppChromeStyle.labelFont(size: 10.5, weight: .regular))
+      .foregroundStyle(isLeader ? AppChromeStyle.primaryText : AppChromeStyle.secondaryText)
+      .lineLimit(1)
+      .padding(.horizontal, 4)
+      .frame(minWidth: 17, minHeight: 17, maxHeight: 17)
+      .background(
+        isLeader ? IbudoTheme.accent.opacity(0.22) : IbudoTheme.foreground.opacity(0.05), in: shape
+      )
+      .overlay {
+        shape.strokeBorder(
+          isLeader ? IbudoTheme.accent.opacity(0.5) : IbudoTheme.foreground.opacity(0.16),
+          lineWidth: 1)
+      }
+  }
+}

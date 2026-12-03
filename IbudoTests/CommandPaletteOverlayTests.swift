@@ -9,9 +9,8 @@ import XCTest
 
 @MainActor
 final class CommandPaletteOverlayTests: XCTestCase {
-  func testBottomBarShowsPrimaryActionAndActionsAffordance() {
+  func testPillsShowPrimaryActionAndActionsAffordance() {
     let row = RootSearchRowFixture.action(
-      shortcutLabel: "cmd-shift-c",
       secondaryActions: [
         RootSearchAction(title: "Copy", actionID: "snippet.copy", enabled: true)
       ]
@@ -24,16 +23,13 @@ final class CommandPaletteOverlayTests: XCTestCase {
     )
 
     XCTAssertEqual(model.bottomPrimaryActionTitle, "Open Command")
-    XCTAssertEqual(model.bottomShortcutLabel, "cmd-shift-c")
     XCTAssertTrue(model.showsActionsAffordance)
     XCTAssertEqual(model.actionsAffordanceLabel, "Actions")
-    XCTAssertEqual(model.actionsShortcutLabel, CommandPaletteShortcuts.actions.displayLabel)
-    XCTAssertEqual(model.actionsShortcutLabel, "cmd-k")
+    XCTAssertEqual(model.actionsShortcutKeys, ["⌘", "K"])
   }
 
-  func testBottomBarHidesActionsAffordanceWithoutExecutableSecondaryActions() {
+  func testPillsHideActionsAffordanceWithoutExecutableSecondaryActions() {
     let row = RootSearchRowFixture.action(
-      shortcutLabel: "cmd-shift-c",
       secondaryActions: [
         RootSearchAction(title: "Actions", actionID: nil, enabled: false)
       ]
@@ -46,7 +42,6 @@ final class CommandPaletteOverlayTests: XCTestCase {
     )
 
     XCTAssertEqual(model.bottomPrimaryActionTitle, "Open Command")
-    XCTAssertEqual(model.bottomShortcutLabel, "cmd-shift-c")
     XCTAssertFalse(model.showsActionsAffordance)
   }
 
@@ -134,7 +129,7 @@ final class CommandPaletteOverlayTests: XCTestCase {
   }
 
   func testLayoutDerivesMainAndChildPageStepsFromVisibleRows() {
-    XCTAssertEqual(CommandPaletteListLayout.mainPageStep, 9)
+    XCTAssertEqual(CommandPaletteListLayout.mainPageStep, 8)
     XCTAssertEqual(CommandPaletteActionListLayout.pageStep, 2)
   }
 
@@ -198,15 +193,95 @@ final class CommandPaletteOverlayTests: XCTestCase {
     )
   }
 
-  func testActionListLayoutSitsJustAboveBottomBar() {
-    XCTAssertEqual(CommandPaletteActionListLayout.bottomBarHeight, 42)
-    XCTAssertLessThanOrEqual(CommandPaletteActionListLayout.bottomBarGap, 10)
+  func testActionListLayoutSitsJustAbovePills() {
+    XCTAssertEqual(CommandPaletteActionListLayout.pillsClearance, 40)
     XCTAssertEqual(
       CommandPaletteActionListLayout.topInset + CommandPaletteActionListLayout.panelMaxHeight,
       CommandPaletteActionListLayout.paletteMaxHeight
-        - CommandPaletteActionListLayout.bottomBarHeight
-        - CommandPaletteActionListLayout.bottomBarGap
+        - CommandPaletteActionListLayout.pillsClearance
+        - CommandPaletteActionListLayout.pillsGap
     )
+  }
+
+  func testMainListFitsEightRowsAndTwoHeadersAbovePills() {
+    XCTAssertEqual(CommandPaletteActionListLayout.paletteWidth, 700)
+    XCTAssertEqual(
+      CommandPaletteListLayout.contentAbovePills,
+      CommandPaletteListLayout.listTopPadding
+        + 2 * CommandPaletteListLayout.sectionHeaderHeight
+        + 8 * CommandPaletteListLayout.rowHeight
+    )
+    XCTAssertEqual(
+      CommandPaletteListLayout.resultsViewportHeight,
+      CommandPaletteListLayout.contentAbovePills + CommandPaletteListLayout.pillBand
+    )
+    XCTAssertEqual(CommandPaletteActionListLayout.paletteMaxHeight, 421)
+  }
+
+  func testSelectionScrollKeepsRowsAbovePillsAndRevealsHeaders() {
+    let counts = [5, 12]
+    let visible = CommandPaletteListLayout.resultsViewportHeight - CommandPaletteListLayout.pillBand
+    var offset: CGFloat = 0
+    for index in 0..<17 {
+      offset = CommandPaletteListLayout.scrollOffset(
+        revealing: index, sectionRowCounts: counts, currentOffset: offset)
+      let frame = CommandPaletteListLayout.rowFrame(index: index, sectionRowCounts: counts)!
+      XCTAssertGreaterThanOrEqual(frame.top, offset, "row \(index) above the viewport")
+      XCTAssertLessThanOrEqual(frame.bottom, offset + visible, "row \(index) under the pills")
+    }
+    // Last row: nothing past it, so the offset stops at the content end.
+    XCTAssertEqual(
+      offset,
+      CommandPaletteListLayout.contentHeight(sectionRowCounts: counts)
+        - CommandPaletteListLayout.resultsViewportHeight
+    )
+    // Going back to the first row of a section brings its header back too.
+    let upToSecondSection = CommandPaletteListLayout.scrollOffset(
+      revealing: 5, sectionRowCounts: counts, currentOffset: offset)
+    XCTAssertEqual(
+      upToSecondSection,
+      CommandPaletteListLayout.rowFrame(index: 5, sectionRowCounts: counts)!.revealTop)
+    XCTAssertEqual(
+      CommandPaletteListLayout.scrollOffset(
+        revealing: 0, sectionRowCounts: counts, currentOffset: offset), 0)
+  }
+
+  func testShortListNeverScrolls() {
+    XCTAssertEqual(
+      CommandPaletteListLayout.scrollOffset(
+        revealing: 1, sectionRowCounts: [2], currentOffset: 0), 0)
+  }
+
+  func testRowIconsUseKindThenCommandCategory() {
+    let command = RootSearchRowFixture.action(
+      actionCategory: .git)
+    XCTAssertEqual(CommandPaletteRowIcon.symbol(for: command), "arrow.triangle.branch")
+    XCTAssertEqual(
+      CommandPaletteRowIcon.symbol(
+        for: RootSearchRowFixture.action(category: "Navigation", actionCategory: nil)),
+      "command")
+    // Non-command action rows (remote tools) fall back to the row's category.
+    XCTAssertEqual(
+      CommandPaletteRowIcon.symbol(for: RootSearchRowFixture.action(category: "Terminal")),
+      "terminal")
+    for category in ActionCategory.allCases {
+      XCTAssertFalse(CommandPaletteRowIcon.categorySymbol(category).isEmpty)
+    }
+    XCTAssertNotNil(CommandPaletteRowIcon.tint(for: .ssh))
+    XCTAssertNotNil(CommandPaletteRowIcon.tint(for: .comment))
+    XCTAssertNil(CommandPaletteRowIcon.tint(for: .action))
+  }
+
+  func testContextLabelUsesWorkspaceNameAndSurfaceKind() {
+    let context = ActionContextSnapshot(
+      workspace: WorkspaceActionContext(id: "ws", index: 0, name: "ibudo"),
+      selectedPane: PaneActionContext(id: "pane", index: 0, kind: .sshTerminal, title: "ssh")
+    )
+    let parts = CommandPaletteContextLabel.parts(from: context)
+    XCTAssertEqual(parts?.workspace, "ibudo")
+    XCTAssertEqual(parts?.surface, "SSH")
+    XCTAssertNil(CommandPaletteContextLabel.parts(from: nil))
+    XCTAssertNil(CommandPaletteContextLabel.parts(from: ActionContextSnapshot()))
   }
 
   func testActionListUsesCompactRegularSearchFieldAndGlass() {

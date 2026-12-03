@@ -109,7 +109,6 @@ struct RootSearchGroupMatchSwiftPMTests {
       category: category,
       typeLabel: typeLabel,
       actionID: nil,
-      shortcutLabel: nil,
       primaryAction: RootSearchAction(title: "Open", actionID: nil, enabled: true),
       secondaryActions: [],
       searchableText: searchableText

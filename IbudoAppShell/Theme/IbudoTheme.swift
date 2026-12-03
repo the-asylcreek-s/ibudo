@@ -43,6 +43,8 @@ public enum IbudoTheme {
   }
 
   static let accent = Color(hex: accentHex)
+  /// Gruvbox bright orange; not part of the 16-colour terminal palette.
+  static let orange = Color(hex: "#fe8019")
   static let background = Color(hex: backgroundHex)
   static let foreground = Color(hex: foregroundHex)
   static let selectedText = Color(hex: selectedTextHex)

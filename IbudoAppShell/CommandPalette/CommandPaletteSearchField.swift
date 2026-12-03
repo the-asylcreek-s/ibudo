@@ -69,7 +69,7 @@ public struct CommandPaletteSearchField: NSViewRepresentable {
     field.drawsBackground = false
     field.focusRingType = .none
     field.applyThemeStyling()
-    field.placeholderString = "Search apps and commands"
+    field.placeholderString = "Search commands, files, branches…"
     field.onSubmit = onSubmit
     field.onEscape = onEscape
     field.onNavigation = onNavigation
@@ -303,7 +303,7 @@ class CommandPaletteFocusableNSTextField: NSTextField {
   }
 
   func applyThemeStyling() {
-    font = IbudoTheme.uiFont(size: 16, weight: .regular)
+    font = IbudoTheme.uiFont(size: 14, weight: .regular)
     textColor = IbudoTheme.nsForeground
   }
 

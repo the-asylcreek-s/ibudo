@@ -700,7 +700,7 @@ extension RuntimeLaunchBootstrapTests {
     await runtime.waitForPendingCommandUsageLoad()
   }
 
-  func testCommandPaletteRowsUseLeaderOnlySymbolicShortcutLabel() async throws {
+  func testCommandPaletteRowsUseLeaderOnlyShortcutDisplay() async throws {
     let database = try Self.migratedDatabase()
     let configuration = Self.configuration(
       keymap: IbudoKeymap(bindingEntries: [
@@ -723,7 +723,7 @@ extension RuntimeLaunchBootstrapTests {
     runtime.commandPaletteController.updateQuery("copy action context")
     await runtime.commandPaletteController.waitForPendingSearchForTesting()
 
-    XCTAssertEqual(runtime.commandPaletteController.flatRows.first?.shortcutLabel, "<leader> c")
+    XCTAssertEqual(runtime.commandPaletteController.flatRows.first?.shortcut?.strokes.dropFirst(), [["c"]])
   }
 
   func testPaletteRefreshesWhenPersistedUsageScoresLoad() async throws {
