@@ -49,12 +49,17 @@ public final class GitCapturedDiffService: @unchecked Sendable {
     switch request.source {
     case .commit(let objectID):
       let base = parents.first ?? emptyTreeObjectID(for: objectID)
-      patch = try await readPatch(
-        repoRoot: request.repoRoot,
-        base: base,
-        target: objectID.rawValue,
-        request: request
-      )
+      do {
+        patch = try await readPatch(
+          repoRoot: request.repoRoot,
+          base: base,
+          target: objectID.rawValue,
+          request: request
+        )
+      } catch GitCapturedDiffError.outputBound where request.path == nil {
+        let listed = try await listFiles(base: base, target: objectID.rawValue, request: request)
+        return try snapshot(request, patch: Data(), listed: listed)
+      }
     case .stash(let objectID):
       guard parents.count == 2 || parents.count == 3 else {
         throw GitCapturedDiffError.objectUnavailable
@@ -96,11 +101,38 @@ public final class GitCapturedDiffService: @unchecked Sendable {
     ).read(
       refs: refs, direct: direct, repositoryID: request.repositoryID, requestID: request.requestID,
       generation: request.generation, contextLines: request.contextLines, pathspecs: request.pathspecs)
-    return try snapshot(request, patch: output.patch, untracked: output.untracked, branch: output.resolution)
+    return try snapshot(
+      request, patch: output.patch, listed: output.listed, untracked: output.untracked, branch: output.resolution)
+  }
+
+  /// Reads one listed file of `request`'s source (`request.path`), carrying `visible`'s identity.
+  /// A file whose own patch is over the bound shows the too-large fallback instead.
+  public func acquireFile(_ request: GitCapturedDiffRequest, visible: DiffFile) async throws -> DiffFile {
+    do {
+      return try await acquire(request).contextFile(for: visible)
+    } catch GitCapturedDiffError.outputBound {
+      return DiffFile(
+        fileID: visible.fileID, displayPath: visible.displayPath, oldDisplayPath: visible.oldDisplayPath,
+        status: visible.status, stats: visible.stats, language: visible.language, isBinary: visible.isBinary,
+        isGenerated: visible.isGenerated, sizeClass: .unrenderable, sizeReasons: visible.sizeReasons, hunks: nil,
+        fallback: .metadataOnly(reason: "sidebar_preview_limit"), lane: visible.lane)
+    }
+  }
+
+  /// Status and counts of `git diff <base> [<target>]`, for a patch over the bound.
+  private func listFiles(base: String, target: String?, request: GitCapturedDiffRequest) async throws -> [DiffFile] {
+    var outputs: [Data] = []
+    for format in GitCapturedDiffListing.formats {
+      outputs.append(try await run(
+        repoRoot: request.repoRoot,
+        arguments: GitCapturedDiffListing.arguments(format: format, base: base, target: target),
+        requestID: request.requestID, stdoutLimit: patchLimit, objectRead: false))
+    }
+    return try GitCapturedDiffListing.files(nameStatus: outputs[0], numstat: outputs[1], generation: request.generation)
   }
 
   private func snapshot(
-    _ request: GitCapturedDiffRequest, patch: Data, untracked: [DiffFile] = [],
+    _ request: GitCapturedDiffRequest, patch: Data, listed: [DiffFile] = [], untracked: [DiffFile] = [],
     branch: GitBranchDiffResolution? = nil
   ) throws -> GitCapturedDiffSnapshot {
     guard !Task.isCancelled else { throw GitCapturedDiffError.cancelled }
@@ -115,8 +147,9 @@ public final class GitCapturedDiffService: @unchecked Sendable {
       throw GitCapturedDiffError.parseFailure
     }
     // A path git reports as deleted can still be on disk untracked; the patch keeps it once.
-    let patchPaths = Set(parsed.files.map(\.displayPath))
-    let files = parsed.files + untracked.filter { !patchPaths.contains($0.displayPath) }
+    let tracked = parsed.files + listed
+    let patchPaths = Set(tracked.map(\.displayPath))
+    let files = tracked + untracked.filter { !patchPaths.contains($0.displayPath) }
     let rail = try makeFileRail(files: files, generation: request.generation)
     let summary = DiffDocumentSummary(
       filesChanged: rail.rows.count,

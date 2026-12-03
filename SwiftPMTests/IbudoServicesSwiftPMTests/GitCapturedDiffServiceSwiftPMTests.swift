@@ -187,20 +187,40 @@ struct GitCapturedDiffServiceSwiftPMTests {
   }
 
   @Test
-  func boundedPatchOutputIsClassifiedWithoutReturningPartialDocument() async throws {
+  func patchOverTheBoundListsFilesAndLoadsEachOnDemand() async throws {
     let repo = try CapturedDiffTemporaryGitRepository()
     defer { try? repo.remove() }
+    try repo.write("small.txt", "one\ntwo\nthree\nfour\n")
+    try repo.git(["add", "small.txt"])
+    try repo.git(["commit", "-m", "small"])
     try repo.write("tracked.txt", String(repeating: "changed\n", count: 100))
+    try repo.git(["mv", "small.txt", "moved.txt"])
+    try repo.write("moved.txt", "one\ntwo\nthree\nfive\n")
     try repo.git(["commit", "-am", "large"])
-    let objectID = try repo.objectID("HEAD")
-    let service = GitCapturedDiffService(
-      patchLimit: 64,
-      renderPolicy: Self.policy
-    )
+    let commit = try repo.objectID("HEAD")
+    let service = GitCapturedDiffService(patchLimit: 512, renderPolicy: Self.policy)
 
-    await #expect(throws: GitCapturedDiffError.outputBound) {
-      try await service.acquire(repo.request(source: .commit(objectID: objectID)))
+    let listed = try await service.acquire(repo.request(source: .commit(objectID: commit))).document
+    #expect(listed.files.map(\.displayPath) == ["moved.txt", "tracked.txt"])
+    #expect(listed.files.map(\.status) == [.renamed, .modified])
+    #expect(listed.files.map(\.oldDisplayPath) == ["small.txt", nil])
+    #expect(listed.files.map(\.stats) == [DiffStats(additions: 1, deletions: 1), DiffStats(additions: 100, deletions: 1)])
+    #expect(listed.files.allSatisfy { $0.loadState == .unloaded && $0.hunks == nil })
+    #expect(listed.summary.additions == 101)
+
+    func load(_ visible: DiffFile) async throws -> DiffFile {
+      try await service.acquireFile(GitCapturedDiffRequest(
+        repoRoot: repo.root.path, requestID: GitRequestID(UUID().uuidString), documentID: "file", generation: 1,
+        source: .commit(objectID: commit), path: RepositoryRelativePath(rawValue: visible.displayPath),
+        oldPath: visible.oldDisplayPath.flatMap(RepositoryRelativePath.init(rawValue:))), visible: visible)
     }
+    let moved = try await load(listed.files[0])
+    #expect(moved.fileID == listed.files[0].fileID)
+    #expect(moved.loadState == nil && moved.fallback == nil)
+    #expect(moved.hunks?.flatMap(\.lines).map(\.content).contains("five") == true)
+    let tracked = try await load(listed.files[1])
+    #expect(tracked.fallback == .metadataOnly(reason: "sidebar_preview_limit"))
+    #expect(tracked.loadState == nil && tracked.stats == listed.files[1].stats)
   }
 
   @Test

@@ -6,6 +6,8 @@ import IbudoCore
 struct GitBranchDiffReader: Sendable {
   struct Output {
     var patch: Data
+    /// Set instead of `patch` when the whole patch is over the bound.
+    var listed: [DiffFile] = []
     var untracked: [DiffFile]
     var resolution: GitBranchDiffResolution
   }
@@ -33,44 +35,37 @@ struct GitBranchDiffReader: Sendable {
     let current = try await currentBranch(repositoryID, requestID)
     // Direct compares committed snapshots only.
     let includesWorkingTree = !direct && (refs.base == nil || refs.base == current)
-    func output(_ outcome: GitBranchDiffResolution.Outcome, patch: Data = Data(), untracked: [DiffFile] = []) -> Output {
+    func output(
+      _ outcome: GitBranchDiffResolution.Outcome, patch: (Data, [DiffFile]) = (Data(), []), untracked: [DiffFile] = []
+    ) -> Output {
       Output(
-        patch: patch, untracked: untracked,
+        patch: patch.0, listed: patch.1, untracked: untracked,
         resolution: GitBranchDiffResolution(
           against: against?.displayName, outcome: outcome, includesWorkingTree: includesWorkingTree,
           currentBranch: current))
     }
     guard let against else { return output(.noAgainstRef) }
+    // A whole patch over the bound falls back to a listing; a path-scoped read keeps the error.
+    func patch(base: String, target: String?) async throws -> (Data, [DiffFile]) {
+      do {
+        return (try await diff(GitCapturedDiffService.patchArguments(
+          base: base, target: target, contextLines: contextLines, pathspecs: pathspecs), repositoryID, requestID), [])
+      } catch GitCapturedDiffError.outputBound where pathspecs.isEmpty {
+        return (Data(), try await listFiles(base: base, target: target, repositoryID, requestID, generation: generation))
+      }
+    }
     if direct {
-      return output(.compared, patch: try await diff(Self.directArguments(
-      against: against.fullRefName, base: baseSide, contextLines: contextLines, pathspecs: pathspecs), repositoryID, requestID))
+      return output(.compared, patch: try await patch(base: against.fullRefName, target: baseSide))
     }
     let mergeBase = try await mapped {
       try await comparison.mergeBase(repositoryID: repositoryID, against.fullRefName, baseSide)
     }
     guard case .commit(let objectID) = mergeBase else { return output(.noCommonHistory) }
-    let arguments = Self.mergeBaseArguments(
-      mergeBase: objectID.rawValue, base: includesWorkingTree ? nil : baseSide, contextLines: contextLines,
-      pathspecs: pathspecs)
-    let patch = try await diff(arguments, repositoryID, requestID)
+    // `git diff <mb> --` reads the working tree (staged and unstaged); `git diff <mb> <base> --` a commit.
+    let read = try await patch(base: objectID.rawValue, target: includesWorkingTree ? nil : baseSide)
     let untracked = includesWorkingTree
       ? try await untrackedFiles(repositoryID, requestID, generation: generation, pathspecs: pathspecs) : []
-    return output(.compared, patch: patch, untracked: untracked)
-  }
-
-  /// `git diff <mb> --` reads the working tree (staged and unstaged); `git diff <mb> <base> --` a commit.
-  static func mergeBaseArguments(
-    mergeBase: String, base: String?, contextLines: Int? = nil, pathspecs: [String] = []
-  ) -> [String] {
-    GitCapturedDiffService.patchArguments(
-      base: mergeBase, target: base, contextLines: contextLines, pathspecs: pathspecs)
-  }
-
-  static func directArguments(
-    against: String, base: String, contextLines: Int? = nil, pathspecs: [String] = []
-  ) -> [String] {
-    GitCapturedDiffService.patchArguments(
-      base: against, target: base, contextLines: contextLines, pathspecs: pathspecs)
+    return output(.compared, patch: read, untracked: untracked)
   }
 
   static func isValidRef(_ ref: String) -> Bool {
@@ -84,6 +79,17 @@ struct GitBranchDiffReader: Sendable {
     if result.exitCode == 1, result.didStart { return nil }
     guard result.succeeded else { throw GitCapturedDiffError.commandFailure }
     return String(data: result.stdout, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  private func listFiles(
+    base: String, target: String?, _ repositoryID: GitRepositoryID, _ requestID: GitRequestID, generation: Int
+  ) async throws -> [DiffFile] {
+    var outputs: [Data] = []
+    for format in GitCapturedDiffListing.formats {
+      outputs.append(try await diff(
+        GitCapturedDiffListing.arguments(format: format, base: base, target: target), repositoryID, requestID))
+    }
+    return try GitCapturedDiffListing.files(nameStatus: outputs[0], numstat: outputs[1], generation: generation)
   }
 
   private func diff(_ arguments: [String], _ repositoryID: GitRepositoryID, _ requestID: GitRequestID) async throws -> Data {

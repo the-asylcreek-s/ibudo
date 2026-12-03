@@ -153,6 +153,28 @@ struct GitBranchDiffSwiftPMTests {
     #expect(await files.reads(of: "dump.sql") <= 1, "A file over the preview bound must not be read in full")
   }
 
+  @Test
+  func branchPatchOverTheBoundListsTrackedFilesAndKeepsUntrackedLoaded() async throws {
+    let repo = try featureRepository()
+    defer { try? repo.remove() }
+    try repo.write("tracked.txt", String(repeating: "edited\n", count: 200))
+    let service = GitCapturedDiffService(patchLimit: 512)
+
+    let snapshot = try await service.acquire(request(repo, .branch(GitBranchScopeRefs(), direct: false)))
+    let files = Dictionary(uniqueKeysWithValues: snapshot.document.files.map { ($0.displayPath, $0) })
+    #expect(paths(snapshot) == ["feature.txt", "tracked.txt", "untracked.txt"])
+    #expect(files["feature.txt"]?.loadState == .unloaded)
+    #expect(files["tracked.txt"]?.loadState == .unloaded)
+    #expect(files["tracked.txt"]?.stats.additions == 200)
+    #expect(files["untracked.txt"]?.loadState == nil)
+    #expect(files["untracked.txt"]?.hunks?.isEmpty == false)
+
+    let feature = try #require(files["feature.txt"])
+    let loaded = try await service.acquireFile(request(repo, .branch(GitBranchScopeRefs(), direct: false),
+      path: "feature.txt"), visible: feature)
+    #expect(loaded.fileID == feature.fileID && loaded.hunks?.isEmpty == false)
+  }
+
   private func request(
     _ repo: RefreshTemporaryGitRepository, _ source: GitCapturedDiffSource, path: String? = nil,
     contextLines: Int? = nil
