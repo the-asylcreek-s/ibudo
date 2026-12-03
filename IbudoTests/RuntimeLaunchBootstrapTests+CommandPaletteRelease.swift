@@ -87,8 +87,8 @@ extension RuntimeLaunchBootstrapTests {
       records: records)
     palette.refreshResultsIfOpen()
     await palette.waitForPendingSearchForTesting()
-    let note = "Index limited in \((rootURL.path as NSString).abbreviatingWithTildeInPath). "
-      + "Some files were not searched."
+    let note = "Searched 1 items in \((rootURL.path as NSString).abbreviatingWithTildeInPath), "
+      + "nearest folders first. Open a project folder to search everything."
     XCTAssertEqual(palette.flatRows.map(\.title), ["NeedleFile.swift"])
     XCTAssertEqual(palette.renderModel.feedback, note)
     XCTAssertEqual(

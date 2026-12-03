@@ -242,13 +242,15 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
   ) -> [RootSearchSection] {
     guard !query.normalized.isEmpty else { return sections }
     let rows = sections.flatMap(\.rows)
-    guard status?.isLimited == true,
+    guard case .limited(let summary) = status,
       rows.isEmpty || rows.contains(where: { $0.kind == .file })
     else { return sections }
     let folder = rootPath.map { " in \($0)" } ?? ""
     return sections + [
       RootSearchSection(
-        title: "Files", rows: [], note: "Index limited\(folder). Some files were not searched.")
+        title: "Files", rows: [],
+        note: "Searched \(summary.indexedCount.formatted()) items\(folder), nearest folders first. "
+          + "Open a project folder to search everything.")
     ]
   }
 
