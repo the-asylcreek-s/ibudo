@@ -109,8 +109,10 @@ struct GitBranchDiffReader: Sendable {
     var loaded: [DiffFile] = []
     for (index, path) in paths.enumerated() {
       do {
+        // The uncommitted sidebar's preview bounds: a large untracked file is never read in full.
         loaded.append(try await loader.load(
-          repositoryID: repositoryID, path: path, generation: generation, fileIndex: index))
+          repositoryID: repositoryID, path: path, generation: generation, fileIndex: index,
+          byteLimit: 2 * 1_024 * 1_024, lineLimit: 10_000))
       } catch { throw GitCapturedDiffError.cancelled }
     }
     return loaded

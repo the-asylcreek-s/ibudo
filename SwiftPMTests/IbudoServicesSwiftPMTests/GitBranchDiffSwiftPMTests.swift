@@ -139,6 +139,20 @@ struct GitBranchDiffSwiftPMTests {
     #expect(lines.allSatisfy { $0.kind == .addition })
   }
 
+  @Test
+  func largeUntrackedFileFallsBackAfterReadingOnlyItsHead() async throws {
+    let repo = try featureRepository()
+    defer { try? repo.remove() }
+    try repo.write("dump.sql", String(repeating: "insert into t values (1);\n", count: 120_000))
+    let files = CountingRepositoryFiles()
+    let snapshot = try await GitCapturedDiffService(files: files)
+      .acquire(request(repo, .branch(GitBranchScopeRefs(), direct: false)))
+
+    let dump = try #require(snapshot.document.files.first { $0.displayPath == "dump.sql" })
+    #expect(dump.fallback != nil)
+    #expect(await files.reads(of: "dump.sql") <= 1, "A file over the preview bound must not be read in full")
+  }
+
   private func request(
     _ repo: RefreshTemporaryGitRepository, _ source: GitCapturedDiffSource, path: String? = nil,
     contextLines: Int? = nil
@@ -151,5 +165,27 @@ struct GitBranchDiffSwiftPMTests {
 
   private func paths(_ snapshot: GitCapturedDiffSnapshot) -> [String] {
     snapshot.document.files.map(\.displayPath).sorted()
+  }
+}
+
+private actor CountingRepositoryFiles: GitRepositoryFiles {
+  private let local = GitLocalRepositoryFiles()
+  private var readCounts: [String: Int] = [:]
+
+  func reads(of path: String) -> Int { readCounts[path, default: 0] }
+
+  func stat(repositoryID: GitRepositoryID, path: String) async throws -> GitRepositoryFileInfo {
+    try await local.stat(repositoryID: repositoryID, path: path)
+  }
+
+  func read(repositoryID: GitRepositoryID, path: String, offset: Int64, maxBytes: Int) async throws -> Data {
+    readCounts[path, default: 0] += 1
+    return try await local.read(repositoryID: repositoryID, path: path, offset: offset, maxBytes: maxBytes)
+  }
+
+  func markerExists(
+    repositoryID: GitRepositoryID, marker: GitRemoteAdministrativeMarker, requestID: GitRequestID
+  ) async throws -> Bool {
+    try await local.markerExists(repositoryID: repositoryID, marker: marker, requestID: requestID)
   }
 }
