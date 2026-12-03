@@ -492,7 +492,7 @@ private struct CommandPalettePanel: View {
       }
     }
     .overlay(alignment: .bottom) {
-      CommandPalettePills(model: controller.renderModel, context: controller.openedContext)
+      CommandPalettePills(model: controller.renderModel)
     }
     .background {
       RoundedRectangle(cornerRadius: 20, style: .continuous)

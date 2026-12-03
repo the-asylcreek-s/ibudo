@@ -328,18 +328,6 @@ final class CommandPaletteOverlayTests: XCTestCase {
       PaneKind.diff.symbolName)
   }
 
-  func testContextLabelUsesWorkspaceNameAndSurfaceKind() {
-    let context = ActionContextSnapshot(
-      workspace: WorkspaceActionContext(id: "ws", index: 0, name: "ibudo"),
-      selectedPane: PaneActionContext(id: "pane", index: 0, kind: .sshTerminal, title: "ssh")
-    )
-    let parts = CommandPaletteContextLabel.parts(from: context)
-    XCTAssertEqual(parts?.workspace, "ibudo")
-    XCTAssertEqual(parts?.surface, "SSH")
-    XCTAssertNil(CommandPaletteContextLabel.parts(from: nil))
-    XCTAssertNil(CommandPaletteContextLabel.parts(from: ActionContextSnapshot()))
-  }
-
   func testActionListUsesCompactRegularSearchFieldAndGlass() {
     XCTAssertEqual(CommandPaletteActionListLayout.searchFontSize, 13)
     XCTAssertTrue(CommandPaletteActionListLayout.usesGlassEffect)
