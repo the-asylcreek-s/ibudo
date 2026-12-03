@@ -117,19 +117,20 @@ extension CommandRoutingLaunchBootstrapTests {
     context.keyboardOwnerPane = nil
     XCTAssertEqual(context.selectedOrCurrentPane?.kind, PaneKind.browser)
 
-    // The refusal happens before dispatch, so nothing can reach the web view.
-    let actionIDs: [ActionID] = ["browser.back", "browser.reload"]
-    for actionID in actionIDs {
-      let item = try XCTUnwrap(
-        AppShellViewMenuDescriptor.paneOperations.first { $0.actionID == actionID })
-      XCTAssertFalse(
-        IbudoApp.isViewMenuActionAvailable(item, runtime: runtime.commandRoutingRuntime, context: context))
-      XCTAssertEqual(
-        IbudoApp.dispatchViewMenuAction(item, context: context, runtime: runtime.commandRoutingRuntime),
-        ActionDispatchResult.unavailable(
-          ActionUnavailable(
-            reason: "Focus a browser pane first.", diagnosticCode: "browser_target_missing")))
-    }
+    // Copy URL needs no live web view, so only the keyboard-owner gate can make it unavailable.
+    let item = try XCTUnwrap(
+      AppShellViewMenuDescriptor.paneOperations.first { $0.actionID == "browser.copy_url" })
+    var focused = context
+    focused.keyboardOwnerPane = context.selectedOrCurrentPane
+    XCTAssertTrue(
+      IbudoApp.isViewMenuActionAvailable(item, runtime: runtime.commandRoutingRuntime, context: focused))
+    XCTAssertFalse(
+      IbudoApp.isViewMenuActionAvailable(item, runtime: runtime.commandRoutingRuntime, context: context))
+    XCTAssertEqual(
+      IbudoApp.dispatchViewMenuAction(item, context: context, runtime: runtime.commandRoutingRuntime),
+      ActionDispatchResult.unavailable(
+        ActionUnavailable(
+          reason: "Focus a browser pane first.", diagnosticCode: "browser_target_missing")))
   }
 
   func testViewMenuAvailabilitySnapshotResolvesActionContextOnce() throws {
