@@ -25,7 +25,6 @@ public struct SSHProfileRootSearchSource: Sendable {
         typeLabel: RootSearchResultKind.ssh.typeLabel,
         actionID: nil,
         context: .workspaceTab,
-        shortcutLabel: nil,
         primaryAction: RootSearchAction(
           title: "Connect",
           actionID: "ssh.connect_profile",

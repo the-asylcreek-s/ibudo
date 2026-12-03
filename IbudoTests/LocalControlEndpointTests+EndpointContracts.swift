@@ -128,7 +128,6 @@ extension LocalControlEndpointTests {
         RootSearchRow(
           id: "action:pane.split_right", kind: .action, title: "Split Right", subtitle: nil,
           category: "Pane", typeLabel: "Command", actionID: "pane.split_right",
-          shortcutLabel: nil,
           primaryAction: RootSearchAction(title: "Split Right", actionID: "pane.split_right", enabled: true),
           secondaryActions: [])
       ]

@@ -27,7 +27,7 @@ extension ForwardedFilesOwnershipTests {
 
     let palette = await openForwardedPalette(viewer, query: "Close Pane")
     XCTAssertEqual(palette.selectedRow?.actionID, "pane.close")
-    XCTAssertEqual(palette.selectedRow?.shortcutLabel, "cmd-w")
+    XCTAssertEqual(palette.selectedRow?.shortcut, ShortcutDisplay(strokes: [["⌘", "W"]]))
   }
 
   func testRemoteTerminalShortcutsFocusAndCloseOwnerPane() async throws {

@@ -70,6 +70,9 @@ extension CommandRoutingLaunchBootstrap {
     )
     localControlReads?.search = builder.addressedSearch
     let controller = builder.makeController()
+    CommandPaletteNumberHints.configureShared(
+      delayMilliseconds: (dependencies.inputs.core.configuration?.config ?? .defaults).keymap
+        .paletteNumberHintDelayMilliseconds)
     controller.hasPendingSearchSource = builder.hasPendingFileIndex
     dependencies.foundation.controllerReference.controller = controller
     dependencies.foundation.usageScoreCache.onScoresChanged = { [weak controller] in
@@ -267,7 +270,7 @@ extension CommandRoutingLaunchBootstrap {
       self.trace = trace
       actionSource = ActionRootSearchSource(
         registry: inputs.registry,
-        shortcutLabel: Self.shortcutLabelLookup(
+        shortcut: Self.shortcutLookup(
           from: trace.commandRoutingRuntime.shortcutMap
         ),
         availability: { request, context in
@@ -603,11 +606,13 @@ extension CommandRoutingLaunchBootstrap {
       )
     }
 
-    private static func shortcutLabelLookup(
+    private static func shortcutLookup(
       from map: EffectiveShortcutMap
-    ) -> @Sendable (ActionRequest) -> String? {
+    ) -> @Sendable (ActionRequest) -> ShortcutDisplay? {
       { request in
-        ShortcutDisplayLabel.actionLabel(for: request, from: map) { $0.normalized }
+        map.primaryBinding(for: request).map {
+          ShortcutDisplay(binding: $0, leader: map.configuredLeader)
+        }
       }
     }
   }

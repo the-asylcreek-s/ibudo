@@ -79,6 +79,7 @@ struct IbudoConfigLoaderSwiftPMTests {
     #expect(result.config.keymap.leaderTimeoutMilliseconds == 500)
     #expect(!result.sourcePresence.contains("keymap.leader"))
     #expect(!result.sourcePresence.contains("keymap.leader_timeout_ms"))
+    #expect(result.config.keymap.paletteNumberHintDelayMilliseconds == 200)
     #expect(result.diagnostics.isEmpty)
   }
 
@@ -98,6 +99,22 @@ struct IbudoConfigLoaderSwiftPMTests {
     #expect(result.config.keymap.leaderTimeoutMilliseconds == 1250)
     #expect(result.sourcePresence.contains("keymap.leader"))
     #expect(result.sourcePresence.contains("keymap.leader_timeout_ms"))
+    #expect(result.diagnostics.isEmpty)
+  }
+
+  @Test
+  func loadsPaletteNumberHintDelay() throws {
+    let url = try writeConfig(
+      """
+      [keymap]
+      palette_number_hint_delay_ms = 0
+      """)
+
+    let result = IbudoConfigLoader().loadConfig(from: url)
+
+    #expect(result.state == .loaded)
+    #expect(result.config.keymap.paletteNumberHintDelayMilliseconds == 0)
+    #expect(result.sourcePresence.contains("keymap.palette_number_hint_delay_ms"))
     #expect(result.diagnostics.isEmpty)
   }
 
@@ -250,6 +267,17 @@ private let invalidConfigCases = [
       """,
     expectedDomain: .config,
     expectedLocation: "keymap.leader_timeout_ms",
+    expectedSeverity: nil,
+    preservesSource: true
+  ),
+  InvalidConfigCase(
+    name: "negative palette number hint delay",
+    source: """
+      [keymap]
+      palette_number_hint_delay_ms = -1
+      """,
+    expectedDomain: .config,
+    expectedLocation: "keymap.palette_number_hint_delay_ms",
     expectedSeverity: nil,
     preservesSource: true
   ),

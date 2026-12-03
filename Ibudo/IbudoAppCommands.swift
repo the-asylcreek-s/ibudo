@@ -682,72 +682,7 @@ import SwiftUI
     }
 
     static func displayLabel(for shortcut: Shortcut) -> String {
-      guard let components = Shortcut.components(from: shortcut.normalized) else {
-        return shortcut.normalized
-      }
-
-      let rankedModifiers = components.modifiers.enumerated().map { index, modifier in
-        (
-          index: index,
-          modifier: modifier,
-          rank: Self.modifierDisplayRank(modifier)
-        )
-      }.sorted {
-        if $0.rank != $1.rank {
-          return $0.rank < $1.rank
-        }
-        return $0.index < $1.index
-      }
-
-      let modifiers = rankedModifiers.map(\.modifier).map { modifier in
-        switch modifier {
-        case ShortcutModifierName.command:
-          "⌘"
-        case ShortcutModifierName.control:
-          "⌃"
-        case ShortcutModifierName.option:
-          "⌥"
-        case ShortcutModifierName.shift:
-          "⇧"
-        default:
-          modifier
-        }
-      }.joined()
-
-      let key: String
-      switch components.key {
-      case ShortcutKeyName.leftArrow:
-        key = "←"
-      case ShortcutKeyName.rightArrow:
-        key = "→"
-      case ShortcutKeyName.upArrow:
-        key = "↑"
-      case ShortcutKeyName.downArrow:
-        key = "↓"
-      case ShortcutKeyName.returnKey:
-        key = "↩"
-      case ShortcutKeyName.tab:
-        key = "⇥"
-      default:
-        key = components.key.uppercased()
-      }
-
-      return modifiers + key
-    }
-
-    private static func modifierDisplayRank(_ modifier: String) -> Int {
-      switch modifier {
-      case ShortcutModifierName.control:
-        0
-      case ShortcutModifierName.option:
-        1
-      case ShortcutModifierName.shift:
-        2
-      case ShortcutModifierName.command:
-        3
-      default:
-        4
-      }
+      ShortcutDisplayLabel.keys(for: shortcut).joined()
     }
   }
 #endif

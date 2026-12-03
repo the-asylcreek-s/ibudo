@@ -8,9 +8,10 @@ enum RootSearchRowFixture {
     subtitle: String? = "Diagnostics",
     category: String = "System",
     context: ActionContext = .workspace,
-    shortcutLabel: String? = nil,
+    shortcut: ShortcutDisplay? = nil,
     primaryActionTitle: String = "Open Command",
-    secondaryActions: [RootSearchAction]? = nil
+    secondaryActions: [RootSearchAction]? = nil,
+    actionCategory: ActionCategory? = nil
   ) -> RootSearchRow {
     let fallbackSecondaryActions = [
       RootSearchAction(title: "Actions", actionID: nil, enabled: false)
@@ -25,13 +26,14 @@ enum RootSearchRowFixture {
       typeLabel: RootSearchResultKind.action.typeLabel,
       actionID: actionID,
       context: context,
-      shortcutLabel: shortcutLabel,
+      shortcut: shortcut,
       primaryAction: RootSearchAction(
         title: primaryActionTitle,
         actionID: actionID,
         enabled: true
       ),
-      secondaryActions: secondaryActions ?? fallbackSecondaryActions
+      secondaryActions: secondaryActions ?? fallbackSecondaryActions,
+      actionCategory: actionCategory
     )
   }
 }

@@ -64,7 +64,7 @@ struct PaletteFrecencySwiftPMTests {
   private func row(_ id: String, kind: RootSearchResultKind, title: String) -> RootSearchRow {
     RootSearchRow(
       id: id, kind: kind, title: title, subtitle: nil, category: "Test", typeLabel: "Test",
-      actionID: nil, shortcutLabel: nil,
+      actionID: nil,
       primaryAction: RootSearchAction(title: "Open", actionID: "test.open", enabled: true),
       secondaryActions: [])
   }

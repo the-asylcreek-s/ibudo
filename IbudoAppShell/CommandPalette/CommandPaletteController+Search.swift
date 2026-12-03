@@ -224,6 +224,12 @@ extension CommandPaletteController {
     runSelected()
   }
 
+  /// Runs the row currently shown at `index`; nothing happens when no such row is shown yet.
+  public func runRow(at index: Int) {
+    guard flatRows.indices.contains(index) else { return }
+    runRow(at: index, renderedRowID: flatRows[index].id)
+  }
+
   func waitForPendingSearchForTesting() async {
     for _ in 0..<100 {
       guard let task = searchState.task else { return }

@@ -43,7 +43,9 @@ public struct IbudoConfig: Equatable, Sendable {
       perPane: Terminal.PerPane(enabled: true),
       whenLastPaneExits: .default
     ),
-    keymap: Keymap(leader: Shortcut("ctrl-,"), leaderTimeoutMilliseconds: 500),
+    keymap: Keymap(
+      leader: Shortcut("ctrl-,"), leaderTimeoutMilliseconds: 500,
+      paletteNumberHintDelayMilliseconds: 200),
     session: Session(
       restoreOnStartup: .lastSession,
       restoreComposerDraft: .crashOnly),
@@ -100,6 +102,7 @@ public struct IbudoConfig: Equatable, Sendable {
   public struct Keymap: Equatable, Sendable {
     public var leader: Shortcut
     public var leaderTimeoutMilliseconds: Int
+    public var paletteNumberHintDelayMilliseconds: Int
   }
 
   public struct Session: Equatable, Sendable {

@@ -37,6 +37,8 @@ public final class AppShortcutMonitor {
     guard eventFilter(event) || CommandPaletteKeyboardInput.owns(event.window) else {
       return event
     }
+    // This monitor consumes palette keys, so it hides the ⌘N hints rather than a later monitor.
+    if CommandPaletteKeyboardInput.owns(event.window) { CommandPaletteNumberHints.shared.keyDown() }
 
     guard let keyEvent = ShortcutEventAdapter.keyEvent(from: event) else {
       return handleUnadapted(event) ? nil : event

@@ -47,6 +47,9 @@ struct ConfigurationTemplateWriterSwiftPMTests {
         "leader_timeout_ms = 500"))
     #expect(
       try String(contentsOf: paths.configURL, encoding: .utf8).contains(
+        "palette_number_hint_delay_ms = 200"))
+    #expect(
+      try String(contentsOf: paths.configURL, encoding: .utf8).contains(
         "default_search_engine = \"duckduckgo\""))
     #expect(
       try String(contentsOf: paths.configURL, encoding: .utf8).contains(
@@ -99,6 +102,7 @@ struct ConfigurationTemplateWriterSwiftPMTests {
     config.appearance.backgroundGlass = .clear
     config.keymap.leader = Shortcut("ctrl-space")
     config.keymap.leaderTimeoutMilliseconds = 750
+    config.keymap.paletteNumberHintDelayMilliseconds = 120
     config.browser.defaultSearchEngine = .google
     config.browser.pullRequestOpenDestination = .embeddedBrowser
     config.notifications.keepRecent = 321
@@ -110,6 +114,7 @@ struct ConfigurationTemplateWriterSwiftPMTests {
     #expect(template.contains("background_glass = \"clear\""))
     #expect(template.contains("leader = \"ctrl-space\""))
     #expect(template.contains("leader_timeout_ms = 750"))
+    #expect(template.contains("palette_number_hint_delay_ms = 120"))
     #expect(template.contains("default_search_engine = \"google\""))
     #expect(template.contains("pull_request_open_destination = \"embedded_browser\""))
     #expect(!template.contains("background_blur"))

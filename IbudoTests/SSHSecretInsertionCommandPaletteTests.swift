@@ -64,7 +64,6 @@ final class SSHSecretInsertionCommandPaletteTests: XCTestCase {
         typeLabel: RootSearchResultKind.action.typeLabel,
         actionID: actionID,
         context: .workspace,
-        shortcutLabel: nil,
         primaryAction: RootSearchAction(title: "Action", actionID: actionID, enabled: true),
         secondaryActions: [])
       let controller = CommandPaletteController(
@@ -242,7 +241,6 @@ final class SSHSecretInsertionCommandPaletteTests: XCTestCase {
       typeLabel: RootSearchResultKind.action.typeLabel,
       actionID: SSHSecretInsertionActionID.loginPassword,
       context: .sshPane,
-      shortcutLabel: nil,
       primaryAction: RootSearchAction(
         title: "Insert SSH Login Password",
         actionID: SSHSecretInsertionActionID.loginPassword,

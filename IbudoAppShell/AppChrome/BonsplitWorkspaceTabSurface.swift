@@ -308,18 +308,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
   }
 
   public static func tabIconName(for paneContent: PaneContentRecord) -> String {
-    switch paneContent.kind {
-    case .browser:
-      "globe"
-    case .filePreview:
-      "doc.text"
-    case .diff:
-      "plus.forwardslash.minus"
-    case .sshTerminal:
-      "desktopcomputer"
-    default:
-      "terminal"
-    }
+    paneContent.kind.symbolName
   }
 
   public static func tabTitle(for paneContent: PaneContentRecord) -> String {

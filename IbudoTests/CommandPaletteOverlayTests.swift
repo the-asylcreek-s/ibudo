@@ -9,9 +9,8 @@ import XCTest
 
 @MainActor
 final class CommandPaletteOverlayTests: XCTestCase {
-  func testBottomBarShowsPrimaryActionAndActionsAffordance() {
+  func testPillsShowPrimaryActionAndActionsAffordance() {
     let row = RootSearchRowFixture.action(
-      shortcutLabel: "cmd-shift-c",
       secondaryActions: [
         RootSearchAction(title: "Copy", actionID: "snippet.copy", enabled: true)
       ]
@@ -24,16 +23,13 @@ final class CommandPaletteOverlayTests: XCTestCase {
     )
 
     XCTAssertEqual(model.bottomPrimaryActionTitle, "Open Command")
-    XCTAssertEqual(model.bottomShortcutLabel, "cmd-shift-c")
     XCTAssertTrue(model.showsActionsAffordance)
     XCTAssertEqual(model.actionsAffordanceLabel, "Actions")
-    XCTAssertEqual(model.actionsShortcutLabel, CommandPaletteShortcuts.actions.displayLabel)
-    XCTAssertEqual(model.actionsShortcutLabel, "cmd-k")
+    XCTAssertEqual(model.actionsShortcutKeys, ["⌘", "K"])
   }
 
-  func testBottomBarHidesActionsAffordanceWithoutExecutableSecondaryActions() {
+  func testPillsHideActionsAffordanceWithoutExecutableSecondaryActions() {
     let row = RootSearchRowFixture.action(
-      shortcutLabel: "cmd-shift-c",
       secondaryActions: [
         RootSearchAction(title: "Actions", actionID: nil, enabled: false)
       ]
@@ -46,7 +42,6 @@ final class CommandPaletteOverlayTests: XCTestCase {
     )
 
     XCTAssertEqual(model.bottomPrimaryActionTitle, "Open Command")
-    XCTAssertEqual(model.bottomShortcutLabel, "cmd-shift-c")
     XCTAssertFalse(model.showsActionsAffordance)
   }
 
@@ -78,7 +73,6 @@ final class CommandPaletteOverlayTests: XCTestCase {
       typeLabel: RootSearchResultKind.gitBranch.typeLabel,
       actionID: nil,
       context: .gitPanel,
-      shortcutLabel: nil,
       primaryAction: RootSearchAction(
         title: "Unavailable",
         actionID: nil,
@@ -135,7 +129,7 @@ final class CommandPaletteOverlayTests: XCTestCase {
   }
 
   func testLayoutDerivesMainAndChildPageStepsFromVisibleRows() {
-    XCTAssertEqual(CommandPaletteListLayout.mainPageStep, 9)
+    XCTAssertEqual(CommandPaletteListLayout.mainPageStep, 8)
     XCTAssertEqual(CommandPaletteActionListLayout.pageStep, 2)
   }
 
@@ -199,19 +193,143 @@ final class CommandPaletteOverlayTests: XCTestCase {
     )
   }
 
-  func testActionListLayoutSitsJustAboveBottomBar() {
-    XCTAssertEqual(CommandPaletteActionListLayout.bottomBarHeight, 42)
-    XCTAssertLessThanOrEqual(CommandPaletteActionListLayout.bottomBarGap, 10)
+  func testActionListLayoutSitsJustAbovePills() {
+    XCTAssertEqual(CommandPaletteActionListLayout.pillsClearance, 40)
     XCTAssertEqual(
       CommandPaletteActionListLayout.topInset + CommandPaletteActionListLayout.panelMaxHeight,
       CommandPaletteActionListLayout.paletteMaxHeight
-        - CommandPaletteActionListLayout.bottomBarHeight
-        - CommandPaletteActionListLayout.bottomBarGap
+        - CommandPaletteActionListLayout.pillsClearance
+        - CommandPaletteActionListLayout.pillsGap
     )
   }
 
+  func testMainListFitsEightRowsAndTwoHeadersAbovePills() {
+    XCTAssertEqual(CommandPaletteActionListLayout.paletteWidth, 700)
+    XCTAssertEqual(
+      CommandPaletteListLayout.contentAbovePills,
+      CommandPaletteListLayout.listTopPadding
+        + 2 * CommandPaletteListLayout.sectionHeaderHeight
+        + 8 * CommandPaletteListLayout.rowHeight
+    )
+    XCTAssertEqual(
+      CommandPaletteListLayout.resultsViewportHeight,
+      CommandPaletteListLayout.contentAbovePills + CommandPaletteListLayout.pillBand
+    )
+    XCTAssertEqual(CommandPaletteActionListLayout.paletteMaxHeight, 421)
+  }
+
+  func testSelectionScrollKeepsRowsAbovePillsAndRevealsHeaders() {
+    let counts = [5, 12]
+    let visible = CommandPaletteListLayout.resultsViewportHeight - CommandPaletteListLayout.pillBand
+    var offset: CGFloat = 0
+    for index in 0..<17 {
+      offset = CommandPaletteListLayout.scrollOffset(
+        revealing: index, sectionRowCounts: counts, currentOffset: offset)
+      let frame = CommandPaletteListLayout.rowFrame(index: index, sectionRowCounts: counts)!
+      XCTAssertGreaterThanOrEqual(frame.top, offset, "row \(index) above the viewport")
+      XCTAssertLessThanOrEqual(frame.bottom, offset + visible, "row \(index) under the pills")
+    }
+    // Last row: nothing past it, so the offset stops at the content end.
+    XCTAssertEqual(
+      offset,
+      CommandPaletteListLayout.contentHeight(sectionRowCounts: counts)
+        - CommandPaletteListLayout.resultsViewportHeight
+    )
+    // Going back to the first row of a section brings its header back too.
+    let upToSecondSection = CommandPaletteListLayout.scrollOffset(
+      revealing: 5, sectionRowCounts: counts, currentOffset: offset)
+    XCTAssertEqual(
+      upToSecondSection,
+      CommandPaletteListLayout.rowFrame(index: 5, sectionRowCounts: counts)!.revealTop)
+    XCTAssertEqual(
+      CommandPaletteListLayout.scrollOffset(
+        revealing: 0, sectionRowCounts: counts, currentOffset: offset), 0)
+  }
+
+  func testShortListNeverScrolls() {
+    XCTAssertEqual(
+      CommandPaletteListLayout.scrollOffset(
+        revealing: 1, sectionRowCounts: [2], currentOffset: 0), 0)
+  }
+
+  func testRowIconsUseKindThenCommandCategory() {
+    let command = RootSearchRowFixture.action(
+      actionID: "git.create_branch", actionCategory: .git)
+    XCTAssertEqual(CommandPaletteRowIcon.symbol(for: command), "arrow.triangle.branch")
+    XCTAssertEqual(
+      CommandPaletteRowIcon.symbol(
+        for: RootSearchRowFixture.action(
+          actionID: "command_palette.open", category: "Navigation", actionCategory: nil)),
+      "command")
+    // Non-command action rows (remote tools) fall back to the row's category.
+    XCTAssertEqual(
+      CommandPaletteRowIcon.symbol(
+        for: RootSearchRowFixture.action(actionID: "tmux.attach", category: "Terminal")),
+      "terminal")
+    for category in ActionCategory.allCases {
+      XCTAssertFalse(CommandPaletteRowIcon.categorySymbol(category).isEmpty)
+    }
+    XCTAssertNotNil(CommandPaletteRowIcon.tint(for: .ssh))
+    XCTAssertNotNil(CommandPaletteRowIcon.tint(for: .comment))
+    XCTAssertNil(CommandPaletteRowIcon.tint(for: .action))
+  }
+
+  func testActionIconOverridesWinOverCategory() throws {
+    XCTAssertEqual(
+      CommandPaletteRowIcon.symbol(
+        for: RootSearchRowFixture.action(actionID: "ssh.upload_files", actionCategory: .ssh)),
+      "arrow.up.doc")
+    XCTAssertEqual(
+      CommandPaletteRowIcon.symbol(
+        for: RootSearchRowFixture.action(actionID: "git.diff.refresh", actionCategory: .git)),
+      "arrow.clockwise")
+    XCTAssertEqual(
+      CommandPaletteRowIcon.symbol(
+        for: RootSearchRowFixture.action(actionID: "browser.back", actionCategory: .browser)),
+      "chevron.backward")
+  }
+
+  func testSidebarToggleIconsMatchTheirSidebarModes() throws {
+    let toggles: [ActionID: PanelModeID] = [
+      "workspace_tab.toggle_files_sidebar": .files,
+      "workspace_tab.toggle_git_sidebar": .git,
+      "workspace_tab.toggle_snippets_sidebar": .snippets,
+      "workspace_tab.toggle_ports_sidebar": .ports,
+      "workspace_tab.toggle_activity_sidebar": .activity,
+      "workspace_tab.show_activity_sidebar": .activity,
+      "workspace_tab.toggle_ssh_sidebar": .ssh,
+    ]
+    for (actionID, mode) in toggles {
+      let descriptor = try XCTUnwrap(
+        RightSidebarModeDescriptor.defaultModes.first { $0.id == mode })
+      XCTAssertEqual(
+        CommandPaletteRowIcon.overrideSymbol(for: actionID), descriptor.symbolName,
+        actionID.rawValue)
+    }
+  }
+
+  func testEveryIconOverrideIsARegisteredBuiltInAction() throws {
+    let registry = try ActionRegistry.builtIns()
+    for actionID in CommandPaletteRowIcon.actionSymbols.keys {
+      XCTAssertTrue(registry.contains(id: actionID), actionID.rawValue)
+    }
+  }
+
+  func testPaneCommandRowsShareThePaneKindIcons() {
+    XCTAssertEqual(
+      CommandPaletteRowIcon.categorySymbol(.ssh), PaneKind.sshTerminal.symbolName)
+    XCTAssertEqual(
+      CommandPaletteRowIcon.symbol(
+        for: RootSearchRowFixture.action(actionID: "git.diff.next_file", actionCategory: .git)),
+      PaneKind.diff.symbolName)
+    XCTAssertEqual(
+      CommandPaletteRowIcon.symbol(
+        for: RootSearchRowFixture.action(actionID: "git.open_diff_pane", actionCategory: .git)),
+      PaneKind.diff.symbolName)
+  }
+
   func testActionListUsesCompactRegularSearchFieldAndGlass() {
-    XCTAssertEqual(CommandPaletteActionListLayout.searchFontSize, 14)
+    XCTAssertEqual(CommandPaletteActionListLayout.searchFontSize, 13)
     XCTAssertTrue(CommandPaletteActionListLayout.usesGlassEffect)
 
     let field = CommandPaletteActionListNSTextField()
@@ -586,7 +704,6 @@ final class CommandPaletteOverlayTests: XCTestCase {
       typeLabel: RootSearchResultKind.snippet.typeLabel,
       actionID: nil,
       context: .workspace,
-      shortcutLabel: nil,
       primaryAction: RootSearchAction(title: "Paste", actionID: "snippet.paste", enabled: true),
       secondaryActions: [
         RootSearchAction(title: "Paste", actionID: "snippet.paste", enabled: true),

@@ -866,7 +866,6 @@ private func hostedBranchPaletteRow() -> RootSearchRow {
     category: "Git Branches",
     typeLabel: RootSearchResultKind.gitBranch.typeLabel,
     actionID: "git.switch_branch",
-    shortcutLabel: nil,
     primaryAction: RootSearchAction(
       title: "Switch",
       actionID: "git.switch_branch",

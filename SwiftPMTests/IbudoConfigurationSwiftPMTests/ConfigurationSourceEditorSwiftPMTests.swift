@@ -224,7 +224,7 @@ struct ConfigurationSourceEditorSwiftPMTests {
   }
 
   @Test func inventoryDefaultsValidateThroughLoader() {
-    #expect(ConfigurationSetting.allCases.count == 15)
+    #expect(ConfigurationSetting.allCases.count == 16)
     for setting in ConfigurationSetting.allCases {
       let source = setting.rawValue + " = " + setting.tomlValue(setting.value(in: .defaults))
       let result = IbudoConfigLoader().loadConfig(source: source, sourceURL: URL(fileURLWithPath: "/config.toml"))

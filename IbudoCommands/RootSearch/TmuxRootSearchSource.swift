@@ -116,7 +116,6 @@ public struct TmuxRootSearchSource: Sendable {
       typeLabel: RootSearchResultKind.action.typeLabel,
       actionID: nil,
       context: .terminalPane,
-      shortcutLabel: nil,
       primaryAction: RootSearchAction(
         title: "Switch",
         actionID: actionID,

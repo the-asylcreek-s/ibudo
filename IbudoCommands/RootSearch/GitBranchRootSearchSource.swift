@@ -57,7 +57,6 @@ public struct GitBranchRootSearchSource: Sendable {
       typeLabel: RootSearchResultKind.gitBranch.typeLabel,
       actionID: nil,
       context: .gitPanel,
-      shortcutLabel: nil,
       primaryAction: policy.map { primaryAction($0.primary, context: context) }
         ?? unavailablePrimaryAction(),
       secondaryActions: policy.map { secondaryActions($0.secondary, context: context) } ?? [],

@@ -623,7 +623,7 @@ extension RuntimeLaunchBootstrapTests {
     )
 
     let currentSurfaceRows =
-      result.sections.first { $0.title == "Current Surface" }?.rows ?? []
+      result.sections.first { $0.title == "Pane" }?.rows ?? []
     XCTAssertEqual(currentSurfaceRows.map { $0.actionID?.rawValue }, ["composer.expand"])
     XCTAssertFalse(
       result.sections.flatMap { $0.rows }.contains { $0.actionID?.rawValue == "pane.close" }
@@ -700,7 +700,7 @@ extension RuntimeLaunchBootstrapTests {
     await runtime.waitForPendingCommandUsageLoad()
   }
 
-  func testCommandPaletteRowsUseLeaderOnlySymbolicShortcutLabel() async throws {
+  func testCommandPaletteRowsUseLeaderOnlyShortcutDisplay() async throws {
     let database = try Self.migratedDatabase()
     let configuration = Self.configuration(
       keymap: IbudoKeymap(bindingEntries: [
@@ -723,7 +723,7 @@ extension RuntimeLaunchBootstrapTests {
     runtime.commandPaletteController.updateQuery("copy action context")
     await runtime.commandPaletteController.waitForPendingSearchForTesting()
 
-    XCTAssertEqual(runtime.commandPaletteController.flatRows.first?.shortcutLabel, "<leader> c")
+    XCTAssertEqual(runtime.commandPaletteController.flatRows.first?.shortcut?.strokes.dropFirst(), [["c"]])
   }
 
   func testPaletteRefreshesWhenPersistedUsageScoresLoad() async throws {

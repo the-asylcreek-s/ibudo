@@ -186,7 +186,7 @@ struct RootSearchEngineSwiftPMTests {
   }
 
   @Test
-  func emptyQueryCapsRecentSectionAtThreeRows() {
+  func emptyQueryCapsRecentSectionAtFiveRows() {
     let rows = (0..<6).map { index in
       Self.row(
         id: "action:recent.\(index)",
@@ -218,8 +218,10 @@ struct RootSearchEngineSwiftPMTests {
         "action:recent.0",
         "action:recent.1",
         "action:recent.2",
+        "action:recent.3",
+        "action:recent.4",
       ])
-    expectEqual(result.sections.dropFirst().flatMap(\.rows).count, 3)
+    expectEqual(result.sections.dropFirst().flatMap(\.rows).count, 1)
   }
 
   @Test
@@ -234,7 +236,6 @@ struct RootSearchEngineSwiftPMTests {
         typeLabel: RootSearchResultKind.file.typeLabel,
         actionID: nil,
         context: .workspaceTab,
-        shortcutLabel: nil,
         primaryAction: RootSearchAction(
           title: "Open File",
           actionID: "file_preview.open",
@@ -294,7 +295,6 @@ struct RootSearchEngineSwiftPMTests {
         typeLabel: RootSearchResultKind.gitBranch.typeLabel,
         actionID: nil,
         context: .gitPanel,
-        shortcutLabel: nil,
         primaryAction: RootSearchAction(
           title: "Unavailable",
           actionID: nil,
@@ -332,7 +332,6 @@ struct RootSearchEngineSwiftPMTests {
         typeLabel: RootSearchResultKind.snippet.typeLabel,
         actionID: nil,
         context: .workspace,
-        shortcutLabel: nil,
         primaryAction: RootSearchAction(
           title: "Paste",
           actionID: "snippet.paste",
@@ -408,7 +407,7 @@ struct RootSearchEngineSwiftPMTests {
       limit: 10
     )
 
-    expectEqual(result.sections.map(\.title), ["Current Surface", "Navigation"])
+    expectEqual(result.sections.map(\.title), ["Pane", "Navigation"])
     expectEqual(result.sections.first?.rows.map(\.id), ["action:terminal.clear"])
   }
 
@@ -433,7 +432,7 @@ struct RootSearchEngineSwiftPMTests {
       limit: 10
     )
 
-    expectEqual(result.sections.map(\.title), ["Current Surface", "Navigation"])
+    expectEqual(result.sections.map(\.title), ["Pane", "Navigation"])
     expectEqual(result.sections.first?.rows.map(\.id), ["action:stage_changes"])
   }
 

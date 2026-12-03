@@ -14,6 +14,7 @@ struct ComposerCommentPaletteSwiftPMTests {
     #expect(row.title == comment.commentText)
     #expect(row.subtitle == "Sources/Secret.swift, L7-L9")
     #expect(row.category == "Composer")
+    #expect(row.kind == .comment)
     #expect(row.primaryAction.actionID == "composer.comment.open")
     #expect(!row.primaryAction.enabled)
     #expect(row.secondaryActions.map(\.actionID) == ["composer.comment.delete"])

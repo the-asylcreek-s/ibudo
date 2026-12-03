@@ -26,7 +26,6 @@ public struct SnippetRootSearchSource: Sendable {
         typeLabel: RootSearchResultKind.snippet.typeLabel,
         actionID: nil,
         context: rowContext,
-        shortcutLabel: nil,
         primaryAction: RootSearchAction(
           title: "Paste",
           actionID: "snippet.paste",

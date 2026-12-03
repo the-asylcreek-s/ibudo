@@ -26,6 +26,10 @@ public enum RootSearchFuzzy {
     if row.searchableHaystack.contains(query) {
       return RootSearchMatch(score: 700, ranges: titleRanges(query: query, title: title))
     }
+    // Shorter queries would rank whole groups above title subsequences such as `co` → Close Pane.
+    if query.count >= 3, row.searchableGroups.contains(where: { $0.hasPrefix(query) }) {
+      return RootSearchMatch(score: 600, ranges: [])
+    }
     if isSubsequence(query, of: title) || acronym(title).hasPrefix(query) {
       return RootSearchMatch(score: 500, ranges: titleSubsequenceRanges(query: query, title: title))
     }

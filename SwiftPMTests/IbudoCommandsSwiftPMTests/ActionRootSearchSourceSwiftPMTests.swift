@@ -13,7 +13,7 @@ struct ActionRootSearchSourceSwiftPMTests {
     ])
     let source = ActionRootSearchSource(
       registry: registry,
-      shortcutLabels: ["diagnostics.copy_action_context": "cmd-shift-c"]
+      shortcutLabels: ["diagnostics.copy_action_context": ShortcutDisplay(strokes: [["⇧", "⌘", "C"]])]
     )
 
     let rows = source.rows(context: RootSearchContext.empty)
@@ -22,7 +22,8 @@ struct ActionRootSearchSourceSwiftPMTests {
     expectEqual(rows.first?.kind, .action)
     expectEqual(rows.first?.typeLabel, "Command")
     expectEqual(rows.first?.context, .workspace)
-    expectEqual(rows.first?.shortcutLabel, "cmd-shift-c")
+    expectEqual(rows.first?.shortcut, ShortcutDisplay(strokes: [["⇧", "⌘", "C"]]))
+    expectEqual(rows.first?.actionCategory, .diagnostics)
     expectEqual(rows.first?.primaryAction.actionID, "diagnostics.copy_action_context")
   }
 
@@ -36,16 +37,16 @@ struct ActionRootSearchSourceSwiftPMTests {
     ])
     let source = ActionRootSearchSource(
       registry: registry,
-      shortcutLabel: { request in
+      shortcut: { request in
         request == ActionRequest(id: "workspace_tab.goto", payload: ["index": .number(1)])
-          ? "<leader> 1"
+          ? ShortcutDisplay(strokes: [["⌃", "."], ["1"]], isLeaderSequence: true)
           : nil
       }
     )
 
     let rows = source.rows(context: RootSearchContext.empty)
 
-    expectEqual(rows.first?.shortcutLabel, nil)
+    expectEqual(rows.first?.shortcut, nil)
   }
 
   @Test
@@ -58,14 +59,16 @@ struct ActionRootSearchSourceSwiftPMTests {
     ])
     let source = ActionRootSearchSource(
       registry: registry,
-      shortcutLabel: { request in
-        request == ActionRequest(id: "workspace_tab.create") ? "<leader> n" : nil
+      shortcut: { request in
+        request == ActionRequest(id: "workspace_tab.create")
+          ? ShortcutDisplay(strokes: [["⌃", "."], ["n"]], isLeaderSequence: true) : nil
       }
     )
 
     let rows = source.rows(context: RootSearchContext.empty)
 
-    expectEqual(rows.first?.shortcutLabel, "<leader> n")
+    expectEqual(
+      rows.first?.shortcut, ShortcutDisplay(strokes: [["⌃", "."], ["n"]], isLeaderSequence: true))
   }
 
   @Test

@@ -64,11 +64,12 @@ public struct GitHubActionRootSearchSource: Sendable {
     return RootSearchRow(
       id: "action:\(actionID.rawValue)", kind: .action, title: title,
       subtitle: "git", category: "Navigation", typeLabel: "Command",
-      actionID: actionID, context: .gitPanel, shortcutLabel: nil,
+      actionID: actionID, context: .gitPanel,
       primaryAction: RootSearchAction(
         title: "Open Command", actionID: actionID, payload: payload, enabled: true),
       secondaryActions: [
         RootSearchAction(title: "Actions", actionID: nil, enabled: false)
-      ])
+      ],
+      actionCategory: .git)
   }
 }

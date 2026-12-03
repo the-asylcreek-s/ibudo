@@ -90,7 +90,7 @@ struct RemoteToolRootSearchSourceSwiftPMTests {
     let files = ["/tmp/repo/notes.txt", "/tmp/repo/other-notes.txt"].map { path in
       RootSearchRow(
         id: path, kind: .file, title: (path as NSString).lastPathComponent,
-        subtitle: path, category: "Files", typeLabel: "File", actionID: nil, shortcutLabel: nil,
+        subtitle: path, category: "Files", typeLabel: "File", actionID: nil,
         primaryAction: RootSearchAction(
           title: "Open Preview", actionID: "file_preview.open", payload: ["path": .string(path)],
           enabled: true),

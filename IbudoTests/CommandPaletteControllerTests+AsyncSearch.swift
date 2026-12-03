@@ -71,7 +71,7 @@ extension CommandPaletteControllerTests {
     let changed = RootSearchRow(
       id: row.id, kind: row.kind, title: row.title, subtitle: row.subtitle,
       category: row.category, typeLabel: row.typeLabel, actionID: row.actionID,
-      shortcutLabel: row.shortcutLabel, primaryAction: row.primaryAction,
+      shortcut: row.shortcut, primaryAction: row.primaryAction,
       secondaryActions: []
     )
     await search.resolve("notes", rows: [changed])

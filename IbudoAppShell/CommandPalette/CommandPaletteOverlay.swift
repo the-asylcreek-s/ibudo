@@ -99,10 +99,6 @@ public struct CommandPaletteRenderModel: Equatable {
     selectedRow?.primaryAction.title ?? "Open"
   }
 
-  public var bottomShortcutLabel: String? {
-    selectedRow?.shortcutLabel
-  }
-
   public var showsActionsAffordance: Bool {
     selectedRow?.secondaryActions.contains { action in
       action.enabled && action.actionID != nil
@@ -113,8 +109,8 @@ public struct CommandPaletteRenderModel: Equatable {
     "Actions"
   }
 
-  public var actionsShortcutLabel: String {
-    CommandPaletteShortcuts.actions.displayLabel
+  public var actionsShortcutKeys: [String] {
+    ShortcutDisplayLabel.keys(for: CommandPaletteShortcuts.actions.shortcut)
   }
 }
 
@@ -220,39 +216,37 @@ public struct CommandPaletteActionListRow: Equatable, Identifiable {
   public let isSelected: Bool
 }
 
-enum CommandPaletteListLayout {
-  static let rowHeight: CGFloat = 42
-  static let resultsViewportHeight: CGFloat = 420
-  static let mainPageStep = pageStep(
-    viewportHeight: resultsViewportHeight,
-    rowHeight: rowHeight
-  )
-
-  static func pageStep(viewportHeight: CGFloat, rowHeight: CGFloat) -> Int {
-    max(1, Int(floor(viewportHeight / rowHeight)) - 1)
-  }
-}
-
 enum CommandPaletteActionListLayout {
-  static let paletteWidth: CGFloat = 650
-  static let paletteMaxHeight: CGFloat = 522
+  static let paletteWidth: CGFloat = 700
+  static let paletteMaxHeight: CGFloat = CommandPaletteListLayout.paletteHeight
   static let panelWidth: CGFloat = 360
-  static let panelMaxHeight: CGFloat = 185
-  static let topInset: CGFloat = 287
-  static let bottomBarHeight: CGFloat = 42
-  static let bottomBarGap: CGFloat = 8
+  /// Distance from the palette bottom to the top of the floating pills.
+  static let pillsClearance: CGFloat =
+    CommandPaletteListLayout.pillBottomInset + CommandPaletteListLayout.pillHeight
+  static let pillsGap: CGFloat = 8
   static let trailingInset: CGFloat = 14
   static let cornerRadius: CGFloat = 14
   static let borderLineWidth: CGFloat = 1
-  static let titleBandHeight: CGFloat = 30
+  static let titleBandHeight = CommandPaletteListLayout.sectionHeaderHeight
   static let visibleActionRowCount = 3
-  static let actionRowHeight: CGFloat = 38
+  static let actionRowHeight = CommandPaletteListLayout.rowHeight
   static let actionsVerticalPadding: CGFloat = 6
   static let searchFieldHeight: CGFloat = 34
-  static let searchFontSize: CGFloat = 14
+  static let searchFontSize: CGFloat = 13
   static let rowHighlightHorizontalInset: CGFloat = 10
   static let rowHighlightCornerRadius: CGFloat = 8
   static let usesGlassEffect = true
+
+  /// Title band, action rows, divider and search field.
+  static var panelMaxHeight: CGFloat {
+    titleBandHeight + actionsViewportHeight + CommandPaletteListLayout.dividerHeight
+      + searchFieldHeight
+  }
+
+  /// The panel ends just above the pills.
+  static var topInset: CGFloat {
+    paletteMaxHeight - pillsClearance - pillsGap - panelMaxHeight
+  }
 
   static var leadingInset: CGFloat {
     paletteWidth - panelWidth - trailingInset
@@ -279,8 +273,12 @@ public struct CommandPaletteOverlay: View {
 
   public var body: some View {
     ZStack { paletteContent }
-      .background(CommandPaletteKeyboardHost(controller: controller))
+      .background(CommandPaletteKeyboardHost(controller: controller, hints: hints))
+      .onChange(of: controller.isOpen) { hints.reset() }
+      .onChange(of: controller.isActionListOpen) { hints.reset() }
   }
+
+  private var hints: CommandPaletteNumberHints { .shared }
 
   @ViewBuilder
   private var paletteContent: some View {
@@ -294,7 +292,7 @@ public struct CommandPaletteOverlay: View {
 
           GlassEffectContainer {
             ZStack(alignment: .topTrailing) {
-              CommandPalettePanel(controller: controller)
+              CommandPalettePanel(controller: controller, hints: hints)
                 .frame(width: CommandPaletteActionListLayout.paletteWidth)
                 // While the action list owns input, the root panel counts as outside it.
                 .background { if !controller.isActionListOpen { CommandPaletteSurface() } }
@@ -349,7 +347,7 @@ private struct CommandPaletteActionListPanel: View {
   var body: some View {
     VStack(spacing: 0) {
       Text(model.capturedTitle)
-        .font(AppChromeStyle.labelFont(size: 12, weight: .regular))
+        .font(AppChromeStyle.labelFont(size: 11, weight: .regular))
         .foregroundStyle(AppChromeStyle.secondaryText)
         .lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -365,7 +363,7 @@ private struct CommandPaletteActionListPanel: View {
               } label: {
                 HStack {
                   Text(row.title)
-                    .font(AppChromeStyle.titleFont(size: 14, weight: .regular))
+                    .font(AppChromeStyle.titleFont(size: 13, weight: .regular))
                     .lineLimit(1)
 
                   Spacer(minLength: 12)
@@ -461,34 +459,40 @@ private struct CommandPaletteActionListPanel: View {
 
 private struct CommandPalettePanel: View {
   @Bindable var controller: CommandPaletteController
+  let hints: CommandPaletteNumberHints
 
   var body: some View {
     VStack(spacing: 0) {
-      CommandPaletteSearchField(
-        text: $controller.query,
-        focusRequestToken: controller.parentSearchFocusRequestToken,
-        isFocusActive: controller.isOpen && !controller.isActionListOpen,
-        onTextChange: controller.updateQuery,
-        onSubmit: controller.runSelected,
-        onEscape: controller.close,
-        onNavigation: { intent in
-          controller.moveSelection(intent, pageStep: CommandPaletteListLayout.mainPageStep)
-        },
-        onActions: controller.openActionList
-      )
-      .frame(height: 58)
-      .padding(.horizontal, 18)
+      HStack(spacing: 10) {
+        Image(systemName: "magnifyingglass")
+          .font(.system(size: 13, weight: .regular))
+          .foregroundStyle(AppChromeStyle.secondaryText)
+
+        CommandPaletteSearchField(
+          text: $controller.query,
+          focusRequestToken: controller.parentSearchFocusRequestToken,
+          isFocusActive: controller.isOpen && !controller.isActionListOpen,
+          onTextChange: controller.updateQuery,
+          onSubmit: controller.runSelected,
+          onEscape: controller.close,
+          onNavigation: { intent in
+            controller.moveSelection(intent, pageStep: CommandPaletteListLayout.mainPageStep)
+          },
+          onActions: controller.openActionList,
+          onRunRow: { controller.runRow(at: $0) }
+        )
+      }
+      .frame(height: CommandPaletteListLayout.searchFieldHeight)
+      .padding(.horizontal, 16)
 
       Divider()
 
-      CommandPaletteRows(model: controller.renderModel) { indexedRow in
+      CommandPaletteRows(model: controller.renderModel, showsNumberHints: hints.isVisible && !controller.isActionListOpen) { indexedRow in
         controller.runRow(at: indexedRow.index, renderedRowID: indexedRow.id)
       }
-
-      Divider()
-
-      CommandPaletteBottomBar(model: controller.renderModel)
-        .frame(height: 42)
+    }
+    .overlay(alignment: .bottom) {
+      CommandPalettePills(model: controller.renderModel)
     }
     .background {
       RoundedRectangle(cornerRadius: 20, style: .continuous)
@@ -500,137 +504,72 @@ private struct CommandPalettePanel: View {
 
 private struct CommandPaletteRows: View {
   let model: CommandPaletteRenderModel
+  let showsNumberHints: Bool
   let onRun: (CommandPaletteIndexedRow) -> Void
+  @State private var scrollPosition = ScrollPosition()
+  @State private var scrollOffset: CGFloat = 0
 
   var body: some View {
-    ScrollViewReader { proxy in
-      ScrollView {
-        VStack(alignment: .leading, spacing: 0) {
-          if let message = model.emptyResultsMessage {
-            Text(message)
-              .font(AppChromeStyle.labelFont(size: 13, weight: .regular))
-              .foregroundStyle(AppChromeStyle.secondaryText)
-              .frame(maxWidth: .infinity)
-              .padding(.vertical, 24)
-          }
-          ForEach(model.indexedSections, id: \.title) { section in
-            Text(section.title)
-              .font(AppChromeStyle.labelFont(size: 12, weight: .regular))
-              .foregroundStyle(AppChromeStyle.secondaryText)
-              .padding(.horizontal, 16)
-              .padding(.top, 12)
-              .padding(.bottom, 6)
-
-            ForEach(section.rows) { indexedRow in
-              Button {
-                onRun(indexedRow)
-              } label: {
-                CommandPaletteRow(
-                  row: indexedRow.row,
-                  isSelected: indexedRow.index == model.selectedIndex
-                )
-              }
-              .buttonStyle(.plain)
-              .id(indexedRow.id)
-            }
-          }
-        }
-        .padding(.vertical, 6)
-      }
-      .frame(maxHeight: CommandPaletteListLayout.resultsViewportHeight)
-      .onAppear {
-        scrollToSelectedRow(with: proxy)
-      }
-      .onChange(of: model.selectionScrollRequest) {
-        scrollToSelectedRow(with: proxy, animated: model.selectionScrollMotion.isAnimated)
-      }
-    }
-  }
-
-  private func scrollToSelectedRow(with proxy: ScrollViewProxy, animated: Bool = false) {
-    guard let rowID = model.selectedRowID else {
-      return
-    }
-    if animated {
-      withAnimation(.easeOut(duration: 0.12)) {
-        proxy.scrollTo(rowID)
-      }
-    } else {
-      proxy.scrollTo(rowID)
-    }
-  }
-}
-
-private struct CommandPaletteRow: View {
-  let row: RootSearchRow
-  let isSelected: Bool
-
-  var body: some View {
-    HStack(spacing: 12) {
-      VStack(alignment: .leading, spacing: 2) {
-        Text(row.title)
-          .font(AppChromeStyle.titleFont(size: 14, weight: .regular))
-          .lineLimit(1)
-
-        if let subtitle = row.subtitle {
-          Text(subtitle)
-            .font(AppChromeStyle.bodyFont(size: 12))
+    ScrollView {
+      VStack(alignment: .leading, spacing: 0) {
+        if let message = model.emptyResultsMessage {
+          Text(message)
+            .font(AppChromeStyle.labelFont(size: 13, weight: .regular))
             .foregroundStyle(AppChromeStyle.secondaryText)
-            .lineLimit(1)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 24)
         }
+        ForEach(model.indexedSections, id: \.title) { section in
+          Text(section.title)
+            .font(AppChromeStyle.labelFont(size: 11, weight: .regular))
+            .foregroundStyle(AppChromeStyle.secondaryText)
+            .padding(.horizontal, CommandPaletteListLayout.rowHighlightHorizontalInset + 10)
+            .frame(
+              maxWidth: .infinity, minHeight: CommandPaletteListLayout.sectionHeaderHeight,
+              maxHeight: CommandPaletteListLayout.sectionHeaderHeight, alignment: .leading)
+
+          ForEach(section.rows) { indexedRow in
+            Button {
+              onRun(indexedRow)
+            } label: {
+              CommandPaletteRow(
+                row: indexedRow.row,
+                isSelected: indexedRow.index == model.selectedIndex,
+                showsNumberHints: showsNumberHints,
+                numberHint: indexedRow.index < 9 ? indexedRow.index + 1 : nil
+              )
+            }
+            .buttonStyle(.plain)
+          }
+        }
+        // Lets the last row scroll clear of the floating pills.
+        Color.clear.frame(height: CommandPaletteListLayout.pillBand)
       }
-
-      Spacer(minLength: 12)
-
-      Text(row.typeLabel)
-        .font(AppChromeStyle.labelFont(size: 13, weight: .regular))
-        .foregroundStyle(AppChromeStyle.secondaryText)
-        .lineLimit(1)
+      .padding(.top, CommandPaletteListLayout.listTopPadding)
     }
-    .padding(.horizontal, 16)
-    .frame(height: CommandPaletteListLayout.rowHeight)
-    .background(isSelected ? AppChromeStyle.selectedFill : Color.clear)
+    .scrollPosition($scrollPosition)
+    .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, offset in
+      scrollOffset = offset
+    }
+    .frame(maxHeight: CommandPaletteListLayout.resultsViewportHeight)
+    .onAppear { revealSelectedRow(animated: false) }
+    .onChange(of: model.selectionScrollRequest) {
+      revealSelectedRow(animated: model.selectionScrollMotion.isAnimated)
+    }
   }
-}
 
-private struct CommandPaletteBottomBar: View {
-  let model: CommandPaletteRenderModel
-
-  var body: some View {
-    HStack(spacing: 12) {
-      if let feedback = model.feedback {
-        Text(feedback)
-          .font(AppChromeStyle.bodyFont(size: 12))
-          .foregroundStyle(AppChromeStyle.secondaryText)
-          .lineLimit(1)
-      }
-
-      Spacer()
-
-      if model.selectedRow != nil {
-        Text(model.bottomPrimaryActionTitle)
-          .font(AppChromeStyle.labelFont(size: 13, weight: .regular))
-          .lineLimit(1)
-      }
-
-      if let shortcut = model.bottomShortcutLabel {
-        Text(shortcut)
-          .font(AppChromeStyle.bodyFont(size: 12, weight: .regular))
-          .foregroundStyle(AppChromeStyle.secondaryText)
-          .lineLimit(1)
-      }
-
-      if model.showsActionsAffordance {
-        Divider()
-          .frame(height: 18)
-
-        Text(model.actionsAffordanceLabel)
-          .font(AppChromeStyle.labelFont(size: 13, weight: .regular))
-        Text(model.actionsShortcutLabel)
-          .font(AppChromeStyle.bodyFont(size: 12, weight: .regular))
-          .foregroundStyle(AppChromeStyle.secondaryText)
-      }
+  private func revealSelectedRow(animated: Bool) {
+    guard model.selectedRow != nil else { return }
+    let target = CommandPaletteListLayout.scrollOffset(
+      revealing: model.selectedIndex,
+      sectionRowCounts: model.indexedSections.map(\.rows.count),
+      currentOffset: scrollOffset
+    )
+    guard target != scrollOffset else { return }
+    if animated {
+      withAnimation(.easeOut(duration: 0.12)) { scrollPosition.scrollTo(y: target) }
+    } else {
+      scrollPosition.scrollTo(y: target)
     }
-    .padding(.horizontal, 16)
   }
 }
