@@ -47,7 +47,7 @@ struct RuntimeLaunchFoundationAssembly {
 enum RuntimeLaunchFoundationComposition {
   static func makePrelude(inputs: RuntimeLaunchInputs) -> RuntimeLaunchPreludeAssembly {
     let traceRecorder =
-      inputs.core.runtimeTraceRecorder ?? defaultRuntimeTraceRecorder()
+      inputs.core.runtimeTraceRecorder ?? AppDiagnosticsBootstrap.runtimeTraceRecorder()
     return RuntimeLaunchPreludeAssembly(
       traceRecorder: traceRecorder,
       localPortDiscoveryStore: LocalPortDiscoveryStore(
@@ -127,12 +127,6 @@ enum RuntimeLaunchFoundationComposition {
       startupRestoreApplication: startupRestoreApplication,
       workspaceStoreReference: WorkspaceStoreReference(connection: .local(inputs.core.localServer)),
       surfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry()
-    )
-  }
-
-  private static func defaultRuntimeTraceRecorder() -> RuntimeTraceRecorder {
-    RuntimeTraceRecorder(
-      writer: RuntimeTraceFileWriter(traceURL: AppDiagnosticsBootstrap.runtimeTraceURL())
     )
   }
 
