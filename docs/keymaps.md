@@ -35,6 +35,27 @@ The schema checks the static file contract. Ibudo still checks shortcut syntax, 
 
 This is a small example, not a replacement for your existing map. Use an action string when no required payload is needed. For parameterized actions, start with `["", {}]` and request completion inside the first string, then inside the payload object. `null` disables the shortcut in that context.
 
+## Palette scopes
+
+A scope narrows the command palette to one kind of result. Typing the start of a scope's name in the palette (two letters or more) offers it as the first row; press Tab or Enter to enter it, and Esc or Backspace on an empty query to leave. Each scope also has an action that opens the palette already inside it, so it can have a key binding. These work only while the palette is closed.
+
+| Action | Opens |
+| --- | --- |
+| `palette.scope.files` | Files |
+| `palette.scope.commands` | Commands |
+| `palette.scope.branches` | Branches |
+
+New keymap files bind them under a `Find` leader group. Esc closes a palette opened this way. Existing keymap files are not changed; add the lines you want:
+
+```jsonc
+"<leader> f": { "group": "Find" },
+"<leader> f f": "palette.scope.files",
+"<leader> f c": "palette.scope.commands",
+"<leader> f b": "palette.scope.branches"
+```
+
+A scope without data has no row, but its binding still opens it and the empty list says why (for example, Branches outside a git repository).
+
 ## Existing files
 
 To enable in-file discovery for an existing array-root file, wrap the entire existing array in an object with `$schema` and `keymap`, as above. Preserve all your groups, bindings, and comments. `$schema` is optional for Ibudo itself and is used only by your editor; Ibudo never fetches it. A `$schema` property inside a group or a top-of-file comment does not establish the document schema in the tested JSON language server.

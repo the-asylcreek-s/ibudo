@@ -29,6 +29,24 @@ struct EffectiveShortcutMapSwiftPMTests {
   }
 
   @Test
+  func defaultKeymapResolvesTheFindLeaderSequences() throws {
+    let result = EffectiveShortcutMap.build(
+      keymap: .defaults,
+      registry: try ActionRegistry.builtIns()
+    )
+
+    expectEqual(result.diagnostics, [])
+    expectEqual(result.conflictDiagnostics, [])
+    for (key, actionID) in [
+      ("f", "palette.scope.files"), ("c", "palette.scope.commands"), ("b", "palette.scope.branches"),
+    ] {
+      expectEqual(
+        result.map.leaderBinding(for: LeaderSequence(keys: ["f", key]), in: .workspace)?.actionID,
+        ActionID(actionID))
+    }
+  }
+
+  @Test
   func defaultKeymapResolvesNewWorkspaceTabShortcut() throws {
     let result = EffectiveShortcutMap.build(
       keymap: .defaults,

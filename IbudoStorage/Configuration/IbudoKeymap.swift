@@ -1,7 +1,28 @@
 import IbudoCore
 
 extension IbudoKeymap {
-  public static let defaults = IbudoKeymap(bindings: [
+  /// Leader sequences sit with the other Workspace entries so the written template reads back identically.
+  public static let defaults: IbudoKeymap = {
+    var keymap = regularDefaults
+    var entries = keymap.bindingEntries
+    let lastWorkspace = entries.lastIndex { $0.context == .workspace } ?? entries.endIndex - 1
+    entries.insert(
+      contentsOf: [("f", "palette.scope.files"), ("c", "palette.scope.commands"),
+        ("b", "palette.scope.branches")
+      ].map { key, action in
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace, sequence: LeaderSequence(keys: ["f", key]),
+            value: .action(ActionID(action), payload: [:])))
+      }, at: lastWorkspace + 1)
+    keymap.bindingEntries = entries
+    keymap.leaderGroups = [
+      LeaderKeymapGroup(context: .workspace, sequence: LeaderSequence(keys: ["f"]), name: "Find")
+    ]
+    return keymap
+  }()
+
+  private static let regularDefaults = IbudoKeymap(bindings: [
     KeymapBinding(
       context: .workspace, shortcut: Shortcut("cmd-p"),
       value: .action("command_palette.open", payload: [:])),

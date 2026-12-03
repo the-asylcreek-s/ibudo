@@ -379,7 +379,9 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
     let cases: [(label: String, event: NSEvent, defersToHost: Bool)] = [
       ("Command-Q", keyEvent(characters: "q", modifierFlags: [.command], keyCode: 12), true),
       ("Command-comma", keyEvent(characters: ",", modifierFlags: [.command], keyCode: 43), true),
-      ("Control-comma", keyEvent(characters: ",", modifierFlags: [.control], keyCode: 43), false),
+      // The default leader: it starts the default `<leader> f` sequences, so the host owns it.
+      ("Control-comma", keyEvent(characters: ",", modifierFlags: [.control], keyCode: 43), true),
+      ("Control-period", keyEvent(characters: ".", modifierFlags: [.control], keyCode: 47), false),
     ]
 
     for testCase in cases {
