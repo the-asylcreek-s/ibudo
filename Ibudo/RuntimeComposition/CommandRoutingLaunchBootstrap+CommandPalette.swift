@@ -667,6 +667,9 @@ private final class GitBranchPaletteObservation {
     } onChange: {
       Task { @MainActor [self] in
         let currentValue = value(model: currentModel())
+        if !trackedValue.isOpen, currentValue.isOpen {
+          Task { await runtimeReference.runtime?.refreshGitForOpenPalette() }
+        }
         if trackedValue.isOpen,
           currentValue.isOpen,
           trackedValue.branchInputsDiffer(from: currentValue)

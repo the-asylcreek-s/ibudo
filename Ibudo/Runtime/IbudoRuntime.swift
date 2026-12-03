@@ -713,6 +713,26 @@ extension IbudoRuntime {
     }
   }
 
+  /// Palette git rows read the repo captured at open, so a refresh swaps the fresh repo state into
+  /// the open palette. Forwarded palettes rebuild their context on every search and repaint from
+  /// the store's own update notification.
+  func refreshGitForOpenPalette() async {
+    switch workspaceServices {
+    case .local:
+      guard let opened = commandPaletteController.openedContext,
+        await gitRuntimeCoordinator.refreshForPalette(
+          context: opened, reconcile: { [weak self] in await self?.reconcileGitFocusedRepoRuntime() })
+      else { return }
+      guard let opened = commandPaletteController.openedContext else { return }
+      commandPaletteController.refreshResultsIfOpen(
+        updatingRepo: gitRuntimeCoordinator.actionContextWithRepoContext(opened).repo)
+    case .forwarded(let graph):
+      await graph.git?.refreshForPalette()
+    case .unavailable:
+      break
+    }
+  }
+
   func selectGitRepository(_ repositoryID: GitRepositoryID, context: ActionContextSnapshot) async {
     guard let tabID = context.workspaceTab?.id,
       let model = gitFocusedRepoRuntimeStore.model(for: tabID),

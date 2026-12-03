@@ -153,26 +153,23 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       let projection = graph.git?.store.currentActionGitHubProjection(context: captured)
     else { return [] }
     let dispatcher = ActionDispatcher(registry: graph.actionRegistry)
-    let actions = GitHubActionRootSearchSource(
+    return Self.githubRows(
+      projection: projection, idPrefix: "github:\(graph.serverID)", context: context,
+      availability: dispatcher.availability)
+  }
+
+  static func githubRows(
+    projection: GitFocusedRepoGitHubProjection, idPrefix: String, context: RootSearchContext,
+    availability: @escaping @Sendable (ActionRequest, ActionContextSnapshot) -> ActionAvailability
+  ) -> [RootSearchRow] {
+    let source = GitHubActionRootSearchSource(
       repositoryTargetID: projection.repositoryTargetID,
       currentPullRequestTargetID: projection.currentPullRequestTargetID,
-      availability: dispatcher.availability)
+      availability: availability)
     let list = projection.repository.flatMap { $0.lists[$0.selectedList]?.value } ?? []
-    let pullRequests: [RootSearchRow] = list.compactMap { summary in
-      let action: ActionID = "github.open_pull_request"
-      guard let target = projection.pullRequestTargetIDs[summary.id] else { return nil }
-      let payload: [String: ActionPayload] = ["target_id": .string(target)]
-      guard dispatcher.availability(ActionRequest(id: action, payload: payload), context: captured)
-        == .available
-      else { return nil }
-      return RootSearchRow(
-        id: "github:\(graph.serverID):\(target)", kind: .action,
-        title: "#\(summary.id.number) \(summary.title)", subtitle: "Pull request",
-        category: "GitHub", typeLabel: "Pull Request", actionID: action, context: .gitPanel,
-        primaryAction: RootSearchAction(title: "Open", actionID: action, payload: payload, enabled: true),
-        secondaryActions: [])
-    }
-    return actions.rows(context: context) + pullRequests
+    return source.rows(context: context)
+      + source.pullRequestRows(
+        list, targetIDs: projection.pullRequestTargetIDs, idPrefix: idPrefix, context: context)
   }
 
   func sourceIdentity() -> CommandPaletteSourceIdentity {
@@ -584,13 +581,11 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       let projection = inputs.runtimeReference.runtime?.gitFocusedRepoRuntimeStore
         .currentActionGitHubProjection(context: capturedContext)
     else { return [] }
-    return GitHubActionRootSearchSource(
-      repositoryTargetID: projection.repositoryTargetID,
-      currentPullRequestTargetID: projection.currentPullRequestTargetID,
+    return Self.githubRows(
+      projection: projection, idPrefix: "github:local", context: searchContext,
       availability: { request, context in
         trace.commandRoutingRuntime.dispatcher.availability(request, context: context)
-      }
-    ).rows(context: searchContext)
+      })
   }
 
   func finishSearchSpan(

@@ -15,6 +15,7 @@ final class GitRuntimeCoordinator {
 
   private var latestFocusedContext: ActionContextSnapshot?
   private var repositoryRecheck: (tabID: WorkspaceTabID, task: Task<Void, Never>)?
+  private var paletteRefreshInFlight = false
   private let workspaceStore: WorkspaceStore
   let gitFocusedRepoRuntimeStore: GitFocusedRepoRuntimeStore
   private let refreshCoordinator: GitRefreshCoordinator
@@ -177,21 +178,45 @@ final class GitRuntimeCoordinator {
       presentedSlices: presentedSlices
     )
     guard let currentContext = latestFocusedContext else { return }
-    if didResolveNewContext,
-      gitFocusedRepoRuntimeStore.sidebarDemand(context: currentContext) == nil,
+    if didResolveNewContext {
+      _ = await refreshWithoutVisiblePanel(context: currentContext)
+    }
+  }
+
+  /// Nothing observes `git add` or `git init` while the Git panel is hidden, so each palette open
+  /// re-checks once. A refresh still running from an earlier open is not stacked. Returns whether
+  /// anything was refreshed.
+  func refreshForPalette(
+    context: ActionContextSnapshot, reconcile: @MainActor () async -> Void
+  ) async -> Bool {
+    guard !paletteRefreshInFlight, gitFocusedRepoRuntimeStore.usesCoordinatedRefresh,
+      let tabID = context.workspaceTab?.id
+    else { return false }
+    paletteRefreshInFlight = true
+    defer { paletteRefreshInFlight = false }
+    if gitFocusedRepoRuntimeStore.model(for: tabID)?.requestRepositoryRecheck() == true {
+      await reconcile()
+      return true
+    }
+    return await refreshWithoutVisiblePanel(context: context)
+  }
+
+  /// One-shot branch and working-tree refresh for a resolved repo whose panel is not demanding it.
+  private func refreshWithoutVisiblePanel(context: ActionContextSnapshot) async -> Bool {
+    guard gitFocusedRepoRuntimeStore.sidebarDemand(context: context) == nil,
       let oneShot = gitFocusedRepoRuntimeStore.sidebarDemand(
-        context: currentContext,
+        context: context,
         requiresVisiblePanel: false
       ),
       case .sidebar(let receipt) = oneShot.source
-    {
-      await refreshCoordinator.submitImmediate(
-        repositoryID: oneShot.repositoryID,
-        trigger: .context,
-        slices: [.branch, .workingTree],
-        consumerReceipts: [.sidebar(receipt)]
-      )
-    }
+    else { return false }
+    await refreshCoordinator.submitImmediate(
+      repositoryID: oneShot.repositoryID,
+      trigger: .context,
+      slices: [.branch, .workingTree],
+      consumerReceipts: [.sidebar(receipt)]
+    )
+    return true
   }
 
   /// Nothing reports a folder becoming a repository (`git init` from any app, or in a parent),

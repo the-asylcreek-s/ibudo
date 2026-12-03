@@ -30,11 +30,19 @@ public struct GitHubActionRootSearchSource: Sendable {
         row(
           title: "Create Pull Request", actionID: "github.open_create_pull_request_modal",
           payload: ["target_id": .string(repositoryTargetID)], context: context))
+      rows.append(
+        row(
+          title: "Cancel Pull Request Checkout", actionID: "github.cancel_checkout",
+          payload: ["target_id": .string(repositoryTargetID)], context: context))
     }
     if let currentPullRequestTargetID {
       rows.append(
         row(
           title: "Open Current Pull Request", actionID: "github.open_pull_request",
+          payload: ["target_id": .string(currentPullRequestTargetID)], context: context))
+      rows.append(
+        row(
+          title: "Copy Current Pull Request URL", actionID: "github.copy_pull_request_url",
           payload: ["target_id": .string(currentPullRequestTargetID)], context: context))
       rows.append(
         row(
@@ -51,6 +59,30 @@ public struct GitHubActionRootSearchSource: Sendable {
           payload: ["target_id": .string(currentPullRequestTargetID)], context: context))
     }
     return rows.compactMap { $0 }
+  }
+
+  /// One "Open" row per pull request in the loaded list, identical for local and forwarded workspaces.
+  public func pullRequestRows(
+    _ pullRequests: [GitHubPullRequestSummary],
+    targetIDs: [GitHubPullRequestID: String],
+    idPrefix: String,
+    context: RootSearchContext
+  ) -> [RootSearchRow] {
+    guard context.activeContexts.contains(.gitPanel) else { return [] }
+    let action: ActionID = "github.open_pull_request"
+    return pullRequests.compactMap { summary in
+      guard let target = targetIDs[summary.id] else { return nil }
+      let payload: [String: ActionPayload] = ["target_id": .string(target)]
+      guard availability(ActionRequest(id: action, payload: payload), context.capturedActionContext)
+        == .available
+      else { return nil }
+      return RootSearchRow(
+        id: "\(idPrefix):\(target)", kind: .action,
+        title: "#\(summary.id.number) \(summary.title)", subtitle: "Pull request",
+        category: "GitHub", typeLabel: "Pull Request", actionID: action, context: .gitPanel,
+        primaryAction: RootSearchAction(title: "Open", actionID: action, payload: payload, enabled: true),
+        secondaryActions: [])
+    }
   }
 
   private func row(

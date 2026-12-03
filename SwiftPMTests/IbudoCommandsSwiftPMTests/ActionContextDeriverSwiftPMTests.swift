@@ -46,6 +46,41 @@ struct ActionContextDeriverSwiftPMTests {
   }
 
   @Test
+  func paletteOffersGitWhereverTheFocusedPaneIsInARepoButKeymapRoutingDoesNot() throws {
+    let repo = RepoActionContext(root: "/work/repo")
+    let pane = PaneActionContext(id: "pane-1", index: 0, kind: .terminal, title: "Pane")
+    func snapshot(repo: RepoActionContext?, panel: PanelModeID?) -> ActionContextSnapshot {
+      ActionContextSnapshot(
+        workspaceTab: Self.tab, selectedPane: pane, activePanelMode: panel, repo: repo)
+    }
+
+    let inRepo = snapshot(repo: repo, panel: nil)
+    #expect(ActionContextDeriver.paletteContexts(for: inRepo).contains(.gitPanel))
+    #expect(!ActionContextDeriver.activeContexts(for: inRepo).contains(.gitPanel))
+    #expect(ActionContextDeriver.paletteContexts(for: snapshot(repo: repo, panel: .files)).contains(.gitPanel))
+
+    let outsideRepo = snapshot(repo: nil, panel: nil)
+    #expect(!ActionContextDeriver.paletteContexts(for: outsideRepo).contains(.gitPanel))
+
+    let panelAndRepo = snapshot(repo: repo, panel: .git)
+    #expect(
+      ActionContextDeriver.paletteContexts(for: panelAndRepo)
+        == ActionContextDeriver.activeContexts(for: panelAndRepo))
+  }
+
+  @Test
+  func gitAndGitHubDescriptorsAreListedInThePaletteInsideARepoWithoutTheGitPanel() throws {
+    let registry = try ActionRegistry.builtIns()
+    let ids: [ActionID] = ["git.refresh", "git.stage_all", "git.commit", "github.refresh_pull_requests"]
+    let contexts = ActionContextDeriver.paletteContexts(
+      for: ActionContextSnapshot(workspaceTab: Self.tab, repo: RepoActionContext(root: "/work/repo")))
+    for id in ids {
+      let descriptor = try #require(registry.descriptor(for: id))
+      #expect(contexts.contains(descriptor.context), "\(id.rawValue) hidden in a repo")
+    }
+  }
+
+  @Test
   func paneGenericActionsAreActiveForEveryPaneKind() throws {
     let registry = try ActionRegistry.builtIns()
     let ids: [ActionID] = [

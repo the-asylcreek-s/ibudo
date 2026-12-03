@@ -208,6 +208,13 @@ final class ForwardedGitRuntime {
     }
   }
 
+  func refreshForPalette() async {
+    guard let graph, isCurrent else { return }
+    _ = await coordinator.refreshForPalette(context: graph.actionContext()) { [weak self] in
+      await self?.reconcile()
+    }
+  }
+
   private func reconcile() async {
     guard let graph, isCurrent, !Task.isCancelled else { return }
     let context = graph.actionContext()

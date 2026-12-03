@@ -15,6 +15,16 @@ public enum ActionContextDeriver {
     return contexts
   }
 
+  /// Palette-only: git and GitHub actions are offered wherever the focused pane is in a repo.
+  /// Keymap routing keeps using `activeContexts`, so "GitPanel" bindings stay panel-scoped.
+  public static func paletteContexts(for context: ActionContextSnapshot) -> [ActionContext] {
+    var contexts = activeContexts(for: context)
+    if context.repo != nil, !contexts.contains(.gitPanel) {
+      contexts.append(.gitPanel)
+    }
+    return contexts
+  }
+
   private static func appendPaneContext(
     from paneKind: PaneKind?, to contexts: inout [ActionContext]
   ) {
