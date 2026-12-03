@@ -148,6 +148,26 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
         == true)
   }
 
+  func testRemotePaletteRemotesScopeListsTheOwnersRemotes() async throws {
+    let fixture = try await makeLocalGitFixture()
+    await fixture.remote.publishTrackingBranch()
+    let graph = try fixture.activateRemote()
+    assertSuccess(graph.dispatch(ActionRequest(id: "workspace_tab.toggle_git_sidebar")))
+    try await waitUntil { graph.actionContext().repo?.root == "/repo" }
+    let viewer = fixture.runtime
+    let palette = viewer.commandPaletteController
+    defer { if palette.isOpen { palette.close() } }
+
+    assertSuccess(viewer.actionDispatcher.dispatch(
+      ActionRequest(id: "palette.scope.remotes"),
+      context: viewer.activeActionContext(focusedWindowID: "main-window")))
+    XCTAssertEqual(palette.activeScope?.id, "remotes")
+    try await waitUntil { palette.flatRows.contains { $0.kind == .gitRemote } }
+    XCTAssertEqual(palette.flatRows.map(\.title), ["origin"])
+    XCTAssertEqual(palette.flatRows.first?.primaryAction.actionID, "git.fetch")
+    XCTAssertEqual(palette.flatRows.first?.primaryAction.payload, ["remote": .string("origin")])
+  }
+
   func testForwardedGitHubInvalidatesOldTargetsAndGatesMissingCapabilities() async throws {
     let methods = ServerGitHubService.listMethods
     let fixture = try await makeLocalGitFixture(githubMethods: methods)

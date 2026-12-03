@@ -39,7 +39,7 @@ public struct GitHistoryRootSearchSource: Sendable {
   {
     let entry = target.entry
     let id: ActionID = "git.open_commit_diff"
-    let payload: [String: ActionPayload] = ["target": .string(target.id)]
+    let payload: [String: ActionPayload] = ["target_id": .string(target.id)]
     let shortHash = entry.shortHash ?? String(entry.hash.prefix(7))
     return RootSearchRow(
       id: "git-commit:\(repositoryID.root):\(entry.hash)", kind: .gitCommit,

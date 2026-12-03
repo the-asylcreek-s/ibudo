@@ -679,6 +679,7 @@ targets:
           - RuntimeLaunchTraceIsolationTests.swift
           - RuntimeLaunchBootstrapTests+CommandPalette.swift
           - RuntimeLaunchBootstrapTests+CommandPaletteBranches.swift
+          - RuntimeLaunchBootstrapTests+CommandPaletteGitScopes.swift
           - CommandPaletteRootSearchEvaluatorTests.swift
           - CommandPaletteGitBranchCacheTests.swift
           - RuntimeLaunchBootstrapTests+CommandPaletteRelease.swift
@@ -1038,6 +1039,7 @@ targets:
       - IbudoTests/RuntimeLaunchTraceIsolationTests.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+CommandPalette.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+CommandPaletteBranches.swift
+      - IbudoTests/RuntimeLaunchBootstrapTests+CommandPaletteGitScopes.swift
       - IbudoTests/CommandPaletteRootSearchEvaluatorTests.swift
       - IbudoTests/CommandPaletteGitBranchCacheTests.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+CommandPaletteRelease.swift

@@ -158,6 +158,9 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     return Self.githubRows(
       projection: projection, idPrefix: "github:\(graph.serverID)", context: context,
       availability: dispatcher.availability)
+      + Self.gitScopeRows(
+        model: graph.git?.store.currentActionModel(context: captured), kinds: activeScopeKinds,
+        context: context, availability: dispatcher.availability)
   }
 
   static func githubRows(
@@ -622,14 +625,19 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     searchContext: RootSearchContext
   ) -> [RootSearchRow] {
     guard searchContext.activeContexts.contains(.gitPanel),
-      let projection = inputs.runtimeReference.runtime?.gitFocusedRepoRuntimeStore
-        .currentActionGitHubProjection(context: capturedContext)
+      let store = inputs.runtimeReference.runtime?.gitFocusedRepoRuntimeStore,
+      let projection = store.currentActionGitHubProjection(context: capturedContext)
     else { return [] }
+    let availability: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionAvailability = {
+      request, context in
+      trace.commandRoutingRuntime.dispatcher.availability(request, context: context)
+    }
     return Self.githubRows(
       projection: projection, idPrefix: "github:local", context: searchContext,
-      availability: { request, context in
-        trace.commandRoutingRuntime.dispatcher.availability(request, context: context)
-      })
+      availability: availability)
+      + Self.gitScopeRows(
+        model: store.currentActionModel(context: capturedContext), kinds: activeScopeKinds,
+        context: searchContext, availability: availability)
   }
 
   func finishSearchSpan(

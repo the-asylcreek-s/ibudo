@@ -21,7 +21,7 @@ struct GitScopeRootSearchSourcesSwiftPMTests {
     #expect(row.title == "WIP on login")
     #expect(row.primaryAction.actionID == "git.open_stash_diff")
     #expect(row.secondaryActions.map(\.actionID) == ["git.apply_stash", "git.pop_stash", "git.drop_stash"])
-    #expect(([row.primaryAction] + row.secondaryActions).allSatisfy { $0.payload == ["target": .string("stash-target")] })
+    #expect(([row.primaryAction] + row.secondaryActions).allSatisfy { $0.payload == ["target_id": .string("stash-target")] })
   }
 
   @Test
@@ -38,7 +38,7 @@ struct GitScopeRootSearchSourcesSwiftPMTests {
     #expect(row.kind == .gitCommit)
     #expect(row.subtitle == "bbbbbbb · Ada")
     #expect(row.primaryAction.actionID == "git.open_commit_diff")
-    #expect(row.primaryAction.payload == ["target": .string("commit-target")])
+    #expect(row.primaryAction.payload == ["target_id": .string("commit-target")])
     #expect(row.secondaryActions.isEmpty)
   }
 

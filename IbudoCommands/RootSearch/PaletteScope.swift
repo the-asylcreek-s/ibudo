@@ -82,6 +82,29 @@ public enum PaletteScopes {
       actionID: "palette.scope.branches", kinds: [.gitBranch],
       placeholder: "Search branches…", emptyText: "No matching branches",
       unavailableReason: { $0.hasRepository ? nil : "Not in a git repository" }),
+    // Git scopes: rows come from the focused repository (the owner's, in a forwarded workspace).
+    PaletteScope(
+      id: "pull_requests", title: "Pull requests", symbol: "arrow.triangle.pull",
+      actionID: "palette.scope.pull_requests", kinds: [.pullRequest],
+      placeholder: "Search pull requests…", emptyText: "No pull requests",
+      unavailableReason: { $0.hasGitHubRepository ? nil : "Not in a GitHub repository" },
+      loads: .pullRequests),
+    PaletteScope(
+      id: "stash", title: "Stash", symbol: "tray.full", actionID: "palette.scope.stash",
+      kinds: [.gitStash], placeholder: "Search stashes…", emptyText: "No stashes",
+      unavailableReason: { $0.hasRepository ? nil : "Not in a git repository" },
+      loads: .gitHistory),
+    PaletteScope(
+      id: "history", title: "Git history", symbol: "clock.arrow.circlepath",
+      actionID: "palette.scope.history", kinds: [.gitCommit], placeholder: "Search commits…",
+      emptyText: "No commits", unavailableReason: { $0.hasRepository ? nil : "Not in a git repository" },
+      loads: .gitHistory),
+    PaletteScope(
+      id: "remotes", title: "Remotes", symbol: "cloud", actionID: "palette.scope.remotes",
+      kinds: [.gitRemote], placeholder: "Search remotes…", emptyText: "No matching remotes",
+      unavailableReason: {
+        !$0.hasRepository ? "Not in a git repository" : $0.remoteCount == 0 ? "No remotes configured" : nil
+      }),
   ]
 
   public static func scope(id: String) -> PaletteScope? {

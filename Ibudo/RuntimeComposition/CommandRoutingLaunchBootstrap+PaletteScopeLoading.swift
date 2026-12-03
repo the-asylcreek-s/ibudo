@@ -46,3 +46,40 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     }
   }
 }
+
+@MainActor
+extension CommandRoutingLaunchBootstrap.ControllerBuilder {
+  /// Stash, commit and remote rows of the open scope. They exist only inside their scope, so the
+  /// root list never carries them. The model is the viewer's own or, in a forwarded workspace, the owner's.
+  static func gitScopeRows(
+    model: GitFocusedRepoRuntimeModel?, kinds: Set<RootSearchResultKind>?,
+    context: RootSearchContext,
+    availability: @escaping @Sendable (ActionRequest, ActionContextSnapshot) -> ActionAvailability
+  ) -> [RootSearchRow] {
+    guard let kinds, let model, let resolved = model.state.resolvedContext else { return [] }
+    var rows: [RootSearchRow] = []
+    if kinds.contains(.gitStash) {
+      rows += GitStashRootSearchSource(
+        repositoryID: resolved.repositoryID,
+        targets: model.nativeStashTargets.map { GitStashSearchTarget(id: $0.id, entry: $0.entry) },
+        availability: availability
+      ).rows(context: context)
+    }
+    if kinds.contains(.gitCommit) {
+      rows += GitHistoryRootSearchSource(
+        repositoryID: resolved.repositoryID,
+        targets: model.nativeHistoryTargets.map {
+          GitHistorySearchTarget(id: $0.id, entry: $0.entry)
+        },
+        availability: availability
+      ).rows(context: context)
+    }
+    if kinds.contains(.gitRemote), let snapshot = resolved.snapshot {
+      rows += GitRemoteRootSearchSource(
+        repositoryID: resolved.repositoryID, remotes: snapshot.configuredRemoteNames,
+        upstreamRemote: snapshot.branch.upstreamRemoteName, availability: availability
+      ).rows(context: context)
+    }
+    return rows
+  }
+}

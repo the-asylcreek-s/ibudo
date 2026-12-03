@@ -38,7 +38,7 @@ public struct GitStashRootSearchSource: Sendable {
     -> RootSearchRow
   {
     let entry = target.entry
-    let payload: [String: ActionPayload] = ["target": .string(target.id)]
+    let payload: [String: ActionPayload] = ["target_id": .string(target.id)]
     func action(_ title: String, _ id: ActionID) -> RootSearchAction {
       RootSearchAction(
         title: title, actionID: id, payload: payload,
