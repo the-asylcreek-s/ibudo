@@ -186,13 +186,58 @@ final class RuntimeLaunchBootstrapGitRemoteSyncDispatchTests: XCTestCase {
     XCTAssertEqual(result, .unavailable(GitRemoteSyncActionHandlers.staleContext()))
   }
 
-  private func makeSetup() async throws -> RemoteSyncDispatchSetup {
+  func testExplicitFetchRemoteOverridesUpstreamButPullKeepsItsRefusal() async throws {
+    let setup = try await makeSetup(extraRemotes: ["backup"])
+    defer { try? FileManager.default.removeItem(at: setup.repository) }
+    let origin = try GitRemoteName("origin")
+    let backup = try GitRemoteName("backup")
+    let resolve = { (id: ActionID, remote: String) in
+      setup.runtime.gitRuntimeCoordinator.resolveRemoteSyncAction(
+        ActionRequest(id: id, payload: ["remote": .string(remote)]), context: setup.actionContext)
+    }
+
+    XCTAssertEqual(resolve("git.fetch", "backup"), .accepted(.fetch(backup)))
+    XCTAssertEqual(resolve("git.fetch", "origin"), .accepted(.fetch(origin)))
+    XCTAssertEqual(
+      resolve("git.fetch", "gone"), .rejected(GitRemoteSyncActionHandlers.remoteNotConfigured()))
+    XCTAssertEqual(
+      resolve("git.pull", "backup"), .rejected(GitRemoteSyncActionHandlers.remoteNotConfigured()))
+  }
+
+  func testDispatchAdmitsFetchOfAConfiguredRemoteOtherThanTheUpstream() async throws {
+    let setup = try await makeSetup(extraRemotes: ["backup"])
+    defer { try? FileManager.default.removeItem(at: setup.repository) }
+    let origin = try GitRemoteName("origin")
+    let backup = try GitRemoteName("backup")
+    let workflow = GitRemoteSyncWorkflowCoordinator(
+      execute: { _, _, _, _ in
+        GitRemoteSyncServiceResult(
+          commandStartDisposition: .notStarted, outcome: .stale,
+          diagnosticCode: "git_remote_stale", diagnosticMessage: "Stale.",
+          localRefreshEffect: nil)
+      }, currentGeneration: { _ in setup.context.contextGeneration },
+      refresh: { _, _ in .acceptedUnchanged })
+    let coordinator = actionCoordinator(
+      setup,
+      authorityProvider: FixedGitRemoteSyncAuthority(
+        authority: authority(setup, remotes: [origin, backup], upstream: setup.upstream)),
+      workflow: workflow)
+
+    let result = await coordinator.dispatchRemoteSyncAction(
+      .fetch(backup), context: setup.actionContext)
+    await workflow.waitForIdle()
+
+    XCTAssertEqual(result, .succeeded)
+  }
+
+  private func makeSetup(extraRemotes: [String] = []) async throws -> RemoteSyncDispatchSetup {
     let repository = try makeGitRepository()
     let runtime = try makeRuntime(defaultTerminalCWD: repository.path)
     await runtime.reconcileGitFocusedRepoRuntime()
     let context = try resolvedContext(in: runtime)
     let model = try focusedGitModel(in: runtime)
     let origin = try GitRemoteName("origin")
+    let remotes = try [origin] + extraRemotes.map { try GitRemoteName($0) }
     let objectID = try GitObjectID(String(repeating: "a", count: 40))
     let trackingObjectID = try GitObjectID(String(repeating: "b", count: 40))
     let trackingRef = try GitFullRef("refs/remotes/origin/main")
@@ -220,7 +265,8 @@ final class RuntimeLaunchBootstrapGitRemoteSyncDispatchTests: XCTestCase {
               upstreamRemoteFullRef: try GitFullRef("refs/heads/main"),
               upstreamTrackingFullRef: trackingRef,
               upstreamTrackingObjectID: trackingObjectID),
-            branches: branches, configuredRemoteNames: [origin],
+            branches: branches,
+            configuredRemoteNames: remotes,
             availability: GitRepositoryAvailability(state: .available)))))
     return RemoteSyncDispatchSetup(
       repository: repository, runtime: runtime, context: context,
