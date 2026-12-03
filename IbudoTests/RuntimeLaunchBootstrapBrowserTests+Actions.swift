@@ -600,6 +600,19 @@ extension RuntimeLaunchBootstrapBrowserTests {
     XCTAssertEqual(webView.backCount, 1)
   }
 
+  func testBrowserPaneActionRejectsTerminalKeyboardOwnerWithBrowserPaneSelected() throws {
+    let runtime = try Self.runtime()
+    let terminal = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.paneContents.first)
+    _ = try prepareBrowserPane(in: runtime)
+    var context = runtime.currentActionContext()
+    context.keyboardOwnerPane = PaneActionContext(
+      id: terminal.id, index: 0, kind: .terminal, title: "Shell")
+
+    XCTAssertUnavailableDiagnostic(
+      runtime.actionDispatcher.dispatch(ActionRequest(id: "browser.back"), context: context),
+      "browser_target_not_browser")
+  }
+
   func testBrowserPaneActionsRejectStaleWrongKindAndTabMismatch() throws {
     let runtime = try Self.runtime()
     let terminal = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.paneContents.first)

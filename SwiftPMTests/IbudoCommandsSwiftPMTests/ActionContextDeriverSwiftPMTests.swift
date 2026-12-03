@@ -39,6 +39,21 @@ struct ActionContextDeriverSwiftPMTests {
   }
 
   @Test
+  func keyboardOwnerDecidesThePaneKindOverTheSelectedPane() {
+    let browser = PaneActionContext(id: "browser-1", index: 1, kind: .browser, title: "Browser")
+    let terminal = PaneActionContext(id: "terminal-1", index: 0, kind: .terminal, title: "Shell")
+    func contexts(owner: PaneActionContext?) -> [ActionContext] {
+      ActionContextDeriver.activeContexts(
+        for: ActionContextSnapshot(
+          workspaceTab: Self.tab, keyboardOwnerPane: owner, selectedPane: browser))
+    }
+
+    #expect(contexts(owner: terminal) == [.terminalPane, .pane, .workspaceTab, .workspace])
+    #expect(!contexts(owner: terminal).contains(.browserPane))
+    #expect(contexts(owner: nil) == [.browserPane, .pane, .workspaceTab, .workspace])
+  }
+
+  @Test
   func panelContextStaysAfterPaneContexts() {
     #expect(
       Self.contexts(selected: .diff, panel: .files)

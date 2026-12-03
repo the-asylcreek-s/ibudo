@@ -104,6 +104,34 @@ extension CommandRoutingLaunchBootstrapTests {
         item, runtime: runtime.commandRoutingRuntime, context: browserContext))
   }
 
+  func testBrowserViewMenuIgnoresSelectedBrowserPaneWithoutKeyboardOwner() throws {
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in })
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "browser.open_url", payload: ["url": .string("first.example")]),
+      context: runtime.currentActionContext())
+    var context = runtime.currentActionContext()
+    context.keyboardOwnerPane = nil
+    XCTAssertEqual(context.selectedOrCurrentPane?.kind, PaneKind.browser)
+
+    // The refusal happens before dispatch, so nothing can reach the web view.
+    let actionIDs: [ActionID] = ["browser.back", "browser.reload"]
+    for actionID in actionIDs {
+      let item = try XCTUnwrap(
+        AppShellViewMenuDescriptor.paneOperations.first { $0.actionID == actionID })
+      XCTAssertFalse(
+        IbudoApp.isViewMenuActionAvailable(item, runtime: runtime.commandRoutingRuntime, context: context))
+      XCTAssertEqual(
+        IbudoApp.dispatchViewMenuAction(item, context: context, runtime: runtime.commandRoutingRuntime),
+        ActionDispatchResult.unavailable(
+          ActionUnavailable(
+            reason: "Focus a browser pane first.", diagnosticCode: "browser_target_missing")))
+    }
+  }
+
   func testViewMenuAvailabilitySnapshotResolvesActionContextOnce() throws {
     let runtime = try CommandRoutingLaunchBootstrap.runtime(
       configuration: bootstrapResult(keymap: .defaults)
