@@ -269,10 +269,13 @@ final class FileSearchRuntimeStore {
       {
         searchCurrentRootIfInactive(tabID: workspaceTabID, root: root, query: model.query)
       }
-      if wantedRoots.contains(WantedRoot(root)),
-        returnedFromInactiveRoot || snapshotReconciler.shouldRebuild(status: snapshot.status)
-      {
-        enqueueRebuildKeepingStaleRecords(root: root, model: model, reason: "reconcile")
+      if wantedRoots.contains(WantedRoot(root)) {
+        if returnedFromInactiveRoot || snapshotReconciler.shouldRebuild(status: snapshot.status) {
+          enqueueRebuildKeepingStaleRecords(root: root, model: model, reason: "reconcile")
+        }
+      } else if returnedFromInactiveRoot {
+        // Changes while the root was inactive went unwatched; a loaded index must not stay current.
+        markUnwantedRootStale(model: model, current: root, reason: "reconcile")
       }
     }
   }

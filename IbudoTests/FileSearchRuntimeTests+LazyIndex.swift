@@ -149,6 +149,40 @@ extension FileSearchRuntimeTests {
     await harness.waitForScanCount(1)
   }
 
+  func testReturningToAnUnrequestedRootMarksTheLoadedIndexStaleWithoutScanning() async throws {
+    let harness = FileSearchRuntimeHarness()
+    let rootContext = try fileTreeRootContext(rootPath: "/workspace")
+    harness.storedSnapshots["/workspace"] = try storedSnapshot(
+      root: rootContext,
+      status: .ready(FileSearchIndexSummary(indexedCount: 1)),
+      records: [searchRecord(rootPath: "/workspace", path: "/workspace/Old.swift")])
+    let store = harness.store()
+    await store.reconcileSelectedTab(
+      context: actionContext(),
+      fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+      liveTabIDs: ["tab-1"])
+    XCTAssertEqual(
+      store.currentRootSnapshot(for: "tab-1")?.status,
+      .ready(FileSearchIndexSummary(indexedCount: 1)))
+
+    // Changes while the root is inactive are not watched.
+    await store.reconcileSelectedTab(
+      context: actionContext(workspaceTabID: "tab-2", paneContentID: "pane-2"),
+      fileTreePanelState: nil, liveTabIDs: ["tab-1", "tab-2"])
+    await store.reconcileSelectedTab(
+      context: actionContext(),
+      fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+      liveTabIDs: ["tab-1", "tab-2"])
+    await harness.drain()
+
+    let scans = await harness.scanStartRootPaths()
+    let staleRoots = await harness.staleRootPaths()
+    let snapshot = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1"))
+    XCTAssertEqual(scans, [])
+    XCTAssertEqual(staleRoots, ["/workspace"])
+    XCTAssertEqual(snapshot.status, .stale(FileSearchIndexSummary(indexedCount: 1)))
+  }
+
   func testFileChangeOnARootWithNoIndexDoesNothing() async throws {
     let harness = FileSearchRuntimeHarness()
     let rootContext = try fileTreeRootContext(rootPath: "/workspace")
