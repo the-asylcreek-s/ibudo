@@ -10,6 +10,40 @@ import XCTest
 @testable import IbudoAppShell
 
 extension CommandRoutingLaunchBootstrapTests {
+  func testDefaultPaneFocusBindingFiresFromFocusedDiffPaneButNotFromNativeTextInput() throws {
+    let previousCoordinator = AppShellRouteContextProvider.focusTransitionCoordinator
+    AppShellRouteContextProvider.focusTransitionCoordinator = nil
+    AppShellRouteContextProvider.isCommandPaletteOpen = { false }
+    AppShellRouteContextProvider.isComposerFocused = { false }
+    defer { AppShellRouteContextProvider.focusTransitionCoordinator = previousCoordinator }
+
+    let pane = PaneActionContext(id: "diff-1", index: 0, kind: .diff, title: "Diff")
+    let actionContext = ActionContextSnapshot(
+      workspaceTab: WorkspaceTabContext(id: "tab-1", index: 0, title: "Tab"),
+      keyboardOwnerPane: pane, selectedPane: pane, deliveryTargetPane: pane)
+    let router = ShortcutRouter(
+      map: EffectiveShortcutMap.build(
+        keymap: .defaults, registry: try ActionRegistry.builtIns()
+      ).map)
+    let event = keyEvent(
+      characters: "\u{F703}", modifierFlags: [.command, .option], keyCode: 124)
+    let keyEvent = ShortcutKeyEvent(shortcut: Shortcut("cmd-option-right"), isTextInput: false)
+
+    func decision(firstResponder: NSResponder?) -> ShortcutRouteDecision {
+      router.route(
+        keyEvent,
+        context: AppShellRouteContextProvider.routeContext(
+          for: event, currentActionContext: { actionContext },
+          firstResponder: firstResponder, focusedWindowID: nil))
+    }
+
+    guard case .dispatch(let request, _) = decision(firstResponder: nil) else {
+      return XCTFail("Cmd-Option-Right must dispatch from a focused Diff pane")
+    }
+    XCTAssertEqual(request.id, "pane.focus_right")
+    XCTAssertEqual(decision(firstResponder: NSTextView()), .appKitPassthrough)
+  }
+
   func testRouteContextDiagnosticsRecordNativeInputOwnershipFacts() throws {
     var recordedAttributes: [String: RuntimeTraceAttributeValue]?
     let firstResponder = MarkedNativeInputResponder()

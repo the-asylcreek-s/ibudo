@@ -6,10 +6,6 @@ extension BuiltInActions {
     "name": ActionPayloadField(.string, required: false)
   ])
 
-  private static let workspaceIDPayloadSchema = ActionPayloadSchema(fields: [
-    "workspace_id": ActionPayloadField(.string)
-  ])
-
   private static let workspaceSelectionPayloadSchema = ActionPayloadSchema(fields: [
     "workspace_id": ActionPayloadField(.string),
     "server": ActionPayloadField(.string, required: false),
@@ -18,6 +14,7 @@ extension BuiltInActions {
   private static let workspaceRenamePayloadSchema = ActionPayloadSchema(fields: [
     "name": ActionPayloadField(.string),
     "workspace_id": ActionPayloadField(.string),
+    "server": ActionPayloadField(.string, required: false),
   ])
 
   static func workspaceActionDescriptors(
@@ -55,11 +52,20 @@ extension BuiltInActions {
         handler: actions.rename
       ),
       descriptor(
+        id: "workspace.open_rename_modal",
+        title: "Rename Workspace…",
+        category: .workspace,
+        context: .workspace,
+        payloadSchema: workspaceSelectionPayloadSchema,
+        availability: actions.openRenameModalAvailability,
+        handler: actions.openRenameModal
+      ),
+      descriptor(
         id: "workspace.delete",
         title: "Delete Workspace",
         category: .workspace,
         context: .workspace,
-        payloadSchema: workspaceIDPayloadSchema,
+        payloadSchema: workspaceSelectionPayloadSchema,
         sideEffects: [.mutatesSession],
         requiresConfirmation: false,
         availability: actions.deleteAvailability,

@@ -158,6 +158,7 @@ public enum KeymapBindingEntry: Equatable, Sendable {
 public enum KeymapContext: String, CaseIterable, Sendable {
   case workspace = "Workspace"
   case workspaceTab = "WorkspaceTab"
+  case pane = "Pane"
   case terminalPane = "TerminalPane"
   case sshPane = "SshPane"
   case browserPane = "BrowserPane"
@@ -169,6 +170,12 @@ public enum KeymapContext: String, CaseIterable, Sendable {
   case composer = "Composer"
   case settings = "Settings"
   case commandPalette = "CommandPalette"
+
+  /// Bindings in overlapping contexts can fire for the same key.
+  public func overlaps(_ other: KeymapContext) -> Bool {
+    self == other || self == .workspace || other == .workspace
+      || self == .workspaceTab || other == .workspaceTab
+  }
 }
 
 public struct Shortcut: Equatable, Hashable, Sendable {

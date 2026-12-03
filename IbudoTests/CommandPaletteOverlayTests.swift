@@ -281,7 +281,7 @@ final class CommandPaletteOverlayTests: XCTestCase {
       "arrow.up.doc")
     XCTAssertEqual(
       CommandPaletteRowIcon.symbol(
-        for: RootSearchRowFixture.action(actionID: "git.diff.refresh", actionCategory: .git)),
+        for: RootSearchRowFixture.action(actionID: "git.diff_pane.refresh", actionCategory: .git)),
       "arrow.clockwise")
     XCTAssertEqual(
       CommandPaletteRowIcon.symbol(
@@ -320,7 +320,7 @@ final class CommandPaletteOverlayTests: XCTestCase {
       CommandPaletteRowIcon.categorySymbol(.ssh), PaneKind.sshTerminal.symbolName)
     XCTAssertEqual(
       CommandPaletteRowIcon.symbol(
-        for: RootSearchRowFixture.action(actionID: "git.diff.next_file", actionCategory: .git)),
+        for: RootSearchRowFixture.action(actionID: "git.diff_pane.next_file", actionCategory: .git)),
       PaneKind.diff.symbolName)
     XCTAssertEqual(
       CommandPaletteRowIcon.symbol(

@@ -11,17 +11,20 @@ struct WorkspaceSwitcherView: View {
   @State private var isHovered = false
   @State private var renameItem: WorkspaceSwitcherItem?
   @State private var renameText = ""
+  let renameIntent: WorkspaceRenameIntentState?
 
   init(
     model: WorkspaceSwitcherModel,
     dispatchRemoteAction: (
       (WorkspaceSwitcherAction, ActionDispatchConfirmation) -> ActionDispatchResult
     )? = nil,
+    renameIntent: WorkspaceRenameIntentState? = nil,
     dispatchAction: @escaping (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult
   ) {
     self.model = model
     self.dispatchAction = dispatchAction
     self.dispatchRemoteAction = dispatchRemoteAction
+    self.renameIntent = renameIntent
   }
 
   var body: some View {
@@ -58,16 +61,19 @@ struct WorkspaceSwitcherView: View {
       WorkspaceSwitcherMenu(
         model: model,
         activate: activate,
-        rename: { item in
-          renameItem = item
-          renameText = item.name
-          state.beginRename(item)
-        },
+        rename: beginRename,
         delete: { item in
           dispatchDelete(item.id, graphID: item.graphID, confirmation: .none)
         },
         dismiss: { state.isPopoverPresented = false }
       )
+    }
+    .onChange(of: renameIntent?.requested, initial: true) { _, requested in
+      guard let requested else { return }
+      renameIntent?.clear()
+      if let item = model.items.first(where: { $0.id == requested && !$0.isDefault }) {
+        beginRename(item)
+      }
     }
     .sheet(item: $renameItem) { item in
       VStack(spacing: 12) {
@@ -139,6 +145,12 @@ struct WorkspaceSwitcherView: View {
     case .retry, .rename, .delete:
       break
     }
+  }
+
+  private func beginRename(_ item: WorkspaceSwitcherItem) {
+    renameItem = item
+    renameText = item.name
+    state.beginRename(item)
   }
 
   private func submitRename(_ item: WorkspaceSwitcherItem) {

@@ -456,6 +456,16 @@ final class DiffRuntimeCoordinator: DiffPaneSharedRefreshRuntime {
       succeeded = model.invokeSelectedFileAction(.stage)
     case .unstageSelectedFile:
       succeeded = model.invokeSelectedFileAction(.unstage)
+    case .stageAll, .unstageAll:
+      let stages = action == .stageAll
+      if let message = model.startNativeStageAll(stages) {
+        return .failed(
+          gitMutationFailure(
+            stages ? "git.diff_pane.stage_all" : "git.diff_pane.unstage_all", message))
+      }
+      succeeded = true
+    case .revertAll(let confirmed):
+      return revertAll(confirmed: confirmed, in: model)
     case .navigate(let target):
       succeeded = model.navigate(target)
     }
@@ -465,6 +475,27 @@ final class DiffRuntimeCoordinator: DiffPaneSharedRefreshRuntime {
         ActionUnavailable(
           reason: "The Diff action is unavailable for the current pane state.",
           diagnosticCode: "diff_action_unavailable"))
+  }
+
+  /// The first dispatch returns the confirmation prompt; the confirmed one reverts through the pane's own provider.
+  private func revertAll(confirmed: Bool, in model: DiffPaneRuntimeModel) -> DiffPaneActionResult {
+    let actionID: ActionID = "git.diff_pane.revert_all"
+    guard let identity = try? model.currentNativeActionIdentity(),
+      let support = nativeDiffSupport(identity: identity), support.canMutate
+    else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "The Diff action is unavailable for the current pane state.",
+          diagnosticCode: "diff_action_unavailable"))
+    }
+    guard let selection = GitSidebarRevertSelection.make(context: support.context) else {
+      return .failed(gitMutationFailure(actionID, GitSidebarRevertSelection.refusal))
+    }
+    guard confirmed else { return .requiresConfirmation(selection.prompt) }
+    if let message = support.provider.revert?(support.context, selection.files) {
+      return .failed(gitMutationFailure(actionID, message))
+    }
+    return .succeeded
   }
 
   func diffPaneActionAvailability(

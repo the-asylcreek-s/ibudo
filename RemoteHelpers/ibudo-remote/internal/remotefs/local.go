@@ -119,13 +119,26 @@ func LocalSearch(ctx context.Context, path string, count, depth, milliseconds in
 	started := time.Now()
 	reasons := map[string]bool{}
 	stopped := false
-	var walk func(string, int) error
-	walk = func(name string, level int) error {
+	// Breadth-first: a limited index covers every top-level folder before any folder goes deep.
+	type queued struct {
+		name   string
+		level  int
+		ignore *ignoreStack
+	}
+	global := globalIgnoreSet()
+	queue := []queued{{".", 0, containingIgnoreStack(canonical, global)}}
+	scan := func(entry queued) error {
+		name, level, ignore := entry.name, entry.level, entry.ignore
 		f, err := openLocalDirectory(root, name)
 		if err != nil {
 			return err
 		}
 		defer f.Close()
+		directory := filepath.Join(canonical, name)
+		if level > 0 && pathExists(filepath.Join(directory, ".git")) {
+			ignore = repositoryIgnoreStack(directory, global)
+		}
+		ignore = ignore.withGitignore(directory)
 		for {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -167,6 +180,10 @@ func LocalSearch(ctx context.Context, path string, count, depth, milliseconds in
 					result.Skipped++
 					continue
 				}
+				if ignore.isIgnored(child.Name(), info.IsDir()) {
+					result.Skipped++
+					continue
+				}
 				relative := filepath.Join(name, child.Name())
 				absolute := filepath.Join(path, relative)
 				if !validPath(absolute) {
@@ -182,12 +199,7 @@ func LocalSearch(ctx context.Context, path string, count, depth, milliseconds in
 				result.Records = append(result.Records, LocalSearchRecord{absolute, metadata(info).Kind, info.Size(), float64(info.ModTime().UnixNano()) / 1e9})
 				result.Depth = max(result.Depth, level+1)
 				if info.IsDir() {
-					if e := walk(relative, level+1); e != nil {
-						result.Skipped++
-					}
-				}
-				if stopped {
-					return nil
+					queue = append(queue, queued{relative, level + 1, ignore.entering(child.Name())})
 				}
 			}
 			if err == io.EOF {
@@ -195,8 +207,13 @@ func LocalSearch(ctx context.Context, path string, count, depth, milliseconds in
 			}
 		}
 	}
-	if err := walk(".", 0); err != nil {
-		return result, errorCode(err)
+	for i := 0; i < len(queue) && !stopped; i++ {
+		if err := scan(queue[i]); err != nil {
+			if i == 0 || ctx.Err() != nil {
+				return result, errorCode(err)
+			}
+			result.Skipped++
+		}
 	}
 	result.Elapsed = time.Since(started).Milliseconds()
 	for _, reason := range []string{"depth", "recordCount", "elapsedTime"} {

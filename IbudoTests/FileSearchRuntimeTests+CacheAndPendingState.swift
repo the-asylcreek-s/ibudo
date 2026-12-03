@@ -35,7 +35,7 @@ extension FileSearchRuntimeTests {
       root: secondRoot, query: query, records: [secondRecord])
     let store = harness.store()
 
-    await store.reconcileSelectedTab(
+    await store.reconcileAndRequestIndex(
       context: actionContext(localCWD: firstRoot.rootPath),
       fileTreePanelState: FileTreePanelState(rootContext: firstRoot),
       liveTabIDs: ["tab-1"]
@@ -43,7 +43,7 @@ extension FileSearchRuntimeTests {
     store.searchCurrentRoot(tabID: "tab-1", query: query)
     await harness.waitForSearchStartCount(1)
     await harness.drain()
-    await store.reconcileSelectedTab(
+    await store.reconcileAndRequestIndex(
       context: actionContext(localCWD: secondRoot.rootPath),
       fileTreePanelState: FileTreePanelState(rootContext: secondRoot),
       liveTabIDs: ["tab-1"]
@@ -59,7 +59,7 @@ extension FileSearchRuntimeTests {
 
     await harness.suspendSnapshotLoad(rootPath: "/workspace/one")
     let returnToFirst = Task { @MainActor in
-      await store.reconcileSelectedTab(
+      await store.reconcileAndRequestIndex(
         context: actionContext(localCWD: firstRoot.rootPath),
         fileTreePanelState: FileTreePanelState(rootContext: firstRoot),
         liveTabIDs: ["tab-1"]
@@ -86,7 +86,7 @@ extension FileSearchRuntimeTests {
       ["/workspace/one", "/workspace/two", "/workspace/one", "/workspace/one"]
     )
 
-    await store.reconcileSelectedTab(
+    await store.reconcileAndRequestIndex(
       context: actionContext(localCWD: firstRoot.rootPath),
       fileTreePanelState: FileTreePanelState(rootContext: firstRoot),
       liveTabIDs: ["tab-1"]
@@ -139,7 +139,7 @@ extension FileSearchRuntimeTests {
     )
     let store = harness.store()
 
-    await store.reconcileSelectedTab(
+    await store.reconcileAndRequestIndex(
       context: actionContext(paneContentID: "pane-1"),
       fileTreePanelState: FileTreePanelState(rootContext: firstRootContext),
       liveTabIDs: ["tab-1"]
@@ -157,6 +157,7 @@ extension FileSearchRuntimeTests {
       )
     }
     await harness.waitForSnapshotLoadStart(rootPath: "/workspace")
+    store.requestIndex(tabID: "tab-1")
 
     let restored = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1"))
     XCTAssertEqual(restored.root, secondRoot)
@@ -197,7 +198,7 @@ extension FileSearchRuntimeTests {
       root: secondRoot, query: secondQuery, records: [])
     let store = harness.store()
 
-    await store.reconcileSelectedTab(
+    await store.reconcileAndRequestIndex(
       context: actionContext(localCWD: firstRoot.rootPath),
       fileTreePanelState: FileTreePanelState(rootContext: firstRoot),
       liveTabIDs: ["tab-1"]
@@ -205,7 +206,7 @@ extension FileSearchRuntimeTests {
     store.searchCurrentRoot(tabID: "tab-1", query: firstQuery)
     await harness.waitForSearchStartCount(1)
     await harness.drain()
-    await store.reconcileSelectedTab(
+    await store.reconcileAndRequestIndex(
       context: actionContext(localCWD: secondRoot.rootPath),
       fileTreePanelState: FileTreePanelState(rootContext: secondRoot),
       liveTabIDs: ["tab-1"]
@@ -216,7 +217,7 @@ extension FileSearchRuntimeTests {
 
     await harness.suspendSnapshotLoad(rootPath: firstRoot.rootPath)
     let returnToFirst = Task { @MainActor in
-      await store.reconcileSelectedTab(
+      await store.reconcileAndRequestIndex(
         context: actionContext(localCWD: firstRoot.rootPath),
         fileTreePanelState: FileTreePanelState(rootContext: firstRoot),
         liveTabIDs: ["tab-1"]
@@ -259,7 +260,7 @@ extension FileSearchRuntimeTests {
     )
     let store = harness.store()
 
-    await store.reconcileSelectedTab(
+    await store.reconcileAndRequestIndex(
       context: actionContext(localCWD: firstRoot.rootPath),
       fileTreePanelState: FileTreePanelState(rootContext: firstRoot),
       liveTabIDs: ["tab-1"]
@@ -267,13 +268,13 @@ extension FileSearchRuntimeTests {
     store.searchCurrentRoot(tabID: "tab-1", query: query)
     await harness.waitForSearchStartCount(1)
     await harness.drain()
-    await store.reconcileSelectedTab(
+    await store.reconcileAndRequestIndex(
       context: actionContext(localCWD: secondRoot.rootPath),
       fileTreePanelState: FileTreePanelState(rootContext: secondRoot),
       liveTabIDs: ["tab-1"]
     )
     await harness.drain()
-    await store.reconcileSelectedTab(
+    await store.reconcileAndRequestIndex(
       context: actionContext(localCWD: firstRoot.rootPath),
       fileTreePanelState: FileTreePanelState(rootContext: firstRoot),
       liveTabIDs: ["tab-1"]
@@ -322,7 +323,7 @@ extension FileSearchRuntimeTests {
       root: secondRoot, query: query, records: [])
     let store = harness.store()
 
-    await store.reconcileSelectedTab(
+    await store.reconcileAndRequestIndex(
       context: actionContext(localCWD: firstRoot.rootPath),
       fileTreePanelState: FileTreePanelState(rootContext: firstRoot),
       liveTabIDs: ["tab-1"]
@@ -330,7 +331,7 @@ extension FileSearchRuntimeTests {
     store.searchCurrentRoot(tabID: "tab-1", query: query)
     await harness.waitForSearchStartCount(1)
     await harness.drain()
-    await store.reconcileSelectedTab(
+    await store.reconcileAndRequestIndex(
       context: actionContext(localCWD: secondRoot.rootPath),
       fileTreePanelState: FileTreePanelState(rootContext: secondRoot),
       liveTabIDs: ["tab-1"]
@@ -341,7 +342,7 @@ extension FileSearchRuntimeTests {
     harness.throwingSearchRoots.insert(firstRoot.rootPath)
     await harness.suspendSearch(rootPath: firstRoot.rootPath)
     await harness.suspendRebuild(rootPath: firstRoot.rootPath)
-    await store.reconcileSelectedTab(
+    await store.reconcileAndRequestIndex(
       context: actionContext(localCWD: firstRoot.rootPath),
       fileTreePanelState: FileTreePanelState(rootContext: firstRoot),
       liveTabIDs: ["tab-1"]
@@ -373,7 +374,7 @@ extension FileSearchRuntimeTests {
       root: root, query: query, records: [record])
     let store = harness.store()
 
-    await store.reconcileSelectedTab(
+    await store.reconcileAndRequestIndex(
       context: actionContext(),
       fileTreePanelState: FileTreePanelState(rootContext: root),
       liveTabIDs: ["tab-1"]
@@ -399,7 +400,7 @@ extension FileSearchRuntimeTests {
       root: root, status: .ready(FileSearchIndexSummary(indexedCount: 0)))
     emptyHarness.throwingSearchRoots.insert(root.rootPath)
     let emptyStore = emptyHarness.store()
-    await emptyStore.reconcileSelectedTab(
+    await emptyStore.reconcileAndRequestIndex(
       context: actionContext(),
       fileTreePanelState: FileTreePanelState(rootContext: root),
       liveTabIDs: ["tab-1"]
@@ -479,7 +480,7 @@ extension FileSearchRuntimeTests {
       root: firstRoot, query: query, records: [record])
     let store = harness.store()
 
-    await store.reconcileSelectedTab(
+    await store.reconcileAndRequestIndex(
       context: actionContext(
         workspaceTabID: "tab-1", paneContentID: "pane-1", localCWD: firstRoot.rootPath),
       fileTreePanelState: FileTreePanelState(rootContext: firstRoot),
@@ -488,7 +489,7 @@ extension FileSearchRuntimeTests {
     store.searchCurrentRoot(tabID: "tab-1", query: query)
     await harness.waitForSearchStartCount(1)
     await harness.drain()
-    await store.reconcileSelectedTab(
+    await store.reconcileAndRequestIndex(
       context: actionContext(
         workspaceTabID: "tab-2", paneContentID: "pane-2", localCWD: secondRoot.rootPath),
       fileTreePanelState: FileTreePanelState(rootContext: secondRoot),
@@ -500,7 +501,7 @@ extension FileSearchRuntimeTests {
 
     await harness.suspendSnapshotLoad(rootPath: firstRoot.rootPath)
     let returnToFirst = Task { @MainActor in
-      await store.reconcileSelectedTab(
+      await store.reconcileAndRequestIndex(
         context: actionContext(
           workspaceTabID: "tab-1", paneContentID: "pane-1", localCWD: firstRoot.rootPath),
         fileTreePanelState: FileTreePanelState(rootContext: firstRoot),

@@ -269,6 +269,35 @@ extension LocalControlEndpointTests {
     }
   }
 
+  func testServerQualifiedWorkspaceActionsKeepTheirDestinationWorkspace() throws {
+    let fixture = LocalControlEndpointFixture()
+    let bridge = LocalControlDispatchBridge(
+      resolver: LocalControlTargetResolver(
+        workspaceStore: fixture.workspaceStore, identity: fixture.identity
+      ),
+      dispatcher: ActionDispatcher(registry: try ActionRegistry.builtIns())
+    )
+    let address = fixture.address(
+      workspace: "workspace:base",
+      workspaceTab: "tab:tab-one-a",
+      appBootID: fixture.identity.appBootID,
+      contextGeneration: fixture.identity.contextGeneration
+    )
+    let destination: [String: ActionPayload] = [
+      "workspace_id": .string("remote-workspace"), "server": .string("mini"),
+    ]
+    for (id, extra) in [
+      ("workspace.select", [:]), ("workspace.rename", ["name": ActionPayload.string("Renamed")]),
+      ("workspace.delete", [:]),
+    ] as [(ActionID, [String: ActionPayload])] {
+      let result = try bridge.normalizedAction(
+        requestID: nil, address: address, kind: .run,
+        request: ActionRequest(id: id, payload: destination.merging(extra) { $1 })
+      ).get()
+      XCTAssertEqual(result.request.payload["workspace_id"], .string("remote-workspace"), "\(id)")
+    }
+  }
+
   func testStaleRequestFailsBeforeDispatch() {
     let fixture = LocalControlEndpointFixture()
     let bridge = fixture.bridge()

@@ -170,6 +170,38 @@ extension CommandPaletteControllerTests {
     XCTAssertEqual(controller.openedContext?.focusedWindowID, "new")
   }
 
+  func testRepoRefreshKeepsQuerySelectionAndActionList() {
+    let first = Self.row(actionID: "test.first")
+    let second = Self.snippetLikeRow()
+    let commit = Self.row(actionID: "git.commit")
+    var controller: CommandPaletteController!
+    controller = CommandPaletteController(
+      searchRows: { _ in
+        // Fresh repo state adds a row ahead of the one the user selected.
+        let rows = controller.openedContext?.repo?.hasStagedChanges == true
+          ? [commit, first, second] : [first, second]
+        return [RootSearchSection(title: "Results", rows: rows)]
+      },
+      dispatch: { _, _ in .succeeded(ActionDispatchReceipt(actionID: "snippet.copy")) },
+      recordUsage: { _ in }
+    )
+    controller.open(context: ActionContextSnapshot(
+      focusedWindowID: "window", repo: RepoActionContext(root: "/repo")))
+    controller.updateQuery("git")
+    controller.moveSelection(1)
+    XCTAssertEqual(controller.selectedRow?.id, second.id)
+    controller.openActionList()
+
+    controller.refreshResultsIfOpen(
+      updatingRepo: RepoActionContext(root: "/repo", hasStagedChanges: true))
+
+    XCTAssertEqual(controller.query, "git")
+    XCTAssertEqual(controller.flatRows.map(\.id), [commit.id, first.id, second.id])
+    XCTAssertEqual(controller.selectedRow?.id, second.id)
+    XCTAssertTrue(controller.isActionListOpen)
+    XCTAssertEqual(controller.openedContext?.focusedWindowID, "window")
+  }
+
   private func asyncLifecycleController(
     search: PendingCommandPaletteLifecycleSearch,
     onDispatch: @escaping @MainActor (ActionRequest) -> Void = { _ in }

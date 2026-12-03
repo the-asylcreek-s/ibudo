@@ -1,4 +1,5 @@
 import Foundation
+import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
@@ -15,6 +16,11 @@ private struct WorkspaceActionRuntimeContext: @unchecked Sendable {
   func runtime() -> IbudoRuntime? {
     runtimeProvider()
   }
+}
+
+private enum WorkspaceLookup {
+  case found(workspace: WorkspaceRecord, serverID: String)
+  case refused(ActionUnavailable)
 }
 
 private struct WorkspaceActionTarget {
@@ -46,7 +52,9 @@ extension WorkspaceActionHandlers {
       nextAvailability: adjacentAvailability(runtime, offset: 1),
       next: adjacentHandler(runtime, offset: 1, actionID: "workspace.next"),
       previousAvailability: adjacentAvailability(runtime, offset: -1),
-      previous: adjacentHandler(runtime, offset: -1, actionID: "workspace.previous")
+      previous: adjacentHandler(runtime, offset: -1, actionID: "workspace.previous"),
+      openRenameModalAvailability: openRenameModalAvailability(runtime),
+      openRenameModal: openRenameModalHandler(runtime)
     )
   }
 
@@ -154,6 +162,12 @@ extension WorkspaceActionHandlers {
             diagnosticCode: "missing_workspace_name"
           )
         }
+        if let remote = dispatchToRemote(
+          request, runtime: runtime, confirmation: .none,
+          action: { .rename($0, name: name, graphID: $1.id) })
+        {
+          return remote
+        }
 
         switch runtime.renameWorkspace(workspaceID, name: name) {
         case .renamed:
@@ -186,6 +200,12 @@ extension WorkspaceActionHandlers {
         guard let workspaceID = payloadWorkspaceID(in: request) else {
           return missingWorkspaceID(actionID: "workspace.delete")
         }
+        if let remote = dispatchToRemote(
+          request, runtime: runtime, confirmation: confirmation,
+          action: { .delete($0, graphID: $1.id) })
+        {
+          return remote
+        }
 
         return deletionDispatchResult(
           runtime.deleteWorkspace(workspaceID, confirmation: confirmation))
@@ -200,6 +220,12 @@ extension WorkspaceActionHandlers {
       guard let runtime = runtime.runtime() else { return missingRuntime(request) }
       guard let workspaceID = payloadWorkspaceID(in: request) else {
         return missingWorkspaceID(actionID: "workspace.delete")
+      }
+      if let remote = dispatchToRemote(
+        request, runtime: runtime, confirmation: confirmation,
+        action: { .delete($0, graphID: $1.id) })
+      {
+        return remote
       }
       return deletionDispatchResult(
         await runtime.deleteWorkspaceAcknowledged(workspaceID, confirmation: confirmation))
@@ -295,18 +321,96 @@ extension WorkspaceActionHandlers {
         guard let workspaceID = payloadWorkspaceID(in: request) else {
           return .unavailable(missingWorkspaceIDUnavailable())
         }
-        let store: WorkspaceStore
-        let machine = payloadString("server", in: request).map {
-          runtime.remoteServers.workspaceMachine(named: $0)
-        } ?? .local
-        switch machine {
-        case .local: store = runtime.workspaceStore
-        case .remote(let graph): store = graph.workspaceStore
-        case .unavailable(let reason): return .unavailable(reason)
+        switch workspace(workspaceID, request: request, runtime: runtime) {
+        case .refused(let reason): return .unavailable(reason)
+        case .found: return .available
         }
-        return store.workspaces.contains(where: { $0.id == workspaceID })
-          ? .available
-          : .unavailable(workspaceNotFoundUnavailable())
+      }
+    }
+  }
+
+  /// Finds the workspace on the machine named by the request's optional `server`.
+  private static func workspace(
+    _ workspaceID: WorkspaceID, request: ActionRequest, runtime: IbudoRuntime
+  ) -> WorkspaceLookup {
+    let store: WorkspaceStore
+    let serverID: String
+    switch payloadString("server", in: request).map(runtime.remoteServers.workspaceMachine(named:))
+      ?? .local
+    {
+    case .local:
+      store = runtime.workspaceStore
+      serverID = store.workspaceSwitcherModel().local.id
+    case .remote(let graph):
+      store = graph.workspaceStore
+      serverID = graph.serverID
+    case .unavailable(let reason): return .refused(reason)
+    }
+    guard let workspace = store.workspaces.first(where: { $0.id == workspaceID }) else {
+      return .refused(workspaceNotFoundUnavailable())
+    }
+    return .found(workspace: workspace, serverID: serverID)
+  }
+
+  private static func openRenameModalAvailability(
+    _ runtime: WorkspaceActionRuntimeContext
+  ) -> ActionAvailabilityEvaluator {
+    { request, _ in
+      MainActor.assumeIsolated {
+        guard let runtime = runtime.runtime() else {
+          return .unavailable(missingRuntimeUnavailable(request))
+        }
+        guard let workspaceID = payloadWorkspaceID(in: request) else {
+          return .unavailable(missingWorkspaceIDUnavailable())
+        }
+        switch workspace(workspaceID, request: request, runtime: runtime) {
+        case .refused(let reason): return .unavailable(reason)
+        case .found(let workspace, _):
+          return workspace.isDefault ? .unavailable(protectedDefault()) : .available
+        }
+      }
+    }
+  }
+
+  /// The rename sheet belongs to the status-bar switcher, which every main window mounts.
+  private static func openRenameModalHandler(_ runtime: WorkspaceActionRuntimeContext)
+    -> ActionHandler
+  {
+    { request, _, _ in
+      MainActor.assumeIsolated {
+        guard let runtime = runtime.runtime() else { return missingRuntime(request) }
+        guard let workspaceID = payloadWorkspaceID(in: request) else {
+          return missingWorkspaceID(actionID: "workspace.open_rename_modal")
+        }
+        switch workspace(workspaceID, request: request, runtime: runtime) {
+        case .refused(let reason): return .unavailable(reason)
+        case .found(let workspace, let serverID):
+          if workspace.isDefault { return .unavailable(protectedDefault()) }
+          runtime.workspaceRenameIntent.request(
+            ServerResourceReference(serverID: serverID, resourceID: workspaceID.rawValue))
+          return succeeded("workspace.open_rename_modal")
+        }
+      }
+    }
+  }
+
+  /// Dispatches to the owner when the request names a remote machine; nil means act locally.
+  private static func dispatchToRemote(
+    _ request: ActionRequest, runtime: IbudoRuntime, confirmation: ActionDispatchConfirmation,
+    action: (ServerResourceReference, ForwardedWorkspaceGraph) -> WorkspaceSwitcherAction
+  ) -> ActionDispatchResult? {
+    guard let server = payloadString("server", in: request),
+      let workspaceID = payloadWorkspaceID(in: request)
+    else { return nil }
+    switch runtime.remoteServers.workspaceMachine(named: server) {
+    case .local: return nil
+    case .unavailable(let reason): return .unavailable(reason)
+    case .remote(let graph):
+      let target = ServerResourceReference(
+        serverID: graph.serverID, resourceID: workspaceID.rawValue)
+      return RemoteServersRuntime.$actionTarget.withValue(.forwarded(graph)) {
+        runtime.remoteServers.dispatchSwitcherAction(
+          action(target, graph), confirmation: confirmation)
       }
     }
   }
@@ -327,12 +431,11 @@ extension WorkspaceActionHandlers {
         else {
           return .unavailable(invalidWorkspaceName())
         }
-        guard
-          let workspace = runtime.workspaceStore.workspaces.first(where: { $0.id == workspaceID })
-        else {
-          return .unavailable(workspaceNotFoundUnavailable())
+        switch workspace(workspaceID, request: request, runtime: runtime) {
+        case .refused(let reason): return .unavailable(reason)
+        case .found(let workspace, _):
+          return workspace.isDefault ? .unavailable(protectedDefault()) : .available
         }
-        return workspace.isDefault ? .unavailable(protectedDefault()) : .available
       }
     }
   }
@@ -348,12 +451,11 @@ extension WorkspaceActionHandlers {
         guard let workspaceID = payloadWorkspaceID(in: request) else {
           return .unavailable(missingWorkspaceIDUnavailable())
         }
-        guard
-          let workspace = runtime.workspaceStore.workspaces.first(where: { $0.id == workspaceID })
-        else {
-          return .unavailable(workspaceNotFoundUnavailable())
+        switch workspace(workspaceID, request: request, runtime: runtime) {
+        case .refused(let reason): return .unavailable(reason)
+        case .found(let workspace, _):
+          return workspace.isDefault ? .unavailable(protectedDefault()) : .available
         }
-        return workspace.isDefault ? .unavailable(protectedDefault()) : .available
       }
     }
   }

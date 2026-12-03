@@ -85,6 +85,7 @@ public struct WorkspaceNavigationInputs {
   let dispatchRemoteWorkspaceAction:
     (@MainActor (WorkspaceSwitcherAction, ActionDispatchConfirmation) -> ActionDispatchResult)?
   let onTabDragCancelled: @MainActor (WorkspaceID, WorkspaceTabDragCancellation) -> Void
+  let renameIntent: WorkspaceRenameIntentState?
 
   public init(
     switcherModel: @escaping @MainActor () -> WorkspaceSwitcherModel,
@@ -92,11 +93,13 @@ public struct WorkspaceNavigationInputs {
       -> ActionDispatchResult,
     dispatchRemoteWorkspaceAction: (@MainActor (WorkspaceSwitcherAction, ActionDispatchConfirmation)
       -> ActionDispatchResult)? = nil,
+    renameIntent: WorkspaceRenameIntentState? = nil,
     onTabDragCancelled: @escaping @MainActor (WorkspaceID, WorkspaceTabDragCancellation) -> Void
   ) {
     self.switcherModel = switcherModel
     self.dispatchWorkspaceAction = dispatchWorkspaceAction
     self.dispatchRemoteWorkspaceAction = dispatchRemoteWorkspaceAction
+    self.renameIntent = renameIntent
     self.onTabDragCancelled = onTabDragCancelled
   }
 }
@@ -111,12 +114,14 @@ struct StatusBarWorkspaceNavigationView: View {
   var dispatchRemoteWorkspaceAction:
     ((WorkspaceSwitcherAction, ActionDispatchConfirmation) -> ActionDispatchResult)?
   var onDragCancelled: (WorkspaceID, WorkspaceTabDragCancellation) -> Void = { _, _ in }
+  var renameIntent: WorkspaceRenameIntentState?
 
   var body: some View {
     HStack(spacing: 4) {
       WorkspaceSwitcherView(
         model: workspaceSwitcherModel,
         dispatchRemoteAction: dispatchRemoteWorkspaceAction,
+        renameIntent: renameIntent,
         dispatchAction: dispatchWorkspaceAction
       )
 

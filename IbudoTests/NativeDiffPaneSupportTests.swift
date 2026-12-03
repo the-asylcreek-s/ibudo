@@ -35,6 +35,25 @@ final class NativeDiffPaneSupportTests: XCTestCase {
     XCTAssertNotNil(model.lastSafeDocument?.fileRail?.rows.first?.stageActionID)
   }
 
+  func testBulkActionsFollowTheWorkingTreeAndStageEverything() async throws {
+    let fixture = try await Fixture()
+    defer { fixture.close() }
+    let model = fixture.model
+    XCTAssertTrue(model.isActionAvailable(.stageAll))
+    XCTAssertTrue(model.isActionAvailable(.revertAll))
+    XCTAssertFalse(model.isActionAvailable(.unstageAll), "Nothing is staged yet")
+
+    XCTAssertNil(model.startNativeStageAll(true))
+    XCTAssertFalse(model.isActionAvailable(.stageAll), "A bulk mutation is already running")
+    try await fixture.wait {
+      model.mutationTasks.isEmpty && model.nativeMutationOperationID == nil && model.presentationState == .ready
+        && !model.isActionAvailable(.stageAll)
+    }
+    XCTAssertEqual(try fixture.git(["diff", "--", "Value.txt"]), "")
+    XCTAssertFalse(model.isActionAvailable(.revertAll), "Nothing is left unstaged")
+    XCTAssertTrue(model.isActionAvailable(.unstageAll))
+  }
+
   func testChangedHunkFailureLeavesIndexUntouchedAndPublishesFailure() async throws {
     let fixture = try await Fixture()
     defer { fixture.close() }
@@ -589,7 +608,7 @@ final class NativeDiffPaneSupportTests: XCTestCase {
     var deliveryDiagnostics: [String] = []
 
     func makeSession(paneID: String) -> any DiffRendererRuntimeSession {
-      let session = NativeDiffPaneSession(paneID: paneID, intentConsumer: self,
+      let session = NativeDiffPaneSession(paneID: paneID, intentConsumer: self, dispatch: unavailableDiffDispatch,
         supportProvider: { [weak self] identity in
           guard let self else { return nil }
           let support = self.model?.nativeSupport(identity: identity, conflictStore: self.conflictStore) { _, _, _ in nil }

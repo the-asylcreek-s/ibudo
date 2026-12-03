@@ -46,6 +46,30 @@ struct LocalFileSearchIndexServiceSwiftPMTests {
     #expect(fileSystem.yieldedChildNameCount(for: "/tmp/project") == 4)
   }
 
+  @Test
+  func limitedScanKeepsShallowFilesFromEverySubtree() async throws {
+    let root = "/tmp/project"
+    let fileSystem = FakeFileSearchFileSystem(rootPath: root)
+    fileSystem.addDirectory(root)
+    for subtree in ["a", "b"] {
+      fileSystem.addDirectory("\(root)/\(subtree)")
+      fileSystem.addFile("\(root)/\(subtree)/top.txt")
+      fileSystem.addDirectory("\(root)/\(subtree)/sub")
+      for index in 0..<30 {
+        fileSystem.addFile("\(root)/\(subtree)/sub/deep-\(String(format: "%02d", index)).txt")
+      }
+    }
+    let service = LocalFileSearchIndexService(fileSystem: fileSystem)
+
+    let result = await service.rebuild(
+      try Self.request(rootPath: root, budget: FileSearchScannerBudget(maxRecordCount: 10))
+    )
+
+    let paths = Set(result.records.map(\.relativePath))
+    #expect(paths.isSuperset(of: ["a/top.txt", "b/top.txt"]))
+    #expect(result.summary.limitReasons == [.recordCount])
+  }
+
   @Test(arguments: [false, true])
   func depthBudgetStopsAfterFirstChildNameWithoutVisitingDescendants(useFiles: Bool)
     async throws

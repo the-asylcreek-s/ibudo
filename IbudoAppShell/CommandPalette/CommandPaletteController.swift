@@ -72,7 +72,7 @@ public final class CommandPaletteController {
       validateActionList()
     }
   }
-  public private(set) var feedback: String? {
+  public internal(set) var feedback: String? {
     didSet { syncRenderModel() }
   }
   public private(set) var isActionListOpen = false
@@ -81,7 +81,15 @@ public final class CommandPaletteController {
   public private(set) var actionListSelectedIndex = 0
   public private(set) var actionListSelectionScrollMotion = CommandPaletteSelectionScrollMotion()
   public private(set) var actionListActions: [RootSearchAction] = []
-  public private(set) var parentSearchFocusRequestToken = 0
+  public internal(set) var parentSearchFocusRequestToken = 0
+  public internal(set) var stepState = PaletteStepState() {
+    didSet {
+      guard oldValue.scopeID != stepState.scopeID else { return }
+      if stepState.scope == nil, holdScopeRelease { return }
+      holdScopeRelease = false
+      scopeChanged(stepState.scope)
+    }
+  }
   public private(set) var renderModel = CommandPaletteRenderModel(
     indexedResults: CommandPaletteIndexedResults(sections: []),
     selectedIndex: 0,
@@ -91,6 +99,10 @@ public final class CommandPaletteController {
   @ObservationIgnored let searchRows: @MainActor (RootSearchQuery) -> [RootSearchSection]
   @ObservationIgnored let searchState: CommandPaletteSearchState
   @ObservationIgnored public var hasPendingSearchSource: @MainActor () -> Bool = { false }
+  /// What the palette can search right now; decides which scope rows appear.
+  @ObservationIgnored public var scopeFacts: @MainActor () -> PaletteScopeFacts = { .init() }
+  /// Called when a scope opens (non-nil) or closes (nil), so the host can load its data.
+  @ObservationIgnored public var scopeChanged: @MainActor (PaletteScope?) -> Void = { _ in }
   @ObservationIgnored public var prepareDispatchRequest:
     @MainActor (ActionRequest) -> ActionRequest = { $0 }
   @ObservationIgnored private let dispatch:
@@ -112,7 +124,7 @@ public final class CommandPaletteController {
     @MainActor (ActionConfirmationPrompt, ActionRequest, ActionContextSnapshot) -> Bool
   @ObservationIgnored let cancelDynamicConfirmation:
     @MainActor (ActionConfirmationPrompt, ActionRequest, ActionContextSnapshot) -> Void
-  @ObservationIgnored private let restoreFocus: @MainActor (ActionContextSnapshot) -> Void
+  @ObservationIgnored let restoreFocus: @MainActor (ActionContextSnapshot) -> Void
   @ObservationIgnored let transfersFocusAfterSuccessfulDispatch: @MainActor (ActionRequest) -> Bool
   @ObservationIgnored let focusCoordinator: FocusTransitionCoordinator?
   @ObservationIgnored lazy var focusTransferLifecycle = CommandPaletteFocusTransferLifecycle(
@@ -120,7 +132,7 @@ public final class CommandPaletteController {
     restoreFocus: restoreFocus
   )
   @ObservationIgnored private let currentFocusWindow: @MainActor () -> NSWindow?
-  @ObservationIgnored private let focusTraceRecorder: FocusTransitionTraceRecorder?
+  @ObservationIgnored let focusTraceRecorder: FocusTransitionTraceRecorder?
   @ObservationIgnored private let recordUsage: @MainActor (ActionID) -> Void
   @ObservationIgnored private let presentSuccessfulResult: @MainActor (ActionDispatchResult) -> Void
   @ObservationIgnored var indexedResults = CommandPaletteIndexedResults(sections: [])
@@ -129,6 +141,8 @@ public final class CommandPaletteController {
   @ObservationIgnored var pendingDispatchTask: Task<Void, Never>?
   @ObservationIgnored var pendingDynamicConfirmationRetry: CommandPaletteDynamicConfirmationRetry?
   @ObservationIgnored var pendingDispatchCount = 0
+  /// A scope's row ran: its data claim (e.g. history targets) outlives the closing palette until the dispatch finishes.
+  @ObservationIgnored private var holdScopeRelease = false
   @ObservationIgnored var pendingDispatchWaiters: [CheckedContinuation<Void, Never>] = []
   @ObservationIgnored var paletteSessionGeneration = 0
 
@@ -259,7 +273,8 @@ public final class CommandPaletteController {
     self.recordUsage = recordUsage
   }
 
-  public func open(context: ActionContextSnapshot) {
+  /// A key binding passes `scope` to open straight into it.
+  public func open(context: ActionContextSnapshot, scope: PaletteScope? = nil) {
     guard !(isOpen && isActionListOpen) else {
       return
     }
@@ -290,6 +305,8 @@ public final class CommandPaletteController {
       window: currentFocusWindow(),
       actionContext: context
     )
+    stepState.reset()
+    if let scope { stepState.enter(scope, from: "", byBinding: true) }
     query = ""
     selectedIndex = 0
     feedback = nil
@@ -307,6 +324,7 @@ public final class CommandPaletteController {
     cancelPendingSearch()
     closeActionList()
     isOpen = false
+    stepState.reset()
     query = ""
     selectedIndex = 0
     openedContext = nil
@@ -320,6 +338,13 @@ public final class CommandPaletteController {
         reason: .commandPaletteClosed
       )
     }
+  }
+
+  /// Ends the claim held for a dispatched scope row, unless the palette has since opened a scope.
+  func releaseHeldScope() {
+    guard holdScopeRelease else { return }
+    holdScopeRelease = false
+    if stepState.scope == nil { scopeChanged(nil) }
   }
 
   public func updateQuery(_ value: String) {
@@ -390,6 +415,7 @@ public final class CommandPaletteController {
       return
     }
     pinSearchSelection()
+    if enterSelectedScope() { return }
     guard let action = selectedRow?.primaryAction else {
       return
     }
@@ -426,6 +452,7 @@ public final class CommandPaletteController {
       id: actionID,
       payload: action.payload ?? [:]
     )
+    holdScopeRelease = stepState.scope != nil
     close(restoringFocus: false)
     cancelPendingDynamicConfirmationRetry()
     pendingDispatchTask?.cancel()
@@ -440,6 +467,7 @@ public final class CommandPaletteController {
         preservedResults: preservedResults,
         sourceRow: sourceRow
       )
+      if pendingDispatchCount == 0 { releaseHeldScope() }
       return
     }
 
@@ -742,107 +770,6 @@ public final class CommandPaletteController {
     actionListQuery = ""
     actionListSelectedIndex = 0
     actionListActions = []
-  }
-
-  private func recordFocusCapture(_ context: ActionContextSnapshot) {
-    focusTraceRecorder?.recordCapture(
-      attributes: focusTransitionAttributes(
-        reason: "command_palette_opened",
-        context: context,
-        currentOwner: focusOwner(for: context),
-        capturedOwner: focusOwner(for: context),
-        restoredOwner: .null
-      )
-    )
-  }
-
-  private func recordFocusRestoreRequested(_ context: ActionContextSnapshot, reason: String) {
-    focusTraceRecorder?.recordRestoreRequested(
-      attributes: focusTransitionAttributes(
-        reason: reason,
-        context: context,
-        currentOwner: .string("command_palette"),
-        capturedOwner: focusOwner(for: context),
-        restoredOwner: focusOwner(for: context)
-      )
-    )
-  }
-
-  func restoreCapturedFocus(
-    context: ActionContextSnapshot,
-    handle: FocusRestorationHandle?,
-    reason: FocusTransitionReason
-  ) {
-    if let handle, let focusCoordinator {
-      focusCoordinator.finishRestorableFocusClaim(handle, reason: reason)
-      return
-    }
-
-    recordFocusRestoreRequested(context, reason: reason.rawValue)
-    restoreFocus(context)
-  }
-
-  private func focusTransitionAttributes(
-    reason: String,
-    context: ActionContextSnapshot,
-    currentOwner: RuntimeTraceAttributeValue,
-    capturedOwner: RuntimeTraceAttributeValue,
-    restoredOwner: RuntimeTraceAttributeValue
-  ) -> [String: RuntimeTraceAttributeValue] {
-    let keyboardOwnerPane = keyboardOwnerPane(for: currentOwner, context: context)
-    return [
-      "focus.reason": .string(reason),
-      "focus.owner.current": currentOwner,
-      "focus.owner.captured": capturedOwner,
-      "focus.owner.restored": restoredOwner,
-      "window.id": stringOrNull(context.focusedWindowID),
-      "appkit.first_responder.class": .null,
-      "appkit.first_responder.is_text_input": .null,
-      "appkit.first_responder.has_marked_text": .null,
-      "pane.focused.id": stringOrNull(keyboardOwnerPane?.id.rawValue),
-      "pane.focused.kind": stringOrNull(keyboardOwnerPane?.kind.rawValue),
-      "pane.selected.id": stringOrNull(context.selectedPane?.id.rawValue),
-      "pane.selected.kind": stringOrNull(context.selectedPane?.kind.rawValue),
-      "pane.delivery_target.id": stringOrNull(context.deliveryTargetPane?.id.rawValue),
-      "pane.delivery_target.kind": stringOrNull(context.deliveryTargetPane?.kind.rawValue),
-      "pane.last_terminal_like.id": stringOrNull(context.lastTerminalLikePane?.id.rawValue),
-      "terminal_runtime.focused_pane.id": .null,
-      "route.command_palette_open": .null,
-      "route.composer_focused": .null,
-      "route.native_text_input_focused": .null,
-      "route.terminal_focused": .null,
-      "route.modal_active": context.modalState == nil ? .bool(false) : .bool(true),
-      "diagnostic.code": .null,
-    ]
-  }
-
-  private func focusOwner(for context: ActionContextSnapshot) -> RuntimeTraceAttributeValue {
-    if context.keyboardOwnerPane?.kind.isTerminalLike == true {
-      return .string("terminal")
-    }
-    if context.keyboardOwnerPane != nil {
-      return .string("pane")
-    }
-    if context.modalState != nil {
-      return .string("modal")
-    }
-    return .null
-  }
-
-  private func keyboardOwnerPane(
-    for currentOwner: RuntimeTraceAttributeValue,
-    context: ActionContextSnapshot
-  ) -> PaneActionContext? {
-    switch currentOwner {
-    case .string("terminal"), .string("pane"):
-      context.keyboardOwnerPane
-    default:
-      nil
-    }
-  }
-
-  private func stringOrNull(_ value: String?) -> RuntimeTraceAttributeValue {
-    value.map(RuntimeTraceAttributeValue.string) ?? .null
   }
 
   public func dismissActionListFromOverlay() {

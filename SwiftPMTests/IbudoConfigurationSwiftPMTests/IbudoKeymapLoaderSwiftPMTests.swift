@@ -28,9 +28,9 @@ struct IbudoKeymapLoaderSwiftPMTests {
         "$schema": "https://example.invalid/keymap.schema.json"
       }
       """
-    let legacy = IbudoKeymapLoader().loadKeymap(from: try writeKeymap(groups))
+    let legacy = IbudoKeymapLoader().loadUserLayer(from: try writeKeymap(groups))
     let url = try writeKeymap(wrapped)
-    let result = IbudoKeymapLoader().loadKeymap(from: url)
+    let result = IbudoKeymapLoader().loadUserLayer(from: url)
     #expect(result.state == .loaded)
     #expect(result.keymap == legacy.keymap)
     #expect(result.diagnostics.map(\.summary) == legacy.diagnostics.map(\.summary))
@@ -40,11 +40,74 @@ struct IbudoKeymapLoaderSwiftPMTests {
   }
 
   @Test(arguments: ["{\"keymap\":[]}", "{\"$schema\":\"./schema.json\",\"keymap\":[]}"])
-  func wrappedEmptyMapDoesNotRestoreDefaults(_ source: String) throws {
-    let result = IbudoKeymapLoader().loadKeymap(from: try writeKeymap(source))
+  func wrappedEmptyMapKeepsTheDefaults(_ source: String) throws {
+    let url = try writeKeymap(source)
+    let result = IbudoKeymapLoader().loadKeymap(from: url)
     #expect(result.state == .loaded)
-    #expect(result.keymap.bindingEntries.isEmpty)
+    #expect(result.keymap == .defaults)
     #expect(result.diagnostics.isEmpty)
+    #expect(IbudoKeymapLoader().loadUserLayer(from: url).keymap.bindingEntries.isEmpty)
+  }
+
+  @Test
+  func userEntriesOverrideRemoveAndShadowDefaults() throws {
+    let result = IbudoKeymapLoader().loadKeymap(
+      from: try writeKeymap(
+        """
+        [
+          { "context": "TerminalPane", "bindings": { "cmd-k": "pane.rename", "cmd-d": null } },
+          { "context": "WorkspaceTab", "bindings": { "cmd-w": "pane.close" } },
+          { "context": "Workspace", "bindings": { "cmd-9": "settings.open" } }
+        ]
+        """))
+    let entries = result.keymap.bindingEntries
+    func value(_ context: KeymapContext, _ key: String) -> [KeymapBindingValue] {
+      entries.filter { $0.context == context && $0.trigger == .shortcut(Shortcut(key)) }.map(\.value)
+    }
+
+    #expect(result.diagnostics.isEmpty)
+    #expect(value(.terminalPane, "cmd-k") == [.action("pane.rename", payload: [:])])
+    #expect(value(.terminalPane, "cmd-d") == [.disabled])
+    #expect(value(.workspaceTab, "cmd-w") == [.action("pane.close", payload: [:])])
+    #expect(value(.pane, "cmd-w").isEmpty, "shadowed by the WorkspaceTab binding")
+    #expect(value(.workspace, "cmd-9") == [.action("settings.open", payload: [:])])
+    #expect(value(.workspace, "cmd-1").count == 1, "untouched defaults stay")
+  }
+
+  @Test
+  func userEntriesFollowTheSurvivingDefaultsInFileOrder() throws {
+    let result = IbudoKeymapLoader().loadKeymap(
+      from: try writeKeymap(
+        """
+        [{ "context": "Workspace", "bindings": { "cmd-p": "settings.open", "cmd-t": null } }]
+        """))
+    #expect(
+      result.keymap.bindingEntries.suffix(2).map(\.trigger) == [
+        .shortcut(Shortcut("cmd-p")), .shortcut(Shortcut("cmd-t")),
+      ])
+    #expect(result.keymap.bindingEntries.count == IbudoKeymap.defaults.bindingEntries.count)
+  }
+
+  @Test
+  func leaderGroupsMergeAndDropWhenEveryBindingUnderThemIsRemoved() throws {
+    let rename = IbudoKeymapLoader().loadKeymap(
+      from: try writeKeymap(
+        """
+        [{ "context": "Workspace", "bindings": { "<leader> f": { "group": "Search" } } }]
+        """))
+    #expect(rename.diagnostics.isEmpty)
+    #expect(rename.keymap.leaderGroups.map(\.name) == ["Search"])
+
+    let removals = IbudoKeymap.defaults.leaderBindings
+      .filter { $0.sequence.keys.first == "f" }
+      .map { "\"<leader> \($0.sequence.keys.joined(separator: " "))\": null" }
+    let removed = IbudoKeymapLoader().loadKeymap(
+      from: try writeKeymap(
+        """
+        [{ "context": "Workspace", "bindings": { \(removals.joined(separator: ", ")) } }]
+        """))
+    #expect(removed.keymap.leaderGroups.isEmpty)
+    #expect(removed.diagnostics.isEmpty, "a dropped default group is not the user's mistake")
   }
 
   @Test(arguments: [
@@ -112,7 +175,7 @@ struct IbudoKeymapLoaderSwiftPMTests {
       ]
       """)
 
-    let result = IbudoKeymapLoader().loadKeymap(from: url)
+    let result = IbudoKeymapLoader().loadUserLayer(from: url)
 
     #expect(result.state == .loaded)
     #expect(result.keymap.bindings.count == 1)
@@ -133,7 +196,7 @@ struct IbudoKeymapLoaderSwiftPMTests {
       ]
       """)
 
-    let result = IbudoKeymapLoader().loadKeymap(from: url)
+    let result = IbudoKeymapLoader().loadUserLayer(from: url)
 
     #expect(result.state == .loaded)
     #expect(result.diagnostics.isEmpty)
@@ -153,7 +216,7 @@ struct IbudoKeymapLoaderSwiftPMTests {
       ]
       """)
 
-    let result = IbudoKeymapLoader().loadKeymap(from: url)
+    let result = IbudoKeymapLoader().loadUserLayer(from: url)
 
     #expect(result.keymap.bindings.first?.value == .disabled)
   }
@@ -172,7 +235,7 @@ struct IbudoKeymapLoaderSwiftPMTests {
       ]
       """)
 
-    let result = IbudoKeymapLoader().loadKeymap(from: url)
+    let result = IbudoKeymapLoader().loadUserLayer(from: url)
 
     #expect(result.keymap.bindings.first?.value.actionID == ActionID("git.discard_selected"))
     #expect(result.keymap.bindings.first?.value.payload["target"] == .string("selection"))
@@ -195,7 +258,7 @@ struct IbudoKeymapLoaderSwiftPMTests {
       ]
       """)
 
-    let result = IbudoKeymapLoader().loadKeymap(from: url)
+    let result = IbudoKeymapLoader().loadUserLayer(from: url)
 
     #expect(result.state == .loaded)
     #expect(result.diagnostics.isEmpty)
@@ -218,7 +281,7 @@ struct IbudoKeymapLoaderSwiftPMTests {
       ]
       """)
 
-    let result = IbudoKeymapLoader().loadKeymap(from: url)
+    let result = IbudoKeymapLoader().loadUserLayer(from: url)
 
     #expect(result.state == .loaded)
     #expect(result.keymap.bindings.first?.value.actionID == ActionID("git.show/status\r"))
@@ -238,7 +301,7 @@ struct IbudoKeymapLoaderSwiftPMTests {
       ]
       """)
 
-    let result = IbudoKeymapLoader().loadKeymap(from: url)
+    let result = IbudoKeymapLoader().loadUserLayer(from: url)
 
     #expect(result.state == .loaded)
     #expect(
@@ -267,7 +330,7 @@ struct IbudoKeymapLoaderSwiftPMTests {
       ]
       """)
 
-    let result = IbudoKeymapLoader().loadKeymap(from: url)
+    let result = IbudoKeymapLoader().loadUserLayer(from: url)
 
     #expect(result.state == .loaded)
     #expect(result.keymap.bindings.count == 1)
@@ -293,7 +356,7 @@ struct IbudoKeymapLoaderSwiftPMTests {
       ]
       """)
 
-    let result = IbudoKeymapLoader().loadKeymap(from: url)
+    let result = IbudoKeymapLoader().loadUserLayer(from: url)
 
     #expect(result.state == .loaded)
     #expect(result.diagnostics.isEmpty)
@@ -330,7 +393,7 @@ struct IbudoKeymapLoaderSwiftPMTests {
       ]
       """)
 
-    let result = IbudoKeymapLoader().loadKeymap(from: url)
+    let result = IbudoKeymapLoader().loadUserLayer(from: url)
 
     #expect(result.state == .loaded)
     #expect(result.keymap.bindings.isEmpty)
@@ -355,7 +418,7 @@ struct IbudoKeymapLoaderSwiftPMTests {
       ]
       """)
 
-    let result = IbudoKeymapLoader().loadKeymap(from: url)
+    let result = IbudoKeymapLoader().loadUserLayer(from: url)
 
     #expect(result.state == .loaded)
     #expect(result.diagnostics.isEmpty)
@@ -374,7 +437,7 @@ struct IbudoKeymapLoaderSwiftPMTests {
       ]
       """)
 
-    let result = IbudoKeymapLoader().loadKeymap(from: url)
+    let result = IbudoKeymapLoader().loadUserLayer(from: url)
 
     #expect(result.state == .loaded)
     #expect(result.diagnostics.isEmpty)
@@ -419,7 +482,7 @@ struct IbudoKeymapLoaderSwiftPMTests {
         } }
       ]
       """
-    let result = IbudoKeymapLoader().loadKeymap(from: try writeKeymap(source))
+    let result = IbudoKeymapLoader().loadUserLayer(from: try writeKeymap(source))
 
     #expect(result.state == .loaded)
     #expect(

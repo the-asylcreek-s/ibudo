@@ -4,10 +4,17 @@ import IbudoCore
 public struct SSHProfileRootSearchSource: Sendable {
   private let profiles: [SSHProfile]
   private let allowsConnect: Bool
+  private let allowsEdit: Bool
+  private let allowsDelete: Bool
 
-  public init(profiles: [SSHProfile], allowsConnect: Bool = true) {
+  public init(
+    profiles: [SSHProfile], allowsConnect: Bool = true, allowsEdit: Bool = true,
+    allowsDelete: Bool = true
+  ) {
     self.profiles = profiles
     self.allowsConnect = allowsConnect
+    self.allowsEdit = allowsEdit
+    self.allowsDelete = allowsDelete
   }
 
   public func rows(context: RootSearchContext) -> [RootSearchRow] {
@@ -31,7 +38,17 @@ public struct SSHProfileRootSearchSource: Sendable {
           payload: ["profile_id": .string(profile.id.uuidString)],
           enabled: allowsConnect
         ),
-        secondaryActions: [],
+        secondaryActions: [
+          RootSearchAction(
+            title: "Edit", actionID: "ssh.edit_profile",
+            payload: ["profile_id": .string(profile.id.uuidString)], enabled: allowsEdit),
+          RootSearchAction(
+            title: "Delete", actionID: "ssh.delete_profile",
+            payload: [
+              "profile_id": .string(profile.id.uuidString),
+              "expected_revision": .string(String(profile.profileRevision)),
+            ], enabled: allowsDelete),
+        ],
         searchableText: searchableValues(for: searchProjection)
           + (profile.port.map { " \($0)" } ?? "") + " \(actionVocabulary)"
       )

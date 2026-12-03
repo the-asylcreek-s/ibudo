@@ -104,6 +104,7 @@ extension CommandRoutingLaunchBootstrapTests {
       var navigation = 0
       var submits = 0
       var escapes = 0
+      var tabs = 0
       let field: CommandPaletteFocusableNSTextField
       let coordinator: NSObject & NSTextFieldDelegate
       if nested {
@@ -118,7 +119,7 @@ extension CommandRoutingLaunchBootstrapTests {
         root.onNavigation = { _ in navigation += 1 }
         field = root
         coordinator = CommandPaletteSearchField(text: .constant(""), onTextChange: { _ in },
-          onSubmit: { submits += 1 }, onEscape: { escapes += 1 },
+          onSubmit: { submits += 1 }, onEscape: { escapes += 1 }, onTab: { tabs += 1 },
           onNavigation: { _ in navigation += 1 }, onActions: {}).makeCoordinator()
       }
       field.delegate = coordinator
@@ -141,16 +142,45 @@ extension CommandRoutingLaunchBootstrapTests {
         }
       }
       for modifiers: NSEvent.ModifierFlags in [[], .shift] {
-        NSApplication.shared.sendEvent(try paletteKey("\t", code: 48, modifiers: modifiers, window: window))
+        // AppKit sends shift-Tab as the back-tab character.
+        let characters = modifiers.contains(.shift) ? "\u{19}" : "\t"
+        NSApplication.shared.sendEvent(try paletteKey(characters, code: 48, modifiers: modifiers, window: window))
         XCTAssertIdentical(window.firstResponder, editor)
       }
       NSApplication.shared.sendEvent(try paletteKey("\r", code: 36, modifiers: [], window: window))
       NSApplication.shared.sendEvent(try paletteKey("\u{1b}", code: 53, modifiers: [], window: window))
       XCTAssertEqual(navigation, 6)
+      // The root field's Tab enters a scope; shift-Tab and the action list's Tab are swallowed.
+      XCTAssertEqual(tabs, nested ? 0 : 1, "nested=\(nested)")
       XCTAssertEqual(submits, 1)
       XCTAssertEqual(escapes, 1)
       withExtendedLifetime(coordinator) {}
     }
+  }
+
+  func testInstalledMonitorDeliversTabToTheRootFieldTabHandler() throws {
+    let runtime = try CommandRoutingLaunchBootstrap.runtime(configuration: bootstrapResult(keymap: .defaults))
+    let window = NSWindow()
+    let host = CommandPaletteKeyboardHostView(frame: NSRect(x: 0, y: 0, width: 300, height: 100))
+    host.isOpen = { true }
+    window.contentView = host
+    var tabs = 0
+    let field = CommandPaletteNSTextField()
+    let coordinator = CommandPaletteSearchField(text: .constant(""), onTextChange: { _ in },
+      onSubmit: {}, onEscape: {}, onTab: { tabs += 1 }, onNavigation: { _ in }, onActions: {}).makeCoordinator()
+    field.delegate = coordinator
+    field.frame = NSRect(x: 0, y: 0, width: 200, height: 24)
+    host.addSubview(field)
+    XCTAssertTrue(window.makeFirstResponder(field))
+    let monitor = AppShortcutMonitor { event, keyEvent in
+      CommandRoutingLaunchBootstrap.dispatchShortcutEvent(event: event, keyEvent: keyEvent,
+        runtime: runtime, routeContext: AppShellRouteContextProvider.routeContext(for: event))
+    }
+    monitor.install()
+    defer { monitor.uninstall(); CommandRoutingLaunchBootstrap.resetForTesting() }
+    NSApplication.shared.sendEvent(try paletteKey("\t", code: 48, modifiers: [], window: window))
+    XCTAssertEqual(tabs, 1)
+    withExtendedLifetime(coordinator) {}
   }
 
   func testInstalledPaletteEditorReceivesControlAndCompositionEvents() throws {

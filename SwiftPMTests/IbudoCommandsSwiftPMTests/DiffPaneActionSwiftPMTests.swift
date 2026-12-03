@@ -16,14 +16,14 @@ struct DiffPaneActionSwiftPMTests {
     }
 
     let result = handlers.refresh(
-      ActionRequest(id: "git.diff.refresh"),
+      ActionRequest(id: "git.diff_pane.refresh"),
       diffContext(paneID: "captured-changes", repoRoot: "/followed/elsewhere"))
 
-    #expect(result == .succeeded(ActionDispatchReceipt(actionID: "git.diff.refresh")))
+    #expect(result == .succeeded(ActionDispatchReceipt(actionID: "git.diff_pane.refresh")))
     #expect(recorder.actions == [.init(paneID: "captured-changes", action: .refresh)])
     #expect(
       handlers.refresh(
-        ActionRequest(id: "git.diff.refresh"), terminalContext())
+        ActionRequest(id: "git.diff_pane.refresh"), terminalContext())
         == .unavailable(DiffPaneActionHandlers.missingFocusedPane()))
   }
 
@@ -39,13 +39,13 @@ struct DiffPaneActionSwiftPMTests {
     #expect(
       handlers.selectFile(
         ActionRequest(
-          id: "git.diff.select_file", payload: ["path": .string("Sources/App.swift")]),
+          id: "git.diff_pane.select_file", payload: ["path": .string("Sources/App.swift")]),
         context)
-        == .succeeded(ActionDispatchReceipt(actionID: "git.diff.select_file")))
+        == .succeeded(ActionDispatchReceipt(actionID: "git.diff_pane.select_file")))
     #expect(
       handlers.selectFile(
         ActionRequest(
-          id: "git.diff.select_file",
+          id: "git.diff_pane.select_file",
           payload: ["path": .string("../outside"), "repo_root": .string("/forged")]),
         context).isFailed)
     #expect(
@@ -66,22 +66,47 @@ struct DiffPaneActionSwiftPMTests {
     let context = diffContext(paneID: "changes")
 
     let invocations: [(ActionRequest, (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult)] = [
-      (ActionRequest(id: "git.diff.scope_uncommitted"), handlers.showUncommitted),
-      (ActionRequest(id: "git.diff.toggle_file_rail"), handlers.toggleFileRail),
-      (ActionRequest(id: "git.diff.stage_selected_file"), handlers.stageSelectedFile),
-      (ActionRequest(id: "git.diff.unstage_selected_file"), handlers.unstageSelectedFile),
-      (ActionRequest(id: "git.diff.previous_file"), handlers.previousFile),
-      (ActionRequest(id: "git.diff.next_file"), handlers.nextFile),
-      (ActionRequest(id: "git.diff.previous_hunk"), handlers.previousHunk),
-      (ActionRequest(id: "git.diff.next_hunk"), handlers.nextHunk),
+      (ActionRequest(id: "git.diff_pane.scope_uncommitted"), handlers.showUncommitted),
+      (ActionRequest(id: "git.diff_pane.toggle_file_rail"), handlers.toggleFileRail),
+      (ActionRequest(id: "git.diff_pane.stage_selected_file"), handlers.stageSelectedFile),
+      (ActionRequest(id: "git.diff_pane.unstage_selected_file"), handlers.unstageSelectedFile),
+      (ActionRequest(id: "git.diff_pane.stage_all"), handlers.stageAll),
+      (ActionRequest(id: "git.diff_pane.unstage_all"), handlers.unstageAll),
+      (ActionRequest(id: "git.diff_pane.previous_file"), handlers.previousFile),
+      (ActionRequest(id: "git.diff_pane.next_file"), handlers.nextFile),
+      (ActionRequest(id: "git.diff_pane.previous_hunk"), handlers.previousHunk),
+      (ActionRequest(id: "git.diff_pane.next_hunk"), handlers.nextHunk),
     ]
     for (request, invoke) in invocations { _ = invoke(request, context) }
 
     #expect(recorder.actions.map(\.action) == [
       .showUncommitted, .toggleFileRail, .stageSelectedFile, .unstageSelectedFile,
+      .stageAll, .unstageAll,
       .navigate(.previousFile), .navigate(.nextFile), .navigate(.previousHunk),
       .navigate(.nextHunk),
     ])
+  }
+
+  @Test
+  func revertAllReturnsTheConfirmationPromptBeforeReverting() async throws {
+    let recorder = DiffPaneActionRecorder()
+    let prompt = ActionConfirmationPrompt(
+      id: "revert", title: "Revert", message: "Sure?", destructive: true)
+    let handlers = DiffPaneActionHandlers { paneID, action in
+      recorder.record(paneID: paneID, action: action)
+      if case .revertAll(confirmed: false) = action { return .requiresConfirmation(prompt) }
+      return .succeeded
+    }
+    let request = ActionRequest(id: "git.diff_pane.revert_all")
+    let context = diffContext(paneID: "changes")
+
+    let first = try await handlers.revertAll(request, context, .none) { $0() }
+    let second = try await handlers.revertAll(request, context, .confirmed("revert")) { $0() }
+
+    #expect(first == .requiresConfirmation(prompt))
+    #expect(second == .succeeded(ActionDispatchReceipt(actionID: "git.diff_pane.revert_all")))
+    #expect(
+      recorder.actions.map(\.action) == [.revertAll(confirmed: false), .revertAll(confirmed: true)])
   }
 
   private func diffContext(

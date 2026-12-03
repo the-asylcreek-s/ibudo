@@ -436,6 +436,41 @@ struct RootSearchEngineSwiftPMTests {
     expectEqual(result.sections.first?.rows.map(\.id), ["action:stage_changes"])
   }
 
+  @Test
+  func scopedEmptyQueryShowsRecentThenOneResultsSectionInSourceOrder() {
+    let commands = PaletteScopes.scope(id: "commands")!
+    let rows = [
+      Self.row(
+        id: "action:terminal.clear", title: "Clear Terminal", category: "Terminal",
+        actionID: "terminal.clear", context: .terminalPane),
+      Self.row(
+        id: "action:settings.open", title: "Open Settings", category: "Navigation",
+        actionID: "settings.open"),
+      Self.row(
+        id: "action:pane.close", title: "Close Pane", category: "Pane", actionID: "pane.close",
+        context: .pane),
+    ]
+    let context = RootSearchContext(
+      capturedActionContext: ActionContextSnapshot(),
+      activeContexts: [.terminalPane, .pane, .workspace], paletteOpen: false)
+    func sections(usage: [ActionID: Int], limit: Int = 10) -> [RootSearchSection] {
+      RootSearchEngine().search(
+        RootSearchQuery(""), rows: rows, usage: usage, context: context, limit: limit,
+        scope: commands
+      ).sections
+    }
+
+    let withRecent = sections(usage: ["settings.open": 3])
+    expectEqual(withRecent.map(\.title), ["Recent", "Results"])
+    expectEqual(withRecent[0].rows.map(\.id), ["action:settings.open"])
+    expectEqual(withRecent[1].rows.map(\.id), ["action:terminal.clear", "action:pane.close"])
+
+    let noRecent = sections(usage: [:])
+    expectEqual(noRecent.map(\.title), ["Results"])
+    expectEqual(noRecent[0].rows.map(\.id), rows.map(\.id))
+    expectEqual(sections(usage: [:], limit: 2).flatMap(\.rows).count, 2)
+  }
+
   private static func row(
     id: String,
     title: String,

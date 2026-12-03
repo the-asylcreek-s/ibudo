@@ -47,7 +47,7 @@ struct RuntimeLaunchFoundationAssembly {
 enum RuntimeLaunchFoundationComposition {
   static func makePrelude(inputs: RuntimeLaunchInputs) -> RuntimeLaunchPreludeAssembly {
     let traceRecorder =
-      inputs.core.runtimeTraceRecorder ?? defaultRuntimeTraceRecorder()
+      inputs.core.runtimeTraceRecorder ?? AppDiagnosticsBootstrap.runtimeTraceRecorder()
     return RuntimeLaunchPreludeAssembly(
       traceRecorder: traceRecorder,
       localPortDiscoveryStore: LocalPortDiscoveryStore(
@@ -130,12 +130,6 @@ enum RuntimeLaunchFoundationComposition {
     )
   }
 
-  private static func defaultRuntimeTraceRecorder() -> RuntimeTraceRecorder {
-    RuntimeTraceRecorder(
-      writer: RuntimeTraceFileWriter(traceURL: AppDiagnosticsBootstrap.runtimeTraceURL())
-    )
-  }
-
   private static func usageScoreCache(
     usageStore: CommandUsageStore,
     runtimeTraceRecorder: RuntimeTraceRecorder,
@@ -173,6 +167,12 @@ enum RuntimeLaunchFoundationComposition {
           workspaceServicesIdentity: { runtimeReference.runtime?.workspaceServicesIdentity },
           openSettings: { runtimeReference.runtime?.openSettings() },
           addServer: { runtimeReference.runtime?.openSettings(addServer: true) },
+          showUsageReport: { context in
+            runtimeReference.runtime?.showUsageReport(context: context)
+              ?? .unavailable(
+                ActionUnavailable(
+                  reason: "Usage report is not available.", diagnosticCode: "missing_usage_report"))
+          },
           setServerEnabledAvailability: makeSetServerEnabledAvailability(runtimeReference),
           setServerEnabled: makeSetServerEnabledHandler(runtimeReference),
           copyToPasteboard: inputs.presentation.copyToPasteboard,

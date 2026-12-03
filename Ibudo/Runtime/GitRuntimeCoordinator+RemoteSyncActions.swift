@@ -38,7 +38,8 @@ extension GitRuntimeCoordinator {
     return resolveRemoteSyncAction(
       request,
       availability: availability(for: request.id, in: policy),
-      configuredRemotes: snapshot.configuredRemoteNames)
+      configuredRemotes: snapshot.configuredRemoteNames,
+      hasUnresolvedBlock: hasUnresolvedBlock(model, repositoryID: resolved.repositoryID))
   }
 
   func dispatchRemoteSyncAction(
@@ -161,7 +162,8 @@ extension GitRuntimeCoordinator {
   private func resolveRemoteSyncAction(
     _ request: ActionRequest,
     availability: GitRemoteSyncAvailability,
-    configuredRemotes: [GitRemoteName]
+    configuredRemotes: [GitRemoteName],
+    hasUnresolvedBlock: Bool
   ) -> GitRemoteSyncActionResolution {
     let selectedRemote: GitRemoteName?
     if case .string(let rawValue) = request.payload["remote"] {
@@ -171,10 +173,14 @@ extension GitRuntimeCoordinator {
     }
     switch availability {
     case .available(let action):
-      guard selectedRemote == nil else {
-        return .rejected(GitRemoteSyncActionHandlers.remoteNotConfigured())
-      }
-      return .accepted(action)
+      guard let selectedRemote else { return .accepted(action) }
+      if action.remoteName == selectedRemote { return .accepted(action) }
+      // Policy picked a remote (upstream or the only one). Fetch may still name any configured
+      // remote unless an unresolved outcome pins the fetch to another one.
+      guard request.id == "git.fetch", configuredRemotes.contains(selectedRemote),
+        !hasUnresolvedBlock
+      else { return .rejected(GitRemoteSyncActionHandlers.remoteNotConfigured()) }
+      return .accepted(.fetch(selectedRemote))
     case .requiresRemoteSelection(let picker, let remotes):
       guard let selectedRemote,
         configuredRemotes.contains(selectedRemote),
@@ -220,7 +226,13 @@ extension GitRuntimeCoordinator {
     }
     switch available {
     case .available(let exact):
-      return exact == action ? nil : GitRemoteSyncActionHandlers.staleContext()
+      if exact == action { return nil }
+      if case .fetch(let remote) = action, authority.configuredRemoteNames.contains(remote),
+        !hasUnresolvedBlock(model, repositoryID: authority.repositoryID)
+      {
+        return nil
+      }
+      return GitRemoteSyncActionHandlers.staleContext()
     case .requiresRemoteSelection(_, let remotes):
       guard let remote = action.remoteName,
         remotes.contains(remote),
@@ -230,6 +242,12 @@ extension GitRuntimeCoordinator {
     case .unavailable(let reason):
       return GitRemoteSyncActionHandlers.unavailable(reason)
     }
+  }
+
+  private func hasUnresolvedBlock(
+    _ model: GitFocusedRepoRuntimeModel, repositoryID: GitRepositoryID
+  ) -> Bool {
+    model.remoteSyncProjection?.projection.unresolvedBlock?.repositoryID == repositoryID
   }
 
   private func unavailableAdmission(_ outcome: GitRemoteSyncOutcome?) -> ActionUnavailable {

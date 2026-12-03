@@ -49,6 +49,9 @@ struct DiffRendererRuntimeHandleSwiftPMTests {
     handle.setVisible(true)
     #expect(handle.hostView === stableHost)
     #expect(session.visibility == [true, false, true])
+    // The retry is deferred: setVisible can run inside a SwiftUI body update.
+    #expect(session.focusCount == 0)
+    await Task.yield()
     #expect(session.focusCount == 1)
     #expect(!handle.hasPendingFocus)
     #expect(handle.isFocusRealized(intendedWindowID: "window-1"))
@@ -82,6 +85,7 @@ struct DiffRendererRuntimeHandleSwiftPMTests {
     #expect(!handle.realizeFocus())
     #expect(handle.hasPendingFocus)
     handle.setVisible(true)
+    await Task.yield()
     #expect(session.focusCount == 1)
   }
 

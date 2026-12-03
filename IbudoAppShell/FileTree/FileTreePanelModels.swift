@@ -179,9 +179,12 @@ public struct FileTreePanelModel: Equatable, Sendable {
         return .message(title: "Stale results", detail: "Index refresh pending")
       }
       return .results(limited: false, totalResultCount: rows.count)
-    case .limited:
+    case .limited(let summary):
       if rows.isEmpty {
-        return .message(title: "No results", detail: "Index limited")
+        return .message(
+          title: "No results",
+          detail: "Searched \(summary.indexedCount.formatted()) items, nearest folders first. "
+            + "Open a project folder to search everything.")
       }
       return .results(limited: true, totalResultCount: rows.count)
     case .failed(let reason, _):
@@ -212,7 +215,7 @@ public struct FileTreePanelModel: Equatable, Sendable {
     case .stale:
       return "Stale"
     case .limited:
-      return "Limited"
+      return "Partial"
     case .failed:
       return "Failed"
     case .unavailable:

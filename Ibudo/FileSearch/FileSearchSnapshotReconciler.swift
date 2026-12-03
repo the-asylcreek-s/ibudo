@@ -339,6 +339,11 @@ final class FileSearchSnapshotReconciler {
     selectedTarget = nil
   }
 
+  func isLoading(tabID: WorkspaceTabID) -> Bool {
+    if case .loading = states[tabID] { return true }
+    return false
+  }
+
   func clearLoadingState(for tabID: WorkspaceTabID) {
     if case .loading = states[tabID] {
       states[tabID] = nil

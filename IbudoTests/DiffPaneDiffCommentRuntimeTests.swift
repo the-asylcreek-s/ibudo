@@ -561,7 +561,7 @@ final class DiffPaneDiffCommentRuntimeTests: XCTestCase {
     fixture.model.nativeMutationOperationID = GitOperationID("pending")
     let projected = fixture.model.projectedDocument(document)
     XCTAssertTrue(projected.capabilities.commentChip)
-    let state = NativeDiffPaneState(paneID: fixture.identity.paneID, intentConsumer: DisabledDiffRendererIntentConsumer())
+    let state = NativeDiffPaneState(paneID: fixture.identity.paneID, intentConsumer: DisabledDiffRendererIntentConsumer(), dispatch: unavailableDiffDispatch)
     try state.install(projected, identity: fixture.identity)
     XCTAssertTrue(state.canComment)
     let pending = try XCTUnwrap(fixture.model.nativeCommentSession(fixture.identity, file: file, contextLines: 3))

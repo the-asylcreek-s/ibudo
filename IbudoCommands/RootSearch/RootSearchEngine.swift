@@ -12,15 +12,18 @@ public struct RootSearchEngine: Sendable {
     usage: [ActionID: Int],
     context: RootSearchContext,
     limit: Int,
-    separatelyRankedFiles: [RootSearchRow] = []
+    separatelyRankedFiles: [RootSearchRow] = [],
+    scope: PaletteScope? = nil
   ) -> RootSearchResult {
     guard limit > 0 else {
       return RootSearchResult(sections: [])
     }
 
     let normalizedQuery = query.normalized
+    // A palette scope ranks only its own rows, so other rows cannot crowd out the limit.
     let rows = Self.removingDuplicateBuffers(
-      rows, matching: normalizedQuery, separatelyRankedFiles: separatelyRankedFiles)
+      scope.map { scope in rows.filter(scope.accepts) } ?? rows,
+      matching: normalizedQuery, separatelyRankedFiles: separatelyRankedFiles)
     let activeSurfaceContexts = currentSurfaceContexts(from: context)
     guard !normalizedQuery.isEmpty else {
       return RootSearchResult(
@@ -28,6 +31,7 @@ public struct RootSearchEngine: Sendable {
           rows: rows,
           usage: usage,
           activeSurfaceContexts: activeSurfaceContexts,
+          isScoped: scope != nil,
           limit: limit))
     }
 
@@ -92,6 +96,7 @@ public struct RootSearchEngine: Sendable {
     rows: [RootSearchRow],
     usage: [ActionID: Int],
     activeSurfaceContexts: Set<ActionContext>,
+    isScoped: Bool,
     limit: Int
   ) -> [RootSearchSection] {
     var remaining = max(limit, 0)
@@ -114,6 +119,15 @@ public struct RootSearchEngine: Sendable {
     if !recentRowsArray.isEmpty {
       sections.append(RootSearchSection(title: "Recent", rows: recentRowsArray))
       remaining -= recentRowsArray.count
+    }
+
+    if isScoped {
+      // The user already picked the source, so surface and category grouping would only split it.
+      let scopedRows = rows.lazy.filter { !recentRowIDs.contains($0.id) }.prefix(remaining)
+      if !scopedRows.isEmpty {
+        sections.append(RootSearchSection(title: "Results", rows: Array(scopedRows)))
+      }
+      return sections
     }
 
     var currentSurfaceRows: [RootSearchRow] = []

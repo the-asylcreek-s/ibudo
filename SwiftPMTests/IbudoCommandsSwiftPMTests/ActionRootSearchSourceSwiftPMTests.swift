@@ -557,6 +557,8 @@ private func availablePaneHandlers() -> PaneActionHandlers {
     clearTitle: actionRootSearchPaneUnavailableHandler,
     toggleMaximizeAvailability: { _, _ in .available },
     toggleMaximize: actionRootSearchPaneUnavailableHandler,
+    copyIDAvailability: { _, _ in .available },
+    copyID: actionRootSearchPaneUnavailableHandler,
     tabNextAvailability: { _, _ in .available },
     tabNext: actionRootSearchPaneUnavailableHandler,
     tabPreviousAvailability: { _, _ in .available },

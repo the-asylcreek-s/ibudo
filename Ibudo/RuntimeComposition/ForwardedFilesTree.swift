@@ -340,8 +340,22 @@ final class ForwardedFilesTree {
 
   func actions() -> FileTreeActionHandlers {
     let external = FileTreeExternalActions()
+    let rootAvailability: ActionAvailabilityEvaluator = { [weak self] _, _ in
+      MainActor.assumeIsolated {
+        self?.rootPath == nil
+          ? .unavailable(
+            ActionUnavailable(
+              reason: "No Files panel root is available.",
+              diagnosticCode: "missing_file_tree_root"))
+          : .available
+      }
+    }
     return FileTreeActionHandlers(
-      availability: { _, _ in .available },
+      availability: rootAvailability,
+      toggleAvailability: { request, context in
+        let panel = FileTreeActionHandlers.activeFilesPanelAvailability(request, context)
+        return panel == .available ? rootAvailability(request, context) : panel
+      },
       refresh: { [weak self] target, context in
         guard let self else { return .unavailable(ForwardedFilesRuntime.unavailable) }
         if target.path == nil || target.path == model?.state.rootContext?.rootPath {

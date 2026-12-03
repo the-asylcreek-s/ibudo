@@ -79,6 +79,9 @@ final class ForwardedGitRuntime {
     diffCreated = true
     let sessions = NativeDiffPaneSessionFactory(
       intentConsumer: IntentConsumer(runtime: self),
+      dispatch: { [weak self] request in
+        self?.dispatchFromDiffPane(request) ?? .unavailable(ForwardedWorkspaceGraph.gitUnavailable)
+      },
       supportProvider: { [weak self] identity in
         guard let self, isCurrent else { return nil }
         return diff.nativeDiffSupport(identity: identity)
@@ -111,6 +114,24 @@ final class ForwardedGitRuntime {
     }
     return coordinator
   }()
+
+  /// Runs a forwarded Diff pane toolbar action on the displayed workspace's graph. An action that
+  /// asks for confirmation shows its prompt, then runs again confirmed.
+  private func dispatchFromDiffPane(_ request: ActionRequest) -> ActionDispatchResult {
+    guard let graph, isCurrent else { return .unavailable(ForwardedWorkspaceGraph.gitUnavailable) }
+    let context = graph.actionContext()
+    guard ActionDispatcher(registry: graph.actionRegistry).requiresAsyncDispatch(request) else {
+      return graph.dispatch(request, context: context)
+    }
+    Task { @MainActor [weak self, weak graph] in
+      guard let graph,
+        case .requiresConfirmation(let prompt)? = try? await graph.dispatchAsync(request, context: context),
+        self?.isCurrent == true, RuntimeLaunchBootstrap.confirmAction(prompt)
+      else { return }
+      _ = try? await graph.dispatchAsync(request, context: context, confirmation: .confirmed(prompt.id))
+    }
+    return .succeeded(ActionDispatchReceipt(actionID: request.id))
+  }
 
   private lazy var branchModal = GitBranchInputModalCoordinator(
     dispatch: { [weak self] request, context in
@@ -205,6 +226,13 @@ final class ForwardedGitRuntime {
         await reconcile()
       }
       reconcileTask = nil
+    }
+  }
+
+  func refreshForPalette() async {
+    guard let graph, isCurrent else { return }
+    _ = await coordinator.refreshForPalette(context: graph.actionContext()) { [weak self] in
+      await self?.reconcile()
     }
   }
 

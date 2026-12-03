@@ -99,7 +99,7 @@ struct GitPanelNativeDiffList: View {
     .confirmationDialog(revertSelection?.title ?? "Revert changes?", isPresented: Binding(
       get: { revertSelection != nil }, set: { if !$0 { revertSelection = nil } }),
       titleVisibility: .visible, presenting: revertSelection) { selection in
-      Button(selection.isAll ? "Revert All" : "Revert", role: .destructive) { performRevert(selection) }
+      Button("Revert", role: .destructive) { performRevert(selection) }
       Button("Cancel", role: .cancel) { revertSelection = nil }
     } message: { selection in
       Text(selection.message)
@@ -117,16 +117,23 @@ struct GitPanelNativeDiffList: View {
     revertFailure = nil
   }
 
-  private func requestRevert(path: String? = nil) {
+  private func requestRevert(path: String) {
     guard let context, provider.revert != nil else { return }
-    let files = context.snapshot?.workingTree.changedFiles.filter {
-      $0.status != .ignored && $0.bucket != .ignored && $0.hasUnstagedChanges && (path == nil || $0.path == path)
-    } ?? []
-    guard !files.isEmpty, files.allSatisfy(\.canDiscardChanges) else {
-      revertFailure = "Resolve conflicts before reverting. Folders and nested repositories cannot be reverted here."
+    guard let selection = GitSidebarRevertSelection.make(context: context, path: path) else {
+      revertFailure = GitSidebarRevertSelection.refusal
       return
     }
-    revertSelection = GitSidebarRevertSelection(context: context, files: files, isAll: path == nil)
+    revertSelection = selection
+  }
+
+  /// Revert All is an action, so its confirmation is the same prompt the palette shows.
+  private func requestRevertAll() {
+    guard let context, provider.revert != nil else { return }
+    guard GitSidebarRevertSelection.make(context: context) != nil else {
+      revertFailure = GitSidebarRevertSelection.refusal
+      return
+    }
+    _ = dispatch(ActionRequest(id: "git.revert_all"))
   }
 
   private func performRevert(_ selection: GitSidebarRevertSelection) {
@@ -176,7 +183,7 @@ struct GitPanelNativeDiffList: View {
       },
       toggleFileTree: { showsFileTree.toggle() },
       canRevert: hasUnstagedChanges && provider.revert != nil && model.isStageAllEnabled,
-      revertAll: { requestRevert() },
+      revertAll: requestRevertAll,
       canToggleViewed: !preview.isMarkingAllReviewed && !rows.isEmpty,
       hasViewedFiles: !preview.reviewedPaths.isEmpty,
       toggleViewed: { preview.toggleAllReviewed(provider: provider) },

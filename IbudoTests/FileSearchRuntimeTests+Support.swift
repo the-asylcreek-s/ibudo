@@ -133,6 +133,27 @@ private enum FileSearchAsyncTestSignalError: Error {
   case timedOut
 }
 
+extension FileSearchRuntimeStore {
+  /// Reconciles, then asks for the index the way the first search does: the app builds an index
+  /// only for roots something searched.
+  func reconcileAndRequestIndex(
+    context: ActionContextSnapshot,
+    fileTreePanelState: FileTreePanelState?,
+    liveTabIDs: Set<WorkspaceTabID>,
+    revalidateActiveQueryAfterSnapshot: Bool = false
+  ) async {
+    await reconcileSelectedTab(
+      context: context,
+      fileTreePanelState: fileTreePanelState,
+      liveTabIDs: liveTabIDs,
+      revalidateActiveQueryAfterSnapshot: revalidateActiveQueryAfterSnapshot
+    )
+    if let tabID = context.workspaceTab?.id {
+      requestIndex(tabID: tabID)
+    }
+  }
+}
+
 final class FileSearchRuntimeHarness: @unchecked Sendable {
   var storedSnapshots: [String: FileSearchStoredSnapshot] = [:]
   var storedSnapshotsByIdentity: [FileSearchRootIdentity: FileSearchStoredSnapshot] = [:]

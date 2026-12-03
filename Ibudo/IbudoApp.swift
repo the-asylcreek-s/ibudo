@@ -595,6 +595,7 @@ struct IbudoApp: App {
               }
               return result
             },
+            renameIntent: runtime?.workspaceRenameIntent,
             onTabDragCancelled: { workspaceID, event in
               guard let runtime else { return }
               WorkspaceTabReorderReporter(

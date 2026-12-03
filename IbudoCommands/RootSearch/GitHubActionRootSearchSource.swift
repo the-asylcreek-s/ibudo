@@ -30,11 +30,19 @@ public struct GitHubActionRootSearchSource: Sendable {
         row(
           title: "Create Pull Request", actionID: "github.open_create_pull_request_modal",
           payload: ["target_id": .string(repositoryTargetID)], context: context))
+      rows.append(
+        row(
+          title: "Cancel Pull Request Checkout", actionID: "github.cancel_checkout",
+          payload: ["target_id": .string(repositoryTargetID)], context: context))
     }
     if let currentPullRequestTargetID {
       rows.append(
         row(
           title: "Open Current Pull Request", actionID: "github.open_pull_request",
+          payload: ["target_id": .string(currentPullRequestTargetID)], context: context))
+      rows.append(
+        row(
+          title: "Copy Current Pull Request URL", actionID: "github.copy_pull_request_url",
           payload: ["target_id": .string(currentPullRequestTargetID)], context: context))
       rows.append(
         row(
@@ -51,6 +59,58 @@ public struct GitHubActionRootSearchSource: Sendable {
           payload: ["target_id": .string(currentPullRequestTargetID)], context: context))
     }
     return rows.compactMap { $0 }
+  }
+
+  /// One "Open" row per pull request in the loaded list, identical for local and forwarded workspaces.
+  public func pullRequestRows(
+    _ pullRequests: [GitHubPullRequestSummary],
+    targetIDs: [GitHubPullRequestID: String],
+    idPrefix: String,
+    context: RootSearchContext
+  ) -> [RootSearchRow] {
+    guard context.activeContexts.contains(.gitPanel) else { return [] }
+    let action: ActionID = "github.open_pull_request"
+    return pullRequests.compactMap { summary in
+      guard let target = targetIDs[summary.id] else { return nil }
+      let payload: [String: ActionPayload] = ["target_id": .string(target)]
+      guard availability(ActionRequest(id: action, payload: payload), context.capturedActionContext)
+        == .available
+      else { return nil }
+      return RootSearchRow(
+        id: "\(idPrefix):\(target)", kind: .pullRequest,
+        title: "#\(summary.id.number) \(summary.title)", subtitle: "Pull request",
+        category: "GitHub", typeLabel: RootSearchResultKind.pullRequest.typeLabel,
+        actionID: action, context: .gitPanel,
+        primaryAction: RootSearchAction(title: "Open", actionID: action, payload: payload, enabled: true),
+        secondaryActions: secondaryActions(target: target, context: context))
+    }
+  }
+
+  private func secondaryActions(
+    target: String, context: RootSearchContext
+  ) -> [RootSearchAction] {
+    let base: [String: ActionPayload] = ["target_id": .string(target)]
+    func action(
+      _ title: String, _ id: ActionID, extra: [String: ActionPayload] = [:]
+    ) -> RootSearchAction {
+      let payload = base.merging(extra) { $1 }
+      let enabled =
+        availability(ActionRequest(id: id, payload: payload), context.capturedActionContext)
+        == .available
+      return RootSearchAction(title: title, actionID: id, payload: payload, enabled: enabled)
+    }
+    return [
+      action(
+        "Open in Browser Pane", "github.open_pull_request",
+        extra: ["destination": .string(GitHubPullRequestOpenDestination.embeddedBrowser.rawValue)]),
+      action(
+        "Open in Default Browser", "github.open_pull_request",
+        extra: ["destination": .string(GitHubPullRequestOpenDestination.systemBrowser.rawValue)]),
+      action("Checkout", "github.checkout_pull_request"),
+      action("Close Pull Request", "github.close_pull_request"),
+      action("Merge…", "github.open_merge_pull_request_modal"),
+      action("Copy URL", "github.copy_pull_request_url"),
+    ]
   }
 
   private func row(

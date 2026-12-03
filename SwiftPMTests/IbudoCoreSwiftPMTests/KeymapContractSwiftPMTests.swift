@@ -10,6 +10,7 @@ struct KeymapContractSwiftPMTests {
         == [
           "Workspace",
           "WorkspaceTab",
+          "Pane",
           "TerminalPane",
           "SshPane",
           "BrowserPane",

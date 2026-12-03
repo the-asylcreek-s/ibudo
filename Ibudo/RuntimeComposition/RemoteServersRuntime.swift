@@ -39,9 +39,14 @@ final class RemoteServersRuntime {
   typealias ActionTarget = WorkspaceServices
   @TaskLocal nonisolated static var actionTarget: ActionTarget?
 
-  nonisolated static let appWideActionIDs: Set<ActionID> = [
+  nonisolated static let appWideActionIDs: Set<ActionID> = Set<ActionID>([
     "command_palette.open", "settings.open", "settings.get", "settings.set", "settings.reset",
-    "servers.add", "servers.turn_on", "servers.turn_off",
+    "servers.add", "servers.turn_on", "servers.turn_off", "usage.show_report",
+  ]).union(PaletteScopes.all.map(\.actionID))
+
+  /// With a `server` payload these run on this app and reach that machine themselves.
+  nonisolated static let serverRoutedWorkspaceActionIDs: Set<ActionID> = [
+    "workspace.select", "workspace.rename", "workspace.delete", "workspace.open_rename_modal",
   ]
 
   var workspaceServices: WorkspaceServices {
@@ -64,7 +69,8 @@ final class RemoteServersRuntime {
     _ request: ActionRequest, context: ActionContextSnapshot
   ) -> ActionDispatcher.Route? {
     guard !Self.appWideActionIDs.contains(request.id),
-      !(request.id == "workspace.select" && request.payload["server"] != nil)
+      !(Self.serverRoutedWorkspaceActionIDs.contains(request.id)
+        && request.payload["server"] != nil)
     else { return nil }
     let offline = ForwardedWorkspaceGraph.offlineAction
     let graph: ForwardedWorkspaceGraph

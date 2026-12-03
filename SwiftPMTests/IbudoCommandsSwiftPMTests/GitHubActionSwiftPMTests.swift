@@ -1,3 +1,4 @@
+import Foundation
 import IbudoCore
 import Testing
 
@@ -315,17 +316,21 @@ struct GitHubActionSwiftPMTests {
       [
         "Sync Pull Requests",
         "Create Pull Request",
+        "Cancel Pull Request Checkout",
         "Open Current Pull Request",
+        "Copy Current Pull Request URL",
         "Checkout Current Pull Request",
         "Close Current Pull Request",
         "Merge Current Pull Request",
       ])
-    expectEqual(rows.map(\.kind), Array(repeating: .action, count: 6))
+    expectEqual(rows.map(\.kind), Array(repeating: .action, count: 8))
     expectEqual(
       rows.map(\.primaryAction.payload),
       [
         ["target_id": .string("repository-target")],
         ["target_id": .string("repository-target")],
+        ["target_id": .string("repository-target")],
+        ["target_id": .string("pull-request-target")],
         ["target_id": .string("pull-request-target")],
         ["target_id": .string("pull-request-target")],
         ["target_id": .string("pull-request-target")],
@@ -335,7 +340,9 @@ struct GitHubActionSwiftPMTests {
     let noCurrentRows = GitHubActionRootSearchSource(
       repositoryTargetID: "repository-target", currentPullRequestTargetID: nil
     ).rows(context: context)
-    expectEqual(noCurrentRows.map(\.title), ["Sync Pull Requests", "Create Pull Request"])
+    expectEqual(
+      noCurrentRows.map(\.title),
+      ["Sync Pull Requests", "Create Pull Request", "Cancel Pull Request Checkout"])
 
     let stateValidRows = GitHubActionRootSearchSource(
       repositoryTargetID: "repository-target",
@@ -349,9 +356,48 @@ struct GitHubActionSwiftPMTests {
     expectEqual(
       stateValidRows.map(\.title),
       [
-        "Sync Pull Requests", "Create Pull Request", "Open Current Pull Request",
-        "Close Current Pull Request",
+        "Sync Pull Requests", "Create Pull Request", "Cancel Pull Request Checkout",
+        "Open Current Pull Request", "Copy Current Pull Request URL", "Close Current Pull Request",
       ])
+  }
+
+  @Test
+  func paletteGitHubRowsRequireTheGitContextAndListLoadedPullRequests() throws {
+    let source = GitHubActionRootSearchSource(
+      repositoryTargetID: "repository-target", currentPullRequestTargetID: "pull-request-target")
+    let outsideRepo = RootSearchContext(
+      capturedActionContext: ActionContextSnapshot(), activeContexts: [.workspace],
+      paletteOpen: true)
+    expectEqual(source.rows(context: outsideRepo).count, 0)
+
+    let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "acme/widgets")
+    let id = try GitHubPullRequestID(repositoryID: repository, number: 7)
+    let summary = try GitHubPullRequestSummary(
+      id: id, title: "Fix palette", state: .open, isDraft: false, baseRefName: "main",
+      headRefName: "fix", headObjectID: try GitObjectID(String(repeating: "a", count: 40)),
+      headRepositoryID: repository, crossRepository: .no, mergeability: .mergeable,
+      mergeState: .clean, url: URL(string: "https://github.com/acme/widgets/pull/7")!,
+      updatedAt: Date())
+    let inRepo = RootSearchContext(
+      capturedActionContext: ActionContextSnapshot(), activeContexts: [.gitPanel],
+      paletteOpen: true)
+    let rows = source.pullRequestRows(
+      [summary], targetIDs: [id: "pr-7-target"], idPrefix: "github:local", context: inRepo)
+    expectEqual(rows.map(\.id), ["github:local:pr-7-target"])
+    expectEqual(rows.map(\.title), ["#7 Fix palette"])
+    expectEqual(rows.map(\.kind), [.pullRequest])
+    expectEqual(
+      rows.first?.secondaryActions.map(\.actionID),
+      [
+        "github.open_pull_request", "github.open_pull_request", "github.checkout_pull_request",
+        "github.close_pull_request", "github.open_merge_pull_request_modal",
+        "github.copy_pull_request_url",
+      ])
+    expectEqual(source.pullRequestRows(
+      [summary], targetIDs: [:], idPrefix: "github:local", context: inRepo).count, 0)
+    expectEqual(source.pullRequestRows(
+      [summary], targetIDs: [id: "pr-7-target"], idPrefix: "github:local", context: outsideRepo)
+      .count, 0)
   }
 
   private static func stale() -> ActionUnavailable {

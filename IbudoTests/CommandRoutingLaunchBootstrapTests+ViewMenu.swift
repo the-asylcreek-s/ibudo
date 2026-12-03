@@ -104,6 +104,35 @@ extension CommandRoutingLaunchBootstrapTests {
         item, runtime: runtime.commandRoutingRuntime, context: browserContext))
   }
 
+  func testBrowserViewMenuIgnoresSelectedBrowserPaneWithoutKeyboardOwner() throws {
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in })
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "browser.open_url", payload: ["url": .string("first.example")]),
+      context: runtime.currentActionContext())
+    var context = runtime.currentActionContext()
+    context.keyboardOwnerPane = nil
+    XCTAssertEqual(context.selectedOrCurrentPane?.kind, PaneKind.browser)
+
+    // Copy URL needs no live web view, so only the keyboard-owner gate can make it unavailable.
+    let item = try XCTUnwrap(
+      AppShellViewMenuDescriptor.paneOperations.first { $0.actionID == "browser.copy_url" })
+    var focused = context
+    focused.keyboardOwnerPane = context.selectedOrCurrentPane
+    XCTAssertTrue(
+      IbudoApp.isViewMenuActionAvailable(item, runtime: runtime.commandRoutingRuntime, context: focused))
+    XCTAssertFalse(
+      IbudoApp.isViewMenuActionAvailable(item, runtime: runtime.commandRoutingRuntime, context: context))
+    XCTAssertEqual(
+      IbudoApp.dispatchViewMenuAction(item, context: context, runtime: runtime.commandRoutingRuntime),
+      ActionDispatchResult.unavailable(
+        ActionUnavailable(
+          reason: "Focus a browser pane first.", diagnosticCode: "browser_target_missing")))
+  }
+
   func testViewMenuAvailabilitySnapshotResolvesActionContextOnce() throws {
     let runtime = try CommandRoutingLaunchBootstrap.runtime(
       configuration: bootstrapResult(keymap: .defaults)

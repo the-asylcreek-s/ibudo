@@ -4,16 +4,24 @@ import IbudoCore
 public enum ActionContextDeriver {
   public static func activeContexts(for context: ActionContextSnapshot) -> [ActionContext] {
     var contexts: [ActionContext] = []
-    if context.keyboardOwnerPane?.kind == .browser {
-      contexts.append(.browserPane)
-    } else {
-      appendPaneContext(from: context.selectedOrCurrentPane?.kind, to: &contexts)
-    }
+    // Same target rule as pane action dispatch: the keyboard owner first, else the selected pane.
+    let paneKind = (context.keyboardOwnerPane ?? context.selectedOrCurrentPane)?.kind
+    appendPaneContext(from: paneKind, to: &contexts)
     appendPanelContext(from: context.activePanelMode, to: &contexts)
     if context.workspaceTab != nil {
       contexts.append(.workspaceTab)
     }
     contexts.append(.workspace)
+    return contexts
+  }
+
+  /// Palette-only: git and GitHub actions are offered wherever the focused pane is in a repo.
+  /// Keymap routing keeps using `activeContexts`, so "GitPanel" bindings stay panel-scoped.
+  public static func paletteContexts(for context: ActionContextSnapshot) -> [ActionContext] {
+    var contexts = activeContexts(for: context)
+    if context.repo != nil, !contexts.contains(.gitPanel) {
+      contexts.append(.gitPanel)
+    }
     return contexts
   }
 
@@ -30,8 +38,13 @@ public enum ActionContextDeriver {
       contexts.append(.filePreviewPane)
     case .diff:
       contexts.append(.diffPane)
-    case .browser, .capturedPanel, nil:
+    case .browser:
+      contexts.append(.browserPane)
+    case .capturedPanel, nil:
       break
+    }
+    if paneKind != nil {
+      contexts.append(.pane)
     }
   }
 

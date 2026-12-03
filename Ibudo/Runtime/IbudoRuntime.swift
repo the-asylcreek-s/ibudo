@@ -38,6 +38,7 @@ final class IbudoRuntime {
   var diagnosticsWriter: RuntimeTraceFileWriter?
   var settingsConfiguration: AppConfigurationOwner?
   var settingsWindowController: SettingsWindowController?
+  var usageReportSource: UsageReportSource?
   var remoteServers: RemoteServersRuntime {
     didSet {
       guard oldValue !== remoteServers else { return }
@@ -263,6 +264,8 @@ final class IbudoRuntime {
   let commandUsageStore: CommandUsageStore
   private let usageScoreCache: CommandUsageScoreCache
   let commandPaletteController: CommandPaletteController
+  /// Set by `workspace.open_rename_modal`; the status-bar switcher opens its rename sheet.
+  let workspaceRenameIntent = WorkspaceRenameIntentState()
   let focusTransitionCoordinator: FocusTransitionCoordinator
   let sessionPersistenceCoordinator: SessionPersistenceCoordinator?
   let nvimRPCClient: any NvimRPCClient
@@ -713,6 +716,26 @@ extension IbudoRuntime {
     }
   }
 
+  /// Palette git rows read the repo captured at open, so a refresh swaps the fresh repo state into
+  /// the open palette. Forwarded palettes rebuild their context on every search and repaint from
+  /// the store's own update notification.
+  func refreshGitForOpenPalette() async {
+    switch workspaceServices {
+    case .local:
+      guard let opened = commandPaletteController.openedContext,
+        await gitRuntimeCoordinator.refreshForPalette(
+          context: opened, reconcile: { [weak self] in await self?.reconcileGitFocusedRepoRuntime() })
+      else { return }
+      guard let opened = commandPaletteController.openedContext else { return }
+      commandPaletteController.refreshResultsIfOpen(
+        updatingRepo: gitRuntimeCoordinator.actionContextWithRepoContext(opened).repo)
+    case .forwarded(let graph):
+      await graph.git?.refreshForPalette()
+    case .unavailable:
+      break
+    }
+  }
+
   func selectGitRepository(_ repositoryID: GitRepositoryID, context: ActionContextSnapshot) async {
     guard let tabID = context.workspaceTab?.id,
       let model = gitFocusedRepoRuntimeStore.model(for: tabID),
@@ -864,6 +887,25 @@ extension IbudoRuntime {
       postDispatchObserver?(actionRequest, result)
       return result
     }
+  }
+
+  /// Runs a Diff pane toolbar button's action through the same dispatch as the Git sidebar,
+  /// so an action that asks for confirmation shows its prompt.
+  func dispatchDiffPaneToolbarAction(_ request: ActionRequest) -> ActionDispatchResult {
+    let context = currentActionContext()
+    let tracing = appActionTraceContext(runtime: self, recorder: AppLifecycleLogger.shared)
+    if let result = dispatchGitPanelActionIfAsync(
+      request, context: context, runtime: self, tracing: tracing)
+    {
+      return result
+    }
+    let result = commandRoutingRuntime.dispatchSuppressingActionMediatedObservations(request) {
+      RuntimeLaunchBootstrap.dispatchWithTrace(
+        request, context: context, runtime: commandRoutingRuntime, source: "diff_pane",
+        tracing: tracing)
+    }
+    if workspaceServices.isLocal { postDispatchObserver?(request, result) }
+    return result
   }
 
   func refreshSnippets() {

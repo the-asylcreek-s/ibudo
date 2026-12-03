@@ -53,6 +53,8 @@ public struct PaneActionHandlers: Sendable {
   public let clearTitle: ActionHandler
   public let toggleMaximizeAvailability: ActionAvailabilityEvaluator
   public let toggleMaximize: ActionHandler
+  public let copyIDAvailability: ActionAvailabilityEvaluator
+  public let copyID: ActionHandler
   public let tabNextAvailability: ActionAvailabilityEvaluator
   public let tabNext: ActionHandler
   public let tabPreviousAvailability: ActionAvailabilityEvaluator
@@ -104,6 +106,8 @@ public struct PaneActionHandlers: Sendable {
     clearTitle: @escaping ActionHandler,
     toggleMaximizeAvailability: @escaping ActionAvailabilityEvaluator,
     toggleMaximize: @escaping ActionHandler,
+    copyIDAvailability: @escaping ActionAvailabilityEvaluator,
+    copyID: @escaping ActionHandler,
     tabNextAvailability: @escaping ActionAvailabilityEvaluator,
     tabNext: @escaping ActionHandler,
     tabPreviousAvailability: @escaping ActionAvailabilityEvaluator,
@@ -152,6 +156,8 @@ public struct PaneActionHandlers: Sendable {
     self.clearTitle = clearTitle
     self.toggleMaximizeAvailability = toggleMaximizeAvailability
     self.toggleMaximize = toggleMaximize
+    self.copyIDAvailability = copyIDAvailability
+    self.copyID = copyID
     self.tabNextAvailability = tabNextAvailability
     self.tabNext = tabNext
     self.tabPreviousAvailability = tabPreviousAvailability
@@ -202,6 +208,8 @@ public struct PaneActionHandlers: Sendable {
       clearTitle: handler,
       toggleMaximizeAvailability: { _, _ in .available },
       toggleMaximize: handler,
+      copyIDAvailability: { _, _ in .available },
+      copyID: handler,
       tabNextAvailability: { _, _ in .available },
       tabNext: handler,
       tabPreviousAvailability: { _, _ in .available },
@@ -251,6 +259,8 @@ public struct PaneActionHandlers: Sendable {
     clearTitle: paneOperationUnavailableHandler,
     toggleMaximizeAvailability: paneOperationUnavailableEvaluator,
     toggleMaximize: paneOperationUnavailableHandler,
+    copyIDAvailability: paneOperationUnavailableEvaluator,
+    copyID: paneOperationUnavailableHandler,
     tabNextAvailability: paneOperationUnavailableEvaluator,
     tabNext: paneOperationUnavailableHandler,
     tabPreviousAvailability: paneOperationUnavailableEvaluator,

@@ -173,7 +173,7 @@ final class DiffPaneHostedAppTests: XCTestCase {
 private final class HostedNativeDiffSessions: DiffRendererRuntimeSessionCreating {
   var sessions: [String: NativeDiffPaneSession] = [:]
   func makeSession(paneID: String) -> any DiffRendererRuntimeSession {
-    let session = NativeDiffPaneSession(paneID: paneID, intentConsumer: DisabledDiffRendererIntentConsumer())
+    let session = NativeDiffPaneSession(paneID: paneID, intentConsumer: DisabledDiffRendererIntentConsumer(), dispatch: { _ in .unavailable(ActionUnavailable(reason: "Unused here.", diagnosticCode: "unused")) })
     sessions[paneID] = session
     return session
   }

@@ -186,7 +186,7 @@ Examples:
 | `file_tree.rename_selected` | Text input |
 | `git.stash` | Optional text input |
 | `snippet.create` | Text input |
-| `git.discard_selected` | Dispatcher confirmation modal |
+| `git.revert_all` | Dispatcher confirmation modal |
 | `file_tree.delete_selected` | Dispatcher confirmation modal |
 
 Every palette result dispatches an action:

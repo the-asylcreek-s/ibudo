@@ -26,6 +26,21 @@ struct DiffRendererRuntimeFocusSwiftPMTests {
     #expect(session.focusCount == 3)
   }
 
+  @Test("focus cancelled before the deferred visibility retry runs is not realized")
+  func cancelledFocusIsNotRealizedByDeferredRetry() async throws {
+    let factory = RecordingRuntimeSessionFactory()
+    let handle = DiffRendererRuntimeHandle(paneID: "pane-1", sessionFactory: factory)
+    try await handle.render(document(), requestID: "request-1")
+    let session = try #require(factory.sessions.first)
+    handle.setVisible(false)
+    #expect(!handle.realizeFocus(intendedWindowID: "window-1"))
+
+    handle.setVisible(true)
+    handle.cancelPendingFocus()
+    await Task.yield()
+    #expect(session.focusCount == 0)
+  }
+
   @Test("new focus authorization reverifies previously realized focus")
   func authorizedFocusReverifiesRealizedFocus() async throws {
     let factory = RecordingRuntimeSessionFactory()

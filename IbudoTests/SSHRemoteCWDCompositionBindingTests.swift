@@ -208,7 +208,7 @@ final class SSHRemoteCWDCompositionBindingTests: XCTestCase {
     await palette.waitForPendingSearchForTesting()
     XCTAssertEqual(palette.results.sections.map(\.title), ["Files"])
     XCTAssertEqual(
-      palette.renderModel.feedback, "Index limited in /nvim/second. Some files were not searched.")
+      palette.renderModel.feedback, "Search stopped early in /nvim/second. Open a project folder to search everything.")
     let gitService = ServerSSHService(client: client)
     registry.bindManagedSSHGitTransport { resource, sessionID, receipt in
       ServerSSHGitTransport(

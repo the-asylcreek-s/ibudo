@@ -13,6 +13,8 @@ struct CommandPaletteRootSearchSnapshot: Sendable {
   var allowsViewerPaths = true
   var forwardedNvimPayload: [String: ActionPayload]?
   var separatelyRankedFiles: [RootSearchRow] = []
+  /// The active palette scope; nil searches everything.
+  var scope: PaletteScope?
 }
 
 struct CommandPaletteRootSearchEvaluation: Sendable {
@@ -28,13 +30,14 @@ struct CommandPaletteRootSearchEvaluator: Sendable {
 
   static func rank(
     _ query: RootSearchQuery, rows: [RootSearchRow], usage: [ActionID: Int],
-    context: RootSearchContext, limit: Int, separatelyRankedFiles: [RootSearchRow] = []
+    context: RootSearchContext, limit: Int, separatelyRankedFiles: [RootSearchRow] = [],
+    scope: PaletteScope? = nil
   ) async throws -> [RootSearchSection] {
     let task = Task.detached(priority: Task.currentPriority) {
       try Task.checkCancellation()
       return RootSearchEngine().search(
         query, rows: rows, usage: usage, context: context, limit: limit,
-        separatelyRankedFiles: separatelyRankedFiles
+        separatelyRankedFiles: separatelyRankedFiles, scope: scope
       ).sections
     }
     return try await withTaskCancellationHandler {
@@ -60,7 +63,7 @@ struct CommandPaletteRootSearchEvaluator: Sendable {
       rows: snapshot.nonFileRows + fileRows,
       usage: snapshot.usage,
       context: snapshot.context,
-      limit: 50, separatelyRankedFiles: snapshot.separatelyRankedFiles
+      limit: 50, separatelyRankedFiles: snapshot.separatelyRankedFiles, scope: snapshot.scope
     ).sections
     let rankMilliseconds = milliseconds(from: rankStart, to: clock.now)
     try Task.checkCancellation()
@@ -76,7 +79,7 @@ struct CommandPaletteRootSearchEvaluator: Sendable {
   func fileRows(
     _ snapshot: CommandPaletteRootSearchSnapshot
   ) async throws -> [RootSearchRow] {
-    guard let root = snapshot.fileRoot else { return [] }
+    guard snapshot.scope?.kinds.contains(.file) != false, let root = snapshot.fileRoot else { return [] }
     let query = FileSearchQuery(
       rawText: snapshot.query.rawValue, includeHidden: true, includeStaticNoise: true)
     // Include used files before truncation, even when alphabetical candidates fill the query limit.

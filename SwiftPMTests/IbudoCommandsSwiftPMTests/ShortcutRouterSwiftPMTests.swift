@@ -135,6 +135,28 @@ struct ShortcutRouterSwiftPMTests {
   }
 
   @Test
+  func browserShortcutsDoNotReachASelectedButUnfocusedBrowserPane() throws {
+    let router = try defaultRouter()
+    let selectedBrowserPane = PaneActionContext(
+      id: "browser-1", index: 0, kind: .browser, title: "Browser")
+    let unfocused = ShortcutRouteContext(
+      activeContexts: ActionContextDeriver.activeContexts(
+        for: ActionContextSnapshot(
+          workspaceTab: WorkspaceTabContext(id: "tab-1", index: 0, title: "Main"),
+          selectedPane: selectedBrowserPane)),
+      paneKeyboardFocused: false,
+      actionContext: ActionContextSnapshot(selectedPane: selectedBrowserPane))
+
+    expectTrue(unfocused.activeContexts.contains(.browserPane))
+    for shortcut in ["cmd-[", "cmd-]", "cmd-r", "cmd-l"] {
+      expectEqual(
+        router.route(
+          ShortcutKeyEvent(shortcut: Shortcut(shortcut), isTextInput: false), context: unfocused),
+        .appKitPassthrough, shortcut)
+    }
+  }
+
+  @Test
   func browserAddressOwnedContextAllowsRepeatedFocusAddressShortcut() throws {
     let router = try defaultRouter()
     let event = ShortcutKeyEvent(shortcut: Shortcut("cmd-l"), isTextInput: false)
@@ -596,6 +618,19 @@ struct ShortcutRouterSwiftPMTests {
     }
   }
 
+  @Test(arguments: ["tab", "shift-tab"])
+  func paletteDeliversTabToFocusedInputAndTrapsItOtherwise(shortcut: String) throws {
+    let event = ShortcutKeyEvent(shortcut: Shortcut(shortcut), isTextInput: false)
+    expectEqual(
+      try defaultRouter().route(event, context: .paletteOpenInputFocused),
+      .nativeInputPassthrough
+    )
+    expectEqual(
+      try defaultRouter().route(event, context: .paletteOpen),
+      .handled(.commandPalette)
+    )
+  }
+
   @Test
   func paletteStateConsumesTextInputWhenInputIsNotYetFocused() throws {
     expectEqual(
@@ -638,7 +673,7 @@ struct ShortcutRouterSwiftPMTests {
     let router = try defaultRouter()
     for context in [ShortcutRouteContext.paletteOpen, .paletteOpenInputFocused] {
       for shortcut in ["cmd-p", "cmd-,", "cmd-t", "cmd-w", "cmd-return",
-        "cmd-r", "tab", "shift-tab", "cmd-shift-p"] {
+        "cmd-r", "cmd-shift-p"] {
         expectEqual(router.route(ShortcutKeyEvent(shortcut: Shortcut(shortcut), isTextInput: false),
           context: context), .handled(.commandPalette), shortcut)
       }

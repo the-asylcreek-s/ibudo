@@ -34,6 +34,7 @@ final class GitFocusedRepoRuntimeModel {
   var nativeHistoryTargets: [GitFocusedRepoHistoryActionTarget] = []
   var nativeStashTargets: [GitFocusedRepoStashActionTarget] = []
   var gitHubProjection = GitFocusedRepoGitHubProjection()
+  var scopeData = GitFocusedRepoScopeData()
   var uncertainFailuresByRepository: [GitRepositoryID: GitFocusedRepoInlineFailure] = [:]
   var executionBundle: GitRepositoryServiceBundle?
   var repositoryCandidates: [GitRepositoryID] = []
@@ -507,7 +508,7 @@ final class GitFocusedRepoRuntimeModel {
       && state.resolvedContext?.contextGeneration == generation
   }
 
-  private func historyRefreshSlices(
+  func historyRefreshSlices(
     _ model: GitRepositoryStoreModel?
   ) -> Set<GitRepositoryRefreshSlice> {
     guard let model else { return [.history, .stash] }

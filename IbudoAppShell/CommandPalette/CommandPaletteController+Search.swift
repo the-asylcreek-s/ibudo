@@ -23,6 +23,7 @@ public typealias CommandPaletteSearchTrace =
 
 private struct CommandPaletteSearchIdentity: Equatable {
   let query: String
+  let scope: String?
   let session: Int
   let context: ActionContextSnapshot?
   let source: AnyHashable?
@@ -80,6 +81,16 @@ extension CommandPaletteController {
     refresh(trigger: .sourceRefresh)
   }
 
+  /// Swaps in fresher repo state (staged flags, a newly resolved repo) without treating it as a
+  /// new search: the query, the user's selection and any open action list are kept.
+  public func refreshResultsIfOpen(updatingRepo repo: RepoActionContext?) {
+    guard isOpen, var context = openedContext, context.repo != repo else { return }
+    context.repo = repo
+    openedContext = context
+    searchState.identity = currentSearchIdentity
+    refresh(trigger: .sourceRefresh)
+  }
+
   func validateActionList() {
     guard isActionListOpen else { return }
     guard let selectedRow, let actionListRow,
@@ -97,7 +108,8 @@ extension CommandPaletteController {
 
   private var currentSearchIdentity: CommandPaletteSearchIdentity {
     CommandPaletteSearchIdentity(
-      query: RootSearchQuery(query).normalized, session: paletteSessionGeneration,
+      query: RootSearchQuery(query).normalized, scope: stepState.scopeID,
+      session: paletteSessionGeneration,
       context: openedContext, source: searchState.sourceIdentity())
   }
 
@@ -171,8 +183,9 @@ extension CommandPaletteController {
   }
 
   private func publishSearchSections(
-    _ sections: [RootSearchSection], preservingSelection: Bool, pending: Bool = false
+    _ sourceSections: [RootSearchSection], preservingSelection: Bool, pending: Bool = false
   ) {
+    let sections = addingScopeSections(to: sourceSections)
     let previousID = preservingSelection && searchState.hasUserSelection ? selectedRow?.id : nil
     let rows = sections.flatMap(\.rows)
     // Set the new index before results validates the captured action list.

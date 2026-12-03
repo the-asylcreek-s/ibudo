@@ -556,6 +556,8 @@ final class IbudoAppLaunch {
       saveAuthorizationBridge: sshCredentialSaveAuthorizationBridge,
       startupRepairTask: sshCredentialStartupRepairTask)
     Self.sshSecretInsertionProductionRuntime = initializedRuntime.commandRoutingRuntime
+    let usageRecorder = initializedRuntime.installUsageTracking(
+      clientDatabase: clientDatabase, storageRoot: storageRoot, underXCTest: isRunningUnderXCTest)
     var fileSearchCleanupTask: Task<Void, Never>?
     if !isRunningUnderXCTest, let databaseGeneration = status?.databaseGeneration {
       let cleanup = FileSearchSnapshotCleanup(
@@ -579,6 +581,7 @@ final class IbudoAppLaunch {
           await remoteServers.finishWorkspaceSaving()
           await initializedRuntime.uploadPickerCoordinator?.shutdown()
           await initializedRuntime.activityEventStore.drain(within: .seconds(3))
+          await Task.detached { usageRecorder?.flush() }.value
           await diagnosticsRuntime.writer?.flush()
         }
         return shouldTerminate

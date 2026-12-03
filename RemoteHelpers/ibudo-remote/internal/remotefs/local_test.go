@@ -2,12 +2,47 @@ package remotefs
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
 	"testing"
 	"time"
 )
+
+func TestLocalSearchLimitedScanKeepsShallowFilesFromEverySubtree(t *testing.T) {
+	directory := t.TempDir()
+	for _, subtree := range []string{"a", "b"} {
+		deep := filepath.Join(directory, subtree, "sub")
+		if err := os.MkdirAll(deep, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(directory, subtree, "top.txt"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 30; i++ {
+			if err := os.WriteFile(filepath.Join(deep, fmt.Sprintf("deep-%02d.txt", i)), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	result, code := LocalSearch(t.Context(), directory, 10, 32, 5000)
+	if code != "" {
+		t.Fatal(code)
+	}
+	found := map[string]bool{}
+	for _, record := range result.Records {
+		found[record.Path] = true
+	}
+	for _, subtree := range []string{"a", "b"} {
+		if path := filepath.Join(directory, subtree, "top.txt"); !found[path] {
+			t.Fatalf("missing %s in %v", path, result.Records)
+		}
+	}
+	if len(result.Reasons) != 1 || result.Reasons[0] != "recordCount" {
+		t.Fatalf("reasons %v", result.Reasons)
+	}
+}
 
 // Both LocalList and every recursive LocalSearch step use this opener.
 func TestLocalDirectoryOpenRejectsFIFOReplacement(t *testing.T) {

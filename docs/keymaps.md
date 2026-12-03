@@ -1,6 +1,6 @@
 # Editing keymaps
 
-Edit `~/.config/ibudo/keymap.jsonc` in your editor. The file supports comments and contains the complete keymap, so removing a binding removes it from your configuration. New files contain a top-level `$schema` reference and a `keymap` array. Existing array-root files remain supported and are never rewritten automatically.
+Edit `~/.config/ibudo/keymap.jsonc` in your editor. The file supports comments and holds only your changes: it layers over Ibudo's built-in defaults, so new defaults reach you without editing it. New files contain a top-level `$schema` reference and a `keymap` array. Existing array-root files remain supported and are never rewritten automatically.
 
 Save the file, then restart Ibudo to apply the bindings. Keymap hot reload is not part of this change.
 
@@ -33,7 +33,57 @@ The schema checks the static file contract. Ibudo still checks shortcut syntax, 
 }
 ```
 
-This is a small example, not a replacement for your existing map. Use an action string when no required payload is needed. For parameterized actions, start with `["", {}]` and request completion inside the first string, then inside the payload object. `null` disables the shortcut in that context.
+This is a small example. Use an action string when no required payload is needed. For parameterized actions, start with `["", {}]` and request completion inside the first string, then inside the payload object. `null` disables the shortcut in that context.
+
+## Layering over the defaults
+
+- A binding with the same shortcut (or leader sequence) in the same context replaces the default.
+- `"cmd-t": null` removes a default. To drop one you can no longer see, copy its shortcut and context and set it to `null`.
+- A default is also dropped when your file binds the same shortcut in an overlapping context. `Workspace` and `WorkspaceTab` overlap every context, so your `WorkspaceTab` `cmd-w` replaces a default `Pane` `cmd-w` instead of conflicting with it.
+- A leader group name you declare replaces the default's name. A group disappears once every binding under it is removed.
+- Order is the surviving defaults, then your entries in file order. Among your own entries a later duplicate wins.
+- An empty keymap (`[]`) means just the defaults. If the file fails to load, Ibudo uses the defaults and reports the error.
+
+## Palette scopes
+
+A scope narrows the command palette to one kind of result. Typing the start of a scope's name in the palette (two letters or more) offers it as the first row; press Tab or Enter to enter it, and Esc or Backspace on an empty query to leave. Each scope also has an action that opens the palette already inside it, so it can have a key binding. These work only while the palette is closed.
+
+| Action | Opens |
+| --- | --- |
+| `palette.scope.files` | Files |
+| `palette.scope.commands` | Commands |
+| `palette.scope.branches` | Branches |
+| `palette.scope.pull_requests` | Pull requests |
+| `palette.scope.stash` | Stash |
+| `palette.scope.history` | Git history |
+| `palette.scope.remotes` | Remotes |
+| `palette.scope.snippets` | Snippets |
+| `palette.scope.ssh` | SSH profiles (Enter connects; ⌘K edits or deletes) |
+| `palette.scope.tmux` | tmux sessions, windows and panes |
+| `palette.scope.workspaces` | Workspaces and servers (Enter switches; ⌘K renames or deletes) |
+| `palette.scope.comments` | Composer comments in the current tab |
+
+The defaults bind them under a `Find` leader group. Esc closes a palette opened this way. To change one, override it in your file:
+
+```jsonc
+"<leader> f": { "group": "Find" },
+"<leader> f f": "palette.scope.files",
+"<leader> f c": "palette.scope.commands",
+"<leader> f b": "palette.scope.branches",
+"<leader> f r": "palette.scope.pull_requests",
+"<leader> f s": "palette.scope.stash",
+"<leader> f l": "palette.scope.history",
+"<leader> f o": "palette.scope.remotes",
+"<leader> f n": "palette.scope.snippets",
+"<leader> f h": "palette.scope.ssh",
+"<leader> f t": "palette.scope.tmux",
+"<leader> f w": "palette.scope.workspaces",
+"<leader> f m": "palette.scope.comments"
+```
+
+Commands no longer lists workspace, server or tmux rows; they have their own scopes.
+
+A scope without data has no row, but its binding still opens it and the empty list says why (for example, Branches outside a git repository). Pull requests, Stash and Git history load their data when you enter them, and show "Loading…" until it arrives.
 
 ## Existing files
 

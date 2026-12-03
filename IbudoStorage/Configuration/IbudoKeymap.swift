@@ -1,7 +1,34 @@
 import IbudoCore
 
 extension IbudoKeymap {
-  public static let defaults = IbudoKeymap(bindings: [
+  /// Leader sequences sit with the other Workspace entries so the written template reads back identically.
+  public static let defaults: IbudoKeymap = {
+    var keymap = regularDefaults
+    var entries = keymap.bindingEntries
+    let lastWorkspace = entries.lastIndex { $0.context == .workspace } ?? entries.endIndex - 1
+    entries.insert(
+      contentsOf: [
+        ("f", "palette.scope.files"), ("c", "palette.scope.commands"),
+        ("b", "palette.scope.branches"), ("r", "palette.scope.pull_requests"),
+        ("s", "palette.scope.stash"), ("l", "palette.scope.history"),
+        ("o", "palette.scope.remotes"),
+        ("n", "palette.scope.snippets"), ("h", "palette.scope.ssh"),
+        ("t", "palette.scope.tmux"), ("w", "palette.scope.workspaces"),
+        ("m", "palette.scope.comments"),
+      ].map { key, action in
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace, sequence: LeaderSequence(keys: ["f", key]),
+            value: .action(ActionID(action), payload: [:])))
+      }, at: lastWorkspace + 1)
+    keymap.bindingEntries = entries
+    keymap.leaderGroups = [
+      LeaderKeymapGroup(context: .workspace, sequence: LeaderSequence(keys: ["f"]), name: "Find")
+    ]
+    return keymap
+  }()
+
+  private static let regularDefaults = IbudoKeymap(bindings: [
     KeymapBinding(
       context: .workspace, shortcut: Shortcut("cmd-p"),
       value: .action("command_palette.open", payload: [:])),
@@ -78,44 +105,44 @@ extension IbudoKeymap {
       context: .workspaceTab, shortcut: Shortcut("cmd-shift-t"),
       value: .action("terminal.new_pane", payload: [:])),
     KeymapBinding(
-      context: .terminalPane, shortcut: Shortcut("cmd-d"),
+      context: .pane, shortcut: Shortcut("cmd-d"),
       value: .action("pane.split_right", payload: [:])),
     KeymapBinding(
-      context: .terminalPane, shortcut: Shortcut("cmd-shift-d"),
+      context: .pane, shortcut: Shortcut("cmd-shift-d"),
       value: .action("pane.split_down", payload: [:])),
     KeymapBinding(
-      context: .terminalPane, shortcut: Shortcut("cmd-option-left"),
+      context: .pane, shortcut: Shortcut("cmd-option-left"),
       value: .action("pane.focus_left", payload: [:])),
     KeymapBinding(
-      context: .terminalPane, shortcut: Shortcut("cmd-option-right"),
+      context: .pane, shortcut: Shortcut("cmd-option-right"),
       value: .action("pane.focus_right", payload: [:])),
     KeymapBinding(
-      context: .terminalPane, shortcut: Shortcut("cmd-option-up"),
+      context: .pane, shortcut: Shortcut("cmd-option-up"),
       value: .action("pane.focus_up", payload: [:])),
     KeymapBinding(
-      context: .terminalPane, shortcut: Shortcut("cmd-option-down"),
+      context: .pane, shortcut: Shortcut("cmd-option-down"),
       value: .action("pane.focus_down", payload: [:])),
     KeymapBinding(
-      context: .terminalPane, shortcut: Shortcut("ctrl-option-left"),
+      context: .pane, shortcut: Shortcut("ctrl-option-left"),
       value: .action("pane.move_left", payload: [:])),
     KeymapBinding(
-      context: .terminalPane, shortcut: Shortcut("ctrl-option-right"),
+      context: .pane, shortcut: Shortcut("ctrl-option-right"),
       value: .action("pane.move_right", payload: [:])),
     KeymapBinding(
-      context: .terminalPane, shortcut: Shortcut("ctrl-option-up"),
+      context: .pane, shortcut: Shortcut("ctrl-option-up"),
       value: .action("pane.move_up", payload: [:])),
     KeymapBinding(
-      context: .terminalPane, shortcut: Shortcut("ctrl-option-down"),
+      context: .pane, shortcut: Shortcut("ctrl-option-down"),
       value: .action("pane.move_down", payload: [:])),
     KeymapBinding(
-      context: .terminalPane, shortcut: Shortcut("cmd-option-return"),
+      context: .pane, shortcut: Shortcut("cmd-option-return"),
       value: .action("pane.toggle_maximize", payload: [:])),
+    KeymapBinding(
+      context: .pane, shortcut: Shortcut("cmd-w"),
+      value: .action("pane.close", payload: [:])),
     KeymapBinding(
       context: .terminalPane, shortcut: Shortcut("cmd-k"),
       value: .action("terminal.clear", payload: [:])),
-    KeymapBinding(
-      context: .terminalPane, shortcut: Shortcut("cmd-w"),
-      value: .action("pane.close", payload: [:])),
     KeymapBinding(
       context: .browserPane, shortcut: Shortcut("cmd-["),
       value: .action("browser.back", payload: [:])),
@@ -134,12 +161,35 @@ extension IbudoKeymap {
     KeymapBinding(
       context: .gitPanel, shortcut: Shortcut("cmd-return"),
       value: .action("git.commit", payload: [:])),
-    KeymapBinding(
-      context: .gitPanel,
-      shortcut: Shortcut("backspace"),
-      value: .action("git.discard_selected", payload: ["target": .string("selection")])
-    ),
   ])
+}
+
+extension IbudoKeymap {
+  /// This keymap on top of `base`. A base binding is dropped when this keymap binds the same
+  /// trigger in the same or an overlapping context (a `null` included), because the two would
+  /// otherwise conflict and disable each other. Order: surviving base entries, then these.
+  func layered(over base: IbudoKeymap) -> IbudoKeymap {
+    let kept = base.bindingEntries.filter { inherited in
+      !bindingEntries.contains {
+        $0.trigger == inherited.trigger && $0.context.overlaps(inherited.context)
+      }
+    }
+    var merged = IbudoKeymap(bindingEntries: kept + bindingEntries)
+    merged.leaderGroups =
+      base.leaderGroups.filter { inherited in
+        !leaderGroups.contains {
+          $0.context == inherited.context && $0.sequence == inherited.sequence
+        }
+      } + leaderGroups
+    return merged
+  }
+
+  func hasActiveLeaderBinding(under sequence: LeaderSequence, in context: KeymapContext) -> Bool {
+    leaderBindings.contains {
+      $0.context == context && $0.value != .disabled && $0.sequence.keys.count > sequence.keys.count
+        && $0.sequence.keys.starts(with: sequence.keys)
+    }
+  }
 }
 
 public struct IbudoKeymapLoadResult: Equatable, Sendable {

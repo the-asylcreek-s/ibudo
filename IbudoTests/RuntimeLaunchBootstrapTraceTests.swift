@@ -147,6 +147,41 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
     XCTAssertEqual(event.spanID, spanID)
   }
 
+  func testDispatchWithTraceCountsUsageBySourceAndOutcomeAndSkipsSecretInsertion() throws {
+    let commandRouting = try Self.commandRoutingWithUnavailableCopyAction()
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    let store = ActionUsageStore(
+      database: try ClientDatabase.open(beside: directory.appendingPathComponent("server.sqlite")))
+    let recorder = ActionUsageRecorder(store: store, now: { Date(timeIntervalSince1970: 0) })
+    RuntimeLaunchBootstrap.usageRecorder = recorder
+    addTeardownBlock {
+      RuntimeLaunchBootstrap.usageRecorder = nil
+      try? FileManager.default.removeItem(at: directory)
+    }
+
+    for source in ["menu", "menu", "command_palette"] {
+      RuntimeLaunchBootstrap.dispatchWithTrace(
+        ActionRequest(id: "diagnostics.copy_action_context"),
+        context: ActionContextSnapshot(), runtime: commandRouting, source: source)
+    }
+    RuntimeLaunchBootstrap.dispatchWithTrace(
+      ActionRequest(id: SSHSecretInsertionActionID.loginPassword),
+      context: ActionContextSnapshot(), runtime: commandRouting, source: "menu")
+    recorder.flush()
+
+    let counts = Dictionary(
+      uniqueKeysWithValues: try store.allRows().map {
+        ("\($0.actionID.rawValue) \($0.source) \($0.outcome.rawValue)", $0.count)
+      })
+    XCTAssertEqual(
+      counts,
+      [
+        "diagnostics.copy_action_context menu unavailable": 2,
+        "diagnostics.copy_action_context command_palette unavailable": 1,
+      ])
+  }
+
   func testDispatchTraceBoundsRepoPathAttribute() throws {
     let commandRouting = try Self.commandRoutingWithUnavailableCopyAction()
     let lines = TraceTestLineSink()

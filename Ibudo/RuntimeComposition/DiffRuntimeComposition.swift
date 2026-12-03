@@ -1,5 +1,6 @@
 import AppKit
 import IbudoAppShell
+import IbudoCommands
 import Foundation
 import IbudoCore
 import IbudoDiagnostics
@@ -67,6 +68,10 @@ enum DiffRuntimeComposition {
         intentConsumer: RuntimeDiffRendererIntentConsumer(
           runtimeReference: foundation.runtimeReference,
           fallback: inputs.intentConsumer),
+        dispatch: { request in
+          foundation.runtimeReference.runtime?.dispatchDiffPaneToolbarAction(request)
+            ?? .unavailable(DiffPaneActionHandlers.missingRuntime())
+        },
         supportProvider: { identity in
           foundation.runtimeReference.runtime?.diffRuntimeCoordinator.nativeDiffSupport(identity: identity)
         }, connectionProvider: { paneID in

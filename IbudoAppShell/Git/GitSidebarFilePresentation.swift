@@ -274,6 +274,9 @@ struct GitSidebarLargeDiffToolbar: View {
   let selectedPath: String?
   let isEnabled: Bool
   let select: (String) -> Void
+  /// Steps through the files by action; without them the arrows `select` the neighbouring file.
+  var previous: (() -> Void)?
+  var next: (() -> Void)?
 
   var body: some View {
     let index = files.firstIndex(where: { $0.path == selectedPath }) ?? 0
@@ -289,7 +292,7 @@ struct GitSidebarLargeDiffToolbar: View {
         .accessibilityLabel("File \(index + 1) of \(files.count)")
       Button {
         guard index > 0 else { return }
-        select(files[index - 1].path)
+        if let previous { previous() } else { select(files[index - 1].path) }
       } label: {
         Image(systemName: "chevron.left").frame(width: 26, height: 26)
           .contentShape(Rectangle())
@@ -298,7 +301,7 @@ struct GitSidebarLargeDiffToolbar: View {
       .help("Previous file").accessibilityLabel("Previous file")
       Button {
         guard index + 1 < files.count else { return }
-        select(files[index + 1].path)
+        if let next { next() } else { select(files[index + 1].path) }
       } label: {
         Image(systemName: "chevron.right").frame(width: 26, height: 26)
           .contentShape(Rectangle())

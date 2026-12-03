@@ -148,6 +148,84 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
         == true)
   }
 
+  func testRemotePaletteRemotesScopeListsTheOwnersRemotes() async throws {
+    let fixture = try await makeLocalGitFixture()
+    await fixture.remote.publishTrackingBranch()
+    let graph = try fixture.activateRemote()
+    assertSuccess(graph.dispatch(ActionRequest(id: "workspace_tab.toggle_git_sidebar")))
+    try await waitUntil { graph.actionContext().repo?.root == "/repo" }
+    let viewer = fixture.runtime
+    let palette = viewer.commandPaletteController
+    defer { if palette.isOpen { palette.close() } }
+
+    assertSuccess(viewer.actionDispatcher.dispatch(
+      ActionRequest(id: "palette.scope.remotes"),
+      context: viewer.activeActionContext(focusedWindowID: "main-window")))
+    XCTAssertEqual(palette.activeScope?.id, "remotes")
+    try await waitUntil { palette.flatRows.contains { $0.kind == .gitRemote } }
+    XCTAssertEqual(palette.flatRows.map(\.title), ["origin"])
+    XCTAssertEqual(palette.flatRows.first?.primaryAction.actionID, "git.fetch")
+    XCTAssertEqual(palette.flatRows.first?.primaryAction.payload, ["remote": .string("origin")])
+  }
+
+  func testRemotePaletteEmptyStashScopeLeavesLoadingWhenTheOwnerRepliesEmpty() async throws {
+    let fixture = try await makeLocalGitFixture()
+    let graph = try fixture.activateRemote()
+    assertSuccess(graph.dispatch(ActionRequest(id: "workspace_tab.toggle_git_sidebar")))
+    try await waitUntil { graph.actionContext().repo?.root == "/repo" }
+    let viewer = fixture.runtime
+    let palette = viewer.commandPaletteController
+    defer { if palette.isOpen { palette.close() } }
+
+    assertSuccess(viewer.actionDispatcher.dispatch(
+      ActionRequest(id: "palette.scope.stash"),
+      context: viewer.activeActionContext(focusedWindowID: "main-window")))
+    XCTAssertEqual(palette.activeScope?.id, "stash")
+    try await waitUntil { palette.renderModel.emptyResultsMessage == "No stashes" }
+
+    // The owner's model, not the viewer's local one, decides when the scope stops loading.
+    let model = try XCTUnwrap(
+      graph.git?.store.currentActionModel(context: graph.actionContext(focusedWindowID: "main-window")))
+    for (isLoading, message) in [(true, "Loading…"), (false, "No stashes")] {
+      // The forwarded snippets refresh re-searches the palette about once a second. Flip the flag
+      // just after one of those, then look before the next, so only the flag's own change can update it.
+      let generation = palette.searchState.generation
+      try await waitUntil { palette.searchState.generation != generation }
+      try await Task.sleep(nanoseconds: 150_000_000)
+      model.scopeData.isLoading = isLoading
+      try await Task.sleep(nanoseconds: 300_000_000)
+      XCTAssertEqual(palette.renderModel.emptyResultsMessage, message)
+    }
+  }
+
+  func testRemotePaletteCancellingAConfirmationReleasesItOnTheOwnerStore() async throws {
+    let fixture = try await makeLocalGitFixture()
+    let graph = try fixture.activateRemote()
+    assertSuccess(graph.dispatch(ActionRequest(id: "workspace_tab.toggle_git_sidebar")))
+    try await waitUntil { graph.actionContext().repo?.root == "/repo" }
+    let context = graph.actionContext()
+    let store = try XCTUnwrap(graph.git?.store)
+    let objectID = try GitObjectID(String(repeating: "a", count: 40))
+    let service = GitStashMutationService(
+      commandRunner: RecordingStashCommandRunner(),
+      operationQueue: GitOperationQueue(repositoryStore: GitRepositoryStore()),
+      objectResolver: FixedStashObjectResolver(objectID: objectID))
+    // A drop the owner asked the viewer to confirm; the palette's "no" has to reach this store.
+    store.issuedStashConfirmations["drop-1"] = GitFocusedRepoIssuedStashConfirmation(
+      service: service, action: .drop,
+      target: GitFocusedRepoStashActionTarget(
+        id: "stash-0", repositoryID: GitRepositoryID(root: "/repo"),
+        workspaceTabID: try XCTUnwrap(context.workspaceTab?.id), contextGeneration: 0,
+        presentationGeneration: 0,
+        entry: GitStashEntry(ref: "stash@{0}", index: 0, objectID: objectID, subject: "WIP")))
+    XCTAssertEqual(store.issuedStashConfirmationCount, 1)
+
+    fixture.runtime.commandPaletteController.cancelDynamicConfirmation(
+      ActionConfirmationPrompt(id: "drop-1", title: "Drop Stash", message: "", destructive: true),
+      ActionRequest(id: "git.drop_stash"), context)
+    try await waitUntil { store.issuedStashConfirmationCount == 0 }
+  }
+
   func testForwardedGitHubInvalidatesOldTargetsAndGatesMissingCapabilities() async throws {
     let methods = ServerGitHubService.listMethods
     let fixture = try await makeLocalGitFixture(githubMethods: methods)
@@ -622,6 +700,31 @@ final class ForwardedPaletteActionsTests: ForwardedGitWorkspaceTestCase {
     palette.updateQuery("owner-topic")
     await palette.waitForPendingSearchForTesting()
     XCTAssertTrue(palette.flatRows.contains { $0.kind == .gitBranch && $0.title == "owner-topic" })
+  }
+
+  func testForwardedBranchesScopeListsOwnerBranchesBeforeAnyQuery() async throws {
+    let fixture = try await makeLocalGitFixture()
+    await fixture.remote.setPaletteBranch("owner-topic")
+    let graph = try fixture.activateRemote()
+    assertSuccess(graph.dispatch(.init(id: "workspace_tab.toggle_git_sidebar")))
+    let git = try XCTUnwrap(graph.git)
+    try await waitUntil {
+      git.store.model(for: "tab-a")?.repositoryModel?.currentSnapshot.branches.contains {
+        $0.displayName == "owner-topic"
+      } == true
+    }
+    let viewer = fixture.runtime
+    let palette = viewer.commandPaletteController
+    defer { palette.close() }
+
+    assertSuccess(viewer.actionDispatcher.dispatch(
+      ActionRequest(id: "palette.scope.branches"),
+      context: viewer.activeActionContext(focusedWindowID: "main-window")))
+    XCTAssertEqual(palette.activeScope?.id, "branches")
+    XCTAssertTrue(palette.query.isEmpty)
+    try await waitUntil {
+      palette.flatRows.contains { $0.kind == .gitBranch && $0.title == "owner-topic" }
+    }
   }
 
   func testFreshOwnerPaletteShowsCurrentPullRequestWithoutSync() async throws {

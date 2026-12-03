@@ -8,14 +8,18 @@ public struct ShellActionHandlers: Sendable {
   public let openSettings: (@Sendable (ActionContextSnapshot) -> ActionDispatchResult)?
   public let openCommandPaletteAvailability: ActionAvailabilityEvaluator
   public let openCommandPalette: @Sendable (ActionContextSnapshot) -> ActionDispatchResult
+  public let openPaletteScope: (@Sendable (ActionContextSnapshot, PaletteScope) -> ActionDispatchResult)?
   public let copyActionContextAvailability: ActionAvailabilityEvaluator
   public let copyActionContext: @Sendable (ActionContextSnapshot) -> ActionDispatchResult
+  public let showUsageReport: (@Sendable (ActionContextSnapshot) -> ActionDispatchResult)?
 
   public init(
     openCommandPaletteAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
     openCommandPalette: @escaping @Sendable (ActionContextSnapshot) -> ActionDispatchResult,
+    openPaletteScope: (@Sendable (ActionContextSnapshot, PaletteScope) -> ActionDispatchResult)? = nil,
     copyActionContextAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
     copyActionContext: @escaping @Sendable (ActionContextSnapshot) -> ActionDispatchResult,
+    showUsageReport: (@Sendable (ActionContextSnapshot) -> ActionDispatchResult)? = nil,
     openSettings: (@Sendable (ActionContextSnapshot) -> ActionDispatchResult)? = nil,
     addServer: (@Sendable (ActionContextSnapshot) -> ActionDispatchResult)? = nil,
     setServerEnabledAvailability: ActionAvailabilityEvaluator? = nil,
@@ -27,8 +31,10 @@ public struct ShellActionHandlers: Sendable {
     self.setServerEnabled = setServerEnabled
     self.openCommandPaletteAvailability = openCommandPaletteAvailability
     self.openCommandPalette = openCommandPalette
+    self.openPaletteScope = openPaletteScope
     self.copyActionContextAvailability = copyActionContextAvailability
     self.copyActionContext = copyActionContext
+    self.showUsageReport = showUsageReport
   }
 
   public static let unavailable = ShellActionHandlers(

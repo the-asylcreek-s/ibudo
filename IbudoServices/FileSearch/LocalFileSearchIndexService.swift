@@ -137,6 +137,15 @@ public protocol LocalFileSearchFileSystem: Sendable {
     _ visitor: (_ childName: String) throws -> Bool
   ) throws
   func resolvedPath(for path: String) -> String
+  /// Whether anything exists at `path`, without following a final symlink.
+  func pathExists(_ path: String) -> Bool
+  /// The text of a small regular file, or `nil` if it is missing, not a regular file, or a symlink.
+  func readTextFile(at path: String) -> String?
+}
+
+extension LocalFileSearchFileSystem {
+  public func pathExists(_ path: String) -> Bool { false }
+  public func readTextFile(at path: String) -> String? { nil }
 }
 
 public protocol LocalFileSearchClock: Sendable {
@@ -146,10 +155,25 @@ public protocol LocalFileSearchClock: Sendable {
 public final class LocalFileSearchIndexService: @unchecked Sendable {
   private let fileSystem: LocalFileSearchFileSystem
   private let clock: LocalFileSearchClock
+  private let globalIgnoreFile: String
 
-  public init(fileSystem: LocalFileSearchFileSystem? = nil, clock: LocalFileSearchClock? = nil) {
+  /// git's default core.excludesFile. A custom core.excludesFile is not read.
+  public static var defaultGlobalIgnoreFile: String {
+    let environment = ProcessInfo.processInfo.environment
+    let configHome =
+      environment["XDG_CONFIG_HOME"].flatMap { $0.isEmpty ? nil : $0 }
+      ?? NSHomeDirectory() + "/.config"
+    return configHome + "/git/ignore"
+  }
+
+  public init(
+    fileSystem: LocalFileSearchFileSystem? = nil,
+    clock: LocalFileSearchClock? = nil,
+    globalIgnoreFile: String = LocalFileSearchIndexService.defaultGlobalIgnoreFile
+  ) {
     self.fileSystem = fileSystem ?? FileManagerFileSearchFileSystem()
     self.clock = clock ?? SystemFileSearchClock()
+    self.globalIgnoreFile = globalIgnoreFile
   }
 
   public func rebuild(_ request: LocalFileSearchIndexRequest) async -> LocalFileSearchIndexResult {
@@ -248,14 +272,28 @@ public final class LocalFileSearchIndexService: @unchecked Sendable {
     startedAt startMilliseconds: Int
   ) -> ScanState {
     var state = ScanState(elapsedMilliseconds: 0)
-    scanDirectory(
-      path: rootIdentity.rootPath,
-      depthBelowRoot: 0,
-      rootIdentity: rootIdentity,
-      budget: budget,
-      startedAt: startMilliseconds,
-      state: &state
-    )
+    // Breadth-first: a limited index covers every top-level folder before any folder goes deep.
+    let global = fileSystem.readTextFile(at: globalIgnoreFile).map {
+      GitIgnoreRuleSet(text: $0, baseDepth: 0)
+    }
+    let rootIgnore = GitIgnoreStack.containing(
+      root: rootIdentity.rootPath, global: global,
+      exists: { fileSystem.pathExists($0) }, read: { fileSystem.readTextFile(at: $0) })
+    var queue = [PendingDirectory(path: rootIdentity.rootPath, depthBelowRoot: 0, ignore: rootIgnore)]
+    var nextIndex = 0
+    while nextIndex < queue.count, !state.shouldStopTraversal {
+      let directory = queue[nextIndex]
+      nextIndex += 1
+      scanDirectory(
+        directory,
+        global: global,
+        rootIdentity: rootIdentity,
+        budget: budget,
+        startedAt: startMilliseconds,
+        queue: &queue,
+        state: &state
+      )
+    }
     if !state.limitReasons.contains(.elapsedTime) {
       state.elapsedMilliseconds = max(state.elapsedMilliseconds, clock.nowMilliseconds() - startMilliseconds)
     }
@@ -263,13 +301,16 @@ public final class LocalFileSearchIndexService: @unchecked Sendable {
   }
 
   private func scanDirectory(
-    path: String,
-    depthBelowRoot: Int,
+    _ directory: PendingDirectory,
+    global: GitIgnoreRuleSet?,
     rootIdentity: FileSearchRootIdentity,
     budget: FileSearchScannerBudget,
     startedAt startMilliseconds: Int,
+    queue: inout [PendingDirectory],
     state: inout ScanState
   ) {
+    let path = directory.path
+    let depthBelowRoot = directory.depthBelowRoot
     guard !state.shouldStopTraversal else {
       return
     }
@@ -283,6 +324,7 @@ public final class LocalFileSearchIndexService: @unchecked Sendable {
       return
     }
 
+    let ignore = ignoreStack(for: directory, global: global)
     do {
       try fileSystem.visitChildNames(at: path) { childName in
         guard !state.shouldStopTraversal else {
@@ -339,6 +381,12 @@ public final class LocalFileSearchIndexService: @unchecked Sendable {
           return true
         }
 
+        let isDirectory = info.kind == .directory || info.kind == .package
+        if let ignore, ignore.isIgnored(childName, isDirectory: isDirectory) {
+          state.skippedCount += 1
+          return true
+        }
+
         if let record = try? FileSearchRecord(
           rootPath: rootIdentity.rootPath,
           absolutePath: info.path,
@@ -354,20 +402,13 @@ public final class LocalFileSearchIndexService: @unchecked Sendable {
           return true
         }
 
-        guard info.kind == .directory || info.kind == .package else {
+        guard isDirectory else {
           return true
         }
 
-        scanDirectory(
-          path: info.path,
-          depthBelowRoot: childDepth,
-          rootIdentity: rootIdentity,
-          budget: budget,
-          startedAt: startMilliseconds,
-          state: &state
-        )
-
-        return !state.shouldStopTraversal
+        queue.append(
+          PendingDirectory(path: info.path, depthBelowRoot: childDepth, ignore: ignore?.entering(childName)))
+        return true
       }
     } catch {
       guard depthBelowRoot > 0 else {
@@ -379,6 +420,18 @@ public final class LocalFileSearchIndexService: @unchecked Sendable {
       state.skippedCount += 1
       return
     }
+  }
+
+  /// The ignore rules for the children of `directory`: a nested repository starts its own stack,
+  /// and only entries inside a repository are ever ignored.
+  private func ignoreStack(for directory: PendingDirectory, global: GitIgnoreRuleSet?) -> GitIgnoreStack? {
+    var stack = directory.ignore
+    let gitMarker = (directory.path as NSString).appendingPathComponent(".git")
+    if directory.depthBelowRoot > 0, fileSystem.pathExists(gitMarker) {
+      stack = .repository(at: directory.path, global: global, read: { fileSystem.readTextFile(at: $0) })
+    }
+    let gitignore = (directory.path as NSString).appendingPathComponent(".gitignore")
+    return stack?.adding(gitignore: fileSystem.readTextFile(at: gitignore))
   }
 
   private func rootFailureReason(for error: Error) -> FileSearchFailureReason {
@@ -514,6 +567,12 @@ public final class LocalFileSearchIndexService: @unchecked Sendable {
   }
 }
 
+private struct PendingDirectory {
+  var path: String
+  var depthBelowRoot: Int
+  var ignore: GitIgnoreStack?
+}
+
 private struct ScanState {
   var records: [FileSearchRecord] = []
   var skippedCount = 0
@@ -581,6 +640,23 @@ private struct FileManagerFileSearchFileSystem: LocalFileSearchFileSystem {
         return
       }
     }
+  }
+
+  func pathExists(_ path: String) -> Bool {
+    var status = stat()
+    return lstat(path, &status) == 0
+  }
+
+  func readTextFile(at path: String) -> String? {
+    let descriptor = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+    guard descriptor >= 0 else { return nil }
+    defer { close(descriptor) }
+    var status = stat()
+    guard fstat(descriptor, &status) == 0, status.st_mode & S_IFMT == S_IFREG else { return nil }
+    var bytes = [UInt8](repeating: 0, count: min(Int(status.st_size), 1_048_576))
+    let count = read(descriptor, &bytes, bytes.count)
+    guard count >= 0 else { return nil }
+    return String(decoding: bytes.prefix(count), as: UTF8.self)
   }
 
   func resolvedPath(for path: String) -> String {

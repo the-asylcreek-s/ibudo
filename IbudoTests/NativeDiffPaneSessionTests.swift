@@ -9,7 +9,7 @@ import XCTest
 @MainActor
 final class NativeDiffPaneSessionTests: XCTestCase {
   func testSessionMountsNativeSelectableTextAndRetainsViewForProjectionUpdates() async throws {
-    let session = NativeDiffPaneSession(paneID: "pane", intentConsumer: NativeDiffIntentRecorder())
+    let session = NativeDiffPaneSession(paneID: "pane", intentConsumer: NativeDiffIntentRecorder(), dispatch: unavailableDiffDispatch)
     let document = try makeDocument()
     try await session.render(document, identity: identity())
     try await session.activateFile("file")
@@ -41,7 +41,7 @@ final class NativeDiffPaneSessionTests: XCTestCase {
     let support = NativeDiffPaneSupport(context: supportContext(), provider: provider,
       sourceComments: [], canMutate: true, stageOrUnstageAll: { nil })
     let recorder = NativeDiffIntentRecorder()
-    let session = NativeDiffPaneSession(paneID: "pane", intentConsumer: recorder, supportProvider: { _ in support })
+    let session = NativeDiffPaneSession(paneID: "pane", intentConsumer: recorder, dispatch: unavailableDiffDispatch, supportProvider: { _ in support })
     try await session.render(document, identity: identity())
     await session.state.statisticsTask?.value
     var publications = 0
@@ -92,7 +92,7 @@ final class NativeDiffPaneSessionTests: XCTestCase {
     let available = NativeDiffPaneSupport(context: context, provider: provider,
       sourceComments: [comment], canMutate: true, stageOrUnstageAll: { nil })
     var support: NativeDiffPaneSupport? = available
-    let session = NativeDiffPaneSession(paneID: "pane", intentConsumer: NativeDiffIntentRecorder(),
+    let session = NativeDiffPaneSession(paneID: "pane", intentConsumer: NativeDiffIntentRecorder(), dispatch: unavailableDiffDispatch,
       supportProvider: { _ in support })
     try await session.render(initial, identity: identity())
     support = nil
@@ -116,7 +116,7 @@ final class NativeDiffPaneSessionTests: XCTestCase {
   }
 
   func testAggregateStatisticsTakePrecedenceOverLoadedFileStatistics() async throws {
-    let session = NativeDiffPaneSession(paneID: "pane", intentConsumer: NativeDiffIntentRecorder())
+    let session = NativeDiffPaneSession(paneID: "pane", intentConsumer: NativeDiffIntentRecorder(), dispatch: unavailableDiffDispatch)
     try await session.render(makeDocument(), identity: identity())
     session.state.fileStatistics = ["file.swift": DiffStats(additions: 27, deletions: 13)]
     XCTAssertEqual(session.state.statistics["file.swift"], DiffStats(additions: 27, deletions: 13))
@@ -133,7 +133,7 @@ final class NativeDiffPaneSessionTests: XCTestCase {
     let available = NativeDiffPaneSupport(context: supportContext(), provider: provider,
       sourceComments: [], canMutate: true, stageOrUnstageAll: { XCTFail("Stale bulk mutation called"); return nil })
     var support: NativeDiffPaneSupport? = available
-    let session = NativeDiffPaneSession(paneID: "pane", intentConsumer: NativeDiffIntentRecorder(),
+    let session = NativeDiffPaneSession(paneID: "pane", intentConsumer: NativeDiffIntentRecorder(), dispatch: unavailableDiffDispatch,
       supportProvider: { _ in support })
     try await session.render(initial, identity: identity())
     try await session.activateFile("file")
@@ -173,7 +173,7 @@ final class NativeDiffPaneSessionTests: XCTestCase {
     let recorder = NativeDiffIntentRecorder()
     let support = NativeDiffPaneSupport(context: supportContext(), provider: .unavailable,
       sourceComments: [], canMutate: true, stageOrUnstageAll: { nil })
-    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: recorder, supportProvider: { _ in support })
+    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: recorder, dispatch: unavailableDiffDispatch, supportProvider: { _ in support })
     let document = try makeDocument(unloaded: true)
     try state.install(document, identity: identity())
     state.requestPath(document.files[0].displayPath)
@@ -189,7 +189,7 @@ final class NativeDiffPaneSessionTests: XCTestCase {
     let recorder = NativeDiffIntentRecorder()
     let support = NativeDiffPaneSupport(context: supportContext(), provider: .unavailable,
       sourceComments: [], canMutate: true, stageOrUnstageAll: { nil })
-    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: recorder, supportProvider: { _ in support })
+    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: recorder, dispatch: unavailableDiffDispatch, supportProvider: { _ in support })
     let document = try makeDocument(unloaded: true)
     try state.install(document, identity: identity())
     await drain()
@@ -212,7 +212,7 @@ final class NativeDiffPaneSessionTests: XCTestCase {
   }
 
   func testReplacementKeepsSelectionAndDoesNotScheduleAnotherActivation() async throws {
-    let session = NativeDiffPaneSession(paneID: "pane", intentConsumer: NativeDiffIntentRecorder())
+    let session = NativeDiffPaneSession(paneID: "pane", intentConsumer: NativeDiffIntentRecorder(), dispatch: unavailableDiffDispatch)
     let document = try makeDocument()
     try await session.render(document, identity: identity())
     let selection = anchor()
@@ -229,7 +229,7 @@ final class NativeDiffPaneSessionTests: XCTestCase {
   }
 
   func testStaleUpdateAndReleasedSessionRejectDelivery() async throws {
-    let session = NativeDiffPaneSession(paneID: "pane", intentConsumer: NativeDiffIntentRecorder())
+    let session = NativeDiffPaneSession(paneID: "pane", intentConsumer: NativeDiffIntentRecorder(), dispatch: unavailableDiffDispatch)
     try await session.render(makeDocument(), identity: identity())
     do {
       try await session.updateDiffPane(makeDocument(generation: 2))
@@ -246,7 +246,7 @@ final class NativeDiffPaneSessionTests: XCTestCase {
   }
 
   func testViewedMarkUsesSharedFingerprintAndResetsWhenContentChanges() async throws {
-    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: NativeDiffIntentRecorder())
+    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: NativeDiffIntentRecorder(), dispatch: unavailableDiffDispatch)
     let document = try makeDocument()
     try state.install(document, identity: identity())
     state.toggleReviewed(document.files[0].displayPath)
@@ -274,7 +274,7 @@ final class NativeDiffPaneSessionTests: XCTestCase {
     let context = supportContext(files: [GitChangedFile(path: "file.swift"), GitChangedFile(path: "second.swift")])
     let support = NativeDiffPaneSupport(context: context, provider: provider,
       sourceComments: [], canMutate: true, stageOrUnstageAll: { nil })
-    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: NativeDiffIntentRecorder(),
+    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: NativeDiffIntentRecorder(), dispatch: unavailableDiffDispatch,
       supportProvider: { _ in support })
     try state.install(replacingFiles(base, files: [base.files[0], second]), identity: identity())
     state.toggleAllReviewed()
@@ -296,7 +296,7 @@ final class NativeDiffPaneSessionTests: XCTestCase {
     }, file: { _, _, _ in throw CancellationError() })
     let support = NativeDiffPaneSupport(context: supportContext(), provider: provider,
       sourceComments: [], canMutate: true, stageOrUnstageAll: { nil })
-    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: NativeDiffIntentRecorder(),
+    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: NativeDiffIntentRecorder(), dispatch: unavailableDiffDispatch,
       supportProvider: { _ in support })
     let document = try makeDocument()
     try state.install(document, identity: identity())
@@ -322,7 +322,7 @@ final class NativeDiffPaneSessionTests: XCTestCase {
     let support = NativeDiffPaneSupport(context: supportContext(), provider: provider,
       sourceComments: [], canMutate: true, stageOrUnstageAll: { nil })
     var acceptedSupport: NativeDiffPaneSupport?
-    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: recorder, supportProvider: { _ in acceptedSupport })
+    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: recorder, dispatch: unavailableDiffDispatch, supportProvider: { _ in acceptedSupport })
     defer { state.release() }
     try state.install(makeDocument(unloaded: true, phase: .refreshing), identity: identity())
     try state.activate("file")
@@ -349,7 +349,7 @@ final class NativeDiffPaneSessionTests: XCTestCase {
     }, file: { _, _, _ in throw CancellationError() })
     let support = NativeDiffPaneSupport(context: supportContext(), provider: provider,
       sourceComments: [], canMutate: true, stageOrUnstageAll: { nil })
-    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: NativeDiffIntentRecorder(),
+    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: NativeDiffIntentRecorder(), dispatch: unavailableDiffDispatch,
       supportProvider: { _ in support })
     try state.install(makeDocument(unloaded: true), identity: identity())
     await state.statisticsTask?.value
@@ -368,7 +368,7 @@ final class NativeDiffPaneSessionTests: XCTestCase {
       file: { _, _, _ in throw NSError(domain: "ReviewFixture", code: 1) })
     let support = NativeDiffPaneSupport(context: supportContext(), provider: provider,
       sourceComments: [], canMutate: true, stageOrUnstageAll: { nil })
-    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: NativeDiffIntentRecorder(),
+    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: NativeDiffIntentRecorder(), dispatch: unavailableDiffDispatch,
       supportProvider: { _ in support })
     let original = try makeDocument()
     try state.install(original, identity: identity())
@@ -381,10 +381,10 @@ final class NativeDiffPaneSessionTests: XCTestCase {
     XCTAssertTrue(state.reviewedPaths.isEmpty, "An acquired changed fingerprint clears the mark")
   }
 
-  func testSupportIsResolvedFreshAndRailActionsAreLocal() async throws {
+  func testSupportIsResolvedFreshAndFilterActionsAreLocal() async throws {
     let recorder = NativeDiffIntentRecorder()
     var resolved: [DiffRendererIdentity] = []
-    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: recorder, supportProvider: {
+    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: recorder, dispatch: unavailableDiffDispatch, supportProvider: {
       resolved.append($0)
       return nil
     })
@@ -393,9 +393,7 @@ final class NativeDiffPaneSessionTests: XCTestCase {
     try state.install(makeDocument(generation: 2), identity: identity(generation: 2))
     XCTAssertEqual(resolved, [identity(), identity(), identity(generation: 2)])
     state.changeFilter("swift")
-    state.toggleRail()
     XCTAssertEqual(state.filterText, "swift")
-    XCTAssertFalse(state.railVisible)
     state.selectFile(RepositoryRelativePath(rawValue: "file.swift")!)
     await drain()
     let intents = await recorder.events.map(\.intent)
@@ -403,7 +401,7 @@ final class NativeDiffPaneSessionTests: XCTestCase {
   }
 
   func testCommentPopoverKeyOwnershipExcludesOtherHiddenAndReleasedPanes() async throws {
-    let session = NativeDiffPaneSession(paneID: "pane", intentConsumer: NativeDiffIntentRecorder())
+    let session = NativeDiffPaneSession(paneID: "pane", intentConsumer: NativeDiffIntentRecorder(), dispatch: unavailableDiffDispatch)
     try await session.render(makeDocument(), identity: identity())
     let editorWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 160),
       styleMask: [.borderless], backing: .buffered, defer: false)
@@ -430,7 +428,7 @@ final class NativeDiffPaneSessionTests: XCTestCase {
   }
 
   func testUnrelatedFileHydrationRetainsMountedSelection() async throws {
-    let session = NativeDiffPaneSession(paneID: "pane", intentConsumer: NativeDiffIntentRecorder())
+    let session = NativeDiffPaneSession(paneID: "pane", intentConsumer: NativeDiffIntentRecorder(), dispatch: unavailableDiffDispatch)
     let base = try makeDocument()
     let unloaded = additionalFile(id: "second", unloaded: true)
     let document = replacingFiles(base, files: base.files + [unloaded])
@@ -462,7 +460,7 @@ final class NativeDiffPaneSessionTests: XCTestCase {
     let recorder = NativeDiffIntentRecorder()
     let support = NativeDiffPaneSupport(context: supportContext(), provider: .unavailable,
       sourceComments: [], canMutate: true, stageOrUnstageAll: { nil })
-    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: recorder, supportProvider: { _ in support })
+    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: recorder, dispatch: unavailableDiffDispatch, supportProvider: { _ in support })
     let base = try makeDocument()
     let files = (0..<3).map { additionalFile(id: "prepared-\($0)", unloaded: true) }
     try state.install(replacingFiles(base, files: files), identity: identity())
@@ -490,7 +488,7 @@ final class NativeDiffPaneSessionTests: XCTestCase {
   }
 
   func testLargeDiffMountsOnlySelectedFile() async throws {
-    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: NativeDiffIntentRecorder())
+    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: NativeDiffIntentRecorder(), dispatch: unavailableDiffDispatch)
     let base = try makeDocument()
     let files = (0..<(GitSidebarDiffState.multiFileLimit + 1)).map { additionalFile(id: "file-\($0)", unloaded: true) }
     try state.install(replacingFiles(base, files: files), identity: identity())
@@ -502,7 +500,7 @@ final class NativeDiffPaneSessionTests: XCTestCase {
 
   func testHeaderTogglePersistsSelectionWithoutReopeningCollapsedFile() async throws {
     let recorder = NativeDiffIntentRecorder()
-    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: recorder)
+    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: recorder, dispatch: unavailableDiffDispatch)
     defer { state.release() }
     let document = try makeDocument()
     try state.install(document, identity: identity())
@@ -525,7 +523,7 @@ final class NativeDiffPaneSessionTests: XCTestCase {
   }
 
   func testLargeDiffSelectionAndRestoreKeepOnlyDisplayedFileExpanded() throws {
-    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: NativeDiffIntentRecorder())
+    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: NativeDiffIntentRecorder(), dispatch: unavailableDiffDispatch)
     defer { state.release() }
     let files = (0..<(GitSidebarDiffState.multiFileLimit + 1)).map { additionalFile(id: "file-\($0)", unloaded: false) }
     try state.install(replacingFiles(makeDocument(), files: files), identity: identity())
@@ -540,7 +538,7 @@ final class NativeDiffPaneSessionTests: XCTestCase {
   }
 
   func testLargeDiffRefreshPreservesCollapsedSelectionUntilAnotherFileIsActivated() throws {
-    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: NativeDiffIntentRecorder())
+    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: NativeDiffIntentRecorder(), dispatch: unavailableDiffDispatch)
     defer { state.release() }
     let files = (0..<(GitSidebarDiffState.multiFileLimit + 1)).map { additionalFile(id: "file-\($0)", unloaded: false) }
     try state.install(replacingFiles(makeDocument(), files: files), identity: identity())
@@ -557,7 +555,7 @@ final class NativeDiffPaneSessionTests: XCTestCase {
   }
 
   func testFilterProjectionPreservesWhitespaceWhileTypingMultipleWords() throws {
-    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: NativeDiffIntentRecorder())
+    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: NativeDiffIntentRecorder(), dispatch: unavailableDiffDispatch)
     defer { state.release() }
     try state.install(makeDocument(), identity: identity())
     state.changeFilter("source ")
@@ -571,7 +569,7 @@ final class NativeDiffPaneSessionTests: XCTestCase {
   }
 
   func testNativeFilesAndRowsUseSidebarPathOrdering() throws {
-    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: NativeDiffIntentRecorder())
+    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: NativeDiffIntentRecorder(), dispatch: unavailableDiffDispatch)
     defer { state.release() }
     let files = ["z", "a", "m"].map { additionalFile(id: $0, unloaded: false) }
     try state.install(replacingFiles(makeDocument(), files: files), identity: identity())
@@ -584,7 +582,7 @@ final class NativeDiffPaneSessionTests: XCTestCase {
       GitChangedFile(path: "conflict.swift", status: .conflicted)])
     var provider = GitSidebarDiffProvider.unavailable
     provider.revert = { _, _ in nil }
-    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: NativeDiffIntentRecorder(),
+    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: NativeDiffIntentRecorder(), dispatch: unavailableDiffDispatch,
       supportProvider: { _ in NativeDiffPaneSupport(context: context, provider: provider,
         sourceComments: [], canMutate: true, stageOrUnstageAll: { nil }) })
     defer { state.release() }
@@ -601,7 +599,7 @@ final class NativeDiffPaneSessionTests: XCTestCase {
 
   func testEmptyStateDistinguishesUncommittedFromCleanRepository() throws {
     var context = supportContext(files: [GitChangedFile(path: "staged.swift", stagedState: .modified, unstagedState: .none)])
-    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: NativeDiffIntentRecorder(),
+    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: NativeDiffIntentRecorder(), dispatch: unavailableDiffDispatch,
       supportProvider: { _ in NativeDiffPaneSupport(context: context, provider: .unavailable,
         sourceComments: [], canMutate: false, stageOrUnstageAll: { nil }) })
     defer { state.release() }
@@ -618,7 +616,7 @@ final class NativeDiffPaneSessionTests: XCTestCase {
       GitChangedFile(path: "build.log", status: .ignored, unstagedState: .ignored, bucket: .ignored)])
     var provider = GitSidebarDiffProvider.unavailable
     provider.revert = { _, _ in nil }
-    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: NativeDiffIntentRecorder(),
+    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: NativeDiffIntentRecorder(), dispatch: unavailableDiffDispatch,
       supportProvider: { _ in NativeDiffPaneSupport(context: context, provider: provider,
         sourceComments: [], canMutate: true, stageOrUnstageAll: { nil }) })
     defer { state.release() }
@@ -629,7 +627,7 @@ final class NativeDiffPaneSessionTests: XCTestCase {
   func testPartiallyStagedPathIsOneRowWithStagedLaneFirst() throws {
     let context = supportContext(files: [GitChangedFile(path: "file.swift", stagedState: .modified,
       unstagedState: .modified, bucket: .partiallyStaged)])
-    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: NativeDiffIntentRecorder(),
+    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: NativeDiffIntentRecorder(), dispatch: unavailableDiffDispatch,
       supportProvider: { _ in NativeDiffPaneSupport(context: context, provider: .unavailable,
         sourceComments: [], canMutate: true, stageOrUnstageAll: { nil }) })
     defer { state.release() }
@@ -650,7 +648,7 @@ final class NativeDiffPaneSessionTests: XCTestCase {
     let recorder = NativeDiffIntentRecorder()
     let support = NativeDiffPaneSupport(context: supportContext(), provider: .unavailable,
       sourceComments: [], canMutate: false, stageOrUnstageAll: { nil })
-    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: recorder, supportProvider: { _ in support })
+    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: recorder, dispatch: unavailableDiffDispatch, supportProvider: { _ in support })
     defer { state.release() }
     let failed = DiffFile(fileID: "file", displayPath: "file.swift", oldDisplayPath: nil, status: .modified,
       stats: DiffStats(additions: 0, deletions: 0), language: nil, isBinary: false, isGenerated: false,
@@ -702,7 +700,7 @@ final class NativeDiffPaneSessionTests: XCTestCase {
   }
 
   func testCapturedConnectionBadgeRemainsAvailableBeforeSupportAndWhenOffline() async throws {
-    let factory = NativeDiffPaneSessionFactory(intentConsumer: NativeDiffIntentRecorder(),
+    let factory = NativeDiffPaneSessionFactory(intentConsumer: NativeDiffIntentRecorder(), dispatch: unavailableDiffDispatch,
       supportProvider: { _ in nil }, connectionProvider: { paneID in
         XCTAssertEqual(paneID, "pane")
         return ("mini", "mini\n/srv/project")
@@ -749,7 +747,7 @@ final class NativeDiffPaneSessionTests: XCTestCase {
     XCTAssertEqual(firstPart.end.offset, first.lines[0].content.utf16.count)
     XCTAssertEqual(lastPart.start.offset, 0)
     XCTAssertEqual(lastPart.end, selection.end)
-    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: NativeDiffIntentRecorder())
+    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: NativeDiffIntentRecorder(), dispatch: unavailableDiffDispatch)
     try state.install(replacingFiles(makeDocument(), files: [file]), identity: identity())
     state.restore(DiffRestoreHints(focusedTarget: DiffFocusedTargetAnchor(fileID: "file", hunkID: nil, lineID: "first-line"), selection: selection))
     XCTAssertEqual(state.pendingScrollTarget, first.hunkID)
@@ -757,7 +755,7 @@ final class NativeDiffPaneSessionTests: XCTestCase {
   }
 
   func testFocusedLineWithoutSelectionResolvesToOwningHunk() async throws {
-    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: NativeDiffIntentRecorder())
+    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: NativeDiffIntentRecorder(), dispatch: unavailableDiffDispatch)
     try state.install(makeDocument(), identity: identity())
     state.restore(DiffRestoreHints(focusedTarget: DiffFocusedTargetAnchor(fileID: "file", hunkID: nil, lineID: "new"), selection: nil))
     XCTAssertEqual(state.pendingScrollTarget, "hunk")
@@ -769,7 +767,7 @@ final class NativeDiffPaneSessionTests: XCTestCase {
     let original = try conflictSnapshot(text)
     let context = supportContext(files: [GitChangedFile(path: "file.swift", status: .conflicted)])
     var support: NativeDiffPaneSupport?
-    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: NativeDiffIntentRecorder(), supportProvider: { _ in support })
+    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: NativeDiffIntentRecorder(), dispatch: unavailableDiffDispatch, supportProvider: { _ in support })
     defer { state.release() }
     var provider = GitSidebarDiffProvider(statistics: { _ in [:] }, file: { _, _, _ in original.diff })
     provider.conflictFile = { _, _ in GitSidebarConflictPresentation(snapshot: original, canUndo: false) }
@@ -833,7 +831,7 @@ final class NativeDiffPaneSessionTests: XCTestCase {
       }
       var support = NativeDiffPaneSupport(context: context, provider: provider,
         sourceComments: [], canMutate: true, stageOrUnstageAll: { nil })
-      let state = NativeDiffPaneState(paneID: "pane", intentConsumer: NativeDiffIntentRecorder(), supportProvider: { _ in support })
+      let state = NativeDiffPaneState(paneID: "pane", intentConsumer: NativeDiffIntentRecorder(), dispatch: unavailableDiffDispatch, supportProvider: { _ in support })
       try state.install(replacingFiles(makeDocument(), files: files), identity: identity())
       await state.prepareConflicts()
       XCTAssertTrue(state.conflictPreview.conflicts["file.swift"]?.canStage == true)
@@ -869,7 +867,7 @@ final class NativeDiffPaneSessionTests: XCTestCase {
     var support = NativeDiffPaneSupport(context: context, provider: provider,
       sourceComments: [], canMutate: true, stageOrUnstageAll: { nil })
     let recorder = NativeDiffIntentRecorder()
-    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: recorder, supportProvider: { _ in support })
+    let state = NativeDiffPaneState(paneID: "pane", intentConsumer: recorder, dispatch: unavailableDiffDispatch, supportProvider: { _ in support })
     try state.install(replacingFiles(document, files: document.files + [conflict.diff]), identity: identity())
     await state.prepareConflicts()
     state.performConflict(.accept(regionID: conflict.document.regions[0].id, choice: .current), path: "conflict.swift")
@@ -993,7 +991,7 @@ private actor NativeDiffIntentRecorder: DiffRendererIntentConsuming {
 private final class CapturingNativeSessionFactory: DiffRendererRuntimeSessionCreating {
   var session: NativeDiffPaneSession?
   func makeSession(paneID: String) -> any DiffRendererRuntimeSession {
-    let session = NativeDiffPaneSession(paneID: paneID, intentConsumer: NativeDiffIntentRecorder())
+    let session = NativeDiffPaneSession(paneID: paneID, intentConsumer: NativeDiffIntentRecorder(), dispatch: unavailableDiffDispatch)
     self.session = session
     return session
   }

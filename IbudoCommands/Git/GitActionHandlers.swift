@@ -43,6 +43,8 @@ public struct GitActionHandlers: Sendable {
   public let createStash: AsyncActionHandler
   public let stashMutationAvailability: ActionAvailabilityEvaluator
   public let stashAction: AsyncActionHandler
+  public let revertAllAvailability: ActionAvailabilityEvaluator
+  public let revertAll: AsyncActionHandler
 
   public init(
     openDiffPaneAvailability: @escaping ActionAvailabilityEvaluator = Self.resolvedRepoAvailability,
@@ -107,7 +109,12 @@ public struct GitActionHandlers: Sendable {
         ActionDispatchConfirmation
       ) async -> ActionDispatchResult = { _, _, _, _, _ in
         .unavailable(unavailableRuntime())
-      }
+      },
+    revertAllAvailability: @escaping ActionAvailabilityEvaluator = Self.stageAllAvailability,
+    revertAll:
+      @escaping @MainActor @Sendable (
+        RepoActionContext, ActionContextSnapshot, ActionDispatchConfirmation
+      ) -> ActionDispatchResult = { _, _, _ in .unavailable(unavailableRuntime()) }
   ) {
     self.openDiffPaneAvailability = openDiffPaneAvailability
     self.openDiffPane = Self.openDiffPaneAction(openDiffPaneAvailability, openDiffPane)
@@ -144,6 +151,14 @@ public struct GitActionHandlers: Sendable {
       stashMutationAvailability,
       operation: stashAction
     )
+    self.revertAllAvailability = revertAllAvailability
+    self.revertAll = { request, context, confirmation, _ in
+      if let result = Self.unavailableResult(revertAllAvailability(request, context)) {
+        return result
+      }
+      guard let repo = context.repo else { return .unavailable(Self.missingResolvedRepo()) }
+      return revertAll(repo, context, confirmation)
+    }
   }
 
   private enum PayloadResolution<Payload: Sendable>: Sendable {
@@ -357,7 +372,8 @@ public struct GitActionHandlers: Sendable {
     unstageFileAvailability: unavailableRuntimeAvailability(Self.pathPayloadAvailability),
     stageFolderAvailability: unavailableRuntimeAvailability(Self.folderPayloadAvailability),
     unstageFolderAvailability: unavailableRuntimeAvailability(Self.folderPayloadAvailability),
-    commitAvailability: unavailableRuntimeAvailability(Self.commitPayloadAvailability)
+    commitAvailability: unavailableRuntimeAvailability(Self.commitPayloadAvailability),
+    revertAllAvailability: unavailableRuntimeAvailability(Self.stageAllAvailability)
   )
 
   public static let resolvedRepoAvailability: ActionAvailabilityEvaluator = { _, context in

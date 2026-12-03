@@ -46,12 +46,19 @@ public enum RootSearchResultKind: Equatable, Sendable {
   case ssh
   case pane
   case gitBranch
+  case pullRequest
+  case gitStash
+  case gitCommit
+  case gitRemote
   case recentLocation
   case diagnostic
   case comment
+  case scope
 
   public var typeLabel: String {
     switch self {
+    case .scope:
+      "Scope"
     case .action:
       "Command"
     case .snippet:
@@ -64,6 +71,14 @@ public enum RootSearchResultKind: Equatable, Sendable {
       "Pane"
     case .gitBranch:
       "Branch"
+    case .pullRequest:
+      "Pull Request"
+    case .gitStash:
+      "Stash"
+    case .gitCommit:
+      "Commit"
+    case .gitRemote:
+      "Remote"
     case .recentLocation:
       "Recent"
     case .diagnostic:
@@ -280,11 +295,16 @@ public struct RootSearchSection: Equatable, Sendable {
   public let title: String
   public let rows: [RootSearchRow]
   public let note: String?
+  /// Shown in the list body when no rows are shown at all; unlike `note` it is not an alert.
+  public let emptyMessage: String?
 
-  public init(title: String, rows: [RootSearchRow], note: String? = nil) {
+  public init(
+    title: String, rows: [RootSearchRow], note: String? = nil, emptyMessage: String? = nil
+  ) {
     self.title = title
     self.rows = rows
     self.note = note
+    self.emptyMessage = emptyMessage
   }
 }
 

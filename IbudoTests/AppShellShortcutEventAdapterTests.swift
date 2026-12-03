@@ -215,6 +215,6 @@ final class AppShellShortcutEventAdapterTests: XCTestCase {
 
     let result = IbudoKeymapLoader().loadKeymap(from: url)
     XCTAssertEqual(result.state, .loaded, rawShortcut)
-    return try XCTUnwrap(result.keymap.bindings.first?.shortcut)
+    return try XCTUnwrap(result.keymap.bindings.last?.shortcut)
   }
 }

@@ -25,16 +25,17 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       controller?.refreshResultsIfOpen()
     }
     let captured = graph.actionContext(focusedWindowID: "main-window")
-    let context = rootSearchContext(captured, forwarded: true)
+    let context = rootSearchContext(captured)
     let searchesSSH = isSSHFileSearchContext(captured)
     let sshTarget = searchesSSH ? graph.files.sshPaletteTarget(in: captured) : nil
     let waitsForFiles = !query.normalized.isEmpty && (searchesSSH
       ? sshTarget != nil : forwardedIndexTabID(graph, context: captured) != nil)
     let sections = RootSearchEngine().search(
       query, rows: readyRows(forwardedRows(graph, context: context), waitingForFiles: waitsForFiles),
-      usage: inputs.usageScoreCache.scores, context: context, limit: 50
+      usage: inputs.usageScoreCache.scores, context: context, limit: 50, scope: activeScope
     ).sections
-    guard !query.normalized.isEmpty, searchesSSH, sshTarget == nil else { return sections }
+    guard !query.normalized.isEmpty, searchesSSH, sshTarget == nil, scopeSearchesFiles
+    else { return sections }
     return sections + [
       RootSearchSection(title: "Files", rows: [], note: SSHPaletteFileSource.unavailableNote)
     ]
@@ -44,7 +45,9 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     _ query: RootSearchQuery, graph: ForwardedWorkspaceGraph,
     publish: @escaping CommandPaletteSearchPublication
   ) async {
-    guard let runtime = inputs.runtimeReference.runtime, !query.normalized.isEmpty,
+    let scope = activeScope
+    // Like the local search: an open scope lists its rows before anything is typed.
+    guard let runtime = inputs.runtimeReference.runtime, !query.normalized.isEmpty || scope != nil,
       let sessionID = inputs.controllerReference.controller?.searchSessionID
     else { return }
     let origin = runtime.paletteWorkspaceIdentity
@@ -53,13 +56,15 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let sshTarget = graph.files.sshPaletteTarget(in: captured)
     let focusRevision = graph.focusRevision
     let remoteSection: RootSearchSection? =
-      if searchesSSH {
+      if searchesSSH, scopeSearchesFiles {
         await graph.files.searchSSHFiles(query, context: captured, target: sshTarget)
       } else {
         nil
       }
     let index: LocalFileSearchIndexResult? =
-      if !searchesSSH, let tabID = forwardedIndexTabID(graph, context: captured) {
+      if !searchesSSH, scopeSearchesFiles,
+        let tabID = forwardedIndexTabID(graph, context: captured)
+      {
         await graph.files.tree.index(for: tabID, paletteSessionID: sessionID)
       } else {
         nil
@@ -77,14 +82,14 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       isCurrent()
     else { return }
     let branches = try? await branchCache.snapshot(for: branchInput)
-    let context = rootSearchContext(captured, forwarded: true)
+    let context = rootSearchContext(captured)
     let snapshot = CommandPaletteRootSearchSnapshot(
       query: query, context: context,
       nonFileRows: forwardedRows(graph, context: context) + (branches?.candidates ?? []),
       usage: inputs.usageScoreCache.scores, fileRoot: index?.rootIdentity,
       fileRecords: index?.records ?? [], allowsViewerPaths: false,
       forwardedNvimPayload: searchesSSH ? nil : graph.tools.nvimFilePayload(in: captured),
-      separatelyRankedFiles: remoteSection?.rows ?? [])
+      separatelyRankedFiles: remoteSection?.rows ?? [], scope: scope)
     guard let result = try? await CommandPaletteRootSearchEvaluator().evaluate(snapshot),
       isCurrent(),
       CommandPaletteGitBranchInput.capture(store: graph.git?.store, context: captured) == branchInput
@@ -99,7 +104,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     _ = publish(sections, index != nil || searchesSSH ? "files" : graph.git?.github != nil ? "github" : "git")
   }
 
-  private func forwardedIndexTabID(
+  func forwardedIndexTabID(
     _ graph: ForwardedWorkspaceGraph, context: ActionContextSnapshot
   ) -> WorkspaceTabID? {
     guard graph.files.supports(ForwardedFilesRuntime.searchMethods),
@@ -129,10 +134,13 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     if panels.supports(ForwardedWorkspacePanels.profileListMethods),
       case .loaded(let snapshot) = panels.profiles.snapshot
     {
-      let connect: ActionID = "ssh.connect_profile"
-      let allowsConnect = graph.actionRegistry.contains(id: connect) && graph.actionRefusal(connect) == nil
-      rows += SSHProfileRootSearchSource(profiles: snapshot.validProfiles, allowsConnect: allowsConnect)
-        .rows(context: context)
+      func allows(_ id: ActionID) -> Bool {
+        graph.actionRegistry.contains(id: id) && graph.actionRefusal(id) == nil
+      }
+      rows += SSHProfileRootSearchSource(
+        profiles: snapshot.validProfiles, allowsConnect: allows("ssh.connect_profile"),
+        allowsEdit: allows("ssh.edit_profile"), allowsDelete: allows("ssh.delete_profile")
+      ).rows(context: context)
     }
     if graph.actionRefusal("composer.toggle") == nil,
       let tabID = context.capturedActionContext.workspaceTab?.id,
@@ -153,26 +161,26 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       let projection = graph.git?.store.currentActionGitHubProjection(context: captured)
     else { return [] }
     let dispatcher = ActionDispatcher(registry: graph.actionRegistry)
-    let actions = GitHubActionRootSearchSource(
+    return Self.githubRows(
+      projection: projection, idPrefix: "github:\(graph.serverID)", context: context,
+      availability: dispatcher.availability)
+      + Self.gitScopeRows(
+        model: graph.git?.store.currentActionModel(context: captured), kinds: activeScopeKinds,
+        context: context, availability: dispatcher.availability)
+  }
+
+  static func githubRows(
+    projection: GitFocusedRepoGitHubProjection, idPrefix: String, context: RootSearchContext,
+    availability: @escaping @Sendable (ActionRequest, ActionContextSnapshot) -> ActionAvailability
+  ) -> [RootSearchRow] {
+    let source = GitHubActionRootSearchSource(
       repositoryTargetID: projection.repositoryTargetID,
       currentPullRequestTargetID: projection.currentPullRequestTargetID,
-      availability: dispatcher.availability)
+      availability: availability)
     let list = projection.repository.flatMap { $0.lists[$0.selectedList]?.value } ?? []
-    let pullRequests: [RootSearchRow] = list.compactMap { summary in
-      let action: ActionID = "github.open_pull_request"
-      guard let target = projection.pullRequestTargetIDs[summary.id] else { return nil }
-      let payload: [String: ActionPayload] = ["target_id": .string(target)]
-      guard dispatcher.availability(ActionRequest(id: action, payload: payload), context: captured)
-        == .available
-      else { return nil }
-      return RootSearchRow(
-        id: "github:\(graph.serverID):\(target)", kind: .action,
-        title: "#\(summary.id.number) \(summary.title)", subtitle: "Pull request",
-        category: "GitHub", typeLabel: "Pull Request", actionID: action, context: .gitPanel,
-        primaryAction: RootSearchAction(title: "Open", actionID: action, payload: payload, enabled: true),
-        secondaryActions: [])
-    }
-    return actions.rows(context: context) + pullRequests
+    return source.rows(context: context)
+      + source.pullRequestRows(
+        list, targetIDs: projection.pullRequestTargetIDs, idPrefix: idPrefix, context: context)
   }
 
   func sourceIdentity() -> CommandPaletteSourceIdentity {
@@ -205,7 +213,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
         + retained.filter { $0.kind == .gitBranch }
         + githubRows(capturedContext: captured, searchContext: context)
         + retained.filter { $0.kind == .file },
-      usage: inputs.usageScoreCache.scores, context: context, limit: 50
+      usage: inputs.usageScoreCache.scores, context: context, limit: 50, scope: activeScope
     ).sections
     let materialized = CommandPaletteGitBranchCache.materialize(
       sections, snapshot: searchSources.branches, context: captured,
@@ -217,7 +225,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       rootPath: fileSnapshot.map { ($0.root.rootPath as NSString).abbreviatingWithTildeInPath })
   }
 
-  private func isSSHFileSearchContext(_ context: ActionContextSnapshot) -> Bool {
+  func isSSHFileSearchContext(_ context: ActionContextSnapshot) -> Bool {
     context.selectedPane?.kind == .sshTerminal
       || context.keyboardOwnerPane?.kind == .sshTerminal
       || context.lastTerminalLikePane?.resolvedTerminalContext?.paneKind == .sshTerminal
@@ -229,26 +237,33 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
   }
 
   func hasPendingFileIndex() -> Bool {
-    guard inputs.runtimeReference.runtime?.workspaceServices.isLocal != false,
+    guard scopeSearchesFiles,
+      inputs.runtimeReference.runtime?.workspaceServices.isLocal != false,
       let context = inputs.controllerReference.controller?.openedContext,
-      let tabID = paletteFileSearchTabID(context)
+      let tabID = paletteFileSearchTabID(context),
+      let status = inputs.fileSearchRuntimeStore.model(for: tabID)?.status,
+      status.isAwaitingIndex
     else { return false }
-    return inputs.fileSearchRuntimeStore.model(for: tabID)?.status.isAwaitingIndex == true
+    // An unrequested root stays idle; nothing is building it.
+    if case .idle = status { return inputs.fileSearchRuntimeStore.isIndexWanted(tabID: tabID) }
+    return true
   }
 
   private func addingFileSearchNote(
     to sections: [RootSearchSection], query: RootSearchQuery,
     status: FileSearchIndexStatus? = nil, rootPath: String? = nil
   ) -> [RootSearchSection] {
-    guard !query.normalized.isEmpty else { return sections }
+    guard !query.normalized.isEmpty, scopeSearchesFiles else { return sections }
     let rows = sections.flatMap(\.rows)
-    guard status?.isLimited == true,
+    guard case .limited(let summary) = status,
       rows.isEmpty || rows.contains(where: { $0.kind == .file })
     else { return sections }
     let folder = rootPath.map { " in \($0)" } ?? ""
     return sections + [
       RootSearchSection(
-        title: "Files", rows: [], note: "Index limited\(folder). Some files were not searched.")
+        title: "Files", rows: [],
+        note: "Searched \(summary.indexedCount.formatted()) items\(folder), nearest folders first. "
+          + "Open a project folder to search everything.")
     ]
   }
 
@@ -289,10 +304,16 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let ready = nonFileRows(searchContext: context)
     let github = githubRows(capturedContext: captured, searchContext: context)
     let usage = inputs.usageScoreCache.scores
+    let scope = activeScope
+    let searchesFiles = scopeSearchesFiles
     let branchInput = CommandPaletteGitBranchInput.capture(
       store: inputs.runtimeReference.runtime?.gitFocusedRepoRuntimeStore, context: captured)
     let searchesSSH = isSSHFileSearchContext(captured)
     let fileTabID = paletteFileSearchTabID(captured)
+    // The index is built for a search: a typed query, or the Files scope so it is ready by then.
+    if let fileTabID, searchesFiles, !query.normalized.isEmpty || scope != nil {
+      inputs.fileSearchRuntimeStore.requestIndex(tabID: fileTabID)
+    }
     let fileSnapshot = fileTabID.flatMap {
       inputs.fileSearchRuntimeStore.currentRootSearchSnapshot(for: $0)
     }
@@ -317,6 +338,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     await CommandPaletteSearchSources.enrich(
       git: { try await branchCache.snapshot(for: branchInput) },
       files: {
+        guard searchesFiles else { return CommandPaletteFileSearchResult() }
         if searchesSSH { return await searchSSHFiles(query, context: captured) }
         return try await CommandPaletteFileSearchResult(
           rows: CommandPaletteRootSearchEvaluator().fileRows(snapshot))
@@ -372,7 +394,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       let rankStart = clock.now
       let sections = try? await CommandPaletteRootSearchEvaluator.rank(
         query, rows: rows, usage: usage, context: context, limit: 50,
-        separatelyRankedFiles: remoteFileSection?.rows ?? [])
+        separatelyRankedFiles: remoteFileSection?.rows ?? [], scope: scope)
       rankMilliseconds += milliseconds(from: rankStart, to: clock.now)
       let sourceIsCurrent: Bool
       if completion.phase == "git" {
@@ -426,6 +448,14 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       branchPreparationMilliseconds: branchMilliseconds,
       branchMaterializeMilliseconds: materializeMilliseconds)
   }
+
+  /// The open palette scope; nil outside a scope.
+  var activeScope: PaletteScope? { inputs.controllerReference.controller?.activeScope }
+
+  /// Kinds the open palette scope shows; nil outside a scope.
+  var activeScopeKinds: Set<RootSearchResultKind>? { activeScope?.kinds }
+
+  var scopeSearchesFiles: Bool { activeScope?.kinds.contains(.file) != false }
 
   func refreshedRemoteToolSearchContext(_ captured: ActionContextSnapshot)
     -> ActionContextSnapshot
@@ -490,15 +520,27 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     guard let runtime = inputs.runtimeReference.runtime else { return [] }
     return Self.workspaceSwitcherSections(runtime).flatMap { section in
       section.workspaces.map { workspace in
-        RootSearchRow(
+        let payload: [String: ActionPayload] = [
+          "workspace_id": .string(workspace.id.rawValue), "server": .string(section.id),
+        ]
+        // The default workspace is protected, so it has no Rename or Delete.
+        let secondaryActions =
+          workspace.isDefault
+          ? []
+          : [
+            RootSearchAction(
+              title: "Rename", actionID: "workspace.open_rename_modal", payload: payload,
+              enabled: true),
+            RootSearchAction(
+              title: "Delete", actionID: "workspace.delete", payload: payload, enabled: true),
+          ]
+        return RootSearchRow(
           id: "workspace:\(section.id):\(workspace.id.rawValue)",
           kind: .action, title: "Switch to \(workspace.name)", subtitle: "Workspace on \(section.name)",
           category: "Workspace", typeLabel: "Workspace", actionID: nil,
           primaryAction: RootSearchAction(
-            title: "Switch", actionID: "workspace.select",
-            payload: ["workspace_id": .string(workspace.id.rawValue), "server": .string(section.id)],
-            enabled: true),
-          secondaryActions: [])
+            title: "Switch", actionID: "workspace.select", payload: payload, enabled: true),
+          secondaryActions: secondaryActions)
       }
     }
   }
@@ -559,17 +601,12 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       sourceAvailable: { runtime.composerCommentSourceIsAvailable($0, tabID: tabID) })
   }
 
-  func rootSearchContext(
-    _ capturedContext: ActionContextSnapshot, forwarded: Bool = false
-  ) -> RootSearchContext {
+  func rootSearchContext(_ capturedContext: ActionContextSnapshot) -> RootSearchContext {
     let controller = inputs.controllerReference.controller
-    let owner = controller?.openedCapturedOwner
-    // Forwarded panes live outside the viewer's focus coordinator, which receives a window-only snapshot.
-    let searchOwner = forwarded && owner == .some(.none) ? nil : owner
     return RootSearchContext(
       capturedActionContext: capturedContext,
       activeContexts: CommandPaletteSurfaceContextDeriver.activeContexts(
-        capturedOwner: searchOwner, context: capturedContext
+        capturedOwner: controller?.openedCapturedOwner, context: capturedContext
       ),
       paletteOpen: controller?.isOpen == true
     )
@@ -584,16 +621,19 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     searchContext: RootSearchContext
   ) -> [RootSearchRow] {
     guard searchContext.activeContexts.contains(.gitPanel),
-      let projection = inputs.runtimeReference.runtime?.gitFocusedRepoRuntimeStore
-        .currentActionGitHubProjection(context: capturedContext)
+      let store = inputs.runtimeReference.runtime?.gitFocusedRepoRuntimeStore,
+      let projection = store.currentActionGitHubProjection(context: capturedContext)
     else { return [] }
-    return GitHubActionRootSearchSource(
-      repositoryTargetID: projection.repositoryTargetID,
-      currentPullRequestTargetID: projection.currentPullRequestTargetID,
-      availability: { request, context in
-        trace.commandRoutingRuntime.dispatcher.availability(request, context: context)
-      }
-    ).rows(context: searchContext)
+    let availability: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionAvailability = {
+      request, context in
+      trace.commandRoutingRuntime.dispatcher.availability(request, context: context)
+    }
+    return Self.githubRows(
+      projection: projection, idPrefix: "github:local", context: searchContext,
+      availability: availability)
+      + Self.gitScopeRows(
+        model: store.currentActionModel(context: capturedContext), kinds: activeScopeKinds,
+        context: searchContext, availability: availability)
   }
 
   func finishSearchSpan(

@@ -42,8 +42,16 @@ func search(ctx context.Context, root *os.Root, absolute string, query string, l
 		}
 		return nil
 	}
-	var walk func(string, int) error
-	walk = func(relative string, depth int) error {
+	// Breadth-first: a limited search covers every top-level folder before any folder goes deep.
+	type queued struct {
+		relative string
+		depth    int
+		ignore   *ignoreStack
+	}
+	global := globalIgnoreSet()
+	queue := []queued{{".", 0, containingIgnoreStack(root.Name(), global)}}
+	scan := func(entry queued) error {
+		relative, depth, ignore := entry.relative, entry.depth, entry.ignore
 		if err := check(); err != nil || stop {
 			return err
 		}
@@ -52,6 +60,11 @@ func search(ctx context.Context, root *os.Root, absolute string, query string, l
 			return err
 		}
 		defer dir.Close()
+		directory := path.Join(root.Name(), relative)
+		if depth > 0 && pathExists(path.Join(directory, ".git")) {
+			ignore = repositoryIgnoreStack(directory, global)
+		}
+		ignore = ignore.withGitignore(directory)
 		for !stop {
 			if err := check(); err != nil || stop {
 				return err
@@ -72,7 +85,7 @@ func search(ctx context.Context, root *os.Root, absolute string, query string, l
 				name := child.Name()
 				relativeChild := path.Join(relative, name)
 				absoluteChild := path.Join(absolute, relativeChild)
-				if !validPath(absoluteChild) {
+				if !validPath(absoluteChild) || ignore.isIgnored(name, child.IsDir()) {
 					continue
 				}
 				if child.IsDir() {
@@ -81,11 +94,8 @@ func search(ctx context.Context, root *os.Root, absolute string, query string, l
 					}
 					if depth >= limits.depth {
 						result.Limited = true
-					} else if err := walk(relativeChild, depth+1); err != nil {
-						if ctx.Err() != nil {
-							return ctx.Err()
-						}
-						result.Limited = true
+					} else {
+						queue = append(queue, queued{relativeChild, depth + 1, ignore.entering(name)})
 					}
 					continue
 				}
@@ -106,8 +116,13 @@ func search(ctx context.Context, root *os.Root, absolute string, query string, l
 		}
 		return nil
 	}
-	if err := walk(".", 0); err != nil {
-		return result, err
+	for i := 0; i < len(queue) && !stop; i++ {
+		if err := scan(queue[i]); err != nil {
+			if i == 0 || ctx.Err() != nil {
+				return result, err
+			}
+			result.Limited = true
+		}
 	}
 	return result, check()
 }

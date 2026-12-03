@@ -753,4 +753,25 @@ extension ForwardedFilesOwnershipTests {
     }
     await palette.waitForPendingSearchForTesting()
   }
+
+  func testForwardedFileTreeActionsRequireARootEvenWithFilesPanelActive() async throws {
+    let rows = try Self.workspaceRows()
+    let owner = FilesOwnerFixture(replies: [.layout("remote", ServerSessionSnapshot(rows: rows))])
+    // Without owner file methods the tree has no root to target.
+    let (_, graph) = try await makeRuntime(owner: owner, methods: [])
+    XCTAssertNil(graph.files.tree.rootPath)
+    var context = graph.actionContext()
+    context.activePanelMode = .files
+    let handlers = graph.files.tree.actions()
+    let unavailable = ActionAvailability.unavailable(
+      ActionUnavailable(
+        reason: "No Files panel root is available.", diagnosticCode: "missing_file_tree_root"))
+
+    XCTAssertEqual(handlers.refreshAvailability(ActionRequest(id: "file_tree.refresh"), context), unavailable)
+    XCTAssertEqual(
+      handlers.toggleDotfilesAvailability(ActionRequest(id: "file_tree.toggle_dotfiles"), context),
+      unavailable)
+    XCTAssertEqual(
+      handlers.toggleNoiseAvailability(ActionRequest(id: "file_tree.toggle_noise"), context), unavailable)
+  }
 }

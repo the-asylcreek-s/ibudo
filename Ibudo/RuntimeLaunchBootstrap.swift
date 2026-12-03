@@ -664,6 +664,23 @@ extension RuntimeLaunchBootstrap {
     return alert.runModal() == .alertFirstButtonReturn
   }
 
+  /// Set once by the production launch; stays nil in debug builds and tests so they never record.
+  nonisolated(unsafe) static var usageRecorder: ActionUsageRecorder?
+
+  static func recordUsage(_ request: ActionRequest, source: String, result: ActionDispatchResult) {
+    guard let usageRecorder, !SSHSecretInsertionActionID.contains(request.id),
+      request.id != "composer.send"
+    else { return }
+    let outcome: ActionUsageOutcome =
+      switch result {
+      case .succeeded: .succeeded
+      case .unavailable: .unavailable
+      case .requiresConfirmation: .requiresConfirmation
+      case .failed: .failed
+      }
+    usageRecorder.record(request.id, source: source, outcome: outcome)
+  }
+
   @discardableResult
   static func dispatchWithTrace(
     _ request: ActionRequest,
@@ -705,6 +722,7 @@ extension RuntimeLaunchBootstrap {
       status: RuntimeLaunchBootstrap.traceStatus(for: result),
       attributes: completionTraceAttributes(for: result, request: request, context: context)
     )
+    recordUsage(request, source: source, result: result)
 
     return result
   }
@@ -758,6 +776,7 @@ extension RuntimeLaunchBootstrap {
         status: RuntimeLaunchBootstrap.traceStatus(for: result),
         attributes: completionTraceAttributes(for: result, request: request, context: context)
       )
+      recordUsage(request, source: source, result: result)
       return result
     } catch is CancellationError {
       span?.cancel()
@@ -851,7 +870,7 @@ extension RuntimeLaunchBootstrap {
       guard
         paneActionIDs.contains(request.id),
         let workspaceTabID = context.workspaceTab?.id,
-        let pane = context.keyboardOwnerPane,
+        let pane = context.keyboardOwnerPane ?? context.selectedOrCurrentPane,
         pane.kind == .browser
       else {
         return [:]

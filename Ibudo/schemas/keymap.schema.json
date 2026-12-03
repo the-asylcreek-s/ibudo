@@ -126,39 +126,51 @@
                       "description" : "Commit"
                     },
                     {
-                      "const" : "git.diff.next_file",
+                      "const" : "git.diff_pane.next_file",
                       "description" : "Next Changed File"
                     },
                     {
-                      "const" : "git.diff.next_hunk",
+                      "const" : "git.diff_pane.next_hunk",
                       "description" : "Next Change Hunk"
                     },
                     {
-                      "const" : "git.diff.previous_file",
+                      "const" : "git.diff_pane.previous_file",
                       "description" : "Previous Changed File"
                     },
                     {
-                      "const" : "git.diff.previous_hunk",
+                      "const" : "git.diff_pane.previous_hunk",
                       "description" : "Previous Change Hunk"
                     },
                     {
-                      "const" : "git.diff.refresh",
+                      "const" : "git.diff_pane.refresh",
                       "description" : "Refresh Diff"
                     },
                     {
-                      "const" : "git.diff.scope_uncommitted",
+                      "const" : "git.diff_pane.revert_all",
+                      "description" : "Revert All in Diff"
+                    },
+                    {
+                      "const" : "git.diff_pane.scope_uncommitted",
                       "description" : "Show Uncommitted Changes"
                     },
                     {
-                      "const" : "git.diff.stage_selected_file",
+                      "const" : "git.diff_pane.stage_all",
+                      "description" : "Stage All in Diff"
+                    },
+                    {
+                      "const" : "git.diff_pane.stage_selected_file",
                       "description" : "Stage Selected File"
                     },
                     {
-                      "const" : "git.diff.toggle_file_rail",
+                      "const" : "git.diff_pane.toggle_file_rail",
                       "description" : "Toggle Changed Files"
                     },
                     {
-                      "const" : "git.diff.unstage_selected_file",
+                      "const" : "git.diff_pane.unstage_all",
+                      "description" : "Unstage All in Diff"
+                    },
+                    {
+                      "const" : "git.diff_pane.unstage_selected_file",
                       "description" : "Unstage Selected File"
                     },
                     {
@@ -186,6 +198,10 @@
                       "description" : "Refresh Git"
                     },
                     {
+                      "const" : "git.revert_all",
+                      "description" : "Revert All"
+                    },
+                    {
                       "const" : "git.stage_all",
                       "description" : "Stage All"
                     },
@@ -194,12 +210,64 @@
                       "description" : "Unstage All"
                     },
                     {
+                      "const" : "palette.scope.branches",
+                      "description" : "Search Branches"
+                    },
+                    {
+                      "const" : "palette.scope.commands",
+                      "description" : "Search Commands"
+                    },
+                    {
+                      "const" : "palette.scope.comments",
+                      "description" : "Search Comments"
+                    },
+                    {
+                      "const" : "palette.scope.files",
+                      "description" : "Search Files"
+                    },
+                    {
+                      "const" : "palette.scope.history",
+                      "description" : "Search Git history"
+                    },
+                    {
+                      "const" : "palette.scope.pull_requests",
+                      "description" : "Search Pull requests"
+                    },
+                    {
+                      "const" : "palette.scope.remotes",
+                      "description" : "Search Remotes"
+                    },
+                    {
+                      "const" : "palette.scope.snippets",
+                      "description" : "Search Snippets"
+                    },
+                    {
+                      "const" : "palette.scope.ssh",
+                      "description" : "Search SSH"
+                    },
+                    {
+                      "const" : "palette.scope.stash",
+                      "description" : "Search Stash"
+                    },
+                    {
+                      "const" : "palette.scope.tmux",
+                      "description" : "Search tmux"
+                    },
+                    {
+                      "const" : "palette.scope.workspaces",
+                      "description" : "Search Workspaces"
+                    },
+                    {
                       "const" : "pane.clear_title",
                       "description" : "Clear Pane Title"
                     },
                     {
                       "const" : "pane.close",
                       "description" : "Close Pane"
+                    },
+                    {
+                      "const" : "pane.copy_id",
+                      "description" : "Copy Pane ID"
                     },
                     {
                       "const" : "pane.focus_down",
@@ -296,6 +364,10 @@
                     {
                       "const" : "terminal.reload_config",
                       "description" : "Reload Terminal Config"
+                    },
+                    {
+                      "const" : "usage.show_report",
+                      "description" : "Show Usage Report"
                     },
                     {
                       "const" : "workspace.create",
@@ -1672,7 +1744,7 @@
                       "if" : {
                         "items" : [
                           {
-                            "const" : "git.diff.next_file"
+                            "const" : "git.diff_pane.next_file"
                           }
                         ],
                         "minItems" : 1
@@ -1699,7 +1771,7 @@
                       "if" : {
                         "items" : [
                           {
-                            "const" : "git.diff.next_hunk"
+                            "const" : "git.diff_pane.next_hunk"
                           }
                         ],
                         "minItems" : 1
@@ -1726,7 +1798,7 @@
                       "if" : {
                         "items" : [
                           {
-                            "const" : "git.diff.previous_file"
+                            "const" : "git.diff_pane.previous_file"
                           }
                         ],
                         "minItems" : 1
@@ -1753,7 +1825,7 @@
                       "if" : {
                         "items" : [
                           {
-                            "const" : "git.diff.previous_hunk"
+                            "const" : "git.diff_pane.previous_hunk"
                           }
                         ],
                         "minItems" : 1
@@ -1780,7 +1852,7 @@
                       "if" : {
                         "items" : [
                           {
-                            "const" : "git.diff.refresh"
+                            "const" : "git.diff_pane.refresh"
                           }
                         ],
                         "minItems" : 1
@@ -1807,7 +1879,7 @@
                       "if" : {
                         "items" : [
                           {
-                            "const" : "git.diff.scope_uncommitted"
+                            "const" : "git.diff_pane.revert_all"
                           }
                         ],
                         "minItems" : 1
@@ -1834,7 +1906,34 @@
                       "if" : {
                         "items" : [
                           {
-                            "const" : "git.diff.select_file"
+                            "const" : "git.diff_pane.scope_uncommitted"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "git.diff_pane.select_file"
                           }
                         ],
                         "minItems" : 1
@@ -1863,7 +1962,7 @@
                       "if" : {
                         "items" : [
                           {
-                            "const" : "git.diff.stage_selected_file"
+                            "const" : "git.diff_pane.stage_all"
                           }
                         ],
                         "minItems" : 1
@@ -1890,7 +1989,7 @@
                       "if" : {
                         "items" : [
                           {
-                            "const" : "git.diff.toggle_file_rail"
+                            "const" : "git.diff_pane.stage_selected_file"
                           }
                         ],
                         "minItems" : 1
@@ -1917,7 +2016,7 @@
                       "if" : {
                         "items" : [
                           {
-                            "const" : "git.diff.unstage_selected_file"
+                            "const" : "git.diff_pane.toggle_file_rail"
                           }
                         ],
                         "minItems" : 1
@@ -1944,7 +2043,7 @@
                       "if" : {
                         "items" : [
                           {
-                            "const" : "git.discard_selected"
+                            "const" : "git.diff_pane.unstage_all"
                           }
                         ],
                         "minItems" : 1
@@ -1957,12 +2056,37 @@
                           {
                             "additionalProperties" : false,
                             "properties" : {
-                              "target" : {
-                                "type" : "string"
-                              }
+
                             },
                             "required" : [
-                              "target"
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "git.diff_pane.unstage_selected_file"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
                             ],
                             "type" : "object"
                           }
@@ -2354,6 +2478,33 @@
                               "current_full_ref_name",
                               "new_name",
                               "repository_id"
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "git.revert_all"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
                             ],
                             "type" : "object"
                           }
@@ -2942,6 +3093,330 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "palette.scope.branches"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "palette.scope.commands"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "palette.scope.comments"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "palette.scope.files"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "palette.scope.history"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "palette.scope.pull_requests"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "palette.scope.remotes"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "palette.scope.snippets"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "palette.scope.ssh"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "palette.scope.stash"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "palette.scope.tmux"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "palette.scope.workspaces"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "pane.clear_title"
                           }
                         ],
@@ -2975,6 +3450,38 @@
                         "items" : [
                           {
                             "const" : "pane.close"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "pane_id" : {
+                                "type" : "string"
+                              },
+                              "workspace_tab_id" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "pane.copy_id"
                           }
                         ],
                         "minItems" : 1
@@ -4917,6 +5424,33 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "usage.show_report"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "workspace.create"
                           }
                         ],
@@ -4959,6 +5493,9 @@
                           {
                             "additionalProperties" : false,
                             "properties" : {
+                              "server" : {
+                                "type" : "string"
+                              },
                               "workspace_id" : {
                                 "type" : "string"
                               }
@@ -4992,6 +5529,38 @@
                             },
                             "required" : [
 
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "workspace.open_rename_modal"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "server" : {
+                                "type" : "string"
+                              },
+                              "workspace_id" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+                              "workspace_id"
                             ],
                             "type" : "object"
                           }
@@ -5043,6 +5612,9 @@
                             "additionalProperties" : false,
                             "properties" : {
                               "name" : {
+                                "type" : "string"
+                              },
+                              "server" : {
                                 "type" : "string"
                               },
                               "workspace_id" : {
@@ -5718,48 +6290,56 @@
                           "description" : "Delete Branch"
                         },
                         {
-                          "const" : "git.diff.next_file",
+                          "const" : "git.diff_pane.next_file",
                           "description" : "Next Changed File"
                         },
                         {
-                          "const" : "git.diff.next_hunk",
+                          "const" : "git.diff_pane.next_hunk",
                           "description" : "Next Change Hunk"
                         },
                         {
-                          "const" : "git.diff.previous_file",
+                          "const" : "git.diff_pane.previous_file",
                           "description" : "Previous Changed File"
                         },
                         {
-                          "const" : "git.diff.previous_hunk",
+                          "const" : "git.diff_pane.previous_hunk",
                           "description" : "Previous Change Hunk"
                         },
                         {
-                          "const" : "git.diff.refresh",
+                          "const" : "git.diff_pane.refresh",
                           "description" : "Refresh Diff"
                         },
                         {
-                          "const" : "git.diff.scope_uncommitted",
+                          "const" : "git.diff_pane.revert_all",
+                          "description" : "Revert All in Diff"
+                        },
+                        {
+                          "const" : "git.diff_pane.scope_uncommitted",
                           "description" : "Show Uncommitted Changes"
                         },
                         {
-                          "const" : "git.diff.select_file",
+                          "const" : "git.diff_pane.select_file",
                           "description" : "Select Changed File"
                         },
                         {
-                          "const" : "git.diff.stage_selected_file",
+                          "const" : "git.diff_pane.stage_all",
+                          "description" : "Stage All in Diff"
+                        },
+                        {
+                          "const" : "git.diff_pane.stage_selected_file",
                           "description" : "Stage Selected File"
                         },
                         {
-                          "const" : "git.diff.toggle_file_rail",
+                          "const" : "git.diff_pane.toggle_file_rail",
                           "description" : "Toggle Changed Files"
                         },
                         {
-                          "const" : "git.diff.unstage_selected_file",
-                          "description" : "Unstage Selected File"
+                          "const" : "git.diff_pane.unstage_all",
+                          "description" : "Unstage All in Diff"
                         },
                         {
-                          "const" : "git.discard_selected",
-                          "description" : "Discard Selected Changes"
+                          "const" : "git.diff_pane.unstage_selected_file",
+                          "description" : "Unstage Selected File"
                         },
                         {
                           "const" : "git.drop_stash",
@@ -5812,6 +6392,10 @@
                         {
                           "const" : "git.rename_current_branch",
                           "description" : "Rename Current Branch"
+                        },
+                        {
+                          "const" : "git.revert_all",
+                          "description" : "Revert All"
                         },
                         {
                           "const" : "git.stage_all",
@@ -5890,12 +6474,64 @@
                           "description" : "Send Key"
                         },
                         {
+                          "const" : "palette.scope.branches",
+                          "description" : "Search Branches"
+                        },
+                        {
+                          "const" : "palette.scope.commands",
+                          "description" : "Search Commands"
+                        },
+                        {
+                          "const" : "palette.scope.comments",
+                          "description" : "Search Comments"
+                        },
+                        {
+                          "const" : "palette.scope.files",
+                          "description" : "Search Files"
+                        },
+                        {
+                          "const" : "palette.scope.history",
+                          "description" : "Search Git history"
+                        },
+                        {
+                          "const" : "palette.scope.pull_requests",
+                          "description" : "Search Pull requests"
+                        },
+                        {
+                          "const" : "palette.scope.remotes",
+                          "description" : "Search Remotes"
+                        },
+                        {
+                          "const" : "palette.scope.snippets",
+                          "description" : "Search Snippets"
+                        },
+                        {
+                          "const" : "palette.scope.ssh",
+                          "description" : "Search SSH"
+                        },
+                        {
+                          "const" : "palette.scope.stash",
+                          "description" : "Search Stash"
+                        },
+                        {
+                          "const" : "palette.scope.tmux",
+                          "description" : "Search tmux"
+                        },
+                        {
+                          "const" : "palette.scope.workspaces",
+                          "description" : "Search Workspaces"
+                        },
+                        {
                           "const" : "pane.clear_title",
                           "description" : "Clear Pane Title"
                         },
                         {
                           "const" : "pane.close",
                           "description" : "Close Pane"
+                        },
+                        {
+                          "const" : "pane.copy_id",
+                          "description" : "Copy Pane ID"
                         },
                         {
                           "const" : "pane.focus",
@@ -6134,6 +6770,10 @@
                           "description" : "Start File Transfer and Replace Existing Files"
                         },
                         {
+                          "const" : "usage.show_report",
+                          "description" : "Show Usage Report"
+                        },
+                        {
                           "const" : "workspace.create",
                           "description" : "New Workspace"
                         },
@@ -6144,6 +6784,10 @@
                         {
                           "const" : "workspace.next",
                           "description" : "Next Workspace"
+                        },
+                        {
+                          "const" : "workspace.open_rename_modal",
+                          "description" : "Rename Workspace…"
                         },
                         {
                           "const" : "workspace.previous",
@@ -6263,6 +6907,7 @@
             "enum" : [
               "Workspace",
               "WorkspaceTab",
+              "Pane",
               "TerminalPane",
               "SshPane",
               "BrowserPane",

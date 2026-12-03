@@ -10,7 +10,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let captured = refreshedRemoteToolSearchContext(capturedContext)
     let context = RootSearchContext(
       capturedActionContext: captured,
-      activeContexts: ActionContextDeriver.activeContexts(for: captured),
+      activeContexts: ActionContextDeriver.paletteContexts(for: captured),
       paletteOpen: false)
     let ready = nonFileRows(searchContext: context)
     let github = githubRows(capturedContext: captured, searchContext: context)

@@ -54,6 +54,7 @@ extension CommandPaletteController {
   func dispatchDidFinish() {
     pendingDispatchCount -= 1
     guard pendingDispatchCount == 0 else { return }
+    releaseHeldScope()
     let waiters = pendingDispatchWaiters
     pendingDispatchWaiters.removeAll()
     waiters.forEach { $0.resume() }

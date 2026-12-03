@@ -49,6 +49,7 @@ final class ViewerStorageCompositionTests: XCTestCase {
     await fileSearch.reconcileSelectedTab(
       context: context, fileTreePanelState: FileTreePanelState(rootContext: rootContext),
       liveTabIDs: [tabID])
+    fileSearch.requestIndex(tabID: tabID)
     for _ in 0..<100 {
       if fileSearch.currentRootSnapshot(for: tabID)?.records.isEmpty == false { break }
       try await Task.sleep(for: .milliseconds(20))

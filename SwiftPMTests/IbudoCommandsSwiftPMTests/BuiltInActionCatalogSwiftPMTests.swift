@@ -70,16 +70,19 @@ struct BuiltInActionCatalogSwiftPMTests {
       expectTrue(registeredActionIDs.contains(ActionID(actionID)))
     }
     for actionID in [
-      "git.diff.refresh",
-      "git.diff.select_file",
-      "git.diff.scope_uncommitted",
-      "git.diff.toggle_file_rail",
-      "git.diff.stage_selected_file",
-      "git.diff.unstage_selected_file",
-      "git.diff.previous_file",
-      "git.diff.next_file",
-      "git.diff.previous_hunk",
-      "git.diff.next_hunk",
+      "git.diff_pane.refresh",
+      "git.diff_pane.select_file",
+      "git.diff_pane.scope_uncommitted",
+      "git.diff_pane.toggle_file_rail",
+      "git.diff_pane.stage_selected_file",
+      "git.diff_pane.unstage_selected_file",
+      "git.diff_pane.stage_all",
+      "git.diff_pane.unstage_all",
+      "git.diff_pane.revert_all",
+      "git.diff_pane.previous_file",
+      "git.diff_pane.next_file",
+      "git.diff_pane.previous_hunk",
+      "git.diff_pane.next_hunk",
     ] {
       expectTrue(registeredActionIDs.contains(ActionID(actionID)))
     }
@@ -260,13 +263,13 @@ struct BuiltInActionCatalogSwiftPMTests {
   }
 
   @Test
-  func gitDiscardRemainsUnavailableAndDestructiveWorkflowsAreAbsent() throws {
-    let descriptor = try #require(
-      try ActionRegistry.builtIns().descriptor(for: "git.discard_selected"))
+  func gitRevertAllIsTheOnlyDiscardActionAndDestructiveWorkflowsAreAbsent() throws {
+    let descriptor = try #require(try ActionRegistry.builtIns().descriptor(for: "git.revert_all"))
 
-    expectTrue(descriptor.requiresConfirmation)
     expectTrue(descriptor.sideEffects.contains(.mutatesExternalState))
     expectTrue(descriptor.recordsActivity)
+    expectTrue(descriptor.asyncHandler != nil)
+    expectTrue(try ActionRegistry.builtIns().descriptor(for: "git.discard_selected") == nil)
 
     for actionID in [
       "git.stage_line",
@@ -609,29 +612,6 @@ struct BuiltInActionCatalogSwiftPMTests {
 
     expectEqual(contexts, [.workspace])
     expectFalse(KeymapContext.allCases.map(\.rawValue).contains("WorkspaceAction"))
-  }
-
-  @Test
-  func browserPaneContextRequiresBrowserKeyboardOwner() {
-    let browserPane = PaneActionContext(id: "browser-1", index: 0, kind: .browser, title: "Browser")
-
-    expectEqual(
-      ActionContextDeriver.activeContexts(
-        for: ActionContextSnapshot(
-          workspaceTab: WorkspaceTabContext(id: "tab-1", index: 0, title: "Tab"),
-          keyboardOwnerPane: browserPane,
-          selectedPane: browserPane
-        )),
-      [.browserPane, .workspaceTab, .workspace]
-    )
-    expectEqual(
-      ActionContextDeriver.activeContexts(
-        for: ActionContextSnapshot(
-          workspaceTab: WorkspaceTabContext(id: "tab-1", index: 0, title: "Tab"),
-          selectedPane: browserPane
-        )),
-      [.workspaceTab, .workspace]
-    )
   }
 
   @Test

@@ -15,6 +15,8 @@ public struct WorkspaceActionHandlers: Sendable {
   public let next: ActionHandler
   public let previousAvailability: ActionAvailabilityEvaluator
   public let previous: ActionHandler
+  public let openRenameModalAvailability: ActionAvailabilityEvaluator
+  public let openRenameModal: ActionHandler
 
   public init(
     createAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
@@ -29,8 +31,12 @@ public struct WorkspaceActionHandlers: Sendable {
     nextAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
     next: @escaping ActionHandler,
     previousAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
-    previous: @escaping ActionHandler
+    previous: @escaping ActionHandler,
+    openRenameModalAvailability: ActionAvailabilityEvaluator? = nil,
+    openRenameModal: ActionHandler? = nil
   ) {
+    self.openRenameModalAvailability = openRenameModalAvailability ?? Self.unavailableAvailability
+    self.openRenameModal = openRenameModal ?? Self.unavailableHandler
     self.createAvailability = createAvailability
     self.create = create
     self.selectAvailability = selectAvailability

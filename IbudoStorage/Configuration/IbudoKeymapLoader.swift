@@ -8,7 +8,17 @@ public struct IbudoKeymapLoader {
     self.fileManager = fileManager
   }
 
+  /// The user's file layers over `IbudoKeymap.defaults`; a missing or invalid file yields the defaults.
   public func loadKeymap(from url: URL) -> IbudoKeymapLoadResult {
+    load(from: url, layeredOverDefaults: true)
+  }
+
+  /// Only what the file declares, without the defaults.
+  func loadUserLayer(from url: URL) -> IbudoKeymapLoadResult {
+    load(from: url, layeredOverDefaults: false)
+  }
+
+  private func load(from url: URL, layeredOverDefaults: Bool) -> IbudoKeymapLoadResult {
     guard fileManager.fileExists(atPath: url.path) else {
       return IbudoKeymapLoadResult(keymap: .defaults, state: .defaulted, diagnostics: [])
     }
@@ -38,8 +48,22 @@ public struct IbudoKeymapLoader {
       }
       let bindingOrders = try OrderedKeymapBindingReader().bindingOrders(from: json)
       let parsed = try parse(groups: groups, bindingOrders: bindingOrders, sourcePath: url.path)
-      return IbudoKeymapLoadResult(
-        keymap: parsed.keymap, state: .loaded, diagnostics: parsed.diagnostics)
+      var keymap = layeredOverDefaults ? parsed.keymap.layered(over: .defaults) : parsed.keymap
+      var diagnostics = parsed.diagnostics
+      keymap.leaderGroups = keymap.leaderGroups.filter { group in
+        let hasBindings = keymap.hasActiveLeaderBinding(under: group.sequence, in: group.context)
+        let declaredByUser = parsed.keymap.leaderGroups.contains {
+          $0.context == group.context && $0.sequence == group.sequence
+        }
+        if !hasBindings && declaredByUser {
+          diagnostics.append(
+            warning(
+              sourcePath: url.path, location: "<leader> " + group.sequence.keys.joined(separator: " "),
+              summary: "Leader group has no bindings under it"))
+        }
+        return hasBindings
+      }
+      return IbudoKeymapLoadResult(keymap: keymap, state: .loaded, diagnostics: diagnostics)
     } catch let error as KeymapValidationError {
       return failure(url: url, location: error.location, summary: error.summary)
     } catch {
@@ -113,21 +137,8 @@ public struct IbudoKeymapLoader {
       }
     }
 
-    let ordered = orderedKeys.compactMap { bindingsByKey[$0] }
-    let leaderSequences = ordered.compactMap(\.leaderBinding?.sequence.keys)
-    var keymap = IbudoKeymap(bindingEntries: ordered)
-    keymap.leaderGroups = leaderGroups.filter { group in
-      let isPrefix = leaderSequences.contains {
-        $0.count > group.sequence.keys.count && $0.starts(with: group.sequence.keys)
-      }
-      if !isPrefix {
-        diagnostics.append(
-          warning(
-            sourcePath: sourcePath, location: "<leader> " + group.sequence.keys.joined(separator: " "),
-            summary: "Leader group has no bindings under it"))
-      }
-      return isPrefix
-    }
+    var keymap = IbudoKeymap(bindingEntries: orderedKeys.compactMap { bindingsByKey[$0] })
+    keymap.leaderGroups = leaderGroups
     return (keymap, diagnostics)
   }
 
