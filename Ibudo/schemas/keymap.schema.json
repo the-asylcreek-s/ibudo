@@ -6263,6 +6263,7 @@
             "enum" : [
               "Workspace",
               "WorkspaceTab",
+              "Pane",
               "TerminalPane",
               "SshPane",
               "BrowserPane",

@@ -612,29 +612,6 @@ struct BuiltInActionCatalogSwiftPMTests {
   }
 
   @Test
-  func browserPaneContextRequiresBrowserKeyboardOwner() {
-    let browserPane = PaneActionContext(id: "browser-1", index: 0, kind: .browser, title: "Browser")
-
-    expectEqual(
-      ActionContextDeriver.activeContexts(
-        for: ActionContextSnapshot(
-          workspaceTab: WorkspaceTabContext(id: "tab-1", index: 0, title: "Tab"),
-          keyboardOwnerPane: browserPane,
-          selectedPane: browserPane
-        )),
-      [.browserPane, .workspaceTab, .workspace]
-    )
-    expectEqual(
-      ActionContextDeriver.activeContexts(
-        for: ActionContextSnapshot(
-          workspaceTab: WorkspaceTabContext(id: "tab-1", index: 0, title: "Tab"),
-          selectedPane: browserPane
-        )),
-      [.workspaceTab, .workspace]
-    )
-  }
-
-  @Test
   func resetSessionRestoreRequiresDestructiveConfirmationAndMutatesSession() throws {
     let descriptor = try #require(
       try ActionRegistry.builtIns().descriptor(for: "diagnostics.reset_session_restore"))

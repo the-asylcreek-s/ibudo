@@ -756,8 +756,8 @@ extension RuntimeLaunchBootstrapTests {
 
   func testRootSearchContextIncludesPaneAndPanelContexts() {
     let cases: [(kind: PaneKind, title: String, expected: [ActionContext])] = [
-      (.terminal, "Terminal", [.terminalPane, .gitPanel, .workspaceTab, .workspace]),
-      (.sshTerminal, "ssh", [.sshPane, .terminalPane, .gitPanel, .workspaceTab, .workspace]),
+      (.terminal, "Terminal", [.terminalPane, .pane, .gitPanel, .workspaceTab, .workspace]),
+      (.sshTerminal, "ssh", [.sshPane, .terminalPane, .pane, .gitPanel, .workspaceTab, .workspace]),
     ]
 
     for testCase in cases {

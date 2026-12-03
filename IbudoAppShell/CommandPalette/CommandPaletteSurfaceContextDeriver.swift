@@ -7,10 +7,11 @@ public enum CommandPaletteSurfaceContextDeriver {
   ) -> [ActionContext] {
     switch capturedOwner {
     case .some(.composer):
-      return [.composer, .workspaceTab, .workspace]
-    case .some(.terminal), .some(.pane), .some(.commandPalette), nil:
+      return [.composer] + ActionContextDeriver.activeContexts(for: context)
+    case .some(.terminal), .some(.pane), .some(.commandPalette), .some(.nativeTextInput),
+      .some(.none), nil:
       return ActionContextDeriver.activeContexts(for: context)
-    case .some(.nativeTextInput), .some(.modal), .some(.none):
+    case .some(.modal):
       return workspaceContexts(for: context)
     }
   }

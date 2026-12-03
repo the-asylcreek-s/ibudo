@@ -25,7 +25,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       controller?.refreshResultsIfOpen()
     }
     let captured = graph.actionContext(focusedWindowID: "main-window")
-    let context = rootSearchContext(captured, forwarded: true)
+    let context = rootSearchContext(captured)
     let searchesSSH = isSSHFileSearchContext(captured)
     let sshTarget = searchesSSH ? graph.files.sshPaletteTarget(in: captured) : nil
     let waitsForFiles = !query.normalized.isEmpty && (searchesSSH
@@ -77,7 +77,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       isCurrent()
     else { return }
     let branches = try? await branchCache.snapshot(for: branchInput)
-    let context = rootSearchContext(captured, forwarded: true)
+    let context = rootSearchContext(captured)
     let snapshot = CommandPaletteRootSearchSnapshot(
       query: query, context: context,
       nonFileRows: forwardedRows(graph, context: context) + (branches?.candidates ?? []),
@@ -559,17 +559,12 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       sourceAvailable: { runtime.composerCommentSourceIsAvailable($0, tabID: tabID) })
   }
 
-  func rootSearchContext(
-    _ capturedContext: ActionContextSnapshot, forwarded: Bool = false
-  ) -> RootSearchContext {
+  func rootSearchContext(_ capturedContext: ActionContextSnapshot) -> RootSearchContext {
     let controller = inputs.controllerReference.controller
-    let owner = controller?.openedCapturedOwner
-    // Forwarded panes live outside the viewer's focus coordinator, which receives a window-only snapshot.
-    let searchOwner = forwarded && owner == .some(.none) ? nil : owner
     return RootSearchContext(
       capturedActionContext: capturedContext,
       activeContexts: CommandPaletteSurfaceContextDeriver.activeContexts(
-        capturedOwner: searchOwner, context: capturedContext
+        capturedOwner: controller?.openedCapturedOwner, context: capturedContext
       ),
       paletteOpen: controller?.isOpen == true
     )

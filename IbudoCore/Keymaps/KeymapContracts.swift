@@ -158,6 +158,7 @@ public enum KeymapBindingEntry: Equatable, Sendable {
 public enum KeymapContext: String, CaseIterable, Sendable {
   case workspace = "Workspace"
   case workspaceTab = "WorkspaceTab"
+  case pane = "Pane"
   case terminalPane = "TerminalPane"
   case sshPane = "SshPane"
   case browserPane = "BrowserPane"

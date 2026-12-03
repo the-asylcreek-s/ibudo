@@ -128,7 +128,7 @@ final class AppShortcutMonitorTests: XCTestCase {
     XCTAssertEqual(context.actionContext.keyboardOwnerPane?.id, "pane-1")
     XCTAssertEqual(context.actionContext.activePanelMode, .git)
     XCTAssertEqual(context.actionContext.selectedPanelItemID, "file-1")
-    XCTAssertEqual(context.activeContexts, [.terminalPane, .gitPanel, .workspaceTab, .workspace])
+    XCTAssertEqual(context.activeContexts, [.terminalPane, .pane, .gitPanel, .workspaceTab, .workspace])
     XCTAssertTrue(context.paneKeyboardFocused)
     XCTAssertTrue(context.terminalFocused)
   }
@@ -151,7 +151,7 @@ final class AppShortcutMonitorTests: XCTestCase {
         )
       })
 
-    XCTAssertEqual(context.activeContexts, [.filePreviewPane, .workspaceTab, .workspace])
+    XCTAssertEqual(context.activeContexts, [.filePreviewPane, .pane, .workspaceTab, .workspace])
     XCTAssertTrue(context.paneKeyboardFocused)
     XCTAssertFalse(context.terminalFocused)
   }

@@ -590,7 +590,8 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(capturedContext.commandDeliveryTargetPane?.id, terminalPane.id)
     XCTAssertEqual(capturedContext.lastTerminalLikePane?.id, terminalPane.id)
     XCTAssertTrue(activeContexts.contains(ActionContext.composer))
-    XCTAssertFalse(activeContexts.contains(ActionContext.terminalPane))
+    XCTAssertEqual(
+      activeContexts, [.composer, .terminalPane, .pane, .workspaceTab, .workspace])
 
     let source = try ActionRootSearchSource(
       registry: ActionRegistry(descriptors: [
@@ -604,7 +605,7 @@ extension RuntimeLaunchBootstrapTests {
           id: "pane.close",
           title: "Close Pane",
           category: .pane,
-          context: .terminalPane
+          context: .pane
         ),
       ]),
       shortcutLabels: [:]
@@ -624,10 +625,8 @@ extension RuntimeLaunchBootstrapTests {
 
     let currentSurfaceRows =
       result.sections.first { $0.title == "Pane" }?.rows ?? []
-    XCTAssertEqual(currentSurfaceRows.map { $0.actionID?.rawValue }, ["composer.expand"])
-    XCTAssertFalse(
-      result.sections.flatMap { $0.rows }.contains { $0.actionID?.rawValue == "pane.close" }
-    )
+    XCTAssertEqual(
+      Set(currentSurfaceRows.map { $0.actionID?.rawValue }), ["composer.expand", "pane.close"])
   }
 
   func testPaletteDispatchUnavailableActionRecordsActivityEvent() async throws {

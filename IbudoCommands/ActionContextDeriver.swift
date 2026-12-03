@@ -4,11 +4,9 @@ import IbudoCore
 public enum ActionContextDeriver {
   public static func activeContexts(for context: ActionContextSnapshot) -> [ActionContext] {
     var contexts: [ActionContext] = []
-    if context.keyboardOwnerPane?.kind == .browser {
-      contexts.append(.browserPane)
-    } else {
-      appendPaneContext(from: context.selectedOrCurrentPane?.kind, to: &contexts)
-    }
+    let paneKind =
+      context.keyboardOwnerPane?.kind == .browser ? .browser : context.selectedOrCurrentPane?.kind
+    appendPaneContext(from: paneKind, to: &contexts)
     appendPanelContext(from: context.activePanelMode, to: &contexts)
     if context.workspaceTab != nil {
       contexts.append(.workspaceTab)
@@ -30,8 +28,13 @@ public enum ActionContextDeriver {
       contexts.append(.filePreviewPane)
     case .diff:
       contexts.append(.diffPane)
-    case .browser, .capturedPanel, nil:
+    case .browser:
+      contexts.append(.browserPane)
+    case .capturedPanel, nil:
       break
+    }
+    if paneKind != nil {
+      contexts.append(.pane)
     }
   }
 

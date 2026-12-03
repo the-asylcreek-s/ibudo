@@ -504,6 +504,7 @@ public struct ShortcutRouter: Sendable {
     .browserPane,
     .diffPane,
     .filePreviewPane,
+    .pane,
     .sshPane,
     .terminalPane,
   ]
