@@ -31,6 +31,7 @@ public struct RootSearchEngine: Sendable {
           rows: rows,
           usage: usage,
           activeSurfaceContexts: activeSurfaceContexts,
+          isScoped: scope != nil,
           limit: limit))
     }
 
@@ -95,6 +96,7 @@ public struct RootSearchEngine: Sendable {
     rows: [RootSearchRow],
     usage: [ActionID: Int],
     activeSurfaceContexts: Set<ActionContext>,
+    isScoped: Bool,
     limit: Int
   ) -> [RootSearchSection] {
     var remaining = max(limit, 0)
@@ -117,6 +119,15 @@ public struct RootSearchEngine: Sendable {
     if !recentRowsArray.isEmpty {
       sections.append(RootSearchSection(title: "Recent", rows: recentRowsArray))
       remaining -= recentRowsArray.count
+    }
+
+    if isScoped {
+      // The user already picked the source, so surface and category grouping would only split it.
+      let scopedRows = rows.lazy.filter { !recentRowIDs.contains($0.id) }.prefix(remaining)
+      if !scopedRows.isEmpty {
+        sections.append(RootSearchSection(title: "Results", rows: Array(scopedRows)))
+      }
+      return sections
     }
 
     var currentSurfaceRows: [RootSearchRow] = []
