@@ -1,11 +1,12 @@
 import IbudoCommands
+import IbudoCore
 import SwiftUI
 
 /// One symbol per row kind, or per command category for commands. No per-command glyphs.
 enum CommandPaletteRowIcon {
   static func symbol(for row: RootSearchRow) -> String {
     switch row.kind {
-    case .ssh: "terminal"
+    case .ssh: PaneKind.sshTerminal.symbolName
     case .file: "doc"
     case .gitBranch: "arrow.triangle.branch"
     case .comment: "text.bubble"
@@ -13,8 +14,16 @@ enum CommandPaletteRowIcon {
     case .pane: "rectangle.split.2x1"
     case .recentLocation: "clock"
     case .diagnostic: "stethoscope"
-    case .action: categorySymbol(row.actionCategory ?? ActionCategory(rawValue: row.category))
+    case .action:
+      isDiffAction(row)
+        ? PaneKind.diff.symbolName
+        : categorySymbol(row.actionCategory ?? ActionCategory(rawValue: row.category))
     }
+  }
+
+  private static func isDiffAction(_ row: RootSearchRow) -> Bool {
+    guard let id = (row.actionID ?? row.primaryAction.actionID)?.rawValue else { return false }
+    return id == "git.open_diff_pane" || id.hasPrefix("git.diff.")
   }
 
   /// Tinted tiles mark kinds that are not commands; everything else stays neutral.
@@ -36,10 +45,10 @@ enum CommandPaletteRowIcon {
     case .workspaceTab: "plus.rectangle.on.rectangle"
     case .composer: "text.cursor"
     case .pane: "rectangle.split.2x1"
-    case .terminal: "terminal"
-    case .ssh: "network"
-    case .browser: "globe"
-    case .filePreview: "doc.text"
+    case .terminal: PaneKind.terminal.symbolName
+    case .ssh: PaneKind.sshTerminal.symbolName
+    case .browser: PaneKind.browser.symbolName
+    case .filePreview: PaneKind.filePreview.symbolName
     case .fileTree: "folder"
     case .snippets: "text.alignleft"
     case .git: "arrow.triangle.branch"

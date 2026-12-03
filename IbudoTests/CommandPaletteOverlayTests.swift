@@ -272,6 +272,19 @@ final class CommandPaletteOverlayTests: XCTestCase {
     XCTAssertNil(CommandPaletteRowIcon.tint(for: .action))
   }
 
+  func testPaneCommandRowsShareThePaneKindIcons() {
+    XCTAssertEqual(
+      CommandPaletteRowIcon.categorySymbol(.ssh), PaneKind.sshTerminal.symbolName)
+    XCTAssertEqual(
+      CommandPaletteRowIcon.symbol(
+        for: RootSearchRowFixture.action(actionID: "git.diff.next_file", actionCategory: .git)),
+      PaneKind.diff.symbolName)
+    XCTAssertEqual(
+      CommandPaletteRowIcon.symbol(
+        for: RootSearchRowFixture.action(actionID: "git.open_diff_pane", actionCategory: .git)),
+      PaneKind.diff.symbolName)
+  }
+
   func testContextLabelUsesWorkspaceNameAndSurfaceKind() {
     let context = ActionContextSnapshot(
       workspace: WorkspaceActionContext(id: "ws", index: 0, name: "ibudo"),
