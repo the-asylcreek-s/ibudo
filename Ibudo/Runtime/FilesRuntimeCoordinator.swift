@@ -265,6 +265,9 @@ final class FilesRuntimeCoordinator {
     else {
       return
     }
+    if !query.normalizedText.isEmpty {
+      fileSearchRuntimeStore.requestIndex(tabID: expectedIdentity.workspaceTabID)
+    }
     fileSearchRuntimeStore.searchCurrentRoot(tabID: expectedIdentity.workspaceTabID, query: query)
   }
 

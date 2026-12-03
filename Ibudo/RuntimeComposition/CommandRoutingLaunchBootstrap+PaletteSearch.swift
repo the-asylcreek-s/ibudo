@@ -302,6 +302,10 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       store: inputs.runtimeReference.runtime?.gitFocusedRepoRuntimeStore, context: captured)
     let searchesSSH = isSSHFileSearchContext(captured)
     let fileTabID = paletteFileSearchTabID(captured)
+    // The index is built for a search: a typed query, or the Files scope so it is ready by then.
+    if let fileTabID, searchesFiles, !query.normalized.isEmpty || scope != nil {
+      inputs.fileSearchRuntimeStore.requestIndex(tabID: fileTabID)
+    }
     let fileSnapshot = fileTabID.flatMap {
       inputs.fileSearchRuntimeStore.currentRootSearchSnapshot(for: $0)
     }
