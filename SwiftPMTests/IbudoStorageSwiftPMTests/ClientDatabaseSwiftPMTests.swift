@@ -39,7 +39,8 @@ struct ClientDatabaseSwiftPMTests {
     let newerVersion = try #require(ClientDatabase.migrations.last?.version) + 1
     try clientDatabase.queue.write { db in
       try db.execute(
-        sql: "UPDATE schema_migrations SET version = ?", arguments: [newerVersion])
+        sql: "UPDATE schema_migrations SET version = ? WHERE version = (SELECT MAX(version) FROM schema_migrations)",
+        arguments: [newerVersion])
     }
     try clientDatabase.close()
     let original = try Data(contentsOf: clientURL)

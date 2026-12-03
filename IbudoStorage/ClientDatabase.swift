@@ -62,6 +62,7 @@ public enum ClientDatabase {
       statements: DatabaseMigration.commandUsageSchema.statements
         + [DatabaseMigration.githubCacheTableSQL]
         + DatabaseMigration.fileSearchIndexSchema.statements
-        + ["CREATE TABLE viewer_legacy_import (id INTEGER PRIMARY KEY CHECK (id = 1))"])
+        + ["CREATE TABLE viewer_legacy_import (id INTEGER PRIMARY KEY CHECK (id = 1))"]),
+    .actionUsageDailySchema,
   ]
 }
