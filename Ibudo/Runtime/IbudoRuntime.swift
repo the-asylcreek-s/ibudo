@@ -38,6 +38,7 @@ final class IbudoRuntime {
   var diagnosticsWriter: RuntimeTraceFileWriter?
   var settingsConfiguration: AppConfigurationOwner?
   var settingsWindowController: SettingsWindowController?
+  var usageReportSource: UsageReportSource?
   var remoteServers: RemoteServersRuntime {
     didSet {
       guard oldValue !== remoteServers else { return }

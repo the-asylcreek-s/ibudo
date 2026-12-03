@@ -80,6 +80,27 @@ public enum BuiltInActions {
         handler: { _, context, _ in shellActions.copyActionContext(context) }
       )
     )
+    descriptors.append(
+      descriptor(
+        id: "usage.show_report",
+        title: "Show Usage Report",
+        category: .diagnostics,
+        context: .workspace,
+        availability: { _, _ in
+          shellActions.showUsageReport == nil
+            ? .unavailable(
+              ActionUnavailable(
+                reason: "Usage report is not available.", diagnosticCode: "missing_usage_report"))
+            : .available
+        },
+        handler: { _, context, _ in
+          shellActions.showUsageReport?(context)
+            ?? .unavailable(
+              ActionUnavailable(
+                reason: "Usage report is not available.", diagnosticCode: "missing_usage_report"))
+        }
+      )
+    )
     return descriptors
   }
 

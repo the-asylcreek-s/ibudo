@@ -167,6 +167,12 @@ enum RuntimeLaunchFoundationComposition {
           workspaceServicesIdentity: { runtimeReference.runtime?.workspaceServicesIdentity },
           openSettings: { runtimeReference.runtime?.openSettings() },
           addServer: { runtimeReference.runtime?.openSettings(addServer: true) },
+          showUsageReport: { context in
+            runtimeReference.runtime?.showUsageReport(context: context)
+              ?? .unavailable(
+                ActionUnavailable(
+                  reason: "Usage report is not available.", diagnosticCode: "missing_usage_report"))
+          },
           setServerEnabledAvailability: makeSetServerEnabledAvailability(runtimeReference),
           setServerEnabled: makeSetServerEnabledHandler(runtimeReference),
           copyToPasteboard: inputs.presentation.copyToPasteboard,

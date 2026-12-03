@@ -25,6 +25,7 @@ struct RuntimeLaunchShellActionInputs {
   var workspaceServicesIdentity: @MainActor @Sendable () -> AnyHashable? = { nil }
   var openSettings: @MainActor @Sendable () -> Void = {}
   var addServer: (@MainActor @Sendable () -> Void)?
+  var showUsageReport: (@MainActor @Sendable (ActionContextSnapshot) -> ActionDispatchResult)?
   var setServerEnabledAvailability: ActionAvailabilityEvaluator?
   var setServerEnabled: AsyncActionHandler?
   let copyToPasteboard: @Sendable (String) -> Void
@@ -106,6 +107,17 @@ extension CommandRoutingLaunchBootstrap {
       },
       copyActionContext: { context in
         copyActionContext(context, inputs: inputs)
+      },
+      showUsageReport: inputs.showUsageReport.map { show in
+        { @Sendable context in
+          guard Thread.isMainThread else {
+            return .unavailable(
+              ActionUnavailable(
+                reason: "Usage report must open from the main thread.",
+                diagnosticCode: "usage_report_off_main_thread"))
+          }
+          return MainActor.assumeIsolated { show(context) }
+        }
       },
       openSettings: { _ in
         runOnMainActor(inputs.openSettings)

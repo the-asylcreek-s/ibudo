@@ -10,12 +10,14 @@ public struct ShellActionHandlers: Sendable {
   public let openCommandPalette: @Sendable (ActionContextSnapshot) -> ActionDispatchResult
   public let copyActionContextAvailability: ActionAvailabilityEvaluator
   public let copyActionContext: @Sendable (ActionContextSnapshot) -> ActionDispatchResult
+  public let showUsageReport: (@Sendable (ActionContextSnapshot) -> ActionDispatchResult)?
 
   public init(
     openCommandPaletteAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
     openCommandPalette: @escaping @Sendable (ActionContextSnapshot) -> ActionDispatchResult,
     copyActionContextAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
     copyActionContext: @escaping @Sendable (ActionContextSnapshot) -> ActionDispatchResult,
+    showUsageReport: (@Sendable (ActionContextSnapshot) -> ActionDispatchResult)? = nil,
     openSettings: (@Sendable (ActionContextSnapshot) -> ActionDispatchResult)? = nil,
     addServer: (@Sendable (ActionContextSnapshot) -> ActionDispatchResult)? = nil,
     setServerEnabledAvailability: ActionAvailabilityEvaluator? = nil,
@@ -29,6 +31,7 @@ public struct ShellActionHandlers: Sendable {
     self.openCommandPalette = openCommandPalette
     self.copyActionContextAvailability = copyActionContextAvailability
     self.copyActionContext = copyActionContext
+    self.showUsageReport = showUsageReport
   }
 
   public static let unavailable = ShellActionHandlers(

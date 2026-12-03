@@ -298,6 +298,10 @@
                       "description" : "Reload Terminal Config"
                     },
                     {
+                      "const" : "usage.show_report",
+                      "description" : "Show Usage Report"
+                    },
+                    {
                       "const" : "workspace.create",
                       "description" : "New Workspace"
                     },
@@ -4917,6 +4921,33 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "usage.show_report"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "workspace.create"
                           }
                         ],
@@ -6132,6 +6163,10 @@
                         {
                           "const" : "transfer.start_replace",
                           "description" : "Start File Transfer and Replace Existing Files"
+                        },
+                        {
+                          "const" : "usage.show_report",
+                          "description" : "Show Usage Report"
                         },
                         {
                           "const" : "workspace.create",

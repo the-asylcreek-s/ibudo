@@ -130,6 +130,11 @@ struct CommandRoutingRuntime {
     registry.descriptor(for: id)
   }
 
+  func actionTitles() -> [ActionID: String] {
+    Dictionary(
+      registry.allDescriptors().map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
+  }
+
   @MainActor
   func dispatchSuppressingActionMediatedObservations(
     _ request: ActionRequest,

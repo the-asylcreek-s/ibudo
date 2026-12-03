@@ -96,6 +96,7 @@ extension CommandPaletteRowIcon {
     "github.open_merge_pull_request_modal": "arrow.triangle.merge",
     "github.merge_pull_request": "arrow.triangle.merge",
     "diagnostics.copy_action_context": "doc.on.clipboard",
+    "usage.show_report": "chart.bar.doc.horizontal",
     "diagnostics.rebuild_indexes": "arrow.triangle.2.circlepath",
     "diagnostics.reset_file_search_index": "arrow.counterclockwise",
   ]
