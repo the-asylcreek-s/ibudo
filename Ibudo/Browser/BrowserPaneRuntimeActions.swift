@@ -108,7 +108,9 @@ struct BrowserPaneRuntimeActions {
     } else {
       guard
         let tabID = context.workspaceTab?.id,
-        let pane = context.keyboardOwnerPane
+        // The palette can open with the address bar or no field focused; it still targets the selected
+        // browser pane. Shortcuts never reach here unfocused: the router drops BrowserPane bindings.
+        let pane = context.keyboardOwnerPane ?? context.selectedOrCurrentPane
       else {
         return .unavailable(Self.unavailable("browser_target_missing"))
       }

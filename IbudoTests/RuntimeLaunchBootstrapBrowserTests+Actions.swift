@@ -579,20 +579,25 @@ extension RuntimeLaunchBootstrapBrowserTests {
     XCTAssertEqual(webView.forwardCount, 1)
   }
 
-  func testBrowserPaneActionNeverFallsBackToSelectedPane() throws {
+  /// The palette opened from the address bar has no keyboard owner pane but still acts on the
+  /// selected browser pane.
+  func testBrowserPaneActionFallsBackToSelectedBrowserPane() throws {
     let factory = TestBrowserWebViewFactory()
     let runtime = try Self.runtime(browserWebViewFactory: factory)
     _ = try prepareBrowserPane(in: runtime)
+    let webView = try XCTUnwrap(factory.webViews.first)
+    webView.liveNavigationState.canGoBack = true
     var context = runtime.currentActionContext()
     context.keyboardOwnerPane = nil
+    XCTAssertEqual(context.selectedOrCurrentPane?.kind, .browser)
 
     let result = runtime.actionDispatcher.dispatch(
       ActionRequest(id: "browser.back"),
       context: context
     )
 
-    XCTAssertUnavailableDiagnostic(result, "browser_target_missing")
-    XCTAssertEqual(factory.webViews.first?.backCount, 0)
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "browser.back")))
+    XCTAssertEqual(webView.backCount, 1)
   }
 
   func testBrowserPaneActionsRejectStaleWrongKindAndTabMismatch() throws {
