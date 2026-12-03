@@ -45,7 +45,9 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     _ query: RootSearchQuery, graph: ForwardedWorkspaceGraph,
     publish: @escaping CommandPaletteSearchPublication
   ) async {
-    guard let runtime = inputs.runtimeReference.runtime, !query.normalized.isEmpty,
+    let scope = activeScope
+    // Like the local search: an open scope lists its rows before anything is typed.
+    guard let runtime = inputs.runtimeReference.runtime, !query.normalized.isEmpty || scope != nil,
       let sessionID = inputs.controllerReference.controller?.searchSessionID
     else { return }
     let origin = runtime.paletteWorkspaceIdentity
@@ -53,7 +55,6 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let searchesSSH = isSSHFileSearchContext(captured)
     let sshTarget = graph.files.sshPaletteTarget(in: captured)
     let focusRevision = graph.focusRevision
-    let scope = activeScope
     let remoteSection: RootSearchSection? =
       if searchesSSH, scopeSearchesFiles {
         await graph.files.searchSSHFiles(query, context: captured, target: sshTarget)
@@ -61,7 +62,9 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
         nil
       }
     let index: LocalFileSearchIndexResult? =
-      if !searchesSSH, let tabID = forwardedIndexTabID(graph, context: captured) {
+      if !searchesSSH, scopeSearchesFiles,
+        let tabID = forwardedIndexTabID(graph, context: captured)
+      {
         await graph.files.tree.index(for: tabID, paletteSessionID: sessionID)
       } else {
         nil

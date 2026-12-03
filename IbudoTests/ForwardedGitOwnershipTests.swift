@@ -644,6 +644,31 @@ final class ForwardedPaletteActionsTests: ForwardedGitWorkspaceTestCase {
     XCTAssertTrue(palette.flatRows.contains { $0.kind == .gitBranch && $0.title == "owner-topic" })
   }
 
+  func testForwardedBranchesScopeListsOwnerBranchesBeforeAnyQuery() async throws {
+    let fixture = try await makeLocalGitFixture()
+    await fixture.remote.setPaletteBranch("owner-topic")
+    let graph = try fixture.activateRemote()
+    assertSuccess(graph.dispatch(.init(id: "workspace_tab.toggle_git_sidebar")))
+    let git = try XCTUnwrap(graph.git)
+    try await waitUntil {
+      git.store.model(for: "tab-a")?.repositoryModel?.currentSnapshot.branches.contains {
+        $0.displayName == "owner-topic"
+      } == true
+    }
+    let viewer = fixture.runtime
+    let palette = viewer.commandPaletteController
+    defer { palette.close() }
+
+    assertSuccess(viewer.actionDispatcher.dispatch(
+      ActionRequest(id: "palette.scope.branches"),
+      context: viewer.activeActionContext(focusedWindowID: "main-window")))
+    XCTAssertEqual(palette.activeScope?.id, "branches")
+    XCTAssertTrue(palette.query.isEmpty)
+    try await waitUntil {
+      palette.flatRows.contains { $0.kind == .gitBranch && $0.title == "owner-topic" }
+    }
+  }
+
   func testFreshOwnerPaletteShowsCurrentPullRequestWithoutSync() async throws {
     let owner = GitOwnerFixture(
       identity: .init(serverID: "owner", epoch: "owner-epoch"), file: "owner.txt")
