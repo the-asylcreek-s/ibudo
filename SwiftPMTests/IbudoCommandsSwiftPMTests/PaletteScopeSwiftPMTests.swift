@@ -55,7 +55,9 @@ struct PaletteScopeSwiftPMTests {
     expectEqual(Set(scopes.map(\.actionID)).count, scopes.count)
 
     // Every scope row carries its own scope's action; "co" offers Commands before Comments.
-    var facts = PaletteScopeFacts(hasRepository: true, hasFileSource: true)
+    var facts = PaletteScopeFacts(
+      hasRepository: true, hasFileSource: true, hasGitHubRepository: true)
+    facts.remoteCount = 1
     facts.hasSnippets = true
     facts.hasSSHProfiles = true
     facts.hasTmux = true
