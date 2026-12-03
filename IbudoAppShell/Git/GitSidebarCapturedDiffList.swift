@@ -105,7 +105,15 @@ struct GitSidebarCapturedDiffList: View {
       ScrollView {
         VStack(spacing: 0) {
           if let failure = state.failure {
-            message(failure)
+            // Commit scope has no Refresh, so the failure carries its own retry.
+            HStack {
+              message(failure)
+              Button { state.reload() } label: {
+                Text("Retry").font(AppChromeStyle.bodyFont(size: 11))
+              }
+              .modifier(GitPanelActionCursor()).disabled(!isEnabled).padding(.trailing, 12)
+              .accessibilityIdentifier("diff.captured.retry")
+            }
           } else if state.document == nil {
             HStack(spacing: 8) {
               ProgressView().controlSize(.small)
