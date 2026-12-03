@@ -1,6 +1,6 @@
 # Editing keymaps
 
-Edit `~/.config/ibudo/keymap.jsonc` in your editor. The file supports comments and contains the complete keymap, so removing a binding removes it from your configuration. New files contain a top-level `$schema` reference and a `keymap` array. Existing array-root files remain supported and are never rewritten automatically.
+Edit `~/.config/ibudo/keymap.jsonc` in your editor. The file supports comments and holds only your changes: it layers over Ibudo's built-in defaults, so new defaults reach you without editing it. New files contain a top-level `$schema` reference and a `keymap` array. Existing array-root files remain supported and are never rewritten automatically.
 
 Save the file, then restart Ibudo to apply the bindings. Keymap hot reload is not part of this change.
 
@@ -33,7 +33,16 @@ The schema checks the static file contract. Ibudo still checks shortcut syntax, 
 }
 ```
 
-This is a small example, not a replacement for your existing map. Use an action string when no required payload is needed. For parameterized actions, start with `["", {}]` and request completion inside the first string, then inside the payload object. `null` disables the shortcut in that context.
+This is a small example. Use an action string when no required payload is needed. For parameterized actions, start with `["", {}]` and request completion inside the first string, then inside the payload object. `null` disables the shortcut in that context.
+
+## Layering over the defaults
+
+- A binding with the same shortcut (or leader sequence) in the same context replaces the default.
+- `"cmd-t": null` removes a default. To drop one you can no longer see, copy its shortcut and context and set it to `null`.
+- A default is also dropped when your file binds the same shortcut in an overlapping context. `Workspace` and `WorkspaceTab` overlap every context, so your `WorkspaceTab` `cmd-w` replaces a default `TerminalPane` `cmd-w` instead of conflicting with it.
+- A leader group name you declare replaces the default's name. A group disappears once every binding under it is removed.
+- Order is the surviving defaults, then your entries in file order. Among your own entries a later duplicate wins.
+- An empty keymap (`[]`) means just the defaults. If the file fails to load, Ibudo uses the defaults and reports the error.
 
 ## Palette scopes
 
@@ -54,7 +63,7 @@ A scope narrows the command palette to one kind of result. Typing the start of a
 | `palette.scope.workspaces` | Workspaces and servers (Enter switches; ⌘K renames or deletes) |
 | `palette.scope.comments` | Composer comments in the current tab |
 
-New keymap files bind them under a `Find` leader group. Esc closes a palette opened this way. Existing keymap files are not changed; add the lines you want:
+The defaults bind them under a `Find` leader group. Esc closes a palette opened this way. To change one, override it in your file:
 
 ```jsonc
 "<leader> f": { "group": "Find" },
