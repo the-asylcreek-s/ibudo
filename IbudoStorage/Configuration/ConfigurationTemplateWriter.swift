@@ -81,8 +81,30 @@ public struct ConfigurationTemplateWriter {
     configTemplate(for: .defaults)
   }
 
+  /// Starts empty: the file layers over Ibudo's defaults, so new defaults reach existing files.
   public static var keymapTemplate: String {
-    keymapTemplate(for: .defaults)
+    """
+    {
+      "$schema": \(jsonString(defaultSchemaURL().absoluteString)),
+      "keymap": [
+        // Bindings here layer over Ibudo's defaults: the same shortcut in the same context
+        // replaces a default, and null removes it. See docs/keymaps.md.
+        // {
+        //   "context": "Workspace",
+        //   "bindings": {
+        //     "cmd-t": null,
+        //     "<leader> w c": "workspace_tab.create"
+        //   }
+        // }
+      ]
+    }
+    """
+  }
+
+  private static func defaultSchemaURL() -> URL {
+    Bundle.main.url(forResource: "keymap.schema", withExtension: "json", subdirectory: "schemas")
+      ?? URL(
+        fileURLWithPath: "/Applications/Ibudo.app/Contents/Resources/schemas/keymap.schema.json")
   }
 
   static func configTemplate(for config: IbudoConfig) -> String {
@@ -131,12 +153,7 @@ public struct ConfigurationTemplateWriter {
   }
 
   static func keymapTemplate(for keymap: IbudoKeymap, schemaURL: URL? = nil) -> String {
-    let schemaURL =
-      schemaURL
-      ?? Bundle.main.url(
-        forResource: "keymap.schema", withExtension: "json", subdirectory: "schemas")
-      ?? URL(
-        fileURLWithPath: "/Applications/Ibudo.app/Contents/Resources/schemas/keymap.schema.json")
+    let schemaURL = schemaURL ?? defaultSchemaURL()
     var contexts: [(KeymapContext, [String])] = []
     func add(_ context: KeymapContext, _ line: String) {
       if let index = contexts.firstIndex(where: { $0.0 == context }) {
