@@ -220,7 +220,7 @@ public struct CommandPaletteActionListRow: Equatable, Identifiable {
 enum CommandPaletteActionListLayout {
   static let paletteWidth: CGFloat = 700
   static let paletteMaxHeight: CGFloat = CommandPaletteListLayout.paletteHeight
-  static let panelWidth: CGFloat = 360
+  static let panelWidth: CGFloat = 300
   /// Distance from the palette bottom to the top of the floating pills.
   static let pillsClearance: CGFloat =
     CommandPaletteListLayout.pillBottomInset + CommandPaletteListLayout.pillHeight
