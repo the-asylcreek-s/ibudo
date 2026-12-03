@@ -84,7 +84,10 @@ public final class CommandPaletteController {
   public internal(set) var parentSearchFocusRequestToken = 0
   public internal(set) var stepState = PaletteStepState() {
     didSet {
-      if oldValue.scopeID != stepState.scopeID { scopeChanged(stepState.scope) }
+      guard oldValue.scopeID != stepState.scopeID else { return }
+      if stepState.scope == nil, holdScopeRelease { return }
+      holdScopeRelease = false
+      scopeChanged(stepState.scope)
     }
   }
   public private(set) var renderModel = CommandPaletteRenderModel(
@@ -138,6 +141,8 @@ public final class CommandPaletteController {
   @ObservationIgnored var pendingDispatchTask: Task<Void, Never>?
   @ObservationIgnored var pendingDynamicConfirmationRetry: CommandPaletteDynamicConfirmationRetry?
   @ObservationIgnored var pendingDispatchCount = 0
+  /// A scope's row ran: its data claim (e.g. history targets) outlives the closing palette until the dispatch finishes.
+  @ObservationIgnored private var holdScopeRelease = false
   @ObservationIgnored var pendingDispatchWaiters: [CheckedContinuation<Void, Never>] = []
   @ObservationIgnored var paletteSessionGeneration = 0
 
@@ -335,6 +340,13 @@ public final class CommandPaletteController {
     }
   }
 
+  /// Ends the claim held for a dispatched scope row, unless the palette has since opened a scope.
+  func releaseHeldScope() {
+    guard holdScopeRelease else { return }
+    holdScopeRelease = false
+    if stepState.scope == nil { scopeChanged(nil) }
+  }
+
   public func updateQuery(_ value: String) {
     let previousSearchIdentity = RootSearchQuery(query).normalized
     query = value
@@ -440,6 +452,7 @@ public final class CommandPaletteController {
       id: actionID,
       payload: action.payload ?? [:]
     )
+    holdScopeRelease = stepState.scope != nil
     close(restoringFocus: false)
     cancelPendingDynamicConfirmationRetry()
     pendingDispatchTask?.cancel()
@@ -454,6 +467,7 @@ public final class CommandPaletteController {
         preservedResults: preservedResults,
         sourceRow: sourceRow
       )
+      if pendingDispatchCount == 0 { releaseHeldScope() }
       return
     }
 

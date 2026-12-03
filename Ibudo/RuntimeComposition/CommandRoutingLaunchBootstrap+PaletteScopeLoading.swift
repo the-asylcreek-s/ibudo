@@ -22,7 +22,14 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
 
   /// Loads what a scope needs when it opens. Data the rest of the app only loads on demand has no other trigger.
   func scopeChanged(_ scope: PaletteScope?) {
-    guard let source = gitScopeSource() else { return }
+    guard let source = gitScopeSource() else {
+      // A dispatched row can release its claim after the palette closed; that needs no context.
+      if scope == nil {
+        inputs.runtimeReference.runtime?.workspaceGitStore?
+          .paletteScopeChanged(nil, context: ActionContextSnapshot())
+      }
+      return
+    }
     source.store.paletteScopeChanged(scope?.loads, context: source.context)
     if scope?.loads == .pullRequests { refreshPullRequests(source) }
   }

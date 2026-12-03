@@ -35,7 +35,7 @@ extension RuntimeLaunchBootstrapTests {
 
     palette.open(context: context, scope: try XCTUnwrap(PaletteScopes.scope(id: "history")))
     try await waitUntilRows(palette) { $0.contains { $0.kind == .gitCommit } }
-    XCTAssertEqual(palette.flatRows.map(\.title), ["Fix login"])
+    XCTAssertEqual(palette.flatRows.map(\.title), ["Fix login", "Older change"])
     XCTAssertEqual(palette.flatRows.first?.primaryAction.actionID, "git.open_commit_diff")
     XCTAssertEqual(palette.flatRows.first?.primaryAction.enabled, true)
     palette.close()
@@ -55,6 +55,59 @@ extension RuntimeLaunchBootstrapTests {
     let model = try focusedGitModel(in: runtime)
     XCTAssertFalse(model.scopeData.historyPresented)
   }
+
+  // The Git sidebar is closed here, so only the scope's own claim keeps history targets valid.
+  func testStashAndOlderCommitRowsRunWithTheGitSidebarClosed() async throws {
+    let repository = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repository) }
+    let root = canonicalPath(repository)
+    // Opening a stash diff resolves the stash in the real repository.
+    let stashID = try makeCapturedStashObjectID(in: repository)
+    let box = GitScopeModelBox(
+      try Self.gitScopeModel(root: root, loaded: true, stashObjectID: stashID))
+    let runtime = try makeRuntime(
+      defaultTerminalCWD: root,
+      gitRepositoryCacheLookup: { _ in box.current() },
+      gitRepositoryRefresh: { request in Self.gitScopeOutcome(request, box.current()) })
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let palette = runtime.commandPaletteController
+    let context = runtime.currentActionContext()
+    let model = try focusedGitModel(in: runtime)
+    XCTAssertNotEqual(model.selectedPanelTab, .history)
+
+    palette.open(context: context, scope: try XCTUnwrap(PaletteScopes.scope(id: "stash")))
+    try await waitUntilRows(palette) { $0.contains { $0.kind == .gitStash } }
+    palette.runSelected()
+    await palette.waitForPendingDispatchForTesting()
+    XCTAssertNil(palette.feedback)
+    XCTAssertFalse(palette.isOpen)
+
+    palette.open(context: context, scope: try XCTUnwrap(PaletteScopes.scope(id: "stash")))
+    try await waitUntilRows(palette) { $0.contains { $0.kind == .gitStash } }
+    palette.openActionList()
+    let apply = try XCTUnwrap(
+      palette.actionListActions.firstIndex { $0.actionID == "git.apply_stash" })
+    palette.selectActionListRow(apply)
+    palette.runActionListSelected()
+    await palette.waitForPendingDispatchForTesting()
+    XCTAssertNotEqual(palette.feedback, Self.staleTargetMessage)
+    palette.close()
+
+    palette.open(context: context, scope: try XCTUnwrap(PaletteScopes.scope(id: "history")))
+    try await waitUntilRows(palette) { $0.filter { $0.kind == .gitCommit }.count == 2 }
+    palette.moveSelection(1)
+    XCTAssertEqual(palette.selectedRow?.title, "Older change")
+    palette.runSelected()
+    await palette.waitForPendingDispatchForTesting()
+    XCTAssertNil(palette.feedback)
+    XCTAssertFalse(palette.isOpen)
+
+    // The claim is released once the dispatch has finished.
+    XCTAssertFalse(model.scopeData.historyPresented)
+  }
+
+  private static let staleTargetMessage =
+    "The selected Git item is no longer current. Refresh and use the current row."
 
   func testGitScopesHaveNoRowOutsideARepositoryAndExplainWhy() async throws {
     let plain = try runtimeTemporaryDirectory()
@@ -92,7 +145,9 @@ extension RuntimeLaunchBootstrapTests {
     XCTFail("Rows never arrived: \(palette.flatRows.map(\.title))")
   }
 
-  private static func gitScopeModel(root: String, loaded: Bool) throws -> GitRepositoryStoreModel {
+  private static func gitScopeModel(
+    root: String, loaded: Bool, stashObjectID: GitObjectID? = nil
+  ) throws -> GitRepositoryStoreModel {
     let objectID = try GitObjectID(String(repeating: "a", count: 40))
     let snapshot = GitRepositorySnapshot(
       repositoryID: GitRepositoryID(root: root), displayName: "repo",
@@ -104,10 +159,18 @@ extension RuntimeLaunchBootstrapTests {
       ],
       configuredRemoteNames: try [GitRemoteName("origin"), GitRemoteName("backup")],
       recentHistory: loaded
-        ? [GitHistoryEntry(objectID: objectID, shortHash: "aaaaaaa", authorName: "Ada", subject: "Fix login")]
+        ? [
+          GitHistoryEntry(objectID: objectID, shortHash: "aaaaaaa", authorName: "Ada", subject: "Fix login"),
+          GitHistoryEntry(
+            objectID: try GitObjectID(String(repeating: "b", count: 40)), shortHash: "bbbbbbb",
+            authorName: "Ada", subject: "Older change"),
+        ]
         : [],
       stashes: loaded
-        ? [GitStashEntry(ref: "stash@{0}", index: 0, objectID: objectID, subject: "WIP on login")]
+        ? [
+          GitStashEntry(
+            ref: "stash@{0}", index: 0, objectID: stashObjectID ?? objectID, subject: "WIP on login")
+        ]
         : [],
       availability: GitRepositoryAvailability(state: .available))
     return GitRepositoryStoreModel(
