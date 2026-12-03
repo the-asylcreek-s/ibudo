@@ -818,6 +818,42 @@ final class GitSidebarDiffStateTests: XCTestCase {
     XCTAssertNotEqual(identity(context([], pane: "other")), loaded)
   }
 
+  /// A listed file's read restarts when the same repository's context moves (a retarget or another pane),
+  /// so a read cancelled by that move doesn't leave the file loading.
+  func testCapturedListedFileReadRestartsAfterASameRepositoryContextChange() async throws {
+    let source = CapturedDiffSource.commit(objectID: try GitObjectID(String(repeating: "a", count: 40)))
+    func identity(_ context: GitFocusedRepoContext) -> GitSidebarCapturedDiffList.FileLoadIdentity {
+      .init(fileID: "same", load: .init(context: context, source: source, isActive: true, reloadToken: 0))
+    }
+    let loaded = identity(context([]))
+    XCTAssertEqual(identity(context([], resolvedAt: Date(timeIntervalSince1970: 6))), loaded)
+    XCTAssertNotEqual(identity(context([], generation: 2)), loaded)
+    XCTAssertNotEqual(identity(context([], pane: "other")), loaded)
+
+    let listed = DiffFile(fileID: "same", displayPath: "same", oldDisplayPath: nil, status: .modified,
+      stats: DiffStats(additions: 1, deletions: 0), language: nil, isBinary: false, isGenerated: false,
+      sizeClass: .renderable, sizeReasons: [], hunks: nil, fallback: nil, lane: .unstaged, loadState: .unloaded)
+    var cancels = true
+    var provider = GitSidebarDiffProvider(statistics: { _ in [:] }, file: { _, _, _ in self.reviewFile("x") })
+    provider.capturedDocument = { _, _, _ in
+      GitSidebarCapturedRead(document: DiffDocument(documentID: "captured", sourceKey: "captured", generation: 1,
+        files: [listed], summary: DiffDocumentSummary(filesChanged: 1, additions: 1, deletions: 0),
+        renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 0), capabilities: .disabled))
+    }
+    provider.capturedFile = { _, _, _, _ in
+      if cancels { throw CancellationError() }
+      return self.reviewFile("x")
+    }
+    let state = GitSidebarCapturedDiffState()
+    await state.load(context: context([]), source: source, provider: provider)
+    await state.loadFile(listed, context: context([]), provider: provider)
+    XCTAssertEqual(state.files(at: "same").first?.loadState, .unloaded)
+
+    cancels = false
+    await state.loadFile(listed, context: context([], generation: 2), provider: provider)
+    XCTAssertEqual(state.files(at: "same"), [reviewFile("x")])
+  }
+
   func testCapturedScopeNeverStaysLoadingAfterAnAbandonedRead() async throws {
     let source = CapturedDiffSource.commit(objectID: try GitObjectID(String(repeating: "a", count: 40)))
     var provider = GitSidebarDiffProvider(statistics: { _ in [:] }, file: { _, _, _ in self.reviewFile("x") })

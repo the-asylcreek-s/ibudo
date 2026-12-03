@@ -41,6 +41,13 @@ struct GitSidebarCapturedDiffList: View {
   }
 
   // `showsCommitControls` is false only while Git is unavailable; the tree has nothing to list then.
+  /// A listed file's read; it restarts with the scope's load, so a read cancelled by a same-repository
+  /// context change (a retarget or another pane) runs again rather than leaving the file loading.
+  struct FileLoadIdentity: Equatable {
+    let fileID: String
+    let load: LoadIdentity
+  }
+
   private var displaysFileTree: Bool { showsFileTree && fitsFileTree && model.showsCommitControls }
 
   var body: some View {
@@ -190,7 +197,11 @@ struct GitSidebarCapturedDiffList: View {
         Text("Loading diff…").font(AppChromeStyle.bodyFont(size: 11))
         Spacer()
       }.padding(12)
-        .task(id: file.fileID) { await state.loadFile(file, context: context, provider: provider) }
+        .task(id: FileLoadIdentity(fileID: file.fileID, load: LoadIdentity(
+          context: context, source: source, isActive: isActive, reloadToken: state.reloadToken))) {
+          guard isActive else { return }
+          await state.loadFile(file, context: context, provider: provider)
+        }
     } else if file.hasBinaryContent {
       message(GitSidebarDiffFallback.binaryMessage)
     } else if case .boundedRawPatch(let content, _, _, _) = file.fallback {
