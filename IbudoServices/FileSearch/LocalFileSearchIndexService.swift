@@ -248,14 +248,22 @@ public final class LocalFileSearchIndexService: @unchecked Sendable {
     startedAt startMilliseconds: Int
   ) -> ScanState {
     var state = ScanState(elapsedMilliseconds: 0)
-    scanDirectory(
-      path: rootIdentity.rootPath,
-      depthBelowRoot: 0,
-      rootIdentity: rootIdentity,
-      budget: budget,
-      startedAt: startMilliseconds,
-      state: &state
-    )
+    // Breadth-first: a limited index covers every top-level folder before any folder goes deep.
+    var queue = [(path: rootIdentity.rootPath, depthBelowRoot: 0)]
+    var nextIndex = 0
+    while nextIndex < queue.count, !state.shouldStopTraversal {
+      let directory = queue[nextIndex]
+      nextIndex += 1
+      scanDirectory(
+        path: directory.path,
+        depthBelowRoot: directory.depthBelowRoot,
+        rootIdentity: rootIdentity,
+        budget: budget,
+        startedAt: startMilliseconds,
+        queue: &queue,
+        state: &state
+      )
+    }
     if !state.limitReasons.contains(.elapsedTime) {
       state.elapsedMilliseconds = max(state.elapsedMilliseconds, clock.nowMilliseconds() - startMilliseconds)
     }
@@ -268,6 +276,7 @@ public final class LocalFileSearchIndexService: @unchecked Sendable {
     rootIdentity: FileSearchRootIdentity,
     budget: FileSearchScannerBudget,
     startedAt startMilliseconds: Int,
+    queue: inout [(path: String, depthBelowRoot: Int)],
     state: inout ScanState
   ) {
     guard !state.shouldStopTraversal else {
@@ -358,16 +367,8 @@ public final class LocalFileSearchIndexService: @unchecked Sendable {
           return true
         }
 
-        scanDirectory(
-          path: info.path,
-          depthBelowRoot: childDepth,
-          rootIdentity: rootIdentity,
-          budget: budget,
-          startedAt: startMilliseconds,
-          state: &state
-        )
-
-        return !state.shouldStopTraversal
+        queue.append((path: info.path, depthBelowRoot: childDepth))
+        return true
       }
     } catch {
       guard depthBelowRoot > 0 else {

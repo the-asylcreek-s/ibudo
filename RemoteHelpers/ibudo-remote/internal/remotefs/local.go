@@ -119,8 +119,13 @@ func LocalSearch(ctx context.Context, path string, count, depth, milliseconds in
 	started := time.Now()
 	reasons := map[string]bool{}
 	stopped := false
-	var walk func(string, int) error
-	walk = func(name string, level int) error {
+	// Breadth-first: a limited index covers every top-level folder before any folder goes deep.
+	type queued struct {
+		name  string
+		level int
+	}
+	queue := []queued{{".", 0}}
+	scan := func(name string, level int) error {
 		f, err := openLocalDirectory(root, name)
 		if err != nil {
 			return err
@@ -182,12 +187,7 @@ func LocalSearch(ctx context.Context, path string, count, depth, milliseconds in
 				result.Records = append(result.Records, LocalSearchRecord{absolute, metadata(info).Kind, info.Size(), float64(info.ModTime().UnixNano()) / 1e9})
 				result.Depth = max(result.Depth, level+1)
 				if info.IsDir() {
-					if e := walk(relative, level+1); e != nil {
-						result.Skipped++
-					}
-				}
-				if stopped {
-					return nil
+					queue = append(queue, queued{relative, level + 1})
 				}
 			}
 			if err == io.EOF {
@@ -195,8 +195,13 @@ func LocalSearch(ctx context.Context, path string, count, depth, milliseconds in
 			}
 		}
 	}
-	if err := walk(".", 0); err != nil {
-		return result, errorCode(err)
+	for i := 0; i < len(queue) && !stopped; i++ {
+		if err := scan(queue[i].name, queue[i].level); err != nil {
+			if i == 0 || ctx.Err() != nil {
+				return result, errorCode(err)
+			}
+			result.Skipped++
+		}
 	}
 	result.Elapsed = time.Since(started).Milliseconds()
 	for _, reason := range []string{"depth", "recordCount", "elapsedTime"} {
