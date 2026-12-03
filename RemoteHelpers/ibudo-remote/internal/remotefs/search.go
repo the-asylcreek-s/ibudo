@@ -46,9 +46,12 @@ func search(ctx context.Context, root *os.Root, absolute string, query string, l
 	type queued struct {
 		relative string
 		depth    int
+		ignore   *ignoreStack
 	}
-	queue := []queued{{".", 0}}
-	scan := func(relative string, depth int) error {
+	global := globalIgnoreSet()
+	queue := []queued{{".", 0, containingIgnoreStack(root.Name(), global)}}
+	scan := func(entry queued) error {
+		relative, depth, ignore := entry.relative, entry.depth, entry.ignore
 		if err := check(); err != nil || stop {
 			return err
 		}
@@ -57,6 +60,11 @@ func search(ctx context.Context, root *os.Root, absolute string, query string, l
 			return err
 		}
 		defer dir.Close()
+		directory := path.Join(root.Name(), relative)
+		if depth > 0 && pathExists(path.Join(directory, ".git")) {
+			ignore = repositoryIgnoreStack(directory, global)
+		}
+		ignore = ignore.withGitignore(directory)
 		for !stop {
 			if err := check(); err != nil || stop {
 				return err
@@ -77,7 +85,7 @@ func search(ctx context.Context, root *os.Root, absolute string, query string, l
 				name := child.Name()
 				relativeChild := path.Join(relative, name)
 				absoluteChild := path.Join(absolute, relativeChild)
-				if !validPath(absoluteChild) {
+				if !validPath(absoluteChild) || ignore.isIgnored(name, child.IsDir()) {
 					continue
 				}
 				if child.IsDir() {
@@ -87,7 +95,7 @@ func search(ctx context.Context, root *os.Root, absolute string, query string, l
 					if depth >= limits.depth {
 						result.Limited = true
 					} else {
-						queue = append(queue, queued{relativeChild, depth + 1})
+						queue = append(queue, queued{relativeChild, depth + 1, ignore.entering(name)})
 					}
 					continue
 				}
@@ -109,7 +117,7 @@ func search(ctx context.Context, root *os.Root, absolute string, query string, l
 		return nil
 	}
 	for i := 0; i < len(queue) && !stop; i++ {
-		if err := scan(queue[i].relative, queue[i].depth); err != nil {
+		if err := scan(queue[i]); err != nil {
 			if i == 0 || ctx.Err() != nil {
 				return result, err
 			}
