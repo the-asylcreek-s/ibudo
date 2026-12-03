@@ -68,6 +68,17 @@ extension GitFocusedRepoRuntimeStore {
     return try snapshot.contextFile(for: visible)
   }
 
+  /// Reads a file the document listed without content; a file over the read bound gets the too-large fallback.
+  func sidebarCapturedFile(
+    _ context: GitFocusedRepoContext, source: CapturedDiffSource, direct: Bool, visible: DiffFile
+  ) async throws -> DiffFile {
+    do {
+      return try await sidebarCapturedContextFile(context, source: source, direct: direct, visible: visible, contextLines: 3)
+    } catch GitCapturedDiffError.outputBound {
+      return GitCapturedDiffService.tooLargeFile(visible)
+    }
+  }
+
   private func sidebarCapturedSnapshot(
     _ context: GitFocusedRepoContext, source: CapturedDiffSource, direct: Bool,
     path: RepositoryRelativePath? = nil, oldPath: RepositoryRelativePath? = nil, contextLines: Int? = nil

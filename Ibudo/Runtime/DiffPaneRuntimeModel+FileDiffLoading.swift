@@ -5,6 +5,7 @@ import IbudoServices
 extension DiffPaneRuntimeModel {
   @discardableResult
   func requestFileDiff(_ path: RepositoryRelativePath, revealContext: Bool = false) -> Bool {
+    if !isWorkingTreeSource { return requestCapturedFileDiff(path) }
     if isApplyingAutomaticRefresh,
       baseSnapshot?.document.files.contains(where: { $0.displayPath == path.rawValue }) == true {
       deferredFileDiffPaths.insert(path)
@@ -88,6 +89,50 @@ extension DiffPaneRuntimeModel {
         }
         if !cancelled, let replaced { publishFileUpdate(replaced) }
       }
+    }
+    return true
+  }
+
+  /// Reads a file that a commit, stash or branch diff over the read bound listed without content.
+  /// A file whose own patch is over the bound gets the too-large fallback.
+  private func requestCapturedFileDiff(_ path: RepositoryRelativePath) -> Bool {
+    let failed = DiffFallback.unavailable(reason: "git_diff_file_acquisition_failed")
+    guard fileDiffTasks[path] == nil, let source = capturedDiffSource, let requestID,
+      let document = baseSnapshot?.document,
+      let visible = document.files.first(where: { $0.displayPath == path.rawValue }),
+      visible.loadState == .unloaded || visible.fallback == failed
+    else { return false }
+    let generation = generation
+    let dependencies = commentDocumentDependencies ?? dependencies
+    replaceFile(fileID: visible.fileID, with: loadingFile(from: visible), render: false)
+    let readID = UUID()
+    fileDiffRequestIDs[path] = readID
+    fileDiffTasks[path] = Task { @MainActor [weak self] in
+      guard let self else { return }
+      defer {
+        if fileDiffRequestIDs[path] == readID {
+          fileDiffRequestIDs[path] = nil
+          fileDiffTasks[path] = nil
+        }
+      }
+      var next: DiffFile
+      do {
+        next = try await dependencies.acquireCapturedDiff(GitCapturedDiffRequest(
+          repoRoot: capturedRepoRoot, repositoryID: capturedRepositoryID, requestID: GitRequestID(UUID().uuidString),
+          documentID: document.documentID, generation: generation, source: source, path: path,
+          oldPath: visible.oldDisplayPath.flatMap(RepositoryRelativePath.init(rawValue:)))
+        ).contextFile(for: visible)
+      } catch GitCapturedDiffError.outputBound {
+        next = GitCapturedDiffService.tooLargeFile(visible)
+      } catch {
+        let cancelled = Task.isCancelled || error is CancellationError || (error as? GitCapturedDiffError) == .cancelled
+        next = cancelled ? replacingFile(visible, hunks: nil, fallback: nil, loadState: .unloaded) : unavailableFile(from: visible)
+      }
+      guard owns(generation: generation, requestID: requestID), fileDiffRequestIDs[path] == readID,
+        baseSnapshot?.document.files.contains(where: { $0.fileID == visible.fileID }) == true
+      else { return }
+      replaceFile(fileID: visible.fileID, with: next, render: false)
+      if next.loadState == nil { publishFileUpdate(next) }
     }
     return true
   }

@@ -44,9 +44,8 @@ struct GitSidebarCapturedDiffList: View {
 
   var body: some View {
     let rows = state.paths.compactMap { state.files(at: $0).first.map(GitPanelChangeRow.readOnly) }
-    // The tree's filter also narrows the diff list, but only while the tree (and its field) is visible.
-    let displayedRows = displaysFileTree && !fileFilter.isEmpty
-      ? rows.filter { $0.path.localizedCaseInsensitiveContains(fileFilter) } : rows
+    let showsOneFile = rows.count > GitSidebarDiffState.multiFileLimit
+    let displayedRows = displayedRows(in: rows, showsOneFile: showsOneFile)
     let isEnabled = model.hasRepositorySnapshot && !model.isRetargeting
     let provider = provider
     VStack(spacing: 0) {
@@ -56,18 +55,22 @@ struct GitSidebarCapturedDiffList: View {
         isEnabled: isEnabled,
         canRefresh: state.document != nil || state.failure != nil, hasFiles: !rows.isEmpty,
         refresh: state.reload,
-        toggleExpansion: state.toggleAll, toggleFileTree: { showsFileTree.toggle() },
+        toggleExpansion: { state.toggleAll(paths: displayedRows.map(\.path)) }, toggleFileTree: { showsFileTree.toggle() },
         canRevert: false, revertAll: {},
         canToggleViewed: !rows.isEmpty, hasViewedFiles: !state.reviewedPaths.isEmpty,
         toggleViewed: state.toggleAllReviewed,
         canStageOrUnstageAll: false, stageOrUnstageAll: {})
+      if showsOneFile {
+        GitSidebarLargeDiffToolbar(files: rows, selectedPath: displayedRows.first?.path, isEnabled: isEnabled,
+          select: select)
+      }
       HSplitView {
         GeometryReader { geometry in
           list(rows: rows, displayedRows: displayedRows, width: geometry.size.width, provider: provider,
             isEnabled: isEnabled)
         }.frame(minWidth: 120, maxWidth: .infinity)
         if displaysFileTree {
-          GitSidebarFileNavigator(rows: rows, selectedPath: selectedPath,
+          GitSidebarFileNavigator(rows: rows, selectedPath: showsOneFile ? displayedRows.first?.path : selectedPath,
             statistics: statistics, reviewedPaths: state.reviewedPaths, isEnabled: isEnabled,
             select: select, filterBinding: $fileFilter)
             .frame(minWidth: 120, idealWidth: 220, maxWidth: 500)
@@ -79,15 +82,33 @@ struct GitSidebarCapturedDiffList: View {
       await state.load(context: context, source: source, provider: baseProvider)
     }
     .onChange(of: source) { selectedPath = nil }
+    // The shown file opens expanded, as in the Uncommitted list and the Diff pane.
+    .onChange(of: showsOneFile ? displayedRows.first?.path : nil, initial: true) { _, path in
+      if let path { state.expandOnly(path) }
+    }
     .onDisappear {
       state.reset()
       selectedPath = nil
     }
   }
 
+  /// Above `multiFileLimit` only the selected file is shown; otherwise the tree's filter narrows the list,
+  /// but only while the tree (and its field) is visible.
+  private func displayedRows(in rows: [GitPanelChangeRow], showsOneFile: Bool) -> [GitPanelChangeRow] {
+    if showsOneFile {
+      return rows.first(where: { $0.path == selectedPath }).map { [$0] } ?? Array(rows.prefix(1))
+    }
+    return displaysFileTree && !fileFilter.isEmpty
+      ? rows.filter { $0.path.localizedCaseInsensitiveContains(fileFilter) } : rows
+  }
+
   private func select(_ path: String) {
     selectedPath = path
-    if !state.expanded.contains(path) { state.toggle(path) }
+    if state.paths.count > GitSidebarDiffState.multiFileLimit {
+      state.expandOnly(path)
+    } else if !state.expanded.contains(path) {
+      state.toggle(path)
+    }
     scrollTarget = path
   }
 
@@ -161,7 +182,15 @@ struct GitSidebarCapturedDiffList: View {
 
   @ViewBuilder
   private func content(_ file: DiffFile, width: CGFloat, provider: GitSidebarDiffProvider) -> some View {
-    if file.hasBinaryContent {
+    if file.loadState != nil {
+      // A diff over the read bound lists files; each is read once it is shown.
+      HStack(spacing: 8) {
+        ProgressView().controlSize(.small)
+        Text("Loading diff…").font(AppChromeStyle.bodyFont(size: 11))
+        Spacer()
+      }.padding(12)
+        .task(id: file.fileID) { await state.loadFile(file, context: context, provider: provider) }
+    } else if file.hasBinaryContent {
       message(GitSidebarDiffFallback.binaryMessage)
     } else if case .boundedRawPatch(let content, _, _, _) = file.fallback {
       Text(content).font(Font(IbudoTheme.codeFont(size: 11))).textSelection(.enabled)

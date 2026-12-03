@@ -2,7 +2,8 @@ import IbudoCore
 import SwiftUI
 
 /// The sidebar's read-only scope (a commit or a branch). One captured document carries every
-/// file's hunks, so there are no per-file reads. Viewed marks belong to this source only.
+/// file's hunks, unless the diff was over the read bound: then it lists files, and each is read when
+/// shown. Viewed marks belong to this source only.
 @MainActor @Observable
 final class GitSidebarCapturedDiffState {
   struct Key: Equatable {
@@ -20,13 +21,36 @@ final class GitSidebarCapturedDiffState {
   /// Bumped to make the view read the same source again (Refresh, Compare directly).
   private(set) var reloadToken = 0
   private(set) var expanded: Set<String> = []
+  /// Listed files read since the document loaded, by file ID.
+  private var loadedFiles: [String: DiffFile] = [:]
   private var reviewed: [String: String] = [:]
   @ObservationIgnored private var syntaxStates: [String: GitSidebarSyntaxState] = [:]
 
   var paths: [String] { NativeDiffPaneState.orderedPaths(in: document) }
 
   func files(at path: String) -> [DiffFile] {
-    (document?.files ?? []).filter { $0.displayPath == path }
+    (document?.files ?? []).filter { $0.displayPath == path }.map { loadedFiles[$0.fileID] ?? $0 }
+  }
+
+  /// Reads a listed file. A failed read shows the unavailable fallback until the scope reloads.
+  func loadFile(_ file: DiffFile, context: GitFocusedRepoContext?, provider: GitSidebarDiffProvider) async {
+    guard let context, let key, file.loadState != nil, loadedFiles[file.fileID] == nil,
+      let read = provider.capturedFile else { return }
+    let token = reloadToken
+    let loaded: DiffFile
+    do {
+      loaded = try await read(context, key.source, comparesDirectly, file)
+    } catch is CancellationError {
+      return
+    } catch {
+      loaded = DiffFile(
+        fileID: file.fileID, displayPath: file.displayPath, oldDisplayPath: file.oldDisplayPath, status: file.status,
+        stats: file.stats, language: nil, isBinary: false, isGenerated: false, sizeClass: file.sizeClass,
+        sizeReasons: [], hunks: nil, fallback: .unavailable(reason: "git_diff_file_acquisition_failed"), lane: file.lane)
+    }
+    guard !Task.isCancelled, self.key == key, reloadToken == token,
+      document?.files.contains(where: { $0.fileID == file.fileID }) == true else { return }
+    loadedFiles[file.fileID] = loaded
   }
 
   /// Reads the source unless it is already loaded; a different repository or source starts over.
@@ -73,6 +97,7 @@ final class GitSidebarCapturedDiffState {
   func reset() {
     key = nil
     document = nil
+    loadedFiles.removeAll()
     failure = nil
     branchResolution = nil
     comparesDirectly = false
@@ -85,6 +110,7 @@ final class GitSidebarCapturedDiffState {
   /// Reads the source again; a branch re-resolves Automatic and the merge base.
   func reload() {
     document = nil
+    loadedFiles.removeAll()
     failure = nil
     reloadToken += 1
   }
@@ -98,8 +124,13 @@ final class GitSidebarCapturedDiffState {
     if expanded.contains(path) { expanded.remove(path) } else { expanded.insert(path) }
   }
 
-  func toggleAll() {
+  func toggleAll(paths: [String]) {
     expanded = expanded.isEmpty ? Set(paths.prefix(GitSidebarDiffState.multiFileLimit)) : []
+  }
+
+  /// One file at a time: the shown file is the only expanded one.
+  func expandOnly(_ path: String) {
+    expanded = [path]
   }
 
   var reviewedPaths: Set<String> { Set(reviewed.keys) }

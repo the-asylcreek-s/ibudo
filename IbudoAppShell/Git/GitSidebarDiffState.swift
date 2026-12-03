@@ -55,6 +55,9 @@ public struct GitSidebarDiffProvider: Sendable {
   /// Reads a read-only scope's file again with the given context lines; the file is the document's.
   public var capturedContextFile: (@MainActor @Sendable (GitFocusedRepoContext, CapturedDiffSource, Bool, DiffFile, Int)
     async throws -> DiffFile)?
+  /// Reads one file of a read-only scope that was listed without content, keeping the file's identity.
+  public var capturedFile: (@MainActor @Sendable (GitFocusedRepoContext, CapturedDiffSource, Bool, DiffFile)
+    async throws -> DiffFile)?
   /// Comments on a read-only scope's file, anchored to that scope's document.
   public var capturedCommentSession: @MainActor @Sendable (GitFocusedRepoContext, CapturedDiffSource, DiffDocument, DiffFile, Int)
     -> GitSidebarCommentSession? = { _, _, _, _, _ in nil }

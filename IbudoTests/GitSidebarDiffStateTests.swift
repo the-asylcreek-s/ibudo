@@ -721,6 +721,39 @@ final class GitSidebarDiffStateTests: XCTestCase {
     XCTAssertTrue(state.reviewedPaths.isEmpty)
   }
 
+  /// A diff over the read bound lists files; showing one reads it through the scope, once.
+  func testCapturedScopeLoadsAListedFileOnDemand() async throws {
+    let source = CapturedDiffSource.commit(objectID: try GitObjectID(String(repeating: "a", count: 40)))
+    let listed = DiffFile(fileID: "same", displayPath: "same", oldDisplayPath: nil, status: .modified,
+      stats: DiffStats(additions: 1, deletions: 0), language: nil, isBinary: false, isGenerated: false,
+      sizeClass: .renderable, sizeReasons: [], hunks: nil, fallback: nil, lane: .unstaged, loadState: .unloaded)
+    var reads: [(CapturedDiffSource, String)] = []
+    var provider = GitSidebarDiffProvider(statistics: { _ in [:] }, file: { _, _, _ in self.reviewFile("x") })
+    provider.capturedDocument = { _, _, _ in
+      GitSidebarCapturedRead(document: DiffDocument(documentID: "captured", sourceKey: "captured", generation: 1,
+        files: [listed], summary: DiffDocumentSummary(filesChanged: 1, additions: 1, deletions: 0),
+        renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 0), capabilities: .disabled))
+    }
+    provider.capturedFile = { _, source, _, visible in
+      reads.append((source, visible.fileID))
+      return self.reviewFile("x")
+    }
+    let state = GitSidebarCapturedDiffState()
+    let context = context([])
+    await state.load(context: context, source: source, provider: provider)
+    XCTAssertFalse(state.canMarkReviewed("same"))
+
+    await state.loadFile(listed, context: context, provider: provider)
+    await state.loadFile(listed, context: context, provider: provider)
+
+    XCTAssertEqual(reads.map(\.0), [source])
+    XCTAssertEqual(reads.map(\.1), ["same"])
+    XCTAssertEqual(state.files(at: "same"), [reviewFile("x")])
+    XCTAssertTrue(state.canMarkReviewed("same"))
+    state.reload()
+    XCTAssertTrue(state.files(at: "same").isEmpty)
+  }
+
   /// A commit's read-only provider reads the file again with full context, so it gets syntax colours.
   func testCapturedCommitScopeHighlightsThroughTheScopeContextRead() async throws {
     let source = CapturedDiffSource.commit(objectID: try GitObjectID(String(repeating: "a", count: 40)))

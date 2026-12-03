@@ -268,6 +268,41 @@ final class RuntimeLaunchBootstrapCapturedDiffPaneTests: XCTestCase {
     )
   }
 
+  func testListedCapturedFilesLoadOnDemandAndAnOversizedFileFallsBack() async throws {
+    let harness = DiffPaneRuntimeHarness()
+    let objectID = try GitObjectID("cccccccccccccccccccccccccccccccccccccccc")
+    let model = harness.makeModel(repoRoot: "/captured/repo", capturedSource: .commit(objectID: objectID))
+    defer {
+      model.cancel()
+      harness.cancelAll()
+    }
+    model.load()
+    try await harness.waitForCapturedAcquisitionCount(1)
+    harness.completeNextCaptured(
+      with: harness.capturedSnapshot(generation: 1, paths: ["One.swift", "Two.swift"], unloaded: true))
+    await harness.waitUntil { model.presentationState == .ready }
+    func file(_ path: String) -> DiffFile? { model.lastSafeDocument?.files.first { $0.displayPath == path } }
+    let listedID = try XCTUnwrap(file("One.swift")?.fileID)
+
+    XCTAssertTrue(model.requestFileDiff(try XCTUnwrap(RepositoryRelativePath(rawValue: "One.swift"))))
+    XCTAssertEqual(file("One.swift")?.loadState, .loading)
+    try await harness.waitForCapturedAcquisitionCount(2)
+    XCTAssertEqual(harness.capturedAcquisitionRequests.last?.path?.rawValue, "One.swift")
+    XCTAssertEqual(harness.capturedAcquisitionRequests.last?.source, .commit(objectID: objectID))
+    harness.completeNextCaptured(with: harness.capturedSnapshot(generation: 1, paths: ["One.swift"]))
+    await harness.waitUntil { file("One.swift")?.loadState == nil }
+    XCTAssertEqual(file("One.swift")?.fileID, listedID)
+    XCTAssertEqual(file("One.swift")?.hunks, [])
+    XCTAssertEqual(file("Two.swift")?.loadState, .unloaded)
+
+    XCTAssertTrue(model.requestFileDiff(try XCTUnwrap(RepositoryRelativePath(rawValue: "Two.swift"))))
+    try await harness.waitForCapturedAcquisitionCount(3)
+    harness.failNextCaptured(with: .outputBound)
+    await harness.waitUntil { file("Two.swift")?.loadState == nil }
+    XCTAssertEqual(file("Two.swift")?.fallback, .metadataOnly(reason: "sidebar_preview_limit"))
+    XCTAssertEqual(model.presentationState, .ready)
+  }
+
   func testCapturedSourceFailureRetainsLastSafeDocumentWithoutRetargeting() async throws {
     let harness = DiffPaneRuntimeHarness()
     let objectID = try GitObjectID("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
@@ -794,7 +829,7 @@ final class CapturedDiffAcquisitionProbe {
     continuations[index] = nil
   }
 
-  func snapshot(generation: Int, paths: [String]) -> GitCapturedDiffSnapshot {
+  func snapshot(generation: Int, paths: [String], unloaded: Bool = false) -> GitCapturedDiffSnapshot {
     let request = requests.last { $0.generation == generation }!
     let rows = paths.enumerated().map { index, path in
       try! DiffFileRailRow(
@@ -823,8 +858,10 @@ final class CapturedDiffAcquisitionProbe {
         isGenerated: false,
         sizeClass: .renderable,
         sizeReasons: [],
-        hunks: [],
-        fallback: nil
+        hunks: unloaded ? nil : [],
+        fallback: nil,
+        lane: .unstaged,
+        loadState: unloaded ? .unloaded : nil
       )
     }
     let document = DiffDocument(
@@ -875,7 +912,7 @@ extension DiffPaneRuntimeHarness {
     capturedAcquisitionProbe.failNext(with: error)
   }
 
-  func capturedSnapshot(generation: Int, paths: [String]) -> GitCapturedDiffSnapshot {
-    capturedAcquisitionProbe.snapshot(generation: generation, paths: paths)
+  func capturedSnapshot(generation: Int, paths: [String], unloaded: Bool = false) -> GitCapturedDiffSnapshot {
+    capturedAcquisitionProbe.snapshot(generation: generation, paths: paths, unloaded: unloaded)
   }
 }
