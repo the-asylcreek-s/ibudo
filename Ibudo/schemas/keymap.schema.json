@@ -218,24 +218,28 @@
                       "description" : "Search Commands"
                     },
                     {
+                      "const" : "palette.scope.comments",
+                      "description" : "Search Comments"
+                    },
+                    {
                       "const" : "palette.scope.files",
                       "description" : "Search Files"
                     },
                     {
-                      "const" : "palette.scope.history",
-                      "description" : "Search Git history"
+                      "const" : "palette.scope.snippets",
+                      "description" : "Search Snippets"
                     },
                     {
-                      "const" : "palette.scope.pull_requests",
-                      "description" : "Search Pull requests"
+                      "const" : "palette.scope.ssh",
+                      "description" : "Search SSH"
                     },
                     {
-                      "const" : "palette.scope.remotes",
-                      "description" : "Search Remotes"
+                      "const" : "palette.scope.tmux",
+                      "description" : "Search tmux"
                     },
                     {
-                      "const" : "palette.scope.stash",
-                      "description" : "Search Stash"
+                      "const" : "palette.scope.workspaces",
+                      "description" : "Search Workspaces"
                     },
                     {
                       "const" : "pane.clear_title",
@@ -3127,6 +3131,33 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "palette.scope.comments"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "palette.scope.files"
                           }
                         ],
@@ -3154,7 +3185,7 @@
                       "if" : {
                         "items" : [
                           {
-                            "const" : "palette.scope.history"
+                            "const" : "palette.scope.snippets"
                           }
                         ],
                         "minItems" : 1
@@ -3181,7 +3212,7 @@
                       "if" : {
                         "items" : [
                           {
-                            "const" : "palette.scope.pull_requests"
+                            "const" : "palette.scope.ssh"
                           }
                         ],
                         "minItems" : 1
@@ -3208,7 +3239,7 @@
                       "if" : {
                         "items" : [
                           {
-                            "const" : "palette.scope.remotes"
+                            "const" : "palette.scope.tmux"
                           }
                         ],
                         "minItems" : 1
@@ -3235,7 +3266,7 @@
                       "if" : {
                         "items" : [
                           {
-                            "const" : "palette.scope.stash"
+                            "const" : "palette.scope.workspaces"
                           }
                         ],
                         "minItems" : 1
@@ -6289,24 +6320,28 @@
                           "description" : "Search Commands"
                         },
                         {
+                          "const" : "palette.scope.comments",
+                          "description" : "Search Comments"
+                        },
+                        {
                           "const" : "palette.scope.files",
                           "description" : "Search Files"
                         },
                         {
-                          "const" : "palette.scope.history",
-                          "description" : "Search Git history"
+                          "const" : "palette.scope.snippets",
+                          "description" : "Search Snippets"
                         },
                         {
-                          "const" : "palette.scope.pull_requests",
-                          "description" : "Search Pull requests"
+                          "const" : "palette.scope.ssh",
+                          "description" : "Search SSH"
                         },
                         {
-                          "const" : "palette.scope.remotes",
-                          "description" : "Search Remotes"
+                          "const" : "palette.scope.tmux",
+                          "description" : "Search tmux"
                         },
                         {
-                          "const" : "palette.scope.stash",
-                          "description" : "Search Stash"
+                          "const" : "palette.scope.workspaces",
+                          "description" : "Search Workspaces"
                         },
                         {
                           "const" : "pane.clear_title",

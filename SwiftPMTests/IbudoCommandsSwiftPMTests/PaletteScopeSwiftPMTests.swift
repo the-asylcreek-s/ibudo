@@ -49,6 +49,38 @@ struct PaletteScopeSwiftPMTests {
   }
 
   @Test
+  func registryHoldsUniqueScopesWhoseRowsAreTheirOwn() {
+    let scopes = PaletteScopes.all
+    expectEqual(Set(scopes.map(\.id)).count, scopes.count)
+    expectEqual(Set(scopes.map(\.actionID)).count, scopes.count)
+
+    // Every scope row carries its own scope's action; "co" offers Commands before Comments.
+    var facts = PaletteScopeFacts(hasRepository: true, hasFileSource: true)
+    facts.hasSnippets = true
+    facts.hasSSHProfiles = true
+    facts.hasTmux = true
+    facts.hasComments = true
+    expectEqual(
+      PaletteScopes.rows(matching: "co", facts: facts).map(\.title), ["Commands", "Comments"])
+    expectEqual(
+      scopes.map {
+        PaletteScopes.rows(matching: RootSearchQuery($0.title), facts: facts).first?.primaryAction
+          .actionID
+      },
+      scopes.map { Optional($0.actionID) })
+
+    // Part A scopes hide their row without data and say why; Workspaces always has data.
+    func reason(_ id: String) -> String? {
+      PaletteScopes.scope(id: id)?.unavailableReason(PaletteScopeFacts())
+    }
+    expectEqual(reason("snippets"), "No snippets yet")
+    expectEqual(reason("ssh"), "No SSH profiles")
+    expectEqual(reason("tmux"), "No tmux session in this pane")
+    expectEqual(reason("comments"), "No comments in this tab")
+    expectEqual(reason("workspaces"), nil)
+  }
+
+  @Test
   func commandsScopeLeavesOutRowsThatHaveTheirOwnScope() {
     let commands = PaletteScopes.scope(id: "commands")!
     let rows = [

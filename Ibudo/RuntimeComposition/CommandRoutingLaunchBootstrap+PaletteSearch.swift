@@ -131,10 +131,13 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     if panels.supports(ForwardedWorkspacePanels.profileListMethods),
       case .loaded(let snapshot) = panels.profiles.snapshot
     {
-      let connect: ActionID = "ssh.connect_profile"
-      let allowsConnect = graph.actionRegistry.contains(id: connect) && graph.actionRefusal(connect) == nil
-      rows += SSHProfileRootSearchSource(profiles: snapshot.validProfiles, allowsConnect: allowsConnect)
-        .rows(context: context)
+      func allows(_ id: ActionID) -> Bool {
+        graph.actionRegistry.contains(id: id) && graph.actionRefusal(id) == nil
+      }
+      rows += SSHProfileRootSearchSource(
+        profiles: snapshot.validProfiles, allowsConnect: allows("ssh.connect_profile"),
+        allowsEdit: allows("ssh.edit_profile"), allowsDelete: allows("ssh.delete_profile")
+      ).rows(context: context)
     }
     if graph.actionRefusal("composer.toggle") == nil,
       let tabID = context.capturedActionContext.workspaceTab?.id,
@@ -441,38 +444,6 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
   var activeScopeKinds: Set<RootSearchResultKind>? { activeScope?.kinds }
 
   var scopeSearchesFiles: Bool { activeScope?.kinds.contains(.file) != false }
-
-  /// Cheap per-publication check of what the scopes could search; no index or git work.
-  func scopeFacts() -> PaletteScopeFacts {
-    var facts: PaletteScopeFacts
-    switch inputs.runtimeReference.runtime?.workspaceServices ?? .local {
-    case .local:
-      facts = PaletteScopeFacts(
-        hasRepository: inputs.controllerReference.controller?.openedContext?.repo != nil,
-        hasFileSource: sourceIdentity().fileRootPath != nil)
-    case .forwarded(let graph):
-      let captured = graph.actionContext(focusedWindowID: "main-window")
-      let hasFiles =
-        isSSHFileSearchContext(captured)
-        ? graph.files.sshPaletteTarget(in: captured) != nil
-        : forwardedIndexTabID(graph, context: captured) != nil
-      facts = PaletteScopeFacts(hasRepository: captured.repo != nil, hasFileSource: hasFiles)
-    case .unavailable:
-      return PaletteScopeFacts()
-    }
-    guard facts.hasRepository, let source = gitScopeSource(),
-      let model = source.store.currentActionModel(context: source.context)
-    else { return facts }
-    facts.remoteCount = model.state.resolvedContext?.snapshot?.configuredRemoteNames.count ?? 0
-    let projection = model.gitHubProjection
-    facts.hasGitHubRepository = projection.repositoryTargetID != nil
-    if model.scopeData.isLoading { facts.loadingScopeIDs.formUnion(["stash", "history"]) }
-    let list = projection.repository.flatMap { $0.lists[$0.selectedList] }
-    if facts.hasGitHubRepository, list?.value == nil, list?.lastError == nil {
-      facts.loadingScopeIDs.insert("pull_requests")
-    }
-    return facts
-  }
 
   func refreshedRemoteToolSearchContext(_ captured: ActionContextSnapshot)
     -> ActionContextSnapshot

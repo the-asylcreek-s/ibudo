@@ -9,6 +9,11 @@ public struct PaletteScopeFacts: Equatable, Sendable {
   public var remoteCount: Int
   /// Scopes whose data is still loading; they show "Loading…" instead of the empty text.
   public var loadingScopeIDs: Set<String>
+  // Part A: the scopes built on existing sources.
+  public var hasSnippets = false
+  public var hasSSHProfiles = false
+  public var hasTmux = false
+  public var hasComments = false
 
   public init(
     hasRepository: Bool = false, hasFileSource: Bool = false, hasGitHubRepository: Bool = false,
@@ -114,6 +119,32 @@ public enum PaletteScopes {
       unavailableReason: {
         !$0.hasRepository ? "Not in a git repository" : $0.remoteCount == 0 ? "No remotes configured" : nil
       }),
+    // Part A
+    PaletteScope(
+      id: "snippets", title: "Snippets", symbol: "text.alignleft",
+      actionID: "palette.scope.snippets", kinds: [.snippet],
+      placeholder: "Search snippets…", emptyText: "No matching snippets",
+      unavailableReason: { $0.hasSnippets ? nil : "No snippets yet" }),
+    PaletteScope(
+      id: "ssh", title: "SSH", symbol: "network", actionID: "palette.scope.ssh", kinds: [.ssh],
+      placeholder: "Search SSH profiles…", emptyText: "No matching SSH profiles",
+      unavailableReason: { $0.hasSSHProfiles ? nil : "No SSH profiles" }),
+    PaletteScope(
+      id: "tmux", title: "tmux", symbol: "square.split.2x2", actionID: "palette.scope.tmux",
+      kinds: [.action], refine: { PaletteScopes.isTmuxRow($0) },
+      placeholder: "Search tmux sessions, windows and panes…", emptyText: "No matching tmux targets",
+      unavailableReason: { $0.hasTmux ? nil : "No tmux session in this pane" }),
+    PaletteScope(
+      id: "workspaces", title: "Workspaces", symbol: "square.stack",
+      actionID: "palette.scope.workspaces", kinds: [.action],
+      refine: { PaletteScopes.isWorkspaceRow($0) },
+      placeholder: "Search workspaces and servers…", emptyText: "No matching workspaces",
+      unavailableReason: { _ in nil }),
+    PaletteScope(
+      id: "comments", title: "Comments", symbol: "text.bubble",
+      actionID: "palette.scope.comments", kinds: [.comment],
+      placeholder: "Search comments…", emptyText: "No matching comments",
+      unavailableReason: { $0.hasComments ? nil : "No comments in this tab" }),
   ]
 
   /// Switcher and server rows are `.action` rows told apart by what Enter runs.

@@ -21,7 +21,18 @@ struct SSHProfileRootSearchSourceSwiftPMTests {
     #expect(row.primaryAction.title == "Connect")
     #expect(row.primaryAction.actionID == "ssh.connect_profile")
     #expect(row.primaryAction.payload == ["profile_id": .string(profile.id.uuidString)])
-    #expect(row.secondaryActions.isEmpty)
+    #expect(row.secondaryActions.map(\.actionID) == ["ssh.edit_profile", "ssh.delete_profile"])
+    #expect(row.secondaryActions.map(\.enabled) == [true, true])
+    #expect(
+      row.secondaryActions[1].payload == [
+        "profile_id": .string(profile.id.uuidString),
+        "expected_revision": .string(String(profile.profileRevision)),
+      ])
+
+    let refused = try #require(
+      SSHProfileRootSearchSource(profiles: [profile], allowsEdit: false, allowsDelete: false)
+        .rows(context: .empty).first)
+    #expect(refused.secondaryActions.map(\.enabled) == [false, false])
   }
 
   @Test
