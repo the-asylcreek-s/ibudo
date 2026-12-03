@@ -285,7 +285,7 @@ final class CommandPaletteOverlayTests: XCTestCase {
   }
 
   func testActionListUsesCompactRegularSearchFieldAndGlass() {
-    XCTAssertEqual(CommandPaletteActionListLayout.searchFontSize, 14)
+    XCTAssertEqual(CommandPaletteActionListLayout.searchFontSize, 13)
     XCTAssertTrue(CommandPaletteActionListLayout.usesGlassEffect)
 
     let field = CommandPaletteActionListNSTextField()

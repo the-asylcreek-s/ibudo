@@ -220,7 +220,6 @@ enum CommandPaletteActionListLayout {
   static let paletteWidth: CGFloat = 700
   static let paletteMaxHeight: CGFloat = CommandPaletteListLayout.paletteHeight
   static let panelWidth: CGFloat = 360
-  static let panelMaxHeight: CGFloat = 185
   /// Distance from the palette bottom to the top of the floating pills.
   static let pillsClearance: CGFloat =
     CommandPaletteListLayout.pillBottomInset + CommandPaletteListLayout.pillHeight
@@ -228,15 +227,21 @@ enum CommandPaletteActionListLayout {
   static let trailingInset: CGFloat = 14
   static let cornerRadius: CGFloat = 14
   static let borderLineWidth: CGFloat = 1
-  static let titleBandHeight: CGFloat = 30
+  static let titleBandHeight = CommandPaletteListLayout.sectionHeaderHeight
   static let visibleActionRowCount = 3
-  static let actionRowHeight: CGFloat = 38
+  static let actionRowHeight = CommandPaletteListLayout.rowHeight
   static let actionsVerticalPadding: CGFloat = 6
   static let searchFieldHeight: CGFloat = 34
-  static let searchFontSize: CGFloat = 14
+  static let searchFontSize: CGFloat = 13
   static let rowHighlightHorizontalInset: CGFloat = 10
   static let rowHighlightCornerRadius: CGFloat = 8
   static let usesGlassEffect = true
+
+  /// Title band, action rows, divider and search field.
+  static var panelMaxHeight: CGFloat {
+    titleBandHeight + actionsViewportHeight + CommandPaletteListLayout.dividerHeight
+      + searchFieldHeight
+  }
 
   /// The panel ends just above the pills.
   static var topInset: CGFloat {
@@ -342,7 +347,7 @@ private struct CommandPaletteActionListPanel: View {
   var body: some View {
     VStack(spacing: 0) {
       Text(model.capturedTitle)
-        .font(AppChromeStyle.labelFont(size: 12, weight: .regular))
+        .font(AppChromeStyle.labelFont(size: 11, weight: .regular))
         .foregroundStyle(AppChromeStyle.secondaryText)
         .lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)
