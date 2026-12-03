@@ -10,7 +10,7 @@ import XCTest
 @testable import IbudoAppShell
 
 extension RuntimeLaunchBootstrapFileTreeTests {
-  func testFileSearchRuntimeReconcilesAfterSelectedFileTreeRoot() async throws {
+  func testFileSearchRuntimeResolvesSelectedFileTreeRootAndScansOnRequest() async throws {
     let directory = try runtimeTemporaryDirectory()
     let file = directory.appendingPathComponent("README.md")
     try "readme".write(to: file, atomically: true, encoding: .utf8)
@@ -34,6 +34,9 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       let tabID = runtime.workspaceTabStore.selectedTabID
       let fileTreeRoot = try XCTUnwrap(
         runtime.fileTreeRuntimeStore.model(for: tabID)?.state.rootContext)
+      let resolved = runtime.fileSearchRuntimeStore.currentRootSnapshot(for: tabID)
+      XCTAssertEqual(resolved?.root.rootPath, fileTreeRoot.rootPath)
+      XCTAssertEqual(resolved?.records, [], "Reconcile alone must not scan the root.")
       let snapshot = await waitForFileSearchSnapshot(runtime: runtime, tabID: tabID)
 
       XCTAssertEqual(snapshot?.root.rootPath, fileTreeRoot.rootPath)
@@ -113,6 +116,45 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       XCTAssertEqual(runtime.fileTreePanelSearchSnapshot()?.query.rawText, "secret")
       XCTAssertEqual(runtime.fileTreePanelSearchSnapshot()?.query.includeHidden, true)
 
+      runtime.fileSearchRuntimeStore.stop()
+    }
+    try? database.close()
+    try? FileManager.default.removeItem(at: databaseURL)
+  }
+
+  func testFileTreePanelSearchBoxRequestsTheIndexOnlyForAQuery() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    try "readme".write(
+      to: directory.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let databaseURL = FileManager.default.temporaryDirectory
+      .appendingPathComponent(UUID().uuidString)
+      .appendingPathExtension("sqlite")
+    let database = try AppDatabase.open(at: databaseURL)
+    do {
+      _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
+      let runtime = try RuntimeLaunchBootstrap.runtime(
+        filesServices: .localFixture,
+        configuration: nil,
+        database: database,
+        runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+        copyToPasteboard: { _ in },
+        defaultTerminalCWD: directory.path
+      )
+
+      await runtime.reconcileFileTreeRuntimes()
+      let tabID = runtime.workspaceTabStore.selectedTabID
+      let identity = try XCTUnwrap(runtime.fileTreePanelPresentation().searchSnapshot?.identity)
+
+      runtime.updateFileTreePanelSearchQuery(FileSearchQuery(rawText: ""), expectedIdentity: identity)
+      try await Task.sleep(for: .milliseconds(200))
+      XCTAssertEqual(runtime.fileSearchRuntimeStore.currentRootSnapshot(for: tabID)?.status, .idle)
+
+      runtime.updateFileTreePanelSearchQuery(
+        FileSearchQuery(rawText: "read"), expectedIdentity: identity)
+      let snapshot = await waitForFileSearchQuerySnapshot(
+        runtime: runtime, tabID: tabID, query: "read")
+      XCTAssertEqual(snapshot?.results.map(\.record.relativePath), ["README.md"])
       runtime.fileSearchRuntimeStore.stop()
     }
     try? database.close()

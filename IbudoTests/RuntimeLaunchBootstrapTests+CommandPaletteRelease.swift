@@ -47,6 +47,66 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(palette.renderModel.feedback, "File search is unavailable in this SSH pane.")
   }
 
+  func testPaletteBuildsTheFileIndexOnlyForSearches() async throws {
+    let rootURL = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: rootURL) }
+    try Data().write(to: rootURL.appendingPathComponent("NeedleFile.swift"))
+    let (runtime, context, model) = try await Self.reconciledFileSearchRuntime(root: rootURL)
+    let palette = runtime.commandPaletteController
+
+    palette.open(context: context)
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertEqual(model.status, .idle, "Opening the palette must not scan the root.")
+
+    palette.updateQuery("NeedleFile")
+    await palette.waitForPendingSearchForTesting()
+    for _ in 0..<100 where model.status.isAwaitingIndex {
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    palette.refreshResultsIfOpen()
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertEqual(palette.flatRows.map(\.title), ["NeedleFile.swift"])
+  }
+
+  func testFilesScopeBuildsTheFileIndexBeforeAnyQuery() async throws {
+    let rootURL = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: rootURL) }
+    try Data().write(to: rootURL.appendingPathComponent("NeedleFile.swift"))
+    let (runtime, context, model) = try await Self.reconciledFileSearchRuntime(root: rootURL)
+    let palette = runtime.commandPaletteController
+
+    palette.open(context: context, scope: PaletteScopes.scope(id: "files"))
+    await palette.waitForPendingSearchForTesting()
+    for _ in 0..<100 where model.status.isAwaitingIndex {
+      try await Task.sleep(for: .milliseconds(20))
+    }
+
+    XCTAssertTrue(palette.query.isEmpty)
+    guard case .ready = model.status else { return XCTFail("Status was \(model.status)") }
+  }
+
+  private static func reconciledFileSearchRuntime(root rootURL: URL) async throws -> (
+    IbudoRuntime, ActionContextSnapshot, FileSearchRuntimeModel
+  ) {
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in }
+    )
+    let context = runtime.currentActionContext()
+    let tabID = try XCTUnwrap(context.workspaceTab?.id)
+    let root = try FileTreeRootContext(
+      workspaceID: XCTUnwrap(context.workspace?.id), workspaceTabID: tabID,
+      rootPath: rootURL.path,
+      sourcePaneContentID: XCTUnwrap(context.lastTerminalLikePane?.id ?? context.selectedPane?.id))
+    await runtime.fileSearchRuntimeStore.reconcileSelectedTab(
+      context: context, fileTreePanelState: FileTreePanelState(rootContext: root),
+      liveTabIDs: [tabID])
+    return (runtime, context, try XCTUnwrap(runtime.fileSearchRuntimeStore.model(for: tabID)))
+  }
+
   func testPaletteReportsLimitedFileSearchEvenWithoutMatches() async throws {
     let rootURL = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: rootURL) }
@@ -149,6 +209,7 @@ extension RuntimeLaunchBootstrapTests {
         fileTreePanelState: FileTreePanelState(rootContext: rootContext),
         liveTabIDs: [rootContext.workspaceTabID]
       )
+      activeStore.requestIndex(tabID: rootContext.workspaceTabID)
       let model = try XCTUnwrap(activeStore.model(for: rootContext.workspaceTabID))
       for _ in 0..<100 where model.rootSearchCandidateRecordCache.isEmpty {
         try? await Task.sleep(for: .milliseconds(10))
@@ -194,6 +255,7 @@ extension RuntimeLaunchBootstrapTests {
     await store.reconcileSelectedTab(
       context: context, fileTreePanelState: FileTreePanelState(rootContext: root),
       liveTabIDs: [tabID])
+    store.requestIndex(tabID: tabID)
     let model = try XCTUnwrap(store.model(for: tabID))
     for _ in 0..<100 {
       if case .ready = model.status { break }

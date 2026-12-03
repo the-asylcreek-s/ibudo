@@ -532,6 +532,7 @@ func waitForCommandPaletteFileSearchSnapshot(
   runtime: IbudoRuntime,
   tabID: WorkspaceTabID
 ) async -> FileSearchRuntimeSnapshot? {
+  runtime.fileSearchRuntimeStore.requestIndex(tabID: tabID)  // the app indexes only searched roots
   for _ in 0..<100 {
     if let snapshot = runtime.fileSearchRuntimeStore.currentRootSnapshot(for: tabID),
       snapshot.records.contains(where: { $0.basename == "NeedleFile.swift" })
