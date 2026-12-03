@@ -661,6 +661,7 @@ targets:
           - RuntimeLaunchBootstrapDiffRendererTests+RestoreHints.swift
           - DiffRendererHostedAppTests.swift
           - DiffPaneHostedAppTests.swift
+          - DiffPaneRenderFocusHostedTests.swift
           - NvimRemoteSourceCommentAcceptanceTests.swift
           - NvimSourceCommentHostedTests.swift
           - RuntimeLaunchBootstrapNvimTests.swift
@@ -1298,6 +1299,7 @@ targets:
       - IbudoTests/NvimSourceCommentHostedTests.swift
       - IbudoTests/DiffRendererHostedAppTests.swift
       - IbudoTests/DiffPaneHostedAppTests.swift
+      - IbudoTests/DiffPaneRenderFocusHostedTests.swift
       - IbudoTests/GitBranchInputHostedAppTests.swift
       - IbudoTests/GitPanelLoadingHostedTests.swift
       - IbudoTests/GitPanelRemoteSyncHostedTests.swift

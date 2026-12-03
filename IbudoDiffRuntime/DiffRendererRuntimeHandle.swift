@@ -322,7 +322,9 @@ public final class DiffRendererRuntimeHandle {
       state = .hidden
     }
     if becameVisible {
-      retryPendingFocus()
+      // The pane renderer calls this from a SwiftUI body. Realizing focus writes observable
+      // pane-focus state, which must not happen during a graph update.
+      Task { @MainActor [weak self] in self?.retryPendingFocus() }
     } else if !visible {
       cancelPendingFocus()
     }
