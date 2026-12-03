@@ -1,6 +1,8 @@
 import AppKit
 import XCTest
 
+import IbudoStorage
+
 @testable import IbudoAppShell
 
 /// A sleep that returns only after `open()`, so tests never wait on a clock.
@@ -40,6 +42,12 @@ final class CommandPaletteNumberHintsTests: XCTestCase {
       CommandPaletteNumberHints(delayMilliseconds: delayMilliseconds, sleep: { await gate.sleep($0) }),
       gate
     )
+  }
+
+  func testSharedDefaultDelayMatchesConfigDefault() {
+    XCTAssertEqual(
+      CommandPaletteNumberHints.defaultDelayMilliseconds,
+      IbudoConfig.defaults.keymap.paletteNumberHintDelayMilliseconds)
   }
 
   func testHiddenByDefaultAndWhileCommandIsHeldBeforeTheDelay() {

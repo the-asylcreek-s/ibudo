@@ -47,7 +47,7 @@ struct ConfigurationTemplateWriterSwiftPMTests {
         "leader_timeout_ms = 500"))
     #expect(
       try String(contentsOf: paths.configURL, encoding: .utf8).contains(
-        "palette_number_hint_delay_ms = 300"))
+        "palette_number_hint_delay_ms = 200"))
     #expect(
       try String(contentsOf: paths.configURL, encoding: .utf8).contains(
         "default_search_engine = \"duckduckgo\""))

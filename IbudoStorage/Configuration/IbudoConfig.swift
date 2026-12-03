@@ -45,7 +45,7 @@ public struct IbudoConfig: Equatable, Sendable {
     ),
     keymap: Keymap(
       leader: Shortcut("ctrl-,"), leaderTimeoutMilliseconds: 500,
-      paletteNumberHintDelayMilliseconds: 300),
+      paletteNumberHintDelayMilliseconds: 200),
     session: Session(
       restoreOnStartup: .lastSession,
       restoreComposerDraft: .crashOnly),

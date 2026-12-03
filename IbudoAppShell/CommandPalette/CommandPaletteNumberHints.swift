@@ -6,7 +6,8 @@ import Observation
 @Observable
 public final class CommandPaletteNumberHints {
   /// The palette is a single window-level surface, so one instance serves it; the bootstrap sets the delay.
-  public static let shared = CommandPaletteNumberHints(delayMilliseconds: 300)
+  public static let defaultDelayMilliseconds = 200
+  public static let shared = CommandPaletteNumberHints(delayMilliseconds: defaultDelayMilliseconds)
 
   /// Updates the delay in place, so views and monitors already holding `shared` keep working.
   public static func configureShared(delayMilliseconds: Int) {

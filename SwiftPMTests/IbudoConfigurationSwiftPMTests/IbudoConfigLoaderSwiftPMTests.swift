@@ -79,7 +79,7 @@ struct IbudoConfigLoaderSwiftPMTests {
     #expect(result.config.keymap.leaderTimeoutMilliseconds == 500)
     #expect(!result.sourcePresence.contains("keymap.leader"))
     #expect(!result.sourcePresence.contains("keymap.leader_timeout_ms"))
-    #expect(result.config.keymap.paletteNumberHintDelayMilliseconds == 300)
+    #expect(result.config.keymap.paletteNumberHintDelayMilliseconds == 200)
     #expect(result.diagnostics.isEmpty)
   }
 
