@@ -209,18 +209,17 @@ struct GitCapturedDiffServiceSwiftPMTests {
     #expect(listed.summary.additions == 101)
 
     func load(_ visible: DiffFile) async throws -> DiffFile {
-      try await service.acquireFile(GitCapturedDiffRequest(
+      try await service.acquire(GitCapturedDiffRequest(
         repoRoot: repo.root.path, requestID: GitRequestID(UUID().uuidString), documentID: "file", generation: 1,
         source: .commit(objectID: commit), path: RepositoryRelativePath(rawValue: visible.displayPath),
-        oldPath: visible.oldDisplayPath.flatMap(RepositoryRelativePath.init(rawValue:))), visible: visible)
+        oldPath: visible.oldDisplayPath.flatMap(RepositoryRelativePath.init(rawValue:)))).contextFile(for: visible)
     }
     let moved = try await load(listed.files[0])
     #expect(moved.fileID == listed.files[0].fileID)
     #expect(moved.loadState == nil && moved.fallback == nil)
     #expect(moved.hunks?.flatMap(\.lines).map(\.content).contains("five") == true)
-    let tracked = try await load(listed.files[1])
-    #expect(tracked.fallback == .metadataOnly(reason: "sidebar_preview_limit"))
-    #expect(tracked.loadState == nil && tracked.stats == listed.files[1].stats)
+    // A single file over the bound still fails; callers show `tooLargeFile` for it.
+    await #expect(throws: GitCapturedDiffError.outputBound) { try await load(listed.files[1]) }
   }
 
   @Test

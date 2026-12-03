@@ -105,18 +105,14 @@ public final class GitCapturedDiffService: @unchecked Sendable {
       request, patch: output.patch, listed: output.listed, untracked: output.untracked, branch: output.resolution)
   }
 
-  /// Reads one listed file of `request`'s source (`request.path`), carrying `visible`'s identity.
-  /// A file whose own patch is over the bound shows the too-large fallback instead.
-  public func acquireFile(_ request: GitCapturedDiffRequest, visible: DiffFile) async throws -> DiffFile {
-    do {
-      return try await acquire(request).contextFile(for: visible)
-    } catch GitCapturedDiffError.outputBound {
-      return DiffFile(
-        fileID: visible.fileID, displayPath: visible.displayPath, oldDisplayPath: visible.oldDisplayPath,
-        status: visible.status, stats: visible.stats, language: visible.language, isBinary: visible.isBinary,
-        isGenerated: visible.isGenerated, sizeClass: .unrenderable, sizeReasons: visible.sizeReasons, hunks: nil,
-        fallback: .metadataOnly(reason: "sidebar_preview_limit"), lane: visible.lane)
-    }
+  /// `visible` with the sidebar's "too large to preview" fallback, for a listed file whose own patch is
+  /// over the bound.
+  public static func tooLargeFile(_ visible: DiffFile) -> DiffFile {
+    DiffFile(
+      fileID: visible.fileID, displayPath: visible.displayPath, oldDisplayPath: visible.oldDisplayPath,
+      status: visible.status, stats: visible.stats, language: visible.language, isBinary: visible.isBinary,
+      isGenerated: visible.isGenerated, sizeClass: .unrenderable, sizeReasons: visible.sizeReasons, hunks: nil,
+      fallback: .metadataOnly(reason: "sidebar_preview_limit"), lane: visible.lane)
   }
 
   /// Status and counts of `git diff <base> [<target>]`, for a patch over the bound.

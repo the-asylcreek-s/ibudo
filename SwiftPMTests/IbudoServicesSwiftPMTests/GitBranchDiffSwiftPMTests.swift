@@ -170,8 +170,8 @@ struct GitBranchDiffSwiftPMTests {
     #expect(files["untracked.txt"]?.hunks?.isEmpty == false)
 
     let feature = try #require(files["feature.txt"])
-    let loaded = try await service.acquireFile(request(repo, .branch(GitBranchScopeRefs(), direct: false),
-      path: "feature.txt"), visible: feature)
+    let loaded = try await service.acquire(request(repo, .branch(GitBranchScopeRefs(), direct: false),
+      path: "feature.txt")).contextFile(for: feature)
     #expect(loaded.fileID == feature.fileID && loaded.hunks?.isEmpty == false)
   }
 

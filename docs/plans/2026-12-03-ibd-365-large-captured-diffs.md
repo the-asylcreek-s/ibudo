@@ -19,9 +19,10 @@
 - The branch scope's untracked files are read exactly as today (each is already bounded at 2 MiB).
 - Stash keeps failing over the bound. It isn't a sidebar scope, and its two-read union is out of scope.
 - New `GitCapturedDiffListing` (pure): builds the argument lists and parses the two `-z` outputs.
-- New `GitCapturedDiffService.acquireFile(_:visible:)`: a path-scoped read (the IBD-364 `path`/`oldPath`)
-  returned through `contextFile(for:)`. A path whose own patch still exceeds `patchLimit` returns `visible`
-  with `.metadataOnly(reason: "sidebar_preview_limit")`. That's the existing "too large to preview" fallback.
+- A file is loaded by the existing path-scoped read (the IBD-364 `path`/`oldPath`) and `contextFile(for:)`.
+  A path whose own patch still exceeds `patchLimit` throws `outputBound`. Callers then show
+  `GitCapturedDiffService.tooLargeFile(visible)`, which is `.metadataOnly(reason: "sidebar_preview_limit")`,
+  the existing "too large to preview" fallback.
 
 No allow-list change: `diff` is allowed for every argument shape on every transport, and
 `--numstat -z` is already used by `GitWorkingTreeDiffService`.
@@ -29,8 +30,8 @@ No allow-list change: `diff` is allowed for every argument shape on every transp
 ### Sidebar
 
 - `GitSidebarDiffProvider.capturedFile` (new closure), wired in
-  `GitFocusedRepoRuntimeStore+SidebarDiff` to `bundle.capturedDiff.acquireFile`. `readOnly(...)` maps it
-  onto the provider's `file`.
+  `GitFocusedRepoRuntimeStore+SidebarDiff` to `sidebarCapturedFile`. That reuses the context read with 3 lines
+  and maps `outputBound` to `tooLargeFile`.
 - `GitSidebarCapturedDiffState` keeps loaded files in an overlay keyed by file ID. `files(at:)` returns
   them. `loadFile` reads one unloaded file, and a failure shows the existing unavailable fallback.
 - `GitSidebarCapturedDiffList`: an unloaded file shows "Loading diff…" and loads in a `.task`. That runs
@@ -63,7 +64,7 @@ No allow-list change: `diff` is allowed for every argument shape on every transp
 
 - SwiftPM `GitCapturedDiffServiceSwiftPMTests`:
   - over the bound, a commit lists its files with status, rename and stats, all unloaded;
-  - `acquireFile` loads one file, and a file over the bound gets `sidebar_preview_limit`.
+  - a path-scoped read loads one file, and a file over the bound still throws `outputBound`.
   - This replaces the old "outputBound fails" test.
 - SwiftPM `GitBranchDiffSwiftPMTests`: over the bound, a merge-base branch with working-tree changes
   lists the tracked files unloaded and keeps the untracked file loaded.
