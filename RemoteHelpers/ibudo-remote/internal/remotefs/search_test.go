@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -70,6 +71,25 @@ func TestSearchLimitsAndCancellation(t *testing.T) {
 	cancel()
 	if _, err := search(ctx, root, absolute, "needle", remoteSearchLimits); !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected cancellation, got %v", err)
+	}
+}
+
+func TestSearchLimitedScanFindsShallowMatchesInEverySubtree(t *testing.T) {
+	absolute := t.TempDir()
+	for _, subtree := range []string{"a", "b"} {
+		writeSearchFile(t, filepath.Join(absolute, subtree, "needle-"+subtree))
+		for i := 0; i < 30; i++ {
+			writeSearchFile(t, filepath.Join(absolute, subtree, "deep", fmt.Sprintf("x-%02d", i)))
+		}
+	}
+	root, err := os.OpenRoot(absolute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	result, err := search(context.Background(), root, absolute, "needle", searchLimits{10, 50, 10, time.Second})
+	if err != nil || !result.Limited || len(result.Paths) != 2 {
+		t.Fatalf("expected both shallow matches from a limited scan: %+v, %v", result, err)
 	}
 }
 
