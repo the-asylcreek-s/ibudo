@@ -608,6 +608,32 @@ struct ShortcutRouterSwiftPMTests {
   }
 
   @Test
+  func paletteDeliversCommandDigitsToFocusedInputInsteadOfSwitchingTabs() throws {
+    let router = try defaultRouter()
+    for digit in 1...9 {
+      let event = ShortcutKeyEvent(shortcut: Shortcut("cmd-\(digit)"), isTextInput: false)
+      expectEqual(
+        router.route(event, context: .paletteOpenInputFocused), .nativeInputPassthrough, "cmd-\(digit)")
+      expectEqual(
+        router.route(event, context: .paletteOpen), .handled(.commandPalette), "cmd-\(digit)")
+    }
+  }
+
+  @Test
+  func commandDigitsStillSwitchTabsWhenPaletteIsClosed() throws {
+    let context = ShortcutRouteContext(
+      activeContexts: [.workspace], actionContext: ActionContextSnapshot())
+    guard
+      case .dispatch(let request, _) = try defaultRouter().route(
+        ShortcutKeyEvent(shortcut: Shortcut("cmd-3"), isTextInput: false), context: context)
+    else {
+      Issue.record("cmd-3 did not dispatch")
+      return
+    }
+    expectEqual(request, ActionRequest(id: "workspace_tab.goto", payload: ["index": .number(3)]))
+  }
+
+  @Test
   func paletteBlocksBackgroundShortcutsAndPreservesSystemCommands() throws {
     let router = try defaultRouter()
     for context in [ShortcutRouteContext.paletteOpen, .paletteOpenInputFocused] {

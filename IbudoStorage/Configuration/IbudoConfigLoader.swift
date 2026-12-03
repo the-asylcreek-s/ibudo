@@ -162,6 +162,10 @@ public struct IbudoConfigLoader {
       config.keymap.leaderTimeoutMilliseconds = try int(
         value, key: "keymap.leader_timeout_ms", range: 1...5000)
     },
+    "keymap.palette_number_hint_delay_ms": { value, config in
+      config.keymap.paletteNumberHintDelayMilliseconds = try int(
+        value, key: "keymap.palette_number_hint_delay_ms", range: 0...5000)
+    },
     "session.restore_on_startup": { value, config in
       config.session.restoreOnStartup = try enumValue(
         value,

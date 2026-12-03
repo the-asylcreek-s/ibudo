@@ -17,6 +17,14 @@ public struct CommandPaletteShortcut: Equatable, Sendable {
 
 public enum CommandPaletteShortcuts {
   public static let actions = CommandPaletteShortcut("cmd-k")
+
+  /// The zero-based row index for ⌘1…⌘9, matched the way the router sees the event.
+  public static func runRow(for event: NSEvent) -> Int? {
+    guard let shortcut = ShortcutEventAdapter.keyEvent(from: event)?.shortcut.normalized,
+      shortcut.hasPrefix("cmd-"), let digit = Int(shortcut.dropFirst(4)), (1...9).contains(digit)
+    else { return nil }
+    return digit - 1
+  }
 }
 
 public enum CommandPaletteFocusDiagnostics {
@@ -37,6 +45,7 @@ public struct CommandPaletteSearchField: NSViewRepresentable {
   let onEscape: () -> Void
   let onNavigation: (CommandPaletteNavigationIntent) -> Void
   let onActions: () -> Void
+  let onRunRow: (Int) -> Void
 
   public init(
     text: Binding<String>,
@@ -46,7 +55,8 @@ public struct CommandPaletteSearchField: NSViewRepresentable {
     onSubmit: @escaping () -> Void,
     onEscape: @escaping () -> Void,
     onNavigation: @escaping (CommandPaletteNavigationIntent) -> Void,
-    onActions: @escaping () -> Void
+    onActions: @escaping () -> Void,
+    onRunRow: @escaping (Int) -> Void = { _ in }
   ) {
     _text = text
     self.focusRequestToken = focusRequestToken
@@ -56,6 +66,7 @@ public struct CommandPaletteSearchField: NSViewRepresentable {
     self.onEscape = onEscape
     self.onNavigation = onNavigation
     self.onActions = onActions
+    self.onRunRow = onRunRow
   }
 
   public func makeNSView(context: Context) -> NSTextField {
@@ -70,6 +81,7 @@ public struct CommandPaletteSearchField: NSViewRepresentable {
     field.onEscape = onEscape
     field.onNavigation = onNavigation
     field.onActions = onActions
+    field.onRunRow = onRunRow
     context.coordinator.lastFocusRequestToken = focusRequestToken
 
     field.isFocusActive = isFocusActive
@@ -90,6 +102,7 @@ public struct CommandPaletteSearchField: NSViewRepresentable {
       field.onEscape = onEscape
       field.onNavigation = onNavigation
       field.onActions = onActions
+      field.onRunRow = onRunRow
       if context.coordinator.lastFocusRequestToken != focusRequestToken {
         context.coordinator.lastFocusRequestToken = focusRequestToken
         field.requestFocus()
@@ -506,10 +519,15 @@ final class CommandPaletteNSTextField: CommandPaletteFocusableNSTextField {
   var onSubmit: () -> Void = {}
   var onEscape: () -> Void = {}
   var onActions: () -> Void = {}
+  var onRunRow: (Int) -> Void = { _ in }
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     if CommandPaletteShortcuts.actions.matches(event) {
       onActions()
+      return true
+    }
+    if let index = CommandPaletteShortcuts.runRow(for: event) {
+      onRunRow(index)
       return true
     }
     if let intent = commandPaletteModifiedNavigationIntent(for: event) {
@@ -541,6 +559,8 @@ final class CommandPaletteActionListNSTextField: CommandPaletteFocusableNSTextFi
   }
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    // ⌘1…⌘9 run root rows only; the action list swallows them instead of typing.
+    if CommandPaletteShortcuts.runRow(for: event) != nil { return true }
     guard let intent = commandPaletteModifiedNavigationIntent(for: event) else {
       return super.performKeyEquivalent(with: event)
     }

@@ -112,6 +112,7 @@ struct ConfigurationBootstrapperSwiftPMTests {
     [keymap]
     leader = "option-space"
     leader_timeout_ms = 1250
+    palette_number_hint_delay_ms = 450
     """.write(to: paths.configURL, atomically: true, encoding: .utf8)
     try """
     [
@@ -126,6 +127,7 @@ struct ConfigurationBootstrapperSwiftPMTests {
     #expect(first.config.keymap.leaderTimeoutMilliseconds != IbudoConfig.defaults.keymap.leaderTimeoutMilliseconds)
     #expect(first.configSourcePresence.contains("keymap.leader"))
     #expect(first.configSourcePresence.contains("keymap.leader_timeout_ms"))
+    #expect(first.config.keymap.paletteNumberHintDelayMilliseconds == 450)
     #expect(first.keymap.leaderBindings == [
       LeaderKeymapBinding(
         context: .workspace,

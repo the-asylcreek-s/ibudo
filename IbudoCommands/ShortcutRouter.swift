@@ -489,13 +489,14 @@ public struct ShortcutRouter: Sendable {
     return sequences
   }
 
-  private static let commandPaletteHandledShortcuts: Set<Shortcut> = [
-    Shortcut("cmd-k"),
-    Shortcut(ShortcutKeyName.upArrow),
-    Shortcut(ShortcutKeyName.downArrow),
-    Shortcut(ShortcutKeyName.returnKey),
-    Shortcut(ShortcutKeyName.escape),
-  ]
+  private static let commandPaletteHandledShortcuts: Set<Shortcut> = Set(
+    [
+      Shortcut("cmd-k"),
+      Shortcut(ShortcutKeyName.upArrow),
+      Shortcut(ShortcutKeyName.downArrow),
+      Shortcut(ShortcutKeyName.returnKey),
+      Shortcut(ShortcutKeyName.escape),
+    ] + (1...9).map { Shortcut("cmd-\($0)") })
 
   private static let nativeInputOwnedShortcuts = ShortcutKeyName.nativeTextInputOwnedShortcuts
 

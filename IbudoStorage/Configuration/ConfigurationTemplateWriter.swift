@@ -110,6 +110,7 @@ public struct ConfigurationTemplateWriter {
     [keymap]
     leader = \(tomlString(config.keymap.leader.normalized))
     leader_timeout_ms = \(config.keymap.leaderTimeoutMilliseconds)
+    palette_number_hint_delay_ms = \(config.keymap.paletteNumberHintDelayMilliseconds)
 
     [session]
     restore_on_startup = \(tomlString(config.session.restoreOnStartup.rawValue))

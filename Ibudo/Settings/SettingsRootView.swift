@@ -97,6 +97,7 @@ struct SettingsRootView: View {
       settingsSection("Browser", settings: [.searchEngine, .pullRequestDestination])
     case ConfigurationSettingCategory.shortcuts.rawValue:
       settingsSection("Leader shortcut", settings: [.leader, .leaderTimeout])
+      settingsSection("Command palette", settings: [.paletteNumberHintDelay])
       SettingsSourceFileView(configuration: configuration, file: .keymap)
       if configuration.keymapPendingRestart {
         Section { Text("Keymap changes pending restart").foregroundStyle(.orange) }

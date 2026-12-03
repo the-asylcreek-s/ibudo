@@ -37,6 +37,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
   case pullRequestDestination = "browser.pull_request_open_destination"
   case leader = "keymap.leader"
   case leaderTimeout = "keymap.leader_timeout_ms"
+  case paletteNumberHintDelay = "keymap.palette_number_hint_delay_ms"
   case restoreOnStartup = "session.restore_on_startup"
   case githubCacheTTL = "storage.github_cache_ttl_minutes"
   case runtimeLogRetention = "storage.runtime_log_retention_days"
@@ -49,7 +50,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .ghosttyConfigPath, .ghosttyReadUserConfig, .fontFamily, .fontSize,
       .shellIntegration, .lastPaneExit: .terminal
     case .searchEngine, .pullRequestDestination: .browser
-    case .leader, .leaderTimeout: .shortcuts
+    case .leader, .leaderTimeout, .paletteNumberHintDelay: .shortcuts
     case .restoreOnStartup, .githubCacheTTL, .runtimeLogRetention: .startupAndStorage
     }
   }
@@ -68,6 +69,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .pullRequestDestination: "Open pull requests in"
     case .leader: "Leader shortcut"
     case .leaderTimeout: "Leader hint delay (milliseconds)"
+    case .paletteNumberHintDelay: "Palette number hint delay (milliseconds)"
     case .restoreOnStartup: "Restore on startup"
     case .githubCacheTTL: "GitHub cache lifetime (minutes)"
     case .runtimeLogRetention: "Runtime log retention (days)"
@@ -89,6 +91,8 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .pullRequestDestination: "Choose the browser used to open GitHub pull requests."
     case .leader: "A shortcut prefix for leader bindings in keymap.jsonc."
     case .leaderTimeout: "Pause after the leader before next-key hints appear. The sequence waits for a key or Esc."
+    case .paletteNumberHintDelay:
+      "How long to hold ⌘ in the command palette before row numbers appear. 0 shows them immediately."
     case .restoreOnStartup: "Choose whether the next launch restores the last session."
     case .githubCacheTTL: "How long GitHub cached results remain fresh."
     case .runtimeLogRetention: "How long runtime logs are retained."
@@ -115,7 +119,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .backgroundGlass:
       .choice([IbudoConfig.BackgroundGlass.off, .regular, .clear].map(\.rawValue))
     case .ghosttyReadUserConfig, .shellIntegration: .toggle
-    case .fontSize, .leaderTimeout, .githubCacheTTL, .runtimeLogRetention: .number
+    case .fontSize, .leaderTimeout, .paletteNumberHintDelay, .githubCacheTTL, .runtimeLogRetention: .number
     case .lastPaneExit:
       .choice([TerminalLastPaneExitPolicy.newTerminal, .closeWorkspaceTab].map(\.rawValue))
     case .searchEngine: .choice(BrowserSearchEngine.allCases.map(\.rawValue))
@@ -141,6 +145,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .pullRequestDestination: config.browser.pullRequestOpenDestination.rawValue
     case .leader: config.keymap.leader.normalized
     case .leaderTimeout: String(config.keymap.leaderTimeoutMilliseconds)
+    case .paletteNumberHintDelay: String(config.keymap.paletteNumberHintDelayMilliseconds)
     case .restoreOnStartup: config.session.restoreOnStartup.rawValue
     case .githubCacheTTL: String(config.storage.githubCacheTTLMinutes)
     case .runtimeLogRetention: String(config.storage.runtimeLogRetentionDays)

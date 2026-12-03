@@ -107,6 +107,14 @@ final class SettingsConfigurationTests: XCTestCase {
     XCTAssertFalse(owner.isPendingRestart(.leaderTimeout))
   }
 
+  func testPaletteNumberHintDelaySavesAndRejectsNegativeValues() throws {
+    XCTAssertTrue(owner.save(.paletteNumberHintDelay, value: "0", expected: try owner.source()))
+    XCTAssertEqual(owner.current.config.keymap.paletteNumberHintDelayMilliseconds, 0)
+    XCTAssertTrue(owner.isPendingRestart(.paletteNumberHintDelay))
+    XCTAssertFalse(owner.save(.paletteNumberHintDelay, value: "-1", expected: try owner.source()))
+    XCTAssertEqual(owner.current.config.keymap.paletteNumberHintDelayMilliseconds, 0)
+  }
+
   func testPreviewCancelAndRejectedValueDoNotWrite() throws {
     let source = try owner.source()
     owner.previewOpacity(0.1)
