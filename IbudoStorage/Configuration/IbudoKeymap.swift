@@ -164,6 +164,34 @@ extension IbudoKeymap {
   ])
 }
 
+extension IbudoKeymap {
+  /// This keymap on top of `base`. A base binding is dropped when this keymap binds the same
+  /// trigger in the same or an overlapping context (a `null` included), because the two would
+  /// otherwise conflict and disable each other. Order: surviving base entries, then these.
+  func layered(over base: IbudoKeymap) -> IbudoKeymap {
+    let kept = base.bindingEntries.filter { inherited in
+      !bindingEntries.contains {
+        $0.trigger == inherited.trigger && $0.context.overlaps(inherited.context)
+      }
+    }
+    var merged = IbudoKeymap(bindingEntries: kept + bindingEntries)
+    merged.leaderGroups =
+      base.leaderGroups.filter { inherited in
+        !leaderGroups.contains {
+          $0.context == inherited.context && $0.sequence == inherited.sequence
+        }
+      } + leaderGroups
+    return merged
+  }
+
+  func hasActiveLeaderBinding(under sequence: LeaderSequence, in context: KeymapContext) -> Bool {
+    leaderBindings.contains {
+      $0.context == context && $0.value != .disabled && $0.sequence.keys.count > sequence.keys.count
+        && $0.sequence.keys.starts(with: sequence.keys)
+    }
+  }
+}
+
 public struct IbudoKeymapLoadResult: Equatable, Sendable {
   public let keymap: IbudoKeymap
   public let state: ConfigurationLoadState

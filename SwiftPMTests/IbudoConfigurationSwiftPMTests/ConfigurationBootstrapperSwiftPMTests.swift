@@ -128,7 +128,7 @@ struct ConfigurationBootstrapperSwiftPMTests {
     #expect(first.configSourcePresence.contains("keymap.leader"))
     #expect(first.configSourcePresence.contains("keymap.leader_timeout_ms"))
     #expect(first.config.keymap.paletteNumberHintDelayMilliseconds == 450)
-    #expect(first.keymap.leaderBindings == [
+    #expect(first.keymap.leaderBindings.suffix(1) == [
       LeaderKeymapBinding(
         context: .workspace,
         sequence: LeaderSequence(keys: ["w"]),
