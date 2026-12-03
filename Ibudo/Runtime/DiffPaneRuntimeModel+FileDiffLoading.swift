@@ -122,11 +122,14 @@ extension DiffPaneRuntimeModel {
           documentID: document.documentID, generation: generation, source: source, path: path,
           oldPath: visible.oldDisplayPath.flatMap(RepositoryRelativePath.init(rawValue:)))
         ).contextFile(for: visible)
+        try Task.checkCancellation()
       } catch GitCapturedDiffError.outputBound {
         next = GitCapturedDiffService.tooLargeFile(visible)
       } catch {
-        let cancelled = Task.isCancelled || error is CancellationError || (error as? GitCapturedDiffError) == .cancelled
-        next = cancelled ? replacingFile(visible, hunks: nil, fallback: nil, loadState: .unloaded) : unavailableFile(from: visible)
+        // Only this task's own cancellation returns the file to unloaded. A cancellation from the
+        // transport while the task is live fails visibly, or the renderer would wait on it forever.
+        next = Task.isCancelled
+          ? replacingFile(visible, hunks: nil, fallback: nil, loadState: .unloaded) : unavailableFile(from: visible)
       }
       guard owns(generation: generation, requestID: requestID), fileDiffRequestIDs[path] == readID,
         baseSnapshot?.document.files.contains(where: { $0.fileID == visible.fileID }) == true

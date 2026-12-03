@@ -318,8 +318,7 @@ extension DiffPaneRuntimeModel {
     fileActivationTask?.cancel()
     fileActivationTask = nil
     fileActivationTaskID = nil
-    fileDiffTasks.values.forEach { $0.cancel() }
-    fileDiffTasks.removeAll()
+    cancelFileDiffReads()
     currentDiffRequest = nil
     currentDiffDependencies = nil
     pendingProjectionTask?.cancel()

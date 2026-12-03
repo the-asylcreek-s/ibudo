@@ -303,6 +303,37 @@ final class RuntimeLaunchBootstrapCapturedDiffPaneTests: XCTestCase {
     XCTAssertEqual(model.presentationState, .ready)
   }
 
+  /// A refresh drops in-flight file reads back to unloaded; a live read the transport cancels fails visibly,
+  /// so the renderer doesn't wait on it forever.
+  func testCapturedFileReadsNeverStayLoading() async throws {
+    let harness = DiffPaneRuntimeHarness()
+    let objectID = try GitObjectID("dddddddddddddddddddddddddddddddddddddddd")
+    let model = harness.makeModel(repoRoot: "/captured/repo", capturedSource: .commit(objectID: objectID))
+    defer {
+      model.cancel()
+      harness.cancelAll()
+    }
+    model.load()
+    try await harness.waitForCapturedAcquisitionCount(1)
+    harness.completeNextCaptured(
+      with: harness.capturedSnapshot(generation: 1, paths: ["One.swift", "Two.swift"], unloaded: true))
+    await harness.waitUntil { model.presentationState == .ready }
+    func file(_ path: String) -> DiffFile? { model.lastSafeDocument?.files.first { $0.displayPath == path } }
+    let one = try XCTUnwrap(RepositoryRelativePath(rawValue: "One.swift"))
+
+    XCTAssertTrue(model.requestFileDiff(one))
+    try await harness.waitForCapturedAcquisitionCount(2)
+    harness.failNextCaptured(with: .cancelled)
+    await harness.waitUntil { file("One.swift")?.loadState == nil }
+    XCTAssertEqual(file("One.swift")?.fallback, .unavailable(reason: "git_diff_file_acquisition_failed"))
+
+    XCTAssertTrue(model.requestFileDiff(try XCTUnwrap(RepositoryRelativePath(rawValue: "Two.swift"))))
+    try await harness.waitForCapturedAcquisitionCount(3)
+    XCTAssertEqual(file("Two.swift")?.loadState, .loading)
+    model.refresh()
+    XCTAssertEqual(file("Two.swift")?.loadState, .unloaded)
+  }
+
   func testCapturedSourceFailureRetainsLastSafeDocumentWithoutRetargeting() async throws {
     let harness = DiffPaneRuntimeHarness()
     let objectID = try GitObjectID("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
