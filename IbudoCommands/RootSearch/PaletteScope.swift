@@ -5,11 +5,27 @@ import IbudoCore
 public struct PaletteScopeFacts: Equatable, Sendable {
   public var hasRepository: Bool
   public var hasFileSource: Bool
+  public var hasGitHubRepository: Bool
+  public var remoteCount: Int
+  /// Scopes whose data is still loading; they show "Loading…" instead of the empty text.
+  public var loadingScopeIDs: Set<String>
 
-  public init(hasRepository: Bool = false, hasFileSource: Bool = false) {
+  public init(
+    hasRepository: Bool = false, hasFileSource: Bool = false, hasGitHubRepository: Bool = false,
+    remoteCount: Int = 0, loadingScopeIDs: Set<String> = []
+  ) {
     self.hasRepository = hasRepository
     self.hasFileSource = hasFileSource
+    self.hasGitHubRepository = hasGitHubRepository
+    self.remoteCount = remoteCount
+    self.loadingScopeIDs = loadingScopeIDs
   }
+}
+
+/// Data a scope loads when it opens, because the rest of the app only loads it on demand.
+public enum PaletteScopeLoad: Sendable {
+  case pullRequests
+  case gitHistory
 }
 
 /// A palette step that narrows the list to one existing row source.
@@ -25,12 +41,15 @@ public struct PaletteScope: Sendable, Identifiable {
   public let emptyText: String
   /// Nil when the scope has data; otherwise why it has none.
   public let unavailableReason: @Sendable (PaletteScopeFacts) -> String?
+  public let loads: PaletteScopeLoad?
 
   public init(
     id: String, title: String, symbol: String, actionID: ActionID,
     kinds: Set<RootSearchResultKind>, placeholder: String, emptyText: String,
-    unavailableReason: @escaping @Sendable (PaletteScopeFacts) -> String?
+    unavailableReason: @escaping @Sendable (PaletteScopeFacts) -> String?,
+    loads: PaletteScopeLoad? = nil
   ) {
+    self.loads = loads
     self.id = id
     self.title = title
     self.symbol = symbol
@@ -41,9 +60,9 @@ public struct PaletteScope: Sendable, Identifiable {
     self.unavailableReason = unavailableReason
   }
 
-  /// The empty list's text: the reason there is no data, else the scope's own empty text.
+  /// The empty list's text: the reason there is no data, else "Loading…", else the scope's own empty text.
   public func emptyMessage(_ facts: PaletteScopeFacts) -> String {
-    unavailableReason(facts) ?? emptyText
+    unavailableReason(facts) ?? (facts.loadingScopeIDs.contains(id) ? "Loading…" : emptyText)
   }
 }
 

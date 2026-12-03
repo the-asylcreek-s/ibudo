@@ -440,9 +440,10 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
 
   /// Cheap per-publication check of what the scopes could search; no index or git work.
   func scopeFacts() -> PaletteScopeFacts {
+    var facts: PaletteScopeFacts
     switch inputs.runtimeReference.runtime?.workspaceServices ?? .local {
     case .local:
-      return PaletteScopeFacts(
+      facts = PaletteScopeFacts(
         hasRepository: inputs.controllerReference.controller?.openedContext?.repo != nil,
         hasFileSource: sourceIdentity().fileRootPath != nil)
     case .forwarded(let graph):
@@ -451,10 +452,22 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
         isSSHFileSearchContext(captured)
         ? graph.files.sshPaletteTarget(in: captured) != nil
         : forwardedIndexTabID(graph, context: captured) != nil
-      return PaletteScopeFacts(hasRepository: captured.repo != nil, hasFileSource: hasFiles)
+      facts = PaletteScopeFacts(hasRepository: captured.repo != nil, hasFileSource: hasFiles)
     case .unavailable:
       return PaletteScopeFacts()
     }
+    guard facts.hasRepository, let source = gitScopeSource(),
+      let model = source.store.currentActionModel(context: source.context)
+    else { return facts }
+    facts.remoteCount = model.state.resolvedContext?.snapshot?.configuredRemoteNames.count ?? 0
+    let projection = model.gitHubProjection
+    facts.hasGitHubRepository = projection.repositoryTargetID != nil
+    if model.scopeData.isLoading { facts.loadingScopeIDs.formUnion(["stash", "history"]) }
+    let list = projection.repository.flatMap { $0.lists[$0.selectedList] }
+    if facts.hasGitHubRepository, list?.value == nil, list?.lastError == nil {
+      facts.loadingScopeIDs.insert("pull_requests")
+    }
+    return facts
   }
 
   func refreshedRemoteToolSearchContext(_ captured: ActionContextSnapshot)

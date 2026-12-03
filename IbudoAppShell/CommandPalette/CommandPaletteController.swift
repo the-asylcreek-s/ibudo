@@ -82,7 +82,11 @@ public final class CommandPaletteController {
   public private(set) var actionListSelectionScrollMotion = CommandPaletteSelectionScrollMotion()
   public private(set) var actionListActions: [RootSearchAction] = []
   public internal(set) var parentSearchFocusRequestToken = 0
-  public internal(set) var stepState = PaletteStepState()
+  public internal(set) var stepState = PaletteStepState() {
+    didSet {
+      if oldValue.scopeID != stepState.scopeID { scopeChanged(stepState.scope) }
+    }
+  }
   public private(set) var renderModel = CommandPaletteRenderModel(
     indexedResults: CommandPaletteIndexedResults(sections: []),
     selectedIndex: 0,
@@ -94,6 +98,8 @@ public final class CommandPaletteController {
   @ObservationIgnored public var hasPendingSearchSource: @MainActor () -> Bool = { false }
   /// What the palette can search right now; decides which scope rows appear.
   @ObservationIgnored public var scopeFacts: @MainActor () -> PaletteScopeFacts = { .init() }
+  /// Called when a scope opens (non-nil) or closes (nil), so the host can load its data.
+  @ObservationIgnored public var scopeChanged: @MainActor (PaletteScope?) -> Void = { _ in }
   @ObservationIgnored public var prepareDispatchRequest:
     @MainActor (ActionRequest) -> ActionRequest = { $0 }
   @ObservationIgnored private let dispatch:

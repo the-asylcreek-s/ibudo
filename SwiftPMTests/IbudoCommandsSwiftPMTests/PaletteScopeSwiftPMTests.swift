@@ -41,6 +41,11 @@ struct PaletteScopeSwiftPMTests {
     expectEqual(sections.flatMap(\.rows).map(\.id), ["branch:main"])
     expectEqual(branches.emptyMessage(PaletteScopeFacts()), "Not in a git repository")
     expectEqual(branches.emptyMessage(Self.everything), "No matching branches")
+    let loading = PaletteScopeFacts(hasRepository: true, loadingScopeIDs: ["branches"])
+    expectEqual(branches.emptyMessage(loading), "Loading…")
+    expectEqual(
+      branches.emptyMessage(PaletteScopeFacts(loadingScopeIDs: ["branches"])),
+      "Not in a git repository")
   }
 
   @Test

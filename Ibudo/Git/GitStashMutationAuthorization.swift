@@ -32,6 +32,7 @@ struct GitFocusedRepoHistoryActionTarget: Sendable, Equatable {
   let contextGeneration: Int
   let presentationGeneration: Int
   let source: CapturedDiffSource
+  let entry: GitHistoryEntry
 }
 
 struct GitFocusedRepoStashActionTarget: Sendable, Equatable {
@@ -83,7 +84,7 @@ struct GitFocusedRepoNativePresentation {
     latestCommitTarget = latestCommit.map {
       GitFocusedRepoHistoryActionTarget(id: UUID().uuidString, repositoryID: snapshot.repositoryID,
         workspaceTabID: workspaceTabID, contextGeneration: contextGeneration,
-        presentationGeneration: generation, source: .commit(objectID: $0.objectID))
+        presentationGeneration: generation, source: .commit(objectID: $0.objectID), entry: $0)
     }
     historyTargets = snapshot.recentHistory.map {
       GitFocusedRepoHistoryActionTarget(
@@ -92,7 +93,8 @@ struct GitFocusedRepoNativePresentation {
         workspaceTabID: workspaceTabID,
         contextGeneration: contextGeneration,
         presentationGeneration: generation,
-        source: .commit(objectID: $0.objectID)
+        source: .commit(objectID: $0.objectID),
+        entry: $0
       )
     }
     stashTargets = snapshot.stashes.map {
@@ -142,7 +144,7 @@ struct GitFocusedRepoNativePresentation {
 extension GitFocusedRepoRuntimeModel {
   func nativeHistoryTarget(id: String) -> GitFocusedRepoHistoryActionTarget? {
     guard let context = state.resolvedContext,
-      selectedPanelTab == .history || nativeLatestCommitTarget?.id == id else {
+      isHistoryPresented || nativeLatestCommitTarget?.id == id else {
       return nil
     }
     return nativePresentation.historyTarget(
@@ -154,7 +156,7 @@ extension GitFocusedRepoRuntimeModel {
   }
 
   func nativeStashTarget(id: String) -> GitFocusedRepoStashActionTarget? {
-    guard selectedPanelTab == .history, let context = state.resolvedContext else {
+    guard isHistoryPresented, let context = state.resolvedContext else {
       return nil
     }
     return nativePresentation.stashTarget(
@@ -213,9 +215,13 @@ extension GitFocusedRepoRuntimeModel {
       workspaceTabID: context.workspaceTabID,
       contextGeneration: context.contextGeneration
     )
+    let targetsChanged =
+      nativeHistoryTargets != nativePresentation.historyTargets
+      || nativeStashTargets != nativePresentation.stashTargets
     nativeLatestCommitTarget = nativePresentation.latestCommitTarget
     nativeHistoryTargets = nativePresentation.historyTargets
     nativeStashTargets = nativePresentation.stashTargets
+    noteScopeSourcesChanged(remotes: snapshot.configuredRemoteNames, targetsChanged: targetsChanged)
   }
 
   func resetNativePresentation() {
@@ -223,5 +229,6 @@ extension GitFocusedRepoRuntimeModel {
     nativeLatestCommitTarget = nil
     nativeHistoryTargets = []
     nativeStashTargets = []
+    noteScopeSourcesChanged(remotes: [], targetsChanged: true)
   }
 }

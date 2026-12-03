@@ -63,4 +63,42 @@ extension CommandPaletteControllerTests {
     XCTAssertEqual(controller.renderModel.emptyResultsMessage, "Not in a git repository")
     XCTAssertNil(controller.feedback)
   }
+
+  func testScopeHookFiresOnEnterAndLeaveAndRowsAppearWhenLoadingFinishesWithoutTyping() {
+    var loaded = false
+    var facts = PaletteScopeFacts(hasRepository: true, loadingScopeIDs: ["branches"])
+    var changes: [String?] = []
+    var controller: CommandPaletteController!
+    controller = CommandPaletteController(
+      searchRows: { _ in
+        let rows =
+          controller.activeScope == nil || loaded
+          ? [Self.row()] : []
+        return [RootSearchSection(title: "Results", rows: rows)]
+      },
+      dispatch: { request, _ in .succeeded(ActionDispatchReceipt(actionID: request.id)) },
+      recordUsage: { _ in }
+    )
+    controller.scopeFacts = { facts }
+    controller.scopeChanged = { changes.append($0?.id) }
+    let branches = PaletteScopes.scope(id: "branches")
+
+    controller.open(context: ActionContextSnapshot(), scope: branches)
+    XCTAssertEqual(changes, ["branches"])
+    XCTAssertEqual(controller.renderModel.emptyResultsMessage, "Loading…")
+
+    loaded = true
+    facts.loadingScopeIDs = []
+    controller.refreshResultsIfOpen()
+    XCTAssertEqual(controller.flatRows.count, 1, "Rows arrive without the user typing")
+
+    controller.close()
+    XCTAssertEqual(changes, ["branches", nil])
+    controller.open(context: ActionContextSnapshot())
+    controller.updateQuery("bra")
+    controller.tab()
+    XCTAssertEqual(changes, ["branches", nil, "branches"])
+    XCTAssertTrue(controller.backspaceOnEmptyQuery())
+    XCTAssertEqual(changes, ["branches", nil, "branches", nil])
+  }
 }

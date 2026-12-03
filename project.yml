@@ -644,6 +644,7 @@ targets:
           - RuntimeLaunchBootstrapGitContextTests+StashProjection.swift
           - RuntimeLaunchBootstrapGitContextTests+CapturedReadEvidence.swift
           - RuntimeLaunchBootstrapGitContextTests+StashOwnership.swift
+          - RuntimeLaunchBootstrapGitContextTests+PaletteScopes.swift
           - RuntimeLaunchBootstrapGitContextTests+ConfirmationRefresh.swift
           - RuntimeLaunchBootstrapGitContextTests+StashNotificationRace.swift
           - RuntimeLaunchBootstrapGitContextTests+StaleResultsAndFailures.swift
@@ -986,6 +987,7 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+StashProjection.swift
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+CapturedReadEvidence.swift
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+StashOwnership.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitContextTests+PaletteScopes.swift
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+ConfirmationRefresh.swift
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+StashNotificationRace.swift
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+StaleResultsAndFailures.swift

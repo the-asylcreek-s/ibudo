@@ -440,6 +440,7 @@ extension CommandRoutingLaunchBootstrap {
       )
       controller.trackWorkspaceIdentity { inputs.runtimeReference.runtime?.paletteWorkspaceIdentity }
       controller.scopeFacts = { scopeFacts() }
+      controller.scopeChanged = { scopeChanged($0) }
       controller.prepareDispatchRequest = captureForwardedPaneCloseTarget
       return controller
     }
@@ -459,7 +460,7 @@ extension CommandRoutingLaunchBootstrap {
       return ActionRequest(id: request.id, payload: payload)
     }
 
-    private func actionContext(
+    func actionContext(
       for request: ActionRequest,
       openedContext: ActionContextSnapshot,
       target: RemoteServersRuntime.ActionTarget?
@@ -530,7 +531,7 @@ extension CommandRoutingLaunchBootstrap {
       return result
     }
 
-    private func dispatchTarget() -> RemoteServersRuntime.ActionTarget? {
+    func dispatchTarget() -> RemoteServersRuntime.ActionTarget? {
       trace.commandRoutingRuntime.captureWorkspaceActionTarget()
     }
 
@@ -645,6 +646,7 @@ private final class GitBranchPaletteObservation {
     let followedTabID: WorkspaceTabID?
     let modelID: ObjectIdentifier?
     let revision: Int?
+    let scopeData: GitFocusedRepoScopeData?
 
     func branchInputsDiffer(from other: Value) -> Bool {
       capturedTabID != other.capturedTabID
@@ -653,6 +655,7 @@ private final class GitBranchPaletteObservation {
         || followedTabID != other.followedTabID
         || modelID != other.modelID
         || revision != other.revision
+        || scopeData != other.scopeData
     }
   }
 
@@ -681,6 +684,7 @@ private final class GitBranchPaletteObservation {
       guard let runtime = runtimeReference.runtime else { return }
       _ = runtime.gitFocusedRepoRuntimeStore.followedWorkspaceTabID
       _ = trackedModel?.branchPaletteRevision
+      _ = trackedModel?.scopeData
     } onChange: {
       Task { @MainActor [self] in
         let currentValue = value(model: currentModel())
@@ -718,7 +722,8 @@ private final class GitBranchPaletteObservation {
       followedTabID: runtimeReference.runtime?
         .gitFocusedRepoRuntimeStore.followedWorkspaceTabID,
       modelID: model.map(ObjectIdentifier.init),
-      revision: model?.branchPaletteRevision
+      revision: model?.branchPaletteRevision,
+      scopeData: model?.scopeData
     )
   }
 }

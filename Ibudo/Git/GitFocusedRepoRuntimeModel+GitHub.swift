@@ -34,5 +34,6 @@ extension GitFocusedRepoRuntimeModel {
       supportsCurrentBranchFilter: supportsCurrentBranchFilter, supportsOwnerRecovery: supportsOwnerRecovery,
       remoteAvailable: remoteAvailable, accessFailure: accessFailure)
     panelPresentationRevision += 1
+    scopeData.revision += 1
   }
 }
