@@ -34,7 +34,8 @@ struct GitPanelNativeDiffList: View {
     return model.sections.flatMap(\.rows).filter { paths.contains($0.path) }.sorted { $0.path < $1.path }
   }
 
-  private var displaysFileTree: Bool { showsFileTree && fitsFileTree }
+  // `showsCommitControls` is false only while Git is unavailable; the tree has nothing to list then.
+  private var displaysFileTree: Bool { showsFileTree && fitsFileTree && model.showsCommitControls }
 
   private var displayedRows: [GitPanelChangeRow] { displayedRows(in: rows) }
 

@@ -40,7 +40,8 @@ struct GitSidebarCapturedDiffList: View {
     }
   }
 
-  private var displaysFileTree: Bool { showsFileTree && fitsFileTree }
+  // `showsCommitControls` is false only while Git is unavailable; the tree has nothing to list then.
+  private var displaysFileTree: Bool { showsFileTree && fitsFileTree && model.showsCommitControls }
 
   var body: some View {
     let rows = state.paths.compactMap { state.files(at: $0).first.map(GitPanelChangeRow.readOnly) }
