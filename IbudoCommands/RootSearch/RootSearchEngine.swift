@@ -2,7 +2,7 @@ import Foundation
 import IbudoCore
 
 public struct RootSearchEngine: Sendable {
-  private static let recentSectionLimit = 3
+  private static let recentSectionLimit = 5
 
   public init() {}
 
@@ -136,7 +136,7 @@ public struct RootSearchEngine: Sendable {
     }
 
     if !currentSurfaceRows.isEmpty {
-      sections.append(RootSearchSection(title: "Current Surface", rows: currentSurfaceRows))
+      sections.append(RootSearchSection(title: "Pane", rows: currentSurfaceRows))
       remaining -= currentSurfaceRows.count
     }
 

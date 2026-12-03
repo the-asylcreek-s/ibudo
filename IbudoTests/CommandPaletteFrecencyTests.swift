@@ -44,7 +44,7 @@ final class CommandPaletteFrecencyTests: XCTestCase {
   private func item(_ kind: RootSearchResultKind) -> RootSearchRow {
     RootSearchRow(
       id: "item:zulu", kind: kind, title: "Zulu", subtitle: nil,
-      category: "Test", typeLabel: "Test", actionID: nil, shortcutLabel: nil,
+      category: "Test", typeLabel: "Test", actionID: nil,
       primaryAction: RootSearchAction(title: "Open", actionID: "test.open", enabled: true),
       secondaryActions: [RootSearchAction(title: "Copy", actionID: "test.copy", enabled: true)])
   }

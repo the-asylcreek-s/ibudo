@@ -78,7 +78,6 @@ final class CommandPaletteOverlayTests: XCTestCase {
       typeLabel: RootSearchResultKind.gitBranch.typeLabel,
       actionID: nil,
       context: .gitPanel,
-      shortcutLabel: nil,
       primaryAction: RootSearchAction(
         title: "Unavailable",
         actionID: nil,
@@ -586,7 +585,6 @@ final class CommandPaletteOverlayTests: XCTestCase {
       typeLabel: RootSearchResultKind.snippet.typeLabel,
       actionID: nil,
       context: .workspace,
-      shortcutLabel: nil,
       primaryAction: RootSearchAction(title: "Paste", actionID: "snippet.paste", enabled: true),
       secondaryActions: [
         RootSearchAction(title: "Paste", actionID: "snippet.paste", enabled: true),

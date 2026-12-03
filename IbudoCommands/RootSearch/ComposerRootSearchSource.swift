@@ -13,10 +13,10 @@ public struct ComposerRootSearchSource: Sendable {
         "workspace_tab_id": .string(tabID.rawValue), "comment_id": .string(comment.id.rawValue),
       ]
       return RootSearchRow(
-        id: "composer-comment:\(tabID.rawValue):\(comment.id.rawValue)", kind: .action,
+        id: "composer-comment:\(tabID.rawValue):\(comment.id.rawValue)", kind: .comment,
         title: comment.commentText, subtitle: "\(comment.displayPath), \(comment.lineRange.label)",
-        category: "Composer", typeLabel: "Comment", actionID: nil, context: .workspaceTab,
-        shortcutLabel: nil,
+        category: "Composer", typeLabel: RootSearchResultKind.comment.typeLabel, actionID: nil,
+        context: .workspaceTab,
         primaryAction: RootSearchAction(
           title: "Open Source", actionID: "composer.comment.open", payload: payload,
           enabled: sourceAvailable(comment)),

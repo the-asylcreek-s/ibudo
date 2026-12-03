@@ -68,7 +68,7 @@ struct LocalControlReadSwiftPMTests {
       title: "New Tab", actionID: "workspace_tab.create", enabled: true)
     let row = RootSearchRow(
       id: "readme", kind: .file, title: "README.md", subtitle: nil, category: "Files",
-      typeLabel: "File", actionID: action.actionID, shortcutLabel: nil, primaryAction: action,
+      typeLabel: "File", actionID: action.actionID, primaryAction: action,
       secondaryActions: [])
     let engine = RootSearchEngine()
     let ranked = engine.search("readme", rows: [row], usage: [:], context: .empty, limit: 1)
@@ -129,7 +129,7 @@ struct LocalControlReadSwiftPMTests {
     #expect(LocalControlActionAllowlist.allows(actionID: id, registry: registry))
     let row = RootSearchRow(
       id: "action:workspace.delete", kind: .action, title: "Delete Workspace", subtitle: nil,
-      category: "Workspace", typeLabel: "Command", actionID: id, shortcutLabel: nil,
+      category: "Workspace", typeLabel: "Command", actionID: id,
       primaryAction: RootSearchAction(title: "Delete Workspace", actionID: id, enabled: true),
       secondaryActions: [])
     let data = LocalControlReadProjection.searchResults([row], registry: registry) { _ in

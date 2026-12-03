@@ -376,7 +376,6 @@ final class CommandPaletteControllerTests: XCTestCase {
       typeLabel: "Branch",
       actionID: nil,
       context: .gitPanel,
-      shortcutLabel: nil,
       primaryAction: RootSearchAction(
         title: "Unavailable",
         actionID: nil,
@@ -432,7 +431,6 @@ final class CommandPaletteControllerTests: XCTestCase {
       typeLabel: "Branch",
       actionID: nil,
       context: .gitPanel,
-      shortcutLabel: nil,
       primaryAction: RootSearchAction(
         title: "Switch Branch",
         actionID: "git.switch_branch",
@@ -474,7 +472,6 @@ final class CommandPaletteControllerTests: XCTestCase {
       typeLabel: "Branch",
       actionID: nil,
       context: .gitPanel,
-      shortcutLabel: nil,
       primaryAction: RootSearchAction(
         title: "Unavailable",
         actionID: nil,
@@ -922,7 +919,6 @@ final class CommandPaletteControllerTests: XCTestCase {
       typeLabel: RootSearchResultKind.action.typeLabel,
       actionID: nil,
       context: .workspace,
-      shortcutLabel: nil,
       primaryAction: RootSearchAction(title: "Open Command", actionID: nil, enabled: false),
       secondaryActions: [
         RootSearchAction(title: "Actions", actionID: nil, enabled: false)
@@ -941,7 +937,6 @@ final class CommandPaletteControllerTests: XCTestCase {
       typeLabel: RootSearchResultKind.snippet.typeLabel,
       actionID: nil,
       context: .workspace,
-      shortcutLabel: nil,
       primaryAction: RootSearchAction(title: "Paste", actionID: nil, enabled: false),
       secondaryActions: [
         RootSearchAction(

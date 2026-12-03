@@ -169,7 +169,6 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
         id: "github:\(graph.serverID):\(target)", kind: .action,
         title: "#\(summary.id.number) \(summary.title)", subtitle: "Pull request",
         category: "GitHub", typeLabel: "Pull Request", actionID: action, context: .gitPanel,
-        shortcutLabel: nil,
         primaryAction: RootSearchAction(title: "Open", actionID: action, payload: payload, enabled: true),
         secondaryActions: [])
     }
@@ -478,7 +477,6 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
         category: "Server",
         typeLabel: "Server",
         actionID: nil,
-        shortcutLabel: nil,
         primaryAction: RootSearchAction(
           title: verb,
           actionID: actionID,
@@ -495,7 +493,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
         RootSearchRow(
           id: "workspace:\(section.id):\(workspace.id.rawValue)",
           kind: .action, title: "Switch to \(workspace.name)", subtitle: "Workspace on \(section.name)",
-          category: "Workspace", typeLabel: "Workspace", actionID: nil, shortcutLabel: nil,
+          category: "Workspace", typeLabel: "Workspace", actionID: nil,
           primaryAction: RootSearchAction(
             title: "Switch", actionID: "workspace.select",
             payload: ["workspace_id": .string(workspace.id.rawValue), "server": .string(section.id)],

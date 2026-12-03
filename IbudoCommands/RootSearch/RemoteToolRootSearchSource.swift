@@ -91,7 +91,6 @@ public struct RemoteToolRootSearchSource: Sendable {
       id: "remote-tool:\(registration.registrationID):\(suffix)", kind: kind,
       title: title, subtitle: subtitle, category: ActionCategory.terminal.rawValue,
       typeLabel: kind.typeLabel, actionID: nil, context: .terminalPane,
-      shortcutLabel: nil,
       primaryAction: nvimActions?.primary ?? RootSearchAction(
         title: "Switch", actionID: actionID, payload: payload, enabled: true),
       secondaryActions: nvimActions?.splits ?? [], searchableText: searchableText ?? title,

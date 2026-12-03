@@ -226,7 +226,7 @@ extension CommandPaletteRootSearchEvaluatorTests {
     let action = RootSearchRowFixture.action(actionID: "test.file").primaryAction
     let file = RootSearchRow(
       id: "file", kind: .file, title: "branch.swift", subtitle: nil, category: "Files",
-      typeLabel: "File", actionID: nil, shortcutLabel: nil,
+      typeLabel: "File", actionID: nil,
       primaryAction: action, secondaryActions: [])
     _ = sources.begin(context: context, identity: identity)
     sources.branches = snapshot

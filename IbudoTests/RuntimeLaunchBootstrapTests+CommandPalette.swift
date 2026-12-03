@@ -623,7 +623,7 @@ extension RuntimeLaunchBootstrapTests {
     )
 
     let currentSurfaceRows =
-      result.sections.first { $0.title == "Current Surface" }?.rows ?? []
+      result.sections.first { $0.title == "Pane" }?.rows ?? []
     XCTAssertEqual(currentSurfaceRows.map { $0.actionID?.rawValue }, ["composer.expand"])
     XCTAssertFalse(
       result.sections.flatMap { $0.rows }.contains { $0.actionID?.rawValue == "pane.close" }

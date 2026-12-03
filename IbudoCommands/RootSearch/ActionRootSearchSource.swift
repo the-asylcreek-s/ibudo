@@ -3,27 +3,27 @@ import IbudoCore
 
 public struct ActionRootSearchSource: Sendable {
   private let descriptors: [ActionDescriptor]
-  private let shortcutLabel: @Sendable (ActionRequest) -> String?
+  private let shortcut: @Sendable (ActionRequest) -> ShortcutDisplay?
   private let availability:
     (@Sendable (ActionRequest, ActionContextSnapshot) -> ActionAvailability)?
 
   public init(
     registry: ActionRegistry,
-    shortcutLabels: [ActionID: String],
+    shortcutLabels: [ActionID: ShortcutDisplay],
     availability: (@Sendable (ActionRequest, ActionContextSnapshot) -> ActionAvailability)? = nil
   ) {
     descriptors = registry.allDescriptors()
-    shortcutLabel = { request in shortcutLabels[request.id] }
+    shortcut = { request in shortcutLabels[request.id] }
     self.availability = availability
   }
 
   public init(
     registry: ActionRegistry,
-    shortcutLabel: @escaping @Sendable (ActionRequest) -> String?,
+    shortcut: @escaping @Sendable (ActionRequest) -> ShortcutDisplay?,
     availability: (@Sendable (ActionRequest, ActionContextSnapshot) -> ActionAvailability)? = nil
   ) {
     descriptors = registry.allDescriptors()
-    self.shortcutLabel = shortcutLabel
+    self.shortcut = shortcut
     self.availability = availability
   }
 
@@ -67,10 +67,11 @@ public struct ActionRootSearchSource: Sendable {
         typeLabel: RootSearchResultKind.action.typeLabel,
         actionID: descriptor.id,
         context: descriptor.context,
-        shortcutLabel: shortcutLabel(request),
+        shortcut: shortcut(request),
         primaryAction: RootSearchAction(
           title: "Open Command", actionID: descriptor.id, enabled: true),
-        secondaryActions: [RootSearchAction(title: "Actions", actionID: nil, enabled: false)]
+        secondaryActions: [RootSearchAction(title: "Actions", actionID: nil, enabled: false)],
+        actionCategory: descriptor.category
       )
     }
   }

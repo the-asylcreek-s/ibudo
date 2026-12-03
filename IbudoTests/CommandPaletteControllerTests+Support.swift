@@ -26,7 +26,6 @@ extension CommandPaletteControllerTests {
       typeLabel: RootSearchResultKind.snippet.typeLabel,
       actionID: nil,
       context: .workspace,
-      shortcutLabel: nil,
       primaryAction: RootSearchAction(
         title: "Paste",
         actionID: "snippet.paste",

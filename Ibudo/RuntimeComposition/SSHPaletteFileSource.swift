@@ -131,7 +131,7 @@ enum SSHPaletteFileSource {
     let row = RootSearchRow(
       id: "ssh-file:\(target.paneContentID.rawValue):\(path)", kind: .file, title: name,
       subtitle: path,
-      category: "Files", typeLabel: "File", actionID: nil, shortcutLabel: nil,
+      category: "Files", typeLabel: "File", actionID: nil,
       primaryAction: preview, secondaryActions: actions)
     let match = RootSearchFuzzy.match(query: query.normalized, row: row)
     return row.scored(match?.score ?? 0, matchedRanges: match?.ranges ?? [])

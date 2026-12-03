@@ -128,7 +128,6 @@ public struct FileSearchRootSearchSource: Sendable {
           typeLabel: RootSearchResultKind.file.typeLabel,
           actionID: nil,
           context: .workspaceTab,
-          shortcutLabel: nil,
           primaryAction: primaryAction,
           secondaryActions: secondaryActions,
           searchableText: "\(record.basename) \(record.relativePath)",

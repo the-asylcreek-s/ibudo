@@ -174,7 +174,6 @@ extension CommandPaletteControllerTests {
       typeLabel: "Branch",
       actionID: nil,
       context: .gitPanel,
-      shortcutLabel: nil,
       primaryAction: RootSearchAction(
         title: "Unavailable",
         actionID: nil,

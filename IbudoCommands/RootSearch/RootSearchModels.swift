@@ -48,6 +48,7 @@ public enum RootSearchResultKind: Equatable, Sendable {
   case gitBranch
   case recentLocation
   case diagnostic
+  case comment
 
   public var typeLabel: String {
     switch self {
@@ -67,6 +68,8 @@ public enum RootSearchResultKind: Equatable, Sendable {
       "Recent"
     case .diagnostic:
       "Diagnostic"
+    case .comment:
+      "Comment"
     }
   }
 }
@@ -110,7 +113,9 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
   public let typeLabel: String
   public let actionID: ActionID?
   public let context: ActionContext
-  public let shortcutLabel: String?
+  public let shortcut: ShortcutDisplay?
+  /// Set only by `ActionRootSearchSource`; the row view uses it for the icon and hides the subtitle.
+  public let actionCategory: ActionCategory?
   public let primaryAction: RootSearchAction
   public let secondaryActions: [RootSearchAction]
   public let score: Int
@@ -129,13 +134,14 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
     typeLabel: String,
     actionID: ActionID?,
     context: ActionContext = .workspace,
-    shortcutLabel: String?,
+    shortcut: ShortcutDisplay? = nil,
     primaryAction: RootSearchAction,
     secondaryActions: [RootSearchAction],
     score: Int = 0,
     matchedRanges: [RootSearchMatchRange] = [],
     searchableText: String? = nil,
-    usageID: ActionID? = nil
+    usageID: ActionID? = nil,
+    actionCategory: ActionCategory? = nil
   ) {
     let searchableTitle = title.lowercased()
     let searchableSubtitle = subtitle?.lowercased() ?? ""
@@ -157,7 +163,7 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
       typeLabel: typeLabel,
       actionID: actionID,
       context: context,
-      shortcutLabel: shortcutLabel,
+      shortcut: shortcut,
       primaryAction: primaryAction,
       secondaryActions: secondaryActions,
       score: score,
@@ -168,7 +174,8 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
       // File rows are ranked by path; a "file" group word would match every candidate.
       searchableGroups: kind == .file
         ? [] : Self.searchableGroups(typeLabel: typeLabel, category: category),
-      usageID: usageID ?? actionID ?? Self.itemUsageID(id)
+      usageID: usageID ?? actionID ?? Self.itemUsageID(id),
+      actionCategory: actionCategory
     )
   }
 
@@ -195,7 +202,7 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
     typeLabel: String,
     actionID: ActionID?,
     context: ActionContext,
-    shortcutLabel: String?,
+    shortcut: ShortcutDisplay?,
     primaryAction: RootSearchAction,
     secondaryActions: [RootSearchAction],
     score: Int,
@@ -204,7 +211,8 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
     searchableActionID: String,
     searchableHaystack: String,
     searchableGroups: [String],
-    usageID: ActionID
+    usageID: ActionID,
+    actionCategory: ActionCategory?
   ) {
     self.id = id
     self.usageID = usageID
@@ -215,7 +223,8 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
     self.typeLabel = typeLabel
     self.actionID = actionID
     self.context = context
-    self.shortcutLabel = shortcutLabel
+    self.shortcut = shortcut
+    self.actionCategory = actionCategory
     self.primaryAction = primaryAction
     self.secondaryActions = secondaryActions
     self.score = score
@@ -252,7 +261,7 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
       typeLabel: typeLabel,
       actionID: actionID,
       context: context,
-      shortcutLabel: shortcutLabel,
+      shortcut: shortcut,
       primaryAction: primaryAction,
       secondaryActions: secondaryActions,
       score: score,
@@ -261,7 +270,8 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
       searchableActionID: searchableActionID,
       searchableHaystack: searchableHaystack,
       searchableGroups: searchableGroups,
-      usageID: usageID
+      usageID: usageID,
+      actionCategory: actionCategory
     )
   }
 }
