@@ -270,6 +270,7 @@ public struct CommandPaletteOverlay: View {
     ZStack { paletteContent }
       .background(CommandPaletteKeyboardHost(controller: controller, hints: hints))
       .onChange(of: controller.isOpen) { hints.reset() }
+      .onChange(of: controller.isActionListOpen) { hints.reset() }
   }
 
   private var hints: CommandPaletteNumberHints { .shared }
@@ -481,7 +482,7 @@ private struct CommandPalettePanel: View {
 
       Divider()
 
-      CommandPaletteRows(model: controller.renderModel, showsNumberHints: hints.isVisible) { indexedRow in
+      CommandPaletteRows(model: controller.renderModel, showsNumberHints: hints.isVisible && !controller.isActionListOpen) { indexedRow in
         controller.runRow(at: indexedRow.index, renderedRowID: indexedRow.id)
       }
     }

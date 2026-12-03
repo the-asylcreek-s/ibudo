@@ -77,6 +77,39 @@ final class CommandPaletteRowShortcutTests: XCTestCase {
     return nil
   }
 
+  func testPaletteKeyConsumedByAppShortcutMonitorHidesNumberHints() throws {
+    let controller = CommandPaletteController(
+      searchRows: { _ in [] },
+      dispatch: { request, _ in .succeeded(ActionDispatchReceipt(actionID: request.id)) },
+      recordUsage: { _ in }
+    )
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    window.contentView = NSHostingView(rootView: CommandPaletteOverlay(controller: controller))
+    controller.open(context: ActionContextSnapshot())
+    RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    let hints = CommandPaletteNumberHints.shared
+    CommandPaletteNumberHints.configureShared(delayMilliseconds: 0)
+    defer {
+      CommandPaletteNumberHints.configureShared(delayMilliseconds: 300)
+      hints.reset()
+    }
+    hints.modifiersChanged(commandOnly: true)
+    XCTAssertTrue(hints.isVisible)
+    let event = try XCTUnwrap(
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: .command,
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, characters: "a", charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0))
+
+    XCTAssertNil(AppShortcutMonitor { _, _ in .handled(.commandPalette) }.handle(event))
+
+    XCTAssertFalse(hints.isVisible)
+  }
+
   func testActionListFieldConsumesCommandDigits() throws {
     let field = CommandPaletteActionListNSTextField()
     XCTAssertTrue(field.performKeyEquivalent(with: try key("3", code: 20, modifiers: .command)))

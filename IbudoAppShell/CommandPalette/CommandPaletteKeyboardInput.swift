@@ -100,6 +100,7 @@ final class CommandPaletteKeyboardHostView: NSView {
     guard let window else {
       outsideInteraction.remove()
       modifierMonitor.remove()
+      hints?.reset()
       return
     }
     if let hints {

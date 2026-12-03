@@ -35,10 +35,10 @@ public final class CommandPaletteNumberHints {
       isVisible = true
       return
     }
-    timer = Task { [delay, sleep] in
+    timer = Task { [weak self, delay, sleep] in
       try? await sleep(delay)
       guard !Task.isCancelled else { return }
-      isVisible = true
+      self?.isVisible = true
     }
   }
 
@@ -52,7 +52,7 @@ public final class CommandPaletteNumberHints {
   func waitForTimerForTesting() async { await timer?.value }
 }
 
-/// Feeds the hints state from one local monitor, active only while the palette is open.
+/// Feeds ⌘ holds into the hints state while the palette is open; key presses arrive via `AppShortcutMonitor`.
 @MainActor
 final class CommandPaletteModifierMonitor {
   private var monitor: Any?
@@ -62,19 +62,13 @@ final class CommandPaletteModifierMonitor {
     window: NSWindow, hints: CommandPaletteNumberHints, isOpen: @escaping @MainActor () -> Bool
   ) {
     remove()
-    monitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown]) {
-      [weak window] event in
-      let type = event.type
+    // Key presses hide the hints from `AppShortcutMonitor`, which consumes palette keys first.
+    monitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak window] event in
       let flags = event.modifierFlags
-      let inWindow = event.window === window
+      guard let window, event.window === window else { return event }
       MainActor.assumeIsolated {
-        guard inWindow else { return }
         guard isOpen() else { return hints.reset() }
-        if type == .keyDown {
-          hints.keyDown()
-        } else {
-          hints.modifiersChanged(commandOnly: Self.isCommandOnly(flags))
-        }
+        hints.modifiersChanged(commandOnly: Self.isCommandOnly(flags))
       }
       return event
     }
