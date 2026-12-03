@@ -4,8 +4,8 @@ import IbudoCore
 public enum ActionContextDeriver {
   public static func activeContexts(for context: ActionContextSnapshot) -> [ActionContext] {
     var contexts: [ActionContext] = []
-    let paneKind =
-      context.keyboardOwnerPane?.kind == .browser ? .browser : context.selectedOrCurrentPane?.kind
+    // Same target rule as pane action dispatch: the keyboard owner first, else the selected pane.
+    let paneKind = (context.keyboardOwnerPane ?? context.selectedOrCurrentPane)?.kind
     appendPaneContext(from: paneKind, to: &contexts)
     appendPanelContext(from: context.activePanelMode, to: &contexts)
     if context.workspaceTab != nil {

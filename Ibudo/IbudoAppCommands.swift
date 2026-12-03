@@ -425,6 +425,7 @@ import SwiftUI
         return
       }
       let context = AppShellRouteContextProvider.currentActionContext()
+      guard !Self.isUnfocusedBrowserMenuAction(item.actionID, context: context) else { return }
       let request: ActionRequest
       switch item.actionID {
       case "pane.rename":
@@ -508,12 +509,20 @@ import SwiftUI
       )
     }
 
+    /// Browser menu items, and so their key equivalents, act only on a browser pane with keyboard
+    /// focus. Pane actions fall back to the selected pane, which would let ⌘R typed in the composer
+    /// reload a browser pane that is merely selected.
+    static func isUnfocusedBrowserMenuAction(_ actionID: ActionID, context: ActionContextSnapshot) -> Bool {
+      actionID.rawValue.hasPrefix("browser.") && context.keyboardOwnerPane?.kind != .browser
+    }
+
     static func isViewMenuActionAvailable(
       _ item: AppShellViewMenuDescriptor.Item,
       runtime: CommandRoutingRuntime,
       context: ActionContextSnapshot
     ) -> Bool {
-      runtime.dispatcher.canDispatch(
+      guard !isUnfocusedBrowserMenuAction(item.actionID, context: context) else { return false }
+      return runtime.dispatcher.canDispatch(
         viewMenuActionRequest(for: item, context: context),
         context: context
       )
@@ -528,7 +537,12 @@ import SwiftUI
       confirmAction: CommandRoutingConfirmationRequester = { _, _, _ in false },
       postDispatchObserver: ActionPostDispatchObserver? = nil
     ) -> ActionDispatchResult {
-      dispatchViewMenuAction(
+      if isUnfocusedBrowserMenuAction(item.actionID, context: context) {
+        return .unavailable(
+          ActionUnavailable(
+            reason: "Focus a browser pane first.", diagnosticCode: "browser_target_missing"))
+      }
+      return dispatchViewMenuAction(
         viewMenuActionRequest(for: item, context: context),
         context: context,
         runtime: runtime,

@@ -870,7 +870,7 @@ extension RuntimeLaunchBootstrap {
       guard
         paneActionIDs.contains(request.id),
         let workspaceTabID = context.workspaceTab?.id,
-        let pane = context.keyboardOwnerPane,
+        let pane = context.keyboardOwnerPane ?? context.selectedOrCurrentPane,
         pane.kind == .browser
       else {
         return [:]
