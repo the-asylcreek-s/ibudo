@@ -1,0 +1,133 @@
+import Foundation
+import IbudoCore
+
+/// What the palette can currently search; derived cheaply from the captured context.
+public struct PaletteScopeFacts: Equatable, Sendable {
+  public var hasRepository: Bool
+  public var hasFileSource: Bool
+
+  public init(hasRepository: Bool = false, hasFileSource: Bool = false) {
+    self.hasRepository = hasRepository
+    self.hasFileSource = hasFileSource
+  }
+}
+
+/// A palette step that narrows the list to one existing row source.
+/// Adding a scope is one entry in `PaletteScopes.all` plus its keymap action.
+public struct PaletteScope: Sendable, Identifiable {
+  public let id: String
+  public let title: String
+  public let symbol: String
+  public let actionID: ActionID
+  /// Row kinds this scope shows; the sources that produce them are the existing ones.
+  public let kinds: Set<RootSearchResultKind>
+  public let placeholder: String
+  public let emptyText: String
+  /// Nil when the scope has data; otherwise why it has none.
+  public let unavailableReason: @Sendable (PaletteScopeFacts) -> String?
+
+  public init(
+    id: String, title: String, symbol: String, actionID: ActionID,
+    kinds: Set<RootSearchResultKind>, placeholder: String, emptyText: String,
+    unavailableReason: @escaping @Sendable (PaletteScopeFacts) -> String?
+  ) {
+    self.id = id
+    self.title = title
+    self.symbol = symbol
+    self.actionID = actionID
+    self.kinds = kinds
+    self.placeholder = placeholder
+    self.emptyText = emptyText
+    self.unavailableReason = unavailableReason
+  }
+
+  /// The empty list's text: the reason there is no data, else the scope's own empty text.
+  public func emptyMessage(_ facts: PaletteScopeFacts) -> String {
+    unavailableReason(facts) ?? emptyText
+  }
+}
+
+public enum PaletteScopes {
+  /// Registry order is the order of scope rows when several match.
+  public static let all: [PaletteScope] = [
+    PaletteScope(
+      id: "files", title: "Files", symbol: "doc", actionID: "palette.scope.files",
+      kinds: [.file], placeholder: "Search files…", emptyText: "No matching files",
+      unavailableReason: { $0.hasFileSource ? nil : "No folder to search" }),
+    PaletteScope(
+      id: "commands", title: "Commands", symbol: "command", actionID: "palette.scope.commands",
+      kinds: [.action], placeholder: "Search commands…", emptyText: "No matching commands",
+      unavailableReason: { _ in nil }),
+    PaletteScope(
+      id: "branches", title: "Branches", symbol: "arrow.triangle.branch",
+      actionID: "palette.scope.branches", kinds: [.gitBranch],
+      placeholder: "Search branches…", emptyText: "No matching branches",
+      unavailableReason: { $0.hasRepository ? nil : "Not in a git repository" }),
+  ]
+
+  public static func scope(id: String) -> PaletteScope? {
+    all.first { $0.id == id }
+  }
+
+  public static func scope(actionID: ActionID) -> PaletteScope? {
+    all.first { $0.actionID == actionID }
+  }
+
+  public static func isScopeAction(_ actionID: ActionID) -> Bool {
+    scope(actionID: actionID) != nil
+  }
+
+  /// Scope rows whose name starts with the query (two characters minimum), registry order.
+  /// Scopes without data get no row.
+  public static func rows(matching query: RootSearchQuery, facts: PaletteScopeFacts)
+    -> [RootSearchRow]
+  {
+    let normalized = query.normalized
+    guard normalized.count >= 2 else { return [] }
+    return all.filter {
+      $0.title.lowercased().hasPrefix(normalized) && $0.unavailableReason(facts) == nil
+    }.map(row)
+  }
+
+  private static func row(_ scope: PaletteScope) -> RootSearchRow {
+    RootSearchRow(
+      id: "scope:\(scope.id)", kind: .scope, title: scope.title,
+      subtitle: "Search only \(scope.title.lowercased())", category: "Scopes",
+      typeLabel: RootSearchResultKind.scope.typeLabel, actionID: nil,
+      primaryAction: RootSearchAction(
+        title: "Search \(scope.title)", actionID: scope.actionID, enabled: true),
+      secondaryActions: [])
+  }
+}
+
+/// Generic enter / back state for palette steps. Knows nothing about what a scope searches.
+public struct PaletteStepState: Equatable, Sendable {
+  public private(set) var scopeID: String?
+  public private(set) var openedByBinding = false
+  private var restoredQuery = ""
+
+  public init() {}
+
+  public var scope: PaletteScope? { scopeID.flatMap(PaletteScopes.scope(id:)) }
+
+  /// Esc backs out of a scope entered from the list; a binding-opened scope closes instead.
+  public var escapeBacksOut: Bool { scopeID != nil && !openedByBinding }
+
+  /// `query` is what the root list showed; back restores it. A binding has no root query.
+  public mutating func enter(_ scope: PaletteScope, from query: String, byBinding: Bool = false) {
+    scopeID = scope.id
+    openedByBinding = byBinding
+    restoredQuery = byBinding ? "" : query
+  }
+
+  /// Leaves the scope and returns the root query to show.
+  public mutating func back() -> String {
+    let query = restoredQuery
+    self = PaletteStepState()
+    return query
+  }
+
+  public mutating func reset() {
+    self = PaletteStepState()
+  }
+}

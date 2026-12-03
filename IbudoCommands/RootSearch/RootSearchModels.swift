@@ -49,9 +49,12 @@ public enum RootSearchResultKind: Equatable, Sendable {
   case recentLocation
   case diagnostic
   case comment
+  case scope
 
   public var typeLabel: String {
     switch self {
+    case .scope:
+      "Scope"
     case .action:
       "Command"
     case .snippet:
@@ -280,11 +283,16 @@ public struct RootSearchSection: Equatable, Sendable {
   public let title: String
   public let rows: [RootSearchRow]
   public let note: String?
+  /// Shown in the list body when no rows are shown at all; unlike `note` it is not an alert.
+  public let emptyMessage: String?
 
-  public init(title: String, rows: [RootSearchRow], note: String? = nil) {
+  public init(
+    title: String, rows: [RootSearchRow], note: String? = nil, emptyMessage: String? = nil
+  ) {
     self.title = title
     self.rows = rows
     self.note = note
+    self.emptyMessage = emptyMessage
   }
 }
 

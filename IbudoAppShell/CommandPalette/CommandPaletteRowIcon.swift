@@ -14,6 +14,8 @@ enum CommandPaletteRowIcon {
     case .pane: "rectangle.split.2x1"
     case .recentLocation: "clock"
     case .diagnostic: "stethoscope"
+    case .scope:
+      row.primaryAction.actionID.flatMap(PaletteScopes.scope(actionID:))?.symbol ?? "magnifyingglass"
     case .action:
       actionID(of: row).flatMap(overrideSymbol(for:))
         ?? (isDiffAction(row)
@@ -38,7 +40,7 @@ enum CommandPaletteRowIcon {
     case .file: Color(hex: IbudoTheme.paletteHex(at: 12))
     case .gitBranch: IbudoTheme.orange
     case .comment: Color(hex: IbudoTheme.paletteHex(at: 13))
-    case .action, .snippet, .pane, .recentLocation, .diagnostic: nil
+    case .action, .snippet, .pane, .recentLocation, .diagnostic, .scope: nil
     }
   }
 

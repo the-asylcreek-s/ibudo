@@ -37,6 +37,11 @@ public struct ActionRootSearchSource: Sendable {
         return nil
       }
 
+      // Scopes get their own rows, which appear only when they have data.
+      guard !PaletteScopes.isScopeAction(descriptor.id) else {
+        return nil
+      }
+
       guard context.activeContexts.isEmpty || context.activeContexts.contains(descriptor.context)
       else {
         return nil
