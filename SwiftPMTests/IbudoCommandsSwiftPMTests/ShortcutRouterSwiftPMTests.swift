@@ -618,6 +618,19 @@ struct ShortcutRouterSwiftPMTests {
     }
   }
 
+  @Test(arguments: ["tab", "shift-tab"])
+  func paletteDeliversTabToFocusedInputAndTrapsItOtherwise(shortcut: String) throws {
+    let event = ShortcutKeyEvent(shortcut: Shortcut(shortcut), isTextInput: false)
+    expectEqual(
+      try defaultRouter().route(event, context: .paletteOpenInputFocused),
+      .nativeInputPassthrough
+    )
+    expectEqual(
+      try defaultRouter().route(event, context: .paletteOpen),
+      .handled(.commandPalette)
+    )
+  }
+
   @Test
   func paletteStateConsumesTextInputWhenInputIsNotYetFocused() throws {
     expectEqual(
@@ -660,7 +673,7 @@ struct ShortcutRouterSwiftPMTests {
     let router = try defaultRouter()
     for context in [ShortcutRouteContext.paletteOpen, .paletteOpenInputFocused] {
       for shortcut in ["cmd-p", "cmd-,", "cmd-t", "cmd-w", "cmd-return",
-        "cmd-r", "tab", "shift-tab", "cmd-shift-p"] {
+        "cmd-r", "cmd-shift-p"] {
         expectEqual(router.route(ShortcutKeyEvent(shortcut: Shortcut(shortcut), isTextInput: false),
           context: context), .handled(.commandPalette), shortcut)
       }

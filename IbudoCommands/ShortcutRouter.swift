@@ -227,7 +227,8 @@ public struct ShortcutRouter: Sendable {
         return .nativeInputPassthrough
       }
       if event.shortcut == Shortcut("tab") || event.shortcut == Shortcut("shift-tab") {
-        return .handled(.commandPalette)
+        // The focused search field enters a highlighted scope on Tab and swallows shift-Tab.
+        return context.nativeTextInputFocused ? .nativeInputPassthrough : .handled(.commandPalette)
       }
       if context.nativeTextInputFocused
         && (event.isTextInput
