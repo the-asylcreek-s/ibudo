@@ -39,6 +39,8 @@ struct EffectiveShortcutMapSwiftPMTests {
     expectEqual(result.conflictDiagnostics, [])
     for (key, actionID) in [
       ("f", "palette.scope.files"), ("c", "palette.scope.commands"), ("b", "palette.scope.branches"),
+      ("r", "palette.scope.pull_requests"), ("s", "palette.scope.stash"),
+      ("l", "palette.scope.history"), ("o", "palette.scope.remotes"),
     ] {
       expectEqual(
         result.map.leaderBinding(for: LeaderSequence(keys: ["f", key]), in: .workspace)?.actionID,

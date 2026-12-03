@@ -8,7 +8,9 @@ extension IbudoKeymap {
     let lastWorkspace = entries.lastIndex { $0.context == .workspace } ?? entries.endIndex - 1
     entries.insert(
       contentsOf: [("f", "palette.scope.files"), ("c", "palette.scope.commands"),
-        ("b", "palette.scope.branches")
+        ("b", "palette.scope.branches"), ("r", "palette.scope.pull_requests"),
+        ("s", "palette.scope.stash"), ("l", "palette.scope.history"),
+        ("o", "palette.scope.remotes"),
       ].map { key, action in
         .leader(
           LeaderKeymapBinding(

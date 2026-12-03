@@ -44,6 +44,10 @@ A scope narrows the command palette to one kind of result. Typing the start of a
 | `palette.scope.files` | Files |
 | `palette.scope.commands` | Commands |
 | `palette.scope.branches` | Branches |
+| `palette.scope.pull_requests` | Pull requests |
+| `palette.scope.stash` | Stash |
+| `palette.scope.history` | Git history |
+| `palette.scope.remotes` | Remotes |
 
 New keymap files bind them under a `Find` leader group. Esc closes a palette opened this way. Existing keymap files are not changed; add the lines you want:
 
@@ -51,10 +55,14 @@ New keymap files bind them under a `Find` leader group. Esc closes a palette ope
 "<leader> f": { "group": "Find" },
 "<leader> f f": "palette.scope.files",
 "<leader> f c": "palette.scope.commands",
-"<leader> f b": "palette.scope.branches"
+"<leader> f b": "palette.scope.branches",
+"<leader> f r": "palette.scope.pull_requests",
+"<leader> f s": "palette.scope.stash",
+"<leader> f l": "palette.scope.history",
+"<leader> f o": "palette.scope.remotes"
 ```
 
-A scope without data has no row, but its binding still opens it and the empty list says why (for example, Branches outside a git repository).
+A scope without data has no row, but its binding still opens it and the empty list says why (for example, Branches outside a git repository). Pull requests, Stash and Git history load their data when you enter them, and show "Loading…" until it arrives.
 
 ## Existing files
 
