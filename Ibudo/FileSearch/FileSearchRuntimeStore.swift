@@ -277,17 +277,19 @@ final class FileSearchRuntimeStore {
     }
   }
 
-  /// Asks for the selected tab's index: a search needs it. Idempotent; a root that already has
-  /// a usable index, or a scan in flight, is left alone.
+  /// Asks for the selected tab's index: a search needs it. Only the first request for a root
+  /// scans; later ones are left to reconcile and the file watcher. A repeat scan on every search
+  /// would loop for a root that stays unavailable: each scan changes the status, which refreshes
+  /// the palette, which searches again.
   func requestIndex(tabID: WorkspaceTabID) {
     guard selectedWorkspaceTabID == tabID, let model = models[tabID], model.isRootActive,
       let root = model.rootIdentity
     else {
       return
     }
-    wantedRoots.insert(WantedRoot(root))
     // Reconcile starts the scan itself once the snapshot is published.
-    guard !snapshotReconciler.isLoading(tabID: tabID),
+    guard wantedRoots.insert(WantedRoot(root)).inserted,
+      !snapshotReconciler.isLoading(tabID: tabID),
       snapshotReconciler.shouldRebuild(status: model.status)
     else {
       return

@@ -279,4 +279,44 @@ extension RuntimeLaunchBootstrapTests {
     }
     XCTAssertEqual(palette.renderModel.emptyResultsMessage, "No results")
   }
+
+  func testPaletteQueryOnAMissingRootSettlesInsteadOfLoopingScans() async throws {
+    let searches = LockedCounter()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(lineSink: { line in
+        if line.contains("\"name\":\"palette.search\"") { searches.increment() }
+      }),
+      copyToPasteboard: { _ in })
+    let context = runtime.currentActionContext()
+    let tabID = try XCTUnwrap(context.workspaceTab?.id)
+    let missing = "/ibudo-missing-root-\(UUID().uuidString)"
+    let root = try FileTreeRootContext(
+      workspaceID: XCTUnwrap(context.workspace?.id), workspaceTabID: tabID, rootPath: missing,
+      sourcePaneContentID: XCTUnwrap(context.lastTerminalLikePane?.id ?? context.selectedPane?.id))
+    let store = runtime.fileSearchRuntimeStore
+    await store.reconcileSelectedTab(
+      context: context, fileTreePanelState: FileTreePanelState(rootContext: root),
+      liveTabIDs: [tabID])
+    let model = try XCTUnwrap(store.model(for: tabID))
+
+    let palette = runtime.commandPaletteController
+    palette.open(context: context)
+    palette.updateQuery("close")
+    try await Task.sleep(for: .milliseconds(800))
+    await palette.waitForPendingSearchForTesting()
+
+    guard case .unavailable = model.status else { return XCTFail("Status was \(model.status)") }
+    XCTAssertLessThan(searches.value, 20, "Each scan used to trigger the next search.")
+    XCTAssertFalse(palette.flatRows.isEmpty, "Command rows stay listed while the root is missing.")
+  }
+}
+
+private final class LockedCounter: @unchecked Sendable {
+  private let lock = NSLock()
+  private var count = 0
+  var value: Int { lock.withLock { count } }
+  func increment() { lock.withLock { count += 1 } }
 }

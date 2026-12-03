@@ -172,4 +172,30 @@ extension FileSearchRuntimeTests {
     XCTAssertEqual(staleRoots, [])
     XCTAssertEqual(store.currentRootSnapshot(for: "tab-1")?.status, .idle)
   }
+
+  func testRepeatedRequestsDoNotRescanARootThatStaysUnavailable() async throws {
+    let harness = FileSearchRuntimeHarness()
+    let rootContext = try fileTreeRootContext(rootPath: "/workspace")
+    harness.storedSnapshots["/workspace"] = try storedSnapshot(root: rootContext, status: .idle)
+    harness.rebuildResults["/workspace"] = try indexResult(
+      root: rootContext, status: .unavailable(.missing), records: [])
+    let store = harness.store()
+    await store.reconcileSelectedTab(
+      context: actionContext(),
+      fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+      liveTabIDs: ["tab-1"])
+
+    store.requestIndex(tabID: "tab-1")
+    await harness.waitForScanCount(1)
+    await harness.drain()
+    XCTAssertEqual(store.currentRootSnapshot(for: "tab-1")?.status, .unavailable(.missing))
+    for _ in 0..<3 {
+      store.requestIndex(tabID: "tab-1")
+      await harness.drain()
+    }
+
+    let scans = await harness.scanStartRootPaths()
+    XCTAssertEqual(scans, ["/workspace"], "Searching again must not rescan an unavailable root.")
+    XCTAssertEqual(store.currentRootSnapshot(for: "tab-1")?.status, .unavailable(.missing))
+  }
 }
