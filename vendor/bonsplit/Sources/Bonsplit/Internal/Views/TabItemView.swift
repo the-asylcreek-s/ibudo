@@ -429,12 +429,12 @@ struct TabItemView: View {
     menu.addItem(.separator())
     addItem(
       Bundle.module.localizedString(
-        forKey: "command.moveTabToLeftPane.title", value: "Move to Left Pane", table: nil),
+        forKey: "command.moveTabToLeftPane.title", value: "Move to Left Split", table: nil),
       action: .moveToLeftPane,
       enabled: contextMenuState.canMoveToLeftPane)
     addItem(
       Bundle.module.localizedString(
-        forKey: "command.moveTabToRightPane.title", value: "Move to Right Pane", table: nil),
+        forKey: "command.moveTabToRightPane.title", value: "Move to Right Split", table: nil),
       action: .moveToRightPane,
       enabled: contextMenuState.canMoveToRightPane)
     if contextMenuState.hasSplits {
