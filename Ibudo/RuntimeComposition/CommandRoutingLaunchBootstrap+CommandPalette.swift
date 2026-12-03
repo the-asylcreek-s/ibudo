@@ -89,7 +89,8 @@ extension CommandRoutingLaunchBootstrap {
     ComposerPaletteObservation(controller: controller, runtimeReference: runtimeReference).start()
     GitBranchPaletteObservation(
       controller: controller,
-      runtimeReference: runtimeReference
+      runtimeReference: runtimeReference,
+      gitSource: { builder.gitScopeSource() }
     ).start()
     FileSearchPaletteObservation(
       controller: controller,
@@ -401,14 +402,11 @@ extension CommandRoutingLaunchBootstrap {
           inputs.confirmAction(prompt)
         },
         cancelDynamicConfirmation: { prompt, request, _ in
-          guard let runtime = inputs.runtimeReference.runtime, runtime.workspaceServices.isLocal
-          else { return }
+          guard let store = inputs.runtimeReference.runtime?.workspaceGitStore else { return }
           if request.id.rawValue == GitBranchActionID.deleteBranch.rawValue {
-            runtime.gitFocusedRepoRuntimeStore.cancelBranchDeleteConfirmation(prompt.id)
+            store.cancelBranchDeleteConfirmation(prompt.id)
           } else {
-            Task {
-              await runtime.gitFocusedRepoRuntimeStore.cancelStashConfirmation(prompt.id)
-            }
+            Task { await store.cancelStashConfirmation(prompt.id) }
           }
         },
         transfersFocusAfterSuccessfulDispatch: { request in
@@ -660,14 +658,18 @@ private final class GitBranchPaletteObservation {
   }
 
   private weak var controller: CommandPaletteController?
+  /// The git store the palette reads and the context to read it with: the viewer's own, or the owner's when forwarded.
+  private let gitSource: @MainActor () -> (store: GitFocusedRepoRuntimeStore, context: ActionContextSnapshot)?
   private let runtimeReference: RuntimeReference
 
   init(
     controller: CommandPaletteController,
-    runtimeReference: RuntimeReference
+    runtimeReference: RuntimeReference,
+    gitSource: @escaping @MainActor () -> (store: GitFocusedRepoRuntimeStore, context: ActionContextSnapshot)?
   ) {
     self.controller = controller
     self.runtimeReference = runtimeReference
+    self.gitSource = gitSource
   }
 
   func start() {
@@ -675,19 +677,20 @@ private final class GitBranchPaletteObservation {
   }
 
   private func trackChanges() {
-    let trackedModel = currentModel()
-    let trackedValue = value(model: trackedModel)
+    let source = gitSource()
+    let trackedModel = currentModel(source)
+    let trackedValue = value(model: trackedModel, source: source)
     withObservationTracking {
       guard let controller else { return }
       _ = controller.isOpen
       _ = controller.openedContext
-      guard let runtime = runtimeReference.runtime else { return }
-      _ = runtime.gitFocusedRepoRuntimeStore.followedWorkspaceTabID
+      _ = source?.store.followedWorkspaceTabID
       _ = trackedModel?.branchPaletteRevision
       _ = trackedModel?.scopeData
     } onChange: {
       Task { @MainActor [self] in
-        let currentValue = value(model: currentModel())
+        let source = gitSource()
+        let currentValue = value(model: currentModel(source), source: source)
         if !trackedValue.isOpen, currentValue.isOpen {
           Task { await runtimeReference.runtime?.refreshGitForOpenPalette() }
         }
@@ -702,25 +705,24 @@ private final class GitBranchPaletteObservation {
     }
   }
 
-  private func currentModel() -> GitFocusedRepoRuntimeModel? {
-    guard let controller,
-      let context = controller.openedContext,
-      let runtime = runtimeReference.runtime
-    else {
-      return nil
-    }
-    return runtime.gitFocusedRepoRuntimeStore.currentActionModel(context: context)
+  private func currentModel(
+    _ source: (store: GitFocusedRepoRuntimeStore, context: ActionContextSnapshot)?
+  ) -> GitFocusedRepoRuntimeModel? {
+    guard let source else { return nil }
+    return source.store.currentActionModel(context: source.context)
   }
 
-  private func value(model: GitFocusedRepoRuntimeModel?) -> Value {
+  private func value(
+    model: GitFocusedRepoRuntimeModel?,
+    source: (store: GitFocusedRepoRuntimeStore, context: ActionContextSnapshot)?
+  ) -> Value {
     let context = controller?.openedContext
     return Value(
       isOpen: controller?.isOpen == true,
       capturedTabID: context?.workspaceTab?.id,
       capturedRepoRoot: context?.repo?.root,
       capturedContextGeneration: context?.repo?.contextGeneration,
-      followedTabID: runtimeReference.runtime?
-        .gitFocusedRepoRuntimeStore.followedWorkspaceTabID,
+      followedTabID: source?.store.followedWorkspaceTabID,
       modelID: model.map(ObjectIdentifier.init),
       revision: model?.branchPaletteRevision,
       scopeData: model?.scopeData
