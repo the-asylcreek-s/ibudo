@@ -32,7 +32,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       ? sshTarget != nil : forwardedIndexTabID(graph, context: captured) != nil)
     let sections = RootSearchEngine().search(
       query, rows: readyRows(forwardedRows(graph, context: context), waitingForFiles: waitsForFiles),
-      usage: inputs.usageScoreCache.scores, context: context, limit: 50, kinds: activeScopeKinds
+      usage: inputs.usageScoreCache.scores, context: context, limit: 50, scope: activeScope
     ).sections
     guard !query.normalized.isEmpty, searchesSSH, sshTarget == nil, scopeSearchesFiles
     else { return sections }
@@ -53,7 +53,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let searchesSSH = isSSHFileSearchContext(captured)
     let sshTarget = graph.files.sshPaletteTarget(in: captured)
     let focusRevision = graph.focusRevision
-    let scopeKinds = activeScopeKinds
+    let scope = activeScope
     let remoteSection: RootSearchSection? =
       if searchesSSH, scopeSearchesFiles {
         await graph.files.searchSSHFiles(query, context: captured, target: sshTarget)
@@ -86,7 +86,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       usage: inputs.usageScoreCache.scores, fileRoot: index?.rootIdentity,
       fileRecords: index?.records ?? [], allowsViewerPaths: false,
       forwardedNvimPayload: searchesSSH ? nil : graph.tools.nvimFilePayload(in: captured),
-      separatelyRankedFiles: remoteSection?.rows ?? [], kinds: scopeKinds)
+      separatelyRankedFiles: remoteSection?.rows ?? [], scope: scope)
     guard let result = try? await CommandPaletteRootSearchEvaluator().evaluate(snapshot),
       isCurrent(),
       CommandPaletteGitBranchInput.capture(store: graph.git?.store, context: captured) == branchInput
@@ -207,7 +207,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
         + retained.filter { $0.kind == .gitBranch }
         + githubRows(capturedContext: captured, searchContext: context)
         + retained.filter { $0.kind == .file },
-      usage: inputs.usageScoreCache.scores, context: context, limit: 50, kinds: activeScopeKinds
+      usage: inputs.usageScoreCache.scores, context: context, limit: 50, scope: activeScope
     ).sections
     let materialized = CommandPaletteGitBranchCache.materialize(
       sections, snapshot: searchSources.branches, context: captured,
@@ -293,7 +293,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let ready = nonFileRows(searchContext: context)
     let github = githubRows(capturedContext: captured, searchContext: context)
     let usage = inputs.usageScoreCache.scores
-    let scopeKinds = activeScopeKinds
+    let scope = activeScope
     let searchesFiles = scopeSearchesFiles
     let branchInput = CommandPaletteGitBranchInput.capture(
       store: inputs.runtimeReference.runtime?.gitFocusedRepoRuntimeStore, context: captured)
@@ -379,7 +379,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       let rankStart = clock.now
       let sections = try? await CommandPaletteRootSearchEvaluator.rank(
         query, rows: rows, usage: usage, context: context, limit: 50,
-        separatelyRankedFiles: remoteFileSection?.rows ?? [], kinds: scopeKinds)
+        separatelyRankedFiles: remoteFileSection?.rows ?? [], scope: scope)
       rankMilliseconds += milliseconds(from: rankStart, to: clock.now)
       let sourceIsCurrent: Bool
       if completion.phase == "git" {
@@ -434,12 +434,13 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       branchMaterializeMilliseconds: materializeMilliseconds)
   }
 
-  /// Kinds the open palette scope shows; nil outside a scope.
-  var activeScopeKinds: Set<RootSearchResultKind>? {
-    inputs.controllerReference.controller?.activeScope?.kinds
-  }
+  /// The open palette scope; nil outside a scope.
+  var activeScope: PaletteScope? { inputs.controllerReference.controller?.activeScope }
 
-  var scopeSearchesFiles: Bool { activeScopeKinds?.contains(.file) != false }
+  /// Kinds the open palette scope shows; nil outside a scope.
+  var activeScopeKinds: Set<RootSearchResultKind>? { activeScope?.kinds }
+
+  var scopeSearchesFiles: Bool { activeScope?.kinds.contains(.file) != false }
 
   /// Cheap per-publication check of what the scopes could search; no index or git work.
   func scopeFacts() -> PaletteScopeFacts {

@@ -13,16 +13,16 @@ public struct RootSearchEngine: Sendable {
     context: RootSearchContext,
     limit: Int,
     separatelyRankedFiles: [RootSearchRow] = [],
-    kinds: Set<RootSearchResultKind>? = nil
+    scope: PaletteScope? = nil
   ) -> RootSearchResult {
     guard limit > 0 else {
       return RootSearchResult(sections: [])
     }
 
     let normalizedQuery = query.normalized
-    // A palette scope ranks only its own kinds, so other rows cannot crowd out the limit.
+    // A palette scope ranks only its own rows, so other rows cannot crowd out the limit.
     let rows = Self.removingDuplicateBuffers(
-      kinds.map { kinds in rows.filter { kinds.contains($0.kind) } } ?? rows,
+      scope.map { scope in rows.filter(scope.accepts) } ?? rows,
       matching: normalizedQuery, separatelyRankedFiles: separatelyRankedFiles)
     let activeSurfaceContexts = currentSurfaceContexts(from: context)
     guard !normalizedQuery.isEmpty else {

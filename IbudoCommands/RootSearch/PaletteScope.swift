@@ -37,6 +37,8 @@ public struct PaletteScope: Sendable, Identifiable {
   public let actionID: ActionID
   /// Row kinds this scope shows; the sources that produce them are the existing ones.
   public let kinds: Set<RootSearchResultKind>
+  /// Narrows rows that share a kind with other scopes; nil accepts every row of `kinds`.
+  public let refine: (@Sendable (RootSearchRow) -> Bool)?
   public let placeholder: String
   public let emptyText: String
   /// Nil when the scope has data; otherwise why it has none.
@@ -45,7 +47,8 @@ public struct PaletteScope: Sendable, Identifiable {
 
   public init(
     id: String, title: String, symbol: String, actionID: ActionID,
-    kinds: Set<RootSearchResultKind>, placeholder: String, emptyText: String,
+    kinds: Set<RootSearchResultKind>, refine: (@Sendable (RootSearchRow) -> Bool)? = nil,
+    placeholder: String, emptyText: String,
     unavailableReason: @escaping @Sendable (PaletteScopeFacts) -> String?,
     loads: PaletteScopeLoad? = nil
   ) {
@@ -55,9 +58,14 @@ public struct PaletteScope: Sendable, Identifiable {
     self.symbol = symbol
     self.actionID = actionID
     self.kinds = kinds
+    self.refine = refine
     self.placeholder = placeholder
     self.emptyText = emptyText
     self.unavailableReason = unavailableReason
+  }
+
+  public func accepts(_ row: RootSearchRow) -> Bool {
+    kinds.contains(row.kind) && (refine?(row) ?? true)
   }
 
   /// The empty list's text: the reason there is no data, else "Loading…", else the scope's own empty text.
@@ -75,7 +83,8 @@ public enum PaletteScopes {
       unavailableReason: { $0.hasFileSource ? nil : "No folder to search" }),
     PaletteScope(
       id: "commands", title: "Commands", symbol: "command", actionID: "palette.scope.commands",
-      kinds: [.action], placeholder: "Search commands…", emptyText: "No matching commands",
+      kinds: [.action], refine: { !PaletteScopes.isWorkspaceRow($0) && !PaletteScopes.isTmuxRow($0) },
+      placeholder: "Search commands…", emptyText: "No matching commands",
       unavailableReason: { _ in nil }),
     PaletteScope(
       id: "branches", title: "Branches", symbol: "arrow.triangle.branch",
@@ -106,6 +115,16 @@ public enum PaletteScopes {
         !$0.hasRepository ? "Not in a git repository" : $0.remoteCount == 0 ? "No remotes configured" : nil
       }),
   ]
+
+  /// Switcher and server rows are `.action` rows told apart by what Enter runs.
+  public static func isWorkspaceRow(_ row: RootSearchRow) -> Bool {
+    ["workspace.select", "servers.turn_on", "servers.turn_off"].contains(row.primaryAction.actionID)
+  }
+
+  public static func isTmuxRow(_ row: RootSearchRow) -> Bool {
+    guard let id = row.primaryAction.actionID else { return false }
+    return id.rawValue.hasPrefix("tool.tmux.") || id == RemoteToolActions.selectTmux
+  }
 
   public static func scope(id: String) -> PaletteScope? {
     all.first { $0.id == id }

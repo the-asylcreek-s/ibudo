@@ -35,7 +35,7 @@ struct PaletteScopeSwiftPMTests {
     let branches = PaletteScopes.scope(id: "branches")!
 
     let sections = RootSearchEngine().search(
-      "", rows: [command, branch], usage: [:], context: .empty, limit: 50, kinds: branches.kinds
+      "", rows: [command, branch], usage: [:], context: .empty, limit: 50, scope: branches
     ).sections
 
     expectEqual(sections.flatMap(\.rows).map(\.id), ["branch:main"])
@@ -46,6 +46,17 @@ struct PaletteScopeSwiftPMTests {
     expectEqual(
       branches.emptyMessage(PaletteScopeFacts(loadingScopeIDs: ["branches"])),
       "Not in a git repository")
+  }
+
+  @Test
+  func commandsScopeLeavesOutRowsThatHaveTheirOwnScope() {
+    let commands = PaletteScopes.scope(id: "commands")!
+    let rows = [
+      "pane.close", "workspace.select", "servers.turn_on", "tool.tmux.select_window",
+      RemoteToolActions.selectTmux.rawValue,
+    ].map { RootSearchRowFixture.action(actionID: ActionID($0)) }
+
+    expectEqual(rows.filter(commands.accepts).map(\.id), ["action:pane.close"])
   }
 
   @Test
