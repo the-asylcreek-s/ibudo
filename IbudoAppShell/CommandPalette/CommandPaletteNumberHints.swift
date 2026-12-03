@@ -11,6 +11,7 @@ public final class CommandPaletteNumberHints {
 
   /// Updates the delay in place, so views and monitors already holding `shared` keep working.
   public static func configureShared(delayMilliseconds: Int) {
+    shared.reset()
     shared.delay = .milliseconds(delayMilliseconds)
   }
 
@@ -30,8 +31,8 @@ public final class CommandPaletteNumberHints {
 
   func modifiersChanged(commandOnly: Bool) {
     guard commandOnly else { return reset() }
-    // A live (not cancelled) timer means the delay is already running.
-    guard !isVisible, timer?.isCancelled ?? true else { return }
+    // A timer means the delay is already running; `reset()` clears it.
+    guard !isVisible, timer == nil else { return }
     guard delay > .zero else {
       isVisible = true
       return
@@ -47,6 +48,7 @@ public final class CommandPaletteNumberHints {
 
   func reset() {
     timer?.cancel()
+    timer = nil
     isVisible = false
   }
 
@@ -63,13 +65,24 @@ final class CommandPaletteModifierMonitor {
     window: NSWindow, hints: CommandPaletteNumberHints, isOpen: @escaping @MainActor () -> Bool
   ) {
     remove()
-    // Key presses hide the hints from `AppShortcutMonitor`, which consumes palette keys first.
-    monitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak window] event in
-      let flags = event.modifierFlags
-      guard let window, event.window === window else { return event }
+    // `.keyDown` also reaches here for keys the palette field handles itself, so typing hides the hints.
+    monitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown]) {
+      [weak window] event in
+      guard let window else { return event }
+      let isPaletteWindow = event.window === window
+      let type = event.type
+      let commandOnly = Self.isCommandOnly(event.modifierFlags)
       MainActor.assumeIsolated {
-        guard isOpen() else { return hints.reset() }
-        hints.modifiersChanged(commandOnly: Self.isCommandOnly(flags))
+        switch type {
+        case .keyDown:
+          if isPaletteWindow { hints.keyDown() }
+        default:
+          if isPaletteWindow, isOpen(), commandOnly {
+            hints.modifiersChanged(commandOnly: true)
+          } else {
+            hints.reset()
+          }
+        }
       }
       return event
     }

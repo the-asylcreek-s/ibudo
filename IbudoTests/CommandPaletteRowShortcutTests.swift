@@ -87,16 +87,19 @@ final class CommandPaletteRowShortcutTests: XCTestCase {
       contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
       styleMask: [.borderless], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
-    defer { window.close() }
+    let hints = CommandPaletteNumberHints.shared
+    hints.reset()
+    CommandPaletteNumberHints.configureShared(delayMilliseconds: 0)
+    defer {
+      CommandPaletteNumberHints.configureShared(
+        delayMilliseconds: CommandPaletteNumberHints.defaultDelayMilliseconds)
+      controller.close()
+      window.contentView = nil
+      window.close()
+    }
     window.contentView = NSHostingView(rootView: CommandPaletteOverlay(controller: controller))
     controller.open(context: ActionContextSnapshot())
     RunLoop.current.run(until: Date().addingTimeInterval(0.1))
-    let hints = CommandPaletteNumberHints.shared
-    CommandPaletteNumberHints.configureShared(delayMilliseconds: 0)
-    defer {
-      CommandPaletteNumberHints.configureShared(delayMilliseconds: 300)
-      hints.reset()
-    }
     hints.modifiersChanged(commandOnly: true)
     XCTAssertTrue(hints.isVisible)
     let event = try XCTUnwrap(
