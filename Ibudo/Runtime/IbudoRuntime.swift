@@ -264,6 +264,8 @@ final class IbudoRuntime {
   let commandUsageStore: CommandUsageStore
   private let usageScoreCache: CommandUsageScoreCache
   let commandPaletteController: CommandPaletteController
+  /// Set by `workspace.open_rename_modal`; the status-bar switcher opens its rename sheet.
+  let workspaceRenameIntent = WorkspaceRenameIntentState()
   let focusTransitionCoordinator: FocusTransitionCoordinator
   let sessionPersistenceCoordinator: SessionPersistenceCoordinator?
   let nvimRPCClient: any NvimRPCClient

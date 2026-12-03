@@ -5369,6 +5369,9 @@
                           {
                             "additionalProperties" : false,
                             "properties" : {
+                              "server" : {
+                                "type" : "string"
+                              },
                               "workspace_id" : {
                                 "type" : "string"
                               }
@@ -5402,6 +5405,38 @@
                             },
                             "required" : [
 
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "workspace.open_rename_modal"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "server" : {
+                                "type" : "string"
+                              },
+                              "workspace_id" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+                              "workspace_id"
                             ],
                             "type" : "object"
                           }
@@ -5453,6 +5488,9 @@
                             "additionalProperties" : false,
                             "properties" : {
                               "name" : {
+                                "type" : "string"
+                              },
+                              "server" : {
                                 "type" : "string"
                               },
                               "workspace_id" : {
@@ -6606,6 +6644,10 @@
                         {
                           "const" : "workspace.next",
                           "description" : "Next Workspace"
+                        },
+                        {
+                          "const" : "workspace.open_rename_modal",
+                          "description" : "Rename Workspace…"
                         },
                         {
                           "const" : "workspace.previous",

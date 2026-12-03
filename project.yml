@@ -715,6 +715,7 @@ targets:
           - RuntimeLaunchBootstrapTests+WorkspaceTabs.swift
           - RuntimeLaunchBootstrapTests+WorkspaceActions.swift
           - RuntimeLaunchBootstrapTests+WorkspaceNavigation.swift
+          - RuntimeLaunchBootstrapTests+WorkspacePaletteActions.swift
           - RuntimeLaunchBootstrapTests+WorkspaceTracing.swift
           - RuntimeLaunchBootstrapSessionRestoreTests.swift
           - RuntimeLaunchBootstrapSessionRestoreTests+DiffPane.swift
@@ -1053,6 +1054,7 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapTests+WorkspaceTabs.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+WorkspaceActions.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+WorkspaceNavigation.swift
+      - IbudoTests/RuntimeLaunchBootstrapTests+WorkspacePaletteActions.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+WorkspaceTracing.swift
       - IbudoTests/RuntimeLaunchBootstrapSessionRestoreTests.swift
       - IbudoTests/RuntimeLaunchBootstrapSessionRestoreTests+DiffPane.swift

@@ -101,7 +101,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     _ = publish(sections, index != nil || searchesSSH ? "files" : graph.git?.github != nil ? "github" : "git")
   }
 
-  private func forwardedIndexTabID(
+  func forwardedIndexTabID(
     _ graph: ForwardedWorkspaceGraph, context: ActionContextSnapshot
   ) -> WorkspaceTabID? {
     guard graph.files.supports(ForwardedFilesRuntime.searchMethods),
@@ -222,7 +222,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       rootPath: fileSnapshot.map { ($0.root.rootPath as NSString).abbreviatingWithTildeInPath })
   }
 
-  private func isSSHFileSearchContext(_ context: ActionContextSnapshot) -> Bool {
+  func isSSHFileSearchContext(_ context: ActionContextSnapshot) -> Bool {
     context.selectedPane?.kind == .sshTerminal
       || context.keyboardOwnerPane?.kind == .sshTerminal
       || context.lastTerminalLikePane?.resolvedTerminalContext?.paneKind == .sshTerminal
@@ -508,15 +508,27 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     guard let runtime = inputs.runtimeReference.runtime else { return [] }
     return Self.workspaceSwitcherSections(runtime).flatMap { section in
       section.workspaces.map { workspace in
-        RootSearchRow(
+        let payload: [String: ActionPayload] = [
+          "workspace_id": .string(workspace.id.rawValue), "server": .string(section.id),
+        ]
+        // The default workspace is protected, so it has no Rename or Delete.
+        let secondaryActions =
+          workspace.isDefault
+          ? []
+          : [
+            RootSearchAction(
+              title: "Rename", actionID: "workspace.open_rename_modal", payload: payload,
+              enabled: true),
+            RootSearchAction(
+              title: "Delete", actionID: "workspace.delete", payload: payload, enabled: true),
+          ]
+        return RootSearchRow(
           id: "workspace:\(section.id):\(workspace.id.rawValue)",
           kind: .action, title: "Switch to \(workspace.name)", subtitle: "Workspace on \(section.name)",
           category: "Workspace", typeLabel: "Workspace", actionID: nil,
           primaryAction: RootSearchAction(
-            title: "Switch", actionID: "workspace.select",
-            payload: ["workspace_id": .string(workspace.id.rawValue), "server": .string(section.id)],
-            enabled: true),
-          secondaryActions: [])
+            title: "Switch", actionID: "workspace.select", payload: payload, enabled: true),
+          secondaryActions: secondaryActions)
       }
     }
   }
