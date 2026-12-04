@@ -126,9 +126,7 @@ public struct GitBranchActionHandlers: Sendable {
     guard let repositoryID = stringPayload("repository_id", request) else {
       return .unavailable(missingTarget())
     }
-    guard
-      GitRepositoryID(root: repositoryID, endpoint: repo.repositoryID.endpoint) == repo.repositoryID
-    else {
+    guard payloadRoot(repositoryID, matches: repo.repositoryID) else {
       return .unavailable(repositoryMismatch())
     }
     if explicitNameIsInvalid(request) {
@@ -471,8 +469,14 @@ public struct GitBranchActionHandlers: Sendable {
 
   private static func repositoryID(_ request: ActionRequest, _ context: ActionContextSnapshot) -> GitRepositoryID? {
     guard let root = stringPayload("repository_id", request), let repositoryID = context.repo?.repositoryID,
-      GitRepositoryID(root: root, endpoint: repositoryID.endpoint) == repositoryID else { return nil }
+      payloadRoot(root, matches: repositoryID) else { return nil }
     return repositoryID
+  }
+
+  /// The payload carries an identity's already-resolved root. Resolving it again is not stable:
+  /// Foundation strips `/private`, so `/private/tmp/repo` would no longer match its own identity.
+  private static func payloadRoot(_ root: String, matches repositoryID: GitRepositoryID) -> Bool {
+    GitRepositoryPath.lexicalRoot(root) == repositoryID.root
   }
 
   private static func localRefPayload(_ key: String, _ request: ActionRequest) -> String? {

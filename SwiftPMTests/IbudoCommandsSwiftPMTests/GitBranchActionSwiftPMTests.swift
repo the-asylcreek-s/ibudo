@@ -284,4 +284,27 @@ struct GitBranchActionSwiftPMTests {
       )
     }
   }
+
+  /// Git reports `/private/tmp/...` for a repo under `/tmp`; Foundation's symlink resolution
+  /// strips `/private`, so the payload root must not be resolved again before comparing.
+  @Test
+  func availabilityAcceptsTheRowRootOfARepositoryUnderPrivate() throws {
+    let registry = try ActionRegistry.builtIns(
+      gitActions: .unavailable, gitBranchActions: .unavailable)
+    let descriptor = try #require(registry.descriptor(for: "git.switch_branch"))
+    let repositoryID = GitRepositoryID(serverCanonicalRoot: "/private/tmp")
+    let context = ActionContextSnapshot(
+      repo: RepoActionContext(
+        root: "/private/tmp", repositoryID: repositoryID, branch: "main", contextGeneration: 2))
+    let request = ActionRequest(
+      id: descriptor.id,
+      payload: [
+        "repository_id": .string(repositoryID.root),
+        "full_ref_name": .string("refs/heads/topic"),
+      ])
+
+    #expect(
+      descriptor.availability(request, context)
+        == .unavailable(GitBranchActionHandlers.unavailableRuntime()))
+  }
 }
