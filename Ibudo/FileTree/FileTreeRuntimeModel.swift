@@ -71,6 +71,7 @@ final class FileTreeRuntimeModel {
       workspaceTabID: target.workspaceTabID,
       rootPath: target.rootPath,
       sourcePaneContentID: target.sourcePaneContentID,
+      focusedPaneContentID: target.sourcePaneContentID,
       sourcePaneTitle: target.sourcePaneTitle,
       sourcePaneIndex: target.sourcePaneIndex,
       sourcePaneHasNvimContext: target.sourcePaneHasNvimContext,
@@ -102,6 +103,7 @@ final class FileTreeRuntimeModel {
       return
     }
     var rootContext = currentRootContext
+    rootContext.focusedPaneContentID = target.sourcePaneContentID
     rootContext.sourcePaneTitle = target.sourcePaneTitle
     rootContext.sourcePaneIndex = target.sourcePaneIndex
     rootContext.sourcePaneHasNvimContext = target.sourcePaneHasNvimContext

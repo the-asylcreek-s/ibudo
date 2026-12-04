@@ -57,6 +57,15 @@ final class FileTreeFocusedPaneFolderTests: XCTestCase {
       fallbackTitle: "Preview")
   }
 
+  private func localDiff(root: String) -> PaneContentRecord {
+    PaneContentRecord(
+      id: "diff", displayIndex: 4, kind: .diff,
+      diffContext: DiffPaneContext(
+        repoRoot: root, repositoryID: GitRepositoryID(root: root, endpoint: .local),
+        sourceWorkspaceID: "workspace-1", sourceWorkspaceTabID: tabID, sourcePaneContentID: "terminal"),
+      fallbackTitle: "Diff")
+  }
+
   private func diff(endpoint: GitRepositoryEndpoint) -> PaneContentRecord {
     PaneContentRecord(
       id: "diff", displayIndex: 4, kind: .diff,
@@ -173,6 +182,144 @@ final class FileTreeFocusedPaneFolderTests: XCTestCase {
 
     XCTAssertEqual(model.state.rootContext?.rootPath, "/work")
     XCTAssertTrue(model.state.expandedEntryIDs.contains(entry.id))
+  }
+
+  func testTheSameFolderAcrossTerminalDiffAndPreviewKeepsTheTreeAsIs() async throws {
+    let loader = RecordingFileTreeLoader(childKind: .directory)
+    let diffRecord = diff(endpoint: .local)
+    let preview = try ownerPreview(path: "/repo/docs/app.txt", root: "/repo")
+    let store = makeStore(records: [diffRecord, preview], loader: loader)
+    let term = terminal("terminal", cwd: "/repo")
+    let termPane = PaneActionContext(
+      id: "terminal", index: 1, kind: .terminal, title: "zsh",
+      resolvedTerminalContext: term.resolvedTerminalContext)
+    await reconcile(store, context(selected: termPane, last: term))
+    let model = try XCTUnwrap(store.model(for: tabID))
+    guard case .loaded(let listing, _) = model.state.directoryState, let entry = listing.entries.first
+    else { return XCTFail("Expected the root listing") }
+    model.toggleExpansion(entry.id)
+    let loads = await loader.directoryPaths().count
+    let generation = model.state.requestGeneration
+    let search = FileSearchRuntimeModel(workspaceID: "workspace-1", workspaceTabID: tabID)
+    let searchRoot = try search.retarget(rootContext: XCTUnwrap(model.state.rootContext))
+    let queryGeneration = search.queryGeneration
+
+    for (selected, index) in [(pane(diffRecord), 4), (pane(preview), 3), (termPane, 1)] {
+      await reconcile(store, context(selected: selected, last: term))
+      // Search must keep its index when only the pane changes.
+      XCTAssertEqual(try search.retarget(rootContext: XCTUnwrap(model.state.rootContext)), searchRoot)
+      XCTAssertEqual(search.queryGeneration, queryGeneration, "\(selected.id)")
+      XCTAssertEqual(model.state.rootContext?.rootPath, "/repo")
+      XCTAssertEqual(model.state.rootContext?.sourcePaneIndex, index)
+      XCTAssertTrue(model.state.expandedEntryIDs.contains(entry.id), "\(selected.id)")
+      XCTAssertEqual(model.state.requestGeneration, generation, "\(selected.id)")
+      let now = await loader.directoryPaths().count
+      XCTAssertEqual(now, loads, "\(selected.id) must not reload the tree")
+    }
+  }
+
+  func testSpellingAFolderThroughASymlinkKeepsTheSameTree() async throws {
+    let base = FileManager.default.temporaryDirectory
+      .appendingPathComponent("tree-canonical-\(UUID().uuidString)", isDirectory: true)
+    let real = base.appendingPathComponent("real", isDirectory: true)
+    let link = base.appendingPathComponent("link", isDirectory: true)
+    try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+    defer { try? FileManager.default.removeItem(at: base) }
+    let physical = try XCTUnwrap(realpath(real.path, nil).map { String(cString: $0) })
+
+    let loader = RecordingFileTreeLoader(childKind: .directory)
+    let diffRecord = localDiff(root: link.path)
+    let store = makeStore(records: [diffRecord], loader: loader)
+    let term = terminal("terminal", cwd: physical)
+    let termPane = PaneActionContext(
+      id: "terminal", index: 1, kind: .terminal, title: "zsh",
+      resolvedTerminalContext: term.resolvedTerminalContext)
+    await reconcile(store, context(selected: termPane, last: term))
+    let model = try XCTUnwrap(store.model(for: tabID))
+    guard case .loaded(let listing, _) = model.state.directoryState, let entry = listing.entries.first
+    else { return XCTFail("Expected the root listing") }
+    model.toggleExpansion(entry.id)
+    let loads = await loader.directoryPaths().count
+
+    await reconcile(store, context(selected: pane(diffRecord), last: term))
+
+    XCTAssertEqual(model.state.rootContext?.rootPath, physical)
+    XCTAssertTrue(model.state.expandedEntryIDs.contains(entry.id))
+    let now = await loader.directoryPaths().count
+    XCTAssertEqual(now, loads, "the other spelling must not reload the tree")
+  }
+
+  func testAFileOpenedFromACanonicalizedTreeStillPreviewsAndKeepsItsLinks() async throws {
+    let base = FileManager.default.temporaryDirectory
+      .appendingPathComponent("tree-preview-\(UUID().uuidString)", isDirectory: true)
+    let real = base.appendingPathComponent("real", isDirectory: true)
+    let link = base.appendingPathComponent("link", isDirectory: true)
+    try FileManager.default.createDirectory(
+      at: real.appendingPathComponent("sub", isDirectory: true), withIntermediateDirectories: true)
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+    defer { try? FileManager.default.removeItem(at: base) }
+    try "[next](sub/b.md)".write(to: real.appendingPathComponent("a.md"), atomically: true, encoding: .utf8)
+    try "b".write(to: real.appendingPathComponent("sub/b.md"), atomically: true, encoding: .utf8)
+    let physical = try XCTUnwrap(realpath(real.path, nil).map { String(cString: $0) })
+
+    let diffRecord = localDiff(root: link.path)
+    let store = FileTreeRuntimeStore(traceRecorder: nil)
+    store.configurePanes { id in id == diffRecord.id ? diffRecord : nil }
+    let atDiff = context(selected: pane(diffRecord), last: nil)
+    await reconcile(store, atDiff)
+    XCTAssertEqual(store.model(for: tabID)?.state.rootContext?.rootPath, physical)
+
+    var opened: LocalFileLocation?
+    let result = store.openPreview(
+      FileTreeActionTarget(
+        actionID: "file_tree.open_preview", path: physical + "/a.md", rootPath: physical),
+      context: atDiff
+    ) { location, _ in
+      opened = location
+      return .succeeded
+    }
+    XCTAssertEqual(result, .succeeded)
+    let location = try XCTUnwrap(opened)
+    XCTAssertEqual(location.path, physical + "/a.md")
+    XCTAssertEqual(location.rootPath, physical)
+
+    let loaded = await LocalFilePreviewService().load(
+      FilePreviewRuntimeLoadRequest(
+        requestID: "request-1",
+        identity: FilePreviewRequestIdentity(
+          workspaceID: "workspace-1", tabID: tabID, paneID: "preview", location: location,
+          generation: .initial)))
+    guard case .text = loaded.resolution else {
+      return XCTFail("Expected a text preview, got \(loaded.resolution)")
+    }
+    let next = FilePreviewHostPath.resolve("sub/b.md", relativeTo: .local(location))
+    XCTAssertEqual(next?.path, physical + "/sub/b.md")
+  }
+
+  func testTheRootKeepsItsAnchorPaneWhileActionsFollowTheFocusedPane() async throws {
+    let folder = FileManager.default.temporaryDirectory
+      .appendingPathComponent("tree-anchor-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let path = try XCTUnwrap(realpath(folder.path, nil).map { String(cString: $0) })
+    let diffRecord = localDiff(root: path)
+    let store = makeStore(records: [diffRecord])
+    let term = terminal("terminal", cwd: path)
+    let termPane = PaneActionContext(
+      id: "terminal", index: 1, kind: .terminal, title: "zsh",
+      resolvedTerminalContext: term.resolvedTerminalContext)
+    await reconcile(store, context(selected: termPane, last: term))
+
+    let atDiff = context(selected: pane(diffRecord), last: term)
+    await reconcile(store, atDiff)
+
+    let root = try XCTUnwrap(store.model(for: tabID)?.state.rootContext)
+    XCTAssertEqual(root.sourcePaneContentID, "terminal")
+    XCTAssertEqual(root.actingPaneContentID, "diff")
+    let refreshed = store.refresh(
+      FileTreeActionTarget(actionID: "file_tree.refresh", rootPath: path), context: atDiff)
+    XCTAssertEqual(refreshed, .succeeded)
   }
 
   func testActionsFollowTheFocusedPaneFolder() async throws {

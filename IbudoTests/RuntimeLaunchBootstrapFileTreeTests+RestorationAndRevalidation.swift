@@ -401,9 +401,13 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     _ = await secondLoad.value
   }
 
-  func testSourcePaneAndGenerationRetargetRejectsLateSameRootResult() async throws {
+  func testRootRetargetRejectsLateResultFromThePreviousRoot() async throws {
     let directory = try runtimeTemporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let otherDirectory = try runtimeTemporaryDirectory()
+    defer {
+      try? FileManager.default.removeItem(at: directory)
+      try? FileManager.default.removeItem(at: otherDirectory)
+    }
     let loader = SuspendedFileTreeLoader()
     let model = fileTreeRuntimeModel(rootPath: directory.path, loader: loader)
 
@@ -419,16 +423,13 @@ extension RuntimeLaunchBootstrapFileTreeTests {
           sourcePaneContentID: "pane-2",
           sourcePaneTitle: nil,
           sourcePaneIndex: nil,
-          rootPath: directory.path,
+          rootPath: otherDirectory.path,
           providerGeneration: 2
         )
       )
     )
     let secondLoad = Task { @MainActor in await model.loadRoot() }
-    let receivedSecondRequest = await loader.waitForRequest(
-      directoryPath: directory.path,
-      excluding: firstRequest.requestID
-    )
+    let receivedSecondRequest = await loader.waitForRequest(rootPath: otherDirectory.path)
     let secondRequest = try XCTUnwrap(receivedSecondRequest)
 
     await loader.finish(
@@ -451,48 +452,6 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       model.state.directoryState.requestIdentity?.contextGeneration,
       model.state.rootContext?.contextGeneration
     )
-  }
-
-  func testSameRootSourcePaneRetargetRebindsAcceptedPresentationIdentity() async throws {
-    let directory = try runtimeTemporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
-    let loader = SuspendedFileTreeLoader()
-    let model = fileTreeRuntimeModel(rootPath: directory.path, loader: loader)
-
-    let initialLoad = Task { @MainActor in await model.loadRoot() }
-    let receivedInitialRequest = await loader.waitForRequest(rootPath: directory.path)
-    let initialRequest = try XCTUnwrap(receivedInitialRequest)
-    await loader.finish(
-      initialRequest,
-      state: loadedState(for: initialRequest, childName: "cached.txt")
-    )
-    _ = await initialLoad.value
-
-    XCTAssertTrue(
-      model.retarget(
-        FileTreeRuntimeTarget(
-          workspaceID: "workspace-1",
-          workspaceTabID: "tab-1",
-          sourcePaneContentID: "pane-2",
-          sourcePaneTitle: nil,
-          sourcePaneIndex: nil,
-          rootPath: directory.path,
-          providerGeneration: 2
-        )
-      )
-    )
-
-    XCTAssertEqual(loadedEntryNames(in: model.state.directoryState), ["cached.txt"])
-    XCTAssertEqual(model.state.directoryState.requestIdentity?.sourcePaneContentID, "pane-2")
-    XCTAssertEqual(
-      model.state.directoryState.requestIdentity?.contextGeneration,
-      model.state.rootContext?.contextGeneration
-    )
-    XCTAssertNotEqual(
-      model.state.directoryState.requestIdentity?.requestID,
-      initialRequest.requestID
-    )
-    XCTAssertTrue(model.state.refreshIdentities.isEmpty)
   }
 
   func testRootSnapshotRestoresSelectionFiltersAndRefreshFailure() async throws {
@@ -653,7 +612,11 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     let directory = try runtimeTemporaryDirectory()
     let firstChildPath = directory.appendingPathComponent("First", isDirectory: true).path
     let secondChildPath = directory.appendingPathComponent("Second", isDirectory: true).path
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let otherDirectory = try runtimeTemporaryDirectory()
+    defer {
+      try? FileManager.default.removeItem(at: directory)
+      try? FileManager.default.removeItem(at: otherDirectory)
+    }
     let loader = SuspendedFileTreeLoader()
     let model = fileTreeRuntimeModel(rootPath: directory.path, loader: loader)
 
@@ -714,7 +677,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
           sourcePaneContentID: "pane-2",
           sourcePaneTitle: nil,
           sourcePaneIndex: nil,
-          rootPath: directory.path,
+          rootPath: otherDirectory.path,
           providerGeneration: 2
         )
       )

@@ -36,14 +36,17 @@ struct FileTreeRuntimeTarget: Equatable, Sendable {
       remoteContext: remote, launchIdentity: launchIdentity)
   }
 
+  /// A local folder is the same tree whichever pane shows it; a remote root belongs to its pane.
   func hasSameRetargetIdentity(as other: FileTreeRuntimeTarget) -> Bool {
-    workspaceID == other.workspaceID
-      && workspaceTabID == other.workspaceTabID
-      && sourcePaneContentID == other.sourcePaneContentID
-      && SSHRemoteFilesRequest.pathsEqual(rootPath, other.rootPath)
-      && remoteContext == other.remoteContext
-      && launchIdentity == other.launchIdentity
-      && providerGeneration == other.providerGeneration
+    guard workspaceID == other.workspaceID,
+      workspaceTabID == other.workspaceTabID,
+      SSHRemoteFilesRequest.pathsEqual(rootPath, other.rootPath),
+      remoteContext == other.remoteContext,
+      launchIdentity == other.launchIdentity
+    else { return false }
+    return remoteContext == nil
+      || (sourcePaneContentID == other.sourcePaneContentID
+        && providerGeneration == other.providerGeneration)
   }
 }
 

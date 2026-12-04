@@ -99,7 +99,9 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       // Only the file preview has a folder (its file's parent); the others borrow nothing.
       XCTAssertEqual(
         runtime.fileTreeRuntimeStore.model(for: "tab-1")?.state.rootContext?.rootPath,
-        kind == .filePreview ? FileManager.default.temporaryDirectory.path : nil,
+        kind == .filePreview
+          ? FileTreeRuntimeStore.canonicalFolderPath(FileManager.default.temporaryDirectory.path)
+          : nil,
         "\(kind)")
     }
 

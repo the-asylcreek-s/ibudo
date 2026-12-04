@@ -110,6 +110,28 @@ final class RemoteFileTreeRuntimeTests: XCTestCase {
     XCTAssertNotEqual(model.state.rootContext?.remoteRootID, token)
   }
 
+  func testRemoteRootStillRetargetsWhenTheSourcePaneChanges() async throws {
+    let model = FileTreeRuntimeModel(workspaceID: "workspace", workspaceTabID: "tab",
+      loader: { _ in fatalError("No local load expected") }, traceRecorder: nil)
+    model.remoteLoader = { target, request in
+      await RemoteFileTreeLoader.list(target: target, request: request) { _, _ in
+        .list([.init(name: "one", kind: .directory, size: 0)])
+      }
+    }
+    var current = target()
+    model.retarget(current)
+    _ = await model.loadRoot()
+    model.toggleExpansion("one")
+    let token = model.state.rootContext?.remoteRootID
+
+    current.sourcePaneContentID = "other-ssh-pane"
+
+    XCTAssertTrue(model.retarget(current))
+    XCTAssertNotEqual(model.state.rootContext?.remoteRootID, token)
+    XCTAssertEqual(model.state.rootContext?.sourcePaneContentID, "other-ssh-pane")
+    XCTAssertTrue(model.state.expandedEntryIDs.isEmpty)
+  }
+
   func testLocalExpansionSurvivesAHopThroughARemoteRootWithoutLeakingIntoIt() async throws {
     let model = FileTreeRuntimeModel(
       workspaceID: "workspace", workspaceTabID: "tab",

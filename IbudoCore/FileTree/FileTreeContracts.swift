@@ -118,7 +118,11 @@ public struct FileTreeRootContext: Sendable, Codable, Equatable {
   public var workspaceID: WorkspaceID
   public var workspaceTabID: WorkspaceTabID
   public var rootPath: String
+  /// The pane that established this root. Search and file watching key on it, so it stays put
+  /// while other panes on the same folder take focus.
   public var sourcePaneContentID: PaneContentID
+  /// The focused pane the header and pane-bound actions follow; nil means the source pane.
+  public var focusedPaneContentID: PaneContentID?
   public var sourcePaneTitle: String?
   public var sourcePaneIndex: Int?
   public var sourcePaneHasNvimContext: Bool
@@ -126,11 +130,14 @@ public struct FileTreeRootContext: Sendable, Codable, Equatable {
   public var remoteRootID: String?
   public var contextGeneration: FileTreeContextGeneration
 
+  public var actingPaneContentID: PaneContentID { focusedPaneContentID ?? sourcePaneContentID }
+
   public init(
     workspaceID: WorkspaceID,
     workspaceTabID: WorkspaceTabID,
     rootPath: String,
     sourcePaneContentID: PaneContentID,
+    focusedPaneContentID: PaneContentID? = nil,
     sourcePaneTitle: String? = nil,
     sourcePaneIndex: Int? = nil,
     sourcePaneHasNvimContext: Bool = false,
@@ -142,6 +149,7 @@ public struct FileTreeRootContext: Sendable, Codable, Equatable {
     self.workspaceTabID = workspaceTabID
     self.rootPath = try FileTreePolicy.validateLocalAbsolutePath(rootPath)
     self.sourcePaneContentID = sourcePaneContentID
+    self.focusedPaneContentID = focusedPaneContentID
     self.sourcePaneTitle = sourcePaneTitle
     self.sourcePaneIndex = sourcePaneIndex
     self.sourcePaneHasNvimContext = sourcePaneHasNvimContext
@@ -155,6 +163,7 @@ public struct FileTreeRootContext: Sendable, Codable, Equatable {
     case workspaceTabID
     case rootPath
     case sourcePaneContentID
+    case focusedPaneContentID
     case sourcePaneTitle
     case sourcePaneIndex
     case sourcePaneHasNvimContext
@@ -171,6 +180,8 @@ public struct FileTreeRootContext: Sendable, Codable, Equatable {
       workspaceTabID: try container.decode(WorkspaceTabID.self, forKey: .workspaceTabID),
       rootPath: try container.decode(String.self, forKey: .rootPath),
       sourcePaneContentID: try container.decode(PaneContentID.self, forKey: .sourcePaneContentID),
+      focusedPaneContentID: try container.decodeIfPresent(
+        PaneContentID.self, forKey: .focusedPaneContentID),
       sourcePaneTitle: try container.decodeIfPresent(String.self, forKey: .sourcePaneTitle),
       sourcePaneIndex: try container.decodeIfPresent(Int.self, forKey: .sourcePaneIndex),
       sourcePaneHasNvimContext: try container.decodeIfPresent(

@@ -411,7 +411,7 @@ final class FileTreeRuntimeStore {
 
     guard
       currentRootPath == rootContext.rootPath,
-      target.sourcePaneContentID == rootContext.sourcePaneContentID,
+      rootContext.isRemote ? target.sourcePaneContentID == rootContext.sourcePaneContentID : true,
       models[rootContext.workspaceTabID]?.target?.hasSameRetargetIdentity(as: target) == true
     else {
       return .failure(
@@ -788,7 +788,7 @@ final class FileTreeRuntimeStore {
           FileTreeRuntimeTarget(
             workspaceID: workspaceID, workspaceTabID: workspaceTabID,
             sourcePaneContentID: selected.id, sourcePaneTitle: title, sourcePaneIndex: index,
-            rootPath: path))
+            rootPath: Self.canonicalFolderPath(path)))
       case .remoteDiff:
         return .unavailable(.remoteRepository)
       case .remotePreview:
@@ -811,6 +811,14 @@ final class FileTreeRuntimeStore {
         resolved, launchIdentity: launch, sourcePaneIndex: pane.sourcePaneIndex, preview: preview)
     else { return .unavailable(.remoteUnavailable) }
     return .target(target)
+  }
+
+  /// Terminals report the physical folder, so `/tmp/x` must meet `/private/tmp/x` as one tree.
+  /// A path that does not exist is kept as given.
+  static func canonicalFolderPath(_ path: String) -> String {
+    guard let resolved = realpath(path, nil) else { return path }
+    defer { free(resolved) }
+    return String(cString: resolved)
   }
 
   private func boundedSourceTitle(_ title: String?) -> String? {

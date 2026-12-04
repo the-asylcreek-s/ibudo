@@ -284,7 +284,7 @@ public struct FileTreePanelModel: Equatable, Sendable {
       payload: [
         "path": .string(row.entry.absolutePath),
         "mode": .string(mode.rawValue),
-        "pane_id": .string(rootContext.sourcePaneContentID.rawValue),
+        "pane_id": .string(rootContext.actingPaneContentID.rawValue),
       ]
     )
   }
@@ -301,7 +301,7 @@ public struct FileTreePanelModel: Equatable, Sendable {
       payload: [
         "path": .string(row.absolutePath),
         "mode": .string(mode.rawValue),
-        "pane_id": .string(rootContext.sourcePaneContentID.rawValue),
+        "pane_id": .string(rootContext.actingPaneContentID.rawValue),
       ]
     )
   }
