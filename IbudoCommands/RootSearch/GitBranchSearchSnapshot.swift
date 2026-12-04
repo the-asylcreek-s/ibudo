@@ -23,9 +23,14 @@ public struct GitBranchSearchSnapshot: Sendable {
     var candidates: [RootSearchRow] = []
     var branchesByRowID: [String: GitBranchEntry] = [:]
     candidates.reserveCapacity(branches.count)
-    for branch in branches {
+    // The current branch leads an empty-query list, as in the Git sidebar picker.
+    let currentRef = status.isDetached ? nil : status.currentName.map { "refs/heads/\($0)" }
+    let ordered =
+      branches.filter { $0.fullRefName == currentRef }
+      + branches.filter { $0.fullRefName != currentRef }
+    for branch in ordered {
       try Task.checkCancellation()
-      let row = source.row(for: branch, policy: nil, context: ActionContextSnapshot())
+      let row = source.row(for: branch, resolved: nil, context: ActionContextSnapshot())
       candidates.append(row)
       if branchesByRowID[row.id] == nil { branchesByRowID[row.id] = branch }
     }
@@ -68,7 +73,7 @@ public struct GitBranchSearchSnapshot: Sendable {
       repositoryID: repositoryID, branches: nil, status: status, availability: availability)
     let policy = GitBranchRowPolicy.policy(
       for: branch, index: index, status: status, repositoryID: repositoryID)
-    return source.row(for: branch, policy: policy, context: context)
+    return source.row(for: branch, resolved: (policy, index), context: context)
       .scored(candidate.score, matchedRanges: candidate.matchedRanges)
   }
 }

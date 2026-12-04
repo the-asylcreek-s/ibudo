@@ -39,26 +39,38 @@ public struct GitBranchRootSearchSource: Sendable {
         status: status,
         repositoryID: repositoryID
       )
-      return row(for: branch, policy: policy, context: context.capturedActionContext)
+      return row(
+        for: branch, resolved: (policy, index), context: context.capturedActionContext)
     }
   }
 
+  /// Why a row's primary action is unavailable.
+  private enum UnavailableReason {
+    case current
+    case otherWorktree(path: String)
+    case onCurrentBranch(name: String)
+    case nameTaken
+  }
+
+  /// `resolved` is nil for search candidates; they are always materialized before display.
   func row(
     for branch: GitBranchEntry,
-    policy: GitBranchRowPolicy?,
+    resolved: (policy: GitBranchRowPolicy, index: GitBranchPolicyIndex)?,
     context: ActionContextSnapshot
   ) -> RootSearchRow {
-    RootSearchRow(
+    let policy = resolved?.policy
+    let reason = resolved.flatMap { unavailableReason(for: branch, $0.policy, index: $0.index) }
+    return RootSearchRow(
       id: "git-branch:\(branch.fullRefName)",
       kind: .gitBranch,
       title: branch.remoteQualifiedDisplayName,
-      subtitle: subtitle(branch),
+      subtitle: reason.map { subtitle($0) } ?? subtitle(branch),
       category: ActionCategory.git.rawValue,
       typeLabel: RootSearchResultKind.gitBranch.typeLabel,
       actionID: nil,
       context: .gitPanel,
-      primaryAction: policy.map { primaryAction($0.primary, context: context) }
-        ?? unavailablePrimaryAction(),
+      primaryAction: policy.map { primaryAction($0.primary, reason: reason, context: context) }
+        ?? unavailablePrimaryAction(title: "Unavailable"),
       secondaryActions: policy.map { secondaryActions($0.secondary, context: context) } ?? [],
       searchableText: [
         branch.displayName,
@@ -81,13 +93,60 @@ public struct GitBranchRootSearchSource: Sendable {
     }
   }
 
+  private func unavailableReason(
+    for branch: GitBranchEntry,
+    _ policy: GitBranchRowPolicy,
+    index: GitBranchPolicyIndex
+  ) -> UnavailableReason? {
+    guard case .unavailable = policy.primary else { return nil }
+    switch policy.availability {
+    case .current:
+      return .current
+    case .checkedOutInOtherWorktree(let path):
+      return .otherWorktree(path: path)
+    case .available, .unavailable:
+      if branch.kind == .remoteTracking,
+        case .sameUpstream(let localFullRefName) = index.derivedLocalState(for: branch),
+        !status.isDetached, let current = status.currentName,
+        localFullRefName == "refs/heads/\(current)"
+      {
+        return .onCurrentBranch(name: current)
+      }
+      return .nameTaken
+    }
+  }
+
+  private func subtitle(_ reason: UnavailableReason) -> String {
+    switch reason {
+    case .current:
+      "Current branch"
+    case .otherWorktree(let path):
+      "Checked out in \(URL(fileURLWithPath: path).lastPathComponent)"
+    case .onCurrentBranch:
+      "Remote branch · current upstream"
+    case .nameTaken:
+      "Remote branch · local name taken"
+    }
+  }
+
+  private func title(_ reason: UnavailableReason?) -> String {
+    switch reason {
+    case .current: "Current Branch"
+    case .otherWorktree: "In Another Worktree"
+    case .onCurrentBranch(let name): "On \(name)"
+    case .nameTaken: "Name Taken: Use ⌘K"
+    case nil: "Unavailable"
+    }
+  }
+
   private func primaryAction(
     _ action: GitBranchPrimaryAction,
+    reason: UnavailableReason?,
     context: ActionContextSnapshot
   ) -> RootSearchAction {
     switch action {
     case .unavailable:
-      unavailablePrimaryAction()
+      unavailablePrimaryAction(title: title(reason))
     case .switchLocal(let target):
       availablePrimaryAction(
         title: "Switch Branch",
@@ -128,9 +187,9 @@ public struct GitBranchRootSearchSource: Sendable {
     )
   }
 
-  private func unavailablePrimaryAction() -> RootSearchAction {
+  private func unavailablePrimaryAction(title: String) -> RootSearchAction {
     RootSearchAction(
-      title: "Unavailable",
+      title: title,
       actionID: nil,
       enabled: false
     )

@@ -72,6 +72,25 @@ struct GitBranchSearchSnapshotSwiftPMTests {
   }
 
   @Test
+  func currentBranchLeadsCandidatesAndOthersKeepTheirOrder() throws {
+    let branches = try [
+      branch("a"), branch("main", remote: true), branch("b"), branch("main"), branch("c"),
+    ]
+    let snapshot = try GitBranchSearchSnapshot(
+      repositoryID: repositoryID, branches: branches, status: GitBranchSnapshot(currentName: "main"))
+    #expect(
+      snapshot.candidates.map(\.id) == [
+        "git-branch:refs/heads/main", "git-branch:refs/heads/a",
+        "git-branch:refs/remotes/origin/main", "git-branch:refs/heads/b",
+        "git-branch:refs/heads/c",
+      ])
+    let detached = try GitBranchSearchSnapshot(
+      repositoryID: repositoryID, branches: branches,
+      status: GitBranchSnapshot(currentName: "main", isDetached: true))
+    #expect(detached.candidates.map(\.id) == branches.map { "git-branch:\($0.fullRefName)" })
+  }
+
+  @Test
   func cancellationStopsIndexConstructionDuringBulkWork() throws {
     let branches = try (0..<100).map { try branch("topic/\($0)") }
     var checks = 0

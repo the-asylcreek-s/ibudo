@@ -100,6 +100,15 @@ public struct CommandPaletteRenderModel: Equatable {
     selectedRow?.primaryAction.title ?? "Open"
   }
 
+  /// A disabled primary action never advertises Enter; the row's subtitle explains it instead.
+  public var showsPrimaryAction: Bool {
+    selectedRow?.primaryAction.enabled ?? false
+  }
+
+  public var showsTrailingPill: Bool {
+    showsPrimaryAction || showsActionsAffordance
+  }
+
   public var showsActionsAffordance: Bool {
     selectedRow?.secondaryActions.contains { action in
       action.enabled && action.actionID != nil

@@ -48,7 +48,6 @@ struct GitBranchRootSearchSourceSwiftPMTests {
 
     let currentRow = try #require(rows.first)
     #expect(currentRow.title == "main")
-    #expect(currentRow.subtitle == "origin/main")
     #expect(currentRow.primaryAction.actionID == nil)
     #expect(currentRow.primaryAction.enabled == false)
     #expect(currentRow.secondaryActions.map(\.title) == ["Rename Branch"])
@@ -162,6 +161,41 @@ struct GitBranchRootSearchSourceSwiftPMTests {
     #expect(
       conflictRow.secondaryActions.first?.actionID == "git.open_checkout_remote_branch_modal"
     )
+  }
+
+  @Test
+  func unavailablePrimaryActionsExplainWhyInTitleAndSubtitle() throws {
+    let main = try local("main", objectID: "a", upstreamFullRefName: "refs/remotes/origin/main")
+    let mainRemote = try remote("origin", "main", objectID: "a")
+    let occupied = try local(
+      "occupied", objectID: "b", checkedOutWorktreePath: "/worktrees/occupied")
+    let linkedRemote = try remote("origin", "linked", objectID: "c")
+    let linked = try local(
+      "linked", objectID: "d", upstreamFullRefName: linkedRemote.fullRefName,
+      checkedOutWorktreePath: "/worktrees/linked")
+    let conflictRemote = try remote("origin", "conflict", objectID: "e")
+    let conflict = try local("conflict", objectID: "f")
+    let topic = try local("topic", objectID: "a")
+
+    let rows = source(
+      branches: [main, mainRemote, occupied, linked, linkedRemote, conflict, conflictRemote, topic],
+      currentName: "main"
+    ).rows(context: context())
+    let summary = Dictionary(
+      uniqueKeysWithValues: rows.map {
+        ($0.title, "\($0.primaryAction.title) | \($0.subtitle ?? "")")
+      })
+
+    #expect(summary["main"] == "Current Branch | Current branch")
+    #expect(summary["origin/main"] == "On main | Remote branch · current upstream")
+    #expect(summary["occupied"] == "In Another Worktree | Checked out in occupied")
+    #expect(summary["origin/linked"] == "In Another Worktree | Checked out in linked")
+    #expect(summary["origin/conflict"] == "Name Taken: Use ⌘K | Remote branch · local name taken")
+    #expect(summary["topic"] == "Switch Branch | Local branch")
+    for title in ["main", "origin/main", "occupied", "origin/linked", "origin/conflict"] {
+      let action = try #require(rows.first { $0.title == title }).primaryAction
+      #expect(!action.enabled && action.actionID == nil)
+    }
   }
 
   @Test
