@@ -28,7 +28,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let context = rootSearchContext(captured)
     let searchesSSH = isSSHFileSearchContext(captured)
     let sshTarget = searchesSSH ? graph.files.sshPaletteTarget(in: captured) : nil
-    let waitsForFiles = !query.normalized.isEmpty && (searchesSSH
+    let waitsForFiles = !query.normalized.isEmpty && scopeSearchesFiles && (searchesSSH
       ? sshTarget != nil : forwardedIndexTabID(graph, context: captured) != nil)
     let sections = RootSearchEngine().search(
       query, rows: readyRows(forwardedRows(graph, context: context), waitingForFiles: waitsForFiles),
@@ -210,7 +210,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let fileSnapshot = paletteFileSearchTabID(captured).flatMap {
       inputs.fileSearchRuntimeStore.currentRootSearchSnapshot(for: $0)
     }
-    let waitsForFiles = !query.normalized.isEmpty
+    let waitsForFiles = !query.normalized.isEmpty && scopeSearchesFiles
       && (fileSnapshot != nil || SSHPaletteFileSource.target(in: captured) != nil)
     let sections = RootSearchEngine().search(
       query,
@@ -315,20 +315,21 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       store: inputs.runtimeReference.runtime?.gitFocusedRepoRuntimeStore, context: captured)
     let searchesSSH = isSSHFileSearchContext(captured)
     let fileTabID = paletteFileSearchTabID(captured)
-    // The index is built for a search: a typed query, or the Files scope so it is ready by then.
-    if let fileTabID, searchesFiles, !query.normalized.isEmpty || scope != nil {
+    // Entering the Files scope builds the index so it is ready by the first keystroke.
+    if let fileTabID, searchesFiles {
       inputs.fileSearchRuntimeStore.requestIndex(tabID: fileTabID)
     }
     let fileSnapshot = fileTabID.flatMap {
       inputs.fileSearchRuntimeStore.currentRootSearchSnapshot(for: $0)
     }
-    let waitsForFiles = !query.normalized.isEmpty
+    let waitsForFiles = !query.normalized.isEmpty && scopeSearchesFiles
       && (fileSnapshot != nil || SSHPaletteFileSource.target(in: captured) != nil)
     let snapshot = CommandPaletteRootSearchSnapshot(
       query: query, context: context, nonFileRows: [], usage: usage,
       fileRoot: fileSnapshot?.root, fileRecords: fileSnapshot?.records ?? [],
       forwardedNvimPayload: inputs.runtimeReference.runtime?.ordinaryTerminalTools?.nvimFilePayload(
-        in: captured))
+        in: captured),
+      scope: scope)
     let snapshotMilliseconds = milliseconds(from: start, to: clock.now)
     let preparationCount = branchCache.preparationCount
     var finalSections: [RootSearchSection] = []
@@ -460,7 +461,8 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
   /// Kinds the open palette scope shows; nil outside a scope.
   var activeScopeKinds: Set<RootSearchResultKind>? { activeScope?.kinds }
 
-  var scopeSearchesFiles: Bool { activeScope?.kinds.contains(.file) != false }
+  /// Files are searched only inside the Files scope, so the unscoped palette never builds the index.
+  var scopeSearchesFiles: Bool { activeScope?.kinds.contains(.file) == true }
 
   func refreshedRemoteToolSearchContext(_ captured: ActionContextSnapshot)
     -> ActionContextSnapshot

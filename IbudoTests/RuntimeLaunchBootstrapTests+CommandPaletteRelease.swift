@@ -30,7 +30,7 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertNotNil(snapshot)
 
     let palette = runtime.commandPaletteController
-    palette.open(context: context)
+    palette.open(context: context, scope: PaletteScopes.scope(id: "files"))
     palette.updateQuery("NeedleFile")
     await palette.waitForPendingSearchForTesting()
     XCTAssertEqual(palette.flatRows.map(\.title), ["NeedleFile.swift"])
@@ -40,14 +40,14 @@ extension RuntimeLaunchBootstrapTests {
     sshContext.selectedPane = PaneActionContext(
       id: paneID, index: 0, kind: .sshTerminal, title: "Coder")
     sshContext.lastTerminalLikePane = TerminalLikeActionContext(id: paneID)
-    palette.open(context: sshContext)
+    palette.open(context: sshContext, scope: PaletteScopes.scope(id: "files"))
     palette.updateQuery("NeedleFile")
     await palette.waitForPendingSearchForTesting()
     XCTAssertTrue(palette.flatRows.isEmpty)
     XCTAssertEqual(palette.renderModel.feedback, "File search is unavailable in this SSH pane.")
   }
 
-  func testPaletteBuildsTheFileIndexOnlyForSearches() async throws {
+  func testPaletteBuildsTheFileIndexOnlyInTheFilesScope() async throws {
     let rootURL = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: rootURL) }
     try Data().write(to: rootURL.appendingPathComponent("NeedleFile.swift"))
@@ -58,6 +58,14 @@ extension RuntimeLaunchBootstrapTests {
     await palette.waitForPendingSearchForTesting()
     XCTAssertEqual(model.status, .idle, "Opening the palette must not scan the root.")
 
+    palette.updateQuery("NeedleFile")
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertEqual(model.status, .idle, "An unscoped search must not scan the root.")
+    XCTAssertFalse(palette.flatRows.contains { $0.kind == .file })
+    palette.close()
+
+    // Entering the scope on a cold index builds it; the query typed meanwhile finds the file.
+    palette.open(context: context, scope: PaletteScopes.scope(id: "files"))
     palette.updateQuery("NeedleFile")
     await palette.waitForPendingSearchForTesting()
     for _ in 0..<100 where model.status.isAwaitingIndex {
@@ -149,7 +157,7 @@ extension RuntimeLaunchBootstrapTests {
     let records = model.rootSearchCandidateRecordSnapshot()
     let palette = runtime.commandPaletteController
 
-    palette.open(context: context)
+    palette.open(context: context, scope: PaletteScopes.scope(id: "files"))
     palette.updateQuery("NeedleFile")
     await palette.waitForPendingSearchForTesting()
     XCTAssertEqual(palette.flatRows.map(\.title), ["NeedleFile.swift"])
@@ -169,12 +177,15 @@ extension RuntimeLaunchBootstrapTests {
       palette.renderModel.selecting(0, feedback: "File unavailable.").feedback,
       "\(note) File unavailable.")
 
-    palette.updateQuery("reload terminal config")
+    palette.close()
+    palette.open(context: context)
+    palette.updateQuery("NeedleFile")
     await palette.waitForPendingSearchForTesting()
-    XCTAssertFalse(palette.flatRows.isEmpty)
     XCTAssertFalse(palette.flatRows.contains { $0.kind == .file })
-    XCTAssertNil(palette.renderModel.feedback, "Searches that match no files skip the note.")
+    XCTAssertNil(palette.renderModel.feedback, "The unscoped list says nothing about files.")
+    palette.close()
 
+    palette.open(context: context, scope: PaletteScopes.scope(id: "files"))
     palette.updateQuery("zzzz-nonexistent-file")
     await palette.waitForPendingSearchForTesting()
     XCTAssertTrue(palette.flatRows.isEmpty)
@@ -280,7 +291,7 @@ extension RuntimeLaunchBootstrapTests {
     model.publishStored(root: identity, status: .indexing(.init()), records: [])
 
     let palette = runtime.commandPaletteController
-    palette.open(context: context)
+    palette.open(context: context, scope: PaletteScopes.scope(id: "files"))
     palette.updateQuery("zzzz-nonexistent-file")
     XCTAssertEqual(palette.renderModel.emptyResultsMessage, "Searching…")
     await palette.waitForPendingSearchForTesting()
@@ -288,10 +299,10 @@ extension RuntimeLaunchBootstrapTests {
 
     model.publishStored(root: identity, status: .ready(.init()), records: [])
     for _ in 0..<100 {
-      if palette.renderModel.emptyResultsMessage == "No results" { break }
+      if palette.renderModel.emptyResultsMessage == "No matching files" { break }
       try await Task.sleep(for: .milliseconds(10))
     }
-    XCTAssertEqual(palette.renderModel.emptyResultsMessage, "No results")
+    XCTAssertEqual(palette.renderModel.emptyResultsMessage, "No matching files")
   }
 
   func testPaletteQueryOnAMissingRootSettlesInsteadOfLoopingScans() async throws {
@@ -317,14 +328,13 @@ extension RuntimeLaunchBootstrapTests {
     let model = try XCTUnwrap(store.model(for: tabID))
 
     let palette = runtime.commandPaletteController
-    palette.open(context: context)
+    palette.open(context: context, scope: PaletteScopes.scope(id: "files"))
     palette.updateQuery("close")
     try await Task.sleep(for: .milliseconds(800))
     await palette.waitForPendingSearchForTesting()
 
     guard case .unavailable = model.status else { return XCTFail("Status was \(model.status)") }
     XCTAssertLessThan(searches.value, 20, "Each scan used to trigger the next search.")
-    XCTAssertFalse(palette.flatRows.isEmpty, "Command rows stay listed while the root is missing.")
   }
 }
 

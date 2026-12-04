@@ -191,7 +191,7 @@ final class SSHRemoteCWDCompositionBindingTests: XCTestCase {
         messageKind: .response, payload: data)
     }
     let palette = runtime.commandPaletteController
-    palette.open(context: runtime.currentActionContextSnapshot())
+    palette.open(context: runtime.currentActionContextSnapshot(), scope: PaletteScopes.scope(id: "files"))
     palette.updateQuery("notes.txt")
     await palette.waitForPendingSearchForTesting()
     XCTAssertEqual(palette.flatRows.map(\.subtitle), ["/srv/first/notes.txt"])

@@ -36,4 +36,18 @@ enum RootSearchRowFixture {
       actionCategory: actionCategory
     )
   }
+
+  /// Shaped like `FileSearchRootSearchSource` rows: basename title, relative path subtitle.
+  static func file(_ relativePath: String, root: String = "/workspace") -> RootSearchRow {
+    let basename = relativePath.split(separator: "/").last.map(String.init) ?? relativePath
+    return RootSearchRow(
+      id: "file:\(root):\(relativePath)", kind: .file, title: basename, subtitle: relativePath,
+      category: "Files", typeLabel: RootSearchResultKind.file.typeLabel, actionID: nil,
+      context: .workspaceTab,
+      primaryAction: RootSearchAction(
+        title: "Open Preview", actionID: "file_preview.open",
+        payload: ["path": .string("\(root)/\(relativePath)")], enabled: true),
+      secondaryActions: [], searchableText: "\(basename) \(relativePath)",
+      usageID: RootSearchRow.itemUsageID("file", root, relativePath))
+  }
 }

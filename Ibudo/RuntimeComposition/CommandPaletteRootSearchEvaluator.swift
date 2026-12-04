@@ -79,7 +79,7 @@ struct CommandPaletteRootSearchEvaluator: Sendable {
   func fileRows(
     _ snapshot: CommandPaletteRootSearchSnapshot
   ) async throws -> [RootSearchRow] {
-    guard snapshot.scope?.kinds.contains(.file) != false, let root = snapshot.fileRoot else { return [] }
+    guard snapshot.scope?.kinds.contains(.file) == true, let root = snapshot.fileRoot else { return [] }
     let query = FileSearchQuery(
       rawText: snapshot.query.rawValue, includeHidden: true, includeStaticNoise: true)
     // Include used files before truncation, even when alphabetical candidates fill the query limit.
@@ -107,7 +107,7 @@ struct CommandPaletteRootSearchEvaluator: Sendable {
       .rows(context: snapshot.context)
     return RootSearchEngine().search(
       snapshot.query, rows: rows, usage: snapshot.usage, context: snapshot.context,
-      limit: FileSearchPolicy.defaultQueryLimit
+      limit: FileSearchPolicy.defaultQueryLimit, scope: snapshot.scope
     ).sections.flatMap(\.rows)
   }
 

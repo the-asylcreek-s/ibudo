@@ -183,16 +183,17 @@ struct FileSearchRootSearchSourceSwiftPMTests {
       ]
     ).rows(context: .empty)
     let engine = RootSearchEngine()
+    let files = PaletteScopes.scope(id: "files")
 
-    expectEqual(Self.ids(engine.search("View", rows: rows, usage: [:], context: .empty, limit: 10)), [
+    expectEqual(Self.ids(engine.search("View", rows: rows, usage: [:], context: .empty, limit: 10, scope: files)), [
       "file:/qqqzroot:Sources/App/View.swift"
     ])
     expectEqual(
-      Self.ids(engine.search("Sources", rows: rows, usage: [:], context: .empty, limit: 10)),
+      Self.ids(engine.search("Sources", rows: rows, usage: [:], context: .empty, limit: 10, scope: files)),
       ["file:/qqqzroot:Sources/App/View.swift"]
     )
     expectEqual(
-      Self.ids(engine.search("qqqzroot", rows: rows, usage: [:], context: .empty, limit: 10)),
+      Self.ids(engine.search("qqqzroot", rows: rows, usage: [:], context: .empty, limit: 10, scope: files)),
       []
     )
   }
