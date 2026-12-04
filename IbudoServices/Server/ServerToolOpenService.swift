@@ -19,6 +19,19 @@ public struct ServerToolOpenService: Sendable {
     public let rootPath: String
     public let sshResource: ServerSSHConnectionResource?
     public let sshSessionID: String?
+
+    public init(
+      id: String, workspaceTabID: String, paneContentID: String, path: String, rootPath: String,
+      sshResource: ServerSSHConnectionResource?, sshSessionID: String?
+    ) {
+      self.id = id
+      self.workspaceTabID = workspaceTabID
+      self.paneContentID = paneContentID
+      self.path = path
+      self.rootPath = rootPath
+      self.sshResource = sshResource
+      self.sshSessionID = sshSessionID
+    }
   }
 
   public struct Claim: Decodable, Sendable {

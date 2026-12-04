@@ -279,6 +279,7 @@ final class ForwardedWorkspaceGraph {
       default: break
       }
     }
+    bindTerminalLinkOpening()
     terminalExitRouter.sessionPersistence = sessionPersistenceCoordinator
     terminalRuntimeRegistry.bindProcessExitHandler { [weak self] paneID, report in
       self?.routeTerminalExit(paneID, report: report, service: service)
@@ -898,6 +899,7 @@ final class ForwardedWorkspaceGraph {
     terminalRuntimeRegistry.bindProcessExitHandler(nil)
     terminalRuntimeRegistry.bindMetadataHandler(nil)
     terminalRuntimeRegistry.bindObservedFocusHandler(nil)
+    terminalRuntimeRegistry.bindOpenPathHandler(nil)
     for pane in workspaceStore.workspaces.flatMap({ $0.tabStore.tabs }).flatMap(\.paneContents)
     where pane.kind == .terminal {
       terminalRuntimeRegistry.destroy(pane.id)
