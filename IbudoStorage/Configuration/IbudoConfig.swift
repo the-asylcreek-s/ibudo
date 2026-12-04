@@ -10,6 +10,7 @@ public struct IbudoConfig: Equatable, Sendable {
   public var session: Session
   public var storage: Storage
   public var notifications: Notifications
+  public var downloads: Downloads
 
   public init(
     appearance: Appearance,
@@ -19,8 +20,10 @@ public struct IbudoConfig: Equatable, Sendable {
     keymap: Keymap,
     session: Session,
     storage: Storage,
-    notifications: Notifications
+    notifications: Notifications,
+    downloads: Downloads = Downloads()
   ) {
+    self.downloads = downloads
     self.appearance = appearance
     self.browser = browser
     self.ghostty = ghostty
@@ -125,6 +128,20 @@ public struct IbudoConfig: Equatable, Sendable {
     public var recentLocationsLimit: Int
     public var githubCacheTTLMinutes: Int
     public var runtimeLogRetentionDays: Int
+  }
+
+  /// An absent `directory` means every download asks where to save.
+  public struct Downloads: Equatable, Sendable {
+    public var directory: String?
+
+    public init(directory: String? = nil) { self.directory = directory }
+
+    /// The configured folder with a leading `~` expanded.
+    public var resolvedDirectory: String? {
+      guard let directory else { return nil }
+      guard directory == "~" || directory.hasPrefix("~/") else { return directory }
+      return NSString(string: directory).expandingTildeInPath
+    }
   }
 
   public struct Notifications: Equatable, Sendable {
