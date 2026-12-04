@@ -68,14 +68,13 @@ public struct FilePreviewPaneTextPresentation: Equatable {
   public let path: String
   let source: FilePreviewMarkdownSource?
   public let content: FilePreviewTextContent?
-  var supportsLocalContent = true
 
   public var capabilities: [FilePreviewTextPresentationCapability] {
     guard let content else {
       return []
     }
 
-    if supportsLocalContent, content.isCompleteMarkdown(at: path) {
+    if content.isCompleteMarkdown(at: path) {
       return [.wrappedSource, .renderedMarkdown]
     }
 
@@ -234,8 +233,7 @@ public struct FilePreviewPaneView: View {
       title: request.title,
       path: path,
       source: markdownSource,
-      content: readyTextContent,
-      supportsLocalContent: localFileActionsAvailable)
+      content: readyTextContent)
   }
 
   public var localFileActionsAvailable: Bool {
@@ -259,9 +257,7 @@ public struct FilePreviewPaneView: View {
           isOn: $wrapsTextLines
         )
       }
-      if request.paneContent.filePreviewContext?.location.remote == nil,
-        textPresentation.allows(.renderedMarkdown)
-      {
+      if textPresentation.allows(.renderedMarkdown) {
         IconToggleButton(
           systemName: "doc.richtext",
           tooltip: "Preview Markdown",
@@ -476,8 +472,7 @@ public struct FilePreviewPaneView: View {
 
   /// The saved mode can outlive what the file allows, e.g. a Markdown file truncated after growing.
   private var showsRenderedMarkdown: Bool {
-    request.paneContent.filePreviewContext?.location.remote == nil
-      && textPresentationMode == .renderedMarkdown && textPresentation.allows(.renderedMarkdown)
+    textPresentationMode == .renderedMarkdown && textPresentation.allows(.renderedMarkdown)
   }
 
   private var eligibleSourceLocation: FilePreviewLocation? {
@@ -548,12 +543,9 @@ public struct FilePreviewPaneView: View {
         title: request.title,
         path: path,
         source: markdownSource,
-        content: content,
-        supportsLocalContent: localFileActionsAvailable
+        content: content
       )
-      .presentation(
-        mode: request.paneContent.filePreviewContext?.location.remote == nil
-          ? textPresentationMode : .source)
+      .presentation(mode: textPresentationMode)
     case .image(let content):
       .image(title: request.title, displayName: content.displayName)
     case .native(let content):
@@ -605,10 +597,12 @@ public struct FilePreviewPaneView: View {
     request.paneContent.filePreviewContext?.location.path ?? request.title
   }
 
+  /// Remote and owner-hosted files render too; only files on this Mac may read from this Mac.
   private var markdownSource: FilePreviewMarkdownSource? {
-    allowsViewerPaths
-      ? request.paneContent.filePreviewContext?.location.local.map(FilePreviewMarkdownSource.init(local:))
-      : nil
+    request.paneContent.filePreviewContext.map {
+      FilePreviewMarkdownSource(
+        location: $0.location, isOnViewerDisk: allowsViewerPaths && $0.location.local != nil)
+    }
   }
 
   private var showsTextWrapToggle: Bool {

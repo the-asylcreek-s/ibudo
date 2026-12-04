@@ -236,24 +236,53 @@ final class RemoteFilePreviewRuntimeTests: XCTestCase {
     XCTAssertEqual(localCalls, 0)
   }
 
-  func testRemoteViewHidesLocalActionsCommentsAndRenderedMarkdown() throws {
-    let context = FilePreviewPaneContext(location: try request().identity.location)
+  private func markdownView(
+    location: FilePreviewLocation, allowsViewerPaths: Bool = true
+  ) -> FilePreviewPaneView {
     let pane = PaneContentRecord(
       id: "p", displayIndex: 1, kind: .filePreview,
-      filePreviewContext: context, fallbackTitle: "Preview")
-    let request = PaneContentRenderRequest(
-      paneContentID: pane.id, displayIndex: 1,
-      title: "README.md", kind: .filePreview, paneContent: pane, isKeyboardFocused: true)
-    let view = FilePreviewPaneView(
-      request: request,
+      filePreviewContext: FilePreviewPaneContext(location: location), fallbackTitle: "Preview")
+    return FilePreviewPaneView(
+      request: PaneContentRenderRequest(
+        paneContentID: pane.id, displayIndex: 1,
+        title: "README.md", kind: .filePreview, paneContent: pane, isKeyboardFocused: true),
+      allowsViewerPaths: allowsViewerPaths,
       state: .ready(.text(IbudoAppShell.FilePreviewTextContent(text: "# Title"))),
       textPresentationMode: .renderedMarkdown,
       dispatch: { .succeeded(ActionDispatchReceipt(actionID: $0.id)) })
+  }
+
+  func testRemoteViewRendersMarkdownFromItsOwnHostButHidesLocalActionsAndComments() throws {
+    let location = try XCTUnwrap(request(path: "/project/README.md").identity.location)
+    let view = markdownView(location: location)
     XCTAssertFalse(view.localFileActionsAvailable)
     XCTAssertFalse(view.sourceCommentsAreEligibleForTesting(mode: .source))
-    XCTAssertNil(view.textPresentation.source)
+    XCTAssertEqual(
+      view.textPresentation.source,
+      FilePreviewMarkdownSource(location: location, isOnViewerDisk: false))
+    XCTAssertEqual(view.textPresentation.capabilities, [.wrappedSource, .renderedMarkdown])
+    XCTAssertEqual(view.presentation, .renderedMarkdown(title: "README.md", text: "# Title"))
+  }
+
+  func testRemoteNonMarkdownFileStaysSourceOnly() throws {
+    let view = markdownView(location: try request(path: "/project/notes.txt").identity.location)
     XCTAssertEqual(view.textPresentation.capabilities, [.wrappedSource])
     XCTAssertEqual(view.presentation, .text(title: "README.md", text: "# Title"))
+  }
+
+  func testOwnerHostedMarkdownIsNotOnTheViewersDisk() throws {
+    let location = FilePreviewLocation.local(
+      try LocalFileLocation(path: "/project/README.md", rootPath: "/project"))
+    let forwarded = markdownView(location: location, allowsViewerPaths: false)
+    XCTAssertEqual(
+      forwarded.textPresentation.source,
+      FilePreviewMarkdownSource(location: location, isOnViewerDisk: false))
+    XCTAssertEqual(forwarded.presentation, .renderedMarkdown(title: "README.md", text: "# Title"))
+
+    let own = markdownView(location: location)
+    XCTAssertEqual(
+      own.textPresentation.source,
+      FilePreviewMarkdownSource(location: location, isOnViewerDisk: true))
   }
 
   func testRemoteModelInvalidationClearsReadyContentAndRejectsInflightResult() async throws {
