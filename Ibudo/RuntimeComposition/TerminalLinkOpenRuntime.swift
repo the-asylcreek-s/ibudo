@@ -38,7 +38,7 @@ extension IbudoRuntime {
   }
 
   /// False sends the link to the external opener: local directories and unroutable panes.
-  private func openTerminalLink(_ text: String, in paneID: PaneContentID) -> Bool {
+  func openTerminalLink(_ text: String, in paneID: PaneContentID) -> Bool {
     guard case .file(let rawPath, _, _)? = TerminalLinkTarget(text),
       let owner = workspaceStore.workspace(containingPaneContentID: paneID),
       let tabID = owner.workspaceTabID,
@@ -68,7 +68,7 @@ extension ForwardedWorkspaceGraph {
     }
   }
 
-  private func openTerminalLink(_ text: String, in paneID: PaneContentID) -> Bool {
+  func openTerminalLink(_ text: String, in paneID: PaneContentID) -> Bool {
     guard case .file(let rawPath, _, _)? = TerminalLinkTarget(text),
       let owner = workspaceStore.workspace(containingPaneContentID: paneID),
       let tabID = owner.workspaceTabID,
