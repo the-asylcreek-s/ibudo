@@ -24,19 +24,18 @@ public struct RootSearchContext: Equatable, Sendable {
 }
 
 public struct RootSearchQuery: Equatable, Sendable, ExpressibleByStringLiteral {
+  /// The typed text without leading or trailing whitespace; the text field itself keeps them.
   public let rawValue: String
 
   public init(_ rawValue: String) {
-    self.rawValue = rawValue
+    self.rawValue = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
   public init(stringLiteral value: String) {
-    rawValue = value
+    self.init(value)
   }
 
-  public var normalized: String {
-    rawValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-  }
+  public var normalized: String { rawValue.lowercased() }
 }
 
 public enum RootSearchResultKind: Equatable, Sendable {

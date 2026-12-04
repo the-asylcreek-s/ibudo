@@ -15,6 +15,14 @@ struct RootSearchMultiTokenSwiftPMTests {
     ).sections.flatMap(\.rows).map(\.id)
   }
 
+  @Test
+  func queriesAreTrimmedBeforeSearching() {
+    #expect(RootSearchQuery(" \tPalette Scope \n").rawValue == "Palette Scope")
+    #expect(RootSearchQuery("   ").rawValue.isEmpty)
+    let row = Self.paletteScope
+    #expect(ids("  palette  ", rows: [row], scope: Self.files) == [row.id])
+  }
+
   @Test(arguments: ["palette scope", "scope palette", "rootsearchpal", "commands search scope"])
   func filesMatchWordsAndSubsequencesAcrossThePath(query: String) {
     let row = Self.paletteScope

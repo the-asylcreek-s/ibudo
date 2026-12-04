@@ -49,6 +49,14 @@ struct PaletteScopeSwiftPMTests {
   }
 
   @Test
+  func theFilesScopeAsksForAQueryBeforeAnythingIsTyped() {
+    let files = PaletteScopes.scope(id: "files")!
+    expectEqual(files.emptyMessage(Self.everything, query: "  "), "Type to search files")
+    expectEqual(files.emptyMessage(Self.everything, query: "zz"), "No matching files")
+    expectEqual(files.emptyMessage(PaletteScopeFacts()), "No folder to search")
+  }
+
+  @Test
   func filesAppearOnlyInTheFilesScope() {
     let switchToBase = RootSearchRowFixture.action(
       actionID: "workspace.switch_base", title: "Switch to base")
