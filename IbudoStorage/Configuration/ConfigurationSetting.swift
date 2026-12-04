@@ -187,8 +187,8 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
   /// Why `value` can't be saved, or nil. A relative folder would resolve against the process's cwd.
   public func validationMessage(_ value: String) -> String? {
     guard self == .downloadsDirectory else { return nil }
-    let path = value.trimmingCharacters(in: .whitespaces)
-    guard path == "~" || path.hasPrefix("~/") || path.hasPrefix("/") else {
+    // Checked untrimmed: the value is stored as given, so " /tmp" must fail here, not at download.
+    guard value == "~" || value.hasPrefix("~/") || value.hasPrefix("/") else {
       return "Use a full path, like ~/Downloads."
     }
     return nil

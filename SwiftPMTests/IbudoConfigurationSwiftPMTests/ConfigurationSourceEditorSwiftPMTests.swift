@@ -76,7 +76,7 @@ struct ConfigurationSourceEditorSwiftPMTests {
       let snapshot = try editor.read(from: url)
       let changed = try editor.set(.downloadsDirectory, value: "/tmp/new", expected: snapshot)
       #expect(changed.source == "[downloads]\ndirectory = \"/tmp/new\" # keep\n")
-      for value in ["Downloads", "./out", "", "  "] {
+      for value in ["Downloads", "./out", "", "  ", " /tmp/dl"] {
         #expect(throws: ConfigurationSourceEditError.invalidValueMessage("Use a full path, like ~/Downloads.")) {
           try editor.set(.downloadsDirectory, value: value, expected: changed)
         }
