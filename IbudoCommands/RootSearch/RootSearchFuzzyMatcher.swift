@@ -54,7 +54,7 @@ public enum RootSearchFuzzy {
       return RootSearchMatch(score: 600, ranges: [])
     }
     if isSubsequence(query, of: title) || acronym(title).hasPrefix(query) {
-      return RootSearchMatch(score: 500, ranges: titleSubsequenceRanges(query: query, title: title))
+      return RootSearchMatch(score: 500, ranges: subsequenceRanges(query: query, in: title))
     }
     // Shared ID prefixes such as `workspace_tab.` make loose subsequences common.
     if isSubsequence(query, of: action) {
@@ -78,6 +78,26 @@ public enum RootSearchFuzzy {
       merged[merged.count - 1] = RootSearchMatchRange(location: last.location, length: end - last.location)
     }
     return merged
+  }
+
+  /// Where the query lands in the row's subtitle. Computed for shown rows only, after ranking:
+  /// each word highlights its first contiguous occurrence, or for a file path its characters in order.
+  public static func subtitleRanges(query: String, row: RootSearchRow) -> [RootSearchMatchRange] {
+    guard let subtitle = row.subtitle?.lowercased() else { return [] }
+    let words = query.split(whereSeparator: \.isWhitespace).map(String.init).filter { $0.count >= 2 }
+    let needles = words.isEmpty ? [query] : words
+    var ranges: [RootSearchMatchRange] = []
+    for needle in needles where !needle.isEmpty {
+      if let found = subtitle.range(of: needle) {
+        ranges.append(
+          RootSearchMatchRange(
+            location: subtitle.distance(from: subtitle.startIndex, to: found.lowerBound),
+            length: needle.count))
+      } else if row.kind == .file {
+        ranges += subsequenceRanges(query: needle, in: subtitle)
+      }
+    }
+    return mergedRanges(ranges)
   }
 
   private static func isSubsequence(_ needle: String, of haystack: String) -> Bool {
@@ -109,11 +129,10 @@ public enum RootSearchFuzzy {
     ]
   }
 
-  private static func titleSubsequenceRanges(query: String, title: String) -> [RootSearchMatchRange]
-  {
+  private static func subsequenceRanges(query: String, in text: String) -> [RootSearchMatchRange] {
     var ranges: [RootSearchMatchRange] = []
     var queryIndex = query.startIndex
-    for (offset, character) in title.enumerated() where queryIndex < query.endIndex {
+    for (offset, character) in text.enumerated() where queryIndex < query.endIndex {
       if character == query[queryIndex] {
         ranges.append(RootSearchMatchRange(location: offset, length: 1))
         queryIndex = query.index(after: queryIndex)

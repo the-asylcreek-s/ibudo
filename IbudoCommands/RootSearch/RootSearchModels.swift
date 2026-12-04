@@ -172,6 +172,8 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
   public let secondaryActions: [RootSearchAction]
   public let score: Int
   public let matchedRanges: [RootSearchMatchRange]
+  /// Matches inside `subtitle`; set only on rows the engine returns.
+  public let subtitleRanges: [RootSearchMatchRange]
   let searchableTitle: String
   let searchableActionID: String
   let searchableHaystack: String
@@ -191,6 +193,7 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
     secondaryActions: [RootSearchAction],
     score: Int = 0,
     matchedRanges: [RootSearchMatchRange] = [],
+    subtitleRanges: [RootSearchMatchRange] = [],
     searchableText: String? = nil,
     usageID: ActionID? = nil,
     actionCategory: ActionCategory? = nil
@@ -220,6 +223,7 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
       secondaryActions: secondaryActions,
       score: score,
       matchedRanges: matchedRanges,
+      subtitleRanges: subtitleRanges,
       searchableTitle: searchableTitle,
       searchableActionID: searchableActionID,
       searchableHaystack: searchableHaystack,
@@ -259,6 +263,7 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
     secondaryActions: [RootSearchAction],
     score: Int,
     matchedRanges: [RootSearchMatchRange],
+    subtitleRanges: [RootSearchMatchRange],
     searchableTitle: String,
     searchableActionID: String,
     searchableHaystack: String,
@@ -281,6 +286,7 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
     self.secondaryActions = secondaryActions
     self.score = score
     self.matchedRanges = matchedRanges
+    self.subtitleRanges = subtitleRanges
     self.searchableTitle = searchableTitle
     self.searchableActionID = searchableActionID
     self.searchableHaystack = searchableHaystack
@@ -303,7 +309,10 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
     }
   }
 
-  public func scored(_ score: Int, matchedRanges: [RootSearchMatchRange]) -> RootSearchRow {
+  /// Keeps the row's subtitle ranges unless new ones are given.
+  public func scored(
+    _ score: Int, matchedRanges: [RootSearchMatchRange], subtitleRanges: [RootSearchMatchRange]? = nil
+  ) -> RootSearchRow {
     RootSearchRow(
       id: id,
       kind: kind,
@@ -318,6 +327,7 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
       secondaryActions: secondaryActions,
       score: score,
       matchedRanges: matchedRanges,
+      subtitleRanges: subtitleRanges ?? self.subtitleRanges,
       searchableTitle: searchableTitle,
       searchableActionID: searchableActionID,
       searchableHaystack: searchableHaystack,

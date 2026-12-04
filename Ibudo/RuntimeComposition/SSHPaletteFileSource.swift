@@ -134,7 +134,9 @@ enum SSHPaletteFileSource {
       category: "Files", typeLabel: "File", actionID: nil,
       primaryAction: preview, secondaryActions: actions)
     let match = RootSearchFuzzy.match(query: query.normalized, row: row)
-    return row.scored(match?.score ?? 0, matchedRanges: match?.ranges ?? [])
+    return row.scored(
+      match?.score ?? 0, matchedRanges: match?.ranges ?? [],
+      subtitleRanges: RootSearchFuzzy.subtitleRanges(query: query.normalized, row: row))
   }
 }
 

@@ -47,7 +47,11 @@ public struct RootSearchEngine: Sendable {
       return (
         row.scored(boostedScore, matchedRanges: match.ranges), match.score, usage[row.usageID] ?? 0
       )
-    }.map(\.row)
+    }.map(\.row).map { row in
+      row.scored(
+        row.score, matchedRanges: row.matchedRanges,
+        subtitleRanges: RootSearchFuzzy.subtitleRanges(query: normalizedQuery, row: row))
+    }
 
     return RootSearchResult(
       sections: matches.isEmpty ? [] : [RootSearchSection(title: "Results", rows: Array(matches))])
