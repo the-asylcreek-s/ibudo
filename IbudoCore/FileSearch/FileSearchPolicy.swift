@@ -85,7 +85,13 @@ public enum FileSearchPolicy {
     record: FileSearchRecord,
     query: FileSearchQuery
   ) -> FileSearchRankSignals {
-    let queryText = query.normalizedText
+    rankSignals(record: record, queryText: query.normalizedText)
+  }
+
+  private static func rankSignals(
+    record: FileSearchRecord,
+    queryText: String
+  ) -> FileSearchRankSignals {
     let pathWords = normalizedQueryWords(record.relativePath)
 
     return FileSearchRankSignals(
@@ -99,8 +105,20 @@ public enum FileSearchPolicy {
     )
   }
 
+  /// The whole query first, so a phrase that matched keeps its score. Otherwise every word of two
+  /// or more characters must match somewhere in the path, and the score is their average.
   public static func score(record: FileSearchRecord, query: FileSearchQuery) -> Int {
-    let signals = rankSignals(record: record, query: query)
+    let phrase = score(record: record, queryText: query.normalizedText)
+    guard phrase == 0 else { return phrase }
+    let words = query.normalizedText.split(whereSeparator: \.isWhitespace)
+      .map(String.init).filter { $0.count >= 2 }
+    let scores = words.map { score(record: record, queryText: $0) }
+    guard !scores.isEmpty, !scores.contains(0) else { return 0 }
+    return scores.reduce(0, +) / scores.count
+  }
+
+  private static func score(record: FileSearchRecord, queryText: String) -> Int {
+    let signals = rankSignals(record: record, queryText: queryText)
     var score = 0
 
     if signals.exactBasenameMatch {

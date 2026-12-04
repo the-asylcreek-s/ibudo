@@ -24,7 +24,7 @@ struct RootSearchGroupMatchSwiftPMTests {
 
     expectEqual(RootSearchFuzzy.score(query: "preview", row: row), 600)
     expectEqual(RootSearchFuzzy.score(query: "file prev", row: row), 600)
-    expectEqual(RootSearchFuzzy.score(query: "file x", row: row), nil)
+    expectEqual(RootSearchFuzzy.score(query: "file xx", row: row), nil)
   }
 
   @Test

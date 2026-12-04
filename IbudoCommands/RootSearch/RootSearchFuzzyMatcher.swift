@@ -6,7 +6,30 @@ public enum RootSearchFuzzy {
     match(query: query, row: row)?.score
   }
 
+  /// The whole query first, so anything that matched as one phrase keeps its score; a query that
+  /// matched nothing is then tried word by word.
   public static func match(query: String, row: RootSearchRow) -> RootSearchMatch? {
+    matchPhrase(query: query, row: row) ?? matchWords(query: query, row: row)
+  }
+
+  /// Every word must match on its own; one that matches in the title counts a little more.
+  private static func matchWords(query: String, row: RootSearchRow) -> RootSearchMatch? {
+    let words = query.split(whereSeparator: \.isWhitespace).map(String.init).filter { $0.count >= 2 }
+    guard query.contains(where: \.isWhitespace), let first = words.first else { return nil }
+    guard words.count > 1 else { return matchPhrase(query: first, row: row) }
+    var total = 0
+    var ranges: [RootSearchMatchRange] = []
+    for word in words {
+      guard let match = matchPhrase(query: word, row: row) else { return nil }
+      total += match.score + (row.searchableTitle.contains(word) ? titleWordBonus : 0)
+      ranges += match.ranges
+    }
+    return RootSearchMatch(score: total / words.count, ranges: mergedRanges(ranges))
+  }
+
+  private static let titleWordBonus = 50
+
+  private static func matchPhrase(query: String, row: RootSearchRow) -> RootSearchMatch? {
     let title = row.searchableTitle
     let action = row.searchableActionID
     if title == query {
@@ -37,7 +60,24 @@ public enum RootSearchFuzzy {
     if isSubsequence(query, of: action) {
       return RootSearchMatch(score: 400, ranges: [])
     }
+    // Only file rows have a path subtitle; command subtitles are labels, not text to spell out.
+    if row.kind == .file, let path = row.subtitle?.lowercased(), isSubsequence(query, of: path) {
+      return RootSearchMatch(score: 300, ranges: [])
+    }
     return nil
+  }
+
+  private static func mergedRanges(_ ranges: [RootSearchMatchRange]) -> [RootSearchMatchRange] {
+    var merged: [RootSearchMatchRange] = []
+    for range in ranges.sorted(by: { $0.location < $1.location }) {
+      guard let last = merged.last, range.location <= last.location + last.length else {
+        merged.append(range)
+        continue
+      }
+      let end = max(last.location + last.length, range.location + range.length)
+      merged[merged.count - 1] = RootSearchMatchRange(location: last.location, length: end - last.location)
+    }
+    return merged
   }
 
   private static func isSubsequence(_ needle: String, of haystack: String) -> Bool {
