@@ -66,7 +66,7 @@ public enum FilePreviewTextPresentationMode: Equatable {
 public struct FilePreviewPaneTextPresentation: Equatable {
   public let title: String
   public let path: String
-  let sourceLocation: LocalFileLocation?
+  let source: FilePreviewMarkdownSource?
   public let content: FilePreviewTextContent?
   var supportsLocalContent = true
 
@@ -230,7 +230,7 @@ public struct FilePreviewPaneView: View {
     FilePreviewPaneTextPresentation(
       title: request.title,
       path: path,
-      sourceLocation: markdownSourceLocation,
+      source: markdownSource,
       content: readyTextContent,
       supportsLocalContent: localFileActionsAvailable)
   }
@@ -306,7 +306,8 @@ public struct FilePreviewPaneView: View {
       if showsRenderedMarkdown {
         FilePreviewMarkdownRenderedView(
           markdown: content.text,
-          sourceLocation: textPresentation.sourceLocation,
+          source: textPresentation.source,
+          paneID: request.paneContentID.rawValue,
           dispatch: dispatchRequest
         ) {
           FilePreviewTextView(
@@ -542,7 +543,7 @@ public struct FilePreviewPaneView: View {
       FilePreviewPaneTextPresentation(
         title: request.title,
         path: path,
-        sourceLocation: markdownSourceLocation,
+        source: markdownSource,
         content: content,
         supportsLocalContent: localFileActionsAvailable
       )
@@ -600,8 +601,10 @@ public struct FilePreviewPaneView: View {
     request.paneContent.filePreviewContext?.location.path ?? request.title
   }
 
-  private var markdownSourceLocation: LocalFileLocation? {
-    allowsViewerPaths ? request.paneContent.filePreviewContext?.location.local : nil
+  private var markdownSource: FilePreviewMarkdownSource? {
+    allowsViewerPaths
+      ? request.paneContent.filePreviewContext?.location.local.map(FilePreviewMarkdownSource.init(local:))
+      : nil
   }
 
   private var showsTextWrapToggle: Bool {

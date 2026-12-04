@@ -178,8 +178,12 @@ public struct FilePreviewRenderedMarkdownContent {
   let anchorBlockIndices: [String: Int]
 
   public init?(markdown: String, sourceLocation: LocalFileLocation? = nil) {
+    self.init(markdown: markdown, source: sourceLocation.map(FilePreviewMarkdownSource.init(local:)))
+  }
+
+  public init?(markdown: String, source: FilePreviewMarkdownSource?) {
     let linkResolver = FilePreviewMarkdownLinkResolver(
-      sourceLocation: sourceLocation,
+      source: source,
       footnoteIDs: FilePreviewMarkdownFootnotes.definedIDs(in: markdown))
     let parsed = FilePreviewMarkdownBlockParser.blocks(
       from: Array(Document(parsing: markdown).blockChildren), linkResolver: linkResolver)
@@ -211,7 +215,7 @@ public struct FilePreviewRenderedMarkdownContent {
 final class FilePreviewRenderedMarkdownContentCache: ObservableObject {
   private struct Key: Hashable {
     let markdown: String
-    let sourceLocation: LocalFileLocation?
+    let source: FilePreviewMarkdownSource?
   }
 
   private struct Entry {
@@ -219,15 +223,15 @@ final class FilePreviewRenderedMarkdownContentCache: ObservableObject {
   }
 
   private let limit: Int
-  private let parse: (String, LocalFileLocation?) -> FilePreviewRenderedMarkdownContent?
+  private let parse: (String, FilePreviewMarkdownSource?) -> FilePreviewRenderedMarkdownContent?
   private var entries: [Key: Entry] = [:]
   private var recentKeys: [Key] = []
 
   init(
     limit: Int = 6,
-    parse: @escaping (String, LocalFileLocation?) -> FilePreviewRenderedMarkdownContent? = {
-      markdown, sourceLocation in
-      FilePreviewRenderedMarkdownContent(markdown: markdown, sourceLocation: sourceLocation)
+    parse: @escaping (String, FilePreviewMarkdownSource?) -> FilePreviewRenderedMarkdownContent? = {
+      markdown, source in
+      FilePreviewRenderedMarkdownContent(markdown: markdown, source: source)
     }
   ) {
     self.limit = max(1, limit)
@@ -236,15 +240,15 @@ final class FilePreviewRenderedMarkdownContentCache: ObservableObject {
 
   func content(
     for markdown: String,
-    sourceLocation: LocalFileLocation? = nil
+    source: FilePreviewMarkdownSource? = nil
   ) -> FilePreviewRenderedMarkdownContent? {
-    let key = Key(markdown: markdown, sourceLocation: sourceLocation)
+    let key = Key(markdown: markdown, source: source)
     if let entry = entries[key] {
       markRecent(key)
       return entry.content
     }
 
-    let entry = Entry(content: parse(markdown, sourceLocation))
+    let entry = Entry(content: parse(markdown, source))
     entries[key] = entry
     recentKeys.append(key)
     evictOverflow()
@@ -253,7 +257,9 @@ final class FilePreviewRenderedMarkdownContentCache: ObservableObject {
 
   func content(for markdown: String, sourceURL: URL?) -> FilePreviewRenderedMarkdownContent? {
     content(
-      for: markdown, sourceLocation: FilePreviewMarkdownLinkResolver.location(from: sourceURL))
+      for: markdown,
+      source: FilePreviewMarkdownLinkResolver.location(from: sourceURL).map(
+        FilePreviewMarkdownSource.init(local:)))
   }
 
   private func markRecent(_ key: Key) {

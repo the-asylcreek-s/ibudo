@@ -250,7 +250,7 @@ final class RemoteFilePreviewRuntimeTests: XCTestCase {
       dispatch: { .succeeded(ActionDispatchReceipt(actionID: $0.id)) })
     XCTAssertFalse(view.localFileActionsAvailable)
     XCTAssertFalse(view.sourceCommentsAreEligibleForTesting(mode: .source))
-    XCTAssertNil(view.textPresentation.sourceLocation)
+    XCTAssertNil(view.textPresentation.source)
     XCTAssertEqual(view.textPresentation.capabilities, [.wrappedSource])
     XCTAssertEqual(view.presentation, .text(title: "README.md", text: "# Title"))
   }
