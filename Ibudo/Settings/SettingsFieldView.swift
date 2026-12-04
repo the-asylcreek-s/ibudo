@@ -117,12 +117,13 @@ struct SettingsFieldView: View {
       .accessibilityIdentifier(setting.rawValue)
     case .folder:
       HStack(spacing: 6) {
-        Text(field.text.isEmpty ? "Ask every time" : field.text)
-          .foregroundStyle(field.text.isEmpty ? Color.secondary : Color.primary)
-          .lineLimit(1).truncationMode(.middle)
-          .frame(width: 190, alignment: .leading)
-          .help(field.text)
-          .accessibilityIdentifier(setting.rawValue)
+        if !field.text.isEmpty {
+          Text(field.text)
+            .lineLimit(1).truncationMode(.middle)
+            .frame(maxWidth: 190, alignment: .trailing)
+            .help(field.text)
+            .accessibilityIdentifier(setting.rawValue)
+        }
         Button(action: chooseFolder) {
           Text("Choose…").font(IbudoTheme.swiftUIFont(size: 11))
         }
