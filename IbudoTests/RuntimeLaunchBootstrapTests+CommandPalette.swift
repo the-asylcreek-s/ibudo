@@ -417,7 +417,7 @@ extension RuntimeLaunchBootstrapTests {
     runtime.commandPaletteController.close()
 
     runtime.commandPaletteController.open(context: runtime.currentActionContext())
-    runtime.commandPaletteController.updateQuery("copy_action_context")
+    runtime.commandPaletteController.updateQuery("Copy Action Context")
     await runtime.commandPaletteController.waitForPendingSearchForTesting()
     runtime.commandPaletteController.runSelected()
     await runtime.waitForPendingCommandUsageWrites()
@@ -652,7 +652,7 @@ extension RuntimeLaunchBootstrapTests {
     )
 
     runtime.commandPaletteController.open(context: ActionContextSnapshot())
-    runtime.commandPaletteController.updateQuery("copy_action_context")
+    runtime.commandPaletteController.updateQuery("Copy Action Context")
     await runtime.commandPaletteController.waitForPendingSearchForTesting()
     XCTAssertEqual(
       runtime.commandPaletteController.flatRows.first?.primaryAction.actionID,
@@ -829,7 +829,7 @@ extension RuntimeLaunchBootstrapTests {
     )
 
     runtime.commandPaletteController.open(context: ActionContextSnapshot())
-    runtime.commandPaletteController.updateQuery("copy_action_context")
+    runtime.commandPaletteController.updateQuery("Copy Action Context")
     await runtime.commandPaletteController.waitForPendingSearchForTesting()
     runtime.commandPaletteController.runSelected()
 

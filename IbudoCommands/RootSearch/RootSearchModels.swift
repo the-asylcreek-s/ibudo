@@ -198,12 +198,13 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
     actionCategory: ActionCategory? = nil
   ) {
     let searchableTitle = title.lowercased()
-    let searchableSubtitle = subtitle?.lowercased() ?? ""
+    // Command rows hide their subtitle, the action category; it only groups them, below titles.
+    let hiddenCategory = actionCategory == nil ? nil : subtitle
     let searchableActionID = actionID?.rawValue.lowercased() ?? ""
+    // The action ID is left out: it is hidden, and only an exact or prefix ID match counts.
     let searchableHaystack = [
       searchableTitle,
-      searchableSubtitle,
-      searchableActionID,
+      hiddenCategory == nil ? subtitle?.lowercased() : nil,
       searchableText?.lowercased(),
     ]
     .compactMap { $0 }
@@ -228,7 +229,7 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
       searchableHaystack: searchableHaystack,
       // File rows are ranked by path; a "file" group word would match every candidate.
       searchableGroups: kind == .file
-        ? [] : Self.searchableGroups(typeLabel: typeLabel, category: category),
+        ? [] : Self.searchableGroups(labels: [typeLabel, category, hiddenCategory].compactMap { $0 }),
       usageID: usageID ?? actionID ?? Self.itemUsageID(id),
       actionCategory: actionCategory
     )
@@ -236,9 +237,9 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
 
   /// Full labels plus their words, so "File Preview" matches `file prev` and `preview`.
   /// Every command row carries "Command" and "Navigation"; matching them would list all commands.
-  private static func searchableGroups(typeLabel: String, category: String) -> [String] {
+  private static func searchableGroups(labels: [String]) -> [String] {
     var groups: [String] = []
-    for label in [typeLabel, category].map({ $0.lowercased() })
+    for label in labels.map({ $0.lowercased() })
     where label != "command" && label != "navigation" {
       let words = label.split { !$0.isLetter && !$0.isNumber }.map(String.init)
       for group in [label] + words where !groups.contains(group) {

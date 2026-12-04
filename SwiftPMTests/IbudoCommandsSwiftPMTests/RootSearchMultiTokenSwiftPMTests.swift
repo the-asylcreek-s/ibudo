@@ -81,11 +81,72 @@ struct RootSearchMultiTokenSwiftPMTests {
     #expect((RootSearchFuzzy.score(query: "my bar", row: row) ?? 0) >= 700)
   }
 
-  /// Short words spell themselves inside long action IDs, so words skip the action-ID subsequence.
   @Test
-  func wordsDoNotMatchThroughActionIDSubsequences() {
-    let row = RootSearchRowFixture.action(actionID: "settings.open_preferences", title: "Open Settings")
-    #expect(RootSearchFuzzy.score(query: "sp se", row: row) == nil)
-    #expect(RootSearchFuzzy.score(query: "open pref", row: row) != nil)
+  func hiddenActionIDsMatchOnlyWhenTypedAsIDs() {
+    let gitSidebar = RootSearchRowFixture.action(
+      actionID: "workspace_tab.toggle_git_sidebar", title: "Toggle Git Sidebar")
+    // `split` used to spell itself through work·s·p·ace_tab.togg·l·e_g·i·t.
+    #expect(RootSearchFuzzy.score(query: "split", row: gitSidebar) == nil)
+    #expect(RootSearchFuzzy.score(query: "git_sidebar", row: gitSidebar) == nil)
+    #expect(RootSearchFuzzy.score(query: "workspace_tab.toggle_git_sidebar", row: gitSidebar) == 980)
+    #expect(RootSearchFuzzy.score(query: "workspace_tab.toggle", row: gitSidebar) == 950)
+  }
+
+  @Test
+  func commandKeywordsMatchWhatTheTitleDoesNotSay() throws {
+    let copyFiles = ActionDescriptor(
+      id: "ssh.upload_files", title: "Copy files…", keywords: ["upload"], category: .ssh,
+      context: .workspace, payloadSchema: .empty, sideEffects: [], requiresConfirmation: false,
+      recordsActivity: false, availability: { _, _ in .available },
+      handler: { request, _, _ in .succeeded(ActionDispatchReceipt(actionID: request.id)) })
+    let source = ActionRootSearchSource(
+      registry: try ActionRegistry(descriptors: [copyFiles]), shortcutLabels: [:])
+    let rows = source.rows(context: .empty)
+    #expect(ids("upload", rows: rows) == ["action:ssh.upload_files"])
+  }
+
+  @Test(arguments: ["tgs", "togsid", "tgsb", "toggle git"])
+  func titleLetterRunsStartAtWords(query: String) {
+    let gitSidebar = RootSearchRowFixture.action(
+      actionID: "workspace_tab.toggle_git_sidebar", title: "Toggle Git Sidebar")
+    #expect(RootSearchFuzzy.score(query: query, row: gitSidebar) != nil)
+  }
+
+  @Test
+  func titleLettersStartingMidWordDoNotMatch() {
+    let focusRight = RootSearchRowFixture.action(
+      actionID: "pane.focus_right", title: "Focus Right Split", subtitle: nil)
+    let snippets = RootSearchRowFixture.action(
+      actionID: "workspace_tab.toggle_snippets_sidebar", title: "Toggle Snippets Sidebar",
+      subtitle: nil)
+    // g·i·t in "ri·g·ht spl·it" and "to·g·gle sn·i·ppe·t·s".
+    #expect(RootSearchFuzzy.score(query: "git", row: focusRight) == nil)
+    #expect(RootSearchFuzzy.score(query: "git", row: snippets) == nil)
+    let gitSidebar = RootSearchRowFixture.action(
+      actionID: "workspace_tab.toggle_git_sidebar", title: "Toggle Git Sidebar", subtitle: nil)
+    let match = RootSearchFuzzy.match(query: "tgs", row: gitSidebar)
+    #expect(match?.ranges.map(\.location) == [0, 7, 11])
+  }
+
+  @Test
+  func hiddenCommandCategoriesRankBelowTitles() {
+    let diffPane = RootSearchRowFixture.action(
+      actionID: "git.open_diff_pane", title: "Open Diff Pane", subtitle: "Git",
+      actionCategory: .git)
+    let gitSidebar = RootSearchRowFixture.action(
+      actionID: "workspace_tab.toggle_git_sidebar", title: "Toggle Git Sidebar",
+      subtitle: "Tab", actionCategory: .workspaceTab)
+    #expect(RootSearchFuzzy.score(query: "git", row: diffPane) == 600)
+    #expect(RootSearchFuzzy.score(query: "git", row: gitSidebar) == 700)
+  }
+
+  @Test
+  func lettersThatAllStartWordsRankFirst() {
+    let rows = ["Files", "Git", "Snippets"].map { name in
+      RootSearchRowFixture.action(
+        actionID: ActionID("workspace_tab.toggle_\(name.lowercased())_sidebar"),
+        title: "Toggle \(name) Sidebar")
+    }
+    #expect(ids("tgs", rows: rows).first == rows[1].id)
   }
 }

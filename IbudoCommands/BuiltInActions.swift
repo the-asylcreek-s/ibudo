@@ -160,6 +160,7 @@ public enum BuiltInActions {
   static func descriptor(
     id: ActionID,
     title: String,
+    keywords: [String] = [],
     category: ActionCategory,
     context: ActionContext,
     payloadSchema: ActionPayloadSchema = .empty,
@@ -175,6 +176,7 @@ public enum BuiltInActions {
     ActionDescriptor(
       id: id,
       title: title,
+      keywords: keywords,
       category: category,
       context: context,
       payloadSchema: payloadSchema,

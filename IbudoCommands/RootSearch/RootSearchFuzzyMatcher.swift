@@ -20,7 +20,7 @@ public enum RootSearchFuzzy {
     var total = 0
     var ranges: [RootSearchMatchRange] = []
     for word in words {
-      guard let match = matchPhrase(query: word, row: row, isWord: true) else { return nil }
+      guard let match = matchPhrase(query: word, row: row) else { return nil }
       total += match.score + (row.searchableTitle.contains(word) ? titleWordBonus : 0)
       ranges += match.ranges
     }
@@ -29,9 +29,8 @@ public enum RootSearchFuzzy {
 
   private static let titleWordBonus = 50
 
-  private static func matchPhrase(query: String, row: RootSearchRow, isWord: Bool = false)
-    -> RootSearchMatch?
-  {
+  /// Matches only what the row shows, plus its keywords; its action ID counts only when typed as one.
+  private static func matchPhrase(query: String, row: RootSearchRow) -> RootSearchMatch? {
     let title = row.searchableTitle
     let action = row.searchableActionID
     if title == query {
@@ -45,7 +44,9 @@ public enum RootSearchFuzzy {
     if action == query {
       return RootSearchMatch(score: 980, ranges: [])
     }
-    if action.hasPrefix(query) {
+    // A dot means an ID is being typed, as pasted from the keymap; without it, `git` would rank
+    // every `git.` command above titles that start with Git.
+    if query.contains("."), action.hasPrefix(query) {
       return RootSearchMatch(score: 950, ranges: [])
     }
     if row.searchableHaystack.contains(query) {
@@ -55,13 +56,14 @@ public enum RootSearchFuzzy {
     if query.count >= 3, row.searchableGroups.contains(where: { $0.hasPrefix(query) }) {
       return RootSearchMatch(score: 600, ranges: [])
     }
-    if isSubsequence(query, of: title) || acronym(title).hasPrefix(query) {
-      return RootSearchMatch(score: 500, ranges: subsequenceRanges(query: query, in: title))
-    }
-    // Shared ID prefixes such as `workspace_tab.` make loose subsequences common, and short words
-    // spell themselves inside long IDs, so a single word of a multi-word query skips this tier.
-    if !isWord, isSubsequence(query, of: action) {
-      return RootSearchMatch(score: 400, ranges: [])
+    if let positions = wordStartPositions(query: Array(query), title: title) {
+      // Every letter starting a word (`tgs` → Toggle Git Sidebar) beats runs inside a word
+      // (`tgs` → To·g·gle Files Sidebar).
+      let characters = Array(title)
+      let isAcronym = positions.allSatisfy { $0 == 0 || !isWordCharacter(characters[$0 - 1]) }
+      return RootSearchMatch(
+        score: isAcronym ? 550 : 500,
+        ranges: mergedRanges(positions.map { RootSearchMatchRange(location: $0, length: 1) }))
     }
     // Only file rows have a path subtitle; command subtitles are labels, not text to spell out.
     // A space in the path could spell a multi-word query, which is scored by its words instead.
@@ -114,13 +116,46 @@ public enum RootSearchFuzzy {
     return index == needle.endIndex
   }
 
-  private static func acronym(_ text: String) -> String {
-    text
-      .split { !$0.isLetter && !$0.isNumber }
-      .compactMap(\.first)
-      .map(String.init)
-      .joined()
-      .lowercased()
+  /// Title letters in order, in runs that each start a later word: `tgs` and `togsid` find
+  /// Toggle Git Sidebar, `co` finds Close Pane. A run that starts mid-word, as `git` would in
+  /// "ri·g·ht spl·it", does not count. Returns the matched character offsets.
+  private static func wordStartPositions(query: [Character], title: String) -> [Int]? {
+    var words: [(start: Int, characters: [Character])] = []
+    for (offset, character) in title.enumerated() {
+      guard isWordCharacter(character) else { continue }
+      if let last = words.last, last.start + last.characters.count == offset {
+        words[words.count - 1].characters.append(character)
+      } else {
+        words.append((offset, [character]))
+      }
+    }
+    func match(from queryIndex: Int, word firstWord: Int) -> [Int]? {
+      guard queryIndex < query.count else { return [] }
+      for wordIndex in firstWord..<words.count
+      where words[wordIndex].characters.first == query[queryIndex] {
+        let word = words[wordIndex]
+        // Every run this word can take: its first letter, then letters in order. Shorter runs are
+        // tried first, so the next letter prefers to start a word (`tgs` → T·oggle G·it S·idebar).
+        var next = queryIndex + 1
+        var positions = [word.start]
+        var runs = [(next: next, positions: positions)]
+        for (offset, character) in word.characters.enumerated().dropFirst()
+        where next < query.count && character == query[next] {
+          positions.append(word.start + offset)
+          next += 1
+          runs.append((next, positions))
+        }
+        for run in runs {
+          if let rest = match(from: run.next, word: wordIndex + 1) { return run.positions + rest }
+        }
+      }
+      return nil
+    }
+    return match(from: 0, word: 0)
+  }
+
+  private static func isWordCharacter(_ character: Character) -> Bool {
+    character.isLetter || character.isNumber
   }
 
   private static func titleRanges(query: String, title: String) -> [RootSearchMatchRange] {

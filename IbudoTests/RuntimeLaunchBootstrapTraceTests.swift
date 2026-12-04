@@ -67,7 +67,7 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
     )
 
     runtime.commandPaletteController.open(context: ActionContextSnapshot())
-    runtime.commandPaletteController.updateQuery("copy_action_context")
+    runtime.commandPaletteController.updateQuery("Copy Action Context")
     await runtime.commandPaletteController.waitForPendingSearchForTesting()
     runtime.commandPaletteController.runSelected()
 

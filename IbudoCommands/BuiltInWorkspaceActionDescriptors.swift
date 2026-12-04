@@ -24,6 +24,7 @@ extension BuiltInActions {
       descriptor(
         id: "workspace.create",
         title: "New Workspace",
+        keywords: ["create"],
         category: .workspace,
         context: .workspace,
         payloadSchema: workspaceCreatePayloadSchema,
