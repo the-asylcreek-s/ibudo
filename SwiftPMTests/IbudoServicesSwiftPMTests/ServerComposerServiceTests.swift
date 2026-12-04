@@ -105,7 +105,9 @@ final class ServerComposerServiceTests: XCTestCase {
     XCTAssertEqual(
       requests,
       ["composer.list", "changes.wait", "composer.add", "composer.update", "composer.remove"])
-    XCTAssertTrue(ServerComposerService.methods.contains("composer.update"))
+    XCTAssertFalse(
+      ServerComposerService.methods.contains("composer.update"),
+      "An owner without composer.update must still sync comments")
   }
 
   func testStaleCursorIsRejectedBeforeSendingARequest() async throws {

@@ -2,9 +2,9 @@ import IbudoCore
 
 /// A composer list and its change cursor belong to one owner and process epoch.
 public struct ServerComposerService: Sendable {
-  public static let methods: Set<String> = [
-    "composer.list", "composer.add", "composer.remove", "composer.update",
-  ]
+  /// Required by forwarded viewers before they sync comments. `composer.update` is left out
+  /// so an owner without it still lists, adds and removes; only edits fail there.
+  public static let methods: Set<String> = ["composer.list", "composer.add", "composer.remove"]
 
   private let client: ServerServiceClient
   public let identity: ServerIdentity

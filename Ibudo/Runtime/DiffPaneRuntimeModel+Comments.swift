@@ -10,7 +10,9 @@ extension SharedComposerComments {
     -> FilePreviewSourceCommentMutationResult
   {
     do {
-      try await update(id: id, commentText: text, tabID: tabID)
+      // Store the same trimmed text a local edit or an add would.
+      try await update(
+        id: id, commentText: text.trimmingCharacters(in: .whitespacesAndNewlines), tabID: tabID)
       return .updated
     } catch ServerServiceError.remote(code: "not_found", message: _) {
       return .commentNotFound
