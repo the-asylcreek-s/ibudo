@@ -20,6 +20,7 @@ final class FilePreviewDownloadService {
   private enum Failure: Error {
     case folderMissing(String)
     case notFullPath(String)
+    case folderNotPermitted(String)
   }
 
   private let config: @MainActor () -> IbudoConfig.Downloads
@@ -64,6 +65,7 @@ final class FilePreviewDownloadService {
       do {
         let (folderURL, chosenName, policy) = try resolve(destination)
         let copyReader = try await reader()
+        try Self.checkPermission(folderURL)
         let folder = try SSHLocalCopyFolder.capture(folderURL)
         let result = try await SSHFileDownloadTransfer.copy(
           copyReader, to: folder, name: chosenName, collisionPolicy: policy,
@@ -99,7 +101,23 @@ final class FilePreviewDownloadService {
     }
   }
 
+  /// macOS refuses a protected folder (Downloads, Documents, Desktop) without prompting once the
+  /// user has denied it, and choosing that folder in the save panel doesn't lift the denial.
+  private static func checkPermission(_ folder: URL) throws {
+    let descriptor = open(folder.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+    if descriptor >= 0 {
+      close(descriptor)
+    } else if errno == EPERM {  // EPERM is the privacy denial; EACCES is ordinary file permission.
+      throw Failure.folderNotPermitted(folder.path)
+    }
+  }
+
   static func message(for error: Error) -> String {
+    if case Failure.folderNotPermitted(let folder) = error {
+      let app = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Ibudo"
+      return "\(app) can't access \((folder as NSString).abbreviatingWithTildeInPath). Allow it in "
+        + "System Settings › Privacy & Security › Files and Folders."
+    }
     if case Failure.notFullPath(let directory) = error {
       return "downloads.directory must be a full path, like ~/Downloads (found \(directory))."
     }
@@ -124,6 +142,7 @@ final class FilePreviewDownloadService {
 
   private static func code(for error: Error) -> String {
     if case Failure.folderMissing = error { return "folder_missing" }
+    if case Failure.folderNotPermitted = error { return "folder_not_permitted" }
     if case Failure.notFullPath = error { return "folder_not_full_path" }
     guard let error = error as? SSHFileUploadError else { return "failed" }
     if case .remote = error { return "remote" }
