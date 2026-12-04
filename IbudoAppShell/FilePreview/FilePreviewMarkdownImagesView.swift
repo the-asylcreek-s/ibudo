@@ -1,6 +1,20 @@
 import AppKit
 import SwiftUI
 
+/// Loads an image that lives on the document's own host, given its absolute path there.
+public typealias FilePreviewLinkedImageLoader = @MainActor @Sendable (String) async -> NSImage?
+
+private struct FilePreviewLinkedImageLoaderKey: EnvironmentKey {
+  static let defaultValue: FilePreviewLinkedImageLoader? = nil
+}
+
+extension EnvironmentValues {
+  var filePreviewLinkedImageLoader: FilePreviewLinkedImageLoader? {
+    get { self[FilePreviewLinkedImageLoaderKey.self] }
+    set { self[FilePreviewLinkedImageLoaderKey.self] = newValue }
+  }
+}
+
 struct FilePreviewMarkdownImagesView: View {
   let images: [FilePreviewRenderedMarkdownImage]
 
@@ -22,19 +36,31 @@ private struct FilePreviewMarkdownImageView: View {
   }
 
   let image: FilePreviewRenderedMarkdownImage
+  @Environment(\.filePreviewLinkedImageLoader) private var linkedImageLoader
   @State private var state = LoadState.loading
 
   var body: some View {
     content
       .task(id: image.url) {
-        guard let url = image.url, let data = await Self.data(from: url),
-          let nsImage = NSImage(data: data)
-        else {
+        guard let nsImage = await loadImage() else {
           state = .unavailable
           return
         }
         state = .loaded(nsImage)
       }
+  }
+
+  private func loadImage() async -> NSImage? {
+    guard let url = image.url else { return nil }
+    // Another host's images only load through its own session, never from this Mac.
+    if FilePreviewMarkdownHostURL.isHostURL(url) {
+      guard let path = FilePreviewMarkdownHostURL.path(from: url), let linkedImageLoader else {
+        return nil
+      }
+      return await linkedImageLoader(path)
+    }
+    guard let data = await Self.data(from: url) else { return nil }
+    return NSImage(data: data)
   }
 
   @ViewBuilder private var content: some View {
@@ -65,6 +91,9 @@ private struct FilePreviewMarkdownImageView: View {
   }
 
   private static func data(from url: URL) async -> Data? {
-    try? await URLSession.shared.data(from: url).0
+    guard let scheme = url.scheme?.lowercased(), ["http", "https", "file"].contains(scheme) else {
+      return nil
+    }
+    return try? await URLSession.shared.data(from: url).0
   }
 }

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import IbudoCore
 
@@ -174,6 +175,23 @@ final class RemoteFilePreviewRuntime {
       }
       return result(request, resolution: resolution)
     }
+  }
+
+  /// Loads an image that a markdown preview links to, from the same host and through the same
+  /// captured session as the markdown file. `request` is the markdown pane's current request.
+  func loadLinkedImage(path: String, for request: FilePreviewRuntimeLoadRequest) async -> NSImage? {
+    guard let markdown = request.identity.location.remote, let captured = readers[markdown],
+      captured.binding.isCurrent(),
+      let sibling = try? RemoteFileLocation(
+        sourcePaneContentID: markdown.sourcePaneContentID, launchIdentity: markdown.launchIdentity,
+        rootPath: markdown.rootPath, path: path, sourceName: markdown.sourceName)
+    else { return nil }
+    let binding = Binding(
+      reader: captured.binding.readerForLoad?(request) ?? captured.binding.reader,
+      isCurrent: captured.binding.isCurrent)
+    guard let loaded = try? await contentLoader.load(request, location: sibling, binding: binding)
+    else { return nil }
+    return loaded.2.decodedLinkedImage
   }
 
   private func result(

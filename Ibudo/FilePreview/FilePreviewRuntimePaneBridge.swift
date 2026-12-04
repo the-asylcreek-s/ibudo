@@ -159,6 +159,10 @@ struct FilePreviewRuntimePaneBridge: View {
       syntaxHighlight: { source, language in
         try await NativeSyntaxHighlighter.shared.highlight(source, language: language)
       },
+      linkedImageLoader: { [runtimeStore, paneID = request.paneContentID, allowsViewerPaths] path in
+        await runtimeStore.loadLinkedImage(
+          path: path, paneID: paneID, allowsViewerPaths: allowsViewerPaths)
+      },
       textContainerCache: runtimeStore.textContainers,
       onTextPresentationChange: { [runtimeStore, paneID = request.paneContentID] mode, wraps in
         guard let model = runtimeStore.model(for: paneID) else { return }

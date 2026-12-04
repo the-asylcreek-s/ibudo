@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import IbudoCore
 import IbudoAppShell
@@ -191,6 +192,28 @@ final class FilePreviewRuntimeStore {
     return true
   }
 
+  /// Loads an image that the markdown preview in `paneID` links to, on the preview's own host.
+  /// Viewer-disk previews never come here: they read their images from this Mac directly.
+  func loadLinkedImage(path: String, paneID: PaneContentID, allowsViewerPaths: Bool) async -> NSImage? {
+    guard let model = models[paneID], let requestID = model.currentRequestID,
+      let identity = model.currentIdentity
+    else { return nil }
+    let request = FilePreviewRuntimeLoadRequest(requestID: requestID, identity: identity)
+    let image: NSImage?
+    switch identity.location {
+    case .remote:
+      image = await remoteRuntime?.loadLinkedImage(path: path, for: request)
+    case .local(let markdown):
+      guard !allowsViewerPaths, let sibling = try? LocalFileLocation(path: path, rootPath: markdown.rootPath)
+      else { return nil }
+      let result = await loader(
+        FilePreviewRuntimeLoadRequest(
+          requestID: requestID, identity: identity.withLocation(.local(sibling))))
+      image = result.content.decodedLinkedImage
+    }
+    return model.accepts(request) ? image : nil
+  }
+
   private func load(_ request: FilePreviewRuntimeLoadRequest) async -> FilePreviewRuntimeLoadResult
   {
     if request.identity.location.remote != nil {
@@ -221,5 +244,15 @@ final class FilePreviewRuntimeStore {
         context: model.context
       )
     )
+  }
+}
+
+extension LocalFilePreviewContent {
+  /// Decodes eagerly so the temp file behind the image's lease can go away on return.
+  var decodedLinkedImage: NSImage? {
+    guard case .image(let content) = self, let data = try? Data(contentsOf: content.url) else {
+      return nil
+    }
+    return NSImage(data: data)
   }
 }

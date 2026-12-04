@@ -119,6 +119,7 @@ public struct FilePreviewPaneView: View {
   private let remoteCommentTarget: TerminalContextTarget?
   private let sourceCommentActions: FilePreviewSourceCommentActions
   private let syntaxHighlight: FilePreviewSyntaxHighlighter?
+  private let linkedImageLoader: FilePreviewLinkedImageLoader?
   private let textContainerCache: FilePreviewTextContainerCache?
   private let onTextPresentationChange: (FilePreviewTextPresentationMode, Bool) -> Void
   @State private var wrapsTextLines = false
@@ -140,6 +141,7 @@ public struct FilePreviewPaneView: View {
     textPresentationMode: FilePreviewTextPresentationMode = .source,
     wrapsTextLines: Bool = false,
     syntaxHighlight: FilePreviewSyntaxHighlighter? = nil,
+    linkedImageLoader: FilePreviewLinkedImageLoader? = nil,
     textContainerCache: FilePreviewTextContainerCache? = nil,
     onTextPresentationChange: @escaping (FilePreviewTextPresentationMode, Bool) -> Void = { _, _ in },
     nativeSessionProvider: @escaping (PaneContentID) -> FilePreviewNativeSession = { _ in
@@ -153,6 +155,7 @@ public struct FilePreviewPaneView: View {
     self.composerProjection = composerProjection
     self.sourceCommentActions = sourceCommentActions
     self.syntaxHighlight = syntaxHighlight
+    self.linkedImageLoader = linkedImageLoader
     self.textContainerCache = textContainerCache
     self.onTextPresentationChange = onTextPresentationChange
     self.remoteCommentTarget = remoteCommentTarget
@@ -318,6 +321,7 @@ public struct FilePreviewPaneView: View {
             sourceCommentEntryEnabled: false
           )
         }
+        .environment(\.filePreviewLinkedImageLoader, linkedImageLoader)
       } else {
         sourceTextView(content)
       }

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import IbudoCommands
 import IbudoPaneRuntime
@@ -364,6 +365,216 @@ final class RemoteFilePreviewRuntimeTests: XCTestCase {
         .init(
           request: stale, resolution: ready.resolution,
           metadata: ready.metadata, content: ready.content)))
+  }
+
+  // MARK: - Linked markdown images
+
+  private static let pngData: Data = {
+    let bitmap = NSBitmapImageRep(
+      bitmapDataPlanes: nil, pixelsWide: 3, pixelsHigh: 2, bitsPerSample: 8, samplesPerPixel: 4,
+      hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    return bitmap.representation(using: .png, properties: [:])!
+  }()
+
+  private final class LoaderLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var locations: [FilePreviewLocation] = []
+    var entries: [FilePreviewLocation] { lock.withLock { locations } }
+    func record(_ location: FilePreviewLocation) { lock.withLock { locations.append(location) } }
+  }
+
+  private struct LinkedImageReads {
+    var paths: [String] = []
+    var roots: [String] = []
+    var requestIDs: [String] = []
+  }
+
+  private func linkedImageRuntime(
+    data: Data = pngData, isCurrent: @escaping @MainActor () -> Bool = { true },
+    cacheRoot: URL, reads: @escaping @MainActor (LinkedImageReads) -> Void
+  ) -> RemoteFilePreviewRuntime {
+    var recorded = LinkedImageReads()
+    return RemoteFilePreviewRuntime(
+      capture: { _, _ in
+        .init(
+          reader: { request, rpc in
+            recorded.paths.append(rpc.path)
+            recorded.roots.append(rpc.root)
+            recorded.requestIDs.append(request.requestID)
+            reads(recorded)
+            let chunk = data.dropFirst(Int(rpc.offset ?? 0)).prefix(rpc.maxBytes ?? data.count)
+            return .read(
+              .init(
+                kind: .file, size: Int64(data.count), offset: rpc.offset ?? 0, text: nil,
+                isBinary: true, hasMore: Int(rpc.offset ?? 0) + chunk.count < data.count,
+                data: Data(chunk), revision: String(repeating: "a", count: 64)))
+          }, isCurrent: isCurrent)
+      }, restoredShellTarget: { _ in nil }, cacheRoot: cacheRoot)
+  }
+
+  private func temporaryCacheRoot() -> URL {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(
+      "ibd402-\(UUID().uuidString)", isDirectory: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+    return url
+  }
+
+  func testLinkedImageReadsSiblingThroughMarkdownBindingAndRequest() async throws {
+    let markdown = try request(path: "/project/docs/readme.md")
+    var last = LinkedImageReads()
+    let cache = temporaryCacheRoot()
+    let runtime = linkedImageRuntime(cacheRoot: cache) { last = $0 }
+    try runtime.capture(XCTUnwrap(markdown.identity.location.remote), target: target())
+
+    let image = await runtime.loadLinkedImage(path: "/project/img/a.png", for: markdown)
+
+    XCTAssertEqual(image?.size, NSSize(width: 3, height: 2))
+    XCTAssertEqual(last.paths, ["/project/img/a.png"])
+    XCTAssertEqual(last.roots, ["/project"])
+    XCTAssertEqual(last.requestIDs, ["request"])
+    // The temp file behind the image is released as soon as it is decoded.
+    let leftovers = try FileManager.default.contentsOfDirectory(atPath: cache.path)
+    XCTAssertEqual(leftovers, [])
+  }
+
+  func testLinkedImageOutsideRootNeverReads() async throws {
+    let markdown = try request(path: "/project/docs/readme.md")
+    var reads = 0
+    let runtime = linkedImageRuntime(cacheRoot: temporaryCacheRoot()) { _ in reads += 1 }
+    try runtime.capture(XCTUnwrap(markdown.identity.location.remote), target: target())
+
+    for path in ["/etc/passwd", "/project/../etc/passwd", "relative.png", "/projectx/a.png"] {
+      let image = await runtime.loadLinkedImage(path: path, for: markdown)
+      XCTAssertNil(image, path)
+    }
+    XCTAssertEqual(reads, 0)
+  }
+
+  func testLinkedImageNeedsCurrentCapturedBinding() async throws {
+    let markdown = try request(path: "/project/docs/readme.md")
+    var current = true
+    var reads = 0
+    let runtime = linkedImageRuntime(isCurrent: { current }, cacheRoot: temporaryCacheRoot()) { _ in
+      reads += 1
+    }
+    let uncaptured = await runtime.loadLinkedImage(path: "/project/a.png", for: markdown)
+    XCTAssertNil(uncaptured)
+
+    try runtime.capture(XCTUnwrap(markdown.identity.location.remote), target: target())
+    current = false
+    let stale = await runtime.loadLinkedImage(path: "/project/a.png", for: markdown)
+    XCTAssertNil(stale)
+    XCTAssertEqual(reads, 0)
+  }
+
+  func testLinkedNonImageReturnsNil() async throws {
+    let markdown = try request(path: "/project/docs/readme.md")
+    let runtime = linkedImageRuntime(data: Data("not an image".utf8), cacheRoot: temporaryCacheRoot()) {
+      _ in
+    }
+    try runtime.capture(XCTUnwrap(markdown.identity.location.remote), target: target())
+
+    let image = await runtime.loadLinkedImage(path: "/project/docs/notes.txt", for: markdown)
+    XCTAssertNil(image)
+  }
+
+  // MARK: - Linked images through the store
+
+  private func storeWithPreview(
+    location: FilePreviewLocation, loader: @escaping FilePreviewRuntimeLoader
+  ) async -> FilePreviewRuntimeStore {
+    let store = FilePreviewRuntimeStore(loader: loader, traceRecorder: nil)
+    let pane = PaneContentRecord(
+      id: "preview-1", displayIndex: 1, kind: .filePreview,
+      filePreviewContext: FilePreviewPaneContext(location: location), fallbackTitle: "readme.md")
+    let tab = WorkspaceTabRecord(
+      id: "tab-1", displayIndex: 1, fallbackTitle: "Tab 1",
+      layoutState: .initial(slotID: "slot-1", paneContentID: "preview-1", now: .distantPast),
+      paneContents: [pane],
+      focusState: WorkspaceTabFocusState(
+        selectedPaneContentID: "preview-1", focusHistory: ["preview-1"]),
+      createdAt: .distantPast, updatedAt: .distantPast)
+    await store.reconcile(workspaces: [
+      FilePreviewRuntimeWorkspaceSnapshot(workspaceID: "workspace-1", tabs: [tab])
+    ])
+    return store
+  }
+
+  func testStoreLoadsOwnerLocalLinkedImagesThroughItsLoaderOnlyWhenViewerPathsAreOff() async throws {
+    let markdown = try LocalFileLocation(path: "/project/docs/readme.md", rootPath: "/project")
+    let imageFile = temporaryCacheRoot().appendingPathComponent("a.png")
+    try FileManager.default.createDirectory(
+      at: imageFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Self.pngData.write(to: imageFile)
+    let log = LoaderLog()
+    let store = await storeWithPreview(location: .local(markdown)) { request in
+      log.record(request.identity.location)
+      let isMarkdown = request.identity.location == .local(markdown)
+      return FilePreviewRuntimeLoadResult(
+        request: request, resolution: isMarkdown ? .text(.complete) : .image(.png),
+        metadata: FilePreviewPersistedMetadata(displayName: "x", detectedType: .text),
+        content: isMarkdown
+          ? .text(LocalFilePreviewTextContent(text: "![a](../a.png)", totalByteCount: 14))
+          : .image(.init(url: imageFile, kind: .png)))
+    }
+    let paneID = PaneContentID("preview-1")
+
+    let viewerPaths = await store.loadLinkedImage(
+      path: "/project/a.png", paneID: paneID, allowsViewerPaths: true)
+    XCTAssertNil(viewerPaths)
+    XCTAssertEqual(log.entries, [.local(markdown)])
+
+    let outside = await store.loadLinkedImage(
+      path: "/etc/a.png", paneID: paneID, allowsViewerPaths: false)
+    XCTAssertNil(outside)
+    XCTAssertEqual(log.entries, [.local(markdown)])
+
+    let image = await store.loadLinkedImage(
+      path: "/project/a.png", paneID: paneID, allowsViewerPaths: false)
+    XCTAssertEqual(image?.size, NSSize(width: 3, height: 2))
+    XCTAssertEqual(
+      log.entries,
+      [.local(markdown), .local(try LocalFileLocation(path: "/project/a.png", rootPath: "/project"))])
+  }
+
+  func testStoreRoutesRemoteLinkedImagesToRemoteRuntimeNotLoader() async throws {
+    let markdown = try request(path: "/project/docs/readme.md")
+    let location = try XCTUnwrap(markdown.identity.location.remote)
+    let log = LoaderLog()
+    var paths: [String] = []
+    let remote = linkedImageRuntime(cacheRoot: temporaryCacheRoot()) { paths = $0.paths }
+    try remote.capture(location, target: target())
+    let store = FilePreviewRuntimeStore(
+      loader: { request in
+        log.record(request.identity.location)
+        return FilePreviewRuntimeLoadResult(
+          request: request, resolution: .unreadable,
+          metadata: FilePreviewPersistedMetadata(displayName: "x", detectedType: .unsupported),
+          content: .empty)
+      }, traceRecorder: nil)
+    store.remoteRuntime = remote
+    let pane = PaneContentRecord(
+      id: "preview-1", displayIndex: 1, kind: .filePreview,
+      filePreviewContext: FilePreviewPaneContext(location: .remote(location)),
+      fallbackTitle: "readme.md")
+    let tab = WorkspaceTabRecord(
+      id: "tab-1", displayIndex: 1, fallbackTitle: "Tab 1",
+      layoutState: .initial(slotID: "slot-1", paneContentID: "preview-1", now: .distantPast),
+      paneContents: [pane],
+      focusState: WorkspaceTabFocusState(
+        selectedPaneContentID: "preview-1", focusHistory: ["preview-1"]),
+      createdAt: .distantPast, updatedAt: .distantPast)
+    await store.reconcile(workspaces: [
+      FilePreviewRuntimeWorkspaceSnapshot(workspaceID: "workspace-1", tabs: [tab])
+    ])
+    let markdownReads = paths.count
+
+    let image = await store.loadLinkedImage(
+      path: "/project/img/a.png", paneID: "preview-1", allowsViewerPaths: false)
+
+    XCTAssertNotNil(image)
+    XCTAssertEqual(Array(paths.dropFirst(markdownReads)), ["/project/img/a.png"])
+    XCTAssertEqual(log.entries, [])
   }
 
   private func request(path: String = "/project/file.txt") throws -> FilePreviewRuntimeLoadRequest {
