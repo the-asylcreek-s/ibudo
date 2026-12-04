@@ -15,6 +15,8 @@ final class ForwardedFilesTree {
   private var target: FileTreeRuntimeTarget?
   @ObservationIgnored var onRootChanged: (() -> Void)?
   private var visibleTarget: FileTreeRuntimeTarget?
+  private var visibleReason: FileTreeUnavailableReason?
+  private var visibleTabID: WorkspaceTabID?
   private var scan: LocalFileSearchIndexResult?
   @ObservationIgnored private var lastPaletteSearchSession: Int?
   @ObservationIgnored private var indexTask: Task<LocalFileSearchIndexResult, Never>?
@@ -43,13 +45,71 @@ final class ForwardedFilesTree {
           .first { $0.id == paneID }?.sshTerminalContext?.launchIdentity
       })
     store.targetOverride = { [weak graph] context in
-      graph.flatMap { Self.rootTarget(graph: $0, context: context) }
+      guard let graph, case .target(let target) = Self.resolveRoot(graph: graph, context: context)
+      else { return nil }
+      return target
+    }
+    store.unavailableReasonOverride = { [weak graph] context in
+      guard let graph,
+        case .unavailable(let reason) = Self.resolveRoot(graph: graph, context: context)
+      else { return .noTerminalContext }
+      return reason
     }
   }
 
-  // The source is a pane record restored from the owner's layout.
+  enum RootResolution {
+    case target(FileTreeRuntimeTarget)
+    case unavailable(FileTreeUnavailableReason)
+  }
+
+  /// The panel shows the folder of the focused pane and never borrows another pane's.
+  /// The pane records come from the owner's layout.
+  static func resolveRoot(
+    graph: ForwardedWorkspaceGraph, context: ActionContextSnapshot
+  ) -> RootResolution {
+    guard let tab = graph.workspaceStore.selectedTabStore.selectedTab,
+      let tabID = context.workspaceTab?.id, tabID == tab.id,
+      let workspaceID = context.workspace?.id,
+      workspaceID == graph.workspaceStore.selectedWorkspaceID,
+      let selected = tab.paneContents.first(where: { $0.id == context.selectedPane?.id })
+    else { return .unavailable(.noTerminalContext) }
+    switch FocusedPaneFolder.resolve(selected) {
+    case .terminal:
+      return localTerminalTarget(
+        graph: graph, context: context, tab: tab, sourceID: selected.id,
+        workspaceID: workspaceID, tabID: tabID
+      ).map { .target($0) } ?? .unavailable(.noTerminalContext)
+    case .sshTerminal:
+      return sshTarget(
+        graph: graph, tab: tab, selected: selected, preview: nil, workspaceID: workspaceID,
+        tabID: tabID)
+    case .remotePreview(let preview):
+      return sshTarget(
+        graph: graph, tab: tab, selected: selected, preview: preview, workspaceID: workspaceID,
+        tabID: tabID)
+    case .local(let path, let title, let index):
+      return .target(
+        FileTreeRuntimeTarget(
+          workspaceID: workspaceID, workspaceTabID: tabID, sourcePaneContentID: selected.id,
+          sourcePaneTitle: title, sourcePaneIndex: index, rootPath: path))
+    case .remoteDiff:
+      return .unavailable(.remoteRepository)
+    case .none:
+      return .unavailable(.noFolder)
+    }
+  }
+
+  /// The tree target for the focused pane, if it has one.
   static func rootTarget(
-    graph: ForwardedWorkspaceGraph, context: ActionContextSnapshot, includeSSH: Bool = true
+    graph: ForwardedWorkspaceGraph, context: ActionContextSnapshot
+  ) -> FileTreeRuntimeTarget? {
+    guard case .target(let target) = resolveRoot(graph: graph, context: context) else { return nil }
+    return target
+  }
+
+  /// Where a file opened without a root lands: the focused terminal, else the last one.
+  static func localTerminalRoot(
+    graph: ForwardedWorkspaceGraph, context: ActionContextSnapshot
   ) -> FileTreeRuntimeTarget? {
     guard let tab = graph.workspaceStore.selectedTabStore.selectedTab,
       let tabID = context.workspaceTab?.id, tabID == tab.id,
@@ -57,28 +117,43 @@ final class ForwardedFilesTree {
       workspaceID == graph.workspaceStore.selectedWorkspaceID
     else { return nil }
     let selected = tab.paneContents.first { $0.id == context.selectedPane?.id }
-    let preview = includeSSH ? selected?.filePreviewContext?.location.remote : nil
-    let selectedIsSource = selected?.kind == .terminal || (includeSSH && selected?.kind == .sshTerminal)
-    guard let sourceID = preview?.sourcePaneContentID
-      ?? (selectedIsSource ? selected?.id : context.lastTerminalLikePane?.id ?? selected?.id)
+    guard
+      let sourceID = selected?.kind == .terminal
+        ? selected?.id : context.lastTerminalLikePane?.id ?? selected?.id
     else { return nil }
+    return localTerminalTarget(
+      graph: graph, context: context, tab: tab, sourceID: sourceID, workspaceID: workspaceID,
+      tabID: tabID)
+  }
+
+  private static func sshTarget(
+    graph: ForwardedWorkspaceGraph, tab: WorkspaceTabRecord, selected: PaneContentRecord,
+    preview: RemoteFileLocation?, workspaceID: WorkspaceID, tabID: WorkspaceTabID
+  ) -> RootResolution {
+    let sourceID = preview?.sourcePaneContentID ?? selected.id
     let source = tab.paneContents.first { $0.id == sourceID }
-    if includeSSH, preview != nil || source?.kind == .sshTerminal {
-      guard context.selectedPane?.id == sourceID || preview != nil,
-        let launch = source?.sshTerminalContext?.launchIdentity
-      else { return nil }
-      if let preview, let selected,
-        let target = graph.files.sshTreePreviewTarget(preview, paneID: selected.id)
-      {
-        return FileTreeRuntimeTarget(
+    guard let launch = source?.sshTerminalContext?.launchIdentity else {
+      return .unavailable(.remoteUnavailable)
+    }
+    if let preview, let target = graph.files.sshTreePreviewTarget(preview, paneID: selected.id) {
+      return .target(
+        FileTreeRuntimeTarget(
           workspaceID: workspaceID, workspaceTabID: tabID, sourcePaneContentID: sourceID,
           sourcePaneTitle: "SSH", sourcePaneIndex: source?.displayIndex, rootPath: preview.rootPath,
-          remoteContext: target, launchIdentity: launch)
-      }
-      guard let resolved = graph.liveSSHContext(paneID: sourceID, tabID: tabID) else { return nil }
-      return FileTreeRuntimeTarget.ssh(
-        resolved, launchIdentity: launch, sourcePaneIndex: source?.displayIndex, preview: nil)
+          remoteContext: target, launchIdentity: launch))
     }
+    guard let resolved = graph.liveSSHContext(paneID: sourceID, tabID: tabID),
+      let target = FileTreeRuntimeTarget.ssh(
+        resolved, launchIdentity: launch, sourcePaneIndex: source?.displayIndex, preview: nil)
+    else { return .unavailable(.remoteUnavailable) }
+    return .target(target)
+  }
+
+  private static func localTerminalTarget(
+    graph: ForwardedWorkspaceGraph, context: ActionContextSnapshot, tab: WorkspaceTabRecord,
+    sourceID: PaneContentID, workspaceID: WorkspaceID, tabID: WorkspaceTabID
+  ) -> FileTreeRuntimeTarget? {
+    let source = tab.paneContents.first { $0.id == sourceID }
     let resolved = context.lastTerminalLikePane?.resolvedTerminalContext
     let toolDirectory = resolved?.paneContentID == sourceID
       ? resolved?.localCWD.flatMap { try? FileTreePolicy.validateLocalAbsolutePath($0) } : nil
@@ -109,26 +184,42 @@ final class ForwardedFilesTree {
       target = next
       clearSearch()
     }
-    let visible = context.activePanelMode == .files
-      && graph.files.supports(ForwardedFilesRuntime.treeMethods) ? next : nil
-    guard !Self.sameRoot(visibleTarget, visible) else { return }
+    let panelTabID = context.activePanelMode == .files
+      && graph.files.supports(ForwardedFilesRuntime.treeMethods) ? context.workspaceTab?.id : nil
+    let visible = panelTabID == nil ? nil : next
+    var reason: FileTreeUnavailableReason?
+    if panelTabID != nil, visible == nil,
+      case .unavailable(let unavailable) = Self.resolveRoot(graph: graph, context: context)
+    {
+      reason = unavailable
+    }
+    guard !Self.sameRoot(visibleTarget, visible) || visibleReason != reason
+      || visibleTabID != panelTabID
+    else { return }
     visibleTarget = visible
+    visibleReason = reason
+    visibleTabID = panelTabID
     stopWatch()
-    store.removeAll()
     queryTask?.cancel()
     querySnapshot = nil
-    guard let visible else { return }
+    // Hiding the panel drops the models; moving between roots keeps them and their expansion.
+    guard let panelTabID else {
+      store.removeAll()
+      return
+    }
 
-    let scope = try? LocalFileWatchScope.treeRoot(
-      workspaceID: visible.workspaceID, workspaceTabID: visible.workspaceTabID,
-      rootPath: visible.rootPath, sourcePaneContentID: visible.sourcePaneContentID)
-    let canWatch = visible.remoteContext == nil
+    let scope = visible.flatMap {
+      try? LocalFileWatchScope.treeRoot(
+        workspaceID: $0.workspaceID, workspaceTabID: $0.workspaceTabID,
+        rootPath: $0.rootPath, sourcePaneContentID: $0.sourcePaneContentID)
+    }
+    let canWatch = visible?.remoteContext == nil
       && graph.files.supports(ForwardedFilesRuntime.watchMethods)
     watchTask = Task { [weak self, store, service] in
       guard !Task.isCancelled else { return }
-      await store.reconcileSelectedTab(context: context, liveTabIDs: [visible.workspaceTabID])
+      await store.reconcileSelectedTab(context: context, liveTabIDs: [panelTabID])
       guard canWatch, !Task.isCancelled, let scope,
-        let model = store.model(for: visible.workspaceTabID)
+        let model = store.model(for: panelTabID)
       else { return }
       let subscription = await LocalFileWatchService(
         source: ServerFilesWatchSource(service: service)
@@ -139,7 +230,7 @@ final class ForwardedFilesTree {
       self?.watchSubscription = subscription
       var hasBaseline = false
       for await item in subscription.items {
-        guard !Task.isCancelled, let self, store.model(for: visible.workspaceTabID) === model
+        guard !Task.isCancelled, let self, store.model(for: panelTabID) === model
         else { return }
         guard case .event(let event) = item else { continue }
         // The first replay closes the gap between listing and subscription.
@@ -166,6 +257,8 @@ final class ForwardedFilesTree {
   func invalidate() {
     target = nil
     visibleTarget = nil
+    visibleReason = nil
+    visibleTabID = nil
     stopWatch()
     store.removeAll()
     clearSearch()
@@ -226,13 +319,13 @@ final class ForwardedFilesTree {
   var rootPath: String? { target?.rootPath }
 
   private var model: FileTreeRuntimeModel? {
-    visibleTarget.flatMap { store.model(for: $0.workspaceTabID) }
+    visibleTabID.flatMap { store.model(for: $0) }
   }
 
   func presentation() -> FileTreePanelPresentation {
     var result = makeFileTreePanelPresentation(
       treeState: model?.state
-        ?? FileTreePanelState(directoryState: .unavailable(.remoteUnavailable)),
+        ?? FileTreePanelState(directoryState: .unavailable(visibleReason ?? .remoteUnavailable)),
       searchSnapshot: searchIdentity.map {
         querySnapshot
           ?? FileTreePanelSearchSnapshot(

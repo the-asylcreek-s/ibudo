@@ -307,6 +307,7 @@ enum SessionRestoreFixture {
     terminalContext: TerminalPaneContext? = terminalContext(),
     sshTerminalContext: SSHTerminalPaneContext? = nil,
     filePreviewContext: FilePreviewPaneContext? = nil,
+    browserContext: BrowserPaneContext? = nil,
     sanitizedEnvironmentOverrides: [String: String] = [:],
     version: Int = 1
   ) -> SessionPanePayloadV1 {
@@ -320,7 +321,7 @@ enum SessionRestoreFixture {
       terminalContext: terminalContext,
       sshTerminalContext: sshTerminalContext,
       sanitizedEnvironmentOverrides: sanitizedEnvironmentOverrides,
-      browserContext: nil,
+      browserContext: browserContext.map(SessionBrowserPaneContextPayloadV1.init),
       filePreviewContext: filePreviewContext,
       diffContext: nil,
       capturedPanelContext: nil,

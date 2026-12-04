@@ -10,6 +10,9 @@ import Observation
 @Observable
 final class FileTreeRuntimeStore {
   @ObservationIgnored var targetOverride: ((ActionContextSnapshot) -> FileTreeRuntimeTarget?)?
+  /// Names why `targetOverride` returned nil.
+  @ObservationIgnored
+  var unavailableReasonOverride: ((ActionContextSnapshot) -> FileTreeUnavailableReason)?
   @ObservationIgnored var serverFiles: ServerFilesService?
   @ObservationIgnored var serverActionMetadata: ServerFilesService.Metadata?
   private var models: [WorkspaceTabID: FileTreeRuntimeModel] = [:]
@@ -819,6 +822,7 @@ final class FileTreeRuntimeStore {
   }
 
   private func unavailableReason(from context: ActionContextSnapshot) -> FileTreeUnavailableReason {
+    if let unavailableReasonOverride { return unavailableReasonOverride(context) }
     guard let workspaceID = context.workspace?.id, let tabID = context.workspaceTab?.id,
       case .unavailable(let reason) = resolution(
         from: context, workspaceID: workspaceID, workspaceTabID: tabID)

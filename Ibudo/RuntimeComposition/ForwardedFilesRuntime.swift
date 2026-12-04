@@ -226,7 +226,7 @@ final class ForwardedFilesRuntime {
     let root =
       location.rootPath
       ?? graph.flatMap { graph in
-        ForwardedFilesTree.rootTarget(graph: graph, context: context, includeSSH: false)?.rootPath
+        ForwardedFilesTree.localTerminalRoot(graph: graph, context: context)?.rootPath
       }
     guard let root, let ownedLocation = try? LocalFileLocation(path: location.path, rootPath: root)
     else { return .unavailable(Self.unavailable) }
