@@ -107,6 +107,27 @@ struct RemoteFilePreviewContractSwiftPMTests {
     #expect(!first.accepts(resultFor: first.withLocation(.remote(try remote(source: "ssh-2")))))
   }
 
+  @Test func remoteSameFileIgnoresTheRootItWasOpenedUnder() throws {
+    let identity = SSHPaneLaunchIdentity.testProfile(address: "book")
+    func location(root: String, source: PaneContentID = "ssh-1", path: String = "/home/u/proj/src/a.txt")
+      throws -> FilePreviewLocation
+    {
+      .remote(
+        try RemoteFileLocation(
+          sourcePaneContentID: source, launchIdentity: identity, rootPath: root, path: path))
+    }
+    let fromProject = try location(root: "/home/u/proj")
+    #expect(fromProject.matchesSameFile(try location(root: "/home/u/proj/src")))
+    #expect(!fromProject.matchesSameFile(try location(root: "/home/u/proj", source: "ssh-2")))
+    #expect(!fromProject.matchesSameFile(try location(root: "/home/u/proj", path: "/home/u/proj/src/b.txt")))
+    #expect(
+      !fromProject.matchesSameFile(
+        .remote(
+          try RemoteFileLocation(
+            sourcePaneContentID: "ssh-1", launchIdentity: .testProfile(address: "other"),
+            rootPath: "/home/u/proj", path: "/home/u/proj/src/a.txt"))))
+  }
+
   @Test func remotePathsAreValidatedOnConstructionAndDecode() throws {
     #expect(throws: SSHRemoteFilesError.self) { try remote("/project/../secret") }
     #expect(throws: SSHRemoteFilesError.self) { try remote("/outside/file") }

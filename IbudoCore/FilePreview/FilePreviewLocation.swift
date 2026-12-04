@@ -36,6 +36,14 @@ public struct RemoteFileLocation: Sendable, Codable, Equatable, Hashable {
     self.sourceName = sourceName
   }
 
+  /// The same file on the same source, whatever root it was opened under: a terminal that
+  /// has since changed directory opens the same file under a different root.
+  public func matchesSameFile(_ other: RemoteFileLocation) -> Bool {
+    sourcePaneContentID == other.sourcePaneContentID
+      && launchIdentity == other.launchIdentity
+      && SSHRemoteFilesRequest.pathsEqual(path, other.path)
+  }
+
   public static func == (lhs: Self, rhs: Self) -> Bool {
     lhs.sourcePaneContentID == rhs.sourcePaneContentID
       && lhs.launchIdentity == rhs.launchIdentity
@@ -96,7 +104,7 @@ public enum FilePreviewLocation: Sendable, Codable, Equatable, Hashable {
   public func matchesSameFile(_ other: FilePreviewLocation) -> Bool {
     switch (self, other) {
     case (.local(let lhs), .local(let rhs)): lhs.matchesSameLocalFile(rhs)
-    case (.remote(let lhs), .remote(let rhs)): lhs == rhs
+    case (.remote(let lhs), .remote(let rhs)): lhs.matchesSameFile(rhs)
     default: false
     }
   }
