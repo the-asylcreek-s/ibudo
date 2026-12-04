@@ -70,7 +70,20 @@ extension CommandRoutingLaunchBootstrap {
       copySelection: externalActions.copySelection,
       localActionAvailability: externalActions.localActionAvailability,
       revealInFinder: externalActions.reveal,
-      openExternally: externalActions.open
+      openExternally: externalActions.open,
+      openRemoteSibling: { target, path, context in
+        // The host comes from the clicked pane's own location; the payload only names a path.
+        guard
+          let sibling = runtimeStore.model(for: PaneContentID(target.paneID))?.context.location
+            .remote?.sibling(at: path),
+          let open = builderInputs.runtimeReference.runtime?.openToolSSHPreview
+        else {
+          return .unavailable(
+            ActionUnavailable(
+              reason: "Remote preview is unavailable.", diagnosticCode: "remote_preview_unavailable"))
+        }
+        return open(sibling, context)
+      }
     )
   }
 

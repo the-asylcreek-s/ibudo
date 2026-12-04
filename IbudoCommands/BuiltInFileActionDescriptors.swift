@@ -11,6 +11,11 @@ extension BuiltInActions {
     "pane_id": ActionPayloadField(.string, required: false)
   ])
 
+  private static let filePreviewOpenSiblingPayloadSchema = ActionPayloadSchema(fields: [
+    "pane_id": ActionPayloadField(.string),
+    "path": ActionPayloadField(.string),
+  ])
+
   private static let fileTreeOpenPayloadSchema = ActionPayloadSchema(fields: [
     "path": ActionPayloadField(.string),
     "root_path": ActionPayloadField(.string, required: false),
@@ -99,6 +104,16 @@ extension BuiltInActions {
         payloadSchema: filePreviewPanePayloadSchema,
         availability: actions.openExternallyAvailability,
         handler: { request, context, _ in actions.openExternally(request, context) }
+      ),
+      descriptor(
+        id: "file_preview.open_remote_sibling",
+        title: "Open Remote File Preview",
+        category: .filePreview,
+        context: .filePreviewPane,
+        payloadSchema: filePreviewOpenSiblingPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.openRemoteSiblingAvailability,
+        handler: { request, context, _ in actions.openRemoteSibling(request, context) }
       ),
     ]
   }

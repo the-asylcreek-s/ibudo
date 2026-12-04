@@ -182,9 +182,7 @@ final class RemoteFilePreviewRuntime {
   func loadLinkedImage(path: String, for request: FilePreviewRuntimeLoadRequest) async -> NSImage? {
     guard let markdown = request.identity.location.remote, let captured = readers[markdown],
       captured.binding.isCurrent(),
-      let sibling = try? RemoteFileLocation(
-        sourcePaneContentID: markdown.sourcePaneContentID, launchIdentity: markdown.launchIdentity,
-        rootPath: markdown.rootPath, path: path, sourceName: markdown.sourceName)
+      let sibling = markdown.sibling(at: path)
     else { return nil }
     let binding = Binding(
       reader: captured.binding.readerForLoad?(request) ?? captured.binding.reader,

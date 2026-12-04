@@ -65,4 +65,17 @@ struct FilePreviewHostPathSwiftPMTests {
     let base = try remote(root: "/")
     #expect(FilePreviewHostPath.resolve("/etc/hosts", relativeTo: base)?.remote?.path == "/etc/hosts")
   }
+
+  @Test func siblingKeepsTheHostAndRejectsOutOfRootPaths() throws {
+    let base = try #require(try remote().remote)
+
+    let sibling = try #require(base.sibling(at: "/project/x/a.png"))
+    #expect(sibling.sourcePaneContentID == base.sourcePaneContentID)
+    #expect(sibling.launchIdentity == base.launchIdentity)
+    #expect(sibling.rootPath == base.rootPath)
+    #expect(sibling.sourceName == "book")
+    #expect(base.sibling(at: "/etc/passwd") == nil)
+    #expect(base.sibling(at: "/project/../etc/passwd") == nil)
+    #expect(base.sibling(at: "relative.png") == nil)
+  }
 }

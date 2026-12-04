@@ -15,12 +15,7 @@ public enum FilePreviewHostPath {
       }
       return .local(location)
     case .remote(let remote):
-      guard
-        let location = try? RemoteFileLocation(
-          sourcePaneContentID: remote.sourcePaneContentID, launchIdentity: remote.launchIdentity,
-          rootPath: remote.rootPath, path: path, sourceName: remote.sourceName)
-      else { return nil }
-      return .remote(location)
+      return remote.sibling(at: path).map { .remote($0) }
     }
   }
 

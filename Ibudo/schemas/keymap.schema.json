@@ -1207,6 +1207,39 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "file_preview.open_remote_sibling"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "pane_id" : {
+                                "type" : "string"
+                              },
+                              "path" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+                              "pane_id",
+                              "path"
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "file_preview.refresh"
                           }
                         ],
@@ -6220,6 +6253,10 @@
                         {
                           "const" : "file_preview.open_externally",
                           "description" : "Open Preview Externally"
+                        },
+                        {
+                          "const" : "file_preview.open_remote_sibling",
+                          "description" : "Open Remote File Preview"
                         },
                         {
                           "const" : "file_preview.refresh",
