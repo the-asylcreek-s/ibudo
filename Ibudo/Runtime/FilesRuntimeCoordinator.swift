@@ -512,8 +512,7 @@ final class FilePreviewSourceCommentRuntimeBridge {
 
   func updateSourceComment(
     _ request: FilePreviewSourceCommentEditRequest
-  ) -> FilePreviewSourceCommentMutationResult {
-    guard sharedComments == nil else { return .stalePreview }
+  ) async -> FilePreviewSourceCommentMutationResult {
     guard !request.commentText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
       return .invalidComment
     }
@@ -538,6 +537,11 @@ final class FilePreviewSourceCommentRuntimeBridge {
       )
     else {
       return .commentNotFound
+    }
+    if let sharedComments {
+      guard let comments = sharedComments(request.workspaceTabID) else { return .stalePreview }
+      return await comments.updateResult(
+        request.commentID, text: request.commentText, tabID: request.workspaceTabID)
     }
     return publish(
       tabStore.updateComposerSourceComment(
@@ -586,9 +590,8 @@ final class FilePreviewSourceCommentRuntimeBridge {
   var actions: FilePreviewSourceCommentActions {
     FilePreviewSourceCommentActions(
       add: { [weak self] in await self?.addSourceComment($0) ?? .stalePreview },
-      update: { [weak self] in self?.updateSourceComment($0) ?? .stalePreview },
-      delete: { [weak self] in await self?.deleteSourceComment($0) ?? .stalePreview },
-      canEdit: sharedComments == nil
+      update: { [weak self] in await self?.updateSourceComment($0) ?? .stalePreview },
+      delete: { [weak self] in await self?.deleteSourceComment($0) ?? .stalePreview }
     )
   }
 
