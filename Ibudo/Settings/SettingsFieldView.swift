@@ -132,10 +132,11 @@ struct SettingsFieldView: View {
         if field.text.isEmpty {
           Text("Ask every time")
         } else {
-          Label(folderName, systemImage: "folder")
+          Label(folderName, systemImage: "folder").lineLimit(1).truncationMode(.middle)
         }
       }
-      .fixedSize()
+      // A long folder name truncates instead of pushing the pop-up onto its own line.
+      .frame(maxWidth: 200, alignment: .trailing)
       .help(field.text)
       .accessibilityIdentifier(setting.rawValue)
     case .toggle:

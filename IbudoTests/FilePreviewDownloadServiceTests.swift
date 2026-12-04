@@ -88,6 +88,21 @@ final class FilePreviewDownloadServiceTests: XCTestCase {
     XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [])
   }
 
+  func testReadOnlyFolderSaysSoInsteadOfBlamingDiskSpace() async throws {
+    // Like the root of a Google Drive folder: listable, but new files are refused.
+    let readOnly = folder.appendingPathComponent("drive-root", isDirectory: true)
+    try FileManager.default.createDirectory(at: readOnly, withIntermediateDirectories: false)
+    try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: readOnly.path)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: readOnly.path) }
+
+    await run(service(directory: nil, panel: readOnly.appendingPathComponent("x.txt")), reader())
+
+    guard case .failed(_, let message) = outcomes.first else {
+      return XCTFail("Expected a failure, got \(outcomes)")
+    }
+    XCTAssertTrue(message.contains("doesn't accept new files"), message)
+  }
+
   func testRelativeConfiguredFolderIsRejectedInsteadOfUsingTheWorkingDirectory() async {
     for relative in ["Downloads", "./out"] {
       outcomes = []
