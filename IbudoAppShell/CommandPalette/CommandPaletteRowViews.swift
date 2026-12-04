@@ -13,7 +13,7 @@ struct CommandPaletteRow: View {
       CommandPaletteRowIconTile(row: row)
 
       HStack(spacing: 8) {
-        Text(row.title)
+        Text(Self.highlighted(row.title, ranges: row.matchedRanges))
           .font(AppChromeStyle.titleFont(size: 13, weight: .regular))
           .lineLimit(1)
           .layoutPriority(1)
@@ -48,6 +48,7 @@ struct CommandPaletteRow: View {
 }
 
 extension CommandPaletteRow {
+  /// Matched letters take the primary text colour, in titles and subtitles alike.
   static func highlighted(_ text: String, ranges: [RootSearchMatchRange]) -> AttributedString {
     var attributed = AttributedString(text)
     for range in ranges where range.location + range.length <= text.count {
