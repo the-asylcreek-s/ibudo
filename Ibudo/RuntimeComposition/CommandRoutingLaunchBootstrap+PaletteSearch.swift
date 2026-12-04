@@ -128,7 +128,8 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     var rows = workspaceSwitcherRows() + remoteServerRows() + actionSource.rows(context: context)
     if panels.supports(ForwardedWorkspacePanels.snippetReadMethods) {
       rows += SnippetRootSearchSource(
-        snippets: panels.snippets.snippets, editRefusal: panels.actionRefusal("snippet.edit")
+        snippets: panels.snippets.snippets, editRefusal: panels.actionRefusal("snippet.edit"),
+        availability: ActionDispatcher(registry: graph.actionRegistry).availability
       ).rows(context: context)
     }
     if panels.supports(ForwardedWorkspacePanels.profileListMethods),
@@ -479,7 +480,12 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       + composerRows(context: searchContext)
       + tmuxSource.rows(context: searchContext)
       + remoteToolRows(context: searchContext)
-      + SnippetRootSearchSource(snippets: snippets()).rows(context: searchContext)
+      + SnippetRootSearchSource(
+        snippets: snippets(),
+        availability: { request, context in
+          trace.commandRoutingRuntime.dispatcher.availability(request, context: context)
+        }
+      ).rows(context: searchContext)
       + SSHProfileRootSearchSource(profiles: inputs.sshProfilesProvider()).rows(
         context: searchContext)
   }

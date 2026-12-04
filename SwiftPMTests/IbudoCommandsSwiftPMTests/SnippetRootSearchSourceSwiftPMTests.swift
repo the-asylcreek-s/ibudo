@@ -5,6 +5,29 @@ import Testing
 
 struct SnippetRootSearchSourceSwiftPMTests {
   @Test
+  func pasteFollowsAvailabilityAndCarriesItsReason() throws {
+    let reason = "Snippet paste requires a terminal-like target pane."
+    let refused = try #require(
+      SnippetRootSearchSource(
+        snippets: [try Self.snippet()],
+        availability: { request, _ in
+          request.id == "snippet.paste"
+            ? .unavailable(ActionUnavailable(reason: reason, diagnosticCode: "missing_terminal_like_target"))
+            : .available
+        }
+      ).rows(context: .empty).first)
+    #expect(refused.primaryAction.actionID == "snippet.paste")
+    #expect(!refused.primaryAction.enabled)
+    #expect(refused.primaryAction.unavailableReason == reason)
+    #expect(refused.secondaryActions.first { $0.actionID == "snippet.copy" }?.enabled == true)
+
+    let allowed = try #require(
+      SnippetRootSearchSource(snippets: [try Self.snippet()]).rows(context: .empty).first)
+    #expect(allowed.primaryAction.enabled)
+    #expect(allowed.primaryAction.unavailableReason == nil)
+  }
+
+  @Test
   func editRefusalDisablesEditAndCarriesItsReason() throws {
     let refusal = ActionUnavailable(reason: "Update the server.", diagnosticCode: "x")
     let row = try #require(
