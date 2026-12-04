@@ -50,6 +50,47 @@ struct ConfigurationSourceEditorSwiftPMTests {
     }
   }
 
+  @Test func downloadsDirectoryRoundTripsAndClearingRemovesTheKey() throws {
+    try withFile("[appearance]\nbackground_glass = \"regular\"\n") { url in
+      let editor = ConfigurationSourceEditor()
+      let key = ConfigurationSetting.downloadsDirectory.rawValue
+      #expect(ConfigurationSetting.downloadsDirectory.allowsRemoval)
+      #expect(ConfigurationSetting.downloadsDirectory.applyTiming == .live)
+      let added = try editor.set(.downloadsDirectory, value: "~/Downloads", expected: editor.read(from: url))
+      #expect(added.loadResult.state == .loaded)
+      #expect(added.loadResult.config.downloads.directory == "~/Downloads")
+      #expect(added.loadResult.sourcePresence.contains(key))
+      #expect(ConfigurationSetting.downloadsDirectory.value(in: added.loadResult.config) == "~/Downloads")
+      let cleared = try editor.reset(.downloadsDirectory, expected: added)
+      #expect(cleared.loadResult.state == .loaded)
+      #expect(cleared.loadResult.config.downloads.directory == nil)
+      #expect(!cleared.loadResult.sourcePresence.contains(key))
+      #expect(!cleared.source.contains("directory"))
+      #expect(ConfigurationSetting.downloadsDirectory.value(in: cleared.loadResult.config) == "")
+    }
+  }
+
+  @Test func downloadsDirectoryEditsAnExistingTableAndRejectsRelativeOrEmptyPaths() throws {
+    try withFile("[downloads]\ndirectory = \"/tmp/old\" # keep\n") { url in
+      let editor = ConfigurationSourceEditor()
+      let snapshot = try editor.read(from: url)
+      let changed = try editor.set(.downloadsDirectory, value: "/tmp/new", expected: snapshot)
+      #expect(changed.source == "[downloads]\ndirectory = \"/tmp/new\" # keep\n")
+      for value in ["Downloads", "./out", "", "  "] {
+        #expect(throws: ConfigurationSourceEditError.invalidValueMessage("Use a full path, like ~/Downloads.")) {
+          try editor.set(.downloadsDirectory, value: value, expected: changed)
+        }
+      }
+      #expect(try editor.read(from: url) == changed)
+    }
+  }
+
+  @Test func chosenFolderIsStoredWithTildeOnlyUnderHome() {
+    let home = FileManager.default.homeDirectoryForCurrentUser.path
+    #expect(ConfigurationSetting.storedFolderPath(home + "/Downloads") == "~/Downloads")
+    #expect(ConfigurationSetting.storedFolderPath("/Volumes/Data/dl") == "/Volumes/Data/dl")
+  }
+
   @Test func invalidDraftAndInvalidSourceNeverWrite() throws {
     try withFile("[appearance]\nbackground_opacity = 0.5\n") { url in
       let editor = ConfigurationSourceEditor()
@@ -224,8 +265,9 @@ struct ConfigurationSourceEditorSwiftPMTests {
   }
 
   @Test func inventoryDefaultsValidateThroughLoader() {
-    #expect(ConfigurationSetting.allCases.count == 16)
-    for setting in ConfigurationSetting.allCases {
+    #expect(ConfigurationSetting.allCases.count == 17)
+    // Settings whose default is "absent" have no value to write back.
+    for setting in ConfigurationSetting.allCases where setting != .downloadsDirectory {
       let source = setting.rawValue + " = " + setting.tomlValue(setting.value(in: .defaults))
       let result = IbudoConfigLoader().loadConfig(source: source, sourceURL: URL(fileURLWithPath: "/config.toml"))
       #expect(result.state == .loaded)

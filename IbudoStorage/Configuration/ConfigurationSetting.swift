@@ -22,6 +22,8 @@ public enum ConfigurationSettingControlKind: Equatable, Sendable {
   case number
   case opacity
   case choice([String])
+  /// A folder path, chosen with a folder panel and shown read-only.
+  case folder
 }
 
 public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
@@ -41,6 +43,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
   case restoreOnStartup = "session.restore_on_startup"
   case githubCacheTTL = "storage.github_cache_ttl_minutes"
   case runtimeLogRetention = "storage.runtime_log_retention_days"
+  case downloadsDirectory = "downloads.directory"
 
   public var id: String { rawValue }
 
@@ -51,7 +54,8 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
       .shellIntegration, .lastPaneExit: .terminal
     case .searchEngine, .pullRequestDestination: .browser
     case .leader, .leaderTimeout, .paletteNumberHintDelay: .shortcuts
-    case .restoreOnStartup, .githubCacheTTL, .runtimeLogRetention: .startupAndStorage
+    case .restoreOnStartup, .githubCacheTTL, .runtimeLogRetention, .downloadsDirectory:
+      .startupAndStorage
     }
   }
 
@@ -73,6 +77,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .restoreOnStartup: "Restore on startup"
     case .githubCacheTTL: "GitHub cache lifetime (minutes)"
     case .runtimeLogRetention: "Runtime log retention (days)"
+    case .downloadsDirectory: "Downloads folder"
     }
   }
 
@@ -96,12 +101,14 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .restoreOnStartup: "Choose whether the next launch restores the last session."
     case .githubCacheTTL: "How long GitHub cached results remain fresh."
     case .runtimeLogRetention: "How long runtime logs are retained."
+    case .downloadsDirectory:
+      "Where downloads from remote file previews are saved. Unset, each download asks with the macOS save panel."
     }
   }
 
   public var applyTiming: ConfigurationSettingApplyTiming {
     switch self {
-    case .backgroundOpacity, .backgroundGlass: .live
+    case .backgroundOpacity, .backgroundGlass, .downloadsDirectory: .live
     case .ghosttyConfigPath, .ghosttyReadUserConfig, .fontFamily, .fontSize, .shellIntegration:
       .terminalReload
     case .restoreOnStartup: .nextLaunch
@@ -111,6 +118,18 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
 
   public var allowsRemoval: Bool {
     self == .fontFamily || self == .fontSize || self == .shellIntegration
+      || self == .downloadsDirectory
+  }
+
+  public var removalLabel: String {
+    self == .downloadsDirectory ? "Ask every time" : "Use Ghostty/default"
+  }
+
+  /// What an absent key means, for settings that allow removal.
+  public var absentCaption: String {
+    self == .downloadsDirectory
+      ? "Not set: each download asks with the save panel"
+      : "Ghostty/default; shown value is the Ibudo fallback"
   }
 
   public var controlKind: ConfigurationSettingControlKind {
@@ -126,6 +145,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .pullRequestDestination: .choice(GitHubPullRequestOpenDestination.allCases.map(\.rawValue))
     case .restoreOnStartup:
       .choice([IbudoConfig.RestoreOnStartup.lastSession, .empty].map(\.rawValue))
+    case .downloadsDirectory: .folder
     default: .text
     }
   }
@@ -149,17 +169,33 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .restoreOnStartup: config.session.restoreOnStartup.rawValue
     case .githubCacheTTL: String(config.storage.githubCacheTTLMinutes)
     case .runtimeLogRetention: String(config.storage.runtimeLogRetentionDays)
+    case .downloadsDirectory: config.downloads.directory ?? ""
     }
   }
 
   public func tomlValue(_ value: String) -> String {
     switch controlKind {
-    case .text, .choice:
+    case .text, .choice, .folder:
       return "\"" + value.replacingOccurrences(of: "\\", with: "\\\\")
         .replacingOccurrences(of: "\"", with: "\\\"")
         .replacingOccurrences(of: "\n", with: "\\n")
         .replacingOccurrences(of: "\t", with: "\\t") + "\""
     default: return value.trimmingCharacters(in: .whitespaces)
     }
+  }
+
+  /// Why `value` can't be saved, or nil. A relative folder would resolve against the process's cwd.
+  public func validationMessage(_ value: String) -> String? {
+    guard self == .downloadsDirectory else { return nil }
+    let path = value.trimmingCharacters(in: .whitespaces)
+    guard path == "~" || path.hasPrefix("~/") || path.hasPrefix("/") else {
+      return "Use a full path, like ~/Downloads."
+    }
+    return nil
+  }
+
+  /// A chosen folder as stored: `~/…` under the home folder, otherwise the absolute path.
+  public static func storedFolderPath(_ path: String) -> String {
+    NSString(string: path).abbreviatingWithTildeInPath
   }
 }

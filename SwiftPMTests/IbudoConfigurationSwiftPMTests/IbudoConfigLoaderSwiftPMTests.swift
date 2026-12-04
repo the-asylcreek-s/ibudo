@@ -57,6 +57,7 @@ struct IbudoConfigLoaderSwiftPMTests {
     #expect(result.state == .loaded)
     #expect(result.config.downloads.directory == nil)
     #expect(result.config.downloads.resolvedDirectory == nil)
+    #expect(!ConfigurationTemplateWriter.configTemplate.contains("downloads"))
   }
 
   @Test
