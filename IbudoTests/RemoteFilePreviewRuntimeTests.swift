@@ -419,8 +419,8 @@ final class RemoteFilePreviewRuntimeTests: XCTestCase {
   }
 
   private func linkedImageRuntime(
-    data: Data = pngData, isCurrent: @escaping @MainActor () -> Bool = { true },
-    cacheRoot: URL, reads: @escaping @MainActor (LinkedImageReads) -> Void
+    data: Data = pngData, reportedSize: Int64? = nil,
+    isCurrent: @escaping @MainActor () -> Bool = { true }, cacheRoot: URL, reads: @escaping @MainActor (LinkedImageReads) -> Void
   ) -> RemoteFilePreviewRuntime {
     var recorded = LinkedImageReads()
     return RemoteFilePreviewRuntime(
@@ -434,8 +434,9 @@ final class RemoteFilePreviewRuntimeTests: XCTestCase {
             let chunk = data.dropFirst(Int(rpc.offset ?? 0)).prefix(rpc.maxBytes ?? data.count)
             return .read(
               .init(
-                kind: .file, size: Int64(data.count), offset: rpc.offset ?? 0, text: nil,
-                isBinary: true, hasMore: Int(rpc.offset ?? 0) + chunk.count < data.count,
+                kind: .file, size: reportedSize ?? Int64(data.count), offset: rpc.offset ?? 0,
+                text: nil, isBinary: true,
+                hasMore: Int64(rpc.offset ?? 0) + Int64(chunk.count) < (reportedSize ?? Int64(data.count)),
                 data: Data(chunk), revision: String(repeating: "a", count: 64)))
           }, isCurrent: isCurrent)
       }, restoredShellTarget: { _ in nil }, cacheRoot: cacheRoot)
@@ -507,12 +508,31 @@ final class RemoteFilePreviewRuntimeTests: XCTestCase {
     XCTAssertNil(image)
   }
 
+  func testLinkedImageAboveTheImageLimitIsRefusedAfterTheFirstChunk() async throws {
+    let markdown = try request(path: "/project/docs/readme.md")
+    var reads = 0
+    let cache = temporaryCacheRoot()
+    let runtime = linkedImageRuntime(
+      reportedSize: Int64(LocalFilePreviewLimits().imageByteLimit) + 1, cacheRoot: cache
+    ) { _ in reads += 1 }
+    try runtime.capture(XCTUnwrap(markdown.identity.location.remote), target: target())
+
+    let image = await runtime.loadLinkedImage(path: "/project/img/huge.png", for: markdown)
+
+    XCTAssertNil(image)
+    XCTAssertEqual(reads, 1)
+    // Nothing was written: refused before any temp file was created.
+    XCTAssertFalse(FileManager.default.fileExists(atPath: cache.path))
+  }
+
   // MARK: - Linked images through the store
 
   private func storeWithPreview(
-    location: FilePreviewLocation, loader: @escaping FilePreviewRuntimeLoader
+    location: FilePreviewLocation, remoteRuntime: RemoteFilePreviewRuntime? = nil,
+    loader: @escaping FilePreviewRuntimeLoader
   ) async -> FilePreviewRuntimeStore {
     let store = FilePreviewRuntimeStore(loader: loader, traceRecorder: nil)
+    store.remoteRuntime = remoteRuntime
     let pane = PaneContentRecord(
       id: "preview-1", displayIndex: 1, kind: .filePreview,
       filePreviewContext: FilePreviewPaneContext(location: location), fallbackTitle: "readme.md")
@@ -564,6 +584,49 @@ final class RemoteFilePreviewRuntimeTests: XCTestCase {
     XCTAssertEqual(
       log.entries,
       [.local(markdown), .local(try LocalFileLocation(path: "/project/a.png", rootPath: "/project"))])
+  }
+
+  func testStoreOnlyReadsImageExtensionsSoNothingLargerThanTheImageLimitStreams() async throws {
+    let markdown = try request(path: "/project/docs/readme.md")
+    let location = try XCTUnwrap(markdown.identity.location.remote)
+    let log = LoaderLog()
+    var reads = 0
+    let remote = linkedImageRuntime(cacheRoot: temporaryCacheRoot()) { _ in reads += 1 }
+    try remote.capture(location, target: target())
+    let store = await storeWithPreview(
+      location: .remote(location), remoteRuntime: remote
+    ) { request in
+      log.record(request.identity.location)
+      return FilePreviewRuntimeLoadResult(
+        request: request, resolution: .unreadable,
+        metadata: FilePreviewPersistedMetadata(displayName: "x", detectedType: .unsupported),
+        content: .empty)
+    }
+    let owner = await storeWithPreview(
+      location: .local(try LocalFileLocation(path: "/project/docs/readme.md", rootPath: "/project"))
+    ) { request in
+      log.record(request.identity.location)
+      return FilePreviewRuntimeLoadResult(
+        request: request, resolution: .unreadable,
+        metadata: FilePreviewPersistedMetadata(displayName: "x", detectedType: .unsupported),
+        content: .empty)
+    }
+    let readsAfterMarkdown = reads
+    let loadsAfterMarkdown = log.entries.count
+
+    // Archives, documents, logs, no extension, and image types the loaders do not cap as images.
+    for path in [
+      "/project/spec.pdf", "/project/build.zip", "/project/notes.log", "/project/noext",
+      "/project/a.webp", "/project/a.svg", "/project/a.png.pdf",
+    ] {
+      let viaRemote = await store.loadLinkedImage(path: path, paneID: "preview-1", allowsViewerPaths: false)
+      let viaOwner = await owner.loadLinkedImage(path: path, paneID: "preview-1", allowsViewerPaths: false)
+      XCTAssertNil(viaRemote, path)
+      XCTAssertNil(viaOwner, path)
+    }
+
+    XCTAssertEqual(reads, readsAfterMarkdown)
+    XCTAssertEqual(log.entries.count, loadsAfterMarkdown)
   }
 
   func testStoreRoutesRemoteLinkedImagesToRemoteRuntimeNotLoader() async throws {

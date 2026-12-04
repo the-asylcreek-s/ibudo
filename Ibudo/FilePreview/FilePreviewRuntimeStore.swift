@@ -195,8 +195,10 @@ final class FilePreviewRuntimeStore {
   /// Loads an image that the markdown preview in `paneID` links to, on the preview's own host.
   /// Viewer-disk previews never come here: they read their images from this Mac directly.
   func loadLinkedImage(path: String, paneID: PaneContentID, allowsViewerPaths: Bool) async -> NSImage? {
-    guard let model = models[paneID], let requestID = model.currentRequestID,
-      let identity = model.currentIdentity
+    // Only extensions the preview policy treats as images, so both loaders stop at the image
+    // size limit. Anything else (PDF, archives, logs) would stream far more and be discarded.
+    guard Self.isLinkedImagePath(path), let model = models[paneID],
+      let requestID = model.currentRequestID, let identity = model.currentIdentity
     else { return nil }
     let request = FilePreviewRuntimeLoadRequest(requestID: requestID, identity: identity)
     let image: NSImage?
@@ -212,6 +214,15 @@ final class FilePreviewRuntimeStore {
       image = result.content.decodedLinkedImage
     }
     return model.accepts(request) ? image : nil
+  }
+
+  private static func isLinkedImagePath(_ path: String) -> Bool {
+    let resolution = FilePreviewPolicy(readLimit: .bytes(Int.max)).resolve(
+      metadata: .file(
+        byteCount: 0, isReadable: true, pathExtension: (path as NSString).pathExtension),
+      sniff: .empty)
+    if case .image = resolution { return true }
+    return false
   }
 
   private func load(_ request: FilePreviewRuntimeLoadRequest) async -> FilePreviewRuntimeLoadResult
