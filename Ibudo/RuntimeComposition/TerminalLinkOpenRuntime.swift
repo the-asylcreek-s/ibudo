@@ -11,6 +11,13 @@ enum TerminalLinkOpen {
   static let timeout: Duration = .seconds(10)
   private static let logger = Logger(subsystem: "com.ibudo.app", category: "TerminalLink")
 
+  /// The canonical path of an existing file or folder, nil when nothing is there.
+  static func canonicalPath(_ path: String) -> String? {
+    guard let resolved = realpath(path, nil) else { return nil }
+    defer { free(resolved) }
+    return String(cString: resolved)
+  }
+
   /// A click has no UI to report a refused open to, so the reason goes to the log.
   static func logFailure(_ failure: String?, pane: PaneContentID) {
     guard let failure else { return }
@@ -58,14 +65,31 @@ extension IbudoRuntime {
     else { return false }
     let isSSH = pane.kind == .sshTerminal
     guard isSSH || pane.kind == .terminal else { return false }
+    var link = rawPath
+    var cwd = isSSH ? terminal.remoteCWD : terminal.localCWD
+    if !isSSH {
+      // Ghostty also matches text like `github.com/foo/bar`, so only a file that exists is a
+      // link; anything else keeps the opener it had before. The canonical path, with symlinks
+      // such as /tmp resolved, is what an already-open preview was opened under.
+      guard let path = TerminalLinkPath.resolve(rawPath, cwd: cwd, home: NSHomeDirectory())
+      else {
+        TerminalLinkOpen.logFailure("unresolved", pane: paneID)
+        return true
+      }
+      guard let canonical = TerminalLinkOpen.canonicalPath(path),
+        !localFilePreviewPathIsDirectory(canonical)
+      else { return false }
+      link = canonical
+      cwd = cwd.flatMap(TerminalLinkOpen.canonicalPath) ?? cwd
+    }
     guard
       let request = TerminalLinkOpen.request(
-        link: rawPath, in: pane, tabID: tabID,
-        cwd: isSSH ? terminal.remoteCWD : terminal.localCWD,
-        home: isSSH ? nil : NSHomeDirectory(),
+        link: link, in: pane, tabID: tabID, cwd: cwd, home: isSSH ? nil : NSHomeDirectory(),
         sshSessionID: terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: paneID)?.sessionID)
-    else { return true }
-    if !isSSH, localFilePreviewPathIsDirectory(request.path) { return false }
+    else {
+      TerminalLinkOpen.logFailure("unresolved", pane: paneID)
+      return true
+    }
     Task {
       let failure = await openToolPreview(request, deadline: .now + TerminalLinkOpen.timeout)
       TerminalLinkOpen.logFailure(failure, pane: paneID)
@@ -94,12 +118,18 @@ extension ForwardedWorkspaceGraph {
     case .sshTerminal: cwd = terminalRuntimeRegistry.sshRemoteCWDSnapshot(for: paneID)?.location.path
     default: return false
     }
-    // `~` expands for local panes only; `handshake.info.home` stays a cwd fallback.
+    // `~` expands for the owner's own shells only, to the owner's home. A remote SSH
+    // host's home is unknown. The owner's disk cannot be checked from here: a path that does
+    // not exist opens the preview's missing state.
     guard
       let request = TerminalLinkOpen.request(
-        link: rawPath, in: pane, tabID: tabID, cwd: cwd, home: nil,
+        link: rawPath, in: pane, tabID: tabID, cwd: cwd,
+        home: pane.kind == .terminal ? handshake.info.home : nil,
         sshSessionID: terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: paneID)?.sessionID)
-    else { return true }
+    else {
+      TerminalLinkOpen.logFailure("unresolved", pane: paneID)
+      return true
+    }
     Task {
       let failure = await openToolPreview(request, deadline: .now + TerminalLinkOpen.timeout)
       TerminalLinkOpen.logFailure(failure, pane: paneID)
