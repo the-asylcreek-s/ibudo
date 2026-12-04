@@ -162,6 +162,8 @@ public typealias AsyncActionHandler =
 public struct ActionDescriptor: Sendable {
   public let id: ActionID
   public let title: String
+  /// Extra words the palette matches, for names a user might type that the title does not use.
+  public let keywords: [String]
   public let category: ActionCategory
   public let context: ActionContext
   public let payloadSchema: ActionPayloadSchema
@@ -177,6 +179,7 @@ public struct ActionDescriptor: Sendable {
   public init(
     id: ActionID,
     title: String,
+    keywords: [String] = [],
     category: ActionCategory,
     context: ActionContext,
     payloadSchema: ActionPayloadSchema,
@@ -191,6 +194,7 @@ public struct ActionDescriptor: Sendable {
   ) {
     self.id = id
     self.title = title
+    self.keywords = keywords
     self.category = category
     self.context = context
     self.payloadSchema = payloadSchema

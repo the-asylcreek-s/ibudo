@@ -13,14 +13,14 @@ struct CommandPaletteRow: View {
       CommandPaletteRowIconTile(row: row)
 
       HStack(spacing: 8) {
-        Text(row.title)
+        Text(Self.highlighted(row.title, ranges: row.matchedRanges))
           .font(AppChromeStyle.titleFont(size: 13, weight: .regular))
           .lineLimit(1)
           .layoutPriority(1)
 
         // Command rows hide the subtitle; it only repeats their category.
         if row.actionCategory == nil, let subtitle = row.subtitle {
-          Text(subtitle)
+          Text(Self.highlighted(subtitle, ranges: row.subtitleRanges))
             .font(AppChromeStyle.bodyFont(size: 12))
             .foregroundStyle(AppChromeStyle.tertiaryText)
             .lineLimit(1)
@@ -44,6 +44,19 @@ struct CommandPaletteRow: View {
     }
     .padding(.horizontal, CommandPaletteListLayout.rowHighlightHorizontalInset)
     .contentShape(Rectangle())
+  }
+}
+
+extension CommandPaletteRow {
+  /// Matched letters take the primary text colour, in titles and subtitles alike.
+  static func highlighted(_ text: String, ranges: [RootSearchMatchRange]) -> AttributedString {
+    var attributed = AttributedString(text)
+    for range in ranges where range.location + range.length <= text.count {
+      let start = attributed.index(attributed.startIndex, offsetByCharacters: range.location)
+      let end = attributed.index(start, offsetByCharacters: range.length)
+      attributed[start..<end].foregroundColor = AppChromeStyle.primaryText
+    }
+    return attributed
   }
 }
 

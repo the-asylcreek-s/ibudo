@@ -11,7 +11,8 @@ extension CommandPaletteController {
       guard sections.allSatisfy({ $0.rows.isEmpty }) else { return sections }
       return sections + [
         RootSearchSection(
-          title: scope.title, rows: [], emptyMessage: scope.emptyMessage(scopeFacts()))
+          title: scope.title, rows: [],
+          emptyMessage: scope.emptyMessage(scopeFacts(), query: RootSearchQuery(query)))
       ]
     }
     let rows = PaletteScopes.rows(matching: RootSearchQuery(query), facts: scopeFacts())

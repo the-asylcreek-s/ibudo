@@ -21,9 +21,12 @@ public struct RootSearchEngine: Sendable {
 
     let normalizedQuery = query.normalized
     // A palette scope ranks only its own rows, so other rows cannot crowd out the limit.
+    // Indexed files live in the Files scope; mixed into the root list they outrank commands on any
+    // name match. Open nvim buffers stay, they are not index results.
     let rows = Self.removingDuplicateBuffers(
-      scope.map { scope in rows.filter(scope.accepts) } ?? rows,
-      matching: normalizedQuery, separatelyRankedFiles: separatelyRankedFiles)
+      scope.map { scope in rows.filter(scope.accepts) }
+        ?? rows.filter { !Self.isIndexedFileRow($0) },
+      matching: normalizedQuery, separatelyRankedFiles: scope == nil ? [] : separatelyRankedFiles)
     let activeSurfaceContexts = currentSurfaceContexts(from: context)
     guard !normalizedQuery.isEmpty else {
       return RootSearchResult(
@@ -44,7 +47,11 @@ public struct RootSearchEngine: Sendable {
       return (
         row.scored(boostedScore, matchedRanges: match.ranges), match.score, usage[row.usageID] ?? 0
       )
-    }.map(\.row)
+    }.map(\.row).map { row in
+      row.scored(
+        row.score, matchedRanges: row.matchedRanges,
+        subtitleRanges: RootSearchFuzzy.subtitleRanges(query: normalizedQuery, row: row))
+    }
 
     return RootSearchResult(
       sections: matches.isEmpty ? [] : [RootSearchSection(title: "Results", rows: Array(matches))])

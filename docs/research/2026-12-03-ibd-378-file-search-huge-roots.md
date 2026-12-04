@@ -30,6 +30,8 @@ Do lazy indexing (don't scan until the palette needs files) second. It saves bac
 | Forwarded timing | The forwarded index is already lazy: `index(for:)` runs from a palette search, not from reconcile. | `ForwardedFilesTree.swift:300-330`, `CommandRoutingLaunchBootstrap+PaletteSearch.swift:61-65` |
 | Other consumers | The palette **and** the file tree panel's search box. Diagnostic actions rebuild/reset the index. I found no other consumer. | `FileTreePanelView.swift:154`, `IbudoCommands/FileSearch/FileSearchDiagnosticActionHandlers.swift` |
 
+**Update 2026-12-04:** the "Ignore rules" row above is out of date: the local scanner now honours `.gitignore` files (`GitIgnoreStack`, `IbudoServices/FileSearch/LocalFileSearchIndexService.swift:277`), and it traverses breadth-first, not depth-first. The Go owner scanner was not rechecked.
+
 ### What the user sees
 
 | State | Text | Where |

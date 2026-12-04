@@ -337,7 +337,7 @@ extension RuntimeLaunchBootstrapTests {
     let snapshot = try XCTUnwrap(maybeSnapshot)
     XCTAssertEqual(snapshot.root.rootPath, rootURL.path)
 
-    runtime.commandPaletteController.open(context: context)
+    runtime.commandPaletteController.open(context: context, scope: PaletteScopes.scope(id: "files"))
     runtime.commandPaletteController.updateQuery("NeedleFile")
     await runtime.commandPaletteController.waitForPendingSearchForTesting()
     let row = try XCTUnwrap(runtime.commandPaletteController.flatRows.first)
@@ -387,7 +387,7 @@ extension RuntimeLaunchBootstrapTests {
       for: sourcePaneID
     )
 
-    runtime.commandPaletteController.open(context: runtime.currentActionContext())
+    runtime.commandPaletteController.open(context: runtime.currentActionContext(), scope: PaletteScopes.scope(id: "files"))
     runtime.commandPaletteController.updateQuery("NeedleFile")
     _ = await settleCommandPaletteFileSearchSnapshot(runtime: runtime, tabID: workspaceTabID)
     await runtime.commandPaletteController.waitForPendingSearchForTesting()
@@ -407,7 +407,7 @@ extension RuntimeLaunchBootstrapTests {
     let closed = runtime.actionDispatcher.dispatch(
       ActionRequest(id: "pane.close"), context: runtime.currentActionContext())
     XCTAssertEqual(closed, .succeeded(ActionDispatchReceipt(actionID: "pane.close")))
-    runtime.commandPaletteController.open(context: runtime.currentActionContext())
+    runtime.commandPaletteController.open(context: runtime.currentActionContext(), scope: PaletteScopes.scope(id: "files"))
     runtime.commandPaletteController.updateQuery("NeedleFile")
     _ = await settleCommandPaletteFileSearchSnapshot(runtime: runtime, tabID: workspaceTabID)
     await runtime.commandPaletteController.waitForPendingSearchForTesting()
@@ -417,7 +417,7 @@ extension RuntimeLaunchBootstrapTests {
     runtime.commandPaletteController.close()
 
     runtime.commandPaletteController.open(context: runtime.currentActionContext())
-    runtime.commandPaletteController.updateQuery("copy_action_context")
+    runtime.commandPaletteController.updateQuery("Copy Action Context")
     await runtime.commandPaletteController.waitForPendingSearchForTesting()
     runtime.commandPaletteController.runSelected()
     await runtime.waitForPendingCommandUsageWrites()
@@ -487,7 +487,7 @@ extension RuntimeLaunchBootstrapTests {
     let model = try XCTUnwrap(runtime.fileSearchRuntimeStore.model(for: workspaceTabID))
     model.publishStored(root: snapshot.root, status: snapshot.status, records: records)
 
-    runtime.commandPaletteController.open(context: context)
+    runtime.commandPaletteController.open(context: context, scope: PaletteScopes.scope(id: "files"))
     runtime.commandPaletteController.updateQuery("PaletteBoundary")
     await runtime.commandPaletteController.waitForPendingSearchForTesting()
 
@@ -652,7 +652,7 @@ extension RuntimeLaunchBootstrapTests {
     )
 
     runtime.commandPaletteController.open(context: ActionContextSnapshot())
-    runtime.commandPaletteController.updateQuery("copy_action_context")
+    runtime.commandPaletteController.updateQuery("Copy Action Context")
     await runtime.commandPaletteController.waitForPendingSearchForTesting()
     XCTAssertEqual(
       runtime.commandPaletteController.flatRows.first?.primaryAction.actionID,
@@ -829,7 +829,7 @@ extension RuntimeLaunchBootstrapTests {
     )
 
     runtime.commandPaletteController.open(context: ActionContextSnapshot())
-    runtime.commandPaletteController.updateQuery("copy_action_context")
+    runtime.commandPaletteController.updateQuery("Copy Action Context")
     await runtime.commandPaletteController.waitForPendingSearchForTesting()
     runtime.commandPaletteController.runSelected()
 

@@ -57,6 +57,26 @@ struct FileSearchQueryServiceSwiftPMTests {
   }
 
   @Test
+  func tiesPreferTheNewestModificationThenTheShorterPath() async throws {
+    let old = Date(timeIntervalSince1970: 1_000)
+    let new = Date(timeIntervalSince1970: 2_000)
+    func paths(_ records: [FileSearchRecord]) async throws -> [String] {
+      try await FileSearchQueryService().query(
+        records: records, root: Self.root(), query: FileSearchQuery(rawText: "Foo.swift"),
+        limit: 20
+      ).results.map(\.record.relativePath)
+    }
+
+    #expect(
+      try await paths([
+        Self.record("a/Foo.swift", modified: old), Self.record("z/Foo.swift", modified: new),
+      ]) == ["z/Foo.swift", "a/Foo.swift"])
+    #expect(
+      try await paths([Self.record("a/b/Foo.swift"), Self.record("z/Foo.swift")])
+        == ["z/Foo.swift", "a/b/Foo.swift"])
+  }
+
+  @Test
   func capsRequestedLimitWithPolicyLimit() async throws {
     let records = try (0..<250).map { try Self.record("File-\($0).swift") }
 
@@ -166,11 +186,14 @@ struct FileSearchQueryServiceSwiftPMTests {
     )
   }
 
-  private static func record(_ relativePath: String) throws -> FileSearchRecord {
+  private static func record(
+    _ relativePath: String, modified: Date? = nil
+  ) throws -> FileSearchRecord {
     try FileSearchRecord(
       rootPath: "/workspace",
       absolutePath: "/workspace/\(relativePath)",
-      kind: .file
+      kind: .file,
+      modificationDate: modified
     )
   }
 }

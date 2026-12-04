@@ -94,6 +94,34 @@ struct FileSearchPolicySwiftPMTests {
   }
 
   @Test
+  func scoreRequiresEveryWordToMatchAnywhereInThePath() throws {
+    let record = try FileSearchRecord(
+      rootPath: "/tmp/project",
+      absolutePath: "/tmp/project/IbudoCommands/RootSearch/PaletteScope.swift", kind: .file)
+    func score(_ text: String) -> Int {
+      FileSearchPolicy.score(record: record, query: FileSearchQuery(rawText: text))
+    }
+
+    #expect(score("palette scope") > 0)
+    #expect(score("scope palette") > 0)
+    #expect(score("palette zzzz") == 0)
+    // A one-character word is dropped, so it neither matches nor rejects.
+    #expect(score("palette z") == score("palette"))
+    #expect(score("p s") == 0)
+  }
+
+  @Test
+  func multiWordQueriesScoreByWordsWhenThePathSpellsThePhrase() throws {
+    let record = try FileSearchRecord(
+      rootPath: "/tmp/project", absolutePath: "/tmp/project/My Project/foo/bar.swift", kind: .file)
+    func score(_ text: String) -> Int {
+      FileSearchPolicy.score(record: record, query: FileSearchQuery(rawText: text))
+    }
+
+    #expect(score("my bar") == (score("my") + score("bar")) / 2)
+  }
+
+  @Test
   func visibleRecordsFollowHiddenAndStaticNoiseQueryFlags() throws {
     let records = try [
       FileSearchRecord(rootPath: "/tmp/project", absolutePath: "/tmp/project/README.md", kind: .file),

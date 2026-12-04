@@ -45,6 +45,8 @@ public struct PaletteScope: Sendable, Identifiable {
   public let refine: (@Sendable (RootSearchRow) -> Bool)?
   public let placeholder: String
   public let emptyText: String
+  /// Shown instead of `emptyText` before anything is typed, for scopes that list nothing until then.
+  public let emptyQueryText: String?
   /// Nil when the scope has data; otherwise why it has none.
   public let unavailableReason: @Sendable (PaletteScopeFacts) -> String?
   public let loads: PaletteScopeLoad?
@@ -52,7 +54,7 @@ public struct PaletteScope: Sendable, Identifiable {
   public init(
     id: String, title: String, symbol: String, actionID: ActionID,
     kinds: Set<RootSearchResultKind>, refine: (@Sendable (RootSearchRow) -> Bool)? = nil,
-    placeholder: String, emptyText: String,
+    placeholder: String, emptyText: String, emptyQueryText: String? = nil,
     unavailableReason: @escaping @Sendable (PaletteScopeFacts) -> String?,
     loads: PaletteScopeLoad? = nil
   ) {
@@ -65,6 +67,7 @@ public struct PaletteScope: Sendable, Identifiable {
     self.refine = refine
     self.placeholder = placeholder
     self.emptyText = emptyText
+    self.emptyQueryText = emptyQueryText
     self.unavailableReason = unavailableReason
   }
 
@@ -73,8 +76,10 @@ public struct PaletteScope: Sendable, Identifiable {
   }
 
   /// The empty list's text: the reason there is no data, else "Loading…", else the scope's own empty text.
-  public func emptyMessage(_ facts: PaletteScopeFacts) -> String {
-    unavailableReason(facts) ?? (facts.loadingScopeIDs.contains(id) ? "Loading…" : emptyText)
+  public func emptyMessage(_ facts: PaletteScopeFacts, query: RootSearchQuery = "") -> String {
+    if let reason = unavailableReason(facts) { return reason }
+    if facts.loadingScopeIDs.contains(id) { return "Loading…" }
+    return query.rawValue.isEmpty ? emptyQueryText ?? emptyText : emptyText
   }
 }
 
@@ -84,6 +89,8 @@ public enum PaletteScopes {
     PaletteScope(
       id: "files", title: "Files", symbol: "doc", actionID: "palette.scope.files",
       kinds: [.file], placeholder: "Search files…", emptyText: "No matching files",
+      // Before typing it lists only files opened before, so an empty list is not a failed search.
+      emptyQueryText: "Type to search files",
       unavailableReason: { $0.hasFileSource ? nil : "No folder to search" }),
     PaletteScope(
       id: "commands", title: "Commands", symbol: "command", actionID: "palette.scope.commands",

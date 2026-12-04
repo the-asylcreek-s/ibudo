@@ -84,6 +84,15 @@ public struct FileSearchQueryService: Sendable {
       if lhs.score != rhs.score {
         return lhs.score > rhs.score
       }
+      // Without a modification date a file counts as oldest; then the shorter path is closer to the root.
+      let lhsDate = lhs.record.modificationDate ?? .distantPast
+      let rhsDate = rhs.record.modificationDate ?? .distantPast
+      if lhsDate != rhsDate {
+        return lhsDate > rhsDate
+      }
+      if lhs.record.relativePath.count != rhs.record.relativePath.count {
+        return lhs.record.relativePath.count < rhs.record.relativePath.count
+      }
       if lhs.record.relativePath != rhs.record.relativePath {
         return lhs.record.relativePath < rhs.record.relativePath
       }

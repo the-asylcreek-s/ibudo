@@ -57,7 +57,7 @@ extension ForwardedFilesOwnershipTests {
       liveTabIDs: [tabID])
     let index = await waitForCommandPaletteFileSearchSnapshot(runtime: owner, tabID: tabID)
     XCTAssertNotNil(index)
-    palette.open(context: context)
+    palette.open(context: context, scope: PaletteScopes.scope(id: "files"))
     palette.updateQuery("LocalNeedle")
     await palette.waitForPendingSearchForTesting()
     let fileRow = try XCTUnwrap(palette.selectedRow)
@@ -143,7 +143,7 @@ extension ForwardedFilesOwnershipTests {
     try await waitForFiles { graph.files.tree.presentation().state.rootContext?.rootPath == "/nvim-root" }
 
     let palette = local.commandPaletteController
-    palette.open(context: graph.actionContext())
+    palette.open(context: graph.actionContext(), scope: PaletteScopes.scope(id: "files"))
     palette.updateQuery("needle")
     try await waitForFiles { palette.flatRows.contains { $0.title == "needle-tool.txt" } }
     XCTAssertFalse(palette.flatRows.contains { $0.title == "needle-shell.txt" })
@@ -158,7 +158,7 @@ extension ForwardedFilesOwnershipTests {
   }
 
   func testForwardedPaletteOffersAndDispatchesHostTools() async throws {
-    let owner = try hostToolOwner(paused: ["files.search"])
+    let owner = try hostToolOwner()
     await owner.publishTools(hostToolSnapshot())
     let (local, graph) = try await makeRuntime(
       owner: owner, methods: Self.fileMethods.union(["tools.read", "tools.action"]))
@@ -166,14 +166,11 @@ extension ForwardedFilesOwnershipTests {
     palette.open(context: graph.actionContext())
     palette.updateQuery("tool-target")
     try await waitForFiles { palette.selectedRow?.title.contains("tool-target") == true }
-    let ready = try XCTUnwrap(palette.selectedRow)
-    let didStartAsyncSearch = try await owner.waitForRequests(["files.search"])
-    XCTAssertTrue(didStartAsyncSearch)
-    await owner.resumeRequests()
     await palette.waitForPendingSearchForTesting()
     let tmux = try XCTUnwrap(palette.selectedRow)
-    XCTAssertEqual(tmux.id, ready.id)
     XCTAssertEqual(tmux.primaryAction.actionID, RemoteToolActions.selectTmux)
+    let requests = await owner.fileRequests
+    XCTAssertFalse(requests.contains("files.search"), "The unscoped palette must not scan the owner.")
     palette.runSelected()
     await palette.waitForPendingDispatchForTesting()
     let first = await owner.toolActions
@@ -339,6 +336,7 @@ extension ForwardedFilesOwnershipTests {
       owner: owner, methods: Self.fileMethods.union(["tools.read", "tools.action"]))
     try await waitForHostToolRow("tool-buffer", local: local, graph: graph)
     let palette = local.commandPaletteController
+    openFilesScope(local, graph: graph)
     palette.updateQuery("not")
     XCTAssertFalse(palette.flatRows.contains { $0.primaryAction.actionID == RemoteToolActions.openNvim })
     await palette.waitForPendingSearchForTesting()
@@ -359,6 +357,7 @@ extension ForwardedFilesOwnershipTests {
       owner: owner, methods: Self.fileMethods.union(["tools.read", "tools.action"]))
     try await waitForHostToolRow("tool-buffer", local: local, graph: graph)
     let palette = local.commandPaletteController
+    openFilesScope(local, graph: graph)
     palette.updateQuery("other.txt")
     await palette.waitForPendingSearchForTesting()
     let row = try XCTUnwrap(palette.selectedRow)
@@ -418,6 +417,7 @@ extension ForwardedFilesOwnershipTests {
     try await waitForHostToolRow("tool-buffer", local: local, graph: graph)
     let payload = try XCTUnwrap(graph.tools.nvimFilePayload(in: graph.actionContext()))
     let palette = local.commandPaletteController
+    openFilesScope(local, graph: graph)
     palette.updateQuery("other.txt")
     await palette.waitForPendingSearchForTesting()
     let row = try XCTUnwrap(palette.selectedRow)
@@ -441,7 +441,7 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(context.selectedPane?.id, "files-terminal")
     XCTAssertEqual(context.lastTerminalLikePane?.id, "files-terminal")
     XCTAssertEqual(graph.tools.nvimFilePayload(in: context), payload)
-    palette.open(context: context)
+    palette.open(context: context, scope: PaletteScopes.scope(id: "files"))
     palette.updateQuery("other.txt")
     await palette.waitForPendingSearchForTesting()
     XCTAssertTrue(palette.selectedRow?.secondaryActions.contains {
@@ -463,6 +463,7 @@ extension ForwardedFilesOwnershipTests {
     let palette = local.commandPaletteController
     palette.updateQuery("tool-buff")
     XCTAssertEqual(palette.selectedRow?.primaryAction.actionID, RemoteToolActions.openNvim)
+    openFilesScope(local, graph: graph)
     palette.updateQuery("other.txt")
     await palette.waitForPendingSearchForTesting()
     XCTAssertTrue(palette.flatRows.isEmpty)
@@ -569,6 +570,7 @@ extension ForwardedFilesOwnershipTests {
     let palette = local.commandPaletteController
     await sshOwner.holdFileSearch(root: "/srv/app")
     addTeardownBlock { await sshOwner.resumeFileSearch() }
+    openFilesScope(local, graph: graph)
     palette.updateQuery("notes")
     XCTAssertEqual(palette.renderModel.emptyResultsMessage, "Searching…")
     for _ in 0..<200 {
@@ -605,7 +607,7 @@ extension ForwardedFilesOwnershipTests {
     let actions = await sshOwner.toolActions
     XCTAssertEqual(actions.map(\.absoluteRemotePath), [path])
     XCTAssertEqual(actions.map(\.openMode), [.verticalSplit])
-    palette.open(context: graph.actionContext())
+    palette.open(context: graph.actionContext(), scope: PaletteScopes.scope(id: "files"))
     palette.updateQuery("notes")
     await palette.waitForPendingSearchForTesting()
     palette.runSelected()
@@ -737,6 +739,13 @@ extension ForwardedFilesOwnershipTests {
           cwd: cwd, capabilities: ["nvim.open"], currentFile: "/repo/tool-current.txt",
           buffers: buffers),
       ])
+  }
+
+  /// Index files are searched only in the Files scope; reopen the palette there.
+  private func openFilesScope(_ local: IbudoRuntime, graph: ForwardedWorkspaceGraph) {
+    let palette = local.commandPaletteController
+    palette.close()
+    palette.open(context: graph.actionContext(), scope: PaletteScopes.scope(id: "files"))
   }
 
   private func waitForHostToolRow(

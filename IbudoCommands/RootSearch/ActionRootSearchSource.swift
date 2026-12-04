@@ -76,6 +76,7 @@ public struct ActionRootSearchSource: Sendable {
         primaryAction: RootSearchAction(
           title: "Open Command", actionID: descriptor.id, enabled: true),
         secondaryActions: [RootSearchAction(title: "Actions", actionID: nil, enabled: false)],
+        searchableText: descriptor.keywords.joined(separator: " "),
         actionCategory: descriptor.category
       )
     }

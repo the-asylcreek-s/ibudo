@@ -336,9 +336,9 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
   private func openOwnerFilePalette(_ local: IbudoRuntime) async throws -> RootSearchRow {
     let palette = local.commandPaletteController
     let open = local.actionDispatcher.dispatch(
-      ActionRequest(id: "command_palette.open"),
+      ActionRequest(id: "palette.scope.files"),
       context: local.activeActionContext(focusedWindowID: "main-window"))
-    XCTAssertEqual(open, .succeeded(ActionDispatchReceipt(actionID: "command_palette.open")))
+    XCTAssertEqual(open, .succeeded(ActionDispatchReceipt(actionID: "palette.scope.files")))
     XCTAssertTrue(palette.isOpen)
     palette.updateQuery("owner-needle")
     await palette.waitForPendingSearchForTesting()
@@ -575,7 +575,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
       files: ["/repo/matching-first.txt": "owner"])
     let (local, graph) = try await makeRuntime(owner: owner, methods: Self.fileMethods)
     let palette = local.commandPaletteController
-    palette.open(context: graph.actionContext())
+    palette.open(context: graph.actionContext(), scope: PaletteScopes.scope(id: "files"))
     palette.updateQuery("matching")
     await palette.waitForPendingSearchForTesting()
     XCTAssertEqual(
@@ -587,7 +587,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     XCTAssertFalse(palette.flatRows.contains { $0.kind == .file })
 
     palette.close()
-    palette.open(context: graph.actionContext())
+    palette.open(context: graph.actionContext(), scope: PaletteScopes.scope(id: "files"))
     palette.updateQuery("matching-second")
     await palette.waitForPendingSearchForTesting()
     XCTAssertEqual(
@@ -657,13 +657,13 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     XCTAssertTrue(watching)
 
     let palette = local.commandPaletteController
-    palette.open(context: graph.actionContext())
+    palette.open(context: graph.actionContext(), scope: PaletteScopes.scope(id: "files"))
     palette.updateQuery("retry-owner")
     await palette.waitForPendingSearchForTesting()
     XCTAssertFalse(palette.flatRows.contains { $0.kind == .file })
 
     palette.close()
-    palette.open(context: graph.actionContext())
+    palette.open(context: graph.actionContext(), scope: PaletteScopes.scope(id: "files"))
     palette.updateQuery("retry-owner")
     await palette.waitForPendingSearchForTesting()
     XCTAssertEqual(palette.flatRows.filter { $0.kind == .file }.map(\.title), ["retry-owner.txt"])
@@ -685,7 +685,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
         .map(\.entry.absolutePath) == ["/repo/needle-before.txt"]
     }
     let palette = local.commandPaletteController
-    palette.open(context: graph.actionContext())
+    palette.open(context: graph.actionContext(), scope: PaletteScopes.scope(id: "files"))
     palette.updateQuery("needle")
     await palette.waitForPendingSearchForTesting()
     XCTAssertEqual(palette.flatRows.filter { $0.kind == .file }.map(\.title), ["needle-before.txt"])
@@ -707,7 +707,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     let (local, graph) = try await makeRuntime(
       owner: owner, methods: Self.fileMethods, remoteAdapter: adapter)
     let palette = local.commandPaletteController
-    palette.open(context: graph.actionContext())
+    palette.open(context: graph.actionContext(), scope: PaletteScopes.scope(id: "files"))
     palette.updateQuery("needle")
     let scanStarted = try await owner.waitForRequests(["files.page"])
     XCTAssertTrue(scanStarted)

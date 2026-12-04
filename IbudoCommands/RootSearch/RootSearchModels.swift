@@ -24,19 +24,18 @@ public struct RootSearchContext: Equatable, Sendable {
 }
 
 public struct RootSearchQuery: Equatable, Sendable, ExpressibleByStringLiteral {
+  /// The typed text without leading or trailing whitespace; the text field itself keeps them.
   public let rawValue: String
 
   public init(_ rawValue: String) {
-    self.rawValue = rawValue
+    self.rawValue = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
   public init(stringLiteral value: String) {
-    rawValue = value
+    self.init(value)
   }
 
-  public var normalized: String {
-    rawValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-  }
+  public var normalized: String { rawValue.lowercased() }
 }
 
 public enum RootSearchResultKind: Equatable, Sendable {
@@ -172,6 +171,8 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
   public let secondaryActions: [RootSearchAction]
   public let score: Int
   public let matchedRanges: [RootSearchMatchRange]
+  /// Matches inside `subtitle`; set only on rows the engine returns.
+  public let subtitleRanges: [RootSearchMatchRange]
   let searchableTitle: String
   let searchableActionID: String
   let searchableHaystack: String
@@ -191,17 +192,19 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
     secondaryActions: [RootSearchAction],
     score: Int = 0,
     matchedRanges: [RootSearchMatchRange] = [],
+    subtitleRanges: [RootSearchMatchRange] = [],
     searchableText: String? = nil,
     usageID: ActionID? = nil,
     actionCategory: ActionCategory? = nil
   ) {
     let searchableTitle = title.lowercased()
-    let searchableSubtitle = subtitle?.lowercased() ?? ""
+    // Command rows hide their subtitle, the action category; it only groups them, below titles.
+    let hiddenCategory = actionCategory == nil ? nil : subtitle
     let searchableActionID = actionID?.rawValue.lowercased() ?? ""
+    // The action ID is left out: it is hidden, and only an exact or prefix ID match counts.
     let searchableHaystack = [
       searchableTitle,
-      searchableSubtitle,
-      searchableActionID,
+      hiddenCategory == nil ? subtitle?.lowercased() : nil,
       searchableText?.lowercased(),
     ]
     .compactMap { $0 }
@@ -220,12 +223,13 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
       secondaryActions: secondaryActions,
       score: score,
       matchedRanges: matchedRanges,
+      subtitleRanges: subtitleRanges,
       searchableTitle: searchableTitle,
       searchableActionID: searchableActionID,
       searchableHaystack: searchableHaystack,
       // File rows are ranked by path; a "file" group word would match every candidate.
       searchableGroups: kind == .file
-        ? [] : Self.searchableGroups(typeLabel: typeLabel, category: category),
+        ? [] : Self.searchableGroups(labels: [typeLabel, category, hiddenCategory].compactMap { $0 }),
       usageID: usageID ?? actionID ?? Self.itemUsageID(id),
       actionCategory: actionCategory
     )
@@ -233,9 +237,9 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
 
   /// Full labels plus their words, so "File Preview" matches `file prev` and `preview`.
   /// Every command row carries "Command" and "Navigation"; matching them would list all commands.
-  private static func searchableGroups(typeLabel: String, category: String) -> [String] {
+  private static func searchableGroups(labels: [String]) -> [String] {
     var groups: [String] = []
-    for label in [typeLabel, category].map({ $0.lowercased() })
+    for label in labels.map({ $0.lowercased() })
     where label != "command" && label != "navigation" {
       let words = label.split { !$0.isLetter && !$0.isNumber }.map(String.init)
       for group in [label] + words where !groups.contains(group) {
@@ -259,6 +263,7 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
     secondaryActions: [RootSearchAction],
     score: Int,
     matchedRanges: [RootSearchMatchRange],
+    subtitleRanges: [RootSearchMatchRange],
     searchableTitle: String,
     searchableActionID: String,
     searchableHaystack: String,
@@ -281,6 +286,7 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
     self.secondaryActions = secondaryActions
     self.score = score
     self.matchedRanges = matchedRanges
+    self.subtitleRanges = subtitleRanges
     self.searchableTitle = searchableTitle
     self.searchableActionID = searchableActionID
     self.searchableHaystack = searchableHaystack
@@ -303,7 +309,10 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
     }
   }
 
-  public func scored(_ score: Int, matchedRanges: [RootSearchMatchRange]) -> RootSearchRow {
+  /// Keeps the row's subtitle ranges unless new ones are given.
+  public func scored(
+    _ score: Int, matchedRanges: [RootSearchMatchRange], subtitleRanges: [RootSearchMatchRange]? = nil
+  ) -> RootSearchRow {
     RootSearchRow(
       id: id,
       kind: kind,
@@ -318,6 +327,7 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
       secondaryActions: secondaryActions,
       score: score,
       matchedRanges: matchedRanges,
+      subtitleRanges: subtitleRanges ?? self.subtitleRanges,
       searchableTitle: searchableTitle,
       searchableActionID: searchableActionID,
       searchableHaystack: searchableHaystack,

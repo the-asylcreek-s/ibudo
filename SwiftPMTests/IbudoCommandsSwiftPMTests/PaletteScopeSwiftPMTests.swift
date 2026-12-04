@@ -49,6 +49,35 @@ struct PaletteScopeSwiftPMTests {
   }
 
   @Test
+  func theFilesScopeAsksForAQueryBeforeAnythingIsTyped() {
+    let files = PaletteScopes.scope(id: "files")!
+    expectEqual(files.emptyMessage(Self.everything, query: "  "), "Type to search files")
+    expectEqual(files.emptyMessage(Self.everything, query: "zz"), "No matching files")
+    expectEqual(files.emptyMessage(PaletteScopeFacts()), "No folder to search")
+  }
+
+  @Test
+  func filesAppearOnlyInTheFilesScope() {
+    let switchToBase = RootSearchRowFixture.action(
+      actionID: "workspace.switch_base", title: "Switch to base")
+    let file = RootSearchRowFixture.file("Sources/BaseView.swift")
+    let engine = RootSearchEngine()
+    func ids(_ query: RootSearchQuery, scope: PaletteScope?, usage: [ActionID: Int] = [:])
+      -> [String]
+    {
+      engine.search(
+        query, rows: [switchToBase, file], usage: usage, context: .empty, limit: 50,
+        separatelyRankedFiles: [file], scope: scope
+      ).sections.flatMap(\.rows).map(\.id)
+    }
+
+    expectEqual(ids("base", scope: nil), [switchToBase.id])
+    expectEqual(ids("base", scope: PaletteScopes.scope(id: "files")), [file.id])
+    // A used file would otherwise fill the Recent section of the unscoped list.
+    expectEqual(ids("", scope: nil, usage: [file.usageID: 100]), [switchToBase.id])
+  }
+
+  @Test
   func registryHoldsUniqueScopesWhoseRowsAreTheirOwn() {
     let scopes = PaletteScopes.all
     expectEqual(Set(scopes.map(\.id)).count, scopes.count)

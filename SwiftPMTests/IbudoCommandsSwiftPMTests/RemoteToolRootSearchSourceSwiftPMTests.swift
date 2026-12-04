@@ -97,7 +97,8 @@ struct RemoteToolRootSearchSourceSwiftPMTests {
         secondaryActions: [])
     }
     let rows = RootSearchEngine().search(
-      "notes", rows: buffers + files, usage: [:], context: context, limit: 10
+      "notes", rows: buffers + files, usage: [:], context: context, limit: 10,
+      scope: PaletteScopes.scope(id: "files")
     ).sections.flatMap(\.rows)
     #expect(
       Set(rows.map(\.id))

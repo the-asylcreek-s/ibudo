@@ -69,8 +69,9 @@ struct RootSearchEngineSwiftPMTests {
     expectEqual(result.sections.flatMap(\.rows).first?.id, "action:pane.split_right")
   }
 
+  /// The ID is hidden, so its namespace no longer outranks a title the user can read.
   @Test
-  func actionIDPrefixBeatsTitlePrefix() {
+  func titlePrefixBeatsHiddenActionIDNamespace() {
     let result = RootSearchEngine().search(
       RootSearchQuery("diag"),
       rows: [
@@ -90,7 +91,7 @@ struct RootSearchEngineSwiftPMTests {
 
     expectEqual(
       result.sections.flatMap(\.rows).first?.id,
-      "action:diagnostics.copy_action_context"
+      "action:settings.diagonalize"
     )
   }
 

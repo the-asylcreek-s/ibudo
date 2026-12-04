@@ -19,6 +19,7 @@ extension BuiltInActions {
       descriptor(
         id: "browser.open_url",
         title: "New Browser Pane",
+        keywords: ["url"],
         category: .browser,
         context: .workspaceTab,
         payloadSchema: browserOpenURLPayloadSchema,
