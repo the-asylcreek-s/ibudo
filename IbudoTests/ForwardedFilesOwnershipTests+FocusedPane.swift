@@ -71,6 +71,28 @@ extension ForwardedFilesOwnershipTests {
     try await waitForFiles { graph.files.tree.presentation().state.rootContext?.rootPath == "/repo" }
   }
 
+  /// The reported bug: an SSH pane is the last terminal, then an owner-local preview is focused.
+  func testOwnerLocalPreviewShowsItsRootWhenAnSSHPaneIsTheLastTerminal() async throws {
+    let (owner, _, _) = try nestedToolOwner(extraMutations: 1)
+    let (_, graph) = try await makeRuntime(
+      owner: owner,
+      methods: Self.fileMethods.union(CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods))
+    guard case .succeeded = graph.dispatch(.init(id: "workspace_tab.toggle_files_sidebar")) else {
+      return XCTFail("Could not open Files")
+    }
+    guard case .succeeded = graph.dispatch(.init(id: "file_preview.open", payload: [
+      "path": .string("/repo/other.txt"), "root_path": .string("/repo"),
+    ])) else { return XCTFail("Could not open the owner preview") }
+    let preview = try XCTUnwrap(
+      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview })
+    XCTAssertEqual(graph.actionContext().lastTerminalLikePane?.id, "nested-pane")
+
+    try await waitForFiles { graph.files.tree.presentation().state.rootContext?.rootPath == "/repo" }
+    let root = try XCTUnwrap(graph.files.tree.presentation().state.rootContext)
+    XCTAssertFalse(root.isRemote)
+    XCTAssertEqual(root.sourcePaneContentID, preview.id)
+  }
+
   func testForwardedSelectionSurvivesAPaneWithoutAFolder() async throws {
     let graph = try await openFocusedPaneFixture()
     let tabID = graph.workspaceStore.selectedTabStore.selectedTabID

@@ -135,7 +135,11 @@ final class ForwardedFilesTree {
     guard let launch = source?.sshTerminalContext?.launchIdentity else {
       return .unavailable(.remoteUnavailable)
     }
-    if let preview, let target = graph.files.sshTreePreviewTarget(preview, paneID: selected.id) {
+    if let preview {
+      // A failed or relaunched preview owns no tree; only a focused SSH pane uses its live cwd.
+      guard let target = graph.files.sshTreePreviewTarget(preview, paneID: selected.id) else {
+        return .unavailable(.remoteUnavailable)
+      }
       return .target(
         FileTreeRuntimeTarget(
           workspaceID: workspaceID, workspaceTabID: tabID, sourcePaneContentID: sourceID,

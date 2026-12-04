@@ -289,6 +289,17 @@ extension ForwardedFilesOwnershipTests {
     }
     _ = await graph.files.previews.refresh(paneID: preview.id)
     guard case .failed(.missing, _) = model.state else { return XCTFail("Expected a missing preview") }
+    // A failed preview owns no tree: the viewer must not borrow the SSH pane's live cwd.
+    XCTAssertNil(ForwardedFilesTree.rootTarget(graph: graph, context: graph.actionContext()))
+    guard case .succeeded = graph.dispatch(.init(id: "workspace_tab.toggle_files_sidebar")) else {
+      return XCTFail("Could not open Files")
+    }
+    try await waitForFiles {
+      graph.files.tree.presentation().state.directoryState == .unavailable(.remoteUnavailable)
+    }
+    XCTAssertNil(graph.files.tree.presentation().state.rootContext)
+    // Focusing the SSH pane itself still roots at its live cwd.
+    _ = graph.claimFocus("nested-pane", in: tabID)
     let fallback = try XCTUnwrap(ForwardedFilesTree.rootTarget(graph: graph, context: graph.actionContext()))
     XCTAssertEqual(fallback.rootPath, "/srv/next")
     let listing = try await graph.files.readSSHTree(
