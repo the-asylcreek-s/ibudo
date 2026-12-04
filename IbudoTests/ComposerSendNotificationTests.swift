@@ -1,8 +1,9 @@
-import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import UserNotifications
 import XCTest
+
+@testable import IbudoAppShell
 
 @MainActor
 final class ComposerSendNotificationTests: XCTestCase {
@@ -76,5 +77,47 @@ final class WorkspaceActionNotificationTests: XCTestCase {
         fallback: { _ in XCTFail("Showed an alert for a hidden workspace") })
       XCTAssertFalse(isShowing)
     }
+  }
+}
+
+@MainActor
+final class FileDownloadNotificationTests: XCTestCase {
+  private func service(
+    status: UNAuthorizationStatus, banners: Bool = true, requests: @escaping (UNNotificationRequest) -> Void
+  ) -> ImagePasteNotificationService {
+    ImagePasteNotificationService(client: .init(
+      authorization: { status }, requestAuthorization: { false },
+      add: { requests($0) }, canPresentBanner: { banners }))
+  }
+
+  func testSavedFilePostsShowInFinderCategoryWithItsPath() async throws {
+    var requests: [UNNotificationRequest] = []
+    await service(status: .authorized) { requests.append($0) }
+      .notifyDownload(.saved(path: "/tmp/dl/report.pdf")) { _ in XCTFail("No alert expected") }
+    let content = try XCTUnwrap(requests.first?.content)
+    XCTAssertEqual(content.categoryIdentifier, "file-download")
+    XCTAssertEqual(content.body, "report.pdf")
+    let categories = ImagePasteNotificationService.fileDownloadNotificationCategories
+    XCTAssertEqual(categories.first?.actions.map(\.identifier), ["file-download-show-in-finder"])
+    XCTAssertEqual(
+      ImagePasteNotificationService.downloadRevealURL(
+        actionIdentifier: "file-download-show-in-finder", content: content),
+      URL(fileURLWithPath: "/tmp/dl/report.pdf"))
+    XCTAssertNil(
+      ImagePasteNotificationService.downloadRevealURL(actionIdentifier: "other", content: content))
+  }
+
+  func testDisabledNotificationsAndFailuresReachTheAlertFallback() async {
+    var outcomes: [FileDownloadOutcome] = []
+    let failed = FileDownloadOutcome.failed(name: "a.bin", message: "The connection ended.")
+    // Denied permission and disabled banners both end in the alert; so does a failure.
+    for (status, banners, outcome) in [
+      (UNAuthorizationStatus.denied, true, FileDownloadOutcome.saved(path: "/tmp/a.bin")),
+      (.authorized, false, failed),
+    ] {
+      await service(status: status, banners: banners) { _ in XCTFail("Posted a banner") }
+        .notifyDownload(outcome) { outcomes.append($0) }
+    }
+    XCTAssertEqual(outcomes, [.saved(path: "/tmp/a.bin"), failed])
   }
 }
