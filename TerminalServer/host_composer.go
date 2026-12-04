@@ -127,13 +127,16 @@ type composerRequest struct {
 	WorkspaceTabID string           `json:"workspaceTabID"`
 	Comment        *composerComment `json:"comment"`
 	CommentIDs     []string         `json:"commentIDs"`
+	CommentID      string           `json:"commentID"`
+	CommentText    string           `json:"commentText"`
 }
 
 func (h *hostServices) executeComposer(ctx context.Context, method string, payload json.RawMessage) (any, uint64, string) {
 	var req composerRequest
 	if json.Unmarshal(payload, &req) != nil || req.WorkspaceTabID == "" ||
 		(method == "composer.add" && req.Comment == nil) ||
-		(method == "composer.remove" && !validComposerRemove(req.CommentIDs)) {
+		(method == "composer.remove" && !validComposerRemove(req.CommentIDs)) ||
+		(method == "composer.update" && !validComposerID(req.CommentID)) {
 		return nil, h.currentRevision(), "invalid_request"
 	}
 	h.sessionMu.Lock()
@@ -153,6 +156,9 @@ func (h *hostServices) executeComposer(ctx context.Context, method string, paylo
 		return composerListResult{comments}, h.currentRevision(), ""
 	case "composer.add":
 		changed, code := h.appendComposerCommentLocked(req.WorkspaceTabID, *req.Comment)
+		return composerMutationResult{changed}, h.currentRevision(), code
+	case "composer.update":
+		changed, code := h.updateComposerCommentLocked(req.WorkspaceTabID, req.CommentID, req.CommentText)
 		return composerMutationResult{changed}, h.currentRevision(), code
 	default: // composer.remove
 		changed := h.removeComposerCommentsLocked(req.WorkspaceTabID, req.CommentIDs)
@@ -218,6 +224,42 @@ func (h *hostServices) appendComposerCommentLocked(tabID string, comment compose
 		h.composerTabs = make(map[string]*composerTab)
 	}
 	h.composerTabs[tabID] = tab
+	h.invalidate(hostDomainComposer)
+	return true, ""
+}
+
+// Editing keeps the entry's id and position. tab.digests keeps the digest of
+// the content first added, so a retried add of the original stays a no-op.
+func (h *hostServices) updateComposerCommentLocked(tabID, id, text string) (bool, string) {
+	tab := h.composerTabs[tabID]
+	if tab == nil {
+		return false, "not_found"
+	}
+	index := slices.IndexFunc(tab.entries, func(entry composerEntry) bool { return entry.id == id })
+	if index < 0 {
+		return false, "not_found"
+	}
+	var comment composerComment
+	if json.Unmarshal(tab.entries[index].encoded, &comment) != nil {
+		return false, "internal_error"
+	}
+	if comment.CommentText == text {
+		return false, ""
+	}
+	comment.CommentText = text
+	if !comment.valid() {
+		return false, "invalid_request"
+	}
+	encoded, err := json.Marshal(comment)
+	if err != nil {
+		return false, "invalid_request"
+	}
+	total := tab.bytes - len(tab.entries[index].encoded) + len(encoded)
+	if total+len(tab.entries)+1 > composerTabLimit {
+		return false, "too_large"
+	}
+	tab.entries[index].encoded = encoded
+	tab.bytes = total
 	h.invalidate(hostDomainComposer)
 	return true, ""
 }
