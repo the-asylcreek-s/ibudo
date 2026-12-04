@@ -16,14 +16,27 @@ extension IbudoRuntime {
   }
 }
 
+extension FilePreviewLoadState {
+  /// Binary, unsupported and oversized files fail to preview but can still be downloaded.
+  fileprivate var hasNoFileToFetch: Bool {
+    guard case .failed(let resolution, _) = self else { return false }
+    switch resolution {
+    case .missing, .unreadable, .directory, .remoteUnavailable, .remoteError: return true
+    case .text, .image, .quickLookCandidate, .binary, .unsupported, .oversized: return false
+    }
+  }
+}
+
 extension FilePreviewDownloadService {
   static let unavailable = ActionUnavailable(
     reason: "Download is only available for remote files.",
     diagnosticCode: "file_preview_download_unavailable")
 
   /// Shared by the palette action and the pane header, so both agree.
-  static func availability(of location: FilePreviewLocation?, forwarded: Bool) -> ActionAvailability {
-    guard let location, isAvailable(location, forwarded: forwarded) else {
+  static func availability(
+    of location: FilePreviewLocation?, forwarded: Bool, state: FilePreviewLoadState
+  ) -> ActionAvailability {
+    guard let location, isAvailable(location, forwarded: forwarded), !state.hasNoFileToFetch else {
       return .unavailable(unavailable)
     }
     return .available

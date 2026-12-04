@@ -552,8 +552,9 @@ final class ForwardedFilesRuntime {
         guard let self, supports(Self.previewMethods), downloads?() != nil else {
           return .unavailable(Self.unavailable)
         }
+        let model = previews.model(for: PaneContentID(target.paneID))
         return FilePreviewDownloadService.availability(
-          of: previews.model(for: PaneContentID(target.paneID))?.context.location, forwarded: true)
+          of: model?.context.location, forwarded: true, state: model?.state ?? .idle)
       },
       download: { [weak self] target in
         guard let self, supports(Self.previewMethods), let graph, let service = downloads?(),

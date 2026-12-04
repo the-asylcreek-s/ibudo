@@ -146,7 +146,8 @@ struct FilePreviewRuntimePaneBridge: View {
       request: request,
       allowsViewerPaths: allowsViewerPaths,
       downloadAvailable: FilePreviewDownloadService.availability(
-        of: request.paneContent.filePreviewContext?.location, forwarded: downloadsForwardedFiles
+        of: request.paneContent.filePreviewContext?.location, forwarded: downloadsForwardedFiles,
+        state: model?.state ?? .idle
       ) == .available,
       state: FilePreviewRuntimePaneStateAdapter(runtimeStore: runtimeStore)
         .state(

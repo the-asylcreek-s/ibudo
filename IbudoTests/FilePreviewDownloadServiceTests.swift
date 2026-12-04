@@ -1,5 +1,6 @@
 import Foundation
 import IbudoAppShell
+import IbudoCommands
 import IbudoCore
 import IbudoStorage
 import IbudoTerminalRuntime
@@ -41,6 +42,34 @@ final class FilePreviewDownloadServiceTests: XCTestCase {
     await service.download(
       path: "/srv/report.txt", source: "host", context: ActivityEventContext(), reader: reader
     ).value
+  }
+
+  func testDownloadIsHiddenOnlyWhenThePreviewHasNoFileToFetch() throws {
+    let remote = try RemoteFileLocation(
+      sourcePaneContentID: "ssh", launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "prod"),
+      rootPath: "/srv", path: "/srv/report.txt")
+    let location = FilePreviewLocation.remote(remote)
+    let identity = FilePreviewRequestIdentity(
+      workspaceID: "workspace", tabID: "tab", paneID: "pane", location: location, generation: .initial)
+    func availability(_ state: FilePreviewLoadState, forwarded: Bool = false) -> ActionAvailability {
+      FilePreviewDownloadService.availability(of: location, forwarded: forwarded, state: state)
+    }
+
+    for resolution: FilePreviewResolution in [
+      .missing, .unreadable, .directory, .remoteUnavailable, .remoteError,
+    ] {
+      XCTAssertNotEqual(availability(.failed(resolution, identity)), .available, "\(resolution)")
+      XCTAssertNotEqual(availability(.failed(resolution, identity), forwarded: true), .available)
+    }
+    // A file the preview cannot show is exactly what Download is for.
+    for resolution: FilePreviewResolution in [
+      .binary, .unsupported, .oversized(byteCount: 10, limit: 5), .quickLookCandidate,
+    ] {
+      XCTAssertEqual(availability(.failed(resolution, identity)), .available, "\(resolution)")
+    }
+    XCTAssertEqual(availability(.idle), .available)
+    XCTAssertEqual(availability(.loading(identity)), .available)
+    XCTAssertEqual(availability(.ready(.quickLookCandidate, identity)), .available)
   }
 
   func testConfiguredFolderKeepsBothWithoutAskingAndReportsTheSavedPath() async throws {

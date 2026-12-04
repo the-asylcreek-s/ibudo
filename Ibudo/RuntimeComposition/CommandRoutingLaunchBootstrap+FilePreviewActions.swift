@@ -85,9 +85,9 @@ extension CommandRoutingLaunchBootstrap {
         return open(sibling, context)
       },
       downloadAvailability: { target in
-        FilePreviewDownloadService.availability(
-          of: runtimeStore.model(for: PaneContentID(target.paneID))?.context.location,
-          forwarded: false)
+        let model = runtimeStore.model(for: PaneContentID(target.paneID))
+        return FilePreviewDownloadService.availability(
+          of: model?.context.location, forwarded: false, state: model?.state ?? .idle)
       },
       download: { [runtimeReference = builderInputs.runtimeReference] target in
         guard let runtime = runtimeReference.runtime,
