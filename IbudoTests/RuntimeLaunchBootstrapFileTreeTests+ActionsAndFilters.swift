@@ -187,20 +187,23 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       )
     )
     var context = runtime.currentActionContext()
+    let resolved = ResolvedTerminalContextSnapshot(
+      workspaceID: workspaceID,
+      workspaceTabID: tabID,
+      paneContentID: newPaneID,
+      paneKind: .terminal,
+      resolvedAt: Date(),
+      localCWD: directory.path,
+      providerGeneration: 99,
+      cwdSource: .shellReported
+    )
     context.lastTerminalLikePane = TerminalLikeActionContext(
       id: newPaneID,
       localCWD: directory.path,
-      resolvedTerminalContext: ResolvedTerminalContextSnapshot(
-        workspaceID: workspaceID,
-        workspaceTabID: tabID,
-        paneContentID: newPaneID,
-        paneKind: .terminal,
-        resolvedAt: Date(),
-        localCWD: directory.path,
-        providerGeneration: 99,
-        cwdSource: .shellReported
-      )
+      resolvedTerminalContext: resolved
     )
+    context.selectedPane = PaneActionContext(
+      id: newPaneID, index: 1, kind: .terminal, title: "zsh", resolvedTerminalContext: resolved)
 
     XCTAssertEqual(
       runtime.actionDispatcher.dispatch(

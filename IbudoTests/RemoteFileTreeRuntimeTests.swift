@@ -110,6 +110,39 @@ final class RemoteFileTreeRuntimeTests: XCTestCase {
     XCTAssertNotEqual(model.state.rootContext?.remoteRootID, token)
   }
 
+  func testLocalExpansionSurvivesAHopThroughARemoteRootWithoutLeakingIntoIt() async throws {
+    let model = FileTreeRuntimeModel(
+      workspaceID: "workspace", workspaceTabID: "tab",
+      loader: { request in
+        LocalFileTreeListResult(
+          identity: request.identity,
+          state: loadedState(for: request, childName: "src", kind: .directory),
+          diagnostics: diagnostics(for: request, state: .loaded))
+      }, traceRecorder: nil)
+    model.remoteLoader = { target, request in
+      await RemoteFileTreeLoader.list(target: target, request: request) { _, _ in
+        .list([.init(name: "one", kind: .directory, size: 0)])
+      }
+    }
+    let local = FileTreeRuntimeTarget(
+      workspaceID: "workspace", workspaceTabID: "tab", sourcePaneContentID: "local",
+      rootPath: "/work")
+    model.retarget(local)
+    _ = await model.loadRoot()
+    guard case .loaded(let listing, _) = model.state.directoryState, let entry = listing.entries.first
+    else { return XCTFail("Expected the local listing") }
+    model.toggleExpansion(entry.id)
+
+    var remoteAtTheSamePath = target()
+    remoteAtTheSamePath.rootPath = "/work"
+    model.retarget(remoteAtTheSamePath)
+    XCTAssertTrue(model.state.expandedEntryIDs.isEmpty)
+    XCTAssertTrue(model.state.directoryStates.isEmpty)
+
+    model.retarget(local)
+    XCTAssertTrue(model.state.expandedEntryIDs.contains(entry.id))
+  }
+
   func testRemoteFailuresUseBoundedStatesWithoutPathsInDiagnostics() async throws {
     let request = LocalFileTreeListRequest(identity: try FileTreeRequestIdentity(
       workspaceID: "workspace", workspaceTabID: "tab", panelMode: .files,

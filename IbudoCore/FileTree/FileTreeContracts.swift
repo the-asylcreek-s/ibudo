@@ -66,6 +66,10 @@ public enum FileTreeEntryKind: String, Sendable, Codable, Equatable {
 
 public enum FileTreeUnavailableReason: String, Sendable, Codable, Equatable {
   case noTerminalContext
+  /// The focused pane, such as a browser, has no folder to show.
+  case noFolder
+  /// The focused diff belongs to a repository on an SSH host.
+  case remoteRepository
   case remoteUnavailable
   case invalidPath
   case missing

@@ -190,12 +190,13 @@ extension RuntimeLaunchBootstrapFileTreeTests {
 
     await remoteRuntime.reconcileFileTreeRuntimes()
 
-    let noContext = try XCTUnwrap(noContextTraces.records(named: "file.tree.root_no_context").first)
+    let noContext = try XCTUnwrap(
+      noContextTraces.records(named: "file.tree.root_unavailable").first)
     let unavailable = try XCTUnwrap(
       unavailableTraces.records(named: "file.tree.root_unavailable").first)
     let remote = try XCTUnwrap(
       remoteTraces.records(named: "file.tree.root_remote_unavailable").first)
-    XCTAssertTrue(noContext.contains(#""diagnostic.code":"noTerminalContext""#))
+    XCTAssertTrue(noContext.contains(#""diagnostic.code":"noFolder""#))
     XCTAssertTrue(unavailable.contains(#""diagnostic.code":"missing""#))
     XCTAssertTrue(remote.contains(#""diagnostic.code":"remoteUnavailable""#))
     XCTAssertLessThanOrEqual(noContext.count, 2_000)

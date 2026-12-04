@@ -324,14 +324,14 @@ public struct FileTreeActionHandlers: Sendable {
     )
   }
 
-  private static func missingLocalRoot() -> ActionUnavailable {
+  public static func missingLocalRoot() -> ActionUnavailable {
     ActionUnavailable(
       reason: "No local Files panel root is available.",
       diagnosticCode: "missing_file_tree_root"
     )
   }
 
-  private static func remoteUnavailable() -> ActionUnavailable {
+  public static func remoteUnavailable() -> ActionUnavailable {
     ActionUnavailable(
       reason: "Authenticated remote context is unavailable.",
       diagnosticCode: "remote_file_tree_unavailable"
