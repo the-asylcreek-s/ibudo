@@ -27,12 +27,14 @@ struct CommandPalettePills: View {
 
   @ViewBuilder
   private var trailingPill: some View {
-    if model.selectedRow != nil {
+    if model.showsTrailingPill {
       pill {
-        pillText(model.bottomPrimaryActionTitle)
-        CommandPaletteKeyCap(text: "↵")
+        if model.showsPrimaryAction {
+          pillText(model.bottomPrimaryActionTitle)
+          CommandPaletteKeyCap(text: "↵")
+        }
         if model.showsActionsAffordance {
-          pillDivider
+          if model.showsPrimaryAction { pillDivider }
           pillText(model.actionsAffordanceLabel)
           CommandPaletteShortcutKeys(display: ShortcutDisplay(strokes: [model.actionsShortcutKeys]))
         }

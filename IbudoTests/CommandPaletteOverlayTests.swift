@@ -95,8 +95,54 @@ final class CommandPaletteOverlayTests: XCTestCase {
 
     XCTAssertEqual(model.flatRows.first?.kind, .gitBranch)
     XCTAssertEqual(model.flatRows.first?.typeLabel, "Branch")
-    XCTAssertEqual(model.bottomPrimaryActionTitle, "Unavailable")
+    XCTAssertFalse(model.showsPrimaryAction)
     XCTAssertTrue(model.showsActionsAffordance)
+    XCTAssertTrue(model.showsTrailingPill)
+  }
+
+  func testDisabledPrimaryWithoutSecondaryActionsHidesTrailingPill() {
+    let row = RootSearchRow(
+      id: "git-branch:refs/heads/occupied", kind: .gitBranch, title: "occupied",
+      subtitle: "Checked out in occupied", category: "Git",
+      typeLabel: RootSearchResultKind.gitBranch.typeLabel, actionID: nil, context: .gitPanel,
+      primaryAction: RootSearchAction(title: "In Another Worktree", actionID: nil, enabled: false),
+      secondaryActions: [])
+    let model = CommandPaletteRenderModel(
+      sections: [RootSearchSection(title: "Git", rows: [row])], selectedIndex: 0, feedback: nil)
+
+    XCTAssertFalse(model.showsPrimaryAction)
+    XCTAssertFalse(model.showsActionsAffordance)
+    XCTAssertFalse(model.showsTrailingPill)
+  }
+
+  func testActionsAffordanceShowsWhenEverySecondaryActionIsDisabledWithAReason() {
+    let row = RootSearchRowFixture.action(
+      secondaryActions: [
+        RootSearchAction(
+          title: "Drop", actionID: "git.drop_stash", enabled: false, unavailableReason: "Pending."),
+        RootSearchAction(title: "Hidden", actionID: "git.hidden", enabled: false),
+      ])
+    let model = CommandPaletteRenderModel(
+      sections: [RootSearchSection(title: "Git", rows: [row])], selectedIndex: 0, feedback: nil)
+    XCTAssertTrue(model.showsActionsAffordance)
+
+    let hiddenOnly = RootSearchRowFixture.action(
+      secondaryActions: [RootSearchAction(title: "Hidden", actionID: "git.hidden", enabled: false)])
+    XCTAssertFalse(
+      CommandPaletteRenderModel(
+        sections: [RootSearchSection(title: "Git", rows: [hiddenOnly])], selectedIndex: 0,
+        feedback: nil
+      ).showsActionsAffordance)
+  }
+
+  func testEnabledPrimaryShowsTrailingPill() {
+    let model = CommandPaletteRenderModel(
+      sections: [RootSearchSection(title: "System", rows: [RootSearchRowFixture.action(secondaryActions: [])])],
+      selectedIndex: 0, feedback: nil)
+
+    XCTAssertTrue(model.showsPrimaryAction)
+    XCTAssertTrue(model.showsTrailingPill)
+    XCTAssertEqual(model.bottomPrimaryActionTitle, "Open Command")
   }
 
   func testIndexedRowsExposeStableFlatIndexes() {

@@ -4,11 +4,20 @@ import IbudoCore
 public struct SnippetRootSearchSource: Sendable {
   private let snippets: [Snippet]
 
-  private let allowsEdit: Bool
+  private let editRefusal: ActionUnavailable?
+  private let availability: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionAvailability
 
-  public init(snippets: [Snippet], allowsEdit: Bool = true) {
+  /// `availability` decides Paste, which needs a terminal-like target pane or a focused composer.
+  public init(
+    snippets: [Snippet], editRefusal: ActionUnavailable? = nil,
+    availability:
+      @escaping @Sendable (ActionRequest, ActionContextSnapshot) -> ActionAvailability = {
+        _, _ in .available
+      }
+  ) {
     self.snippets = snippets
-    self.allowsEdit = allowsEdit
+    self.editRefusal = editRefusal
+    self.availability = availability
   }
 
   public func rows(context: RootSearchContext) -> [RootSearchRow] {
@@ -30,7 +39,8 @@ public struct SnippetRootSearchSource: Sendable {
           title: "Paste",
           actionID: "snippet.paste",
           payload: payload,
-          enabled: true
+          availability: availability(
+            ActionRequest(id: "snippet.paste", payload: payload), context.capturedActionContext)
         ),
         secondaryActions: [
           RootSearchAction(
@@ -43,7 +53,7 @@ public struct SnippetRootSearchSource: Sendable {
             title: "Edit",
             actionID: "snippet.edit",
             payload: payload,
-            enabled: allowsEdit
+            refusal: editRefusal
           ),
         ],
         searchableText: "\(snippet.title) \(snippet.body)"

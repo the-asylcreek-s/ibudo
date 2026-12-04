@@ -113,6 +113,8 @@ final class ForwardedGitHubRuntime {
     return Set(ids.filter { Self.allows($0, methods: methods) })
   }
 
+  func supports(_ id: ActionID) -> Bool { Self.allows(id, methods: methods) }
+
   func coordinator(for id: ActionID) -> GitHubWorkflowCoordinator? {
     isCurrent && Self.allows(id, methods: methods) ? workflow : nil
   }

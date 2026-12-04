@@ -100,10 +100,17 @@ public struct CommandPaletteRenderModel: Equatable {
     selectedRow?.primaryAction.title ?? "Open"
   }
 
+  /// A disabled primary action never advertises Enter; the row's subtitle explains it instead.
+  public var showsPrimaryAction: Bool {
+    selectedRow?.primaryAction.enabled ?? false
+  }
+
+  public var showsTrailingPill: Bool {
+    showsPrimaryAction || showsActionsAffordance
+  }
+
   public var showsActionsAffordance: Bool {
-    selectedRow?.secondaryActions.contains { action in
-      action.enabled && action.actionID != nil
-    } ?? false
+    selectedRow?.secondaryActions.contains(where: \.isListed) ?? false
   }
 
   public var actionsAffordanceLabel: String {
@@ -196,7 +203,8 @@ public struct CommandPaletteActionListRenderModel: Equatable {
           "\(capturedRow.id)/action/\(indexedAction.offset)/\(indexedAction.element.actionID?.rawValue ?? "none")",
         index: filteredIndex,
         title: indexedAction.element.title,
-        isSelected: filteredIndex == selectedIndex
+        isSelected: filteredIndex == selectedIndex,
+        isEnabled: indexedAction.element.enabled
       )
     }
   }
@@ -215,6 +223,7 @@ public struct CommandPaletteActionListRow: Equatable, Identifiable {
   public let index: Int
   public let title: String
   public let isSelected: Bool
+  public let isEnabled: Bool
 }
 
 enum CommandPaletteActionListLayout {
@@ -366,6 +375,7 @@ private struct CommandPaletteActionListPanel: View {
                   Text(row.title)
                     .font(AppChromeStyle.titleFont(size: 13, weight: .regular))
                     .lineLimit(1)
+                    .opacity(row.isEnabled ? 1 : 0.45)
 
                   Spacer(minLength: 12)
                 }

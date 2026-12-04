@@ -165,7 +165,7 @@ extension RuntimeLaunchBootstrapTests {
     let pendingBecameUnavailable = await waitUntilGitContext {
       runtime.commandPaletteController.flatRows
         .first { $0.kind == .gitBranch }?
-        .primaryAction.actionID == nil
+        .primaryAction.enabled == false
     }
     XCTAssertTrue(pendingBecameUnavailable)
 

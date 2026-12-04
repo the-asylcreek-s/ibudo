@@ -48,7 +48,6 @@ struct GitBranchRootSearchSourceSwiftPMTests {
 
     let currentRow = try #require(rows.first)
     #expect(currentRow.title == "main")
-    #expect(currentRow.subtitle == "origin/main")
     #expect(currentRow.primaryAction.actionID == nil)
     #expect(currentRow.primaryAction.enabled == false)
     #expect(currentRow.secondaryActions.map(\.title) == ["Rename Branch"])
@@ -165,6 +164,47 @@ struct GitBranchRootSearchSourceSwiftPMTests {
   }
 
   @Test
+  func unavailablePrimaryActionsExplainWhyInTitleAndSubtitle() throws {
+    let main = try local("main", objectID: "a", upstreamFullRefName: "refs/remotes/origin/main")
+    let mainRemote = try remote("origin", "main", objectID: "a")
+    let occupied = try local(
+      "occupied", objectID: "b", checkedOutWorktreePath: "/worktrees/occupied")
+    let linkedRemote = try remote("origin", "linked", objectID: "c")
+    let linked = try local(
+      "linked", objectID: "d", upstreamFullRefName: linkedRemote.fullRefName,
+      checkedOutWorktreePath: "/worktrees/linked")
+    let conflictRemote = try remote("origin", "conflict", objectID: "e")
+    let conflict = try local("conflict", objectID: "f")
+    let topic = try local("topic", objectID: "a")
+
+    let rows = source(
+      branches: [main, mainRemote, occupied, linked, linkedRemote, conflict, conflictRemote, topic],
+      currentName: "main"
+    ).rows(context: context())
+    let summary = Dictionary(
+      uniqueKeysWithValues: rows.map {
+        ($0.title, "\($0.primaryAction.title) | \($0.subtitle ?? "")")
+      })
+
+    #expect(summary["main"] == "Current Branch | Current branch")
+    #expect(summary["origin/main"] == "On main | Remote branch · current upstream")
+    #expect(summary["occupied"] == "In Another Worktree | Checked out in occupied")
+    #expect(summary["origin/linked"] == "In Another Worktree | Checked out in linked")
+    #expect(summary["origin/conflict"] == "Name Taken: Use ⌘K | Remote branch · local name taken")
+    #expect(summary["topic"] == "Switch Branch | Local branch")
+    for title in ["main", "origin/main", "occupied", "origin/linked", "origin/conflict"] {
+      let action = try #require(rows.first { $0.title == title }).primaryAction
+      #expect(!action.enabled && action.actionID == nil)
+    }
+    let reasons = Dictionary(
+      uniqueKeysWithValues: rows.map { ($0.title, $0.primaryAction.unavailableReason) })
+    #expect(reasons["main"] == "This is the current branch.")
+    #expect(reasons["occupied"] == "Checked out in another worktree: occupied.")
+    #expect(reasons["origin/main"] == "The local branch main is already checked out.")
+    #expect(reasons["topic"] == .some(nil))
+  }
+
+  @Test
   func unavailableDispatcherAvailabilityKeepsRowsButRemovesDispatchTargets() throws {
     let topic = try local("topic")
     let source = GitBranchRootSearchSource(
@@ -178,11 +218,14 @@ struct GitBranchRootSearchSourceSwiftPMTests {
 
     let row = try #require(source.rows(context: context()).first)
 
-    #expect(row.primaryAction.actionID == nil)
+    #expect(row.primaryAction.actionID == "git.switch_branch")
     #expect(row.primaryAction.enabled == false)
+    #expect(row.primaryAction.unavailableReason == GitBranchActionHandlers.mutationPending().reason)
     #expect(row.secondaryActions.count == 1)
     #expect(row.secondaryActions.first?.actionID == "git.delete_branch")
     #expect(row.secondaryActions.first?.enabled == false)
+    #expect(
+      row.secondaryActions.first?.unavailableReason == GitBranchActionHandlers.mutationPending().reason)
   }
 
   @Test

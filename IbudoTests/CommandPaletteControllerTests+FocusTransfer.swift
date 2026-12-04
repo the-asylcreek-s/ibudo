@@ -41,7 +41,44 @@ extension CommandPaletteControllerTests {
     XCTAssertEqual(restoreReasons, [.commandPaletteActionCompleted])
   }
 
-  func testBranchModalPresentationFailureRestoresWithoutTransfer() {
+  func testBranchModalRefusalFromActionListReopensPaletteWithReason() {
+    var restoreReasons: [FocusTransitionReason] = []
+    let coordinator = FocusTransitionCoordinator(
+      dispatchPaneFocus: { _, _ in
+        .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+      },
+      restoreStarted: { _, reason in
+        restoreReasons.append(reason)
+      }
+    )
+    let controller = branchModalController(
+      coordinator: coordinator,
+      dispatch: { _ in
+        .unavailable(ActionUnavailable(
+          reason: "A branch operation is already in progress.",
+          diagnosticCode: "git_branch_mutation_pending"))
+      }
+    )
+
+    controller.open(context: branchModalContext())
+    let results = controller.results
+    controller.openActionList()
+    controller.runActionListSelected()
+
+    XCTAssertTrue(controller.isOpen)
+    XCTAssertFalse(controller.isActionListOpen)
+    XCTAssertEqual(controller.results, results)
+    XCTAssertEqual(controller.feedback, "A branch operation is already in progress.")
+    XCTAssertNil(controller.claimTransferredFocus())
+    XCTAssertTrue(restoreReasons.isEmpty)
+    XCTAssertEqual(coordinator.activeRestorationCountForTesting, 1)
+
+    controller.close()
+    XCTAssertEqual(restoreReasons, [.commandPaletteClosed])
+    XCTAssertEqual(coordinator.activeRestorationCountForTesting, 0)
+  }
+
+  func testBranchModalPresentationFailureReopensPaletteWithMessage() {
     var restoreReasons: [FocusTransitionReason] = []
     let coordinator = FocusTransitionCoordinator(
       dispatchPaneFocus: { _, _ in
@@ -70,13 +107,17 @@ extension CommandPaletteControllerTests {
     )
 
     controller.open(context: branchModalContext())
+    let results = controller.results
     controller.openActionList()
     controller.runActionListSelected()
 
-    XCTAssertFalse(controller.isOpen)
+    XCTAssertTrue(controller.isOpen)
+    XCTAssertFalse(controller.isActionListOpen)
+    XCTAssertEqual(controller.results, results)
+    XCTAssertEqual(controller.feedback, "Could not present branch modal.")
     XCTAssertNil(controller.claimTransferredFocus())
-    XCTAssertEqual(restoreReasons, [.commandPaletteActionCompleted])
-    XCTAssertEqual(coordinator.activeRestorationCountForTesting, 0)
+    XCTAssertTrue(restoreReasons.isEmpty)
+    XCTAssertEqual(coordinator.activeRestorationCountForTesting, 1)
   }
 
   func testRemoteRefusalShowsFeedbackForActionThatWouldTransferFocus() {

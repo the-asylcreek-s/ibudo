@@ -185,7 +185,7 @@ final class GitHubWorkflowCoordinator {
     // The sheet's loading step decides whether a pull request can be created.
     guard request.id == "github.open_create_pull_request_modal"
       ? target.binding != nil : validatedAuthority(for: request.id, target: target) != nil
-    else { return .unavailable(Self.staleAuthorityReason()) }
+    else { return .unavailable(authorityRefusal(for: request.id, target: target)) }
     return .available
   }
 

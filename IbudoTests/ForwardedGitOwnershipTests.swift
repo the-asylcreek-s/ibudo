@@ -240,7 +240,12 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
     let close = ActionRequest(id: "github.close_pull_request", payload: open.payload)
     let actions = ActionDispatcher(registry: graph.actionRegistry)
     XCTAssertEqual(actions.availability(open, context: oldContext), .available)
-    XCTAssertNotEqual(actions.availability(close, context: oldContext), .available)
+    XCTAssertEqual(
+      actions.availability(close, context: oldContext),
+      .unavailable(
+        ActionUnavailable(
+          reason: "Not supported by the remote server.",
+          diagnosticCode: "remote_workspace_update_required")))
     fixture.servers.activateLocal()
     XCTAssertNotEqual(actions.availability(open, context: oldContext), .available)
 

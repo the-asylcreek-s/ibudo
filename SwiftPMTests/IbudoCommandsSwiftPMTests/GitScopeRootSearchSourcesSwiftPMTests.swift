@@ -63,5 +63,50 @@ struct GitScopeRootSearchSourcesSwiftPMTests {
     #expect(backupRow.primaryAction.enabled)
     #expect(backupRow.secondaryActions.map(\.actionID) == ["git.publish"])
     #expect(backupRow.secondaryActions.map(\.enabled) == [false])
+    #expect(backupRow.secondaryActions.first?.unavailableReason == "Upstream is set.")
+    #expect(backupRow.primaryAction.unavailableReason == nil)
+  }
+
+  @Test
+  func stashAndHistoryRowsCarryTheRefusalReason() throws {
+    let refuse: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionAvailability = { request, _ in
+      request.id == "git.drop_stash" || request.id == "git.open_commit_diff"
+        ? .unavailable(ActionUnavailable(reason: "Mutation pending.", diagnosticCode: "x"))
+        : .available
+    }
+    let stash = GitStashEntry(
+      ref: "stash@{0}", index: 0, objectID: try GitObjectID(String(repeating: "a", count: 40)),
+      subject: "WIP", branchName: "main")
+    let stashRow = try #require(
+      GitStashRootSearchSource(
+        repositoryID: repositoryID, targets: [GitStashSearchTarget(id: "s", entry: stash)],
+        availability: refuse
+      ).rows(context: context).first)
+    let reasons = stashRow.secondaryActions.map { "\($0.title): \($0.unavailableReason ?? "-")" }
+    #expect(reasons == ["Apply: -", "Pop: -", "Drop: Mutation pending."])
+
+    let commit = GitHistoryEntry(
+      objectID: try GitObjectID(String(repeating: "b", count: 40)), shortHash: "bbbbbbb",
+      authorName: "Ada", subject: "Fix")
+    let historyRow = try #require(
+      GitHistoryRootSearchSource(
+        repositoryID: repositoryID, targets: [GitHistorySearchTarget(id: "c", entry: commit)],
+        availability: refuse
+      ).rows(context: context).first)
+    #expect(!historyRow.primaryAction.enabled)
+    #expect(historyRow.primaryAction.actionID == "git.open_commit_diff")
+    #expect(historyRow.primaryAction.unavailableReason == "Mutation pending.")
+  }
+}
+
+struct RootSearchActionAvailabilitySwiftPMTests {
+  @Test
+  func hiddenActionsStayOutOfTheActionsList() {
+    let reason = ActionUnavailable(reason: "Not here.", diagnosticCode: "x")
+    let refused = RootSearchAction(title: "A", actionID: "a", availability: .unavailable(reason))
+    let hidden = RootSearchAction(title: "B", actionID: "b", availability: .hidden(reason))
+
+    #expect(refused.isListed && refused.unavailableReason == "Not here.")
+    #expect(!hidden.enabled && !hidden.isListed && hidden.unavailableReason == nil)
   }
 }

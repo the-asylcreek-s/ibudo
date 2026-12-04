@@ -33,7 +33,7 @@ public struct GitRemoteRootSearchSource: Sendable {
     func action(_ title: String, _ id: ActionID) -> RootSearchAction {
       RootSearchAction(
         title: title, actionID: id, payload: payload,
-        enabled: availability(ActionRequest(id: id, payload: payload), context) == .available)
+        availability: availability(ActionRequest(id: id, payload: payload), context))
     }
     return RootSearchRow(
       id: "git-remote:\(repositoryID.root):\(remote.rawValue)", kind: .gitRemote,

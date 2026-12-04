@@ -78,7 +78,9 @@ public final class CommandPaletteController {
   public private(set) var isActionListOpen = false
   public private(set) var actionListRow: RootSearchRow?
   public var actionListQuery = ""
-  public private(set) var actionListSelectedIndex = 0
+  public private(set) var actionListSelectedIndex = 0 {
+    didSet { syncDisabledActionFeedback() }
+  }
   public private(set) var actionListSelectionScrollMotion = CommandPaletteSelectionScrollMotion()
   public private(set) var actionListActions: [RootSearchAction] = []
   public internal(set) var parentSearchFocusRequestToken = 0
@@ -416,7 +418,7 @@ public final class CommandPaletteController {
     }
     pinSearchSelection()
     if enterSelectedScope() { return }
-    guard let action = selectedRow?.primaryAction else {
+    guard let action = selectedRow?.primaryAction, !refuseIfDisabled(action) else {
       return
     }
 
@@ -432,7 +434,9 @@ public final class CommandPaletteController {
       return
     }
 
-    dispatchAction(rows[actionListSelectedIndex].action, context: context, sourceRow: actionListRow)
+    let action = rows[actionListSelectedIndex].action
+    guard !refuseIfDisabled(action) else { return }
+    dispatchAction(action, context: context, sourceRow: actionListRow)
   }
 
   private func dispatchAction(
@@ -606,14 +610,6 @@ public final class CommandPaletteController {
         focusWasRestoredBeforeDispatch: focusWasRestoredBeforeDispatch
       )
     case .unavailable(let unavailable):
-      if !unavailable.isRemoteWorkspaceRefusal, restoreFocusAfterFailedTransferDispatch(
-        request: request,
-        context: context,
-        handle: focusRestorationHandle,
-        focusWasRestoredBeforeDispatch: focusWasRestoredBeforeDispatch
-      ) {
-        return
-      }
       restoreOpenState(
         context: context,
         query: preservedQuery,
@@ -670,14 +666,6 @@ public final class CommandPaletteController {
         )
       }
     case .failed(let failure):
-      if restoreFocusAfterFailedTransferDispatch(
-        request: request,
-        context: context,
-        handle: focusRestorationHandle,
-        focusWasRestoredBeforeDispatch: focusWasRestoredBeforeDispatch
-      ) {
-        return
-      }
       restoreOpenState(
         context: context,
         query: preservedQuery,
@@ -744,27 +732,29 @@ public final class CommandPaletteController {
 
     guard let selectedRow else {
       closeActionList()
-      showUnavailableFeedback()
+      showNoActionsFeedback()
       return
     }
 
-    let secondaryActions = Self.executableSecondaryActions(for: selectedRow)
-    let actions = Self.executableActions(for: selectedRow)
+    let secondaryActions = Self.listedSecondaryActions(for: selectedRow)
+    let actions = Self.listedActions(for: selectedRow)
     guard !secondaryActions.isEmpty, !actions.isEmpty else {
       closeActionList()
-      showUnavailableFeedback()
+      showNoActionsFeedback()
       return
     }
 
     actionListRow = selectedRow
     actionListActions = actions
     actionListQuery = ""
-    actionListSelectedIndex = 0
+    actionListSelectedIndex = firstEnabledActionIndex
     isActionListOpen = true
     feedback = nil
+    syncDisabledActionFeedback()
   }
 
   public func closeActionList() {
+    clearDisabledActionFeedback()
     isActionListOpen = false
     actionListRow = nil
     actionListQuery = ""
@@ -786,7 +776,8 @@ public final class CommandPaletteController {
 
   public func updateActionListQuery(_ value: String) {
     actionListQuery = value
-    actionListSelectedIndex = 0
+    actionListSelectedIndex = firstEnabledActionIndex
+    syncDisabledActionFeedback()
   }
 
   public func moveActionListSelection(_ delta: Int) {
@@ -845,19 +836,7 @@ public final class CommandPaletteController {
     )
   }
 
-  private static func executableActions(for row: RootSearchRow) -> [RootSearchAction] {
-    ([row.primaryAction] + row.secondaryActions).filter { action in
-      action.enabled && action.actionID != nil
-    }
-  }
-
-  private static func executableSecondaryActions(for row: RootSearchRow) -> [RootSearchAction] {
-    row.secondaryActions.filter { action in
-      action.enabled && action.actionID != nil
-    }
-  }
-
-  private var filteredActionListRows: [(index: Int, action: RootSearchAction)] {
+  var filteredActionListRows: [(index: Int, action: RootSearchAction)] {
     let normalizedQuery = actionListQuery.trimmingCharacters(in: .whitespacesAndNewlines)
       .lowercased()
     return actionListActions.enumerated().compactMap { index, action in
@@ -866,10 +845,6 @@ public final class CommandPaletteController {
       }
       return (index, action)
     }
-  }
-
-  private func showUnavailableFeedback() {
-    feedback = "Actions are not available yet."
   }
 
   private func restoreOpenState(
