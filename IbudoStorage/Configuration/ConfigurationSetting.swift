@@ -102,7 +102,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .githubCacheTTL: "How long GitHub cached results remain fresh."
     case .runtimeLogRetention: "How long runtime logs are retained."
     case .downloadsDirectory:
-      "Where downloads from remote file previews are saved. If unset, you choose each time."
+      "Where downloads from remote file previews are saved."
     }
   }
 
@@ -120,11 +120,6 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     self == .fontFamily || self == .fontSize || self == .shellIntegration
       || self == .downloadsDirectory
   }
-
-  public var removalLabel: String {
-    self == .downloadsDirectory ? "Ask every time" : "Use Ghostty/default"
-  }
-
 
   public var controlKind: ConfigurationSettingControlKind {
     switch self {

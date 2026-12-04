@@ -33,9 +33,10 @@ struct SettingsFieldView: View {
     LabeledContent {
       VStack(alignment: .trailing, spacing: 6) {
         control
-        if setting.allowsRemoval && (setting != .downloadsDirectory || !field.text.isEmpty) {
+        // The folder pop-up offers its own "Ask every time" item.
+        if setting.allowsRemoval && setting.controlKind != .folder {
           Button(action: remove) {
-            Text(setting.removalLabel).font(IbudoTheme.swiftUIFont(size: 11))
+            Text("Use Ghostty/default").font(IbudoTheme.swiftUIFont(size: 11))
           }
         }
         if field.error != nil {
@@ -116,18 +117,27 @@ struct SettingsFieldView: View {
       .focused($focused).onSubmit { commit() }
       .accessibilityIdentifier(setting.rawValue)
     case .folder:
-      HStack(spacing: 6) {
-        if !field.text.isEmpty {
-          Text(field.text)
-            .lineLimit(1).truncationMode(.middle)
-            .frame(maxWidth: 190, alignment: .trailing)
-            .help(field.text)
-            .accessibilityIdentifier(setting.rawValue)
+      // Like Safari's download location: one pop-up for the folder, "Ask every time" and Other….
+      Menu {
+        Picker("", selection: Binding(get: { field.text }, set: { if $0.isEmpty { remove() } })) {
+          if !field.text.isEmpty {
+            Label(folderName, systemImage: "folder").tag(field.text)
+          }
+          Text("Ask every time").tag("")
         }
-        Button(action: chooseFolder) {
-          Text("Choose…").font(IbudoTheme.swiftUIFont(size: 11))
+        .pickerStyle(.inline).labelsHidden()
+        Divider()
+        Button("Other…", action: chooseFolder)
+      } label: {
+        if field.text.isEmpty {
+          Text("Ask every time")
+        } else {
+          Label(folderName, systemImage: "folder")
         }
       }
+      .fixedSize()
+      .help(field.text)
+      .accessibilityIdentifier(setting.rawValue)
     case .toggle:
       Toggle(
         setting.label,
@@ -202,6 +212,8 @@ struct SettingsFieldView: View {
         configuration.operationError ?? "Saved, not applied. Review Files & Diagnostics."
     }
   }
+
+  private var folderName: String { (field.text as NSString).lastPathComponent }
 
   private func chooseFolder() {
     let panel = NSOpenPanel()
