@@ -17,7 +17,10 @@ final class FilePreviewDownloadService {
     case configured(String)
     case chosen(URL)
   }
-  private enum Failure: Error { case folderMissing(String) }
+  private enum Failure: Error {
+    case folderMissing(String)
+    case notFullPath(String)
+  }
 
   private let config: @MainActor () -> IbudoConfig.Downloads
   private let savePanel: @MainActor (String) async -> URL?
@@ -82,6 +85,8 @@ final class FilePreviewDownloadService {
   private func resolve(_ destination: Destination) throws -> (URL, String?, SSHFileUploadCollisionPolicy) {
     switch destination {
     case .configured(let directory):
+      // A relative path would resolve against whatever the process cwd happens to be.
+      guard directory.hasPrefix("/") else { throw Failure.notFullPath(directory) }
       let url = URL(fileURLWithPath: directory, isDirectory: true).resolvingSymlinksInPath()
       var isDirectory: ObjCBool = false
       guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
@@ -95,6 +100,9 @@ final class FilePreviewDownloadService {
   }
 
   static func message(for error: Error) -> String {
+    if case Failure.notFullPath(let directory) = error {
+      return "downloads.directory must be a full path, like ~/Downloads (found \(directory))."
+    }
     if case Failure.folderMissing(let directory) = error {
       return "The downloads folder \(directory) does not exist. Create it or change "
         + "downloads.directory in config.toml."
@@ -116,6 +124,7 @@ final class FilePreviewDownloadService {
 
   private static func code(for error: Error) -> String {
     if case Failure.folderMissing = error { return "folder_missing" }
+    if case Failure.notFullPath = error { return "folder_not_full_path" }
     guard let error = error as? SSHFileUploadError else { return "failed" }
     if case .remote = error { return "remote" }
     return String(describing: error)

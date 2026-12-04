@@ -88,6 +88,23 @@ final class FilePreviewDownloadServiceTests: XCTestCase {
     XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [])
   }
 
+  func testRelativeConfiguredFolderIsRejectedInsteadOfUsingTheWorkingDirectory() async {
+    for relative in ["Downloads", "./out"] {
+      outcomes = []
+      var readerCalled = false
+      await run(service(directory: relative)) {
+        readerCalled = true
+        return try await self.reader()()
+      }
+      guard case .failed(_, let message) = outcomes.first else {
+        return XCTFail("Expected a failure for \(relative), got \(outcomes)")
+      }
+      XCTAssertTrue(message.contains("full path"))
+      XCTAssertTrue(message.contains(relative))
+      XCTAssertFalse(readerCalled)
+    }
+  }
+
   func testReaderFailureReachesTheUser() async {
     await run(service(directory: folder.path)) { throw SSHFileUploadError.staleSession }
 
