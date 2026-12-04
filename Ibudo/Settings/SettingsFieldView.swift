@@ -54,10 +54,11 @@ struct SettingsFieldView: View {
       VStack(alignment: .leading, spacing: 3) {
         Text(setting.label)
         Text(rowHelp).font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(.secondary)
-        if setting.allowsRemoval {
+        // The folder row's value already reads "Ask every time" when unset.
+        if setting.allowsRemoval && setting.controlKind != .folder {
           Text(
             configuration.current.configSourcePresence.contains(setting.rawValue)
-              ? "Explicit override" : setting.absentCaption
+              ? "Explicit override" : "Ghostty/default; shown value is the Ibudo fallback"
           )
           .font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(.secondary)
         }

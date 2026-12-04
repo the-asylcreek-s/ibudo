@@ -102,7 +102,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .githubCacheTTL: "How long GitHub cached results remain fresh."
     case .runtimeLogRetention: "How long runtime logs are retained."
     case .downloadsDirectory:
-      "Where downloads from remote file previews are saved. Unset, each download asks with the macOS save panel."
+      "Where downloads from remote file previews are saved."
     }
   }
 
@@ -125,12 +125,6 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     self == .downloadsDirectory ? "Ask every time" : "Use Ghostty/default"
   }
 
-  /// What an absent key means, for settings that allow removal.
-  public var absentCaption: String {
-    self == .downloadsDirectory
-      ? "Not set: each download asks with the save panel"
-      : "Ghostty/default; shown value is the Ibudo fallback"
-  }
 
   public var controlKind: ConfigurationSettingControlKind {
     switch self {

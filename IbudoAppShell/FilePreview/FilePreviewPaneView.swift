@@ -282,7 +282,7 @@ public struct FilePreviewPaneView: View {
         }
       }
       if downloadAvailable {
-        IconActionButton(systemName: "arrow.down.circle", tooltip: "Download") {
+        IconActionButton(systemName: "arrow.down", tooltip: "Download") {
           dispatch(.download)
         }
       }

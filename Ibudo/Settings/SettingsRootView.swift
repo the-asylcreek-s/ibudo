@@ -105,11 +105,7 @@ struct SettingsRootView: View {
     case ConfigurationSettingCategory.startupAndStorage.rawValue:
       settingsSection("Startup", settings: [.restoreOnStartup])
       settingsSection("Storage", settings: [.githubCacheTTL, .runtimeLogRetention])
-      settingsSection(
-        "Downloads", settings: [.downloadsDirectory],
-        footer:
-          "Downloads from remote file previews are saved here. When unset, Ibudo asks every time with the macOS save panel."
-      )
+      settingsSection("Downloads", settings: [.downloadsDirectory])
     default:
       EmptyView()
     }

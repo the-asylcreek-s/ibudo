@@ -56,7 +56,7 @@ extension CommandPaletteRowIcon {
     "file_preview.copy_selection": "doc.on.doc",
     "file_preview.reveal_in_finder": "folder",
     "file_preview.open_externally": "arrow.up.forward.square",
-    "file_preview.download": "arrow.down.circle",
+    "file_preview.download": "arrow.down",
     "file_tree.refresh": "arrow.clockwise",
     "file_tree.toggle_dotfiles": "eye",
     "file_tree.toggle_noise": "eye.slash",
