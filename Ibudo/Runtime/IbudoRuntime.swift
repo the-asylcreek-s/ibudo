@@ -31,6 +31,7 @@ final class IbudoRuntime {
   let imagePasteWindows = NSHashTable<NSWindow>.weakObjects()
   var imagePasteOwner: SSHImagePasteOwner?
   var uploadActivityOwner: UploadActivityOwner?
+  lazy var filePreviewDownloads = makeFilePreviewDownloads()
   var uploadPickerCoordinator: UploadPickerCoordinator?
   var imagePasteActivityPanels: [String: ActivityDiagnosticsPanelController] = [:]
   lazy var activityDiagnostics = makeActivityDiagnosticsOwner()

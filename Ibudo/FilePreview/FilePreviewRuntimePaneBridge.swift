@@ -136,6 +136,8 @@ struct FilePreviewRuntimePaneBridge: View {
   let composerProjection: @MainActor (WorkspaceTabID) -> WorkspaceTabComposerProjection?
   let sourceCommentActions: FilePreviewSourceCommentActions
   var allowsViewerPaths = true
+  /// Forwarded workspaces can also download the owner's own files.
+  var downloadsForwardedFiles = false
   let dispatch: (ActionRequest) -> ActionDispatchResult
 
   var body: some View {
@@ -143,6 +145,9 @@ struct FilePreviewRuntimePaneBridge: View {
     return FilePreviewPaneView(
       request: request,
       allowsViewerPaths: allowsViewerPaths,
+      downloadAvailable: FilePreviewDownloadService.availability(
+        of: request.paneContent.filePreviewContext?.location, forwarded: downloadsForwardedFiles
+      ) == .available,
       state: FilePreviewRuntimePaneStateAdapter(runtimeStore: runtimeStore)
         .state(
           for: request.paneContentID,
