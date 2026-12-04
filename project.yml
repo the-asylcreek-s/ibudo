@@ -699,6 +699,7 @@ targets:
           - ForwardedFilesOwnerFixture.swift
           - ToolOpenRuntimeTests.swift
           - ForwardedFilesOwnershipTests+Tools.swift
+          - ForwardedFilesOwnershipTests+Download.swift
           - ForwardedFilesOwnershipTests+Composer.swift
           - ForwardedFilesOwnershipTests+ManagedSSH.swift
           - ForwardedPaletteActionsTests.swift
@@ -1111,6 +1112,7 @@ targets:
       - IbudoTests/ForwardedFilesOwnerFixture.swift
       - IbudoTests/ToolOpenRuntimeTests.swift
       - IbudoTests/ForwardedFilesOwnershipTests+Tools.swift
+      - IbudoTests/ForwardedFilesOwnershipTests+Download.swift
       - IbudoTests/ForwardedFilesOwnershipTests+Composer.swift
       - IbudoTests/ForwardedFilesOwnershipTests+ManagedSSH.swift
       - IbudoTests/ForwardedPaletteActionsTests.swift
