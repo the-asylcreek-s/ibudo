@@ -2,7 +2,9 @@ import IbudoCore
 
 /// A composer list and its change cursor belong to one owner and process epoch.
 public struct ServerComposerService: Sendable {
-  public static let methods: Set<String> = ["composer.list", "composer.add", "composer.remove"]
+  public static let methods: Set<String> = [
+    "composer.list", "composer.add", "composer.remove", "composer.update",
+  ]
 
   private let client: ServerServiceClient
   public let identity: ServerIdentity
@@ -28,6 +30,15 @@ public struct ServerComposerService: Sendable {
   {
     try await execute(
       "composer.remove", payload: RemoveRequest(workspaceTabID: tabID.rawValue, commentIDs: ids))
+  }
+
+  public func update(id: String, commentText: String, tabID: WorkspaceTabID) async throws
+    -> ServerServiceResult<MutationResult>
+  {
+    try await execute(
+      "composer.update",
+      payload: UpdateRequest(workspaceTabID: tabID.rawValue, commentID: id, commentText: commentText)
+    )
   }
 
   public func waitForChanges(after cursor: ServerChangeCursor) async throws -> ServerChangeCursor {
@@ -73,6 +84,12 @@ public struct ServerComposerService: Sendable {
     let workspaceTabID: String
     let commentIDs: [String]
   }
+
+  private struct UpdateRequest: Encodable, Sendable {
+    let workspaceTabID: String
+    let commentID: String
+    let commentText: String
+  }
 }
 
 /// Inject the service for the workspace owner when wiring composer producers.
@@ -89,5 +106,11 @@ public struct SharedComposerComments: Sendable {
 
   public func remove(ids: [ComposerSourceCommentID], tabID: WorkspaceTabID) async throws {
     _ = try await service.remove(ids: ids.map(\.rawValue), tabID: tabID)
+  }
+
+  public func update(id: ComposerSourceCommentID, commentText: String, tabID: WorkspaceTabID)
+    async throws
+  {
+    _ = try await service.update(id: id.rawValue, commentText: commentText, tabID: tabID)
   }
 }
