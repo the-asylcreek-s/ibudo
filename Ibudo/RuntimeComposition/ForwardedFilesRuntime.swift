@@ -22,13 +22,15 @@ final class ForwardedFilesRuntime {
   static let previewMethods: Set<String> = ["files.stat", "files.read"]
   static let previewActionIDs: Set<ActionID> = [
     "file_preview.open", "file_preview.refresh", "file_preview.copy_path",
-    "file_preview.copy_selection", "file_preview.open_remote_sibling",
+    "file_preview.copy_selection", "file_preview.open_remote_sibling", "file_preview.download",
   ]
   static let unavailable = ActionUnavailable(
     reason: "Files are unavailable on the owning server.",
     diagnosticCode: "workspace_files_unavailable")
 
   private weak var graph: ForwardedWorkspaceGraph?
+  /// The viewer's own downloads, so files land on this Mac under this Mac's settings.
+  @ObservationIgnored var downloads: (@MainActor () -> FilePreviewDownloadService?)?
   let tree: ForwardedFilesTree
   let previews: FilePreviewRuntimeStore
   let commentBridge: FilePreviewSourceCommentRuntimeBridge
@@ -545,6 +547,22 @@ final class ForwardedFilesRuntime {
             .sibling(at: path)
         else { return .unavailable(Self.unavailable) }
         return openSSHFilePreview(sibling, context: context)
+      },
+      downloadAvailability: { [weak self] target in
+        guard let self, supports(Self.previewMethods), downloads?() != nil else {
+          return .unavailable(Self.unavailable)
+        }
+        return FilePreviewDownloadService.availability(
+          of: previews.model(for: PaneContentID(target.paneID))?.context.location, forwarded: true)
+      },
+      download: { [weak self] target in
+        guard let self, supports(Self.previewMethods), let graph, let service = downloads?(),
+          let location = previews.model(for: PaneContentID(target.paneID))?.context.location,
+          FilePreviewDownloadService.isAvailable(location, forwarded: true)
+        else { return .unavailable(Self.unavailable) }
+        return service.download(location, serverID: graph.serverID) {
+          try await graph.filePreviewDownloadReader(location)
+        }
       })
   }
 }
@@ -562,7 +580,7 @@ private struct ForwardedFilePreviewPane: View {
         composerProjection: graph.composerProjection(for:),
         sourceCommentActions: graph.sharedComposerComments(for: request.workspaceTabID) == nil
           ? .unavailable : graph.files.commentBridge.actions,
-        allowsViewerPaths: false,
+        allowsViewerPaths: false, downloadsForwardedFiles: true,
         dispatch: { graph.dispatch($0) })
     } else {
       ContentUnavailableView("Preview unavailable", systemImage: "doc")

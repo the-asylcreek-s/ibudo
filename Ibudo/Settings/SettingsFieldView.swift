@@ -1,3 +1,4 @@
+import AppKit
 import IbudoAppShell
 import IbudoStorage
 import Observation
@@ -32,9 +33,9 @@ struct SettingsFieldView: View {
     LabeledContent {
       VStack(alignment: .trailing, spacing: 6) {
         control
-        if setting.allowsRemoval {
+        if setting.allowsRemoval && (setting != .downloadsDirectory || !field.text.isEmpty) {
           Button(action: remove) {
-            Text("Use Ghostty/default").font(IbudoTheme.swiftUIFont(size: 11))
+            Text(setting.removalLabel).font(IbudoTheme.swiftUIFont(size: 11))
           }
         }
         if field.error != nil {
@@ -56,7 +57,7 @@ struct SettingsFieldView: View {
         if setting.allowsRemoval {
           Text(
             configuration.current.configSourcePresence.contains(setting.rawValue)
-              ? "Explicit override" : "Ghostty/default; shown value is the Ibudo fallback"
+              ? "Explicit override" : setting.absentCaption
           )
           .font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(.secondary)
         }
@@ -113,6 +114,18 @@ struct SettingsFieldView: View {
       .frame(width: setting.controlKind == .number ? 80 : 190)
       .focused($focused).onSubmit { commit() }
       .accessibilityIdentifier(setting.rawValue)
+    case .folder:
+      HStack(spacing: 6) {
+        Text(field.text.isEmpty ? "Ask every time" : field.text)
+          .foregroundStyle(field.text.isEmpty ? Color.secondary : Color.primary)
+          .lineLimit(1).truncationMode(.middle)
+          .frame(width: 190, alignment: .leading)
+          .help(field.text)
+          .accessibilityIdentifier(setting.rawValue)
+        Button(action: chooseFolder) {
+          Text("Choose…").font(IbudoTheme.swiftUIFont(size: 11))
+        }
+      }
     case .toggle:
       Toggle(
         setting.label,
@@ -186,6 +199,25 @@ struct SettingsFieldView: View {
       field.error =
         configuration.operationError ?? "Saved, not applied. Review Files & Diagnostics."
     }
+  }
+
+  private func chooseFolder() {
+    let panel = NSOpenPanel()
+    panel.canChooseDirectories = true
+    panel.canChooseFiles = false
+    panel.canCreateDirectories = true
+    panel.allowsMultipleSelection = false
+    panel.prompt = "Choose"
+    panel.directoryURL = URL(
+      fileURLWithPath: field.text.isEmpty
+        ? NSHomeDirectory() : NSString(string: field.text).expandingTildeInPath,
+      isDirectory: true)
+    guard panel.runModal() == .OK, let url = panel.url else { return }
+    beginEditing()
+    field.text = ConfigurationSetting.storedFolderPath(url.path)
+    field.removesOverride = false
+    field.dirty = true
+    commit()
   }
 
   private func remove() {

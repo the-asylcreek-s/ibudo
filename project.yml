@@ -467,6 +467,7 @@ targets:
           - Commands/WorkspaceTabActionTests.swift
           - ComposerRemoteCommentRuntimeTests.swift
           - ComposerSendNotificationTests.swift
+          - FilePreviewDownloadServiceTests.swift
           - ComposerSourceCommentRuntimeTests.swift
           - ComposerSourceCommentSummaryRuntimeTests.swift
           - ComposerSourceCommentRuntimeTestSupport.swift
@@ -698,6 +699,7 @@ targets:
           - ForwardedFilesOwnerFixture.swift
           - ToolOpenRuntimeTests.swift
           - ForwardedFilesOwnershipTests+Tools.swift
+          - ForwardedFilesOwnershipTests+Download.swift
           - ForwardedFilesOwnershipTests+Composer.swift
           - ForwardedFilesOwnershipTests+ManagedSSH.swift
           - ForwardedPaletteActionsTests.swift
@@ -922,6 +924,7 @@ targets:
       - IbudoTests/GitHubCreatePullRequestFormStateTests.swift
       - IbudoTests/ComposerRemoteCommentRuntimeTests.swift
       - IbudoTests/ComposerSendNotificationTests.swift
+      - IbudoTests/FilePreviewDownloadServiceTests.swift
       - IbudoTests/ComposerSourceCommentRuntimeTests.swift
       - IbudoTests/ComposerSourceCommentSummaryRuntimeTests.swift
       - IbudoTests/ComposerSourceCommentRuntimeTestSupport.swift
@@ -1109,6 +1112,7 @@ targets:
       - IbudoTests/ForwardedFilesOwnerFixture.swift
       - IbudoTests/ToolOpenRuntimeTests.swift
       - IbudoTests/ForwardedFilesOwnershipTests+Tools.swift
+      - IbudoTests/ForwardedFilesOwnershipTests+Download.swift
       - IbudoTests/ForwardedFilesOwnershipTests+Composer.swift
       - IbudoTests/ForwardedFilesOwnershipTests+ManagedSSH.swift
       - IbudoTests/ForwardedPaletteActionsTests.swift

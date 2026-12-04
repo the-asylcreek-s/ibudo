@@ -58,6 +58,7 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
 
   public func install() {
     UNUserNotificationCenter.current().delegate = self
+    UNUserNotificationCenter.current().setNotificationCategories(Self.fileDownloadNotificationCategories)
     Task { await Self.removeStaleSessionLayoutNotifications() }
   }
 
@@ -170,7 +171,7 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
       canPresentBanner: await client.canPresentBanner(), isStillShown: isStillShown, fallback: fallback)
   }
 
-  private func notifyActionFailure(
+  func notifyActionFailure(
     title: String,
     category: String,
     message: String,
@@ -229,9 +230,11 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
     let isRemoteRefusal = notification.request.content.categoryIdentifier == "remote-action-unavailable"
     let isLayoutUnsaved =
       notification.request.content.categoryIdentifier == Self.sessionLayoutUnsavedCategory
+    let isDownload = [Self.fileDownloadCategory, Self.fileDownloadFailureCategory]
+      .contains(notification.request.content.categoryIdentifier)
     completionHandler(
       isImagePaste || isUpload || isComposerFailure || isCloseFailure || isRemoteRefusal
-        || isLayoutUnsaved
+        || isLayoutUnsaved || isDownload
         ? [.banner, .list] : [])
   }
 
@@ -247,6 +250,11 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
     if response.actionIdentifier == UNNotificationDefaultActionIdentifier,
        let upload = Self.uploadResponse(response.notification.request.content) {
       Task { @MainActor [weak self] in self?.receiveUpload(upload) }
+    }
+    if let url = Self.downloadRevealURL(
+      actionIdentifier: response.actionIdentifier, content: response.notification.request.content)
+    {
+      Task { @MainActor in Self.revealInFinder(url) }
     }
     completionHandler()
   }

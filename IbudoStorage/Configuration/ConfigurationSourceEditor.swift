@@ -23,6 +23,7 @@ public enum ConfigurationSourceEditError: Error, LocalizedError, Equatable {
   case missingFile
   case invalidSource
   case invalidValue
+  case invalidValueMessage(String)
   case ambiguousAssignment
   case revisionChanged
   case removalNotSupported
@@ -34,6 +35,7 @@ public enum ConfigurationSourceEditError: Error, LocalizedError, Equatable {
     case .missingFile: "The source file is missing. Create the selected default file explicitly."
     case .invalidSource: "The config is invalid. Open Config to correct it before saving settings."
     case .invalidValue: "The value is invalid for this setting."
+    case .invalidValueMessage(let message): message
     case .ambiguousAssignment: "The assignment is ambiguous or duplicated. Edit it with Open Config."
     case .revisionChanged: "The source changed since this edit began. Reload and retry your edit."
     case .removalNotSupported: "Only terminal overrides can be removed with this control."
@@ -87,6 +89,9 @@ public struct ConfigurationSourceEditor {
   public func set(
     _ setting: ConfigurationSetting, value: String, expected: ConfigurationSourceSnapshot
   ) throws -> ConfigurationSourceSnapshot {
+    if let message = setting.validationMessage(value) {
+      throw ConfigurationSourceEditError.invalidValueMessage(message)
+    }
     let serialized = setting.tomlValue(value)
     guard !serialized.contains("\n"), !serialized.contains("\r"),
       SimpleTomlParser().stripComment(from: serialized) == serialized

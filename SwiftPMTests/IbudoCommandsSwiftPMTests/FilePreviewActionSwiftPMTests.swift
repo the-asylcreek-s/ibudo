@@ -361,6 +361,29 @@ struct FilePreviewActionSwiftPMTests {
     #expect(recorder.targetedActions.isEmpty)
   }
 
+  @Test
+  func downloadRoutesToItsTargetAndHonoursAvailability() {
+    let recorder = Recorder()
+    let handlers = FilePreviewActionHandlers(
+      openChooser: recorder.openChooser,
+      createOrFocusPreview: recorder.createOrFocus,
+      refresh: recorder.targetedAction,
+      copyPath: recorder.targetedAction,
+      copySelection: recorder.targetedAction,
+      revealInFinder: recorder.targetedAction,
+      openExternally: recorder.targetedAction,
+      downloadAvailability: { $0.paneID == "remote" ? .available : .unavailable(ActionUnavailable(reason: "local", diagnosticCode: "local")) },
+      download: recorder.targetedAction)
+    let remote = ActionRequest(id: "file_preview.download", payload: ["pane_id": .string("remote")])
+    let local = ActionRequest(id: "file_preview.download", payload: ["pane_id": .string("local")])
+
+    #expect(handlers.downloadAvailability(remote, ActionContextSnapshot()) == .available)
+    #expect(handlers.downloadAvailability(local, ActionContextSnapshot()) != .available)
+    #expect(handlers.download(remote, ActionContextSnapshot()) == .succeeded(ActionDispatchReceipt(actionID: "file_preview.download")))
+    #expect(recorder.targetedActions == [TargetedAction(actionID: "file_preview.download", paneID: "remote")])
+    #expect(FilePreviewActionHandlers.unavailable.downloadAvailability(remote, ActionContextSnapshot()) != .available)
+  }
+
   private static func handlers(
     recorder: Recorder = Recorder(),
     openChooser: (@MainActor @Sendable (ActionContextSnapshot) -> FilePreviewActionResult)? = nil,

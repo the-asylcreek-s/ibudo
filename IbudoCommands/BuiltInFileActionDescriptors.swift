@@ -115,6 +115,15 @@ extension BuiltInActions {
         availability: actions.openRemoteSiblingAvailability,
         handler: { request, context, _ in actions.openRemoteSibling(request, context) }
       ),
+      descriptor(
+        id: "file_preview.download",
+        title: "Download Preview File",
+        category: .filePreview,
+        context: .filePreviewPane,
+        payloadSchema: filePreviewPanePayloadSchema,
+        availability: actions.downloadAvailability,
+        handler: { request, context, _ in actions.download(request, context) }
+      ),
     ]
   }
 

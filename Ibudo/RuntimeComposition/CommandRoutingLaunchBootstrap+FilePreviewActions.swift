@@ -83,6 +83,19 @@ extension CommandRoutingLaunchBootstrap {
               reason: "Remote preview is unavailable.", diagnosticCode: "remote_preview_unavailable"))
         }
         return open(sibling, context)
+      },
+      downloadAvailability: { target in
+        FilePreviewDownloadService.availability(
+          of: runtimeStore.model(for: PaneContentID(target.paneID))?.context.location,
+          forwarded: false)
+      },
+      download: { [runtimeReference = builderInputs.runtimeReference] target in
+        guard let runtime = runtimeReference.runtime,
+          let remote = runtimeStore.model(for: PaneContentID(target.paneID))?.context.location.remote
+        else { return .unavailable(FilePreviewDownloadService.unavailable) }
+        return runtime.filePreviewDownloads.download(.remote(remote), serverID: nil) {
+          try await runtime.filePreviewDownloadReader(remote)
+        }
       }
     )
   }

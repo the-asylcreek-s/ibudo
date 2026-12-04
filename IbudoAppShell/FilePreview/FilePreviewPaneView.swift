@@ -7,6 +7,7 @@ public enum FilePreviewPaneAction: Sendable {
   case copyPath
   case openExternally
   case revealInFinder
+  case download
   case refresh
 
   var actionID: ActionID {
@@ -17,6 +18,8 @@ public enum FilePreviewPaneAction: Sendable {
       "file_preview.open_externally"
     case .revealInFinder:
       "file_preview.reveal_in_finder"
+    case .download:
+      "file_preview.download"
     case .refresh:
       "file_preview.refresh"
     }
@@ -111,6 +114,7 @@ public struct FilePreviewPaneView: View {
   public let request: PaneContentRenderRequest
   public let state: FilePreviewPaneState
   private let allowsViewerPaths: Bool
+  private let downloadAvailable: Bool
   private let nativeSessionProvider: (PaneContentID) -> FilePreviewNativeSession
   private let dispatchRequest: (ActionRequest) -> ActionDispatchResult
   private let composerProjection: WorkspaceTabComposerProjection?
@@ -132,6 +136,7 @@ public struct FilePreviewPaneView: View {
   public init(
     request: PaneContentRenderRequest,
     allowsViewerPaths: Bool = true,
+    downloadAvailable: Bool = false,
     state: FilePreviewPaneState,
     composerProjection: WorkspaceTabComposerProjection? = nil,
     sourceCommentActions: FilePreviewSourceCommentActions = .unavailable,
@@ -150,6 +155,7 @@ public struct FilePreviewPaneView: View {
   ) {
     self.request = request
     self.allowsViewerPaths = allowsViewerPaths
+    self.downloadAvailable = downloadAvailable
     self.state = state
     self.composerProjection = composerProjection
     self.sourceCommentActions = sourceCommentActions
@@ -273,6 +279,11 @@ public struct FilePreviewPaneView: View {
         }
         IconActionButton(systemName: "arrow.up.right.square", tooltip: "Open externally") {
           dispatch(.openExternally)
+        }
+      }
+      if downloadAvailable {
+        IconActionButton(systemName: "arrow.down.circle", tooltip: "Download") {
+          dispatch(.download)
         }
       }
       IconActionButton(systemName: "arrow.clockwise", tooltip: "Refresh preview") {

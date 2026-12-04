@@ -5,16 +5,19 @@ import IbudoCore
 public enum SSHFileDownloadTransfer {
   public static func copy(
     _ source: SSHFileCopyReader, to folder: SSHLocalCopyFolder,
+    name: String? = nil,
     collisionPolicy: SSHFileUploadCollisionPolicy = .keepBoth,
     idleTimeout: Duration = .seconds(30),
     progress: @escaping @Sendable (Int64) async -> Void = { _ in },
     finalizing: @escaping @Sendable () async -> Void = {}
   ) async throws -> SSHFileUploadResult {
     let state = UploadProgressClock()
+    // `name` replaces the source's basename, e.g. the name chosen in a save panel.
+    let destinationName = name ?? source.basename
     do {
       return try await withThrowingTaskGroup(of: SSHFileUploadResult.self) { group in
         group.addTask {
-          guard SSHFileUploadTransfer.validBasename(source.basename) else {
+          guard SSHFileUploadTransfer.validBasename(destinationName) else {
             throw SSHFileUploadError.invalidDestination
           }
           try await source.validate()
@@ -36,7 +39,7 @@ public enum SSHFileDownloadTransfer {
           await finalizing()
           try await source.validate()
           try Task.checkCancellation()
-          return try writer.publish(name: source.basename, policy: collisionPolicy)
+          return try writer.publish(name: destinationName, policy: collisionPolicy)
         }
         group.addTask {
           while true {

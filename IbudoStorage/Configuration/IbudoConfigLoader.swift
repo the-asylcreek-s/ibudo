@@ -196,6 +196,9 @@ public struct IbudoConfigLoader {
       config.storage.runtimeLogRetentionDays = try int(
         value, key: "storage.runtime_log_retention_days", range: 0...365)
     },
+    "downloads.directory": { value, config in
+      config.downloads.directory = try nonEmptyString(value, key: "downloads.directory")
+    },
     "notifications.macos_enabled": { value, config in
       config.notifications.macosEnabled = try bool(value, key: "notifications.macos_enabled")
     },

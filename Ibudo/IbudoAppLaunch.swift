@@ -526,6 +526,9 @@ final class IbudoAppLaunch {
         return self?.runtime === initializedRuntime
       }
     }
+    remoteServers.filePreviewDownloads = { [weak initializedRuntime] in
+      initializedRuntime?.filePreviewDownloads
+    }
     remoteServers.configureWorkspaceLoading(
       viewStateRoot: storageRoot,
       configuration: configuration, trace: runtimeTraceRecorder, clientDatabase: clientDatabase,
