@@ -94,10 +94,10 @@ public struct GitHubActionRootSearchSource: Sendable {
       _ title: String, _ id: ActionID, extra: [String: ActionPayload] = [:]
     ) -> RootSearchAction {
       let payload = base.merging(extra) { $1 }
-      let enabled =
-        availability(ActionRequest(id: id, payload: payload), context.capturedActionContext)
-        == .available
-      return RootSearchAction(title: title, actionID: id, payload: payload, enabled: enabled)
+      return RootSearchAction(
+        title: title, actionID: id, payload: payload,
+        availability: availability(
+          ActionRequest(id: id, payload: payload), context.capturedActionContext))
     }
     return [
       action(

@@ -243,12 +243,15 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
           id: "github.copy_pull_request_url",
           payload: ["target_id": .string(closedTargetID)]),
         context: Self.actionContext(prepared.context)), .available)
-    XCTAssertNotEqual(
+    XCTAssertEqual(
       runtime.gitHubWorkflowCoordinator.availability(
         ActionRequest(
           id: "github.close_pull_request",
           payload: ["target_id": .string(closedTargetID)]),
-        context: Self.actionContext(prepared.context)), .available)
+        context: Self.actionContext(prepared.context)),
+      .unavailable(
+        ActionUnavailable(
+          reason: "Pull request is closed.", diagnosticCode: "github_pull_request_closed")))
 
     let deletedFork = try Self.pullRequest(
       repositoryID: repositoryID, includeHeadRepository: false)
@@ -285,10 +288,14 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
       "github.checkout_pull_request", "github.open_merge_pull_request_modal",
       "github.merge_pull_request",
     ] as [ActionID] {
-      XCTAssertNotEqual(
+      XCTAssertEqual(
         runtime.gitHubWorkflowCoordinator.availability(
           ActionRequest(id: actionID, payload: ["target_id": .string(deletedForkTargetID)]),
-          context: Self.actionContext(prepared.context)), .available)
+          context: Self.actionContext(prepared.context)),
+        .unavailable(
+          ActionUnavailable(
+            reason: "The head repository was deleted.",
+            diagnosticCode: "github_head_repository_deleted")))
     }
   }
 

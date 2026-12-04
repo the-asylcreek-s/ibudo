@@ -499,6 +499,7 @@ targets:
           - RuntimeLaunchBootstrapDiffPaneIdentityTests.swift
           - GitHubRuntimePersistenceCompositionTests.swift
           - GitHubRemoteBackendCompositionTests.swift
+          - GitHubWorkflowRefusalTests.swift
           - RuntimeLaunchBootstrapGitSSHPrivacyTests.swift
           - CapturedDiffPaneRevalidationTests.swift
           - RuntimeLaunchBootstrapCapturedDiffPaneTests.swift
@@ -1009,6 +1010,7 @@ targets:
       - IbudoTests/GitHubRuntimePersistenceCompositionTests.swift
       - IbudoTests/ViewerStorageCompositionTests.swift
       - IbudoTests/GitHubRemoteBackendCompositionTests.swift
+      - IbudoTests/GitHubWorkflowRefusalTests.swift
       - IbudoTests/CapturedDiffPaneRevalidationTests.swift
       - IbudoTests/RuntimeLaunchBootstrapCapturedDiffPaneTests.swift
       - IbudoTests/RuntimeLaunchBootstrapDiffPaneTestSupport.swift

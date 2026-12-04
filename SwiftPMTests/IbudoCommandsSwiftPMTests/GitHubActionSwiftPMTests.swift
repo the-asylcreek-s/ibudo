@@ -400,6 +400,46 @@ struct GitHubActionSwiftPMTests {
       .count, 0)
   }
 
+  @Test
+  func closedPullRequestListsItsDisabledMutationsWithReasons() throws {
+    let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "acme/widgets")
+    let id = try GitHubPullRequestID(repositoryID: repository, number: 7)
+    let summary = try GitHubPullRequestSummary(
+      id: id, title: "Old", state: .closed, isDraft: false, baseRefName: "main",
+      headRefName: "old", headObjectID: try GitObjectID(String(repeating: "a", count: 40)),
+      headRepositoryID: repository, crossRepository: .no, mergeability: .mergeable,
+      mergeState: .clean, url: URL(string: "https://github.com/acme/widgets/pull/7")!,
+      updatedAt: Date())
+    let source = GitHubActionRootSearchSource(
+      repositoryTargetID: "repository-target", currentPullRequestTargetID: nil,
+      availability: { request, _ in
+        switch request.id {
+        case "github.checkout_pull_request", "github.close_pull_request",
+          "github.open_merge_pull_request_modal":
+          .unavailable(
+            ActionUnavailable(reason: "Pull request is closed.", diagnosticCode: "closed"))
+        default: .available
+        }
+      })
+    let context = RootSearchContext(
+      capturedActionContext: ActionContextSnapshot(), activeContexts: [.gitPanel],
+      paletteOpen: true)
+
+    let row = try #require(
+      source.pullRequestRows(
+        [summary], targetIDs: [id: "pr-7"], idPrefix: "github:local", context: context
+      ).first)
+
+    let byTitle = Dictionary(uniqueKeysWithValues: row.secondaryActions.map { ($0.title, $0) })
+    for title in ["Checkout", "Close Pull Request", "Merge…"] {
+      #expect(byTitle[title]?.enabled == false)
+      #expect(byTitle[title]?.unavailableReason == "Pull request is closed.")
+      #expect(byTitle[title]?.isListed == true)
+    }
+    #expect(byTitle["Copy URL"]?.enabled == true)
+    #expect(byTitle["Open in Browser Pane"]?.enabled == true)
+  }
+
   private static func stale() -> ActionUnavailable {
     ActionUnavailable(
       reason: "The captured GitHub target is stale.", diagnosticCode: "stale_github_target")

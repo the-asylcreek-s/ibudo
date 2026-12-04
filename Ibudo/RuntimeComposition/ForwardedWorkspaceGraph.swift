@@ -568,6 +568,11 @@ final class ForwardedWorkspaceGraph {
     }
     guard servicesAvailable || allowsOfflineNavigation(id) else { return Self.offlineAction }
     if id.rawValue.hasPrefix("composer."), !isDisplayed { return Self.offlineAction }
+    if id.rawValue.hasPrefix("github."), let github = git?.github, !github.supports(id) {
+      return ActionUnavailable(
+        reason: "Not supported by the remote server.",
+        diagnosticCode: "remote_workspace_update_required")
+    }
     let methods = CommandRoutingLaunchBootstrap.forwardedPaneMethods(for: id)
     guard methods.isSubset(of: handshake.info.methods) else {
       return ActionUnavailable(
