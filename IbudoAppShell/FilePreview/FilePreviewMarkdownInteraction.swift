@@ -4,19 +4,69 @@ import IbudoCore
 import Markdown
 import SwiftUI
 
+/// The file a markdown document was loaded from, and whether that file is on this Mac's disk.
+public struct FilePreviewMarkdownSource: Equatable, Hashable, Sendable {
+  public let location: FilePreviewLocation
+  public let isOnViewerDisk: Bool
+
+  public init(location: FilePreviewLocation, isOnViewerDisk: Bool) {
+    self.location = location
+    self.isOnViewerDisk = isOnViewerDisk
+  }
+
+  public init(local: LocalFileLocation) {
+    self.init(location: .local(local), isOnViewerDisk: true)
+  }
+}
+
+/// Links and images that live on another host use this private scheme, never `file://`,
+/// so nothing in the document can reach this Mac's disk.
+enum FilePreviewMarkdownHostURL {
+  static let scheme = "ibudo-host-file"
+  private static let host = "p"
+
+  static func url(forAbsolutePath path: String) -> URL? {
+    var components = URLComponents()
+    components.scheme = scheme
+    components.host = host
+    components.path = path
+    return components.url
+  }
+
+  static func path(from url: URL) -> String? {
+    guard url.scheme == scheme, url.host == host,
+      let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+      components.path.hasPrefix("/")
+    else { return nil }
+    return components.path
+  }
+
+  static func isHostURL(_ url: URL) -> Bool {
+    url.scheme == scheme
+  }
+}
+
 struct FilePreviewMarkdownLinkResolver: Equatable {
   private static let supportedWebSchemes = Set(["http", "https"])
 
-  private let sourceLocation: LocalFileLocation?
+  private let source: FilePreviewMarkdownSource?
   let footnoteIDs: Set<String>
 
-  init(sourceLocation: LocalFileLocation? = nil, footnoteIDs: Set<String> = []) {
-    self.sourceLocation = sourceLocation
+  private var sourceLocation: LocalFileLocation? {
+    source?.location.local
+  }
+
+  init(source: FilePreviewMarkdownSource?, footnoteIDs: Set<String> = []) {
+    self.source = source
     self.footnoteIDs = footnoteIDs
   }
 
+  init(sourceLocation: LocalFileLocation? = nil, footnoteIDs: Set<String> = []) {
+    self.init(source: sourceLocation.map(FilePreviewMarkdownSource.init(local:)), footnoteIDs: footnoteIDs)
+  }
+
   var withoutFootnotes: FilePreviewMarkdownLinkResolver {
-    FilePreviewMarkdownLinkResolver(sourceLocation: sourceLocation)
+    FilePreviewMarkdownLinkResolver(source: source)
   }
 
   init(sourceURL: URL?) {
@@ -58,10 +108,17 @@ struct FilePreviewMarkdownLinkResolver: Equatable {
       return destination.count > 1 ? URL(string: destination) : nil
     }
 
+    if let url = URL(string: destination), let scheme = url.scheme?.lowercased(),
+      Self.supportedWebSchemes.contains(scheme)
+    {
+      return url
+    }
+
+    if let source, !source.isOnViewerDisk {
+      return hostURL(for: destination, relativeTo: source)
+    }
+
     if let url = URL(string: destination), let scheme = url.scheme?.lowercased() {
-      if Self.supportedWebSchemes.contains(scheme) {
-        return url
-      }
       if scheme == "file" {
         return fileURL(forAbsolutePath: url.standardizedFileURL.path)
       }
@@ -73,6 +130,13 @@ struct FilePreviewMarkdownLinkResolver: Equatable {
     }
 
     return relativeFileURL(for: destination)
+  }
+
+  private func hostURL(for destination: String, relativeTo source: FilePreviewMarkdownSource)
+    -> URL?
+  {
+    FilePreviewHostPath.resolve(destination, relativeTo: source.location)
+      .flatMap { FilePreviewMarkdownHostURL.url(forAbsolutePath: $0.path) }
   }
 
   private func relativeFileURL(for destination: String) -> URL? {
@@ -135,10 +199,29 @@ struct FilePreviewMarkdownLinkResolver: Equatable {
 }
 
 enum FilePreviewMarkdownLinkActivation {
+  static let openRemoteSiblingActionID: ActionID = "file_preview.open_remote_sibling"
+
   static func filePreviewRequest(
     for url: URL,
     sourceLocation: LocalFileLocation?
   ) -> ActionRequest? {
+    filePreviewRequest(
+      for: url, source: sourceLocation.map(FilePreviewMarkdownSource.init(local:)), paneID: nil)
+  }
+
+  static func filePreviewRequest(
+    for url: URL,
+    source: FilePreviewMarkdownSource?,
+    paneID: String?
+  ) -> ActionRequest? {
+    if FilePreviewMarkdownHostURL.isHostURL(url) {
+      return hostRequest(for: url, source: source, paneID: paneID)
+    }
+    // A document on another host never opens a path on this Mac.
+    guard source?.isOnViewerDisk ?? true else {
+      return nil
+    }
+    let sourceLocation = source?.location.local
     guard url.isFileURL else {
       return nil
     }
@@ -158,6 +241,28 @@ enum FilePreviewMarkdownLinkActivation {
     }
 
     return ActionRequest(id: "file_preview.open", payload: payload)
+  }
+
+  private static func hostRequest(
+    for url: URL, source: FilePreviewMarkdownSource?, paneID: String?
+  ) -> ActionRequest? {
+    guard let source, !source.isOnViewerDisk,
+      let path = FilePreviewMarkdownHostURL.path(from: url),
+      let target = FilePreviewHostPath.resolve(path, relativeTo: source.location)
+    else { return nil }
+    switch target {
+    case .remote(let location):
+      guard let paneID else { return nil }
+      return ActionRequest(
+        id: openRemoteSiblingActionID,
+        payload: ["pane_id": .string(paneID), "path": .string(location.path)])
+    case .local(let location):
+      var payload: [String: ActionPayload] = ["path": .string(location.path)]
+      if let rootPath = location.rootPath {
+        payload["root_path"] = .string(rootPath)
+      }
+      return ActionRequest(id: "file_preview.open", payload: payload)
+    }
   }
 }
 

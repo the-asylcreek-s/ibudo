@@ -43,8 +43,9 @@ final class FilePreviewPaneViewTests: XCTestCase {
     )
 
     XCTAssertEqual(
-      view.textPresentation.sourceLocation,
-      try LocalFileLocation(path: "/workspace/docs/index.md", rootPath: "/workspace")
+      view.textPresentation.source,
+      FilePreviewMarkdownSource(
+        local: try LocalFileLocation(path: "/workspace/docs/index.md", rootPath: "/workspace"))
     )
   }
 
@@ -113,13 +114,13 @@ final class FilePreviewPaneViewTests: XCTestCase {
   }
 
   func testRenderedMarkdownContentCacheSeparatesLocalSourceURLs() throws {
-    var parsedSources: [LocalFileLocation?] = []
+    var parsedSources: [FilePreviewMarkdownSource?] = []
     let markdown = "[Link](child.md)"
     let firstSource = URL(fileURLWithPath: "/workspace/docs/one.md")
     let secondSource = URL(fileURLWithPath: "/workspace/notes/two.md")
-    let cache = FilePreviewRenderedMarkdownContentCache(limit: 3) { markdown, sourceLocation in
-      parsedSources.append(sourceLocation)
-      return FilePreviewRenderedMarkdownContent(markdown: markdown, sourceLocation: sourceLocation)
+    let cache = FilePreviewRenderedMarkdownContentCache(limit: 3) { markdown, source in
+      parsedSources.append(source)
+      return FilePreviewRenderedMarkdownContent(markdown: markdown, source: source)
     }
 
     XCTAssertNotNil(cache.content(for: markdown, sourceURL: firstSource))
@@ -129,8 +130,8 @@ final class FilePreviewPaneViewTests: XCTestCase {
     XCTAssertEqual(
       parsedSources,
       [
-        try LocalFileLocation(path: firstSource.path),
-        try LocalFileLocation(path: secondSource.path),
+        FilePreviewMarkdownSource(local: try LocalFileLocation(path: firstSource.path)),
+        FilePreviewMarkdownSource(local: try LocalFileLocation(path: secondSource.path)),
       ])
   }
 

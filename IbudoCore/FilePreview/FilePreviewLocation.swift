@@ -10,6 +10,13 @@ public struct RemoteFileLocation: Sendable, Codable, Equatable, Hashable {
 
   public var sourceLabel: String { sourceName ?? launchIdentity.displayLabel }
 
+  /// Another file on the same host, through the same pane, connection and root.
+  public func sibling(at path: String) -> RemoteFileLocation? {
+    try? RemoteFileLocation(
+      sourcePaneContentID: sourcePaneContentID, launchIdentity: launchIdentity,
+      rootPath: rootPath, path: path, sourceName: sourceName)
+  }
+
   public func reconnecting(
     sourcePaneContentID: PaneContentID, launchIdentity: SSHPaneLaunchIdentity, rootPath: String
   ) -> RemoteFileLocation? {

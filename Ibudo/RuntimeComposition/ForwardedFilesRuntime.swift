@@ -22,7 +22,7 @@ final class ForwardedFilesRuntime {
   static let previewMethods: Set<String> = ["files.stat", "files.read"]
   static let previewActionIDs: Set<ActionID> = [
     "file_preview.open", "file_preview.refresh", "file_preview.copy_path",
-    "file_preview.copy_selection",
+    "file_preview.copy_selection", "file_preview.open_remote_sibling",
   ]
   static let unavailable = ActionUnavailable(
     reason: "Files are unavailable on the owning server.",
@@ -537,7 +537,15 @@ final class ForwardedFilesRuntime {
       copySelection: external.copySelection,
       localActionAvailability: external.localActionAvailability,
       revealInFinder: external.reveal,
-      openExternally: external.open)
+      openExternally: external.open,
+      openRemoteSibling: { [weak self] target, path, context in
+        // The host comes from the clicked pane's own location; the payload only names a path.
+        guard let self,
+          let sibling = previews.model(for: PaneContentID(target.paneID))?.context.location.remote?
+            .sibling(at: path)
+        else { return .unavailable(Self.unavailable) }
+        return openSSHFilePreview(sibling, context: context)
+      })
   }
 }
 

@@ -35,6 +35,9 @@ public struct FilePreviewActionHandlers: Sendable {
   public let openExternallyAvailability: ActionAvailabilityEvaluator
   public let openExternally:
     @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
+  public let openRemoteSiblingAvailability: ActionAvailabilityEvaluator
+  public let openRemoteSibling:
+    @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
 
   public init(
     availability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
@@ -62,7 +65,16 @@ public struct FilePreviewActionHandlers: Sendable {
       FilePreviewActionResult,
     openExternally:
       @escaping @MainActor @Sendable (FilePreviewPaneActionTarget) ->
-      FilePreviewActionResult
+      FilePreviewActionResult,
+    openRemoteSibling:
+      @escaping @MainActor @Sendable (
+        FilePreviewPaneActionTarget, String, ActionContextSnapshot
+      ) -> FilePreviewActionResult = { _, _, _ in
+        .unavailable(
+          ActionUnavailable(
+            reason: "File preview runtime is not available.",
+            diagnosticCode: "missing_file_preview_runtime"))
+      }
   ) {
     self.chooseLocalFileAvailability = availability
     self.chooseLocalFile = { request, context in
@@ -133,6 +145,24 @@ public struct FilePreviewActionHandlers: Sendable {
     self.openExternallyAvailability = localAvailability
     self.openExternally = { request, context in
       Self.dispatchTargeted(request, context, openExternally)
+    }
+
+    self.openRemoteSiblingAvailability = Self.previewPaneAvailability
+    self.openRemoteSibling = { request, context in
+      guard case .string(let path) = request.payload["path"], !path.isEmpty else {
+        return .failed(
+          Self.failure(
+            request.id, "File preview location is invalid.", "invalid_file_preview_location"))
+      }
+      guard let target = Self.target(for: request, context: context) else {
+        return .unavailable(Self.missingPreviewPane())
+      }
+      guard Thread.isMainThread else {
+        return .failed(Self.offMainThreadFailure(request.id))
+      }
+      return Self.dispatch(
+        request.id,
+        MainActor.assumeIsolated { openRemoteSibling(target, path, context) })
     }
   }
 

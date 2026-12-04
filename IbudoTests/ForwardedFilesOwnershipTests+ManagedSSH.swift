@@ -383,6 +383,78 @@ extension ForwardedFilesOwnershipTests {
       .unavailable(ComposerCommentActionHandlers.missingSource))
   }
 
+  func testRemoteMarkdownSiblingLinkOpensOnTheSameOwnerHostAndRejectsOtherPaths() async throws {
+    let (owner, ssh, _) = try nestedToolOwner(reportsCWD: true, extraMutations: 2)
+    let (_, graph) = try await makeRuntime(
+      owner: owner,
+      methods: Self.fileMethods.union(ServerComposerService.methods)
+        .union(CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods))
+    let tab = graph.workspaceStore.selectedTabStore.selectedTabID
+    let pane = try XCTUnwrap(graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first)
+    let launch = try XCTUnwrap(pane.sshTerminalContext?.launchIdentity)
+    let root = "/srv/app"
+    let location = try RemoteFileLocation(
+      sourcePaneContentID: pane.id, launchIdentity: launch, rootPath: root, path: root + "/a.md")
+    let target = ResolvedTerminalContextSnapshot(
+      workspaceID: graph.workspaceStore.selectedWorkspaceID, workspaceTabID: tab,
+      paneContentID: pane.id, paneKind: .sshTerminal, resolvedAt: Date(),
+      remoteConnectionGeneration: .init(),
+      remoteCapabilitySessionID: OwnerPaneService.helperID,
+      remoteCWD: RemoteLocation(authority: launch.address, path: root, trust: .reported),
+      cwdSource: .sshRemote
+    ).contextTarget
+    let comment = try ComposerSourceComment(
+      id: .init("owner-ssh-sibling"), location: .remote(location),
+      lineRange: .init(startLine: 1, endLine: 1), selectedText: "owner preview",
+      commentText: "Note", remoteTarget: target)
+    try await SharedComposerComments(
+      service: ServerComposerService(client: .init(transport: owner), identity: owner.identity)
+    ).add(comment, tabID: tab)
+    try await waitForFiles {
+      graph.terminalRuntimeRegistry.sshRemoteCWDSnapshot(for: pane.id)?.location.path == root
+        && graph.composerProjection(for: tab)?.composerDraft.sourceComments == [comment]
+    }
+    await ssh.allowCapturedFileReads(root: root)
+    XCTAssertEqual(graph.openComposerSourceComment(comment.id, tabID: tab), .updated)
+    let markdown = try XCTUnwrap(
+      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first {
+        $0.filePreviewContext?.location == .remote(location)
+      })
+    try await waitForFiles {
+      graph.files.previews.model(for: markdown.id)?.hasLoadedContent == true
+    }
+
+    func openSibling(_ path: String) -> ActionDispatchResult {
+      graph.dispatch(
+        ActionRequest(
+          id: "file_preview.open_remote_sibling",
+          payload: ["pane_id": .string(markdown.id.rawValue), "path": .string(path)]))
+    }
+    let sibling = try RemoteFileLocation(
+      sourcePaneContentID: pane.id, launchIdentity: launch, rootPath: root,
+      path: root + "/docs/b.md")
+    guard case .succeeded = openSibling(sibling.path) else {
+      return XCTFail("Sibling link did not open")
+    }
+    try await waitForFiles {
+      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.contains {
+        $0.filePreviewContext?.location == .remote(sibling)
+      } == true
+    }
+    var reads: [String] = []
+    for _ in 0..<100 where !reads.contains("fs.read:" + sibling.path) {
+      try await Task.sleep(for: .milliseconds(50))
+      reads = await ssh.fileRequests
+    }
+    XCTAssertTrue(reads.contains("fs.read:" + sibling.path), "\(reads)")
+
+    let before = graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.count
+    for path in ["/etc/passwd", root + "/../etc/passwd", "docs/relative.md"] {
+      if case .succeeded = openSibling(path) { XCTFail("Opened \(path)") }
+    }
+    XCTAssertEqual(graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.count, before)
+  }
+
   func testForwardedManagedSSHGitRetargetsAndRunsThroughOwner() async throws {
     let identity = ServerIdentity(serverID: "remote-owner", epoch: "remote-epoch")
     let connection = ServerSSHGitConnection(
