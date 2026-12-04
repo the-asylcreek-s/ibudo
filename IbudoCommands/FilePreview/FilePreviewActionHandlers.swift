@@ -35,6 +35,8 @@ public struct FilePreviewActionHandlers: Sendable {
   public let openExternallyAvailability: ActionAvailabilityEvaluator
   public let openExternally:
     @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
+  public let downloadAvailability: ActionAvailabilityEvaluator
+  public let download: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
 
   public init(
     availability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
@@ -62,7 +64,23 @@ public struct FilePreviewActionHandlers: Sendable {
       FilePreviewActionResult,
     openExternally:
       @escaping @MainActor @Sendable (FilePreviewPaneActionTarget) ->
-      FilePreviewActionResult
+      FilePreviewActionResult,
+    downloadAvailability:
+      @escaping @MainActor @Sendable (FilePreviewPaneActionTarget) ->
+      ActionAvailability = { _ in
+        .unavailable(
+          ActionUnavailable(
+            reason: "File preview runtime is not available.",
+            diagnosticCode: "missing_file_preview_runtime"))
+      },
+    download:
+      @escaping @MainActor @Sendable (FilePreviewPaneActionTarget) ->
+      FilePreviewActionResult = { _ in
+        .unavailable(
+          ActionUnavailable(
+            reason: "File preview runtime is not available.",
+            diagnosticCode: "missing_file_preview_runtime"))
+      }
   ) {
     self.chooseLocalFileAvailability = availability
     self.chooseLocalFile = { request, context in
@@ -133,6 +151,17 @@ public struct FilePreviewActionHandlers: Sendable {
     self.openExternallyAvailability = localAvailability
     self.openExternally = { request, context in
       Self.dispatchTargeted(request, context, openExternally)
+    }
+
+    self.downloadAvailability = { request, context in
+      guard let target = Self.target(for: request, context: context) else {
+        return .unavailable(Self.missingPreviewPane())
+      }
+      guard Thread.isMainThread else { return .unavailable(Self.offMainThreadUnavailable()) }
+      return MainActor.assumeIsolated { downloadAvailability(target) }
+    }
+    self.download = { request, context in
+      Self.dispatchTargeted(request, context, download)
     }
   }
 

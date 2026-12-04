@@ -94,6 +94,10 @@
                       "description" : "Copy Preview Selection"
                     },
                     {
+                      "const" : "file_preview.download",
+                      "description" : "Download Preview File"
+                    },
+                    {
                       "const" : "file_preview.open_externally",
                       "description" : "Open Preview Externally"
                     },
@@ -1118,6 +1122,35 @@
                         "items" : [
                           {
                             "const" : "file_preview.copy_selection"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "pane_id" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "file_preview.download"
                           }
                         ],
                         "minItems" : 1
@@ -6212,6 +6245,10 @@
                         {
                           "const" : "file_preview.copy_selection",
                           "description" : "Copy Preview Selection"
+                        },
+                        {
+                          "const" : "file_preview.download",
+                          "description" : "Download Preview File"
                         },
                         {
                           "const" : "file_preview.open",

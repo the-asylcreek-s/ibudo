@@ -181,6 +181,7 @@ struct BuiltInActionCatalogSwiftPMTests {
       "file_preview.copy_selection",
       "file_preview.reveal_in_finder",
       "file_preview.open_externally",
+      "file_preview.download",
     ] as [ActionID] {
       let descriptor = try #require(registry.descriptor(for: actionID))
 
