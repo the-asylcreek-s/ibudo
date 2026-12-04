@@ -467,6 +467,7 @@ targets:
           - Commands/WorkspaceTabActionTests.swift
           - ComposerRemoteCommentRuntimeTests.swift
           - ComposerSendNotificationTests.swift
+          - FilePreviewDownloadServiceTests.swift
           - ComposerSourceCommentRuntimeTests.swift
           - ComposerSourceCommentSummaryRuntimeTests.swift
           - ComposerSourceCommentRuntimeTestSupport.swift
@@ -922,6 +923,7 @@ targets:
       - IbudoTests/GitHubCreatePullRequestFormStateTests.swift
       - IbudoTests/ComposerRemoteCommentRuntimeTests.swift
       - IbudoTests/ComposerSendNotificationTests.swift
+      - IbudoTests/FilePreviewDownloadServiceTests.swift
       - IbudoTests/ComposerSourceCommentRuntimeTests.swift
       - IbudoTests/ComposerSourceCommentSummaryRuntimeTests.swift
       - IbudoTests/ComposerSourceCommentRuntimeTestSupport.swift
