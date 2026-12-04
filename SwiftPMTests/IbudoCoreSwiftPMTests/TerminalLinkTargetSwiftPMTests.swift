@@ -22,22 +22,40 @@ struct TerminalLinkTargetSwiftPMTests {
     #expect(TerminalLinkTarget(text) == .file(path: path, line: line, column: column))
   }
 
-  @Test
-  func fileURLForThisHostIsAFile() {
-    #expect(
-      TerminalLinkTarget("file:///tmp/a%20b.txt") == .file(path: "/tmp/a b.txt", line: nil, column: nil))
-    #expect(
-      TerminalLinkTarget("file://localhost/tmp/a.txt") == .file(path: "/tmp/a.txt", line: nil, column: nil))
+  @Test(
+    arguments: [
+      ("file:///tmp/a%20b.txt", "/tmp/a b.txt", nil),
+      ("file:/tmp/a.txt", "/tmp/a.txt", nil),
+      ("FILE:///tmp/a.txt", "/tmp/a.txt", nil),
+      ("file://localhost/tmp/a.txt", "/tmp/a.txt", nil),
+      // `ls --hyperlink` and ripgrep print the machine's own hostname.
+      ("file://some-host.local/tmp/a.txt", "/tmp/a.txt", nil),
+      ("file:///tmp/a.txt:42", "/tmp/a.txt", 42),
+    ])
+  func fileURLsAreFilesOnThePanesHost(text: String, path: String, line: Int?) {
+    #expect(TerminalLinkTarget(text) == .file(path: path, line: line, column: nil))
   }
 
-  @Test
-  func fileURLForAnotherHostIsExternal() {
-    #expect(TerminalLinkTarget("file://other/tmp/a.txt") == .external("file://other/tmp/a.txt"))
+  @Test(arguments: ["file:", "file://host", "file:relative.txt"])
+  func fileURLsWithoutAnAbsolutePathAreExternal(text: String) {
+    #expect(TerminalLinkTarget(text) == .external(text))
   }
 
-  @Test(arguments: ["http://example.com/a", "https://example.com:8080/a", "mailto:a@b.c", "ssh://host/x"])
+  @Test(
+    arguments: [
+      "http://example.com/a", "https://example.com:8080/a", "HTTPS://example.com", "ftp://host/x",
+      "git://host/x", "ssh://host/x", "ipfs://cid", "ipns://name", "gemini://host", "gopher://host",
+      "mailto:a@b.c", "MAILTO:a@b.c", "ssh:host", "tel:5551234", "magnet:?xt=urn:btih:abc",
+      "news:comp.lang.swift",
+    ])
   func urlsAreExternal(text: String) {
     #expect(TerminalLinkTarget(text) == .external(text))
+  }
+
+  @Test
+  func nameColonNumberStaysAFile() {
+    #expect(TerminalLinkTarget("foo:42") == .file(path: "foo", line: 42, column: nil))
+    #expect(TerminalLinkTarget("tel.txt:7") == .file(path: "tel.txt", line: 7, column: nil))
   }
 
   @Test(arguments: ["", "a\u{7}b", ":42"])

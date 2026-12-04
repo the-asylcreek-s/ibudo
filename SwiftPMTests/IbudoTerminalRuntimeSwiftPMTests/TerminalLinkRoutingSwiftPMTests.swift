@@ -46,7 +46,7 @@ struct TerminalLinkRoutingSwiftPMTests {
       recorder.opened.append((PaneContentID("unexpected"), ""))
       return true
     }
-    for url in ["https://example.com/a", "mailto:a@b.c", "file://other-host/x"] {
+    for url in ["https://example.com/a", "mailto:a@b.c", "tel:5551234"] {
       adapter.openTerminalLink(url, in: pane, ghosttyFile: false)
     }
     #expect(recorder.opened.isEmpty)
