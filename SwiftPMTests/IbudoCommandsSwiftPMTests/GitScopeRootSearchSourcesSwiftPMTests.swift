@@ -98,3 +98,15 @@ struct GitScopeRootSearchSourcesSwiftPMTests {
     #expect(historyRow.primaryAction.unavailableReason == "Mutation pending.")
   }
 }
+
+struct RootSearchActionAvailabilitySwiftPMTests {
+  @Test
+  func hiddenActionsStayOutOfTheActionsList() {
+    let reason = ActionUnavailable(reason: "Not here.", diagnosticCode: "x")
+    let refused = RootSearchAction(title: "A", actionID: "a", availability: .unavailable(reason))
+    let hidden = RootSearchAction(title: "B", actionID: "b", availability: .hidden(reason))
+
+    #expect(refused.isListed && refused.unavailableReason == "Not here.")
+    #expect(!hidden.enabled && !hidden.isListed && hidden.unavailableReason == nil)
+  }
+}

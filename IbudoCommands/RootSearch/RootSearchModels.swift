@@ -131,10 +131,13 @@ public struct RootSearchAction: Equatable, Sendable {
     switch availability {
     case .available:
       self.init(title: title, actionID: actionID, payload: payload, enabled: true)
-    case .unavailable(let unavailable), .hidden(let unavailable):
+    case .unavailable(let unavailable):
       self.init(
         title: title, actionID: actionID, payload: payload, enabled: false,
         unavailableReason: unavailable.reason)
+    case .hidden:
+      // Hidden means the action does not apply here, so it stays out of the ⌘K list.
+      self.init(title: title, actionID: actionID, payload: payload, enabled: false)
     }
   }
 
