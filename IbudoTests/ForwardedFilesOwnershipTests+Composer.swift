@@ -374,6 +374,27 @@ extension ForwardedFilesOwnershipTests {
       viewer.actionDispatcher.availability(request, context: graph.actionContext()), .available)
   }
 
+  func testForwardedComposerAppliesOwnerCommentEditKeepingIDAndPosition() async throws {
+    let owner = FilesOwnerFixture(replies: [
+      .layout("remote", .init(rows: try SessionRestoreFixture.validTwoTabRows()))
+    ])
+    let (_, graph) = try await makeRuntime(owner: owner, methods: ServerComposerService.methods)
+    let store = graph.workspaceStore.selectedTabStore
+    let tabID = store.selectedTabID
+    let first = try composerComment(id: "first", text: "One")
+    let second = try composerComment(id: "second", text: "Two")
+    let comments = SharedComposerComments(service: composerService(owner))
+    try await comments.add(first, tabID: tabID)
+    try await comments.add(second, tabID: tabID)
+    try await waitForFiles { self.composerDraft(graph.workspaceStore).sourceComments == [first, second] }
+
+    try await comments.update(id: first.id, commentText: "Edited", tabID: tabID)
+    let edited = try first.updatingCommentText("Edited")
+    try await waitForFiles { self.composerDraft(graph.workspaceStore).sourceComments == [edited, second] }
+    let updates = await owner.composerUpdates
+    XCTAssertEqual(updates, [["first", "Edited"]])
+  }
+
   func testForwardedComposerDropsListReplyAfterSwitchAndCancelsOnRetire() async throws {
     let owner = FilesOwnerFixture(replies: [
       .layout("remote", .init(rows: try Self.workspaceRows()))

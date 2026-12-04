@@ -281,6 +281,16 @@ extension ForwardedFilesOwnershipTests {
       ownerRuntime.workspaceTabStore.selectedTabComposerState?.composerDraft.sourceComments == [comment]
         && graph.composerProjection(for: tabID)?.composerDraft.sourceComments == [comment]
     }
+    let edited = await graph.files.commentBridge.actions.update(.init(
+      workspaceTabID: tabID, paneContentID: preview.id, location: .remote(location),
+      remoteTarget: target, previewRequestID: model.currentRequestID,
+      commentID: comment.id, commentText: "Edited"))
+    XCTAssertEqual(edited, .updated)
+    let editedComment = try comment.updatingCommentText("Edited")
+    try await waitForFiles {
+      ownerRuntime.workspaceTabStore.selectedTabComposerState?.composerDraft.sourceComments == [editedComment]
+        && graph.composerProjection(for: tabID)?.composerDraft.sourceComments == [editedComment]
+    }
 
     await ssh.removePreviewFile(path)
     await ssh.reportFileSearchCWD("/srv/next")

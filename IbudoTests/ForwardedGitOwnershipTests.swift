@@ -402,6 +402,13 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
     XCTAssertEqual(comment.selectedText, "only-on-\(fixture.owner.serverID)")
     let store = graph.workspaceStore.selectedTabStore
     _ = store.addComposerSourceComment(comment, for: tabID)
+    let edited = await session.mutate(.update(comment.id, "Edited owner review"))
+    XCTAssertEqual(edited, .updated)
+    let ownerUpdates = await fixture.remote.composerUpdates
+    XCTAssertEqual(ownerUpdates, [[comment.id.rawValue, "Edited owner review"]])
+    let viewerUpdates = await fixture.local.composerUpdates
+    XCTAssertTrue(viewerUpdates.isEmpty)
+    XCTAssertEqual(store.selectedTabComposerState?.composerDraft.sourceComments.first?.commentText, "Review owner diff")
     let viewerCallsBeforeReveal = await fixture.local.gitRequests
     let ownerCallsBeforeReveal = await fixture.remote.gitRequests
     XCTAssertEqual(graph.openComposerSourceComment(comment.id, tabID: tabID), .updated)
