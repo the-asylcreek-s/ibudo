@@ -111,6 +111,17 @@ struct FileSearchPolicySwiftPMTests {
   }
 
   @Test
+  func multiWordQueriesScoreByWordsWhenThePathSpellsThePhrase() throws {
+    let record = try FileSearchRecord(
+      rootPath: "/tmp/project", absolutePath: "/tmp/project/My Project/foo/bar.swift", kind: .file)
+    func score(_ text: String) -> Int {
+      FileSearchPolicy.score(record: record, query: FileSearchQuery(rawText: text))
+    }
+
+    #expect(score("my bar") == (score("my") + score("bar")) / 2)
+  }
+
+  @Test
   func visibleRecordsFollowHiddenAndStaticNoiseQueryFlags() throws {
     let records = try [
       FileSearchRecord(rootPath: "/tmp/project", absolutePath: "/tmp/project/README.md", kind: .file),

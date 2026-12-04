@@ -20,7 +20,7 @@ public enum RootSearchFuzzy {
     var total = 0
     var ranges: [RootSearchMatchRange] = []
     for word in words {
-      guard let match = matchPhrase(query: word, row: row) else { return nil }
+      guard let match = matchPhrase(query: word, row: row, isWord: true) else { return nil }
       total += match.score + (row.searchableTitle.contains(word) ? titleWordBonus : 0)
       ranges += match.ranges
     }
@@ -29,7 +29,9 @@ public enum RootSearchFuzzy {
 
   private static let titleWordBonus = 50
 
-  private static func matchPhrase(query: String, row: RootSearchRow) -> RootSearchMatch? {
+  private static func matchPhrase(query: String, row: RootSearchRow, isWord: Bool = false)
+    -> RootSearchMatch?
+  {
     let title = row.searchableTitle
     let action = row.searchableActionID
     if title == query {
@@ -56,12 +58,16 @@ public enum RootSearchFuzzy {
     if isSubsequence(query, of: title) || acronym(title).hasPrefix(query) {
       return RootSearchMatch(score: 500, ranges: subsequenceRanges(query: query, in: title))
     }
-    // Shared ID prefixes such as `workspace_tab.` make loose subsequences common.
-    if isSubsequence(query, of: action) {
+    // Shared ID prefixes such as `workspace_tab.` make loose subsequences common, and short words
+    // spell themselves inside long IDs, so a single word of a multi-word query skips this tier.
+    if !isWord, isSubsequence(query, of: action) {
       return RootSearchMatch(score: 400, ranges: [])
     }
     // Only file rows have a path subtitle; command subtitles are labels, not text to spell out.
-    if row.kind == .file, let path = row.subtitle?.lowercased(), isSubsequence(query, of: path) {
+    // A space in the path could spell a multi-word query, which is scored by its words instead.
+    if row.kind == .file, !query.contains(where: \.isWhitespace),
+      let path = row.subtitle?.lowercased(), isSubsequence(query, of: path)
+    {
       return RootSearchMatch(score: 300, ranges: [])
     }
     return nil

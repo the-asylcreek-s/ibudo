@@ -64,4 +64,20 @@ struct RootSearchMultiTokenSwiftPMTests {
       actionID: "x.copy", title: "Copy", subtitle: "Diagnostics")
     #expect(ids("dgnstc", rows: [row]).isEmpty)
   }
+
+  /// A path with a space can spell a multi-word query letter by letter; that loose match must not
+  /// stand in for matching the words.
+  @Test
+  func multiWordQueriesAreScoredByWordsEvenWhenThePathSpellsThem() {
+    let row = RootSearchRowFixture.file("My Project/foo/bar.swift")
+    #expect((RootSearchFuzzy.score(query: "my bar", row: row) ?? 0) >= 700)
+  }
+
+  /// Short words spell themselves inside long action IDs, so words skip the action-ID subsequence.
+  @Test
+  func wordsDoNotMatchThroughActionIDSubsequences() {
+    let row = RootSearchRowFixture.action(actionID: "settings.open_preferences", title: "Open Settings")
+    #expect(RootSearchFuzzy.score(query: "sp se", row: row) == nil)
+    #expect(RootSearchFuzzy.score(query: "open pref", row: row) != nil)
+  }
 }
