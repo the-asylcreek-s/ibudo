@@ -115,6 +115,26 @@ final class CommandPaletteOverlayTests: XCTestCase {
     XCTAssertFalse(model.showsTrailingPill)
   }
 
+  func testActionsAffordanceShowsWhenEverySecondaryActionIsDisabledWithAReason() {
+    let row = RootSearchRowFixture.action(
+      secondaryActions: [
+        RootSearchAction(
+          title: "Drop", actionID: "git.drop_stash", enabled: false, unavailableReason: "Pending."),
+        RootSearchAction(title: "Hidden", actionID: "git.hidden", enabled: false),
+      ])
+    let model = CommandPaletteRenderModel(
+      sections: [RootSearchSection(title: "Git", rows: [row])], selectedIndex: 0, feedback: nil)
+    XCTAssertTrue(model.showsActionsAffordance)
+
+    let hiddenOnly = RootSearchRowFixture.action(
+      secondaryActions: [RootSearchAction(title: "Hidden", actionID: "git.hidden", enabled: false)])
+    XCTAssertFalse(
+      CommandPaletteRenderModel(
+        sections: [RootSearchSection(title: "Git", rows: [hiddenOnly])], selectedIndex: 0,
+        feedback: nil
+      ).showsActionsAffordance)
+  }
+
   func testEnabledPrimaryShowsTrailingPill() {
     let model = CommandPaletteRenderModel(
       sections: [RootSearchSection(title: "System", rows: [RootSearchRowFixture.action(secondaryActions: [])])],

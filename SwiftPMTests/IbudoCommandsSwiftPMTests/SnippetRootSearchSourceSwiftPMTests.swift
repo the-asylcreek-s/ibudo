@@ -5,6 +5,17 @@ import Testing
 
 struct SnippetRootSearchSourceSwiftPMTests {
   @Test
+  func editRefusalDisablesEditAndCarriesItsReason() throws {
+    let refusal = ActionUnavailable(reason: "Update the server.", diagnosticCode: "x")
+    let row = try #require(
+      SnippetRootSearchSource(snippets: [try Self.snippet()], editRefusal: refusal)
+        .rows(context: .empty).first)
+    let edit = try #require(row.secondaryActions.first { $0.actionID == "snippet.edit" })
+    #expect(!edit.enabled)
+    #expect(edit.unavailableReason == "Update the server.")
+  }
+
+  @Test
   func snippetsBecomeRowsWithPasteCopyAndEditActions() throws {
     let source = SnippetRootSearchSource(snippets: [try Self.snippet()])
 

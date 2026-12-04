@@ -17,6 +17,7 @@ struct ComposerCommentPaletteSwiftPMTests {
     #expect(row.kind == .comment)
     #expect(row.primaryAction.actionID == "composer.comment.open")
     #expect(!row.primaryAction.enabled)
+    #expect(row.primaryAction.unavailableReason == "Comment source is no longer available.")
     #expect(row.secondaryActions.map(\.actionID) == ["composer.comment.delete"])
     #expect(row.secondaryActions[0].enabled)
     #expect(row.primaryAction.payload == ["workspace_tab_id": .string("tab-a"), "comment_id": .string("comment")])

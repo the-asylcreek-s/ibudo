@@ -196,6 +196,12 @@ struct GitBranchRootSearchSourceSwiftPMTests {
       let action = try #require(rows.first { $0.title == title }).primaryAction
       #expect(!action.enabled && action.actionID == nil)
     }
+    let reasons = Dictionary(
+      uniqueKeysWithValues: rows.map { ($0.title, $0.primaryAction.unavailableReason) })
+    #expect(reasons["main"] == "This is the current branch.")
+    #expect(reasons["occupied"] == "Checked out in another worktree: occupied.")
+    #expect(reasons["origin/main"] == "The local branch main is already checked out.")
+    #expect(reasons["topic"] == .some(nil))
   }
 
   @Test
@@ -212,11 +218,14 @@ struct GitBranchRootSearchSourceSwiftPMTests {
 
     let row = try #require(source.rows(context: context()).first)
 
-    #expect(row.primaryAction.actionID == nil)
+    #expect(row.primaryAction.actionID == "git.switch_branch")
     #expect(row.primaryAction.enabled == false)
+    #expect(row.primaryAction.unavailableReason == GitBranchActionHandlers.mutationPending().reason)
     #expect(row.secondaryActions.count == 1)
     #expect(row.secondaryActions.first?.actionID == "git.delete_branch")
     #expect(row.secondaryActions.first?.enabled == false)
+    #expect(
+      row.secondaryActions.first?.unavailableReason == GitBranchActionHandlers.mutationPending().reason)
   }
 
   @Test

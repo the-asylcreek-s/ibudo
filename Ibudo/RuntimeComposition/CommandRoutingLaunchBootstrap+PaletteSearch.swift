@@ -128,18 +128,22 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     var rows = workspaceSwitcherRows() + remoteServerRows() + actionSource.rows(context: context)
     if panels.supports(ForwardedWorkspacePanels.snippetReadMethods) {
       rows += SnippetRootSearchSource(
-        snippets: panels.snippets.snippets, allowsEdit: panels.actionRefusal("snippet.edit") == nil
+        snippets: panels.snippets.snippets, editRefusal: panels.actionRefusal("snippet.edit")
       ).rows(context: context)
     }
     if panels.supports(ForwardedWorkspacePanels.profileListMethods),
       case .loaded(let snapshot) = panels.profiles.snapshot
     {
-      func allows(_ id: ActionID) -> Bool {
-        graph.actionRegistry.contains(id: id) && graph.actionRefusal(id) == nil
+      func refusal(_ id: ActionID) -> ActionUnavailable? {
+        guard graph.actionRegistry.contains(id: id) else {
+          return ActionUnavailable(
+            reason: "Not available on this server.", diagnosticCode: "remote_workspace_unsupported")
+        }
+        return graph.actionRefusal(id)
       }
       rows += SSHProfileRootSearchSource(
-        profiles: snapshot.validProfiles, allowsConnect: allows("ssh.connect_profile"),
-        allowsEdit: allows("ssh.edit_profile"), allowsDelete: allows("ssh.delete_profile")
+        profiles: snapshot.validProfiles, connectRefusal: refusal("ssh.connect_profile"),
+        editRefusal: refusal("ssh.edit_profile"), deleteRefusal: refusal("ssh.delete_profile")
       ).rows(context: context)
     }
     if graph.actionRefusal("composer.toggle") == nil,

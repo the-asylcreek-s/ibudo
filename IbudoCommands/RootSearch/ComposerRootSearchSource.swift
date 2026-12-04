@@ -9,6 +9,7 @@ public struct ComposerRootSearchSource: Sendable {
   ) -> [RootSearchRow] {
     guard context.capturedActionContext.workspaceTab?.id == tabID else { return [] }
     return comments.map { comment in
+      let available = sourceAvailable(comment)
       let payload: [String: ActionPayload] = [
         "workspace_tab_id": .string(tabID.rawValue), "comment_id": .string(comment.id.rawValue),
       ]
@@ -19,7 +20,8 @@ public struct ComposerRootSearchSource: Sendable {
         context: .workspaceTab,
         primaryAction: RootSearchAction(
           title: "Open Source", actionID: "composer.comment.open", payload: payload,
-          enabled: sourceAvailable(comment)),
+          enabled: available,
+          unavailableReason: available ? nil : "Comment source is no longer available."),
         secondaryActions: [RootSearchAction(
           title: "Delete Comment", actionID: "composer.comment.delete", payload: payload, enabled: true)],
         searchableText: "\(comment.location.path) \(comment.lineRange.label)")

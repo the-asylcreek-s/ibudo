@@ -42,7 +42,7 @@ public struct GitStashRootSearchSource: Sendable {
     func action(_ title: String, _ id: ActionID) -> RootSearchAction {
       RootSearchAction(
         title: title, actionID: id, payload: payload,
-        enabled: availability(ActionRequest(id: id, payload: payload), context) == .available)
+        availability: availability(ActionRequest(id: id, payload: payload), context))
     }
     return RootSearchRow(
       id: "git-stash:\(repositoryID.root):\(entry.ref)", kind: .gitStash,

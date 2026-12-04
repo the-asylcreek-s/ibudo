@@ -3,18 +3,19 @@ import IbudoCore
 
 public struct SSHProfileRootSearchSource: Sendable {
   private let profiles: [SSHProfile]
-  private let allowsConnect: Bool
-  private let allowsEdit: Bool
-  private let allowsDelete: Bool
+  private let connectRefusal: ActionUnavailable?
+  private let editRefusal: ActionUnavailable?
+  private let deleteRefusal: ActionUnavailable?
 
+  /// A refusal disables the action and carries its reason onto the row.
   public init(
-    profiles: [SSHProfile], allowsConnect: Bool = true, allowsEdit: Bool = true,
-    allowsDelete: Bool = true
+    profiles: [SSHProfile], connectRefusal: ActionUnavailable? = nil,
+    editRefusal: ActionUnavailable? = nil, deleteRefusal: ActionUnavailable? = nil
   ) {
     self.profiles = profiles
-    self.allowsConnect = allowsConnect
-    self.allowsEdit = allowsEdit
-    self.allowsDelete = allowsDelete
+    self.connectRefusal = connectRefusal
+    self.editRefusal = editRefusal
+    self.deleteRefusal = deleteRefusal
   }
 
   public func rows(context: RootSearchContext) -> [RootSearchRow] {
@@ -36,18 +37,18 @@ public struct SSHProfileRootSearchSource: Sendable {
           title: "Connect",
           actionID: "ssh.connect_profile",
           payload: ["profile_id": .string(profile.id.uuidString)],
-          enabled: allowsConnect
+          refusal: connectRefusal
         ),
         secondaryActions: [
           RootSearchAction(
             title: "Edit", actionID: "ssh.edit_profile",
-            payload: ["profile_id": .string(profile.id.uuidString)], enabled: allowsEdit),
+            payload: ["profile_id": .string(profile.id.uuidString)], refusal: editRefusal),
           RootSearchAction(
             title: "Delete", actionID: "ssh.delete_profile",
             payload: [
               "profile_id": .string(profile.id.uuidString),
               "expected_revision": .string(String(profile.profileRevision)),
-            ], enabled: allowsDelete),
+            ], refusal: deleteRefusal),
         ],
         searchableText: searchableValues(for: searchProjection)
           + (profile.port.map { " \($0)" } ?? "") + " \(actionVocabulary)"

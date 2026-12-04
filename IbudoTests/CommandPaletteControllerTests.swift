@@ -73,7 +73,7 @@ final class CommandPaletteControllerTests: XCTestCase {
     XCTAssertFalse(controller.isActionListOpen)
     XCTAssertNil(controller.actionListRow)
     XCTAssertTrue(controller.actionListActions.isEmpty)
-    XCTAssertEqual(controller.feedback, "Actions are not available yet.")
+    XCTAssertEqual(controller.feedback, "No actions for this item.")
   }
 
   func testCommandKKeepsUnavailableFeedbackForRowWithOnlyDisabledPlaceholder() {
@@ -92,7 +92,7 @@ final class CommandPaletteControllerTests: XCTestCase {
     XCTAssertFalse(controller.isActionListOpen)
     XCTAssertNil(controller.actionListRow)
     XCTAssertTrue(controller.actionListActions.isEmpty)
-    XCTAssertEqual(controller.feedback, "Actions are not available yet.")
+    XCTAssertEqual(controller.feedback, "No actions for this item.")
   }
 
   func testCommandKDerivesSnippetActionsInExecutableOrder() {
@@ -236,7 +236,7 @@ final class CommandPaletteControllerTests: XCTestCase {
     XCTAssertTrue(controller.actionListActions.isEmpty)
     XCTAssertTrue(controller.actionListQuery.isEmpty)
     XCTAssertEqual(controller.actionListSelectedIndex, 0)
-    XCTAssertEqual(controller.feedback, "Actions are not available yet.")
+    XCTAssertEqual(controller.feedback, "No actions for this item.")
   }
 
   func testOpenAgainResetsMainStateWhenActionListIsClosed() {

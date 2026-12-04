@@ -48,7 +48,7 @@ public struct GitHistoryRootSearchSource: Sendable {
       typeLabel: RootSearchResultKind.gitCommit.typeLabel, actionID: nil, context: .gitPanel,
       primaryAction: RootSearchAction(
         title: "Open Commit Diff", actionID: id, payload: payload,
-        enabled: availability(ActionRequest(id: id, payload: payload), context) == .available),
+        availability: availability(ActionRequest(id: id, payload: payload), context)),
       secondaryActions: [],
       searchableText: [entry.hash, shortHash, entry.authorName, entry.body]
         .compactMap { $0 }.joined(separator: " "),

@@ -30,9 +30,16 @@ struct SSHProfileRootSearchSourceSwiftPMTests {
       ])
 
     let refused = try #require(
-      SSHProfileRootSearchSource(profiles: [profile], allowsEdit: false, allowsDelete: false)
-        .rows(context: .empty).first)
+      SSHProfileRootSearchSource(
+        profiles: [profile],
+        connectRefusal: ActionUnavailable(reason: "Offline.", diagnosticCode: "x"),
+        editRefusal: ActionUnavailable(reason: "Update the server.", diagnosticCode: "y"),
+        deleteRefusal: ActionUnavailable(reason: "Update the server.", diagnosticCode: "y")
+      ).rows(context: .empty).first)
+    #expect(refused.primaryAction.enabled == false)
+    #expect(refused.primaryAction.unavailableReason == "Offline.")
     #expect(refused.secondaryActions.map(\.enabled) == [false, false])
+    #expect(refused.secondaryActions.map(\.unavailableReason) == ["Update the server.", "Update the server."])
   }
 
   @Test

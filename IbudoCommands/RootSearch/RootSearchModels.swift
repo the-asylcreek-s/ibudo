@@ -94,18 +94,52 @@ public struct RootSearchAction: Equatable, Sendable {
   public let actionID: ActionID?
   public let payload: [String: ActionPayload]?
   public let enabled: Bool
+  /// Why a disabled action cannot run; shown as palette feedback instead of dispatching.
+  public let unavailableReason: String?
 
   public init(
     title: String,
     actionID: ActionID?,
     payload: [String: ActionPayload]? = nil,
-    enabled: Bool
+    enabled: Bool,
+    unavailableReason: String? = nil
   ) {
     self.title = title
     self.actionID = actionID
     self.payload = payload
     self.enabled = enabled
+    self.unavailableReason = unavailableReason
   }
+
+  /// An action disabled by a refusal keeps the refusal's reason.
+  public init(
+    title: String, actionID: ActionID, payload: [String: ActionPayload]? = nil,
+    refusal: ActionUnavailable?
+  ) {
+    self.init(
+      title: title, actionID: actionID, payload: payload, enabled: refusal == nil,
+      unavailableReason: refusal?.reason)
+  }
+
+  /// Keeps the dispatcher's refusal reason instead of reducing availability to a flag.
+  public init(
+    title: String,
+    actionID: ActionID,
+    payload: [String: ActionPayload]? = nil,
+    availability: ActionAvailability
+  ) {
+    switch availability {
+    case .available:
+      self.init(title: title, actionID: actionID, payload: payload, enabled: true)
+    case .unavailable(let unavailable), .hidden(let unavailable):
+      self.init(
+        title: title, actionID: actionID, payload: payload, enabled: false,
+        unavailableReason: unavailable.reason)
+    }
+  }
+
+  /// Whether the actions list (⌘K) shows this action: runnable, or disabled with a reason to read.
+  public var isListed: Bool { actionID != nil && (enabled || unavailableReason != nil) }
 }
 
 public struct RootSearchMatchRange: Equatable, Sendable {

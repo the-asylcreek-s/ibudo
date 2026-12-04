@@ -139,6 +139,19 @@ public struct GitBranchRootSearchSource: Sendable {
     }
   }
 
+  /// Shown as feedback when the user presses Enter on the disabled primary action.
+  private func explanation(_ reason: UnavailableReason?) -> String? {
+    switch reason {
+    case .current: "This is the current branch."
+    case .otherWorktree(let path):
+      "Checked out in another worktree: \(URL(fileURLWithPath: path).lastPathComponent)."
+    case .onCurrentBranch(let name): "The local branch \(name) is already checked out."
+    case .nameTaken:
+      "A local branch with this name exists. Use ⌘K → Checkout Branch As."
+    case nil: nil
+    }
+  }
+
   private func primaryAction(
     _ action: GitBranchPrimaryAction,
     reason: UnavailableReason?,
@@ -146,7 +159,9 @@ public struct GitBranchRootSearchSource: Sendable {
   ) -> RootSearchAction {
     switch action {
     case .unavailable:
-      unavailablePrimaryAction(title: title(reason))
+      RootSearchAction(
+        title: title(reason), actionID: nil, enabled: false,
+        unavailableReason: explanation(reason))
     case .switchLocal(let target):
       availablePrimaryAction(
         title: "Switch Branch",
@@ -178,13 +193,9 @@ public struct GitBranchRootSearchSource: Sendable {
     context: ActionContextSnapshot
   ) -> RootSearchAction {
     let request = ActionRequest(id: ActionID(actionID.rawValue), payload: payload)
-    let enabled = availability(request, context) == .available
     return RootSearchAction(
-      title: title,
-      actionID: enabled ? request.id : nil,
-      payload: payload,
-      enabled: enabled
-    )
+      title: title, actionID: request.id, payload: payload,
+      availability: availability(request, context))
   }
 
   private func unavailablePrimaryAction(title: String) -> RootSearchAction {
@@ -251,10 +262,7 @@ public struct GitBranchRootSearchSource: Sendable {
   ) -> RootSearchAction {
     let request = ActionRequest(id: ActionID(actionID.rawValue), payload: payload)
     return RootSearchAction(
-      title: title,
-      actionID: request.id,
-      payload: payload,
-      enabled: availability(request, context) == .available
-    )
+      title: title, actionID: request.id, payload: payload,
+      availability: availability(request, context))
   }
 }
