@@ -140,23 +140,4 @@ extension CommandPaletteController {
     }
     focusTransferLifecycle.transfer(context: context, handle: handle)
   }
-
-  func restoreFocusAfterFailedTransferDispatch(
-    request: ActionRequest,
-    context: ActionContextSnapshot,
-    handle: FocusRestorationHandle?,
-    focusWasRestoredBeforeDispatch: Bool
-  ) -> Bool {
-    guard transfersFocusAfterSuccessfulDispatch(request) else {
-      return false
-    }
-    if !focusWasRestoredBeforeDispatch {
-      restoreCapturedFocus(
-        context: context,
-        handle: handle,
-        reason: .commandPaletteActionCompleted
-      )
-    }
-    return true
-  }
 }

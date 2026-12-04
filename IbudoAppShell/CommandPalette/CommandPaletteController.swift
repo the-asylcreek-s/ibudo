@@ -606,14 +606,6 @@ public final class CommandPaletteController {
         focusWasRestoredBeforeDispatch: focusWasRestoredBeforeDispatch
       )
     case .unavailable(let unavailable):
-      if !unavailable.isRemoteWorkspaceRefusal, restoreFocusAfterFailedTransferDispatch(
-        request: request,
-        context: context,
-        handle: focusRestorationHandle,
-        focusWasRestoredBeforeDispatch: focusWasRestoredBeforeDispatch
-      ) {
-        return
-      }
       restoreOpenState(
         context: context,
         query: preservedQuery,
@@ -670,14 +662,6 @@ public final class CommandPaletteController {
         )
       }
     case .failed(let failure):
-      if restoreFocusAfterFailedTransferDispatch(
-        request: request,
-        context: context,
-        handle: focusRestorationHandle,
-        focusWasRestoredBeforeDispatch: focusWasRestoredBeforeDispatch
-      ) {
-        return
-      }
       restoreOpenState(
         context: context,
         query: preservedQuery,
