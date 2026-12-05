@@ -197,6 +197,51 @@ struct SSHRemoteFilesSwiftPMTests {
     }
   }
 
+  @Test
+  func resolveRequestsMayNameAPathOutsideTheirSessionRoot() throws {
+    let request = try SSHRemoteFilesRequest(method: .resolve, root: "/work", path: "/etc/alternatives/editor")
+    let object = try #require(
+      JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: Any])
+    #expect(object["method"] as? String == "fs.resolve")
+    #expect(object["root"] as? String == "/work")
+    #expect(object["path"] as? String == "/etc/alternatives/editor")
+    // Only resolve skips containment, and the path still has to be canonical.
+    #expect(throws: SSHRemoteFilesError.readFailure(.invalidPath)) {
+      try SSHRemoteFilesRequest(method: .stat, root: "/work", path: "/etc/hosts")
+    }
+    for path in ["relative", "/a/../b", "/a//b"] {
+      #expect(throws: SSHRemoteFilesError.readFailure(.invalidPath)) {
+        try SSHRemoteFilesRequest(method: .resolve, root: "/work", path: path)
+      }
+    }
+    #expect(throws: SSHRemoteFilesError.readFailure(.invalidPath)) {
+      try SSHRemoteFilesRequest(method: .resolve, root: "/work", path: "/x", offset: 0)
+    }
+  }
+
+  @Test
+  func decodesResolveAndRefusesMalformedOrOldHelperAnswers() throws {
+    let request = try SSHRemoteFilesRequest(method: .resolve, root: "/work", path: "/work/link")
+    #expect(
+      try decode(#"{"path":"/srv/target.txt","kind":"file"}"#, request: request)
+        == .resolve(path: "/srv/target.txt", kind: .file))
+    #expect(
+      try decode(#"{"path":"/srv","kind":"directory"}"#, request: request)
+        == .resolve(path: "/srv", kind: .directory))
+    for payload in [
+      #"{"path":"/srv/t","kind":"symlink"}"#, #"{"path":"relative","kind":"file"}"#,
+      #"{"path":"/a/../b","kind":"file"}"#, #"{"path":"/srv/t"}"#,
+      #"{"path":"/srv/t","kind":"file","size":1}"#,
+    ] {
+      #expect(throws: SSHRemoteFilesError.protocolFailure) { try decode(payload, request: request) }
+    }
+    // An older helper answers an unknown method with this code.
+    #expect(throws: SSHRemoteFilesError.unavailable) {
+      try SSHRemoteFilesResponse.decode(
+        frame: frame(Data(#"{"code":"unsupported_method"}"#.utf8), kind: .error), for: request)
+    }
+  }
+
   @Test func byteReadRequestsRequireBoundedEncodingAndFollowupRevision() throws {
     let revision = String(repeating: "a", count: 64)
     let request = try SSHRemoteFilesRequest(

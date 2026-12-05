@@ -301,7 +301,9 @@ final class ForwardedFilesRuntime {
     if let diff = tab.paneContents.first(where: { $0.id == context.selectedPane?.id }),
       diff.kind == .diff, case .remoteDiff(let location) = FocusedPaneFolder.resolve(diff)
     {
-      guard request.method == .list else { throw SSHRemoteFilesError.staleContext }
+      guard request.method == .list || request.method == .resolve else {
+        throw SSHRemoteFilesError.staleContext
+      }
       let currentRevision: @MainActor @Sendable (PaneContentID) -> UInt64? = {
         [weak self, weak graph] _ in
         guard let self, let graph, self.presentationGeneration == generation,

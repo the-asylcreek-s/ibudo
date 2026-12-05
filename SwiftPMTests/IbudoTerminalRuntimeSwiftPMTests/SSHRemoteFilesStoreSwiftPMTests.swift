@@ -5,7 +5,7 @@ import Testing
 @testable import IbudoTerminalRuntime
 
 @Suite struct SSHRemoteFilesStoreSwiftPMTests {
-  @Test(arguments: [SSHRemoteFilesMethod.list, .stat, .read, .search])
+  @Test(arguments: SSHRemoteFilesMethod.allCases)
   func authenticatedFilesystemTransportReturnsTypedPayload(method: SSHRemoteFilesMethod)
     async throws
   {
@@ -33,6 +33,9 @@ import Testing
     case .stat:
       payload = "{\"kind\":\"file\",\"size\":2}"
       expected = .stat(.init(kind: .file, size: 2))
+    case .resolve:
+      payload = #"{"path":"/elsewhere/file","kind":"file"}"#
+      expected = .resolve(path: "/elsewhere/file", kind: .file)
     case .read:
       payload =
         "{\"kind\":\"file\",\"size\":2,\"offset\":0,\"text\":\"ok\",\"isBinary\":false,\"hasMore\":false}"

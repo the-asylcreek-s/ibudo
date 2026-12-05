@@ -51,3 +51,8 @@ struct FileTreeRuntimeTarget: Equatable, Sendable {
 
 typealias RemoteFileTreeRuntimeLoader =
   @MainActor @Sendable (TerminalContextTarget, LocalFileTreeListRequest) async -> LocalFileTreeListResult
+
+/// Reads a `resolve` request through the tree's source pane, with the same authority as a listing.
+typealias RemoteFileTreeRuntimeResolver =
+  @MainActor @Sendable (TerminalContextTarget, SSHRemoteFilesRequest) async throws
+  -> SSHRemoteFilesResponse

@@ -19,6 +19,8 @@ final class FileTreeRuntimeStore {
   @ObservationIgnored var serverActionMetadata: ServerFilesService.Metadata?
   private var models: [WorkspaceTabID: FileTreeRuntimeModel] = [:]
   @ObservationIgnored private var remoteLoader: RemoteFileTreeRuntimeLoader?
+  /// Resolves a link row the user opens. Listing and expanding never use it.
+  @ObservationIgnored private var remoteResolver: RemoteFileTreeRuntimeResolver?
   @ObservationIgnored private var remoteSourceContext:
     (PaneContentID) -> TerminalLikeActionContext? = { _ in nil }
   @ObservationIgnored private var remotePreviewLocation: (PaneContentID) -> RemoteFileLocation? = {
@@ -60,11 +62,13 @@ final class FileTreeRuntimeStore {
 
   func configureRemote(
     loader: @escaping RemoteFileTreeRuntimeLoader,
+    resolver: RemoteFileTreeRuntimeResolver? = nil,
     launchIdentity: @escaping (PaneContentID) -> SSHPaneLaunchIdentity?,
     previewLocation: @escaping (PaneContentID) -> RemoteFileLocation? = { _ in nil },
     sourceContext: @escaping (PaneContentID) -> TerminalLikeActionContext? = { _ in nil }
   ) {
     remoteLoader = loader
+    remoteResolver = resolver
     remoteLaunchIdentity = launchIdentity
     remotePreviewLocation = previewLocation
     remoteSourceContext = sourceContext
@@ -99,12 +103,16 @@ final class FileTreeRuntimeStore {
           guard let launch = validated.model.target?.launchIdentity, let openRemotePreview else {
             return .unavailable(unavailableRuntimeState())
           }
-          return filePreviewResult(
-            openRemotePreview(
-              try RemoteFileLocation(
-                sourcePaneContentID: remote.paneContentID,
-                launchIdentity: launch, rootPath: validated.rootPath, path: validated.path),
-              remoteActionContext(context)))
+          let location = try RemoteFileLocation(
+            sourcePaneContentID: remote.paneContentID,
+            launchIdentity: launch, rootPath: validated.rootPath, path: validated.path)
+          if validated.isSymlink, let remoteResolver {
+            openRemoteLink(
+              location, model: validated.model, remote: remote, resolver: remoteResolver,
+              context: remoteActionContext(context), open: openRemotePreview)
+            return .succeeded
+          }
+          return filePreviewResult(openRemotePreview(location, remoteActionContext(context)))
         }
         // A link in the tree that leaves the root opens at its target. A forwarded tree's paths
         // live on the owner's disk, so only the owner can tell.
@@ -125,6 +133,34 @@ final class FileTreeRuntimeStore {
       }
     case .failure(let result):
       return result
+    }
+  }
+
+  /// A link row the user opens previews its target. A link the host cannot follow (dangling, or
+  /// to a folder) opens as listed, so the preview shows why. The tree may have moved on while the
+  /// host answered.
+  private func openRemoteLink(
+    _ location: RemoteFileLocation, model: FileTreeRuntimeModel, remote: TerminalContextTarget,
+    resolver: @escaping RemoteFileTreeRuntimeResolver, context: ActionContextSnapshot,
+    open: @escaping (RemoteFileLocation, ActionContextSnapshot) -> FilePreviewActionResult
+  ) {
+    let rootContext = model.state.rootContext
+    Task { @MainActor in
+      let check = await SSHLinkCheck.follow(
+        path: location.path, root: location.rootPath, sessionRoot: location.rootPath, isLink: true
+      ) { try await resolver(remote, $0) }
+      guard self.models.values.contains(where: { $0 === model }),
+        model.state.rootContext == rootContext
+      else { return }
+      var target = location
+      if case .follow(let path, let root) = check,
+        let followed = try? RemoteFileLocation(
+          sourcePaneContentID: location.sourcePaneContentID,
+          launchIdentity: location.launchIdentity, rootPath: root, path: path)
+      {
+        target = followed
+      }
+      _ = open(target, context)
     }
   }
 
@@ -310,6 +346,8 @@ final class FileTreeRuntimeStore {
     var path: String
     var entryID: FileTreeEntryID
     var isDirectory: Bool
+    /// A remote row the listing reported as a link.
+    var isSymlink = false
   }
 
   private enum FileTreeActionValidation<Value> {
@@ -562,7 +600,7 @@ final class FileTreeRuntimeStore {
       ValidatedTarget(
         model: model, rootPath: rootContext.rootPath, path: path,
         entryID: entry?.id ?? FileTreeEntryID(""),
-        isDirectory: isRoot || entry?.kind == .directory))
+        isDirectory: isRoot || entry?.kind == .directory, isSymlink: entry?.kind == .symlink))
   }
 
   private func resolvedTargetPath(
