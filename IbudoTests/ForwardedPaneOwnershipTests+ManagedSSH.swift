@@ -397,13 +397,17 @@ extension ForwardedPaneOwnershipTests {
       throw error
     }
     await owner.layout.resumeFirstSubmit()
-    try await wait("both apps observe the committed exit") { writer.revision == viewer.writer.revision }
-    try await writer.finishSaving()
-    try await viewer.stop()
     func outcomes(_ runtime: IbudoRuntime) throws -> [String] {
       try runtime.activityEventStore.recent(limit: 30).filter { $0.draft.context.paneID == pane.id }
         .map(\.draft.eventType).filter { $0.hasPrefix("terminal.process_exit.") }
     }
+    try await wait("both apps observe the committed exit") { writer.revision == viewer.writer.revision }
+    // finishSaving stops layout recovery, so the loser's exit must settle before it.
+    try await wait("the exit activity is recorded") {
+      (try? outcomes(local)) == ["terminal.process_exit.closed_pane"]
+    }
+    try await writer.finishSaving()
+    try await viewer.stop()
     XCTAssertEqual(try outcomes(local), ["terminal.process_exit.closed_pane"], "Forwarded wins: \(forwardedWins)")
     XCTAssertTrue(try outcomes(viewer.viewer).isEmpty)
   }
