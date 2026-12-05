@@ -180,6 +180,44 @@ extension RuntimeLaunchBootstrapGitContextTests {
     XCTAssertEqual(runtime.currentActionContext().repo?.sourcePaneContentID, terminalID)
   }
 
+  func testSameRepositoryAdoptionIsDroppedWhenThePanelWasEmptiedUnderneathIt() async throws {
+    let (runtime, repo, other, resolver) = try await makeGatedRepositoryRuntime()
+    defer { cleanUp(repo, other) }
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: runtime.workspaceTabStore,
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
+      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap)
+    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+    func focus(_ paneID: PaneContentID) {
+      dispatch(
+        "pane.focus",
+        payload: [
+          "workspace_tab_id": .string(runtime.workspaceTabStore.selectedTabID.rawValue),
+          "pane_id": .string(paneID.rawValue),
+        ], in: runtime)
+    }
+
+    await resolver.holdNext()
+    dispatch("git.open_diff_pane", in: runtime)
+    let diffID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }?.id)
+    let adoption = Task { await runtime.reconcileGitFocusedRepoRuntime() }
+    await resolver.waitUntilHeld()
+    // A pane without a folder empties the panel while the diff's folder is still being resolved.
+    focus(try appendNonTerminalPane(.browser, to: surface, in: runtime))
+    await runtime.reconcileGitFocusedRepoRuntime()
+    guard case .unavailable = try focusedGitModel(in: runtime).state else {
+      return XCTFail("Expected the pane without a folder to empty the panel")
+    }
+    await resolver.release()
+    await adoption.value
+
+    focus(diffID)
+    await runtime.reconcileGitFocusedRepoRuntime()
+    XCTAssertEqual(try resolvedContext(in: runtime).sourcePaneContentID, diffID)
+  }
+
   func testGitDiffCommentFromADiffSourcePaneStillReopens() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }

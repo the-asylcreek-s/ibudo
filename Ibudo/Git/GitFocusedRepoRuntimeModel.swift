@@ -6,11 +6,11 @@ import IbudoDiagnostics
 import IbudoServices
 import Observation
 
-@MainActor
 enum GitFocusedRepoAdoption {
   case adopted, superseded, retarget
 }
 
+@MainActor
 private final class GitFocusedRepoRefreshResolutionState {
   var slices: Set<GitRepositoryRefreshSlice> = []
 }
@@ -58,9 +58,9 @@ final class GitFocusedRepoRuntimeModel {
   @ObservationIgnored var target: GitFocusedRepoTarget?
   @ObservationIgnored private var currentRequestID: GitRequestID?
   @ObservationIgnored var contextGeneration = 0
-  /// The pane that started the current target (see `sidebarReceipt(for:)`).
   /// Counts `retargetAndResolve` calls, so a slow same-repository check can tell it was superseded.
   @ObservationIgnored private var requestSequence = 0
+  /// The pane that started the current target (see `sidebarReceipt(for:)`).
   @ObservationIgnored var receiptOrigin: (pane: PaneContentID, providerGeneration: UInt64?)?
   @ObservationIgnored private var commitDraftsByRepository: [GitRepositoryID: String] = [:]
   @ObservationIgnored private var selectedTabsByRepository:
@@ -310,11 +310,11 @@ final class GitFocusedRepoRuntimeModel {
     } else {
       resolvedID = await resolver(target.localCWD, requestID).repositoryID
     }
-    // A newer call owns the target now; this one must not retarget either.
-    guard sequence == requestSequence else { return .superseded }
-    guard !isClosed, contextGeneration == generation, !isRetargeting,
-      resolvedID == context.repositoryID
-    else { return .retarget }
+    // A newer call or any other change to the model owns the target now: drop this one entirely.
+    guard sequence == requestSequence, !isClosed, contextGeneration == generation,
+      !isRetargeting, self.target == current
+    else { return .superseded }
+    guard resolvedID == context.repositoryID else { return .retarget }
     self.target = target
     if let discovery {
       repositoryCandidates = discovery.repositories
