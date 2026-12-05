@@ -131,36 +131,43 @@ extension IbudoRuntime {
     guard let service = localToolOpenService else { return }
     await ToolOpenRuntime.claim(service: service, tabID: tabID, isShowing: isShowing) {
       [weak self] request, deadline in
-      guard let self, let context = actionContext(tabID: tabID) else {
-        return "the Neovim source pane is no longer available"
+      guard let self else { return "the Neovim source pane is no longer available" }
+      return await openToolPreview(request, deadline: deadline)
+    }
+  }
+
+  func openToolPreview(
+    _ request: ServerToolOpenService.Request, deadline: ContinuousClock.Instant
+  ) async -> String? {
+    guard let context = actionContext(tabID: WorkspaceTabID(request.workspaceTabID)) else {
+      return "the Neovim source pane is no longer available"
+    }
+    guard let persistence = sessionPersistenceCoordinator else {
+      return "Ibudo could not save the file preview"
+    }
+    return await ToolOpenRuntime.openAndSave(
+      request, deadline: deadline, persistence: persistence, context: context
+    ) { action, context in
+      guard let pane = ToolOpenRuntime.source(request, in: self.workspaceStore) else {
+        return ToolOpenRuntime.refusal("the Neovim source pane is no longer available")
       }
-      guard let persistence = sessionPersistenceCoordinator else {
-        return "Ibudo could not save the file preview"
-      }
-      return await ToolOpenRuntime.openAndSave(
-        request, deadline: deadline, persistence: persistence, context: context
-      ) { action, context in
-        guard let pane = ToolOpenRuntime.source(request, in: self.workspaceStore) else {
-          return ToolOpenRuntime.refusal("the Neovim source pane is no longer available")
+      if let resource = request.sshResource {
+        guard let sessionID = request.sshSessionID,
+          self.terminalRuntimeRegistry.managedSSHResource(for: pane.id) == resource,
+          let capability = self.terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: pane.id),
+          capability.state == .ready, capability.sessionID == sessionID,
+          let identity = pane.sshTerminalContext?.launchIdentity,
+          let location = try? RemoteFileLocation(
+            sourcePaneContentID: pane.id, launchIdentity: identity,
+            rootPath: request.rootPath, path: request.path)
+        else { return ToolOpenRuntime.refusal("the SSH file context changed") }
+        if self.openToolSSHPreview?(location, context) == .succeeded {
+          return .succeeded(ActionDispatchReceipt(actionID: action.id))
         }
-        if let resource = request.sshResource {
-          guard let sessionID = request.sshSessionID,
-            self.terminalRuntimeRegistry.managedSSHResource(for: pane.id) == resource,
-            let capability = self.terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: pane.id),
-            capability.state == .ready, capability.sessionID == sessionID,
-            let identity = pane.sshTerminalContext?.launchIdentity,
-            let location = try? RemoteFileLocation(
-              sourcePaneContentID: pane.id, launchIdentity: identity,
-              rootPath: request.rootPath, path: request.path)
-          else { return ToolOpenRuntime.refusal("the SSH file context changed") }
-          if self.openToolSSHPreview?(location, context) == .succeeded {
-            return .succeeded(ActionDispatchReceipt(actionID: action.id))
-          }
-        } else if let preview = self.openToolLocalPreview {
-          return preview.open(action, context)
-        }
-        return ToolOpenRuntime.refusal("Ibudo could not open the file preview")
+      } else if let preview = self.openToolLocalPreview {
+        return preview.open(action, context)
       }
+      return ToolOpenRuntime.refusal("Ibudo could not open the file preview")
     }
   }
 }
@@ -182,7 +189,7 @@ extension ForwardedWorkspaceGraph {
     }
   }
 
-  private func openToolPreview(
+  func openToolPreview(
     _ request: ServerToolOpenService.Request, deadline: ContinuousClock.Instant
   ) async -> String? {
     let tabID = WorkspaceTabID(request.workspaceTabID)

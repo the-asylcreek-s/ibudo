@@ -437,8 +437,14 @@ extension GhosttyTerminalDelegate: TerminalSurfaceClipboardConfirmationDelegate,
     // links come from terminal output. Link clicks arrive with Ghostty's
     // renderer lock held, so never prompt inline.
     let ghosttyFile = kind == .text || kind == .html
+    let adapter = adapter
+    let pane = handle?.paneContentID
     DispatchQueue.main.async {
-      terminalOpenExternalURL(url, ghosttyFile: ghosttyFile)
+      guard let adapter, let pane else {
+        terminalOpenExternalURL(url, ghosttyFile: ghosttyFile)
+        return
+      }
+      adapter.openTerminalLink(url, in: pane, ghosttyFile: ghosttyFile)
     }
     // Declined and invalid URLs count as handled so Ghostty's own opener never runs.
     return true

@@ -45,10 +45,12 @@ public actor ServerFilesService {
     let encoding = "base64"
     let expected_revision: String?
   }
-  public func stat(root: String, path: String, identity: ServerIdentity) async throws -> Metadata {
+  public func stat(
+    root: String, path: String, identity: ServerIdentity, timeout: TimeInterval = 5
+  ) async throws -> Metadata {
     try await client.execute(
       method: "files.stat", payload: PathRequest(root: root, path: path),
-      identity: identity, returning: Metadata.self
+      identity: identity, timeout: timeout, returning: Metadata.self
     ).value
   }
   public func transferChunkSize(identity: ServerIdentity) async throws -> Int {
