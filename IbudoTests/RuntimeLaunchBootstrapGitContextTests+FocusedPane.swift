@@ -144,7 +144,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     await resolver.holdNext()
     dispatch("git.open_diff_pane", in: runtime)
     let adoption = Task { await runtime.reconcileGitFocusedRepoRuntime() }
-    await resolver.waitUntilHeld()
+    try await resolver.waitUntilHeld()
     try refocusLastTerminal(in: runtime)
     let back = Task { await runtime.reconcileGitFocusedRepoRuntime() }
     await back.value
@@ -165,7 +165,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     await resolver.holdNext()
     dispatch("git.open_diff_pane", in: runtime)
     let adoption = Task { await runtime.reconcileGitFocusedRepoRuntime() }
-    await resolver.waitUntilHeld()
+    try await resolver.waitUntilHeld()
     // The terminal moves to another repository while the diff is still being resolved.
     runtime.recordNvimTerminalContextProvider(
       localProvider(workingDirectory: other.path), for: terminalID)
@@ -203,7 +203,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let diffID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }?.id)
     let adoption = Task { await runtime.reconcileGitFocusedRepoRuntime() }
-    await resolver.waitUntilHeld()
+    try await resolver.waitUntilHeld()
     // A pane without a folder empties the panel while the diff's folder is still being resolved.
     focus(try appendNonTerminalPane(.browser, to: surface, in: runtime))
     await runtime.reconcileGitFocusedRepoRuntime()
@@ -328,8 +328,8 @@ actor GatedGitFocusedResolver {
 
   func holdNext() { holdsNext = true }
 
-  func waitUntilHeld() async {
-    while held == nil { await Task.yield() }
+  func waitUntilHeld(file: StaticString = #filePath, line: UInt = #line) async throws {
+    try await waitForGitTest("resolver to be held", file: file, line: line) { held != nil }
   }
 
   func release() {

@@ -112,7 +112,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
 
     await runtime.reconcileGitFocusedRepoRuntime()
     dispatch("workspace_tab.toggle_git_sidebar", in: runtime)
-    await layouts.waitForCount(1)
+    try await layouts.waitForCount(1)
     let startupManualCount = await harness.acquisitionCount()
     dispatch("git.refresh", in: runtime)
     let startupManualCompleted = await harness.waitForAcquisitionCount(
@@ -128,7 +128,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let diffPaneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }?.id
     )
-    await layouts.waitForCount(2)
+    try await layouts.waitForCount(2)
     let initialWatchCatchUpCompleted = await harness.waitForAcquisitionCount(
       initialWatchCatchUpCount + 1
     )
@@ -187,7 +187,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let startupRetryCount = await layouts.count
     let startupRetryCatchUpCount = await harness.acquisitionCount()
     await runtime.reconcileGitFocusedRepoRuntime()
-    await layouts.waitForCount(startupRetryCount + 1)
+    try await layouts.waitForCount(startupRetryCount + 1)
     let startupRetryCatchUpCompleted = await harness.waitForAcquisitionCount(
       startupRetryCatchUpCount + 1
     )
@@ -217,7 +217,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let rootRecoveryCount = await layouts.count
     let rootRecoveryCatchUpCount = await harness.acquisitionCount()
     await harness.emit(.rootChanged)
-    await layouts.waitForCount(rootRecoveryCount + 1)
+    try await layouts.waitForCount(rootRecoveryCount + 1)
     let rootRecoveryCatchUpCompleted = await harness.waitForAcquisitionCount(
       rootRecoveryCatchUpCount + 1
     )
@@ -522,7 +522,11 @@ private actor RuntimeGitWatchLayoutController {
     return try RuntimeGitRefreshHarness.layout(repositoryID)
   }
 
-  func waitForCount(_ expected: Int) async {
-    while count < expected { await Task.yield() }
+  func waitForCount(
+    _ expected: Int, file: StaticString = #filePath, line: UInt = #line
+  ) async throws {
+    try await waitForGitTest("\(expected) layout resolution(s)", file: file, line: line) {
+      count >= expected
+    }
   }
 }

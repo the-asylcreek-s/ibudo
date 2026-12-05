@@ -111,7 +111,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       ),
       .succeeded(ActionDispatchReceipt(actionID: "git.commit"))
     )
-    await mutations.waitForCommitCount(1)
+    try await mutations.waitForCommitCount(1)
     let acquisitionCount = await harness.acquisitionCount()
 
     await harness.emit(.refsChanged)
@@ -332,7 +332,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
 
       switch operation {
       case .stage:
-        await mutations.waitForStageCount(1)
+        try await mutations.waitForStageCount(1)
         let requests = await mutations.stageRequests()
         XCTAssertEqual(requests.count, 1, operation.label)
         XCTAssertEqual(requests.map(\.file.path), ["README.md"], operation.label)
@@ -341,7 +341,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
           with: .success(GitOperationCompletion(refreshDomains: [.status]))
         )
       case .unstage:
-        await mutations.waitForUnstageCount(1)
+        try await mutations.waitForUnstageCount(1)
         let requests = await mutations.unstageRequests()
         XCTAssertEqual(requests.count, 1, operation.label)
         XCTAssertEqual(requests.map(\.file.path), ["README.md"], operation.label)
@@ -654,7 +654,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       ),
       .succeeded(ActionDispatchReceipt(actionID: "git.commit"))
     )
-    await mutations.waitForCommitCount(1)
+    try await mutations.waitForCommitCount(1)
     let commitRequests = await mutations.commitRequests()
     let operationID = try XCTUnwrap(commitRequests.first?.operationID)
     await mutations.completeCommit(
@@ -715,7 +715,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
         ))
     )
 
-    await mutations.waitForCommitCount(1)
+    try await mutations.waitForCommitCount(1)
     let commitRequests = await mutations.commitRequests()
     XCTAssertEqual(commitRequests.map(\.message), ["ship it"])
     await mutations.completeCommit(
@@ -765,7 +765,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       ),
       .succeeded(ActionDispatchReceipt(actionID: "git.stage_file"))
     )
-    await mutations.waitForStageCount(1)
+    try await mutations.waitForStageCount(1)
     XCTAssertEqual(
       try focusedGitModel(in: runtime).pendingRowOperations["Sources/App.swift"], .stage)
 

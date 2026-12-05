@@ -733,7 +733,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
         ),
         .succeeded(ActionDispatchReceipt(actionID: "git.stage_file"))
       )
-      await mutations.waitForStageCount(1)
+      try await mutations.waitForStageCount(1)
       let requests = await mutations.stageRequests()
       let mutationRequest = try XCTUnwrap(requests.first)
 

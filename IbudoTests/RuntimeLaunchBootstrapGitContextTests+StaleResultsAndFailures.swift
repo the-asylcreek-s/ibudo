@@ -411,7 +411,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       ),
       .succeeded(ActionDispatchReceipt(actionID: "git.stage_file"))
     )
-    await mutations.waitForStageCount(1)
+    try await mutations.waitForStageCount(1)
 
     runtime.recordNvimTerminalContextProvider(
       localProvider(workingDirectory: secondRepo.path),
@@ -426,7 +426,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       ),
       .succeeded(ActionDispatchReceipt(actionID: "git.stage_file"))
     )
-    await mutations.waitForStageCount(2)
+    try await mutations.waitForStageCount(2)
 
     await mutations.completeStage(at: 0, with: .success(GitOperationCompletion(refreshDomains: [])))
     let staleRecorded = await waitUntilGitContext {
@@ -481,7 +481,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       ActionRequest(id: "git.stage_file", payload: ["path": .string("README.md")]),
       context: runtime.currentActionContext()
     )
-    await mutations.waitForStageCount(1)
+    try await mutations.waitForStageCount(1)
     runtime.recordNvimTerminalContextProvider(
       localProvider(workingDirectory: secondRepo.path),
       for: paneID

@@ -48,9 +48,9 @@ extension RuntimeLaunchBootstrapGitContextTests {
         .succeeded(ActionDispatchReceipt(actionID: actionID))
       )
       if isStage {
-        await mutations.waitForStageCount(1)
+        try await mutations.waitForStageCount(1)
       } else {
-        await mutations.waitForUnstageCount(1)
+        try await mutations.waitForUnstageCount(1)
       }
       let acquisitionCount = await harness.acquisitionCount()
       await harness.emit(.indexReplacement)
@@ -146,7 +146,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       ),
       .succeeded(ActionDispatchReceipt(actionID: "git.commit"))
     )
-    await mutations.waitForCommitCount(1)
+    try await mutations.waitForCommitCount(1)
     let commitRequests = await mutations.commitRequests()
     let mutationRequest = try XCTUnwrap(commitRequests.first)
     await mutations.completeCommit(

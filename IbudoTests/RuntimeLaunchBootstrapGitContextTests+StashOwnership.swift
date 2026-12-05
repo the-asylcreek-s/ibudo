@@ -462,7 +462,6 @@ private actor MultiRepositoryStashRefresh {
 private actor FirstStashCommandSuspender: GitCommandRunning {
   private var shouldSuspend = false
   private var suspended = false
-  private var suspendedWaiters: [CheckedContinuation<Void, Never>] = []
   private var releaseContinuation: CheckedContinuation<Void, Never>?
 
   func suspendNextCommand() {
@@ -473,8 +472,6 @@ private actor FirstStashCommandSuspender: GitCommandRunning {
     if shouldSuspend {
       shouldSuspend = false
       suspended = true
-      suspendedWaiters.forEach { $0.resume() }
-      suspendedWaiters = []
       await withCheckedContinuation { releaseContinuation = $0 }
     }
     return GitCommandResult(
@@ -485,22 +482,10 @@ private actor FirstStashCommandSuspender: GitCommandRunning {
     )
   }
 
-  func waitUntilSuspended() async throws {
-    if suspended { return }
-    try await withThrowingTaskGroup(of: Void.self) { group in
-      group.addTask { await self.awaitSuspension() }
-      group.addTask {
-        try await Task.sleep(for: .seconds(2))
-        throw NSError(domain: "FirstStashCommandSuspender", code: 1)
-      }
-      _ = try await group.next()
-      group.cancelAll()
+  func waitUntilSuspended(file: StaticString = #filePath, line: UInt = #line) async throws {
+    try await waitForGitTest("first stash command to suspend", file: file, line: line) {
+      suspended
     }
-  }
-
-  private func awaitSuspension() async {
-    if suspended { return }
-    await withCheckedContinuation { suspendedWaiters.append($0) }
   }
 
   func releaseSuspendedCommand() {
@@ -572,14 +557,11 @@ struct CancelledStashCommandRunner: GitCommandRunning {
 actor SuspendedStashCommandRunner: GitCommandRunning {
   private(set) var count = 0
   private var suspended = false
-  private var waiters: [CheckedContinuation<Void, Never>] = []
   private var continuation: CheckedContinuation<Void, Never>?
 
   func run(_ request: GitCommandRequest) async -> GitCommandResult {
     count += 1
     suspended = true
-    waiters.forEach { $0.resume() }
-    waiters = []
     await withCheckedContinuation { continuation = $0 }
     return GitCommandResult(
       stdout: Data(),
@@ -589,22 +571,8 @@ actor SuspendedStashCommandRunner: GitCommandRunning {
     )
   }
 
-  func waitUntilSuspended() async throws {
-    if suspended { return }
-    try await withThrowingTaskGroup(of: Void.self) { group in
-      group.addTask { await self.awaitSuspension() }
-      group.addTask {
-        try await Task.sleep(for: .seconds(2))
-        throw NSError(domain: "SuspendedStashCommandRunner", code: 1)
-      }
-      _ = try await group.next()
-      group.cancelAll()
-    }
-  }
-
-  private func awaitSuspension() async {
-    if suspended { return }
-    await withCheckedContinuation { waiters.append($0) }
+  func waitUntilSuspended(file: StaticString = #filePath, line: UInt = #line) async throws {
+    try await waitForGitTest("stash command to suspend", file: file, line: line) { suspended }
   }
 
   func release() {

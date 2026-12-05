@@ -137,7 +137,6 @@ extension RuntimeLaunchBootstrapGitContextTests {
 
 private actor SuspendedInitialStashPreflightObserver: GitStashPreflightObserving {
   private var suspended = false
-  private var waiters: [CheckedContinuation<Void, Never>] = []
   private var releaseContinuation: CheckedContinuation<Void, Never>?
 
   func observe(repoRoot _: String, requestID _: GitRequestID) async
@@ -145,8 +144,6 @@ private actor SuspendedInitialStashPreflightObserver: GitStashPreflightObserving
   {
     if !suspended {
       suspended = true
-      waiters.forEach { $0.resume() }
-      waiters = []
       await withCheckedContinuation { releaseContinuation = $0 }
     }
     return GitStashPreflightObservation(
@@ -156,22 +153,10 @@ private actor SuspendedInitialStashPreflightObserver: GitStashPreflightObserving
     )
   }
 
-  func waitUntilSuspended() async throws {
-    if suspended { return }
-    try await withThrowingTaskGroup(of: Void.self) { group in
-      group.addTask { await self.awaitSuspension() }
-      group.addTask {
-        try await Task.sleep(for: .seconds(10))
-        throw SuspendedInitialPreflightWaitError.timedOut
-      }
-      _ = try await group.next()
-      group.cancelAll()
+  func waitUntilSuspended(file: StaticString = #filePath, line: UInt = #line) async throws {
+    try await waitForGitTest("initial stash preflight to suspend", file: file, line: line) {
+      suspended
     }
-  }
-
-  private func awaitSuspension() async {
-    if suspended { return }
-    await withCheckedContinuation { waiters.append($0) }
   }
 
   func release() {
@@ -180,14 +165,9 @@ private actor SuspendedInitialStashPreflightObserver: GitStashPreflightObserving
   }
 }
 
-private enum SuspendedInitialPreflightWaitError: Error {
-  case timedOut
-}
-
 private actor SuspendedLateNotificationPreflightObserver: GitStashPreflightObserving {
   private var count = 0
   private var suspended = false
-  private var waiters: [CheckedContinuation<Void, Never>] = []
   private var releaseContinuation: CheckedContinuation<Void, Never>?
 
   func observe(repoRoot _: String, requestID _: GitRequestID) async
@@ -196,8 +176,6 @@ private actor SuspendedLateNotificationPreflightObserver: GitStashPreflightObser
     count += 1
     if count == 3 {
       suspended = true
-      waiters.forEach { $0.resume() }
-      waiters = []
       await withCheckedContinuation { releaseContinuation = $0 }
     }
     return GitStashPreflightObservation(
@@ -209,9 +187,10 @@ private actor SuspendedLateNotificationPreflightObserver: GitStashPreflightObser
     )
   }
 
-  func waitUntilSuspended() async throws {
-    if suspended { return }
-    await withCheckedContinuation { waiters.append($0) }
+  func waitUntilSuspended(file: StaticString = #filePath, line: UInt = #line) async throws {
+    try await waitForGitTest("late notification preflight to suspend", file: file, line: line) {
+      suspended
+    }
   }
 
   func release() {

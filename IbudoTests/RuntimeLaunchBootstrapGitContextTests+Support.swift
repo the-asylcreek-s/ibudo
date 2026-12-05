@@ -182,6 +182,30 @@ func waitUntilGitContext(
   return condition()
 }
 
+struct GitTestWaitTimeout: Error, CustomStringConvertible {
+  let description: String
+}
+
+/// Polls `condition` on the caller's isolation until it holds. Fails the test and throws on timeout
+/// so a missed condition cannot hang the shared xctest lock.
+func waitForGitTest(
+  _ what: String,
+  timeout: Duration = .seconds(10),
+  file: StaticString = #filePath,
+  line: UInt = #line,
+  isolation: isolated (any Actor)? = #isolation,
+  _ condition: () -> Bool
+) async throws {
+  let deadline = ContinuousClock.now.advanced(by: timeout)
+  while !condition() {
+    guard ContinuousClock.now < deadline else {
+      XCTFail("Timed out waiting for \(what)", file: file, line: line)
+      throw GitTestWaitTimeout(description: "Timed out waiting for \(what)")
+    }
+    try await Task.sleep(for: .milliseconds(10))
+  }
+}
+
 func localProvider(workingDirectory: String) -> NvimTerminalContextProviderSnapshot {
   NvimTerminalContextProviderSnapshot(
     status: .available,
@@ -388,21 +412,27 @@ actor DeferredGitMutationService {
     }
   }
 
-  func waitForStageCount(_ count: Int) async {
-    while stages.count < count {
-      await Task.yield()
+  func waitForStageCount(
+    _ count: Int, file: StaticString = #filePath, line: UInt = #line
+  ) async throws {
+    try await waitForGitTest("\(count) stage request(s)", file: file, line: line) {
+      stages.count >= count
     }
   }
 
-  func waitForUnstageCount(_ count: Int) async {
-    while unstages.count < count {
-      await Task.yield()
+  func waitForUnstageCount(
+    _ count: Int, file: StaticString = #filePath, line: UInt = #line
+  ) async throws {
+    try await waitForGitTest("\(count) unstage request(s)", file: file, line: line) {
+      unstages.count >= count
     }
   }
 
-  func waitForCommitCount(_ count: Int) async {
-    while commits.count < count {
-      await Task.yield()
+  func waitForCommitCount(
+    _ count: Int, file: StaticString = #filePath, line: UInt = #line
+  ) async throws {
+    try await waitForGitTest("\(count) commit request(s)", file: file, line: line) {
+      commits.count >= count
     }
   }
 

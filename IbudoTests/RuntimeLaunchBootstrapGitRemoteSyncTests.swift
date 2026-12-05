@@ -152,7 +152,7 @@ final class RuntimeLaunchBootstrapGitRemoteSyncTests: XCTestCase {
       refresh: { _, _ in .acceptedUnchanged }, activityRecorder: recorder)
 
     XCTAssertTrue(coordinator.start(request).accepted)
-    await runner.waitUntilStarted()
+    try await runner.waitUntilStarted()
     XCTAssertTrue(lines.lines.contains { $0.contains("git.remote.command_started") })
     XCTAssertFalse(lines.lines.contains { $0.contains("git.remote.command_completed") })
     try await Task.sleep(for: .milliseconds(30))
@@ -577,7 +577,6 @@ private struct TraceFixedRemoteSyncAuthority: GitRemoteSyncAuthorityAcquiring {
 
 private actor TraceBlockedRemoteSyncRunner: GitCommandRunning {
   private var started = false
-  private var startWaiter: CheckedContinuation<Void, Never>?
   private var releaseWaiter: CheckedContinuation<Void, Never>?
 
   func run(_ request: GitCommandRequest) async -> GitCommandResult {
@@ -589,15 +588,14 @@ private actor TraceBlockedRemoteSyncRunner: GitCommandRunning {
   ) async -> GitCommandResult {
     onStart()
     started = true
-    startWaiter?.resume()
-    startWaiter = nil
     await withCheckedContinuation { releaseWaiter = $0 }
     return .succeeded(stdout: Data(), stderr: Data("https://user:secret@example.invalid".utf8))
   }
 
-  func waitUntilStarted() async {
-    guard !started else { return }
-    await withCheckedContinuation { startWaiter = $0 }
+  func waitUntilStarted(file: StaticString = #filePath, line: UInt = #line) async throws {
+    try await waitForGitTest("blocked remote sync runner to start", file: file, line: line) {
+      started
+    }
   }
 
   func release() {
