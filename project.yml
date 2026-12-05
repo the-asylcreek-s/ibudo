@@ -704,6 +704,7 @@ targets:
           - ForwardedFilesOwnershipTests+Composer.swift
           - ForwardedFilesOwnershipTests+ManagedSSH.swift
           - ForwardedFilesOwnershipTests+FocusedPane.swift
+          - ForwardedFilesOwnershipTests+FileTreeNvim.swift
           - ForwardedPaletteActionsTests.swift
           - GitOwnerFixture.swift
           - ForwardedGitOwnershipTests.swift
@@ -1119,6 +1120,7 @@ targets:
       - IbudoTests/ForwardedFilesOwnershipTests+Composer.swift
       - IbudoTests/ForwardedFilesOwnershipTests+ManagedSSH.swift
       - IbudoTests/ForwardedFilesOwnershipTests+FocusedPane.swift
+      - IbudoTests/ForwardedFilesOwnershipTests+FileTreeNvim.swift
       - IbudoTests/ForwardedPaletteActionsTests.swift
       - IbudoTests/GitOwnerFixture.swift
       - IbudoTests/ForwardedGitOwnershipTests.swift

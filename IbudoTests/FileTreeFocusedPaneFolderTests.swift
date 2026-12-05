@@ -91,7 +91,6 @@ final class FileTreeFocusedPaneFolderTests: XCTestCase {
     XCTAssertEqual(root.sourcePaneContentID, "preview")
     XCTAssertEqual(root.sourcePaneTitle, "app.txt")
     XCTAssertEqual(root.sourcePaneIndex, 3)
-    XCTAssertFalse(root.sourcePaneHasNvimContext)
   }
 
   func testOwnerPreviewShowsItsOwnRootNotTheLastLocalTerminalFolder() async throws {

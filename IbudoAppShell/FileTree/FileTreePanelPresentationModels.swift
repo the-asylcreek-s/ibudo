@@ -115,6 +115,8 @@ public struct FileTreePanelPresentation: Equatable, Sendable {
   public var allowsSearch = true
   public var remoteHelperRetryAvailable = false
   public var uploadProfileID: UUID?
+  /// The nvim of the pane the tree follows, as `tool.remote.nvim.open` scope; nil when it has none.
+  public var nvimOpenPayload: [String: ActionPayload]?
   public let state: FileTreePanelState
   public let searchSnapshot: FileTreePanelSearchSnapshot?
   public let isRefreshing: Bool

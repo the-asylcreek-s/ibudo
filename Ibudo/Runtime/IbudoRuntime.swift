@@ -665,6 +665,13 @@ extension IbudoRuntime {
     }
     presentation.remoteHelperRetryAvailable = actionDispatcher.canDispatch(
       ActionRequest(id: "ssh.retry_remote_helper"), context: context)
+    if let root = presentation.state.rootContext {
+      presentation.offerNvimOpen(
+        root.isRemote
+          ? SSHPaletteFileSource.localNvimPayload(in: context)
+          : ordinaryTerminalTools?.nvimFilePayload(in: context),
+        context: context)
+    }
     return presentation
   }
 

@@ -1,5 +1,19 @@
 import IbudoAppShell
+import IbudoCommands
 import IbudoCore
+
+extension FileTreePanelPresentation {
+  /// Offers the nvim of the terminal the tree follows. A focused preview or diff has none,
+  /// and a tree never borrows the nvim of another pane.
+  mutating func offerNvimOpen(
+    _ payload: [String: ActionPayload]?, context: ActionContextSnapshot
+  ) {
+    guard let root = state.rootContext, let selected = context.selectedPane,
+      selected.kind.isTerminalLike, selected.id == root.actingPaneContentID
+    else { return }
+    nvimOpenPayload = payload
+  }
+}
 
 func makeFileTreePanelPresentation(
   treeState: FileTreePanelState,

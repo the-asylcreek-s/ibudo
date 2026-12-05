@@ -1,9 +1,13 @@
 import Foundation
+import Observation
 import OSLog
 import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
 import IbudoServices
+
+@MainActor @Observable
+final class ForwardedToolsRevision { var value = 0 }
 
 @MainActor
 final class ForwardedToolsRuntime {
@@ -76,7 +80,14 @@ final class ForwardedToolsRuntime {
   private var actions: [UUID: Task<Void, Error>] = [:]
   private var lastPayloadMiss: String?
   private static let logger = Logger(subsystem: "com.ibudo.app", category: "ForwardedTools")
+  /// Views that offer Neovim actions read this, so a registration that arrives later redraws them.
+  private let revision = ForwardedToolsRevision()
   var onChange: (@MainActor () -> Void)?
+
+  private func changed() {
+    revision.value &+= 1
+    onChange?()
+  }
 
   init(graph: ForwardedWorkspaceGraph) {
     self.graph = graph
@@ -121,6 +132,7 @@ final class ForwardedToolsRuntime {
   func nvimFilePayload(
     in context: ActionContextSnapshot, paneKind: PaneKind = .terminal
   ) -> [String: ActionPayload]? {
+    _ = revision.value
     guard let (binding, _, nvim) = nvimFileRegistration(in: context, paneKind: paneKind)
     else { return nil }
     var payload = scope(binding, address: nvim.address.session)
@@ -189,7 +201,7 @@ final class ForwardedToolsRuntime {
     if RemoteToolPaletteContext.rowsChanged(previous: previous, current: snapshot)
       || (previous?.isFresh(at: Date()) == false && snapshot != nil)
     {
-      onChange?()
+      changed()
     }
   }
 
@@ -314,7 +326,7 @@ final class ForwardedToolsRuntime {
         }
       }
     }
-    if local == nil { onChange?() }
+    if local == nil { changed() }
   }
 
   private func update(_ binding: Binding) async -> Bool {
@@ -341,7 +353,7 @@ final class ForwardedToolsRuntime {
     let expired = observation != nil && old == nil
     observation = new
     if expired || RemoteToolPaletteContext.rowsChanged(previous: old, current: new) {
-      onChange?()
+      changed()
     }
     return true
   }
