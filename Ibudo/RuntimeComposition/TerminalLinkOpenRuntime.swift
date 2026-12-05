@@ -131,9 +131,29 @@ extension ForwardedWorkspaceGraph {
       return true
     }
     Task {
+      if pane.kind == .terminal, let rejection = await ownerRejection(of: request) {
+        TerminalLinkOpen.logFailure(rejection, pane: paneID)
+        return
+      }
       let failure = await openToolPreview(request, deadline: .now + TerminalLinkOpen.timeout)
       TerminalLinkOpen.logFailure(failure, pane: paneID)
     }
     return true
+  }
+
+  /// A click on the owner opens nothing for text that is no file, such as `github.com/foo/bar`.
+  /// The owner's disk is only reachable through `files.stat`, so ask it before opening a pane.
+  /// Other stat failures fall through to the preview, which shows them.
+  private func ownerRejection(of request: ServerToolOpenService.Request) async -> String? {
+    guard handshake.info.methods.contains("files.stat") else { return nil }
+    do {
+      let stat = try await ServerFilesService(client: serviceClient).stat(
+        root: request.rootPath, path: request.path, identity: handshake.cursor.identity)
+      return stat.kind == "directory" ? "the path is a directory on the owner" : nil
+    } catch ServerServiceError.remote("not_found", _) {
+      return "the path does not exist on the owner"
+    } catch {
+      return nil
+    }
   }
 }

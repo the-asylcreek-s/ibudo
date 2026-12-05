@@ -90,6 +90,11 @@ actor FilesOwnerFixture: ServerServiceTransport {
     self.failFirstSearch = failFirstSearch
   }
 
+  private var missingFilesAreNotFound = false
+
+  /// Like the server, answer `files.stat` and `files.read` for an unknown path with `not_found`.
+  func reportMissingFilesAsNotFound() { missingFilesAreNotFound = true }
+
   func notifyFileChange() { watchRevision += 1 }
 
   func addFile(_ path: String) { files[path] = "owner" }
@@ -228,6 +233,15 @@ actor FilesOwnerFixture: ServerServiceTransport {
       }
     case "files.stat", "files.read":
       let path = try XCTUnwrap(payload["path"] as? String)
+      if missingFilesAreNotFound, files[path] == nil {
+        return try JSONSerialization.data(withJSONObject: [
+          "type": "service",
+          "service": [
+            "id": try XCTUnwrap(call["id"] as? String), "version": 1, "revision": 1,
+            "error": ["code": "not_found", "message": ""], "identity": owner,
+          ],
+        ])
+      }
       let data = Data(try XCTUnwrap(files[path]).utf8)
       if method == "files.read" {
         result = [
