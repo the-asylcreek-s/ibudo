@@ -46,7 +46,7 @@ final class FileTreeRuntimeModel {
     workspaceID = target.workspaceID
     workspaceTabID = target.workspaceTabID
 
-    if let currentTarget = self.target, currentTarget.hasSameRetargetIdentity(as: target) {
+    if let currentTarget = self.target, currentTarget.hasSameTreeIdentity(as: target) {
       self.target = target
       updateSourceDisplayMetadata(from: target)
       return shouldLoadCurrentRoot

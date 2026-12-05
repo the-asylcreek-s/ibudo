@@ -35,6 +35,26 @@ struct FileTreeRuntimeTarget: Equatable, Sendable {
       remoteContext: remote, launchIdentity: launchIdentity)
   }
 
+  /// Whether two targets list the same tree, so the panel keeps its expansion and selection.
+  /// A remote folder is one tree for its SSH pane, that pane's previews and its SSH diffs: only
+  /// the host, the folder and the SSH session count, not which of those panes is focused or
+  /// which remote tool runs in the pane. Read authorisation uses the stricter
+  /// `hasSameRetargetIdentity`.
+  func hasSameTreeIdentity(as other: FileTreeRuntimeTarget) -> Bool {
+    guard workspaceID == other.workspaceID,
+      workspaceTabID == other.workspaceTabID,
+      SSHRemoteFilesRequest.pathsEqual(rootPath, other.rootPath),
+      launchIdentity == other.launchIdentity
+    else { return false }
+    guard let remote = remoteContext, let otherRemote = other.remoteContext else {
+      return remoteContext == nil && other.remoteContext == nil
+    }
+    return sourcePaneContentID == other.sourcePaneContentID
+      && remote.paneContentID == otherRemote.paneContentID
+      && remote.remoteCapabilitySessionID == otherRemote.remoteCapabilitySessionID
+      && remote.remoteConnectionGeneration == otherRemote.remoteConnectionGeneration
+  }
+
   /// A local folder is the same tree whichever pane shows it; a remote root belongs to its pane.
   func hasSameRetargetIdentity(as other: FileTreeRuntimeTarget) -> Bool {
     guard workspaceID == other.workspaceID,

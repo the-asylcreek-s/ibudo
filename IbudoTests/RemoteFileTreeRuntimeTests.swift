@@ -84,7 +84,7 @@ final class RemoteFileTreeRuntimeTests: XCTestCase {
     XCTAssertTrue(model.state.directoryStates.isEmpty)
   }
 
-  func testRemotePresentationKeepsSelectionButResourceRevisionResetsIt() async throws {
+  func testRemoteTreeKeepsSelectionAcrossResourceRevisionsButNotANewSession() async throws {
     let model = FileTreeRuntimeModel(workspaceID: "workspace", workspaceTabID: "tab",
       loader: { _ in fatalError("No local load expected") }, traceRecorder: nil)
     model.remoteLoader = { target, request in
@@ -103,8 +103,12 @@ final class RemoteFileTreeRuntimeTests: XCTestCase {
     XCTAssertEqual(model.state.selectedEntryID, "one")
     XCTAssertTrue(model.state.expandedEntryIDs.contains("one"))
     XCTAssertEqual(model.state.rootContext?.remoteRootID, token)
+    // A remote tool starting or stopping in the pane revises the resource, not the tree.
     current.providerGeneration = (current.providerGeneration ?? 0) + 1
-    XCTAssertTrue(model.retarget(current))
+    XCTAssertFalse(model.retarget(current))
+    XCTAssertEqual(model.state.selectedEntryID, "one")
+    XCTAssertEqual(model.state.rootContext?.remoteRootID, token)
+    XCTAssertTrue(model.retarget(target(helper: "redeployed")))
     XCTAssertNil(model.state.selectedEntryID)
     XCTAssertTrue(model.state.expandedEntryIDs.isEmpty)
     XCTAssertNotEqual(model.state.rootContext?.remoteRootID, token)
