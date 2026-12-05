@@ -90,4 +90,26 @@ final class ForwardedGitFocusedPaneTests: ForwardedGitWorkspaceTestCase {
     try await waitUntil { (model()?.contextGeneration ?? 0) > terminal.contextGeneration }
     XCTAssertNil(model()?.state.resolvedContext)
   }
+
+  func testForwardedGitDiffCommentFromADiffSourcePaneStillReopens() async throws {
+    let fixture = try await makeLocalGitFixture(ownerReportsDirectory: true)
+    let tabID = WorkspaceTabID("tab-a")
+    let graph = try fixture.activateRemote()
+    assertSuccess(graph.dispatch(ActionRequest(id: "workspace_tab.toggle_git_sidebar")))
+    let git = try XCTUnwrap(graph.git)
+    func resolved() -> GitFocusedRepoContext? { git.store.model(for: tabID)?.state.resolvedContext }
+    try await waitUntil { resolved()?.repoRoot == "/repo" }
+    assertSuccess(fixture.runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "git.open_diff_pane", payload: ["path": .string("owner.txt")]),
+      context: graph.actionContext()))
+    let diff = try XCTUnwrap(
+      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .diff })
+    _ = graph.claimFocus(diff.id, in: tabID)
+    try await waitUntil { resolved()?.sourcePaneContentID == diff.id }
+
+    let comment = try gitDiffComment(context: try XCTUnwrap(resolved()))
+    XCTAssertEqual(comment.diffProvenance?.diffContext?.sourcePaneContentID, diff.id)
+    _ = graph.workspaceStore.selectedTabStore.addComposerSourceComment(comment, for: tabID)
+    XCTAssertTrue(graph.composerCommentSourceIsAvailable(comment, tabID: tabID))
+  }
 }

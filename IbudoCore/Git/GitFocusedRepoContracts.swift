@@ -31,6 +31,8 @@ public struct GitFocusedRepoTarget: Sendable, Codable, Equatable {
   public let sourcePaneContentID: PaneContentID
   public let sourcePaneTitle: String
   public let sourcePaneIndex: Int
+  /// The folder that started this target. A local target may follow the focused pane to another
+  /// folder of the same repository without updating it, so never use it as the focused pane's folder.
   public let localCWD: String
   public let cwdSource: TerminalContextCWDSource
   /// The shared provider resource revision, not the snapshot publication revision.

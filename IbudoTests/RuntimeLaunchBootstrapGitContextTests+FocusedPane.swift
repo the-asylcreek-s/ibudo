@@ -1,6 +1,7 @@
 import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
+import IbudoServices
 import XCTest
 
 @testable import IbudoAppShell
@@ -133,6 +134,93 @@ extension RuntimeLaunchBootstrapGitContextTests {
     XCTAssertGreaterThan(moved.contextGeneration, terminal.contextGeneration)
   }
 
+  func testSupersededSameRepositoryAdoptionDoesNotOverwriteTheFocusThatReturned() async throws {
+    let (runtime, repo, other, resolver) = try await makeGatedRepositoryRuntime()
+    defer { cleanUp(repo, other) }
+    let model = try focusedGitModel(in: runtime)
+    let terminalID = try resolvedContext(in: runtime).sourcePaneContentID
+
+    // The diff of the repository root is still being resolved when focus goes back to the terminal.
+    await resolver.holdNext()
+    dispatch("git.open_diff_pane", in: runtime)
+    let adoption = Task { await runtime.reconcileGitFocusedRepoRuntime() }
+    await resolver.waitUntilHeld()
+    try refocusLastTerminal(in: runtime)
+    let back = Task { await runtime.reconcileGitFocusedRepoRuntime() }
+    await back.value
+    await resolver.release()
+    await adoption.value
+
+    XCTAssertEqual(try resolvedContext(in: runtime).sourcePaneContentID, terminalID)
+    XCTAssertEqual(model.target?.sourcePaneContentID, terminalID)
+    XCTAssertEqual(runtime.currentActionContext().repo?.sourcePaneContentID, terminalID)
+  }
+
+  func testSupersededSameRepositoryAdoptionDoesNotOverwriteAnotherRepository() async throws {
+    let (runtime, repo, other, resolver) = try await makeGatedRepositoryRuntime()
+    defer { cleanUp(repo, other) }
+    let model = try focusedGitModel(in: runtime)
+    let terminalID = try resolvedContext(in: runtime).sourcePaneContentID
+
+    await resolver.holdNext()
+    dispatch("git.open_diff_pane", in: runtime)
+    let adoption = Task { await runtime.reconcileGitFocusedRepoRuntime() }
+    await resolver.waitUntilHeld()
+    // The terminal moves to another repository while the diff is still being resolved.
+    runtime.recordNvimTerminalContextProvider(
+      localProvider(workingDirectory: other.path), for: terminalID)
+    try refocusLastTerminal(in: runtime)
+    await runtime.reconcileGitFocusedRepoRuntime()
+    XCTAssertEqual(try resolvedContext(in: runtime).repoRoot, canonicalPath(other))
+    await resolver.release()
+    await adoption.value
+
+    XCTAssertEqual(try resolvedContext(in: runtime).repoRoot, canonicalPath(other))
+    XCTAssertEqual(model.target?.sourcePaneContentID, terminalID)
+    XCTAssertEqual(runtime.currentActionContext().repo?.sourcePaneContentID, terminalID)
+  }
+
+  func testGitDiffCommentFromADiffSourcePaneStillReopens() async throws {
+    let repo = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    let runtime = try makeRuntime(defaultTerminalCWD: repo.path)
+    await runtime.reconcileGitFocusedRepoRuntime()
+    dispatch("git.open_diff_pane", in: runtime)
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let diffID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }?.id)
+    let context = try resolvedContext(in: runtime)
+    XCTAssertEqual(context.sourcePaneContentID, diffID)
+
+    let comment = try gitDiffComment(context: context)
+    XCTAssertEqual(comment.diffProvenance?.diffContext?.sourcePaneContentID, diffID)
+    XCTAssertTrue(
+      runtime.composerCommentSourceIsAvailable(comment, tabID: runtime.workspaceTabStore.selectedTabID))
+  }
+
+  func makeGatedRepositoryRuntime() async throws
+    -> (IbudoRuntime, URL, URL, GatedGitFocusedResolver)
+  {
+    let repo = try makeGitRepository()
+    let other = try makeGitRepository()
+    let subfolder = repo.appendingPathComponent("src", isDirectory: true)
+    try FileManager.default.createDirectory(at: subfolder, withIntermediateDirectories: true)
+    let resolver = GatedGitFocusedResolver(roots: [
+      repo.path: canonicalPath(repo), other.path: canonicalPath(other),
+    ])
+    let runtime = try makeRuntime(
+      defaultTerminalCWD: subfolder.path,
+      gitFocusedRepoResolver: { path, requestID in
+        await resolver.resolve(path: path, requestID: requestID)
+      })
+    await runtime.reconcileGitFocusedRepoRuntime()
+    return (runtime, repo, other, resolver)
+  }
+
+  func cleanUp(_ urls: URL...) {
+    for url in urls { try? FileManager.default.removeItem(at: url) }
+  }
+
   func testPaneWithoutAFolderEmptiesGitInsteadOfBorrowingTheLastTerminal() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }
@@ -181,4 +269,53 @@ extension RuntimeLaunchBootstrapGitContextTests {
 
     XCTAssertEqual(try resolvedContext(in: runtime).repoRoot, canonicalPath(repo))
   }
+}
+
+/// Resolves any folder of the given repositories; the next call can be held until released.
+actor GatedGitFocusedResolver {
+  private let roots: [String: String]
+  private var holdsNext = false
+  private var held: CheckedContinuation<Void, Never>?
+
+  init(roots: [String: String]) { self.roots = roots }
+
+  func resolve(path: String, requestID: GitRequestID) async -> GitRepositoryResolution {
+    if holdsNext {
+      holdsNext = false
+      await withCheckedContinuation { held = $0 }
+    }
+    let root = roots.first { path == $0.key || path.hasPrefix($0.key + "/") }?.value ?? path
+    return .resolved(root: root, originalPath: path, pathKind: .directory)
+  }
+
+  func holdNext() { holdsNext = true }
+
+  func waitUntilHeld() async {
+    while held == nil { await Task.yield() }
+  }
+
+  func release() {
+    held?.resume()
+    held = nil
+  }
+}
+
+func gitDiffComment(context: GitFocusedRepoContext) throws -> ComposerSourceComment {
+  let anchor = DiffSelectionAnchor(
+    start: .init(fileID: "a.txt", lineID: "l1", side: .new, offset: 0),
+    end: .init(fileID: "a.txt", lineID: "l1", side: .new, offset: 4))
+  let diffContext = DiffPaneContext(
+    repoRoot: context.repoRoot, repositoryID: context.repositoryID,
+    sourceWorkspaceID: context.workspaceID, sourceWorkspaceTabID: context.workspaceTabID,
+    sourcePaneContentID: context.sourcePaneContentID, selectedFile: "a.txt",
+    capturedSource: .uncommitted)
+  return try ComposerSourceComment(
+    id: ComposerSourceCommentID(UUID().uuidString),
+    location: .ownerFile(
+      LocalFileLocation(path: context.repoRoot + "/a.txt", rootPath: context.repoRoot)),
+    lineRange: .init(startLine: 1, endLine: 1), selectedText: "line", commentText: "Review",
+    diffSide: .new,
+    diffProvenance: ComposerDiffProvenance(
+      sourceKey: "git-sidebar", anchor: anchor, selectedTextDigest: "digest",
+      diffContext: diffContext))
 }

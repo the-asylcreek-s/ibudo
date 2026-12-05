@@ -7,6 +7,10 @@ import IbudoServices
 import Observation
 
 @MainActor
+enum GitFocusedRepoAdoption {
+  case adopted, superseded, retarget
+}
+
 private final class GitFocusedRepoRefreshResolutionState {
   var slices: Set<GitRepositoryRefreshSlice> = []
 }
@@ -55,6 +59,8 @@ final class GitFocusedRepoRuntimeModel {
   @ObservationIgnored private var currentRequestID: GitRequestID?
   @ObservationIgnored var contextGeneration = 0
   /// The pane that started the current target (see `sidebarReceipt(for:)`).
+  /// Counts `retargetAndResolve` calls, so a slow same-repository check can tell it was superseded.
+  @ObservationIgnored private var requestSequence = 0
   @ObservationIgnored var receiptOrigin: (pane: PaneContentID, providerGeneration: UInt64?)?
   @ObservationIgnored private var commitDraftsByRepository: [GitRepositoryID: String] = [:]
   @ObservationIgnored private var selectedTabsByRepository:
@@ -285,13 +291,15 @@ final class GitFocusedRepoRuntimeModel {
   /// Focus moving to another pane of the repository on screen keeps the panel as it is, even when
   /// that pane shows another folder of it. The new folder is resolved beside the current state, so
   /// nothing resets when it turns out to be the same repository; a different one retargets.
-  func adoptsSameLocalRepository(_ target: GitFocusedRepoTarget) async -> Bool {
+  func adoptsSameLocalRepository(
+    _ target: GitFocusedRepoTarget, sequence: Int
+  ) async -> GitFocusedRepoAdoption {
     guard let current = self.target, !isRetargeting, let context = state.resolvedContext,
       context.repositoryID.endpoint == .local,
       current.endpoint == target.endpoint, current.executionID == target.executionID,
       current.workspaceID == target.workspaceID, current.workspaceTabID == target.workspaceTabID,
       current.sourcePaneContentID != target.sourcePaneContentID
-    else { return false }
+    else { return .retarget }
     let generation = contextGeneration
     let requestID = GitRequestID(UUID().uuidString)
     var discovery: GitRepositoryDiscoveryResult?
@@ -302,9 +310,11 @@ final class GitFocusedRepoRuntimeModel {
     } else {
       resolvedID = await resolver(target.localCWD, requestID).repositoryID
     }
+    // A newer call owns the target now; this one must not retarget either.
+    guard sequence == requestSequence else { return .superseded }
     guard !isClosed, contextGeneration == generation, !isRetargeting,
       resolvedID == context.repositoryID
-    else { return false }
+    else { return .retarget }
     self.target = target
     if let discovery {
       repositoryCandidates = discovery.repositories
@@ -312,12 +322,14 @@ final class GitFocusedRepoRuntimeModel {
       executionRuntime?.adoptDiscovery(discovery, for: target)
     }
     if let updated = stateUpdatingSourceMetadata(from: target) { state = updated }
-    return true
+    return .adopted
   }
 
   func retargetAndResolve(
     _ target: GitFocusedRepoTarget, selecting repositoryID: GitRepositoryID? = nil
   ) async -> Bool {
+    requestSequence += 1
+    let sequence = requestSequence
     isClosed = false
     workspaceID = target.workspaceID
     workspaceTabID = target.workspaceTabID
@@ -330,7 +342,12 @@ final class GitFocusedRepoRuntimeModel {
       return false
     }
 
-    if repositoryID == nil, await adoptsSameLocalRepository(target) { return false }
+    if repositoryID == nil {
+      switch await adoptsSameLocalRepository(target, sequence: sequence) {
+      case .adopted, .superseded: return false
+      case .retarget: break
+      }
+    }
 
     let retainedExecution =
       repositoryID == nil && self.target != nil && !isRetargeting && state.resolvedContext != nil
