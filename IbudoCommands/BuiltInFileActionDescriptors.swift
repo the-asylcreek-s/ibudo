@@ -5,6 +5,7 @@ extension BuiltInActions {
   private static let filePreviewOpenPayloadSchema = ActionPayloadSchema(fields: [
     "path": ActionPayloadField(.string),
     "root_path": ActionPayloadField(.string, required: false),
+    "line": ActionPayloadField(.number, required: false),
   ])
 
   private static let filePreviewPanePayloadSchema = ActionPayloadSchema(fields: [

@@ -243,7 +243,7 @@ final class SSHRemoteCWDCompositionBindingTests: XCTestCase {
       XCTAssertEqual(action.payload?["open_mode"], .string(mode.rawValue))
     }
     var openedPreview: RemoteFileLocation?
-    runtime.openToolSSHPreview = { location, _ in
+    runtime.openToolSSHPreview = { location, _, _ in
       openedPreview = location
       return .succeeded
     }

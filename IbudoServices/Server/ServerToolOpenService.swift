@@ -19,11 +19,14 @@ public struct ServerToolOpenService: Sendable {
     public let rootPath: String
     public let sshResource: ServerSSHConnectionResource?
     public let sshSessionID: String?
+    /// The 1-based line a clicked terminal link names. Neovim opens have none.
+    public let line: Int?
 
     public init(
       id: String, workspaceTabID: String, paneContentID: String, path: String, rootPath: String,
-      sshResource: ServerSSHConnectionResource?, sshSessionID: String?
+      sshResource: ServerSSHConnectionResource?, sshSessionID: String?, line: Int? = nil
     ) {
+      self.line = line
       self.id = id
       self.workspaceTabID = workspaceTabID
       self.paneContentID = paneContentID

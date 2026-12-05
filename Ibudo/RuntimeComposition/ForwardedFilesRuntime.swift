@@ -221,7 +221,7 @@ final class ForwardedFilesRuntime {
   }
 
   func openPreview(
-    _ location: LocalFileLocation, context: ActionContextSnapshot
+    _ location: LocalFileLocation, line: Int? = nil, context: ActionContextSnapshot
   ) -> FilePreviewActionResult {
     let root =
       location.rootPath
@@ -230,7 +230,7 @@ final class ForwardedFilesRuntime {
       }
     guard let root, let ownedLocation = try? LocalFileLocation(path: location.path, rootPath: root)
     else { return .unavailable(Self.unavailable) }
-    return openPreview(.local(ownedLocation), context: context)
+    return openPreview(.local(ownedLocation), line: line, context: context)
   }
 
   func sshPaletteTarget(in context: ActionContextSnapshot) -> TerminalContextTarget? {
@@ -383,7 +383,7 @@ final class ForwardedFilesRuntime {
   }
 
   func openSSHPreview(
-    path: String, root: String, source: PaneContentRecord,
+    path: String, root: String, line: Int? = nil, source: PaneContentRecord,
     resource: ServerSSHConnectionResource, sessionID: String, context: ActionContextSnapshot
   ) -> FilePreviewActionResult {
     guard let graph, let identity = source.sshTerminalContext?.launchIdentity,
@@ -400,7 +400,7 @@ final class ForwardedFilesRuntime {
     } catch {
       return .unavailable(Self.unavailable)
     }
-    let result = openPreview(.remote(location), context: context)
+    let result = openPreview(.remote(location), line: line, context: context)
     if case .succeeded = result { refreshSelectedPreviewIfFailed() }
     return result
   }
@@ -425,7 +425,7 @@ final class ForwardedFilesRuntime {
   }
 
   private func openPreview(
-    _ location: FilePreviewLocation, context: ActionContextSnapshot
+    _ location: FilePreviewLocation, line: Int? = nil, context: ActionContextSnapshot
   ) -> FilePreviewActionResult {
     guard let graph, supports(Self.previewMethods),
       let tabID = context.workspaceTab?.id,
@@ -433,7 +433,7 @@ final class ForwardedFilesRuntime {
       workspaceID == graph.workspaceStore.selectedWorkspaceID,
       let tab = graph.workspaceStore.selectedTabStore.selectedTab, tab.id == tabID
     else { return .unavailable(Self.unavailable) }
-    return openPreview(location, in: tab, graph: graph)
+    return openPreview(location, line: line, in: tab, graph: graph)
   }
 
   func liveCommentTarget(
@@ -479,7 +479,8 @@ final class ForwardedFilesRuntime {
   }
 
   private func openPreview(
-    _ location: FilePreviewLocation, in tab: WorkspaceTabRecord, graph: ForwardedWorkspaceGraph
+    _ location: FilePreviewLocation, line: Int? = nil, in tab: WorkspaceTabRecord,
+    graph: ForwardedWorkspaceGraph
   ) -> FilePreviewActionResult {
     let tabID = tab.id
     let store = graph.workspaceStore.selectedTabStore
@@ -502,6 +503,7 @@ final class ForwardedFilesRuntime {
       else { return .unavailable(Self.unavailable) }
       paneID = id
     }
+    if let line { previews.requestReveal(line: line, in: paneID) }
     if ToolOpenRuntime.defersForwardedPreviewFocus {
       if store.selectedTab?.focusState.selectedPaneContentID != paneID {
         _ = store.selectPaneContent(paneID, in: tabID)
@@ -520,8 +522,8 @@ final class ForwardedFilesRuntime {
       modelLookup: previews.model(for:), allowsViewerPaths: false)
     return FilePreviewActionHandlers(
       openChooser: { _ in .unavailable(Self.unavailable) },
-      createOrFocusPreview: { [weak self] location, context in
-        self?.openPreview(location, context: context) ?? .unavailable(Self.unavailable)
+      createOrFocusPreview: { [weak self] location, line, context in
+        self?.openPreview(location, line: line, context: context) ?? .unavailable(Self.unavailable)
       },
       refresh: { [weak self] target in
         guard let self, supports(Self.previewMethods) else { return .unavailable(Self.unavailable) }

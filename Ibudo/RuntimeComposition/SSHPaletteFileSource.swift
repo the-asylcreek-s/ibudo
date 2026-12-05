@@ -194,7 +194,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       SSHPaletteFileSource.target(in: current) == target,
       (try? runtime.terminalRuntimeRegistry.captureRemotePreviewSource(target: target)) != nil
     else { return SSHPaletteFileSource.previewUnavailable }
-    switch open(location, context) {
+    switch open(location, nil, context) {
     case .succeeded: return .succeeded(ActionDispatchReceipt(actionID: request.id))
     case .unavailable(let reason): return .unavailable(reason)
     case .failed(let failure): return .failed(failure)

@@ -34,7 +34,7 @@ enum TerminalLinkOpen {
   /// nil when the text has no known path on this host (the click is dropped).
   /// Pass `home` for local panes only. SSH panes need their resource and capability session.
   static func request(
-    link rawPath: String, in pane: PaneContentRecord, tabID: WorkspaceTabID,
+    link rawPath: String, line: Int?, in pane: PaneContentRecord, tabID: WorkspaceTabID,
     cwd: String?, home: String?, sshSessionID: String?
   ) -> ServerToolOpenService.Request? {
     guard let path = TerminalLinkPath.resolve(rawPath, cwd: cwd, home: home) else { return nil }
@@ -48,7 +48,7 @@ enum TerminalLinkOpen {
     return ServerToolOpenService.Request(
       id: UUID().uuidString, workspaceTabID: tabID.rawValue, paneContentID: pane.id.rawValue,
       path: path, rootPath: TerminalLinkPath.root(for: path, cwd: cwd),
-      sshResource: resource, sshSessionID: sshSessionID)
+      sshResource: resource, sshSessionID: sshSessionID, line: line)
   }
 }
 
@@ -61,7 +61,7 @@ extension IbudoRuntime {
 
   /// False sends the link to the external opener: local directories and unroutable panes.
   func openTerminalLink(_ text: String, in paneID: PaneContentID) -> Bool {
-    guard case .file(let rawPath, _, _)? = TerminalLinkTarget(text),
+    guard case .file(let rawPath, let line, _)? = TerminalLinkTarget(text),
       let owner = workspaceStore.workspace(containingPaneContentID: paneID),
       let tabID = owner.workspaceTabID,
       let pane = owner.tabStore.tabs.first(where: { $0.id == tabID })?.paneContents
@@ -86,7 +86,8 @@ extension IbudoRuntime {
     }
     guard
       let request = TerminalLinkOpen.request(
-        link: rawPath, in: pane, tabID: tabID, cwd: cwd, home: isSSH ? nil : NSHomeDirectory(),
+        link: rawPath, line: line, in: pane, tabID: tabID, cwd: cwd,
+        home: isSSH ? nil : NSHomeDirectory(),
         sshSessionID: terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: paneID)?.sessionID)
     else {
       TerminalLinkOpen.logFailure("unresolved", pane: paneID)
@@ -108,7 +109,7 @@ extension ForwardedWorkspaceGraph {
   }
 
   func openTerminalLink(_ text: String, in paneID: PaneContentID) -> Bool {
-    guard case .file(let rawPath, _, _)? = TerminalLinkTarget(text),
+    guard case .file(let rawPath, let line, _)? = TerminalLinkTarget(text),
       let owner = workspaceStore.workspace(containingPaneContentID: paneID),
       let tabID = owner.workspaceTabID,
       let pane = owner.tabStore.tabs.first(where: { $0.id == tabID })?.paneContents
@@ -125,7 +126,7 @@ extension ForwardedWorkspaceGraph {
     // not exist opens the preview's missing state.
     guard
       let request = TerminalLinkOpen.request(
-        link: rawPath, in: pane, tabID: tabID, cwd: cwd,
+        link: rawPath, line: line, in: pane, tabID: tabID, cwd: cwd,
         home: pane.kind == .terminal ? handshake.info.home : nil,
         sshSessionID: terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: paneID)?.sessionID)
     else {

@@ -160,6 +160,7 @@ struct FilePreviewRuntimePaneBridge: View {
         runtimeStore.remoteRuntime?.commentTarget(for: $0)
       },
       previewRequestID: model?.currentRequestID,
+      revealRequest: runtimeStore.reveals[request.paneContentID],
       textPresentationMode: model?.textPresentationMode ?? .source,
       wrapsTextLines: model?.wrapsTextLines ?? false,
       syntaxHighlight: { source, language in

@@ -42,8 +42,8 @@ extension CommandRoutingLaunchBootstrap {
     let runtimeStore = builderInputs.runtimeStore
     return FilePreviewActionHandlers(
       openChooser: makeFilePreviewChooserHandler(builderInputs),
-      createOrFocusPreview: { location, context in
-        makeFilePreviewCreationHandler(builderInputs)(.local(location), context)
+      createOrFocusPreview: { location, line, context in
+        makeFilePreviewCreationHandler(builderInputs)(.local(location), line, context)
       },
       refresh: { target in
         guard let model = runtimeStore.model(for: PaneContentID(target.paneID)) else {
@@ -82,7 +82,7 @@ extension CommandRoutingLaunchBootstrap {
             ActionUnavailable(
               reason: "Remote preview is unavailable.", diagnosticCode: "remote_preview_unavailable"))
         }
-        return open(sibling, context)
+        return open(sibling, nil, context)
       },
       downloadAvailability: { target in
         let model = runtimeStore.model(for: PaneContentID(target.paneID))
@@ -102,7 +102,7 @@ extension CommandRoutingLaunchBootstrap {
 
   static func makeRemoteFilePreviewCreationHandler(
     _ inputs: RuntimeLaunchFileActionInputs
-  ) -> @MainActor @Sendable (RemoteFileLocation, ActionContextSnapshot) -> FilePreviewActionResult {
+  ) -> @MainActor @Sendable (RemoteFileLocation, Int?, ActionContextSnapshot) -> FilePreviewActionResult {
     let builderInputs = FilePreviewBuilderInputs(
       localFilePreviewChooser: inputs.inputs.files.localPreviewChooser,
       defaultTerminalCWD: inputs.inputs.terminal.defaultCWD,
@@ -112,8 +112,10 @@ extension CommandRoutingLaunchBootstrap {
       surfaceRegistry: inputs.foundation.surfaceRegistry,
       runtimeStore: inputs.filesRuntime.previewTree.previewStore,
       workspaceTabStoreForContext: inputs.earlyHandlers.workspaceTabStore)
-    builderInputs.runtimeStore.openCapturedComment = makeFilePreviewCreationHandler(builderInputs)
-    return { location, context in
+    builderInputs.runtimeStore.openCapturedComment = { location, context in
+      makeFilePreviewCreationHandler(builderInputs)(location, nil, context)
+    }
+    return { location, line, context in
       let profiles = inputs.inputs.ssh.profileSnapshot()
       let location = SSHProfilePaneNames.resolve(
         location,
@@ -164,7 +166,7 @@ extension CommandRoutingLaunchBootstrap {
             reason: "Remote preview context changed. Retry from Files.",
             diagnosticCode: "remote_preview_stale_context"))
       }
-      return makeFilePreviewCreationHandler(builderInputs)(.remote(location), context)
+      return makeFilePreviewCreationHandler(builderInputs)(.remote(location), line, context)
     }
   }
 
@@ -225,6 +227,7 @@ extension CommandRoutingLaunchBootstrap {
   )
     -> @MainActor @Sendable (
       FilePreviewLocation,
+      Int?,
       ActionContextSnapshot
     ) -> FilePreviewActionResult
   {
@@ -234,7 +237,7 @@ extension CommandRoutingLaunchBootstrap {
     let surfaceRegistry = inputs.surfaceRegistry
     let runtimeStore = inputs.runtimeStore
     let workspaceTabStoreForContext = inputs.workspaceTabStoreForContext
-    return { location, context in
+    return { location, line, context in
       guard location.local == nil || !localFilePreviewPathIsDirectory(location.path) else {
         return .unavailable(
           ActionUnavailable(
@@ -280,6 +283,7 @@ extension CommandRoutingLaunchBootstrap {
       }
       switch result {
       case .created(let paneID), .focusedExisting(let paneID):
+        if let line { runtimeStore.requestReveal(line: line, in: paneID) }
         _ = runtimeReference.runtime?.focusPaneKeyboardOwner(
           paneID,
           tabID: targetTabID,

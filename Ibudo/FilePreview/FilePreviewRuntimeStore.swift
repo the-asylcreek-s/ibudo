@@ -23,6 +23,9 @@ struct FilePreviewRuntimeContextUpdate: Equatable, Sendable {
 @Observable
 final class FilePreviewRuntimeStore {
   private var models: [PaneContentID: FilePreviewRuntimeModel] = [:]
+  /// One-off scroll requests from opened links. Not persisted, so a restored session never jumps.
+  private(set) var reveals: [PaneContentID: FilePreviewRevealRequest] = [:]
+  @ObservationIgnored private var revealNonce: UInt64 = 0
   @ObservationIgnored let textContainers = FilePreviewTextContainerCache()
   @ObservationIgnored var openCapturedComment:
     (@MainActor @Sendable (FilePreviewLocation, ActionContextSnapshot) -> FilePreviewActionResult)?
@@ -60,7 +63,13 @@ final class FilePreviewRuntimeStore {
     models[paneID]
   }
 
+  func requestReveal(line: Int, in paneID: PaneContentID) {
+    revealNonce &+= 1
+    reveals[paneID] = FilePreviewRevealRequest(line: line, nonce: revealNonce)
+  }
+
   func removeAll() {
+    reveals.removeAll()
     for model in models.values {
       model.close()
       textContainers.discard(model.paneID)
@@ -140,6 +149,9 @@ final class FilePreviewRuntimeStore {
       }
     }
 
+    for paneID in reveals.keys where !livePaneIDs.contains(paneID) {
+      reveals[paneID] = nil
+    }
     for paneID in models.keys where !livePaneIDs.contains(paneID) {
       models[paneID]?.close()
       models[paneID] = nil
