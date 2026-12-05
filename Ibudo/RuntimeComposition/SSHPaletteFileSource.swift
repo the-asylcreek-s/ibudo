@@ -242,23 +242,17 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let store = runtime.workspaceStore
     let registry = runtime.terminalRuntimeRegistry
     return SSHPaletteFileSource.folder(of: record) { location in
+      // Every SSH pane the app runs is managed; the target's path is the pane's own root, so a
+      // `cd` in the source terminal cannot move it. The source sits in the diff or preview's tab.
       guard let source = store.workspace(containingPaneContentID: location.sourcePaneContentID),
-        let tabID = source.workspaceTabID,
+        let tabID = source.workspaceTabID, tabID == context.workspaceTab?.id,
         source.tabStore.tabs.first(where: { $0.id == tabID })?.paneContents
           .first(where: { $0.id == location.sourcePaneContentID })?.sshTerminalContext?
-          .launchIdentity == location.launchIdentity
-      else { return nil }
-      let target: TerminalContextTarget?
-      if let resource = registry.managedSSHResource(for: location.sourcePaneContentID) {
-        target = registry.managedSSHPreviewContext(
+          .launchIdentity == location.launchIdentity,
+        let resource = registry.managedSSHResource(for: location.sourcePaneContentID),
+        let target = registry.managedSSHPreviewContext(
           location, resource: resource, workspaceID: source.workspaceID, tabID: tabID)?
-          .contextTarget
-      } else {
-        target = runtime.refreshedTerminalLikeContext(
-          paneID: location.sourcePaneContentID, tabID: tabID)?.resolvedTerminalContext?
-          .contextTarget
-      }
-      guard let target,
+          .contextTarget,
         (try? registry.captureRemoteResourceSource(target: target, root: location.rootPath)) != nil
       else { return nil }
       return target

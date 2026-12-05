@@ -156,7 +156,8 @@ extension ForwardedFilesOwnershipTests {
     await ssh.resumeFileSearch()
     await palette.waitForPendingSearchForTesting()
 
-    XCTAssertFalse(palette.flatRows.contains { $0.subtitle == "/repo/notes.txt" })
+    // The owner palette keeps no result of the dropped diff root.
+    XCTAssertEqual(palette.flatRows.map(\.subtitle), [])
   }
 
   func testViewerPaletteSearchesTheFocusedSSHDiffRootThroughTheOwner() async throws {
@@ -212,6 +213,106 @@ extension ForwardedFilesOwnershipTests {
     await ssh.resumeFileSearch()
     await palette.waitForPendingSearchForTesting()
 
-    XCTAssertFalse(palette.flatRows.contains { $0.subtitle == "/repo/notes.txt" })
+    // The palette retargets to the terminal's own folder; nothing of the diff root survives.
+    XCTAssertEqual(palette.flatRows.map(\.subtitle), ["/srv/next/notes.txt"])
+  }
+
+  /// The registry refuses a diff root read the moment its pane stops being selected, even after
+  /// the helper has answered.
+  func testViewerRegistryRefusesTheSSHDiffRootReadOnceAnotherPaneIsFocused() async throws {
+    let (_, ssh, _, graph) = try await viewerWithFocusedSSHDiff()
+    let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
+    let diffID = try XCTUnwrap(graph.actionContext().selectedPane?.id)
+    let folder = try XCTUnwrap(graph.files.sshPaletteFolder(in: graph.actionContext()))
+    XCTAssertEqual(folder.root, "/repo")
+    XCTAssertEqual(folder.origin?.paneID, diffID)
+    let request = try SSHRemoteFilesRequest(
+      method: .search, root: "/repo", path: "/repo", query: "notes")
+    await ssh.holdFileSearch(root: "/repo")
+    addTeardownBlock { await ssh.resumeFileSearch() }
+    let read = Task { @MainActor in
+      try await SSHPaletteFileSource.read(
+        folder, request, registry: graph.terminalRuntimeRegistry
+      ) { graph.actionContext().selectedPane?.id == diffID ? graph.focusRevision : nil }
+    }
+    for _ in 0..<200 {
+      if await ssh.isFileSearchPaused { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let reachedHelper = await ssh.isFileSearchPaused
+    XCTAssertTrue(reachedHelper)
+
+    _ = graph.claimFocus("nested-pane", in: tabID)
+    await ssh.resumeFileSearch()
+    do {
+      _ = try await read.value
+      XCTFail("A diff root read must not outlive the diff's selection")
+    } catch {
+      XCTAssertEqual(error as? SSHRemoteFilesError, .staleContext)
+    }
+  }
+
+  func testOwnerPaletteRefusesAFocusedSSHDiffAndPreviewOnceTheirSessionEnded() async throws {
+    let (ssh, runtime) = try await ownerWithFocusedSSHDiff()
+    let palette = runtime.commandPaletteController
+    let tabID = runtime.workspaceTabStore.selectedTabID
+    let diffID = try XCTUnwrap(runtime.currentActionContextSnapshot().selectedPane?.id)
+    await searchFiles("notes", in: palette, context: runtime.currentActionContextSnapshot())
+    palette.runSelected()
+    await palette.waitForPendingDispatchForTesting()
+    let previewID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview }?.id)
+    let searchesBefore = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }.count
+
+    await ssh.simulateClosedConnection()
+    try await waitForFiles {
+      runtime.terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: "nested-pane")?.state != .ready
+    }
+    for pane in [previewID, diffID] {
+      assertSSHDiffAction(runtime.actionDispatcher.dispatch(
+        .init(id: "pane.focus", payload: [
+          "workspace_tab_id": .string(tabID.rawValue), "pane_id": .string(pane.rawValue),
+        ]), context: runtime.currentActionContextSnapshot()))
+      XCTAssertEqual(runtime.currentActionContextSnapshot().selectedPane?.id, pane)
+      await searchFiles("notes", in: palette, context: runtime.currentActionContextSnapshot())
+      XCTAssertEqual(palette.flatRows.map(\.subtitle), [], "\(pane)")
+      XCTAssertEqual(palette.renderModel.feedback, Self.unavailableNote, "\(pane)")
+    }
+    let searchesAfter = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }.count
+    XCTAssertEqual(searchesAfter, searchesBefore, "an ended session must not be searched")
+  }
+
+  func testViewerPaletteRefusesAFocusedSSHDiffAndPreviewOnceTheirSessionEnded() async throws {
+    let (owner, ssh, viewer, graph) = try await viewerWithFocusedSSHDiff()
+    let palette = viewer.commandPaletteController
+    let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
+    let diffID = try XCTUnwrap(graph.actionContext().selectedPane?.id)
+    await searchFiles("notes", in: palette, context: graph.actionContext())
+    palette.runSelected()
+    await palette.waitForPendingDispatchForTesting()
+    try await waitForFiles {
+      graph.actionContext().selectedPane.map { pane in
+        graph.workspaceStore.selectedTabStore.selectedTab?.paneContents
+          .first { $0.id == pane.id }?.filePreviewContext?.location.remote?.rootPath == "/repo"
+      } == true
+    }
+    let previewID = try XCTUnwrap(graph.actionContext().selectedPane?.id)
+    let searchesBefore = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }.count
+
+    await ssh.simulateClosedConnection()
+    try await waitForFiles {
+      graph.terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: "nested-pane")?.state != .ready
+    }
+    for pane in [previewID, diffID] {
+      _ = graph.claimFocus(pane, in: tabID)
+      XCTAssertEqual(graph.actionContext().selectedPane?.id, pane)
+      await searchFiles("notes", in: palette, context: graph.actionContext())
+      XCTAssertEqual(palette.flatRows.map(\.subtitle), [], "\(pane)")
+      XCTAssertEqual(palette.renderModel.feedback, Self.unavailableNote, "\(pane)")
+    }
+    let searchesAfter = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }.count
+    XCTAssertEqual(searchesAfter, searchesBefore, "an ended session must not be searched")
+    let ownerRequests = await owner.fileRequests
+    XCTAssertFalse(ownerRequests.contains("files.search"), "never the owner's disk")
   }
 }
