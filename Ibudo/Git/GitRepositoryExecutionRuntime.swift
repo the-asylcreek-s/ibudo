@@ -297,6 +297,15 @@ final class GitRepositoryExecutionRuntime {
     return (GitFocusedRepositoryExecution(discovery: discovery, bundle: bundle), remoteBackend)
   }
 
+  /// Focus moved to another folder of the repository already shown: keep the retained discovery
+  /// for the new folder so a later retarget of it can still reuse the execution.
+  func adoptDiscovery(_ discovery: GitRepositoryDiscoveryResult, for target: GitFocusedRepoTarget) {
+    guard let retained = discoveries[target.workspaceTabID] else { return }
+    discoveries[target.workspaceTabID] = RetainedDiscovery(
+      target: target, result: discovery, remoteBackend: retained.remoteBackend)
+    if followedTabID == target.workspaceTabID { repositoryStatuses.discover(discovery, target: target) }
+  }
+
   // Focus can change without changing the directory or the authenticated Git connection.
   // Rebind ownership synchronously so the panel never disables itself for rediscovery.
   func retainedExecution(

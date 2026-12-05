@@ -50,4 +50,44 @@ final class ForwardedGitFocusedPaneTests: ForwardedGitWorkspaceTestCase {
     XCTAssertEqual(git.store.model(for: tabID)?.state.resolvedContext?.requestID, terminalContext.requestID)
     XCTAssertEqual(graph.actionContext().repo?.sourcePaneContentID, terminalID)
   }
+
+  func testForwardedGitKeepsItsTargetBetweenPanesOfOneRepository() async throws {
+    let fixture = try await makeLocalGitFixture(ownerReportsDirectory: true)
+    let tabID = WorkspaceTabID("tab-a")
+    let graph = try fixture.activateRemote()
+    assertSuccess(graph.dispatch(ActionRequest(id: "workspace_tab.toggle_git_sidebar")))
+    let git = try XCTUnwrap(graph.git)
+    func model() -> GitFocusedRepoRuntimeModel? { git.store.model(for: tabID) }
+    try await waitUntil { model()?.state.resolvedContext?.repoRoot == "/repo" }
+    let terminalID = try XCTUnwrap(model()?.state.resolvedContext?.sourcePaneContentID)
+    // The terminal works in a subfolder of the repository.
+    fixture.terminal.emitMetadata(terminalID, .workingDirectory("file://mini/repo/owner-subdir"))
+    try await waitUntil { model()?.state.resolvedContext?.localCWD == "/repo/owner-subdir" }
+    let terminal = try XCTUnwrap(model()?.state.resolvedContext)
+
+    assertSuccess(fixture.runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "git.open_diff_pane", payload: ["path": .string("owner.txt")]),
+      context: graph.actionContext()))
+    let diff = try XCTUnwrap(
+      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .diff })
+    _ = graph.claimFocus(diff.id, in: tabID)
+    try await waitUntil { model()?.state.resolvedContext?.sourcePaneContentID == diff.id }
+    // The diff names the repository root, yet nothing resets.
+    XCTAssertNotEqual(model()?.target?.localCWD, "/repo/owner-subdir")
+    let onDiff = try XCTUnwrap(model()?.state.resolvedContext)
+    XCTAssertEqual(onDiff.requestID, terminal.requestID)
+    XCTAssertEqual(onDiff.contextGeneration, terminal.contextGeneration)
+    XCTAssertEqual(
+      GitSidebarDiffRevision(onDiff).presentation, GitSidebarDiffRevision(terminal).presentation)
+    XCTAssertEqual(graph.actionContext().repo?.sourcePaneContentID, diff.id)
+
+    _ = graph.claimFocus(terminalID, in: tabID)
+    try await waitUntil { model()?.state.resolvedContext?.sourcePaneContentID == terminalID }
+    XCTAssertEqual(model()?.state.resolvedContext?.requestID, terminal.requestID)
+
+    // A folder outside the repository is a real retarget.
+    fixture.terminal.emitMetadata(terminalID, .workingDirectory("file://mini/elsewhere"))
+    try await waitUntil { (model()?.contextGeneration ?? 0) > terminal.contextGeneration }
+    XCTAssertNil(model()?.state.resolvedContext)
+  }
 }

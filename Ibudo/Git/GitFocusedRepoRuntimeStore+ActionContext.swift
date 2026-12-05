@@ -28,7 +28,11 @@ extension GitFocusedRepoRuntimeStore {
       actionContext.workspaceTab?.id == context.workspaceTabID,
       let source = focusedSource(actionContext).source,
       source.paneID == context.sourcePaneContentID,
-      source.cwd == context.localCWD,
+      // A local target may follow the focused pane to another folder of the same repository,
+      // but not while it is retargeting to a folder that is still being resolved.
+      source.cwd
+        == (context.belongsToSourcePane || model.isRetargeting
+          ? context.localCWD : model.target?.localCWD),
       executionRuntime?.matches(model, remote: source.remote) ?? (source.remote == nil),
       source.cwdSource.matchesGitDirectorySource(context.cwdSource),
       source.providerGeneration == context.terminalProviderGeneration

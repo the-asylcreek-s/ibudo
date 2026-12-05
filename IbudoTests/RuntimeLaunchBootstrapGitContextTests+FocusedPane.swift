@@ -85,6 +85,54 @@ extension RuntimeLaunchBootstrapGitContextTests {
     XCTAssertEqual(total, count + 1, "The held result is published, not requested again")
   }
 
+  func testFocusMovingBetweenPanesOfOneRepositoryKeepsTheGitTarget() async throws {
+    let repo = try makeGitRepository()
+    let other = try makeGitRepository()
+    defer {
+      try? FileManager.default.removeItem(at: repo)
+      try? FileManager.default.removeItem(at: other)
+    }
+    let subfolder = repo.appendingPathComponent("src", isDirectory: true)
+    try FileManager.default.createDirectory(at: subfolder, withIntermediateDirectories: true)
+    let runtime = try makeRuntime(defaultTerminalCWD: subfolder.path)
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let model = try focusedGitModel(in: runtime)
+    let terminal = try resolvedContext(in: runtime)
+    XCTAssertEqual(terminal.repoRoot, canonicalPath(repo))
+    let terminalID = terminal.sourcePaneContentID
+
+    dispatch("git.open_diff_pane", in: runtime)
+    let diffID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }?.id)
+    await runtime.reconcileGitFocusedRepoRuntime()
+    // The diff shows the repository root, a different folder than the terminal's.
+    XCTAssertNotEqual(model.target?.localCWD, subfolder.path)
+    let onDiff = try resolvedContext(in: runtime)
+    XCTAssertEqual(onDiff.sourcePaneContentID, diffID)
+    XCTAssertEqual(onDiff.requestID, terminal.requestID)
+    XCTAssertEqual(onDiff.contextGeneration, terminal.contextGeneration)
+    XCTAssertEqual(
+      GitSidebarDiffRevision(onDiff).presentation, GitSidebarDiffRevision(terminal).presentation)
+    XCTAssertFalse(model.isRetargeting)
+    // Actions on the diff pane still see the repository.
+    XCTAssertEqual(runtime.currentActionContext().repo?.sourcePaneContentID, diffID)
+
+    try refocusLastTerminal(in: runtime)
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let back = try resolvedContext(in: runtime)
+    XCTAssertEqual(back.sourcePaneContentID, terminalID)
+    XCTAssertEqual(back.contextGeneration, terminal.contextGeneration)
+    XCTAssertEqual(runtime.currentActionContext().repo?.sourcePaneContentID, terminalID)
+
+    // Another repository is a real retarget.
+    runtime.recordNvimTerminalContextProvider(
+      localProvider(workingDirectory: other.path), for: terminalID)
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let moved = try resolvedContext(in: runtime)
+    XCTAssertEqual(moved.repoRoot, canonicalPath(other))
+    XCTAssertGreaterThan(moved.contextGeneration, terminal.contextGeneration)
+  }
+
   func testPaneWithoutAFolderEmptiesGitInsteadOfBorrowingTheLastTerminal() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }

@@ -45,7 +45,7 @@ final class GitFocusedRepoRuntimeModel {
   @ObservationIgnored private let resolver: GitFocusedRepoRuntimeResolver
   @ObservationIgnored private let cacheLookup: GitFocusedRepoRuntimeCacheLookup
   @ObservationIgnored private let refresher: GitFocusedRepoRuntimeRefresher
-  @ObservationIgnored private let coordinatedRefresh: GitFocusedRepoCoordinatedRefresh?
+  @ObservationIgnored let coordinatedRefresh: GitFocusedRepoCoordinatedRefresh?
   @ObservationIgnored let beginCoordinatedMutation: GitFocusedRepoCoordinatedMutationBoundary?
   @ObservationIgnored let endCoordinatedMutation: GitFocusedRepoCoordinatedMutationBoundary?
   @ObservationIgnored let mutationCoordinator: GitFocusedRepoMutationCoordinator
@@ -282,6 +282,39 @@ final class GitFocusedRepoRuntimeModel {
     scrollAnchorsByRepository[repositoryID] = anchor
   }
 
+  /// Focus moving to another pane of the repository on screen keeps the panel as it is, even when
+  /// that pane shows another folder of it. The new folder is resolved beside the current state, so
+  /// nothing resets when it turns out to be the same repository; a different one retargets.
+  func adoptsSameLocalRepository(_ target: GitFocusedRepoTarget) async -> Bool {
+    guard let current = self.target, !isRetargeting, let context = state.resolvedContext,
+      context.repositoryID.endpoint == .local,
+      current.endpoint == target.endpoint, current.executionID == target.executionID,
+      current.workspaceID == target.workspaceID, current.workspaceTabID == target.workspaceTabID,
+      current.sourcePaneContentID != target.sourcePaneContentID
+    else { return false }
+    let generation = contextGeneration
+    let requestID = GitRequestID(UUID().uuidString)
+    var discovery: GitRepositoryDiscoveryResult?
+    let resolvedID: GitRepositoryID?
+    if let executionRuntime {
+      discovery = try? await executionRuntime.resolveForRead(target, requestID: requestID).discovery
+      resolvedID = discovery?.selectedRepositoryID
+    } else {
+      resolvedID = await resolver(target.localCWD, requestID).repositoryID
+    }
+    guard !isClosed, contextGeneration == generation, !isRetargeting,
+      resolvedID == context.repositoryID
+    else { return false }
+    self.target = target
+    if let discovery {
+      repositoryCandidates = discovery.repositories
+      discoveryContext = discovery.context
+      executionRuntime?.adoptDiscovery(discovery, for: target)
+    }
+    if let updated = stateUpdatingSourceMetadata(from: target) { state = updated }
+    return true
+  }
+
   func retargetAndResolve(
     _ target: GitFocusedRepoTarget, selecting repositoryID: GitRepositoryID? = nil
   ) async -> Bool {
@@ -296,6 +329,8 @@ final class GitFocusedRepoRuntimeModel {
       }
       return false
     }
+
+    if repositoryID == nil, await adoptsSameLocalRepository(target) { return false }
 
     let retainedExecution =
       repositoryID == nil && self.target != nil && !isRetargeting && state.resolvedContext != nil
@@ -636,7 +671,7 @@ final class GitFocusedRepoRuntimeModel {
     return true
   }
 
-  private func applyRefreshOutcome(
+  func applyRefreshOutcome(
     _ outcome: GitRepositoryRefreshOutcome,
     contextGeneration: Int,
     userAction: RefreshKind,
@@ -800,87 +835,6 @@ final class GitFocusedRepoRuntimeModel {
     traceAction(
       "git.mutation.refresh_failed", actionID: mutation.actionID,
       rowPath: mutation.rowPath, diagnosticCode: "git_mutation_refresh_failed")
-  }
-
-  func matches(_ receipt: GitSidebarRefreshReceipt) -> Bool {
-    guard let context = state.resolvedContext else { return false }
-    return sidebarReceipt(for: context) == receipt
-  }
-
-  /// A local target is the folder, whichever pane shows it, so its receipts keep the pane that
-  /// started the target. Focus moving between panes of the folder is not a new consumer.
-  func sidebarReceipt(for context: GitFocusedRepoContext) -> GitSidebarRefreshReceipt? {
-    let origin = context.belongsToSourcePane ? nil : receiptOrigin
-    return try? GitSidebarRefreshReceipt(
-      workspaceID: context.workspaceID,
-      workspaceTabID: context.workspaceTabID,
-      sourcePaneContentID: origin?.pane ?? context.sourcePaneContentID,
-      resolvedContextGeneration: context.contextGeneration,
-      terminalProviderGeneration: origin == nil
-        ? context.terminalProviderGeneration : origin?.providerGeneration,
-      repositoryID: context.repositoryID,
-      repoRoot: context.repoRoot
-    )
-  }
-
-  func publishCoordinatedRefresh(
-    _ outcome: GitRepositoryRefreshOutcome,
-    receipt: GitSidebarRefreshReceipt,
-    effect: GitRepositoryRefreshEffect,
-    slices: Set<GitRepositoryRefreshSlice>
-  ) {
-    guard matches(receipt) else { return }
-    let userAction: RefreshKind
-    if effect.triggers.contains(.manual) {
-      userAction = .manual
-    } else if effect.triggers.contains(.mutation), let operationID = effect.operationIDs.first {
-      userAction = .mutation(operationID)
-    } else {
-      userAction = .automatic
-    }
-    applyRefreshOutcome(
-      outcome,
-      contextGeneration: receipt.resolvedContextGeneration,
-      userAction: userAction,
-      slices: slices
-    )
-  }
-
-  func requestCoordinatedRefresh(
-    effect: GitRepositoryRefreshEffect,
-    originatingPresentationGeneration: Int? = nil,
-    originatingReceipt: GitSidebarRefreshReceipt? = nil,
-    onResolvedSlices: @escaping GitFocusedRepoRefreshResolution = { _ in }
-  ) async -> GitFocusedRepoRefreshAcceptance {
-    guard let coordinatedRefresh else {
-      return .unavailable
-    }
-    let receipt: GitSidebarRefreshReceipt
-    if let originatingReceipt {
-      receipt = originatingReceipt
-    } else if let context = state.resolvedContext, let currentReceipt = sidebarReceipt(for: context)
-    {
-      receipt = currentReceipt
-    } else {
-      return .unavailable
-    }
-    let originatingPresentationWasCurrent =
-      originatingPresentationGeneration.map { nativePresentation.generation == $0 } ?? true
-    let originatingReceiptWasCurrent = matches(receipt)
-    let resolveSlicesIfCurrent: GitFocusedRepoRefreshResolution = { [weak self] slices in
-      guard self?.matches(receipt) == true else { return }
-      onResolvedSlices(slices)
-    }
-    let acceptance = await coordinatedRefresh(
-      receipt.repositoryID,
-      effect,
-      receipt,
-      resolveSlicesIfCurrent
-    )
-    guard originatingPresentationWasCurrent, originatingReceiptWasCurrent else {
-      return .superseded
-    }
-    return acceptance
   }
 
   func publishFailedMutation(
