@@ -56,8 +56,11 @@ struct FocusedPaneFolderSwiftPMTests {
         == .local(path: "/repo", title: "repo", index: 4))
   }
 
-  @Test func sshDiffIsNotBrowsable() {
-    #expect(FocusedPaneFolder.resolve(diff(endpoint: .ssh(.testProfile()))) == .remoteDiff)
+  @Test func sshDiffNamesItsRepositoryRootThroughItsSourcePane() throws {
+    let launch = SSHPaneLaunchIdentity.testProfile()
+    let location = try RemoteFileLocation(
+      sourcePaneContentID: "source", launchIdentity: launch, rootPath: "/repo", path: "/repo")
+    #expect(FocusedPaneFolder.resolve(diff(endpoint: .ssh(launch))) == .remoteDiff(location))
   }
 
   @Test func panesWithoutAFolderAreEmpty() {

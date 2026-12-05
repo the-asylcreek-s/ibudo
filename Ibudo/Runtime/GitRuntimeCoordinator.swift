@@ -112,7 +112,8 @@ final class GitRuntimeCoordinator {
       contextGeneration: context.contextGeneration,
       hasStagedChanges: context.snapshot?.workingTree.hasStagedChanges ?? false,
       hasUnstagedChanges: context.snapshot?.workingTree.hasUnstagedChanges ?? false,
-      selectedTarget: nil
+      selectedTarget: nil,
+      sourcePaneContentID: context.sourcePaneContentID
     )
   }
 
@@ -120,25 +121,10 @@ final class GitRuntimeCoordinator {
     _ context: GitFocusedRepoContext,
     matches actionContext: ActionContextSnapshot
   ) -> Bool {
-    guard
-      actionContext.workspace?.id == context.workspaceID,
-      actionContext.workspaceTab?.id == context.workspaceTabID,
-      let pane = actionContext.lastTerminalLikePane,
-      pane.id == context.sourcePaneContentID,
-      let resolved = pane.resolvedTerminalContext,
-      resolved.workspaceID == context.workspaceID,
-      resolved.workspaceTabID == context.workspaceTabID,
-      resolved.paneContentID == context.sourcePaneContentID,
-      (resolved.remoteCWD?.path ?? resolved.localCWD) == context.localCWD,
-      let model = gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID),
-      gitFocusedRepoRuntimeStore.executionRuntime?.matches(model, context: resolved)
-        ?? (resolved.paneKind != .sshTerminal),
-      resolved.cwdSource.matchesGitDirectorySource(context.cwdSource),
-      resolved.resourceGeneration == context.terminalProviderGeneration
-    else {
+    guard let model = gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID) else {
       return false
     }
-    return true
+    return gitFocusedRepoRuntimeStore.sourceActionContext(actionContext, matches: model)
   }
 
   func reconcileFocusedRepoRuntime(context: ActionContextSnapshot) async {
@@ -820,12 +806,14 @@ final class GitRuntimeCoordinator {
     actionContext: ActionContextSnapshot,
     resolvedContext: GitFocusedRepoContext?
   ) -> ActivityEventContext {
-    let pane = actionContext.lastTerminalLikePane
+    // The kind is only known for the selected pane; a remote diff's source is another pane.
+    let paneID = resolvedContext?.sourcePaneContentID ?? actionContext.selectedPane?.id
+    let paneKind = actionContext.selectedPane?.id == paneID ? actionContext.selectedPane?.kind : nil
     return ActivityEventContext(
       workspaceID: resolvedContext?.workspaceID ?? actionContext.workspace?.id,
       workspaceTabID: resolvedContext?.workspaceTabID ?? actionContext.workspaceTab?.id,
-      paneID: resolvedContext?.sourcePaneContentID ?? pane?.id,
-      paneKind: pane?.resolvedTerminalContext?.paneKind,
+      paneID: paneID,
+      paneKind: paneKind,
       scopeType: .panel,
       scopeID: PanelModeID.git.rawValue
     )
@@ -867,7 +855,7 @@ final class GitRuntimeCoordinator {
         diffRepositoryIdentity(resolvedContext.repoRoot))
       attributes["request.id"] = .string(resolvedContext.requestID.rawValue)
       attributes["context.generation"] = .number(Double(resolvedContext.contextGeneration))
-    } else if let pane = actionContext?.lastTerminalLikePane {
+    } else if let pane = actionContext?.selectedPane {
       attributes["pane.id"] = .string(pane.id.rawValue)
       if let resolved = pane.resolvedTerminalContext {
         if resolved.paneKind != .sshTerminal, let providerGeneration = resolved.providerGeneration {

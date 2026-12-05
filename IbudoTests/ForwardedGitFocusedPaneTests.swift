@@ -1,0 +1,115 @@
+import IbudoCommands
+import IbudoCore
+import XCTest
+
+@testable import IbudoAppShell
+
+@MainActor
+final class ForwardedGitFocusedPaneTests: ForwardedGitWorkspaceTestCase {
+  func testForwardedGitPanelFollowsTheFocusedPane() async throws {
+    let fixture = try await makeLocalGitFixture(ownerReportsDirectory: true)
+    let tabID = WorkspaceTabID("tab-a")
+    let graph = try fixture.activateRemote()
+    assertSuccess(graph.dispatch(ActionRequest(id: "workspace_tab.toggle_git_sidebar")))
+    let git = try XCTUnwrap(graph.git)
+    func step(_ name: String, _ predicate: () -> Bool) async throws {
+      do { try await waitUntil(predicate) } catch {
+        let selected = graph.actionContext().selectedPane?.id
+        XCTFail("\(name): selected=\(String(describing: selected)) state=\(String(describing: git.store.model(for: tabID)?.state))")
+        throw error
+      }
+    }
+    try await step("terminal") { git.store.model(for: tabID)?.state.resolvedContext?.repoRoot == "/repo" }
+    let terminalContext = try XCTUnwrap(git.store.model(for: tabID)?.state.resolvedContext)
+    let terminalID = terminalContext.sourcePaneContentID
+
+    assertSuccess(fixture.runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "git.open_diff_pane", payload: ["path": .string("owner.txt")]),
+      context: graph.actionContext()))
+    let diff = try XCTUnwrap(
+      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .diff })
+    _ = graph.claimFocus(diff.id, in: tabID)
+    try await step("diff \(diff.id)") {
+      git.store.model(for: tabID)?.state.resolvedContext?.sourcePaneContentID == diff.id
+    }
+    XCTAssertEqual(graph.actionContext().repo?.sourcePaneContentID, diff.id)
+    // The same folder is the same Git target: no new request, nothing reset.
+    XCTAssertEqual(git.store.model(for: tabID)?.state.resolvedContext?.requestID, terminalContext.requestID)
+
+    var unfocused = graph.actionContext()
+    unfocused.selectedPane = nil
+    guard case .unavailable(let reason) = git.store.focusedSource(unfocused) else {
+      return XCTFail("A pane without a folder must not borrow the last terminal")
+    }
+    XCTAssertEqual(reason, .noFolder)
+
+    _ = graph.claimFocus(terminalID, in: tabID)
+    try await step("back to terminal \(terminalID)") {
+      git.store.model(for: tabID)?.state.resolvedContext?.sourcePaneContentID == terminalID
+    }
+    XCTAssertEqual(git.store.model(for: tabID)?.state.resolvedContext?.requestID, terminalContext.requestID)
+    XCTAssertEqual(graph.actionContext().repo?.sourcePaneContentID, terminalID)
+  }
+
+  func testForwardedGitKeepsItsTargetBetweenPanesOfOneRepository() async throws {
+    let fixture = try await makeLocalGitFixture(ownerReportsDirectory: true)
+    let tabID = WorkspaceTabID("tab-a")
+    let graph = try fixture.activateRemote()
+    assertSuccess(graph.dispatch(ActionRequest(id: "workspace_tab.toggle_git_sidebar")))
+    let git = try XCTUnwrap(graph.git)
+    func model() -> GitFocusedRepoRuntimeModel? { git.store.model(for: tabID) }
+    try await waitUntil { model()?.state.resolvedContext?.repoRoot == "/repo" }
+    let terminalID = try XCTUnwrap(model()?.state.resolvedContext?.sourcePaneContentID)
+    // The terminal works in a subfolder of the repository.
+    fixture.terminal.emitMetadata(terminalID, .workingDirectory("file://mini/repo/owner-subdir"))
+    try await waitUntil { model()?.state.resolvedContext?.localCWD == "/repo/owner-subdir" }
+    let terminal = try XCTUnwrap(model()?.state.resolvedContext)
+
+    assertSuccess(fixture.runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "git.open_diff_pane", payload: ["path": .string("owner.txt")]),
+      context: graph.actionContext()))
+    let diff = try XCTUnwrap(
+      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .diff })
+    _ = graph.claimFocus(diff.id, in: tabID)
+    try await waitUntil { model()?.state.resolvedContext?.sourcePaneContentID == diff.id }
+    // The diff names the repository root, yet nothing resets.
+    XCTAssertNotEqual(model()?.target?.localCWD, "/repo/owner-subdir")
+    let onDiff = try XCTUnwrap(model()?.state.resolvedContext)
+    XCTAssertEqual(onDiff.requestID, terminal.requestID)
+    XCTAssertEqual(onDiff.contextGeneration, terminal.contextGeneration)
+    XCTAssertEqual(
+      GitSidebarDiffRevision(onDiff).presentation, GitSidebarDiffRevision(terminal).presentation)
+    XCTAssertEqual(graph.actionContext().repo?.sourcePaneContentID, diff.id)
+
+    _ = graph.claimFocus(terminalID, in: tabID)
+    try await waitUntil { model()?.state.resolvedContext?.sourcePaneContentID == terminalID }
+    XCTAssertEqual(model()?.state.resolvedContext?.requestID, terminal.requestID)
+
+    // A folder outside the repository is a real retarget.
+    fixture.terminal.emitMetadata(terminalID, .workingDirectory("file://mini/elsewhere"))
+    try await waitUntil { (model()?.contextGeneration ?? 0) > terminal.contextGeneration }
+    XCTAssertNil(model()?.state.resolvedContext)
+  }
+
+  func testForwardedGitDiffCommentFromADiffSourcePaneStillReopens() async throws {
+    let fixture = try await makeLocalGitFixture(ownerReportsDirectory: true)
+    let tabID = WorkspaceTabID("tab-a")
+    let graph = try fixture.activateRemote()
+    assertSuccess(graph.dispatch(ActionRequest(id: "workspace_tab.toggle_git_sidebar")))
+    let git = try XCTUnwrap(graph.git)
+    func resolved() -> GitFocusedRepoContext? { git.store.model(for: tabID)?.state.resolvedContext }
+    try await waitUntil { resolved()?.repoRoot == "/repo" }
+    assertSuccess(fixture.runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "git.open_diff_pane", payload: ["path": .string("owner.txt")]),
+      context: graph.actionContext()))
+    let diff = try XCTUnwrap(
+      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .diff })
+    _ = graph.claimFocus(diff.id, in: tabID)
+    try await waitUntil { resolved()?.sourcePaneContentID == diff.id }
+
+    let comment = try gitDiffComment(context: try XCTUnwrap(resolved()))
+    XCTAssertEqual(comment.diffProvenance?.diffContext?.sourcePaneContentID, diff.id)
+    _ = graph.workspaceStore.selectedTabStore.addComposerSourceComment(comment, for: tabID)
+    XCTAssertTrue(graph.composerCommentSourceIsAvailable(comment, tabID: tabID))
+  }
+}

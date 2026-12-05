@@ -779,6 +779,11 @@ struct GitPanelModel: Equatable, Sendable {
     switch reason {
     case .noTerminalContext:
       ("No terminal context", "Focus a terminal pane to resolve Git context.")
+    case .noFolder:
+      (
+        "No folder for this pane",
+        "Focus a terminal, file preview, or diff pane to resolve Git context."
+      )
     case .noLocalCWD:
       ("Local folder unavailable", "The focused local terminal has no folder yet.")
     case .noRemoteCWD:

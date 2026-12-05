@@ -111,11 +111,7 @@ public struct GitBranchActionHandlers: Sendable {
 
   public static let baseAvailability: ActionAvailabilityEvaluator = { request, context in
     guard let repo = context.repo else {
-      if context.lastTerminalLikePane?.remoteCWD != nil
-        || context.lastTerminalLikePane?.resolvedTerminalContext?.remoteCWD != nil
-        || context.lastTerminalLikePane?.resolvedTerminalContext?.paneKind == .sshTerminal
-        || context.selectedPane?.kind == .sshTerminal
-      {
+      if context.selectedPane?.kind == .sshTerminal {
         return .unavailable(remoteGitUnavailable())
       }
       return .unavailable(missingResolvedRepo())

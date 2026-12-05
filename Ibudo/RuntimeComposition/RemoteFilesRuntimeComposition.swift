@@ -5,6 +5,47 @@ import IbudoTerminalRuntime
 
 @MainActor
 enum RemoteFilesRuntimeComposition {
+  /// Lists the repository root of the selected SSH diff pane through its source pane's session.
+  /// The root is the diff pane's own, never the request's, and the read stops being authorised
+  /// as soon as another pane is selected.
+  private static func readSelectedDiffRoot(
+    pane diffID: PaneContentID, target: TerminalContextTarget, request: SSHRemoteFilesRequest,
+    registry: TerminalRuntimeRegistry, workspaceStore: @escaping @MainActor () -> WorkspaceStore,
+    runtimeReference: RuntimeReference,
+    launchIdentity: @escaping @MainActor (PaneContentID) -> SSHPaneLaunchIdentity?
+  ) async throws -> SSHRemoteFilesResponse {
+    func selectedLocation() -> RemoteFileLocation? {
+      guard let runtime = runtimeReference.runtime,
+        runtime.currentActionContextSnapshot().selectedPane?.id == diffID,
+        let owner = workspaceStore().workspace(containingPaneContentID: diffID),
+        owner.workspaceID == workspaceStore().selectedWorkspaceID,
+        owner.workspaceTabID == workspaceStore().selectedTabStore.selectedTabID,
+        let record = owner.tabStore.tabs.first(where: { $0.id == owner.workspaceTabID })?
+          .paneContents.first(where: { $0.id == diffID }),
+        case .remoteDiff(let location) = FocusedPaneFolder.resolve(record),
+        launchIdentity(location.sourcePaneContentID) == location.launchIdentity
+      else { return nil }
+      return location
+    }
+    guard request.method == .list, let location = selectedLocation(),
+      location.sourcePaneContentID == target.paneContentID,
+      SSHRemoteFilesRequest.pathsEqual(location.rootPath, request.root),
+      let runtime = runtimeReference.runtime
+    else { throw SSHRemoteFilesError.staleContext }
+    let currentRevision: @MainActor @Sendable (PaneContentID) -> UInt64? = { _ in
+      guard let runtime = runtimeReference.runtime, selectedLocation() == location else { return nil }
+      return runtime.focusTransitionCoordinator.transitionRevision
+    }
+    return try await registry.readCapturedRemotePreview(
+      target: target, request: request,
+      authorization: SSHCapturedPreviewReadAuthorization(
+        previewPaneContentID: diffID, sourceLaunchIdentity: location.launchIdentity,
+        sourceIdentity: try registry.captureRemoteResourceSource(
+          target: target, root: location.rootPath),
+        focusRevision: runtime.focusTransitionCoordinator.transitionRevision,
+        requiresStableTerminalFocus: false, currentFocusRevision: currentRevision))
+  }
+
   static func configure(
     _ files: FilesPreviewTreeAssembly, registry: TerminalRuntimeRegistry,
     foundation: RuntimeLaunchFoundationAssembly
@@ -54,6 +95,12 @@ enum RemoteFilesRuntimeComposition {
                 sourceIdentity: try registry.captureRemotePreviewSource(target: target),
                 selectionRevision: revision,
                 currentSelectionRevision: currentSelectionRevision))
+          }
+          if let pane = context.selectedPane, pane.kind == .diff {
+            return try await readSelectedDiffRoot(
+              pane: pane.id, target: target, request: rpc, registry: registry,
+              workspaceStore: workspaceStore, runtimeReference: runtimeReference,
+              launchIdentity: launchIdentity)
           }
           guard let pane = context.selectedPane, pane.kind == .filePreview,
             let owner = workspaceStore().workspace(containingPaneContentID: pane.id),

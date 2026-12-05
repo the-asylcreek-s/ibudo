@@ -537,13 +537,13 @@ final class GitPanelBranchPickerTests: XCTestCase {
     let context = ActionContextSnapshot(
       workspace: WorkspaceActionContext(id: "workspace", index: 0, name: "Workspace"),
       workspaceTab: WorkspaceTabContext(id: "tab", index: 0, title: "Tab"),
-      lastTerminalLikePane: TerminalLikeActionContext(id: "pane"),
-      repo: RepoActionContext(root: "/repo", contextGeneration: 7)
+      repo: RepoActionContext(root: "/repo", contextGeneration: 7, sourcePaneContentID: "pane")
     )
 
     XCTAssertTrue(identity.matches(context))
     var staleContext = context
-    staleContext.repo = RepoActionContext(root: "/repo", contextGeneration: 8)
+    staleContext.repo = RepoActionContext(
+      root: "/repo", contextGeneration: 8, sourcePaneContentID: "pane")
     XCTAssertFalse(identity.matches(staleContext))
   }
 

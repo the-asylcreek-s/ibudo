@@ -18,6 +18,8 @@ final class GitFocusedRepoRuntimeStore {
     ((GitFocusedRepoContext) -> DiffPaneCommentOwner?)?
   @ObservationIgnored var didUpdateResolvedContext: ((GitFocusedRepoContext) -> Void)?
   @ObservationIgnored var executionRuntime: GitRepositoryExecutionRuntime?
+  /// The owner's layout record for a pane, so previews and diffs report their own folder.
+  @ObservationIgnored var paneRecord: @MainActor (PaneContentID) -> PaneContentRecord? = { _ in nil }
   var conflictSession = GitConflictSessionState()
   var allowsViewerFiles = true
   var models: [WorkspaceTabID: GitFocusedRepoRuntimeModel] = [:]
@@ -194,15 +196,7 @@ final class GitFocusedRepoRuntimeStore {
       let model = models[tabID],
       sourceActionContext(context, matches: model),
       let resolved = model.state.resolvedContext,
-      let receipt = try? GitSidebarRefreshReceipt(
-        workspaceID: resolved.workspaceID,
-        workspaceTabID: resolved.workspaceTabID,
-        sourcePaneContentID: resolved.sourcePaneContentID,
-        resolvedContextGeneration: resolved.contextGeneration,
-        terminalProviderGeneration: resolved.terminalProviderGeneration,
-        repositoryID: resolved.repositoryID,
-        repoRoot: resolved.repoRoot
-      )
+      let receipt = model.sidebarReceipt(for: resolved)
     else {
       return nil
     }

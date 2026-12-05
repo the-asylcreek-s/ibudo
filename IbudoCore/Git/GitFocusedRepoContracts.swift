@@ -2,6 +2,8 @@ import Foundation
 
 public enum GitFocusedRepoUnavailableReason: String, Sendable, Codable, Equatable, CaseIterable {
   case noTerminalContext = "no_terminal_context"
+  /// The focused pane has no folder, such as a browser.
+  case noFolder = "no_folder"
   case noLocalCWD = "no_local_cwd"
   case noRemoteCWD = "no_remote_cwd"
   case remoteGitUnavailable = "remote_git_unavailable"
@@ -29,6 +31,8 @@ public struct GitFocusedRepoTarget: Sendable, Codable, Equatable {
   public let sourcePaneContentID: PaneContentID
   public let sourcePaneTitle: String
   public let sourcePaneIndex: Int
+  /// The folder that started this target. A local target may follow the focused pane to another
+  /// folder of the same repository without updating it, so never use it as the focused pane's folder.
   public let localCWD: String
   public let cwdSource: TerminalContextCWDSource
   /// The shared provider resource revision, not the snapshot publication revision.
@@ -57,6 +61,11 @@ public struct GitFocusedRepoTarget: Sendable, Codable, Equatable {
     self.cwdSource = cwdSource
     self.terminalProviderGeneration = terminalProviderGeneration
   }
+}
+
+extension GitFocusedRepoContext {
+  /// A local target is the folder, whichever pane shows it; a remote one belongs to its pane.
+  public var belongsToSourcePane: Bool { repositoryID.endpoint != .local }
 }
 
 public struct GitFocusedRepoContext: Sendable, Codable, Equatable {

@@ -605,14 +605,16 @@ final class GitFocusedRepoMutationCoordinator {
       return currentContext.contextGeneration == mutation.context.contextGeneration
     }
     let context = mutation.context
+    // A local target is the folder, whichever pane shows it; remote ones also match their pane.
     return currentContext.contextGeneration == context.contextGeneration
       && currentContext.repoRoot == context.repoRoot
       && currentContext.workspaceID == context.workspaceID
       && currentContext.workspaceTabID == context.workspaceTabID
-      && currentContext.sourcePaneContentID == context.sourcePaneContentID
       && currentContext.localCWD == context.localCWD
-      && currentContext.cwdSource == context.cwdSource
-      && currentContext.terminalProviderGeneration == context.terminalProviderGeneration
+      && (!currentContext.belongsToSourcePane
+        || (currentContext.sourcePaneContentID == context.sourcePaneContentID
+          && currentContext.cwdSource == context.cwdSource
+          && currentContext.terminalProviderGeneration == context.terminalProviderGeneration))
   }
 
   private func fileAdapter(

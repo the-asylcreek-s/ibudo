@@ -820,6 +820,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let tabID = try XCTUnwrap(surface.tabID(for: pane.id))
     let request = try XCTUnwrap(surface.renderRequest(for: tabID, in: paneID))
     _ = runtime.diffPaneContentRenderer()(request)
+    try refocusLastTerminal(in: runtime)
   }
 
   private func makeMutationLifetimeRuntime(

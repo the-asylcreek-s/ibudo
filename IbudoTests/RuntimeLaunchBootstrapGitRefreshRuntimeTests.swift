@@ -409,6 +409,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     dispatch("git.open_diff_pane", in: runtime)
     let acquisitionCountBeforeChanges = await harness.acquisitionCount()
     try renderVisibleDiffPane(in: runtime)
+    try refocusLastTerminal(in: runtime)
     let diffDemandRegistered = await harness.waitForAcquisitionCount(
       acquisitionCountBeforeChanges + 1)
     XCTAssertTrue(diffDemandRegistered)
@@ -439,7 +440,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     await runtime.reconcileGitFocusedRepoRuntime()
 
     guard case .unavailable(let unavailable) = try focusedGitModel(in: runtime).state else {
-      return XCTFail("Expected followed remote context to be unavailable.")
+      return XCTFail("Expected followed remote context to be unavailable: \(String(describing: try? focusedGitModel(in: runtime).state)) selected=\(String(describing: runtime.currentActionContext().selectedPane?.kind))")
     }
     let resolverCallCount = await resolver.callCount()
     let watchStartCount = await harness.watchStartCount()
@@ -615,36 +616,6 @@ extension RuntimeLaunchBootstrapGitContextTests {
       ActionRequest(id: actionID, payload: payload),
       context: runtime.currentActionContext()
     )
-  }
-
-  func realizeVisibleDiff(path: String, in runtime: IbudoRuntime) throws {
-    let projection = WorkspaceTabActionContextProjection(
-      workspaceTabStore: runtime.workspaceTabStore,
-      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
-      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
-      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
-    )
-    _ = try XCTUnwrap(projection.selectedBonsplitSurface())
-    dispatch(
-      "git.open_diff_pane",
-      payload: path.isEmpty ? [:] : ["path": .string(path)],
-      in: runtime
-    )
-    try renderVisibleDiffPane(in: runtime)
-  }
-
-  @discardableResult
-  func renderVisibleDiffPane(in runtime: IbudoRuntime) throws -> PaneContentID {
-    let pane = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff })
-    let surface = try XCTUnwrap(
-      runtime.bonsplitWorkspaceTabSurfaceRegistry.surface(
-        for: runtime.workspaceTabStore.selectedTabID))
-    let paneID = try XCTUnwrap(surface.paneID(for: pane.id))
-    let tabID = try XCTUnwrap(surface.tabID(for: pane.id))
-    let request = try XCTUnwrap(surface.renderRequest(for: tabID, in: paneID))
-    _ = runtime.diffPaneContentRenderer()(request)
-    return pane.id
   }
 
   func makeCoordinatedRuntime(

@@ -26,7 +26,7 @@ struct GitBranchPickerIdentity: Sendable, Hashable {
   func matches(_ context: ActionContextSnapshot) -> Bool {
     context.workspace?.id == workspaceID
       && context.workspaceTab?.id == workspaceTabID
-      && context.lastTerminalLikePane?.id == sourcePaneContentID
+      && (repositoryID.endpoint == .local || context.repo?.sourcePaneContentID == sourcePaneContentID)
       && context.repo?.root == repositoryID.root
       && context.repo?.contextGeneration == contextGeneration
   }

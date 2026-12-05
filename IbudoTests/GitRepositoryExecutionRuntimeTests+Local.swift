@@ -82,7 +82,8 @@ extension GitRepositoryExecutionRuntimeTests {
     XCTAssertEqual(after.sourcePaneContentID, "two")
     XCTAssertEqual(after.sourcePaneTitle, "two")
     XCTAssertEqual(after.repositoryID, before.repositoryID)
-    XCTAssertGreaterThan(after.contextGeneration, before.contextGeneration)
+    // The same folder is the same target, so nothing is resolved again.
+    XCTAssertEqual(after.contextGeneration, before.contextGeneration)
     let readCount = await cacheReads.value
     XCTAssertEqual(readCount, 1, "Same-directory rebind must not wait for another cache lookup")
   }

@@ -350,7 +350,6 @@ private func ownerFileDiffContext(
   guard let file = comment.location.ownerFile, let context = comment.diffProvenance?.diffContext,
     context.repositoryID.endpoint == .local, context.repoRoot == file.rootPath,
     context.sourceWorkspaceID == workspaceID, context.sourceWorkspaceTabID == tab.id,
-    tab.paneContents.contains(where: { $0.id == context.sourcePaneContentID && $0.kind == .terminal }),
     context.selectedFile != nil
   else { return nil }
   return context

@@ -93,8 +93,10 @@ final class ForwardedFilesTree {
         FileTreeRuntimeTarget(
           workspaceID: workspaceID, workspaceTabID: tabID, sourcePaneContentID: selected.id,
           sourcePaneTitle: title, sourcePaneIndex: index, rootPath: path))
-    case .remoteDiff:
-      return .unavailable(.remoteRepository)
+    case .remoteDiff(let diffRoot):
+      return sshTarget(
+        graph: graph, tab: tab, selected: selected, preview: diffRoot, workspaceID: workspaceID,
+        tabID: tabID)
     case .none:
       return .unavailable(.noFolder)
     }

@@ -13,12 +13,34 @@ final class LocalControlReads {
   var search: LocalControlPaletteSearch?
   private let localGit = GitRepositoryRefreshService(repositoryStore: GitRepositoryStore())
 
-  func gitStatus(context: ActionContextSnapshot) async throws -> [String: LocalControlJSONValue] {
+  /// A control request addresses a pane, which need not be the focused one.
+  static func addressed(_ context: ActionContextSnapshot) -> ActionContextSnapshot {
+    var addressed = context
+    addressed.selectedPane = context.deliveryTargetPane ?? context.selectedPane
+    return addressed
+  }
+
+  func gitStatus(context raw: ActionContextSnapshot) async throws -> [String: LocalControlJSONValue] {
+    let context = Self.addressed(raw)
     guard !Self.isRemote(context) else {
       return LocalControlReadProjection.gitUnavailable(reason: "remote_git_unavailable")
     }
-    guard let pane = context.lastTerminalLikePane else {
-      return LocalControlReadProjection.gitUnavailable(reason: "no_terminal_context")
+    let cwd: String
+    if let gitStore {
+      switch gitStore.focusedSource(context) {
+      case .unavailable(let reason):
+        return LocalControlReadProjection.gitUnavailable(reason: reason.rawValue)
+      case .source(let source):
+        guard source.remote == nil else {
+          return LocalControlReadProjection.gitUnavailable(reason: "remote_git_unavailable")
+        }
+        cwd = source.cwd
+      }
+    } else {
+      guard let pane = context.lastTerminalLikePane, pane.id == context.selectedPane?.id,
+        let localCWD = pane.localCWD
+      else { return LocalControlReadProjection.gitUnavailable(reason: "no_terminal_context") }
+      cwd = localCWD
     }
     let requestID = GitRequestID(UUID().uuidString)
     if let store = gitStore,
@@ -41,9 +63,6 @@ final class LocalControlReads {
         return unavailable(execution.discovery)
       }
     }
-    guard let cwd = pane.localCWD else {
-      return LocalControlReadProjection.gitUnavailable(reason: "no_terminal_context")
-    }
     let discovery = try await GitRepositoryDiscoveryService().discover(
       in: GitRepositoryDiscoveryContext(path: cwd, endpoint: .local), requestID: requestID)
     guard let repositoryID = discovery.selectedRepositoryID else {
@@ -53,8 +72,9 @@ final class LocalControlReads {
   }
 
   static func isRemote(_ context: ActionContextSnapshot) -> Bool {
-    let pane = context.lastTerminalLikePane
-    return context.selectedPane?.kind == .sshTerminal
+    guard let selected = context.selectedPane else { return false }
+    let pane = context.lastTerminalLikePane?.id == selected.id ? context.lastTerminalLikePane : nil
+    return selected.kind == .sshTerminal
       || pane?.resolvedTerminalContext?.paneKind == .sshTerminal
       || pane?.resolvedTerminalContext?.remoteCWD != nil || pane?.remoteCWD != nil
   }
@@ -118,7 +138,7 @@ extension LocalControlEndpoint {
     let appBootID = identity.appBootID
     let contextGeneration = identity.contextGeneration
     let context: ActionContextSnapshot
-    if payload == .gitStatus && LocalControlReads.isRemote(target.actionContext) {
+    if payload == .gitStatus && LocalControlReads.isRemote(LocalControlReads.addressed(target.actionContext)) {
       context = target.actionContext
     } else if let contextPreflight {
       context = await contextPreflight(target.actionContext)

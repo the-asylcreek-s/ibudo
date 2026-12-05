@@ -42,7 +42,8 @@ extension GitFocusedRepoRuntimeStore {
     else { return false }
     return context.workspaceID == executionContext.workspaceID
       && context.workspaceTabID == executionContext.workspaceTabID
-      && context.sourcePaneContentID == executionContext.sourcePaneContentID
+      && (!context.belongsToSourcePane
+        || context.sourcePaneContentID == executionContext.sourcePaneContentID)
       && context.contextGeneration == executionContext.contextGeneration
       && context.repositoryID == repositoryID
   }

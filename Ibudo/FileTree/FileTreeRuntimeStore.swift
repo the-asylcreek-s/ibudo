@@ -715,7 +715,7 @@ final class FileTreeRuntimeStore {
         return .hidden(FileTreeActionHandlers.remoteUnavailable())
       }
       return .available
-    case .unavailable(.remoteUnavailable), .unavailable(.remoteRepository):
+    case .unavailable(.remoteUnavailable):
       return .unavailable(FileTreeActionHandlers.remoteUnavailable())
     case .unavailable:
       return .unavailable(FileTreeActionHandlers.missingLocalRoot())
@@ -788,8 +788,11 @@ final class FileTreeRuntimeStore {
             workspaceID: workspaceID, workspaceTabID: workspaceTabID,
             sourcePaneContentID: selected.id, sourcePaneTitle: title, sourcePaneIndex: index,
             rootPath: Self.canonicalFolderPath(path)))
-      case .remoteDiff:
-        return .unavailable(.remoteRepository)
+      case .remoteDiff(let location):
+        guard let pane = remoteSourceContext(location.sourcePaneContentID) else {
+          return .unavailable(.remoteUnavailable)
+        }
+        return sshResolution(pane, preview: location)
       case .remotePreview:
         return .unavailable(.remoteUnavailable)
       case .terminal, .sshTerminal, .none:
@@ -814,7 +817,7 @@ final class FileTreeRuntimeStore {
 
   /// Terminals report the physical folder, so `/tmp/x` must meet `/private/tmp/x` as one tree.
   /// A path that does not exist is kept as given.
-  static func canonicalFolderPath(_ path: String) -> String {
+  nonisolated static func canonicalFolderPath(_ path: String) -> String {
     guard let resolved = realpath(path, nil) else { return path }
     defer { free(resolved) }
     return String(cString: resolved)

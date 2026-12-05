@@ -171,16 +171,16 @@ final class GitRepositoryExecutionRuntime {
     return nil
   }
 
-  func matches(_ model: GitFocusedRepoRuntimeModel, context: ResolvedTerminalContextSnapshot)
+  /// `remote` is the live SSH pane behind the focused source, or nil for a local source.
+  func matches(_ model: GitFocusedRepoRuntimeModel, remote: ResolvedTerminalContextSnapshot?)
     -> Bool
   {
-    guard let bundle = model.executionBundle else { return context.paneKind != .sshTerminal }
-    guard let receipt = bundle.receipt else {
-      return context.paneKind != .sshTerminal && isCurrent(bundle)
-    }
-    return receipt.terminalTarget == context.contextTarget
-      && sources[context.paneContentID]?.1.receipt.hasSameConnection(as: receipt) == true
-      && sources[context.paneContentID]?.1.isCurrent() == true
+    guard let bundle = model.executionBundle else { return remote == nil }
+    guard let receipt = bundle.receipt else { return remote == nil && isCurrent(bundle) }
+    guard let remote else { return false }
+    return receipt.terminalTarget == remote.contextTarget
+      && sources[remote.paneContentID]?.1.receipt.hasSameConnection(as: receipt) == true
+      && sources[remote.paneContentID]?.1.isCurrent() == true
   }
 
   private func discoveryContext(_ target: GitFocusedRepoTarget) -> GitRepositoryDiscoveryContext {
@@ -295,6 +295,15 @@ final class GitRepositoryExecutionRuntime {
       throw GitRemoteTransportError.staleContext
     }
     return (GitFocusedRepositoryExecution(discovery: discovery, bundle: bundle), remoteBackend)
+  }
+
+  /// Focus moved to another folder of the repository already shown: keep the retained discovery
+  /// for the new folder so a later retarget of it can still reuse the execution.
+  func adoptDiscovery(_ discovery: GitRepositoryDiscoveryResult, for target: GitFocusedRepoTarget) {
+    guard let retained = discoveries[target.workspaceTabID] else { return }
+    discoveries[target.workspaceTabID] = RetainedDiscovery(
+      target: target, result: discovery, remoteBackend: retained.remoteBackend)
+    if followedTabID == target.workspaceTabID { repositoryStatuses.discover(discovery, target: target) }
   }
 
   // Focus can change without changing the directory or the authenticated Git connection.

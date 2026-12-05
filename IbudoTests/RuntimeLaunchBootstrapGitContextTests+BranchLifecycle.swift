@@ -21,6 +21,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       ActionContextSnapshot(
         workspace: WorkspaceActionContext(id: "workspace", index: 0, name: "Workspace"),
         workspaceTab: WorkspaceTabContext(id: "tab", index: 0, title: "Tab"),
+        selectedPane: PaneActionContext(id: "pane", index: 0, kind: .terminal, title: "zsh"),
         lastTerminalLikePane: TerminalLikeActionContext(
           id: "pane",
           resolvedTerminalContext: ResolvedTerminalContextSnapshot(
