@@ -598,6 +598,12 @@ enum GitRuntimeComposition {
     )
     if usesBoundExecution { runtimeStore.executionRuntime = executions }
     runtimeStore.allowsViewerFiles = allowsViewerFiles
+    runtimeStore.paneRecord = { paneID in
+      guard let owner = workspaceStore().workspace(containingPaneContentID: paneID),
+        let tab = owner.tabStore.tabs.first(where: { $0.id == owner.workspaceTabID })
+      else { return nil }
+      return tab.paneContents.first { $0.id == paneID }
+    }
     executions.contextGeneration = { repositoryID in
       await MainActor.run { runtimeStore.currentRemoteSyncContextGeneration(for: repositoryID) }
     }

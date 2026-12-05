@@ -10,8 +10,9 @@ public enum FocusedPaneFolder: Equatable, Sendable {
   case remotePreview(RemoteFileLocation)
   /// A folder on the owner's own disk, from a local preview or a local diff.
   case local(path: String, title: String, index: Int)
-  /// A diff of a repository on an SSH host.
-  case remoteDiff
+  /// A diff of a repository on an SSH host. The location is that repository's root, reached
+  /// through the SSH pane the diff was opened from.
+  case remoteDiff(RemoteFileLocation)
   /// Browser, captured panel, or no focused pane.
   case none
 
@@ -36,7 +37,13 @@ public enum FocusedPaneFolder: Equatable, Sendable {
       guard let diff = pane.diffContext else { return .none }
       switch diff.repositoryID.endpoint {
       case .local: return folder(diff.repoRoot, of: pane)
-      case .ssh: return .remoteDiff
+      case .ssh(let launch):
+        guard
+          let location = try? RemoteFileLocation(
+            sourcePaneContentID: diff.sourcePaneContentID, launchIdentity: launch,
+            rootPath: diff.repoRoot, path: diff.repoRoot)
+        else { return .none }
+        return .remoteDiff(location)
       }
     case .browser, .capturedPanel:
       return .none

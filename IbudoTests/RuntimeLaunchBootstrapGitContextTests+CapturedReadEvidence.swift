@@ -80,8 +80,11 @@ extension RuntimeLaunchBootstrapGitContextTests {
     try? await Task.sleep(for: .milliseconds(50))
     XCTAssertEqual(readEvents(in: setup.runtime, actionID: "git.open_commit_diff").count, 1)
 
+    // Opening the pane focused it; the next request comes from the terminal's repository again.
+    try refocusLastTerminal(in: setup.runtime)
+    await setup.runtime.reconcileGitFocusedRepoRuntime()
     let focusedExisting = await setup.runtime.openNativeGitDiff(
-      actionContext: actionContext,
+      actionContext: setup.runtime.currentActionContext(),
       targetID: target.id,
       stash: false
     )

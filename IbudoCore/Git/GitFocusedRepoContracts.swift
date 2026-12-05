@@ -2,6 +2,8 @@ import Foundation
 
 public enum GitFocusedRepoUnavailableReason: String, Sendable, Codable, Equatable, CaseIterable {
   case noTerminalContext = "no_terminal_context"
+  /// The focused pane has no folder, such as a browser.
+  case noFolder = "no_folder"
   case noLocalCWD = "no_local_cwd"
   case noRemoteCWD = "no_remote_cwd"
   case remoteGitUnavailable = "remote_git_unavailable"

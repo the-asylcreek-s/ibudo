@@ -789,6 +789,10 @@ final class GitPanelViewTests: XCTestCase {
       (.noRemoteCWD, "Remote folder unavailable", "The focused SSH terminal has no remote folder yet."),
       (.remoteGitUnavailable, "Remote Git unavailable", "Git could not use the focused SSH session."),
       (.noTerminalContext, "No terminal context", "Focus a terminal pane to resolve Git context."),
+      (
+        .noFolder, "No folder for this pane",
+        "Focus a terminal, file preview, or diff pane to resolve Git context."
+      ),
       (.pathMissing, "Local folder missing", "The focused terminal folder is not available."),
       (
         .pathNotAbsolute, "Local folder unavailable", "The focused terminal folder is not absolute."

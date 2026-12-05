@@ -18,6 +18,8 @@ final class GitFocusedRepoRuntimeStore {
     ((GitFocusedRepoContext) -> DiffPaneCommentOwner?)?
   @ObservationIgnored var didUpdateResolvedContext: ((GitFocusedRepoContext) -> Void)?
   @ObservationIgnored var executionRuntime: GitRepositoryExecutionRuntime?
+  /// The owner's layout record for a pane, so previews and diffs report their own folder.
+  @ObservationIgnored var paneRecord: @MainActor (PaneContentID) -> PaneContentRecord? = { _ in nil }
   var conflictSession = GitConflictSessionState()
   var allowsViewerFiles = true
   var models: [WorkspaceTabID: GitFocusedRepoRuntimeModel] = [:]

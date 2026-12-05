@@ -442,3 +442,52 @@ actor DeferredGitMutationService {
     pending.continuation.resume(with: result)
   }
 }
+
+@MainActor
+extension RuntimeLaunchBootstrapGitContextTests {
+  func realizeVisibleDiff(path: String, in runtime: IbudoRuntime) throws {
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: runtime.workspaceTabStore,
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
+      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
+    )
+    _ = try XCTUnwrap(projection.selectedBonsplitSurface())
+    dispatch(
+      "git.open_diff_pane",
+      payload: path.isEmpty ? [:] : ["path": .string(path)],
+      in: runtime
+    )
+    try renderVisibleDiffPane(in: runtime)
+    try refocusLastTerminal(in: runtime)
+  }
+
+  /// The Git panel follows the focused pane. Opening a diff focuses it, so tests about the panel's
+  /// repository hand focus back to the terminal while the diff pane stays visible.
+  func refocusLastTerminal(in runtime: IbudoRuntime) throws {
+    let tab = try XCTUnwrap(runtime.workspaceTabStore.selectedTab)
+    let terminalID = try XCTUnwrap(tab.focusState.lastFocusedTerminalLikePaneContentID)
+    dispatch(
+      "pane.focus",
+      payload: [
+        "workspace_tab_id": .string(runtime.workspaceTabStore.selectedTabID.rawValue),
+        "pane_id": .string(terminalID.rawValue),
+      ],
+      in: runtime
+    )
+  }
+
+  @discardableResult
+  func renderVisibleDiffPane(in runtime: IbudoRuntime) throws -> PaneContentID {
+    let pane = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff })
+    let surface = try XCTUnwrap(
+      runtime.bonsplitWorkspaceTabSurfaceRegistry.surface(
+        for: runtime.workspaceTabStore.selectedTabID))
+    let paneID = try XCTUnwrap(surface.paneID(for: pane.id))
+    let tabID = try XCTUnwrap(surface.tabID(for: pane.id))
+    let request = try XCTUnwrap(surface.renderRequest(for: tabID, in: paneID))
+    _ = runtime.diffPaneContentRenderer()(request)
+    return pane.id
+  }
+}

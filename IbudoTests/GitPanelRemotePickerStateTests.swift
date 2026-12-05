@@ -54,9 +54,7 @@ final class GitPanelRemotePickerStateTests: XCTestCase {
     ActionContextSnapshot(
       workspace: WorkspaceActionContext(id: "workspace", index: 0, name: "Workspace"),
       workspaceTab: WorkspaceTabContext(id: "tab", index: 0, title: "Tab"),
-      lastTerminalLikePane: TerminalLikeActionContext(
-        id: "pane", sourcePaneTitle: "Terminal", sourcePaneIndex: 0,
-        localCWD: root),
-      repo: RepoActionContext(root: root, contextGeneration: generation))
+      repo: RepoActionContext(
+        root: root, contextGeneration: generation, sourcePaneContentID: "pane"))
   }
 }

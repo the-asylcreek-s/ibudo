@@ -162,6 +162,9 @@ public struct RepoActionContext: Equatable, Sendable {
   public let hasStagedChanges: Bool
   public let hasUnstagedChanges: Bool
   public let selectedTarget: String?
+  /// The pane that supplies the repository: the focused pane, or the SSH pane behind a remote
+  /// preview or diff.
+  public let sourcePaneContentID: PaneContentID?
 
   public init(
     root: String,
@@ -170,8 +173,10 @@ public struct RepoActionContext: Equatable, Sendable {
     contextGeneration: Int? = nil,
     hasStagedChanges: Bool = false,
     hasUnstagedChanges: Bool = false,
-    selectedTarget: String? = nil
+    selectedTarget: String? = nil,
+    sourcePaneContentID: PaneContentID? = nil
   ) {
+    self.sourcePaneContentID = sourcePaneContentID
     self.repositoryID = repositoryID ?? GitRepositoryID(root: root)
     self.root = repositoryID?.root ?? root
     self.branch = branch

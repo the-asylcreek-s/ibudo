@@ -47,7 +47,8 @@ extension RuntimeLaunchBootstrapGitContextTests {
         root: canonicalPath(repo),
         branch: "main",
         contextGeneration: context.contextGeneration,
-        hasStagedChanges: true
+        hasStagedChanges: true,
+        sourcePaneContentID: "pane-1"
       )
     )
     let requests = await refresher.requests()

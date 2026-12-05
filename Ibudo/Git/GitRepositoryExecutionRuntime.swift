@@ -171,16 +171,16 @@ final class GitRepositoryExecutionRuntime {
     return nil
   }
 
-  func matches(_ model: GitFocusedRepoRuntimeModel, context: ResolvedTerminalContextSnapshot)
+  /// `remote` is the live SSH pane behind the focused source, or nil for a local source.
+  func matches(_ model: GitFocusedRepoRuntimeModel, remote: ResolvedTerminalContextSnapshot?)
     -> Bool
   {
-    guard let bundle = model.executionBundle else { return context.paneKind != .sshTerminal }
-    guard let receipt = bundle.receipt else {
-      return context.paneKind != .sshTerminal && isCurrent(bundle)
-    }
-    return receipt.terminalTarget == context.contextTarget
-      && sources[context.paneContentID]?.1.receipt.hasSameConnection(as: receipt) == true
-      && sources[context.paneContentID]?.1.isCurrent() == true
+    guard let bundle = model.executionBundle else { return remote == nil }
+    guard let receipt = bundle.receipt else { return remote == nil && isCurrent(bundle) }
+    guard let remote else { return false }
+    return receipt.terminalTarget == remote.contextTarget
+      && sources[remote.paneContentID]?.1.receipt.hasSameConnection(as: receipt) == true
+      && sources[remote.paneContentID]?.1.isCurrent() == true
   }
 
   private func discoveryContext(_ target: GitFocusedRepoTarget) -> GitRepositoryDiscoveryContext {

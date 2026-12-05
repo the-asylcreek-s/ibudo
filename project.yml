@@ -561,6 +561,7 @@ targets:
           - GitSidebarSyntaxStateTests.swift
           - RemoteFileTreeRuntimeTests.swift
           - FileTreeFocusedPaneFolderTests.swift
+          - GitFocusedSourceTests.swift
           - FilePreviewRuntimeModelTests.swift
           - RemoteFilePreviewRuntimeTests.swift
           - RemoteFilePreviewRecoveryTests.swift
@@ -710,6 +711,7 @@ targets:
           - ForwardedPaletteActionsTests.swift
           - GitOwnerFixture.swift
           - ForwardedGitOwnershipTests.swift
+          - ForwardedGitFocusedPaneTests.swift
           - ForwardedPaneOwnershipTests.swift
           - ForwardedPaneOwnershipTests+ManagedSSH.swift
           - ForwardedPaneOwnershipTests+Support.swift
@@ -918,6 +920,7 @@ targets:
       - IbudoTests/FileSearchRuntimeTests+WatcherRebuild.swift
       - IbudoTests/RemoteFileTreeRuntimeTests.swift
       - IbudoTests/FileTreeFocusedPaneFolderTests.swift
+      - IbudoTests/GitFocusedSourceTests.swift
       - IbudoTests/FilePreviewRuntimeModelTests.swift
       - IbudoTests/RemoteFilePreviewRuntimeTests.swift
       - IbudoTests/RemoteFilePreviewRecoveryTests.swift
@@ -1128,6 +1131,7 @@ targets:
       - IbudoTests/ForwardedPaletteActionsTests.swift
       - IbudoTests/GitOwnerFixture.swift
       - IbudoTests/ForwardedGitOwnershipTests.swift
+      - IbudoTests/ForwardedGitFocusedPaneTests.swift
       - IbudoTests/ForwardedPaneOwnershipTests.swift
       - IbudoTests/ForwardedPaneOwnershipTests+ManagedSSH.swift
       - IbudoTests/ForwardedPaneOwnershipTests+Support.swift

@@ -174,11 +174,10 @@ public struct GitRemoteSyncActionHandlers: Sendable {
   }
 
   private static func baseUnavailable(_ context: ActionContextSnapshot) -> ActionUnavailable? {
-    let hasRemoteSource = context.lastTerminalLikePane?.remoteCWD != nil
-      || context.lastTerminalLikePane?.resolvedTerminalContext?.remoteCWD != nil
-      || context.lastTerminalLikePane?.resolvedTerminalContext?.paneKind == .sshTerminal
-      || context.selectedPane?.kind == .sshTerminal
-    if hasRemoteSource, context.repo?.repositoryID.endpoint == nil || context.repo?.repositoryID.endpoint == .local {
+    // The repository comes from the focused pane, so only the focused pane can make it remote.
+    if context.selectedPane?.kind == .sshTerminal,
+      context.repo?.repositoryID.endpoint == nil || context.repo?.repositoryID.endpoint == .local
+    {
       return remoteContext()
     }
     guard let repo = context.repo else { return missingRepository() }

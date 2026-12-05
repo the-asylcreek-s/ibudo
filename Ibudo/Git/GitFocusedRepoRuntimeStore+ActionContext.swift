@@ -26,16 +26,12 @@ extension GitFocusedRepoRuntimeStore {
       let context = model.state.resolvedContext,
       actionContext.workspace?.id == context.workspaceID,
       actionContext.workspaceTab?.id == context.workspaceTabID,
-      let pane = actionContext.lastTerminalLikePane,
-      pane.id == context.sourcePaneContentID,
-      let resolved = pane.resolvedTerminalContext,
-      resolved.workspaceID == context.workspaceID,
-      resolved.workspaceTabID == context.workspaceTabID,
-      resolved.paneContentID == context.sourcePaneContentID,
-      (resolved.remoteCWD?.path ?? resolved.localCWD) == context.localCWD,
-      executionRuntime?.matches(model, context: resolved) ?? (resolved.paneKind != .sshTerminal),
-      resolved.cwdSource.matchesGitDirectorySource(context.cwdSource),
-      resolved.resourceGeneration == context.terminalProviderGeneration
+      let source = focusedSource(actionContext).source,
+      source.paneID == context.sourcePaneContentID,
+      source.cwd == context.localCWD,
+      executionRuntime?.matches(model, remote: source.remote) ?? (source.remote == nil),
+      source.cwdSource.matchesGitDirectorySource(context.cwdSource),
+      source.providerGeneration == context.terminalProviderGeneration
     else {
       return false
     }

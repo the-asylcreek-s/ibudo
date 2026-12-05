@@ -264,6 +264,18 @@ struct GitRemoteSyncActionSwiftPMTests {
       == .unavailable(GitRemoteSyncActionHandlers.remoteContext()))
   }
 
+  @Test
+  func focusedLocalPaneIsNotMadeRemoteByTheLastSSHTerminal() throws {
+    let dispatcher = ActionDispatcher(
+      registry: try ActionRegistry.builtIns(
+        remoteSyncActions: GitRemoteSyncActionHandlers(resolve: { _, _ in .accepted(.push) })))
+    let context = ActionContextSnapshot(
+      selectedPane: PaneActionContext(id: "diff", index: 2, kind: .diff, title: "Diff"),
+      lastTerminalLikePane: Self.remoteContext.lastTerminalLikePane,
+      repo: Self.localContext.repo)
+    #expect(dispatcher.availability(ActionRequest(id: "git.push"), context: context) == .available)
+  }
+
   private static func remotePayload(_ request: ActionRequest) -> String? {
     guard case .string(let value) = request.payload["remote"] else { return nil }
     return value

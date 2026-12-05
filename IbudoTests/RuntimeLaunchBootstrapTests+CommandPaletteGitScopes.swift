@@ -93,7 +93,19 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertNotEqual(palette.feedback, Self.staleTargetMessage)
     palette.close()
 
-    palette.open(context: context, scope: try XCTUnwrap(PaletteScopes.scope(id: "history")))
+    // Opening the stash diff focused its pane; the palette is reopened from the terminal.
+    let tabID = runtime.workspaceTabStore.selectedTabID
+    let terminalID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.lastFocusedTerminalLikePaneContentID)
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "pane.focus",
+        payload: ["workspace_tab_id": .string(tabID.rawValue), "pane_id": .string(terminalID.rawValue)]),
+      context: runtime.currentActionContext())
+    await runtime.reconcileGitFocusedRepoRuntime()
+    palette.open(
+      context: runtime.currentActionContext(),
+      scope: try XCTUnwrap(PaletteScopes.scope(id: "history")))
     try await waitUntilRows(palette) { $0.filter { $0.kind == .gitCommit }.count == 2 }
     palette.moveSelection(1)
     XCTAssertEqual(palette.selectedRow?.title, "Older change")

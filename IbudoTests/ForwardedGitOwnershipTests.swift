@@ -874,7 +874,7 @@ final class ForwardedPaletteActionsTests: ForwardedGitWorkspaceTestCase {
 @MainActor
 class ForwardedGitWorkspaceTestCase: XCTestCase {
   @MainActor
-  fileprivate struct LocalGitFixture {
+  struct LocalGitFixture {
     let runtime: IbudoRuntime
     let local: GitOwnerFixture
     let remote: GitOwnerFixture
@@ -911,7 +911,7 @@ class ForwardedGitWorkspaceTestCase: XCTestCase {
     }
   }
 
-  fileprivate func makeLocalGitFixture(
+  func makeLocalGitFixture(
     ownerAdvertisesGit: Bool = true, ownerPreviewText: String? = nil, ownerReportsDirectory: Bool = false,
     ownerID: String = "mini", githubMethods: Set<String> = [], runtimeTrace: RuntimeTraceRecorder? = nil,
     clientDatabase: AppDatabase? = nil, viewerFile: String = "viewer.txt"
@@ -981,14 +981,14 @@ class ForwardedGitWorkspaceTestCase: XCTestCase {
     }
   }
 
-  fileprivate func waitUntil(_ predicate: () async -> Bool) async throws {
+  func waitUntil(_ predicate: () async -> Bool) async throws {
     for _ in 0..<200 {
       if await predicate() { return }
       try await Task.sleep(for: .milliseconds(10))
     }
     throw ServerServiceError.timeout
   }
-  fileprivate func assertSuccess(_ result: ActionDispatchResult) {
+  func assertSuccess(_ result: ActionDispatchResult) {
     guard case .succeeded = result else { return XCTFail("Action failed: \(result)") }
   }
 }

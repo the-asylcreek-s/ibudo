@@ -101,68 +101,34 @@ extension GitFocusedRepoRuntimeStore {
     workspaceID: WorkspaceID,
     workspaceTabID: WorkspaceTabID
   ) -> GitFocusedRepoTarget? {
-    guard
-      let pane = context.lastTerminalLikePane,
-      let resolved = pane.resolvedTerminalContext
-    else {
-      return nil
+    guard case .source(let source) = focusedSource(context) else { return nil }
+    var endpoint: GitRepositoryEndpoint?
+    var executionID: String?
+    if let remote = source.remote {
+      guard let captured = try? executionRuntime?.remoteSource(for: remote) else { return nil }
+      executionID = captured.0
+      endpoint = captured.1
     }
-    let endpoint: GitRepositoryEndpoint?
-    let executionID: String?
-    let cwd: String?
-    if resolved.paneKind == .sshTerminal {
-      guard let remoteCWD = resolved.remoteCWD?.path,
-        let source = try? executionRuntime?.remoteSource(for: resolved)
-      else { return nil }
-      executionID = source.0
-      endpoint = source.1
-      cwd = remoteCWD
-    } else {
-      endpoint = nil
-      executionID = nil
-      cwd = resolved.localCWD
-    }
-    guard let localCWD = cwd else { return nil }
-
     return GitFocusedRepoTarget(
       workspaceID: workspaceID,
       workspaceTabID: workspaceTabID,
-      sourcePaneContentID: pane.id,
-      sourcePaneTitle: boundedSourceTitle(pane.sourcePaneTitle),
-      sourcePaneIndex: pane.sourcePaneIndex ?? 0,
-      localCWD: localCWD,
-      cwdSource: resolved.cwdSource,
-      terminalProviderGeneration: resolved.resourceGeneration,
+      sourcePaneContentID: source.paneID,
+      sourcePaneTitle: source.title,
+      sourcePaneIndex: source.index,
+      localCWD: source.cwd,
+      cwdSource: source.cwdSource,
+      terminalProviderGeneration: source.providerGeneration,
       endpoint: endpoint, executionID: executionID
     )
-  }
-
-  private func boundedSourceTitle(_ title: String?) -> String {
-    guard let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty
-    else {
-      return ""
-    }
-    return String(trimmed.prefix(80))
   }
 
   private func unavailableReason(
     from context: ActionContextSnapshot
   ) -> GitFocusedRepoUnavailableReason {
-    guard let pane = context.lastTerminalLikePane else {
-      return .noTerminalContext
+    switch focusedSource(context) {
+    case .unavailable(let reason): reason
+    // The source resolved but the SSH session could not be captured.
+    case .source(let source): source.remote != nil ? .remoteGitUnavailable : .noTerminalContext
     }
-    guard let resolved = pane.resolvedTerminalContext else {
-      return .noTerminalContext
-    }
-    if resolved.paneKind == .sshTerminal {
-      if resolved.remoteCapabilitySessionID != nil, resolved.remoteCWD == nil { return .noRemoteCWD }
-      return .remoteGitUnavailable
-    }
-    if resolved.remoteCWD != nil { return .remoteGitUnavailable }
-    if resolved.localCWD == nil {
-      return .noLocalCWD
-    }
-    return .noTerminalContext
   }
-
 }

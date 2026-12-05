@@ -225,6 +225,8 @@ struct GitBranchActionSwiftPMTests {
     )
 
     let remoteContext = ActionContextSnapshot(
+      selectedPane: PaneActionContext(
+        id: "ssh-pane", index: 1, kind: .sshTerminal, title: "SSH", remoteCWD: "/srv/repo"),
       lastTerminalLikePane: TerminalLikeActionContext(
         id: "ssh-pane",
         remoteCWD: "/srv/repo"

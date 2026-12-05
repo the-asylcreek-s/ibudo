@@ -1,0 +1,265 @@
+import Foundation
+import IbudoCommands
+import IbudoCore
+import IbudoDiagnostics
+import IbudoPaneRuntime
+import IbudoServices
+import XCTest
+
+@testable import IbudoAppShell
+
+/// The Git panel follows the focused pane and never another pane's folder.
+@MainActor
+final class GitFocusedSourceTests: XCTestCase {
+  private let tabID: WorkspaceTabID = "tab-1"
+  private let workspaceID: WorkspaceID = "workspace-1"
+  private let launch = SSHPaneLaunchIdentity.testProfile(address: "book")
+
+  private struct UnusedTransport: GitRemoteTransporting {
+    func performGit(
+      _ request: GitRemoteRequest, receipt: GitRemoteExecutionReceipt, input: Data,
+      onStart: @escaping @Sendable () -> Void
+    ) async throws -> GitRemoteResponse { throw GitRemoteTransportError.unavailable }
+  }
+
+  /// `liveSSH` lists the SSH panes whose managed session is up.
+  private func makeStore(
+    records: [PaneContentRecord], liveSSH: [PaneContentID] = []
+  ) -> GitFocusedRepoRuntimeStore {
+    let repositories = GitRepositoryStore()
+    let operations = GitOperationQueue(repositoryStore: repositories)
+    let store = GitFocusedRepoRuntimeStore(
+      repositoryRefreshService: GitRepositoryRefreshService(repositoryStore: repositories),
+      repositoryMutationService: GitRepositoryMutationService(operationQueue: operations),
+      traceRecorder: nil)
+    let runtime = GitRepositoryExecutionRuntime(
+      repositoryStore: repositories, operationQueue: operations,
+      captureRemote: { [launch] context in
+        let receipt = try XCTUnwrap(
+          GitRemoteExecutionReceipt(endpoint: .ssh(launch), terminalTarget: context.contextTarget))
+        return .init(receipt: receipt, transport: UnusedTransport(), isCurrent: { true })
+      })
+    runtime.currentRemoteContext = { [self] id in liveSSH.contains(id) ? sshContext(id) : nil }
+    store.executionRuntime = runtime
+    store.paneRecord = { id in records.first { $0.id == id } }
+    return store
+  }
+
+  private func sshContext(_ id: PaneContentID, cwd: String = "/home/me") -> ResolvedTerminalContextSnapshot {
+    ResolvedTerminalContextSnapshot(
+      workspaceID: workspaceID, workspaceTabID: tabID, paneContentID: id, paneKind: .sshTerminal,
+      resolvedAt: Date(), remoteConnectionGeneration: .init(),
+      remoteCapabilitySessionID: UUID().uuidString,
+      remoteCWD: RemoteLocation(authority: "book", path: cwd, trust: .reported), cwdSource: .sshRemote)
+  }
+
+  private func localTerminal(_ id: PaneContentID, cwd: String) -> TerminalLikeActionContext {
+    TerminalLikeActionContext(
+      id: id, sourcePaneTitle: "zsh", sourcePaneIndex: 1, localCWD: cwd,
+      resolvedTerminalContext: ResolvedTerminalContextSnapshot(
+        workspaceID: workspaceID, workspaceTabID: tabID, paneContentID: id, paneKind: .terminal,
+        resolvedAt: Date(), localCWD: cwd, cwdSource: .shellReported))
+  }
+
+  private func sshTerminal(_ id: PaneContentID) -> TerminalLikeActionContext {
+    TerminalLikeActionContext(
+      id: id, sourcePaneTitle: "SSH", sourcePaneIndex: 2, remoteCWD: "/home/me",
+      resolvedTerminalContext: sshContext(id))
+  }
+
+  private func sshRecord(_ id: PaneContentID) -> PaneContentRecord {
+    PaneContentRecord(
+      id: id, displayIndex: 2, kind: .sshTerminal,
+      sshTerminalContext: .init(launchIdentity: launch), fallbackTitle: "SSH")
+  }
+
+  private func context(
+    selected: PaneActionContext?, last: TerminalLikeActionContext?
+  ) -> ActionContextSnapshot {
+    ActionContextSnapshot(
+      workspace: WorkspaceActionContext(id: workspaceID, index: 0, name: "Workspace"),
+      workspaceTab: WorkspaceTabContext(id: tabID, index: 0, title: "Main"),
+      selectedPane: selected, lastTerminalLikePane: last, activePanelMode: .git)
+  }
+
+  private func pane(_ record: PaneContentRecord) -> PaneActionContext {
+    PaneActionContext(id: record.id, index: record.displayIndex, kind: record.kind, title: record.fallbackTitle)
+  }
+
+  private func terminalPane(_ terminal: TerminalLikeActionContext, kind: PaneKind = .terminal)
+    -> PaneActionContext
+  {
+    PaneActionContext(
+      id: terminal.id, index: 1, kind: kind, title: "t",
+      resolvedTerminalContext: terminal.resolvedTerminalContext)
+  }
+
+  private func target(_ store: GitFocusedRepoRuntimeStore, _ context: ActionContextSnapshot)
+    -> GitFocusedRepoTarget?
+  {
+    store.target(from: context, workspaceID: workspaceID, workspaceTabID: tabID)
+  }
+
+  private func reason(_ store: GitFocusedRepoRuntimeStore, _ context: ActionContextSnapshot) async throws
+    -> GitFocusedRepoUnavailableReason
+  {
+    _ = await store.reconcileSelectedTab(context: context, liveTabIDs: [tabID])
+    guard case .unavailable(let state) = try XCTUnwrap(store.model(for: tabID)).state else {
+      throw XCTSkip("Expected unavailable state")
+    }
+    return state.reason
+  }
+
+  private func localDiff(root: String) -> PaneContentRecord {
+    PaneContentRecord(
+      id: "diff", displayIndex: 4, kind: .diff,
+      diffContext: DiffPaneContext(
+        repoRoot: root, repositoryID: GitRepositoryID(root: root, endpoint: .local),
+        sourceWorkspaceID: workspaceID, sourceWorkspaceTabID: tabID, sourcePaneContentID: "terminal"),
+      fallbackTitle: "Diff")
+  }
+
+  private func sshDiff(root: String, source: PaneContentID = "ssh") -> PaneContentRecord {
+    PaneContentRecord(
+      id: "diff", displayIndex: 4, kind: .diff,
+      diffContext: DiffPaneContext(
+        repoRoot: root, repositoryID: GitRepositoryID(root: root, endpoint: .ssh(launch)),
+        sourceWorkspaceID: workspaceID, sourceWorkspaceTabID: tabID, sourcePaneContentID: source),
+      fallbackTitle: "Diff")
+  }
+
+  private func localPreview(path: String, root: String?) throws -> PaneContentRecord {
+    PaneContentRecord(
+      id: "preview", displayIndex: 3, kind: .filePreview,
+      filePreviewContext: FilePreviewPaneContext(location: .local(try LocalFileLocation(path: path, rootPath: root))),
+      fallbackTitle: "Preview")
+  }
+
+  private func sshPreview(root: String, source: PaneContentID = "ssh") throws -> PaneContentRecord {
+    PaneContentRecord(
+      id: "preview", displayIndex: 3, kind: .filePreview,
+      filePreviewContext: FilePreviewPaneContext(
+        location: .remote(
+          try RemoteFileLocation(
+            sourcePaneContentID: source, launchIdentity: launch, rootPath: root, path: root + "/a.txt"))),
+      fallbackTitle: "Preview")
+  }
+
+  // MARK: Local panes
+
+  func testLocalDiffTargetsItsRepositoryWhileAnSSHPaneWasLast() {
+    let diff = localDiff(root: "/private/tmp/repo")
+    let store = makeStore(records: [diff, sshRecord("ssh")], liveSSH: ["ssh"])
+
+    let target = target(store, context(selected: pane(diff), last: sshTerminal("ssh")))
+
+    XCTAssertEqual(target?.localCWD, "/private/tmp/repo")
+    XCTAssertEqual(target?.sourcePaneContentID, "diff")
+    XCTAssertEqual(target?.sourcePaneIndex, 4)
+    XCTAssertNil(target?.endpoint)
+    XCTAssertNil(target?.executionID)
+  }
+
+  func testLocalPreviewTargetsItsRootOrItsFolder() throws {
+    let rooted = try localPreview(path: "/repo/docs/a.txt", root: "/repo")
+    let rootless = try localPreview(path: "/repo/docs/a.txt", root: nil)
+    let last = localTerminal("terminal", cwd: "/elsewhere")
+
+    XCTAssertEqual(
+      target(makeStore(records: [rooted]), context(selected: pane(rooted), last: last))?.localCWD, "/repo")
+    XCTAssertEqual(
+      target(makeStore(records: [rootless]), context(selected: pane(rootless), last: last))?.localCWD,
+      "/repo/docs")
+  }
+
+  func testTerminalKeepsItsOwnWorkingDirectory() {
+    let terminal = localTerminal("terminal", cwd: "/work")
+    let target = target(makeStore(records: []), context(selected: terminalPane(terminal), last: terminal))
+
+    XCTAssertEqual(target?.localCWD, "/work")
+    XCTAssertEqual(target?.sourcePaneContentID, "terminal")
+  }
+
+  func testTerminalNeverBorrowsADifferentLastTerminal() async throws {
+    let other = localTerminal("other", cwd: "/work")
+    let selected = PaneActionContext(id: "terminal", index: 1, kind: .terminal, title: "zsh")
+    let store = makeStore(records: [])
+    let snapshot = context(selected: selected, last: other)
+
+    XCTAssertNil(target(store, snapshot))
+    let unavailable = try await reason(store, snapshot)
+    XCTAssertEqual(unavailable, .noTerminalContext)
+  }
+
+  func testBrowserAndNoPaneShowNoFolderInsteadOfTheLastTerminal() async throws {
+    let browser = PaneContentRecord(id: "browser", displayIndex: 5, kind: .browser, fallbackTitle: "Browser")
+    let store = makeStore(records: [browser])
+    let last = localTerminal("terminal", cwd: "/work")
+
+    let atBrowser = context(selected: pane(browser), last: last)
+    XCTAssertNil(target(store, atBrowser))
+    let browserReason = try await reason(store, atBrowser)
+    XCTAssertEqual(browserReason, .noFolder)
+
+    let noPane = context(selected: nil, last: last)
+    XCTAssertNil(target(store, noPane))
+    let noPaneReason = try await reason(store, noPane)
+    XCTAssertEqual(noPaneReason, .noFolder)
+  }
+
+  // MARK: SSH panes
+
+  func testSSHTerminalTargetsItsRemoteFolderThroughItsOwnSession() {
+    let ssh = sshTerminal("ssh")
+    let store = makeStore(records: [sshRecord("ssh")], liveSSH: ["ssh"])
+
+    let target = target(store, context(selected: terminalPane(ssh, kind: .sshTerminal), last: ssh))
+
+    XCTAssertEqual(target?.localCWD, "/home/me")
+    XCTAssertEqual(target?.endpoint, .ssh(launch))
+    XCTAssertNotNil(target?.executionID)
+  }
+
+  func testSSHPreviewTargetsItsRemoteRootThroughItsSourcePane() throws {
+    let preview = try sshPreview(root: "/srv/repo")
+    let store = makeStore(records: [preview, sshRecord("ssh")], liveSSH: ["ssh"])
+
+    let target = target(store, context(selected: pane(preview), last: localTerminal("terminal", cwd: "/work")))
+
+    XCTAssertEqual(target?.localCWD, "/srv/repo")
+    XCTAssertEqual(target?.sourcePaneContentID, "ssh")
+    XCTAssertEqual(target?.endpoint, .ssh(launch))
+    XCTAssertNotNil(target?.executionID)
+  }
+
+  func testSSHDiffTargetsItsRepositoryThroughItsSourcePane() {
+    let diff = sshDiff(root: "/srv/repo")
+    let store = makeStore(records: [diff, sshRecord("ssh")], liveSSH: ["ssh"])
+
+    let target = target(store, context(selected: pane(diff), last: localTerminal("terminal", cwd: "/work")))
+
+    XCTAssertEqual(target?.localCWD, "/srv/repo")
+    XCTAssertEqual(target?.sourcePaneContentID, "ssh")
+    XCTAssertEqual(target?.endpoint, .ssh(launch))
+  }
+
+  func testSSHDiffWithoutALiveSessionIsRemoteGitUnavailable() async throws {
+    let diff = sshDiff(root: "/srv/repo")
+    let store = makeStore(records: [diff, sshRecord("ssh")], liveSSH: [])
+    let snapshot = context(selected: pane(diff), last: localTerminal("terminal", cwd: "/work"))
+
+    XCTAssertNil(target(store, snapshot))
+    let unavailable = try await reason(store, snapshot)
+    XCTAssertEqual(unavailable, .remoteGitUnavailable)
+  }
+
+  func testSSHPreviewFromAnotherConnectionDoesNotUseTheSourcePane() throws {
+    let preview = try sshPreview(root: "/srv/repo")
+    let relaunched = PaneContentRecord(
+      id: "ssh", displayIndex: 2, kind: .sshTerminal,
+      sshTerminalContext: .init(launchIdentity: .testProfile(address: "other")), fallbackTitle: "SSH")
+    let store = makeStore(records: [preview, relaunched], liveSSH: ["ssh"])
+
+    XCTAssertNil(target(store, context(selected: pane(preview), last: nil)))
+  }
+}

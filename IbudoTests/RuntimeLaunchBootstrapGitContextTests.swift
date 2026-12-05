@@ -51,7 +51,8 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
     let contextGeneration = try resolvedContext(in: runtime).contextGeneration
     XCTAssertEqual(
       runtime.currentActionContext().repo,
-      RepoActionContext(root: canonicalPath(repo), contextGeneration: contextGeneration)
+      RepoActionContext(
+        root: canonicalPath(repo), contextGeneration: contextGeneration, sourcePaneContentID: "pane-1")
     )
   }
 
@@ -73,7 +74,8 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
       RepoActionContext(
         root: canonicalPath(repo),
         branch: "main",
-        contextGeneration: context.contextGeneration
+        contextGeneration: context.contextGeneration,
+        sourcePaneContentID: "pane-1"
       )
     )
   }
@@ -128,7 +130,7 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
     )
     await runtime.reconcileGitFocusedRepoRuntime()
 
-    XCTAssertEqual(try unavailableReason(in: runtime), .noTerminalContext)
+    XCTAssertEqual(try unavailableReason(in: runtime), .noFolder)
     XCTAssertNil(runtime.currentActionContext().repo)
   }
 
@@ -257,8 +259,8 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: repo) }
     let runtime = try makeRuntime(defaultTerminalCWD: repo.path)
 
-    await runtime.reconcileGitFocusedRepoRuntime()
-    func open() throws -> DiffPaneContext? {
+    func open() async throws -> DiffPaneContext? {
+      await runtime.reconcileGitFocusedRepoRuntime()
       let result = runtime.actionDispatcher.dispatch(
         ActionRequest(id: "git.open_diff_pane", payload: ["path": .string("README.md")]),
         context: runtime.currentActionContext())
@@ -266,12 +268,13 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
       return try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }).diffContext
     }
 
-    let opened = try open()
+    let opened = try await open()
     XCTAssertEqual(opened?.repoRoot, canonicalPath(repo))
     XCTAssertEqual(opened?.selectedFile, "README.md")
     XCTAssertEqual(opened?.capturedSource, .uncommitted)
     // Reopening reuses the pane.
-    XCTAssertEqual(try open()?.capturedSource, .uncommitted)
+    let reopened = try await open()
+    XCTAssertEqual(reopened?.capturedSource, .uncommitted)
     XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.paneContents.filter { $0.kind == .diff }.count, 1)
   }
 
@@ -383,7 +386,8 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
       RepoActionContext(
         root: canonicalPath(repo),
         branch: "main",
-        contextGeneration: context.contextGeneration
+        contextGeneration: context.contextGeneration,
+        sourcePaneContentID: "pane-1"
       ))
   }
 
@@ -443,6 +447,17 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
       localProvider(workingDirectory: secondRepo.path),
       for: terminalPaneID
     )
+    // The Git panel follows the focused pane, so the terminal must be focused to move it.
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(
+          id: "pane.focus",
+          payload: [
+            "workspace_tab_id": .string(runtime.workspaceTabStore.selectedTabID.rawValue),
+            "pane_id": .string(terminalPaneID.rawValue),
+          ]),
+        context: runtime.currentActionContext()),
+      .succeeded(ActionDispatchReceipt(actionID: "pane.focus")))
     await runtime.reconcileGitFocusedRepoRuntime()
 
     XCTAssertEqual(runtime.currentActionContext().repo?.root, canonicalPath(secondRepo))
@@ -450,16 +465,12 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
       diffPane(in: runtime, paneID: diffPaneID)?.repoRoot, canonicalPath(firstRepo))
   }
 
-  func testNonTerminalFocusDoesNotRetargetAwayFromLastTerminalLikeRepo() async throws {
+  func testPaneWithoutAFolderEmptiesGitInsteadOfBorrowingTheLastTerminal() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }
-    let resolver = RecordingGitFocusedResolver()
     let runtime = try makeRuntime(
       workspaceTabIDGenerator: WorkspaceTabIDGenerator.deterministic(prefix: "tab"),
-      defaultTerminalCWD: repo.path,
-      gitFocusedRepoResolver: { path, requestID in
-        await resolver.resolve(path: path, requestID: requestID)
-      }
+      defaultTerminalCWD: repo.path
     )
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,
@@ -472,29 +483,28 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
     await runtime.reconcileGitFocusedRepoRuntime()
     XCTAssertEqual(try resolvedContext(in: runtime).repoRoot, canonicalPath(repo))
 
-    for kind in [PaneKind.browser, .filePreview, .diff, .capturedPanel] {
-      let paneID = try appendNonTerminalPane(kind, to: surface, in: runtime)
-      let focusResult = runtime.actionDispatcher.dispatch(
-        ActionRequest(
-          id: "pane.focus",
-          payload: ["workspace_tab_id": .string("tab-1"), "pane_id": .string(paneID.rawValue)]
-        ),
-        context: runtime.currentActionContext()
-      )
-      XCTAssertEqual(
-        focusResult,
-        ActionDispatchResult.succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
-      )
+    func focus(_ paneID: PaneContentID) {
+      dispatch(
+        "pane.focus",
+        payload: ["workspace_tab_id": .string("tab-1"), "pane_id": .string(paneID.rawValue)],
+        in: runtime)
+    }
+    for kind in [PaneKind.browser, .capturedPanel] {
+      focus(try appendNonTerminalPane(kind, to: surface, in: runtime))
       await runtime.reconcileGitFocusedRepoRuntime()
-      XCTAssertEqual(try resolvedContext(in: runtime).repoRoot, canonicalPath(repo))
+      let state = runtime.gitFocusedRepoRuntimeStore.model(for: "tab-1")?.state
+      guard case .unavailable(let unavailable) = state else {
+        return XCTFail("Expected \(kind) to empty the Git panel, got \(String(describing: state))")
+      }
+      XCTAssertEqual(unavailable.reason, .noFolder)
+      XCTAssertNil(runtime.currentActionContext().repo)
     }
 
+    focus("pane-1")
     _ = runtime.workspaceTabStore.showSidebarMode(PanelModeID.snippets, for: "tab-1")
     await runtime.reconcileGitFocusedRepoRuntime()
 
     XCTAssertEqual(try resolvedContext(in: runtime).repoRoot, canonicalPath(repo))
-    let paths = await resolver.paths()
-    XCTAssertEqual(paths, [repo.path])
   }
 
   func testComposerAndSidebarFocusDoNotRetargetAwayFromLastTerminalLikeRepo() async throws {
@@ -644,6 +654,8 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
       runtime.workspaceTabStore.selectedTab?.focusState.lastFocusedTerminalLikePaneContentID,
       terminalPaneID
     )
+    // The Git panel follows the focused pane, and a browser has no folder.
+    try refocusLastTerminal(in: runtime)
 
     let selectFirstRequest = ActionRequest(
       id: "workspace_tab.select",
