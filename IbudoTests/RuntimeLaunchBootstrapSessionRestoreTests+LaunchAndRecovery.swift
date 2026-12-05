@@ -178,8 +178,12 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
       .terminalRuntimeUnavailable)
     XCTAssertEqual(try harness.sessionStore.currentSessionRows(), harness.savedRows)
 
-    let event = try XCTUnwrap(try harness.activityEventStore.recent(limit: 1).first?.draft)
-    XCTAssertEqual(event.eventType, "terminal.restore.prepare.failed")
+    // The same failure also records `terminal.surface.failed`; at millisecond resolution the two
+    // tie on `occurred_at`, so "the latest event" is not stable.
+    let event = try XCTUnwrap(
+      try harness.activityEventStore.recent(limit: 10).first {
+        $0.draft.eventType == "terminal.restore.prepare.failed"
+      }?.draft)
     XCTAssertEqual(event.context.paneID, "pane-c")
     XCTAssertNil(event.metadata["environment"])
     XCTAssertNil(event.metadata["SECRET_TOKEN"])
