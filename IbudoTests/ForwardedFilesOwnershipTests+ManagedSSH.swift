@@ -1,12 +1,12 @@
 import Foundation
 import IbudoCommands
-import IbudoCore
 import IbudoPaneRuntime
 import IbudoServices
 import IbudoStorage
 import XCTest
 
 @testable import IbudoAppShell
+@testable import IbudoCore
 @testable import IbudoTerminalRuntime
 
 extension ForwardedFilesOwnershipTests {
@@ -44,6 +44,124 @@ extension ForwardedFilesOwnershipTests {
     let published = await read.value
     XCTAssertFalse(published)
     XCTAssertNil(graph.files.previews.model(for: paneID))
+  }
+
+  func testForwardedFilesKeepTheTreeWhenFocusMovesBetweenAnSSHPaneAndItsPreview() async throws {
+    let root = "/repo"
+    let (owner, ssh, _) = try nestedToolOwner(reportsCWD: true, previewRoot: root)
+    await ssh.reportFileSearchCWD(root)
+    await ssh.allowCapturedFileReads(root: root)
+    let (_, graph) = try await makeRuntime(
+      owner: owner, methods: Self.fileMethods.union(CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods))
+    let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
+    try await waitForFiles {
+      graph.liveSSHContext(paneID: "nested-pane", tabID: tabID)?.remoteCWD?.path == root
+    }
+    _ = graph.claimFocus("nested-pane", in: tabID)
+    guard case .succeeded = graph.dispatch(.init(id: "workspace_tab.toggle_files_sidebar")) else {
+      return XCTFail("Could not open Files")
+    }
+    func rows() -> [String] {
+      FileTreePanelModel(presentation: graph.files.tree.presentation()).visibleRows.map(\.entry.name)
+    }
+    try await waitForFiles { graph.files.tree.presentation().state.rootContext?.isRemote == true && rows() == ["notes.txt"] }
+    let entry = try XCTUnwrap(
+      FileTreePanelModel(presentation: graph.files.tree.presentation()).visibleRows.first?.entry.id)
+    graph.files.tree.select(entry)
+    let before = graph.files.tree.presentation().state
+
+    for paneID: PaneContentID in ["ssh-preview", "nested-pane", "ssh-preview"] {
+      _ = graph.claimFocus(paneID, in: tabID)
+      let target = try XCTUnwrap(ForwardedFilesTree.rootTarget(graph: graph, context: graph.actionContext()))
+      XCTAssertEqual(target.rootPath, root, "\(paneID)")
+      graph.files.tree.reconcile()
+      try await Task.sleep(for: .milliseconds(100))
+      let state = graph.files.tree.presentation().state
+      XCTAssertEqual(state.rootContext?.remoteRootID, before.rootContext?.remoteRootID, "\(paneID)")
+      XCTAssertEqual(state.requestGeneration, before.requestGeneration, "\(paneID)")
+      XCTAssertEqual(state.selectedEntryID, entry, "\(paneID)")
+      XCTAssertEqual(rows(), ["notes.txt"], "\(paneID)")
+      // The tree reads through the focused pane's own target, so a refresh still works.
+      guard case .succeeded = graph.dispatch(.init(id: "file_tree.refresh")) else {
+        return XCTFail("Could not refresh the tree from \(paneID)")
+      }
+      try await Task.sleep(for: .milliseconds(100))
+      XCTAssertEqual(rows(), ["notes.txt"], "\(paneID) after refresh")
+      XCTAssertTrue(graph.files.tree.presentation().state.refreshFailures.isEmpty, "\(paneID)")
+    }
+
+    // The tree keeps reading through the focused pane's own target.
+    _ = graph.claimFocus("ssh-preview", in: tabID)
+    graph.files.tree.reconcile()
+    let previewTarget = try XCTUnwrap(
+      ForwardedFilesTree.rootTarget(graph: graph, context: graph.actionContext())?.remoteContext)
+    let list = try SSHRemoteFilesRequest(method: .list, root: root, path: root)
+    let listed = try await graph.files.readSSHTree(target: previewTarget, request: list)
+    guard case .list(let entries) = listed else { return XCTFail("Expected a listing") }
+    XCTAssertEqual(entries.map(\.name), ["notes.txt"])
+
+    // Keeping the tree does not widen what a read may name: another session or pane is refused.
+    func target(pane: PaneContentID? = nil, session: String? = nil) -> TerminalContextTarget {
+      TerminalContextTarget(
+        locality: .remote, paneContentID: pane ?? previewTarget.paneContentID,
+        cwdSource: previewTarget.cwdSource, path: previewTarget.path,
+        remoteConnectionGeneration: previewTarget.remoteConnectionGeneration,
+        remoteCapabilitySessionID: session ?? previewTarget.remoteCapabilitySessionID,
+        remoteSession: previewTarget.remoteSession, remoteTool: previewTarget.remoteTool,
+        registrationGeneration: previewTarget.registrationGeneration,
+        localToolInstanceID: previewTarget.localToolInstanceID)
+    }
+    for other in [target(session: "other-session"), target(pane: "other-pane")] {
+      do {
+        _ = try await graph.files.readSSHTree(target: other, request: list)
+        XCTFail("A target other than the focused pane's session must not be readable")
+      } catch {
+        XCTAssertEqual(error as? SSHRemoteFilesError, .staleContext)
+      }
+    }
+  }
+
+  func testForwardedListingInFlightWhenFocusMovesToThePreviewStillLands() async throws {
+    let root = "/repo"
+    let (owner, ssh, _) = try nestedToolOwner(reportsCWD: true, previewRoot: root)
+    await ssh.reportFileSearchCWD(root)
+    await ssh.allowCapturedFileReads(root: root)
+    let (_, graph) = try await makeRuntime(
+      owner: owner, methods: Self.fileMethods.union(CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods))
+    let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
+    try await waitForFiles {
+      graph.liveSSHContext(paneID: "nested-pane", tabID: tabID)?.remoteCWD?.path == root
+    }
+    _ = graph.claimFocus("nested-pane", in: tabID)
+    await ssh.holdTreeList(root: root)
+    addTeardownBlock { await ssh.resumeFileSearch() }
+    guard case .succeeded = graph.dispatch(.init(id: "workspace_tab.toggle_files_sidebar")) else {
+      return XCTFail("Could not open Files")
+    }
+    for _ in 0..<200 {
+      if await ssh.isFileSearchPaused { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let reading = await ssh.isFileSearchPaused
+    XCTAssertTrue(reading)
+
+    // The listing began under the SSH pane; focus moves to its preview before it returns.
+    _ = graph.claimFocus("ssh-preview", in: tabID)
+    graph.files.tree.reconcile()
+    // `reconcile` queued the retarget on the main actor ahead of this yield, and the held
+    // listing cannot return meanwhile, so the model has the preview's target when it is released.
+    await Task.yield()
+    await ssh.resumeFileSearch()
+
+    try await waitForFiles {
+      FileTreePanelModel(presentation: graph.files.tree.presentation()).visibleRows.map(\.entry.name)
+        == ["notes.txt"]
+    }
+    let state = graph.files.tree.presentation().state
+    guard case .loaded = state.directoryState else {
+      return XCTFail("The root must end up listed, got \(state.directoryState)")
+    }
+    XCTAssertTrue(state.refreshFailures.isEmpty)
   }
 
   func testRestoredOwnerSSHPreviewRetriesAfterReadFinishesInHiddenTab() async throws {
@@ -117,6 +235,9 @@ extension ForwardedFilesOwnershipTests {
     await ssh.publishSSH(state: "connected", helper: "unavailable", milestones: [])
     try await waitForFiles {
       graph.terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: paneID)?.state == .unavailable
+    }
+    try await waitForFiles {
+      FileTreePanelModel(presentation: graph.files.tree.presentation()).remoteRecoveryRequest != nil
     }
     let model = FileTreePanelModel(presentation: graph.files.tree.presentation())
     let request = try XCTUnwrap(model.remoteRecoveryRequest)

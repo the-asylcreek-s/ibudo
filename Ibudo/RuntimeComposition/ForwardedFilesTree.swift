@@ -208,10 +208,8 @@ final class ForwardedFilesTree {
     guard !Self.sameRoot(visibleTarget, visible) || visibleReason != reason
       || visibleTabID != panelTabID
     else {
-      // The same folder under another pane keeps its tree; only the header follows.
-      if let visible, let panelTabID,
-        visible.sourcePaneContentID != visibleTarget?.sourcePaneContentID
-      {
+      // The same folder under another pane keeps its tree; the header and the read target follow.
+      if let visible, let panelTabID, visible != visibleTarget {
         visibleTarget = visible
         Task { [store] in
           await store.reconcileSelectedTab(context: context, liveTabIDs: [panelTabID])
@@ -323,7 +321,7 @@ final class ForwardedFilesTree {
     _ current: FileTreeRuntimeTarget?, _ next: FileTreeRuntimeTarget?
   ) -> Bool {
     guard let current, let next else { return current == nil && next == nil }
-    return current.hasSameRetargetIdentity(as: next)
+    return current.hasSameTreeIdentity(as: next)
   }
 
   private func clearSearch() {

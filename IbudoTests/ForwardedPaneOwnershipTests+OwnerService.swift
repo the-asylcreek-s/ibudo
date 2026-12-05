@@ -98,6 +98,8 @@ actor OwnerPaneService: ServerServiceTransport {
 
   func holdPreviewRead(root: String) { heldFileRequest = ("fs.read", root) }
 
+  func holdTreeList(root: String) { heldFileRequest = ("fs.list", root) }
+
   func allowCapturedFileReads(root: String) { capturedFileRoot = root }
 
   func removePreviewFile(_ path: String) { missingFilePath = path }

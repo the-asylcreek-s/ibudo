@@ -319,7 +319,7 @@ final class FileTreeRuntimeStore {
     guard model.retarget(target) else {
       return
     }
-    await model.revalidateRootAndExpandedDirectories()
+    await model.revalidateRootAndExpandedDirectories(rereadingRemoteUnavailable: true)
   }
 
   private func model(

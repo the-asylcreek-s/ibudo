@@ -4,6 +4,7 @@ import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoServices
+import IbudoStorage
 import XCTest
 
 @testable import IbudoAppShell
@@ -11,7 +12,7 @@ import XCTest
 /// The Files panel shows the folder of the focused pane and never another pane's.
 @MainActor
 final class FileTreeFocusedPaneFolderTests: XCTestCase {
-  private let tabID: WorkspaceTabID = "tab-1"
+  private var tabID: WorkspaceTabID = "tab-1"
 
   private func makeStore(
     records: [PaneContentRecord] = [], loader: RecordingFileTreeLoader = RecordingFileTreeLoader()
@@ -361,6 +362,242 @@ final class FileTreeFocusedPaneFolderTests: XCTestCase {
     let refreshed = store.refresh(
       FileTreeActionTarget(actionID: "file_tree.refresh", rootPath: path), context: atDiff)
     XCTAssertEqual(refreshed, .succeeded)
+  }
+
+  @MainActor
+  private final class ReadGate {
+    private(set) var count = 0
+    var holdNext = false
+    var focusMoved = false
+    private var continuation: CheckedContinuation<Void, Never>?
+    var isHolding: Bool { continuation != nil }
+
+    /// Mirrors the owner's read authorisation: a read begun for the SSH pane is refused once
+    /// focus has left that pane.
+    func read() async throws {
+      count += 1
+      let begunBeforeTheMove = !focusMoved
+      if holdNext {
+        holdNext = false
+        await withCheckedContinuation { continuation = $0 }
+      }
+      if begunBeforeTheMove && focusMoved { throw SSHRemoteFilesError.staleContext }
+    }
+
+    func release() {
+      continuation?.resume()
+      continuation = nil
+    }
+  }
+
+  private struct SSHFolderFixture {
+    let store: FileTreeRuntimeStore
+    let counter: ReadGate
+    let terminal: TerminalLikeActionContext
+    let records: [PaneContentRecord]
+  }
+
+  /// An SSH pane at `/work` with a remote preview and an SSH diff rooted at the same folder.
+  private func sshFolderFixture(previewRoot: String = "/work") throws -> SSHFolderFixture {
+    let counter = ReadGate()
+    let preview = PaneContentRecord(
+      id: "preview", displayIndex: 3, kind: .filePreview,
+      filePreviewContext: FilePreviewPaneContext(
+        location: .remote(
+          try RemoteFileLocation(
+            sourcePaneContentID: "ssh", launchIdentity: .testProfile(), rootPath: previewRoot,
+            path: previewRoot + "/a.txt"))),
+      fallbackTitle: "Preview")
+    let sshDiff = PaneContentRecord(
+      id: "diff", displayIndex: 4, kind: .diff,
+      diffContext: DiffPaneContext(
+        repoRoot: "/work", repositoryID: GitRepositoryID(root: "/work", endpoint: .ssh(.testProfile())),
+        sourceWorkspaceID: "workspace-1", sourceWorkspaceTabID: tabID, sourcePaneContentID: "ssh"),
+      fallbackTitle: "Diff")
+    let records = [preview, sshDiff]
+    let store = makeStore(records: records)
+    let terminal = sshTerminalAt("/work", session: "helper")
+    store.configureRemote(
+      loader: { target, request in
+        await RemoteFileTreeLoader.list(target: target, request: request) { _, _ in
+          try await counter.read()
+          return .list([.init(name: "src", kind: .directory, size: 0)])
+        }
+      },
+      launchIdentity: { $0 == "ssh" ? .testProfile() : nil },
+      previewLocation: { id in preview.id == id ? preview.filePreviewContext?.location.remote : nil },
+      sourceContext: { $0 == "ssh" ? terminal : nil })
+    return SSHFolderFixture(store: store, counter: counter, terminal: terminal, records: records)
+  }
+
+  private func sshTerminalAt(_ path: String, session: String) -> TerminalLikeActionContext {
+    TerminalLikeActionContext(
+      id: "ssh", sourcePaneTitle: "SSH", sourcePaneIndex: 2,
+      resolvedTerminalContext: ResolvedTerminalContextSnapshot(
+        workspaceID: "workspace-1", workspaceTabID: tabID, paneContentID: "ssh",
+        paneKind: .sshTerminal, resolvedAt: Date(),
+        remoteConnectionGeneration: SSHCapabilityConnectionGeneration(),
+        remoteCapabilitySessionID: session,
+        remoteCWD: RemoteLocation(authority: "example.invalid", path: path, trust: .reported),
+        providerResourceGeneration: 0, cwdSource: .sshRemote))
+  }
+
+  private func sshPane(_ terminal: TerminalLikeActionContext) -> PaneActionContext {
+    PaneActionContext(
+      id: "ssh", index: 2, kind: .sshTerminal, title: "SSH",
+      resolvedTerminalContext: terminal.resolvedTerminalContext)
+  }
+
+  func testTheSameSSHFolderAcrossTerminalPreviewAndDiffKeepsTheTreeAsIs() async throws {
+    let fixture = try sshFolderFixture()
+    let store = fixture.store
+    let atSSH = context(selected: sshPane(fixture.terminal), last: fixture.terminal)
+    await reconcile(store, atSSH)
+    let model = try XCTUnwrap(store.model(for: tabID))
+    guard case .loaded(let listing, _) = model.state.directoryState, let entry = listing.entries.first
+    else { return XCTFail("Expected the root listing") }
+    model.toggleExpansion(entry.id)
+    model.select(entry.id)
+    let token = model.state.rootContext?.remoteRootID
+    let generation = model.state.requestGeneration
+    let loads = await fixture.counter.count
+
+    for selected in [pane(fixture.records[0]), pane(fixture.records[1]), sshPane(fixture.terminal)] {
+      await reconcile(store, context(selected: selected, last: fixture.terminal))
+      XCTAssertEqual(model.state.rootContext?.rootPath, "/work", "\(selected.id)")
+      XCTAssertTrue(model.state.expandedEntryIDs.contains(entry.id), "\(selected.id)")
+      XCTAssertEqual(model.state.selectedEntryID, entry.id, "\(selected.id)")
+      XCTAssertEqual(model.state.rootContext?.remoteRootID, token, "\(selected.id)")
+      XCTAssertEqual(model.state.requestGeneration, generation, "\(selected.id)")
+      let now = await fixture.counter.count
+      XCTAssertEqual(now, loads, "\(selected.id) must not reload the tree")
+      let refresh = FileTreeActionTarget(
+        actionID: "file_tree.refresh", rootPath: "/work", remoteRootID: token)
+      XCTAssertEqual(
+        store.refresh(refresh, context: context(selected: selected, last: fixture.terminal)),
+        .succeeded, "\(selected.id) acts on the tree")
+    }
+
+    // Keeping the tree does not let another session act on it.
+    let redeployed = sshTerminalAt("/work", session: "helper-2")
+    let refresh = FileTreeActionTarget(
+      actionID: "file_tree.refresh", rootPath: "/work", remoteRootID: token)
+    guard case .unavailable = store.refresh(refresh, context: context(selected: sshPane(redeployed), last: redeployed))
+    else { return XCTFail("Another SSH session must not act on the tree") }
+  }
+
+  func testAReadInFlightWhenFocusMovesWithinTheFolderStillLands() async throws {
+    for inFolder in [false, true] {
+      let fixture = try sshFolderFixture()
+      let store = fixture.store
+      let gate = fixture.counter
+      let atSSH = context(selected: sshPane(fixture.terminal), last: fixture.terminal)
+      let atPreview = context(selected: pane(fixture.records[0]), last: fixture.terminal)
+      let pending: Task<Void, Never>
+      if inFolder {
+        await reconcile(store, atSSH)
+        let model = try XCTUnwrap(store.model(for: tabID))
+        guard case .loaded(let listing, _) = model.state.directoryState, let entry = listing.entries.first
+        else { return XCTFail("Expected the root listing") }
+        model.toggleExpansion(entry.id)
+        gate.holdNext = true
+        pending = Task { await model.loadOpenedDirectory(path: "/work/src") }
+      } else {
+        gate.holdNext = true
+        pending = Task { await reconcile(store, atSSH) }
+      }
+      while !gate.isHolding { await Task.yield() }
+      gate.focusMoved = true
+      await reconcile(store, atPreview)
+      gate.release()
+      await pending.value
+
+      let state = try XCTUnwrap(store.model(for: tabID)).state
+      if case .loaded = state.directoryState {} else {
+        XCTFail("The root must end up listed, got \(state.directoryState) (inFolder: \(inFolder))")
+      }
+      XCTAssertTrue(state.refreshFailures.isEmpty, "no failure badge (inFolder: \(inFolder))")
+      if inFolder, case .loaded? = state.directoryStates["/work/src"] {} else if inFolder {
+        XCTFail("The folder must end up listed, got \(String(describing: state.directoryStates["/work/src"]))")
+      }
+    }
+  }
+
+  /// The drain applies each pass's retarget only after the pass before it has finished, so a read
+  /// can come back refused before the retarget for the new focus runs.
+  func testTheDrainReadsAgainAFolderWhoseReadStraddledAFocusMove() async throws {
+    for hadListing in [false, true] {
+      let workspaceStore = WorkspaceStore(defaultTerminalCWD: "/work", now: Date())
+      tabID = workspaceStore.selectedTabStore.selectedTabID
+      let fixture = try sshFolderFixture()
+      let store = fixture.store
+      let gate = fixture.counter
+      let coordinator = FilesRuntimeCoordinator(
+        workspaceStore: workspaceStore,
+        filePreviewRuntimeStore: FilePreviewRuntimeStore(
+          loader: { await LocalFilePreviewService().load($0) }, traceRecorder: nil),
+        fileTreeRuntimeStore: store,
+        fileSearchRuntimeStore: FileSearchRuntimeStore(
+          indexStore: FileSearchIndexStore(database: try StorageTestFixture.migratedDatabase()),
+          traceRecorder: nil),
+        fileWatchRefreshCoordinator: FileWatchRefreshCoordinator(
+          startWatching: { _ in fatalError("Remote trees are not watched") },
+          treeRefresh: { _, _ in false }, previewRefresh: { _ in false }))
+      var current = context(selected: sshPane(fixture.terminal), last: fixture.terminal)
+      func drain() async {
+        await coordinator.reconcileFileTreeRuntimes(currentActionContext: { current }, paneOwner: { _ in nil })
+      }
+      await drain()
+      let model = try XCTUnwrap(store.model(for: tabID))
+      guard case .loaded(let listing, _) = model.state.directoryState, let entry = listing.entries.first
+      else { return XCTFail("Expected the root listing") }
+      model.toggleExpansion(entry.id)
+      if hadListing { await model.loadOpenedDirectory(path: "/work/src") }
+
+      // A read for the folder is in flight when focus moves; the drain has not run yet.
+      gate.holdNext = true
+      let read = Task { await model.loadOpenedDirectory(path: "/work/src") }
+      while !gate.isHolding { await Task.yield() }
+      gate.focusMoved = true
+      current = context(selected: pane(fixture.records[0]), last: fixture.terminal)
+      gate.release()
+      await read.value
+      let straddled = model.state
+      XCTAssertTrue(
+        straddled.refreshFailures["/work/src"] != nil || straddled.directoryStates["/work/src"] == .unavailable(.remoteUnavailable),
+        "the refused read is shown as a failure until the drain runs (hadListing: \(hadListing))")
+
+      await drain()
+
+      if case .loaded? = model.state.directoryStates["/work/src"] {} else {
+        XCTFail("The folder must be read again, got \(String(describing: model.state.directoryStates["/work/src"])) (hadListing: \(hadListing))")
+      }
+      XCTAssertTrue(model.state.refreshFailures.isEmpty, "no failure badge (hadListing: \(hadListing))")
+    }
+  }
+
+  func testAnotherSSHFolderOrANewSessionStillRetargets() async throws {
+    let other = try sshFolderFixture(previewRoot: "/other")
+    let atSSH = context(selected: sshPane(other.terminal), last: other.terminal)
+    await reconcile(other.store, atSSH)
+    let model = try XCTUnwrap(other.store.model(for: tabID))
+    guard case .loaded(let listing, _) = model.state.directoryState, let entry = listing.entries.first
+    else { return XCTFail("Expected the root listing") }
+    model.toggleExpansion(entry.id)
+    let token = model.state.rootContext?.remoteRootID
+
+    await reconcile(other.store, context(selected: pane(other.records[0]), last: other.terminal))
+    XCTAssertEqual(model.state.rootContext?.rootPath, "/other")
+    XCTAssertNotEqual(model.state.rootContext?.remoteRootID, token)
+    XCTAssertTrue(model.state.expandedEntryIDs.isEmpty)
+
+    await reconcile(other.store, atSSH)
+    model.toggleExpansion(entry.id)
+    let back = model.state.rootContext?.remoteRootID
+    let redeployed = sshTerminalAt("/work", session: "helper-2")
+    await reconcile(other.store, context(selected: sshPane(redeployed), last: redeployed))
+    XCTAssertNotEqual(model.state.rootContext?.remoteRootID, back)
+    XCTAssertTrue(model.state.expandedEntryIDs.isEmpty)
   }
 
   func testActionsFollowTheFocusedPaneFolder() async throws {

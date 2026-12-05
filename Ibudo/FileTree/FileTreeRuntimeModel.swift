@@ -46,10 +46,10 @@ final class FileTreeRuntimeModel {
     workspaceID = target.workspaceID
     workspaceTabID = target.workspaceTabID
 
-    if let currentTarget = self.target, currentTarget.hasSameRetargetIdentity(as: target) {
+    if let currentTarget = self.target, currentTarget.hasSameTreeIdentity(as: target) {
       self.target = target
       updateSourceDisplayMetadata(from: target)
-      return shouldLoadCurrentRoot
+      return shouldLoadCurrentRoot || hasRemoteUnavailableListing
     }
 
     cacheCurrentPresentation()
@@ -137,8 +137,22 @@ final class FileTreeRuntimeModel {
     return await load(directoryPath: rootContext.rootPath)
   }
 
+  /// A remote read can come back refused because focus moved to the same folder's preview or diff
+  /// before the retarget ran. The retarget then asks for those listings again.
+  private var hasRemoteUnavailableListing: Bool {
+    guard state.rootContext?.isRemote == true else { return false }
+    return state.refreshFailures.values.contains(.unavailable(.remoteUnavailable))
+      || state.directoryStates.contains { path, directoryState in
+        directoryState == .unavailable(.remoteUnavailable) && isPresentationVisibleDirectoryPath(path)
+      }
+  }
+
+  /// `rereadingRemoteUnavailable` is for a retarget; a file-watch refresh keeps skipping them,
+  /// and only local trees are watched.
   @discardableResult
-  func revalidateRootAndExpandedDirectories(forFileWatch: Bool = false) async -> Bool {
+  func revalidateRootAndExpandedDirectories(
+    forFileWatch: Bool = false, rereadingRemoteUnavailable: Bool = false
+  ) async -> Bool {
     guard let rootContext = state.rootContext else {
       return false
     }
@@ -150,7 +164,10 @@ final class FileTreeRuntimeModel {
       guard hasSameLoadIdentity(as: rootContext) else {
         return rootResult.accepted
       }
-      guard shouldRevalidateExpandedDirectory(path: directoryPath) else {
+      guard
+        shouldRevalidateExpandedDirectory(
+          path: directoryPath, includingRemoteUnavailable: rereadingRemoteUnavailable)
+      else {
         continue
       }
       _ = await loadResult(directoryPath: directoryPath, forFileWatch: forFileWatch)
@@ -263,13 +280,17 @@ final class FileTreeRuntimeModel {
     )
   }
 
-  private func shouldRevalidateExpandedDirectory(path: String) -> Bool {
+  private func shouldRevalidateExpandedDirectory(
+    path: String, includingRemoteUnavailable: Bool
+  ) -> Bool {
     guard currentRequestIdentities[path] == nil, isExpandedDirectoryPath(path) else {
       return false
     }
     switch state.directoryStates[path] {
     case nil, .loaded:
       return true
+    case .unavailable(.remoteUnavailable):
+      return includingRemoteUnavailable
     default:
       return false
     }
@@ -400,11 +421,19 @@ final class FileTreeRuntimeModel {
     }
     traceLoadStarted(request)
     let result: LocalFileTreeListResult
-    if let remoteContext = target?.remoteContext {
+    let startedTarget = target
+    if let remoteContext = startedTarget?.remoteContext {
       result = await remoteLoader?(remoteContext, request)
         ?? RemoteFileTreeLoader.unavailable(request)
     } else {
       result = await loader(request)
+    }
+    // Focus can move to the same folder's preview or diff mid-read, which ends the read's
+    // authorisation with the old target. That is not a failure: ask again under the new one.
+    if startedTarget?.remoteContext != nil, target != startedTarget, accepts(identity),
+      case .unavailable = result.state
+    {
+      return await loadResult(directoryPath: directoryPath, forFileWatch: forFileWatch)
     }
     let accepted = apply(result, forFileWatch: forFileWatch)
     return FileTreeRuntimeLoadResult(
