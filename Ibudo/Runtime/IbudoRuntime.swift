@@ -56,7 +56,7 @@ final class IbudoRuntime {
   var localControlSocketPath: String?
   var localToolOpenService: ServerToolOpenService?
   var openToolLocalPreview: FilePreviewActionHandlers?
-  var openToolSSHPreview: (@MainActor (RemoteFileLocation, ActionContextSnapshot) -> FilePreviewActionResult)?
+  var openToolSSHPreview: (@MainActor (RemoteFileLocation, Int?, ActionContextSnapshot) -> FilePreviewActionResult)?
   let localGraphID = UUID()
   var composerCommentObserver: ComposerCommentObserver?
 

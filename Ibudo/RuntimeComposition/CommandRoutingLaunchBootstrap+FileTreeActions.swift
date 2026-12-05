@@ -22,7 +22,7 @@ private struct FileTreeHandlerInputs {
   let searchRuntimeStore: FileSearchRuntimeStore
   let previewActions: FilePreviewActionHandlers
   let openRemotePreview:
-    @MainActor @Sendable (RemoteFileLocation, ActionContextSnapshot) -> FilePreviewActionResult
+    @MainActor @Sendable (RemoteFileLocation, Int?, ActionContextSnapshot) -> FilePreviewActionResult
   let externalActions: FileTreeExternalActions
   let recordResult:
     @MainActor @Sendable (
@@ -87,7 +87,7 @@ extension CommandRoutingLaunchBootstrap {
           let result = runtimeStore.openPreview(
             target,
             context: context,
-            openRemotePreview: inputs.openRemotePreview
+            openRemotePreview: { location, context in inputs.openRemotePreview(location, nil, context) }
           ) { location, previewContext in
             var payload: [String: ActionPayload] = [
               "path": .string(location.path)

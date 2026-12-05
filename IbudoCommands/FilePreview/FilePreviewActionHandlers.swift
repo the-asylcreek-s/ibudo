@@ -45,7 +45,7 @@ public struct FilePreviewActionHandlers: Sendable {
     availability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
     openChooser: @escaping @MainActor @Sendable (ActionContextSnapshot) -> FilePreviewActionResult,
     createOrFocusPreview:
-      @escaping @MainActor @Sendable (LocalFileLocation, ActionContextSnapshot) ->
+      @escaping @MainActor @Sendable (LocalFileLocation, Int?, ActionContextSnapshot) ->
       FilePreviewActionResult,
     refresh:
       @escaping @MainActor @Sendable (FilePreviewPaneActionTarget) ->
@@ -106,12 +106,13 @@ public struct FilePreviewActionHandlers: Sendable {
     self.open = { request, context in
       do {
         let location = try Self.location(from: request)
+        let line = try Self.line(from: request)
         guard Thread.isMainThread else {
           return .failed(Self.offMainThreadFailure(request.id))
         }
         return Self.dispatch(
           request.id,
-          MainActor.assumeIsolated { createOrFocusPreview(location, context) }
+          MainActor.assumeIsolated { createOrFocusPreview(location, line, context) }
         )
       } catch {
         return .failed(
@@ -197,7 +198,7 @@ public struct FilePreviewActionHandlers: Sendable {
   public static let unavailable = FilePreviewActionHandlers(
     availability: { _, _ in .unavailable(unavailableRuntime()) },
     openChooser: { _ in .unavailable(unavailableRuntime()) },
-    createOrFocusPreview: { _, _ in .unavailable(unavailableRuntime()) },
+    createOrFocusPreview: { _, _, _ in .unavailable(unavailableRuntime()) },
     refresh: { _ in .unavailable(unavailableRuntime()) },
     copyPath: { _ in .unavailable(unavailableRuntime()) },
     copySelectionAvailability: { _ in .unavailable(unavailableRuntime()) },
@@ -225,6 +226,21 @@ public struct FilePreviewActionHandlers: Sendable {
       throw FilePreviewActionPayloadError.invalidLocation
     }
     return try LocalFileLocation(path: path, rootPath: rootPath)
+  }
+
+  /// The 1-based line a link names; absent when the payload has none.
+  static func line(from request: ActionRequest) throws -> Int? {
+    switch request.payload["line"] {
+    case nil:
+      return nil
+    case .number(let value):
+      guard let line = Int(exactly: value), line >= 1 else {
+        throw FilePreviewActionPayloadError.invalidLocation
+      }
+      return line
+    default:
+      throw FilePreviewActionPayloadError.invalidLocation
+    }
   }
 
   private static func dispatchTargeted(

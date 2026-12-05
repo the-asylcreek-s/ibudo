@@ -119,6 +119,7 @@ public struct FilePreviewPaneView: View {
   private let dispatchRequest: (ActionRequest) -> ActionDispatchResult
   private let composerProjection: WorkspaceTabComposerProjection?
   private let previewRequestID: String?
+  private let revealRequest: FilePreviewRevealRequest?
   private let remoteCommentTarget: TerminalContextTarget?
   private let sourceCommentActions: FilePreviewSourceCommentActions
   private let syntaxHighlight: FilePreviewSyntaxHighlighter?
@@ -142,6 +143,7 @@ public struct FilePreviewPaneView: View {
     sourceCommentActions: FilePreviewSourceCommentActions = .unavailable,
     remoteCommentTarget: TerminalContextTarget? = nil,
     previewRequestID: String? = nil,
+    revealRequest: FilePreviewRevealRequest? = nil,
     textPresentationMode: FilePreviewTextPresentationMode = .source,
     wrapsTextLines: Bool = false,
     syntaxHighlight: FilePreviewSyntaxHighlighter? = nil,
@@ -165,6 +167,7 @@ public struct FilePreviewPaneView: View {
     self.onTextPresentationChange = onTextPresentationChange
     self.remoteCommentTarget = remoteCommentTarget
     self.previewRequestID = previewRequestID
+    self.revealRequest = revealRequest
     self._textPresentationMode = State(initialValue: textPresentationMode)
     self._wrapsTextLines = State(initialValue: wrapsTextLines)
     self.nativeSessionProvider = nativeSessionProvider
@@ -181,6 +184,10 @@ public struct FilePreviewPaneView: View {
     .background(Color.clear)
     .onChange(of: previewRequestID) { _, _ in
       closeSourceComments(restoreSourceFocus: false)
+    }
+    .onChange(of: revealRequest) { _, request in
+      // A line lives in the source text; rendered markdown has no lines to scroll to.
+      if request != nil { textPresentationMode = .source }
     }
     .onChange(of: textPresentationMode) { _, mode in
       onTextPresentationChange(mode, wrapsTextLines)
@@ -384,6 +391,7 @@ public struct FilePreviewPaneView: View {
         sourceCommentsAnchorY = nil
       },
       sourceFocusRequestNonce: sourceFocusRequestNonce,
+      revealRequest: revealRequest,
       sourceCommentOverlay: AnyView(sourceCommentsOverlay),
       sourceCommentAnchorLine: sourceCommentAnchorLine,
       onSourceCommentViewportInvalidation: { anchorY in

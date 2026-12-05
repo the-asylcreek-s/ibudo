@@ -17,6 +17,18 @@ extension String {
   }
 }
 
+/// A one-off request to scroll a preview to a line, from an opened terminal link.
+/// A new `nonce` is a new request, even for the same line.
+public struct FilePreviewRevealRequest: Equatable, Sendable {
+  public let line: Int
+  public let nonce: UInt64
+
+  public init(line: Int, nonce: UInt64) {
+    self.line = line
+    self.nonce = nonce
+  }
+}
+
 public struct FilePreviewTextLine: Equatable {
   public let number: Int
   public let text: String
@@ -75,6 +87,17 @@ public struct FilePreviewTextContent {
     lineIndex.lineStartOffsets
   }
 
+  /// The text of the 1-based `line`, without its line break. A line past the end lands on the
+  /// last line with text, which is the last line shown for a truncated preview.
+  public func revealRange(line: Int) -> NSRange {
+    var index = min(max(line, 1), lineCount) - 1
+    // After a final line break the index has one more, empty line that nothing can show.
+    if index > 0, lineStartOffsets[index] == (text as NSString).length { index -= 1 }
+    let start = lineStartOffsets[index]
+    return NSRange(
+      location: start, length: max(0, lineIndex.lineContentEndOffsets[index] - start))
+  }
+
   fileprivate var longestLineText: String {
     lineIndex.longestLineText(in: text)
   }
@@ -82,7 +105,7 @@ public struct FilePreviewTextContent {
 
 private struct FilePreviewTextLineIndex: Equatable {
   let lineStartOffsets: [Int]
-  private let lineContentEndOffsets: [Int]
+  let lineContentEndOffsets: [Int]
   private let longestLineNumber: Int
   let longestLineUTF16Length: Int
 
@@ -193,6 +216,7 @@ public struct FilePreviewTextView: View {
   public let onSourceCommentSelection: (FilePreviewSourceCommentSelection) -> Void
   public let onSourceCommentMarkerActivation: (Int) -> Void
   public let sourceFocusRequestNonce: UInt64
+  public let revealRequest: FilePreviewRevealRequest?
   let sourceCommentOverlay: AnyView?
   let sourceCommentAnchorLine: Int?
   let onSourceCommentViewportInvalidation: (CGFloat?) -> Void
@@ -209,6 +233,7 @@ public struct FilePreviewTextView: View {
     onSourceCommentSelection: @escaping (FilePreviewSourceCommentSelection) -> Void = { _ in },
     onSourceCommentMarkerActivation: @escaping (Int) -> Void = { _ in },
     sourceFocusRequestNonce: UInt64 = 0,
+    revealRequest: FilePreviewRevealRequest? = nil,
     sourceCommentOverlay: AnyView? = nil,
     sourceCommentAnchorLine: Int? = nil,
     onSourceCommentViewportInvalidation: @escaping (CGFloat?) -> Void = { _ in },
@@ -224,6 +249,7 @@ public struct FilePreviewTextView: View {
     self.onSourceCommentSelection = onSourceCommentSelection
     self.onSourceCommentMarkerActivation = onSourceCommentMarkerActivation
     self.sourceFocusRequestNonce = sourceFocusRequestNonce
+    self.revealRequest = revealRequest
     self.sourceCommentOverlay = sourceCommentOverlay
     self.sourceCommentAnchorLine = sourceCommentAnchorLine
     self.onSourceCommentViewportInvalidation = onSourceCommentViewportInvalidation
@@ -251,6 +277,7 @@ public struct FilePreviewTextView: View {
         onSourceCommentSelection: onSourceCommentSelection,
         onSourceCommentMarkerActivation: onSourceCommentMarkerActivation,
         sourceFocusRequestNonce: sourceFocusRequestNonce,
+        revealRequest: revealRequest,
         sourceCommentAnchorLine: sourceCommentAnchorLine,
         onSourceCommentViewportInvalidation: onSourceCommentViewportInvalidation,
         reuse: reuse
@@ -278,6 +305,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
   public let onSourceCommentSelection: (FilePreviewSourceCommentSelection) -> Void
   public let onSourceCommentMarkerActivation: (Int) -> Void
   public let sourceFocusRequestNonce: UInt64
+  public let revealRequest: FilePreviewRevealRequest?
   public let sourceCommentAnchorLine: Int?
   public let onSourceCommentViewportInvalidation: (CGFloat?) -> Void
   let reuse: FilePreviewTextContainerReuse?
@@ -294,6 +322,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
     onSourceCommentSelection: @escaping (FilePreviewSourceCommentSelection) -> Void = { _ in },
     onSourceCommentMarkerActivation: @escaping (Int) -> Void = { _ in },
     sourceFocusRequestNonce: UInt64 = 0,
+    revealRequest: FilePreviewRevealRequest? = nil,
     sourceCommentAnchorLine: Int? = nil,
     onSourceCommentViewportInvalidation: @escaping (CGFloat?) -> Void = { _ in },
     reuse: FilePreviewTextContainerReuse? = nil
@@ -308,6 +337,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
     self.onSourceCommentSelection = onSourceCommentSelection
     self.onSourceCommentMarkerActivation = onSourceCommentMarkerActivation
     self.sourceFocusRequestNonce = sourceFocusRequestNonce
+    self.revealRequest = revealRequest
     self.sourceCommentAnchorLine = sourceCommentAnchorLine
     self.onSourceCommentViewportInvalidation = onSourceCommentViewportInvalidation
     self.reuse = reuse
@@ -340,6 +370,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
       onSourceCommentSelection: onSourceCommentSelection,
       onSourceCommentMarkerActivation: onSourceCommentMarkerActivation,
       sourceFocusRequestNonce: sourceFocusRequestNonce,
+      revealRequest: revealRequest,
       sourceCommentAnchorLine: sourceCommentAnchorLine,
       onSourceCommentViewportInvalidation: onSourceCommentViewportInvalidation
     )
@@ -359,6 +390,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
       onSourceCommentSelection: onSourceCommentSelection,
       onSourceCommentMarkerActivation: onSourceCommentMarkerActivation,
       sourceFocusRequestNonce: sourceFocusRequestNonce,
+      revealRequest: revealRequest,
       sourceCommentAnchorLine: sourceCommentAnchorLine,
       onSourceCommentViewportInvalidation: onSourceCommentViewportInvalidation
     )
@@ -382,6 +414,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
     onSourceCommentSelection: @escaping (FilePreviewSourceCommentSelection) -> Void = { _ in },
     onSourceCommentMarkerActivation: @escaping (Int) -> Void = { _ in },
     sourceFocusRequestNonce: UInt64 = 0,
+    revealRequest: FilePreviewRevealRequest? = nil,
     sourceCommentAnchorLine: Int? = nil,
     onSourceCommentViewportInvalidation: @escaping (CGFloat?) -> Void = { _ in }
   ) -> FilePreviewTextContainerView {
@@ -412,6 +445,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
       onSourceCommentSelection: onSourceCommentSelection,
       onSourceCommentMarkerActivation: onSourceCommentMarkerActivation,
       sourceFocusRequestNonce: sourceFocusRequestNonce,
+      revealRequest: revealRequest,
       sourceCommentAnchorLine: sourceCommentAnchorLine,
       onSourceCommentViewportInvalidation: onSourceCommentViewportInvalidation
     )
@@ -431,6 +465,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
     onSourceCommentSelection: @escaping (FilePreviewSourceCommentSelection) -> Void = { _ in },
     onSourceCommentMarkerActivation: @escaping (Int) -> Void = { _ in },
     sourceFocusRequestNonce: UInt64 = 0,
+    revealRequest: FilePreviewRevealRequest? = nil,
     sourceCommentAnchorLine: Int? = nil,
     onSourceCommentViewportInvalidation: @escaping (CGFloat?) -> Void = { _ in }
   ) {
@@ -478,6 +513,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
       clipView.scroll(to: clipView.constrainBoundsRect(bounds).origin)
       scrollView.reflectScrolledClipView(clipView)
     }
+    container.requestReveal(revealRequest)
   }
 
   private static func configure(_ textView: NSTextView) {
@@ -595,6 +631,8 @@ public final class FilePreviewTextContainerView: NSView {
   fileprivate var filePath: String?
   private var sourceFocusRequestNonce: UInt64 = 0
   private var fulfilledSourceFocusRequestNonce: UInt64 = 0
+  private var receivedRevealNonce: UInt64 = 0
+  private var pendingReveal: FilePreviewRevealRequest?
   fileprivate(set) var isRetainedForReuse = false
   fileprivate var isMounted = false
 
@@ -633,6 +671,7 @@ public final class FilePreviewTextContainerView: NSView {
     FilePreviewTextHost.size(textView, in: scrollView, content: content)
     gutterView.layoutDidChange(viewportSize: bounds.size)
     acquireSourceFocusIfNeeded()
+    applyPendingReveal()
   }
 
   public override func viewDidMoveToWindow() {
@@ -649,6 +688,35 @@ public final class FilePreviewTextContainerView: NSView {
   public func requestSourceFocus(_ nonce: UInt64) {
     sourceFocusRequestNonce = nonce
     acquireSourceFocusIfNeeded()
+  }
+
+  /// Each request applies once to this view, even across remounts that pass it again. A view that
+  /// has no size yet waits for its first layout, so the line can sit a third from the top.
+  fileprivate func requestReveal(_ request: FilePreviewRevealRequest?) {
+    if let request, request.nonce != receivedRevealNonce {
+      receivedRevealNonce = request.nonce
+      pendingReveal = request
+    }
+    applyPendingReveal()
+  }
+
+  private func applyPendingReveal() {
+    guard let request = pendingReveal, bounds.height > 0, let content,
+      let textView = scrollView.documentView as? NSTextView,
+      let layoutManager = textView.layoutManager
+    else { return }
+    pendingReveal = nil
+    let range = content.revealRange(line: request.line)
+    guard (textView.string as NSString).length > 0 else { return }
+    let glyphIndex = layoutManager.glyphIndexForCharacter(at: range.location)
+    let fragment = layoutManager.lineFragmentRect(forGlyphAt: glyphIndex, effectiveRange: nil)
+    let clipView = scrollView.contentView
+    let lineTop = fragment.minY + textView.textContainerOrigin.y
+    let target = NSRect(
+      origin: NSPoint(x: 0, y: lineTop - clipView.bounds.height / 3), size: clipView.bounds.size)
+    clipView.scroll(to: clipView.constrainBoundsRect(target).origin)
+    scrollView.reflectScrolledClipView(clipView)
+    if range.length > 0 { textView.showFindIndicator(for: range) }
   }
 
   private func acquireSourceFocusIfNeeded() {

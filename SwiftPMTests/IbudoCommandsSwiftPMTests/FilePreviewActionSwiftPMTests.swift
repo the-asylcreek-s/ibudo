@@ -79,6 +79,43 @@ struct FilePreviewActionSwiftPMTests {
 
     #expect(result == .succeeded(ActionDispatchReceipt(actionID: "file_preview.open")))
     #expect(recorder.createdLocations == [expectedLocation])
+    #expect(recorder.createdLines == [nil])
+  }
+
+  @Test
+  func openPassesTheLineToThePreview() {
+    let recorder = Recorder()
+    let handlers = Self.handlers(recorder: recorder)
+
+    let result = handlers.open(
+      ActionRequest(
+        id: "file_preview.open", payload: ["path": .string("/repo/a.swift"), "line": .number(42)]),
+      ActionContextSnapshot()
+    )
+
+    #expect(result == .succeeded(ActionDispatchReceipt(actionID: "file_preview.open")))
+    #expect(recorder.createdLines == [42])
+  }
+
+  @Test(arguments: [
+    ActionPayload.number(0), .number(-3), .number(1.5), .number(.infinity), .string("42"), .null,
+  ])
+  func openRejectsAnInvalidLine(line: ActionPayload) {
+    let recorder = Recorder()
+    let handlers = Self.handlers(recorder: recorder)
+
+    let result = handlers.open(
+      ActionRequest(
+        id: "file_preview.open", payload: ["path": .string("/repo/a.swift"), "line": line]),
+      ActionContextSnapshot()
+    )
+
+    guard case .failed(let failure) = result else {
+      Issue.record("Expected a failure, got \(result)")
+      return
+    }
+    #expect(failure.diagnostic.diagnosticCode == "invalid_file_preview_location")
+    #expect(recorder.createdLocations.isEmpty)
   }
 
   @Test
@@ -144,7 +181,7 @@ struct FilePreviewActionSwiftPMTests {
       reason: "Directories cannot be opened directly as file previews.",
       diagnosticCode: "file_preview_directory_unavailable"
     )
-    let handlers = Self.handlers(createOrFocus: { _, _ in .unavailable(unavailable) })
+    let handlers = Self.handlers(createOrFocus: { _, _, _ in .unavailable(unavailable) })
 
     let result = handlers.open(
       ActionRequest(id: "file_preview.open", payload: ["path": .string("/repo")]),
@@ -366,7 +403,7 @@ struct FilePreviewActionSwiftPMTests {
     let recorder = Recorder()
     let handlers = FilePreviewActionHandlers(
       openChooser: recorder.openChooser,
-      createOrFocusPreview: recorder.createOrFocus,
+      createOrFocusPreview: { recorder.createOrFocus($0, line: $1, context: $2) },
       refresh: recorder.targetedAction,
       copyPath: recorder.targetedAction,
       copySelection: recorder.targetedAction,
@@ -388,7 +425,7 @@ struct FilePreviewActionSwiftPMTests {
     recorder: Recorder = Recorder(),
     openChooser: (@MainActor @Sendable (ActionContextSnapshot) -> FilePreviewActionResult)? = nil,
     createOrFocus: (
-      @MainActor @Sendable (LocalFileLocation, ActionContextSnapshot) -> FilePreviewActionResult
+      @MainActor @Sendable (LocalFileLocation, Int?, ActionContextSnapshot) -> FilePreviewActionResult
     )? = nil,
     copySelectionAvailability: (
       @MainActor @Sendable (FilePreviewPaneActionTarget) -> ActionAvailability
@@ -400,7 +437,7 @@ struct FilePreviewActionSwiftPMTests {
   ) -> FilePreviewActionHandlers {
     FilePreviewActionHandlers(
       openChooser: openChooser ?? recorder.openChooser,
-      createOrFocusPreview: createOrFocus ?? recorder.createOrFocus,
+      createOrFocusPreview: createOrFocus ?? { recorder.createOrFocus($0, line: $1, context: $2) },
       refresh: recorder.targetedAction,
       copyPath: recorder.targetedAction,
       copySelectionAvailability: copySelectionAvailability ?? { _ in .available },
@@ -434,6 +471,7 @@ private struct OpenedSibling: Equatable {
 private final class Recorder: @unchecked Sendable {
   private(set) var didChooseLocalFile = false
   private(set) var createdLocations: [LocalFileLocation] = []
+  private(set) var createdLines: [Int?] = []
   private(set) var targetedActions: [TargetedAction] = []
   private(set) var siblings: [OpenedSibling] = []
   private(set) var siblingContextPaneIDs: [String?] = []
@@ -453,9 +491,11 @@ private final class Recorder: @unchecked Sendable {
 
   func createOrFocus(
     _ location: LocalFileLocation,
+    line: Int?,
     context _: ActionContextSnapshot
   ) -> FilePreviewActionResult {
     createdLocations.append(location)
+    createdLines.append(line)
     return .succeeded
   }
 

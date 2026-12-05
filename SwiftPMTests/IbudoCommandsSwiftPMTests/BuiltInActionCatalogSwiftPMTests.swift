@@ -157,7 +157,7 @@ struct BuiltInActionCatalogSwiftPMTests {
 
     for descriptor in [open, treeOpen] {
       let expectedKeys: Set<String> = descriptor.id == treeOpen.id
-        ? ["path", "root_path", "remote_root_id"] : ["path", "root_path"]
+        ? ["path", "root_path", "remote_root_id"] : ["path", "root_path", "line"]
       expectEqual(Set(descriptor.payloadSchema.fields.keys), expectedKeys)
       expectEqual(descriptor.payloadSchema.fields["path"], ActionPayloadField(.string))
       expectEqual(
@@ -166,6 +166,8 @@ struct BuiltInActionCatalogSwiftPMTests {
       )
       expectTrue(descriptor.sideEffects.contains(.mutatesSession))
     }
+    expectEqual(
+      open.payloadSchema.fields["line"], ActionPayloadField(.number, required: false))
     expectEqual(
       treeOpen.payloadSchema.fields["remote_root_id"],
       ActionPayloadField(.string, required: false))

@@ -104,11 +104,11 @@ enum ToolOpenRuntime {
   }
 
   private static func fileAction(_ request: ServerToolOpenService.Request) -> ActionRequest {
-    ActionRequest(
-      id: "file_preview.open",
-      payload: [
-        "path": .string(request.path), "root_path": .string(request.rootPath),
-      ])
+    var payload: [String: ActionPayload] = [
+      "path": .string(request.path), "root_path": .string(request.rootPath),
+    ]
+    if let line = request.line { payload["line"] = .number(Double(line)) }
+    return ActionRequest(id: "file_preview.open", payload: payload)
   }
 }
 
@@ -161,7 +161,7 @@ extension IbudoRuntime {
             sourcePaneContentID: pane.id, launchIdentity: identity,
             rootPath: request.rootPath, path: request.path)
         else { return ToolOpenRuntime.refusal("the SSH file context changed") }
-        if self.openToolSSHPreview?(location, context) == .succeeded {
+        if self.openToolSSHPreview?(location, request.line, context) == .succeeded {
           return .succeeded(ActionDispatchReceipt(actionID: action.id))
         }
       } else if let preview = self.openToolLocalPreview {
@@ -207,7 +207,8 @@ extension ForwardedWorkspaceGraph {
         if let resource = request.sshResource {
           guard let sessionID = request.sshSessionID,
             self.files.openSSHPreview(
-              path: request.path, root: request.rootPath, source: source, resource: resource,
+              path: request.path, root: request.rootPath, line: request.line, source: source,
+              resource: resource,
               sessionID: sessionID, context: context
             ) == .succeeded
           else { return ToolOpenRuntime.refusal("Ibudo could not open the file preview") }

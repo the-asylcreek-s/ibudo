@@ -122,7 +122,7 @@ enum RuntimeLaunchComposition {
                 sourcePaneContentID: sourcePaneID,
                 launchIdentity: identity, rootPath: repository.root, path: path)
             else { return "The remote file path is invalid." }
-            switch openRemotePreview(location, context) {
+            switch openRemotePreview(location, nil, context) {
             case .succeeded: result = .succeeded(ActionDispatchReceipt(actionID: request.id))
             case .unavailable(let error): result = .unavailable(error)
             case .failed(let error): result = .failed(error)
