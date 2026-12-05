@@ -1,10 +1,11 @@
 import Foundation
-import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoStorage
 import IbudoTerminalRuntime
 import XCTest
+
+@testable import IbudoAppShell
 
 @MainActor
 final class FilePreviewDownloadServiceTests: XCTestCase {
@@ -79,9 +80,26 @@ final class FilePreviewDownloadServiceTests: XCTestCase {
     await run(configured, reader())
 
     let saved = folder.appendingPathComponent("report (1).txt")
-    XCTAssertEqual(outcomes, [.saved(path: saved.resolvingSymlinksInPath().path)])
+    XCTAssertEqual(outcomes, [.saved(path: FileTreeRuntimeStore.canonicalFolderPath(saved.path))])
     XCTAssertEqual(try String(contentsOf: saved, encoding: .utf8), "full contents")
     XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("report.txt"), encoding: .utf8), "old")
+  }
+
+  func testConfiguredPrivateTmpFolderSavesInsteadOfFailingOnItsSymlinkSpelling() async throws {
+    // `resolvingSymlinksInPath` turns /private/tmp into the /tmp symlink, which O_NOFOLLOW refuses.
+    let name = "ibd406-\(UUID().uuidString).txt"
+    let data = Data("full contents".utf8)
+    let saved = URL(fileURLWithPath: "/private/tmp/\(name)")
+    defer { try? FileManager.default.removeItem(at: saved) }
+
+    await run(service(directory: "/private/tmp")) {
+      SSHFileCopyReader(
+        basename: name, size: Int64(data.count), validate: {},
+        readChunk: { offset, count in data.subdata(in: Int(offset)..<Int(offset) + count) })
+    }
+
+    XCTAssertEqual(outcomes, [.saved(path: saved.path)])
+    XCTAssertEqual(try String(contentsOf: saved, encoding: .utf8), "full contents")
   }
 
   func testSavePanelNameWinsAndReplacesWhenNoFolderIsConfigured() async throws {

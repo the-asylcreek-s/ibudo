@@ -90,7 +90,8 @@ final class FilePreviewDownloadService {
     case .configured(let directory):
       // A relative path would resolve against whatever the process cwd happens to be.
       guard directory.hasPrefix("/") else { throw Failure.notFullPath(directory) }
-      let url = URL(fileURLWithPath: directory, isDirectory: true).resolvingSymlinksInPath()
+      let url = URL(
+        fileURLWithPath: FileTreeRuntimeStore.canonicalFolderPath(directory), isDirectory: true)
       var isDirectory: ObjCBool = false
       guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
         isDirectory.boolValue
