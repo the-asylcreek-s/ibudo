@@ -33,6 +33,13 @@ public actor ServerFilesService {
     public let revision: String
     public let hasMore: Bool
   }
+  public struct Resolved: Decodable, Sendable {
+    public let path: String
+    public let kind: String
+  }
+  struct ResolveRequest: Encodable, Sendable {
+    let path: String
+  }
   struct PathRequest: Encodable, Sendable {
     let root: String
     let path: String
@@ -51,6 +58,15 @@ public actor ServerFilesService {
     try await client.execute(
       method: "files.stat", payload: PathRequest(root: root, path: path),
       identity: identity, timeout: timeout, returning: Metadata.self
+    ).value
+  }
+  /// Follows every symlink of `path` on the owner, wherever it leads.
+  public func resolve(
+    path: String, identity: ServerIdentity, timeout: TimeInterval = 5
+  ) async throws -> Resolved {
+    try await client.execute(
+      method: "files.resolve", payload: ResolveRequest(path: path),
+      identity: identity, timeout: timeout, returning: Resolved.self
     ).value
   }
   public func transferChunkSize(identity: ServerIdentity) async throws -> Int {

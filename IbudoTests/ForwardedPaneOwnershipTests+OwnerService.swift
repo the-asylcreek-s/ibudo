@@ -86,6 +86,8 @@ actor OwnerPaneService: ServerServiceTransport {
   private var fileSearchCWD = "/srv/app"
   private var capturedFileRoot: String?
   private var missingFilePath: String?
+  private var statKinds: [String: String] = [:]
+  private var statErrors: [String: String] = [:]
   private var fileSearchCWDSequence: UInt64 = 0
   private var pausedFileSearches: [CheckedContinuation<Void, Never>] = []
   var isFileSearchPaused: Bool { !pausedFileSearches.isEmpty }
@@ -97,6 +99,10 @@ actor OwnerPaneService: ServerServiceTransport {
   func allowCapturedFileReads(root: String) { capturedFileRoot = root }
 
   func removePreviewFile(_ path: String) { missingFilePath = path }
+
+  func setStatKind(_ path: String, _ kind: String) { statKinds[path] = kind }
+
+  func failStat(_ path: String, code: String) { statErrors[path] = code }
 
   func reportFileSearchCWD(_ path: String) {
     fileSearchCWD = path
@@ -584,9 +590,16 @@ actor OwnerPaneService: ServerServiceTransport {
       let name = copyBytes != nil ? "from-book.txt" : reportsCWD ? "notes.txt" : nil
       let entries: [[String: Any]] = name.map { [["name": $0, "kind": "file", "size": bytes.count]] } ?? []
       response = ["entries": entries]
-    } else if path == missingFilePath, method == SSHRemoteFilesMethod.read.rawValue {
+    } else if path == missingFilePath,
+      method == SSHRemoteFilesMethod.read.rawValue || method == SSHRemoteFilesMethod.stat.rawValue
+    {
       kind = .error
       response = ["code": "not_found"]
+    } else if method == SSHRemoteFilesMethod.stat.rawValue, let code = statErrors[path] {
+      kind = .error
+      response = ["code": code]
+    } else if method == SSHRemoteFilesMethod.stat.rawValue {
+      response = ["kind": statKinds[path] ?? "file", "size": bytes.count]
     } else {
       XCTAssertEqual(method, SSHRemoteFilesMethod.read.rawValue)
       if reportsCWD {

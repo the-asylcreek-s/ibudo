@@ -99,6 +99,16 @@ actor FilesOwnerFixture: ServerServiceTransport {
   /// Like the server, answer `files.stat` and `files.read` for an unknown path with `not_found`.
   func reportMissingFilesAsNotFound() { missingFilesAreNotFound = true }
 
+  /// `link` leaves every root: stat and read refuse it, and `files.resolve` names `target`.
+  func addEscapingLink(_ link: String, to target: String, kind: String = "file") {
+    escapingLinks[link] = (target, kind)
+  }
+  private var escapingLinks: [String: (target: String, kind: String)] = [:]
+
+  /// `link` is refused like an escaping link, but the owner cannot resolve it.
+  func addUnresolvableLink(_ link: String) { unresolvableLinks.insert(link) }
+  private var unresolvableLinks: Set<String> = []
+
   func notifyFileChange() { watchRevision += 1 }
 
   func addFile(_ path: String) { files[path] = "owner" }
@@ -195,6 +205,17 @@ actor FilesOwnerFixture: ServerServiceTransport {
       if method == "files.read" { try Task.checkCancellation() }
     }
     let payload = try XCTUnwrap(call["payload"] as? [String: Any])
+    if method == "files.resolve" {
+      let path = try XCTUnwrap(payload["path"] as? String)
+      guard let link = escapingLinks[path] else { return try remoteError("not_found", call: call) }
+      return try JSONSerialization.data(withJSONObject: [
+        "type": "service",
+        "service": [
+          "id": try XCTUnwrap(call["id"] as? String), "version": 1, "revision": 1,
+          "result": ["path": link.target, "kind": link.kind], "identity": owner,
+        ],
+      ])
+    }
     let root = try XCTUnwrap(payload["root"] as? String)
     let result: Any
     switch method {
@@ -241,14 +262,11 @@ actor FilesOwnerFixture: ServerServiceTransport {
       }
     case "files.stat", "files.read":
       let path = try XCTUnwrap(payload["path"] as? String)
+      if escapingLinks[path] != nil || unresolvableLinks.contains(path) {
+        return try remoteError("invalid_path", call: call)
+      }
       if missingFilesAreNotFound, files[path] == nil {
-        return try JSONSerialization.data(withJSONObject: [
-          "type": "service",
-          "service": [
-            "id": try XCTUnwrap(call["id"] as? String), "version": 1, "revision": 1,
-            "error": ["code": "not_found", "message": ""], "identity": owner,
-          ],
-        ])
+        return try remoteError("not_found", call: call)
       }
       let data = Data(try XCTUnwrap(files[path]).utf8)
       if method == "files.read", copyReadPaths.contains(path) {
@@ -274,6 +292,17 @@ actor FilesOwnerFixture: ServerServiceTransport {
       "service": [
         "id": try XCTUnwrap(call["id"] as? String), "version": 1, "revision": 1,
         "result": result, "identity": owner,
+      ],
+    ])
+  }
+
+  private func remoteError(_ code: String, call: [String: Any]) throws -> Data {
+    try JSONSerialization.data(withJSONObject: [
+      "type": "service",
+      "service": [
+        "id": try XCTUnwrap(call["id"] as? String), "version": 1, "revision": 1,
+        "error": ["code": code, "message": ""],
+        "identity": ["serverID": identity.serverID, "epoch": identity.epoch],
       ],
     ])
   }

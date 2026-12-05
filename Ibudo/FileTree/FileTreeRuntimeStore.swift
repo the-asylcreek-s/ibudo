@@ -14,6 +14,8 @@ final class FileTreeRuntimeStore {
   @ObservationIgnored
   var unavailableReasonOverride: ((ActionContextSnapshot) -> FileTreeUnavailableReason)?
   @ObservationIgnored var serverFiles: ServerFilesService?
+  /// A forwarded workspace's tree lists the owner's disk, not this Mac's.
+  @ObservationIgnored var isForwarded = false
   @ObservationIgnored var serverActionMetadata: ServerFilesService.Metadata?
   private var models: [WorkspaceTabID: FileTreeRuntimeModel] = [:]
   @ObservationIgnored private var remoteLoader: RemoteFileTreeRuntimeLoader?
@@ -104,9 +106,15 @@ final class FileTreeRuntimeStore {
                 launchIdentity: launch, rootPath: validated.rootPath, path: validated.path),
               remoteActionContext(context)))
         }
+        // A link in the tree that leaves the root opens at its target. A forwarded tree's paths
+        // live on the owner's disk, so only the owner can tell.
+        let target =
+          isForwarded
+          ? nil : FilePreviewSymlinkTarget.escaping(path: validated.path, root: validated.rootPath)
         return filePreviewResult(
           openFilePreview(
-            try LocalFileLocation(path: validated.path, rootPath: validated.rootPath),
+            try LocalFileLocation(
+              path: target?.path ?? validated.path, rootPath: target?.root ?? validated.rootPath),
             context
           )
         )
