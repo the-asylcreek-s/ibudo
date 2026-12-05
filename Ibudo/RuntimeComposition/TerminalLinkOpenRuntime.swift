@@ -31,7 +31,7 @@ enum TerminalLinkOpen {
   static func sshCheck(
     of request: ServerToolOpenService.Request, in pane: PaneContentRecord,
     workspaceID: WorkspaceID, tabID: WorkspaceTabID, cwd: String?,
-    registry: TerminalRuntimeRegistry
+    registry: TerminalRuntimeRegistry, until deadline: ContinuousClock.Instant
   ) async -> SSHLinkCheck {
     guard let cwd, let resource = request.sshResource,
       let identity = pane.sshTerminalContext?.launchIdentity,
@@ -41,7 +41,7 @@ enum TerminalLinkOpen {
         location, resource: resource, workspaceID: workspaceID, tabID: tabID)?.contextTarget
     else { return .open }
     return await SSHLinkCheck.inspect(
-      path: request.path, root: request.rootPath, sessionRoot: cwd
+      path: request.path, root: request.rootPath, sessionRoot: cwd, until: deadline
     ) { try await registry.readRemoteFiles(target: target, request: $0) }
   }
 
@@ -128,11 +128,14 @@ extension IbudoRuntime {
       if isSSH {
         switch await TerminalLinkOpen.sshCheck(
           of: request, in: pane, workspaceID: owner.workspaceID, tabID: tabID, cwd: cwd,
-          registry: terminalRuntimeRegistry)
+          registry: terminalRuntimeRegistry, until: deadline)
         {
         case .open: break
         case .reject(let reason):
           TerminalLinkOpen.logFailure(reason, pane: paneID)
+          return
+        case .abandoned:
+          TerminalLinkOpen.logFailure("the SSH context changed", pane: paneID)
           return
         case .follow(let path, let root):
           guard let followed = makeRequest((path, root)) else {
@@ -197,10 +200,11 @@ extension ForwardedWorkspaceGraph {
       } else {
         switch await TerminalLinkOpen.sshCheck(
           of: request, in: pane, workspaceID: owner.workspaceID, tabID: tabID, cwd: cwd,
-          registry: terminalRuntimeRegistry)
+          registry: terminalRuntimeRegistry, until: deadline)
         {
         case .open: break
         case .reject(let reason): rejection = reason
+        case .abandoned: rejection = "the SSH context changed"
         case .follow(let path, let root):
           if let followed = makeRequest((path, root)) { request = followed } else { rejection = "unresolved" }
         }

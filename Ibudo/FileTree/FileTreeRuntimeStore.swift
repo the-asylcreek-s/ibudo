@@ -138,7 +138,7 @@ final class FileTreeRuntimeStore {
 
   /// A link row the user opens previews its target. A link the host cannot follow (dangling, or
   /// to a folder) opens as listed, so the preview shows why. The tree may have moved on while the
-  /// host answered.
+  /// host answered; then nothing opens.
   private func openRemoteLink(
     _ location: RemoteFileLocation, model: FileTreeRuntimeModel, remote: TerminalContextTarget,
     resolver: @escaping RemoteFileTreeRuntimeResolver, context: ActionContextSnapshot,
@@ -153,6 +153,7 @@ final class FileTreeRuntimeStore {
         model.state.rootContext == rootContext
       else { return }
       var target = location
+      if case .abandoned = check { return }
       if case .follow(let path, let root) = check,
         let followed = try? RemoteFileLocation(
           sourcePaneContentID: location.sourcePaneContentID,

@@ -77,7 +77,7 @@ final class ForwardedFilesRuntime {
                 tab.isPaneVisible(paneID),
                 tab.paneContents.first(where: { $0.id == paneID })?.filePreviewContext?.location == .remote(location)
               else { return nil }
-              if rpc.method == .list {
+              if rpc.method == .list || rpc.method == .resolve {
                 return tab.focusState.selectedPaneContentID == paneID ? graph.focusRevision : nil
               }
               return self.previews.model(for: paneID)?.accepts(request) == true ? 0 : nil
@@ -87,7 +87,8 @@ final class ForwardedFilesRuntime {
             return try await registry.readCapturedRemotePreview(target: target, request: rpc,
               authorization: SSHCapturedPreviewReadAuthorization(
                 previewPaneContentID: request.identity.paneID, sourceLaunchIdentity: location.launchIdentity,
-                sourceIdentity: source, focusRevision: revision, requiresStableTerminalFocus: rpc.method == .list,
+                sourceIdentity: source, focusRevision: revision,
+                requiresStableTerminalFocus: rpc.method == .list || rpc.method == .resolve,
                 currentFocusRevision: current))
           },
           isCurrent: { [weak self] in

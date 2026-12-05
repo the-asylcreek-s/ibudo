@@ -37,7 +37,8 @@ struct SSHLinkCheckSwiftPMTests {
     _ host: Host, path: String, root: String = "/work", sessionRoot: String = "/work"
   ) async -> SSHLinkCheck {
     await SSHLinkCheck.inspect(
-      path: path, root: root, sessionRoot: sessionRoot, read: { try await host.read($0) })
+      path: path, root: root, sessionRoot: sessionRoot, until: .now + .seconds(30),
+      read: { try await host.read($0) })
   }
 
   @Test func aRegularFileOpensAsWritten() async {
@@ -138,6 +139,95 @@ struct SSHLinkCheckSwiftPMTests {
     let host = Host()
     host.stats["/work/a"] = .failure(.deadline)
     #expect(await inspect(host, path: "/work/a") == .open)
+  }
+
+  // `fs.resolve` answers with every link followed, the folder itself included, so the target is
+  // judged against the resolved root and kept in terms of the root as written.
+
+  @Test func aLinkInAFolderReachedThroughALinkIsNotReRooted() async {
+    let host = Host()
+    host.resolved["/tmp/proj"] = .success(("/private/tmp/proj", .directory))
+    host.stats["/tmp/proj/link"] = .success(.symlink)
+    host.resolved["/tmp/proj/link"] = .success(("/private/tmp/proj/src/target.txt", .file))
+    let check = await inspect(host, path: "/tmp/proj/link", root: "/tmp/proj", sessionRoot: "/tmp/proj")
+    #expect(check == .follow(path: "/tmp/proj/src/target.txt", root: "/tmp/proj"))
+  }
+
+  @Test func aLinkLeavingAFolderReachedThroughALinkIsRootedAtItsTarget() async {
+    let host = Host()
+    host.resolved["/tmp/proj"] = .success(("/private/tmp/proj", .directory))
+    host.stats["/tmp/proj/conf"] = .success(.symlink)
+    host.resolved["/tmp/proj/conf"] = .success(("/nix/store/abc/conf", .file))
+    let check = await inspect(host, path: "/tmp/proj/conf", root: "/tmp/proj", sessionRoot: "/tmp/proj")
+    #expect(check == .follow(path: "/nix/store/abc/conf", root: "/nix/store/abc"))
+  }
+
+  @Test func aPlainFileOutsideTheSessionRootKeepsItsPathWhenTheHostResolvesItElsewhere() async {
+    let host = Host()
+    host.resolved["/etc"] = .success(("/private/etc", .directory))
+    host.resolved["/etc/hosts"] = .success(("/private/etc/hosts", .file))
+    #expect(await inspect(host, path: "/etc/hosts", root: "/etc") == .open)
+  }
+
+  @Test func aLinkOutsideTheSessionRootStaysInItsOwnFolderWhenThatFolderIsALink() async {
+    let host = Host()
+    host.resolved["/tmp/x"] = .success(("/private/tmp/x", .directory))
+    host.resolved["/tmp/x/link"] = .success(("/private/tmp/x/real.txt", .file))
+    let check = await inspect(host, path: "/tmp/x/link", root: "/tmp/x")
+    #expect(check == .follow(path: "/tmp/x/real.txt", root: "/tmp/x"))
+  }
+
+  @Test func aTreeLinkIsJudgedAgainstTheResolvedTreeRoot() async {
+    let host = Host()
+    host.resolved["/tmp/proj"] = .success(("/private/tmp/proj", .directory))
+    host.resolved["/tmp/proj/link"] = .success(("/private/tmp/proj/real.md", .file))
+    let check = await SSHLinkCheck.follow(
+      path: "/tmp/proj/link", root: "/tmp/proj", sessionRoot: "/tmp/proj", isLink: true,
+      read: { try await host.read($0) })
+    #expect(check == .follow(path: "/tmp/proj/real.md", root: "/tmp/proj"))
+  }
+
+  @Test func aLinkLoopSaysSo() async {
+    let host = Host()
+    host.stats["/work/loop"] = .success(.symlink)
+    host.resolved["/work/loop"] = .failure(.readFailure(.invalidPath))
+    #expect(await inspect(host, path: "/work/loop") == .reject("the link loops on the SSH host"))
+  }
+
+  @Test func aLinkWhoseContextWentAwayOpensNothing() async {
+    for error in [SSHRemoteFilesError.staleContext, .cancelled] {
+      let host = Host()
+      host.stats["/work/link"] = .success(.symlink)
+      host.resolved["/work/link"] = .failure(error)
+      #expect(await inspect(host, path: "/work/link") == .abandoned)
+      let tree = await SSHLinkCheck.follow(
+        path: "/work/link", root: "/work", sessionRoot: "/work", isLink: true,
+        read: { try await host.read($0) })
+      #expect(tree == .abandoned)
+    }
+  }
+
+  @Test func aHostThatAnswersInTimeIsHeard() async {
+    let host = Host()
+    host.stats["/work/link"] = .success(.symlink)
+    host.resolved["/work/link"] = .success(("/srv/real.txt", .file))
+    let check = await SSHLinkCheck.inspect(
+      path: "/work/link", root: "/work", sessionRoot: "/work", until: .now + .seconds(30),
+      read: { try await host.read($0) })
+    #expect(check == .follow(path: "/srv/real.txt", root: "/srv"))
+  }
+
+  @Test func aHostThatIsNotAnsweringChangesNothingAboutTheOpenOnceTheDeadlinePasses() async {
+    let started = ContinuousClock.now
+    let check = await SSHLinkCheck.inspect(
+      path: "/work/link", root: "/work", sessionRoot: "/work", until: .now + .milliseconds(100),
+      read: { _ in
+        // Ignores cancellation, like a read waiting on a dead connection.
+        await withCheckedContinuation { (_: CheckedContinuation<Void, Never>) in }
+        throw SSHRemoteFilesError.helperFailure
+      })
+    #expect(check == .open)
+    #expect(ContinuousClock.now - started < .seconds(5))
   }
 
   @Test func followResolvesOnlyWhenAskedAndKeepsTheTreeRoot() async {

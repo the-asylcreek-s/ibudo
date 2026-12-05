@@ -276,6 +276,8 @@ final class RemoteFileTreeRuntimeTests: XCTestCase {
       },
       resolver: { _, rpc in
         probe.methods.append(rpc.method)
+        // The tree's own root is asked alongside the link and resolves to itself.
+        if rpc.path == rpc.root { return .resolve(path: rpc.root, kind: .directory) }
         probe.resolveRequests.append(rpc)
         return try resolve(rpc)
       },
@@ -341,6 +343,19 @@ final class RemoteFileTreeRuntimeTests: XCTestCase {
       XCTAssertEqual(probe.opened.map(\.path), ["/remote-only/dirlink"])
       XCTAssertEqual(probe.opened.map(\.rootPath), ["/remote-only"])
       XCTAssertEqual(store.model(for: "tab")?.state.expandedEntryIDs.isEmpty, true)
+    }
+  }
+
+  func testARemoteLinkRowWhoseResolveWentStaleOrCancelledOpensNothing() async throws {
+    for error in [SSHRemoteFilesError.staleContext, .cancelled] {
+      let probe = LinkTreeProbe()
+      let (store, context) = await makeLinkTree(probe) { _ in throw error }
+      openRow("link.txt", in: store, context: context, probe: probe)
+      for _ in 0..<200 where probe.resolveRequests.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+      try await Task.sleep(for: .milliseconds(200))
+      // The user has moved on: the old row is not opened as listed from a stale snapshot.
+      XCTAssertFalse(probe.resolveRequests.isEmpty)
+      XCTAssertTrue(probe.opened.isEmpty)
     }
   }
 
