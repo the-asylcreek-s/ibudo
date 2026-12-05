@@ -2,6 +2,7 @@ import Foundation
 import IbudoCore
 import IbudoPaneRuntime
 import IbudoServices
+import IbudoTerminalRuntime
 import os
 
 /// Opens file paths cmd-clicked in a terminal as previews on the terminal's own host,
@@ -21,6 +22,43 @@ enum TerminalLinkOpen {
   static func seconds(until deadline: ContinuousClock.Instant) -> TimeInterval {
     let remaining = (deadline - .now).components
     return max(0, Double(remaining.seconds) + Double(remaining.attoseconds) / 1e18)
+  }
+
+  /// Why a link in an SSH pane opens nothing: the path is no file on the SSH host. nil lets the
+  /// open go on, including when the host cannot be asked. The pane's session only accepts its
+  /// reported cwd as a root, so links outside the cwd are not checked.
+  static func sshRejection(
+    of request: ServerToolOpenService.Request, in pane: PaneContentRecord,
+    workspaceID: WorkspaceID, tabID: WorkspaceTabID, cwd: String?,
+    registry: TerminalRuntimeRegistry
+  ) async -> String? {
+    guard let cwd, SSHRemoteFilesRequest.pathsEqual(request.rootPath, cwd),
+      let resource = request.sshResource,
+      let identity = pane.sshTerminalContext?.launchIdentity,
+      let location = try? RemoteFileLocation(
+        sourcePaneContentID: pane.id, launchIdentity: identity,
+        rootPath: request.rootPath, path: request.path),
+      let target = registry.managedSSHPreviewContext(
+        location, resource: resource, workspaceID: workspaceID, tabID: tabID)?.contextTarget,
+      let stat = try? SSHRemoteFilesRequest(method: .stat, root: request.rootPath, path: request.path)
+    else { return nil }
+    do {
+      guard case .stat(let metadata) = try await registry.readRemoteFiles(target: target, request: stat)
+      else { return nil }
+      // The helper's stat does not follow links and its reads refuse anything but a regular file.
+      switch metadata.kind {
+      case .file: return nil
+      case .directory: return "the path is a directory on the SSH host"
+      case .symlink: return "the path is a symlink on the SSH host"
+      case .other: return "the path is not a regular file on the SSH host"
+      }
+    } catch SSHRemoteFilesError.readFailure(.notFound), SSHRemoteFilesError.readFailure(.notDirectory) {
+      return "the path does not exist on the SSH host"
+    } catch SSHRemoteFilesError.readFailure(.invalidPath) {
+      return "the path is outside what the SSH host lets Ibudo read"
+    } catch {
+      return nil
+    }
   }
 
   /// A click has no UI to report a refused open to, so the reason goes to the log.
@@ -94,7 +132,16 @@ extension IbudoRuntime {
       return true
     }
     Task {
-      let failure = await openToolPreview(request, deadline: .now + TerminalLinkOpen.timeout)
+      // The stat and the open share one budget.
+      let deadline = ContinuousClock.now + TerminalLinkOpen.timeout
+      if isSSH, let rejection = await TerminalLinkOpen.sshRejection(
+        of: request, in: pane, workspaceID: owner.workspaceID, tabID: tabID, cwd: cwd,
+        registry: terminalRuntimeRegistry)
+      {
+        TerminalLinkOpen.logFailure(rejection, pane: paneID)
+        return
+      }
+      let failure = await openToolPreview(request, deadline: deadline)
       TerminalLinkOpen.logFailure(failure, pane: paneID)
     }
     return true
@@ -136,7 +183,15 @@ extension ForwardedWorkspaceGraph {
     Task {
       // The stat and the open share one budget.
       let deadline = ContinuousClock.now + TerminalLinkOpen.timeout
-      if pane.kind == .terminal, let rejection = await ownerRejection(of: request, until: deadline) {
+      let rejection: String?
+      if pane.kind == .terminal {
+        rejection = await ownerRejection(of: request, until: deadline)
+      } else {
+        rejection = await TerminalLinkOpen.sshRejection(
+          of: request, in: pane, workspaceID: owner.workspaceID, tabID: tabID, cwd: cwd,
+          registry: terminalRuntimeRegistry)
+      }
+      if let rejection {
         TerminalLinkOpen.logFailure(rejection, pane: paneID)
         return
       }
