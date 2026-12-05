@@ -51,6 +51,8 @@ final class IbudoRuntime {
     }
   }
   var ordinaryTerminalTools: ForwardedToolsRuntime?
+  /// Bumped when a managed SSH pane's remote tools change; views that offer them read it.
+  let remoteToolRevision = ObservedRevision()
   var localControlSocketPath: String?
   var localToolOpenService: ServerToolOpenService?
   var openToolLocalPreview: FilePreviewActionHandlers?
@@ -653,6 +655,7 @@ extension IbudoRuntime {
     if tabID == nil, !workspaceServices.isLocal {
       return forwardedFiles?.tree.presentation() ?? ForwardedFilesRuntime.unavailablePresentation
     }
+    _ = remoteToolRevision.value
     var presentation = filesRuntimeCoordinator.fileTreePanelPresentation(
       tabID: tabID,
       selectedTabID: workspaceTabStore.selectedTabID

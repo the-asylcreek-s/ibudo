@@ -6,8 +6,12 @@ import IbudoCore
 import IbudoPaneRuntime
 import IbudoServices
 
+/// A counter views read so that changes outside observable state redraw them.
 @MainActor @Observable
-final class ForwardedToolsRevision { var value = 0 }
+final class ObservedRevision {
+  var value = 0
+  func bump() { value &+= 1 }
+}
 
 @MainActor
 final class ForwardedToolsRuntime {
@@ -81,11 +85,11 @@ final class ForwardedToolsRuntime {
   private var lastPayloadMiss: String?
   private static let logger = Logger(subsystem: "com.ibudo.app", category: "ForwardedTools")
   /// Views that offer Neovim actions read this, so a registration that arrives later redraws them.
-  private let revision = ForwardedToolsRevision()
+  private let revision = ObservedRevision()
   var onChange: (@MainActor () -> Void)?
 
   private func changed() {
-    revision.value &+= 1
+    revision.bump()
     onChange?()
   }
 

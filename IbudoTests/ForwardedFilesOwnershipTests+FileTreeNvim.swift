@@ -7,6 +7,8 @@ import IbudoServices
 import IbudoStorage
 import XCTest
 
+@testable import IbudoTerminalRuntime
+
 /// IBD-409: the Files tree offers "Open in Nvim" for the nvim the owning server reported.
 @MainActor
 private final class RedrawFlag {
@@ -33,7 +35,8 @@ extension ForwardedFilesOwnershipTests {
       if let action = await owner.toolActions.first { return action }
       try await Task.sleep(for: .milliseconds(10))
     }
-    throw XCTSkip("The owner never received the Neovim action")
+    XCTFail("The owner never received the Neovim action")
+    throw CancellationError()
   }
 
   func testViewerFilesPanelOffersTheNvimOfItsFocusedTerminalAndOpensFiles() async throws {
@@ -82,6 +85,43 @@ extension ForwardedFilesOwnershipTests {
 
     _ = graph.claimFocus("files-terminal", in: graph.workspaceStore.selectedTabStore.selectedTabID)
     try await waitForFiles { local.fileTreePanelPresentation().nvimOpenPayload != nil }
+  }
+
+  /// Managed SSH panes report their nvim through the registry; the panel has no other observed
+  /// value that changes when nvim starts or quits.
+  func testOwnerFilesPanelRedrawsWhenAManagedSSHRemoteToolSnapshotChanges() async throws {
+    let owner = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture, configuration: nil,
+      database: StorageTestFixture.migratedDatabase(), defaultTerminalCWD: "/repo")
+    let tabID = owner.workspaceTabStore.selectedTabID
+    let paneID = try XCTUnwrap(
+      owner.workspaceTabStore.selectedTab?.focusState.lastFocusedTerminalLikePaneContentID)
+    _ = owner.workspaceTabStore.showSidebarMode(.files, for: tabID)
+    await owner.reconcileFileTreeRuntimes()
+
+    let session = RemoteToolSessionAddress(
+      remoteCapabilitySessionID: "ssh-session", paneContentID: paneID.rawValue,
+      connectionGeneration: "generation")
+    let snapshot = RemoteToolProviderSnapshot(
+      address: session, revision: 1,
+      registrations: [
+        RemoteToolRegistration(
+          address: .init(
+            session: session, toolKind: .nvim, toolInstanceID: "editor", toolGeneration: 1),
+          registrationID: "ssh-editor", registrationGeneration: 1, capabilityID: "editor",
+          cwd: "/repo", capabilities: ["nvim.open"])
+      ], receivedAt: Date())
+    let transition = try XCTUnwrap(owner.terminalRuntimeRegistry.remoteToolTransitionHandler)
+
+    let started = RedrawFlag()
+    started.watch { _ = owner.fileTreePanelPresentation() }
+    transition(paneID, snapshot)
+    XCTAssertTrue(started.fired, "nvim starting in a managed SSH pane must redraw the Files panel")
+
+    let quit = RedrawFlag()
+    quit.watch { _ = owner.fileTreePanelPresentation() }
+    transition(paneID, nil)
+    XCTAssertTrue(quit.fired, "nvim quitting in a managed SSH pane must redraw the Files panel")
   }
 
   func testOwnerFilesPanelOffersTheNvimReportedByItsLocalServer() async throws {

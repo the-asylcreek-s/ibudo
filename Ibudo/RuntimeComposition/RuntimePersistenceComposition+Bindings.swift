@@ -68,6 +68,7 @@ extension RuntimePersistenceComposition {
       let previous = previousProviders.remoteToolProvider(for: paneContentID)
       runtime.terminalToolRuntimeCoordinator.terminalContextProviders
         .recordRemoteToolProvider(snapshot, for: paneContentID)
+      runtime.remoteToolRevision.bump()
       #if DEBUG
         traceRemoteContextChange(previous: previous, current: snapshot, paneID: paneContentID,
           oldGeneration: previousProviders.generation(for: paneContentID),
