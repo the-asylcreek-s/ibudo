@@ -777,7 +777,6 @@ final class FileTreeRuntimeStore {
           sourcePaneContentID: pane.id,
           sourcePaneTitle: boundedSourceTitle(pane.sourcePaneTitle),
           sourcePaneIndex: pane.sourcePaneIndex,
-          sourcePaneHasNvimContext: resolved.nvim.status == .available,
           rootPath: localCWD,
           providerGeneration: resolved.resourceGeneration
         ))

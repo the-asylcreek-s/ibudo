@@ -12,7 +12,6 @@ struct FileTreeRuntimeTarget: Equatable, Sendable {
   var sourcePaneContentID: PaneContentID
   var sourcePaneTitle: String?
   var sourcePaneIndex: Int?
-  var sourcePaneHasNvimContext = false
   var rootPath: String
   /// The shared resource revision; presentation updates do not retarget a directory.
   var providerGeneration: UInt64?

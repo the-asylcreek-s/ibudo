@@ -74,7 +74,6 @@ final class FileTreeRuntimeModel {
       focusedPaneContentID: target.sourcePaneContentID,
       sourcePaneTitle: target.sourcePaneTitle,
       sourcePaneIndex: target.sourcePaneIndex,
-      sourcePaneHasNvimContext: target.sourcePaneHasNvimContext,
       isRemote: target.remoteContext != nil,
       remoteRootID: target.remoteContext == nil ? nil : UUID().uuidString,
       contextGeneration: state.requestGeneration
@@ -106,7 +105,6 @@ final class FileTreeRuntimeModel {
     rootContext.focusedPaneContentID = target.sourcePaneContentID
     rootContext.sourcePaneTitle = target.sourcePaneTitle
     rootContext.sourcePaneIndex = target.sourcePaneIndex
-    rootContext.sourcePaneHasNvimContext = target.sourcePaneHasNvimContext
     if rootContext != currentRootContext {
       state.rootContext = rootContext
     }

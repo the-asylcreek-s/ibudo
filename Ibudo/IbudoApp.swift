@@ -206,6 +206,10 @@ struct IbudoApp: App {
               return .unavailable(ForwardedWorkspaceGraph.gitUnavailable)
             }
           }
+          if let result = dispatchFilesPanelNvimOpenIfAsync(
+            request, context: context, runtime: runtime,
+            tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder))
+          { return result }
           if !runtime.workspaceServices.isLocal {
             if let result = dispatchGitPanelActionIfAsync(
               request, context: context, runtime: runtime,

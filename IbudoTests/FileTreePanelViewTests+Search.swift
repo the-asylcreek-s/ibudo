@@ -111,15 +111,17 @@ extension FileTreePanelViewTests {
 
   func testSearchRowPrimaryAndFileActionsTargetSourceNvimPane() throws {
     let result = try searchResult(rootPath: "/repo", absolutePath: "/repo/File.swift")
-    let model = FileTreePanelModel(
-      state: try panelState(rootPath: "/repo", sourcePaneHasNvimContext: true),
+    var presentation = FileTreePanelPresentation(
+      state: try panelState(rootPath: "/repo"),
       searchSnapshot: try searchSnapshot(
         rootPath: "/repo",
         status: .ready(.init(indexedCount: 1)),
         query: FileSearchQuery(rawText: "file"),
         results: [result]
-      )
-    )
+      ),
+      isRefreshing: false, compactFailure: nil)
+    presentation.nvimOpenPayload = ["registration_id": .string("reg-1")]
+    let model = FileTreePanelModel(presentation: presentation)
     let row = try XCTUnwrap(
       model.visibleSearchRows(for: FileTreePanelViewState(searchQuery: "file")).first
     )
@@ -127,21 +129,17 @@ extension FileTreePanelViewTests {
     XCTAssertEqual(
       model.primaryOpenRequest(for: row),
       ActionRequest(
-        id: "tool.nvim.open_file",
+        id: "tool.remote.nvim.open",
         payload: [
-          "path": .string("/repo/File.swift"),
-          "mode": .string("current_window"),
-          "pane_id": .string("pane"),
+          "registration_id": .string("reg-1"),
+          "remote_path": .string("/repo/File.swift"),
+          "open_mode": .string("current_window"),
         ]
       )
     )
     XCTAssertEqual(
-      model.openInNvimRequest(for: row, mode: .verticalSplit)?.payload,
-      [
-        "path": .string("/repo/File.swift"),
-        "mode": .string("vertical_split"),
-        "pane_id": .string("pane"),
-      ]
+      model.openInNvimRequest(for: row, mode: .verticalSplit)?.payload["open_mode"],
+      .string("vertical_split")
     )
     XCTAssertEqual(
       model.copyPathRequest(for: row),

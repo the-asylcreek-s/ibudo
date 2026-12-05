@@ -705,7 +705,7 @@ extension ForwardedFilesOwnershipTests {
     return (owner, ssh, resource)
   }
 
-  private func hostToolOwner(
+  func hostToolOwner(
     secondPane: Bool = false, paused: Set<String> = [],
     identity: ServerIdentity = .init(serverID: "owner", epoch: "epoch")
   ) throws -> FilesOwnerFixture {
@@ -715,7 +715,7 @@ extension ForwardedFilesOwnershipTests {
       files: ["/repo/other.txt": "owner"], paused: paused)
   }
 
-  private func hostToolSnapshot(
+  func hostToolSnapshot(
     incarnation: String = "initial", epoch: String = "epoch", paneID: String = "files-terminal",
     buffers: [String] = ["/repo/tool-buffer.txt"], cwd: String? = "/repo", revision: UInt64 = 1
   ) -> RemoteToolSnapshotEvent {

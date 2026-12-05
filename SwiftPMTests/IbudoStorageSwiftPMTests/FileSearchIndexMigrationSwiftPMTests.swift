@@ -149,7 +149,7 @@ struct FileSearchIndexMigrationSwiftPMTests {
     let restoredContext = try FileTreeRootContext(
       workspaceID: "workspace-1", workspaceTabID: "tab-1", rootPath: "/repo",
       sourcePaneContentID: "pane-1", sourcePaneTitle: "", sourcePaneIndex: 0,
-      sourcePaneHasNvimContext: false, isRemote: false,
+      isRemote: false,
       contextGeneration: FileTreeContextGeneration(1)
     )
     let restored = try #require(try FileSearchIndexStore(database: reopened)

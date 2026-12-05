@@ -13,7 +13,6 @@ struct FileTreeContractSwiftPMTests {
       sourcePaneContentID: "pane-1",
       sourcePaneTitle: "Terminal",
       sourcePaneIndex: 2,
-      sourcePaneHasNvimContext: true,
       contextGeneration: .initial.next()
     )
 
@@ -23,7 +22,6 @@ struct FileTreeContractSwiftPMTests {
     #expect(context.sourcePaneContentID == PaneContentID("pane-1"))
     #expect(context.sourcePaneTitle == "Terminal")
     #expect(context.sourcePaneIndex == 2)
-    #expect(context.sourcePaneHasNvimContext)
     #expect(context.contextGeneration == FileTreeContextGeneration(1))
   }
 

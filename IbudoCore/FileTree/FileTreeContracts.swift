@@ -125,7 +125,6 @@ public struct FileTreeRootContext: Sendable, Codable, Equatable {
   public var focusedPaneContentID: PaneContentID?
   public var sourcePaneTitle: String?
   public var sourcePaneIndex: Int?
-  public var sourcePaneHasNvimContext: Bool
   public var isRemote: Bool
   public var remoteRootID: String?
   public var contextGeneration: FileTreeContextGeneration
@@ -140,7 +139,6 @@ public struct FileTreeRootContext: Sendable, Codable, Equatable {
     focusedPaneContentID: PaneContentID? = nil,
     sourcePaneTitle: String? = nil,
     sourcePaneIndex: Int? = nil,
-    sourcePaneHasNvimContext: Bool = false,
     isRemote: Bool = false,
     remoteRootID: String? = nil,
     contextGeneration: FileTreeContextGeneration = .initial
@@ -152,7 +150,6 @@ public struct FileTreeRootContext: Sendable, Codable, Equatable {
     self.focusedPaneContentID = focusedPaneContentID
     self.sourcePaneTitle = sourcePaneTitle
     self.sourcePaneIndex = sourcePaneIndex
-    self.sourcePaneHasNvimContext = sourcePaneHasNvimContext
     self.isRemote = isRemote
     self.remoteRootID = remoteRootID
     self.contextGeneration = contextGeneration
@@ -166,7 +163,6 @@ public struct FileTreeRootContext: Sendable, Codable, Equatable {
     case focusedPaneContentID
     case sourcePaneTitle
     case sourcePaneIndex
-    case sourcePaneHasNvimContext
     case isRemote
     case remoteRootID
     case contextGeneration
@@ -184,10 +180,6 @@ public struct FileTreeRootContext: Sendable, Codable, Equatable {
         PaneContentID.self, forKey: .focusedPaneContentID),
       sourcePaneTitle: try container.decodeIfPresent(String.self, forKey: .sourcePaneTitle),
       sourcePaneIndex: try container.decodeIfPresent(Int.self, forKey: .sourcePaneIndex),
-      sourcePaneHasNvimContext: try container.decodeIfPresent(
-        Bool.self,
-        forKey: .sourcePaneHasNvimContext
-      ) ?? false,
       isRemote: try container.decodeIfPresent(Bool.self, forKey: .isRemote) ?? false,
       remoteRootID: try container.decodeIfPresent(String.self, forKey: .remoteRootID),
       contextGeneration: try container.decodeIfPresent(

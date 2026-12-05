@@ -15,6 +15,7 @@ public struct FileTreePanelModel: Equatable, Sendable {
   public private(set) var allowsSearch = true
   public private(set) var remoteHelperRetryAvailable = false
   public private(set) var uploadProfileID: UUID?
+  private var nvimOpenPayload: [String: ActionPayload]?
 
   public init(
     state: FileTreePanelState = FileTreePanelState(
@@ -68,6 +69,7 @@ public struct FileTreePanelModel: Equatable, Sendable {
     self.compactFailure = presentation.compactFailure
     self.remoteHelperRetryAvailable = presentation.remoteHelperRetryAvailable
     self.uploadProfileID = presentation.uploadProfileID
+    self.nvimOpenPayload = presentation.nvimOpenPayload
   }
 
   public var uploadRequest: ActionRequest? {
@@ -104,7 +106,7 @@ public struct FileTreePanelModel: Equatable, Sendable {
       "file_tree.toggle_noise",
     ]
     if hasNvimOpenActions {
-      ids.insert("tool.nvim.open_file", at: 2)
+      ids.insert(RemoteToolActions.openNvim, at: 2)
     }
     if !viewerPathActionsAvailable {
       ids.removeAll { $0 == "file_tree.reveal_in_finder" || $0 == "file_tree.open_externally" }
@@ -118,9 +120,7 @@ public struct FileTreePanelModel: Equatable, Sendable {
 
   public var viewerPathActionsAvailable: Bool { allowsViewerPaths && !isRemote }
 
-  public var hasNvimOpenActions: Bool {
-    viewerPathActionsAvailable && state.rootContext?.sourcePaneHasNvimContext == true
-  }
+  public var hasNvimOpenActions: Bool { nvimOpenPayload != nil }
 
   public var selectedEntryID: FileTreeEntryID? {
     state.selectedEntryID
@@ -276,34 +276,23 @@ public struct FileTreePanelModel: Equatable, Sendable {
     for row: FileTreePanelRow,
     mode: NvimOpenFileMode
   ) -> ActionRequest? {
-    guard hasNvimOpenActions, !row.isContainer, let rootContext = state.rootContext else {
-      return nil
-    }
-    return boundRequest(
-      id: "tool.nvim.open_file",
-      payload: [
-        "path": .string(row.entry.absolutePath),
-        "mode": .string(mode.rawValue),
-        "pane_id": .string(rootContext.actingPaneContentID.rawValue),
-      ]
-    )
+    guard !row.isContainer else { return nil }
+    return openInNvimRequest(path: row.entry.absolutePath, mode: mode)
   }
 
   public func openInNvimRequest(
     for row: FileTreePanelSearchRow,
     mode: NvimOpenFileMode
   ) -> ActionRequest? {
-    guard hasNvimOpenActions, let rootContext = state.rootContext else {
-      return nil
-    }
-    return boundRequest(
-      id: "tool.nvim.open_file",
-      payload: [
-        "path": .string(row.absolutePath),
-        "mode": .string(mode.rawValue),
-        "pane_id": .string(rootContext.actingPaneContentID.rawValue),
-      ]
-    )
+    openInNvimRequest(path: row.absolutePath, mode: mode)
+  }
+
+  /// One request for every pane: the payload names the nvim the owning server or SSH session reported.
+  private func openInNvimRequest(path: String, mode: NvimOpenFileMode) -> ActionRequest? {
+    guard var payload = nvimOpenPayload else { return nil }
+    payload["remote_path"] = .string(path)
+    payload["open_mode"] = .string(mode.rawValue)
+    return ActionRequest(id: RemoteToolActions.openNvim, payload: payload)
   }
 
   public func copyPathRequest(for row: FileTreePanelRow) -> ActionRequest {

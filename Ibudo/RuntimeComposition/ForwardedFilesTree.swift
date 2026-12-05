@@ -351,6 +351,12 @@ final class ForwardedFilesTree {
       searchWorkIdentities: [])
     if let graph {
       result.remoteHelperRetryAvailable = graph.remoteHelperRetryTarget(graph.actionContext()) != nil
+      if let root = result.state.rootContext {
+        let context = graph.actionContext()
+        result.offerNvimOpen(
+          graph.tools.nvimFilePayload(in: context, paneKind: root.isRemote ? .sshTerminal : .terminal),
+          context: context)
+      }
     }
     result.allowsViewerPaths = false
     result.allowsPreview = graph?.files.supports(ForwardedFilesRuntime.previewMethods) == true
