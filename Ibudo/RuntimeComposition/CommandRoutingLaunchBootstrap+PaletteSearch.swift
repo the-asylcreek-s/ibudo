@@ -52,45 +52,90 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     else { return }
     let origin = runtime.paletteWorkspaceIdentity
     let captured = graph.actionContext(focusedWindowID: "main-window")
-    guard
-      let result = await forwardedSections(
-        query, graph: graph, captured: captured, scope: scope, paletteSessionID: sessionID,
-        searchContext: { rootSearchContext(captured) },
-        isCurrent: {
-          !Task.isCancelled && runtime.paletteWorkspaceIdentity == origin
-            && graph.actionContext(focusedWindowID: "main-window") == captured
-        })
-    else { return }
-    _ = publish(result.sections, result.phase)
+    let result = await forwardedSections(
+      query, graph: graph, captured: captured, scope: scope, paletteSessionID: sessionID,
+      searchContext: { rootSearchContext(captured) },
+      isCurrent: {
+        !Task.isCancelled && runtime.paletteWorkspaceIdentity == origin
+          && graph.actionContext(focusedWindowID: "main-window") == captured
+      })
+    guard case .sections(let sections, let phase, _) = result else { return }
+    _ = publish(sections, phase)
   }
 
-  /// Local control's forwarded `search.query`: the palette's search for the displayed tab,
-  /// read through the owner. A tab the graph isn't displaying has no owner-side index to read.
+  /// Local control's forwarded `search.query`: the palette's search for the displayed tab's
+  /// focused pane, read through the owner. Whatever it can't search it refuses, so a caller never
+  /// mistakes "not searched" for "no matches".
   func addressedForwardedSearch(
     _ query: RootSearchQuery, graph: ForwardedWorkspaceGraph, addressed: ActionContextSnapshot,
     limit: Int, scope: PaletteScope?
-  ) async -> [RootSearchRow] {
+  ) async -> LocalControlForwardedSearchOutcome {
     let captured = graph.actionContext(focusedWindowID: "main-window")
-    guard captured.workspaceTab?.id == addressed.workspaceTab?.id,
-      let result = await forwardedSections(
-        query, graph: graph, captured: captured, scope: scope, paletteSessionID: nil,
-        searchContext: {
-          RootSearchContext(
-            capturedActionContext: captured,
-            activeContexts: ActionContextDeriver.paletteContexts(for: captured), paletteOpen: false)
-        },
-        isCurrent: { !Task.isCancelled })
-    else { return [] }
-    return Array(result.sections.flatMap(\.rows).prefix(limit))
+    guard captured.workspaceTab?.id == addressed.workspaceTab?.id else {
+      return .unavailable(Self.forwardedSearchNotDisplayed)
+    }
+    if let pane = addressed.deliveryTargetPane, pane.id != captured.selectedPane?.id {
+      return .unavailable(Self.forwardedSearchNotFocusedPane)
+    }
+    let searchContext = RootSearchContext(
+      capturedActionContext: captured,
+      activeContexts: ActionContextDeriver.paletteContexts(for: captured), paletteOpen: false)
+    let result = await forwardedSections(
+      query, graph: graph, captured: captured, scope: scope, paletteSessionID: nil,
+      searchContext: { searchContext }, isCurrent: { !Task.isCancelled })
+    let searchesFiles = scope?.kinds.contains(.file) == true
+    switch result {
+    case .stale:
+      return .unavailable(Self.forwardedSearchStale)
+    case .noSlowSources:
+      // Nothing is read through the owner; the palette shows these rows first.
+      guard !searchesFiles else { return .unavailable(ForwardedFilesRuntime.unavailable) }
+      let sections = RootSearchEngine().search(
+        query, rows: forwardedRows(graph, context: searchContext),
+        usage: inputs.usageScoreCache.scores, context: searchContext, limit: 50, scope: scope
+      ).sections
+      return .rows(Array(sections.flatMap(\.rows).prefix(limit)))
+    case .sections(let sections, _, let filesRead):
+      if sections.contains(where: {
+        $0.rows.isEmpty && $0.note == SSHPaletteFileSource.unavailableNote
+      }) {
+        return .unavailable(Self.forwardedSearchRemoteFolder)
+      }
+      guard filesRead || !searchesFiles else {
+        return .unavailable(ForwardedFilesRuntime.unavailable)
+      }
+      return .rows(Array(sections.flatMap(\.rows).prefix(limit)))
+    }
+  }
+
+  private static let forwardedSearchNotDisplayed = ActionUnavailable(
+    reason: "Search is only available for the displayed tab of a remote workspace.",
+    diagnosticCode: "forwarded_search_tab_not_displayed")
+  private static let forwardedSearchNotFocusedPane = ActionUnavailable(
+    reason: "Search on a remote workspace follows the displayed tab's focused pane.",
+    diagnosticCode: "forwarded_search_pane_not_focused")
+  private static let forwardedSearchStale = ActionUnavailable(
+    reason: "The remote workspace changed during the search.",
+    diagnosticCode: "forwarded_search_stale")
+  private static let forwardedSearchRemoteFolder = ActionUnavailable(
+    reason: SSHPaletteFileSource.unavailableNote,
+    diagnosticCode: "forwarded_search_remote_folder_unavailable")
+
+  enum ForwardedSectionsResult {
+    /// `filesRead` is false when a requested file search had nothing to read.
+    case sections([RootSearchSection], phase: String, filesRead: Bool)
+    /// Nothing slow to search; the synchronous rows are the whole answer.
+    case noSlowSources
+    case stale
   }
 
   /// One forwarded search. The viewer decides from its own focus; files are one read through the
-  /// owner. Nil when the context went stale meanwhile.
+  /// owner.
   private func forwardedSections(
     _ query: RootSearchQuery, graph: ForwardedWorkspaceGraph, captured: ActionContextSnapshot,
     scope: PaletteScope?, paletteSessionID: Int?,
     searchContext: @MainActor () -> RootSearchContext, isCurrent stillCurrent: @MainActor () -> Bool
-  ) async -> (sections: [RootSearchSection], phase: String)? {
+  ) async -> ForwardedSectionsResult {
     let searchesFiles = scope?.kinds.contains(.file) == true
     let searchesSSH = isSSHFileSearchContext(captured, graph: graph)
     let sshFolder = graph.files.sshPaletteFolder(in: captured)
@@ -118,9 +163,9 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     }
 
     let branchInput = CommandPaletteGitBranchInput.capture(store: graph.git?.store, context: captured)
-    guard index != nil || searchesSSH || graph.git?.github != nil || branchInput != nil,
-      isCurrent()
-    else { return nil }
+    guard index != nil || searchesSSH || graph.git?.github != nil || branchInput != nil
+    else { return .noSlowSources }
+    guard isCurrent() else { return .stale }
     let branches = try? await branchCache.snapshot(for: branchInput)
     let context = searchContext()
     let snapshot = CommandPaletteRootSearchSnapshot(
@@ -133,7 +178,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     guard let result = try? await CommandPaletteRootSearchEvaluator().evaluate(snapshot),
       isCurrent(),
       CommandPaletteGitBranchInput.capture(store: graph.git?.store, context: captured) == branchInput
-    else { return nil }
+    else { return .stale }
     let materialized = CommandPaletteGitBranchCache.materialize(
       result.sections, snapshot: branches, context: captured,
       availability: ActionDispatcher(registry: graph.actionRegistry).availability)
@@ -141,7 +186,9 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       to: materialized, query: query, status: index?.status,
       rootPath: index?.rootIdentity?.rootPath)
     if let remoteSection { sections.append(remoteSection) }
-    return (sections, index != nil || searchesSSH ? "files" : graph.git?.github != nil ? "github" : "git")
+    return .sections(
+      sections, phase: index != nil || searchesSSH ? "files" : graph.git?.github != nil ? "github" : "git",
+      filesRead: index != nil || searchesSSH)
   }
 
   func forwardedIndexTabID(

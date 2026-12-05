@@ -10,7 +10,13 @@ typealias LocalControlPaletteSearch =
 /// The palette's forwarded search, read through the graph's owner.
 typealias LocalControlForwardedSearch =
   @MainActor (RootSearchQuery, ForwardedWorkspaceGraph, ActionContextSnapshot, Int, PaletteScope?)
-  async -> [RootSearchRow]
+  async -> LocalControlForwardedSearchOutcome
+
+/// Rows, or why nothing was searched: a refusal is never an empty result.
+enum LocalControlForwardedSearchOutcome {
+  case rows([RootSearchRow])
+  case unavailable(ActionUnavailable)
+}
 
 @MainActor
 final class LocalControlReads {
@@ -164,7 +170,14 @@ extension LocalControlEndpoint {
           guard let forwardedSearch = reads.forwardedSearch else {
             return (.failure(requestID: request.requestID, code: .controlUnavailable), handles)
           }
-          rows = await forwardedSearch(RootSearchQuery(query), graph, context, limit, paletteScope)
+          switch await forwardedSearch(RootSearchQuery(query), graph, context, limit, paletteScope) {
+          case .rows(let found): rows = found
+          case .unavailable(let refusal):
+            return (
+              .localControlDispatchResponse(
+                requestID: request.requestID, result: .unavailable(refusal)), handles
+            )
+          }
         } else if let search = reads.search {
           rows = try await search(RootSearchQuery(query), context, limit, paletteScope)
         } else {

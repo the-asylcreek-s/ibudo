@@ -37,7 +37,8 @@ extension ForwardedFilesOwnershipTests {
 
   private func filesSearch(
     _ query: String, viewer: IbudoRuntime, graph: ForwardedWorkspaceGraph,
-    capture: LocalControlEndpointCapture
+    capture: LocalControlEndpointCapture, tab: String? = nil, pane: String? = nil,
+    filesScope: Bool = true
   ) async throws -> LocalControlResponse {
     let reads = try XCTUnwrap(capture.runtime?.reads)
     let identity = viewer.localControlRuntimeIdentity
@@ -50,14 +51,16 @@ extension ForwardedFilesOwnershipTests {
       traceRecorder: LocalControlTraceRecorder(
         runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }), identity: identity),
       reads: reads, remoteServers: { viewer.remoteServers })
-    let address: [String: Any] = [
+    var address: [String: Any] = [
       "workspace": "workspace:\(graph.workspaceStore.selectedWorkspaceID.rawValue)",
-      "workspace_tab": "tab:\(graph.workspaceStore.selectedTabStore.selectedTabID.rawValue)",
+      "workspace_tab": "tab:\(tab ?? graph.workspaceStore.selectedTabStore.selectedTabID.rawValue)",
       "app_boot_id": identity.appBootID, "context_generation": identity.contextGeneration,
     ]
+    address["pane"] = pane.map { "pane:\($0)" }
+    var payload: [String: Any] = ["query": query]
+    if filesScope { payload["scope"] = "files" }
     let request = LocalControlEndpointTests.request(
-      address: address,
-      intent: ["kind": "search.query", "payload": ["query": query, "scope": "files"]])
+      address: address, intent: ["kind": "search.query", "payload": payload])
     return try await JSONDecoder.localControl.decode(
       LocalControlResponse.self,
       from: endpoint.handleAsync(JSONSerialization.data(withJSONObject: request)))
@@ -124,8 +127,19 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertFalse(ownerRequests.contains("files.search"), "a remote folder must not search the owner's disk")
   }
 
-  /// Where the palette shows the unavailable note, local control returns no rows and reads nothing.
-  func testViewerLocalControlReturnsNoRowsWhereThePaletteIsUnavailable() async throws {
+  private func assertRefused(
+    _ response: LocalControlResponse, _ diagnosticCode: String, reason: String,
+    file: StaticString = #filePath, line: UInt = #line
+  ) {
+    XCTAssertFalse(response.ok, "A refusal must not look like an empty result", file: file, line: line)
+    XCTAssertNil(response.data?["results"], file: file, line: line)
+    XCTAssertEqual(response.error?.code, .actionUnavailable, file: file, line: line)
+    XCTAssertEqual(response.error?.diagnosticCode, diagnosticCode, file: file, line: line)
+    XCTAssertEqual(response.error?.detail, reason, file: file, line: line)
+  }
+
+  /// Where the palette shows the unavailable note, local control refuses with it and reads nothing.
+  func testViewerLocalControlRefusesWhereThePaletteIsUnavailable() async throws {
     let (capture, factory) = try localControlCapture()
     let (owner, ssh, _) = try nestedToolOwner(reportsCWD: true)
     let (viewer, graph) = try await makeRuntime(
@@ -138,11 +152,81 @@ extension ForwardedFilesOwnershipTests {
 
     let response = try await filesSearch("notes", viewer: viewer, graph: graph, capture: capture)
 
-    XCTAssertTrue(response.ok, String(describing: response.error))
-    XCTAssertEqual(subtitles(response), [])
+    assertRefused(
+      response, "forwarded_search_remote_folder_unavailable",
+      reason: "File search is unavailable for this remote folder.")
     let helperSearches = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }
     XCTAssertEqual(helperSearches, [])
     let ownerRequests = await owner.fileRequests
     XCTAssertFalse(ownerRequests.contains("files.search"))
+  }
+
+  func testViewerLocalControlRefusesATabTheGraphIsNotDisplaying() async throws {
+    let (capture, factory) = try localControlCapture()
+    let (owner, ssh, _) = try nestedToolOwner(reportsCWD: true, initialOtherTab: true)
+    let (viewer, graph) = try await makeRuntime(
+      owner: owner, methods: Self.fileMethods, localControlEndpointFactory: factory)
+    defer { viewer.remoteServers.activateLocal() }
+    XCTAssertEqual(graph.workspaceStore.selectedTabStore.selectedTabID, "initial-tab")
+
+    let response = try await filesSearch(
+      "notes", viewer: viewer, graph: graph, capture: capture, tab: "files-tab")
+
+    assertRefused(
+      response, "forwarded_search_tab_not_displayed",
+      reason: "Search is only available for the displayed tab of a remote workspace.")
+    let helperSearches = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }
+    XCTAssertEqual(helperSearches, [])
+    let ownerRequests = await owner.fileRequests
+    XCTAssertFalse(ownerRequests.contains("files.search"))
+  }
+
+  func testViewerLocalControlRefusesAPaneThatIsNotTheFocusedOne() async throws {
+    let (capture, factory) = try localControlCapture()
+    let (owner, ssh, _) = try nestedToolOwner(reportsCWD: true, otherSplit: true)
+    let (viewer, graph) = try await makeRuntime(
+      owner: owner, methods: Self.fileMethods, localControlEndpointFactory: factory)
+    defer { viewer.remoteServers.activateLocal() }
+    XCTAssertEqual(graph.actionContext().selectedPane?.id, "other-terminal")
+
+    let response = try await filesSearch(
+      "notes", viewer: viewer, graph: graph, capture: capture, pane: "nested-pane")
+
+    assertRefused(
+      response, "forwarded_search_pane_not_focused",
+      reason: "Search on a remote workspace follows the displayed tab's focused pane.")
+    let helperSearches = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }
+    XCTAssertEqual(helperSearches, [])
+    let ownerRequests = await owner.fileRequests
+    XCTAssertFalse(ownerRequests.contains("files.search"))
+  }
+
+  /// With nothing slow to read, an unscoped search answers with the rows the palette shows first.
+  func testViewerLocalControlUnscopedSearchReturnsThePaletteRows() async throws {
+    let (capture, factory) = try localControlCapture()
+    let owner = FilesOwnerFixture(
+      replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))],
+      files: ["/repo/other.txt": "owner"])
+    let (viewer, graph) = try await makeRuntime(
+      owner: owner, methods: Self.fileMethods, localControlEndpointFactory: factory)
+    defer { viewer.remoteServers.activateLocal() }
+    let palette = viewer.commandPaletteController
+    palette.open(context: graph.actionContext(focusedWindowID: "main-window"))
+    palette.updateQuery("sidebar")
+    await palette.waitForPendingSearchForTesting()
+    let expected = Set(palette.flatRows.map(\.title))
+    palette.close()
+    XCTAssertFalse(expected.isEmpty)
+
+    let response = try await filesSearch(
+      "sidebar", viewer: viewer, graph: graph, capture: capture, filesScope: false)
+
+    XCTAssertTrue(response.ok, String(describing: response.error))
+    let titles = (response.data?["results"]?.arrayValue ?? []).compactMap {
+      if case .string(let value)? = $0.objectValue?["title"] { value } else { nil }
+    }
+    XCTAssertEqual(Set(titles), expected)
+    let ownerRequests = await owner.fileRequests
+    XCTAssertFalse(ownerRequests.contains("files.search"), "an unscoped search never scans files")
   }
 }
