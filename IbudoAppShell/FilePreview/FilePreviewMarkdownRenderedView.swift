@@ -5,19 +5,22 @@ import SwiftUI
 
 public struct FilePreviewMarkdownRenderedView<Fallback: View>: View {
   public let markdown: String
-  public let sourceLocation: LocalFileLocation?
+  public let source: FilePreviewMarkdownSource?
+  private let paneID: String?
   private let fallback: Fallback
   private let dispatchRequest: ((ActionRequest) -> ActionDispatchResult)?
   @StateObject private var contentCache: FilePreviewRenderedMarkdownContentCache
 
   public init(
     markdown: String,
-    sourceLocation: LocalFileLocation? = nil,
+    source: FilePreviewMarkdownSource? = nil,
+    paneID: String? = nil,
     dispatch: ((ActionRequest) -> ActionDispatchResult)? = nil,
     @ViewBuilder fallback: () -> Fallback
   ) {
     self.markdown = markdown
-    self.sourceLocation = sourceLocation
+    self.source = source
+    self.paneID = paneID
     self.fallback = fallback()
     self.dispatchRequest = dispatch
     self._contentCache = StateObject(wrappedValue: FilePreviewRenderedMarkdownContentCache())
@@ -26,15 +29,17 @@ public struct FilePreviewMarkdownRenderedView<Fallback: View>: View {
   public init(markdown: String, sourceURL: URL?, @ViewBuilder fallback: () -> Fallback) {
     self.init(
       markdown: markdown,
-      sourceLocation: FilePreviewMarkdownLinkResolver.location(from: sourceURL),
+      source: FilePreviewMarkdownLinkResolver.location(from: sourceURL).map(
+        FilePreviewMarkdownSource.init(local:)),
       fallback: fallback)
   }
 
   public var body: some View {
-    if let content = contentCache.content(for: markdown, sourceLocation: sourceLocation) {
+    if let content = contentCache.content(for: markdown, source: source) {
       FilePreviewMarkdownDocumentView(
         content: content,
-        sourceLocation: sourceLocation,
+        source: source,
+        paneID: paneID,
         dispatchRequest: dispatchRequest)
     } else {
       fallback
@@ -44,7 +49,8 @@ public struct FilePreviewMarkdownRenderedView<Fallback: View>: View {
 
 private struct FilePreviewMarkdownDocumentView: View {
   let content: FilePreviewRenderedMarkdownContent
-  let sourceLocation: LocalFileLocation?
+  let source: FilePreviewMarkdownSource?
+  let paneID: String?
   let dispatchRequest: ((ActionRequest) -> ActionDispatchResult)?
 
   var body: some View {
@@ -79,7 +85,8 @@ private struct FilePreviewMarkdownDocumentView: View {
 
     if let request = FilePreviewMarkdownLinkActivation.filePreviewRequest(
       for: url,
-      sourceLocation: sourceLocation
+      source: source,
+      paneID: paneID
     ) {
       guard let dispatchRequest else {
         return .discarded

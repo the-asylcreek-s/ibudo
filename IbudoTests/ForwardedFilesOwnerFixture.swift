@@ -10,6 +10,7 @@ actor FilesOwnerFixture: ServerServiceTransport {
   private let sshGit: GitOwnerFixture?
   private var files: [String: String]
   private var paused: Set<String>
+  private var copyReadPaths: Set<String> = []
   private var pending: [CheckedContinuation<Void, Never>] = []
   private(set) var composerAdds: [ServerComposerComment] = []
   private var composerComments: [String: [ServerComposerComment]] = [:]
@@ -96,6 +97,9 @@ actor FilesOwnerFixture: ServerServiceTransport {
   func notifyFileChange() { watchRevision += 1 }
 
   func addFile(_ path: String) { files[path] = "owner" }
+
+  /// Serves `path` like the server does for copies: honours offset and max_bytes, with a 64-hex revision.
+  func serveCopyReads(of path: String) { copyReadPaths.insert(path) }
 
   func pausePreviewRead() { paused.insert("files.read") }
   var isPreviewReadPaused: Bool { !pending.isEmpty && paused.contains("files.read") }
@@ -233,7 +237,15 @@ actor FilesOwnerFixture: ServerServiceTransport {
     case "files.stat", "files.read":
       let path = try XCTUnwrap(payload["path"] as? String)
       let data = Data(try XCTUnwrap(files[path]).utf8)
-      if method == "files.read" {
+      if method == "files.read", copyReadPaths.contains(path) {
+        let offset = payload["offset"] as? Int ?? 0
+        let limit = payload["max_bytes"] as? Int ?? data.count
+        let slice = data.dropFirst(offset).prefix(limit)
+        result = [
+          "kind": "file", "size": data.count, "offset": offset, "data": Data(slice).base64EncodedString(),
+          "revision": String(repeating: "a", count: 64), "hasMore": offset + slice.count < data.count,
+        ]
+      } else if method == "files.read" {
         result = [
           "kind": "file", "size": data.count, "offset": 0, "data": data.base64EncodedString(),
           "revision": "fixture", "hasMore": false,

@@ -10,7 +10,7 @@ import XCTest
 @testable import IbudoAppShell
 
 extension RuntimeLaunchBootstrapFileTreeTests {
-  func testFilesRootFollowsLastFocusedLocalTerminalLikePaneOnly() async throws {
+  func testFilesRootFollowsTheFocusedPaneAndBorrowsNothingFromOthers() async throws {
     let firstDirectory = try runtimeTemporaryDirectory()
     let secondDirectory = try runtimeTemporaryDirectory()
     defer {
@@ -96,16 +96,30 @@ extension RuntimeLaunchBootstrapFileTreeTests {
         return XCTFail("Expected pane.focus to succeed")
       }
       await runtime.reconcileFileTreeRuntimes()
+      // Only the file preview has a folder (its file's parent); the others borrow nothing.
       XCTAssertEqual(
         runtime.fileTreeRuntimeStore.model(for: "tab-1")?.state.rootContext?.rootPath,
-        secondDirectory.path)
+        kind == .filePreview
+          ? FileTreeRuntimeStore.canonicalFolderPath(FileManager.default.temporaryDirectory.path)
+          : nil,
+        "\(kind)")
     }
 
-    _ = runtime.workspaceTabStore.showSidebarMode(PanelModeID.snippets, for: "tab-1")
+    let refocusSecond = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "pane.focus",
+        payload: ["workspace_tab_id": .string("tab-1"), "pane_id": .string(secondPaneID.rawValue)]
+      ),
+      context: runtime.currentActionContext()
+    )
+    XCTAssertEqual(
+      refocusSecond, .succeeded(ActionDispatchReceipt(actionID: "pane.focus")))
     await runtime.reconcileFileTreeRuntimes()
-
-    let finalRootPaths = await loader.rootPaths()
-    XCTAssertEqual(finalRootPaths, [firstDirectory.path, secondDirectory.path])
+    let restoredSecondRoot = await fileTreeWaitUntil {
+      runtime.fileTreeRuntimeStore.model(for: "tab-1")?.state.rootContext?.rootPath
+        == secondDirectory.path
+    }
+    XCTAssertTrue(restoredSecondRoot)
   }
 
   func testFilesRootMarksNvimActionsOnlyWhenLastTerminalLikeResolvedContextHasNvim()
@@ -254,7 +268,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
 
     XCTAssertEqual(
       runtime.fileTreeRuntimeStore.model(for: tabID)?.state.directoryState,
-      FileTreeDirectoryState.unavailable(.noTerminalContext))
+      FileTreeDirectoryState.unavailable(.noFolder))
     let rootPaths = await loader.rootPaths()
     XCTAssertTrue(rootPaths.isEmpty)
   }

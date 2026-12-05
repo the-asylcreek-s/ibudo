@@ -220,6 +220,79 @@ struct FilePreviewActionSwiftPMTests {
   }
 
   @Test
+  func openRemoteSiblingPassesPaneAndPathAndContextToTheRuntime() {
+    let recorder = Recorder()
+    let handlers = Self.handlers(recorder: recorder)
+    let context = ActionContextSnapshot(
+      selectedPane: PaneActionContext(id: "other", index: 0, kind: .filePreview, title: "x"))
+
+    let result = handlers.openRemoteSibling(
+      ActionRequest(
+        id: "file_preview.open_remote_sibling",
+        payload: ["pane_id": .string("preview-2"), "path": .string("/srv/docs/a.md")]),
+      context)
+
+    #expect(
+      result == .succeeded(ActionDispatchReceipt(actionID: "file_preview.open_remote_sibling")))
+    #expect(recorder.siblings == [OpenedSibling(paneID: "preview-2", path: "/srv/docs/a.md")])
+    #expect(recorder.siblingContextPaneIDs == ["other"])
+  }
+
+  @Test(arguments: [
+    ["pane_id": ActionPayload.string("preview-2")],
+    ["pane_id": ActionPayload.string("preview-2"), "path": ActionPayload.string("")],
+    ["pane_id": ActionPayload.string("preview-2"), "path": ActionPayload.bool(true)],
+  ])
+  func openRemoteSiblingRejectsMissingOrInvalidPath(payload: [String: ActionPayload]) {
+    let recorder = Recorder()
+    let handlers = Self.handlers(recorder: recorder)
+
+    let result = handlers.openRemoteSibling(
+      ActionRequest(id: "file_preview.open_remote_sibling", payload: payload),
+      ActionContextSnapshot())
+
+    Self.expectFileTreeFailure(result, code: "invalid_file_preview_location")
+    #expect(recorder.siblings.isEmpty)
+  }
+
+  @Test
+  func openRemoteSiblingIsUnavailableWithoutAPreviewPane() {
+    let handlers = Self.handlers()
+
+    let request = ActionRequest(
+      id: "file_preview.open_remote_sibling", payload: ["path": .string("/srv/a.md")])
+    let result = handlers.openRemoteSibling(request, ActionContextSnapshot())
+
+    #expect(
+      result
+        == .unavailable(
+          ActionUnavailable(
+            reason: "No file preview pane is targeted.", diagnosticCode: "missing_file_preview_pane"
+          )))
+    #expect(
+      handlers.openRemoteSiblingAvailability(request, ActionContextSnapshot())
+        == .unavailable(
+          ActionUnavailable(
+            reason: "No file preview pane is targeted.", diagnosticCode: "missing_file_preview_pane"
+          )))
+  }
+
+  @Test
+  func openRemoteSiblingIsRegisteredWithAPaneAndPathPayload() throws {
+    let registry = try ActionRegistry.builtIns(filePreviewActions: Self.handlers())
+
+    let descriptor = try #require(registry.descriptor(for: "file_preview.open_remote_sibling"))
+
+    #expect(descriptor.category == .filePreview)
+    #expect(descriptor.context == .filePreviewPane)
+    #expect(
+      descriptor.payloadSchema.fields == [
+        "pane_id": ActionPayloadField(.string),
+        "path": ActionPayloadField(.string),
+      ])
+  }
+
+  @Test
   func previewPaneActionsAreUnavailableWithoutFocusedFilePreviewOrExplicitPaneID() {
     let handlers = Self.handlers()
 
@@ -288,6 +361,29 @@ struct FilePreviewActionSwiftPMTests {
     #expect(recorder.targetedActions.isEmpty)
   }
 
+  @Test
+  func downloadRoutesToItsTargetAndHonoursAvailability() {
+    let recorder = Recorder()
+    let handlers = FilePreviewActionHandlers(
+      openChooser: recorder.openChooser,
+      createOrFocusPreview: recorder.createOrFocus,
+      refresh: recorder.targetedAction,
+      copyPath: recorder.targetedAction,
+      copySelection: recorder.targetedAction,
+      revealInFinder: recorder.targetedAction,
+      openExternally: recorder.targetedAction,
+      downloadAvailability: { $0.paneID == "remote" ? .available : .unavailable(ActionUnavailable(reason: "local", diagnosticCode: "local")) },
+      download: recorder.targetedAction)
+    let remote = ActionRequest(id: "file_preview.download", payload: ["pane_id": .string("remote")])
+    let local = ActionRequest(id: "file_preview.download", payload: ["pane_id": .string("local")])
+
+    #expect(handlers.downloadAvailability(remote, ActionContextSnapshot()) == .available)
+    #expect(handlers.downloadAvailability(local, ActionContextSnapshot()) != .available)
+    #expect(handlers.download(remote, ActionContextSnapshot()) == .succeeded(ActionDispatchReceipt(actionID: "file_preview.download")))
+    #expect(recorder.targetedActions == [TargetedAction(actionID: "file_preview.download", paneID: "remote")])
+    #expect(FilePreviewActionHandlers.unavailable.downloadAvailability(remote, ActionContextSnapshot()) != .available)
+  }
+
   private static func handlers(
     recorder: Recorder = Recorder(),
     openChooser: (@MainActor @Sendable (ActionContextSnapshot) -> FilePreviewActionResult)? = nil,
@@ -310,7 +406,8 @@ struct FilePreviewActionSwiftPMTests {
       copySelectionAvailability: copySelectionAvailability ?? { _ in .available },
       copySelection: copySelection ?? recorder.targetedAction,
       revealInFinder: recorder.targetedAction,
-      openExternally: recorder.targetedAction
+      openExternally: recorder.targetedAction,
+      openRemoteSibling: recorder.openSibling
     )
   }
 
@@ -329,10 +426,25 @@ private struct TargetedAction: Equatable {
   let paneID: String
 }
 
+private struct OpenedSibling: Equatable {
+  let paneID: String
+  let path: String
+}
+
 private final class Recorder: @unchecked Sendable {
   private(set) var didChooseLocalFile = false
   private(set) var createdLocations: [LocalFileLocation] = []
   private(set) var targetedActions: [TargetedAction] = []
+  private(set) var siblings: [OpenedSibling] = []
+  private(set) var siblingContextPaneIDs: [String?] = []
+
+  func openSibling(
+    _ target: FilePreviewPaneActionTarget, path: String, context: ActionContextSnapshot
+  ) -> FilePreviewActionResult {
+    siblings.append(OpenedSibling(paneID: target.paneID, path: path))
+    siblingContextPaneIDs.append(context.selectedPane?.id.rawValue)
+    return .succeeded
+  }
 
   func openChooser(context _: ActionContextSnapshot) -> FilePreviewActionResult {
     didChooseLocalFile = true

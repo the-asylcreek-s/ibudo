@@ -89,6 +89,12 @@ enum RemoteFilesRuntimeComposition {
         else { return nil }
         return runtimeReference.runtime?.refreshedTerminalLikeContext(paneID: paneID, tabID: tabID)
       })
+    files.treeStore.configurePanes { paneID in
+      guard let owner = workspaceStore().workspace(containingPaneContentID: paneID),
+        let tab = owner.tabStore.tabs.first(where: { $0.id == owner.workspaceTabID })
+      else { return nil }
+      return tab.paneContents.first { $0.id == paneID }
+    }
     let isPreviewVisible: @MainActor @Sendable (FilePreviewRequestIdentity) -> Bool = { identity in
       let workspace = workspaceStore().selectedWorkspace
       let tab = workspace?.tabStore.selectedTab

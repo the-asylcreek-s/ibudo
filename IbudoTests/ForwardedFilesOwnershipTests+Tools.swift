@@ -653,7 +653,8 @@ extension ForwardedFilesOwnershipTests {
 
   func nestedToolOwner(
     reportsCWD: Bool = false, otherSplit: Bool = false, git: GitOwnerFixture? = nil,
-    snippetTitle: String? = nil, previewRoot: String? = nil, initialOtherTab: Bool = false
+    snippetTitle: String? = nil, previewRoot: String? = nil, initialOtherTab: Bool = false,
+    extraMutations: Int = 0
   ) throws -> (
     FilesOwnerFixture, OwnerPaneService, ServerSSHConnectionResource
   ) {
@@ -696,7 +697,8 @@ extension ForwardedFilesOwnershipTests {
     let ssh = OwnerPaneService(rows: rows, readyHelper: true, reportsCWD: reportsCWD)
     let owner = FilesOwnerFixture(
       replies: [.layout("remote", ServerSessionSnapshot(rows: rows))]
-        + (reportsCWD ? [.mutation("preview")] : []),
+        + (reportsCWD ? [.mutation("preview")] : [])
+        + (0..<extraMutations).map { .mutation("extra-\($0)") },
       identity: identity, files: ["/repo/other.txt": "owner"],
       snippetTitle: snippetTitle ?? (git == nil ? nil : "SSH fixture"), sshOwner: ssh, sshGit: git)
     return (owner, ssh, resource)

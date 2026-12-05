@@ -133,7 +133,7 @@ final class AppConfigurationOwner {
     switch setting.controlKind {
     case .toggle: value = .bool(raw == "true")
     case .number, .opacity: value = Double(raw).map(LocalControlJSONValue.number) ?? .null
-    case .text, .choice: value = .string(raw)
+    case .text, .choice, .folder: value = .string(raw)
     }
     return [
       "setting": .string(setting.rawValue), "value": value,
@@ -145,7 +145,9 @@ final class AppConfigurationOwner {
 
   private static func fieldText(_ setting: ConfigurationSetting, value: ActionPayload?) -> String? {
     switch (setting.controlKind, value) {
-    case (.text, .string(let text)?), (.choice, .string(let text)?): return text
+    case (.text, .string(let text)?), (.choice, .string(let text)?),
+      (.folder, .string(let text)?):
+      return text
     case (.toggle, .bool(let enabled)?): return String(enabled)
     case (.number, .number(let number)?), (.opacity, .number(let number)?):
       guard number.isFinite else { return nil }

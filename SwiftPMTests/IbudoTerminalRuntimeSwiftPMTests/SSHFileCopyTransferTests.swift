@@ -108,6 +108,21 @@ import Testing
     #expect(try partials(folder).isEmpty)
   }
 
+  @Test func nameOverrideReplacesSourceBasename() async throws {
+    let folder = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: folder.url) }
+    let source = CopyReaderFixture(bytes: Data("new".utf8), name: "remote.txt")
+    try Data("old".utf8).write(to: folder.url.appendingPathComponent("chosen.txt"))
+    let result = try await SSHFileDownloadTransfer.copy(
+      source.source, to: folder, name: "chosen.txt", collisionPolicy: .replace)
+    #expect(result.basename == "chosen.txt")
+    #expect(try Data(contentsOf: URL(filePath: result.path)) == Data("new".utf8))
+    #expect(!FileManager.default.fileExists(atPath: folder.url.appendingPathComponent("remote.txt").path))
+    await #expect(throws: SSHFileUploadError.invalidDestination) {
+      try await SSHFileDownloadTransfer.copy(source.source, to: folder, name: "a/b")
+    }
+  }
+
   @Test func cancellationAndIdleTimeoutCleanOnlyOwnedPartial() async throws {
     for timeout in [false, true] {
       let folder = try temporaryFolder()

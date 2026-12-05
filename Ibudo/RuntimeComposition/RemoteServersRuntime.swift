@@ -177,6 +177,7 @@ final class RemoteServersRuntime {
   }
 
   private let loadLayout: LayoutLoader
+  @ObservationIgnored var filePreviewDownloads: (@MainActor () -> FilePreviewDownloadService?)?
   private var graphConfiguration:
     (
       viewStateRoot: URL, configuration: ConfigurationBootstrapResult?,
@@ -717,6 +718,7 @@ final class RemoteServersRuntime {
           graph.inheritComposerDrafts(from: previous)
           previous.retire()
         }
+        graph.files.downloads = filePreviewDownloads
         graph.prepareUploadPicker = { [weak self, weak graph] request, context in
           guard let graph else { return nil }
           return self?.prepareUploadPicker(graph, request, context)

@@ -4,6 +4,7 @@ import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
 import IbudoStorage
+import IbudoTerminalRuntime
 import XCTest
 
 @MainActor
@@ -105,6 +106,50 @@ final class SettingsConfigurationTests: XCTestCase {
         value: ConfigurationSetting.leaderTimeout.value(in: owner.startup.config),
         expected: try owner.source()))
     XCTAssertFalse(owner.isPendingRestart(.leaderTimeout))
+  }
+
+  func testDownloadsDirectoryAppliesLiveClearsToAskAndRejectsRelativePaths() async throws {
+    let folder = root.appendingPathComponent("saved")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let chosen = root.appendingPathComponent("from-panel.txt")
+    var panelRequests: [String] = []
+    var outcomes: [FileDownloadOutcome] = []
+    let service = FilePreviewDownloadService(
+      config: { [owner] in owner!.current.config.downloads },
+      savePanel: { name in
+        panelRequests.append(name)
+        return chosen
+      }, activity: nil, notify: { outcomes.append($0) })
+    let reader: FilePreviewDownloadService.ReaderFactory = {
+      SSHFileCopyReader(
+        basename: "r.txt", size: 2, validate: {}, readChunk: { offset, count in
+          Data("ok".utf8).subdata(in: Int(offset)..<Int(offset) + count)
+        })
+    }
+    func download() async {
+      await service.download(
+        path: "/srv/r.txt", source: "host", context: ActivityEventContext(), reader: reader
+      ).value
+    }
+
+    XCTAssertFalse(owner.current.configSourcePresence.contains("downloads.directory"))
+    XCTAssertTrue(owner.save(.downloadsDirectory, value: folder.path, expected: try owner.source()))
+    XCTAssertFalse(owner.isPendingRestart(.downloadsDirectory))
+    await download()
+    XCTAssertTrue(panelRequests.isEmpty)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("r.txt").path))
+
+    XCTAssertTrue(owner.save(.downloadsDirectory, value: nil, expected: try owner.source()))
+    XCTAssertNil(owner.current.config.downloads.directory)
+    XCTAssertFalse(owner.current.configSourcePresence.contains("downloads.directory"))
+    await download()
+    XCTAssertEqual(panelRequests, ["r.txt"])
+    XCTAssertTrue(FileManager.default.fileExists(atPath: chosen.path))
+    XCTAssertEqual(outcomes.count, 2)
+
+    XCTAssertFalse(owner.save(.downloadsDirectory, value: "Downloads", expected: try owner.source()))
+    XCTAssertEqual(owner.operationError, "Use a full path, like ~/Downloads.")
+    XCTAssertNil(owner.current.config.downloads.directory)
   }
 
   func testPaletteNumberHintDelaySavesAndRejectsNegativeValues() throws {

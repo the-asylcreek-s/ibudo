@@ -325,6 +325,18 @@ extension FileSearchRuntimeTests {
     XCTAssertEqual(store.model(for: "tab-1")?.status, .unavailable(.remoteUnavailable))
   }
 
+  func testAnSSHPaneThatIsOnlyTheLastTerminalDoesNotMakeSearchRemote() async throws {
+    let harness = FileSearchRuntimeHarness()
+    let store = harness.store()
+    var context = actionContext(remote: true)
+    context.selectedPane = PaneActionContext(id: "diff", index: 1, kind: .diff, title: "Diff")
+
+    await store.reconcileAndRequestIndex(
+      context: context, fileTreePanelState: nil, liveTabIDs: ["tab-1"])
+
+    XCTAssertEqual(store.model(for: "tab-1")?.status, .unavailable(.noSelectedRoot))
+  }
+
   func testRootRetargetDiscardsLateScanAndSearchResults() async throws {
     let harness = FileSearchRuntimeHarness(
       scanDelayNanoseconds: 40_000_000, searchDelayNanoseconds: 40_000_000)
