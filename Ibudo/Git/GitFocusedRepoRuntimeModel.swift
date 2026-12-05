@@ -289,7 +289,7 @@ final class GitFocusedRepoRuntimeModel {
 
     if let currentTarget = self.target, currentTarget.hasSameRetargetIdentity(as: target) {
       self.target = target
-      if let updated = stateUpdatingSourceDisplayMetadata(from: target) {
+      if let updated = stateUpdatingSourceMetadata(from: target) {
         state = updated
       }
       return false

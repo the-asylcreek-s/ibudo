@@ -20,7 +20,8 @@ final class ForwardedGitFocusedPaneTests: ForwardedGitWorkspaceTestCase {
       }
     }
     try await step("terminal") { git.store.model(for: tabID)?.state.resolvedContext?.repoRoot == "/repo" }
-    let terminalID = try XCTUnwrap(git.store.model(for: tabID)?.state.resolvedContext?.sourcePaneContentID)
+    let terminalContext = try XCTUnwrap(git.store.model(for: tabID)?.state.resolvedContext)
+    let terminalID = terminalContext.sourcePaneContentID
 
     assertSuccess(fixture.runtime.actionDispatcher.dispatch(
       ActionRequest(id: "git.open_diff_pane", payload: ["path": .string("owner.txt")]),
@@ -32,6 +33,8 @@ final class ForwardedGitFocusedPaneTests: ForwardedGitWorkspaceTestCase {
       git.store.model(for: tabID)?.state.resolvedContext?.sourcePaneContentID == diff.id
     }
     XCTAssertEqual(graph.actionContext().repo?.sourcePaneContentID, diff.id)
+    // The same folder is the same Git target: no new request, nothing reset.
+    XCTAssertEqual(git.store.model(for: tabID)?.state.resolvedContext?.requestID, terminalContext.requestID)
 
     var unfocused = graph.actionContext()
     unfocused.selectedPane = nil
@@ -44,5 +47,7 @@ final class ForwardedGitFocusedPaneTests: ForwardedGitWorkspaceTestCase {
     try await step("back to terminal \(terminalID)") {
       git.store.model(for: tabID)?.state.resolvedContext?.sourcePaneContentID == terminalID
     }
+    XCTAssertEqual(git.store.model(for: tabID)?.state.resolvedContext?.requestID, terminalContext.requestID)
+    XCTAssertEqual(graph.actionContext().repo?.sourcePaneContentID, terminalID)
   }
 }

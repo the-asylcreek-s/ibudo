@@ -659,6 +659,7 @@ targets:
           - RuntimeLaunchBootstrapGitContextTests+BranchLifecycle.swift
           - RuntimeLaunchBootstrapGitContextTests+DiffScope.swift
           - RuntimeLaunchBootstrapGitContextTests+Support.swift
+          - RuntimeLaunchBootstrapGitContextTests+FocusedPane.swift
           - RuntimeLaunchBootstrapGitRefreshRuntimeTests.swift
           - RuntimeLaunchBootstrapGitRefreshRuntimeTests+Diagnostics.swift
           - RuntimeLaunchBootstrapGitMutationLifetimeTests.swift
@@ -1017,6 +1018,7 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+BranchLifecycle.swift
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+DiffScope.swift
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+Support.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitContextTests+FocusedPane.swift
       - IbudoTests/RuntimeLaunchBootstrapGitRefreshRuntimeTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitRefreshRuntimeTests+Diagnostics.swift
       - IbudoTests/RuntimeLaunchBootstrapGitMutationLifetimeTests.swift

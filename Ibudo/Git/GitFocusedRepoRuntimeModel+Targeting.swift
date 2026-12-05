@@ -9,14 +9,17 @@ extension GitFocusedRepoTarget {
       && (endpoint == nil || endpoint == .local || sourcePaneContentID == other.sourcePaneContentID)
   }
 
+  /// A local folder is the same target whichever pane shows it; a remote one belongs to its pane.
+  /// The same pane with a new provider generation is still a new target.
   func hasSameRetargetIdentity(as other: GitFocusedRepoTarget) -> Bool {
-    endpoint == other.endpoint
-      && executionID == other.executionID
-      && workspaceID == other.workspaceID
-      && workspaceTabID == other.workspaceTabID
-      && sourcePaneContentID == other.sourcePaneContentID
-      && localCWD == other.localCWD
-      && cwdSource.matchesGitDirectorySource(other.cwdSource)
+    guard endpoint == other.endpoint, executionID == other.executionID,
+      workspaceID == other.workspaceID, workspaceTabID == other.workspaceTabID,
+      localCWD == other.localCWD
+    else { return false }
+    guard sourcePaneContentID == other.sourcePaneContentID else {
+      return endpoint == nil || endpoint == .local
+    }
+    return cwdSource.matchesGitDirectorySource(other.cwdSource)
       && terminalProviderGeneration == other.terminalProviderGeneration
   }
 }
@@ -62,18 +65,21 @@ extension GitFocusedRepoRuntimeModel {
     return unavailable.target?.hasSameRetargetIdentity(as: target) == true
   }
 
-  func stateUpdatingSourceDisplayMetadata(from target: GitFocusedRepoTarget) -> GitFocusedRepoState?
+  func stateUpdatingSourceMetadata(from target: GitFocusedRepoTarget) -> GitFocusedRepoState?
   {
     guard let context = state.resolvedContext,
-      context.sourcePaneTitle != target.sourcePaneTitle
+      context.sourcePaneContentID != target.sourcePaneContentID
+        || context.sourcePaneTitle != target.sourcePaneTitle
         || context.sourcePaneIndex != target.sourcePaneIndex
+        || context.cwdSource != target.cwdSource
+        || context.terminalProviderGeneration != target.terminalProviderGeneration
     else { return nil }
     let updated = GitFocusedRepoContext(
       workspaceID: context.workspaceID, workspaceTabID: context.workspaceTabID,
-      sourcePaneContentID: context.sourcePaneContentID,
+      sourcePaneContentID: target.sourcePaneContentID,
       sourcePaneTitle: target.sourcePaneTitle, sourcePaneIndex: target.sourcePaneIndex,
-      localCWD: context.localCWD, cwdSource: context.cwdSource,
-      terminalProviderGeneration: context.terminalProviderGeneration,
+      localCWD: context.localCWD, cwdSource: target.cwdSource,
+      terminalProviderGeneration: target.terminalProviderGeneration,
       repositoryID: context.repositoryID, repoRoot: context.repoRoot,
       pathKind: context.pathKind, snapshot: context.snapshot,
       resolvedAt: context.resolvedAt, requestID: context.requestID,
