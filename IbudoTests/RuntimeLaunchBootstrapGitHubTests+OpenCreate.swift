@@ -19,8 +19,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       }
       XCTAssertTrue(sheetOpened)
       let state = try XCTUnwrap(fixture.state)
-      let waiting = await fixture.waitUntilMetadataReadIsHeld()
-      XCTAssertTrue(waiting)
+      try await fixture.waitUntilMetadataReadIsHeld()
 
       XCTAssertTrue(state.isLoading)
       XCTAssertEqual(state.presentation.repositoryTitle, "owner/repository")
@@ -121,8 +120,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
   func testCreateShowsRepositoryChangedWhenTargetChangesWhileLoading() async throws {
     try await withOpenCreateFixture(upstream: false) { fixture in
       XCTAssertEqual(fixture.open(), .succeeded)
-      let waiting = await fixture.waitUntilMetadataReadIsHeld()
-      XCTAssertTrue(waiting)
+      try await fixture.waitUntilMetadataReadIsHeld()
       // A different local head replaces the captured target while the metadata read is held.
       let moved = Self.gitContext(
         localRepositoryID: fixture.localRepositoryID, tabID: fixture.context.workspaceTabID,
@@ -276,7 +274,11 @@ actor GitHubReadGate {
 
   init(armed: Bool) { self.armed = armed }
 
-  func isWaiting() -> Bool { continuation != nil }
+  func waitUntilHeld(file: StaticString = #filePath, line: UInt = #line) async throws {
+    try await waitForGitTest("metadata read to be held", file: file, line: line) {
+      continuation != nil
+    }
+  }
 
   func enter() async {
     reads += 1
@@ -317,12 +319,10 @@ private struct OpenCreateFixture {
     coordinator.openCreatePullRequest(targetID: targetID, context: actionContext)
   }
 
-  func waitUntilMetadataReadIsHeld() async -> Bool {
-    for _ in 0..<500 {
-      if await metadataGate.isWaiting() { return true }
-      try? await Task.sleep(nanoseconds: 10_000_000)
-    }
-    return false
+  func waitUntilMetadataReadIsHeld(
+    file: StaticString = #filePath, line: UInt = #line
+  ) async throws {
+    try await metadataGate.waitUntilHeld(file: file, line: line)
   }
 
   /// Releases the held metadata read, then waits until the sheet has finished loading or failed.

@@ -62,13 +62,12 @@ actor GitHubCurrentQueryProbe {
   private var reads = 0
   private var holdingNextRead = false
   private var heldRead: CheckedContinuation<Void, Never>?
-  private var waitingForHeldRead: CheckedContinuation<Void, Never>?
+  private var didHold = false
 
   func holdNextRead() { holdingNextRead = true }
 
-  func waitForHeldRead() async {
-    if heldRead != nil { return }
-    await withCheckedContinuation { waitingForHeldRead = $0 }
+  func waitForHeldRead(file: StaticString = #filePath, line: UInt = #line) async throws {
+    try await waitForGitTest("held current-branch read", file: file, line: line) { didHold }
   }
 
   func releaseHeldRead() {
@@ -89,11 +88,8 @@ actor GitHubCurrentQueryProbe {
     reads += 1
     if holdingNextRead {
       holdingNextRead = false
-      await withCheckedContinuation {
-        heldRead = $0
-        waitingForHeldRead?.resume()
-        waitingForHeldRead = nil
-      }
+      didHold = true
+      await withCheckedContinuation { heldRead = $0 }
     }
     return result
   }
@@ -113,7 +109,6 @@ actor GitHubListQueryProbe {
   private let suspends: Bool
   private var reads = 0
   private var cancelled = false
-  private var startWaiters: [CheckedContinuation<Void, Never>] = []
   private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
 
   init(result: [GitHubPullRequestSummary], suspends: Bool = false) {
@@ -124,8 +119,6 @@ actor GitHubListQueryProbe {
   func read(_ query: GitHubPullRequestListQuery) async -> [GitHubPullRequestSummary] {
     captured = query
     reads += 1
-    for waiter in startWaiters { waiter.resume() }
-    startWaiters.removeAll()
     if suspends {
       await withTaskCancellationHandler {
         await withCheckedContinuation { releaseWaiters.append($0) }
@@ -140,9 +133,8 @@ actor GitHubListQueryProbe {
     captured
   }
 
-  func waitUntilStarted() async {
-    guard reads == 0 else { return }
-    await withCheckedContinuation { startWaiters.append($0) }
+  func waitUntilStarted(file: StaticString = #filePath, line: UInt = #line) async throws {
+    try await waitForGitTest("list read to start", file: file, line: line) { reads > 0 }
   }
 
   func readCount() -> Int {
@@ -184,12 +176,14 @@ actor GitHubCancellableReadProbe {
     }
   }
 
-  func waitUntilStarted() async {
-    while !started { await Task.yield() }
+  func waitUntilStarted(file: StaticString = #filePath, line: UInt = #line) async throws {
+    try await waitForGitTest("cancellable read to start", file: file, line: line) { started }
   }
 
-  func waitUntilCancelled() async {
-    while !cancelled { await Task.yield() }
+  func waitUntilCancelled(file: StaticString = #filePath, line: UInt = #line) async throws {
+    try await waitForGitTest("cancellable read to be cancelled", file: file, line: line) {
+      cancelled
+    }
   }
 
   private func recordCancellation() {
@@ -225,8 +219,8 @@ actor GitHubCancellationReturningHeadReadProbe {
     return try identity(repositoryID: repositoryID, upstream: upstream)
   }
 
-  func waitUntilStarted() async {
-    while !started { await Task.yield() }
+  func waitUntilStarted(file: StaticString = #filePath, line: UInt = #line) async throws {
+    try await waitForGitTest("head read to start", file: file, line: line) { started }
   }
 
   func wasCancelled() -> Bool { cancelled }
@@ -258,8 +252,8 @@ final class GitHubTerminationPresentationGate: GitHubWorkflowExecutorTestDouble 
     return true
   }
 
-  func waitUntilEntered() async {
-    while !entered { await Task.yield() }
+  func waitUntilEntered(file: StaticString = #filePath, line: UInt = #line) async throws {
+    try await waitForGitTest("termination presentation gate", file: file, line: line) { entered }
   }
 
   func open() {
@@ -684,8 +678,10 @@ final class GitHubDurableTerminationHookProbe: GitHubWorkflowExecutorTestDouble 
     }
   }
 
-  func waitUntilProcessStarted() async {
-    while record == nil { await Task.yield() }
+  func waitUntilProcessStarted(file: StaticString = #filePath, line: UInt = #line) async throws {
+    try await waitForGitTest("mutation process to start", file: file, line: line) {
+      record != nil
+    }
   }
 }
 
@@ -768,20 +764,16 @@ actor GitHubProductionReconciliationRunner: GitHubHTTPExecuting {
 actor GitHubCheckoutQueueGate {
   private var paused = false
   private var isOpen = false
-  private var pauseWaiters: [CheckedContinuation<Void, Never>] = []
   private var openWaiters: [CheckedContinuation<Void, Never>] = []
 
   func pause() async {
     paused = true
-    for waiter in pauseWaiters { waiter.resume() }
-    pauseWaiters.removeAll()
     guard !isOpen else { return }
     await withCheckedContinuation { openWaiters.append($0) }
   }
 
-  func waitUntilPaused() async {
-    guard !paused else { return }
-    await withCheckedContinuation { pauseWaiters.append($0) }
+  func waitUntilPaused(file: StaticString = #filePath, line: UInt = #line) async throws {
+    try await waitForGitTest("checkout queue to pause", file: file, line: line) { paused }
   }
 
   func open() {

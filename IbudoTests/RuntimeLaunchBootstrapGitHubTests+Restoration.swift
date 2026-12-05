@@ -308,7 +308,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let operationStateRestored = await coordinator.waitUntilRestored()
     XCTAssertTrue(operationStateRestored)
     let targetID = coordinator.captureLocalContext(attached)
-    await gate.waitUntilEntries(1)
+    try await gate.waitUntilEntries(1)
     for _ in 0..<5 {
       XCTAssertEqual(coordinator.captureLocalContext(attached), targetID)
     }
@@ -442,9 +442,9 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let operationStateRestored = await coordinator.waitUntilRestored()
     XCTAssertTrue(operationStateRestored)
     let firstTargetID = coordinator.captureLocalContext(first)
-    await gate.waitUntilEntries(1)
+    try await gate.waitUntilEntries(1)
     let secondTargetID = coordinator.captureLocalContext(second)
-    await gate.waitUntilEntries(2)
+    try await gate.waitUntilEntries(2)
     XCTAssertNotEqual(firstTargetID, secondTargetID)
     let syncRequest = ActionRequest(
       id: "github.refresh_pull_requests",
@@ -498,17 +498,18 @@ private final class GitHubPublishedAvailabilityProbe: @unchecked Sendable {
 @MainActor
 private final class GitHubPanelDispatchCompletionProbe {
   private var result: ActionDispatchResult?
-  private var continuation: CheckedContinuation<ActionDispatchResult?, Never>?
+  private var recorded = false
 
   func record(_ result: ActionDispatchResult?) {
     self.result = result
-    continuation?.resume(returning: result)
-    continuation = nil
+    recorded = true
   }
 
-  func wait() async throws -> ActionDispatchResult? {
-    if let result { return result }
-    return await withCheckedContinuation { continuation = $0 }
+  func wait(file: StaticString = #filePath, line: UInt = #line) async throws
+    -> ActionDispatchResult?
+  {
+    try await waitForGitTest("panel dispatch completion", file: file, line: line) { recorded }
+    return result
   }
 }
 
@@ -521,8 +522,12 @@ private actor GitHubTargetRestorationGate {
     await withCheckedContinuation { continuations.append($0) }
   }
 
-  func waitUntilEntries(_ expectedCount: Int) async {
-    while entryCount < expectedCount { await Task.yield() }
+  func waitUntilEntries(
+    _ expectedCount: Int, file: StaticString = #filePath, line: UInt = #line
+  ) async throws {
+    try await waitForGitTest("restoration gate entries", file: file, line: line) {
+      entryCount >= expectedCount
+    }
   }
 
   func releaseNext() {
