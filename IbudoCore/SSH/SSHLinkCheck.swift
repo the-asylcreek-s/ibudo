@@ -19,8 +19,8 @@ public enum SSHLinkCheck: Equatable, Sendable {
   /// keeps its root even when the folder is itself reached through a link. Its resolve goes out
   /// with the stat, which makes a link cost one round trip instead of two. Any other path cannot
   /// be statted and is only resolved. The root is resolved alongside, since the helper's answers
-  /// have every link followed. A host that has not answered by `deadline` changes nothing about
-  /// the open.
+  /// have every link followed. A host that has not answered by `deadline` refuses the open: the
+  /// click's budget is spent, so nothing could open anyway, and the log names the cause.
   public static func inspect(
     path: String, root: String, sessionRoot: String, until deadline: ContinuousClock.Instant,
     read: @escaping Read
@@ -32,8 +32,8 @@ public enum SSHLinkCheck: Equatable, Sendable {
         await inspect(path: path, root: root, sessionRoot: sessionRoot, read: read))
     }
     let timer = Task {
-      try? await Task.sleep(until: deadline, clock: .continuous)
-      continuation.yield(.open)
+      guard (try? await Task.sleep(until: deadline, clock: .continuous)) != nil else { return }
+      continuation.yield(.reject("the SSH host did not answer in time"))
     }
     defer {
       work.cancel()

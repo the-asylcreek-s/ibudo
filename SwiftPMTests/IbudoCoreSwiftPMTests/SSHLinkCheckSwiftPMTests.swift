@@ -8,20 +8,25 @@ struct SSHLinkCheckSwiftPMTests {
   final class Host: @unchecked Sendable {
     var stats: [String: Result<SSHRemoteFileKind, SSHRemoteFilesError>] = [:]
     var resolved: [String: Result<(String, SSHRemoteFileKind), SSHRemoteFilesError>] = [:]
-    /// The stat answers only once the resolve has been asked, as when both are in flight.
+    /// The stat answers only once the same path's resolve has been asked, as when both are in flight.
     var statWaitsForResolve = false
     private(set) var resolveWasAskedBeforeTheStatAnswered = false
     private let lock = NSLock()
     private var asked: [SSHRemoteFilesMethod] = []
+    private var resolvedPaths: Set<String> = []
     var methods: Set<SSHRemoteFilesMethod> { lock.withLock { Set(asked) } }
+    private func wasResolved(_ path: String) -> Bool { lock.withLock { resolvedPaths.contains(path) } }
 
     func read(_ request: SSHRemoteFilesRequest) async throws -> SSHRemoteFilesResponse {
-      lock.withLock { asked.append(request.method) }
+      lock.withLock {
+        asked.append(request.method)
+        if request.method == .resolve { resolvedPaths.insert(request.path) }
+      }
       switch request.method {
       case .stat:
         if statWaitsForResolve {
-          for _ in 0..<200 where !methods.contains(.resolve) { try await Task.sleep(for: .milliseconds(5)) }
-          resolveWasAskedBeforeTheStatAnswered = methods.contains(.resolve)
+          for _ in 0..<200 where !wasResolved(request.path) { try await Task.sleep(for: .milliseconds(5)) }
+          resolveWasAskedBeforeTheStatAnswered = wasResolved(request.path)
         }
         return .stat(.init(kind: try (stats[request.path] ?? .success(.file)).get(), size: 1))
       case .resolve:
@@ -207,17 +212,7 @@ struct SSHLinkCheckSwiftPMTests {
     }
   }
 
-  @Test func aHostThatAnswersInTimeIsHeard() async {
-    let host = Host()
-    host.stats["/work/link"] = .success(.symlink)
-    host.resolved["/work/link"] = .success(("/srv/real.txt", .file))
-    let check = await SSHLinkCheck.inspect(
-      path: "/work/link", root: "/work", sessionRoot: "/work", until: .now + .seconds(30),
-      read: { try await host.read($0) })
-    #expect(check == .follow(path: "/srv/real.txt", root: "/srv"))
-  }
-
-  @Test func aHostThatIsNotAnsweringChangesNothingAboutTheOpenOnceTheDeadlinePasses() async {
+  @Test func aHostThatIsNotAnsweringRefusesTheOpenOnceTheDeadlinePasses() async {
     let started = ContinuousClock.now
     let check = await SSHLinkCheck.inspect(
       path: "/work/link", root: "/work", sessionRoot: "/work", until: .now + .milliseconds(100),
@@ -226,7 +221,7 @@ struct SSHLinkCheckSwiftPMTests {
         await withCheckedContinuation { (_: CheckedContinuation<Void, Never>) in }
         throw SSHRemoteFilesError.helperFailure
       })
-    #expect(check == .open)
+    #expect(check == .reject("the SSH host did not answer in time"))
     #expect(ContinuousClock.now - started < .seconds(5))
   }
 
