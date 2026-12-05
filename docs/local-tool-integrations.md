@@ -179,6 +179,12 @@ Send these intents in a version 1 local-control envelope with an explicit
   time. A focus change that advances the context generation makes a
   generation-checked request stale. Visible results without a socket request
   carry `replayable: false`, including actions that require confirmation.
+  The optional `scope` accepts only `"files"`. It returns only file rows for
+  the addressed pane's folder, as the palette's Files scope does: a local
+  terminal's working directory, otherwise the Files panel's indexed folder when
+  the addressed pane is the selected one.
+  Without `scope`, no file rows are returned and no folder is indexed. Forwarded
+  workspaces refuse `search.query`.
 
 Example `request` from a Split Right search result:
 

@@ -123,7 +123,7 @@ extension LocalControlEndpointTests {
         XCTFail("A stale replay must not run")
         return .succeeded(ActionDispatchReceipt(actionID: request.id))
       })
-    endpoint.reads.search = { _, _, _ in
+    endpoint.reads.search = { _, _, _, _ in
       [
         RootSearchRow(
           id: "action:pane.split_right", kind: .action, title: "Split Right", subtitle: nil,

@@ -1497,9 +1497,12 @@ def cmd_git_status(args: argparse.Namespace) -> None:
 def cmd_search(args: argparse.Namespace) -> None:
     sock = resolve_lc_socket(args)
     tab = normalize_handle(args.tab, "tab") if args.tab else "tab:active"
+    payload: dict[str, Any] = {"query": args.query, "limit": args.limit}
+    if args.scope:
+        payload["scope"] = args.scope
     resp = lc_call(
         sock,
-        {"kind": "search.query", "payload": {"query": args.query, "limit": args.limit}},
+        {"kind": "search.query", "payload": payload},
         address={"workspace_tab": tab},
         timeout=args.timeout,
     )
@@ -1789,6 +1792,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("search", parents=[common], help="Query Ibudo's command palette search")
     p.add_argument("query", help="Search string")
     p.add_argument("--limit", type=int, default=10)
+    p.add_argument("--scope", choices=["files"], help="Search only the addressed pane's folder (terminal cwd or Files panel folder)")
     p.add_argument("--tab", help="Workspace tab handle or selector (default: tab:active)")
     p.set_defaults(func=cmd_search)
 

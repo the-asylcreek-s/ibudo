@@ -92,6 +92,7 @@ scripts/ibudo.py actions --filter pane         # live catalog of allowlisted act
 scripts/ibudo.py ssh-profiles                  # SSH profiles + active SSH pane handles
 scripts/ibudo.py git-status --tab tab:active   # Git status for a local tab
 scripts/ibudo.py search "split"                # command palette search with replayable requests
+scripts/ibudo.py search "readme" --scope files # files of the addressed pane's folder (no files without --scope)
 scripts/ibudo.py settings-get terminal.profile.global.font_size
 ```
 

@@ -3,7 +3,8 @@ import IbudoCore
 
 public enum LocalControlReadPayload: Equatable, Sendable {
   case gitStatus
-  case searchQuery(query: String, limit: Int)
+  /// `scope` is a palette scope id; only `files` is accepted.
+  case searchQuery(query: String, limit: Int, scope: String?)
 
   static func decode(
     from decoder: Decoder, intent: LocalControlIntent, address: LocalControlAddress?
@@ -22,13 +23,21 @@ public enum LocalControlReadPayload: Equatable, Sendable {
       let container = try decoder.container(keyedBy: Keys.self)
       let payload = try container.decode([String: LocalControlJSONValue].self, forKey: .payload)
       guard address?.workspaceTab != nil, case .string(let query) = payload["query"],
-        query.utf8.count <= 512, payload.keys.allSatisfy({ $0 == "query" || $0 == "limit" }),
+        query.utf8.count <= 512,
+        payload.keys.allSatisfy({ ["query", "limit", "scope"].contains($0) }),
         case .number(let limit) = payload["limit"] ?? .number(20),
         (1...50).contains(limit), let count = Int(exactly: limit)
       else {
         throw LocalControlRequestError(code: .invalidRequest)
       }
-      return .searchQuery(query: query, limit: count)
+      var scope: String?
+      if let value = payload["scope"] {
+        guard case .string("files") = value else {
+          throw LocalControlRequestError(code: .invalidRequest)
+        }
+        scope = "files"
+      }
+      return .searchQuery(query: query, limit: count, scope: scope)
     default:
       return nil
     }

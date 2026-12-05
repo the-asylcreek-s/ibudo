@@ -586,6 +586,7 @@ targets:
           - LocalControlEndpointTests+Support.swift
           - LocalControlEndpointTests+TargetResolution.swift
           - LocalControlEndpointTests+TmuxLifecycle.swift
+          - LocalControlSearchScopeTests.swift
           - LocalPortScannerEnvironmentTests.swift
           - GitPanelViewTests.swift
           - GitPanelRemotePickerStateTests.swift
@@ -955,6 +956,7 @@ targets:
       - IbudoTests/LocalControlEndpointTests+Support.swift
       - IbudoTests/LocalControlEndpointTests+TargetResolution.swift
       - IbudoTests/LocalControlEndpointTests+TmuxLifecycle.swift
+      - IbudoTests/LocalControlSearchScopeTests.swift
       - IbudoTests/LocalPortScannerEnvironmentTests.swift
       - IbudoTests/NativeShortcutBridgeTests.swift
       - IbudoTests/RuntimeLaunchBootstrapBrowserTests.swift
