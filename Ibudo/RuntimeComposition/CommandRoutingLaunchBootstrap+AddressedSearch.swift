@@ -41,15 +41,19 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
   private func addressedFileSnapshot(
     _ context: ActionContextSnapshot, query: RootSearchQuery
   ) async -> (root: FileSearchRootIdentity, records: [FileSearchRecord])? {
-    guard let workspaceID = context.workspace?.id, let tabID = context.workspaceTab?.id,
-      let pane = context.selectedPane
+    guard let workspaceID = context.workspace?.id, let tabID = context.workspaceTab?.id
     else { return nil }
-
     let cached = inputs.fileSearchRuntimeStore.currentRootSearchSnapshot(for: tabID)
-    // Only the focused pane's folder is searched. A terminal has its own cwd; a preview or diff
-    // has the folder the Files panel shows for it.
-    guard pane.kind == .terminal, let cwd = pane.localCWD, pane.remoteCWD == nil else {
+    let pane: PaneContentID
+    let cwd: String
+    switch AddressedFileSource(context) {
+    case .none:
+      return nil
+    case .focusedPanel:
       return cached.flatMap { $0.records.isEmpty ? nil : ($0.root, $0.records) }
+    case .terminal(let id, let folder):
+      pane = id
+      cwd = folder
     }
 
     let root = try? FileTreePolicy.validateLocalAbsolutePath(cwd)
@@ -61,9 +65,29 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let index = await inputs.fileSearchIndexer(
       LocalFileSearchIndexRequest(
         workspaceID: workspaceID, workspaceTabID: tabID, rootPath: cwd,
-        sourcePaneContentID: pane.id,
+        sourcePaneContentID: pane,
         budget: FileSearchScannerBudget(maxRecordCount: 5_000, maxElapsedMilliseconds: 750)
       ))
     return index.rootIdentity.map { ($0, index.records) }
+  }
+}
+
+/// Where an addressed search looks: the addressed pane, never the last terminal.
+enum AddressedFileSource: Equatable {
+  case terminal(PaneContentID, cwd: String)
+  /// A preview or diff has the folder the Files panel shows, which is its own only while focused.
+  case focusedPanel
+  case none
+
+  init(_ context: ActionContextSnapshot) {
+    guard let pane = context.deliveryTargetPane ?? context.selectedPane else {
+      self = .none
+      return
+    }
+    if pane.kind == .terminal, let cwd = pane.localCWD, pane.remoteCWD == nil {
+      self = .terminal(pane.id, cwd: cwd)
+    } else {
+      self = pane.id == context.selectedPane?.id ? .focusedPanel : .none
+    }
   }
 }

@@ -82,6 +82,32 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(palette.flatRows.map(\.title), ["NeedleFile.swift"])
   }
 
+  /// A local-control `search` addressed to a pane fills `deliveryTargetPane` and never moves focus.
+  func testAddressedSearchLooksAtTheAddressedTerminalNotTheFocusedOne() {
+    var context = ActionContextSnapshot()
+    context.selectedPane = PaneActionContext(
+      id: "focused", index: 0, kind: .terminal, title: "A", localCWD: "/focused")
+    context.deliveryTargetPane = PaneActionContext(
+      id: "addressed", index: 1, kind: .terminal, title: "B", localCWD: "/addressed")
+
+    XCTAssertEqual(AddressedFileSource(context), .terminal("addressed", cwd: "/addressed"))
+  }
+
+  func testAddressedSSHPaneSearchesNoLocalFolderWhileALocalPaneIsFocused() {
+    var context = ActionContextSnapshot()
+    context.selectedPane = PaneActionContext(
+      id: "focused", index: 0, kind: .terminal, title: "A", localCWD: "/focused")
+    context.deliveryTargetPane = PaneActionContext(
+      id: "ssh", index: 1, kind: .sshTerminal, title: "SSH", remoteCWD: "/srv/app")
+
+    XCTAssertEqual(AddressedFileSource(context), .none)
+    context.deliveryTargetPane = PaneActionContext(
+      id: "focused-diff", index: 2, kind: .diff, title: "Diff")
+    XCTAssertEqual(AddressedFileSource(context), .none)
+    context.selectedPane = context.deliveryTargetPane
+    XCTAssertEqual(AddressedFileSource(context), .focusedPanel)
+  }
+
   func testPaletteBuildsTheFileIndexOnlyInTheFilesScope() async throws {
     let rootURL = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: rootURL) }
