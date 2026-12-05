@@ -121,7 +121,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
         context: runtime.currentActionContext()
       )
     }
-    await runner.waitUntilSuspended()
+    try await runner.waitUntilSuspended()
     XCTAssertTrue(coordinator.isPending(repositoryID))
 
     guard case .created(let replacementTabID) = runtime.workspaceTabStore.createTab() else {
@@ -180,7 +180,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
         context: runtime.currentActionContext()
       )
     }
-    await runner.waitUntilSuspended()
+    try await runner.waitUntilSuspended()
     let termination = runtime.applicationWillTerminate()
     let observeTermination = Task {
       await termination.value
@@ -348,22 +348,18 @@ private func branchLifecycleSnapshot(
 private actor SuspendedBranchMutationRunner: GitCommandRunning {
   private let runner = GitProcessCommandRunner()
   private var isSuspended = false
-  private var suspensionWaiters: [CheckedContinuation<Void, Never>] = []
   private var releaseContinuation: CheckedContinuation<Void, Never>?
 
   func run(_ request: GitCommandRequest) async -> GitCommandResult {
     if request.arguments.first == "switch" || request.arguments.first == "branch" {
       isSuspended = true
-      suspensionWaiters.forEach { $0.resume() }
-      suspensionWaiters.removeAll()
       await withCheckedContinuation { releaseContinuation = $0 }
     }
     return await runner.run(request)
   }
 
-  func waitUntilSuspended() async {
-    if isSuspended { return }
-    await withCheckedContinuation { suspensionWaiters.append($0) }
+  func waitUntilSuspended(file: StaticString = #filePath, line: UInt = #line) async throws {
+    try await waitForGitTest("branch mutation to suspend", file: file, line: line) { isSuspended }
   }
 
   func release() {

@@ -677,12 +677,12 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
     let paneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
 
-    await resolver.waitForRequestCount(1)
+    try await resolver.waitForRequestCount(1)
     XCTAssertNil(runtime.currentActionContext().repo)
     runtime.recordNvimTerminalContextProvider(
       localProvider(workingDirectory: secondRepo.path), for: paneID)
     let secondTask = Task { @MainActor in await runtime.reconcileGitFocusedRepoRuntime() }
-    await resolver.waitForRequestCount(2)
+    try await resolver.waitForRequestCount(2)
 
     await resolver.completeFirst(
       with: .resolved(
@@ -941,9 +941,11 @@ private actor DeferredGitFocusedResolver {
     }
   }
 
-  func waitForRequestCount(_ count: Int) async {
-    while pending.count < count {
-      await Task.yield()
+  func waitForRequestCount(
+    _ count: Int, file: StaticString = #filePath, line: UInt = #line
+  ) async throws {
+    try await waitForGitTest("\(count) resolve request(s)", file: file, line: line) {
+      pending.count >= count
     }
   }
 

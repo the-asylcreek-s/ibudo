@@ -88,7 +88,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let reconcile = Task { @MainActor in
       await runtime.reconcileGitFocusedRepoRuntime()
     }
-    await refresher.waitForRequestCount(1)
+    try await refresher.waitForRequestCount(1)
 
     let context = try resolvedContext(in: runtime)
     XCTAssertEqual(context.repoRoot, repoRoot)
@@ -130,7 +130,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let reconcile = Task { @MainActor in
       await runtime.reconcileGitFocusedRepoRuntime()
     }
-    await resolver.waitForDeferredRequest()
+    try await resolver.waitForDeferredRequest()
 
     let model = try focusedGitModel(in: runtime)
     XCTAssertTrue(model.isRetargeting)
@@ -451,11 +451,11 @@ extension RuntimeLaunchBootstrapGitContextTests {
     _ = await model.retargetAndResolve(gitTarget(localCWD: "/repo-one"))
     let traceStart = traceLines.lines.count
     model.refreshFromUserAction()
-    await gate.waitUntilSuspended()
+    try await gate.waitUntilSuspended()
 
     _ = await model.retargetAndResolve(gitTarget(localCWD: "/repo-two"))
     await gate.resume()
-    await gate.waitUntilCompleted()
+    try await gate.waitUntilCompleted()
 
     XCTAssertEqual(model.state.resolvedContext?.repoRoot, "/repo-two")
     XCTAssertEqual(model.activeRefreshSlices, [])
@@ -593,7 +593,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let reconcile = Task { @MainActor in
       await runtime.reconcileGitFocusedRepoRuntime()
     }
-    await refresher.waitForRequestCount(1)
+    try await refresher.waitForRequestCount(1)
     await refresher.completeFirst(
       with: snapshot(
         repoRoot: repoRoot,
@@ -617,7 +617,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       ),
       .succeeded(ActionDispatchReceipt(actionID: "git.stage_file"))
     )
-    await refresher.waitForRequestCount(1)
+    try await refresher.waitForRequestCount(1)
 
     let model = try focusedGitModel(in: runtime)
     XCTAssertTrue(model.activeRefreshSlices.isEmpty)
@@ -756,9 +756,9 @@ private actor DeferredGitRefreshResolution {
     await withCheckedContinuation { continuation = $0 }
   }
 
-  func waitUntilSuspended() async {
-    while continuation == nil {
-      await Task.yield()
+  func waitUntilSuspended(file: StaticString = #filePath, line: UInt = #line) async throws {
+    try await waitForGitTest("refresh resolution to suspend", file: file, line: line) {
+      continuation != nil
     }
   }
 
@@ -771,9 +771,9 @@ private actor DeferredGitRefreshResolution {
     completed = true
   }
 
-  func waitUntilCompleted() async {
-    while !completed {
-      await Task.yield()
+  func waitUntilCompleted(file: StaticString = #filePath, line: UInt = #line) async throws {
+    try await waitForGitTest("refresh resolution to complete", file: file, line: line) {
+      completed
     }
   }
 }
@@ -797,9 +797,9 @@ private actor SecondCallDeferredGitResolver {
     }
   }
 
-  func waitForDeferredRequest() async {
-    while deferredContinuation == nil {
-      await Task.yield()
+  func waitForDeferredRequest(file: StaticString = #filePath, line: UInt = #line) async throws {
+    try await waitForGitTest("the deferred resolve request", file: file, line: line) {
+      deferredContinuation != nil
     }
   }
 
@@ -831,9 +831,11 @@ private actor DeferredGitRefreshService {
     }
   }
 
-  func waitForRequestCount(_ count: Int) async {
-    while pending.count < count {
-      await Task.yield()
+  func waitForRequestCount(
+    _ count: Int, file: StaticString = #filePath, line: UInt = #line
+  ) async throws {
+    try await waitForGitTest("\(count) refresh request(s)", file: file, line: line) {
+      pending.count >= count
     }
   }
 

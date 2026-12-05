@@ -187,7 +187,6 @@ private enum SuspendedInitialPreflightWaitError: Error {
 private actor SuspendedLateNotificationPreflightObserver: GitStashPreflightObserving {
   private var count = 0
   private var suspended = false
-  private var waiters: [CheckedContinuation<Void, Never>] = []
   private var releaseContinuation: CheckedContinuation<Void, Never>?
 
   func observe(repoRoot _: String, requestID _: GitRequestID) async
@@ -196,8 +195,6 @@ private actor SuspendedLateNotificationPreflightObserver: GitStashPreflightObser
     count += 1
     if count == 3 {
       suspended = true
-      waiters.forEach { $0.resume() }
-      waiters = []
       await withCheckedContinuation { releaseContinuation = $0 }
     }
     return GitStashPreflightObservation(
@@ -209,9 +206,10 @@ private actor SuspendedLateNotificationPreflightObserver: GitStashPreflightObser
     )
   }
 
-  func waitUntilSuspended() async throws {
-    if suspended { return }
-    await withCheckedContinuation { waiters.append($0) }
+  func waitUntilSuspended(file: StaticString = #filePath, line: UInt = #line) async throws {
+    try await waitForGitTest("late notification preflight to suspend", file: file, line: line) {
+      suspended
+    }
   }
 
   func release() {
