@@ -11,11 +11,16 @@ enum TerminalLinkOpen {
   static let timeout: Duration = .seconds(10)
   private static let logger = Logger(subsystem: "com.ibudo.app", category: "TerminalLink")
 
-  /// The canonical path of an existing file or folder, nil when nothing is there.
-  static func canonicalPath(_ path: String) -> String? {
-    guard let resolved = realpath(path, nil) else { return nil }
-    defer { free(resolved) }
-    return String(cString: resolved)
+  /// Whether anything is at the path once symlinks are followed; a dangling link is not.
+  static func exists(_ path: String) -> Bool {
+    guard let resolved = realpath(path, nil) else { return false }
+    free(resolved)
+    return true
+  }
+
+  static func seconds(until deadline: ContinuousClock.Instant) -> TimeInterval {
+    let remaining = (deadline - .now).components
+    return max(0, Double(remaining.seconds) + Double(remaining.attoseconds) / 1e18)
   }
 
   /// A click has no UI to report a refused open to, so the reason goes to the log.
@@ -65,26 +70,23 @@ extension IbudoRuntime {
     else { return false }
     let isSSH = pane.kind == .sshTerminal
     guard isSSH || pane.kind == .terminal else { return false }
-    var link = rawPath
-    var cwd = isSSH ? terminal.remoteCWD : terminal.localCWD
+    let cwd = isSSH ? terminal.remoteCWD : terminal.localCWD
     if !isSSH {
       // Ghostty also matches text like `github.com/foo/bar`, so only a file that exists is a
-      // link; anything else keeps the opener it had before. The canonical path, with symlinks
-      // such as /tmp resolved, is what an already-open preview was opened under.
+      // link; anything else keeps the opener it had before. The path itself stays as written,
+      // symlinks included, so it names and matches previews opened from the Files tree.
       guard let path = TerminalLinkPath.resolve(rawPath, cwd: cwd, home: NSHomeDirectory())
       else {
         TerminalLinkOpen.logFailure("unresolved", pane: paneID)
         return true
       }
-      guard let canonical = TerminalLinkOpen.canonicalPath(path),
-        !localFilePreviewPathIsDirectory(canonical)
-      else { return false }
-      link = canonical
-      cwd = cwd.flatMap(TerminalLinkOpen.canonicalPath) ?? cwd
+      guard TerminalLinkOpen.exists(path), !localFilePreviewPathIsDirectory(path) else {
+        return false
+      }
     }
     guard
       let request = TerminalLinkOpen.request(
-        link: link, in: pane, tabID: tabID, cwd: cwd, home: isSSH ? nil : NSHomeDirectory(),
+        link: rawPath, in: pane, tabID: tabID, cwd: cwd, home: isSSH ? nil : NSHomeDirectory(),
         sshSessionID: terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: paneID)?.sessionID)
     else {
       TerminalLinkOpen.logFailure("unresolved", pane: paneID)
@@ -131,11 +133,13 @@ extension ForwardedWorkspaceGraph {
       return true
     }
     Task {
-      if pane.kind == .terminal, let rejection = await ownerRejection(of: request) {
+      // The stat and the open share one budget.
+      let deadline = ContinuousClock.now + TerminalLinkOpen.timeout
+      if pane.kind == .terminal, let rejection = await ownerRejection(of: request, until: deadline) {
         TerminalLinkOpen.logFailure(rejection, pane: paneID)
         return
       }
-      let failure = await openToolPreview(request, deadline: .now + TerminalLinkOpen.timeout)
+      let failure = await openToolPreview(request, deadline: deadline)
       TerminalLinkOpen.logFailure(failure, pane: paneID)
     }
     return true
@@ -144,11 +148,14 @@ extension ForwardedWorkspaceGraph {
   /// A click on the owner opens nothing for text that is no file, such as `github.com/foo/bar`.
   /// The owner's disk is only reachable through `files.stat`, so ask it before opening a pane.
   /// Other stat failures fall through to the preview, which shows them.
-  private func ownerRejection(of request: ServerToolOpenService.Request) async -> String? {
+  private func ownerRejection(
+    of request: ServerToolOpenService.Request, until deadline: ContinuousClock.Instant
+  ) async -> String? {
     guard handshake.info.methods.contains("files.stat") else { return nil }
     do {
       let stat = try await ServerFilesService(client: serviceClient).stat(
-        root: request.rootPath, path: request.path, identity: handshake.cursor.identity)
+        root: request.rootPath, path: request.path, identity: handshake.cursor.identity,
+        timeout: TerminalLinkOpen.seconds(until: deadline))
       return stat.kind == "directory" ? "the path is a directory on the owner" : nil
     } catch ServerServiceError.remote("not_found", _) {
       return "the path does not exist on the owner"
