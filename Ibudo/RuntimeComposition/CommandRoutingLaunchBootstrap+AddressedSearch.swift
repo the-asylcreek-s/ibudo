@@ -5,7 +5,8 @@ import IbudoServices
 
 extension CommandRoutingLaunchBootstrap.ControllerBuilder {
   func addressedSearch(
-    _ query: RootSearchQuery, capturedContext: ActionContextSnapshot, limit: Int
+    _ query: RootSearchQuery, capturedContext: ActionContextSnapshot, limit: Int,
+    scope: PaletteScope?
   ) async throws -> [RootSearchRow] {
     let captured = refreshedRemoteToolSearchContext(capturedContext)
     let context = RootSearchContext(
@@ -20,15 +21,19 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     // The palette cache cancels its previous preparation when the repository changes.
     let addressedBranchCache = CommandPaletteGitBranchCache()
     async let branches = addressedBranchCache.snapshot(for: branchInput)
-    let files = await addressedFileSnapshot(captured, query: query)
-    let snapshot = CommandPaletteRootSearchSnapshot(
+    // Indexed files only exist in the Files scope, so other searches never build the index.
+    let files =
+      scope?.kinds.contains(.file) == true
+      ? await addressedFileSnapshot(captured, query: query) : nil
+    var snapshot = CommandPaletteRootSearchSnapshot(
       query: query, context: context, nonFileRows: [], usage: usage,
       fileRoot: files?.root, fileRecords: files?.records ?? [])
+    snapshot.scope = scope
     let fileRows = try await CommandPaletteRootSearchEvaluator().fileRows(snapshot)
     let branchSnapshot = try await branches
     let sections = try await CommandPaletteRootSearchEvaluator.rank(
       query, rows: ready + (branchSnapshot?.candidates ?? []) + github + fileRows,
-      usage: usage, context: context, limit: limit
+      usage: usage, context: context, limit: limit, scope: scope
     )
     return CommandPaletteGitBranchCache.materialize(
       sections, snapshot: branchSnapshot, context: captured,

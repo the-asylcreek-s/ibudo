@@ -21,7 +21,18 @@ struct LocalControlReadSwiftPMTests {
     }
     #expect(
       try decode(#"{"kind":"search.query","payload":{"query":"readme"}}"#, address: address)
-        .readPayload == .searchQuery(query: "readme", limit: 20))
+        .readPayload == .searchQuery(query: "readme", limit: 20, scope: nil))
+    #expect(
+      try decode(
+        #"{"kind":"search.query","payload":{"query":"readme","scope":"files"}}"#, address: address
+      ).readPayload == .searchQuery(query: "readme", limit: 20, scope: "files"))
+    for scope in [#""branches""#, "5", "null"] {
+      #expect(throws: LocalControlRequestError.self) {
+        try decode(
+          #"{"kind":"search.query","payload":{"query":"readme","scope":\#(scope)}}"#,
+          address: address)
+      }
+    }
     #expect(throws: LocalControlRequestError.self) {
       try decode(#"{"kind":"search.query","payload":{"query":"readme"}}"#)
     }

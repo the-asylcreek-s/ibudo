@@ -4,7 +4,8 @@ import IbudoCore
 import IbudoServices
 
 typealias LocalControlPaletteSearch =
-  @MainActor (RootSearchQuery, ActionContextSnapshot, Int) async throws -> [RootSearchRow]
+  @MainActor (RootSearchQuery, ActionContextSnapshot, Int, PaletteScope?) async throws
+    -> [RootSearchRow]
 
 @MainActor
 final class LocalControlReads {
@@ -130,12 +131,13 @@ extension LocalControlEndpoint {
       case .gitStatus:
         let status = try await reads.gitStatus(context: context)
         return (gitStatusResponse(status, requestID: request.requestID, target: handles), handles)
-      case .searchQuery(let query, let limit):
+      case .searchQuery(let query, let limit, let scope):
         guard let search = reads.search else {
           return (.failure(requestID: request.requestID, code: .controlUnavailable), handles)
         }
         body = try await LocalControlReadProjection.searchResults(
-          search(RootSearchQuery(query), context, limit), registry: bridge.dispatcher.registry
+          search(RootSearchQuery(query), context, limit, scope.flatMap(PaletteScopes.scope(id:))),
+          registry: bridge.dispatcher.registry
         ) { actionID in
           bridge.replayAddress(
             for: actionID, target: target, appBootID: appBootID,
