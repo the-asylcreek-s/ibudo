@@ -400,11 +400,19 @@ final class FileTreeRuntimeModel {
     }
     traceLoadStarted(request)
     let result: LocalFileTreeListResult
-    if let remoteContext = target?.remoteContext {
+    let startedTarget = target
+    if let remoteContext = startedTarget?.remoteContext {
       result = await remoteLoader?(remoteContext, request)
         ?? RemoteFileTreeLoader.unavailable(request)
     } else {
       result = await loader(request)
+    }
+    // Focus can move to the same folder's preview or diff mid-read, which ends the read's
+    // authorisation with the old target. That is not a failure: ask again under the new one.
+    if startedTarget?.remoteContext != nil, target != startedTarget, accepts(identity),
+      case .unavailable = result.state
+    {
+      return await loadResult(directoryPath: directoryPath, forFileWatch: forFileWatch)
     }
     let accepted = apply(result, forFileWatch: forFileWatch)
     return FileTreeRuntimeLoadResult(

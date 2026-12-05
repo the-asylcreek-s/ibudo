@@ -114,6 +114,43 @@ final class RemoteFileTreeRuntimeTests: XCTestCase {
     XCTAssertNotEqual(model.state.rootContext?.remoteRootID, token)
   }
 
+  func testTheTreeIdentityKeepsOnlyOneSSHFolderOnOneSession() throws {
+    let base = target()
+    func differs(_ other: FileTreeRuntimeTarget, _ message: String) {
+      XCTAssertFalse(base.hasSameTreeIdentity(as: other), message)
+    }
+
+    var presentation = base
+    presentation.sourcePaneTitle = "Updated"
+    presentation.providerGeneration = 7
+    XCTAssertTrue(base.hasSameTreeIdentity(as: presentation))
+    XCTAssertFalse(base.hasSameRetargetIdentity(as: presentation), "authorisation stays strict")
+
+    var folder = base
+    folder.rootPath = "/elsewhere"
+    differs(folder, "another folder")
+    differs(target(helper: "redeployed"), "another helper session")
+    differs(target(), "another connection generation")
+    var host = base
+    host.launchIdentity = .testProfile(address: "other.invalid")
+    differs(host, "another host")
+    var local = base
+    local.remoteContext = nil
+    local.launchIdentity = nil
+    differs(local, "a local folder at the same path")
+
+    // Two SSH panes on the same host and folder are two trees.
+    var other = base
+    other.sourcePaneContentID = "other-ssh"
+    let remote = try XCTUnwrap(base.remoteContext)
+    other.remoteContext = TerminalContextTarget(
+      locality: .remote, paneContentID: "other-ssh", cwdSource: remote.cwdSource, path: remote.path,
+      remoteConnectionGeneration: remote.remoteConnectionGeneration,
+      remoteCapabilitySessionID: remote.remoteCapabilitySessionID, remoteSession: nil,
+      remoteTool: nil, registrationGeneration: nil, localToolInstanceID: nil)
+    differs(other, "another SSH pane")
+  }
+
   func testRemoteRootStillRetargetsWhenTheSourcePaneChanges() async throws {
     let model = FileTreeRuntimeModel(workspaceID: "workspace", workspaceTabID: "tab",
       loader: { _ in fatalError("No local load expected") }, traceRecorder: nil)

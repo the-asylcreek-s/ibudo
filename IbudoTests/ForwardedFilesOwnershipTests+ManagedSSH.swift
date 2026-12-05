@@ -121,6 +121,47 @@ extension ForwardedFilesOwnershipTests {
     }
   }
 
+  func testForwardedListingInFlightWhenFocusMovesToThePreviewStillLands() async throws {
+    let root = "/repo"
+    let (owner, ssh, _) = try nestedToolOwner(reportsCWD: true, previewRoot: root)
+    await ssh.reportFileSearchCWD(root)
+    await ssh.allowCapturedFileReads(root: root)
+    let (_, graph) = try await makeRuntime(
+      owner: owner, methods: Self.fileMethods.union(CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods))
+    let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
+    try await waitForFiles {
+      graph.liveSSHContext(paneID: "nested-pane", tabID: tabID)?.remoteCWD?.path == root
+    }
+    _ = graph.claimFocus("nested-pane", in: tabID)
+    await ssh.holdTreeList(root: root)
+    addTeardownBlock { await ssh.resumeFileSearch() }
+    guard case .succeeded = graph.dispatch(.init(id: "workspace_tab.toggle_files_sidebar")) else {
+      return XCTFail("Could not open Files")
+    }
+    for _ in 0..<200 {
+      if await ssh.isFileSearchPaused { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let reading = await ssh.isFileSearchPaused
+    XCTAssertTrue(reading)
+
+    // The listing began under the SSH pane; focus moves to its preview before it returns.
+    _ = graph.claimFocus("ssh-preview", in: tabID)
+    graph.files.tree.reconcile()
+    try await Task.sleep(for: .milliseconds(100))
+    await ssh.resumeFileSearch()
+
+    try await waitForFiles {
+      FileTreePanelModel(presentation: graph.files.tree.presentation()).visibleRows.map(\.entry.name)
+        == ["notes.txt"]
+    }
+    let state = graph.files.tree.presentation().state
+    guard case .loaded = state.directoryState else {
+      return XCTFail("The root must end up listed, got \(state.directoryState)")
+    }
+    XCTAssertTrue(state.refreshFailures.isEmpty)
+  }
+
   func testRestoredOwnerSSHPreviewRetriesAfterReadFinishesInHiddenTab() async throws {
     let (owner, ssh, _) = try nestedToolOwner(
       reportsCWD: true, previewRoot: "/repo", initialOtherTab: true)

@@ -364,21 +364,41 @@ final class FileTreeFocusedPaneFolderTests: XCTestCase {
   }
 
   @MainActor
-  private final class ListCounter {
+  private final class ReadGate {
     private(set) var count = 0
-    func hit() { count += 1 }
+    var holdNext = false
+    var focusMoved = false
+    private var continuation: CheckedContinuation<Void, Never>?
+    var isHolding: Bool { continuation != nil }
+
+    /// Mirrors the owner's read authorisation: a read begun for the SSH pane is refused once
+    /// focus has left that pane.
+    func read() async throws {
+      count += 1
+      let begunBeforeTheMove = !focusMoved
+      if holdNext {
+        holdNext = false
+        await withCheckedContinuation { continuation = $0 }
+      }
+      if begunBeforeTheMove && focusMoved { throw SSHRemoteFilesError.staleContext }
+    }
+
+    func release() {
+      continuation?.resume()
+      continuation = nil
+    }
   }
 
   private struct SSHFolderFixture {
     let store: FileTreeRuntimeStore
-    let counter: ListCounter
+    let counter: ReadGate
     let terminal: TerminalLikeActionContext
     let records: [PaneContentRecord]
   }
 
   /// An SSH pane at `/work` with a remote preview and an SSH diff rooted at the same folder.
   private func sshFolderFixture(previewRoot: String = "/work") throws -> SSHFolderFixture {
-    let counter = ListCounter()
+    let counter = ReadGate()
     let preview = PaneContentRecord(
       id: "preview", displayIndex: 3, kind: .filePreview,
       filePreviewContext: FilePreviewPaneContext(
@@ -399,7 +419,7 @@ final class FileTreeFocusedPaneFolderTests: XCTestCase {
     store.configureRemote(
       loader: { target, request in
         await RemoteFileTreeLoader.list(target: target, request: request) { _, _ in
-          await counter.hit()
+          try await counter.read()
           return .list([.init(name: "src", kind: .directory, size: 0)])
         }
       },
@@ -463,6 +483,43 @@ final class FileTreeFocusedPaneFolderTests: XCTestCase {
       actionID: "file_tree.refresh", rootPath: "/work", remoteRootID: token)
     guard case .unavailable = store.refresh(refresh, context: context(selected: sshPane(redeployed), last: redeployed))
     else { return XCTFail("Another SSH session must not act on the tree") }
+  }
+
+  func testAReadInFlightWhenFocusMovesWithinTheFolderStillLands() async throws {
+    for inFolder in [false, true] {
+      let fixture = try sshFolderFixture()
+      let store = fixture.store
+      let gate = fixture.counter
+      let atSSH = context(selected: sshPane(fixture.terminal), last: fixture.terminal)
+      let atPreview = context(selected: pane(fixture.records[0]), last: fixture.terminal)
+      let pending: Task<Void, Never>
+      if inFolder {
+        await reconcile(store, atSSH)
+        let model = try XCTUnwrap(store.model(for: tabID))
+        guard case .loaded(let listing, _) = model.state.directoryState, let entry = listing.entries.first
+        else { return XCTFail("Expected the root listing") }
+        model.toggleExpansion(entry.id)
+        gate.holdNext = true
+        pending = Task { await model.loadOpenedDirectory(path: "/work/src") }
+      } else {
+        gate.holdNext = true
+        pending = Task { await reconcile(store, atSSH) }
+      }
+      while !gate.isHolding { await Task.yield() }
+      gate.focusMoved = true
+      await reconcile(store, atPreview)
+      gate.release()
+      await pending.value
+
+      let state = try XCTUnwrap(store.model(for: tabID)).state
+      if case .loaded = state.directoryState {} else {
+        XCTFail("The root must end up listed, got \(state.directoryState) (inFolder: \(inFolder))")
+      }
+      XCTAssertTrue(state.refreshFailures.isEmpty, "no failure badge (inFolder: \(inFolder))")
+      if inFolder, case .loaded? = state.directoryStates["/work/src"] {} else if inFolder {
+        XCTFail("The folder must end up listed, got \(String(describing: state.directoryStates["/work/src"]))")
+      }
+    }
   }
 
   func testAnotherSSHFolderOrANewSessionStillRetargets() async throws {
