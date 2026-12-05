@@ -197,7 +197,7 @@ struct LocalControlEndpoint {
     else { return nil }
     switch intent {
     case .appPing, .appIdentify, .appCapabilities, .actionsList, .operationStatus,
-      .contextCurrent, .layoutGet, .settingsGet, .composerDraftGet:
+      .contextCurrent, .layoutGet, .settingsGet, .composerDraftGet, .searchQuery:
       return nil
     default:
       return .localControlDispatchResponse(

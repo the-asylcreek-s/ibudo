@@ -7,10 +7,16 @@ typealias LocalControlPaletteSearch =
   @MainActor (RootSearchQuery, ActionContextSnapshot, Int, PaletteScope?) async throws
     -> [RootSearchRow]
 
+/// The palette's forwarded search, read through the graph's owner.
+typealias LocalControlForwardedSearch =
+  @MainActor (RootSearchQuery, ForwardedWorkspaceGraph, ActionContextSnapshot, Int, PaletteScope?)
+  async -> [RootSearchRow]
+
 @MainActor
 final class LocalControlReads {
   weak var gitStore: GitFocusedRepoRuntimeStore?
   var search: LocalControlPaletteSearch?
+  var forwardedSearch: LocalControlForwardedSearch?
   private let localGit = GitRepositoryRefreshService(repositoryStore: GitRepositoryStore())
 
   /// A control request addresses a pane, which need not be the focused one.
@@ -152,12 +158,20 @@ extension LocalControlEndpoint {
         let status = try await reads.gitStatus(context: context)
         return (gitStatusResponse(status, requestID: request.requestID, target: handles), handles)
       case .searchQuery(let query, let limit, let scope):
-        guard let search = reads.search else {
+        let paletteScope = scope.flatMap(PaletteScopes.scope(id:))
+        let rows: [RootSearchRow]
+        if case .forwarded(let graph) = RemoteServersRuntime.actionTarget {
+          guard let forwardedSearch = reads.forwardedSearch else {
+            return (.failure(requestID: request.requestID, code: .controlUnavailable), handles)
+          }
+          rows = await forwardedSearch(RootSearchQuery(query), graph, context, limit, paletteScope)
+        } else if let search = reads.search {
+          rows = try await search(RootSearchQuery(query), context, limit, paletteScope)
+        } else {
           return (.failure(requestID: request.requestID, code: .controlUnavailable), handles)
         }
-        body = try await LocalControlReadProjection.searchResults(
-          search(RootSearchQuery(query), context, limit, scope.flatMap(PaletteScopes.scope(id:))),
-          registry: bridge.dispatcher.registry
+        body = LocalControlReadProjection.searchResults(
+          rows, registry: bridge.dispatcher.registry
         ) { actionID in
           bridge.replayAddress(
             for: actionID, target: target, appBootID: appBootID,
