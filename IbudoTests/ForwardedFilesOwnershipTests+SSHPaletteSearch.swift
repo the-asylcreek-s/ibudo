@@ -15,7 +15,7 @@ import XCTest
 extension ForwardedFilesOwnershipTests {
   private static let unavailableNote = "File search is unavailable for this remote folder."
 
-  private func sshGitOwner() throws -> (FilesOwnerFixture, OwnerPaneService) {
+  func sshGitOwner() throws -> (FilesOwnerFixture, OwnerPaneService) {
     let identity = ServerIdentity(serverID: "remote-owner", epoch: "remote-epoch")
     let connection = ServerSSHGitConnection(
       resource: OwnerPaneService.persistedResource(owner: identity), sessionID: OwnerPaneService.helperID)
@@ -26,7 +26,9 @@ extension ForwardedFilesOwnershipTests {
 
   /// A viewer showing the owner's SSH workspace with the SSH diff pane focused. The terminal
   /// has moved to `/srv/next`, so only the diff pane names `/repo`.
-  private func viewerWithFocusedSSHDiff() async throws -> (
+  func viewerWithFocusedSSHDiff(
+    localControlEndpointFactory: LocalControlEndpointFactory? = nil
+  ) async throws -> (
     FilesOwnerFixture, OwnerPaneService, IbudoRuntime, ForwardedWorkspaceGraph
   ) {
     let (owner, ssh) = try sshGitOwner()
@@ -34,7 +36,8 @@ extension ForwardedFilesOwnershipTests {
     let (viewer, graph) = try await makeRuntime(
       owner: owner,
       methods: ForwardedGitRuntime.requiredMethods.union(["ssh.git.capabilities"])
-        .union(CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods).union(Self.fileMethods))
+        .union(CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods).union(Self.fileMethods),
+      localControlEndpointFactory: localControlEndpointFactory)
     let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
     let git = try XCTUnwrap(graph.git)
     assertSSHDiffAction(graph.dispatch(.init(id: "workspace_tab.toggle_git_sidebar")))

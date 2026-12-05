@@ -70,6 +70,9 @@ extension CommandRoutingLaunchBootstrap {
       )
     )
     localControlReads?.search = builder.addressedSearch
+    localControlReads?.forwardedSearch = {
+      await builder.addressedForwardedSearch($0, graph: $1, addressed: $2, limit: $3, scope: $4)
+    }
     let controller = builder.makeController()
     CommandPaletteNumberHints.configureShared(
       delayMilliseconds: (dependencies.inputs.core.configuration?.config ?? .defaults).keymap

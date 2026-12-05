@@ -851,7 +851,8 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     remoteAdapter: any TerminalRuntimeAdapter = RecordingClosePolicyTerminalRuntimeAdapter(),
     postDispatchObserver: ActionPostDispatchObserver? = nil,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
-    confirmPaletteAction: @escaping @MainActor (ActionConfirmationPrompt) -> Bool = { _ in false }
+    confirmPaletteAction: @escaping @MainActor (ActionConfirmationPrompt) -> Bool = { _ in false },
+    localControlEndpointFactory: LocalControlEndpointFactory? = nil
   ) async throws -> (IbudoRuntime, ForwardedWorkspaceGraph) {
     let processState = FilesFixtureProcessState()
     let testName = name
@@ -867,7 +868,8 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
       sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
       sshService: ServerSSHService(client: localClient),
       postDispatchObserver: postDispatchObserver,
-      terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
+      terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() },
+      localControlEndpointFactory: localControlEndpointFactory)
     let runtime = RemoteServersRuntime(client: localClient) { _, epoch in
       let (owner, methods) = reconnect.flatMap {
         $0.owner.identity.epoch == epoch ? $0 : nil

@@ -417,12 +417,15 @@ final class ForwardedFilesTree {
     }
   }
 
+  /// `retryingFailedScan` is for callers with no palette session to retire a failed scan, such as
+  /// local control: a scan that failed or was unavailable is dropped, so the owner is asked again.
   func index(
-    for tabID: WorkspaceTabID, paletteSessionID: Int? = nil
+    for tabID: WorkspaceTabID, paletteSessionID: Int? = nil, retryingFailedScan: Bool = false
   ) async -> LocalFileSearchIndexResult? {
     guard !Task.isCancelled, graph?.files.supports(ForwardedFilesRuntime.searchMethods) == true,
       let target, target.workspaceTabID == tabID, target.remoteContext == nil
     else { return nil }
+    if retryingFailedScan, scan?.searchFailed == true { invalidateSearchResults() }
     if let paletteSessionID, lastPaletteSearchSession != paletteSessionID {
       if case .failed? = scan?.status {
         invalidateSearchResults()
@@ -539,5 +542,15 @@ final class ForwardedFilesTree {
     else { return .unavailable(ForwardedFilesRuntime.unavailable) }
     return external.copy(
       request.actionID == "file_tree.copy_path" ? path : relative, actionID: request.actionID)
+  }
+}
+
+extension LocalFileSearchIndexResult {
+  /// The owner scan did not produce an index to search.
+  var searchFailed: Bool {
+    switch status {
+    case .failed, .unavailable: true
+    default: false
+    }
   }
 }
