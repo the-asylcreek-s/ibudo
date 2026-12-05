@@ -755,7 +755,7 @@ final class FileTreeRuntimeStore {
     workspaceID: WorkspaceID,
     workspaceTabID: WorkspaceTabID
   ) -> Resolution {
-    guard let selected = context.selectedPane else { return .unavailable(.noTerminalContext) }
+    guard let selected = context.selectedPane else { return .unavailable(.noFolder) }
     if let preview = remotePreviewLocation(selected.id) {
       guard let pane = remoteSourceContext(preview.sourcePaneContentID) else {
         return .unavailable(.remoteUnavailable)

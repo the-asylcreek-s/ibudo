@@ -230,11 +230,9 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       rootPath: fileSnapshot.map { ($0.root.rootPath as NSString).abbreviatingWithTildeInPath })
   }
 
+  /// Only the focused pane decides; an SSH pane that was merely the last terminal does not.
   func isSSHFileSearchContext(_ context: ActionContextSnapshot) -> Bool {
-    context.selectedPane?.kind == .sshTerminal
-      || context.keyboardOwnerPane?.kind == .sshTerminal
-      || context.lastTerminalLikePane?.resolvedTerminalContext?.paneKind == .sshTerminal
-      || context.lastTerminalLikePane?.remoteCWD != nil
+    context.selectedPane?.kind == .sshTerminal || context.keyboardOwnerPane?.kind == .sshTerminal
   }
 
   private func paletteFileSearchTabID(_ context: ActionContextSnapshot) -> WorkspaceTabID? {

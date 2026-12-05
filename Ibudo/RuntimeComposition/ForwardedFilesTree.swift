@@ -70,9 +70,10 @@ final class ForwardedFilesTree {
     guard let tab = graph.workspaceStore.selectedTabStore.selectedTab,
       let tabID = context.workspaceTab?.id, tabID == tab.id,
       let workspaceID = context.workspace?.id,
-      workspaceID == graph.workspaceStore.selectedWorkspaceID,
-      let selected = tab.paneContents.first(where: { $0.id == context.selectedPane?.id })
+      workspaceID == graph.workspaceStore.selectedWorkspaceID
     else { return .unavailable(.noTerminalContext) }
+    guard let selected = tab.paneContents.first(where: { $0.id == context.selectedPane?.id })
+    else { return .unavailable(.noFolder) }
     switch FocusedPaneFolder.resolve(selected) {
     case .terminal:
       return localTerminalTarget(

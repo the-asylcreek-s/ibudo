@@ -71,6 +71,16 @@ extension ForwardedFilesOwnershipTests {
     try await waitForFiles { graph.files.tree.presentation().state.rootContext?.rootPath == "/repo" }
   }
 
+  func testNoSelectedPaneIsAnEmptyFolderNotAMissingTerminal() async throws {
+    let graph = try await openFocusedPaneFixture()
+    var context = graph.actionContext(focusedWindowID: "main-window")
+    context.selectedPane = nil
+
+    guard case .unavailable(let reason) = ForwardedFilesTree.resolveRoot(graph: graph, context: context)
+    else { return XCTFail("Expected no root") }
+    XCTAssertEqual(reason, .noFolder)
+  }
+
   /// The reported bug: an SSH pane is the last terminal, then an owner-local preview is focused.
   func testOwnerLocalPreviewShowsItsRootWhenAnSSHPaneIsTheLastTerminal() async throws {
     let (owner, _, _) = try nestedToolOwner(extraMutations: 1)

@@ -47,6 +47,41 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(palette.renderModel.feedback, "File search is unavailable in this SSH pane.")
   }
 
+  func testPaletteSearchesLocalFilesWhenALocalPaneIsFocusedAfterAnSSHPane() async throws {
+    let rootURL = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: rootURL) }
+    try Data().write(to: rootURL.appendingPathComponent("NeedleFile.swift"))
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in })
+    let context = runtime.currentActionContext()
+    let tabID = try XCTUnwrap(context.workspaceTab?.id)
+    let paneID = try XCTUnwrap(context.lastTerminalLikePane?.id ?? context.selectedPane?.id)
+    let root = try FileTreeRootContext(
+      workspaceID: XCTUnwrap(context.workspace?.id), workspaceTabID: tabID,
+      rootPath: rootURL.path, sourcePaneContentID: paneID)
+    await runtime.fileSearchRuntimeStore.reconcileSelectedTab(
+      context: context, fileTreePanelState: FileTreePanelState(rootContext: root),
+      liveTabIDs: [tabID])
+    let snapshot = await waitForCommandPaletteFileSearchSnapshot(runtime: runtime, tabID: tabID)
+    XCTAssertNotNil(snapshot)
+
+    // The SSH pane is still the last terminal, but a local diff is focused.
+    var diffContext = context
+    diffContext.selectedPane = PaneActionContext(
+      id: "diff-pane", index: 1, kind: .diff, title: "Diff")
+    diffContext.lastTerminalLikePane = TerminalLikeActionContext(
+      id: paneID, remoteCWD: "/home/dev/project")
+    let palette = runtime.commandPaletteController
+    palette.open(context: diffContext, scope: PaletteScopes.scope(id: "files"))
+    palette.updateQuery("NeedleFile")
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertEqual(palette.flatRows.map(\.title), ["NeedleFile.swift"])
+  }
+
   func testPaletteBuildsTheFileIndexOnlyInTheFilesScope() async throws {
     let rootURL = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: rootURL) }

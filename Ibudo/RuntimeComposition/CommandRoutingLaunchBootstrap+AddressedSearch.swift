@@ -42,14 +42,18 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     _ context: ActionContextSnapshot, query: RootSearchQuery
   ) async -> (root: FileSearchRootIdentity, records: [FileSearchRecord])? {
     guard let workspaceID = context.workspace?.id, let tabID = context.workspaceTab?.id,
-      let pane = context.lastTerminalLikePane, let cwd = pane.localCWD, pane.remoteCWD == nil
+      let pane = context.selectedPane
     else { return nil }
 
+    let cached = inputs.fileSearchRuntimeStore.currentRootSearchSnapshot(for: tabID)
+    // Only the focused pane's folder is searched. A terminal has its own cwd; a preview or diff
+    // has the folder the Files panel shows for it.
+    guard pane.kind == .terminal, let cwd = pane.localCWD, pane.remoteCWD == nil else {
+      return cached.flatMap { $0.records.isEmpty ? nil : ($0.root, $0.records) }
+    }
+
     let root = try? FileTreePolicy.validateLocalAbsolutePath(cwd)
-    if let cached = inputs.fileSearchRuntimeStore.currentRootSearchSnapshot(for: tabID),
-      cached.root.rootPath == root, cached.root.sourcePaneContentID == pane.id,
-      !cached.records.isEmpty
-    {
+    if let cached, cached.root.rootPath == root, !cached.records.isEmpty {
       return (cached.root, cached.records)
     }
 

@@ -145,6 +145,15 @@ final class FileTreeFocusedPaneFolderTests: XCTestCase {
     XCTAssertEqual(model.state.directoryState, .unavailable(.noFolder))
   }
 
+  func testNoSelectedPaneIsEmptyNotMissingATerminal() async throws {
+    let store = makeStore(records: [])
+
+    await reconcile(store, context(selected: nil, last: terminal("terminal", cwd: "/work")))
+
+    let model = try XCTUnwrap(store.model(for: tabID))
+    XCTAssertEqual(model.state.directoryState, .unavailable(.noFolder))
+  }
+
   func testTerminalKeepsItsWorkingDirectory() async throws {
     let store = makeStore()
     let terminal = terminal("terminal", cwd: "/work")
