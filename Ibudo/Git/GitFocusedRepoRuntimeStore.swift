@@ -196,15 +196,7 @@ final class GitFocusedRepoRuntimeStore {
       let model = models[tabID],
       sourceActionContext(context, matches: model),
       let resolved = model.state.resolvedContext,
-      let receipt = try? GitSidebarRefreshReceipt(
-        workspaceID: resolved.workspaceID,
-        workspaceTabID: resolved.workspaceTabID,
-        sourcePaneContentID: resolved.sourcePaneContentID,
-        resolvedContextGeneration: resolved.contextGeneration,
-        terminalProviderGeneration: resolved.terminalProviderGeneration,
-        repositoryID: resolved.repositoryID,
-        repoRoot: resolved.repoRoot
-      )
+      let receipt = model.sidebarReceipt(for: resolved)
     else {
       return nil
     }

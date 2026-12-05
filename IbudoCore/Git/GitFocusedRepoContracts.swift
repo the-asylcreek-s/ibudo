@@ -61,6 +61,11 @@ public struct GitFocusedRepoTarget: Sendable, Codable, Equatable {
   }
 }
 
+extension GitFocusedRepoContext {
+  /// A local target is the folder, whichever pane shows it; a remote one belongs to its pane.
+  public var belongsToSourcePane: Bool { repositoryID.endpoint != .local }
+}
+
 public struct GitFocusedRepoContext: Sendable, Codable, Equatable {
   public let workspaceID: WorkspaceID
   public let workspaceTabID: WorkspaceTabID

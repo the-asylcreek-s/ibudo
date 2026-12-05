@@ -34,7 +34,7 @@ enum ActivityLaunchRecorder {
   static func isRemoteGit(_ context: ActionContextSnapshot, actionID: ActionID?) -> Bool {
     guard actionID?.rawValue.hasPrefix("git.") == true else { return false }
     if case .ssh = context.repo?.repositoryID.endpoint { return true }
-    return context.lastTerminalLikePane?.resolvedTerminalContext?.paneKind == .sshTerminal
+    return context.selectedPane?.resolvedTerminalContext?.paneKind == .sshTerminal
   }
 
   private static func isGitRemoteAction(_ actionID: ActionID) -> Bool {

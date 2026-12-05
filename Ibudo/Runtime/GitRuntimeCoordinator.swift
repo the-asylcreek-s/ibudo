@@ -806,12 +806,14 @@ final class GitRuntimeCoordinator {
     actionContext: ActionContextSnapshot,
     resolvedContext: GitFocusedRepoContext?
   ) -> ActivityEventContext {
-    let pane = actionContext.selectedPane
+    // The kind is only known for the selected pane; a remote diff's source is another pane.
+    let paneID = resolvedContext?.sourcePaneContentID ?? actionContext.selectedPane?.id
+    let paneKind = actionContext.selectedPane?.id == paneID ? actionContext.selectedPane?.kind : nil
     return ActivityEventContext(
       workspaceID: resolvedContext?.workspaceID ?? actionContext.workspace?.id,
       workspaceTabID: resolvedContext?.workspaceTabID ?? actionContext.workspaceTab?.id,
-      paneID: resolvedContext?.sourcePaneContentID ?? pane?.id,
-      paneKind: pane?.kind,
+      paneID: paneID,
+      paneKind: paneKind,
       scopeType: .panel,
       scopeID: PanelModeID.git.rawValue
     )

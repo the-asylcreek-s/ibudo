@@ -12,13 +12,15 @@ extension GitFocusedRepoTarget {
   /// A local folder is the same target whichever pane shows it; a remote one belongs to its pane.
   /// The same pane with a new provider generation is still a new target.
   func hasSameRetargetIdentity(as other: GitFocusedRepoTarget) -> Bool {
+    let isLocal = endpoint == nil || endpoint == .local
     guard endpoint == other.endpoint, executionID == other.executionID,
       workspaceID == other.workspaceID, workspaceTabID == other.workspaceTabID,
       localCWD == other.localCWD
+        || (isLocal
+          && FileTreeRuntimeStore.canonicalFolderPath(localCWD)
+            == FileTreeRuntimeStore.canonicalFolderPath(other.localCWD))
     else { return false }
-    guard sourcePaneContentID == other.sourcePaneContentID else {
-      return endpoint == nil || endpoint == .local
-    }
+    guard sourcePaneContentID == other.sourcePaneContentID else { return isLocal }
     return cwdSource.matchesGitDirectorySource(other.cwdSource)
       && terminalProviderGeneration == other.terminalProviderGeneration
   }

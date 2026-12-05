@@ -94,13 +94,14 @@ struct GitSidebarDiffPresentationIdentity: Hashable {
 struct GitSidebarDiffRevision: Hashable {
   let presentation: GitSidebarDiffPresentationIdentity
   var repositoryID: GitRepositoryID { presentation.repositoryID }
-  let source: PaneContentID
+  /// Nil for a local target, which is the folder whichever pane shows it.
+  let source: PaneContentID?
   let generation: Int
   let updatedAt: Date
 
   init(_ context: GitFocusedRepoContext) {
     presentation = GitSidebarDiffPresentationIdentity(context)
-    source = context.sourcePaneContentID
+    source = context.belongsToSourcePane ? context.sourcePaneContentID : nil
     generation = context.contextGeneration
     updatedAt = context.snapshot?.cacheFreshness?.updatedAt ?? context.resolvedAt
   }
@@ -143,7 +144,7 @@ final class GitSidebarDiffState {
     selectedPath: String? = nil, loadStatistics: Bool = true,
     preservePresentationAcrossGenerations: Bool = false) async {
     let sameOwner = context?.repositoryID == next?.repositoryID
-      && context?.sourcePaneContentID == next?.sourcePaneContentID
+      && context.map { GitSidebarDiffRevision($0).source } == next.map { GitSidebarDiffRevision($0).source }
       && (preservePresentationAcrossGenerations || context?.contextGeneration == next?.contextGeneration)
     let samePresentation = context.map(GitSidebarDiffPresentationIdentity.init)
       == next.map(GitSidebarDiffPresentationIdentity.init)
@@ -636,7 +637,7 @@ final class GitSidebarDiffState {
         let result = try await perform(context, entry.snapshot, entry.action)
         guard let self, self.activeConflictActionID == entry.id else { return }
         guard let current = self.context, current.repositoryID == owner.repositoryID,
-          current.sourcePaneContentID == owner.source, current.contextGeneration == owner.generation
+          GitSidebarDiffRevision(current).source == owner.source, current.contextGeneration == owner.generation
         else { return }
         try self.conflictQueue.completeFirst(result: result)
         self.conflicts[entry.path] = result
@@ -651,7 +652,7 @@ final class GitSidebarDiffState {
         self.activeConflictActionID = nil
         self.conflictQueue.remove(path: entry.path)
         guard let current = self.context, current.repositoryID == owner.repositoryID,
-          current.sourcePaneContentID == owner.source, current.contextGeneration == owner.generation
+          GitSidebarDiffRevision(current).source == owner.source, current.contextGeneration == owner.generation
         else { return }
         self.conflictActionFailures[entry.path] = error.localizedDescription
         self.tasks.removeValue(forKey: entry.path)?.cancel()

@@ -54,6 +54,8 @@ final class GitFocusedRepoRuntimeModel {
   @ObservationIgnored var target: GitFocusedRepoTarget?
   @ObservationIgnored private var currentRequestID: GitRequestID?
   @ObservationIgnored var contextGeneration = 0
+  /// The pane that started the current target (see `sidebarReceipt(for:)`).
+  @ObservationIgnored var receiptOrigin: (pane: PaneContentID, providerGeneration: UInt64?)?
   @ObservationIgnored private var commitDraftsByRepository: [GitRepositoryID: String] = [:]
   @ObservationIgnored private var selectedTabsByRepository:
     [GitRepositoryID: GitFocusedRepoPanelTab] = [:]
@@ -303,6 +305,7 @@ final class GitFocusedRepoRuntimeModel {
     #endif
     let previousRepositoryID = state.resolvedContext?.repositoryID
     self.target = target
+    receiptOrigin = (target.sourcePaneContentID, target.terminalProviderGeneration)
     contextGeneration += 1
     detachBranchProjection()
     mutationCoordinator.reset()
@@ -763,15 +766,7 @@ final class GitFocusedRepoRuntimeModel {
       operationFamily: mutation.operationFamily
     )
     if let coordinatedRefresh {
-      let receipt = try? GitSidebarRefreshReceipt(
-        workspaceID: mutation.context.workspaceID,
-        workspaceTabID: mutation.context.workspaceTabID,
-        sourcePaneContentID: mutation.context.sourcePaneContentID,
-        resolvedContextGeneration: mutation.context.contextGeneration,
-        terminalProviderGeneration: mutation.context.terminalProviderGeneration,
-        repositoryID: mutation.context.repositoryID,
-        repoRoot: mutation.context.repoRoot
-      )
+      let receipt = sidebarReceipt(for: mutation.context)
       let acceptance = await coordinatedRefresh(
         mutation.context.repositoryID, effect, receipt, { _ in })
       if !acceptance.accepted, acceptance != .superseded {
@@ -809,13 +804,23 @@ final class GitFocusedRepoRuntimeModel {
 
   func matches(_ receipt: GitSidebarRefreshReceipt) -> Bool {
     guard let context = state.resolvedContext else { return false }
-    return receipt.workspaceID == context.workspaceID
-      && receipt.workspaceTabID == context.workspaceTabID
-      && receipt.sourcePaneContentID == context.sourcePaneContentID
-      && receipt.resolvedContextGeneration == context.contextGeneration
-      && receipt.terminalProviderGeneration == context.terminalProviderGeneration
-      && receipt.repositoryID == context.repositoryID
-      && receipt.repoRoot == context.repoRoot
+    return sidebarReceipt(for: context) == receipt
+  }
+
+  /// A local target is the folder, whichever pane shows it, so its receipts keep the pane that
+  /// started the target. Focus moving between panes of the folder is not a new consumer.
+  func sidebarReceipt(for context: GitFocusedRepoContext) -> GitSidebarRefreshReceipt? {
+    let origin = context.belongsToSourcePane ? nil : receiptOrigin
+    return try? GitSidebarRefreshReceipt(
+      workspaceID: context.workspaceID,
+      workspaceTabID: context.workspaceTabID,
+      sourcePaneContentID: origin?.pane ?? context.sourcePaneContentID,
+      resolvedContextGeneration: context.contextGeneration,
+      terminalProviderGeneration: origin == nil
+        ? context.terminalProviderGeneration : origin?.providerGeneration,
+      repositoryID: context.repositoryID,
+      repoRoot: context.repoRoot
+    )
   }
 
   func publishCoordinatedRefresh(
@@ -853,16 +858,7 @@ final class GitFocusedRepoRuntimeModel {
     let receipt: GitSidebarRefreshReceipt
     if let originatingReceipt {
       receipt = originatingReceipt
-    } else if let context = state.resolvedContext,
-      let currentReceipt = try? GitSidebarRefreshReceipt(
-        workspaceID: context.workspaceID,
-        workspaceTabID: context.workspaceTabID,
-        sourcePaneContentID: context.sourcePaneContentID,
-        resolvedContextGeneration: context.contextGeneration,
-        terminalProviderGeneration: context.terminalProviderGeneration,
-        repositoryID: context.repositoryID,
-        repoRoot: context.repoRoot
-      )
+    } else if let context = state.resolvedContext, let currentReceipt = sidebarReceipt(for: context)
     {
       receipt = currentReceipt
     } else {

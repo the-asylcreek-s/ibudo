@@ -100,15 +100,7 @@ extension GitFocusedRepoRuntimeStore {
   }
 
   func stashOriginReceipt(_ context: GitFocusedRepoContext) -> GitSidebarRefreshReceipt? {
-    try? GitSidebarRefreshReceipt(
-      workspaceID: context.workspaceID,
-      workspaceTabID: context.workspaceTabID,
-      sourcePaneContentID: context.sourcePaneContentID,
-      resolvedContextGeneration: context.contextGeneration,
-      terminalProviderGeneration: context.terminalProviderGeneration,
-      repositoryID: context.repositoryID,
-      repoRoot: context.repoRoot
-    )
+    model(for: context.workspaceTabID)?.sidebarReceipt(for: context)
   }
 
   func nativeTargetStale() -> ActionUnavailable {

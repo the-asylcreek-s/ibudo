@@ -136,7 +136,7 @@ extension GitFocusedRepoRuntimeStore {
     guard let model = model(for: context.workspaceTabID), !model.isClosed, !model.isRetargeting,
       let current = model.state.resolvedContext,
       current.repositoryID == context.repositoryID,
-      current.sourcePaneContentID == context.sourcePaneContentID,
+      !current.belongsToSourcePane || current.sourcePaneContentID == context.sourcePaneContentID,
       current.contextGeneration == context.contextGeneration,
       let bundle = model.executionBundle, bundle.repositoryID == context.repositoryID,
       executionRuntime?.isCurrent(bundle) != false
