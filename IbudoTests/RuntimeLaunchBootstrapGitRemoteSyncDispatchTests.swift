@@ -135,10 +135,10 @@ final class RuntimeLaunchBootstrapGitRemoteSyncDispatchTests: XCTestCase {
       try await dispatcher.dispatchAsync(request, context: setup.actionContext)
     }
 
-    await authorityGate.waitUntilSuspended()
+    try await authorityGate.waitUntilSuspended()
     XCTAssertTrue(
       workflow.start(workflowRequest(setup, action: .push)).accepted)
-    await executionGate.waitUntilSuspended()
+    try await executionGate.waitUntilSuspended()
     await authorityGate.resume()
     let result = try await dispatch.value
     XCTAssertEqual(
@@ -457,8 +457,10 @@ private actor DelayedGitRemoteSyncAuthority: GitRemoteSyncAuthorityAcquiring {
     return authority
   }
 
-  func waitUntilSuspended() async {
-    while !isSuspended { await Task.yield() }
+  func waitUntilSuspended(file: StaticString = #filePath, line: UInt = #line) async throws {
+    try await waitForGitTest("remote sync gate to suspend", file: file, line: line) {
+      isSuspended
+    }
   }
 
   func resume() {
@@ -478,8 +480,10 @@ private actor RemoteSyncExecutionGate {
     }
   }
 
-  func waitUntilSuspended() async {
-    while !isSuspended { await Task.yield() }
+  func waitUntilSuspended(file: StaticString = #filePath, line: UInt = #line) async throws {
+    try await waitForGitTest("remote sync gate to suspend", file: file, line: line) {
+      isSuspended
+    }
   }
 
   func resume() {

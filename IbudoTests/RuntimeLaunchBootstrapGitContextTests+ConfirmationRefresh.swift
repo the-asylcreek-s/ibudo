@@ -288,17 +288,18 @@ private actor AlwaysDirtyStashPreflightObserver: GitStashPreflightObserving {
 @MainActor
 private final class GitPanelDispatchCompletionProbe {
   private var result: ActionDispatchResult?
-  private var continuation: CheckedContinuation<ActionDispatchResult?, Never>?
+  private var recorded = false
 
   func record(_ result: ActionDispatchResult?) {
     self.result = result
-    continuation?.resume(returning: result)
-    continuation = nil
+    recorded = true
   }
 
-  func wait() async throws -> ActionDispatchResult? {
-    if let result { return result }
-    return await withCheckedContinuation { continuation = $0 }
+  func wait(file: StaticString = #filePath, line: UInt = #line) async throws
+    -> ActionDispatchResult?
+  {
+    try await waitForGitTest("dispatch completion", file: file, line: line) { recorded }
+    return result
   }
 }
 

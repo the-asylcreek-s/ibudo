@@ -229,7 +229,7 @@ final class RuntimeLaunchBootstrapGitRemoteSyncEffectsTests: XCTestCase {
       in: runtime, withKind: .terminal,
       terminalContext: TerminalPaneContext(requestedCWD: secondRepository.path))
     let retarget = Task { await runtime.reconcileGitFocusedRepoRuntime() }
-    await resolver.waitUntilSuspended()
+    try await resolver.waitUntilSuspended()
     XCTAssertTrue(model.isRetargeting)
     XCTAssertNil(model.remoteSyncProjection)
     XCTAssertGreaterThan(model.panelPresentationRevision, projectedRevision)
@@ -326,7 +326,7 @@ final class RuntimeLaunchBootstrapGitRemoteSyncEffectsTests: XCTestCase {
       context: runtime.currentActionContext())
     XCTAssertTrue(
       coordinator.start(Self.request(root: firstContext.repositoryID.root)).accepted)
-    await gate.waitUntilSuspended()
+    try await gate.waitUntilSuspended()
     _ = runtime.actionDispatcher.dispatch(
       ActionRequest(id: "workspace_tab.toggle_git_sidebar"),
       context: runtime.currentActionContext())
@@ -406,8 +406,10 @@ private actor GitRemoteSyncExecutionGate {
     await withCheckedContinuation { continuation = $0 }
   }
 
-  func waitUntilSuspended() async {
-    while !suspended { await Task.yield() }
+  func waitUntilSuspended(file: StaticString = #filePath, line: UInt = #line) async throws {
+    try await waitForGitTest("remote sync gate to suspend", file: file, line: line) {
+      suspended
+    }
   }
 
   func resume() {
@@ -433,8 +435,10 @@ private actor GitRemoteSyncResolverGate {
     return .resolved(root: path, originalPath: path, pathKind: .repositoryRoot)
   }
 
-  func waitUntilSuspended() async {
-    while !suspended { await Task.yield() }
+  func waitUntilSuspended(file: StaticString = #filePath, line: UInt = #line) async throws {
+    try await waitForGitTest("remote sync gate to suspend", file: file, line: line) {
+      suspended
+    }
   }
 
   func resume() {

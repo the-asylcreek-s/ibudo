@@ -834,7 +834,6 @@ private actor SuspendedMutationCoordinatedRefresh {
   private let snapshots: [GitRepositoryID: GitRepositorySnapshot]
   private var shouldSuspendMutation = false
   private var mutationSuspended = false
-  private var suspendedWaiters: [CheckedContinuation<Void, Never>] = []
   private var releaseContinuation: CheckedContinuation<Void, Never>?
   private var mutationReceipts: Set<GitRefreshConsumerReceipt> = []
   private var mutationRepositoryID: GitRepositoryID?
@@ -856,8 +855,6 @@ private actor SuspendedMutationCoordinatedRefresh {
       mutationReceipts = request.consumerReceipts
       shouldSuspendMutation = false
       mutationSuspended = true
-      suspendedWaiters.forEach { $0.resume() }
-      suspendedWaiters = []
       await withCheckedContinuation { releaseContinuation = $0 }
     }
     let storeRequest = await repositoryStore.beginRefresh(
@@ -881,22 +878,10 @@ private actor SuspendedMutationCoordinatedRefresh {
     mutationRepositoryID
   }
 
-  func waitUntilMutationSuspended() async throws {
-    if mutationSuspended { return }
-    try await withThrowingTaskGroup(of: Void.self) { group in
-      group.addTask { await self.awaitMutationSuspension() }
-      group.addTask {
-        try await Task.sleep(for: .seconds(2))
-        throw NSError(domain: "SuspendedMutationCoordinatedRefresh", code: 1)
-      }
-      _ = try await group.next()
-      group.cancelAll()
+  func waitUntilMutationSuspended(file: StaticString = #filePath, line: UInt = #line) async throws {
+    try await waitForGitTest("mutation refresh to suspend", file: file, line: line) {
+      mutationSuspended
     }
-  }
-
-  private func awaitMutationSuspension() async {
-    if mutationSuspended { return }
-    await withCheckedContinuation { suspendedWaiters.append($0) }
   }
 
   func releaseMutation() {
@@ -908,7 +893,6 @@ private actor SuspendedMutationCoordinatedRefresh {
 private actor ChangedFinalStashPreflightObserver: GitStashPreflightObserving {
   private var observationCount = 0
   private var finalPreflightReached = false
-  private var finalPreflightWaiters: [CheckedContinuation<Void, Never>] = []
   private var releaseContinuation: CheckedContinuation<Void, Never>?
 
   func observe(repoRoot _: String, requestID _: GitRequestID) async throws
@@ -917,8 +901,6 @@ private actor ChangedFinalStashPreflightObserver: GitStashPreflightObserving {
     observationCount += 1
     if observationCount == 3 {
       finalPreflightReached = true
-      finalPreflightWaiters.forEach { $0.resume() }
-      finalPreflightWaiters = []
       await withCheckedContinuation { continuation in
         releaseContinuation = continuation
       }
@@ -931,27 +913,9 @@ private actor ChangedFinalStashPreflightObserver: GitStashPreflightObserving {
     )
   }
 
-  func waitForFinalPreflight() async throws {
-    if finalPreflightReached { return }
-    try await withThrowingTaskGroup(of: Void.self) { group in
-      group.addTask { await self.awaitFinalPreflight() }
-      group.addTask {
-        try await ContinuousClock().sleep(for: .seconds(2))
-        throw NSError(
-          domain: "ChangedFinalStashPreflightObserver",
-          code: 1,
-          userInfo: [NSLocalizedDescriptionKey: "Timed out waiting for final stash preflight."]
-        )
-      }
-      _ = try await group.next()
-      group.cancelAll()
-    }
-  }
-
-  private func awaitFinalPreflight() async {
-    if finalPreflightReached { return }
-    await withCheckedContinuation { continuation in
-      finalPreflightWaiters.append(continuation)
+  func waitForFinalPreflight(file: StaticString = #filePath, line: UInt = #line) async throws {
+    try await waitForGitTest("final stash preflight", file: file, line: line) {
+      finalPreflightReached
     }
   }
 

@@ -49,7 +49,7 @@ final class RuntimeLaunchBootstrapGitRemoteSyncProductionTests: XCTestCase {
         operationID: GitOperationID("originating-tab"),
         requestID: GitRequestID("originating-tab"), executionContext: originating)
     }
-    await gate.waitUntilEntered()
+    try await gate.waitUntilEntered()
     XCTAssertEqual(
       runtime.workspaceTabStore.closeTab(firstTabID),
       .closed(selectedTabID: secondTabID))
@@ -148,20 +148,18 @@ private actor ProductionRemoteSyncRecordingRunner: GitCommandRunning {
 private actor ProductionRemoteSyncQueueGate {
   private var entered = false
   private var released = false
-  private var enteredWaiters: [CheckedContinuation<Void, Never>] = []
   private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
 
   func enterAndWait() async {
     entered = true
-    for waiter in enteredWaiters { waiter.resume() }
-    enteredWaiters = []
     guard !released else { return }
     await withCheckedContinuation { releaseWaiters.append($0) }
   }
 
-  func waitUntilEntered() async {
-    guard !entered else { return }
-    await withCheckedContinuation { enteredWaiters.append($0) }
+  func waitUntilEntered(file: StaticString = #filePath, line: UInt = #line) async throws {
+    try await waitForGitTest("remote sync queue gate to be entered", file: file, line: line) {
+      entered
+    }
   }
 
   func release() {
