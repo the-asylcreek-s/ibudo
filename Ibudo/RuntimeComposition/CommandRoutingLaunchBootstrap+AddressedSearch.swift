@@ -75,7 +75,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
 /// Where an addressed search looks: the addressed pane, never the last terminal.
 enum AddressedFileSource: Equatable {
   case terminal(PaneContentID, cwd: String)
-  /// A preview or diff has the folder the Files panel shows, which is its own only while focused.
+  /// A selected pane without its own local cwd uses the Files panel's folder, if it has one.
   case focusedPanel
   case none
 
