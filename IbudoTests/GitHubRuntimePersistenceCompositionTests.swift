@@ -306,7 +306,7 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
       while !Task.isCancelled { await Task.yield() }
       await state.record("process-cancelled")
     }
-    await state.waitForEvent("process-started")
+    try await state.waitForEvent("process-started")
 
     try await first.operationCoordinator.terminateStartedMutation(record)
     process.cancel()
@@ -398,7 +398,7 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
     XCTAssertEqual(admission, .admitted)
 
     let cleanup = Task { await first.runCleanup(record) }
-    await remoteGate.waitUntilEntered()
+    try await remoteGate.waitUntilEntered()
     let storedRecord = await persistence.currentRecord
     let persisted = try XCTUnwrap(storedRecord)
     XCTAssertEqual(
@@ -689,8 +689,8 @@ private actor GitHubCleanupRemoteGate {
     return nil
   }
 
-  func waitUntilEntered() async {
-    while !entered { await Task.yield() }
+  func waitUntilEntered() async throws {
+    try await waitForGitTest("cleanup remote gate to be entered") { entered }
   }
 
   func release() { released = true }
@@ -800,8 +800,8 @@ private actor GitHubRelaunchState {
   func record(_ event: String) { events.append(event) }
   func recordNetworkRead() { networkReads += 1 }
 
-  func waitForEvent(_ event: String) async {
-    while !events.contains(event) { await Task.yield() }
+  func waitForEvent(_ event: String) async throws {
+    try await waitForGitTest("event \(event)") { events.contains(event) }
   }
 
   func snapshot() -> (events: [String], networkReads: Int) {

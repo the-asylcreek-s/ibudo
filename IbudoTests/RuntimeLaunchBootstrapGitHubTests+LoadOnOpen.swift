@@ -14,7 +14,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
 
     let first = await fixture.open()
     XCTAssertEqual(first, .succeeded)
-    await fixture.waitForAcceptedList()
+    try await fixture.waitForAcceptedList()
     let repeated = await fixture.open()
     let repeatedAgain = await fixture.open()
 
@@ -38,7 +38,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       freshList: [fresh], suspendsList: true)
 
     let opened = await fixture.open()
-    await fixture.listProbe.waitUntilStarted()
+    try await fixture.listProbe.waitUntilStarted()
 
     XCTAssertEqual(opened, .succeeded)
     let refreshing = await fixture.store.model(for: fixture.localRepositoryID)?.lists[.initial]
@@ -46,7 +46,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
     XCTAssertEqual(refreshing?.refreshState, .pending)
     _ = await fixture.open()
     await fixture.listProbe.release()
-    await fixture.waitForAcceptedList()
+    try await fixture.waitForAcceptedList()
     _ = await fixture.open()
 
     let refreshed = await fixture.store.model(for: fixture.localRepositoryID)?.lists[.initial]
@@ -75,7 +75,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       savedBinding: true, cached: nil, freshList: [], listError: .malformedOutput)
 
     _ = await fixture.open()
-    await fixture.waitForList { $0?.lastError != nil }
+    try await fixture.waitForList { $0?.lastError != nil }
     _ = await fixture.open()
 
     let listReads = await fixture.listProbe.readCount()
@@ -176,17 +176,23 @@ struct LoadOnOpenFixture {
       showsCurrentBranch: false)
   }
 
-  func waitForAcceptedList() async {
-    await waitForList { $0?.refreshState == .accepted }
+  func waitForAcceptedList(file: StaticString = #filePath, line: UInt = #line) async throws {
+    try await waitForList(file: file, line: line) { $0?.refreshState == .accepted }
   }
 
   func waitForList(
+    file: StaticString = #filePath, line: UInt = #line,
     _ condition: (GitHubProjection<[GitHubPullRequestSummary]>?) -> Bool
-  ) async {
-    for _ in 0..<200 {
+  ) async throws {
+    let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+    while true {
       let list = await store.model(for: localRepositoryID)?.lists[.initial]
       if condition(list) { return }
-      try? await Task.sleep(nanoseconds: 10_000_000)
+      guard ContinuousClock.now < deadline else {
+        XCTFail("Timed out waiting for pull request list state", file: file, line: line)
+        throw GitTestWaitTimeout(description: "Timed out waiting for pull request list state")
+      }
+      try await Task.sleep(for: .milliseconds(10))
     }
   }
 }

@@ -19,8 +19,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       }
       XCTAssertTrue(sheetOpened)
       let state = try XCTUnwrap(fixture.state)
-      let waiting = await fixture.waitUntilMetadataReadIsHeld()
-      XCTAssertTrue(waiting)
+      try await fixture.waitUntilMetadataReadIsHeld()
 
       XCTAssertTrue(state.isLoading)
       XCTAssertEqual(state.presentation.repositoryTitle, "owner/repository")
@@ -40,7 +39,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       XCTAssertEqual(state.presentation.defaultBaseRefName, "main")
       XCTAssertEqual(state.baseBranches.map(\.fullRefName), ["refs/remotes/team/main"])
       XCTAssertEqual(state.title, "Feature title")
-      await fixture.finish()
+      try await fixture.finish()
     }
   }
 
@@ -62,7 +61,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       XCTAssertEqual(currentReads, 1)
       XCTAssertNil(state.feedback)
       XCTAssertEqual(state.baseBranches.map(\.fullRefName), ["refs/remotes/team/main"])
-      await fixture.finish()
+      try await fixture.finish()
     }
   }
 
@@ -77,7 +76,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
 
       XCTAssertNil(state.feedback)
       XCTAssertEqual(state.baseBranches.map(\.fullRefName), ["refs/remotes/team/main"])
-      await fixture.finish()
+      try await fixture.finish()
     }
   }
 
@@ -91,7 +90,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       XCTAssertTrue(fixture.production.createSessions.isEmpty)
       let gitRequests = await fixture.runner.requestCount()
       XCTAssertEqual(gitRequests, 0)
-      await fixture.finish()
+      try await fixture.finish()
     }
   }
 
@@ -102,7 +101,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
 
       XCTAssertEqual(state.feedback, GitHubWorkflowCoordinator.createLoadFailedMessage)
       XCTAssertFalse(state.canSubmit)
-      await fixture.finish()
+      try await fixture.finish()
     }
   }
 
@@ -114,15 +113,14 @@ extension RuntimeLaunchBootstrapGitHubTests {
 
       XCTAssertEqual(state.feedback, GitHubWorkflowCoordinator.createLoadFailedMessage)
       XCTAssertFalse(state.canSubmit)
-      await fixture.finish()
+      try await fixture.finish()
     }
   }
 
   func testCreateShowsRepositoryChangedWhenTargetChangesWhileLoading() async throws {
     try await withOpenCreateFixture(upstream: false) { fixture in
       XCTAssertEqual(fixture.open(), .succeeded)
-      let waiting = await fixture.waitUntilMetadataReadIsHeld()
-      XCTAssertTrue(waiting)
+      try await fixture.waitUntilMetadataReadIsHeld()
       // A different local head replaces the captured target while the metadata read is held.
       let moved = Self.gitContext(
         localRepositoryID: fixture.localRepositoryID, tabID: fixture.context.workspaceTabID,
@@ -134,7 +132,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
 
       XCTAssertEqual(state.feedback, GitHubWorkflowCoordinator.createRepositoryChangedMessage)
       XCTAssertFalse(state.canSubmit)
-      await fixture.finish()
+      try await fixture.finish()
     }
   }
 
@@ -260,12 +258,18 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let ready = await coordinator.waitUntilTargetReady(targetID)
     XCTAssertTrue(ready)
 
-    try await body(
-      OpenCreateFixture(
-        coordinator: coordinator, production: production, store: store, runtime: runtime,
-        runner: gitRunner, context: context, targetID: targetID, actionContext: actionContext,
-        localRepositoryID: context.repositoryID, metadataGate: metadataGate,
-        currentGate: currentGate))
+    let fixture = OpenCreateFixture(
+      coordinator: coordinator, production: production, store: store, runtime: runtime,
+      runner: gitRunner, context: context, targetID: targetID, actionContext: actionContext,
+      localRepositoryID: context.repositoryID, metadataGate: metadataGate,
+      currentGate: currentGate)
+    do {
+      try await body(fixture)
+    } catch {
+      // A failed body skips its own finish(); close the sheet so later tests don't inherit it.
+      await fixture.abandon()
+      throw error
+    }
   }
 }
 
@@ -276,7 +280,11 @@ actor GitHubReadGate {
 
   init(armed: Bool) { self.armed = armed }
 
-  func isWaiting() -> Bool { continuation != nil }
+  func waitUntilHeld(file: StaticString = #filePath, line: UInt = #line) async throws {
+    try await waitForGitTest("metadata read to be held", file: file, line: line) {
+      continuation != nil
+    }
+  }
 
   func enter() async {
     reads += 1
@@ -317,12 +325,10 @@ private struct OpenCreateFixture {
     coordinator.openCreatePullRequest(targetID: targetID, context: actionContext)
   }
 
-  func waitUntilMetadataReadIsHeld() async -> Bool {
-    for _ in 0..<500 {
-      if await metadataGate.isWaiting() { return true }
-      try? await Task.sleep(nanoseconds: 10_000_000)
-    }
-    return false
+  func waitUntilMetadataReadIsHeld(
+    file: StaticString = #filePath, line: UInt = #line
+  ) async throws {
+    try await metadataGate.waitUntilHeld(file: file, line: line)
   }
 
   /// Releases the held metadata read, then waits until the sheet has finished loading or failed.
@@ -338,9 +344,17 @@ private struct OpenCreateFixture {
     return state
   }
 
-  func finish() async {
+  func abandon() async {
+    await metadataGate.release()
+    await currentGate.release()
+    try? await finish()
+  }
+
+  func finish() async throws {
     production.modalCoordinator.cancelForTesting()
     await runner.resumeRefresh()
-    while !production.presentationTasks.isEmpty { await Task.yield() }
+    try await waitForGitTest("presentation tasks to drain") {
+      production.presentationTasks.isEmpty
+    }
   }
 }

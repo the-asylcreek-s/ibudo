@@ -75,7 +75,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
           publishOperationState: {}))
     }
 
-    await gate.waitUntilPaused()
+    try await gate.waitUntilPaused()
     await gate.open()
     let result = await mutation.value
     let commandKinds = await githubRunner.snapshot()
@@ -525,10 +525,10 @@ extension RuntimeLaunchBootstrapGitHubTests {
     XCTAssertTrue(ready)
 
     let refresh = Task { @MainActor in await coordinator.refresh(targetID: targetID) }
-    await gate.waitUntilStarted()
+    try await gate.waitUntilStarted()
     let termination = coordinator.applicationWillTerminate()
     await termination.value
-    await gate.waitUntilCancelled()
+    try await gate.waitUntilCancelled()
     let refreshResult: GitActionResult = await refresh.value
     XCTAssertNotEqual(refreshResult, .succeeded)
   }
@@ -543,7 +543,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let listBaseline = await fixture.listProbe.readCount()
 
     let termination = fixture.coordinator.applicationWillTerminate()
-    await gate.waitUntilEntered()
+    try await gate.waitUntilEntered()
     await fixture.coordinator.refreshAfterGitRemoteSync(
       localRepositoryID: fixture.context.repositoryID, effect: .currentBranchAndLists)
 
@@ -626,17 +626,14 @@ extension RuntimeLaunchBootstrapGitHubTests {
       await fixture.coordinator.refreshAfterGitRemoteSync(
         localRepositoryID: fixture.context.repositoryID, effect: .currentBranchAndLists)
     }
-    await fixture.listProbe.waitUntilStarted()
+    try await fixture.listProbe.waitUntilStarted()
     let completion = GitHubAsyncCompletionProbe()
     let termination = fixture.coordinator.applicationWillTerminate()
     let terminationWait = Task {
       _ = await termination.value
       await completion.recordCompletion()
     }
-    for _ in 0..<200 {
-      if await fixture.listProbe.wasCancelled() { break }
-      await Task.yield()
-    }
+    try await fixture.listProbe.waitUntilCancelled()
 
     let readWasCancelled = await fixture.listProbe.wasCancelled()
     let completedBeforeRelease = await completion.isCompleted()
@@ -661,17 +658,14 @@ extension RuntimeLaunchBootstrapGitHubTests {
       await fixture.coordinator.refreshAfterGitRemoteSync(
         localRepositoryID: fixture.context.repositoryID, effect: .currentBranchPullRequest)
     }
-    await headProbe.waitUntilStarted()
+    try await headProbe.waitUntilStarted()
     let completion = GitHubAsyncCompletionProbe()
     let termination = fixture.coordinator.applicationWillTerminate()
     let terminationWait = Task {
       _ = await termination.value
       await completion.recordCompletion()
     }
-    for _ in 0..<200 {
-      if await headProbe.wasCancelled() { break }
-      await Task.yield()
-    }
+    try await headProbe.waitUntilCancelled()
 
     let headWasCancelled = await headProbe.wasCancelled()
     let completedBeforeRelease = await completion.isCompleted()

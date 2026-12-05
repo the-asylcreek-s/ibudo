@@ -18,8 +18,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
         targetID: fixture.targetID, confirmation: .none,
         context: Self.actionContext(fixture.context))
     }
-    let checkoutStarted = await fixture.runner.waitUntilCheckoutStarted()
-    XCTAssertTrue(checkoutStarted, "Checkout did not start before termination")
+    try await fixture.runner.waitUntilCheckoutStarted()
 
     let terminated = await fixture.runtime.applicationWillTerminate().value
     _ = await checkout.value
@@ -47,8 +46,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
             publishOperationState: {}))
       }
     }
-    let checkoutStarted = await fixture.runner.waitUntilCheckoutStarted()
-    XCTAssertTrue(checkoutStarted, "Checkout did not start before termination")
+    try await fixture.runner.waitUntilCheckoutStarted()
 
     let terminated = await fixture.runtime.applicationWillTerminate().value
     _ = await checkout.value
@@ -77,7 +75,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
           authorization: .checkout(authorization), operationID: "dirty-checkout-race",
           publishOperationState: { await gate.enterAndWait() }))
     }
-    await gate.waitUntilEntered()
+    try await gate.waitUntilEntered()
 
     let termination = fixture.runtime.applicationWillTerminate()
     await Task.yield()
@@ -146,7 +144,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let result = await runtime.gitHubWorkflowCoordinator.openMergePullRequest(
       targetID: targetID, context: Self.actionContext(context))
     XCTAssertEqual(result, .succeeded)
-    await gate.waitUntilEntered()
+    try await gate.waitUntilEntered()
     let presentationRequestCount = await runner.requestCount()
     XCTAssertEqual(presentationRequestCount, presentationRequestBaseline)
     let presentationTask = try XCTUnwrap(
@@ -214,7 +212,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
         tracing: appActionTraceContext(
           runtime: runtime, recorder: InMemoryLifecycleRecorder()))
     }
-    await gate.waitUntilEntered()
+    try await gate.waitUntilEntered()
     let production = runtime.gitHubProductionWorkflowCoordinator
     XCTAssertTrue(production.modalCoordinator.windowForTesting?.isVisible == true)
     XCTAssertFalse(production.modalCoordinator.mergeStateForTesting?.canSubmit == true)
@@ -275,7 +273,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       })
     else { return XCTFail("Expected confirmation modal to appear") }
     first.gitHubProductionWorkflowCoordinator.modalCoordinator.submitForTesting()
-    await gate.waitUntilEntered()
+    try await gate.waitUntilEntered()
     let dispositionBeforeBegin =
       await first.gitHubOperationCoordinator.syncDisposition(for: repositoryID)
     XCTAssertEqual(dispositionBeforeBegin, .ordinary)
@@ -337,7 +335,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       })
     else { return XCTFail("Expected confirmation modal to appear") }
     first.gitHubProductionWorkflowCoordinator.modalCoordinator.submitForTesting()
-    await runner.waitUntilCloseStarted()
+    try await runner.waitUntilCloseStarted()
     let termination = first.applicationWillTerminate()
     for _ in 0..<100 {
       if await first.gitHubOperationCoordinator.ownership(for: repositoryID)?.state
@@ -404,7 +402,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       })
     else { return XCTFail("Expected confirmation modal to appear") }
     first.gitHubProductionWorkflowCoordinator.modalCoordinator.submitForTesting()
-    await runner.waitUntilCloseStarted()
+    try await runner.waitUntilCloseStarted()
     let checkoutCancellation = GitHubCheckoutCancellationProbe()
     let checkoutTask = Task<GitHubCheckoutResult, Never> {
       do {
@@ -496,7 +494,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       })
     else { return XCTFail("Expected confirmation modal to appear") }
     first.gitHubProductionWorkflowCoordinator.modalCoordinator.submitForTesting()
-    await runner.waitUntilCloseStarted()
+    try await runner.waitUntilCloseStarted()
 
     await first.applicationWillTerminate().value
 
@@ -557,7 +555,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       await first.gitHubWorkflowCoordinator.closePullRequest(
         targetID: targetID, confirmation: .confirmed(prompt.id))
     }
-    await hook.waitUntilProcessStarted()
+    try await hook.waitUntilProcessStarted()
     let record = try XCTUnwrap(hook.record)
     await first.applicationWillTerminate().value
     _ = await mutation.value
@@ -708,7 +706,6 @@ actor GitHubProductionModalTerminationRunner: GitHubHTTPExecuting {
   typealias CancellationObservation = @Sendable () async -> GitHubSyncDisposition
 
   private var closeStarted = false
-  private var closeWaiters: [CheckedContinuation<Void, Never>] = []
   private var cancellationObservation: CancellationObservation?
   private(set) var cancellationDisposition: GitHubSyncDisposition = .ordinary
   private let closeDuration: Duration
@@ -729,17 +726,14 @@ actor GitHubProductionModalTerminationRunner: GitHubHTTPExecuting {
     cancellationObservation = observation
   }
 
-  func waitUntilCloseStarted() async {
-    guard !closeStarted else { return }
-    await withCheckedContinuation { closeWaiters.append($0) }
+  func waitUntilCloseStarted(file: StaticString = #filePath, line: UInt = #line) async throws {
+    try await waitForGitTest("close to start", file: file, line: line) { closeStarted }
   }
 
-  func waitUntilCheckoutStarted() async -> Bool {
-    let deadline = ContinuousClock.now + .seconds(30)
-    while !checkoutStarted && ContinuousClock.now < deadline {
-      do { try await Task.sleep(for: .milliseconds(5)) } catch { break }
+  func waitUntilCheckoutStarted(file: StaticString = #filePath, line: UInt = #line) async throws {
+    try await waitForGitTest("checkout to start", timeout: .seconds(30), file: file, line: line) {
+      checkoutStarted
     }
-    return checkoutStarted
   }
 
   func checkoutWasCancelled() -> Bool { checkoutCancelled }
@@ -760,9 +754,6 @@ actor GitHubProductionModalTerminationRunner: GitHubHTTPExecuting {
     let query = String(data: request.body ?? Data(), encoding: .utf8) ?? ""
     if request.method == .patch {
       closeStarted = true
-      let waiters = closeWaiters
-      closeWaiters.removeAll()
-      waiters.forEach { $0.resume() }
       do { try await Task.sleep(for: closeDuration) } catch {}
       if Task.isCancelled, let cancellationObservation {
         cancellationDisposition = await cancellationObservation()
@@ -821,20 +812,15 @@ actor GitHubProductionModalTerminationRunner: GitHubHTTPExecuting {
 
 actor GitHubModalMutationStartGate {
   private var entered = false
-  private var entryWaiters: [CheckedContinuation<Void, Never>] = []
   private var release: CheckedContinuation<Void, Never>?
 
   func enterAndWait() async {
     entered = true
-    let waiters = entryWaiters
-    entryWaiters.removeAll()
-    for waiter in waiters { waiter.resume() }
     await withCheckedContinuation { release = $0 }
   }
 
-  func waitUntilEntered() async {
-    guard !entered else { return }
-    await withCheckedContinuation { entryWaiters.append($0) }
+  func waitUntilEntered(file: StaticString = #filePath, line: UInt = #line) async throws {
+    try await waitForGitTest("modal mutation start gate", file: file, line: line) { entered }
   }
 
   func open() {

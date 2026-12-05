@@ -6,9 +6,11 @@ actor GitHubPresentationRefreshGitRunner: GitCommandRunning {
   let fullRef: String
   let objectID: GitObjectID
   private var requests = 0
-  private var refreshContinuation: CheckedContinuation<Void, Never>?
+  // The sheet starts several validations that park on the same command, so each keeps its own
+  // continuation; a single slot would drop all but the last.
+  private var refreshContinuations: [CheckedContinuation<Void, Never>] = []
   private var refreshIsPaused = true
-  private var remoteListingContinuation: CheckedContinuation<Void, Never>?
+  private var remoteListingContinuations: [CheckedContinuation<Void, Never>] = []
   private var remoteListingIsPaused: Bool
 
   init(fullRef: String, objectID: GitObjectID, pausesRemoteListing: Bool = false) {
@@ -17,20 +19,30 @@ actor GitHubPresentationRefreshGitRunner: GitCommandRunning {
     remoteListingIsPaused = pausesRemoteListing
   }
 
-  func isWaitingForRemoteListing() -> Bool { remoteListingContinuation != nil }
+  func refreshIsParked() -> Bool { !refreshContinuations.isEmpty }
+
+  func waitUntilWaitingForRemoteListing(
+    file: StaticString = #filePath, line: UInt = #line
+  ) async throws {
+    try await waitForGitTest("remote listing to pause", file: file, line: line) {
+      !remoteListingContinuations.isEmpty
+    }
+  }
 
   func resumeRemoteListing() {
     remoteListingIsPaused = false
-    remoteListingContinuation?.resume()
-    remoteListingContinuation = nil
+    let waiters = remoteListingContinuations
+    remoteListingContinuations.removeAll()
+    for waiter in waiters { waiter.resume() }
   }
 
   func requestCount() -> Int { requests }
 
   func resumeRefresh() {
     refreshIsPaused = false
-    refreshContinuation?.resume()
-    refreshContinuation = nil
+    let waiters = refreshContinuations
+    refreshContinuations.removeAll()
+    for waiter in waiters { waiter.resume() }
   }
 
   func run(_ request: GitCommandRequest) async -> GitCommandResult {
@@ -40,10 +52,10 @@ actor GitHubPresentationRefreshGitRunner: GitCommandRunning {
         "rev-parse", "--verify", "refs/remotes/team/main^{commit}",
       ]
     {
-      await withCheckedContinuation { refreshContinuation = $0 }
+      await withCheckedContinuation { refreshContinuations.append($0) }
     }
     if remoteListingIsPaused, request.arguments == ["remote"] {
-      await withCheckedContinuation { remoteListingContinuation = $0 }
+      await withCheckedContinuation { remoteListingContinuations.append($0) }
     }
     switch request.arguments {
     case [

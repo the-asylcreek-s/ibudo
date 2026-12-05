@@ -338,7 +338,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
 
     await currentProbe.holdNextRead()
     let refresh = Task { @MainActor in await coordinator.refresh(targetID: targetID) }
-    await currentProbe.waitForHeldRead()
+    try await currentProbe.waitForHeldRead()
     let backgroundRefreshed = await coordinator.refreshCapturedCurrentPullRequest(targetID: targetID)
     XCTAssertFalse(backgroundRefreshed)
     await currentProbe.releaseHeldRead()
@@ -347,7 +347,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       let result = await refresh.value
       return XCTFail("Background refresh superseded manual Sync: \(result)")
     }
-    await probe.waitUntilStarted()
+    try await probe.waitUntilStarted()
     let refreshedCurrentReadCount = await currentProbe.readCount()
     XCTAssertEqual(refreshedCurrentReadCount, 1)
     let pending = await store.model(for: context.repositoryID)
