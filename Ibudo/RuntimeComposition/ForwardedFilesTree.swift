@@ -33,6 +33,7 @@ final class ForwardedFilesTree {
     self.service = service
     store = FileTreeRuntimeStore(loader: { await service.list($0) }, traceRecorder: nil)
     store.serverFiles = service
+    store.isForwarded = true
     store.configureRemote(
       loader: { [weak graph] target, request in
         await RemoteFileTreeLoader.list(target: target, request: request) { target, rpc in

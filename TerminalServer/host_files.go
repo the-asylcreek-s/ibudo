@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -53,6 +54,28 @@ func (h *hostServices) executeFiles(ctx context.Context, method string, payload 
 		encoded, _ := json.Marshal(fields)
 		value, code := filesystem.Read(encoded)
 		return json.RawMessage(value), code
+	case "files.resolve":
+		// Follows a link the user opened wherever it leads, so a preview can be rooted at its
+		// target. Unlike the other file methods it has no root to stay inside.
+		_, resolved, err := filesystem.Resolve(req.Path, req.Path)
+		if err != nil {
+			return nil, resolveCode(err)
+		}
+		info, err := os.Stat(resolved)
+		if err != nil {
+			return nil, resolveCode(err)
+		}
+		kind := "other"
+		switch {
+		case info.Mode().IsRegular():
+			kind = "file"
+		case info.IsDir():
+			kind = "directory"
+		}
+		return struct {
+			Path string `json:"path"`
+			Kind string `json:"kind"`
+		}{resolved, kind}, ""
 	case "files.list":
 		entries, limited, code := filesystem.List(req.Root, req.Path)
 		if code != "" {
@@ -150,6 +173,18 @@ func (h *hostServices) executeFiles(ctx context.Context, method string, payload 
 		return waitHostFilesTarget(ctx, path, target, alias, *req.After, exclusions, req.Path == "")
 	}
 	return nil, "unsupported_method"
+}
+
+func resolveCode(err error) string {
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return "not_found"
+	case errors.Is(err, os.ErrPermission):
+		return "permission_denied"
+	case errors.Is(err, syscall.ENOTDIR):
+		return "not_directory"
+	}
+	return "invalid_path"
 }
 
 // Files watches feed back into the indexer. An ancestor watch must ignore

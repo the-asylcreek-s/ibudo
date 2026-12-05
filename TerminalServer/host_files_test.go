@@ -584,3 +584,40 @@ func TestHostFilesListRejectsFIFOWithoutBlocking(t *testing.T) {
 		t.Fatal("FIFO blocked filesystem listing")
 	}
 }
+
+func TestHostFilesResolveFollowsLinksOutsideAnyRoot(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	// t.TempDir can sit behind a symlink (/var on macOS); resolve compares real paths.
+	realOutside, err := filepath.EvalSymlinks(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(realOutside, "real.txt")
+	if err := os.WriteFile(target, []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	escaping := filepath.Join(root, "escaping")
+	if err := os.Symlink(target, escaping); err != nil {
+		t.Fatal(err)
+	}
+	plain := filepath.Join(root, "plain.txt")
+	if err := os.WriteFile(plain, []byte("y"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{escaping: target, plain: ""} {
+		data, code := filesCall(t, "files.resolve", map[string]any{"path": path})
+		var got struct{ Path, Kind string }
+		if code != "" || json.Unmarshal(data, &got) != nil || got.Kind != "file" {
+			t.Fatalf("%s: %s %s", path, code, data)
+		}
+		if want != "" && got.Path != want {
+			t.Fatalf("%s resolved to %s, want %s", path, got.Path, want)
+		}
+	}
+	if _, code := filesCall(t, "files.resolve", map[string]any{"path": filepath.Join(root, "missing")}); code != "not_found" {
+		t.Fatalf("missing: %s", code)
+	}
+	if _, code := filesCall(t, "files.resolve", map[string]any{"path": "relative/path"}); code != "invalid_path" {
+		t.Fatalf("relative: %s", code)
+	}
+}

@@ -114,7 +114,7 @@ func (t *hostTrace) serviceFailure(request hostRequest, code string, elapsed tim
 	// Method and error text can originate in an untrusted request or helper.
 	// Unknown values are categorized, never copied into diagnostic output.
 	switch method {
-	case "server.info", "storage.status", "changes.wait", "files.list", "files.stat", "files.read", "files.search", "files.page", "files.watch", "ports.scan",
+	case "server.info", "storage.status", "changes.wait", "files.list", "files.stat", "files.resolve", "files.read", "files.search", "files.page", "files.watch", "ports.scan",
 		"git.command.start", "git.command.status", "git.command.input", "git.command.page", "git.command.cancel", "git.command.ack", "git.lease.acquire", "git.lease.renew", "git.lease.release", "git.watch",
 		"ssh.connections.list", "ssh.connections.read", "ssh.connections.operation", "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit", "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release",
 		"ssh.tools.read", "ssh.tools.action", "ssh.files.request", "tools.read", "tools.action", "tools.open.claim", "tools.open.reply", "ssh.upload.status", "ssh.upload.append", "ssh.upload.commit", "ssh.upload.cancel", "ssh.upload.release",

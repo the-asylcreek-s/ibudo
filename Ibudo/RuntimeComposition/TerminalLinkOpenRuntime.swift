@@ -73,9 +73,11 @@ enum TerminalLinkOpen {
   /// Pass `home` for local panes only. SSH panes need their resource and capability session.
   static func request(
     link rawPath: String, line: Int?, in pane: PaneContentRecord, tabID: WorkspaceTabID,
-    cwd: String?, home: String?, sshSessionID: String?
+    cwd: String?, home: String?, sshSessionID: String?,
+    following target: (path: String, root: String)? = nil
   ) -> ServerToolOpenService.Request? {
-    guard let path = TerminalLinkPath.resolve(rawPath, cwd: cwd, home: home) else { return nil }
+    guard let written = TerminalLinkPath.resolve(rawPath, cwd: cwd, home: home) else { return nil }
+    let path = target?.path ?? written
     var resource: ServerSSHConnectionResource?
     if pane.kind == .sshTerminal {
       guard let sshResource = pane.sshTerminalContext?.serverResource, sshSessionID != nil else {
@@ -85,7 +87,7 @@ enum TerminalLinkOpen {
     }
     return ServerToolOpenService.Request(
       id: UUID().uuidString, workspaceTabID: tabID.rawValue, paneContentID: pane.id.rawValue,
-      path: path, rootPath: TerminalLinkPath.root(for: path, cwd: cwd),
+      path: path, rootPath: target?.root ?? TerminalLinkPath.root(for: path, cwd: cwd),
       sshResource: resource, sshSessionID: sshSessionID, line: line)
   }
 }
@@ -109,6 +111,7 @@ extension IbudoRuntime {
     let isSSH = pane.kind == .sshTerminal
     guard isSSH || pane.kind == .terminal else { return false }
     let cwd = isSSH ? terminal.remoteCWD : terminal.localCWD
+    var symlinkTarget: (path: String, root: String)?
     if !isSSH {
       // Ghostty also matches text like `github.com/foo/bar`, so only a file that exists is a
       // link; anything else keeps the opener it had before. The path itself stays as written,
@@ -121,12 +124,15 @@ extension IbudoRuntime {
       guard TerminalLinkOpen.exists(path), !localFilePreviewPathIsDirectory(path) else {
         return false
       }
+      symlinkTarget = FilePreviewSymlinkTarget.escaping(
+        path: path, root: TerminalLinkPath.root(for: path, cwd: cwd))
     }
     guard
       let request = TerminalLinkOpen.request(
         link: rawPath, line: line, in: pane, tabID: tabID, cwd: cwd,
         home: isSSH ? nil : NSHomeDirectory(),
-        sshSessionID: terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: paneID)?.sessionID)
+        sshSessionID: terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: paneID)?.sessionID,
+        following: symlinkTarget)
     else {
       TerminalLinkOpen.logFailure("unresolved", pane: paneID)
       return true
@@ -171,21 +177,28 @@ extension ForwardedWorkspaceGraph {
     // `~` expands for the owner's own shells only, to the owner's home. A remote SSH
     // host's home is unknown. The owner's disk cannot be checked from here: a path that does
     // not exist opens the preview's missing state.
-    guard
-      let request = TerminalLinkOpen.request(
+    let makeRequest = { (target: (path: String, root: String)?) in
+      TerminalLinkOpen.request(
         link: rawPath, line: line, in: pane, tabID: tabID, cwd: cwd,
-        home: pane.kind == .terminal ? handshake.info.home : nil,
-        sshSessionID: terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: paneID)?.sessionID)
-    else {
+        home: pane.kind == .terminal ? self.handshake.info.home : nil,
+        sshSessionID: self.terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: paneID)?.sessionID,
+        following: target)
+    }
+    guard var request = makeRequest(nil) else {
       TerminalLinkOpen.logFailure("unresolved", pane: paneID)
       return true
     }
     Task {
       // The stat and the open share one budget.
       let deadline = ContinuousClock.now + TerminalLinkOpen.timeout
-      let rejection: String?
+      var rejection: String?
       if pane.kind == .terminal {
-        rejection = await ownerRejection(of: request, until: deadline)
+        switch await ownerCheck(of: request, until: deadline) {
+        case .open: break
+        case .reject(let reason): rejection = reason
+        case .follow(let target):
+          if let followed = makeRequest(target) { request = followed } else { rejection = "unresolved" }
+        }
       } else {
         rejection = await TerminalLinkOpen.sshRejection(
           of: request, in: pane, workspaceID: owner.workspaceID, tabID: tabID, cwd: cwd,
@@ -203,20 +216,40 @@ extension ForwardedWorkspaceGraph {
 
   /// A click on the owner opens nothing for text that is no file, such as `github.com/foo/bar`.
   /// The owner's disk is only reachable through `files.stat`, so ask it before opening a pane.
-  /// Other stat failures fall through to the preview, which shows them.
-  private func ownerRejection(
+  /// A link whose target is outside its root fails the stat with `invalid_path`; it is followed
+  /// once, to the target the owner resolves. Other stat failures fall through to the preview,
+  /// which shows them.
+  private func ownerCheck(
     of request: ServerToolOpenService.Request, until deadline: ContinuousClock.Instant
-  ) async -> String? {
-    guard handshake.info.methods.contains("files.stat") else { return nil }
+  ) async -> OwnerLinkCheck {
+    guard handshake.info.methods.contains("files.stat") else { return .open }
+    let files = ServerFilesService(client: serviceClient)
+    let identity = handshake.cursor.identity
     do {
-      let stat = try await ServerFilesService(client: serviceClient).stat(
-        root: request.rootPath, path: request.path, identity: handshake.cursor.identity,
+      let stat = try await files.stat(
+        root: request.rootPath, path: request.path, identity: identity,
         timeout: TerminalLinkOpen.seconds(until: deadline))
-      return stat.kind == "directory" ? "the path is a directory on the owner" : nil
+      return stat.kind == "directory" ? .reject("the path is a directory on the owner") : .open
     } catch ServerServiceError.remote("not_found", _) {
-      return "the path does not exist on the owner"
+      return .reject("the path does not exist on the owner")
+    } catch ServerServiceError.remote("invalid_path", _) {
+      guard
+        let target = try? await files.resolve(
+          path: request.path, identity: identity,
+          timeout: TerminalLinkOpen.seconds(until: deadline))
+      else { return .reject("the owner could not resolve the link") }
+      return target.kind == "directory"
+        ? .reject("the path is a directory on the owner")
+        : .follow(
+          path: target.path, root: FilePreviewSymlinkTarget.containingFolder(of: target.path))
     } catch {
-      return nil
+      return .open
     }
   }
+}
+
+enum OwnerLinkCheck {
+  case open
+  case reject(String)
+  case follow(path: String, root: String)
 }

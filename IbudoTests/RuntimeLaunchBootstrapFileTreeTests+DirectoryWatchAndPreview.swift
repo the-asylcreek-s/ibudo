@@ -291,6 +291,77 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     )
   }
 
+  func testOwnerFileTreeOpenPreviewFollowsASymlinkWhoseTargetLeavesTheRoot() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    let outside = try runtimeTemporaryDirectory()
+    defer {
+      try? FileManager.default.removeItem(at: directory)
+      try? FileManager.default.removeItem(at: outside)
+    }
+    let target = outside.appendingPathComponent("real.md")
+    try "outside".write(to: target, atomically: true, encoding: .utf8)
+    let link = directory.appendingPathComponent("link.md").path
+    try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: target.path)
+    let resolvedOutside = try XCTUnwrap(realpath(outside.path, nil))
+    defer { free(resolvedOutside) }
+    let realOutside = String(cString: resolvedOutside)
+    let directoryLink = directory.appendingPathComponent("dirlink").path
+    try FileManager.default.createSymbolicLink(
+      atPath: directoryLink, withDestinationPath: outside.path)
+    // Production reads the tree through the owner's server, whose stat refuses the link.
+    let owner = FilesOwnerFixture(replies: [], files: [realOutside + "/real.md": "outside"])
+    await owner.addEscapingLink(link, to: realOutside + "/real.md")
+    await owner.addEscapingLink(directoryLink, to: realOutside, kind: "directory")
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .serverBackedFixture(
+        server: ServerFilesService(client: ServerServiceClient(transport: owner))),
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: directory.path
+    )
+    _ = runtime.workspaceTabStore.showSidebarMode(
+      PanelModeID.files, for: runtime.workspaceTabStore.selectedTabID)
+    await runtime.reconcileFileTreeRuntimes()
+
+    // A link to a folder stays closed: one stat, one resolve, no second stat, no preview.
+    let folderResult = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "file_tree.open_preview",
+        payload: ["path": .string(directoryLink), "root_path": .string(directory.path)]),
+      context: runtime.currentActionContext()
+    )
+    XCTAssertEqual(
+      folderResult, .succeeded(ActionDispatchReceipt(actionID: "file_tree.open_preview")))
+    for _ in 0..<300 {
+      if await owner.fileRequests.contains("files.resolve") { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    try await Task.sleep(for: .milliseconds(300))
+    let folderRequests = await owner.fileRequests
+    XCTAssertEqual(folderRequests.filter { $0 == "files.resolve" }.count, 1)
+    XCTAssertEqual(folderRequests.filter { $0 == "files.stat" }.count, 1)
+    XCTAssertNil(runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview })
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "file_tree.open_preview",
+        payload: ["path": .string(link), "root_path": .string(directory.path)]),
+      context: runtime.currentActionContext()
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "file_tree.open_preview")))
+    var preview: PaneContentRecord?
+    for _ in 0..<300 where preview == nil {
+      preview = runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview }
+      if preview == nil { try await Task.sleep(for: .milliseconds(10)) }
+    }
+    let opened = try XCTUnwrap(preview)
+    XCTAssertEqual(opened.filePreviewContext?.location.path, realOutside + "/real.md")
+    XCTAssertEqual(opened.filePreviewContext?.location.rootPath, realOutside)
+  }
+
   func testFileTreeActionsUnavailableWhenFilesPanelInactiveOrRemote() async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }

@@ -83,7 +83,7 @@ extension CommandRoutingLaunchBootstrap {
       },
       refresh: makeFileTreeRefreshHandler(inputs),
       openPreview: { target, context in
-        runtimeStore.performServerAction(target, context: context) {
+        runtimeStore.performServerAction(target, context: context, followsLinkedFiles: true) {
           let result = runtimeStore.openPreview(
             target,
             context: context,
