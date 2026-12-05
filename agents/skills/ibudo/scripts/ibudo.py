@@ -1792,7 +1792,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("search", parents=[common], help="Query Ibudo's command palette search")
     p.add_argument("query", help="Search string")
     p.add_argument("--limit", type=int, default=10)
-    p.add_argument("--scope", choices=["files"], help="Search only the addressed terminal's indexed files")
+    p.add_argument("--scope", choices=["files"], help="Search only the addressed pane's folder (terminal cwd or Files panel folder)")
     p.add_argument("--tab", help="Workspace tab handle or selector (default: tab:active)")
     p.set_defaults(func=cmd_search)
 
