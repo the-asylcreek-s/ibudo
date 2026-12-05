@@ -71,7 +71,7 @@ public struct ServerServiceFailure: Sendable {
       ("activity", ["history", "get", "health"]),
       ("tools", ["read", "action"]),
       ("tools.open", ["claim", "reply"]),
-      ("composer", ["list", "add", "remove"]),
+      ("composer", ["list", "add", "remove", "update"]),
     ] {
       for suffix in suffixes { result.insert("\(prefix).\(suffix)") }
     }

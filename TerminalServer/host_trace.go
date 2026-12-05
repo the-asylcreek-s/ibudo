@@ -122,7 +122,7 @@ func (t *hostTrace) serviceFailure(request hostRequest, code string, elapsed tim
 		"snippets.list", "snippets.read", "snippets.create", "snippets.update", "snippets.delete",
 		"snippets.exchange.begin", "snippets.exchange.append", "snippets.exchange.submit", "snippets.exchange.status", "snippets.exchange.page", "snippets.exchange.release",
 		"session.exchange.begin", "session.exchange.append", "session.exchange.submit", "session.exchange.status", "session.exchange.page", "session.exchange.release",
-		"activity.history", "activity.get", "activity.health", "composer.list", "composer.add", "composer.remove":
+		"activity.history", "activity.get", "activity.health", "composer.list", "composer.add", "composer.remove", "composer.update":
 	default:
 		method = "other"
 	}

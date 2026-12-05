@@ -98,10 +98,16 @@ final class ServerComposerServiceTests: XCTestCase {
     XCTAssertTrue(comment.selectedTextWasTruncated)
     let sink = SharedComposerComments(service: service)
     try await sink.add(comment, tabID: "tab")
+    try await sink.update(id: comment.id, commentText: "Edited.", tabID: "tab")
     try await sink.remove(ids: [comment.id], tabID: "tab")
 
     let requests = await transport.methods
-    XCTAssertEqual(requests, ["composer.list", "changes.wait", "composer.add", "composer.remove"])
+    XCTAssertEqual(
+      requests,
+      ["composer.list", "changes.wait", "composer.add", "composer.update", "composer.remove"])
+    XCTAssertFalse(
+      ServerComposerService.methods.contains("composer.update"),
+      "An owner without composer.update must still sync comments")
   }
 
   func testStaleCursorIsRejectedBeforeSendingARequest() async throws {
@@ -184,6 +190,11 @@ final class ServerComposerServiceTests: XCTestCase {
         let comment = try XCTUnwrap(payload["comment"] as? [String: Any])
         XCTAssertEqual(comment["id"] as? String, "large")
         XCTAssertEqual(comment["selectedTextWasTruncated"] as? Bool, true)
+        result = ["changed": true]
+      case "composer.update":
+        XCTAssertEqual(payload["workspaceTabID"] as? String, "tab")
+        XCTAssertEqual(payload["commentID"] as? String, "large")
+        XCTAssertEqual(payload["commentText"] as? String, "Edited.")
         result = ["changed": true]
       case "composer.remove":
         XCTAssertEqual(payload["workspaceTabID"] as? String, "tab")

@@ -23,7 +23,7 @@ extension DiffPaneRuntimeModel {
       capturedSource: context.capturedSource)
     let source = GitSidebarCommentSource(context: commentContext,
       document: sourceDocument, remoteTarget: commentDependencies.commentTarget(), contextLines: contextLines)
-    return GitSidebarCommentSession(source: source, canMutate: true, canEdit: capturedOwner.shared == nil) { [weak self] mutation in
+    return GitSidebarCommentSession(source: source, canMutate: true) { [weak self] mutation in
       guard let self, self.ownsNativeIdentity(identity), [.ready, .pending, .refreshing].contains(self.presentationState),
         self.commentDependencies.commentSourceIsCurrent(),
         self.lastSafeDocument?.sourceKey == document.sourceKey,
@@ -37,13 +37,11 @@ extension DiffPaneRuntimeModel {
         guard let comment = source.comment(anchor: anchor, text: text) else { return .invalidComment }
         result = await owner.add(comment)
       case .update(let id, let text):
-        guard owner.shared == nil else { return .stalePreview }
         guard let comment = owner.comments.first(where: { $0.id == id && source.project($0) != nil }) else {
           return .commentNotFound
         }
         guard (try? comment.updatingCommentText(text)) != nil else { return .invalidComment }
-        result = owner.store.updateComposerSourceComment(id, commentText: text, for: owner.tabID)
-          == .updated(owner.tabID) ? .updated : .commentNotFound
+        result = await owner.update(id, text: text)
       case .remove(let id):
         guard owner.comments.contains(where: { $0.id == id && source.project($0) != nil }) else { return .commentNotFound }
         result = await owner.remove(id)

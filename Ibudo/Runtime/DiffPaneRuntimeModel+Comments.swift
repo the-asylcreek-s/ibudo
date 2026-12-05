@@ -5,6 +5,23 @@ import Foundation
 import IbudoCore
 import IbudoPaneRuntime
 
+extension SharedComposerComments {
+  func updateResult(_ id: ComposerSourceCommentID, text: String, tabID: WorkspaceTabID) async
+    -> FilePreviewSourceCommentMutationResult
+  {
+    do {
+      // Store the same trimmed text a local edit or an add would.
+      try await update(
+        id: id, commentText: text.trimmingCharacters(in: .whitespacesAndNewlines), tabID: tabID)
+      return .updated
+    } catch ServerServiceError.remote(code: "not_found", message: _) {
+      return .commentNotFound
+    } catch ServerServiceError.remote(code: "invalid_request", message: _) {
+      return .invalidComment
+    } catch { return .failed }
+  }
+}
+
 @MainActor
 struct DiffPaneCommentOwner {
   let store: WorkspaceTabStore
@@ -25,6 +42,14 @@ struct DiffPaneCommentOwner {
     }
     return store.addComposerSourceComment(comment, for: tabID) == .updated(tabID)
       ? .updated : .stalePreview
+  }
+
+  func update(_ id: ComposerSourceCommentID, text: String) async
+    -> FilePreviewSourceCommentMutationResult
+  {
+    if let shared { return await shared.updateResult(id, text: text, tabID: tabID) }
+    return store.updateComposerSourceComment(id, commentText: text, for: tabID) == .updated(tabID)
+      ? .updated : .commentNotFound
   }
 
   func remove(_ id: ComposerSourceCommentID) async -> FilePreviewSourceCommentMutationResult {
@@ -132,9 +157,14 @@ extension DiffPaneRuntimeModel {
 
   func updateComment(_ intent: DiffCommentUpdateIntent, identity: DiffRendererIdentity) -> Bool {
     mutateComment(mutationID: intent.mutationID, identity: identity) { owner, document in
-      guard owner.shared == nil,
-        let comment = currentComment(intent.commentID, owner: owner, document: document)
+      guard let comment = currentComment(intent.commentID, owner: owner, document: document),
+        (try? comment.updatingCommentText(intent.commentText)) != nil
       else { return false }
+      if owner.shared != nil {
+        return enqueueSharedCommentMutation(intent.mutationID, identity: identity, owner: owner) {
+          await owner.update(comment.id, text: intent.commentText)
+        }
+      }
       return owner.store.updateComposerSourceComment(
         comment.id, commentText: intent.commentText, for: owner.tabID)
         == .updated(owner.tabID)
