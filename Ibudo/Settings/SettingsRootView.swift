@@ -105,6 +105,7 @@ struct SettingsRootView: View {
     case ConfigurationSettingCategory.startupAndStorage.rawValue:
       settingsSection("Startup", settings: [.restoreOnStartup])
       settingsSection("Storage", settings: [.githubCacheTTL, .runtimeLogRetention])
+      settingsSection("Downloads", settings: [.downloadsDirectory])
     default:
       EmptyView()
     }

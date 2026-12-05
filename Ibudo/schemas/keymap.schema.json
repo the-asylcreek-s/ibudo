@@ -94,6 +94,10 @@
                       "description" : "Copy Preview Selection"
                     },
                     {
+                      "const" : "file_preview.download",
+                      "description" : "Download Preview File"
+                    },
+                    {
                       "const" : "file_preview.open_externally",
                       "description" : "Open Preview Externally"
                     },
@@ -1146,6 +1150,35 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "file_preview.download"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "pane_id" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "file_preview.open"
                           }
                         ],
@@ -1197,6 +1230,39 @@
                             },
                             "required" : [
 
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "file_preview.open_remote_sibling"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "pane_id" : {
+                                "type" : "string"
+                              },
+                              "path" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+                              "pane_id",
+                              "path"
                             ],
                             "type" : "object"
                           }
@@ -6214,12 +6280,20 @@
                           "description" : "Copy Preview Selection"
                         },
                         {
+                          "const" : "file_preview.download",
+                          "description" : "Download Preview File"
+                        },
+                        {
                           "const" : "file_preview.open",
                           "description" : "Open File Preview"
                         },
                         {
                           "const" : "file_preview.open_externally",
                           "description" : "Open Preview Externally"
+                        },
+                        {
+                          "const" : "file_preview.open_remote_sibling",
+                          "description" : "Open Remote File Preview"
                         },
                         {
                           "const" : "file_preview.refresh",

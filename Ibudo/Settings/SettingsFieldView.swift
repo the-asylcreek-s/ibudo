@@ -1,3 +1,4 @@
+import AppKit
 import IbudoAppShell
 import IbudoStorage
 import Observation
@@ -32,7 +33,8 @@ struct SettingsFieldView: View {
     LabeledContent {
       VStack(alignment: .trailing, spacing: 6) {
         control
-        if setting.allowsRemoval {
+        // The folder pop-up offers its own "Ask every time" item.
+        if setting.allowsRemoval && setting.controlKind != .folder {
           Button(action: remove) {
             Text("Use Ghostty/default").font(IbudoTheme.swiftUIFont(size: 11))
           }
@@ -53,7 +55,8 @@ struct SettingsFieldView: View {
       VStack(alignment: .leading, spacing: 3) {
         Text(setting.label)
         Text(rowHelp).font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(.secondary)
-        if setting.allowsRemoval {
+        // The folder row's value already reads "Ask every time" when unset.
+        if setting.allowsRemoval && setting.controlKind != .folder {
           Text(
             configuration.current.configSourcePresence.contains(setting.rawValue)
               ? "Explicit override" : "Ghostty/default; shown value is the Ibudo fallback"
@@ -112,6 +115,29 @@ struct SettingsFieldView: View {
       .labelsHidden().textFieldStyle(.roundedBorder)
       .frame(width: setting.controlKind == .number ? 80 : 190)
       .focused($focused).onSubmit { commit() }
+      .accessibilityIdentifier(setting.rawValue)
+    case .folder:
+      // Like Safari's download location: one pop-up for the folder, "Ask every time" and Other….
+      Menu {
+        Picker("", selection: Binding(get: { field.text }, set: { if $0.isEmpty { remove() } })) {
+          if !field.text.isEmpty {
+            Label(folderName, systemImage: "folder").tag(field.text)
+          }
+          Text("Ask every time").tag("")
+        }
+        .pickerStyle(.inline).labelsHidden()
+        Divider()
+        Button("Other…", action: chooseFolder)
+      } label: {
+        if field.text.isEmpty {
+          Text("Ask every time")
+        } else {
+          Label(folderName, systemImage: "folder").lineLimit(1).truncationMode(.middle)
+        }
+      }
+      // A long folder name truncates instead of pushing the pop-up onto its own line.
+      .frame(maxWidth: 200, alignment: .trailing)
+      .help(field.text)
       .accessibilityIdentifier(setting.rawValue)
     case .toggle:
       Toggle(
@@ -186,6 +212,27 @@ struct SettingsFieldView: View {
       field.error =
         configuration.operationError ?? "Saved, not applied. Review Files & Diagnostics."
     }
+  }
+
+  private var folderName: String { (field.text as NSString).lastPathComponent }
+
+  private func chooseFolder() {
+    let panel = NSOpenPanel()
+    panel.canChooseDirectories = true
+    panel.canChooseFiles = false
+    panel.canCreateDirectories = true
+    panel.allowsMultipleSelection = false
+    panel.prompt = "Choose"
+    panel.directoryURL = URL(
+      fileURLWithPath: field.text.isEmpty
+        ? NSHomeDirectory() : NSString(string: field.text).expandingTildeInPath,
+      isDirectory: true)
+    guard panel.runModal() == .OK, let url = panel.url else { return }
+    beginEditing()
+    field.text = ConfigurationSetting.storedFolderPath(url.path)
+    field.removesOverride = false
+    field.dirty = true
+    commit()
   }
 
   private func remove() {

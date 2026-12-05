@@ -754,6 +754,9 @@ func actionContext(
   return ActionContextSnapshot(
     workspace: WorkspaceActionContext(id: "workspace-1", index: 0, name: "Workspace"),
     workspaceTab: WorkspaceTabContext(id: workspaceTabID, index: 0, title: "Main"),
+    selectedPane: PaneActionContext(
+      id: paneContentID, index: 0, kind: remote ? .sshTerminal : .terminal, title: "Terminal",
+      resolvedTerminalContext: terminalContext),
     lastTerminalLikePane: pane,
     activePanelMode: .files
   )

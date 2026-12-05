@@ -136,6 +136,8 @@ struct FilePreviewRuntimePaneBridge: View {
   let composerProjection: @MainActor (WorkspaceTabID) -> WorkspaceTabComposerProjection?
   let sourceCommentActions: FilePreviewSourceCommentActions
   var allowsViewerPaths = true
+  /// Forwarded workspaces can also download the owner's own files.
+  var downloadsForwardedFiles = false
   let dispatch: (ActionRequest) -> ActionDispatchResult
 
   var body: some View {
@@ -143,6 +145,10 @@ struct FilePreviewRuntimePaneBridge: View {
     return FilePreviewPaneView(
       request: request,
       allowsViewerPaths: allowsViewerPaths,
+      downloadAvailable: FilePreviewDownloadService.availability(
+        of: request.paneContent.filePreviewContext?.location, forwarded: downloadsForwardedFiles,
+        state: model?.state ?? .idle
+      ) == .available,
       state: FilePreviewRuntimePaneStateAdapter(runtimeStore: runtimeStore)
         .state(
           for: request.paneContentID,
@@ -158,6 +164,10 @@ struct FilePreviewRuntimePaneBridge: View {
       wrapsTextLines: model?.wrapsTextLines ?? false,
       syntaxHighlight: { source, language in
         try await NativeSyntaxHighlighter.shared.highlight(source, language: language)
+      },
+      linkedImageLoader: { [runtimeStore, paneID = request.paneContentID, allowsViewerPaths] path in
+        await runtimeStore.loadLinkedImage(
+          path: path, paneID: paneID, allowsViewerPaths: allowsViewerPaths)
       },
       textContainerCache: runtimeStore.textContainers,
       onTextPresentationChange: { [runtimeStore, paneID = request.paneContentID] mode, wraps in

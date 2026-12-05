@@ -35,6 +35,8 @@ actor GitOwnerFixture: ServerServiceTransport {
   func seedRecovery() { recoveryPending = true }
   func finishRecovery() { recoveryPending = false }
   private(set) var composerAdds: [ServerComposerComment] = []
+  /// Each entry is `[commentID, commentText]`.
+  private(set) var composerUpdates: [[String]] = []
   private(set) var fileRequests: [String] = []
   private var pages: [String: Data] = [:]
   private var pauseStatus = false
@@ -151,7 +153,7 @@ actor GitOwnerFixture: ServerServiceTransport {
           "git.command.start", "git.command.status", "git.command.input", "git.command.page",
           "git.command.cancel", "git.command.ack", "git.lease.acquire", "git.lease.renew",
           "git.lease.release", "git.watch",
-        ].map { ssh == nil ? $0 : "ssh." + $0 } : []) + ["composer.add", "composer.remove"] + (previewText == nil ? [] : ["files.stat", "files.read"]) + githubMethods.sorted(),
+        ].map { ssh == nil ? $0 : "ssh." + $0 } : []) + ["composer.add", "composer.remove", "composer.update"] + (previewText == nil ? [] : ["files.stat", "files.read"]) + githubMethods.sorted(),
         "hostDefaults": true,
       ]
     case "composer.add":
@@ -159,6 +161,12 @@ actor GitOwnerFixture: ServerServiceTransport {
       XCTAssertEqual(payload["workspaceTabID"] as? String, "tab-a")
       let data = try JSONSerialization.data(withJSONObject: XCTUnwrap(payload["comment"]))
       composerAdds.append(try JSONDecoder().decode(ServerComposerComment.self, from: data))
+      result = ["changed": true]
+    case "composer.update":
+      XCTAssertEqual(payload["workspaceTabID"] as? String, "tab-a")
+      composerUpdates.append([
+        try XCTUnwrap(payload["commentID"] as? String), try XCTUnwrap(payload["commentText"] as? String),
+      ])
       result = ["changed": true]
     case "files.stat", "files.read":
       fileRequests.append(method)

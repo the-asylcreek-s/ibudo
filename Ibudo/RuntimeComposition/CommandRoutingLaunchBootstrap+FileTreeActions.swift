@@ -197,8 +197,7 @@ extension CommandRoutingLaunchBootstrap {
     ) -> Void
   {
     { result, target, context in
-      guard target.remoteRootID == nil,
-        context.lastTerminalLikePane?.resolvedTerminalContext?.paneKind != .sshTerminal
+      guard target.remoteRootID == nil, context.selectedPane?.kind != .sshTerminal
       else { return }
       let resultStatus: String
       let traceStatus: RuntimeTraceStatus
@@ -229,7 +228,7 @@ extension CommandRoutingLaunchBootstrap {
       if let workspaceTabID = context.workspaceTab?.id {
         attributes["workspace_tab.id"] = .string(workspaceTabID.rawValue)
       }
-      if let paneID = context.lastTerminalLikePane?.id {
+      if let paneID = context.selectedPane?.id {
         attributes["pane.id"] = .string(paneID.rawValue)
       }
       if let path = target.path {
@@ -266,8 +265,7 @@ extension CommandRoutingLaunchBootstrap {
   {
     { result, target, context in
       traceResult(result, target, context)
-      guard target.remoteRootID == nil,
-        context.lastTerminalLikePane?.resolvedTerminalContext?.paneKind != .sshTerminal,
+      guard target.remoteRootID == nil, context.selectedPane?.kind != .sshTerminal,
         case .failed(let failure) = result
       else {
         return result
@@ -287,7 +285,7 @@ extension CommandRoutingLaunchBootstrap {
           context: ActivityEventContext(
             workspaceID: context.workspace?.id,
             workspaceTabID: context.workspaceTab?.id,
-            paneID: context.lastTerminalLikePane?.id,
+            paneID: context.selectedPane?.id,
             cwd: target.rootPath.map(LocalFileTreeDiagnostics.displayPath),
             scopeType: .panel,
             scopeID: PanelModeID.files.rawValue

@@ -284,7 +284,7 @@ public struct FileTreePanelModel: Equatable, Sendable {
       payload: [
         "path": .string(row.entry.absolutePath),
         "mode": .string(mode.rawValue),
-        "pane_id": .string(rootContext.sourcePaneContentID.rawValue),
+        "pane_id": .string(rootContext.actingPaneContentID.rawValue),
       ]
     )
   }
@@ -301,7 +301,7 @@ public struct FileTreePanelModel: Equatable, Sendable {
       payload: [
         "path": .string(row.absolutePath),
         "mode": .string(mode.rawValue),
-        "pane_id": .string(rootContext.sourcePaneContentID.rawValue),
+        "pane_id": .string(rootContext.actingPaneContentID.rawValue),
       ]
     )
   }
@@ -467,6 +467,10 @@ public struct FileTreePanelModel: Equatable, Sendable {
     switch reason {
     case .noTerminalContext:
       "No terminal context"
+    case .noFolder:
+      "No folder for this pane"
+    case .remoteRepository:
+      "Remote repository"
     case .remoteUnavailable:
       "Remote unavailable"
     case .invalidPath:
@@ -511,16 +515,20 @@ public struct FileTreePanelModel: Equatable, Sendable {
     switch reason {
     case .noTerminalContext:
       "Focus a terminal pane to browse files."
+    case .noFolder:
+      "Focus a terminal, file preview or diff pane to browse files."
+    case .remoteRepository:
+      "This diff belongs to a repository on an SSH host. Browse it from its SSH pane."
     case .remoteUnavailable:
       "Connect the source SSH pane, then press Return there to report its current folder."
     case .invalidPath:
-      "The terminal path is not a valid local folder."
+      "The pane's path is not a valid local folder."
     case .missing:
-      "The terminal folder no longer exists."
+      "The pane's folder no longer exists."
     case .unreadable:
-      "The terminal folder cannot be read."
+      "The pane's folder cannot be read."
     case .notDirectory:
-      "The terminal path is not a folder."
+      "The pane's path is not a folder."
     case .outsideRoot:
       "The path is outside the active root."
     case .staleResult:

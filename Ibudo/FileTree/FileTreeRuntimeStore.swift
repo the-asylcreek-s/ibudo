@@ -10,6 +10,9 @@ import Observation
 @Observable
 final class FileTreeRuntimeStore {
   @ObservationIgnored var targetOverride: ((ActionContextSnapshot) -> FileTreeRuntimeTarget?)?
+  /// Names why `targetOverride` returned nil.
+  @ObservationIgnored
+  var unavailableReasonOverride: ((ActionContextSnapshot) -> FileTreeUnavailableReason)?
   @ObservationIgnored var serverFiles: ServerFilesService?
   @ObservationIgnored var serverActionMetadata: ServerFilesService.Metadata?
   private var models: [WorkspaceTabID: FileTreeRuntimeModel] = [:]
@@ -21,6 +24,8 @@ final class FileTreeRuntimeStore {
   }
   @ObservationIgnored private var remoteLaunchIdentity: (PaneContentID) -> SSHPaneLaunchIdentity? =
     { _ in nil }
+  /// File previews and diffs name their own folder, so the store reads their pane records.
+  @ObservationIgnored private var paneRecord: (PaneContentID) -> PaneContentRecord? = { _ in nil }
   @ObservationIgnored private let loader: FileTreeRuntimeLoader
   @ObservationIgnored private let traceRecorder: RuntimeTraceRecorder?
   @ObservationIgnored private let listingFailureObserver: FileTreeRuntimeListingFailureObserver?
@@ -45,6 +50,10 @@ final class FileTreeRuntimeStore {
     self.loader = loader
     self.traceRecorder = traceRecorder
     self.listingFailureObserver = listingFailureObserver
+  }
+
+  func configurePanes(_ record: @escaping (PaneContentID) -> PaneContentRecord?) {
+    paneRecord = record
   }
 
   func configureRemote(
@@ -402,7 +411,7 @@ final class FileTreeRuntimeStore {
 
     guard
       currentRootPath == rootContext.rootPath,
-      target.sourcePaneContentID == rootContext.sourcePaneContentID,
+      rootContext.isRemote ? target.sourcePaneContentID == rootContext.sourcePaneContentID : true,
       models[rootContext.workspaceTabID]?.target?.hasSameRetargetIdentity(as: target) == true
     else {
       return .failure(
@@ -689,7 +698,28 @@ final class FileTreeRuntimeStore {
   func actionAvailability(_ request: ActionRequest, context: ActionContextSnapshot)
     -> ActionAvailability
   {
-    FileTreeActionHandlers.activeRootAvailability(request, remoteActionContext(context))
+    switch FileTreeActionHandlers.activeFilesPanelAvailability(request, context) {
+    case .available:
+      break
+    case let panel:
+      return panel
+    }
+    guard let workspaceID = context.workspace?.id, let tabID = context.workspaceTab?.id else {
+      return .unavailable(FileTreeActionHandlers.missingLocalRoot())
+    }
+    switch resolution(from: context, workspaceID: workspaceID, workspaceTabID: tabID) {
+    case .target(let target):
+      let localOnly =
+        request.id == "file_tree.reveal_in_finder" || request.id == "file_tree.open_externally"
+      if target.remoteContext != nil, localOnly {
+        return .hidden(FileTreeActionHandlers.remoteUnavailable())
+      }
+      return .available
+    case .unavailable(.remoteUnavailable), .unavailable(.remoteRepository):
+      return .unavailable(FileTreeActionHandlers.remoteUnavailable())
+    case .unavailable:
+      return .unavailable(FileTreeActionHandlers.missingLocalRoot())
+    }
   }
 
   private func remoteActionContext(_ context: ActionContextSnapshot) -> ActionContextSnapshot {
@@ -708,36 +738,87 @@ final class FileTreeRuntimeStore {
     workspaceTabID: WorkspaceTabID
   ) -> FileTreeRuntimeTarget? {
     if let targetOverride { return targetOverride(context) }
-    guard
-      let pane = remoteActionContext(context).lastTerminalLikePane,
-      let resolved = pane.resolvedTerminalContext
-    else {
-      return nil
-    }
-    if resolved.paneKind == .sshTerminal {
-      let preview = context.selectedPane.flatMap { remotePreviewLocation($0.id) }
-      guard let launch = remoteLaunchIdentity(pane.id),
-        context.selectedPane?.id == pane.id
-          || (preview?.sourcePaneContentID == pane.id && preview?.launchIdentity == launch)
-      else { return nil }
-      return FileTreeRuntimeTarget.ssh(
-        resolved, launchIdentity: launch, sourcePaneIndex: pane.sourcePaneIndex, preview: preview)
-    }
-    guard resolved.remoteCWD == nil else { return nil }
-    guard let localCWD = resolved.localCWD else {
-      return nil
-    }
+    guard case .target(let target) = resolution(
+      from: context, workspaceID: workspaceID, workspaceTabID: workspaceTabID)
+    else { return nil }
+    return target
+  }
 
-    return FileTreeRuntimeTarget(
-      workspaceID: workspaceID,
-      workspaceTabID: workspaceTabID,
-      sourcePaneContentID: pane.id,
-      sourcePaneTitle: boundedSourceTitle(pane.sourcePaneTitle),
-      sourcePaneIndex: pane.sourcePaneIndex,
-      sourcePaneHasNvimContext: resolved.nvim.status == .available,
-      rootPath: localCWD,
-      providerGeneration: resolved.resourceGeneration
-    )
+  private enum Resolution {
+    case target(FileTreeRuntimeTarget)
+    case unavailable(FileTreeUnavailableReason)
+  }
+
+  /// The Files panel shows the folder of the focused pane and never borrows another pane's.
+  private func resolution(
+    from context: ActionContextSnapshot,
+    workspaceID: WorkspaceID,
+    workspaceTabID: WorkspaceTabID
+  ) -> Resolution {
+    guard let selected = context.selectedPane else { return .unavailable(.noFolder) }
+    if let preview = remotePreviewLocation(selected.id) {
+      guard let pane = remoteSourceContext(preview.sourcePaneContentID) else {
+        return .unavailable(.remoteUnavailable)
+      }
+      return sshResolution(pane, preview: preview)
+    }
+    switch selected.kind {
+    case .terminal, .sshTerminal:
+      guard let pane = context.lastTerminalLikePane, pane.id == selected.id,
+        let resolved = pane.resolvedTerminalContext
+      else { return .unavailable(.noTerminalContext) }
+      if resolved.paneKind == .sshTerminal { return sshResolution(pane, preview: nil) }
+      guard resolved.remoteCWD == nil else { return .unavailable(.remoteUnavailable) }
+      guard let localCWD = resolved.localCWD else { return .unavailable(.noTerminalContext) }
+      return .target(
+        FileTreeRuntimeTarget(
+          workspaceID: workspaceID,
+          workspaceTabID: workspaceTabID,
+          sourcePaneContentID: pane.id,
+          sourcePaneTitle: boundedSourceTitle(pane.sourcePaneTitle),
+          sourcePaneIndex: pane.sourcePaneIndex,
+          sourcePaneHasNvimContext: resolved.nvim.status == .available,
+          rootPath: localCWD,
+          providerGeneration: resolved.resourceGeneration
+        ))
+    case .filePreview, .diff:
+      switch FocusedPaneFolder.resolve(paneRecord(selected.id)) {
+      case .local(let path, let title, let index):
+        return .target(
+          FileTreeRuntimeTarget(
+            workspaceID: workspaceID, workspaceTabID: workspaceTabID,
+            sourcePaneContentID: selected.id, sourcePaneTitle: title, sourcePaneIndex: index,
+            rootPath: Self.canonicalFolderPath(path)))
+      case .remoteDiff:
+        return .unavailable(.remoteRepository)
+      case .remotePreview:
+        return .unavailable(.remoteUnavailable)
+      case .terminal, .sshTerminal, .none:
+        return .unavailable(.noFolder)
+      }
+    case .browser, .capturedPanel:
+      return .unavailable(.noFolder)
+    }
+  }
+
+  private func sshResolution(_ pane: TerminalLikeActionContext, preview: RemoteFileLocation?)
+    -> Resolution
+  {
+    guard let resolved = pane.resolvedTerminalContext, resolved.paneKind == .sshTerminal,
+      let launch = remoteLaunchIdentity(pane.id),
+      preview == nil || preview?.launchIdentity == launch,
+      let target = FileTreeRuntimeTarget.ssh(
+        resolved, launchIdentity: launch, sourcePaneIndex: pane.sourcePaneIndex, preview: preview)
+    else { return .unavailable(.remoteUnavailable) }
+    return .target(target)
+  }
+
+  /// Terminals report the physical folder, so `/tmp/x` must meet `/private/tmp/x` as one tree.
+  /// A path that does not exist is kept as given.
+  static func canonicalFolderPath(_ path: String) -> String {
+    guard let resolved = realpath(path, nil) else { return path }
+    defer { free(resolved) }
+    return String(cString: resolved)
   }
 
   private func boundedSourceTitle(_ title: String?) -> String? {
@@ -749,18 +830,11 @@ final class FileTreeRuntimeStore {
   }
 
   private func unavailableReason(from context: ActionContextSnapshot) -> FileTreeUnavailableReason {
-    if context.selectedPane.flatMap({ remotePreviewLocation($0.id) }) != nil {
-      return .remoteUnavailable
-    }
-    guard let pane = context.lastTerminalLikePane else {
-      return .noTerminalContext
-    }
-    guard let resolved = pane.resolvedTerminalContext else {
-      return .noTerminalContext
-    }
-    if resolved.paneKind == .sshTerminal || resolved.remoteCWD != nil {
-      return .remoteUnavailable
-    }
-    return .noTerminalContext
+    if let unavailableReasonOverride { return unavailableReasonOverride(context) }
+    guard let workspaceID = context.workspace?.id, let tabID = context.workspaceTab?.id,
+      case .unavailable(let reason) = resolution(
+        from: context, workspaceID: workspaceID, workspaceTabID: tabID)
+    else { return .noTerminalContext }
+    return reason
   }
 }

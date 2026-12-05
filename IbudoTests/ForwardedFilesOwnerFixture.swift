@@ -10,6 +10,7 @@ actor FilesOwnerFixture: ServerServiceTransport {
   private let sshGit: GitOwnerFixture?
   private var files: [String: String]
   private var paused: Set<String>
+  private var copyReadPaths: Set<String> = []
   private var pending: [CheckedContinuation<Void, Never>] = []
   private(set) var composerAdds: [ServerComposerComment] = []
   private var composerComments: [String: [ServerComposerComment]] = [:]
@@ -18,6 +19,9 @@ actor FilesOwnerFixture: ServerServiceTransport {
   private(set) var composerWaitCancelled = false
   var isComposerListPaused: Bool { !pending.isEmpty && paused.contains("composer.list") }
   private(set) var composerRemovals: [[String]] = []
+  /// Each entry is `[commentID, commentText]`.
+  private(set) var composerUpdates: [[String]] = []
+  private var composerUpdateFailures = 0
   private(set) var requests: [String] = []
   var fileRequests: [String] { requests.filter { $0.hasPrefix("files.") } }
   var snippetRequests: [String] { requests.filter { $0.hasPrefix("snippets.") } }
@@ -99,6 +103,9 @@ actor FilesOwnerFixture: ServerServiceTransport {
 
   func addFile(_ path: String) { files[path] = "owner" }
 
+  /// Serves `path` like the server does for copies: honours offset and max_bytes, with a 64-hex revision.
+  func serveCopyReads(of path: String) { copyReadPaths.insert(path) }
+
   func pausePreviewRead() { paused.insert("files.read") }
   var isPreviewReadPaused: Bool { !pending.isEmpty && paused.contains("files.read") }
 
@@ -134,6 +141,7 @@ actor FilesOwnerFixture: ServerServiceTransport {
   func pauseComposerList() { paused.insert("composer.list") }
   func pauseComposerRemoval() { paused.insert("composer.remove") }
   func failNextComposerRemoval() { composerRemoveFailures += 1 }
+  func failNextComposerUpdate() { composerUpdateFailures += 1 }
 
   func resumeRequests() {
     paused.removeAll()
@@ -243,7 +251,15 @@ actor FilesOwnerFixture: ServerServiceTransport {
         ])
       }
       let data = Data(try XCTUnwrap(files[path]).utf8)
-      if method == "files.read" {
+      if method == "files.read", copyReadPaths.contains(path) {
+        let offset = payload["offset"] as? Int ?? 0
+        let limit = payload["max_bytes"] as? Int ?? data.count
+        let slice = data.dropFirst(offset).prefix(limit)
+        result = [
+          "kind": "file", "size": data.count, "offset": offset, "data": Data(slice).base64EncodedString(),
+          "revision": String(repeating: "a", count: 64), "hasMore": offset + slice.count < data.count,
+        ]
+      } else if method == "files.read" {
         result = [
           "kind": "file", "size": data.count, "offset": 0, "data": data.base64EncodedString(),
           "revision": "fixture", "hasMore": false,
@@ -276,6 +292,22 @@ actor FilesOwnerFixture: ServerServiceTransport {
       let comment = try JSONDecoder().decode(ServerComposerComment.self, from: data)
       composerAdds.append(comment)
       composerComments[tabID, default: []].append(comment)
+    case "composer.update":
+      let id = try XCTUnwrap(payload["commentID"] as? String)
+      let text = try XCTUnwrap(payload["commentText"] as? String)
+      composerUpdates.append([id, text])
+      if composerUpdateFailures > 0 {
+        composerUpdateFailures -= 1
+        throw ServerServiceError.disconnected
+      }
+      if let index = composerComments[tabID, default: []].firstIndex(where: { $0.id == id }) {
+        var wire = try XCTUnwrap(
+          JSONSerialization.jsonObject(with: JSONEncoder().encode(composerComments[tabID]?[index]))
+            as? [String: Any])
+        wire["commentText"] = text
+        composerComments[tabID]?[index] = try JSONDecoder().decode(
+          ServerComposerComment.self, from: JSONSerialization.data(withJSONObject: wire))
+      }
     case "composer.remove":
       let ids = try XCTUnwrap(payload["commentIDs"] as? [String])
       composerRemovals.append(ids)

@@ -48,6 +48,48 @@ struct IbudoConfigLoaderSwiftPMTests {
     #expect(result.diagnostics.isEmpty)
   }
 
+  @Test
+  func downloadsDirectoryIsAbsentByDefault() throws {
+    let url = try writeConfig(ConfigurationTemplateWriter.configTemplate)
+
+    let result = IbudoConfigLoader().loadConfig(from: url)
+
+    #expect(result.state == .loaded)
+    #expect(result.config.downloads.directory == nil)
+    #expect(result.config.downloads.resolvedDirectory == nil)
+    #expect(!ConfigurationTemplateWriter.configTemplate.contains("downloads"))
+  }
+
+  @Test
+  func downloadsDirectoryExpandsTilde() {
+    let result = IbudoConfigLoader().loadConfig(
+      source: """
+        [downloads]
+        directory = "~/Downloads"
+        """,
+      sourceURL: URL(fileURLWithPath: "/unused/config.toml"))
+
+    #expect(result.state == .loaded)
+    #expect(result.config.downloads.directory == "~/Downloads")
+    #expect(
+      result.config.downloads.resolvedDirectory
+        == NSString(string: "~/Downloads").expandingTildeInPath)
+    #expect(IbudoConfig.Downloads(directory: "/tmp/in").resolvedDirectory == "/tmp/in")
+  }
+
+  @Test
+  func emptyDownloadsDirectoryResetsConfigToDefaults() {
+    let result = IbudoConfigLoader().loadConfig(
+      source: """
+        [downloads]
+        directory = ""
+        """,
+      sourceURL: URL(fileURLWithPath: "/unused/config.toml"))
+
+    #expect(result.state != .loaded)
+    #expect(result.config == .defaults)
+  }
+
   @Test(arguments: [false, true])
   func retiredScrollbackSettingDoesNotResetExistingConfig(enabled: Bool) {
     let result = IbudoConfigLoader().loadConfig(

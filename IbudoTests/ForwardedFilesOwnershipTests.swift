@@ -119,7 +119,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     let viewer = FilesOwnerFixture(
       replies: [], identity: .init(serverID: "viewer", epoch: "viewer-run"), files: [path: "viewer"])
     let (local, graph) = try await makeRuntime(
-      viewer: viewer, owner: owner, methods: Self.fileMethods.union(["composer.add", "composer.remove"]))
+      viewer: viewer, owner: owner, methods: Self.fileMethods.union(["composer.add", "composer.remove", "composer.update"]))
     guard case .succeeded = graph.dispatch(.init(id: "file_preview.open", payload: [
       "path": .string(path), "root_path": .string("/repo"),
     ])) else { return XCTFail("Owner preview did not open") }
@@ -155,6 +155,20 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
       guard case .text(let content) = graph.files.previews.model(for: revealed.id)?.content else { return false }
       return content.text == "owner contents"
     }
+    let editRequest = FilePreviewSourceCommentEditRequest(
+      workspaceTabID: tabID, paneContentID: revealed.id, location: location,
+      previewRequestID: graph.files.previews.model(for: revealed.id)?.currentRequestID,
+      commentID: comment.id, commentText: "Reviewed")
+    XCTAssertTrue(bridge.actions.canEdit)
+    await owner.failNextComposerUpdate()
+    let failedEdit = await bridge.updateSourceComment(editRequest)
+    XCTAssertEqual(failedEdit, .failed)
+    let edited = await bridge.updateSourceComment(editRequest)
+    XCTAssertEqual(edited, .updated)
+    let ownerUpdates = await owner.composerUpdates
+    XCTAssertEqual(ownerUpdates, [[comment.id.rawValue, "Reviewed"], [comment.id.rawValue, "Reviewed"]])
+    XCTAssertEqual(
+      store.selectedTabComposerState?.composerDraft.sourceComments.first?.commentText, "Review")
     let removed = await bridge.deleteSourceComment(.init(
       workspaceTabID: tabID, paneContentID: revealed.id, location: location,
       previewRequestID: graph.files.previews.model(for: revealed.id)?.currentRequestID, commentID: comment.id))

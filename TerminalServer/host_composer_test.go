@@ -57,7 +57,7 @@ func TestComposerFramedPeersAndRetries(t *testing.T) {
 	if info.Error != nil || json.Unmarshal(info.Result, &advertised) != nil {
 		t.Fatal(info)
 	}
-	for _, method := range []string{"composer.list", "composer.add", "composer.remove"} {
+	for _, method := range []string{"composer.list", "composer.add", "composer.remove", "composer.update"} {
 		if !slices.Contains(advertised.Methods, method) {
 			t.Fatal("missing method", method)
 		}
@@ -371,4 +371,112 @@ func TestComposerLimitsAndFrameAllowance(t *testing.T) {
 	}
 	base.ID = "over-count"
 	requireComposerCode(t, add(base), "too_large")
+}
+
+func TestComposerUpdate(t *testing.T) {
+	s := composerServer(t)
+	const list = `{"workspaceTabID":"tab"}`
+	update := func(tab, id, text string) hostResponse {
+		payload, err := json.Marshal(map[string]string{"workspaceTabID": tab, "commentID": id, "commentText": text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return composerRPC(t, s, "composer.update", string(payload))
+	}
+	add := func(fixture string) hostResponse {
+		return composerRPC(t, s, "composer.add", `{"workspaceTabID":"tab","comment":`+fixture+`}`)
+	}
+	requireComposerChange(t, add(composerOwnerFixture), true, 1)
+	requireComposerChange(t, add(composerSSHFixture), true, 2)
+
+	// A peer waiting on the composer domain wakes on the edit.
+	waiter, peer := net.Pipe()
+	defer waiter.Close()
+	go s.handle(peer)
+	if err := waiter.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.NewEncoder(waiter).Encode(request{Op: "service", Service: &hostRequest{
+		Version: 1, ID: "wait", Identity: &s.host.identity, Method: "changes.wait", Payload: json.RawMessage(`{"after":2,"domains":["composer"]}`),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	requireComposerChange(t, update("tab", "note-1", "Edited."), true, 3)
+	var waited struct{ Service hostResponse }
+	if err := json.NewDecoder(waiter).Decode(&waited); err != nil {
+		t.Fatal(err)
+	}
+	requireHostWaitRevision(t, waited.Service, 3)
+
+	// Only the text changes, and the entry keeps its position.
+	var edited composerComment
+	if err := json.Unmarshal([]byte(composerOwnerFixture), &edited); err != nil {
+		t.Fatal(err)
+	}
+	edited.CommentText = "Edited."
+	want, err := json.Marshal(edited)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply := composerRPC(t, s, "composer.list", list)
+	var got composerListResult
+	if err := json.Unmarshal(reply.Result, &got); err != nil || len(got.Comments) != 2 || !bytes.Equal(got.Comments[0], want) {
+		t.Fatalf("list after update: %s (%v)", reply.Result, err)
+	}
+	if !bytes.Contains(got.Comments[1], []byte(`"id":"ssh-note"`)) {
+		t.Fatalf("order changed: %s", reply.Result)
+	}
+
+	// Identical text publishes nothing.
+	requireComposerChange(t, update("tab", "note-1", "Edited."), false, 3)
+
+	requireComposerCode(t, update("tab", "note-1", " \t\n"), "invalid_request")
+	requireComposerCode(t, update("tab", "note-1", strings.Repeat("x", composerTextLimit+1)), "invalid_request")
+	requireComposerCode(t, update("tab", "", "x"), "invalid_request")
+	requireComposerCode(t, update("tab", "absent", "x"), "not_found")
+	requireComposerCode(t, update("other", "note-1", "x"), "not_found")
+	requireComposerCode(t, update("missing", "note-1", "x"), "tab_not_found")
+	if reply := composerRPC(t, s, "composer.list", list); reply.Revision != 3 {
+		t.Fatal("rejected updates published a change", reply)
+	}
+
+	// A retried add of the original body is still a no-op. Other content conflicts.
+	requireComposerChange(t, add(composerOwnerFixture), false, 3)
+	requireComposerCode(t, add(strings.Replace(composerOwnerFixture, "Explain this.", "Other.", 1)), "id_conflict")
+
+	// Removed comments cannot be edited.
+	requireComposerChange(t, composerRPC(t, s, "composer.remove", `{"workspaceTabID":"tab","commentIDs":["note-1"]}`), true, 4)
+	requireComposerCode(t, update("tab", "note-1", "x"), "not_found")
+}
+
+func TestComposerUpdateRespectsTabByteLimit(t *testing.T) {
+	s := composerServer(t)
+	base := composerComment{
+		ID: "large", Location: composerLocation{Kind: "ownerFile", Path: "/a"},
+		LineRange: composerLineRange{1, 1}, CommentText: "c",
+		SelectedText: strings.Repeat("x", composerSelectionLimit),
+	}
+	for i := 0; i < 15; i++ {
+		base.ID = fmt.Sprint(i)
+		if changed, code := s.host.appendComposerComment("tab", base); !changed || code != "" {
+			t.Fatal(i, changed, code)
+		}
+	}
+	text := strings.Repeat("c", composerTextLimit)
+	for i := 0; ; i++ {
+		if i == 15 {
+			t.Fatal("the byte limit never applied")
+		}
+		changed, code := func() (bool, string) {
+			s.host.sessionMu.Lock()
+			defer s.host.sessionMu.Unlock()
+			return s.host.updateComposerCommentLocked("tab", fmt.Sprint(i), text)
+		}()
+		if code == "too_large" {
+			break
+		}
+		if !changed || code != "" {
+			t.Fatal(i, changed, code)
+		}
+	}
 }

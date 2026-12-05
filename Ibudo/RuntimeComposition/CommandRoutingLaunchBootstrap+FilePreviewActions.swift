@@ -70,7 +70,33 @@ extension CommandRoutingLaunchBootstrap {
       copySelection: externalActions.copySelection,
       localActionAvailability: externalActions.localActionAvailability,
       revealInFinder: externalActions.reveal,
-      openExternally: externalActions.open
+      openExternally: externalActions.open,
+      openRemoteSibling: { target, path, context in
+        // The host comes from the clicked pane's own location; the payload only names a path.
+        guard
+          let sibling = runtimeStore.model(for: PaneContentID(target.paneID))?.context.location
+            .remote?.sibling(at: path),
+          let open = builderInputs.runtimeReference.runtime?.openToolSSHPreview
+        else {
+          return .unavailable(
+            ActionUnavailable(
+              reason: "Remote preview is unavailable.", diagnosticCode: "remote_preview_unavailable"))
+        }
+        return open(sibling, context)
+      },
+      downloadAvailability: { target in
+        let model = runtimeStore.model(for: PaneContentID(target.paneID))
+        return FilePreviewDownloadService.availability(
+          of: model?.context.location, forwarded: false, state: model?.state ?? .idle)
+      },
+      download: { [runtimeReference = builderInputs.runtimeReference] target in
+        guard let runtime = runtimeReference.runtime,
+          let remote = runtimeStore.model(for: PaneContentID(target.paneID))?.context.location.remote
+        else { return .unavailable(FilePreviewDownloadService.unavailable) }
+        return runtime.filePreviewDownloads.download(.remote(remote), serverID: nil) {
+          try await runtime.filePreviewDownloadReader(remote)
+        }
+      }
     )
   }
 

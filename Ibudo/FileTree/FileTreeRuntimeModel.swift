@@ -55,7 +55,7 @@ final class FileTreeRuntimeModel {
     cacheCurrentPresentation()
     let previousTarget = self.target
     if target.remoteContext != nil || previousTarget?.remoteContext != nil {
-      presentationRetention.removeAll()
+      // Retained snapshots are local only; a remote root never restores one.
       state = FileTreePanelState(requestGeneration: state.requestGeneration)
     }
     let normalizedRootPath = try? FileTreePolicy.validateLocalAbsolutePath(target.rootPath)
@@ -71,6 +71,7 @@ final class FileTreeRuntimeModel {
       workspaceTabID: target.workspaceTabID,
       rootPath: target.rootPath,
       sourcePaneContentID: target.sourcePaneContentID,
+      focusedPaneContentID: target.sourcePaneContentID,
       sourcePaneTitle: target.sourcePaneTitle,
       sourcePaneIndex: target.sourcePaneIndex,
       sourcePaneHasNvimContext: target.sourcePaneHasNvimContext,
@@ -80,7 +81,7 @@ final class FileTreeRuntimeModel {
     )
     state.directoryState = state.rootContext == nil ? .unavailable(.invalidPath) : .idle
     state.directoryStates = [:]
-    if let rootContext = state.rootContext {
+    if let rootContext = state.rootContext, !rootContext.isRemote {
       restorePresentation(rootPath: rootContext.rootPath, rootContext: rootContext)
     }
     traceRootState(
@@ -88,7 +89,9 @@ final class FileTreeRuntimeModel {
         ? .unavailable(.invalidPath) : (previousTarget == nil ? .resolved : .retargeted),
       target: target
     )
-    if rootChanged, !presentationRetention.hasSnapshot(for: normalizedRootPath ?? "") {
+    if rootChanged,
+      target.remoteContext != nil || !presentationRetention.hasSnapshot(for: normalizedRootPath ?? "")
+    {
       pruneTransientSelection()
     }
     presentationRetention.evictInactiveSnapshots(activeRootPath: normalizedRootPath)
@@ -100,6 +103,7 @@ final class FileTreeRuntimeModel {
       return
     }
     var rootContext = currentRootContext
+    rootContext.focusedPaneContentID = target.sourcePaneContentID
     rootContext.sourcePaneTitle = target.sourcePaneTitle
     rootContext.sourcePaneIndex = target.sourcePaneIndex
     rootContext.sourcePaneHasNvimContext = target.sourcePaneHasNvimContext

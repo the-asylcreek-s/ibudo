@@ -609,6 +609,58 @@ final class DiffPaneDiffCommentRuntimeTests: XCTestCase {
     XCTAssertNil(fixture.model.nativeSupport(identity: wrong) { _, _, _ in nil })
   }
 
+  func testSharedOwnerEditSendsOneUpdateAndLeavesTheDraftToTheObserver() async throws {
+    let fixture = try await makeFixture()
+    defer { fixture.close() }
+    XCTAssertTrue(fixture.model.consumeRendererIntent(fixture.intent, identity: fixture.identity))
+    let original = try XCTUnwrap(
+      fixture.store.selectedTabComposerState?.composerDraft.sourceComments.first)
+    let owner = SharedOwnerTransport(reply: .changed)
+    fixture.useSharedOwner(owner)
+
+    let edit = DiffRendererIntent.updateCommentChip(
+      DiffCommentUpdateIntent(mutationID: "shared-edit", commentID: "comment", commentText: " updated \n"))
+    XCTAssertTrue(fixture.model.consumeRendererIntent(edit, identity: fixture.identity))
+    await fixture.harness.waitUntil {
+      fixture.model.commentMutationResult
+        == DiffCommentMutationResult(mutationID: "shared-edit", succeeded: true)
+    }
+    let updates = await owner.updates
+    XCTAssertEqual(
+      updates,
+      [.init(tabID: fixture.store.selectedTabID.rawValue, commentID: "comment", commentText: "updated")])
+    // The owner server publishes the edit and the observer projects it; the pane never edits the draft.
+    let draft = try XCTUnwrap(fixture.store.selectedTabComposerState?.composerDraft.sourceComments.first)
+    XCTAssertEqual(draft, original)
+  }
+
+  func testSharedOwnerEditMapsServerErrors() async throws {
+    let fixture = try await makeFixture()
+    defer { fixture.close() }
+    XCTAssertTrue(fixture.model.consumeRendererIntent(fixture.intent, identity: fixture.identity))
+    let id = ComposerSourceCommentID("comment")
+    for (reply, expected) in [
+      (SharedOwnerTransport.Reply.error("not_found"), FilePreviewSourceCommentMutationResult.commentNotFound),
+      (.error("invalid_request"), .invalidComment),
+      (.error("internal_error"), .failed),
+      (.changed, .updated),
+    ] {
+      let owner = SharedOwnerTransport(reply: reply)
+      let result = await fixture.sharedOwner(owner).update(id, text: "edited")
+      XCTAssertEqual(result, expected, "\(reply)")
+    }
+
+    // A comment removed while its editor was open reports failure to the pane.
+    fixture.useSharedOwner(SharedOwnerTransport(reply: .error("not_found")))
+    let edit = DiffRendererIntent.updateCommentChip(
+      DiffCommentUpdateIntent(mutationID: "removed", commentID: "comment", commentText: "late"))
+    XCTAssertTrue(fixture.model.consumeRendererIntent(edit, identity: fixture.identity))
+    await fixture.harness.waitUntil {
+      fixture.model.commentMutationResult
+        == DiffCommentMutationResult(mutationID: "removed", succeeded: false)
+    }
+  }
+
   private func makeFixture() async throws -> Fixture {
     let harness = DiffPaneRuntimeHarness()
     let model = harness.makeModel(repoRoot: "/captured/repo")
@@ -668,9 +720,61 @@ final class DiffPaneDiffCommentRuntimeTests: XCTestCase {
     let intent: DiffRendererIntent
     let publication: Publication
 
+    func sharedOwner(_ transport: SharedOwnerTransport) -> DiffPaneCommentOwner {
+      let service = ServerComposerService(
+        client: ServerServiceClient(transport: transport, recordFailure: { _ in }),
+        identity: SharedOwnerTransport.identity)
+      return DiffPaneCommentOwner(
+        store: store, tabID: store.selectedTabID, shared: SharedComposerComments(service: service))
+    }
+
+    func useSharedOwner(_ transport: SharedOwnerTransport) {
+      let owner = sharedOwner(transport)
+      model.commentOwner = { owner }
+    }
+
     func close() {
       model.cancel()
       harness.cancelAll()
     }
+  }
+}
+
+/// Answers `composer.update` like an owner server and records what the pane sent.
+private actor SharedOwnerTransport: ServerServiceTransport {
+  static let identity = ServerIdentity(serverID: "owner", epoch: "process")
+
+  enum Reply: Sendable { case changed, error(String) }
+
+  struct Update: Equatable, Sendable {
+    let tabID: String
+    let commentID: String
+    let commentText: String
+  }
+
+  private let reply: Reply
+  private(set) var updates: [Update] = []
+
+  init(reply: Reply) { self.reply = reply }
+
+  func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
+    let outer = try XCTUnwrap(JSONSerialization.jsonObject(with: request) as? [String: Any])
+    let service = try XCTUnwrap(outer["service"] as? [String: Any])
+    XCTAssertEqual(service["method"] as? String, "composer.update")
+    let payload = try XCTUnwrap(service["payload"] as? [String: Any])
+    updates.append(
+      Update(
+        tabID: try XCTUnwrap(payload["workspaceTabID"] as? String),
+        commentID: try XCTUnwrap(payload["commentID"] as? String),
+        commentText: try XCTUnwrap(payload["commentText"] as? String)))
+    var body: [String: Any] = [
+      "version": 1, "id": try XCTUnwrap(service["id"]), "revision": 5,
+      "identity": ["serverID": Self.identity.serverID, "epoch": Self.identity.epoch],
+    ]
+    switch reply {
+    case .changed: body["result"] = ["changed": true]
+    case .error(let code): body["error"] = ["code": code, "message": code]
+    }
+    return try JSONSerialization.data(withJSONObject: ["type": "service", "service": body])
   }
 }

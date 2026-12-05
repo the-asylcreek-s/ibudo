@@ -203,7 +203,7 @@ final class FileSearchRuntimeStore {
       cancelWork(for: workspaceTabID, invalidating: previousRoot)
       snapshotReconciler.clearSelectedTarget()
       model.markUnavailable(
-        unavailableReason(from: context),
+        unavailableReason(from: context, panelState: fileTreePanelState),
         workspaceID: workspaceID,
         workspaceTabID: workspaceTabID
       )
@@ -898,15 +898,16 @@ final class FileSearchRuntimeStore {
     nextWatchRebuildAt[tabID] = nil
   }
 
-  private func unavailableReason(from context: ActionContextSnapshot) -> FileSearchUnavailableReason
-  {
-    guard let pane = context.lastTerminalLikePane else {
-      return .noSelectedRoot
+  /// Like the Files panel, only the focused pane decides; the last terminal is not borrowed.
+  private func unavailableReason(
+    from context: ActionContextSnapshot, panelState: FileTreePanelState?
+  ) -> FileSearchUnavailableReason {
+    if context.selectedPane?.kind == .sshTerminal || panelState?.rootContext?.isRemote == true {
+      return .remoteUnavailable
     }
-    guard let resolved = pane.resolvedTerminalContext else {
-      return .noSelectedRoot
-    }
-    if resolved.paneKind == .sshTerminal || resolved.remoteCWD != nil {
+    if case .unavailable(let reason) = panelState?.directoryState,
+      reason == .remoteUnavailable || reason == .remoteRepository
+    {
       return .remoteUnavailable
     }
     return .noSelectedRoot

@@ -112,12 +112,17 @@ func loadedEntryNames(in state: FileTreeDirectoryState?) -> [String]? {
 
 actor RecordingFileTreeLoader {
   private var requests: [LocalFileTreeListRequest] = []
+  private let childKind: FileTreeEntryKind
+
+  init(childKind: FileTreeEntryKind = .file) {
+    self.childKind = childKind
+  }
 
   func load(_ request: LocalFileTreeListRequest) async -> LocalFileTreeListResult {
     requests.append(request)
     return LocalFileTreeListResult(
       identity: request.identity,
-      state: loadedState(for: request, childName: "root.txt"),
+      state: loadedState(for: request, childName: "root.txt", kind: childKind),
       diagnostics: diagnostics(for: request, state: .loaded)
     )
   }

@@ -49,7 +49,8 @@ final class ComposerRemoteCommentRuntimeTests: XCTestCase {
     let edit = FilePreviewSourceCommentEditRequest(workspaceTabID: fixture.tabID,
       paneContentID: paneID, location: .remote(location), remoteTarget: target, previewRequestID: previewRequestID,
       commentID: comment.id, commentText: "Edited")
-    XCTAssertEqual(bridge.updateSourceComment(edit), .updated)
+    let editResult1 = await bridge.updateSourceComment(edit)
+    XCTAssertEqual(editResult1, .updated)
     let changedTextAddition = await bridge.addSourceComment(.init(workspaceTabID: fixture.tabID,
       paneContentID: paneID, location: .remote(location), remoteTarget: target, previewRequestID: previewRequestID,
       lineRange: add.lineRange, selectedText: "changed", commentText: "Stale"))
@@ -65,7 +66,8 @@ final class ComposerRemoteCommentRuntimeTests: XCTestCase {
       $0.filePreviewContext?.location == .remote(location)
     })
     XCTAssertNotEqual(reopened.id, paneID)
-    XCTAssertEqual(bridge.updateSourceComment(edit), .stalePreview)
+    let editResult2 = await bridge.updateSourceComment(edit)
+    XCTAssertEqual(editResult2, .stalePreview)
     authority.current = false
     XCTAssertFalse(runtime.composerCommentSourceIsAvailable(comment, tabID: fixture.tabID))
     let snapshot = try XCTUnwrap(store.selectedTabComposerState?.composerDraft)
@@ -77,7 +79,8 @@ final class ComposerRemoteCommentRuntimeTests: XCTestCase {
     _ = remote.prepareRecovery(location)
     XCTAssertNotEqual(remote.commentTarget(for: location), target)
     XCTAssertFalse(runtime.composerCommentSourceIsAvailable(comment, tabID: fixture.tabID))
-    XCTAssertEqual(bridge.updateSourceComment(edit), .stalePreview)
+    let editResult3 = await bridge.updateSourceComment(edit)
+    XCTAssertEqual(editResult3, .stalePreview)
     XCTAssertEqual(store.removeComposerSourceComment(comment.id, for: fixture.tabID), .updated(fixture.tabID))
     XCTAssertTrue(store.selectedTabComposerState?.composerDraft.sourceComments.isEmpty == true)
   }

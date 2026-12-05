@@ -41,15 +41,23 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
   private func addressedFileSnapshot(
     _ context: ActionContextSnapshot, query: RootSearchQuery
   ) async -> (root: FileSearchRootIdentity, records: [FileSearchRecord])? {
-    guard let workspaceID = context.workspace?.id, let tabID = context.workspaceTab?.id,
-      let pane = context.lastTerminalLikePane, let cwd = pane.localCWD, pane.remoteCWD == nil
+    guard let workspaceID = context.workspace?.id, let tabID = context.workspaceTab?.id
     else { return nil }
+    let cached = inputs.fileSearchRuntimeStore.currentRootSearchSnapshot(for: tabID)
+    let pane: PaneContentID
+    let cwd: String
+    switch AddressedFileSource(context) {
+    case .none:
+      return nil
+    case .focusedPanel:
+      return cached.flatMap { $0.records.isEmpty ? nil : ($0.root, $0.records) }
+    case .terminal(let id, let folder):
+      pane = id
+      cwd = folder
+    }
 
     let root = try? FileTreePolicy.validateLocalAbsolutePath(cwd)
-    if let cached = inputs.fileSearchRuntimeStore.currentRootSearchSnapshot(for: tabID),
-      cached.root.rootPath == root, cached.root.sourcePaneContentID == pane.id,
-      !cached.records.isEmpty
-    {
+    if let cached, cached.root.rootPath == root, !cached.records.isEmpty {
       return (cached.root, cached.records)
     }
 
@@ -57,9 +65,29 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let index = await inputs.fileSearchIndexer(
       LocalFileSearchIndexRequest(
         workspaceID: workspaceID, workspaceTabID: tabID, rootPath: cwd,
-        sourcePaneContentID: pane.id,
+        sourcePaneContentID: pane,
         budget: FileSearchScannerBudget(maxRecordCount: 5_000, maxElapsedMilliseconds: 750)
       ))
     return index.rootIdentity.map { ($0, index.records) }
+  }
+}
+
+/// Where an addressed search looks: the addressed pane, never the last terminal.
+enum AddressedFileSource: Equatable {
+  case terminal(PaneContentID, cwd: String)
+  /// A selected pane without its own local cwd uses the Files panel's folder, if it has one.
+  case focusedPanel
+  case none
+
+  init(_ context: ActionContextSnapshot) {
+    guard let pane = context.deliveryTargetPane ?? context.selectedPane else {
+      self = .none
+      return
+    }
+    if pane.kind == .terminal, let cwd = pane.localCWD, pane.remoteCWD == nil {
+      self = .terminal(pane.id, cwd: cwd)
+    } else {
+      self = pane.id == context.selectedPane?.id ? .focusedPanel : .none
+    }
   }
 }
