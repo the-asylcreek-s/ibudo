@@ -201,6 +201,75 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertFalse(ownerRequests.contains("files.search"))
   }
 
+  /// A scan the owner failed is refused, not reported as "no matches", and the next query asks the
+  /// owner again instead of reusing the failure.
+  func testViewerLocalControlRefusesAFailedOwnerScanAndRetriesOnTheNextQuery() async throws {
+    let (capture, factory) = try localControlCapture()
+    let owner = FilesOwnerFixture(
+      replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))],
+      files: ["/repo/NeedleFile.swift": "owner"], failFirstSearch: true)
+    let (viewer, graph) = try await makeRuntime(
+      owner: owner, methods: Self.fileMethods, localControlEndpointFactory: factory)
+    defer { viewer.remoteServers.activateLocal() }
+    XCTAssertEqual(
+      graph.dispatch(ActionRequest(id: "workspace_tab.toggle_files_sidebar")),
+      .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.toggle_files_sidebar")))
+    try await waitForFiles { graph.files.tree.rootPath != nil }
+
+    let failed = try await filesSearch("needlefile", viewer: viewer, graph: graph, capture: capture)
+
+    assertRefused(
+      failed, "forwarded_search_index_failed", reason: "The owning server could not search this folder.")
+    var scans = await owner.fileRequests.filter { $0 == "files.search" }
+    XCTAssertEqual(scans.count, 1)
+
+    let recovered = try await filesSearch("needlefile", viewer: viewer, graph: graph, capture: capture)
+
+    XCTAssertTrue(recovered.ok, String(describing: recovered.error))
+    XCTAssertEqual(
+      recovered.data?["results"]?.arrayValue?.compactMap { $0.objectValue?["title"] },
+      [.string("NeedleFile.swift")])
+    scans = await owner.fileRequests.filter { $0 == "files.search" }
+    XCTAssertEqual(scans.count, 2, "the failed scan must not be reused")
+  }
+
+  /// An SSH folder is read only for a typed query; an empty one is refused, not "no matches".
+  func testViewerLocalControlRefusesAnEmptyFilesQueryOnAnSSHFolder() async throws {
+    let (capture, factory) = try localControlCapture()
+    let (owner, ssh, viewer, graph) = try await viewerWithFocusedSSHDiff(
+      localControlEndpointFactory: factory)
+    _ = graph.claimFocus("nested-pane", in: graph.workspaceStore.selectedTabStore.selectedTabID)
+    XCTAssertEqual(graph.actionContext().selectedPane?.kind, .sshTerminal)
+
+    let response = try await filesSearch("", viewer: viewer, graph: graph, capture: capture)
+
+    assertRefused(
+      response, "forwarded_search_query_required",
+      reason: "Type a query to search files in a remote folder.")
+    let helperSearches = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }
+    XCTAssertEqual(helperSearches, [])
+    let ownerRequests = await owner.fileRequests
+    XCTAssertFalse(ownerRequests.contains("files.search"))
+  }
+
+  /// An owner without file methods has nothing to read; that is a refusal too.
+  func testViewerLocalControlRefusesFilesScopeWhenTheOwnerHasNoFileMethods() async throws {
+    let (capture, factory) = try localControlCapture()
+    let owner = FilesOwnerFixture(
+      replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))],
+      files: ["/repo/NeedleFile.swift": "owner"])
+    let (viewer, graph) = try await makeRuntime(
+      owner: owner, methods: [], localControlEndpointFactory: factory)
+    defer { viewer.remoteServers.activateLocal() }
+
+    let response = try await filesSearch("needlefile", viewer: viewer, graph: graph, capture: capture)
+
+    assertRefused(
+      response, "workspace_files_unavailable", reason: "Files are unavailable on the owning server.")
+    let ownerRequests = await owner.fileRequests
+    XCTAssertFalse(ownerRequests.contains("files.search"))
+  }
+
   /// With nothing slow to read, an unscoped search answers with the rows the palette shows first.
   func testViewerLocalControlUnscopedSearchReturnsThePaletteRows() async throws {
     let (capture, factory) = try localControlCapture()
