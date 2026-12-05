@@ -26,15 +26,15 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     }
     let captured = graph.actionContext(focusedWindowID: "main-window")
     let context = rootSearchContext(captured)
-    let searchesSSH = isSSHFileSearchContext(captured)
-    let sshTarget = searchesSSH ? graph.files.sshPaletteTarget(in: captured) : nil
+    let searchesSSH = isSSHFileSearchContext(captured, graph: graph)
+    let sshFolder = searchesSSH ? graph.files.sshPaletteFolder(in: captured) : nil
     let waitsForFiles = !query.normalized.isEmpty && scopeSearchesFiles && (searchesSSH
-      ? sshTarget != nil : forwardedIndexTabID(graph, context: captured) != nil)
+      ? sshFolder != nil : forwardedIndexTabID(graph, context: captured) != nil)
     let sections = RootSearchEngine().search(
       query, rows: readyRows(forwardedRows(graph, context: context), waitingForFiles: waitsForFiles),
       usage: inputs.usageScoreCache.scores, context: context, limit: 50, scope: activeScope
     ).sections
-    guard !query.normalized.isEmpty, searchesSSH, sshTarget == nil, scopeSearchesFiles
+    guard !query.normalized.isEmpty, searchesSSH, sshFolder == nil, scopeSearchesFiles
     else { return sections }
     return sections + [
       RootSearchSection(title: "Files", rows: [], note: SSHPaletteFileSource.unavailableNote)
@@ -52,12 +52,12 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     else { return }
     let origin = runtime.paletteWorkspaceIdentity
     let captured = graph.actionContext(focusedWindowID: "main-window")
-    let searchesSSH = isSSHFileSearchContext(captured)
-    let sshTarget = graph.files.sshPaletteTarget(in: captured)
+    let searchesSSH = isSSHFileSearchContext(captured, graph: graph)
+    let sshFolder = graph.files.sshPaletteFolder(in: captured)
     let focusRevision = graph.focusRevision
     let remoteSection: RootSearchSection? =
       if searchesSSH, scopeSearchesFiles {
-        await graph.files.searchSSHFiles(query, context: captured, target: sshTarget)
+        await graph.files.searchSSHFiles(query, context: captured, folder: sshFolder)
       } else {
         nil
       }
@@ -74,7 +74,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       return !Task.isCancelled && runtime.paletteWorkspaceIdentity == origin && current == captured
         && (!searchesSSH
           || (graph.focusRevision == focusRevision
-            && graph.files.sshPaletteTarget(in: current) == sshTarget))
+            && graph.files.sshPaletteFolder(in: current) == sshFolder))
     }
 
     let branchInput = CommandPaletteGitBranchInput.capture(store: graph.git?.store, context: captured)
@@ -195,10 +195,10 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let root = paletteFileSearchTabID(context).flatMap {
       inputs.fileSearchRuntimeStore.model(for: $0)?.rootIdentity
     }
-    let remote = SSHPaletteFileSource.target(in: refreshedRemoteToolSearchContext(context))
+    let remote = sshPaletteFolder(in: refreshedRemoteToolSearchContext(context))
     return CommandPaletteSourceIdentity(
-      repository: repository, fileRootPath: remote?.path ?? root?.rootPath,
-      filePane: remote?.paneContentID ?? root?.sourcePaneContentID)
+      repository: repository, fileRootPath: remote?.root ?? root?.rootPath,
+      filePane: remote?.target.paneContentID ?? root?.sourcePaneContentID)
   }
 
   func readySections(_ query: RootSearchQuery) -> [RootSearchSection] {
@@ -211,7 +211,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       inputs.fileSearchRuntimeStore.currentRootSearchSnapshot(for: $0)
     }
     let waitsForFiles = !query.normalized.isEmpty && scopeSearchesFiles
-      && (fileSnapshot != nil || SSHPaletteFileSource.target(in: captured) != nil)
+      && (fileSnapshot != nil || sshPaletteFolder(in: captured) != nil)
     let sections = RootSearchEngine().search(
       query,
       rows: readyRows(nonFileRows(searchContext: context), waitingForFiles: waitsForFiles)
@@ -231,8 +231,16 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
   }
 
   /// Only the focused pane decides; an SSH pane that was merely the last terminal does not.
-  func isSSHFileSearchContext(_ context: ActionContextSnapshot) -> Bool {
-    context.selectedPane?.kind == .sshTerminal || context.keyboardOwnerPane?.kind == .sshTerminal
+  /// A focused SSH diff or preview searches its remote folder, never local files.
+  func isSSHFileSearchContext(
+    _ context: ActionContextSnapshot, graph: ForwardedWorkspaceGraph? = nil
+  ) -> Bool {
+    if context.selectedPane?.kind == .sshTerminal || context.keyboardOwnerPane?.kind == .sshTerminal {
+      return true
+    }
+    let record = graph.map { $0.files.selectedPaneRecord(in: context) }
+      ?? selectedPaneRecord(in: context)
+    return SSHPaletteFileSource.remoteLocation(of: record) != nil
   }
 
   private func paletteFileSearchTabID(_ context: ActionContextSnapshot) -> WorkspaceTabID? {
@@ -321,7 +329,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       inputs.fileSearchRuntimeStore.currentRootSearchSnapshot(for: $0)
     }
     let waitsForFiles = !query.normalized.isEmpty && scopeSearchesFiles
-      && (fileSnapshot != nil || SSHPaletteFileSource.target(in: captured) != nil)
+      && (fileSnapshot != nil || sshPaletteFolder(in: captured) != nil)
     let snapshot = CommandPaletteRootSearchSnapshot(
       query: query, context: context, nonFileRows: [], usage: usage,
       fileRoot: fileSnapshot?.root, fileRecords: fileSnapshot?.records ?? [],

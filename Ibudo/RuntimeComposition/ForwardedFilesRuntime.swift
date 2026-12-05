@@ -233,7 +233,35 @@ final class ForwardedFilesRuntime {
     return openPreview(.local(ownedLocation), line: line, context: context)
   }
 
-  func sshPaletteTarget(in context: ActionContextSnapshot) -> TerminalContextTarget? {
+  /// The remote folder the focused pane searches: an SSH terminal's own, or the root of the
+  /// focused SSH diff or preview through its source pane. The viewer decides from its own focus;
+  /// the search itself is one read through the owner.
+  func sshPaletteFolder(in context: ActionContextSnapshot) -> SSHPaletteFolder? {
+    if let target = sshPaletteTarget(in: context), let root = target.path {
+      return SSHPaletteFolder(target: target, root: root, origin: nil)
+    }
+    guard supports(CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods),
+      supports(Self.previewMethods), let graph, let record = selectedPaneRecord(in: context)
+    else { return nil }
+    return SSHPaletteFileSource.folder(of: record) { location in
+      guard let target = sshPreviewTarget(location),
+        (try? graph.terminalRuntimeRegistry.captureRemoteResourceSource(
+          target: target, root: location.rootPath)) != nil
+      else { return nil }
+      return target
+    }
+  }
+
+  /// The selected pane's record, only while it belongs to the displayed workspace and tab.
+  func selectedPaneRecord(in context: ActionContextSnapshot) -> PaneContentRecord? {
+    guard let graph, let tab = graph.workspaceStore.selectedTabStore.selectedTab,
+      context.workspace?.id == graph.workspaceStore.selectedWorkspaceID,
+      context.workspaceTab?.id == tab.id, let paneID = context.selectedPane?.id
+    else { return nil }
+    return tab.paneContents.first { $0.id == paneID }
+  }
+
+  private func sshPaletteTarget(in context: ActionContextSnapshot) -> TerminalContextTarget? {
     guard supports(CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods),
       supports(Self.previewMethods), let graph,
       let workspaceID = context.workspace?.id, let tabID = context.workspaceTab?.id,
@@ -257,31 +285,25 @@ final class ForwardedFilesRuntime {
   }
 
   func searchSSHFiles(
-    _ query: RootSearchQuery, context: ActionContextSnapshot, target: TerminalContextTarget?
+    _ query: RootSearchQuery, context: ActionContextSnapshot, folder: SSHPaletteFolder?
   ) async -> RootSearchSection? {
     await SSHPaletteFileSource.search(
-      query, target: target,
+      query, folder: folder,
       nvimPayload: graph?.tools.nvimFilePayload(in: context, paneKind: .sshTerminal)
-    ) { target, request in
+    ) { folder, request in
       guard let graph else { throw SSHRemoteFilesError.unavailable }
-      let registry = graph.terminalRuntimeRegistry
-      let source = try registry.captureRemotePreviewSource(target: target)
       let presentation = presentationGeneration
-      let currentSelectionRevision: @MainActor @Sendable () -> UInt64? = {
-        [weak self, weak graph] in
+      return try await SSHPaletteFileSource.read(
+        folder, request, registry: graph.terminalRuntimeRegistry
+      ) { [weak self, weak graph] in
         guard let self, let graph, self.presentationGeneration == presentation else { return nil }
         let current = graph.actionContext(focusedWindowID: context.focusedWindowID)
         guard current.workspace?.id == context.workspace?.id,
           current.workspaceTab?.id == context.workspaceTab?.id,
-          self.sshPaletteTarget(in: current) == target
+          self.sshPaletteFolder(in: current) == folder
         else { return nil }
         return graph.focusRevision
       }
-      return try await registry.readSelectedRemoteFiles(
-        target: target, request: request,
-        authorization: SSHSelectedRemoteFilesAuthorization(
-          sourceIdentity: source, selectionRevision: graph.focusRevision,
-          currentSelectionRevision: currentSelectionRevision))
     }
   }
 
@@ -378,13 +400,13 @@ final class ForwardedFilesRuntime {
       return SSHPaletteFileSource.previewUnavailable
     }
     let context = graph.actionContext(focusedWindowID: focusedWindowID)
-    guard let target = sshPaletteTarget(in: context),
+    guard let folder = sshPaletteFolder(in: context), case let target = folder.target,
       case .string(let paneID) = request.payload["pane_id"],
       paneID == target.paneContentID.rawValue,
       case .string(let sessionID) = request.payload["session_id"],
       sessionID == target.remoteCapabilitySessionID,
       case .string(let root) = request.payload["root_path"],
-      target.path.map({ SSHRemoteFilesRequest.pathsEqual($0, root) }) == true,
+      SSHRemoteFilesRequest.pathsEqual(folder.root, root),
       case .string(let path) = request.payload["path"],
       let source = graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first(where: {
         $0.id == target.paneContentID

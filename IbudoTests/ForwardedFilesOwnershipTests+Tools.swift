@@ -467,7 +467,7 @@ extension ForwardedFilesOwnershipTests {
     palette.updateQuery("other.txt")
     await palette.waitForPendingSearchForTesting()
     XCTAssertTrue(palette.flatRows.isEmpty)
-    XCTAssertEqual(palette.renderModel.feedback, "File search is unavailable in this SSH pane.")
+    XCTAssertEqual(palette.renderModel.feedback, "File search is unavailable for this remote folder.")
     let requests = await owner.fileRequests
     XCTAssertFalse(requests.contains("files.search"))
   }
