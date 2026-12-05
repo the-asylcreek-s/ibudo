@@ -258,12 +258,18 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let ready = await coordinator.waitUntilTargetReady(targetID)
     XCTAssertTrue(ready)
 
-    try await body(
-      OpenCreateFixture(
-        coordinator: coordinator, production: production, store: store, runtime: runtime,
-        runner: gitRunner, context: context, targetID: targetID, actionContext: actionContext,
-        localRepositoryID: context.repositoryID, metadataGate: metadataGate,
-        currentGate: currentGate))
+    let fixture = OpenCreateFixture(
+      coordinator: coordinator, production: production, store: store, runtime: runtime,
+      runner: gitRunner, context: context, targetID: targetID, actionContext: actionContext,
+      localRepositoryID: context.repositoryID, metadataGate: metadataGate,
+      currentGate: currentGate)
+    do {
+      try await body(fixture)
+    } catch {
+      // A failed body skips its own finish(); close the sheet so later tests don't inherit it.
+      await fixture.abandon()
+      throw error
+    }
   }
 }
 
@@ -338,9 +344,17 @@ private struct OpenCreateFixture {
     return state
   }
 
+  func abandon() async {
+    await metadataGate.release()
+    await currentGate.release()
+    try? await finish()
+  }
+
   func finish() async throws {
     production.modalCoordinator.cancelForTesting()
     await runner.resumeRefresh()
-    try await waitForGitTest("presentation tasks to drain") { production.presentationTasks.isEmpty }
+    try await waitForGitTest("presentation tasks to drain") {
+      production.presentationTasks.isEmpty
+    }
   }
 }

@@ -25,6 +25,36 @@ private struct CreatePresentationFixture {
   var state: GitHubCreatePullRequestFormState? {
     production.modalCoordinator.createStateForTesting
   }
+
+  func abandon() async {
+    production.modalCoordinator.cancelForTesting()
+    await gitRunner.resumeRefresh()
+    await gitRunner.resumeRemoteListing()
+    try? await waitForGitTest("presentation tasks to drain") {
+      production.presentationTasks.isEmpty
+    }
+  }
+
+  /// Waits for the post-load validation to publish the submit title, reporting the sheet and runner
+  /// state if it never does.
+  func waitForSubmitTitle(
+    _ expected: String, state: GitHubCreatePullRequestFormState,
+    file: StaticString = #filePath, line: UInt = #line
+  ) async throws {
+    do {
+      try await waitForGitTest("create submit title", file: file, line: line) {
+        state.submitTitle == expected
+      }
+    } catch {
+      let requests = await gitRunner.requestCount()
+      let parked = await gitRunner.refreshIsParked()
+      XCTFail(
+        "submitTitle=\(state.submitTitle) isLoading=\(state.isLoading) "
+          + "canSubmit=\(state.canSubmit) gitRequests=\(requests) refreshParked=\(parked)",
+        file: file, line: line)
+      throw error
+    }
+  }
 }
 
 extension RuntimeLaunchBootstrapGitHubTests {
@@ -51,7 +81,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       state.title = "Exact title"
       fixture.production.modalCoordinator.createFormDidChange()
       await fixture.gitRunner.resumeRefresh()
-      try await waitForGitTest("create submit title") { state.submitTitle == "Create PR" }
+      try await fixture.waitForSubmitTitle("Create PR", state: state)
       XCTAssertTrue(state.canSubmit)
       fixture.production.modalCoordinator.cancelForTesting()
       try await waitForGitTest("presentation tasks to drain") {
@@ -203,9 +233,15 @@ extension RuntimeLaunchBootstrapGitHubTests {
     } else {
       model.branchPaletteValue = GitBranchPaletteValue()
     }
-    try await body(
-      CreatePresentationFixture(
-        production: production, authority: authority, targetID: prepared.targetID,
-        actionContext: actionContext, gitRunner: gitRunner))
+    let fixture = CreatePresentationFixture(
+      production: production, authority: authority, targetID: prepared.targetID,
+      actionContext: actionContext, gitRunner: gitRunner)
+    do {
+      try await body(fixture)
+    } catch {
+      // A failed body skips its own cleanup; close the sheet so later tests don't inherit it.
+      await fixture.abandon()
+      throw error
+    }
   }
 }
