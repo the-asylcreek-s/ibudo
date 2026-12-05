@@ -4,6 +4,7 @@ import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoServices
+import IbudoStorage
 import XCTest
 
 @testable import IbudoAppShell
@@ -11,7 +12,7 @@ import XCTest
 /// The Files panel shows the folder of the focused pane and never another pane's.
 @MainActor
 final class FileTreeFocusedPaneFolderTests: XCTestCase {
-  private let tabID: WorkspaceTabID = "tab-1"
+  private var tabID: WorkspaceTabID = "tab-1"
 
   private func makeStore(
     records: [PaneContentRecord] = [], loader: RecordingFileTreeLoader = RecordingFileTreeLoader()
@@ -519,6 +520,59 @@ final class FileTreeFocusedPaneFolderTests: XCTestCase {
       if inFolder, case .loaded? = state.directoryStates["/work/src"] {} else if inFolder {
         XCTFail("The folder must end up listed, got \(String(describing: state.directoryStates["/work/src"]))")
       }
+    }
+  }
+
+  /// The drain applies each pass's retarget only after the pass before it has finished, so a read
+  /// can come back refused before the retarget for the new focus runs.
+  func testTheDrainReadsAgainAFolderWhoseReadStraddledAFocusMove() async throws {
+    for hadListing in [false, true] {
+      let workspaceStore = WorkspaceStore(defaultTerminalCWD: "/work", now: Date())
+      tabID = workspaceStore.selectedTabStore.selectedTabID
+      let fixture = try sshFolderFixture()
+      let store = fixture.store
+      let gate = fixture.counter
+      let coordinator = FilesRuntimeCoordinator(
+        workspaceStore: workspaceStore,
+        filePreviewRuntimeStore: FilePreviewRuntimeStore(
+          loader: { await LocalFilePreviewService().load($0) }, traceRecorder: nil),
+        fileTreeRuntimeStore: store,
+        fileSearchRuntimeStore: FileSearchRuntimeStore(
+          indexStore: FileSearchIndexStore(database: try StorageTestFixture.migratedDatabase()),
+          traceRecorder: nil),
+        fileWatchRefreshCoordinator: FileWatchRefreshCoordinator(
+          startWatching: { _ in fatalError("Remote trees are not watched") },
+          treeRefresh: { _, _ in false }, previewRefresh: { _ in false }))
+      var current = context(selected: sshPane(fixture.terminal), last: fixture.terminal)
+      func drain() async {
+        await coordinator.reconcileFileTreeRuntimes(currentActionContext: { current }, paneOwner: { _ in nil })
+      }
+      await drain()
+      let model = try XCTUnwrap(store.model(for: tabID))
+      guard case .loaded(let listing, _) = model.state.directoryState, let entry = listing.entries.first
+      else { return XCTFail("Expected the root listing") }
+      model.toggleExpansion(entry.id)
+      if hadListing { await model.loadOpenedDirectory(path: "/work/src") }
+
+      // A read for the folder is in flight when focus moves; the drain has not run yet.
+      gate.holdNext = true
+      let read = Task { await model.loadOpenedDirectory(path: "/work/src") }
+      while !gate.isHolding { await Task.yield() }
+      gate.focusMoved = true
+      current = context(selected: pane(fixture.records[0]), last: fixture.terminal)
+      gate.release()
+      await read.value
+      let straddled = model.state
+      XCTAssertTrue(
+        straddled.refreshFailures["/work/src"] != nil || straddled.directoryStates["/work/src"] == .unavailable(.remoteUnavailable),
+        "the refused read is shown as a failure until the drain runs (hadListing: \(hadListing))")
+
+      await drain()
+
+      if case .loaded? = model.state.directoryStates["/work/src"] {} else {
+        XCTFail("The folder must be read again, got \(String(describing: model.state.directoryStates["/work/src"])) (hadListing: \(hadListing))")
+      }
+      XCTAssertTrue(model.state.refreshFailures.isEmpty, "no failure badge (hadListing: \(hadListing))")
     }
   }
 

@@ -148,7 +148,9 @@ extension ForwardedFilesOwnershipTests {
     // The listing began under the SSH pane; focus moves to its preview before it returns.
     _ = graph.claimFocus("ssh-preview", in: tabID)
     graph.files.tree.reconcile()
-    try await Task.sleep(for: .milliseconds(100))
+    // `reconcile` queued the retarget on the main actor ahead of this yield, and the held
+    // listing cannot return meanwhile, so the model has the preview's target when it is released.
+    await Task.yield()
     await ssh.resumeFileSearch()
 
     try await waitForFiles {
@@ -233,6 +235,9 @@ extension ForwardedFilesOwnershipTests {
     await ssh.publishSSH(state: "connected", helper: "unavailable", milestones: [])
     try await waitForFiles {
       graph.terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: paneID)?.state == .unavailable
+    }
+    try await waitForFiles {
+      FileTreePanelModel(presentation: graph.files.tree.presentation()).remoteRecoveryRequest != nil
     }
     let model = FileTreePanelModel(presentation: graph.files.tree.presentation())
     let request = try XCTUnwrap(model.remoteRecoveryRequest)
