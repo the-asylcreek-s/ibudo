@@ -15,7 +15,8 @@ extension SSHRemoteFilesResponse {
         guard Set(object.keys) == ["code"], let code = object["code"] as? String else {
           throw SSHRemoteFilesError.protocolFailure
         }
-        if request.method == .search, code == "unsupported_method" {
+        // An older helper does not know the method; a reconnect installs the current one.
+        if request.method == .search || request.method == .resolve, code == "unsupported_method" {
           throw SSHRemoteFilesError.unavailable
         }
         guard let failure = SSHRemoteFilesReadError(rawValue: code) else {
@@ -61,6 +62,17 @@ extension SSHRemoteFilesResponse {
           })
         else { throw SSHRemoteFilesError.protocolFailure }
         return .search(paths: result.paths, limited: result.limited)
+      case .resolve:
+        guard Set(object.keys) == ["path", "kind"] else { throw SSHRemoteFilesError.protocolFailure }
+        struct Resolved: Decodable {
+          let path: String
+          let kind: SSHRemoteFileKind
+        }
+        let resolved = try decoder.decode(Resolved.self, from: frame.payload)
+        guard SSHRemoteFilesRequest.isValidPath(resolved.path), resolved.kind != .symlink else {
+          throw SSHRemoteFilesError.protocolFailure
+        }
+        return .resolve(path: resolved.path, kind: resolved.kind)
       case .stat:
         guard Set(object.keys) == ["kind", "size"] else {
           throw SSHRemoteFilesError.protocolFailure

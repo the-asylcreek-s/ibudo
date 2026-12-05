@@ -88,6 +88,8 @@ actor OwnerPaneService: ServerServiceTransport {
   private var missingFilePath: String?
   private var statKinds: [String: String] = [:]
   private var statErrors: [String: String] = [:]
+  private var linkTargets: [String: (path: String, kind: String)] = [:]
+  private var resolveErrors: [String: String] = [:]
   private var fileSearchCWDSequence: UInt64 = 0
   private var pausedFileSearches: [CheckedContinuation<Void, Never>] = []
   var isFileSearchPaused: Bool { !pausedFileSearches.isEmpty }
@@ -103,6 +105,14 @@ actor OwnerPaneService: ServerServiceTransport {
   func setStatKind(_ path: String, _ kind: String) { statKinds[path] = kind }
 
   func failStat(_ path: String, code: String) { statErrors[path] = code }
+
+  /// What `fs.resolve` answers for a link. Anything else gets an old helper's answer.
+  func setLink(_ path: String, to target: String, kind: String = "file") {
+    statKinds[path] = "symlink"
+    linkTargets[path] = (target, kind)
+  }
+
+  func failResolve(_ path: String, code: String) { resolveErrors[path] = code }
 
   func reportFileSearchCWD(_ path: String) {
     fileSearchCWD = path
@@ -588,7 +598,12 @@ actor OwnerPaneService: ServerServiceTransport {
       response = ["paths": [path + "/" + query + ".txt"], "limited": false]
     } else if method == SSHRemoteFilesMethod.list.rawValue {
       let name = copyBytes != nil ? "from-book.txt" : reportsCWD ? "notes.txt" : nil
-      let entries: [[String: Any]] = name.map { [["name": $0, "kind": "file", "size": bytes.count]] } ?? []
+      var entries: [[String: Any]] = name.map { [["name": $0, "kind": "file", "size": bytes.count]] } ?? []
+      let folder = path == "/" ? "" : path
+      for link in linkTargets.keys.sorted() where link.hasPrefix(folder + "/") {
+        let name = String(link.dropFirst(folder.count + 1))
+        if !name.contains("/") { entries.append(["name": name, "kind": "symlink", "size": 5]) }
+      }
       response = ["entries": entries]
     } else if path == missingFilePath,
       method == SSHRemoteFilesMethod.read.rawValue || method == SSHRemoteFilesMethod.stat.rawValue
@@ -600,6 +615,16 @@ actor OwnerPaneService: ServerServiceTransport {
       response = ["code": code]
     } else if method == SSHRemoteFilesMethod.stat.rawValue {
       response = ["kind": statKinds[path] ?? "file", "size": bytes.count]
+    } else if method == SSHRemoteFilesMethod.resolve.rawValue {
+      if let code = resolveErrors[path] {
+        kind = .error
+        response = ["code": code]
+      } else if let link = linkTargets[path] {
+        response = ["path": link.path, "kind": link.kind]
+      } else {
+        kind = .error
+        response = ["code": "unsupported_method"]
+      }
     } else {
       XCTAssertEqual(method, SSHRemoteFilesMethod.read.rawValue)
       if reportsCWD {

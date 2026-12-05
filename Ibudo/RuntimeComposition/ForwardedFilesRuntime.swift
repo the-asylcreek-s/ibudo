@@ -77,7 +77,7 @@ final class ForwardedFilesRuntime {
                 tab.isPaneVisible(paneID),
                 tab.paneContents.first(where: { $0.id == paneID })?.filePreviewContext?.location == .remote(location)
               else { return nil }
-              if rpc.method == .list {
+              if rpc.method == .list || rpc.method == .resolve {
                 return tab.focusState.selectedPaneContentID == paneID ? graph.focusRevision : nil
               }
               return self.previews.model(for: paneID)?.accepts(request) == true ? 0 : nil
@@ -87,7 +87,8 @@ final class ForwardedFilesRuntime {
             return try await registry.readCapturedRemotePreview(target: target, request: rpc,
               authorization: SSHCapturedPreviewReadAuthorization(
                 previewPaneContentID: request.identity.paneID, sourceLaunchIdentity: location.launchIdentity,
-                sourceIdentity: source, focusRevision: revision, requiresStableTerminalFocus: rpc.method == .list,
+                sourceIdentity: source, focusRevision: revision,
+                requiresStableTerminalFocus: rpc.method == .list || rpc.method == .resolve,
                 currentFocusRevision: current))
           },
           isCurrent: { [weak self] in
@@ -301,7 +302,9 @@ final class ForwardedFilesRuntime {
     if let diff = tab.paneContents.first(where: { $0.id == context.selectedPane?.id }),
       diff.kind == .diff, case .remoteDiff(let location) = FocusedPaneFolder.resolve(diff)
     {
-      guard request.method == .list else { throw SSHRemoteFilesError.staleContext }
+      guard request.method == .list || request.method == .resolve else {
+        throw SSHRemoteFilesError.staleContext
+      }
       let currentRevision: @MainActor @Sendable (PaneContentID) -> UInt64? = {
         [weak self, weak graph] _ in
         guard let self, let graph, self.presentationGeneration == generation,

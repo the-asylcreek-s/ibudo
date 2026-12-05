@@ -14,6 +14,9 @@ public enum SSHRemoteFilesMethod: String, Codable, Sendable, CaseIterable {
   case stat = "fs.stat"
   case read = "fs.read"
   case search = "fs.search"
+  /// Follows every symlink of a path the user clicked or opened. Metadata only, and the path may
+  /// lie outside `root`, which only names the session the request goes through.
+  case resolve = "fs.resolve"
 }
 
 public enum SSHRemoteFilesReadEncoding: String, Codable, Sendable {
@@ -65,7 +68,8 @@ public struct SSHRemoteFilesRequest: Encodable, Sendable, Equatable {
     query: String? = nil
   ) throws {
     guard Self.isValidPath(root), Self.isValidPath(path),
-      root == "/" || Self.pathsEqual(path, root) || path.utf8.starts(with: (root + "/").utf8)
+      method == .resolve || root == "/" || Self.pathsEqual(path, root)
+        || path.utf8.starts(with: (root + "/").utf8)
     else { throw SSHRemoteFilesError.readFailure(.invalidPath) }
     if method == .read {
       guard let offset, offset >= 0, let maxBytes,
@@ -177,4 +181,5 @@ public enum SSHRemoteFilesResponse: Sendable, Equatable {
   case stat(SSHRemoteFileMetadata)
   case read(SSHRemoteFileRead)
   case search(paths: [String], limited: Bool)
+  case resolve(path: String, kind: SSHRemoteFileKind)
 }

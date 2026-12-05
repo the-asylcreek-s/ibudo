@@ -247,6 +247,141 @@ final class RemoteFileTreeRuntimeTests: XCTestCase {
     XCTAssertNil(store.model(for: "tab")?.state.rootContext)
   }
 
+  // MARK: Link rows
+
+  @MainActor
+  private final class LinkTreeProbe {
+    var methods: [SSHRemoteFilesMethod] = []
+    var resolveRequests: [SSHRemoteFilesRequest] = []
+    var opened: [RemoteFileLocation] = []
+  }
+
+  /// A tree rooted at `/remote-only` listing a link row, a link to a folder and a folder.
+  private func makeLinkTree(
+    _ probe: LinkTreeProbe,
+    resolve: @escaping @MainActor @Sendable (SSHRemoteFilesRequest) throws -> SSHRemoteFilesResponse
+  ) async -> (FileTreeRuntimeStore, ActionContextSnapshot) {
+    let context = actionContext()
+    let store = FileTreeRuntimeStore(loader: { _ in fatalError("Local loader") }, traceRecorder: nil)
+    store.configureRemote(
+      loader: { target, request in
+        await RemoteFileTreeLoader.list(target: target, request: request) { _, rpc in
+          probe.methods.append(rpc.method)
+          return .list([
+            .init(name: "folder", kind: .directory, size: 0),
+            .init(name: "dirlink", kind: .symlink, size: 6),
+            .init(name: "link.txt", kind: .symlink, size: 8),
+          ])
+        }
+      },
+      resolver: { _, rpc in
+        probe.methods.append(rpc.method)
+        // The tree's own root is asked alongside the link and resolves to itself.
+        if rpc.path == rpc.root { return .resolve(path: rpc.root, kind: .directory) }
+        probe.resolveRequests.append(rpc)
+        return try resolve(rpc)
+      },
+      launchIdentity: { _ in SSHPaneLaunchIdentity.testProfile(address: "example.invalid") },
+      sourceContext: { $0 == "source" ? context.lastTerminalLikePane : nil })
+    await store.reconcileSelectedTab(context: context, liveTabIDs: ["tab"])
+    return (store, context)
+  }
+
+  private func openRow(
+    _ name: String, in store: FileTreeRuntimeStore, context: ActionContextSnapshot,
+    probe: LinkTreeProbe
+  ) {
+    let result = store.openPreview(
+      FileTreeActionTarget(
+        actionID: "file_tree.open_preview", path: "/remote-only/" + name, rootPath: "/remote-only",
+        remoteRootID: store.model(for: "tab")?.state.rootContext?.remoteRootID),
+      context: context,
+      openRemotePreview: { location, _ in probe.opened.append(location); return .succeeded }
+    ) { _, _ in
+      XCTFail("Remote path reached local preview action")
+      return .succeeded
+    }
+    XCTAssertEqual(result, .succeeded)
+  }
+
+  private func waitForOpen(_ probe: LinkTreeProbe) async throws {
+    for _ in 0..<200 {
+      if !probe.opened.isEmpty { return }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTFail("The link row was not opened")
+  }
+
+  func testOpeningARemoteLinkRowPreviewsItsTarget() async throws {
+    for (target, root) in [
+      ("/remote-only/src/real.txt", "/remote-only"), ("/nix/store/abc/conf", "/nix/store/abc"),
+    ] {
+      let probe = LinkTreeProbe()
+      let (store, context) = await makeLinkTree(probe) { _ in .resolve(path: target, kind: .file) }
+      openRow("link.txt", in: store, context: context, probe: probe)
+      try await waitForOpen(probe)
+      XCTAssertEqual(probe.opened.map(\.path), [target])
+      XCTAssertEqual(probe.opened.map(\.rootPath), [root])
+      XCTAssertEqual(probe.resolveRequests.map(\.method), [.resolve])
+      XCTAssertEqual(probe.resolveRequests.map(\.path), ["/remote-only/link.txt"])
+      XCTAssertEqual(probe.resolveRequests.map(\.root), ["/remote-only"])
+    }
+  }
+
+  func testARemoteLinkRowThatCannotBeFollowedOpensAsListedWithoutExpanding() async throws {
+    let answers: [@Sendable () throws -> SSHRemoteFilesResponse] = [
+      { .resolve(path: "/srv/folder", kind: .directory) },
+      { throw SSHRemoteFilesError.readFailure(.notFound) },
+      { throw SSHRemoteFilesError.unavailable },  // A helper that predates fs.resolve.
+    ]
+    for answer in answers {
+      let probe = LinkTreeProbe()
+      let (store, context) = await makeLinkTree(probe) { _ in try answer() }
+      openRow("dirlink", in: store, context: context, probe: probe)
+      try await waitForOpen(probe)
+      // The preview opens the row as listed and shows why it cannot be read.
+      XCTAssertEqual(probe.opened.map(\.path), ["/remote-only/dirlink"])
+      XCTAssertEqual(probe.opened.map(\.rootPath), ["/remote-only"])
+      XCTAssertEqual(store.model(for: "tab")?.state.expandedEntryIDs.isEmpty, true)
+    }
+  }
+
+  func testARemoteLinkRowWhoseResolveWentStaleOrCancelledOpensNothing() async throws {
+    for error in [SSHRemoteFilesError.staleContext, .cancelled] {
+      let probe = LinkTreeProbe()
+      let (store, context) = await makeLinkTree(probe) { _ in throw error }
+      openRow("link.txt", in: store, context: context, probe: probe)
+      for _ in 0..<200 where probe.resolveRequests.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+      try await Task.sleep(for: .milliseconds(200))
+      // The user has moved on: the old row is not opened as listed from a stale snapshot.
+      XCTAssertFalse(probe.resolveRequests.isEmpty)
+      XCTAssertTrue(probe.opened.isEmpty)
+    }
+  }
+
+  func testListingAndExpandingNeverResolveALink() async throws {
+    let probe = LinkTreeProbe()
+    let (store, context) = await makeLinkTree(probe) { _ in
+      XCTFail("A listing resolved a link")
+      throw SSHRemoteFilesError.unavailable
+    }
+    let model = try XCTUnwrap(store.model(for: "tab"))
+    XCTAssertEqual(probe.methods, [.list])
+    // Expanding a folder, and asking for the contents of a link to one, only list.
+    let folder = try XCTUnwrap(model.state.directoryStates.values.lazy.compactMap { state -> FileTreeEntry? in
+      guard case .loaded(let listing, _) = state else { return nil }
+      return listing.entries.first { $0.name == "folder" }
+    }.first)
+    model.toggleExpansion(folder.id)
+    await model.loadOpenedDirectory(path: "/remote-only/folder")
+    await model.loadOpenedDirectory(path: "/remote-only/dirlink")
+    await model.refresh(path: "/remote-only")
+    XCTAssertFalse(probe.methods.isEmpty)
+    XCTAssertTrue(probe.methods.allSatisfy { $0 == .list })
+    XCTAssertTrue(probe.resolveRequests.isEmpty)
+    _ = context
+  }
+
   private func actionContext() -> ActionContextSnapshot {
     let resolved = ResolvedTerminalContextSnapshot(
       workspaceID: "workspace", workspaceTabID: "tab", paneContentID: "source",

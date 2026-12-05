@@ -24,41 +24,25 @@ enum TerminalLinkOpen {
     return max(0, Double(remaining.seconds) + Double(remaining.attoseconds) / 1e18)
   }
 
-  /// Why a link in an SSH pane opens nothing: the path is no file on the SSH host. nil lets the
-  /// open go on, including when the host cannot be asked. The pane's session only accepts its
-  /// reported cwd as a root, so links outside the cwd are not checked.
-  static func sshRejection(
+  /// What a click in an SSH pane does: open, open nothing because the path is no file on the SSH
+  /// host, or follow a symlink to its target. `.open` also covers a host that cannot be asked.
+  /// The pane's session only accepts its reported cwd as a root, so the reads go through it;
+  /// the helper's stat does not follow links and its reads refuse anything but a regular file.
+  static func sshCheck(
     of request: ServerToolOpenService.Request, in pane: PaneContentRecord,
     workspaceID: WorkspaceID, tabID: WorkspaceTabID, cwd: String?,
-    registry: TerminalRuntimeRegistry
-  ) async -> String? {
-    guard let cwd, SSHRemoteFilesRequest.pathsEqual(request.rootPath, cwd),
-      let resource = request.sshResource,
+    registry: TerminalRuntimeRegistry, until deadline: ContinuousClock.Instant
+  ) async -> SSHLinkCheck {
+    guard let cwd, let resource = request.sshResource,
       let identity = pane.sshTerminalContext?.launchIdentity,
       let location = try? RemoteFileLocation(
-        sourcePaneContentID: pane.id, launchIdentity: identity,
-        rootPath: request.rootPath, path: request.path),
+        sourcePaneContentID: pane.id, launchIdentity: identity, rootPath: cwd, path: cwd),
       let target = registry.managedSSHPreviewContext(
-        location, resource: resource, workspaceID: workspaceID, tabID: tabID)?.contextTarget,
-      let stat = try? SSHRemoteFilesRequest(method: .stat, root: request.rootPath, path: request.path)
-    else { return nil }
-    do {
-      guard case .stat(let metadata) = try await registry.readRemoteFiles(target: target, request: stat)
-      else { return nil }
-      // The helper's stat does not follow links and its reads refuse anything but a regular file.
-      switch metadata.kind {
-      case .file: return nil
-      case .directory: return "the path is a directory on the SSH host"
-      case .symlink: return "the path is a symlink on the SSH host"
-      case .other: return "the path is not a regular file on the SSH host"
-      }
-    } catch SSHRemoteFilesError.readFailure(.notFound), SSHRemoteFilesError.readFailure(.notDirectory) {
-      return "the path does not exist on the SSH host"
-    } catch SSHRemoteFilesError.readFailure(.invalidPath) {
-      return "the path is outside what the SSH host lets Ibudo read"
-    } catch {
-      return nil
-    }
+        location, resource: resource, workspaceID: workspaceID, tabID: tabID)?.contextTarget
+    else { return .open }
+    return await SSHLinkCheck.inspect(
+      path: request.path, root: request.rootPath, sessionRoot: cwd, until: deadline
+    ) { try await registry.readRemoteFiles(target: target, request: $0) }
   }
 
   /// A click has no UI to report a refused open to, so the reason goes to the log.
@@ -127,25 +111,39 @@ extension IbudoRuntime {
       symlinkTarget = FilePreviewSymlinkTarget.escaping(
         path: path, root: TerminalLinkPath.root(for: path, cwd: cwd))
     }
-    guard
-      let request = TerminalLinkOpen.request(
+    let makeRequest = { (target: (path: String, root: String)?) in
+      TerminalLinkOpen.request(
         link: rawPath, line: line, in: pane, tabID: tabID, cwd: cwd,
         home: isSSH ? nil : NSHomeDirectory(),
-        sshSessionID: terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: paneID)?.sessionID,
-        following: symlinkTarget)
-    else {
+        sshSessionID: self.terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: paneID)?.sessionID,
+        following: target)
+    }
+    guard var request = makeRequest(symlinkTarget) else {
       TerminalLinkOpen.logFailure("unresolved", pane: paneID)
       return true
     }
     Task {
       // The stat and the open share one budget.
       let deadline = ContinuousClock.now + TerminalLinkOpen.timeout
-      if isSSH, let rejection = await TerminalLinkOpen.sshRejection(
-        of: request, in: pane, workspaceID: owner.workspaceID, tabID: tabID, cwd: cwd,
-        registry: terminalRuntimeRegistry)
-      {
-        TerminalLinkOpen.logFailure(rejection, pane: paneID)
-        return
+      if isSSH {
+        switch await TerminalLinkOpen.sshCheck(
+          of: request, in: pane, workspaceID: owner.workspaceID, tabID: tabID, cwd: cwd,
+          registry: terminalRuntimeRegistry, until: deadline)
+        {
+        case .open: break
+        case .reject(let reason):
+          TerminalLinkOpen.logFailure(reason, pane: paneID)
+          return
+        case .abandoned:
+          TerminalLinkOpen.logFailure("the SSH context changed", pane: paneID)
+          return
+        case .follow(let path, let root):
+          guard let followed = makeRequest((path, root)) else {
+            TerminalLinkOpen.logFailure("unresolved", pane: paneID)
+            return
+          }
+          request = followed
+        }
       }
       let failure = await openToolPreview(request, deadline: deadline)
       TerminalLinkOpen.logFailure(failure, pane: paneID)
@@ -200,9 +198,16 @@ extension ForwardedWorkspaceGraph {
           if let followed = makeRequest(target) { request = followed } else { rejection = "unresolved" }
         }
       } else {
-        rejection = await TerminalLinkOpen.sshRejection(
+        switch await TerminalLinkOpen.sshCheck(
           of: request, in: pane, workspaceID: owner.workspaceID, tabID: tabID, cwd: cwd,
-          registry: terminalRuntimeRegistry)
+          registry: terminalRuntimeRegistry, until: deadline)
+        {
+        case .open: break
+        case .reject(let reason): rejection = reason
+        case .abandoned: rejection = "the SSH context changed"
+        case .follow(let path, let root):
+          if let followed = makeRequest((path, root)) { request = followed } else { rejection = "unresolved" }
+        }
       }
       if let rejection {
         TerminalLinkOpen.logFailure(rejection, pane: paneID)

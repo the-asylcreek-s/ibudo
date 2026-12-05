@@ -123,7 +123,7 @@ final class RemoteFilePreviewRuntime {
     target: TerminalContextTarget, request: SSHRemoteFilesRequest,
     previewRequest: FilePreviewRuntimeLoadRequest
   ) async throws -> SSHRemoteFilesResponse {
-    guard request.method == .list,
+    guard request.method == .list || request.method == .resolve,
       let location = previewRequest.identity.location.remote,
       let captured = readers[location],
       captured.target.paneContentID == target.paneContentID,

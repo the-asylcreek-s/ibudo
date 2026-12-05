@@ -41,6 +41,10 @@ final class ForwardedFilesTree {
           return try await graph.files.readSSHTree(target: target, request: rpc)
         }
       },
+      resolver: { [weak graph] target, rpc in
+        guard let graph, rpc.method == .resolve else { throw SSHRemoteFilesError.staleContext }
+        return try await graph.files.readSSHTree(target: target, request: rpc)
+      },
       launchIdentity: { [weak graph] paneID in
         graph?.workspaceStore.selectedTabStore.selectedTab?.paneContents
           .first { $0.id == paneID }?.sshTerminalContext?.launchIdentity

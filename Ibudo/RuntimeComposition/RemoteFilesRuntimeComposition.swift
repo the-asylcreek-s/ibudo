@@ -27,7 +27,7 @@ enum RemoteFilesRuntimeComposition {
       else { return nil }
       return location
     }
-    guard request.method == .list, let location = selectedLocation(),
+    guard request.method == .list || request.method == .resolve, let location = selectedLocation(),
       location.sourcePaneContentID == target.paneContentID,
       SSHRemoteFilesRequest.pathsEqual(location.rootPath, request.root),
       let runtime = runtimeReference.runtime
@@ -59,68 +59,76 @@ enum RemoteFilesRuntimeComposition {
       else { return nil }
       return tab.paneContents.first(where: { $0.id == paneID })?.sshTerminalContext?.launchIdentity
     }
+    // The tree's listing and the open of a link row read through the same authority.
+    let readTree:
+      @MainActor @Sendable (TerminalContextTarget, SSHRemoteFilesRequest) async throws
+      -> SSHRemoteFilesResponse = { target, rpc in
+      guard let runtime = runtimeReference.runtime else {
+        throw SSHRemoteFilesError.unavailable
+      }
+      let context = runtime.currentActionContextSnapshot()
+      if context.selectedPane?.id == target.paneContentID {
+        guard
+          let owner = workspaceStore().workspace(
+            containingPaneContentID: target.paneContentID),
+          let tabID = owner.workspaceTabID,
+          let launch = launchIdentity(target.paneContentID)
+        else { throw SSHRemoteFilesError.staleContext }
+        let currentSelectionRevision: @MainActor @Sendable () -> UInt64? = {
+          guard let runtime = runtimeReference.runtime,
+            runtime.currentActionContextSnapshot().selectedPane?.id == target.paneContentID,
+            workspaceStore().selectedWorkspaceID == owner.workspaceID,
+            workspaceStore().selectedTabStore.selectedTabID == tabID,
+            let currentOwner = workspaceStore().workspace(
+              containingPaneContentID: target.paneContentID),
+            currentOwner.workspaceID == owner.workspaceID,
+            currentOwner.workspaceTabID == tabID,
+            launchIdentity(target.paneContentID) == launch
+          else { return nil }
+          return runtime.focusTransitionCoordinator.transitionRevision
+        }
+        guard let revision = currentSelectionRevision() else {
+          throw SSHRemoteFilesError.staleContext
+        }
+        return try await registry.readSelectedRemoteFiles(
+          target: target, request: rpc,
+          authorization: SSHSelectedRemoteFilesAuthorization(
+            sourceIdentity: try registry.captureRemotePreviewSource(target: target),
+            selectionRevision: revision,
+            currentSelectionRevision: currentSelectionRevision))
+      }
+      if let pane = context.selectedPane, pane.kind == .diff {
+        return try await readSelectedDiffRoot(
+          pane: pane.id, target: target, request: rpc, registry: registry,
+          workspaceStore: workspaceStore, runtimeReference: runtimeReference,
+          launchIdentity: launchIdentity)
+      }
+      guard let pane = context.selectedPane, pane.kind == .filePreview,
+        let owner = workspaceStore().workspace(containingPaneContentID: pane.id),
+        let tabID = owner.workspaceTabID,
+        let tab = owner.tabStore.tabs.first(where: { $0.id == tabID }),
+        let location = tab.paneContents.first(where: { $0.id == pane.id })?
+          .filePreviewContext?.location.remote,
+        location.sourcePaneContentID == target.paneContentID,
+        SSHRemoteFilesRequest.pathsEqual(location.rootPath, rpc.root),
+        launchIdentity(location.sourcePaneContentID) == location.launchIdentity,
+        let remoteRuntime = previewStore.remoteRuntime
+      else { throw SSHRemoteFilesError.staleContext }
+      return try await remoteRuntime.readForTree(
+        target: target, request: rpc,
+        previewRequest: FilePreviewRuntimeLoadRequest(
+          requestID: UUID().uuidString,
+          identity: FilePreviewRequestIdentity(
+            workspaceID: owner.workspaceID, tabID: tabID,
+            paneID: pane.id, location: .remote(location), generation: .initial)))
+    }
     files.treeStore.configureRemote(
       loader: { target, request in
-        await RemoteFileTreeLoader.list(target: target, request: request) { target, rpc in
-          guard let runtime = runtimeReference.runtime else {
-            throw SSHRemoteFilesError.unavailable
-          }
-          let context = runtime.currentActionContextSnapshot()
-          if context.selectedPane?.id == target.paneContentID {
-            guard
-              let owner = workspaceStore().workspace(
-                containingPaneContentID: target.paneContentID),
-              let tabID = owner.workspaceTabID,
-              let launch = launchIdentity(target.paneContentID)
-            else { throw SSHRemoteFilesError.staleContext }
-            let currentSelectionRevision: @MainActor @Sendable () -> UInt64? = {
-              guard let runtime = runtimeReference.runtime,
-                runtime.currentActionContextSnapshot().selectedPane?.id == target.paneContentID,
-                workspaceStore().selectedWorkspaceID == owner.workspaceID,
-                workspaceStore().selectedTabStore.selectedTabID == tabID,
-                let currentOwner = workspaceStore().workspace(
-                  containingPaneContentID: target.paneContentID),
-                currentOwner.workspaceID == owner.workspaceID,
-                currentOwner.workspaceTabID == tabID,
-                launchIdentity(target.paneContentID) == launch
-              else { return nil }
-              return runtime.focusTransitionCoordinator.transitionRevision
-            }
-            guard let revision = currentSelectionRevision() else {
-              throw SSHRemoteFilesError.staleContext
-            }
-            return try await registry.readSelectedRemoteFiles(
-              target: target, request: rpc,
-              authorization: SSHSelectedRemoteFilesAuthorization(
-                sourceIdentity: try registry.captureRemotePreviewSource(target: target),
-                selectionRevision: revision,
-                currentSelectionRevision: currentSelectionRevision))
-          }
-          if let pane = context.selectedPane, pane.kind == .diff {
-            return try await readSelectedDiffRoot(
-              pane: pane.id, target: target, request: rpc, registry: registry,
-              workspaceStore: workspaceStore, runtimeReference: runtimeReference,
-              launchIdentity: launchIdentity)
-          }
-          guard let pane = context.selectedPane, pane.kind == .filePreview,
-            let owner = workspaceStore().workspace(containingPaneContentID: pane.id),
-            let tabID = owner.workspaceTabID,
-            let tab = owner.tabStore.tabs.first(where: { $0.id == tabID }),
-            let location = tab.paneContents.first(where: { $0.id == pane.id })?
-              .filePreviewContext?.location.remote,
-            location.sourcePaneContentID == target.paneContentID,
-            SSHRemoteFilesRequest.pathsEqual(location.rootPath, rpc.root),
-            launchIdentity(location.sourcePaneContentID) == location.launchIdentity,
-            let remoteRuntime = previewStore.remoteRuntime
-          else { throw SSHRemoteFilesError.staleContext }
-          return try await remoteRuntime.readForTree(
-            target: target, request: rpc,
-            previewRequest: FilePreviewRuntimeLoadRequest(
-              requestID: UUID().uuidString,
-              identity: FilePreviewRequestIdentity(
-                workspaceID: owner.workspaceID, tabID: tabID,
-                paneID: pane.id, location: .remote(location), generation: .initial)))
-        }
+        await RemoteFileTreeLoader.list(target: target, request: request, read: readTree)
+      },
+      resolver: { target, rpc in
+        guard rpc.method == .resolve else { throw SSHRemoteFilesError.staleContext }
+        return try await readTree(target, rpc)
       },
       launchIdentity: launchIdentity,
       previewLocation: { paneID in
@@ -165,7 +173,7 @@ enum RemoteFilesRuntimeComposition {
                 tab.paneContents.first(where: { $0.id == paneID })?.filePreviewContext?.location == .remote(location),
                 launchIdentity(location.sourcePaneContentID) == location.launchIdentity
               else { return nil }
-              if rpc.method == .list {
+              if rpc.method == .list || rpc.method == .resolve {
                 return runtime.currentActionContextSnapshot().selectedPane?.id == paneID
                   ? runtime.focusTransitionCoordinator.transitionRevision : nil
               }
@@ -180,7 +188,7 @@ enum RemoteFilesRuntimeComposition {
               target: target, request: rpc,
               authorization: SSHCapturedPreviewReadAuthorization(
                 previewPaneContentID: request.identity.paneID, sourceLaunchIdentity: location.launchIdentity,
-                sourceIdentity: sourceIdentity, focusRevision: revision, requiresStableTerminalFocus: rpc.method == .list,
+                sourceIdentity: sourceIdentity, focusRevision: revision, requiresStableTerminalFocus: rpc.method == .list || rpc.method == .resolve,
                 currentFocusRevision: currentRevision))
           },
           isCurrent: {

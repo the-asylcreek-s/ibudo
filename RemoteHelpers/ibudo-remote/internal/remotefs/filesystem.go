@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path"
+	"path/filepath"
 	"sort"
 	"strings"
 	"syscall"
@@ -71,10 +72,16 @@ func execute(ctx context.Context, payload []byte, host bool) ([]byte, string) {
 	if !decodeRequest(payload, &req) || req.Method == "" {
 		return nil, "invalid_path"
 	}
-	if req.Method != "fs.list" && req.Method != "fs.stat" && req.Method != "fs.read" && (host || req.Method != "fs.search") {
+	if req.Method != "fs.list" && req.Method != "fs.stat" && req.Method != "fs.read" && req.Method != "fs.resolve" && (host || req.Method != "fs.search") {
 		return nil, "unsupported_method"
 	}
-	if !validPath(req.Root) || !validPath(req.Path) || (req.Path != req.Root && !strings.HasPrefix(req.Path, strings.TrimSuffix(req.Root, "/")+"/")) {
+	if !validPath(req.Root) || !validPath(req.Path) {
+		return nil, "invalid_path"
+	}
+	if req.Method == "fs.resolve" {
+		return resolve(req.Path)
+	}
+	if req.Path != req.Root && !strings.HasPrefix(req.Path, strings.TrimSuffix(req.Root, "/")+"/") {
 		return nil, "invalid_path"
 	}
 	readLimit, payloadLimit := MaximumReadBytes, MaximumPayloadBytes
@@ -117,6 +124,42 @@ func execute(ctx context.Context, payload []byte, host bool) ([]byte, string) {
 	}
 	if len(encoded) > payloadLimit {
 		return nil, "too_large"
+	}
+	return encoded, ""
+}
+
+// resolve follows every symlink of a path the user clicked or opened, wherever it leads, so a
+// preview can be rooted at the target. It returns metadata only and has no root to stay inside:
+// `root` just names the session the request came through.
+func resolve(path string) ([]byte, string) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		// A link loop surfaces as a plain "too many links" error.
+		if code := errorCode(err); code != "internal_error" {
+			return nil, code
+		}
+		return nil, "invalid_path"
+	}
+	info, err := os.Stat(resolved)
+	if err != nil {
+		return nil, errorCode(err)
+	}
+	kind := "other"
+	switch {
+	case info.Mode().IsRegular():
+		kind = "file"
+	case info.IsDir():
+		kind = "directory"
+	}
+	if !validPath(resolved) {
+		return nil, "invalid_path"
+	}
+	encoded, err := json.Marshal(struct {
+		Path string `json:"path"`
+		Kind string `json:"kind"`
+	}{resolved, kind})
+	if err != nil {
+		return nil, "internal_error"
 	}
 	return encoded, ""
 }
