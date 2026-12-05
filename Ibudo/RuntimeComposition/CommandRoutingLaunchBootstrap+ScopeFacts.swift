@@ -57,8 +57,8 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let panels = graph.panels
     var facts = PaletteScopeFacts(
       hasRepository: captured.repo != nil,
-      hasFileSource: isSSHFileSearchContext(captured)
-        ? graph.files.sshPaletteTarget(in: captured) != nil
+      hasFileSource: isSSHFileSearchContext(captured, graph: graph)
+        ? graph.files.sshPaletteFolder(in: captured) != nil
         : forwardedIndexTabID(graph, context: captured) != nil)
     facts.hasSnippets =
       panels.supports(ForwardedWorkspacePanels.snippetReadMethods)

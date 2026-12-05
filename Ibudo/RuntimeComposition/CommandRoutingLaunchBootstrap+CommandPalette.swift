@@ -331,13 +331,14 @@ extension CommandRoutingLaunchBootstrap {
             guard case .forwarded(let graph) = runtime.workspaceServices else {
               return runtime.paletteWorkspaceIdentity
             }
-            let ssh = graph.files.sshPaletteTarget(in: graph.actionContext())
+            let ssh = graph.files.sshPaletteFolder(in: graph.actionContext())
             return AnyHashable([
               runtime.paletteWorkspaceIdentity, AnyHashable(graph.files.tree.rootPath),
               AnyHashable(graph.actionContext().repo?.repositoryID),
-              AnyHashable(ssh?.path), AnyHashable(ssh?.paneContentID),
-              AnyHashable(ssh?.remoteCapabilitySessionID),
-              AnyHashable(ssh?.remoteConnectionGeneration),
+              AnyHashable(ssh?.root), AnyHashable(ssh?.target.paneContentID),
+              AnyHashable(ssh?.target.remoteCapabilitySessionID),
+              AnyHashable(ssh?.target.remoteConnectionGeneration),
+              AnyHashable(ssh?.origin?.paneID),
             ])
           }
           return sourceIdentity()

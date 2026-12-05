@@ -157,8 +157,11 @@ extension ForwardedWorkspaceGraph {
   }
 
   private func sshFileAndGitContextChanged(_ paneID: PaneContentID) {
+    // A preview recovered to an SSH pane in another tab depends on that pane's session too.
     guard isDisplayed, let tab = workspaceStore.selectedTabStore.selectedTab,
-      tab.paneContents.contains(where: { $0.id == paneID })
+      tab.paneContents.contains(where: {
+        $0.id == paneID || $0.filePreviewContext?.location.remote?.sourcePaneContentID == paneID
+      })
     else { return }
     files.reconcile()
     git?.scheduleReconcile()

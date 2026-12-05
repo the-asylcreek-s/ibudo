@@ -1,10 +1,25 @@
 import Foundation
 import IbudoCommands
 import IbudoCore
+import IbudoPaneRuntime
 import IbudoTerminalRuntime
 
+/// The remote folder the palette searches, reached through one SSH pane's managed session.
+struct SSHPaletteFolder: Equatable, Sendable {
+  /// A focused SSH diff or preview: that pane, and the remote folder its record names.
+  struct Origin: Equatable, Sendable {
+    let paneID: PaneContentID
+    let location: RemoteFileLocation
+  }
+
+  let target: TerminalContextTarget
+  let root: String
+  /// Nil when the focused pane is the SSH terminal itself.
+  let origin: Origin?
+}
+
 enum SSHPaletteFileSource {
-  static let unavailableNote = "File search is unavailable in this SSH pane."
+  static let unavailableNote = "File search is unavailable for this remote folder."
   static let previewAction: ActionID = "palette.open_ssh_preview"
   static let previewUnavailable = ActionDispatchResult.unavailable(
     ActionUnavailable(
@@ -15,6 +30,54 @@ enum SSHPaletteFileSource {
     guard let resolved = selectedSSHContext(in: context) else { return nil }
     let snapshot = RemoteToolActions.snapshot(in: context)
     return target(from: resolved, nvim: localNvimRegistration(in: snapshot, resolved: resolved))
+  }
+
+  static func folder(in context: ActionContextSnapshot) -> SSHPaletteFolder? {
+    guard let target = target(in: context), let root = target.path else { return nil }
+    return SSHPaletteFolder(target: target, root: root, origin: nil)
+  }
+
+  /// The remote folder a focused SSH diff or preview names; nil for any other pane.
+  static func remoteLocation(of pane: PaneContentRecord?) -> RemoteFileLocation? {
+    switch FocusedPaneFolder.resolve(pane) {
+    case .remoteDiff(let location), .remotePreview(let location): location
+    default: nil
+    }
+  }
+
+  /// The folder of the focused SSH diff or preview, through its source pane's live session.
+  static func folder(
+    of pane: PaneContentRecord?, sourceTarget: (RemoteFileLocation) -> TerminalContextTarget?
+  ) -> SSHPaletteFolder? {
+    guard let pane, let location = remoteLocation(of: pane), let target = sourceTarget(location)
+    else { return nil }
+    return SSHPaletteFolder(
+      target: target, root: location.rootPath, origin: .init(paneID: pane.id, location: location))
+  }
+
+  /// A diff or preview reads through the pane's own root and only while it is focused; the
+  /// terminal reads its own folder.
+  @MainActor
+  static func read(
+    _ folder: SSHPaletteFolder, _ request: SSHRemoteFilesRequest, registry: TerminalRuntimeRegistry,
+    currentRevision: @escaping @MainActor @Sendable () -> UInt64?
+  ) async throws -> SSHRemoteFilesResponse {
+    guard let revision = currentRevision() else { throw SSHRemoteFilesError.staleContext }
+    guard let origin = folder.origin else {
+      return try await registry.readSelectedRemoteFiles(
+        target: folder.target, request: request,
+        authorization: SSHSelectedRemoteFilesAuthorization(
+          sourceIdentity: try registry.captureRemotePreviewSource(target: folder.target),
+          selectionRevision: revision, currentSelectionRevision: currentRevision))
+    }
+    return try await registry.readCapturedRemotePreview(
+      target: folder.target, request: request,
+      authorization: SSHCapturedPreviewReadAuthorization(
+        previewPaneContentID: origin.paneID, sourceLaunchIdentity: origin.location.launchIdentity,
+        sourceIdentity: try registry.captureRemoteResourceSource(
+          target: folder.target, root: folder.root),
+        focusRevision: revision, requiresStableTerminalFocus: false,
+        currentFocusRevision: { _ in currentRevision() }))
   }
 
   private static func selectedSSHContext(
@@ -62,21 +125,24 @@ enum SSHPaletteFileSource {
 
   @MainActor
   static func search(
-    _ query: RootSearchQuery, target: TerminalContextTarget?, nvimPayload: [String: ActionPayload]?,
-    read: (TerminalContextTarget, SSHRemoteFilesRequest) async throws -> SSHRemoteFilesResponse
+    _ query: RootSearchQuery, folder: SSHPaletteFolder?, nvimPayload: [String: ActionPayload]?,
+    read: (SSHPaletteFolder, SSHRemoteFilesRequest) async throws -> SSHRemoteFilesResponse
   ) async -> RootSearchSection? {
     guard !query.normalized.isEmpty else { return nil }
     let unavailable = RootSearchSection(
       title: "Files", rows: [], note: unavailableNote)
-    guard let target, let root = target.path,
+    guard let folder,
       let request = try? SSHRemoteFilesRequest(
-        method: .search, root: root, path: root, query: query.normalized),
-      case .search(let paths, let limited) = try? await read(target, request),
+        method: .search, root: folder.root, path: folder.root, query: query.normalized),
+      case .search(let paths, let limited) = try? await read(folder, request),
       !Task.isCancelled
     else { return unavailable }
 
+    let root = folder.root
+    // Neovim belongs to the terminal's session; a diff or preview only offers the preview.
+    let nvimPayload = folder.origin == nil ? nvimPayload : nil
     let rows = paths.map {
-      row(path: $0, root: root, target: target, nvimPayload: nvimPayload, query: query)
+      row(path: $0, root: root, target: folder.target, nvimPayload: nvimPayload, query: query)
     }.sorted {
       if $0.score != $1.score { return $0.score > $1.score }
       return $0.id.localizedStandardCompare($1.id) == .orderedAscending
@@ -145,43 +211,79 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
   func searchSSHFiles(
     _ query: RootSearchQuery, context: ActionContextSnapshot
   ) async -> CommandPaletteFileSearchResult {
+    let builder = self
     let section = await SSHPaletteFileSource.search(
-      query, target: SSHPaletteFileSource.target(in: context),
+      query, folder: sshPaletteFolder(in: context),
       nvimPayload: SSHPaletteFileSource.localNvimPayload(in: context)
-    ) { target, request in
+    ) { folder, request in
       guard let runtime = inputs.runtimeReference.runtime else { throw SSHRemoteFilesError.unavailable }
-      let registry = runtime.terminalRuntimeRegistry
-      let source = try registry.captureRemotePreviewSource(target: target)
-      let currentSelectionRevision: @MainActor @Sendable () -> UInt64? = { [weak runtime] in
+      return try await SSHPaletteFileSource.read(
+        folder, request, registry: runtime.terminalRuntimeRegistry
+      ) { [weak runtime, builder] in
         guard let runtime, runtime.workspaceServices.isLocal else { return nil }
         let current = runtime.currentActionContextSnapshot(focusedWindowID: context.focusedWindowID)
         guard current.workspace?.id == context.workspace?.id,
           current.workspaceTab?.id == context.workspaceTab?.id,
-          SSHPaletteFileSource.target(in: current) == target
+          builder.sshPaletteFolder(in: current) == folder
         else { return nil }
         return runtime.focusTransitionCoordinator.transitionRevision
       }
-      guard let revision = currentSelectionRevision() else { throw SSHRemoteFilesError.staleContext }
-      return try await registry.readSelectedRemoteFiles(
-        target: target, request: request,
-        authorization: SSHSelectedRemoteFilesAuthorization(
-          sourceIdentity: source, selectionRevision: revision,
-          currentSelectionRevision: currentSelectionRevision))
     }
     return CommandPaletteFileSearchResult(remoteSection: section)
+  }
+
+  /// The remote folder the focused pane searches: an SSH terminal's own, or the root of the
+  /// focused SSH diff or preview through its source pane. Only the focused pane decides.
+  func sshPaletteFolder(in context: ActionContextSnapshot) -> SSHPaletteFolder? {
+    if let folder = SSHPaletteFileSource.folder(in: context) { return folder }
+    guard let runtime = inputs.runtimeReference.runtime, runtime.workspaceServices.isLocal,
+      let record = selectedPaneRecord(in: context)
+    else { return nil }
+    let store = runtime.workspaceStore
+    let registry = runtime.terminalRuntimeRegistry
+    return SSHPaletteFileSource.folder(of: record) { location in
+      // Every SSH pane the app runs is managed; the target's path is the pane's own root, so a
+      // `cd` in the source terminal cannot move it. The source may be in any tab or workspace:
+      // a preview recovered to another SSH pane keeps reading through it.
+      guard let source = store.workspace(containingPaneContentID: location.sourcePaneContentID),
+        let tabID = source.workspaceTabID,
+        source.tabStore.tabs.first(where: { $0.id == tabID })?.paneContents
+          .first(where: { $0.id == location.sourcePaneContentID })?.sshTerminalContext?
+          .launchIdentity == location.launchIdentity,
+        let resource = registry.managedSSHResource(for: location.sourcePaneContentID),
+        let target = registry.managedSSHPreviewContext(
+          location, resource: resource, workspaceID: source.workspaceID, tabID: tabID)?
+          .contextTarget,
+        (try? registry.captureRemoteResourceSource(target: target, root: location.rootPath)) != nil
+      else { return nil }
+      return target
+    }
+  }
+
+  /// The selected pane's record, only while its tab is the selected one.
+  func selectedPaneRecord(in context: ActionContextSnapshot) -> PaneContentRecord? {
+    guard let paneID = context.selectedPane?.id,
+      let store = inputs.runtimeReference.runtime?.workspaceStore,
+      let owner = store.workspace(containingPaneContentID: paneID),
+      owner.workspaceID == store.selectedWorkspaceID,
+      owner.workspaceTabID == store.selectedTabStore.selectedTabID,
+      owner.workspaceID == context.workspace?.id, owner.workspaceTabID == context.workspaceTab?.id
+    else { return nil }
+    return owner.tabStore.tabs.first(where: { $0.id == owner.workspaceTabID })?.paneContents
+      .first(where: { $0.id == paneID })
   }
 
   func openSSHSearchPreview(
     _ request: ActionRequest, context: ActionContextSnapshot
   ) -> ActionDispatchResult {
     guard let runtime = inputs.runtimeReference.runtime, runtime.workspaceServices.isLocal,
-      let target = SSHPaletteFileSource.target(in: context),
+      let folder = sshPaletteFolder(in: context), case let target = folder.target,
       let tabID = context.workspaceTab?.id,
       case .string(let paneID) = request.payload["pane_id"], paneID == target.paneContentID.rawValue,
       case .string(let session) = request.payload["session_id"],
       session == target.remoteCapabilitySessionID,
       case .string(let root) = request.payload["root_path"],
-      target.path.map({ SSHRemoteFilesRequest.pathsEqual($0, root) }) == true,
+      SSHRemoteFilesRequest.pathsEqual(folder.root, root),
       case .string(let path) = request.payload["path"],
       let launch = runtime.tabStore(containing: tabID)?.tabs.first(where: { $0.id == tabID })?
         .paneContents.first(where: { $0.id == target.paneContentID })?.sshTerminalContext?.launchIdentity,
@@ -191,8 +293,9 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     else { return SSHPaletteFileSource.previewUnavailable }
     let current = runtime.currentActionContextSnapshot(focusedWindowID: context.focusedWindowID)
     guard current.workspace?.id == context.workspace?.id, current.workspaceTab?.id == tabID,
-      SSHPaletteFileSource.target(in: current) == target,
-      (try? runtime.terminalRuntimeRegistry.captureRemotePreviewSource(target: target)) != nil
+      sshPaletteFolder(in: current) == folder,
+      folder.origin != nil
+        || (try? runtime.terminalRuntimeRegistry.captureRemotePreviewSource(target: target)) != nil
     else { return SSHPaletteFileSource.previewUnavailable }
     switch open(location, nil, context) {
     case .succeeded: return .succeeded(ActionDispatchReceipt(actionID: request.id))

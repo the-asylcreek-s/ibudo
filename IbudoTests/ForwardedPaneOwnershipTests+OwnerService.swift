@@ -594,7 +594,7 @@ actor OwnerPaneService: ServerServiceTransport {
     var kind = RemoteCapabilityMessageKind.response
     let nvimCWD = toolSnapshot?.registrations.first { $0.address.toolKind == .nvim }?.cwd
     if method == SSHRemoteFilesMethod.search.rawValue {
-      XCTAssertTrue(path == fileSearchCWD || path == nvimCWD)
+      XCTAssertTrue(path == fileSearchCWD || path == nvimCWD || path == capturedFileRoot)
       XCTAssertEqual(request["root"] as? String, path)
       let query = try XCTUnwrap(request["query"] as? String)
       response = ["paths": [path + "/" + query + ".txt"], "limited": false]
