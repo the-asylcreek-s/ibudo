@@ -315,4 +315,110 @@ extension ForwardedFilesOwnershipTests {
     let ownerRequests = await owner.fileRequests
     XCTAssertFalse(ownerRequests.contains("files.search"), "never the owner's disk")
   }
+
+  /// The state after `file_preview.refresh` recovered a preview to another SSH pane: the preview
+  /// sits in the selected tab, and its source is the SSH pane in another tab.
+  private func recoveredPreviewOwner() throws -> (FilesOwnerFixture, OwnerPaneService) {
+    let identity = ServerIdentity(serverID: "remote-owner", epoch: "remote-epoch")
+    let resource = OwnerPaneService.persistedResource(owner: identity)
+    let profile = try SSHProfile(
+      id: OwnerPaneService.profileID, profileRevision: 1, displayName: "Fixture owner",
+      address: "fixture.invalid", createdAt: Date(), updatedAt: Date())
+    let context = SSHTerminalPaneContext(
+      launchIdentity: try SSHPaneLaunchIdentity(profile: profile), serverResource: resource)
+    let location = try RemoteFileLocation(
+      sourcePaneContentID: "nested-pane", launchIdentity: context.launchIdentity,
+      rootPath: "/repo", path: "/repo/notes.txt")
+    let sshTab: WorkspaceTabID = "files-tab"
+    let previewTab: WorkspaceTabID = "preview-tab"
+    let rows = try SessionRestoreFixture.rows(
+      selectedTabID: previewTab,
+      tabs: [
+        SessionRestoreFixture.tabPayload(id: sshTab, focusedPaneID: "nested-pane"),
+        SessionRestoreFixture.tabPayload(id: previewTab, focusedPaneID: "ssh-preview"),
+      ],
+      panes: [
+        SessionRestoreFixture.panePayload(
+          id: "nested-pane", tabID: sshTab, kind: .sshTerminal, terminalContext: nil,
+          sshTerminalContext: context),
+        SessionRestoreFixture.panePayload(
+          id: "ssh-preview", tabID: previewTab, kind: .filePreview, terminalContext: nil,
+          filePreviewContext: .init(location: .remote(location))),
+      ],
+      layouts: [
+        SessionRestoreFixture.layoutPayload(
+          tabID: sshTab, paneIDs: ["nested-pane"], slotIDs: ["nested-slot"]),
+        SessionRestoreFixture.layoutPayload(
+          tabID: previewTab, paneIDs: ["ssh-preview"], slotIDs: ["preview-slot"]),
+      ])
+    let ssh = OwnerPaneService(rows: rows, readyHelper: true, reportsCWD: true)
+    let owner = FilesOwnerFixture(
+      replies: [.layout("remote", ServerSessionSnapshot(rows: rows))],
+      identity: identity, files: ["/repo/other.txt": "owner"], sshOwner: ssh)
+    return (owner, ssh)
+  }
+
+  func testOwnerPaletteSearchesAPreviewWhoseSourceIsInAnotherTab() async throws {
+    let (owner, ssh) = try recoveredPreviewOwner()
+    await ssh.allowCapturedFileReads(root: "/repo")
+    let client = ServerServiceClient(transport: owner)
+    let snapshot = try await ServerSessionService(
+      client: client, identity: ServerIdentity(serverID: "remote-owner", epoch: "remote-epoch")
+    ).read().value
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      localServer: LocalServerService(socketPath: "/fixture/local-ssh.sock", client: client),
+      filesServices: .localFixture, configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
+      sshService: ServerSSHService(client: client),
+      restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
+        from: snapshot.snapshot.storageRows, restoreOnStartup: .lastSession),
+      terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
+    addTeardownBlock { @MainActor in
+      runtime.terminalRuntimeBootstrap.managedSSHRuntime?.cancelPreparations()
+      await runtime.gitRuntimeCoordinator.stopRefreshRuntime()
+    }
+    runtime.terminalRuntimeBootstrap.prepareRestoredManagedSSH(in: runtime.workspaceTabStore)
+    try await waitForFiles {
+      runtime.terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: "nested-pane")?.state == .ready
+    }
+    let context = runtime.currentActionContextSnapshot()
+    XCTAssertEqual(context.selectedPane?.id, "ssh-preview")
+    XCTAssertNotEqual(context.workspaceTab?.id, "files-tab")
+
+    await searchFiles("notes", in: runtime.commandPaletteController, context: context)
+
+    XCTAssertEqual(runtime.commandPaletteController.flatRows.map(\.subtitle), ["/repo/notes.txt"])
+    let searches = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }
+    XCTAssertEqual(searches, ["fs.search:/repo"])
+  }
+
+  func testViewerPaletteAndPreviewReadThroughASourceInAnotherTab() async throws {
+    let (owner, ssh) = try recoveredPreviewOwner()
+    await ssh.allowCapturedFileReads(root: "/repo")
+    let (viewer, graph) = try await makeRuntime(
+      owner: owner,
+      methods: CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods.union(Self.fileMethods))
+    XCTAssertEqual(graph.actionContext().selectedPane?.id, "ssh-preview")
+    XCTAssertNotEqual(graph.actionContext().workspaceTab?.id, "files-tab")
+    let palette = viewer.commandPaletteController
+    try await waitForFiles {
+      graph.terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: "nested-pane")?.state == .ready
+    }
+
+    await searchFiles("notes", in: palette, context: graph.actionContext())
+    try await waitForFiles {
+      guard case .text(let content) = graph.files.previews.model(for: "ssh-preview")?.content else {
+        return false
+      }
+      return content.text == "owner preview"
+    }
+
+    XCTAssertEqual(palette.flatRows.map(\.subtitle), ["/repo/notes.txt"])
+    let helperRequests = await ssh.fileRequests
+    XCTAssertEqual(helperRequests.filter { $0.hasPrefix("fs.search:") }, ["fs.search:/repo"])
+    XCTAssertTrue(helperRequests.contains("fs.read:/repo/notes.txt"))
+    let ownerRequests = await owner.fileRequests
+    XCTAssertFalse(ownerRequests.contains("files.search"), "never the owner's disk")
+  }
 }

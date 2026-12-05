@@ -457,16 +457,19 @@ final class ForwardedFilesRuntime {
     return sshPreviewTarget(location)
   }
 
+  /// The source may sit in any tab or workspace, like the owner's: a preview recovered to another
+  /// SSH pane keeps reading through it.
   private func sshPreviewTarget(_ location: RemoteFileLocation) -> TerminalContextTarget? {
     guard let graph, graph.isDisplayed, graph.servicesAvailable,
-      let tab = graph.workspaceStore.selectedTabStore.selectedTab,
-      let pane = tab.paneContents.first(where: { $0.id == location.sourcePaneContentID }),
+      let owner = graph.workspaceStore.workspace(containingPaneContentID: location.sourcePaneContentID),
+      let tabID = owner.workspaceTabID,
+      let pane = owner.tabStore.tabs.first(where: { $0.id == tabID })?.paneContents
+        .first(where: { $0.id == location.sourcePaneContentID }),
       let ssh = pane.sshTerminalContext, ssh.launchIdentity == location.launchIdentity,
       let resource = ssh.serverResource, resource.owner == graph.handshake.cursor.identity
     else { return nil }
     return graph.terminalRuntimeRegistry.managedSSHPreviewContext(
-      location, resource: resource, workspaceID: graph.workspaceStore.selectedWorkspaceID,
-      tabID: tab.id)?.contextTarget
+      location, resource: resource, workspaceID: owner.workspaceID, tabID: tabID)?.contextTarget
   }
 
   private func openPreview(

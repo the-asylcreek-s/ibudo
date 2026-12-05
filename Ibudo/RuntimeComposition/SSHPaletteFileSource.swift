@@ -243,9 +243,10 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let registry = runtime.terminalRuntimeRegistry
     return SSHPaletteFileSource.folder(of: record) { location in
       // Every SSH pane the app runs is managed; the target's path is the pane's own root, so a
-      // `cd` in the source terminal cannot move it. The source sits in the diff or preview's tab.
+      // `cd` in the source terminal cannot move it. The source may be in any tab or workspace:
+      // a preview recovered to another SSH pane keeps reading through it.
       guard let source = store.workspace(containingPaneContentID: location.sourcePaneContentID),
-        let tabID = source.workspaceTabID, tabID == context.workspaceTab?.id,
+        let tabID = source.workspaceTabID,
         source.tabStore.tabs.first(where: { $0.id == tabID })?.paneContents
           .first(where: { $0.id == location.sourcePaneContentID })?.sshTerminalContext?
           .launchIdentity == location.launchIdentity,
