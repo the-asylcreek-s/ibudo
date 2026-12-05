@@ -17,7 +17,13 @@ actor GitHubPresentationRefreshGitRunner: GitCommandRunning {
     remoteListingIsPaused = pausesRemoteListing
   }
 
-  func isWaitingForRemoteListing() -> Bool { remoteListingContinuation != nil }
+  func waitUntilWaitingForRemoteListing(
+    file: StaticString = #filePath, line: UInt = #line
+  ) async throws {
+    try await waitForGitTest("remote listing to pause", file: file, line: line) {
+      remoteListingContinuation != nil
+    }
+  }
 
   func resumeRemoteListing() {
     remoteListingIsPaused = false

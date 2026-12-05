@@ -39,7 +39,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       XCTAssertEqual(state.presentation.defaultBaseRefName, "main")
       XCTAssertEqual(state.baseBranches.map(\.fullRefName), ["refs/remotes/team/main"])
       XCTAssertEqual(state.title, "Feature title")
-      await fixture.finish()
+      try await fixture.finish()
     }
   }
 
@@ -61,7 +61,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       XCTAssertEqual(currentReads, 1)
       XCTAssertNil(state.feedback)
       XCTAssertEqual(state.baseBranches.map(\.fullRefName), ["refs/remotes/team/main"])
-      await fixture.finish()
+      try await fixture.finish()
     }
   }
 
@@ -76,7 +76,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
 
       XCTAssertNil(state.feedback)
       XCTAssertEqual(state.baseBranches.map(\.fullRefName), ["refs/remotes/team/main"])
-      await fixture.finish()
+      try await fixture.finish()
     }
   }
 
@@ -90,7 +90,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       XCTAssertTrue(fixture.production.createSessions.isEmpty)
       let gitRequests = await fixture.runner.requestCount()
       XCTAssertEqual(gitRequests, 0)
-      await fixture.finish()
+      try await fixture.finish()
     }
   }
 
@@ -101,7 +101,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
 
       XCTAssertEqual(state.feedback, GitHubWorkflowCoordinator.createLoadFailedMessage)
       XCTAssertFalse(state.canSubmit)
-      await fixture.finish()
+      try await fixture.finish()
     }
   }
 
@@ -113,7 +113,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
 
       XCTAssertEqual(state.feedback, GitHubWorkflowCoordinator.createLoadFailedMessage)
       XCTAssertFalse(state.canSubmit)
-      await fixture.finish()
+      try await fixture.finish()
     }
   }
 
@@ -132,7 +132,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
 
       XCTAssertEqual(state.feedback, GitHubWorkflowCoordinator.createRepositoryChangedMessage)
       XCTAssertFalse(state.canSubmit)
-      await fixture.finish()
+      try await fixture.finish()
     }
   }
 
@@ -338,9 +338,9 @@ private struct OpenCreateFixture {
     return state
   }
 
-  func finish() async {
+  func finish() async throws {
     production.modalCoordinator.cancelForTesting()
     await runner.resumeRefresh()
-    while !production.presentationTasks.isEmpty { await Task.yield() }
+    try await waitForGitTest("presentation tasks to drain") { production.presentationTasks.isEmpty }
   }
 }

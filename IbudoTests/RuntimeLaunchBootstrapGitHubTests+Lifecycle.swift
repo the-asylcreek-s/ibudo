@@ -633,10 +633,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       _ = await termination.value
       await completion.recordCompletion()
     }
-    for _ in 0..<200 {
-      if await fixture.listProbe.wasCancelled() { break }
-      await Task.yield()
-    }
+    try await fixture.listProbe.waitUntilCancelled()
 
     let readWasCancelled = await fixture.listProbe.wasCancelled()
     let completedBeforeRelease = await completion.isCompleted()
@@ -668,10 +665,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       _ = await termination.value
       await completion.recordCompletion()
     }
-    for _ in 0..<200 {
-      if await headProbe.wasCancelled() { break }
-      await Task.yield()
-    }
+    try await headProbe.waitUntilCancelled()
 
     let headWasCancelled = await headProbe.wasCancelled()
     let completedBeforeRelease = await completion.isCompleted()

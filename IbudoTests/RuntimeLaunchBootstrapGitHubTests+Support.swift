@@ -141,6 +141,10 @@ actor GitHubListQueryProbe {
     reads
   }
 
+  func waitUntilCancelled(file: StaticString = #filePath, line: UInt = #line) async throws {
+    try await waitForGitTest("list read to be cancelled", file: file, line: line) { cancelled }
+  }
+
   func wasCancelled() -> Bool { cancelled }
 
   func release() {
@@ -221,6 +225,10 @@ actor GitHubCancellationReturningHeadReadProbe {
 
   func waitUntilStarted(file: StaticString = #filePath, line: UInt = #line) async throws {
     try await waitForGitTest("head read to start", file: file, line: line) { started }
+  }
+
+  func waitUntilCancelled(file: StaticString = #filePath, line: UInt = #line) async throws {
+    try await waitForGitTest("head read to be cancelled", file: file, line: line) { cancelled }
   }
 
   func wasCancelled() -> Bool { cancelled }

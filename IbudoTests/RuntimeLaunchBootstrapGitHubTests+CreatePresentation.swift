@@ -31,13 +31,15 @@ extension RuntimeLaunchBootstrapGitHubTests {
   func testCreatePresentationOpensBareThenLoadsRemotesAndSuggestion() async throws {
     try await withCreatePresentationFixture { fixture in
       XCTAssertEqual(fixture.production.openCreate(fixture.invocation), .succeeded)
-      while fixture.production.modalCoordinator.windowForTesting == nil { await Task.yield() }
+      try await waitForGitTest("create sheet to open") {
+        fixture.production.modalCoordinator.windowForTesting != nil
+      }
       let state = try XCTUnwrap(fixture.state)
       XCTAssertEqual(state.presentation.repositoryTitle, "owner/repository")
       XCTAssertEqual(state.presentation.defaultBaseRefName, "")
       XCTAssertTrue(state.baseBranches.isEmpty)
       XCTAssertTrue(state.presentation.remoteNames.isEmpty)
-      while state.isLoading { await Task.yield() }
+      try await waitForGitTest("create sheet to finish loading") { !state.isLoading }
       XCTAssertEqual(state.baseBranches.map(\.fullRefName), ["refs/remotes/team/main"])
       XCTAssertEqual(state.presentation.remoteNames, ["team"])
       XCTAssertFalse(state.showsRemotePicker)
@@ -49,10 +51,12 @@ extension RuntimeLaunchBootstrapGitHubTests {
       state.title = "Exact title"
       fixture.production.modalCoordinator.createFormDidChange()
       await fixture.gitRunner.resumeRefresh()
-      while state.submitTitle != "Create PR" { await Task.yield() }
+      try await waitForGitTest("create submit title") { state.submitTitle == "Create PR" }
       XCTAssertTrue(state.canSubmit)
       fixture.production.modalCoordinator.cancelForTesting()
-      while !fixture.production.presentationTasks.isEmpty { await Task.yield() }
+      try await waitForGitTest("presentation tasks to drain") {
+        fixture.production.presentationTasks.isEmpty
+      }
     }
   }
 
@@ -60,8 +64,10 @@ extension RuntimeLaunchBootstrapGitHubTests {
     try await withCreatePresentationFixture(pausesRemoteListing: true) {
       fixture in
       XCTAssertEqual(fixture.production.openCreate(fixture.invocation), .succeeded)
-      while fixture.production.modalCoordinator.windowForTesting == nil { await Task.yield() }
-      while await !fixture.gitRunner.isWaitingForRemoteListing() { await Task.yield() }
+      try await waitForGitTest("create sheet to open") {
+        fixture.production.modalCoordinator.windowForTesting != nil
+      }
+      try await fixture.gitRunner.waitUntilWaitingForRemoteListing()
       let state = try XCTUnwrap(fixture.state)
       XCTAssertTrue(state.isLoading)
       XCTAssertTrue(state.presentation.remoteNames.isEmpty)
@@ -70,7 +76,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
 
       state.title = "Typed while loading"
       await fixture.gitRunner.resumeRemoteListing()
-      while state.isLoading { await Task.yield() }
+      try await waitForGitTest("create sheet to finish loading") { !state.isLoading }
       XCTAssertEqual(state.presentation.remoteNames, ["team"])
       XCTAssertEqual(state.baseBranches.map(\.fullRefName), ["refs/remotes/team/main"])
       XCTAssertEqual(state.remoteName, "team")
@@ -79,7 +85,9 @@ extension RuntimeLaunchBootstrapGitHubTests {
         fixture.production.createSessions.values.first?.remoteRepositories.keys.sorted(), ["team"])
       fixture.production.modalCoordinator.cancelForTesting()
       await fixture.gitRunner.resumeRefresh()
-      while !fixture.production.presentationTasks.isEmpty { await Task.yield() }
+      try await waitForGitTest("presentation tasks to drain") {
+        fixture.production.presentationTasks.isEmpty
+      }
     }
   }
 
@@ -87,13 +95,17 @@ extension RuntimeLaunchBootstrapGitHubTests {
     try await withCreatePresentationFixture(hasRemoteBranch: false) {
       fixture in
       XCTAssertEqual(fixture.production.openCreate(fixture.invocation), .succeeded)
-      while fixture.production.modalCoordinator.windowForTesting == nil { await Task.yield() }
+      try await waitForGitTest("create sheet to open") {
+        fixture.production.modalCoordinator.windowForTesting != nil
+      }
       let state = try XCTUnwrap(fixture.state)
-      while state.isLoading { await Task.yield() }
+      try await waitForGitTest("create sheet to finish loading") { !state.isLoading }
       XCTAssertTrue(state.feedback?.contains("remote-tracking main") == true)
       XCTAssertFalse(state.canSubmit)
       fixture.production.modalCoordinator.cancelForTesting()
-      while !fixture.production.presentationTasks.isEmpty { await Task.yield() }
+      try await waitForGitTest("presentation tasks to drain") {
+        fixture.production.presentationTasks.isEmpty
+      }
     }
   }
 
@@ -101,9 +113,11 @@ extension RuntimeLaunchBootstrapGitHubTests {
     try await withCreatePresentationFixture(hasBranches: false) { fixture in
       fixture.production.createBranchWait = .milliseconds(100)
       XCTAssertEqual(fixture.production.openCreate(fixture.invocation), .succeeded)
-      while fixture.production.modalCoordinator.windowForTesting == nil { await Task.yield() }
+      try await waitForGitTest("create sheet to open") {
+        fixture.production.modalCoordinator.windowForTesting != nil
+      }
       let state = try XCTUnwrap(fixture.state)
-      while state.isLoading { await Task.yield() }
+      try await waitForGitTest("create sheet to finish loading") { !state.isLoading }
 
       XCTAssertEqual(state.feedback, GitHubWorkflowCoordinator.createLoadFailedMessage)
       XCTAssertFalse(state.canSubmit)
@@ -111,7 +125,9 @@ extension RuntimeLaunchBootstrapGitHubTests {
       let gitRequests = await fixture.gitRunner.requestCount()
       XCTAssertEqual(gitRequests, 0)
       fixture.production.modalCoordinator.cancelForTesting()
-      while !fixture.production.presentationTasks.isEmpty { await Task.yield() }
+      try await waitForGitTest("presentation tasks to drain") {
+        fixture.production.presentationTasks.isEmpty
+      }
     }
   }
 
