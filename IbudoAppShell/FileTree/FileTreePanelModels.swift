@@ -458,8 +458,6 @@ public struct FileTreePanelModel: Equatable, Sendable {
       "No terminal context"
     case .noFolder:
       "No folder for this pane"
-    case .remoteRepository:
-      "Remote repository"
     case .remoteUnavailable:
       "Remote unavailable"
     case .invalidPath:
@@ -506,8 +504,6 @@ public struct FileTreePanelModel: Equatable, Sendable {
       "Focus a terminal pane to browse files."
     case .noFolder:
       "Focus a terminal, file preview or diff pane to browse files."
-    case .remoteRepository:
-      "This diff belongs to a repository on an SSH host. Browse it from its SSH pane."
     case .remoteUnavailable:
       "Connect the source SSH pane, then press Return there to report its current folder."
     case .invalidPath:

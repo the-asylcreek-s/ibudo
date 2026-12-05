@@ -295,6 +295,31 @@ final class ForwardedFilesRuntime {
     guard let root = ForwardedFilesTree.rootTarget(graph: graph, context: context),
       root.remoteContext == target, SSHRemoteFilesRequest.pathsEqual(root.rootPath, request.root)
     else { throw SSHRemoteFilesError.staleContext }
+    let registry = graph.terminalRuntimeRegistry
+    let generation = presentationGeneration
+    // The repository root of the selected SSH diff pane: its own root, read only while selected.
+    if let diff = tab.paneContents.first(where: { $0.id == context.selectedPane?.id }),
+      diff.kind == .diff, case .remoteDiff(let location) = FocusedPaneFolder.resolve(diff)
+    {
+      guard request.method == .list else { throw SSHRemoteFilesError.staleContext }
+      let currentRevision: @MainActor @Sendable (PaneContentID) -> UInt64? = {
+        [weak self, weak graph] _ in
+        guard let self, let graph, self.presentationGeneration == generation,
+          let current = graph.actionContext().selectedPane, current.id == diff.id,
+          let currentRoot = ForwardedFilesTree.rootTarget(graph: graph, context: graph.actionContext()),
+          currentRoot.hasSameRetargetIdentity(as: root)
+        else { return nil }
+        return graph.focusRevision
+      }
+      return try await registry.readCapturedRemotePreview(
+        target: target, request: request,
+        authorization: SSHCapturedPreviewReadAuthorization(
+          previewPaneContentID: diff.id, sourceLaunchIdentity: location.launchIdentity,
+          sourceIdentity: try registry.captureRemoteResourceSource(
+            target: target, root: location.rootPath),
+          focusRevision: graph.focusRevision, requiresStableTerminalFocus: false,
+          currentFocusRevision: currentRevision))
+    }
     if let preview = tab.paneContents.first(where: { $0.id == context.selectedPane?.id }),
       let location = preview.filePreviewContext?.location.remote, let runtime = previews.remoteRuntime,
       target == sshTreePreviewTarget(location, paneID: preview.id)
@@ -311,8 +336,6 @@ final class ForwardedFilesRuntime {
             location: .remote(location), generation: .initial)))
     }
 
-    let registry = graph.terminalRuntimeRegistry
-    let generation = presentationGeneration
     let currentRevision: @MainActor @Sendable () -> UInt64? = { [weak self, weak graph] in
       guard let self, let graph, self.presentationGeneration == generation else { return nil }
       let context = graph.actionContext()

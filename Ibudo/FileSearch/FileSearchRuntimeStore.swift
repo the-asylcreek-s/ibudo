@@ -905,9 +905,7 @@ final class FileSearchRuntimeStore {
     if context.selectedPane?.kind == .sshTerminal || panelState?.rootContext?.isRemote == true {
       return .remoteUnavailable
     }
-    if case .unavailable(let reason) = panelState?.directoryState,
-      reason == .remoteUnavailable || reason == .remoteRepository
-    {
+    if panelState?.directoryState == .unavailable(.remoteUnavailable) {
       return .remoteUnavailable
     }
     return .noSelectedRoot
