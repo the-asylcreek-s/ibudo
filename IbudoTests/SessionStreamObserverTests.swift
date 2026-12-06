@@ -536,9 +536,14 @@ final class SessionStreamObserverTests: XCTestCase {
     let base = try SessionViewStateRows.stripped(try harness.rows(of: peer))
     let prepared = harness.adapter.prepareRequests.count
 
-    guard
-      case .replaced(_, let replacement) = peer.selectedTabStore
-        .replaceExitedTerminalWithFreshTerminal(paneContentID: "pane-a", requestedCWD: "/repo")
+    // The server only replaces a tab's last pane. Two panes here show that focus follows the
+    // replacement instead of falling back to the neighbour.
+    let replacement: PaneContentID = "pane-fresh"
+    let old = try XCTUnwrap(peer.selectedTabStore.selectedTab?.paneContents.first { $0.id == "pane-a" })
+    let fresh = PaneContentRecord(
+      id: replacement, displayIndex: old.displayIndex, kind: .terminal,
+      terminalContext: TerminalPaneContext(requestedCWD: "/repo"), fallbackTitle: old.fallbackTitle)
+    guard case .replaced = peer.selectedTabStore.replacePaneContent("pane-a", with: fresh, in: "tab-a")
     else { return XCTFail("The peer could not replace the pane") }
     let replaced = try SessionViewStateRows.stripped(try harness.rows(of: peer))
     harness.send(harness.batch(2, "peer1", from: base, to: replaced))
