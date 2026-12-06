@@ -125,6 +125,10 @@ public struct DiffPaneContext: Sendable, Codable, Equatable {
     )
   }
 
+  public func replacingDisplayMode(_ displayMode: DiffPaneDisplayMode) -> Self {
+    replacing(displayMode: displayMode)
+  }
+
   public func replacingFileRailState(_ fileRailState: DiffPaneFileRailState) -> Self {
     replacing(fileRailState: fileRailState)
   }
@@ -140,6 +144,7 @@ public struct DiffPaneContext: Sendable, Codable, Equatable {
   }
 
   private func replacing(
+    displayMode: DiffPaneDisplayMode? = nil,
     fileRailState: DiffPaneFileRailState? = nil,
     rendererRestoreState: DiffPaneRendererRestoreState? = nil,
     capturedSource: CapturedDiffSource? = nil
@@ -152,7 +157,7 @@ public struct DiffPaneContext: Sendable, Codable, Equatable {
       sourcePaneContentID: sourcePaneContentID,
       openedFromPanelMode: openedFromPanelMode,
       selectedFile: selectedFile,
-      displayMode: displayMode,
+      displayMode: displayMode ?? self.displayMode,
       fileRailState: fileRailState ?? self.fileRailState,
       rendererRestoreState: rendererRestoreState ?? self.rendererRestoreState,
       capturedSource: capturedSource ?? self.capturedSource
