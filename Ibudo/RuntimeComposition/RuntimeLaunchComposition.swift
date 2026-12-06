@@ -85,10 +85,11 @@ enum RuntimeLaunchComposition {
       if let endpoint = localControlEndpoint as? LocalControlEndpointRuntime {
         endpoint.reads.gitStore = runtime.gitFocusedRepoRuntimeStore
       }
+      let remotePreviewInputs = RuntimeLaunchFileActionInputs(
+        inputs: inputs, foundation: foundation,
+        filesRuntime: filesRuntime, earlyHandlers: actions.earlyHandlers)
       let openRemotePreview = CommandRoutingLaunchBootstrap.makeRemoteFilePreviewCreationHandler(
-        RuntimeLaunchFileActionInputs(
-          inputs: inputs, foundation: foundation,
-          filesRuntime: filesRuntime, earlyHandlers: actions.earlyHandlers))
+        remotePreviewInputs)
       if let service = inputs.persistence.serverSessionPersistence?.service,
         ForwardedToolsRuntime.ordinaryMethods.isSubset(of: service.client.pinnedLocalOwnerMethods)
       {
@@ -100,6 +101,8 @@ enum RuntimeLaunchComposition {
       }
       runtime.localControlSocketPath = localControlEndpoint?.socketPath
       runtime.openToolSSHPreview = openRemotePreview
+      runtime.openToolSSHPreviewAsync = CommandRoutingLaunchBootstrap.makeRemoteFilePreviewAsyncHandler(
+        remotePreviewInputs)
       runtime.bindTerminalLinkOpening()
       let openGitFilePreview:
         (GitRepositoryID, PaneContentID, String, ActionContextSnapshot) -> String? = {

@@ -26,17 +26,8 @@ final class SessionPersistenceSQLiteInspectionTests: XCTestCase {
       workspaceTabStore: runtime.workspaceTabStore,
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
     )
-    XCTAssertNotNil(projection.selectedBonsplitSurface())
-
-    let split = ActionRequest(id: "pane.split_right")
-    let splitResult = RuntimeLaunchBootstrap.dispatchWithTrace(
-      split,
-      context: runtime.currentActionContext(focusedWindowID: "window-1"),
-      runtime: runtime.commandRoutingRuntime,
-      source: "test"
-    )
-    XCTAssertEqual(splitResult, .succeeded(ActionDispatchReceipt(actionID: "pane.split_right")))
-    observer(split, splitResult)
+    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
 
     let create = ActionRequest(id: "workspace_tab.create")
     let createResult = RuntimeLaunchBootstrap.dispatchWithTrace(

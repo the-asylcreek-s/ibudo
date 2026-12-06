@@ -275,7 +275,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
 
   func openSSHSearchPreview(
     _ request: ActionRequest, context: ActionContextSnapshot
-  ) -> ActionDispatchResult {
+  ) async -> ActionDispatchResult {
     guard let runtime = inputs.runtimeReference.runtime, runtime.workspaceServices.isLocal,
       let folder = sshPaletteFolder(in: context), case let target = folder.target,
       let tabID = context.workspaceTab?.id,
@@ -289,7 +289,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
         .paneContents.first(where: { $0.id == target.paneContentID })?.sshTerminalContext?.launchIdentity,
       let location = try? RemoteFileLocation(
         sourcePaneContentID: target.paneContentID, launchIdentity: launch, rootPath: root, path: path),
-      let open = runtime.openToolSSHPreview
+      let open = runtime.openToolSSHPreviewAsync
     else { return SSHPaletteFileSource.previewUnavailable }
     let current = runtime.currentActionContextSnapshot(focusedWindowID: context.focusedWindowID)
     guard current.workspace?.id == context.workspace?.id, current.workspaceTab?.id == tabID,
@@ -297,7 +297,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       folder.origin != nil
         || (try? runtime.terminalRuntimeRegistry.captureRemotePreviewSource(target: target)) != nil
     else { return SSHPaletteFileSource.previewUnavailable }
-    switch open(location, nil, context) {
+    switch await open(location, nil, context) {
     case .succeeded: return .succeeded(ActionDispatchReceipt(actionID: request.id))
     case .unavailable(let reason): return .unavailable(reason)
     case .failed(let failure): return .failed(failure)

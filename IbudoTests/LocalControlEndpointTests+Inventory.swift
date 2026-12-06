@@ -204,6 +204,10 @@ extension LocalControlEndpointTests {
         id: reserved.slotID, contentIDs: [reserved.paneContent.id],
         selectedContentID: reserved.paneContent.id, createdAt: fixture.now, updatedAt: fixture.now))
     layout.selectedSlotID = reserved.slotID
+    // Another caller's pane lands in the tab while the split is answered.
+    let other = store.reservePlaceholderPaneIdentity(for: tab.id)
+    var crowded = layout
+    crowded.slotRecords[crowded.slotRecords.count - 1].contentIDs.append(other.paneContent.id)
     let registry = try ActionRegistry(descriptors: [
       LocalControlEndpointFixture.descriptor(id: "pane.split_right", fields: [:])
     ])
@@ -214,7 +218,14 @@ extension LocalControlEndpointTests {
           store.applyBonsplitLayoutSnapshot(
             layout, to: tab.id, appendingPaneContent: reserved.paneContent),
           .applied(tab.id))
-        return .succeeded(ActionDispatchReceipt(actionID: request.id))
+        XCTAssertEqual(
+          store.applyBonsplitLayoutSnapshot(
+            crowded, to: tab.id, appendingPaneContent: other.paneContent),
+          .applied(tab.id))
+        return .succeeded(
+          ActionDispatchReceipt(
+            actionID: request.id,
+            details: ["pane_id": .string(reserved.paneContent.id.rawValue)]))
       })
     let split = try fixture.response(
       from: endpoint,
@@ -235,6 +246,39 @@ extension LocalControlEndpointTests {
     XCTAssertEqual(tree?["kind"], .string("split"))
     XCTAssertEqual(tree?["second"]?.objectValue?["slot"], handles["slot"])
     XCTAssertEqual(window?["focused_pane"], handles["pane"])
+  }
+
+  func testNewTerminalReturnsCreatedPaneAndItsSlot() throws {
+    let fixture = LocalControlEndpointFixture()
+    let store = fixture.workspaceStore.selectedTabStore
+    let tab = try XCTUnwrap(store.selectedTab)
+    let created = store.reservePlaceholderPaneIdentity(for: tab.id).paneContent
+    var layout = tab.layoutState
+    let slot = try XCTUnwrap(layout.slotRecords.first).id
+    layout.slotRecords[0].contentIDs.append(created.id)
+    let registry = try ActionRegistry(descriptors: [
+      LocalControlEndpointFixture.descriptor(id: "terminal.new_pane", fields: [:])
+    ])
+    let endpoint = fixture.endpoint(
+      dispatcher: ActionDispatcher(registry: registry),
+      runAction: { request, _, _ in
+        XCTAssertEqual(
+          store.applyBonsplitLayoutSnapshot(layout, to: tab.id, appendingPaneContent: created),
+          .applied(tab.id))
+        return .succeeded(
+          ActionDispatchReceipt(
+            actionID: request.id, details: ["pane_id": .string(created.id.rawValue)]))
+      })
+
+    let response = try fixture.response(
+      from: endpoint,
+      request: Self.request(
+        address: fixture.validTabAddress(),
+        intent: ["kind": "action.run", "action_id": "terminal.new_pane"]))
+
+    let handles = try XCTUnwrap(response.data?["created_handles"]?.objectValue)
+    XCTAssertEqual(handles["pane"], .string(LocalControlHandle.pane(created.id.rawValue).rawValue))
+    XCTAssertEqual(handles["slot"], .string(LocalControlHandle.slot(slot.rawValue).rawValue))
   }
 }
 
@@ -301,6 +345,8 @@ extension LocalControlEndpointTests {
       localControlDiscoveryStore: store
     )
     defer { runtime.sessionLifecycleRuntimeCoordinator.applicationWillTerminate() }
+    // The split is made by the server: this stands in for it and for the rows it sends back.
+    _ = runtime.paneCreateServer
     let record = try XCTUnwrap(store.readDiscoveryRecord())
     guard record.pid == getpid(),
       record.instanceID == runtime.localControlRuntimeIdentity.instanceID

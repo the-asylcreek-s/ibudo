@@ -506,6 +506,8 @@ targets:
           - DiffPaneOpenerTestSupport.swift
           - DiffPaneOpenerTests.swift
           - RuntimeLaunchBootstrapGitContextTests+DiffOpen.swift
+          - RuntimeLaunchBootstrapGitContextTests+DiffOpenWiring.swift
+          - ForwardedGitDiffOpenWiringTests.swift
           - DiffPaneDiffCommentRuntimeTests.swift
           - RuntimeLaunchBootstrapDiffPaneTests.swift
           - RuntimeLaunchBootstrapDiffPaneTests+Diagnostics.swift
@@ -756,6 +758,9 @@ targets:
           - SessionTitleOrderCommandTests.swift
           - FilePreviewOpenTests.swift
           - PaneCreateServer.swift
+          - PaneCreationTests.swift
+          - PaneCreationWiringTests.swift
+          - SSHProfileConnectTests.swift
           - SessionPersistenceCoordinatorTests+PoliciesAndReset.swift
           - SessionPersistenceSQLiteInspectionTests.swift
           - SessionRestoreSQLiteInspectionTests.swift
@@ -805,7 +810,6 @@ targets:
           - TerminalRuntime/TerminalRuntimeClosePolicyTests+ManagedSSHClose.swift
           - TerminalRuntime/TerminalRuntimeClosePolicyTests+ManagedSSHObservation.swift
           - TerminalRuntimeBootstrapTests.swift
-          - TerminalRuntimeBootstrapTestSupport.swift
           - TerminalRuntimeBootstrapTests+SSHProfileDispatch.swift
           - TerminalRuntimeBootstrapTests+RestoreAndHostRepair.swift
           - WindowAppearancePlanTests.swift
@@ -1045,6 +1049,8 @@ targets:
       - IbudoTests/DiffPaneOpenerTestSupport.swift
       - IbudoTests/DiffPaneOpenerTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+DiffOpen.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitContextTests+DiffOpenWiring.swift
+      - IbudoTests/ForwardedGitDiffOpenWiringTests.swift
       - IbudoTests/DiffPaneDiffCommentRuntimeTests.swift
       - IbudoTests/RuntimeLaunchBootstrapDiffPaneTests.swift
       - IbudoTests/RuntimeLaunchBootstrapDiffPaneTests+Diagnostics.swift
@@ -1112,6 +1118,9 @@ targets:
       - IbudoTests/SessionTitleOrderCommandTests.swift
       - IbudoTests/FilePreviewOpenTests.swift
       - IbudoTests/PaneCreateServer.swift
+      - IbudoTests/PaneCreationTests.swift
+      - IbudoTests/PaneCreationWiringTests.swift
+      - IbudoTests/SSHProfileConnectTests.swift
       - IbudoTests/SessionPersistenceCoordinatorTests+PoliciesAndReset.swift
       - IbudoTests/IbudoAppDispatchSupportSessionPersistenceTests.swift
       - IbudoTests/SSH09RuntimeIntegrationTests.swift
@@ -1179,7 +1188,6 @@ targets:
       - IbudoTests/TerminalRuntime/TerminalRuntimeClosePolicyTests+ManagedSSHClose.swift
       - IbudoTests/TerminalRuntime/TerminalRuntimeClosePolicyTests+ManagedSSHObservation.swift
       - IbudoTests/TerminalRuntimeBootstrapTests.swift
-      - IbudoTests/TerminalRuntimeBootstrapTestSupport.swift
       - IbudoTests/TerminalRuntimeBootstrapTests+SSHProfileDispatch.swift
       - IbudoTests/TerminalRuntimeBootstrapTests+RestoreAndHostRepair.swift
       - IbudoTests/WindowAppearancePlanComponentTests.swift

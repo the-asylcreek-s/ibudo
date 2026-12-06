@@ -1,4 +1,5 @@
 import Foundation
+import IbudoCommands
 import IbudoCore
 import IbudoServices
 
@@ -62,6 +63,11 @@ struct DiffPaneOpener {
     return .opened(paneID)
   }
 
+  /// What a refused open reports to an action's caller.
+  static func unavailable(code: String) -> ActionUnavailable {
+    ActionUnavailable(reason: "Diff pane could not be opened: \(code).", diagnosticCode: code)
+  }
+
   /// The sender of a stream's command channel.
   static func sender(for commands: ServerSessionCommands?) -> Sender? {
     guard let commands else { return nil }
@@ -80,7 +86,8 @@ extension IbudoRuntime {
     return DiffPaneOpener(
       sender: { [weak self] in
         DiffPaneOpener.sender(
-          for: self?.sessionPersistenceCoordinator?.serverSessionPersistence?.sessionCommands)
+          for: self?.sessionCommandsForTesting
+            ?? self?.sessionPersistenceCoordinator?.serverSessionPersistence?.sessionCommands)
       },
       isPresent: { paneID, tabID in lookup.record(paneID, tabID) != nil },
       focusGuard: { [weak self] tabID in self?.terminalLinkFocusGuard(in: tabID) ?? { false } },

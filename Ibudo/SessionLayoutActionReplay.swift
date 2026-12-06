@@ -6,12 +6,12 @@ import IbudoServices
 @MainActor
 enum SessionLayoutActionReplay {
   private static let creationIDs: Set<ActionID> = [
-    "workspace.create", "workspace_tab.create", "terminal.new_pane", "pane.split_right", "pane.split_down", "ssh.connect_profile",
+    "workspace.create", "workspace_tab.create",
   ]
   private static let slotTargetIDs: Set<ActionID> = ["pane.move_to_slot", "pane.split_with_pane"]
   private static let paneTitleIDs: Set<ActionID> = ["pane.rename", "pane.clear_title"]
   private static let surfaceActionIDs = slotTargetIDs.union([
-    "pane.split_right", "pane.split_down", "pane.reorder_in_slot",
+    "pane.reorder_in_slot",
     "pane.move_left", "pane.move_right", "pane.move_up", "pane.move_down",
   ])
 
@@ -124,19 +124,13 @@ enum SessionLayoutActionReplay {
   }
 
   static func addCreationIDs(
-    to request: ActionRequest, receipt: ActionDispatchReceipt,
-    previousPanes: Set<PaneContentID>, store: WorkspaceStore?
+    to request: ActionRequest, previousPanes: Set<PaneContentID>, store: WorkspaceStore?
   ) -> ActionRequest {
     guard creationIDs.contains(request.id), let store else { return request }
-    let createdPane: String? = if case .string(let id) = receipt.details["pane_id"],
-      request.id == "ssh.connect_profile"
-    { id } else { nil }
     for workspace in store.workspaces {
       for tab in workspace.tabStore.tabs {
-        guard let pane = tab.paneContents.first(where: { pane in
-          if let createdPane { return pane.id.rawValue == createdPane }
-          return !previousPanes.contains(pane.id)
-        }) else { continue }
+        guard let pane = tab.paneContents.first(where: { !previousPanes.contains($0.id) })
+        else { continue }
         var payload = request.payload
         payload["new_pane_id"] = .string(pane.id.rawValue)
         if request.id == "workspace.create" {
@@ -152,38 +146,6 @@ enum SessionLayoutActionReplay {
       }
     }
     return request
-  }
-
-  static func createdSSHPane(
-    _ request: ActionRequest, store: WorkspaceStore?
-  ) -> (PaneContentRecord, WorkspaceTabID)? {
-    guard request.id == "ssh.connect_profile", let rawID = value("new_pane_id", request),
-      let owner = store?.workspace(containingPaneContentID: PaneContentID(rawID)),
-      let tabID = owner.workspaceTabID,
-      let pane = owner.tabStore.tabs.first(where: { $0.id == tabID })?
-        .paneContents.first(where: { $0.id.rawValue == rawID })
-    else { return nil }
-    return (pane, tabID)
-  }
-
-  static func replaySSHCreation(
-    _ pane: PaneContentRecord, tabID: WorkspaceTabID, store: WorkspaceStore?,
-    surfaceForTab: PaneActionSurfaceLookup?
-  ) -> ActionDispatchResult {
-    guard let identity = pane.sshTerminalContext?.launchIdentity,
-      let tabs = store?.workspace(containingTabID: tabID)?.tabStore
-    else { return .unavailable(PaneActionHandlers.missingPaneSurface) }
-    if let surface = surfaceForTab?(tabID) {
-      guard let content = tabs.reserveSSHTerminalPaneContent(
-        launchIdentity: identity, in: tabID, paneID: pane.id),
-        case .succeeded = surface.performAppendPaneContent(content)
-      else { return .unavailable(PaneActionHandlers.missingPaneSurface) }
-    } else {
-      guard case .created = tabs.createSSHTerminalPane(
-        launchIdentity: identity, in: tabID, paneID: pane.id)
-      else { return .unavailable(PaneActionHandlers.missingPaneSurface) }
-    }
-    return .succeeded(ActionDispatchReceipt(actionID: "ssh.connect_profile"))
   }
 
   static func validateTarget(
@@ -241,18 +203,5 @@ enum SessionLayoutActionReplay {
   private static func value(_ key: String, _ request: ActionRequest) -> String? {
     if case .string(let value)? = request.payload[key] { return value }
     return nil
-  }
-}
-
-@MainActor
-extension SessionPersistenceCoordinator {
-  func connectCreatedSSHPane(_ pane: PaneContentRecord, tabID: WorkspaceTabID) {
-    guard !Self.isReplayingAction, !replaysLayoutAction("ssh.connect_profile"),
-      didCommitSSHPaneCreation != nil
-    else { return }
-    Task { [weak self] in
-      guard let self, await writeNowAndWait(reason: "ssh.connect_profile") else { return }
-      didCommitSSHPaneCreation?(pane, tabID)
-    }
   }
 }

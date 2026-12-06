@@ -57,6 +57,9 @@ final class IbudoRuntime {
   /// Replaces this Mac's session stream as the way Diff panes open, for component tests.
   var diffPaneOpenerOverride: DiffPaneOpener?
   var openToolSSHPreview: (@MainActor (RemoteFileLocation, Int?, ActionContextSnapshot) -> FilePreviewActionResult)?
+  /// The same open, for a caller that waits until the preview holds the keyboard.
+  var openToolSSHPreviewAsync:
+    (@MainActor (RemoteFileLocation, Int?, ActionContextSnapshot) async -> FilePreviewActionResult)?
   /// Stands in for the session stream's command channel in a runtime that has no server.
   @ObservationIgnored var sessionCommandsForTesting: ServerSessionCommands?
   let localGraphID = UUID()
@@ -768,6 +771,15 @@ extension IbudoRuntime {
     opener: DiffPaneOpener? = nil
   ) -> GitActionResult {
     gitRuntimeCoordinator.openDiffPaneFromFocusedContext(
+      actionContext: actionContext, selectedFile: selectedFile, opener: opener ?? diffPaneOpener)
+  }
+
+  func openDiffPaneFromFocusedGitContextAsync(
+    actionContext: ActionContextSnapshot,
+    selectedFile: String? = nil,
+    opener: DiffPaneOpener? = nil
+  ) async -> GitActionResult {
+    await gitRuntimeCoordinator.openDiffPaneFromFocusedContextAsync(
       actionContext: actionContext, selectedFile: selectedFile, opener: opener ?? diffPaneOpener)
   }
 

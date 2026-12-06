@@ -1,7 +1,35 @@
 import Foundation
 import IbudoCore
 
+/// Where the server puts a new pane relative to its source pane.
+public enum PaneCreatePlacement: String, Encodable, Sendable {
+  case sameSlot
+  case splitRight
+  case splitBelow
+}
+
 extension ServerSessionCommands {
+  private struct TerminalArguments: Encodable, Sendable {
+    let workspaceTabID: String
+    let sourcePaneID: String
+    let placement: PaneCreatePlacement
+    let kind = "terminal"
+  }
+
+  /// Asks the server for a new terminal next to `sourcePaneID`. The server picks its folder.
+  /// Returns the new pane's id.
+  public func createPane(
+    tabID: String, sourcePaneID: String, placement: PaneCreatePlacement
+  ) async throws -> String {
+    let reply = try await command(
+      "pane.create",
+      arguments: TerminalArguments(
+        workspaceTabID: tabID, sourcePaneID: sourcePaneID, placement: placement))
+    let pane = try reply.createdPane()
+    guard !pane.reused else { throw ServerServiceError.invalidResponse }
+    return pane.paneID
+  }
+
   private struct PreviewArguments: Encodable, Sendable {
     struct Location: Encodable, Sendable {
       let path: String

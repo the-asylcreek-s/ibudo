@@ -185,7 +185,7 @@ final class PaneCloseCommandTests: XCTestCase {
     XCTAssertTrue(state.paneIDs.isEmpty)
   }
 
-  func testConfirmationTextFitsTheTarget() async {
+  func testEveryConfirmationUsesOneWording() async {
     let state = WorkspaceStore(defaultTerminalCWD: "/").selectedTabStore.managedSSHCloseState
     func prompt(ssh: Bool, tab: Bool) async -> ActionConfirmationPrompt? {
       let closer = PaneCloser(
@@ -200,18 +200,14 @@ final class PaneCloseCommandTests: XCTestCase {
       return prompt
     }
 
-    let terminal = await prompt(ssh: false, tab: false)
-    XCTAssertEqual(terminal?.title, "Close Terminal?")
-    XCTAssertEqual(terminal?.message, "This terminal is still running.")
-    let ssh = await prompt(ssh: true, tab: false)
-    XCTAssertEqual(ssh?.title, "Close SSH Session?")
-    XCTAssertEqual(ssh?.message, "This SSH connection is still open.")
-    let tab = await prompt(ssh: true, tab: true)
-    XCTAssertEqual(tab?.title, "Close Tab?")
-    XCTAssertEqual(tab?.message, "A terminal in this tab is still running or connected.")
-    XCTAssertEqual([terminal, ssh, tab].compactMap { $0?.destructive }, [true, true, true])
-    XCTAssertEqual(terminal?.id, "terminal-close-p1")
-    XCTAssertEqual(tab?.id, "terminal-close-t1")
+    let prompts = [
+      await prompt(ssh: false, tab: false), await prompt(ssh: true, tab: false),
+      await prompt(ssh: true, tab: true),
+    ]
+    XCTAssertEqual(prompts.map { $0?.title }, ["Close Tab?", "Close Tab?", "Close Tab?"])
+    XCTAssertEqual(Set(prompts.map { $0?.message }), ["This ends a running command or SSH session."])
+    XCTAssertEqual(prompts.compactMap { $0?.destructive }, [true, true, true])
+    XCTAssertEqual(prompts.map { $0?.id }, ["terminal-close-p1", "terminal-close-p1", "terminal-close-t1"])
   }
 
   // MARK: Entry points on a real store

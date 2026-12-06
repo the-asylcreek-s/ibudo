@@ -8,9 +8,10 @@ import XCTest
 @testable import IbudoAppShell
 @testable import IbudoServices
 
-/// Stands in for the server's `pane.create` on a real `ServerSessionCommands`: it records each
-/// command, and answers like the server does. A created preview is put into `store`, as the stream's
-/// batch would; a file the tab already shows is reused. It writes no layout of its own.
+/// Stands in for the server's `pane.create` and `diff.open` on a real `ServerSessionCommands`: it
+/// records each command, and answers like the server does. A created preview, Diff pane or split
+/// terminal is put into `store`, as the stream's batch would; a file or a diff state the tab
+/// already shows is reused. It writes no layout of its own.
 @MainActor
 final class PaneCreateServer {
   struct Command: Equatable {
@@ -23,12 +24,22 @@ final class PaneCreateServer {
     let sshPaneID: String?
   }
 
+  struct DiffCommand: Equatable {
+    let tabID: String
+    let sourcePaneID: String
+    let context: DiffPaneContext
+  }
+
   let commands = ServerSessionCommands()
   private(set) var received: [Command] = []
+  private(set) var diffReceived: [DiffCommand] = []
   /// Refuses every command with this code.
   var refusal: String?
   /// False answers without adding the pane, as a stream that is slow to deliver it.
   var deliversPane = true
+  /// Keeps each answer back until `releaseReplies()`, as a slow server.
+  var holdsReplies = false
+  private var held: [@MainActor () -> Void] = []
   private let store: @MainActor () -> WorkspaceStore?
   private let surface: @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
   private let arrived: @MainActor () -> Void
@@ -46,7 +57,7 @@ final class PaneCreateServer {
     self.surface = surface
     self.arrived = arrived
     let connection = Connection { [weak self] frame in
-      Task { @MainActor in self?.handle(frame) }
+      Task { @MainActor in await self?.handle(frame) }
     }
     _ = commands.attach(
       connection, routes: routes, identity: ServerIdentity(serverID: "owner", epoch: "e1"))
@@ -60,26 +71,121 @@ final class PaneCreateServer {
     func close() {}
   }
 
-  private func handle(_ frame: Data) {
+  private func handle(_ frame: Data) async {
     guard let object = try? JSONSerialization.jsonObject(with: frame) as? [String: Any],
       let service = object["service"] as? [String: Any], let id = service["id"] as? String,
       let payload = service["payload"] as? [String: Any],
       let commandID = payload["commandId"] as? String,
-      payload["operation"] as? String == "pane.create",
-      let arguments = payload["arguments"] as? [String: Any],
-      let location = arguments["location"] as? [String: Any]
+      let arguments = payload["arguments"] as? [String: Any]
     else { return }
+    if payload["operation"] as? String == "diff.open" {
+      handleDiff(id: id, commandID: commandID, arguments: arguments)
+      return
+    }
+    if payload["operation"] as? String == "ssh.connect_profile" {
+      await handleSSHConnect(id: id, commandID: commandID, arguments: arguments)
+      return
+    }
+    guard payload["operation"] as? String == "pane.create" else { return }
+    let kind = arguments["kind"] as? String ?? ""
+    let location = arguments["location"] as? [String: Any] ?? [:]
+    guard kind == "terminal" || !location.isEmpty else { return }
     let command = Command(
       tabID: arguments["workspaceTabID"] as? String ?? "",
       sourcePaneID: arguments["sourcePaneID"] as? String ?? "",
-      placement: arguments["placement"] as? String ?? "", kind: arguments["kind"] as? String ?? "",
+      placement: arguments["placement"] as? String ?? "", kind: kind,
       path: location["path"] as? String ?? "", rootPath: location["rootPath"] as? String,
       sshPaneID: location["sshPaneID"] as? String)
     received.append(command)
+    if holdsReplies {
+      held.append { [weak self] in self?.answer(command, id: id, commandID: commandID, location: location) }
+      return
+    }
+    answer(command, id: id, commandID: commandID, location: location)
+  }
+
+  private func handleDiff(id: String, commandID: String, arguments: [String: Any]) {
+    guard let diff = arguments["diff"],
+      let data = try? JSONSerialization.data(withJSONObject: diff),
+      let context = try? JSONDecoder().decode(DiffPaneContext.self, from: data)
+    else { return }
+    let command = DiffCommand(
+      tabID: arguments["workspaceTabID"] as? String ?? "",
+      sourcePaneID: arguments["sourcePaneID"] as? String ?? "", context: context)
+    diffReceived.append(command)
+    let answer: @MainActor () -> Void = { [weak self] in
+      guard let self else { return }
+      let reply: [String: Any]
+      if let refusal {
+        reply = ["error": ["code": refusal, "message": "refused"]]
+      } else if let outcome = createDiff(command) {
+        if outcome.outcome == "created" { arrived() }
+        reply = [
+          "result": [
+            "commandId": commandID, "sequence": received.count + diffReceived.count,
+            "created": ["paneID": outcome.paneID, "slotID": "slot", "outcome": outcome.outcome],
+          ]
+        ]
+      } else {
+        reply = ["error": ["code": "invalid_diff", "message": "refused"]]
+      }
+      if let data = try? JSONSerialization.data(withJSONObject: ["service": reply]) {
+        _ = routes.deliver(id, data)
+      }
+    }
+    if holdsReplies {
+      held.append(answer)
+      return
+    }
+    answer()
+  }
+
+  private func createDiff(_ command: DiffCommand) -> (paneID: String, outcome: String)? {
+    let tabID = WorkspaceTabID(command.tabID)
+    guard let owner = store()?.workspace(containingTabID: tabID),
+      let tab = owner.tabStore.tabs.first(where: { $0.id == tabID })
+    else { return nil }
+    if let existing = tab.paneContents.first(where: {
+      $0.kind == .diff && $0.diffContext?.hasSameStableIdentity(as: command.context) == true
+    }) {
+      return (existing.id.rawValue, "reused")
+    }
+    guard deliversPane else {
+      created += 1
+      return ("undelivered-\(created)", "created")
+    }
+    // A stream batch changes neither selection nor focus; only the opener does.
+    let restoreFocus = keepFocus(in: owner.tabStore, tabID: tabID)
+    defer { restoreFocus() }
+    if let surface = surface(tabID),
+      let pane = owner.tabStore.reserveDiffPaneContent(context: command.context, in: tabID)
+    {
+      let source = command.sourcePaneID.isEmpty ? nil : PaneContentID(command.sourcePaneID)
+      guard case .succeeded = surface.performAppendPaneContent(pane, inSplitContaining: source)
+      else { return nil }
+      return (pane.id.rawValue, "created")
+    }
+    guard case .created(let paneID) = owner.tabStore.createOrFocusDiffPane(
+      context: command.context, in: tabID)
+    else { return nil }
+    return (paneID.rawValue, "created")
+  }
+
+  /// Answers the commands held back, in order.
+  func releaseReplies() {
+    holdsReplies = false
+    let pending = held
+    held = []
+    pending.forEach { $0() }
+  }
+
+  private func answer(_ command: Command, id: String, commandID: String, location: [String: Any]) {
     let reply: [String: Any]
     if let refusal {
       reply = ["error": ["code": refusal, "message": "refused"]]
-    } else if let outcome = create(command, sourceName: location["sourceName"] as? String) {
+    } else if let outcome = command.kind == "terminal"
+      ? createTerminal(command) : create(command, sourceName: location["sourceName"] as? String)
+    {
       if outcome.outcome == "created" { arrived() }
       reply = [
         "result": [
@@ -93,6 +199,89 @@ final class PaneCreateServer {
     if let data = try? JSONSerialization.data(withJSONObject: ["service": reply]) {
       _ = routes.deliver(id, data)
     }
+  }
+
+  /// The `ssh.connect_profile` commands received, as the arguments the app sent.
+  private(set) var sshConnects: [[String: String]] = []
+  /// The profile an `ssh.connect_profile` command connects to.
+  var sshProfile: SSHProfile?
+
+  /// Runs after the pane is made, as the server starts the connection before it answers.
+  var onSSHConnect: (@MainActor (PaneContentID) async -> Void)?
+  /// What rendering the arrived pane does: prepares its terminal.
+  var onSSHPaneArrived: (@MainActor (PaneContentRecord, WorkspaceTabID) -> Void)?
+
+  private func handleSSHConnect(id: String, commandID: String, arguments: [String: Any]) async {
+    sshConnects.append(arguments.compactMapValues { "\($0)" })
+    let reply: [String: Any]
+    if let refusal {
+      reply = ["error": ["code": refusal, "message": "refused"]]
+    } else if let paneID = createSSHPane(arguments) {
+      await onSSHConnect?(PaneContentID(paneID))
+      if let tabID = (arguments["workspaceTabID"] as? String).map({ WorkspaceTabID($0) }),
+        let pane = store()?.workspace(containingTabID: tabID)?.tabStore.tabs
+          .first(where: { $0.id == tabID })?.paneContents.first(where: { $0.id.rawValue == paneID })
+      {
+        onSSHPaneArrived?(pane, tabID)
+      }
+      reply = [
+        "result": [
+          "commandId": commandID, "sequence": sshConnects.count,
+          "created": ["paneID": paneID, "slotID": "slot", "outcome": "created"],
+        ]
+      ]
+    } else {
+      reply = ["error": ["code": "invalid_request", "message": "refused"]]
+    }
+    if let data = try? JSONSerialization.data(withJSONObject: ["service": reply]) {
+      _ = routes.deliver(id, data)
+    }
+  }
+
+  private func createSSHPane(_ arguments: [String: Any]) -> String? {
+    guard let profile = sshProfile, let identity = try? SSHPaneLaunchIdentity(profile: profile),
+      let tabID = (arguments["workspaceTabID"] as? String).map({ WorkspaceTabID($0) }),
+      let owner = store()?.workspace(containingTabID: tabID)
+    else { return nil }
+    guard deliversPane else { return "undelivered" }
+    let restoreFocus = keepFocus(in: owner.tabStore, tabID: tabID)
+    defer { restoreFocus() }
+    if let surface = surface(tabID),
+      let pane = owner.tabStore.reserveSSHTerminalPaneContent(launchIdentity: identity, in: tabID)
+    {
+      let source = PaneContentID(arguments["sourcePaneID"] as? String ?? "")
+      guard case .succeeded = surface.performAppendPaneContent(pane, inSplitContaining: source)
+      else { return nil }
+      return pane.id.rawValue
+    }
+    guard case .created(let paneID) = owner.tabStore.createSSHTerminalPane(
+      launchIdentity: identity, in: tabID)
+    else { return nil }
+    return paneID.rawValue
+  }
+
+  private func createTerminal(_ command: Command) -> (paneID: String, outcome: String)? {
+    let tabID = WorkspaceTabID(command.tabID)
+    guard deliversPane else {
+      created += 1
+      return ("undelivered-\(created)", "created")
+    }
+    guard let surface = surface(tabID),
+      let tab = store()?.workspace(containingTabID: tabID)?.tabStore.tabs.first(where: {
+        $0.id == tabID
+      })
+    else { return nil }
+    let before = Set(tab.paneContents.map(\.id))
+    let source = PaneContentID(command.sourcePaneID)
+    let split =
+      command.placement == "splitBelow"
+      ? surface.performSplitDown(targetPaneContentID: source)
+      : surface.performSplitRight(targetPaneContentID: source)
+    guard case .succeeded = split,
+      let pane = store()?.workspace(containingTabID: tabID)?.tabStore.tabs
+        .first(where: { $0.id == tabID })?.paneContents.first(where: { !before.contains($0.id) })
+    else { return nil }
+    return (pane.id.rawValue, "created")
   }
 
   private func create(_ command: Command, sourceName: String?) -> (paneID: String, outcome: String)? {
@@ -122,6 +311,9 @@ final class PaneCreateServer {
     if deliversPane {
       let context = FilePreviewPaneContext(location: location)
       let source = PaneContentID(command.sourcePaneID)
+      // A stream batch changes neither selection nor focus; only the opener does.
+      let restoreFocus = keepFocus(in: owner.tabStore, tabID: tab.id)
+      defer { restoreFocus() }
       if let surface = surface(tab.id),
         let pane = owner.tabStore.reserveLocalFilePreviewPaneContent(context: context, in: tab.id)
       {
@@ -139,6 +331,24 @@ final class PaneCreateServer {
     }
     created += 1
     return ("undelivered-\(created)", "created")
+  }
+
+  /// The store's `create` calls select and focus the new pane. This returns what puts the tab's
+  /// selected pane and the surface's keyboard pane back, as the stream's batch leaves them.
+  private func keepFocus(in tabStore: WorkspaceTabStore, tabID: WorkspaceTabID) -> () -> Void {
+    let tabSurface = surface(tabID)
+    let tab = tabStore.tabs.first { $0.id == tabID }
+    let selected = tab?.focusState.selectedPaneContentID
+    let keyboard = tab?.paneContents.first {
+      tabSurface?.isKeyboardFocusedPaneContentID($0.id) == true
+    }?.id
+    return {
+      if let selected { _ = tabStore.selectPaneContent(selected, in: tabID) }
+      if let restored = tabStore.tabs.first(where: { $0.id == tabID }) {
+        tabSurface?.installRestoredTab(restored)
+      }
+      tabSurface?.setKeyboardFocusedPaneContentID(keyboard)
+    }
   }
 }
 
@@ -158,6 +368,18 @@ extension IbudoRuntime {
       arrived: { [weak self] in self?.scheduleFileTreeRuntimeReconcile() })
     sessionCommandsForTesting = server.commands
     objc_setAssociatedObject(self, &paneCreateServerKey, server, .OBJC_ASSOCIATION_RETAIN)
+    return server
+  }
+
+  /// Stands in for the server's `ssh.connect_profile`: the pane it makes arrives and is prepared, as
+  /// rendering does.
+  @discardableResult
+  func standInSSHServer(profile: SSHProfile) -> PaneCreateServer {
+    let server = paneCreateServer
+    server.sshProfile = profile
+    server.onSSHPaneArrived = { [weak self] pane, tabID in
+      self?.terminalRuntimeBootstrap.prepare(pane, in: tabID)
+    }
     return server
   }
 

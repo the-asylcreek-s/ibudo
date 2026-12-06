@@ -152,6 +152,7 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     let connect = ActionRequest(id: "ssh.connect_profile", payload: [
       "profile_id": .string(OwnerPaneService.profileID.uuidString)
     ])
+    graph.standInSSHServer(owner)
     XCTAssertSuccess(try await graph.dispatchAsync(connect))
     let managed = try XCTUnwrap(
       graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .sshTerminal })
@@ -329,6 +330,7 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     let workspaceID = graph.workspaceStore.selectedWorkspaceID
     let target = ServerResourceReference(
       serverID: owner.identity.serverID, resourceID: workspaceID.rawValue)
+    graph.standInSSHServer(owner)
     XCTAssertSuccess(
       try await graph.dispatchAsync(
         ActionRequest(
@@ -484,6 +486,7 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
       payload: [
         "profile_id": .string(OwnerPaneService.profileID.uuidString)
       ])
+    graph.standInSSHServer(owner)
     XCTAssertSuccess(try await graph.dispatchAsync(profileRequest))
     let pane = try XCTUnwrap(
       graph.workspaceStore.selectedTabStore.selectedTab?.paneContents
@@ -634,13 +637,6 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     ])
     let palette = local.commandPaletteController
     defer { if palette.isOpen { palette.close() } }
-    palette.open(context: oldGraph.actionContext())
-    palette.updateQuery("Fixture owner")
-    await palette.waitForPendingSearchForTesting()
-    XCTAssertFalse(palette.flatRows.contains {
-      $0.primaryAction.actionID == request.id && $0.primaryAction.enabled
-    })
-    palette.close()
     let result = try await local.actionDispatcher.dispatchAsync(
       request, context: oldGraph.actionContext())
     guard case .unavailable = result else {
@@ -668,6 +664,7 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     XCTAssertEqual(
       row.primaryAction.payload?["profile_id"], .string(OwnerPaneService.profileID.uuidString))
     XCTAssertTrue(row.primaryAction.enabled)
+    graph.standInSSHServer(owner)
     palette.runSelected()
     await palette.waitForPendingDispatchForTesting()
     if let feedback = palette.feedback { return XCTFail(feedback) }
@@ -676,10 +673,8 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
         $0.sshTerminalContext?.serverResource?.owner == owner.identity
       } == true
     }
-    let profileReads = await owner.profileReads
     let connects = await owner.connected
     let viewerRequests = await viewer.methods
-    XCTAssertGreaterThan(profileReads, 0)
     XCTAssertEqual(connects, 1)
     XCTAssertEqual(viewerRequests, [])
     XCTAssertEqual(local.workspaceTabStore.selectedTab?.paneContents, localPanes)

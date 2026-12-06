@@ -335,12 +335,10 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
       workspaceTabStore: runtime.workspaceTabStore,
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
     )
-    _ = try XCTUnwrap(projection.selectedBonsplitSurface())
+    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+    let source = try XCTUnwrap(restoredIDs.first)
 
-    _ = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "pane.split_right"),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
+    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: source), .succeeded)
 
     let paneIDs = Set(try XCTUnwrap(runtime.workspaceTabStore.selectedTab).paneContents.map(\.id))
     let addedIDs = paneIDs.subtracting(restoredIDs)

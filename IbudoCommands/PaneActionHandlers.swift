@@ -14,10 +14,13 @@ public let paneOperationUnavailableHandler: ActionHandler = { _, _, _ in
 public struct PaneActionHandlers: Sendable {
   public let newTerminalAvailability: ActionAvailabilityEvaluator
   public let newTerminal: ActionHandler
+  public let newTerminalAsync: AsyncActionHandler?
   public let splitRightAvailability: ActionAvailabilityEvaluator
   public let splitRight: ActionHandler
+  public let splitRightAsync: AsyncActionHandler?
   public let splitDownAvailability: ActionAvailabilityEvaluator
   public let splitDown: ActionHandler
+  public let splitDownAsync: AsyncActionHandler?
   public let closeAvailability: ActionAvailabilityEvaluator
   public let close: ActionHandler
   public let closeAsync: AsyncActionHandler?
@@ -66,10 +69,13 @@ public struct PaneActionHandlers: Sendable {
     newTerminalAvailability: @escaping ActionAvailabilityEvaluator =
       paneOperationUnavailableEvaluator,
     newTerminal: @escaping ActionHandler = paneOperationUnavailableHandler,
+    newTerminalAsync: AsyncActionHandler? = nil,
     splitRightAvailability: @escaping ActionAvailabilityEvaluator,
     splitRight: @escaping ActionHandler,
+    splitRightAsync: AsyncActionHandler? = nil,
     splitDownAvailability: @escaping ActionAvailabilityEvaluator,
     splitDown: @escaping ActionHandler,
+    splitDownAsync: AsyncActionHandler? = nil,
     closeAvailability: @escaping ActionAvailabilityEvaluator,
     close: @escaping ActionHandler,
     closeAsync: AsyncActionHandler? = nil,
@@ -117,10 +123,13 @@ public struct PaneActionHandlers: Sendable {
   ) {
     self.newTerminalAvailability = newTerminalAvailability
     self.newTerminal = newTerminal
+    self.newTerminalAsync = newTerminalAsync
     self.splitRightAvailability = splitRightAvailability
     self.splitRight = splitRight
+    self.splitRightAsync = splitRightAsync
     self.splitDownAvailability = splitDownAvailability
     self.splitDown = splitDown
+    self.splitDownAsync = splitDownAsync
     self.closeAvailability = closeAvailability
     self.close = close
     self.closeAsync = closeAsync

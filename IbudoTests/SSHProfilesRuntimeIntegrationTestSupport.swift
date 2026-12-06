@@ -94,63 +94,6 @@ final class SSHProfilesMutableProfileReader: @unchecked Sendable {
   }
 }
 
-struct SSHProfilesLaunchAttempt: Equatable {
-  let profileID: UUID
-  let at: Date
-}
-
-final class SSHProfilesRecencyRecorder: @unchecked Sendable {
-  private let lock = NSLock()
-  private let outcome: SSHProfileMutationOutcome<SSHProfileMutationAcknowledgement>
-  private var storedAttempts: [SSHProfilesLaunchAttempt] = []
-
-  init(_ outcome: SSHProfileMutationOutcome<SSHProfileMutationAcknowledgement>) {
-    self.outcome = outcome
-  }
-
-  var attempts: [SSHProfilesLaunchAttempt] { lock.withLock { storedAttempts } }
-
-  func record(
-    _ profileID: UUID,
-    _ at: Date
-  ) -> SSHProfileMutationOutcome<SSHProfileMutationAcknowledgement> {
-    lock.withLock { storedAttempts.append(SSHProfilesLaunchAttempt(profileID: profileID, at: at)) }
-    return outcome
-  }
-}
-
-final class SSHProfilesOperationScheduler: @unchecked Sendable {
-  private let lock = NSLock()
-  private var operations: [@Sendable () -> Void] = []
-
-  func schedule(_ operation: @escaping @Sendable () -> Void) {
-    lock.withLock { operations.append(operation) }
-  }
-
-  func runAll() {
-    let pending = lock.withLock {
-      let pending = operations
-      operations.removeAll()
-      return pending
-    }
-    for operation in pending { operation() }
-  }
-
-  var pendingCount: Int {
-    lock.withLock { operations.count }
-  }
-}
-
-final class SSHProfilesLaunchDiagnosticRecorder: @unchecked Sendable {
-  private let lock = NSLock()
-  private var storedRecords: [SSHProfileLaunchAttemptDiagnostic] = []
-  var records: [SSHProfileLaunchAttemptDiagnostic] { lock.withLock { storedRecords } }
-
-  func record(_ diagnostic: SSHProfileLaunchAttemptDiagnostic) {
-    lock.withLock { storedRecords.append(diagnostic) }
-  }
-}
-
 extension SSHProfileReadResult {
   var profileID: UUID? {
     switch self {

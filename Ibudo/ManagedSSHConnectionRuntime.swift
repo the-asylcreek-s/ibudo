@@ -25,7 +25,6 @@ final class ManagedSSHConnectionRuntime {
   private var connections: [PaneContentID: ServerSSHConnectionSnapshot] = [:]
   private var owner: ServerIdentity?
   private var observation: Task<Void, Never>?
-  private var connecting: Set<PaneContentID> = []
   private var reconnecting: Set<PaneContentID> = []
 
   init(
@@ -69,24 +68,6 @@ final class ManagedSSHConnectionRuntime {
     observe()
   }
 
-  func connect(_ paneID: PaneContentID) async {
-    guard let context = currentPane(paneID)?.sshTerminalContext,
-      case .profile(let profileID, let revision, _) = context.launchIdentity,
-      connecting.insert(paneID).inserted
-    else { return }
-    defer {
-      connecting.remove(paneID)
-      if owner != nil { reconcile(paneID) }
-    }
-    do {
-      _ = try await service.connect(paneID: paneID, profileID: profileID, revision: revision)
-      didConnect()
-    } catch {
-      // A lost reply cannot establish that the owner's connection failed.
-    }
-    observe()
-  }
-
   /// Whether `reconnect` would run now for a pane this runtime views; only viewers are rebound afterwards.
   func canReconnect(_ paneID: PaneContentID) -> Bool {
     viewers[paneID] != nil && reconnectTarget(paneID) != nil
@@ -117,7 +98,7 @@ final class ManagedSSHConnectionRuntime {
   }
 
   private func bindingIsMissing(for paneID: PaneContentID) -> Bool {
-    viewers[paneID]?.bindingTimedOut == true && !connecting.contains(paneID)
+    viewers[paneID]?.bindingTimedOut == true
   }
 
   private func observe() {

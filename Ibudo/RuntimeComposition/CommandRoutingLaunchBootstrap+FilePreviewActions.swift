@@ -103,6 +103,48 @@ extension CommandRoutingLaunchBootstrap {
   static func makeRemoteFilePreviewCreationHandler(
     _ inputs: RuntimeLaunchFileActionInputs
   ) -> @MainActor @Sendable (RemoteFileLocation, Int?, ActionContextSnapshot) -> FilePreviewActionResult {
+    let (builderInputs, prepare) = remoteFilePreviewPreparation(inputs)
+    return { location, line, context in
+      switch prepare(location, context) {
+      case .unavailable(let unavailable): return .unavailable(unavailable)
+      case .ready(let ready):
+        return makeFilePreviewCreationHandler(builderInputs)(.remote(ready), line, context)
+      }
+    }
+  }
+
+  /// Returns once the preview is open, for the caller that must run after it holds the keyboard.
+  static func makeRemoteFilePreviewAsyncHandler(
+    _ inputs: RuntimeLaunchFileActionInputs
+  ) -> @MainActor @Sendable (RemoteFileLocation, Int?, ActionContextSnapshot) async
+    -> FilePreviewActionResult
+  {
+    let (builderInputs, prepare) = remoteFilePreviewPreparation(inputs)
+    return { location, line, context in
+      switch prepare(location, context) {
+      case .unavailable(let unavailable): return .unavailable(unavailable)
+      case .ready(let ready):
+        guard let runtime = builderInputs.runtimeReference.runtime else {
+          return .unavailable(unavailableRuntime)
+        }
+        return await runtime.filePreviewOpener().open(
+          .remote(ready), line: line, context: context, from: ToolOpenRuntime.sourcePaneID)
+      }
+    }
+  }
+
+  private enum RemotePreviewPreparation {
+    case ready(RemoteFileLocation)
+    case unavailable(ActionUnavailable)
+  }
+
+  /// What both ways of opening a remote preview check and capture before they ask the server.
+  private static func remoteFilePreviewPreparation(
+    _ inputs: RuntimeLaunchFileActionInputs
+  ) -> (
+    FilePreviewBuilderInputs,
+    @MainActor (RemoteFileLocation, ActionContextSnapshot) -> RemotePreviewPreparation
+  ) {
     let builderInputs = FilePreviewBuilderInputs(
       localFilePreviewChooser: inputs.inputs.files.localPreviewChooser,
       defaultTerminalCWD: inputs.inputs.terminal.defaultCWD,
@@ -112,7 +154,15 @@ extension CommandRoutingLaunchBootstrap {
     builderInputs.runtimeStore.openCapturedComment = { location, context in
       makeFilePreviewCreationHandler(builderInputs)(location, nil, context)
     }
-    return { location, line, context in
+    builderInputs.runtimeStore.openCapturedCommentAsync = { location, context in
+      guard let runtime = builderInputs.runtimeReference.runtime else {
+        return .unavailable(unavailableRuntime)
+      }
+      return await runtime.filePreviewOpener().open(
+        location, line: nil, context: context, from: ToolOpenRuntime.sourcePaneID)
+    }
+    let prepare: @MainActor (RemoteFileLocation, ActionContextSnapshot) -> RemotePreviewPreparation = {
+      location, _ in
       let profiles = inputs.inputs.ssh.profileSnapshot()
       let location = SSHProfilePaneNames.resolve(
         location,
@@ -156,8 +206,9 @@ extension CommandRoutingLaunchBootstrap {
             reason: "Remote preview context changed. Retry from Files.",
             diagnosticCode: "remote_preview_stale_context"))
       }
-      return makeFilePreviewCreationHandler(builderInputs)(.remote(location), line, context)
+      return .ready(location)
     }
+    return (builderInputs, prepare)
   }
 
   private static func makeFilePreviewChooserHandler(

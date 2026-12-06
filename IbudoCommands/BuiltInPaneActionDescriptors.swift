@@ -93,6 +93,7 @@ extension BuiltInActions {
         context: .workspaceTab,
         sideEffects: [.mutatesSession],
         availability: actions.newTerminalAvailability,
+        asyncHandler: actions.newTerminalAsync,
         handler: actions.newTerminal
       ),
       descriptor(
@@ -103,6 +104,7 @@ extension BuiltInActions {
         payloadSchema: optionalPaneTargetPayloadSchema,
         sideEffects: [.mutatesSession],
         availability: actions.splitRightAvailability,
+        asyncHandler: actions.splitRightAsync,
         handler: actions.splitRight
       ),
       descriptor(
@@ -113,6 +115,7 @@ extension BuiltInActions {
         payloadSchema: optionalPaneTargetPayloadSchema,
         sideEffects: [.mutatesSession],
         availability: actions.splitDownAvailability,
+        asyncHandler: actions.splitDownAsync,
         handler: actions.splitDown
       ),
       descriptor(

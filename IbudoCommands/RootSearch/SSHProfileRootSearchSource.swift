@@ -36,7 +36,10 @@ public struct SSHProfileRootSearchSource: Sendable {
         primaryAction: RootSearchAction(
           title: "Connect",
           actionID: "ssh.connect_profile",
-          payload: ["profile_id": .string(profile.id.uuidString)],
+          payload: [
+            "profile_id": .string(profile.id.uuidString),
+            "expected_revision": .string(String(profile.profileRevision)),
+          ],
           refusal: connectRefusal
         ),
         secondaryActions: [

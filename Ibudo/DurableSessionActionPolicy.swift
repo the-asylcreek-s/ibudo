@@ -18,9 +18,6 @@ struct DurableSessionActionPolicy {
     "workspace_tab.toggle_activity_sidebar",
     "workspace_tab.show_activity_sidebar",
     "workspace_tab.toggle_ssh_sidebar", "workspace_tab.toggle_ports_sidebar",
-    "terminal.new_pane",
-    "pane.split_right",
-    "pane.split_down",
     "pane.rename",
     "pane.clear_title",
     "pane.focus",
@@ -36,7 +33,6 @@ struct DurableSessionActionPolicy {
     "pane.reorder_in_slot",
     "pane.move_to_slot",
     "pane.split_with_pane",
-    "ssh.connect_profile",
   ]
 
   func contains(_ actionID: ActionID) -> Bool {

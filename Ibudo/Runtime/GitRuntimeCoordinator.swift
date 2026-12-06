@@ -225,19 +225,55 @@ final class GitRuntimeCoordinator {
     }
   #endif
 
-  /// Starts the open and returns once it is sent: the Git panel row that calls this has no use for
-  /// the answer. A refusal goes to the activity log.
+  /// Starts the open and returns once it is sent: the callers that use this have no use for the
+  /// answer, and the keyboard does not move from them. A refusal goes to the activity log.
   func openDiffPaneFromFocusedContext(
     actionContext: ActionContextSnapshot,
     selectedFile: String?,
     opener: DiffPaneOpener
   ) -> GitActionResult {
+    guard let open = uncommittedDiffOpen(actionContext: actionContext, selectedFile: selectedFile)
+    else { return .unavailable(GitActionHandlers.missingResolvedRepo()) }
+    let mayFocus = opener.focusGuard(open.tabID)
+    Task { @MainActor [self] in
+      let outcome = await opener.open(
+        open.context, in: open.tabID, sourcePaneID: actionContext.selectedPane?.id,
+        mayFocus: mayFocus)
+      guard case .refused(let code) = outcome else { return }
+      recordDiffPaneCaptureUnavailable(
+        actionContext: actionContext, resolvedContext: open.resolvedContext,
+        unavailable: DiffPaneOpener.unavailable(code: code))
+    }
+    return .succeeded
+  }
+
+  /// Returns once the pane is in the store and focused, for the palette, which restores the
+  /// keyboard to the pane it came from as soon as the handler returns.
+  func openDiffPaneFromFocusedContextAsync(
+    actionContext: ActionContextSnapshot,
+    selectedFile: String?,
+    opener: DiffPaneOpener
+  ) async -> GitActionResult {
+    guard let open = uncommittedDiffOpen(actionContext: actionContext, selectedFile: selectedFile)
+    else { return .unavailable(GitActionHandlers.missingResolvedRepo()) }
+    let outcome = await opener.open(
+      open.context, in: open.tabID, sourcePaneID: actionContext.selectedPane?.id)
+    guard case .refused(let code) = outcome else { return .succeeded }
+    let unavailable = DiffPaneOpener.unavailable(code: code)
+    recordDiffPaneCaptureUnavailable(
+      actionContext: actionContext, resolvedContext: open.resolvedContext, unavailable: unavailable)
+    return .unavailable(unavailable)
+  }
+
+  private func uncommittedDiffOpen(
+    actionContext: ActionContextSnapshot, selectedFile: String?
+  ) -> (tabID: WorkspaceTabID, resolvedContext: GitFocusedRepoContext, context: DiffPaneContext)? {
     guard
       let workspaceTabID = actionContext.workspaceTab?.id,
       let resolvedContext = resolvedContext(for: workspaceTabID, matching: actionContext)
     else {
       recordDiffPaneCaptureUnavailable(actionContext: actionContext)
-      return .unavailable(GitActionHandlers.missingResolvedRepo())
+      return nil
     }
     let fileCount = resolvedContext.snapshot?.workingTree.changedFiles.filter(\.isInUncommittedScope).count ?? 0
     let diffContext = DiffPaneContext(
@@ -249,17 +285,7 @@ final class GitRuntimeCoordinator {
       selectedFile: selectedFile,
       fileRailState: .initial(fileCount: fileCount)
     )
-    let mayFocus = opener.focusGuard(workspaceTabID)
-    Task { @MainActor [self] in
-      let outcome = await opener.open(
-        diffContext, in: workspaceTabID, sourcePaneID: actionContext.selectedPane?.id,
-        mayFocus: mayFocus)
-      guard case .refused(let code) = outcome else { return }
-      recordDiffPaneCaptureUnavailable(
-        actionContext: actionContext, resolvedContext: resolvedContext,
-        unavailable: diffOpenRefusal(code))
-    }
-    return .succeeded
+    return (workspaceTabID, resolvedContext, diffContext)
   }
 
   func openCapturedDiffPaneFromFocusedContext(
@@ -303,12 +329,8 @@ final class GitRuntimeCoordinator {
       await requestCapturedSliceRefresh(.stash, repositoryID: context.repositoryID)
       return capturedSourceStale()
     case .refused(let code):
-      return .unavailable(diffOpenRefusal(code))
+      return .unavailable(DiffPaneOpener.unavailable(code: code))
     }
-  }
-
-  private func diffOpenRefusal(_ code: String) -> ActionUnavailable {
-    ActionUnavailable(reason: "Diff pane could not be opened: \(code).", diagnosticCode: code)
   }
 
   func openNativeCommitDiff(
