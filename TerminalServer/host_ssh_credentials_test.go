@@ -194,6 +194,8 @@ func TestSSHCredentialFixtureProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The app refuses a server that does not own its terminals.
+	h.owner = &server{id: epoch, dir: state, host: h, terminals: make(map[string]*terminal)}
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
 		t.Fatal(err)
