@@ -15,7 +15,7 @@ final class ServerSessionPersistenceTests: XCTestCase {
     let viewState = SessionViewStateStore(root: makeViewStateRoot(), serverID: transport.identity.serverID)
     let rows = try SessionRestoreFixture.validTwoTabRows()
     let plan = try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
-      from: viewState.load(rows), restoreOnStartup: .lastSession)
+      from: viewState.load(rows))
     let writer = try makeWriter(transport, database: database, viewState: viewState)
     let scheduler = TestSessionPersistenceScheduler()
     let runtime = try RuntimeLaunchBootstrap.runtime(
@@ -160,7 +160,7 @@ final class ServerSessionPersistenceTests: XCTestCase {
       XCTAssertEqual(submissions.compactMap(\.resetTerminals), [["older-pane"], ["newer-pane"]])
       let reopened = SessionViewStateStore(root: root, serverID: serverID).load(legacy)
       let plan = try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
-        from: reopened, restoreOnStartup: .lastSession)
+        from: reopened)
       XCTAssertEqual(plan.window?.isFullscreen, rejected)
       XCTAssertEqual(
         plan.workspaces.first?.tabs.first?.sidebarState.modeWidths[.git],
@@ -181,7 +181,7 @@ final class ServerSessionPersistenceTests: XCTestCase {
     XCTAssertEqual(otherServer.load(legacy), legacy)
 
     let planner = SessionRestorePlanner(defaultTerminalCWD: "/repo")
-    let restorePlan = try planner.plan(from: legacy, restoreOnStartup: .lastSession)
+    let restorePlan = try planner.plan(from: legacy)
     let writer = try makeWriter(transport, database: database, viewState: viewState)
     let adapter = RecordingSessionRestoreTerminalAdapter()
     let runtime = try RuntimeLaunchBootstrap.runtime(
@@ -212,11 +212,9 @@ final class ServerSessionPersistenceTests: XCTestCase {
     ]), to: runtime)
 
     let resetPlan = try planner.plan(
-      from: SessionViewStateStore(root: root, serverID: serverID).load(legacy),
-      restoreOnStartup: .lastSession)
+      from: SessionViewStateStore(root: root, serverID: serverID).load(legacy))
     let otherPlan = try planner.plan(
-      from: SessionViewStateStore(root: root, serverID: "other").load(legacy),
-      restoreOnStartup: .lastSession)
+      from: SessionViewStateStore(root: root, serverID: "other").load(legacy))
     XCTAssertNil(resetPlan.window?.frame)
     XCTAssertEqual(
       resetPlan.workspaces.first?.tabs.first?.sidebarState, RightSidebarTabState())
@@ -269,11 +267,9 @@ final class ServerSessionPersistenceTests: XCTestCase {
 
     let planner = SessionRestorePlanner(defaultTerminalCWD: "/repo")
     let reopenedFirst = try planner.plan(
-      from: SessionViewStateStore(root: firstRoot, serverID: serverID).load(legacy),
-      restoreOnStartup: .lastSession)
+      from: SessionViewStateStore(root: firstRoot, serverID: serverID).load(legacy))
     let reopenedSecond = try planner.plan(
-      from: SessionViewStateStore(root: secondRoot, serverID: serverID).load(legacy),
-      restoreOnStartup: .lastSession)
+      from: SessionViewStateStore(root: secondRoot, serverID: serverID).load(legacy))
     XCTAssertEqual(reopenedFirst.selectedWorkspaceID, feature)
     XCTAssertEqual(reopenedFirst.workspaces.first?.selectedTabID, alternateTab)
     XCTAssertEqual(reopenedSecond.selectedWorkspaceID, .init("base"))
@@ -301,7 +297,7 @@ final class ServerSessionPersistenceTests: XCTestCase {
     legacy.workspaceTabs += feature.workspaceTabs
     legacy.paneTabs += feature.paneTabs
     legacy.layoutSnapshots += feature.layoutSnapshots
-    let restorePlan = try planner.plan(from: viewState.load(legacy), restoreOnStartup: .lastSession)
+    let restorePlan = try planner.plan(from: viewState.load(legacy))
     var metadata = SessionWindowMetadata()
     let scheduler = TestSessionPersistenceScheduler()
     let adapter = RecordingSessionRestoreTerminalAdapter()
@@ -342,8 +338,7 @@ final class ServerSessionPersistenceTests: XCTestCase {
     XCTAssertTrue(beforeRename.isEmpty)
 
     let reopened = try planner.plan(
-      from: SessionViewStateStore(root: root, serverID: serverID).load(legacy),
-      restoreOnStartup: .lastSession)
+      from: SessionViewStateStore(root: root, serverID: serverID).load(legacy))
     XCTAssertEqual(reopened.window?.frame, CGRect(x: 50, y: 60, width: 1000, height: 800))
     XCTAssertEqual(
       reopened.workspaces.first?.tabs.first?.focusState.selectedPaneContentID, "pane-b")
@@ -354,7 +349,7 @@ final class ServerSessionPersistenceTests: XCTestCase {
     let afterRename = await transport.submissions
     XCTAssertEqual(afterRename.map(\.method), ["replace"])
     let shared = try XCTUnwrap(afterRename.first?.snapshot).storageRows
-    let sharedPlan = try planner.plan(from: shared, restoreOnStartup: .lastSession)
+    let sharedPlan = try planner.plan(from: shared)
     XCTAssertEqual(shared.workspaceTabs.count, legacy.workspaceTabs.count)
     XCTAssertNil(sharedPlan.window?.frame)
     let sharedTab = try XCTUnwrap(shared.workspaceTabs.first)
@@ -393,7 +388,7 @@ final class ServerSessionPersistenceTests: XCTestCase {
     let planner = SessionRestorePlanner(defaultTerminalCWD: "/repo")
     let names = try submissions.map {
       try planner.plan(
-        from: XCTUnwrap($0.snapshot).storageRows, restoreOnStartup: .lastSession
+        from: XCTUnwrap($0.snapshot).storageRows
       ).workspaces.last?.name
     }
     XCTAssertEqual(names, ["Changed", "Original"])
@@ -474,6 +469,8 @@ actor SessionPersistenceTransport: ServerServiceTransport {
       String, ServerSessionSnapshot, resetTerminals: [String] = [], resetCounter: UInt64? = nil,
       terminalMetadata: [String: [String: String]]? = nil)
     case unavailable(String)
+    case bootstrap
+    case bootstrapTimeout
     case conflict
 
     var object: [String: Any] {
@@ -488,7 +485,7 @@ actor SessionPersistenceTransport: ServerServiceTransport {
           "paneTabs": [["id": terminal, "workspaceTabID": "tab", "position": 0,
                         "kind": "terminal", "payload": "{}", "updatedAt": ""]],
         ]]
-      case .layout, .unavailable, .conflict: [:]
+      case .layout, .unavailable, .conflict, .bootstrap, .bootstrapTimeout: [:]
       }
     }
 
@@ -601,6 +598,12 @@ actor SessionPersistenceTransport: ServerServiceTransport {
 
   func enqueueReply(_ reply: Reply) { replies.append(reply) }
 
+  func closeResetTerminals(_ keys: [String]) {
+    submissions.append(Submission(
+      method: "close", revision: nil, resetTerminals: keys, snapshot: nil,
+      includeLineage: nil, removedTerminalIDs: nil))
+  }
+
   func failNextSessionBegin(for method: String, with error: ServerServiceError) {
     sessionBeginFailures[method] = error
   }
@@ -705,6 +708,25 @@ actor SessionPersistenceTransport: ServerServiceTransport {
       XCTAssertEqual(owner, ["serverID": identity.serverID, "epoch": identity.epoch])
     }
     switch operation {
+    case "session.command":
+      XCTAssertEqual(payload["operation"] as? String, "session.bootstrap")
+      XCTAssertEqual((payload["arguments"] as? [String: String]), [:])
+      let id = try XCTUnwrap(payload["commandId"] as? String)
+      XCTAssertNotNil(UUID(uuidString: id))
+      submissions.append(Submission(
+        method: "bootstrap", revision: nil, resetTerminals: nil, snapshot: nil,
+        includeLineage: nil, removedTerminalIDs: nil))
+      guard !replies.isEmpty else { throw ServerServiceError.invalidResponse }
+      switch replies.removeFirst() {
+      case .bootstrap:
+        return try envelopeReply(requestID, result: ["commandId": id, "sequence": 1])
+      case .bootstrapTimeout:
+        throw ServerServiceError.timeout
+      case .unavailable(let code):
+        throw ServerServiceError.remote(code: code, message: "")
+      default:
+        throw ServerServiceError.invalidResponse
+      }
     case "activity.health":
       return try envelopeReply(requestID, result: [
         "failures": 0, "pending": 0, "dropped": 0, "traceFailures": 0,

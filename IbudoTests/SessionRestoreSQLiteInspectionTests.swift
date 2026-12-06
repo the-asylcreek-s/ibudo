@@ -21,7 +21,7 @@ final class SessionRestoreSQLiteInspectionTests: XCTestCase {
     try sessionStore.replaceCurrentSession(savedRows, updatedAt: savedRows.updatedAt)
 
     let planner = SessionRestorePlanner(defaultTerminalCWD: "/Users/example")
-    let plan = try planner.plan(from: savedRows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: savedRows)
     let adapter = InspectionTerminalAdapter()
     _ = try RuntimeLaunchBootstrap.runtime(
       configuration: Self.configuration(),

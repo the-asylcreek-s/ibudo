@@ -25,7 +25,7 @@ final class SessionViewStateBrowserTests: XCTestCase {
 
   private func restoredURL(_ rows: SessionRowSnapshot) throws -> String? {
     let plan = try SessionRestorePlanner(defaultTerminalCWD: "/repo")
-      .plan(from: rows, restoreOnStartup: .lastSession)
+      .plan(from: rows)
     let pane = try XCTUnwrap(plan.workspaces.first?.tabs.first?.paneContents.first)
     return pane.browserContext?.currentURL?.absoluteString
   }

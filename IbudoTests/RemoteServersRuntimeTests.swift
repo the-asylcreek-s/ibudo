@@ -301,7 +301,7 @@ final class RemoteServersRuntimeTests: XCTestCase {
       sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
       sshService: ServerSSHService(client: .init(transport: localTransport)),
       restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/local-home")
-        .plan(from: rows, restoreOnStartup: .lastSession),
+        .plan(from: rows),
       terminalRuntimeAdapterFactory: { _, _, _ in localAdapter }, snippetsService: snippetsService)
     let servers = RemoteServersRuntime(client: .init(transport: localTransport)) { _, epoch in
       try await Self.load(transport, epoch: epoch, methods: Array(methods))
@@ -509,7 +509,7 @@ final class RemoteServersRuntimeTests: XCTestCase {
       sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
       sshService: ServerSSHService(client: .init(transport: localTransport)),
       restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/local-home")
-        .plan(from: rows, restoreOnStartup: .lastSession),
+        .plan(from: rows),
       terminalRuntimeAdapterFactory: { _, _, _ in localAdapter })
     let servers = RemoteServersRuntime(client: .init(transport: localTransport)) { _, epoch in
       try await Self.load(transport, epoch: epoch)
@@ -705,11 +705,14 @@ final class RemoteServersRuntimeTests: XCTestCase {
     XCTAssertEqual(runtime.workspaceSections.first?.workspaces.last?.name, "Renamed")
   }
 
-  func testQuittingWithAnUntouchedEmptyRemoteLayoutDoesNotReplaceIt() async throws {
+  func testQuittingWithAnUntouchedBootstrappedRemoteLayoutDoesNotReplaceIt() async throws {
     let empty = ServerSessionSnapshot(
       windows: [], workspaces: [], workspaceTabs: [], paneTabs: [], layoutSnapshots: [])
+    let rows = try SessionRestoreFixture.bootstrappedRows()
     for blocksViewState in [false, true] {
-      let transport = SessionPersistenceTransport(replies: [.layout("empty", empty)])
+      let transport = SessionPersistenceTransport(replies: [
+        .layout("empty", empty), .bootstrap, .layout("bootstrapped", .init(rows: rows)),
+      ])
       let viewer = LocalRequestSpy()
       let runtime = RemoteServersRuntime(client: .init(transport: viewer)) { _, epoch in
         try await Self.load(transport, epoch: epoch)
@@ -730,7 +733,7 @@ final class RemoteServersRuntimeTests: XCTestCase {
       await runtime.finishWorkspaceSaving()
 
       let submissions = await transport.submissions.map(\.method)
-      XCTAssertEqual(submissions, ["read"])
+      XCTAssertEqual(submissions, ["read", "bootstrap", "read"])
     }
   }
 
@@ -792,13 +795,9 @@ final class RemoteServersRuntimeTests: XCTestCase {
   }
 
   func testRemoveDiscardsAnInFlightLayoutRead() async throws {
+    let rows = try SessionRestoreFixture.bootstrappedRows()
     let transport = SessionPersistenceTransport(
-      replies: [
-        .layout(
-          "remote",
-          ServerSessionSnapshot(
-            windows: [], workspaces: [], workspaceTabs: [], paneTabs: [], layoutSnapshots: []))
-      ],
+      replies: [.layout("remote", .init(rows: rows))],
       pauseFirstSubmit: true)
     let viewer = Stub()
     let readFinished = expectation(description: "The removed row's read has finished")

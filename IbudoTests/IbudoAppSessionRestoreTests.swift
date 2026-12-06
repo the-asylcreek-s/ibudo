@@ -24,7 +24,7 @@ final class IbudoAppSessionRestoreTests: XCTestCase {
     )
 
     XCTAssertEqual(plan.mode, .disabled)
-    XCTAssertTrue(plan.preservesExistingRowsOnFreshStartup)
+    XCTAssertTrue(plan.preservesFixtureRows)
     XCTAssertEqual(try harness.sessionStore.currentSessionRows(), harness.savedRows)
 
     let planRecord = try XCTUnwrap(
@@ -169,8 +169,7 @@ final class IbudoAppSessionRestoreTests: XCTestCase {
     _ = try MigrationRunner(migrations: [.workspaceSessionSchema]).migrate(database)
     let rows = try SessionStore(database: database).currentSessionRows()
     let plan = try SessionRestorePlanner(defaultTerminalCWD: "/Users/example").plan(
-      from: rows,
-      restoreOnStartup: .lastSession
+      from: rows
     )
 
     XCTAssertEqual(plan.mode, .restored)
@@ -256,7 +255,6 @@ final class IbudoAppSessionRestoreTests: XCTestCase {
     )
 
     XCTAssertEqual(plan.mode, .recoveredDefault)
-    XCTAssertTrue(plan.preservesExistingRowsOnFreshStartup)
     XCTAssertNotNil(traceLines.record(named: "storage.session.restore_recovered_default"))
     let diagnosticCodes = try activityStore.recent(limit: 10).compactMap(\.draft.diagnosticCode)
     XCTAssertTrue(diagnosticCodes.contains("invalid_json"))

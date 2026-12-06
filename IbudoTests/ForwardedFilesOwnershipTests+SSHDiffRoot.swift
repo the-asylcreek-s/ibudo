@@ -77,7 +77,7 @@ extension ForwardedFilesOwnershipTests {
       sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
       sshService: ServerSSHService(client: client),
       restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
-        from: snapshot.snapshot.storageRows, restoreOnStartup: .lastSession),
+        from: snapshot.snapshot.storageRows),
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
     addTeardownBlock { @MainActor in
       runtime.terminalRuntimeBootstrap.managedSSHRuntime?.cancelPreparations()

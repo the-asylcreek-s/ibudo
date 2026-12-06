@@ -41,7 +41,7 @@ enum StreamFixtures {
   @MainActor
   static func peerStore(from rows: SessionRowSnapshot) throws -> WorkspaceStore {
     let plan = try SessionRestorePlanner(defaultTerminalCWD: "/repo")
-      .plan(from: rows, restoreOnStartup: .lastSession)
+      .plan(from: rows)
     return WorkspaceStore(
       restoredWorkspaces: try XCTUnwrap(AppShellRestorer.restoredWorkspaceRecords(from: plan)),
       selectedWorkspaceID: "base")
@@ -162,7 +162,7 @@ final class StreamHarness {
     let viewState = SessionViewStateStore(root: root, serverID: transport.identity.serverID)
     let loaded = try await service.read()
     let plan = try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
-      from: viewState.load(loaded.value.snapshot.storageRows), restoreOnStartup: .lastSession)
+      from: viewState.load(loaded.value.snapshot.storageRows))
     let writer = ServerSessionPersistence(
       service: service, revision: loaded.value.sessionRevision,
       owner: .local(clientDatabase: nil), viewState: viewState)
@@ -891,7 +891,7 @@ final class SessionStreamObserverTests: XCTestCase {
   func testRefreshAfterALayoutInstallLeavesTabsOutsideTheSetAlone() throws {
     let rows = try liveLayoutRows()
     let plan = try SessionRestorePlanner(defaultTerminalCWD: "/repo")
-      .plan(from: rows, restoreOnStartup: .lastSession)
+      .plan(from: rows)
     let store = WorkspaceStore(
       restoredWorkspaces: try XCTUnwrap(AppShellRestorer.restoredWorkspaceRecords(from: plan)),
       selectedWorkspaceID: "base")

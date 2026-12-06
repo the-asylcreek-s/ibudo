@@ -152,7 +152,7 @@ final class BrowserSharedPageTests: XCTestCase {
     let factory = TestBrowserWebViewFactory()
     let database = try StorageTestFixture.migratedDatabase()
     let plan = try SessionRestorePlanner(defaultTerminalCWD: "/repo")
-      .plan(from: try Self.rows(url: Self.shared), restoreOnStartup: .lastSession)
+      .plan(from: try Self.rows(url: Self.shared))
     let runtime = try RuntimeLaunchBootstrap.runtime(
       localServer: LocalServerService(socketPath: "/nonexistent/browser-url-ibudo-test.sock"),
       filesServices: .localFixture, configuration: nil, database: database, restorePlan: plan,

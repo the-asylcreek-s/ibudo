@@ -701,8 +701,7 @@ extension UploadPickerCoordinatorTests {
   private func makeHost(
     _ id: String, bytes: Data? = nil, holdSecondChunk: Bool = false, supportsHostUpload: Bool = true
   ) async throws -> (ForwardedWorkspaceGraph, ForwardedPickerService) {
-    let rows = SessionRowSnapshot(
-      windows: [], workspaceTabs: [], paneTabs: [], layoutSnapshots: [], updatedAt: Date())
+    let rows = try SessionRestoreFixture.bootstrappedRows()
     let fixture = ForwardedPickerService(
       id: id, rows: rows, host: supportsHostUpload, bytes: bytes,
       holdSecondChunk: holdSecondChunk)

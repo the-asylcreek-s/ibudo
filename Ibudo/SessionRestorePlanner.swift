@@ -19,20 +19,11 @@ struct SessionRestorePlanner {
       decoder: decoder, usesReportedCWDForRelaunch: usesReportedCWDForRelaunch)
   }
 
-  func plan(
-    from rows: SessionRowSnapshot,
-    restoreOnStartup: IbudoConfig.RestoreOnStartup
-  ) throws -> SessionRestorePlan {
+  func plan(from rows: SessionRowSnapshot) throws -> SessionRestorePlan {
     let sawSessionRows =
       !rows.windows.isEmpty || !rows.workspaces.isEmpty || !rows.workspaceTabs.isEmpty
       || !rows.paneTabs.isEmpty
       || !rows.layoutSnapshots.isEmpty
-    guard restoreOnStartup == .lastSession else {
-      var plan = SessionRestorePlan.disabledPlan()
-      plan.preservesExistingRowsOnFreshStartup = sawSessionRows
-      return plan
-    }
-
     let decodedRows = rowDecoder.decodeRows(rows)
     var warnings = decodedRows.warnings
     let window = decodedRows.window
@@ -41,26 +32,17 @@ struct SessionRestorePlanner {
     let panes = decodedRows.panes.compactMap(restoredPane)
 
     if !sawSessionRows {
-      return .defaultPlan(
-        defaultTerminalCWD: defaultTerminalCWD, mode: .emptyDefault, warnings: warnings)
+      return .emptyPlan(warnings: warnings)
     }
 
     guard workspaceRowsPresent || !decodedRows.tabs.isEmpty || !rows.windows.isEmpty else {
       if warnings.isEmpty {
-        var plan = SessionRestorePlan.defaultPlan(
-          defaultTerminalCWD: defaultTerminalCWD,
-          mode: .emptyDefault,
-          warnings: warnings
-        )
-        plan.preservesExistingRowsOnFreshStartup = sawSessionRows
-        return plan
+        return .emptyPlan(warnings: warnings)
       }
-      var plan = SessionRestorePlan.recoveredDefaultPlan(
+      return .recoveredDefaultPlan(
         defaultTerminalCWD: defaultTerminalCWD,
         warnings: warnings
       )
-      plan.preservesExistingRowsOnFreshStartup = sawSessionRows
-      return plan
     }
 
     let plannedWorkspaces = buildWorkspaces(
@@ -93,8 +75,7 @@ struct SessionRestorePlanner {
         panes
         .filter { $0.source == RestoredPaneSource.restored && $0.record.kind == .sshTerminal }
         .map { $0.record.id },
-      warnings: warnings,
-      preservesExistingRowsOnFreshStartup: sawSessionRows
+      warnings: warnings
     )
   }
 

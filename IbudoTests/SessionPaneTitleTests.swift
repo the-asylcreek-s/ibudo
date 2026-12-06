@@ -177,7 +177,7 @@ final class SessionPaneTitleTests: XCTestCase {
 
   private func restorePlan(from rows: SessionRowSnapshot) throws -> SessionRestorePlan {
     try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
-      from: rows, restoreOnStartup: .lastSession)
+      from: rows)
   }
 
   private func install(

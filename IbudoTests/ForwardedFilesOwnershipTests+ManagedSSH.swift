@@ -176,7 +176,7 @@ extension ForwardedFilesOwnershipTests {
       sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
       sshService: ServerSSHService(client: client),
       restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
-        from: snapshot.snapshot.storageRows, restoreOnStartup: .lastSession),
+        from: snapshot.snapshot.storageRows),
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
     defer { runtime.terminalRuntimeBootstrap.managedSSHRuntime?.cancelPreparations() }
     let store = runtime.workspaceTabStore
@@ -320,7 +320,7 @@ extension ForwardedFilesOwnershipTests {
     let loaded = try await session.read().value
     await owner.session.setReplies((1...4).map { .mutation("owner-write-\($0)") })
     let plan = try SessionRestorePlanner(defaultTerminalCWD: "/srv/app").plan(
-      from: loaded.snapshot.storageRows, restoreOnStartup: .lastSession)
+      from: loaded.snapshot.storageRows)
     let writer = ServerSessionPersistence(
       service: session, revision: "remote", owner: .local(clientDatabase: nil))
     let ownerRuntime = try RuntimeLaunchBootstrap.runtime(
@@ -769,7 +769,7 @@ extension ForwardedFilesOwnershipTests {
       sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
       sshService: ServerSSHService(client: client),
       restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
-        from: snapshot.snapshot.storageRows, restoreOnStartup: .lastSession),
+        from: snapshot.snapshot.storageRows),
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
     addTeardownBlock { @MainActor in
       runtime.terminalRuntimeBootstrap.managedSSHRuntime?.cancelPreparations()

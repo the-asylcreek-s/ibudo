@@ -121,7 +121,7 @@ final class ActivityDiagnosticsOwnerTests: XCTestCase {
           rawHost: "PRIVATE_HOST", remoteCapabilitySessionID: "PRIVATE_SESSION", remoteCapabilityState: .ready))],
       layouts: [SessionRestoreFixture.layoutPayload(tabID: "tab-a", paneIDs: ["ssh-pane"], slotIDs: ["slot"])])
     var plan = try SessionRestorePlanner(defaultTerminalCWD: "/PRIVATE_PATH").plan(
-      from: rows, restoreOnStartup: .lastSession)
+      from: rows)
     plan.warnings.append(.init(code: "missing_ssh_terminal_context", message: "PRIVATE_MESSAGE", recordID: "PRIVATE_ID"))
     plan.warnings.append(.init(code: "missing_layout", message: "PRIVATE_MESSAGE", recordID: "PRIVATE_ID"))
     plan.warnings.append(.init(code: "PRIVATE_CODE", message: "PRIVATE_MESSAGE", recordID: "PRIVATE_ID"))

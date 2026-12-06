@@ -134,14 +134,17 @@ extension SessionPersistenceCoordinatorTests {
 
   func testFailedStartupReplacementWriteKeepsStartupRowsPreserved() throws {
     let traceLines = TraceLineSink()
+    let tabs = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
     let coordinator = SessionPersistenceCoordinator(
       sessionStore: ThrowingReplaceSessionPersistenceStore(),
-      workspaceTabStore: WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab")),
+      writeSnapshotProvider: {
+        SessionPersistenceWriteSnapshot(workspaceTabStore: tabs, isBaseCompatible: true)
+      },
       actionRegistry: try ActionRegistry.builtIns(),
       scheduler: TestSessionPersistenceScheduler(),
-      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: traceLines.enqueue)
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: traceLines.enqueue),
+      startsPreservingStartupRows: true
     )
-    coordinator.beginStartupPreservingSavedSessionRows()
 
     coordinator.recordDispatch(
       request: ActionRequest(id: "workspace_tab.select"),

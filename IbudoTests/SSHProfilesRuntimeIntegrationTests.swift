@@ -187,8 +187,7 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
       ]
     )
     let plan = try SessionRestorePlanner(defaultTerminalCWD: "/tmp/ibudo-ssh-profiles").plan(
-      from: rows,
-      restoreOnStartup: .lastSession
+      from: rows
     )
     _ = try Self.runtime(
       profileRuntime: profileRuntime,

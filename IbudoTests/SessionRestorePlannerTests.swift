@@ -32,7 +32,7 @@ final class SessionRestorePlannerTests: XCTestCase {
       updatedAt: SessionRestoreFixture.now
     )
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     let workspace = try restoredWorkspace(plan)
     XCTAssertEqual(workspace.tabs.map(\.id.rawValue), ["tab-a"])
@@ -54,7 +54,7 @@ final class SessionRestorePlannerTests: XCTestCase {
       ]
     )
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     let workspace = try restoredWorkspace(plan)
     XCTAssertEqual(workspace.tabs[0].paneContents.map(\.id.rawValue), ["recovered-pane-tab-a"])
@@ -84,7 +84,7 @@ final class SessionRestorePlannerTests: XCTestCase {
       specPaneRow(id: paneIDs[1], tabID: tabID, position: 2, usesNullReservedContextSlots: true),
     ]
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     XCTAssertEqual(try restoredWorkspace(plan).tabs[0].paneContents.map(\.id), paneIDs)
     XCTAssertEqual(plan.restoredTerminalPaneIDs.map(\.rawValue), paneIDs.map(\.rawValue))
@@ -100,7 +100,7 @@ final class SessionRestorePlannerTests: XCTestCase {
       layouts: []
     )
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     XCTAssertEqual(plan.mode, .restored)
     XCTAssertEqual(
@@ -128,7 +128,7 @@ final class SessionRestorePlannerTests: XCTestCase {
       updatedAt: SessionRestoreFixture.now
     )
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     XCTAssertEqual(plan.mode, .recoveredDefault)
     XCTAssertTrue(plan.containsRestorableStructure)
@@ -156,7 +156,7 @@ final class SessionRestorePlannerTests: XCTestCase {
       ]
     )
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     let workspace = try restoredWorkspace(plan)
     XCTAssertEqual(workspace.tabs[0].focusState.selectedPaneContentID?.rawValue, "pane-4")
@@ -201,12 +201,10 @@ final class SessionRestorePlannerTests: XCTestCase {
     )
 
     let planWithoutTerminalFallback = try planner.plan(
-      from: rowsWithoutTerminalFallback,
-      restoreOnStartup: .lastSession
+      from: rowsWithoutTerminalFallback
     )
     let planWithInvalidTerminalFallback = try planner.plan(
-      from: rowsWithInvalidTerminalFallback,
-      restoreOnStartup: .lastSession
+      from: rowsWithInvalidTerminalFallback
     )
     let workspaceWithoutTerminalFallback = try restoredWorkspace(planWithoutTerminalFallback)
     let workspaceWithInvalidTerminalFallback = try restoredWorkspace(
@@ -230,7 +228,7 @@ final class SessionRestorePlannerTests: XCTestCase {
   {
     let planner = SessionRestorePlanner(defaultTerminalCWD: "/Users/example")
     var validRows = try SessionRestoreFixture.validTwoTabRows()
-    var validPlan = try planner.plan(from: validRows, restoreOnStartup: .lastSession)
+    var validPlan = try planner.plan(from: validRows)
     XCTAssertEqual(
       try restoredWorkspace(validPlan).tabs[0].layoutState.root.leafSlotIDs.map(\.rawValue),
       [
@@ -243,7 +241,7 @@ final class SessionRestorePlannerTests: XCTestCase {
       rowVersion: 1,
       layoutVersion: 2
     )
-    validPlan = try planner.plan(from: validRows, restoreOnStartup: .lastSession)
+    validPlan = try planner.plan(from: validRows)
 
     XCTAssertEqual(
       try restoredWorkspace(validPlan).tabs[0].layoutState.root.leafSlotIDs.map(\.rawValue),
@@ -265,7 +263,7 @@ final class SessionRestorePlannerTests: XCTestCase {
       ]
     )
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     let workspace = try restoredWorkspace(plan)
     let restoredPaneIDs = workspace.tabs[0].paneContents.map(\.id.rawValue)
@@ -324,7 +322,7 @@ final class SessionRestorePlannerTests: XCTestCase {
       sanitizedEnvironmentOverrides: persistedSanitizedEnvironment
     )
 
-    let plan = try planner.plan(from: mutableRows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: mutableRows)
 
     let workspace = try restoredWorkspace(plan)
     XCTAssertEqual(
@@ -356,7 +354,7 @@ final class SessionRestorePlannerTests: XCTestCase {
       reportedCWD: "/repo"
     )
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     XCTAssertEqual(plan.window?.id, SessionRestoreFixture.windowID)
     XCTAssertEqual(plan.window?.isFullscreen, true)
@@ -394,7 +392,7 @@ final class SessionRestorePlannerTests: XCTestCase {
       ]
     )
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     XCTAssertEqual(try restoredWorkspace(plan).selectedTabID?.rawValue, "tab-a")
     XCTAssertEqual(plan.window?.id, SessionRestoreFixture.windowID)
@@ -427,7 +425,7 @@ final class SessionRestorePlannerTests: XCTestCase {
       try windowRow(id: "window-a", selectedTabID: "tab-b", x: 10, width: 800),
     ]
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     XCTAssertEqual(plan.window?.id, "window-a")
     XCTAssertEqual(plan.selectedWorkspaceID, WorkspaceStore.defaultWorkspaceID)
@@ -463,7 +461,7 @@ final class SessionRestorePlannerTests: XCTestCase {
       ]
     )
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     let workspace = try restoredWorkspace(plan)
     XCTAssertEqual(workspace.tabs[0].fallbackTitle, "Tab 1")
@@ -497,7 +495,7 @@ final class SessionRestorePlannerTests: XCTestCase {
       ]
     )
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     let workspace = try restoredWorkspace(plan)
     XCTAssertEqual(workspace.tabs[0].fallbackTitle, "Tab 1")
@@ -521,25 +519,20 @@ final class SessionRestorePlannerTests: XCTestCase {
 
   func testPlanStructureFlagsMatchModes() throws {
     let planner = SessionRestorePlanner(defaultTerminalCWD: "/Users/example")
-    let disabled = try planner.plan(
-      from: try SessionRestoreFixture.validTwoTabRows(), restoreOnStartup: .empty)
     let empty = try planner.plan(
       from: SessionRowSnapshot(
-        windows: [], workspaceTabs: [], paneTabs: [], layoutSnapshots: [], updatedAt: .distantPast),
-      restoreOnStartup: .lastSession
+        windows: [], workspaceTabs: [], paneTabs: [], layoutSnapshots: [], updatedAt: .distantPast)
     )
     let restored = try planner.plan(
-      from: try SessionRestoreFixture.validTwoTabRows(), restoreOnStartup: .lastSession)
+      from: try SessionRestoreFixture.validTwoTabRows())
     let recovered = SessionRestorePlan.recoveredDefaultPlan(
       defaultTerminalCWD: "/Users/example",
       warnings: [SessionRestoreWarning(code: "test", message: "test", recordID: "test")]
     )
 
-    XCTAssertEqual(disabled.mode, .disabled)
     XCTAssertEqual(empty.mode, .emptyDefault)
     XCTAssertNil(empty.selectedWorkspaceID)
     XCTAssertEqual(empty.workspaces, [])
-    XCTAssertFalse(disabled.containsRestorableStructure)
     XCTAssertFalse(empty.containsRestorableStructure)
     XCTAssertTrue(restored.containsRestorableStructure)
     XCTAssertTrue(recovered.containsRestorableStructure)
@@ -581,11 +574,11 @@ final class SessionRestorePlannerTests: XCTestCase {
         SessionRestoreFixture.layoutPayload(
           tabID: "tab-b", paneIDs: ["pane-c", "pane-changes"], slotIDs: ["slot-c", "slot-d"]),
       ])
-    let original = try planner.plan(from: legacy, restoreOnStartup: .lastSession)
+    let original = try planner.plan(from: legacy)
     let state = SessionViewStateRows.extract(legacy)
     XCTAssertEqual(state.workspaces["base"]?.selectedTabID, "tab-b")
     var shared = try SessionViewStateRows.stripped(legacy)
-    let neutral = try planner.plan(from: shared, restoreOnStartup: .lastSession)
+    let neutral = try planner.plan(from: shared)
 
     XCTAssertEqual(original.workspaces.first?.selectedTabID, "tab-b")
     XCTAssertEqual(neutral.workspaces.first?.selectedTabID, "tab-a")
@@ -605,14 +598,14 @@ final class SessionRestorePlannerTests: XCTestCase {
       original.workspaces.first?.tabs.map { $0.layoutState.root })
     XCTAssertEqual(
       try planner.plan(
-        from: SessionViewStateRows.overlay(state, on: shared), restoreOnStartup: .lastSession),
+        from: SessionViewStateRows.overlay(state, on: shared)),
       original)
 
     shared.workspaceTabs.removeAll { $0.id == "tab-b" }
     shared.paneTabs.removeAll { $0.workspaceTabID == "tab-b" }
     shared.layoutSnapshots.removeAll { $0.workspaceTabID == "tab-b" }
     let reopened = try planner.plan(
-      from: SessionViewStateRows.overlay(state, on: shared), restoreOnStartup: .lastSession)
+      from: SessionViewStateRows.overlay(state, on: shared))
     XCTAssertEqual(reopened.workspaces.first?.selectedTabID, "tab-a")
     XCTAssertEqual(reopened.workspaces.first?.tabs.first?.sidebarState.modeWidths[.git], 320)
     XCTAssertEqual(reopened.window, original.window)

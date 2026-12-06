@@ -237,7 +237,7 @@ final class ForwardedWorkspaceGraph {
     sessionWriter.bindTerminalLifecycle(
       bootstrap: terminalBootstrap, connection: serverConnection)
     let plan = try SessionRestorePlanner(defaultTerminalCWD: home, usesReportedCWDForRelaunch: false)
-      .plan(from: viewState.load(layout.snapshot.storageRows), restoreOnStartup: .lastSession)
+      .plan(from: viewState.load(layout.snapshot.storageRows))
     restoredWindow = plan.window
     let launchState = AppShellRestorer.makeWorkspaceStoreLaunchState(
       RuntimeLaunchWorkspaceStoreInputs(
@@ -293,7 +293,7 @@ final class ForwardedWorkspaceGraph {
     for workspace in workspaceStore.workspaces {
       terminalBootstrap.prepareExistingTerminals(in: workspace.tabStore)
     }
-    sessionPersistenceCoordinator.seedServerBaselineIfPreservingStartupRows()
+    sessionPersistenceCoordinator.seedStartupServerBaseline()
     sessionPersistenceCoordinator.finishStartupPreservation()
     observeTerminalNotifications(replacing: previous)
   }

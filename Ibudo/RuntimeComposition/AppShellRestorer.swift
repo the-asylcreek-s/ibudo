@@ -59,7 +59,7 @@ enum AppShellRestorer {
   ) throws -> InstalledSessionLayout {
     let plan = try SessionRestorePlanner(
       defaultTerminalCWD: defaultTerminalCWD, usesReportedCWDForRelaunch: false
-    ).plan(from: rows, restoreOnStartup: .lastSession)
+    ).plan(from: rows)
     let records: [RestoredWorkspaceRecord]
     switch plan.mode {
     case .emptyDefault where rows.windows.isEmpty && rows.workspaces.isEmpty
@@ -122,10 +122,9 @@ enum AppShellRestorer {
   static func startupApplicationState(
     for restorePlan: SessionRestorePlan?
   ) -> StartupRestoreApplicationState {
-    let preservesSavedRows = restorePlan?.preservesExistingRowsOnFreshStartup == true
     return StartupRestoreApplicationState(
-      appliesRestore: restorePlan?.containsRestorableStructure == true && preservesSavedRows,
-      preservesSavedRows: preservesSavedRows
+      appliesRestore: restorePlan?.containsRestorableStructure == true,
+      preservesSavedRows: restorePlan?.preservesFixtureRows == true
     )
   }
 
@@ -186,16 +185,6 @@ enum AppShellRestorer {
       return
     }
     coordinator.finishApplyingRestore()
-  }
-
-  static func finishStartupPreservation(
-    ifRestored workspaceLaunchState: WorkspaceStoreLaunchState,
-    coordinator: SessionPersistenceCoordinator
-  ) {
-    guard workspaceLaunchState.didApplyRestoredState else {
-      return
-    }
-    coordinator.finishStartupPreservation()
   }
 
   private static func restoredWorkspaceStoreLaunchState(

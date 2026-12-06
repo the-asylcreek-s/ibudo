@@ -110,8 +110,7 @@ extension SSHRemoteCWDAcceptanceFixture {
       launchIdentity: restorableIdentity
     )
     let restored = try SessionRestorePlanner(defaultTerminalCWD: "/local").plan(
-      from: rows,
-      restoreOnStartup: .lastSession
+      from: rows
     )
     let restoredContext = try XCTUnwrap(
       restored.workspaces.first?.tabs.first?.paneContents.first?.sshTerminalContext

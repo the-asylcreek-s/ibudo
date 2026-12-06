@@ -43,6 +43,7 @@ final class IbudoAppLaunch {
   private let diagnosticsRuntime: AppDiagnosticsBootstrap.AppDiagnosticsRuntime
   private let configurationBootstrap: AppDiagnosticsBootstrap.TracedConfigurationBootstrap
   private let localOwner: ManagedSSHServerBootstrap
+  private var didResetAtStartup = false
 
   init(localServer suppliedServer: LocalServerService? = nil) {
     launchStartedAt = Date()
@@ -144,14 +145,25 @@ final class IbudoAppLaunch {
       } catch {
         lifecycleRecorder.record(.warning("server.terminal_policy.publish_failed"))
       }
-      let loaded = try await LocalTerminalServer.readSession(
-        afterCleaningUp: service, on: localServer)
       let viewState = SessionViewStateStore(root: storageRoot, serverID: service.serverID)
+      let localServer = self.localServer
+      let startingFresh = !didResetAtStartup
+        && configurationBootstrap.result?.config.session.restoreOnStartup == .empty
+      let (loaded, _) = try await LocalTerminalServer.readSession(
+        afterCleaningUp: service, on: localServer, startingFresh: startingFresh,
+        onReset: {
+          // A startup retry should resume cleanup even if the reset receipt already arrived.
+          didResetAtStartup = true
+          viewState.clearAfterReset()
+        })
       let committedRows = loaded.value.snapshot.storageRows
       let sessionPersistence = ServerSessionPersistence(
         service: service, revision: loaded.value.sessionRevision,
         owner: .local(clientDatabase: clientDatabase), viewState: viewState,
-        committedRows: committedRows)
+        committedRows: committedRows,
+        readAfterReset: {
+          try await LocalTerminalServer.readSession(afterCleaningUp: service, on: localServer).layout
+        })
       sessionPersistence.onLocalFailure = {
         Task { await ImagePasteNotificationService.shared.notifySessionLayoutUnsaved() }
       }
@@ -297,7 +309,7 @@ final class IbudoAppLaunch {
     let defaultTerminalCWD = terminalDefaultCWDResolver.defaultLocalCWD()
     let restorePlan = try AppSessionRestoreBootstrap.plan(
       rows: rows,
-      configuration: configuration,
+      configuration: ownerService == nil ? configuration : nil,
       defaultTerminalCWD: defaultTerminalCWD,
       runtimeTraceRecorder: runtimeTraceRecorder,
       activityEventStore: activityStore,

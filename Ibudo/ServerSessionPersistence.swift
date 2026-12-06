@@ -27,6 +27,7 @@ final class ServerSessionPersistence {
   let service: ServerSessionService
   private let owner: Owner
   private let viewState: SessionViewStateStore?
+  private let readAfterReset: (@MainActor () async throws -> ServerServiceResult<ServerSessionService.ReadResult>)?
   private(set) var revision: String
   // Runtime captures can normalize rows on restore. Compare incoming reads to the committed rows.
   private var sharedBaseline: SessionRowSnapshot?
@@ -64,12 +65,14 @@ final class ServerSessionPersistence {
 
   init(
     service: ServerSessionService, revision: String, owner: Owner,
-    viewState: SessionViewStateStore? = nil, committedRows: SessionRowSnapshot? = nil
+    viewState: SessionViewStateStore? = nil, committedRows: SessionRowSnapshot? = nil,
+    readAfterReset: (@MainActor () async throws -> ServerServiceResult<ServerSessionService.ReadResult>)? = nil
   ) {
     self.service = service
     self.revision = revision
     self.owner = owner
     self.viewState = viewState
+    self.readAfterReset = readAfterReset
     if let committedRows {
       observedSharedRows = try? SessionViewStateRows.sharedContent(
         committedRows, stripsProgramMetadata: usesServerTerminalMetadata)
@@ -530,28 +533,27 @@ final class ServerSessionPersistence {
     sharedBaseline = nil
     observedSharedRows = nil
     viewState?.clearAfterReset()
-    if let before, let restartObservation {
-      do {
-        let fresh = try await service.read()
+    guard let readAfterReset else { return }
+    do {
+      let fresh = try await readAfterReset()
+      if let before {
         guard let lineage = fresh.value.lineage,
           lineage.databaseGeneration == before.databaseGeneration,
           lineage.resetCounter == before.resetCounter &+ 1
         else { throw ServerServiceError.staleIdentity }
-        if fresh.value.sessionRevision != revision, let installRows {
-          try installLayout(fresh.value, perform: installRows)
-        }
-        restartObservation(fresh)
-      } catch {
-        fail(error)
       }
+      if let installRows {
+        try installLayout(fresh.value, perform: installRows)
+      }
+      restartObservation?(fresh)
+    } catch {
+      fail(error)
     }
   }
 
   private func resetCurrentRows() async throws -> ServerSessionService.Lineage? {
     let loaded = try await service.read().value
-    let keys = try SessionResetTerminalIntent.keys(for: loaded.snapshot.storageRows.paneTabs)
-    let reply = try await service.reset(
-      expectedRevision: loaded.sessionRevision, resetTerminals: keys)
+    let reply = try await LocalTerminalServer.resetSession(service, current: loaded)
     revision = reply.sessionRevision
     updateFileSearchMembership(
       SessionRowSnapshot(windows: [], workspaceTabs: [], paneTabs: [], layoutSnapshots: [], updatedAt: .now))

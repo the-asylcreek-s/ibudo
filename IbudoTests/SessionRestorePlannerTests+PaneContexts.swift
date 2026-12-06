@@ -49,7 +49,7 @@ extension SessionRestorePlannerTests {
       ]
     )
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     let pane = try XCTUnwrap(restoredWorkspace(plan).tabs[0].paneContents.first)
     XCTAssertEqual(pane.kind, .sshTerminal)
@@ -113,7 +113,7 @@ extension SessionRestorePlannerTests {
       ]
     )
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     let pane = try XCTUnwrap(restoredWorkspace(plan).tabs[0].paneContents.first)
     XCTAssertEqual(pane.kind, .filePreview)
@@ -159,7 +159,7 @@ extension SessionRestorePlannerTests {
       ]
     )
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     let pane = try XCTUnwrap(restoredWorkspace(plan).tabs[0].paneContents.first)
     XCTAssertEqual(pane.kind, .browser)
@@ -201,7 +201,7 @@ extension SessionRestorePlannerTests {
       ]
     )
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     let pane = try XCTUnwrap(restoredWorkspace(plan).tabs[0].paneContents.first)
     XCTAssertEqual(pane.kind, PaneKind.diff)
@@ -234,7 +234,7 @@ extension SessionRestorePlannerTests {
       diffContextValue: JSONSerialization.jsonObject(with: JSONEncoder().encode(context)),
       kind: "changes", contextKey: "changesContext")
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     let pane = try XCTUnwrap(restoredWorkspace(plan).tabs[0].paneContents.first)
     XCTAssertEqual(pane.kind, .diff)
@@ -257,7 +257,7 @@ extension SessionRestorePlannerTests {
     let legacyState = try JSONDecoder().decode(
       SessionViewState.self, from: JSONSerialization.data(withJSONObject: stateObject))
     let overlaid = try planner.plan(
-      from: SessionViewStateRows.overlay(legacyState, on: rows), restoreOnStartup: .lastSession)
+      from: SessionViewStateRows.overlay(legacyState, on: rows))
     XCTAssertEqual(
       try XCTUnwrap(restoredWorkspace(overlaid).tabs[0].paneContents.first).diffContext?.selectedFile,
       "Sources/App.swift")
@@ -289,7 +289,7 @@ extension SessionRestorePlannerTests {
         diffContextValue: payloadValue
       )
 
-      let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+      let plan = try planner.plan(from: rows)
 
       XCTAssertEqual(try restoredWorkspace(plan).tabs[0].paneContents.map(\.kind), [.terminal])
       XCTAssertTrue(plan.warnings.contains { $0.code == "missing_diff_context" })
@@ -323,7 +323,7 @@ extension SessionRestorePlannerTests {
       ]
     )
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     let pane = try XCTUnwrap(restoredWorkspace(plan).tabs[0].paneContents.first)
     XCTAssertEqual(pane.id, paneID)
@@ -361,7 +361,7 @@ extension SessionRestorePlannerTests {
       ]
     )
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     let pane = try XCTUnwrap(restoredWorkspace(plan).tabs[0].paneContents.first)
     XCTAssertEqual(pane.kind, .browser)
@@ -393,7 +393,7 @@ extension SessionRestorePlannerTests {
     )
     rows.paneTabs = [row]
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     let pane = try XCTUnwrap(restoredWorkspace(plan).tabs[0].paneContents.first)
     XCTAssertEqual(pane.kind, .browser)
@@ -428,7 +428,7 @@ extension SessionRestorePlannerTests {
       )
     ]
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     let pane = try XCTUnwrap(restoredWorkspace(plan).tabs[0].paneContents.first)
     XCTAssertEqual(pane.kind, .browser)
@@ -459,7 +459,7 @@ extension SessionRestorePlannerTests {
       )
     ]
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     let pane = try XCTUnwrap(restoredWorkspace(plan).tabs[0].paneContents.first)
     XCTAssertEqual(pane.kind, .browser)
@@ -495,7 +495,7 @@ extension SessionRestorePlannerTests {
       )
     ]
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     let pane = try XCTUnwrap(restoredWorkspace(plan).tabs[0].paneContents.first)
     XCTAssertEqual(pane.kind, .browser)
@@ -529,7 +529,7 @@ extension SessionRestorePlannerTests {
       SessionPanePayloadV1.self, from: Data(row.payload.utf8))
     XCTAssertEqual(decoded.browserContext?.droppedCurrentURL, true)
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
     let pane = try XCTUnwrap(restoredWorkspace(plan).tabs[0].paneContents.first)
     XCTAssertEqual(pane.browserContext?.lastError?.code, "invalid_browser_context")
   }
@@ -567,7 +567,7 @@ extension SessionRestorePlannerTests {
       ]
     )
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     let metadata = try XCTUnwrap(
       restoredWorkspace(plan).tabs[0].paneContents[0].filePreviewContext?.metadata
@@ -602,7 +602,7 @@ extension SessionRestorePlannerTests {
       ]
     )
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     XCTAssertEqual(
       try restoredWorkspace(plan).tabs[0].paneContents.map(\.id.rawValue),
@@ -651,7 +651,7 @@ extension SessionRestorePlannerTests {
       payload: row.payload.replacingOccurrences(of: "invalid.example", with: "-bad"),
       updatedAt: row.updatedAt)
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     let panes = try restoredWorkspace(plan).tabs[0].paneContents
     XCTAssertEqual(panes.map(\.kind), [.sshTerminal, .sshTerminal])
@@ -686,7 +686,7 @@ extension SessionRestorePlannerTests {
       ]
     )
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     let pane = try XCTUnwrap(restoredWorkspace(plan).tabs[0].paneContents.first)
     XCTAssertEqual(pane.kind, .terminal)
@@ -727,7 +727,7 @@ extension SessionRestorePlannerTests {
       ]
     )
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     let pane = try XCTUnwrap(restoredWorkspace(plan).tabs[0].paneContents.first)
     XCTAssertEqual(pane.kind, .terminal)

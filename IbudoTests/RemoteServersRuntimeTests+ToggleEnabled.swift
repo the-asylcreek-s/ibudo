@@ -81,10 +81,9 @@ extension RemoteServersRuntimeTests {
   func testOffServerCancelsDisplayRestoreAndDiscardsInFlightLoad() async throws {
     let owner = ServerIdentity(serverID: "book-installation", epoch: "book-1")
     let viewer = ServerIdentity(serverID: "local", epoch: "local-1")
-    let empty = ServerSessionSnapshot(
-      windows: [], workspaces: [], workspaceTabs: [], paneTabs: [], layoutSnapshots: [])
+    let rows = try SessionRestoreFixture.bootstrappedRows()
     let remote = SessionPersistenceTransport(
-      replies: [.layout("remote", empty)], pauseFirstSubmit: true, identity: owner)
+      replies: [.layout("remote", .init(rows: rows))], pauseFirstSubmit: true, identity: owner)
     let readFinished = expectation(description: "In-flight read finished")
     let runtime = RemoteServersRuntime(client: .init(transport: ToggleStubTransport())) {
       _, epoch in
@@ -176,7 +175,7 @@ extension RemoteServersRuntimeTests {
       sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
       sshService: ServerSSHService(client: .init(transport: toggleTransport)),
       restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/local-home")
-        .plan(from: rows, restoreOnStartup: .lastSession),
+        .plan(from: rows),
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
     let servers = RemoteServersRuntime(client: .init(transport: toggleTransport)) { _, epoch in
       try await Self.load(remoteTransport, epoch: epoch)
@@ -318,7 +317,7 @@ extension RemoteServersRuntimeTests {
       sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
       sshService: ServerSSHService(client: .init(transport: toggleTransport)),
       restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/local-home")
-        .plan(from: rows, restoreOnStartup: .lastSession),
+        .plan(from: rows),
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
     let servers = RemoteServersRuntime(client: .init(transport: toggleTransport)) { _, epoch in
       try await Self.load(remoteTransport, epoch: epoch)

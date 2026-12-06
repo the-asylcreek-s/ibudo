@@ -740,7 +740,7 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
       sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
       sshService: ServerSSHService(client: .init(transport: service)),
       restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/viewer").plan(
-        from: rows, restoreOnStartup: .lastSession),
+        from: rows),
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() },
       paneContentIDGenerator: ids)
   }

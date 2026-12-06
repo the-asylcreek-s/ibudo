@@ -205,8 +205,7 @@ final class SSH09RuntimeIntegrationTests: XCTestCase {
     XCTAssertFalse(savedPayload.contains("running"))
 
     let plan = try SessionRestorePlanner(defaultTerminalCWD: "/tmp/ibudo-ssh09").plan(
-      from: savedRows,
-      restoreOnStartup: .lastSession
+      from: savedRows
     )
     let plannedPane = try XCTUnwrap(
       plan.workspaces.flatMap(\.tabs).flatMap(\.paneContents)

@@ -938,7 +938,7 @@ class ForwardedGitWorkspaceTestCase: XCTestCase {
       database: database, runtimeTraceRecorder: runtimeTrace,
       sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
       restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
-        from: rows, restoreOnStartup: .lastSession),
+        from: rows),
       defaultTerminalCWD: "/repo",
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
     let servers = RemoteServersRuntime(client: client) { _, epoch in

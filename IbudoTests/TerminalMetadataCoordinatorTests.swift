@@ -574,7 +574,7 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     XCTAssertNil(graph.workspaceStore.workspace(containingPaneContentID: pane))
 
     let plan = try SessionRestorePlanner(defaultTerminalCWD: "/owner")
-      .plan(from: rows, restoreOnStartup: .lastSession)
+      .plan(from: rows)
     let peer = WorkspaceStore(
       restoredWorkspaces: try XCTUnwrap(AppShellRestorer.restoredWorkspaceRecords(from: plan)),
       selectedWorkspaceID: graph.workspaceStore.selectedWorkspaceID)

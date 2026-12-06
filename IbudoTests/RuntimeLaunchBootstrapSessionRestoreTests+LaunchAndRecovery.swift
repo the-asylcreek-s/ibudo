@@ -201,8 +201,7 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
       ],
       restoredTerminalPaneIDs: [],
       restoredSSHTerminalPaneIDs: [],
-      warnings: [],
-      preservesExistingRowsOnFreshStartup: true
+      warnings: []
     )
     let harness = try Self.harness(restoreOnStartup: .lastSession, planOverride: recoveredPlan)
 
