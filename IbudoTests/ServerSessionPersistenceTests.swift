@@ -225,12 +225,13 @@ final class ServerSessionPersistenceTests: XCTestCase {
     let afterSelection = await transport.submissions
     XCTAssertEqual(afterSelection.map(\.method), ["read", "reset"])
 
-    assertDispatch(ActionRequest(id: "workspace.create", payload: ["name": .string("New")]),
-      to: runtime)
+    assertDispatch(ActionRequest(id: "pane.rename", payload: [
+      "workspace_tab_id": .string("tab-a"), "pane_id": .string("pane-b"), "title": .string("New"),
+    ]), to: runtime)
     try await writer.finishSaving()
-    let afterCreation = await transport.submissions
-    XCTAssertEqual(afterCreation.map(\.method), ["read", "reset", "replace"])
-    XCTAssertEqual(afterCreation.last?.revision, "reset")
+    let afterRename = await transport.submissions
+    XCTAssertEqual(afterRename.map(\.method), ["read", "reset", "replace"])
+    XCTAssertEqual(afterRename.last?.revision, "reset")
   }
 
   func testAppRootsKeepSeparateWorkspaceAndTabSelectionOnTheSameLayout() async throws {
@@ -349,13 +350,15 @@ final class ServerSessionPersistenceTests: XCTestCase {
     XCTAssertEqual(
       reopened.workspaces.first?.tabs.first?.focusState.selectedPaneContentID, "pane-b")
 
-    assertDispatch(ActionRequest(id: "workspace_tab.create"), to: runtime)
+    assertDispatch(ActionRequest(id: "pane.rename", payload: [
+      "workspace_tab_id": .string("tab-a"), "pane_id": .string("pane-b"), "title": .string("Renamed"),
+    ]), to: runtime)
     try await writer.finishSaving()
     let afterRename = await transport.submissions
     XCTAssertEqual(afterRename.map(\.method), ["replace"])
     let shared = try XCTUnwrap(afterRename.first?.snapshot).storageRows
     let sharedPlan = try planner.plan(from: shared, restoreOnStartup: .lastSession)
-    XCTAssertEqual(shared.workspaceTabs.count, legacy.workspaceTabs.count + 1)
+    XCTAssertEqual(shared.workspaceTabs.count, legacy.workspaceTabs.count)
     XCTAssertNil(sharedPlan.window?.frame)
     let sharedTab = try XCTUnwrap(shared.workspaceTabs.first)
     XCTAssertFalse(sharedTab.payload.contains("selectedPaneContentID"))

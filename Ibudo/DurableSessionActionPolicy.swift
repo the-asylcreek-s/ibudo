@@ -2,12 +2,9 @@ import IbudoCore
 
 struct DurableSessionActionPolicy {
   private let durableActionIDs: Set<ActionID> = [
-    "workspace.create",
     "workspace.select",
-    "workspace.delete",
     "workspace.next",
     "workspace.previous",
-    "workspace_tab.create",
     "workspace_tab.select",
     "workspace_tab.next",
     "workspace_tab.previous",

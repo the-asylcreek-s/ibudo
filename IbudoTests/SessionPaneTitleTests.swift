@@ -1,6 +1,6 @@
 import Foundation
 import IbudoCore
-@_spi(WorkspaceLifecycle) import IbudoPaneRuntime
+import IbudoPaneRuntime
 import IbudoStorage
 import XCTest
 

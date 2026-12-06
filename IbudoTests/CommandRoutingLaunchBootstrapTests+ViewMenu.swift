@@ -316,8 +316,12 @@ extension CommandRoutingLaunchBootstrapTests {
     let observer = makeWorkspaceTabDispatchObserver(
       projectionProvider: { projection }
     )
+    // The server's batch adds the workspace; selecting it is the action under test.
+    runtime.workspaceStore.createWorkspace(name: "Feature")
+    runtime.workspaceStore.selectWorkspace(WorkspaceStore.defaultWorkspaceID)
     let initialRevision = projection.viewMenuAvailabilityRevision
-    let request = ActionRequest(id: "workspace.create", payload: ["name": .string("Feature")])
+    let request = ActionRequest(
+      id: "workspace.select", payload: ["workspace_id": .string("workspace-1")])
     let result = runtime.actionDispatcher.dispatch(
       request,
       context: runtime.currentActionContext(focusedWindowID: "window-1")
@@ -325,7 +329,7 @@ extension CommandRoutingLaunchBootstrapTests {
 
     observer(request, result)
 
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace.create")))
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace.select")))
     XCTAssertEqual(projection.actionContext().workspace?.id, "workspace-1")
     XCTAssertGreaterThan(projection.viewMenuAvailabilityRevision, initialRevision)
   }

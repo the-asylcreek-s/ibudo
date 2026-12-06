@@ -3,7 +3,7 @@ import IbudoAppShell
 import IbudoBrowserRuntime
 import IbudoCommands
 import IbudoCore
-@_spi(WorkspaceLifecycle) import IbudoPaneRuntime
+import IbudoPaneRuntime
 import SwiftUI
 
 @MainActor

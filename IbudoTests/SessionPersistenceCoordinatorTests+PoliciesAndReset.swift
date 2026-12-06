@@ -13,8 +13,8 @@ extension SessionPersistenceCoordinatorTests {
     harness.coordinator.scheduleDebouncedWrite(reason: "terminal.metadata")
     _ = harness.workspaceStore.createWorkspace(name: "Feature")
     harness.coordinator.recordDispatch(
-      request: ActionRequest(id: "workspace.create"),
-      result: .succeeded(ActionDispatchReceipt(actionID: "workspace.create"))
+      request: ActionRequest(id: "workspace.select"),
+      result: .succeeded(ActionDispatchReceipt(actionID: "workspace.select"))
     )
     harness.scheduler.runScheduled()
 
@@ -73,8 +73,8 @@ extension SessionPersistenceCoordinatorTests {
         coordinator.scheduleWrite(reason: "workspace.selection")
       default:
         coordinator.recordDispatch(
-          request: ActionRequest(id: "workspace.create"),
-          result: .succeeded(ActionDispatchReceipt(actionID: "workspace.create"))
+          request: ActionRequest(id: "workspace.select"),
+          result: .succeeded(ActionDispatchReceipt(actionID: "workspace.select"))
         )
       }
       try Self.assertEmptySessionRows(harness.sessionStore.currentSessionRows())
@@ -146,8 +146,8 @@ extension SessionPersistenceCoordinatorTests {
     coordinator.beginStartupPreservingSavedSessionRows()
 
     coordinator.recordDispatch(
-      request: ActionRequest(id: "workspace_tab.create"),
-      result: .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.create"))
+      request: ActionRequest(id: "workspace_tab.select"),
+      result: .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.select"))
     )
     coordinator.writeNow(reason: "window.metadata")
 

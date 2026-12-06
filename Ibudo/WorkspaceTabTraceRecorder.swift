@@ -74,54 +74,6 @@ final class WorkspaceTabTraceRecorder:
     )
   }
 
-  func recordWorkspaceDeleteRequest(
-    workspaceID: WorkspaceID,
-    workspaceName: String,
-    index: Int,
-    selectedTabID: WorkspaceTabID?
-  ) {
-    startWorkspaceSpan(
-      name: "workspace.lifecycle.delete_requested",
-      workspaceID: workspaceID,
-      workspaceName: workspaceName,
-      index: index,
-      selectedTabID: selectedTabID
-    )
-  }
-
-  func recordWorkspaceDeleteBlocked(
-    workspaceID: WorkspaceID,
-    workspaceName: String?,
-    index: Int?,
-    selectedTabID: WorkspaceTabID?,
-    diagnosticCode: String
-  ) {
-    startWorkspaceSpan(
-      name: "workspace.lifecycle.delete_blocked",
-      workspaceID: workspaceID,
-      workspaceName: workspaceName,
-      index: index,
-      selectedTabID: selectedTabID,
-      additional: ["diagnostic.code": .string(diagnosticCode)],
-      status: .failed
-    )
-  }
-
-  func recordWorkspaceDelete(
-    workspaceID: WorkspaceID,
-    workspaceName: String,
-    index: Int,
-    selectedTabID: WorkspaceTabID?
-  ) {
-    startWorkspaceSpan(
-      name: "workspace.lifecycle.delete",
-      workspaceID: workspaceID,
-      workspaceName: workspaceName,
-      index: index,
-      selectedTabID: selectedTabID
-    )
-  }
-
   func recordSplitRight(
     tabID: WorkspaceTabID,
     sourceSlotID: PaneSlotID?,

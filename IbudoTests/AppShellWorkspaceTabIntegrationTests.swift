@@ -156,12 +156,8 @@ final class AppShellWorkspaceTabIntegrationTests: XCTestCase {
       workspaceTabStore: runtime.workspaceTabStore
     )
 
-    _ = projection.dispatchWorkspaceTabAction(
-      ActionRequest(id: "workspace_tab.create"),
-      focusedWindowID: "window-1"
-    ) { request, context in
-      runtime.actionDispatcher.dispatch(request, context: context)
-    }
+    _ = runtime.workspaceTabStore.createTab()
+    projection.refresh()
     XCTAssertEqual(projection.model.selectedTabID, "tab-2")
     XCTAssertEqual(projection.model.tabs.count, 2)
 
@@ -241,14 +237,15 @@ final class AppShellWorkspaceTabIntegrationTests: XCTestCase {
     )
     let initialRevision = projection.viewMenuAvailabilityRevision
 
+    _ = runtime.workspaceTabStore.createTab()
     _ = projection.dispatchWorkspaceTabAction(
-      ActionRequest(id: "workspace_tab.create"),
+      ActionRequest(id: "workspace_tab.select", payload: ["workspace_tab_id": .string("tab-1")]),
       focusedWindowID: "window-1"
     ) { request, context in
       runtime.actionDispatcher.dispatch(request, context: context)
     }
 
-    XCTAssertEqual(projection.model.selectedTabID, "tab-2")
+    XCTAssertEqual(projection.model.selectedTabID, "tab-1")
     XCTAssertGreaterThan(projection.viewMenuAvailabilityRevision, initialRevision)
   }
 
@@ -494,8 +491,10 @@ final class AppShellWorkspaceTabIntegrationTests: XCTestCase {
     else {
       return XCTFail("Expected workspace_tab.create in command palette results")
     }
+    _ = runtime.paneCreateServer
     runtime.commandPaletteController.moveSelection(createIndex)
     runtime.commandPaletteController.runSelected()
+    await runtime.commandPaletteController.waitForPendingDispatchForTesting()
 
     XCTAssertEqual(projection?.model.selectedTabID, "tab-2")
     XCTAssertEqual(projection?.model.tabs.count, 2)

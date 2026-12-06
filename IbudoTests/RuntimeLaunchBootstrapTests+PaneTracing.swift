@@ -253,20 +253,12 @@ extension RuntimeLaunchBootstrapTests {
       workspaceIDGenerator: .deterministic(prefix: "workspace")
     )
 
-    XCTAssertEqual(runtime.createWorkspace(name: "Feature"), .created("workspace-1"))
+    XCTAssertEqual(runtime.workspaceStore.createWorkspace(name: "Feature"), .created("workspace-1"))
     XCTAssertEqual(runtime.selectWorkspace(WorkspaceStore.defaultWorkspaceID), .selected("base"))
     XCTAssertEqual(runtime.selectWorkspace("workspace-1"), .selected("workspace-1"))
     XCTAssertEqual(
       runtime.workspaceStore.renameWorkspace("workspace-1", name: "Renamed"),
       .renamed("workspace-1"))
-    XCTAssertEqual(
-      runtime.deleteWorkspace(WorkspaceStore.defaultWorkspaceID),
-      .protectedDefault("base")
-    )
-    XCTAssertEqual(
-      runtime.deleteWorkspace("workspace-1"),
-      .deleted("workspace-1", selectedWorkspaceID: "base")
-    )
 
     let create = try Self.parseTraceObject(from: lines.lines, named: "workspace.lifecycle.create")
     let createAttributes = try XCTUnwrap(create["attributes"] as? [String: Any])
@@ -289,33 +281,5 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(renameAttributes["workspace.name"] as? String, "Renamed")
     XCTAssertEqual(renameAttributes["workspace.index"] as? Double, 2)
     XCTAssertEqual(renameAttributes["workspace.selected_tab_id"] as? String, "tab-2")
-
-    let deleteRequest = try Self.parseTraceObject(
-      from: lines.lines,
-      named: "workspace.lifecycle.delete_requested"
-    )
-    let deleteRequestAttributes = try XCTUnwrap(deleteRequest["attributes"] as? [String: Any])
-    XCTAssertEqual(deleteRequestAttributes["workspace.id"] as? String, "workspace-1")
-    XCTAssertEqual(deleteRequestAttributes["workspace.name"] as? String, "Renamed")
-    XCTAssertEqual(deleteRequestAttributes["workspace.index"] as? Double, 2)
-    XCTAssertEqual(deleteRequestAttributes["workspace.selected_tab_id"] as? String, "tab-2")
-
-    let deleteBlocked = try Self.parseTraceObject(
-      from: lines.lines,
-      named: "workspace.lifecycle.delete_blocked"
-    )
-    let deleteBlockedAttributes = try XCTUnwrap(deleteBlocked["attributes"] as? [String: Any])
-    XCTAssertEqual(deleteBlocked["status"] as? String, "failed")
-    XCTAssertEqual(deleteBlockedAttributes["workspace.id"] as? String, "base")
-    XCTAssertEqual(deleteBlockedAttributes["workspace.name"] as? String, "base")
-    XCTAssertEqual(deleteBlockedAttributes["diagnostic.code"] as? String, "protected_default")
-
-    let delete = try Self.parseTraceObject(from: lines.lines, named: "workspace.lifecycle.delete")
-    let deleteAttributes = try XCTUnwrap(delete["attributes"] as? [String: Any])
-    XCTAssertEqual(delete["status"] as? String, "succeeded")
-    XCTAssertEqual(deleteAttributes["workspace.id"] as? String, "workspace-1")
-    XCTAssertEqual(deleteAttributes["workspace.name"] as? String, "Renamed")
-    XCTAssertEqual(deleteAttributes["workspace.index"] as? Double, 2)
-    XCTAssertEqual(deleteAttributes["workspace.selected_tab_id"] as? String, "tab-2")
   }
 }

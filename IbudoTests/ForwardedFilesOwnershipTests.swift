@@ -190,8 +190,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     let path = root + "/README.md"
     let owner = FilesOwnerFixture(
       replies: [
-        .layout("remote", ServerSessionSnapshot(rows: rows), resetCounter: 0),
-        .mutation("new-tab"),
+        .layout("remote", ServerSessionSnapshot(rows: rows), resetCounter: 0)
       ],
       files: [path: "owner contents"])
     let viewer = FilesOwnerFixture(
@@ -199,7 +198,10 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
       files: [path: "viewer"])
     let (local, remote) = try await makeRuntime(
       viewer: viewer, owner: owner, methods: Self.fileMethods, liveLayout: true)
-    XCTAssertTrue(remote.sessionPersistenceCoordinator.replaysLayoutAction("workspace_tab.create"))
+    // The owner keeps answering reads with its latest layout, as the server does.
+    await owner.session.shareLayout(ServerSessionSnapshot(rows: rows), revision: "remote")
+    let server = remote.standInPaneCreateServer()
+    defer { withExtendedLifetime(server) {} }
     let invalidated = OSAllocatedUnfairLock(initialState: false)
     let filesOrigin = withObservationTracking {
       // The window captures the Files origin alongside the workspace switcher model.
@@ -213,12 +215,17 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
       context: local.activeActionContext(focusedWindowID: "main-window"),
       runtime: local.commandRoutingRuntime, source: "workspace_tab_strip")
     guard case .succeeded = created else { return XCTFail("Tab creation refused: \(created)") }
+    let firstTabID = remote.workspaceStore.selectedTabStore.selectedTabID
+    try await waitForFiles {
+      let tabs = remote.workspaceStore.selectedTabStore
+      return tabs.tabs.count == 2 && tabs.selectedTabID != firstTabID
+    }
     XCTAssertNotEqual(local.paletteWorkspaceIdentity, filesOrigin)
     _ = try XCTUnwrap(remote.selectedSurface())
     let paneID = try XCTUnwrap(remote.actionContext().selectedPane?.id)
-    try await waitForFiles { remote.sessionWriter.revision == "new-tab" }
-    let submissions = await owner.session.submissions
-    let committed = try XCTUnwrap(submissions.last { $0.method == "replace" }?.snapshot)
+    let committed = ServerSessionSnapshot(
+      rows: try SessionSnapshotProjection().snapshot(
+        from: remote.workspaceStore, selectedWindowID: "main-window", now: Date()))
     await owner.session.publishLayout(.layout(
       "new-tab", committed, resetCounter: 0, terminalMetadata: [paneID.rawValue: ["cwd": root]]))
     let result = local.actionDispatcher.dispatch(

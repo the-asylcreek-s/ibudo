@@ -2,7 +2,7 @@ import Foundation
 import IbudoCore
 import Testing
 
-@_spi(WorkspaceLifecycle) @testable import IbudoPaneRuntime
+@testable import IbudoPaneRuntime
 
 @MainActor
 extension WorkspaceStoreSwiftPMTests {

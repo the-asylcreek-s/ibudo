@@ -29,16 +29,17 @@ final class SessionPersistenceSQLiteInspectionTests: XCTestCase {
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
     XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
 
-    let create = ActionRequest(id: "workspace_tab.create")
-    let createResult = RuntimeLaunchBootstrap.dispatchWithTrace(
-      create,
+    // The server's batch adds the tab; the next durable action writes this Mac's rows.
+    _ = runtime.workspaceTabStore.createTab()
+    let next = ActionRequest(id: "workspace_tab.next")
+    let nextResult = RuntimeLaunchBootstrap.dispatchWithTrace(
+      next,
       context: runtime.currentActionContext(focusedWindowID: "window-1"),
       runtime: runtime.commandRoutingRuntime,
       source: "test"
     )
-    XCTAssertEqual(
-      createResult, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.create")))
-    observer(create, createResult)
+    XCTAssertEqual(nextResult, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.next")))
+    observer(next, nextResult)
     runtime.sessionPersistenceCoordinator?.flush(reason: "inspection")
 
     let summary = try await DatabaseSummaryStore(database: database).diagnostics(recoveryState: .opened)

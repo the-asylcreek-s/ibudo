@@ -114,9 +114,13 @@ enum StreamFixtures {
         }, updatedAt: new.updatedAt))
     typealias Delete = ServerSessionEvent.Delete
     let deletes =
-      gone(old.workspaceTabs, new.workspaceTabs, { $0.id }).map {
+      gone(old.workspaces, new.workspaces, { $0.id }).map { Delete(table: .workspaces, id: $0) }
+      + gone(old.workspaceTabs, new.workspaceTabs, { $0.id }).map {
         Delete(table: .workspaceTabs, id: $0)
       } + gone(old.paneTabs, new.paneTabs, { $0.id }).map { Delete(table: .paneTabs, id: $0) }
+      + gone(old.layoutSnapshots, new.layoutSnapshots, { $0.workspaceTabID }).map {
+        Delete(table: .layouts, id: $0)
+      }
     return ServerSessionEvent.Batch(
       sequence: sequence, sessionRevision: revision, upserts: upserts, deletes: deletes,
       reveal: reveal)

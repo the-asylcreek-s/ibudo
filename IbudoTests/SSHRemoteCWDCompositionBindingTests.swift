@@ -31,7 +31,7 @@ final class SSHRemoteCWDCompositionBindingTests: XCTestCase {
     }
     defer { observation.cancel() }
     let first = try replaceSelectedPaneWithSSH(in: runtime, host: "first.example")
-    XCTAssertEqual(runtime.createWorkspace(name: "Second"), .created("workspace-1"))
+    XCTAssertEqual(runtime.workspaceStore.createWorkspace(name: "Second"), .created("workspace-1"))
     let second = try replaceSelectedPaneWithSSH(in: runtime, host: "second.example")
     runtime.refreshSSHProfilePaneProjection()
     profileRuntime.publishPaneProjection([])

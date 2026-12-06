@@ -11,7 +11,7 @@ import XCTest
 @testable import IbudoAppShell
 
 extension RuntimeLaunchBootstrapTests {
-  func testRuntimeRetainsWorkspaceTabStoreAndDispatchesWorkspaceTabActions() throws {
+  func testRuntimeRetainsWorkspaceTabStoreAndDispatchesWorkspaceTabActions() async throws {
     let database = try Self.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
@@ -21,17 +21,17 @@ extension RuntimeLaunchBootstrapTests {
       workspaceTabIDGenerator: .deterministic(prefix: "tab")
     )
 
-    let result = runtime.actionDispatcher.dispatch(
+    let result = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.workspaceTabStore.actionContext(focusedWindowID: "window-1")
     )
 
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.create")))
+    assertSucceeded(result)
     XCTAssertEqual(runtime.workspaceTabStore.tabs.map(\.id), ["tab-1", "tab-2"])
     XCTAssertEqual(runtime.workspaceTabStore.selectedTabID, "tab-2")
   }
 
-  func testWorkspaceTabCreateClaimsNewTerminalKeyboardOwner() throws {
+  func testWorkspaceTabCreateClaimsNewTerminalKeyboardOwner() async throws {
     let lines = InMemoryTraceLineSink()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
@@ -41,12 +41,12 @@ extension RuntimeLaunchBootstrapTests {
       workspaceTabIDGenerator: .deterministic(prefix: "tab")
     )
 
-    let result = runtime.actionDispatcher.dispatch(
+    let result = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
 
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.create")))
+    assertSucceeded(result)
     XCTAssertEqual(runtime.workspaceTabStore.selectedTabID, "tab-2")
     XCTAssertEqual(
       runtime.currentActionContext(focusedWindowID: "window-1").keyboardOwnerPane?.id,
@@ -63,7 +63,7 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(attributes["pane.focused.id"] as? String, "pane-2")
   }
 
-  func testWorkspaceTabCreateFromNativeInputContextClaimsNewTerminalKeyboardOwner() throws {
+  func testWorkspaceTabCreateFromNativeInputContextClaimsNewTerminalKeyboardOwner() async throws {
     let lines = InMemoryTraceLineSink()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
@@ -75,12 +75,12 @@ extension RuntimeLaunchBootstrapTests {
     var nativeInputContext = runtime.currentActionContext(focusedWindowID: "window-1")
     nativeInputContext.keyboardOwnerPane = nil
 
-    let result = runtime.actionDispatcher.dispatch(
+    let result = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: nativeInputContext
     )
 
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.create")))
+    assertSucceeded(result)
     XCTAssertEqual(
       runtime.currentActionContext(focusedWindowID: "window-1").keyboardOwnerPane?.id,
       "pane-2"
@@ -206,7 +206,7 @@ extension RuntimeLaunchBootstrapTests {
     )
   }
 
-  func testWorkspaceTabCreateMutatesSelectedWorkspaceOnly() throws {
+  func testWorkspaceTabCreateMutatesSelectedWorkspaceOnly() async throws {
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: Self.migratedDatabase(),
@@ -219,12 +219,12 @@ extension RuntimeLaunchBootstrapTests {
     _ = runtime.workspaceStore.createWorkspace(name: "Feature")
     let selectedStore = runtime.selectedWorkspaceTabStore
 
-    let result = runtime.actionDispatcher.dispatch(
+    let result = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
 
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.create")))
+    assertSucceeded(result)
     XCTAssertEqual(hiddenStore.tabs.map(\.id), ["tab-1"])
     XCTAssertEqual(selectedStore.tabs.map(\.id), ["tab-2", "tab-3"])
     XCTAssertEqual(selectedStore.selectedTabID, "tab-3")
@@ -242,7 +242,7 @@ extension RuntimeLaunchBootstrapTests {
       workspaceTabIDGenerator: .deterministic(prefix: "tab"),
       workspaceIDGenerator: .deterministic(prefix: "workspace")
     )
-    _ = runtime.createWorkspace(name: "Feature")
+    _ = runtime.workspaceStore.createWorkspace(name: "Feature")
 
     runtime.sessionPersistenceCoordinator?.writeNow(reason: "window.metadata")
 
@@ -308,7 +308,7 @@ extension RuntimeLaunchBootstrapTests {
         ))
     )
 
-    _ = runtime.createWorkspace(name: "Feature")
+    _ = runtime.workspaceStore.createWorkspace(name: "Feature")
     XCTAssertEqual(
       runtime.actionDispatcher.availability(
         ActionRequest(id: "workspace.next"),

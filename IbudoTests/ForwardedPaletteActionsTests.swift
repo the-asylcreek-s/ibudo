@@ -426,9 +426,9 @@ extension ForwardedFilesOwnershipTests {
         ForwardedWorkspacePanels.snippetReadMethods),
       remoteAdapter: adapter)
     let firstTab = try XCTUnwrap(graph.actionContext().workspaceTab?.id)
-    XCTAssertEqual(
-      graph.dispatch(ActionRequest(id: "workspace_tab.create")),
-      .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.create")))
+    let server = graph.standInPaneCreateServer()
+    assertSucceeded(try await graph.dispatchAsync(ActionRequest(id: "workspace_tab.create")))
+    withExtendedLifetime(server) {}
     let secondTab = try XCTUnwrap(graph.actionContext().workspaceTab?.id)
     XCTAssertNotEqual(firstTab, secondTab)
     func selectTab(_ id: WorkspaceTabID) {

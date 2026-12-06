@@ -6,7 +6,7 @@ import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoDiffRuntime
-@_spi(WorkspaceLifecycle) @_spi(TerminalContextProviderWriters) import IbudoPaneRuntime
+@_spi(TerminalContextProviderWriters) import IbudoPaneRuntime
 import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
@@ -86,17 +86,6 @@ final class PaneKeyboardFocusState {
     }
     return owner?.paneID
   }
-}
-
-enum WorkspaceDeletionRuntimeResult: Equatable {
-  case alreadyClosing
-  case closeInProgress
-  case deleted(WorkspaceID, selectedWorkspaceID: WorkspaceID)
-  case protectedDefault(WorkspaceID)
-  case notFound(WorkspaceID)
-  case stalePlan(WorkspaceID)
-  case requiresConfirmation(ActionConfirmationPrompt)
-  case failed(TerminalRuntimeFailure)
 }
 
 @MainActor

@@ -97,7 +97,7 @@ final class ActivityDiagnosticsOwnerTests: XCTestCase {
 
   func testRuntimeReadsAllWorkspacesWithoutStartingPorts() async throws {
     let runtime = try RuntimeLaunchBootstrapTests.runtime()
-    _ = runtime.createWorkspace(name: "PRIVATE_SENTINEL")
+    _ = runtime.workspaceStore.createWorkspace(name: "PRIVATE_SENTINEL")
     let before = await runtime.localPortDiscoveryStore.snapshot()
     let snapshot = await runtime.activityDiagnostics.read()
     XCTAssertEqual(snapshot.services.workspaceCount, runtime.workspaceStore.workspaces.count)

@@ -28,7 +28,8 @@ final class IbudoAppDispatchSupportSessionPersistenceTests: XCTestCase {
       },
       makeSessionPersistenceDispatchObserver { runtime }
     )
-    let request = ActionRequest(id: "workspace_tab.create")
+    _ = runtime.workspaceTabStore.createTab()
+    let request = ActionRequest(id: "workspace_tab.next")
 
     let result = runtime.commandRoutingRuntime.dispatchSuppressingActionMediatedObservations(
       request
@@ -57,7 +58,8 @@ final class IbudoAppDispatchSupportSessionPersistenceTests: XCTestCase {
       sessionPersistenceScheduler: TestSessionPersistenceScheduler(),
       workspaceTabIDGenerator: .deterministic(prefix: "tab")
     )
-    let request = ActionRequest(id: "workspace_tab.create")
+    _ = runtime.workspaceTabStore.createTab()
+    let request = ActionRequest(id: "workspace_tab.next")
     let result = runtime.commandRoutingRuntime.dispatchSuppressingActionMediatedObservations(
       request
     ) {
@@ -106,18 +108,21 @@ final class IbudoAppDispatchSupportSessionPersistenceTests: XCTestCase {
 
   func testCommandPaletteDurableDispatchWritesExactlyOnce() async throws {
     let harness = try Self.runtimeHarness()
+    _ = harness.runtime.workspaceTabStore.createTab()
+    harness.traceLines.removeAll()
 
     harness.runtime.commandPaletteController.open(
-      context: ActionContextSnapshot(focusedWindowID: "window-1"))
-    harness.runtime.commandPaletteController.updateQuery("workspace_tab.create")
+      context: harness.runtime.currentActionContext(focusedWindowID: "window-1"))
+    harness.runtime.commandPaletteController.updateQuery("workspace_tab.next")
     await harness.runtime.commandPaletteController.waitForPendingSearchForTesting()
-    let createIndex = try XCTUnwrap(
+    let nextIndex = try XCTUnwrap(
       harness.runtime.commandPaletteController.flatRows.firstIndex {
-        $0.primaryAction.actionID == "workspace_tab.create"
+        $0.primaryAction.actionID == "workspace_tab.next"
       }
     )
-    harness.runtime.commandPaletteController.moveSelection(createIndex)
+    harness.runtime.commandPaletteController.moveSelection(nextIndex)
     harness.runtime.commandPaletteController.runSelected()
+    await harness.runtime.commandPaletteController.waitForPendingDispatchForTesting()
 
     XCTAssertEqual(harness.traceLines.records(named: "storage.session.write").count, 1)
     XCTAssertEqual(harness.traceLines.records(named: "storage.session.write_skipped").count, 0)
@@ -126,12 +131,12 @@ final class IbudoAppDispatchSupportSessionPersistenceTests: XCTestCase {
   }
 
   func testShortcutDispatchWritesOnceAndSkipsActionMediatedObservation() throws {
-    let harness = try Self.commandRoutingHarness(actionID: "workspace_tab.create")
-    let event = Self.keyEvent(characters: "t", modifierFlags: [.command], keyCode: 17)
+    let harness = try Self.commandRoutingHarness(actionID: "workspace_tab.next")
+    let event = Self.keyEvent(characters: "\t", modifierFlags: [.control], keyCode: 48)
 
     _ = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
       event: event,
-      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("cmd-t"), isTextInput: false),
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("ctrl-tab"), isTextInput: false),
       runtime: harness.commandRoutingRuntime,
       routeContext: ShortcutRouteContext(
         activeContexts: [.workspace],
@@ -287,26 +292,6 @@ final class IbudoAppDispatchSupportSessionPersistenceTests: XCTestCase {
     )
   }
 
-  func testInstalledNativeTabCreateDispatchWritesExactlyOnce() throws {
-    let harness = try Self.runtimeHarness()
-    let dispatcher = NativeWorkspaceTabCreateDispatcher()
-    installNativeTabCreateDispatch(
-      dispatcher: dispatcher,
-      runtime: harness.runtime,
-      lifecycleRecorder: RecordingLifecycleRecorder(),
-      postDispatchObserver: { request, result in
-        observeRuntimePostDispatch(runtime: harness.runtime, request: request, result: result)
-      }
-    )
-
-    dispatcher.requestCreate()
-
-    XCTAssertEqual(harness.traceLines.records(named: "storage.session.write").count, 1)
-    XCTAssertEqual(harness.traceLines.records(named: "storage.session.write_skipped").count, 0)
-    XCTAssertEqual(
-      try SessionStore(database: harness.database).currentSessionRows().workspaceTabs.count, 2)
-  }
-
   func testTerminalActionAvailabilityUsesSelectedWorkspaceContextOnly() throws {
     let harness = try Self.runtimeHarness()
     let hiddenStore = harness.runtime.selectedWorkspaceTabStore
@@ -342,7 +327,7 @@ final class IbudoAppDispatchSupportSessionPersistenceTests: XCTestCase {
     )
   }
 
-  func testWorkspaceActionsWriteDurableSessionRowsOnceAfterSuccess() throws {
+  func testWorkspaceNavigationWritesDurableSessionRowsOnceAfterSuccess() throws {
     let harness = try Self.runtimeHarness()
     let observer = try XCTUnwrap(harness.runtime.postDispatchObserver)
 
@@ -359,27 +344,19 @@ final class IbudoAppDispatchSupportSessionPersistenceTests: XCTestCase {
       return result
     }
 
-    dispatch(ActionRequest(id: "workspace.create", payload: ["name": .string("Feature")]))
+    _ = harness.runtime.workspaceStore.createWorkspace(name: "Feature")
     let createdWorkspaceID = try XCTUnwrap(
       harness.runtime.workspaceStore.workspaces.last?.id.rawValue
     )
-    XCTAssertEqual(harness.traceLines.records(named: "storage.session.write").count, 1)
-    XCTAssertEqual(
-      try SessionStore(database: harness.database).currentSessionRows().workspaces.map(\.id),
-      ["base", createdWorkspaceID]
-    )
+    harness.traceLines.removeAll()
     dispatch(ActionRequest(id: "workspace.select", payload: ["workspace_id": .string("base")]))
     dispatch(ActionRequest(id: "workspace.next"))
     dispatch(ActionRequest(id: "workspace.previous"))
-    dispatch(
-      ActionRequest(id: "workspace.delete", payload: ["workspace_id": .string(createdWorkspaceID)])
-    )
 
-    XCTAssertEqual(harness.traceLines.records(named: "storage.session.write").count, 5)
+    XCTAssertEqual(harness.traceLines.records(named: "storage.session.write").count, 3)
     let rows = try SessionStore(database: harness.database).currentSessionRows()
     XCTAssertEqual(rows.windows.map(\.selectedWorkspaceID), ["base"])
-    XCTAssertEqual(rows.workspaces.map(\.id), ["base"])
-    XCTAssertEqual(rows.workspaceTabs.map(\.workspaceID), ["base"])
+    XCTAssertEqual(rows.workspaces.map(\.id), ["base", createdWorkspaceID])
   }
 
   private func assertPaneMutationWritesOnce(
@@ -564,14 +541,6 @@ private struct PersistenceCommandRoutingHarness {
   let commandRoutingRuntime: CommandRoutingRuntime
   let postDispatchObserver: ActionPostDispatchObserver
   let traceLines: TraceLineSink
-}
-
-private final class RecordingLifecycleRecorder: AppLifecycleRecording {
-  private(set) var events: [LifecycleEvent] = []
-
-  func record(_ event: LifecycleEvent) {
-    events.append(event)
-  }
 }
 
 extension TraceLineSink {
