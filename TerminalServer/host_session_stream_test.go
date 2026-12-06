@@ -381,6 +381,15 @@ func TestSessionStreamMetadataFrame(t *testing.T) {
 	if frame := c.expect("session.metadata"); !strings.Contains(frame.raw, `"terminalMetadata":{}`) {
 		t.Fatal(frame.raw)
 	}
+
+	// An ssh connection change alters the map without a session write and still wakes the stream.
+	s.mu.Lock()
+	s.terminalMetadata = map[string]terminalMetadata{"p1": {CWD: "/var", Title: "ssh"}}
+	s.mu.Unlock()
+	s.host.invalidate(hostDomainSSHConnections)
+	if frame := c.expect("session.metadata"); frame.TerminalMetadata["p1"].CWD != "/var" {
+		t.Fatal(frame.raw)
+	}
 }
 
 // A resumed client may hold metadata from its earlier connection, so the first
