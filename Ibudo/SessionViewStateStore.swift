@@ -9,6 +9,12 @@ final class SessionViewStateStore {
   private let logger = Logger(subsystem: "com.ibudo.app", category: "SessionViewState")
   private var state = SessionViewState()
   private var imported = false
+  private var readLiveState: (@MainActor () throws -> SessionViewState)?
+  private var scheduler: SessionPersistenceScheduling?
+  private var pendingSave: SessionPersistenceScheduledWork?
+  private var saveRevision = 0
+  private var dirty = false
+  private var paused = false
 
   var hasDurableImport: Bool {
     var isDirectory: ObjCBool = false
@@ -38,7 +44,7 @@ final class SessionViewStateStore {
         imported = true
         return overlaid
       } catch {
-        logger.warning("Could not restore local session view state: \(error)")
+        logger.warning("session_view_state_overlay_failed")
       }
     }
 
@@ -48,15 +54,68 @@ final class SessionViewStateStore {
     return rows
   }
 
-  func capture(_ rows: SessionRowSnapshot) {
-    guard imported else { return }
-    state = SessionViewStateRows.extract(rows)
-    _ = persist()
+  func bind(
+    scheduler: SessionPersistenceScheduling,
+    readLiveState: @escaping @MainActor () throws -> SessionViewState
+  ) {
+    self.scheduler = scheduler
+    self.readLiveState = readLiveState
+  }
+
+  func markDirty() {
+    guard !paused, let scheduler else { return }
+    dirty = true
+    cancelPendingSave()
+    let revision = saveRevision
+    pendingSave = scheduler.schedule(after: 0.05) { [weak self] in
+      guard let self, saveRevision == revision else { return }
+      pendingSave = nil
+      flush()
+    }
+  }
+
+  func flush() {
+    cancelPendingSave()
+    guard dirty, !paused, let readLiveState else { return }
+    do {
+      state = try readLiveState()
+      if persist() {
+        imported = true
+        dirty = false
+      }
+    } catch {
+      logger.warning("session_view_state_projection_failed")
+    }
+  }
+
+  func pauseForReset() {
+    paused = true
+    cancelPendingSave()
+  }
+
+  func resumeAfterReset() {
+    paused = false
+    if dirty { markDirty() }
   }
 
   func clearAfterReset() {
+    cancelPendingSave()
+    dirty = false
     state = SessionViewState()
-    persist()
+    imported = persist()
+  }
+
+  func retire() {
+    cancelPendingSave()
+    readLiveState = nil
+    scheduler = nil
+    dirty = false
+  }
+
+  private func cancelPendingSave() {
+    saveRevision += 1
+    pendingSave?.cancel()
+    pendingSave = nil
   }
 
   private func read() -> SessionViewState? {
@@ -67,7 +126,7 @@ final class SessionViewStateStore {
     } catch CocoaError.fileReadNoSuchFile {
       return nil
     } catch {
-      logger.warning("Could not read local session view state: \(error)")
+      logger.warning("session_view_state_read_failed")
       return nil
     }
   }
@@ -83,7 +142,7 @@ final class SessionViewStateStore {
       try encoder.encode(state).write(to: fileURL, options: .atomic)
       return true
     } catch {
-      logger.warning("Could not save local session view state: \(error)")
+      logger.warning("session_view_state_write_failed")
       return false
     }
   }

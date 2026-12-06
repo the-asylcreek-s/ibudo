@@ -26,7 +26,7 @@ final class ServerSessionPersistence {
 
   let service: ServerSessionService
   private let owner: Owner
-  private let viewState: SessionViewStateStore?
+  let viewState: SessionViewStateStore?
   private let readAfterReset: (@MainActor () async throws -> ServerServiceResult<ServerSessionService.ReadResult>)?
   private(set) var revision: String
   // Runtime captures can normalize rows on restore. Compare incoming reads to the committed rows.
@@ -184,7 +184,7 @@ final class ServerSessionPersistence {
         try await terminateUncommittedTerminal(id)
       } catch {
         Logger(subsystem: "com.ibudo.app", category: "SessionPersistence")
-          .warning("Could not clean up an uncommitted terminal: \(String(describing: error), privacy: .private)")
+          .warning("session_uncommitted_terminal_cleanup_failed")
       }
     }
   }
@@ -198,8 +198,6 @@ final class ServerSessionPersistence {
       complete(.failure(CancellationError()))
       return false
     }
-    // A suspended forwarded graph can still capture its viewer’s selection and focus.
-    viewState?.capture(snapshot)
     guard !suspended else {
       complete(.failure(ServerServiceError.disconnected))
       return false
@@ -418,9 +416,9 @@ final class ServerSessionPersistence {
       let stripped = (try? SessionViewStateRows.stripped(nextRows)) ?? nextRows
       if let captured = coordinator.captureSnapshot(reason: "observed_layout") {
         seedSharedBaseline(captured, layoutStateFrom: stripped)
-        captureViewerState(captured)
       }
       if !result.panes.inserted.isEmpty { applyMetadata(terminalMetadata) }
+      coordinator.markViewStateDirty()
       return .proceed
     }
   }
@@ -448,10 +446,6 @@ final class ServerSessionPersistence {
     }
     binding.applier.mirror = mirror
     streamSyncedInstallCount = layoutInstallCount
-  }
-
-  func captureViewerState(_ snapshot: SessionRowSnapshot) {
-    viewState?.capture(snapshot)
   }
 
   private func startWorker() {
@@ -515,7 +509,11 @@ final class ServerSessionPersistence {
       throw ServerServiceError.remote(code: "busy", message: "The layout is busy.")
     }
     resetting = true
-    defer { resetting = false }
+    viewState?.pauseForReset()
+    defer {
+      viewState?.resumeAfterReset()
+      resetting = false
+    }
 
     // Only a mutation already in flight may finish ahead of this explicit reset.
     discardPending(CancellationError())

@@ -454,6 +454,10 @@ final class IbudoAppLaunch {
       onSessionLayoutChanged: {
         initializedRuntime.recordObservedSessionLayoutMutation(reason: "pane.layout.geometry")
       },
+      onSessionStructureChanged: {
+        initializedRuntime.recordObservedSessionLayoutMutation(
+          reason: "pane.layout.structure", changesStructure: true)
+      },
       onSessionFocusChanged: {
         initializedRuntime.recordObservedSessionFocusMutation(reason: "pane.focus")
       },
@@ -595,9 +599,10 @@ final class IbudoAppLaunch {
     }
     appDelegate.onMainWindowMetadataChanged = { window in
       windowMetadataCache.recordObservedWindow(window)
-      guard remoteServers.activeGraph == nil else { return }
-      initializedRuntime.sessionPersistenceCoordinator?
-        .scheduleDebouncedWrite(reason: "window.metadata")
+      // The window belongs to this Mac whichever workspace it shows, and launch restores it
+      // from the local graph's view state.
+      initializedRuntime.sessionPersistenceCoordinator?.recordLocalViewMutation(
+        reason: "window.metadata")
     }
     self.workspaceTabActionContextProjection = workspaceTabActionContextProjection
   }

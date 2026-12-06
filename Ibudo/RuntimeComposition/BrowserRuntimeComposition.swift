@@ -465,7 +465,7 @@ enum BrowserRuntimeComposition {
       surfaceRegistry.refreshViewMenuAvailability()
     }
     if urlChanged {
-      persistence?.scheduleDebouncedWrite(reason: "browser.url")
+      persistence?.recordLocalViewMutation(reason: "browser.url")
     }
   }
 

@@ -430,6 +430,10 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     XCTAssertEqual(pane.id, duplicate.id)
 
     try await attach(pane.id, adapter: adapter, socket: socket, count: 1)
+    // The stand-in appends through the native surface, which still debounces a structural write.
+    try await wait("fixture SSH pane replacement") {
+      await owner.layout.submissions.contains { $0.method == "replace" }
+    }
     let submissions = await owner.layout.submissions
     let savedPayloads = submissions.compactMap { submission in
       submission.snapshot?.paneTabs.first { $0.id == pane.id.rawValue }?.payload

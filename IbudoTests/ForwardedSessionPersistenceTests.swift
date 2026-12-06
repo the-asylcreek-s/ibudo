@@ -211,7 +211,7 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
     return try JSONDecoder().decode(RemoteServersSnapshot.self, from: data)
   }
 
-  func testOfflineDropsPendingWriteAndConflictReloadsWithoutLosingViewCapture() async throws {
+  func testOfflineDropsPendingWriteAndConflictReloadsWithoutLosingViewState() async throws {
     let rows = try SessionRestoreFixture.validTwoTabRows()
     let snapshot = ServerSessionSnapshot(rows: rows)
     let previous = SessionPersistenceTransport(
@@ -274,7 +274,10 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
       id: window.id, selectedWorkspaceID: window.selectedWorkspaceID,
       payload: String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self),
       updatedAt: window.updatedAt)
-    XCTAssertFalse(conflict.enqueue(selection) { _ in })
+    let scheduler = TestSessionPersistenceScheduler()
+    viewState.bind(scheduler: scheduler) { SessionViewStateRows.extract(selection) }
+    viewState.markDirty()
+    scheduler.runScheduled()
     let reloaded = try await XCTUnwrap(reload).value
     XCTAssertEqual(reloaded.revision, "after-conflict")
     let reopened = SessionViewStateStore(root: root, serverID: "host").load(rows)

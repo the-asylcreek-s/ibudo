@@ -140,6 +140,16 @@ final class SessionPersistenceCoordinator {
     self.now = now
     applyingRestore = startsApplyingRestore
     preservingStartupRows = startsPreservingStartupRows
+    serverSessionPersistence?.viewState?.bind(scheduler: scheduler) { [weak self] in
+      guard let self else { throw CancellationError() }
+      let rows = try projectRows(from: writeSnapshotProvider())
+      var state = SessionViewStateRows.extract(rows)
+      if let windowID = rows.windows.first?.id {
+        state.windows[windowID]?.legacySelectedTabID =
+          state.workspaces[WorkspaceStore.defaultWorkspaceID.rawValue]?.selectedTabID
+      }
+      return state
+    }
   }
 
   convenience init(
@@ -210,12 +220,29 @@ final class SessionPersistenceCoordinator {
     guard isDurableSessionAction(receipt.actionID) else {
       return
     }
+    if serverSessionPersistence != nil {
+      markViewStateDirty()
+      return
+    }
     let reason = request.id.rawValue
     switch writeDurableReplacement(reason: reason) {
     case .wroteReplacement:
       cancelPendingDebouncedWrite(supersededBy: request.id.rawValue)
     case .skippedNonBaseSnapshot, .skipped:
       break
+    }
+  }
+
+  func markViewStateDirty() {
+    guard !applyingRestore else { return }
+    serverSessionPersistence?.viewState?.markDirty()
+  }
+
+  func recordLocalViewMutation(reason: String) {
+    if serverSessionPersistence == nil {
+      scheduleDebouncedWrite(reason: reason)
+    } else {
+      markViewStateDirty()
     }
   }
 
@@ -305,6 +332,7 @@ final class SessionPersistenceCoordinator {
   }
 
   func flushForAppTermination() {
+    serverSessionPersistence?.viewState?.flush()
     flush(reason: "app_termination")
   }
 
@@ -328,13 +356,13 @@ final class SessionPersistenceCoordinator {
     do {
       try await serverSessionPersistence?.finishSaving()
     } catch {
-      traceWriteFailure(reason: "app_termination", error: error)
+      traceWriteFailure(reason: "app_termination")
     }
   }
 
   func failObservedLayout(_ error: Error) {
     serverSessionPersistence?.fail(error)
-    traceWriteFailure(reason: "observe_layout", error: error)
+    traceWriteFailure(reason: "observe_layout")
   }
 
   func beginApplyingRestore() {
@@ -403,21 +431,26 @@ final class SessionPersistenceCoordinator {
   private func recordResetSuccess() {
     finishStartupPreservation()
     suppressingGenericWritesAfterReset = true
-    traceReset(status: .succeeded, diagnosticCode: "session_restore_reset_succeeded", error: nil)
+    traceReset(status: .succeeded, diagnosticCode: "session_restore_reset_succeeded")
     recordResetActivity(status: .succeeded, error: nil)
   }
 
   private func recordResetFailure(_ error: Error) {
-    traceReset(status: .failed, diagnosticCode: "session_restore_reset_failed", error: error)
+    traceReset(status: .failed, diagnosticCode: "session_restore_reset_failed")
     recordResetActivity(status: .failed, error: error)
   }
 
-  func recordObservedLayoutMutation(reason: String) {
+  func recordObservedLayoutMutation(reason: String, changesStructure: Bool = false) {
     guard suppressedObservationActionIDs.isEmpty else {
       traceSkip(reason: reason, diagnosticCode: "action_mediated_observation")
       return
     }
-    scheduleDebouncedWrite(reason: reason)
+    if changesStructure {
+      markViewStateDirty()
+      scheduleDebouncedWrite(reason: reason)
+    } else {
+      recordLocalViewMutation(reason: reason)
+    }
   }
 
   func recordObservedFocusMutation(reason: String) {
@@ -425,7 +458,11 @@ final class SessionPersistenceCoordinator {
       traceSkip(reason: reason, diagnosticCode: "action_mediated_observation")
       return
     }
-    writeNow(reason: reason)
+    if serverSessionPersistence == nil {
+      writeNow(reason: reason)
+    } else {
+      markViewStateDirty()
+    }
   }
 
   func withActionMediatedObservationSuppression<Result>(
@@ -449,6 +486,13 @@ final class SessionPersistenceCoordinator {
     }
     for id in notification.removedTerminalPaneIDs {
       serverSessionPersistence?.recordOrdinaryRemoval(id)
+    }
+    if serverSessionPersistence != nil {
+      markViewStateDirty()
+      if notification.removedTerminalPaneIDs.isEmpty,
+        isDurableSessionAction(receipt.actionID)
+          || receipt.actionID == "workspace_tab.show_snippets_sidebar"
+      { return }
     }
     switch writeDurableReplacement(reason: notification.workspaceTabAction.id.rawValue) {
     case .wroteReplacement:
@@ -547,26 +591,32 @@ final class SessionPersistenceCoordinator {
       return nil
     }
     do {
-      let context = windowMetadataProvider()
-      if let workspaceStore = writeSnapshot.workspaceStore {
-        return try projection.snapshot(
-          from: workspaceStore,
-          selectedWindowID: context.windowID,
-          windowMetadata: context.metadata,
-          now: now()
-        )
-      }
+      return try projectRows(from: writeSnapshot)
+    } catch {
+      traceWriteFailure(reason: reason)
+      serverSessionPersistence?.fail(error)
+      return nil
+    }
+  }
+
+  private func projectRows(
+    from writeSnapshot: SessionPersistenceWriteSnapshot
+  ) throws -> SessionRowSnapshot {
+    let context = windowMetadataProvider()
+    if let workspaceStore = writeSnapshot.workspaceStore {
       return try projection.snapshot(
-        from: writeSnapshot.workspaceTabStore,
+        from: workspaceStore,
         selectedWindowID: context.windowID,
         windowMetadata: context.metadata,
         now: now()
       )
-    } catch {
-      traceWriteFailure(reason: reason, error: error)
-      serverSessionPersistence?.fail(error)
-      return nil
     }
+    return try projection.snapshot(
+      from: writeSnapshot.workspaceTabStore,
+      selectedWindowID: context.windowID,
+      windowMetadata: context.metadata,
+      now: now()
+    )
   }
 
   @discardableResult
@@ -580,8 +630,8 @@ final class SessionPersistenceCoordinator {
         switch result {
         case .success:
           self?.traceWriteSuccess(reason: reason, snapshot: snapshot, startedAt: startedAt)
-        case .failure(let error):
-          self?.traceWriteFailure(reason: reason, error: error, startedAt: startedAt)
+        case .failure:
+          self?.traceWriteFailure(reason: reason, startedAt: startedAt)
         }
         complete?(result)
       }
@@ -592,7 +642,7 @@ final class SessionPersistenceCoordinator {
       traceWriteSuccess(reason: reason, snapshot: snapshot, startedAt: startedAt)
       return true
     } catch {
-      traceWriteFailure(reason: reason, error: error, startedAt: startedAt)
+      traceWriteFailure(reason: reason, startedAt: startedAt)
       return false
     }
   }
@@ -621,7 +671,7 @@ final class SessionPersistenceCoordinator {
     )
   }
 
-  private func traceWriteFailure(reason: String, error: Error, startedAt: Date = Date()) {
+  private func traceWriteFailure(reason: String, startedAt: Date = Date()) {
     let span = runtimeTraceRecorder?.startSpan(
       name: "storage.session.write_failed",
       category: .storage,
@@ -634,7 +684,6 @@ final class SessionPersistenceCoordinator {
         "reason": .string(reason),
         "status": .string("failed"),
         "diagnostic.code": .string("session_write_failed"),
-        "failure.message": .string(LaunchFailureDetail.format(error)),
       ]
     )
   }
@@ -661,8 +710,7 @@ final class SessionPersistenceCoordinator {
 
   private func traceReset(
     status: RuntimeTraceStatus,
-    diagnosticCode: String,
-    error: Error?
+    diagnosticCode: String
   ) {
     let span = runtimeTraceRecorder?.startSpan(
       name: "storage.session.reset",
@@ -671,13 +719,10 @@ final class SessionPersistenceCoordinator {
         "diagnostic.code": .string(diagnosticCode)
       ]
     )
-    var attributes: [String: RuntimeTraceAttributeValue] = [
+    let attributes: [String: RuntimeTraceAttributeValue] = [
       "diagnostic.code": .string(diagnosticCode),
       "status": .string(status == .succeeded ? "succeeded" : "failed"),
     ]
-    if let error {
-      attributes["failure.message"] = .string(LaunchFailureDetail.format(error))
-    }
     span?.finish(status: status, attributes: attributes)
   }
 

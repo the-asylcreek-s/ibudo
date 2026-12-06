@@ -754,6 +754,7 @@ targets:
           - SessionPersistenceCoordinatorTests.swift
           - ServerSessionPersistenceTests.swift
           - ForwardedSessionPersistenceTests.swift
+          - LocalSessionViewStateSaverTests.swift
           - SessionStreamObserverTests.swift
           - SessionStreamObserverRevealTests.swift
           - SessionTitleOrderCommandTests.swift
@@ -1118,6 +1119,7 @@ targets:
       - IbudoTests/SessionPersistenceCoordinatorTests.swift
       - IbudoTests/ServerSessionPersistenceTests.swift
       - IbudoTests/ForwardedSessionPersistenceTests.swift
+      - IbudoTests/LocalSessionViewStateSaverTests.swift
       - IbudoTests/SessionStreamObserverTests.swift
       - IbudoTests/SessionStreamObserverRevealTests.swift
       - IbudoTests/SessionTitleOrderCommandTests.swift

@@ -157,7 +157,7 @@ final class ForwardedWorkspaceGraph {
     },
     selectedWorkspaceTabStoreProvider: { [workspaceStore] in workspaceStore.selectedTabStore },
     onSessionMetadataChanged: { [weak self] in
-      guard let self, servicesAvailable else { return }
+      guard let self, servicesAvailable, !sessionWriter.usesServerTerminalMetadata else { return }
       sessionPersistenceCoordinator.scheduleDebouncedWrite(reason: "terminal.metadata")
     },
     onProjectionInvalidated: { [weak self] in self?.refreshProjection() },
@@ -170,6 +170,7 @@ final class ForwardedWorkspaceGraph {
       surfaceRegistry.surface(for: tab)?.updatePaneContent(pane)
     })
 
+  private let sessionPersistenceScheduler: SessionPersistenceScheduling
   private(set) var actionRegistry: ActionRegistry
   private(set) lazy var sessionPersistenceCoordinator = SessionPersistenceCoordinator(
     sessionStore: nil, serverSessionPersistence: sessionWriter,
@@ -188,6 +189,7 @@ final class ForwardedWorkspaceGraph {
           frame: frame, isMiniaturized: restoredWindow?.isMiniaturized ?? false,
           isFullscreen: restoredWindow?.isFullscreen ?? false))
     },
+    scheduler: sessionPersistenceScheduler,
     runtimeTraceRecorder: trace, startsPreservingStartupRows: true)
 
   init(
@@ -199,9 +201,11 @@ final class ForwardedWorkspaceGraph {
     browserWebViewFactory: any BrowserWebViewFactory = WKBrowserWebViewFactory(),
     paneContentIDGenerator: PaneContentIDGenerator = .uuid(), serverConnection: ServerConnection? = nil,
     clientDatabase: AppDatabase? = nil, composerRemovalQueue: ComposerCommentRemovalQueue? = nil,
-    relay: LoopbackRelay? = nil, replacing previous: ForwardedWorkspaceGraph? = nil
+    relay: LoopbackRelay? = nil, replacing previous: ForwardedWorkspaceGraph? = nil,
+    sessionPersistenceScheduler: SessionPersistenceScheduling = SessionPersistenceDispatchScheduler()
   ) throws {
     self.composerRemovalQueue = composerRemovalQueue
+    self.sessionPersistenceScheduler = sessionPersistenceScheduler
     serverID = service.serverID
     self.handshake = handshake
     self.serverConnection = serverConnection
@@ -434,6 +438,7 @@ final class ForwardedWorkspaceGraph {
     else { return .unavailable(Self.offlineAction) }
 
     _ = store.selectPaneContent(paneID, in: tabID)
+    sessionPersistenceCoordinator.markViewStateDirty()
     let surface = surfaceRegistry.surface(for: tabID)
     if tab.focusState.selectedPaneContentID != paneID,
       let updatedTab = store.tabs.first(where: { $0.id == tabID })
@@ -559,12 +564,15 @@ final class ForwardedWorkspaceGraph {
         else {
           return .rejected(Self.unsupportedAction.diagnosticCode)
         }
+        let previous = store.tabs.first { $0.id == tabID }?.layoutState
         let result = store.applyBonsplitLayoutSnapshot(
           snapshot, to: tabID, appendingPaneContent: pane)
         if case .applied = result {
           if let pane, pane.kind == .terminal { terminalBootstrap.prepare(pane, in: tabID) }
           retryPendingTerminalNotifications()
-          sessionPersistenceCoordinator.recordObservedLayoutMutation(reason: "pane.layout.geometry")
+          sessionPersistenceCoordinator.recordObservedLayoutMutation(
+            reason: "pane.layout.geometry",
+            changesStructure: previous.map { snapshot.changesSharedStructure(from: $0) } ?? false)
         }
         return result
       },
@@ -606,6 +614,7 @@ final class ForwardedWorkspaceGraph {
 
   func suspend() {
     guard !suspended else { return }
+    sessionWriter.viewState?.flush()
     suspended = true
     observeComposerSelection()
     terminalMetadata.stopObservingNotifications()
@@ -615,13 +624,18 @@ final class ForwardedWorkspaceGraph {
     panels.setActive(false)
     files.invalidate()
     sessionWriter.suspendForwardedWrites()
-    // Resolve a pending capture before another graph loads this installation's view state.
     sessionPersistenceCoordinator.flush(reason: "remote_suspended")
+  }
+
+  func finishSavingForAppTermination() async {
+    await git?.commitDiffRestoreHints()
+    await sessionPersistenceCoordinator.finishSavingForAppTermination()
   }
 
   func retire() {
     guard !retired else { return }
     retired = true
+    sessionWriter.viewState?.retire()
     observeComposerSelection()
     terminalMetadata.stopObservingNotifications()
     tools.reconcile()

@@ -36,6 +36,7 @@ extension RemoteServersRuntimeTests {
     guard case .succeeded = first.dispatchSwitcherAction(.select(selection), confirmation: .none)
     else { return XCTFail("Remote workspace selection failed") }
     XCTAssertEqual(try savedDisplayServerID(root), displayRestoreOwner.serverID)
+    await first.finishWorkspaceSaving()
 
     let relaunched = try makeDisplayRestoreRuntime(root: root)
     XCTAssertTrue(relaunched.workspaceServices.isLocal)
@@ -47,7 +48,6 @@ extension RemoteServersRuntimeTests {
 
     relaunched.activateLocal()
     XCTAssertFalse(FileManager.default.fileExists(atPath: displayRestoreFile(root).path))
-    await first.finishWorkspaceSaving()
     await relaunched.finishWorkspaceSaving()
   }
 

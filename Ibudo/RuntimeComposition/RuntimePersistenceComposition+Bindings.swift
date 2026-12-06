@@ -203,7 +203,10 @@ extension RuntimePersistenceComposition {
           resolvedWorkspaceStore().selectedTabStore
         },
         onSessionMetadataChanged: {
-          persistenceSchedulingReference.coordinator?.scheduleDebouncedWrite(
+          guard let coordinator = persistenceSchedulingReference.coordinator,
+            !coordinator.usesServerTerminalMetadata
+          else { return }
+          coordinator.scheduleDebouncedWrite(
             reason: "terminal.metadata"
           )
         },

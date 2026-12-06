@@ -12,7 +12,8 @@ final class ServerSessionPersistenceTests: XCTestCase {
   func testWindowResizeDoesNotReplaceUnchangedLayout() async throws {
     let transport = SessionPersistenceTransport(replies: [.mutation("second")])
     let database = try StorageTestFixture.migratedDatabase()
-    let viewState = SessionViewStateStore(root: makeViewStateRoot(), serverID: transport.identity.serverID)
+    let root = makeViewStateRoot()
+    let viewState = SessionViewStateStore(root: root, serverID: transport.identity.serverID)
     let rows = try SessionRestoreFixture.validTwoTabRows()
     let plan = try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
       from: viewState.load(rows))
@@ -25,6 +26,7 @@ final class ServerSessionPersistenceTests: XCTestCase {
       sessionPersistenceScheduler: scheduler,
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingSessionRestoreTerminalAdapter() })
     var geometryCallbacks = 0
+    let coordinator = try XCTUnwrap(runtime.sessionPersistenceCoordinator)
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceStore.selectedTabStore,
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
@@ -36,6 +38,8 @@ final class ServerSessionPersistenceTests: XCTestCase {
     surface.controller.setContainerFrame(.init(x: 0, y: 0, width: 960, height: 640))
     surface.splitTabBar(surface.controller, didChangeGeometry: surface.controller.layoutSnapshot())
     XCTAssertEqual(geometryCallbacks, 0)
+    coordinator.recordObservedLayoutMutation(reason: "pane.layout.geometry")
+    XCTAssertFalse(coordinator.hasPendingDebouncedWrite)
     scheduler.runScheduled()
     try await writer.finishSaving()
     let submissions = await transport.submissions
@@ -256,10 +260,14 @@ final class ServerSessionPersistenceTests: XCTestCase {
 
     _ = store.selectedTabStore.selectTab(alternateTab)
     _ = store.selectWorkspace(feature)
-    let changed = try projection.snapshot(from: store, selectedWindowID: "window", now: Date())
     let writer = try makeWriter(transport, viewState: first)
     writer.seedSharedBaseline(legacy)
-    XCTAssertTrue(writer.enqueue(changed) { _ in })
+    let coordinator = SessionPersistenceCoordinator(
+      sessionStore: nil, serverSessionPersistence: writer,
+      writeSnapshotProvider: { .init(workspaceStore: store) },
+      actionRegistry: try ActionRegistry(descriptors: []), windowMetadataProvider: { .init(windowID: "window") })
+    coordinator.markViewStateDirty()
+    first.flush()
     try await writer.finishSaving()
     XCTAssertFalse(writer.failed)
     let submissions = await transport.submissions
@@ -322,18 +330,15 @@ final class ServerSessionPersistenceTests: XCTestCase {
     ]
     for (id, payload) in actions {
       assertDispatch(ActionRequest(id: id, payload: payload), to: runtime)
-      let saved = await coordinator.writeNowAndWait(reason: id.rawValue)
-      XCTAssertTrue(saved)
+      scheduler.runScheduled()
       let submissions = await transport.submissions
       XCTAssertTrue(submissions.isEmpty, "Unexpected shared replacement for \(id)")
     }
 
     let frame = SessionWindowFramePayloadV1(x: 50, y: 60, width: 1000, height: 800)
     metadata.frame = frame
-    coordinator.scheduleDebouncedWrite(reason: "window.metadata")
+    coordinator.recordLocalViewMutation(reason: "window.metadata")
     scheduler.runScheduled()
-    let saved = await coordinator.writeNowAndWait(reason: "window_metadata_barrier")
-    XCTAssertTrue(saved)
     let beforeRename = await transport.submissions
     XCTAssertTrue(beforeRename.isEmpty)
 

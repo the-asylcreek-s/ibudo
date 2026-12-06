@@ -72,9 +72,11 @@ final class SessionLifecycleRuntimeCoordinator {
 
   func recordObservedLayoutMutation(
     reason: String,
+    changesStructure: Bool,
     refreshActionContextProjection: @MainActor () -> Void
   ) {
-    sessionPersistenceCoordinator?.recordObservedLayoutMutation(reason: reason)
+    sessionPersistenceCoordinator?.recordObservedLayoutMutation(
+      reason: reason, changesStructure: changesStructure)
     refreshActionContextProjection()
     localControlRuntimeIdentity.recordContextMutation(from: workspaceStore)
   }
@@ -164,8 +166,10 @@ extension IbudoRuntime {
       store: activityEventStore, runtimeTraceRecorder: runtimeTraceRecorder)
   }
 
-  func recordObservedSessionLayoutMutation(reason: String) {
-    sessionLifecycleRuntimeCoordinator.recordObservedLayoutMutation(reason: reason) {
+  func recordObservedSessionLayoutMutation(reason: String, changesStructure: Bool = false) {
+    sessionLifecycleRuntimeCoordinator.recordObservedLayoutMutation(
+      reason: reason, changesStructure: changesStructure
+    ) {
       refreshActionContextProjection()
       refreshSSHProfilePaneProjection()
     }
