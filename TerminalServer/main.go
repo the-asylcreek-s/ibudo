@@ -42,6 +42,7 @@ type workspacePaneIdentity struct {
 type request struct {
 	Managed              *managedTerminalReference `json:"managed,omitempty"`
 	Service              *hostRequest              `json:"service,omitempty"`
+	Target               *relayTarget              `json:"target,omitempty"`
 	Op                   string                    `json:"op"`
 	Backend              string                    `json:"backend"`
 	TerminalID           string                    `json:"terminalID"`
@@ -920,6 +921,14 @@ func (s *server) handle(conn net.Conn) {
 				continue
 			}
 			s.serveHost(conn, scan, r.Service, len(scan.Bytes()))
+			return
+		}
+		if r.Op == "relay" {
+			if t != nil {
+				v.send(event{Type: "error", Message: "relay requires a fresh connection"})
+				continue
+			}
+			s.serveRelay(conn, r)
 			return
 		}
 		if r.Op == "list" {

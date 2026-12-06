@@ -218,7 +218,7 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 		}
 		if h.owner != nil {
 			info.Methods = append(info.Methods, hostUploadMethods...)
-			info.Methods = append(info.Methods, "files.paste.begin", "files.paste.finish")
+			info.Methods = append(info.Methods, "files.paste.begin", "files.paste.finish", "relay.open")
 			info.Methods = append(info.Methods, "tools.read", "tools.action")
 			info.Tools = discoverHostTools()
 		}
