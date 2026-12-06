@@ -438,6 +438,7 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
     let local = fixture.runtime
     let graph = try fixture.activateRemote()
     assertSuccess(graph.dispatch(ActionRequest(id: "workspace_tab.toggle_git_sidebar")))
+    let paneServer = graph.standInPaneCreateServer()
     let git = try XCTUnwrap(graph.git)
     let tabID: WorkspaceTabID = "tab-a"
     try await waitUntil {
@@ -463,9 +464,9 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
     XCTAssertFalse(support.provider.allowsViewerFiles)
     XCTAssertNil(support.provider.performFileAction(support.context, "owner.txt", .openPreview))
 
-    let preview = try XCTUnwrap(
-      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview })
+    let preview = try await openedPreview(in: graph.workspaceStore.selectedTabStore)
     XCTAssertEqual(preview.filePreviewContext?.location.local?.rootPath, "/repo")
+    XCTAssertEqual(paneServer.received.count, 1)
     try await waitUntil {
       guard case .text(let contents) = graph.files.previews.model(for: preview.id)?.content else {
         return false
@@ -478,7 +479,10 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
     XCTAssertTrue(sidebar.allowsOwnerFilePreview)
     XCTAssertFalse(sidebar.allowsViewerFiles)
     XCTAssertNil(sidebar.performFileAction(repo, "owner.txt", .openPreview))
-    XCTAssertEqual(graph.workspaceStore.selectedTabStore.selectedTab?.focusState.selectedPaneContentID, preview.id)
+    try await waitUntil {
+      paneServer.received.count == 2
+        && graph.workspaceStore.selectedTabStore.selectedTab?.focusState.selectedPaneContentID == preview.id
+    }
     let viewerReads = await fixture.local.fileRequests
     XCTAssertTrue(viewerReads.isEmpty)
     XCTAssertFalse(local.workspaceTabStore.selectedTab?.paneContents.contains { $0.kind == .filePreview } == true)
@@ -922,7 +926,7 @@ class ForwardedGitWorkspaceTestCase: XCTestCase {
     let session = SessionPersistenceTransport(
       replies: [.layout("remote", ServerSessionSnapshot(rows: rows)), .mutation("git")]
         + (ownerReportsDirectory ? [.mutation("directory")] : [])
-        + (ownerPreviewText == nil ? [] : [.mutation("preview")]),
+        + (ownerPreviewText == nil ? [] : [.mutation("preview-metadata")]),
       identity: owner)
     let remote = GitOwnerFixture(
       identity: owner, file: "owner.txt", session: session, advertisesGit: ownerAdvertisesGit,

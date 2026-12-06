@@ -59,8 +59,7 @@ extension ForwardedFilesOwnershipTests {
       ActionRequest(id: "file_preview.open", payload: ["path": .string("/repo/notes.txt")]),
       context: remote.actionContext())
     guard case .succeeded = opened else { throw Refused(detail: "Preview refused: \(opened)") }
-    let pane = try XCTUnwrap(
-      remote.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview })
+    let pane = try await openedPreview(in: remote.workspaceStore.selectedTabStore)
     try await waitForFiles { remote.files.previews.model(for: pane.id) != nil }
     let download = ActionRequest(
       id: "file_preview.download", payload: ["pane_id": .string(pane.id.rawValue)])

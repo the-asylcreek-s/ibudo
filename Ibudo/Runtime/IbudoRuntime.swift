@@ -55,6 +55,8 @@ final class IbudoRuntime {
   let remoteToolRevision = ObservedRevision()
   var localControlSocketPath: String?
   var openToolSSHPreview: (@MainActor (RemoteFileLocation, Int?, ActionContextSnapshot) -> FilePreviewActionResult)?
+  /// Stands in for the session stream's command channel in a runtime that has no server.
+  @ObservationIgnored var sessionCommandsForTesting: ServerSessionCommands?
   let localGraphID = UUID()
   var composerCommentObserver: ComposerCommentObserver?
 

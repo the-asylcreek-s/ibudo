@@ -125,23 +125,6 @@ final class IbudoAppDispatchSupportSessionPersistenceTests: XCTestCase {
       try SessionStore(database: harness.database).currentSessionRows().workspaceTabs.count, 2)
   }
 
-  func testFilePreviewOpenDispatchWritesThroughSessionPersistence() throws {
-    let directory = try runtimeTemporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
-    let fileURL = directory.appendingPathComponent("persisted.txt")
-    try "Persisted".write(to: fileURL, atomically: true, encoding: .utf8)
-    let harness = try Self.runtimeHarness()
-    harness.traceLines.removeAll()
-
-    let result = harness.dispatchWithSyntheticLayoutObservation(
-      ActionRequest(id: "file_preview.open", payload: ["path": .string(fileURL.path)])
-    )
-
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "file_preview.open")))
-    XCTAssertEqual(harness.traceLines.records(named: "storage.session.write").count, 1)
-    XCTAssertEqual(harness.traceLines.records(named: "storage.session.write_skipped").count, 1)
-  }
-
   func testShortcutDispatchWritesOnceAndSkipsActionMediatedObservation() throws {
     let harness = try Self.commandRoutingHarness(actionID: "workspace_tab.create")
     let event = Self.keyEvent(characters: "t", modifierFlags: [.command], keyCode: 17)

@@ -80,6 +80,7 @@ final class ComposerPaletteRuntimeTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil, database: RuntimeLaunchBootstrapTests.migratedDatabase(), runtimeTraceRecorder: RuntimeLaunchBootstrapTests.testTraceRecorder(),
       copyToPasteboard: { _ in })
+    _ = runtime.paneCreateServer
     let store = runtime.selectedWorkspaceTabStore
     let tabID = store.selectedTabID
     let comment = try ComposerSourceComment(

@@ -12,7 +12,7 @@ import XCTest
 @MainActor
 final class ComposerSourceCommentRuntimeTests: XCTestCase {
   func testPaneRuntimeAddUpdateDeleteUsesExactTabPaneAndPathAndRefreshes() async throws {
-    let fixture = try FilePreviewCommentRuntimeFixture()
+    let fixture = try await FilePreviewCommentRuntimeFixture()
 
     let addResult = await fixture.actions.add(fixture.addRequest(commentText: "  explain this  "))
 
@@ -36,7 +36,7 @@ final class ComposerSourceCommentRuntimeTests: XCTestCase {
   }
 
   func testPaneRuntimeRejectsMissingAndStaleTargetsWithoutMutationOrRefresh() async throws {
-    let fixture = try FilePreviewCommentRuntimeFixture()
+    let fixture = try await FilePreviewCommentRuntimeFixture()
     let replacement = try LocalFileLocation(path: fixture.directory.path + "/Replacement.swift")
     let missingPaneRequest = FilePreviewSourceCommentAddRequest(
       workspaceTabID: fixture.tabID,
@@ -58,7 +58,7 @@ final class ComposerSourceCommentRuntimeTests: XCTestCase {
   }
 
   func testPaneRuntimeRejectsAddUpdateDeleteAfterPaneReplacement() async throws {
-    let fixture = try FilePreviewCommentRuntimeFixture()
+    let fixture = try await FilePreviewCommentRuntimeFixture()
     let addition = await fixture.actions.add(fixture.addRequest(commentText: "original"))
     XCTAssertEqual(addition, .updated)
     let comment = try XCTUnwrap(fixture.comments.first)
@@ -78,7 +78,7 @@ final class ComposerSourceCommentRuntimeTests: XCTestCase {
   }
 
   func testPaneRuntimeWhitespaceValidationDoesNotMutateOrRefresh() async throws {
-    let fixture = try FilePreviewCommentRuntimeFixture()
+    let fixture = try await FilePreviewCommentRuntimeFixture()
 
     let staleAddition = await fixture.actions.add(fixture.addRequest(commentText: " \n "))
     XCTAssertEqual(staleAddition, .invalidComment)
@@ -87,7 +87,7 @@ final class ComposerSourceCommentRuntimeTests: XCTestCase {
   }
 
   func testPaneRuntimeRoutineMutationsDoNotRecordActivityOrTraceContent() async throws {
-    let fixture = try FilePreviewCommentRuntimeFixture()
+    let fixture = try await FilePreviewCommentRuntimeFixture()
     let activityCount = try fixture.activityStore.recent(limit: 100).count
     let traceCount = fixture.traceLines.values.count
     let persistenceCount = fixture.persistenceScheduleCount
@@ -104,7 +104,7 @@ final class ComposerSourceCommentRuntimeTests: XCTestCase {
   }
 
   func testPaneProjectionsShareSameTabPathCommentsAndIsolateOtherTab() async throws {
-    let fixture = try FilePreviewCommentRuntimeFixture()
+    let fixture = try await FilePreviewCommentRuntimeFixture()
     let sameTabPane = try fixture.addSamePathPane()
     let other = try fixture.addOtherTabSamePathPane()
     let initial = [
@@ -134,7 +134,7 @@ final class ComposerSourceCommentRuntimeTests: XCTestCase {
   }
 
   func testNativeRemoveAllClearsCommentsAndSendErrorThenRefreshesAfterUpdated() async throws {
-    let fixture = try FilePreviewCommentRuntimeFixture()
+    let fixture = try await FilePreviewCommentRuntimeFixture()
     let store = try XCTUnwrap(fixture.runtime.tabStore(containing: fixture.tabID))
     let addition = await fixture.actions.add(fixture.addRequest(commentText: "remove me"))
     XCTAssertEqual(addition, .updated)
@@ -164,7 +164,7 @@ final class ComposerSourceCommentRuntimeTests: XCTestCase {
   }
 
   func testMainWindowRemoveAllClearsSendErrorAndRefreshesComposerAndMarkers() async throws {
-    let fixture = try FilePreviewCommentRuntimeFixture()
+    let fixture = try await FilePreviewCommentRuntimeFixture()
     let store = try XCTUnwrap(fixture.runtime.tabStore(containing: fixture.tabID))
     let addition = await fixture.actions.add(fixture.addRequest(commentText: "main comment"))
     XCTAssertEqual(addition, .updated)
@@ -213,7 +213,7 @@ final class ComposerSourceCommentRuntimeTests: XCTestCase {
   }
 
   func testDetachedRemoveAllNeverFallsBackToMainSelectedTab() async throws {
-    let fixture = try FilePreviewCommentRuntimeFixture()
+    let fixture = try await FilePreviewCommentRuntimeFixture()
     let addition = await fixture.actions.add(fixture.addRequest(commentText: "detached"))
     XCTAssertEqual(addition, .updated)
     let other = try fixture.addOtherTabSamePathPane()
@@ -238,7 +238,7 @@ final class ComposerSourceCommentRuntimeTests: XCTestCase {
   }
 
   func testRenderedComposerModelsSwitchExactMainAndDetachedTabRows() async throws {
-    let fixture = try FilePreviewCommentRuntimeFixture()
+    let fixture = try await FilePreviewCommentRuntimeFixture()
     let addition = await fixture.actions.add(fixture.addRequest(commentText: "main row"))
     XCTAssertEqual(addition, .updated)
     let other = try fixture.addOtherTabSamePathPane()
@@ -267,7 +267,7 @@ final class ComposerSourceCommentRuntimeTests: XCTestCase {
   }
 
   func testStaleDetachedRemoveAllDoesNotMutateOrRefresh() async throws {
-    let fixture = try FilePreviewCommentRuntimeFixture()
+    let fixture = try await FilePreviewCommentRuntimeFixture()
     let addition = await fixture.actions.add(fixture.addRequest(commentText: "preserve"))
     XCTAssertEqual(addition, .updated)
     var refreshCount = 0
@@ -564,7 +564,7 @@ final class FilePreviewCommentRuntimeFixture {
   private let generatedIDCounter: FilePreviewCommentGeneratedIDCounter
   private let persistenceScheduler: FilePreviewCommentPersistenceScheduler
 
-  init() throws {
+  init() async throws {
     let directory = FileManager.default.temporaryDirectory
       .appendingPathComponent("ibudo-source-comment-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -587,7 +587,7 @@ final class FilePreviewCommentRuntimeFixture {
       workspaceProjectionInvalidationObserver: { refreshCounter.count += 1 }
     )
     let location = try LocalFileLocation(path: file.path, rootPath: directory.path)
-    let result = runtime.actionDispatcher.dispatch(
+    let result = try await runtime.dispatchPreviewOpen(
       ActionRequest(id: "file_preview.open", payload: ["path": .string(file.path)]),
       context: runtime.currentActionContext()
     )

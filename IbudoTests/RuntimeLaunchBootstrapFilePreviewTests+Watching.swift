@@ -41,13 +41,11 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     )
     _ = try XCTUnwrap(projection.selectedBonsplitSurface())
 
-    XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
+    let opened1 = try await runtime.dispatchPreviewOpen(
         ActionRequest(id: "file_preview.open", payload: ["path": .string(fileURL.path)]),
         context: runtime.currentActionContext(focusedWindowID: "window-1")
-      ),
-      .succeeded(ActionDispatchReceipt(actionID: "file_preview.open"))
-    )
+      )
+    XCTAssertEqual(opened1, .succeeded(ActionDispatchReceipt(actionID: "file_preview.open")))
     await runtime.reconcileFilePreviewRuntimes()
     let previewPane = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview }
@@ -128,13 +126,11 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     )
     _ = try XCTUnwrap(projection.selectedBonsplitSurface())
 
-    XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
+    let opened2 = try await runtime.dispatchPreviewOpen(
         ActionRequest(id: "file_preview.open", payload: ["path": .string(fileURL.path)]),
         context: runtime.currentActionContext(focusedWindowID: "window-1")
-      ),
-      .succeeded(ActionDispatchReceipt(actionID: "file_preview.open"))
-    )
+      )
+    XCTAssertEqual(opened2, .succeeded(ActionDispatchReceipt(actionID: "file_preview.open")))
     var startedScopes = await watcher.waitForStartedCount(1)
     if startedScopes.isEmpty {
       await runtime.reconcileFilePreviewRuntimes()
@@ -243,13 +239,11 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     )
     _ = try XCTUnwrap(projection.selectedBonsplitSurface())
 
-    XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
+    let opened3 = try await runtime.dispatchPreviewOpen(
         ActionRequest(id: "file_preview.open", payload: ["path": .string(fileURL.path)]),
         context: runtime.currentActionContext(focusedWindowID: "window-1")
-      ),
-      .succeeded(ActionDispatchReceipt(actionID: "file_preview.open"))
-    )
+      )
+    XCTAssertEqual(opened3, .succeeded(ActionDispatchReceipt(actionID: "file_preview.open")))
     _ = await watcher.waitForStartedCount(1)
 
     guard
@@ -294,13 +288,11 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     )
     _ = try XCTUnwrap(projection.selectedBonsplitSurface())
 
-    XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
+    let opened4 = try await runtime.dispatchPreviewOpen(
         ActionRequest(id: "file_preview.open", payload: ["path": .string(fileURL.path)]),
         context: runtime.currentActionContext(focusedWindowID: "window-1")
-      ),
-      .succeeded(ActionDispatchReceipt(actionID: "file_preview.open"))
-    )
+      )
+    XCTAssertEqual(opened4, .succeeded(ActionDispatchReceipt(actionID: "file_preview.open")))
     let previewPane = try await waitForPreviewPane(in: runtime)
     _ = await watcher.waitForStartedCount(1)
 
@@ -361,13 +353,11 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
 
-    XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
+    let opened5 = try await runtime.dispatchPreviewOpen(
         ActionRequest(id: "file_preview.open", payload: ["path": .string(fileURL.path)]),
         context: runtime.currentActionContext(focusedWindowID: "window-1")
-      ),
-      .succeeded(ActionDispatchReceipt(actionID: "file_preview.open"))
-    )
+      )
+    XCTAssertEqual(opened5, .succeeded(ActionDispatchReceipt(actionID: "file_preview.open")))
     await runtime.reconcileFilePreviewRuntimes()
     let previewPane = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview }
@@ -434,13 +424,11 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     )
     _ = try XCTUnwrap(projection.selectedBonsplitSurface())
 
-    XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
+    let opened6 = try await runtime.dispatchPreviewOpen(
         ActionRequest(id: "file_preview.open", payload: ["path": .string(fileURL.path)]),
         context: runtime.currentActionContext(focusedWindowID: "window-1")
-      ),
-      .succeeded(ActionDispatchReceipt(actionID: "file_preview.open"))
-    )
+      )
+    XCTAssertEqual(opened6, .succeeded(ActionDispatchReceipt(actionID: "file_preview.open")))
     await runtime.reconcileFilePreviewRuntimes()
     let previewPane = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview }
@@ -462,13 +450,11 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     _ = await watcher.waitForStoppedCount(1)
     let startedBeforeReopen = await watcher.waitForStartedCount(0).count
 
-    XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
+    let opened7 = try await runtime.dispatchPreviewOpen(
         ActionRequest(id: "file_preview.open", payload: ["path": .string(fileURL.path)]),
         context: runtime.currentActionContext(focusedWindowID: "window-1")
-      ),
-      .succeeded(ActionDispatchReceipt(actionID: "file_preview.open"))
-    )
+      )
+    XCTAssertEqual(opened7, .succeeded(ActionDispatchReceipt(actionID: "file_preview.open")))
 
     let restarted = await watcher.waitForStartedCount(startedBeforeReopen + 1)
     guard case .previewPane(let restartedScope)? = restarted.last else {

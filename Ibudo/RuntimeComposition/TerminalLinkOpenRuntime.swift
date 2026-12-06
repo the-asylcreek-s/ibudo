@@ -97,7 +97,10 @@ struct TerminalLinkOpener {
     LinkTiming.log("command_reply", since: sent, "ok=1 reused=\(opened.reused ? 1 : 0)")
 
     let preview = PaneContentID(opened.paneID)
-    guard await waitForPane(preview, in: source.tabID) else {
+    guard
+      await Self.waitForPane(
+        preview, in: source.tabID, timeout: paneWait, poll: pollInterval, isPresent: isPresent)
+    else {
       failed(paneID, "the pane did not arrive")
       return (true, false, "result=missing")
     }
@@ -113,16 +116,19 @@ struct TerminalLinkOpener {
 
   /// Tests the store itself. The reply and the batch that carries the pane leave the stream through
   /// different consumers, and the pane can arrive in a batch, a replay or a fresh snapshot.
-  private func waitForPane(_ paneID: PaneContentID, in tabID: WorkspaceTabID) async -> Bool {
-    let deadline = ContinuousClock.now + paneWait
+  static func waitForPane(
+    _ paneID: PaneContentID, in tabID: WorkspaceTabID, timeout: Duration, poll: Duration,
+    isPresent: @MainActor (PaneContentID, WorkspaceTabID) -> Bool
+  ) async -> Bool {
+    let deadline = ContinuousClock.now + timeout
     while !isPresent(paneID, tabID) {
-      guard ContinuousClock.now < deadline, (try? await Task.sleep(for: pollInterval)) != nil
+      guard ContinuousClock.now < deadline, (try? await Task.sleep(for: poll)) != nil
       else { return false }
     }
     return true
   }
 
-  private static func reason(_ error: Error) -> String {
+  static func reason(_ error: Error) -> String {
     switch error {
     case ServerServiceError.remote(let code, _), ServerServiceError.remoteWithPhase(let code, _, _):
       return code

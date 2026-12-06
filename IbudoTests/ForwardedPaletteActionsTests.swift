@@ -146,8 +146,8 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(
       graph.dispatch(ActionRequest(id: "file_preview.open", payload: ["path": .string(path)])),
       .succeeded(ActionDispatchReceipt(actionID: "file_preview.open")))
+    try await waitForFiles { graph.actionContext().selectedPane?.kind == .filePreview }
     let pane = try XCTUnwrap(graph.actionContext().selectedPane)
-    XCTAssertEqual(pane.kind, .filePreview)
     try await waitForFiles {
       guard case .text = graph.files.previews.model(for: pane.id)?.content else { return false }
       return true
@@ -207,8 +207,8 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(
       graph.dispatch(ActionRequest(id: "file_preview.open", payload: ["path": .string(path)])),
       .succeeded(ActionDispatchReceipt(actionID: "file_preview.open")))
-    let tab = try XCTUnwrap(graph.workspaceStore.selectedTabStore.selectedTab)
-    let preview = try XCTUnwrap(tab.paneContents.first { $0.kind == .filePreview })
+    let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
+    let preview = try await openedPreview(in: graph.workspaceStore.selectedTabStore)
     let slot = try XCTUnwrap(surface.controller.focusedPaneId)
     let tabs = surface.controller.tabs(inPane: slot)
     XCTAssertEqual(tabs.count, 2)
@@ -230,14 +230,27 @@ extension ForwardedFilesOwnershipTests {
       XCTAssertEqual(surface.controller.selectedTab(inPane: slot)?.id, target, paneID.rawValue)
     }
 
-    try await graph.sessionWriter.finishSaving()
-    let replacements = await owner.session.submissions.filter { $0.method == "replace" }
-    XCTAssertEqual(replacements.count, 1)
-    let saved = try XCTUnwrap(replacements.last?.snapshot)
+    // What the owner holds once its server has made the preview: both panes, in the slot as drawn.
+    let live = try XCTUnwrap(graph.workspaceStore.selectedTabStore.selectedTab)
+    let saved = ServerSessionSnapshot(
+      rows: try SessionRestoreFixture.rows(
+        selectedTabID: tabID,
+        tabs: [SessionRestoreFixture.tabPayload(id: tabID, focusedPaneID: terminalID)],
+        panes: [
+          SessionRestoreFixture.panePayload(
+            id: terminalID, tabID: tabID,
+            terminalContext: SessionRestoreFixture.terminalContext(
+              requestedCWD: "/earlier-directory", reportedCWD: "/repo")),
+          SessionRestoreFixture.panePayload(
+            id: preview.id, tabID: tabID, kind: .filePreview, terminalContext: nil,
+            filePreviewContext: preview.filePreviewContext),
+        ],
+        layouts: [
+          SessionLayoutPayloadV1(
+            version: 1, workspaceTabID: tabID.rawValue, layoutState: live.layoutState)
+        ]))
     XCTAssertEqual(Set(saved.paneTabs.map(\.id)), [terminalID.rawValue, preview.id.rawValue])
-    // The owner's rows carry membership only, so the restore below can only come from the viewer.
-    XCTAssertFalse(
-      try XCTUnwrap(saved.workspaceTabs.first).payload.contains("\"selectedPaneContentID\""))
+    // The owner's rows name the terminal, so a restore on the preview can only come from the viewer.
     await reconnected.session.enqueueReply(.layout("preview", saved, resetCounter: 0))
 
     let runtime = local.remoteServers

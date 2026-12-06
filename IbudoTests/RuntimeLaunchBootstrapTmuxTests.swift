@@ -207,7 +207,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let terminalPaneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
-    let openResult = runtime.actionDispatcher.dispatch(
+    let openResult = try await runtime.dispatchPreviewOpen(
       ActionRequest(id: "file_preview.open", payload: ["path": .string(fileURL.path)]),
       context: runtime.currentActionContext()
     )

@@ -499,8 +499,8 @@ extension ForwardedFilesOwnershipTests {
     let open = graph.dispatch(panel.openPreviewRequest(for: row))
     guard case .succeeded = open else { return XCTFail("Could not open SSH Files row: \(open)") }
     let path = "/nvim/project/notes.txt"
-    let preview = graph.workspaceStore.selectedTabStore.selectedTab?.paneContents
-      .first { $0.kind == .filePreview }?.filePreviewContext?.location.remote
+    let preview = try await openedPreview(in: graph.workspaceStore.selectedTabStore)
+      .filePreviewContext?.location.remote
     XCTAssertEqual(preview?.path, path)
     XCTAssertEqual(preview?.sourcePaneContentID, "nested-pane")
     for _ in 0..<200 {
@@ -570,8 +570,8 @@ extension ForwardedFilesOwnershipTests {
     palette.updateQuery("notes")
     await palette.waitForPendingSearchForTesting()
     palette.runSelected()
-    let preview = graph.workspaceStore.selectedTabStore.selectedTab?.paneContents
-      .first { $0.kind == .filePreview }?.filePreviewContext?.location.remote
+    let preview = try await openedPreview(in: graph.workspaceStore.selectedTabStore)
+      .filePreviewContext?.location.remote
     XCTAssertEqual(preview?.path, path)
     XCTAssertEqual(preview?.rootPath, "/nvim/project")
     XCTAssertEqual(preview?.sourcePaneContentID, "nested-pane")

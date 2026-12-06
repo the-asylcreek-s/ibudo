@@ -6,7 +6,7 @@ import XCTest
 @MainActor
 final class ComposerSourceCommentSummaryRuntimeTests: XCTestCase {
   func testDeleteUsesOwningTabWithoutOriginalPreviewAndIgnoresStaleComment() async throws {
-    let fixture = try FilePreviewCommentRuntimeFixture()
+    let fixture = try await FilePreviewCommentRuntimeFixture()
     let addition = await fixture.actions.add(fixture.addRequest(commentText: "first"))
     XCTAssertEqual(addition, .updated)
     let secondAddition = await fixture.actions.add(fixture.addRequest(commentText: "second"))
@@ -31,7 +31,7 @@ final class ComposerSourceCommentSummaryRuntimeTests: XCTestCase {
   }
 
   func testOpenRecreatesPreviewInOwningNonselectedTabWithoutChangingDraft() async throws {
-    let fixture = try FilePreviewCommentRuntimeFixture()
+    let fixture = try await FilePreviewCommentRuntimeFixture()
     let addition = await fixture.actions.add(fixture.addRequest(commentText: "comment"))
     XCTAssertEqual(addition, .updated)
     let store = try XCTUnwrap(fixture.runtime.tabStore(containing: fixture.tabID))
@@ -41,15 +41,23 @@ final class ComposerSourceCommentSummaryRuntimeTests: XCTestCase {
     let otherPanes = try XCTUnwrap(store.tabs.first { $0.id == other.tabID }).paneContents
     try fixture.replacePreviewLocation(LocalFileLocation(path: "/repo/Other.swift"))
     fixture.projection.refresh()
+    _ = fixture.runtime.paneCreateServer
     openWorkspaceTabComposerSourceComment(
       tabID: fixture.tabID, commentID: try XCTUnwrap(draft.sourceComments.first?.id),
       runtime: fixture.runtime, projection: fixture.projection)
+    try await waitForPaneArrival {
+      store.tabs.first { $0.id == fixture.tabID }?.paneContents.contains {
+        $0.filePreviewContext?.location.path == fixture.location.path
+      } == true
+    }
     let owner = try XCTUnwrap(store.tabs.first { $0.id == fixture.tabID })
     XCTAssertTrue(
       owner.paneContents.contains {
         $0.filePreviewContext?.location.path == fixture.location.path
       })
     XCTAssertEqual(owner.composerState.composerDraft, draft)
-    XCTAssertEqual(store.tabs.first { $0.id == other.tabID }?.paneContents, otherPanes)
+    // Loading the new preview may add metadata to another tab's preview; the panes stay the same.
+    XCTAssertEqual(
+      store.tabs.first { $0.id == other.tabID }?.paneContents.map(\.id), otherPanes.map(\.id))
   }
 }

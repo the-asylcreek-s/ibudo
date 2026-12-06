@@ -17,7 +17,7 @@ extension RuntimeLaunchBootstrapNvimTests {
     }
   }
 
-  func testOpenFileUsesLastTerminalLikeNvimContextWhenFocusIsPreviewPane() throws {
+  func testOpenFileUsesLastTerminalLikeNvimContextWhenFocusIsPreviewPane() async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let fakeRPC = RecordingNvimRPCClient()
@@ -27,7 +27,7 @@ extension RuntimeLaunchBootstrapNvimTests {
     let fileURL = directory.appendingPathComponent("last-terminal.swift")
     try "let value = 1\n".write(to: fileURL, atomically: true, encoding: .utf8)
     registerProvider(runtime: runtime, paneID: terminalPaneID, directory: directory)
-    let previewResult = runtime.actionDispatcher.dispatch(
+    let previewResult = try await runtime.dispatchPreviewOpen(
       ActionRequest(id: "file_preview.open", payload: ["path": .string(fileURL.path)]),
       context: runtime.currentActionContext()
     )
