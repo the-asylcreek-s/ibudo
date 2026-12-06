@@ -303,9 +303,8 @@ final class SSHLoopbackRelayTests: XCTestCase {
       viewStateRoot: root, configuration: nil, trace: RuntimeTraceRecorder(lineSink: { _ in }),
       adapter: RecordingSessionRestoreTerminalAdapter(),
       onWriteFailure: { XCTFail("Layout write failed: \($0)") }, onReconnect: {},
-      browserWebViewFactory: TestBrowserWebViewFactory())
+      browserWebViewFactory: TestBrowserWebViewFactory(), relay: relay)
     defer { graph.retire() }
-    graph.relay = relay
 
     let occupier = LoopbackRelay { _ in throw ProbeRefused() }
     defer { occupier.close() }

@@ -34,7 +34,7 @@ final class ForwardedWorkspaceGraph {
   let handshake: ServerHandshake
   let serverConnection: ServerConnection?
   let serviceClient: ServerServiceClient
-  var relay: LoopbackRelay?
+  let relay: LoopbackRelay?
   lazy var managedSSHService = ServerSSHService(client: serviceClient)
   let githubPersistence: GitHubPersistenceAdapter?
   var openGitHubURL: @MainActor (URL) -> Bool = { NSWorkspace.shared.open($0) }
@@ -199,17 +199,19 @@ final class ForwardedWorkspaceGraph {
     browserWebViewFactory: any BrowserWebViewFactory = WKBrowserWebViewFactory(),
     paneContentIDGenerator: PaneContentIDGenerator = .uuid(), serverConnection: ServerConnection? = nil,
     clientDatabase: AppDatabase? = nil, composerRemovalQueue: ComposerCommentRemovalQueue? = nil,
-    replacing previous: ForwardedWorkspaceGraph? = nil
+    relay: LoopbackRelay? = nil, replacing previous: ForwardedWorkspaceGraph? = nil
   ) throws {
     self.composerRemovalQueue = composerRemovalQueue
     serverID = service.serverID
     self.handshake = handshake
     self.serverConnection = serverConnection
     serviceClient = service.client
-    if case .forwarded(let forwarded)? = serverConnection {
-      relay = LoopbackRelay { try await forwarded.openRelay($0) }
+    if let relay {
+      self.relay = relay
+    } else if case .forwarded(let forwarded)? = serverConnection {
+      self.relay = LoopbackRelay { try await forwarded.openRelay($0) }
     } else {
-      relay = nil
+      self.relay = nil
     }
     githubPersistence = clientDatabase.map {
       GitHubRuntimePersistenceComposition.make(
