@@ -119,11 +119,12 @@ final class GestureFailurePresenter {
       "The required connection service is unavailable."
     case "stale_context", "stale_identity":
       "The workspace connection or source has changed."
-    case "storage_unavailable", "storage_busy":
+    case "storage_unavailable", "storage_busy", "storage_schema_too_old", "storage_schema_too_new",
+      "storage_invalid_ledger", "storage_filename_conflict":
       "Workspace storage is unavailable."
     // Server and transport failures with no sentence of their own. Local preconditions stay out.
     case "internal_error", "invalid_request", "invalid_layout", "unsupported_kind",
-      "not_a_browser_pane", "invalid_response", "command_failed":
+      "unsupported_operation", "not_a_browser_pane", "invalid_response", "command_failed":
       fallback
     default:
       nil
