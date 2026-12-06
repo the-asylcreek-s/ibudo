@@ -424,23 +424,13 @@ func TestSessionReplaceKeepsSSHServerKeys(t *testing.T) {
 	assertRowState(t, h, "ssh1", sshConnected, "")
 }
 
-func TestSSHLinkOpenWorksAfterAppReplace(t *testing.T) {
-	f := newLinkFixture(t)
-	helper, session := sshLinkHelper(t, f.root)
-	h, profile := sshConnectHost(t)
-	pinSessionIDs(t, "N1", "N2")
-	if _, code := runCommand(h, "connect", "ssh.connect_profile", sshConnectArguments(profile.ID, profile.Revision)); code != "" {
-		t.Fatal(code)
-	}
-	c := waitConnectionState(t, h, "N1", sshAuthenticating)
-	h.owner.mu.Lock()
-	c.snapshot.State, c.snapshot.Helper, c.helper = sshConnected, helper, session
-	h.owner.mu.Unlock()
-
-	// The app writes the whole session back without the keys the server owns.
+// appReplaceWithoutServerKeys writes the whole session back the way the app does: the pane row
+// without the keys the server owns.
+func appReplaceWithoutServerKeys(t *testing.T, h *hostServices, paneID string) {
+	t.Helper()
 	read := sessionRead(t, h)
 	for i, pane := range read.Snapshot.PaneTabs {
-		if pane.ID != "N1" {
+		if pane.ID != paneID {
 			continue
 		}
 		payload, err := editSSHContext(pane.Payload, func(fields map[string]json.RawMessage) (bool, error) {
@@ -456,6 +446,41 @@ func TestSSHLinkOpenWorksAfterAppReplace(t *testing.T) {
 	if _, _, code := sessionReplace(t, h, read.SessionRevision, read.Snapshot); code != "" {
 		t.Fatal(code)
 	}
+}
+
+// Tool comments and tools.open find the SSH pane by the terminal id in its row.
+func TestSSHToolPaneIsFoundAfterAppReplace(t *testing.T) {
+	f := newLinkFixture(t)
+	h, connection := sshLinkHost(t, f.root)
+	pinSessionIDs(t, "N1")
+	terminalID := connection.snapshot.Resource.TerminalID
+	appReplaceWithoutServerKeys(t, h, "ssh1")
+
+	h.sessionMu.Lock()
+	pane, code := h.committedToolPane(context.Background(), "sshTerminal", terminalID)
+	h.sessionMu.Unlock()
+	if code != "" || pane.id != "ssh1" {
+		t.Fatalf("tool comment lookup after the replace: %q, %+v", code, pane)
+	}
+	if code := openSSH(h, connection, filepath.Join(f.root, "a.txt"), f.root); code != "" {
+		t.Fatalf("tools.open from the SSH pane after the replace: %q", code)
+	}
+}
+
+func TestSSHLinkOpenWorksAfterAppReplace(t *testing.T) {
+	f := newLinkFixture(t)
+	helper, session := sshLinkHelper(t, f.root)
+	h, profile := sshConnectHost(t)
+	pinSessionIDs(t, "N1", "N2")
+	if _, code := runCommand(h, "connect", "ssh.connect_profile", sshConnectArguments(profile.ID, profile.Revision)); code != "" {
+		t.Fatal(code)
+	}
+	c := waitConnectionState(t, h, "N1", sshAuthenticating)
+	h.owner.mu.Lock()
+	c.snapshot.State, c.snapshot.Helper, c.helper = sshConnected, helper, session
+	h.owner.mu.Unlock()
+
+	appReplaceWithoutServerKeys(t, h, "N1")
 
 	reply, code := runCommand(h, "link", "link.open", linkArguments("t1", "N1", filepath.Join(f.root, "a.txt"), ""))
 	if code != "" || reply.Created["outcome"] != "created" {
