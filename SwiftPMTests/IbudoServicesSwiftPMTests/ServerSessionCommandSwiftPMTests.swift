@@ -1,0 +1,273 @@
+import Foundation
+import IbudoCore
+import Testing
+import os
+
+@testable import IbudoServices
+
+struct ServerSessionCommandSwiftPMTests {
+  private let identity = ServerIdentity(serverID: "owner", epoch: "e1")
+  private struct Args: Encodable, Sendable { let paneID = "p1" }
+
+  @Test(.timeLimit(.minutes(1)))
+  func repliesReturnToTheirCallerWhenInterleavedAndOutOfOrder() async throws {
+    let connection = FakeConnection([Frames.ack("s-1"), Frames.snapshot(1)])
+    let held = OSAllocatedUnfairLock(initialState: [(id: String, commandID: String)]())
+    connection.respond { id, commandID in
+      let first = held.withLock { held -> (id: String, commandID: String)? in
+        guard held.isEmpty else { return held[0] }
+        held.append((id, commandID ?? ""))
+        return nil
+      }
+      guard let first else { return [] }
+      // The second reply and an event come before the first reply.
+      return [
+        Frames.commandReply(id, commandID: commandID ?? "", sequence: 3), Frames.batch(2),
+        Frames.commandReply(first.id, commandID: first.commandID, sequence: 2),
+      ]
+    }
+    let stream = makeStream(FakeConnector([.connection(connection)]))
+    defer { stream.stop() }
+
+    async let a = stream.commands.command("pane.rename", arguments: Args(), commandID: "A")
+    async let b = stream.commands.command("pane.rename", arguments: Args(), commandID: "B")
+    let (first, second) = try await (a, b)
+    #expect(first.commandID == "A")
+    #expect(second.commandID == "B")
+    #expect(Set([first.sequence, second.sequence]) == [2, 3])
+    // The event between the replies still reaches the follower.
+    #expect(try await labels(stream, count: 2) == ["snapshot 1", "batch 2"])
+  }
+
+  @Test(.timeLimit(.minutes(1)))
+  func errorReplyBecomesRemoteAndTheStreamStaysAlive() async throws {
+    let connection = FakeConnection([Frames.ack("s-1"), Frames.snapshot(1)])
+    connection.respond { id, commandID in
+      id == "c-1"
+        ? [Frames.commandError(id, "pane_not_found")]
+        : [Frames.commandReply(id, commandID: commandID ?? "")]
+    }
+    let connector = FakeConnector([.connection(connection)])
+    let stream = makeStream(connector)
+    defer { stream.stop() }
+
+    await #expect(
+      throws: ServerServiceError.remote(
+        code: "pane_not_found", message: "Session command: pane_not_found")
+    ) {
+      _ = try await stream.commands.command("pane.rename", arguments: Args())
+    }
+    _ = try await stream.commands.command("pane.rename", arguments: Args())
+    #expect(connector.connectCount == 1)
+  }
+
+  @Test(.timeLimit(.minutes(1)))
+  func lateErrorReplyNobodyWaitsForLeavesTheStreamAlive() async throws {
+    let connection = FakeConnection([Frames.ack("s-1"), Frames.snapshot(1)])
+    let stream = makeStream(FakeConnector([.connection(connection)]))
+    defer { stream.stop() }
+
+    await #expect(throws: ServerServiceError.timeout) {
+      _ = try await stream.commands.command(
+        "pane.rename", arguments: Args(), timeout: .milliseconds(50))
+    }
+    connection.feed(Frames.commandError("c-1", "link_timeout"))
+    connection.feed(Frames.batch(2))
+    #expect(try await labels(stream, count: 2) == ["snapshot 1", "batch 2"])
+  }
+
+  @Test(.timeLimit(.minutes(1)))
+  func emptyIDFailureStillEndsTheStream() async throws {
+    let connection = FakeConnection([Frames.ack("s-1"), Frames.snapshot(1)])
+    let stream = makeStream(FakeConnector([.connection(connection)]))
+    defer { stream.stop() }
+    connection.feed(Frames.failure("", "snapshot_too_large"))
+    await #expect(throws: ServerServiceError.remote(code: "snapshot_too_large", message: "m")) {
+      for try await _ in stream.events {}
+    }
+  }
+
+  @Test(.timeLimit(.minutes(1)))
+  func dropBeforeTheReplyResendsTheSameCommandOnce() async throws {
+    let first = FakeConnection([Frames.ack("s-1"), Frames.snapshot(1)])
+    first.respond { _, _ in
+      first.drop()
+      return []
+    }
+    let second = FakeConnection([Frames.ack("s-2", mode: "resume")])
+    // The server kept the receipt of the first attempt: the stored reply comes back.
+    second.respond { id, commandID in
+      [Frames.commandReply(id, commandID: commandID ?? "", sequence: 9)]
+    }
+    let stream = makeStream(FakeConnector([.connection(first), .connection(second)]))
+    defer { stream.stop() }
+
+    let reply = try await stream.commands.command(
+      "pane.rename", arguments: Args(), commandID: "once")
+    #expect(reply.commandID == "once")
+    #expect(reply.sequence == 9)
+    #expect(first.commands.map(\.commandID) == ["once"])
+    #expect(second.commands.map(\.commandID) == ["once"])
+    #expect(first.commands.map(\.requestID) == ["c-1"])
+    #expect(second.commands.map(\.requestID) == ["c-2"])
+  }
+
+  @Test(.timeLimit(.minutes(1)))
+  func aSecondDropThrowsDisconnected() async throws {
+    let first = FakeConnection([Frames.ack("s-1"), Frames.snapshot(1)])
+    first.respond { _, _ in
+      first.drop()
+      return []
+    }
+    let second = FakeConnection([Frames.ack("s-2", mode: "resume")])
+    second.respond { _, _ in
+      second.drop()
+      return []
+    }
+    let third = FakeConnection([Frames.ack("s-3", mode: "resume")])
+    let stream = makeStream(
+      FakeConnector([.connection(first), .connection(second), .connection(third)]))
+    defer { stream.stop() }
+
+    await #expect(throws: ServerServiceError.disconnected) {
+      _ = try await stream.commands.command("pane.rename", arguments: Args())
+    }
+    #expect(first.commands.count == 1)
+    #expect(second.commands.count == 1)
+    #expect(third.commands.isEmpty)
+  }
+
+  @Test(.timeLimit(.minutes(1)))
+  func aChangedIdentityBetweenAttemptsThrowsStaleIdentityWithoutResending() async throws {
+    let first = FakeConnection([Frames.ack("s-1"), Frames.snapshot(1)])
+    first.respond { _, _ in
+      first.drop()
+      return []
+    }
+    let stale = FakeConnection([Frames.failure("s-2", "stale_identity", epoch: "e2")])
+    let restarted = FakeConnection([Frames.ack("s-3", epoch: "e2"), Frames.snapshot(1)])
+    let stream = makeStream(
+      FakeConnector([.connection(first), .connection(stale), .connection(restarted)]))
+    defer { stream.stop() }
+
+    await #expect(throws: ServerServiceError.staleIdentity) {
+      _ = try await stream.commands.command("pane.rename", arguments: Args())
+    }
+    #expect(first.commands.count == 1)
+    #expect(restarted.commands.isEmpty)
+  }
+
+  @Test(.timeLimit(.minutes(1)))
+  func aCommandAfterTheStreamStoppedThrowsDisconnected() async throws {
+    let stream = makeStream(
+      FakeConnector([.connection(FakeConnection([Frames.ack("s-1"), Frames.snapshot(1)]))]))
+    stream.stop()
+    await #expect(throws: ServerServiceError.disconnected) {
+      _ = try await stream.commands.command("pane.rename", arguments: Args())
+    }
+  }
+
+  @Test(.timeLimit(.minutes(1)))
+  func goReplyFramesDecode() async throws {
+    let connection = FakeConnection([Frames.ack("s-1"), Frames.snapshot(1)])
+    // The fixtures are the first and second command of a fresh stream: `c-1` and `c-2`.
+    let fixtures = OSAllocatedUnfairLock(initialState: [try line("command-reply"), try line("command-error")])
+    connection.respond { _, _ in
+      fixtures.withLock { $0.isEmpty ? [] : [$0.removeFirst()] }
+    }
+    let stream = makeStream(FakeConnector([.connection(connection)]))
+    defer { stream.stop() }
+
+    let opened = try await stream.commands.openLink(
+      tabID: "t1", sourcePaneID: "p1", text: "a.txt:12", cwd: "/work")
+    #expect(!opened.paneID.isEmpty)
+    #expect(opened.slotID == "s1")
+    #expect(!opened.reused)
+    #expect(opened.line == 12)
+    await #expect(
+      throws: ServerServiceError.remote(
+        code: "link_not_found", message: "Session command: link_not_found")
+    ) {
+      _ = try await stream.commands.openLink(
+        tabID: "t1", sourcePaneID: "p1", text: "nowhere.txt", cwd: "/work")
+    }
+  }
+
+  @Test(.timeLimit(.minutes(1)), arguments: [("/work" as String?), nil])
+  func linkOpenRequestCarriesOnlyItsArguments(cwd: String?) async throws {
+    let connection = FakeConnection([Frames.ack("s-1"), Frames.snapshot(1)])
+    connection.respond { id, commandID in
+      [Frames.commandReply(id, commandID: commandID ?? "")]
+    }
+    let stream = makeStream(FakeConnector([.connection(connection)]))
+    defer { stream.stop() }
+    _ = try? await stream.commands.openLink(
+      tabID: "t1", sourcePaneID: "p1", text: "a.txt", cwd: cwd)
+
+    let service = try #require(connection.sent.last?["service"] as? [String: Any])
+    #expect(service["method"] as? String == "session.command")
+    #expect(service["identity"] as? [String: String] == ["serverID": "owner", "epoch": "e1"])
+    let payload = try #require(service["payload"] as? [String: Any])
+    #expect(payload["operation"] as? String == "link.open")
+    let arguments = try #require(payload["arguments"] as? [String: String])
+    var expected = ["workspaceTabID": "t1", "sourcePaneID": "p1", "text": "a.txt"]
+    expected["cwd"] = cwd
+    #expect(arguments == expected)
+  }
+
+  private func makeStream(_ connector: FakeConnector) -> ServerSessionStream {
+    ServerSessionStream(
+      identity: identity, followsEpochChange: true,
+      connect: { try await connector.connect() }, retryDelay: { _ in .zero })
+  }
+
+  private func labels(_ stream: ServerSessionStream, count: Int) async throws -> [String] {
+    var events = stream.events.makeAsyncIterator()
+    var seen: [String] = []
+    while seen.count < count, let event = try await events.next() {
+      switch event {
+      case .snapshot(let snapshot): seen.append("snapshot \(snapshot.sequence)")
+      case .batch(let batch): seen.append("batch \(batch.sequence)")
+      case .metadata: seen.append("metadata")
+      }
+    }
+    return seen
+  }
+
+  private func line(_ name: String) throws -> String {
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .deletingLastPathComponent().deletingLastPathComponent()
+    let url = root.appendingPathComponent("TerminalServer/testdata/session-stream/\(name).json")
+    return String(decoding: try Data(contentsOf: url), as: UTF8.self)
+      .trimmingCharacters(in: .newlines)
+  }
+}
+
+extension FakeConnection {
+  /// The commands sent on this connection, by request id and `commandId`.
+  fileprivate var commands: [(requestID: String, commandID: String)] {
+    sent.compactMap { object in
+      guard let service = object["service"] as? [String: Any], let id = service["id"] as? String,
+        id.hasPrefix("c-"),
+        let commandID = (service["payload"] as? [String: Any])?["commandId"] as? String
+      else { return nil }
+      return (id, commandID)
+    }
+  }
+}
+
+extension Frames {
+  fileprivate static func commandReply(
+    _ id: String, commandID: String, sequence: Int = 5, epoch: String = "e1"
+  ) -> String {
+    #"{"type":"service","service":{"version":1,"id":"\#(id)","#
+      + #""identity":{"serverID":"owner","epoch":"\#(epoch)"},"revision":7,"#
+      + #""result":{"commandId":"\#(commandID)","sequence":\#(sequence)}}}"#
+  }
+
+  fileprivate static func commandError(_ id: String, _ code: String) -> String {
+    #"{"type":"service","service":{"version":1,"id":"\#(id)","#
+      + #""identity":{"serverID":"owner","epoch":"e1"},"revision":7,"#
+      + #""error":{"code":"\#(code)","message":"Session command: \#(code)"}}}"#
+  }
+}

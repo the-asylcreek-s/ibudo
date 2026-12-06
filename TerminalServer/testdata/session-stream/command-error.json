@@ -1,0 +1,1 @@
+{"type":"service","service":{"version":1,"id":"c-2","identity":{"serverID":"owner","epoch":"epoch"},"revision":2,"error":{"code":"link_not_found","message":"Session command: link_not_found"}}}
