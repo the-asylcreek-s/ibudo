@@ -220,6 +220,11 @@ final class SSHLoopbackRelayTests: XCTestCase {
     try await session.start()
     let peer = try session.peerStore()
     let pane = try Self.addSSHPane(to: peer.selectedTabStore, in: "tab-a")
+    guard
+      case .created(let browser) = peer.selectedTabStore.createBrowserPane(
+        context: BrowserPaneContext(
+          currentURL: URL(string: "http://localhost:3000/"), sshPaneID: pane), in: "tab-a")
+    else { return XCTFail("Could not create browser pane") }
     let withSSH = try session.rows(of: peer)
     session.send(session.batch(2, "ssh-open", from: session.rows, to: withSSH))
     try await session.waitForSequence(2)
@@ -235,10 +240,20 @@ final class SSHLoopbackRelayTests: XCTestCase {
     XCTAssertNotEqual(port, busyPort)
 
     _ = peer.selectedTabStore.closePaneContent(pane, in: "tab-a")
-    session.send(session.batch(3, "ssh-close", from: withSSH, to: try session.rows(of: peer)))
+    let withoutSSH = try session.rows(of: peer)
+    session.send(session.batch(3, "ssh-close", from: withSSH, to: withoutSSH))
     try await session.waitForSequence(3)
     XCTAssertFalse(try XCTUnwrap(session.tab("tab-a")).paneContents.contains { $0.id == pane })
     XCTAssertEqual(try occupier.localPort(for: .loopback(host: "localhost", port: port)), port)
+
+    // The surviving browser pane navigates and opens the gone pane's listener again.
+    let reopened = try relay.localPort(
+      for: .ssh(paneID: pane.rawValue, host: "localhost", port: busyPort))
+    _ = peer.selectedTabStore.closePaneContent(browser, in: "tab-a")
+    session.send(session.batch(4, "browser-close", from: withoutSSH, to: try session.rows(of: peer)))
+    try await session.waitForSequence(4)
+    XCTAssertEqual(
+      try occupier.localPort(for: .loopback(host: "localhost", port: reopened)), reopened)
   }
 
   func testSSHPaneIDRoundTripsThroughSessionBrowserPayloadAndRestoreDecoder() throws {
