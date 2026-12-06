@@ -1,0 +1,246 @@
+import Foundation
+import IbudoCommands
+import IbudoCore
+import IbudoPaneRuntime
+import IbudoServices
+import XCTest
+import os
+
+@testable import IbudoAppShell
+@testable import IbudoServices
+
+/// A command channel that records each command the way the server would see it, and answers it.
+final class RecordingCommandChannel: ServerSessionConnection, Sendable {
+  struct Sent: Equatable {
+    let operation: String
+    let arguments: [String: String]
+  }
+
+  let frames = AsyncThrowingStream<Data, Error>.makeStream().stream
+  private let routes = ServiceRoutes()
+  private let state = OSAllocatedUnfairLock(initialState: (sent: [Sent](), refusal: String?.none))
+
+  var sent: [Sent] { state.withLock { $0.sent } }
+  /// The code every later command is refused with.
+  var refusal: String? {
+    get { state.withLock { $0.refusal } }
+    set { state.withLock { $0.refusal = newValue } }
+  }
+
+  static func attach(to commands: ServerSessionCommands) -> RecordingCommandChannel {
+    let channel = RecordingCommandChannel()
+    _ = commands.attach(
+      channel, routes: channel.routes, identity: ServerIdentity(serverID: "owner", epoch: "e1"))
+    return channel
+  }
+
+  /// Gives a writer whose test has no session stream a command channel that answers every command.
+  @MainActor
+  static func install(on writer: ServerSessionPersistence) -> RecordingCommandChannel {
+    let commands = ServerSessionCommands()
+    writer.sessionCommands = commands
+    return attach(to: commands)
+  }
+
+  func send(_ frame: Data) throws {
+    let envelope = try JSONSerialization.jsonObject(with: frame) as? [String: Any]
+    let service = try XCTUnwrap(envelope?["service"] as? [String: Any])
+    let payload = try XCTUnwrap(service["payload"] as? [String: Any])
+    let id = try XCTUnwrap(service["id"] as? String)
+    let commandID = try XCTUnwrap(payload["commandId"] as? String)
+    let command = Sent(
+      operation: payload["operation"] as? String ?? "",
+      arguments: payload["arguments"] as? [String: String] ?? [:])
+    let refusal = state.withLock { state -> String? in
+      state.sent.append(command)
+      return state.refusal
+    }
+    let outcome =
+      refusal.map { #""error":{"code":"\#($0)","message":"refused"}"# }
+      ?? #""result":{"commandId":"\#(commandID)","sequence":5}"#
+    let reply =
+      #"{"type":"service","service":{"version":1,"id":"\#(id)","#
+      + #""identity":{"serverID":"owner","epoch":"e1"},"revision":7,\#(outcome)}}"#
+    _ = routes.deliver(id, Data(reply.utf8))
+  }
+
+  func close() {}
+}
+
+/// One of the four actions that go to the server, with the command it must become.
+struct TitleOrderCase {
+  let request: ActionRequest
+  let command: RecordingCommandChannel.Sent
+
+  static let all: [TitleOrderCase] = [
+    TitleOrderCase(
+      request: ActionRequest(
+        id: "workspace_tab.rename",
+        payload: ["workspace_tab_id": .string("tab-b"), "title": .string("Build")]),
+      command: .init(
+        operation: "tab.rename", arguments: ["workspaceTabID": "tab-b", "title": "Build"])),
+    TitleOrderCase(
+      request: ActionRequest(
+        id: "workspace_tab.clear_title", payload: ["workspace_tab_id": .string("tab-a")]),
+      command: .init(operation: "tab.clear_title", arguments: ["workspaceTabID": "tab-a"])),
+    TitleOrderCase(
+      request: ActionRequest(
+        id: "workspace_tab.reorder",
+        payload: [
+          "workspace_tab_id": .string("tab-b"), "before_workspace_tab_id": .string("tab-a"),
+        ]),
+      command: .init(
+        operation: "tab.reorder",
+        arguments: ["workspaceTabID": "tab-b", "beforeWorkspaceTabID": "tab-a"])),
+    TitleOrderCase(
+      request: ActionRequest(
+        id: "workspace_tab.reorder", payload: ["workspace_tab_id": .string("tab-a")]),
+      command: .init(operation: "tab.reorder", arguments: ["workspaceTabID": "tab-a"])),
+    TitleOrderCase(
+      request: ActionRequest(
+        id: "workspace.rename",
+        payload: ["workspace_id": .string("feature"), "name": .string("Renamed")]),
+      command: .init(
+        operation: "workspace.rename", arguments: ["workspaceID": "feature", "name": "Renamed"])),
+  ]
+
+  /// Requests the handler refuses before it sends anything.
+  static let refused: [ActionRequest] = [
+    ActionRequest(
+      id: "workspace_tab.rename",
+      payload: ["workspace_tab_id": .string("tab-a"), "title": .string("  ")]),
+    ActionRequest(
+      id: "workspace_tab.rename",
+      payload: ["workspace_tab_id": .string("nope"), "title": .string("T")]),
+    ActionRequest(
+      id: "workspace_tab.clear_title", payload: ["workspace_tab_id": .string("nope")]),
+    ActionRequest(
+      id: "workspace_tab.reorder",
+      payload: ["workspace_tab_id": .string("tab-a"), "before_workspace_tab_id": .string("nope")]),
+    ActionRequest(
+      id: "workspace.rename", payload: ["workspace_id": .string("base"), "name": .string("X")]),
+    ActionRequest(
+      id: "workspace.rename", payload: ["workspace_id": .string("nope"), "name": .string("X")]),
+    ActionRequest(
+      id: "workspace.rename", payload: ["workspace_id": .string("feature"), "name": .string(" ")]),
+  ]
+
+  /// Moving the last tab to the end changes nothing, so nothing is sent.
+  static let unchanged = ActionRequest(
+    id: "workspace_tab.reorder", payload: ["workspace_tab_id": .string("tab-b")])
+
+  /// The workspaces, their names, and their tabs with titles, in order.
+  @MainActor
+  static func shape(of store: WorkspaceStore) -> [String] {
+    store.workspaces.flatMap { workspace in
+      ["w:\(workspace.id.rawValue):\(workspace.name)"]
+        + workspace.tabStore.tabs.map {
+          "t:\($0.id.rawValue):\($0.userTitleOverride ?? "-")"
+        }
+    }
+  }
+
+  static func diagnostic(of result: ActionDispatchResult) -> String? {
+    if case .unavailable(let unavailable) = result { return unavailable.diagnosticCode }
+    return nil
+  }
+}
+
+@MainActor
+final class SessionTitleOrderCommandTests: XCTestCase {
+  private func start() async throws -> (StreamHarness, RecordingCommandChannel) {
+    let harness = try await StreamHarness()
+    try await harness.start()
+    let commands = try XCTUnwrap(harness.writer.sessionCommands)
+    return (harness, RecordingCommandChannel.attach(to: commands))
+  }
+
+  func testEachActionSendsOneCommandAndLeavesTheStoreAndTheSessionAlone() async throws {
+    let (harness, channel) = try await start()
+    let before = TitleOrderCase.shape(of: harness.store)
+    let dispatcher = harness.viewer.actionDispatcher
+    var expected: [RecordingCommandChannel.Sent] = []
+    for useCase in TitleOrderCase.all {
+      expected.append(useCase.command)
+      let sync = dispatcher.dispatch(useCase.request, context: harness.viewer.currentActionContext())
+      XCTAssertEqual(sync, .succeeded(ActionDispatchReceipt(actionID: useCase.request.id)))
+      try await eventually { channel.sent.count == expected.count }
+
+      expected.append(useCase.command)
+      let async = try await dispatcher.dispatchAsync(
+        useCase.request, context: harness.viewer.currentActionContext())
+      XCTAssertEqual(async, .succeeded(ActionDispatchReceipt(actionID: useCase.request.id)))
+      // The async result is the server's answer, so the command was sent by now.
+      XCTAssertEqual(channel.sent.count, expected.count)
+      XCTAssertEqual(channel.sent.last, useCase.command)
+    }
+    XCTAssertEqual(channel.sent, expected)
+    XCTAssertEqual(TitleOrderCase.shape(of: harness.store), before)
+    for useCase in TitleOrderCase.all {
+      XCTAssertFalse(SessionLayoutActionReplay.supports(useCase.request.id))
+      XCTAssertFalse(harness.coordinator.isDurableSessionAction(useCase.request.id))
+    }
+    let replaces = await harness.replaces()
+    XCTAssertTrue(replaces.isEmpty)
+    try await harness.stop()
+  }
+
+  func testRefusedAndUnchangedRequestsSendNothing() async throws {
+    let (harness, channel) = try await start()
+    let dispatcher = harness.viewer.actionDispatcher
+    let context = harness.viewer.currentActionContext()
+    for request in TitleOrderCase.refused {
+      let sync = dispatcher.dispatch(request, context: context)
+      let async = try await dispatcher.dispatchAsync(request, context: context)
+      XCTAssertEqual(sync.isSucceeded, false, "\(request)")
+      XCTAssertEqual(async.isSucceeded, false, "\(request)")
+    }
+    let sync = dispatcher.dispatch(TitleOrderCase.unchanged, context: context)
+    let async = try await dispatcher.dispatchAsync(TitleOrderCase.unchanged, context: context)
+    XCTAssertEqual(sync.isSucceeded, true)
+    XCTAssertEqual(async.isSucceeded, true)
+    XCTAssertEqual(channel.sent, [])
+    try await harness.stop()
+  }
+
+  func testNoSessionStreamIsUnavailableAndRefusalSurfacesWithTheServersCode() async throws {
+    let (harness, channel) = try await start()
+    let dispatcher = harness.viewer.actionDispatcher
+    let context = harness.viewer.currentActionContext()
+    let request = TitleOrderCase.all[0].request
+
+    channel.refusal = "tab_not_found"
+    let refused = try await dispatcher.dispatchAsync(request, context: context)
+    XCTAssertEqual(TitleOrderCase.diagnostic(of: refused), "tab_not_found")
+
+    harness.writer.sessionCommands = nil
+    let sync = dispatcher.dispatch(request, context: context)
+    let async = try await dispatcher.dispatchAsync(request, context: context)
+    XCTAssertEqual(TitleOrderCase.diagnostic(of: sync), "session_stream_unavailable")
+    XCTAssertEqual(TitleOrderCase.diagnostic(of: async), "session_stream_unavailable")
+    XCTAssertEqual(channel.sent.count, 1)
+    try await harness.stop()
+  }
+}
+
+extension ActionDispatchResult {
+  fileprivate var isSucceeded: Bool {
+    if case .succeeded = self { return true }
+    return false
+  }
+}
+
+extension TitleOrderCommand {
+  /// A sender that applies the command to a store at once, as the arriving row would.
+  @MainActor
+  static func applying(to store: WorkspaceTabStore) -> TitleOrderSender {
+    { command in
+      switch command {
+      case .renameTab(let id, let title): _ = store.renameTab(id, title: title)
+      case .clearTabTitle(let id): _ = store.clearTabTitle(id)
+      case .reorderTab(let id, let before): _ = store.reorderTab(id, before: before)
+      case .renameWorkspace: break
+      }
+    }
+  }
+}

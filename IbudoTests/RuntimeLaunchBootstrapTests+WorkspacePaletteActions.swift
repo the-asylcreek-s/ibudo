@@ -64,8 +64,9 @@ extension RuntimeLaunchBootstrapTests {
       ActionRequest(
         id: "workspace.rename", payload: payload.merging(["name": .string("Renamed")]) { $1 }),
       context: context)
-    XCTAssertEqual(renamed, .succeeded(ActionDispatchReceipt(actionID: "workspace.rename")))
-    XCTAssertEqual(runtime.workspaceStore.workspaces.first { $0.id == feature.id }?.name, "Renamed")
+    // The payload is accepted and the rename goes to the session stream, which this runtime lacks.
+    XCTAssertEqual(TitleOrderCase.diagnostic(of: renamed), "session_stream_unavailable")
+    XCTAssertEqual(runtime.workspaceStore.workspaces.first { $0.id == feature.id }?.name, "Feature")
 
     guard
       case .unavailable(let unknown) = runtime.actionDispatcher.dispatch(

@@ -720,6 +720,7 @@ targets:
           - ForwardedPaneOwnershipTests+Support.swift
           - ForwardedPaneOwnershipTests+OwnerService.swift
           - ForwardedPaneOwnershipTests+SessionStream.swift
+          - ForwardedPaneOwnershipTests+TitleOrder.swift
           - LocalServerStartupTests.swift
           - RuntimeLaunchBootstrapTests+NewTerminalPane.swift
           - RuntimeLaunchBootstrapTests+PaneNavigationAcceptance.swift
@@ -747,6 +748,7 @@ targets:
           - ServerSessionPersistenceTests.swift
           - ForwardedSessionPersistenceTests.swift
           - SessionStreamObserverTests.swift
+          - SessionTitleOrderCommandTests.swift
           - SessionPersistenceCoordinatorTests+PoliciesAndReset.swift
           - SessionPersistenceSQLiteInspectionTests.swift
           - SessionRestoreSQLiteInspectionTests.swift
@@ -1097,6 +1099,7 @@ targets:
       - IbudoTests/ServerSessionPersistenceTests.swift
       - IbudoTests/ForwardedSessionPersistenceTests.swift
       - IbudoTests/SessionStreamObserverTests.swift
+      - IbudoTests/SessionTitleOrderCommandTests.swift
       - IbudoTests/SessionPersistenceCoordinatorTests+PoliciesAndReset.swift
       - IbudoTests/IbudoAppDispatchSupportSessionPersistenceTests.swift
       - IbudoTests/SSH09RuntimeIntegrationTests.swift
@@ -1148,6 +1151,7 @@ targets:
       - IbudoTests/ForwardedPaneOwnershipTests+Support.swift
       - IbudoTests/ForwardedPaneOwnershipTests+OwnerService.swift
       - IbudoTests/ForwardedPaneOwnershipTests+SessionStream.swift
+      - IbudoTests/ForwardedPaneOwnershipTests+TitleOrder.swift
       - IbudoTests/LocalServerStartupTests.swift
       - IbudoTests/SettingsConfigurationTests.swift
       - IbudoTests/SettingsAppearanceTests.swift

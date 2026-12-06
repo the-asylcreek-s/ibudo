@@ -18,6 +18,8 @@ typealias WorkspaceTabSidebarChangedHandler =
 
 @MainActor
 extension WorkspaceTabActionHandlers {
+  private typealias TabStoreForContext = @MainActor (ActionContextSnapshot) -> WorkspaceTabStore
+
   static func storeBacked(
     _ store: WorkspaceTabStore,
     terminalRuntimeBootstrap: TerminalRuntimeBootstrap? = nil,
@@ -25,7 +27,8 @@ extension WorkspaceTabActionHandlers {
     onFilesSidebarShown: WorkspaceTabFilesSidebarShownHandler? = nil,
     onSidebarChanged: WorkspaceTabSidebarChangedHandler? = nil,
     onTabClosed: WorkspaceTabClosedHandler? = nil,
-    reorderReporter: WorkspaceTabReorderReporter? = nil
+    reorderReporter: WorkspaceTabReorderReporter? = nil,
+    titleOrderSender: @escaping @MainActor () -> TitleOrderSender? = { nil }
   ) -> WorkspaceTabActionHandlers {
     storeBacked(
       storeProvider: { store },
@@ -35,7 +38,8 @@ extension WorkspaceTabActionHandlers {
       onFilesSidebarShown: onFilesSidebarShown,
       onSidebarChanged: onSidebarChanged,
       onTabClosed: onTabClosed,
-      reorderReporter: reorderReporter
+      reorderReporter: reorderReporter,
+      titleOrderSender: titleOrderSender
     )
   }
 
@@ -48,9 +52,18 @@ extension WorkspaceTabActionHandlers {
     onFilesSidebarShown: WorkspaceTabFilesSidebarShownHandler? = nil,
     onSidebarChanged: WorkspaceTabSidebarChangedHandler? = nil,
     onTabClosed: WorkspaceTabClosedHandler? = nil,
-    reorderReporter: WorkspaceTabReorderReporter? = nil
+    reorderReporter: WorkspaceTabReorderReporter? = nil,
+    titleOrderSender: @escaping @MainActor () -> TitleOrderSender? = { nil }
   ) -> WorkspaceTabActionHandlers {
-    WorkspaceTabActionHandlers(
+    let store: TabStoreForContext = {
+      resolvedStore(storeProvider, storeProviderForContext: storeProviderForContext, context: $0)
+    }
+    let rename = TitleOrderCommand.handlers(prepare: renamePreparation(store), sender: titleOrderSender)
+    let clearTitle = TitleOrderCommand.handlers(
+      prepare: clearTitlePreparation(store), sender: titleOrderSender)
+    let reorder = TitleOrderCommand.handlers(
+      prepare: reorderPreparation(store, reporter: reorderReporter), sender: titleOrderSender)
+    return WorkspaceTabActionHandlers(
       create: createHandler(
         storeProvider,
         storeProviderForContext: storeProviderForContext,
@@ -62,7 +75,7 @@ extension WorkspaceTabActionHandlers {
         storeProviderForContext: storeProviderForContext,
         focusPaneKeyboardOwner: focusPaneKeyboardOwner
       ),
-      rename: renameHandler(storeProvider, storeProviderForContext: storeProviderForContext),
+      rename: rename.sync,
       close: closeHandler(
         storeProvider,
         storeProviderForContext: storeProviderForContext,
@@ -70,7 +83,9 @@ extension WorkspaceTabActionHandlers {
         terminalRuntimeRegistry: terminalRuntimeRegistry,
         onTabClosed: onTabClosed
       ),
-      clearTitle: clearTitleHandler(storeProvider, storeProviderForContext: storeProviderForContext),
+      renameAsync: rename.async,
+      clearTitle: clearTitle.sync,
+      clearTitleAsync: clearTitle.async,
       closeAsync: closeAsyncHandler(
         storeProvider,
         storeProviderForContext: storeProviderForContext,
@@ -80,8 +95,8 @@ extension WorkspaceTabActionHandlers {
       ),
       reorderAvailability: reorderAvailability(
         storeProvider, storeProviderForContext: storeProviderForContext),
-      reorder: reorderHandler(
-        storeProvider, storeProviderForContext: storeProviderForContext, reporter: reorderReporter),
+      reorder: reorder.sync,
+      reorderAsync: reorder.async,
       toggleSnippetsSidebarAvailability: { _, _ in .available },
       toggleSnippetsSidebar: toggleSnippetsSidebarHandler(
         storeProvider,
@@ -225,69 +240,48 @@ extension WorkspaceTabActionHandlers {
     _ = focusPaneKeyboardOwner(tabID, paneID, context)
   }
 
-  private static func renameHandler(
-    _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
-    storeProviderForContext: WorkspaceTabStoreForActionContextProvider?
-  ) -> ActionHandler {
-    { request, context, _ in
-      guard Thread.isMainThread else {
-        return offMainThreadFailure(actionID: "workspace_tab.rename")
-      }
+  private static func renamePreparation(_ store: @escaping TabStoreForContext) -> TitleOrderPrepare {
+    { request, context in
       guard let id = payloadString("workspace_tab_id", in: request) else {
-        return missingPayloadFailure(
-          actionID: "workspace_tab.rename",
-          message: "Missing workspace tab ID.",
-          diagnosticCode: "missing_workspace_tab_id"
-        )
+        return .refused(
+          missingPayloadFailure(
+            actionID: request.id, message: "Missing workspace tab ID.",
+            diagnosticCode: "missing_workspace_tab_id"))
       }
       guard let title = payloadString("title", in: request) else {
-        return missingPayloadFailure(
-          actionID: "workspace_tab.rename",
-          message: "Missing workspace tab title.",
-          diagnosticCode: "missing_workspace_tab_title"
-        )
+        return .refused(
+          missingPayloadFailure(
+            actionID: request.id, message: "Missing workspace tab title.",
+            diagnosticCode: "missing_workspace_tab_title"))
       }
-
-      return MainActor.assumeIsolated {
-        let store = resolvedStore(
-          storeProvider,
-          storeProviderForContext: storeProviderForContext,
-          context: context
-        )
-        switch store.renameTab(WorkspaceTabID(id), title: title) {
-        case .renamed:
-          return succeeded("workspace_tab.rename")
-        case .invalidTitle:
-          return .unavailable(
+      guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        return .refused(
+          .unavailable(
             ActionUnavailable(
               reason: "Workspace tab title cannot be empty.",
-              diagnosticCode: "invalid_workspace_tab_title"
-            ))
-        case .notFound:
-          return workspaceTabNotFound()
-        }
+              diagnosticCode: "invalid_workspace_tab_title")))
       }
+      let tabID = WorkspaceTabID(id)
+      guard store(context).tabs.contains(where: { $0.id == tabID }) else {
+        return .refused(workspaceTabNotFound())
+      }
+      return .send(.renameTab(tabID, title: title))
     }
   }
 
-  private static func clearTitleHandler(
-    _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
-    storeProviderForContext: WorkspaceTabStoreForActionContextProvider?
-  ) -> ActionHandler {
-    let actionID: ActionID = "workspace_tab.clear_title"
-    return { request, context, _ in
-      guard Thread.isMainThread else { return offMainThreadFailure(actionID: actionID) }
+  private static func clearTitlePreparation(_ store: @escaping TabStoreForContext) -> TitleOrderPrepare {
+    { request, context in
       guard let id = payloadString("workspace_tab_id", in: request) else {
-        return missingPayloadFailure(
-          actionID: actionID, message: "Missing workspace tab ID.",
-          diagnosticCode: "missing_workspace_tab_id")
+        return .refused(
+          missingPayloadFailure(
+            actionID: request.id, message: "Missing workspace tab ID.",
+            diagnosticCode: "missing_workspace_tab_id"))
       }
-      return MainActor.assumeIsolated {
-        let store = resolvedStore(
-          storeProvider, storeProviderForContext: storeProviderForContext, context: context)
-        guard store.clearTabTitle(WorkspaceTabID(id)) else { return workspaceTabNotFound() }
-        return succeeded(actionID)
+      let tabID = WorkspaceTabID(id)
+      guard store(context).tabs.contains(where: { $0.id == tabID }) else {
+        return .refused(workspaceTabNotFound())
       }
+      return .send(.clearTabTitle(tabID))
     }
   }
 
@@ -313,42 +307,39 @@ extension WorkspaceTabActionHandlers {
     }
   }
 
-  private static func reorderHandler(
-    _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
-    storeProviderForContext: WorkspaceTabStoreForActionContextProvider?,
-    reporter: WorkspaceTabReorderReporter?
-  ) -> ActionHandler {
-    { request, context, _ in
-      guard Thread.isMainThread else {
-        return offMainThreadFailure(actionID: request.id)
-      }
+  private static func reorderPreparation(
+    _ store: @escaping TabStoreForContext, reporter: WorkspaceTabReorderReporter?
+  ) -> TitleOrderPrepare {
+    { request, context in
       guard let id = payloadString("workspace_tab_id", in: request) else {
-        return missingPayloadFailure(
-          actionID: request.id,
-          message: "Missing workspace tab ID.", diagnosticCode: "missing_workspace_tab_id")
+        return .refused(
+          missingPayloadFailure(
+            actionID: request.id,
+            message: "Missing workspace tab ID.", diagnosticCode: "missing_workspace_tab_id"))
       }
-      return MainActor.assumeIsolated {
-        let store = resolvedStore(
-          storeProvider,
-          storeProviderForContext: storeProviderForContext, context: context)
-        let destination = payloadString("before_workspace_tab_id", in: request).map {
-          WorkspaceTabID($0)
-        }
-        let tabID = WorkspaceTabID(id)
-        let oldPosition = store.tabs.firstIndex(where: { $0.id == tabID }).map { $0 + 1 }
-        let result = store.reorderTab(tabID, before: destination)
-        switch result {
-        case .reordered, .unchanged:
-          reporter?.record(
-            tabID: tabID, beforeTabID: destination, workspaceID: context.workspace?.id,
-            oldPosition: oldPosition,
-            newPosition: store.tabs.firstIndex(where: { $0.id == tabID }).map { $0 + 1 },
-            changed: result != .unchanged)
-          return succeeded(request.id)
-        case .notFound:
-          return workspaceTabNotFound()
-        }
+      let tabs = store(context).tabs.map(\.id)
+      let tabID = WorkspaceTabID(id)
+      let destination = payloadString("before_workspace_tab_id", in: request).map {
+        WorkspaceTabID($0)
       }
+      guard let oldIndex = tabs.firstIndex(of: tabID), destination.map(tabs.contains) ?? true else {
+        return .refused(workspaceTabNotFound())
+      }
+      var moved = tabs
+      moved.remove(at: oldIndex)
+      moved.insert(tabID, at: destination.flatMap(moved.firstIndex(of:)) ?? moved.count)
+      let record = { (changed: Bool) in
+        reporter?.record(
+          tabID: tabID, beforeTabID: destination, workspaceID: context.workspace?.id,
+          oldPosition: oldIndex + 1,
+          newPosition: (changed ? moved.firstIndex(of: tabID) ?? oldIndex : oldIndex) + 1,
+          changed: changed)
+      }
+      guard destination != tabID, moved != tabs else {
+        record(false)
+        return .done(succeeded(request.id))
+      }
+      return .send(.reorderTab(tabID, before: destination), sent: { record(true) })
     }
   }
 

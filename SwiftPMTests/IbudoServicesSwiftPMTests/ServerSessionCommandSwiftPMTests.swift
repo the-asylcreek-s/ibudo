@@ -215,6 +215,40 @@ struct ServerSessionCommandSwiftPMTests {
     #expect(arguments == expected)
   }
 
+  @Test(.timeLimit(.minutes(1)))
+  func titleAndOrderCommandsCarryOnlyTheirArguments() async throws {
+    let connection = FakeConnection([Frames.ack("s-1"), Frames.snapshot(1)])
+    connection.respond { id, commandID in
+      [Frames.commandReply(id, commandID: commandID ?? "")]
+    }
+    let stream = makeStream(FakeConnector([.connection(connection)]))
+    defer { stream.stop() }
+    let commands = stream.commands
+    try await commands.renameTab("t1", title: "Build")
+    try await commands.clearTabTitle("t1")
+    try await commands.reorderTab("t1", before: "t2")
+    try await commands.reorderTab("t1", before: nil)
+    try await commands.renameWorkspace("w1", name: "Work")
+
+    let sent = try connection.sent.suffix(5).map { frame -> [String: Any] in
+      let service = try #require(frame["service"] as? [String: Any])
+      return try #require(service["payload"] as? [String: Any])
+    }
+    func shape(_ payload: [String: Any]) -> [String: String] {
+      var shape = payload["arguments"] as? [String: String] ?? [:]
+      shape["operation"] = payload["operation"] as? String
+      return shape
+    }
+    #expect(
+      sent.map(shape) == [
+        ["operation": "tab.rename", "workspaceTabID": "t1", "title": "Build"],
+        ["operation": "tab.clear_title", "workspaceTabID": "t1"],
+        ["operation": "tab.reorder", "workspaceTabID": "t1", "beforeWorkspaceTabID": "t2"],
+        ["operation": "tab.reorder", "workspaceTabID": "t1"],
+        ["operation": "workspace.rename", "workspaceID": "w1", "name": "Work"],
+      ])
+  }
+
   private func makeStream(_ connector: FakeConnector) -> ServerSessionStream {
     ServerSessionStream(
       identity: identity, followsEpochChange: true,

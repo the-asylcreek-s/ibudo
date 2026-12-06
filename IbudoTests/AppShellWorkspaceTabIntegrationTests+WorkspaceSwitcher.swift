@@ -370,37 +370,6 @@ extension AppShellWorkspaceTabIntegrationTests {
     XCTAssertEqual(projection.workspaceSwitcherModel?.selectedItem?.name, "Feature")
   }
 
-  func testWorkspaceSwitcherRefreshesInactiveWorkspaceNameAfterRename() throws {
-    let runtime = try RuntimeLaunchBootstrap.runtime(
-      configuration: nil,
-      database: StorageTestFixture.migratedDatabase(),
-      copyToPasteboard: { _ in },
-      workspaceIDGenerator: .deterministic(prefix: "workspace")
-    )
-    _ = runtime.createWorkspace(name: "Workspace 2")
-    _ = runtime.selectWorkspace("base")
-    let projection = WorkspaceTabActionContextProjection(
-      selectedTabStore: { runtime.selectedWorkspaceTabStore },
-      workspaceSwitcherModelProvider: { runtime.workspaceStore.workspaceSwitcherModel() }
-    )
-    let switcher = try XCTUnwrap(projection.workspaceSwitcherModel)
-    XCTAssertEqual(switcher.items.map(\.name), ["base", "Workspace 2"])
-    let observer = makeWorkspaceTabDispatchObserver(projectionProvider: { projection })
-    let result = switcher.perform(
-      .rename(localWorkspace("workspace-1"), name: "renamed146"), confirmation: .none
-    ) { request, confirmation in
-      let result = projection.dispatchWorkspaceAction(request, confirmation: confirmation) {
-        runtime.actionDispatcher.dispatch($0, context: $1, confirmation: $2)
-      }
-      observer(request, result)
-      return result
-    }
-
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace.rename")))
-    XCTAssertEqual(projection.workspaceSwitcherModel?.items.map(\.name), ["base", "renamed146"])
-    XCTAssertEqual(projection.workspaceSwitcherModel?.selectedWorkspaceID, "base")
-  }
-
   func testWorkspaceSwitcherDeletePromptCancelLeavesRuntimeProjectionStateUnchanged() throws {
     let adapter = AppShellWorkspaceDeletionTerminalAdapter()
     let runtime = try RuntimeLaunchBootstrap.runtime(

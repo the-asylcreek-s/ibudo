@@ -38,7 +38,7 @@ extension LiveSessionLayoutTests {
     XCTAssertEqual(writes.count, 0)
 
     viewer.dispatchRename("Viewer rename")
-    try await eventually { owner.store.workspaces.last?.name == "Viewer rename" }
+    try await eventually { owner.queuedTitle == "Viewer rename" }
     let committed = await transport.submissions.last { $0.method == "replace" }
     let pane = try XCTUnwrap(committed?.snapshot?.paneTabs.first { $0.id == "pane-feature" })
     let payload = try SessionRestoreRowDecoder.makeDecoder()

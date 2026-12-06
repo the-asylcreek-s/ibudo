@@ -263,12 +263,19 @@ extension RemoteServersRuntimeTests {
     try await waitUntil { palette.flatRows.contains { $0.title == "Switch to Project" && $0.subtitle == "Workspace on Mini" } }
     XCTAssertFalse(servers.connectedGraph(for: mini.serverID) === mini)
 
-    await transport.enqueueReply(.mutation("renamed"))
+    let channel = RecordingCommandChannel.install(
+      on: try XCTUnwrap(servers.connectedGraph(for: mini.serverID)).sessionWriter)
     palette.updateQuery("Renamed")
     let renamed = servers.dispatchSwitcherAction(
       .rename(ServerResourceReference(serverID: mini.serverID, resourceID: "project"),
         name: "Renamed", graphID: servers.connectedGraph(for: mini.serverID)?.id), confirmation: .none)
     guard case .succeeded = renamed else { return XCTFail("Remote rename failed: \(renamed)") }
+    try await waitUntil { channel.sent.count == 1 }
+    // The server's row comes back on the session stream: it renames the workspace in the store and
+    // invalidates the projection.
+    let graph = try XCTUnwrap(servers.connectedGraph(for: mini.serverID))
+    _ = graph.workspaceStore.renameWorkspace("project", name: "Renamed")
+    graph.refreshProjection()
     try await waitUntil { palette.flatRows.contains { $0.title == "Switch to Renamed" && $0.subtitle == "Workspace on Mini" } }
   }
 

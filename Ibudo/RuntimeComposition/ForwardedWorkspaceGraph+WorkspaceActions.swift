@@ -34,10 +34,6 @@ extension ForwardedWorkspaceGraph {
       case .success(let id): workspaceStore.selectWorkspace(id)
       case .failure(let unavailable): return .unavailable(unavailable)
       }
-    case "workspace.rename":
-      guard let workspaceID, let name,
-        case .renamed = workspaceActions.renameWorkspace(workspaceID, name: name)
-      else { return missing }
     case "workspace.delete":
       guard let workspaceID else { return missing }
       switch workspaceActions.deleteWorkspace(
@@ -57,6 +53,37 @@ extension ForwardedWorkspaceGraph {
     }
     return success
   }
+
+  /// A rename goes to the owner's server. The renamed row comes back on the session stream.
+  func prepareWorkspaceRename(
+    _ request: ActionRequest, context: ActionContextSnapshot
+  ) -> TitleOrderPreparation {
+    let workspaceID: WorkspaceID? =
+      if case .string(let id)? = request.payload["workspace_id"] { WorkspaceID(id) } else { context.workspace?.id }
+    guard let workspaceID, case .string(let name)? = request.payload["name"] else {
+      return .refused(.unavailable(Self.workspaceNotFound))
+    }
+    guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+      return .refused(
+        .unavailable(
+          ActionUnavailable(
+            reason: "Workspace name cannot be empty.", diagnosticCode: "invalid_workspace_name")))
+    }
+    guard let workspace = workspaceStore.workspaces.first(where: { $0.id == workspaceID }) else {
+      return .refused(.unavailable(Self.workspaceNotFound))
+    }
+    guard !workspace.isDefault else {
+      return .refused(
+        .unavailable(
+          ActionUnavailable(
+            reason: "The default workspace cannot be changed.",
+            diagnosticCode: "protected_default_workspace")))
+    }
+    return .send(.renameWorkspace(workspaceID, name: name))
+  }
+
+  private static let workspaceNotFound = ActionUnavailable(
+    reason: "The workspace is no longer available.", diagnosticCode: "workspace_not_found")
 
   func workspaceRequiresAcknowledgedDeletion(_ workspaceID: WorkspaceID) -> Bool {
     !workspaceActions.managedSSHPaneIDs(in: workspaceID).isEmpty

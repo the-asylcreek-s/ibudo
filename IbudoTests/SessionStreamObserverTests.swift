@@ -107,7 +107,7 @@ enum StreamFixtures {
 }
 
 @MainActor
-private final class StreamHarness {
+final class StreamHarness {
   enum Mode {
     case owner
     case viewer

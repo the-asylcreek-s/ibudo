@@ -407,19 +407,13 @@ final class IbudoAppDispatchSupportSessionPersistenceTests: XCTestCase {
       ["base", createdWorkspaceID]
     )
     dispatch(ActionRequest(id: "workspace.select", payload: ["workspace_id": .string("base")]))
-    dispatch(
-      ActionRequest(
-        id: "workspace.rename",
-        payload: ["workspace_id": .string(createdWorkspaceID), "name": .string("Renamed")]
-      )
-    )
     dispatch(ActionRequest(id: "workspace.next"))
     dispatch(ActionRequest(id: "workspace.previous"))
     dispatch(
       ActionRequest(id: "workspace.delete", payload: ["workspace_id": .string(createdWorkspaceID)])
     )
 
-    XCTAssertEqual(harness.traceLines.records(named: "storage.session.write").count, 6)
+    XCTAssertEqual(harness.traceLines.records(named: "storage.session.write").count, 5)
     let rows = try SessionStore(database: harness.database).currentSessionRows()
     XCTAssertEqual(rows.windows.map(\.selectedWorkspaceID), ["base"])
     XCTAssertEqual(rows.workspaces.map(\.id), ["base"])

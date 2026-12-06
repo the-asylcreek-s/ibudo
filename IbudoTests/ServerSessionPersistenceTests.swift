@@ -281,7 +281,7 @@ final class ServerSessionPersistenceTests: XCTestCase {
     XCTAssertEqual(reopenedSecond.workspaces.first?.selectedTabID, baseTab)
   }
 
-  func testViewCapturesStayLocalAndWorkspaceRenameSendsOneStrippedReplacement() async throws {
+  func testViewCapturesStayLocalAndASharedEditSendsOneStrippedReplacement() async throws {
     let transport = SessionPersistenceTransport(replies: [.mutation("second")])
     let root = makeViewStateRoot()
     let serverID = transport.identity.serverID
@@ -349,15 +349,13 @@ final class ServerSessionPersistenceTests: XCTestCase {
     XCTAssertEqual(
       reopened.workspaces.first?.tabs.first?.focusState.selectedPaneContentID, "pane-b")
 
-    assertDispatch(ActionRequest(id: "workspace.rename", payload: [
-      "workspace_id": .string("feature"), "name": .string("Renamed"),
-    ]), to: runtime)
+    assertDispatch(ActionRequest(id: "workspace_tab.create"), to: runtime)
     try await writer.finishSaving()
     let afterRename = await transport.submissions
     XCTAssertEqual(afterRename.map(\.method), ["replace"])
     let shared = try XCTUnwrap(afterRename.first?.snapshot).storageRows
     let sharedPlan = try planner.plan(from: shared, restoreOnStartup: .lastSession)
-    XCTAssertEqual(sharedPlan.workspaces.last?.name, "Renamed")
+    XCTAssertEqual(shared.workspaceTabs.count, legacy.workspaceTabs.count + 1)
     XCTAssertNil(sharedPlan.window?.frame)
     let sharedTab = try XCTUnwrap(shared.workspaceTabs.first)
     XCTAssertFalse(sharedTab.payload.contains("selectedPaneContentID"))

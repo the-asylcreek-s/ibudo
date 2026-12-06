@@ -680,6 +680,7 @@ final class RemoteServersRuntimeTests: XCTestCase {
     runtime.apply(try listing(UUID(), owner: owner), identity: viewer.identity)
     try await waitUntil { runtime.workspaceSections.first?.status == .connected }
     let graph = try XCTUnwrap(runtime.graph(for: owner.serverID))
+    let channel = RecordingCommandChannel.install(on: graph.sessionWriter)
     // The default workspace cannot be renamed.
     assertSuccess(graph.dispatch(ActionRequest(id: "workspace.create")))
     let workspaceID = try XCTUnwrap(runtime.workspaceSections.first?.workspaces.last?.id)
@@ -695,6 +696,12 @@ final class RemoteServersRuntimeTests: XCTestCase {
         ActionRequest(
           id: "workspace.rename",
           payload: ["workspace_id": .string(workspaceID.rawValue), "name": .string("Renamed")])))
+    try await waitUntil { channel.sent.count == 1 }
+    // The server's row comes back on the session stream: it renames the workspace in the store and
+    // invalidates the projection.
+    XCTAssertEqual(
+      graph.workspaceStore.renameWorkspace(workspaceID, name: "Renamed"), .renamed(workspaceID))
+    graph.refreshProjection()
     await fulfillment(of: [invalidated], timeout: 1)
 
     XCTAssertEqual(runtime.workspaceSections.first?.workspaces.last?.name, "Renamed")

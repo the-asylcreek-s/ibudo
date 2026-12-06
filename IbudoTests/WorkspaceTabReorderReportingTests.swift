@@ -16,7 +16,7 @@ import XCTest
 final class WorkspaceTabReorderReportingTests: XCTestCase {
   private typealias InMemoryTraceLineSink = RuntimeLaunchBootstrapTests.InMemoryTraceLineSink
 
-  func testRuntimeActionRecordsActualPositionsMovedTabAndLinkedTrace() throws {
+  func testRuntimeActionRecordsActualPositionsMovedTabAndLinkedTrace() async throws {
     let lines = InMemoryTraceLineSink()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil, database: StorageTestFixture.migratedDatabase(),
@@ -28,17 +28,27 @@ final class WorkspaceTabReorderReportingTests: XCTestCase {
     _ = store.createTab()
     _ = store.renameTab("tab-1", title: "PRIVATE-TITLE")
     let context = runtime.currentActionContext()
+    // The server would apply each move and send the row back; the sender stands in for that.
+    let dispatcher = ActionDispatcher(
+      registry: try ActionRegistry.builtIns(
+        workspaceTabActions: .storeBacked(
+          store,
+          reorderReporter: WorkspaceTabReorderReporter(
+            traceRecorder: runtime.runtimeTraceRecorder, activityStore: runtime.activityEventStore),
+          titleOrderSender: { TitleOrderCommand.applying(to: store) })))
+    let orders: [[WorkspaceTabID]] = [["tab-2", "tab-3", "tab-1"], ["tab-1", "tab-2", "tab-3"], ["tab-1", "tab-2", "tab-3"]]
     let cases: [(String, String?, Int, Int, String)] = [
       ("tab-1", nil, 1, 3, "succeeded"),
       ("tab-1", "tab-2", 3, 1, "succeeded"),
       ("tab-1", "tab-2", 1, 1, "unchanged"),
     ]
-    for (id, before, old, new, outcome) in cases {
+    for (index, (id, before, old, new, outcome)) in cases.enumerated() {
       var payload: [String: ActionPayload] = ["workspace_tab_id": .string(id)]
       if let before { payload["before_workspace_tab_id"] = .string(before) }
       let request = ActionRequest(id: "workspace_tab.reorder", payload: payload)
-      let result = runtime.actionDispatcher.dispatch(request, context: context)
+      let result = dispatcher.dispatch(request, context: context)
       XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: request.id)))
+      try await eventually { store.tabs.map(\.id) == orders[index] }
       // The generic user-dispatch reporter must not duplicate the operation's success event.
       _ = ActivityLaunchRecorder.record(
         result, request: request, context: context, store: runtime.activityEventStore)

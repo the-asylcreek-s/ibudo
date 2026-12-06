@@ -8,6 +8,7 @@ public struct WorkspaceActionHandlers: Sendable {
   public let select: ActionHandler
   public let renameAvailability: ActionAvailabilityEvaluator
   public let rename: ActionHandler
+  public let renameAsync: AsyncActionHandler?
   public let deleteAvailability: ActionAvailabilityEvaluator
   public let delete: ActionHandler
   public let deleteAsync: AsyncActionHandler?
@@ -25,6 +26,7 @@ public struct WorkspaceActionHandlers: Sendable {
     select: @escaping ActionHandler,
     renameAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
     rename: @escaping ActionHandler,
+    renameAsync: AsyncActionHandler? = nil,
     deleteAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
     delete: @escaping ActionHandler,
     deleteAsync: AsyncActionHandler? = nil,
@@ -43,6 +45,7 @@ public struct WorkspaceActionHandlers: Sendable {
     self.select = select
     self.renameAvailability = renameAvailability
     self.rename = rename
+    self.renameAsync = renameAsync
     self.deleteAvailability = deleteAvailability
     self.delete = delete
     self.deleteAsync = deleteAsync
@@ -88,11 +91,14 @@ public struct WorkspaceTabActionHandlers: Sendable {
   public let create: ActionHandler
   public let select: ActionHandler
   public let rename: ActionHandler
+  public let renameAsync: AsyncActionHandler?
   public let clearTitle: ActionHandler
+  public let clearTitleAsync: AsyncActionHandler?
   public let close: ActionHandler
   public let closeAsync: AsyncActionHandler?
   public let reorderAvailability: ActionAvailabilityEvaluator
   public let reorder: ActionHandler
+  public let reorderAsync: AsyncActionHandler?
   public let toggleSnippetsSidebarAvailability: ActionAvailabilityEvaluator
   public let toggleSnippetsSidebar: ActionHandler
   public let toggleFilesSidebarAvailability: ActionAvailabilityEvaluator
@@ -132,7 +138,9 @@ public struct WorkspaceTabActionHandlers: Sendable {
     select: @escaping ActionHandler,
     rename: @escaping ActionHandler,
     close: @escaping ActionHandler,
+    renameAsync: AsyncActionHandler? = nil,
     clearTitle: ActionHandler? = nil,
+    clearTitleAsync: AsyncActionHandler? = nil,
     closeAsync: AsyncActionHandler? = nil,
     reorderAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
     reorder: @escaping ActionHandler = { _, _, _ in
@@ -141,6 +149,7 @@ public struct WorkspaceTabActionHandlers: Sendable {
           reason: "Workspace tab runtime is not available yet.",
           diagnosticCode: "missing_workspace_tab_runtime"))
     },
+    reorderAsync: AsyncActionHandler? = nil,
     toggleSnippetsSidebarAvailability: @escaping ActionAvailabilityEvaluator,
     toggleSnippetsSidebar: @escaping ActionHandler,
     toggleFilesSidebarAvailability: @escaping ActionAvailabilityEvaluator,
@@ -201,11 +210,14 @@ public struct WorkspaceTabActionHandlers: Sendable {
     self.create = create
     self.select = select
     self.rename = rename
+    self.renameAsync = renameAsync
     self.clearTitle = clearTitle ?? Self.unavailableHandler
+    self.clearTitleAsync = clearTitleAsync
     self.close = close
     self.closeAsync = closeAsync
     self.reorderAvailability = reorderAvailability
     self.reorder = reorder
+    self.reorderAsync = reorderAsync
     self.toggleSnippetsSidebarAvailability = toggleSnippetsSidebarAvailability
     self.toggleSnippetsSidebar = toggleSnippetsSidebar
     self.toggleFilesSidebarAvailability = toggleFilesSidebarAvailability
