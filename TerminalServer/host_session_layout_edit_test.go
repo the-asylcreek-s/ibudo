@@ -256,13 +256,11 @@ func TestSessionSetRatio(t *testing.T) {
 }
 
 func TestSessionLayoutEditRefusals(t *testing.T) {
-	h := layoutEditHost(t)
+	h := sessionFixture(t)
 	// Give t2 a slot id t1 does not have.
-	snapshot := sessionRead(t, h).Snapshot
+	snapshot := paneCreateSnapshot()
 	snapshot.LayoutSnapshots[1] = pcLayoutRow("t2", layoutTestLeaf("x1"), layoutTestSlot("x1", "ssh1", "t2term"))
-	if _, _, code := sessionReplace(t, h, sessionRead(t, h).SessionRevision, snapshot); code != "" {
-		t.Fatal(code)
-	}
+	seedSession(t, h, snapshot)
 	counter, rows := h.sessionCounter, sessionRead(t, h).Snapshot
 	for _, tc := range []struct{ name, operation, arguments, code string }{
 		{"move: unknown pane", "pane.move_to_slot", moveArguments("nope", "s1", nil), "pane_not_found"},

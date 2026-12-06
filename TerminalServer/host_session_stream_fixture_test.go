@@ -1,10 +1,12 @@
 package main
 
 import (
+	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // TestSessionStreamExportFixtures writes one real line of each frame the session
@@ -28,11 +30,10 @@ func TestSessionStreamExportFixtures(t *testing.T) {
 
 	s := streamServer(t)
 	h := s.host
+	h.storage.generation = "8978E691-0B91-4881-BD98-6990FC2217CB"
 	rows := batchTestSnapshot()
 	rows.PaneTabs[0].Payload = `{"title":"a/b"}`
-	if _, _, code := sessionReplace(t, h, sessionRead(t, h).SessionRevision, rows); code != "" {
-		t.Fatal(code)
-	}
+	seedSession(t, h, rows)
 	s.mu.Lock()
 	s.terminalMetadata = map[string]terminalMetadata{"p1": {CWD: "/tmp", Title: "shell"}}
 	s.mu.Unlock()
@@ -41,10 +42,21 @@ func TestSessionStreamExportFixtures(t *testing.T) {
 	write("subscribe-ack", c.subscribe("s-1", nil))
 	write("snapshot", c.expect("session.snapshot"))
 
-	next := batchTestSnapshot()
-	next.PaneTabs = next.PaneTabs[:2]
-	next.PaneTabs[0].Payload = `{"title":"changed"}`
-	if _, _, code := sessionReplace(t, h, sessionRead(t, h).SessionRevision, next); code != "" {
+	ctx := t.Context()
+	changed := rows.PaneTabs[0]
+	changed.Payload = `{"title":"changed"}`
+	if _, code := h.writeSession(ctx, false, func(tx *sql.Tx, _ time.Time) (*sessionEffect, error) {
+		if _, err := tx.ExecContext(ctx, "UPDATE session_pane_tabs SET payload = ? WHERE id = ?", changed.Payload, changed.ID); err != nil {
+			return nil, err
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM session_pane_tabs WHERE id = 'p3'"); err != nil {
+			return nil, err
+		}
+		return &sessionEffect{
+			upserts: sessionSnapshot{PaneTabs: []sessionPaneTab{changed}},
+			deletes: []sessionRowKey{{sessionTablePaneTabs, "p3"}},
+		}, nil
+	}); code != "" {
 		t.Fatal(code)
 	}
 	write("batch", c.expect("session.batch"))
@@ -66,6 +78,7 @@ func TestSessionStreamExportFixtures(t *testing.T) {
 // exportCommandFixtures writes a `link.open` reply with `created` and a refused one.
 func exportCommandFixtures(t *testing.T, write func(string, streamFrame)) {
 	t.Helper()
+	pinSessionIDs(t, "C4798DA6-B9BE-4B7D-AFAB-578BEB513E19")
 	f := newLinkFixture(t)
 	s := streamServer(t)
 	h := linkHost(t, f)

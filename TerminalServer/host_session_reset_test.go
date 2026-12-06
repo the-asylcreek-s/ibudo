@@ -3,12 +3,17 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSessionResetAndAcknowledgeKeepOpaqueKeys(t *testing.T) {
@@ -47,7 +52,7 @@ func TestSessionResetAndAcknowledgeKeepOpaqueKeys(t *testing.T) {
 	if revision, code := run("reset", req, &reply); revision != 1 || code != "" {
 		t.Fatal(revision, code)
 	}
-	var reset sessionReplaceResult
+	var reset sessionResetResult
 	if err := json.Unmarshal(reply.Bytes(), &reset); err != nil {
 		t.Fatal(err)
 	}
@@ -70,12 +75,16 @@ func TestSessionResetAndAcknowledgeKeepOpaqueKeys(t *testing.T) {
 		!reflect.DeepEqual(final.ResetTerminals, []string{"local", "previous"}) {
 		t.Fatal(final)
 	}
-	if _, _, code := sessionReplace(t, h, final.SessionRevision, before.Snapshot); code != "" {
-		t.Fatal(code)
+	reply.Reset()
+	if revision, code := run("acknowledgeReset", sessionResetKeys{final.ResetTerminals}, &reply); revision != 1 || code != "" {
+		t.Fatal(revision, code)
 	}
+	bootstrapped := bootstrapSession(t, h, "after-reset")
 	repopulated := sessionReadPayload(t, h, lineageRead)
-	if !reflect.DeepEqual(repopulated.Snapshot, before.Snapshot) || !reflect.DeepEqual(repopulated.Lineage, after.Lineage) {
-		t.Fatal(repopulated)
+	if bootstrapped.Sequence != 2 || len(repopulated.Snapshot.Windows) != 1 ||
+		len(repopulated.Snapshot.PaneTabs) != 1 || repopulated.Snapshot.PaneTabs[0].ID != bootstrapped.Created["paneID"] ||
+		len(repopulated.ResetTerminals) != 0 || !reflect.DeepEqual(repopulated.Lineage, after.Lineage) {
+		t.Fatal(bootstrapped, repopulated)
 	}
 }
 
@@ -173,5 +182,128 @@ func TestServerStartupDrainsSessionReset(t *testing.T) {
 	}
 	if keys := sessionRead(t, h).ResetTerminals; len(keys) != 0 {
 		t.Errorf("startup left reset keys: %q", keys)
+	}
+}
+
+type sessionWaitContext struct {
+	context.Context
+	waiting chan struct{}
+}
+
+func (c sessionWaitContext) Done() <-chan struct{} {
+	close(c.waiting)
+	return c.Context.Done()
+}
+
+func TestSessionConcurrentResetsPublishOnlyOneChange(t *testing.T) {
+	h := sessionFixture(t)
+	initial := sessionRead(t, h)
+	h.invalidate(hostDomainActivity) // Other services publish on the same host cursor.
+	sessionSQL(t, h, "INSERT INTO session_reset_terminals VALUES ('preserve')")
+	sessionSQL(t, h, "CREATE TABLE unrelated(id TEXT); INSERT INTO unrelated VALUES ('preserve')")
+	input, _ := json.Marshal(sessionResetRequest{initial.SessionRevision, sessionResetKeys{[]string{}}})
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	waiter := make(chan hostResponse, 1)
+	waiting := make(chan struct{})
+	go func() {
+		waiter <- h.execute(sessionWaitContext{ctx, waiting}, hostRequest{Version: 1, ID: "wait", Identity: &h.identity, Method: "changes.wait", Payload: json.RawMessage(`{"after":1}`)})
+	}()
+	select {
+	case <-waiting:
+	case reply := <-waiter:
+		t.Fatalf("wait returned before a change: %+v", reply)
+	case <-ctx.Done():
+		t.Fatal("waiter never reached changes.wait")
+	}
+	codes := make(chan string, 2)
+	for range 2 {
+		go func() {
+			_, code := h.writeSessionOperation(ctx, "reset", bytes.NewReader(input), io.Discard, "")
+			codes <- code
+		}()
+	}
+	first, second := <-codes, <-codes
+	if !((first == "" && second == "session_conflict") || (first == "session_conflict" && second == "")) {
+		t.Fatal(first, second)
+	}
+	if reply := <-waiter; reply.Error != nil || reply.Revision != 2 {
+		t.Fatalf("wait reply: %+v", reply)
+	}
+	if h.currentRevision() != 2 {
+		t.Fatal("losing writer invalidated")
+	}
+	secondRead := sessionRead(t, h)
+	if secondRead.SessionRevision == initial.SessionRevision {
+		t.Fatal("same-content commit reused token")
+	}
+	for _, table := range []string{"session_reset_terminals", "unrelated"} {
+		err := h.storage.withDatabase(ctx, func(db *sql.DB) error {
+			var id string
+			if err := db.QueryRow("SELECT id FROM " + table).Scan(&id); err != nil {
+				return err
+			}
+			if id != "preserve" {
+				return errors.New("unrelated row changed")
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(table, err)
+		}
+	}
+}
+
+func TestSessionResetRollbackAndRemovedTabs(t *testing.T) {
+	h := sessionFixture(t)
+	sessionSQL(t, h, `INSERT INTO session_windows (id,selected_workspace_id,payload,updated_at) VALUES ('window','base','legacy','now');
+ INSERT INTO session_workspaces VALUES ('base','window',1,'{}','now');
+ INSERT INTO session_workspace_tabs (id,window_id,workspace_id,position,payload,updated_at) VALUES ('removed','window','base',0,'{}','now');`)
+	initial := sessionRead(t, h)
+	sessionSQL(t, h, "CREATE TRIGGER reject_session_write BEFORE DELETE ON session_windows BEGIN SELECT RAISE(ABORT, 'fixture'); END;")
+	if _, _, code := resetSession(t, h, initial.SessionRevision, "failed-key"); code != "storage_unavailable" {
+		t.Fatal(code)
+	}
+	sessionSQL(t, h, "DROP TRIGGER reject_session_write")
+	input, _ := json.Marshal(sessionResetRequest{initial.SessionRevision, sessionResetKeys{[]string{"failed-key"}}})
+	if _, code := h.writeSessionOperation(context.Background(), "reset", bytes.NewReader(input), failingSessionOutput{}, ""); code != "storage_unavailable" {
+		t.Fatal(code)
+	}
+	if h.currentRevision() != 0 || sessionRead(t, h).SessionRevision != initial.SessionRevision || len(sessionRead(t, h).ResetTerminals) != 0 {
+		t.Fatal("failed write changed rows or cursor")
+	}
+	sessionSQL(t, h, "UPDATE session_windows SET payload='legacy edit'")
+	if _, _, code := resetSession(t, h, initial.SessionRevision, "failed-key"); code != "session_conflict" {
+		t.Fatal(code)
+	}
+	current := sessionRead(t, h)
+	result, revision, code := resetSession(t, h, current.SessionRevision, "committed-key")
+	if code != "" || revision != 1 || len(result.RemovedTabs) != 1 || result.RemovedTabs[0] != (sessionRemovedTab{"base", "removed"}) {
+		t.Fatal(result, revision, code)
+	}
+	read := sessionRead(t, h)
+	if read.SessionRevision != result.SessionRevision || len(read.Snapshot.Windows) != 0 || !slices.Equal(read.ResetTerminals, []string{"committed-key"}) || len(read.Snapshot.WorkspaceTabs) != 0 {
+		t.Fatal(read)
+	}
+}
+
+func TestSessionRevisionExpiresWithEpochAndDatabaseGeneration(t *testing.T) {
+	h := sessionFixture(t)
+	const lineageRead = `{"includeLineage":true}`
+	initial := sessionReadPayload(t, h, lineageRead)
+	if initial.Lineage == nil || initial.Lineage.DatabaseGeneration != h.storage.generation || initial.Lineage.ResetCounter != 0 {
+		t.Fatal(initial.Lineage)
+	}
+	restarted := &hostServices{identity: hostIdentity{h.identity.ServerID, "restarted"}, storage: h.storage, changed: make(chan struct{})}
+	if _, _, code := resetSession(t, restarted, initial.SessionRevision); code != "session_conflict" {
+		t.Fatal(code)
+	}
+	// Replace storage with a fresh database with the same empty rows.
+	h.storage = sessionFixture(t).storage
+	if read := sessionReadPayload(t, h, lineageRead); read.Lineage == nil || read.Lineage.DatabaseGeneration != h.storage.generation {
+		t.Fatal(read.Lineage)
+	}
+	if _, _, code := resetSession(t, h, initial.SessionRevision); code != "session_conflict" {
+		t.Fatal(code)
 	}
 }

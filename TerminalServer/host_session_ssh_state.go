@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"database/sql"
@@ -14,13 +13,10 @@ import (
 
 // The server is the only writer of an SSH pane's connection resource and state.
 // Both live in the row's sshTerminalContext, so every Mac sees them on the
-// session stream and an app's whole-session replace cannot remove or roll them
-// back (replace keeps both keys).
+// session stream.
 //
 // Every connection change wakes one writer. It copies what changed under
 // owner.mu, writes it in one session transaction and records one batch.
-
-var sshServerKeys = []string{"serverResource", "connection"}
 
 // The only error values a row may carry: closed constants, never free text.
 var sshRowErrors = []string{"launch_failed", "process_exited", "server_restarted", "state_persistence_failed"}
@@ -106,49 +102,6 @@ func editSSHContext(payload string, edit func(map[string]json.RawMessage) (bool,
 	}
 	encoded, err := encodeJSON(fields)
 	return string(encoded), err
-}
-
-// keepSSHServerKeys is a whole-session replace's rule for the keys the server
-// owns: an SSH pane that exists before and after keeps its stored values, a new
-// one gets none, and whatever the app sent for them is ignored.
-func keepSSHServerKeys(previous, next []sessionPaneTab) []sessionPaneTab {
-	stored := make(map[string]string, len(previous))
-	for _, pane := range previous {
-		if pane.Kind == "sshTerminal" {
-			stored[pane.ID] = pane.Payload
-		}
-	}
-	kept := slices.Clone(next)
-	for i, pane := range kept {
-		if pane.Kind != "sshTerminal" {
-			continue
-		}
-		var old struct {
-			Context map[string]json.RawMessage `json:"sshTerminalContext"`
-		}
-		if json.Unmarshal([]byte(stored[pane.ID]), &old) != nil {
-			old.Context = nil
-		}
-		payload, err := editSSHContext(pane.Payload, func(fields map[string]json.RawMessage) (bool, error) {
-			changed := false
-			for _, key := range sshServerKeys {
-				value, want := old.Context[key]
-				if have, ok := fields[key]; ok != want || !bytes.Equal(have, value) {
-					changed = true
-				}
-				if want {
-					fields[key] = value
-				} else {
-					delete(fields, key)
-				}
-			}
-			return changed, nil
-		})
-		if err == nil && payload != pane.Payload {
-			kept[i].Payload = payload
-		}
-	}
-	return kept
 }
 
 // wakeSSHRows asks the writer for a pass. It takes no lock, so a connection

@@ -4,10 +4,28 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"slices"
 )
+
+var errSessionConflict = errors.New("session_conflict")
+
+type sessionRemovedTab struct {
+	WorkspaceID string `json:"workspaceID"`
+	TabID       string `json:"tabID"`
+}
+
+type sessionResetResult struct {
+	SessionRevision string              `json:"sessionRevision"`
+	RemovedTabs     []sessionRemovedTab `json:"removedTabs"`
+}
+
+type sessionStagedReset struct {
+	revision string
+	deletes  []sessionRowKey
+}
 
 type sessionResetKeys struct {
 	ResetTerminals []string `json:"resetTerminals"`
@@ -31,16 +49,54 @@ func (r sessionResetKeys) valid() bool {
 	return true
 }
 
-func (h *hostServices) resetSessionSnapshot(ctx context.Context, tx *sql.Tx, generation string, previous sessionSnapshot, keys []string, output io.Writer) (sessionStagedWrite, error) {
+func (h *hostServices) resetSessionSnapshot(ctx context.Context, tx *sql.Tx, generation string, previous sessionSnapshot, keys []string, output io.Writer) (sessionStagedReset, error) {
 	if err := deleteSessionSnapshot(ctx, tx); err != nil {
-		return sessionStagedWrite{}, err
+		return sessionStagedReset{}, err
 	}
 	for _, key := range keys {
 		if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO session_reset_terminals (id) VALUES (?)", key); err != nil {
-			return sessionStagedWrite{}, err
+			return sessionStagedReset{}, err
 		}
 	}
-	return h.stageSessionMutation(ctx, tx, generation, previous, sessionSnapshot{}, output)
+	stored, err := readSessionSnapshot(ctx, tx)
+	if err != nil {
+		return sessionStagedReset{}, err
+	}
+	token, err := h.sessionRevision(generation, stored, h.sessionCounter+1)
+	if err != nil {
+		return sessionStagedReset{}, err
+	}
+
+	removed := make([]sessionRemovedTab, 0, len(previous.WorkspaceTabs))
+	deletes := make([]sessionRowKey, 0, len(previous.Windows)+len(previous.Workspaces)+
+		len(previous.WorkspaceTabs)+len(previous.PaneTabs)+len(previous.LayoutSnapshots))
+	for _, row := range previous.Windows {
+		deletes = append(deletes, sessionRowKey{sessionTableWindows, row.ID})
+	}
+	for _, row := range previous.Workspaces {
+		deletes = append(deletes, sessionRowKey{sessionTableWorkspaces, row.ID})
+	}
+	for _, row := range previous.WorkspaceTabs {
+		removed = append(removed, sessionRemovedTab{row.WorkspaceID, row.ID})
+		deletes = append(deletes, sessionRowKey{sessionTableWorkspaceTabs, row.ID})
+	}
+	for _, row := range previous.PaneTabs {
+		deletes = append(deletes, sessionRowKey{sessionTablePaneTabs, row.ID})
+	}
+	for _, row := range previous.LayoutSnapshots {
+		deletes = append(deletes, sessionRowKey{sessionTableLayouts, row.WorkspaceTabID})
+	}
+	// A failed reply write rolls back both the layout and the reset keys.
+	return sessionStagedReset{token, deletes}, json.NewEncoder(output).Encode(sessionResetResult{token, removed})
+}
+
+func deleteSessionSnapshot(ctx context.Context, tx *sql.Tx) error {
+	for _, table := range []string{"session_layout_snapshots", "session_pane_tabs", "session_workspace_tabs", "session_workspaces", "session_windows"} {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM "+table); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func acknowledgeSessionReset(ctx context.Context, tx *sql.Tx, keys []string, output io.Writer) error {
@@ -99,7 +155,7 @@ func (h *hostServices) drainSessionResetAtStartup(ctx context.Context) error {
 			return err
 		}
 
-		// A replacement layout can adopt a resource before reset is acknowledged.
+		// A persisted pane can already own a resource named by a queued key.
 		local := make(map[string]bool)
 		var ssh []sessionResetSSHContext
 		for _, pane := range panes {

@@ -395,9 +395,7 @@ func TestSessionStreamSlowLinkDoesNotDelayOtherCommands(t *testing.T) {
 	f := newLinkFixture(t)
 	s := streamServer(t)
 	h := s.host
-	if _, _, code := sessionReplace(t, h, sessionRead(t, h).SessionRevision, paneCreateSnapshot()); code != "" {
-		t.Fatal(code)
-	}
+	seedSession(t, h, paneCreateSnapshot())
 	sessionSQL(t, h, `UPDATE session_pane_tabs SET payload = replace(payload, '/work/p1', ?) WHERE id = 'p1'`, f.root)
 	release := make(chan struct{})
 	wrapLinkPrepare(t, func(prepare sessionPrepareFunc) sessionPrepareFunc {

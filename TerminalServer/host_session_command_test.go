@@ -95,7 +95,7 @@ func renameArguments(pane, title string) string {
 }
 
 // seededSessionHost holds the batchTestSnapshot rows with a realistic payload
-// on pane p1, written through replace so its batch is sequence 1.
+// on pane p1, with the seed batch at sequence 1.
 func seededSessionHost(t *testing.T) (*hostServices, sessionReadResult) {
 	t.Helper()
 	return seedSessionHost(t, sessionFixture(t))
@@ -105,9 +105,7 @@ func seedSessionHost(t *testing.T, h *hostServices) (*hostServices, sessionReadR
 	t.Helper()
 	snapshot := batchTestSnapshot()
 	snapshot.PaneTabs[0].Payload = untitledPanePayload
-	if _, _, code := sessionReplace(t, h, sessionRead(t, h).SessionRevision, snapshot); code != "" {
-		t.Fatal(code)
-	}
+	seedSession(t, h, snapshot)
 	return h, sessionRead(t, h)
 }
 
@@ -308,7 +306,7 @@ func TestSessionCommandRefusesPayloadThatIsNotAnObject(t *testing.T) {
 	}
 }
 
-func TestSessionReplaceBesideCommands(t *testing.T) {
+func TestSessionResetBesideCommands(t *testing.T) {
 	h, _ := seededSessionHost(t)
 	stale := sessionRead(t, h).SessionRevision
 	if _, code := runCommand(h, "c1", "pane.rename", renameArguments("p1", "Mine")); code != "" {
@@ -317,30 +315,28 @@ func TestSessionReplaceBesideCommands(t *testing.T) {
 	counter, batches := h.sessionCounter, batchCount(t, h)
 
 	// A client that read before the command is told to reread, and nothing moves.
-	if _, _, code := sessionReplace(t, h, stale, batchTestSnapshot()); code != "session_conflict" {
+	if _, _, code := resetSession(t, h, stale); code != "session_conflict" {
 		t.Fatal(code)
 	}
 	if paneTitleOverride(t, h, "p1") != "Mine" || h.sessionCounter != counter || batchCount(t, h) != batches {
-		t.Fatal("a conflicted replace changed state")
+		t.Fatal("a conflicted reset changed state")
 	}
 
-	// The command's batch revision is a valid replace token, and commands continue on top.
+	// The command's batch revision is a valid reset token, and commands continue on top.
 	current := sessionRead(t, h)
 	last, _ := h.sessionBatchesAfter(counter - 1)
 	if last[0].SessionRevision != current.SessionRevision {
 		t.Fatal(last[0].SessionRevision, current.SessionRevision)
 	}
-	next := current.Snapshot
-	next.WorkspaceTabs = slices.Clone(next.WorkspaceTabs)
-	next.WorkspaceTabs[0].Payload = `{"edited":true}`
-	if _, _, code := sessionReplace(t, h, last[0].SessionRevision, next); code != "" {
+	if _, _, code := resetSession(t, h, last[0].SessionRevision); code != "" {
 		t.Fatal(code)
 	}
-	if _, code := runCommand(h, "c2", "pane.rename", renameArguments("p1", "Again")); code != "" {
+	paneID := bootstrapSession(t, h, "bootstrap").Created["paneID"]
+	if _, code := runCommand(h, "c2", "pane.rename", renameArguments(paneID, "Again")); code != "" {
 		t.Fatal(code)
 	}
-	if paneTitleOverride(t, h, "p1") != "Again" || h.sessionCounter != counter+2 {
-		t.Fatal(paneTitleOverride(t, h, "p1"), h.sessionCounter)
+	if paneTitleOverride(t, h, paneID) != "Again" || h.sessionCounter != counter+3 {
+		t.Fatal(paneTitleOverride(t, h, paneID), h.sessionCounter)
 	}
 }
 

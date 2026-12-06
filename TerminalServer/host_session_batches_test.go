@@ -1,9 +1,6 @@
 package main
 
 import (
-	"bytes"
-	"context"
-	"encoding/json"
 	"errors"
 	"reflect"
 	"testing"
@@ -28,6 +25,59 @@ func batchTestSnapshot() sessionSnapshot {
 			{WorkspaceTabID: "t2", LayoutVersion: 1, sessionRow: stamp},
 		},
 	}
+}
+
+func (r *sessionRow) clearStamp() { r.UpdatedAt = "" }
+
+// diffSessionTable compares row contents without timestamps.
+func diffSessionTable[T any, P interface {
+	*T
+	clearStamp()
+}](table sessionTable, previous, next []T, id func(T) string) (upserts []T, deletes []sessionRowKey) {
+	blank := func(row T) T {
+		P(&row).clearStamp()
+		return row
+	}
+	before := make(map[string]T, len(previous))
+	for _, row := range previous {
+		before[id(row)] = blank(row)
+	}
+	upserts = []T{}
+	kept := make(map[string]bool, len(next))
+	for _, row := range next {
+		kept[id(row)] = true
+		if old, ok := before[id(row)]; !ok || !reflect.DeepEqual(old, blank(row)) {
+			upserts = append(upserts, row)
+		}
+	}
+	for _, row := range previous {
+		if !kept[id(row)] {
+			deletes = append(deletes, sessionRowKey{table, id(row)})
+		}
+	}
+	return upserts, deletes
+}
+
+func diffSessionSnapshots(previous, next sessionSnapshot) (sessionSnapshot, []sessionRowKey) {
+	var upserts sessionSnapshot
+	deletes := []sessionRowKey{}
+	var removed []sessionRowKey
+	upserts.Windows, removed = diffSessionTable(sessionTableWindows, previous.Windows, next.Windows,
+		func(r sessionWindow) string { return r.ID })
+	deletes = append(deletes, removed...)
+	upserts.Workspaces, removed = diffSessionTable(sessionTableWorkspaces, previous.Workspaces, next.Workspaces,
+		func(r sessionWorkspace) string { return r.ID })
+	deletes = append(deletes, removed...)
+	upserts.WorkspaceTabs, removed = diffSessionTable(sessionTableWorkspaceTabs, previous.WorkspaceTabs, next.WorkspaceTabs,
+		func(r sessionWorkspaceTab) string { return r.ID })
+	deletes = append(deletes, removed...)
+	upserts.PaneTabs, removed = diffSessionTable(sessionTablePaneTabs, previous.PaneTabs, next.PaneTabs,
+		func(r sessionPaneTab) string { return r.ID })
+	deletes = append(deletes, removed...)
+	upserts.LayoutSnapshots, removed = diffSessionTable(sessionTableLayouts, previous.LayoutSnapshots, next.LayoutSnapshots,
+		func(r sessionLayout) string { return r.WorkspaceTabID })
+	deletes = append(deletes, removed...)
+	return upserts, deletes
 }
 
 func TestSessionDiffReportsOnlyChangedRows(t *testing.T) {
@@ -64,66 +114,54 @@ func TestSessionDiffReportsOnlyChangedRows(t *testing.T) {
 	}
 }
 
-func TestSessionReplaceRecordsBatchAndSequence(t *testing.T) {
+func TestSessionCommandsAndResetRecordBatchAndSequence(t *testing.T) {
 	h := sessionFixture(t)
+	first := bootstrapSession(t, h, "bootstrap")
 	initial := sessionRead(t, h)
-	first, revision, code := sessionReplace(t, h, initial.SessionRevision, batchTestSnapshot())
-	if code != "" || revision != 1 {
-		t.Fatal(revision, code)
-	}
 	batches, err := h.sessionBatchesAfter(0)
-	if err != nil || len(batches) != 1 || batches[0].Sequence != 1 || batches[0].SessionRevision != first.SessionRevision ||
-		len(batches[0].Upserts.PaneTabs) != 3 || len(batches[0].Deletes) != 0 {
-		t.Fatal(batches, err)
+	paneID := first.Created["paneID"]
+	if err != nil || len(batches) != 1 || first.Sequence != 1 || h.currentRevision() != 1 ||
+		batches[0].Sequence != 1 || batches[0].SessionRevision != initial.SessionRevision ||
+		len(batches[0].Upserts.PaneTabs) != 1 || batches[0].Upserts.PaneTabs[0].ID != paneID || len(batches[0].Deletes) != 0 {
+		t.Fatal(first, batches, err)
 	}
 
-	next := batchTestSnapshot()
-	next.PaneTabs[1].Payload = `{"title":"changed"}`
-	next.Windows[0].UpdatedAt = "t1"
-	second, _, code := sessionReplace(t, h, first.SessionRevision, next)
-	if code != "" {
-		t.Fatal(code)
-	}
+	second, code := runCommand(h, "rename", "pane.rename", renameArguments(paneID, "changed"))
+	current := sessionRead(t, h)
 	batches, err = h.sessionBatchesAfter(1)
-	if err != nil || len(batches) != 1 || batches[0].Sequence != 2 || batches[0].SessionRevision != second.SessionRevision ||
-		len(batches[0].Upserts.PaneTabs) != 1 || batches[0].Upserts.PaneTabs[0].ID != "p2" ||
+	if code != "" || err != nil || len(batches) != 1 || second.Sequence != 2 ||
+		batches[0].Sequence != 2 || batches[0].SessionRevision != current.SessionRevision ||
+		len(batches[0].Upserts.PaneTabs) != 1 || batches[0].Upserts.PaneTabs[0].ID != paneID ||
 		len(batches[0].Upserts.Windows) != 0 || len(batches[0].Deletes) != 0 {
+		t.Fatal(second, code, batches, err)
+	}
+
+	if _, _, code := resetSession(t, h, initial.SessionRevision); code != "session_conflict" {
+		t.Fatal(code)
+	}
+	if noop := bootstrapSession(t, h, "already-initialized"); noop.Sequence != 2 {
+		t.Fatal(noop)
+	}
+	if batches, err := h.sessionBatchesAfter(2); err != nil || len(batches) != 0 {
 		t.Fatal(batches, err)
 	}
-
-	// A rejected write records nothing.
-	if _, _, code := sessionReplace(t, h, first.SessionRevision, next); code != "session_conflict" {
-		t.Fatal(code)
-	}
-	// A write that changes nothing still takes the next sequence.
-	third, _, code := sessionReplace(t, h, second.SessionRevision, next)
-	if code != "" {
-		t.Fatal(code)
-	}
-	all, err := h.sessionBatchesAfter(0)
-	if err != nil || len(all) != 3 || all[2].Sequence != 3 || all[2].SessionRevision != third.SessionRevision ||
-		len(all[2].Upserts.PaneTabs) != 0 || all[2].Deletes == nil || len(all[2].Deletes) != 0 {
-		t.Fatal(all, err)
-	}
-
-	// The batch is readable as soon as the session domain reports a change.
 	if _, _, relevant := h.changeWaitState(0, []hostChangeDomain{hostDomainSession}); !relevant {
 		t.Fatal("no session change reported")
 	}
 
-	data, _ := json.Marshal(sessionResetRequest{ExpectedSessionRevision: third.SessionRevision, sessionResetKeys: sessionResetKeys{ResetTerminals: []string{}}})
-	var output bytes.Buffer
-	if _, code := h.writeSessionOperation(context.Background(), "reset", bytes.NewReader(data), &output, ""); code != "" {
-		t.Fatal(code)
+	reset, cursor, code := resetSession(t, h, current.SessionRevision)
+	batches, err = h.sessionBatchesAfter(2)
+	want := []sessionRowKey{
+		{sessionTableWindows, first.Created["windowID"]},
+		{sessionTableWorkspaces, first.Created["workspaceID"]},
+		{sessionTableWorkspaceTabs, first.Created["tabID"]},
+		{sessionTablePaneTabs, paneID},
+		{sessionTableLayouts, first.Created["tabID"]},
 	}
-	var reset sessionReplaceResult
-	if err := json.Unmarshal(output.Bytes(), &reset); err != nil {
-		t.Fatal(err)
-	}
-	all, err = h.sessionBatchesAfter(3)
-	if err != nil || len(all) != 1 || all[0].Sequence != 4 || all[0].SessionRevision != reset.SessionRevision ||
-		len(all[0].Upserts.Windows)+len(all[0].Upserts.PaneTabs) != 0 || len(all[0].Deletes) != 1+1+2+3+2 {
-		t.Fatal(all, err)
+	if code != "" || cursor != 3 || err != nil || len(batches) != 1 ||
+		batches[0].Sequence != 3 || batches[0].SessionRevision != reset.SessionRevision ||
+		len(batches[0].Upserts.Windows)+len(batches[0].Upserts.PaneTabs) != 0 || !reflect.DeepEqual(batches[0].Deletes, want) {
+		t.Fatal(reset, cursor, code, batches, err)
 	}
 }
 

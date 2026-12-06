@@ -236,21 +236,19 @@ func TestComposerPrunesOnlyCommittedSessionChanges(t *testing.T) {
 			t.Fatal(id, changed, code)
 		}
 	}
-	snapshot := initial.Snapshot
-	snapshot.WorkspaceTabs = snapshot.WorkspaceTabs[:1]
-	data, err := json.Marshal(sessionReplaceRequest{ExpectedSessionRevision: initial.SessionRevision, Snapshot: snapshot})
+	data, err := json.Marshal(sessionResetRequest{initial.SessionRevision, sessionResetKeys{[]string{}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, code := h.writeSessionOperation(context.Background(), "replace", bytes.NewReader(data), failingSessionOutput{}, ""); code != "storage_unavailable" {
+	if _, code := h.writeSessionOperation(context.Background(), "reset", bytes.NewReader(data), failingSessionOutput{}, ""); code != "storage_unavailable" {
 		t.Fatal(code)
 	}
 	const listOther = `{"workspaceTabID":"other"}`
 	if reply := composerRPC(t, s, "composer.list", listOther); reply.Error != nil || reply.Revision != 2 || !bytes.Contains(reply.Result, []byte(comment.ID)) {
 		t.Fatal(reply)
 	}
-	if _, revision, code := sessionReplace(t, h, initial.SessionRevision, snapshot); code != "" || revision != 4 {
-		t.Fatal(revision, code)
+	if _, code := runCommand(h, "close-other", "tab.close", closeTabArguments("other", true)); code != "" || h.currentRevision() != 4 {
+		t.Fatal(h.currentRevision(), code)
 	}
 	requireComposerCode(t, composerRPC(t, s, "composer.list", listOther), "tab_not_found")
 	if changed, code := h.appendComposerComment("other", comment); changed || code != "tab_not_found" {
@@ -279,9 +277,7 @@ func TestComposerPrunesOnlyCommittedSessionChanges(t *testing.T) {
 		t.Fatal(changed, code)
 	}
 	// Reusing a deleted tab ID starts a new lifetime with no comments or tombstones.
-	if _, _, code := sessionReplace(t, h, sessionRead(t, h).SessionRevision, initial.Snapshot); code != "" {
-		t.Fatal(code)
-	}
+	seedSession(t, h, initial.Snapshot)
 	if changed, code := h.appendComposerComment("tab", comment); !changed || code != "" {
 		t.Fatal(changed, code)
 	}

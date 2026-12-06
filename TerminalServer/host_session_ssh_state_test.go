@@ -438,150 +438,28 @@ func TestSSHRowStartupSweepMarksOrphanRowsLostOnce(t *testing.T) {
 	})
 }
 
-func TestSessionReplaceKeepsSSHServerKeys(t *testing.T) {
-	h := paneCreateHost(t, true)
-	c := bindSSHConnection(t, h, "ssh1", sshConnected)
-	sshRowPass(t, h)
-	stored := paneRowByID(t, h, "ssh1").Payload
-	counter := h.sessionCounter
-
-	replaceWith := func(edit func(snapshot *sessionSnapshot)) {
-		t.Helper()
-		read := sessionRead(t, h)
-		edit(&read.Snapshot)
-		if _, _, code := sessionReplace(t, h, read.SessionRevision, read.Snapshot); code != "" {
-			t.Fatal(code)
-		}
-	}
-	editPane := func(id string, edit func(map[string]json.RawMessage)) func(*sessionSnapshot) {
-		return func(snapshot *sessionSnapshot) {
-			for i, pane := range snapshot.PaneTabs {
-				if pane.ID != id {
-					continue
-				}
-				payload, err := editSSHContext(pane.Payload, func(fields map[string]json.RawMessage) (bool, error) {
-					edit(fields)
-					return true, nil
-				})
-				if err != nil {
-					t.Fatal(err)
-				}
-				snapshot.PaneTabs[i].Payload = payload
-			}
-		}
-	}
-
-	// An app that no longer encodes the keys.
-	replaceWith(editPane("ssh1", func(fields map[string]json.RawMessage) {
-		delete(fields, "serverResource")
-		delete(fields, "connection")
-	}))
-	if got := paneRowByID(t, h, "ssh1").Payload; got != stored {
-		t.Fatalf("replace without the keys changed the row:\n%s\n%s", got, stored)
-	}
-
-	// An app holding an older generation and state.
-	older := c.snapshot.Resource
-	older.Generation = "11111111-2222-3333-4444-555555555555"
-	replaceWith(editPane("ssh1", func(fields map[string]json.RawMessage) {
-		fields["serverResource"], _ = encodeJSON(older)
-		fields["connection"], _ = encodeJSON(sshRowConnection{State: sshAccepted})
-	}))
-	if got := paneRowByID(t, h, "ssh1").Payload; got != stored {
-		t.Fatalf("replace with older keys changed the row:\n%s\n%s", got, stored)
-	}
-	if h.sessionCounter == counter {
-		t.Fatal("the replaces recorded no batch")
-	}
-
-	// A new SSH pane gets none, whatever the app sent.
-	replaceWith(func(snapshot *sessionSnapshot) {
-		fresh := pcSSHRow("fresh", "t3", 1)
-		fresh.Payload = strings.Replace(fresh.Payload, `"sshTerminalContext":{`,
-			`"sshTerminalContext":{"connection":{"state":"connected"},"serverResource":{"connectionID":"X"},`, 1)
-		snapshot.PaneTabs = append(snapshot.PaneTabs, fresh)
-		for i, layout := range snapshot.LayoutSnapshots {
-			if layout.WorkspaceTabID != "t3" {
-				continue
-			}
-			state, err := decodeLayoutPayload(layout.Payload)
-			if err != nil {
-				t.Fatal(err)
-			}
-			slot := &state.LayoutState.SlotRecords[0]
-			slot.ContentIDs = append(slot.ContentIDs, "fresh")
-			if snapshot.LayoutSnapshots[i].Payload, err = state.encode(); err != nil {
-				t.Fatal(err)
-			}
-		}
-	})
-	if resource, connection := rowConnection(t, h, "fresh"); resource != nil || connection != nil {
-		t.Fatalf("a new pane got %+v, %+v", resource, connection)
-	}
-	assertRowState(t, h, "ssh1", sshConnected, "")
-
-	// A stored payload that does not parse must not let app-sent server keys through.
-	sessionSQL(t, h, "UPDATE session_pane_tabs SET payload = 'not-json' WHERE id = 'ssh2'")
-	replaceWith(func(snapshot *sessionSnapshot) {
-		for i, pane := range snapshot.PaneTabs {
-			if pane.ID != "ssh2" {
-				continue
-			}
-			replacement := pcSSHRow("ssh2", pane.WorkspaceTabID, 1)
-			replacement.Payload = strings.Replace(replacement.Payload, `"sshTerminalContext":{`,
-				`"sshTerminalContext":{"connection":{"state":"connected"},"serverResource":{"connectionID":"X"},`, 1)
-			snapshot.PaneTabs[i].Payload = replacement.Payload
-		}
-	})
-	if resource, connection := rowConnection(t, h, "ssh2"); resource != nil || connection != nil {
-		t.Fatalf("corrupt stored row let app-sent keys through: %+v, %+v", resource, connection)
-	}
-}
-
-// appReplaceWithoutServerKeys writes the whole session back the way the app does: the pane row
-// without the keys the server owns.
-func appReplaceWithoutServerKeys(t *testing.T, h *hostServices, paneID string) {
-	t.Helper()
-	read := sessionRead(t, h)
-	for i, pane := range read.Snapshot.PaneTabs {
-		if pane.ID != paneID {
-			continue
-		}
-		payload, err := editSSHContext(pane.Payload, func(fields map[string]json.RawMessage) (bool, error) {
-			delete(fields, "serverResource")
-			delete(fields, "connection")
-			return true, nil
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		read.Snapshot.PaneTabs[i].Payload = payload
-	}
-	if _, _, code := sessionReplace(t, h, read.SessionRevision, read.Snapshot); code != "" {
-		t.Fatal(code)
-	}
-}
-
 // Tool comments and tools.open find the SSH pane by the terminal id in its row.
-func TestSSHToolPaneIsFoundAfterAppReplace(t *testing.T) {
+func TestSSHToolPaneIsFoundAfterPaneRename(t *testing.T) {
 	f := newLinkFixture(t)
 	h, connection := sshLinkHost(t, f.root)
 	pinSessionIDs(t, "N1")
 	terminalID := connection.snapshot.Resource.TerminalID
-	appReplaceWithoutServerKeys(t, h, "ssh1")
+	if _, code := runCommand(h, "rename", "pane.rename", renameArguments("ssh1", "SSH title")); code != "" {
+		t.Fatal(code)
+	}
 
 	h.sessionMu.Lock()
 	pane, code := h.committedToolPane(context.Background(), "sshTerminal", terminalID)
 	h.sessionMu.Unlock()
 	if code != "" || pane.id != "ssh1" {
-		t.Fatalf("tool comment lookup after the replace: %q, %+v", code, pane)
+		t.Fatalf("tool comment lookup after pane.rename: %q, %+v", code, pane)
 	}
 	if code := openSSH(h, connection, filepath.Join(f.root, "a.txt"), f.root); code != "" {
-		t.Fatalf("tools.open from the SSH pane after the replace: %q", code)
+		t.Fatalf("tools.open from the SSH pane after pane.rename: %q", code)
 	}
 }
 
-func TestSSHLinkOpenWorksAfterAppReplace(t *testing.T) {
+func TestSSHLinkOpenWorksAfterPaneRename(t *testing.T) {
 	f := newLinkFixture(t)
 	helper, session := sshLinkHelper(t, f.root)
 	h, profile := sshConnectHost(t)
@@ -594,7 +472,9 @@ func TestSSHLinkOpenWorksAfterAppReplace(t *testing.T) {
 	c.snapshot.State, c.snapshot.Helper, c.helper = sshConnected, helper, session
 	h.owner.mu.Unlock()
 
-	appReplaceWithoutServerKeys(t, h, "N1")
+	if _, code := runCommand(h, "rename", "pane.rename", renameArguments("N1", "SSH title")); code != "" {
+		t.Fatal(code)
+	}
 
 	reply, code := runCommand(h, "link", "link.open", linkArguments("t1", "N1", filepath.Join(f.root, "a.txt"), ""))
 	if code != "" || reply.Created["outcome"] != "created" {

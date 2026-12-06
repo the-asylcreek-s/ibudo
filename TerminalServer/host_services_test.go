@@ -149,7 +149,6 @@ func TestHostWaitFiltersUnrelatedWrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	initial := sessionRead(t, h)
 	awaitWait, reply := startHostWait(t, h, `{"after":0,"domains":["session"]}`)
 	awaitWait()
 
@@ -168,9 +167,10 @@ func TestHostWaitFiltersUnrelatedWrites(t *testing.T) {
 		awaitWait()
 	}
 
-	_, revision, code := sessionReplace(t, h, initial.SessionRevision, initial.Snapshot)
-	if code != "" || revision != 4 {
-		t.Fatal(revision, code)
+	bootstrapSession(t, h, "wake-session")
+	revision := h.currentRevision()
+	if revision != 4 {
+		t.Fatal(revision)
 	}
 	requireHostWaitRevision(t, <-reply, revision)
 }
@@ -241,10 +241,7 @@ func TestHostWaitFilteredChecksPriorChangeAndFutureCursor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	initial := sessionRead(t, h)
-	if _, _, code := sessionReplace(t, h, initial.SessionRevision, initial.Snapshot); code != "" {
-		t.Fatal(code)
-	}
+	bootstrapSession(t, h, "prior-session-change")
 	revision := h.invalidate(hostDomainActivity)
 	s := &server{host: h}
 	reply := hostExchange(t, s, hostRequest{

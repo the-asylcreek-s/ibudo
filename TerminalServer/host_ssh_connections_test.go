@@ -57,7 +57,7 @@ func TestSSHConnectionsListReturnsUnclosedReferences(t *testing.T) {
 }
 
 func TestSSHStartupMigratesAndPrunesLedger(t *testing.T) {
-	s, _, _ := sessionCleanupFixture(t)
+	s := sessionCleanupFixture(t)
 	bound := testSSHConnectionSnapshot()
 	bound.Resource.Owner = hostIdentity{s.host.identity.ServerID, "retired"}
 	data, _ := json.Marshal(map[string]any{"sshTerminalContext": map[string]any{"serverResource": bound.Resource}})

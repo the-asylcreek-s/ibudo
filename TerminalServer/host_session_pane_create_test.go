@@ -96,9 +96,7 @@ func paneCreateHost(t *testing.T, withOwner bool) *hostServices {
 	if withOwner {
 		h = streamServer(t).host
 	}
-	if _, _, code := sessionReplace(t, h, sessionRead(t, h).SessionRevision, paneCreateSnapshot()); code != "" {
-		t.Fatal(code)
-	}
+	seedSession(t, h, paneCreateSnapshot())
 	return h
 }
 

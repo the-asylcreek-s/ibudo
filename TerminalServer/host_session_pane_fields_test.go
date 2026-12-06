@@ -15,9 +15,7 @@ func seedPaneFields(t *testing.T, h *hostServices) {
 	rows.PaneTabs[0].Kind, rows.PaneTabs[0].Payload = "filePreview", sharedPreviewPayload
 	rows.PaneTabs[1].Kind, rows.PaneTabs[1].Payload = "sshTerminal", `{"sshTerminalContext":{"launchIdentity":{"profileID":"from-row"}}}`
 	rows.PaneTabs[2].Kind, rows.PaneTabs[2].Payload = "diff", `{"diffContext":{"capturedSource":{"kind":"uncommitted"},"selectedFile":"a","fileRailState":{"isVisible":true}}}`
-	if _, _, code := sessionReplace(t, h, sessionRead(t, h).SessionRevision, rows); code != "" {
-		t.Fatal(code)
-	}
+	seedSession(t, h, rows)
 }
 
 func TestPreviewSetMetadataWritesOnlyThatKey(t *testing.T) {

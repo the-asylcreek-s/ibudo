@@ -457,6 +457,8 @@ An unconfirmed operation keeps its original receipt and epoch.
 are base64-encoded with a 32 KiB raw limit. The receipt carries
 `{id,state,received,size,revision,error?}`. Recover from a lost submit reply
 with status on the same ID. Release completed operations after reading them.
+The staged methods are `read`, `reset` and `acknowledgeReset`. An unknown
+method returns `invalid_request` on begin, before the server allocates a receipt.
 
 The staged `read` command accepts `{}` and returns
 `{sessionRevision,snapshot,resetTerminals}`. The snapshot contains ordered
@@ -476,60 +478,32 @@ add `lineage: {databaseGeneration,resetCounter}` to its result.
 `databaseGeneration` is the string persisted in the database. `resetCounter`
 is an unsigned 64-bit integer that starts at zero each server epoch and
 advances only on a committed layout reset. Compare the generation and reset
-counter with the server identity to detect a reset even if a later replace
-repopulated the layout before the next read. A read with `{}` omits lineage.
-
-The staged `replace` command accepts `{expectedSessionRevision,snapshot}` and
-returns `{sessionRevision,removedTabs:[{workspaceID,tabID}]}`. It validates
-row structure and compares the revision inside the SQLite write transaction.
-A stale revision returns `session_conflict` without changing rows or publishing
-an invalidation. A successful commit advances both the session revision and
-the host cursor. Reset intents and other tables stay outside the replacement.
-
-`serverResource` and `connection` in an `sshTerminal` row's
-`sshTerminalContext` are server-owned keys (see Managed SSH connections). A
-`replace` ignores what it carries for them: a pane that exists before and after
-keeps the stored values (or has none if the stored row has none), and a new
-pane gets none. An app holding an older copy of a row can neither remove nor
-roll back the connection resource or state.
-
-Include `removedTerminalIDs` in the staged replace payload to opt in to owner
-cleanup. Send an array of unique terminal ID strings, or `[]` to assert that
-the edit removes no ordinary terminals. Order has no effect. IDs must be
-nonempty, at most 256 bytes, and contain no NUL, CR, or LF. A malformed array
-(including `null`) returns `invalid_request`. The server compares the supplied
-set to ordinary terminal pane IDs (`kind: "terminal"`) in the previous
-committed rows that are absent from the new pane rows, or that keep their ID
-under a different kind. Managed SSH terminals
-are excluded and keep their existing close path. A set mismatch returns
-`session_removal_mismatch`. A stale revision still returns `session_conflict`.
-
-After committing, the server fences those IDs against attach for the current
-epoch, clears any exit tombstone, and requests termination through the existing terminal close path before
-publishing the layout change. The shell may still be exiting when the waiter wakes.
-A refused write leaves terminal state alone. Recovering or resubmitting the same
-exchange receipt does not repeat cleanup. Omit `removedTerminalIDs` for legacy
-replace behavior. Both modes return the same result and receipt shapes.
+counter with the server identity to detect a reset even if `session.bootstrap`
+repopulates the layout before the next read. A read with `{}` omits lineage.
 
 Session reads may include a `terminalMetadata` object keyed by pane ID. For ordinary
 terminals it contains optional `cwd` and `title` fields. For managed SSH terminals
 it contains only `title`. The last SSH title survives reconnects until a new one
 arrives and is cleared when the pane is removed. Accepted PTY reports live in the
 terminal ledger and are independent of the layout snapshot and revision.
-A changed report wakes `changes.wait` for the session domain. Clients apply these
-fields locally and omit live reported metadata from layout replacements. Requested
-cwd and explicit title overrides remain layout fields.
+A changed report wakes `changes.wait` for the session domain. Clients apply
+these reports locally. Requested cwd and explicit title overrides remain
+layout fields.
 
 The staged `reset` command accepts `{expectedSessionRevision,resetTerminals}`
-and returns the same result shape as `replace`. It clears the layout and queues
-the supplied keys in one revision-checked transaction. Duplicate keys are ignored.
+and returns `{sessionRevision,removedTabs:[{workspaceID,tabID}]}`. It clears
+the layout and queues the supplied keys in one revision-checked transaction.
+A stale revision returns `session_conflict` and changes nothing. Duplicate
+keys are ignored. On commit, the server advances the reset counter and
+publishes one session change.
+
 `acknowledgeReset` accepts `{resetTerminals}` and returns `{}`. It deletes the
 supplied keys idempotently without advancing the layout revision or host cursor.
 
 The app derives keys and excludes re-adopted local terminals and managed or
 pending SSH resources. It closes resources through the existing helper before
 acknowledging successfully cleaned or obsolete keys. The server treats keys
-as opaque text and leaves terminal closing to the app.
+as opaque text and retires live SSH bindings for the removed panes.
 
 ### Session stream
 
@@ -632,7 +606,7 @@ records one batch.
   before the reply. `result.created` (string map) appears only when an
   operation creates something.
 - The payload and `arguments` reject unknown fields. `commandId` is 1 to 128
-  bytes. Any peer on the stream may send commands, as for `replace`.
+  bytes. Any peer on the stream may send commands.
 - Receipts: the server keeps the reply of the last 1024 successful commands by
   `commandId`, in memory only. The same `commandId` with the same operation
   and arguments returns the stored reply (original `sequence`) and writes
@@ -974,10 +948,11 @@ one without tabs.
   and the workspace has another tab. Otherwise it is `last_pane_rejected`.
 - `tab.close` deletes the tab, its pane rows and its layout row and renumbers
   the workspace's tab positions. A workspace's only tab is `last_workspace_tab`.
-- After the commit, the server ends the removed panes' terminals (hangup, as a
-  window close does) and closes their managed SSH connections, as `replace` does.
-  The reply may wait on `ssh.close`. The exit that follows does not apply the
-  exit policy.
+- After the commit, the server fences the removed local terminal IDs against
+  attach for the current epoch, clears their exit tombstones, and requests
+  hangup. It also retires bindings and closes managed SSH connections for
+  removed SSH panes. The reply may wait on `ssh.close`. The exit that follows
+  does not apply the exit policy.
 - Unless `acknowledged` is true, the server answers `requires_confirmation` when
   a target terminal pane has a foreground job (not exited), or a target SSH pane
   has a live managed connection (not disconnected, failed or lost). Other pane
@@ -1085,9 +1060,9 @@ arrive.
 - A workspace is never left without tabs, and no workspace row changes. A
   missing pane row is a no-op. Any other failure is logged and nothing is
   written; the pane keeps its exited terminal and the user can close it.
-- For a removed row, the server then does what `replace` does for a removed
-  pane: it retires the SSH binding of a removed `sshTerminal` row, and closes
-  and forgets the terminal of a removed local row, so its id is fenced.
+- After committing the removal, the server retires the binding of a removed
+  `sshTerminal` pane and closes and forgets a removed local terminal, fencing
+  its ID against attach for the current epoch.
 
 ### Managed SSH helper retry
 
@@ -1355,8 +1330,7 @@ or degraded. Use the current `state` and `helper` for the live presentation.
 The server writes the connection's resource and state on the pane row, in the
 `sshTerminalContext` of every `sshTerminal` row bound to a connection:
 `serverResource` (the connection resource) and `connection`
-`{state,exitCode?,error?}`. Both are server-owned: only the server writes them,
-an app only reads them, and `replace` keeps them (see `replace`).
+`{state,exitCode?,error?}`. Apps read both keys through the session stream.
 
 - `state` is `accepted` (also while the process is starting), `authenticating`,
   `connected`, `disconnected`, `failed` or `lost`. A disconnect in progress is
@@ -1374,8 +1348,9 @@ an app only reads them, and `replace` keeps them (see `replace`).
   bound to another connection than the one that changed, and a removed row, are
   left alone.
 
-The owner records the binding before launching the process. A successful
-`session.replace` or `session.reset` retires bindings for removed SSH panes.
+The owner records the binding before launching the process. Pane and tab
+close, workspace deletion, the exit policy and staged reset retire bindings
+for removed SSH panes.
 Viewer detach and application termination leave those bindings running.
 `ssh.close` and `ssh.disconnect` reject bound connections with
 `session_removal_required`. Closed records are omitted from the list.
