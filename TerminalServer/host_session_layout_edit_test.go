@@ -231,8 +231,8 @@ func TestSessionSetRatio(t *testing.T) {
 	positions := map[string]int{"p1": 0, "p2": 1, "p3": 2}
 	for _, tc := range []layoutEditCase{
 		{name: "set", operation: "layout.set_ratio", arguments: ratioArguments("b0", 0.3), root: ratioRoot(0.3), slots: slots, positions: positions},
-		{name: "clamped high", operation: "layout.set_ratio", arguments: ratioArguments("b0", 0.95), root: ratioRoot(0.9), slots: slots, positions: positions},
-		{name: "clamped low", operation: "layout.set_ratio", arguments: ratioArguments("b0", 0.01), root: ratioRoot(0.1), slots: slots, positions: positions},
+		{name: "high", operation: "layout.set_ratio", arguments: ratioArguments("b0", 0.95), root: ratioRoot(0.95), slots: slots, positions: positions},
+		{name: "low", operation: "layout.set_ratio", arguments: ratioArguments("b0", 0.05), root: ratioRoot(0.05), slots: slots, positions: positions},
 	} {
 		t.Run(tc.name, func(t *testing.T) { checkLayoutEdit(t, tc) })
 	}
@@ -273,6 +273,10 @@ func TestSessionLayoutEditRefusals(t *testing.T) {
 		{"ratio: unknown branch", "layout.set_ratio", ratioArguments("nope", 0.3), "branch_not_found"},
 		{"ratio: a branch of another tab", "layout.set_ratio", `{"workspaceTabID":"t2","branchID":"b0","ratio":0.3}`, "branch_not_found"},
 		{"ratio: no ratio", "layout.set_ratio", `{"workspaceTabID":"t1","branchID":"b0"}`, "invalid_request"},
+		{"ratio: zero", "layout.set_ratio", ratioArguments("b0", 0), "invalid_layout"},
+		{"ratio: one", "layout.set_ratio", ratioArguments("b0", 1), "invalid_layout"},
+		{"ratio: negative", "layout.set_ratio", ratioArguments("b0", -0.2), "invalid_layout"},
+		{"ratio: above one", "layout.set_ratio", ratioArguments("b0", 1.2), "invalid_layout"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, code := runCommand(h, "c-"+tc.name, tc.operation, tc.arguments); code != tc.code {

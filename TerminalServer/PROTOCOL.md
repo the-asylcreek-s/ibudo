@@ -917,9 +917,10 @@ Selection and focus are device state and are never written.
   new slot. `edge` is `left`, `right`, `up` or `down`; `left` and `up` put the new
   slot first; `left` and `right` split horizontally. A source slot the move
   empties is removed. A pane alone in its own target is `invalid_layout`.
-- `layout.set_ratio` sets the divider `branchID` to `ratio`, clamped to 0.1 to
-  0.9. A branch id survives every change except the one that removes its split
-  (a move that empties a slot, a close); a command that names a removed branch is
+- `layout.set_ratio` sets the divider `branchID` to `ratio` (strictly between 0
+  and 1; values outside `(0, 1)` are refused as `invalid_layout`). A branch id
+  survives every change except the one that removes its split (a move that
+  empties a slot, a close); a command that names a removed branch is
   `branch_not_found`.
 - A command that would change nothing (a pane onto its own position, the ratio
   already stored) succeeds, writes nothing, records no batch and gets a receipt.
