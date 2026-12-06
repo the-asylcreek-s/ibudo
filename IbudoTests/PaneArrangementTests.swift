@@ -438,6 +438,47 @@ final class PaneArrangementTests: XCTestCase {
     XCTAssertEqual(claimed, ["pane-a"])
     try await harness.stop()
   }
+
+  func testMoveRightIsUnavailableForTwoStackedPanesInOneSlotWhileFocusRightStaysAvailable()
+    async throws
+  {
+    let harness = try await StreamHarness()
+    try await harness.start()
+    let peer = try harness.peerStore()
+    let base = try harness.rows(of: peer)
+    let slots = try PaneArrangementFixture.slots(peer)
+    let now = Date()
+    let stacked = WorkspaceTabLayoutState(
+      root: .leaf(slotID: PaneSlotID(slots.a)),
+      selectedSlotID: PaneSlotID(slots.a),
+      slotRecords: [
+        PaneSlotRecord(
+          id: PaneSlotID(slots.a),
+          contentIDs: ["pane-a", "pane-b"],
+          selectedContentID: "pane-a",
+          createdAt: now,
+          updatedAt: now
+        )
+      ]
+    )
+    _ = peer.selectedTabStore.applyBonsplitLayoutSnapshot(
+      stacked, to: "tab-a", appendingPaneContent: nil)
+    harness.send(harness.batch(2, "peer1", from: base, to: try harness.rows(of: peer)))
+    try await harness.waitForSequence(2)
+    _ = try XCTUnwrap(harness.projection.bonsplitSurface(for: "tab-a"))
+
+    let context = harness.viewer.currentActionContext()
+    let moveRight = harness.viewer.actionDispatcher.availability(
+      PaneArrangementFixture.request("pane.move_right", "pane-a"), context: context)
+    let focusRight = harness.viewer.actionDispatcher.availability(
+      PaneArrangementFixture.request("pane.focus_right", "pane-a"), context: context)
+    guard case .unavailable(let unavailable) = moveRight else {
+      return XCTFail("Expected pane.move_right unavailable, got \(moveRight)")
+    }
+    XCTAssertEqual(unavailable.diagnosticCode, "pane_adjacent_target_missing")
+    XCTAssertEqual(focusRight, .available)
+    try await harness.stop()
+  }
 }
 
 @MainActor
