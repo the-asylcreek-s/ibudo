@@ -366,7 +366,6 @@ public final class WorkspaceTabActionContextProjection {
   private let confirmAction: ActionConfirmationRequester?
   private let onSessionLayoutChanged: (() -> Void)?
   private let onSessionFocusChanged: ((PaneContentID?) -> Void)?
-  private let onPaneContentClosed: ((PaneContentID) -> Void)?
 
   public init(
     workspaceTabStore: WorkspaceTabStore,
@@ -381,7 +380,6 @@ public final class WorkspaceTabActionContextProjection {
     onSessionLayoutChanged: (() -> Void)? = nil,
     onSessionFocusChanged: (() -> Void)? = nil,
     onSessionFocusTransition: ((PaneContentID?) -> Void)? = nil,
-    onPaneContentClosed: ((PaneContentID) -> Void)? = nil,
     selectedWorkspaceContext: @escaping @MainActor () -> WorkspaceActionContext? = { nil },
     workspaceContextForTabID:
       @escaping @MainActor (WorkspaceTabID) -> WorkspaceActionContext? = { _ in nil },
@@ -416,7 +414,6 @@ public final class WorkspaceTabActionContextProjection {
     self.confirmAction = confirmAction
     self.onSessionLayoutChanged = onSessionLayoutChanged
     self.onSessionFocusChanged = onSessionFocusTransition ?? { _ in onSessionFocusChanged?() }
-    self.onPaneContentClosed = onPaneContentClosed
     self.model = workspaceTabStore.workspaceTabStripModel()
     self.selectedComposerProjection = workspaceTabStore.selectedTabComposerProjection
     self.workspaceSwitcherModel = workspaceSwitcherModelProvider()
@@ -440,7 +437,6 @@ public final class WorkspaceTabActionContextProjection {
     onSessionLayoutChanged: (() -> Void)? = nil,
     onSessionFocusChanged: (() -> Void)? = nil,
     onSessionFocusTransition: ((PaneContentID?) -> Void)? = nil,
-    onPaneContentClosed: ((PaneContentID) -> Void)? = nil,
     selectedWorkspaceContext: @escaping @MainActor () -> WorkspaceActionContext? = { nil },
     workspaceContextForTabID:
       @escaping @MainActor (WorkspaceTabID) -> WorkspaceActionContext? = { _ in nil },
@@ -473,7 +469,6 @@ public final class WorkspaceTabActionContextProjection {
     self.confirmAction = confirmAction
     self.onSessionLayoutChanged = onSessionLayoutChanged
     self.onSessionFocusChanged = onSessionFocusTransition ?? { _ in onSessionFocusChanged?() }
-    self.onPaneContentClosed = onPaneContentClosed
     let initialTabStore = selectedTabStore()
     self.model = initialTabStore.workspaceTabStripModel()
     self.selectedComposerProjection = initialTabStore.selectedTabComposerProjection
@@ -643,18 +638,6 @@ public final class WorkspaceTabActionContextProjection {
         }
         if case .unchanged = result {
           bonsplitSurfaceRegistry?.refreshViewMenuAvailability()
-        }
-        return result
-      },
-      preflightClosePaneContent: { [workspaceTabStore] paneID in
-        workspaceTabStore.preflightClosePaneContent(paneID, in: tab.id)
-      },
-      closePaneContent: {
-        [workspaceTabStore, onPaneContentClosed, weak bonsplitSurfaceRegistry] paneID in
-        let result = workspaceTabStore.closePaneContent(paneID, in: tab.id)
-        if case .closed = result {
-          bonsplitSurfaceRegistry?.refreshViewMenuAvailability()
-          onPaneContentClosed?(paneID)
         }
         return result
       },

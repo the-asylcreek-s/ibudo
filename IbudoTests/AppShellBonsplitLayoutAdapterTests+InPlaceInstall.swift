@@ -191,7 +191,6 @@ extension AppShellBonsplitLayoutAdapterTests {
     }
 
     XCTAssertTrue(harness.appliedSnapshots.isEmpty)
-    XCTAssertTrue(harness.closedPaneContentIDs.isEmpty)
     XCTAssertEqual(surface.controller.allPaneIds.count, 1)
   }
 

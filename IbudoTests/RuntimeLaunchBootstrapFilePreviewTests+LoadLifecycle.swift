@@ -416,12 +416,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
       paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(
         renderFilePreview: runtime.filePreviewPaneContentRenderer()
-      ),
-      onPaneContentClosed: { _ in
-        Task { @MainActor in
-          await runtime.reconcileFilePreviewRuntimes()
-        }
-      }
+      )
     )
     _ = try XCTUnwrap(projection.selectedBonsplitSurface())
 

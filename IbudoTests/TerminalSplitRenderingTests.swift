@@ -11,7 +11,7 @@ import XCTest
 
 @MainActor
 final class TerminalSplitRenderingTests: XCTestCase {
-  func testSurvivingTerminalsStayAttachedAfterDropAndClose() throws {
+  func testSurvivingTerminalsStayAttachedAfterDropAndRemoval() throws {
     _ = NSApplication.shared
     let store = WorkspaceStore(defaultTerminalCWD: "/").selectedTabStore
     let adapter = InMemorySplitTerminalAdapter()
@@ -56,7 +56,11 @@ final class TerminalSplitRenderingTests: XCTestCase {
     XCTAssertIdentical(topView.surface, topSurface)
     XCTAssertIdentical(leftView.surface, leftSurface)
 
-    XCTAssertEqual(surface.performClose(paneContentID: bottomRight), .succeeded)
+    // The server's rows remove the pane from the store; the surface follows the store.
+    guard case .closed = store.closePaneContent(bottomRight, in: store.selectedTabID) else {
+      return XCTFail("Could not remove the pane")
+    }
+    surface.installRestoredTab(try XCTUnwrap(store.selectedTab))
     RunLoop.current.run(until: Date().addingTimeInterval(0.4))
     try assertRendered([topView, leftView], in: host, phase: "close")
     XCTAssertNil(rightView.window)

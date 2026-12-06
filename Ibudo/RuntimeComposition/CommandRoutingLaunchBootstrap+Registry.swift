@@ -174,7 +174,8 @@ extension CommandRoutingLaunchBootstrap {
             for: runtimeReference.runtime?.sessionPersistenceCoordinator?.serverSessionPersistence?
               .sessionCommands)
         },
-        isPresent: { PaneCloser.isPresent($0, in: resolvedWorkspaceStore()) })
+        isPresent: { PaneCloser.isPresent($0, in: resolvedWorkspaceStore()) },
+        sshScope: { PaneCloser.sshScope($0, in: resolvedWorkspaceStore()) })
     }
 
     private func makePaneActions() -> PaneActionHandlers {
@@ -713,6 +714,9 @@ extension CommandRoutingLaunchBootstrap {
       sender: { [weak graph] in PaneCloser.sender(for: graph?.sessionWriter.sessionCommands) },
       isPresent: { [weak graph] target in
         graph.map { PaneCloser.isPresent(target, in: $0.workspaceStore) } ?? false
+      },
+      sshScope: { [weak graph] target in
+        graph.flatMap { PaneCloser.sshScope(target, in: $0.workspaceStore) }
       })
     let tabActions = WorkspaceTabActionHandlers.storeBacked(
       storeProvider: selectedStore, storeProviderForContext: targetStore,

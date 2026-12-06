@@ -145,22 +145,6 @@ extension BonsplitWorkspaceTabSurface {
     return slotRecord.selectedContentID ?? slotRecord.contentIDs.first
   }
 
-  public func preflightClose(paneContentID: PaneContentID) -> PaneSurfaceOperationResult {
-    guard paneID(for: paneContentID) != nil else {
-      return .unavailable("pane_not_found")
-    }
-    switch preflightClosePaneContent(paneContentID) {
-    case .closed:
-      return .succeeded
-    case .lastPaneRejected:
-      return .unavailable("last_pane_rejected")
-    case .paneNotFound:
-      return .unavailable("pane_not_found")
-    case .tabNotFound:
-      return .unavailable("workspace_tab_not_found")
-    }
-  }
-
   func tabID(for paneContentID: PaneContentID) -> TabID? {
     tabIDMap.first { _, value in value == paneContentID }?.key
   }

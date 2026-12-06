@@ -44,6 +44,12 @@ final class RecordingCommandChannel: ServerSessionConnection, Sendable {
     return attach(to: commands)
   }
 
+  private static func text(_ value: Any) -> String {
+    guard let number = value as? NSNumber else { return value as? String ?? "\(value)" }
+    guard CFGetTypeID(number) == CFBooleanGetTypeID() else { return number.stringValue }
+    return number.boolValue ? "true" : "false"
+  }
+
   func send(_ frame: Data) throws {
     let envelope = try JSONSerialization.jsonObject(with: frame) as? [String: Any]
     let service = try XCTUnwrap(envelope?["service"] as? [String: Any])
@@ -52,7 +58,7 @@ final class RecordingCommandChannel: ServerSessionConnection, Sendable {
     let commandID = try XCTUnwrap(payload["commandId"] as? String)
     let command = Sent(
       operation: payload["operation"] as? String ?? "",
-      arguments: payload["arguments"] as? [String: String] ?? [:])
+      arguments: (payload["arguments"] as? [String: Any] ?? [:]).mapValues(Self.text))
     let refusal = state.withLock { state -> String? in
       state.sent.append(command)
       return state.refusal

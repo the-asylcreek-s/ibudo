@@ -234,25 +234,6 @@ extension WorkspaceTabStore {
     )
   }
 
-  public func preflightClosePaneContent(
-    _ paneID: PaneContentID,
-    in tabID: WorkspaceTabID
-  ) -> PaneContentCloseResult {
-    guard let index = tabs.firstIndex(where: { $0.id == tabID }) else {
-      return .tabNotFound(tabID)
-    }
-    guard tabs[index].paneContents.contains(where: { $0.id == paneID }) else {
-      return .paneNotFound(paneID)
-    }
-    guard tabs[index].paneContents.count > 1 else {
-      return .lastPaneRejected
-    }
-    return .closed(
-      closedPaneContentID: paneID,
-      selectedPaneContentID: tabs[index].focusState.selectedPaneContentID
-    )
-  }
-
   @discardableResult
   public func replacePaneContent(
     _ oldPaneID: PaneContentID,
