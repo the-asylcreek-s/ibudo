@@ -6,7 +6,7 @@ import Testing
 
 struct ServerGitHubServiceTests {
   @Test
-  func aForwardedBindingRejectsAReplacementBeforeSendingTheRead() async throws {
+  func aReplacedOwnerRefusesAForwardedBindingBeforeRunningTheRead() async throws {
     let transport = GitHubOwnerStub(journal: false)
     let client = ServerServiceClient(transport: transport)
     let handshake = try await client.handshake()
@@ -215,6 +215,17 @@ actor GitHubOwnerStub: ServerServiceTransport {
     self.restartBeforeBegin = restartBeforeBegin
   }
 
+  private func staleIdentityReply(to service: [String: Any]) throws -> Data {
+    try JSONSerialization.data(withJSONObject: [
+      "type": "service",
+      "service": [
+        "version": 1, "id": try #require(service["id"]),
+        "identity": ["serverID": "owner", "epoch": epoch], "revision": 0,
+        "error": ["code": "stale_identity", "message": "restarted", "phase": "before_execution"],
+      ],
+    ])
+  }
+
   func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
     let envelope = try #require(JSONSerialization.jsonObject(with: request) as? [String: Any])
     let service = try #require(envelope["service"] as? [String: Any])
@@ -226,16 +237,13 @@ actor GitHubOwnerStub: ServerServiceTransport {
       #expect(payload["repository"] as? String == "binding")
       rejectedOperations.append(try #require(payload["operationID"] as? String))
       epoch = "new-epoch"
-      return try JSONSerialization.data(withJSONObject: [
-        "type": "service",
-        "service": [
-          "version": 1, "id": try #require(service["id"]),
-          "identity": ["serverID": "owner", "epoch": epoch], "revision": 0,
-          "error": ["code": "stale_identity", "message": "restarted", "phase": "before_execution"],
-        ],
-      ])
+      return try staleIdentityReply(to: service)
     }
     let identity = ["serverID": "owner", "epoch": epoch]
+    // Like the Go server: a request pinned to an earlier epoch is refused before it runs.
+    if method != "server.info", service["identity"] as? [String: String] != identity {
+      return try staleIdentityReply(to: service)
+    }
     let result: [String: Any]
     if method == "server.info" {
       result = [
@@ -251,7 +259,6 @@ actor GitHubOwnerStub: ServerServiceTransport {
           ,
       ]
     } else {
-      #expect(service["identity"] as? [String: String] == identity)
       #expect(payload["root"] as? String == "/repo")
       #expect(payload["repository"] as? String == (epoch == "epoch" ? "binding" : "rebound"))
       let operation = payload["operationID"] as? String ?? ""
