@@ -66,8 +66,8 @@ final class ServerSessionPersistence {
   private(set) var layoutInstallCount = 0
   private var streamSyncedInstallCount = 0
   private var tracksOwnRevisions = false
-  /// Revisions this app's `replace` produced whose batches have not arrived yet.
-  private var ownRevisions: Set<String> = []
+  /// This app's `replace` writes whose batches have not arrived yet, oldest first.
+  private var ownWrites: [(expected: String, produced: String)] = []
   private var pending: Write?
   private var worker: Task<Void, Never>?
   private var observation: Task<Void, Never>?
@@ -271,7 +271,7 @@ final class ServerSessionPersistence {
     let polling: @MainActor () -> Task<Void, Never> = { [weak self, weak coordinator] in
       guard let self, let coordinator else { return Task {} }
       tracksOwnRevisions = false
-      ownRevisions.removeAll()
+      ownWrites.removeAll()
       let task = SessionLayoutObserver.start(
         service: service, cursor: loaded.cursor, lineage: lineage, coordinator: coordinator,
         isCurrent: isCurrent, applyMetadata: applyMetadata, install: install, reload: reload)
@@ -280,7 +280,7 @@ final class ServerSessionPersistence {
     }
     if service.supportsSessionStream, let streamBinding {
       tracksOwnRevisions = true
-      ownRevisions.removeAll()
+      ownWrites.removeAll()
       observation = SessionStreamObserver.start(
         persistence: self, coordinator: coordinator, binding: streamBinding,
         identity: loaded.cursor.identity, lineage: lineage, isCurrent: isCurrent,
@@ -340,7 +340,9 @@ final class ServerSessionPersistence {
   }
 
   /// The first snapshot normally carries the revision the app already holds: it only seeds the
-  /// mirror. Any other snapshot installs the whole layout, replaying a queued write over it.
+  /// mirror. So does one the server took before writes of this app's own that have since
+  /// succeeded: the store is already ahead of it and their batches follow. Any other snapshot
+  /// installs the whole layout, replaying a queued write over it.
   func reconcileStreamedSnapshot(
     _ snapshot: ServerSessionEvent.Snapshot, binding: SessionStreamBinding,
     coordinator: SessionPersistenceCoordinator, isCurrent: () -> Bool,
@@ -356,15 +358,23 @@ final class ServerSessionPersistence {
     let rows = snapshot.rows.storageRows
     let seeded = SessionRowMirror(
       snapshot: rows, sequence: snapshot.sequence, sessionRevision: snapshot.sessionRevision)
-    if snapshot.sessionRevision == revision {
+    // The own writes the snapshot already holds: all of them, or those before the one that
+    // expected its revision. A successful write means no peer wrote in between, so the rest are
+    // every batch from the snapshot to the store.
+    let included =
+      snapshot.sessionRevision == revision
+      ? ownWrites.count : ownWrites.firstIndex { $0.expected == snapshot.sessionRevision }
+    if let included {
+      ownWrites.removeFirst(included)
       binding.applier.mirror = seeded
       streamSyncedInstallCount = layoutInstallCount
     } else {
+      // Cleared first, so a write the install replays is still known when its batch arrives.
+      ownWrites.removeAll()
       try await installStreamed(
         rows: rows, revision: snapshot.sessionRevision, mirror: seeded, binding: binding,
         coordinator: coordinator, install: install)
     }
-    ownRevisions.removeAll()
   }
 
   /// Applies one batch inside the settle window, so a write that is still in flight has its
@@ -386,7 +396,8 @@ final class ServerSessionPersistence {
 
     let applier = binding.applier
     let rowBatch = SessionRowBatch(batch)
-    if ownRevisions.remove(batch.sessionRevision) != nil {
+    if let own = ownWrites.firstIndex(where: { $0.produced == batch.sessionRevision }) {
+      ownWrites.remove(at: own)
       return switch applier.mirror.apply(rowBatch) {
       case .applied, .stale: .proceed
       case .snapshotRequired: .restart
@@ -750,11 +761,12 @@ final class ServerSessionPersistence {
     } else {
       removedIDs = nil
     }
+    let expected = revision
     let reply = try await service.replace(
-      ServerSessionSnapshot(rows: rows), expectedRevision: revision, removedTerminalIDs: removedIDs)
+      ServerSessionSnapshot(rows: rows), expectedRevision: expected, removedTerminalIDs: removedIDs)
     guard !suspended else { throw ServerServiceError.disconnected }
     revision = reply.sessionRevision
-    if tracksOwnRevisions { ownRevisions.insert(reply.sessionRevision) }
+    if tracksOwnRevisions { ownWrites.append((expected, reply.sessionRevision)) }
     updateFileSearchMembership(rows)
     if committedOrdinaryIDs != nil { acceptOrdinaryIDs(in: rows) }
     sharedBaseline = comparison

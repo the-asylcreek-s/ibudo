@@ -272,6 +272,32 @@ final class SessionStreamObserverTests: XCTestCase {
     try await harness.stop()
   }
 
+  func testSnapshotTakenBeforeAnOwnWriteOnlySeedsAndItsBatchIsAnEcho() async throws {
+    let harness = try await StreamHarness()
+    try await harness.start()
+    let peer = try harness.peerStore()
+    let base = try harness.rows(of: peer)
+    let prepared = harness.adapter.prepareRequests.count
+
+    try await harness.ownWrite("Mine", revision: "saved")
+    let tabs = harness.store.selectedTabStore.tabs
+    // A new subscription whose snapshot the server took before the write landed.
+    harness.send(snapshot: harness.rows, sequence: 7, revision: "initial")
+    try await harness.waitForSequence(7)
+    XCTAssertEqual(harness.writer.layoutInstallCount, 0)
+    XCTAssertEqual(harness.writer.revision, "saved")
+    XCTAssertEqual(harness.store.workspaces.last?.name, "Mine")
+
+    _ = peer.renameWorkspace("feature", name: "Mine")
+    try harness.split(peer)
+    harness.send(harness.batch(8, "saved", from: base, to: try harness.rows(of: peer)))
+    try await harness.waitForSequence(8)
+    XCTAssertEqual(harness.store.selectedTabStore.tabs, tabs)
+    XCTAssertEqual(harness.adapter.prepareRequests.count, prepared)
+    XCTAssertEqual(harness.writer.layoutInstallCount, 0)
+    try await harness.stop()
+  }
+
   func testOwnWriteEchoIsAbsorbedWithoutTouchingTheStore() async throws {
     let harness = try await StreamHarness()
     try await harness.start()
