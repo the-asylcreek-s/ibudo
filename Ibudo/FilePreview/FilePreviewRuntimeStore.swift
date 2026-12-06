@@ -91,6 +91,7 @@ final class FilePreviewRuntimeStore {
     workspaces: [FilePreviewRuntimeWorkspaceSnapshot], reloadInterrupted: Bool = false,
     canLoadRemotePreview: (PaneContentID) -> Bool = { _ in true }
   ) async {
+    LinkTiming.log("preview_task_start")
     var livePaneIDs = Set<PaneContentID>()
     let remoteLocations = Set(
       workspaces.flatMap { $0.tabs }.flatMap { $0.paneContents }
