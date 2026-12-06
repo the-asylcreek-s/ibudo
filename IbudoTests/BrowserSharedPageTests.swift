@@ -274,17 +274,13 @@ extension ForwardedPaneOwnershipTests {
     let keptPreview = try XCTUnwrap(stream.tab("tab-a")?.paneContents.first { $0.id == preview })
     XCTAssertEqual(keptPreview.filePreviewContext?.scroll, savedScroll)
 
-    let reloaded = SessionViewStateStore(root: viewStateRoot, serverID: stream.graph.serverID)
-      .load(try BrowserSharedPageTests.rows(url: "https://peer.example/c"))
-    let state = SessionViewStateRows.extract(reloaded)
-    // Also verify the persisted view-state file directly for this pane.
+    // The saved view state keeps this Mac's page too.
     let key = stream.graph.serverID.utf8.map { String(format: "%02x", $0) }.joined()
     let fileURL = viewStateRoot
       .appendingPathComponent("session-view-state", isDirectory: true)
       .appendingPathComponent("\(key).json", isDirectory: false)
     let persisted = try JSONDecoder().decode(SessionViewState.self, from: Data(contentsOf: fileURL))
     XCTAssertEqual(persisted.browsers[pane.rawValue]?.url.absoluteString, BrowserSharedPageTests.mine)
-    _ = state
   }
 
   func testStartupWithSavedPageDifferentFromSharedSendsNoReplaceAndPreservesSharedURL() async throws {
