@@ -237,6 +237,7 @@ extension CommandRoutingLaunchBootstrap {
           focusGuard: { tabID in
             runtimeReference.runtime?.terminalLinkFocusGuard(in: tabID) ?? { false }
           }),
+        arrangement: PaneArrangement.owner { runtimeReference.runtime },
         surfaceForTab: bonsplitWorkspaceTabSurfaceRegistry.surface(for:)
       )
     }
@@ -391,6 +392,11 @@ extension CommandRoutingLaunchBootstrap {
         store: { reference.runtime?.gitFocusedRepoRuntimeStore },
         openDiffPane: { context, target in
           reference.runtime?.openDiffPaneFromFocusedGitContext(
+            actionContext: context, selectedFile: target.path)
+            ?? .unavailable(GitActionHandlers.unavailableRuntime())
+        },
+        openDiffPaneAsync: { context, target in
+          await reference.runtime?.openDiffPaneFromFocusedGitContextAsync(
             actionContext: context, selectedFile: target.path)
             ?? .unavailable(GitActionHandlers.unavailableRuntime())
         },
@@ -564,7 +570,7 @@ extension CommandRoutingLaunchBootstrap {
     ])
 
   static func forwardedPaneMethods(for actionID: ActionID) -> Set<String> {
-    if actionID == "ssh.connect_profile" { return forwardedManagedSSHMethods.union(["ssh.connect"]) }
+    if actionID == "ssh.connect_profile" { return forwardedManagedSSHMethods }
     if actionID.rawValue.hasPrefix("browser.") { return forwardedBrowserMethods }
     if actionID.rawValue.hasPrefix("composer.") { return ServerComposerService.methods }
     return []
@@ -686,12 +692,7 @@ extension CommandRoutingLaunchBootstrap {
       sendKey: { request, context in
         MainActor.assumeIsolated { keys.sendKey(request, context: context) }
       })
-    let ssh = ServerSSHService(client: graph.serviceClient)
     let sshActions = SSHActionHandlers(
-      resolveProfileIdentity: { profileID in
-        guard case .valid(let profile) = try await ssh.profile(id: profileID) else { return nil }
-        return try SSHPaneLaunchIdentity(profile: profile)
-      },
       retryRemoteHelperAvailability: { [weak graph] _, context in
         MainActor.assumeIsolated {
           graph?.remoteHelperRetryTarget(context) == nil
@@ -721,9 +722,10 @@ extension CommandRoutingLaunchBootstrap {
         }
       },
       profileActions: graph.panels.profileActions(),
-      createPaneIdentity: { [weak graph] identity, context in
-        graph?.createManagedSSHPane(identity, context: context)
-          ?? .unavailable(ForwardedWorkspaceGraph.offlineAction)
+      connectProfileAsync: { [weak graph] profileID, revision, context in
+        guard let graph else { return .unavailable(ForwardedWorkspaceGraph.offlineAction) }
+        return await graph.sshProfileConnector()
+          .connect(profileID: profileID, expectedRevision: revision, context: context)
       })
     let browserActions = makeBrowserActions(
       browser: graph.browser, workspaceStore: { store }, surfaceRegistry: graph.surfaceRegistry,
@@ -731,9 +733,7 @@ extension CommandRoutingLaunchBootstrap {
         graph?.claimFocus(paneID, in: tabID) ?? .unavailable(ForwardedWorkspaceGraph.offlineAction)
       },
       scheduleReconcile: { [weak graph] in graph?.browserCoordinator.scheduleRuntimeReconcile() },
-      schedulePersistence: { [weak graph] in
-        graph?.sessionPersistenceCoordinator.scheduleDebouncedWrite(reason: $0)
-      })
+      paneOpener: { [weak graph] in graph?.browserPaneOpener() })
     let closer = PaneCloser(
       sender: { [weak graph] in PaneCloser.sender(for: graph?.sessionWriter.sessionCommands) },
       isPresent: { [weak graph] target in
@@ -764,6 +764,7 @@ extension CommandRoutingLaunchBootstrap {
       creation: PaneCreation(
         sender: { [weak graph] in PaneCreation.sender(for: graph?.sessionWriter.sessionCommands) },
         focusGuard: { [weak graph] tabID in graph?.terminalLinkFocusGuard(in: tabID) ?? { false } }),
+      arrangement: PaneArrangement(commands: { [weak graph] in graph?.sessionWriter.sessionCommands }),
       surfaceForTab: graph.surfaceRegistry.surface(for:))
     let descriptors = BuiltInActions.descriptors(
       shellActions: .unavailable,
@@ -801,6 +802,10 @@ extension CommandRoutingLaunchBootstrap {
         store: { [weak graph] in graph?.git?.store },
         openDiffPane: { [weak graph] context, target in
           graph?.git?.openDiffPane(context, target: target)
+            ?? .unavailable(ForwardedWorkspaceGraph.gitUnavailable)
+        },
+        openDiffPaneAsync: { [weak graph] context, target in
+          await graph?.git?.openDiffPaneAsync(context, target: target)
             ?? .unavailable(ForwardedWorkspaceGraph.gitUnavailable)
         },
         openNativeDiff: { [weak graph] context, targetID, stash in

@@ -725,7 +725,6 @@ private final class SSHProfilesDisposableAcceptanceHarness {
         storage: store, runtime: profileRuntime, present: { _ in .unavailable }),
       sshCurrentProfileRead: store.profile(id:),
       sshProfileActionPresentation: { _ in .unavailable },
-      sshLaunchAttemptScheduler: { $0() },
       recorder: lifecycleRecorder,
       workspaceTabIDGenerator: .deterministic(prefix: "ssh-profiles-privacy-tab"),
       defaultTerminalCWD: "/tmp/ibudo-ssh-profiles-privacy",

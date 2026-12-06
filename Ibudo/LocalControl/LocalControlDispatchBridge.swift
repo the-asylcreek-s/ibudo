@@ -198,7 +198,7 @@ struct LocalControlDispatchBridge {
         action.request, action.context, confirmation ?? action.approvedConfirmation ?? .none)
       return executions.response(
         for: action, result: result,
-        createdHandles: creation?.createdHandles(in: action.target) ?? [:])
+        createdHandles: creation?.createdHandles(in: action.target, result: result) ?? [:])
     } catch let error as LocalControlRequestError {
       return .failure(
         requestID: action.requestID, code: error.code,
@@ -223,7 +223,7 @@ struct LocalControlDispatchBridge {
     let result = runAction(action.request, action.context, action.approvedConfirmation ?? .none)
     return executions.response(
       for: action, result: result,
-      createdHandles: creation?.createdHandles(in: action.target) ?? [:]
+      createdHandles: creation?.createdHandles(in: action.target, result: result) ?? [:]
     )
   }
 

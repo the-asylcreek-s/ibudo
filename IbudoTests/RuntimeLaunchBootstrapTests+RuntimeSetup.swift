@@ -203,6 +203,7 @@ extension RuntimeLaunchBootstrapTests {
       terminalRuntimeAdapterFactory: { _, _, _ in adapter }
     )
 
+    runtime.standInSSHServer(profile: SSHProfileActionFixture.profile())
     _ = try await runtime.actionDispatcher.dispatchAsync(
       SSHProfileActionFixture.request(address: "prod"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")

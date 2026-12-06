@@ -147,7 +147,7 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     XCTAssertTrue(controller.setDividerPosition(0.7, forSplit: try XCTUnwrap(UUID(uuidString: split.id))))
     let beforeDrag = sharedWrites
     surface.splitTabBar(controller, didChangeGeometry: controller.layoutSnapshot())
-    XCTAssertEqual(sharedWrites, beforeDrag + 1, "A divider change must save")
+    XCTAssertEqual(sharedWrites, beforeDrag, "A divider change goes to the server as a command")
   }
 
 

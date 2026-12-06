@@ -42,6 +42,10 @@ type sessionEffect struct {
 	// reveal makes a write with no rows record a batch anyway, as a tool open
 	// that reuses a preview does. Only for a write the server starts itself.
 	reveal *sessionReveal
+	// afterCommit runs under sessionMu once the write is committed and before
+	// its batch is recorded, so what it starts exists before any Mac sees the
+	// rows. It takes owner.mu itself, so the operation must not set readsTerminals.
+	afterCommit func()
 }
 
 func (e *sessionEffect) writesNothing() bool {
@@ -83,14 +87,22 @@ var sessionCommands = map[string]sessionCommand{
 	"pane.rename":      {run: paneRename},
 	"pane.clear_title": {run: paneClearTitle},
 	"pane.create":      {run: paneCreate, readsTerminals: true},
+	"browser.set_url":  {run: browserSetURL},
 	"link.open":        {prepare: linkOpenPrepare, run: linkOpen, readsTerminals: true},
-	"diff.open":        {prepare: diffOpenPrepare, run: diffOpen, readsTerminals: true, timeoutCode: "git_timeout"},
+	"diff.open":        {prepare: diffOpenPrepare, run: diffOpen, timeoutCode: "git_timeout"},
 	"tab.rename":       {run: tabRename},
 	"tab.clear_title":  {run: tabClearTitle},
 	"tab.reorder":      {run: tabReorder},
 	"workspace.rename": {run: workspaceRename},
 	"pane.close":       {run: paneClose, readsTerminals: true},
 	"tab.close":        {run: tabClose, readsTerminals: true},
+	// Not readsTerminals: its afterCommit takes owner.mu.
+	"ssh.connect_profile": {run: sshConnectProfile},
+
+	"pane.move_to_slot":    {run: paneMoveToSlot},
+	"pane.reorder_in_slot": {run: paneReorderInSlot},
+	"pane.split_with_pane": {run: paneSplitWithPane},
+	"layout.set_ratio":     {run: layoutSetRatio},
 
 	"tab.create":       {run: tabCreate, readsTerminals: true},
 	"workspace.create": {run: workspaceCreate},
@@ -268,6 +280,9 @@ func (h *hostServices) commitSession(ctx context.Context, readsTerminals bool,
 	}
 	if readsTerminals && h.owner != nil {
 		h.releaseRemovedTerminals(removedSSH, closed)
+	}
+	if effect.afterCommit != nil {
+		effect.afterCommit()
 	}
 	if slices.ContainsFunc(effect.deletes, func(key sessionRowKey) bool { return key.Table == sessionTableWorkspaceTabs }) {
 		h.pruneComposerTabs(remainingTabs)

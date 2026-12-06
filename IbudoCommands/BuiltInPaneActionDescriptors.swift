@@ -203,6 +203,7 @@ extension BuiltInActions {
         payloadSchema: optionalPaneTargetPayloadSchema,
         sideEffects: [.mutatesSession],
         availability: actions.moveLeftAvailability,
+        asyncHandler: actions.moveLeftAsync,
         handler: actions.moveLeft
       ),
       descriptor(
@@ -213,6 +214,7 @@ extension BuiltInActions {
         payloadSchema: optionalPaneTargetPayloadSchema,
         sideEffects: [.mutatesSession],
         availability: actions.moveRightAvailability,
+        asyncHandler: actions.moveRightAsync,
         handler: actions.moveRight
       ),
       descriptor(
@@ -223,6 +225,7 @@ extension BuiltInActions {
         payloadSchema: optionalPaneTargetPayloadSchema,
         sideEffects: [.mutatesSession],
         availability: actions.moveUpAvailability,
+        asyncHandler: actions.moveUpAsync,
         handler: actions.moveUp
       ),
       descriptor(
@@ -233,6 +236,7 @@ extension BuiltInActions {
         payloadSchema: optionalPaneTargetPayloadSchema,
         sideEffects: [.mutatesSession],
         availability: actions.moveDownAvailability,
+        asyncHandler: actions.moveDownAsync,
         handler: actions.moveDown
       ),
     ]
@@ -250,6 +254,7 @@ extension BuiltInActions {
         payloadSchema: paneReorderPayloadSchema,
         sideEffects: [.mutatesSession],
         availability: actions.reorderInSlotAvailability,
+        asyncHandler: actions.reorderInSlotAsync,
         handler: actions.reorderInSlot
       ),
       descriptor(
@@ -260,6 +265,7 @@ extension BuiltInActions {
         payloadSchema: paneMoveToSlotPayloadSchema,
         sideEffects: [.mutatesSession],
         availability: actions.moveToSlotAvailability,
+        asyncHandler: actions.moveToSlotAsync,
         handler: actions.moveToSlot
       ),
       descriptor(
@@ -270,6 +276,7 @@ extension BuiltInActions {
         payloadSchema: paneSplitWithPanePayloadSchema,
         sideEffects: [.mutatesSession],
         availability: actions.splitWithPaneAvailability,
+        asyncHandler: actions.splitWithPaneAsync,
         handler: actions.splitWithPane
       ),
       descriptor(

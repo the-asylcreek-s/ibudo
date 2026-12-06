@@ -9,25 +9,6 @@ import XCTest
 
 @MainActor
 final class LiveSessionLayoutTests: XCTestCase {
-  func testDirectionalPaneMoveRetriesOnPeerRename() async throws {
-    let fixture = try await Fixture(forwarded: true)
-    let graph = try XCTUnwrap(fixture.remote?.graph(for: fixture.transport.identity.serverID))
-    _ = try XCTUnwrap(graph.selectedSurface())
-    await fixture.transport.enqueueReply(.conflict)
-    await fixture.transport.enqueueReply(.layout(
-      "peer", try renamedLayout(fixture.rows, "Peer rename"), resetCounter: 0))
-    await fixture.transport.enqueueReply(.mutation("saved"))
-    fixture.dispatch(ActionRequest(id: "pane.move_right", payload: [
-      "workspace_tab_id": .string("tab-a"), "pane_id": .string("pane-a"),
-    ]))
-    try await eventually { fixture.store.workspaces.last?.name == "Peer rename" }
-    try await fixture.stop()
-    let submissions = await fixture.transport.submissions.filter { $0.method == "replace" }
-    XCTAssertEqual(submissions.compactMap(\.revision), ["initial", "peer"])
-    let slots = try XCTUnwrap(fixture.store.selectedTabStore.selectedTab).layoutState.slotRecords
-    XCTAssertTrue(slots.contains { Set($0.contentIDs) == ["pane-a", "pane-b"] })
-  }
-
   func testStartupPaneCanBeDisplacedBeforeTheFirstReplace() async throws {
     let rows = try liveLayoutRows()
     let empty = SessionRowSnapshot(

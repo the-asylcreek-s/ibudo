@@ -218,12 +218,14 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
       localControlEndpointFactory: { _, _, _, _, _, _, _, _ in endpoint }
     )
 
+    runtime.standInSSHServer(profile: SSHProfileActionFixture.profile())
     let result = try await runtime.actionDispatcher.dispatchAsync(
       SSHProfileActionFixture.request(address: "prod"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
 
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "ssh.connect_profile")))
+    guard case .succeeded(let receipt) = result else { return XCTFail("\(result)") }
+    XCTAssertEqual(receipt.actionID, "ssh.connect_profile")
     let sshPane = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .sshTerminal }
     )
@@ -551,6 +553,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
+    runtime.standInSSHServer(profile: SSHProfileActionFixture.profile())
     _ = try await runtime.actionDispatcher.dispatchAsync(
       SSHProfileActionFixture.request(address: "prod"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
@@ -609,6 +612,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
+    runtime.standInSSHServer(profile: SSHProfileActionFixture.profile())
     _ = try await runtime.actionDispatcher.dispatchAsync(
       SSHProfileActionFixture.request(address: "prod"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
@@ -890,7 +894,6 @@ final class RecordingBootstrapTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   private(set) var prepareRequests: [LocalTerminalLaunchRequest] = []
   private(set) var sshPrepareRequests: [SSHTerminalLaunchRequest] = []
   private(set) var sshPrepareCalledOnMainThread = false
-  var sshPrepareExpectation: XCTestExpectation?
   private var environmentKeys: [PaneContentID: [String]] = [:]
   private(set) var focusedPaneContentIDs: [PaneContentID] = []
   private(set) var blurredPaneContentIDs: [PaneContentID] = []
@@ -909,7 +912,6 @@ final class RecordingBootstrapTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   func prepareSSHTerminal(_ request: SSHTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
     sshPrepareCalledOnMainThread = Thread.isMainThread
     sshPrepareRequests.append(request)
-    sshPrepareExpectation?.fulfill()
     return prepareResult ?? .running(request.paneContentID)
   }
 

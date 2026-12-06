@@ -3,7 +3,8 @@ import IbudoCore
 
 extension BuiltInActions {
   private static let sshConnectProfilePayloadSchema = ActionPayloadSchema(fields: [
-    "profile_id": ActionPayloadField(.string)
+    "profile_id": ActionPayloadField(.string),
+    "expected_revision": ActionPayloadField(.string, required: false),
   ])
 
   private static let sshProfileDraftPayloadSchema = ActionPayloadSchema(fields: [
@@ -247,13 +248,7 @@ extension BuiltInActions {
         payloadSchema: sshConnectProfilePayloadSchema,
         sideEffects: [.mutatesSession],
         availability: actions.connectProfileAvailability,
-        asyncHandler: { request, context, _, execute in
-          let preparation = try await actions.prepareConnectProfile(request)
-          try Task.checkCancellation()
-          return execute {
-            actions.connectPreparedProfile(preparation, request, context)
-          }
-        },
+        asyncHandler: actions.connectProfileAsync,
         handler: { request, context, _ in actions.connectProfile(request, context) }
       ),
     ]

@@ -119,25 +119,6 @@ final class WorkspaceTabActionTests: XCTestCase {
     XCTAssertEqual(store.tabs.map(\.id), ["tab-1"])
   }
 
-  func testStoreBackedCloseLastTabIsUnavailable() throws {
-    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
-    let dispatcher = try workspaceTabDispatcher(store: store)
-
-    let result = dispatcher.dispatch(
-      ActionRequest(id: "workspace_tab.close", payload: ["workspace_tab_id": .string("tab-1")]),
-      context: ActionContextSnapshot()
-    )
-
-    XCTAssertEqual(
-      result,
-      .unavailable(
-        ActionUnavailable(
-          reason: "Cannot close the last workspace tab.",
-          diagnosticCode: "last_workspace_tab"
-        ))
-    )
-  }
-
   func testStoreBackedMissingRenameTitleFails() throws {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
     let handler = WorkspaceTabActionHandlers.storeBacked(store).rename

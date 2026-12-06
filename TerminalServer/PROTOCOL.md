@@ -619,15 +619,21 @@ records one batch.
 | --- | --- | --- |
 | `pane.rename` | `{paneID,title}` | Sets the pane's `titleOverride` to the trimmed title. |
 | `pane.clear_title` | `{paneID}` | Removes the pane's `titleOverride`. |
-| `pane.create` | `{workspaceTabID,sourcePaneID,placement,kind,location?}` | Adds a `terminal` or `filePreview` pane next to the source pane. See below. |
+| `pane.create` | `{workspaceTabID,sourcePaneID,placement,kind,location?,browser?}` | Adds a `terminal`, `filePreview` or `browser` pane next to the source pane. See below. |
+| `browser.set_url` | `{paneID,url}` | Sets the browser pane's shared `currentURL`. See below. |
 | `link.open` | `{workspaceTabID,sourcePaneID,text,cwd?}` | Opens a clicked path as a file preview in the source pane's slot. See below. |
 | `diff.open` | `{workspaceTabID,sourcePaneID?,diff}` | Opens a Diff pane for a repository state in the sender's slot, or reuses the pane that shows it. See below. |
+| `ssh.connect_profile` | `{workspaceTabID,sourcePaneID,placement,profileID,expectedRevision?}` | Adds an SSH pane for a saved profile and starts its connection. See below. |
 | `tab.rename` | `{workspaceTabID,title}` | Sets the tab's `titleOverride` to the trimmed title. |
 | `tab.clear_title` | `{workspaceTabID}` | Removes the tab's `titleOverride`. |
 | `tab.reorder` | `{workspaceTabID,beforeWorkspaceTabID?}` | Moves the tab before the named tab of the same workspace, or to the end when omitted. |
 | `workspace.rename` | `{workspaceID,name}` | Sets the workspace's `name` to the trimmed name. |
 | `pane.close` | `{paneID,acknowledged?}` | Closes the pane. See below. |
 | `tab.close` | `{workspaceTabID,acknowledged?}` | Closes the tab and its panes. See below. |
+| `pane.move_to_slot` | `{paneID,targetSlotID,targetIndex?}` | Moves the pane into a slot of its tab. See "Layout commands". |
+| `pane.reorder_in_slot` | `{paneID,targetIndex}` | Moves the pane within its slot. See "Layout commands". |
+| `pane.split_with_pane` | `{paneID,targetSlotID,edge}` | Moves the pane into a new slot on one edge of a slot. See "Layout commands". |
+| `layout.set_ratio` | `{workspaceTabID,branchID,ratio}` | Sets a divider's ratio. See "Layout commands". |
 | `tab.create` | `{sourcePaneID}` | Adds a tab with one terminal at the end of the source pane's workspace. See below. |
 | `workspace.create` | `{name?}` | Adds a workspace with one tab and one terminal. See below. |
 | `workspace.delete` | `{workspaceID,acknowledged?}` | Deletes the workspace with its tabs and panes. See below. |
@@ -653,8 +659,8 @@ writes nothing and records no batch. None of them moves selection.
 
 `placement` is `sameSlot` (append to the source pane's slot), `splitRight` or
 `splitBelow` (a new slot after the source slot, split horizontally or
-vertically). `kind` is `terminal` or `filePreview`. `location` is required for
-`filePreview` and refused for `terminal`:
+vertically). `kind` is `terminal`, `filePreview` or `browser`. `location` is required for
+`filePreview` and refused for the other kinds:
 `{path,rootPath?,sshPaneID?,sourceName?}`. Without `sshPaneID` the file is
 local: `path` is absolute and clean, and `rootPath`, if given, is a clean
 parent of it. With `sshPaneID` the file is on that SSH pane's host: `rootPath`
@@ -662,6 +668,16 @@ is required, both paths follow the remote file rules (absolute, at most 4096
 bytes, no control characters, no empty, `.` or `..` component) and `path` lies
 under `rootPath`. The pane must exist and be an `sshTerminal` pane.
 `sourceName` is allowed only with `sshPaneID`.
+
+`browser` is `{url?,profileID?}` and is allowed only for `kind:"browser"`
+(`invalid_request` otherwise). Without `url` the pane is empty. `url` is an
+absolute `http` or `https` URL with a host, at most 2048 bytes, with no
+whitespace or control characters and a port of 1 to 65535 when given (no empty
+port), else `invalid_url`. `profileID` defaults to `default`; trimmed it must be 1 to 128
+characters, else `invalid_profile`. A browser pane is never reused: `outcome`
+is always `created`, and the title is `Browser N`. The row's `browserContext` is
+`{currentURL?,profileID}`. The page's title, history and last committed URL are
+not shared: every Mac keeps its own.
 
 The server mints the pane, slot and branch ids. The reply's `result.created` is
 `{paneID,slotID,outcome}`; `outcome` is `created`, or `reused` when the tab
@@ -678,12 +694,24 @@ non-empty of: the source pane's reported cwd, its requested cwd, the same two
 for the tab's first terminal pane (an SSH source pane has none), then the
 home directory.
 
-Codes: `invalid_request`, `unsupported_kind` (`sshTerminal`, `browser`, `diff`,
-`capturedPanel` or any other kind), `tab_not_found`, `source_pane_not_found`,
+Codes: `invalid_request`, `unsupported_kind` (`sshTerminal`, `diff`,
+`capturedPanel` or any other kind), `invalid_url`, `invalid_profile`, `tab_not_found`, `source_pane_not_found`,
 `source_pane_not_in_tab` (the pane exists in another tab), `invalid_layout`
 (the tab has no layout row, it does not decode or validate, or it does not
 hold the source pane), `invalid_location`, `cwd_unavailable`. Each refusal
 writes nothing.
+
+##### `browser.set_url`
+
+Arguments `{paneID,url}`. Records the page a browser pane was last pointed at,
+so a Mac that opens the pane later starts there. A Mac that already shows the
+pane keeps its own page; the row never moves it. Writes only that pane row's
+`browserContext.currentURL` and removes `droppedCurrentURL`; every other key
+keeps its bytes. Nothing is written, and no batch recorded, when the stored URL
+already decodes to `url` (Swift escapes `/`; Go does not) and `droppedCurrentURL`
+is not true. Codes:
+`invalid_request`, `pane_not_found`, `not_a_browser_pane`, `invalid_url` (the
+`pane.create` rule; an empty `url` is refused). Each refusal writes nothing.
 
 ##### `link.open`
 
@@ -806,6 +834,43 @@ found or git could not run), `helper_unavailable` and `stale_context` (an SSH
 stash whose connection has no ready helper, or whose pane is bound to another
 connection generation). Each refusal writes nothing.
 
+##### `ssh.connect_profile`
+
+Adds an `sshTerminal` pane for a saved SSH profile and starts its connection on
+the owner, so the owner app and a viewer take the same path. `placement` is as
+for `pane.create`. `expectedRevision`, when present and not 0, is the profile
+revision the user saw; omitted or 0 means the current revision.
+
+- The profile is read in the creating transaction. Its row holds the
+  `launchIdentity` (`kind`, `profileID`, `profileRevision` and a `snapshot` of
+  the profile without credential links, tags or usage metadata),
+  `resolvedDisplayLabel` (the display name, or `SSH`), `startupIntent`
+  `ssh_session`, empty `titleMetadata`, and a pre-minted `serverResource`
+  (`owner`, `connectionID`, `generation`, `terminalID` `ssh-<connectionID>`,
+  `profileID`, `profileRevision`). The title is `ssh <label>`. No secret is in
+  the row, the receipt or the batch.
+- The transaction also stamps the profile's `last_launch_attempt_at`. It does
+  not change the profile revision.
+- The reply's `result.created` is `{paneID,slotID,outcome}` with outcome
+  `created`. The pane and layout rows are written as for `pane.create`.
+- The connection is registered, and its process started, after the commit and
+  before the batch is on the wire: no Mac sees the row without it. The
+  connection starts at 80 columns by 24 rows and the first attach resizes it.
+  Starting is not part of the reply. If the connection cannot be registered
+  (`state_persistence_failed` in the server log), the reply is still a success
+  and the pane has a row and no connection, as a lost connection does; the
+  app's reconnect applies. A retried `commandId` returns its receipt and starts
+  nothing.
+- Passwords are not sent: OpenSSH prompts in the pane, or the user inserts a
+  saved password from the Mac that holds it.
+
+Codes: the `pane.create` codes for the tab, source and placement
+(`invalid_request`, `tab_not_found`, `source_pane_not_found`,
+`source_pane_not_in_tab`, `invalid_layout`), `profile_not_found`,
+`invalid_profile` (the profile does not decode, or its address is empty, has
+boundary whitespace, starts with `-` or holds a NUL), `stale_revision`,
+`ssh_unavailable` (the server has no owner). Each refusal writes nothing.
+
 ##### `pane.close` and `tab.close`
 
 The app asks; the server decides, edits the rows and layout, and ends the work.
@@ -834,6 +899,39 @@ Codes: `invalid_request`, `pane_not_found`, `tab_not_found`,
 `last_pane_rejected`, `last_workspace_tab`, `requires_confirmation`,
 `invalid_layout`. Each refusal writes nothing. Structural refusals come before
 `requires_confirmation`.
+
+##### Layout commands
+
+`pane.move_to_slot`, `pane.reorder_in_slot`, `pane.split_with_pane` and
+`layout.set_ratio` edit one tab's layout. The reply is `{commandId,sequence}`
+with no `created`. Each writes the tab's layout row and the pane rows whose
+`position` changed (positions are renumbered in layout order), and nothing else.
+Selection and focus are device state and are never written.
+
+- The pane operations take the tab from the pane's row. A slot of another tab is
+  `slot_not_found`; the server never moves a pane between tabs.
+- `pane.move_to_slot` puts the pane in the slot at `targetIndex`, clamped to the
+  slot's length; omitted appends. A source slot the move empties is removed and
+  its sibling takes the parent split's place. Moving within the pane's own slot
+  is a reorder.
+- `pane.reorder_in_slot` needs `targetIndex`, the drop position (clamped): the
+  pane ends up before the pane now at that index. `targetIndex` is the pane's own
+  index or the one after it changes nothing.
+- `pane.split_with_pane` splits `targetSlotID` and puts the pane alone in the
+  new slot. `edge` is `left`, `right`, `up` or `down`; `left` and `up` put the new
+  slot first; `left` and `right` split horizontally. A source slot the move
+  empties is removed. A pane alone in its own target is `invalid_layout`.
+- `layout.set_ratio` sets the divider `branchID` to `ratio`, clamped to 0.1 to
+  0.9. A branch id survives every change except the one that removes its split
+  (a move that empties a slot, a close); a command that names a removed branch is
+  `branch_not_found`.
+- A command that would change nothing (a pane onto its own position, the ratio
+  already stored) succeeds, writes nothing, records no batch and gets a receipt.
+
+Codes: `invalid_request` (a missing id, a missing `targetIndex` or `ratio`, an
+unknown `edge`), `pane_not_found`, `tab_not_found`, `slot_not_found`,
+`branch_not_found`, `invalid_layout` (including a layout that fails validation
+after the edit). Each refusal writes nothing.
 
 ##### `tab.create`, `workspace.create` and `workspace.delete`
 

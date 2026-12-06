@@ -463,8 +463,7 @@ final class IbudoRuntime {
       bonsplitWorkspaceTabSurfaceRegistry: bonsplitWorkspaceTabSurfaceRegistry,
       browserRuntimeStore: browserRuntimeStore,
       pendingWebViewFocusRequests: pendingBrowserWebViewFocusRequests,
-      addressFocusRegistry: browserAddressFocusRegistry,
-      sessionPersistenceCoordinator: sessionPersistenceCoordinator
+      addressFocusRegistry: browserAddressFocusRegistry
     )
     self.diffRuntimeCoordinator = DiffRuntimeCoordinator(
       workspaceStore: workspaceStore,
@@ -764,6 +763,15 @@ extension IbudoRuntime {
     opener: DiffPaneOpener? = nil
   ) -> GitActionResult {
     gitRuntimeCoordinator.openDiffPaneFromFocusedContext(
+      actionContext: actionContext, selectedFile: selectedFile, opener: opener ?? diffPaneOpener)
+  }
+
+  func openDiffPaneFromFocusedGitContextAsync(
+    actionContext: ActionContextSnapshot,
+    selectedFile: String? = nil,
+    opener: DiffPaneOpener? = nil
+  ) async -> GitActionResult {
+    await gitRuntimeCoordinator.openDiffPaneFromFocusedContextAsync(
       actionContext: actionContext, selectedFile: selectedFile, opener: opener ?? diffPaneOpener)
   }
 

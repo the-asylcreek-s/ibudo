@@ -1,4 +1,5 @@
 import Foundation
+import IbudoCommands
 import IbudoCore
 import IbudoServices
 
@@ -55,11 +56,16 @@ struct DiffPaneOpener {
     guard
       await TerminalLinkOpener.waitForPane(
         paneID, in: tabID, timeout: paneWait, poll: pollInterval, isPresent: isPresent)
-    else { return .refused("pane_not_received") }
+    else { return .refused("pane_not_arrived") }
     if !opened.reused, let userReadIntent { registerUserReadIntent(paneID, userReadIntent) }
     if mayFocus() { focus(paneID, tabID) }
     if activatesFile, let file = context.selectedFile { activateFile(paneID, file) }
     return .opened(paneID)
+  }
+
+  /// What a refused open reports to an action's caller.
+  static func unavailable(code: String) -> ActionUnavailable {
+    ActionUnavailable(reason: "Diff pane could not be opened: \(code).", diagnosticCode: code)
   }
 
   /// The sender of a stream's command channel.
@@ -80,7 +86,8 @@ extension IbudoRuntime {
     return DiffPaneOpener(
       sender: { [weak self] in
         DiffPaneOpener.sender(
-          for: self?.sessionPersistenceCoordinator?.serverSessionPersistence?.sessionCommands)
+          for: self?.sessionCommandsForTesting
+            ?? self?.sessionPersistenceCoordinator?.serverSessionPersistence?.sessionCommands)
       },
       isPresent: { paneID, tabID in lookup.record(paneID, tabID) != nil },
       focusGuard: { [weak self] tabID in self?.terminalLinkFocusGuard(in: tabID) ?? { false } },

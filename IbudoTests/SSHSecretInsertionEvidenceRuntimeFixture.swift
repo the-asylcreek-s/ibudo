@@ -101,24 +101,19 @@ final class SSHSecretInsertionEvidenceRuntimeFixture {
     traceWriter.flushForTesting()
   }
 
+  /// The server creates an SSH pane on connect. This runtime has no server, so the pane is put into
+  /// the store and prepared as it is when the server's row arrives.
   func connectProfile() async throws -> PaneContentID {
     await profileRuntime.waitForPendingLoadForTesting()
-    let result = try await runtime.actionDispatcher.dispatchAsync(
-      ActionRequest(
-        id: "ssh.connect_profile",
-        payload: ["profile_id": .string(profile.id.uuidString)]),
-      context: runtime.currentActionContext(focusedWindowID: "main-window"))
-    guard case .succeeded = result,
-      let pane = runtime.selectedWorkspaceTabStore.selectedTab?.paneContents.first(where: {
-        guard case .profile(let profileID, _, _) = $0.sshTerminalContext?.launchIdentity else {
-          return false
-        }
-        return profileID == profile.id
-      })
+    let store = runtime.selectedWorkspaceTabStore
+    guard let identity = try? SSHPaneLaunchIdentity(profile: profile),
+      case .created(let paneID) = store.createSSHTerminalPane(launchIdentity: identity),
+      let tab = store.selectedTab, let pane = tab.paneContents.first(where: { $0.id == paneID })
     else {
       throw SSHSecretInsertionEvidenceRuntimeFailure.profileConnectFailed
     }
-    return pane.id
+    runtime.terminalRuntimeBootstrap.prepare(pane, in: tab.id)
+    return paneID
   }
 
   func attachAndFocus(

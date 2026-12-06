@@ -178,18 +178,6 @@ enum RuntimeLaunchBootstrap {
     sshProfileActionPresentation:
       @escaping @Sendable (SSHProfileActionPresentationRequest) ->
       SSHProfileActionEffectResult = { _ in .unavailable },
-    sshLaunchAttemptClock: @escaping @MainActor @Sendable () -> Date = { Date() },
-    sshLaunchAttemptScheduler:
-      @escaping @Sendable (@escaping @Sendable () -> Void) -> Void = { operation in
-        DispatchQueue.global(qos: .utility).async(execute: operation)
-      },
-    sshRecordLaunchAttempt:
-      (
-        @Sendable (UUID, Date) throws ->
-          SSHProfileMutationOutcome<SSHProfileMutationAcknowledgement>
-      )? = nil,
-    sshLaunchAttemptDiagnosticRecorder:
-      (@Sendable (SSHProfileLaunchAttemptDiagnostic) -> Void)? = nil,
     sshCoordinateProfileDeletion:
       (@Sendable (SSHProfileCredentialDeletionTarget) async -> SSHCredentialCoordinationResult)? =
       nil,
@@ -307,20 +295,6 @@ enum RuntimeLaunchBootstrap {
       ?? SSHProfileRuntimeStore(loadProfiles: { try await sshService.profiles().value })
     let currentProfileRead: @Sendable (UUID) async throws -> SSHProfileReadResult? =
       sshCurrentProfileRead ?? { try await sshService.profile(id: $0) }
-    let recordLaunchAttemptDiagnostic =
-      sshLaunchAttemptDiagnosticRecorder ?? { diagnostic in
-        guard let runtimeTraceRecorder else { return }
-        let span = runtimeTraceRecorder.startSpan(
-          name: "ssh.profile_launch_attempt",
-          category: .action,
-          attributes: [
-            "operation": .string(diagnostic.operation),
-            "result": .string(diagnostic.result),
-            "failure.code": .string(diagnostic.failureCode.rawValue),
-          ]
-        )
-        span.finish(status: .failed)
-      }
     let refreshProfileAction: @Sendable () -> SSHProfileActionEffectResult = {
       if Thread.isMainThread {
         MainActor.assumeIsolated { profileSearchRuntime.refresh() }
@@ -448,12 +422,6 @@ enum RuntimeLaunchBootstrap {
         connectionService: connectionService,
         resumePendingMutation: { try await sshProfileBackend.resumePendingMutation($0) },
         profileSnapshot: { profileSearchRuntime.validProfiles },
-        resolveProfileIdentity: { profileID in
-          guard case .valid(let profile) = try await currentProfileRead(profileID) else {
-            return nil
-          }
-          return try? SSHPaneLaunchIdentity(profile: profile)
-        },
         readProfile: currentProfileRead,
         readLocalCredentialProfile: readLocalSSHCredentialProfile ?? { _ in nil },
         readRecoveryIntent: { try await sshService.recoveryIntent(id: $0) },
@@ -484,12 +452,6 @@ enum RuntimeLaunchBootstrap {
           profileSearchRuntime.addObserver(for: kinds, observer)
         },
         publishPaneProjection: profileSearchRuntime.publishPaneProjection,
-        launchAttemptClock: sshLaunchAttemptClock,
-        launchAttemptScheduler: sshLaunchAttemptScheduler,
-        recordLaunchAttempt: sshRecordLaunchAttempt ?? { _, _ in
-          .succeeded(SSHProfileMutationAcknowledgement())
-        },
-        recordLaunchAttemptDiagnostic: recordLaunchAttemptDiagnostic,
         retrieveCredential: sshCredentialRetrieve ?? { credentialID in
           Result { try sshCredentialKeychainStore.retrieve(id: credentialID) }
             .mapError { ($0 as? SSHCredentialKeychainError) ?? .failed }

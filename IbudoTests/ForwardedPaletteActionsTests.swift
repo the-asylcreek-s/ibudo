@@ -205,6 +205,8 @@ extension ForwardedFilesOwnershipTests {
       .succeeded(ActionDispatchReceipt(actionID: "file_preview.open")))
     let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
     let preview = try await openedPreview(in: graph.workspaceStore.selectedTabStore)
+    // The opener selects the preview once its command is answered, which can be after the pane is here.
+    try await waitForPaneArrival { graph.actionContext().selectedPane?.id == preview.id }
     let slot = try XCTUnwrap(surface.controller.focusedPaneId)
     let tabs = surface.controller.tabs(inPane: slot)
     XCTAssertEqual(tabs.count, 2)
@@ -564,6 +566,85 @@ extension ForwardedFilesOwnershipTests {
       })
     XCTAssertTrue(dispatch.contains("\"context.workspace_tab_id\""))
     XCTAssertTrue(dispatch.contains("\"context.pane_id\""))
+  }
+
+  /// `browser.open_url` without a pane from the palette must reach the async handler: it waits for
+  /// the server's pane, so a refusal shows in the palette. The sync handler could only log it.
+  func testRemotePaletteOpensABrowserPaneThroughTheOwnersServer() async throws {
+    let owner = FilesOwnerFixture(replies: [
+      .layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows())),
+      .mutation("first"), .mutation("second"),
+    ])
+    let (viewer, graph) = try await makeRuntime(owner: owner)
+    let server = graph.standInPaneCreateServer()
+    let store = graph.workspaceStore.selectedTabStore
+    let source = try XCTUnwrap(store.selectedTab?.focusState.selectedPaneContentID)
+    // Local control and routed keys decide the same way the palette does.
+    XCTAssertTrue(
+      ActionDispatcher(registry: graph.actionRegistry)
+        .requiresAsyncDispatch(ActionRequest(id: "browser.open_url")))
+
+    server.refusal = "invalid_profile"
+    let refused = await openForwardedPalette(viewer, query: "New Browser Pane")
+    try runBrowserRow(in: refused)
+    await refused.waitForPendingDispatchForTesting()
+    XCTAssertNotNil(refused.feedback)
+    XCTAssertTrue(refused.isOpen)
+    refused.close()
+
+    server.refusal = nil
+    let palette = await openForwardedPalette(viewer, query: "New Browser Pane")
+    try runBrowserRow(in: palette)
+    await palette.waitForPendingDispatchForTesting()
+
+    XCTAssertNil(palette.feedback)
+    XCTAssertEqual(server.browserReceived.map(\.sourcePaneID), [source.rawValue, source.rawValue])
+    let pane = try XCTUnwrap(store.selectedTab?.paneContents.first { $0.kind == .browser })
+    XCTAssertEqual(store.selectedTab?.focusState.selectedPaneContentID, pane.id)
+  }
+
+  func testLocalPaletteOpensABrowserPaneThroughTheServer() async throws {
+    let (viewer, _) = try await makeRuntime()
+    viewer.remoteServers.activateLocal()
+    let server = viewer.paneCreateServer
+    let source = try XCTUnwrap(
+      viewer.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
+
+    server.refusal = "invalid_profile"
+    let refused = await openLocalPalette(viewer, query: "New Browser Pane")
+    try runBrowserRow(in: refused)
+    await refused.waitForPendingDispatchForTesting()
+    XCTAssertNotNil(refused.feedback)
+    refused.close()
+
+    server.refusal = nil
+    let palette = await openLocalPalette(viewer, query: "New Browser Pane")
+    try runBrowserRow(in: palette)
+    await palette.waitForPendingDispatchForTesting()
+
+    XCTAssertNil(palette.feedback)
+    XCTAssertEqual(server.browserReceived.map(\.sourcePaneID), [source.rawValue, source.rawValue])
+    let pane = try XCTUnwrap(viewer.browserPanes().first)
+    XCTAssertEqual(viewer.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, pane.id)
+  }
+
+  private func openLocalPalette(
+    _ viewer: IbudoRuntime, query: String
+  ) async -> CommandPaletteController {
+    XCTAssertEqual(
+      viewer.actionDispatcher.dispatch(
+        ActionRequest(id: "command_palette.open"),
+        context: viewer.activeActionContext(focusedWindowID: "main-window")),
+      .succeeded(ActionDispatchReceipt(actionID: "command_palette.open")))
+    let palette = viewer.commandPaletteController
+    palette.updateQuery(query)
+    await palette.waitForPendingSearchForTesting()
+    return palette
+  }
+
+  private func runBrowserRow(in palette: CommandPaletteController) throws {
+    let index = try XCTUnwrap(palette.flatRows.firstIndex { $0.actionID == "browser.open_url" })
+    palette.runRow(at: index, renderedRowID: palette.flatRows[index].id)
   }
 
   private func openForwardedPalette(

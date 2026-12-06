@@ -5,16 +5,10 @@ import IbudoServices
 
 @MainActor
 enum SessionLayoutActionReplay {
-  private static let creationIDs: Set<ActionID> = ["ssh.connect_profile"]
-  private static let slotTargetIDs: Set<ActionID> = ["pane.move_to_slot", "pane.split_with_pane"]
   private static let paneTitleIDs: Set<ActionID> = ["pane.rename", "pane.clear_title"]
-  private static let surfaceActionIDs = slotTargetIDs.union([
-    "pane.reorder_in_slot",
-    "pane.move_left", "pane.move_right", "pane.move_up", "pane.move_down",
-  ])
 
   static func supports(_ id: ActionID) -> Bool {
-    creationIDs.contains(id) || surfaceActionIDs.contains(id) || editsTitle(id)
+    editsTitle(id)
   }
 
   static func editsTitle(_ id: ActionID) -> Bool {
@@ -60,155 +54,13 @@ enum SessionLayoutActionReplay {
     return context
   }
 
-  static func destinationPanes(in request: ActionRequest, store: WorkspaceStore?) -> Set<PaneContentID> {
-    guard slotTargetIDs.contains(request.id),
-      let slotID = value("target_slot_id", request),
-      let slot = addressedTab(in: request, store: store)?.layoutState.slotRecords.first(where: {
-        $0.id.rawValue == slotID
-      })
-    else { return [] }
-
-    // A split drop can move a pane out of its own slot. Only panes that stay there identify it.
-    let sourceID = value("pane_id", request)
-    let others = slot.contentIDs.filter { $0.rawValue != sourceID }
-    return Set(others.isEmpty ? slot.contentIDs : others)
-  }
-
-  static func resolvingDestination(
-    in request: ActionRequest, through panes: Set<PaneContentID>, store: WorkspaceStore?
-  ) throws -> ActionRequest {
-    guard slotTargetIDs.contains(request.id) else { return request }
-    let tab = addressedTab(in: request, store: store)
-    let slots = tab?.layoutState.slotRecords ?? []
-    // Follow the panes the user dropped onto, for example into a slot reminted after a peer took
-    // the original ID. Once they are spread over several slots the intended one is unknown.
-    let candidates = slots.filter { !panes.isDisjoint(with: $0.contentIDs) }
-    let slot = candidates.count == 1 ? candidates.first : nil
-    guard let slot, let sourceID = value("pane_id", request),
-      tab?.paneContents.contains(where: { $0.id.rawValue == sourceID }) == true
-    else {
-      let operation = request.id == "pane.move_to_slot" ? "moving" : "splitting"
-      throw ServerServiceError.remote(
-        code: "session_retry_refused", message: "The layout changed. Try \(operation) the pane again.")
-    }
-    var payload = request.payload
-    payload["target_slot_id"] = .string(slot.id.rawValue)
-    return ActionRequest(id: request.id, payload: payload)
-  }
-
   private static func addressedTab(in request: ActionRequest, store: WorkspaceStore?) -> WorkspaceTabRecord? {
     guard let tabID = value("workspace_tab_id", request).map({ WorkspaceTabID($0) }) else { return nil }
     return store?.workspace(containingTabID: tabID)?.tabStore.tabs.first { $0.id == tabID }
   }
 
-  static func validatePaneSurface(
-    _ request: ActionRequest, context: ActionContextSnapshot, store: WorkspaceStore?,
-    surfaceForTab: PaneActionSurfaceLookup?
-  ) throws {
-    guard surfaceActionIDs.contains(request.id), let store else { return }
-    guard let surfaceForTab else { return }
-    let tabStore = context.workspaceTab.flatMap { store.workspace(containingTabID: $0.id)?.tabStore }
-      ?? store.selectedTabStore
-    let target = PaneActionTarget.resolve(request: request, context: context, store: tabStore)
-    guard let tab = tabStore.tabs.first(where: { $0.id == target.tabID }),
-      let paneID = target.paneID, tab.paneContents.contains(where: { $0.id == paneID })
-    else { return }
-    guard surfaceForTab(tab.id) != nil else {
-      throw ServerServiceError.remote(
-        code: "session_retry_refused", message: PaneActionHandlers.missingPaneSurface.reason)
-    }
-  }
-
-  static func addCreationIDs(
-    to request: ActionRequest, receipt: ActionDispatchReceipt,
-    previousPanes: Set<PaneContentID>, store: WorkspaceStore?
-  ) -> ActionRequest {
-    guard creationIDs.contains(request.id), let store else { return request }
-    let createdPane: String? = if case .string(let id) = receipt.details["pane_id"],
-      request.id == "ssh.connect_profile"
-    { id } else { nil }
-    for workspace in store.workspaces {
-      for tab in workspace.tabStore.tabs {
-        guard let pane = tab.paneContents.first(where: { pane in
-          if let createdPane { return pane.id.rawValue == createdPane }
-          return !previousPanes.contains(pane.id)
-        }) else { continue }
-        var payload = request.payload
-        payload["new_pane_id"] = .string(pane.id.rawValue)
-        if let slot = tab.layoutState.slotRecords.first(where: { $0.contentIDs.contains(pane.id) }) {
-          payload["new_slot_id"] = .string(slot.id.rawValue)
-        }
-        return ActionRequest(id: request.id, payload: payload)
-      }
-    }
-    return request
-  }
-
-  static func createdSSHPane(
-    _ request: ActionRequest, store: WorkspaceStore?
-  ) -> (PaneContentRecord, WorkspaceTabID)? {
-    guard request.id == "ssh.connect_profile", let rawID = value("new_pane_id", request),
-      let owner = store?.workspace(containingPaneContentID: PaneContentID(rawID)),
-      let tabID = owner.workspaceTabID,
-      let pane = owner.tabStore.tabs.first(where: { $0.id == tabID })?
-        .paneContents.first(where: { $0.id.rawValue == rawID })
-    else { return nil }
-    return (pane, tabID)
-  }
-
-  static func replaySSHCreation(
-    _ pane: PaneContentRecord, tabID: WorkspaceTabID, store: WorkspaceStore?,
-    surfaceForTab: PaneActionSurfaceLookup?
-  ) -> ActionDispatchResult {
-    guard let identity = pane.sshTerminalContext?.launchIdentity,
-      let tabs = store?.workspace(containingTabID: tabID)?.tabStore
-    else { return .unavailable(PaneActionHandlers.missingPaneSurface) }
-    if let surface = surfaceForTab?(tabID) {
-      guard let content = tabs.reserveSSHTerminalPaneContent(
-        launchIdentity: identity, in: tabID, paneID: pane.id),
-        case .succeeded = surface.performAppendPaneContent(content)
-      else { return .unavailable(PaneActionHandlers.missingPaneSurface) }
-    } else {
-      guard case .created = tabs.createSSHTerminalPane(
-        launchIdentity: identity, in: tabID, paneID: pane.id)
-      else { return .unavailable(PaneActionHandlers.missingPaneSurface) }
-    }
-    return .succeeded(ActionDispatchReceipt(actionID: "ssh.connect_profile"))
-  }
-
-  static func validateTarget(
-    _ request: ActionRequest, context: ActionContextSnapshot, store: WorkspaceStore?
-  ) throws {
-    guard let store else { return }
-    guard creationIDs.contains(request.id) else { return }
-    let refusal = ServerServiceError.remote(
-      code: "session_retry_refused", message: "The layout changed. Try creating the pane again.")
-    guard let paneID = value("new_pane_id", request),
-      store.workspace(containingPaneContentID: PaneContentID(paneID)) == nil
-    else { throw refusal }
-    guard let owner = context.workspace?.id, store.workspaces.contains(where: { $0.id == owner })
-    else { throw refusal }
-    guard let tabID = value("workspace_tab_id", request).map({ WorkspaceTabID($0) })
-      ?? context.workspaceTab?.id,
-      store.workspace(containingTabID: tabID) != nil
-    else { throw refusal }
-  }
-
   private static func value(_ key: String, _ request: ActionRequest) -> String? {
     if case .string(let value)? = request.payload[key] { return value }
     return nil
-  }
-}
-
-@MainActor
-extension SessionPersistenceCoordinator {
-  func connectCreatedSSHPane(_ pane: PaneContentRecord, tabID: WorkspaceTabID) {
-    guard !Self.isReplayingAction, !replaysLayoutAction("ssh.connect_profile"),
-      didCommitSSHPaneCreation != nil
-    else { return }
-    Task { [weak self] in
-      guard let self, await writeNowAndWait(reason: "ssh.connect_profile") else { return }
-      didCommitSSHPaneCreation?(pane, tabID)
-    }
   }
 }

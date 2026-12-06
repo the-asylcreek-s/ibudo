@@ -142,7 +142,7 @@ extension RuntimeLaunchBootstrapTests {
   }
 
   func testPaneArrangementAvailabilityRequiresDestinationInAddressedTab() throws {
-    let (runtime, surface) = try Self.runtimeWithSplitSurface()
+    let (runtime, _) = try Self.runtimeWithSplitSurface()
     let store = runtime.workspaceTabStore
     _ = store.createTab()
     let foreignSlot = try XCTUnwrap(
@@ -184,159 +184,11 @@ extension RuntimeLaunchBootstrapTests {
       XCTAssertEqual(availability(actionID, slot: foreignSlot.rawValue), invalidSlot)
     }
 
-    XCTAssertEqual(
-      surface.performMoveToSlot(paneContentID: "pane-1", targetSlotID: "slot-2", targetIndex: nil),
-      .succeeded
-    )
+    _ = store.movePaneContent("pane-1", to: "slot-2", in: "tab-1")
     XCTAssertNil(Self.slotRecord("slot-1", runtime: runtime))
     for actionID in actions {
       XCTAssertEqual(availability(actionID, slot: "slot-1"), invalidSlot)
     }
-  }
-
-  func testRequiredPayloadPaneActionsDispatchThroughSurfaceMethods() throws {
-    let (reorderRuntime, reorderSurface, reorderAdapter) =
-      try Self.runtimeWithSplitSurfaceAndTerminalAdapter()
-    XCTAssertEqual(
-      reorderSurface.performMoveToSlot(
-        paneContentID: "pane-2",
-        targetSlotID: "slot-1",
-        targetIndex: nil
-      ),
-      .succeeded
-    )
-    XCTAssertEqual(Self.contentIDs(in: "slot-1", runtime: reorderRuntime), ["pane-1", "pane-2"])
-    let reorderPrepareCallCount = reorderAdapter.prepareCallCount
-    let reorderResult = reorderRuntime.actionDispatcher.dispatch(
-      ActionRequest(
-        id: "pane.reorder_in_slot",
-        payload: [
-          "workspace_tab_id": .string("tab-1"),
-          "pane_id": .string("pane-2"),
-          "target_index": .number(0),
-        ]
-      ),
-      context: reorderRuntime.currentActionContext(focusedWindowID: "window-1")
-    )
-    XCTAssertEqual(
-      reorderResult,
-      .succeeded(ActionDispatchReceipt(actionID: "pane.reorder_in_slot"))
-    )
-    Self.assertPaneContent(
-      "pane-2",
-      isRunningIn: reorderRuntime,
-      preparedBy: reorderAdapter,
-      unchangedFrom: reorderPrepareCallCount
-    )
-    XCTAssertEqual(Self.contentIDs(in: "slot-1", runtime: reorderRuntime), ["pane-2", "pane-1"])
-    XCTAssertEqual(Self.selectedContentID(in: "slot-1", runtime: reorderRuntime), "pane-2")
-    XCTAssertEqual(
-      reorderRuntime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID,
-      "pane-2"
-    )
-    XCTAssertEqual(reorderAdapter.focusedPaneContentIDs, ["pane-2"])
-    XCTAssertEqual(
-      reorderRuntime.currentActionContext(focusedWindowID: "window-1").keyboardOwnerPane?.id,
-      "pane-2"
-    )
-    XCTAssertEqual(
-      reorderSurface.controller.keyboardFocusedPaneId,
-      reorderSurface.paneID(for: "pane-2")
-    )
-
-    let (moveToSlotRuntime, moveToSlotSurface, moveToSlotAdapter) =
-      try Self.runtimeWithSplitSurfaceAndTerminalAdapter()
-    let moveToSlotPrepareCallCount = moveToSlotAdapter.prepareCallCount
-    let moveToSlotResult = moveToSlotRuntime.actionDispatcher.dispatch(
-      ActionRequest(
-        id: "pane.move_to_slot",
-        payload: [
-          "workspace_tab_id": .string("tab-1"),
-          "pane_id": .string("pane-1"),
-          "target_slot_id": .string("slot-2"),
-        ]
-      ),
-      context: moveToSlotRuntime.currentActionContext(focusedWindowID: "window-1")
-    )
-    XCTAssertEqual(
-      moveToSlotResult,
-      .succeeded(ActionDispatchReceipt(actionID: "pane.move_to_slot"))
-    )
-    Self.assertPaneContent(
-      "pane-1",
-      isRunningIn: moveToSlotRuntime,
-      preparedBy: moveToSlotAdapter,
-      unchangedFrom: moveToSlotPrepareCallCount
-    )
-    XCTAssertNil(Self.slotRecord("slot-1", runtime: moveToSlotRuntime))
-    XCTAssertEqual(
-      Self.contentIDs(in: "slot-2", runtime: moveToSlotRuntime),
-      ["pane-2", "pane-1"]
-    )
-    XCTAssertEqual(Self.selectedContentID(in: "slot-2", runtime: moveToSlotRuntime), "pane-1")
-    XCTAssertEqual(
-      moveToSlotRuntime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID,
-      "pane-1"
-    )
-    XCTAssertEqual(moveToSlotAdapter.focusedPaneContentIDs, ["pane-1"])
-    XCTAssertEqual(
-      moveToSlotRuntime.currentActionContext(focusedWindowID: "window-1").keyboardOwnerPane?.id,
-      "pane-1"
-    )
-    XCTAssertEqual(
-      moveToSlotSurface.controller.keyboardFocusedPaneId,
-      moveToSlotSurface.paneID(for: "pane-1")
-    )
-
-    let (splitWithPaneRuntime, splitWithPaneSurface, splitWithPaneAdapter) =
-      try Self.runtimeWithSplitSurfaceAndTerminalAdapter()
-    let splitWithPanePrepareCallCount = splitWithPaneAdapter.prepareCallCount
-    let splitWithPaneResult = splitWithPaneRuntime.actionDispatcher.dispatch(
-      ActionRequest(
-        id: "pane.split_with_pane",
-        payload: [
-          "workspace_tab_id": .string("tab-1"),
-          "pane_id": .string("pane-2"),
-          "target_slot_id": .string("slot-1"),
-          "edge": .string("right"),
-        ]
-      ),
-      context: splitWithPaneRuntime.currentActionContext(focusedWindowID: "window-1")
-    )
-    XCTAssertEqual(
-      splitWithPaneResult,
-      .succeeded(ActionDispatchReceipt(actionID: "pane.split_with_pane"))
-    )
-    Self.assertPaneContent(
-      "pane-2",
-      isRunningIn: splitWithPaneRuntime,
-      preparedBy: splitWithPaneAdapter,
-      unchangedFrom: splitWithPanePrepareCallCount
-    )
-    XCTAssertEqual(
-      splitWithPaneRuntime.workspaceTabStore.selectedTab?.layoutState.slotRecords.count,
-      2
-    )
-    XCTAssertEqual(
-      splitWithPaneRuntime.workspaceTabStore.selectedTab?.layoutState.root.leafSlotIDs,
-      ["slot-1", "slot-3"]
-    )
-    XCTAssertEqual(Self.contentIDs(in: "slot-1", runtime: splitWithPaneRuntime), ["pane-1"])
-    XCTAssertEqual(Self.contentIDs(in: "slot-3", runtime: splitWithPaneRuntime), ["pane-2"])
-    XCTAssertEqual(Self.selectedContentID(in: "slot-3", runtime: splitWithPaneRuntime), "pane-2")
-    XCTAssertEqual(
-      splitWithPaneRuntime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID,
-      "pane-2"
-    )
-    XCTAssertEqual(splitWithPaneAdapter.focusedPaneContentIDs, ["pane-2"])
-    XCTAssertEqual(
-      splitWithPaneRuntime.currentActionContext(focusedWindowID: "window-1").keyboardOwnerPane?.id,
-      "pane-2"
-    )
-    XCTAssertEqual(
-      splitWithPaneSurface.controller.keyboardFocusedPaneId,
-      splitWithPaneSurface.paneID(for: "pane-2")
-    )
   }
 
   func testPaneFocusInSlotDispatchFocusesSecondSameSlotTerminalPane() throws {
@@ -508,18 +360,18 @@ extension RuntimeLaunchBootstrapTests {
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
 
+    runtime.standInSSHServer(profile: SSHProfileActionFixture.profile())
     let result = try await runtime.actionDispatcher.dispatchAsync(
       SSHProfileActionFixture.request(address: "prod"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
 
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "ssh.connect_profile")))
+    guard case .succeeded(let receipt) = result else { return XCTFail("\(result)") }
+    XCTAssertEqual(receipt.actionID, "ssh.connect_profile")
     let selectedTab = try XCTUnwrap(runtime.workspaceTabStore.selectedTab)
     let sshPane = try XCTUnwrap(selectedTab.paneContents.first { $0.kind == .sshTerminal })
     XCTAssertNil(sshPane.terminalContext)
     XCTAssertNotNil(sshPane.sshTerminalContext)
-    XCTAssertEqual(adapter.sshPrepareRequests.map(\.paneContentID), [sshPane.id])
-    XCTAssertNotNil(adapter.sshPrepareRequests.first?.ownedConnection)
     XCTAssertEqual(adapter.focusedPaneContentIDs.last, sshPane.id)
     XCTAssertEqual(surface.mappedTabCount, selectedTab.paneContents.count)
     let focusedPaneID = try XCTUnwrap(surface.controller.focusedPaneId)
@@ -527,7 +379,7 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(surface.placeholderItem(for: focusedTabID)?.id, sshPane.id)
   }
 
-  func testSSHProfileDispatchUsesContextTabWhenItIsNotSelected() async throws {
+  func testSSHProfileDispatchUsesContextTabAndLeavesFocusWhenItIsNotSelected() async throws {
     let adapter = RecordingRuntimeMetadataTerminalAdapter()
     let database = try Self.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(
@@ -551,25 +403,23 @@ extension RuntimeLaunchBootstrapTests {
     )
     XCTAssertEqual(store.selectTab(selectedTabID), .selected(selectedTabID))
 
+    runtime.standInSSHServer(profile: SSHProfileActionFixture.profile())
     let result = try await runtime.actionDispatcher.dispatchAsync(
       SSHProfileActionFixture.request(address: "prod"),
       context: targetContext
     )
 
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "ssh.connect_profile")))
+    guard case .succeeded(let receipt) = result else { return XCTFail("\(result)") }
+    XCTAssertEqual(receipt.actionID, "ssh.connect_profile")
     let selectedTab = try XCTUnwrap(store.tabs.first { $0.id == selectedTabID })
     let targetTab = try XCTUnwrap(store.tabs.first { $0.id == targetTabID })
     XCTAssertNil(selectedTab.paneContents.first { $0.kind == .sshTerminal })
     let sshPane = try XCTUnwrap(targetTab.paneContents.first { $0.kind == .sshTerminal })
-    XCTAssertEqual(adapter.sshPrepareRequests.map(\.paneContentID), [sshPane.id])
-    XCTAssertEqual(adapter.focusedPaneContentIDs.last, sshPane.id)
-    XCTAssertEqual(
-      runtime.actionContext(tabID: targetTabID, focusedWindowID: "window-1")?.keyboardOwnerPane?.id,
-      sshPane.id
-    )
+    XCTAssertNotEqual(adapter.focusedPaneContentIDs.last, sshPane.id)
+    XCTAssertEqual(store.selectedTabID, selectedTabID)
   }
 
-  func testSSHProfileDispatchCreatesAndPreparesWithoutRegisteredSurface() async throws {
+  func testSSHProfileDispatchCreatesWithoutRegisteredSurface() async throws {
     let adapter = RecordingRuntimeMetadataTerminalAdapter()
     let database = try Self.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(
@@ -590,17 +440,17 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertNotNil(projection.selectedBonsplitSurface())
     runtime.bonsplitWorkspaceTabSurfaceRegistry.unregisterMissing(activeTabIDs: [])
 
+    runtime.standInSSHServer(profile: SSHProfileActionFixture.profile())
     let result = try await runtime.actionDispatcher.dispatchAsync(
       SSHProfileActionFixture.request(address: "prod"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
 
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "ssh.connect_profile")))
+    guard case .succeeded(let receipt) = result else { return XCTFail("\(result)") }
+    XCTAssertEqual(receipt.actionID, "ssh.connect_profile")
     let selectedTab = try XCTUnwrap(runtime.workspaceTabStore.selectedTab)
     let sshPane = try XCTUnwrap(selectedTab.paneContents.first { $0.kind == .sshTerminal })
     XCTAssertNil(runtime.bonsplitWorkspaceTabSurfaceRegistry.surface(for: selectedTab.id))
-    XCTAssertEqual(adapter.sshPrepareRequests.map(\.paneContentID), [sshPane.id])
-    XCTAssertNotNil(adapter.sshPrepareRequests.first?.ownedConnection)
     XCTAssertEqual(adapter.focusedPaneContentIDs.last, sshPane.id)
     XCTAssertEqual(selectedTab.focusState.selectedPaneContentID, sshPane.id)
     XCTAssertEqual(
@@ -624,12 +474,16 @@ extension RuntimeLaunchBootstrapTests {
       terminalRuntimeAdapterFactory: { _, _, _ in adapter }
     )
 
+    runtime.standInSSHServer(profile: SSHProfileActionFixture.profile())
     let result = try await runtime.actionDispatcher.dispatchAsync(
       SSHProfileActionFixture.request(),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
 
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "ssh.connect_profile")))
+    guard case .succeeded(let receipt) = result else { return XCTFail("\(result)") }
+    XCTAssertEqual(receipt.actionID, "ssh.connect_profile")
+    let arrived = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .sshTerminal })
     XCTAssertEqual(adapter.sshPrepareRequests.map(\.paneContentID), ["pane-2"])
     XCTAssertEqual(runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-2")?.state, .failed)
     XCTAssertTrue(
@@ -654,12 +508,14 @@ extension RuntimeLaunchBootstrapTests {
   func testSSHProfileRuntimeAcceptanceUsesHostManagedSSHSeamAndRecordsExit() async throws {
     let (runtime, _, adapter, lines) = try Self.runtimeWithHostManagedSSHDebugHarness()
 
+    runtime.standInSSHServer(profile: SSHProfileActionFixture.profile(address: "127.0.0.1"))
     let result = try await runtime.actionDispatcher.dispatchAsync(
       SSHProfileActionFixture.request(address: "127.0.0.1"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
 
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "ssh.connect_profile")))
+    guard case .succeeded(let receipt) = result else { return XCTFail("\(result)") }
+    XCTAssertEqual(receipt.actionID, "ssh.connect_profile")
     let selectedTab = try XCTUnwrap(runtime.workspaceTabStore.selectedTab)
     let sshPane = try XCTUnwrap(selectedTab.paneContents.first { $0.kind == .sshTerminal })
     XCTAssertEqual(sshPane.kind, .sshTerminal)
@@ -742,14 +598,8 @@ extension RuntimeLaunchBootstrapTests {
     adapter: RecordingRuntimeMetadataTerminalAdapter
   ) {
     let (runtime, surface, adapter) = try runtimeWithSplitSurfaceAndTerminalAdapter()
-    XCTAssertEqual(
-      surface.performMoveToSlot(
-        paneContentID: "pane-2",
-        targetSlotID: "slot-1",
-        targetIndex: nil
-      ),
-      .succeeded
-    )
+    _ = runtime.workspaceTabStore.movePaneContent("pane-2", to: "slot-1", in: "tab-1")
+    surface.installRestoredTab(try XCTUnwrap(runtime.workspaceTabStore.selectedTab))
     XCTAssertEqual(Self.contentIDs(in: "slot-1", runtime: runtime), ["pane-1", "pane-2"])
     XCTAssertEqual(surface.performFocus(paneContentID: "pane-1"), .succeeded)
     return (runtime, surface, adapter)

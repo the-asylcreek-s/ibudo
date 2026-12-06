@@ -189,6 +189,7 @@ public final class WorkspaceTabStore {
         tab.paneContents[index].preserveViewerState(
           from: previousPane, savedTerminalDirectory: savedTerminalDirectories[previousPane.id],
           savedPaneTitle: savedPaneTitles[previousPane.id])
+        tab.paneContents[index].preserveLocalPaneState(from: previousPane)
       }
     }
     tab.maximizedPaneContentID = previous.maximizedPaneContentID.flatMap {

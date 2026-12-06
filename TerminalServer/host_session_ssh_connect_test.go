@@ -1,0 +1,197 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// sshConnectHost is a session host with an owner and one saved profile that
+// connects through a local proxy, so no remote host is used.
+func sshConnectHost(t *testing.T) (*hostServices, sshProfile) {
+	t.Helper()
+	h := paneCreateHost(t, true)
+	proxy := "exec /bin/sleep 60"
+	draft := sshProfileDraft{DisplayName: "owned connection", Address: "example.invalid", sshProfileOptions: sshProfileOptions{ProxyCommand: &proxy}}
+	payload, _ := json.Marshal(sshProfileMutation{Draft: &draft})
+	result, code := h.executeSSHProfiles(context.Background(), "ssh.profiles.create", payload)
+	if code != "" {
+		t.Fatal(code)
+	}
+	profile := result.(sshProfileMutationResult).Profile
+	if profile == nil {
+		t.Fatal(result)
+	}
+	return h, *profile
+}
+
+func sshConnectArguments(profileID string, revision uint64) string {
+	data, _ := json.Marshal(sshConnectProfileArguments{WorkspaceTabID: "t1", SourcePaneID: "p1", Placement: "sameSlot", ProfileID: profileID, ExpectedRevision: revision})
+	return string(data)
+}
+
+func sshConnectionCount(h *hostServices) int {
+	h.owner.mu.Lock()
+	defer h.owner.mu.Unlock()
+	return len(h.owner.sshConnections)
+}
+
+func TestSSHConnectProfileCreatesRowAndConnection(t *testing.T) {
+	h, profile := sshConnectHost(t)
+	pinSessionIDs(t, "N1")
+	counter := h.sessionCounter
+
+	reply, code := runCommand(h, "c1", "ssh.connect_profile", sshConnectArguments(profile.ID, profile.Revision))
+	if code != "" {
+		t.Fatal(code)
+	}
+	if reply.Created["paneID"] != "N1" || reply.Created["outcome"] != "created" {
+		t.Fatalf("created = %v", reply.Created)
+	}
+	row := paneRowByID(t, h, "N1")
+	var payload struct {
+		GeneratedTitle string `json:"generatedTitle"`
+		Context        struct {
+			Label    string `json:"resolvedDisplayLabel"`
+			Intent   string `json:"startupIntent"`
+			Identity struct {
+				ProfileID string `json:"profileID"`
+				Revision  uint64 `json:"profileRevision"`
+			} `json:"launchIdentity"`
+		} `json:"sshTerminalContext"`
+	}
+	if err := json.Unmarshal([]byte(row.Payload), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if row.Kind != "sshTerminal" || payload.GeneratedTitle != "ssh owned connection" || payload.Context.Label != "owned connection" ||
+		payload.Context.Intent != "ssh_session" || payload.Context.Identity.ProfileID != profile.ID || payload.Context.Identity.Revision != profile.Revision {
+		t.Fatalf("row = %s", row.Payload)
+	}
+	layout := storedLayout(t, h, "t1")
+	if slot := layout.slotHolding("N1"); slot == nil || slot.ID != "s1" || reply.Created["slotID"] != "s1" {
+		t.Fatalf("slot = %v, created = %v", slot, reply.Created)
+	}
+	if batch := lastBatch(t, h, counter); len(batch.Upserts.PaneTabs) == 0 || batch.Upserts.PaneTabs[0].ID != "N1" {
+		t.Fatalf("batch = %+v", batch)
+	}
+
+	resource := sshPaneResource(row.Payload)
+	if resource == nil {
+		t.Fatalf("no serverResource in %s", row.Payload)
+	}
+	h.owner.mu.Lock()
+	connection := h.owner.sshConnections[resource.ConnectionID]
+	h.owner.mu.Unlock()
+	if connection == nil || connection.snapshot.PaneID != "N1" || connection.snapshot.Resource != *resource || resource.TerminalID != "ssh-"+resource.ConnectionID ||
+		resource.ProfileID != profile.ID || resource.ProfileRevision != profile.Revision {
+		t.Fatalf("connection = %+v, resource = %+v", connection, resource)
+	}
+	var attempt sql.NullFloat64
+	if err := h.storage.withDatabase(context.Background(), func(db *sql.DB) error {
+		return db.QueryRow("SELECT last_launch_attempt_at FROM ssh_profiles WHERE id = ?", profile.ID).Scan(&attempt)
+	}); err != nil || !attempt.Valid {
+		t.Fatalf("last_launch_attempt_at = %v, %v", attempt, err)
+	}
+}
+
+func TestSSHConnectProfileRefusesStaleRevision(t *testing.T) {
+	h, profile := sshConnectHost(t)
+	counter, panes := h.sessionCounter, len(sessionRead(t, h).Snapshot.PaneTabs)
+
+	if _, code := runCommand(h, "c1", "ssh.connect_profile", sshConnectArguments(profile.ID, profile.Revision+1)); code != "stale_revision" {
+		t.Fatalf("code = %q", code)
+	}
+	assertSSHConnectWroteNothing(t, h, counter, panes)
+}
+
+func TestSSHConnectProfileRefusesMissingAndInvalidProfile(t *testing.T) {
+	h, profile := sshConnectHost(t)
+	counter, panes := h.sessionCounter, len(sessionRead(t, h).Snapshot.PaneTabs)
+
+	if _, code := runCommand(h, "missing", "ssh.connect_profile", sshConnectArguments("11111111-2222-3333-4444-555555555555", 0)); code != "profile_not_found" {
+		t.Fatalf("missing: %q", code)
+	}
+	sessionSQL(t, h, "UPDATE ssh_profiles SET address = '-x' WHERE id = ?", profile.ID)
+	if _, code := runCommand(h, "invalid", "ssh.connect_profile", sshConnectArguments(profile.ID, 0)); code != "invalid_profile" {
+		t.Fatalf("invalid: %q", code)
+	}
+	assertSSHConnectWroteNothing(t, h, counter, panes)
+}
+
+func assertSSHConnectWroteNothing(t *testing.T, h *hostServices, counter uint64, panes int) {
+	t.Helper()
+	if got := len(sessionRead(t, h).Snapshot.PaneTabs); got != panes {
+		t.Fatalf("pane rows = %d, want %d", got, panes)
+	}
+	if n := sshConnectionCount(h); n != 0 {
+		t.Fatalf("connections = %d", n)
+	}
+	if batches, err := h.sessionBatchesAfter(counter); err != nil || len(batches) != 0 {
+		t.Fatalf("batches = %d, %v", len(batches), err)
+	}
+}
+
+func TestSSHConnectProfileConnectionStartFailureKeepsPane(t *testing.T) {
+	h, profile := sshConnectHost(t)
+	pinSessionIDs(t, "N1")
+	// remember writes the ledger into a directory that does not exist.
+	h.owner.mu.Lock()
+	h.owner.dir = filepath.Join(t.TempDir(), "missing")
+	h.owner.mu.Unlock()
+
+	if _, code := runCommand(h, "c1", "ssh.connect_profile", sshConnectArguments(profile.ID, profile.Revision)); code != "" {
+		t.Fatal(code)
+	}
+	if row := paneRowByID(t, h, "N1"); row.Kind != "sshTerminal" {
+		t.Fatalf("row = %+v", row)
+	}
+	if n := sshConnectionCount(h); n != 0 {
+		t.Fatalf("connections = %d", n)
+	}
+}
+
+func TestSSHConnectProfileRetryStartsOnce(t *testing.T) {
+	h, profile := sshConnectHost(t)
+	pinSessionIDs(t, "N1")
+	arguments := sshConnectArguments(profile.ID, profile.Revision)
+
+	first, code := runCommand(h, "c1", "ssh.connect_profile", arguments)
+	if code != "" {
+		t.Fatal(code)
+	}
+	counter := h.sessionCounter
+	again, code := runCommand(h, "c1", "ssh.connect_profile", arguments)
+	if code != "" || again.Created["paneID"] != first.Created["paneID"] || again.Sequence != first.Sequence {
+		t.Fatalf("retry = %+v, %q", again, code)
+	}
+	if n := sshConnectionCount(h); n != 1 {
+		t.Fatalf("connections = %d", n)
+	}
+	if h.sessionCounter != counter {
+		t.Fatal("retry recorded a batch")
+	}
+}
+
+func TestSSHConnectProfileRowHoldsNoSecret(t *testing.T) {
+	h, profile := sshConnectHost(t)
+	pinSessionIDs(t, "N1")
+	const credential = "AAAAAAAA-1111-2222-3333-444444444444"
+	counter := h.sessionCounter
+	sessionSQL(t, h, "INSERT INTO ssh_credentials (id, created_at, updated_at) VALUES (?, 1, 1)", credential)
+	sessionSQL(t, h, "INSERT INTO ssh_profile_credential_links (profile_id, purpose, credential_id) VALUES (?, 'login_password', ?)", profile.ID, credential)
+
+	reply, code := runCommand(h, "c1", "ssh.connect_profile", sshConnectArguments(profile.ID, profile.Revision))
+	if code != "" {
+		t.Fatal(code)
+	}
+	receipt, _ := json.Marshal(reply)
+	batch, _ := json.Marshal(lastBatch(t, h, counter))
+	for name, text := range map[string]string{"row": paneRowByID(t, h, "N1").Payload, "receipt": string(receipt), "batch": string(batch)} {
+		if strings.Contains(strings.ToLower(text), strings.ToLower(credential)) || strings.Contains(text, "credentialLinks") {
+			t.Fatalf("%s holds a credential: %s", name, text)
+		}
+	}
+}

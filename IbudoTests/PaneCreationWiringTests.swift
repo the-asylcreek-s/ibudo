@@ -51,7 +51,10 @@ final class PaneCreationWiringTests: XCTestCase {
     try await harness.waitForSequence(2)
     let result = try await splitting.value
 
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: request.id)))
+    XCTAssertEqual(
+      result,
+      .succeeded(
+        ActionDispatchReceipt(actionID: request.id, details: ["pane_id": .string(created.rawValue)])))
     XCTAssertNotEqual(paneShape(harness.store), before)
     XCTAssertEqual(harness.viewer.paneKeyboardOwner(in: "tab-a"), created)
     let written = await harness.replaces()
@@ -92,7 +95,11 @@ extension ForwardedPaneOwnershipTests {
     try await stream.sendPeerChange()
     let result = try await splitting.value
 
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.split_right")))
+    XCTAssertEqual(
+      result,
+      .succeeded(
+        ActionDispatchReceipt(
+          actionID: "pane.split_right", details: ["pane_id": .string(created.rawValue)])))
     XCTAssertEqual(stream.tab("tab-a")?.paneContents.map(\.id).contains(created), true)
     XCTAssertTrue(stream.holdsFocus(created))
     let written = await stream.owner.layout.submissions.filter { $0.method == "replace" }

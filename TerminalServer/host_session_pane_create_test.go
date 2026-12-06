@@ -391,7 +391,6 @@ func TestSessionPaneCreateRefusals(t *testing.T) {
 		{"remote without root", createArguments("t2", "ssh1", "sameSlot", "filePreview", `{"path":"/a","sshPaneID":"ssh1"}`), "invalid_request"},
 		{"source name on a local file", createArguments("t1", "p1", "sameSlot", "filePreview", `{"path":"/a","sourceName":"x"}`), "invalid_request"},
 		{"ssh terminal", createArguments("t1", "p1", "sameSlot", "sshTerminal", ""), "unsupported_kind"},
-		{"browser", createArguments("t1", "p1", "sameSlot", "browser", ""), "unsupported_kind"},
 		{"diff", createArguments("t1", "p1", "sameSlot", "diff", ""), "unsupported_kind"},
 		{"captured panel", createArguments("t1", "p1", "sameSlot", "capturedPanel", ""), "unsupported_kind"},
 		{"unknown kind", createArguments("t1", "p1", "sameSlot", "spreadsheet", ""), "unsupported_kind"},
@@ -530,6 +529,7 @@ func TestSessionPaneCreateExportFixtures(t *testing.T) {
 		{"terminal-split", "7B5C1E2A-0000-4000-8000-000000000001", createArguments("t1", "p1", "splitRight", "terminal", "")},
 		{"preview-local", "7B5C1E2A-0000-4000-8000-000000000002", createArguments("t1", "p3", "sameSlot", "filePreview", `{"path":"/work/src/main.go","rootPath":"/work"}`)},
 		{"preview-remote", "7B5C1E2A-0000-4000-8000-000000000003", createArguments("t2", "ssh1", "sameSlot", "filePreview", `{"path":"/srv/app/main.go","rootPath":"/srv/app","sshPaneID":"ssh1","sourceName":"Owner"}`)},
+		{"browser", "7B5C1E2A-0000-4000-8000-000000000005", browserCreateArguments("t1", `{"url":"https://example.com/a?x=1","profileID":"default"}`)},
 	} {
 		pinSessionIDs(t, tc.id, "7B5C1E2A-0000-4000-8000-0000000000A1", "7B5C1E2A-0000-4000-8000-0000000000B1")
 		if _, code := runCommand(h, tc.name, "pane.create", tc.arguments); code != "" {
@@ -544,5 +544,27 @@ func TestSessionPaneCreateExportFixtures(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, tc.name+".json"), append(data, '\n'), 0o644); err != nil {
 			t.Fatal(err)
 		}
+	}
+
+	// The SSH row carries ids minted at random; pin them so the file is stable.
+	sshHost, profile := sshConnectHost(t)
+	pinSessionIDs(t, "7B5C1E2A-0000-4000-8000-000000000004")
+	if _, code := runCommand(sshHost, "ssh-profile", "ssh.connect_profile", sshConnectArguments(profile.ID, profile.Revision)); code != "" {
+		t.Fatal(code)
+	}
+	row := paneRowByID(t, sshHost, "7B5C1E2A-0000-4000-8000-000000000004")
+	resource := sshPaneResource(row.Payload)
+	row.UpdatedAt = "2027-01-15T09:00:00.000Z"
+	row.Payload = strings.NewReplacer(
+		profile.ID, "9AE01BE0-9527-4A9C-A1B1-EA9895319DE3",
+		resource.ConnectionID, "C0000000-0000-4000-8000-000000000002",
+		resource.Generation, "A0000000-0000-4000-8000-000000000002",
+	).Replace(row.Payload)
+	data, err := json.MarshalIndent(row, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ssh-profile.json"), append(data, '\n'), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }

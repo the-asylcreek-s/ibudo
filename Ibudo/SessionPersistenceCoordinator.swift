@@ -239,8 +239,6 @@ final class SessionPersistenceCoordinator {
     }
   }
 
-  var didCommitSSHPaneCreation: ((PaneContentRecord, WorkspaceTabID) -> Void)?
-
   func replaysLayoutAction(_ id: ActionID) -> Bool {
     serverSessionPersistence?.canReplayActions == true
       && SessionLayoutActionReplay.supports(id)
@@ -263,35 +261,20 @@ final class SessionPersistenceCoordinator {
     replay perform: @escaping @MainActor (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   ) -> (ActionDispatchResult) -> Void {
     let workspaceStore = writeSnapshotProvider().workspaceStore
-    let surfaceForTab = paneSurfaceForTab
-    let previousPanes = Set(workspaceStore?.workspaces.flatMap {
-      $0.tabStore.tabs.flatMap { $0.paneContents.map(\.id) }
-    } ?? [])
-    let destinationPanes = SessionLayoutActionReplay.destinationPanes(in: request, store: workspaceStore)
     let targetedRequest = SessionLayoutActionReplay.pinTitleTarget(request, context: context, store: workspaceStore)
     return { [weak self] result in
-      guard let self, case .succeeded(let receipt) = result,
+      guard let self, case .succeeded = result,
         let snapshot = captureSnapshot(reason: request.id.rawValue)
       else {
         onComplete?(result, false)
         return
       }
-      let replayRequest = SessionLayoutActionReplay.addCreationIDs(
-        to: request, receipt: receipt, previousPanes: previousPanes, store: workspaceStore)
-      let sshCreation = SessionLayoutActionReplay.createdSSHPane(replayRequest, store: workspaceStore)
-      var dispatchRequest = targetedRequest
       var dispatchContext: ActionContextSnapshot? = context
       let retry = ServerSessionPersistence.Retry(shouldPerform: { _, installedRows in
         if SessionLayoutActionReplay.editsTitle(request.id) {
           dispatchContext = try SessionLayoutActionReplay.titleReplayContext(
             targetedRequest, context: context, store: workspaceStore, installedRows: installedRows)
-          return true
         }
-        try SessionLayoutActionReplay.validateTarget(replayRequest, context: context, store: workspaceStore)
-        dispatchRequest = try SessionLayoutActionReplay.resolvingDestination(
-          in: request, through: destinationPanes, store: workspaceStore)
-        try SessionLayoutActionReplay.validatePaneSurface(
-          dispatchRequest, context: context, store: workspaceStore, surfaceForTab: surfaceForTab)
         return true
       }, perform: { [weak self] in
         guard let self else { throw CancellationError() }
@@ -299,13 +282,9 @@ final class SessionPersistenceCoordinator {
           guard let snapshot = captureSnapshot(reason: request.id.rawValue) else { throw CancellationError() }
           return snapshot
         }
-        let replay = Self.$replayRequest.withValue(replayRequest) {
-          withActionMediatedObservationSuppression(for: dispatchRequest) {
-            if let (pane, tabID) = sshCreation {
-              return SessionLayoutActionReplay.replaySSHCreation(
-                pane, tabID: tabID, store: workspaceStore, surfaceForTab: surfaceForTab)
-            }
-            return perform(dispatchRequest, dispatchContext)
+        let replay = Self.$replayRequest.withValue(request) {
+          withActionMediatedObservationSuppression(for: targetedRequest) {
+            perform(targetedRequest, dispatchContext)
           }
         }
         switch replay {
@@ -325,7 +304,6 @@ final class SessionPersistenceCoordinator {
       let saved = write(reason: request.id.rawValue, snapshot: snapshot, retry: retry, complete: { [weak self] writeResult in
         switch writeResult {
         case .success:
-          if let (pane, tabID) = sshCreation { self?.didCommitSSHPaneCreation?(pane, tabID) }
           onComplete?(result, true)
         case .failure: onComplete?(result, false)
         }

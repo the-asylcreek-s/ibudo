@@ -16,15 +16,15 @@ final class LocalControlSSHProfileDispatchTests: XCTestCase {
       createdAt: Date(timeIntervalSince1970: 1),
       updatedAt: Date(timeIntervalSince1970: 2)
     )
-    let identity = try SSHPaneLaunchIdentity(profile: profile)
-    var receivedIdentity: SSHPaneLaunchIdentity?
+    var receivedProfileID: UUID?
+    var receivedRevision: UInt64?
     var receivedContext: ActionContextSnapshot?
     let handlers = SSHActionHandlers(
-      resolveProfileIdentity: { id in id == profile.id ? identity : nil },
-      createPaneIdentity: { identity, context in
-        receivedIdentity = identity
+      connectProfileAsync: { profileID, revision, context in
+        receivedProfileID = profileID
+        receivedRevision = revision
         receivedContext = context
-        return .succeeded
+        return .succeeded(ActionDispatchReceipt(actionID: "ssh.connect_profile"))
       }
     )
     let endpoint = fixture.endpoint(
@@ -40,13 +40,16 @@ final class LocalControlSSHProfileDispatchTests: XCTestCase {
         intent: [
           "kind": "action.run",
           "action_id": "ssh.connect_profile",
-          "payload": ["profile_id": profile.id.uuidString],
+          "payload": [
+            "profile_id": profile.id.uuidString, "expected_revision": String(profile.profileRevision),
+          ],
         ]
       )
     )
 
     XCTAssertTrue(response.ok, "\(String(describing: response.error))")
-    XCTAssertEqual(receivedIdentity, identity)
+    XCTAssertEqual(receivedProfileID, profile.id)
+    XCTAssertEqual(receivedRevision, 7)
     XCTAssertEqual(receivedContext?.workspace?.id, "workspace-two")
     XCTAssertEqual(receivedContext?.workspaceTab?.id, "tab-two-b")
     XCTAssertEqual(response.target?["workspace"], "workspace:workspace-two")
@@ -57,9 +60,9 @@ final class LocalControlSSHProfileDispatchTests: XCTestCase {
   func testRetiredActionsAndStaleProfileRequestsCannotCreatePanes() async throws {
     let fixture = LocalControlEndpointFixture()
     var didCreate = false
-    let handlers = SSHActionHandlers(createPaneIdentity: { _, _ in
+    let handlers = SSHActionHandlers(connectProfileAsync: { _, _, _ in
       didCreate = true
-      return .succeeded
+      return .succeeded(ActionDispatchReceipt(actionID: "ssh.connect_profile"))
     })
     let endpoint = fixture.endpoint(
       dispatcher: ActionDispatcher(registry: try ActionRegistry.builtIns(sshActions: handlers))

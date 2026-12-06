@@ -67,11 +67,12 @@ extension RuntimeLaunchBootstrapBrowserTests {
       XCTAssertEqual(selectedTab.focusState.selectedPaneContentID, pane.id)
       XCTAssertEqual(selectedSlot.selectedContentID, pane.id)
       XCTAssertEqual(runtime.currentActionContext().keyboardOwnerPane?.id, pane.id)
-      XCTAssertEqual(scheduler.scheduleCount, persistenceBeforeDispatch + 1)
+      // The page is this Mac's own; nothing shared changed.
+      XCTAssertEqual(scheduler.scheduleCount, persistenceBeforeDispatch)
     }
   }
 
-  func testTargetedLoadedNavigationPreservesNonDefaultProfileAndHandle() throws {
+  func testTargetedLoadedNavigationPreservesNonDefaultProfileAndHandle() async throws {
     let profileID = try BrowserProfileID("work")
     let requestedProfiles = BrowserRequestedProfiles()
     let provider = BrowserProfileDataStoreProvider { requestedProfileID in
@@ -85,7 +86,7 @@ extension RuntimeLaunchBootstrapBrowserTests {
     let runtime = try Self.runtime(
       browserWebViewFactory: factory,
       browserProfileDataStoreProvider: provider)
-    let createResult = runtime.actionDispatcher.dispatch(
+    let createResult = try await runtime.dispatchBrowserOpen(
       ActionRequest(
         id: "browser.open_url",
         payload: [
@@ -116,7 +117,7 @@ extension RuntimeLaunchBootstrapBrowserTests {
     XCTAssertEqual(requestedProfiles.values, [profileID])
   }
 
-  func testTargetedEmptyNavigationPreparesPreservedNonDefaultProfile() throws {
+  func testTargetedEmptyNavigationPreparesPreservedNonDefaultProfile() async throws {
     let profileID = try BrowserProfileID("work")
     let requestedProfiles = BrowserRequestedProfiles()
     let provider = BrowserProfileDataStoreProvider { requestedProfileID in
@@ -130,7 +131,7 @@ extension RuntimeLaunchBootstrapBrowserTests {
     let runtime = try Self.runtime(
       browserWebViewFactory: factory,
       browserProfileDataStoreProvider: provider)
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchBrowserOpen(
       ActionRequest(id: "browser.open_url", payload: ["profile_id": .string(profileID.rawValue)]),
       context: runtime.currentActionContext())
     let pane = try XCTUnwrap(runtime.browserPanes().first)
@@ -154,11 +155,11 @@ extension RuntimeLaunchBootstrapBrowserTests {
     XCTAssertEqual(requestedProfiles.values, [profileID])
   }
 
-  func testTargetedEmptyNavigationProfileUnavailableDoesNotMutatePaneOrCreateHandle() throws {
+  func testTargetedEmptyNavigationProfileUnavailableDoesNotMutatePaneOrCreateHandle() async throws {
     let profileID = try BrowserProfileID("unavailable")
     let factory = TestBrowserWebViewFactory()
     let runtime = try Self.runtime(browserWebViewFactory: factory)
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchBrowserOpen(
       ActionRequest(id: "browser.open_url", payload: ["profile_id": .string(profileID.rawValue)]),
       context: runtime.currentActionContext())
     let originalPane = try XCTUnwrap(runtime.browserPanes().first)
@@ -181,7 +182,7 @@ extension RuntimeLaunchBootstrapBrowserTests {
     XCTAssertTrue(factory.webViews.isEmpty)
   }
 
-  func testEmptyPaneFirstSubmissionPreparesExactHandleAndCanonicalizesActiveEditor() throws {
+  func testEmptyPaneFirstSubmissionPreparesExactHandleAndCanonicalizesActiveEditor() async throws {
     let cases = [
       ("example.com/path", "https://example.com/path"),
       ("swift url components", "https://duckduckgo.com/?q=swift%20url%20components"),
@@ -189,11 +190,9 @@ extension RuntimeLaunchBootstrapBrowserTests {
 
     for (rawAddress, canonicalAddress) in cases {
       let runtime = try Self.runtime()
-      XCTAssertEqual(
-        runtime.actionDispatcher.dispatch(
-          ActionRequest(id: "browser.open_url"),
-          context: runtime.currentActionContext()),
-        .succeeded(ActionDispatchReceipt(actionID: "browser.open_url")))
+      let opened = try await runtime.dispatchBrowserOpen(
+        ActionRequest(id: "browser.open_url"), context: runtime.currentActionContext())
+      XCTAssertEqual(opened, .succeeded(ActionDispatchReceipt(actionID: "browser.open_url")))
       let pane = try XCTUnwrap(runtime.browserPanes().first)
       XCTAssertNil(runtime.browserRuntimeStore.handle(for: pane.id))
       let tabID = runtime.workspaceTabStore.selectedTabID
@@ -295,9 +294,9 @@ extension RuntimeLaunchBootstrapBrowserTests {
     XCTAssertNil(runtime.browserRuntimeStore.handle(for: missingPane.id))
   }
 
-  func testEmptyPaneBridgeResolvesPostDispatchExactSnapshot() throws {
+  func testEmptyPaneBridgeResolvesPostDispatchExactSnapshot() async throws {
     let runtime = try Self.runtime()
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchBrowserOpen(
       ActionRequest(id: "browser.open_url"),
       context: runtime.currentActionContext())
     let pane = try XCTUnwrap(runtime.browserPanes().first)

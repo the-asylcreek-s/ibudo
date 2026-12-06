@@ -277,54 +277,6 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(tabOneSurface.controller.keyboardFocusedPaneId, tabOneBonsplitPaneID)
   }
 
-  func testPaneMoveRightPreservesPaneContentIDs() throws {
-    let (runtime, surface) = try Self.runtimeWithSplitSurface()
-    let firstPaneID = try XCTUnwrap(surface.controller.focusedPaneId)
-    surface.controller.focusPane(firstPaneID)
-
-    let result = runtime.actionDispatcher.dispatch(
-      ActionRequest(
-        id: "pane.move_right",
-        payload: [
-          "workspace_tab_id": .string("tab-1"),
-          "pane_id": .string("pane-1"),
-        ]
-      ),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
-
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.move_right")))
-    XCTAssertEqual(
-      Set(runtime.workspaceTabStore.selectedTab?.paneContents.map(\.id) ?? []),
-      Set(["pane-1", "pane-2"])
-    )
-  }
-
-  func testPaneMoveRightClaimsMovedPaneKeyboardOwnershipThroughCoordinator() throws {
-    let (runtime, surface) = try Self.runtimeWithSplitSurface()
-    let firstPaneID = try XCTUnwrap(surface.paneID(for: "pane-1"))
-    surface.controller.focusPane(firstPaneID)
-
-    let result = runtime.actionDispatcher.dispatch(
-      ActionRequest(
-        id: "pane.move_right",
-        payload: [
-          "workspace_tab_id": .string("tab-1"),
-          "pane_id": .string("pane-1"),
-        ]
-      ),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
-
-    let movedBonsplitPaneID = try XCTUnwrap(surface.paneID(for: "pane-1"))
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.move_right")))
-    XCTAssertEqual(surface.controller.keyboardFocusedPaneId, movedBonsplitPaneID)
-    XCTAssertEqual(
-      runtime.currentActionContext(focusedWindowID: "window-1").keyboardOwnerPane?.id,
-      "pane-1"
-    )
-  }
-
   func testPaneToggleMaximizeAvailabilityUsesRequestTargetWhenStoreSelectionDiffers() async throws {
     let database = try Self.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(

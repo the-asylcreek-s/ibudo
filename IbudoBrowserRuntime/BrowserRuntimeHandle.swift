@@ -696,6 +696,12 @@ public final class BrowserRuntimeHandle {
   private let contextDidUpdate: @MainActor (PaneContentID, BrowserPaneContext) -> Void
   private let diagnostics: BrowserRuntimeTraceRecorder?
   private let rewriteLoadURL: (@MainActor (URL) -> URL)?
+  private let urlDidCommit: (@MainActor (PaneContentID, URL) -> Void)?
+  /// The page last reported through `urlDidCommit`; the page the handle loads counts as reported.
+  private var lastReportedURL: URL?
+
+  /// For a handle made to load a page the server has not heard of: its first commit is reported.
+  public func forgetReportedURL() { lastReportedURL = nil }
 
   init(
     paneContentID: PaneContentID,
@@ -704,9 +710,12 @@ public final class BrowserRuntimeHandle {
     webView: any BrowserWebView,
     contextDidUpdate: @escaping @MainActor (PaneContentID, BrowserPaneContext) -> Void,
     diagnostics: BrowserRuntimeTraceRecorder?,
-    rewriteLoadURL: (@MainActor (URL) -> URL)? = nil
+    rewriteLoadURL: (@MainActor (URL) -> URL)? = nil,
+    urlDidCommit: (@MainActor (PaneContentID, URL) -> Void)? = nil
   ) {
     self.rewriteLoadURL = rewriteLoadURL
+    self.urlDidCommit = urlDidCommit
+    lastReportedURL = context.currentURL
     self.paneContentID = paneContentID
     profileID = context.profileID
     self.context = context
@@ -837,7 +846,11 @@ public final class BrowserRuntimeHandle {
     context.currentURL = loadURL
     context.lastError = nil
     record(.navigate, url: loadURL, classification: classification)
-    webView.load(rewriteLoadURL?(loadURL) ?? loadURL)
+    let targetURL = rewriteLoadURL?(loadURL) ?? loadURL
+    if lastReportedURL == loadURL || lastReportedURL == url {
+      lastReportedURL = targetURL
+    }
+    webView.load(targetURL)
   }
 
   public func synchronizeTransientError(_ error: BrowserPaneError) {
@@ -874,6 +887,10 @@ public final class BrowserRuntimeHandle {
         url: currentURL,
         classification: currentURL.map(BrowserRuntimeURLClassifier.classification(for:))
       )
+      if let currentURL, currentURL != lastReportedURL {
+        lastReportedURL = currentURL
+        urlDidCommit?(paneContentID, currentURL)
+      }
     }
     contextDidUpdate(paneContentID, context)
     record(

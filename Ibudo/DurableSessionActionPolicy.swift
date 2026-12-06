@@ -23,14 +23,6 @@ struct DurableSessionActionPolicy {
     "pane.focus_right",
     "pane.focus_up",
     "pane.focus_down",
-    "pane.move_left",
-    "pane.move_right",
-    "pane.move_up",
-    "pane.move_down",
-    "pane.reorder_in_slot",
-    "pane.move_to_slot",
-    "pane.split_with_pane",
-    "ssh.connect_profile",
   ]
 
   func contains(_ actionID: ActionID) -> Bool {

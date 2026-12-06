@@ -376,7 +376,13 @@ enum BrowserRuntimeComposition {
     inputs: RuntimeLaunchInputs.Browser,
     foundation: RuntimeLaunchFoundationAssembly
   ) -> BrowserRuntimeAssembly {
-    makeAssembly(inputs: inputs, trace: foundation.traceRecorder) { paneID, context in
+    let runtimeReference = foundation.runtimeReference
+    let sharedURL = BrowserSharedURLWriter(sender: {
+      BrowserSharedURLWriter.sender(for: runtimeReference.runtime?.browserSessionCommands)
+    })
+    return makeAssembly(
+      inputs: inputs, trace: foundation.traceRecorder, urlDidCommit: sharedURL.urlDidCommit
+    ) { paneID, context in
       updateContext(
         paneID: paneID, browserContext: context, workspaceStore: foundation.workspaceStore(),
         surfaceRegistry: foundation.surfaceRegistry,
@@ -387,6 +393,7 @@ enum BrowserRuntimeComposition {
   static func makeAssembly(
     inputs: RuntimeLaunchInputs.Browser, trace: RuntimeTraceRecorder,
     rewriteLoadURL: (@MainActor (URL) -> URL)? = nil,
+    urlDidCommit: (@MainActor (PaneContentID, URL) -> Void)? = nil,
     contextDidUpdate: @escaping @MainActor (PaneContentID, BrowserPaneContext) -> Void
   ) -> BrowserRuntimeAssembly {
     let diagnostics = BrowserRuntimeDiagnostics(traceRecorder: trace)
@@ -402,6 +409,7 @@ enum BrowserRuntimeComposition {
       ),
       diagnostics: { event in recordRuntimeTraceEvent(event, runtimeTraceRecorder: trace) },
       rewriteLoadURL: rewriteLoadURL,
+      urlDidCommit: urlDidCommit,
       contextDidUpdate: contextDidUpdate
     )
     return BrowserRuntimeAssembly(
@@ -431,10 +439,12 @@ enum BrowserRuntimeComposition {
     else {
       return
     }
+    // The shared URL is written from the commit itself; this saves this Mac's own page.
+    let urlChanged = pane.browserContext?.currentURL != browserContext.currentURL
     let refreshesViewMenu =
       pane.browserContext?.canGoBack != browserContext.canGoBack
       || pane.browserContext?.canGoForward != browserContext.canGoForward
-      || pane.browserContext?.currentURL != browserContext.currentURL
+      || urlChanged
       || pane.browserContext?.isLoading != browserContext.isLoading
     var updatedPane = pane
     updatedPane.browserContext = browserContext
@@ -447,9 +457,9 @@ enum BrowserRuntimeComposition {
     if refreshesViewMenu {
       surfaceRegistry.refreshViewMenuAvailability()
     }
-    persistence?.scheduleDebouncedWrite(
-      reason: "browser.metadata"
-    )
+    if urlChanged {
+      persistence?.scheduleDebouncedWrite(reason: "browser.url")
+    }
   }
 
   private static func recordRuntimeTraceEvent(

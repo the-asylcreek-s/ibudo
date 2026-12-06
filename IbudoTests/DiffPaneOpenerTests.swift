@@ -75,7 +75,7 @@ final class DiffPaneOpenerTests: XCTestCase {
     let outcome = await device.opener().open(
       diffContext(file: "a.swift"), in: tab, sourcePaneID: nil, userReadIntent: intent())
 
-    XCTAssertEqual(outcome, .refused("pane_not_received"))
+    XCTAssertEqual(outcome, .refused("pane_not_arrived"))
     XCTAssertTrue(device.focused.isEmpty)
     XCTAssertTrue(device.registered.isEmpty)
     XCTAssertTrue(device.activated.isEmpty)
@@ -116,7 +116,7 @@ final class DiffPaneOpenerTests: XCTestCase {
 
     let outcome = await opener.open(context, in: tabID, sourcePaneID: "term")
 
-    XCTAssertEqual(outcome, .refused("pane_not_received"))
+    XCTAssertEqual(outcome, .refused("pane_not_arrived"))
     XCTAssertEqual(channel.sent.map(\.operation), ["diff.open"])
     let arguments = try XCTUnwrap(
       JSONSerialization.jsonObject(with: try XCTUnwrap(channel.sentArguments.first))
