@@ -1,0 +1,1 @@
+{"type":"session.batch","sequence":2,"sessionRevision":"d96c7d6e6bcb5af71b335579b7d7930085cc3e4dd668559c3292cf80ebe2cca9","upserts":{"windows":[],"workspaces":[],"workspaceTabs":[],"paneTabs":[{"id":"p1","workspaceTabID":"t1","position":0,"kind":"terminal","payload":"{\"title\":\"changed\"}","updatedAt":"t0"}],"layoutSnapshots":[]},"deletes":[{"table":"paneTabs","id":"p3"}]}

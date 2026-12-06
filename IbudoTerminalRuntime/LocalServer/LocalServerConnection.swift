@@ -182,9 +182,16 @@ final class LocalServerConnection: @unchecked Sendable {
 
   @discardableResult
   func send(_ object: [String: Any], rejectOversizedFrame: Bool = false) -> SendResult {
-    guard var data = try? JSONSerialization.data(withJSONObject: object) else {
+    guard let data = try? JSONSerialization.data(withJSONObject: object) else {
       return .unavailable
     }
+    return sendFrame(data, rejectOversizedFrame: rejectOversizedFrame)
+  }
+
+  /// Queues one pre-encoded JSON object, terminated here, on the same ordered writer.
+  @discardableResult
+  func sendFrame(_ line: Data, rejectOversizedFrame: Bool = false) -> SendResult {
+    var data = line
     data.append(10)
     // The queue limit also matches the owner's input frame limit, including the delimiter.
     if rejectOversizedFrame, data.count > Self.maxTrackedFrameBytes { return .tooLarge }
