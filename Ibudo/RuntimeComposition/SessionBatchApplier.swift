@@ -12,8 +12,11 @@ enum SessionBatchOutcome {
 struct SessionBatchResult {
   /// Panes that entered or left the store; the caller prepares and releases their runtimes.
   var panes: SessionPaneDelta
+  /// Tabs whose rows changed, including new ones and ones that moved to another workspace.
   var changedTabs: [WorkspaceTabID]
-  /// Added, renamed, removed, or with reordered tabs.
+  /// Tabs that left the store entirely; a moved tab is in `changedTabs` instead.
+  var removedTabs: [WorkspaceTabID]
+  /// Added, renamed, removed, with reordered tabs, or that gained or lost a tab.
   var changedWorkspaces: [WorkspaceID]
   var warnings: [SessionRestoreWarning]
 }
@@ -21,6 +24,11 @@ struct SessionBatchResult {
 /// Applies one server batch to the store a tab at a time. The mirror and the store stay exactly
 /// as they were unless the result is `.applied`. Selection, focus and every other device-local
 /// value survive; only what the rows own changes.
+///
+/// Only a malformed payload or an undecodable tab row gives `.snapshotRequired`. Rows that are
+/// valid JSON but do not restore cleanly (an unsupported pane kind, a terminal pane without
+/// context, a layout that does not match the panes) are applied with a warning and a recovered
+/// pane or layout, exactly as the whole-session restore does.
 @MainActor
 final class SessionBatchApplier {
   private struct SnapshotNeeded: Error {
@@ -77,11 +85,13 @@ final class SessionBatchApplier {
     let changedWorkspaces =
       delta.workspacesAdded + delta.workspacesChanged
       + delta.workspacesRemoved + delta.workspacesWithTabOrderChange
+      + delta.workspacesWithTabMembershipChange
     return .applied(
       SessionBatchResult(
         panes: .between(
           before: panesBefore, after: workspaceStore.sessionPanes(), authoritative: authoritative),
         changedTabs: delta.tabsChanged.map { WorkspaceTabID($0) },
+        removedTabs: delta.tabsRemoved.map { WorkspaceTabID($0.tabID) },
         changedWorkspaces: changedWorkspaces.reduce(into: [WorkspaceID]()) { result, id in
           if !result.contains(WorkspaceID(id)) { result.append(WorkspaceID(id)) }
         },

@@ -93,6 +93,8 @@ public struct SessionRowDelta: Equatable, Sendable {
   /// The workspace row's payload (name) changed.
   public var workspacesChanged: [String]
   public var workspacesWithTabOrderChange: [String]
+  /// Existing workspaces that gained or lost a tab, including by a move to or from another one.
+  public var workspacesWithTabMembershipChange: [String]
   public var workspaceOrderChanged: Bool
   /// Tab, pane or layout rows changed, or the tab is new. Moving a tab between workspaces counts.
   public var tabsChanged: [String]
@@ -227,18 +229,28 @@ public struct SessionRowMirror: Equatable, Sendable {
     }
   }
 
+  /// Rows whose parent is missing: tabs, then panes, then layouts, each by id.
+  private var danglingKeys: [SessionRowKey] {
+    let workspaceIDs = Set(workspaces.keys.map(Self.normalized))
+    let tabKeys = tabs.values.sorted { $0.id < $1.id }
+      .filter { !workspaceIDs.contains(Self.normalized($0.workspaceID)) }
+      .map { SessionRowKey(table: .workspaceTabs, id: $0.id) }
+    let paneKeys = panes.values.sorted { $0.id < $1.id }.filter { tabs[$0.workspaceTabID] == nil }
+      .map { SessionRowKey(table: .paneTabs, id: $0.id) }
+    let layoutKeys = layouts.keys.sorted().filter { tabs[$0] == nil }
+      .map { SessionRowKey(table: .layoutSnapshots, id: $0) }
+    return tabKeys + paneKeys + layoutKeys
+  }
+
+  /// Only what this batch broke counts: rows that were already inconsistent in `before` (the
+  /// restore accepts them with a warning) must not fail every later batch.
   private func inconsistency(comparedTo before: SessionRowMirror) -> SessionSnapshotReason? {
     let workspaceIDs = Set(workspaces.keys.map(Self.normalized))
-    guard workspaceIDs.contains(Self.baseID) else { return .baseWorkspaceMissing }
-    for tab in tabs.values.sorted(by: { $0.id < $1.id })
-    where !workspaceIDs.contains(Self.normalized(tab.workspaceID)) {
-      return .danglingRow(SessionRowKey(table: .workspaceTabs, id: tab.id))
-    }
-    for pane in panes.values.sorted(by: { $0.id < $1.id }) where tabs[pane.workspaceTabID] == nil {
-      return .danglingRow(SessionRowKey(table: .paneTabs, id: pane.id))
-    }
-    for id in layouts.keys.sorted() where tabs[id] == nil {
-      return .danglingRow(SessionRowKey(table: .layoutSnapshots, id: id))
+    let baseWasPresent = before.workspaces.keys.contains { Self.normalized($0) == Self.baseID }
+    if baseWasPresent && !workspaceIDs.contains(Self.baseID) { return .baseWorkspaceMissing }
+    let danglingBefore = Set(before.danglingKeys)
+    if let key = danglingKeys.first(where: { !danglingBefore.contains($0) }) {
+      return .danglingRow(key)
     }
     // A workspace that was already empty before this batch is not this batch's problem.
     let populated = Set(tabs.values.map { Self.normalized($0.workspaceID) })
@@ -278,6 +290,10 @@ extension SessionRowDelta {
       let oldTabs = before.orderedTabIDs(in: id)
       let newTabs = after.orderedTabIDs(in: id)
       return oldTabs.filter(newTabs.contains) != newTabs.filter(oldTabs.contains)
+    }
+    workspacesWithTabMembershipChange = newOrder.filter { id in
+      guard oldWorkspaces[id] != nil else { return false }
+      return Set(before.orderedTabIDs(in: id)) != Set(after.orderedTabIDs(in: id))
     }
     tabsChanged = after.tabRowIDs.filter { id in
       guard let old = before.tabRows(id), let new = after.tabRows(id) else { return true }
