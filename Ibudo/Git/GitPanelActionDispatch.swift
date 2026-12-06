@@ -100,8 +100,15 @@ func dispatchGitPanelActionIfAsync(
         result = initialResult
       }
       guard isCurrent() else { return }
-      if let result, runtime.workspaceServices.isLocal {
-        runtime.postDispatchObserver?(request, result)
+      if let result {
+        switch request.id.rawValue {
+        case "git.open_diff_pane", "git.open_commit_diff", "git.open_stash_diff":
+          GestureFailurePresenter.report(result)
+        default: break
+        }
+        if runtime.workspaceServices.isLocal {
+          runtime.postDispatchObserver?(request, result)
+        }
       }
       refresh()
       completion(result)

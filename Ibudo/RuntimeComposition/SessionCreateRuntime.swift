@@ -65,7 +65,7 @@ struct SessionCreator {
     await create(.workspace(name: name), in: nil, actionID: actionID, select: select)
   }
 
-  /// For callers that cannot wait: the creation goes on in the background and a refusal is logged.
+  /// For callers that cannot wait: the creation goes on in the background and reports a late refusal.
   func startCreateTab(
     from source: PaneContentID, in workspaceID: WorkspaceID, actionID: ActionID,
     select: @escaping Select
@@ -87,9 +87,9 @@ struct SessionCreator {
     guard sender() != nil else { return Self.unavailable("session_unavailable") }
     Task { @MainActor in
       if case .unavailable(let unavailable) = await run() {
-        Self.logger.notice(
-          "session_create.failed action=\(actionID.rawValue, privacy: .public) reason=\(unavailable.diagnosticCode ?? unavailable.reason, privacy: .public)"
-        )
+        let code = unavailable.diagnosticCode
+        Self.logger.notice("session_create.failed code=\(code, privacy: .public)")
+        GestureFailurePresenter.report(code)
       }
     }
     return .succeeded(ActionDispatchReceipt(actionID: actionID))

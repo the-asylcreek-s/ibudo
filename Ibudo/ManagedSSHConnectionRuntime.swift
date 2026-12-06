@@ -97,6 +97,7 @@ final class ManagedSSHConnectionRuntime {
       didConnect()
       return true
     } catch {
+      GestureFailurePresenter.report(TerminalLinkOpener.reason(error))
       return false
     }
   }

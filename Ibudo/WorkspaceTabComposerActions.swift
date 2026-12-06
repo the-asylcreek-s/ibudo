@@ -103,6 +103,7 @@ func openWorkspaceTabComposerSourceComment(
     result = composerRemoteOpenResult(
       runtime.filePreviewRuntimeStore.openCapturedComment?(location, context))
   }
+  reportComposerPreviewFailure(result)
   projection?.refresh()
   return result
 }
@@ -195,6 +196,15 @@ private func composerFilePreviewOpenRequest(_ file: LocalFileLocation) -> Action
   return ActionRequest(id: "file_preview.open", payload: payload)
 }
 
+@MainActor
+private func reportComposerPreviewFailure(_ result: ComposerActionUpdateResult) {
+  switch result {
+  case .unavailable(let refusal): GestureFailurePresenter.report(result: refusal.diagnosticCode)
+  case .failed(let failure): GestureFailurePresenter.report(result: failure.diagnostic.diagnosticCode)
+  default: break
+  }
+}
+
 private func composerFileOpenResult(_ result: ActionDispatchResult?) -> ComposerActionUpdateResult {
   switch result {
   case .succeeded: return .updated
@@ -274,10 +284,11 @@ struct ComposerDiffCommentOpen {
   let mayFocus: TerminalLinkOpener.FocusGuard
   let reveal: @MainActor (PaneContentID, ComposerSourceComment) -> Void
 
-  /// Returns at once: the caller has no use for the answer. A refusal goes to the log.
+  /// Returns at once and reports a late refusal.
   func start() {
     Task { @MainActor in
       if case .refused(let code) = await run() {
+        GestureFailurePresenter.report(code)
         TerminalLinkOpener.logFailure(
           pane: sourcePaneID ?? PaneContentID(tabID.rawValue), reason: code)
       }
@@ -437,6 +448,7 @@ extension ForwardedWorkspaceGraph {
     case .ssh(let comment):
       result = composerRemoteOpenResult(files.openSSHComment(comment, tabID: tabID))
     }
+    reportComposerPreviewFailure(result)
     refreshProjection()
     return result
   }

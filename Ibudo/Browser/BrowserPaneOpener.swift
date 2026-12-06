@@ -45,7 +45,7 @@ struct BrowserPaneOpener {
   }
 
   /// For callers that cannot wait: what can be checked at once is returned, and the open goes on in
-  /// the background. A refusal that comes later is logged.
+  /// the background. A refusal that comes later is reported.
   func start(
     url: URL?, profileID: BrowserProfileID, in tabID: WorkspaceTabID, from source: PaneContentID?,
     sshPaneID: PaneContentID? = nil
@@ -55,7 +55,10 @@ struct BrowserPaneOpener {
       return refusal.code
     case .success(let request):
       Task { @MainActor in
-        if let reason = await run(request) { failed(request.source, reason) }
+        if let code = await run(request) {
+          failed(request.source, code)
+          GestureFailurePresenter.report(code)
+        }
       }
       return nil
     }

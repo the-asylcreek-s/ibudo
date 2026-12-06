@@ -578,7 +578,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
         opener: device.opener()
       )
 
-    XCTAssertEqual(result, capturedSourceStaleResult())
+    XCTAssertEqual(result, capturedSourceStaleResult(code: "stash_not_found"))
     let request = try XCTUnwrap(device.requests.first)
     XCTAssertEqual(device.requests.count, 1)
     XCTAssertEqual(request.context.capturedSource, setup.source)
@@ -688,11 +688,11 @@ extension RuntimeLaunchBootstrapGitContextTests {
     )
   }
 
-  private func capturedSourceStaleResult() -> GitActionResult {
+  private func capturedSourceStaleResult(code: String = "git_captured_source_stale") -> GitActionResult {
     .unavailable(
       ActionUnavailable(
         reason: "The selected Git item is no longer current. Refresh and use the current row.",
-        diagnosticCode: "git_captured_source_stale"
+        diagnosticCode: code
       )
     )
   }
