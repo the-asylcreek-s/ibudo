@@ -1,7 +1,5 @@
 import AppKit
-import IbudoCommands
 import IbudoCore
-import IbudoPaneRuntime
 import IbudoServices
 import XCTest
 
@@ -35,7 +33,7 @@ extension LiveSessionLayoutTests {
     try await fixture.waitForWaits([1, 2])
 
     await fixture.transport.enqueueReply(.mutation("saved"))
-    fixture.dispatchRename("Edit after pane outage")
+    try fixture.queueLayoutChange("Edit after pane outage")
     try await eventually { fixture.writer.revision == "saved" }
     let submissions = await fixture.transport.submissions
     XCTAssertEqual(submissions.filter { $0.method == "replace" }.map(\.revision), ["peer"])
@@ -49,8 +47,7 @@ extension LiveSessionLayoutTests {
     await fixture.transport.enqueueReply(.mutation("saved"))
 
     // Deliver the status on the same actor turn, before the queued write can drain.
-    fixture.dispatchRename("Queued rename")
-    XCTAssertEqual(fixture.queuedTitle, "Queued rename")
+    try fixture.queueLayoutChange("Queued rename")
     reportStatus(.offline)
 
     try await fixture.writer.finishSaving()
@@ -58,9 +55,7 @@ extension LiveSessionLayoutTests {
     let writes = await fixture.transport.submissions.filter { $0.method == "replace" }
     XCTAssertEqual(writes.map(\.revision), ["initial"])
     let committed = try XCTUnwrap(writes.first?.snapshot)
-    let plan = try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
-      from: committed.storageRows, restoreOnStartup: .lastSession)
-    XCTAssertEqual(SessionViewStateRows.paneTitles(in: committed.storageRows)["pane-c"], "Queued rename")
+    XCTAssertTrue(committed.storageRows.workspaces.last?.payload.contains("Queued rename") == true)
   }
 
   private func forwardedTerminalFixture() async throws -> (Fixture, GhosttyTerminalRuntimeAdapter) {
@@ -87,8 +82,7 @@ extension LiveSessionLayoutTests {
       let peer = try renamedLayout(fixture.rows, "Host edit")
       // The host has newer rows, but the forwarded endpoint never changes or wakes the observer.
       await fixture.transport.enqueueReply(.layout("peer", peer, resetCounter: 0))
-      fixture.dispatchRename("Unsaved viewer edit")
-      XCTAssertEqual(fixture.queuedTitle, "Unsaved viewer edit")
+      try fixture.queueLayoutChange("Unsaved viewer edit")
 
       try await eventually {
         runtime.connectedGraph(for: serverID)?.workspaceStore.workspaces.last?.name == "Host edit"
@@ -98,7 +92,7 @@ extension LiveSessionLayoutTests {
       try await fixture.waitForWaits([1, 1])
 
       await fixture.transport.enqueueReply(.mutation("saved"))
-      fixture.dispatchRename("Edit after recovery")
+      try fixture.queueLayoutChange("Edit after recovery")
       try await eventually { graph.sessionWriter.revision == "saved" }
       let writes = await fixture.transport.submissions.filter { $0.method == "replace" }
       XCTAssertEqual(writes.map(\.revision), ["peer"])
@@ -119,35 +113,6 @@ extension LiveSessionLayoutTests {
 
     try await eventually {
       runtime.connectedGraph(for: serverID)?.workspaceStore.workspaces.last?.name == "While disconnected"
-    }
-  }
-
-  func testPaneTitleClearRetriesAgainstPeerLayout() async throws {
-    for forwarded in [false, true] {
-      let fixture = try await Fixture(forwarded: forwarded)
-      let paneID = PaneContentID("pane-a")
-      let target: [String: ActionPayload] = [
-        "workspace_tab_id": .string("tab-a"), "pane_id": .string(paneID.rawValue),
-      ]
-      var rename = target
-      rename["title"] = .string("Saved title")
-      await fixture.transport.enqueueReply(.mutation("named"))
-      fixture.dispatch(ActionRequest(id: "pane.rename", payload: rename))
-      try await eventually { fixture.writer.revision == "named" }
-
-      let peer = try fixture.peerStore()
-      _ = peer.selectedTabStore.renamePaneContent(paneID, in: "tab-a", title: "Peer title")
-      await fixture.transport.enqueueReply(.conflict)
-      await fixture.transport.enqueueReply(.layout("peer", try fixture.peerSnapshot(peer), resetCounter: 0))
-      await fixture.transport.enqueueReply(.mutation("cleared"))
-      fixture.dispatch(ActionRequest(id: "pane.clear_title", payload: target))
-      try await eventually { fixture.writer.revision == "cleared" }
-
-      let writes = await fixture.transport.submissions.filter { $0.method == "replace" }
-      XCTAssertEqual(writes.compactMap(\.revision), ["initial", "named", "peer"])
-      let committed = try XCTUnwrap(writes.last?.snapshot)
-      XCTAssertNil(SessionViewStateRows.paneTitles(in: committed.storageRows)[paneID])
-      try await fixture.stop()
     }
   }
 }

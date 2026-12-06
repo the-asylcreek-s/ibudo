@@ -458,8 +458,13 @@ extension RuntimeLaunchBootstrapTests {
     )
   }
 
-  func testPaneRenameAndClearUpdateStoreAndPlaceholderTitle() throws {
+  func testPaneRenameAndClearSendCommandsWithoutChangingTheSurface() async throws {
     let (runtime, surface) = try Self.runtimeWithSplitSurface()
+    let channel = recordPaneTitleCommands(on: runtime)
+    let context = runtime.currentActionContext(focusedWindowID: "window-1")
+    let blank = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "pane.rename", payload: ["title": .string("  ")]), context: context)
+    XCTAssertEqual(TitleOrderCase.diagnostic(of: blank), "invalid_pane_title")
 
     let renameResult = runtime.actionDispatcher.dispatch(
       ActionRequest(
@@ -470,17 +475,17 @@ extension RuntimeLaunchBootstrapTests {
           "title": .string("  server  "),
         ]
       ),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
+      context: context
     )
 
     XCTAssertEqual(renameResult, .succeeded(ActionDispatchReceipt(actionID: "pane.rename")))
-    XCTAssertEqual(
-      runtime.workspaceTabStore.selectedTab?.paneContents.first?.titleOverride, "server")
+    try await eventually { channel.sent.count == 1 }
+    XCTAssertNil(runtime.workspaceTabStore.selectedTab?.paneContents.first?.titleOverride)
     let renamedTabID = try XCTUnwrap(
       surface.controller.allTabIds.first {
         surface.placeholderItem(for: $0)?.id == "pane-1"
       })
-    XCTAssertEqual(surface.placeholderItem(for: renamedTabID)?.title, "server")
+    XCTAssertEqual(surface.placeholderItem(for: renamedTabID)?.title, "Terminal 1")
 
     let clearResult = runtime.actionDispatcher.dispatch(
       ActionRequest(
@@ -490,10 +495,15 @@ extension RuntimeLaunchBootstrapTests {
           "pane_id": .string("pane-1"),
         ]
       ),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
+      context: context
     )
 
     XCTAssertEqual(clearResult, .succeeded(ActionDispatchReceipt(actionID: "pane.clear_title")))
+    try await eventually { channel.sent.count == 2 }
+    XCTAssertEqual(channel.sent, [
+      .init(operation: "pane.rename", arguments: ["paneID": "pane-1", "title": "server"]),
+      .init(operation: "pane.clear_title", arguments: ["paneID": "pane-1"]),
+    ])
     XCTAssertNil(runtime.workspaceTabStore.selectedTab?.paneContents.first?.titleOverride)
     XCTAssertEqual(surface.placeholderItem(for: renamedTabID)?.title, "Terminal 1")
   }
@@ -533,7 +543,7 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertTrue(copied.isEmpty)
   }
 
-  func testPaneRenameMutatesSelectedWorkspaceOnly() throws {
+  func testPaneRenameTargetsSelectedWorkspace() async throws {
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: Self.migratedDatabase(),
@@ -545,6 +555,7 @@ extension RuntimeLaunchBootstrapTests {
     let hiddenStore = runtime.selectedWorkspaceTabStore
     _ = runtime.workspaceStore.createWorkspace(name: "Feature")
     let selectedStore = runtime.selectedWorkspaceTabStore
+    let channel = recordPaneTitleCommands(on: runtime)
 
     let result = runtime.actionDispatcher.dispatch(
       ActionRequest(
@@ -560,80 +571,9 @@ extension RuntimeLaunchBootstrapTests {
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.rename")))
     XCTAssertNil(hiddenStore.tabs.first?.paneContents.first?.titleOverride)
-    XCTAssertEqual(selectedStore.tabs.first?.paneContents.first?.titleOverride, "feature terminal")
-  }
-
-  func testPaneRenameAndClearAfterProgramTitleUpdateVisibleTabAndRegistryPresentation() throws {
-    let adapter = RecordingRuntimeMetadataTerminalAdapter()
-    let scheduler = TerminalMetadataTestScheduler()
-    var projection: WorkspaceTabActionContextProjection?
-    let runtime = try RuntimeLaunchBootstrap.runtime(
-      configuration: nil,
-      database: Self.migratedDatabase(),
-      runtimeTraceRecorder: Self.testTraceRecorder(),
-      copyToPasteboard: { _ in },
-      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
-      terminalRuntimeAdapterFactory: { _, _, _ in adapter },
-      terminalMetadataScheduler: scheduler,
-      terminalMetadataVisiblePaneSync: { workspaceTabID, paneContent in
-        projection?.bonsplitSurface(for: workspaceTabID)?.updatePaneContent(paneContent)
-      }
-    )
-    projection = WorkspaceTabActionContextProjection(
-      workspaceTabStore: runtime.workspaceTabStore,
-      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
-    )
-    let surface = try XCTUnwrap(projection?.selectedBonsplitSurface())
-    let tabID = try XCTUnwrap(surface.controller.allTabIds.first)
-    adapter.emitMetadata("pane-1", .title("vim"))
-    scheduler.run()
-
-    let renameResult = runtime.actionDispatcher.dispatch(
-      ActionRequest(
-        id: "pane.rename",
-        payload: [
-          "workspace_tab_id": .string("tab-1"),
-          "pane_id": .string("pane-1"),
-          "title": .string("server"),
-        ]
-      ),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
-
-    XCTAssertEqual(renameResult, .succeeded(ActionDispatchReceipt(actionID: "pane.rename")))
-    XCTAssertEqual(surface.placeholderItem(for: tabID)?.title, "server")
-    XCTAssertEqual(surface.controller.tab(tabID)?.title, "server")
-    XCTAssertEqual(
-      runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-1")?.titleSource,
-      .userOverride
-    )
-    XCTAssertEqual(
-      runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-1")?.hasUserTitleOverride,
-      true
-    )
-
-    let clearResult = runtime.actionDispatcher.dispatch(
-      ActionRequest(
-        id: "pane.clear_title",
-        payload: [
-          "workspace_tab_id": .string("tab-1"),
-          "pane_id": .string("pane-1"),
-        ]
-      ),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
-
-    XCTAssertEqual(clearResult, .succeeded(ActionDispatchReceipt(actionID: "pane.clear_title")))
-    XCTAssertEqual(surface.placeholderItem(for: tabID)?.title, "vim")
-    XCTAssertEqual(surface.controller.tab(tabID)?.title, "vim")
-    XCTAssertEqual(
-      runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-1")?.titleSource,
-      .program
-    )
-    XCTAssertEqual(
-      runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-1")?.hasUserTitleOverride,
-      false
-    )
+    XCTAssertNil(selectedStore.tabs.first?.paneContents.first?.titleOverride)
+    try await eventually { channel.sent.count == 1 }
+    XCTAssertEqual(channel.sent.first?.arguments["paneID"], "pane-2")
   }
 
   private static func paneClosePrompt(

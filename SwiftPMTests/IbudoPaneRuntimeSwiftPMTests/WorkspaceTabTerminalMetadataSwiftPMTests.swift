@@ -106,7 +106,9 @@ struct WorkspaceTabTerminalMetadataSwiftPMTests {
       defaultTerminalCWD: "/repo"
     )
 
-    expectEqual(store.renamePaneContent("pane-1", in: "tab-1", title: "server"), .renamed("pane-1"))
+    var tab = store.tabs[0]
+    tab.paneContents[0].titleOverride = "server"
+    store.installRestoredTabs([tab], savedTerminalDirectories: [:], savedWorkspaceTabTitles: [:])
     #expect(
       store.recordTerminalProgramTitle(
         "vim",
@@ -120,7 +122,9 @@ struct WorkspaceTabTerminalMetadataSwiftPMTests {
     expectEqual(pane.terminalContext?.titleMetadata.lastReportedTitle, "vim")
     expectEqual(pane.terminalContext?.titleMetadata.lastAcceptedAt, Date(timeIntervalSince1970: 10))
 
-    expectEqual(store.clearPaneContentTitle("pane-1", in: "tab-1"), .cleared("pane-1"))
+    tab = store.tabs[0]
+    tab.paneContents[0].titleOverride = nil
+    store.installRestoredTabs([tab], savedTerminalDirectories: [:], savedWorkspaceTabTitles: [:])
     expectEqual(store.tabs[0].paneContents[0].effectiveTitle, "vim")
   }
 

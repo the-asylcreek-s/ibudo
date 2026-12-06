@@ -151,7 +151,6 @@ extension IbudoRuntime {
           rows, in: workspaceStore, projection: projection, terminalRegistry: terminalRuntimeRegistry,
           defaultTerminalCWD: defaultTerminalCWD, isGraphActive: remoteServers.activeGraph == nil,
           savedTerminalDirectories: sessionPersistenceCoordinator?.savedTerminalDirectories ?? [:],
-          savedPaneTitles: sessionPersistenceCoordinator?.savedPaneTitles ?? [:],
           savedWorkspaceTabTitles: sessionPersistenceCoordinator?.savedWorkspaceTabTitles ?? [:])
         didChangePanes(removed: installed.removedPanes, inserted: installed.insertedPanes)
         terminalRuntimeBootstrap.managedSSHRuntime?.rowsChanged()

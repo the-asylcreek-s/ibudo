@@ -757,6 +757,7 @@ targets:
           - SessionStreamObserverTests.swift
           - SessionStreamObserverRevealTests.swift
           - SessionTitleOrderCommandTests.swift
+          - SessionPaneTitleCommandTests.swift
           - FilePreviewOpenTests.swift
           - PaneCreateServer.swift
           - PaneCreationTests.swift
@@ -1119,6 +1120,7 @@ targets:
       - IbudoTests/SessionStreamObserverTests.swift
       - IbudoTests/SessionStreamObserverRevealTests.swift
       - IbudoTests/SessionTitleOrderCommandTests.swift
+      - IbudoTests/SessionPaneTitleCommandTests.swift
       - IbudoTests/FilePreviewOpenTests.swift
       - IbudoTests/PaneCreateServer.swift
       - IbudoTests/PaneCreationTests.swift

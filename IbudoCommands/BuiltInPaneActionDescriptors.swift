@@ -304,6 +304,7 @@ extension BuiltInActions {
         payloadSchema: paneRenamePayloadSchema,
         sideEffects: [.mutatesSession],
         availability: actions.renameAvailability,
+        asyncHandler: actions.renameAsync,
         handler: actions.rename
       ),
       descriptor(
@@ -314,6 +315,7 @@ extension BuiltInActions {
         payloadSchema: optionalPaneTargetPayloadSchema,
         sideEffects: [.mutatesSession],
         availability: actions.clearTitleAvailability,
+        asyncHandler: actions.clearTitleAsync,
         handler: actions.clearTitle
       ),
     ]

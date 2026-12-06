@@ -8,6 +8,8 @@ import os
 /// session stream and updates the store, so no handler changes the store itself. The owner Mac and
 /// a viewer use the same sender, built from the commands channel of their stream.
 enum TitleOrderCommand: Equatable {
+  case renamePane(PaneContentID, title: String)
+  case clearPaneTitle(PaneContentID)
   case renameTab(WorkspaceTabID, title: String)
   case clearTabTitle(WorkspaceTabID)
   case reorderTab(WorkspaceTabID, before: WorkspaceTabID?)
@@ -35,6 +37,8 @@ extension TitleOrderCommand {
     guard let commands else { return nil }
     return { command in
       switch command {
+      case .renamePane(let paneID, let title): try await commands.renamePane(paneID.rawValue, title: title)
+      case .clearPaneTitle(let paneID): try await commands.clearPaneTitle(paneID.rawValue)
       case .renameTab(let tabID, let title): try await commands.renameTab(tabID.rawValue, title: title)
       case .clearTabTitle(let tabID): try await commands.clearTabTitle(tabID.rawValue)
       case .reorderTab(let tabID, let before):

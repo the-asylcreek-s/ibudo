@@ -546,9 +546,7 @@ final class ForwardedWorkspaceGraph {
       workspaceTabID: tabID, layoutState: tab.layoutState, paneContents: tab.paneContents,
       reservePane: {
         store.reservePlaceholderPaneIdentity(
-          for: tabID, inheritingFrom: $0,
-          paneID: SessionPersistenceCoordinator.replayID("new_pane_id").map { PaneContentID($0) },
-          slotID: SessionPersistenceCoordinator.replayID("new_slot_id").map { PaneSlotID($0) })
+          for: tabID, inheritingFrom: $0)
       },
       applySnapshot: { [weak self] snapshot, pane in
         guard let self, sessionPersistenceCoordinator.acceptsStructuralActions else {

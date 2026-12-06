@@ -24,9 +24,11 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
     XCTAssertEqual(surface.controller.tabs(inPane: paneID).first?.title, "invoice.pdf")
     XCTAssertEqual(surface.controller.tabs(inPane: paneID).first?.leadingBadge, "book")
     XCTAssertEqual(surface.controller.tabs(inPane: paneID).first?.icon, "doc.text")
-    surface.updatePaneContentTitle(paneContentID: "pane-1", titleOverride: "Receipt")
+    content.titleOverride = "Receipt"
+    surface.updatePaneContent(content)
     XCTAssertEqual(surface.controller.tabs(inPane: paneID).first?.title, "Receipt")
     XCTAssertEqual(surface.controller.tabs(inPane: paneID).first?.leadingBadge, "book")
+    content.titleOverride = nil
     content.filePreviewContext = .init(
       location: try LocalFileLocation(path: "/documents/invoice.pdf"))
     surface.updatePaneContent(content)
@@ -54,11 +56,13 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
     XCTAssertEqual(tab.tooltip, "mini\n/srv/project")
     if case .profile(let profileID, _, _) = identity { XCTAssertEqual(requestedProfile, profileID) }
     XCTAssertEqual(BonsplitWorkspaceTabSurface.diffConnectionLabel(for: context), "Captured server")
-    surface.updatePaneContentTitle(paneContentID: "pane-1", titleOverride: "My review")
+    content.titleOverride = "My review"
+    surface.updatePaneContent(content)
     tab = try XCTUnwrap(surface.controller.tabs(inPane: paneID).first)
     XCTAssertEqual(tab.title, "My review")
     XCTAssertTrue(tab.hasCustomTitle)
     XCTAssertEqual(tab.leadingBadge, "mini")
+    content.titleOverride = nil
     content.diffContext = DiffPaneContext(repoRoot: "/local/project", sourceWorkspaceID: "workspace",
       sourceWorkspaceTabID: "tab", sourcePaneContentID: "local")
     surface.updatePaneContent(content)

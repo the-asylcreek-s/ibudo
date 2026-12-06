@@ -521,7 +521,6 @@ final class IbudoRuntime {
     )
     terminalReference.bind(to: self)
     workspacePaneRuntimeCoordinator.onSelectedWorkspaceChanged = { [weak self] in
-      guard !SessionPersistenceCoordinator.isReplayingAction else { return }
       self?.focusSelectedLocalWorkspacePane()
     }
     remoteServers.prepareUploadPicker = { [weak self] graph, request, context in

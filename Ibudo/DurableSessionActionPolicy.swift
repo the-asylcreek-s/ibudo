@@ -15,8 +15,6 @@ struct DurableSessionActionPolicy {
     "workspace_tab.toggle_activity_sidebar",
     "workspace_tab.show_activity_sidebar",
     "workspace_tab.toggle_ssh_sidebar", "workspace_tab.toggle_ports_sidebar",
-    "pane.rename",
-    "pane.clear_title",
     "pane.focus",
     "pane.focus_in_slot",
     "pane.focus_left",

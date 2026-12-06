@@ -470,6 +470,25 @@ enum SessionRestoreFixture {
     return rows
   }
 
+  static func settingPaneTitle(
+    _ title: String?, paneID: PaneContentID, in rows: SessionRowSnapshot
+  ) throws -> SessionRowSnapshot {
+    var rows = rows
+    guard let index = rows.paneTabs.firstIndex(where: { $0.id == paneID.rawValue }),
+      var object = try JSONSerialization.jsonObject(
+        with: Data(rows.paneTabs[index].payload.utf8)) as? [String: Any]
+    else { throw CocoaError(.coderInvalidValue) }
+    object["titleOverride"] = title
+    let old = rows.paneTabs[index]
+    rows.paneTabs[index] = SessionPaneTabRow(
+      id: old.id, workspaceTabID: old.workspaceTabID, position: old.position, kind: old.kind,
+      payload: String(
+        decoding: try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
+        as: UTF8.self),
+      updatedAt: old.updatedAt)
+    return rows
+  }
+
   static func json<T: Encodable>(_ value: T) throws -> String {
     let data = try JSONEncoder().encode(value)
     return String(decoding: data, as: UTF8.self)

@@ -214,87 +214,6 @@ extension PaneActionHandlers {
     }
   }
 
-  static func dispatchRename(
-    request: ActionRequest,
-    target: PaneActionTarget,
-    store: WorkspaceTabStore,
-    terminalRuntimeRegistry: TerminalRuntimeRegistry?,
-    surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
-  ) -> ActionDispatchResult {
-    guard let tabID = target.tabID else {
-      return paneUnavailable(
-        reason: "No workspace tab is available.", diagnosticCode: "missing_workspace_tab")
-    }
-    guard let paneID = target.paneID else {
-      return paneUnavailable(
-        reason: "No focused pane is available.", diagnosticCode: "missing_focused_pane")
-    }
-    guard
-      let title = payloadString("title", in: request)?.trimmingCharacters(
-        in: .whitespacesAndNewlines)
-    else {
-      return paneUnavailable(reason: "Missing pane title.", diagnosticCode: "missing_pane_title")
-    }
-    guard !title.isEmpty else {
-      return paneUnavailable(
-        reason: "Pane title cannot be empty.", diagnosticCode: "invalid_pane_title")
-    }
-
-    switch store.renamePaneContent(paneID, in: tabID, title: title) {
-    case .renamed, .cleared:
-      surfaceForTab(tabID)?.updatePaneContentTitle(paneContentID: paneID, titleOverride: title)
-      refreshPanePresentation(
-        paneID,
-        store: store,
-        terminalRuntimeRegistry: terminalRuntimeRegistry
-      )
-      return succeeded("pane.rename")
-    case .invalidTitle:
-      return paneUnavailable(
-        reason: "Pane title cannot be empty.", diagnosticCode: "invalid_pane_title")
-    case .tabNotFound:
-      return paneUnavailable(
-        reason: "Workspace tab was not found.", diagnosticCode: "workspace_tab_not_found")
-    case .paneNotFound:
-      return paneUnavailable(reason: "Pane was not found.", diagnosticCode: "pane_not_found")
-    }
-  }
-
-  static func dispatchClearTitle(
-    target: PaneActionTarget,
-    store: WorkspaceTabStore,
-    terminalRuntimeRegistry: TerminalRuntimeRegistry?,
-    surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
-  ) -> ActionDispatchResult {
-    guard let tabID = target.tabID else {
-      return paneUnavailable(
-        reason: "No workspace tab is available.", diagnosticCode: "missing_workspace_tab")
-    }
-    guard let paneID = target.paneID else {
-      return paneUnavailable(
-        reason: "No focused pane is available.", diagnosticCode: "missing_focused_pane")
-    }
-
-    switch store.clearPaneContentTitle(paneID, in: tabID) {
-    case .cleared, .renamed:
-      surfaceForTab(tabID)?.updatePaneContentTitle(paneContentID: paneID, titleOverride: nil)
-      refreshPanePresentation(
-        paneID,
-        store: store,
-        terminalRuntimeRegistry: terminalRuntimeRegistry
-      )
-      return succeeded("pane.clear_title")
-    case .invalidTitle:
-      return paneUnavailable(
-        reason: "Pane title cannot be empty.", diagnosticCode: "invalid_pane_title")
-    case .tabNotFound:
-      return paneUnavailable(
-        reason: "Workspace tab was not found.", diagnosticCode: "workspace_tab_not_found")
-    case .paneNotFound:
-      return paneUnavailable(reason: "Pane was not found.", diagnosticCode: "pane_not_found")
-    }
-  }
-
   static func copyToGeneralPasteboard(_ text: String) -> Bool {
     NSPasteboard.general.clearContents()
     return NSPasteboard.general.setString(text, forType: .string)
@@ -316,21 +235,6 @@ extension PaneActionHandlers {
         reason: "Could not copy the pane ID.", diagnosticCode: "pane_copy_id_failed")
     }
     return succeeded("pane.copy_id")
-  }
-
-  private static func refreshPanePresentation(
-    _ paneID: PaneContentID,
-    store: WorkspaceTabStore,
-    terminalRuntimeRegistry: TerminalRuntimeRegistry?
-  ) {
-    guard let location = store.terminalPaneLocation(for: paneID) else {
-      return
-    }
-    terminalRuntimeRegistry?.updatePanePresentation(
-      for: paneID,
-      titleSource: location.titleSource,
-      hasUserTitleOverride: location.hasUserTitleOverride
-    )
   }
 
   static func dispatchToggleMaximize(

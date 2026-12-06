@@ -86,15 +86,6 @@ struct SessionPersistenceWriteSnapshot {
 
 @MainActor
 final class SessionPersistenceCoordinator {
-  @TaskLocal private static var replayRequest: ActionRequest?
-  var onLayoutRetryRefused: ((String) -> Void)?
-
-  static var isReplayingAction: Bool { replayRequest != nil }
-  static func replayID(_ key: String) -> String? {
-    if case .string(let id)? = replayRequest?.payload[key] { return id }
-    return nil
-  }
-
   private let sessionStore: SessionPersistenceStore?
   let serverSessionPersistence: ServerSessionPersistence?
   private let writeSnapshotProvider: @MainActor () -> SessionPersistenceWriteSnapshot
@@ -220,103 +211,11 @@ final class SessionPersistenceCoordinator {
       return
     }
     let reason = request.id.rawValue
-    var retry: ServerSessionPersistence.Retry?
-    if SessionLayoutActionReplay.editsTitle(receipt.actionID) {
-      // Dispatches outside the layout recorder can still save surviving titles.
-      retry = .init(shouldPerform: { _, _ in true }, perform: { [weak self] in
-        guard let snapshot = self?.captureSnapshot(reason: reason) else { throw CancellationError() }
-        return snapshot
-      })
-    }
-    switch writeDurableReplacement(reason: reason, retry: retry) {
+    switch writeDurableReplacement(reason: reason) {
     case .wroteReplacement:
       cancelPendingDebouncedWrite(supersededBy: request.id.rawValue)
     case .skippedNonBaseSnapshot, .skipped:
       break
-    }
-  }
-
-  func replaysLayoutAction(_ id: ActionID) -> Bool {
-    serverSessionPersistence?.canReplayActions == true
-      && SessionLayoutActionReplay.supports(id)
-  }
-
-  func dispatchLayoutAction(
-    _ request: ActionRequest, context: ActionContextSnapshot,
-    onComplete: ((ActionDispatchResult, Bool) -> Void)? = nil,
-    perform: @escaping @MainActor (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
-  ) -> ActionDispatchResult {
-    let record = layoutActionRecorder(request, context: context, onComplete: onComplete, replay: perform)
-    let result = withActionMediatedObservationSuppression(for: request) { perform(request, context) }
-    record(result)
-    return result
-  }
-
-  func layoutActionRecorder(
-    _ request: ActionRequest, context: ActionContextSnapshot,
-    onComplete: ((ActionDispatchResult, Bool) -> Void)? = nil,
-    replay perform: @escaping @MainActor (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
-  ) -> (ActionDispatchResult) -> Void {
-    let workspaceStore = writeSnapshotProvider().workspaceStore
-    let targetedRequest = SessionLayoutActionReplay.pinTitleTarget(request, context: context, store: workspaceStore)
-    return { [weak self] result in
-      guard let self, case .succeeded = result,
-        let snapshot = captureSnapshot(reason: request.id.rawValue)
-      else {
-        onComplete?(result, false)
-        return
-      }
-      var dispatchContext: ActionContextSnapshot? = context
-      let retry = ServerSessionPersistence.Retry(shouldPerform: { _, installedRows in
-        if SessionLayoutActionReplay.editsTitle(request.id) {
-          dispatchContext = try SessionLayoutActionReplay.titleReplayContext(
-            targetedRequest, context: context, store: workspaceStore, installedRows: installedRows)
-        }
-        return true
-      }, perform: { [weak self] in
-        guard let self else { throw CancellationError() }
-        guard let dispatchContext else {
-          guard let snapshot = captureSnapshot(reason: request.id.rawValue) else { throw CancellationError() }
-          return snapshot
-        }
-        let replay = Self.$replayRequest.withValue(request) {
-          withActionMediatedObservationSuppression(for: targetedRequest) {
-            perform(targetedRequest, dispatchContext)
-          }
-        }
-        switch replay {
-        case .succeeded:
-          guard let snapshot = captureSnapshot(reason: request.id.rawValue) else { throw CancellationError() }
-          cancelPendingDebouncedWrite(supersededBy: request.id.rawValue)
-          return snapshot
-        case .unavailable(let reason):
-          throw ServerServiceError.remote(code: "session_retry_refused", message: reason.reason)
-        case .failed(let error):
-          throw ServerServiceError.remote(code: "session_retry_refused", message: error.message)
-        case .requiresConfirmation:
-          throw ServerServiceError.remote(
-            code: "session_retry_refused", message: "The layout changed. Confirm the edit again.")
-        }
-      })
-      let saved = write(reason: request.id.rawValue, snapshot: snapshot, retry: retry, complete: { [weak self] writeResult in
-        switch writeResult {
-        case .success:
-          onComplete?(result, true)
-        case .failure: onComplete?(result, false)
-        }
-        guard case .failure(ServerServiceError.remote(let code, let message)) = writeResult,
-          ["session_conflict", "session_retry_refused"].contains(code)
-        else { return }
-        self?.onLayoutRetryRefused?(message)
-        guard !LocalTerminalServer.isRunningUnderXCTest else { return }
-        Task { await ImagePasteNotificationService.shared.notifyCloseFailure(message: message) }
-      })
-      if saved {
-        // Direct callers awaiting completion do not report the dispatch again.
-        if onComplete == nil { suppressNextSessionMutationWrite(actionID: request.id) }
-        cancelPendingDebouncedWrite(supersededBy: request.id.rawValue)
-      }
-      if serverSessionPersistence == nil { onComplete?(result, saved) }
     }
   }
 
@@ -417,10 +316,6 @@ final class SessionPersistenceCoordinator {
 
   var savedTerminalDirectories: [PaneContentID: String] {
     serverSessionPersistence?.savedTerminalDirectories ?? [:]
-  }
-
-  var savedPaneTitles: [PaneContentID: String] {
-    serverSessionPersistence?.savedPaneTitles ?? [:]
   }
 
   var savedWorkspaceTabTitles: [WorkspaceTabID: String] {
@@ -591,7 +486,7 @@ final class SessionPersistenceCoordinator {
 
   @discardableResult
   private func writeDurableReplacement(
-    reason: String, retry: ServerSessionPersistence.Retry? = nil
+    reason: String
   ) -> DurableReplacementWriteResult {
     guard !layoutUnsaved else { return .skipped }
     guard !applyingRestore else {
@@ -611,7 +506,7 @@ final class SessionPersistenceCoordinator {
     {
       return .skipped
     }
-    guard write(reason: reason, snapshot: rowSnapshot, retry: retry) else {
+    guard write(reason: reason, snapshot: rowSnapshot) else {
       return .skipped
     }
     finishStartupPreservation()
@@ -682,12 +577,11 @@ final class SessionPersistenceCoordinator {
   @discardableResult
   private func write(
     reason: String, snapshot: SessionRowSnapshot,
-    retry: ServerSessionPersistence.Retry? = nil,
     complete: (@MainActor (Result<Void, Error>) -> Void)? = nil
   ) -> Bool {
     let startedAt = Date()
     if let serverSessionPersistence {
-      return serverSessionPersistence.enqueue(snapshot, retry: retry) { [weak self] result in
+      return serverSessionPersistence.enqueue(snapshot) { [weak self] result in
         switch result {
         case .success:
           self?.traceWriteSuccess(reason: reason, snapshot: snapshot, startedAt: startedAt)

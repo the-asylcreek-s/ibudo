@@ -20,7 +20,6 @@ extension ForwardedWorkspaceGraph {
           rows, in: workspaceStore, projection: projection, terminalRegistry: terminalRuntimeRegistry,
           defaultTerminalCWD: handshake.info.home, isGraphActive: isDisplayed,
           savedTerminalDirectories: sessionPersistenceCoordinator.savedTerminalDirectories,
-          savedPaneTitles: sessionPersistenceCoordinator.savedPaneTitles,
           savedWorkspaceTabTitles: sessionPersistenceCoordinator.savedWorkspaceTabTitles)
         didChangePanes(removed: installed.removedPanes, inserted: installed.insertedPanes)
         terminalBootstrap.managedSSHRuntime?.rowsChanged()

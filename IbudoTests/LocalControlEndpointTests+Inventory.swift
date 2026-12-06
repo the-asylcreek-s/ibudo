@@ -435,6 +435,7 @@ extension LocalControlEndpointTests {
     XCTAssertNotEqual(paneHandle, address["pane"] as? String)
     XCTAssertEqual(paneHandles["workspace_tab"], .string(tabHandle))
 
+    let channel = recordPaneTitleCommands(on: runtime)
     address["pane"] = paneHandle
     let afterSplit = try await call(["kind": "layout.get"], address: ["workspace_tab": tabHandle])
     address["context_generation"] = try Self.wireGeneration(afterSplit)
@@ -443,9 +444,13 @@ extension LocalControlEndpointTests {
       address: address
     )
     XCTAssertEqual(rename.target?["pane"], paneHandle)
+    XCTAssertEqual(channel.sent, [
+      .init(operation: "pane.rename", arguments: [
+        "paneID": String(paneHandle.dropFirst("pane:".count)), "title": "Split target",
+      ]),
+    ])
     let tab = try XCTUnwrap(hidden.tabStore.tabs.first { $0.id == tabID })
-    let renamed = try XCTUnwrap(tab.paneContents.first { $0.titleOverride == "Split target" })
-    XCTAssertEqual(LocalControlHandle.pane(renamed.id.rawValue).rawValue, paneHandle)
+    XCTAssertFalse(tab.paneContents.contains { $0.titleOverride == "Split target" })
   }
 
   private static func wireString(_ value: LocalControlJSONValue?) throws -> String {

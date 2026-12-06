@@ -5,45 +5,6 @@ import Testing
 
 @MainActor
 struct PaneOperationSwiftPMTests {
-  @Test func testRenamePaneStoresTrimmedTitleOverride() {
-    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
-    let tabID = store.selectedTabID
-    let paneID = store.selectedTab!.focusState.selectedPaneContentID!
-
-    let result = store.renamePaneContent(paneID, in: tabID, title: "  server  ")
-
-    expectEqual(result, .renamed(paneID))
-    let pane = store.tabs.first { $0.id == tabID }!.paneContents.first { $0.id == paneID }!
-    expectEqual(pane.titleOverride, "server")
-    expectEqual(pane.effectiveTitle, "server")
-  }
-
-  @Test func testRenamePaneRejectsEmptyTitle() {
-    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
-    let tabID = store.selectedTabID
-    let paneID = store.selectedTab!.focusState.selectedPaneContentID!
-
-    let result = store.renamePaneContent(paneID, in: tabID, title: "   ")
-
-    expectEqual(result, .invalidTitle)
-    let pane = store.tabs.first { $0.id == tabID }!.paneContents.first { $0.id == paneID }!
-    #expect(pane.titleOverride == nil)
-  }
-
-  @Test func testClearPaneTitleRemovesOnlyOverride() {
-    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
-    let tabID = store.selectedTabID
-    let paneID = store.selectedTab!.focusState.selectedPaneContentID!
-    _ = store.renamePaneContent(paneID, in: tabID, title: "server")
-
-    let result = store.clearPaneContentTitle(paneID, in: tabID)
-
-    expectEqual(result, .cleared(paneID))
-    let pane = store.tabs.first { $0.id == tabID }!.paneContents.first { $0.id == paneID }!
-    #expect(pane.titleOverride == nil)
-    expectEqual(pane.effectiveTitle, "Terminal 1")
-  }
-
   @Test func testMaximizePaneIsSessionOnlyTabState() {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
     let tabID = store.selectedTabID

@@ -1,6 +1,11 @@
 import Foundation
 
 extension ServerSessionCommands {
+  private struct PaneArguments: Encodable, Sendable {
+    let paneID: String
+    var title: String?
+  }
+
   private struct TabArguments: Encodable, Sendable {
     let workspaceTabID: String
     var title: String?
@@ -10,6 +15,14 @@ extension ServerSessionCommands {
   private struct WorkspaceArguments: Encodable, Sendable {
     let workspaceID: String
     let name: String
+  }
+
+  public func renamePane(_ paneID: String, title: String) async throws {
+    _ = try await command("pane.rename", arguments: PaneArguments(paneID: paneID, title: title))
+  }
+
+  public func clearPaneTitle(_ paneID: String) async throws {
+    _ = try await command("pane.clear_title", arguments: PaneArguments(paneID: paneID))
   }
 
   public func renameTab(_ tabID: String, title: String) async throws {

@@ -23,7 +23,6 @@ extension ForwardedPaneOwnershipTests {
       let async = try await stream.graph.dispatchAsync(useCase.request)
       XCTAssertEqual(async, .succeeded(ActionDispatchReceipt(actionID: useCase.request.id)))
       XCTAssertEqual(channel.sent.count, expected.count)
-      XCTAssertFalse(stream.graph.sessionPersistenceCoordinator.replaysLayoutAction(useCase.request.id))
     }
     XCTAssertEqual(channel.sent, expected)
     XCTAssertEqual(TitleOrderCase.shape(of: stream.graph.workspaceStore), before)

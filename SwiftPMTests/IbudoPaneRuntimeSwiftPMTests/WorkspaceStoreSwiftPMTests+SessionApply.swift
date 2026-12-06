@@ -323,7 +323,7 @@ extension WorkspaceStoreSwiftPMTests {
       fallbackTitle: "Prod")
     tabStore.installRestoredTabs(
       [layoutTab("tab-1", slots: [("slot-1", [sameGenPane], "pane-ssh")], focus: "pane-ssh")],
-      savedTerminalDirectories: [:], savedPaneTitles: [:], savedWorkspaceTabTitles: [:])
+      savedTerminalDirectories: [:], savedWorkspaceTabTitles: [:])
     let kept = try #require(tabStore.tabs[0].paneContents[0].sshTerminalContext)
     #expect(kept.startupProgress == stoppedProgress)
     #expect(kept.reportedRemoteCWD == reportedCWD)
@@ -340,7 +340,7 @@ extension WorkspaceStoreSwiftPMTests {
       fallbackTitle: "Prod")
     tabStore.installRestoredTabs(
       [layoutTab("tab-1", slots: [("slot-1", [nextGenPane], "pane-ssh")], focus: "pane-ssh")],
-      savedTerminalDirectories: [:], savedPaneTitles: [:], savedWorkspaceTabTitles: [:])
+      savedTerminalDirectories: [:], savedWorkspaceTabTitles: [:])
     let reset = try #require(tabStore.tabs[0].paneContents[0].sshTerminalContext)
     #expect(reset.startupProgress == nil)
     #expect(reset.reportedRemoteCWD == nil)

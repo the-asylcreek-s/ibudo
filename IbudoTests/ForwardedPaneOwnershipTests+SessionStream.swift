@@ -52,6 +52,10 @@ final class ViewerStream {
     try await eventually { self.mirrorSequence == 1 }
   }
 
+  func send(_ event: ServerSessionEvent) {
+    sources.continuations[0].yield(event)
+  }
+
   /// Sends what the peer changed since the last send and waits until the graph applied it.
   func sendPeerChange(
     reveal: ServerSessionEvent.Reveal? = nil,
