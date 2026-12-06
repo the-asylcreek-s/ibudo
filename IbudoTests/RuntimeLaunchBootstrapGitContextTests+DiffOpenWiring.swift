@@ -53,7 +53,14 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let owner = try await makeDiffOwner()
     let source = try XCTUnwrap(owner.runtime.currentActionContext().selectedPane?.id)
 
-    dispatch("git.open_diff_pane", in: owner.runtime)
+    // The Git panel row's own path, which awaits the open.
+    let sent = dispatchGitPanelActionIfAsync(
+      ActionRequest(id: "git.open_diff_pane"), context: owner.runtime.currentActionContext(),
+      runtime: owner.runtime,
+      tracing: ActionDispatchTraceContext(runtimeTraceRecorder: owner.runtime.runtimeTraceRecorder))
+    guard case .succeeded = sent else {
+      return XCTFail("Expected the row to take the async path, got \(String(describing: sent))")
+    }
     try await waitForPaneArrival { owner.diffIsSelected }
 
     XCTAssertEqual(owner.server.diffReceived.count, 1)
