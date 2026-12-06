@@ -102,8 +102,7 @@ public final class ServerSessionCommands: Sendable {
     var sentOn: Attachment?
     for attempt in 0..<2 {
       let attachment = try await attachment(
-        after: sentOn?.generation, until: attempt == 0 ? firstDeadline : deadline,
-        turn: attempt == 0 ? turn : nil)
+        after: sentOn?.generation, until: attempt == 0 ? firstDeadline : deadline, turn: turn)
       if let sentOn, sentOn.identity != attachment.identity { throw ServerServiceError.staleIdentity }
       sentOn = attachment
       let remaining = min(timeout, deadline - now())
@@ -119,16 +118,16 @@ public final class ServerSessionCommands: Sendable {
     throw ServerServiceError.disconnected
   }
 
-  /// Polls: a command waits for a reconnect only while the stream is between connections. With a
-  /// `turn` it also waits for the commands issued before it, so several that waited out the same
-  /// reconnect reach the server in the order the user made them. A resend has no turn.
+  /// Polls: a command waits for a reconnect only while the stream is between connections. Until
+  /// its request has been written once it also waits for the commands issued before it, so
+  /// several that waited out the same reconnect reach the server in the order the user made them.
   private func attachment(
-    after generation: Int?, until deadline: ContinuousClock.Instant, turn: Int?
+    after generation: Int?, until deadline: ContinuousClock.Instant, turn: Int
   ) async throws -> Attachment {
     while true {
       try Task.checkCancellation()
       let (current, closed, isNext) = state.withLock {
-        ($0.attachment, $0.closed, turn == nil || $0.turns.min() == turn)
+        ($0.attachment, $0.closed, !$0.turns.contains(turn) || $0.turns.min() == turn)
       }
       if closed { throw ServerServiceError.disconnected }
       let remaining = deadline - now()
@@ -142,7 +141,7 @@ public final class ServerSessionCommands: Sendable {
     state.withLock { _ = $0.turns.remove(turn) }
   }
 
-  /// Gives up `turn` once the request is written, or could not be.
+  /// Gives up `turn` once the request is written.
   private func send<Arguments: Encodable & Sendable>(
     _ operation: String, arguments: Arguments, commandID: String, on attachment: Attachment,
     turn: Int, timeout: Duration
@@ -155,11 +154,9 @@ public final class ServerSessionCommands: Sendable {
     // Registered first, so a detach from here on finishes this reply. One before it did not.
     guard state.withLock({ $0.attachment?.generation == attachment.generation }) else {
       attachment.routes.cancel(id)
-      leave(turn)
       throw ServerServiceError.disconnected
     }
     do {
-      defer { leave(turn) }
       try attachment.connection.send(
         try JSONEncoder().encode(
           Envelope(
@@ -168,6 +165,7 @@ public final class ServerSessionCommands: Sendable {
               method: Self.method,
               payload: Payload(
                 commandId: commandID, operation: operation, arguments: arguments)))))
+      leave(turn)
     } catch is EncodingError {
       attachment.routes.cancel(id)
       throw ServerServiceError.invalidResponse
