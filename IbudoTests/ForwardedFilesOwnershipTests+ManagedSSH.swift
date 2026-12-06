@@ -10,7 +10,7 @@ import XCTest
 @testable import IbudoTerminalRuntime
 
 extension ForwardedFilesOwnershipTests {
-  func testVisibleSSHPreviewLoadsWithoutFocusAndDropsReadAfterClose() async throws {
+  func testVisibleSSHPreviewLoadsWithoutFocusAndDropsReadAfterRemoval() async throws {
     let root = "/repo"
     let (owner, ssh, _) = try nestedToolOwner(reportsCWD: true, otherSplit: true, previewRoot: root)
     await ssh.allowCapturedFileReads(root: root)
@@ -34,11 +34,10 @@ extension ForwardedFilesOwnershipTests {
     }
     let reading = await ssh.isFileSearchPaused
     XCTAssertTrue(reading)
-    _ = try XCTUnwrap(graph.selectedSurface())
-    let close = graph.dispatch(.init(id: "pane.close", payload: [
-      "workspace_tab_id": .string(tabID.rawValue), "pane_id": .string(paneID.rawValue),
-    ]))
-    guard case .succeeded = close else { return XCTFail("Could not close the preview: \(close)") }
+    // The server's batch removes the preview; the viewer reconciles its previews from the store.
+    guard case .closed = graph.workspaceStore.selectedTabStore.closePaneContent(paneID, in: tabID)
+    else { return XCTFail("Could not remove the preview") }
+    graph.files.reconcile()
     try await waitForFiles { model.isClosed }
     await ssh.resumeFileSearch()
     let published = await read.value

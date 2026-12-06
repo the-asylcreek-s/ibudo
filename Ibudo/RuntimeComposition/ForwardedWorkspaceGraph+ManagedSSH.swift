@@ -122,17 +122,25 @@ extension ForwardedWorkspaceGraph {
     }
   }
 
+  /// A close is a server command, so the surface callback returns at once and the result, a
+  /// confirmation or a refusal, is handled when the command answers.
   func dispatchSurfaceAction(
     _ request: ActionRequest, confirmation: ActionDispatchConfirmation
   ) -> ActionDispatchResult {
-    guard request.id == "pane.close", case .string(let rawID)? = request.payload["pane_id"],
-      !terminalBootstrap.managedSSHPaneIDs(in: [PaneContentID(rawID)]).isEmpty
-    else { return dispatch(request, confirmation: confirmation) }
-    if let refusal = actionRefusal(request.id) { return .unavailable(refusal) }
+    guard request.id == "pane.close" else { return dispatch(request, confirmation: confirmation) }
+    let isStillShown: @MainActor () -> Bool = { [weak self] in
+      self.map { $0.isDisplayed && !$0.retired } ?? false
+    }
+    if let refusal = actionRefusal(request.id) {
+      Task { @MainActor [weak self] in
+        guard isStillShown() else { return }
+        await self?.showCloseFailure(refusal.reason, isStillShown)
+      }
+      return .unavailable(refusal)
+    }
     let context = actionContext()
     Task { @MainActor [weak self] in
       guard let self else { return }
-      let isStillShown: @MainActor () -> Bool = { self.isDisplayed && !self.retired }
       let message: String
       do {
         var result = try await dispatchAsync(request, context: context, confirmation: confirmation)
@@ -151,7 +159,7 @@ extension ForwardedWorkspaceGraph {
         message = "The close could not be confirmed. Try again."
       }
       guard isStillShown() else { return }
-      await ImagePasteNotificationService.shared.notifyCloseFailure(message: message, isStillShown: isStillShown)
+      await showCloseFailure(message, isStillShown)
     }
     return .succeeded(ActionDispatchReceipt(actionID: request.id))
   }

@@ -13,10 +13,6 @@ typealias PaneActionSurfaceLookup =
 typealias PaneKeyboardFocusClaimer =
   @MainActor (WorkspaceTabID, PaneContentID, ActionContextSnapshot, FocusTransitionReason) ->
   ActionDispatchResult
-typealias PaneKeyboardFocusStatusChecker =
-  @MainActor (WorkspaceTabID, PaneContentID, ActionContextSnapshot) -> Bool
-typealias PaneClosedHandler =
-  @MainActor @Sendable (PaneContentID) -> Void
 
 private struct PaneActionRuntimeContext: @unchecked Sendable {
   let storeProvider: @MainActor () -> WorkspaceTabStore
@@ -24,13 +20,10 @@ private struct PaneActionRuntimeContext: @unchecked Sendable {
   let terminalRuntimeBootstrap: TerminalRuntimeBootstrap?
   let terminalRuntimeRegistry: TerminalRuntimeRegistry?
   let runtimeTraceRecorder: RuntimeTraceRecorder?
-  let activityEventStore: (any ActivityEventSink)?
   let lastPaneExitPolicy: TerminalLastPaneExitPolicy
   let surfaceForTab: PaneActionSurfaceLookup
   let claimPaneKeyboardFocus: PaneKeyboardFocusClaimer?
-  let isPaneKeyboardFocused: PaneKeyboardFocusStatusChecker?
-  let onPaneClosed: PaneClosedHandler?
-  let onTabClosed: WorkspaceTabClosedHandler?
+  let closer: PaneCloser?
   let copyToPasteboard: @MainActor (String) -> Bool
 
   @MainActor
@@ -47,13 +40,10 @@ private struct PaneActionRuntimeContext: @unchecked Sendable {
       terminalRuntimeBootstrap: terminalRuntimeBootstrap,
       terminalRuntimeRegistry: terminalRuntimeRegistry,
       runtimeTraceRecorder: runtimeTraceRecorder,
-      activityEventStore: activityEventStore,
       lastPaneExitPolicy: lastPaneExitPolicy,
       surfaceForTab: surfaceForTab,
       claimPaneKeyboardFocus: claimPaneKeyboardFocus,
-      isPaneKeyboardFocused: isPaneKeyboardFocused,
-      onPaneClosed: onPaneClosed,
-      onTabClosed: onTabClosed,
+      closer: closer,
       copyToPasteboard: copyToPasteboard
     )
   }
@@ -66,12 +56,9 @@ extension PaneActionHandlers {
     terminalRuntimeBootstrap: TerminalRuntimeBootstrap? = nil,
     terminalRuntimeRegistry: TerminalRuntimeRegistry? = nil,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
-    activityEventStore: (any ActivityEventSink)? = nil,
     lastPaneExitPolicy: TerminalLastPaneExitPolicy = .default,
-    onPaneClosed: PaneClosedHandler? = nil,
-    onTabClosed: WorkspaceTabClosedHandler? = nil,
     claimPaneKeyboardFocus: PaneKeyboardFocusClaimer? = nil,
-    isPaneKeyboardFocused: PaneKeyboardFocusStatusChecker? = nil,
+    closer: PaneCloser? = nil,
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?,
     copyToPasteboard: @escaping @MainActor (String) -> Bool = PaneActionHandlers.copyToGeneralPasteboard
   ) -> PaneActionHandlers {
@@ -80,12 +67,9 @@ extension PaneActionHandlers {
       terminalRuntimeBootstrap: terminalRuntimeBootstrap,
       terminalRuntimeRegistry: terminalRuntimeRegistry,
       runtimeTraceRecorder: runtimeTraceRecorder,
-      activityEventStore: activityEventStore,
       lastPaneExitPolicy: lastPaneExitPolicy,
-      onPaneClosed: onPaneClosed,
-      onTabClosed: onTabClosed,
       claimPaneKeyboardFocus: claimPaneKeyboardFocus,
-      isPaneKeyboardFocused: isPaneKeyboardFocused,
+      closer: closer,
       surfaceForTab: surfaceForTab,
       copyToPasteboard: copyToPasteboard
     )
@@ -97,12 +81,9 @@ extension PaneActionHandlers {
     terminalRuntimeBootstrap: TerminalRuntimeBootstrap? = nil,
     terminalRuntimeRegistry: TerminalRuntimeRegistry? = nil,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
-    activityEventStore: (any ActivityEventSink)? = nil,
     lastPaneExitPolicy: TerminalLastPaneExitPolicy = .default,
-    onPaneClosed: PaneClosedHandler? = nil,
-    onTabClosed: WorkspaceTabClosedHandler? = nil,
     claimPaneKeyboardFocus: PaneKeyboardFocusClaimer? = nil,
-    isPaneKeyboardFocused: PaneKeyboardFocusStatusChecker? = nil,
+    closer: PaneCloser? = nil,
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?,
     copyToPasteboard: @escaping @MainActor (String) -> Bool = PaneActionHandlers.copyToGeneralPasteboard
   ) -> PaneActionHandlers {
@@ -112,13 +93,10 @@ extension PaneActionHandlers {
       terminalRuntimeBootstrap: terminalRuntimeBootstrap,
       terminalRuntimeRegistry: terminalRuntimeRegistry,
       runtimeTraceRecorder: runtimeTraceRecorder,
-      activityEventStore: activityEventStore,
       lastPaneExitPolicy: lastPaneExitPolicy,
       surfaceForTab: surfaceForTab,
       claimPaneKeyboardFocus: claimPaneKeyboardFocus,
-      isPaneKeyboardFocused: isPaneKeyboardFocused,
-      onPaneClosed: onPaneClosed,
-      onTabClosed: onTabClosed,
+      closer: closer,
       copyToPasteboard: copyToPasteboard
     )
 
@@ -130,7 +108,7 @@ extension PaneActionHandlers {
       splitDownAvailability: focusedAvailability(runtime),
       splitDown: splitDownHandler(runtime),
       closeAvailability: closeAvailability(runtime),
-      close: closeHandler(runtime),
+      close: closeHandler(),
       closeAsync: closeAsyncHandler(runtime),
       focusAvailability: focusedAvailability(runtime),
       focus: focusHandler(runtime),
@@ -358,57 +336,33 @@ extension PaneActionHandlers {
     )
   }
 
-  private static func closeHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
-    tracedPaneHandler(runtime, spanName: "pane.operation.close") {
-      _, target, runtime, context, confirmation in
-      dispatchClose(
-        target: target,
-        context: context,
-        store: runtime.store(),
-        terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
-        runtimeTraceRecorder: runtime.runtimeTraceRecorder,
-        activityEventStore: runtime.activityEventStore,
-        lastPaneExitPolicy: runtime.lastPaneExitPolicy,
-        confirmation: confirmation,
-        managedSSHPaneIDs: runtime.terminalRuntimeBootstrap?.managedSSHPaneIDs(
-          in: Set([target.paneID].compactMap { $0 })) ?? [],
-        managedSSHCloseAcknowledged: SessionPersistenceCoordinator.replayingAcknowledgedClose,
-        onPaneClosed: runtime.onPaneClosed,
-        onTabClosed: runtime.onTabClosed,
-        claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus,
-        isPaneKeyboardFocused: runtime.isPaneKeyboardFocused,
-        surfaceForTab: runtime.surfaceForTab
-      )
+  /// A close is a server command and so always dispatched async; the dispatch sites pick the
+  /// async path from the descriptor.
+  private static func closeHandler() -> ActionHandler {
+    { _, _, _ in
+      paneUnavailable(
+        reason: "Close needs the async dispatch.", diagnosticCode: "close_requires_async")
     }
   }
 
   private static func closeAsyncHandler(_ runtime: PaneActionRuntimeContext) -> AsyncActionHandler {
-    { request, context, confirmation, execute in
+    { request, context, confirmation, _ in
       let scoped = runtime.scoped(to: context)
-      let store = scoped.store()
-      let target = PaneActionTarget.resolve(request: request, context: context, store: store)
-      let closeManagedSSH: (@MainActor (Set<PaneContentID>) async throws -> Void)?
-      if let bootstrap = scoped.terminalRuntimeBootstrap {
-        closeManagedSSH = { paneIDs in try await bootstrap.closeManagedSSH(paneIDs: paneIDs) }
-      } else {
-        closeManagedSSH = nil
+      let target = PaneActionTarget.resolve(
+        request: request, context: context, store: scoped.store())
+      guard let tabID = target.tabID else {
+        return paneUnavailable(
+          reason: "No workspace tab is available.", diagnosticCode: "missing_workspace_tab")
       }
-      return await dispatchCloseAcknowledged(
-        target: target, context: context, store: store,
-        terminalRuntimeRegistry: scoped.terminalRuntimeRegistry,
-        runtimeTraceRecorder: scoped.runtimeTraceRecorder,
-        activityEventStore: scoped.activityEventStore,
-        lastPaneExitPolicy: scoped.lastPaneExitPolicy,
-        confirmation: confirmation,
-        managedSSHPaneIDs: scoped.terminalRuntimeBootstrap?.managedSSHPaneIDs(
-          in: Set([target.paneID].compactMap { $0 })) ?? [],
-        closeManagedSSH: closeManagedSSH,
-        isContextCurrent: { runtime.store() === store },
-        execute: execute,
-        onPaneClosed: scoped.onPaneClosed, onTabClosed: scoped.onTabClosed,
-        claimPaneKeyboardFocus: scoped.claimPaneKeyboardFocus,
-        isPaneKeyboardFocused: scoped.isPaneKeyboardFocused,
-        surfaceForTab: scoped.surfaceForTab)
+      guard let paneID = target.paneID else {
+        return paneUnavailable(
+          reason: "No focused pane is available.", diagnosticCode: "missing_focused_pane")
+      }
+      guard let closer = scoped.closer else {
+        return paneUnavailable(
+          reason: "Close is unavailable.", diagnosticCode: "close_unavailable")
+      }
+      return await closer.close(pane: paneID, in: tabID, confirmation: confirmation)
     }
   }
 

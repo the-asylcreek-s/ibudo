@@ -399,14 +399,14 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(accepted.map(\.absoluteRemotePath), [path, outsidePath])
   }
 
-  func testForwardedNvimFileActionsSurviveClosingPreview() async throws {
+  func testForwardedNvimFileActionsSurviveRemovingPreview() async throws {
     let path = "/repo/other.txt"
     let owner = FilesOwnerFixture(
       replies: [
         .layout(
           "remote", ServerSessionSnapshot(rows: try Self.workspaceRows(secondPane: true)),
           resetCounter: 0),
-        .mutation("preview"), .mutation("close"),
+        .mutation("preview"), .mutation("removed"),
       ], files: [path: "owner"])
     await owner.publishTools(hostToolSnapshot())
     let (local, graph) = try await makeRuntime(
@@ -434,8 +434,14 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(selected.kind, "filePreview")
     XCTAssertEqual(surface.controller.tabs(inPane: slot).count, 2)
     XCTAssertEqual(graph.tools.nvimFilePayload(in: graph.actionContext()), payload)
+    // The chrome only asks the server to close; the server's batch removes the preview.
+    graph.showCloseFailure = { _, _ in }
     let close = try XCTUnwrap(surface.controller.onTabCloseRequest)
     XCTAssertFalse(close(selected.id, slot))
+    let previewID = try XCTUnwrap(surface.tabIDMap[selected.id])
+    let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
+    guard case .closed = graph.workspaceStore.selectedTabStore.closePaneContent(previewID, in: tabID)
+    else { return XCTFail("Could not remove the preview") }
 
     let context = graph.actionContext()
     XCTAssertEqual(context.selectedPane?.id, "files-terminal")

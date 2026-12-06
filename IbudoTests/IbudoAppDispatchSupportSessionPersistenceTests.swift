@@ -163,27 +163,6 @@ final class IbudoAppDispatchSupportSessionPersistenceTests: XCTestCase {
     XCTAssertTrue(harness.traceLines.contains("action_mediated_observation"))
   }
 
-  func testConfirmedPaneCloseRetryWritesOnceAndSkipsActionMediatedObservation() throws {
-    let harness = try Self.commandRoutingHarness(actionID: "pane.close", requiresConfirmation: true)
-
-    let result = CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
-      ActionRequest(id: "pane.close"),
-      context: ActionContextSnapshot(focusedWindowID: "window-1"),
-      runtime: harness.commandRoutingRuntime,
-      source: "test",
-      tracing: ActionDispatchTraceContext(
-        runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: harness.traceLines.enqueue)
-      ),
-      confirmAction: { _, _, _ in true },
-      postDispatchObserver: harness.postDispatchObserver
-    )
-
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.close")))
-    XCTAssertEqual(harness.traceLines.records(named: "storage.session.write").count, 1)
-    XCTAssertEqual(harness.traceLines.records(named: "storage.session.write_skipped").count, 2)
-    XCTAssertTrue(harness.traceLines.contains("action_mediated_observation"))
-  }
-
   func testWorkspaceTabNavigationDispatchWritesOnceAndSkipsActionMediatedObservation() throws {
     let harness = try Self.runtimeHarness()
     _ = harness.runtime.workspaceTabStore.createTab()

@@ -6,8 +6,6 @@ import IbudoTerminalRuntime
 
 typealias WorkspaceTabStoreForActionContextProvider =
   @MainActor @Sendable (ActionContextSnapshot) -> WorkspaceTabStore?
-typealias WorkspaceTabClosedHandler =
-  @MainActor @Sendable (WorkspaceTabID, [PaneContentID]) -> Void
 typealias WorkspaceTabPaneFocusHandler =
   @MainActor @Sendable (WorkspaceTabID, PaneContentID, ActionContextSnapshot) ->
   ActionDispatchResult
@@ -23,21 +21,19 @@ extension WorkspaceTabActionHandlers {
   static func storeBacked(
     _ store: WorkspaceTabStore,
     terminalRuntimeBootstrap: TerminalRuntimeBootstrap? = nil,
-    terminalRuntimeRegistry: TerminalRuntimeRegistry? = nil,
     onFilesSidebarShown: WorkspaceTabFilesSidebarShownHandler? = nil,
     onSidebarChanged: WorkspaceTabSidebarChangedHandler? = nil,
-    onTabClosed: WorkspaceTabClosedHandler? = nil,
+    closer: PaneCloser? = nil,
     reorderReporter: WorkspaceTabReorderReporter? = nil,
     titleOrderSender: @escaping @MainActor () -> TitleOrderSender? = { nil }
   ) -> WorkspaceTabActionHandlers {
     storeBacked(
       storeProvider: { store },
       terminalRuntimeBootstrap: terminalRuntimeBootstrap,
-      terminalRuntimeRegistry: terminalRuntimeRegistry,
       focusPaneKeyboardOwner: nil,
       onFilesSidebarShown: onFilesSidebarShown,
       onSidebarChanged: onSidebarChanged,
-      onTabClosed: onTabClosed,
+      closer: closer,
       reorderReporter: reorderReporter,
       titleOrderSender: titleOrderSender
     )
@@ -47,11 +43,10 @@ extension WorkspaceTabActionHandlers {
     storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
     storeProviderForContext: WorkspaceTabStoreForActionContextProvider? = nil,
     terminalRuntimeBootstrap: TerminalRuntimeBootstrap? = nil,
-    terminalRuntimeRegistry: TerminalRuntimeRegistry? = nil,
     focusPaneKeyboardOwner: WorkspaceTabPaneFocusHandler? = nil,
     onFilesSidebarShown: WorkspaceTabFilesSidebarShownHandler? = nil,
     onSidebarChanged: WorkspaceTabSidebarChangedHandler? = nil,
-    onTabClosed: WorkspaceTabClosedHandler? = nil,
+    closer: PaneCloser? = nil,
     reorderReporter: WorkspaceTabReorderReporter? = nil,
     titleOrderSender: @escaping @MainActor () -> TitleOrderSender? = { nil }
   ) -> WorkspaceTabActionHandlers {
@@ -76,23 +71,11 @@ extension WorkspaceTabActionHandlers {
         focusPaneKeyboardOwner: focusPaneKeyboardOwner
       ),
       rename: rename.sync,
-      close: closeHandler(
-        storeProvider,
-        storeProviderForContext: storeProviderForContext,
-        terminalRuntimeBootstrap: terminalRuntimeBootstrap,
-        terminalRuntimeRegistry: terminalRuntimeRegistry,
-        onTabClosed: onTabClosed
-      ),
+      close: closeHandler(),
       renameAsync: rename.async,
       clearTitle: clearTitle.sync,
       clearTitleAsync: clearTitle.async,
-      closeAsync: closeAsyncHandler(
-        storeProvider,
-        storeProviderForContext: storeProviderForContext,
-        terminalRuntimeBootstrap: terminalRuntimeBootstrap,
-        terminalRuntimeRegistry: terminalRuntimeRegistry,
-        onTabClosed: onTabClosed
-      ),
+      closeAsync: closeAsyncHandler(closer),
       reorderAvailability: reorderAvailability(
         storeProvider, storeProviderForContext: storeProviderForContext),
       reorder: reorder.sync,
@@ -343,75 +326,29 @@ extension WorkspaceTabActionHandlers {
     }
   }
 
-  private static func closeHandler(
-    _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
-    storeProviderForContext: WorkspaceTabStoreForActionContextProvider?,
-    terminalRuntimeBootstrap: TerminalRuntimeBootstrap?,
-    terminalRuntimeRegistry: TerminalRuntimeRegistry?,
-    onTabClosed: WorkspaceTabClosedHandler?
-  ) -> ActionHandler {
-    { request, context, confirmation in
-      guard Thread.isMainThread else {
-        return offMainThreadFailure(actionID: "workspace_tab.close")
-      }
-      guard let id = payloadString("workspace_tab_id", in: request) else {
-        return missingPayloadFailure(
-          actionID: "workspace_tab.close",
-          message: "Missing workspace tab ID.",
-          diagnosticCode: "missing_workspace_tab_id"
-        )
-      }
-
-      return MainActor.assumeIsolated {
-        let store = resolvedStore(
-          storeProvider,
-          storeProviderForContext: storeProviderForContext,
-          context: context
-        )
-        return closeWorkspaceTab(
-          WorkspaceTabID(id),
-          store: store,
-          terminalRuntimeRegistry: terminalRuntimeRegistry,
-          confirmation: confirmation,
-          onTabClosed: onTabClosed,
-          managedSSHPaneIDs: terminalRuntimeBootstrap?.managedSSHPaneIDs(
-            in: Set(terminalPaneIDs(in: WorkspaceTabID(id), store: store))) ?? [],
-          managedSSHCloseAcknowledged: SessionPersistenceCoordinator.replayingAcknowledgedClose
-        )
-      }
+  /// A close is a server command and so always dispatched async; the dispatch sites pick the
+  /// async path from the descriptor.
+  private static func closeHandler() -> ActionHandler {
+    { _, _, _ in
+      .unavailable(
+        ActionUnavailable(
+          reason: "Close needs the async dispatch.", diagnosticCode: "close_requires_async"))
     }
   }
 
-  private static func closeAsyncHandler(
-    _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
-    storeProviderForContext: WorkspaceTabStoreForActionContextProvider?,
-    terminalRuntimeBootstrap: TerminalRuntimeBootstrap?,
-    terminalRuntimeRegistry: TerminalRuntimeRegistry?,
-    onTabClosed: WorkspaceTabClosedHandler?
-  ) -> AsyncActionHandler {
-    { request, context, confirmation, execute in
+  private static func closeAsyncHandler(_ closer: PaneCloser?) -> AsyncActionHandler {
+    { request, _, confirmation, _ in
       guard let id = payloadString("workspace_tab_id", in: request) else {
         return missingPayloadFailure(
           actionID: "workspace_tab.close", message: "Missing workspace tab ID.",
           diagnosticCode: "missing_workspace_tab_id")
       }
-      let store = resolvedStore(
-        storeProvider, storeProviderForContext: storeProviderForContext, context: context)
-      let paneIDs = Set(terminalPaneIDs(in: WorkspaceTabID(id), store: store))
-      let closeManagedSSH: (@MainActor (Set<PaneContentID>) async throws -> Void)?
-      if let terminalRuntimeBootstrap {
-        closeManagedSSH = { paneIDs in
-          try await terminalRuntimeBootstrap.closeManagedSSH(paneIDs: paneIDs)
-        }
-      } else {
-        closeManagedSSH = nil
+      guard let closer else {
+        return .unavailable(
+          ActionUnavailable(
+            reason: "Close is unavailable.", diagnosticCode: "close_unavailable"))
       }
-      return await closeWorkspaceTabAcknowledged(
-        WorkspaceTabID(id), store: store, terminalRuntimeRegistry: terminalRuntimeRegistry,
-        confirmation: confirmation, onTabClosed: onTabClosed,
-        managedSSHPaneIDs: terminalRuntimeBootstrap?.managedSSHPaneIDs(in: paneIDs) ?? [],
-        isContextCurrent: { storeProvider() === store }, execute: execute,
-        closeManagedSSH: closeManagedSSH)
+      return await closer.closeTab(WorkspaceTabID(id), confirmation: confirmation)
     }
   }
 
@@ -594,196 +531,6 @@ extension WorkspaceTabActionHandlers {
     storeProviderForContext?(context) ?? storeProvider()
   }
 
-  static func closeWorkspaceTab(
-    _ tabID: WorkspaceTabID,
-    store: WorkspaceTabStore,
-    terminalRuntimeRegistry: TerminalRuntimeRegistry?,
-    confirmation: ActionDispatchConfirmation = .none,
-    onTabClosed: WorkspaceTabClosedHandler? = nil,
-    managedSSHPaneIDs: Set<PaneContentID> = [],
-    preflightOnly: Bool = false,
-    managedSSHCloseAcknowledged: Bool = false
-  ) -> ActionDispatchResult {
-    guard let tab = store.tabs.first(where: { $0.id == tabID }) else {
-      return workspaceTabNotFound()
-    }
-    if !preflightOnly, !managedSSHCloseAcknowledged,
-      let overlap = overlappingTabClose(tab, store: store)
-    {
-      return overlap
-    }
-    guard store.tabs.count > 1 else {
-      return .unavailable(
-        ActionUnavailable(
-          reason: "Cannot close the last workspace tab.",
-          diagnosticCode: "last_workspace_tab"
-        )
-      )
-    }
-    let terminalPaneIDs = terminalPaneIDs(in: tabID, store: store)
-    if let terminalRuntimeRegistry {
-      var firstPrompt: ActionConfirmationPrompt?
-      var firstFailure: TerminalRuntimeFailure?
-      if case .none = confirmation {
-        for paneID in terminalPaneIDs {
-          terminalRuntimeRegistry.resetUserClosePreflight(paneID)
-        }
-      }
-      for paneID in terminalPaneIDs {
-        let reason: TerminalCloseReason
-        switch confirmation {
-        case .confirmed(let confirmationID)
-        where terminalRuntimeRegistry.pendingUserCloseConfirmationID(for: paneID)
-          == confirmationID:
-          reason = .userConfirmed(confirmationID)
-        case .none, .confirmed:
-          reason = .userRequested
-        }
-        switch terminalRuntimeRegistry.preflightUserClose(paneID, reason: reason) {
-        case .closed, .notRunning:
-          break
-        case .requiresConfirmation(let prompt):
-          firstPrompt = firstPrompt ?? prompt
-        case .failed(let failure):
-          firstFailure = firstFailure ?? failure
-        }
-      }
-      if let firstFailure {
-        for paneID in terminalPaneIDs {
-          terminalRuntimeRegistry.resetUserClosePreflight(paneID)
-        }
-        return .failed(
-          ActionDispatchFailure(
-            message: "Terminal close failed.",
-            diagnostic: ActionDispatchDiagnostic(
-              actionID: "workspace_tab.close",
-              domain: .system,
-              severity: .error,
-              recovery: .retryable,
-              message: "Terminal close failed.",
-              diagnosticCode: firstFailure.code.rawValue
-            )
-          )
-        )
-      }
-      if let firstPrompt {
-        return .requiresConfirmation(firstPrompt)
-      }
-    }
-    if preflightOnly { return succeeded("workspace_tab.close") }
-    let managedPaneIDs = managedSSHPaneIDs.union(
-      ManagedSSHExplicitClose.persistedPaneIDs(
-        in: store.tabs.first { $0.id == tabID }?.paneContents ?? []))
-    if !managedSSHCloseAcknowledged && !managedPaneIDs.isEmpty {
-      return ManagedSSHExplicitClose.failure(actionID: "workspace_tab.close")
-    }
-    switch store.closeTab(tabID) {
-    case .closed:
-      for paneID in terminalPaneIDs {
-        _ = terminalRuntimeRegistry?.commitUserClose(paneID)
-        terminalRuntimeRegistry?.destroy(paneID)
-      }
-      onTabClosed?(tabID, terminalPaneIDs)
-      return succeeded("workspace_tab.close")
-    case .lastTabRejected:
-      for paneID in terminalPaneIDs {
-        terminalRuntimeRegistry?.resetUserClosePreflight(paneID)
-      }
-      return .unavailable(
-        ActionUnavailable(
-          reason: "Cannot close the last workspace tab.",
-          diagnosticCode: "last_workspace_tab"
-        ))
-    case .notFound:
-      for paneID in terminalPaneIDs {
-        terminalRuntimeRegistry?.resetUserClosePreflight(paneID)
-      }
-      return workspaceTabNotFound()
-    }
-  }
-
-  static func closeWorkspaceTabAcknowledged(
-    _ tabID: WorkspaceTabID,
-    store: WorkspaceTabStore,
-    terminalRuntimeRegistry: TerminalRuntimeRegistry?,
-    confirmation: ActionDispatchConfirmation = .none,
-    onTabClosed: WorkspaceTabClosedHandler? = nil,
-    managedSSHPaneIDs: Set<PaneContentID>,
-    isContextCurrent: @MainActor () -> Bool = { true },
-    execute: ActionDispatchExecutor = { $0() },
-    closeManagedSSH: (@MainActor (Set<PaneContentID>) async throws -> Void)?
-  ) async -> ActionDispatchResult {
-    guard let tab = store.tabs.first(where: { $0.id == tabID }) else {
-      return workspaceTabNotFound()
-    }
-    if let overlap = overlappingTabClose(tab, store: store) { return overlap }
-    let managedPaneIDs = managedSSHPaneIDs.union(
-      ManagedSSHExplicitClose.persistedPaneIDs(in: tab.paneContents))
-    let targets = Set(tab.paneContents.map(\.id))
-    let closeState = store.managedSSHCloseState
-    closeState.begin(.tab(tabID), covering: targets, managedPaneIDs: managedPaneIDs)
-    defer { closeState.end(.tab(tabID), covering: targets, managedPaneIDs: managedPaneIDs) }
-    let preflight = execute {
-      closeWorkspaceTab(
-        tabID, store: store, terminalRuntimeRegistry: terminalRuntimeRegistry,
-        confirmation: confirmation, onTabClosed: onTabClosed,
-        managedSSHPaneIDs: managedPaneIDs, preflightOnly: !managedPaneIDs.isEmpty)
-    }
-    guard !managedPaneIDs.isEmpty, case .succeeded = preflight else { return preflight }
-    guard let closeManagedSSH else {
-      return ManagedSSHExplicitClose.failure(actionID: "workspace_tab.close")
-    }
-    let selectedTabID = store.selectedTabID
-    do {
-      try Task.checkCancellation()
-      try await closeManagedSSH(managedPaneIDs)
-      try Task.checkCancellation()
-    } catch {
-      return ManagedSSHExplicitClose.failure(actionID: "workspace_tab.close", error: error)
-    }
-    guard isContextCurrent(), selectedTabID == store.selectedTabID,
-      ManagedSSHExplicitClose.layoutIsCurrent(tab, in: store)
-    else {
-      return .unavailable(
-        ActionUnavailable(
-          reason: "Workspace tab changed while closing.",
-          diagnosticCode: "stale_workspace_tab_close"))
-    }
-    return execute {
-      closeWorkspaceTab(
-        tabID, store: store, terminalRuntimeRegistry: terminalRuntimeRegistry,
-        confirmation: confirmation, onTabClosed: onTabClosed,
-        managedSSHPaneIDs: managedPaneIDs, managedSSHCloseAcknowledged: true)
-    }
-  }
-
-  private static func overlappingTabClose(
-    _ tab: WorkspaceTabRecord, store: WorkspaceTabStore
-  ) -> ActionDispatchResult? {
-    let closeState = store.managedSSHCloseState
-    // A split made while the earlier close runs adds panes it will not close.
-    if closeState.covers(.tab(tab.id)),
-      closeState.coveredPaneIDs.isSuperset(of: tab.paneContents.map(\.id))
-    {
-      return succeeded("workspace_tab.close")
-    }
-    if !closeState.coveredPaneIDs.isDisjoint(with: tab.paneContents.map(\.id)) {
-      return ManagedSSHExplicitClose.inProgress
-    }
-    return nil
-  }
-
-  private static func terminalPaneIDs(
-    in tabID: WorkspaceTabID,
-    store: WorkspaceTabStore
-  ) -> [PaneContentID] {
-    store.tabs
-      .first { $0.id == tabID }?
-      .paneContents
-      .filter { $0.kind.isTerminalLike }
-      .map(\.id) ?? []
-  }
-
   private nonisolated static func payloadString(
     _ key: String,
     in request: ActionRequest
@@ -857,18 +604,5 @@ enum ManagedSSHExplicitClose {
       && current.paneContents.map(\.id) == tab.paneContents.map(\.id)
       && current.paneContents.map { $0.sshTerminalContext?.launchIdentity }
         == tab.paneContents.map { $0.sshTerminalContext?.launchIdentity }
-  }
-
-  static func failure(actionID: ActionID, error: Error? = nil) -> ActionDispatchResult {
-    let cause = error as? ManagedSSHConnectionRuntime.CloseFailure
-    let message =
-      cause?.message ?? "The SSH owner has not acknowledged closing. The layout was kept."
-    return .failed(
-      ActionDispatchFailure(
-        message: message,
-        diagnostic: ActionDispatchDiagnostic(
-          actionID: actionID, domain: .system, severity: .error, recovery: .retryable,
-          message: message,
-          diagnosticCode: cause?.code ?? "managed_ssh_close_unconfirmed")))
   }
 }

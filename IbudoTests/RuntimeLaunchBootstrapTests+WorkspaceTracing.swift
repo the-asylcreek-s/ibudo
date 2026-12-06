@@ -99,8 +99,8 @@ extension RuntimeLaunchBootstrapTests {
 
     let result = RuntimeLaunchBootstrap.dispatchWithTrace(
       ActionRequest(
-        id: "workspace_tab.close",
-        payload: ["workspace_tab_id": .string("tab-1")]
+        id: "workspace_tab.clear_title",
+        payload: ["workspace_tab_id": .string("tab-9")]
       ),
       context: runtime.currentActionContext(focusedWindowID: "window-1"),
       runtime: runtime.commandRoutingRuntime,
@@ -123,18 +123,18 @@ extension RuntimeLaunchBootstrapTests {
     guard
       let event = events.first(where: { draft in
         draft.draft.eventType == "command.dispatch.unavailable"
-          && draft.draft.diagnosticCode == "last_workspace_tab"
+          && draft.draft.diagnosticCode == "workspace_tab_not_found"
       })?.draft
     else {
-      return XCTFail("Expected unavailable workspace tab close event to be recorded")
+      return XCTFail("Expected unavailable workspace tab event to be recorded")
     }
 
     XCTAssertEqual(
       result,
       .unavailable(
         ActionUnavailable(
-          reason: "Cannot close the last workspace tab.",
-          diagnosticCode: "last_workspace_tab"
+          reason: "Workspace tab was not found.",
+          diagnosticCode: "workspace_tab_not_found"
         )
       )
     )

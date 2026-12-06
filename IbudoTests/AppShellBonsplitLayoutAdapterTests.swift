@@ -296,23 +296,26 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
     XCTAssertEqual(harness.focusedPaneContentIDs.count, focusedCountBefore)
   }
 
-  func testBonsplitPaneCloseClosesSelectedPaneContentThroughStorePath() {
-    let harness = BonsplitSurfaceHarness()
+  func testBonsplitPaneCloseRequestsTheCloseActionAndChangesNothingLocally() {
+    let recorder = ActionDispatchRecorder()
+    let harness = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch)
     let surface = harness.makeSurface()
 
-    let firstPane = surface.controller.focusedPaneId!
-    surface.splitRight(from: firstPane)
+    surface.splitRight(from: surface.controller.focusedPaneId!)
     let closingPane = surface.controller.focusedPaneId!
 
-    XCTAssertTrue(surface.controller.closePane(closingPane))
+    XCTAssertFalse(surface.controller.closePane(closingPane))
 
-    XCTAssertEqual(harness.closedPaneContentIDs, ["pane-2"])
-    XCTAssertEqual(surface.ibudoPaneCount, 1)
-    XCTAssertEqual(surface.mappedTabCount, 1)
+    XCTAssertEqual(recorder.requests.map(\.id), ["pane.close"])
+    XCTAssertEqual(recorder.requests.first?.payload["pane_id"], .string("pane-2"))
+    XCTAssertTrue(harness.closedPaneContentIDs.isEmpty)
+    XCTAssertEqual(surface.ibudoPaneCount, 2)
+    XCTAssertEqual(surface.mappedTabCount, 2)
   }
 
-  func testBonsplitTabCloseClosesMappedPaneContentThroughStorePath() {
-    let harness = BonsplitSurfaceHarness()
+  func testBonsplitTabCloseRequestsTheCloseActionAndChangesNothingLocally() {
+    let recorder = ActionDispatchRecorder()
+    let harness = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch)
     let surface = harness.makeSurface()
 
     surface.splitRight(from: surface.controller.focusedPaneId!)
@@ -320,24 +323,13 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
       surface.placeholderItem(for: $0)?.id == "pane-2"
     }!
 
-    XCTAssertTrue(surface.controller.closeTab(closingTab))
+    XCTAssertFalse(surface.controller.closeTab(closingTab))
 
-    XCTAssertEqual(harness.closedPaneContentIDs, ["pane-2"])
-    XCTAssertEqual(surface.ibudoPaneCount, 1)
-    XCTAssertEqual(surface.mappedTabCount, 1)
-  }
-
-  func testBonsplitTabCloseVetoesLastPaneWhenStoreRejectsClose() {
-    let harness = BonsplitSurfaceHarness()
-    let surface = harness.makeSurface()
-    harness.closeResult = .lastPaneRejected
-
-    XCTAssertFalse(surface.controller.closeTab(surface.controller.allTabIds[0]))
-
-    XCTAssertEqual(harness.closedPaneContentIDs, ["pane-1"])
-    XCTAssertEqual(surface.ibudoPaneCount, 1)
-    XCTAssertEqual(surface.mappedTabCount, 1)
-    XCTAssertEqual(surface.controller.allPaneIds.count, 1)
+    XCTAssertEqual(recorder.requests.map(\.id), ["pane.close"])
+    XCTAssertEqual(recorder.requests.first?.payload["pane_id"], .string("pane-2"))
+    XCTAssertTrue(harness.closedPaneContentIDs.isEmpty)
+    XCTAssertEqual(surface.ibudoPaneCount, 2)
+    XCTAssertEqual(surface.mappedTabCount, 2)
   }
 
   func testRecordsSplitAndValidationFailureCallbacks() {

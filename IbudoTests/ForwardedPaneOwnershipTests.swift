@@ -100,10 +100,11 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
 
     let feedback = expectation(description: "offline pane tab close reports its failure")
     var messages: [String] = []
-    let surface = try XCTUnwrap(graph.selectedSurface { message in
+    graph.showCloseFailure = { message, _ in
       messages.append(message)
       feedback.fulfill()
-    })
+    }
+    let surface = try XCTUnwrap(graph.selectedSurface())
     let tabs = surface.controller.allTabIds
     let tab = try XCTUnwrap(tabs.first)
     let pane = try XCTUnwrap(surface.paneID(for: tab))
@@ -545,38 +546,13 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     try await wait("offline detach") { socket.detaches == 3 }
     restored.retire()
 
-    let closeRequest = ActionRequest(id: "pane.close", payload: [
-      "workspace_tab_id": .string(restored.workspaceStore.selectedTabStore.selectedTabID.rawValue),
-      "pane_id": .string(pane.id.rawValue),
-    ])
     await owner.omitCloseAndConnect()
-    let readOnly = try makeGraph(
-      (try await ServerServiceClient(transport: owner).handshake(), loaded.service, restoredLayout),
-      adapter: adapter, viewStateRoot: root)
-    defer { readOnly.retire() }
-    readOnly.isDisplayed = true
-    _ = try XCTUnwrap(readOnly.selectedSurface())
-    try await attach(pane.id, adapter: adapter, socket: socket, count: 4)
-    let beforeClose = await owner.methods
-    let refusedClose = try await readOnly.dispatchAsync(closeRequest)
-    if case .failed(let failure) = refusedClose {
-      XCTAssertEqual(failure.diagnostic.diagnosticCode, "managed_ssh_close_unsupported")
-    } else {
-      XCTFail("Expected unsupported owner close, received \(refusedClose)")
-    }
-    let afterClose = await owner.methods
-    XCTAssertEqual(afterClose, beforeClose)
-    XCTAssertNotNil(readOnly.workspaceStore.workspace(containingPaneContentID: pane.id))
-    readOnly.retire()
-    try await wait("read-only detach") { socket.detaches == 4 }
-
-    await owner.advertiseClose()
     let reconnected = try makeGraph(
       (try await ServerServiceClient(transport: owner).handshake(), loaded.service, restoredLayout),
       adapter: adapter, viewStateRoot: root)
     defer { reconnected.retire() }
     reconnected.isDisplayed = true
-    try await attach(pane.id, adapter: adapter, socket: socket, count: 5)
+    try await attach(pane.id, adapter: adapter, socket: socket, count: 4)
     let beforeConnect = await owner.methods
     let refusedConnect = try await reconnected.dispatchAsync(profileRequest)
     guard case .unavailable = refusedConnect else {
@@ -584,12 +560,6 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     }
     let afterConnect = await owner.methods
     XCTAssertEqual(afterConnect, beforeConnect)
-    let surface = try XCTUnwrap(reconnected.selectedSurface())
-    XCTAssertSuccess(surface.requestCloseFromBonsplitTabChrome(paneContentID: pane.id))
-    try await wait("pane close") {
-      reconnected.workspaceStore.workspace(containingPaneContentID: pane.id) == nil
-    }
-    try await wait("explicit close detach") { socket.detaches == 5 }
     let closes = await owner.closed
     let connects = await owner.connected
     let localCalls = await localService.methods

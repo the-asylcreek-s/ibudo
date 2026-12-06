@@ -697,10 +697,10 @@ targets:
           - RemoteServersRuntimeTests+DisplayRestore.swift
           - RemoteServersRuntimeTests+WorkspaceSwitching.swift
           - RemoteServersRuntimeTests+ToggleEnabled.swift
-          - DeferredLocalPaneCloseTests.swift
           - ForwardedFilesOwnershipTests.swift
           - ForwardedFilesOwnerFixture.swift
           - TerminalLinkOpenTests.swift
+          - PaneCloseCommandTests.swift
           - ForwardedFilesOwnershipTests+Tools.swift
           - ForwardedFilesOwnershipTests+Download.swift
           - ForwardedFilesOwnershipTests+Composer.swift
@@ -1129,10 +1129,10 @@ targets:
       - IbudoTests/RemoteServersRuntimeTests+DisplayRestore.swift
       - IbudoTests/RemoteServersRuntimeTests+WorkspaceSwitching.swift
       - IbudoTests/RemoteServersRuntimeTests+ToggleEnabled.swift
-      - IbudoTests/DeferredLocalPaneCloseTests.swift
       - IbudoTests/ForwardedFilesOwnershipTests.swift
       - IbudoTests/ForwardedFilesOwnerFixture.swift
       - IbudoTests/TerminalLinkOpenTests.swift
+      - IbudoTests/PaneCloseCommandTests.swift
       - IbudoTests/ForwardedFilesOwnershipTests+Tools.swift
       - IbudoTests/ForwardedFilesOwnershipTests+Download.swift
       - IbudoTests/ForwardedFilesOwnershipTests+Composer.swift

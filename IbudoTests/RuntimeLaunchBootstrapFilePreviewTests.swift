@@ -514,14 +514,11 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
       context: capturedContext
     )
     try await runner.waitForCommand(named: "list-clients")
-    let closeResult = runtime.actionDispatcher.dispatch(
-      ActionRequest(
-        id: "workspace_tab.close",
-        payload: ["workspace_tab_id": .string(capturedTabID.rawValue)]
-      ),
-      context: runtime.currentActionContext()
-    )
-    XCTAssertEqual(closeResult, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.close")))
+    // The server's batch removes the tab while the chooser request is in flight.
+    guard case .closed = runtime.workspaceTabStore.closeTab(capturedTabID) else {
+      return XCTFail("Could not remove the tab")
+    }
+    runtime.removeTerminalContextProviders(for: capturedPaneID)
     await runner.setCommandDelay(nanoseconds: 0)
 
     XCTAssertEqual(

@@ -84,6 +84,8 @@ var sessionCommands = map[string]sessionCommand{
 	"tab.clear_title":  {run: tabClearTitle},
 	"tab.reorder":      {run: tabReorder},
 	"workspace.rename": {run: workspaceRename},
+	"pane.close":       {run: paneClose, readsTerminals: true},
+	"tab.close":        {run: tabClose, readsTerminals: true},
 }
 
 const (

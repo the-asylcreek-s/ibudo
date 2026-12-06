@@ -172,14 +172,6 @@ final class AppShellWorkspaceTabIntegrationTests: XCTestCase {
       runtime.actionDispatcher.dispatch(request, context: context)
     }
     XCTAssertEqual(projection.model.selectedTabID, "tab-1")
-
-    _ = projection.dispatchWorkspaceTabAction(
-      ActionRequest(id: "workspace_tab.close", payload: ["workspace_tab_id": .string("tab-2")]),
-      focusedWindowID: "window-1"
-    ) { request, context in
-      runtime.actionDispatcher.dispatch(request, context: context)
-    }
-    XCTAssertEqual(projection.model.tabs.map(\.id), ["tab-1"])
   }
 
   func testWorkspaceTabProjectionDispatchUsesSelectedWorkspaceActionContext() throws {

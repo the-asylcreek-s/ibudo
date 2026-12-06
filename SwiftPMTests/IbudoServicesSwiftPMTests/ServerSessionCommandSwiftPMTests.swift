@@ -249,6 +249,47 @@ struct ServerSessionCommandSwiftPMTests {
       ])
   }
 
+  @Test(.timeLimit(.minutes(1)), arguments: [true, false])
+  func closeRequestsCarryOnlyTheirArguments(acknowledged: Bool) async throws {
+    let connection = FakeConnection([Frames.ack("s-1"), Frames.snapshot(1)])
+    connection.respond { id, commandID in
+      [Frames.commandReply(id, commandID: commandID ?? "")]
+    }
+    let stream = makeStream(FakeConnector([.connection(connection)]))
+    defer { stream.stop() }
+    try await stream.commands.closePane(paneID: "p1", acknowledged: acknowledged)
+    try await stream.commands.closeTab(tabID: "t1", acknowledged: acknowledged)
+
+    let payloads = try connection.sent.suffix(2).map { frame -> [String: Any] in
+      let service = try #require(frame["service"] as? [String: Any])
+      #expect(service["method"] as? String == "session.command")
+      return try #require(service["payload"] as? [String: Any])
+    }
+    #expect(payloads.map { $0["operation"] as? String } == ["pane.close", "tab.close"])
+    let paneArguments = try #require(payloads[0]["arguments"] as? [String: Any])
+    #expect(paneArguments["paneID"] as? String == "p1")
+    #expect(paneArguments["acknowledged"] as? Bool == acknowledged)
+    #expect(paneArguments.count == 2)
+    let tabArguments = try #require(payloads[1]["arguments"] as? [String: Any])
+    #expect(tabArguments["workspaceTabID"] as? String == "t1")
+    #expect(tabArguments["acknowledged"] as? Bool == acknowledged)
+    #expect(tabArguments.count == 2)
+  }
+
+  @Test(.timeLimit(.minutes(1)))
+  func closeRefusalSurfacesAsRemoteError() async throws {
+    let connection = FakeConnection([Frames.ack("s-1"), Frames.snapshot(1)])
+    connection.respond { id, _ in [Frames.commandError(id, "requires_confirmation")] }
+    let stream = makeStream(FakeConnector([.connection(connection)]))
+    defer { stream.stop() }
+    await #expect(
+      throws: ServerServiceError.remote(
+        code: "requires_confirmation", message: "Session command: requires_confirmation")
+    ) {
+      try await stream.commands.closePane(paneID: "p1", acknowledged: false)
+    }
+  }
+
   private func makeStream(_ connector: FakeConnector) -> ServerSessionStream {
     ServerSessionStream(
       identity: identity, followsEpochChange: true,

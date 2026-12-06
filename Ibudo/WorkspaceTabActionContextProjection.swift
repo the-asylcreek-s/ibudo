@@ -658,9 +658,6 @@ public final class WorkspaceTabActionContextProjection {
         }
         return result
       },
-      recordDirectCloseMutation: { [onSessionLayoutChanged] in
-        onSessionLayoutChanged?()
-      },
       recordIgnoredFocusCallback: { [workspaceTabStore] paneID, selectedSlotID in
         workspaceTabStore.recordIgnoredPaneFocusCallback(
           paneID: paneID,

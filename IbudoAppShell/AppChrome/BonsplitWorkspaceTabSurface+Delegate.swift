@@ -56,12 +56,10 @@ extension BonsplitWorkspaceTabSurface {
       return false
     }
 
+    // The server closes the pane; the layout changes when its rows arrive.
     guard managedSSHCloseState?.coveredPaneIDs.contains(paneContentID) != true else { return false }
-    if requiresAcknowledgedClose(paneContentID) {
-      _ = requestCloseFromBonsplitTabChrome(paneContentID: paneContentID)
-      return false
-    }
-    return closePaneContentThroughStore(paneContentID)
+    _ = requestCloseFromBonsplitTabChrome(paneContentID: paneContentID)
+    return false
   }
 
   public func splitTabBar(
@@ -80,16 +78,8 @@ extension BonsplitWorkspaceTabSurface {
     }
 
     guard managedSSHCloseState?.coveredPaneIDs.contains(paneContentID) != true else { return false }
-    if requiresAcknowledgedClose(paneContentID) {
-      _ = requestCloseFromBonsplitTabChrome(paneContentID: paneContentID)
-      return false
-    }
-    return closePaneContentThroughStore(paneContentID)
-  }
-
-  private func requiresAcknowledgedClose(_ paneID: PaneContentID) -> Bool {
-    guard let context = contentByID[paneID]?.sshTerminalContext else { return false }
-    return context.serverResource != nil || context.pendingServerConnection != nil
+    _ = requestCloseFromBonsplitTabChrome(paneContentID: paneContentID)
+    return false
   }
 
   public func splitTabBar(

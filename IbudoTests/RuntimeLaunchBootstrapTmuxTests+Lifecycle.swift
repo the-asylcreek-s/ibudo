@@ -35,7 +35,7 @@ extension RuntimeLaunchBootstrapTmuxTests {
     XCTAssertEqual(commands, [])
   }
 
-  func testWorkspaceTabCloseRemovesTmuxStateForClosedTabPane() throws {
+  func testRemovedTabDropsTmuxStateForItsPanes() throws {
     let runtime = try RuntimeLaunchBootstrapTests.tmuxRuntime()
     let initialTabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let createResult = runtime.actionDispatcher.dispatch(
@@ -72,15 +72,12 @@ extension RuntimeLaunchBootstrapTmuxTests {
       )
     }
 
-    let closeResult = runtime.actionDispatcher.dispatch(
-      ActionRequest(
-        id: "workspace_tab.close",
-        payload: ["workspace_tab_id": .string(closingTabID.rawValue)]
-      ),
-      context: runtime.currentActionContext()
-    )
+    // The server's batch removes the tab; the runtime then drops its panes' providers.
+    guard case .closed = runtime.workspaceTabStore.closeTab(closingTabID) else {
+      return XCTFail("Could not remove the tab")
+    }
+    runtime.removeTerminalContextProviders(for: terminalPaneIDs)
 
-    XCTAssertEqual(closeResult, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.close")))
     XCTAssertFalse(runtime.workspaceTabStore.tabs.contains { $0.id == closingTabID })
     for terminalPaneID in terminalPaneIDs {
       XCTAssertNil(runtime.tmuxIdentityHint(for: terminalPaneID))
@@ -91,7 +88,7 @@ extension RuntimeLaunchBootstrapTmuxTests {
     }
   }
 
-  func testFocusedPaneCloseWithoutPayloadRemovesTmuxStateForClosedPane() throws {
+  func testRemovedPaneDropsItsTmuxState() throws {
     let runtime = try RuntimeLaunchBootstrapTests.tmuxRuntime()
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let initialPaneID = try XCTUnwrap(
@@ -132,12 +129,12 @@ extension RuntimeLaunchBootstrapTmuxTests {
     )
     runtime.recordTmuxTerminalContextProvider(Self.availableProvider(), for: survivorPaneID)
 
-    let closeResult = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "pane.close"),
-      context: runtime.currentActionContext()
-    )
+    // The server's batch removes the pane; the runtime then drops its providers.
+    guard case .closed = runtime.workspaceTabStore.closePaneContent(focusedPaneID, in: tabID) else {
+      return XCTFail("Could not remove the pane")
+    }
+    runtime.removeTerminalContextProviders(for: focusedPaneID)
 
-    XCTAssertEqual(closeResult, .succeeded(ActionDispatchReceipt(actionID: "pane.close")))
     XCTAssertNil(runtime.tmuxIdentityHint(for: focusedPaneID))
     XCTAssertEqual(
       runtime.terminalContextProviderSnapshot().tmuxProvider(for: focusedPaneID).status,

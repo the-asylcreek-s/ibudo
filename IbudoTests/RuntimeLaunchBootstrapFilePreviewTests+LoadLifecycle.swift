@@ -394,7 +394,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     XCTAssertEqual(content.displayName, "missing-image.png")
   }
 
-  func testClosingPreviewPaneRemovesRuntimeModel() async throws {
+  func testRemovedPreviewPaneReleasesRuntimeModel() async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let fileURL = directory.appendingPathComponent("closable.txt")
@@ -431,94 +431,19 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.id)
     let model = try XCTUnwrap(runtime.filePreviewRuntimeStore.model(for: pane.id))
 
-    let result = runtime.actionDispatcher.dispatch(
-      ActionRequest(
-        id: "pane.close",
-        payload: [
-          "workspace_tab_id": .string(tabID.rawValue),
-          "pane_id": .string(pane.id.rawValue),
-        ]
-      ),
-      context: runtime.workspaceTabStore.actionContext(tabID: tabID)
-    )
+    // The server's batch removes the pane; the runtime reconciles its previews from the store.
+    guard case .closed = runtime.workspaceTabStore.closePaneContent(pane.id, in: tabID) else {
+      return XCTFail("Could not remove the pane")
+    }
+    runtime.scheduleFilePreviewRuntimeReconcile()
 
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.close")))
     let removed = await waitUntilRuntimeModelRemoved(runtime: runtime, paneID: pane.id)
     XCTAssertTrue(removed)
     XCTAssertNil(runtime.filePreviewRuntimeStore.model(for: pane.id))
     XCTAssertTrue(model.isClosed)
   }
 
-  func testClosingPreviewPaneClaimsTerminalSurvivorKeyboardOwnershipThroughCoordinator()
-    async throws
-  {
-    let directory = try runtimeTemporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
-    let fileURL = directory.appendingPathComponent("survivor-focus.txt")
-    try "Survivor".write(to: fileURL, atomically: true, encoding: .utf8)
-    let adapter = RecordingRuntimeMetadataTerminalAdapter()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
-      filesServices: .localFixture,
-      configuration: nil,
-      database: StorageTestFixture.migratedDatabase(),
-      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
-      copyToPasteboard: { _ in },
-      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
-      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
-    )
-    let projection = WorkspaceTabActionContextProjection(
-      workspaceTabStore: runtime.workspaceTabStore,
-      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
-      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(
-        renderFilePreview: runtime.filePreviewPaneContentRenderer()
-      ),
-      onPaneContentClosed: { _ in
-        Task { @MainActor in
-          await runtime.reconcileFilePreviewRuntimes()
-        }
-      }
-    )
-    let surface: BonsplitWorkspaceTabSurface = try XCTUnwrap(projection.selectedBonsplitSurface())
-
-    XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
-        ActionRequest(id: "file_preview.open", payload: ["path": .string(fileURL.path)]),
-        context: runtime.currentActionContext(focusedWindowID: "window-1")
-      ),
-      ActionDispatchResult.succeeded(ActionDispatchReceipt(actionID: "file_preview.open"))
-    )
-    await runtime.reconcileFilePreviewRuntimes()
-    let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.id)
-    let previewPane = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == PaneKind.filePreview }
-    )
-    let terminalPane = PaneContentID("pane-1")
-    let terminalBonsplitPaneID = try XCTUnwrap(surface.paneID(for: terminalPane))
-
-    let result = runtime.actionDispatcher.dispatch(
-      ActionRequest(
-        id: "pane.close",
-        payload: [
-          "workspace_tab_id": .string(tabID.rawValue),
-          "pane_id": .string(previewPane.id.rawValue),
-        ]
-      ),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
-
-    XCTAssertEqual(
-      result,
-      ActionDispatchResult.succeeded(ActionDispatchReceipt(actionID: "pane.close"))
-    )
-    XCTAssertEqual(adapter.focusedPaneContentIDs.last, terminalPane)
-    XCTAssertEqual(surface.controller.keyboardFocusedPaneId, terminalBonsplitPaneID)
-    XCTAssertEqual(
-      runtime.currentActionContext(focusedWindowID: "window-1").keyboardOwnerPane?.id,
-      terminalPane
-    )
-  }
-
-  func testClosingSolePreviewPaneClosesTabAndRemovesRuntimeModel() async throws {
+  func testRemovedSolePreviewTabReleasesRuntimeModel() async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let fileURL = directory.appendingPathComponent("sole-preview.txt")
@@ -549,12 +474,11 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     await runtime.reconcileFilePreviewRuntimes()
     let model = try XCTUnwrap(runtime.filePreviewRuntimeStore.model(for: pane.id))
 
-    let result = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "pane.close"),
-      context: runtime.currentActionContext()
-    )
+    guard case .closed = runtime.workspaceTabStore.closeTab(tab.id) else {
+      return XCTFail("Could not remove the tab")
+    }
+    runtime.scheduleFilePreviewRuntimeReconcile()
 
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.close")))
     XCTAssertEqual(runtime.workspaceTabStore.tabs.map(\.id), ["tab-1"])
     let removed = await waitUntilRuntimeModelRemoved(runtime: runtime, paneID: pane.id)
     XCTAssertTrue(removed)
@@ -562,7 +486,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     XCTAssertTrue(model.isClosed)
   }
 
-  func testClosingWorkspaceTabRemovesPreviewRuntimeModel() async throws {
+  func testRemovedWorkspaceTabReleasesPreviewRuntimeModel() async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let fileURL = directory.appendingPathComponent("tab-preview.txt")
@@ -587,15 +511,11 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     let previewModel = try XCTUnwrap(runtime.filePreviewRuntimeStore.model(for: previewPane.id))
     XCTAssertEqual(runtime.workspaceTabStore.createTab(), .created("tab-2"))
 
-    let result = runtime.actionDispatcher.dispatch(
-      ActionRequest(
-        id: "workspace_tab.close",
-        payload: ["workspace_tab_id": .string("tab-1")]
-      ),
-      context: runtime.currentActionContext()
-    )
+    guard case .closed = runtime.workspaceTabStore.closeTab("tab-1") else {
+      return XCTFail("Could not remove the tab")
+    }
+    runtime.scheduleFilePreviewRuntimeReconcile()
 
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.close")))
     let removed = await waitUntilRuntimeModelRemoved(runtime: runtime, paneID: previewPane.id)
     XCTAssertTrue(removed)
     XCTAssertNil(runtime.filePreviewRuntimeStore.model(for: previewPane.id))

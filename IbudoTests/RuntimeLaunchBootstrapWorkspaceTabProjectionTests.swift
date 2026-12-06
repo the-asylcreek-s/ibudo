@@ -370,54 +370,6 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
     XCTAssertEqual(projectionInvalidationCount, 1)
   }
 
-  func testSurfaceDirectCloseInvokesSessionLayoutCallback() throws {
-    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
-    var layoutChangeCount = 0
-    let projection = WorkspaceTabActionContextProjection(
-      workspaceTabStore: store,
-      onSessionLayoutChanged: { layoutChangeCount += 1 }
-    )
-    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
-
-    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
-    layoutChangeCount = 0
-    let closingPaneID = try XCTUnwrap(surface.controller.allPaneIds.last)
-    XCTAssertTrue(surface.splitTabBar(surface.controller, shouldClosePane: closingPaneID))
-
-    XCTAssertEqual(layoutChangeCount, 1)
-  }
-
-  func testSurfaceDirectCloseInvalidatesRuntimeProjection() throws {
-    var projectionInvalidationCount = 0
-    let runtime = try RuntimeLaunchBootstrap.runtime(
-      configuration: nil,
-      database: try StorageTestFixture.migratedDatabase(),
-      copyToPasteboard: { _ in },
-      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
-      workspaceProjectionInvalidationObserver: {
-        projectionInvalidationCount += 1
-      }
-    )
-    let projection = WorkspaceTabActionContextProjection(
-      workspaceTabStore: runtime.workspaceTabStore,
-      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
-      onSessionLayoutChanged: {
-        runtime.recordObservedSessionLayoutMutation(reason: "pane.layout.geometry")
-      },
-      onPaneContentClosed: { paneID in
-        runtime.removeTerminalContextProviders(for: paneID)
-      }
-    )
-    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
-
-    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
-    projectionInvalidationCount = 0
-    let closingPaneID = try XCTUnwrap(surface.controller.allPaneIds.last)
-    XCTAssertTrue(surface.splitTabBar(surface.controller, shouldClosePane: closingPaneID))
-
-    XCTAssertGreaterThanOrEqual(projectionInvalidationCount, 2)
-  }
-
   func testBonsplitSurfaceCreationAppliesCurrentPaneKeyboardOwner() throws {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
     let placeholder = store.reservePlaceholderPaneIdentity()
