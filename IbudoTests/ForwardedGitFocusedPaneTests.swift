@@ -26,8 +26,7 @@ final class ForwardedGitFocusedPaneTests: ForwardedGitWorkspaceTestCase {
     assertSuccess(fixture.runtime.actionDispatcher.dispatch(
       ActionRequest(id: "git.open_diff_pane", payload: ["path": .string("owner.txt")]),
       context: graph.actionContext()))
-    let diff = try XCTUnwrap(
-      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .diff })
+    let diff = try await awaitDiffPane(in: graph.workspaceStore.selectedTabStore)
     _ = graph.claimFocus(diff.id, in: tabID)
     try await step("diff \(diff.id)") {
       git.store.model(for: tabID)?.state.resolvedContext?.sourcePaneContentID == diff.id
@@ -68,8 +67,7 @@ final class ForwardedGitFocusedPaneTests: ForwardedGitWorkspaceTestCase {
     assertSuccess(fixture.runtime.actionDispatcher.dispatch(
       ActionRequest(id: "git.open_diff_pane", payload: ["path": .string("owner.txt")]),
       context: graph.actionContext()))
-    let diff = try XCTUnwrap(
-      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .diff })
+    let diff = try await awaitDiffPane(in: graph.workspaceStore.selectedTabStore)
     _ = graph.claimFocus(diff.id, in: tabID)
     try await waitUntil { model()?.state.resolvedContext?.sourcePaneContentID == diff.id }
     // The diff names the repository root, yet nothing resets.
@@ -102,8 +100,7 @@ final class ForwardedGitFocusedPaneTests: ForwardedGitWorkspaceTestCase {
     assertSuccess(fixture.runtime.actionDispatcher.dispatch(
       ActionRequest(id: "git.open_diff_pane", payload: ["path": .string("owner.txt")]),
       context: graph.actionContext()))
-    let diff = try XCTUnwrap(
-      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .diff })
+    let diff = try await awaitDiffPane(in: graph.workspaceStore.selectedTabStore)
     _ = graph.claimFocus(diff.id, in: tabID)
     try await waitUntil { resolved()?.sourcePaneContentID == diff.id }
 

@@ -913,6 +913,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
           serverID: graph.serverID, resourceID: graph.workspaceStore.selectedWorkspaceID.rawValue)),
       confirmation: .none)
     guard case .succeeded = selection else { throw ServerServiceError.disconnected }
+    graph.serveDiffOpens()
     return (local, graph)
   }
 

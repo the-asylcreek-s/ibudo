@@ -283,16 +283,22 @@ final class DiffPaneDiffCommentRuntimeTests: XCTestCase {
       AppShellComposerModel(projection: try XCTUnwrap(fixture.store.selectedTabComposerProjection))
         .sourceCommentRows[0].canOpen)
     var revealed: [PaneContentID] = []
+    let device = DiffOpenDevice.serving(fixture.store)
     for _ in 0..<2 {
-      XCTAssertTrue(
-        openComposerDiffComment(
-          commentID: comment.id, tabID: tabID, store: fixture.store,
-          openPane: { fixture.store.createOrFocusDiffPane(context: $0, in: tabID) },
-          reveal: { paneID, value in
-            XCTAssertEqual(value.id, comment.id)
-            revealed.append(paneID)
-          }))
+      let target = try XCTUnwrap(
+        composerDiffCommentTarget(commentID: comment.id, tabID: tabID, store: fixture.store))
+      let opened = await openComposerDiffComment(
+        target, tabID: tabID, sourcePaneID: nil, opener: device.opener(),
+        reveal: { paneID, value in
+          XCTAssertEqual(value.id, comment.id)
+          revealed.append(paneID)
+        })
+      XCTAssertTrue(opened)
     }
+    XCTAssertEqual(device.requests.count, 2)
+    XCTAssertEqual(device.focused.count, 2)
+    // The reveal activates the commented file itself.
+    XCTAssertEqual(device.activated, [])
     XCTAssertEqual(revealed.count, 2)
     XCTAssertEqual(revealed.first, revealed.last)
     let pane = try XCTUnwrap(
@@ -300,14 +306,9 @@ final class DiffPaneDiffCommentRuntimeTests: XCTestCase {
     XCTAssertEqual(pane.diffContext?.repoRoot, "/captured/repo")
     XCTAssertEqual(pane.diffContext?.selectedFile, "One.swift")
     XCTAssertEqual(pane.diffContext?.capturedSource, .uncommitted)
-    XCTAssertFalse(
-      openComposerDiffComment(
-        commentID: comment.id, tabID: WorkspaceTabID("other"), store: fixture.store,
-        openPane: { _ in
-          XCTFail("Wrong owner must not open")
-          return .invalidContext
-        },
-        reveal: { _, _ in XCTFail("Wrong owner must not reveal") }))
+    XCTAssertNil(
+      composerDiffCommentTarget(
+        commentID: comment.id, tabID: WorkspaceTabID("other"), store: fixture.store))
   }
 
   func testRevealRestoresCurrentRangeAndDeletedDraftDoesNotRestoreAgain() async throws {
@@ -379,24 +380,23 @@ final class DiffPaneDiffCommentRuntimeTests: XCTestCase {
           selectedTextDigest: provenance.selectedTextDigest, diffContext: context))
       _ = fixture.store.addComposerSourceComment(comment, for: tabID)
       var opened: PaneContentID?
-      XCTAssertTrue(
-        openComposerDiffComment(
-          commentID: comment.id, tabID: tabID, store: fixture.store,
-          openPane: { target in
-            XCTAssertEqual(target.capturedSource, source)
-            XCTAssertEqual(target.selectedFile, "New.swift")
-            return fixture.store.createOrFocusDiffPane(context: target, in: tabID)
-          },
-          reveal: {
-            opened = $0
-            XCTAssertEqual($1.location.path, "/captured/repo/Old.swift")
-          }))
+      let device = DiffOpenDevice.serving(fixture.store)
+      let target = try XCTUnwrap(
+        composerDiffCommentTarget(commentID: comment.id, tabID: tabID, store: fixture.store))
+      let first = await openComposerDiffComment(
+        target, tabID: tabID, sourcePaneID: nil, opener: device.opener(),
+        reveal: {
+          opened = $0
+          XCTAssertEqual($1.location.path, "/captured/repo/Old.swift")
+        })
+      XCTAssertTrue(first)
+      XCTAssertEqual(device.requests.last?.context.capturedSource, source)
+      XCTAssertEqual(device.requests.last?.context.selectedFile, "New.swift")
       _ = fixture.store.closePaneContent(try XCTUnwrap(opened), in: tabID)
-      XCTAssertTrue(
-        openComposerDiffComment(
-          commentID: comment.id, tabID: tabID, store: fixture.store,
-          openPane: { fixture.store.createOrFocusDiffPane(context: $0, in: tabID) },
-          reveal: { paneID, _ in XCTAssertNotEqual(paneID, opened) }))
+      let second = await openComposerDiffComment(
+        target, tabID: tabID, sourcePaneID: nil, opener: device.opener(),
+        reveal: { paneID, _ in XCTAssertNotEqual(paneID, opened) })
+      XCTAssertTrue(second)
     }
   }
 

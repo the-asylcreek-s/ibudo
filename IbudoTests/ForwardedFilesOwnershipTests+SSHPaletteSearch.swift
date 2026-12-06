@@ -47,8 +47,7 @@ extension ForwardedFilesOwnershipTests {
     assertSSHDiffAction(viewer.actionDispatcher.dispatch(
       .init(id: "git.open_diff_pane", payload: ["path": .string("a.txt")]),
       context: graph.actionContext()))
-    let diff = try XCTUnwrap(
-      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .diff })
+    let diff = try await awaitDiffPane(in: graph.workspaceStore.selectedTabStore)
     await ssh.allowCapturedFileReads(root: "/repo")
     await ssh.reportFileSearchCWD("/srv/next")
     try await waitForFiles {
@@ -94,8 +93,9 @@ extension ForwardedFilesOwnershipTests {
       runtime.workspaceGitStore?.model(for: tabID)?.state.resolvedContext?.snapshot?
         .workingTree.changedFiles.map(\.path) == ["a.txt"]
     }
+    runtime.serveDiffOpens()
     dispatch("git.open_diff_pane", ["path": .string("a.txt")])
-    let diff = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff })
+    let diff = try await awaitDiffPane(in: runtime)
     await ssh.allowCapturedFileReads(root: "/repo")
     await ssh.reportFileSearchCWD("/srv/next")
     try await waitForFiles {

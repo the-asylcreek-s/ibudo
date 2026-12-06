@@ -114,9 +114,18 @@ struct TerminalLinkOpener {
   /// Tests the store itself. The reply and the batch that carries the pane leave the stream through
   /// different consumers, and the pane can arrive in a batch, a replay or a fresh snapshot.
   private func waitForPane(_ paneID: PaneContentID, in tabID: WorkspaceTabID) async -> Bool {
-    let deadline = ContinuousClock.now + paneWait
+    await Self.wait(for: paneID, in: tabID, isPresent: isPresent, timeout: paneWait, poll: pollInterval)
+  }
+
+  /// Waits for the store to hold the pane, up to `timeout`. The other openers share it.
+  static func wait(
+    for paneID: PaneContentID, in tabID: WorkspaceTabID,
+    isPresent: @MainActor (PaneContentID, WorkspaceTabID) -> Bool, timeout: Duration,
+    poll: Duration
+  ) async -> Bool {
+    let deadline = ContinuousClock.now + timeout
     while !isPresent(paneID, tabID) {
-      guard ContinuousClock.now < deadline, (try? await Task.sleep(for: pollInterval)) != nil
+      guard ContinuousClock.now < deadline, (try? await Task.sleep(for: poll)) != nil
       else { return false }
     }
     return true

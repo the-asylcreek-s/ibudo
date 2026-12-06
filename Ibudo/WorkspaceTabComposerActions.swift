@@ -92,25 +92,26 @@ func openWorkspaceTabComposerSourceComment(
     guard let store = runtime.tabStore(containing: tabID) else {
       return .unavailable(ComposerCommentActionHandlers.missingComment)
     }
-    let opened = openComposerDiffComment(
-      commentID: commentID, tabID: tabID, store: store,
-      openPane: { capturedContext in
-        runtime.gitRuntimeCoordinator.createOrFocusDiffPane(
-          context: capturedContext, in: tabID, tabStore: store)
-      },
-      reveal: { paneID, comment in
-        let execution = runtime.gitFocusedRepoRuntimeStore.executionRuntime
-        if let bundle = execution?.commentBundle(for: comment) {
-          execution?.capture(bundle, paneID: paneID)
-        } else if let source = runtime.sshDiffCommentRecoverySource(comment, tabID: tabID) {
-          execution?.prepareCommentRecovery(source, paneID: paneID)
-        }
-        _ = runtime.focusPaneKeyboardOwner(
-          paneID, tabID: tabID, context: context, reason: .paneFocusAction)
-        runtime.diffRuntimeCoordinator.revealComposerComment(comment, for: paneID)
-      })
+    guard let target = composerDiffCommentTarget(commentID: commentID, tabID: tabID, store: store)
+    else { return .unavailable(ComposerCommentActionHandlers.missingSource) }
+    let opener = runtime.diffPaneOpener
+    let mayFocus = opener.focusGuard(tabID)
+    let sourcePaneID = context.selectedPane?.id
+    Task { @MainActor in
+      await openComposerDiffComment(
+        target, tabID: tabID, sourcePaneID: sourcePaneID, opener: opener, mayFocus: mayFocus,
+        reveal: { paneID, comment in
+          let execution = runtime.gitFocusedRepoRuntimeStore.executionRuntime
+          if let bundle = execution?.commentBundle(for: comment) {
+            execution?.capture(bundle, paneID: paneID)
+          } else if let source = runtime.sshDiffCommentRecoverySource(comment, tabID: tabID) {
+            execution?.prepareCommentRecovery(source, paneID: paneID)
+          }
+          runtime.diffRuntimeCoordinator.revealComposerComment(comment, for: paneID)
+        })
+    }
     projection?.refresh()
-    return opened ? .updated : .unavailable(ComposerCommentActionHandlers.missingSource)
+    return .updated
   }
   let result: ComposerActionUpdateResult
   if let file = comment.location.ownerFile ?? comment.location.local {
@@ -167,28 +168,43 @@ func recordWorkspaceTabComposerFocusTrace(
   span.finish(status: status)
 }
 
+/// A diff-side comment and the Diff pane context it opens.
+struct ComposerDiffCommentTarget {
+  let comment: ComposerSourceComment
+  let context: DiffPaneContext
+}
+
 @MainActor
-@discardableResult
-func openComposerDiffComment(
-  commentID: ComposerSourceCommentID, tabID: WorkspaceTabID, store: WorkspaceTabStore,
-  openPane: (DiffPaneContext) -> WorkspaceTabDiffPaneCreateResult,
-  reveal: (PaneContentID, ComposerSourceComment) -> Void
-) -> Bool {
+func composerDiffCommentTarget(
+  commentID: ComposerSourceCommentID, tabID: WorkspaceTabID, store: WorkspaceTabStore
+) -> ComposerDiffCommentTarget? {
   guard
     let comment = store.tabs.first(where: { $0.id == tabID })?
       .composerState.composerDraft.sourceComments.first(where: { $0.id == commentID }),
     comment.diffSide != nil, let context = comment.diffProvenance?.diffContext,
     context.repoRoot == comment.location.rootPath,
     context.selectedFile != nil
-  else { return false }
-  let target = context.replacingRendererRestoreState(DiffPaneRendererRestoreState())
-  switch openPane(target) {
-  case .created(let paneID), .focusedExisting(let paneID):
-    reveal(paneID, comment)
-    return true
-  case .invalidContext, .tabNotFound, .layoutRejected:
-    return false
-  }
+  else { return nil }
+  return ComposerDiffCommentTarget(
+    comment: comment, context: context.replacingRendererRestoreState(DiffPaneRendererRestoreState()))
+}
+
+/// Opens the comment's Diff pane through the server, focuses it on this Mac and calls `reveal`.
+/// Returns whether the pane opened.
+@MainActor
+@discardableResult
+func openComposerDiffComment(
+  _ target: ComposerDiffCommentTarget, tabID: WorkspaceTabID, sourcePaneID: PaneContentID?,
+  opener: DiffPaneOpener, mayFocus: TerminalLinkOpener.FocusGuard? = nil,
+  reveal: (PaneContentID, ComposerSourceComment) -> Void
+) async -> Bool {
+  // The reveal activates the commented file itself.
+  let outcome = await opener.open(
+    target.context, in: tabID, sourcePaneID: sourcePaneID, mayFocus: mayFocus,
+    activatesFile: false)
+  guard case .opened(let paneID) = outcome else { return false }
+  reveal(paneID, target.comment)
+  return true
 }
 
 @MainActor
@@ -311,21 +327,27 @@ extension ForwardedWorkspaceGraph {
 
     let result: ComposerActionUpdateResult
     if comment.diffSide != nil, let git {
-      let opened = openComposerDiffComment(
-        commentID: commentID, tabID: tabID, store: store,
-        openPane: { git.coordinator.createOrFocusDiffPane(context: $0, in: tabID, tabStore: store) },
-        reveal: { paneID, comment in
-          let execution = git.store.executionRuntime
-          if let bundle = execution?.commentBundle(for: comment) {
-            execution?.capture(bundle, paneID: paneID)
-          } else if let source = sshDiffCommentRecoverySource(comment, git: git, tabID: tabID) {
-            execution?.prepareCommentRecovery(source, paneID: paneID)
-          }
-          _ = claimFocus(paneID, in: tabID)
-          git.diff.revealComposerComment(comment, for: paneID)
-        })
-      if opened { sessionPersistenceCoordinator.writeNow(reason: "composer.comment.open") }
-      result = opened ? .updated : .unavailable(ComposerCommentActionHandlers.missingSource)
+      if let target = composerDiffCommentTarget(commentID: commentID, tabID: tabID, store: store) {
+        let opener = git.openingDiffPanes
+        let mayFocus = opener.focusGuard(tabID)
+        let sourcePaneID = workspaceStore.selectedTabStore.selectedTab?.focusState.selectedPaneContentID
+        Task { @MainActor [self] in
+          await openComposerDiffComment(
+            target, tabID: tabID, sourcePaneID: sourcePaneID, opener: opener, mayFocus: mayFocus,
+            reveal: { paneID, comment in
+              let execution = git.store.executionRuntime
+              if let bundle = execution?.commentBundle(for: comment) {
+                execution?.capture(bundle, paneID: paneID)
+              } else if let source = sshDiffCommentRecoverySource(comment, git: git, tabID: tabID) {
+                execution?.prepareCommentRecovery(source, paneID: paneID)
+              }
+              git.diff.revealComposerComment(comment, for: paneID)
+            })
+        }
+        result = .updated
+      } else {
+        result = .unavailable(ComposerCommentActionHandlers.missingSource)
+      }
     } else if let file = comment.location.ownerFile {
       // The owner's file service needs a root even for a standalone absolute path.
       guard let rootedFile = try? LocalFileLocation(
