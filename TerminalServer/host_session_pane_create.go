@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -98,12 +99,12 @@ func paneCreate(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json
 			"shellIntegrationStatus": "requested", "startupIntent": "local_shell", "titleMetadata": map[string]string{},
 		}
 	case "filePreview":
-		location, remote, err := previewLocation(ctx, tx, args.Location)
+		location, identity, err := previewLocation(ctx, tx, args.Location)
 		if err != nil {
 			return nil, err
 		}
 		for _, pane := range panes {
-			if pane.Kind != "filePreview" || !previewHasLocation(pane.Payload, args.Location, remote) {
+			if pane.Kind != "filePreview" || !previewHasLocation(pane.Payload, args.Location, identity) {
 				continue
 			}
 			if held := state.slotHolding(pane.ID); held != nil {
@@ -141,10 +142,15 @@ func paneCreate(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json
 	if err != nil {
 		return nil, sessionRefusal("invalid_layout")
 	}
-	order := layoutPaneOrder(state, panes)
-	if state.validate(order) != nil {
+	// Against the tab's rows, so a layout that names a pane without a row is refused.
+	rowIDs := []string{paneID}
+	for _, pane := range panes {
+		rowIDs = append(rowIDs, pane.ID)
+	}
+	if state.validate(rowIDs) != nil {
 		return nil, sessionRefusal("invalid_layout")
 	}
+	order := layoutPaneOrder(state, panes)
 
 	title := "Terminal "
 	if args.Kind == "filePreview" {
@@ -266,28 +272,28 @@ func terminalCWD(h *hostServices, panes []sessionPaneTab, source sessionPaneTab)
 }
 
 // previewLocation validates the location and returns its payload form, and for
-// a remote location the source pane id that identifies it.
-func previewLocation(ctx context.Context, tx *sql.Tx, l *paneCreateLocation) (location map[string]any, remote string, err error) {
+// a remote location the source pane's launch identity.
+func previewLocation(ctx context.Context, tx *sql.Tx, l *paneCreateLocation) (location map[string]any, identity json.RawMessage, err error) {
 	invalid := sessionRefusal("invalid_location")
 	if l.SSHPaneID == "" {
 		if !validLocalPath(l.Path) || (l.RootPath != "" && !(validLocalPath(l.RootPath) && contained(l.Path, l.RootPath))) {
-			return nil, "", invalid
+			return nil, nil, invalid
 		}
 		location = map[string]any{"path": l.Path}
 		if l.RootPath != "" {
 			location["rootPath"] = l.RootPath
 		}
-		return location, "", nil
+		return location, nil, nil
 	}
 	if !validRemotePath(l.Path) || !validRemotePath(l.RootPath) || !contained(l.Path, l.RootPath) {
-		return nil, "", invalid
+		return nil, nil, invalid
 	}
 	ssh, err := readSessionPane(ctx, tx, l.SSHPaneID)
 	if err != nil {
 		if errors.As(err, new(sessionRefusal)) {
-			return nil, "", invalid
+			return nil, nil, invalid
 		}
-		return nil, "", err
+		return nil, nil, err
 	}
 	var payload struct {
 		SSHTerminalContext *struct {
@@ -296,7 +302,7 @@ func previewLocation(ctx context.Context, tx *sql.Tx, l *paneCreateLocation) (lo
 	}
 	if ssh.Kind != "sshTerminal" || json.Unmarshal([]byte(ssh.Payload), &payload) != nil ||
 		payload.SSHTerminalContext == nil || len(payload.SSHTerminalContext.LaunchIdentity) == 0 {
-		return nil, "", invalid
+		return nil, nil, invalid
 	}
 	inner := map[string]any{
 		"sourcePaneContentID": l.SSHPaneID, "launchIdentity": payload.SSHTerminalContext.LaunchIdentity,
@@ -305,7 +311,7 @@ func previewLocation(ctx context.Context, tx *sql.Tx, l *paneCreateLocation) (lo
 	if l.SourceName != "" {
 		inner["sourceName"] = l.SourceName
 	}
-	return map[string]any{"remote": inner}, l.SSHPaneID, nil
+	return map[string]any{"remote": inner}, payload.SSHTerminalContext.LaunchIdentity, nil
 }
 
 func validLocalPath(p string) bool {
@@ -338,15 +344,18 @@ func contained(p, root string) bool {
 }
 
 // previewHasLocation reports whether a stored preview shows the location: the
-// same local path (root ignored), or the same remote source pane and path.
-func previewHasLocation(payload string, l *paneCreateLocation, remote string) bool {
+// same local path (root ignored), or the same remote source pane, launch
+// identity and path, as FilePreviewLocation.matchesSameFile does. A nil
+// identity means a local location.
+func previewHasLocation(payload string, l *paneCreateLocation, identity json.RawMessage) bool {
 	var p struct {
 		FilePreviewContext *struct {
 			Location struct {
 				Path   string `json:"path"`
 				Remote *struct {
-					SourcePaneContentID string `json:"sourcePaneContentID"`
-					Path                string `json:"path"`
+					SourcePaneContentID string          `json:"sourcePaneContentID"`
+					LaunchIdentity      json.RawMessage `json:"launchIdentity"`
+					Path                string          `json:"path"`
 				} `json:"remote"`
 			} `json:"location"`
 		} `json:"filePreviewContext"`
@@ -355,10 +364,17 @@ func previewHasLocation(payload string, l *paneCreateLocation, remote string) bo
 		return false
 	}
 	stored := p.FilePreviewContext.Location
-	if remote == "" {
+	if identity == nil {
 		return stored.Remote == nil && stored.Path == l.Path
 	}
-	return stored.Remote != nil && stored.Remote.SourcePaneContentID == remote && stored.Remote.Path == l.Path
+	return stored.Remote != nil && stored.Remote.SourcePaneContentID == l.SSHPaneID && stored.Remote.Path == l.Path &&
+		sameJSON(stored.Remote.LaunchIdentity, identity)
+}
+
+// sameJSON compares values, not spelling: Swift and Go encode the same identity differently.
+func sameJSON(a, b json.RawMessage) bool {
+	var x, y any
+	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && reflect.DeepEqual(x, y)
 }
 
 // nextPaneNumber is cosmetic: restore regenerates default titles.

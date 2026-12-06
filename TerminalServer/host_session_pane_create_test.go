@@ -345,6 +345,10 @@ func TestSessionPaneCreateReusesPreview(t *testing.T) {
 			reply.Created["slotID"] != first.Created["slotID"] || reply.Sequence != counter {
 			t.Fatal(tc.name, reply, code)
 		}
+		// Its receipt replays the reuse.
+		if again, code := runCommand(h, tc.id, "pane.create", tc.arguments); code != "" || !reflect.DeepEqual(again, reply) {
+			t.Fatal(tc.name, again, code)
+		}
 	}
 	// A repeated command id returns its receipt, which still says "created".
 	if reply, code := runCommand(h, "local", "pane.create", local); code != "" || !reflect.DeepEqual(reply, created["local"]) {
@@ -363,6 +367,12 @@ func TestSessionPaneCreateReusesPreview(t *testing.T) {
 		if reply, code := runCommand(h, fmt.Sprint("new", i), "pane.create", arguments); code != "" || reply.Created["outcome"] != "created" {
 			t.Fatal(arguments, reply, code)
 		}
+	}
+
+	// The SSH pane now launches another host: its earlier preview of the path is not that file.
+	sessionSQL(t, h, `UPDATE session_pane_tabs SET payload = replace(payload, 'owner.example', 'other.example') WHERE id = 'ssh1'`)
+	if reply, code := runCommand(h, "relaunched", "pane.create", remote); code != "" || reply.Created["outcome"] != "created" {
+		t.Fatal(reply, code)
 	}
 }
 
@@ -419,6 +429,7 @@ func TestSessionPaneCreateRefusals(t *testing.T) {
 		{"undecodable layout", "UPDATE session_layout_snapshots SET payload = '{' WHERE workspace_tab_id = 't1'", "p1"},
 		{"layout that fails validation", `UPDATE session_layout_snapshots SET payload = replace(payload, '"ratio":0.5', '"ratio":2') WHERE workspace_tab_id = 't1'`, "p1"},
 		{"leaf without a slot record", `UPDATE session_layout_snapshots SET payload = replace(payload, '"slotID":"s2"', '"slotID":"ghost"') WHERE workspace_tab_id = 't1'`, "p1"},
+		{"layout naming a pane without a row", `UPDATE session_layout_snapshots SET payload = replace(payload, '"contentIDs":["p1"]', '"contentIDs":["p1","ghost"]') WHERE workspace_tab_id = 't1'`, "p1"},
 		{"pane the layout does not hold", "INSERT INTO session_pane_tabs (id, workspace_tab_id, position, kind, payload, updated_at) VALUES ('orphan', 't1', 3, 'terminal', '{}', 't0')", "orphan"},
 	}
 	for _, tc := range layoutCases {
