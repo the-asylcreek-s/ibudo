@@ -518,7 +518,7 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     let local = try makeLocal(rows, service: viewer)
     let localPanes = local.workspaceTabStore.selectedTab?.paneContents
     let oldOwner = OwnerPaneService(
-      rows: rows, listsProfiles: true, omittedMethods: ["ssh.connect", "ssh.profiles.update"])
+      rows: rows, listsProfiles: true, omittedMethods: ["ssh.profiles.update"])
     let owner = OwnerPaneService(rows: rows, listsProfiles: true, epoch: "updated-epoch")
     let socket = try TerminalAttachFixture(owner: owner.identity)
     let adapter = GhosttyTerminalRuntimeAdapter(
@@ -580,9 +580,11 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     defer { if palette.isOpen { palette.close() } }
     let result = try await local.actionDispatcher.dispatchAsync(
       request, context: oldGraph.actionContext())
-    guard case .unavailable = result else {
-      return XCTFail("Connect accepted without ssh.connect: \(result)")
+    // This graph has no session stream, so the connect command cannot be sent.
+    guard case .unavailable(let refusal) = result else {
+      return XCTFail("Connect accepted without a session stream: \(result)")
     }
+    XCTAssertEqual(refusal.diagnosticCode, "session_unavailable")
     let after = await oldOwner.methods
     XCTAssertEqual(after, before)
     let viewerBefore = await viewer.methods
