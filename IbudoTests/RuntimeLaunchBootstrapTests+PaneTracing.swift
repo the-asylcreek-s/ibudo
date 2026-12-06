@@ -36,6 +36,25 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(attributes["pane_content.id"] as? String, "pane-1")
   }
 
+  /// Keyboard, palette and local control take the async path.
+  func testPaneSplitRightAsyncDispatchEmitsOperationSpan() async throws {
+    let (runtime, _, lines) = try Self.runtimeWithSplitSurfaceWithLines()
+    _ = runtime.paneCreateServer
+
+    let result = try await runtime.actionDispatcher.dispatchAsync(
+      ActionRequest(
+        id: "pane.split_right",
+        payload: ["workspace_tab_id": .string("tab-1"), "pane_id": .string("pane-1")]),
+      context: runtime.currentActionContext(focusedWindowID: "window-1"))
+
+    guard case .succeeded = result else { return XCTFail("Expected success, got \(result)") }
+    let record = try Self.parseTraceObject(from: lines.lines, named: "pane.operation.split_right")
+    let attributes = try XCTUnwrap(record["attributes"] as? [String: Any])
+    XCTAssertEqual(record["status"] as? String, "succeeded")
+    XCTAssertEqual(attributes["pane.id"] as? String, "pane-1")
+    XCTAssertEqual(attributes["pane.direction"] as? String, "right")
+  }
+
   func testPaneOperationTraceUsesTargetPaneKindWhenTargetDiffersFromFocus() throws {
     let (runtime, _, lines) = try Self.runtimeWithSplitSurfaceWithLines()
     let browserPane = PaneContentRecord(

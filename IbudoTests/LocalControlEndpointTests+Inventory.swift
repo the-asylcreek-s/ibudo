@@ -204,6 +204,10 @@ extension LocalControlEndpointTests {
         id: reserved.slotID, contentIDs: [reserved.paneContent.id],
         selectedContentID: reserved.paneContent.id, createdAt: fixture.now, updatedAt: fixture.now))
     layout.selectedSlotID = reserved.slotID
+    // Another caller's pane lands in the tab while the split is answered.
+    let other = store.reservePlaceholderPaneIdentity(for: tab.id)
+    var crowded = layout
+    crowded.slotRecords[crowded.slotRecords.count - 1].contentIDs.append(other.paneContent.id)
     let registry = try ActionRegistry(descriptors: [
       LocalControlEndpointFixture.descriptor(id: "pane.split_right", fields: [:])
     ])
@@ -214,7 +218,14 @@ extension LocalControlEndpointTests {
           store.applyBonsplitLayoutSnapshot(
             layout, to: tab.id, appendingPaneContent: reserved.paneContent),
           .applied(tab.id))
-        return .succeeded(ActionDispatchReceipt(actionID: request.id))
+        XCTAssertEqual(
+          store.applyBonsplitLayoutSnapshot(
+            crowded, to: tab.id, appendingPaneContent: other.paneContent),
+          .applied(tab.id))
+        return .succeeded(
+          ActionDispatchReceipt(
+            actionID: request.id,
+            details: ["pane_id": .string(reserved.paneContent.id.rawValue)]))
       })
     let split = try fixture.response(
       from: endpoint,
