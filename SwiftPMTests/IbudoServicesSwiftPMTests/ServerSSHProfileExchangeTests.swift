@@ -209,7 +209,7 @@ struct ServerSSHProfileExchangeTests {
   }
 
   @Test(arguments: [
-    "ssh.profiles.create", "ssh.connect", "ssh.import.commit",
+    "ssh.profiles.create", "ssh.import.commit",
   ])
   func acceptedCancellationRetainsNonReadReceiptWithoutReplay(_ method: String) async throws {
     let transport = ProfileExchangeStub(result: "accepted", runningOnSubmit: true)

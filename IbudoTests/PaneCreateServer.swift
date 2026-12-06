@@ -412,7 +412,9 @@ final class PaneCreateServer {
   }
 
   private func handleSSHReconnect(id: String, commandID: String, arguments: [String: Any]) async {
-    guard let rawGeneration = arguments["expectedGeneration"] else { return }
+    guard let rawGeneration = arguments["expectedGeneration"] else {
+      return XCTFail("ssh.reconnect must say which generation it replaces, or null")
+    }
     let paneID = arguments["paneID"] as? String ?? ""
     let generation = rawGeneration as? String
     sshReconnects.append((paneID, generation))
