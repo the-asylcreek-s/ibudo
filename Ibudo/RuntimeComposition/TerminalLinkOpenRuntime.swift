@@ -140,6 +140,10 @@ struct TerminalLinkOpener {
     case ServerServiceError.staleIdentity: return "stale_identity"
     case ServerServiceError.transport: return "disconnected"
     case ServerServiceError.invalidResponse: return "invalid_response"
+    case ServerServiceError.unsupported: return "unsupported"
+    case ServerServiceError.versionMismatch(let mismatch): return mismatch.rawValue
+    case ServerServiceError.requestMismatch: return "request_mismatch"
+    case ServerServiceError.tooLarge: return "too_large"
     case is CancellationError: return "cancelled"
     default: return "command_failed"
     }

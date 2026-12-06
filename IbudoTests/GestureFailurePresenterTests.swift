@@ -33,13 +33,14 @@ final class GestureFailurePresenterTests: ForwardedGitWorkspaceTestCase {
     var messages: [String] = []
     let presenter = GestureFailurePresenter { messages.append($0) }
     GestureFailurePresenter.$override.withValue(presenter) {
-      for code in ["pane_adjacent_target_missing", "session_unavailable"] {
+      for code in ["pane_adjacent_target_missing", "session_unavailable", "internal_error"] {
         GestureFailurePresenter.reportDispatch(
           .unavailable(ActionUnavailable(reason: "", diagnosticCode: code)),
           action: "pane.move_left", source: "shortcut", reportsRemoteRefusal: false)
       }
     }
-    XCTAssertEqual(messages, ["The workspace connection is unavailable."])
+    XCTAssertEqual(
+      messages, ["The workspace connection is unavailable.", "The action could not be completed."])
   }
 
   func testGestureCompletionReportsOnceOnOwnerAndViewer() async throws {
