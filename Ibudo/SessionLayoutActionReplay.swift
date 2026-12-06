@@ -11,14 +11,13 @@ enum SessionLayoutActionReplay {
   private static let slotTargetIDs: Set<ActionID> = ["pane.move_to_slot", "pane.split_with_pane"]
   private static let paneTitleIDs: Set<ActionID> = ["pane.rename", "pane.clear_title"]
   private static let surfaceActionIDs = slotTargetIDs.union([
-    "pane.split_right", "pane.split_down", "pane.close", "pane.reorder_in_slot",
+    "pane.split_right", "pane.split_down", "pane.reorder_in_slot",
     "pane.move_left", "pane.move_right", "pane.move_up", "pane.move_down",
   ])
 
   static func supports(_ id: ActionID) -> Bool {
     creationIDs.contains(id) || surfaceActionIDs.contains(id) || editsTitle(id) || [
-      "workspace.rename", "workspace_tab.reorder", "workspace_tab.close", "workspace.delete",
-      "file_preview.open",
+      "workspace.rename", "workspace_tab.reorder", "workspace.delete", "file_preview.open",
     ].contains(id.rawValue)
   }
 
@@ -112,17 +111,9 @@ enum SessionLayoutActionReplay {
 
   static func validatePaneSurface(
     _ request: ActionRequest, context: ActionContextSnapshot, store: WorkspaceStore?,
-    actionRegistry: ActionRegistry, surfaceForTab: PaneActionSurfaceLookup?, acknowledgedClose: Bool
+    surfaceForTab: PaneActionSurfaceLookup?
   ) throws {
     guard surfaceActionIDs.contains(request.id), let store else { return }
-    if request.id == "pane.close" {
-      switch ActionDispatcher(registry: actionRegistry).availability(request, context: context) {
-      case .available:
-        break
-      case .unavailable(let refusal), .hidden(let refusal):
-        throw ServerServiceError.remote(code: "session_retry_refused", message: refusal.reason)
-      }
-    }
     guard let surfaceForTab else { return }
     let tabStore = context.workspaceTab.flatMap { store.workspace(containingTabID: $0.id)?.tabStore }
       ?? store.selectedTabStore
@@ -130,12 +121,6 @@ enum SessionLayoutActionReplay {
     guard let tab = tabStore.tabs.first(where: { $0.id == target.tabID }),
       let paneID = target.paneID, tab.paneContents.contains(where: { $0.id == paneID })
     else { return }
-    if request.id == "pane.close",
-      tab.paneContents.count == 1
-        || (!acknowledgedClose && tabStore.managedSSHCloseState.coveredPaneIDs.contains(paneID))
-    {
-      return
-    }
     guard surfaceForTab(tab.id) != nil else {
       throw ServerServiceError.remote(
         code: "session_retry_refused", message: PaneActionHandlers.missingPaneSurface.reason)
@@ -256,16 +241,6 @@ enum SessionLayoutActionReplay {
     case "workspace.delete":
       let id = value("workspace_id", request).map { WorkspaceID($0) } ?? context.workspace?.id
       tabs = store.workspaces.first(where: { $0.id == id })?.tabStore.tabs ?? []
-    case "workspace_tab.close":
-      let id = value("workspace_tab_id", request).map { WorkspaceTabID($0) } ?? context.workspaceTab?.id
-      tabs = id.flatMap { store.workspace(containingTabID: $0) }?.tabStore.tabs.filter { $0.id == id } ?? []
-    case "pane.close":
-      let id = value("pane_id", request).map { PaneContentID($0) }
-        ?? context.keyboardOwnerPane?.id ?? context.selectedPane?.id
-      guard let id, let owner = store.workspace(containingPaneContentID: id),
-        let pane = owner.tabStore.tabs.lazy.flatMap(\.paneContents).first(where: { $0.id == id })
-      else { return [] }
-      return [closeIdentity(pane)]
     default:
       return nil
     }

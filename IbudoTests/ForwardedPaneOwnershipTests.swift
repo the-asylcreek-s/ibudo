@@ -91,27 +91,29 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     XCTAssertNil(store.terminalMetadataSnapshot(for: serverPane)?.titleMetadata.programTitle)
   }
 
-  func testOfflinePaneTabCloseReportsFailureAndKeepsTab() async throws {
+  func testOfflinePaneTabCloseSendsNothingAndKeepsTab() async throws {
     let owner = OwnerPaneService(rows: try SessionRestoreFixture.validTwoTabRows())
     let graph = try makeGraph(await load(owner))
     defer { graph.retire() }
     graph.isDisplayed = true
     graph.suspend()
 
-    let feedback = expectation(description: "offline pane tab close reports its failure")
-    var messages: [String] = []
-    let surface = try XCTUnwrap(graph.selectedSurface { message in
-      messages.append(message)
-      feedback.fulfill()
-    })
+    let surface = try XCTUnwrap(graph.selectedSurface())
     let tabs = surface.controller.allTabIds
     let tab = try XCTUnwrap(tabs.first)
     let pane = try XCTUnwrap(surface.paneID(for: tab))
     let requestClose = try XCTUnwrap(surface.controller.onTabCloseRequest)
     XCTAssertFalse(requestClose(tab, pane))
 
-    await fulfillment(of: [feedback], timeout: 2)
-    XCTAssertEqual(messages, [ForwardedWorkspaceGraph.offlineAction.reason])
+    let paneContentID = try XCTUnwrap(surface.tabIDMap[tab])
+    let result = try await graph.dispatchAsync(
+      ActionRequest(
+        id: "pane.close",
+        payload: [
+          "workspace_tab_id": .string(surface.workspaceTabID.rawValue),
+          "pane_id": .string(paneContentID.rawValue),
+        ]))
+    XCTAssertEqual(result, .unavailable(ForwardedWorkspaceGraph.offlineAction))
     XCTAssertEqual(surface.controller.allTabIds, tabs)
   }
 

@@ -126,13 +126,11 @@ extension CommandRoutingLaunchBootstrap {
       let resolvedWorkspaceStore = foundation.workspaceStore
       let workspaceTabStoreForContext = dependencies.earlyHandlers.workspaceTabStore
       let terminalRuntimeBootstrap = terminal.bootstrap
-      let terminalRuntimeRegistry = terminal.registryAssembly.registry
       let runtimeReference = foundation.runtimeReference
       return .storeBacked(
         storeProvider: { resolvedWorkspaceStore().selectedTabStore },
         storeProviderForContext: workspaceTabStoreForContext,
         terminalRuntimeBootstrap: terminalRuntimeBootstrap,
-        terminalRuntimeRegistry: terminalRuntimeRegistry,
         focusPaneKeyboardOwner: { tabID, paneID, context in
           guard let runtime = runtimeReference.runtime else {
             return .unavailable(
@@ -155,18 +153,23 @@ extension CommandRoutingLaunchBootstrap {
         onSidebarChanged: { _, _ in
           runtimeReference.runtime?.scheduleGitFocusedRepoRuntimeReconcile()
         },
-        onTabClosed: { _, terminalPaneIDs in
-          runtimeReference.runtime?.removeTerminalContextProviders(for: terminalPaneIDs)
-          runtimeReference.runtime?.refreshSSHProfilePaneProjection()
-          runtimeReference.runtime?.scheduleFilePreviewRuntimeReconcile()
-          runtimeReference.runtime?.scheduleFileTreeRuntimeReconcile()
-          runtimeReference.runtime?.scheduleGitFocusedRepoRuntimeReconcile()
-          runtimeReference.runtime?.scheduleBrowserRuntimeReconcile()
-          runtimeReference.runtime?.scheduleDiffRuntimeReconcile()
-        },
+        closer: makePaneCloser(),
         reorderReporter: WorkspaceTabReorderReporter(
           traceRecorder: foundation.traceRecorder, activityStore: foundation.activityEventStore)
       )
+    }
+
+    /// The owner sends a close to its own server, as a viewer sends it to the one it forwards to.
+    private func makePaneCloser() -> PaneCloser {
+      let resolvedWorkspaceStore = foundation.workspaceStore
+      let runtimeReference = foundation.runtimeReference
+      return PaneCloser(
+        sender: {
+          PaneCloser.sender(
+            for: runtimeReference.runtime?.sessionPersistenceCoordinator?.serverSessionPersistence?
+              .sessionCommands)
+        },
+        isPresent: { PaneCloser.isPresent($0, in: resolvedWorkspaceStore()) })
     }
 
     private func makePaneActions() -> PaneActionHandlers {
@@ -175,7 +178,6 @@ extension CommandRoutingLaunchBootstrap {
       let terminalRuntimeBootstrap = terminal.bootstrap
       let terminalRuntimeRegistry = terminal.registryAssembly.registry
       let runtimeTraceRecorder = foundation.traceRecorder
-      let activityEventStore = foundation.activityEventStore
       let runtimeReference = foundation.runtimeReference
       let bonsplitWorkspaceTabSurfaceRegistry = foundation.surfaceRegistry
       let lastPaneExitPolicy =
@@ -187,28 +189,7 @@ extension CommandRoutingLaunchBootstrap {
         terminalRuntimeBootstrap: terminalRuntimeBootstrap,
         terminalRuntimeRegistry: terminalRuntimeRegistry,
         runtimeTraceRecorder: runtimeTraceRecorder,
-        activityEventStore: activityEventStore,
         lastPaneExitPolicy: lastPaneExitPolicy,
-        onPaneClosed: { paneID in
-          runtimeReference.runtime?.removeTerminalContextProviders(for: paneID)
-          runtimeReference.runtime?.refreshSSHProfilePaneProjection()
-          runtimeReference.runtime?.scheduleFilePreviewRuntimeReconcile()
-          runtimeReference.runtime?.scheduleFileTreeRuntimeReconcile()
-          runtimeReference.runtime?.scheduleGitFocusedRepoRuntimeReconcile()
-          runtimeReference.runtime?.releaseBrowserRuntime(for: paneID)
-          runtimeReference.runtime?.releaseDiffRuntime(for: paneID)
-          runtimeReference.runtime?.scheduleBrowserRuntimeReconcile()
-          runtimeReference.runtime?.scheduleDiffRuntimeReconcile()
-        },
-        onTabClosed: { _, terminalPaneIDs in
-          runtimeReference.runtime?.removeTerminalContextProviders(for: terminalPaneIDs)
-          runtimeReference.runtime?.refreshSSHProfilePaneProjection()
-          runtimeReference.runtime?.scheduleFilePreviewRuntimeReconcile()
-          runtimeReference.runtime?.scheduleFileTreeRuntimeReconcile()
-          runtimeReference.runtime?.scheduleGitFocusedRepoRuntimeReconcile()
-          runtimeReference.runtime?.scheduleBrowserRuntimeReconcile()
-          runtimeReference.runtime?.scheduleDiffRuntimeReconcile()
-        },
         claimPaneKeyboardFocus: { tabID, paneID, context, reason in
           guard let runtime = runtimeReference.runtime else {
             return .unavailable(
@@ -225,13 +206,7 @@ extension CommandRoutingLaunchBootstrap {
             scheduleFileWatchReconcile: false
           )
         },
-        isPaneKeyboardFocused: { tabID, paneID, context in
-          runtimeReference.runtime?.paneHasKeyboardFocus(
-            paneID,
-            tabID: tabID,
-            context: context
-          ) == true
-        },
+        closer: makePaneCloser(),
         surfaceForTab: bonsplitWorkspaceTabSurfaceRegistry.surface(for:)
       )
     }
@@ -723,21 +698,25 @@ extension CommandRoutingLaunchBootstrap {
       schedulePersistence: { [weak graph] in
         graph?.sessionPersistenceCoordinator.scheduleDebouncedWrite(reason: $0)
       })
+    let closer = PaneCloser(
+      sender: { [weak graph] in PaneCloser.sender(for: graph?.sessionWriter.sessionCommands) },
+      isPresent: { [weak graph] target in
+        graph.map { PaneCloser.isPresent(target, in: $0.workspaceStore) } ?? false
+      })
     let tabActions = WorkspaceTabActionHandlers.storeBacked(
       storeProvider: selectedStore, storeProviderForContext: targetStore,
-      terminalRuntimeBootstrap: bootstrap, terminalRuntimeRegistry: registry,
+      terminalRuntimeBootstrap: bootstrap,
       focusPaneKeyboardOwner: { [weak graph] tabID, paneID, _ in
         graph?.claimFocus(paneID, in: tabID) ?? .unavailable(ForwardedWorkspaceGraph.offlineAction)
-      })
+      },
+      closer: closer)
     let paneActions = PaneActionHandlers.storeBacked(
       storeProvider: selectedStore, storeProviderForContext: targetStore,
       terminalRuntimeBootstrap: bootstrap, terminalRuntimeRegistry: registry,
       claimPaneKeyboardFocus: { [weak graph] tabID, paneID, _, _ in
         graph?.claimFocus(paneID, in: tabID) ?? .unavailable(ForwardedWorkspaceGraph.offlineAction)
       },
-      isPaneKeyboardFocused: { [weak graph] tabID, paneID, _ in
-        graph?.paneHasKeyboardFocus(paneID, in: tabID) == true
-      },
+      closer: closer,
       surfaceForTab: graph.surfaceRegistry.surface(for:))
     let descriptors = BuiltInActions.descriptors(
       shellActions: .unavailable,

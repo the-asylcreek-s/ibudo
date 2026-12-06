@@ -122,12 +122,12 @@ extension ForwardedWorkspaceGraph {
     }
   }
 
+  /// A close is a server command, so the surface callback returns at once and the result, a
+  /// confirmation or a refusal, is handled when the command answers.
   func dispatchSurfaceAction(
     _ request: ActionRequest, confirmation: ActionDispatchConfirmation
   ) -> ActionDispatchResult {
-    guard request.id == "pane.close", case .string(let rawID)? = request.payload["pane_id"],
-      !terminalBootstrap.managedSSHPaneIDs(in: [PaneContentID(rawID)]).isEmpty
-    else { return dispatch(request, confirmation: confirmation) }
+    guard request.id == "pane.close" else { return dispatch(request, confirmation: confirmation) }
     if let refusal = actionRefusal(request.id) { return .unavailable(refusal) }
     let context = actionContext()
     Task { @MainActor [weak self] in

@@ -26,13 +26,7 @@ extension ForwardedWorkspaceGraph {
     let result = sessionPersistenceCoordinator.withActionMediatedObservationSuppression(
       for: request
     ) {
-      if request.id == "pane.close" {
-        return withRoutedPaneClose {
-          ActionDispatcher(registry: actionRegistry).dispatch(
-            request, context: context ?? actionContext(), confirmation: confirmation)
-        }
-      }
-      return ActionDispatcher(registry: actionRegistry).dispatch(
+      ActionDispatcher(registry: actionRegistry).dispatch(
         request, context: context ?? actionContext(), confirmation: confirmation)
     }
     didDispatch(request, result: result)
@@ -60,11 +54,7 @@ extension ForwardedWorkspaceGraph {
     ) { [self] operation in
       if let refusal = actionRefusal(request.id) { return .unavailable(refusal) }
       return sessionPersistenceCoordinator.withActionMediatedObservationSuppression(
-        for: request
-      ) {
-        if request.id == "pane.close" { return withRoutedPaneClose(perform: operation) }
-        return operation()
-      }
+        for: request, perform: operation)
     }
     if (request.id.rawValue.hasPrefix("git.") || request.id.rawValue.hasPrefix("github.")),
       gitAtDispatch !== git
@@ -80,11 +70,8 @@ extension ForwardedWorkspaceGraph {
   private func replayLayoutAction(
     _ request: ActionRequest, context: ActionContextSnapshot, confirmation: ActionDispatchConfirmation
   ) -> ActionDispatchResult {
-    let perform = {
-      ActionDispatcher(registry: self.actionRegistry).dispatch(
-        request, context: context, confirmation: confirmation)
-    }
-    let result = request.id == "pane.close" ? withRoutedPaneClose(perform: perform) : perform()
+    let result = ActionDispatcher(registry: self.actionRegistry).dispatch(
+      request, context: context, confirmation: confirmation)
     refreshProjection()
     return result
   }
@@ -150,12 +137,5 @@ extension ForwardedWorkspaceGraph {
     default:
       return false
     }
-  }
-
-  func withRoutedPaneClose<Result>(perform: () -> Result) -> Result {
-    let previous = isRoutedPaneClose
-    isRoutedPaneClose = true
-    defer { isRoutedPaneClose = previous }
-    return perform()
   }
 }

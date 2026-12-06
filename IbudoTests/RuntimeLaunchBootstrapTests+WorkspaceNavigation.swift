@@ -29,7 +29,6 @@ extension RuntimeLaunchBootstrapTests {
     let handlers = WorkspaceTabActionHandlers.storeBacked(
       storeProvider: { store },
       terminalRuntimeBootstrap: nil,
-      terminalRuntimeRegistry: nil,
       focusPaneKeyboardOwner: { _, paneID, _ in
         focusedPaneIDs.append(paneID)
         return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))

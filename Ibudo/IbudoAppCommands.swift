@@ -446,11 +446,10 @@ import SwiftUI
       default:
         request = Self.viewMenuActionRequest(for: item, context: context)
       }
-      if case .forwarded = runtime.workspaceServices,
-        dispatchCloseActionIfAsync(
-          request, context: context, runtime: runtime, source: "menu",
-          tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder),
-          refresh: {}) != nil
+      if dispatchCloseActionIfAsync(
+        request, context: context, runtime: runtime, source: "menu",
+        tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder),
+        refresh: {}) != nil
       {
         return
       }

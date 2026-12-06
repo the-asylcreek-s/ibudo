@@ -128,18 +128,6 @@ extension BonsplitWorkspaceTabSurface {
     _ = focusPaneContent(paneContentID)
   }
 
-  func closePaneContentThroughStore(_ paneContentID: PaneContentID) -> Bool {
-    switch closePaneContent(paneContentID) {
-    case .closed:
-      contentByID[paneContentID] = nil
-      tabIDMap = tabIDMap.filter { $0.value != paneContentID }
-      recordDirectCloseMutation()
-      return true
-    case .lastPaneRejected, .paneNotFound, .tabNotFound:
-      return false
-    }
-  }
-
   func selectedPaneContentID(for bonsplitPaneID: PaneID) -> PaneContentID? {
     if let selectedTabID = controller.selectedTab(inPane: bonsplitPaneID)?.id,
       let paneContentID = tabIDMap[selectedTabID]

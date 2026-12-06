@@ -188,36 +188,6 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
     XCTAssertNil(event.metadata["effective_cwd"])
   }
 
-  func testLastPaneCloseRejectionDoesNotTouchTerminalRuntime() throws {
-    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
-    let runtime = try Self.runtime(adapter: adapter)
-    _ = try Self.selectedSurface(runtime)
-
-    let result = PaneActionHandlers.dispatchClose(
-      target: PaneActionTarget(tabID: "tab-1", paneID: "pane-1", paneIDWasRequested: true),
-      context: runtime.currentActionContext(focusedWindowID: "window-1"),
-      store: runtime.workspaceTabStore,
-      terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
-      confirmation: .none,
-      claimPaneKeyboardFocus: nil,
-      isPaneKeyboardFocused: nil,
-      surfaceForTab: runtime.bonsplitWorkspaceTabSurfaceRegistry.surface(for:)
-    )
-
-    XCTAssertEqual(
-      result,
-      ActionDispatchResult.unavailable(
-        ActionUnavailable(
-          reason: "Cannot close the last pane.",
-          diagnosticCode: "last_pane_rejected"
-        ))
-    )
-    XCTAssertEqual(adapter.closeRequests.map(\.paneContentID), [])
-    XCTAssertEqual(adapter.destroyedPaneContentIDs, [])
-    XCTAssertEqual(runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-1")?.state, .running)
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.paneContents.map(\.id), ["pane-1"])
-  }
-
   func testConfirmedTerminalCloseRetryDestroysHandleExactlyOnceThenRemovesPane() throws {
     let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
     adapter.closeResults["pane-1"] = .requiresConfirmation(Self.prompt(id: "close-pane-1"))

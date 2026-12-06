@@ -83,7 +83,6 @@ final class ForwardedWorkspaceGraph {
   private let onReconnect: @MainActor () -> Void
   private(set) var retired = false
   private var suspended = false
-  var isRoutedPaneClose = false
   private var managedSSHWorkspaceID: WorkspaceID?
   private var managedSSHResumeTask: Task<Void, Never>?
   // A tab whose surface does not exist yet realizes preview focus once the surface is made.
@@ -482,9 +481,7 @@ final class ForwardedWorkspaceGraph {
 
   // The local projection's surface callbacks mutate stores directly. Bind the same surface
   // to this graph's gate so native drag, split and close gestures cannot bypass dispatch.
-  func selectedSurface(
-    showCloseFailure: (@MainActor (String) async -> Void)? = nil
-  ) -> BonsplitWorkspaceTabSurface? {
+  func selectedSurface() -> BonsplitWorkspaceTabSurface? {
     // The stores are not observable. Reading the projection makes the view that asks for
     // the surface ask again whenever this graph's tab or workspace selection changes.
     _ = projection.model
@@ -578,39 +575,9 @@ final class ForwardedWorkspaceGraph {
         }
         return result
       },
-      preflightClosePaneContent: { [weak self] paneID in
-        guard self?.sessionPersistenceCoordinator.acceptsStructuralActions == true else {
-          return .paneNotFound(paneID)
-        }
-        return store.preflightClosePaneContent(paneID, in: tabID)
-      },
-      closePaneContent: { [weak self] paneID in
-        guard let self, sessionPersistenceCoordinator.acceptsStructuralActions else {
-          return .paneNotFound(paneID)
-        }
-        return closeSurfacePane(paneID, in: tabID, store: store)
-      },
-      recordDirectCloseMutation: { [weak self] in
-        self?.sessionPersistenceCoordinator.recordObservedLayoutMutation(reason: "pane.close")
-        self?.files.reconcile()
-      },
       dispatchAction: { [weak self] request, confirmation in
         guard let self else { return .unavailable(Self.offlineAction) }
-        let result = dispatchSurfaceAction(request, confirmation: confirmation)
-        if request.id == "pane.close" {
-          CommandRoutingLaunchBootstrap.reportRemoteWorkspaceRefusal(result, target: .forwarded(self)) { message in
-            Task { @MainActor [weak self] in
-              guard let self else { return }
-              let isStillShown: @MainActor () -> Bool = { self.isDisplayed && !self.retired }
-              guard isStillShown() else { return }
-              let showCloseFailure = showCloseFailure ?? { message in
-                await ImagePasteNotificationService.shared.notifyCloseFailure(message: message, isStillShown: isStillShown)
-              }
-              await showCloseFailure(message)
-            }
-          }
-        }
-        return result
+        return dispatchSurfaceAction(request, confirmation: confirmation)
       },
       confirmAction: { prompt, _ in RuntimeLaunchBootstrap.confirmAction(prompt) },
       layoutLifecycleRecorder: lifecycle, paneContentRenderer: renderer,
@@ -626,50 +593,6 @@ final class ForwardedWorkspaceGraph {
       _ = surface.realizeInteractionFocus(paneContentID: pending.paneID)
     }
     return surface
-  }
-
-  private func closeSurfacePane(
-    _ paneID: PaneContentID, in tabID: WorkspaceTabID, store: WorkspaceTabStore
-  ) -> PaneContentCloseResult {
-    if isRoutedPaneClose {
-      return store.closePaneContent(paneID, in: tabID)
-    }
-    let preflight = store.preflightClosePaneContent(paneID, in: tabID)
-    guard case .closed = preflight else { return preflight }
-    if store.tabs.first(where: { $0.id == tabID })?
-      .paneContents.first(where: { $0.id == paneID })?.kind == .terminal
-    {
-      terminalRuntimeRegistry.resetUserClosePreflight(paneID)
-      var result = terminalRuntimeRegistry.preflightUserClose(paneID, reason: .userRequested)
-      if case .requiresConfirmation(let prompt) = result,
-        RuntimeLaunchBootstrap.confirmAction(prompt),
-        servicesAvailable
-      {
-        result = terminalRuntimeRegistry.preflightUserClose(
-          paneID, reason: .userConfirmed(prompt.id))
-      }
-      switch result {
-      case .closed, .notRunning:
-        let closed = store.closePaneContent(paneID, in: tabID)
-        if case .closed = closed {
-          _ = terminalRuntimeRegistry.commitUserClose(paneID)
-          terminalRuntimeRegistry.destroy(paneID)
-        }
-        tools.reconcile()
-        return closed
-      case .requiresConfirmation, .failed: return .paneNotFound(paneID)
-      }
-    }
-    guard terminalBootstrap.managedSSHPaneIDs(in: [paneID]).isEmpty else {
-      _ = dispatchSurfaceAction(
-        ActionRequest(id: "pane.close", payload: [
-          "workspace_tab_id": .string(tabID.rawValue), "pane_id": .string(paneID.rawValue),
-        ]), confirmation: .none)
-      return .paneNotFound(paneID)
-    }
-    let result = store.closePaneContent(paneID, in: tabID)
-    if case .closed = result { browserCoordinator.releaseRuntime(for: paneID) }
-    return result
   }
 
   func suspend() {
