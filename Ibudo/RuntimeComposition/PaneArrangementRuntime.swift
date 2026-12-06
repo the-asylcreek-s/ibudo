@@ -31,11 +31,8 @@ struct PaneArrangement {
   let focusGuard: @MainActor (WorkspaceTabID) -> TerminalLinkOpener.FocusGuard
   var failed: @MainActor (PaneContentID, String) -> Void = PaneArrangement.logFailure
 
-  /// A move has no UI to report a refusal to yet, so the reason goes to the log.
-  static func logFailure(pane: PaneContentID, reason: String) {
-    logger.notice(
-      "pane_arrangement.failed pane=\(pane.rawValue.prefix(8), privacy: .public) reason=\(reason, privacy: .public)"
-    )
+  static func logFailure(pane _: PaneContentID, reason: String) {
+    logger.notice("pane_arrangement.failed code=\(reason, privacy: .public)")
   }
 
   /// The sender of the stream's command channel.
@@ -55,14 +52,17 @@ struct PaneArrangement {
 
   /// Sends a divider's ratio. False means the server did not take it.
   func setRatio(tab: WorkspaceTabID, branch: String, ratio: Double) async -> Bool {
-    guard let commands = commands() else { return false }
+    guard let commands = commands() else {
+      GestureFailurePresenter.report("session_unavailable")
+      return false
+    }
     do {
       try await commands.setRatio(tabID: tab.rawValue, branchID: branch, ratio: ratio)
       return true
     } catch {
-      Self.logger.notice(
-        "pane_arrangement.set_ratio_failed tab=\(tab.rawValue.prefix(8), privacy: .public) reason=\(TerminalLinkOpener.reason(error), privacy: .public)"
-      )
+      let code = TerminalLinkOpener.reason(error)
+      Self.logger.notice("pane_arrangement.set_ratio_failed code=\(code, privacy: .public)")
+      GestureFailurePresenter.report(code)
       return false
     }
   }

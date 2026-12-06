@@ -640,6 +640,7 @@ extension RuntimeLaunchBootstrap {
     source: String,
     confirmation: ActionDispatchConfirmation = .none,
     tracing: ActionDispatchTraceContext = ActionDispatchTraceContext(),
+    reportsRemoteRefusal: Bool = false,
     perform: (() -> ActionDispatchResult)? = nil
   ) -> ActionDispatchResult {
     let isSecretInsertion = SSHSecretInsertionActionID.contains(request.id)
@@ -652,9 +653,14 @@ extension RuntimeLaunchBootstrap {
         attributes: dispatchSpanAttributes(request: request, source: source, context: context)
           .merging(tracing.attributes, uniquingKeysWith: { _, new in new }))
       : nil
-    let result =
-      perform?()
-      ?? runtime.dispatcher.dispatch(request, context: context, confirmation: confirmation)
+    let result = GestureFailurePresenter.$isSuppressed.withValue(
+      GestureFailurePresenter.isSuppressed || source == "command_palette" || source == "local_control"
+    ) {
+      perform?() ?? runtime.dispatcher.dispatch(request, context: context, confirmation: confirmation)
+    }
+    GestureFailurePresenter.reportDispatch(
+      result, action: runtime.dispatcher.registry.canonicalID(for: request.id),
+      source: source, reportsRemoteRefusal: reportsRemoteRefusal)
     let appendFailure =
       recordsGenericDispatchTrace
       ? tracing.appendActivity(result, request, context, span?.context)
@@ -699,16 +705,19 @@ extension RuntimeLaunchBootstrap {
       : nil
 
     do {
-      let result = try await runtime.dispatcher.dispatchAsync(
-        request,
-        context: context,
-        confirmation: confirmation,
-        execute: { operation in
-          runtime.dispatchSuppressingActionMediatedObservations(request) {
-            operation()
-          }
-        }
-      )
+      let result = try await GestureFailurePresenter.$isSuppressed.withValue(
+        GestureFailurePresenter.isSuppressed || source == "command_palette" || source == "local_control"
+      ) {
+        try await runtime.dispatcher.dispatchAsync(
+          request,
+          context: context,
+          confirmation: confirmation,
+          execute: { operation in
+            runtime.dispatchSuppressingActionMediatedObservations(request) {
+              operation()
+            }
+          })
+      }
       let appendFailure =
         recordsGenericDispatchTrace
         ? tracing.appendActivity(result, request, context, span?.context)

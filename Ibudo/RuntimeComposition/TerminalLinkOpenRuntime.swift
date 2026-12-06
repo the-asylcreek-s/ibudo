@@ -71,7 +71,8 @@ struct TerminalLinkOpener {
   ) async -> (result: Bool, opened: Bool, timing: String) {
     let mayFocus = focusGuard(source.tabID)
     guard let send = sender() else {
-      failed(paneID, "the session stream is not available")
+      failed(paneID, "session_unavailable")
+      GestureFailurePresenter.report("session_unavailable")
       return (true, false, "result=unavailable")
     }
     let request = TerminalLinkOpenRequest(
@@ -91,6 +92,7 @@ struct TerminalLinkOpener {
         return (false, false, "result=external code=\(code)")
       }
       failed(paneID, code)
+      GestureFailurePresenter.report(code)
       return (true, false, "result=refused code=\(code)")
     }
     let replied = ContinuousClock.now
@@ -102,6 +104,7 @@ struct TerminalLinkOpener {
         preview, in: source.tabID, timeout: paneWait, poll: pollInterval, isPresent: isPresent)
     else {
       failed(paneID, "pane_not_arrived")
+      GestureFailurePresenter.report("pane_not_arrived")
       return (true, false, "result=missing")
     }
     if let path = previewPath(preview, source.tabID) { LinkTiming.setPath(path, for: click) }
@@ -135,15 +138,15 @@ struct TerminalLinkOpener {
     case ServerServiceError.timeout: return "timeout"
     case ServerServiceError.disconnected: return "disconnected"
     case ServerServiceError.staleIdentity: return "stale_identity"
-    default: return String(describing: error)
+    case ServerServiceError.transport: return "disconnected"
+    case ServerServiceError.invalidResponse: return "invalid_response"
+    case is CancellationError: return "cancelled"
+    default: return "command_failed"
     }
   }
 
-  /// A click has no UI to report a refused open to, so the reason goes to the log.
-  static func logFailure(pane: PaneContentID, reason: String) {
-    logger.notice(
-      "terminal_link.open_failed pane=\(pane.rawValue.prefix(8), privacy: .public) reason=\(reason, privacy: .public)"
-    )
+  static func logFailure(pane _: PaneContentID, reason: String) {
+    logger.notice("terminal_link.open_failed code=\(reason, privacy: .public)")
   }
 
   /// The sender of a stream's command channel.

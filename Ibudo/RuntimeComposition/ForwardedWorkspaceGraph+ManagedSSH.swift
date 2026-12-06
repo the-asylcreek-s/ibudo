@@ -89,7 +89,13 @@ extension ForwardedWorkspaceGraph {
   func dispatchSurfaceAction(
     _ request: ActionRequest, confirmation: ActionDispatchConfirmation
   ) -> ActionDispatchResult {
-    guard request.id == "pane.close" else { return dispatch(request, confirmation: confirmation) }
+    guard request.id == "pane.close" else {
+      let result = dispatch(request, confirmation: confirmation)
+      GestureFailurePresenter.reportDispatch(
+        result, action: actionRegistry.canonicalID(for: request.id), source: "pane_surface",
+        reportsRemoteRefusal: false)
+      return result
+    }
     let isStillShown: @MainActor () -> Bool = { [weak self] in
       self.map { $0.isDisplayed && !$0.retired } ?? false
     }

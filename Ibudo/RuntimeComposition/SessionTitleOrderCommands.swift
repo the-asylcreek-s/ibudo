@@ -46,7 +46,7 @@ extension TitleOrderCommand {
 
   /// The sync handler and the async handler of one action, sharing `prepare`. The async one answers
   /// after the server replied, so a caller that waits sees a refusal. The sync one is for UI
-  /// callbacks: it starts the command and a refusal goes to the log.
+  /// callbacks: it starts the command and reports a late refusal.
   static func handlers(
     prepare: @escaping TitleOrderPrepare, sender: @escaping @MainActor () -> TitleOrderSender?
   ) -> (sync: ActionHandler, async: AsyncActionHandler) {
@@ -66,9 +66,9 @@ extension TitleOrderCommand {
               try await send(command)
               sent?()
             } catch {
-              logger.notice(
-                "title_order.failed action=\(request.id.rawValue, privacy: .public) reason=\(TerminalLinkOpener.reason(error), privacy: .public)"
-              )
+              let code = TerminalLinkOpener.reason(error)
+              logger.notice("title_order.failed code=\(code, privacy: .public)")
+              GestureFailurePresenter.report(code)
             }
           }
           return .succeeded(ActionDispatchReceipt(actionID: request.id))

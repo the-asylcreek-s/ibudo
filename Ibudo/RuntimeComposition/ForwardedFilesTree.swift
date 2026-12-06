@@ -495,7 +495,7 @@ final class ForwardedFilesTree {
         }
         return store.performServerAction(target, context: context, followsLinkedFiles: true) {
           [weak graph] in
-          self.store.openPreview(
+          let result = self.store.openPreview(
             target, context: context, openRemotePreview: { location, context in
               graph?.files.openSSHFilePreview(location, context: context)
                 ?? .unavailable(ForwardedFilesRuntime.unavailable)
@@ -509,6 +509,13 @@ final class ForwardedFilesTree {
             )
             .filePreviewActionResult
           }
+          switch result {
+          case .unavailable(let refusal) where !refusal.isRemoteWorkspaceRefusal:
+            GestureFailurePresenter.report(refusal.diagnosticCode)
+          case .failed(let failure): GestureFailurePresenter.report(failure.diagnostic.diagnosticCode)
+          case .succeeded, .unavailable: break
+          }
+          return result
         }
       },
       copyPath: { [weak self] target, context in

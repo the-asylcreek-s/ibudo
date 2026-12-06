@@ -635,6 +635,11 @@ records one batch.
 - A failed command returns `error:{code,message}` with the same `id`; the
   connection stays open.
 
+A client that issues a command while the stream is detached waits up to five
+seconds for an attachment before sending. If the stream drops after a send,
+the client can resend once before the original deadline, using the same
+`commandId` and requiring the same server identity.
+
 | Operation | Arguments | Effect |
 | --- | --- | --- |
 | `pane.rename` | `{paneID,title}` | Sets the pane's `titleOverride` to the trimmed title. |

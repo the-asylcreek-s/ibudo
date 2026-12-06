@@ -422,10 +422,13 @@ final class RemoteServersRuntime {
     case .addServer:
       return .unavailable(ForwardedWorkspaceGraph.unsupportedAction)
     }
+    let reportsFailure = request.id == "workspace.rename" || request.id == "workspace.create"
     guard let graph = connectedGraph(for: serverID),
       expectedGraphID == nil || expectedGraphID == graph.id
     else {
-      return .unavailable(ForwardedWorkspaceGraph.offlineAction)
+      let refusal = ForwardedWorkspaceGraph.offlineAction
+      if reportsFailure { GestureFailurePresenter.report(refusal.diagnosticCode) }
+      return .unavailable(refusal)
     }
     // The server decides whether the delete needs the user's confirmation, so every delete runs
     // the confirm loop.
@@ -438,6 +441,7 @@ final class RemoteServersRuntime {
       return .succeeded(ActionDispatchReceipt(actionID: request.id))
     }
     let result = graph.dispatch(request, confirmation: confirmation)
+    if reportsFailure { GestureFailurePresenter.report(result) }
     if activates, case .succeeded = result, activeServerID != serverID {
       activeServerID = serverID
     }

@@ -58,7 +58,7 @@ extension PaneActionHandlers {
       }
       return succeeded(prepared.actionID)
     } catch {
-      return (error as? ArrangementRefused)?.result ?? .unavailable(arrangementUnavailable("\(error)"))
+      return (error as? ArrangementRefused)?.result ?? .unavailable(arrangementUnavailable(TerminalLinkOpener.reason(error)))
     }
   }
 
@@ -74,14 +74,16 @@ extension PaneActionHandlers {
     do {
       prepared = try prepare(kind, request, target, context, arrangement, surfaceForTab)
     } catch {
-      return (error as? ArrangementRefused)?.result ?? .unavailable(arrangementUnavailable("\(error)"))
+      return (error as? ArrangementRefused)?.result ?? .unavailable(arrangementUnavailable(TerminalLinkOpener.reason(error)))
     }
     _ = claim(prepared, claimPaneKeyboardFocus)
     Task { @MainActor in
       do {
         try await prepared.send(prepared.command)
       } catch {
-        prepared.arrangement.failed(prepared.command.paneID, TerminalLinkOpener.reason(error))
+        let code = TerminalLinkOpener.reason(error)
+        prepared.arrangement.failed(prepared.command.paneID, code)
+        GestureFailurePresenter.report(code)
       }
     }
     return succeeded(prepared.actionID)
