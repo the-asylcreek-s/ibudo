@@ -31,13 +31,13 @@ func (r sessionResetKeys) valid() bool {
 	return true
 }
 
-func (h *hostServices) resetSessionSnapshot(ctx context.Context, tx *sql.Tx, generation string, previous sessionSnapshot, keys []string, output io.Writer) error {
+func (h *hostServices) resetSessionSnapshot(ctx context.Context, tx *sql.Tx, generation string, previous sessionSnapshot, keys []string, output io.Writer) (sessionStagedWrite, error) {
 	if err := deleteSessionSnapshot(ctx, tx); err != nil {
-		return err
+		return sessionStagedWrite{}, err
 	}
 	for _, key := range keys {
 		if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO session_reset_terminals (id) VALUES (?)", key); err != nil {
-			return err
+			return sessionStagedWrite{}, err
 		}
 	}
 	return h.stageSessionMutation(ctx, tx, generation, previous, sessionSnapshot{}, output)

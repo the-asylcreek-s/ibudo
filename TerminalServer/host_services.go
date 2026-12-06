@@ -89,6 +89,7 @@ type hostServices struct {
 	composerTabs       map[string]*composerTab // Guarded by sessionMu.
 	toolOpens          toolOpenQueue
 	sessionCounter     uint64
+	sessionLog         sessionBatchLog
 	sessionResets      uint64
 	activity           *hostActivity
 	trace              *hostTrace
