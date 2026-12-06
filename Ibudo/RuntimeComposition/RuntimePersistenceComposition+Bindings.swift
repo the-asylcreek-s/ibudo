@@ -279,11 +279,7 @@ extension RuntimePersistenceComposition {
           } else {
             dependencies.inputs.ssh.publishPaneProjection(in: inputs.activeWorkspaceStore)
           }
-          if request.id == "file_tree.open_preview" {
-            runtimeReference.runtime?.scheduleFilePreviewRuntimeReconcile(
-              previewWatchOnly: true
-            )
-          } else if RuntimePersistenceReconciliationPolicy.contains(request.id) {
+          if RuntimePersistenceReconciliationPolicy.contains(request.id) {
             runtimeReference.runtime?.scheduleFilePreviewRuntimeReconcile()
             runtimeReference.runtime?.scheduleFileTreeRuntimeReconcile()
             runtimeReference.runtime?.scheduleGitFocusedRepoRuntimeReconcile()

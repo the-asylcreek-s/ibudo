@@ -43,9 +43,6 @@ struct DurableSessionActionPolicy {
     "pane.move_to_slot",
     "pane.split_with_pane",
     "ssh.connect_profile",
-    "file_preview.open",
-    "file_preview.open_remote_sibling",
-    "file_tree.open_preview",
   ]
 
   func contains(_ actionID: ActionID) -> Bool {

@@ -608,9 +608,8 @@ extension IbudoRuntime {
     )
   }
 
-  func scheduleFilePreviewRuntimeReconcile(previewWatchOnly: Bool = false) {
+  func scheduleFilePreviewRuntimeReconcile() {
     filesRuntimeCoordinator.scheduleFilePreviewRuntimeReconcile(
-      previewWatchOnly: previewWatchOnly,
       currentActionContext: { [weak self] in self?.currentActionContextSnapshot() },
       paneOwner: { [weak self] paneID in self?.paneOwner(for: paneID) }
     )

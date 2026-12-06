@@ -311,11 +311,12 @@ extension SessionPersistenceCoordinatorTests {
     }
   }
 
-  func testOpeningARemoteSiblingPreviewIsDurableReconciledAndForwarded() {
-    let actionID: ActionID = "file_preview.open_remote_sibling"
-    XCTAssertTrue(DurableSessionActionPolicy().contains(actionID))
-    XCTAssertTrue(RuntimePersistenceReconciliationPolicy.contains(actionID))
-    XCTAssertTrue(ForwardedFilesRuntime.previewActionIDs.contains(actionID))
+  func testPreviewOpensAreForwardedAndNeitherDurableNorReconciledByTheAction() {
+    for actionID: ActionID in ["file_preview.open", "file_preview.open_remote_sibling", "file_tree.open_preview"] {
+      XCTAssertFalse(DurableSessionActionPolicy().contains(actionID))
+      XCTAssertFalse(RuntimePersistenceReconciliationPolicy.contains(actionID))
+    }
+    XCTAssertTrue(ForwardedFilesRuntime.previewActionIDs.contains("file_preview.open_remote_sibling"))
   }
 
   func testActivitySidebarActionsAreDurableAndReconciled() {

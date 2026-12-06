@@ -25,7 +25,6 @@ final class FilesRuntimeCoordinator {
 
   private enum FilePreviewWatchReconcile: Int {
     case none
-    case preview
     case all
   }
 
@@ -72,12 +71,11 @@ final class FilesRuntimeCoordinator {
   }
 
   func scheduleFilePreviewRuntimeReconcile(
-    previewWatchOnly: Bool,
     currentActionContext: @escaping @MainActor () -> ActionContextSnapshot?,
     paneOwner: @escaping @MainActor (PaneContentID) -> WorkspaceRuntimeOwner?
   ) {
     _ = requestFilePreviewRuntimeReconcile(
-      watchReconcile: previewWatchOnly ? .preview : .all,
+      watchReconcile: .all,
       currentActionContext: currentActionContext,
       paneOwner: paneOwner
     )
@@ -118,11 +116,6 @@ final class FilesRuntimeCoordinator {
       switch watchReconcile {
       case .none:
         break
-      case .preview:
-        await reconcilePreviewFileWatchSubscription(
-          currentActionContext: currentActionContext,
-          paneOwner: paneOwner
-        )
       case .all:
         await reconcileFileWatchSubscriptions(
           currentActionContext: currentActionContext,
