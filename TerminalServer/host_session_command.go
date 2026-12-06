@@ -41,6 +41,10 @@ type sessionEffect struct {
 	// reveal makes a write with no rows record a batch anyway, as a tool open
 	// that reuses a preview does. Only for a write the server starts itself.
 	reveal *sessionReveal
+	// afterCommit runs under sessionMu once the write is committed and before
+	// its batch is recorded, so what it starts exists before any Mac sees the
+	// rows. It takes owner.mu itself, so the operation must not set readsTerminals.
+	afterCommit func()
 }
 
 func (e *sessionEffect) writesNothing() bool {
@@ -86,6 +90,8 @@ var sessionCommands = map[string]sessionCommand{
 	"workspace.rename": {run: workspaceRename},
 	"pane.close":       {run: paneClose, readsTerminals: true},
 	"tab.close":        {run: tabClose, readsTerminals: true},
+	// Not readsTerminals: its afterCommit takes owner.mu.
+	"ssh.connect_profile": {run: sshConnectProfile},
 }
 
 const (
@@ -258,6 +264,9 @@ func (h *hostServices) commitSession(ctx context.Context, readsTerminals bool,
 	}
 	if readsTerminals && h.owner != nil {
 		h.releaseRemovedTerminals(removedSSH, closed)
+	}
+	if effect.afterCommit != nil {
+		effect.afterCommit()
 	}
 	if slices.ContainsFunc(effect.deletes, func(key sessionRowKey) bool { return key.Table == sessionTableWorkspaceTabs }) {
 		h.pruneComposerTabs(remainingTabs)

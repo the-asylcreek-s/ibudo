@@ -40,6 +40,14 @@ type paneCreateArguments struct {
 	Placement      string              `json:"placement"`
 	Kind           string              `json:"kind"`
 	Location       *paneCreateLocation `json:"location"`
+	// ssh is set by ssh.connect_profile only. The wire pane.create refuses an
+	// sshTerminal kind.
+	ssh *sshPaneSpec
+}
+
+type sshPaneSpec struct {
+	title   string
+	context map[string]any
 }
 
 type paneCreateLocation struct {
@@ -106,6 +114,8 @@ func createPane(ctx context.Context, h *hostServices, tx *sql.Tx, args *paneCrea
 			"location": location, "mode": "automatic",
 			"scroll": map[string]int{"column": 0, "line": 0, "verticalOffset": 0},
 		}
+	case "sshTerminal":
+		contextKey, paneContext = "sshTerminalContext", args.ssh.context
 	}
 
 	paneID, err := newSessionID()
@@ -143,11 +153,14 @@ func createPane(ctx context.Context, h *hostServices, tx *sql.Tx, args *paneCrea
 	}
 	order := layoutPaneOrder(state, panes)
 
-	title := "Terminal "
-	if args.Kind == "filePreview" {
-		title = "Preview "
+	title := "Terminal " + strconv.Itoa(nextPaneNumber(panes))
+	switch args.Kind {
+	case "filePreview":
+		title = "Preview " + strconv.Itoa(nextPaneNumber(panes))
+	case "sshTerminal":
+		title = args.ssh.title
 	}
-	payload, err := encodePanePayload(args, paneID, title+strconv.Itoa(nextPaneNumber(panes)), contextKey, paneContext)
+	payload, err := encodePanePayload(args, paneID, title, contextKey, paneContext)
 	if err != nil {
 		return nil, sessionRefusal("internal_error")
 	}
@@ -211,14 +224,21 @@ func sourcePaneIndex(ctx context.Context, tx *sql.Tx, panes []sessionPaneTab, so
 	return 0, sessionRefusal("source_pane_not_found")
 }
 
-func (a *paneCreateArguments) check() error {
+// checkPlacement checks the tab, the source and where the new pane goes.
+func (a *paneCreateArguments) checkPlacement() error {
 	if a == nil || a.WorkspaceTabID == "" || a.SourcePaneID == "" {
 		return sessionRefusal("invalid_request")
 	}
 	switch a.Placement {
 	case paneCreatePlacementSame, paneCreatePlacementRight, paneCreatePlacementBelow:
-	default:
-		return sessionRefusal("invalid_request")
+		return nil
+	}
+	return sessionRefusal("invalid_request")
+}
+
+func (a *paneCreateArguments) check() error {
+	if err := a.checkPlacement(); err != nil {
+		return err
 	}
 	switch a.Kind {
 	case "terminal":

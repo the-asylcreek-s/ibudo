@@ -545,4 +545,26 @@ func TestSessionPaneCreateExportFixtures(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+
+	// The SSH row carries ids minted at random; pin them so the file is stable.
+	sshHost, profile := sshConnectHost(t)
+	pinSessionIDs(t, "7B5C1E2A-0000-4000-8000-000000000004")
+	if _, code := runCommand(sshHost, "ssh-profile", "ssh.connect_profile", sshConnectArguments(profile.ID, profile.Revision)); code != "" {
+		t.Fatal(code)
+	}
+	row := paneRowByID(t, sshHost, "7B5C1E2A-0000-4000-8000-000000000004")
+	resource := sshPaneResource(row.Payload)
+	row.UpdatedAt = "2027-01-15T09:00:00.000Z"
+	row.Payload = strings.NewReplacer(
+		profile.ID, "9AE01BE0-9527-4A9C-A1B1-EA9895319DE3",
+		resource.ConnectionID, "C0000000-0000-4000-8000-000000000002",
+		resource.Generation, "A0000000-0000-4000-8000-000000000002",
+	).Replace(row.Payload)
+	data, err := json.MarshalIndent(row, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ssh-profile.json"), append(data, '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
 }

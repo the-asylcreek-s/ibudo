@@ -621,6 +621,7 @@ records one batch.
 | `pane.clear_title` | `{paneID}` | Removes the pane's `titleOverride`. |
 | `pane.create` | `{workspaceTabID,sourcePaneID,placement,kind,location?}` | Adds a `terminal` or `filePreview` pane next to the source pane. See below. |
 | `link.open` | `{workspaceTabID,sourcePaneID,text,cwd?}` | Opens a clicked path as a file preview in the source pane's slot. See below. |
+| `ssh.connect_profile` | `{workspaceTabID,sourcePaneID,placement,profileID,expectedRevision?}` | Adds an SSH pane for a saved profile and starts its connection. See below. |
 | `tab.rename` | `{workspaceTabID,title}` | Sets the tab's `titleOverride` to the trimmed title. |
 | `tab.clear_title` | `{workspaceTabID}` | Removes the tab's `titleOverride`. |
 | `tab.reorder` | `{workspaceTabID,beforeWorkspaceTabID?}` | Moves the tab before the named tab of the same workspace, or to the end when omitted. |
@@ -746,6 +747,43 @@ denied, or the helper could not resolve a link, as an old helper cannot),
 ready helper, or the helper went away while it resolved a link),
 `stale_context`, and the `pane.create` codes for the preview. Each refusal writes nothing. A source pane
 that is neither a terminal nor an SSH terminal is `invalid_request`.
+
+##### `ssh.connect_profile`
+
+Adds an `sshTerminal` pane for a saved SSH profile and starts its connection on
+the owner, so the owner app and a viewer take the same path. `placement` is as
+for `pane.create`. `expectedRevision`, when present and not 0, is the profile
+revision the user saw; omitted or 0 means the current revision.
+
+- The profile is read in the creating transaction. Its row holds the
+  `launchIdentity` (`kind`, `profileID`, `profileRevision` and a `snapshot` of
+  the profile without credential links, tags or usage metadata),
+  `resolvedDisplayLabel` (the display name, or `SSH`), `startupIntent`
+  `ssh_session`, empty `titleMetadata`, and a pre-minted `serverResource`
+  (`owner`, `connectionID`, `generation`, `terminalID` `ssh-<connectionID>`,
+  `profileID`, `profileRevision`). The title is `ssh <label>`. No secret is in
+  the row, the receipt or the batch.
+- The transaction also stamps the profile's `last_launch_attempt_at`. It does
+  not change the profile revision.
+- The reply's `result.created` is `{paneID,slotID,outcome}` with outcome
+  `created`. The pane and layout rows are written as for `pane.create`.
+- The connection is registered, and its process started, after the commit and
+  before the batch is on the wire: no Mac sees the row without it. The
+  connection starts at 80 columns by 24 rows and the first attach resizes it.
+  Starting is not part of the reply. If the connection cannot be registered
+  (`state_persistence_failed` in the server log), the reply is still a success
+  and the pane has a row and no connection, as a lost connection does; the
+  app's reconnect applies. A retried `commandId` returns its receipt and starts
+  nothing.
+- Passwords are not sent: OpenSSH prompts in the pane, or the user inserts a
+  saved password from the Mac that holds it.
+
+Codes: the `pane.create` codes for the tab, source and placement
+(`invalid_request`, `tab_not_found`, `source_pane_not_found`,
+`source_pane_not_in_tab`, `invalid_layout`), `profile_not_found`,
+`invalid_profile` (the profile does not decode, or its address is empty, has
+boundary whitespace, starts with `-` or holds a NUL), `stale_revision`,
+`ssh_unavailable` (the server has no owner). Each refusal writes nothing.
 
 ##### `pane.close` and `tab.close`
 
