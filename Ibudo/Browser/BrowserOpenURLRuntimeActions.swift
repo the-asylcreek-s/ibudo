@@ -45,6 +45,7 @@ struct BrowserOpenURLRuntimeActions {
     let profileID: BrowserProfileID
     let tabID: WorkspaceTabID
     let source: PaneContentID?
+    let sshPaneID: PaneContentID?
   }
 
   /// For callers that cannot wait, such as a menu: the pane opens in the background.
@@ -66,7 +67,8 @@ struct BrowserOpenURLRuntimeActions {
         return result
       case .ready(let creation):
         let refusal = creation.opener.start(
-          url: creation.url, profileID: profileID, in: creation.tabID, from: creation.source)
+          url: creation.url, profileID: profileID, in: creation.tabID, from: creation.source,
+          sshPaneID: creation.sshPaneID)
         return result(refusal, request)
       }
     }
@@ -85,7 +87,8 @@ struct BrowserOpenURLRuntimeActions {
       return result
     case .ready(let creation):
       let refusal = await creation.opener.open(
-        url: creation.url, profileID: profileID, in: creation.tabID, from: creation.source)
+        url: creation.url, profileID: profileID, in: creation.tabID, from: creation.source,
+        sshPaneID: creation.sshPaneID)
       return result(refusal, request)
     }
   }
@@ -142,11 +145,20 @@ struct BrowserOpenURLRuntimeActions {
     guard let opener = paneOpener() else {
       return .refused(Self.unavailableOpen("session_unavailable"))
     }
+    let targetURL = url == Self.emptyPage ? nil : url
+    let source = context.workspaceTab?.id == targetTab.id ? context.selectedPane?.id : nil
+    let sshPaneID: PaneContentID? =
+      if let targetURL, RelayTarget(url: targetURL) != nil, let source,
+        pane(ownerPaneID: source, in: targetTab.store, tabID: targetTab.id)?.kind == .sshTerminal
+      {
+        source
+      } else {
+        nil
+      }
     return .ready(
       Creation(
-        opener: opener, url: url == Self.emptyPage ? nil : url, profileID: profileID,
-        tabID: targetTab.id,
-        source: context.workspaceTab?.id == targetTab.id ? context.selectedPane?.id : nil))
+        opener: opener, url: targetURL, profileID: profileID, tabID: targetTab.id, source: source,
+        sshPaneID: sshPaneID))
   }
 
   private func result(_ refusal: String?, _ request: BrowserOpenURLActionRequest) -> BrowserActionResult {
@@ -230,6 +242,7 @@ struct BrowserOpenURLRuntimeActions {
     }
     var browserContext = requestedBrowserContext
     browserContext.profileID = currentContext.profileID
+    browserContext.sshPaneID = currentContext.sshPaneID
 
     let existingHandle = runtimeStore.handle(for: paneID)
     var preparedHandle: BrowserRuntimeHandle?

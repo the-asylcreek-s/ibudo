@@ -5,10 +5,6 @@ import IbudoCore
 import IbudoPaneRuntime
 import IbudoTerminalRuntime
 
-enum WorkspaceDeletionDispatch {
-  @TaskLocal static var reportsInProgress = false
-}
-
 private struct WorkspaceActionRuntimeContext: @unchecked Sendable {
   let runtimeProvider: @MainActor () -> IbudoRuntime?
 
@@ -36,7 +32,9 @@ enum WorkspaceActionResolveResult {
 @MainActor
 extension WorkspaceActionHandlers {
   static func runtimeBacked(
-    runtimeProvider: @escaping @MainActor () -> IbudoRuntime?
+    runtimeProvider: @escaping @MainActor () -> IbudoRuntime?,
+    creator: SessionCreator? = nil,
+    closer: PaneCloser? = nil
   ) -> WorkspaceActionHandlers {
     let runtime = WorkspaceActionRuntimeContext(runtimeProvider: runtimeProvider)
     let rename = TitleOrderCommand.handlers(
@@ -48,15 +46,16 @@ extension WorkspaceActionHandlers {
       })
     return WorkspaceActionHandlers(
       createAvailability: runtimeAvailability(runtime),
-      create: createHandler(runtime),
+      create: createHandler(runtime, creator: creator),
+      createAsync: createAsyncHandler(runtime, creator: creator),
       selectAvailability: workspaceIDAvailability(runtime),
       select: selectHandler(runtime),
       renameAvailability: renameAvailability(runtime),
       rename: rename.sync,
       renameAsync: rename.async,
       deleteAvailability: deleteAvailability(runtime),
-      delete: deleteHandler(runtime),
-      deleteAsync: deleteAsyncHandler(runtime),
+      delete: deleteHandler(),
+      deleteAsync: deleteAsyncHandler(runtime, closer: closer),
       nextAvailability: adjacentAvailability(runtime, offset: 1),
       next: adjacentHandler(runtime, offset: 1, actionID: "workspace.next"),
       previousAvailability: adjacentAvailability(runtime, offset: -1),
@@ -66,7 +65,9 @@ extension WorkspaceActionHandlers {
     )
   }
 
-  private static func createHandler(_ runtime: WorkspaceActionRuntimeContext) -> ActionHandler {
+  private static func createHandler(
+    _ runtime: WorkspaceActionRuntimeContext, creator: SessionCreator?
+  ) -> ActionHandler {
     { request, _, _ in
       guard Thread.isMainThread else {
         return failure(
@@ -75,15 +76,43 @@ extension WorkspaceActionHandlers {
           diagnosticCode: "workspace_runtime_off_main_thread"
         )
       }
-
       return MainActor.assumeIsolated {
-        guard let runtime = runtime.runtime() else {
-          return missingRuntime(request)
-        }
-        let name = payloadString("name", in: request)
-        _ = runtime.createWorkspace(name: name)
-        return succeeded("workspace.create")
+        guard let runtime = runtime.runtime() else { return missingRuntime(request) }
+        guard let creator else { return creationUnavailable() }
+        return creator.startCreateWorkspace(
+          name: payloadString("name", in: request) ?? "", actionID: "workspace.create",
+          select: selectCreated(in: runtime))
       }
+    }
+  }
+
+  private static func createAsyncHandler(
+    _ runtime: WorkspaceActionRuntimeContext, creator: SessionCreator?
+  ) -> AsyncActionHandler {
+    { request, _, _, _ in
+      guard let runtime = runtime.runtime() else { return missingRuntime(request) }
+      guard let creator else { return creationUnavailable() }
+      return await creator.createWorkspace(
+        name: payloadString("name", in: request) ?? "", actionID: "workspace.create",
+        select: selectCreated(in: runtime))
+    }
+  }
+
+  private static func creationUnavailable() -> ActionDispatchResult {
+    .unavailable(
+      ActionUnavailable(
+        reason: "The workspace could not be created.", diagnosticCode: "session_unavailable"))
+  }
+
+  /// Shows the new workspace and gives its terminal the keyboard.
+  private static func selectCreated(in runtime: IbudoRuntime) -> SessionCreator.Select {
+    { [weak runtime] created in
+      guard let runtime, case .selected = runtime.selectWorkspace(created.workspaceID) else {
+        return
+      }
+      _ = runtime.focusPaneKeyboardOwner(
+        created.paneID, tabID: created.tabID, context: runtime.currentActionContextSnapshot(),
+        reason: .paneFocusAction, scheduleFileWatchReconcile: false)
     }
   }
 
@@ -174,39 +203,19 @@ extension WorkspaceActionHandlers {
     }
   }
 
-  private static func deleteHandler(_ runtime: WorkspaceActionRuntimeContext) -> ActionHandler {
-    { request, _, confirmation in
-      guard Thread.isMainThread else {
-        return failure(
-          actionID: "workspace.delete",
-          message: "Workspace actions must run on the main thread.",
-          diagnosticCode: "workspace_runtime_off_main_thread"
-        )
-      }
-
-      return MainActor.assumeIsolated {
-        guard let runtime = runtime.runtime() else {
-          return missingRuntime(request)
-        }
-        guard let workspaceID = payloadWorkspaceID(in: request) else {
-          return missingWorkspaceID(actionID: "workspace.delete")
-        }
-        if let remote = dispatchToRemote(
-          request, runtime: runtime, confirmation: confirmation,
-          action: { .delete($0, graphID: $1.id) })
-        {
-          return remote
-        }
-
-        return deletionDispatchResult(
-          runtime.deleteWorkspace(workspaceID, confirmation: confirmation))
-      }
+  /// A delete is a server command and so always dispatched async; the dispatch sites pick the
+  /// async path from the descriptor.
+  private static func deleteHandler() -> ActionHandler {
+    { _, _, _ in
+      .unavailable(
+        ActionUnavailable(
+          reason: "Delete needs the async dispatch.", diagnosticCode: "delete_requires_async"))
     }
   }
 
-  private static func deleteAsyncHandler(_ runtime: WorkspaceActionRuntimeContext)
-    -> AsyncActionHandler
-  {
+  private static func deleteAsyncHandler(
+    _ runtime: WorkspaceActionRuntimeContext, closer: PaneCloser?
+  ) -> AsyncActionHandler {
     { request, _, confirmation, _ in
       guard let runtime = runtime.runtime() else { return missingRuntime(request) }
       guard let workspaceID = payloadWorkspaceID(in: request) else {
@@ -218,39 +227,12 @@ extension WorkspaceActionHandlers {
       {
         return remote
       }
-      return deletionDispatchResult(
-        await runtime.deleteWorkspaceAcknowledged(workspaceID, confirmation: confirmation))
-    }
-  }
-
-  static func deletionDispatchResult(_ result: WorkspaceDeletionRuntimeResult)
-    -> ActionDispatchResult
-  {
-    switch result {
-    case .alreadyClosing where WorkspaceDeletionDispatch.reportsInProgress:
-      return ManagedSSHExplicitClose.inProgress
-    case .deleted, .alreadyClosing:
-      return succeeded("workspace.delete")
-    case .closeInProgress:
-      return ManagedSSHExplicitClose.inProgress
-    case .protectedDefault:
-      return .unavailable(protectedDefault())
-    case .notFound:
-      return workspaceNotFound()
-    case .stalePlan:
-      return .unavailable(
-        ActionUnavailable(
-          reason: "Workspace deletion could not be completed.",
-          diagnosticCode: "stale_workspace_deletion_plan"
-        ))
-    case .requiresConfirmation(let prompt):
-      return .requiresConfirmation(prompt)
-    case .failed(let terminalFailure):
-      return failure(
-        actionID: "workspace.delete",
-        message: "Terminal close failed.",
-        diagnosticCode: terminalFailure.code.rawValue
-      )
+      guard let closer else {
+        return .unavailable(
+          ActionUnavailable(
+            reason: "Delete is unavailable.", diagnosticCode: "delete_unavailable"))
+      }
+      return await closer.deleteWorkspace(workspaceID, confirmation: confirmation)
     }
   }
 

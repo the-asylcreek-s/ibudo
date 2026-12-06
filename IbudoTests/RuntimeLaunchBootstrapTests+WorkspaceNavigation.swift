@@ -28,7 +28,6 @@ extension RuntimeLaunchBootstrapTests {
     var focusedPaneIDs: [PaneContentID] = []
     let handlers = WorkspaceTabActionHandlers.storeBacked(
       storeProvider: { store },
-      terminalRuntimeBootstrap: nil,
       focusPaneKeyboardOwner: { _, paneID, _ in
         focusedPaneIDs.append(paneID)
         return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
@@ -88,8 +87,8 @@ extension RuntimeLaunchBootstrapTests {
       copyToPasteboard: { _ in },
       workspaceIDGenerator: .deterministic(prefix: "workspace")
     )
-    _ = runtime.createWorkspace(name: "One")
-    _ = runtime.createWorkspace(name: "Two")
+    _ = runtime.workspaceStore.createWorkspace(name: "One")
+    _ = runtime.workspaceStore.createWorkspace(name: "Two")
     let capturedBase = ActionContextSnapshot(
       workspace: WorkspaceActionContext(id: "base", index: 1, name: "base")
     )
@@ -120,36 +119,36 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(runtime.workspaceStore.selectedWorkspaceID, "workspace-1")
   }
 
-  func testWorkspaceSelectionChangesFocusToTheSelectedPane() throws {
+  func testWorkspaceSelectionChangesFocusToTheSelectedPane() async throws {
     let runtime = try Self.runtime()
     let baseWorkspaceID = runtime.workspaceStore.selectedWorkspaceID
     let baseStore = runtime.selectedWorkspaceTabStore
     _ = baseStore.createTab()
     let basePaneID = try XCTUnwrap(baseStore.selectedTab?.focusState.selectedPaneContentID)
 
-    func dispatch(_ id: ActionID, payload: [String: ActionPayload] = [:]) {
-      let result = runtime.actionDispatcher.dispatch(
+    func dispatch(_ id: ActionID, payload: [String: ActionPayload] = [:]) async throws {
+      let result = try await runtime.dispatchThroughServer(
         ActionRequest(id: id, payload: payload),
         context: runtime.currentActionContext(focusedWindowID: "main-window")
       )
-      XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: id)))
+      assertSucceeded(result)
     }
 
-    dispatch("workspace.create", payload: ["name": .string("Feature")])
+    try await dispatch("workspace.create", payload: ["name": .string("Feature")])
     let featureWorkspaceID = runtime.workspaceStore.selectedWorkspaceID
     let featurePaneID = try XCTUnwrap(
       runtime.selectedWorkspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertEqual(runtime.terminalRuntimeRegistry.focusedPaneID, featurePaneID)
 
-    dispatch("workspace.select", payload: ["workspace_id": .string(baseWorkspaceID.rawValue)])
+    try await dispatch("workspace.select", payload: ["workspace_id": .string(baseWorkspaceID.rawValue)])
     XCTAssertEqual(runtime.terminalRuntimeRegistry.focusedPaneID, basePaneID)
-    dispatch("workspace.next")
+    try await dispatch("workspace.next")
     XCTAssertEqual(runtime.terminalRuntimeRegistry.focusedPaneID, featurePaneID)
-    dispatch("workspace.previous")
+    try await dispatch("workspace.previous")
     XCTAssertEqual(runtime.terminalRuntimeRegistry.focusedPaneID, basePaneID)
 
-    dispatch("workspace.next")
-    dispatch("workspace.delete", payload: ["workspace_id": .string(featureWorkspaceID.rawValue)])
+    try await dispatch("workspace.next")
+    try await dispatch("workspace.delete", payload: ["workspace_id": .string(featureWorkspaceID.rawValue)])
     XCTAssertEqual(runtime.terminalRuntimeRegistry.focusedPaneID, basePaneID)
   }
 
@@ -176,7 +175,7 @@ extension RuntimeLaunchBootstrapTests {
     )
     XCTAssertEqual(runtime.workspaceStore.selectedWorkspaceID, singleSelection)
 
-    _ = runtime.createWorkspace(name: "Feature")
+    _ = runtime.workspaceStore.createWorkspace(name: "Feature")
     let selectedBeforeStaleDispatch = runtime.workspaceStore.selectedWorkspaceID
     let staleContext = ActionContextSnapshot(
       workspace: WorkspaceActionContext(id: "missing", index: 9, name: "Missing")
@@ -214,7 +213,7 @@ extension RuntimeLaunchBootstrapTests {
         runtime.workspaceStore.selectedWorkspaceActionContext()
       }
     )
-    _ = runtime.createWorkspace(name: "Feature")
+    _ = runtime.workspaceStore.createWorkspace(name: "Feature")
     let workspaceIDs = runtime.workspaceStore.workspaces.map(\.id)
     let selectedWorkspaceID = runtime.workspaceStore.selectedWorkspaceID
     let tabStripModel = projection?.model
@@ -230,7 +229,7 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(projection?.model, tabStripModel)
   }
 
-  func testWorkspaceTabNextDispatchEmitsNavigationSpan() throws {
+  func testWorkspaceTabNextDispatchEmitsNavigationSpan() async throws {
     let database = try Self.migratedDatabase()
     let lines = InMemoryTraceLineSink()
     let runtime = try RuntimeLaunchBootstrap.runtime(
@@ -240,7 +239,7 @@ extension RuntimeLaunchBootstrapTests {
       copyToPasteboard: { _ in },
       workspaceTabIDGenerator: .deterministic(prefix: "tab")
     )
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
@@ -269,7 +268,7 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(attributes["workspace_tab.id"] as? String, "tab-1")
   }
 
-  func testWorkspaceTabNextAndPreviousWrapAtBoundaries() throws {
+  func testWorkspaceTabNextAndPreviousWrapAtBoundaries() async throws {
     let database = try Self.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
@@ -278,7 +277,7 @@ extension RuntimeLaunchBootstrapTests {
       copyToPasteboard: { _ in },
       workspaceTabIDGenerator: .deterministic(prefix: "tab")
     )
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
@@ -313,7 +312,7 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(runtime.workspaceTabStore.selectedTabID, "tab-2")
   }
 
-  func testWorkspaceTabGotoSelectsExactExistingIndex() throws {
+  func testWorkspaceTabGotoSelectsExactExistingIndex() async throws {
     let database = try Self.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
@@ -322,11 +321,11 @@ extension RuntimeLaunchBootstrapTests {
       copyToPasteboard: { _ in },
       workspaceTabIDGenerator: .deterministic(prefix: "tab")
     )
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
@@ -341,7 +340,7 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(runtime.workspaceTabStore.selectedTabID, "tab-2")
   }
 
-  func testWorkspaceTabGotoZeroSelectsLastTab() throws {
+  func testWorkspaceTabGotoZeroSelectsLastTab() async throws {
     let database = try Self.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
@@ -350,11 +349,11 @@ extension RuntimeLaunchBootstrapTests {
       copyToPasteboard: { _ in },
       workspaceTabIDGenerator: .deterministic(prefix: "tab")
     )
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
@@ -387,7 +386,7 @@ extension RuntimeLaunchBootstrapTests {
     let baseStore = runtime.selectedWorkspaceTabStore
     _ = baseStore.createTab()
     _ = baseStore.selectTab("tab-1")
-    _ = runtime.createWorkspace(name: "Feature")
+    _ = runtime.workspaceStore.createWorkspace(name: "Feature")
     let selectedStore = runtime.selectedWorkspaceTabStore
     _ = selectedStore.createTab()
     _ = selectedStore.selectTab("tab-3")
@@ -458,7 +457,7 @@ extension RuntimeLaunchBootstrapTests {
     }
   }
 
-  func testWorkspaceTabGotoEmitsNavigationSpanWithRequestedIndex() throws {
+  func testWorkspaceTabGotoEmitsNavigationSpanWithRequestedIndex() async throws {
     let database = try Self.migratedDatabase()
     let lines = InMemoryTraceLineSink()
     let runtime = try RuntimeLaunchBootstrap.runtime(
@@ -468,7 +467,7 @@ extension RuntimeLaunchBootstrapTests {
       copyToPasteboard: { _ in },
       workspaceTabIDGenerator: .deterministic(prefix: "tab")
     )
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
@@ -492,7 +491,7 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(attributes["workspace_tab.resolved_id"] as? String, "tab-2")
   }
 
-  func testWorkspaceTabPreviousUsesContextTabWhenStoreSelectionIsStale() throws {
+  func testWorkspaceTabPreviousUsesContextTabWhenStoreSelectionIsStale() async throws {
     let database = try Self.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
@@ -501,11 +500,11 @@ extension RuntimeLaunchBootstrapTests {
       copyToPasteboard: { _ in },
       workspaceTabIDGenerator: .deterministic(prefix: "tab")
     )
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )

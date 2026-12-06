@@ -120,18 +120,6 @@ public enum WorkspaceStoreRenameResult: Equatable, Sendable {
   case notFound(WorkspaceID)
 }
 
-public struct WorkspaceDeletionPlan: Equatable, Sendable {
-  public let workspaceID: WorkspaceID
-  public let workspaceTabIDs: [WorkspaceTabID]
-  public let paneContentIDs: [PaneContentID]
-}
-
-public enum WorkspaceStoreDeleteResult: Equatable, Sendable {
-  case planned(WorkspaceDeletionPlan)
-  case protectedDefault(WorkspaceID)
-  case notFound(WorkspaceID)
-}
-
 public struct RestoredWorkspaceRecord: Equatable, Sendable, Identifiable {
   public var id: WorkspaceID
   public var displayIndex: Int

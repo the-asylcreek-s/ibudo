@@ -144,18 +144,31 @@ detaches the viewer; it does not terminate the shell.
   and `replaced: true` once the executable it started from has been replaced on disk.
 
 - `relay`: stream op on a fresh connection, after `hello`; advertised as
-  `relay.open` in `server.info` methods on an owning server. Request:
-  `{"op":"relay","target":{"kind":"loopback","host":"localhost","port":3000}}`.
-  The server dials the target on its own machine and replies `{"type":"relay"}`;
-  from then on both directions carry raw bytes with no framing, and the client
-  sends nothing until it has read that line. Failure replies
-  `{"type":"error","code":...,"message":...}` and closes. Codes: `relay_invalid`
-  (unknown `kind`, missing target, port outside 1-65535), `relay_refused` (host is
-  not `localhost` or a loopback IP literal; names are never resolved),
-  `relay_unreachable` (dial failed or timed out after 5 seconds). `localhost`
-  tries `127.0.0.1`, then `::1`. When one side ends cleanly the other side's write
-  end is half-closed and the stream finishes once both directions have; any other
-  error closes both. No authorization beyond socket access.
+  `relay.open` in `server.info` methods on an owning server. Requests:
+  `{"op":"relay","target":{"kind":"loopback","host":"localhost","port":3000}}`
+  or
+  `{"op":"relay","target":{"kind":"ssh","paneID":"<id>","host":"localhost","port":3000}}`.
+  For `loopback`, the server dials the target on its own machine (`localhost`
+  tries `127.0.0.1`, then `::1`). For `ssh`, the server resolves `paneID` to
+  the pane's live `sshConnected` connection, opens `ssh -W host:port` over its
+  ControlMaster (at most 64 concurrent relays per connection), and waits a 1
+  second grace period on the first open to a port (subsequent opens to that
+  port skip the grace) because `ssh -W` is silent on success and exits on
+  refusal; `AllowTcpForwarding no` and a closed port are not distinguishable.
+  On success the server replies `{"type":"relay"}`; from then on both
+  directions carry raw bytes with no framing, and the client sends nothing
+  until it has read that line. Failure replies
+  `{"type":"error","code":...,"message":...}` and closes. Codes:
+  `relay_invalid` (unknown `kind`, missing target, empty `paneID` for `ssh`,
+  port outside 1-65535), `relay_refused` (host is not `localhost` or a loopback
+  IP literal; names are never resolved), `relay_unreachable` (loopback dial
+  failed or timed out after 5 seconds), `relay_no_connection` (no live
+  `sshConnected` connection or socket directory for `paneID`),
+  `relay_forward_failed` (`ssh -W` failed to start or exited within the grace
+  period; carries no stderr text), `relay_busy` (64 live relays on that SSH
+  connection). When one side ends cleanly the other side's write end is
+  half-closed and the stream finishes once both directions have; any other error
+  closes both. No authorization beyond socket access.
 
 Protocol 3 requires the host services used by panels. Protocol 2 supported terminals only.
 
@@ -642,6 +655,9 @@ records one batch.
 | `pane.reorder_in_slot` | `{paneID,targetIndex}` | Moves the pane within its slot. See "Layout commands". |
 | `pane.split_with_pane` | `{paneID,targetSlotID,edge}` | Moves the pane into a new slot on one edge of a slot. See "Layout commands". |
 | `layout.set_ratio` | `{workspaceTabID,branchID,ratio}` | Sets a divider's ratio. See "Layout commands". |
+| `tab.create` | `{sourcePaneID}` | Adds a tab with one terminal at the end of the source pane's workspace. See below. |
+| `workspace.create` | `{name?}` | Adds a workspace with one tab and one terminal. See below. |
+| `workspace.delete` | `{workspaceID,acknowledged?}` | Deletes the workspace with its tabs and panes. See below. |
 
 Codes: `invalid_request` (malformed payload or arguments, empty or over-long
 `commandId`), `unsupported_operation`, `pane_not_found`, `invalid_pane_title`
@@ -674,14 +690,16 @@ bytes, no control characters, no empty, `.` or `..` component) and `path` lies
 under `rootPath`. The pane must exist and be an `sshTerminal` pane.
 `sourceName` is allowed only with `sshPaneID`.
 
-`browser` is `{url?,profileID?}` and is allowed only for `kind:"browser"`
+`browser` is `{url?,profileID?,sshPaneID?}` and is allowed only for `kind:"browser"`
 (`invalid_request` otherwise). Without `url` the pane is empty. `url` is an
 absolute `http` or `https` URL with a host, at most 2048 bytes, with no
 whitespace or control characters and a port of 1 to 65535 when given (no empty
 port), else `invalid_url`. `profileID` defaults to `default`; trimmed it must be 1 to 128
-characters, else `invalid_profile`. A browser pane is never reused: `outcome`
+characters, else `invalid_profile`. `sshPaneID`, when non-empty, must name an
+`sshTerminal` pane in the same workspace as `workspaceTabID`, else `invalid_request`.
+A browser pane is never reused: `outcome`
 is always `created`, and the title is `Browser N`. The row's `browserContext` is
-`{currentURL?,profileID}`. The page's title, history and last committed URL are
+`{currentURL?,profileID,sshPaneID?}`. The page's title, history and last committed URL are
 not shared: every Mac keeps its own.
 
 The server mints the pane, slot and branch ids. The reply's `result.created` is
@@ -907,8 +925,8 @@ Codes: `invalid_request` (also a pane that is not an `sshTerminal`),
 
 The app asks; the server decides, edits the rows and layout, and ends the work.
 The reply is `{commandId,sequence}` with no `created`. Selection and focus are
-device state and are never written. No command deletes a workspace or leaves one
-without tabs.
+device state and are never written. These two never delete a workspace or leave
+one without tabs.
 
 - `pane.close` deletes the pane row, closes its slot in the tab's layout and
   renumbers the sibling positions. A tab's last pane closes the tab instead, but
@@ -953,9 +971,10 @@ Selection and focus are device state and are never written.
   new slot. `edge` is `left`, `right`, `up` or `down`; `left` and `up` put the new
   slot first; `left` and `right` split horizontally. A source slot the move
   empties is removed. A pane alone in its own target is `invalid_layout`.
-- `layout.set_ratio` sets the divider `branchID` to `ratio`, clamped to 0.1 to
-  0.9. A branch id survives every change except the one that removes its split
-  (a move that empties a slot, a close); a command that names a removed branch is
+- `layout.set_ratio` sets the divider `branchID` to `ratio` (strictly between 0
+  and 1; values outside `(0, 1)` are refused as `invalid_layout`). A branch id
+  survives every change except the one that removes its split (a move that
+  empties a slot, a close); a command that names a removed branch is
   `branch_not_found`.
 - A command that would change nothing (a pane onto its own position, the ratio
   already stored) succeeds, writes nothing, records no batch and gets a receipt.
@@ -964,6 +983,39 @@ Codes: `invalid_request` (a missing id, a missing `targetIndex` or `ratio`, an
 unknown `edge`), `pane_not_found`, `tab_not_found`, `slot_not_found`,
 `branch_not_found`, `invalid_layout` (including a layout that fails validation
 after the edit). Each refusal writes nothing.
+
+##### `tab.create`, `workspace.create` and `workspace.delete`
+
+The server mints the ids and writes rows only: a new terminal process starts when
+an app first attaches to its pane. Selection and focus are device state and are
+never written: the app that asked selects what was created, once the rows have
+arrived. No command deletes the default workspace or leaves a workspace without
+tabs.
+
+- `tab.create` adds a tab at the end of the source pane's workspace, titled
+  `Tab N` (N = tabs in the workspace + 1), with one terminal `Terminal 1` in a
+  one-slot layout. The terminal starts in the source pane's reported directory,
+  else its requested one, else the source tab's first terminal's, else the home
+  directory. `result.created` is `{tabID,paneID,slotID}`.
+- `workspace.create` adds a workspace after the last one in the window of the
+  first workspace by position. A blank `name` (after trimming) becomes
+  `Workspace N` (N = workspaces in that window + 1). It is never the default
+  workspace. It gets one tab `Tab 1` with one terminal in the home directory.
+  `result.created` is `{workspaceID,tabID,paneID,slotID}`. The window row is not
+  written.
+- `workspace.delete` deletes every pane, layout and tab row of the workspace and
+  then its row, in one batch, and ends the removed panes' terminals and managed
+  SSH connections as `pane.close` does. Remaining workspace positions are not
+  renumbered. A window row that names the deleted workspace as selected is left
+  as it is. The reply has no `created`. Unless `acknowledged` is true, the server
+  answers `requires_confirmation` under the same rule as `pane.close`, over all
+  the workspace's panes.
+
+Codes: `invalid_request`; `source_pane_not_found`, `cwd_unavailable` (no home
+directory) and `invalid_layout` for `tab.create`; `window_not_found` (no
+workspace rows) and `cwd_unavailable` for `workspace.create`;
+`workspace_not_found`, `protected_default_workspace` and `requires_confirmation`
+for `workspace.delete`. Each refusal writes nothing.
 
 #### Terminal exit policy
 

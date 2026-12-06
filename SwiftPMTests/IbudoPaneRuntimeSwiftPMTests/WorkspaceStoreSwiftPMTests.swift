@@ -2,7 +2,7 @@ import Foundation
 import IbudoCore
 import Testing
 
-@_spi(WorkspaceLifecycle) @testable import IbudoPaneRuntime
+@testable import IbudoPaneRuntime
 
 @MainActor
 struct WorkspaceStoreSwiftPMTests {
@@ -90,16 +90,14 @@ struct WorkspaceStoreSwiftPMTests {
     expectEqual(store.selectedWorkspace?.isDefault, true)
   }
 
-  @Test func testBaseWorkspaceCannotBeRenamedOrPlannedForDeletion() {
+  @Test func testBaseWorkspaceCannotBeRenamed() {
     let store = WorkspaceStore()
 
     expectEqual(
       store.renameWorkspace(WorkspaceStore.defaultWorkspaceID, name: "Renamed"),
       .protectedDefault(WorkspaceStore.defaultWorkspaceID)
     )
-    let result = store.deletionPlan(for: WorkspaceStore.defaultWorkspaceID)
 
-    expectEqual(result, .protectedDefault(WorkspaceStore.defaultWorkspaceID))
     expectEqual(store.workspaces.map(\.id), [WorkspaceStore.defaultWorkspaceID])
   }
 
@@ -193,168 +191,6 @@ struct WorkspaceStoreSwiftPMTests {
       .protectedDefault(WorkspaceStore.defaultWorkspaceID)
     )
     expectEqual(store.workspaces.map(\.name), beforeNames)
-  }
-
-  @Test func testDeletePlanningDescribesOwnedTabsAndPanesWithoutRemoval() {
-    let store = WorkspaceStore(
-      idGenerator: .deterministic(prefix: "workspace"),
-      tabIDGenerator: .deterministic(prefix: "tab"),
-      paneContentIDGenerator: .deterministic(prefix: "pane")
-    )
-    _ = store.createWorkspace(name: "Feature")
-    let workspaceID = store.selectedWorkspaceID
-    _ = store.selectedTabStore.createTab()
-    let ownedTabIDs = store.selectedTabStore.tabs.map(\.id)
-    let ownedPaneIDs = store.selectedTabStore.tabs.flatMap(\.paneContents).map(\.id)
-
-    let result = store.deletionPlan(for: workspaceID)
-
-    expectEqual(
-      result,
-      .planned(
-        WorkspaceDeletionPlan(
-          workspaceID: workspaceID,
-          workspaceTabIDs: ownedTabIDs,
-          paneContentIDs: ownedPaneIDs
-        )
-      )
-    )
-    expectEqual(store.workspaces.map(\.id), [WorkspaceStore.defaultWorkspaceID, workspaceID])
-  }
-
-  @Test func testDeletePlanningRejectsMissingWorkspaceWithoutMutation() {
-    let store = WorkspaceStore(idGenerator: .deterministic(prefix: "workspace"))
-    _ = store.createWorkspace(name: "Feature")
-    let beforeIDs = store.workspaces.map(\.id)
-    let beforeSelection = store.selectedWorkspaceID
-
-    let result = store.deletionPlan(for: "missing")
-
-    expectEqual(result, .notFound("missing"))
-    expectEqual(store.workspaces.map(\.id), beforeIDs)
-    expectEqual(store.selectedWorkspaceID, beforeSelection)
-  }
-
-  @Test func testCommitDeletionRejectsMatchingPlanBeforeCleanup() {
-    let store = WorkspaceStore(
-      idGenerator: .deterministic(prefix: "workspace"),
-      tabIDGenerator: .deterministic(prefix: "tab"),
-      paneContentIDGenerator: .deterministic(prefix: "pane")
-    )
-    _ = store.createWorkspace(name: "Feature")
-    let workspaceID = store.selectedWorkspaceID
-    let plan = tryPlanned(store.deletionPlan(for: workspaceID))
-    let beforeIDs = store.workspaces.map(\.id)
-    let beforeSelection = store.selectedWorkspaceID
-
-    let result = store.commitDeletion(plan)
-
-    expectEqual(result, .cleanupIncomplete(workspaceID))
-    expectEqual(store.workspaces.map(\.id), beforeIDs)
-    expectEqual(store.selectedWorkspaceID, beforeSelection)
-  }
-
-  @Test func testCommitDeletionRequiresMatchingPlanCleanupAndCompactsIndexes() {
-    let store = WorkspaceStore(
-      idGenerator: .deterministic(prefix: "workspace"),
-      tabIDGenerator: .deterministic(prefix: "tab"),
-      paneContentIDGenerator: .deterministic(prefix: "pane")
-    )
-    _ = store.createWorkspace(name: "Feature")
-    let workspaceID = store.selectedWorkspaceID
-    let plan = tryPlanned(store.deletionPlan(for: workspaceID))
-    store.selectedTabStore.closeTabsForWorkspaceDeletion()
-
-    let result = store.commitDeletion(plan)
-
-    expectEqual(
-      result, .deleted(workspaceID, selectedWorkspaceID: WorkspaceStore.defaultWorkspaceID))
-    expectEqual(store.workspaces.map(\.id), [WorkspaceStore.defaultWorkspaceID])
-    expectEqual(store.workspaces.map(\.displayIndex), [1])
-    expectEqual(store.selectedWorkspaceID, WorkspaceStore.defaultWorkspaceID)
-  }
-
-  @Test func testCommitDeletionRejectsStalePlanWithoutMutation() {
-    let store = WorkspaceStore(
-      idGenerator: .deterministic(prefix: "workspace"),
-      tabIDGenerator: .deterministic(prefix: "tab"),
-      paneContentIDGenerator: .deterministic(prefix: "pane")
-    )
-    _ = store.createWorkspace(name: "Feature")
-    let workspaceID = store.selectedWorkspaceID
-    let stalePlan = WorkspaceDeletionPlan(
-      workspaceID: workspaceID,
-      workspaceTabIDs: ["different-tab"],
-      paneContentIDs: []
-    )
-    let beforeIDs = store.workspaces.map(\.id)
-    let beforeSelection = store.selectedWorkspaceID
-
-    let result = store.commitDeletion(stalePlan)
-
-    expectEqual(result, .stalePlan(workspaceID))
-    expectEqual(store.workspaces.map(\.id), beforeIDs)
-    expectEqual(store.selectedWorkspaceID, beforeSelection)
-  }
-
-  @Test func testCommitDeletionRejectsUnplannedPlanAfterCleanup() {
-    let store = WorkspaceStore(
-      idGenerator: .deterministic(prefix: "workspace"),
-      tabIDGenerator: .deterministic(prefix: "tab"),
-      paneContentIDGenerator: .deterministic(prefix: "pane")
-    )
-    _ = store.createWorkspace(name: "Feature")
-    let workspaceID = store.selectedWorkspaceID
-    let stalePlan = WorkspaceDeletionPlan(
-      workspaceID: workspaceID,
-      workspaceTabIDs: ["different-tab"],
-      paneContentIDs: []
-    )
-    let beforeIDs = store.workspaces.map(\.id)
-    let beforeSelection = store.selectedWorkspaceID
-    store.selectedTabStore.closeTabsForWorkspaceDeletion()
-
-    let result = store.commitDeletion(stalePlan)
-
-    expectEqual(result, .stalePlan(workspaceID))
-    expectEqual(store.workspaces.map(\.id), beforeIDs)
-    expectEqual(store.selectedWorkspaceID, beforeSelection)
-  }
-
-  @Test func testSelectedDeletionChoosesPreviousNearestWorkspace() {
-    let store = WorkspaceStore(idGenerator: .deterministic(prefix: "workspace"))
-    _ = store.createWorkspace(name: "One")
-    _ = store.createWorkspace(name: "Two")
-    let selectedID = store.selectedWorkspaceID
-    let plan = tryPlanned(store.deletionPlan(for: selectedID))
-    store.selectedTabStore.closeTabsForWorkspaceDeletion()
-
-    let result = store.commitDeletion(plan)
-
-    expectEqual(result, .deleted(selectedID, selectedWorkspaceID: "workspace-1"))
-    expectEqual(store.workspaces.map(\.id), [WorkspaceStore.defaultWorkspaceID, "workspace-1"])
-    expectEqual(store.workspaces.map(\.displayIndex), [1, 2])
-    expectEqual(store.selectedWorkspaceID, "workspace-1")
-  }
-
-  @Test func testNonSelectedDeletionPreservesCurrentSelection() {
-    let store = WorkspaceStore(idGenerator: .deterministic(prefix: "workspace"))
-    _ = store.createWorkspace(name: "One")
-    let deletedID = store.selectedWorkspaceID
-    _ = store.createWorkspace(name: "Two")
-    let selectedID = store.selectedWorkspaceID
-    let plan = tryPlanned(store.deletionPlan(for: deletedID))
-    store.workspaces
-      .first { $0.id == deletedID }?
-      .tabStore
-      .closeTabsForWorkspaceDeletion()
-
-    let result = store.commitDeletion(plan)
-
-    expectEqual(result, .deleted(deletedID, selectedWorkspaceID: selectedID))
-    expectEqual(store.workspaces.map(\.id), [WorkspaceStore.defaultWorkspaceID, selectedID])
-    expectEqual(store.workspaces.map(\.displayIndex), [1, 2])
-    expectEqual(store.selectedWorkspaceID, selectedID)
   }
 
   @Test func testEachWorkspaceOwnsDistinctTabStoreWithUniqueTabAndPaneContentIDs() {
@@ -562,15 +398,6 @@ struct WorkspaceStoreSwiftPMTests {
     expectEqual(store.selectWorkspace(WorkspaceStore.defaultWorkspaceID), .selected("base"))
     expectEqual(store.selectWorkspace("workspace-1"), .selected("workspace-1"))
     expectEqual(store.renameWorkspace("workspace-1", name: "Renamed"), .renamed("workspace-1"))
-    expectEqual(
-      store.deletionPlan(for: WorkspaceStore.defaultWorkspaceID), .protectedDefault("base"))
-    store.recordDeleteBlocked(
-      for: "workspace-1",
-      diagnosticCode: "terminal_close_requires_confirmation"
-    )
-    let plan = tryPlanned(store.deletionPlan(for: "workspace-1"))
-    store.selectedTabStore.closeTabsForWorkspaceDeletion()
-    expectEqual(store.commitDeletion(plan), .deleted("workspace-1", selectedWorkspaceID: "base"))
 
     expectEqual(
       recorder.events,
@@ -595,32 +422,6 @@ struct WorkspaceStoreSwiftPMTests {
         ),
         CapturedWorkspaceLifecycleEvent(
           name: "rename",
-          workspaceID: "workspace-1",
-          index: 2,
-          selectedTabID: "tab-2"
-        ),
-        CapturedWorkspaceLifecycleEvent(
-          name: "delete_blocked",
-          workspaceID: "base",
-          index: 1,
-          selectedTabID: "tab-1",
-          diagnosticCode: "protected_default"
-        ),
-        CapturedWorkspaceLifecycleEvent(
-          name: "delete_blocked",
-          workspaceID: "workspace-1",
-          index: 2,
-          selectedTabID: "tab-2",
-          diagnosticCode: "terminal_close_requires_confirmation"
-        ),
-        CapturedWorkspaceLifecycleEvent(
-          name: "delete_request",
-          workspaceID: "workspace-1",
-          index: 2,
-          selectedTabID: "tab-2"
-        ),
-        CapturedWorkspaceLifecycleEvent(
-          name: "delete",
           workspaceID: "workspace-1",
           index: 2,
           selectedTabID: "tab-2"

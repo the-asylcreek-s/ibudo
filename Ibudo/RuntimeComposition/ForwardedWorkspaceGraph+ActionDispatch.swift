@@ -42,9 +42,8 @@ extension ForwardedWorkspaceGraph {
     }
     let context = context ?? actionContext()
     let record = sessionPersistenceCoordinator.replaysLayoutAction(request.id)
-      ? sessionPersistenceCoordinator.layoutActionRecorder(
-        request, context: context, acknowledgedClose: true
-      ) { [weak self] request, context in
+      ? sessionPersistenceCoordinator.layoutActionRecorder(request, context: context) {
+        [weak self] request, context in
         guard let self, servicesAvailable else { return .unavailable(Self.offlineAction) }
         return replayLayoutAction(request, context: context, confirmation: confirmation)
       } : nil

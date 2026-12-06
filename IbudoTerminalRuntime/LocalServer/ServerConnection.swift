@@ -35,6 +35,47 @@ public enum ServerConnection: Sendable {
     }
   }
 
+  /// Opens a raw byte stream to `target`. Nothing may be sent on it before this returns.
+  public func openRelay(_ target: RelayTarget) async throws -> RelayStream {
+    switch self {
+    case .local(let server):
+      let stream = try LocalServerConnection(path: server.socketPath)
+      return try await Self.openRelayStream(stream, target: target)
+    case .forwarded(let forwarded):
+      return try await forwarded.openRelay(target)
+    }
+  }
+
+  fileprivate static func openRelayStream(
+    _ stream: LocalServerConnection, target: RelayTarget
+  ) async throws -> RelayStream {
+    try await withTaskCancellationHandler {
+      do {
+        let reply = try await stream.readRelayReply(to: target.relayRequest)
+        let decoded = try? JSONDecoder().decode(RelayReply.self, from: reply)
+        switch decoded?.type {
+        case "relay":
+          return RelayStream(descriptor: stream.rawDescriptorForRelay(), owner: stream)
+        case "error":
+          throw ServerServiceError.remote(
+            code: decoded?.code ?? "relay_error", message: "relay refused")
+        default:
+          throw ServerServiceError.invalidResponse
+        }
+      } catch {
+        stream.stop()
+        throw error
+      }
+    } onCancel: {
+      stream.stop()
+    }
+  }
+
+  private struct RelayReply: Decodable {
+    let type: String
+    let code: String?
+  }
+
   /// A local server may restart under the stream, which then starts over from a snapshot.
   /// A forwarded stream is bound to `identity`.
   public func sessionStream(identity: ServerIdentity) -> ServerSessionStream {
@@ -130,38 +171,7 @@ public enum ServerConnection: Sendable {
         stream.stop()
         throw ServerServiceError.unsupported
       }
-      return try await withTaskCancellationHandler {
-        do {
-          let reply = try await stream.readRelayReply(to: Self.relayRequest(for: target))
-          let decoded = try? JSONDecoder().decode(RelayReply.self, from: reply)
-          switch decoded?.type {
-          case "relay":
-            return RelayStream(descriptor: stream.rawDescriptorForRelay(), owner: stream)
-          case "error":
-            throw ServerServiceError.remote(
-              code: decoded?.code ?? "relay_error", message: "relay refused")
-          default:
-            throw ServerServiceError.invalidResponse
-          }
-        } catch {
-          stream.stop()
-          throw error
-        }
-      } onCancel: {
-        stream.stop()
-      }
-    }
-
-    private static func relayRequest(for target: RelayTarget) -> [String: Any] {
-      switch target {
-      case .loopback(let host, let port):
-        return ["op": "relay", "target": ["kind": "loopback", "host": host, "port": Int(port)]]
-      }
-    }
-
-    private struct RelayReply: Decodable {
-      let type: String
-      let code: String?
+      return try await ServerConnection.openRelayStream(stream, target: target)
     }
 
     func matches(_ identity: ServerIdentity) -> Bool {

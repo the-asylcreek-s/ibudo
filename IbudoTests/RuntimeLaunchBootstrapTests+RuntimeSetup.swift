@@ -64,7 +64,7 @@ extension RuntimeLaunchBootstrapTests {
       runtime.localControlRuntimeIdentity.focusObservation(for: paneID)?.paneID, paneID)
   }
 
-  func testRuntimeRouteContextReflectsSelectedWorkspaceTab() throws {
+  func testRuntimeRouteContextReflectsSelectedWorkspaceTab() async throws {
     let database = try Self.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
@@ -74,7 +74,7 @@ extension RuntimeLaunchBootstrapTests {
       workspaceTabIDGenerator: .deterministic(prefix: "tab")
     )
 
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )

@@ -12,13 +12,8 @@ import (
 // Each operation works on a copy and commits it only on success, so an error leaves the state
 // unchanged. updatedAt is stamped only on slots an operation changes.
 
-const (
-	// layoutEnd as an index means "append".
-	layoutEnd = math.MaxInt
-
-	layoutRatioMin = 0.1
-	layoutRatioMax = 0.9
-)
+// layoutEnd as an index means "append".
+const layoutEnd = math.MaxInt
 
 var (
 	errLayoutSlotNotFound       = errors.New("layout slot not found")
@@ -207,7 +202,7 @@ func (s *layoutState) split(sp layoutSplit, now time.Time) error {
 	return nil
 }
 
-// setRatio sets a branch's ratio, clamped to 0.1-0.9.
+// setRatio sets a branch's ratio.
 func (s *layoutState) setRatio(branchID string, ratio float64) error {
 	if math.IsNaN(ratio) || math.IsInf(ratio, 0) {
 		return errLayoutRatioNotFinite
@@ -217,7 +212,7 @@ func (s *layoutState) setRatio(branchID string, ratio float64) error {
 		if branch == nil {
 			return errLayoutBranchNotFound
 		}
-		branch.Ratio = max(layoutRatioMin, min(ratio, layoutRatioMax))
+		branch.Ratio = ratio
 		return nil
 	})
 }

@@ -535,7 +535,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
       copyToPasteboard: { _ in },
       workspaceIDGenerator: .deterministic(prefix: "workspace")
     )
-    _ = runtime.createWorkspace(name: "Feature")
+    _ = runtime.workspaceStore.createWorkspace(name: "Feature")
     let workspaceID = runtime.workspaceStore.selectedWorkspaceID
 
     _ = try await runtime.dispatchPreviewOpen(
@@ -548,10 +548,9 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     )
     let previewModel = try XCTUnwrap(runtime.filePreviewRuntimeStore.model(for: previewPane.id))
 
-    let result = runtime.deleteWorkspace(workspaceID)
-
-    XCTAssertEqual(
-      result, .deleted(workspaceID, selectedWorkspaceID: WorkspaceStore.defaultWorkspaceID))
+    // The stream's batch removes a deleted workspace and the apply schedules this reconcile.
+    XCTAssertTrue(runtime.workspaceStore.removeSessionWorkspace(workspaceID))
+    runtime.scheduleFilePreviewRuntimeReconcile()
     let removed = await waitUntilRuntimeModelRemoved(runtime: runtime, paneID: previewPane.id)
     XCTAssertTrue(removed)
     XCTAssertNil(runtime.filePreviewRuntimeStore.model(for: previewPane.id))

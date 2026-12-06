@@ -11,17 +11,14 @@ import os
 @Observable
 final class ServerSessionPersistence {
   struct Retry {
-    let prepare: () -> Void
     let shouldPerform: (_ current: ServerSessionSnapshot, _ installed: ServerSessionSnapshot) throws -> Bool
     let perform: () throws -> SessionRowSnapshot
     let retriesConflicts: Bool
 
     init(
-      prepare: @escaping () -> Void,
       shouldPerform: @escaping (_ current: ServerSessionSnapshot, _ installed: ServerSessionSnapshot) throws -> Bool,
       perform: @escaping () throws -> SessionRowSnapshot, retriesConflicts: Bool = false
     ) {
-      self.prepare = prepare
       self.shouldPerform = shouldPerform
       self.perform = perform
       self.retriesConflicts = retriesConflicts
@@ -663,8 +660,6 @@ final class ServerSessionPersistence {
     let actions = [rejected, waiting].compactMap { $0 }.flatMap(\.actions)
     let eligible = preparedOrdinaryIDs
     do {
-      // Installing the peer layout can displace a selection that exists only in optimistic rows.
-      for action in actions { action.retry?.prepare() }
       try installLayout(rows: layoutRows, revision: layoutRevision, perform: install)
       var replayedSnapshot: SessionRowSnapshot?
       let results: [Result<Void, Error>]

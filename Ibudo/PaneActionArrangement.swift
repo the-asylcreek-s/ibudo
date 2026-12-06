@@ -36,6 +36,7 @@ extension PaneActionHandlers {
     let command: PaneArrangement.Command
     let context: ActionContextSnapshot
     let send: PaneArrangement.Sender
+    let mayFocus: TerminalLinkOpener.FocusGuard
     let arrangement: PaneArrangement
   }
 
@@ -52,7 +53,10 @@ extension PaneActionHandlers {
       } catch {
         return .unavailable(arrangementUnavailable(TerminalLinkOpener.reason(error)))
       }
-      return claim(prepared, claimPaneKeyboardFocus)
+      if prepared.mayFocus() {
+        _ = claim(prepared, claimPaneKeyboardFocus)
+      }
+      return succeeded(prepared.actionID)
     } catch {
       return (error as? ArrangementRefused)?.result ?? .unavailable(arrangementUnavailable("\(error)"))
     }
@@ -106,7 +110,7 @@ extension PaneActionHandlers {
     }
     return ArrangementRequest(
       actionID: kind.actionID, tabID: tabID, command: command, context: context, send: send,
-      arrangement: arrangement)
+      mayFocus: arrangement.focusGuard(tabID), arrangement: arrangement)
   }
 
   private static func command(

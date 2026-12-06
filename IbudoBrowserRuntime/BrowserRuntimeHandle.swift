@@ -695,7 +695,7 @@ public final class BrowserRuntimeHandle {
   private var context: BrowserPaneContext
   private let contextDidUpdate: @MainActor (PaneContentID, BrowserPaneContext) -> Void
   private let diagnostics: BrowserRuntimeTraceRecorder?
-  private let rewriteLoadURL: (@MainActor (URL) -> URL)?
+  private let rewriteLoadURL: (@MainActor (URL, PaneContentID?) -> URL)?
   private let urlDidCommit: (@MainActor (PaneContentID, URL) -> Void)?
   /// The page last reported through `urlDidCommit`; the page the handle loads counts as reported.
   private var lastReportedURL: URL?
@@ -710,7 +710,7 @@ public final class BrowserRuntimeHandle {
     webView: any BrowserWebView,
     contextDidUpdate: @escaping @MainActor (PaneContentID, BrowserPaneContext) -> Void,
     diagnostics: BrowserRuntimeTraceRecorder?,
-    rewriteLoadURL: (@MainActor (URL) -> URL)? = nil,
+    rewriteLoadURL: (@MainActor (URL, PaneContentID?) -> URL)? = nil,
     urlDidCommit: (@MainActor (PaneContentID, URL) -> Void)? = nil
   ) {
     self.rewriteLoadURL = rewriteLoadURL
@@ -831,7 +831,8 @@ public final class BrowserRuntimeHandle {
       if case .emptyNewPane = resolvedURL {
         navigationGeneration += 1
         webView.navigationGeneration = navigationGeneration
-        context = BrowserPaneContext(currentURL: url, profileID: profileID)
+        context = BrowserPaneContext(
+          currentURL: url, profileID: profileID, sshPaneID: context.sshPaneID)
         contextDidUpdate(paneContentID, context)
         record(.navigate, url: url, classification: .emptyNewPane)
         return
@@ -846,7 +847,7 @@ public final class BrowserRuntimeHandle {
     context.currentURL = loadURL
     context.lastError = nil
     record(.navigate, url: loadURL, classification: classification)
-    let targetURL = rewriteLoadURL?(loadURL) ?? loadURL
+    let targetURL = rewriteLoadURL?(loadURL, context.sshPaneID) ?? loadURL
     if lastReportedURL == loadURL || lastReportedURL == url {
       lastReportedURL = targetURL
     }
@@ -873,6 +874,7 @@ public final class BrowserRuntimeHandle {
     context = BrowserPaneContext(
       currentURL: currentURL,
       profileID: profileID,
+      sshPaneID: context.sshPaneID,
       title: title,
       lastCommittedURL: lastCommittedURL,
       isLoading: metadata.isLoading,

@@ -492,26 +492,26 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     XCTAssertIdentical(terminalHost.superview, activeContainer)
   }
 
-  func testNewTabPreparesCreatedTerminalHandle() throws {
+  func testNewTabPreparesCreatedTerminalHandle() async throws {
     let adapter = RecordingBootstrapTerminalRuntimeAdapter()
     let runtime = try Self.runtime(adapter: adapter)
 
-    let result = runtime.actionDispatcher.dispatch(
+    let result = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
 
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.create")))
+    assertSucceeded(result)
     XCTAssertEqual(adapter.prepareRequests.map(\.paneContentID), ["pane-1", "pane-2"])
     XCTAssertEqual(adapter.prepareRequests.last?.workspaceTabID, "tab-2")
     XCTAssertEqual(adapter.prepareRequests.last?.paneIndex, 1)
     XCTAssertEqual(adapter.prepareRequests.last?.requestedCWD, "/tmp/ibudo-bootstrap")
   }
 
-  func testWorkspaceTabSelectRoutesFocusToSelectedTerminalHandle() throws {
+  func testWorkspaceTabSelectRoutesFocusToSelectedTerminalHandle() async throws {
     let adapter = RecordingBootstrapTerminalRuntimeAdapter()
     let runtime = try Self.runtime(adapter: adapter)
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
@@ -528,10 +528,10 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     XCTAssertEqual(adapter.focusedPaneContentIDs, ["pane-2", "pane-1"])
   }
 
-  func testWorkspaceTabNextRoutesFocusToSelectedTerminalHandle() throws {
+  func testWorkspaceTabNextRoutesFocusToSelectedTerminalHandle() async throws {
     let adapter = RecordingBootstrapTerminalRuntimeAdapter()
     let runtime = try Self.runtime(adapter: adapter)
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
@@ -549,7 +549,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
   func testWorkspaceTabNextClaimsSelectedSSHTerminalKeyboardOwnership() async throws {
     let adapter = RecordingBootstrapTerminalRuntimeAdapter()
     let runtime = try Self.runtime(adapter: adapter)
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
@@ -580,10 +580,10 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     XCTAssertEqual(context.keyboardOwnerPane?.kind, .sshTerminal)
   }
 
-  func testWorkspaceTabNextPropagatesKeyboardFocusClaimFailure() throws {
+  func testWorkspaceTabNextPropagatesKeyboardFocusClaimFailure() async throws {
     let adapter = RecordingBootstrapTerminalRuntimeAdapter()
     let runtime = try Self.runtime(adapter: adapter)
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
@@ -608,7 +608,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
   func testWorkspaceTabGotoClaimsSelectedSSHTerminalKeyboardOwnership() async throws {
     let adapter = RecordingBootstrapTerminalRuntimeAdapter()
     let runtime = try Self.runtime(adapter: adapter)
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )

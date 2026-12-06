@@ -42,66 +42,6 @@ extension TerminalRuntimeClosePolicyTests {
     XCTAssertEqual(adapter.sshPrepareRequests.count, directSSHLaunches)
   }
 
-  func testWorkspaceDeleteAfterSplitDuringRunningDeletionRequestsRetry() async throws {
-    let runtime = try Self.runtime(adapter: RecordingClosePolicyTerminalRuntimeAdapter())
-    _ = runtime.workspaceStore.createWorkspace(name: "Managed SSH")
-    let workspaceID = runtime.workspaceStore.selectedWorkspaceID
-    let store = runtime.workspaceTabStore
-    let paneID = try XCTUnwrap(store.selectedTab?.paneContents.first?.id)
-    let request = ActionRequest(
-      id: "workspace.delete", payload: ["workspace_id": .string(workspaceID.rawValue)])
-    func deleteAgain() async throws -> ActionDispatchResult {
-      try await runtime.actionDispatcher.dispatchAsync(
-        request, context: runtime.currentActionContext(focusedWindowID: "window-1"))
-    }
-    // Stands in for a deletion that is waiting on the SSH owner.
-    store.managedSSHCloseState.begin(.workspace, covering: [paneID], managedPaneIDs: [paneID])
-
-    let duplicate = try await deleteAgain()
-    XCTAssertEqual(duplicate, .succeeded(ActionDispatchReceipt(actionID: "workspace.delete")))
-    let surface = try Self.selectedSurface(runtime)
-    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: paneID), .succeeded)
-    guard case .unavailable(let unavailable) = try await deleteAgain() else {
-      return XCTFail("A workspace with panes outside the running deletion must request a retry")
-    }
-    XCTAssertEqual(unavailable.diagnosticCode, "close_in_progress")
-    XCTAssertTrue(runtime.workspaceStore.workspaces.contains { $0.id == workspaceID })
-  }
-
-  func testManagedSSHWorkspaceCloseFailurePreservesWorkspaceAndQuitDoesNotCloseOwner() async throws
-  {
-    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
-    let runtime = try Self.runtime(adapter: adapter)
-    _ = runtime.workspaceStore.createWorkspace(name: "Managed SSH")
-    let store = runtime.workspaceTabStore
-    let tabID = try XCTUnwrap(store.selectedTab?.id)
-    let paneID = try XCTUnwrap(store.selectedTab?.paneContents.first?.id)
-    try Self.replacePaneWithSSHTerminal(paneID, in: runtime)
-    let transport = ManagedSSHCloseUnavailableTransport()
-    runtime.terminalRuntimeBootstrap.managedSSHRuntime = ManagedSSHConnectionRuntime(
-      service: ServerSSHService(client: ServerServiceClient(transport: transport)),
-      registry: runtime.terminalRuntimeRegistry, workspaceStore: { runtime.workspaceStore },
-      didUpdate: { _, _ in }, supportsClose: false)
-    let workspaceID = runtime.workspaceStore.selectedWorkspaceID
-    let before = store.tabs
-    let destroyedBefore = adapter.destroyedPaneContentIDs
-    let result = await runtime.deleteWorkspaceAcknowledged(workspaceID)
-    guard case .failed = result else { return XCTFail("Expected unconfirmed close") }
-    XCTAssertEqual(store.tabs.map(\.id), before.map(\.id))
-    XCTAssertEqual(store.tabs.first?.layoutState, before.first?.layoutState)
-    XCTAssertEqual(adapter.destroyedPaneContentIDs, destroyedBefore)
-    XCTAssertTrue(runtime.workspaceStore.workspaces.contains { $0.id == workspaceID })
-    let afterFailedClose = store.tabs
-    let callsBeforeQuit = await transport.calls
-    XCTAssertEqual(callsBeforeQuit, 0)
-    let quitAccepted = await runtime.applicationWillTerminate(confirmQuit: { true }).value
-    XCTAssertTrue(quitAccepted)
-    let callsAfterQuit = await transport.calls
-    XCTAssertEqual(callsAfterQuit, callsBeforeQuit)
-    XCTAssertEqual(store.tabs.first?.id, tabID)
-    XCTAssertEqual(store.tabs, afterFailedClose)
-  }
-
   func testManagedSSHCloseDoesNotCallOwnerBeforeLayoutCommit() async throws {
     for hasResource in [false, true] {
       let runtime = try Self.runtime(adapter: RecordingClosePolicyTerminalRuntimeAdapter())

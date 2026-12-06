@@ -332,7 +332,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
 
     await runtime.reconcileGitFocusedRepoRuntime()
     let initialTabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
-    dispatch("workspace_tab.create", in: runtime)
+    _ = runtime.workspaceTabStore.createTab()
     let backgroundTabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     if runtime.workspaceTabStore.selectedTab?.sidebarState.isVisible == true {
       let mode = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.sidebarState.activeMode)
@@ -375,7 +375,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     await runtime.reconcileGitFocusedRepoRuntime()
     let thirdWatchStarted = await harness.waitForWatchStartCount(3)
     XCTAssertTrue(thirdWatchStarted)
-    dispatch("workspace.create", in: runtime)
+    runtime.workspaceStore.createWorkspace()
     await runtime.reconcileGitFocusedRepoRuntime()
     let backgroundWorkspaceReleased = await harness.waitForWatchStopCount(3)
     XCTAssertTrue(backgroundWorkspaceReleased)

@@ -104,6 +104,10 @@ var sessionCommands = map[string]sessionCommand{
 	"pane.reorder_in_slot": {run: paneReorderInSlot},
 	"pane.split_with_pane": {run: paneSplitWithPane},
 	"layout.set_ratio":     {run: layoutSetRatio},
+
+	"tab.create":       {run: tabCreate, readsTerminals: true},
+	"workspace.create": {run: workspaceCreate},
+	"workspace.delete": {run: workspaceDelete, readsTerminals: true},
 }
 
 const (

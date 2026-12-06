@@ -290,7 +290,7 @@ struct BrowserRuntimeStoreSwiftPMTests {
     let store = BrowserRuntimeStore(
       webViewFactory: factory,
       profileDataStoreProvider: BrowserProfileDataStoreProvider(),
-      rewriteLoadURL: { $0 == original ? rewritten : $0 },
+      rewriteLoadURL: { url, _ in url == original ? rewritten : url },
       urlDidCommit: { _, url in committed.append(url) }
     )
     let handle = try #require(

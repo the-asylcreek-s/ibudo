@@ -367,6 +367,9 @@ final class RemoteServersRuntime {
     _ action: WorkspaceSwitcherAction, confirmation: ActionDispatchConfirmation,
     reportDeleteFailure: @escaping @MainActor (String) async -> Void = {
       await ImagePasteNotificationService.shared.notifyCloseFailure(message: $0)
+    },
+    confirmDelete: @escaping @MainActor (ActionConfirmationPrompt) -> Bool = {
+      RuntimeLaunchBootstrap.confirmAction($0)
     }
   ) -> ActionDispatchResult {
     let serverID: String
@@ -424,12 +427,13 @@ final class RemoteServersRuntime {
     else {
       return .unavailable(ForwardedWorkspaceGraph.offlineAction)
     }
-    if case .delete(let target, _) = action, case .confirmed = confirmation,
-      graph.workspaceRequiresAcknowledgedDeletion(WorkspaceID(target.resourceID))
-    {
+    // The server decides whether the delete needs the user's confirmation, so every delete runs
+    // the confirm loop.
+    if case .delete = action {
       Task {
-        await finishManagedWorkspaceDeletion(
-          request, on: graph, confirmation: confirmation, reportFailure: reportDeleteFailure)
+        await finishWorkspaceDeletion(
+          request, on: graph, confirmation: confirmation, confirm: confirmDelete,
+          reportFailure: reportDeleteFailure)
       }
       return .succeeded(ActionDispatchReceipt(actionID: request.id))
     }
@@ -440,9 +444,10 @@ final class RemoteServersRuntime {
     return result
   }
 
-  private func finishManagedWorkspaceDeletion(
+  private func finishWorkspaceDeletion(
     _ request: ActionRequest, on graph: ForwardedWorkspaceGraph,
-    confirmation: ActionDispatchConfirmation, reportFailure: @MainActor (String) async -> Void
+    confirmation: ActionDispatchConfirmation, confirm: @MainActor (ActionConfirmationPrompt) -> Bool,
+    reportFailure: @MainActor (String) async -> Void
   ) async {
     var confirmation = confirmation
     while isCurrent(graph) {
@@ -454,7 +459,7 @@ final class RemoteServersRuntime {
       case .succeeded:
         return
       case .requiresConfirmation(let prompt):
-        guard RuntimeLaunchBootstrap.confirmAction(prompt) else { return }
+        guard confirm(prompt) else { return }
         confirmation = .confirmed(prompt.id)
       case .unavailable(let reason):
         await reportFailure(reason.reason)

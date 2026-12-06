@@ -377,14 +377,21 @@ enum BrowserRuntimeComposition {
     foundation: RuntimeLaunchFoundationAssembly
   ) -> BrowserRuntimeAssembly {
     let runtimeReference = foundation.runtimeReference
-    let sharedURL = BrowserSharedURLWriter(sender: {
-      BrowserSharedURLWriter.sender(for: runtimeReference.runtime?.browserSessionCommands)
-    })
+    let sharedURL = BrowserSharedURLWriter(
+      sender: {
+        BrowserSharedURLWriter.sender(for: runtimeReference.runtime?.browserSessionCommands)
+      },
+      ownerURL: { url in runtimeReference.runtime?.ownerURL(url) ?? url })
     return makeAssembly(
-      inputs: inputs, trace: foundation.traceRecorder, urlDidCommit: sharedURL.urlDidCommit
+      inputs: inputs, trace: foundation.traceRecorder,
+      rewriteLoadURL: { url, sshPaneID in
+        runtimeReference.runtime?.relayedURL(url, sshPaneID: sshPaneID) ?? url
+      },
+      urlDidCommit: sharedURL.urlDidCommit
     ) { paneID, context in
+      let sharedContext = runtimeReference.runtime?.ownerContext(context) ?? context
       updateContext(
-        paneID: paneID, browserContext: context, workspaceStore: foundation.workspaceStore(),
+        paneID: paneID, browserContext: sharedContext, workspaceStore: foundation.workspaceStore(),
         surfaceRegistry: foundation.surfaceRegistry,
         persistence: foundation.persistenceSchedulingReference.coordinator)
     }
@@ -392,7 +399,7 @@ enum BrowserRuntimeComposition {
 
   static func makeAssembly(
     inputs: RuntimeLaunchInputs.Browser, trace: RuntimeTraceRecorder,
-    rewriteLoadURL: (@MainActor (URL) -> URL)? = nil,
+    rewriteLoadURL: (@MainActor (URL, PaneContentID?) -> URL)? = nil,
     urlDidCommit: (@MainActor (PaneContentID, URL) -> Void)? = nil,
     contextDidUpdate: @escaping @MainActor (PaneContentID, BrowserPaneContext) -> Void
   ) -> BrowserRuntimeAssembly {

@@ -214,7 +214,7 @@ extension AppShellWorkspaceTabIntegrationTests {
       workspaceTabIDGenerator: .deterministic(prefix: "tab"),
       workspaceIDGenerator: .deterministic(prefix: "workspace")
     )
-    _ = runtime.createWorkspace(name: "Feature")
+    _ = runtime.workspaceStore.createWorkspace(name: "Feature")
     _ = runtime.selectWorkspace("base")
     let projection = WorkspaceTabActionContextProjection(
       selectedTabStore: { runtime.selectedWorkspaceTabStore },
@@ -356,8 +356,8 @@ extension AppShellWorkspaceTabIntegrationTests {
       workspaceTabIDGenerator: .deterministic(prefix: "tab"),
       workspaceIDGenerator: .deterministic(prefix: "workspace")
     )
-    _ = runtime.createWorkspace(name: "Feature")
-    _ = runtime.createWorkspace(name: "Docs")
+    _ = runtime.workspaceStore.createWorkspace(name: "Feature")
+    _ = runtime.workspaceStore.createWorkspace(name: "Docs")
     _ = runtime.selectWorkspace("workspace-1")
     let projection = WorkspaceTabActionContextProjection(
       selectedTabStore: { runtime.selectedWorkspaceTabStore },
@@ -368,100 +368,6 @@ extension AppShellWorkspaceTabIntegrationTests {
       projection.workspaceSwitcherModel?.items.map(\.name), ["base", "Feature", "Docs"])
     XCTAssertEqual(projection.workspaceSwitcherModel?.selectedWorkspaceID, "workspace-1")
     XCTAssertEqual(projection.workspaceSwitcherModel?.selectedItem?.name, "Feature")
-  }
-
-  func testWorkspaceSwitcherDeletePromptCancelLeavesRuntimeProjectionStateUnchanged() throws {
-    let adapter = AppShellWorkspaceDeletionTerminalAdapter()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
-      configuration: nil,
-      database: StorageTestFixture.migratedDatabase(),
-      copyToPasteboard: { _ in },
-      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
-      terminalRuntimeAdapterFactory: { _, _, _ in adapter },
-      workspaceIDGenerator: .deterministic(prefix: "workspace")
-    )
-    _ = runtime.createWorkspace(name: "Feature")
-    let paneID = try prepareSelectedWorkspaceTerminal(in: runtime)
-    let prompt = appShellWorkspaceDeletionClosePrompt(id: "workspace-delete-\(paneID.rawValue)")
-    adapter.closeResults[paneID] = .requiresConfirmation(prompt)
-    let projection = WorkspaceTabActionContextProjection(
-      selectedTabStore: { runtime.selectedWorkspaceTabStore },
-      tabStoreForTab: { runtime.tabStore(containing: $0) },
-      workspaceSwitcherModelProvider: { runtime.workspaceStore.workspaceSwitcherModel() }
-    )
-    let model = try XCTUnwrap(projection.workspaceSwitcherModel)
-    let workspaceIDsBefore = runtime.workspaceStore.workspaces.map(\.id)
-    let selectedWorkspaceBefore = runtime.workspaceStore.selectedWorkspaceID
-    let tabStripBefore = projection.model
-    let switcherBefore = projection.workspaceSwitcherModel
-    let surfaceBefore = try XCTUnwrap(projection.selectedBonsplitSurface())
-
-    let result = model.perform(.delete(localWorkspace("workspace-1")), confirmation: .none) {
-      request, confirmation in
-      projection.dispatchWorkspaceAction(request, confirmation: confirmation) {
-        runtime.actionDispatcher.dispatch($0, context: $1, confirmation: $2)
-      }
-    }
-
-    guard case .requiresConfirmation(let confirmation) = result else {
-      return XCTFail("Expected terminal close confirmation")
-    }
-    XCTAssertEqual(confirmation.message, prompt.message)
-    XCTAssertEqual(runtime.workspaceStore.workspaces.map(\.id), workspaceIDsBefore)
-    XCTAssertEqual(runtime.workspaceStore.selectedWorkspaceID, selectedWorkspaceBefore)
-    XCTAssertEqual(projection.model, tabStripBefore)
-    XCTAssertEqual(projection.workspaceSwitcherModel, switcherBefore)
-    XCTAssertTrue(projection.selectedBonsplitSurface() === surfaceBefore)
-    XCTAssertTrue(adapter.destroyedPaneContentIDs.isEmpty)
-    XCTAssertEqual(adapter.closeRequests.map(\.reason), [.userRequested])
-  }
-
-  func testWorkspaceSwitcherConfirmedDeleteUsesRuntimeTerminalCloseLifecycle() throws {
-    let adapter = AppShellWorkspaceDeletionTerminalAdapter()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
-      configuration: nil,
-      database: StorageTestFixture.migratedDatabase(),
-      copyToPasteboard: { _ in },
-      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
-      terminalRuntimeAdapterFactory: { _, _, _ in adapter },
-      workspaceIDGenerator: .deterministic(prefix: "workspace")
-    )
-    _ = runtime.createWorkspace(name: "Feature")
-    let paneID = try prepareSelectedWorkspaceTerminal(in: runtime)
-    let prompt = appShellWorkspaceDeletionClosePrompt(id: "workspace-delete-\(paneID.rawValue)")
-    adapter.closeResults[paneID] = .requiresConfirmation(prompt)
-    let projection = WorkspaceTabActionContextProjection(
-      selectedTabStore: { runtime.selectedWorkspaceTabStore },
-      tabStoreForTab: { runtime.tabStore(containing: $0) },
-      workspaceSwitcherModelProvider: { runtime.workspaceStore.workspaceSwitcherModel() }
-    )
-    let model = try XCTUnwrap(projection.workspaceSwitcherModel)
-
-    let firstResult = model.perform(.delete(localWorkspace("workspace-1")), confirmation: .none) {
-      request, confirmation in
-      projection.dispatchWorkspaceAction(request, confirmation: confirmation) {
-        runtime.actionDispatcher.dispatch($0, context: $1, confirmation: $2)
-      }
-    }
-    guard case .requiresConfirmation(let confirmation) = firstResult else {
-      return XCTFail("Expected terminal close confirmation")
-    }
-    adapter.closeResults[paneID] = .closed(paneID)
-    let confirmedResult = model.perform(
-      .delete(localWorkspace("workspace-1")),
-      confirmation: .confirmed(confirmation.id)
-    ) { request, confirmation in
-      projection.dispatchWorkspaceAction(request, confirmation: confirmation) {
-        runtime.actionDispatcher.dispatch($0, context: $1, confirmation: $2)
-      }
-    }
-
-    XCTAssertEqual(confirmedResult, .succeeded(ActionDispatchReceipt(actionID: "workspace.delete")))
-    XCTAssertEqual(
-      adapter.closeRequests.map(\.reason), [.userRequested, .userConfirmed(prompt.id)])
-    XCTAssertEqual(adapter.destroyedPaneContentIDs, [paneID])
-    XCTAssertEqual(runtime.workspaceStore.workspaces.map(\.id), ["base"])
-    XCTAssertEqual(projection.workspaceSwitcherModel?.items.map(\.id.resourceID), ["base"])
   }
 
 }
@@ -495,85 +401,6 @@ private func workspaceSwitcherFailure(actionID: ActionID) -> ActionDispatchFailu
       diagnosticCode: "dispatch_failed"
     )
   )
-}
-
-@MainActor
-private func prepareSelectedWorkspaceTerminal(in runtime: IbudoRuntime) throws -> PaneContentID {
-  let tab = try XCTUnwrap(runtime.selectedWorkspaceTabStore.selectedTab)
-  let pane = try XCTUnwrap(tab.paneContents.first)
-  runtime.terminalRuntimeBootstrap.prepare(pane, in: tab.id)
-  return pane.id
-}
-
-private func appShellWorkspaceDeletionClosePrompt(
-  id: ActionConfirmationID
-) -> ActionConfirmationPrompt {
-  ActionConfirmationPrompt(
-    id: id,
-    title: "Close terminal?",
-    message: "A terminal is still running.",
-    destructive: true
-  )
-}
-
-@MainActor
-private final class AppShellWorkspaceDeletionTerminalAdapter: TerminalRuntimeAdapter,
-  TerminalClosePreflightingAdapter
-{
-  var closeResults: [PaneContentID: TerminalClosePolicyResult] = [:]
-  private(set) var closeRequests: [(paneContentID: PaneContentID, reason: TerminalCloseReason)] =
-    []
-  private(set) var destroyedPaneContentIDs: [PaneContentID] = []
-  private var hostViews: [PaneContentID: NSView] = [:]
-  private var handles: Set<PaneContentID> = []
-
-  func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
-    handles.insert(request.paneContentID)
-    return .running(request.paneContentID)
-  }
-
-  func hostView(for paneContentID: PaneContentID) -> NSView {
-    if let hostView = hostViews[paneContentID] {
-      return hostView
-    }
-    let hostView = NSView()
-    hostViews[paneContentID] = hostView
-    return hostView
-  }
-
-  func focus(_ paneContentID: PaneContentID) {}
-
-  func blur(_ paneContentID: PaneContentID) {}
-
-  func resize(_ paneContentID: PaneContentID, to size: CGSize, scale: CGFloat) {}
-
-  func close(
-    _ paneContentID: PaneContentID,
-    reason: TerminalCloseReason
-  ) -> TerminalClosePolicyResult {
-    closeRequests.append((paneContentID, reason))
-    return closeResults[paneContentID] ?? .closed(paneContentID)
-  }
-
-  func preflightClose(
-    _ paneContentID: PaneContentID,
-    reason: TerminalCloseReason
-  ) -> TerminalClosePolicyResult {
-    closeRequests.append((paneContentID, reason))
-    return closeResults[paneContentID] ?? .closed(paneContentID)
-  }
-
-  func destroy(_ paneContentID: PaneContentID) {
-    destroyedPaneContentIDs.append(paneContentID)
-    handles.remove(paneContentID)
-  }
-
-  func debugSnapshot(for paneContentID: PaneContentID) -> TerminalRuntimeDebugSnapshot? {
-    guard handles.contains(paneContentID) else {
-      return nil
-    }
-    return TerminalRuntimeDebugSnapshot(paneContentID: paneContentID, state: .running)
-  }
 }
 
 private final class ActionRequestRecorder {

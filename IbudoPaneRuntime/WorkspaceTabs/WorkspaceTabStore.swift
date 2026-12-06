@@ -353,17 +353,6 @@ public final class WorkspaceTabStore {
     return .closed(selectedTabID: selectedTabID)
   }
 
-  @_spi(WorkspaceLifecycle) public func closeTabsForWorkspaceDeletion(now: Date = Date()) {
-    for tabID in tabs.map(\.id) {
-      while let tab = tabs.first(where: { $0.id == tabID }),
-        let paneID = tab.paneContents.first?.id
-      {
-        _ = closePaneContent(paneID, in: tabID, allowingLastPane: true, now: now)
-      }
-      _ = closeTab(tabID, allowingLastTab: true, now: now)
-    }
-  }
-
   public func updateSidebarMode(
     _ mode: PanelModeID,
     for id: WorkspaceTabID,

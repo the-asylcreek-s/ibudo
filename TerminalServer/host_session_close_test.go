@@ -186,24 +186,31 @@ func TestTabCloseBusyNeedsConfirmation(t *testing.T) {
 	waitForShells(t, s)
 }
 
-func TestCloseSSHPaneRetiresBinding(t *testing.T) {
-	snapshot := exitSnapshot()
-	snapshot.PaneTabs[3] = pcSSHRow("c", "t3", 0)
-	s := exitServer(t, "new_terminal", snapshot)
+// startManagedSSHTerminal binds a connected managed SSH connection to the pane
+// and starts its terminal.
+func startManagedSSHTerminal(t *testing.T, s *server, paneID string) *sshConnectionSnapshot {
+	t.Helper()
 	connection := testSSHConnectionSnapshot()
-	connection.PaneID, connection.State = "c", sshConnected
+	connection.PaneID, connection.State = paneID, sshConnected
 	connection.Resource.Owner = s.host.identity
 	resource := connection.Resource
 	ref := managedTerminalReference{resource.ConnectionID, resource.Generation}
 	s.sshConnections = map[string]*sshConnection{ref.ConnectionID: {snapshot: connection}}
 	s.managedLedger = map[string]*sshConnectionSnapshot{resource.TerminalID: connection}
-	cmd := exec.Command("/bin/sleep", "60")
 	s.mu.Lock()
-	_, err := s.startTerminalLocked(request{TerminalID: resource.TerminalID}, 80, 24, cmd, &ref, nil)
+	_, err := s.startTerminalLocked(request{TerminalID: resource.TerminalID}, 80, 24, exec.Command("/bin/sleep", "60"), &ref, nil)
 	s.mu.Unlock()
 	if err != nil {
 		t.Fatal(err)
 	}
+	return connection
+}
+
+func TestCloseSSHPaneRetiresBinding(t *testing.T) {
+	snapshot := exitSnapshot()
+	snapshot.PaneTabs[3] = pcSSHRow("c", "t3", 0)
+	s := exitServer(t, "new_terminal", snapshot)
+	connection := startManagedSSHTerminal(t, s, "c")
 
 	if _, code := runCommand(s.host, "c1", "tab.close", closeTabArguments("t3", false)); code != "requires_confirmation" {
 		t.Fatalf("code = %q", code)

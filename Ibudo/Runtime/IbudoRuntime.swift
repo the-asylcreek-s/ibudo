@@ -6,7 +6,7 @@ import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoDiffRuntime
-@_spi(WorkspaceLifecycle) @_spi(TerminalContextProviderWriters) import IbudoPaneRuntime
+@_spi(TerminalContextProviderWriters) import IbudoPaneRuntime
 import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
@@ -54,6 +54,9 @@ final class IbudoRuntime {
   /// Bumped when a managed SSH pane's remote tools change; views that offer them read it.
   let remoteToolRevision = ObservedRevision()
   var localControlSocketPath: String?
+  lazy var loopbackRelay = LoopbackRelay { [localServer] in
+    try await ServerConnection.local(localServer).openRelay($0)
+  }
   /// Replaces this Mac's session stream as the way Diff panes open, for component tests.
   var diffPaneOpenerOverride: DiffPaneOpener?
   var openToolSSHPreview: (@MainActor (RemoteFileLocation, Int?, ActionContextSnapshot) -> FilePreviewActionResult)?
@@ -543,14 +546,6 @@ extension IbudoRuntime {
   func refreshSSHProfilePaneProjection() {
     refreshSSHProfilePaneSnapshot()
   }
-  @discardableResult
-  func createWorkspace(name: String? = nil) -> WorkspaceStoreCreateResult {
-    workspacePaneRuntimeCoordinator.createWorkspace(name: name) {
-      scheduleSelectedWorkspaceActivationReconciles()
-      refreshSSHProfilePaneProjection()
-    }
-  }
-
   @discardableResult
   func selectWorkspace(_ id: WorkspaceID) -> WorkspaceStoreSelectResult {
     workspacePaneRuntimeCoordinator.selectWorkspace(id) {
