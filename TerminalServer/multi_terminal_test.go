@@ -30,8 +30,9 @@ func testServerInDir(t *testing.T, dir string) *server {
 	s := &server{dir: dir, namespace: defaultStorageNamespace, terminals: make(map[string]*terminal)}
 	t.Cleanup(func() {
 		s.mu.Lock()
-		// Suppress ledger writes during teardown. If a test starts host storage,
-		// wait for terminal exit activity to finish before TempDir removes the DB.
+		// Suppress ledger writes during teardown. Wait for every shell to exit
+		// before TempDir removes the directory: a hung-up shell can still write
+		// its history file into HOME, and exit activity can still use the DB.
 		s.dir = ""
 		for child := range s.children {
 			child.mu.Lock()
@@ -42,11 +43,7 @@ func testServerInDir(t *testing.T, dir string) *server {
 			}
 			child.mu.Unlock()
 		}
-		waitForStorage := s.host != nil
 		s.mu.Unlock()
-		if !waitForStorage {
-			return
-		}
 		deadline := time.Now().Add(hangupGrace + 3*time.Second)
 		for time.Now().Before(deadline) {
 			s.mu.Lock()
@@ -57,7 +54,7 @@ func testServerInDir(t *testing.T, dir string) *server {
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
-		t.Error("terminal activity did not finish before storage teardown")
+		t.Error("terminal activity did not finish before teardown")
 	})
 	return s
 }

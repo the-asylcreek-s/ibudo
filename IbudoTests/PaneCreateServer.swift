@@ -8,10 +8,10 @@ import XCTest
 @testable import IbudoAppShell
 @testable import IbudoServices
 
-/// Stands in for the server's `pane.create` on a real `ServerSessionCommands`: it records each
-/// command, and answers like the server does. A created preview or split terminal is put into
-/// `store`, as the stream's batch would; a file the tab already shows is reused. It writes no
-/// layout of its own.
+/// Stands in for the server's `pane.create` and `diff.open` on a real `ServerSessionCommands`: it
+/// records each command, and answers like the server does. A created preview, Diff pane or split
+/// terminal is put into `store`, as the stream's batch would; a file or a diff state the tab
+/// already shows is reused. It writes no layout of its own.
 @MainActor
 final class PaneCreateServer {
   struct Command: Equatable {
@@ -24,8 +24,25 @@ final class PaneCreateServer {
     let sshPaneID: String?
   }
 
+  struct DiffCommand: Equatable {
+    let tabID: String
+    let sourcePaneID: String
+    let context: DiffPaneContext
+  }
+
+  struct BrowserCommand: Equatable {
+    let tabID: String
+    let sourcePaneID: String
+    let placement: String
+    let kind: String
+    let url: String
+    let profileID: String
+  }
+
   let commands = ServerSessionCommands()
   private(set) var received: [Command] = []
+  private(set) var diffReceived: [DiffCommand] = []
+  private(set) var browserReceived: [BrowserCommand] = []
   /// Refuses every command with this code.
   var refusal: String?
   /// False answers without adding the pane, as a stream that is slow to deliver it.
@@ -71,6 +88,10 @@ final class PaneCreateServer {
       let commandID = payload["commandId"] as? String,
       let arguments = payload["arguments"] as? [String: Any]
     else { return }
+    if payload["operation"] as? String == "diff.open" {
+      handleDiff(id: id, commandID: commandID, arguments: arguments)
+      return
+    }
     if payload["operation"] as? String == "ssh.connect_profile" {
       await handleSSHConnect(id: id, commandID: commandID, arguments: arguments)
       return
@@ -79,9 +100,12 @@ final class PaneCreateServer {
       await handleSSHReconnect(id: id, commandID: commandID, arguments: arguments)
       return
     }
-    guard payload["operation"] as? String == "pane.create"
-    else { return }
+    guard payload["operation"] as? String == "pane.create" else { return }
     let kind = arguments["kind"] as? String ?? ""
+    if kind == "browser" {
+      handleBrowser(id: id, commandID: commandID, arguments: arguments)
+      return
+    }
     let location = arguments["location"] as? [String: Any] ?? [:]
     guard kind == "terminal" || !location.isEmpty else { return }
     let command = Command(
@@ -96,6 +120,129 @@ final class PaneCreateServer {
       return
     }
     answer(command, id: id, commandID: commandID, location: location)
+  }
+
+  private func handleDiff(id: String, commandID: String, arguments: [String: Any]) {
+    guard let diff = arguments["diff"],
+      let data = try? JSONSerialization.data(withJSONObject: diff),
+      let context = try? JSONDecoder().decode(DiffPaneContext.self, from: data)
+    else { return }
+    let command = DiffCommand(
+      tabID: arguments["workspaceTabID"] as? String ?? "",
+      sourcePaneID: arguments["sourcePaneID"] as? String ?? "", context: context)
+    diffReceived.append(command)
+    let answer: @MainActor () -> Void = { [weak self] in
+      guard let self else { return }
+      let reply: [String: Any]
+      if let refusal {
+        reply = ["error": ["code": refusal, "message": "refused"]]
+      } else if let outcome = createDiff(command) {
+        if outcome.outcome == "created" { arrived() }
+        reply = [
+          "result": [
+            "commandId": commandID, "sequence": received.count + diffReceived.count,
+            "created": ["paneID": outcome.paneID, "slotID": "slot", "outcome": outcome.outcome],
+          ]
+        ]
+      } else {
+        reply = ["error": ["code": "invalid_diff", "message": "refused"]]
+      }
+      if let data = try? JSONSerialization.data(withJSONObject: ["service": reply]) {
+        _ = routes.deliver(id, data)
+      }
+    }
+    if holdsReplies {
+      held.append(answer)
+      return
+    }
+    answer()
+  }
+
+  private func createDiff(_ command: DiffCommand) -> (paneID: String, outcome: String)? {
+    let tabID = WorkspaceTabID(command.tabID)
+    guard let owner = store()?.workspace(containingTabID: tabID),
+      let tab = owner.tabStore.tabs.first(where: { $0.id == tabID })
+    else { return nil }
+    if let existing = tab.paneContents.first(where: {
+      $0.kind == .diff && $0.diffContext?.hasSameStableIdentity(as: command.context) == true
+    }) {
+      return (existing.id.rawValue, "reused")
+    }
+    guard deliversPane else {
+      created += 1
+      return ("undelivered-\(created)", "created")
+    }
+    // A stream batch changes neither selection nor focus; only the opener does.
+    let restoreFocus = keepFocus(in: owner.tabStore, tabID: tabID)
+    defer { restoreFocus() }
+    if let surface = surface(tabID),
+      let pane = owner.tabStore.reserveDiffPaneContent(context: command.context, in: tabID)
+    {
+      let source = command.sourcePaneID.isEmpty ? nil : PaneContentID(command.sourcePaneID)
+      guard case .succeeded = surface.performAppendPaneContent(pane, inSplitContaining: source)
+      else { return nil }
+      return (pane.id.rawValue, "created")
+    }
+    guard case .created(let paneID) = owner.tabStore.createOrFocusDiffPane(
+      context: command.context, in: tabID)
+    else { return nil }
+    return (paneID.rawValue, "created")
+  }
+
+  private func handleBrowser(id: String, commandID: String, arguments: [String: Any]) {
+    guard let browser = arguments["browser"] as? [String: Any] else { return }
+    let command = BrowserCommand(
+      tabID: arguments["workspaceTabID"] as? String ?? "",
+      sourcePaneID: arguments["sourcePaneID"] as? String ?? "",
+      placement: arguments["placement"] as? String ?? "",
+      kind: arguments["kind"] as? String ?? "",
+      url: browser["url"] as? String ?? "",
+      profileID: browser["profileID"] as? String ?? "")
+    browserReceived.append(command)
+    let answer: @MainActor () -> Void = { [weak self] in
+      guard let self else { return }
+      let reply: [String: Any]
+      if let refusal {
+        reply = ["error": ["code": refusal, "message": "refused"]]
+      } else if let paneID = createBrowser(command) {
+        arrived()
+        reply = [
+          "result": [
+            "commandId": commandID,
+            "sequence": received.count + diffReceived.count + browserReceived.count,
+            "created": ["paneID": paneID, "slotID": "slot", "outcome": "created"],
+          ]
+        ]
+      } else {
+        reply = ["error": ["code": "invalid_request", "message": "refused"]]
+      }
+      if let data = try? JSONSerialization.data(withJSONObject: ["service": reply]) {
+        _ = routes.deliver(id, data)
+      }
+    }
+    if holdsReplies {
+      held.append(answer)
+      return
+    }
+    answer()
+  }
+
+  private func createBrowser(_ command: BrowserCommand) -> String? {
+    let tabID = WorkspaceTabID(command.tabID)
+    guard let owner = store()?.workspace(containingTabID: tabID),
+      let profileID = try? BrowserProfileID(command.profileID)
+    else { return nil }
+    guard deliversPane else {
+      created += 1
+      return "undelivered-\(created)"
+    }
+    // A stream batch changes neither selection nor focus; only the opener does.
+    let restoreFocus = keepFocus(in: owner.tabStore, tabID: tabID)
+    defer { restoreFocus() }
+    let context = BrowserPaneContext(currentURL: URL(string: command.url), profileID: profileID)
+    guard case .created(let paneID) = owner.tabStore.createBrowserPane(context: context, in: tabID)
+    else { return nil }
+    return paneID.rawValue
   }
 
   /// Answers the commands held back, in order.
@@ -335,6 +482,14 @@ extension IbudoRuntime {
 
   /// Dispatches the action and returns once the preview pane is in the store.
   func dispatchPreviewOpen(
+    _ request: ActionRequest, context: ActionContextSnapshot
+  ) async throws -> ActionDispatchResult {
+    _ = paneCreateServer
+    return try await actionDispatcher.dispatchAsync(request, context: context)
+  }
+
+  /// Dispatches `browser.open_url` through the stand-in server and returns once the pane is here.
+  func dispatchBrowserOpen(
     _ request: ActionRequest, context: ActionContextSnapshot
   ) async throws -> ActionDispatchResult {
     _ = paneCreateServer

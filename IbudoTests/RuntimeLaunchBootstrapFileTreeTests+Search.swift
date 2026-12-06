@@ -15,9 +15,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     let file = directory.appendingPathComponent("README.md")
     try "readme".write(to: file, atomically: true, encoding: .utf8)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let databaseURL = FileManager.default.temporaryDirectory
-      .appendingPathComponent(UUID().uuidString)
-      .appendingPathExtension("sqlite")
+    let databaseURL = try StorageTestFixture.temporaryDatabaseURL()
     let database = try AppDatabase.open(at: databaseURL)
     do {
       _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
@@ -55,9 +53,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     try "readme".write(to: readme, atomically: true, encoding: .utf8)
     try "secret".write(to: hidden, atomically: true, encoding: .utf8)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let databaseURL = FileManager.default.temporaryDirectory
-      .appendingPathComponent(UUID().uuidString)
-      .appendingPathExtension("sqlite")
+    let databaseURL = try StorageTestFixture.temporaryDatabaseURL()
     let database = try AppDatabase.open(at: databaseURL)
     do {
       _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
@@ -127,9 +123,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     try "readme".write(
       to: directory.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let databaseURL = FileManager.default.temporaryDirectory
-      .appendingPathComponent(UUID().uuidString)
-      .appendingPathExtension("sqlite")
+    let databaseURL = try StorageTestFixture.temporaryDatabaseURL()
     let database = try AppDatabase.open(at: databaseURL)
     do {
       _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)

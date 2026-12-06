@@ -53,7 +53,15 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
   weak var layoutLifecycleRecorder: PaneLayoutLifecycleRecording?
 
   var isRetiredFromLayout = false
-  var installedGeometryRoot: SerializedSplitLayoutNode?
+  /// Each divider's ratio, by the slots on its two sides, as Bonsplit reported it right after the
+  /// last install. A later ratio that differs is the user moving the divider.
+  var dividerBaseline: [Set<PaneSlotID>: Double]?
+  /// Sends a divider's ratio to the server, named by branch id; false when it was refused.
+  @ObservationIgnored public var setDividerRatio: @MainActor (String, Double) async -> Bool = {
+    _, _ in true
+  }
+  /// This tab as the store has it now, for reinstalling after the server refused a divider.
+  @ObservationIgnored public var currentTabRecord: @MainActor () -> WorkspaceTabRecord? = { nil }
   var paneIDMap: [PaneID: PaneSlotID] = [:]
   var tabIDMap: [TabID: PaneContentID] = [:]
   /// Survives tab rebuilds, which recreate Bonsplit tabs with loading off.
@@ -293,6 +301,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     }
     controller.delegate = self
     installActionMediatedBonsplitRequests()
+    recordDividerBaseline()
     repairVisibleTerminalHostsAfterLayout()
   }
 

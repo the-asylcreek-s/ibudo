@@ -176,6 +176,92 @@ extension AppShellBonsplitLayoutAdapterTests {
     XCTAssertEqual(Set(surface.paneIDMap.values), ["slot-1", "slot-3"])
   }
 
+  func testMoveEmptyingItsSlotKeepsSurvivingPanes() throws {
+    let surface = BonsplitSurfaceHarness().makeSurface()
+    let threeSlots = split(.horizontal, leaf("slot-1"), split(.vertical, leaf("slot-2"), leaf("slot-3")))
+    surface.installRestoredTab(
+      record(threeSlots, [("slot-1", ["pane-1"]), ("slot-2", ["pane-2"]), ("slot-3", ["pane-3"])]))
+    let firstPane = try paneID(surface, slot: "slot-1")
+    let thirdPane = try paneID(surface, slot: "slot-3")
+    let movedTab = try tabID(surface, content: "pane-2")
+    let firstTab = try tabID(surface, content: "pane-1")
+    let incoming = record(
+      split(.horizontal, leaf("slot-1"), leaf("slot-3")),
+      [("slot-1", ["pane-1"]), ("slot-3", ["pane-3", "pane-2"])])
+    XCTAssertEqual(
+      surface.installPlan(current: surface.currentLayoutSnapshot(), incoming: incoming.layoutState),
+      .inPlace(.moveClosingSlot("pane-2", to: "slot-3")))
+
+    surface.installRestoredTab(incoming)
+
+    XCTAssertEqual(Set(surface.controller.allPaneIds), [firstPane, thirdPane])
+    XCTAssertEqual(try tabID(surface, content: "pane-2"), movedTab)
+    XCTAssertEqual(try tabID(surface, content: "pane-1"), firstTab)
+    XCTAssertEqual(surface.paneID(for: movedTab), thirdPane)
+    XCTAssertEqual(Set(surface.paneIDMap.values), ["slot-1", "slot-3"])
+    XCTAssertEqual(surface.mappedTabCount, 3)
+  }
+
+  func testSplitWithAnExistingPaneKeepsEveryPaneAndTab() throws {
+    for axis in [SerializedSplitAxis.horizontal, .vertical] {
+      for newFirst in [true, false] {
+        let surface = BonsplitSurfaceHarness().makeSurface()
+        surface.installRestoredTab(record(leaf("slot-1"), [("slot-1", ["pane-1", "pane-2"])]))
+        let existingPane = try paneID(surface, slot: "slot-1")
+        let movedTab = try tabID(surface, content: "pane-2")
+        let firstTab = try tabID(surface, content: "pane-1")
+        let root =
+          newFirst ? split(axis, leaf("slot-2"), leaf("slot-1")) : split(axis, leaf("slot-1"), leaf("slot-2"))
+        let incoming = record(root, [("slot-1", ["pane-1"]), ("slot-2", ["pane-2"])])
+        let message = "axis \(axis) newFirst \(newFirst)"
+        XCTAssertEqual(
+          surface.installPlan(current: surface.currentLayoutSnapshot(), incoming: incoming.layoutState),
+          .inPlace(
+            .splitMoving(
+              content: "pane-2", existing: "slot-1", new: "slot-2", axis: axis, newFirst: newFirst)),
+          message)
+
+        surface.installRestoredTab(incoming)
+
+        XCTAssertEqual(try paneID(surface, slot: "slot-1"), existingPane, message)
+        XCTAssertEqual(try tabID(surface, content: "pane-2"), movedTab, message)
+        XCTAssertEqual(try tabID(surface, content: "pane-1"), firstTab, message)
+        XCTAssertEqual(surface.paneID(for: movedTab), try paneID(surface, slot: "slot-2"), message)
+        XCTAssertEqual(surface.controller.allPaneIds.count, 2, message)
+        XCTAssertEqual(
+          surface.currentLayoutSnapshot().root.leafSlotIDs,
+          newFirst ? ["slot-2", "slot-1"] : ["slot-1", "slot-2"], message)
+      }
+    }
+  }
+
+  func testSplitWithALonePaneClosesItsSlotAndKeepsTheOthers() throws {
+    let surface = surfaceWithTwoSlots(BonsplitSurfaceHarness())
+    let threeSlots = split(.horizontal, leaf("slot-1"), split(.vertical, leaf("slot-2"), leaf("slot-3")))
+    surface.installRestoredTab(
+      record(threeSlots, [("slot-1", ["pane-1"]), ("slot-2", ["pane-2"]), ("slot-3", ["pane-3"])]))
+    let firstPane = try paneID(surface, slot: "slot-1")
+    let thirdPane = try paneID(surface, slot: "slot-3")
+    let movedTab = try tabID(surface, content: "pane-2")
+    let incoming = record(
+      split(.horizontal, leaf("slot-1"), split(.vertical, leaf("slot-3"), leaf("slot-4"))),
+      [("slot-1", ["pane-1"]), ("slot-3", ["pane-3"]), ("slot-4", ["pane-2"])])
+    XCTAssertEqual(
+      surface.installPlan(current: surface.currentLayoutSnapshot(), incoming: incoming.layoutState),
+      .inPlace(
+        .splitMoving(
+          content: "pane-2", existing: "slot-3", new: "slot-4", axis: .vertical, newFirst: false)))
+
+    surface.installRestoredTab(incoming)
+
+    XCTAssertEqual(surface.controller.allPaneIds.count, 3)
+    XCTAssertEqual(try paneID(surface, slot: "slot-1"), firstPane)
+    XCTAssertEqual(try paneID(surface, slot: "slot-3"), thirdPane)
+    XCTAssertEqual(try tabID(surface, content: "pane-2"), movedTab)
+    XCTAssertEqual(surface.paneID(for: movedTab), try paneID(surface, slot: "slot-4"))
+    XCTAssertEqual(Set(surface.paneIDMap.values), ["slot-1", "slot-3", "slot-4"])
+  }
+
   func testInPlaceApplyDoesNotWriteBack() throws {
     let harness = BonsplitSurfaceHarness()
     let surface = surfaceWithTwoSlots(harness)

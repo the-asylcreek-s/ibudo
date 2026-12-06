@@ -196,7 +196,7 @@ extension AppShellBonsplitLayoutAdapterTests {
     let recorder = ActionDispatchRecorder()
     let surface = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch).makeSurface()
     _ = surface.performSplitRight(targetPaneContentID: "pane-1")
-    _ = surface.performMoveToSlot(paneContentID: "pane-2", targetSlotID: "slot-1", targetIndex: nil)
+    surface.stack("pane-2", onto: "slot-1")
 
     let draggedTabID = try XCTUnwrap(surface.tabID(for: "pane-2"))
     let sourcePaneID = try XCTUnwrap(surface.paneID(for: "pane-2"))
@@ -416,7 +416,7 @@ extension AppShellBonsplitLayoutAdapterTests {
     let recorder = ActionDispatchRecorder()
     let surface = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch).makeSurface()
     _ = surface.performSplitRight(targetPaneContentID: "pane-1")
-    _ = surface.performMoveToSlot(paneContentID: "pane-2", targetSlotID: "slot-1", targetIndex: nil)
+    surface.stack("pane-2", onto: "slot-1")
     let before = BonsplitSurfaceSnapshot(surface)
 
     let draggedTabID = try XCTUnwrap(surface.tabID(for: "pane-2"))
@@ -439,11 +439,7 @@ extension AppShellBonsplitLayoutAdapterTests {
       let recorder = ActionDispatchRecorder()
       let surface = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch).makeSurface()
       _ = surface.performSplitRight(targetPaneContentID: "pane-1")
-      _ = surface.performMoveToSlot(
-        paneContentID: "pane-2",
-        targetSlotID: "slot-1",
-        targetIndex: nil
-      )
+      surface.stack("pane-2", onto: "slot-1")
       let before = BonsplitSurfaceSnapshot(surface)
 
       let draggedTabID = try XCTUnwrap(surface.tabID(for: "pane-2"))
@@ -482,4 +478,13 @@ extension AppShellBonsplitLayoutAdapterTests {
     XCTAssertEqual(recorder.requests, [])
   }
 
+}
+
+extension BonsplitWorkspaceTabSurface {
+  /// Stacks the pane in another slot through Bonsplit, as a drop would, without the server.
+  fileprivate func stack(_ content: PaneContentID, onto slot: PaneSlotID) {
+    guard let tab = tabID(for: content), let pane = sourcePaneID(for: slot) else { return }
+    _ = controller.moveTab(tab, toPane: pane, atIndex: nil)
+    pruneClosedPaneMappings()
+  }
 }

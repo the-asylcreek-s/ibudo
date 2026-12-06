@@ -32,7 +32,10 @@ const (
 	paneCreatePlacementBelow = "splitBelow"
 )
 
-var defaultPaneTitle = regexp.MustCompile(`^(?:Terminal|Preview|Diff) (\d+)$`)
+var defaultPaneTitle = regexp.MustCompile(`^(?:Terminal|Preview|Browser|Diff) (\d+)$`)
+
+// paneTitlePrefix is the default title's prefix of each kind pane.create makes.
+var paneTitlePrefix = map[string]string{"terminal": "Terminal ", "filePreview": "Preview ", "browser": "Browser "}
 
 type paneCreateArguments struct {
 	WorkspaceTabID string              `json:"workspaceTabID"`
@@ -40,6 +43,7 @@ type paneCreateArguments struct {
 	Placement      string              `json:"placement"`
 	Kind           string              `json:"kind"`
 	Location       *paneCreateLocation `json:"location"`
+	Browser        *paneCreateBrowser  `json:"browser"`
 	// ssh is set by ssh.connect_profile only. The wire pane.create refuses an
 	// sshTerminal kind.
 	ssh *sshPaneSpec
@@ -114,6 +118,8 @@ func createPane(ctx context.Context, h *hostServices, tx *sql.Tx, args *paneCrea
 			"location": location, "mode": "automatic",
 			"scroll": map[string]int{"column": 0, "line": 0, "verticalOffset": 0},
 		}
+	case "browser":
+		contextKey, paneContext = "browserContext", browserPaneContext(args.Browser)
 	case "sshTerminal":
 		contextKey, paneContext = "sshTerminalContext", args.ssh.context
 	}
@@ -143,11 +149,8 @@ func createPane(ctx context.Context, h *hostServices, tx *sql.Tx, args *paneCrea
 	if err != nil {
 		return nil, sessionRefusal("invalid_layout")
 	}
-	title := "Terminal " + strconv.Itoa(nextPaneNumber(panes))
-	switch args.Kind {
-	case "filePreview":
-		title = "Preview " + strconv.Itoa(nextPaneNumber(panes))
-	case "sshTerminal":
+	title := paneTitlePrefix[args.Kind] + strconv.Itoa(nextPaneNumber(panes))
+	if args.Kind == "sshTerminal" {
 		title = args.ssh.title
 	}
 	return writeNewPane(ctx, tx, args, panes, layout, layoutVersion, paneID, slotID, title, contextKey, paneContext, now)
@@ -248,6 +251,9 @@ func (a *paneCreateArguments) check() error {
 	if err := a.checkPlacement(); err != nil {
 		return err
 	}
+	if a.Browser != nil && a.Kind != "browser" {
+		return sessionRefusal("invalid_request")
+	}
 	switch a.Kind {
 	case "terminal":
 		if a.Location != nil {
@@ -258,6 +264,11 @@ func (a *paneCreateArguments) check() error {
 		if l == nil || (l.SSHPaneID != "" && l.RootPath == "") || (l.SSHPaneID == "" && l.SourceName != "") {
 			return sessionRefusal("invalid_request")
 		}
+	case "browser":
+		if a.Location != nil {
+			return sessionRefusal("invalid_request")
+		}
+		return a.Browser.check()
 	case "":
 		return sessionRefusal("invalid_request")
 	default:

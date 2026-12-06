@@ -8,15 +8,10 @@ enum SessionLayoutActionReplay {
   private static let creationIDs: Set<ActionID> = [
     "workspace.create", "workspace_tab.create",
   ]
-  private static let slotTargetIDs: Set<ActionID> = ["pane.move_to_slot", "pane.split_with_pane"]
   private static let paneTitleIDs: Set<ActionID> = ["pane.rename", "pane.clear_title"]
-  private static let surfaceActionIDs = slotTargetIDs.union([
-    "pane.reorder_in_slot",
-    "pane.move_left", "pane.move_right", "pane.move_up", "pane.move_down",
-  ])
 
   static func supports(_ id: ActionID) -> Bool {
-    creationIDs.contains(id) || surfaceActionIDs.contains(id) || editsTitle(id) || [
+    creationIDs.contains(id) || editsTitle(id) || [
       "workspace.delete",
     ].contains(id.rawValue)
   }
@@ -64,63 +59,9 @@ enum SessionLayoutActionReplay {
     return context
   }
 
-  static func destinationPanes(in request: ActionRequest, store: WorkspaceStore?) -> Set<PaneContentID> {
-    guard slotTargetIDs.contains(request.id),
-      let slotID = value("target_slot_id", request),
-      let slot = addressedTab(in: request, store: store)?.layoutState.slotRecords.first(where: {
-        $0.id.rawValue == slotID
-      })
-    else { return [] }
-
-    // A split drop can move a pane out of its own slot. Only panes that stay there identify it.
-    let sourceID = value("pane_id", request)
-    let others = slot.contentIDs.filter { $0.rawValue != sourceID }
-    return Set(others.isEmpty ? slot.contentIDs : others)
-  }
-
-  static func resolvingDestination(
-    in request: ActionRequest, through panes: Set<PaneContentID>, store: WorkspaceStore?
-  ) throws -> ActionRequest {
-    guard slotTargetIDs.contains(request.id) else { return request }
-    let tab = addressedTab(in: request, store: store)
-    let slots = tab?.layoutState.slotRecords ?? []
-    // Follow the panes the user dropped onto, for example into a slot reminted after a peer took
-    // the original ID. Once they are spread over several slots the intended one is unknown.
-    let candidates = slots.filter { !panes.isDisjoint(with: $0.contentIDs) }
-    let slot = candidates.count == 1 ? candidates.first : nil
-    guard let slot, let sourceID = value("pane_id", request),
-      tab?.paneContents.contains(where: { $0.id.rawValue == sourceID }) == true
-    else {
-      let operation = request.id == "pane.move_to_slot" ? "moving" : "splitting"
-      throw ServerServiceError.remote(
-        code: "session_retry_refused", message: "The layout changed. Try \(operation) the pane again.")
-    }
-    var payload = request.payload
-    payload["target_slot_id"] = .string(slot.id.rawValue)
-    return ActionRequest(id: request.id, payload: payload)
-  }
-
   private static func addressedTab(in request: ActionRequest, store: WorkspaceStore?) -> WorkspaceTabRecord? {
     guard let tabID = value("workspace_tab_id", request).map({ WorkspaceTabID($0) }) else { return nil }
     return store?.workspace(containingTabID: tabID)?.tabStore.tabs.first { $0.id == tabID }
-  }
-
-  static func validatePaneSurface(
-    _ request: ActionRequest, context: ActionContextSnapshot, store: WorkspaceStore?,
-    surfaceForTab: PaneActionSurfaceLookup?
-  ) throws {
-    guard surfaceActionIDs.contains(request.id), let store else { return }
-    guard let surfaceForTab else { return }
-    let tabStore = context.workspaceTab.flatMap { store.workspace(containingTabID: $0.id)?.tabStore }
-      ?? store.selectedTabStore
-    let target = PaneActionTarget.resolve(request: request, context: context, store: tabStore)
-    guard let tab = tabStore.tabs.first(where: { $0.id == target.tabID }),
-      let paneID = target.paneID, tab.paneContents.contains(where: { $0.id == paneID })
-    else { return }
-    guard surfaceForTab(tab.id) != nil else {
-      throw ServerServiceError.remote(
-        code: "session_retry_refused", message: PaneActionHandlers.missingPaneSurface.reason)
-    }
   }
 
   static func addCreationIDs(

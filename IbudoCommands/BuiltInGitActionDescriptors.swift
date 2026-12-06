@@ -17,6 +17,7 @@ extension BuiltInActions {
         ]),
         sideEffects: [.mutatesSession],
         availability: actions.openDiffPaneAvailability,
+        asyncHandler: actions.openDiffPaneAsync,
         handler: { request, context, _ in actions.openDiffPane(request, context) }
       ),
       descriptor(

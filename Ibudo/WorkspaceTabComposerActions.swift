@@ -67,9 +67,10 @@ func removeWorkspaceTabComposerSourceComment(
   }
 }
 
-/// What is left to do once a comment's source is checked: nothing, or open a preview.
+/// What is left to do once a comment's source is checked: nothing, or open a preview or a Diff pane.
 private enum ComposerCommentOpenStep {
   case finished(ComposerActionUpdateResult)
+  case diff(ComposerDiffCommentOpen)
   case file(ActionRequest, ActionContextSnapshot)
   case remote(FilePreviewLocation, ActionContextSnapshot)
 }
@@ -88,6 +89,9 @@ func openWorkspaceTabComposerSourceComment(
     tabID: tabID, commentID: commentID, runtime: runtime, projection: projection)
   {
   case .finished(let finished): return finished
+  case .diff(let open):
+    open.start()
+    result = .updated
   case .file(let request, let context):
     result = composerFileOpenResult(
       RemoteServersRuntime.$actionTarget.withValue(.local) {
@@ -117,6 +121,8 @@ func openWorkspaceTabComposerSourceCommentAsync(
     tabID: tabID, commentID: commentID, runtime: runtime, projection: projection)
   {
   case .finished(let finished): return finished
+  case .diff(let open):
+    result = await open.result()
   case .file(let request, let context):
     let dispatched = try? await RemoteServersRuntime.$actionTarget.withValue(.local) {
       try await runtime.actionDispatcher.dispatchAsync(request, context: context)
@@ -157,11 +163,10 @@ private func composerCommentOpenStep(
     guard let target = composerDiffCommentTarget(commentID: commentID, tabID: tabID, store: store)
     else { return .finished(.unavailable(ComposerCommentActionHandlers.missingSource)) }
     let opener = runtime.diffPaneOpener
-    let mayFocus = opener.focusGuard(tabID)
-    let sourcePaneID = context.selectedPane?.id
-    Task { @MainActor in
-      await openComposerDiffComment(
-        target, tabID: tabID, sourcePaneID: sourcePaneID, opener: opener, mayFocus: mayFocus,
+    return .diff(
+      ComposerDiffCommentOpen(
+        target: target, tabID: tabID, sourcePaneID: context.selectedPane?.id, opener: opener,
+        mayFocus: opener.focusGuard(tabID),
         reveal: { paneID, comment in
           let execution = runtime.gitFocusedRepoRuntimeStore.executionRuntime
           if let bundle = execution?.commentBundle(for: comment) {
@@ -170,10 +175,7 @@ private func composerCommentOpenStep(
             execution?.prepareCommentRecovery(source, paneID: paneID)
           }
           runtime.diffRuntimeCoordinator.revealComposerComment(comment, for: paneID)
-        })
-    }
-    projection?.refresh()
-    return .finished(.updated)
+        }))
   }
   if let file = comment.location.ownerFile ?? comment.location.local {
     return .file(composerFilePreviewOpenRequest(file), context)
@@ -262,22 +264,55 @@ func composerDiffCommentTarget(
     comment: comment, context: context.replacingRendererRestoreState(DiffPaneRendererRestoreState()))
 }
 
+/// A diff-side comment to open, with the guard made at the click.
+@MainActor
+struct ComposerDiffCommentOpen {
+  let target: ComposerDiffCommentTarget
+  let tabID: WorkspaceTabID
+  let sourcePaneID: PaneContentID?
+  let opener: DiffPaneOpener
+  let mayFocus: TerminalLinkOpener.FocusGuard
+  let reveal: @MainActor (PaneContentID, ComposerSourceComment) -> Void
+
+  /// Returns at once: the caller has no use for the answer. A refusal goes to the log.
+  func start() {
+    Task { @MainActor in
+      if case .refused(let code) = await run() {
+        TerminalLinkOpener.logFailure(
+          pane: sourcePaneID ?? PaneContentID(tabID.rawValue), reason: code)
+      }
+    }
+  }
+
+  /// Returns once the pane holds the keyboard, for the palette, which restores focus after.
+  func result() async -> ComposerActionUpdateResult {
+    switch await run() {
+    case .opened: return .updated
+    case .refused(let code): return .unavailable(DiffPaneOpener.unavailable(code: code))
+    }
+  }
+
+  private func run() async -> DiffPaneOpenOutcome {
+    await openComposerDiffComment(
+      target, tabID: tabID, sourcePaneID: sourcePaneID, opener: opener, mayFocus: mayFocus,
+      reveal: reveal)
+  }
+}
+
 /// Opens the comment's Diff pane through the server, focuses it on this Mac and calls `reveal`.
-/// Returns whether the pane opened.
 @MainActor
 @discardableResult
 func openComposerDiffComment(
   _ target: ComposerDiffCommentTarget, tabID: WorkspaceTabID, sourcePaneID: PaneContentID?,
   opener: DiffPaneOpener, mayFocus: TerminalLinkOpener.FocusGuard? = nil,
-  reveal: (PaneContentID, ComposerSourceComment) -> Void
-) async -> Bool {
+  reveal: @MainActor (PaneContentID, ComposerSourceComment) -> Void
+) async -> DiffPaneOpenOutcome {
   // The reveal activates the commented file itself.
   let outcome = await opener.open(
     target.context, in: tabID, sourcePaneID: sourcePaneID, mayFocus: mayFocus,
     activatesFile: false)
-  guard case .opened(let paneID) = outcome else { return false }
-  reveal(paneID, target.comment)
-  return true
+  if case .opened(let paneID) = outcome { reveal(paneID, target.comment) }
+  return outcome
 }
 
 @MainActor
@@ -394,6 +429,9 @@ extension ForwardedWorkspaceGraph {
     let result: ComposerActionUpdateResult
     switch composerCommentOpenStep(commentID, tabID: tabID) {
     case .finished(let finished): return finished
+    case .diff(let open):
+      open.start()
+      result = .updated
     case .file(let file):
       result = openHostFileComment(file, dispatch: { dispatch($0) })
     case .ssh(let comment):
@@ -410,6 +448,8 @@ extension ForwardedWorkspaceGraph {
     let result: ComposerActionUpdateResult
     switch composerCommentOpenStep(commentID, tabID: tabID) {
     case .finished(let finished): return finished
+    case .diff(let open):
+      result = await open.result()
     case .file(let file):
       result = await openHostFileCommentAsync(file) { try? await dispatchAsync($0) }
     case .ssh(let comment):
@@ -436,12 +476,12 @@ extension ForwardedWorkspaceGraph {
         return .finished(.unavailable(ComposerCommentActionHandlers.missingSource))
       }
       let opener = git.openingDiffPanes
-      let mayFocus = opener.focusGuard(tabID)
-      let sourcePaneID = workspaceStore.selectedTabStore.selectedTab?.focusState.selectedPaneContentID
-      Task { @MainActor [self] in
-        await openComposerDiffComment(
-          target, tabID: tabID, sourcePaneID: sourcePaneID, opener: opener, mayFocus: mayFocus,
-          reveal: { paneID, comment in
+      return .diff(
+        ComposerDiffCommentOpen(
+          target: target, tabID: tabID,
+          sourcePaneID: workspaceStore.selectedTabStore.selectedTab?.focusState.selectedPaneContentID,
+          opener: opener, mayFocus: opener.focusGuard(tabID),
+          reveal: { [self] paneID, comment in
             let execution = git.store.executionRuntime
             if let bundle = execution?.commentBundle(for: comment) {
               execution?.capture(bundle, paneID: paneID)
@@ -449,10 +489,7 @@ extension ForwardedWorkspaceGraph {
               execution?.prepareCommentRecovery(source, paneID: paneID)
             }
             git.diff.revealComposerComment(comment, for: paneID)
-          })
-      }
-      refreshProjection()
-      return .finished(.updated)
+          }))
     } else if let file = comment.location.ownerFile {
       // The owner's file service needs a root even for a standalone absolute path.
       guard let rootedFile = try? LocalFileLocation(
@@ -464,9 +501,10 @@ extension ForwardedWorkspaceGraph {
   }
 }
 
-/// What is left to do once a viewer's comment is checked: nothing, or open a preview.
+/// What is left to do once a viewer's comment is checked: nothing, or open a preview or a Diff pane.
 private enum ViewerCommentOpenStep {
   case finished(ComposerActionUpdateResult)
+  case diff(ComposerDiffCommentOpen)
   case file(LocalFileLocation)
   case ssh(ComposerSourceComment)
 }

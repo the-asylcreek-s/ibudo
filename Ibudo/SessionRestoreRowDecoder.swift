@@ -389,13 +389,7 @@ extension SessionRestoreRowDecoder {
       )
     }
     guard let currentURL = payload.currentURL else {
-      return .restored(
-        BrowserPaneContext(
-          profileID: profileID,
-          title: payload.title,
-          lastCommittedURL: payload.lastCommittedURL
-        )
-      )
+      return .restored(BrowserPaneContext(profileID: profileID))
     }
     let resolvedURL = BrowserURLPolicy.resolve(
       currentURL.absoluteString,
@@ -413,14 +407,7 @@ extension SessionRestoreRowDecoder {
         message: "Browser pane payload has an unsupported current URL"
       )
     }
-    return .restored(
-      BrowserPaneContext(
-        currentURL: restoredCurrentURL,
-        profileID: profileID,
-        title: payload.title,
-        lastCommittedURL: payload.lastCommittedURL
-      )
-    )
+    return .restored(BrowserPaneContext(currentURL: restoredCurrentURL, profileID: profileID))
   }
 
   private func decodeLayouts(

@@ -69,13 +69,6 @@ extension WorkspaceTabStore {
       LayoutGeometrySnapshot(
         frames: $0.frames.filter { leafSlotIDs.contains($0.slotID) }, capturedAt: $0.capturedAt)
     }
-    let previousPanes = Dictionary(
-      previous.paneContents.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-    for index in tab.paneContents.indices {
-      if let previousPane = previousPanes[tab.paneContents[index].id] {
-        tab.paneContents[index].preserveLocalPaneState(from: previousPane)
-      }
-    }
     return tab
   }
 
@@ -102,6 +95,10 @@ extension PaneContentRecord {
         .replacingRendererRestoreState(live.rendererRestoreState)
     }
     if let live = previous.browserContext {
+      // The page is this Mac's own: a peer pointing the pane elsewhere must not move it.
+      browserContext?.currentURL = live.currentURL
+      browserContext?.title = live.title
+      browserContext?.lastCommittedURL = live.lastCommittedURL
       browserContext?.isLoading = live.isLoading
       browserContext?.estimatedProgress = live.estimatedProgress
       browserContext?.canGoBack = live.canGoBack

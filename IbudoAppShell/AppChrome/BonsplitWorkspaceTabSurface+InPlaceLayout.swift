@@ -14,6 +14,11 @@ enum InPlaceChange: Equatable {
   case addContent(PaneContentID, slot: PaneSlotID)
   case removeContent(PaneContentID)
   case move(PaneContentID, to: PaneSlotID)
+  /// A move that leaves its source slot empty; Bonsplit closes that pane with it.
+  case moveClosingSlot(PaneContentID, to: PaneSlotID)
+  case splitMoving(
+    content: PaneContentID, existing: PaneSlotID, new: PaneSlotID,
+    axis: SerializedSplitAxis, newFirst: Bool)
   case splitBeside(
     content: PaneContentID, existing: PaneSlotID, new: PaneSlotID,
     axis: SerializedSplitAxis, newFirst: Bool)
@@ -48,6 +53,23 @@ extension BonsplitWorkspaceTabSurface {
         return false
       }
       return controller.moveTab(tabID, toPane: pane, atIndex: nil)
+    case .moveClosingSlot(let contentID, let slot):
+      guard let tabID = tabID(for: contentID), let pane = sourcePaneID(for: slot),
+        controller.moveTab(tabID, toPane: pane, atIndex: nil)
+      else { return false }
+      pruneClosedPaneMappings()
+      suppressGeometryAfterProgrammaticChange()
+      return true
+    case .splitMoving(let contentID, let existing, let new, let axis, let newFirst):
+      guard let tabID = tabID(for: contentID), let existingPane = sourcePaneID(for: existing),
+        let newPane = controller.splitPane(
+          existingPane, orientation: axis == .horizontal ? .horizontal : .vertical,
+          movingTab: tabID, insertFirst: newFirst)
+      else { return false }
+      paneIDMap[newPane] = new
+      pruneClosedPaneMappings()
+      suppressGeometryAfterProgrammaticChange()
+      return true
     case .splitBeside(let contentID, let existing, let new, let axis, let newFirst):
       return splitBesideInPlace(
         tab.paneContents.first { $0.id == contentID }, existing: existing, new: new,
@@ -205,31 +227,41 @@ private struct ContentDelta {
     }
   }
 
+  /// One slot appears beside an existing one, holding a new pane or one that was in another slot.
+  /// A pane that was alone in its slot leaves that slot gone.
   func splitBesideChange() -> InPlaceChange? {
     let newSlots = Set(incoming.root.leafSlotIDs).subtracting(current.root.leafSlotIDs)
-    guard newSlots.count == 1, let slot = newSlots.first,
-      Set(current.root.leafSlotIDs).isSubset(of: incoming.root.leafSlotIDs),
-      added.count == 1, removed.isEmpty, moved.isEmpty,
-      let content = added.first, incomingSlots[slot]?.contentIDs == [content],
+    let goneSlots = Set(current.root.leafSlotIDs).subtracting(incoming.root.leafSlotIDs)
+    guard newSlots.count == 1, let slot = newSlots.first, goneSlots.count <= 1,
+      added.count + moved.count == 1, removed.isEmpty,
+      let content = added.first ?? moved.first, incomingSlots[slot]?.contentIDs == [content],
+      goneSlots.isEmpty || (added.isEmpty && goneSlots.first.flatMap { currentSlots[$0]?.contentIDs } == [content]),
       let sibling = incoming.root.siblingLeaf(of: slot),
       let rest = incoming.root.removingLeaves([slot]),
-      BonsplitWorkspaceTabSurface.hasSameSplitTopology(current.root, rest)
+      let before = current.root.removingLeaves(goneSlots),
+      BonsplitWorkspaceTabSurface.hasSameSplitTopology(before, rest)
     else { return nil }
-    return .splitBeside(
-      content: content, existing: sibling.slotID, new: slot,
-      axis: sibling.axis, newFirst: sibling.newFirst)
+    return added.isEmpty
+      ? .splitMoving(
+        content: content, existing: sibling.slotID, new: slot,
+        axis: sibling.axis, newFirst: sibling.newFirst)
+      : .splitBeside(
+        content: content, existing: sibling.slotID, new: slot,
+        axis: sibling.axis, newFirst: sibling.newFirst)
   }
 
+  /// One slot goes away, either with its content or because its only content moved elsewhere.
   func closeSlotChange() -> InPlaceChange? {
     let goneSlots = Set(current.root.leafSlotIDs).subtracting(incoming.root.leafSlotIDs)
     guard goneSlots.count == 1, let slot = goneSlots.first,
       Set(incoming.root.leafSlotIDs).isSubset(of: current.root.leafSlotIDs),
-      added.isEmpty, moved.isEmpty,
-      removed == Set(currentSlots[slot]?.contentIDs ?? []),
+      added.isEmpty, moved.count <= 1, moved.isEmpty || removed.isEmpty,
+      removed.union(moved) == Set(currentSlots[slot]?.contentIDs ?? []),
       let rest = current.root.removingLeaves([slot]),
       BonsplitWorkspaceTabSurface.hasSameSplitTopology(rest, incoming.root)
     else { return nil }
-    return .closeSlot(slot)
+    guard let content = moved.first else { return .closeSlot(slot) }
+    return incomingSlotByContent[content].map { .moveClosingSlot(content, to: $0) }
   }
 
   private static func slotByContent(_ layout: WorkspaceTabLayoutState) -> [PaneContentID: PaneSlotID] {
