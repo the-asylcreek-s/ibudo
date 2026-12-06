@@ -197,9 +197,7 @@ final class WorkspaceTabTraceRecorder:
     workspaceID: WorkspaceID,
     workspaceName: String?,
     index: Int?,
-    selectedTabID: WorkspaceTabID?,
-    additional: [String: RuntimeTraceAttributeValue] = [:],
-    status: RuntimeTraceStatus = .succeeded
+    selectedTabID: WorkspaceTabID?
   ) {
     var attributes: [String: RuntimeTraceAttributeValue] = [
       "workspace.id": .string(workspaceID.rawValue)
@@ -213,14 +211,13 @@ final class WorkspaceTabTraceRecorder:
     if let selectedTabID {
       attributes["workspace.selected_tab_id"] = .string(selectedTabID.rawValue)
     }
-    attributes.merge(additional, uniquingKeysWith: { _, new in new })
 
     let span = runtimeTraceRecorder.startSpan(
       name: name,
       category: .paneLifecycle,
       attributes: attributes
     )
-    span.finish(status: status)
+    span.finish(status: .succeeded)
   }
 
   private func splitAttributes(

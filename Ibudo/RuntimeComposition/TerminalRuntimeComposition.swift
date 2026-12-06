@@ -84,7 +84,7 @@ extension TerminalRuntimeBootstrap {
       workspaceReference.resolved().workspace(containingTabID: tabID)?.workspaceID
     }
     inputs.persistence.serverSessionPersistence?.bindTerminalLifecycle(
-      bootstrap: launchAssembly.bootstrap, registry: launchAssembly.registryAssembly.registry,
+      bootstrap: launchAssembly.bootstrap,
       connection: workspaceStoreReference.connection)
     // This Mac's SSH service must not serve another server's panes.
     // Without it the registry refuses them.
