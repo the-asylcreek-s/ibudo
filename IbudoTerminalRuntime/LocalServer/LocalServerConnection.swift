@@ -82,6 +82,49 @@ final class LocalServerConnection: @unchecked Sendable {
     }
   }
 
+  /// Sends one request and reads exactly one reply line, a byte at a time, so a backend that
+  /// speaks first stays in the socket for the caller. The connection must carry no other traffic.
+  func readRelayReply(to request: [String: Any]) async throws -> Data {
+    try Task.checkCancellation()
+    send(request)
+    return try await withCheckedThrowingContinuation { continuation in
+      DispatchQueue.global(qos: .userInitiated).async { [self] in
+        continuation.resume(with: Result { try readReplyLine() })
+      }
+    }
+  }
+
+  /// The descriptor for raw reads and writes after a relay reply. It stays open while this
+  /// connection is alive. Raw payload is never queued on the framed writer.
+  func rawDescriptorForRelay() -> Int32 {
+    var noTimeout = timeval()
+    setsockopt(
+      descriptor, SOL_SOCKET, SO_SNDTIMEO, &noTimeout, socklen_t(MemoryLayout<timeval>.size))
+    return descriptor
+  }
+
+  private func readReplyLine() throws -> Data {
+    let deadline = ProcessInfo.processInfo.systemUptime + 2
+    var line = Data()
+    var byte: UInt8 = 0
+    while true {
+      let remaining = deadline - ProcessInfo.processInfo.systemUptime
+      guard remaining > 0 else { throw ServerServiceError.timeout }
+      var ready = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
+      let result = poll(&ready, 1, Int32((remaining * 1000).rounded(.up)))
+      if result < 0 && errno == EINTR { continue }
+      guard result >= 0 else { throw ServerServiceError.transport(errno) }
+      guard result > 0 else { throw ServerServiceError.timeout }
+      let count = Darwin.read(descriptor, &byte, 1)
+      if count < 0 && errno == EINTR { continue }
+      guard count >= 0 else { throw ServerServiceError.transport(errno) }
+      guard count > 0 else { throw ServerServiceError.disconnected }
+      if byte == 10 { return line }
+      guard line.count < 4096 else { throw ServerServiceError.tooLarge }
+      line.append(byte)
+    }
+  }
+
   private func readReplyFrame() throws -> Data {
     let deadline = ProcessInfo.processInfo.systemUptime + 2
     var frame = Data()
