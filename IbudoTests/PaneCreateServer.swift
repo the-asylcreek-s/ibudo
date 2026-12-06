@@ -45,8 +45,8 @@ final class PaneCreateServer {
     self.store = store
     self.surface = surface
     self.arrived = arrived
-    let connection = Connection { [unowned self] frame in
-      Task { @MainActor in self.handle(frame) }
+    let connection = Connection { [weak self] frame in
+      Task { @MainActor in self?.handle(frame) }
     }
     _ = commands.attach(
       connection, routes: routes, identity: ServerIdentity(serverID: "owner", epoch: "e1"))
