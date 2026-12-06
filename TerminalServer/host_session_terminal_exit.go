@@ -48,6 +48,12 @@ func (s *server) policyExitLocked(t *terminal, code int, intentional bool, exitC
 // applyTerminalExit holds no lock on entry. A failure is logged and nothing
 // else happens: the pane keeps its exited terminal and the user can close it.
 func (h *hostServices) applyTerminalExit(ctx context.Context, exit terminalExit) {
+	// This runs on the shell's reader goroutine, outside any handler's guard.
+	defer func() {
+		if p := recover(); p != nil {
+			logHandlerPanic("terminal exit policy", p)
+		}
+	}()
 	if exit.policy == "" {
 		policy, _ := loadTerminalPolicy(h.terminalPolicyPath)
 		exit.policy = policy.WhenLastPaneExits
