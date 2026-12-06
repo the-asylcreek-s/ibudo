@@ -60,15 +60,6 @@ func tabOrder(t *testing.T, h *hostServices, workspaceID string) []string {
 	return ids
 }
 
-func lastBatch(t *testing.T, h *hostServices) sessionBatch {
-	t.Helper()
-	batches, err := h.sessionBatchesAfter(h.sessionCounter - 1)
-	if err != nil || len(batches) != 1 {
-		t.Fatal(batches, err)
-	}
-	return batches[0]
-}
-
 func payloadFields(t *testing.T, payload string) map[string]json.RawMessage {
 	t.Helper()
 	var fields map[string]json.RawMessage
@@ -93,7 +84,7 @@ func TestTabRenameAndClearWriteOneRow(t *testing.T) {
 	if _, code := runCommand(h, "c1", "tab.rename", `{"workspaceTabID":"t2","title":"  Build  "}`); code != "" {
 		t.Fatal(code)
 	}
-	batch := lastBatch(t, h)
+	batch := lastBatch(t, h, h.sessionCounter-1)
 	after := sessionRead(t, h).Snapshot
 	if len(batch.Upserts.WorkspaceTabs) != 1 || len(batch.Deletes) != 0 ||
 		len(batch.Upserts.Windows)+len(batch.Upserts.Workspaces)+len(batch.Upserts.PaneTabs)+len(batch.Upserts.LayoutSnapshots) != 0 {
@@ -111,7 +102,7 @@ func TestTabRenameAndClearWriteOneRow(t *testing.T) {
 	if _, code := runCommand(h, "c2", "tab.clear_title", `{"workspaceTabID":"t2"}`); code != "" {
 		t.Fatal(code)
 	}
-	if got := tabRow(t, sessionRead(t, h).Snapshot, "t2").Payload; got != tabFixturePayload || len(lastBatch(t, h).Upserts.WorkspaceTabs) != 1 {
+	if got := tabRow(t, sessionRead(t, h).Snapshot, "t2").Payload; got != tabFixturePayload || len(lastBatch(t, h, h.sessionCounter-1).Upserts.WorkspaceTabs) != 1 {
 		t.Fatal(got)
 	}
 }
@@ -169,7 +160,7 @@ func TestTabReorderWritesOnlyMovedRows(t *testing.T) {
 	if _, code := runCommand(h, "swap", "tab.reorder", `{"workspaceTabID":"t3","beforeWorkspaceTabID":"t2"}`); code != "" {
 		t.Fatal(code)
 	}
-	batch := lastBatch(t, h)
+	batch := lastBatch(t, h, h.sessionCounter-1)
 	if len(batch.Upserts.WorkspaceTabs) != 2 || len(batch.Deletes) != 0 ||
 		len(batch.Upserts.Windows)+len(batch.Upserts.Workspaces)+len(batch.Upserts.PaneTabs)+len(batch.Upserts.LayoutSnapshots) != 0 {
 		t.Fatal(batch)
@@ -182,7 +173,7 @@ func TestTabReorderWritesOnlyMovedRows(t *testing.T) {
 	if _, code := runCommand(h, "front", "tab.reorder", `{"workspaceTabID":"t4","beforeWorkspaceTabID":"t1"}`); code != "" {
 		t.Fatal(code)
 	}
-	if got := len(lastBatch(t, h).Upserts.WorkspaceTabs); got != 4 {
+	if got := len(lastBatch(t, h, h.sessionCounter-1).Upserts.WorkspaceTabs); got != 4 {
 		t.Fatal(got)
 	}
 	if got := tabOrder(t, h, "ws"); !slices.Equal(got, []string{"t4", "t1", "t3", "t2"}) {
@@ -219,7 +210,7 @@ func TestTabReorderRenumbersPositionGaps(t *testing.T) {
 	for _, tab := range sessionRead(t, h).Snapshot.WorkspaceTabs {
 		positions[tab.ID] = *tab.Position
 	}
-	if positions["t1"] != 0 || positions["t3"] != 1 || positions["t2"] != 2 || positions["t4"] != 3 || len(lastBatch(t, h).Upserts.WorkspaceTabs) != 3 {
+	if positions["t1"] != 0 || positions["t3"] != 1 || positions["t2"] != 2 || positions["t4"] != 3 || len(lastBatch(t, h, h.sessionCounter-1).Upserts.WorkspaceTabs) != 3 {
 		t.Fatal(positions)
 	}
 }
@@ -262,7 +253,7 @@ func TestWorkspaceRenameOneRowAndRefusals(t *testing.T) {
 	if _, code := runCommand(h, "c1", "workspace.rename", `{"workspaceID":"ws","name":"  Dev  "}`); code != "" {
 		t.Fatal(code)
 	}
-	batch := lastBatch(t, h)
+	batch := lastBatch(t, h, h.sessionCounter-1)
 	if len(batch.Upserts.Workspaces) != 1 || len(batch.Deletes) != 0 ||
 		len(batch.Upserts.Windows)+len(batch.Upserts.WorkspaceTabs)+len(batch.Upserts.PaneTabs)+len(batch.Upserts.LayoutSnapshots) != 0 {
 		t.Fatal(batch)
