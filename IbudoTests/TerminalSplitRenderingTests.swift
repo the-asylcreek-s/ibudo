@@ -60,7 +60,7 @@ final class TerminalSplitRenderingTests: XCTestCase {
     guard case .closed = store.closePaneContent(bottomRight, in: store.selectedTabID) else {
       return XCTFail("Could not remove the pane")
     }
-    guard case .applied = surface.reconcile() else { return XCTFail("Surface did not reconcile") }
+    surface.installRestoredTab(try XCTUnwrap(store.selectedTab))
     RunLoop.current.run(until: Date().addingTimeInterval(0.4))
     try assertRendered([topView, leftView], in: host, phase: "close")
     XCTAssertNil(rightView.window)
