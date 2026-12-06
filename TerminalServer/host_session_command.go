@@ -77,6 +77,8 @@ var sessionCommands = map[string]sessionCommand{
 	"pane.clear_title": {run: paneClearTitle},
 	"pane.create":      {run: paneCreate, readsTerminals: true},
 	"link.open":        {prepare: linkOpenPrepare, run: linkOpen, readsTerminals: true},
+	"pane.close":       {run: paneClose, readsTerminals: true},
+	"tab.close":        {run: tabClose, readsTerminals: true},
 }
 
 const (

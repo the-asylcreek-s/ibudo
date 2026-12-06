@@ -611,6 +611,8 @@ records one batch.
 | `pane.clear_title` | `{paneID}` | Removes the pane's `titleOverride`. |
 | `pane.create` | `{workspaceTabID,sourcePaneID,placement,kind,location?}` | Adds a `terminal` or `filePreview` pane next to the source pane. See below. |
 | `link.open` | `{workspaceTabID,sourcePaneID,text,cwd?}` | Opens a clicked path as a file preview in the source pane's slot. See below. |
+| `pane.close` | `{paneID,acknowledged?}` | Closes the pane. See below. |
+| `tab.close` | `{workspaceTabID,acknowledged?}` | Closes the tab and its panes. See below. |
 
 Codes: `invalid_request` (malformed payload or arguments, empty or over-long
 `commandId`), `unsupported_operation`, `pane_not_found`, `invalid_pane_title`
@@ -719,6 +721,35 @@ denied, or the helper could not resolve a link, as an old helper cannot),
 ready helper, or the helper went away while it resolved a link),
 `stale_context`, and the `pane.create` codes for the preview. Each refusal writes nothing. A source pane
 that is neither a terminal nor an SSH terminal is `invalid_request`.
+
+##### `pane.close` and `tab.close`
+
+The app asks; the server decides, edits the rows and layout, and ends the work.
+The reply is `{commandId,sequence}` with no `created`. Selection and focus are
+device state and are never written. No command deletes a workspace or leaves one
+without tabs.
+
+- `pane.close` deletes the pane row, closes its slot in the tab's layout and
+  renumbers the sibling positions. A tab's last pane closes the tab instead, but
+  only when the terminal policy `whenLastPaneExits` is `close_workspace_tab`
+  and the workspace has another tab. Otherwise it is `last_pane_rejected`.
+- `tab.close` deletes the tab, its pane rows and its layout row and renumbers
+  the workspace's tab positions. A workspace's only tab is `last_workspace_tab`.
+- After the commit, the server ends the removed panes' terminals (hangup, as a
+  window close does) and closes their managed SSH connections, as `replace` does.
+  The reply may wait on `ssh.close`. The exit that follows does not apply the
+  exit policy.
+- Unless `acknowledged` is true, the server answers `requires_confirmation` when
+  a target terminal pane has a foreground job (not exited), or a target SSH pane
+  has a live managed connection (not disconnected, failed or lost). Other pane
+  kinds never ask. A refused command has no receipt: the app asks the user and
+  resends with a fresh `commandId` and `acknowledged: true`, which skips the
+  check even if a job started meanwhile.
+
+Codes: `invalid_request`, `pane_not_found`, `tab_not_found`,
+`last_pane_rejected`, `last_workspace_tab`, `requires_confirmation`,
+`invalid_layout`. Each refusal writes nothing. Structural refusals come before
+`requires_confirmation`.
 
 #### Terminal exit policy
 

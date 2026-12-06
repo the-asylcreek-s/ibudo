@@ -72,17 +72,23 @@ func exitedPaneEffect(ctx context.Context, h *hostServices, tx *sql.Tx, paneID, 
 		return nil, err
 	}
 	if len(panes) > 1 {
-		return removeExitedPane(ctx, tx, pane, panes, layout, version, now)
+		return removePaneEffect(ctx, tx, pane, panes, layout, version, now)
 	}
 	if policy == closeWorkspaceTabPolicy {
-		if effect, err := closeExitedTab(ctx, tx, pane, now); effect != nil || err != nil {
-			return effect, err
+		tabs, err := workspaceTabs(ctx, tx, pane.WorkspaceTabID)
+		if err != nil {
+			return nil, err
+		}
+		if len(tabs) > 1 {
+			return deleteTabEffect(ctx, tx, pane.WorkspaceTabID, tabs, panes, now)
 		}
 	}
 	return replaceExitedPane(ctx, h, tx, pane, layout, version, now)
 }
 
-func removeExitedPane(ctx context.Context, tx *sql.Tx, pane sessionPaneTab, panes []sessionPaneTab,
+// removePaneEffect deletes one pane of a tab with several, closes its slot in
+// the layout and closes the gap in the siblings' positions.
+func removePaneEffect(ctx context.Context, tx *sql.Tx, pane sessionPaneTab, panes []sessionPaneTab,
 	layout *layoutPayload, version int, now time.Time) (*sessionEffect, error) {
 	remaining := slices.DeleteFunc(slices.Clone(panes), func(p sessionPaneTab) bool { return p.ID == pane.ID })
 	ids := make([]string, len(remaining))
@@ -113,12 +119,11 @@ func removeExitedPane(ctx context.Context, tx *sql.Tx, pane sessionPaneTab, pane
 	return effect, nil
 }
 
-// closeExitedTab deletes the tab, its pane rows and its layout row, and closes
-// the gap in the workspace's tab positions. It returns nil, nil when the tab is
-// the workspace's only one.
-func closeExitedTab(ctx context.Context, tx *sql.Tx, pane sessionPaneTab, now time.Time) (*sessionEffect, error) {
+// workspaceTabs reads the tabs of the workspace that holds tabID, in position
+// order, or refuses with tab_not_found.
+func workspaceTabs(ctx context.Context, tx *sql.Tx, tabID string) ([]sessionWorkspaceTab, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id, window_id, workspace_id, position, payload, updated_at FROM session_workspace_tabs
-		WHERE workspace_id = (SELECT workspace_id FROM session_workspace_tabs WHERE id = ?) ORDER BY position, id`, pane.WorkspaceTabID)
+		WHERE workspace_id = (SELECT workspace_id FROM session_workspace_tabs WHERE id = ?) ORDER BY position, id`, tabID)
 	if err != nil {
 		return nil, err
 	}
@@ -138,25 +143,32 @@ func closeExitedTab(ctx context.Context, tx *sql.Tx, pane sessionPaneTab, now ti
 	if len(tabs) == 0 {
 		return nil, sessionRefusal("tab_not_found")
 	}
-	if len(tabs) == 1 {
-		return nil, nil
-	}
+	return tabs, nil
+}
+
+// deleteTabEffect deletes the tab, its pane rows (panes) and its layout row, and
+// closes the gap in the workspace's tab positions (tabs). The caller has checked
+// the tab is not the workspace's only one.
+func deleteTabEffect(ctx context.Context, tx *sql.Tx, tabID string, tabs []sessionWorkspaceTab,
+	panes []sessionPaneTab, now time.Time) (*sessionEffect, error) {
 	for _, statement := range []string{
 		"DELETE FROM session_pane_tabs WHERE workspace_tab_id = ?",
 		"DELETE FROM session_layout_snapshots WHERE workspace_tab_id = ?",
 		"DELETE FROM session_workspace_tabs WHERE id = ?",
 	} {
-		if _, err := tx.ExecContext(ctx, statement, pane.WorkspaceTabID); err != nil {
+		if _, err := tx.ExecContext(ctx, statement, tabID); err != nil {
 			return nil, err
 		}
 	}
-	effect := &sessionEffect{removedPanes: []sessionPaneTab{pane}, deletes: []sessionRowKey{
-		{sessionTablePaneTabs, pane.ID}, {sessionTableLayouts, pane.WorkspaceTabID}, {sessionTableWorkspaceTabs, pane.WorkspaceTabID},
-	}}
+	effect := &sessionEffect{removedPanes: panes}
+	for _, pane := range panes {
+		effect.deletes = append(effect.deletes, sessionRowKey{sessionTablePaneTabs, pane.ID})
+	}
+	effect.deletes = append(effect.deletes, sessionRowKey{sessionTableLayouts, tabID}, sessionRowKey{sessionTableWorkspaceTabs, tabID})
 	stamp := activityTimestamp(now)
 	position := 0
 	for _, tab := range tabs {
-		if tab.ID == pane.WorkspaceTabID {
+		if tab.ID == tabID {
 			continue
 		}
 		if tab.Position == nil || *tab.Position != position {
