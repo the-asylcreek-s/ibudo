@@ -25,6 +25,7 @@ const (
 type paneCreateBrowser struct {
 	URL       string  `json:"url"`
 	ProfileID *string `json:"profileID"`
+	SSHPaneID string  `json:"sshPaneID"`
 }
 
 // check validates a browser pane.create. A nil receiver is an empty pane in the
@@ -56,7 +57,30 @@ func browserPaneContext(b *paneCreateBrowser) map[string]any {
 	if b.ProfileID != nil {
 		paneContext["profileID"] = strings.TrimSpace(*b.ProfileID)
 	}
+	if b.SSHPaneID != "" {
+		paneContext["sshPaneID"] = b.SSHPaneID
+	}
 	return paneContext
+}
+
+// requireBrowserSSHPane checks that sshPaneID names an sshTerminal pane in the
+// same workspace as tabID.
+func requireBrowserSSHPane(ctx context.Context, tx *sql.Tx, tabID, sshPaneID string) error {
+	var count int
+	err := tx.QueryRowContext(ctx, `
+		SELECT COUNT(*)
+		FROM session_pane_tabs p
+		JOIN session_workspace_tabs pt ON pt.id = p.workspace_tab_id
+		JOIN session_workspace_tabs target ON target.id = ?
+		WHERE p.id = ? AND p.kind = 'sshTerminal' AND pt.workspace_id = target.workspace_id`,
+		tabID, sshPaneID).Scan(&count)
+	if err != nil {
+		return err
+	}
+	if count == 0 {
+		return sessionRefusal("invalid_request")
+	}
+	return nil
 }
 
 // validBrowserURL accepts an absolute http or https URL with a host, no

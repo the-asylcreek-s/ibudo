@@ -173,7 +173,8 @@ func TestRelayRefusesWithoutDialling(t *testing.T) {
 		{"lookalike", relayRequest("localhost.evil.com", port), "relay_refused"},
 		{"port zero", relayRequest("127.0.0.1", 0), "relay_invalid"},
 		{"port too large", relayRequest("127.0.0.1", 70000), "relay_invalid"},
-		{"unknown kind", request{Op: "relay", Target: &relayTarget{Kind: "ssh", Host: "127.0.0.1", Port: port}}, "relay_invalid"},
+		{"ssh without paneID", request{Op: "relay", Target: &relayTarget{Kind: "ssh", Host: "127.0.0.1", Port: port}}, "relay_invalid"},
+		{"unknown kind", request{Op: "relay", Target: &relayTarget{Kind: "other", Host: "127.0.0.1", Port: port}}, "relay_invalid"},
 		{"no target", request{Op: "relay"}, "relay_invalid"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

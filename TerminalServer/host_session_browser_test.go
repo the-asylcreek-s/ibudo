@@ -253,3 +253,40 @@ func TestBrowserSetURLReceiptReplay(t *testing.T) {
 		t.Fatal(code)
 	}
 }
+
+func TestPaneCreateBrowserSSHPaneIDRoundTripsAndSurvivesSetURL(t *testing.T) {
+	h := paneCreateHost(t, false)
+	pinSessionIDs(t, "B1")
+
+	reply, code := runCommand(h, "c1", "pane.create", browserCreateArguments("t1", `{"url":"http://localhost:3000/","sshPaneID":"ssh1"}`))
+	if code != "" || reply.Created["paneID"] != "B1" {
+		t.Fatal(reply, code)
+	}
+	if got := fmt.Sprint(browserContextOf(t, paneRowByID(t, h, "B1").Payload)); got != "map[currentURL:http://localhost:3000/ profileID:default sshPaneID:ssh1]" {
+		t.Fatalf("after create: %s", got)
+	}
+	if _, code := runCommand(h, "c2", "browser.set_url", setURLArguments("B1", "http://localhost:3000/next")); code != "" {
+		t.Fatal(code)
+	}
+	if got := fmt.Sprint(browserContextOf(t, paneRowByID(t, h, "B1").Payload)); got != "map[currentURL:http://localhost:3000/next profileID:default sshPaneID:ssh1]" {
+		t.Fatalf("after set_url: %s", got)
+	}
+}
+
+func TestPaneCreateBrowserRefusesBadSSHPaneID(t *testing.T) {
+	h := paneCreateHost(t, false)
+	sessionSQL(t, h, "INSERT INTO session_workspace_tabs (id, window_id, position, payload, updated_at, workspace_id) VALUES ('t-other', 'w1', 1, '{}', 't0', 'ws-other')")
+	otherSSH := pcSSHRow("ssh-other", "t-other", 0)
+	sessionSQL(t, h, "INSERT INTO session_pane_tabs (id, workspace_tab_id, position, kind, payload, updated_at) VALUES (?, ?, ?, ?, ?, 't0')",
+		otherSSH.ID, otherSSH.WorkspaceTabID, *otherSSH.Position, otherSSH.Kind, otherSSH.Payload)
+
+	for _, tc := range []struct{ name, sshPaneID string }{
+		{"missing pane", "nope"},
+		{"not an ssh pane", "p1"},
+		{"other workspace", "ssh-other"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assertCreateRefused(t, h, browserCreateArguments("t1", `{"url":"http://localhost:3000/","sshPaneID":"`+tc.sshPaneID+`"}`), "invalid_request")
+		})
+	}
+}

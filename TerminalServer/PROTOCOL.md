@@ -144,18 +144,31 @@ detaches the viewer; it does not terminate the shell.
   and `replaced: true` once the executable it started from has been replaced on disk.
 
 - `relay`: stream op on a fresh connection, after `hello`; advertised as
-  `relay.open` in `server.info` methods on an owning server. Request:
-  `{"op":"relay","target":{"kind":"loopback","host":"localhost","port":3000}}`.
-  The server dials the target on its own machine and replies `{"type":"relay"}`;
-  from then on both directions carry raw bytes with no framing, and the client
-  sends nothing until it has read that line. Failure replies
-  `{"type":"error","code":...,"message":...}` and closes. Codes: `relay_invalid`
-  (unknown `kind`, missing target, port outside 1-65535), `relay_refused` (host is
-  not `localhost` or a loopback IP literal; names are never resolved),
-  `relay_unreachable` (dial failed or timed out after 5 seconds). `localhost`
-  tries `127.0.0.1`, then `::1`. When one side ends cleanly the other side's write
-  end is half-closed and the stream finishes once both directions have; any other
-  error closes both. No authorization beyond socket access.
+  `relay.open` in `server.info` methods on an owning server. Requests:
+  `{"op":"relay","target":{"kind":"loopback","host":"localhost","port":3000}}`
+  or
+  `{"op":"relay","target":{"kind":"ssh","paneID":"<id>","host":"localhost","port":3000}}`.
+  For `loopback`, the server dials the target on its own machine (`localhost`
+  tries `127.0.0.1`, then `::1`). For `ssh`, the server resolves `paneID` to
+  the pane's live `sshConnected` connection, opens `ssh -W host:port` over its
+  ControlMaster (at most 64 concurrent relays per connection), and waits a 1
+  second grace period on the first open to a port (subsequent opens to that
+  port skip the grace) because `ssh -W` is silent on success and exits on
+  refusal; `AllowTcpForwarding no` and a closed port are not distinguishable.
+  On success the server replies `{"type":"relay"}`; from then on both
+  directions carry raw bytes with no framing, and the client sends nothing
+  until it has read that line. Failure replies
+  `{"type":"error","code":...,"message":...}` and closes. Codes:
+  `relay_invalid` (unknown `kind`, missing target, empty `paneID` for `ssh`,
+  port outside 1-65535), `relay_refused` (host is not `localhost` or a loopback
+  IP literal; names are never resolved), `relay_unreachable` (loopback dial
+  failed or timed out after 5 seconds), `relay_no_connection` (no live
+  `sshConnected` connection or socket directory for `paneID`),
+  `relay_forward_failed` (`ssh -W` failed to start or exited within the grace
+  period; carries no stderr text), `relay_busy` (64 live relays on that SSH
+  connection). When one side ends cleanly the other side's write end is
+  half-closed and the stream finishes once both directions have; any other error
+  closes both. No authorization beyond socket access.
 
 Protocol 3 requires the host services used by panels. Protocol 2 supported terminals only.
 
@@ -666,14 +679,16 @@ bytes, no control characters, no empty, `.` or `..` component) and `path` lies
 under `rootPath`. The pane must exist and be an `sshTerminal` pane.
 `sourceName` is allowed only with `sshPaneID`.
 
-`browser` is `{url?,profileID?}` and is allowed only for `kind:"browser"`
+`browser` is `{url?,profileID?,sshPaneID?}` and is allowed only for `kind:"browser"`
 (`invalid_request` otherwise). Without `url` the pane is empty. `url` is an
 absolute `http` or `https` URL with a host, at most 2048 bytes, with no
 whitespace or control characters and a port of 1 to 65535 when given (no empty
 port), else `invalid_url`. `profileID` defaults to `default`; trimmed it must be 1 to 128
-characters, else `invalid_profile`. A browser pane is never reused: `outcome`
+characters, else `invalid_profile`. `sshPaneID`, when non-empty, must name an
+`sshTerminal` pane in the same workspace as `workspaceTabID`, else `invalid_request`.
+A browser pane is never reused: `outcome`
 is always `created`, and the title is `Browser N`. The row's `browserContext` is
-`{currentURL?,profileID}`. The page's title, history and last committed URL are
+`{currentURL?,profileID,sshPaneID?}`. The page's title, history and last committed URL are
 not shared: every Mac keeps its own.
 
 The server mints the pane, slot and branch ids. The reply's `result.created` is

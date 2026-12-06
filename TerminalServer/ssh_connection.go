@@ -81,6 +81,8 @@ type sshConnection struct {
 	uploads                                       map[string]*sshUploadJob
 	pastes                                        map[string]*sshPasteDirectory
 	pasteCleanupDone                              chan struct{}
+	relays                                        int
+	relayOpened                                   map[int]bool
 }
 
 func (s *server) restoreSSHConnectionLocked(terminalID string, snapshot *sshConnectionSnapshot) error {
