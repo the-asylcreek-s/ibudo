@@ -20,7 +20,7 @@ public enum LoopbackRelayError: Error, Equatable {
 }
 
 /// Local TCP listeners on `127.0.0.1` that pipe each accepted connection through a relay stream.
-/// Listeners are created on first use and live until `close()`.
+/// Listeners are created on first use. SSH listeners can also be closed by pane.
 public final class LoopbackRelay: @unchecked Sendable {
   static let maxConnectionsPerListener = 64
 
@@ -95,19 +95,38 @@ public final class LoopbackRelay: @unchecked Sendable {
     }
     closed = true
     let listening = Array(listeners.values)
-    let open = Array(connections.values)
     listeners.removeAll()
     ownerPorts.removeAll()
     lock.unlock()
+    stopListeners(listening)
+  }
+
+  public func closeSSHPane(_ paneID: String) {
+    let listening = lock.withLock {
+      let matching = listeners.filter { target, _ in
+        guard case .ssh(let id, _, _) = target else { return false }
+        return id == paneID
+      }
+      for (target, listener) in matching {
+        listeners.removeValue(forKey: target)
+        ownerPorts.removeValue(forKey: listener.port)
+      }
+      return Array(matching.values)
+    }
+    stopListeners(listening)
+  }
+
+  private func stopListeners(_ listening: [Listener]) {
+    guard !listening.isEmpty else { return }
     for listener in listening {
       var byte: UInt8 = 0
       _ = Darwin.write(listener.wakeWrite, &byte, 1)
       listener.exited.wait()
     }
-    for connection in open {
-      // Under the lock so `finish` cannot close the descriptor between the check and the shutdown.
-      lock.withLock {
-        guard !connection.finished else { return }
+    let stopped = Set(listening.map(ObjectIdentifier.init))
+    lock.withLock {
+      // `finish` removes the connection under the same lock before closing its descriptor.
+      for connection in connections.values where stopped.contains(ObjectIdentifier(connection.listener)) {
         connection.task?.cancel()
         shutdown(connection.client, SHUT_RDWR)
         if let stream = connection.stream { shutdown(stream.descriptor, SHUT_RDWR) }
@@ -248,7 +267,8 @@ public final class LoopbackRelay: @unchecked Sendable {
     let connection = Connection(client: client, listener: listener)
     let id = ObjectIdentifier(connection)
     lock.lock()
-    guard !closed, listener.connectionCount < Self.maxConnectionsPerListener else {
+    guard listeners[target] === listener, listener.connectionCount < Self.maxConnectionsPerListener
+    else {
       lock.unlock()
       Darwin.close(client)
       return
@@ -261,16 +281,18 @@ public final class LoopbackRelay: @unchecked Sendable {
       let stream: RelayStream
       do { stream = try await open(target) } catch ServerServiceError.remote(let code, _) {
         let message = Self.failureMessage(code: code, port: target.port)
-        DispatchQueue.global(qos: .userInitiated).async { [self] in
+        let thread = Thread { [self] in
           Self.writeBadGateway(to: client, body: message)
           finish(connection)
         }
+        thread.name = "ibudo.loopback-relay.bad-gateway"
+        thread.start()
         return
       } catch {
         finish(connection)
         return
       }
-      guard attach(stream, to: connection) else {
+      guard attach(stream, to: connection, target: target) else {
         shutdown(stream.descriptor, SHUT_RDWR)
         finish(connection)
         return
@@ -281,9 +303,11 @@ public final class LoopbackRelay: @unchecked Sendable {
     lock.withLock { connection.task = task }
   }
 
-  private func attach(_ stream: RelayStream, to connection: Connection) -> Bool {
+  private func attach(
+    _ stream: RelayStream, to connection: Connection, target: RelayTarget
+  ) -> Bool {
     lock.withLock {
-      guard !closed else { return false }
+      guard listeners[target] === connection.listener else { return false }
       connection.stream = stream
       connection.runningPumps = 2
       return true

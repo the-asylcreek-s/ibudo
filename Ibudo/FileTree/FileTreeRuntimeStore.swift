@@ -159,7 +159,11 @@ final class FileTreeRuntimeStore {
       {
         target = followed
       }
-      _ = open(target, context)
+      switch open(target, context) {
+      case .unavailable(let refusal): GestureFailurePresenter.report(result: refusal.diagnosticCode)
+      case .failed(let failure): GestureFailurePresenter.report(result: failure.diagnostic.diagnosticCode)
+      case .succeeded: break
+      }
     }
   }
 

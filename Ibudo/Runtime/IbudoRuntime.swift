@@ -54,8 +54,17 @@ final class IbudoRuntime {
   /// Bumped when a managed SSH pane's remote tools change; views that offer them read it.
   let remoteToolRevision = ObservedRevision()
   var localControlSocketPath: String?
-  lazy var loopbackRelay = LoopbackRelay { [localServer] in
-    try await ServerConnection.local(localServer).openRelay($0)
+  private(set) var activeLoopbackRelay: LoopbackRelay?
+  var loopbackRelay: LoopbackRelay {
+    get {
+      if let activeLoopbackRelay { return activeLoopbackRelay }
+      let relay = LoopbackRelay { [localServer] in
+        try await ServerConnection.local(localServer).openRelay($0)
+      }
+      activeLoopbackRelay = relay
+      return relay
+    }
+    set { activeLoopbackRelay = newValue }
   }
   /// Replaces this Mac's session stream as the way Diff panes open, for component tests.
   var diffPaneOpenerOverride: DiffPaneOpener?

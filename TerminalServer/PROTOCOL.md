@@ -155,6 +155,8 @@ detaches the viewer; it does not terminate the shell.
   second grace period on the first open to a port (subsequent opens to that
   port skip the grace) because `ssh -W` is silent on success and exits on
   refusal; `AllowTcpForwarding no` and a closed port are not distinguishable.
+  If a relay skips the grace period and ends without sending any bytes, the
+  next open waits again.
   On success the server replies `{"type":"relay"}`; from then on both
   directions carry raw bytes with no framing, and the client sends nothing
   until it has read that line. Failure replies
@@ -322,7 +324,7 @@ the exchange does not allow names that method. Exchange receipts store only the
 `error` code, never this detail.
 
 Some advertised names only run as operations staged through an exchange:
-`ssh.connect`, `ssh.close`, and the other `ssh.exchange` operations through
+`ssh.close` and the other `ssh.exchange` operations through
 `ssh.exchange.begin` with that `method`. Calling one directly returns
 `unsupported_method` with a message naming its exchange. Clients also use these
 names as capability markers.
@@ -634,6 +636,11 @@ records one batch.
   identity epoch changes, so a retry gets `stale_identity`.
 - A failed command returns `error:{code,message}` with the same `id`; the
   connection stays open.
+
+A client that issues a command while the stream is detached waits up to five
+seconds for an attachment before sending. If the stream drops after a send,
+the client can resend once before the original deadline, using the same
+`commandId` and requiring the same server identity.
 
 | Operation | Arguments | Effect |
 | --- | --- | --- |
@@ -1295,7 +1302,6 @@ is `{connectionID,generation}`. Its generation identifies one SSH attempt.
 
 | Method | Payload | Result |
 | --- | --- | --- |
-| `ssh.connect` via `ssh.exchange.begin` | `{paneID,profileID,expectedRevision,cols?,rows?}` | Create the binding for a committed SSH pane or return its current snapshot. |
 | `ssh.connections.list` | `{}` | `{connections: [snapshot]}` for every unclosed connection, ordered by `connectionID`. |
 | `ssh.connections.read` | `{connectionID,generation}` | Current snapshot for the exact attempt. |
 | `ssh.connections.operation` | `{operationID}` | Snapshot started by that `ssh.connect` exchange. |
@@ -1326,8 +1332,11 @@ an app only reads them, and `replace` keeps them (see `replace`).
   helper state and timestamps stay on the connection snapshot and write nothing.
 - At startup, before the server listens, the rows of connections the restart
   lost show `lost` with `server_restarted`, and a bound row with no
-  `serverResource` gets one. A row bound to another connection than the one
-  that changed, and a removed row, are left alone.
+  `serverResource` gets one. Any `sshTerminal` row whose `serverResource` names
+  a connection the server does not know and whose `connection` is missing or not
+  down is also marked `lost` with `server_restarted` in that first pass. A row
+  bound to another connection than the one that changed, and a removed row, are
+  left alone.
 
 The owner records the binding before launching the process. A successful
 `session.replace` or `session.reset` retires bindings for removed SSH panes.

@@ -188,6 +188,10 @@ final class SSHLoopbackRelayTests: XCTestCase {
     let sparePort = try XCTUnwrap(
       URLComponents(url: loadedURL, resolvingAgainstBaseURL: false)?.port)
     XCTAssertNotEqual(sparePort, Int(busyPort))
+    XCTAssertEqual(runtime.relayedURL(loadedURL, sshPaneID: sshPane), loadedURL)
+    try Self.connectAndDrain(UInt16(sparePort))
+    XCTAssertEqual(
+      recorder.targets, [.ssh(paneID: sshPane.rawValue, host: "localhost", port: busyPort)])
 
     // Navigating on the relay port reports the SSH host's port to the server, not the spare port,
     // and preserves sshPaneID on the pane's browserContext.
@@ -209,6 +213,32 @@ final class SSHLoopbackRelayTests: XCTestCase {
     XCTAssertEqual(updatedPane.browserContext?.sshPaneID, sshPane)
     XCTAssertEqual(
       updatedPane.browserContext?.currentURL?.absoluteString, "http://localhost:\(busyPort)/next")
+  }
+
+  func testOwnerRemovingAnSSHPaneRowClosesItsListener() async throws {
+    let session = try await StreamHarness()
+    try await session.start()
+    let peer = try session.peerStore()
+    let pane = try Self.addSSHPane(to: peer.selectedTabStore, in: "tab-a")
+    let withSSH = try session.rows(of: peer)
+    session.send(session.batch(2, "ssh-open", from: session.rows, to: withSSH))
+    try await session.waitForSequence(2)
+    XCTAssertTrue(try XCTUnwrap(session.tab("tab-a")).paneContents.contains { $0.id == pane })
+
+    let relay = Self.makeRecordingRelay(recorder: TargetRecorder())
+    session.viewer.loopbackRelay = relay
+    defer { relay.close() }
+    let occupier = LoopbackRelay { _ in throw ProbeRefused() }
+    defer { occupier.close() }
+    let busyPort = try occupier.localPort(for: .loopback(host: "localhost", port: 1))
+    let port = try relay.localPort(for: .ssh(paneID: pane.rawValue, host: "localhost", port: busyPort))
+    XCTAssertNotEqual(port, busyPort)
+
+    _ = peer.selectedTabStore.closePaneContent(pane, in: "tab-a")
+    session.send(session.batch(3, "ssh-close", from: withSSH, to: try session.rows(of: peer)))
+    try await session.waitForSequence(3)
+    XCTAssertFalse(try XCTUnwrap(session.tab("tab-a")).paneContents.contains { $0.id == pane })
+    XCTAssertEqual(try occupier.localPort(for: .loopback(host: "localhost", port: port)), port)
   }
 
   func testSSHPaneIDRoundTripsThroughSessionBrowserPayloadAndRestoreDecoder() throws {
@@ -273,18 +303,25 @@ final class SSHLoopbackRelayTests: XCTestCase {
       viewStateRoot: root, configuration: nil, trace: RuntimeTraceRecorder(lineSink: { _ in }),
       adapter: RecordingSessionRestoreTerminalAdapter(),
       onWriteFailure: { XCTFail("Layout write failed: \($0)") }, onReconnect: {},
-      browserWebViewFactory: TestBrowserWebViewFactory())
+      browserWebViewFactory: TestBrowserWebViewFactory(), relay: relay)
     defer { graph.retire() }
-    graph.relay = relay
 
+    let occupier = LoopbackRelay { _ in throw ProbeRefused() }
+    defer { occupier.close() }
+    let busyPort = try occupier.localPort(for: .loopback(host: "localhost", port: 1))
     let localRewritten = try XCTUnwrap(
-      graph.relayedTerminalLink("http://localhost:4100/a", in: "pane-local"))
+      graph.relayedTerminalLink("http://localhost:\(busyPort)/a", in: "pane-local"))
     let sshRewritten = try XCTUnwrap(
-      graph.relayedTerminalLink("http://localhost:4100/b", in: "pane-ssh"))
-
-    let localPort = try XCTUnwrap(URLComponents(string: localRewritten)?.port)
-    let sshPort = try XCTUnwrap(URLComponents(string: sshRewritten)?.port)
+      graph.relayedTerminalLink("https://localhost:\(busyPort)/b?x=1", in: "pane-ssh"))
+    let localURL = try XCTUnwrap(URL(string: localRewritten))
+    let sshURL = try XCTUnwrap(URL(string: sshRewritten))
+    let localPort = try XCTUnwrap(localURL.port)
+    let sshPort = try XCTUnwrap(sshURL.port)
     XCTAssertNotEqual(localPort, sshPort)
+    XCTAssertNotEqual(localPort, Int(busyPort))
+    XCTAssertNotEqual(sshPort, Int(busyPort))
+    XCTAssertEqual(graph.relayedURL(localURL), localURL)
+    XCTAssertEqual(graph.relayedURL(sshURL, sshPaneID: "pane-ssh"), sshURL)
 
     try Self.connectAndDrain(UInt16(localPort))
     try Self.connectAndDrain(UInt16(sshPort))
@@ -292,8 +329,8 @@ final class SSHLoopbackRelayTests: XCTestCase {
     XCTAssertEqual(
       recorder.targets,
       [
-        .loopback(host: "localhost", port: 4100),
-        .ssh(paneID: "pane-ssh", host: "localhost", port: 4100),
+        .loopback(host: "localhost", port: busyPort),
+        .ssh(paneID: "pane-ssh", host: "localhost", port: busyPort),
       ])
   }
 }

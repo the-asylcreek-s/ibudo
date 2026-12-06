@@ -59,9 +59,9 @@ extension ForwardedWorkspaceGraph {
     git?.diff.scheduleReconcile()
     if isDisplayed { projection.refreshViewMenuAvailability() }
     switch request.id {
-    case "workspace.select", "workspace.next", "workspace.previous", "workspace.create",
+    case "workspace.select", "workspace.next", "workspace.previous",
       "workspace.delete", "workspace_tab.select", "workspace_tab.next", "workspace_tab.previous",
-      "workspace_tab.goto", "workspace_tab.create":
+      "workspace_tab.goto":
       if isDisplayed {
         refreshManagedSSHViewers()
         focusSelectedPane()

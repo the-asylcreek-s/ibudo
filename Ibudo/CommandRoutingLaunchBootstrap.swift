@@ -640,6 +640,9 @@ enum CommandRoutingLaunchBootstrap {
         }
         // A refused secret shortcut is announced and shown: the banner can be silenced by Focus.
         if isStillShown() {
+          GestureFailurePresenter.reportDispatch(
+            result, action: runtime.dispatcher.registry.canonicalID(for: request.id),
+            source: source, reportsRemoteRefusal: target?.isLocal == false)
           reportRemoteWorkspaceRefusal(result, target: target) { reason in
             Task {
               await ImagePasteNotificationService.shared.notifyRemoteActionUnavailable(

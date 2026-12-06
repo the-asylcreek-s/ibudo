@@ -51,12 +51,12 @@ struct FilePreviewOpener {
     do {
       return await run(try request(location, line, context, source))
     } catch {
-      return .unavailable(Self.unavailable((error as? Refused)?.code ?? "\(error)"))
+      return .unavailable(Self.unavailable((error as? Refused)?.code ?? TerminalLinkOpener.reason(error)))
     }
   }
 
   /// For callers that cannot wait: what can be checked at once is returned, and the open goes on in
-  /// the background. A refusal that comes later is logged.
+  /// the background. A refusal that comes later is reported.
   func start(
     _ location: FilePreviewLocation, line: Int?, context: ActionContextSnapshot,
     from source: PaneContentID? = nil
@@ -65,11 +65,12 @@ struct FilePreviewOpener {
     do {
       request = try self.request(location, line, context, source)
     } catch {
-      return .unavailable(Self.unavailable((error as? Refused)?.code ?? "\(error)"))
+      return .unavailable(Self.unavailable((error as? Refused)?.code ?? TerminalLinkOpener.reason(error)))
     }
     Task { @MainActor in
       if case .unavailable(let unavailable) = await run(request) {
-        failed(request.source, unavailable.diagnosticCode ?? unavailable.reason)
+        failed(request.source, unavailable.diagnosticCode)
+        GestureFailurePresenter.report(unavailable.diagnosticCode)
       }
     }
     return .succeeded

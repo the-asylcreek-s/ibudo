@@ -140,15 +140,13 @@ final class ServerSessionPersistence {
   }
 
   func bindTerminalLifecycle(
-    bootstrap: TerminalRuntimeBootstrap, registry: TerminalRuntimeRegistry,
-    connection: ServerConnection?
+    bootstrap: TerminalRuntimeBootstrap, connection: ServerConnection?
   ) {
     guard service.supportsLiveLayout else { return }
     bootstrap.didPrepareOrdinaryTerminal = { [weak self] id in
       guard let self, committedOrdinaryIDs?.contains(id.rawValue) != true else { return }
       preparedOrdinaryIDs.insert(id.rawValue)
     }
-    registry.deferUserCloseToLayout = { [weak self] id in self?.recordOrdinaryRemoval(id) == true }
     if let connection {
       terminateUncommittedTerminal = { [service] id in
         let identity = service.client.pinnedLocalOwnerIdentity ?? service.identity

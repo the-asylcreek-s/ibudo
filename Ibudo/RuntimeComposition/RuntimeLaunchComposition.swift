@@ -107,7 +107,10 @@ enum RuntimeLaunchComposition {
       let openGitFilePreview:
         (GitRepositoryID, PaneContentID, String, ActionContextSnapshot) -> String? = {
           [weak runtime] repository, sourcePaneID, path, context in
-          guard let runtime else { return "The repository context is unavailable." }
+          guard let runtime else {
+            GestureFailurePresenter.report("stale_context")
+            return "The repository context is unavailable."
+          }
           let request = ActionRequest(
             id: "file_preview.open",
             payload: [
@@ -122,13 +125,17 @@ enum RuntimeLaunchComposition {
               let location = try? RemoteFileLocation(
                 sourcePaneContentID: sourcePaneID,
                 launchIdentity: identity, rootPath: repository.root, path: path)
-            else { return "The remote file path is invalid." }
+            else {
+              GestureFailurePresenter.report("invalid_location")
+              return "The remote file path is invalid."
+            }
             switch openRemotePreview(location, nil, context) {
             case .succeeded: result = .succeeded(ActionDispatchReceipt(actionID: request.id))
             case .unavailable(let error): result = .unavailable(error)
             case .failed(let error): result = .failed(error)
             }
           }
+          GestureFailurePresenter.report(result)
           observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
           switch result {
           case .succeeded: return nil
@@ -142,7 +149,10 @@ enum RuntimeLaunchComposition {
         guard let runtime, let context = runtime.actionContext(tabID: captured.workspaceTabID),
           let model = runtime.gitFocusedRepoRuntimeStore.model(for: captured.workspaceTabID),
           runtime.gitFocusedRepoRuntimeStore.actionContext(context, matches: model)
-        else { return "The repository context changed. Retry from the current file list." }
+        else {
+          GestureFailurePresenter.report("stale_context")
+          return "The repository context changed. Retry from the current file list."
+        }
         return openGitFilePreview(
           captured.repositoryID, captured.sourcePaneContentID, path, context)
       }
@@ -155,7 +165,10 @@ enum RuntimeLaunchComposition {
         guard let runtime,
           let owner = runtime.workspaceStore.workspace(containingPaneContentID: paneID),
           let tabID = owner.workspaceTabID, let context = runtime.actionContext(tabID: tabID)
-        else { return "The Diff pane is no longer available." }
+        else {
+          GestureFailurePresenter.report("pane_not_found")
+          return "The Diff pane is no longer available."
+        }
         return openGitFilePreview(captured.repositoryID, sourcePaneID, path, context)
       }
       let localBinding = inputs.core.localBinding

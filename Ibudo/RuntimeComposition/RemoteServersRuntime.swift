@@ -422,10 +422,13 @@ final class RemoteServersRuntime {
     case .addServer:
       return .unavailable(ForwardedWorkspaceGraph.unsupportedAction)
     }
+    let reportsFailure = request.id == "workspace.rename" || request.id == "workspace.create"
     guard let graph = connectedGraph(for: serverID),
       expectedGraphID == nil || expectedGraphID == graph.id
     else {
-      return .unavailable(ForwardedWorkspaceGraph.offlineAction)
+      let refusal = ForwardedWorkspaceGraph.offlineAction
+      if reportsFailure { GestureFailurePresenter.report(refusal.diagnosticCode) }
+      return .unavailable(refusal)
     }
     // The server decides whether the delete needs the user's confirmation, so every delete runs
     // the confirm loop.
@@ -438,6 +441,7 @@ final class RemoteServersRuntime {
       return .succeeded(ActionDispatchReceipt(actionID: request.id))
     }
     let result = graph.dispatch(request, confirmation: confirmation)
+    if reportsFailure { GestureFailurePresenter.report(result) }
     if activates, case .succeeded = result, activeServerID != serverID {
       activeServerID = serverID
     }
@@ -452,7 +456,21 @@ final class RemoteServersRuntime {
     var confirmation = confirmation
     while isCurrent(graph) {
       let result = try? await Self.$actionTarget.withValue(.forwarded(graph)) {
-        try await graph.dispatchAsync(request, confirmation: confirmation)
+        let context = graph.actionContext(focusedWindowID: "main-window")
+        let span = graph.trace.startSpan(
+          name: "action.dispatch", category: .action,
+          attributes: RuntimeLaunchBootstrap.dispatchSpanAttributes(
+            request: request, source: "workspace_switcher", context: context))
+        do {
+          let result = try await graph.dispatchAsync(request, context: context, confirmation: confirmation)
+          span.finish(
+            status: RuntimeLaunchBootstrap.traceStatus(for: result),
+            attributes: RuntimeLaunchBootstrap.traceAttributes(for: result))
+          return result
+        } catch {
+          if error is CancellationError { span.cancel() } else { span.fail(error: error) }
+          throw error
+        }
       }
       guard isCurrent(graph) else { break }
       switch result {

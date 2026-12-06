@@ -74,7 +74,7 @@ final class ManagedSSHConnectionRuntime {
   func rowsChanged() {
     // Before the first listing there is nothing to attach to; the listing reconciles every viewer.
     guard owner != nil else { return }
-    for paneID in Array(viewers.keys) { reconcile(paneID) }
+    for paneID in Array(viewers.keys) { reconcile(paneID, refreshToolsWhenUnchanged: false) }
   }
 
   /// Whether `reconnect` would run now for a pane this runtime views; only viewers are rebound afterwards.
@@ -97,6 +97,7 @@ final class ManagedSSHConnectionRuntime {
       didConnect()
       return true
     } catch {
+      GestureFailurePresenter.report(TerminalLinkOpener.reason(error))
       return false
     }
   }
@@ -129,10 +130,10 @@ final class ManagedSSHConnectionRuntime {
     for snapshot in listing.value where !snapshot.closed {
       connections[Attempt(snapshot.resource)] = snapshot
     }
-    rowsChanged()
+    for paneID in Array(viewers.keys) { reconcile(paneID, refreshToolsWhenUnchanged: true) }
   }
 
-  private func reconcile(_ paneID: PaneContentID) {
+  private func reconcile(_ paneID: PaneContentID, refreshToolsWhenUnchanged: Bool = true) {
     guard let owner, let viewer = viewers[paneID],
       let pane = currentPane(paneID), let context = pane.sshTerminalContext,
       let workspace = workspaceStore().workspace(containingPaneContentID: paneID),
@@ -164,7 +165,7 @@ final class ManagedSSHConnectionRuntime {
       return
     }
     if registry.managedSSHResource(for: paneID) == nil, snapshot.resource.owner == owner,
-      snapshot.state != .accepted, snapshot.state != .starting, !snapshot.isDown
+      snapshot.state == .authenticating || snapshot.state == .connected
     {
       registry.discardDestroyedEntry(paneID)
       _ = registry.prepareManagedSSHTerminal(ManagedSSHTerminalPreparationRequest(
@@ -176,7 +177,7 @@ final class ManagedSSHConnectionRuntime {
     }
     registry.applyManagedSSHConnection(snapshot, for: paneID)
     if changed { publish(paneID, tabID: tabID) }
-    if snapshot.helper?.state == "ready" {
+    if snapshot.helper?.state == "ready", refreshToolsWhenUnchanged || changed {
       Task { await registry.refreshManagedSSHTools(for: paneID) }
     }
   }

@@ -348,9 +348,9 @@ extension SessionRestoreRowDecoder {
         UUID(uuidString: resource.connectionID) != nil,
         UUID(uuidString: resource.generation) != nil,
         resource.terminalID == "ssh-\(resource.connectionID)",
-        case .profile(let profileID, let revision, _) = context.launchIdentity,
+        case .profile(let profileID, _, _) = context.launchIdentity,
         UUID(uuidString: resource.profileID) == profileID,
-        resource.profileRevision == revision.rawValue
+        resource.profileRevision > 0
       else { return nil }
     } else if (try? SSHArgvBuilder().buildInvocation(for: context.launchIdentity)) == nil {
       return nil
