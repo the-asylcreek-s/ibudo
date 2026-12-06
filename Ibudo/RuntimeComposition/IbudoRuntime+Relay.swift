@@ -6,8 +6,9 @@ import IbudoTerminalRuntime
 /// stay unchanged; only URLs tied to an SSH pane go through the local server's SSH relay.
 extension IbudoRuntime {
   func relayedURL(_ url: URL, sshPaneID: PaneContentID?) -> URL? {
-    guard let sshPaneID,
-      let target = RelayTarget(url: url, sshPaneID: sshPaneID.rawValue),
+    guard let sshPaneID else { return nil }
+    let url = ownerURL(url)
+    guard let target = RelayTarget(url: url, sshPaneID: sshPaneID.rawValue),
       let port = try? loopbackRelay.localPort(for: target)
     else { return nil }
     return url.relayed(toLocalPort: port)
