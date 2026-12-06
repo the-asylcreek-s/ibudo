@@ -6,6 +6,7 @@ import (
 	"net"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -119,16 +120,21 @@ func pumpProcess(conn net.Conn, p *sshHelperProcess, onEmptyOutput func()) {
 	defer closeBoth()
 	var wg sync.WaitGroup
 	wg.Add(2)
+	var clientDone atomic.Bool
 	go func() {
 		defer wg.Done()
-		if _, err := io.Copy(p.input, conn); err != nil || p.input.Close() != nil {
+		_, err := io.Copy(p.input, conn)
+		clientDone.Store(true)
+		if err != nil || p.input.Close() != nil {
 			closeBoth()
 		}
 	}()
 	go func() {
 		defer wg.Done()
 		n, err := io.Copy(conn, p.output)
-		if n == 0 && err == nil {
+		// A refused forward ends by itself with no output. A browser's unused
+		// connection also has none, but there the client leaves first.
+		if n == 0 && err == nil && !clientDone.Load() {
 			// Restore the grace before the client sees EOF and can try again.
 			onEmptyOutput()
 		}

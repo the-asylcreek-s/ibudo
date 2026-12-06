@@ -262,7 +262,7 @@ func TestRelaySSHOpenedPortSkipsGrace(t *testing.T) {
 func TestRelaySSHEmptyCachedOpenRestoresGrace(t *testing.T) {
 	refused := sshShellQuote(filepath.Join(t.TempDir(), "refused"))
 	pinRelaySSH(t, `[ ! -f `+refused+` ] || exit 255
-read -r input
+read -r input || exit 0
 if [ "$input" = refuse ]; then
 	: > `+refused+`
 	exit 255
@@ -295,6 +295,25 @@ printf 'ok'`, 300*time.Millisecond)
 		s.mu.Unlock()
 		if !cached {
 			t.Fatal("relay that carried bytes cleared the cached port")
+		}
+	}
+
+	// A browser's unused connection: the client leaves first and nothing comes back.
+	unused := open()
+	unused.kind(t, "relay")
+	unused.conn.Close()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		s.mu.Lock()
+		running, cached := pane.relays, pane.relayOpened[port]
+		s.mu.Unlock()
+		if running == 0 {
+			if !cached {
+				t.Fatal("an unused connection cleared the cached port")
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the unused relay did not end")
 		}
 	}
 
