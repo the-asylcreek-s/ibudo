@@ -35,6 +35,20 @@ public enum ServerConnection: Sendable {
     }
   }
 
+  /// A local server may restart under the stream, which then starts over from a snapshot.
+  /// A forwarded stream is bound to `identity`.
+  public func sessionStream(identity: ServerIdentity) -> ServerSessionStream {
+    switch self {
+    case .local(let server):
+      let path = server.socketPath
+      return ServerSessionStream(
+        identity: identity, followsEpochChange: true,
+        connect: { SessionConnection(try LocalServerConnection(path: path)) })
+    case .forwarded(let endpoint):
+      return endpoint.sessionStream(identity: identity)
+    }
+  }
+
   public func terminateDetached(_ terminalID: String, identity: ServerIdentity) async throws {
     let endpoint: Forwarded
     switch self {
@@ -91,6 +105,15 @@ public enum ServerConnection: Sendable {
       self.pinnedServerID = pinnedServerID
       self.expectedEpoch = expectedEpoch
       client = ServerServiceClient(transport: UnixServerServiceTransport(socketPath: socketPath))
+    }
+
+    func sessionStream(identity: ServerIdentity) -> ServerSessionStream {
+      let path = socketPath
+      return ServerSessionStream(
+        identity: identity, followsEpochChange: false,
+        connect: {
+          SessionConnection(try LocalServerConnection(path: path, nonblockingConnect: true))
+        })
     }
 
     public func probe() async throws -> ServerHandshake {
