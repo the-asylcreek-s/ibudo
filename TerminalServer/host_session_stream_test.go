@@ -188,6 +188,7 @@ func TestSessionStreamResumeReplaysMissedBatches(t *testing.T) {
 	}
 	c.expectBatch(2, revisions[2])
 	c.expectBatch(3, revisions[3])
+	c.expect("session.metadata") // a resume always gets the current map
 	c.expectOnlyReply("probe")
 
 	live := replaceWith(t, h, revisions[3], `{"a":3}`)
@@ -199,6 +200,7 @@ func TestSessionStreamResumeReplaysMissedBatches(t *testing.T) {
 	if ack := caughtUp.subscribe("r-2", &current); ack.mode() != "resume" {
 		t.Fatal(ack.raw)
 	}
+	caughtUp.expect("session.metadata")
 	caughtUp.expectOnlyReply("probe")
 }
 
@@ -378,6 +380,44 @@ func TestSessionStreamMetadataFrame(t *testing.T) {
 	setMetadata(nil)
 	if frame := c.expect("session.metadata"); !strings.Contains(frame.raw, `"terminalMetadata":{}`) {
 		t.Fatal(frame.raw)
+	}
+}
+
+// A resumed client may hold metadata from its earlier connection, so the first
+// drain sends the current map even when it is empty.
+func TestSessionStreamResumeSendsMetadataEvenWhenEmpty(t *testing.T) {
+	s := streamServer(t)
+	after := uint64(0)
+	c := dialStream(t, s)
+	if ack := c.subscribe("r-1", &after); ack.mode() != "resume" {
+		t.Fatal(ack.raw)
+	}
+	if frame := c.expect("session.metadata"); !strings.Contains(frame.raw, `"terminalMetadata":{}`) {
+		t.Fatal(frame.raw)
+	}
+}
+
+// A resume that has to fall back to a snapshot it cannot send says so before closing.
+func TestSessionStreamResumeReportsOversizeSnapshot(t *testing.T) {
+	s := streamServer(t)
+	h := s.host
+	first := replaceWith(t, h, sessionRead(t, h).SessionRevision, `{"title":"one"}`)
+	replaceWith(t, h, first, `{"title":"two"}`)
+	budget := snapshotFrameBudget
+	snapshotFrameBudget = 64
+	t.Cleanup(func() { snapshotFrameBudget = budget })
+
+	after := uint64(1)
+	c := dialStream(t, s)
+	if ack := c.subscribe("r-1", &after); ack.mode() != "resume" {
+		t.Fatal(ack.raw)
+	}
+	frame := c.next()
+	if frame.Type != "service" || !strings.Contains(frame.raw, `"snapshot_too_large"`) {
+		t.Fatal(frame.raw)
+	}
+	if !c.closed() {
+		t.Fatal("stream stayed open after snapshot_too_large")
 	}
 }
 

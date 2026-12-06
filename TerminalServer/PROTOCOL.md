@@ -509,7 +509,9 @@ as opaque text and leaves terminal closing to the app.
 socket connection. It is advertised in `server.info` `methods` as a capability
 marker and is not callable through the one-shot `service` op. Frames are NDJSON,
 as for attach. A client may send `hello` first; the connection must have no
-terminal attached. The client sends its frames in the host service envelope
+terminal attached. Once the stream starts, its writer is the only one on the
+connection, and replies to earlier requests that the client has not read yet
+are dropped. The client sends its frames in the host service envelope
 inside `{"op":"session","service":<hostRequest>}`. Replies use
 `{"type":"service","service":<hostResponse>}` and match a request by
 `service.id`. Everything else the server sends is a flat `type`-tagged line.
@@ -552,7 +554,9 @@ identity epoch it came from.
 - `session.metadata` carries the whole pane-keyed map (local terminals by
   terminal ID, managed SSH panes by pane ID) as a replacement, unfiltered by
   rows. It is sent only when the map differs from the last one sent on the
-  connection, and never on a server without an owner. It has no `sequence`:
+  connection, and never on a server without an owner. A resume has no last
+  map, so it is always followed by one `session.metadata`, empty or not. A
+  managed SSH connection closing also sends it. It has no `sequence`:
   metadata is independent of the layout revision. A snapshot's
   `terminalMetadata` is the same map.
 - Server frames stay under the snapshot frame budget. A snapshot over it is

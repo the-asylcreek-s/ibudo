@@ -204,7 +204,9 @@ func (st *sessionStream) sendMetadata() error {
 		return nil
 	}
 	panes := st.h.paneMetadata()
-	if maps.Equal(panes, st.metadata) {
+	// A resume has no baseline (nil), so its first drain always sends the map,
+	// even an empty one: the client may hold entries that have since gone.
+	if st.metadata != nil && maps.Equal(panes, st.metadata) {
 		return nil
 	}
 	if err := st.write(sessionStreamMetadata{"session.metadata", panes}); err != nil {
@@ -249,7 +251,8 @@ func (st *sessionStream) run(ctx context.Context, rev uint64, changed <-chan str
 		select {
 		case <-changed:
 			var relevant bool
-			rev, changed, relevant = st.h.changeWaitState(rev, []hostChangeDomain{hostDomainSession})
+			// Closing an ssh connection drops its pane's metadata without a session write.
+			rev, changed, relevant = st.h.changeWaitState(rev, []hostChangeDomain{hostDomainSession, hostDomainSSHConnections})
 			if relevant {
 				err = st.drain(ctx)
 			}
@@ -261,11 +264,17 @@ func (st *sessionStream) run(ctx context.Context, rev uint64, changed <-chan str
 			return
 		}
 		if err != nil {
-			if errors.Is(err, errSessionSnapshotTooLarge) {
-				st.write(sessionStreamReply{"service", failedResponse(st.response(), "", "snapshot_too_large", "The session snapshot is too large to send.", "")})
-			}
+			st.reportFailure(err)
 			return
 		}
+	}
+}
+
+// reportFailure tells the client why the stream is about to close, when the
+// protocol has a code for it. A write error or a storage error just closes.
+func (st *sessionStream) reportFailure(err error) {
+	if errors.Is(err, errSessionSnapshotTooLarge) {
+		st.write(sessionStreamReply{"service", failedResponse(st.response(), "", "snapshot_too_large", "The session snapshot is too large to send.", "")})
 	}
 }
 
@@ -333,7 +342,11 @@ func (st *sessionStream) subscribe(ctx context.Context, req *hostRequest, size i
 	if mode == "snapshot" {
 		return st.sendSnapshot(frame, data) == nil
 	}
-	return st.drain(ctx) == nil
+	if err := st.drain(ctx); err != nil {
+		st.reportFailure(err)
+		return false
+	}
+	return true
 }
 
 // serveSessionStream takes over a connection until it closes. The read loop
