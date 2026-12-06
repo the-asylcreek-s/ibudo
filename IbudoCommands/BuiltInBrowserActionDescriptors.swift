@@ -25,6 +25,7 @@ extension BuiltInActions {
         payloadSchema: browserOpenURLPayloadSchema,
         sideEffects: [.mutatesSession],
         availability: actions.openURLAvailability,
+        asyncHandler: actions.openURLAsync,
         handler: { request, context, _ in actions.openURL(request, context) }
       ),
       browserPaneDescriptor(

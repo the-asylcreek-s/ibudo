@@ -25,131 +25,148 @@ struct BrowserOpenURLRuntimeActions {
   var searchEngine: BrowserSearchEngine
   var focusPane: (PaneContentID, WorkspaceTabID, ActionContextSnapshot) -> Void
   var scheduleReconcile: () -> Void
-  var scheduleSessionPersistence: (String) -> Void
+  /// The server creates the pane; nil when the session stream is not available.
+  var paneOpener: () -> BrowserPaneOpener?
 
+  private enum Resolution {
+    case embedded(URL, BrowserProfileID)
+    case external(URL)
+    case done(BrowserActionResult)
+  }
+
+  private enum Plan {
+    case ready(Creation)
+    case refused(BrowserActionResult)
+  }
+
+  private struct Creation {
+    let opener: BrowserPaneOpener
+    let url: URL?
+    let profileID: BrowserProfileID
+    let tabID: WorkspaceTabID
+    let source: PaneContentID?
+  }
+
+  /// For callers that cannot wait, such as a menu: the pane opens in the background.
   func openURL(
     _ request: BrowserOpenURLActionRequest,
     context: ActionContextSnapshot
   ) -> BrowserActionResult {
+    switch resolve(request) {
+    case .done(let result):
+      return result
+    case .external(let url):
+      return openExternalURL(url, request: request)
+    case .embedded(let url, let profileID):
+      if let paneID = request.paneID {
+        return openInExistingPane(paneID, url, profileID, request, context)
+      }
+      switch creation(url, profileID, request, context) {
+      case .refused(let result):
+        return result
+      case .ready(let creation):
+        let refusal = creation.opener.start(
+          url: creation.url, profileID: profileID, in: creation.tabID, from: creation.source)
+        return result(refusal, request)
+      }
+    }
+  }
+
+  /// Returns when the pane is open, so a refusal reaches the caller.
+  func openURLAsync(
+    _ request: BrowserOpenURLActionRequest,
+    context: ActionContextSnapshot
+  ) async -> BrowserActionResult {
+    guard request.paneID == nil, case .embedded(let url, let profileID) = resolve(request) else {
+      return openURL(request, context: context)
+    }
+    switch creation(url, profileID, request, context) {
+    case .refused(let result):
+      return result
+    case .ready(let creation):
+      let refusal = await creation.opener.open(
+        url: creation.url, profileID: profileID, in: creation.tabID, from: creation.source)
+      return result(refusal, request)
+    }
+  }
+
+  private func resolve(_ request: BrowserOpenURLActionRequest) -> Resolution {
     let profileID = request.profileID ?? .default
     guard let rawURL = request.rawURL else {
-      return openEmptyBrowserPane(profileID: profileID, request: request, context: context)
+      return .embedded(Self.emptyPage, profileID)
     }
-
     let trimmedURL = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
-    let policyResult = BrowserNavigationInputResolver.resolve(
+    switch BrowserNavigationInputResolver.resolve(
       trimmedURL,
       searchEngine: searchEngine,
       isEmptyNewPane: trimmedURL == "about:blank"
-    )
-
-    switch policyResult {
+    ) {
     case .embeddedLoad(let url, _):
-      return openEmbeddedURL(url, profileID: profileID, request: request, context: context)
+      return .embedded(url, profileID)
     case .emptyNewPane:
-      guard let url = URL(string: "about:blank") else {
-        return failed(request.actionID, "Browser URL is invalid.", "invalid_browser_url")
-      }
-      return openEmbeddedURL(url, profileID: profileID, request: request, context: context)
+      return .embedded(Self.emptyPage, profileID)
     case .externalHandoff(let url, _):
-      return openExternalURL(url, request: request)
+      return .external(url)
     case .denied(let reason):
-      return failed(
-        request.actionID,
-        Self.deniedMessage(for: reason),
-        "browser_url_\(reason.rawValue)"
-      )
+      return .done(
+        failed(request.actionID, Self.deniedMessage(for: reason), "browser_url_\(reason.rawValue)"))
     }
   }
 
-  private func openEmbeddedURL(
+  private static let emptyPage = URL(string: "about:blank")!
+
+  private func openInExistingPane(
+    _ paneID: PaneContentID,
     _ url: URL,
-    profileID: BrowserProfileID,
-    request: BrowserOpenURLActionRequest,
-    context: ActionContextSnapshot
+    _ profileID: BrowserProfileID,
+    _ request: BrowserOpenURLActionRequest,
+    _ context: ActionContextSnapshot
   ) -> BrowserActionResult {
-    let browserContext = BrowserPaneContext(currentURL: url, profileID: profileID)
-
-    if let paneID = request.paneID {
-      return navigateTargetPane(
-        paneID,
-        context: browserContext,
-        request: request,
-        actionContext: context
-      )
+    guard request.rawURL != nil else {
+      return focusTargetPane(paneID, request: request, actionContext: context)
     }
-
-    guard let targetTab = targetTab(for: request, context: context) else {
-      return .unavailable(Self.missingWorkspaceTab())
-    }
-
-    let result: WorkspaceTabBrowserCreateResult
-    if let surface = surfaceForTab(targetTab.id),
-      let paneContent = targetTab.store.reserveBrowserPaneContent(
-        context: browserContext,
-        in: targetTab.id
-      )
-    {
-      switch surface.performAppendPaneContent(paneContent) {
-      case .succeeded:
-        result = .created(paneContent.id)
-      case .unavailable(let reason), .rejected(let reason):
-        result = .layoutRejected(reason)
-      }
-    } else {
-      result = targetTab.store.createBrowserPane(context: browserContext, in: targetTab.id)
-    }
-
-    return handleCreateResult(
-      result,
-      actionID: request.actionID,
-      tabID: targetTab.id,
-      context: context
-    )
+    return navigateTargetPane(
+      paneID, context: BrowserPaneContext(currentURL: url, profileID: profileID),
+      request: request, actionContext: context)
   }
 
-  private func openEmptyBrowserPane(
-    profileID: BrowserProfileID,
-    request: BrowserOpenURLActionRequest,
-    context: ActionContextSnapshot
-  ) -> BrowserActionResult {
-    let browserContext = BrowserPaneContext(profileID: profileID)
-
-    if let paneID = request.paneID {
-      return focusTargetPane(
-        paneID,
-        request: request,
-        actionContext: context
-      )
-    }
-
+  private func creation(
+    _ url: URL,
+    _ profileID: BrowserProfileID,
+    _ request: BrowserOpenURLActionRequest,
+    _ context: ActionContextSnapshot
+  ) -> Plan {
     guard let targetTab = targetTab(for: request, context: context) else {
+      return .refused(.unavailable(Self.missingWorkspaceTab()))
+    }
+    guard let opener = paneOpener() else {
+      return .refused(Self.unavailableOpen("session_unavailable"))
+    }
+    return .ready(
+      Creation(
+        opener: opener, url: url == Self.emptyPage ? nil : url, profileID: profileID,
+        tabID: targetTab.id,
+        source: context.workspaceTab?.id == targetTab.id ? context.selectedPane?.id : nil))
+  }
+
+  private func result(_ refusal: String?, _ request: BrowserOpenURLActionRequest) -> BrowserActionResult {
+    switch refusal {
+    case nil:
+      return .succeeded
+    case "missing_workspace_tab":
       return .unavailable(Self.missingWorkspaceTab())
+    case "session_unavailable":
+      return Self.unavailableOpen("session_unavailable")
+    case "invalid_url":
+      return failed(request.actionID, "Browser URL is invalid.", "browser_url_malformed")
+    case let code?:
+      return failed(request.actionID, "The browser pane could not be opened.", code)
     }
+  }
 
-    let result: WorkspaceTabBrowserCreateResult
-    if let surface = surfaceForTab(targetTab.id),
-      let paneContent = targetTab.store.reserveBrowserPaneContent(
-        context: browserContext,
-        in: targetTab.id
-      )
-    {
-      switch surface.performAppendPaneContent(paneContent) {
-      case .succeeded:
-        result = .created(paneContent.id)
-      case .unavailable(let reason), .rejected(let reason):
-        result = .layoutRejected(reason)
-      }
-    } else {
-      result = targetTab.store.createBrowserPane(context: browserContext, in: targetTab.id)
-    }
-
-    return handleCreateResult(
-      result,
-      actionID: request.actionID,
-      tabID: targetTab.id,
-      context: context
-    )
+  private static func unavailableOpen(_ code: String) -> BrowserActionResult {
+    .unavailable(
+      ActionUnavailable(reason: "The browser pane could not be opened.", diagnosticCode: code))
   }
 
   private func focusTargetPane(
@@ -188,17 +205,16 @@ struct BrowserOpenURLRuntimeActions {
       return .unavailable(unavailable)
     }
 
-    var browserContext = requestedBrowserContext
-    if request.profileID == nil {
-      guard let currentContext = target.pane.browserContext else {
-        return failed(
-          request.actionID,
-          "Browser pane context is invalid.",
-          "invalid_browser_context"
-        )
-      }
-      browserContext.profileID = currentContext.profileID
+    guard let currentContext = target.pane.browserContext else {
+      return failed(request.actionID, "Browser pane context is invalid.", "invalid_browser_context")
     }
+    // The profile is fixed when the server creates the pane.
+    if let profileID = request.profileID, profileID != currentContext.profileID {
+      return failed(
+        request.actionID, "A browser pane keeps its profile.", "browser_profile_immutable")
+    }
+    var browserContext = requestedBrowserContext
+    browserContext.profileID = currentContext.profileID
 
     let existingHandle = runtimeStore.handle(for: paneID)
     var preparedHandle: BrowserRuntimeHandle?
@@ -213,6 +229,8 @@ struct BrowserOpenURLRuntimeActions {
             reason: "Browser profile is not available.",
             diagnosticCode: "browser_profile_unavailable"))
       }
+      // The first page this pane loads is the one the user typed: the server hears of it.
+      handle.forgetReportedURL()
       preparedHandle = handle
     }
 
@@ -246,7 +264,6 @@ struct BrowserOpenURLRuntimeActions {
     }
     focusPane(paneID, target.tabID, actionContext)
     scheduleReconcile()
-    scheduleSessionPersistence("browser.open_url")
     return .succeeded
   }
 
@@ -257,21 +274,6 @@ struct BrowserOpenURLRuntimeActions {
     context: ActionContextSnapshot
   ) -> BrowserActionResult {
     switch result {
-    case .created(let paneID):
-      if let pane = browserPane(paneID, in: workspaceStore.selectedTabStore, tabID: tabID)
-        ?? workspaceStore.workspace(containingTabID: tabID)?.tabStore.tabs
-        .first(where: { $0.id == tabID })?
-        .paneContents.first(where: { $0.id == paneID && $0.kind == .browser })
-      {
-        surfaceForTab(tabID)?.updatePaneContent(pane)
-        if let url = pane.browserContext?.currentURL {
-          runtimeStore.handle(for: paneID)?.navigate(to: url)
-        }
-      }
-      focusPane(paneID, tabID, context)
-      scheduleReconcile()
-      scheduleSessionPersistence("browser.open_url")
-      return .succeeded
     case .focusedExisting(let paneID):
       guard let owner = workspaceStore.workspace(containingTabID: tabID),
         let pane = browserPane(paneID, in: owner.tabStore, tabID: tabID)
@@ -295,11 +297,10 @@ struct BrowserOpenURLRuntimeActions {
       }
       focusPane(paneID, tabID, context)
       scheduleReconcile()
-      scheduleSessionPersistence("browser.open_url")
       return .succeeded
     case .tabNotFound:
       return .unavailable(Self.missingWorkspaceTab())
-    case .invalidContext:
+    case .created, .invalidContext:
       return failed(actionID, "Browser URL is invalid.", "invalid_browser_context")
     case .layoutRejected(let reason):
       return .unavailable(

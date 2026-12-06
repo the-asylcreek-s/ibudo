@@ -298,6 +298,15 @@ final class ForwardedGitRuntime {
       actionContext: context, selectedFile: target.path, opener: openingDiffPanes)
   }
 
+  func openDiffPaneAsync(_ context: ActionContextSnapshot, target: GitOpenDiffTarget) async
+    -> GitActionResult
+  {
+    guard let graph, isCurrent else { return .unavailable(ForwardedWorkspaceGraph.gitUnavailable) }
+    _ = graph.selectedSurface()
+    return await coordinator.openDiffPaneFromFocusedContextAsync(
+      actionContext: context, selectedFile: target.path, opener: openingDiffPanes)
+  }
+
   private func openPreview(
     _ repository: GitRepositoryID, sourcePaneID: PaneContentID, path: String,
     workspaceID: WorkspaceID, tabID: WorkspaceTabID

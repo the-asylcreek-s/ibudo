@@ -65,6 +65,35 @@ struct BrowserActionSwiftPMTests {
   }
 
   @Test
+  func openURLWaitsThroughTheAsyncHandlerWhenOneIsGiven() async throws {
+    let recorder = Recorder()
+    let handlers = BrowserActionHandlers(
+      openURL: { _, _ in .succeeded },
+      openURLAsync: { request, _ in
+        recorder.openURLRequests.append(request)
+        return .unavailable(ActionUnavailable(reason: "No stream.", diagnosticCode: "session_unavailable"))
+      })
+    let registry = try ActionRegistry.builtIns(browserActions: handlers)
+    let descriptor = try #require(registry.descriptor(for: "browser.open_url"))
+    let asyncHandler = try #require(descriptor.asyncHandler)
+    let request = ActionRequest(
+      id: "browser.open_url", payload: ["url": .string("example.com"), "profile_id": .string("work")])
+
+    let result = try await asyncHandler(request, ActionContextSnapshot(), .none) { $0() }
+
+    #expect(
+      result
+        == .unavailable(ActionUnavailable(reason: "No stream.", diagnosticCode: "session_unavailable")))
+    #expect(
+      recorder.openURLRequests == [
+        BrowserOpenURLActionRequest(
+          actionID: "browser.open_url", rawURL: "example.com",
+          profileID: try BrowserProfileID("work"))
+      ])
+    #expect(try ActionRegistry.builtIns(browserActions: Self.handlers()).descriptor(for: "browser.open_url")?.asyncHandler == nil)
+  }
+
+  @Test
   func paneActionsUseValidatedStableTargetsAndInjectedHandlers() {
     let recorder = Recorder()
     let handlers = Self.handlers(recorder: recorder)

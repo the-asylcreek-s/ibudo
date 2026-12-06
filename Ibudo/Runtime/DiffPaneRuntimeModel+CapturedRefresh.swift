@@ -42,6 +42,7 @@ extension DiffPaneRuntimeModel {
     guard updated.capturedSource != context.capturedSource else { return context }
     return DiffPaneContext(
       repoRoot: context.repoRoot,
+      repositoryID: context.repositoryID,
       sourceWorkspaceID: context.sourceWorkspaceID,
       sourceWorkspaceTabID: context.sourceWorkspaceTabID,
       sourcePaneContentID: context.sourcePaneContentID,

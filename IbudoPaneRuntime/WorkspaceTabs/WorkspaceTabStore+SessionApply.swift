@@ -102,6 +102,10 @@ extension PaneContentRecord {
         .replacingRendererRestoreState(live.rendererRestoreState)
     }
     if let live = previous.browserContext {
+      // The page is this Mac's own: a peer pointing the pane elsewhere must not move it.
+      browserContext?.currentURL = live.currentURL
+      browserContext?.title = live.title
+      browserContext?.lastCommittedURL = live.lastCommittedURL
       browserContext?.isLoading = live.isLoading
       browserContext?.estimatedProgress = live.estimatedProgress
       browserContext?.canGoBack = live.canGoBack

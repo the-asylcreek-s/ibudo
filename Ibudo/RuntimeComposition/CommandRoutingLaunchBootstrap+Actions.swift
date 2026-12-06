@@ -41,8 +41,7 @@ extension CommandRoutingLaunchBootstrap {
     let sshActions = makeSSHActions(
       inputs: inputs,
       foundation: foundation,
-      terminal: terminal,
-      workspaceTabStore: workspaceTabStore
+      terminal: terminal
     )
     return RuntimeLaunchEarlyActionHandlerAssembly(
       snippetActions: snippetActions,
@@ -53,8 +52,7 @@ extension CommandRoutingLaunchBootstrap {
   private static func makeSSHActions(
     inputs: RuntimeLaunchInputs,
     foundation: RuntimeLaunchFoundationAssembly,
-    terminal: TerminalRuntimeCompositionAssembly,
-    workspaceTabStore: @escaping RuntimeLaunchWorkspaceTabStoreLookup
+    terminal: TerminalRuntimeCompositionAssembly
   ) -> SSHActionHandlers {
     let importOpenSSHConfig = inputs.presentation.importOpenSSHConfig
     let profileActions =
@@ -84,7 +82,6 @@ extension CommandRoutingLaunchBootstrap {
     ).actionHandlers()
     let transfers = TransferActionRuntime(runtime: foundation.runtimeReference)
     return SSHActionHandlers(
-      resolveProfileIdentity: inputs.ssh.resolveProfileIdentity,
       importOpenSSHConfigAvailability: { _, context in
         RuntimeLaunchBootstrap.isMainWindowSSHImportContext(context)
           ? .available
@@ -137,26 +134,14 @@ extension CommandRoutingLaunchBootstrap {
       },
       profileActions: profileActions,
       secretInsertionActions: secretInsertionActions,
-      createPaneIdentity: { identity, context in
-        MainActor.assumeIsolated {
-          let result = createSSHPane(
-            identity: identity,
-            context: context,
-            foundation: foundation,
-            terminal: terminal,
-            workspaceTabStore: workspaceTabStore
-          )
-          if terminal.bootstrap.managedSSHRuntime == nil, case .created = result,
-            case .profile(let profileID, _, _) = identity
-          {
-            recordProfileLaunchAttempt(
-              profileID: profileID,
-              inputs: inputs.ssh
-            )
-            return .succeeded
-          }
-          return result
+      connectProfileAsync: { profileID, revision, context in
+        guard let runtime = foundation.runtimeReference.runtime else {
+          return .unavailable(
+            ActionUnavailable(
+              reason: "SSH runtime is not available.", diagnosticCode: "missing_ssh_runtime"))
         }
+        return await runtime.sshProfileConnector(refreshProfiles: inputs.ssh.refreshProfiles)
+          .connect(profileID: profileID, expectedRevision: revision, context: context)
       }
     )
   }
@@ -185,163 +170,6 @@ extension CommandRoutingLaunchBootstrap {
       terminal.registryAssembly.registry.canRetrySSHRemoteCapability(for: pane.id)
     else { return nil }
     return pane.id
-  }
-
-  private static func recordProfileLaunchAttempt(
-    profileID: UUID,
-    inputs: RuntimeLaunchInputs.SSH
-  ) {
-    let attemptedAt = inputs.launchAttemptClock()
-    inputs.launchAttemptScheduler {
-      let outcome: SSHProfileMutationOutcome<SSHProfileMutationAcknowledgement>
-      do {
-        outcome = try inputs.recordLaunchAttempt(profileID, attemptedAt)
-      } catch {
-        inputs.recordLaunchAttemptDiagnostic(
-          SSHProfileLaunchAttemptDiagnostic(
-            operation: "record_launch_attempt",
-            result: "failed",
-            failureCode: .persistenceUnavailable
-          ))
-        return
-      }
-      switch outcome {
-      case .succeeded:
-        runOnMainActor(inputs.refreshProfiles)
-      case .missing:
-        recordLaunchAttemptFailure(.missing, inputs: inputs)
-      case .stale:
-        recordLaunchAttemptFailure(.stale, inputs: inputs)
-      case .unavailable:
-        recordLaunchAttemptFailure(.unavailable, inputs: inputs)
-      case .failed(.persistenceUnavailable):
-        recordLaunchAttemptFailure(.persistenceUnavailable, inputs: inputs)
-      case .failed(.transactionFailed):
-        recordLaunchAttemptFailure(.transactionFailed, inputs: inputs)
-      }
-    }
-  }
-
-  private nonisolated static func recordLaunchAttemptFailure(
-    _ failureCode: SSHProfileLaunchAttemptFailureCode,
-    inputs: RuntimeLaunchInputs.SSH
-  ) {
-    inputs.recordLaunchAttemptDiagnostic(
-      SSHProfileLaunchAttemptDiagnostic(
-        operation: "record_launch_attempt",
-        result: "failed",
-        failureCode: failureCode
-      ))
-  }
-  private static func createSSHPane(
-    identity: SSHPaneLaunchIdentity,
-    context: ActionContextSnapshot,
-    foundation: RuntimeLaunchFoundationAssembly,
-    terminal: TerminalRuntimeCompositionAssembly,
-    workspaceTabStore: RuntimeLaunchWorkspaceTabStoreLookup
-  ) -> SSHPaneCreationResult {
-    let contextualStore = workspaceTabStore(context)
-    guard contextualStore != nil || (context.workspace == nil && context.workspaceTab == nil) else {
-      return .unavailable(
-        ActionUnavailable(
-          reason: "Workspace tab is no longer available.",
-          diagnosticCode: "missing_workspace_tab"
-        ))
-    }
-    let store = contextualStore ?? foundation.workspaceStore().selectedTabStore
-    let targetTabID = context.workspaceTab?.id ?? store.selectedTabID
-    let creation = SSHPaneCreationContext(
-      identity: identity,
-      actionContext: context,
-      store: store,
-      targetTabID: targetTabID,
-      foundation: foundation,
-      terminal: terminal
-    )
-    if let surface = foundation.surfaceRegistry.surface(for: targetTabID) {
-      return createSSHPane(
-        creation,
-        surface: surface
-      )
-    }
-    return createSSHPaneWithoutSurface(creation)
-  }
-  private static func createSSHPane(
-    _ creation: SSHPaneCreationContext,
-    surface: BonsplitWorkspaceTabSurface
-  ) -> SSHPaneCreationResult {
-    guard
-      let pane = creation.store.reserveSSHTerminalPaneContent(
-        launchIdentity: creation.identity,
-        in: creation.targetTabID
-      )
-    else {
-      return .unavailable(
-        ActionUnavailable(
-          reason: "Workspace tab is no longer available.",
-          diagnosticCode: "missing_workspace_tab"
-        ))
-    }
-    switch surface.performAppendPaneContent(pane) {
-    case .succeeded:
-      creation.terminal.bootstrap.prepare(pane, in: creation.targetTabID)
-      creation.foundation.persistenceSchedulingReference.coordinator?
-        .connectCreatedSSHPane(pane, tabID: creation.targetTabID)
-      _ = creation.foundation.runtimeReference.runtime?.focusPaneKeyboardOwner(
-        pane.id,
-        tabID: creation.targetTabID,
-        context: creation.actionContext,
-        reason: .paneFocusAction
-      )
-      return .created(pane.id)
-    case .unavailable(let reason):
-      return .unavailable(
-        ActionUnavailable(reason: "SSH pane is unavailable.", diagnosticCode: reason))
-    case .rejected(let reason):
-      return .unavailable(
-        ActionUnavailable(reason: "SSH pane layout was rejected.", diagnosticCode: reason))
-    }
-  }
-  private static func createSSHPaneWithoutSurface(
-    _ creation: SSHPaneCreationContext
-  ) -> SSHPaneCreationResult {
-    switch creation.store.createSSHTerminalPane(
-      launchIdentity: creation.identity,
-      in: creation.targetTabID
-    ) {
-    case .created(let paneContentID):
-      if let tab = creation.store.tabs.first(where: { $0.id == creation.targetTabID }),
-        let pane = tab.paneContents.first(where: { $0.id == paneContentID })
-      {
-        creation.terminal.bootstrap.prepare(pane, in: tab.id)
-        creation.foundation.persistenceSchedulingReference.coordinator?
-          .connectCreatedSSHPane(pane, tabID: tab.id)
-        _ = creation.foundation.runtimeReference.runtime?.focusPaneKeyboardOwner(
-          paneContentID,
-          tabID: creation.targetTabID,
-          context: creation.actionContext,
-          reason: .paneFocusAction
-        )
-      }
-      return .created(paneContentID)
-    case .tabNotFound:
-      return .unavailable(
-        ActionUnavailable(
-          reason: "Workspace tab is no longer available.",
-          diagnosticCode: "missing_workspace_tab"
-        ))
-    case .layoutRejected(let reason):
-      return .unavailable(
-        ActionUnavailable(reason: "SSH pane layout was rejected.", diagnosticCode: reason))
-    }
-  }
-  private struct SSHPaneCreationContext {
-    let identity: SSHPaneLaunchIdentity
-    let actionContext: ActionContextSnapshot
-    let store: WorkspaceTabStore
-    let targetTabID: WorkspaceTabID
-    let foundation: RuntimeLaunchFoundationAssembly
-    let terminal: TerminalRuntimeCompositionAssembly
   }
 }
 extension CommandRoutingLaunchBootstrap {
@@ -438,7 +266,7 @@ extension CommandRoutingLaunchBootstrap {
             livePaneContentIDs: liveBrowserPaneContentIDs(in: workspaceStore())
           )
       },
-      schedulePersistence: { persistence.coordinator?.scheduleDebouncedWrite(reason: $0) })
+      paneOpener: { runtimeReference.runtime?.browserPaneOpener() })
   }
 
   static func makeBrowserActions(
@@ -449,7 +277,7 @@ extension CommandRoutingLaunchBootstrap {
       PaneContentID, WorkspaceTabID, ActionContextSnapshot
     ) -> ActionDispatchResult,
     scheduleReconcile: @escaping @MainActor @Sendable () -> Void,
-    schedulePersistence: @escaping @MainActor @Sendable (String) -> Void
+    paneOpener: @escaping @MainActor @Sendable () -> BrowserPaneOpener?
   ) -> BrowserActionHandlers {
     let paneActions: @MainActor @Sendable () -> BrowserPaneRuntimeActions = {
       BrowserPaneRuntimeActions(
@@ -465,19 +293,20 @@ extension CommandRoutingLaunchBootstrap {
         },
         addressFocusRegistry: browser.addressFocusRegistry)
     }
+    let openActions: @MainActor @Sendable () -> BrowserOpenURLRuntimeActions = {
+      BrowserOpenURLRuntimeActions(
+        workspaceStore: workspaceStore(),
+        surfaceForTab: surfaceRegistry.surface(for:),
+        runtimeStore: browser.runtimeStore,
+        externalOpener: browser.externalURLOpener.open,
+        searchEngine: browser.searchEngine,
+        focusPane: { paneID, tabID, context in _ = focusPane(paneID, tabID, context) },
+        scheduleReconcile: scheduleReconcile,
+        paneOpener: paneOpener)
+    }
     return BrowserActionHandlers(
-      openURL: { request, context in
-        BrowserOpenURLRuntimeActions(
-          workspaceStore: workspaceStore(),
-          surfaceForTab: surfaceRegistry.surface(for:),
-          runtimeStore: browser.runtimeStore,
-          externalOpener: browser.externalURLOpener.open,
-          searchEngine: browser.searchEngine,
-          focusPane: { paneID, tabID, context in _ = focusPane(paneID, tabID, context) },
-          scheduleReconcile: scheduleReconcile,
-          scheduleSessionPersistence: schedulePersistence
-        ).openURL(request, context: context)
-      },
+      openURL: { request, context in openActions().openURL(request, context: context) },
+      openURLAsync: { request, context in await openActions().openURLAsync(request, context: context) },
       paneActionAvailability: { request, context in
         guard Thread.isMainThread else {
           return .unavailable(

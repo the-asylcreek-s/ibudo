@@ -360,18 +360,18 @@ extension RuntimeLaunchBootstrapTests {
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
 
+    runtime.standInSSHServer(profile: SSHProfileActionFixture.profile())
     let result = try await runtime.actionDispatcher.dispatchAsync(
       SSHProfileActionFixture.request(address: "prod"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
 
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "ssh.connect_profile")))
+    guard case .succeeded(let receipt) = result else { return XCTFail("\(result)") }
+    XCTAssertEqual(receipt.actionID, "ssh.connect_profile")
     let selectedTab = try XCTUnwrap(runtime.workspaceTabStore.selectedTab)
     let sshPane = try XCTUnwrap(selectedTab.paneContents.first { $0.kind == .sshTerminal })
     XCTAssertNil(sshPane.terminalContext)
     XCTAssertNotNil(sshPane.sshTerminalContext)
-    XCTAssertEqual(adapter.sshPrepareRequests.map(\.paneContentID), [sshPane.id])
-    XCTAssertNotNil(adapter.sshPrepareRequests.first?.ownedConnection)
     XCTAssertEqual(adapter.focusedPaneContentIDs.last, sshPane.id)
     XCTAssertEqual(surface.mappedTabCount, selectedTab.paneContents.count)
     let focusedPaneID = try XCTUnwrap(surface.controller.focusedPaneId)
@@ -379,7 +379,7 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(surface.placeholderItem(for: focusedTabID)?.id, sshPane.id)
   }
 
-  func testSSHProfileDispatchUsesContextTabWhenItIsNotSelected() async throws {
+  func testSSHProfileDispatchUsesContextTabAndLeavesFocusWhenItIsNotSelected() async throws {
     let adapter = RecordingRuntimeMetadataTerminalAdapter()
     let database = try Self.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(
@@ -403,25 +403,23 @@ extension RuntimeLaunchBootstrapTests {
     )
     XCTAssertEqual(store.selectTab(selectedTabID), .selected(selectedTabID))
 
+    runtime.standInSSHServer(profile: SSHProfileActionFixture.profile())
     let result = try await runtime.actionDispatcher.dispatchAsync(
       SSHProfileActionFixture.request(address: "prod"),
       context: targetContext
     )
 
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "ssh.connect_profile")))
+    guard case .succeeded(let receipt) = result else { return XCTFail("\(result)") }
+    XCTAssertEqual(receipt.actionID, "ssh.connect_profile")
     let selectedTab = try XCTUnwrap(store.tabs.first { $0.id == selectedTabID })
     let targetTab = try XCTUnwrap(store.tabs.first { $0.id == targetTabID })
     XCTAssertNil(selectedTab.paneContents.first { $0.kind == .sshTerminal })
     let sshPane = try XCTUnwrap(targetTab.paneContents.first { $0.kind == .sshTerminal })
-    XCTAssertEqual(adapter.sshPrepareRequests.map(\.paneContentID), [sshPane.id])
-    XCTAssertEqual(adapter.focusedPaneContentIDs.last, sshPane.id)
-    XCTAssertEqual(
-      runtime.actionContext(tabID: targetTabID, focusedWindowID: "window-1")?.keyboardOwnerPane?.id,
-      sshPane.id
-    )
+    XCTAssertNotEqual(adapter.focusedPaneContentIDs.last, sshPane.id)
+    XCTAssertEqual(store.selectedTabID, selectedTabID)
   }
 
-  func testSSHProfileDispatchCreatesAndPreparesWithoutRegisteredSurface() async throws {
+  func testSSHProfileDispatchCreatesWithoutRegisteredSurface() async throws {
     let adapter = RecordingRuntimeMetadataTerminalAdapter()
     let database = try Self.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(
@@ -442,17 +440,17 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertNotNil(projection.selectedBonsplitSurface())
     runtime.bonsplitWorkspaceTabSurfaceRegistry.unregisterMissing(activeTabIDs: [])
 
+    runtime.standInSSHServer(profile: SSHProfileActionFixture.profile())
     let result = try await runtime.actionDispatcher.dispatchAsync(
       SSHProfileActionFixture.request(address: "prod"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
 
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "ssh.connect_profile")))
+    guard case .succeeded(let receipt) = result else { return XCTFail("\(result)") }
+    XCTAssertEqual(receipt.actionID, "ssh.connect_profile")
     let selectedTab = try XCTUnwrap(runtime.workspaceTabStore.selectedTab)
     let sshPane = try XCTUnwrap(selectedTab.paneContents.first { $0.kind == .sshTerminal })
     XCTAssertNil(runtime.bonsplitWorkspaceTabSurfaceRegistry.surface(for: selectedTab.id))
-    XCTAssertEqual(adapter.sshPrepareRequests.map(\.paneContentID), [sshPane.id])
-    XCTAssertNotNil(adapter.sshPrepareRequests.first?.ownedConnection)
     XCTAssertEqual(adapter.focusedPaneContentIDs.last, sshPane.id)
     XCTAssertEqual(selectedTab.focusState.selectedPaneContentID, sshPane.id)
     XCTAssertEqual(
@@ -476,12 +474,16 @@ extension RuntimeLaunchBootstrapTests {
       terminalRuntimeAdapterFactory: { _, _, _ in adapter }
     )
 
+    runtime.standInSSHServer(profile: SSHProfileActionFixture.profile())
     let result = try await runtime.actionDispatcher.dispatchAsync(
       SSHProfileActionFixture.request(),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
 
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "ssh.connect_profile")))
+    guard case .succeeded(let receipt) = result else { return XCTFail("\(result)") }
+    XCTAssertEqual(receipt.actionID, "ssh.connect_profile")
+    let arrived = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .sshTerminal })
     XCTAssertEqual(adapter.sshPrepareRequests.map(\.paneContentID), ["pane-2"])
     XCTAssertEqual(runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-2")?.state, .failed)
     XCTAssertTrue(
@@ -506,12 +508,14 @@ extension RuntimeLaunchBootstrapTests {
   func testSSHProfileRuntimeAcceptanceUsesHostManagedSSHSeamAndRecordsExit() async throws {
     let (runtime, _, adapter, lines) = try Self.runtimeWithHostManagedSSHDebugHarness()
 
+    runtime.standInSSHServer(profile: SSHProfileActionFixture.profile(address: "127.0.0.1"))
     let result = try await runtime.actionDispatcher.dispatchAsync(
       SSHProfileActionFixture.request(address: "127.0.0.1"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
 
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "ssh.connect_profile")))
+    guard case .succeeded(let receipt) = result else { return XCTFail("\(result)") }
+    XCTAssertEqual(receipt.actionID, "ssh.connect_profile")
     let selectedTab = try XCTUnwrap(runtime.workspaceTabStore.selectedTab)
     let sshPane = try XCTUnwrap(selectedTab.paneContents.first { $0.kind == .sshTerminal })
     XCTAssertEqual(sshPane.kind, .sshTerminal)

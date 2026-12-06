@@ -19,6 +19,8 @@ public struct GitOpenDiffTarget: Equatable, Sendable {
 public struct GitActionHandlers: Sendable {
   public let openDiffPaneAvailability: ActionAvailabilityEvaluator
   public let openDiffPane: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
+  /// Set when the open can be awaited, so the palette restores focus only after the pane holds it.
+  public let openDiffPaneAsync: AsyncActionHandler?
   public let refreshAvailability: ActionAvailabilityEvaluator
   public let refresh: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   public let stageAllAvailability: ActionAvailabilityEvaluator
@@ -51,6 +53,9 @@ public struct GitActionHandlers: Sendable {
     openDiffPane:
       @escaping @MainActor @Sendable (RepoActionContext, GitOpenDiffTarget, ActionContextSnapshot) ->
       GitActionResult,
+    openDiffPaneAsync:
+      (@MainActor @Sendable (RepoActionContext, GitOpenDiffTarget, ActionContextSnapshot) async ->
+        GitActionResult)? = nil,
     refreshAvailability: @escaping ActionAvailabilityEvaluator = Self.resolvedRepoAvailability,
     refresh:
       @escaping @MainActor @Sendable (RepoActionContext, ActionContextSnapshot) ->
@@ -118,6 +123,9 @@ public struct GitActionHandlers: Sendable {
   ) {
     self.openDiffPaneAvailability = openDiffPaneAvailability
     self.openDiffPane = Self.openDiffPaneAction(openDiffPaneAvailability, openDiffPane)
+    self.openDiffPaneAsync = openDiffPaneAsync.map {
+      Self.openDiffPaneAsyncAction(openDiffPaneAvailability, $0)
+    }
     self.refreshAvailability = refreshAvailability
     self.refresh = Self.repositoryAction(refreshAvailability, refresh)
     self.stageAllAvailability = stageAllAvailability
@@ -234,24 +242,38 @@ public struct GitActionHandlers: Sendable {
     )
   }
 
+  private static func openDiffTarget(_ request: ActionRequest) -> PayloadResolution<GitOpenDiffTarget> {
+    var path: String?
+    if request.payload["path"] != nil {
+      guard let value = stringPayload("path", in: request) else { return .invalid(missingGitPath()) }
+      path = value
+    }
+    return .valid(GitOpenDiffTarget(path: path))
+  }
+
   private static func openDiffPaneAction(
     _ availability: @escaping ActionAvailabilityEvaluator,
     _ operation:
       @escaping @MainActor @Sendable (RepoActionContext, GitOpenDiffTarget, ActionContextSnapshot) ->
       GitActionResult
   ) -> @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult {
-    action(
-      availability,
-      payload: { request -> PayloadResolution<GitOpenDiffTarget> in
-        var path: String?
-        if request.payload["path"] != nil {
-          guard let value = stringPayload("path", in: request) else { return .invalid(missingGitPath()) }
-          path = value
-        }
-        return .valid(GitOpenDiffTarget(path: path))
-      },
-      operation: operation
-    )
+    action(availability, payload: openDiffTarget, operation: operation)
+  }
+
+  private static func openDiffPaneAsyncAction(
+    _ availability: @escaping ActionAvailabilityEvaluator,
+    _ operation:
+      @escaping @MainActor @Sendable (RepoActionContext, GitOpenDiffTarget, ActionContextSnapshot) async ->
+      GitActionResult
+  ) -> AsyncActionHandler {
+    { request, context, _, _ in
+      if let result = unavailableResult(availability(request, context)) { return result }
+      guard let repo = context.repo else { return .unavailable(missingResolvedRepo()) }
+      switch openDiffTarget(request) {
+      case .invalid(let unavailable): return .unavailable(unavailable)
+      case .valid(let target): return dispatch(request.id, await operation(repo, target, context))
+      }
+    }
   }
 
   private static func folderAction(

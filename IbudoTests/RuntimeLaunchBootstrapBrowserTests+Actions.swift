@@ -437,7 +437,7 @@ extension RuntimeLaunchBootstrapBrowserTests {
       searchEngine: .default,
       focusPane: { _, _, _ in },
       scheduleReconcile: {},
-      scheduleSessionPersistence: { _ in })
+      paneOpener: { nil })
     _ = openURLActions.openURL(
       BrowserOpenURLActionRequest(
         actionID: "browser.open_url",
@@ -743,9 +743,9 @@ extension RuntimeLaunchBootstrapBrowserTests {
     )
   }
 
-  func testBrowserPaneActionMissingHandleDoesNotPrepareRuntime() throws {
+  func testBrowserPaneActionMissingHandleDoesNotPrepareRuntime() async throws {
     let runtime = try Self.runtime()
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchBrowserOpen(
       ActionRequest(id: "browser.open_url"),
       context: runtime.currentActionContext()
     )
@@ -881,11 +881,15 @@ extension RuntimeLaunchBootstrapBrowserTests {
     XCTAssertEqual(refreshCount, 4)
   }
 
+  /// A focused browser pane with a rendered handle, as the server's row would add it.
   func prepareBrowserPane(in runtime: IbudoRuntime) throws -> PaneContentRecord {
-    _ = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "browser.open_url", payload: ["url": .string("example.com")]),
-      context: runtime.currentActionContext()
-    )
+    let tabID = runtime.workspaceTabStore.selectedTabID
+    guard
+      case .created(let created) = runtime.workspaceTabStore.createBrowserPane(
+        context: BrowserPaneContext(currentURL: URL(string: "https://example.com")), in: tabID)
+    else { throw CancellationError() }
+    _ = runtime.focusPaneKeyboardOwner(
+      created, tabID: tabID, context: runtime.currentActionContext(), reason: .paneFocusAction)
     let pane = try XCTUnwrap(runtime.browserPanes().first)
     _ = runtime.browserPaneContentRenderer()(
       PaneContentRenderRequest(

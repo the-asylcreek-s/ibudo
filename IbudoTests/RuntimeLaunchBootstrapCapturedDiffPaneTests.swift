@@ -505,6 +505,28 @@ final class RuntimeLaunchBootstrapCapturedDiffPaneTests: XCTestCase {
     )
   }
 
+  func testRenumberedDescriptorKeepsTheRepositoryIdentity() throws {
+    let harness = DiffPaneRuntimeHarness()
+    let objectID = try GitObjectID("dddddddddddddddddddddddddddddddddddddddd")
+    let repository = GitRepositoryID(root: "/captured/repo", endpoint: .ssh(.testProfile(address: "remote")))
+    let model = harness.makeModel(
+      repoRoot: repository.root, repositoryID: repository,
+      capturedSource: .stash(ref: "stash@{3}", objectID: objectID))
+    defer {
+      model.cancel()
+      harness.cancelAll()
+    }
+    let renumbered = DiffPaneContext(
+      repoRoot: repository.root, repositoryID: repository,
+      sourceWorkspaceID: "workspace", sourceWorkspaceTabID: "tab", sourcePaneContentID: "terminal",
+      capturedSource: .stash(ref: "stash@{1}", objectID: objectID))
+
+    let next = model.contextWithUpdatedCapturedDescriptor(from: renumbered)
+
+    XCTAssertEqual(next.capturedSource, .stash(ref: "stash@{1}", objectID: objectID))
+    XCTAssertEqual(next.repositoryID, repository)
+  }
+
   func testSuccessfulStashAbsenceRetainsLastSafeAndRetriesFromCurrentProjection() async throws {
     let harness = DiffPaneRuntimeHarness()
     let objectID = try GitObjectID("eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee")

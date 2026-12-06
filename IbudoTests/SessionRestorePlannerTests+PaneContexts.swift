@@ -165,11 +165,9 @@ extension SessionRestorePlannerTests {
     XCTAssertEqual(pane.kind, .browser)
     XCTAssertEqual(pane.browserContext?.currentURL?.absoluteString, "https://example.com/docs")
     XCTAssertEqual(pane.browserContext?.profileID.rawValue, "work")
-    XCTAssertEqual(pane.browserContext?.title, "Example Docs")
-    XCTAssertEqual(
-      pane.browserContext?.lastCommittedURL?.absoluteString,
-      "https://example.com/home"
-    )
+    // Rows written before the page became per-Mac still carry these; they are ignored.
+    XCTAssertNil(pane.browserContext?.title)
+    XCTAssertNil(pane.browserContext?.lastCommittedURL)
     XCTAssertNil(pane.terminalContext)
     XCTAssertNil(pane.sshTerminalContext)
     XCTAssertNil(pane.filePreviewContext)
@@ -426,7 +424,6 @@ extension SessionRestorePlannerTests {
         browserContext: [
           "currentURL": "example.com/docs",
           "profileID": "default",
-          "lastCommittedURL": "example.com/home",
         ]
       )
     ]
@@ -436,10 +433,6 @@ extension SessionRestorePlannerTests {
     let pane = try XCTUnwrap(restoredWorkspace(plan).tabs[0].paneContents.first)
     XCTAssertEqual(pane.kind, .browser)
     XCTAssertEqual(pane.browserContext?.currentURL?.absoluteString, "https://example.com/docs")
-    XCTAssertEqual(
-      pane.browserContext?.lastCommittedURL?.absoluteString,
-      "https://example.com/home"
-    )
     XCTAssertNil(pane.browserContext?.lastError)
   }
 
@@ -473,53 +466,6 @@ extension SessionRestorePlannerTests {
     XCTAssertEqual(pane.browserContext?.lastError?.code, "malformed_browser_context")
     XCTAssertTrue(plan.warnings.contains { $0.code == "malformed_browser_context" })
     XCTAssertFalse(plan.warnings.contains { $0.code == "missing_browser_context" })
-  }
-
-  func testPlannerOmitsUnsafeRestoredBrowserLastCommittedURLs() throws {
-    let planner = SessionRestorePlanner(defaultTerminalCWD: "/Users/example")
-    let tabID = WorkspaceTabID("tab-a")
-    let unsafePaneID = PaneContentID("pane-unsafe-browser")
-    let overlongPaneID = PaneContentID("pane-overlong-browser")
-    let overlongURL = "https://example.com/" + String(repeating: "a", count: 2_100)
-    var rows = try SessionRestoreFixture.rows(
-      tabs: [SessionRestoreFixture.tabPayload(id: tabID, focusedPaneID: unsafePaneID)],
-      panes: [],
-      layouts: [
-        SessionRestoreFixture.layoutPayload(
-          tabID: tabID,
-          paneIDs: [unsafePaneID, overlongPaneID],
-          slotIDs: ["slot-unsafe-browser", "slot-overlong-browser"]
-        )
-      ]
-    )
-    rows.paneTabs = [
-      try rawBrowserPaneRow(
-        id: unsafePaneID,
-        tabID: tabID,
-        browserContext: [
-          "currentURL": "https://example.com/docs",
-          "profileID": "default",
-          "lastCommittedURL": "javascript:alert(1)",
-        ]
-      ),
-      try rawBrowserPaneRow(
-        id: overlongPaneID,
-        tabID: tabID,
-        browserContext: [
-          "currentURL": "https://example.com/docs",
-          "profileID": "default",
-          "lastCommittedURL": overlongURL,
-        ]
-      ),
-    ]
-
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
-
-    let panes = try restoredWorkspace(plan).tabs[0].paneContents
-    XCTAssertEqual(panes.count, 2)
-    XCTAssertTrue(panes.allSatisfy { $0.kind == .browser })
-    XCTAssertTrue(panes.allSatisfy { $0.browserContext?.lastCommittedURL == nil })
-    XCTAssertTrue(panes.allSatisfy { $0.browserContext?.lastError == nil })
   }
 
   func testPlannerKeepsOverlongBrowserCurrentURLAsRecoverableFailure() throws {
@@ -567,7 +513,7 @@ extension SessionRestorePlannerTests {
     let overlongURL = try XCTUnwrap(
       URL(string: "https://example.com/" + String(repeating: "a", count: 2_048)))
     payload.browserContext = SessionBrowserPaneContextPayloadV1(
-      currentURL: overlongURL, profileID: "default", title: nil, lastCommittedURL: nil)
+      currentURL: overlongURL, profileID: "default")
     XCTAssertEqual(payload.browserContext?.droppedCurrentURL, true)
 
     let rows = try SessionRestoreFixture.rows(

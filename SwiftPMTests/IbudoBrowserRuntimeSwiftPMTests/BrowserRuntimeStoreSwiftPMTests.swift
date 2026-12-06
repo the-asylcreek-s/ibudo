@@ -212,6 +212,76 @@ struct BrowserRuntimeStoreSwiftPMTests {
   }
 
   @Test
+  func urlDidCommitFiresOncePerCommittedPage() throws {
+    let factory = FakeBrowserWebViewFactory()
+    var committed: [URL] = []
+    let store = BrowserRuntimeStore(
+      webViewFactory: factory,
+      profileDataStoreProvider: BrowserProfileDataStoreProvider(),
+      urlDidCommit: { _, url in committed.append(url) }
+    )
+    let start = try #require(URL(string: "https://example.com/start"))
+    let next = try #require(URL(string: "https://example.com/next"))
+    let handle = try #require(
+      store.prepareHandle(
+        BrowserRuntimeRequest(
+          paneContentID: PaneContentID("browser-pane"), context: BrowserPaneContext(currentURL: start))
+      ).handle
+    )
+    let webView = try #require(factory.createdWebViews.first)
+    func emit(_ url: URL, committed: Bool, loading: Bool = true, progress: Double = 0.5) {
+      webView.emitMetadata(
+        url: url, title: "Title", isLoading: loading, estimatedProgress: progress,
+        canGoBack: false, canGoForward: false, committed: committed,
+        generation: handle.navigationGeneration)
+    }
+
+    // Progress, title and loading ticks are not commits.
+    emit(next, committed: false)
+    emit(next, committed: false, progress: 0.9)
+    emit(next, committed: false, loading: false, progress: 1)
+    #expect(committed.isEmpty)
+
+    // The page the handle loaded counts as reported.
+    emit(start, committed: true)
+    #expect(committed.isEmpty)
+
+    emit(next, committed: true)
+    emit(next, committed: true, loading: false, progress: 1)
+    #expect(committed == [next])
+
+    emit(start, committed: true)
+    #expect(committed == [next, start])
+  }
+
+  @Test
+  func theFirstPageOfAHandleThatLoadsAnUnreportedPageIsReported() throws {
+    let factory = FakeBrowserWebViewFactory()
+    var committed: [URL] = []
+    let store = BrowserRuntimeStore(
+      webViewFactory: factory,
+      profileDataStoreProvider: BrowserProfileDataStoreProvider(),
+      urlDidCommit: { _, url in committed.append(url) }
+    )
+    let typed = try #require(URL(string: "https://example.com/typed"))
+    let handle = try #require(
+      store.prepareHandle(
+        BrowserRuntimeRequest(
+          paneContentID: PaneContentID("browser-pane"), context: BrowserPaneContext(currentURL: typed))
+      ).handle
+    )
+    handle.forgetReportedURL()
+    let webView = try #require(factory.createdWebViews.first)
+
+    webView.emitMetadata(
+      url: typed, title: "Title", isLoading: false, estimatedProgress: 1,
+      canGoBack: false, canGoForward: false, committed: true,
+      generation: handle.navigationGeneration)
+
+    #expect(committed == [typed])
+  }
+
+  @Test
   func navigationSnapshotAdvancesCoherentlyAndRejectsStaleMetadata() throws {
     let factory = FakeBrowserWebViewFactory()
     let store = BrowserRuntimeStore(

@@ -117,17 +117,22 @@ extension PaneActionHandlers {
       newTerminalAvailability: focusedAvailability(runtime),
       newTerminal: creationHandler(
         runtime, "terminal.new_pane", .sameSlot, span: "pane.operation.new_terminal"),
-      newTerminalAsync: creationAsyncHandler(runtime, "terminal.new_pane", .sameSlot),
+      newTerminalAsync: creationAsyncHandler(
+        runtime, "terminal.new_pane", .sameSlot, span: "pane.operation.new_terminal"),
       splitRightAvailability: focusedAvailability(runtime),
       splitRight: creationHandler(
         runtime, "pane.split_right", .splitRight, span: "pane.operation.split_right",
         direction: "right"),
-      splitRightAsync: creationAsyncHandler(runtime, "pane.split_right", .splitRight),
+      splitRightAsync: creationAsyncHandler(
+        runtime, "pane.split_right", .splitRight, span: "pane.operation.split_right",
+        direction: "right"),
       splitDownAvailability: focusedAvailability(runtime),
       splitDown: creationHandler(
         runtime, "pane.split_down", .splitBelow, span: "pane.operation.split_down",
         direction: "down"),
-      splitDownAsync: creationAsyncHandler(runtime, "pane.split_down", .splitBelow),
+      splitDownAsync: creationAsyncHandler(
+        runtime, "pane.split_down", .splitBelow, span: "pane.operation.split_down",
+        direction: "down"),
       closeAvailability: closeAvailability(runtime),
       close: closeHandler(),
       closeAsync: closeAsyncHandler(runtime),
@@ -336,16 +341,21 @@ extension PaneActionHandlers {
 
   /// The async handler of a creation action: it answers once the pane is in the store, or refused.
   private static func creationAsyncHandler(
-    _ runtime: PaneActionRuntimeContext, _ actionID: ActionID, _ placement: PaneCreatePlacement
+    _ runtime: PaneActionRuntimeContext, _ actionID: ActionID, _ placement: PaneCreatePlacement,
+    span: String, direction: String? = nil
   ) -> AsyncActionHandler {
     { request, context, _, _ in
       let runtime = runtime.scoped(to: context)
       let store = runtime.store()
-      return await createPane(
-        actionID: actionID, placement: placement,
-        target: PaneActionTarget.resolve(request: request, context: context, store: store),
-        context: context, store: store, creation: runtime.creation,
-        claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus)
+      let target = PaneActionTarget.resolve(request: request, context: context, store: store)
+      let result = await createPane(
+        actionID: actionID, placement: placement, target: target, context: context, store: store,
+        creation: runtime.creation, claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus)
+      return tracePaneOperation(
+        runtimeTraceRecorder: runtime.runtimeTraceRecorder, spanName: span, actionID: request.id,
+        context: context, target: target, store: store,
+        additionalAttributes: direction.map { ["pane.direction": .string($0)] } ?? [:]
+      ) { result }
     }
   }
 

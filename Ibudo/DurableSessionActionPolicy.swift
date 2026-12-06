@@ -26,7 +26,6 @@ struct DurableSessionActionPolicy {
     "pane.focus_right",
     "pane.focus_up",
     "pane.focus_down",
-    "ssh.connect_profile",
   ]
 
   func contains(_ actionID: ActionID) -> Bool {

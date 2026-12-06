@@ -47,6 +47,12 @@ struct SessionViewState: Codable {
     var renderer: DiffPaneRendererRestoreState
   }
 
+  /// This Mac's page in a browser pane. The shared row holds the page it was last pointed at.
+  struct Browser: Codable {
+    var tabID: String
+    var url: URL
+  }
+
   var version = 1
   var windows: [String: Window] = [:]
   var workspaces: [String: Workspace] = [:]
@@ -54,9 +60,10 @@ struct SessionViewState: Codable {
   var layouts: [String: Layout] = [:]
   var previews: [String: Preview] = [:]
   var diffPanes: [String: DiffPane] = [:]
+  var browsers: [String: Browser] = [:]
 
   private enum CodingKeys: String, CodingKey {
-    case version, windows, workspaces, tabs, layouts, previews
+    case version, windows, workspaces, tabs, layouts, previews, browsers
     case diffPanes = "diff"
   }
 
@@ -78,6 +85,7 @@ extension SessionViewState {
     diffPanes =
       try container.decodeIfPresent([String: DiffPane].self, forKey: .diffPanes)
       ?? decoder.container(keyedBy: LegacyCodingKeys.self).decode([String: DiffPane].self, forKey: .changes)
+    browsers = try container.decodeIfPresent([String: Browser].self, forKey: .browsers) ?? [:]
   }
 }
 
@@ -148,16 +156,20 @@ enum SessionViewStateRows {
           displayMode: context.displayMode, fileRail: context.fileRailState,
           renderer: context.rendererRestoreState)
       }
+      if case .browser(.restored(let context)) = pane.context, let url = context.currentURL {
+        result.browsers[pane.id.rawValue] = SessionViewState.Browser(
+          tabID: pane.workspaceTabID.rawValue, url: url)
+      }
     }
     return result
   }
 
   static func stripped(
     _ rows: SessionRowSnapshot, terminalDirectories: [PaneContentID: String]? = nil,
-    stripsProgramMetadata: Bool = false
+    browserURLs: [PaneContentID: String]? = nil, stripsProgramMetadata: Bool = false
   ) throws -> SessionRowSnapshot {
     try applying(
-      nil, to: rows, terminalDirectories: terminalDirectories,
+      nil, to: rows, terminalDirectories: terminalDirectories, browserURLs: browserURLs,
       stripsProgramMetadata: stripsProgramMetadata)
   }
 
@@ -175,6 +187,16 @@ enum SessionViewStateRows {
       directories[PaneContentID(row.id)] = context?["reportedCWD"] as? String
     }
     return directories
+  }
+
+  static func browserURLs(in rows: SessionRowSnapshot) -> [PaneContentID: String] {
+    var urls: [PaneContentID: String] = [:]
+    for row in rows.paneTabs where row.kind == PaneKind.browser.rawValue {
+      let payload = (try? JSONSerialization.jsonObject(with: Data(row.payload.utf8))) as? JSON
+      let context = payload?["browserContext"] as? JSON
+      urls[PaneContentID(row.id)] = context?["currentURL"] as? String
+    }
+    return urls
   }
 
   static func paneTitles(in rows: SessionRowSnapshot) -> [PaneContentID: String] {
@@ -197,12 +219,13 @@ enum SessionViewStateRows {
 
   static func sharedContent(
     _ rows: SessionRowSnapshot, terminalDirectories: [PaneContentID: String]? = nil,
+    browserURLs: [PaneContentID: String]? = nil,
     paneTitles: [PaneContentID: String]? = nil, workspaceTabTitles: [WorkspaceTabID: String]? = nil,
     stripsProgramMetadata: Bool = false
   ) throws -> SessionRowSnapshot {
     var result = try applying(
       nil, to: rows.withUpdatedAt(.distantPast), comparing: true,
-      terminalDirectories: terminalDirectories, paneTitles: paneTitles,
+      terminalDirectories: terminalDirectories, browserURLs: browserURLs, paneTitles: paneTitles,
       workspaceTabTitles: workspaceTabTitles, stripsProgramMetadata: stripsProgramMetadata)
     result.windows.sort { $0.id < $1.id }
     result.workspaces.sort { $0.id < $1.id }
@@ -215,6 +238,7 @@ enum SessionViewStateRows {
   private static func applying(
     _ state: SessionViewState?, to rows: SessionRowSnapshot, comparing: Bool = false,
     terminalDirectories: [PaneContentID: String]? = nil,
+    browserURLs: [PaneContentID: String]? = nil,
     paneTitles: [PaneContentID: String]? = nil, workspaceTabTitles: [WorkspaceTabID: String]? = nil,
     stripsProgramMetadata: Bool = false
   ) throws -> SessionRowSnapshot {
@@ -337,6 +361,16 @@ enum SessionViewStateRows {
           preview["scroll"] = try fragment(view?.scroll ?? FilePreviewScrollPosition())
           preview["selection"] = try view?.selection.map(fragment)
           json["filePreviewContext"] = preview
+        }
+        if var browser = json["browserContext"] as? JSON {
+          // A row from the server holds the shared page; this Mac's own replaces it at load.
+          if let view = state?.browsers[row.id], view.tabID == row.workspaceTabID,
+            row.kind == PaneKind.browser.rawValue
+          {
+            browser["currentURL"] = view.url.absoluteString
+          }
+          if let browserURLs { browser["currentURL"] = browserURLs[PaneContentID(row.id)] }
+          json["browserContext"] = browser
         }
         // Rows saved before IBD-361 keep the old key until the next capture rewrites them.
         let diffContextKey =

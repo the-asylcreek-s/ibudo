@@ -32,7 +32,10 @@ const (
 	paneCreatePlacementBelow = "splitBelow"
 )
 
-var defaultPaneTitle = regexp.MustCompile(`^(?:Terminal|Preview|Diff) (\d+)$`)
+var defaultPaneTitle = regexp.MustCompile(`^(?:Terminal|Preview|Browser|Diff) (\d+)$`)
+
+// paneTitlePrefix is the default title's prefix of each kind pane.create makes.
+var paneTitlePrefix = map[string]string{"terminal": "Terminal ", "filePreview": "Preview ", "browser": "Browser "}
 
 type paneCreateArguments struct {
 	WorkspaceTabID string              `json:"workspaceTabID"`
@@ -40,6 +43,15 @@ type paneCreateArguments struct {
 	Placement      string              `json:"placement"`
 	Kind           string              `json:"kind"`
 	Location       *paneCreateLocation `json:"location"`
+	Browser        *paneCreateBrowser  `json:"browser"`
+	// ssh is set by ssh.connect_profile only. The wire pane.create refuses an
+	// sshTerminal kind.
+	ssh *sshPaneSpec
+}
+
+type sshPaneSpec struct {
+	title   string
+	context map[string]any
 }
 
 type paneCreateLocation struct {
@@ -106,6 +118,10 @@ func createPane(ctx context.Context, h *hostServices, tx *sql.Tx, args *paneCrea
 			"location": location, "mode": "automatic",
 			"scroll": map[string]int{"column": 0, "line": 0, "verticalOffset": 0},
 		}
+	case "browser":
+		contextKey, paneContext = "browserContext", browserPaneContext(args.Browser)
+	case "sshTerminal":
+		contextKey, paneContext = "sshTerminalContext", args.ssh.context
 	}
 
 	paneID, err := newSessionID()
@@ -133,16 +149,16 @@ func createPane(ctx context.Context, h *hostServices, tx *sql.Tx, args *paneCrea
 	if err != nil {
 		return nil, sessionRefusal("invalid_layout")
 	}
-	title := "Terminal "
-	if args.Kind == "filePreview" {
-		title = "Preview "
+	title := paneTitlePrefix[args.Kind] + strconv.Itoa(nextPaneNumber(panes))
+	if args.Kind == "sshTerminal" {
+		title = args.ssh.title
 	}
 	return writeNewPane(ctx, tx, args, panes, layout, layoutVersion, paneID, slotID, title, contextKey, paneContext, now)
 }
 
 // writeNewPane stores a pane the layout already holds: its row, the siblings
-// whose position changed and the tab's layout row. title is the default title's
-// prefix, as "Terminal ".
+// whose position changed and the tab's layout row. title is the pane's default
+// title.
 func writeNewPane(ctx context.Context, tx *sql.Tx, args *paneCreateArguments, panes []sessionPaneTab,
 	layout *layoutPayload, layoutVersion int, paneID, slotID, title, contextKey string, paneContext any, now time.Time) (*sessionEffect, error) {
 	state := &layout.LayoutState
@@ -155,7 +171,7 @@ func writeNewPane(ctx context.Context, tx *sql.Tx, args *paneCreateArguments, pa
 		return nil, sessionRefusal("invalid_layout")
 	}
 	order := layoutPaneOrder(state, panes)
-	payload, err := encodePanePayload(args, paneID, title+strconv.Itoa(nextPaneNumber(panes)), contextKey, paneContext)
+	payload, err := encodePanePayload(args, paneID, title, contextKey, paneContext)
 	if err != nil {
 		return nil, sessionRefusal("internal_error")
 	}
@@ -219,13 +235,23 @@ func sourcePaneIndex(ctx context.Context, tx *sql.Tx, panes []sessionPaneTab, so
 	return 0, sessionRefusal("source_pane_not_found")
 }
 
-func (a *paneCreateArguments) check() error {
+// checkPlacement checks the tab, the source and where the new pane goes.
+func (a *paneCreateArguments) checkPlacement() error {
 	if a == nil || a.WorkspaceTabID == "" || a.SourcePaneID == "" {
 		return sessionRefusal("invalid_request")
 	}
 	switch a.Placement {
 	case paneCreatePlacementSame, paneCreatePlacementRight, paneCreatePlacementBelow:
-	default:
+		return nil
+	}
+	return sessionRefusal("invalid_request")
+}
+
+func (a *paneCreateArguments) check() error {
+	if err := a.checkPlacement(); err != nil {
+		return err
+	}
+	if a.Browser != nil && a.Kind != "browser" {
 		return sessionRefusal("invalid_request")
 	}
 	switch a.Kind {
@@ -238,6 +264,11 @@ func (a *paneCreateArguments) check() error {
 		if l == nil || (l.SSHPaneID != "" && l.RootPath == "") || (l.SSHPaneID == "" && l.SourceName != "") {
 			return sessionRefusal("invalid_request")
 		}
+	case "browser":
+		if a.Location != nil {
+			return sessionRefusal("invalid_request")
+		}
+		return a.Browser.check()
 	case "":
 		return sessionRefusal("invalid_request")
 	default:
