@@ -11,13 +11,31 @@ enum StorageTestFixture {
   }
 
   static func temporaryDatabaseURL() -> URL {
-    FileManager.default.temporaryDirectory
-      .appendingPathComponent(UUID().uuidString)
-      .appendingPathExtension("sqlite")
+    processDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension("sqlite")
   }
 
   static func temporaryDirectoryURL() -> URL {
-    FileManager.default.temporaryDirectory
-      .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    processDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
   }
+
+  private static let directoryPrefix = "ibudo-storage-fixtures-"
+
+  // One directory per test process, removed when the process exits. A crashed run
+  // cannot remove its own, so the first use also removes directories of dead processes.
+  private static let processDirectory: URL = {
+    let fileManager = FileManager.default
+    let temporary = fileManager.temporaryDirectory
+    for name in (try? fileManager.contentsOfDirectory(atPath: temporary.path)) ?? []
+    where name.hasPrefix(directoryPrefix) {
+      guard let pid = pid_t(name.dropFirst(directoryPrefix.count)), pid > 0,
+        kill(pid, 0) != 0, errno == ESRCH
+      else { continue }
+      try? fileManager.removeItem(at: temporary.appendingPathComponent(name))
+    }
+    let directory = temporary.appendingPathComponent(
+      "\(directoryPrefix)\(getpid())", isDirectory: true)
+    try? fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+    atexit { try? FileManager.default.removeItem(at: StorageTestFixture.processDirectory) }
+    return directory
+  }()
 }

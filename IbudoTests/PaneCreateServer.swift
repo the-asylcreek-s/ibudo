@@ -30,9 +30,19 @@ final class PaneCreateServer {
     let context: DiffPaneContext
   }
 
+  struct BrowserCommand: Equatable {
+    let tabID: String
+    let sourcePaneID: String
+    let placement: String
+    let kind: String
+    let url: String
+    let profileID: String
+  }
+
   let commands = ServerSessionCommands()
   private(set) var received: [Command] = []
   private(set) var diffReceived: [DiffCommand] = []
+  private(set) var browserReceived: [BrowserCommand] = []
   /// Refuses every command with this code.
   var refusal: String?
   /// False answers without adding the pane, as a stream that is slow to deliver it.
@@ -86,8 +96,16 @@ final class PaneCreateServer {
       await handleSSHConnect(id: id, commandID: commandID, arguments: arguments)
       return
     }
+    if payload["operation"] as? String == "ssh.reconnect" {
+      await handleSSHReconnect(id: id, commandID: commandID, arguments: arguments)
+      return
+    }
     guard payload["operation"] as? String == "pane.create" else { return }
     let kind = arguments["kind"] as? String ?? ""
+    if kind == "browser" {
+      handleBrowser(id: id, commandID: commandID, arguments: arguments)
+      return
+    }
     let location = arguments["location"] as? [String: Any] ?? [:]
     guard kind == "terminal" || !location.isEmpty else { return }
     let command = Command(
@@ -171,6 +189,62 @@ final class PaneCreateServer {
     return (paneID.rawValue, "created")
   }
 
+  private func handleBrowser(id: String, commandID: String, arguments: [String: Any]) {
+    guard let browser = arguments["browser"] as? [String: Any] else { return }
+    let command = BrowserCommand(
+      tabID: arguments["workspaceTabID"] as? String ?? "",
+      sourcePaneID: arguments["sourcePaneID"] as? String ?? "",
+      placement: arguments["placement"] as? String ?? "",
+      kind: arguments["kind"] as? String ?? "",
+      url: browser["url"] as? String ?? "",
+      profileID: browser["profileID"] as? String ?? "")
+    browserReceived.append(command)
+    let answer: @MainActor () -> Void = { [weak self] in
+      guard let self else { return }
+      let reply: [String: Any]
+      if let refusal {
+        reply = ["error": ["code": refusal, "message": "refused"]]
+      } else if let paneID = createBrowser(command) {
+        arrived()
+        reply = [
+          "result": [
+            "commandId": commandID,
+            "sequence": received.count + diffReceived.count + browserReceived.count,
+            "created": ["paneID": paneID, "slotID": "slot", "outcome": "created"],
+          ]
+        ]
+      } else {
+        reply = ["error": ["code": "invalid_request", "message": "refused"]]
+      }
+      if let data = try? JSONSerialization.data(withJSONObject: ["service": reply]) {
+        _ = routes.deliver(id, data)
+      }
+    }
+    if holdsReplies {
+      held.append(answer)
+      return
+    }
+    answer()
+  }
+
+  private func createBrowser(_ command: BrowserCommand) -> String? {
+    let tabID = WorkspaceTabID(command.tabID)
+    guard let owner = store()?.workspace(containingTabID: tabID),
+      let profileID = try? BrowserProfileID(command.profileID)
+    else { return nil }
+    guard deliversPane else {
+      created += 1
+      return "undelivered-\(created)"
+    }
+    // A stream batch changes neither selection nor focus; only the opener does.
+    let restoreFocus = keepFocus(in: owner.tabStore, tabID: tabID)
+    defer { restoreFocus() }
+    let context = BrowserPaneContext(currentURL: URL(string: command.url), profileID: profileID)
+    guard case .created(let paneID) = owner.tabStore.createBrowserPane(context: context, in: tabID)
+    else { return nil }
+    return paneID.rawValue
+  }
+
   /// Answers the commands held back, in order.
   func releaseReplies() {
     holdsReplies = false
@@ -207,7 +281,11 @@ final class PaneCreateServer {
   var sshProfile: SSHProfile?
 
   /// Runs after the pane is made, as the server starts the connection before it answers.
-  var onSSHConnect: (@MainActor (PaneContentID) async -> Void)?
+  var onSSHConnect: (@MainActor (PaneContentID) async -> ServerSSHConnectionResource?)?
+  /// Runs for `ssh.reconnect` with the generation the app named; throws to refuse with its code.
+  var onSSHReconnect: (@MainActor (PaneContentID, String?) async throws -> ServerSSHConnectionResource?)?
+  /// The `ssh.reconnect` commands received: the pane and the generation named, nil for null.
+  private(set) var sshReconnects: [(paneID: String, expectedGeneration: String?)] = []
   /// What rendering the arrived pane does: prepares its terminal.
   var onSSHPaneArrived: (@MainActor (PaneContentRecord, WorkspaceTabID) -> Void)?
 
@@ -217,7 +295,7 @@ final class PaneCreateServer {
     if let refusal {
       reply = ["error": ["code": refusal, "message": "refused"]]
     } else if let paneID = createSSHPane(arguments) {
-      await onSSHConnect?(PaneContentID(paneID))
+      _ = await onSSHConnect?(PaneContentID(paneID))
       if let tabID = (arguments["workspaceTabID"] as? String).map({ WorkspaceTabID($0) }),
         let pane = store()?.workspace(containingTabID: tabID)?.tabStore.tabs
           .first(where: { $0.id == tabID })?.paneContents.first(where: { $0.id.rawValue == paneID })
@@ -232,6 +310,25 @@ final class PaneCreateServer {
       ]
     } else {
       reply = ["error": ["code": "invalid_request", "message": "refused"]]
+    }
+    if let data = try? JSONSerialization.data(withJSONObject: ["service": reply]) {
+      _ = routes.deliver(id, data)
+    }
+  }
+
+  private func handleSSHReconnect(id: String, commandID: String, arguments: [String: Any]) async {
+    let paneID = arguments["paneID"] as? String ?? ""
+    let generation = arguments["expectedGeneration"] as? String
+    sshReconnects.append((paneID, generation))
+    let reply: [String: Any]
+    do {
+      if let refusal { throw ServerServiceError.remote(code: refusal, message: "refused") }
+      _ = try await onSSHReconnect?(PaneContentID(paneID), generation)
+      reply = ["result": ["commandId": commandID, "sequence": sshReconnects.count]]
+    } catch ServerServiceError.remote(let code, _) {
+      reply = ["error": ["code": code, "message": "refused"]]
+    } catch {
+      reply = ["error": ["code": "internal_error", "message": "refused"]]
     }
     if let data = try? JSONSerialization.data(withJSONObject: ["service": reply]) {
       _ = routes.deliver(id, data)
@@ -390,6 +487,14 @@ extension IbudoRuntime {
     _ = paneCreateServer
     return try await actionDispatcher.dispatchAsync(request, context: context)
   }
+
+  /// Dispatches `browser.open_url` through the stand-in server and returns once the pane is here.
+  func dispatchBrowserOpen(
+    _ request: ActionRequest, context: ActionContextSnapshot
+  ) async throws -> ActionDispatchResult {
+    _ = paneCreateServer
+    return try await actionDispatcher.dispatchAsync(request, context: context)
+  }
 }
 
 /// Polls until a pane the stand-in server made has reached the store.
@@ -432,4 +537,48 @@ func openedPreview(
     return preview != nil
   }
   return try XCTUnwrap(preview, file: file, line: line)
+}
+
+/// Writes the server-owned keys of a pane row into a test store, as the stream's batch does, and
+/// tells the managed runtime that rows changed.
+@MainActor
+func writeSSHRow(
+  _ paneID: String, resource: ServerSSHConnectionResource, state: SSHConnectionRowState,
+  in workspaceStore: WorkspaceStore, managed: ManagedSSHConnectionRuntime?
+) {
+  let id = PaneContentID(paneID)
+  guard let owner = workspaceStore.workspace(containingPaneContentID: id),
+    let tab = owner.tabStore.tabs.first(where: { $0.paneContents.contains { $0.id == id } }),
+    var pane = tab.paneContents.first(where: { $0.id == id }), pane.sshTerminalContext != nil
+  else { return }
+  pane.sshTerminalContext?.serverResource = resource
+  pane.sshTerminalContext?.connection = state
+  pane.sshTerminalContext?.processState = state.processState
+  _ = owner.tabStore.replacePaneContent(id, with: pane, in: tab.id)
+  managed?.rowsChanged()
+}
+
+@MainActor
+extension ForwardedWorkspaceGraph {
+  /// This graph's store receives the owner fixture's connection rows.
+  func mirrorSSHRows(from owner: OwnerPaneService) {
+    owner.rowSinks.add { [weak self] paneID, resource, state in
+      guard let self else { return }
+      writeSSHRow(
+        paneID, resource: resource, state: state, in: workspaceStore,
+        managed: terminalBootstrap.managedSSHRuntime)
+    }
+  }
+}
+
+@MainActor
+extension IbudoRuntime {
+  func mirrorSSHRows(from owner: OwnerPaneService) {
+    owner.rowSinks.add { [weak self] paneID, resource, state in
+      guard let self else { return }
+      writeSSHRow(
+        paneID, resource: resource, state: state, in: workspaceStore,
+        managed: terminalRuntimeBootstrap.managedSSHRuntime)
+    }
+  }
 }

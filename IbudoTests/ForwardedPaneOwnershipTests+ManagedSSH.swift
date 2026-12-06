@@ -87,6 +87,78 @@ extension ForwardedPaneOwnershipTests {
     try await verifySyncedManagedSSH(ownerActs: true, checkReconnect: true, coalesced: true)
   }
 
+  private func fixtureSSHIdentity() throws -> SSHPaneLaunchIdentity {
+    try SSHPaneLaunchIdentity(profile: SSHProfile(
+      id: OwnerPaneService.profileID, profileRevision: 1, displayName: "Fixture owner",
+      address: "fixture.invalid", createdAt: Date(), updatedAt: Date()))
+  }
+
+  /// A row names a new attempt after the owner's listing already shows it: only the row change
+  /// can reattach the viewer.
+  func testForwardedViewerReattachesWhenTheRowNamesANewAttempt() async throws {
+    let stream = try await startViewerStream()
+    defer { stream.graph.retire() }
+    guard case .created = stream.peer.selectedTabStore.createSSHTerminalPane(
+      launchIdentity: try fixtureSSHIdentity(), in: "tab-a", paneID: "ssh-1")
+    else { return XCTFail("Could not add the peer's SSH pane") }
+    let registry = stream.graph.terminalRuntimeRegistry
+    let first = try await stream.owner.connectFromServer(paneID: "ssh-1")
+    try await stream.sendPeerChange { rows in
+      try SessionRestoreFixture.settingConnection(
+        rows, paneID: "ssh-1", resource: first, state: .init(state: .connected))
+    }
+    try await eventually { registry.managedSSHResource(for: "ssh-1") == first }
+
+    await stream.owner.publishSSH(state: "failed", milestones: [])
+    let reconnected = try await stream.owner.reconnectFromServer(
+      paneID: "ssh-1", expectedGeneration: first.generation)
+    let second = try XCTUnwrap(reconnected)
+    try await Task.sleep(for: .milliseconds(300))
+    try await stream.sendPeerChange { rows in
+      try SessionRestoreFixture.settingConnection(
+        rows, paneID: "ssh-1", resource: second, state: .init(state: .connected))
+    }
+    try await eventually { registry.managedSSHResource(for: "ssh-1") == second }
+  }
+
+  /// The same on the owner Mac, whose rows arrive through the local stream.
+  func testOwnerReattachesWhenTheRowNamesANewAttempt() async throws {
+    let identity = ServerIdentity(serverID: "owner", epoch: "epoch")
+    let connectionID = UUID().uuidString
+    let first = ServerSSHConnectionResource(
+      owner: identity, connectionID: connectionID, generation: UUID().uuidString,
+      terminalID: "ssh-\(connectionID)", profileID: OwnerPaneService.profileID.uuidString,
+      profileRevision: 1)
+    let transport = ManagedSSHObservationTransport(resource: first, state: "connected")
+    let harness = try await StreamHarness(
+      sshService: ServerSSHService(client: ServerServiceClient(transport: transport)))
+    defer { harness.viewer.terminalRuntimeBootstrap.managedSSHRuntime?.cancelPreparations() }
+    try await harness.start()
+    let peer = try StreamFixtures.peerStore(from: harness.rows)
+    guard case .created = peer.selectedTabStore.createSSHTerminalPane(
+      launchIdentity: try fixtureSSHIdentity(), in: "tab-a", paneID: "ssh-1")
+    else { return XCTFail("Could not add the peer's SSH pane") }
+    let registry = harness.viewer.terminalRuntimeRegistry
+    var sent = harness.rows
+    var sequence: UInt64 = 1
+    func send(_ resource: ServerSSHConnectionResource) async throws {
+      sequence += 1
+      let next = try SessionRestoreFixture.settingConnection(
+        StreamFixtures.rows(of: peer, now: harness.rows.updatedAt), paneID: "ssh-1",
+        resource: resource, state: .init(state: .connected))
+      harness.send(.batch(StreamFixtures.batch(sequence, "ssh\(sequence)", from: sent, to: next)))
+      sent = next
+      try await harness.waitForSequence(sequence)
+    }
+
+    try await send(first)
+    try await eventually { registry.managedSSHResource(for: "ssh-1") == first }
+    let second = await transport.replaceConnection()
+    try await Task.sleep(for: .milliseconds(300))
+    try await send(second)
+    try await eventually { registry.managedSSHResource(for: "ssh-1") == second }
+  }
+
   private func verifySyncedManagedSSH(
     ownerActs: Bool, checkReconnect: Bool = false, earlyExit: Int32? = nil,
     coalesced: Bool = false
@@ -129,6 +201,13 @@ extension ForwardedPaneOwnershipTests {
     ])
     // The owner's layout reaches the other Mac as a pane in its own store.
     let server = ownerActs ? local.standInSSHServer(owner) : graph.standInSSHServer(owner)
+    if ownerActs {
+      graph.mirrorSSHRows(from: owner)
+      graph.sessionWriter.sessionCommands = server.commands
+    } else {
+      local.mirrorSSHRows(from: owner)
+      local.sessionCommandsForTesting = server.commands
+    }
     let mirror = ownerActs ? graph.workspaceStore.selectedTabStore : local.workspaceTabStore
     let connect = server.onSSHConnect
     server.onSSHConnect = { pane in
@@ -143,7 +222,7 @@ extension ForwardedPaneOwnershipTests {
           local.terminalRuntimeBootstrap.prepare(record, in: mirror.selectedTabID)
         }
       }
-      await connect?(pane)
+      return await connect?(pane)
     }
     if ownerActs {
       XCTAssertSuccess(try await local.actionDispatcher.dispatchAsync(action, context: local.currentActionContext()))
@@ -187,11 +266,10 @@ extension ForwardedPaneOwnershipTests {
     await owner.driveReconnectProgress()
     await owner.publishSSH(state: "failed", milestones: [])
     try await expect(.stopped(.connectionFailed), true)
-    let before = await owner.methods.filter { $0.hasPrefix("ssh.reconnect") || $0 == "ssh.profiles.read" }
+    let before = server.sshReconnects.count
     let reconnected = await graph.terminalBootstrap.reconnectSSHPane(pane.id)
     XCTAssertTrue(reconnected)
-    let after = await owner.methods.filter { $0.hasPrefix("ssh.reconnect") || $0 == "ssh.profiles.read" }
-    XCTAssertEqual(after, before + ["ssh.reconnect"])
+    XCTAssertEqual(server.sshReconnects.count, before + 1)
     try await expect(.running(.connecting), false)
     var localUpdates: [SSHStartupProgress] = []
     var forwardedUpdates: [SSHStartupProgress] = []

@@ -380,19 +380,19 @@ enum SessionSSHTerminalContextSanitizer {
       launchIdentity: context.launchIdentity,
       resolvedDisplayLabel: context.resolvedDisplayLabel,
       requestedRemoteCWD: context.requestedRemoteCWD,
+      processState: context.connection?.processState ?? .notStarted,
       titleMetadata: context.titleMetadata,
       startupIntent: context.startupIntent,
       serverResource: context.serverResource,
-      pendingServerConnection: context.pendingServerConnection,
-      closePending: context.closePending
+      connection: context.connection
     )
   }
 }
 
+/// `serverResource` and `connection` are the server's: decoded here, never encoded.
 private struct SessionSSHTerminalContextPayloadV1: Codable, Equatable {
-  let closePending: Bool
-  let pendingServerConnection: ServerSSHPendingConnection?
   let serverResource: ServerSSHConnectionResource?
+  let connection: SSHConnectionRowState?
   let launchIdentity: SSHPaneLaunchIdentity
   let resolvedDisplayLabel: String
   let requestedRemoteCWD: RemoteLocation?
@@ -401,9 +401,8 @@ private struct SessionSSHTerminalContextPayloadV1: Codable, Equatable {
 
   init(_ context: SSHTerminalPaneContext) {
     let sanitized = SessionSSHTerminalContextSanitizer.sanitized(context)
-    pendingServerConnection = sanitized.pendingServerConnection
     serverResource = sanitized.serverResource
-    closePending = sanitized.closePending
+    connection = sanitized.connection
     launchIdentity = sanitized.launchIdentity
     resolvedDisplayLabel = sanitized.resolvedDisplayLabel
     requestedRemoteCWD = sanitized.requestedRemoteCWD
@@ -412,9 +411,8 @@ private struct SessionSSHTerminalContextPayloadV1: Codable, Equatable {
   }
 
   private enum CodingKeys: String, CodingKey {
-    case pendingServerConnection
     case serverResource
-    case closePending
+    case connection
     case launchIdentity
     case resolvedDisplayLabel
     case requestedRemoteCWD
@@ -424,11 +422,9 @@ private struct SessionSSHTerminalContextPayloadV1: Codable, Equatable {
 
   init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
-    pendingServerConnection = try container.decodeIfPresent(
-      ServerSSHPendingConnection.self, forKey: .pendingServerConnection)
     serverResource = try container.decodeIfPresent(
       ServerSSHConnectionResource.self, forKey: .serverResource)
-    closePending = try container.decodeIfPresent(Bool.self, forKey: .closePending) ?? false
+    connection = try? container.decodeIfPresent(SSHConnectionRowState.self, forKey: .connection)
     launchIdentity = try container.decode(SSHPaneLaunchIdentity.self, forKey: .launchIdentity)
     resolvedDisplayLabel =
       try container.decodeIfPresent(String.self, forKey: .resolvedDisplayLabel)
@@ -455,17 +451,16 @@ private struct SessionSSHTerminalContextPayloadV1: Codable, Equatable {
   }
 
   func runtimeContext() -> SSHTerminalPaneContext {
-    SessionSSHTerminalContextSanitizer.sanitized(
-      SSHTerminalPaneContext(
-        launchIdentity: launchIdentity,
-        resolvedDisplayLabel: resolvedDisplayLabel,
-        requestedRemoteCWD: requestedRemoteCWD,
-        titleMetadata: titleMetadata,
-        startupIntent: startupIntent,
-        serverResource: serverResource,
-        pendingServerConnection: pendingServerConnection,
-        closePending: closePending
-      )
+    // The process state follows the connection state the server wrote.
+    SSHTerminalPaneContext(
+      launchIdentity: launchIdentity,
+      resolvedDisplayLabel: resolvedDisplayLabel,
+      requestedRemoteCWD: requestedRemoteCWD,
+      processState: connection?.processState ?? .notStarted,
+      titleMetadata: titleMetadata,
+      startupIntent: startupIntent,
+      serverResource: serverResource,
+      connection: connection
     )
   }
 }

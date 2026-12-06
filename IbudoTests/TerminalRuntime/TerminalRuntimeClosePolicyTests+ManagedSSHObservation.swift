@@ -25,22 +25,12 @@ extension TerminalRuntimeClosePolicyTests {
     XCTAssertEqual(methods.filter { $0 == "ssh.connections.list" }.count, 1)
   }
 
-  func testManagedSSHPreparationWithoutBindingOffersReconnectWithoutStarting() async throws {
-    let (runtime, managed, owner, _) = try await makeManagedSSHObservation(state: nil)
-    defer { managed.cancelPreparations() }
-    XCTAssertNil(runtime.terminalRuntimeRegistry.managedSSHResource(for: "pane-1"))
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.paneContents.first?.sshTerminalContext?.managedBindingState, .missing)
-    let methods = await owner.methods
-    XCTAssertFalse(methods.contains("ssh.exchange.begin"))
-  }
-
   func testManagedSSHObservationSurvivesUnansweredWaitAndCancelsOnDetach() async throws {
     let (runtime, managed, owner, resource) = try await makeManagedSSHObservation()
     defer { managed.cancelPreparations() }
     await owner.dropNextWait()
     try await observeSSHCondition { await owner.listings == 2 }
     XCTAssertEqual(runtime.terminalRuntimeRegistry.managedSSHResource(for: "pane-1"), resource)
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.paneContents.first?.sshTerminalContext?.processState, .running)
     managed.cancelPreparations()
     runtime.terminalRuntimeRegistry.detachFromLayout("pane-1")
     await owner.publish(state: "failed")
@@ -59,7 +49,9 @@ extension TerminalRuntimeClosePolicyTests {
     try await observeSSHCondition {
       runtime.workspaceTabStore.selectedTab?.paneContents.first?.sshTerminalContext?.startupProgress?.canReconnect == true
     }
-    await owner.replaceConnection()
+    let replaced = await owner.replaceConnection()
+    try Self.seedSSHRow(replaced, state: .connected, paneID: "pane-1", in: runtime)
+    managed.rowsChanged()
     let deadline = ContinuousClock.now + .seconds(3)
     while ContinuousClock.now < deadline {
       if let resource = runtime.terminalRuntimeRegistry.managedSSHResource(for: "pane-1"),
@@ -74,28 +66,43 @@ extension TerminalRuntimeClosePolicyTests {
     XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.paneContents.first?.sshTerminalContext?.startupProgress?.canReconnect, false)
   }
 
+  /// Writes the server-owned keys on a pane row, as the server does.
+  static func seedSSHRow(
+    _ resource: ServerSSHConnectionResource?, state: ServerSSHConnectionSnapshot.State?,
+    paneID: PaneContentID, in runtime: IbudoRuntime
+  ) throws {
+    let store = runtime.workspaceTabStore
+    var pane = try XCTUnwrap(store.selectedTab?.paneContents.first { $0.id == paneID })
+    pane.sshTerminalContext?.serverResource = resource
+    pane.sshTerminalContext?.connection = state.map { SSHConnectionRowState(state: $0) }
+    store.replacePaneContent(paneID, with: pane, in: store.selectedTabID)
+  }
+
   func makeManagedSSHObservation(state: String? = "connected") async throws
     -> (IbudoRuntime, ManagedSSHConnectionRuntime, ManagedSSHObservationTransport, ServerSSHConnectionResource)
   {
     let runtime = try Self.runtime(adapter: RecordingClosePolicyTerminalRuntimeAdapter())
     try Self.replacePaneWithSSHTerminal("pane-1", in: runtime)
     runtime.terminalRuntimeRegistry.detachFromLayout("pane-1")
-    let pane = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.paneContents.first)
-    guard case .profile(let id, let revision, _) = pane.sshTerminalContext?.launchIdentity
+    let unbound = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.paneContents.first)
+    guard case .profile(let id, let revision, _) = unbound.sshTerminalContext?.launchIdentity
     else { throw ServerServiceError.invalidResponse }
     let resource = ServerSSHConnectionResource(
       owner: ServerIdentity(serverID: "owner", epoch: "epoch"), connectionID: UUID().uuidString,
       generation: UUID().uuidString, terminalID: "ssh-terminal", profileID: id.uuidString,
       profileRevision: revision.rawValue)
+    try Self.seedSSHRow(
+      resource, state: state.flatMap(ServerSSHConnectionSnapshot.State.init(rawValue:)),
+      paneID: "pane-1", in: runtime)
+    let pane = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.paneContents.first)
     let transport = ManagedSSHObservationTransport(resource: resource, state: state)
     let managed = ManagedSSHConnectionRuntime(
       service: ServerSSHService(client: ServerServiceClient(transport: transport)),
       registry: runtime.terminalRuntimeRegistry, workspaceStore: { runtime.workspaceStore },
-      didUpdate: { _, _ in }, bindingWait: .milliseconds(30))
+      didUpdate: { _, _ in })
     managed.prepare(pane, configuration: nil)
     try await observeSSHCondition {
-      let context = runtime.workspaceTabStore.selectedTab?.paneContents.first?.sshTerminalContext
-      return state == nil ? context?.managedBindingState == .missing : context?.processState == .running
+      runtime.terminalRuntimeRegistry.managedSSHResource(for: "pane-1") == resource
     }
     return (runtime, managed, transport, resource)
   }
@@ -130,12 +137,14 @@ actor ManagedSSHObservationTransport: ServerServiceTransport {
 
   func dropNextWait() { dropWait = true }
 
-  func replaceConnection() {
+  func replaceConnection() -> ServerSSHConnectionResource {
+    let connectionID = UUID().uuidString
     resource = ServerSSHConnectionResource(
-      owner: resource.owner, connectionID: UUID().uuidString, generation: UUID().uuidString,
-      terminalID: "ssh-replacement", profileID: resource.profileID,
+      owner: resource.owner, connectionID: connectionID, generation: UUID().uuidString,
+      terminalID: "ssh-\(connectionID)", profileID: resource.profileID,
       profileRevision: resource.profileRevision)
     publish(state: "connected")
+    return resource
   }
 
   func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {

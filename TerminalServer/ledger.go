@@ -256,6 +256,7 @@ func (s *server) reconcileManagedLedger(ctx context.Context) (bool, error) {
 				if context.matches(snapshot.Resource) {
 					snapshot.PaneID = pane.ID
 					changed = true
+					s.host.wakeSSHRows()
 					break
 				}
 			}
@@ -311,5 +312,6 @@ func (h *hostServices) reconcilePendingSSHLedger(ctx context.Context) error {
 	}
 	h.sshLedgerReconcilePending = false
 	h.invalidate(hostDomainSSHConnections)
+	h.wakeSSHRows()
 	return nil
 }

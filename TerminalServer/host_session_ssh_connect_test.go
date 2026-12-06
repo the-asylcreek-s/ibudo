@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"log"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -148,9 +151,9 @@ func TestSSHConnectProfileConnectionStartFailureKeepsPane(t *testing.T) {
 	if row := paneRowByID(t, h, "N1"); row.Kind != "sshTerminal" {
 		t.Fatalf("row = %+v", row)
 	}
-	if n := sshConnectionCount(h); n != 0 {
-		t.Fatalf("connections = %d", n)
-	}
+	// The row said accepted; it shows the failure so the pane's reconnect applies.
+	sshRowPass(t, h)
+	assertRowState(t, h, "N1", sshFailed, "state_persistence_failed")
 }
 
 func TestSSHConnectProfileRetryStartsOnce(t *testing.T) {
@@ -183,15 +186,35 @@ func TestSSHConnectProfileRowHoldsNoSecret(t *testing.T) {
 	sessionSQL(t, h, "INSERT INTO ssh_credentials (id, created_at, updated_at) VALUES (?, 1, 1)", credential)
 	sessionSQL(t, h, "INSERT INTO ssh_profile_credential_links (profile_id, purpose, credential_id) VALUES (?, 'login_password', ?)", profile.ID, credential)
 
+	var logs bytes.Buffer
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
 	reply, code := runCommand(h, "c1", "ssh.connect_profile", sshConnectArguments(profile.ID, profile.Revision))
 	if code != "" {
 		t.Fatal(code)
 	}
 	receipt, _ := json.Marshal(reply)
-	batch, _ := json.Marshal(lastBatch(t, h, counter))
-	for name, text := range map[string]string{"row": paneRowByID(t, h, "N1").Payload, "receipt": string(receipt), "batch": string(batch)} {
-		if strings.Contains(strings.ToLower(text), strings.ToLower(credential)) || strings.Contains(text, "credentialLinks") {
-			t.Fatalf("%s holds a credential: %s", name, text)
+	// Free text a connection could hold: it must reach no row, batch or log.
+	const sentinel = "SENTINEL-prompt-and-stderr"
+	c := waitConnectionState(t, h, "N1", sshAuthenticating)
+	changeSSHConnection(h, c, func(s *sshConnectionSnapshot) {
+		s.Helper = &sshHelperSnapshot{State: "unavailable", Diagnostic: sentinel}
+		s.State, s.Error = sshFailed, sentinel
+	})
+	sshRowPass(t, h)
+	_, connection := rowConnection(t, h, "N1")
+	if connection == nil || connection.State != sshFailed || connection.Error != "" {
+		t.Fatalf("connection = %+v", connection)
+	}
+	batches, err := h.sessionBatchesAfter(counter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch, _ := json.Marshal(batches)
+	for name, text := range map[string]string{"row": paneRowByID(t, h, "N1").Payload, "receipt": string(receipt), "batch": string(batch), "log": logs.String()} {
+		if strings.Contains(strings.ToLower(text), strings.ToLower(credential)) || strings.Contains(text, "credentialLinks") || strings.Contains(text, sentinel) {
+			t.Fatalf("%s holds a secret: %s", name, text)
 		}
 	}
 }

@@ -53,9 +53,12 @@ final class ViewerStream {
   }
 
   /// Sends what the peer changed since the last send and waits until the graph applied it.
-  func sendPeerChange(reveal: ServerSessionEvent.Reveal? = nil) async throws {
+  func sendPeerChange(
+    reveal: ServerSessionEvent.Reveal? = nil,
+    editRows: (SessionRowSnapshot) throws -> SessionRowSnapshot = { $0 }
+  ) async throws {
     sequence += 1
-    let next = try StreamFixtures.rows(of: peer, now: rows.updatedAt)
+    let next = try editRows(StreamFixtures.rows(of: peer, now: rows.updatedAt))
     sources.continuations[0].yield(
       .batch(
         StreamFixtures.batch(sequence, "peer\(sequence)", from: rows, to: next, reveal: reveal)))
@@ -66,12 +69,12 @@ final class ViewerStream {
 
 @MainActor
 extension ForwardedPaneOwnershipTests {
-  func startViewerStream() async throws -> ViewerStream {
+  func startViewerStream(viewStateRoot: URL? = nil) async throws -> ViewerStream {
     let rows = try liveLayoutRows()
     let owner = OwnerPaneService(rows: rows, liveLayout: true, advertisesSessionStream: true)
     let loaded = try await load(owner)
     let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
-    let graph = try makeGraph(loaded, adapter: adapter)
+    let graph = try makeGraph(loaded, adapter: adapter, viewStateRoot: viewStateRoot)
     let sources = StreamSources()
     graph.isDisplayed = true
     _ = graph.selectedSurface()

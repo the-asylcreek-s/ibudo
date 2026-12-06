@@ -84,6 +84,29 @@ final class BrowserSharedPageTests: XCTestCase {
     XCTAssertEqual(try pageInRow(submissions.first?.snapshot?.storageRows), Self.shared)
   }
 
+  func testOverlongLivePageDoesNotTriggerReplaceOrPoisonSharedRow() async throws {
+    let transport = SessionPersistenceTransport(replies: [.mutation("second")])
+    let writer = try makeWriter(transport)
+    writer.seedSharedBaseline(try Self.rows(url: Self.shared))
+
+    let overlong = "https://mine.example/" + String(
+      repeating: "a", count: SessionBrowserPaneContextPayloadV1.maximumURLLength)
+    let overlongRows = try Self.rows(url: overlong)
+
+    try await save(overlongRows, on: writer)
+    let submissions = await transport.submissions
+    XCTAssertTrue(submissions.isEmpty)
+
+    let stripped = try SessionViewStateRows.stripped(
+      overlongRows, browserURLs: ["pane-browser": Self.shared])
+    let decoded = SessionRestoreRowDecoder().decodeRows(stripped)
+    let pane = try XCTUnwrap(decoded.panes.first { $0.id == "pane-browser" })
+    guard case .browser(.restored(let context)) = pane.context else {
+      return XCTFail("Expected restored browser context, got \(pane.context)")
+    }
+    XCTAssertEqual(context.currentURL?.absoluteString, Self.shared)
+  }
+
   func testClosingAndReopeningRestoresThisMacsOwnPage() throws {
     let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
     addTeardownBlock { try? FileManager.default.removeItem(at: root) }
@@ -206,5 +229,119 @@ extension ForwardedPaneOwnershipTests {
     XCTAssertTrue(kept.effectiveTitle.contains("Mine"), kept.effectiveTitle)
     XCTAssertEqual(webView.loadCount, 1)
     XCTAssertEqual(channel.sent.count, 1)
+  }
+
+  func testPeerNavigationDuringPendingDebouncedWriteKeepsThisMacsPageAndPreviewScroll() async throws {
+    let viewStateRoot = URL.temporaryDirectory.appendingPathComponent(
+      UUID().uuidString, isDirectory: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: viewStateRoot) }
+    let stream = try await startViewerStream(viewStateRoot: viewStateRoot)
+    defer { stream.graph.retire() }
+
+    let pane = try peerBrowser(stream, at: BrowserSharedPageTests.shared)
+    let preview = try StreamFixtures.preview(stream.peer)
+    try await stream.sendPeerChange()
+
+    let savedScroll = FilePreviewScrollPosition(line: 42, column: 3, verticalOffset: 120)
+    var previewRecord = try XCTUnwrap(
+      stream.tab("tab-a")?.paneContents.first { $0.id == preview })
+    previewRecord.filePreviewContext?.scroll = savedScroll
+    _ = stream.graph.workspaceStore.selectedTabStore.replacePaneContent(
+      preview, with: previewRecord, in: "tab-a")
+
+    let record = try XCTUnwrap(stream.tab("tab-a")?.paneContents.first { $0.id == pane })
+    let handle = try XCTUnwrap(
+      stream.graph.browser.runtimeStore.prepareHandle(
+        BrowserRuntimeRequest(paneContentID: pane, context: try XCTUnwrap(record.browserContext))
+      ).handle)
+    let webView = try XCTUnwrap(handle.webView as? TestBrowserWebView)
+
+    // This Mac loads its own page, scheduling a debounced write. Do not wait for it to clear.
+    BrowserSharedPageTests.commit(BrowserSharedPageTests.mine, on: webView, handle: handle)
+    XCTAssertTrue(stream.graph.sessionPersistenceCoordinator.hasPendingDebouncedWrite)
+
+    // A peer points the pane elsewhere while the debounced write is still pending.
+    var peerRecord = try XCTUnwrap(
+      stream.peer.selectedTabStore.tabs.first { $0.id == "tab-a" }?.paneContents.first { $0.id == pane })
+    peerRecord.browserContext?.currentURL = URL(string: "https://peer.example/c")
+    _ = stream.peer.selectedTabStore.replacePaneContent(pane, with: peerRecord, in: "tab-a")
+    try await stream.sendPeerChange()
+
+    let kept = try XCTUnwrap(stream.tab("tab-a")?.paneContents.first { $0.id == pane })
+    XCTAssertEqual(kept.browserContext?.currentURL?.absoluteString, BrowserSharedPageTests.mine)
+    XCTAssertEqual(kept.browserContext?.title, "Mine")
+
+    let keptPreview = try XCTUnwrap(stream.tab("tab-a")?.paneContents.first { $0.id == preview })
+    XCTAssertEqual(keptPreview.filePreviewContext?.scroll, savedScroll)
+
+    // The saved view state keeps this Mac's page too.
+    let key = stream.graph.serverID.utf8.map { String(format: "%02x", $0) }.joined()
+    let fileURL = viewStateRoot
+      .appendingPathComponent("session-view-state", isDirectory: true)
+      .appendingPathComponent("\(key).json", isDirectory: false)
+    let persisted = try JSONDecoder().decode(SessionViewState.self, from: Data(contentsOf: fileURL))
+    XCTAssertEqual(persisted.browsers[pane.rawValue]?.url.absoluteString, BrowserSharedPageTests.mine)
+  }
+
+  func testStartupWithSavedPageDifferentFromSharedSendsNoReplaceAndPreservesSharedURL() async throws {
+    let sharedRows = try BrowserSharedPageTests.rows(url: BrowserSharedPageTests.shared)
+    let viewStateRoot = URL.temporaryDirectory.appendingPathComponent(
+      UUID().uuidString, isDirectory: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: viewStateRoot) }
+
+    // Seed this Mac's saved view state with a different page than the server's shared page.
+    let owner = OwnerPaneService(rows: sharedRows, liveLayout: true, advertisesSessionStream: true)
+    let seed = SessionViewStateStore(root: viewStateRoot, serverID: owner.identity.serverID)
+    _ = seed.load(sharedRows)
+    seed.capture(try BrowserSharedPageTests.rows(url: BrowserSharedPageTests.mine))
+
+    // Consequence 1: once observation starts, an unrelated save sends no replace.
+    let loaded = try await load(owner)
+    let graph = try makeGraph(loaded, viewStateRoot: viewStateRoot)
+    defer { graph.retire() }
+    let sources = StreamSources()
+    graph.observeLayout(
+      loaded: loaded.layout, isCurrent: { true }, reload: { XCTFail("\($0)") },
+      streamSource: { sources.make() })
+    try await eventually { sources.count == 1 }
+    sources.continuations[0].yield(
+      StreamFixtures.snapshot(
+        identity: owner.identity, rows: sharedRows, sequence: 1, revision: "initial"))
+    try await eventually { graph.sessionWriter.streamBinding?.applier.mirror.sequence == 1 }
+
+    // Flush a capture where nothing shared changed.
+    graph.sessionPersistenceCoordinator.scheduleDebouncedWrite(reason: "unrelated_local")
+    graph.sessionPersistenceCoordinator.flush(reason: "unrelated_local_flush")
+    try await Task.sleep(for: .milliseconds(50))
+    let observedSubmissions = await owner.layout.submissions.filter { $0.method == "replace" }
+    XCTAssertTrue(
+      observedSubmissions.isEmpty,
+      "Expected no replace when nothing shared changed, got \(observedSubmissions.count)")
+
+    // Consequence 2: a replace before observation starts (or without live layout) carries the
+    // server's shared URL, never this Mac's overlaid page.
+    let noLiveOwner = OwnerPaneService(rows: sharedRows, liveLayout: false)
+    let seedNoLive = SessionViewStateStore(
+      root: viewStateRoot, serverID: noLiveOwner.identity.serverID)
+    _ = seedNoLive.load(sharedRows)
+    seedNoLive.capture(try BrowserSharedPageTests.rows(url: BrowserSharedPageTests.mine))
+
+    let noLiveLoaded = try await load(noLiveOwner)
+    let noLiveGraph = try makeGraph(noLiveLoaded, viewStateRoot: viewStateRoot)
+    defer { noLiveGraph.retire() }
+
+    // Make a shared edit (rename the tab) before any observation.
+    _ = noLiveGraph.workspaceStore.selectedTabStore.renameTab("tab-a", title: "Renamed")
+    noLiveGraph.sessionPersistenceCoordinator.flush(reason: "shared_edit")
+    try await eventually {
+      await noLiveOwner.layout.submissions.contains { $0.method == "replace" }
+    }
+    let replaceSubmission = await noLiveOwner.layout.submissions.first { $0.method == "replace" }
+    let paneRow = try XCTUnwrap(
+      replaceSubmission?.snapshot?.storageRows.paneTabs.first { $0.id == "pane-browser" })
+    let payload = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: Data(paneRow.payload.utf8)) as? [String: Any])
+    let sentURL = (payload["browserContext"] as? [String: Any])?["currentURL"] as? String
+    XCTAssertEqual(sentURL, BrowserSharedPageTests.shared)
   }
 }

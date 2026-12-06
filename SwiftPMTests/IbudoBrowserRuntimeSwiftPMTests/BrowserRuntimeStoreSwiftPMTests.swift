@@ -282,6 +282,36 @@ struct BrowserRuntimeStoreSwiftPMTests {
   }
 
   @Test
+  func aViewerRewrittenFirstLoadDoesNotReportAsANavigation() throws {
+    let factory = FakeBrowserWebViewFactory()
+    var committed: [URL] = []
+    let original = try #require(URL(string: "http://[::1]:3000/app"))
+    let rewritten = try #require(URL(string: "http://localhost:54321/app"))
+    let store = BrowserRuntimeStore(
+      webViewFactory: factory,
+      profileDataStoreProvider: BrowserProfileDataStoreProvider(),
+      rewriteLoadURL: { $0 == original ? rewritten : $0 },
+      urlDidCommit: { _, url in committed.append(url) }
+    )
+    let handle = try #require(
+      store.prepareHandle(
+        BrowserRuntimeRequest(
+          paneContentID: PaneContentID("browser-pane"),
+          context: BrowserPaneContext(currentURL: original))
+      ).handle
+    )
+    let webView = try #require(factory.createdWebViews.first)
+    #expect(webView.loadedURLs == [rewritten])
+
+    webView.emitMetadata(
+      url: rewritten, title: "App", isLoading: false, estimatedProgress: 1,
+      canGoBack: false, canGoForward: false, committed: true,
+      generation: handle.navigationGeneration)
+
+    #expect(committed.isEmpty)
+  }
+
+  @Test
   func navigationSnapshotAdvancesCoherentlyAndRejectsStaleMetadata() throws {
     let factory = FakeBrowserWebViewFactory()
     let store = BrowserRuntimeStore(

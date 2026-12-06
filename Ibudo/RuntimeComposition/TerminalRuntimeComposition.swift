@@ -112,7 +112,8 @@ extension TerminalRuntimeBootstrap {
         },
         didPrepare: { [weak bootstrap = launchAssembly.bootstrap] paneID in
           bootstrap?.repairPreparedTerminalHost(paneID)
-        })
+        },
+        sessionCommands: { foundation.runtimeReference.runtime?.sessionCommands })
     }
     let registryAssembly = launchAssembly.registryAssembly
     let configurationOwner = inputs.core.configuration.map {

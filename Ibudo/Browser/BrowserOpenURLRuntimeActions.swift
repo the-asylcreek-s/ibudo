@@ -183,12 +183,27 @@ struct BrowserOpenURLRuntimeActions {
     }
 
     _ = target.owner.tabStore.focusPaneContent(paneID, in: target.tabID)
-    return handleCreateResult(
-      .focusedExisting(paneID),
-      actionID: request.actionID,
-      tabID: target.tabID,
-      context: actionContext
-    )
+    guard let pane = browserPane(paneID, in: target.owner.tabStore, tabID: target.tabID) else {
+      return .unavailable(Self.missingWorkspaceTab())
+    }
+    surfaceForTab(target.tabID)?.updatePaneContent(pane)
+    if let url = pane.browserContext?.currentURL {
+      if let handle = runtimeStore.handle(for: paneID) {
+        handle.navigate(to: url)
+      } else if runtimeStore.prepareHandle(
+        BrowserRuntimeRequest(
+          paneContentID: paneID,
+          context: pane.browserContext ?? BrowserPaneContext())
+      ).handle == nil {
+        return .unavailable(
+          ActionUnavailable(
+            reason: "Browser runtime is not available.",
+            diagnosticCode: "missing_browser_runtime"))
+      }
+    }
+    focusPane(paneID, target.tabID, actionContext)
+    scheduleReconcile()
+    return .succeeded
   }
 
   private func navigateTargetPane(
@@ -243,12 +258,17 @@ struct BrowserOpenURLRuntimeActions {
       if preparedHandle != nil {
         runtimeStore.releaseHandle(for: paneID)
       }
-      return handleCreateResult(
-        result,
-        actionID: request.actionID,
-        tabID: target.tabID,
-        context: actionContext
-      )
+      switch result {
+      case .tabNotFound:
+        return .unavailable(Self.missingWorkspaceTab())
+      case .created, .focusedExisting, .invalidContext:
+        return failed(request.actionID, "Browser URL is invalid.", "invalid_browser_context")
+      case .layoutRejected(let reason):
+        return .unavailable(
+          ActionUnavailable(
+            reason: "Browser pane layout was rejected.",
+            diagnosticCode: reason))
+      }
     }
 
     guard let updatedPane = browserPane(paneID, in: target.owner.tabStore, tabID: target.tabID)
@@ -265,50 +285,6 @@ struct BrowserOpenURLRuntimeActions {
     focusPane(paneID, target.tabID, actionContext)
     scheduleReconcile()
     return .succeeded
-  }
-
-  private func handleCreateResult(
-    _ result: WorkspaceTabBrowserCreateResult,
-    actionID: ActionID,
-    tabID: WorkspaceTabID,
-    context: ActionContextSnapshot
-  ) -> BrowserActionResult {
-    switch result {
-    case .focusedExisting(let paneID):
-      guard let owner = workspaceStore.workspace(containingTabID: tabID),
-        let pane = browserPane(paneID, in: owner.tabStore, tabID: tabID)
-      else {
-        return .unavailable(Self.missingWorkspaceTab())
-      }
-      surfaceForTab(tabID)?.updatePaneContent(pane)
-      if let url = pane.browserContext?.currentURL {
-        if let handle = runtimeStore.handle(for: paneID) {
-          handle.navigate(to: url)
-        } else if runtimeStore.prepareHandle(
-          BrowserRuntimeRequest(
-            paneContentID: paneID,
-            context: pane.browserContext ?? BrowserPaneContext())
-        ).handle == nil {
-          return .unavailable(
-            ActionUnavailable(
-              reason: "Browser runtime is not available.",
-              diagnosticCode: "missing_browser_runtime"))
-        }
-      }
-      focusPane(paneID, tabID, context)
-      scheduleReconcile()
-      return .succeeded
-    case .tabNotFound:
-      return .unavailable(Self.missingWorkspaceTab())
-    case .created, .invalidContext:
-      return failed(actionID, "Browser URL is invalid.", "invalid_browser_context")
-    case .layoutRejected(let reason):
-      return .unavailable(
-        ActionUnavailable(
-          reason: "Browser pane layout was rejected.",
-          diagnosticCode: reason
-        ))
-    }
   }
 
   private func openExternalURL(

@@ -241,7 +241,8 @@ final class ForwardedWorkspaceGraph {
     let viewState = SessionViewStateStore(root: viewStateRoot, serverID: service.serverID)
     sessionWriter = ServerSessionPersistence(
       service: service, revision: layout.sessionRevision,
-      owner: .forwarded(onWriteFailure: onWriteFailure), viewState: viewState)
+      owner: .forwarded(onWriteFailure: onWriteFailure), viewState: viewState,
+      committedRows: layout.snapshot.storageRows)
     sessionWriter.bindTerminalLifecycle(
       bootstrap: terminalBootstrap, registry: terminalRuntimeRegistry, connection: serverConnection)
     let plan = try SessionRestorePlanner(defaultTerminalCWD: home, usesReportedCWDForRelaunch: false)

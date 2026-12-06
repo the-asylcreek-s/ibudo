@@ -495,7 +495,10 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     await owner.addNotification("managed", terminal: resource.terminalID, active: false)
     try await waitForActivity(owner, 7)
     XCTAssertEqual(coordinator.unreadNotificationCount(for: sshPane), 0)
-    XCTAssertTrue(store.updateSSHServerConnection(resource: resource, pending: nil, for: sshPane))
+    var managed = try XCTUnwrap(
+      store.selectedTab?.paneContents.first { $0.id == sshPane })
+    managed.sshTerminalContext?.serverResource = resource
+    store.replacePaneContent(sshPane, with: managed, in: store.selectedTabID)
     runtime.refreshActionContextProjectionWithoutCommandPaletteRefresh()
     XCTAssertEqual(coordinator.unreadNotificationCount(for: sshPane), 1)
 

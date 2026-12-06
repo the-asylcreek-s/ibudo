@@ -16,7 +16,7 @@ import (
 func sessionFixture(t *testing.T) *hostServices {
 	t.Helper()
 	storage, _ := storageFixture(t)
-	h := &hostServices{storage: storage, identity: hostIdentity{"owner", "epoch"}, sessions: newHostExchanges(), changed: make(chan struct{})}
+	h := &hostServices{storage: storage, identity: hostIdentity{"owner", "epoch"}, sessions: newHostExchanges(), changed: make(chan struct{}), sshRowWake: make(chan struct{}, 1)}
 
 	return h
 }
