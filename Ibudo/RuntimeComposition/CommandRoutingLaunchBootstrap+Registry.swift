@@ -380,6 +380,11 @@ extension CommandRoutingLaunchBootstrap {
             actionContext: context, selectedFile: target.path)
             ?? .unavailable(GitActionHandlers.unavailableRuntime())
         },
+        openDiffPaneAsync: { context, target in
+          await reference.runtime?.openDiffPaneFromFocusedGitContextAsync(
+            actionContext: context, selectedFile: target.path)
+            ?? .unavailable(GitActionHandlers.unavailableRuntime())
+        },
         openNativeDiff: { context, targetID, stash in
           await reference.runtime?.openNativeGitDiff(
             actionContext: context, targetID: targetID, stash: stash)
@@ -769,6 +774,10 @@ extension CommandRoutingLaunchBootstrap {
         store: { [weak graph] in graph?.git?.store },
         openDiffPane: { [weak graph] context, target in
           graph?.git?.openDiffPane(context, target: target)
+            ?? .unavailable(ForwardedWorkspaceGraph.gitUnavailable)
+        },
+        openDiffPaneAsync: { [weak graph] context, target in
+          await graph?.git?.openDiffPaneAsync(context, target: target)
             ?? .unavailable(ForwardedWorkspaceGraph.gitUnavailable)
         },
         openNativeDiff: { [weak graph] context, targetID, stash in

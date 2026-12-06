@@ -293,7 +293,7 @@ final class DiffPaneDiffCommentRuntimeTests: XCTestCase {
           XCTAssertEqual(value.id, comment.id)
           revealed.append(paneID)
         })
-      XCTAssertTrue(opened)
+      XCTAssertEqual(opened, .opened(try XCTUnwrap(revealed.last)))
     }
     XCTAssertEqual(device.requests.count, 2)
     XCTAssertEqual(device.focused.count, 2)
@@ -389,14 +389,14 @@ final class DiffPaneDiffCommentRuntimeTests: XCTestCase {
           opened = $0
           XCTAssertEqual($1.location.path, "/captured/repo/Old.swift")
         })
-      XCTAssertTrue(first)
+      XCTAssertEqual(first, .opened(try XCTUnwrap(opened)))
       XCTAssertEqual(device.requests.last?.context.capturedSource, source)
       XCTAssertEqual(device.requests.last?.context.selectedFile, "New.swift")
       _ = fixture.store.closePaneContent(try XCTUnwrap(opened), in: tabID)
       let second = await openComposerDiffComment(
         target, tabID: tabID, sourcePaneID: nil, opener: device.opener(),
         reveal: { paneID, _ in XCTAssertNotEqual(paneID, opened) })
-      XCTAssertTrue(second)
+      guard case .opened = second else { return XCTFail("Expected the pane to open, got \(second)") }
     }
   }
 

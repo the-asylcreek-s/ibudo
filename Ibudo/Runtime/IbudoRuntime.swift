@@ -775,6 +775,15 @@ extension IbudoRuntime {
       actionContext: actionContext, selectedFile: selectedFile, opener: opener ?? diffPaneOpener)
   }
 
+  func openDiffPaneFromFocusedGitContextAsync(
+    actionContext: ActionContextSnapshot,
+    selectedFile: String? = nil,
+    opener: DiffPaneOpener? = nil
+  ) async -> GitActionResult {
+    await gitRuntimeCoordinator.openDiffPaneFromFocusedContextAsync(
+      actionContext: actionContext, selectedFile: selectedFile, opener: opener ?? diffPaneOpener)
+  }
+
   func openNativeGitDiff(
     actionContext: ActionContextSnapshot,
     targetID: String,
