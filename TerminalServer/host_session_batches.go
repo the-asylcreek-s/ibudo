@@ -133,7 +133,8 @@ func (h *hostServices) recordSessionBatch(sessionRevision string, upserts sessio
 	return batch, h.invalidate(hostDomainSession)
 }
 
-// Cursor 0 is the rows as loaded at process start.
+// Cursor 0 is the rows as loaded at process start. The returned batches share
+// their rows with the log, so callers must not modify them.
 func (h *hostServices) sessionBatchesAfter(after uint64) ([]sessionBatch, error) {
 	h.sessionLog.mu.Lock()
 	defer h.sessionLog.mu.Unlock()

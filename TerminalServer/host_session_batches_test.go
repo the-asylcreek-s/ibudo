@@ -79,6 +79,7 @@ func TestSessionReplaceRecordsBatchAndSequence(t *testing.T) {
 
 	next := batchTestSnapshot()
 	next.PaneTabs[1].Payload = `{"title":"changed"}`
+	next.Windows[0].UpdatedAt = "t1"
 	second, _, code := sessionReplace(t, h, first.SessionRevision, next)
 	if code != "" {
 		t.Fatal(code)
