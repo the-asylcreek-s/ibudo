@@ -343,6 +343,12 @@ with `too_large` and is not committed, and a large `read` or `list` fails with
 `too_large`. Use the exchange for large records, or when a lost reply must be
 resolved through `status`.
 
+`ssh.profiles.update` also updates the linked SSH panes' display labels and
+remote file previews' source names when the profile's display name changes.
+The server publishes the pane updates in one session batch after the profile
+commit. Pane titles and stored launch identities are preserved. An update
+with the same name creates no session batch.
+
 `changes.wait` accepts `{"after": revision}` and an optional `domains` array,
 for example `{"after": revision, "domains": ["session"]}`. With `domains` omitted
 or empty, any newer host revision satisfies the wait. With a nonempty array,
@@ -644,6 +650,7 @@ the client can resend once before the original deadline, using the same
 
 | Operation | Arguments | Effect |
 | --- | --- | --- |
+| `session.bootstrap` | `{}` | Creates the first session when all session row tables are empty. |
 | `pane.rename` | `{paneID,title}` | Sets the pane's `titleOverride` to the trimmed title. |
 | `pane.clear_title` | `{paneID}` | Removes the pane's `titleOverride`. |
 | `pane.create` | `{workspaceTabID,sourcePaneID,placement,kind,location?,browser?}` | Adds a `terminal`, `filePreview` or `browser` pane next to the source pane. See below. |
@@ -668,6 +675,16 @@ the client can resend once before the original deadline, using the same
 | `file_preview.set_metadata` | `{paneID,metadata}` | Sets the preview metadata. |
 | `file_preview.set_location` | `{paneID,expectedSSHPaneID,location:{path,rootPath,sshPaneID,sourceName?}}` | Recovers a preview through a reconnected SSH pane. |
 | `diff.set_source` | `{paneID,source:{kind,objectID?,ref?,base?,against?}}` | Sets the captured diff source. |
+
+`session.bootstrap` is also available through a one-shot `session.command`
+service request from either Mac, with the same identity check and receipt
+table as the stream. The one-shot method accepts only this operation. It
+creates the window, base workspace, tab, terminal pane and layout in one batch.
+On creation the receipt's `created` contains `windowID`, `workspaceID`, `tabID`,
+`paneID` and `slotID`. Existing rows return the current sequence without a
+write. Refusals are `invalid_request`, `owner_reset_pending` and
+`cwd_unavailable`. One-shot callers read the committed snapshot after the
+receipt.
 
 Codes: `invalid_request` (malformed payload or arguments, empty or over-long
 `commandId`), `unsupported_operation`, `pane_not_found`, `invalid_pane_title`
@@ -1029,8 +1046,11 @@ tabs.
 - `workspace.delete` deletes every pane, layout and tab row of the workspace and
   then its row, in one batch, and ends the removed panes' terminals and managed
   SSH connections as `pane.close` does. Remaining workspace positions are not
-  renumbered. A window row that names the deleted workspace as selected is left
-  as it is. The reply has no `created`. Unless `acknowledged` is true, the server
+  renumbered. A window selection that names the deleted workspace is repaired
+  in both the column and payload, with a window upsert in the same batch. It
+  selects the surviving base workspace, or the first survivor by position and
+  ID if base is absent. Each Mac keeps its own selection while it stays valid.
+  The reply has no `created`. Unless `acknowledged` is true, the server
   answers `requires_confirmation` under the same rule as `pane.close`, over all
   the workspace's panes.
 

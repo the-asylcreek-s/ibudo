@@ -10,7 +10,7 @@ import XCTest
 
 @MainActor
 final class RemoteFilePreviewSourceNameTests: XCTestCase {
-  func testExistingPreviewHydratesSavedConnectionNameWithoutReloading() async throws {
+  func testProfileRefreshLeavesPreviewNameFromSessionRow() async throws {
     let database = try StorageTestFixture.migratedDatabase()
     _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
     let profile = try SSHProfile(
@@ -29,7 +29,7 @@ final class RemoteFilePreviewSourceNameTests: XCTestCase {
     let original = try XCTUnwrap(tab.paneContents.first)
     let location = try RemoteFileLocation(
       sourcePaneContentID: "missing-ssh", launchIdentity: SSHPaneLaunchIdentity(profile: profile),
-      rootPath: "/documents", path: "/documents/invoice.pdf")
+      rootPath: "/documents", path: "/documents/invoice.pdf", sourceName: "Saved name")
     let pane = PaneContentRecord(
       id: original.id, displayIndex: original.displayIndex, kind: .filePreview,
       filePreviewContext: .init(location: .remote(location)), fallbackTitle: "invoice.pdf")
@@ -39,22 +39,22 @@ final class RemoteFilePreviewSourceNameTests: XCTestCase {
     let requestID = model.currentRequestID
     runtime.refreshSSHProfilePaneProjection()
     let named = try XCTUnwrap(store.selectedTab?.paneContents.first)
-    XCTAssertEqual(named.filePreviewContext?.location.remote?.sourceName, "lasyl-book")
+    XCTAssertEqual(named.filePreviewContext?.location.remote?.sourceName, "Saved name")
     XCTAssertEqual(BonsplitWorkspaceTabSurface.tabTitle(for: named), "invoice.pdf")
-    XCTAssertEqual(BonsplitWorkspaceTabSurface.tabBadge(for: named), "lasyl-book")
-    XCTAssertEqual(model.context.location.remote?.sourceName, "lasyl-book")
+    XCTAssertEqual(BonsplitWorkspaceTabSurface.tabBadge(for: named), "Saved name")
+    XCTAssertEqual(model.context.location.remote?.sourceName, "Saved name")
     XCTAssertEqual(model.currentRequestID, requestID)
     XCTAssertEqual(model.context.location, .remote(location))
     let adapter = FilePreviewRuntimePaneStateAdapter(runtimeStore: runtime.filePreviewRuntimeStore)
     XCTAssertEqual(
       adapter.failureMessage(for: .remoteUnavailable, location: model.context.location),
-      "This file was opened from lasyl-book. Reconnect its SSH pane, then retry the preview.")
+      "This file was opened from Saved name. Reconnect its SSH pane, then retry the preview.")
     let updatedAt = store.selectedTab?.updatedAt
     runtime.refreshSSHProfilePaneProjection()
     XCTAssertEqual(store.selectedTab?.updatedAt, updatedAt)
   }
 
-  func testSSHSessionHydratesAndPersistsNameWithoutChangingConnectionOrCustomTitle() async throws {
+  func testProfileRefreshLeavesSSHLabelFromSessionRow() async throws {
     let database = try StorageTestFixture.migratedDatabase()
     _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
     let profile = try SSHProfile(displayName: "My server", address: "192.0.2.10",
@@ -71,22 +71,22 @@ final class RemoteFilePreviewSourceNameTests: XCTestCase {
     let original = try XCTUnwrap(tab.paneContents.first)
     let identity = try SSHPaneLaunchIdentity(profile: profile)
     let pane = PaneContentRecord(id: original.id, displayIndex: original.displayIndex, kind: .sshTerminal,
-      sshTerminalContext: .init(launchIdentity: identity, resolvedDisplayLabel: profile.address), titleOverride: "My shell", fallbackTitle: "shell")
+      sshTerminalContext: .init(launchIdentity: identity, resolvedDisplayLabel: "Saved label"), titleOverride: "My shell", fallbackTitle: "shell")
     _ = store.replacePaneContent(original.id, with: pane, in: tab.id)
     runtime.refreshSSHProfilePaneProjection()
     let named = try XCTUnwrap(store.selectedTab?.paneContents.first)
-    XCTAssertEqual(named.sshTerminalContext?.resolvedDisplayLabel, "My server")
+    XCTAssertEqual(named.sshTerminalContext?.resolvedDisplayLabel, "Saved label")
     XCTAssertEqual(named.sshTerminalContext?.launchIdentity, identity)
     XCTAssertEqual(named.effectiveTitle, "My shell")
     let restored = try JSONDecoder().decode(SSHTerminalPaneContext.self,
       from: JSONEncoder().encode(try XCTUnwrap(named.sshTerminalContext)))
-    XCTAssertEqual(restored.resolvedDisplayLabel, "My server")
+    XCTAssertEqual(restored.resolvedDisplayLabel, "Saved label")
     let updatedAt = store.selectedTab?.updatedAt
     runtime.refreshSSHProfilePaneProjection()
     XCTAssertEqual(store.selectedTab?.updatedAt, updatedAt)
   }
 
-  func testRenamedProfileRefreshesDisplayOnlyAndDeletedProfileKeepsCapturedName() throws {
+  func testResolveUsesCurrentProfileNameAndKeepsCapturedNameWhenMissing() throws {
     let profile = try SSHProfile(
       displayName: "old-name", address: "192.0.2.10", createdAt: .distantPast,
       updatedAt: .distantPast)

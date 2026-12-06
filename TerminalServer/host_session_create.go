@@ -101,33 +101,42 @@ func workspaceCreate(ctx context.Context, _ *hostServices, tx *sql.Tx, arguments
 	if err != nil {
 		return nil, err
 	}
-	workspace := sessionWorkspace{ID: ids[0], WindowID: windowID, Position: &position}
-	stamp := layoutTimestamp(now)
-	encoded, err := encodeJSON(map[string]any{
-		"version": 1, "workspaceID": workspace.ID, "name": name, "isDefault": false,
-		"selectedWorkspaceTabID": ids[1], "createdAt": stamp, "updatedAt": stamp,
-	})
-	if err != nil {
-		return nil, sessionRefusal("internal_error")
-	}
-	workspace.Payload, workspace.UpdatedAt = string(encoded), activityTimestamp(now)
-	if _, err := tx.ExecContext(ctx, "INSERT INTO session_workspaces (id, window_id, position, payload, updated_at) VALUES (?, ?, ?, ?, ?)",
-		workspace.ID, workspace.WindowID, position, workspace.Payload, workspace.UpdatedAt); err != nil {
+	effect := &sessionEffect{}
+	if err := insertSessionWorkspace(ctx, tx, windowID, ids[0], ids[1], name, position, false, now, &effect.upserts); err != nil {
 		return nil, err
 	}
-	effect := &sessionEffect{upserts: sessionSnapshot{Workspaces: []sessionWorkspace{workspace}}}
-	created := newTab{windowID: windowID, workspaceID: workspace.ID, tabID: ids[1], paneID: ids[2], slotID: ids[3], cwd: home}
+	created := newTab{windowID: windowID, workspaceID: ids[0], tabID: ids[1], paneID: ids[2], slotID: ids[3], cwd: home}
 	if err := created.write(ctx, tx, "Tab 1", now, &effect.upserts); err != nil {
 		return nil, err
 	}
-	effect.created = map[string]string{"workspaceID": workspace.ID, "tabID": created.tabID, "paneID": created.paneID, "slotID": created.slotID}
+	effect.created = map[string]string{"workspaceID": ids[0], "tabID": created.tabID, "paneID": created.paneID, "slotID": created.slotID}
 	return effect, nil
+}
+
+func insertSessionWorkspace(ctx context.Context, tx *sql.Tx, windowID, workspaceID, tabID, name string, position int, isDefault bool, now time.Time, upserts *sessionSnapshot) error {
+	stamp := layoutTimestamp(now)
+	payload, err := encodeJSON(map[string]any{
+		"version": 1, "workspaceID": workspaceID, "name": name, "isDefault": isDefault,
+		"selectedWorkspaceTabID": tabID, "createdAt": stamp, "updatedAt": stamp,
+	})
+	if err != nil {
+		return sessionRefusal("internal_error")
+	}
+	workspace := sessionWorkspace{ID: workspaceID, WindowID: windowID, Position: &position,
+		sessionRow: sessionRow{Payload: string(payload), UpdatedAt: activityTimestamp(now)}}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO session_workspaces (id, window_id, position, payload, updated_at) VALUES (?, ?, ?, ?, ?)",
+		workspace.ID, workspace.WindowID, position, workspace.Payload, workspace.UpdatedAt); err != nil {
+		return err
+	}
+	upserts.Workspaces = append(upserts.Workspaces, workspace)
+	return nil
 }
 
 // newTab is a tab with one terminal pane in one slot.
 type newTab struct {
 	windowID, workspaceID, tabID, paneID, slotID, cwd string
 	position                                          int
+	selectSlot                                        bool
 }
 
 // write inserts the tab, pane and layout rows and appends them to upserts.
@@ -152,6 +161,10 @@ func (n newTab) write(ctx context.Context, tx *sql.Tx, title string, now time.Ti
 		Version: layoutVersion, Root: layoutNode{Kind: layoutKindLeaf, SlotID: n.slotID},
 		SlotRecords: []layoutSlot{{ContentIDs: []string{n.paneID}, CreatedAt: layoutStamp, ID: n.slotID, UpdatedAt: layoutStamp}},
 	}}
+	if n.selectSlot {
+		layout.LayoutState.SelectedSlotID = &n.slotID
+		layout.LayoutState.SlotRecords[0].SelectedContentID = &n.paneID
+	}
 	if layout.LayoutState.validate([]string{n.paneID}) != nil {
 		return sessionRefusal("invalid_layout")
 	}
