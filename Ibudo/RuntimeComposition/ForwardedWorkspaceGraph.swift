@@ -185,7 +185,6 @@ final class ForwardedWorkspaceGraph {
       SessionPersistenceWriteSnapshot(workspaceStore: workspaceStore)
     },
     actionRegistry: actionRegistry,
-    paneSurfaceForTab: surfaceRegistry.surface(for:),
     windowMetadataProvider: { [restoredWindow] in
       let frame = restoredWindow?.frame.map {
         SessionWindowFramePayloadV1(
@@ -598,7 +597,9 @@ final class ForwardedWorkspaceGraph {
       managedSSHCloseState: store.managedSSHCloseState)
     surface.paneOwnerServerID = { [serverID] in serverID }
     surface.setDividerRatio = { [weak self] branch, ratio in
-      let arrangement = PaneArrangement(commands: { self?.sessionWriter.sessionCommands })
+      let arrangement = PaneArrangement(
+        commands: { self?.sessionWriter.sessionCommands },
+        focusGuard: { [weak self] tabID in self?.terminalLinkFocusGuard(in: tabID) ?? { false } })
       return await arrangement.setRatio(tab: tabID, branch: branch, ratio: ratio)
     }
     surface.currentTabRecord = { [store] in store.tabs.first { $0.id == tabID } }

@@ -13,18 +13,23 @@ extension SerializedSplitLayoutNode {
 }
 
 extension SerializedSplitLayoutNode {
-  /// This tree with each branch named as `other` names the branch over the same slots, so a
-  /// layout read back from Bonsplit still carries the server's branch ids.
-  fileprivate func keepingBranchIDs(from other: SerializedSplitLayoutNode) -> SerializedSplitLayoutNode {
+  /// This tree with each known branch keeping `other`'s id and ratio for the same slots, so a
+  /// layout read back from Bonsplit does not overwrite server branch ids or divider ratios.
+  fileprivate func keepingBranchIDsAndRatios(
+    from other: SerializedSplitLayoutNode
+  ) -> SerializedSplitLayoutNode {
     let known = other.dividers
-    func rename(_ node: SerializedSplitLayoutNode) -> SerializedSplitLayoutNode {
+    func preserve(_ node: SerializedSplitLayoutNode) -> SerializedSplitLayoutNode {
       guard case .split(var branch) = node else { return node }
-      branch.id = known[Set(node.leafSlotIDs)]?.id ?? branch.id
-      branch.first = rename(branch.first)
-      branch.second = rename(branch.second)
+      if let match = known[Set(node.leafSlotIDs)] {
+        branch.id = match.id
+        branch.ratio = match.ratio
+      }
+      branch.first = preserve(branch.first)
+      branch.second = preserve(branch.second)
       return .split(branch)
     }
-    return rename(self)
+    return preserve(self)
   }
 }
 
@@ -35,11 +40,11 @@ extension BonsplitWorkspaceTabSurface {
     abs(ratio - baseline) > Self.dividerEpsilon
   }
 
-  /// The layout Bonsplit shows, with the branch ids the store holds.
-  func currentLayoutSnapshotKeepingBranchIDs() -> WorkspaceTabLayoutState {
+  /// The layout Bonsplit shows, with the branch ids and ratios the store holds.
+  func currentLayoutSnapshotKeepingBranchIDsAndRatios() -> WorkspaceTabLayoutState {
     var snapshot = currentLayoutSnapshot()
     if let known = currentTabRecord()?.layoutState.root {
-      snapshot.root = snapshot.root.keepingBranchIDs(from: known)
+      snapshot.root = snapshot.root.keepingBranchIDsAndRatios(from: known)
     }
     return snapshot
   }
