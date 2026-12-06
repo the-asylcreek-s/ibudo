@@ -145,9 +145,9 @@ func TestToolOpenLocalRefusesASourceThatChangedDuringTheCheck(t *testing.T) {
 func TestToolOpenThatOutlivesItsBudgetWritesNothing(t *testing.T) {
 	f := newLinkFixture(t)
 	budget := toolOpenBudget
-	toolOpenBudget = 200 * time.Millisecond
+	toolOpenBudget = 100 * time.Millisecond
 	t.Cleanup(func() { toolOpenBudget = budget })
-	late := toolOpenBudget + 100*time.Millisecond
+	late := 5 * toolOpenBudget
 	open := func(h *hostServices, session *hosttools.Session) string {
 		return openLocal(h, session, filepath.Join(f.root, "a.txt"), f.root)
 	}
