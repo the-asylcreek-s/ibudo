@@ -66,8 +66,10 @@ final class GestureFailurePresenter {
 
   /// A failed send or a missing arrival: the user is always told.
   static func report(_ code: String) {
-    report(code, sentence(for: code) ?? "The action could not be completed.")
+    report(code, sentence(for: code) ?? fallback)
   }
+
+  private static let fallback = "The action could not be completed."
 
   private static func report(_ code: String, _ sentence: String) {
     guard !isSuppressed, !Task.isCancelled else { return }
@@ -118,6 +120,10 @@ final class GestureFailurePresenter {
       "The workspace connection or source has changed."
     case "storage_unavailable", "storage_busy":
       "Workspace storage is unavailable."
+    // Server and transport failures with no sentence of their own. Local preconditions stay out.
+    case "internal_error", "invalid_request", "invalid_layout", "unsupported_kind",
+      "not_a_browser_pane", "invalid_response", "command_failed":
+      fallback
     default:
       nil
     }
