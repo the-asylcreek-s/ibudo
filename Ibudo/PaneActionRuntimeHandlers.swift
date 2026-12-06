@@ -589,11 +589,8 @@ extension PaneActionHandlers {
       return .send(.renamePane(paneID, title: title))
     }, sender: sender)
     let span = rename ? "pane.operation.rename" : "pane.operation.clear_title"
-    let attributes: @Sendable (ActionRequest) -> [String: RuntimeTraceAttributeValue] = { request in
-      payloadString("title", in: request).map { ["pane.title": .string($0)] } ?? [:]
-    }
     return (
-      tracedPaneHandler(runtime, spanName: span, additionalAttributes: attributes) {
+      tracedPaneHandler(runtime, spanName: span) {
         request, _, _, context, confirmation in handlers.sync(request, context, confirmation)
       },
       { request, context, confirmation, gate in
@@ -602,8 +599,7 @@ extension PaneActionHandlers {
         let result = try await handlers.async(request, context, confirmation, gate)
         return tracePaneOperation(
           runtimeTraceRecorder: runtime.runtimeTraceRecorder,
-          spanName: span, actionID: request.id, context: context, target: target, store: store,
-          additionalAttributes: attributes(request)
+          spanName: span, actionID: request.id, context: context, target: target, store: store
         ) { result }
       }
     )
