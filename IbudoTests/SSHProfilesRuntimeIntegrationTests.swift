@@ -597,95 +597,20 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
     withExtendedLifetime(publicationObservation) {}
   }
 
-  func testAcceptedProfileRecencySuccessRefreshesWhileUnavailableDoesNotRecord()
-    async throws
-  {
-    let profile = try Self.profile(name: "Recency Success")
-    let loader = SSHProfilesCountingStoreLoader { [.valid(profile)] }
-    let profileRuntime = SSHProfileRuntimeStore(loadProfiles: loader.load)
-    let reader = SSHProfilesMutableProfileReader(.valid(profile))
-    let scheduler = SSHProfilesOperationScheduler()
-    let recency = SSHProfilesRecencyRecorder(.succeeded(SSHProfileMutationAcknowledgement()))
-    let timestamp = Date(timeIntervalSince1970: 2_468)
-    let runtime = try Self.runtime(
-      profileRuntime: profileRuntime,
-      profileRead: reader.read,
-      launchAttemptClock: { timestamp },
-      launchAttemptScheduler: scheduler.schedule,
-      recordLaunchAttempt: recency.record
-    )
-    await profileRuntime.waitForPendingLoadForTesting()
-
-    try await Self.connect(profile, in: runtime)
-    XCTAssertTrue(recency.attempts.isEmpty)
-    scheduler.runAll()
-    await profileRuntime.waitForPendingLoadForTesting()
-    XCTAssertEqual(
-      recency.attempts, [SSHProfilesLaunchAttempt(profileID: profile.id, at: timestamp)])
-    XCTAssertEqual(loader.callCount, 2)
-
-    reader.result = nil
-    try await Self.connect(profile, in: runtime)
-    scheduler.runAll()
-    XCTAssertEqual(recency.attempts.count, 1)
-  }
-
-  func testAcceptedProfilePaneRecordsRecencyAndFailureKeepsPaneWithBoundedDiagnostic()
-    async throws
-  {
-    let sentinelID = UUID(uuidString: "11111111-2222-3333-4444-555555555555")!
-    let profile = try Self.profile(id: sentinelID, name: "PRIVATE_PROFILE_SENTINEL")
-    let profileRuntime = SSHProfileRuntimeStore(loadProfiles: { [.valid(profile)] })
-    let reader = SSHProfilesMutableProfileReader(.valid(profile))
-    let scheduler = SSHProfilesOperationScheduler()
-    let recency = SSHProfilesRecencyRecorder(.failed(.transactionFailed))
-    let diagnostics = SSHProfilesLaunchDiagnosticRecorder()
-    let timestamp = Date(timeIntervalSince1970: 1_234)
-    let runtime = try Self.runtime(
-      profileRuntime: profileRuntime,
-      profileRead: reader.read,
-      launchAttemptClock: { timestamp },
-      launchAttemptScheduler: scheduler.schedule,
-      recordLaunchAttempt: recency.record,
-      recordLaunchAttemptDiagnostic: diagnostics.record
-    )
-    await profileRuntime.waitForPendingLoadForTesting()
-
-    try await Self.connect(profile, in: runtime)
-    let profilePaneCount = runtime.workspaceStore.workspaces
-      .flatMap { $0.tabStore.tabs }
-      .flatMap(\.paneContents)
-      .filter { $0.kind == .sshTerminal }.count
-    XCTAssertEqual(profilePaneCount, 1)
-    XCTAssertTrue(recency.attempts.isEmpty)
-
-    scheduler.runAll()
-    XCTAssertEqual(
-      recency.attempts, [SSHProfilesLaunchAttempt(profileID: profile.id, at: timestamp)])
-    XCTAssertEqual(diagnostics.records.count, 1)
-    XCTAssertEqual(diagnostics.records.first?.failureCode, .transactionFailed)
-    XCTAssertEqual(
-      runtime.workspaceStore.workspaces.flatMap { $0.tabStore.tabs }
-        .flatMap(\.paneContents).filter { $0.kind == .sshTerminal }.count,
-      1
-    )
-    let diagnosticText = String(describing: diagnostics.records)
-    XCTAssertFalse(diagnosticText.contains(profile.id.uuidString))
-    XCTAssertFalse(diagnosticText.contains(profile.displayName))
-
-    reader.result = nil
-    try await Self.connect(profile, in: runtime)
-    scheduler.runAll()
-    XCTAssertEqual(recency.attempts.count, 1)
-  }
-
+  /// What the session stream does when the server's SSH pane for the profile arrives: the row
+  /// lands in the selected tab, is prepared, and the profile counts are republished.
+  @MainActor
   static func connect(_ profile: SSHProfile, in runtime: IbudoRuntime) async throws {
-    runtime.commandPaletteController.open(
-      context: runtime.currentActionContext(focusedWindowID: "window-1"))
-    runtime.commandPaletteController.updateQuery(profile.displayName)
-    await runtime.commandPaletteController.waitForPendingSearchForTesting()
-    runtime.commandPaletteController.runSelected()
-    await runtime.commandPaletteController.waitForPendingDispatchForTesting()
+    let store = runtime.selectedWorkspaceTabStore
+    let tabID = try XCTUnwrap(store.selectedTabID)
+    guard
+      case .created(let paneID) = store.createSSHTerminalPane(
+        launchIdentity: try SSHPaneLaunchIdentity(profile: profile), in: tabID),
+      let pane = store.tabs.first(where: { $0.id == tabID })?.paneContents
+        .first(where: { $0.id == paneID })
+    else { return XCTFail("Expected the SSH pane to be created") }
+    runtime.terminalRuntimeBootstrap.prepare(pane, in: tabID)
+    runtime.refreshSSHProfilePaneProjection()
   }
 
   static func paletteRows(_ runtime: IbudoRuntime) -> [RootSearchRow] {
@@ -715,18 +640,6 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
       @escaping @Sendable (SSHProfileActionPresentationRequest) ->
       SSHProfileActionEffectResult = { _ in .unavailable },
     adapter: TerminalRuntimeAdapter = RecordingBootstrapTerminalRuntimeAdapter(),
-    launchAttemptClock: @escaping @MainActor @Sendable () -> Date = { Date() },
-    launchAttemptScheduler: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void = {
-      $0()
-    },
-    recordLaunchAttempt: (
-      @Sendable (UUID, Date) throws ->
-        SSHProfileMutationOutcome<SSHProfileMutationAcknowledgement>
-    )? = nil,
-    recordLaunchAttemptDiagnostic: @escaping @Sendable (SSHProfileLaunchAttemptDiagnostic) -> Void =
-      {
-        _ in
-      },
     restorePlan: SessionRestorePlan? = nil,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
     importOpenSSHConfig:
@@ -751,10 +664,6 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
         storage: storage, runtime: profileRuntime, present: presentation),
       sshCurrentProfileRead: profileRead ?? storage.profile(id:),
       sshProfileActionPresentation: presentation,
-      sshLaunchAttemptClock: launchAttemptClock,
-      sshLaunchAttemptScheduler: launchAttemptScheduler,
-      sshRecordLaunchAttempt: recordLaunchAttempt ?? storage.recordLaunchAttempt(id:at:),
-      sshLaunchAttemptDiagnosticRecorder: recordLaunchAttemptDiagnostic,
       restorePlan: restorePlan,
       workspaceTabIDGenerator: .deterministic(prefix: "tab"),
       defaultTerminalCWD: "/var/tmp/ibudo-ssh-profiles",

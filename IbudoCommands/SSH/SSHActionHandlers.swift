@@ -1,30 +1,6 @@
 import Foundation
 import IbudoCore
 
-public enum SSHPaneCreationResult: Equatable, Sendable {
-  case succeeded
-  case created(PaneContentID)
-  case unavailable(ActionUnavailable)
-  case failed(ActionDispatchFailure)
-}
-
-public final class SSHProfileConnectionPreparation: @unchecked Sendable {
-  private let lock = NSLock()
-  private var outcome: SSHProfileResolutionOutcome?
-
-  fileprivate init(_ outcome: SSHProfileResolutionOutcome) {
-    self.outcome = outcome
-  }
-
-  fileprivate func take() -> SSHProfileResolutionOutcome? {
-    lock.lock()
-    defer { lock.unlock() }
-    let value = outcome
-    outcome = nil
-    return value
-  }
-}
-
 public struct SSHActionHandlers: Sendable {
   public let retryRemoteHelperAvailability: ActionAvailabilityEvaluator
   public let retryRemoteHelper: ActionHandler
@@ -41,20 +17,11 @@ public struct SSHActionHandlers: Sendable {
   public let previewOpenSSHImport: AsyncActionHandler?
   public let applyOpenSSHImport: AsyncActionHandler?
   public let connectProfileAvailability: ActionAvailabilityEvaluator
-  public let prepareConnectProfile:
-    @Sendable (ActionRequest) async throws -> SSHProfileConnectionPreparation
-  public let connectPreparedProfile:
-    @Sendable (
-      SSHProfileConnectionPreparation,
-      ActionRequest,
-      ActionContextSnapshot
-    ) -> ActionDispatchResult
+  public let connectProfileAsync: AsyncActionHandler
   public let connectProfile:
     @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
 
   public init(
-    resolveProfileIdentity:
-      @escaping @Sendable (UUID) async throws -> SSHPaneLaunchIdentity? = { _ in nil },
     availability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
     importOpenSSHConfigAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in
       .unavailable(
@@ -94,9 +61,9 @@ public struct SSHActionHandlers: Sendable {
     },
     profileActions: SSHProfileActionHandlers = .unavailable,
     secretInsertionActions: SSHSecretInsertionActionHandlers = .unavailable,
-    createPaneIdentity:
-      @escaping @MainActor @Sendable (SSHPaneLaunchIdentity, ActionContextSnapshot) ->
-      SSHPaneCreationResult = { _, _ in
+    connectProfileAsync:
+      @escaping @MainActor @Sendable (UUID, UInt64?, ActionContextSnapshot) async ->
+      ActionDispatchResult = { _, _, _ in
         .unavailable(
           ActionUnavailable(
             reason: "SSH runtime is not available.", diagnosticCode: "missing_ssh_runtime"))
@@ -108,20 +75,6 @@ public struct SSHActionHandlers: Sendable {
     self.uploadFiles = uploadFiles
     self.profileActions = profileActions
     self.secretInsertionActions = secretInsertionActions
-    self.prepareConnectProfile = { request in
-      try Task.checkCancellation()
-      guard let profileID = Self.profileID(from: request) else {
-        return SSHProfileConnectionPreparation(.invalidProfileID)
-      }
-      let outcome: SSHProfileResolutionOutcome
-      do {
-        outcome = .resolved(try await resolveProfileIdentity(profileID))
-      } catch {
-        outcome = .failed
-      }
-      try Task.checkCancellation()
-      return SSHProfileConnectionPreparation(outcome)
-    }
     self.startTransfer = startTransfer
     self.cancelTransfer = cancelTransfer
     self.transferStatus = transferStatus
@@ -140,54 +93,21 @@ public struct SSHActionHandlers: Sendable {
       return MainActor.assumeIsolated { importOpenSSHConfig(context) }
     }
     self.connectProfileAvailability = availability
-    self.connectPreparedProfile = { preparation, request, context in
-      guard Self.profileID(from: request) != nil else {
-        return .failed(
-          Self.failure(
-            request.id,
-            "SSH profile ID is invalid.",
-            "ssh_invalid_profile_id"
-          ))
-      }
-
-      guard let resolution = preparation.take() else {
-        return .unavailable(Self.unavailableProfile())
-      }
-      let identity: SSHPaneLaunchIdentity?
-      switch resolution {
-      case .resolved(let resolvedIdentity):
-        identity = resolvedIdentity
-      case .failed:
-        return .failed(
-          Self.failure(request.id, "SSH profile lookup failed.", "ssh_profile_lookup_failed")
-        )
-      case .invalidProfileID:
+    self.connectProfileAsync = { request, context, _, _ in
+      guard let profileID = Self.profileID(from: request) else {
         return .failed(
           Self.failure(request.id, "SSH profile ID is invalid.", "ssh_invalid_profile_id")
         )
       }
-      guard let identity else {
-        return .unavailable(Self.unavailableProfile())
-      }
-      guard Thread.isMainThread else {
+      let revision: UInt64?
+      do {
+        revision = try Self.expectedRevision(from: request)
+      } catch {
         return .failed(
-          Self.failure(
-            request.id,
-            "SSH pane creation must run on the main thread.",
-            "ssh_off_main_thread"
-          ))
+          Self.failure(request.id, "SSH profile revision is invalid.", "ssh_invalid_revision")
+        )
       }
-      switch MainActor.assumeIsolated({ createPaneIdentity(identity, context) }) {
-      case .succeeded:
-        return Self.succeeded(request.id)
-      case .created(let paneID):
-        return .succeeded(ActionDispatchReceipt(
-          actionID: request.id, details: ["pane_id": .string(paneID.rawValue)]))
-      case .unavailable(let unavailable):
-        return .unavailable(unavailable)
-      case .failed(let failure):
-        return .failed(failure)
-      }
+      return await connectProfileAsync(profileID, revision, context)
     }
     self.connectProfile = { request, _ in
       guard Self.profileID(from: request) != nil else {
@@ -204,6 +124,18 @@ public struct SSHActionHandlers: Sendable {
       return nil
     }
     return UUID(uuidString: rawProfileID)
+  }
+
+  private struct InvalidRevision: Error {}
+
+  /// The revision the user saw. Nil means the current one.
+  private static func expectedRevision(from request: ActionRequest) throws -> UInt64? {
+    guard let payload = request.payload["expected_revision"] else { return nil }
+    guard case .string(let raw) = payload, !raw.isEmpty,
+      raw.utf8.allSatisfy({ (48...57).contains($0) }),
+      let value = UInt64(raw), value > 0, value <= UInt64(Int64.max), String(value) == raw
+    else { throw InvalidRevision() }
+    return value
   }
 
   public static let unavailable = SSHActionHandlers(
@@ -245,10 +177,4 @@ public struct SSHActionHandlers: Sendable {
       )
     )
   }
-}
-
-private enum SSHProfileResolutionOutcome: Sendable {
-  case resolved(SSHPaneLaunchIdentity?)
-  case failed
-  case invalidProfileID
 }

@@ -4493,6 +4493,9 @@
                           {
                             "additionalProperties" : false,
                             "properties" : {
+                              "expected_revision" : {
+                                "type" : "string"
+                              },
                               "profile_id" : {
                                 "type" : "string"
                               }

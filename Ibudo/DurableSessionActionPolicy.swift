@@ -36,7 +36,6 @@ struct DurableSessionActionPolicy {
     "pane.reorder_in_slot",
     "pane.move_to_slot",
     "pane.split_with_pane",
-    "ssh.connect_profile",
   ]
 
   func contains(_ actionID: ActionID) -> Bool {

@@ -4,20 +4,6 @@ import IbudoCore
 
 typealias SSHProfileRuntimeLoader = @Sendable () async throws -> [SSHProfileReadResult]
 
-enum SSHProfileLaunchAttemptFailureCode: String, Sendable, Equatable {
-  case missing
-  case stale
-  case unavailable
-  case persistenceUnavailable = "persistence_unavailable"
-  case transactionFailed = "transaction_failed"
-}
-
-struct SSHProfileLaunchAttemptDiagnostic: Sendable, Equatable {
-  let operation: String
-  let result: String
-  let failureCode: SSHProfileLaunchAttemptFailureCode
-}
-
 enum SSHProfileRuntimePublicationKind: Sendable, Hashable, CaseIterable {
   case databaseSnapshot
   case paneProjection

@@ -2,28 +2,6 @@ import Foundation
 import IbudoCore
 
 extension ServerSSHService {
-  public func connect(
-    paneID: PaneContentID, profileID: UUID, revision: SSHProfileRevision, cols: Int = 80, rows: Int = 24,
-    beforeSubmit: (@Sendable (ServerSSHPendingConnection) async throws -> Void)? = nil
-  ) async throws -> ServerSSHConnectionSnapshot {
-    let owner = try await identity()
-    let exchange = SSHProfileExchange(client: client, identity: owner)
-    let receipt = try await exchange.submit(
-      method: "ssh.connect",
-      payload: SSHConnectRequest(
-        paneID: paneID.rawValue, profileID: profileID, expectedRevision: revision.rawValue, cols: cols, rows: rows),
-      beforeSubmit: { operationID in
-        try await beforeSubmit?(ServerSSHPendingConnection(owner: owner, operationID: operationID))
-      })
-    let result = try await exchange.result(
-      receipt, returning: ServerSSHConnectionSnapshot.self, releaseResult: beforeSubmit == nil)
-    guard result.value.resource.owner == result.cursor.identity,
-      result.value.paneID == paneID.rawValue,
-      result.value.resource.profileID.caseInsensitiveCompare(profileID.uuidString) == .orderedSame
-    else { throw ServerServiceError.invalidResponse }
-    return result.value
-  }
-
   public func reconnect(
     paneID: PaneContentID, expectedGeneration: String?, profileID: UUID,
     owner: ServerIdentity
@@ -215,14 +193,6 @@ struct SSHConnectionReference: Encodable, Sendable {
     connectionID = resource.connectionID
     generation = resource.generation
   }
-}
-
-private struct SSHConnectRequest: Encodable, Sendable {
-  let paneID: String
-  let profileID: UUID
-  let expectedRevision: UInt64
-  let cols: Int
-  let rows: Int
 }
 
 private struct SSHFilesRequest: Encodable, Sendable {
