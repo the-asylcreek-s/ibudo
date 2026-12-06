@@ -1,0 +1,208 @@
+import Foundation
+import IbudoCore
+import os
+
+public struct SessionCommandReply: Sendable {
+  public let commandID: String
+  /// The sequence of the batch the command recorded. That batch was on the wire before the reply.
+  public let sequence: UInt64
+  public let created: [String: String]
+}
+
+/// Sends `session.command` requests on the connection the session stream reads, and matches each
+/// reply to its caller by request id. It is attached while the stream is subscribed.
+public final class ServerSessionCommands: Sendable {
+  static let idPrefix = "c-"
+  private static let method = "session.command"
+  private static let protocolVersion = 1
+  /// Time left for a reconnect and a resend after the reply wait.
+  private static let reconnectGrace: Duration = .seconds(5)
+  private static let attachmentPoll: Duration = .milliseconds(25)
+
+  struct Attachment: Sendable {
+    let generation: Int
+    let identity: ServerIdentity
+    let connection: any ServerSessionConnection
+    let routes: ServiceRoutes
+  }
+
+  private struct State {
+    var attachment: Attachment?
+    var generation = 0
+    var lastRequestID = 0
+    var closed = false
+  }
+
+  private let state = OSAllocatedUnfairLock(initialState: State())
+
+  init() {}
+
+  func attach(
+    _ connection: any ServerSessionConnection, routes: ServiceRoutes, identity: ServerIdentity
+  ) -> Attachment {
+    state.withLock { state in
+      state.generation += 1
+      let attachment = Attachment(
+        generation: state.generation, identity: identity, connection: connection, routes: routes)
+      state.attachment = attachment
+      return attachment
+    }
+  }
+
+  /// Pending callers see a disconnect.
+  func detach(_ attachment: Attachment) {
+    state.withLock { state in
+      if state.attachment?.generation == attachment.generation { state.attachment = nil }
+    }
+    attachment.routes.finishAll()
+  }
+
+  /// The stream is over.
+  func close() {
+    let attachment = state.withLock { state -> Attachment? in
+      state.closed = true
+      defer { state.attachment = nil }
+      return state.attachment
+    }
+    attachment?.routes.finishAll()
+  }
+
+  /// Sends one command and returns its reply. A refusal throws `ServerServiceError.remote` with
+  /// the server's code. A connection that drops before the reply is awaited once, and the command
+  /// is sent again with the same `commandID`, so the server runs it once.
+  public func command<Arguments: Encodable & Sendable>(
+    _ operation: String, arguments: Arguments, commandID: String = UUID().uuidString,
+    timeout: Duration = .seconds(15)
+  ) async throws -> SessionCommandReply {
+    let deadline = ContinuousClock.now + timeout + Self.reconnectGrace
+    var sentOn: Attachment?
+    for attempt in 0..<2 {
+      let attachment = try await attachment(after: sentOn?.generation, until: deadline)
+      if let sentOn, sentOn.identity != attachment.identity { throw ServerServiceError.staleIdentity }
+      sentOn = attachment
+      let remaining = min(timeout, deadline - .now)
+      do {
+        let line = try await send(
+          operation, arguments: arguments, commandID: commandID, on: attachment, timeout: remaining)
+        return try Self.reply(from: line)
+      } catch ServerServiceError.disconnected {
+        if attempt == 1 { throw ServerServiceError.disconnected }
+      }
+    }
+    throw ServerServiceError.disconnected
+  }
+
+  /// Polls: a command waits for a reconnect only while the stream is between connections.
+  private func attachment(
+    after generation: Int?, until deadline: ContinuousClock.Instant
+  ) async throws -> Attachment {
+    while true {
+      try Task.checkCancellation()
+      let (current, closed) = state.withLock { ($0.attachment, $0.closed) }
+      if closed { throw ServerServiceError.disconnected }
+      if let current, current.generation > (generation ?? 0) { return current }
+      if ContinuousClock.now >= deadline { throw ServerServiceError.timeout }
+      try await Task.sleep(for: Self.attachmentPoll)
+    }
+  }
+
+  private func send<Arguments: Encodable & Sendable>(
+    _ operation: String, arguments: Arguments, commandID: String, on attachment: Attachment,
+    timeout: Duration
+  ) async throws -> Data {
+    let id = state.withLock { state in
+      state.lastRequestID += 1
+      return "\(Self.idPrefix)\(state.lastRequestID)"
+    }
+    let replies = attachment.routes.register(id)
+    // Registered first, so a detach from here on finishes this reply. One before it did not.
+    guard state.withLock({ $0.attachment?.generation == attachment.generation }) else {
+      attachment.routes.cancel(id)
+      throw ServerServiceError.disconnected
+    }
+    do {
+      try attachment.connection.send(
+        try JSONEncoder().encode(
+          Envelope(
+            service: Request(
+              version: Self.protocolVersion, id: id, identity: attachment.identity,
+              method: Self.method,
+              payload: Payload(
+                commandId: commandID, operation: operation, arguments: arguments)))))
+    } catch is EncodingError {
+      attachment.routes.cancel(id)
+      throw ServerServiceError.invalidResponse
+    } catch {
+      attachment.routes.cancel(id)
+      throw ServerServiceError.disconnected
+    }
+    do {
+      let line = try await withThrowingTaskGroup(of: Data?.self) { group in
+        group.addTask {
+          var iterator = replies.makeAsyncIterator()
+          return await iterator.next()
+        }
+        group.addTask {
+          try await Task.sleep(for: timeout)
+          throw ServerServiceError.timeout
+        }
+        defer { group.cancelAll() }
+        return try await group.next() ?? nil
+      }
+      try Task.checkCancellation()
+      guard let line else { throw ServerServiceError.disconnected }
+      return line
+    } catch {
+      attachment.routes.cancel(id)
+      throw error
+    }
+  }
+
+  private static func reply(from line: Data) throws -> SessionCommandReply {
+    let frame: Reply
+    do {
+      frame = try JSONDecoder().decode(Reply.self, from: line)
+    } catch is DecodingError {
+      throw ServerServiceError.invalidResponse
+    }
+    if let error = frame.service.error {
+      if error.code == "stale_identity" { throw ServerServiceError.staleIdentity }
+      throw ServerServiceError.remote(code: error.code, message: error.message)
+    }
+    guard let result = frame.service.result else { throw ServerServiceError.invalidResponse }
+    return SessionCommandReply(
+      commandID: result.commandId, sequence: result.sequence, created: result.created ?? [:])
+  }
+
+  private struct Payload<Arguments: Encodable & Sendable>: Encodable {
+    let commandId: String
+    let operation: String
+    let arguments: Arguments
+  }
+
+  private struct Request<Arguments: Encodable & Sendable>: Encodable {
+    let version: Int
+    let id: String
+    let identity: ServerIdentity
+    let method: String
+    let payload: Payload<Arguments>
+  }
+
+  private struct Envelope<Arguments: Encodable & Sendable>: Encodable {
+    let op = "session"
+    let service: Request<Arguments>
+  }
+
+  private struct Reply: Decodable {
+    struct Result: Decodable {
+      let commandId: String
+      let sequence: UInt64
+      let created: [String: String]?
+    }
+    struct Service: Decodable {
+      let result: Result?
+      let error: ServerSessionStream.RemoteError?
+    }
+    let service: Service
+  }
+}

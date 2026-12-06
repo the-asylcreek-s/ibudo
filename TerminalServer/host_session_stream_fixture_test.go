@@ -59,4 +59,26 @@ func TestSessionStreamExportFixtures(t *testing.T) {
 	stale := dialStream(t, s)
 	stale.send(hostRequest{Version: 1, ID: "s-1", Identity: &hostIdentity{"owner", "other"}, Method: "session.subscribe", Payload: json.RawMessage(`{}`)})
 	write("stale-identity", stale.next())
+
+	exportCommandFixtures(t, write)
+}
+
+// exportCommandFixtures writes a `link.open` reply with `created` and a refused one.
+func exportCommandFixtures(t *testing.T, write func(string, streamFrame)) {
+	t.Helper()
+	f := newLinkFixture(t)
+	s := streamServer(t)
+	h := linkHost(t, f)
+	s.host = h
+	h.owner = s
+	c := dialStream(t, s)
+	c.subscribe("s-1", nil)
+	c.expect("session.snapshot")
+
+	c.command("c-1", "link.open", linkArguments("t1", "p1", "a.txt:12", f.root))
+	c.expect("session.batch")
+	write("command-reply", c.expect("service"))
+
+	c.command("c-2", "link.open", linkArguments("t1", "p1", "nowhere.txt", f.root))
+	write("command-error", c.expect("service"))
 }

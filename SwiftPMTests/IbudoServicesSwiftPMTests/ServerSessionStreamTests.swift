@@ -297,7 +297,7 @@ extension ServerSessionEvent {
   }
 }
 
-private enum Frames {
+enum Frames {
   static func ack(_ id: String, mode: String = "snapshot", epoch: String = "e1", version: Int = 1)
     -> String
   {
@@ -328,11 +328,15 @@ private enum Frames {
   }
 }
 
-private final class FakeConnection: ServerSessionConnection {
+final class FakeConnection: ServerSessionConnection {
+  typealias Responder = @Sendable (_ requestID: String, _ commandID: String?) -> [String]
+
   let frames: AsyncThrowingStream<Data, Error>
   let closed: AsyncStream<Void>
+  private let feeder: AsyncThrowingStream<Data, Error>.Continuation
   private let closeSignal: AsyncStream<Void>.Continuation
   private let sentFrames = OSAllocatedUnfairLock(initialState: [Data]())
+  private let responder = OSAllocatedUnfairLock<Responder?>(initialState: nil)
 
   /// The script is queued up front, so reply ids are the ones the stream will ask for.
   init(_ script: [String], finishes: Bool = false) {
@@ -340,10 +344,30 @@ private final class FakeConnection: ServerSessionConnection {
     for line in script { feed.yield(Data(line.utf8)) }
     if finishes { feed.finish() }
     self.frames = frames
+    feeder = feed
     (closed, closeSignal) = AsyncStream<Void>.makeStream()
   }
 
-  func send(_ frame: Data) throws { sentFrames.withLock { $0.append(frame) } }
+  /// Sends a frame to the stream after it was written.
+  func feed(_ line: String) { feeder.yield(Data(line.utf8)) }
+
+  /// The server hangs up.
+  func drop() { feeder.finish() }
+
+  /// Answers each frame the stream sends after the subscribe with the lines it returns.
+  func respond(_ handler: @escaping Responder) { responder.withLock { $0 = handler } }
+
+  func send(_ frame: Data) throws {
+    sentFrames.withLock { $0.append(frame) }
+    guard let handler = responder.withLock({ $0 }),
+      let object = try? JSONSerialization.jsonObject(with: frame) as? [String: Any],
+      let service = object["service"] as? [String: Any], let id = service["id"] as? String,
+      id.hasPrefix("c-")
+    else { return }
+    let commandID = (service["payload"] as? [String: Any])?["commandId"] as? String
+    for line in handler(id, commandID) { feed(line) }
+  }
+
   func close() { closeSignal.finish() }
 
   var sent: [[String: Any]] {
@@ -370,7 +394,7 @@ private final class FakeConnection: ServerSessionConnection {
   }
 }
 
-private final class FakeConnector: Sendable {
+final class FakeConnector: Sendable {
   enum Step { case connection(FakeConnection), failure }
   private struct State {
     var steps: [Step]

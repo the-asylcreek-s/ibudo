@@ -319,7 +319,9 @@ final class FileTreeRuntimeStore {
     guard model.retarget(target) else {
       return
     }
+    let started = ContinuousClock.now
     await model.revalidateRootAndExpandedDirectories(rereadingRemoteUnavailable: true)
+    LinkTiming.log("tree_retarget", since: started)
   }
 
   private func model(

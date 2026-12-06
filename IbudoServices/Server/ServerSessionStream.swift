@@ -28,6 +28,8 @@ public final class ServerSessionStream: Sendable {
 
   /// Unbounded: a dropped event would break consecutive sequences.
   public let events: AsyncThrowingStream<ServerSessionEvent, Error>
+  /// Sends commands on the connection the events come from.
+  public let commands: ServerSessionCommands
   private let task: Task<Void, Never>
   private let continuation: AsyncThrowingStream<ServerSessionEvent, Error>.Continuation
 
@@ -40,14 +42,17 @@ public final class ServerSessionStream: Sendable {
       ServerSessionStream.defaultRetryDelay
   ) {
     let (events, continuation) = AsyncThrowingStream<ServerSessionEvent, Error>.makeStream()
+    let commands = ServerSessionCommands()
     let task = Task {
       var run = Run(
         identity: identity, followsEpochChange: followsEpochChange, connect: connect,
-        retryDelay: retryDelay, continuation: continuation)
+        retryDelay: retryDelay, continuation: continuation, commands: commands)
       await run.start()
+      commands.close()
     }
     continuation.onTermination = { _ in task.cancel() }
     self.events = events
+    self.commands = commands
     self.task = task
     self.continuation = continuation
   }
@@ -55,6 +60,7 @@ public final class ServerSessionStream: Sendable {
   public func stop() {
     continuation.finish()
     task.cancel()
+    commands.close()
   }
 }
 
@@ -75,6 +81,20 @@ final class ServiceRoutes: Sendable {
     continuation.yield(frame)
     continuation.finish()
     return true
+  }
+
+  /// A request that gave up: its reply, if it still comes, matches nothing.
+  func cancel(_ id: String) {
+    pending.withLock { $0.removeValue(forKey: id) }?.finish()
+  }
+
+  /// The connection ended: every waiter sees its reply stream finish empty.
+  func finishAll() {
+    let all = pending.withLock { state in
+      defer { state.removeAll() }
+      return Array(state.values)
+    }
+    for continuation in all { continuation.finish() }
   }
 }
 
@@ -105,6 +125,7 @@ extension ServerSessionStream {
     let connect: @Sendable () async throws -> any ServerSessionConnection
     let retryDelay: @Sendable (Int) -> Duration
     let continuation: AsyncThrowingStream<ServerSessionEvent, Error>.Continuation
+    let commands: ServerSessionCommands
     var cursor: UInt64?
     var attempt = 0
     var lastRequestID = 0
@@ -113,13 +134,15 @@ extension ServerSessionStream {
       identity: ServerIdentity, followsEpochChange: Bool,
       connect: @escaping @Sendable () async throws -> any ServerSessionConnection,
       retryDelay: @escaping @Sendable (Int) -> Duration,
-      continuation: AsyncThrowingStream<ServerSessionEvent, Error>.Continuation
+      continuation: AsyncThrowingStream<ServerSessionEvent, Error>.Continuation,
+      commands: ServerSessionCommands
     ) {
       self.identity = identity
       self.followsEpochChange = followsEpochChange
       self.connect = connect
       self.retryDelay = retryDelay
       self.continuation = continuation
+      self.commands = commands
     }
 
     mutating func start() async {
@@ -181,11 +204,16 @@ extension ServerSessionStream {
         throw ServerServiceError.requestMismatch
       }
       if let retry = try acknowledge(reply) { return retry }
+      let attachment = commands.attach(connection, routes: routes, identity: identity)
+      defer { commands.detach(attachment) }
 
       while let line = try await nextFrame(&frames) {
         switch try ServerSessionStream.decode(line, identity: identity) {
         case .service(let replyID):
-          if !routes.deliver(replyID, line), let retry = try fail(line) { return retry }
+          // A command whose caller gave up has no waiter; its reply is not a failure of the stream.
+          if !routes.deliver(replyID, line), !replyID.hasPrefix(ServerSessionCommands.idPrefix),
+            let retry = try fail(line)
+          { return retry }
         case .event(.snapshot(let snapshot)):
           // The server may restart the mirror below our cursor.
           cursor = snapshot.sequence

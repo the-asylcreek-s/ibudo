@@ -142,6 +142,8 @@ struct FilePreviewRuntimePaneBridge: View {
 
   var body: some View {
     let model = runtimeStore.model(for: request.paneContentID)
+    let location = request.paneContent.filePreviewContext?.location
+    LinkTiming.paneBody(path: location?.local?.path ?? location?.remote?.path)
     return FilePreviewPaneView(
       request: request,
       allowsViewerPaths: allowsViewerPaths,
@@ -178,5 +180,8 @@ struct FilePreviewRuntimePaneBridge: View {
       },
       dispatch: dispatch
     )
+    .onAppear {
+      LinkTiming.paneAppeared(path: location?.local?.path ?? location?.remote?.path)
+    }
   }
 }
