@@ -81,6 +81,7 @@ type sshConnection struct {
 	uploads                                       map[string]*sshUploadJob
 	pastes                                        map[string]*sshPasteDirectory
 	pasteCleanupDone                              chan struct{}
+	rowWritten                                    sshRowProjection // what the pane row shows; the writer's, under server.mu
 }
 
 func (s *server) restoreSSHConnectionLocked(terminalID string, snapshot *sshConnectionSnapshot) error {
@@ -125,6 +126,7 @@ func (s *server) sshChangedLocked(connection *sshConnection) {
 	s.recordSSHConnectionOwnerEvent(connection)
 	if s.host != nil {
 		s.host.invalidate(hostDomainSSHConnections)
+		s.host.wakeSSHRows()
 	}
 }
 

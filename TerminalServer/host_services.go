@@ -98,7 +98,8 @@ type hostServices struct {
 	domainRevisions    map[hostChangeDomain]uint64
 	changed            chan struct{}
 
-	sshLedgerReconcilePending bool // guarded by sessionMu after startup
+	sshRowWake                chan struct{} // cap 1: a pending pass of the SSH row writer
+	sshLedgerReconcilePending bool          // guarded by sessionMu after startup
 	remoteServers             *remoteServers
 }
 
@@ -107,7 +108,7 @@ func newHostServices(dir, epoch string, macStorage ...bool) (*hostServices, erro
 	if err != nil {
 		return nil, err
 	}
-	h := &hostServices{identity: hostIdentity{id, epoch}, changed: make(chan struct{}), git: newHostGit(), sshExchanges: newSSHExchanges(), snippets: newHostExchanges(), sessions: newHostExchanges(), storage: newHostStorage(dir, len(macStorage) > 0 && macStorage[0])}
+	h := &hostServices{identity: hostIdentity{id, epoch}, changed: make(chan struct{}), sshRowWake: make(chan struct{}, 1), git: newHostGit(), sshExchanges: newSSHExchanges(), snippets: newHostExchanges(), sessions: newHostExchanges(), storage: newHostStorage(dir, len(macStorage) > 0 && macStorage[0])}
 	h.deviceKind = hostDeviceKind()
 	h.terminalPolicyPath = filepath.Join(dir, "terminal-policy.json")
 	h.activity = newHostActivity(h.storage, h.identity)
