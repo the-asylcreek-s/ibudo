@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -395,6 +396,24 @@ func TestSessionDiffOpenUnchangedReuseWritesNothing(t *testing.T) {
 	}
 	if _, ok := h.sessionReceipts.byID["c2"]; !ok {
 		t.Fatal("no receipt")
+	}
+}
+
+// A pane saved before IBD-357 calls the uncommitted diff "working_tree" and carries a mode.
+func TestSessionDiffOpenReusesALegacyUncommittedPane(t *testing.T) {
+	h, _ := diffHost(t, nil)
+	diff := diffFixture(t, "uncommitted")
+	pinSessionIDs(t, "N1")
+	if _, code := openDiff(h, "c1", diffArguments(t, "t1", "p1", diff)); code != "" {
+		t.Fatal(code)
+	}
+	sessionSQL(t, h, `UPDATE session_pane_tabs SET payload = replace(payload, '"capturedSource":{"kind":"uncommitted"}', '"capturedSource":{"kind":"working_tree","mode":"unstaged"}') WHERE id = 'N1'`)
+	if !strings.Contains(paneRowByID(t, h, "N1").Payload, "working_tree") {
+		t.Fatal("the fixture row was not rewritten")
+	}
+	reply, code := openDiff(h, "c2", diffArguments(t, "t1", "p1", diff))
+	if code != "" || reply.Created["paneID"] != "N1" || reply.Created["outcome"] != "reused" {
+		t.Fatal(reply, code)
 	}
 }
 
