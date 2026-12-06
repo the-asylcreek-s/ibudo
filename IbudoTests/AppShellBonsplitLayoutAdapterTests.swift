@@ -308,7 +308,6 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
 
     XCTAssertEqual(recorder.requests.map(\.id), ["pane.close"])
     XCTAssertEqual(recorder.requests.first?.payload["pane_id"], .string("pane-2"))
-    XCTAssertTrue(harness.closedPaneContentIDs.isEmpty)
     XCTAssertEqual(surface.ibudoPaneCount, 2)
     XCTAssertEqual(surface.mappedTabCount, 2)
   }
@@ -327,7 +326,6 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
 
     XCTAssertEqual(recorder.requests.map(\.id), ["pane.close"])
     XCTAssertEqual(recorder.requests.first?.payload["pane_id"], .string("pane-2"))
-    XCTAssertTrue(harness.closedPaneContentIDs.isEmpty)
     XCTAssertEqual(surface.ibudoPaneCount, 2)
     XCTAssertEqual(surface.mappedTabCount, 2)
   }
@@ -519,28 +517,6 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
     XCTAssertEqual(result, .unavailable("pane_tab_not_found"))
     XCTAssertEqual(BonsplitSurfaceSnapshot(surface), before)
     XCTAssertEqual(harness.focusedPaneContentIDs.count, focusedCountBefore)
-  }
-
-  func testCloseRemovesMappingsAndControllerTabForNonLastPaneAndRejectsLastPane() {
-    let harness = BonsplitSurfaceHarness()
-    let surface = harness.makeSurface()
-
-    _ = surface.performSplitRight(targetPaneContentID: "pane-1")
-
-    let closeResult = surface.performClose(paneContentID: "pane-2")
-    XCTAssertEqual(closeResult, .succeeded)
-    XCTAssertEqual(surface.ibudoPaneCount, 1)
-    XCTAssertEqual(surface.mappedTabCount, 1)
-    XCTAssertEqual(surface.controller.allTabIds.count, 1)
-    XCTAssertEqual(harness.closedPaneContentIDs, ["pane-2"])
-
-    harness.closeResult = .lastPaneRejected
-    let lastCloseResult = surface.performClose(paneContentID: "pane-1")
-    XCTAssertEqual(lastCloseResult, .unavailable("last_pane_rejected"))
-    XCTAssertEqual(surface.ibudoPaneCount, 1)
-    XCTAssertEqual(surface.mappedTabCount, 1)
-    XCTAssertEqual(surface.controller.allTabIds.count, 1)
-    XCTAssertEqual(harness.closedPaneContentIDs, ["pane-2"])
   }
 
   func testMoveToSlotPreservesPaneContentIDAndRemovesCollapsedSourceSlotMapping() {

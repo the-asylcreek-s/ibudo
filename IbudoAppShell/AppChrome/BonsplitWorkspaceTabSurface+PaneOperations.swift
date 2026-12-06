@@ -26,57 +26,6 @@ extension BonsplitWorkspaceTabSurface {
     return split(from: paneID, sourcePaneContentID: targetPaneContentID, edge: .down)
   }
 
-  public func performClose(paneContentID: PaneContentID) -> PaneSurfaceOperationResult {
-    guard let closingTabID = tabID(for: paneContentID) else {
-      return .unavailable("pane_not_found")
-    }
-    switch preflightClose(paneContentID: paneContentID) {
-    case .succeeded:
-      break
-    case .unavailable(let code):
-      return .unavailable(code)
-    case .rejected(let code):
-      return .rejected(code)
-    }
-
-    isApplyingProgrammaticClose = true
-    defer {
-      isApplyingProgrammaticClose = false
-    }
-    if !controller.closeTab(closingTabID) {
-      return .rejected("pane_operation_rejected")
-    }
-
-    switch closePaneContent(paneContentID) {
-    case .closed(let closedPaneContentID, let selectedPaneContentID):
-      contentByID[closedPaneContentID] = nil
-      tabIDMap = tabIDMap.filter { $0.value != closedPaneContentID }
-      if let selectedPaneContentID,
-        let focusedPaneID = paneID(for: selectedPaneContentID),
-        let focusedTabID = tabID(for: selectedPaneContentID)
-      {
-        if controller.selectedTab(inPane: focusedPaneID)?.id != focusedTabID {
-          controller.selectTab(focusedTabID)
-        }
-        controller.focusPane(focusedPaneID)
-      }
-      switch reconcile() {
-      case .applied:
-        return .succeeded
-      case .rejected:
-        return .rejected("pane_operation_rejected")
-      case .tabNotFound:
-        return .unavailable("workspace_tab_not_found")
-      }
-    case .lastPaneRejected:
-      return .unavailable("last_pane_rejected")
-    case .paneNotFound:
-      return .unavailable("pane_not_found")
-    case .tabNotFound:
-      return .unavailable("workspace_tab_not_found")
-    }
-  }
-
   public func performFocus(paneContentID: PaneContentID) -> PaneSurfaceOperationResult {
     guard let tabID = tabID(for: paneContentID), let paneID = paneID(for: paneContentID) else {
       return .unavailable("pane_not_found")

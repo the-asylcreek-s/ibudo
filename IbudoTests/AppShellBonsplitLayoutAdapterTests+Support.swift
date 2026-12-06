@@ -14,12 +14,10 @@ extension AppShellBonsplitLayoutAdapterTests {
     private(set) var appliedSnapshots: [WorkspaceTabLayoutState] = []
     private(set) var persistedLayoutState: WorkspaceTabLayoutState?
     private(set) var focusedPaneContentIDs: [PaneContentID] = []
-    private(set) var closedPaneContentIDs: [PaneContentID] = []
     private(set) var ignoredFocusCallbacks:
       [(paneID: PaneContentID?, diagnosticSlotID: PaneSlotID?)] = []
     var applyResult: ApplyBonsplitLayoutSnapshotResult
     var applyResults: [ApplyBonsplitLayoutSnapshotResult] = []
-    var closeResult: PaneContentCloseResult?
     var reservedTitleOverride: String?
     private let dispatchAction:
       @MainActor @Sendable (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult
@@ -77,14 +75,6 @@ extension AppShellBonsplitLayoutAdapterTests {
         focusPaneContent: { [weak self] paneID in
           self?.focusedPaneContentIDs.append(paneID)
           return .focused(paneID)
-        },
-        preflightClosePaneContent: { [weak self] paneID in
-          self?.closeResult ?? .closed(closedPaneContentID: paneID, selectedPaneContentID: nil)
-        },
-        closePaneContent: { [weak self] paneID in
-          self?.closedPaneContentIDs.append(paneID)
-          return self?.closeResult
-            ?? .closed(closedPaneContentID: paneID, selectedPaneContentID: nil)
         },
         recordIgnoredFocusCallback: { [weak self] paneID, selectedSlotID in
           self?.ignoredFocusCallbacks.append((paneID: paneID, diagnosticSlotID: selectedSlotID))

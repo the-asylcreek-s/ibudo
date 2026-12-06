@@ -132,10 +132,7 @@ extension RuntimeLaunchBootstrapTests {
     )
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,
-      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
-      onPaneContentClosed: { paneID in
-        runtime.removeTerminalContextProviders(for: paneID)
-      }
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
     let rootPaneID = try XCTUnwrap(surface.controller.focusedPaneId)

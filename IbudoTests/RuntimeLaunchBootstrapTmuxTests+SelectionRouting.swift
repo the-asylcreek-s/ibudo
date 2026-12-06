@@ -11,34 +11,6 @@ import XCTest
 
 @MainActor
 extension RuntimeLaunchBootstrapTmuxTests {
-  func testProjectionDirectCloseRemovesTmuxProviderAndIdentityState() async throws {
-    let runner = RecordingTmuxCommandRunner()
-    await runner.setOutputs(.available(socketPath: "/private/tmp/tmux-501/default"))
-    let (runtime, surface) = try RuntimeLaunchBootstrapTests.runtimeWithSplitSurface(
-      tmuxCommandRunner: runner
-    )
-    let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
-    let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
-    XCTAssertTrue(
-      runtime.recordTmuxIdentityHint(
-        Self.identityHint(tabID: tabID, paneID: paneID, observedAt: Date()),
-        instanceID: "tmux-1"
-      )
-    )
-    await runtime.refreshFocusedTmuxTerminalContext()
-    XCTAssertEqual(
-      runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).status, .available)
-    XCTAssertNotNil(runtime.tmuxIdentityHint(for: paneID))
-
-    let result = surface.performClose(paneContentID: paneID)
-
-    XCTAssertEqual(result, .succeeded)
-    XCTAssertEqual(
-      runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).status, .notRegistered)
-    XCTAssertNil(runtime.tmuxIdentityHint(for: paneID))
-  }
-
   func testAsyncTmuxWindowSelectionDispatchesAndReturnsBeforeCompletion() async throws {
     let runner = RecordingTmuxCommandRunner()
     await runner.setOutputs(.available(socketPath: "/private/tmp/tmux-501/default"))
@@ -354,7 +326,7 @@ extension RuntimeLaunchBootstrapTmuxTests {
   func testRuntimeRefusesDestroyedPaneBeforeRunningTmux() async throws {
     let runner = RecordingTmuxCommandRunner()
     await runner.setOutputs(.available(socketPath: "/private/tmp/tmux-501/default"))
-    let (runtime, surface) = try RuntimeLaunchBootstrapTests.runtimeWithSplitSurface(
+    let (runtime, _) = try RuntimeLaunchBootstrapTests.runtimeWithSplitSurface(
       tmuxCommandRunner: runner
     )
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
@@ -369,7 +341,11 @@ extension RuntimeLaunchBootstrapTmuxTests {
     await runtime.refreshFocusedTmuxTerminalContext()
     let capturedContext = runtime.currentActionContext()
 
-    XCTAssertEqual(surface.performClose(paneContentID: paneID), .succeeded)
+    // The server's rows remove the pane; the stream apply then drops its tmux state.
+    guard case .closed = runtime.workspaceTabStore.closePaneContent(paneID, in: tabID) else {
+      return XCTFail("Could not remove the pane")
+    }
+    runtime.removeTerminalContextProviders(for: paneID)
     await runtime.waitForPendingTmuxWork()
     await runner.resetCommands()
 

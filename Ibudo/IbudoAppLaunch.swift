@@ -451,18 +451,6 @@ final class IbudoAppLaunch {
           previouslyFocusedPaneID: previouslyFocusedPaneID
         )
       },
-      onPaneContentClosed: { paneID in
-        serverSessionPersistence?.recordOrdinaryRemoval(paneID)
-        initializedRuntime.removeTerminalContextProviders(for: paneID)
-        initializedRuntime.releaseBrowserRuntime(for: paneID)
-        initializedRuntime.releaseDiffRuntime(for: paneID)
-        Task { @MainActor in
-          await initializedRuntime.reconcileFilePreviewRuntimes()
-          await initializedRuntime.reconcileFileTreeRuntimes()
-          initializedRuntime.reconcileBrowserRuntimes()
-          initializedRuntime.scheduleDiffRuntimeReconcile()
-        }
-      },
       selectedWorkspaceContext: {
         initializedRuntime.workspaceStore.selectedWorkspaceActionContext()
       },

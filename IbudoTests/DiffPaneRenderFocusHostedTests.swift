@@ -107,8 +107,6 @@ final class DiffPaneRenderFocusHostedTests: XCTestCase {
       },
       applySnapshot: { _, _ in .applied("tab-1") },
       focusPaneContent: { .focused($0) },
-      preflightClosePaneContent: { .closed(closedPaneContentID: $0, selectedPaneContentID: nil) },
-      closePaneContent: { .closed(closedPaneContentID: $0, selectedPaneContentID: nil) },
       recordIgnoredFocusCallback: { _, _ in },
       dispatchAction: { _, _ in
         .unavailable(ActionUnavailable(reason: "dispatch_unavailable", diagnosticCode: "dispatch_unavailable"))
