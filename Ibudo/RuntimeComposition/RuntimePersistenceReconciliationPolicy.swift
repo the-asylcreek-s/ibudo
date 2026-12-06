@@ -2,7 +2,6 @@ import IbudoCore
 
 enum RuntimePersistenceReconciliationPolicy {
   private static let actionIDs: Set<ActionID> = [
-    "pane.rename", "pane.clear_title",
     "pane.focus", "pane.focus_left", "pane.focus_right", "pane.focus_up", "pane.focus_down",
     "pane.focus_in_slot",
     "pane.swap", "pane.move_focus", "pane.goto", "pane.go_back", "pane.go_forward", "pane.go_up",

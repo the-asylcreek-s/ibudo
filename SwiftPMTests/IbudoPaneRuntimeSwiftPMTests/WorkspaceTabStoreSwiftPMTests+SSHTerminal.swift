@@ -61,7 +61,7 @@ struct WorkspaceTabStoreSSHTerminalSwiftPMTests {
     #expect(store.recordSSHTerminalProgramTitle("editor", for: paneID))
 
     store.installRestoredTabs(
-      [incoming], savedTerminalDirectories: [:], savedPaneTitles: [:],
+      [incoming], savedTerminalDirectories: [:],
       savedWorkspaceTabTitles: [:])
     #expect(
       store.selectedTab?.paneContents[paneIndex].sshTerminalContext?
@@ -69,7 +69,7 @@ struct WorkspaceTabStoreSSHTerminalSwiftPMTests {
 
     incoming.paneContents[paneIndex].sshTerminalContext?.titleMetadata.programTitle = "explicit"
     store.installRestoredTabs(
-      [incoming], savedTerminalDirectories: [:], savedPaneTitles: [:],
+      [incoming], savedTerminalDirectories: [:],
       savedWorkspaceTabTitles: [:])
     #expect(
       store.selectedTab?.paneContents[paneIndex].sshTerminalContext?

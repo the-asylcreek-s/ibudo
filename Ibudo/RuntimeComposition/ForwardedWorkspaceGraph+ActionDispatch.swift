@@ -4,7 +4,7 @@ import IbudoCore
 import IbudoServices
 
 /// Routes actions through the forwarded workspace: the owner's capability and connection gates,
-/// layout replay and post-dispatch reconciliation.
+/// followed by post-dispatch reconciliation.
 extension ForwardedWorkspaceGraph {
   func dispatch(
     _ request: ActionRequest, context: ActionContextSnapshot? = nil,
@@ -12,16 +12,6 @@ extension ForwardedWorkspaceGraph {
   ) -> ActionDispatchResult {
     guard actionRegistry.contains(id: request.id) else {
       return .unavailable(Self.unsupportedAction)
-    }
-    if sessionPersistenceCoordinator.replaysLayoutAction(request.id) {
-      let result = sessionPersistenceCoordinator.dispatchLayoutAction(
-        request, context: context ?? actionContext()
-      ) { [weak self] request, context in
-        guard let self, servicesAvailable else { return .unavailable(Self.offlineAction) }
-        return replayLayoutAction(request, context: context, confirmation: confirmation)
-      }
-      didDispatch(request, result: result)
-      return result
     }
     let result = sessionPersistenceCoordinator.withActionMediatedObservationSuppression(
       for: request
@@ -41,12 +31,6 @@ extension ForwardedWorkspaceGraph {
       return .unavailable(Self.unsupportedAction)
     }
     let context = context ?? actionContext()
-    let record = sessionPersistenceCoordinator.replaysLayoutAction(request.id)
-      ? sessionPersistenceCoordinator.layoutActionRecorder(request, context: context) {
-        [weak self] request, context in
-        guard let self, servicesAvailable else { return .unavailable(Self.offlineAction) }
-        return replayLayoutAction(request, context: context, confirmation: confirmation)
-      } : nil
     let gitAtDispatch = git
     let result = try await ActionDispatcher(registry: actionRegistry).dispatchAsync(
       request, context: context, confirmation: confirmation
@@ -61,17 +45,7 @@ extension ForwardedWorkspaceGraph {
       return .unavailable(Self.gitUnavailable)
     }
     if let refusal = actionRefusal(request.id) { return .unavailable(refusal) }
-    record?(result)
     didDispatch(request, result: result)
-    return result
-  }
-
-  private func replayLayoutAction(
-    _ request: ActionRequest, context: ActionContextSnapshot, confirmation: ActionDispatchConfirmation
-  ) -> ActionDispatchResult {
-    let result = ActionDispatcher(registry: self.actionRegistry).dispatch(
-      request, context: context, confirmation: confirmation)
-    refreshProjection()
     return result
   }
 

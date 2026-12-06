@@ -63,6 +63,18 @@ public struct WorkspaceTabRecord: Equatable, Sendable, Identifiable {
 }
 
 public struct PaneContentRecord: Equatable, Sendable, Identifiable {
+  public var terminalTitleSource: TerminalTitleSource {
+    if titleOverride != nil {
+      return .userOverride
+    }
+    if terminalContext?.titleMetadata.programTitle != nil
+      || sshTerminalContext?.titleMetadata.programTitle != nil
+    {
+      return .program
+    }
+    return .fallback
+  }
+
   public var id: PaneContentID
   public var displayIndex: Int
   public var kind: PaneKind

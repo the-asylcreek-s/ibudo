@@ -65,7 +65,7 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
     XCTAssertTrue(try SessionStore(database: clientDatabase).currentSessionRows().windows.isEmpty)
   }
 
-  func testIdenticalIDsUseIndependentRevisionsAndLeaveViewerRowsAlone() async throws {
+  func testIdenticalIDsSendIndependentTitleCommandsAndLeaveViewerRowsAlone() async throws {
     let rows = try SessionRestoreFixture.validTwoTabRows()
     let snapshot = ServerSessionSnapshot(rows: rows)
     let first = SessionPersistenceTransport(
@@ -112,36 +112,20 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
     }
     let firstGraph = try XCTUnwrap(runtime.graph(for: first.identity.serverID))
     let secondGraph = try XCTUnwrap(runtime.graph(for: second.identity.serverID))
-    for round in 1...2 {
-      let payload: [String: ActionPayload] = [
-        "workspace_tab_id": .string("tab-a"), "pane_id": .string("pane-a"),
-        "title": .string("Round \(round)"),
-      ]
-      for graph in [firstGraph, secondGraph] {
-        guard case .succeeded = graph.dispatch(
-          ActionRequest(id: "pane.rename", payload: payload)
-        ) else { return XCTFail("Could not rename pane-a in \(graph.serverID)") }
-      }
-      for _ in 0..<200 {
-        let counts = (await first.submissions.count, await second.submissions.count)
-        if counts == (round + 1, round + 1) { break }
-        try await Task.sleep(for: .milliseconds(10))
-      }
+    let request = ActionRequest(id: "pane.rename", payload: [
+      "workspace_tab_id": .string("tab-a"), "pane_id": .string("pane-a"), "title": .string("Owner"),
+    ])
+    for (graph, transport) in [(firstGraph, first), (secondGraph, second)] {
+      let channel = RecordingCommandChannel.install(on: graph.sessionWriter)
+      let result = try await graph.dispatchAsync(request)
+      XCTAssertEqual(result, .succeeded(.init(actionID: request.id)))
+      XCTAssertEqual(channel.sent, [
+        .init(operation: "pane.rename", arguments: ["paneID": "pane-a", "title": "Owner"]),
+      ])
+      let submissions = await transport.submissions
+      XCTAssertEqual(submissions.map(\.method), ["read"])
     }
     await runtime.finishWorkspaceSaving()
-
-    for (transport, expected) in [
-      (first, ["first", "first-next"]), (second, ["second", "second-next"]),
-    ] {
-      let submissions = await transport.submissions
-      XCTAssertEqual(submissions.map(\.method), ["read", "replace", "replace"])
-      XCTAssertEqual(submissions.compactMap(\.revision), expected)
-      XCTAssertEqual(
-        submissions.dropFirst().compactMap {
-          $0.snapshot.flatMap { SessionViewStateRows.paneTitles(in: $0.storageRows)["pane-a"] }
-        },
-        ["Round 1", "Round 2"])
-    }
     let viewerMethods = try queuedViewerMethods(listener)
     XCTAssertFalse(
       viewerMethods.contains { $0.hasPrefix("session.") },

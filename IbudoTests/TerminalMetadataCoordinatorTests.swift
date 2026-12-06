@@ -225,7 +225,9 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
 
   func testTitlePolicyPreservesUserTitleOverrideWhileStoringProgramTitle() throws {
     let harness = try TerminalMetadataCoordinatorHarness.make()
-    _ = harness.store.renamePaneContent("pane-1", in: "tab-1", title: "Pinned")
+    var pinned = try XCTUnwrap(harness.store.tabs.first?.paneContents.first)
+    pinned.titleOverride = "Pinned"
+    _ = harness.store.replacePaneContent(pinned.id, with: pinned, in: "tab-1")
 
     harness.coordinator.handle(.title("program"), for: "pane-1")
     harness.scheduler.run()

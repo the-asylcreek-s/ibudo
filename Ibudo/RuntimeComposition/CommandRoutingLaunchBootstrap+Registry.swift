@@ -238,6 +238,12 @@ extension CommandRoutingLaunchBootstrap {
             runtimeReference.runtime?.terminalLinkFocusGuard(in: tabID) ?? { false }
           }),
         arrangement: PaneArrangement.owner { runtimeReference.runtime },
+        titleOrderSender: {
+          let runtime = runtimeReference.runtime
+          return TitleOrderCommand.sender(
+            for: runtime?.sessionCommandsForTesting
+              ?? runtime?.sessionPersistenceCoordinator?.serverSessionPersistence?.sessionCommands)
+        },
         surfaceForTab: bonsplitWorkspaceTabSurfaceRegistry.surface(for:)
       )
     }
@@ -767,6 +773,7 @@ extension CommandRoutingLaunchBootstrap {
       arrangement: PaneArrangement(
         commands: { [weak graph] in graph?.sessionWriter.sessionCommands },
         focusGuard: { [weak graph] tabID in graph?.terminalLinkFocusGuard(in: tabID) ?? { false } }),
+      titleOrderSender: { [weak graph] in TitleOrderCommand.sender(for: graph?.sessionWriter.sessionCommands) },
       surfaceForTab: graph.surfaceRegistry.surface(for:))
     let descriptors = BuiltInActions.descriptors(
       shellActions: .unavailable,

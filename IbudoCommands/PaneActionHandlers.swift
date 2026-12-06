@@ -59,8 +59,10 @@ public struct PaneActionHandlers: Sendable {
   public let focusInSlot: ActionHandler
   public let renameAvailability: ActionAvailabilityEvaluator
   public let rename: ActionHandler
+  public let renameAsync: AsyncActionHandler?
   public let clearTitleAvailability: ActionAvailabilityEvaluator
   public let clearTitle: ActionHandler
+  public let clearTitleAsync: AsyncActionHandler?
   public let toggleMaximizeAvailability: ActionAvailabilityEvaluator
   public let toggleMaximize: ActionHandler
   public let copyIDAvailability: ActionAvailabilityEvaluator
@@ -122,8 +124,10 @@ public struct PaneActionHandlers: Sendable {
     focusInSlot: @escaping ActionHandler = paneOperationUnavailableHandler,
     renameAvailability: @escaping ActionAvailabilityEvaluator,
     rename: @escaping ActionHandler,
+    renameAsync: AsyncActionHandler? = nil,
     clearTitleAvailability: @escaping ActionAvailabilityEvaluator,
     clearTitle: @escaping ActionHandler,
+    clearTitleAsync: AsyncActionHandler? = nil,
     toggleMaximizeAvailability: @escaping ActionAvailabilityEvaluator,
     toggleMaximize: @escaping ActionHandler,
     copyIDAvailability: @escaping ActionAvailabilityEvaluator,
@@ -182,8 +186,10 @@ public struct PaneActionHandlers: Sendable {
     self.focusInSlot = focusInSlot
     self.renameAvailability = renameAvailability
     self.rename = rename
+    self.renameAsync = renameAsync
     self.clearTitleAvailability = clearTitleAvailability
     self.clearTitle = clearTitle
+    self.clearTitleAsync = clearTitleAsync
     self.toggleMaximizeAvailability = toggleMaximizeAvailability
     self.toggleMaximize = toggleMaximize
     self.copyIDAvailability = copyIDAvailability

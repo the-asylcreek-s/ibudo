@@ -446,17 +446,6 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     controller.updateTab(tabID, showsNotificationBadge: visible)
   }
 
-  public func updatePaneContentTitle(
-    paneContentID: PaneContentID,
-    titleOverride: String?
-  ) {
-    guard contentByID[paneContentID] != nil else {
-      return
-    }
-    contentByID[paneContentID]?.titleOverride = titleOverride
-    updateControllerTabTitle(for: paneContentID)
-  }
-
   public func updatePaneContent(_ paneContent: PaneContentRecord) {
     guard contentByID[paneContent.id] != nil else {
       return

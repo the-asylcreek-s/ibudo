@@ -29,48 +29,6 @@ final class LiveSessionLayoutTests: XCTestCase {
     try await fixture.stop()
   }
 
-  func testRenameRetriesOnceOverPeerReorder() async throws {
-    for forwarded in [false, true] {
-      let fixture = try await Fixture(forwarded: forwarded)
-      var peer = fixture.rows
-      peer.workspaceTabs = peer.workspaceTabs.map { row in
-        .init(id: row.id, windowID: row.windowID, workspaceID: row.workspaceID,
-              position: row.workspaceID == "base" ? 3 - row.position : row.position,
-              payload: row.payload, updatedAt: row.updatedAt)
-      }
-      await fixture.transport.enqueueReply(.conflict)
-      await fixture.transport.enqueueReply(.layout("peer", .init(rows: peer), resetCounter: 0))
-      await fixture.transport.enqueueReply(.mutation("saved"))
-      fixture.dispatchRename("My rename")
-      try await eventually {
-        let writes = await fixture.transport.submissions.filter { $0.method == "replace" }
-        return writes.count == 2 || fixture.writer.failed || !fixture.writer.acceptsStructuralActions
-      }
-      let writes = await fixture.transport.submissions.filter { $0.method == "replace" }
-      XCTAssertEqual(writes.compactMap(\.revision), ["initial", "peer"])
-      let base = fixture.store.workspaces.first { $0.id == "base" }
-      XCTAssertEqual(base?.tabStore.tabs.map(\.id), ["tab-b", "tab-a"])
-      XCTAssertEqual(fixture.queuedTitle, "My rename")
-      try await fixture.stop()
-    }
-  }
-
-  func testSecondActionConflictLeavesLatestRowsAndDoesNotRetryAgain() async throws {
-    let fixture = try await Fixture(forwarded: false)
-    for revision in ["peer-1", "peer-2"] {
-      await fixture.transport.enqueueReply(.conflict)
-      await fixture.transport.enqueueReply(.layout(
-        revision, try renamedLayout(fixture.rows, revision), resetCounter: 0))
-    }
-    fixture.dispatchRename("My rename")
-    try await eventually { fixture.store.workspaces.last?.name == "peer-2" || fixture.writer.failed }
-    XCTAssertEqual(fixture.store.workspaces.last?.name, "peer-2")
-    XCTAssertFalse(fixture.writer.failed)
-    try await fixture.stop()
-    let writes = await fixture.transport.submissions.filter { $0.method == "replace" }
-    XCTAssertEqual(writes.compactMap(\.revision), ["initial", "peer-1"])
-  }
-
   func testDroppedNativeCreationTerminatesOnlyItsUncommittedShell() async throws {
     for forwarded in [false, true] {
       let fixture = try await Fixture(forwarded: forwarded)
@@ -164,7 +122,7 @@ final class LiveSessionLayoutTests: XCTestCase {
     try await fixture.waitForWaits([1])
     await fixture.transport.pauseNextSubmit(for: "replace")
     await fixture.transport.enqueueReply(.conflict)
-    fixture.dispatchRename("Conflicting edit")
+    try fixture.queueLayoutChange("Conflicting edit")
     try await eventually { await fixture.transport.submissions.last?.method == "replace" }
 
     var resetDiscardedPendingCapture = false
@@ -187,7 +145,7 @@ final class LiveSessionLayoutTests: XCTestCase {
     guard !fixture.writer.failed else { return }
     try await fixture.waitForWaits([1, 1])
     await fixture.transport.enqueueReply(.mutation("saved"))
-    fixture.dispatchRename("Edit after reset")
+    try fixture.queueLayoutChange("Edit after reset")
     try await eventually { fixture.writer.revision == "saved" }
     await fixture.transport.publishLayout(.layout(
       "later", try renamedLayout(fixture.rows, "Peer after reset"), resetCounter: 1))
@@ -221,18 +179,8 @@ final class LiveSessionLayoutTests: XCTestCase {
 
     XCTAssertFalse(fixture.writer.failed)
     try await fixture.waitForWaits([1, 2])
-    let request = ActionRequest(id: "pane.rename", payload: [
-      "workspace_tab_id": .string("tab-b"), "pane_id": .string("pane-c"),
-      "title": .string("Edit after reset"),
-    ])
     await fixture.transport.enqueueReply(.mutation("edited"))
-    let result = fixture.viewer.commandRoutingRuntime.dispatchSuppressingActionMediatedObservations(
-      request
-    ) {
-      fixture.viewer.actionDispatcher.dispatch(request, context: fixture.viewer.currentActionContext())
-    }
-    fixture.viewer.postDispatchObserver?(request, result)
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: request.id)))
+    try fixture.queueLayoutChange("Edit after reset")
     try await eventually { await fixture.transport.submissions.last?.method == "replace" }
     await fixture.transport.publishLayout(.layout(
       "later", try renamedLayout(fixture.rows, "Peer after reset"), resetCounter: 1))
@@ -628,40 +576,9 @@ final class LiveSessionLayoutTests: XCTestCase {
       await transport.publishLayout(.layout(revision, try renamedLayout(rows, name), resetCounter: 0))
     }
 
-    /// A local edit that still goes through the session replace and its retry: a pane title.
-    func dispatchRename(_ name: String) {
-      dispatch(ActionRequest(id: "pane.rename", payload: [
-        "workspace_tab_id": .string("tab-b"), "pane_id": .string("pane-c"),
-        "title": .string(name),
-      ]))
-    }
-
-    var queuedTitle: String? {
-      store.workspaces.flatMap(\.tabStore.tabs).flatMap(\.paneContents)
-        .first { $0.id == "pane-c" }?.titleOverride
-    }
-
-    func dispatch(_ request: ActionRequest) {
-      if let graph = remote?.graph(for: transport.identity.serverID) {
-        XCTAssertEqual(graph.dispatch(request), .succeeded(.init(actionID: request.id)))
-      } else {
-        let result = viewer.actionDispatcher.dispatch(request, context: viewer.currentActionContext())
-        viewer.postDispatchObserver?(request, result)
-        XCTAssertEqual(result, .succeeded(.init(actionID: request.id)))
-      }
-    }
-
-    func peerStore() throws -> WorkspaceStore {
-      let plan = try SessionRestorePlanner(defaultTerminalCWD: "/repo")
-        .plan(from: rows, restoreOnStartup: .lastSession)
-      return WorkspaceStore(
-        restoredWorkspaces: try XCTUnwrap(AppShellRestorer.restoredWorkspaceRecords(from: plan)),
-        selectedWorkspaceID: "base")
-    }
-
-    func peerSnapshot(_ store: WorkspaceStore) throws -> ServerSessionSnapshot {
-      ServerSessionSnapshot(rows: try SessionSnapshotProjection().snapshot(
-        from: store, selectedWindowID: SessionRestoreFixture.windowID, now: rows.updatedAt))
+    func queueLayoutChange(_ name: String) throws {
+      let targetWriter = remote?.graph(for: transport.identity.serverID)?.sessionWriter ?? writer
+      XCTAssertTrue(targetWriter.enqueue(try renamedLayout(rows, name).storageRows) { _ in })
     }
 
     func waitForWaits(_ cursors: [UInt64]) async throws {

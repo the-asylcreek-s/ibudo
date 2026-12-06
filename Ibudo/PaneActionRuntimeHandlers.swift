@@ -66,6 +66,7 @@ extension PaneActionHandlers {
     closer: PaneCloser? = nil,
     creation: PaneCreation? = nil,
     arrangement: PaneArrangement? = nil,
+    titleOrderSender: @escaping @MainActor () -> TitleOrderSender? = { nil },
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?,
     copyToPasteboard: @escaping @MainActor (String) -> Bool = PaneActionHandlers.copyToGeneralPasteboard
   ) -> PaneActionHandlers {
@@ -79,6 +80,7 @@ extension PaneActionHandlers {
       closer: closer,
       creation: creation,
       arrangement: arrangement,
+      titleOrderSender: titleOrderSender,
       surfaceForTab: surfaceForTab,
       copyToPasteboard: copyToPasteboard
     )
@@ -95,6 +97,7 @@ extension PaneActionHandlers {
     closer: PaneCloser? = nil,
     creation: PaneCreation? = nil,
     arrangement: PaneArrangement? = nil,
+    titleOrderSender: @escaping @MainActor () -> TitleOrderSender? = { nil },
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?,
     copyToPasteboard: @escaping @MainActor (String) -> Bool = PaneActionHandlers.copyToGeneralPasteboard
   ) -> PaneActionHandlers {
@@ -113,6 +116,8 @@ extension PaneActionHandlers {
       copyToPasteboard: copyToPasteboard
     )
 
+    let rename = titleHandlers(runtime, rename: true, sender: titleOrderSender)
+    let clearTitle = titleHandlers(runtime, rename: false, sender: titleOrderSender)
     return PaneActionHandlers(
       newTerminalAvailability: focusedAvailability(runtime),
       newTerminal: creationHandler(
@@ -170,9 +175,11 @@ extension PaneActionHandlers {
       focusInSlotAvailability: focusInSlotAvailability(runtime),
       focusInSlot: focusInSlotHandler(runtime),
       renameAvailability: focusedAvailability(runtime),
-      rename: renameHandler(runtime),
+      rename: rename.sync,
+      renameAsync: rename.async,
       clearTitleAvailability: focusedAvailability(runtime),
-      clearTitle: clearTitleHandler(runtime),
+      clearTitle: clearTitle.sync,
+      clearTitleAsync: clearTitle.async,
       toggleMaximizeAvailability: maximizeAvailability(runtime),
       toggleMaximize: toggleMaximizeHandler(runtime),
       copyIDAvailability: focusedAvailability(runtime),
@@ -552,34 +559,54 @@ extension PaneActionHandlers {
     }
   }
 
-  private static func renameHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
-    tracedPaneHandler(
-      runtime,
-      spanName: "pane.operation.rename",
-      additionalAttributes: { request in
-        payloadString("title", in: request).map { ["pane.title": .string($0)] } ?? [:]
+  private static func titleHandlers(
+    _ runtime: PaneActionRuntimeContext, rename: Bool,
+    sender: @escaping @MainActor () -> TitleOrderSender?
+  ) -> (sync: ActionHandler, async: AsyncActionHandler) {
+    let handlers = TitleOrderCommand.handlers(prepare: { request, context in
+      let store = runtime.scoped(to: context).store()
+      if case .unavailable(let refusal) = focusedPaneAvailability(
+        request: request, context: context, store: store)
+      {
+        return .refused(.unavailable(refusal))
+      }
+      let tabID = PaneActionTarget.resolve(request: request, context: context, store: store).tabID
+      guard let tab = store.tabs.first(where: { $0.id == tabID }) else {
+        return .refused(paneUnavailable(
+          reason: "Workspace tab was not found.", diagnosticCode: "workspace_tab_not_found"))
+      }
+      guard let paneID = targetPaneID(request: request, context: context, store: store, tab: tab) else {
+        return .refused(paneUnavailable(
+          reason: "No focused pane is available.", diagnosticCode: "missing_focused_pane"))
+      }
+      guard rename else { return .send(.clearPaneTitle(paneID)) }
+      guard let title = payloadString("title", in: request)?.trimmingCharacters(in: .whitespacesAndNewlines) else {
+        return .refused(paneUnavailable(reason: "Missing pane title.", diagnosticCode: "missing_pane_title"))
+      }
+      guard !title.isEmpty else {
+        return .refused(paneUnavailable(reason: "Pane title cannot be empty.", diagnosticCode: "invalid_pane_title"))
+      }
+      return .send(.renamePane(paneID, title: title))
+    }, sender: sender)
+    let span = rename ? "pane.operation.rename" : "pane.operation.clear_title"
+    let attributes: @Sendable (ActionRequest) -> [String: RuntimeTraceAttributeValue] = { request in
+      payloadString("title", in: request).map { ["pane.title": .string($0)] } ?? [:]
+    }
+    return (
+      tracedPaneHandler(runtime, spanName: span, additionalAttributes: attributes) {
+        request, _, _, context, confirmation in handlers.sync(request, context, confirmation)
       },
-      operation: { request, target, runtime, _, _ in
-        dispatchRename(
-          request: request,
-          target: target,
-          store: runtime.store(),
-          terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
-          surfaceForTab: runtime.surfaceForTab
-        )
+      { request, context, confirmation, gate in
+        let store = runtime.scoped(to: context).store()
+        let target = PaneActionTarget.resolve(request: request, context: context, store: store)
+        let result = try await handlers.async(request, context, confirmation, gate)
+        return tracePaneOperation(
+          runtimeTraceRecorder: runtime.runtimeTraceRecorder,
+          spanName: span, actionID: request.id, context: context, target: target, store: store,
+          additionalAttributes: attributes(request)
+        ) { result }
       }
     )
-  }
-
-  private static func clearTitleHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
-    tracedPaneHandler(runtime, spanName: "pane.operation.clear_title") { _, target, runtime, _, _ in
-      dispatchClearTitle(
-        target: target,
-        store: runtime.store(),
-        terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
-        surfaceForTab: runtime.surfaceForTab
-      )
-    }
   }
 
   private static func copyIDHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {

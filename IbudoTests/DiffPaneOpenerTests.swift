@@ -131,7 +131,6 @@ final class DiffPaneOpenerTests: XCTestCase {
     let replaces = await harness.replaces()
     XCTAssertTrue(replaces.isEmpty)
     for id: ActionID in ["git.open_diff_pane", "git.open_commit_diff", "git.open_stash_diff"] {
-      XCTAssertFalse(SessionLayoutActionReplay.supports(id))
       XCTAssertFalse(harness.coordinator.isDurableSessionAction(id))
     }
     try await harness.stop()

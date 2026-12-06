@@ -17,6 +17,7 @@ extension AppShellRestorer {
     let previousTabStores = Dictionary(uniqueKeysWithValues: workspaceStore.workspaces.flatMap {
       workspace in workspace.tabStore.tabs.map { ($0.id, workspace.tabStore) }
     })
+    let before = workspaceStore.sessionPanes()
     let outcome = applier.apply(batch)
     guard case .applied(let result) = outcome else { return outcome }
     for pane in result.panes.removed where pane.content.kind.isTerminalLike {
@@ -26,6 +27,7 @@ extension AppShellRestorer {
       // The server may still own the shell after an optimistic close retired its renderer.
       terminalRegistry.discardDestroyedEntry(pane.content.id)
     }
+    refreshPaneTitlePresentation(before: before, after: workspaceStore.sessionPanes(), in: terminalRegistry)
     projection.refreshAfterLayoutInstall(
       in: workspaceStore, previousTabStores: previousTabStores, isGraphActive: isGraphActive,
       only: Set(result.changedTabs))
