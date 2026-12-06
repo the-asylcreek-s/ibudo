@@ -385,7 +385,10 @@ func nextPaneNumber(panes []sessionPaneTab) int {
 func layoutPaneOrder(state *layoutState, panes []sessionPaneTab) []string {
 	var order []string
 	for _, slotID := range state.Root.leafSlotIDs(nil) {
-		order = append(order, state.slot(slotID).ContentIDs...)
+		// A stored layout can name a leaf without a slot record; validate refuses it next.
+		if slot := state.slot(slotID); slot != nil {
+			order = append(order, slot.ContentIDs...)
+		}
 	}
 	for _, pane := range panes {
 		if !slices.Contains(order, pane.ID) {

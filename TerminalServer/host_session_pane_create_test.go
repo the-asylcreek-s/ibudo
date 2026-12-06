@@ -418,6 +418,7 @@ func TestSessionPaneCreateRefusals(t *testing.T) {
 		{"missing layout row", "DELETE FROM session_layout_snapshots WHERE workspace_tab_id = 't1'", "p1"},
 		{"undecodable layout", "UPDATE session_layout_snapshots SET payload = '{' WHERE workspace_tab_id = 't1'", "p1"},
 		{"layout that fails validation", `UPDATE session_layout_snapshots SET payload = replace(payload, '"ratio":0.5', '"ratio":2') WHERE workspace_tab_id = 't1'`, "p1"},
+		{"leaf without a slot record", `UPDATE session_layout_snapshots SET payload = replace(payload, '"slotID":"s2"', '"slotID":"ghost"') WHERE workspace_tab_id = 't1'`, "p1"},
 		{"pane the layout does not hold", "INSERT INTO session_pane_tabs (id, workspace_tab_id, position, kind, payload, updated_at) VALUES ('orphan', 't1', 3, 'terminal', '{}', 't0')", "orphan"},
 	}
 	for _, tc := range layoutCases {
