@@ -101,7 +101,7 @@ struct TerminalLinkOpener {
       await Self.waitForPane(
         preview, in: source.tabID, timeout: paneWait, poll: pollInterval, isPresent: isPresent)
     else {
-      failed(paneID, "the pane did not arrive")
+      failed(paneID, "pane_not_arrived")
       return (true, false, "result=missing")
     }
     if let path = previewPath(preview, source.tabID) { LinkTiming.setPath(path, for: click) }

@@ -126,16 +126,10 @@ public struct SSHActionHandlers: Sendable {
     return UUID(uuidString: rawProfileID)
   }
 
-  private struct InvalidRevision: Error {}
-
   /// The revision the user saw. Nil means the current one.
   private static func expectedRevision(from request: ActionRequest) throws -> UInt64? {
-    guard let payload = request.payload["expected_revision"] else { return nil }
-    guard case .string(let raw) = payload, !raw.isEmpty,
-      raw.utf8.allSatisfy({ (48...57).contains($0) }),
-      let value = UInt64(raw), value > 0, value <= UInt64(Int64.max), String(value) == raw
-    else { throw InvalidRevision() }
-    return value
+    guard request.payload["expected_revision"] != nil else { return nil }
+    return try SSHProfileActionHandlers.actionRevision(from: request).rawValue
   }
 
   public static let unavailable = SSHActionHandlers(

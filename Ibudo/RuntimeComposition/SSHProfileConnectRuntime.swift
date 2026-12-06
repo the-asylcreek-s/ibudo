@@ -50,7 +50,7 @@ struct SSHProfileConnector {
     guard
       await TerminalLinkOpener.waitForPane(
         pane, in: target.tabID, timeout: paneWait, poll: pollInterval, isPresent: isPresent)
-    else { return Self.unavailable("SSH pane is unavailable.", code: "the pane did not arrive") }
+    else { return Self.unavailable("SSH pane is unavailable.", code: "pane_not_arrived") }
     if mayFocus() { focus(pane, target.tabID, context.focusedWindowID) }
     return .succeeded(
       ActionDispatchReceipt(actionID: Self.actionID, details: ["pane_id": .string(paneID)]))

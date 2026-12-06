@@ -87,7 +87,7 @@ final class SSHProfileConnectorTests: XCTestCase {
     connector.paneWait = .milliseconds(80)
     let result = await connector.connect(
       profileID: profile, expectedRevision: nil, context: device.context(selected: source))
-    XCTAssertEqual(result.unavailableCode, "the pane did not arrive")
+    XCTAssertEqual(result.unavailableCode, "pane_not_arrived")
     XCTAssertTrue(device.focused.isEmpty)
   }
 }
@@ -178,6 +178,8 @@ final class SSHProfileConnectOwnerTests: XCTestCase {
     let pane = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .sshTerminal })
     XCTAssertEqual(receipt.details["pane_id"], .string(pane.id.rawValue))
+    XCTAssertEqual(
+      runtime.currentActionContext().selectedPane?.id, pane.id, "The asking Mac focuses the pane")
     XCTAssertEqual(server.sshConnects.count, 1)
     let sent = try XCTUnwrap(server.sshConnects.first)
     XCTAssertEqual(sent["sourcePaneID"], selected.rawValue)

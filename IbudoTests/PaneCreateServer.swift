@@ -167,6 +167,8 @@ final class PaneCreateServer {
       let owner = store()?.workspace(containingTabID: tabID)
     else { return nil }
     guard deliversPane else { return "undelivered" }
+    let restoreFocus = keepFocus(in: owner.tabStore, tabID: tabID)
+    defer { restoreFocus() }
     if let surface = surface(tabID),
       let pane = owner.tabStore.reserveSSHTerminalPaneContent(launchIdentity: identity, in: tabID)
     {
