@@ -1,9 +1,9 @@
 import Foundation
 
-/// What a path the user clicked or opened on an SSH host should do. The helper's stat does not
-/// follow links and its reads refuse them, so a link is resolved first and the preview opens at
-/// its target: in the same root when the target is inside it, otherwise rooted at the target's own
-/// folder. Only a link the user chose reaches this; listing and expanding never resolve.
+/// What opening a link row of the Files tree on an SSH host should do. The helper's reads refuse
+/// links, so a link is resolved first and the preview opens at its target: in the same root when
+/// the target is inside it, otherwise rooted at the target's own folder. Only a link the user
+/// chose reaches this; listing and expanding never resolve.
 public enum SSHLinkCheck: Equatable, Sendable {
   case open
   case reject(String)
@@ -14,37 +14,10 @@ public enum SSHLinkCheck: Equatable, Sendable {
   public typealias Read = @Sendable (SSHRemoteFilesRequest) async throws -> SSHRemoteFilesResponse
   private typealias Resolution = Result<(path: String, kind: SSHRemoteFileKind), SSHRemoteFilesError>
 
-  /// `sessionRoot` is the root the read session accepts: the pane's reported folder. `root` is
-  /// the root the open would use. A path under the session root is statted, so a plain file
-  /// keeps its root even when the folder is itself reached through a link. Its resolve goes out
-  /// with the stat, which makes a link cost one round trip instead of two. Any other path cannot
-  /// be statted and is only resolved. The root is resolved alongside, since the helper's answers
-  /// have every link followed. A host that has not answered by `deadline` refuses the open: the
-  /// click's budget is spent, so nothing could open anyway, and the log names the cause.
-  public static func inspect(
-    path: String, root: String, sessionRoot: String, until deadline: ContinuousClock.Instant,
-    read: @escaping Read
-  ) async -> SSHLinkCheck {
-    let (checks, continuation) = AsyncStream.makeStream(of: SSHLinkCheck.self)
-    // Unstructured, so a read that ignores cancellation cannot hold the answer back.
-    let work = Task {
-      continuation.yield(
-        await inspect(path: path, root: root, sessionRoot: sessionRoot, read: read))
-    }
-    let timer = Task {
-      guard (try? await Task.sleep(until: deadline, clock: .continuous)) != nil else { return }
-      continuation.yield(.reject("the SSH host did not answer in time"))
-    }
-    defer {
-      work.cancel()
-      timer.cancel()
-    }
-    for await check in checks { return check }
-    return .abandoned
-  }
-
-  /// Resolves `path`. `isLink`: the host already said it is one, so a failure to resolve it
-  /// refuses the open instead of letting a read that cannot succeed go on.
+  /// Resolves `path` and `root` alongside, since the helper's answers have every link followed.
+  /// `sessionRoot` is the root the read session accepts: the pane's reported folder. `isLink`: the
+  /// host already said it is one, so a failure to resolve it refuses the open instead of letting a
+  /// read that cannot succeed go on.
   public static func follow(
     path: String, root: String, sessionRoot: String, isLink: Bool, read: @escaping Read
   ) async -> SSHLinkCheck {
@@ -52,47 +25,6 @@ public enum SSHLinkCheck: Equatable, Sendable {
     async let rootResolution = resolve(path: root, sessionRoot: sessionRoot, read: read)
     return decide(
       await resolution, root: await rootResolution, path: path, rootPath: root, isLink: isLink)
-  }
-
-  private static func inspect(
-    path: String, root: String, sessionRoot: String, read: @escaping Read
-  ) async -> SSHLinkCheck {
-    guard SSHRemoteFilesRequest.pathsEqual(root, sessionRoot) else {
-      return await follow(path: path, root: root, sessionRoot: sessionRoot, isLink: false, read: read)
-    }
-    async let resolution = resolve(path: path, sessionRoot: sessionRoot, read: read)
-    async let rootResolution = resolve(path: root, sessionRoot: sessionRoot, read: read)
-    switch await stat(path: path, root: root, read: read) {
-    case .decided(let check): return check
-    case .link:
-      return decide(
-        await resolution, root: await rootResolution, path: path, rootPath: root, isLink: true)
-    }
-  }
-
-  private enum Statted {
-    case decided(SSHLinkCheck)
-    case link
-  }
-
-  private static func stat(path: String, root: String, read: Read) async -> Statted {
-    do {
-      let request = try SSHRemoteFilesRequest(method: .stat, root: root, path: path)
-      guard case .stat(let metadata) = try await read(request) else { return .decided(.open) }
-      switch metadata.kind {
-      case .file: return .decided(.open)
-      case .directory: return .decided(.reject("the path is a directory on the SSH host"))
-      case .other: return .decided(.reject("the path is not a regular file on the SSH host"))
-      case .symlink: return .link
-      }
-    } catch SSHRemoteFilesError.readFailure(.notFound), SSHRemoteFilesError.readFailure(.notDirectory) {
-      return .decided(.reject("the path does not exist on the SSH host"))
-    } catch SSHRemoteFilesError.readFailure(.invalidPath) {
-      // A parent folder that is a link leaving the root fails the stat the same way.
-      return .link
-    } catch {
-      return .decided(.open)
-    }
   }
 
   private static func resolve(path: String, sessionRoot: String, read: Read) async -> Resolution {

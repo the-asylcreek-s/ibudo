@@ -5,259 +5,253 @@ import IbudoServices
 import IbudoTerminalRuntime
 import os
 
-/// Opens file paths cmd-clicked in a terminal as previews on the terminal's own host,
-/// through the same open path Neovim uses so the preview splits next to the terminal.
+struct TerminalLinkOpenRequest: Equatable, Sendable {
+  let tabID: WorkspaceTabID
+  let sourcePaneID: PaneContentID
+  /// The clicked text as written.
+  let text: String
+  /// The directory this Mac resolved for the pane. Nil leaves it to the server.
+  let cwd: String?
+}
+
+/// Opens a file path clicked in a terminal as a preview. The owner Mac and a viewer take the same
+/// path: the server checks the file and creates the pane, and this Mac waits for the pane to arrive
+/// on the session stream, then reveals the line and takes focus. Each device supplies the parts that
+/// differ as closures.
 @MainActor
-enum TerminalLinkOpen {
-  static let timeout: Duration = .seconds(10)
+struct TerminalLinkOpener {
+  typealias Sender = @MainActor (TerminalLinkOpenRequest) async throws -> LinkOpenResult
+  /// Asked once the pane is here: does the click still own the focus?
+  typealias FocusGuard = @MainActor () -> Bool
+
+  /// Refusals for text that is no file here, as for a missing path or a folder. On the owner they
+  /// leave the click to the external opener, as before.
+  private static let externalOpenerCodes: Set<String> = [
+    "link_not_a_file", "link_not_found", "link_is_directory",
+  ]
   private static let logger = Logger(subsystem: "com.ibudo.app", category: "TerminalLink")
 
-  /// Whether anything is at the path once symlinks are followed; a dangling link is not.
-  static func exists(_ path: String) -> Bool {
-    guard let resolved = realpath(path, nil) else { return false }
-    free(resolved)
+  let side: LinkTiming.Side
+  let pane: @MainActor (PaneContentID) -> (tabID: WorkspaceTabID, kind: PaneKind)?
+  let cwd: @MainActor (PaneContentID, WorkspaceTabID, PaneKind) -> String?
+  /// Nil when the session stream is not available.
+  let sender: @MainActor () -> Sender?
+  let isPresent: @MainActor (PaneContentID, WorkspaceTabID) -> Bool
+  let previewPath: @MainActor (PaneContentID, WorkspaceTabID) -> String?
+  /// Called at the click. The guard it returns is asked after the pane arrived.
+  let focusGuard: @MainActor (WorkspaceTabID) -> FocusGuard
+  let focusAndReveal: @MainActor (PaneContentID, WorkspaceTabID, Int?) -> Void
+  /// A viewer must not open a path of the same name on its own disk.
+  let fallsBackToExternal: Bool
+  var failed: @MainActor (PaneContentID, String) -> Void = Self.logFailure
+  var paneWait: Duration = .seconds(3)
+  var pollInterval: Duration = .milliseconds(20)
+
+  /// False sends the link to the external opener.
+  func open(_ text: String, in paneID: PaneContentID) async -> Bool {
+    guard let source = pane(paneID), source.kind == .terminal || source.kind == .sshTerminal,
+      case .file? = TerminalLinkTarget(text)
+    else { return false }
+    let click = LinkTiming.begin(side: side)
+    return await LinkTiming.$click.withValue(click) {
+      LinkTiming.log("click")
+      let handled = await run(text, in: paneID, source: source, click: click)
+      LinkTiming.log("outcome", handled.timing)
+      return handled.result
+    }
+  }
+
+  private func run(
+    _ text: String, in paneID: PaneContentID, source: (tabID: WorkspaceTabID, kind: PaneKind),
+    click: LinkTiming.Click
+  ) async -> (result: Bool, timing: String) {
+    let mayFocus = focusGuard(source.tabID)
+    guard let send = sender() else {
+      failed(paneID, "the session stream is not available")
+      return (true, "result=unavailable")
+    }
+    let request = TerminalLinkOpenRequest(
+      tabID: source.tabID, sourcePaneID: paneID, text: text,
+      cwd: cwd(paneID, source.tabID, source.kind))
+    let sent = ContinuousClock.now
+    LinkTiming.log("command_sent")
+    let opened: LinkOpenResult
+    do {
+      opened = try await send(request)
+    } catch {
+      let code = Self.reason(error)
+      LinkTiming.log("command_reply", since: sent, "ok=0 code=\(code)")
+      if fallsBackToExternal, source.kind == .terminal,
+        Self.externalOpenerCodes.contains(code)
+      {
+        return (false, "result=external code=\(code)")
+      }
+      failed(paneID, code)
+      return (true, "result=refused code=\(code)")
+    }
+    let replied = ContinuousClock.now
+    LinkTiming.log("command_reply", since: sent, "ok=1 reused=\(opened.reused ? 1 : 0)")
+
+    let preview = PaneContentID(opened.paneID)
+    guard await waitForPane(preview, in: source.tabID) else {
+      failed(paneID, "the pane did not arrive")
+      return (true, "result=missing")
+    }
+    if let path = previewPath(preview, source.tabID) { LinkTiming.setPath(path, for: click) }
+    LinkTiming.log("pane_in_store", since: replied)
+    guard mayFocus() else { return (true, "result=opened focus=0") }
+    let claimStarted = ContinuousClock.now
+    focusAndReveal(preview, source.tabID, opened.line)
+    LinkTiming.log("focus_claimed", since: claimStarted)
+    return (true, "result=opened focus=1")
+  }
+
+  /// Tests the store itself. The reply and the batch that carries the pane leave the stream through
+  /// different consumers, and the pane can arrive in a batch, a replay or a fresh snapshot.
+  private func waitForPane(_ paneID: PaneContentID, in tabID: WorkspaceTabID) async -> Bool {
+    let deadline = ContinuousClock.now + paneWait
+    while !isPresent(paneID, tabID) {
+      guard ContinuousClock.now < deadline, (try? await Task.sleep(for: pollInterval)) != nil
+      else { return false }
+    }
     return true
   }
 
-  static func seconds(until deadline: ContinuousClock.Instant) -> TimeInterval {
-    let remaining = (deadline - .now).components
-    return max(0, Double(remaining.seconds) + Double(remaining.attoseconds) / 1e18)
-  }
-
-  /// What a click in an SSH pane does: open, open nothing because the path is no file on the SSH
-  /// host, or follow a symlink to its target. `.open` also covers a host that cannot be asked.
-  /// The pane's session only accepts its reported cwd as a root, so the reads go through it;
-  /// the helper's stat does not follow links and its reads refuse anything but a regular file.
-  static func sshCheck(
-    of request: ServerToolOpenService.Request, in pane: PaneContentRecord,
-    workspaceID: WorkspaceID, tabID: WorkspaceTabID, cwd: String?,
-    registry: TerminalRuntimeRegistry, until deadline: ContinuousClock.Instant
-  ) async -> SSHLinkCheck {
-    guard let cwd, let resource = request.sshResource,
-      let identity = pane.sshTerminalContext?.launchIdentity,
-      let location = try? RemoteFileLocation(
-        sourcePaneContentID: pane.id, launchIdentity: identity, rootPath: cwd, path: cwd),
-      let target = registry.managedSSHPreviewContext(
-        location, resource: resource, workspaceID: workspaceID, tabID: tabID)?.contextTarget
-    else { return .open }
-    return await SSHLinkCheck.inspect(
-      path: request.path, root: request.rootPath, sessionRoot: cwd, until: deadline
-    ) { try await registry.readRemoteFiles(target: target, request: $0) }
+  private static func reason(_ error: Error) -> String {
+    switch error {
+    case ServerServiceError.remote(let code, _), ServerServiceError.remoteWithPhase(let code, _, _):
+      return code
+    case ServerServiceError.timeout: return "timeout"
+    case ServerServiceError.disconnected: return "disconnected"
+    case ServerServiceError.staleIdentity: return "stale_identity"
+    default: return String(describing: error)
+    }
   }
 
   /// A click has no UI to report a refused open to, so the reason goes to the log.
-  static func logFailure(_ failure: String?, pane: PaneContentID) {
-    guard let failure else { return }
+  static func logFailure(pane: PaneContentID, reason: String) {
     logger.notice(
-      "terminal_link.open_failed pane=\(pane.rawValue.prefix(8), privacy: .public) reason=\(failure, privacy: .public)"
+      "terminal_link.open_failed pane=\(pane.rawValue.prefix(8), privacy: .public) reason=\(reason, privacy: .public)"
     )
   }
 
-  /// nil when the text has no known path on this host (the click is dropped).
-  /// Pass `home` for local panes only. SSH panes need their resource and capability session.
-  static func request(
-    link rawPath: String, line: Int?, in pane: PaneContentRecord, tabID: WorkspaceTabID,
-    cwd: String?, home: String?, sshSessionID: String?,
-    following target: (path: String, root: String)? = nil
-  ) -> ServerToolOpenService.Request? {
-    guard let written = TerminalLinkPath.resolve(rawPath, cwd: cwd, home: home) else { return nil }
-    let path = target?.path ?? written
-    var resource: ServerSSHConnectionResource?
-    if pane.kind == .sshTerminal {
-      guard let sshResource = pane.sshTerminalContext?.serverResource, sshSessionID != nil else {
-        return nil
+  /// The sender of a stream's command channel.
+  static func sender(for commands: ServerSessionCommands?) -> Sender? {
+    commands.map { commands in
+      { request in
+        try await commands.openLink(
+          tabID: request.tabID.rawValue, sourcePaneID: request.sourcePaneID.rawValue,
+          text: request.text, cwd: request.cwd)
       }
-      resource = sshResource
     }
-    return ServerToolOpenService.Request(
-      id: UUID().uuidString, workspaceTabID: tabID.rawValue, paneContentID: pane.id.rawValue,
-      path: path, rootPath: target?.root ?? TerminalLinkPath.root(for: path, cwd: cwd),
-      sshResource: resource, sshSessionID: sshSessionID, line: line)
+  }
+}
+
+extension TerminalLinkOpener {
+  /// Looks panes up in one workspace store: a pane's tab and kind, and a pane's record in a tab.
+  @MainActor
+  static func store(_ workspaceStore: WorkspaceStore) -> (
+    pane: @MainActor (PaneContentID) -> (tabID: WorkspaceTabID, kind: PaneKind)?,
+    record: @MainActor (PaneContentID, WorkspaceTabID) -> PaneContentRecord?
+  ) {
+    (
+      pane: { paneID in
+        guard let owner = workspaceStore.workspace(containingPaneContentID: paneID),
+          let tabID = owner.workspaceTabID,
+          let record = owner.tabStore.tabs.first(where: { $0.id == tabID })?.paneContents
+            .first(where: { $0.id == paneID })
+        else { return nil }
+        return (tabID, record.kind)
+      },
+      record: { paneID, tabID in
+        workspaceStore.workspace(containingTabID: tabID)?.tabStore.tabs
+          .first(where: { $0.id == tabID })?.paneContents.first(where: { $0.id == paneID })
+      }
+    )
+  }
+
+  static func previewPath(of record: PaneContentRecord?) -> String? {
+    let location = record?.filePreviewContext?.location
+    return location?.local?.path ?? location?.remote?.path
   }
 }
 
 extension IbudoRuntime {
   func bindTerminalLinkOpening() {
-    terminalRuntimeRegistry.bindOpenPathHandler { [weak self] pane, text in
-      self?.openTerminalLink(text, in: pane) ?? false
+    let lookup = TerminalLinkOpener.store(workspaceStore)
+    let opener = TerminalLinkOpener(
+      side: .owner, pane: lookup.pane,
+      cwd: { [weak self] paneID, tabID, kind in
+        guard let context = self?.refreshedTerminalLikeContext(paneID: paneID, tabID: tabID)
+        else { return nil }
+        return kind == .sshTerminal ? context.remoteCWD : context.localCWD
+      },
+      sender: { [weak self] in
+        TerminalLinkOpener.sender(
+          for: self?.sessionPersistenceCoordinator?.serverSessionPersistence?.sessionCommands)
+      },
+      isPresent: { paneID, tabID in lookup.record(paneID, tabID) != nil },
+      previewPath: { paneID, tabID in
+        TerminalLinkOpener.previewPath(of: lookup.record(paneID, tabID))
+      },
+      focusGuard: { [weak self] tabID in
+        { self?.remoteServers.activeGraph == nil && self?.selectedWorkspaceTabStore.selectedTab?.id == tabID }
+      },
+      focusAndReveal: { [weak self] paneID, tabID, line in
+        guard let self else { return }
+        if let line { filePreviewRuntimeStore.requestReveal(line: line, in: paneID) }
+        guard let context = actionContext(tabID: tabID) else { return }
+        _ = focusPaneKeyboardOwner(
+          paneID, tabID: tabID, context: context, reason: .paneFocusAction,
+          scheduleFileWatchReconcile: false)
+      },
+      fallsBackToExternal: true)
+    terminalRuntimeRegistry.bindOpenPathHandler { pane, text in
+      await opener.open(text, in: pane)
     }
-  }
-
-  /// False sends the link to the external opener: local directories and unroutable panes.
-  func openTerminalLink(_ text: String, in paneID: PaneContentID) -> Bool {
-    guard case .file(let rawPath, let line, _)? = TerminalLinkTarget(text),
-      let owner = workspaceStore.workspace(containingPaneContentID: paneID),
-      let tabID = owner.workspaceTabID,
-      let pane = owner.tabStore.tabs.first(where: { $0.id == tabID })?.paneContents
-        .first(where: { $0.id == paneID }),
-      let terminal = refreshedTerminalLikeContext(paneID: paneID, tabID: tabID)
-    else { return false }
-    let isSSH = pane.kind == .sshTerminal
-    guard isSSH || pane.kind == .terminal else { return false }
-    let cwd = isSSH ? terminal.remoteCWD : terminal.localCWD
-    var symlinkTarget: (path: String, root: String)?
-    if !isSSH {
-      // Ghostty also matches text like `github.com/foo/bar`, so only a file that exists is a
-      // link; anything else keeps the opener it had before. The path itself stays as written,
-      // symlinks included, so it names and matches previews opened from the Files tree.
-      guard let path = TerminalLinkPath.resolve(rawPath, cwd: cwd, home: NSHomeDirectory())
-      else {
-        TerminalLinkOpen.logFailure("unresolved", pane: paneID)
-        return true
-      }
-      guard TerminalLinkOpen.exists(path), !localFilePreviewPathIsDirectory(path) else {
-        return false
-      }
-      symlinkTarget = FilePreviewSymlinkTarget.escaping(
-        path: path, root: TerminalLinkPath.root(for: path, cwd: cwd))
-    }
-    let makeRequest = { (target: (path: String, root: String)?) in
-      TerminalLinkOpen.request(
-        link: rawPath, line: line, in: pane, tabID: tabID, cwd: cwd,
-        home: isSSH ? nil : NSHomeDirectory(),
-        sshSessionID: self.terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: paneID)?.sessionID,
-        following: target)
-    }
-    guard var request = makeRequest(symlinkTarget) else {
-      TerminalLinkOpen.logFailure("unresolved", pane: paneID)
-      return true
-    }
-    Task {
-      // The stat and the open share one budget.
-      let deadline = ContinuousClock.now + TerminalLinkOpen.timeout
-      if isSSH {
-        switch await TerminalLinkOpen.sshCheck(
-          of: request, in: pane, workspaceID: owner.workspaceID, tabID: tabID, cwd: cwd,
-          registry: terminalRuntimeRegistry, until: deadline)
-        {
-        case .open: break
-        case .reject(let reason):
-          TerminalLinkOpen.logFailure(reason, pane: paneID)
-          return
-        case .abandoned:
-          TerminalLinkOpen.logFailure("the SSH context changed", pane: paneID)
-          return
-        case .follow(let path, let root):
-          guard let followed = makeRequest((path, root)) else {
-            TerminalLinkOpen.logFailure("unresolved", pane: paneID)
-            return
-          }
-          request = followed
-        }
-      }
-      let failure = await openToolPreview(request, deadline: deadline)
-      TerminalLinkOpen.logFailure(failure, pane: paneID)
-    }
-    return true
   }
 }
 
 extension ForwardedWorkspaceGraph {
   func bindTerminalLinkOpening() {
-    terminalRuntimeRegistry.bindOpenPathHandler { [weak self] pane, text in
-      self?.openTerminalLink(text, in: pane) ?? false
+    let lookup = TerminalLinkOpener.store(workspaceStore)
+    let opener = TerminalLinkOpener(
+      side: .viewer, pane: lookup.pane,
+      cwd: { [weak self] paneID, tabID, kind in
+        guard let self, let record = lookup.record(paneID, tabID) else { return nil }
+        switch kind {
+        case .terminal: return ownerDirectory(for: record)?.path
+        case .sshTerminal:
+          return terminalRuntimeRegistry.sshRemoteCWDSnapshot(for: paneID)?.location.path
+        default: return nil
+        }
+      },
+      sender: { [weak self] in TerminalLinkOpener.sender(for: self?.sessionWriter.sessionCommands) },
+      isPresent: { paneID, tabID in lookup.record(paneID, tabID) != nil },
+      previewPath: { paneID, tabID in
+        TerminalLinkOpener.previewPath(of: lookup.record(paneID, tabID))
+      },
+      focusGuard: { [weak self] tabID in
+        let workspaceID = self?.workspaceStore.selectedWorkspaceID
+        let focusRevision = self?.focusRevision
+        return { [weak self] in
+          guard let self else { return false }
+          return isDisplayed && servicesAvailable
+            && workspaceStore.selectedWorkspaceID == workspaceID && self.focusRevision == focusRevision
+            && workspaceStore.selectedTabStore.selectedTab?.id == tabID
+        }
+      },
+      focusAndReveal: { [weak self] paneID, tabID, line in
+        guard let self else { return }
+        if let line { previews.requestReveal(line: line, in: paneID) }
+        _ = claimFocus(paneID, in: tabID)
+      },
+      fallsBackToExternal: false)
+    terminalRuntimeRegistry.bindOpenPathHandler { pane, text in
+      await opener.open(text, in: pane)
     }
     terminalRuntimeRegistry.bindOpenURLRewriteHandler { [weak self] pane, text in
       self?.relayedTerminalLink(text, in: pane)
     }
   }
-
-  func openTerminalLink(_ text: String, in paneID: PaneContentID) -> Bool {
-    guard case .file(let rawPath, let line, _)? = TerminalLinkTarget(text),
-      let owner = workspaceStore.workspace(containingPaneContentID: paneID),
-      let tabID = owner.workspaceTabID,
-      let pane = owner.tabStore.tabs.first(where: { $0.id == tabID })?.paneContents
-        .first(where: { $0.id == paneID })
-    else { return false }
-    let cwd: String?
-    switch pane.kind {
-    case .terminal: cwd = ownerDirectory(for: pane)?.path
-    case .sshTerminal: cwd = terminalRuntimeRegistry.sshRemoteCWDSnapshot(for: paneID)?.location.path
-    default: return false
-    }
-    // `~` expands for the owner's own shells only, to the owner's home. A remote SSH
-    // host's home is unknown. The owner's disk cannot be checked from here: a path that does
-    // not exist opens the preview's missing state.
-    let makeRequest = { (target: (path: String, root: String)?) in
-      TerminalLinkOpen.request(
-        link: rawPath, line: line, in: pane, tabID: tabID, cwd: cwd,
-        home: pane.kind == .terminal ? self.handshake.info.home : nil,
-        sshSessionID: self.terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: paneID)?.sessionID,
-        following: target)
-    }
-    guard var request = makeRequest(nil) else {
-      TerminalLinkOpen.logFailure("unresolved", pane: paneID)
-      return true
-    }
-    Task {
-      // The stat and the open share one budget.
-      let deadline = ContinuousClock.now + TerminalLinkOpen.timeout
-      var rejection: String?
-      if pane.kind == .terminal {
-        switch await ownerCheck(of: request, until: deadline) {
-        case .open: break
-        case .reject(let reason): rejection = reason
-        case .follow(let target):
-          if let followed = makeRequest(target) { request = followed } else { rejection = "unresolved" }
-        }
-      } else {
-        switch await TerminalLinkOpen.sshCheck(
-          of: request, in: pane, workspaceID: owner.workspaceID, tabID: tabID, cwd: cwd,
-          registry: terminalRuntimeRegistry, until: deadline)
-        {
-        case .open: break
-        case .reject(let reason): rejection = reason
-        case .abandoned: rejection = "the SSH context changed"
-        case .follow(let path, let root):
-          if let followed = makeRequest((path, root)) { request = followed } else { rejection = "unresolved" }
-        }
-      }
-      if let rejection {
-        TerminalLinkOpen.logFailure(rejection, pane: paneID)
-        return
-      }
-      let failure = await openToolPreview(request, deadline: deadline)
-      TerminalLinkOpen.logFailure(failure, pane: paneID)
-    }
-    return true
-  }
-
-  /// A click on the owner opens nothing for text that is no file, such as `github.com/foo/bar`.
-  /// The owner's disk is only reachable through `files.stat`, so ask it before opening a pane.
-  /// A link whose target is outside its root fails the stat with `invalid_path`; it is followed
-  /// once, to the target the owner resolves. Other stat failures fall through to the preview,
-  /// which shows them.
-  private func ownerCheck(
-    of request: ServerToolOpenService.Request, until deadline: ContinuousClock.Instant
-  ) async -> OwnerLinkCheck {
-    guard handshake.info.methods.contains("files.stat") else { return .open }
-    let files = ServerFilesService(client: serviceClient)
-    let identity = handshake.cursor.identity
-    do {
-      let stat = try await files.stat(
-        root: request.rootPath, path: request.path, identity: identity,
-        timeout: TerminalLinkOpen.seconds(until: deadline))
-      return stat.kind == "directory" ? .reject("the path is a directory on the owner") : .open
-    } catch ServerServiceError.remote("not_found", _) {
-      return .reject("the path does not exist on the owner")
-    } catch ServerServiceError.remote("invalid_path", _) {
-      guard
-        let target = try? await files.resolve(
-          path: request.path, identity: identity,
-          timeout: TerminalLinkOpen.seconds(until: deadline))
-      else { return .reject("the owner could not resolve the link") }
-      return target.kind == "directory"
-        ? .reject("the path is a directory on the owner")
-        : .follow(
-          path: target.path, root: FilePreviewSymlinkTarget.containingFolder(of: target.path))
-    } catch {
-      return .open
-    }
-  }
-}
-
-enum OwnerLinkCheck {
-  case open
-  case reject(String)
-  case follow(path: String, root: String)
 }

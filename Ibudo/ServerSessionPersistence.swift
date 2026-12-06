@@ -61,6 +61,9 @@ final class ServerSessionPersistence {
   /// Set by the device before `observeLayout`. With it, and a server that streams, the layout is
   /// followed through the session stream instead of by polling.
   var streamBinding: SessionStreamBinding?
+  /// The command channel of the stream being followed. Nil while there is none: polling, a server
+  /// without the stream, or observation stopped.
+  @ObservationIgnored var sessionCommands: ServerSessionCommands?
   /// Bumped by every whole-layout install. A stream that did not make the install holds batches
   /// older than the store.
   private(set) var layoutInstallCount = 0

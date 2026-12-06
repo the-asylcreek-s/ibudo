@@ -15,6 +15,7 @@ import os
 private final class StreamSources {
   typealias Continuation = AsyncThrowingStream<ServerSessionEvent, Error>.Continuation
   private(set) var continuations: [Continuation] = []
+  private(set) var commands: [ServerSessionCommands] = []
   private let stopCount = OSAllocatedUnfairLock(initialState: 0)
   var count: Int { continuations.count }
   var stops: Int { stopCount.withLock { $0 } }
@@ -22,12 +23,14 @@ private final class StreamSources {
   func make() -> SessionEventSource {
     let (events, continuation) = AsyncThrowingStream<ServerSessionEvent, Error>.makeStream()
     continuations.append(continuation)
+    let commands = ServerSessionCommands()
+    self.commands.append(commands)
     return SessionEventSource(
       events: events,
       stop: { [stopCount] in
         stopCount.withLock { $0 += 1 }
         continuation.finish()
-      })
+      }, commands: commands)
   }
 }
 
@@ -676,6 +679,31 @@ final class SessionStreamObserverTests: XCTestCase {
 
     try await eventually { harness.sources.stops == 1 }
     try await harness.stop()
+  }
+
+  func testObserverPublishesTheCommandsOfItsStreamAndClearsThemWhenItEnds() async throws {
+    let restarted = try await StreamHarness()
+    try await restarted.start()
+    XCTAssertTrue(restarted.writer.sessionCommands === restarted.sources.commands[0])
+    // A batch that skips a sequence restarts the stream: the new one's commands replace the old.
+    let peer = try restarted.peerStore()
+    let base = try restarted.rows(of: peer)
+    try restarted.split(peer)
+    restarted.send(restarted.batch(3, "peer2", from: base, to: try restarted.rows(of: peer)))
+    try await eventually { restarted.sources.count == 2 }
+    XCTAssertTrue(restarted.writer.sessionCommands === restarted.sources.commands[1])
+    restarted.writer.stopObservingLayout()
+    try await eventually { restarted.writer.sessionCommands == nil }
+    try await restarted.stop()
+
+    let fallenBack = try await StreamHarness(mode: .viewer)
+    try await fallenBack.start()
+    XCTAssertTrue(fallenBack.writer.sessionCommands === fallenBack.sources.commands[0])
+    fallenBack.sources.continuations[0].finish(
+      throwing: ServerServiceError.remote(code: "snapshot_too_large", message: "too large"))
+    try await eventually { await !fallenBack.transport.waits.isEmpty }
+    XCTAssertNil(fallenBack.writer.sessionCommands)
+    try await fallenBack.stop()
   }
 
   func testRefreshAfterALayoutInstallLeavesTabsOutsideTheSetAlone() throws {

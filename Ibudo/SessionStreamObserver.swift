@@ -7,15 +7,22 @@ import os
 struct SessionEventSource {
   let events: AsyncThrowingStream<ServerSessionEvent, Error>
   let stop: @Sendable () -> Void
+  /// Sends commands on the stream's connection. Nil for a source that has no socket.
+  let commands: ServerSessionCommands?
 
-  init(events: AsyncThrowingStream<ServerSessionEvent, Error>, stop: @escaping @Sendable () -> Void) {
+  init(
+    events: AsyncThrowingStream<ServerSessionEvent, Error>, stop: @escaping @Sendable () -> Void,
+    commands: ServerSessionCommands? = nil
+  ) {
     self.events = events
     self.stop = stop
+    self.commands = commands
   }
 
   init(_ stream: ServerSessionStream) {
     events = stream.events
     stop = stream.stop
+    commands = stream.commands
   }
 }
 
@@ -42,8 +49,15 @@ enum SessionStreamObserver {
     fallback: @escaping @MainActor () -> Task<Void, Never>
   ) -> Task<Void, Never> {
     Task { @MainActor [weak persistence, weak coordinator] in
-      var source = binding.makeSource()
-      defer { source.stop() }
+      var source = binding.makeSource() {
+        didSet { persistence?.sessionCommands = source.commands }
+      }
+      persistence?.sessionCommands = source.commands
+      defer {
+        source.stop()
+        // A newer observation may already have published its own.
+        if persistence?.sessionCommands === source.commands { persistence?.sessionCommands = nil }
+      }
       var identity = initialIdentity
       var lineage = initialLineage
 
