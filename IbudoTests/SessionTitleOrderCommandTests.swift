@@ -35,6 +35,11 @@ final class RecordingCommandChannel: ServerSessionConnection, Sendable {
     get { state.withLock { $0.created } }
     set { state.withLock { $0.created = newValue } }
   }
+  /// The pane id every later `pane.create` is answered with.
+  var createdPaneID: String? {
+    get { created?["paneID"] }
+    set { created = newValue.map { ["paneID": $0, "slotID": "slot", "outcome": "created"] } }
+  }
   /// Each command's `arguments` object as it went over the wire.
   var sentArguments: [Data] { state.withLock { $0.arguments } }
 

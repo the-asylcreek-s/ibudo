@@ -1,0 +1,129 @@
+import Foundation
+import IbudoCommands
+import IbudoCore
+import IbudoPaneRuntime
+import IbudoServices
+
+/// What a new terminal pane needs from the session stream. The owner Mac and a viewer build it from
+/// their own stream.
+struct PaneCreation {
+  typealias Sender =
+    @MainActor (WorkspaceTabID, PaneContentID, PaneCreatePlacement) async throws -> PaneContentID
+
+  /// Nil when the session stream is not available.
+  let sender: @MainActor () -> Sender?
+  /// Called at the action. The guard it returns is asked once the pane arrived.
+  let focusGuard: @MainActor (WorkspaceTabID) -> TerminalLinkOpener.FocusGuard
+  var failed: @MainActor (PaneContentID, String) -> Void = TerminalLinkOpener.logFailure
+  var paneWait: Duration = .seconds(3)
+  var pollInterval: Duration = .milliseconds(20)
+
+  /// The sender of a stream's command channel.
+  static func sender(for commands: ServerSessionCommands?) -> Sender? {
+    guard let commands else { return nil }
+    return { tabID, source, placement in
+      PaneContentID(
+        try await commands.createPane(
+          tabID: tabID.rawValue, sourcePaneID: source.rawValue, placement: placement))
+    }
+  }
+}
+
+/// New terminal pane, split right and split down: the server makes the pane and the rows come back
+/// on the session stream, so nothing here changes the store. This Mac waits for the pane to arrive,
+/// then takes the keyboard if the action still owns it.
+@MainActor
+extension PaneActionHandlers {
+  private struct Refused: Error { let result: ActionDispatchResult }
+
+  private struct CreationRequest {
+    let actionID: ActionID
+    let placement: PaneCreatePlacement
+    let tabID: WorkspaceTabID
+    let source: PaneContentID
+    let context: ActionContextSnapshot
+    let send: PaneCreation.Sender
+    let mayFocus: TerminalLinkOpener.FocusGuard
+    let creation: PaneCreation
+  }
+
+  /// Returns once the pane is in the store. A refusal comes back as the action's `unavailable`.
+  static func createPane(
+    actionID: ActionID, placement: PaneCreatePlacement, target: PaneActionTarget,
+    context: ActionContextSnapshot, store: WorkspaceTabStore, creation: PaneCreation?,
+    claimPaneKeyboardFocus: PaneKeyboardFocusClaimer?
+  ) async -> ActionDispatchResult {
+    do {
+      return await run(
+        try prepare(actionID, placement, target, context, creation), store: store,
+        claimPaneKeyboardFocus: claimPaneKeyboardFocus)
+    } catch {
+      return (error as? Refused)?.result ?? .unavailable(unavailable("\(error)"))
+    }
+  }
+
+  /// For callers that cannot wait: what can be checked at once is returned, and the creation goes
+  /// on in the background. A refusal that comes later is logged.
+  static func startCreatePane(
+    actionID: ActionID, placement: PaneCreatePlacement, target: PaneActionTarget,
+    context: ActionContextSnapshot, store: WorkspaceTabStore, creation: PaneCreation?,
+    claimPaneKeyboardFocus: PaneKeyboardFocusClaimer?
+  ) -> ActionDispatchResult {
+    let request: CreationRequest
+    do {
+      request = try prepare(actionID, placement, target, context, creation)
+    } catch {
+      return (error as? Refused)?.result ?? .unavailable(unavailable("\(error)"))
+    }
+    Task { @MainActor in
+      if case .unavailable(let unavailable) = await run(
+        request, store: store, claimPaneKeyboardFocus: claimPaneKeyboardFocus)
+      {
+        request.creation.failed(request.source, unavailable.diagnosticCode ?? unavailable.reason)
+      }
+    }
+    return succeeded(actionID)
+  }
+
+  private static func prepare(
+    _ actionID: ActionID, _ placement: PaneCreatePlacement, _ target: PaneActionTarget,
+    _ context: ActionContextSnapshot, _ creation: PaneCreation?
+  ) throws -> CreationRequest {
+    guard let tabID = target.tabID else { throw refused("missing_workspace_tab") }
+    guard let source = target.paneID else { throw refused("missing_focused_pane") }
+    guard let creation, let send = creation.sender() else { throw refused("session_unavailable") }
+    return CreationRequest(
+      actionID: actionID, placement: placement, tabID: tabID, source: source, context: context,
+      send: send, mayFocus: creation.focusGuard(tabID), creation: creation)
+  }
+
+  private static func run(
+    _ request: CreationRequest, store: WorkspaceTabStore,
+    claimPaneKeyboardFocus: PaneKeyboardFocusClaimer?
+  ) async -> ActionDispatchResult {
+    let created: PaneContentID
+    do {
+      created = try await request.send(request.tabID, request.source, request.placement)
+    } catch {
+      return .unavailable(unavailable(TerminalLinkOpener.reason(error)))
+    }
+    guard
+      await TerminalLinkOpener.waitForPane(
+        created, in: request.tabID, timeout: request.creation.paneWait,
+        poll: request.creation.pollInterval,
+        isPresent: { paneRecord($0, in: $1, store: store) != nil })
+    else { return .unavailable(unavailable("pane_not_arrived")) }
+    guard request.mayFocus(), let claimPaneKeyboardFocus else { return succeeded(request.actionID) }
+    return remapSuccessfulPaneFocusClaim(
+      claimPaneKeyboardFocus(request.tabID, created, request.context, .paneFocusAction),
+      actionID: request.actionID)
+  }
+
+  private static func refused(_ code: String) -> Refused {
+    Refused(result: .unavailable(unavailable(code)))
+  }
+
+  private static func unavailable(_ code: String) -> ActionUnavailable {
+    ActionUnavailable(reason: "The pane could not be created.", diagnosticCode: code)
+  }
+}

@@ -301,6 +301,8 @@ extension LocalControlEndpointTests {
       localControlDiscoveryStore: store
     )
     defer { runtime.sessionLifecycleRuntimeCoordinator.applicationWillTerminate() }
+    // The split is made by the server: this stands in for it and for the rows it sends back.
+    _ = runtime.paneCreateServer
     let record = try XCTUnwrap(store.readDiscoveryRecord())
     guard record.pid == getpid(),
       record.instanceID == runtime.localControlRuntimeIdentity.instanceID

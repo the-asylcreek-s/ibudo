@@ -2,7 +2,8 @@ import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
 
-// Creation actions dispatch synchronously, so the before and after reads share a main-actor turn.
+// The before read is taken at dispatch. An async creation action answers once its pane is in the
+// store, so the after read sees it.
 @MainActor
 enum LocalControlCreationSnapshot {
   case tabs(Set<WorkspaceTabID>)
