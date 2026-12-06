@@ -10,8 +10,8 @@ import (
 	"time"
 )
 
-func (h *hostServices) updateProfilePaneNames(ctx context.Context, profileID string) string {
-	_, code := h.writeSession(ctx, false, func(tx *sql.Tx, now time.Time) (*sessionEffect, error) {
+func (h *hostServices) updateProfilePaneNames(ctx context.Context, profileID string) {
+	_, _ = h.writeSession(ctx, false, func(tx *sql.Tx, now time.Time) (*sessionEffect, error) {
 		// Another profile update may have committed before we took sessionMu.
 		var name string
 		err := tx.QueryRowContext(ctx, "SELECT display_name FROM ssh_profiles WHERE id = ?", profileID).Scan(&name)
@@ -55,7 +55,6 @@ func (h *hostServices) updateProfilePaneNames(ctx context.Context, profileID str
 		}
 		return effect, nil
 	})
-	return code
 }
 
 func renameProfilePaneField(payload, profileID string, parents []string, key string, value *string) (string, error) {
