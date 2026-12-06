@@ -137,12 +137,11 @@ struct TerminalLinkOpener {
 
   /// The sender of a stream's command channel.
   static func sender(for commands: ServerSessionCommands?) -> Sender? {
-    commands.map { commands in
-      { request in
-        try await commands.openLink(
-          tabID: request.tabID.rawValue, sourcePaneID: request.sourcePaneID.rawValue,
-          text: request.text, cwd: request.cwd)
-      }
+    guard let commands else { return nil }
+    return { request in
+      try await commands.openLink(
+        tabID: request.tabID.rawValue, sourcePaneID: request.sourcePaneID.rawValue,
+        text: request.text, cwd: request.cwd)
     }
   }
 }
@@ -243,7 +242,7 @@ extension ForwardedWorkspaceGraph {
       },
       focusAndReveal: { [weak self] paneID, tabID, line in
         guard let self else { return }
-        if let line { previews.requestReveal(line: line, in: paneID) }
+        if let line { files.previews.requestReveal(line: line, in: paneID) }
         _ = claimFocus(paneID, in: tabID)
       },
       fallsBackToExternal: false)
