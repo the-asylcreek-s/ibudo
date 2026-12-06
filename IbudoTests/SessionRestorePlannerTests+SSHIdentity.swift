@@ -91,6 +91,70 @@ extension SessionRestorePlannerTests {
     )
   }
 
+  func testPlannerRestoresSSHPaneWhenServerResourceRevisionIsNewerThanLaunchIdentity() throws {
+    let profileID = try XCTUnwrap(
+      UUID(uuidString: "A6C24E85-1D43-4B74-915E-2C8993F9A103")
+    )
+    let savedProfile = try SSHProfile(
+      id: profileID,
+      profileRevision: 1,
+      displayName: "Saved",
+      address: "saved.example.com",
+      createdAt: Date(timeIntervalSince1970: 1),
+      updatedAt: Date(timeIntervalSince1970: 2)
+    )
+    let connectionID = UUID().uuidString
+    let resource = ServerSSHConnectionResource(
+      owner: ServerIdentity(serverID: "saved-owner", epoch: "saved-epoch"),
+      connectionID: connectionID,
+      generation: UUID().uuidString,
+      terminalID: "ssh-\(connectionID)",
+      profileID: profileID.uuidString,
+      profileRevision: 2
+    )
+    let connection = SSHConnectionRowState(state: .connected)
+    let savedIdentity = try SSHPaneLaunchIdentity(profile: savedProfile)
+    let tabID = WorkspaceTabID("tab-reconnected")
+    let paneID = PaneContentID("pane-reconnected")
+    let rows = try SessionRestoreFixture.rows(
+      tabs: [SessionRestoreFixture.tabPayload(id: tabID, focusedPaneID: paneID)],
+      panes: [
+        SessionRestoreFixture.panePayload(
+          id: paneID,
+          tabID: tabID,
+          kind: .sshTerminal,
+          terminalContext: nil,
+          sshTerminalContext: SSHTerminalPaneContext(
+            launchIdentity: savedIdentity,
+            resolvedDisplayLabel: "Saved",
+            serverResource: resource,
+            connection: connection
+          )
+        )
+      ],
+      layouts: [
+        SessionRestoreFixture.layoutPayload(
+          tabID: tabID,
+          paneIDs: [paneID],
+          slotIDs: ["slot-reconnected"]
+        )
+      ]
+    )
+
+    let plan = try SessionRestorePlanner(defaultTerminalCWD: "/Users/example").plan(
+      from: rows,
+      restoreOnStartup: .lastSession
+    )
+    let restored = try XCTUnwrap(
+      restoredWorkspace(plan).tabs[0].paneContents[0].sshTerminalContext
+    )
+
+    XCTAssertEqual(restored.launchIdentity, savedIdentity)
+    XCTAssertEqual(restored.serverResource, resource)
+    XCTAssertEqual(restored.connection, connection)
+    XCTAssertFalse(plan.warnings.contains { $0.code == "invalid_ssh_terminal_context" })
+  }
+
   func testPlannerKeepsMalformedManualAndProfileIdentitiesAsInvalidSSHPanes() throws {
     let tabID = WorkspaceTabID("tab-invalid-identities")
     let manualPaneID = PaneContentID("pane-invalid-manual")
