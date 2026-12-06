@@ -79,11 +79,6 @@ final class ServerSessionPersistence {
     observedSharedRows.map { SessionViewStateRows.terminalDirectories(in: $0) } ?? [:]
   }
 
-  /// The pages the server shares, as last observed.
-  var savedBrowserURLs: [PaneContentID: String] {
-    observedSharedRows.map { SessionViewStateRows.browserURLs(in: $0) } ?? [:]
-  }
-
   var savedWorkspaceTabTitles: [WorkspaceTabID: String] {
     observedSharedRows.map { SessionViewStateRows.workspaceTabTitles(in: $0) } ?? [:]
   }

@@ -1,5 +1,6 @@
 import IbudoCommands
 import IbudoCore
+import IbudoServices
 import XCTest
 
 @testable import IbudoAppShell
@@ -60,7 +61,14 @@ final class ForwardedGitFocusedPaneTests: ForwardedGitWorkspaceTestCase {
     try await waitUntil { model()?.state.resolvedContext?.repoRoot == "/repo" }
     let terminalID = try XCTUnwrap(model()?.state.resolvedContext?.sourcePaneContentID)
     // The terminal works in a subfolder of the repository.
-    fixture.terminal.emitMetadata(terminalID, .workingDirectory("file://mini/repo/owner-subdir"))
+    func report(cwd: String) throws {
+      graph.terminalMetadata.applyServerMetadata([
+        terminalID.rawValue: try JSONDecoder().decode(
+          ServerSessionService.TerminalMetadata.self,
+          from: JSONSerialization.data(withJSONObject: ["cwd": cwd]))
+      ])
+    }
+    try report(cwd: "/repo/owner-subdir")
     try await waitUntil { model()?.state.resolvedContext?.localCWD == "/repo/owner-subdir" }
     let terminal = try XCTUnwrap(model()?.state.resolvedContext)
 
@@ -84,7 +92,7 @@ final class ForwardedGitFocusedPaneTests: ForwardedGitWorkspaceTestCase {
     XCTAssertEqual(model()?.state.resolvedContext?.requestID, terminal.requestID)
 
     // A folder outside the repository is a real retarget.
-    fixture.terminal.emitMetadata(terminalID, .workingDirectory("file://mini/elsewhere"))
+    try report(cwd: "/elsewhere")
     try await waitUntil { (model()?.contextGeneration ?? 0) > terminal.contextGeneration }
     XCTAssertNil(model()?.state.resolvedContext)
   }

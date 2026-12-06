@@ -148,7 +148,7 @@ final class StreamHarness {
   let lineage = StreamFixtures.lineage
 
   init(
-    mode: Mode = .owner, sshService: ServerSSHService? = nil
+    mode: Mode = .owner, sshService: ServerSSHService? = nil, pinsOwner: Bool = false
   ) async throws {
     let rows = try liveLayoutRows()
     self.rows = rows
@@ -156,9 +156,17 @@ final class StreamHarness {
       replies: [.layout("initial", ServerSessionSnapshot(rows: rows), resetCounter: 0)])
     self.transport = transport
     root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    var client = ServerServiceClient(transport: transport)
+    if pinsOwner {
+      // The app pins the client of its own server, so it follows that server through a restart.
+      let methods = ServerSessionService.methods.map { "\"\($0)\"" }.joined(separator: ",")
+      let info = try JSONDecoder().decode(ServerInfo.self, from: Data(
+        #"{"hostname":"owner","home":"/repo","os":"darwin","directOwnerGUI":true,"serverOwnedStorage":true,"methods":[\#(methods)]}"#.utf8))
+      client = try client.pinLocalOwner(
+        ServerHandshake(info: info, cursor: .init(identity: transport.identity, revision: 1)))
+    }
     let service = ServerSessionService(
-      client: ServerServiceClient(transport: transport), identity: transport.identity,
-      supportsLiveLayout: true)
+      client: client, identity: transport.identity, supportsLiveLayout: true)
     let viewState = SessionViewStateStore(root: root, serverID: transport.identity.serverID)
     let loaded = try await service.read()
     let plan = try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
@@ -578,19 +586,42 @@ final class SessionStreamObserverTests: XCTestCase {
     try await owner.stop()
   }
 
-  func testSnapshotFromARestartedServerReloadsTheViewerAndFailsTheOwner() async throws {
-    for mode in [StreamHarness.Mode.viewer, .owner] {
-      let app = try await StreamHarness(mode: mode)
-      try await app.start()
-      let restarted = ServerIdentity(serverID: app.transport.identity.serverID, epoch: "restarted")
-      app.send(
-        StreamFixtures.snapshot(
-          identity: restarted, rows: app.rows, sequence: 2, revision: "restarted",
-          cause: "subscribe", lineage: app.lineage, resetTerminals: []))
-      try await eventually { mode == .viewer ? app.reloads.count == 1 : app.writer.failed }
-      XCTAssertEqual(app.writer.revision, "initial")
-      try await app.stop()
-    }
+  func testSnapshotFromARestartedServerReloadsTheViewer() async throws {
+    let viewer = try await StreamHarness(mode: .viewer)
+    try await viewer.start()
+    let restarted = ServerIdentity(serverID: viewer.transport.identity.serverID, epoch: "restarted")
+    viewer.send(
+      StreamFixtures.snapshot(
+        identity: restarted, rows: viewer.rows, sequence: 2, revision: "restarted",
+        cause: "subscribe", lineage: viewer.lineage, resetTerminals: []))
+    try await eventually { viewer.reloads.count == 1 }
+    XCTAssertEqual(viewer.writer.revision, "initial")
+    try await viewer.stop()
+  }
+
+  func testOwnerFollowsItsRestartedServerUnlessTheSessionWasReset() async throws {
+    let owner = try await StreamHarness(pinsOwner: true)
+    try await owner.start()
+    let serverID = owner.transport.identity.serverID
+    let renamed = try renamedLayout(owner.rows, "After restart").storageRows
+    owner.send(
+      StreamFixtures.snapshot(
+        identity: ServerIdentity(serverID: serverID, epoch: "restarted"), rows: renamed,
+        sequence: 1, revision: "restarted", cause: "subscribe", lineage: owner.lineage,
+        resetTerminals: []))
+    try await eventually { owner.store.workspaces.last?.name == "After restart" }
+    XCTAssertEqual(owner.writer.revision, "restarted")
+    XCTAssertFalse(owner.writer.failed)
+
+    owner.send(
+      StreamFixtures.snapshot(
+        identity: ServerIdentity(serverID: serverID, epoch: "restarted-again"), rows: renamed,
+        sequence: 1, revision: "reset", cause: "subscribe",
+        lineage: .init(databaseGeneration: owner.lineage.databaseGeneration, resetCounter: 1),
+        resetTerminals: []))
+    try await eventually { owner.writer.failed }
+    XCTAssertEqual(owner.writer.revision, "restarted")
+    try await owner.stop()
   }
 
   func testViewerReloadsWhenTheOwnerHasAResetPending() async throws {

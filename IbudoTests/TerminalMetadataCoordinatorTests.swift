@@ -100,7 +100,7 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     XCTAssertEqual(metadataChanges.count, 0)
   }
 
-  func testServerMetadataSetsSSHTitleWithoutSchedulingSessionWrite() throws {
+  func testServerMetadataSetsSSHTitleAndReportsItOnceForThisMacsHint() throws {
     let metadataChanges = TerminalMetadataChangeCollector()
     let harness = try TerminalMetadataCoordinatorHarness.make(
       paneKind: .sshTerminal,
@@ -119,7 +119,7 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     XCTAssertEqual(
       harness.registry.metadataSnapshot(for: "pane-1")?.titleMetadata.programTitle, "server editor")
     XCTAssertNil(harness.registry.metadataSnapshot(for: "pane-1")?.reportedCWD)
-    XCTAssertEqual(metadataChanges.count, 0)
+    XCTAssertEqual(metadataChanges.count, 1)
   }
 
   func testTitleDebounceAppliesLatestAcceptedTitleOnlyAfterSchedulerRun() throws {
