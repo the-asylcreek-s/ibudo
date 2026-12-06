@@ -343,6 +343,12 @@ with `too_large` and is not committed, and a large `read` or `list` fails with
 `too_large`. Use the exchange for large records, or when a lost reply must be
 resolved through `status`.
 
+`ssh.profiles.update` also updates the linked SSH panes' display labels and
+remote file previews' source names when the profile's display name changes.
+The server publishes the pane updates in one session batch after the profile
+commit. Pane titles and stored launch identities are preserved. An update
+with the same name creates no session batch.
+
 `changes.wait` accepts `{"after": revision}` and an optional `domains` array,
 for example `{"after": revision, "domains": ["session"]}`. With `domains` omitted
 or empty, any newer host revision satisfies the wait. With a nonempty array,

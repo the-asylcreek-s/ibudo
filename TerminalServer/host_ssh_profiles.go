@@ -117,6 +117,12 @@ func (h *hostServices) executeSSHProfilesDetailed(ctx context.Context, method st
 		}
 	})
 	if err == nil {
+		if mutation, ok := result.(sshProfileMutationResult); ok && mutation.nameChanged {
+			// The profile has committed. A client disconnect must not cancel its pane update.
+			if code := h.updateProfilePaneNames(context.WithoutCancel(ctx), mutation.Profile.ID); code != "" {
+				return result, code, ""
+			}
+		}
 		return result, "", ""
 	}
 	if code := storageFailureCode(err); code != "" {

@@ -272,16 +272,8 @@ enum RuntimeLaunchComposition {
       tmuxProviderRefreshWait: inputs.tools.tmuxProviderRefreshWait,
       refreshSSHProfileSnapshot: inputs.ssh.refreshProfiles,
       refreshSSHProfilePaneSnapshot: {
-        let profiles = inputs.ssh.profileSnapshot()
-        SSHProfilePaneNames.refresh(
-          in: persistence.activeWorkspaceStore,
-          readProfile: { id in profiles.first { $0.id == id }.map(SSHProfileReadResult.valid) }
-        ) { tabID, pane in
+        SSHProfilePaneNames.refresh(in: persistence.activeWorkspaceStore) { tabID, pane in
           foundation.surfaceRegistry.surface(for: tabID)?.updatePaneContent(pane)
-          if let context = pane.filePreviewContext {
-            filesRuntime.previewTree.previewStore.model(for: pane.id)?.updateContextWithoutReload(
-              context)
-          }
         }
         inputs.ssh.publishPaneProjection(in: persistence.activeWorkspaceStore)
       }

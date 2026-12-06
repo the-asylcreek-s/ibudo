@@ -18,33 +18,14 @@ enum SSHProfilePaneNames {
   }
 
   static func refresh(
-    in workspaceStore: WorkspaceStore, readProfile: ProfileReader,
-    didUpdate: (WorkspaceTabID, PaneContentRecord) -> Void
+    in workspaceStore: WorkspaceStore, didUpdate: (WorkspaceTabID, PaneContentRecord) -> Void
   ) {
     for workspace in workspaceStore.workspaces {
       for tab in workspace.tabStore.tabs {
         for pane in tab.paneContents {
-          var updated = pane
-          if var context = pane.filePreviewContext, let location = context.location.remote {
-            let named = resolve(location, readProfile: readProfile)
-            guard named.sourceName != location.sourceName else { continue }
-            context.location = .remote(named)
-            updated.filePreviewContext = context
-          } else if var context = pane.sshTerminalContext {
-            guard case .profile(let id, _, _) = context.launchIdentity,
-              case .valid(let profile) = try? readProfile(id),
-              context.resolvedDisplayLabel != profile.displayName
-            else { continue }
-            context.resolvedDisplayLabel = profile.displayName
-            updated.sshTerminalContext = context
-          } else if let context = pane.diffContext, case .ssh = context.repositoryID.endpoint {
+          if let context = pane.diffContext, case .ssh = context.repositoryID.endpoint {
             didUpdate(tab.id, pane)
-            continue
-          } else {
-            continue
           }
-          _ = workspace.tabStore.replacePaneContent(pane.id, with: updated, in: tab.id)
-          didUpdate(tab.id, updated)
         }
       }
     }

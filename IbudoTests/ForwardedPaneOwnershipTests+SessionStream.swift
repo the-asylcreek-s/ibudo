@@ -92,6 +92,33 @@ extension ForwardedPaneOwnershipTests {
     return stream
   }
 
+  func testViewerAppliesStreamedSSHProfileLabel() async throws {
+    let stream = try await startViewerStream()
+    defer { stream.graph.retire() }
+    let profile = try SSHProfile(
+      displayName: "Saved label", address: "192.0.2.10", createdAt: .distantPast,
+      updatedAt: .distantPast)
+    let tabID: WorkspaceTabID = "tab-a"
+    let peerTabs = stream.peer.selectedTabStore
+    guard case .created(let paneID) = peerTabs.createSSHTerminalPane(
+      launchIdentity: try SSHPaneLaunchIdentity(profile: profile), in: tabID)
+    else { return XCTFail("Could not add a peer SSH pane") }
+    try await stream.sendPeerChange()
+    XCTAssertEqual(
+      stream.tab(tabID)?.paneContents.first { $0.id == paneID }?.sshTerminalContext?
+        .resolvedDisplayLabel, "Saved label")
+
+    var renamed = try XCTUnwrap(peerTabs.tabs.first { $0.id == tabID }?.paneContents.first {
+      $0.id == paneID
+    })
+    renamed.sshTerminalContext?.resolvedDisplayLabel = "Renamed profile"
+    _ = peerTabs.replacePaneContent(paneID, with: renamed, in: tabID)
+    try await stream.sendPeerChange()
+
+    let received = try XCTUnwrap(stream.tab(tabID)?.paneContents.first { $0.id == paneID })
+    XCTAssertEqual(BonsplitWorkspaceTabSurface.tabBadge(for: received), "Renamed profile")
+  }
+
   func testViewerNewTabLeavesTheComposerFocusedAfterTheUserMoves() async throws {
     let stream = try await startViewerStream()
     defer { stream.graph.retire() }
