@@ -99,6 +99,7 @@ type hostServices struct {
 	changed            chan struct{}
 
 	sshRowWake                chan struct{} // cap 1: a pending pass of the SSH row writer
+	sshRowStartupSweepDone    bool          // guarded by sessionMu
 	sshLedgerReconcilePending bool          // guarded by sessionMu after startup
 	remoteServers             *remoteServers
 }

@@ -160,7 +160,7 @@ func TestSSHRowWriterIgnoresMilestonesAndHelper(t *testing.T) {
 		func(s *sshConnectionSnapshot) { s.Helper.State = "ready"; s.EndedAt = 9 },
 	} {
 		changeSSHConnection(h, c, mutate)
-		if len(h.owner.dirtySSHRows()) != 0 {
+		if dirty, _ := h.owner.dirtySSHRows(false); len(dirty) != 0 {
 			t.Fatal("a change the row does not show made it dirty")
 		}
 		sshRowPass(t, h)
@@ -339,6 +339,103 @@ func TestSSHRowStartupMarksLostAndMigratesResource(t *testing.T) {
 			t.Fatalf("%s row resource = %+v", id, resource)
 		}
 	}
+}
+
+func TestSSHRowStartupSweepMarksOrphanRowsLostOnce(t *testing.T) {
+	// (a) A row with a resource and accepted, with no connection in the owner,
+	// becomes lost/server_restarted after the startup pass and ssh.reconnect applies.
+	t.Run("orphan row becomes lost and reconnect applies", func(t *testing.T) {
+		h, profile := sshConnectHost(t)
+		sessionSQL(t, h, `UPDATE session_pane_tabs SET payload = replace(payload, '9AE01BE0-9527-4A9C-A1B1-EA9895319DE3', ?) WHERE id = 'ssh1'`, profile.ID)
+		connID, err := sshNewUUID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		generation, err := sshNewUUID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		resource := sshConnectionResource{
+			Owner: h.identity, ConnectionID: connID, Generation: generation,
+			TerminalID: "ssh-" + connID, ProfileID: profile.ID, ProfileRevision: profile.Revision,
+		}
+		payload, err := setSSHConnection(paneRowByID(t, h, "ssh1").Payload, resource, sshRowConnection{State: sshAccepted})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sessionSQL(t, h, "UPDATE session_pane_tabs SET payload = ? WHERE id = 'ssh1'", payload)
+
+		counter := h.sessionCounter
+		h.writeSSHRowsAtStartup(context.Background())
+		if batch := lastBatch(t, h, counter); len(batch.Upserts.PaneTabs) != 1 || batch.Upserts.PaneTabs[0].ID != "ssh1" {
+			t.Fatalf("batch = %+v", batch)
+		}
+		got := assertRowState(t, h, "ssh1", sshLost, "server_restarted")
+		if got.ConnectionID != connID || got.Generation != generation {
+			t.Fatalf("resource changed: %+v", got)
+		}
+
+		counter = h.sessionCounter
+		if _, code := runCommand(h, "reconnect-orphan", "ssh.reconnect", sshReconnectArgumentsJSON("ssh1", &generation)); code != "" {
+			t.Fatal(code)
+		}
+		if batch := lastBatch(t, h, counter); len(batch.Upserts.PaneTabs) != 1 || batch.Upserts.PaneTabs[0].ID != "ssh1" {
+			t.Fatalf("reconnect batch = %+v", batch)
+		}
+		reconnected := assertRowState(t, h, "ssh1", sshAccepted, "")
+		if reconnected.Generation == generation {
+			t.Fatalf("reconnect kept old generation: %+v", reconnected)
+		}
+	})
+
+	// (b) A row already failed is not rewritten; (c) a row whose connection the
+	// owner has is written from the connection, not marked lost; (d) the sweep
+	// does not run again on a later pass.
+	t.Run("preserves failed, writes known, and sweeps only once", func(t *testing.T) {
+		h := paneCreateHost(t, true)
+		failedConnID, err := sshNewUUID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		failedGen, err := sshNewUUID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		failedRes := sshConnectionResource{
+			Owner: h.identity, ConnectionID: failedConnID, Generation: failedGen,
+			TerminalID: "ssh-" + failedConnID, ProfileID: "9AE01BE0-9527-4A9C-A1B1-EA9895319DE3", ProfileRevision: 1,
+		}
+		failedPayload, err := setSSHConnection(paneRowByID(t, h, "ssh1").Payload, failedRes, sshRowConnection{State: sshFailed, Error: "process_exited"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sessionSQL(t, h, "UPDATE session_pane_tabs SET payload = ? WHERE id = 'ssh1'", failedPayload)
+
+		known := bindSSHConnection(t, h, "ssh2", sshConnected)
+
+		counter := h.sessionCounter
+		h.writeSSHRowsAtStartup(context.Background())
+		batch := lastBatch(t, h, counter)
+		if len(batch.Upserts.PaneTabs) != 1 || batch.Upserts.PaneTabs[0].ID != "ssh2" {
+			t.Fatalf("batch = %+v, want only ssh2", batch)
+		}
+		assertRowState(t, h, "ssh1", sshFailed, "process_exited")
+		if got := assertRowState(t, h, "ssh2", sshConnected, ""); got.ConnectionID != known.snapshot.Resource.ConnectionID {
+			t.Fatalf("ssh2 resource = %+v", got)
+		}
+
+		// Make ssh2 an orphan after the startup sweep has already succeeded.
+		h.owner.mu.Lock()
+		delete(h.owner.sshConnections, known.snapshot.Resource.ConnectionID)
+		h.owner.mu.Unlock()
+
+		counter = h.sessionCounter
+		sshRowPass(t, h)
+		if h.sessionCounter != counter {
+			t.Fatal("startup sweep ran again on a later pass")
+		}
+		assertRowState(t, h, "ssh2", sshConnected, "")
+	})
 }
 
 func TestSessionReplaceKeepsSSHServerKeys(t *testing.T) {

@@ -1274,8 +1274,11 @@ an app only reads them, and `replace` keeps them (see `replace`).
   helper state and timestamps stay on the connection snapshot and write nothing.
 - At startup, before the server listens, the rows of connections the restart
   lost show `lost` with `server_restarted`, and a bound row with no
-  `serverResource` gets one. A row bound to another connection than the one
-  that changed, and a removed row, are left alone.
+  `serverResource` gets one. Any `sshTerminal` row whose `serverResource` names
+  a connection the server does not know and whose `connection` is missing or not
+  down is also marked `lost` with `server_restarted` in that first pass. A row
+  bound to another connection than the one that changed, and a removed row, are
+  left alone.
 
 The owner records the binding before launching the process. A successful
 `session.replace` or `session.reset` retires bindings for removed SSH panes.
