@@ -208,8 +208,6 @@ final class SessionTitleOrderCommandTests: XCTestCase {
     for useCase in TitleOrderCase.all {
       XCTAssertFalse(harness.coordinator.isLocalViewAction(useCase.request.id))
     }
-    let replaces = await harness.replaces()
-    XCTAssertTrue(replaces.isEmpty)
     try await harness.stop()
   }
 

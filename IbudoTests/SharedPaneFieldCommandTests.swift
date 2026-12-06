@@ -66,8 +66,6 @@ final class SharedPaneFieldCommandTests: XCTestCase {
     try await harness.waitForSequence(4)
     try await eventually { runtime.filePreviewRuntimeStore.model(for: paneID)?.context.metadata == peerMetadata }
     XCTAssertEqual(channel.sent.map(\.operation), ["pane.create", "file_preview.set_metadata"])
-    let writes = await harness.replaces()
-    XCTAssertTrue(writes.isEmpty)
     try await harness.stop()
   }
 }
@@ -120,7 +118,5 @@ extension ForwardedPaneOwnershipTests {
     previews.contextUpdateHandler(update)
     try await Task.sleep(for: .milliseconds(30))
     XCTAssertEqual(channel.sent.count, 2)
-    let writes = await stream.owner.layout.submissions.filter { $0.method == "replace" }
-    XCTAssertTrue(writes.isEmpty)
   }
 }

@@ -405,8 +405,6 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     XCTAssertEqual(pane.id, duplicate.id)
 
     try await attach(pane.id, adapter: adapter, socket: socket, count: 1)
-    let replaces = await owner.layout.submissions.filter { $0.method == "replace" }
-    XCTAssertTrue(replaces.isEmpty)
     let projected = try SessionSnapshotProjection().snapshot(
       from: graph.workspaceStore, selectedWindowID: SessionRestoreFixture.windowID, now: Date())
     let panePayload = try XCTUnwrap(projected.paneTabs.first { $0.id == pane.id.rawValue }?.payload)

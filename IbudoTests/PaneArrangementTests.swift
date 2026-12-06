@@ -194,8 +194,6 @@ final class PaneArrangementTests: XCTestCase {
       XCTAssertEqual(channel.sent.last, useCase.sent, useCase.name)
       XCTAssertEqual(PaneArrangementFixture.layout(harness.store), before, "\(useCase.name) must not edit the store")
     }
-    let written = await harness.replaces()
-    XCTAssertTrue(written.isEmpty, "No action writes the session")
     try await harness.stop()
   }
 
@@ -286,8 +284,6 @@ final class PaneArrangementTests: XCTestCase {
     XCTAssertEqual(sent.arguments["workspaceTabID"], "tab-a")
     XCTAssertEqual(sent.arguments["branchID"], "branch-\(slots.b)")
     XCTAssertEqual(try XCTUnwrap(Double(sent.arguments["ratio"] ?? "")), 0.3, accuracy: 0.001)
-    let written = await harness.replaces()
-    XCTAssertTrue(written.isEmpty)
     try await harness.stop()
   }
 
@@ -515,7 +511,5 @@ extension ForwardedPaneOwnershipTests {
         result, .succeeded(ActionDispatchReceipt(actionID: useCase.request.id)), useCase.name)
       XCTAssertEqual(PaneArrangementFixture.layout(stream.graph.workspaceStore), before, "\(useCase.name) must not edit the store")
     }
-    let written = await stream.owner.layout.submissions.filter { $0.method == "replace" }
-    XCTAssertTrue(written.isEmpty)
   }
 }

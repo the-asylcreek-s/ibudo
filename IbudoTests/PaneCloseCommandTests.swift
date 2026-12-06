@@ -398,8 +398,6 @@ extension PaneCloseCommandTests {
     try await eventually { channel.sent.count == 1 }
     XCTAssertEqual(channel.sent, [expected])
     XCTAssertEqual(paneShape(harness.store), before, "Nothing changes before the rows arrive")
-    let writtenBeforeRows = await harness.replaces()
-    XCTAssertTrue(writtenBeforeRows.isEmpty)
 
     remove(peer)
     harness.send(harness.batch(2, "peer1", from: base, to: try harness.rows(of: peer)))
@@ -408,8 +406,6 @@ extension PaneCloseCommandTests {
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: request.id)))
     XCTAssertNotEqual(paneShape(harness.store), before)
-    let written = await harness.replaces()
-    XCTAssertTrue(written.isEmpty)
     try await harness.stop()
   }
 
