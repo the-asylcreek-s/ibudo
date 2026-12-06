@@ -610,6 +610,7 @@ records one batch.
 | `pane.rename` | `{paneID,title}` | Sets the pane's `titleOverride` to the trimmed title. |
 | `pane.clear_title` | `{paneID}` | Removes the pane's `titleOverride`. |
 | `pane.create` | `{workspaceTabID,sourcePaneID,placement,kind,location?}` | Adds a `terminal` or `filePreview` pane next to the source pane. See below. |
+| `link.open` | `{workspaceTabID,sourcePaneID,text,cwd?}` | Opens a clicked path as a file preview in the source pane's slot. See below. |
 
 Codes: `invalid_request` (malformed payload or arguments, empty or over-long
 `commandId`), `unsupported_operation`, `pane_not_found`, `invalid_pane_title`
@@ -652,6 +653,57 @@ Codes: `invalid_request`, `unsupported_kind` (`sshTerminal`, `browser`, `diff`,
 (the tab has no layout row, it does not decode or validate, or it does not
 hold the source pane), `invalid_location`, `cwd_unavailable`. Each refusal
 writes nothing.
+
+##### `link.open`
+
+Opens the text a user clicked in a terminal pane as a file preview, so the owner
+app and a viewer take the same path. Arguments:
+`{workspaceTabID,sourcePaneID,text,cwd?}`.
+
+- `text` is the clicked text, 1 to 4096 bytes. The server reads it as a path
+  with an optional `:line[:column]` suffix, a `file:` URL, or something else.
+  The column is parsed and dropped.
+- `cwd` is the directory the app resolved for the pane (the owner app also
+  knows the tmux or Neovim directory; the server knows only the one the shell
+  reported). When present it overrides the server's own lookup and must be
+  absolute and clean (for an SSH pane, valid under the remote file rules); else
+  `invalid_request`. When absent the server uses what `pane.create` uses for a
+  terminal's directory.
+- The path is resolved as the Swift app did: `~` and `~/…` expand to the
+  server's home directory, `~user` and `$VAR…` are unresolved, a relative path
+  joins the directory. The preview's root is the directory when it contains the
+  file, otherwise the file's folder.
+- The file must be a regular file once links are followed. A link inside the
+  root keeps the clicked name. A link leaving the root opens its target, rooted
+  at the target's folder.
+- The preview goes in the source pane's slot (`sameSlot`). An existing preview
+  of the same file is reused, by the `pane.create` rule.
+- The reply's `result.created` is `{paneID,slotID,outcome,line?}` as for
+  `pane.create`. `line` is a decimal string, present when the text carried one.
+
+Prepare phase: `link.open` checks the file before it takes the session lock. A
+retried `commandId` is looked up first and returns its receipt without checking
+again. The check runs with no lock and no transaction, so other commands on any
+connection proceed. It has a 10 second budget (`link_timeout`). The command then
+runs under the lock like any other and re-validates the source pane (still
+present, still in the tab, same kind); a change since the check is
+`stale_context`. The receipt fingerprint is of the client's arguments.
+
+Because the check can take time, the server runs a command with a prepare phase
+on its own goroutine: its reply may arrive after the replies of commands sent
+later on the same connection. Match replies by `service.id`. As for every
+command, every batch up to `result.sequence` is on the wire before the reply.
+
+Codes: `invalid_request`, `tab_not_found`, `source_pane_not_found`,
+`source_pane_not_in_tab`, `link_unsupported_pane` (the source is an SSH pane),
+`link_not_a_file` (an external scheme, a `file:` URL without an absolute path,
+or text that is not a path), `link_unresolved` (`~user`, `$VAR`, or a relative
+path with no directory), `link_not_found` (nothing there, a dangling link or a
+path through a file), `link_is_directory`, `link_not_regular` (a FIFO, socket
+or device), `link_loop`, `link_unresolvable` (the system could not look it up,
+for example permission denied), `link_timeout`, `stale_context`, and the
+`pane.create` codes for the preview. Each refusal writes nothing. A source pane
+that is neither a terminal nor an SSH terminal is `invalid_request`.
 
 ### Managed SSH helper retry
 

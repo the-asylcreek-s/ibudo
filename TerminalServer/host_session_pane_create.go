@@ -54,12 +54,13 @@ func paneCreate(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json
 	if err := args.check(); err != nil {
 		return nil, err
 	}
-	var tabs int
-	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM session_workspace_tabs WHERE id = ?", args.WorkspaceTabID).Scan(&tabs); err != nil {
+	return createPane(ctx, h, tx, args, now)
+}
+
+// createPane is pane.create after its arguments passed check.
+func createPane(ctx context.Context, h *hostServices, tx *sql.Tx, args *paneCreateArguments, now time.Time) (*sessionEffect, error) {
+	if err := requireTab(ctx, tx, args.WorkspaceTabID); err != nil {
 		return nil, err
-	}
-	if tabs == 0 {
-		return nil, sessionRefusal("tab_not_found")
 	}
 	panes, err := readTabPanes(ctx, tx, args.WorkspaceTabID)
 	if err != nil {
@@ -70,16 +71,9 @@ func paneCreate(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json
 		return nil, err
 	}
 	state := &layout.LayoutState
-	sourceIndex := slices.IndexFunc(panes, func(p sessionPaneTab) bool { return p.ID == args.SourcePaneID })
-	if sourceIndex < 0 {
-		var elsewhere int
-		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM session_pane_tabs WHERE id = ?", args.SourcePaneID).Scan(&elsewhere); err != nil {
-			return nil, err
-		}
-		if elsewhere > 0 {
-			return nil, sessionRefusal("source_pane_not_in_tab")
-		}
-		return nil, sessionRefusal("source_pane_not_found")
+	sourceIndex, err := sourcePaneIndex(ctx, tx, panes, args.SourcePaneID)
+	if err != nil {
+		return nil, err
 	}
 	slot := state.slotHolding(args.SourcePaneID)
 	if slot == nil {
@@ -176,6 +170,33 @@ func paneCreate(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json
 	effect.upserts.LayoutSnapshots = []sessionLayout{row}
 	effect.created = paneCreated(paneID, slotID, "created")
 	return effect, nil
+}
+
+func requireTab(ctx context.Context, tx *sql.Tx, tabID string) error {
+	var tabs int
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM session_workspace_tabs WHERE id = ?", tabID).Scan(&tabs); err != nil {
+		return err
+	}
+	if tabs == 0 {
+		return sessionRefusal("tab_not_found")
+	}
+	return nil
+}
+
+// sourcePaneIndex finds the source among the tab's panes, or says whether it
+// is missing or in another tab.
+func sourcePaneIndex(ctx context.Context, tx *sql.Tx, panes []sessionPaneTab, sourceID string) (int, error) {
+	if i := slices.IndexFunc(panes, func(p sessionPaneTab) bool { return p.ID == sourceID }); i >= 0 {
+		return i, nil
+	}
+	var elsewhere int
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM session_pane_tabs WHERE id = ?", sourceID).Scan(&elsewhere); err != nil {
+		return 0, err
+	}
+	if elsewhere > 0 {
+		return 0, sessionRefusal("source_pane_not_in_tab")
+	}
+	return 0, sessionRefusal("source_pane_not_found")
 }
 
 func (a *paneCreateArguments) check() error {
