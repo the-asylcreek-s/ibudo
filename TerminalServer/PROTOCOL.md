@@ -58,10 +58,8 @@ detaches the viewer; it does not terminate the shell.
   and `hostDefaults`. The last accepted owner cwd takes precedence over an
   attach request's cwd. Concurrent retries share one new process for the pane ID.
   Attaching a recorded exited ID returns `exited` with its `exitCode` and spawns
-  nothing. For ordinary shells with host services, `exitContext` carries the
-  owner policy and latest accepted cwd at exit. These inputs are retained with
-  the tombstone. The server applies the exit policy itself (see Terminal exit
-  policy under `session.command`), so apps ignore `exitContext`. Its pane ID
+  nothing. The server applies the exit policy itself (see Terminal exit policy
+  under `session.command`). Its pane ID
   identifies the exit until committed layout removal. An invalid managed SSH record is reduced to a lost ID that cannot be
   recreated. Terminating a lost or exited ID forgets it.
 - `input`: base64 `data`, delivered to the attached PTY. Input leaves size ownership unchanged.
@@ -750,8 +748,6 @@ arrive.
 - For a removed row, the server then does what `replace` does for a removed
   pane: it retires the SSH binding of a removed `sshTerminal` row, and closes
   and forgets the terminal of a removed local row, so its id is fenced.
-
-The `exited` event still carries `exitContext`. Apps ignore it.
 
 ### Managed SSH helper retry
 

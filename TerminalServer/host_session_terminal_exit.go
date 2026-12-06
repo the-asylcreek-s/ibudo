@@ -17,60 +17,46 @@ import (
 
 const closeWorkspaceTabPolicy = "close_workspace_tab"
 
-// terminalExit is an exit the policy applies to.
-type terminalExit struct {
-	paneID string
-	cwd    string // the directory the shell reported at exit, "" if none
-	policy string // the policy at exit, "" to read it now
-}
-
-// policyExitLocked says which pane's exit the policy applies to, or nil: not an
-// exit the app asked for, and for a managed SSH terminal only a clean one.
+// policyExitLocked names the pane whose exit the policy applies to, or "": not
+// an exit the app asked for, and for a managed SSH terminal only a clean one.
 // Requires s.mu.
-func (s *server) policyExitLocked(t *terminal, code int, intentional bool, exitContext *terminalExitContext) *terminalExit {
+func (s *server) policyExitLocked(t *terminal, code int, intentional bool) string {
 	if s.host == nil || intentional {
-		return nil
+		return ""
 	}
 	if t.managed == nil {
-		exit := &terminalExit{paneID: t.id}
-		if exitContext != nil {
-			exit.cwd, exit.policy = exitContext.CWD, exitContext.Policy
-		}
-		return exit
+		return t.id
 	}
 	c := s.sshConnections[t.managed.ConnectionID]
 	if code != 0 || c == nil || c.snapshot.Resource.Generation != t.managed.Generation {
-		return nil
+		return ""
 	}
-	return &terminalExit{paneID: c.snapshot.PaneID}
+	return c.snapshot.PaneID
 }
 
 // applyTerminalExit holds no lock on entry. A failure is logged and nothing
 // else happens: the pane keeps its exited terminal and the user can close it.
-func (h *hostServices) applyTerminalExit(ctx context.Context, exit terminalExit) {
+func (h *hostServices) applyTerminalExit(ctx context.Context, paneID string) {
 	// This runs on the shell's reader goroutine, outside any handler's guard.
 	defer func() {
 		if p := recover(); p != nil {
 			logHandlerPanic("terminal exit policy", p)
 		}
 	}()
-	if exit.policy == "" {
-		policy, _ := loadTerminalPolicy(h.terminalPolicyPath)
-		exit.policy = policy.WhenLastPaneExits
-	}
+	policy, _ := loadTerminalPolicy(h.terminalPolicyPath)
 	_, code := h.writeSession(ctx, true, func(tx *sql.Tx, now time.Time) (*sessionEffect, error) {
-		return exitedPaneEffect(ctx, h, tx, exit, now)
+		return exitedPaneEffect(ctx, h, tx, paneID, policy.WhenLastPaneExits, now)
 	})
 	if code != "" {
-		log.Printf("terminal exit policy for pane %s failed: %s", exit.paneID, code)
+		log.Printf("terminal exit policy for pane %s failed: %s", paneID, code)
 	}
 }
 
 // exitedPaneEffect applies the rules in order: a tab with other panes loses the
 // pane, else close_workspace_tab closes the tab unless it is the workspace's
 // last, else the pane becomes a fresh terminal. A missing pane is a no-op.
-func exitedPaneEffect(ctx context.Context, h *hostServices, tx *sql.Tx, exit terminalExit, now time.Time) (*sessionEffect, error) {
-	pane, err := readSessionPane(ctx, tx, exit.paneID)
+func exitedPaneEffect(ctx context.Context, h *hostServices, tx *sql.Tx, paneID, policy string, now time.Time) (*sessionEffect, error) {
+	pane, err := readSessionPane(ctx, tx, paneID)
 	if errors.Is(err, sessionRefusal("pane_not_found")) || (err == nil && pane.Kind != "terminal" && pane.Kind != "sshTerminal") {
 		return nil, nil
 	}
@@ -88,12 +74,12 @@ func exitedPaneEffect(ctx context.Context, h *hostServices, tx *sql.Tx, exit ter
 	if len(panes) > 1 {
 		return removeExitedPane(ctx, tx, pane, panes, layout, version, now)
 	}
-	if exit.policy == closeWorkspaceTabPolicy {
+	if policy == closeWorkspaceTabPolicy {
 		if effect, err := closeExitedTab(ctx, tx, pane, now); effect != nil || err != nil {
 			return effect, err
 		}
 	}
-	return replaceExitedPane(ctx, h, tx, pane, exit, layout, version, now)
+	return replaceExitedPane(ctx, h, tx, pane, layout, version, now)
 }
 
 func removeExitedPane(ctx context.Context, tx *sql.Tx, pane sessionPaneTab, panes []sessionPaneTab,
@@ -187,7 +173,7 @@ func closeExitedTab(ctx context.Context, tx *sql.Tx, pane sessionPaneTab, now ti
 }
 
 // replaceExitedPane puts a fresh local terminal in the exited pane's slot and position.
-func replaceExitedPane(ctx context.Context, h *hostServices, tx *sql.Tx, pane sessionPaneTab, exit terminalExit,
+func replaceExitedPane(ctx context.Context, h *hostServices, tx *sql.Tx, pane sessionPaneTab,
 	layout *layoutPayload, version int, now time.Time) (*sessionEffect, error) {
 	paneID, err := newSessionID()
 	if err != nil {
@@ -205,7 +191,7 @@ func replaceExitedPane(ctx context.Context, h *hostServices, tx *sql.Tx, pane se
 		old.GeneratedTitle = "Terminal 1"
 	}
 	args := &paneCreateArguments{WorkspaceTabID: pane.WorkspaceTabID, Kind: "terminal"}
-	payload, err := encodePanePayload(args, paneID, old.GeneratedTitle, "terminalContext", terminalPaneContext(replacementCWD(h, pane, exit)))
+	payload, err := encodePanePayload(args, paneID, old.GeneratedTitle, "terminalContext", terminalPaneContext(replacementCWD(h, pane)))
 	if err == nil && old.TitleOverride != nil {
 		payload, err = setTitleOverride(payload, old.TitleOverride)
 	}
@@ -229,13 +215,11 @@ func replaceExitedPane(ctx context.Context, h *hostServices, tx *sql.Tx, pane se
 	return effect, nil
 }
 
-// replacementCWD is the directory the shell reported at exit, else the one the
-// pane asked for, else home. A replaced SSH pane starts in home.
-func replacementCWD(h *hostServices, pane sessionPaneTab, exit terminalExit) string {
+// replacementCWD is the directory the shell last reported, else the one the
+// pane asked for, else home. A replaced SSH pane starts in home. The caller
+// holds h.owner.mu.
+func replacementCWD(h *hostServices, pane sessionPaneTab) string {
 	if pane.Kind == "terminal" {
-		if exit.cwd != "" {
-			return exit.cwd
-		}
 		if cwd := paneCWD(h, pane); cwd != "" {
 			return cwd
 		}

@@ -330,27 +330,14 @@ func TestCommittedOrdinaryRemovalClearsExitTombstone(t *testing.T) {
 		if exit.ExitCode == nil || *exit.ExitCode != 17 {
 			t.Fatalf("viewer lost the exit status: %+v", exit)
 		}
-		var wire map[string]json.RawMessage
-		encoded, _ := json.Marshal(exit)
-		if err := json.Unmarshal(encoded, &wire); err != nil {
-			t.Fatal(err)
-		}
-		var ownerContext map[string]string
-		if err := json.Unmarshal(wire["exitContext"], &ownerContext); err != nil {
-			t.Fatalf("exit did not include owner inputs: %s", encoded)
-		}
-		if ownerContext["cwd"] != "/tmp" || ownerContext["policy"] != "close_workspace_tab" {
-			t.Fatalf("exit changed owner inputs: %+v", ownerContext)
-		}
 	}
 	restarted := &server{dir: s.dir, terminals: make(map[string]*terminal)}
 	if err := restarted.loadLedger(); err != nil {
 		t.Fatal(err)
 	}
 	afterRestart := restarted.observeContext(attach)
-	if afterRestart.Type != "exited" || afterRestart.ExitContext == nil ||
-		afterRestart.ExitContext.CWD != "/tmp" || afterRestart.ExitContext.Policy != "close_workspace_tab" {
-		t.Fatalf("restart lost the exit context: %+v", afterRestart)
+	if afterRestart.Type != "exited" || afterRestart.ExitCode == nil || *afterRestart.ExitCode != 17 {
+		t.Fatalf("restart lost the exit: %+v", afterRestart)
 	}
 	input := sessionCleanupInput(t, initial.SessionRevision, next, `["removed","managed"]`)
 	if _, code := s.host.writeSessionOperation(context.Background(), "replace", bytes.NewReader(input), io.Discard, ""); code != "" {

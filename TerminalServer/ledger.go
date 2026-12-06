@@ -18,15 +18,9 @@ import (
 var errLost = errors.New("terminal session was lost when the local server stopped")
 
 // exitedError marks a terminal whose shell exited before a previous server
-// stopped. The app applies its exit policy instead of seeing a lost session.
+// stopped. The app shows the exit instead of a lost session.
 type exitedError struct {
-	code    int
-	context *terminalExitContext
-}
-
-type terminalExitContext struct {
-	CWD    string `json:"cwd,omitempty"`
-	Policy string `json:"policy"`
+	code int
 }
 
 func (e exitedError) Error() string { return fmt.Sprintf("terminal exited with code %d", e.code) }
@@ -40,7 +34,6 @@ type ledgerEntry struct {
 	ExitCode       *int                   `json:"exitCode,omitempty"`
 	Managed        *sshConnectionSnapshot `json:"managed,omitempty"`
 	Metadata       *terminalMetadata      `json:"metadata,omitempty"`
-	ExitContext    *terminalExitContext   `json:"exitContext,omitempty"`
 }
 
 func (s *server) ledgerPath() string { return filepath.Join(s.dir, "terminals.json") }
@@ -51,7 +44,6 @@ func (s *server) loadLedger() error {
 	s.ledger, s.lost = make(map[string]*int), make(map[string]bool)
 	s.invalidManaged = make(map[string]bool)
 	s.terminalMetadata = make(map[string]terminalMetadata)
-	s.exitContexts = make(map[string]*terminalExitContext)
 	s.managedLedger = make(map[string]*sshConnectionSnapshot)
 	s.sshConnections = make(map[string]*sshConnection)
 	entries, parseErr, err := readLedger(s.ledgerPath())
@@ -76,9 +68,6 @@ func (s *server) loadLedger() error {
 			continue
 		}
 		s.ledger[entry.ID] = entry.ExitCode
-		if entry.ExitContext != nil && entry.ExitCode != nil {
-			s.exitContexts[entry.ID] = entry.ExitContext
-		}
 		if entry.Managed != nil {
 			if err := s.restoreSSHConnectionLocked(entry.ID, entry.Managed); err != nil {
 				log.Printf("discarding invalid managed ledger record for terminal %q: %v", entry.ID, err)
@@ -179,7 +168,6 @@ func (s *server) recordExit(id string, code int) {
 func (s *server) forget(id string) {
 	delete(s.lost, id)
 	delete(s.terminalMetadata, id)
-	delete(s.exitContexts, id)
 	delete(s.invalidManaged, id)
 	if _, ok := s.ledger[id]; ok {
 		delete(s.ledger, id)
@@ -196,7 +184,7 @@ func (s *server) saveLedger() error {
 	}
 	entries := make([]ledgerEntry, 0, len(s.ledger))
 	for id, code := range s.ledger {
-		entry := ledgerEntry{ID: id, Lost: s.lost[id], ExitCode: code, Managed: s.managedLedger[id], InvalidManaged: s.invalidManaged[id], ExitContext: s.exitContexts[id]}
+		entry := ledgerEntry{ID: id, Lost: s.lost[id], ExitCode: code, Managed: s.managedLedger[id], InvalidManaged: s.invalidManaged[id]}
 		if metadata, ok := s.terminalMetadata[id]; ok {
 			entry.Metadata = &metadata
 		}
@@ -324,21 +312,4 @@ func (h *hostServices) reconcilePendingSSHLedger(ctx context.Context) error {
 	h.sshLedgerReconcilePending = false
 	h.invalidate(hostDomainSSHConnections)
 	return nil
-}
-
-// Requires s.mu. The last accepted report and owner policy are fixed for this exit.
-func (s *server) recordTerminalExitContext(t *terminal) *terminalExitContext {
-	if s.host == nil || t.managed != nil || s.cancelledIDs[t.id] {
-		return nil
-	}
-	policy, _ := loadTerminalPolicy(s.host.terminalPolicyPath)
-	if policy.WhenLastPaneExits == "" {
-		policy.WhenLastPaneExits = defaultLastPaneExit
-	}
-	result := &terminalExitContext{CWD: s.terminalMetadata[t.id].CWD, Policy: policy.WhenLastPaneExits}
-	if s.exitContexts == nil {
-		s.exitContexts = make(map[string]*terminalExitContext)
-	}
-	s.exitContexts[t.id] = result
-	return result
 }
