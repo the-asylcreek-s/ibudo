@@ -5,7 +5,7 @@ public enum RelayTarget: Hashable, Sendable {
   /// `localhost`, `127.0.0.1` and `[::1]` share one case value with the host `localhost`.
   case loopback(host: String, port: UInt16)
 
-  /// Accepts what `BrowserURLPolicy` treats as loopback, with an explicit or scheme-default port.
+  /// Accepts `localhost`, `127.0.0.1` and `[::1]`, with an explicit or scheme-default port.
   public init?(url: URL) {
     guard let scheme = url.scheme?.lowercased(),
       let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
