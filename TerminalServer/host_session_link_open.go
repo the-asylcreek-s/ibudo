@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path"
 	"strconv"
 	"syscall"
 	"time"
@@ -159,10 +160,10 @@ func linkOpenPrepare(ctx context.Context, h *hostServices, arguments json.RawMes
 // own lookup unless the app sent one.
 func prepareLocalLink(args *linkOpenArguments, cwd, text string) (file, root string, err error) {
 	if args.CWD != nil {
-		if !validLocalPath(*args.CWD) {
+		// Cleaned, not refused: a shell may report its directory with a trailing slash.
+		if cwd = path.Clean(*args.CWD); !validLocalPath(cwd) {
 			return "", "", sessionRefusal("invalid_request")
 		}
-		cwd = *args.CWD
 	}
 	home, _ := os.UserHomeDir()
 	file, ok := resolveLinkPath(text, cwd, home)
@@ -196,10 +197,9 @@ func prepareSSHLink(ctx context.Context, h *hostServices, args *linkOpenArgument
 	}
 	cwd := helperCWD
 	if args.CWD != nil {
-		if !validRemotePath(*args.CWD) {
+		if cwd = path.Clean(*args.CWD); !validRemotePath(cwd) {
 			return "", "", nil, sessionRefusal("invalid_request")
 		}
-		cwd = *args.CWD
 	}
 	if !validRemotePath(cwd) {
 		cwd = "" // a directory the helper reported that we cannot address is no directory

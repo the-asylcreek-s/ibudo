@@ -665,9 +665,9 @@ app and a viewer take the same path. Arguments:
   The column is parsed and dropped.
 - `cwd` is the directory the app resolved for the pane (the owner app also
   knows the tmux or Neovim directory; the server knows only the one the shell
-  reported). When present it overrides the server's own lookup and must be
-  absolute and clean (for an SSH pane, valid under the remote file rules); else
-  `invalid_request`. When absent the server uses the pane's own directory: the
+  reported). When present it overrides the server's own lookup. The server
+  cleans it (a trailing slash, `.` and `..`); it must then be absolute (for an
+  SSH pane, valid under the remote file rules), else `invalid_request`. When absent the server uses the pane's own directory: the
   one its shell reported, else the one it was started in. With neither, a
   relative path is `link_unresolved`; no other pane's directory and no home
   directory stands in.
