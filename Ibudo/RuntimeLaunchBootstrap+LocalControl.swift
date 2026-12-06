@@ -30,17 +30,14 @@ extension RuntimeLaunchBootstrap {
         sshProfilesSnapshot: { profileSearchRuntime.snapshot },
         remoteServers: remoteServers,
         runAction: { request, context, confirmation in
-          let result = commandRoutingRuntime.dispatchSuppressingActionMediatedObservations(request)
-          {
-            dispatchWithTrace(
-              request,
-              context: context,
-              runtime: commandRoutingRuntime,
-              source: "local_control",
-              confirmation: confirmation,
-              tracing: ActionDispatchTraceContext(runtimeTraceRecorder: runtimeTraceRecorder)
-            )
-          }
+          let result = dispatchWithTrace(
+            request,
+            context: context,
+            runtime: commandRoutingRuntime,
+            source: "local_control",
+            confirmation: confirmation,
+            tracing: ActionDispatchTraceContext(runtimeTraceRecorder: runtimeTraceRecorder)
+          )
           if !SSHSecretInsertionActionID.contains(request.id) {
             postDispatchObserver?(request, result)
           }

@@ -858,16 +858,12 @@ extension IbudoRuntime {
           ))
       }
       let context = currentActionContext()
-      let result = commandRoutingRuntime.dispatchSuppressingActionMediatedObservations(
-        actionRequest
-      ) {
-        RuntimeLaunchBootstrap.dispatchWithTrace(
-          actionRequest,
-          context: context,
-          runtime: commandRoutingRuntime,
-          source: "file_preview_pane"
-        )
-      }
+      let result = RuntimeLaunchBootstrap.dispatchWithTrace(
+        actionRequest,
+        context: context,
+        runtime: commandRoutingRuntime,
+        source: "file_preview_pane"
+      )
       postDispatchObserver?(actionRequest, result)
       return result
     }
@@ -883,11 +879,9 @@ extension IbudoRuntime {
     {
       return result
     }
-    let result = commandRoutingRuntime.dispatchSuppressingActionMediatedObservations(request) {
-      RuntimeLaunchBootstrap.dispatchWithTrace(
-        request, context: context, runtime: commandRoutingRuntime, source: "diff_pane",
-        tracing: tracing)
-    }
+    let result = RuntimeLaunchBootstrap.dispatchWithTrace(
+      request, context: context, runtime: commandRoutingRuntime, source: "diff_pane",
+      tracing: tracing)
     if workspaceServices.isLocal { postDispatchObserver?(request, result) }
     return result
   }

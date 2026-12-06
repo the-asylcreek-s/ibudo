@@ -768,8 +768,6 @@ targets:
           - SSHProfileConnectTests.swift
           - SessionCreateWiringTests.swift
           - SessionPersistenceCoordinatorTests+PoliciesAndReset.swift
-          - SessionPersistenceSQLiteInspectionTests.swift
-          - SessionRestoreSQLiteInspectionTests.swift
           - SSH09RuntimeIntegrationTests.swift
           - SSHSecretInsertionRuntimeCompositionTests.swift
           - SSHProfilesRuntimeIntegrationTests.swift
@@ -1291,8 +1289,6 @@ targets:
           - tool-integrations/ibudo-tmux/README.md
           - tool-integrations/ibudo.nvim/README.md
       - IbudoTests/FileWatchProductionSmokeTests.swift
-      - IbudoTests/SessionRestoreSQLiteInspectionTests.swift
-      - IbudoTests/SessionPersistenceSQLiteInspectionTests.swift
       - IbudoTests/TestSupport/EnvironmentSessionPersistenceScheduler.swift
       - IbudoTests/TestSupport/TestFixtures.swift
       - IbudoTests/TestSupport/SessionRestoreFixture.swift
@@ -1542,7 +1538,6 @@ schemes:
         IBUDO_SSH_REMOTE_CWD_ACCEPTANCE: "$(IBUDO_SSH_REMOTE_CWD_ACCEPTANCE)"
         IBUDO_SSH_REMOTE_FILES_ACCEPTANCE: "$(IBUDO_SSH_REMOTE_FILES_ACCEPTANCE)"
         IBUDO_REAL_FILE_WATCHER_SMOKE: "$(IBUDO_REAL_FILE_WATCHER_SMOKE)"
-        IBUDO_SESSION_RESTORE_SQLITE_INSPECTION_DATABASE_URL: "$(IBUDO_SESSION_RESTORE_SQLITE_INSPECTION_DATABASE_URL)"
       targets:
         - name: IbudoEnvironmentTests
           parallelizable: false

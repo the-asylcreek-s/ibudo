@@ -158,10 +158,7 @@ final class ForwardedWorkspaceGraph {
     selectedWorkspaceTabStoreProvider: { [workspaceStore] in workspaceStore.selectedTabStore },
     onSessionMetadataChanged: { [weak self] in
       guard let self, servicesAvailable else { return }
-      guard !sessionWriter.usesServerTerminalMetadata else {
-        return sessionPersistenceCoordinator.markViewStateDirty()
-      }
-      sessionPersistenceCoordinator.scheduleDebouncedWrite(reason: "terminal.metadata")
+      sessionPersistenceCoordinator.markViewStateDirty()
     },
     onProjectionInvalidated: { [weak self] in self?.refreshProjection() },
     onTerminalWorkingDirectoryReported: { [weak self] _, _, didMutateStore in
@@ -176,7 +173,7 @@ final class ForwardedWorkspaceGraph {
   private let sessionPersistenceScheduler: SessionPersistenceScheduling
   private(set) var actionRegistry: ActionRegistry
   private(set) lazy var sessionPersistenceCoordinator = SessionPersistenceCoordinator(
-    sessionStore: nil, serverSessionPersistence: sessionWriter,
+    serverSessionPersistence: sessionWriter,
     writeSnapshotProvider: { [workspaceStore] in
       SessionPersistenceWriteSnapshot(workspaceStore: workspaceStore)
     },
@@ -193,7 +190,7 @@ final class ForwardedWorkspaceGraph {
           isFullscreen: restoredWindow?.isFullscreen ?? false))
     },
     scheduler: sessionPersistenceScheduler,
-    runtimeTraceRecorder: trace, startsPreservingStartupRows: true)
+    runtimeTraceRecorder: trace)
 
   init(
     handshake: ServerHandshake, service: ServerSessionService, layout: ServerSessionService.ReadResult,
@@ -298,8 +295,6 @@ final class ForwardedWorkspaceGraph {
     for workspace in workspaceStore.workspaces {
       terminalBootstrap.prepareExistingTerminals(in: workspace.tabStore)
     }
-    sessionPersistenceCoordinator.seedStartupServerBaseline()
-    sessionPersistenceCoordinator.finishStartupPreservation()
     observeTerminalNotifications(replacing: previous)
   }
 
@@ -565,15 +560,12 @@ final class ForwardedWorkspaceGraph {
         else {
           return .rejected(Self.unsupportedAction.diagnosticCode)
         }
-        let previous = store.tabs.first { $0.id == tabID }?.layoutState
         let result = store.applyBonsplitLayoutSnapshot(
           snapshot, to: tabID, appendingPaneContent: pane)
         if case .applied = result {
           if let pane, pane.kind == .terminal { terminalBootstrap.prepare(pane, in: tabID) }
           retryPendingTerminalNotifications()
-          sessionPersistenceCoordinator.recordObservedLayoutMutation(
-            reason: "pane.layout.geometry",
-            changesStructure: previous.map { snapshot.changesSharedStructure(from: $0) } ?? false)
+          sessionPersistenceCoordinator.markViewStateDirty()
         }
         return result
       },
@@ -581,7 +573,7 @@ final class ForwardedWorkspaceGraph {
         guard self?.retired == false else { return .notFound(paneID) }
         let result = store.selectPaneContent(paneID, in: tabID)
         if case .focused = result {
-          self?.sessionPersistenceCoordinator.recordObservedFocusMutation(reason: "pane.focus")
+          self?.sessionPersistenceCoordinator.markViewStateDirty()
           self?.files.reconcile()
         }
         return result
@@ -625,7 +617,6 @@ final class ForwardedWorkspaceGraph {
     panels.setActive(false)
     files.invalidate()
     sessionWriter.suspendForwardedObservation()
-    sessionPersistenceCoordinator.flush(reason: "remote_suspended")
   }
 
   func finishSavingForAppTermination() async {

@@ -285,14 +285,13 @@ enum RuntimeLaunchComposition {
     try gitHubWorkflowExecutorReference.requireBound()
     runtime.settingsConfiguration = terminal.configurationOwner
     foundation.runtimeReference.runtime = runtime
-    scheduleInitialRuntimeWork(runtime, persistence: persistence, coordinator: coordinator)
+    scheduleInitialRuntimeWork(runtime, persistence: persistence)
     return runtime
   }
 
   private static func scheduleInitialRuntimeWork(
     _ runtime: IbudoRuntime,
-    persistence: RuntimeLaunchPersistenceAssembly,
-    coordinator: SessionPersistenceCoordinator
+    persistence: RuntimeLaunchPersistenceAssembly
   ) {
     runtime.scheduleInitialSnippetsLoad()
     runtime.refreshSSHProfiles()
@@ -304,9 +303,6 @@ enum RuntimeLaunchComposition {
     }
     runtime.scheduleGitFocusedRepoRuntimeReconcile()
     runtime.scheduleDiffRuntimeReconcile()
-    if persistence.workspaceLaunchState.didApplyRestoredState {
-      coordinator.seedStartupServerBaseline()
-    }
   }
 }
 

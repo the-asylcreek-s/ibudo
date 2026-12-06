@@ -350,9 +350,7 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
       onSessionFocusTransition: { previouslyFocusedPaneID in
         runtime.recordObservedSessionFocusMutation(
-          reason: "pane.focus",
-          previouslyFocusedPaneID: previouslyFocusedPaneID
-        )
+          previouslyFocusedPaneID: previouslyFocusedPaneID)
       }
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())

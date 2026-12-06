@@ -273,29 +273,27 @@ import SwiftUI
       }
       let context = AppShellRouteContextProvider.currentActionContext()
       let request = ActionRequest(id: "command_palette.open")
-      _ = runtime.commandRoutingRuntime.dispatchSuppressingActionMediatedObservations(request) {
-        RuntimeLaunchBootstrap.dispatchWithTrace(
-          request,
-          context: context,
-          runtime: runtime.commandRoutingRuntime,
-          source: "menu",
-          tracing: ActionDispatchTraceContext(
-            runtimeTraceRecorder: runtime.runtimeTraceRecorder,
-            recorder: lifecycleRecorder,
-            appendActivity: { result, request, context, traceContext in
-              ActivityLaunchRecorder.record(
-                result,
-                request: request,
-                context: context,
-                store: runtime.activityEventStore,
-                traceContext: traceContext,
-                runtimeTraceRecorder: runtime.runtimeTraceRecorder,
-                recorder: lifecycleRecorder
-              )
-            }
-          )
+      _ = RuntimeLaunchBootstrap.dispatchWithTrace(
+        request,
+        context: context,
+        runtime: runtime.commandRoutingRuntime,
+        source: "menu",
+        tracing: ActionDispatchTraceContext(
+          runtimeTraceRecorder: runtime.runtimeTraceRecorder,
+          recorder: lifecycleRecorder,
+          appendActivity: { result, request, context, traceContext in
+            ActivityLaunchRecorder.record(
+              result,
+              request: request,
+              context: context,
+              store: runtime.activityEventStore,
+              traceContext: traceContext,
+              runtimeTraceRecorder: runtime.runtimeTraceRecorder,
+              recorder: lifecycleRecorder
+            )
+          }
         )
-      }
+      )
     }
 
     fileprivate func dispatchKeyboardMenuShortcutIfPresent() -> Bool {

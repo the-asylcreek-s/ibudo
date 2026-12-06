@@ -20,8 +20,6 @@ typealias CommandRoutingActivityAppender = (
 typealias CommandRoutingConfirmationRequester =
   @MainActor (ActionConfirmationPrompt, ActionRequest, ActionContextSnapshot) -> Bool
 typealias SSHSecretInsertionAccessibilityAnnouncer = @MainActor (String) -> Void
-typealias ActionObservationSuppressor =
-  @MainActor (ActionRequest, () -> ActionDispatchResult) -> ActionDispatchResult
 
 @MainActor
 protocol CommandRoutingMonitoring: AnyObject {
@@ -92,7 +90,6 @@ struct CommandRoutingRuntime {
   let leaderTimeoutScheduler: CommandRoutingLeaderTimeoutScheduling
   let diagnostics: [ShortcutResolutionDiagnostic]
   let conflictDiagnostics: [ShortcutConflictDiagnostic]
-  private let actionObservationSuppressor: ActionObservationSuppressor?
   private let sshSecretInsertionAnnouncer: SSHSecretInsertionAccessibilityAnnouncer
 
   @MainActor
@@ -108,7 +105,6 @@ struct CommandRoutingRuntime {
     leaderTimeoutScheduler: CommandRoutingLeaderTimeoutScheduling = TaskLeaderTimeoutScheduler(),
     diagnostics: [ShortcutResolutionDiagnostic],
     conflictDiagnostics: [ShortcutConflictDiagnostic],
-    actionObservationSuppressor: ActionObservationSuppressor? = nil,
     sshSecretInsertionAnnouncer: @escaping SSHSecretInsertionAccessibilityAnnouncer = { _ in }
   ) {
     self.diffCommentKeyboardOwnership = DiffCommentKeyboardOwnership()
@@ -122,7 +118,6 @@ struct CommandRoutingRuntime {
     self.leaderTimeoutScheduler = leaderTimeoutScheduler
     self.diagnostics = diagnostics
     self.conflictDiagnostics = conflictDiagnostics
-    self.actionObservationSuppressor = actionObservationSuppressor
     self.sshSecretInsertionAnnouncer = sshSecretInsertionAnnouncer
   }
 
@@ -133,17 +128,6 @@ struct CommandRoutingRuntime {
   func actionTitles() -> [ActionID: String] {
     Dictionary(
       registry.allDescriptors().map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
-  }
-
-  @MainActor
-  func dispatchSuppressingActionMediatedObservations(
-    _ request: ActionRequest,
-    perform: () -> ActionDispatchResult
-  ) -> ActionDispatchResult {
-    guard let actionObservationSuppressor else {
-      return perform()
-    }
-    return actionObservationSuppressor(request, perform)
   }
 
   @MainActor
@@ -175,7 +159,6 @@ enum CommandRoutingLaunchBootstrap {
       { nil },
     leaderRoutingState: CommandRoutingLeaderRoutingState = CommandRoutingLeaderRoutingState(),
     leaderTimeoutScheduler: CommandRoutingLeaderTimeoutScheduling = TaskLeaderTimeoutScheduler(),
-    actionObservationSuppressor: ActionObservationSuppressor? = nil,
     sshSecretInsertionAnnouncer: @escaping SSHSecretInsertionAccessibilityAnnouncer = { _ in }
   ) -> CommandRoutingRuntime {
     let buildResult = EffectiveShortcutMap.build(
@@ -199,7 +182,6 @@ enum CommandRoutingLaunchBootstrap {
       leaderTimeoutScheduler: leaderTimeoutScheduler,
       diagnostics: buildResult.diagnostics,
       conflictDiagnostics: buildResult.conflictDiagnostics,
-      actionObservationSuppressor: actionObservationSuppressor,
       sshSecretInsertionAnnouncer: sshSecretInsertionAnnouncer
     )
   }
@@ -797,7 +779,6 @@ extension CommandRoutingLaunchBootstrap {
         captureWorkspaceActionTarget: {
           runtimeReference.runtime?.remoteServers.workspaceActionTarget ?? .local
         },
-        actionObservationSuppressor: persistence.actionObservationSuppressor,
         sshSecretInsertionAnnouncer: SSHSecretInsertionFeedback.announce
       )
       recordShortcutDiagnostics(runtime, recorder: inputs.core.recorder)

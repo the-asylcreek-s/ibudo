@@ -95,7 +95,6 @@ final class RemoteServersRuntimeTests: XCTestCase {
       previous.dispatch(
         ActionRequest(
           id: "workspace_tab.select", payload: ["workspace_tab_id": .string("tab-b")])))
-    XCTAssertFalse(previous.sessionPersistenceCoordinator.hasPendingDebouncedWrite)
     let oldCalls = await first.submissions.map(\.method)
     XCTAssertEqual(oldCalls, ["read"])
 

@@ -153,31 +153,29 @@ struct IbudoApp: App {
             ) {
               return result
             }
-            let result = runtime.commandRoutingRuntime
-              .dispatchSuppressingActionMediatedObservations(request) {
-                workspaceTabActionContextProjection?.dispatchWorkspaceAction(
+            let result =
+              workspaceTabActionContextProjection?.dispatchWorkspaceAction(
+                request,
+                confirmation: confirmation,
+                focusedWindowID: "main-window"
+              ) { request, context, confirmation in
+                RuntimeLaunchBootstrap.dispatchWithTrace(
                   request,
+                  context: context,
+                  runtime: runtime.commandRoutingRuntime,
+                  source: "workspace_switcher",
                   confirmation: confirmation,
-                  focusedWindowID: "main-window"
-                ) { request, context, confirmation in
-                  RuntimeLaunchBootstrap.dispatchWithTrace(
-                    request,
-                    context: context,
-                    runtime: runtime.commandRoutingRuntime,
-                    source: "workspace_switcher",
-                    confirmation: confirmation,
-                    tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
-                  )
-                }
-                  ?? RuntimeLaunchBootstrap.dispatchWithTrace(
-                    request,
-                    context: runtime.currentActionContext(focusedWindowID: "main-window"),
-                    runtime: runtime.commandRoutingRuntime,
-                    source: "workspace_switcher",
-                    confirmation: confirmation,
-                    tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
-                  )
+                  tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
+                )
               }
+                ?? RuntimeLaunchBootstrap.dispatchWithTrace(
+                  request,
+                  context: runtime.currentActionContext(focusedWindowID: "main-window"),
+                  runtime: runtime.commandRoutingRuntime,
+                  source: "workspace_switcher",
+                  confirmation: confirmation,
+                  tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
+                )
             if case .succeeded = result,
               request.id == "workspace.select" || request.id == "workspace.create"
             {
@@ -249,16 +247,13 @@ struct IbudoApp: App {
           ) {
             return result
           }
-          let result = runtime.commandRoutingRuntime
-            .dispatchSuppressingActionMediatedObservations(request) {
-              RuntimeLaunchBootstrap.dispatchWithTrace(
-                request,
-                context: context,
-                runtime: runtime.commandRoutingRuntime,
-                source: "workspace_tab_strip",
-                tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
-              )
-            }
+          let result = RuntimeLaunchBootstrap.dispatchWithTrace(
+            request,
+            context: context,
+            runtime: runtime.commandRoutingRuntime,
+            source: "workspace_tab_strip",
+            tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
+          )
           observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
           return result
         }
@@ -350,16 +345,13 @@ struct IbudoApp: App {
             )
           )
         }
-        let result = runtime.commandRoutingRuntime
-          .dispatchSuppressingActionMediatedObservations(request) {
-            RuntimeLaunchBootstrap.dispatchWithTrace(
-              request,
-              context: currentActionContext(),
-              runtime: runtime.commandRoutingRuntime,
-              source: "composer_drawer",
-              tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
-            )
-          }
+        let result = RuntimeLaunchBootstrap.dispatchWithTrace(
+          request,
+          context: currentActionContext(),
+          runtime: runtime.commandRoutingRuntime,
+          source: "composer_drawer",
+          tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
+        )
         if !SSHSecretInsertionActionID.contains(request.id) {
           observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
         }

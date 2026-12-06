@@ -6,7 +6,6 @@ import IbudoPaneRuntime
 enum SessionRestoreMode: Equatable {
   case restored
   case emptyDefault
-  case disabled
   case recoveredDefault
 }
 
@@ -43,7 +42,6 @@ struct SessionRestorePlan: Equatable {
   var restoredTerminalPaneIDs: [PaneContentID]
   var restoredSSHTerminalPaneIDs: [PaneContentID]
   var warnings: [SessionRestoreWarning]
-  var preservesFixtureRows = false
 
   var selectedTabID: WorkspaceTabID? {
     selectedWorkspace?.selectedTabID
@@ -64,7 +62,7 @@ struct SessionRestorePlan: Equatable {
     switch mode {
     case .restored, .recoveredDefault:
       true
-    case .emptyDefault, .disabled:
+    case .emptyDefault:
       false
     }
   }

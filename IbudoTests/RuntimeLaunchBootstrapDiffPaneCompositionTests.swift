@@ -422,12 +422,12 @@ final class RuntimeLaunchBootstrapDiffPaneCompositionTests: XCTestCase {
 
     XCTAssertGreaterThanOrEqual(persistence.scheduler.scheduleInvocationCount, 1)
     persistence.scheduler.runScheduled()
-    let payloads = try persistence.sessionStore.currentSessionRows().paneTabs.map(\.payload)
-      .joined()
-    XCTAssertTrue(payloads.contains("uncommitted"))
-    XCTAssertTrue(payloads.contains("isVisible"))
-    XCTAssertFalse(payloads.contains("stage-1"))
-    XCTAssertFalse(payloads.contains("pendingOperation"))
+    let diffState = try XCTUnwrap(try persistence.savedViewState().diffPanes[pane.id.rawValue])
+    XCTAssertTrue(diffState.fileRail.isVisible)
+    let rawJSON = try String(contentsOf: persistence.viewStateFileURL, encoding: .utf8)
+    XCTAssertTrue(rawJSON.contains("isVisible"))
+    XCTAssertFalse(rawJSON.contains("stage-1"))
+    XCTAssertFalse(rawJSON.contains("pendingOperation"))
   }
 
   func testPersistedIntentUpdatesRealSurfaceBeforeItsNextRender() async throws {

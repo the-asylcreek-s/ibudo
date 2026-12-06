@@ -757,7 +757,7 @@ final class DiffRuntimeCoordinator: DiffPaneSharedRefreshRuntime {
     guard case .replaced = owner.tabStore.replacePaneContent(paneID, with: pane, in: tabID)
     else { return }
     bonsplitWorkspaceTabSurfaceRegistry?.surface(for: tabID)?.updatePaneContent(pane)
-    sessionPersistenceCoordinator?.recordLocalViewMutation(reason: "diff.view_state")
+    sessionPersistenceCoordinator?.markViewStateDirty()
   }
 
   private func reconcile() async {

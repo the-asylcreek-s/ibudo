@@ -14,7 +14,7 @@ struct RuntimePersistenceObserverAssembly {
 @MainActor
 private struct PersistenceMutationInputs {
   let registry: ActionRegistry
-  let isDurableSessionAction: (ActionID) -> Bool
+  let isLocalViewAction: (ActionID) -> Bool
   let identity: LocalControlRuntimeIdentity
   let workspaceStore: WorkspaceStore
 }
@@ -203,12 +203,8 @@ extension RuntimePersistenceComposition {
           resolvedWorkspaceStore().selectedTabStore
         },
         onSessionMetadataChanged: {
-          guard let coordinator = persistenceSchedulingReference.coordinator else { return }
           // The server owns the shared metadata. The last program title is this Mac's own hint.
-          guard !coordinator.usesServerTerminalMetadata else { return coordinator.markViewStateDirty() }
-          coordinator.scheduleDebouncedWrite(
-            reason: "terminal.metadata"
-          )
+          persistenceSchedulingReference.coordinator?.markViewStateDirty()
         },
         onProjectionInvalidated: {
           metadataProjectionInvalidationObserver?()
@@ -259,7 +255,7 @@ extension RuntimePersistenceComposition {
       dependencies.inputs.presentation.workspaceTabMutationObserver
     let mutationInputs = PersistenceMutationInputs(
       registry: dependencies.actions.registryAssembly.registry,
-      isDurableSessionAction: coordinator.isDurableSessionAction,
+      isLocalViewAction: coordinator.isLocalViewAction,
       identity: dependencies.terminal.localControlRuntimeIdentity,
       workspaceStore: inputs.activeWorkspaceStore
     )
@@ -334,7 +330,7 @@ extension RuntimePersistenceComposition {
       return
     }
     guard
-      inputs.isDurableSessionAction(receipt.actionID)
+      inputs.isLocalViewAction(receipt.actionID)
         || actionMutatesSession(receipt.actionID, registry: inputs.registry)
     else {
       return
@@ -351,7 +347,7 @@ extension RuntimePersistenceComposition {
     }
     guard
       notification.persistsSession
-        || inputs.isDurableSessionAction(receipt.actionID)
+        || inputs.isLocalViewAction(receipt.actionID)
         || actionMutatesSession(receipt.actionID, registry: inputs.registry)
     else {
       return

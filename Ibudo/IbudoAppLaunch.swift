@@ -452,20 +452,14 @@ final class IbudoAppLaunch {
         RuntimeLaunchBootstrap.confirmAction(prompt)
       },
       onSessionLayoutChanged: {
-        initializedRuntime.recordObservedSessionLayoutMutation(reason: "pane.layout.geometry")
-      },
-      onSessionStructureChanged: {
-        initializedRuntime.recordObservedSessionLayoutMutation(
-          reason: "pane.layout.structure", changesStructure: true)
+        initializedRuntime.recordObservedSessionLayoutMutation()
       },
       onSessionFocusChanged: {
-        initializedRuntime.recordObservedSessionFocusMutation(reason: "pane.focus")
+        initializedRuntime.recordObservedSessionFocusMutation()
       },
       onSessionFocusTransition: { previouslyFocusedPaneID in
         initializedRuntime.recordObservedSessionFocusMutation(
-          reason: "pane.focus",
-          previouslyFocusedPaneID: previouslyFocusedPaneID
-        )
+          previouslyFocusedPaneID: previouslyFocusedPaneID)
       },
       selectedWorkspaceContext: {
         initializedRuntime.workspaceStore.selectedWorkspaceActionContext()
@@ -601,8 +595,7 @@ final class IbudoAppLaunch {
       windowMetadataCache.recordObservedWindow(window)
       // The window belongs to this Mac whichever workspace it shows, and launch restores it
       // from the local graph's view state.
-      initializedRuntime.sessionPersistenceCoordinator?.recordLocalViewMutation(
-        reason: "window.metadata")
+      initializedRuntime.sessionPersistenceCoordinator?.markViewStateDirty()
     }
     self.workspaceTabActionContextProjection = workspaceTabActionContextProjection
   }

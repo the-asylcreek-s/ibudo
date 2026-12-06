@@ -54,8 +54,8 @@ extension RuntimeLaunchBootstrapTests {
     )
     let initialGeneration = runtime.localControlRuntimeIdentity.contextGeneration
 
-    runtime.recordObservedSessionLayoutMutation(reason: "pane.layout.geometry")
-    runtime.recordObservedSessionFocusMutation(reason: "pane.focus")
+    runtime.recordObservedSessionLayoutMutation()
+    runtime.recordObservedSessionFocusMutation()
 
     XCTAssertEqual(runtime.localControlRuntimeIdentity.contextGeneration, initialGeneration + 2)
     let paneID = try XCTUnwrap(
@@ -697,9 +697,7 @@ extension RuntimeLaunchBootstrapTests {
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
       onSessionFocusTransition: { previouslyFocusedPaneID in
         runtime.recordObservedSessionFocusMutation(
-          reason: "pane.focus",
-          previouslyFocusedPaneID: previouslyFocusedPaneID
-        )
+          previouslyFocusedPaneID: previouslyFocusedPaneID)
       }
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())

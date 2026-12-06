@@ -185,7 +185,7 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
     }
     XCTAssertEqual(profileRuntime.panelProjection?.validRows.first?.processCounts.totalCount, 0)
 
-    runtime.recordObservedSessionLayoutMutation(reason: "pane.layout.geometry")
+    runtime.recordObservedSessionLayoutMutation()
 
     XCTAssertEqual(profileRuntime.panelProjection?.validRows.first?.processCounts.notStarted, 1)
     XCTAssertEqual(panePublications, 1)

@@ -156,7 +156,7 @@ final class LiveSessionLayoutTests: XCTestCase {
           workspaceTabStore: viewer.workspaceStore.selectedTabStore,
           bonsplitSurfaceRegistry: viewer.bonsplitWorkspaceTabSurfaceRegistry,
           onSessionLayoutChanged: {
-            viewer.recordObservedSessionLayoutMutation(reason: "pane.layout.geometry")
+            viewer.recordObservedSessionLayoutMutation()
           })
         self.projection = projection
         remote = nil

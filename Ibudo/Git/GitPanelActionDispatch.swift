@@ -30,16 +30,13 @@ func dispatchCapturedGitPanelAction(
   ) != nil {
     return
   }
-  let result = runtime.commandRoutingRuntime
-    .dispatchSuppressingActionMediatedObservations(request) {
-      RuntimeLaunchBootstrap.dispatchWithTrace(
-        request,
-        context: context,
-        runtime: runtime.commandRoutingRuntime,
-        source: "git_panel",
-        tracing: tracing
-      )
-    }
+  let result = RuntimeLaunchBootstrap.dispatchWithTrace(
+    request,
+    context: context,
+    runtime: runtime.commandRoutingRuntime,
+    source: "git_panel",
+    tracing: tracing
+  )
   if runtime.workspaceServices.isLocal { runtime.postDispatchObserver?(request, result) }
   refresh()
   completion(result)

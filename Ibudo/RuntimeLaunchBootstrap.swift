@@ -711,12 +711,7 @@ extension RuntimeLaunchBootstrap {
         try await runtime.dispatcher.dispatchAsync(
           request,
           context: context,
-          confirmation: confirmation,
-          execute: { operation in
-            runtime.dispatchSuppressingActionMediatedObservations(request) {
-              operation()
-            }
-          })
+          confirmation: confirmation)
       }
       let appendFailure =
         recordsGenericDispatchTrace

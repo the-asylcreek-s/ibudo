@@ -13,12 +13,8 @@ extension ForwardedWorkspaceGraph {
     guard actionRegistry.contains(id: request.id) else {
       return .unavailable(Self.unsupportedAction)
     }
-    let result = sessionPersistenceCoordinator.withActionMediatedObservationSuppression(
-      for: request
-    ) {
-      ActionDispatcher(registry: actionRegistry).dispatch(
-        request, context: context ?? actionContext(), confirmation: confirmation)
-    }
+    let result = ActionDispatcher(registry: actionRegistry).dispatch(
+      request, context: context ?? actionContext(), confirmation: confirmation)
     didDispatch(request, result: result)
     return result
   }
@@ -36,8 +32,7 @@ extension ForwardedWorkspaceGraph {
       request, context: context, confirmation: confirmation
     ) { [self] operation in
       if let refusal = actionRefusal(request.id) { return .unavailable(refusal) }
-      return sessionPersistenceCoordinator.withActionMediatedObservationSuppression(
-        for: request, perform: operation)
+      return operation()
     }
     if (request.id.rawValue.hasPrefix("git.") || request.id.rawValue.hasPrefix("github.")),
       gitAtDispatch !== git

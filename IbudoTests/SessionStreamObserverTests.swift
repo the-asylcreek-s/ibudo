@@ -143,7 +143,7 @@ final class StreamHarness {
   let coordinator: SessionPersistenceCoordinator
   let projection: WorkspaceTabActionContextProjection
   let sources: StreamSources
-  private let root: URL
+  let root: URL
   private(set) var reloads: [Error] = []
   let lineage = StreamFixtures.lineage
 
@@ -193,7 +193,7 @@ final class StreamHarness {
       selectedTabStore: { viewer.workspaceStore.selectedTabStore },
       bonsplitSurfaceRegistry: viewer.bonsplitWorkspaceTabSurfaceRegistry,
       onSessionLayoutChanged: {
-        viewer.recordObservedSessionLayoutMutation(reason: "pane.layout.geometry")
+        viewer.recordObservedSessionLayoutMutation()
       })
     liveProjection = projection
     self.projection = projection
@@ -478,7 +478,6 @@ final class SessionStreamObserverTests: XCTestCase {
     let destroyed = harness.adapter.destroyedPaneContentIDs.count
 
     harness.adapter.emitProcessExit("pane-a", status: .exited(code: 3))
-    let saved = await harness.coordinator.writeNowAndWait(reason: "after_exit")
 
     XCTAssertEqual(
       harness.viewer.terminalRuntimeRegistry.debugSnapshot(for: "pane-a")?.lastProcessExitStatus,
@@ -486,7 +485,6 @@ final class SessionStreamObserverTests: XCTestCase {
     XCTAssertEqual(harness.store.selectedTabStore.tabs, tabs)
     XCTAssertEqual(harness.adapter.prepareRequests.count, prepared)
     XCTAssertEqual(harness.adapter.destroyedPaneContentIDs.count, destroyed)
-    XCTAssertTrue(saved)
     let replaces = await harness.replaces()
     XCTAssertTrue(replaces.isEmpty, "The exit wrote no layout: \(replaces.count) replace(s)")
     try await harness.stop()
@@ -725,5 +723,126 @@ final class SessionStreamObserverTests: XCTestCase {
     projection.refreshAfterLayoutInstall(
       in: store, previousTabStores: tabStores, isGraphActive: true)
     XCTAssertTrue(panes(surfaceB).contains(paneB))
+  }
+
+  func testOwnerMixedSessionSendsCommandsWithoutReplace() async throws {
+    let harness = try await StreamHarness()
+    try await harness.start()
+    _ = harness.projection.selectedBonsplitSurface()
+    let channel = RecordingCommandChannel.attach(to: try XCTUnwrap(harness.writer.sessionCommands))
+    let peer = try StreamFixtures.peerStore(from: harness.rows)
+    var currentRows = harness.rows
+    var seq: UInt64 = 1
+
+    func deliverPeerBatch() async throws {
+      seq += 1
+      let next = try StreamFixtures.rows(of: peer, now: currentRows.updatedAt)
+      harness.send(harness.batch(seq, "r\(seq)", from: currentRows, to: next))
+      currentRows = next
+      try await harness.waitForSequence(seq)
+    }
+
+    // 1. Split
+    let splitPane = try StreamFixtures.split(peer, tab: "tab-a")
+    channel.createdPaneID = splitPane.rawValue
+    let splitReq = ActionRequest(
+      id: "pane.split_right",
+      payload: ["workspace_tab_id": .string("tab-a"), "pane_id": .string("pane-a")])
+    let splitting = Task { @MainActor in
+      try await harness.viewer.actionDispatcher.dispatchAsync(
+        splitReq, context: harness.viewer.currentActionContext())
+    }
+    try await eventually { channel.sent.count == 1 }
+    try await deliverPeerBatch()
+    let splitRes = try await splitting.value
+    XCTAssertEqual(
+      splitRes,
+      .succeeded(ActionDispatchReceipt(actionID: "pane.split_right", details: ["pane_id": .string(splitPane.rawValue)])))
+    XCTAssertTrue(harness.tab("tab-a")?.paneContents.contains { $0.id == splitPane } == true)
+
+    // 2. Rename
+    let renameReq = ActionRequest(
+      id: "pane.rename",
+      payload: [
+        "workspace_tab_id": .string("tab-a"), "pane_id": .string("pane-a"),
+        "title": .string("Renamed"),
+      ])
+    let renameRes = try await harness.viewer.actionDispatcher.dispatchAsync(
+      renameReq, context: harness.viewer.currentActionContext())
+    XCTAssertEqual(renameRes, .succeeded(ActionDispatchReceipt(actionID: "pane.rename")))
+    var renamed = try XCTUnwrap(
+      peer.selectedTabStore.tabs.first { $0.id == "tab-a" }?.paneContents.first { $0.id == "pane-a" })
+    renamed.titleOverride = "Renamed"
+    _ = peer.selectedTabStore.replacePaneContent("pane-a", with: renamed, in: "tab-a")
+    try await deliverPeerBatch()
+    XCTAssertEqual(
+      harness.tab("tab-a")?.paneContents.first { $0.id == "pane-a" }?.titleOverride, "Renamed")
+
+    // 3. Move
+    let targetSlot = try XCTUnwrap(
+      harness.tab("tab-a")?.layoutState.slotRecords.first { $0.contentIDs.contains("pane-a") }?.id)
+    let moveReq = ActionRequest(
+      id: "pane.move_to_slot",
+      payload: [
+        "workspace_tab_id": .string("tab-a"), "pane_id": .string(splitPane.rawValue),
+        "target_slot_id": .string(targetSlot.rawValue),
+      ])
+    let moveRes = try await harness.viewer.actionDispatcher.dispatchAsync(
+      moveReq, context: harness.viewer.currentActionContext())
+    XCTAssertEqual(moveRes, .succeeded(ActionDispatchReceipt(actionID: "pane.move_to_slot")))
+    _ = peer.selectedTabStore.movePaneContent(splitPane, to: targetSlot, in: "tab-a")
+    try await deliverPeerBatch()
+    XCTAssertTrue(
+      harness.tab("tab-a")?.layoutState.slotRecords.first { $0.id == targetSlot }?.contentIDs
+        .contains(splitPane) == true)
+
+    // 4. Close
+    let closeReq = ActionRequest(
+      id: "pane.close",
+      payload: ["workspace_tab_id": .string("tab-a"), "pane_id": .string(splitPane.rawValue)])
+    let closing = Task { @MainActor in
+      try await harness.viewer.actionDispatcher.dispatchAsync(
+        closeReq, context: harness.viewer.currentActionContext())
+    }
+    try await eventually { channel.sent.count == 4 }
+    _ = peer.selectedTabStore.closePaneContent(splitPane, in: "tab-a")
+    try await deliverPeerBatch()
+    let closeRes = try await closing.value
+    XCTAssertEqual(closeRes, .succeeded(ActionDispatchReceipt(actionID: "pane.close")))
+    XCTAssertFalse(harness.tab("tab-a")?.paneContents.contains { $0.id == splitPane } == true)
+
+    // 5. Focus
+    let focusReq = ActionRequest(
+      id: "pane.focus",
+      payload: ["workspace_tab_id": .string("tab-a"), "pane_id": .string("pane-b")])
+    let focusRes = harness.viewer.actionDispatcher.dispatch(
+      focusReq, context: harness.viewer.currentActionContext())
+    XCTAssertEqual(focusRes, .succeeded(ActionDispatchReceipt(actionID: "pane.focus")))
+    harness.viewer.postDispatchObserver?(focusReq, focusRes)
+
+    // 6. Sidebar
+    let sidebarReq = ActionRequest(id: "workspace_tab.toggle_files_sidebar")
+    let sidebarRes = harness.viewer.actionDispatcher.dispatch(
+      sidebarReq, context: harness.viewer.currentActionContext())
+    XCTAssertEqual(
+      sidebarRes, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.toggle_files_sidebar")))
+    harness.viewer.postDispatchObserver?(sidebarReq, sidebarRes)
+
+    // 7. Quit
+    await harness.viewer.sessionLifecycleRuntimeCoordinator.applicationWillTerminate().value
+
+    let key = harness.transport.identity.serverID.utf8.map { String(format: "%02x", $0) }.joined()
+    let saved = try JSONDecoder().decode(
+      SessionViewState.self,
+      from: Data(contentsOf: harness.root.appendingPathComponent("session-view-state/\(key).json")))
+    XCTAssertEqual(saved.tabs["tab-a"]?.selectedPaneID, "pane-b")
+    XCTAssertEqual(saved.tabs["tab-a"]?.sidebar.isVisible, true)
+    XCTAssertEqual(saved.tabs["tab-a"]?.sidebar.activeMode, PanelModeID.files.rawValue)
+
+    XCTAssertEqual(
+      channel.sent.map(\.operation), ["pane.create", "pane.rename", "pane.move_to_slot", "pane.close"])
+    let allowed: Set<String> = ["read", "subscribe", "command", "reset"]
+    let methods = await harness.transport.submissions.map(\.method)
+    XCTAssertTrue(methods.allSatisfy(allowed.contains), "Unexpected transport methods: \(methods)")
   }
 }

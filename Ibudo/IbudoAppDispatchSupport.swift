@@ -114,27 +114,6 @@ func makeWorkspaceTabStoreMutationObserver(
 }
 
 @MainActor
-func makeSessionPersistenceDispatchObserver(
-  runtimeProvider: @escaping () -> IbudoRuntime?
-) -> ActionPostDispatchObserver {
-  { request, result in
-    runtimeProvider()?.sessionPersistenceCoordinator?.recordDispatch(
-      request: request,
-      result: result
-    )
-  }
-}
-
-@MainActor
-func makeSessionPersistenceWorkspaceTabMutationObserver(
-  runtimeProvider: @escaping () -> IbudoRuntime?
-) -> WorkspaceTabStoreMutationObserver {
-  { notification in
-    runtimeProvider()?.sessionPersistenceCoordinator?.recordWorkspaceTabStoreMutation(notification)
-  }
-}
-
-@MainActor
 func composeActionPostDispatchObservers(
   _ observers: ActionPostDispatchObserver?...
 ) -> ActionPostDispatchObserver {
@@ -201,21 +180,19 @@ func installNativeTabSelectionDispatch(
       currentSelectedTabID: model.selectedTabID
     ) { request in
       dispatchedRequest = request
-      return runtime.commandRoutingRuntime.dispatchSuppressingActionMediatedObservations(request) {
-        RuntimeLaunchBootstrap.dispatchWithTrace(
-          request,
-          context: projectionProvider()?.actionContext(
-            tabID: nativeWindowCoordinator.tabID(for: window) ?? model.selectedTabID,
-            focusedWindowID: String(window.windowNumber)
-          )
-            ?? runtime.currentActionContext(
-              focusedWindowID: String(window.windowNumber)
-            ),
-          runtime: runtime.commandRoutingRuntime,
-          source: "native_tab_selection",
-          tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
+      return RuntimeLaunchBootstrap.dispatchWithTrace(
+        request,
+        context: projectionProvider()?.actionContext(
+          tabID: nativeWindowCoordinator.tabID(for: window) ?? model.selectedTabID,
+          focusedWindowID: String(window.windowNumber)
         )
-      }
+          ?? runtime.currentActionContext(
+            focusedWindowID: String(window.windowNumber)
+          ),
+        runtime: runtime.commandRoutingRuntime,
+        source: "native_tab_selection",
+        tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
+      )
     }
     if let dispatchedRequest, let result {
       postDispatchObserver(dispatchedRequest, result)
@@ -239,15 +216,13 @@ func installNativeTabCreateDispatch(
     var dispatchedRequest: ActionRequest?
     let result = bridge.dispatchNativeTabCreate { request in
       dispatchedRequest = request
-      return runtime.commandRoutingRuntime.dispatchSuppressingActionMediatedObservations(request) {
-        RuntimeLaunchBootstrap.dispatchWithTrace(
-          request,
-          context: context,
-          runtime: runtime.commandRoutingRuntime,
-          source: "native_tab_button",
-          tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
-        )
-      }
+      return RuntimeLaunchBootstrap.dispatchWithTrace(
+        request,
+        context: context,
+        runtime: runtime.commandRoutingRuntime,
+        source: "native_tab_button",
+        tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
+      )
     }
     if let dispatchedRequest {
       postDispatchObserver(dispatchedRequest, result)

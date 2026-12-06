@@ -70,23 +70,17 @@ final class SessionLifecycleRuntimeCoordinator {
     }
   }
 
-  func recordObservedLayoutMutation(
-    reason: String,
-    changesStructure: Bool,
-    refreshActionContextProjection: @MainActor () -> Void
-  ) {
-    sessionPersistenceCoordinator?.recordObservedLayoutMutation(
-      reason: reason, changesStructure: changesStructure)
+  func recordObservedLayoutMutation(refreshActionContextProjection: @MainActor () -> Void) {
+    sessionPersistenceCoordinator?.markViewStateDirty()
     refreshActionContextProjection()
     localControlRuntimeIdentity.recordContextMutation(from: workspaceStore)
   }
 
   func recordObservedFocusMutation(
-    reason: String,
     previouslyFocusedPaneID: PaneContentID?,
     refreshActionContextProjection: @MainActor () -> Void
   ) {
-    sessionPersistenceCoordinator?.recordObservedFocusMutation(reason: reason)
+    sessionPersistenceCoordinator?.markViewStateDirty()
     refreshActionContextProjection()
     localControlRuntimeIdentity.recordContextMutation(
       from: workspaceStore,
@@ -166,21 +160,15 @@ extension IbudoRuntime {
       store: activityEventStore, runtimeTraceRecorder: runtimeTraceRecorder)
   }
 
-  func recordObservedSessionLayoutMutation(reason: String, changesStructure: Bool = false) {
-    sessionLifecycleRuntimeCoordinator.recordObservedLayoutMutation(
-      reason: reason, changesStructure: changesStructure
-    ) {
+  func recordObservedSessionLayoutMutation() {
+    sessionLifecycleRuntimeCoordinator.recordObservedLayoutMutation {
       refreshActionContextProjection()
       refreshSSHProfilePaneProjection()
     }
   }
 
-  func recordObservedSessionFocusMutation(
-    reason: String,
-    previouslyFocusedPaneID: PaneContentID? = nil
-  ) {
+  func recordObservedSessionFocusMutation(previouslyFocusedPaneID: PaneContentID? = nil) {
     sessionLifecycleRuntimeCoordinator.recordObservedFocusMutation(
-      reason: reason,
       previouslyFocusedPaneID: previouslyFocusedPaneID
     ) {
       refreshActionContextProjection()

@@ -58,11 +58,10 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
       paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
       terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap,
       onSessionLayoutChanged: {
-        runtime.sessionPersistenceCoordinator?.recordObservedLayoutMutation(
-          reason: "pane.layout.geometry")
+        runtime.sessionPersistenceCoordinator?.markViewStateDirty()
       },
       onSessionFocusChanged: {
-        runtime.sessionPersistenceCoordinator?.recordObservedFocusMutation(reason: "pane.focus")
+        runtime.sessionPersistenceCoordinator?.markViewStateDirty()
       },
       dispatchAction: { request, confirmation in
         runtime.actionDispatcher.dispatch(
