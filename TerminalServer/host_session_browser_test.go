@@ -161,14 +161,18 @@ func TestBrowserSetURLWrites(t *testing.T) {
 }
 
 func TestBrowserSetURLUnchangedWritesNothing(t *testing.T) {
-	h := browserSetURLHost(t, browserRowPayload)
-	counter, batches := h.sessionCounter, batchCount(t, h)
-	// The stored value is Swift-escaped; the same URL arrives unescaped.
-	if _, code := runCommand(h, "c1", "browser.set_url", setURLArguments("bv", "https://a.example/x")); code != "" {
-		t.Fatal(code)
-	}
-	if h.sessionCounter != counter || batchCount(t, h) != batches || paneRowByID(t, h, "bv").Payload != browserRowPayload {
-		t.Fatal("an unchanged URL wrote")
+	// Swift writes the dropped flag on every row, false unless a URL was dropped.
+	withFlag := strings.Replace(browserRowPayload, `"lastCommittedURL"`, `"droppedCurrentURL":false,"lastCommittedURL"`, 1)
+	for _, payload := range []string{browserRowPayload, withFlag} {
+		h := browserSetURLHost(t, payload)
+		counter, batches := h.sessionCounter, batchCount(t, h)
+		// The stored value is Swift-escaped; the same URL arrives unescaped.
+		if _, code := runCommand(h, "c1", "browser.set_url", setURLArguments("bv", "https://a.example/x")); code != "" {
+			t.Fatal(code)
+		}
+		if h.sessionCounter != counter || batchCount(t, h) != batches || paneRowByID(t, h, "bv").Payload != payload {
+			t.Fatalf("an unchanged URL wrote over %s", payload)
+		}
 	}
 }
 

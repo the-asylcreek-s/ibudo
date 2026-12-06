@@ -123,8 +123,10 @@ func setBrowserCurrentURL(payload, target string) (updated string, changed bool,
 		return "", false, errPanePayloadNotObject
 	}
 	var stored string
-	_, hasDropped := browser["droppedCurrentURL"]
-	if !hasDropped && json.Unmarshal(browser["currentURL"], &stored) == nil && stored == target {
+	var dropped bool
+	// Swift writes the flag as false on every row, so only a true one counts.
+	_ = json.Unmarshal(browser["droppedCurrentURL"], &dropped)
+	if !dropped && json.Unmarshal(browser["currentURL"], &stored) == nil && stored == target {
 		return payload, false, nil
 	}
 	encoded, err := encodeJSON(target)
