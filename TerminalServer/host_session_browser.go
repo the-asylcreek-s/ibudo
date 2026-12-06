@@ -67,12 +67,13 @@ func validBrowserURL(raw string) bool {
 		return false
 	}
 	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
+		strings.HasSuffix(u.Host, ":") {
 		return false
 	}
 	if port := u.Port(); port != "" {
 		n, err := strconv.Atoi(port)
-		return err == nil && n <= 65535
+		return err == nil && n >= 1 && n <= 65535
 	}
 	return true
 }
@@ -122,7 +123,8 @@ func setBrowserCurrentURL(payload, target string) (updated string, changed bool,
 		return "", false, errPanePayloadNotObject
 	}
 	var stored string
-	if json.Unmarshal(browser["currentURL"], &stored) == nil && stored == target {
+	_, hasDropped := browser["droppedCurrentURL"]
+	if !hasDropped && json.Unmarshal(browser["currentURL"], &stored) == nil && stored == target {
 		return payload, false, nil
 	}
 	encoded, err := encodeJSON(target)
