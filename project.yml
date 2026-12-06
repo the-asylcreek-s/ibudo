@@ -506,6 +506,8 @@ targets:
           - DiffPaneOpenerTestSupport.swift
           - DiffPaneOpenerTests.swift
           - RuntimeLaunchBootstrapGitContextTests+DiffOpen.swift
+          - RuntimeLaunchBootstrapGitContextTests+DiffOpenWiring.swift
+          - ForwardedGitDiffOpenWiringTests.swift
           - DiffPaneDiffCommentRuntimeTests.swift
           - RuntimeLaunchBootstrapDiffPaneTests.swift
           - RuntimeLaunchBootstrapDiffPaneTests+Diagnostics.swift
@@ -1044,6 +1046,8 @@ targets:
       - IbudoTests/DiffPaneOpenerTestSupport.swift
       - IbudoTests/DiffPaneOpenerTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+DiffOpen.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitContextTests+DiffOpenWiring.swift
+      - IbudoTests/ForwardedGitDiffOpenWiringTests.swift
       - IbudoTests/DiffPaneDiffCommentRuntimeTests.swift
       - IbudoTests/RuntimeLaunchBootstrapDiffPaneTests.swift
       - IbudoTests/RuntimeLaunchBootstrapDiffPaneTests+Diagnostics.swift
