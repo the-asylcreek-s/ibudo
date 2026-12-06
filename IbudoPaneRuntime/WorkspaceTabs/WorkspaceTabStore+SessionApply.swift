@@ -69,13 +69,6 @@ extension WorkspaceTabStore {
       LayoutGeometrySnapshot(
         frames: $0.frames.filter { leafSlotIDs.contains($0.slotID) }, capturedAt: $0.capturedAt)
     }
-    let previousPanes = Dictionary(
-      previous.paneContents.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-    for index in tab.paneContents.indices {
-      if let previousPane = previousPanes[tab.paneContents[index].id] {
-        tab.paneContents[index].preserveLocalPaneState(from: previousPane)
-      }
-    }
     return tab
   }
 

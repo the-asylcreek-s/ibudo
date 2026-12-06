@@ -161,14 +161,18 @@ func TestBrowserSetURLWrites(t *testing.T) {
 }
 
 func TestBrowserSetURLUnchangedWritesNothing(t *testing.T) {
-	h := browserSetURLHost(t, browserRowPayload)
-	counter, batches := h.sessionCounter, batchCount(t, h)
-	// The stored value is Swift-escaped; the same URL arrives unescaped.
-	if _, code := runCommand(h, "c1", "browser.set_url", setURLArguments("bv", "https://a.example/x")); code != "" {
-		t.Fatal(code)
-	}
-	if h.sessionCounter != counter || batchCount(t, h) != batches || paneRowByID(t, h, "bv").Payload != browserRowPayload {
-		t.Fatal("an unchanged URL wrote")
+	// Swift writes the dropped flag on every row, false unless a URL was dropped.
+	withFlag := strings.Replace(browserRowPayload, `"lastCommittedURL"`, `"droppedCurrentURL":false,"lastCommittedURL"`, 1)
+	for _, payload := range []string{browserRowPayload, withFlag} {
+		h := browserSetURLHost(t, payload)
+		counter, batches := h.sessionCounter, batchCount(t, h)
+		// The stored value is Swift-escaped; the same URL arrives unescaped.
+		if _, code := runCommand(h, "c1", "browser.set_url", setURLArguments("bv", "https://a.example/x")); code != "" {
+			t.Fatal(code)
+		}
+		if h.sessionCounter != counter || batchCount(t, h) != batches || paneRowByID(t, h, "bv").Payload != payload {
+			t.Fatalf("an unchanged URL wrote over %s", payload)
+		}
 	}
 }
 
@@ -192,6 +196,16 @@ func TestBrowserSetURLClearsDroppedFlag(t *testing.T) {
 	}
 }
 
+func TestBrowserSetURLClearsDroppedFlagWhenURLMatches(t *testing.T) {
+	h := browserSetURLHost(t, `{"browserContext":{"currentURL":"https://a.example/","droppedCurrentURL":true,"profileID":"default"},"kind":"browser","paneContentID":"bv","version":1,"workspaceTabID":"t1"}`)
+	if _, code := runCommand(h, "c1", "browser.set_url", setURLArguments("bv", "https://a.example/")); code != "" {
+		t.Fatal(code)
+	}
+	if got := fmt.Sprint(browserContextOf(t, paneRowByID(t, h, "bv").Payload)); got != "map[currentURL:https://a.example/ profileID:default]" {
+		t.Fatal(got)
+	}
+}
+
 func TestBrowserSetURLRefusals(t *testing.T) {
 	for _, tc := range []struct{ name, arguments, code string }{
 		{"unknown field", `{"paneID":"bv","url":"https://a.example/","x":1}`, "invalid_request"},
@@ -200,6 +214,8 @@ func TestBrowserSetURLRefusals(t *testing.T) {
 		{"not a browser pane", setURLArguments("p1", "https://a.example/"), "not_a_browser_pane"},
 		{"empty url", setURLArguments("bv", ""), "invalid_url"},
 		{"not http", setURLArguments("bv", "ftp://a.example/"), "invalid_url"},
+		{"port zero", setURLArguments("bv", "http://example.com:0/"), "invalid_url"},
+		{"empty port", setURLArguments("bv", "https://example.com:/"), "invalid_url"},
 		{"port too large", setURLArguments("bv", "https://a.example:99999/"), "invalid_url"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

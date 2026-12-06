@@ -30,9 +30,19 @@ final class PaneCreateServer {
     let context: DiffPaneContext
   }
 
+  struct BrowserCommand: Equatable {
+    let tabID: String
+    let sourcePaneID: String
+    let placement: String
+    let kind: String
+    let url: String
+    let profileID: String
+  }
+
   let commands = ServerSessionCommands()
   private(set) var received: [Command] = []
   private(set) var diffReceived: [DiffCommand] = []
+  private(set) var browserReceived: [BrowserCommand] = []
   /// Refuses every command with this code.
   var refusal: String?
   /// False answers without adding the pane, as a stream that is slow to deliver it.
@@ -88,6 +98,10 @@ final class PaneCreateServer {
     }
     guard payload["operation"] as? String == "pane.create" else { return }
     let kind = arguments["kind"] as? String ?? ""
+    if kind == "browser" {
+      handleBrowser(id: id, commandID: commandID, arguments: arguments)
+      return
+    }
     let location = arguments["location"] as? [String: Any] ?? [:]
     guard kind == "terminal" || !location.isEmpty else { return }
     let command = Command(
@@ -169,6 +183,62 @@ final class PaneCreateServer {
       context: command.context, in: tabID)
     else { return nil }
     return (paneID.rawValue, "created")
+  }
+
+  private func handleBrowser(id: String, commandID: String, arguments: [String: Any]) {
+    guard let browser = arguments["browser"] as? [String: Any] else { return }
+    let command = BrowserCommand(
+      tabID: arguments["workspaceTabID"] as? String ?? "",
+      sourcePaneID: arguments["sourcePaneID"] as? String ?? "",
+      placement: arguments["placement"] as? String ?? "",
+      kind: arguments["kind"] as? String ?? "",
+      url: browser["url"] as? String ?? "",
+      profileID: browser["profileID"] as? String ?? "")
+    browserReceived.append(command)
+    let answer: @MainActor () -> Void = { [weak self] in
+      guard let self else { return }
+      let reply: [String: Any]
+      if let refusal {
+        reply = ["error": ["code": refusal, "message": "refused"]]
+      } else if let paneID = createBrowser(command) {
+        arrived()
+        reply = [
+          "result": [
+            "commandId": commandID,
+            "sequence": received.count + diffReceived.count + browserReceived.count,
+            "created": ["paneID": paneID, "slotID": "slot", "outcome": "created"],
+          ]
+        ]
+      } else {
+        reply = ["error": ["code": "invalid_request", "message": "refused"]]
+      }
+      if let data = try? JSONSerialization.data(withJSONObject: ["service": reply]) {
+        _ = routes.deliver(id, data)
+      }
+    }
+    if holdsReplies {
+      held.append(answer)
+      return
+    }
+    answer()
+  }
+
+  private func createBrowser(_ command: BrowserCommand) -> String? {
+    let tabID = WorkspaceTabID(command.tabID)
+    guard let owner = store()?.workspace(containingTabID: tabID),
+      let profileID = try? BrowserProfileID(command.profileID)
+    else { return nil }
+    guard deliversPane else {
+      created += 1
+      return "undelivered-\(created)"
+    }
+    // A stream batch changes neither selection nor focus; only the opener does.
+    let restoreFocus = keepFocus(in: owner.tabStore, tabID: tabID)
+    defer { restoreFocus() }
+    let context = BrowserPaneContext(currentURL: URL(string: command.url), profileID: profileID)
+    guard case .created(let paneID) = owner.tabStore.createBrowserPane(context: context, in: tabID)
+    else { return nil }
+    return paneID.rawValue
   }
 
   /// Answers the commands held back, in order.
@@ -385,6 +455,14 @@ extension IbudoRuntime {
 
   /// Dispatches the action and returns once the preview pane is in the store.
   func dispatchPreviewOpen(
+    _ request: ActionRequest, context: ActionContextSnapshot
+  ) async throws -> ActionDispatchResult {
+    _ = paneCreateServer
+    return try await actionDispatcher.dispatchAsync(request, context: context)
+  }
+
+  /// Dispatches `browser.open_url` through the stand-in server and returns once the pane is here.
+  func dispatchBrowserOpen(
     _ request: ActionRequest, context: ActionContextSnapshot
   ) async throws -> ActionDispatchResult {
     _ = paneCreateServer

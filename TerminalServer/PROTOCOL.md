@@ -669,8 +669,8 @@ under `rootPath`. The pane must exist and be an `sshTerminal` pane.
 `browser` is `{url?,profileID?}` and is allowed only for `kind:"browser"`
 (`invalid_request` otherwise). Without `url` the pane is empty. `url` is an
 absolute `http` or `https` URL with a host, at most 2048 bytes, with no
-whitespace or control characters and a port of at most 65535, else
-`invalid_url`. `profileID` defaults to `default`; trimmed it must be 1 to 128
+whitespace or control characters and a port of 1 to 65535 when given (no empty
+port), else `invalid_url`. `profileID` defaults to `default`; trimmed it must be 1 to 128
 characters, else `invalid_profile`. A browser pane is never reused: `outcome`
 is always `created`, and the title is `Browser N`. The row's `browserContext` is
 `{currentURL?,profileID}`. The page's title, history and last committed URL are
@@ -705,7 +705,8 @@ so a Mac that opens the pane later starts there. A Mac that already shows the
 pane keeps its own page; the row never moves it. Writes only that pane row's
 `browserContext.currentURL` and removes `droppedCurrentURL`; every other key
 keeps its bytes. Nothing is written, and no batch recorded, when the stored URL
-already decodes to `url` (Swift escapes `/`; Go does not). Codes:
+already decodes to `url` (Swift escapes `/`; Go does not) and `droppedCurrentURL`
+is absent. Codes:
 `invalid_request`, `pane_not_found`, `not_a_browser_pane`, `invalid_url` (the
 `pane.create` rule; an empty `url` is refused). Each refusal writes nothing.
 

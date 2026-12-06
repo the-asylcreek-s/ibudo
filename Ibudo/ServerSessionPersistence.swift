@@ -93,6 +93,10 @@ final class ServerSessionPersistence {
     self.revision = revision
     self.owner = owner
     self.viewState = viewState
+    if let committedRows {
+      observedSharedRows = try? SessionViewStateRows.sharedContent(
+        committedRows, stripsProgramMetadata: usesServerTerminalMetadata)
+    }
     updateFileSearchMembership(committedRows)
   }
 
@@ -130,9 +134,10 @@ final class ServerSessionPersistence {
   func seedSharedBaseline(
     _ snapshot: SessionRowSnapshot, layoutStateFrom incoming: SessionRowSnapshot? = nil
   ) {
+    let browserSource = incoming ?? observedSharedRows
     sharedBaseline = try? SessionViewStateRows.sharedContent(
       snapshot, terminalDirectories: incoming.map { SessionViewStateRows.terminalDirectories(in: $0) },
-      browserURLs: incoming.map { SessionViewStateRows.browserURLs(in: $0) },
+      browserURLs: browserSource.map { SessionViewStateRows.browserURLs(in: $0) },
       paneTitles: incoming.map { SessionViewStateRows.paneTitles(in: $0) },
       workspaceTabTitles: incoming.map { SessionViewStateRows.workspaceTabTitles(in: $0) },
       stripsProgramMetadata: usesServerTerminalMetadata)
@@ -557,6 +562,7 @@ final class ServerSessionPersistence {
       before = try await resetCurrentRows()
     }
     sharedBaseline = nil
+    observedSharedRows = nil
     viewState?.clearAfterReset()
     if let before, let restartObservation {
       do {
