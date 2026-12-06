@@ -71,20 +71,30 @@ func parseDiffOpen(arguments json.RawMessage) (*diffOpenArguments, *diffContext,
 		diff.SourceWorkspaceTabID != args.WorkspaceTabID || !strings.HasPrefix(diff.RepoRoot, "/") {
 		return nil, nil, invalid
 	}
-	switch source := diff.captured(); source.Kind {
-	case "uncommitted", "branch":
-	case "commit":
-		if !objectIDPattern.MatchString(source.ObjectID) {
-			return nil, nil, invalid
-		}
-	case "stash":
-		if !stashRefPattern.MatchString(source.Ref) || !objectIDPattern.MatchString(source.ObjectID) {
-			return nil, nil, invalid
-		}
-	default:
+	if !validCapturedDiffSource(diff.CapturedSource) {
 		return nil, nil, invalid
 	}
 	return args, &diff, nil
+}
+
+func validCapturedDiffSource(raw json.RawMessage) bool {
+	source := decodeSessionRequest[diffCapturedSource](bytes.NewReader(raw))
+	var fields map[string]json.RawMessage
+	if source == nil || json.Unmarshal(raw, &fields) != nil {
+		return false
+	}
+	switch source.Kind {
+	case "uncommitted":
+		return len(fields) == 1
+	case "branch":
+		return fields["objectID"] == nil && fields["ref"] == nil
+	case "commit":
+		return len(fields) == 2 && objectIDPattern.MatchString(source.ObjectID)
+	case "stash":
+		return len(fields) == 3 && stashRefPattern.MatchString(source.Ref) && objectIDPattern.MatchString(source.ObjectID)
+	default:
+		return false
+	}
 }
 
 func isJSONObject(raw json.RawMessage) bool {

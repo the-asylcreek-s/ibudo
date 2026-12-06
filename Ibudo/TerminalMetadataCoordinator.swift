@@ -539,15 +539,12 @@ final class TerminalMetadataCoordinator {
     for paneContentID: PaneContentID
   ) {
     let ownerStore = store(for: paneContentID)
-    let didMutateStore = ownerStore.recordTerminalShellIntegrationStatus(
+    _ = ownerStore.recordTerminalShellIntegrationStatus(
       status,
       for: paneContentID
     )
     terminalRuntimeRegistry.updateMetadataSnapshot(for: paneContentID) { snapshot in
       snapshot.shellIntegrationStatus = status
-    }
-    if didMutateStore {
-      onSessionMetadataChanged()
     }
     recordTrace(
       "terminal.metadata.shell_integration",

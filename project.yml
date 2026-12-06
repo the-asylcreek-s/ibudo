@@ -760,6 +760,7 @@ targets:
           - SessionPaneTitleCommandTests.swift
           - FilePreviewOpenTests.swift
           - PaneCreateServer.swift
+          - SharedPaneFieldCommandTests.swift
           - PaneCreationTests.swift
           - PaneCreationWiringTests.swift
           - PaneArrangementTests.swift
@@ -1123,6 +1124,7 @@ targets:
       - IbudoTests/SessionPaneTitleCommandTests.swift
       - IbudoTests/FilePreviewOpenTests.swift
       - IbudoTests/PaneCreateServer.swift
+      - IbudoTests/SharedPaneFieldCommandTests.swift
       - IbudoTests/PaneCreationTests.swift
       - IbudoTests/PaneCreationWiringTests.swift
       - IbudoTests/PaneArrangementTests.swift

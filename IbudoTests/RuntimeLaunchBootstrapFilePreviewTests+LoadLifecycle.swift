@@ -41,79 +41,6 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     }
   }
 
-  func testRefreshPreviewWritesUpdatedMetadataToDurableSessionPayload() async throws {
-    let directory = try runtimeTemporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
-    let fileURL = directory.appendingPathComponent("refreshable.txt")
-    try "Initial text".write(to: fileURL, atomically: true, encoding: .utf8)
-    let database = try StorageTestFixture.migratedDatabase()
-    let scheduler = TestSessionPersistenceScheduler()
-    let lines = RuntimeLaunchBootstrapTests.InMemoryTraceLineSink()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
-      filesServices: .localFixture,
-      configuration: nil,
-      database: database,
-      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
-      copyToPasteboard: { _ in },
-      sessionPersistenceScheduler: scheduler,
-      workspaceTabIDGenerator: .deterministic(prefix: "tab")
-    )
-
-    let openResult = try await runtime.dispatchPreviewOpen(
-      ActionRequest(id: "file_preview.open", payload: ["path": .string(fileURL.path)]),
-      context: runtime.currentActionContext()
-    )
-    XCTAssertEqual(openResult, .succeeded(ActionDispatchReceipt(actionID: "file_preview.open")))
-    await runtime.reconcileFilePreviewRuntimes()
-    let pane = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview }
-    )
-    let loadedText = await waitUntilPreviewDetectedType(
-      runtime: runtime, paneID: pane.id, detectedType: .text)
-    XCTAssertTrue(loadedText)
-    // The stand-in server writes no layout; this write stands for the row the real server makes.
-    _ = await runtime.sessionPersistenceCoordinator?.writeNowAndWait(reason: "test_preview")
-    scheduler.runScheduled()
-
-    XCTAssertEqual(
-      try persistedPreviewPayload(database: database, paneID: pane.id)
-        .filePreviewContext?.metadata?.detectedType,
-      .text
-    )
-
-    try Data([0x00, 0x01, 0x02, 0x03]).write(to: fileURL, options: .atomic)
-    let writeCountBeforeRefresh = lines.lines.filter {
-      $0.contains(#""name":"storage.session.write""#)
-    }.count
-
-    let refreshResult = runtime.actionDispatcher.dispatch(
-      ActionRequest(
-        id: "file_preview.refresh",
-        payload: ["pane_id": .string(pane.id.rawValue)]
-      ),
-      context: runtime.currentActionContext()
-    )
-    XCTAssertEqual(
-      refreshResult, .succeeded(ActionDispatchReceipt(actionID: "file_preview.refresh")))
-    let refreshLoadedBinary = await waitUntilPreviewDetectedType(
-      runtime: runtime,
-      paneID: pane.id,
-      detectedType: .binary
-    )
-    XCTAssertTrue(refreshLoadedBinary)
-    scheduler.runScheduled()
-
-    let payload = try persistedPreviewPayload(database: database, paneID: pane.id)
-    XCTAssertEqual(payload.filePreviewContext?.metadata?.detectedType, .binary)
-    XCTAssertEqual(payload.filePreviewContext?.metadata?.byteCount, 4)
-    XCTAssertTrue(
-      lines.lines.dropFirst(writeCountBeforeRefresh).contains {
-        $0.contains(#""name":"storage.session.write""#)
-          && $0.contains(#""reason":"file_preview.metadata""#)
-      }
-    )
-  }
-
   func testRuntimePaneStateInvalidatesWhenLoadCompletes() async throws {
     let loader = ControlledFilePreviewLoader()
     let paneID = PaneContentID("pane-preview")
@@ -702,20 +629,6 @@ extension FilePreviewPaneState {
       return .failed(title)
     }
   }
-}
-
-private func persistedPreviewPayload(
-  database: AppDatabase,
-  paneID: PaneContentID
-) throws -> SessionPanePayloadV1 {
-  let row = try XCTUnwrap(
-    SessionStore(database: database).currentSessionRows().paneTabs.first {
-      $0.id == paneID.rawValue
-    }
-  )
-  let decoder = JSONDecoder()
-  decoder.dateDecodingStrategy = .iso8601
-  return try decoder.decode(SessionPanePayloadV1.self, from: Data(row.payload.utf8))
 }
 
 private actor ControlledFilePreviewLoader {

@@ -29,9 +29,7 @@ enum FilesRuntimeComposition {
     let runtimeTraceRecorder: RuntimeTraceRecorder
     let activityEventStore: any ActivityEventSink
     let workspaceStore: () -> WorkspaceStore
-    let schedulePersistence: (String) -> Void
-    let schedulePreviewReconcile: () -> Void
-    let updatePanePresentation: (WorkspaceTabID, PaneContentRecord) -> Void
+    let sharedFields: SharedPaneFieldSender
   }
 
   struct SearchWatchInputs {
@@ -49,7 +47,6 @@ enum FilesRuntimeComposition {
     foundation: RuntimeLaunchFoundationAssembly
   ) -> FilesPreviewTreeAssembly {
     let workspaceStoreReference = foundation.workspaceStoreReference
-    let persistenceSchedulingReference = foundation.persistenceSchedulingReference
     let runtimeReference = foundation.runtimeReference
     return makePreviewTreeAssembly(
       inputs: PreviewTreeInputs(
@@ -61,17 +58,7 @@ enum FilesRuntimeComposition {
         workspaceStore: { [workspaceStoreReference] in
           workspaceStoreReference.resolved()
         },
-        schedulePersistence: { [persistenceSchedulingReference] reason in
-          persistenceSchedulingReference.coordinator?.scheduleDebouncedWrite(
-            reason: reason
-          )
-        },
-        schedulePreviewReconcile: { [runtimeReference] in
-          runtimeReference.runtime?.scheduleFilePreviewRuntimeReconcile()
-        },
-        updatePanePresentation: { [surfaceRegistry = foundation.surfaceRegistry] tabID, pane in
-          surfaceRegistry.surface(for: tabID)?.updatePaneContent(pane)
-        }
+        sharedFields: SharedPaneFieldSender { runtimeReference.runtime?.sessionCommands }
       )
     )
   }
@@ -84,31 +71,12 @@ enum FilesRuntimeComposition {
     let runtimeTraceRecorder = inputs.runtimeTraceRecorder
     let activityEventStore = inputs.activityEventStore
     let workspaceStore = inputs.workspaceStore
-    let replaceContext = makePreviewContextReplacementHandler(inputs: inputs)
-    let contextUpdateHandler: @MainActor (FilePreviewRuntimeContextUpdate) -> Void = { update in
-      _ = replaceContext(update, update.context.location)
-    }
     let previewStore =
       previewLoader.map {
-        FilePreviewRuntimeStore(
-          loader: $0,
-          traceRecorder: runtimeTraceRecorder,
-          contextUpdateHandler: contextUpdateHandler
-        )
+        FilePreviewRuntimeStore(loader: $0, traceRecorder: runtimeTraceRecorder)
       }
-      ?? FilePreviewRuntimeStore(
-        loader: inputs.services.preview,
-        traceRecorder: runtimeTraceRecorder,
-        contextUpdateHandler: contextUpdateHandler
-      )
-    previewStore.recoveryContextUpdateHandler = { update, expected in
-      guard let original = expected.remote, let recovered = update.context.location.remote,
-        original.reconnecting(
-          sourcePaneContentID: recovered.sourcePaneContentID,
-          launchIdentity: recovered.launchIdentity, rootPath: recovered.rootPath) == recovered
-      else { return false }
-      return replaceContext(update, expected)
-    }
+      ?? FilePreviewRuntimeStore(loader: inputs.services.preview, traceRecorder: runtimeTraceRecorder)
+    bindPreviewSharedFields(previewStore, workspaceStore: workspaceStore, sender: inputs.sharedFields)
     let listingFailureObserver: FileTreeRuntimeListingFailureObserver
     listingFailureObserver = { [activityEventStore, workspaceStore] result in
       recordListingFailure(
@@ -199,45 +167,38 @@ enum FilesRuntimeComposition {
     )
   }
 
-  private static func makePreviewContextReplacementHandler(
-    inputs: PreviewTreeInputs
-  ) -> @MainActor (FilePreviewRuntimeContextUpdate, FilePreviewLocation) -> Bool {
-    let workspaceStore = inputs.workspaceStore
-    let schedulePersistence = inputs.schedulePersistence
-    let schedulePreviewReconcile = inputs.schedulePreviewReconcile
-    let updatePanePresentation = inputs.updatePanePresentation
-    return { [schedulePersistence, schedulePreviewReconcile, workspaceStore] update, expected in
-      let workspaceStore = workspaceStore()
-      guard
-        let owner = workspaceStore.workspace(containingPaneContentID: update.paneID),
-        owner.workspaceID == update.workspaceID,
-        owner.workspaceTabID == update.tabID,
+  static func bindPreviewSharedFields(
+    _ previews: FilePreviewRuntimeStore,
+    workspaceStore: @escaping () -> WorkspaceStore?,
+    sender: SharedPaneFieldSender
+  ) {
+    func currentContext(
+      _ update: FilePreviewRuntimeContextUpdate, expected: FilePreviewLocation
+    ) -> FilePreviewPaneContext? {
+      guard let owner = workspaceStore()?.workspace(containingPaneContentID: update.paneID),
+        owner.workspaceID == update.workspaceID, owner.workspaceTabID == update.tabID,
         let tab = owner.tabStore.tabs.first(where: { $0.id == update.tabID }),
         let pane = tab.paneContents.first(where: { $0.id == update.paneID }),
-        pane.kind == .filePreview,
-        pane.filePreviewContext?.location.matchesSameFile(expected) == true
-      else {
-        return false
-      }
+        pane.kind == .filePreview, let context = pane.filePreviewContext,
+        context.location.matchesSameFile(expected)
+      else { return nil }
+      return context
+    }
 
-      var updatedPane = pane
-      updatedPane.filePreviewContext = update.context
-      guard
-        case .replaced = owner.tabStore.replacePaneContent(
-          pane.id,
-          with: updatedPane,
-          in: tab.id
-        )
-      else {
-        return false
-      }
-      if expected != update.context.location {
-        updatePanePresentation(tab.id, updatedPane)
-      }
-      schedulePersistence(
-        expected == update.context.location ? "file_preview.metadata" : "file_preview.recovery")
-      schedulePreviewReconcile()
-      return true
+    previews.contextUpdateHandler = { update in
+      guard let context = currentContext(update, expected: update.context.location),
+        let metadata = update.context.metadata, context.metadata != metadata
+      else { return }
+      sender.setPreviewMetadata(metadata, for: update.paneID)
+    }
+    previews.recoveryContextUpdateHandler = { update, expected in
+      guard let original = expected.remote, let recovered = update.context.location.remote,
+        original.reconnecting(
+          sourcePaneContentID: recovered.sourcePaneContentID,
+          launchIdentity: recovered.launchIdentity, rootPath: recovered.rootPath) == recovered,
+        currentContext(update, expected: expected) != nil
+      else { return false }
+      return sender.setPreviewLocation(recovered, expected: original, for: update.paneID)
     }
   }
 

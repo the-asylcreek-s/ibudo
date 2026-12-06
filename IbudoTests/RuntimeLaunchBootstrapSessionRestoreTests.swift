@@ -308,12 +308,6 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
 
 }
 
-func projectionDecoder() -> JSONDecoder {
-  let decoder = JSONDecoder()
-  decoder.dateDecodingStrategy = .iso8601
-  return decoder
-}
-
 final class SessionRestoreTraceLineSink: @unchecked Sendable {
   private let lock = NSLock()
   private var storedLines: [String] = []

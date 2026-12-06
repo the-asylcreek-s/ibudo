@@ -78,7 +78,7 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     XCTAssertEqual(rows.workspaces.map(\.id), ["base", "workspace-main"])
     XCTAssertEqual(rows.workspaceTabs.map(\.id), ["tab-a", "tab-b"])
     XCTAssertEqual(rows.paneTabs.map(\.id), ["pane-a", "pane-b", "pane-c"])
-    XCTAssertTrue(harness.traceLines.contains("restore_applying"))
+    XCTAssertFalse(harness.traceLines.contains("restore_applying"))
     XCTAssertEqual(harness.traceLines.records(named: "storage.session.write").count, 1)
   }
 

@@ -665,6 +665,9 @@ the client can resend once before the original deadline, using the same
 | `tab.create` | `{sourcePaneID}` | Adds a tab with one terminal at the end of the source pane's workspace. See below. |
 | `workspace.create` | `{name?}` | Adds a workspace with one tab and one terminal. See below. |
 | `workspace.delete` | `{workspaceID,acknowledged?}` | Deletes the workspace with its tabs and panes. See below. |
+| `file_preview.set_metadata` | `{paneID,metadata}` | Sets the preview metadata. |
+| `file_preview.set_location` | `{paneID,expectedSSHPaneID,location:{path,rootPath,sshPaneID,sourceName?}}` | Recovers a preview through a reconnected SSH pane. |
+| `diff.set_source` | `{paneID,source:{kind,objectID?,ref?,base?,against?}}` | Sets the captured diff source. |
 
 Codes: `invalid_request` (malformed payload or arguments, empty or over-long
 `commandId`), `unsupported_operation`, `pane_not_found`, `invalid_pane_title`
@@ -675,6 +678,19 @@ tab or workspace payload is not a JSON object), and storage failure codes or
 workspace), `invalid_tab_title` (blank after trimming), `workspace_not_found`,
 `invalid_workspace_name` (blank after trimming) and
 `protected_default_workspace` (the workspace's payload has `isDefault: true`).
+
+The preview and diff field commands also use `invalid_pane_kind` for an
+incompatible pane or missing context, `invalid_preview_metadata` for invalid
+metadata, `invalid_diff_source` for an invalid captured source, and
+`invalid_location` for invalid recovery locations. Metadata needs non-empty
+`displayName` and `detectedType`, with optional `byteCount` and
+`contentTypeIdentifier`. Diff sources follow the `diff.open` shape rules.
+
+Equal JSON values produce a receipt without a row write or batch, regardless
+of key order, spacing or escaping. Recovery requires the same path and a
+remote location. The server reads the launch identity from the new SSH pane
+and returns `stale_context` if `expectedSSHPaneID` differs from the stored
+preview source pane.
 
 The rename and clear operations write only the one row's `payload` and
 `updated_at`; every other payload key keeps its bytes. `tab.reorder` renumbers

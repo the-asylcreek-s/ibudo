@@ -132,7 +132,7 @@ final class FilePreviewRuntimeModel {
       replaceContext(context)
       return
     }
-    let metadata = self.context.metadata ?? context.metadata
+    let metadata = context.metadata ?? self.context.metadata
     self.context = context
     self.context.metadata = metadata
     selectedText = selectedText(from: content, selection: context.selection)

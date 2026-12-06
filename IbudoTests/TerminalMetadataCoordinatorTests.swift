@@ -352,7 +352,7 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
       harness.store.terminalMetadataSnapshot(for: "pane-1")?.shellIntegrationStatus, .unavailable)
     XCTAssertEqual(
       harness.registry.metadataSnapshot(for: "pane-1")?.shellIntegrationStatus, .unavailable)
-    XCTAssertEqual(metadataChanges.count, 3)
+    XCTAssertEqual(metadataChanges.count, 0)
   }
 
   func testAcceptedMetadataCallbackIgnoresStaleAndNonTerminalPaneIDs() throws {

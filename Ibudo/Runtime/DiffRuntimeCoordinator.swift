@@ -134,6 +134,7 @@ final class DiffRuntimeCoordinator: DiffPaneSharedRefreshRuntime {
   private let runtimeStore: DiffRendererRuntimeStore
   private let documentProviderFactory: DocumentProviderFactory?
   private let diffPaneRuntimeDependencies: DiffPaneRuntimeDependencies?
+  var sharedFields: SharedPaneFieldSender?
   private let sessionPersistenceCoordinator: SessionPersistenceCoordinator?
   private let bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry?
   private var models: [PaneContentID: DiffRuntimePaneModel] = [:]
@@ -379,25 +380,13 @@ final class DiffRuntimeCoordinator: DiffPaneSharedRefreshRuntime {
     return menu
   }
 
-  /// Switches a pane between scopes (or a branch pane between refs) in place. The pane keeps its renderer;
-  /// its runtime model is replaced because every cached snapshot belongs to the old source.
   @discardableResult
   func selectDiffScope(_ source: CapturedDiffSource, for paneID: PaneContentID) -> Bool {
     guard !isTerminating, let model = diffPaneModels[paneID] else { return false }
     if case .stash = model.context.capturedSource { return false }
     if case .stash = source { return false }
     guard !model.context.capturedSource.hasSameStableIdentity(as: source) else { return true }
-    let context = model.context.replacingCapturedSource(source).replacingSelectedFile(nil)
-      .replacingRendererRestoreState(DiffPaneRendererRestoreState())
-    model.cancel()
-    diffPaneModels.removeValue(forKey: paneID)
-    let wasVisible = visibleDiffPaneIDs.remove(paneID) != nil
-    persist(context: context, for: paneID)
-    let replacement = diffPaneModel(for: paneID, context: context)
-    replacement.load()
-    if wasVisible { setDiffPaneVisible(true, paneID: paneID) }
-    scheduleDiffDemandReconcile()
-    return true
+    return sharedFields?.setDiffSource(source, for: paneID) ?? false
   }
 
   func resumeDiffAfterExecutionStartup(for sourcePaneID: PaneContentID) {
@@ -419,8 +408,10 @@ final class DiffRuntimeCoordinator: DiffPaneSharedRefreshRuntime {
       pendingCommentReveals[paneID] = comment
       return
     }
-    if let captured = comment.diffProvenance?.diffContext {
-      model.applyPersistedIntent(captured)
+    if let captured = comment.diffProvenance?.diffContext,
+      captured.capturedSource.hasSameStableIdentity(as: model.context.capturedSource)
+    {
+      model.applyPersistedIntent(captured.replacingCapturedSource(model.context.capturedSource))
     }
     model.revealComposerComment(comment)
   }
@@ -553,9 +544,15 @@ final class DiffRuntimeCoordinator: DiffPaneSharedRefreshRuntime {
     for paneID: PaneContentID,
     context: DiffPaneContext
   ) -> DiffPaneRuntimeModel {
+    let wasVisible = visibleDiffPaneIDs.contains(paneID)
     if let existing = diffPaneModels[paneID] {
-      existing.applyPersistedIntent(context)
-      return existing
+      guard existing.context.repositoryID == context.repositoryID else { return existing }
+      if existing.context.capturedSource.hasSameStableIdentity(as: context.capturedSource) {
+        existing.applyPersistedIntent(context)
+        return existing
+      }
+      existing.cancel()
+      visibleDiffPaneIDs.remove(paneID)
     }
     guard let diffPaneRuntimeDependencies else {
       preconditionFailure("Diff runtime dependencies are unavailable")
@@ -574,6 +571,7 @@ final class DiffRuntimeCoordinator: DiffPaneSharedRefreshRuntime {
       })
     if supportsComposerComments { configureComments(for: model, paneID: paneID) }
     diffPaneModels[paneID] = model
+    if wasVisible { setDiffPaneVisible(true, paneID: paneID) }
     pendingDiffFileActivations.removeValue(forKey: paneID)?.forEach { model.activateFile($0) }
     if let comment = pendingCommentReveals.removeValue(forKey: paneID) {
       model.revealComposerComment(comment)
@@ -744,24 +742,31 @@ final class DiffRuntimeCoordinator: DiffPaneSharedRefreshRuntime {
     guard let owner = workspaceStore.workspace(containingPaneContentID: paneID),
       let tabID = owner.workspaceTabID,
       let tab = owner.tabStore.tabs.first(where: { $0.id == tabID }),
-      var pane = tab.paneContents.first(where: { $0.id == paneID })
+      var pane = tab.paneContents.first(where: { $0.id == paneID }),
+      let stored = pane.diffContext
     else { return }
-    pane.diffContext = context
+    if context.capturedSource != stored.capturedSource {
+      // Runtime refreshes can relabel a stash, but only a command can change the stored source.
+      guard context.capturedSource.hasSameStableIdentity(as: stored.capturedSource) else { return }
+      sharedFields?.setDiffSource(context.capturedSource, for: paneID)
+    }
+    let viewState = context.replacingCapturedSource(stored.capturedSource)
+    guard viewState != stored else { return }
+    pane.diffContext = viewState
     guard case .replaced = owner.tabStore.replacePaneContent(paneID, with: pane, in: tabID)
     else { return }
     bonsplitWorkspaceTabSurfaceRegistry?.surface(for: tabID)?.updatePaneContent(pane)
-    sessionPersistenceCoordinator?.scheduleDebouncedWrite(reason: "diff.intent")
+    sessionPersistenceCoordinator?.scheduleDebouncedWrite(reason: "diff.view_state")
   }
 
   private func reconcile() async {
-    let livePaneIDs = Set(
-      workspaceStore.workspaces.flatMap { workspace in
-        workspace.tabStore.tabs.flatMap { tab in
-          tab.paneContents.compactMap { pane in
-            pane.kind == .diff ? pane.id : nil
-          }
-        }
-      })
+    let panes = workspaceStore.workspaces.flatMap { $0.tabStore.tabs }
+      .flatMap(\.paneContents).filter { $0.kind == .diff }
+    let livePaneIDs = Set(panes.map(\.id))
+    for pane in panes {
+      guard diffPaneModels[pane.id] != nil, let context = pane.diffContext else { continue }
+      diffPaneModel(for: pane.id, context: context).load()
+    }
     for paneID in Set(models.keys).subtracting(livePaneIDs) {
       models.removeValue(forKey: paneID)?.cancel()
     }

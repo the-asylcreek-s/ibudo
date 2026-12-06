@@ -6,6 +6,7 @@ import IbudoServices
 import XCTest
 
 @testable import IbudoAppShell
+@testable import IbudoServices
 
 @MainActor
 final class RuntimeLaunchBootstrapDiffPaneCompositionTests: XCTestCase {
@@ -230,10 +231,21 @@ final class RuntimeLaunchBootstrapDiffPaneCompositionTests: XCTestCase {
     XCTAssertEqual(coordinator.diffPanePresentationState(for: "working"), .ready)
   }
 
-  func testCapturedStashAcceptsOnlySuccessfulAuthoritativeRefresh() throws {
+  func testCapturedStashAcceptsOnlySuccessfulAuthoritativeRefresh() async throws {
     let objectID = try GitObjectID("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    let workspaceStore = WorkspaceStore()
+    let tabs = workspaceStore.selectedTabStore
+    let original = CapturedDiffSource.stash(ref: "stash@{3}", objectID: objectID)
+    let context = DiffPaneContext(
+      repoRoot: "/repos/one", sourceWorkspaceID: workspaceStore.selectedWorkspaceID,
+      sourceWorkspaceTabID: tabs.selectedTabID,
+      sourcePaneContentID: try XCTUnwrap(tabs.selectedTab?.paneContents.first?.id),
+      capturedSource: original)
+    guard case .created(let paneID) = tabs.createOrFocusDiffPane(context: context) else {
+      return XCTFail("Could not create the fixture stash pane")
+    }
     let coordinator = DiffRuntimeCoordinator(
-      workspaceStore: WorkspaceStore(),
+      workspaceStore: workspaceStore,
       runtimeStore: DiffRendererRuntimeStore { paneID, provider in
         DiffRendererRuntimeHandle(
           paneID: paneID,
@@ -244,13 +256,14 @@ final class RuntimeLaunchBootstrapDiffPaneCompositionTests: XCTestCase {
       documentProviderFactory: nil,
       diffPaneRuntimeDependencies: DiffPaneCompositionRecorder().dependencies
     )
-    let paneID = PaneContentID("captured-stash")
+    let commands = ServerSessionCommands()
+    let channel = RecordingCommandChannel.attach(to: commands)
+    coordinator.sharedFields = SharedPaneFieldSender { commands }
+    let pane = try XCTUnwrap(tabs.selectedTab?.paneContents.first { $0.id == paneID })
     _ = coordinator.paneContentRenderer(claimPaneFocus: { _ in true })(
-      Self.request(
-        paneID: paneID,
-        repoRoot: "/repos/one",
-        capturedSource: .stash(ref: "stash@{3}", objectID: objectID)
-      )
+      PaneContentRenderRequest(
+        paneContentID: paneID, displayIndex: pane.displayIndex, title: pane.effectiveTitle,
+        kind: .diff, paneContent: pane, isVisible: true, isKeyboardFocused: true)
     )
     let refreshed = GitRepositorySnapshot(
       repositoryID: GitRepositoryID(root: "/repos/one"),
@@ -320,10 +333,18 @@ final class RuntimeLaunchBootstrapDiffPaneCompositionTests: XCTestCase {
       ),
       receipts: []
     )
-    XCTAssertEqual(
-      coordinator.diffContext(for: paneID)?.capturedSource,
-      .stash(ref: "stash@{1}", objectID: objectID)
-    )
+    let relabeled = CapturedDiffSource.stash(ref: "stash@{1}", objectID: objectID)
+    XCTAssertEqual(coordinator.diffContext(for: paneID)?.capturedSource, relabeled)
+    try await eventually { channel.sent.count == 1 }
+    XCTAssertEqual(channel.sent.map(\.operation), ["diff.set_source"])
+    struct Arguments: Decodable {
+      let paneID: String
+      let source: CapturedDiffSource
+    }
+    let sent = try JSONDecoder().decode(Arguments.self, from: channel.sentArguments[0])
+    XCTAssertEqual(sent.paneID, paneID.rawValue)
+    XCTAssertEqual(sent.source, relabeled)
+    XCTAssertEqual(tabs.selectedTab?.paneContents.first { $0.id == paneID }?.diffContext?.capturedSource, original)
   }
 
   func testProductionPathKeepsCapturedReposAcrossFocusSourcesAndShowsStates() async throws {

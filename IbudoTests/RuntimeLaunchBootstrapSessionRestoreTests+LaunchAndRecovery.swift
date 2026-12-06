@@ -49,52 +49,6 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     XCTAssertNil(harness.runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-browser-invalid"))
   }
 
-  func testLoadedFilePreviewMetadataWritesDurableSessionPayloadWithoutUnrelatedAction() async throws
-  {
-    let directory = FileManager.default.temporaryDirectory
-      .appendingPathComponent("ibudo-session-preview-\(UUID().uuidString)", isDirectory: true)
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: directory) }
-
-    let fileURL = directory.appendingPathComponent("durable-preview.txt")
-
-    let savedRows = try Self.multiWorkspaceRowsWithFilePreview(fileURL: fileURL)
-    let harness = try Self.harness(
-      restoreOnStartup: .lastSession,
-      savedRows: savedRows,
-      localFilePreviewLoader: { request in
-        FilePreviewRuntimeLoadResult(
-          request: request,
-          resolution: .text(.complete),
-          metadata: FilePreviewPersistedMetadata(
-            displayName: "durable-preview.txt",
-            detectedType: .text
-          ),
-          content: .text(LocalFilePreviewTextContent(text: "Preview", totalByteCount: 7))
-        )
-      }
-    )
-
-    await harness.runtime.reconcileFilePreviewRuntimes()
-    harness.scheduler.runScheduled()
-
-    XCTAssertTrue(
-      harness.traceLines.records(named: "storage.session.write").contains {
-        $0.contains(#""reason":"file_preview.metadata""#)
-      }
-    )
-    let rows = try harness.sessionStore.currentSessionRows()
-    let previewPayload = try XCTUnwrap(
-      rows.paneTabs.first { $0.id == "pane-preview" }?.payload
-    )
-    let payload = try projectionDecoder().decode(
-      SessionPanePayloadV1.self,
-      from: Data(previewPayload.utf8)
-    )
-    XCTAssertEqual(payload.filePreviewContext?.metadata?.detectedType, .text)
-    XCTAssertEqual(payload.filePreviewContext?.metadata?.displayName, "durable-preview.txt")
-  }
-
   func testRestoredSSHLaunchFailureRecordsSSHActivityWithoutRawArgv() throws {
     let savedRows = try Self.multiWorkspaceRowsWithSSHTerminal()
     let harness = try Self.harness(

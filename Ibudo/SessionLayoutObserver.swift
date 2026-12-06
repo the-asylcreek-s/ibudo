@@ -219,6 +219,7 @@ extension IbudoRuntime {
     refreshSSHProfilePaneProjection()
     reconcileBrowserRuntimes()
     scheduleDiffRuntimeReconcile()
+    scheduleFilePreviewRuntimeReconcile()
     scheduleFileTreeRuntimeReconcile()
     // An installed directory can move the focused terminal to another repository.
     scheduleGitFocusedRepoRuntimeReconcile()

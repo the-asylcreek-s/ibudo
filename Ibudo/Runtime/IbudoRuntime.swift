@@ -519,6 +519,7 @@ final class IbudoRuntime {
       refreshActionContext: terminalReference.refreshActionContext,
       dispatchObservedAction: terminalReference.dispatchObservedAction
     )
+    diffRuntimeCoordinator.sharedFields = SharedPaneFieldSender { [weak self] in self?.sessionCommands }
     terminalReference.bind(to: self)
     workspacePaneRuntimeCoordinator.onSelectedWorkspaceChanged = { [weak self] in
       self?.focusSelectedLocalWorkspacePane()
