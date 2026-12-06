@@ -77,6 +77,10 @@ var sessionCommands = map[string]sessionCommand{
 	"pane.clear_title": {run: paneClearTitle},
 	"pane.create":      {run: paneCreate, readsTerminals: true},
 	"link.open":        {prepare: linkOpenPrepare, run: linkOpen, readsTerminals: true},
+	"tab.rename":       {run: tabRename},
+	"tab.clear_title":  {run: tabClearTitle},
+	"tab.reorder":      {run: tabReorder},
+	"workspace.rename": {run: workspaceRename},
 }
 
 const (
@@ -386,22 +390,26 @@ func writePaneTitle(ctx context.Context, tx *sql.Tx, pane sessionPaneTab, title 
 
 var errPanePayloadNotObject = errors.New("pane payload is not a JSON object")
 
-// setTitleOverride edits the top-level titleOverride key and keeps every other
-// value's bytes. Go sorts keys by bytes, as Swift's sorted-keys encoders do for
-// the pane payload's camelCase keys.
 func setTitleOverride(payload string, title *string) (string, error) {
+	return setPayloadField(payload, "titleOverride", title)
+}
+
+// setPayloadField edits one top-level string key and keeps every other value's
+// bytes. A nil value removes the key. Go sorts keys by bytes, as Swift's
+// sorted-keys encoders do for camelCase keys.
+func setPayloadField(payload, key string, value *string) (string, error) {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal([]byte(payload), &fields) != nil || fields == nil {
 		return "", errPanePayloadNotObject
 	}
-	if title == nil {
-		delete(fields, "titleOverride")
+	if value == nil {
+		delete(fields, key)
 	} else {
-		encoded, err := encodeJSON(*title)
+		encoded, err := encodeJSON(*value)
 		if err != nil {
 			return "", err
 		}
-		fields["titleOverride"] = encoded
+		fields[key] = encoded
 	}
 	encoded, err := encodeJSON(fields)
 	return string(encoded), err
