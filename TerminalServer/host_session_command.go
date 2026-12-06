@@ -217,6 +217,12 @@ func runPrepare(ctx context.Context, h *hostServices, prepare sessionPrepareFunc
 	}
 	done := make(chan outcome, 1)
 	go func() {
+		defer func() {
+			if p := recover(); p != nil {
+				logHandlerPanic("session command prepare", p)
+				done <- outcome{nil, sessionRefusal("internal_error")}
+			}
+		}()
 		prepared, err := prepare(ctx, h, arguments)
 		done <- outcome{prepared, err}
 	}()

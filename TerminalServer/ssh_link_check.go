@@ -106,6 +106,12 @@ type sshResolution struct {
 func startSSHResolve(ctx context.Context, files sshFileRequester, path, sessionRoot string) <-chan sshResolution {
 	result := make(chan sshResolution, 1)
 	go func() {
+		defer func() {
+			if p := recover(); p != nil {
+				logHandlerPanic("ssh link resolve", p)
+				result <- sshResolution{err: errors.New("resolve panicked")}
+			}
+		}()
 		body, code, err := sshFSRequest(ctx, files, "fs.resolve", sessionRoot, path)
 		r := sshResolution{code: code, err: err}
 		if err == nil && code == "" {

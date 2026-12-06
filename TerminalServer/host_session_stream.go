@@ -257,7 +257,15 @@ func (st *sessionStream) dispatch(ctx context.Context, req hostRequest) {
 		resp = failedResponse(resp, req.ID, "invalid_request", "Already subscribed.", "")
 	case "session.command":
 		if hasPrepare(req.Payload) {
-			go st.command(ctx, req)
+			go func() {
+				defer func() {
+					if p := recover(); p != nil {
+						logHandlerPanic("session command", p)
+						st.conn.Close() // as a panic on the reader ends the connection
+					}
+				}()
+				st.command(ctx, req)
+			}()
 		} else {
 			st.command(ctx, req)
 		}

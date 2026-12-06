@@ -765,6 +765,15 @@ func (t *terminal) scheduleResize(pending *pendingResize) {
 // Tests keep panics fatal so they are not hidden.
 var recoverHandlerPanics = !testing.Testing()
 
+// logHandlerPanic takes a value recovered on a goroutine a handler started,
+// which the handler's own guard cannot see.
+func logHandlerPanic(what string, p any) {
+	if !recoverHandlerPanics {
+		panic(p)
+	}
+	log.Printf("%s panic: %v\n%s", what, p, debug.Stack())
+}
+
 const maxOutputFrameBytes = 64 << 10
 
 // Drain only output already queued. Return the first event that cannot join
@@ -861,10 +870,7 @@ func (v *viewer) writeEvents(done <-chan struct{}) {
 func (s *server) handle(conn net.Conn) {
 	defer func() {
 		if p := recover(); p != nil {
-			if !recoverHandlerPanics {
-				panic(p)
-			}
-			log.Printf("connection handler panic: %v\n%s", p, debug.Stack())
+			logHandlerPanic("connection handler", p)
 		}
 	}()
 	s.mu.Lock()
