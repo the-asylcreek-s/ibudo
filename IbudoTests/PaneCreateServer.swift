@@ -1,0 +1,213 @@
+import Foundation
+import IbudoCommands
+import IbudoCore
+import IbudoPaneRuntime
+import ObjectiveC
+import XCTest
+
+@testable import IbudoAppShell
+@testable import IbudoServices
+
+/// Stands in for the server's `pane.create` on a real `ServerSessionCommands`: it records each
+/// command, and answers like the server does. A created preview is put into `store`, as the stream's
+/// batch would; a file the tab already shows is reused. It writes no layout of its own.
+@MainActor
+final class PaneCreateServer {
+  struct Command: Equatable {
+    let tabID: String
+    let sourcePaneID: String
+    let placement: String
+    let kind: String
+    let path: String
+    let rootPath: String?
+    let sshPaneID: String?
+  }
+
+  let commands = ServerSessionCommands()
+  private(set) var received: [Command] = []
+  /// Refuses every command with this code.
+  var refusal: String?
+  /// False answers without adding the pane, as a stream that is slow to deliver it.
+  var deliversPane = true
+  private let store: @MainActor () -> WorkspaceStore?
+  private let surface: @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
+  private let arrived: @MainActor () -> Void
+  private let routes = ServiceRoutes()
+  private var created = 0
+
+  /// `surface` names the tab's layout view, when the test hosts one: the stream's batch updates it
+  /// along with the store. `arrived` is what the app does when a batch inserts a pane.
+  init(
+    store: @escaping @MainActor () -> WorkspaceStore?,
+    surface: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface? = { _ in nil },
+    arrived: @escaping @MainActor () -> Void = {}
+  ) {
+    self.store = store
+    self.surface = surface
+    self.arrived = arrived
+    let connection = Connection { [weak self] frame in
+      Task { @MainActor in self?.handle(frame) }
+    }
+    _ = commands.attach(
+      connection, routes: routes, identity: ServerIdentity(serverID: "owner", epoch: "e1"))
+  }
+
+  private final class Connection: ServerSessionConnection {
+    let frames = AsyncThrowingStream<Data, Error> { _ in }
+    private let onSend: @Sendable (Data) -> Void
+    init(_ onSend: @escaping @Sendable (Data) -> Void) { self.onSend = onSend }
+    func send(_ frame: Data) throws { onSend(frame) }
+    func close() {}
+  }
+
+  private func handle(_ frame: Data) {
+    guard let object = try? JSONSerialization.jsonObject(with: frame) as? [String: Any],
+      let service = object["service"] as? [String: Any], let id = service["id"] as? String,
+      let payload = service["payload"] as? [String: Any],
+      let commandID = payload["commandId"] as? String,
+      payload["operation"] as? String == "pane.create",
+      let arguments = payload["arguments"] as? [String: Any],
+      let location = arguments["location"] as? [String: Any]
+    else { return }
+    let command = Command(
+      tabID: arguments["workspaceTabID"] as? String ?? "",
+      sourcePaneID: arguments["sourcePaneID"] as? String ?? "",
+      placement: arguments["placement"] as? String ?? "", kind: arguments["kind"] as? String ?? "",
+      path: location["path"] as? String ?? "", rootPath: location["rootPath"] as? String,
+      sshPaneID: location["sshPaneID"] as? String)
+    received.append(command)
+    let reply: [String: Any]
+    if let refusal {
+      reply = ["error": ["code": refusal, "message": "refused"]]
+    } else if let outcome = create(command, sourceName: location["sourceName"] as? String) {
+      if outcome.outcome == "created" { arrived() }
+      reply = [
+        "result": [
+          "commandId": commandID, "sequence": received.count,
+          "created": ["paneID": outcome.paneID, "slotID": "slot", "outcome": outcome.outcome],
+        ]
+      ]
+    } else {
+      reply = ["error": ["code": "invalid_location", "message": "refused"]]
+    }
+    if let data = try? JSONSerialization.data(withJSONObject: ["service": reply]) {
+      _ = routes.deliver(id, data)
+    }
+  }
+
+  private func create(_ command: Command, sourceName: String?) -> (paneID: String, outcome: String)? {
+    guard let owner = store()?.workspace(containingTabID: WorkspaceTabID(command.tabID)),
+      let tab = owner.tabStore.tabs.first(where: { $0.id.rawValue == command.tabID })
+    else { return nil }
+    let location: FilePreviewLocation
+    if let sshPaneID = command.sshPaneID {
+      guard
+        let launch = tab.paneContents.first(where: { $0.id.rawValue == sshPaneID })?
+          .sshTerminalContext?.launchIdentity,
+        let remote = try? RemoteFileLocation(
+          sourcePaneContentID: PaneContentID(sshPaneID), launchIdentity: launch,
+          rootPath: command.rootPath ?? "", path: command.path, sourceName: sourceName)
+      else { return nil }
+      location = .remote(remote)
+    } else {
+      guard let local = try? LocalFileLocation(path: command.path, rootPath: command.rootPath)
+      else { return nil }
+      location = .local(local)
+    }
+    if let existing = tab.paneContents.first(where: {
+      $0.kind == .filePreview && $0.filePreviewContext?.location.matchesSameFile(location) == true
+    }) {
+      return (existing.id.rawValue, "reused")
+    }
+    if deliversPane {
+      let context = FilePreviewPaneContext(location: location)
+      let source = PaneContentID(command.sourcePaneID)
+      if let surface = surface(tab.id),
+        let pane = owner.tabStore.reserveLocalFilePreviewPaneContent(context: context, in: tab.id)
+      {
+        guard
+          case .succeeded = surface.performAppendPaneContent(pane, inSplitContaining: source)
+        else { return nil }
+        return (pane.id.rawValue, "created")
+      }
+      guard
+        case .created(let paneID) = owner.tabStore.createOrFocusLocalFilePreviewPane(
+          context: FilePreviewPaneContext(location: location), in: tab.id,
+          inSplitContaining: PaneContentID(command.sourcePaneID))
+      else { return nil }
+      return (paneID.rawValue, "created")
+    }
+    created += 1
+    return ("undelivered-\(created)", "created")
+  }
+}
+
+private nonisolated(unsafe) var paneCreateServerKey: UInt8 = 0
+
+@MainActor
+extension IbudoRuntime {
+  /// Stands in for the server a test runtime has none of. The previews opened through the runtime
+  /// are made by it.
+  var paneCreateServer: PaneCreateServer {
+    if let server = objc_getAssociatedObject(self, &paneCreateServerKey) as? PaneCreateServer {
+      return server
+    }
+    let server = PaneCreateServer(
+      store: { [weak self] in self?.workspaceStore },
+      surface: { [weak self] in self?.bonsplitWorkspaceTabSurfaceRegistry.surface(for: $0) },
+      arrived: { [weak self] in self?.scheduleFileTreeRuntimeReconcile() })
+    sessionCommandsForTesting = server.commands
+    objc_setAssociatedObject(self, &paneCreateServerKey, server, .OBJC_ASSOCIATION_RETAIN)
+    return server
+  }
+
+  /// Dispatches the action and returns once the preview pane is in the store.
+  func dispatchPreviewOpen(
+    _ request: ActionRequest, context: ActionContextSnapshot
+  ) async throws -> ActionDispatchResult {
+    _ = paneCreateServer
+    return try await actionDispatcher.dispatchAsync(request, context: context)
+  }
+}
+
+/// Polls until a pane the stand-in server made has reached the store.
+@MainActor
+func waitForPaneArrival(
+  file: StaticString = #filePath, line: UInt = #line, _ arrived: @MainActor () -> Bool
+) async throws {
+  for _ in 0..<300 {
+    if arrived() { return }
+    try await Task.sleep(for: .milliseconds(10))
+  }
+  XCTFail("the pane did not arrive", file: file, line: line)
+}
+
+@MainActor
+extension ForwardedWorkspaceGraph {
+  /// Stands in for the owner's `pane.create` on a graph whose owner fixture has no stream. The
+  /// caller keeps the server alive.
+  func standInPaneCreateServer() -> PaneCreateServer {
+    let server = PaneCreateServer(
+      store: { [weak self] in self?.workspaceStore },
+      surface: { [weak self] in self?.surfaceRegistry.surface(for: $0) })
+    sessionWriter.sessionCommands = server.commands
+    return server
+  }
+}
+
+/// Waits for the selected tab to show a preview, of this file when `location` is given, and returns it.
+@MainActor
+func openedPreview(
+  in tabs: WorkspaceTabStore, location: RemoteFileLocation? = nil, file: StaticString = #filePath,
+  line: UInt = #line
+) async throws -> PaneContentRecord {
+  var preview: PaneContentRecord?
+  try await waitForPaneArrival(file: file, line: line) {
+    preview = tabs.selectedTab?.paneContents.first { pane in
+      pane.kind == .filePreview
+        && (location.map { pane.filePreviewContext?.location == .remote($0) } ?? true)
+    }
+    return preview != nil
+  }
+  return try XCTUnwrap(preview, file: file, line: line)
+}

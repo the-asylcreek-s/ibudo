@@ -27,7 +27,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
       workspaceTabIDGenerator: .deterministic(prefix: "tab")
     )
 
-    let result = runtime.actionDispatcher.dispatch(
+    let result = try await runtime.dispatchPreviewOpen(
       ActionRequest(id: "file_preview.open", payload: ["path": .string(fileURL.path)]),
       context: runtime.currentActionContext()
     )
@@ -36,9 +36,9 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     await runtime.reconcileFilePreviewRuntimes()
     let pane = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.paneContents.last)
     XCTAssertEqual(pane.kind, .filePreview)
-    XCTAssertEqual(
-      runtime.filePreviewRuntimeStore.model(for: pane.id)?.state.resolution?.detectedType, .text)
-    XCTAssertTrue(lines.lines.contains { $0.contains("file.preview.open") })
+    try await waitForPaneArrival {
+      runtime.filePreviewRuntimeStore.model(for: pane.id)?.state.resolution?.detectedType == .text
+    }
   }
 
   func testRefreshPreviewWritesUpdatedMetadataToDurableSessionPayload() async throws {
@@ -59,17 +59,22 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
       workspaceTabIDGenerator: .deterministic(prefix: "tab")
     )
 
-    let openResult = runtime.actionDispatcher.dispatch(
+    let openResult = try await runtime.dispatchPreviewOpen(
       ActionRequest(id: "file_preview.open", payload: ["path": .string(fileURL.path)]),
       context: runtime.currentActionContext()
     )
     XCTAssertEqual(openResult, .succeeded(ActionDispatchReceipt(actionID: "file_preview.open")))
     await runtime.reconcileFilePreviewRuntimes()
-    scheduler.runScheduled()
-
     let pane = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview }
     )
+    let loadedText = await waitUntilPreviewDetectedType(
+      runtime: runtime, paneID: pane.id, detectedType: .text)
+    XCTAssertTrue(loadedText)
+    // The stand-in server writes no layout; this write stands for the row the real server makes.
+    _ = await runtime.sessionPersistenceCoordinator?.writeNowAndWait(reason: "test_preview")
+    scheduler.runScheduled()
+
     XCTAssertEqual(
       try persistedPreviewPayload(database: database, paneID: pane.id)
         .filePreviewContext?.metadata?.detectedType,
@@ -420,7 +425,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     )
     _ = try XCTUnwrap(projection.selectedBonsplitSurface())
 
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchPreviewOpen(
       ActionRequest(id: "file_preview.open", payload: ["path": .string(fileURL.path)]),
       context: runtime.currentActionContext()
     )
@@ -500,7 +505,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
       workspaceTabIDGenerator: .deterministic(prefix: "tab")
     )
 
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchPreviewOpen(
       ActionRequest(id: "file_preview.open", payload: ["path": .string(fileURL.path)]),
       context: runtime.currentActionContext()
     )
@@ -538,7 +543,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     _ = runtime.createWorkspace(name: "Feature")
     let workspaceID = runtime.workspaceStore.selectedWorkspaceID
 
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchPreviewOpen(
       ActionRequest(id: "file_preview.open", payload: ["path": .string(fileURL.path)]),
       context: runtime.currentActionContext()
     )
@@ -558,7 +563,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     XCTAssertTrue(previewModel.isClosed)
   }
 
-  func testOpenExistingPreviewFocusesWithoutDuplicatingAndTracesFocus() async throws {
+  func testOpenExistingPreviewFocusesWithoutDuplicating() async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let fileURL = directory.appendingPathComponent("existing.txt")
@@ -573,19 +578,23 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     )
     let request = ActionRequest(id: "file_preview.open", payload: ["path": .string(fileURL.path)])
 
-    _ = runtime.actionDispatcher.dispatch(request, context: runtime.currentActionContext())
+    _ = try await runtime.dispatchPreviewOpen(request, context: runtime.currentActionContext())
     await runtime.reconcileFilePreviewRuntimes()
+    let preview = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview })
     _ = runtime.actionDispatcher.dispatch(
       ActionRequest(id: "pane.focus", payload: ["pane_id": .string("pane-1")]),
       context: runtime.currentActionContext()
     )
-    let result = runtime.actionDispatcher.dispatch(request, context: runtime.currentActionContext())
+    let result = try await runtime.dispatchPreviewOpen(
+      request, context: runtime.currentActionContext())
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "file_preview.open")))
     XCTAssertEqual(
       runtime.workspaceTabStore.selectedTab?.paneContents.filter { $0.kind == .filePreview }.count,
       1)
-    XCTAssertTrue(lines.lines.contains { $0.contains("file.preview.focus_existing") })
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, preview.id)
+    XCTAssertEqual(runtime.paneCreateServer.received.count, 2)
   }
 
   func testFileTreeOpenPreviewRequiresActiveFilesPanelAndCreatesNoPane() throws {
@@ -613,7 +622,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
       0)
   }
 
-  func testTerminalFocusAfterPreviewOpenDoesNotRetargetPreviewContext() throws {
+  func testTerminalFocusAfterPreviewOpenDoesNotRetargetPreviewContext() async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let first = directory.appendingPathComponent("first.txt")
@@ -626,7 +635,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
       copyToPasteboard: { _ in }
     )
 
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchPreviewOpen(
       ActionRequest(id: "file_preview.open", payload: ["path": .string(first.path)]),
       context: runtime.currentActionContext()
     )

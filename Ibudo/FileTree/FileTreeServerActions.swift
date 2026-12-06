@@ -6,8 +6,9 @@ import IbudoServices
 extension FileTreeRuntimeStore {
   /// Commands are synchronous at the router boundary. Host validation completes
   /// before executing the action, using the same root generation that dispatched it.
-  /// `followsLinkedFiles`: the owner's stat refuses a link whose target is outside the root, so an
-  /// open on this Mac's own owner asks for the target's metadata from the target's own folder.
+  /// `followsLinkedFiles`: the owner's stat refuses a link whose target is outside the root, so the
+  /// open asks the owner where the link leads and for the target's metadata from its own folder.
+  /// This Mac's own owner and a viewer's owner answer the same way.
   func performServerAction(
     _ target: FileTreeActionTarget, context: ActionContextSnapshot, followsLinkedFiles: Bool = false,
     action: @escaping @MainActor () -> FileTreeActionResult
@@ -27,20 +28,25 @@ extension FileTreeRuntimeStore {
       do {
         let owner = try await service.identity()
         let metadata: ServerFilesService.Metadata
+        var linkTarget: (path: String, root: String)?
         do {
           metadata = try await service.stat(root: root.rootPath, path: path, identity: owner)
         } catch ServerServiceError.remote("invalid_path", let message)
-          where followsLinkedFiles && !self.isForwarded
+          where followsLinkedFiles
         {
           let linked = try await service.resolve(path: path, identity: owner)
           guard linked.kind != "directory" else { throw ServerServiceError.remote(code: "invalid_path", message: message) }
-          metadata = try await service.stat(
-            root: FilePreviewSymlinkTarget.containingFolder(of: linked.path), path: linked.path,
-            identity: owner)
+          let folder = FilePreviewSymlinkTarget.containingFolder(of: linked.path)
+          metadata = try await service.stat(root: folder, path: linked.path, identity: owner)
+          linkTarget = (linked.path, folder)
         }
         guard self.model(for: tabID) === model, model.state.rootContext == root else { return }
         serverActionMetadata = metadata
-        defer { serverActionMetadata = nil }
+        serverActionLinkTarget = linkTarget
+        defer {
+          serverActionMetadata = nil
+          serverActionLinkTarget = nil
+        }
         _ = action()
       } catch {
         guard self.model(for: tabID) === model, model.state.rootContext == root else { return }

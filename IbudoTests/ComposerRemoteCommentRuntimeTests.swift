@@ -10,7 +10,7 @@ import XCTest
 @MainActor
 final class ComposerRemoteCommentRuntimeTests: XCTestCase {
   func testPreviewMutationsReopenAndGenerationInvalidationKeepCapturedDraft() async throws {
-    let fixture = try FilePreviewCommentRuntimeFixture()
+    let fixture = try await FilePreviewCommentRuntimeFixture()
     let runtime = fixture.runtime
     let store = runtime.workspaceTabStore
     let launch = SSHPaneLaunchIdentity.testProfile(address: "remote")
@@ -60,8 +60,13 @@ final class ComposerRemoteCommentRuntimeTests: XCTestCase {
       .init(workspaceID: $0.id, tabs: $0.tabStore.tabs)
     })
     XCTAssertTrue(runtime.composerCommentSourceIsAvailable(comment, tabID: fixture.tabID))
+    _ = runtime.paneCreateServer
     openWorkspaceTabComposerSourceComment(tabID: fixture.tabID, commentID: comment.id,
       runtime: runtime, projection: fixture.projection)
+    try await waitForPaneArrival {
+      store.selectedTab?.paneContents.contains { $0.filePreviewContext?.location == .remote(location) }
+        == true
+    }
     let reopened = try XCTUnwrap(store.selectedTab?.paneContents.first {
       $0.filePreviewContext?.location == .remote(location)
     })

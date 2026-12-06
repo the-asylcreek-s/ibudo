@@ -26,11 +26,19 @@ extension ServerSessionCommands {
       "link.open",
       arguments: LinkOpenArguments(
         workspaceTabID: tabID, sourcePaneID: sourcePaneID, text: text, cwd: cwd))
-    guard let paneID = reply.created["paneID"], let slotID = reply.created["slotID"],
-      let outcome = reply.created["outcome"], outcome == "created" || outcome == "reused"
-    else { throw ServerServiceError.invalidResponse }
+    let pane = try reply.createdPane()
     return LinkOpenResult(
-      paneID: paneID, slotID: slotID, reused: outcome == "reused",
+      paneID: pane.paneID, slotID: pane.slotID, reused: pane.reused,
       line: reply.created["line"].flatMap { Int($0) })
+  }
+}
+
+extension SessionCommandReply {
+  /// The pane a command created, or reused.
+  func createdPane() throws -> (paneID: String, slotID: String, reused: Bool) {
+    guard let paneID = created["paneID"], let slotID = created["slotID"],
+      let outcome = created["outcome"], outcome == "created" || outcome == "reused"
+    else { throw ServerServiceError.invalidResponse }
+    return (paneID, slotID, outcome == "reused")
   }
 }

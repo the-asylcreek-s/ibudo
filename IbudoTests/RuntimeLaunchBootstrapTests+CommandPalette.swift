@@ -314,6 +314,7 @@ extension RuntimeLaunchBootstrapTests {
       runtimeTraceRecorder: Self.testTraceRecorder(),
       copyToPasteboard: { _ in }
     )
+    _ = runtime.paneCreateServer
     let context = runtime.currentActionContext()
     let workspaceID = try XCTUnwrap(context.workspace?.id)
     let workspaceTabID = try XCTUnwrap(context.workspaceTab?.id)
@@ -355,17 +356,14 @@ extension RuntimeLaunchBootstrapTests {
 
     runtime.commandPaletteController.runSelected()
 
+    let previewPane = try await openedPreview(in: runtime.workspaceTabStore)
+    try await waitForPaneArrival {
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID == previewPane.id
+    }
     await runtime.waitForPendingCommandUsageWrites()
     XCTAssertEqual(try runtime.commandUsageStore.usageEntry(actionID: row.usageID)?.useCount, 1)
 
-    let previewPane = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview }
-    )
     XCTAssertEqual(previewPane.filePreviewContext?.location.path, fileURL.path)
-    XCTAssertEqual(
-      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID,
-      previewPane.id
-    )
     XCTAssertNil(runtime.currentActionContext().keyboardOwnerPane)
     XCTAssertNil(try runtime.commandUsageStore.usageEntry(actionID: "file_preview.open"))
 

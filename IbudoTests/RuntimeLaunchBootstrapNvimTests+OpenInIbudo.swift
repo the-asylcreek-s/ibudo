@@ -8,7 +8,7 @@ import IbudoStorage
 import XCTest
 
 extension RuntimeLaunchBootstrapNvimTests {
-  func testOpenFileInIbudoDispatchesPreviewForCurrentBufferSelectedAndExplicitPaths() throws {
+  func testOpenFileInIbudoDispatchesPreviewForCurrentBufferSelectedAndExplicitPaths() async throws {
     let directory = try runtimeTemporaryDirectory()
     let currentFile = directory.appendingPathComponent("current.swift")
     let bufferFile = directory.appendingPathComponent("buffer.swift")
@@ -54,13 +54,13 @@ extension RuntimeLaunchBootstrapNvimTests {
       observedActions.map(\.id), ["file_preview.open", "file_preview.open", "file_preview.open"])
     XCTAssertEqual(
       Self.observedPaths(observedActions), [currentFile.path, bufferFile.path, explicitFile.path])
-    XCTAssertEqual(
-      runtime.workspaceTabStore.selectedTab?.paneContents.filter { $0.kind == .filePreview }.count,
-      3
-    )
+    try await waitForPaneArrival {
+      runtime.workspaceTabStore.selectedTab?.paneContents.filter { $0.kind == .filePreview }.count
+        == 3
+    }
   }
 
-  func testOpenFileInIbudoUsesTheRegisteredPaneSplitAfterFocusMoves() throws {
+  func testOpenFileInIbudoUsesTheRegisteredPaneSplitAfterFocusMoves() async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let url = directory.appendingPathComponent("from-nvim.swift")
@@ -81,18 +81,25 @@ extension RuntimeLaunchBootstrapNvimTests {
     registerProvider(runtime: runtime, paneID: source, directory: directory)
     let nvimContext = runtime.currentActionContextSnapshot()
     _ = store.selectPaneContent(left, in: initial.id)
+    _ = runtime.paneCreateServer
 
     let result = runtime.actionDispatcher.dispatch(
       ActionRequest(id: "tool.nvim.open_file_in_ibudo", payload: ["path": .string(url.path)]),
       context: nvimContext)
     guard case .succeeded = result else { return XCTFail("Could not open nvim preview") }
+    try await waitForPaneArrival {
+      store.selectedTab?.paneContents.contains { $0.kind == .filePreview } == true
+    }
+    // The command names the nvim pane, not the pane the keyboard is on.
+    XCTAssertEqual(runtime.paneCreateServer.received.map(\.sourcePaneID), [source.rawValue])
+    XCTAssertEqual(runtime.paneCreateServer.received.map(\.placement), ["sameSlot"])
     let tab = try XCTUnwrap(store.selectedTab)
     let preview = try XCTUnwrap(tab.paneContents.first { $0.kind == .filePreview })
     XCTAssertEqual(
       tab.layoutState.slotRecords.first { $0.id == "right" }?.contentIDs, [source, preview.id])
   }
 
-  func testOpenFileInIbudoNormalizesAndFocusesExistingPreviewWithoutDuplicate() throws {
+  func testOpenFileInIbudoNormalizesAndFocusesExistingPreviewWithoutDuplicate() async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let requestedFile = directory.appendingPathComponent("nested/../repeat.swift")
@@ -107,11 +114,18 @@ extension RuntimeLaunchBootstrapNvimTests {
     registerProvider(runtime: runtime, paneID: paneID, directory: directory)
 
     let first = openFileInIbudo(runtime, path: requestedFile.path, sourceLabel: "path_under_cursor")
+    try await waitForPaneArrival {
+      runtime.workspaceTabStore.selectedTab?.paneContents.contains { $0.kind == .filePreview } == true
+    }
     let previewPane = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview }
     )
     let second = openFileInIbudo(
       runtime, path: normalizedFile.path, sourceLabel: "path_under_cursor")
+    try await waitForPaneArrival {
+      runtime.paneCreateServer.received.count == 2
+        && runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID == previewPane.id
+    }
 
     XCTAssertEqual(
       first, .succeeded(ActionDispatchReceipt(actionID: "tool.nvim.open_file_in_ibudo")))
@@ -127,7 +141,7 @@ extension RuntimeLaunchBootstrapNvimTests {
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, previewPane.id)
   }
 
-  func testOpenFileInIbudoPropagatesUnavailablePreviewRuntimeWithoutMutation() throws {
+  func testOpenFileInIbudoPropagatesAMissingSessionStreamWithoutMutation() throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let fileURL = directory.appendingPathComponent("unavailable.swift")
@@ -139,18 +153,19 @@ extension RuntimeLaunchBootstrapNvimTests {
     let paneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     registerProvider(runtime: runtime, paneID: paneID, directory: directory)
-    try registerRejectedPreviewSurface(runtime)
     let stateBefore = Self.state(runtime)
 
-    let result = openFileInIbudo(runtime, path: fileURL.path)
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "tool.nvim.open_file_in_ibudo", payload: ["path": .string(fileURL.path)]),
+      context: runtime.currentActionContext())
 
-    Self.expectUnavailable(result, code: "pane_operation_rejected")
+    Self.expectUnavailable(result, code: "session_stream_unavailable")
     XCTAssertEqual(observedActions.map(\.id), ["file_preview.open"])
     XCTAssertEqual(Self.observedPaths(observedActions), [fileURL.path])
     XCTAssertEqual(Self.state(runtime), stateBefore)
   }
 
-  func testOpenFileInIbudoTargetsAddressedNonSelectedWorkspaceTab() throws {
+  func testOpenFileInIbudoTargetsAddressedNonSelectedWorkspaceTab() async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let fileURL = directory.appendingPathComponent("addressed.swift")
@@ -173,6 +188,7 @@ extension RuntimeLaunchBootstrapNvimTests {
       appBootID: runtime.localControlRuntimeIdentity.appBootID,
       contextGeneration: runtime.localControlRuntimeIdentity.contextGeneration
     )
+    _ = runtime.paneCreateServer
     let bridge = LocalControlDispatchBridge(
       resolver: LocalControlTargetResolver(
         workspaceStore: runtime.workspaceStore,
@@ -192,6 +208,11 @@ extension RuntimeLaunchBootstrapNvimTests {
     )
 
     XCTAssertTrue(response.ok)
+    try await waitForPaneArrival {
+      runtime.workspaceTabStore.tabs.first { $0.id == addressedTabID }?.paneContents.contains {
+        $0.kind == .filePreview
+      } == true
+    }
     XCTAssertEqual(response.target?["workspace_tab"], "tab:\(addressedTabID.rawValue)")
     XCTAssertEqual(response.target?["pane"], "pane:\(addressedPaneID.rawValue)")
     XCTAssertEqual(runtime.workspaceTabStore.selectedTabID, selectedTabID)
@@ -361,6 +382,7 @@ extension RuntimeLaunchBootstrapNvimTests {
     path: String,
     sourceLabel: String? = nil
   ) -> ActionDispatchResult {
+    _ = runtime.paneCreateServer
     var payload: [String: ActionPayload] = ["path": .string(path)]
     if let sourceLabel {
       payload["source_label"] = .string(sourceLabel)
@@ -407,33 +429,6 @@ extension RuntimeLaunchBootstrapNvimTests {
     ]
     let data = try JSONSerialization.data(withJSONObject: envelope)
     return try XCTUnwrap(LocalControlRequest.decode(from: data).address)
-  }
-
-  private func registerRejectedPreviewSurface(_ runtime: IbudoRuntime) throws {
-    let tab = try XCTUnwrap(runtime.workspaceTabStore.selectedTab)
-    let surface = BonsplitWorkspaceTabSurface(
-      workspaceTabID: tab.id,
-      layoutState: tab.layoutState,
-      paneContents: tab.paneContents,
-      reservePane: { _ in
-        ReservedPanePlaceholder(
-          slotID: "slot-rejected",
-          paneContent: PaneContentRecord(
-            id: "pane-rejected",
-            displayIndex: 999,
-            kind: .filePreview,
-            fallbackTitle: "Rejected Preview"
-          )
-        )
-      },
-      applySnapshot: { _, _ in
-        .rejected("file_preview_runtime_unavailable")
-      },
-      focusPaneContent: { paneID in
-        .focused(paneID)
-      }
-    )
-    runtime.bonsplitWorkspaceTabSurfaceRegistry.register(surface, for: tab.id)
   }
 
 }

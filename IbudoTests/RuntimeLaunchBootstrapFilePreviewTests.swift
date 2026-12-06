@@ -189,6 +189,7 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
       }
     )
 
+    _ = runtime.paneCreateServer
     let result = runtime.actionDispatcher.dispatch(
       ActionRequest(id: "file_preview.choose_local_file"),
       context: runtime.currentActionContext()
@@ -202,6 +203,9 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
     )
     let dispatchedOpen = await waitUntil { observedActions == ["file_preview.open"] }
     XCTAssertTrue(dispatchedOpen)
+    try await waitForPaneArrival {
+      runtime.workspaceTabStore.selectedTab?.paneContents.contains { $0.kind == .filePreview } == true
+    }
     XCTAssertEqual(chooserInitialDirectory?.path, directory.path)
     XCTAssertEqual(observedActions, ["file_preview.open"])
     XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.paneContents.last?.kind, .filePreview)
@@ -237,6 +241,7 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
 
+    _ = runtime.paneCreateServer
     let chooseResult = runtime.actionDispatcher.dispatch(
       ActionRequest(id: "file_preview.choose_local_file"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
@@ -247,6 +252,9 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
     )
     let dispatchedOpen = await waitUntil { observedActions == ["file_preview.open"] }
     XCTAssertTrue(dispatchedOpen)
+    try await waitForPaneArrival {
+      runtime.workspaceTabStore.selectedTab?.paneContents.contains { $0.kind == .filePreview } == true
+    }
     let previewPane = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview }
     )
@@ -402,7 +410,7 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let terminalPaneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchPreviewOpen(
       ActionRequest(id: "file_preview.open", payload: ["path": .string(fileURL.path)]),
       context: runtime.currentActionContext()
     )

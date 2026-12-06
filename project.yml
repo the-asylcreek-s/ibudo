@@ -749,6 +749,8 @@ targets:
           - SessionStreamObserverTests.swift
           - SessionStreamObserverRevealTests.swift
           - SessionTitleOrderCommandTests.swift
+          - FilePreviewOpenTests.swift
+          - PaneCreateServer.swift
           - SessionPersistenceCoordinatorTests+PoliciesAndReset.swift
           - SessionPersistenceSQLiteInspectionTests.swift
           - SessionRestoreSQLiteInspectionTests.swift
@@ -1101,6 +1103,8 @@ targets:
       - IbudoTests/SessionStreamObserverTests.swift
       - IbudoTests/SessionStreamObserverRevealTests.swift
       - IbudoTests/SessionTitleOrderCommandTests.swift
+      - IbudoTests/FilePreviewOpenTests.swift
+      - IbudoTests/PaneCreateServer.swift
       - IbudoTests/SessionPersistenceCoordinatorTests+PoliciesAndReset.swift
       - IbudoTests/IbudoAppDispatchSupportSessionPersistenceTests.swift
       - IbudoTests/SSH09RuntimeIntegrationTests.swift

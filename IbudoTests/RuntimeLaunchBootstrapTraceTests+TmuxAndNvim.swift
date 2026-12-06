@@ -422,6 +422,7 @@ extension RuntimeLaunchBootstrapTraceTests {
       copyToPasteboard: { _ in },
       nvimRPCClient: fakeRPC
     )
+    _ = runtime.paneCreateServer
     let paneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     runtime.recordNvimTerminalContextProvider(

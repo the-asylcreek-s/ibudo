@@ -355,10 +355,17 @@ extension ForwardedFilesOwnershipTests {
       sourcePaneContentID: "nested-pane",
       launchIdentity: try XCTUnwrap(source.sshTerminalContext?.launchIdentity), rootPath: root,
       path: path)
+    _ = ownerRuntime.paneCreateServer
     let result = ToolOpenRuntime.$sourcePaneID.withValue("nested-pane") {
       ownerRuntime.openToolSSHPreview?(previewLocation, nil, ownerContext)
     }
     XCTAssertEqual(result, .succeeded)
+    try await waitForPaneArrival {
+      ownerRuntime.workspaceTabStore.selectedTab?.paneContents.contains {
+        $0.filePreviewContext?.location.path == path
+      } == true
+    }
+    // The stand-in server keeps no layout; this write stands for the one the real server makes.
     let wrote = await ownerRuntime.sessionPersistenceCoordinator?.writeNowAndWait(reason: "test_preview")
     XCTAssertEqual(wrote, true)
     let writes = await owner.session.submissions
@@ -503,10 +510,8 @@ extension ForwardedFilesOwnershipTests {
       graph.terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: pane.id)?.generation)
     XCTAssertEqual(graph.composerProjection(for: tab)?.unavailableSourceCommentIDs, [])
     XCTAssertEqual(graph.openComposerSourceComment(comment.id, tabID: tab), .updated)
-    let preview = try XCTUnwrap(
-      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first {
-        $0.filePreviewContext?.location == .remote(location)
-      })
+    let preview = try await openedPreview(
+      in: graph.workspaceStore.selectedTabStore, location: location)
     try await waitForFiles {
       guard case .text(let content) = graph.files.previews.model(for: preview.id)?.content else {
         return false
@@ -559,10 +564,8 @@ extension ForwardedFilesOwnershipTests {
     }
     await ssh.allowCapturedFileReads(root: root)
     XCTAssertEqual(graph.openComposerSourceComment(comment.id, tabID: tab), .updated)
-    let markdown = try XCTUnwrap(
-      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first {
-        $0.filePreviewContext?.location == .remote(location)
-      })
+    let markdown = try await openedPreview(
+      in: graph.workspaceStore.selectedTabStore, location: location)
     try await waitForFiles {
       graph.files.previews.model(for: markdown.id)?.hasLoadedContent == true
     }
@@ -664,8 +667,7 @@ extension ForwardedFilesOwnershipTests {
     let changesIdentity = try XCTUnwrap(git.diff.diffNativeActionIdentity(for: changes.id))
     let native = try XCTUnwrap(git.diff.nativeDiffSupport(identity: changesIdentity))
     XCTAssertNil(native.provider.performFileAction(native.context, "a.txt", .openPreview))
-    let preview = try XCTUnwrap(
-      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview })
+    let preview = try await openedPreview(in: graph.workspaceStore.selectedTabStore)
     XCTAssertEqual(preview.filePreviewContext?.location.remote?.path, "/repo/a.txt")
     try await waitForFiles {
       guard case .text(let content) = graph.files.previews.model(for: preview.id)?.content else { return false }

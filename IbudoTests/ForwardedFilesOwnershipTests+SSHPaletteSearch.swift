@@ -102,6 +102,7 @@ extension ForwardedFilesOwnershipTests {
       runtime.refreshedTerminalLikeContext(paneID: "nested-pane", tabID: tabID)?.remoteCWD == "/srv/next"
     }
     XCTAssertEqual(runtime.currentActionContextSnapshot().selectedPane?.id, diff.id)
+    _ = runtime.paneCreateServer
     return (ssh, runtime)
   }
 
@@ -128,8 +129,7 @@ extension ForwardedFilesOwnershipTests {
     // Open Preview from the diff's row; the preview pane is then the focused remote folder.
     palette.runSelected()
     await palette.waitForPendingDispatchForTesting()
-    let preview = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview })
+    let preview = try await openedPreview(in: runtime.workspaceTabStore)
     XCTAssertEqual(preview.filePreviewContext?.location.remote?.rootPath, "/repo")
     XCTAssertEqual(runtime.currentActionContextSnapshot().selectedPane?.id, preview.id)
 
@@ -263,8 +263,7 @@ extension ForwardedFilesOwnershipTests {
     await searchFiles("notes", in: palette, context: runtime.currentActionContextSnapshot())
     palette.runSelected()
     await palette.waitForPendingDispatchForTesting()
-    let previewID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview }?.id)
+    let previewID = try await openedPreview(in: runtime.workspaceTabStore).id
     let searchesBefore = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }.count
 
     await ssh.simulateClosedConnection()
