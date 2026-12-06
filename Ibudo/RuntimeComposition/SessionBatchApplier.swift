@@ -102,6 +102,11 @@ final class SessionBatchApplier {
   private func makePlan(_ delta: SessionRowDelta, rows: SessionRowMirror) throws(SnapshotNeeded)
     -> Plan
   {
+    // The store's own base workspace cannot be added to, only restored over.
+    let addsBase = delta.workspacesAdded.contains {
+      SessionRowMirror.normalized($0) == SessionRowMirror.baseID
+    }
+    guard !addsBase else { throw SnapshotNeeded(reason: .baseWorkspaceAdded) }
     var plan = Plan()
     var addedTabIDs = Set<String>()
     let workspaceOrder = rows.orderedWorkspaceIDs()

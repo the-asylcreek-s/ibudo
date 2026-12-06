@@ -70,6 +70,9 @@ public enum SessionSnapshotReason: Equatable, Sendable {
   case danglingRow(SessionRowKey)
   case emptyWorkspace(String)
   case baseWorkspaceMissing
+  /// The store always holds a base workspace of its own, so one arriving in a batch is installed
+  /// by the whole-session restore.
+  case baseWorkspaceAdded
   case undecodableTab(String)
   case undecodableWorkspace(String)
 }
@@ -183,7 +186,7 @@ public struct SessionRowMirror: Equatable, Sendable {
       .sorted { ($0.position, $0.id) < ($1.position, $1.id) }.map(\.id)
   }
 
-  fileprivate static let baseID = "base"
+  public static let baseID = "base"
 
   public func workspaceRow(_ workspaceID: String) -> SessionWorkspaceRow? {
     workspaces.values.first { Self.normalized($0.id) == Self.normalized(workspaceID) }
@@ -296,7 +299,10 @@ extension SessionRowDelta {
       return Set(before.orderedTabIDs(in: id)) != Set(after.orderedTabIDs(in: id))
     }
     tabsChanged = after.tabRowIDs.filter { id in
-      guard let old = before.tabRows(id), let new = after.tabRows(id) else { return true }
+      let old = before.tabRows(id)
+      let new = after.tabRows(id)
+      // A tab without its workspace has no rows on either side and is not in the store.
+      guard let old, let new else { return old != nil || new != nil }
       return !old.hasSameContent(as: new)
     }
     tabsRemoved = before.tabRowIDs.compactMap { id in

@@ -34,14 +34,15 @@ struct SessionRowMirrorSwiftPMTests {
   }
 
   /// base: t1 (p1), t2 (p2); w2: t3 (p3).
-  private func mirror(sequence: UInt64 = 10, extraPanes: [SessionPaneTabRow] = [])
-    -> SessionRowMirror
-  {
+  private func mirror(
+    sequence: UInt64 = 10, extraTabs: [SessionWorkspaceTabRow] = [],
+    extraPanes: [SessionPaneTabRow] = []
+  ) -> SessionRowMirror {
     SessionRowMirror(
       snapshot: SessionRowSnapshot(
         windows: [SessionWindowRow(id: "w", payload: "win", updatedAt: stamp)],
         workspaces: [workspace("base"), workspace("w2", position: 2)],
-        workspaceTabs: [tab("t1"), tab("t2", position: 2), tab("t3", in: "w2")],
+        workspaceTabs: [tab("t1"), tab("t2", position: 2), tab("t3", in: "w2")] + extraTabs,
         paneTabs: [pane("p1", in: "t1"), pane("p2", in: "t2"), pane("p3", in: "t3")] + extraPanes,
         layoutSnapshots: [layout("t1"), layout("t2"), layout("t3")], updatedAt: stamp),
       sequence: sequence, sessionRevision: "rev-\(sequence)")
@@ -157,6 +158,13 @@ struct SessionRowMirrorSwiftPMTests {
       mirror.apply(batch(12, panes: [pane("zz", in: "gone2"), pane("aa", in: "gone3")]))
         == .snapshotRequired(.danglingRow(SessionRowKey(table: .paneTabs, id: "aa"))))
     #expect(mirror == untouched)
+  }
+
+  @Test
+  func tabWithoutItsWorkspaceIsNotReportedAsChanged() throws {
+    var mirror = mirror(extraTabs: [tab("lost", in: "gone")])
+    let delta = try applied(mirror.apply(batch(panes: [pane("p1b", in: "t1", position: 2)])))
+    #expect(delta.tabsChanged == ["t1"])
   }
 
   @Test

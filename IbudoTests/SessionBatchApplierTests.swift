@@ -234,6 +234,26 @@ final class SessionBatchApplierTests: XCTestCase {
     XCTAssertEqual(viewer.selectedWorkspaceID, "base")
     XCTAssertTrue(result.changedWorkspaces.contains("ws-a"))
     XCTAssertTrue(result.changedWorkspaces.contains("ws-c"))
+    XCTAssertEqual(result.removedTabs, [WorkspaceTabID("tab-ws-a")])
+  }
+
+  func testBatchAddingTheBaseWorkspaceNeedsASnapshot() throws {
+    let full = try rows(of: makeStore(), at: start)
+    var seed = full
+    seed.workspaces = []
+    seed.workspaceTabs = []
+    seed.paneTabs = []
+    seed.layoutSnapshots = []
+
+    let viewer = makeStore()
+    let tabsBefore = viewer.workspaces.flatMap(\.tabStore.tabs)
+    let applier = applier(for: viewer, mirroring: seed)
+    let mirrorBefore = applier.mirror
+
+    guard case .snapshotRequired(.baseWorkspaceAdded) = applier.apply(batch(from: seed, to: full))
+    else { return XCTFail("a batch that adds the base workspace must ask for a snapshot") }
+    XCTAssertEqual(viewer.workspaces.flatMap(\.tabStore.tabs), tabsBefore)
+    XCTAssertEqual(applier.mirror, mirrorBefore)
   }
 
   func testReorderedTabsMatchWholeSessionRestore() throws {
