@@ -474,6 +474,8 @@ final class SessionPersistenceCoordinator {
 
   var acceptsStructuralActions: Bool { serverSessionPersistence?.acceptsStructuralActions ?? true }
 
+  var hasPendingDebouncedWrite: Bool { pendingDebouncedWrite != nil }
+
   var layoutUnsaved: Bool { serverSessionPersistence?.failed ?? false }
 
   var savedTerminalDirectories: [PaneContentID: String] {

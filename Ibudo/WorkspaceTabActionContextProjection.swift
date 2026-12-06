@@ -103,7 +103,8 @@ public final class BonsplitWorkspaceTabSurfaceRegistry {
   func installRestoredTabs(
     in workspaces: [WorkspaceRecord],
     previousTabStores: [WorkspaceTabID: WorkspaceTabStore],
-    activeTabID: WorkspaceTabID?
+    activeTabID: WorkspaceTabID?,
+    only: Set<WorkspaceTabID>? = nil
   ) {
     let tabs = Dictionary(uniqueKeysWithValues: workspaces.flatMap { workspace in
       workspace.tabStore.tabs.map { ($0.id, (tab: $0, store: workspace.tabStore)) }
@@ -116,6 +117,8 @@ public final class BonsplitWorkspaceTabSurfaceRegistry {
         continue
       }
       surface.setActive(id == activeTabID)
+      // A batch leaves the surfaces of the tabs it did not touch as they are.
+      if let only, !only.contains(id) { continue }
       surface.installRestoredTab(entry.tab)
       refreshNotificationBadges(on: surface)
     }
@@ -701,13 +704,15 @@ public final class WorkspaceTabActionContextProjection {
   func refreshAfterLayoutInstall(
     in workspaceStore: WorkspaceStore,
     previousTabStores: [WorkspaceTabID: WorkspaceTabStore],
-    isGraphActive: Bool
+    isGraphActive: Bool,
+    only: Set<WorkspaceTabID>? = nil
   ) {
     let tabStore = workspaceStore.selectedTabStore
     bonsplitSurfaceRegistry.installRestoredTabs(
       in: workspaceStore.workspaces,
       previousTabStores: previousTabStores,
-      activeTabID: isGraphActive ? tabStore.selectedTabID : nil
+      activeTabID: isGraphActive ? tabStore.selectedTabID : nil,
+      only: only
     )
     refreshModels(from: tabStore)
     refreshViewMenuAvailability()

@@ -1,6 +1,8 @@
 import IbudoCore
+import IbudoPaneRuntime
 import IbudoServices
 import IbudoStorage
+import IbudoTerminalRuntime
 
 @MainActor
 enum SessionLayoutObserver {
@@ -8,10 +10,18 @@ enum SessionLayoutObserver {
     _ read: ServerServiceResult<ServerSessionService.ReadResult>, after identity: ServerIdentity,
     lineage: ServerSessionService.Lineage, allowsEpochChange: Bool
   ) -> Bool {
-    if read.cursor.identity == identity { return read.value.lineage == lineage }
-    return allowsEpochChange && read.cursor.identity.serverID == identity.serverID
-      && read.value.lineage?.databaseGeneration == lineage.databaseGeneration
-      && read.value.lineage?.resetCounter == 0
+    accepts(
+      identity: read.cursor.identity, lineage: read.value.lineage, after: identity,
+      expected: lineage, allowsEpochChange: allowsEpochChange)
+  }
+
+  static func accepts(
+    identity: ServerIdentity, lineage: ServerSessionService.Lineage?, after current: ServerIdentity,
+    expected: ServerSessionService.Lineage, allowsEpochChange: Bool
+  ) -> Bool {
+    if identity == current { return lineage == expected }
+    return allowsEpochChange && identity.serverID == current.serverID
+      && lineage?.databaseGeneration == expected.databaseGeneration && lineage?.resetCounter == 0
   }
 
   static func start(
@@ -124,8 +134,14 @@ extension IbudoRuntime {
   func observeLocalSessionLayout(
     _ loaded: ServerServiceResult<ServerSessionService.ReadResult>,
     projection: WorkspaceTabActionContextProjection, defaultTerminalCWD: String,
-    isCurrent: @escaping @MainActor () -> Bool = { true }
+    isCurrent: @escaping @MainActor () -> Bool = { true },
+    streamSource: (@MainActor () -> SessionEventSource)? = nil
   ) {
+    if let persistence = sessionPersistenceCoordinator?.serverSessionPersistence {
+      persistence.streamBinding = localStreamBinding(
+        persistence: persistence, projection: projection, defaultTerminalCWD: defaultTerminalCWD,
+        streamSource: streamSource)
+    }
     sessionPersistenceCoordinator?.observeLayout(
       loaded: loaded, isCurrent: isCurrent,
       applyMetadata: { [weak self] in self?.terminalMetadataCoordinator.applyServerMetadata($0) },
@@ -137,22 +153,57 @@ extension IbudoRuntime {
           savedTerminalDirectories: sessionPersistenceCoordinator?.savedTerminalDirectories ?? [:],
           savedPaneTitles: sessionPersistenceCoordinator?.savedPaneTitles ?? [:],
           savedWorkspaceTabTitles: sessionPersistenceCoordinator?.savedWorkspaceTabTitles ?? [:])
-        for pane in installed.removedPanes {
-          removeTerminalContextProviders(for: pane.content.id)
-          releaseBrowserRuntime(for: pane.content.id)
-          releaseDiffRuntime(for: pane.content.id)
-        }
-        for pane in installed.insertedPanes {
-          terminalRuntimeBootstrap.prepareSyncedPane(pane.content, in: pane.tabID)
-        }
-        observeOwnerComposerTabs()
-        terminalMetadataCoordinator.retryPendingNotifications()
-        refreshSSHProfilePaneProjection()
-        reconcileBrowserRuntimes()
-        scheduleDiffRuntimeReconcile()
-        scheduleFileTreeRuntimeReconcile()
-        // An installed directory can move the focused terminal to another repository.
-        scheduleGitFocusedRepoRuntimeReconcile()
+        didChangePanes(removed: installed.removedPanes, inserted: installed.insertedPanes)
       })
+  }
+
+  private func localStreamBinding(
+    persistence: ServerSessionPersistence, projection: WorkspaceTabActionContextProjection,
+    defaultTerminalCWD: String, streamSource: (@MainActor () -> SessionEventSource)?
+  ) -> SessionStreamBinding {
+    let service = persistence.service
+    let connection = ServerConnection.local(localServer)
+    let identity = service.client.pinnedLocalOwnerIdentity ?? service.identity
+    let applier = SessionBatchApplier(
+      workspaceStore: workspaceStore,
+      planner: SessionRestorePlanner(
+        defaultTerminalCWD: defaultTerminalCWD, usesReportedCWDForRelaunch: false))
+    return SessionStreamBinding(
+      makeSource: streamSource ?? { SessionEventSource(connection.sessionStream(identity: identity)) },
+      applier: applier,
+      apply: { [weak self, weak projection] batch in
+        guard let self, let projection else { return .stale }
+        let isDisplayed = remoteServers.activeGraph == nil
+        let focused = selectedWorkspaceTabStore.selectedTab.flatMap { paneKeyboardOwner(in: $0.id) }
+        let outcome = AppShellRestorer.applyBatch(
+          batch, applier: applier, in: workspaceStore, projection: projection,
+          terminalRegistry: terminalRuntimeRegistry, isGraphActive: isDisplayed)
+        guard case .applied(let result) = outcome else { return outcome }
+        didChangePanes(removed: result.panes.removed, inserted: result.panes.inserted)
+        // Only a closed focused pane moves the keyboard; other remote changes must not steal it.
+        if isDisplayed, let focused, result.panes.removed.contains(where: { $0.content.id == focused }) {
+          focusSelectedLocalWorkspacePane()
+        }
+        return outcome
+      })
+  }
+
+  private func didChangePanes(removed: [SessionPane], inserted: [SessionPane]) {
+    for pane in removed {
+      removeTerminalContextProviders(for: pane.content.id)
+      releaseBrowserRuntime(for: pane.content.id)
+      releaseDiffRuntime(for: pane.content.id)
+    }
+    for pane in inserted {
+      terminalRuntimeBootstrap.prepareSyncedPane(pane.content, in: pane.tabID)
+    }
+    observeOwnerComposerTabs()
+    terminalMetadataCoordinator.retryPendingNotifications()
+    refreshSSHProfilePaneProjection()
+    reconcileBrowserRuntimes()
+    scheduleDiffRuntimeReconcile()
+    scheduleFileTreeRuntimeReconcile()
+    // An installed directory can move the focused terminal to another repository.
+    scheduleGitFocusedRepoRuntimeReconcile()
   }
 }

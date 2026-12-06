@@ -36,10 +36,7 @@ struct RuntimeLaunchWorkspaceStoreInputs {
 }
 
 struct InstalledSessionLayout {
-  struct Pane {
-    let tabID: WorkspaceTabID
-    let content: PaneContentRecord
-  }
+  typealias Pane = SessionPane
 
   let removedPanes: [Pane]
   let insertedPanes: [Pane]

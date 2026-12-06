@@ -58,6 +58,16 @@ final class ServerSessionPersistence {
   private var preparedOrdinaryIDs: Set<String> = []
   private var intendedRemovals: Set<String> = []
   var terminateUncommittedTerminal: (@MainActor (String) async throws -> Void)?
+  /// Set by the device before `observeLayout`. With it, and a server that streams, the layout is
+  /// followed through the session stream instead of by polling.
+  var streamBinding: SessionStreamBinding?
+  /// Bumped by every whole-layout install. A stream that did not make the install holds batches
+  /// older than the store.
+  private(set) var layoutInstallCount = 0
+  private var streamSyncedInstallCount = 0
+  private var tracksOwnRevisions = false
+  /// Revisions this app's `replace` produced whose batches have not arrived yet.
+  private var ownRevisions: Set<String> = []
   private var pending: Write?
   private var worker: Task<Void, Never>?
   private var observation: Task<Void, Never>?
@@ -104,6 +114,10 @@ final class ServerSessionPersistence {
   private(set) var terminalMetadata: [String: ServerSessionService.TerminalMetadata] = [:]
 
   var usesServerTerminalMetadata: Bool { service.supportsLiveLayout }
+
+  func recordTerminalMetadata(_ metadata: [String: ServerSessionService.TerminalMetadata]) {
+    terminalMetadata = metadata
+  }
 
   var canReplayActions: Bool { recoverLayout != nil && canObserveLayout }
 
@@ -254,9 +268,26 @@ final class ServerSessionPersistence {
       terminalMetadata = fresh.value.terminalMetadata ?? [:]
       return fresh.value
     }
-    observation = SessionLayoutObserver.start(
-      service: service, cursor: loaded.cursor, lineage: lineage, coordinator: coordinator,
-      isCurrent: isCurrent, applyMetadata: applyMetadata, install: install, reload: reload)
+    let polling: @MainActor () -> Task<Void, Never> = { [weak self, weak coordinator] in
+      guard let self, let coordinator else { return Task {} }
+      tracksOwnRevisions = false
+      ownRevisions.removeAll()
+      let task = SessionLayoutObserver.start(
+        service: service, cursor: loaded.cursor, lineage: lineage, coordinator: coordinator,
+        isCurrent: isCurrent, applyMetadata: applyMetadata, install: install, reload: reload)
+      observation = task
+      return task
+    }
+    if service.supportsSessionStream, let streamBinding {
+      tracksOwnRevisions = true
+      ownRevisions.removeAll()
+      observation = SessionStreamObserver.start(
+        persistence: self, coordinator: coordinator, binding: streamBinding,
+        identity: loaded.cursor.identity, lineage: lineage, isCurrent: isCurrent,
+        applyMetadata: applyMetadata, install: install, reload: reload, fallback: polling)
+    } else {
+      observation = polling()
+    }
   }
 
   func stopObservingLayout() {
@@ -300,6 +331,133 @@ final class ServerSessionPersistence {
       revision = read.sessionRevision
     }
     return true
+  }
+
+  enum StreamStep {
+    case proceed
+    /// The stream no longer matches the store. Take a new one; its snapshot resynchronizes.
+    case restart
+  }
+
+  /// The first snapshot normally carries the revision the app already holds: it only seeds the
+  /// mirror. Any other snapshot installs the whole layout, replaying a queued write over it.
+  func reconcileStreamedSnapshot(
+    _ snapshot: ServerSessionEvent.Snapshot, binding: SessionStreamBinding,
+    coordinator: SessionPersistenceCoordinator, isCurrent: () -> Bool,
+    install: (SessionRowSnapshot) throws -> Void
+  ) async throws {
+    settlingForObservation = true
+    defer {
+      settlingForObservation = false
+      startWorker()
+    }
+    try await awaitWorkerForObservation(isCurrent: isCurrent)
+
+    let rows = snapshot.rows.storageRows
+    let seeded = SessionRowMirror(
+      snapshot: rows, sequence: snapshot.sequence, sessionRevision: snapshot.sessionRevision)
+    if snapshot.sessionRevision == revision {
+      binding.applier.mirror = seeded
+      streamSyncedInstallCount = layoutInstallCount
+    } else {
+      try await installStreamed(
+        rows: rows, revision: snapshot.sessionRevision, mirror: seeded, binding: binding,
+        coordinator: coordinator, install: install)
+    }
+    ownRevisions.removeAll()
+  }
+
+  /// Applies one batch inside the settle window, so a write that is still in flight has its
+  /// revision recorded before its own batch is classified.
+  func reconcileStreamedBatch(
+    _ batch: ServerSessionEvent.Batch, binding: SessionStreamBinding,
+    coordinator: SessionPersistenceCoordinator, isCurrent: () -> Bool,
+    applyMetadata: ([String: ServerSessionService.TerminalMetadata]) -> Void,
+    install: (SessionRowSnapshot) throws -> Void
+  ) async throws -> StreamStep {
+    settlingForObservation = true
+    defer {
+      settlingForObservation = false
+      startWorker()
+    }
+    try await awaitWorkerForObservation(isCurrent: isCurrent)
+    // Conflict recovery installed from a read, so the batch is older than the store.
+    guard layoutInstallCount == streamSyncedInstallCount else { return .restart }
+
+    let applier = binding.applier
+    let rowBatch = SessionRowBatch(batch)
+    if ownRevisions.remove(batch.sessionRevision) != nil {
+      return switch applier.mirror.apply(rowBatch) {
+      case .applied, .stale: .proceed
+      case .snapshotRequired: .restart
+      }
+    }
+    var next = applier.mirror
+    switch next.apply(rowBatch) {
+    case .stale: return .proceed
+    case .snapshotRequired: return .restart
+    case .applied: break
+    }
+    let nextRows = next.snapshot
+    let shared = try? SessionViewStateRows.sharedContent(
+      nextRows, stripsProgramMetadata: usesServerTerminalMetadata)
+    if let shared, shared == observedSharedRows {
+      applier.mirror = next
+      revision = batch.sessionRevision
+      return .proceed
+    }
+    if pending != nil || coordinator.hasPendingDebouncedWrite {
+      try await installStreamed(
+        rows: nextRows, revision: batch.sessionRevision, mirror: next, binding: binding,
+        coordinator: coordinator, install: install)
+      return .proceed
+    }
+
+    let outcome = coordinator.withApplyingRestore(when: true) { binding.apply(rowBatch) }
+    switch outcome {
+    case .stale: return .proceed
+    case .snapshotRequired: return .restart
+    case .applied(let result):
+      // Nothing may suspend between the apply and these updates.
+      revision = batch.sessionRevision
+      acceptOrdinaryIDs(in: nextRows)
+      observedSharedRows = shared
+      updateFileSearchMembership(nextRows)
+      let stripped = (try? SessionViewStateRows.stripped(nextRows)) ?? nextRows
+      if let captured = coordinator.captureSnapshot(reason: "observed_layout") {
+        seedSharedBaseline(captured, layoutStateFrom: stripped)
+        captureViewerState(captured)
+      }
+      if !result.panes.inserted.isEmpty { applyMetadata(terminalMetadata) }
+      return .proceed
+    }
+  }
+
+  private func awaitWorkerForObservation(isCurrent: () -> Bool) async throws {
+    await worker?.value
+    try Task.checkCancellation()
+    guard canObserveLayout, isCurrent() else { throw CancellationError() }
+  }
+
+  private func installStreamed(
+    rows: SessionRowSnapshot, revision: String, mirror: SessionRowMirror,
+    binding: SessionStreamBinding, coordinator: SessionPersistenceCoordinator,
+    install: (SessionRowSnapshot) throws -> Void
+  ) async throws {
+    let installsBefore = layoutInstallCount
+    do {
+      try await settleLayout(rows: rows, revision: revision, rejected: nil) { stripped in
+        try coordinator.installSessionLayout(stripped, perform: install)
+      }
+    } catch is CancellationError where resetting {
+      throw CancellationError()
+    } catch {
+      fail(error)
+      throw error
+    }
+    binding.applier.mirror = mirror
+    // A replay that conflicted again installed more than this layout; the stream restarts.
+    if layoutInstallCount == installsBefore + 1 { streamSyncedInstallCount = layoutInstallCount }
   }
 
   func captureViewerState(_ snapshot: SessionRowSnapshot) {
@@ -443,14 +601,21 @@ final class ServerSessionPersistence {
   private func installLayout(
     _ read: ServerSessionService.ReadResult, perform install: (SessionRowSnapshot) throws -> Void
   ) throws {
-    let rows = read.snapshot.storageRows
+    try installLayout(
+      rows: read.snapshot.storageRows, revision: read.sessionRevision, perform: install)
+  }
+
+  private func installLayout(
+    rows: SessionRowSnapshot, revision: String, perform install: (SessionRowSnapshot) throws -> Void
+  ) throws {
     let shared = try SessionViewStateRows.sharedContent(rows, stripsProgramMetadata: usesServerTerminalMetadata)
     let stripped = try SessionViewStateRows.stripped(rows)
     intendedRemovals.removeAll()
     acceptOrdinaryIDs(in: rows)
     try install(stripped)
     observedSharedRows = shared
-    revision = read.sessionRevision
+    self.revision = revision
+    layoutInstallCount += 1
     updateFileSearchMembership(rows)
   }
 
@@ -485,6 +650,16 @@ final class ServerSessionPersistence {
     _ read: ServerSessionService.ReadResult, rejected: Write?,
     perform install: (SessionRowSnapshot) throws -> Void
   ) async throws {
+    try await settleLayout(
+      rows: read.snapshot.storageRows, revision: read.sessionRevision, rejected: rejected,
+      perform: install)
+  }
+
+  private func settleLayout(
+    rows layoutRows: SessionRowSnapshot, revision layoutRevision: String, rejected: Write?,
+    perform install: (SessionRowSnapshot) throws -> Void
+  ) async throws {
+    let snapshot = ServerSessionSnapshot(rows: layoutRows)
     let waiting = pending
     pending = nil
     let actions = [rejected, waiting].compactMap { $0 }.flatMap(\.actions)
@@ -492,15 +667,15 @@ final class ServerSessionPersistence {
     do {
       // Installing the peer layout can displace a selection that exists only in optimistic rows.
       for action in actions { action.retry?.prepare() }
-      try installLayout(read, perform: install)
+      try installLayout(rows: layoutRows, revision: layoutRevision, perform: install)
       var replayedSnapshot: SessionRowSnapshot?
       let results: [Result<Void, Error>]
       do {
         results = try actions.map { action in
           guard let retry = action.retry else { return .failure(CancellationError()) }
           do {
-            let current = replayedSnapshot.map { ServerSessionSnapshot(rows: $0) } ?? read.snapshot
-            guard try retry.shouldPerform(current, read.snapshot) else { return .success(()) }
+            let current = replayedSnapshot.map { ServerSessionSnapshot(rows: $0) } ?? snapshot
+            guard try retry.shouldPerform(current, snapshot) else { return .success(()) }
           } catch {
             return .failure(error)
           }
@@ -508,7 +683,7 @@ final class ServerSessionPersistence {
           return .success(())
         }
       } catch {
-        try installLayout(read, perform: install)
+        try installLayout(rows: layoutRows, revision: layoutRevision, perform: install)
         await cleanUncommittedTerminals(eligible)
         for action in actions { action.complete(.failure(error)) }
         return
@@ -579,6 +754,7 @@ final class ServerSessionPersistence {
       ServerSessionSnapshot(rows: rows), expectedRevision: revision, removedTerminalIDs: removedIDs)
     guard !suspended else { throw ServerServiceError.disconnected }
     revision = reply.sessionRevision
+    if tracksOwnRevisions { ownRevisions.insert(reply.sessionRevision) }
     updateFileSearchMembership(rows)
     if committedOrdinaryIDs != nil { acceptOrdinaryIDs(in: rows) }
     sharedBaseline = comparison

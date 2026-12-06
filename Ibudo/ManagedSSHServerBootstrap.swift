@@ -46,6 +46,7 @@ final class ManagedSSHServerBootstrap {
     ownerClient = client
     return ServerSessionService(
       client: client, identity: identity,
-      supportsLiveLayout: handshake.info.sessionLayoutCleanup == true)
+      supportsLiveLayout: handshake.info.sessionLayoutCleanup == true,
+      supportsSessionStream: ServerSessionStream.isAvailable(in: handshake.info))
   }
 }
