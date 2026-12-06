@@ -609,12 +609,49 @@ records one batch.
 | --- | --- | --- |
 | `pane.rename` | `{paneID,title}` | Sets the pane's `titleOverride` to the trimmed title. |
 | `pane.clear_title` | `{paneID}` | Removes the pane's `titleOverride`. |
+| `pane.create` | `{workspaceTabID,sourcePaneID,placement,kind,location?}` | Adds a `terminal` or `filePreview` pane next to the source pane. See below. |
 
 Codes: `invalid_request` (malformed payload or arguments, empty or over-long
 `commandId`), `unsupported_operation`, `pane_not_found`, `invalid_pane_title`
 (blank after trimming), `command_id_reused`, `internal_error` (the stored pane
 payload is not a JSON object), and storage failure codes or
 `storage_unavailable`.
+
+##### `pane.create`
+
+`placement` is `sameSlot` (append to the source pane's slot), `splitRight` or
+`splitBelow` (a new slot after the source slot, split horizontally or
+vertically). `kind` is `terminal` or `filePreview`. `location` is required for
+`filePreview` and refused for `terminal`:
+`{path,rootPath?,sshPaneID?,sourceName?}`. Without `sshPaneID` the file is
+local: `path` is absolute and clean, and `rootPath`, if given, is a clean
+parent of it. With `sshPaneID` the file is on that SSH pane's host: `rootPath`
+is required, both paths follow the remote file rules (absolute, at most 4096
+bytes, no control characters, no empty, `.` or `..` component) and `path` lies
+under `rootPath`. The pane must exist and be an `sshTerminal` pane.
+`sourceName` is allowed only with `sshPaneID`.
+
+The server mints the pane, slot and branch ids. The reply's `result.created` is
+`{paneID,slotID,outcome}`; `outcome` is `created`, or `reused` when the tab
+already shows the same file: the same local `path` (root ignored), or the same
+remote `sshPaneID` and `path`. A reuse returns the existing pane and its slot,
+writes nothing, records no batch and leaves the sequence unchanged.
+
+A creation writes the new pane row, every pane row of the tab whose `position`
+changed (positions follow the layout's leaf order, then each slot's order), and
+the tab's layout row, as one batch. It does not write selection. The server
+writes rows only: the terminal process starts when an app first attaches to the
+pane, and the terminal id is the pane id. A terminal starts in the first
+non-empty of: the source pane's reported cwd, its requested cwd, the same two
+for the tab's first terminal pane (an SSH source pane has none), then the
+home directory.
+
+Codes: `invalid_request`, `unsupported_kind` (`sshTerminal`, `browser`, `diff`,
+`capturedPanel` or any other kind), `tab_not_found`, `source_pane_not_found`,
+`source_pane_not_in_tab` (the pane exists in another tab), `invalid_layout`
+(the tab has no layout row, it does not decode or validate, or it does not
+hold the source pane), `invalid_location`, `cwd_unavailable`. Each refusal
+writes nothing.
 
 ### Managed SSH helper retry
 
