@@ -17,7 +17,7 @@ extension IbudoRuntime {
   /// The URL as the SSH host knows it: a spare local relay port goes back to the host's port.
   func ownerURL(_ url: URL) -> URL {
     guard let local = RelayTarget(url: url)?.port,
-      let port = loopbackRelay.ownerPort(forLocal: local)
+      let port = activeLoopbackRelay?.ownerPort(forLocal: local)
     else { return url }
     return url.replacingPort(port) ?? url
   }

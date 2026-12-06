@@ -215,6 +215,32 @@ final class SSHLoopbackRelayTests: XCTestCase {
       updatedPane.browserContext?.currentURL?.absoluteString, "http://localhost:\(busyPort)/next")
   }
 
+  func testOwnerRemovingAnSSHPaneRowClosesItsListener() async throws {
+    let session = try await StreamHarness()
+    try await session.start()
+    let peer = try session.peerStore()
+    let pane = try Self.addSSHPane(to: peer.selectedTabStore, in: "tab-a")
+    let withSSH = try session.rows(of: peer)
+    session.send(session.batch(2, "ssh-open", from: session.rows, to: withSSH))
+    try await session.waitForSequence(2)
+    XCTAssertTrue(try XCTUnwrap(session.tab("tab-a")).paneContents.contains { $0.id == pane })
+
+    let relay = Self.makeRecordingRelay(recorder: TargetRecorder())
+    session.viewer.loopbackRelay = relay
+    defer { relay.close() }
+    let occupier = LoopbackRelay { _ in throw ProbeRefused() }
+    defer { occupier.close() }
+    let busyPort = try occupier.localPort(for: .loopback(host: "localhost", port: 1))
+    let port = try relay.localPort(for: .ssh(paneID: pane.rawValue, host: "localhost", port: busyPort))
+    XCTAssertNotEqual(port, busyPort)
+
+    _ = peer.selectedTabStore.closePaneContent(pane, in: "tab-a")
+    session.send(session.batch(3, "ssh-close", from: withSSH, to: try session.rows(of: peer)))
+    try await session.waitForSequence(3)
+    XCTAssertFalse(try XCTUnwrap(session.tab("tab-a")).paneContents.contains { $0.id == pane })
+    XCTAssertEqual(try occupier.localPort(for: .loopback(host: "localhost", port: port)), port)
+  }
+
   func testSSHPaneIDRoundTripsThroughSessionBrowserPayloadAndRestoreDecoder() throws {
     let rows = try SessionRestoreFixture.rows(
       tabs: [

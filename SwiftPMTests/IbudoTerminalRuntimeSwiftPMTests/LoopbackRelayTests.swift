@@ -130,6 +130,38 @@ struct LoopbackRelayTests {
     #expect(throws: LoopbackRelayError.closed) { try relay.localPort(for: Self.target) }
   }
 
+  @Test func closingAnSSHPaneReleasesOnlyItsListeners() throws {
+    let relay = LoopbackRelay(openStream: { try Self.echoStream($0) })
+    defer { relay.close() }
+    let target = RelayTarget.ssh(paneID: "removed", host: "localhost", port: Self.target.port)
+    let activeTarget = RelayTarget.ssh(
+      paneID: "removed", host: "localhost", port: try Self.freePort())
+    let other = RelayTarget.ssh(paneID: "other", host: "localhost", port: Self.target.port)
+    let released = try relay.localPort(for: target)
+    let active = try relay.localPort(for: activeTarget)
+    let remaining = try [relay.localPort(for: other), relay.localPort(for: Self.target)]
+    let client = try Self.connect(to: active)
+    defer { Darwin.close(client) }
+    #expect(Darwin.write(client, "x", 1) == 1)
+    #expect(Self.readAll(client) == 1)
+    #expect(relay.ownerPort(forLocal: released) == target.port)
+
+    relay.closeSSHPane("removed")
+
+    #expect(Self.readAll(client) == 0)
+    #expect(relay.ownerPort(forLocal: released) == nil)
+    let rebound = LoopbackRelay { _ in throw Refused() }
+    defer { rebound.close() }
+    #expect(try rebound.localPort(for: .loopback(host: "localhost", port: released)) == released)
+    for port in remaining {
+      let survivor = try Self.connect(to: port)
+      Darwin.close(survivor)
+    }
+    let reopened = try relay.localPort(for: target)
+    #expect(reopened != released)
+    #expect(relay.ownerPort(forLocal: reopened) == target.port)
+  }
+
   @Test func connectionsBeyondTheCapAreClosed() async throws {
     let relay = LoopbackRelay(openStream: { try Self.echoStream($0) })
     defer { relay.close() }
