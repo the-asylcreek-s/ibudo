@@ -64,8 +64,7 @@ extension SessionRestorePlannerTests {
     )
 
     let plan = try SessionRestorePlanner(defaultTerminalCWD: "/Users/example").plan(
-      from: rows,
-      restoreOnStartup: .lastSession
+      from: rows
     )
     let restoredIdentity = try XCTUnwrap(
       restoredWorkspace(plan).tabs[0].paneContents[0].sshTerminalContext?.launchIdentity
@@ -142,8 +141,7 @@ extension SessionRestorePlannerTests {
     )
 
     let plan = try SessionRestorePlanner(defaultTerminalCWD: "/Users/example").plan(
-      from: rows,
-      restoreOnStartup: .lastSession
+      from: rows
     )
     let restored = try XCTUnwrap(
       restoredWorkspace(plan).tabs[0].paneContents[0].sshTerminalContext
@@ -205,8 +203,7 @@ extension SessionRestorePlannerTests {
     ]
 
     let plan = try SessionRestorePlanner(defaultTerminalCWD: "/Users/example").plan(
-      from: rows,
-      restoreOnStartup: .lastSession
+      from: rows
     )
     let panes = try restoredWorkspace(plan).tabs[0].paneContents
 

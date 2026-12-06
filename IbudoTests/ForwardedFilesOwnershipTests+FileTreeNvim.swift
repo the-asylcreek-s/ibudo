@@ -133,7 +133,7 @@ extension ForwardedFilesOwnershipTests {
     let owner = try RuntimeLaunchBootstrap.runtime(
       filesServices: .localFixture, configuration: nil, database: StorageTestFixture.migratedDatabase(),
       restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/repo")
-        .plan(from: try Self.workspaceRows(), restoreOnStartup: .lastSession),
+        .plan(from: try Self.workspaceRows()),
       serverSessionPersistence: ServerSessionPersistence(
         service: service, revision: "remote", owner: .local(clientDatabase: nil)),
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })

@@ -79,14 +79,13 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     restoreOnStartup: IbudoConfig.RestoreOnStartup,
     rows: SessionRowSnapshot? = nil
   ) throws -> SessionRestorePlan {
-    let planner = SessionRestorePlanner(defaultTerminalCWD: "/Users/example")
-    return try planner.plan(
-      from: rows ?? Self.multiWorkspaceRows(),
-      restoreOnStartup: restoreOnStartup
-    )
+    try AppSessionRestoreBootstrap.plan(
+      rows: rows ?? Self.multiWorkspaceRows(),
+      configuration: configuration(restoreOnStartup: restoreOnStartup),
+      defaultTerminalCWD: "/Users/example")
   }
 
-  private static func configuration(
+  static func configuration(
     restoreOnStartup: IbudoConfig.RestoreOnStartup
   ) -> ConfigurationBootstrapResult {
     var config = IbudoConfig.defaults

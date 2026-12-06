@@ -269,7 +269,7 @@ final class SessionBatchApplierTests: XCTestCase {
 
     let planner = SessionRestorePlanner(
       defaultTerminalCWD: "/repo", usesReportedCWDForRelaunch: false)
-    let restored = try planner.plan(from: new, restoreOnStartup: .lastSession)
+    let restored = try planner.plan(from: new)
     let restoredIDs = try XCTUnwrap(restored.workspaces.first { $0.id == "base" }).tabs.map(\.id)
 
     let viewer = makeStore()

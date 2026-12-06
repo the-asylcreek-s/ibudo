@@ -358,13 +358,8 @@ final class SessionPersistenceCoordinator {
     return try perform()
   }
 
-  func beginStartupPreservingSavedSessionRows() {
-    preservingStartupRows = true
-  }
-
-  func seedServerBaselineIfPreservingStartupRows() {
-    guard preservingStartupRows, let serverSessionPersistence,
-      serverSessionPersistence.comparesSharedLayout,
+  func seedStartupServerBaseline() {
+    guard let serverSessionPersistence, serverSessionPersistence.comparesSharedLayout,
       let snapshot = captureSnapshot(reason: "startup_baseline")
     else { return }
     serverSessionPersistence.seedSharedBaseline(snapshot)

@@ -138,6 +138,8 @@ final class LiveSessionLayoutTests: XCTestCase {
     let reset = Task { try await fixture.coordinator.resetServerSessionRestore() }
     try await eventually { resetDiscardedPendingCapture }
     await fixture.transport.enqueueReply(.layout("reset", .init(rows: empty), resetCounter: 1))
+    await fixture.transport.enqueueReply(.bootstrap)
+    await fixture.transport.enqueueReply(.layout("bootstrapped", .init(rows: fixture.rows), resetCounter: 1))
     await fixture.transport.resumeFirstSubmit()
     try await reset.value
 
@@ -152,7 +154,7 @@ final class LiveSessionLayoutTests: XCTestCase {
     try await eventually { fixture.store.workspaces.last?.name == "Peer after reset" }
     try await fixture.stop()
     let writes = await fixture.transport.submissions.filter { $0.method == "replace" }
-    XCTAssertEqual(writes.compactMap(\.revision), ["initial", "reset"])
+    XCTAssertEqual(writes.compactMap(\.revision), ["initial", "bootstrapped"])
   }
 
   func testExplicitResetRemainsWritableWhenCommitWakesObserverBeforeReceipt() async throws {
@@ -174,6 +176,8 @@ final class LiveSessionLayoutTests: XCTestCase {
       if fixture.writer.failed { return true }
       return await fixture.transport.didCancelWait
     }
+    await fixture.transport.enqueueReply(.bootstrap)
+    await fixture.transport.enqueueReply(.layout("bootstrapped", .init(rows: fixture.rows), resetCounter: 1))
     await fixture.transport.resumePage()
     try await reset.value
 
@@ -187,8 +191,48 @@ final class LiveSessionLayoutTests: XCTestCase {
     try await eventually { fixture.store.workspaces.last?.name == "Peer after reset" }
     try await fixture.stop()
     let writes = await fixture.transport.submissions.filter { $0.method != "read" }
-    XCTAssertEqual(writes.map(\.method), ["reset", "replace"])
-    XCTAssertEqual(writes.compactMap(\.revision), ["initial", "reset"])
+    XCTAssertEqual(writes.map(\.method), ["reset", "bootstrap", "replace"])
+    XCTAssertEqual(writes.compactMap(\.revision), ["initial", "bootstrapped"])
+  }
+
+  func testResetClosesThenAcknowledgesThenBootstraps() async throws {
+    let empty = ServerSessionSnapshot(
+      windows: [], workspaces: [], workspaceTabs: [], paneTabs: [], layoutSnapshots: [])
+    let fresh = try SessionRestoreFixture.bootstrappedRows()
+    for bootstrapFails in [false, true] {
+      let fixture = try await Fixture(forwarded: false)
+      try await fixture.waitForWaits([1])
+      let keys = try SessionResetTerminalIntent.keys(for: fixture.rows.paneTabs)
+      for reply in [
+        .layout("initial", .init(rows: fixture.rows), resetCounter: 0), .mutation("reset"),
+        .layout("reset", empty, resetTerminals: keys, resetCounter: 1), .mutation("acknowledged"),
+        .layout("reset", empty, resetCounter: 1),
+        bootstrapFails ? .unavailable("cwd_unavailable") : .bootstrap,
+      ] as [SessionPersistenceTransport.Reply] {
+        await fixture.transport.enqueueReply(reply)
+      }
+      if !bootstrapFails {
+        await fixture.transport.enqueueReply(.layout("bootstrapped", .init(rows: fresh), resetCounter: 1))
+      }
+      var failureReported = false
+      fixture.writer.onLocalFailure = { failureReported = true }
+      try await fixture.coordinator.resetServerSessionRestore()
+      XCTAssertEqual(fixture.writer.failed, bootstrapFails)
+      XCTAssertEqual(failureReported, bootstrapFails)
+      let submissions = await fixture.transport.submissions
+      let methods = ["read", "read", "reset", "read", "close", "acknowledgeReset", "read", "bootstrap"]
+      XCTAssertEqual(submissions.map(\.method), bootstrapFails ? methods : methods + ["read"])
+      XCTAssertEqual(submissions.compactMap(\.resetTerminals), Array(repeating: keys, count: 3))
+      if !bootstrapFails {
+        XCTAssertEqual(fixture.writer.revision, "bootstrapped")
+        XCTAssertEqual(fixture.store.selectedTabStore.selectedTabID.rawValue, "server-tab")
+        XCTAssertEqual(
+          fixture.store.selectedTabStore.selectedTab?.focusState.selectedPaneContentID?.rawValue,
+          "server-pane")
+        try await fixture.waitForWaits([1, 1])
+      }
+      try await fixture.stop()
+    }
   }
 
   func testQuitWaitsForCaptureQueuedWhileObserverSettles() async throws {
@@ -504,12 +548,17 @@ final class LiveSessionLayoutTests: XCTestCase {
       let loaded = forwarded ? nil : try await service.read()
       let plan = try loaded.map {
         try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
-          from: viewState.load($0.value.snapshot.storageRows), restoreOnStartup: .lastSession)
+          from: viewState.load($0.value.snapshot.storageRows))
       }
       let localWriter = loaded.map {
         ServerSessionPersistence(
           service: service, revision: $0.value.sessionRevision,
-          owner: .local(clientDatabase: nil), viewState: viewState)
+          owner: .local(clientDatabase: nil), viewState: viewState,
+          readAfterReset: {
+            try await LocalTerminalServer.readSession(
+              afterCleaningUp: service, on: localServer,
+              close: { await transport.closeResetTerminals($0) }).layout
+          })
       }
       let viewer = try RuntimeLaunchBootstrap.runtime(
         localServer: localServer, filesServices: .localFixture, configuration: localConfiguration, database: database,

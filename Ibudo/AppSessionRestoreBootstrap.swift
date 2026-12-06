@@ -29,11 +29,15 @@ enum AppSessionRestoreBootstrap {
     activityEventStore: (any ActivityEventSink)? = nil,
     recorder: AppLifecycleRecording = AppLifecycleLogger.shared
   ) throws -> SessionRestorePlan {
-    let restorePlan = try SessionRestorePlanner(defaultTerminalCWD: defaultTerminalCWD).plan(
-      from: rows,
-      restoreOnStartup: configuration?.config.session.restoreOnStartup
-        ?? IbudoConfig.defaults.session.restoreOnStartup
-    )
+    let restorePlan: SessionRestorePlan
+    if configuration?.config.session.restoreOnStartup == .empty {
+      // Only the SQLite fixture supplies this setting here. The owner applies it before reading rows.
+      var fixturePlan = SessionRestorePlan.emptyPlan(mode: .disabled)
+      fixturePlan.preservesFixtureRows = rowCount(rows) > 0
+      restorePlan = fixturePlan
+    } else {
+      restorePlan = try SessionRestorePlanner(defaultTerminalCWD: defaultTerminalCWD).plan(from: rows)
+    }
 
     let traceContext = recordRestorePlanTrace(
       rows: rows,

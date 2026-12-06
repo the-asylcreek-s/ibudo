@@ -59,7 +59,8 @@ enum RuntimePersistenceComposition {
       activityEventStore: foundation.activityEventStore,
       runtimeTraceRecorder: foundation.traceRecorder,
       startsApplyingRestore: foundation.startupRestoreApplication.appliesRestore,
-      startsPreservingStartupRows: foundation.startupRestoreApplication.preservesSavedRows
+      startsPreservingStartupRows: inputs.persistence.serverSessionPersistence == nil
+        && foundation.startupRestoreApplication.preservesSavedRows
     )
     foundation.persistenceSchedulingReference.coordinator = coordinator
     foundation.persistenceDiagnosticReference.coordinator = coordinator

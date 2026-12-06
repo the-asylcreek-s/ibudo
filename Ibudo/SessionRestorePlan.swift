@@ -43,7 +43,7 @@ struct SessionRestorePlan: Equatable {
   var restoredTerminalPaneIDs: [PaneContentID]
   var restoredSSHTerminalPaneIDs: [PaneContentID]
   var warnings: [SessionRestoreWarning]
-  var preservesExistingRowsOnFreshStartup: Bool
+  var preservesFixtureRows = false
 
   var selectedTabID: WorkspaceTabID? {
     selectedWorkspace?.selectedTabID
@@ -69,51 +69,17 @@ struct SessionRestorePlan: Equatable {
     }
   }
 
-  static func disabledPlan(warnings: [SessionRestoreWarning] = []) -> SessionRestorePlan {
+  static func emptyPlan(
+    mode: SessionRestoreMode = .emptyDefault, warnings: [SessionRestoreWarning] = []
+  ) -> SessionRestorePlan {
     SessionRestorePlan(
-      mode: .disabled,
+      mode: mode,
       window: nil,
       selectedWorkspaceID: nil,
       workspaces: [],
       restoredTerminalPaneIDs: [],
       restoredSSHTerminalPaneIDs: [],
-      warnings: warnings,
-      preservesExistingRowsOnFreshStartup: false
-    )
-  }
-
-  @MainActor
-  static func defaultPlan(
-    defaultTerminalCWD: String,
-    mode: SessionRestoreMode = .emptyDefault,
-    warnings: [SessionRestoreWarning] = []
-  ) -> SessionRestorePlan {
-    let store =
-      mode == .recoveredDefault
-      ? WorkspaceTabStore(defaultTerminalCWD: defaultTerminalCWD)
-      : nil
-    let workspace = store.map {
-      RestoredSessionWorkspace(
-        id: WorkspaceStore.defaultWorkspaceID,
-        displayIndex: 1,
-        name: "base",
-        isDefault: true,
-        selectedTabID: $0.selectedTabID,
-        tabs: $0.tabs,
-        warnings: warnings,
-        createdAt: Date(timeIntervalSince1970: 0),
-        updatedAt: Date(timeIntervalSince1970: 0)
-      )
-    }
-    return SessionRestorePlan(
-      mode: mode,
-      window: nil,
-      selectedWorkspaceID: workspace?.id,
-      workspaces: workspace.map { [$0] } ?? [],
-      restoredTerminalPaneIDs: [],
-      restoredSSHTerminalPaneIDs: [],
-      warnings: warnings,
-      preservesExistingRowsOnFreshStartup: false
+      warnings: warnings
     )
   }
 
@@ -122,6 +88,26 @@ struct SessionRestorePlan: Equatable {
     defaultTerminalCWD: String,
     warnings: [SessionRestoreWarning]
   ) -> SessionRestorePlan {
-    defaultPlan(defaultTerminalCWD: defaultTerminalCWD, mode: .recoveredDefault, warnings: warnings)
+    let store = WorkspaceTabStore(defaultTerminalCWD: defaultTerminalCWD)
+    let workspace = RestoredSessionWorkspace(
+      id: WorkspaceStore.defaultWorkspaceID,
+      displayIndex: 1,
+      name: "base",
+      isDefault: true,
+      selectedTabID: store.selectedTabID,
+      tabs: store.tabs,
+      warnings: warnings,
+      createdAt: Date(timeIntervalSince1970: 0),
+      updatedAt: Date(timeIntervalSince1970: 0)
+    )
+    return SessionRestorePlan(
+      mode: .recoveredDefault,
+      window: nil,
+      selectedWorkspaceID: workspace.id,
+      workspaces: [workspace],
+      restoredTerminalPaneIDs: [],
+      restoredSSHTerminalPaneIDs: [],
+      warnings: warnings
+    )
   }
 }

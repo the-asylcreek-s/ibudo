@@ -9,6 +9,15 @@ enum SessionRestoreFixture {
   static let baseWorkspaceID = WorkspaceID("base")
   static let windowID = "window-main"
 
+  static func bootstrappedRows() throws -> SessionRowSnapshot {
+    let tab = WorkspaceTabID("server-tab")
+    let pane = PaneContentID("server-pane")
+    return try rows(
+      selectedTabID: tab, tabs: [tabPayload(id: tab, generatedTitle: "Tab 1", focusedPaneID: pane)],
+      panes: [panePayload(id: pane, tabID: tab, generatedTitle: "Terminal 1")],
+      layouts: [layoutPayload(tabID: tab, paneIDs: [pane], slotIDs: ["server-slot"])])
+  }
+
   static func validTwoTabRows(
     tabPositions: [Int] = [1, 2],
     panePositions: [Int] = [1, 2],

@@ -307,8 +307,7 @@ final class SessionSnapshotProjectionTests: XCTestCase {
     )
 
     let plan = try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
-      from: snapshot,
-      restoreOnStartup: .lastSession
+      from: snapshot
     )
 
     let workspace = try restoredWorkspace(plan)
@@ -670,8 +669,7 @@ final class SessionSnapshotProjectionTests: XCTestCase {
     XCTAssertFalse(layoutPayload.contains("pane-unreferenced"))
 
     let plan = try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
-      from: snapshot,
-      restoreOnStartup: .lastSession
+      from: snapshot
     )
 
     XCTAssertFalse(plan.warnings.contains { $0.code == "layout_missing_panes" })

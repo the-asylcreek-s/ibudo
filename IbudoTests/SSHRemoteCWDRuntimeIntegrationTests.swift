@@ -359,8 +359,7 @@ final class SSHRemoteCWDRuntimeIntegrationTests: XCTestCase {
     }
 
     let restored = try SessionRestorePlanner(defaultTerminalCWD: "/local").plan(
-      from: sqliteRows,
-      restoreOnStartup: .lastSession
+      from: sqliteRows
     )
     let restoredContext = try XCTUnwrap(
       restored.workspaces.first?.tabs.first?.paneContents.first?.sshTerminalContext

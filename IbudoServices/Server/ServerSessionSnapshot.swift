@@ -6,6 +6,11 @@ public struct ServerSessionSnapshot: Codable, Sendable {
   public let paneTabs: [PaneTab]
   public let layoutSnapshots: [Layout]
 
+  public var isEmpty: Bool {
+    windows.isEmpty && workspaces.isEmpty && workspaceTabs.isEmpty && paneTabs.isEmpty
+      && layoutSnapshots.isEmpty
+  }
+
   public init(
     windows: [Window], workspaces: [Workspace], workspaceTabs: [WorkspaceTab],
     paneTabs: [PaneTab], layoutSnapshots: [Layout]

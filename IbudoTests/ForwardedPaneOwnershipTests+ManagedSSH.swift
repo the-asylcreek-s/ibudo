@@ -186,7 +186,7 @@ extension ForwardedPaneOwnershipTests {
       sshService: ServerSSHService(client: client),
       sshCurrentProfileRead: { try await ServerSSHService(client: client).profile(id: $0) },
       restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/owner").plan(
-        from: rows, restoreOnStartup: .lastSession),
+        from: rows),
       serverSessionPersistence: writer,
       terminalRuntimeAdapterFactory: { _, _, _ in localAdapter })
     defer { local.terminalRuntimeBootstrap.managedSSHRuntime?.cancelPreparations() }

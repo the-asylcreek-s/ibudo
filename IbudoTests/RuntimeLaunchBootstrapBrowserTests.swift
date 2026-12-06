@@ -559,8 +559,7 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
   ) throws -> IbudoRuntime {
     let rows = try restoredBrowserRows(currentURL: currentURL, selectedBrowser: selectedBrowser)
     let plan = try SessionRestorePlanner(defaultTerminalCWD: "/Users/example").plan(
-      from: rows,
-      restoreOnStartup: .lastSession
+      from: rows
     )
     return try RuntimeLaunchBootstrap.runtime(
       configuration: nil,

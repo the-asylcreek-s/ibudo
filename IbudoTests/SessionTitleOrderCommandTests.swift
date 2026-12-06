@@ -256,7 +256,7 @@ extension SessionTitleOrderCommandTests {
   func testAStreamedWorkspaceRenameRefreshesTheSwitcher() throws {
     let rows = try liveLayoutRows()
     let plan = try SessionRestorePlanner(defaultTerminalCWD: "/repo")
-      .plan(from: rows, restoreOnStartup: .lastSession)
+      .plan(from: rows)
     let store = WorkspaceStore(
       restoredWorkspaces: try XCTUnwrap(AppShellRestorer.restoredWorkspaceRecords(from: plan)),
       selectedWorkspaceID: "base")

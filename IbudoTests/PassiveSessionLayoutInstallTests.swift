@@ -52,7 +52,7 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     let snapshots = SessionSnapshotProjection()
     let initial = try snapshots.snapshot(from: viewer, selectedWindowID: "window", now: now)
     let restore = try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
-      from: initial, restoreOnStartup: .lastSession
+      from: initial
     )
     let writer = WorkspaceStore(
       restoredWorkspaces: try XCTUnwrap(AppShellRestorer.restoredWorkspaceRecords(from: restore)),
@@ -114,7 +114,7 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     let snapshots = SessionSnapshotProjection()
     let initial = try snapshots.snapshot(from: viewer, selectedWindowID: "window", now: now)
     let restore = try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
-      from: initial, restoreOnStartup: .lastSession
+      from: initial
     )
     let writer = WorkspaceStore(
       restoredWorkspaces: try XCTUnwrap(AppShellRestorer.restoredWorkspaceRecords(from: restore)),
@@ -203,7 +203,7 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     let snapshots = SessionSnapshotProjection()
     let initial = try snapshots.snapshot(from: viewer, selectedWindowID: "window", now: now)
     let restore = try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
-      from: initial, restoreOnStartup: .lastSession
+      from: initial
     )
     let writer = WorkspaceStore(
       restoredWorkspaces: try XCTUnwrap(AppShellRestorer.restoredWorkspaceRecords(from: restore)),
@@ -256,7 +256,7 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     let snapshots = SessionSnapshotProjection()
     let initial = try snapshots.snapshot(from: viewer, selectedWindowID: "window", now: now)
     let restore = try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
-      from: initial, restoreOnStartup: .lastSession
+      from: initial
     )
     let writer = WorkspaceStore(
       restoredWorkspaces: try XCTUnwrap(AppShellRestorer.restoredWorkspaceRecords(from: restore)),
@@ -309,7 +309,7 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     for savedRatio in [0.05, 0.95, 0.01] {
       let rows = try splitRows(from: initial, ratio: savedRatio)
       let plan = try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
-        from: rows, restoreOnStartup: .lastSession
+        from: rows
       )
       let viewer = WorkspaceStore(
         restoredWorkspaces: try XCTUnwrap(AppShellRestorer.restoredWorkspaceRecords(from: plan)),
@@ -376,7 +376,7 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     let viewer: WorkspaceStore
     if path == .launch || path == .unchangedInstall {
       let plan = try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
-        from: rows, restoreOnStartup: .lastSession
+        from: rows
       )
       viewer = WorkspaceStore(
         restoredWorkspaces: try XCTUnwrap(AppShellRestorer.restoredWorkspaceRecords(from: plan)),

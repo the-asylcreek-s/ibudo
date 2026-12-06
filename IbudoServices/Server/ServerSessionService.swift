@@ -1,3 +1,4 @@
+import Foundation
 import IbudoCore
 
 /// A loaded layout and all subsequent operations use one installation and process epoch.
@@ -48,8 +49,12 @@ public struct ServerSessionService: Sendable {
       client: bound, identity: identity, allowsReset: false,
       supportsLiveLayout: handshake.info.sessionLayoutCleanup == true,
       supportsSessionStream: ServerSessionStream.isAvailable(in: handshake.info))
-    let layout = try await service.read()
+    var layout = try await service.read()
     guard layout.value.resetTerminals.isEmpty else { throw ForwardedLayoutError.ownerResetPending }
+    if layout.value.snapshot.isEmpty {
+      layout = try await service.bootstrapIfEmpty()
+      guard layout.value.resetTerminals.isEmpty else { throw ForwardedLayoutError.ownerResetPending }
+    }
     return (service, layout)
   }
 
@@ -82,6 +87,23 @@ public struct ServerSessionService: Sendable {
       throw ServerServiceError.invalidResponse
     }
     return result
+  }
+
+  public func bootstrapIfEmpty() async throws -> ServerServiceResult<ReadResult> {
+    let request = Bootstrap(commandId: UUID().uuidString)
+    do {
+      let reply = try await client.executeForLocalOwner(
+        method: "session.command", payload: request, identity: identity,
+        returning: BootstrapReceipt.self)
+      guard reply.value.commandId == request.commandId else { throw ServerServiceError.invalidResponse }
+    } catch ServerServiceError.timeout {
+      let loaded = try await read()
+      guard !loaded.value.snapshot.isEmpty else { throw ServerServiceError.timeout }
+      return loaded
+    }
+    let loaded = try await read()
+    guard !loaded.value.snapshot.isEmpty else { throw ServerServiceError.invalidResponse }
+    return loaded
   }
 
   public func replace(
@@ -165,6 +187,15 @@ public struct ServerSessionService: Sendable {
   }
 
   private struct Empty: Codable, Sendable {}
+  private struct Bootstrap: Encodable, Sendable {
+    let commandId: String
+    let operation = "session.bootstrap"
+    let arguments = Empty()
+  }
+  private struct BootstrapReceipt: Decodable, Sendable {
+    let commandId: String
+    let sequence: UInt64
+  }
   private struct Read: Encodable, Sendable { let includeLineage: Bool? }
   private struct Replace: Encodable, Sendable {
     let expectedSessionRevision: String

@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import IbudoCommands
 import IbudoCore
+import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoServices
 import IbudoStorage
@@ -278,7 +279,7 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
     XCTAssertEqual(reloaded.revision, "after-conflict")
     let reopened = SessionViewStateStore(root: root, serverID: "host").load(rows)
     XCTAssertFalse(try XCTUnwrap(SessionRestorePlanner(defaultTerminalCWD: "/remote").plan(
-      from: reopened, restoreOnStartup: .lastSession).window).isFullscreen)
+      from: reopened).window).isFullscreen)
     let submissions = await replacement.submissions
     XCTAssertEqual(submissions.map(\.method), ["read", "replace", "read"])
     XCTAssertEqual(submissions[1].revision, "after-reconnect")
@@ -328,6 +329,57 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
     } catch ServerServiceError.unsupported {}
     let methods = await transport.submissions.map(\.method)
     XCTAssertEqual(methods, ["read", "read", "read"])
+  }
+
+  func testEmptyOwnerAndViewerRestoreServerIDs() async throws {
+    let empty = ServerSessionSnapshot(
+      windows: [], workspaces: [], workspaceTabs: [], paneTabs: [], layoutSnapshots: [])
+    let rows = try SessionRestoreFixture.bootstrappedRows()
+    let owner = SessionPersistenceTransport(replies: [
+      .layout("empty", empty), .bootstrap, .layout("ready", .init(rows: rows)),
+    ])
+    let viewer = SessionPersistenceTransport(replies: [
+      .layout("empty", empty), .bootstrapTimeout, .layout("ready", .init(rows: rows)),
+    ])
+    let service = ServerSessionService(client: .init(transport: owner), identity: owner.identity)
+    let localServer = LocalServerService(socketPath: "/nonexistent/ibudo-session-bootstrap.sock")
+    let ownerLayout = try await LocalTerminalServer.readSession(afterCleaningUp: service, on: localServer)
+    let plan = try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
+      from: ownerLayout.layout.value.snapshot.storageRows)
+    XCTAssertFalse(ownerLayout.didReset)
+    XCTAssertEqual(plan.selectedTabID?.rawValue, "server-tab")
+    XCTAssertEqual(plan.restoredTerminalPaneIDs.map(\.rawValue), ["server-pane"])
+
+    let loaded = try await loadLayout(viewer)
+    let graph = try makeGraph(loaded)
+    XCTAssertEqual(graph.workspaceStore.selectedTabStore.selectedTabID.rawValue, "server-tab")
+    XCTAssertEqual(
+      graph.workspaceStore.selectedTabStore.selectedTab?.focusState.selectedPaneContentID?.rawValue,
+      "server-pane")
+    for transport in [owner, viewer] {
+      let methods = await transport.submissions.map(\.method)
+      XCTAssertEqual(methods, ["read", "bootstrap", "read"])
+    }
+  }
+
+  func testNonemptyViewerWithEmptyConfigurationOnlyReads() async throws {
+    let rows = try SessionRestoreFixture.bootstrappedRows()
+    let transport = SessionPersistenceTransport(replies: [.layout("ready", .init(rows: rows))])
+    let graph = try makeGraph(try await loadLayout(transport))
+    XCTAssertEqual(graph.workspaceStore.selectedTabStore.selectedTabID.rawValue, "server-tab")
+    let methods = await transport.submissions.map(\.method)
+    XCTAssertEqual(methods, ["read"])
+  }
+
+  private func makeGraph(_ loaded: RemoteServersRuntime.LayoutLoad) throws -> ForwardedWorkspaceGraph {
+    let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    return try ForwardedWorkspaceGraph(
+      handshake: loaded.handshake, service: loaded.service, layout: loaded.layout.value,
+      viewStateRoot: root,
+      configuration: RuntimeLaunchBootstrapSessionRestoreTests.configuration(restoreOnStartup: .empty),
+      trace: RuntimeTraceRecorder(lineSink: { _ in }), adapter: RecordingSessionRestoreTerminalAdapter(),
+      onWriteFailure: { _ in XCTFail("Unexpected write failure") }, onReconnect: {})
   }
 
   private typealias Load = (service: ServerSessionService, revision: String)
