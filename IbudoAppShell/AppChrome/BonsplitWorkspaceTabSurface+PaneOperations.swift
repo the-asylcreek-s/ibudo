@@ -609,7 +609,7 @@ extension WorkspaceTabLayoutState {
 }
 
 extension SerializedSplitLayoutNode {
-  fileprivate func removingLeaves(_ slotIDs: Set<PaneSlotID>) -> SerializedSplitLayoutNode? {
+  func removingLeaves(_ slotIDs: Set<PaneSlotID>) -> SerializedSplitLayoutNode? {
     switch self {
     case .leaf(let slotID):
       return slotIDs.contains(slotID) ? nil : self
