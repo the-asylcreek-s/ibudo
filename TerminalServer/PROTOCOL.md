@@ -644,6 +644,7 @@ the client can resend once before the original deadline, using the same
 
 | Operation | Arguments | Effect |
 | --- | --- | --- |
+| `session.bootstrap` | `{}` | Creates the first session when all session row tables are empty. |
 | `pane.rename` | `{paneID,title}` | Sets the pane's `titleOverride` to the trimmed title. |
 | `pane.clear_title` | `{paneID}` | Removes the pane's `titleOverride`. |
 | `pane.create` | `{workspaceTabID,sourcePaneID,placement,kind,location?,browser?}` | Adds a `terminal`, `filePreview` or `browser` pane next to the source pane. See below. |
@@ -668,6 +669,16 @@ the client can resend once before the original deadline, using the same
 | `file_preview.set_metadata` | `{paneID,metadata}` | Sets the preview metadata. |
 | `file_preview.set_location` | `{paneID,expectedSSHPaneID,location:{path,rootPath,sshPaneID,sourceName?}}` | Recovers a preview through a reconnected SSH pane. |
 | `diff.set_source` | `{paneID,source:{kind,objectID?,ref?,base?,against?}}` | Sets the captured diff source. |
+
+`session.bootstrap` is also available through a one-shot `session.command`
+service request from either Mac, with the same identity check and receipt
+table as the stream. The one-shot method accepts only this operation. It
+creates the window, base workspace, tab, terminal pane and layout in one batch.
+On creation the receipt's `created` contains `windowID`, `workspaceID`, `tabID`,
+`paneID` and `slotID`. Existing rows return the current sequence without a
+write. Refusals are `invalid_request`, `owner_reset_pending` and
+`cwd_unavailable`. One-shot callers read the committed snapshot after the
+receipt.
 
 Codes: `invalid_request` (malformed payload or arguments, empty or over-long
 `commandId`), `unsupported_operation`, `pane_not_found`, `invalid_pane_title`

@@ -85,18 +85,19 @@ type sessionCommand struct {
 }
 
 var sessionCommands = map[string]sessionCommand{
-	"pane.rename":      {run: paneRename},
-	"pane.clear_title": {run: paneClearTitle},
-	"pane.create":      {run: paneCreate, readsTerminals: true},
-	"browser.set_url":  {run: browserSetURL},
-	"link.open":        {prepare: linkOpenPrepare, run: linkOpen, readsTerminals: true},
-	"diff.open":        {prepare: diffOpenPrepare, run: diffOpen, timeoutCode: "git_timeout"},
-	"tab.rename":       {run: tabRename},
-	"tab.clear_title":  {run: tabClearTitle},
-	"tab.reorder":      {run: tabReorder},
-	"workspace.rename": {run: workspaceRename},
-	"pane.close":       {run: paneClose, readsTerminals: true},
-	"tab.close":        {run: tabClose, readsTerminals: true},
+	"session.bootstrap": {run: sessionBootstrap},
+	"pane.rename":       {run: paneRename},
+	"pane.clear_title":  {run: paneClearTitle},
+	"pane.create":       {run: paneCreate, readsTerminals: true},
+	"browser.set_url":   {run: browserSetURL},
+	"link.open":         {prepare: linkOpenPrepare, run: linkOpen, readsTerminals: true},
+	"diff.open":         {prepare: diffOpenPrepare, run: diffOpen, timeoutCode: "git_timeout"},
+	"tab.rename":        {run: tabRename},
+	"tab.clear_title":   {run: tabClearTitle},
+	"tab.reorder":       {run: tabReorder},
+	"workspace.rename":  {run: workspaceRename},
+	"pane.close":        {run: paneClose, readsTerminals: true},
+	"tab.close":         {run: tabClose, readsTerminals: true},
 	// Not readsTerminals: its afterCommit takes owner.mu.
 	"ssh.connect_profile": {run: sshConnectProfile},
 	"ssh.reconnect":       {run: sshReconnect},
@@ -173,7 +174,10 @@ func (r *sessionReceipts) store(id string, receipt sessionReceipt) {
 // error code. It records its batch before it returns and never waits on
 // subscribers.
 func (h *hostServices) runSessionCommand(ctx context.Context, payload json.RawMessage) (reply sessionCommandReply, hostCursor uint64, code string) {
-	request := decodeSessionRequest[sessionCommandRequest](bytes.NewReader(payload))
+	return h.runDecodedSessionCommand(ctx, decodeSessionRequest[sessionCommandRequest](bytes.NewReader(payload)))
+}
+
+func (h *hostServices) runDecodedSessionCommand(ctx context.Context, request *sessionCommandRequest) (reply sessionCommandReply, hostCursor uint64, code string) {
 	var arguments bytes.Buffer
 	if request == nil || request.CommandID == "" || len(request.CommandID) > sessionCommandIDLimit ||
 		json.Compact(&arguments, request.Arguments) != nil {
