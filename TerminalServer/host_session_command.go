@@ -28,8 +28,8 @@ type sessionCommandReply struct {
 }
 
 // sessionEffect is what an operation changed. A nil effect, or one without
-// upserts and deletes, means no row changed: the runner commits nothing and
-// records no batch, but still returns created and stores the receipt.
+// upserts, deletes and reveal, means nothing changed: the runner commits nothing
+// and records no batch, but still returns created and stores the receipt.
 type sessionEffect struct {
 	upserts sessionSnapshot
 	deletes []sessionRowKey
@@ -38,6 +38,9 @@ type sessionEffect struct {
 	// runner retires their SSH bindings and closes their terminals, as replace
 	// does. Only for a write with readsTerminals, which holds owner.mu.
 	removedPanes []sessionPaneTab
+	// reveal makes a write with no rows record a batch anyway, as a tool open
+	// that reuses a preview does. Only for a write the server starts itself.
+	reveal *sessionReveal
 }
 
 func (e *sessionEffect) writesNothing() bool {
@@ -45,7 +48,7 @@ func (e *sessionEffect) writesNothing() bool {
 		return true
 	}
 	u := e.upserts
-	return len(e.deletes)+len(u.Windows)+len(u.Workspaces)+len(u.WorkspaceTabs)+len(u.PaneTabs)+len(u.LayoutSnapshots) == 0
+	return e.reveal == nil && len(e.deletes)+len(u.Windows)+len(u.Workspaces)+len(u.WorkspaceTabs)+len(u.PaneTabs)+len(u.LayoutSnapshots) == 0
 }
 
 // sessionRefusal is an operation's own refusal; its value is the error code.
@@ -253,7 +256,7 @@ func (h *hostServices) commitSession(ctx context.Context, readsTerminals bool,
 	if slices.ContainsFunc(effect.deletes, func(key sessionRowKey) bool { return key.Table == sessionTableWorkspaceTabs }) {
 		h.pruneComposerTabs(remainingTabs)
 	}
-	batch, hostCursor := h.recordSessionBatch(token, effect.upserts, effect.deletes)
+	batch, hostCursor := h.recordSessionBatch(token, effect.upserts, effect.deletes, effect.reveal)
 	return effect, batch.Sequence, hostCursor, nil
 }
 

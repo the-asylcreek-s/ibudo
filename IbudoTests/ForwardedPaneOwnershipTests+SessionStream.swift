@@ -50,11 +50,12 @@ private final class ViewerStream {
   }
 
   /// Sends what the peer changed since the last send and waits until the graph applied it.
-  func sendPeerChange() async throws {
+  func sendPeerChange(reveal: ServerSessionEvent.Reveal? = nil) async throws {
     sequence += 1
     let next = try StreamFixtures.rows(of: peer, now: rows.updatedAt)
     sources.continuations[0].yield(
-      .batch(StreamFixtures.batch(sequence, "peer\(sequence)", from: rows, to: next)))
+      .batch(
+        StreamFixtures.batch(sequence, "peer\(sequence)", from: rows, to: next, reveal: reveal)))
     rows = next
     try await eventually { self.mirrorSequence == self.sequence }
   }
@@ -95,6 +96,58 @@ extension ForwardedPaneOwnershipTests {
     XCTAssertEqual(stream.tab("tab-b"), otherTab)
     XCTAssertTrue(stream.holdsFocus("pane-a"))
     XCTAssertEqual(stream.adapter.focusedPaneContentIDs.count, focusEvents)
+  }
+
+  func testRevealBringsAToolPreviewForwardWhenTheKeyboardIsOnItsSourcePane() async throws {
+    let stream = try await startViewerStream()
+    defer { stream.graph.retire() }
+    XCTAssertTrue(stream.holdsFocus("pane-a"))
+
+    let preview = try StreamFixtures.preview(stream.peer)
+    try await stream.sendPeerChange(reveal: .init(paneID: preview.rawValue, sourcePaneID: "pane-a"))
+
+    XCTAssertTrue(stream.holdsFocus(preview))
+    XCTAssertEqual(stream.tab("tab-a")?.focusState.selectedPaneContentID, preview)
+  }
+
+  func testRevealOfAReusedPreviewCarriesNoRowsAndStillBringsItForward() async throws {
+    let stream = try await startViewerStream()
+    defer { stream.graph.retire() }
+    let preview = try StreamFixtures.preview(stream.peer)
+    try await stream.sendPeerChange()
+    XCTAssertTrue(stream.holdsFocus("pane-a"))
+
+    try await stream.sendPeerChange(reveal: .init(paneID: preview.rawValue, sourcePaneID: "pane-a"))
+
+    XCTAssertTrue(stream.holdsFocus(preview))
+  }
+
+  func testRevealLeavesTheKeyboardAloneWhenItIsOnAnotherTerminal() async throws {
+    let stream = try await startViewerStream()
+    defer { stream.graph.retire() }
+    _ = stream.graph.claimFocus("pane-b", in: "tab-a")
+    XCTAssertTrue(stream.holdsFocus("pane-b"))
+
+    let preview = try StreamFixtures.preview(stream.peer)
+    try await stream.sendPeerChange(reveal: .init(paneID: preview.rawValue, sourcePaneID: "pane-a"))
+
+    XCTAssertEqual(stream.tab("tab-a")?.paneContents.map(\.id).contains(preview), true)
+    XCTAssertTrue(stream.holdsFocus("pane-b"))
+  }
+
+  func testRevealLeavesTheKeyboardAloneWhenItIsOnANonTerminalPane() async throws {
+    let stream = try await startViewerStream()
+    defer { stream.graph.retire() }
+    let first = try StreamFixtures.preview(stream.peer, path: "/repo/a.txt")
+    try await stream.sendPeerChange()
+    _ = stream.graph.claimFocus(first, in: "tab-a")
+    XCTAssertTrue(stream.holdsFocus(first))
+
+    let second = try StreamFixtures.preview(stream.peer, path: "/repo/b.txt")
+    try await stream.sendPeerChange(reveal: .init(paneID: second.rawValue, sourcePaneID: "pane-a"))
+
+    XCTAssertEqual(stream.tab("tab-a")?.paneContents.map(\.id).contains(second), true)
+    XCTAssertTrue(stream.holdsFocus(first))
   }
 
   func testPeerClosingTheFocusedPaneRealizesFocusOnTheFallbackPane() async throws {

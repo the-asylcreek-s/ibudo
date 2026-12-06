@@ -53,6 +53,36 @@ struct ServerSessionStreamTests {
   }
 
   @Test(.timeLimit(.minutes(1)))
+  func aBatchWithARevealAndNoRowsDecodesAndKeepsTheSequence() async throws {
+    let empty =
+      #"{"windows":[],"workspaces":[],"workspaceTabs":[],"paneTabs":[],"layoutSnapshots":[]}"#
+    let connection = FakeConnection([
+      Frames.ack("s-1"), Frames.snapshot(12),
+      Frames.batch(13, upserts: empty, reveal: #"{"paneID":"preview","sourcePaneID":"p1"}"#),
+      Frames.batch(14),
+    ])
+    let stream = makeStream(FakeConnector([.connection(connection)]))
+    defer { stream.stop() }
+    var events = stream.events.makeAsyncIterator()
+
+    _ = try await events.next()
+    guard case .batch(let revealed)? = try await events.next() else {
+      Issue.record("expected a batch")
+      return
+    }
+    #expect(revealed.sequence == 13)
+    #expect(revealed.reveal == ServerSessionEvent.Reveal(paneID: "preview", sourcePaneID: "p1"))
+    #expect(revealed.upserts.paneTabs.isEmpty)
+    #expect(revealed.deletes.isEmpty)
+    guard case .batch(let plain)? = try await events.next() else {
+      Issue.record("expected a batch")
+      return
+    }
+    #expect(plain.sequence == 14)
+    #expect(plain.reveal == nil)
+  }
+
+  @Test(.timeLimit(.minutes(1)))
   func batchesAtOrBelowLastSequenceAreDropped() async throws {
     let connection = FakeConnection([
       Frames.ack("s-1"), Frames.snapshot(12), Frames.batch(13), Frames.batch(13),
@@ -322,9 +352,12 @@ enum Frames {
       + #""layoutSnapshots":[]},"resetTerminals":[]}"#
   }
 
-  static func batch(_ sequence: Int, upserts: String = "{}", deletes: String = "[]") -> String {
+  static func batch(
+    _ sequence: Int, upserts: String = "{}", deletes: String = "[]", reveal: String? = nil
+  ) -> String {
     #"{"type":"session.batch","sequence":\#(sequence),"sessionRevision":"r","#
-      + #""upserts":\#(upserts),"deletes":\#(deletes)}"#
+      + #""upserts":\#(upserts),"deletes":\#(deletes)"#
+      + (reveal.map { #","reveal":\#($0)"# } ?? "") + "}"
   }
 }
 

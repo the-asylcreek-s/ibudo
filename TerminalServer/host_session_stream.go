@@ -169,8 +169,9 @@ func (st *sessionStream) resync(ctx context.Context, cause string) error {
 
 // drain writes every batch after the cursor, then metadata if it changed. A
 // reset, a cursor the ring no longer covers, or an oversize batch becomes a
-// snapshot, so batches never cross a reset.
-func (st *sessionStream) drain(ctx context.Context) error {
+// snapshot, so batches never cross a reset. replay is the first drain of a
+// resume: those batches are old news, so they go without their reveal.
+func (st *sessionStream) drain(ctx context.Context, replay bool) error {
 	batches, err := st.h.sessionBatchesAfter(st.sent)
 	switch {
 	case errors.Is(err, errSessionSnapshotRequired):
@@ -179,6 +180,9 @@ func (st *sessionStream) drain(ctx context.Context) error {
 		err = st.resync(ctx, "reset")
 	default:
 		for _, batch := range batches {
+			if replay {
+				batch.Reveal = nil // a copy: the log's own batch keeps its reveal
+			}
 			var data []byte
 			if data, err = json.Marshal(sessionStreamBatch{"session.batch", batch}); err != nil {
 				break
@@ -287,10 +291,10 @@ func (st *sessionStream) run(ctx context.Context, rev uint64, changed <-chan str
 			// Closing an ssh connection drops its pane's metadata without a session write.
 			rev, changed, relevant = st.h.changeWaitState(rev, []hostChangeDomain{hostDomainSession, hostDomainSSHConnections})
 			if relevant {
-				err = st.drain(ctx)
+				err = st.drain(ctx, false)
 			}
 		case resp := <-st.replies:
-			if err = st.drain(ctx); err == nil {
+			if err = st.drain(ctx, false); err == nil {
 				err = st.write(sessionStreamReply{"service", resp})
 			}
 		case <-ctx.Done():
@@ -375,7 +379,7 @@ func (st *sessionStream) subscribe(ctx context.Context, req *hostRequest, size i
 	if mode == "snapshot" {
 		return st.sendSnapshot(frame, data) == nil
 	}
-	if err := st.drain(ctx); err != nil {
+	if err := st.drain(ctx, true); err != nil {
 		st.reportFailure(err)
 		return false
 	}

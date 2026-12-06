@@ -515,47 +515,6 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertFalse(ownerRequests.contains("files.read"))
   }
 
-  func testForwardedSSHNeovimClaimOpensInSourceSplit() async throws {
-    let (owner, ssh, resource) = try nestedToolOwner(reportsCWD: true, otherSplit: true)
-    let (_, graph) = try await makeRuntime(
-      owner: owner, methods: CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods
-        .union(Self.fileMethods).union(ServerToolOpenService.methods).union(ServerComposerService.methods))
-    try await waitForFiles { graph.liveSSHContext(paneID: "nested-pane", tabID: "files-tab") != nil }
-    _ = try XCTUnwrap(graph.selectedSurface())
-    XCTAssertEqual(graph.workspaceStore.selectedTabStore.selectedTab?.focusState.selectedPaneContentID, "other-terminal")
-    let root = "/nvim/project"
-    let path = root + "/notes.txt"
-    await ssh.allowCapturedFileReads(root: root)
-    await ssh.holdPreviewRead(root: root)
-    await owner.session.pauseNextSubmit(for: "replace")
-    addTeardownBlock {
-      await ssh.resumeFileSearch()
-      await owner.session.resumeFirstSubmit()
-    }
-    await owner.publishToolOpen(
-      tabID: "files-tab", paneID: "nested-pane", path: path, root: root,
-      ssh: (resource, OwnerPaneService.helperID))
-    let observer = Task { await graph.observeToolOpens(tabID: "files-tab", isShowing: { true }) }
-    defer { observer.cancel() }
-
-    for _ in 0..<200 {
-      let submitted = await owner.session.submissions.contains { $0.method == "replace" }
-      if submitted, await ssh.isFileSearchPaused { break }
-      try await Task.sleep(for: .milliseconds(10))
-    }
-    let readInFlight = await ssh.isFileSearchPaused
-    XCTAssertTrue(readInFlight)
-    await owner.session.resumeFirstSubmit()
-    let reply = try await openReply(from: owner)
-    await ssh.resumeFileSearch()
-    XCTAssertEqual(reply, ["id": "request", "claimToken": "claim"])
-    let tab = try XCTUnwrap(graph.workspaceStore.selectedTabStore.selectedTab)
-    let preview = try XCTUnwrap(tab.paneContents.first { $0.filePreviewContext?.location.path == path })
-    XCTAssertEqual(preview.filePreviewContext?.location.remote?.sourcePaneContentID, "nested-pane")
-    XCTAssertEqual(tab.layoutState.slotRecords.first { $0.id == "nested-slot" }?.contentIDs, ["nested-pane", preview.id])
-    try await assertForwardedSSHPreview(graph, paneID: preview.id, root: root)
-  }
-
   func testForwardedPaletteSearchesManagedSSHWithOwnerActions() async throws {
     let (owner, sshOwner, resource) = try nestedToolOwner(reportsCWD: true)
     await sshOwner.publishTools(

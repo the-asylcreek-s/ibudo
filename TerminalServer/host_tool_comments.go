@@ -32,15 +32,11 @@ func (s *server) withHostToolPane(id string, session *hosttools.Session, perform
 	defer h.sessionMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	terminal := s.terminals[id]
-	if terminal == nil || session == nil || terminal.tools != session {
-		return "stale_tool_identity"
+	terminal, code := s.lockHostToolTerminal(id, session)
+	if code != "" {
+		return code
 	}
-	terminal.mu.Lock()
 	defer terminal.mu.Unlock()
-	if terminal.closed || terminal.exited || session.IsClosed() {
-		return "stale_tool_identity"
-	}
 
 	pane, code := h.committedToolPane(ctx, "terminal", id)
 	if code != "" {
@@ -86,14 +82,11 @@ func (s *server) withSSHToolPane(connection *sshConnection, helper *sshHelperSes
 	defer h.sessionMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	snapshot := connection.snapshot
-	resource := snapshot.Resource
-	if s.sshConnections[resource.ConnectionID] != connection || connection.helper != helper ||
-		snapshot.Closed || snapshot.State != sshConnected || snapshot.Helper == nil || snapshot.Helper.State != "ready" ||
-		snapshot.Helper.SessionID != request.Address.RemoteCapabilitySessionID ||
-		resource.Generation != request.Address.ConnectionGeneration || resource.TerminalID != request.Address.PaneContentID {
-		return "stale_tool_identity"
+	resource, code := s.sshToolIdentity(connection, helper, request)
+	if code != "" {
+		return code
 	}
+	snapshot := connection.snapshot
 	helper.mu.Lock()
 	defer helper.mu.Unlock()
 	if helper.closed {
@@ -108,6 +101,36 @@ func (s *server) withSSHToolPane(connection *sshConnection, helper *sshHelperSes
 		return "stale_tool_context"
 	}
 	return perform(pane, resource, snapshot.Helper.SessionID)
+}
+
+// lockHostToolTerminal returns the live terminal id that the helper session
+// belongs to, with terminal.mu held; the caller unlocks it. Requires s.mu.
+func (s *server) lockHostToolTerminal(id string, session *hosttools.Session) (*terminal, string) {
+	terminal := s.terminals[id]
+	if terminal == nil || session == nil || terminal.tools != session {
+		return nil, "stale_tool_identity"
+	}
+	terminal.mu.Lock()
+	if terminal.closed || terminal.exited || session.IsClosed() {
+		terminal.mu.Unlock()
+		return nil, "stale_tool_identity"
+	}
+	return terminal, ""
+}
+
+// sshToolIdentity reports whether the request still comes from the connection's
+// ready helper, and returns the connection's resource. Requires s.mu; the caller
+// checks helper.closed under helper.mu.
+func (s *server) sshToolIdentity(connection *sshConnection, helper *sshHelperSession, request sshclient.ToolRequest) (sshConnectionResource, string) {
+	snapshot := connection.snapshot
+	resource := snapshot.Resource
+	if s.sshConnections[resource.ConnectionID] != connection || connection.helper != helper ||
+		snapshot.Closed || snapshot.State != sshConnected || snapshot.Helper == nil || snapshot.Helper.State != "ready" ||
+		snapshot.Helper.SessionID != request.Address.RemoteCapabilitySessionID ||
+		resource.Generation != request.Address.ConnectionGeneration || resource.TerminalID != request.Address.PaneContentID {
+		return resource, "stale_tool_identity"
+	}
+	return resource, ""
 }
 
 func toolComposerComment(comment *hosttools.Comment, location composerLocation) composerComment {

@@ -32,6 +32,20 @@ struct SessionStreamBinding {
   let applier: SessionBatchApplier
   /// Applies one peer batch to the device's store, with the device's runtime hooks.
   let apply: @MainActor (SessionRowBatch) -> SessionBatchOutcome
+  /// Brings a pane the server opened for a tool forward, when this device's keyboard is on the
+  /// pane it was opened from. Runs after the batch's rows are applied.
+  let reveal: @MainActor (ServerSessionEvent.Reveal) -> Void
+
+  init(
+    makeSource: @escaping @MainActor () -> SessionEventSource, applier: SessionBatchApplier,
+    apply: @escaping @MainActor (SessionRowBatch) -> SessionBatchOutcome,
+    reveal: @escaping @MainActor (ServerSessionEvent.Reveal) -> Void = { _ in }
+  ) {
+    self.makeSource = makeSource
+    self.applier = applier
+    self.apply = apply
+    self.reveal = reveal
+  }
 }
 
 /// Follows the server's session stream in place of polling `changes.wait` and rereading the
@@ -102,6 +116,10 @@ enum SessionStreamObserver {
                   batch, binding: binding, coordinator: coordinator, isCurrent: isCurrent,
                   applyMetadata: applyMetadata, install: install)
                 restart = step == .restart
+                // The server leaves the reveal off batches it replays after a reconnect.
+                if step == .proceed, isCurrent(), let reveal = batch.reveal {
+                  binding.reveal(reveal)
+                }
               }
             } catch is CancellationError {
               return

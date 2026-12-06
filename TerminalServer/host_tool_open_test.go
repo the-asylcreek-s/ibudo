@@ -1,271 +1,286 @@
 package main
 
 import (
-	"context"
-	"encoding/json"
-	"fmt"
-	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"ibudo-remote/hosttools"
 	"ibudo-remote/sshclient"
 )
 
-func waitForToolOpen(t *testing.T, s *server, tabID string) toolOpenClaim {
+// toolOpenHost is a host whose pane p1 (tab t1, started in the fixture's root)
+// is a live terminal with a tool session.
+func toolOpenHost(t *testing.T, f linkFixture) (*hostServices, *hosttools.Session) {
 	t.Helper()
-	response := composerRPC(t, s, "tools.open.claim", fmt.Sprintf(`{"workspaceTabIDs":[%q]}`, tabID))
-	var claim toolOpenClaim
-	if response.Error != nil || json.Unmarshal(response.Result, &claim) != nil || claim.Request == nil || claim.Token == "" {
-		t.Fatalf("invalid claim: %+v %s", response.Error, response.Result)
-	}
-	return claim
+	h := paneCreateHost(t, true)
+	sessionSQL(t, h, `UPDATE session_pane_tabs SET payload = replace(payload, '/work/p1', ?) WHERE id = 'p1'`, f.root)
+	session := &hosttools.Session{}
+	h.owner.mu.Lock()
+	h.owner.terminals["p1"] = &terminal{id: "p1", tools: session}
+	h.owner.mu.Unlock()
+	return h, session
 }
 
-func replyToToolOpen(t *testing.T, s *server, claim toolOpenClaim, token, failure string) hostResponse {
+func openLocal(h *hostServices, session *hosttools.Session, file, cwd string) string {
+	return h.owner.openHostToolFile("p1", session, hosttools.Request{AbsoluteRemotePath: file, CWD: &cwd})
+}
+
+func toolOpenSSHRequest(file, cwd string) sshclient.ToolRequest {
+	request := sshclient.ToolRequest{Method: sshclient.ToolOpenInIbudoMethod, CWD: &cwd, AbsoluteRemotePath: file}
+	request.Address.RemoteCapabilitySessionID, request.Address.ConnectionGeneration = "session-1", linkSSHGeneration
+	request.Address.PaneContentID = "ssh1-terminal"
+	return request
+}
+
+func openSSH(h *hostServices, connection *sshConnection, file, cwd string) string {
+	return h.owner.openSSHToolFile(connection, connection.helper, toolOpenSSHRequest(file, cwd))
+}
+
+func lastBatch(t *testing.T, h *hostServices, after uint64) sessionBatch {
 	t.Helper()
-	return composerRPC(t, s, "tools.open.reply",
-		fmt.Sprintf(`{"id":%q,"claimToken":%q,"failure":%q}`, claim.Request.ID, token, failure))
+	batches, err := h.sessionBatchesAfter(after)
+	if err != nil || len(batches) != 1 {
+		t.Fatalf("want one batch after %d, got %d: %v", after, len(batches), err)
+	}
+	return batches[0]
 }
 
-func TestToolOpenFramedClaimIsExclusiveAndTabScoped(t *testing.T) {
-	s := composerServer(t)
-	entry := s.host.toolOpens.enqueue(toolOpenRequest{TabID: "tab", PaneID: "pane", Path: "/repo/file"}, nil)
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
-	defer cancel()
-	if wrong := s.host.toolOpens.claim(ctx, []string{"other"}); wrong.Request != nil {
-		t.Fatal("a different tab claimed the request", wrong)
-	}
+func TestToolOpenLocalCreatesOnePreviewAndOneBatch(t *testing.T) {
+	f := newLinkFixture(t)
+	h, session := toolOpenHost(t, f)
+	pinSessionIDs(t, "N1")
+	counter := h.sessionCounter
 
-	winner := waitForToolOpen(t, s, "tab")
-	if remaining := time.Until(entry.expires).Milliseconds(); winner.ExpiresInMS <= 0 || winner.ExpiresInMS < remaining {
-		t.Fatalf("wrong claim validity: %dms, %dms remaining", winner.ExpiresInMS, remaining)
-	}
-	ctx, stop := context.WithTimeout(t.Context(), 20*time.Millisecond)
-	defer stop()
-	if second := s.host.toolOpens.claim(ctx, []string{"tab"}); second.Request != nil {
-		t.Fatal("a second app claimed the request", second)
-	}
-	requireComposerCode(t, replyToToolOpen(t, s, winner, "wrong-token", ""), "stale_tool_open_claim")
-	if response := replyToToolOpen(t, s, winner, winner.Token, "pane disappeared"); response.Error != nil {
-		t.Fatal(response.Error)
-	}
-	if got := s.host.toolOpens.await(entry); got != "pane disappeared" {
-		t.Fatal("wrong failure", got)
-	}
-	requireComposerCode(t, replyToToolOpen(t, s, winner, winner.Token, ""), "stale_tool_open_claim")
-}
-
-func TestToolOpenUnclaimedTimeoutAndWakeup(t *testing.T) {
-	var queue toolOpenQueue
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-	defer cancel()
-	done := make(chan toolOpenClaim, 1)
-	go func() { done <- queue.claim(ctx, []string{"tab"}) }()
-	entry := queue.enqueue(toolOpenRequest{TabID: "tab"}, nil)
-	claim := <-done
-	if claim.Request == nil || !queue.reply(claim.Request.ID, claim.Token, "") || queue.await(entry) != "" {
-		t.Fatal("waiting claimer did not complete the request", claim)
-	}
-
-	entry = queue.enqueue(toolOpenRequest{TabID: "absent"}, nil)
-	if got := queue.await(entry); got != "no Ibudo app is showing this tab" {
-		t.Fatal("wrong no-app failure", got)
-	}
-}
-
-func TestHostToolOpenUsesHelperAndCommittedTab(t *testing.T) {
-	s, home := hostToolFixture(t)
-	seedCommentTabs(t, s.host)
-	const id = "open-editor"
-	launch := sessionCleanupRequest(id)
-	launch.HostDefaults, launch.Command, launch.CWD = true, nil, home
-	terminal, err := s.get(launch, 80, 24)
-	if err != nil || terminal.tools == nil {
-		t.Fatalf("start owner tools: %v", err)
-	}
-	report := func(request hosttools.Request) (string, error) {
-		data, err := json.Marshal(request)
-		if err != nil {
-			return "", err
-		}
-		helper := exec.Command(filepath.Join(home, ".ibudo", "tool-helper"), "internal-tool-report")
-		helper.Env = append(helper.Environ(), terminal.tools.Environment()...)
-		helper.Stdin = strings.NewReader(string(data))
-		output, err := helper.CombinedOutput()
-		if err != nil {
-			err = fmt.Errorf("%w: %s", err, output)
-		}
-		return string(output), err
-	}
-	file := filepath.Join(home, "to-open.txt")
-	register := hosttools.Request{Method: "tool.register", CurrentFile: &file, CWD: &home,
-		ProcessID: terminal.pid, RPCPath: filepath.Join(home, "nvim.sock")}
-	register.Address.ToolKind, register.Address.ToolInstanceID, register.Address.ToolGeneration = "nvim", "editor", 1
-	raw, err := report(register)
-	var registered hosttools.Registration
-	if err != nil || json.Unmarshal([]byte(raw), &registered) != nil {
-		t.Fatalf("register: %v: %s", err, raw)
-	}
-	request := toolAction(hosttools.OpenInIbudoMethod, registered)
-	request.Sequence, request.AbsoluteRemotePath = 1, file
-	if _, err := report(request); err == nil || !strings.Contains(err.Error(), "stale_tool_context") {
-		t.Fatal("accepted uncommitted source pane", err)
-	}
-	if code := s.openHostToolFile("stale-pty", terminal.tools, request); code != "stale_tool_identity" {
-		t.Fatal("accepted stale PTY", code)
-	}
-	sessionSQL(t, s.host, "INSERT INTO session_pane_tabs VALUES (?, 'other',0,'terminal','{}','now')", id)
-	request.Sequence++
-	ack := make(chan error, 1)
-	go func() {
-		output, err := report(request)
-		if err == nil && !strings.Contains(output, `"status":"ok"`) {
-			err = fmt.Errorf("unexpected ack: %s", output)
-		}
-		ack <- err
-	}()
-	claim := waitForToolOpen(t, s, "other")
-	if claim.Request.PaneID != id || claim.Request.Path != file || claim.Request.Root != home {
-		t.Fatal(claim.Request)
-	}
-	if response := replyToToolOpen(t, s, claim, claim.Token, ""); response.Error != nil {
-		t.Fatal(response.Error)
-	}
-	if err := <-ack; err != nil {
-		t.Fatal(err)
-	}
-	request.Sequence++
-	if _, err := report(request); err == nil || !strings.Contains(err.Error(), "no Ibudo app is showing this tab") {
-		t.Fatal("no-app error did not reach the helper", err)
-	}
-}
-
-func TestToolOpenFromManagedSSHClaimsTheCommittedPane(t *testing.T) {
-	s := composerServer(t)
-	resource := sshConnectionResource{
-		Owner: s.host.identity, ConnectionID: "connection", Generation: "generation",
-		TerminalID: "ssh-process", ProfileID: "profile", ProfileRevision: 1,
-	}
-	address := sshclient.ToolSessionAddress{
-		RemoteCapabilitySessionID: "ssh-session", PaneContentID: resource.TerminalID, ConnectionGeneration: resource.Generation,
-	}
-	bridge := &sshToolBridge{address: address}
-	helper := &sshHelperSession{tools: bridge}
-	connection := &sshConnection{
-		helper: helper, snapshot: &sshConnectionSnapshot{
-			Resource: resource, State: sshConnected,
-			Helper: &sshHelperSnapshot{SessionID: address.RemoteCapabilitySessionID, State: "ready"},
-		},
-	}
-	s.sshConnections = map[string]*sshConnection{resource.ConnectionID: connection}
-	panePayload, err := json.Marshal(map[string]any{"sshTerminalContext": map[string]any{
-		"serverResource": resource, "launchIdentity": map[string]string{"kind": "profile"},
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	sessionSQL(t, s.host, "INSERT INTO session_pane_tabs VALUES ('view-pane','other',0,'sshTerminal',?,'now')", string(panePayload))
-	root := "/remote"
-	request := sshclient.ToolRequest{
-		Method: sshclient.ToolOpenInIbudoMethod, CWD: &root, AbsoluteRemotePath: "/remote/file",
-		RegistrationGeneration: 1, RegistrationID: "registration", CapabilityID: "capability", Sequence: 1,
-	}
-	request.Address.SessionAddress = address
-	request.Address.ToolKind, request.Address.ToolInstanceID, request.Address.ToolGeneration = "nvim", "editor", 1
-	payload, err := json.Marshal(request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ack := make(chan string, 1)
-	frame := sshclient.Frame{Channel: sshclient.RemoteToolChannel, RequestID: "request", MessageKind: "request", Payload: payload}
-	if err := bridge.replyToEditorRequest(frame, func(request sshclient.ToolRequest) string {
-		return s.openSSHToolFile(connection, helper, request)
-	}, func(_ string, code string) error {
-		ack <- code
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	claim := waitForToolOpen(t, s, "other")
-	open := claim.Request
-	if open.PaneID != "view-pane" || open.SSH == nil || *open.SSH != resource || open.SessionID != address.RemoteCapabilitySessionID {
-		t.Fatalf("wrong SSH target: %+v", open)
-	}
-	if response := replyToToolOpen(t, s, claim, claim.Token, ""); response.Error != nil {
-		t.Fatal(response.Error)
-	}
-	if code := <-ack; code != "" {
+	if code := openLocal(h, session, filepath.Join(f.root, "a.txt"), f.root); code != "" {
 		t.Fatal(code)
 	}
+	batch := lastBatch(t, h, counter)
+	if len(batch.Upserts.PaneTabs) == 0 || batch.Reveal == nil || *batch.Reveal != (sessionReveal{PaneID: "N1", SourcePaneID: "p1"}) {
+		t.Fatalf("batch %+v", batch)
+	}
+	if path, root := previewLocationOf(t, h, "N1"); path != filepath.Join(f.root, "a.txt") || root != f.root {
+		t.Fatal(path, root)
+	}
+	if layout := storedLayout(t, h, "t1"); layout.slotHolding("N1") == nil || layout.slotHolding("N1").ID != "s1" {
+		t.Fatal("the preview is not in the source pane's slot")
+	}
 }
 
-func TestHostToolOpenRejectsSourceThatChangedWhileQueued(t *testing.T) {
-	for _, change := range []string{"moved", "exited"} {
-		t.Run(change, func(t *testing.T) {
-			s, home := hostToolFixture(t)
-			seedCommentTabs(t, s.host)
-			const id = "queued-editor"
-			launch := sessionCleanupRequest(id)
-			launch.HostDefaults, launch.Command, launch.CWD = true, nil, home
-			terminal, err := s.get(launch, 80, 24)
-			if err != nil || terminal.tools == nil {
-				t.Fatalf("start owner tools: %v", err)
+func TestToolOpenLocalRules(t *testing.T) {
+	f := newLinkFixture(t)
+	outsideReal := filepath.Join(f.outside, "real.txt")
+	for _, tc := range []struct {
+		name, file string
+		code       string
+		path, root string
+	}{
+		{name: "plain file", file: filepath.Join(f.root, "a.txt"), path: filepath.Join(f.root, "a.txt"), root: f.root},
+		{name: "link leaving the root opens its target", file: filepath.Join(f.root, "escaping"), path: outsideReal, root: f.outside},
+		{name: "folder", file: filepath.Join(f.root, "folder"), code: "link_is_directory"},
+		{name: "missing path still opens", file: filepath.Join(f.root, "unsaved.txt"), path: filepath.Join(f.root, "unsaved.txt"), root: f.root},
+		{name: "dangling link still opens", file: filepath.Join(f.root, "dangling"), path: filepath.Join(f.root, "dangling"), root: f.root},
+		{name: "link loop", file: filepath.Join(f.root, "loop"), code: "link_loop"},
+		{name: "relative path", file: "a.txt", code: "invalid_request"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, session := toolOpenHost(t, f)
+			pinSessionIDs(t, "N1")
+			before, counter := sessionRead(t, h), h.sessionCounter
+			code := openLocal(h, session, tc.file, f.root)
+			if code != tc.code {
+				t.Fatalf("got %q, want %q", code, tc.code)
 			}
-			sessionSQL(t, s.host, "INSERT INTO session_pane_tabs VALUES (?, 'other',0,'terminal','{}','now')", id)
+			if code != "" {
+				if !reflect.DeepEqual(sessionRead(t, h).Snapshot, before.Snapshot) || h.sessionCounter != counter {
+					t.Fatal("a refusal wrote")
+				}
+				return
+			}
+			if path, root := previewLocationOf(t, h, "N1"); path != tc.path || root != tc.root {
+				t.Fatalf("preview at %q rooted at %q, want %q rooted at %q", path, root, tc.path, tc.root)
+			}
+		})
+	}
+}
 
-			q := &s.host.toolOpens
-			q.changed = make(chan struct{})
-			queued := q.changed
-			result := make(chan string, 1)
-			go func() {
-				result <- s.openHostToolFile(id, terminal.tools, hosttools.Request{
-					AbsoluteRemotePath: filepath.Join(home, "file"),
-				})
-			}()
-			select {
-			case <-queued:
-			case code := <-result:
-				t.Fatalf("open did not enqueue: %s", code)
-			case <-time.After(time.Second):
-				t.Fatal("open did not enqueue")
+func TestToolOpenLocalRefusesASourceThatChangedDuringTheCheck(t *testing.T) {
+	f := newLinkFixture(t)
+	for _, tc := range []struct {
+		name   string
+		change func(*hostServices)
+		code   string
+	}{
+		{"moved", func(h *hostServices) {
+			sessionSQL(t, h, `UPDATE session_pane_tabs SET workspace_tab_id = 't3' WHERE id = 'p1'`)
+		}, "stale_tool_context"},
+		{"exited", func(h *hostServices) {
+			h.owner.mu.Lock()
+			defer h.owner.mu.Unlock()
+			terminal := h.owner.terminals["p1"]
+			terminal.mu.Lock()
+			terminal.exited = true
+			terminal.mu.Unlock()
+		}, "stale_tool_identity"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, session := toolOpenHost(t, f)
+			counter := h.sessionCounter
+			toolOpenChecked = func() { tc.change(h) }
+			t.Cleanup(func() { toolOpenChecked = func() {} })
+			if code := openLocal(h, session, filepath.Join(f.root, "a.txt"), f.root); code != tc.code {
+				t.Fatalf("got %q, want %q", code, tc.code)
 			}
+			if h.sessionCounter != counter {
+				t.Fatal("a refused open wrote")
+			}
+		})
+	}
+}
 
-			want := "stale_tool_context"
-			if change == "moved" {
-				sessionSQL(t, s.host, "UPDATE session_pane_tabs SET workspace_tab_id = 'tab' WHERE id = ?", id)
-			} else {
-				if err := terminal.cmd.Process.Kill(); err != nil {
-					t.Fatal(err)
-				}
-				for deadline := time.Now().Add(time.Second); ; {
-					terminal.mu.Lock()
-					exited := terminal.exited
-					terminal.mu.Unlock()
-					if exited {
-						break
-					}
-					if time.Now().After(deadline) {
-						t.Fatal("source PTY did not exit")
-					}
-					time.Sleep(time.Millisecond)
-				}
-				want = "stale_tool_identity"
+func TestToolOpenStreamsOneBatchToEverySubscriberAndReusesWithAReveal(t *testing.T) {
+	f := newLinkFixture(t)
+	h, session := toolOpenHost(t, f)
+	pinSessionIDs(t, "N1")
+	first, second := dialStream(t, h.owner), dialStream(t, h.owner)
+	for _, c := range []*streamClient{first, second} {
+		c.subscribe("t-1", nil)
+		c.expect("session.snapshot")
+	}
+	counter := h.sessionCounter
+	file := filepath.Join(f.root, "a.txt")
+	reveal := &sessionReveal{PaneID: "N1", SourcePaneID: "p1"}
+
+	if code := openLocal(h, session, file, f.root); code != "" {
+		t.Fatal(code)
+	}
+	for _, c := range []*streamClient{first, second} {
+		batch := c.expect("session.batch")
+		if batch.Sequence != counter+1 || !reflect.DeepEqual(batch.Reveal, reveal) || len(batch.Upserts.PaneTabs) == 0 {
+			t.Fatal(batch.raw)
+		}
+	}
+
+	// The same file again is a reuse: no rows, and the pane still comes forward.
+	if code := openLocal(h, session, file, f.root); code != "" {
+		t.Fatal(code)
+	}
+	for _, c := range []*streamClient{first, second} {
+		batch := c.expect("session.batch")
+		if batch.Sequence != counter+2 || !reflect.DeepEqual(batch.Reveal, reveal) ||
+			!strings.Contains(batch.raw, `"upserts":{"windows":[],"workspaces":[],"workspaceTabs":[],"paneTabs":[],"layoutSnapshots":[]},"deletes":[]`) {
+			t.Fatal(batch.raw)
+		}
+	}
+	previews := 0
+	for _, pane := range sessionRead(t, h).Snapshot.PaneTabs {
+		if pane.Kind == "filePreview" {
+			previews++
+		}
+	}
+	if previews != 1 {
+		t.Fatalf("%d previews", previews)
+	}
+
+	// A resume replays both batches without their reveal: they are old news.
+	replay := dialStream(t, h.owner)
+	if ack := replay.subscribe("r-1", &counter); ack.mode() != "resume" {
+		t.Fatal(ack.raw)
+	}
+	for sequence := counter + 1; sequence <= counter+2; sequence++ {
+		if batch := replay.expect("session.batch"); batch.Sequence != sequence || batch.Reveal != nil || strings.Contains(batch.raw, "reveal") {
+			t.Fatal(batch.raw)
+		}
+	}
+}
+
+func TestToolOpenSSH(t *testing.T) {
+	f := newLinkFixture(t)
+	outsideReal := filepath.Join(f.outside, "real.txt")
+	for _, tc := range []struct {
+		name, file string
+		code       string
+		path, root string
+	}{
+		{name: "plain file", file: filepath.Join(f.root, "a.txt"), path: filepath.Join(f.root, "a.txt"), root: f.root},
+		{name: "link leaving the root opens its target", file: filepath.Join(f.root, "escaping"), path: outsideReal, root: f.outside},
+		{name: "folder", file: filepath.Join(f.root, "folder"), code: "link_is_directory"},
+		{name: "missing path still opens", file: filepath.Join(f.root, "unsaved.txt"), path: filepath.Join(f.root, "unsaved.txt"), root: f.root},
+		{name: "dangling link still opens", file: filepath.Join(f.root, "dangling"), path: filepath.Join(f.root, "dangling"), root: f.root},
+		{name: "link loop", file: filepath.Join(f.root, "loop"), code: "link_loop"},
+		{name: "fifo", file: filepath.Join(f.root, "pipe"), code: "link_not_regular"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, connection := sshLinkHost(t, f.root)
+			pinSessionIDs(t, "N1")
+			before, counter := sessionRead(t, h), h.sessionCounter
+			code := openSSH(h, connection, tc.file, f.root)
+			if code != tc.code {
+				t.Fatalf("got %q, want %q", code, tc.code)
 			}
-			ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-			defer cancel()
-			if got := q.claim(ctx, []string{"other", "tab"}); got.Request != nil {
-				t.Fatalf("claimed an open after the source %s: %+v", change, got.Request)
-			}
-			select {
-			case got := <-result:
-				if got != want {
-					t.Fatalf("got %q, want %q", got, want)
+			if code != "" {
+				if !reflect.DeepEqual(sessionRead(t, h).Snapshot, before.Snapshot) || h.sessionCounter != counter {
+					t.Fatal("a refusal wrote")
 				}
-			case <-time.After(time.Second):
-				t.Fatal("source did not receive an immediate failure")
+				return
+			}
+			if batch := lastBatch(t, h, counter); batch.Reveal == nil || *batch.Reveal != (sessionReveal{PaneID: "N1", SourcePaneID: "ssh1"}) {
+				t.Fatalf("batch %+v", batch)
+			}
+			if path, root, source := remotePreviewOf(t, h, "N1"); path != tc.path || root != tc.root || source != "ssh1" {
+				t.Fatalf("preview at %q rooted at %q from %q, want %q rooted at %q", path, root, source, tc.path, tc.root)
+			}
+		})
+	}
+}
+
+func TestToolOpenSSHReusesAPreviewWithAReveal(t *testing.T) {
+	f := newLinkFixture(t)
+	h, connection := sshLinkHost(t, f.root)
+	pinSessionIDs(t, "N1")
+	file := filepath.Join(f.root, "a.txt")
+	if code := openSSH(h, connection, file, f.root); code != "" {
+		t.Fatal(code)
+	}
+	counter := h.sessionCounter
+	if code := openSSH(h, connection, file, f.root); code != "" {
+		t.Fatal(code)
+	}
+	batch := lastBatch(t, h, counter)
+	if batch.Reveal == nil || *batch.Reveal != (sessionReveal{PaneID: "N1", SourcePaneID: "ssh1"}) || len(batch.Upserts.PaneTabs) != 0 {
+		t.Fatalf("batch %+v", batch)
+	}
+}
+
+func TestToolOpenSSHRefusesASourceThatChangedDuringTheCheck(t *testing.T) {
+	f := newLinkFixture(t)
+	for _, tc := range []struct {
+		name   string
+		change func(*hostServices, *sshConnection)
+		code   string
+	}{
+		{"moved", func(h *hostServices, _ *sshConnection) {
+			sessionSQL(t, h, `UPDATE session_pane_tabs SET workspace_tab_id = 't3' WHERE id = 'ssh1'`)
+		}, "stale_tool_context"},
+		{"rebound to another connection", func(h *hostServices, _ *sshConnection) {
+			sessionSQL(t, h, `UPDATE session_pane_tabs SET payload = replace(payload, ?, ?) WHERE id = 'ssh1'`,
+				linkSSHGeneration, strings.Replace(linkSSHGeneration, "A", "B", 1))
+		}, "stale_tool_context"},
+		{"helper session replaced", func(h *hostServices, c *sshConnection) {
+			c.setHelper(h.owner, func(helper *sshHelperSnapshot) { helper.SessionID = "session-2" })
+		}, "stale_tool_identity"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, connection := sshLinkHost(t, f.root)
+			counter := h.sessionCounter
+			toolOpenChecked = func() { tc.change(h, connection) }
+			t.Cleanup(func() { toolOpenChecked = func() {} })
+			if code := openSSH(h, connection, filepath.Join(f.root, "a.txt"), f.root); code != tc.code {
+				t.Fatalf("got %q, want %q", code, tc.code)
+			}
+			if h.sessionCounter != counter {
+				t.Fatal("a refused open wrote")
 			}
 		})
 	}

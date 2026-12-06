@@ -99,8 +99,6 @@ enum RuntimeLaunchComposition {
         runtime.ordinaryTerminalTools = tools
       }
       runtime.localControlSocketPath = localControlEndpoint?.socketPath
-      runtime.localToolOpenService = inputs.persistence.serverSessionPersistence?.toolOpenService
-      runtime.openToolLocalPreview = actions.fileActions.previewActions
       runtime.openToolSSHPreview = openRemotePreview
       runtime.bindTerminalLinkOpening()
       let openGitFilePreview:

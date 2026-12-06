@@ -864,20 +864,6 @@ struct IbudoApp: App {
           refreshTitlebarTitleVisibility: windowAppearanceController.refreshTitlebarTitleVisibility,
           onWindowResolved: onWindowResolved
         )
-        .claimToolOpens(
-          runtime: runtime,
-          display: runtime.flatMap { runtime in
-            guard runtime.workspaceServices.isLocal || runtime.remoteServers.activeGraph?.servicesAvailable == true
-            else { return nil }
-            return ToolOpenRuntime.Display(graphID: runtime.activeGraphID, tabID: workspaceTabStripModel().selectedTabID)
-          },
-          window: { launch.workspaceWindow },
-          isCurrent: { [graphID = runtime?.activeGraphID, tabID = workspaceTabStripModel().selectedTabID] in
-            guard let runtime, runtime.activeGraphID == graphID,
-              runtime.workspaceServices.isLocal || runtime.remoteServers.activeGraph?.servicesAvailable == true
-            else { return false }
-            return workspaceTabStripModel().selectedTabID == tabID
-          })
         .onChange(of: runtime?.activeGraphID) {
           runtime?.focusActiveWorkspace(in: launch.workspaceWindow)
         }

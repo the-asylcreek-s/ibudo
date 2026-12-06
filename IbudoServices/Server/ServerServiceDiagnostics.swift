@@ -70,7 +70,6 @@ public struct ServerServiceFailure: Sendable {
       ("snippets.exchange", ["begin", "append", "submit", "status", "page", "release"]),
       ("activity", ["history", "get", "health"]),
       ("tools", ["read", "action"]),
-      ("tools.open", ["claim", "reply"]),
       ("composer", ["list", "add", "remove", "update"]),
     ] {
       for suffix in suffixes { result.insert("\(prefix).\(suffix)") }

@@ -185,7 +185,22 @@ extension IbudoRuntime {
           focusSelectedLocalWorkspacePane()
         }
         return outcome
-      })
+      },
+      reveal: { [weak self] in self?.revealToolPreview($0) })
+  }
+
+  /// A tool opened `reveal.paneID` next to the pane the user is typing in. A keyboard anywhere else
+  /// stays where it is.
+  private func revealToolPreview(_ reveal: ServerSessionEvent.Reveal) {
+    let preview = PaneContentID(reveal.paneID)
+    guard remoteServers.activeGraph == nil, let tab = selectedWorkspaceTabStore.selectedTab,
+      paneKeyboardOwner(in: tab.id) == PaneContentID(reveal.sourcePaneID),
+      tab.paneContents.contains(where: { $0.id == preview }),
+      let context = actionContext(tabID: tab.id)
+    else { return }
+    _ = focusPaneKeyboardOwner(
+      preview, tabID: tab.id, context: context, reason: .paneFocusAction,
+      scheduleFileWatchReconcile: false)
   }
 
   private func didChangePanes(removed: [SessionPane], inserted: [SessionPane]) {

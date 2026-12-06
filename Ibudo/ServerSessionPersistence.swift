@@ -96,10 +96,6 @@ final class ServerSessionPersistence {
     updateFileSearchMembership(committedRows)
   }
 
-  var toolOpenService: ServerToolOpenService {
-    ServerToolOpenService(client: service.client, identity: service.identity)
-  }
-
   var sharedComposerComments: SharedComposerComments {
     SharedComposerComments(service: ServerComposerService(
       client: service.client, identity: service.identity))

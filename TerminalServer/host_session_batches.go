@@ -28,8 +28,18 @@ type sessionBatch struct {
 	SessionRevision string          `json:"sessionRevision"`
 	Upserts         sessionSnapshot `json:"upserts"`
 	Deletes         []sessionRowKey `json:"deletes"`
+	// Reveal is set by writes the server starts for a tool. A batch with no rows
+	// and a reveal still takes a sequence, so clients see no gap.
+	Reveal *sessionReveal `json:"reveal,omitempty"`
 	// reset marks a batch recorded by reset. Streams send a snapshot for it.
 	reset bool
+}
+
+// sessionReveal asks the Macs that follow the stream to bring a pane forward: a
+// Mac whose keyboard is on SourcePaneID selects and focuses PaneID.
+type sessionReveal struct {
+	PaneID       string `json:"paneID"`
+	SourcePaneID string `json:"sourcePaneID"`
 }
 
 const sessionBatchLimit = 256
@@ -105,11 +115,11 @@ func diffSessionSnapshots(previous, next sessionSnapshot) (sessionSnapshot, []se
 
 // Requires sessionMu; call after the SQLite commit. The counter, the ring and the
 // invalidation move together, so a woken waiter always finds its batch.
-func (h *hostServices) recordSessionBatch(sessionRevision string, upserts sessionSnapshot, deletes []sessionRowKey) (sessionBatch, uint64) {
-	return h.recordSessionWrite(sessionRevision, upserts, deletes, false)
+func (h *hostServices) recordSessionBatch(sessionRevision string, upserts sessionSnapshot, deletes []sessionRowKey, reveal *sessionReveal) (sessionBatch, uint64) {
+	return h.recordSessionWrite(sessionRevision, upserts, deletes, reveal, false)
 }
 
-func (h *hostServices) recordSessionWrite(sessionRevision string, upserts sessionSnapshot, deletes []sessionRowKey, reset bool) (sessionBatch, uint64) {
+func (h *hostServices) recordSessionWrite(sessionRevision string, upserts sessionSnapshot, deletes []sessionRowKey, reveal *sessionReveal, reset bool) (sessionBatch, uint64) {
 	if upserts.Windows == nil {
 		upserts.Windows = []sessionWindow{}
 	}
@@ -129,7 +139,7 @@ func (h *hostServices) recordSessionWrite(sessionRevision string, upserts sessio
 		deletes = []sessionRowKey{}
 	}
 	h.sessionCounter++
-	batch := sessionBatch{h.sessionCounter, sessionRevision, upserts, deletes, reset}
+	batch := sessionBatch{h.sessionCounter, sessionRevision, upserts, deletes, reveal, reset}
 	h.sessionLog.mu.Lock()
 	h.sessionLog.batches = append(h.sessionLog.batches, batch)
 	if len(h.sessionLog.batches) > sessionBatchLimit {

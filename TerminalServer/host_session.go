@@ -340,7 +340,7 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 			h.pruneComposerTabs(replacement.Snapshot.WorkspaceTabs)
 		}
 		if replacement != nil || reset != nil {
-			_, revision = h.recordSessionWrite(staged.revision, staged.upserts, staged.deletes, reset != nil)
+			_, revision = h.recordSessionWrite(staged.revision, staged.upserts, staged.deletes, nil, reset != nil)
 		}
 		return revision, ""
 	case errors.Is(err, errSessionConflict):
