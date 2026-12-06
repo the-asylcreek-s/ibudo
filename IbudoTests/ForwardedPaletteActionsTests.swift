@@ -205,6 +205,8 @@ extension ForwardedFilesOwnershipTests {
       .succeeded(ActionDispatchReceipt(actionID: "file_preview.open")))
     let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
     let preview = try await openedPreview(in: graph.workspaceStore.selectedTabStore)
+    // The opener selects the preview once its command is answered, which can be after the pane is here.
+    try await waitForPaneArrival { graph.actionContext().selectedPane?.id == preview.id }
     let slot = try XCTUnwrap(surface.controller.focusedPaneId)
     let tabs = surface.controller.tabs(inPane: slot)
     XCTAssertEqual(tabs.count, 2)
