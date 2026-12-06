@@ -166,14 +166,34 @@ func (h *hostServices) runSessionCommand(ctx context.Context, payload json.RawMe
 	if receipt, code, known := h.sessionReceipts.answer(request.CommandID, fingerprint); known {
 		return receipt, h.currentRevision(), code
 	}
-	if err := h.reconcilePendingSSHLedger(ctx); err != nil {
-		return reply, h.currentRevision(), sessionCommandFailureCode(err)
+	effect, sequence, hostCursor, err := h.commitSession(ctx, command.readsTerminals,
+		func(tx *sql.Tx, now time.Time) (*sessionEffect, error) {
+			return command.run(ctx, h, tx, runArguments, now)
+		})
+	if err != nil {
+		return reply, hostCursor, sessionCommandFailureCode(err)
 	}
-	var effect *sessionEffect
+	reply.CommandID, reply.Sequence = request.CommandID, sequence
+	if effect != nil {
+		reply.Created = effect.created
+	}
+	h.sessionReceipts.store(request.CommandID, sessionReceipt{fingerprint, reply})
+	return reply, hostCursor, ""
+}
+
+// commitSession runs one write in one transaction and records its batch. It
+// returns the batch's sequence (the current counter when nothing changed) and
+// the host cursor after it. Requires sessionMu. readsTerminals as for
+// sessionCommand.
+func (h *hostServices) commitSession(ctx context.Context, readsTerminals bool,
+	run func(tx *sql.Tx, now time.Time) (*sessionEffect, error)) (effect *sessionEffect, sequence, hostCursor uint64, err error) {
+	if err = h.reconcilePendingSSHLedger(ctx); err != nil {
+		return nil, 0, h.currentRevision(), err
+	}
 	var token string
-	err := h.storage.withDatabase(ctx, func(db *sql.DB) error {
+	err = h.storage.withDatabase(ctx, func(db *sql.DB) error {
 		generation := h.storage.generation
-		if command.readsTerminals && h.owner != nil {
+		if readsTerminals && h.owner != nil {
 			// Terminal creation can write activity to this database, so take the
 			// creation lock before SQLite's write lock, as replace does.
 			h.owner.mu.Lock()
@@ -184,7 +204,7 @@ func (h *hostServices) runSessionCommand(ctx context.Context, payload json.RawMe
 			return err
 		}
 		defer tx.Rollback()
-		if effect, err = command.run(ctx, h, tx, runArguments, time.Now()); err != nil || effect.writesNothing() {
+		if effect, err = run(tx, time.Now()); err != nil || effect.writesNothing() {
 			return err
 		}
 		stored, err := readSessionSnapshot(ctx, tx)
@@ -197,21 +217,27 @@ func (h *hostServices) runSessionCommand(ctx context.Context, payload json.RawMe
 		return tx.Commit()
 	})
 	if err != nil {
-		return reply, h.currentRevision(), sessionCommandFailureCode(err)
+		return nil, 0, h.currentRevision(), err
 	}
-	reply.CommandID = request.CommandID
 	if effect.writesNothing() {
-		reply.Sequence, hostCursor = h.sessionCounter, h.currentRevision()
-		if effect != nil {
-			reply.Created = effect.created
-		}
-	} else {
-		var batch sessionBatch
-		batch, hostCursor = h.recordSessionBatch(token, effect.upserts, effect.deletes)
-		reply.Sequence, reply.Created = batch.Sequence, effect.created
+		return effect, h.sessionCounter, h.currentRevision(), nil
 	}
-	h.sessionReceipts.store(request.CommandID, sessionReceipt{fingerprint, reply})
-	return reply, hostCursor, ""
+	batch, hostCursor := h.recordSessionBatch(token, effect.upserts, effect.deletes)
+	return effect, batch.Sequence, hostCursor, nil
+}
+
+// writeSession is a write the server starts itself. It takes sessionMu and has
+// no commandId and no receipt: a second attempt finds its row gone and does
+// nothing. The code is empty on success.
+func (h *hostServices) writeSession(ctx context.Context, readsTerminals bool,
+	run func(tx *sql.Tx, now time.Time) (*sessionEffect, error)) (*sessionEffect, string) {
+	h.sessionMu.Lock()
+	defer h.sessionMu.Unlock()
+	effect, _, _, err := h.commitSession(ctx, readsTerminals, run)
+	if err != nil {
+		return nil, sessionCommandFailureCode(err)
+	}
+	return effect, ""
 }
 
 // runPrepare runs prepare under the prepare budget. It stops waiting at the
