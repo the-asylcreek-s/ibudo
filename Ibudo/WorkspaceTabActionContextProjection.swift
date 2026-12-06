@@ -729,7 +729,6 @@ public final class WorkspaceTabActionContextProjection {
   }
 }
 
-
 extension WorkspaceTabLayoutState {
   func changesSharedStructure(from previous: Self) -> Bool {
     root != previous.root

@@ -599,11 +599,10 @@ final class IbudoAppLaunch {
     }
     appDelegate.onMainWindowMetadataChanged = { window in
       windowMetadataCache.recordObservedWindow(window)
-      if let graph = remoteServers.activeGraph {
-        graph.sessionPersistenceCoordinator.markViewStateDirty()
-      } else {
-        initializedRuntime.sessionPersistenceCoordinator?.recordLocalViewMutation(reason: "window.metadata")
-      }
+      // The window belongs to this Mac whichever workspace it shows, and launch restores it
+      // from the local graph's view state.
+      initializedRuntime.sessionPersistenceCoordinator?.recordLocalViewMutation(
+        reason: "window.metadata")
     }
     self.workspaceTabActionContextProjection = workspaceTabActionContextProjection
   }
