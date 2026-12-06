@@ -14,16 +14,17 @@ extension BonsplitWorkspaceTabSurface {
     let current = currentLayoutSnapshot()
     let oldKeyboardPane = controller.keyboardFocusedPaneId.flatMap(selectedPaneContentID(for:))
     let previousKeyboardKind = oldKeyboardPane.flatMap { contentByID[$0]?.kind }
-    let currentMembership = Dictionary(
-      uniqueKeysWithValues: current.slotRecords.map { ($0.id, Set($0.contentIDs)) }
-    )
-    let sameTopology = currentMembership == Dictionary(
-      uniqueKeysWithValues: layout.slotRecords.map { ($0.id, Set($0.contentIDs)) }
-    ) && Self.hasSameSplitTopology(current.root, layout.root)
+    let plan = installPlan(current: current, incoming: layout)
 
     isApplyingProgrammaticSplit = true
     defer { isApplyingProgrammaticSplit = false }
-    if sameTopology {
+    func rebuild() {
+      cancelPendingInteractionFocus()
+      contentByID = Dictionary(uniqueKeysWithValues: tab.paneContents.map { ($0.id, $0) })
+      restoreController(to: layout)
+    }
+    switch plan {
+    case .patch:
       if tab.paneContents.contains(where: { contentByID[$0.id]?.kind != $0.kind }) {
         cancelPendingInteractionFocus()
       }
@@ -39,13 +40,17 @@ extension BonsplitWorkspaceTabSurface {
         cancelPendingInteractionFocus()
         restoreControllerOrderAndSelection(to: layout)
       }
-    } else {
-      cancelPendingInteractionFocus()
-      contentByID = Dictionary(uniqueKeysWithValues: tab.paneContents.map { ($0.id, $0) })
-      restoreController(to: layout)
+    case .inPlace(let change):
+      if applyInPlace(change, tab: tab) {
+        finishInPlaceInstall(tab: tab)
+      } else {
+        rebuild()
+      }
+    case .rebuild:
+      rebuild()
     }
 
-    let currentRoot = sameTopology ? current.root : currentLayoutSnapshot().root
+    let currentRoot = plan == .patch ? current.root : currentLayoutSnapshot().root
     installDividerPositions(from: currentRoot, to: layout.root)
     let zoomedPane = tab.maximizedPaneContentID.flatMap(paneID(for:))
     if controller.zoomedPaneId != zoomedPane {
@@ -62,12 +67,12 @@ extension BonsplitWorkspaceTabSurface {
     knownSlotRecordsByID = Dictionary(uniqueKeysWithValues: layout.slotRecords.map { ($0.id, $0) })
     // Rehosting or a window resize can report geometry after this call, even when no divider moved.
     installedGeometryRoot = currentLayoutSnapshot().root
-    if !sameTopology && controller.isInteractive {
+    if plan != .patch && controller.isInteractive {
       repairVisibleTerminalHostsAfterLayout()
     }
   }
 
-  private static func hasSameSplitTopology(
+  static func hasSameSplitTopology(
     _ old: SerializedSplitLayoutNode, _ new: SerializedSplitLayoutNode
   ) -> Bool {
     switch (old, new) {
@@ -95,7 +100,7 @@ extension BonsplitWorkspaceTabSurface {
     installDividerPositions(from: oldBranch.second, to: newBranch.second)
   }
 
-  private func restoreControllerOrderAndSelection(to layout: WorkspaceTabLayoutState) {
+  func restoreControllerOrderAndSelection(to layout: WorkspaceTabLayoutState) {
     for slot in layout.slotRecords {
       guard let pane = sourcePaneID(for: slot.id) else { continue }
       for (index, id) in slot.contentIDs.enumerated() {
