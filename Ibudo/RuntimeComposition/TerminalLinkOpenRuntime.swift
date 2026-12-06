@@ -40,7 +40,9 @@ struct TerminalLinkOpener {
   let previewPath: @MainActor (PaneContentID, WorkspaceTabID) -> String?
   /// Called at the click. The guard it returns is asked after the pane arrived.
   let focusGuard: @MainActor (WorkspaceTabID) -> FocusGuard
-  let focusAndReveal: @MainActor (PaneContentID, WorkspaceTabID, Int?) -> Void
+  /// Scrolls the preview to the clicked line, whoever holds the keyboard by then.
+  let reveal: @MainActor (PaneContentID, Int) -> Void
+  let focus: @MainActor (PaneContentID, WorkspaceTabID) -> Void
   /// A viewer must not open a path of the same name on its own disk.
   let fallsBackToExternal: Bool
   var failed: @MainActor (PaneContentID, String) -> Void = Self.logFailure
@@ -57,6 +59,8 @@ struct TerminalLinkOpener {
       LinkTiming.log("click")
       let handled = await run(text, in: paneID, source: source, click: click)
       LinkTiming.log("outcome", handled.timing)
+      // No preview will load for it, so later preview events must not be counted as its steps.
+      if !handled.opened { LinkTiming.forget(click) }
       return handled.result
     }
   }
@@ -64,11 +68,11 @@ struct TerminalLinkOpener {
   private func run(
     _ text: String, in paneID: PaneContentID, source: (tabID: WorkspaceTabID, kind: PaneKind),
     click: LinkTiming.Click
-  ) async -> (result: Bool, timing: String) {
+  ) async -> (result: Bool, opened: Bool, timing: String) {
     let mayFocus = focusGuard(source.tabID)
     guard let send = sender() else {
       failed(paneID, "the session stream is not available")
-      return (true, "result=unavailable")
+      return (true, false, "result=unavailable")
     }
     let request = TerminalLinkOpenRequest(
       tabID: source.tabID, sourcePaneID: paneID, text: text,
@@ -84,10 +88,10 @@ struct TerminalLinkOpener {
       if fallsBackToExternal, source.kind == .terminal,
         Self.externalOpenerCodes.contains(code)
       {
-        return (false, "result=external code=\(code)")
+        return (false, false, "result=external code=\(code)")
       }
       failed(paneID, code)
-      return (true, "result=refused code=\(code)")
+      return (true, false, "result=refused code=\(code)")
     }
     let replied = ContinuousClock.now
     LinkTiming.log("command_reply", since: sent, "ok=1 reused=\(opened.reused ? 1 : 0)")
@@ -95,15 +99,16 @@ struct TerminalLinkOpener {
     let preview = PaneContentID(opened.paneID)
     guard await waitForPane(preview, in: source.tabID) else {
       failed(paneID, "the pane did not arrive")
-      return (true, "result=missing")
+      return (true, false, "result=missing")
     }
     if let path = previewPath(preview, source.tabID) { LinkTiming.setPath(path, for: click) }
     LinkTiming.log("pane_in_store", since: replied)
-    guard mayFocus() else { return (true, "result=opened focus=0") }
+    if let line = opened.line { reveal(preview, line) }
+    guard mayFocus() else { return (true, true, "result=opened focus=0") }
     let claimStarted = ContinuousClock.now
-    focusAndReveal(preview, source.tabID, opened.line)
+    focus(preview, source.tabID)
     LinkTiming.log("focus_claimed", since: claimStarted)
-    return (true, "result=opened focus=1")
+    return (true, true, "result=opened focus=1")
   }
 
   /// Tests the store itself. The reply and the batch that carries the pane leave the stream through
@@ -193,13 +198,12 @@ extension IbudoRuntime {
       previewPath: { paneID, tabID in
         TerminalLinkOpener.previewPath(of: lookup.record(paneID, tabID))
       },
-      focusGuard: { [weak self] tabID in
-        { self?.remoteServers.activeGraph == nil && self?.selectedWorkspaceTabStore.selectedTab?.id == tabID }
+      focusGuard: { [weak self] tabID in self?.terminalLinkFocusGuard(in: tabID) ?? { false } },
+      reveal: { [weak self] paneID, line in
+        self?.filePreviewRuntimeStore.requestReveal(line: line, in: paneID)
       },
-      focusAndReveal: { [weak self] paneID, tabID, line in
-        guard let self else { return }
-        if let line { filePreviewRuntimeStore.requestReveal(line: line, in: paneID) }
-        guard let context = actionContext(tabID: tabID) else { return }
+      focus: { [weak self] paneID, tabID in
+        guard let self, let context = actionContext(tabID: tabID) else { return }
         _ = focusPaneKeyboardOwner(
           paneID, tabID: tabID, context: context, reason: .paneFocusAction,
           scheduleFileWatchReconcile: false)
@@ -207,6 +211,17 @@ extension IbudoRuntime {
       fallsBackToExternal: true)
     terminalRuntimeRegistry.bindOpenPathHandler { pane, text in
       await opener.open(text, in: pane)
+    }
+  }
+
+  /// The click keeps the focus while this window shows the tab and the keyboard stays on the pane
+  /// it was on. A pane arriving on the stream does not move the keyboard.
+  func terminalLinkFocusGuard(in tabID: WorkspaceTabID) -> TerminalLinkOpener.FocusGuard {
+    let keyboardOwner = paneKeyboardOwner(in: tabID)
+    return { [weak self] in
+      guard let self else { return false }
+      return remoteServers.activeGraph == nil && selectedWorkspaceTabStore.selectedTab?.id == tabID
+        && paneKeyboardOwner(in: tabID) == keyboardOwner
     }
   }
 }
@@ -217,40 +232,40 @@ extension ForwardedWorkspaceGraph {
     let opener = TerminalLinkOpener(
       side: .viewer, pane: lookup.pane,
       cwd: { [weak self] paneID, tabID, kind in
-        guard let self, let record = lookup.record(paneID, tabID) else { return nil }
-        switch kind {
-        case .terminal: return ownerDirectory(for: record)?.path
-        case .sshTerminal:
-          return terminalRuntimeRegistry.sshRemoteCWDSnapshot(for: paneID)?.location.path
-        default: return nil
-        }
+        // A viewer's directory for an owner shell is a copy of the server's own, so the server's
+        // is used: it is never older, and it has no home directory standing in for a missing one.
+        guard kind == .sshTerminal else { return nil }
+        return self?.terminalRuntimeRegistry.sshRemoteCWDSnapshot(for: paneID)?.location.path
       },
       sender: { [weak self] in TerminalLinkOpener.sender(for: self?.sessionWriter.sessionCommands) },
       isPresent: { paneID, tabID in lookup.record(paneID, tabID) != nil },
       previewPath: { paneID, tabID in
         TerminalLinkOpener.previewPath(of: lookup.record(paneID, tabID))
       },
-      focusGuard: { [weak self] tabID in
-        let workspaceID = self?.workspaceStore.selectedWorkspaceID
-        let focusRevision = self?.focusRevision
-        return { [weak self] in
-          guard let self else { return false }
-          return isDisplayed && servicesAvailable
-            && workspaceStore.selectedWorkspaceID == workspaceID && self.focusRevision == focusRevision
-            && workspaceStore.selectedTabStore.selectedTab?.id == tabID
-        }
+      focusGuard: { [weak self] tabID in self?.terminalLinkFocusGuard(in: tabID) ?? { false } },
+      reveal: { [weak self] paneID, line in
+        self?.files.previews.requestReveal(line: line, in: paneID)
       },
-      focusAndReveal: { [weak self] paneID, tabID, line in
-        guard let self else { return }
-        if let line { files.previews.requestReveal(line: line, in: paneID) }
-        _ = claimFocus(paneID, in: tabID)
-      },
+      focus: { [weak self] paneID, tabID in _ = self?.claimFocus(paneID, in: tabID) },
       fallsBackToExternal: false)
     terminalRuntimeRegistry.bindOpenPathHandler { pane, text in
       await opener.open(text, in: pane)
     }
     terminalRuntimeRegistry.bindOpenURLRewriteHandler { [weak self] pane, text in
       self?.relayedTerminalLink(text, in: pane)
+    }
+  }
+
+  /// The click keeps the focus while this graph is shown on the same workspace and tab and no
+  /// focus claim was made since.
+  func terminalLinkFocusGuard(in tabID: WorkspaceTabID) -> TerminalLinkOpener.FocusGuard {
+    let workspaceID = workspaceStore.selectedWorkspaceID
+    let focusRevision = focusRevision
+    return { [weak self] in
+      guard let self else { return false }
+      return isDisplayed && servicesAvailable
+        && workspaceStore.selectedWorkspaceID == workspaceID && self.focusRevision == focusRevision
+        && workspaceStore.selectedTabStore.selectedTab?.id == tabID
     }
   }
 }

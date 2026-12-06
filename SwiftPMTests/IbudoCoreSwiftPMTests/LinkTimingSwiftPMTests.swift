@@ -41,4 +41,11 @@ struct LinkTimingSwiftPMTests {
     #expect(LinkTiming.previewLoadStarted(path: "/work/a.txt") == nil)
     #expect(LinkTiming.previewLoadStarted(path: "/work/b.txt") != nil)
   }
+
+  @Test
+  func aForgottenClickTakesNoLaterPreviewEvent() {
+    let click = LinkTiming.begin(side: .owner)
+    LinkTiming.forget(click)
+    #expect(LinkTiming.previewLoadStarted(path: "/work/a.txt") == nil)
+  }
 }

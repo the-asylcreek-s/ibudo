@@ -139,6 +139,19 @@ extension ForwardedPaneOwnershipTests {
     XCTAssertEqual(stream.adapter.focusedPaneContentIDs.count, focusEvents)
   }
 
+  func testLinkFocusGuardSurvivesAnArrivingPaneAndFailsAfterAFocusClaim() async throws {
+    let stream = try await startViewerStream()
+    defer { stream.graph.retire() }
+    let mayFocus = stream.graph.terminalLinkFocusGuard(in: "tab-a")
+
+    try StreamFixtures.split(stream.peer, tab: "tab-a")
+    try await stream.sendPeerChange()
+    XCTAssertTrue(mayFocus())
+
+    _ = stream.graph.claimFocus("pane-b", in: "tab-a")
+    XCTAssertFalse(mayFocus())
+  }
+
   func testPeerRemovingABrowserPaneReleasesItsRuntime() async throws {
     let stream = try await startViewerStream()
     defer { stream.graph.retire() }

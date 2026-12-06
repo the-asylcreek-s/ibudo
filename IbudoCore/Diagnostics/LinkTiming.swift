@@ -59,6 +59,11 @@ public enum LinkTiming {
     recent.withLock { if $0?.click.id == click.id, $0?.path == nil { $0?.path = path } }
   }
 
+  /// Ends a click that opened nothing.
+  public static func forget(_ click: Click) {
+    recent.withLock { if $0?.click.id == click.id { $0 = nil } }
+  }
+
   static func boundPath(for click: Click) -> String? {
     recent.withLock { $0?.click.id == click.id ? $0?.path : nil }
   }
