@@ -159,14 +159,22 @@ extension PaneContentRecord {
       if restored.titleMetadata.programTitle == nil {
         restored.titleMetadata = live.titleMetadata
       }
-      // SSH reports are viewer-local and never enter session rows.
-      restored.reportedRemoteCWD = live.reportedRemoteCWD
-      restored.startupProgress = live.startupProgress
-      restored.remoteConnectionGeneration = live.remoteConnectionGeneration
-      restored.updateRemoteCapabilitySessionID(live.remoteCapabilitySessionID)
-      restored.remoteCapabilityState = live.remoteCapabilityState
-      restored.remoteCapabilityDiagnostic = live.remoteCapabilityDiagnostic
-      restored.remoteCapabilitySummary = live.remoteCapabilitySummary
+      let attemptChanged =
+        if let liveResource = live.serverResource, let restoredResource = restored.serverResource {
+          liveResource.generation != restoredResource.generation
+        } else {
+          false
+        }
+      if !attemptChanged {
+        // SSH reports are viewer-local and never enter session rows.
+        restored.reportedRemoteCWD = live.reportedRemoteCWD
+        restored.startupProgress = live.startupProgress
+        restored.remoteConnectionGeneration = live.remoteConnectionGeneration
+        restored.updateRemoteCapabilitySessionID(live.remoteCapabilitySessionID)
+        restored.remoteCapabilityState = live.remoteCapabilityState
+        restored.remoteCapabilityDiagnostic = live.remoteCapabilityDiagnostic
+        restored.remoteCapabilitySummary = live.remoteCapabilitySummary
+      }
       sshTerminalContext = restored
     }
   }

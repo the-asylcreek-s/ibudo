@@ -322,7 +322,7 @@ the exchange does not allow names that method. Exchange receipts store only the
 `error` code, never this detail.
 
 Some advertised names only run as operations staged through an exchange:
-`ssh.connect`, `ssh.close`, and the other `ssh.exchange` operations through
+`ssh.close` and the other `ssh.exchange` operations through
 `ssh.exchange.begin` with that `method`. Calling one directly returns
 `unsupported_method` with a message naming its exchange. Clients also use these
 names as capability markers.
@@ -1295,7 +1295,6 @@ is `{connectionID,generation}`. Its generation identifies one SSH attempt.
 
 | Method | Payload | Result |
 | --- | --- | --- |
-| `ssh.connect` via `ssh.exchange.begin` | `{paneID,profileID,expectedRevision,cols?,rows?}` | Create the binding for a committed SSH pane or return its current snapshot. |
 | `ssh.connections.list` | `{}` | `{connections: [snapshot]}` for every unclosed connection, ordered by `connectionID`. |
 | `ssh.connections.read` | `{connectionID,generation}` | Current snapshot for the exact attempt. |
 | `ssh.connections.operation` | `{operationID}` | Snapshot started by that `ssh.connect` exchange. |
@@ -1326,8 +1325,11 @@ an app only reads them, and `replace` keeps them (see `replace`).
   helper state and timestamps stay on the connection snapshot and write nothing.
 - At startup, before the server listens, the rows of connections the restart
   lost show `lost` with `server_restarted`, and a bound row with no
-  `serverResource` gets one. A row bound to another connection than the one
-  that changed, and a removed row, are left alone.
+  `serverResource` gets one. Any `sshTerminal` row whose `serverResource` names
+  a connection the server does not know and whose `connection` is missing or not
+  down is also marked `lost` with `server_restarted` in that first pass. A row
+  bound to another connection than the one that changed, and a removed row, are
+  left alone.
 
 The owner records the binding before launching the process. A successful
 `session.replace` or `session.reset` retires bindings for removed SSH panes.

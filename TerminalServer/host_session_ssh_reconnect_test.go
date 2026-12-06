@@ -186,3 +186,43 @@ func TestSSHReconnectCommandRefusals(t *testing.T) {
 		t.Fatalf("without an owner: %q", code)
 	}
 }
+
+func TestSSHReconnectAfterProfileUpdateWritesNewRevisionAndKeepsLaunchIdentity(t *testing.T) {
+	h, profile := sshConnectHost(t)
+	paneID, old := reconnectPane(t, h, profile)
+	generation := old.snapshot.Resource.Generation
+	changeSSHConnection(h, old, func(s *sshConnectionSnapshot) { s.State, s.Error = sshFailed, "process_exited" })
+	sshRowPass(t, h)
+
+	var before struct {
+		Context struct {
+			LaunchIdentity json.RawMessage `json:"launchIdentity"`
+		} `json:"sshTerminalContext"`
+	}
+	if err := json.Unmarshal([]byte(paneRowByID(t, h, paneID).Payload), &before); err != nil {
+		t.Fatal(err)
+	}
+
+	nextRevision := profile.Revision + 1
+	sessionSQL(t, h, "UPDATE ssh_profiles SET profile_revision = ? WHERE id = ?", nextRevision, profile.ID)
+
+	if _, code := runCommand(h, "reconnect", "ssh.reconnect", sshReconnectArgumentsJSON(paneID, &generation)); code != "" {
+		t.Fatal(code)
+	}
+	resource := assertRowState(t, h, paneID, sshAccepted, "")
+	if resource.ProfileRevision != nextRevision {
+		t.Fatalf("serverResource.profileRevision = %d, want %d", resource.ProfileRevision, nextRevision)
+	}
+
+	var after struct {
+		Context struct {
+			LaunchIdentity json.RawMessage `json:"launchIdentity"`
+		} `json:"sshTerminalContext"`
+	}
+	if err := json.Unmarshal([]byte(paneRowByID(t, h, paneID).Payload), &after); err != nil {
+		t.Fatal(err)
+	}
+	if string(after.Context.LaunchIdentity) != string(before.Context.LaunchIdentity) {
+		t.Fatalf("launchIdentity changed: got %s, want %s", after.Context.LaunchIdentity, before.Context.LaunchIdentity)
+	}
+}

@@ -249,6 +249,24 @@ struct ServerSessionCommandSwiftPMTests {
       ])
   }
 
+  @Test(.timeLimit(.minutes(1)))
+  func reconnectSSHWithNilGenerationEncodesExplicitNull() async throws {
+    let connection = FakeConnection([Frames.ack("s-1"), Frames.snapshot(1)])
+    connection.respond { id, commandID in
+      [Frames.commandReply(id, commandID: commandID ?? "")]
+    }
+    let stream = makeStream(FakeConnector([.connection(connection)]))
+    defer { stream.stop() }
+    try await stream.commands.reconnectSSH(paneID: "p1", expectedGeneration: nil)
+
+    let service = try #require(connection.sent.last?["service"] as? [String: Any])
+    let payload = try #require(service["payload"] as? [String: Any])
+    #expect(payload["operation"] as? String == "ssh.reconnect")
+    let arguments = try #require(payload["arguments"] as? [String: Any])
+    #expect(arguments["paneID"] as? String == "p1")
+    #expect(arguments["expectedGeneration"] is NSNull)
+  }
+
   @Test(
     .timeLimit(.minutes(1)),
     arguments: [
