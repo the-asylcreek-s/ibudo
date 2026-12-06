@@ -60,7 +60,7 @@ extension TitleOrderCommand {
         switch prepare(request, context) {
         case .refused(let result), .done(let result): return result
         case .send(let command, let sent):
-          guard let send = sender() else { return unavailable(code: "session_stream_unavailable") }
+          guard let send = sender() else { return unavailable(code: "session_unavailable") }
           Task { @MainActor in
             do {
               try await send(command)
@@ -79,7 +79,7 @@ extension TitleOrderCommand {
       switch prepare(request, context) {
       case .refused(let result), .done(let result): return result
       case .send(let command, let sent):
-        guard let send = sender() else { return unavailable(code: "session_stream_unavailable") }
+        guard let send = sender() else { return unavailable(code: "session_unavailable") }
         do { try await send(command) } catch {
           let code = TerminalLinkOpener.reason(error)
           return unavailable(code: code, reason: "The server refused the change: \(code).")

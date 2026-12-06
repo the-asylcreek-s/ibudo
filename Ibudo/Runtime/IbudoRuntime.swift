@@ -54,7 +54,12 @@ final class IbudoRuntime {
   /// Bumped when a managed SSH pane's remote tools change; views that offer them read it.
   let remoteToolRevision = ObservedRevision()
   var localControlSocketPath: String?
+  /// Replaces this Mac's session stream as the way Diff panes open, for component tests.
+  var diffPaneOpenerOverride: DiffPaneOpener?
   var openToolSSHPreview: (@MainActor (RemoteFileLocation, Int?, ActionContextSnapshot) -> FilePreviewActionResult)?
+  /// The same open, for a caller that waits until the preview holds the keyboard.
+  var openToolSSHPreviewAsync:
+    (@MainActor (RemoteFileLocation, Int?, ActionContextSnapshot) async -> FilePreviewActionResult)?
   /// Stands in for the session stream's command channel in a runtime that has no server.
   @ObservationIgnored var sessionCommandsForTesting: ServerSessionCommands?
   let localGraphID = UUID()
@@ -449,7 +454,6 @@ final class IbudoRuntime {
     self.gitRuntimeCoordinator = GitRuntimeCoordinator(
       workspaceStore: workspaceStore, gitFocusedRepoRuntimeStore: gitFocusedRepoRuntimeStore,
       refreshCoordinator: gitRefreshCoordinator,
-      bonsplitWorkspaceTabSurfaceRegistry: bonsplitWorkspaceTabSurfaceRegistry,
       runtimeTraceRecorder: runtimeTraceRecorder, activityEventStore: activityEventStore,
       remoteSyncWorkflowCoordinator: gitRemoteSyncWorkflowCoordinator,
       acquireRemoteSyncAuthority: gitRemoteSyncAuthority
@@ -761,68 +765,29 @@ extension IbudoRuntime {
     scheduleGitFocusedRepoRuntimeReconcile()
   }
 
+  /// `opener` is this Mac's own unless a test supplies one.
   func openDiffPaneFromFocusedGitContext(
     actionContext: ActionContextSnapshot,
-    selectedFile: String? = nil
+    selectedFile: String? = nil,
+    opener: DiffPaneOpener? = nil
   ) -> GitActionResult {
     gitRuntimeCoordinator.openDiffPaneFromFocusedContext(
-      actionContext: actionContext,
-      selectedFile: selectedFile,
-      tabStore: { tabID in
-        self.tabStore(containing: tabID)
-      },
-      focusPane: { paneID, tabID, context in
-        _ = focusPaneKeyboardOwner(
-          paneID,
-          tabID: tabID,
-          context: context,
-          reason: .paneFocusAction
-        )
-      },
-      activateFile: { paneID, path in
-        diffRuntimeCoordinator.activateDiffFile(path, for: paneID)
-      }
-    )
+      actionContext: actionContext, selectedFile: selectedFile, opener: opener ?? diffPaneOpener)
   }
 
   func openNativeGitDiff(
     actionContext: ActionContextSnapshot,
     targetID: String,
-    stash: Bool
+    stash: Bool,
+    opener: DiffPaneOpener? = nil
   ) async -> GitActionResult {
-    let currentActionContext = { @MainActor in self.currentActionContextSnapshot() }
-    let tabStore = { @MainActor (tabID: WorkspaceTabID) in self.tabStore(containing: tabID) }
-    let focusPane = {
-      @MainActor (paneID: PaneContentID, tabID: WorkspaceTabID, context: ActionContextSnapshot) in
-      _ = self.focusPaneKeyboardOwner(
-        paneID,
-        tabID: tabID,
-        context: context,
-        reason: .paneFocusAction
-      )
-    }
+    let opener = opener ?? diffPaneOpener
     if stash {
       return await gitRuntimeCoordinator.openNativeStashDiff(
-        actionContext: actionContext,
-        targetID: targetID,
-        currentActionContext: currentActionContext,
-        tabStore: tabStore,
-        focusPane: focusPane,
-        registerUserReadIntent: {
-          self.diffRuntimeCoordinator.registerCapturedUserReadIntent($1, for: $0)
-        }
-      )
+        actionContext: actionContext, targetID: targetID, opener: opener)
     }
     return await gitRuntimeCoordinator.openNativeCommitDiff(
-      actionContext: actionContext,
-      targetID: targetID,
-      currentActionContext: currentActionContext,
-      tabStore: tabStore,
-      focusPane: focusPane,
-      registerUserReadIntent: {
-        self.diffRuntimeCoordinator.registerCapturedUserReadIntent($1, for: $0)
-      }
-    )
+      actionContext: actionContext, targetID: targetID, opener: opener)
   }
 
   func recordDiffPaneCaptureUnavailable(

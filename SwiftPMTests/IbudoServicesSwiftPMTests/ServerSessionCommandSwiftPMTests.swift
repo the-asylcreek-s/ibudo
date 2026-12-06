@@ -249,6 +249,51 @@ struct ServerSessionCommandSwiftPMTests {
       ])
   }
 
+  @Test(
+    .timeLimit(.minutes(1)),
+    arguments: [
+      (PaneCreatePlacement.sameSlot, "sameSlot"), (.splitRight, "splitRight"),
+      (.splitBelow, "splitBelow"),
+    ])
+  func createPaneRequestsATerminalAndReturnsTheNewPane(
+    placement: PaneCreatePlacement, wire: String
+  ) async throws {
+    let connection = FakeConnection([Frames.ack("s-1"), Frames.snapshot(1)])
+    connection.respond { id, commandID in
+      [
+        Frames.commandReply(
+          id, commandID: commandID ?? "",
+          created: #","created":{"paneID":"p2","slotID":"s2","outcome":"created"}"#)
+      ]
+    }
+    let stream = makeStream(FakeConnector([.connection(connection)]))
+    defer { stream.stop() }
+    let paneID = try await stream.commands.createPane(
+      tabID: "t1", sourcePaneID: "p1", placement: placement)
+
+    #expect(paneID == "p2")
+    let service = try #require(connection.sent.last?["service"] as? [String: Any])
+    let payload = try #require(service["payload"] as? [String: Any])
+    #expect(payload["operation"] as? String == "pane.create")
+    let arguments = try #require(payload["arguments"] as? [String: String])
+    #expect(
+      arguments == [
+        "workspaceTabID": "t1", "sourcePaneID": "p1", "placement": wire, "kind": "terminal",
+      ])
+  }
+
+  @Test(.timeLimit(.minutes(1)))
+  func createPaneWithoutACreatedPaneIsAnInvalidResponse() async throws {
+    let connection = FakeConnection([Frames.ack("s-1"), Frames.snapshot(1)])
+    connection.respond { id, commandID in [Frames.commandReply(id, commandID: commandID ?? "")] }
+    let stream = makeStream(FakeConnector([.connection(connection)]))
+    defer { stream.stop() }
+    await #expect(throws: ServerServiceError.invalidResponse) {
+      _ = try await stream.commands.createPane(
+        tabID: "t1", sourcePaneID: "p1", placement: .splitRight)
+    }
+  }
+
   @Test(.timeLimit(.minutes(1)), arguments: [true, false])
   func closeRequestsCarryOnlyTheirArguments(acknowledged: Bool) async throws {
     let connection = FakeConnection([Frames.ack("s-1"), Frames.snapshot(1)])
@@ -333,11 +378,11 @@ extension FakeConnection {
 
 extension Frames {
   fileprivate static func commandReply(
-    _ id: String, commandID: String, sequence: Int = 5, epoch: String = "e1"
+    _ id: String, commandID: String, sequence: Int = 5, epoch: String = "e1", created: String = ""
   ) -> String {
     #"{"type":"service","service":{"version":1,"id":"\#(id)","#
       + #""identity":{"serverID":"owner","epoch":"\#(epoch)"},"revision":7,"#
-      + #""result":{"commandId":"\#(commandID)","sequence":\#(sequence)}}}"#
+      + #""result":{"commandId":"\#(commandID)","sequence":\#(sequence)\#(created)}}}"#
   }
 
   fileprivate static func commandError(_ id: String, _ code: String) -> String {

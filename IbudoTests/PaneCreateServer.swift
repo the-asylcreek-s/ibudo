@@ -9,8 +9,9 @@ import XCTest
 @testable import IbudoServices
 
 /// Stands in for the server's `pane.create` on a real `ServerSessionCommands`: it records each
-/// command, and answers like the server does. A created preview is put into `store`, as the stream's
-/// batch would; a file the tab already shows is reused. It writes no layout of its own.
+/// command, and answers like the server does. A created preview or split terminal is put into
+/// `store`, as the stream's batch would; a file the tab already shows is reused. It writes no
+/// layout of its own.
 @MainActor
 final class PaneCreateServer {
   struct Command: Equatable {
@@ -29,6 +30,9 @@ final class PaneCreateServer {
   var refusal: String?
   /// False answers without adding the pane, as a stream that is slow to deliver it.
   var deliversPane = true
+  /// Keeps each answer back until `releaseReplies()`, as a slow server.
+  var holdsReplies = false
+  private var held: [@MainActor () -> Void] = []
   private let store: @MainActor () -> WorkspaceStore?
   private let surface: @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
   private let arrived: @MainActor () -> Void
@@ -71,20 +75,40 @@ final class PaneCreateServer {
       await handleSSHConnect(id: id, commandID: commandID, arguments: arguments)
       return
     }
-    guard payload["operation"] as? String == "pane.create",
-      let location = arguments["location"] as? [String: Any]
+    guard payload["operation"] as? String == "pane.create"
     else { return }
+    let kind = arguments["kind"] as? String ?? ""
+    let location = arguments["location"] as? [String: Any] ?? [:]
+    guard kind == "terminal" || !location.isEmpty else { return }
     let command = Command(
       tabID: arguments["workspaceTabID"] as? String ?? "",
       sourcePaneID: arguments["sourcePaneID"] as? String ?? "",
-      placement: arguments["placement"] as? String ?? "", kind: arguments["kind"] as? String ?? "",
+      placement: arguments["placement"] as? String ?? "", kind: kind,
       path: location["path"] as? String ?? "", rootPath: location["rootPath"] as? String,
       sshPaneID: location["sshPaneID"] as? String)
     received.append(command)
+    if holdsReplies {
+      held.append { [weak self] in self?.answer(command, id: id, commandID: commandID, location: location) }
+      return
+    }
+    answer(command, id: id, commandID: commandID, location: location)
+  }
+
+  /// Answers the commands held back, in order.
+  func releaseReplies() {
+    holdsReplies = false
+    let pending = held
+    held = []
+    pending.forEach { $0() }
+  }
+
+  private func answer(_ command: Command, id: String, commandID: String, location: [String: Any]) {
     let reply: [String: Any]
     if let refusal {
       reply = ["error": ["code": refusal, "message": "refused"]]
-    } else if let outcome = create(command, sourceName: location["sourceName"] as? String) {
+    } else if let outcome = command.kind == "terminal"
+      ? createTerminal(command) : create(command, sourceName: location["sourceName"] as? String)
+    {
       if outcome.outcome == "created" { arrived() }
       reply = [
         "result": [
@@ -157,6 +181,30 @@ final class PaneCreateServer {
     return paneID.rawValue
   }
 
+  private func createTerminal(_ command: Command) -> (paneID: String, outcome: String)? {
+    let tabID = WorkspaceTabID(command.tabID)
+    guard deliversPane else {
+      created += 1
+      return ("undelivered-\(created)", "created")
+    }
+    guard let surface = surface(tabID),
+      let tab = store()?.workspace(containingTabID: tabID)?.tabStore.tabs.first(where: {
+        $0.id == tabID
+      })
+    else { return nil }
+    let before = Set(tab.paneContents.map(\.id))
+    let source = PaneContentID(command.sourcePaneID)
+    let split =
+      command.placement == "splitBelow"
+      ? surface.performSplitDown(targetPaneContentID: source)
+      : surface.performSplitRight(targetPaneContentID: source)
+    guard case .succeeded = split,
+      let pane = store()?.workspace(containingTabID: tabID)?.tabStore.tabs
+        .first(where: { $0.id == tabID })?.paneContents.first(where: { !before.contains($0.id) })
+    else { return nil }
+    return (pane.id.rawValue, "created")
+  }
+
   private func create(_ command: Command, sourceName: String?) -> (paneID: String, outcome: String)? {
     guard let owner = store()?.workspace(containingTabID: WorkspaceTabID(command.tabID)),
       let tab = owner.tabStore.tabs.first(where: { $0.id.rawValue == command.tabID })
@@ -184,6 +232,9 @@ final class PaneCreateServer {
     if deliversPane {
       let context = FilePreviewPaneContext(location: location)
       let source = PaneContentID(command.sourcePaneID)
+      // A stream batch changes neither selection nor focus; only the opener does.
+      let restoreFocus = keepFocus(in: owner.tabStore, tabID: tab.id)
+      defer { restoreFocus() }
       if let surface = surface(tab.id),
         let pane = owner.tabStore.reserveLocalFilePreviewPaneContent(context: context, in: tab.id)
       {
@@ -201,6 +252,24 @@ final class PaneCreateServer {
     }
     created += 1
     return ("undelivered-\(created)", "created")
+  }
+
+  /// The store's `create` calls select and focus the new pane. This returns what puts the tab's
+  /// selected pane and the surface's keyboard pane back, as the stream's batch leaves them.
+  private func keepFocus(in tabStore: WorkspaceTabStore, tabID: WorkspaceTabID) -> () -> Void {
+    let tabSurface = surface(tabID)
+    let tab = tabStore.tabs.first { $0.id == tabID }
+    let selected = tab?.focusState.selectedPaneContentID
+    let keyboard = tab?.paneContents.first {
+      tabSurface?.isKeyboardFocusedPaneContentID($0.id) == true
+    }?.id
+    return {
+      if let selected { _ = tabStore.selectPaneContent(selected, in: tabID) }
+      if let restored = tabStore.tabs.first(where: { $0.id == tabID }) {
+        tabSurface?.installRestoredTab(restored)
+      }
+      tabSurface?.setKeyboardFocusedPaneContentID(keyboard)
+    }
   }
 }
 

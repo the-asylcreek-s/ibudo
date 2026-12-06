@@ -51,13 +51,15 @@ struct PaneCloser {
     }
     var acknowledged = false
     if case .confirmed = confirmation { acknowledged = true }
+    let wasPresent = isPresent(target)
     var notFound: Error?
     do {
       try await sendMarkingSSHClosing(send, target, acknowledged)
     } catch {
       // A close already running for this target answers a second one "not found" while the
-      // target is still leaving, so the store has the last word.
-      guard ["pane_not_found", "tab_not_found"].contains(Self.code(of: error)) else {
+      // target is still leaving, so the store has the last word. A target this Mac never had
+      // was not closed by anyone.
+      guard wasPresent, ["pane_not_found", "tab_not_found"].contains(Self.code(of: error)) else {
         return result(for: error, target: target)
       }
       notFound = error
@@ -73,7 +75,10 @@ struct PaneCloser {
   private func sendMarkingSSHClosing(
     _ send: Sender, _ target: Target, _ acknowledged: Bool
   ) async throws {
-    guard let ssh = sshScope(target) else { return try await send(target, acknowledged) }
+    // A close already marking these panes keeps the mark until it ends.
+    guard let ssh = sshScope(target), !ssh.paneIDs.isSubset(of: ssh.state.coveredPaneIDs) else {
+      return try await send(target, acknowledged)
+    }
     let scope: ManagedSSHCloseState.Scope
     switch target {
     case .pane(let paneID, _): scope = .pane(paneID)
@@ -133,23 +138,16 @@ struct PaneCloser {
     return .unavailable(ActionUnavailable(reason: reason, diagnosticCode: code))
   }
 
+  /// One wording for every close that would end something: the server asks only then.
   private func prompt(for target: Target) -> ActionConfirmationPrompt {
     let subject: String
-    let title: String
-    let message: String
     switch target {
-    case .pane(let paneID, _) where sshScope(target) != nil:
-      subject = paneID.rawValue
-      (title, message) = ("Close SSH Session?", "This SSH connection is still open.")
-    case .pane(let paneID, _):
-      subject = paneID.rawValue
-      (title, message) = ("Close Terminal?", "This terminal is still running.")
-    case .tab(let tabID):
-      subject = tabID.rawValue
-      (title, message) = ("Close Tab?", "A terminal in this tab is still running or connected.")
+    case .pane(let paneID, _): subject = paneID.rawValue
+    case .tab(let tabID): subject = tabID.rawValue
     }
     return ActionConfirmationPrompt(
-      id: "terminal-close-\(subject)", title: title, message: message, destructive: true)
+      id: "terminal-close-\(subject)", title: "Close Tab?",
+      message: "This ends a running command or SSH session.", destructive: true)
   }
 
   /// The sender of a stream's command channel.

@@ -17,7 +17,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     XCTAssertTrue(model.nativeHistoryTargets.isEmpty)
     let target = try XCTUnwrap(model.nativeLatestCommitTarget)
     XCTAssertEqual(model.nativeHistoryTarget(id: target.id)?.source, .commit(objectID: objectID))
-    let result = await setup.runtime.openNativeGitDiff(actionContext: setup.runtime.currentActionContext(),
+    let result = await setup.runtime.openServedNativeGitDiff(actionContext: setup.runtime.currentActionContext(),
       targetID: target.id, stash: false)
     guard case .succeeded = result else { return XCTFail("Expected commit pane: \(result)") }
     XCTAssertEqual(setup.runtime.workspaceTabStore.selectedTab?.paneContents
@@ -52,7 +52,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let target = try await presentedHistoryTarget(in: setup.runtime)
     let actionContext = setup.runtime.currentActionContext()
 
-    let result = await setup.runtime.openNativeGitDiff(
+    let result = await setup.runtime.openServedNativeGitDiff(
       actionContext: actionContext,
       targetID: target.id,
       stash: false
@@ -83,7 +83,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     // Opening the pane focused it; the next request comes from the terminal's repository again.
     try refocusLastTerminal(in: setup.runtime)
     await setup.runtime.reconcileGitFocusedRepoRuntime()
-    let focusedExisting = await setup.runtime.openNativeGitDiff(
+    let focusedExisting = await setup.runtime.openServedNativeGitDiff(
       actionContext: setup.runtime.currentActionContext(),
       targetID: target.id,
       stash: false
@@ -111,7 +111,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     }
     let target = try await presentedStashTarget(in: setup.runtime)
 
-    let result = await setup.runtime.openNativeGitDiff(
+    let result = await setup.runtime.openServedNativeGitDiff(
       actionContext: setup.runtime.currentActionContext(),
       targetID: target.id,
       stash: true
@@ -168,7 +168,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     }
     let target = try await presentedHistoryTarget(in: setup.runtime)
     guard
-      case .succeeded = await setup.runtime.openNativeGitDiff(
+      case .succeeded = await setup.runtime.openServedNativeGitDiff(
         actionContext: setup.runtime.currentActionContext(),
         targetID: target.id,
         stash: false
@@ -244,7 +244,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let target = try await presentedHistoryTarget(in: setup.runtime)
 
     guard
-      case .succeeded = await setup.runtime.openNativeGitDiff(
+      case .succeeded = await setup.runtime.openServedNativeGitDiff(
         actionContext: setup.runtime.currentActionContext(),
         targetID: target.id,
         stash: false
@@ -289,7 +289,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     }
     let target = try await presentedHistoryTarget(in: setup.runtime)
     guard
-      case .succeeded = await setup.runtime.openNativeGitDiff(
+      case .succeeded = await setup.runtime.openServedNativeGitDiff(
         actionContext: setup.runtime.currentActionContext(),
         targetID: target.id,
         stash: false
@@ -355,7 +355,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     }
     let target = try await presentedHistoryTarget(in: setup.runtime)
     guard
-      case .succeeded = await setup.runtime.openNativeGitDiff(
+      case .succeeded = await setup.runtime.openServedNativeGitDiff(
         actionContext: setup.runtime.currentActionContext(),
         targetID: target.id,
         stash: false

@@ -548,8 +548,8 @@ identity epoch it came from.
 - `reveal` asks every Mac that follows the stream to bring `paneID` forward: a
   Mac whose keyboard focus is on `sourcePaneID` selects and focuses `paneID`,
   and a Mac whose keyboard is anywhere else does nothing. Only a write the
-  server starts for a tool sets it (`tools.open`); `link.open`, `pane.create`
-  and the terminal exit policy never do. A reveal can ride a batch with no
+  server starts for a tool sets it (`tools.open`); `link.open`, `diff.open`,
+  `pane.create` and the terminal exit policy never do. A reveal can ride a batch with no
   rows, as when `tools.open` reuses a preview, so the sequence stays
   consecutive and the mirror and revision move as for any batch. The server
   omits `reveal` from batches it replays on a resume, so a reconnecting client
@@ -621,6 +621,7 @@ records one batch.
 | `pane.clear_title` | `{paneID}` | Removes the pane's `titleOverride`. |
 | `pane.create` | `{workspaceTabID,sourcePaneID,placement,kind,location?}` | Adds a `terminal` or `filePreview` pane next to the source pane. See below. |
 | `link.open` | `{workspaceTabID,sourcePaneID,text,cwd?}` | Opens a clicked path as a file preview in the source pane's slot. See below. |
+| `diff.open` | `{workspaceTabID,sourcePaneID?,diff}` | Opens a Diff pane for a repository state in the sender's slot, or reuses the pane that shows it. See below. |
 | `ssh.connect_profile` | `{workspaceTabID,sourcePaneID,placement,profileID,expectedRevision?}` | Adds an SSH pane for a saved profile and starts its connection. See below. |
 | `tab.rename` | `{workspaceTabID,title}` | Sets the tab's `titleOverride` to the trimmed title. |
 | `tab.clear_title` | `{workspaceTabID}` | Removes the tab's `titleOverride`. |
@@ -747,6 +748,61 @@ denied, or the helper could not resolve a link, as an old helper cannot),
 ready helper, or the helper went away while it resolved a link),
 `stale_context`, and the `pane.create` codes for the preview. Each refusal writes nothing. A source pane
 that is neither a terminal nor an SSH terminal is `invalid_request`.
+
+##### `diff.open`
+
+Opens a Diff pane for one repository state, so the owner app and a viewer take
+the same path. Arguments: `{workspaceTabID,sourcePaneID?,diff}`.
+
+- `diff` is the app's `DiffPaneContext` as it encodes it: `repoRoot`,
+  `repositoryID{root,endpoint}`, `sourceWorkspaceID`, `sourceWorkspaceTabID`,
+  `sourcePaneContentID`, `openedFromPanelMode`, `selectedFile?`, `displayMode`,
+  `fileRailState`, `rendererRestoreState` and `capturedSource`
+  (`{kind: uncommitted|commit|stash|branch, objectID?, ref?, base?, against?}`).
+  The server stores the object as given in the pane's `diffContext`, with
+  unknown keys, and reads only the fields below.
+- It must be a JSON object with `sourceWorkspaceTabID` equal to
+  `workspaceTabID`, `sourceWorkspaceID` equal to the tab's workspace, a
+  `repositoryID` object, an absolute `repoRoot` and a `capturedSource` of one of
+  the four kinds. A commit or stash needs a lower case `objectID` of 40 or 64
+  hex digits, and a stash a `ref` of the form `stash@{n}` with no leading zero.
+  A stash in a repository with an `ssh` endpoint needs `sourcePaneContentID` to
+  name an `sshTerminal` pane of the tab, whose connection resolves the stash.
+  Anything else is `invalid_diff`.
+- `sourcePaneID` is the pane the sender has selected; a new pane goes in its
+  slot, as `pane.create` places `sameSlot`. When absent the server uses
+  `diff.sourcePaneContentID`.
+- Reuse: the first Diff pane of the tab that a slot holds and that has the same
+  `repositoryID` (by value, not spelling), `sourceWorkspaceID`,
+  `sourceWorkspaceTabID` and captured source is reused, as the app's
+  `hasSameStableIdentity` defines it: a commit or stash by `objectID` (a stash
+  whose `ref` moved is the same stash), a branch by `base` and `against`. The
+  server updates only the row's `selectedFile` (the incoming one, else its
+  own) and `capturedSource`. When neither changes it writes nothing and records
+  no batch. A reuse never moves selection; the sender does that.
+- A new pane is titled `Diff N` and added as for `pane.create`; its row's
+  `diffContext` is `diff`. It does not write selection.
+- The reply's `result.created` is `{paneID,slotID,outcome}` as for
+  `pane.create`; `outcome` is `created` or `reused`.
+
+Prepare phase: a stash is resolved before the session lock is taken. The server
+runs `git rev-parse --verify <ref>^{commit}` in `repoRoot` (for an SSH
+repository, through the connection of `sourcePaneContentID`) and refuses
+`stash_not_found` when it does not give `objectID`: a stash that is gone and one
+that moved to another object are the same refusal. The other kinds make no git
+call. A retried `commandId` returns its receipt without resolving again; the
+run phase does not resolve again, as an object id never changes. The prepare
+phase has a 10 second budget and answers `git_timeout`. As with `link.open`, a
+command with a prepare phase runs on its own goroutine: its reply may arrive
+after the replies of commands sent later on the same connection, so match
+replies by `service.id`.
+
+Codes: `invalid_request`, `invalid_diff`, `tab_not_found`,
+`source_pane_not_found`, `source_pane_not_in_tab`, `invalid_layout`,
+`stash_not_found`, `git_timeout`, `git_unavailable` (the repository could not be
+found or git could not run), `helper_unavailable` and `stale_context` (an SSH
+stash whose connection has no ready helper, or whose pane is bound to another
+connection generation). Each refusal writes nothing.
 
 ##### `ssh.connect_profile`
 

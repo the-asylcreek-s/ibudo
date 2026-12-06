@@ -193,11 +193,14 @@ struct LocalControlDispatchBridge {
     _ action: LocalControlNormalizedAction, confirmation: ActionDispatchConfirmation? = nil
   ) async -> LocalControlResponse {
     do {
+      let creation = LocalControlCreationSnapshot(action: action)
       let result = try await WorkspaceDeletionDispatch.$reportsInProgress.withValue(true) {
         try await runActionAsync(
           action.request, action.context, confirmation ?? action.approvedConfirmation ?? .none)
       }
-      return executions.response(for: action, result: result)
+      return executions.response(
+        for: action, result: result,
+        createdHandles: creation?.createdHandles(in: action.target, result: result) ?? [:])
     } catch let error as LocalControlRequestError {
       return .failure(
         requestID: action.requestID, code: error.code,
@@ -224,7 +227,7 @@ struct LocalControlDispatchBridge {
     }
     return executions.response(
       for: action, result: result,
-      createdHandles: creation?.createdHandles(in: action.target) ?? [:]
+      createdHandles: creation?.createdHandles(in: action.target, result: result) ?? [:]
     )
   }
 

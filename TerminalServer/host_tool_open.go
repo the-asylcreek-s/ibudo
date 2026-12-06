@@ -123,7 +123,7 @@ func (s *server) performToolOpen(ctx context.Context, open toolOpen, cwd *string
 	}
 	location, err := runPrepare(ctx, h, func(ctx context.Context, h *hostServices, _ json.RawMessage) (json.RawMessage, error) {
 		return prepareToolOpen(ctx, h, open, directory)
-	}, nil)
+	}, nil, sessionPrepareTimeoutCode)
 	if err != nil {
 		return sessionCommandFailureCode(err)
 	}

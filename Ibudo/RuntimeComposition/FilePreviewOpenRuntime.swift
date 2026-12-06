@@ -82,7 +82,7 @@ struct FilePreviewOpener {
     guard let tabID = context.workspaceTab?.id,
       let source = source ?? context.selectedPane?.id ?? firstPane(tabID)
     else { throw Refused(code: "missing_workspace_tab") }
-    guard let send = sender() else { throw Refused(code: "session_stream_unavailable") }
+    guard let send = sender() else { throw Refused(code: "session_unavailable") }
     return Request(
       tabID: tabID, source: source, location: location, line: line,
       focusedWindowID: context.focusedWindowID, send: send,

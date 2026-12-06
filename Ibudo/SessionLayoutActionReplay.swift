@@ -6,12 +6,12 @@ import IbudoServices
 @MainActor
 enum SessionLayoutActionReplay {
   private static let creationIDs: Set<ActionID> = [
-    "workspace.create", "workspace_tab.create", "terminal.new_pane", "pane.split_right", "pane.split_down",
+    "workspace.create", "workspace_tab.create",
   ]
   private static let slotTargetIDs: Set<ActionID> = ["pane.move_to_slot", "pane.split_with_pane"]
   private static let paneTitleIDs: Set<ActionID> = ["pane.rename", "pane.clear_title"]
   private static let surfaceActionIDs = slotTargetIDs.union([
-    "pane.split_right", "pane.split_down", "pane.reorder_in_slot",
+    "pane.reorder_in_slot",
     "pane.move_left", "pane.move_right", "pane.move_up", "pane.move_down",
   ])
 
