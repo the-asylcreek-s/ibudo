@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
-	"path/filepath"
 	"syscall"
 	"testing"
 	"time"
@@ -311,12 +310,8 @@ func TestSSHCommittedRemovalFencesPendingLaunchDuringCleanup(t *testing.T) {
 
 func TestCommittedOrdinaryRemovalClearsExitTombstone(t *testing.T) {
 	s, initial, next := sessionCleanupFixture(t)
-	s.host.terminalPolicyPath = filepath.Join(s.dir, "terminal-policy.json")
-	if err := saveTerminalPolicy(s.host.terminalPolicyPath, []byte(`{"version":1,"whenLastPaneExits":"close_workspace_tab"}`)); err != nil {
-		t.Fatal(err)
-	}
 	attach := request{Op: "attach", Backend: "ghostty", TerminalID: "removed", Command: &launchCommand{
-		Kind: "direct", Arguments: []string{"/bin/sh", "-c", `printf '\033]7;file://localhost/tmp\007'; exit 17`},
+		Kind: "direct", Arguments: []string{"/bin/sh", "-c", "exit 17"},
 	}}
 	first := connectTest(t, s)
 	first.send(t, attach)
