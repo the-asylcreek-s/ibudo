@@ -42,6 +42,19 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
     XCTAssertFalse(FileManager.default.fileExists(atPath: harness.viewStateFileURL.path))
   }
 
+  func testQuitSavesAPendingViewChangeWithoutWaitingForTheTimer() async throws {
+    let harness = try Self.harness()
+    harness.coordinator.recordDispatch(
+      request: ActionRequest(id: "workspace_tab.select"),
+      result: .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.select"))
+    )
+    XCTAssertFalse(FileManager.default.fileExists(atPath: harness.viewStateFileURL.path))
+
+    await harness.coordinator.finishSavingForAppTermination()
+
+    XCTAssertEqual(try harness.savedViewState().workspaces["base"]?.selectedTabID, "tab-1")
+  }
+
   func testWindowMetadataProviderPersistsWindowViewState() throws {
     let harness = try Self.harness(
       windowMetadataProvider: {

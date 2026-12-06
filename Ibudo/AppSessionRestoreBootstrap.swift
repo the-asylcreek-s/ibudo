@@ -9,21 +9,19 @@ import IbudoStorage
 enum AppSessionRestoreBootstrap {
   static func plan(
     sessionStore: SessionStore,
-    configuration: ConfigurationBootstrapResult?,
     defaultTerminalCWD: String,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
     activityEventStore: (any ActivityEventSink)? = nil,
     recorder: AppLifecycleRecording = AppLifecycleLogger.shared
   ) throws -> SessionRestorePlan {
     try plan(
-      rows: sessionStore.currentSessionRows(), configuration: configuration,
-      defaultTerminalCWD: defaultTerminalCWD, runtimeTraceRecorder: runtimeTraceRecorder,
-      activityEventStore: activityEventStore, recorder: recorder)
+      rows: sessionStore.currentSessionRows(), defaultTerminalCWD: defaultTerminalCWD,
+      runtimeTraceRecorder: runtimeTraceRecorder, activityEventStore: activityEventStore,
+      recorder: recorder)
   }
 
   static func plan(
     rows: SessionRowSnapshot,
-    configuration: ConfigurationBootstrapResult?,
     defaultTerminalCWD: String,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
     activityEventStore: (any ActivityEventSink)? = nil,

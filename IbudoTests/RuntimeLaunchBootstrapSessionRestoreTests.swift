@@ -30,10 +30,7 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     let savedRows = try savedRows ?? Self.multiWorkspaceRows()
     try sessionStore.replaceCurrentSession(savedRows, updatedAt: savedRows.updatedAt)
 
-    let plannedRestore = try Self.plannedRestore(
-      restoreOnStartup: restoreOnStartup,
-      rows: try sessionStore.currentSessionRows()
-    )
+    let plannedRestore = try Self.plannedRestore(rows: try sessionStore.currentSessionRows())
     let plan = planOverride ?? plannedRestore
     let adapter = RecordingSessionRestoreTerminalAdapter()
     adapter.failedPaneIDs = failedTerminalPaneIDs
@@ -75,14 +72,9 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     )
   }
 
-  static func plannedRestore(
-    restoreOnStartup: IbudoConfig.RestoreOnStartup,
-    rows: SessionRowSnapshot? = nil
-  ) throws -> SessionRestorePlan {
+  static func plannedRestore(rows: SessionRowSnapshot? = nil) throws -> SessionRestorePlan {
     try AppSessionRestoreBootstrap.plan(
-      rows: rows ?? Self.multiWorkspaceRows(),
-      configuration: configuration(restoreOnStartup: restoreOnStartup),
-      defaultTerminalCWD: "/Users/example")
+      rows: rows ?? Self.multiWorkspaceRows(), defaultTerminalCWD: "/Users/example")
   }
 
   static func configuration(

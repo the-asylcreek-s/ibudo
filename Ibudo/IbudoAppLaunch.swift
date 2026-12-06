@@ -309,7 +309,6 @@ final class IbudoAppLaunch {
     let defaultTerminalCWD = terminalDefaultCWDResolver.defaultLocalCWD()
     let restorePlan = try AppSessionRestoreBootstrap.plan(
       rows: rows,
-      configuration: ownerService == nil ? configuration : nil,
       defaultTerminalCWD: defaultTerminalCWD,
       runtimeTraceRecorder: runtimeTraceRecorder,
       activityEventStore: activityStore,

@@ -32,7 +32,7 @@ public struct ActivityDiagnosticsServices: Equatable, Sendable {
 }
 
 public struct ActivityDiagnosticsRestore: Equatable, Sendable {
-  public enum Mode: String, Sendable { case restored, emptyDefault, disabled, recoveredDefault }
+  public enum Mode: String, Sendable { case restored, emptyDefault, recoveredDefault }
   public let mode: Mode
   public let workspaceCount: Int
   public let tabCount: Int

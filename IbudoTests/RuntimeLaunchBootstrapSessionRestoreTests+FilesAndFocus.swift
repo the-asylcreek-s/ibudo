@@ -248,7 +248,7 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
   }
 
   func testInvalidRestoreSelectedWorkspaceFallsBackToFreshRuntimeAndRecordsFailure() throws {
-    var invalidPlan = try Self.plannedRestore(restoreOnStartup: .lastSession)
+    var invalidPlan = try Self.plannedRestore()
     invalidPlan.selectedWorkspaceID = "missing-workspace"
     let harness = try Self.harness(restoreOnStartup: .lastSession, planOverride: invalidPlan)
 

@@ -161,13 +161,9 @@ final class SessionPersistenceCoordinator {
     Self.localViewActionIDs.contains(actionRegistry.canonicalID(for: actionID))
   }
 
-  func flushForAppTermination() {
-    serverSessionPersistence?.viewState?.flush()
-  }
-
   func finishSavingForAppTermination() async {
     serverSessionPersistence?.stopObservingLayout()
-    flushForAppTermination()
+    serverSessionPersistence?.viewState?.flush()
     try? await serverSessionPersistence?.finishSaving()
   }
 

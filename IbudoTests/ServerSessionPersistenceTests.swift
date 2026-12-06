@@ -49,8 +49,7 @@ final class ServerSessionPersistenceTests: XCTestCase {
     let database = try StorageTestFixture.migratedDatabase()
     let source = try makeWriter(SessionPersistenceTransport(replies: []), database: database)
     let localServer = LocalServerService(socketPath: "/nonexistent/other-ibudo-test.sock")
-    let plan = try RuntimeLaunchBootstrapSessionRestoreTests.plannedRestore(
-      restoreOnStartup: .lastSession)
+    let plan = try RuntimeLaunchBootstrapSessionRestoreTests.plannedRestore()
     let adapter = RecordingSessionRestoreTerminalAdapter()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       localServer: localServer, filesServices: .localFixture, configuration: nil, database: database,
