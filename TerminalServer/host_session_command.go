@@ -91,6 +91,11 @@ var sessionCommands = map[string]sessionCommand{
 	"workspace.rename": {run: workspaceRename},
 	"pane.close":       {run: paneClose, readsTerminals: true},
 	"tab.close":        {run: tabClose, readsTerminals: true},
+
+	"pane.move_to_slot":    {run: paneMoveToSlot},
+	"pane.reorder_in_slot": {run: paneReorderInSlot},
+	"pane.split_with_pane": {run: paneSplitWithPane},
+	"layout.set_ratio":     {run: layoutSetRatio},
 }
 
 const (
