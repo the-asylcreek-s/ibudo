@@ -316,7 +316,6 @@ final class IbudoRuntime {
     terminalRuntimeRegistry: TerminalRuntimeRegistry,
     terminalRuntimeBootstrap: TerminalRuntimeBootstrap,
     terminalMetadataCoordinator: TerminalMetadataCoordinator,
-    terminalExitRouter: TerminalExitRouter,
     bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry,
     filePreviewRuntimeStore: FilePreviewRuntimeStore,
     fileTreeRuntimeStore: FileTreeRuntimeStore,
@@ -435,7 +434,7 @@ final class IbudoRuntime {
     self.workspacePaneRuntimeCoordinator = WorkspacePaneRuntimeCoordinator(
       workspaceStore: workspaceStore, workspaceRuntimeAccess: workspaceRuntimeAccess,
       terminalRuntimeRegistry: terminalRuntimeRegistry,
-      terminalRuntimeBootstrap: terminalRuntimeBootstrap, terminalExitRouter: terminalExitRouter,
+      terminalRuntimeBootstrap: terminalRuntimeBootstrap,
       bonsplitWorkspaceTabSurfaceRegistry: bonsplitWorkspaceTabSurfaceRegistry,
       paneKeyboardFocusState: paneKeyboardFocusState,
       workspaceProjectionInvalidationObserver: workspaceProjectionInvalidationObserver

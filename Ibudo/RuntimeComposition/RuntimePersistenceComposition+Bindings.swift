@@ -320,54 +320,10 @@ extension RuntimePersistenceComposition {
     )
   }
 
-  static func makeTerminalExitRouter(
-    _ inputs: PersistenceBindingInputs,
-    workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver?
-  ) -> TerminalExitRouter {
-    let dependencies = inputs.dependencies
-    let foundation = dependencies.foundation
-    let terminal = dependencies.terminal
-    let resolvedWorkspaceStore = foundation.workspaceStore
-    let terminalRuntimeRegistry = terminal.registryAssembly.registry
-    let terminalRuntimeBootstrap = terminal.bootstrap
-    let bonsplitWorkspaceTabSurfaceRegistry = foundation.surfaceRegistry
-    let runtimeTraceRecorder = foundation.traceRecorder
-    let activityEventStore = foundation.activityEventStore
-    let runtimeReference = foundation.runtimeReference
-    let lastPaneExitPolicy =
-      dependencies.inputs.core.configuration?.config.terminal
-      .whenLastPaneExits ?? .default
-    let assembly = TerminalRuntimeBootstrap.bindExitRouting(
-      inputs: TerminalRuntimeExitInputs(
-        store: inputs.workspaceTabStore,
-        registry: terminalRuntimeRegistry,
-        bootstrap: terminalRuntimeBootstrap,
-        surfaceRegistry: bonsplitWorkspaceTabSurfaceRegistry,
-        lastPaneExitPolicy: lastPaneExitPolicy,
-        runtimeTraceRecorder: runtimeTraceRecorder,
-        activityEventStore: activityEventStore,
-        paneOwnerProvider: { paneContentID in
-          resolvedWorkspaceStore().workspace(containingPaneContentID: paneContentID)
-        },
-        selectedWorkspaceTabStoreProvider: {
-          resolvedWorkspaceStore().selectedTabStore
-        },
-        workspaceTabMutationObserver: workspaceTabMutationObserver,
-        focusPane: { paneID, tabID in
-          guard let runtime = runtimeReference.runtime else {
-            return
-          }
-          _ = runtime.focusPaneKeyboardOwner(
-            paneID,
-            tabID: tabID,
-            context: runtime.currentActionContext(focusedWindowID: nil),
-            reason: .paneFocusAction
-          )
-        }
-      )
-    )
-    assembly.router.sessionPersistence = dependencies.coordinator
-    return assembly.router
+  static func bindTerminalProcessExit(_ inputs: PersistenceBindingInputs) {
+    let terminal = inputs.dependencies.terminal
+    TerminalRuntimeBootstrap.bindProcessExit(
+      registry: terminal.registryAssembly.registry, bootstrap: terminal.bootstrap)
   }
 
   private static func recordContextMutationIfNeeded(

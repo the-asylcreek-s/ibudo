@@ -428,6 +428,60 @@ final class SessionStreamObserverTests: XCTestCase {
     try await harness.stop()
   }
 
+  func testServerReplacementOfTheFocusedExitedPanePreparesOnceAndTakesFocus() async throws {
+    let harness = try await StreamHarness()
+    try await harness.start()
+    harness.viewer.focusSelectedLocalWorkspacePane()
+    XCTAssertEqual(harness.viewer.paneKeyboardOwner(in: "tab-a"), "pane-a")
+    let peer = try harness.peerStore()
+    // The server's rows carry no per-Mac selection.
+    let base = try SessionViewStateRows.stripped(try harness.rows(of: peer))
+    let prepared = harness.adapter.prepareRequests.count
+
+    guard
+      case .replaced(_, let replacement) = peer.selectedTabStore
+        .replaceExitedTerminalWithFreshTerminal(paneContentID: "pane-a", requestedCWD: "/repo")
+    else { return XCTFail("The peer could not replace the pane") }
+    let replaced = try SessionViewStateRows.stripped(try harness.rows(of: peer))
+    harness.send(harness.batch(2, "peer1", from: base, to: replaced))
+    try await harness.waitForSequence(2)
+
+    let tab = try XCTUnwrap(harness.tab("tab-a"))
+    XCTAssertEqual(tab.paneContents.map(\.id), [replacement, "pane-b"])
+    XCTAssertEqual(
+      harness.adapter.prepareRequests.dropFirst(prepared).map(\.paneContentID), [replacement])
+    XCTAssertEqual(tab.focusState.selectedPaneContentID, replacement)
+    XCTAssertEqual(harness.viewer.paneKeyboardOwner(in: "tab-a"), replacement)
+
+    try await harness.ownWrite("Mine", revision: "saved")
+    let replaces = await harness.replaces()
+    XCTAssertEqual(replaces.first?.removedTerminalIDs, [])
+    XCTAssertFalse(harness.writer.failed)
+    try await harness.stop()
+  }
+
+  func testProcessExitReportMarksTheProcessAndChangesNothingInTheStore() async throws {
+    let harness = try await StreamHarness()
+    try await harness.start()
+    let tabs = harness.store.selectedTabStore.tabs
+    let prepared = harness.adapter.prepareRequests.count
+    let destroyed = harness.adapter.destroyedPaneContentIDs.count
+
+    harness.adapter.emitProcessExit("pane-a", status: .exited(code: 3))
+    let saved = await harness.coordinator.writeNowAndWait(reason: "after_exit")
+
+    XCTAssertEqual(
+      harness.viewer.terminalRuntimeRegistry.debugSnapshot(for: "pane-a")?.lastProcessExitStatus,
+      .exited(code: 3))
+    XCTAssertEqual(harness.store.selectedTabStore.tabs, tabs)
+    XCTAssertEqual(harness.adapter.prepareRequests.count, prepared)
+    XCTAssertEqual(harness.adapter.destroyedPaneContentIDs.count, destroyed)
+    XCTAssertTrue(saved)
+    let replaces = await harness.replaces()
+    XCTAssertTrue(replaces.isEmpty, "The exit wrote no layout: \(replaces.count) replace(s)")
+    try await harness.stop()
+  }
+
   func testBatchWithTheSharedContentAlreadyObservedInstallsNothing() async throws {
     let harness = try await StreamHarness()
     try await harness.start()

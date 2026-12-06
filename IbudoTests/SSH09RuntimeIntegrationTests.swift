@@ -199,13 +199,7 @@ final class SSH09RuntimeIntegrationTests: XCTestCase {
 
     adapter.simulateSSHExit(sshPane.id, report: .statusOnly(.exited(code: 42)))
 
-    XCTAssertFalse(
-      runtime.workspaceTabStore.selectedTab?.paneContents.contains { $0.id == sshPane.id } ?? true)
     let activity = try runtime.activityEventStore.recent(limit: 20).map(\.draft)
-    XCTAssertEqual(
-      activity.filter { $0.eventType == "terminal.process_exit.closed_pane" }.count,
-      1
-    )
     let lifecycleRecords = try traceLines.records(named: "terminal.ssh.process_state")
     let states = lifecycleRecords.compactMap {
       ($0["attributes"] as? [String: Any])?["ssh_process_state"] as? String

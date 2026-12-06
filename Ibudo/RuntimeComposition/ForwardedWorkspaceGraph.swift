@@ -160,24 +160,10 @@ final class ForwardedWorkspaceGraph {
       surfaceRegistry.surface(for: tab)?.updatePaneContent(pane)
     })
 
-  private lazy var terminalExitRouter = TerminalExitRouter(
-    store: workspaceStore.selectedTabStore, registry: terminalRuntimeRegistry,
-    bootstrap: terminalBootstrap, bonsplitSurfaceRegistry: surfaceRegistry,
-    lastPaneExitPolicy: handshake.info.whenLastPaneExits ?? .default, runtimeTraceRecorder: trace,
-    fallbackCWD: handshake.info.home,
-    paneOwnerProvider: { [workspaceStore] in workspaceStore.workspace(containingPaneContentID: $0)
-    },
-    selectedWorkspaceTabStoreProvider: { [workspaceStore] in workspaceStore.selectedTabStore },
-    workspaceTabMutationObserver: { [weak self] notification in
-      self?.sessionPersistenceCoordinator.recordWorkspaceTabStoreMutation(notification)
-      self?.refreshProjection()
-    },
-    focusPane: { [weak self] paneID, tabID in _ = self?.claimFocus(paneID, in: tabID) })
-
   private(set) lazy var workspaceActions = WorkspacePaneRuntimeCoordinator(
     workspaceStore: workspaceStore, workspaceRuntimeAccess: runtimeAccess,
     terminalRuntimeRegistry: terminalRuntimeRegistry, terminalRuntimeBootstrap: terminalBootstrap,
-    terminalExitRouter: terminalExitRouter, bonsplitWorkspaceTabSurfaceRegistry: surfaceRegistry,
+    bonsplitWorkspaceTabSurfaceRegistry: surfaceRegistry,
     paneKeyboardFocusState: focus,
     workspaceProjectionInvalidationObserver: { [weak self] in self?.refreshProjection() },
     terminateDetachedForwardedTerminal: terminateDetachedTerminal,
@@ -289,14 +275,7 @@ final class ForwardedWorkspaceGraph {
       }
     }
     bindTerminalLinkOpening()
-    terminalExitRouter.sessionPersistence = sessionPersistenceCoordinator
-    terminalRuntimeRegistry.bindProcessExitHandler { [weak self] paneID, report in
-      self?.routeTerminalExit(paneID, report: report, service: service)
-    }
-    terminalBootstrap.managedSSHRuntime?.handleCleanExit = { [weak self] paneID, resource in
-      self?.routeTerminalExit(
-        paneID, report: .statusOnly(.exited(code: 0)), service: service, resource: resource)
-    }
+    TerminalRuntimeBootstrap.bindProcessExit(registry: terminalRuntimeRegistry, bootstrap: terminalBootstrap)
     if let ghostty = adapter as? GhosttyTerminalRuntimeAdapter {
       ghostty.forwardedReconnectHandler = { _ in onReconnect() }
       ghostty.forwardedShellCWDProvider = { [workspaceStore] paneID in
@@ -740,30 +719,6 @@ final class ForwardedWorkspaceGraph {
     retryPendingTerminalNotifications()
     projection.refresh()
     panels.profiles.publishPaneProjection(workspaceStore.sshProfilePaneProjection)
-  }
-
-  private func routeTerminalExit(
-    _ paneID: PaneContentID, report: TerminalProcessExitReport, service: ServerSessionService,
-    resource: ServerSSHConnectionResource? = nil
-  ) {
-    guard !retired, resource != nil || terminalBootstrap.managedSSHPaneIDs(in: [paneID]).isEmpty
-    else { return }
-    terminalExitRouter.withForwardedExitPolicy(
-      for: paneID, report: report, service: service, handshake: handshake
-    ) { [weak self] policy in
-      guard let self, !retired else { return }
-      if let policy, sessionPersistenceCoordinator.acceptsStructuralActions {
-        withRoutedPaneClose {
-          if let resource {
-            terminalExitRouter.handleManagedSSHExit(paneID, resource: resource, policy: policy)
-          } else {
-            terminalExitRouter.handleExit(paneContentID: paneID, report: report, policy: policy)
-          }
-        }
-      } else {
-        terminalRuntimeRegistry.processExited(paneID, report: report, retainingSurface: true)
-      }
-    }
   }
 
   func refreshManagedSSHViewers() {

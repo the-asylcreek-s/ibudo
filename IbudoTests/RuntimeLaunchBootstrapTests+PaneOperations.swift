@@ -651,8 +651,8 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(event.metadata["producer_kind"], .string("client"))
   }
 
-  func testSSHProfileRuntimeAcceptanceUsesHostManagedSSHSeamAndRoutesExit() async throws {
-    let (runtime, surface, adapter, lines) = try Self.runtimeWithHostManagedSSHDebugHarness()
+  func testSSHProfileRuntimeAcceptanceUsesHostManagedSSHSeamAndRecordsExit() async throws {
+    let (runtime, _, adapter, lines) = try Self.runtimeWithHostManagedSSHDebugHarness()
 
     let result = try await runtime.actionDispatcher.dispatchAsync(
       SSHProfileActionFixture.request(address: "127.0.0.1"),
@@ -697,38 +697,14 @@ extension RuntimeLaunchBootstrapTests {
       report: .statusOnly(.exited(code: 42))
     )
 
-    XCTAssertEqual(
-      runtime.terminalRuntimeRegistry.debugSnapshot(for: sshPane.id)?.state,
-      .destroyed
-    )
-    XCTAssertFalse(
-      runtime.workspaceTabStore.selectedTab?.paneContents.contains { $0.id == sshPane.id }
-        ?? true
-    )
-    XCTAssertFalse(
-      surface.controller.allTabIds.contains { tabID in
-        surface.placeholderItem(for: tabID)?.id == sshPane.id
-      })
+    XCTAssertEqual(runtime.terminalRuntimeRegistry.sshProcessSnapshot(for: sshPane.id)?.state, .exited)
+    XCTAssertTrue(
+      runtime.workspaceTabStore.selectedTab?.paneContents.contains { $0.id == sshPane.id } ?? false,
+      "The server removes the pane; an exit leaves it in place")
     XCTAssertTrue(
       lines.lines.contains { $0.contains(#""name":"terminal.lifecycle.process_exit""#) })
-    XCTAssertTrue(
-      lines.lines.contains {
-        $0.contains(#""name":"terminal.process_exit.closed_pane""#)
-          && $0.contains(#""activity_event.category":"ssh""#)
-      })
     for rawSSHValue in ["127.0.0.1", "debug-user", "argv"] {
       XCTAssertFalse(lines.lines.contains { $0.contains(rawSSHValue) })
-    }
-
-    let exitEvent = try XCTUnwrap(
-      try runtime.activityEventStore.recent(limit: 20).first {
-        $0.draft.eventType == "terminal.process_exit.closed_pane"
-      }?.draft)
-    XCTAssertEqual(exitEvent.category, .ssh)
-    XCTAssertEqual(exitEvent.context.paneKind, .sshTerminal)
-    XCTAssertEqual(exitEvent.context.paneID, sshPane.id)
-    for rawSSHValue in ["127.0.0.1", "debug-user", "argv"] {
-      XCTAssertFalse(String(describing: exitEvent).contains(rawSSHValue))
     }
   }
 

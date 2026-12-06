@@ -725,15 +725,8 @@ final class LocalServerTerminalSession {
         forwardedStatus = nil
       }
       let code = Int32(event["exitCode"] as? Int ?? 0)
-      var report = TerminalProcessExitReport.statusOnly(
-        code < 0 ? .signaled(signal: -code) : .exited(code: code))
-      if let context = event["exitContext"] as? [String: Any],
-        let rawPolicy = context["policy"] as? String,
-        let policy = TerminalLastPaneExitPolicy(rawValue: rawPolicy)
-      {
-        report.ownerContext = .init(cwd: context["cwd"] as? String, policy: policy)
-      }
-      onExit?(report)
+      onExit?(
+        .statusOnly(code < 0 ? .signaled(signal: -code) : .exited(code: code)))
       return
     }
     if type == "error" {

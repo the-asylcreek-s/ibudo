@@ -26,9 +26,9 @@ extension TerminalRuntimeClosePolicyTests {
         let report = TerminalProcessExitReport.ghosttyChildExited(
           code: 255, runtimeMilliseconds: 79000)
 
-        runtime.terminalProcessDidExit("pane-1", report: report)
-        runtime.terminalProcessDidExit("pane-1", report: report)
-        runtime.terminalProcessDidExit(
+        adapter.emitProcessExit("pane-1", report: report)
+        adapter.emitProcessExit("pane-1", report: report)
+        adapter.emitProcessExit(
           "pane-1", report: .unknown(source: .ghosttyCloseWithoutExitMetadata))
 
         XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.paneContents.map(\.id), paneIDs)
@@ -53,28 +53,12 @@ extension TerminalRuntimeClosePolicyTests {
     adapter.emitSSHExecSucceeded("pane-1")
     let destroyedBeforeExit = adapter.destroyedPaneContentIDs
 
-    runtime.terminalProcessDidExit("pane-1", status: .exited(code: 255))
+    adapter.emitProcessExit("pane-1", status: .exited(code: 255))
     XCTAssertEqual(adapter.destroyedPaneContentIDs, destroyedBeforeExit)
     _ = surface.requestCloseFromBonsplitTabChrome(paneContentID: "pane-1")
 
     XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.paneContents.map(\.id), ["pane-2"])
     XCTAssertEqual(adapter.destroyedPaneContentIDs, destroyedBeforeExit + ["pane-1"])
-  }
-
-  func testSavedSSHOrdinaryExitsStillClose() throws {
-    for code: Int32 in [0, 42] {
-      let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
-      let runtime = try Self.runtime(adapter: adapter)
-      let surface = try Self.selectedSurface(runtime)
-      XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
-      try Self.prepareSavedSSHPane(in: runtime)
-      let destroyedBeforeExit = adapter.destroyedPaneContentIDs
-
-      runtime.terminalProcessDidExit("pane-1", status: .exited(code: code))
-
-      XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.paneContents.map(\.id), ["pane-2"])
-      XCTAssertEqual(adapter.destroyedPaneContentIDs, destroyedBeforeExit + ["pane-1"])
-    }
   }
 
   private static func prepareSavedSSHPane(in runtime: IbudoRuntime) throws {

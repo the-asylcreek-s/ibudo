@@ -22,7 +22,6 @@ final class WorkspacePaneRuntimeCoordinator {
   private let workspaceRuntimeAccess: WorkspaceRuntimeAccess
   private let terminalRuntimeRegistry: TerminalRuntimeRegistry
   private let terminalRuntimeBootstrap: TerminalRuntimeBootstrap
-  private let terminalExitRouter: TerminalExitRouter
   private let bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
   private let paneKeyboardFocusState: PaneKeyboardFocusState
   private let workspaceProjectionInvalidationObserver: (@MainActor () -> Void)?
@@ -38,7 +37,6 @@ final class WorkspacePaneRuntimeCoordinator {
     workspaceRuntimeAccess: WorkspaceRuntimeAccess,
     terminalRuntimeRegistry: TerminalRuntimeRegistry,
     terminalRuntimeBootstrap: TerminalRuntimeBootstrap,
-    terminalExitRouter: TerminalExitRouter,
     bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry,
     paneKeyboardFocusState: PaneKeyboardFocusState,
     workspaceProjectionInvalidationObserver: (@MainActor () -> Void)?,
@@ -49,7 +47,6 @@ final class WorkspacePaneRuntimeCoordinator {
     self.workspaceRuntimeAccess = workspaceRuntimeAccess
     self.terminalRuntimeRegistry = terminalRuntimeRegistry
     self.terminalRuntimeBootstrap = terminalRuntimeBootstrap
-    self.terminalExitRouter = terminalExitRouter
     self.bonsplitWorkspaceTabSurfaceRegistry = bonsplitWorkspaceTabSurfaceRegistry
     self.paneKeyboardFocusState = paneKeyboardFocusState
     self.workspaceProjectionInvalidationObserver = workspaceProjectionInvalidationObserver
@@ -407,20 +404,6 @@ final class WorkspacePaneRuntimeCoordinator {
     case .cleanupIncomplete(let workspaceID):
       return .stalePlan(workspaceID)
     }
-  }
-
-  func terminalProcessDidExit(
-    _ paneContentID: PaneContentID,
-    status: TerminalProcessExitStatus
-  ) {
-    terminalProcessDidExit(paneContentID, report: .statusOnly(status))
-  }
-
-  func terminalProcessDidExit(
-    _ paneContentID: PaneContentID,
-    report: TerminalProcessExitReport
-  ) {
-    terminalExitRouter.handleExit(paneContentID: paneContentID, report: report)
   }
 
   private func activateSelectedWorkspace(previousWorkspaceID: WorkspaceID) {
