@@ -204,16 +204,9 @@ extension SessionPersistenceCoordinatorTests {
         )
       }
     )
-    XCTAssertNotNil(projection.selectedBonsplitSurface())
+    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
     let observer = try XCTUnwrap(runtime.postDispatchObserver)
-    let split = ActionRequest(id: "pane.split_right")
-    let splitResult = RuntimeLaunchBootstrap.dispatchWithTrace(
-      split,
-      context: runtime.currentActionContext(focusedWindowID: "window-1"),
-      runtime: runtime.commandRoutingRuntime,
-      source: "test"
-    )
-    observer(split, splitResult)
+    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
     try XCTUnwrap(runtime.sessionPersistenceCoordinator).resetSessionRestore()
 
     let maximize = ActionRequest(
@@ -285,9 +278,12 @@ extension SessionPersistenceCoordinatorTests {
     }
   }
 
-  func testNewTerminalPaneIsDurableAndReconciled() {
-    XCTAssertTrue(DurableSessionActionPolicy().contains("terminal.new_pane"))
-    XCTAssertTrue(RuntimePersistenceReconciliationPolicy.contains("terminal.new_pane"))
+  func testPaneCreationIsForwardedAndNeitherDurableNorReconciledByTheAction() {
+    for actionID: ActionID in ["terminal.new_pane", "pane.split_right", "pane.split_down"] {
+      XCTAssertFalse(DurableSessionActionPolicy().contains(actionID))
+      XCTAssertFalse(RuntimePersistenceReconciliationPolicy.contains(actionID))
+      XCTAssertFalse(SessionLayoutActionReplay.supports(actionID))
+    }
   }
 
   func testDirectWorkspaceTabStoreMutationNotificationWritesOnlyForSuccessfulStructuralMutation()

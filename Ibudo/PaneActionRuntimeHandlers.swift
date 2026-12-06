@@ -5,6 +5,7 @@ import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
+import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
 
@@ -24,6 +25,7 @@ private struct PaneActionRuntimeContext: @unchecked Sendable {
   let surfaceForTab: PaneActionSurfaceLookup
   let claimPaneKeyboardFocus: PaneKeyboardFocusClaimer?
   let closer: PaneCloser?
+  let creation: PaneCreation?
   let copyToPasteboard: @MainActor (String) -> Bool
 
   @MainActor
@@ -44,6 +46,7 @@ private struct PaneActionRuntimeContext: @unchecked Sendable {
       surfaceForTab: surfaceForTab,
       claimPaneKeyboardFocus: claimPaneKeyboardFocus,
       closer: closer,
+      creation: creation,
       copyToPasteboard: copyToPasteboard
     )
   }
@@ -59,6 +62,7 @@ extension PaneActionHandlers {
     lastPaneExitPolicy: TerminalLastPaneExitPolicy = .default,
     claimPaneKeyboardFocus: PaneKeyboardFocusClaimer? = nil,
     closer: PaneCloser? = nil,
+    creation: PaneCreation? = nil,
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?,
     copyToPasteboard: @escaping @MainActor (String) -> Bool = PaneActionHandlers.copyToGeneralPasteboard
   ) -> PaneActionHandlers {
@@ -70,6 +74,7 @@ extension PaneActionHandlers {
       lastPaneExitPolicy: lastPaneExitPolicy,
       claimPaneKeyboardFocus: claimPaneKeyboardFocus,
       closer: closer,
+      creation: creation,
       surfaceForTab: surfaceForTab,
       copyToPasteboard: copyToPasteboard
     )
@@ -84,6 +89,7 @@ extension PaneActionHandlers {
     lastPaneExitPolicy: TerminalLastPaneExitPolicy = .default,
     claimPaneKeyboardFocus: PaneKeyboardFocusClaimer? = nil,
     closer: PaneCloser? = nil,
+    creation: PaneCreation? = nil,
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?,
     copyToPasteboard: @escaping @MainActor (String) -> Bool = PaneActionHandlers.copyToGeneralPasteboard
   ) -> PaneActionHandlers {
@@ -97,16 +103,25 @@ extension PaneActionHandlers {
       surfaceForTab: surfaceForTab,
       claimPaneKeyboardFocus: claimPaneKeyboardFocus,
       closer: closer,
+      creation: creation,
       copyToPasteboard: copyToPasteboard
     )
 
     return PaneActionHandlers(
       newTerminalAvailability: focusedAvailability(runtime),
-      newTerminal: newTerminalHandler(runtime),
+      newTerminal: creationHandler(
+        runtime, "terminal.new_pane", .sameSlot, span: "pane.operation.new_terminal"),
+      newTerminalAsync: creationAsyncHandler(runtime, "terminal.new_pane", .sameSlot),
       splitRightAvailability: focusedAvailability(runtime),
-      splitRight: splitRightHandler(runtime),
+      splitRight: creationHandler(
+        runtime, "pane.split_right", .splitRight, span: "pane.operation.split_right",
+        direction: "right"),
+      splitRightAsync: creationAsyncHandler(runtime, "pane.split_right", .splitRight),
       splitDownAvailability: focusedAvailability(runtime),
-      splitDown: splitDownHandler(runtime),
+      splitDown: creationHandler(
+        runtime, "pane.split_down", .splitBelow, span: "pane.operation.split_down",
+        direction: "down"),
+      splitDownAsync: creationAsyncHandler(runtime, "pane.split_down", .splitBelow),
       closeAvailability: closeAvailability(runtime),
       close: closeHandler(),
       closeAsync: closeAsyncHandler(runtime),
@@ -288,52 +303,37 @@ extension PaneActionHandlers {
     }
   }
 
-  private static func splitRightHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
+  /// The sync handler of a creation action, for UI callbacks that cannot wait for the server.
+  private static func creationHandler(
+    _ runtime: PaneActionRuntimeContext, _ actionID: ActionID, _ placement: PaneCreatePlacement,
+    span: String, direction: String? = nil
+  ) -> ActionHandler {
     tracedPaneHandler(
       runtime,
-      spanName: "pane.operation.split_right",
-      additionalAttributes: { _ in ["pane.direction": .string("right")] },
+      spanName: span,
+      additionalAttributes: { _ in direction.map { ["pane.direction": .string($0)] } ?? [:] },
       operation: { _, target, runtime, context, _ in
-        dispatchSplitRight(
-          target: target,
-          context: context,
-          store: runtime.store(),
-          claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus,
-          surfaceForTab: runtime.surfaceForTab
-        )
+        startCreatePane(
+          actionID: actionID, placement: placement, target: target, context: context,
+          store: runtime.store(), creation: runtime.creation,
+          claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus)
       }
     )
   }
 
-  private static func newTerminalHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
-    tracedPaneHandler(runtime, spanName: "pane.operation.new_terminal") {
-      _, target, runtime, context, _ in
-      dispatchNewTerminal(
-        target: target,
-        context: context,
-        store: runtime.store(),
-        terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap,
-        claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus,
-        surfaceForTab: runtime.surfaceForTab
-      )
+  /// The async handler of a creation action: it answers once the pane is in the store, or refused.
+  private static func creationAsyncHandler(
+    _ runtime: PaneActionRuntimeContext, _ actionID: ActionID, _ placement: PaneCreatePlacement
+  ) -> AsyncActionHandler {
+    { request, context, _, _ in
+      let runtime = runtime.scoped(to: context)
+      let store = runtime.store()
+      return await createPane(
+        actionID: actionID, placement: placement,
+        target: PaneActionTarget.resolve(request: request, context: context, store: store),
+        context: context, store: store, creation: runtime.creation,
+        claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus)
     }
-  }
-
-  private static func splitDownHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
-    tracedPaneHandler(
-      runtime,
-      spanName: "pane.operation.split_down",
-      additionalAttributes: { _ in ["pane.direction": .string("down")] },
-      operation: { _, target, runtime, context, _ in
-        dispatchSplitDown(
-          target: target,
-          context: context,
-          store: runtime.store(),
-          claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus,
-          surfaceForTab: runtime.surfaceForTab
-        )
-      }
-    )
   }
 
   /// A close is a server command and so always dispatched async; the dispatch sites pick the

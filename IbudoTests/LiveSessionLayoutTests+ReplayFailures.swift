@@ -122,38 +122,6 @@ extension LiveSessionLayoutTests {
     }
   }
 
-  func testReplayedPaneCreationKeepsQueuedTitle() async throws {
-    let fixture = try await Fixture(forwarded: true)
-    try await pauseTitleConflict(in: fixture)
-
-    fixture.dispatch(ActionRequest(id: "terminal.new_pane"))
-    let paneID = try XCTUnwrap(fixture.store.selectedTabStore.selectedTab?.focusState.selectedPaneContentID)
-    XCTAssertNotEqual(paneID, "pane-a")
-    try await eventually { await fixture.transport.readPagePaused }
-    fixture.dispatch(ActionRequest(id: "pane.rename", payload: ["title": .string("Manual pane title")]))
-
-    let committed = try await commitTitleConflict(in: fixture)
-    XCTAssertEqual(SessionViewStateRows.paneTitles(in: committed.storageRows)[paneID], "Manual pane title")
-  }
-
-  private func pauseTitleConflict(in fixture: Fixture) async throws {
-    await fixture.transport.enqueueReply(.conflict)
-    await fixture.transport.enqueueReply(.layout(
-      "peer", try renamedLayout(fixture.rows, "Peer rename"), resetCounter: 0))
-    await fixture.transport.enqueueReply(.mutation("saved"))
-    await fixture.transport.pauseNextReadPage()
-  }
-
-  private func commitTitleConflict(in fixture: Fixture) async throws -> ServerSessionSnapshot {
-    await fixture.transport.resumeReadPage()
-    try await eventually { fixture.writer.revision == "saved" }
-    try await fixture.writer.finishSaving()
-    try fixture.retireRemoteGraph()
-    XCTAssertEqual(fixture.writer.revision, "saved")
-    let writes = await fixture.transport.submissions.filter { $0.method == "replace" }
-    return try XCTUnwrap(writes.first { $0.revision == "peer" }?.snapshot)
-  }
-
   func testPaneTitleClearRetriesAgainstPeerLayout() async throws {
     for forwarded in [false, true] {
       let fixture = try await Fixture(forwarded: forwarded)
@@ -183,7 +151,7 @@ extension LiveSessionLayoutTests {
     }
   }
 
-  func testRefusedTerminalCreationAndDragStillSaveQueuedRename() async throws {
+  func testRefusedDragStillSavesQueuedRename() async throws {
     let fixture = try await Fixture(forwarded: true)
     let graph = try XCTUnwrap(fixture.remote?.graph(for: fixture.transport.identity.serverID))
     _ = try XCTUnwrap(graph.selectedSurface())
@@ -192,34 +160,25 @@ extension LiveSessionLayoutTests {
 
     var refusals: [String] = []
     fixture.coordinator.onLayoutRetryRefused = { refusals.append($0) }
-    var terminated: [String] = []
-    fixture.writer.terminateUncommittedTerminal = { terminated.append($0) }
     await fixture.transport.enqueueReply(.conflict)
     await fixture.transport.enqueueReply(.layout("peer", try fixture.peerSnapshot(peer), resetCounter: 0))
     await fixture.transport.enqueueReply(.mutation("saved"))
     await fixture.transport.pauseNextReadPage()
 
-    fixture.dispatch(ActionRequest(id: "terminal.new_pane"))
     let tab = try XCTUnwrap(fixture.store.selectedTabStore.selectedTab)
-    let pane = try XCTUnwrap(tab.focusState.selectedPaneContentID)
-    XCTAssertFalse(["pane-a", "pane-b"].contains(pane))
-    let target = try XCTUnwrap(tab.layoutState.slotRecords.first { !$0.contentIDs.contains(pane) })
-    try await eventually { await fixture.transport.readPagePaused }
+    let target = try XCTUnwrap(tab.layoutState.slotRecords.first { !$0.contentIDs.contains("pane-a") })
     fixture.dispatch(ActionRequest(id: "pane.move_to_slot", payload: [
-      "workspace_tab_id": .string(tab.id.rawValue), "pane_id": .string(pane.rawValue),
+      "workspace_tab_id": .string(tab.id.rawValue), "pane_id": .string("pane-a"),
       "target_slot_id": .string(target.id.rawValue),
     ]))
+    try await eventually { await fixture.transport.readPagePaused }
     fixture.dispatchRename("Queued rename")
     await fixture.transport.resumeReadPage()
     try await eventually { !refusals.isEmpty }
     try await fixture.stop()
 
-    XCTAssertEqual(refusals, [
-      "The layout changed. Try creating the pane again.",
-      "The layout changed. Try moving the pane again.",
-    ])
+    XCTAssertEqual(refusals, ["The layout changed. Try moving the pane again."])
     XCTAssertNil(fixture.store.workspace(containingTabID: tab.id))
-    XCTAssertEqual(terminated, [pane.rawValue])
     XCTAssertEqual(fixture.queuedTitle, "Queued rename")
     XCTAssertEqual(fixture.writer.revision, "saved")
     let writes = await fixture.transport.submissions.filter { $0.method == "replace" }
@@ -360,150 +319,6 @@ extension LiveSessionLayoutTests {
     try await fixture.stop()
   }
 
-  func testConcurrentSplitsCommitWithDistinctSlots() async throws {
-    try await assertConcurrentSplits()
-  }
-
-  func testQueuedDragFollowsThePaneInTheRemintedSlot() async throws {
-    try await assertConcurrentSplits(queuedAction: "pane.move_to_slot")
-  }
-
-  func testQueuedSplitDropFollowsThePaneInTheRemintedSlot() async throws {
-    try await assertConcurrentSplits(queuedAction: "pane.split_with_pane")
-  }
-
-  private func assertConcurrentSplits(queuedAction: ActionID? = nil) async throws {
-    let peer = try await Fixture(forwarded: true)
-    let peerGraph = try XCTUnwrap(peer.remote?.graph(for: peer.transport.identity.serverID))
-    _ = try XCTUnwrap(peerGraph.selectedSurface())
-    await peer.transport.enqueueReply(.mutation("peer"))
-    let target: [String: ActionPayload] = ["workspace_tab_id": .string("tab-a"), "pane_id": .string("pane-a")]
-    peer.dispatch(ActionRequest(id: "pane.split_down", payload: target))
-    let peerTab = try XCTUnwrap(peer.store.selectedTabStore.selectedTab)
-    let peerPane = try XCTUnwrap(peerTab.focusState.selectedPaneContentID)
-    let peerSlot = try XCTUnwrap(peerTab.layoutState.slotRecords.first { $0.contentIDs.contains(peerPane) }?.id)
-    try await peer.stop()
-    let peerWrites = await peer.transport.submissions
-    let peerSnapshot = try XCTUnwrap(peerWrites.last?.snapshot)
-
-    let fixture = try await Fixture(forwarded: true)
-    let graph = try XCTUnwrap(fixture.remote?.graph(for: fixture.transport.identity.serverID))
-    _ = try XCTUnwrap(graph.selectedSurface())
-    var refusals: [String] = []
-    fixture.coordinator.onLayoutRetryRefused = { refusals.append($0) }
-    await fixture.transport.enqueueReply(.conflict)
-    await fixture.transport.enqueueReply(.layout("peer", peerSnapshot, resetCounter: 0))
-    await fixture.transport.enqueueReply(.mutation("saved"))
-    await fixture.transport.pauseNextReadPage()
-
-    fixture.dispatch(ActionRequest(id: "pane.split_right", payload: target))
-    let localTab = try XCTUnwrap(fixture.store.selectedTabStore.selectedTab)
-    let localPane = try XCTUnwrap(localTab.focusState.selectedPaneContentID)
-    let localSlot = try XCTUnwrap(localTab.layoutState.slotRecords.first { $0.contentIDs.contains(localPane) }?.id)
-    XCTAssertNotEqual(localPane, peerPane)
-    XCTAssertEqual(localSlot, peerSlot)
-    try await eventually { await fixture.transport.readPagePaused }
-    if let queuedAction {
-      var payload: [String: ActionPayload] = [
-        "workspace_tab_id": .string("tab-a"), "pane_id": .string("pane-b"),
-        "target_slot_id": .string(localSlot.rawValue),
-      ]
-      if queuedAction == "pane.split_with_pane" { payload["edge"] = .string("right") }
-      fixture.dispatch(ActionRequest(id: queuedAction, payload: payload))
-    }
-    await fixture.transport.resumeReadPage()
-    try await eventually { fixture.writer.revision == "saved" || !refusals.isEmpty }
-    try await fixture.stop()
-
-    XCTAssertTrue(refusals.isEmpty, "\(refusals)")
-    XCTAssertEqual(fixture.writer.revision, "saved")
-    let layout = try XCTUnwrap(fixture.store.selectedTabStore.selectedTab).layoutState
-    let slots = layout.slotRecords
-    XCTAssertEqual(slots.first { $0.id == peerSlot }?.contentIDs, [peerPane])
-    let remintedSlot = try XCTUnwrap(slots.first { $0.contentIDs.contains(localPane) })
-    XCTAssertNotEqual(remintedSlot.id, peerSlot)
-    XCTAssertEqual(Set(remintedSlot.contentIDs), queuedAction == "pane.move_to_slot" ? [localPane, "pane-b"] : [localPane])
-    if queuedAction == "pane.split_with_pane" {
-      let movedSlot = try XCTUnwrap(slots.first { $0.contentIDs.contains("pane-b") })
-      XCTAssertTrue(hasSplit(layout.root, first: remintedSlot.id, second: movedSlot.id))
-    }
-    let writes = await fixture.transport.submissions.filter { $0.method == "replace" }
-    XCTAssertEqual(writes.compactMap(\.revision), ["initial", "peer"])
-  }
-
-  private func hasSplit(_ node: SerializedSplitLayoutNode, first: PaneSlotID, second: PaneSlotID) -> Bool {
-    guard case .split(let branch) = node else { return false }
-    return (branch.first.leafSlotID == first && branch.second.leafSlotID == second)
-      || hasSplit(branch.first, first: first, second: second)
-      || hasSplit(branch.second, first: first, second: second)
-  }
-
-  func testReplayedTabCreationKeepsSelectionWhenAnotherPaneWasOpenedInIt() async throws {
-    let fixture = try await Fixture(forwarded: true)
-    let graph = try XCTUnwrap(fixture.remote?.graph(for: fixture.transport.identity.serverID))
-    await fixture.transport.enqueueReply(.conflict)
-    await fixture.transport.enqueueReply(.layout(
-      "peer", try renamedLayout(fixture.rows, "Peer rename"), resetCounter: 0))
-    await fixture.transport.enqueueReply(.mutation("saved"))
-    await fixture.transport.pauseNextReadPage()
-
-    fixture.dispatch(ActionRequest(id: "workspace_tab.create"))
-    let tab = try XCTUnwrap(fixture.store.selectedTabStore.selectedTab)
-    try await eventually { await fixture.transport.readPagePaused }
-    fixture.dispatch(ActionRequest(id: "terminal.new_pane"))
-    let pane = try XCTUnwrap(graph.actionContext().keyboardOwnerPane?.id)
-    XCTAssertNotEqual(pane, tab.focusState.selectedPaneContentID)
-    await fixture.transport.resumeReadPage()
-    try await eventually { fixture.writer.revision == "saved" }
-
-    XCTAssertEqual(fixture.store.selectedTabStore.selectedTabID, tab.id)
-    XCTAssertEqual(graph.actionContext().keyboardOwnerPane?.id, pane)
-    try await fixture.stop()
-  }
-
-  func testReplayedSplitDropWithoutSurfaceRefusesOnlyTheDrop() async throws {
-    let fixture = try await Fixture(forwarded: true)
-    let graph = try XCTUnwrap(fixture.remote?.graph(for: fixture.transport.identity.serverID))
-    await fixture.transport.enqueueReply(.conflict)
-    await fixture.transport.enqueueReply(.layout(
-      "peer", try renamedLayout(fixture.rows, "Peer rename"), resetCounter: 0))
-    await fixture.transport.enqueueReply(.mutation("saved"))
-    await fixture.transport.pauseNextReadPage()
-
-    var refusals: [String] = []
-    fixture.coordinator.onLayoutRetryRefused = { refusals.append($0) }
-    fixture.dispatch(ActionRequest(id: "workspace_tab.create"))
-    let created = try XCTUnwrap(fixture.store.selectedTabStore.selectedTab)
-    _ = try XCTUnwrap(graph.selectedSurface())
-    try await eventually { await fixture.transport.readPagePaused }
-
-    fixture.dispatch(ActionRequest(id: "terminal.new_pane"))
-    let newPane = try XCTUnwrap(fixture.store.selectedTabStore.selectedTab?.focusState.selectedPaneContentID)
-    let slot = try XCTUnwrap(created.layoutState.slotRecords.first?.id)
-    fixture.dispatch(ActionRequest(id: "pane.split_with_pane", payload: [
-      "workspace_tab_id": .string(created.id.rawValue), "pane_id": .string(newPane.rawValue),
-      "target_slot_id": .string(slot.rawValue), "edge": .string("right"),
-    ]))
-    fixture.dispatchRename("Queued rename")
-    await fixture.transport.resumeReadPage()
-    try await eventually { fixture.writer.revision == "saved" || !refusals.isEmpty }
-    try await fixture.writer.finishSaving()
-    try fixture.retireRemoteGraph()
-
-    XCTAssertEqual(refusals.count, 1, "\(refusals)")
-    XCTAssertEqual(fixture.writer.revision, "saved")
-    XCTAssertEqual(fixture.queuedTitle, "Queued rename")
-    let writes = await fixture.transport.submissions.filter { $0.method == "replace" }
-    let committed = try XCTUnwrap(writes.first { $0.revision == "peer" }?.snapshot)
-    let plan = try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
-      from: committed.storageRows, restoreOnStartup: .lastSession)
-    let tab = try XCTUnwrap(plan.workspaces.flatMap(\.tabs).first { $0.id == created.id })
-    XCTAssertEqual(Set(tab.layoutState.slotRecords.first?.contentIDs ?? []), [
-      try XCTUnwrap(created.paneContents.first?.id), newPane,
-    ])
-    XCTAssertEqual(tab.layoutState.slotRecords.count, 1)
-  }
-
   func testFailedReplayAfterMutationRollsBackTheSettle() async throws {
     let fixture = try await Fixture(forwarded: true)
     let graph = try XCTUnwrap(fixture.remote?.graph(for: fixture.transport.identity.serverID))
@@ -517,7 +332,7 @@ extension LiveSessionLayoutTests {
     await fixture.transport.enqueueReply(.mutation("unexpected-save"))
     await fixture.transport.pauseNextReadPage()
 
-    let request = ActionRequest(id: "terminal.new_pane")
+    let request = ActionRequest(id: "workspace_tab.create")
     let dispatcher = ActionDispatcher(registry: graph.actionRegistry)
     let result = fixture.coordinator.dispatchLayoutAction(request, context: graph.actionContext()) {
       request, context in

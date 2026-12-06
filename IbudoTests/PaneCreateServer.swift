@@ -9,8 +9,9 @@ import XCTest
 @testable import IbudoServices
 
 /// Stands in for the server's `pane.create` on a real `ServerSessionCommands`: it records each
-/// command, and answers like the server does. A created preview is put into `store`, as the stream's
-/// batch would; a file the tab already shows is reused. It writes no layout of its own.
+/// command, and answers like the server does. A created preview or split terminal is put into
+/// `store`, as the stream's batch would; a file the tab already shows is reused. It writes no
+/// layout of its own.
 @MainActor
 final class PaneCreateServer {
   struct Command: Equatable {
@@ -66,20 +67,24 @@ final class PaneCreateServer {
       let payload = service["payload"] as? [String: Any],
       let commandID = payload["commandId"] as? String,
       payload["operation"] as? String == "pane.create",
-      let arguments = payload["arguments"] as? [String: Any],
-      let location = arguments["location"] as? [String: Any]
+      let arguments = payload["arguments"] as? [String: Any]
     else { return }
+    let kind = arguments["kind"] as? String ?? ""
+    let location = arguments["location"] as? [String: Any] ?? [:]
+    guard kind == "terminal" || !location.isEmpty else { return }
     let command = Command(
       tabID: arguments["workspaceTabID"] as? String ?? "",
       sourcePaneID: arguments["sourcePaneID"] as? String ?? "",
-      placement: arguments["placement"] as? String ?? "", kind: arguments["kind"] as? String ?? "",
+      placement: arguments["placement"] as? String ?? "", kind: kind,
       path: location["path"] as? String ?? "", rootPath: location["rootPath"] as? String,
       sshPaneID: location["sshPaneID"] as? String)
     received.append(command)
     let reply: [String: Any]
     if let refusal {
       reply = ["error": ["code": refusal, "message": "refused"]]
-    } else if let outcome = create(command, sourceName: location["sourceName"] as? String) {
+    } else if let outcome = command.kind == "terminal"
+      ? createTerminal(command) : create(command, sourceName: location["sourceName"] as? String)
+    {
       if outcome.outcome == "created" { arrived() }
       reply = [
         "result": [
@@ -93,6 +98,30 @@ final class PaneCreateServer {
     if let data = try? JSONSerialization.data(withJSONObject: ["service": reply]) {
       _ = routes.deliver(id, data)
     }
+  }
+
+  private func createTerminal(_ command: Command) -> (paneID: String, outcome: String)? {
+    let tabID = WorkspaceTabID(command.tabID)
+    guard deliversPane else {
+      created += 1
+      return ("undelivered-\(created)", "created")
+    }
+    guard let surface = surface(tabID),
+      let tab = store()?.workspace(containingTabID: tabID)?.tabStore.tabs.first(where: {
+        $0.id == tabID
+      })
+    else { return nil }
+    let before = Set(tab.paneContents.map(\.id))
+    let source = PaneContentID(command.sourcePaneID)
+    let split =
+      command.placement == "splitBelow"
+      ? surface.performSplitDown(targetPaneContentID: source)
+      : surface.performSplitRight(targetPaneContentID: source)
+    guard case .succeeded = split,
+      let pane = store()?.workspace(containingTabID: tabID)?.tabStore.tabs
+        .first(where: { $0.id == tabID })?.paneContents.first(where: { !before.contains($0.id) })
+    else { return nil }
+    return (pane.id.rawValue, "created")
   }
 
   private func create(_ command: Command, sourceName: String?) -> (paneID: String, outcome: String)? {

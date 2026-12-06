@@ -20,13 +20,19 @@ final class RecordingCommandChannel: ServerSessionConnection, Sendable {
 
   let frames = AsyncThrowingStream<Data, Error>.makeStream().stream
   private let routes = ServiceRoutes()
-  private let state = OSAllocatedUnfairLock(initialState: (sent: [Sent](), refusal: String?.none))
+  private let state = OSAllocatedUnfairLock(
+    initialState: (sent: [Sent](), refusal: String?.none, created: String?.none))
 
   var sent: [Sent] { state.withLock { $0.sent } }
   /// The code every later command is refused with.
   var refusal: String? {
     get { state.withLock { $0.refusal } }
     set { state.withLock { $0.refusal = newValue } }
+  }
+  /// The pane id every later `pane.create` is answered with.
+  var createdPaneID: String? {
+    get { state.withLock { $0.created } }
+    set { state.withLock { $0.created = newValue } }
   }
 
   static func attach(to commands: ServerSessionCommands) -> RecordingCommandChannel {
@@ -59,13 +65,16 @@ final class RecordingCommandChannel: ServerSessionConnection, Sendable {
     let command = Sent(
       operation: payload["operation"] as? String ?? "",
       arguments: (payload["arguments"] as? [String: Any] ?? [:]).mapValues(Self.text))
-    let refusal = state.withLock { state -> String? in
+    let (refusal, created) = state.withLock { state -> (String?, String?) in
       state.sent.append(command)
-      return state.refusal
+      return (state.refusal, state.created)
     }
+    let createdRow = created.map {
+      #","created":{"paneID":"\#($0)","slotID":"slot","outcome":"created"}"#
+    } ?? ""
     let outcome =
       refusal.map { #""error":{"code":"\#($0)","message":"refused"}"# }
-      ?? #""result":{"commandId":"\#(commandID)","sequence":5}"#
+      ?? #""result":{"commandId":"\#(commandID)","sequence":5\#(createdRow)}"#
     let reply =
       #"{"type":"service","service":{"version":1,"id":"\#(id)","#
       + #""identity":{"serverID":"owner","epoch":"e1"},"revision":7,\#(outcome)}}"#

@@ -213,6 +213,16 @@ extension CommandRoutingLaunchBootstrap {
           )
         },
         closer: makePaneCloser(),
+        creation: PaneCreation(
+          sender: {
+            let runtime = runtimeReference.runtime
+            return PaneCreation.sender(
+              for: runtime?.sessionCommandsForTesting
+                ?? runtime?.sessionPersistenceCoordinator?.serverSessionPersistence?.sessionCommands)
+          },
+          focusGuard: { tabID in
+            runtimeReference.runtime?.terminalLinkFocusGuard(in: tabID) ?? { false }
+          }),
         surfaceForTab: bonsplitWorkspaceTabSurfaceRegistry.surface(for:)
       )
     }
@@ -733,6 +743,9 @@ extension CommandRoutingLaunchBootstrap {
         graph?.claimFocus(paneID, in: tabID) ?? .unavailable(ForwardedWorkspaceGraph.offlineAction)
       },
       closer: closer,
+      creation: PaneCreation(
+        sender: { [weak graph] in PaneCreation.sender(for: graph?.sessionWriter.sessionCommands) },
+        focusGuard: { [weak graph] tabID in graph?.terminalLinkFocusGuard(in: tabID) ?? { false } }),
       surfaceForTab: graph.surfaceRegistry.surface(for:))
     let descriptors = BuiltInActions.descriptors(
       shellActions: .unavailable,

@@ -11,6 +11,7 @@ import XCTest
 extension RuntimeLaunchBootstrapTests {
   func testPaneSplitRightDispatchEmitsOperationSpan() throws {
     let (runtime, _, lines) = try Self.runtimeWithSplitSurfaceWithLines()
+    _ = runtime.paneCreateServer
     let context = runtime.currentActionContext(focusedWindowID: "window-1")
 
     let result = runtime.actionDispatcher.dispatch(

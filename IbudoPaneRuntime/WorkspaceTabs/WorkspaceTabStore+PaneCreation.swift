@@ -314,20 +314,6 @@ extension WorkspaceTabStore {
     return makeSSHTerminalPaneContent(launchIdentity: launchIdentity, in: targetTabID, paneID: paneID)
   }
 
-  public func reserveLocalTerminalPaneContent(
-    inheritingFrom sourcePaneContentID: PaneContentID? = nil,
-    in tabID: WorkspaceTabID? = nil, paneID: PaneContentID? = nil
-  ) -> PaneContentRecord? {
-    let targetTabID = tabID ?? selectedTabID
-    guard tabs.contains(where: { $0.id == targetTabID }) else {
-      return nil
-    }
-    return makeLocalTerminalPaneContent(
-      inheritingFrom: sourcePaneContentID,
-      in: targetTabID, paneID: paneID
-    )
-  }
-
   public func reserveLocalFilePreviewPaneContent(
     context: FilePreviewPaneContext,
     in tabID: WorkspaceTabID? = nil
