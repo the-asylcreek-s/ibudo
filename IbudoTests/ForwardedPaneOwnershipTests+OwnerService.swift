@@ -6,7 +6,21 @@ import IbudoStorage
 import ObjectiveC
 import XCTest
 
+/// What the server writes on a pane row when a connection changes. Each Mac's test store is a sink.
+@MainActor
+final class SSHRowSinks {
+  typealias Sink = @MainActor (String, ServerSSHConnectionResource, SSHConnectionRowState) -> Void
+  private var sinks: [Sink] = []
+
+  func add(_ sink: @escaping Sink) { sinks.append(sink) }
+
+  func write(_ rows: [(paneID: String, resource: ServerSSHConnectionResource, state: SSHConnectionRowState)]) {
+    for row in rows { for sink in sinks { sink(row.paneID, row.resource, row.state) } }
+  }
+}
+
 actor OwnerPaneService: ServerServiceTransport {
+  nonisolated let rowSinks = SSHRowSinks()
   static let profileID = UUID()
   static let connectionID = UUID().uuidString
   static let generation = UUID().uuidString
@@ -54,21 +68,50 @@ actor OwnerPaneService: ServerServiceTransport {
 
   /// After a server restart a pane's connection is lost but still names the epoch that created it.
   private var previousEpoch: (connectionID: String, owner: ServerIdentity)?
-  func publishLostByRestart() {
+  func publishLostByRestart() async {
     previousEpoch = (Self.connectionID, ServerIdentity(serverID: identity.serverID, epoch: "previous-epoch"))
-    publishSSH(state: "lost", milestones: [])
+    await publishSSH(state: "lost", milestones: [])
   }
   func driveReconnectProgress() { holdReconnectProgress = true }
 
   func holdSSHWaits() { holdsSSHWaits = true }
   func releaseSSHWaits() { holdsSSHWaits = false }
 
-  func publishSSH(state: String, helper: String = "ready", milestones: [String], exitCode: Int? = nil) {
+  func publishSSH(
+    state: String, helper: String = "ready", milestones: [String], exitCode: Int? = nil
+  ) async {
+    setSSH(state: state, helper: helper, milestones: milestones, exitCode: exitCode)
+    await writeRows()
+  }
+
+  private func setSSH(state: String, helper: String = "ready", milestones: [String], exitCode: Int? = nil) {
     self.exitCode = exitCode
     connectionState = state
     helperState = helper
     self.milestones = milestones
     sshRevision += 1
+  }
+
+  /// The row each bound pane shows for its connection, as the server's row writer produces it.
+  private func writeRows() async {
+    let rows = paneBindings.map { paneID, resource in
+      let state = ServerSSHConnectionSnapshot.State(
+        rawValue: simulatedClose || closedConnectionIDs.contains(resource.connectionID)
+          ? "disconnected" : connectionState) ?? .connected
+      let error = state == .failed ? "process_exited" : state == .lost ? "server_restarted" : nil
+      var shown = resource
+      if let previousEpoch, resource.connectionID == previousEpoch.connectionID {
+        shown = ServerSSHConnectionResource(
+          owner: previousEpoch.owner, connectionID: resource.connectionID,
+          generation: resource.generation, terminalID: resource.terminalID,
+          profileID: resource.profileID, profileRevision: resource.profileRevision)
+      }
+      return (paneID, shown, SSHConnectionRowState(state: state, exitCode: exitCode, error: error))
+    }
+    await rowSinks.write(rows)
+    for row in rows {
+      await layout.writeServerKeys(paneID: row.0, resource: row.1, state: row.2)
+    }
   }
   /// Set by `ssh.connect`, as the owner records the profile's launch.
   private var lastLaunchAttemptAt: Date?
@@ -186,10 +229,11 @@ actor OwnerPaneService: ServerServiceTransport {
   func omitCloseAndConnect() { omittedMethods.formUnion(["ssh.close", "ssh.connect"]) }
 
 
-  func simulateClosedConnection() {
+  func simulateClosedConnection() async {
     closed += 1
     simulatedClose = true
     sshRevision += 1
+    await writeRows()
   }
 
   func resumeCloseReply() {
@@ -206,7 +250,7 @@ actor OwnerPaneService: ServerServiceTransport {
           "ssh.profiles.read", "ssh.connections.read", "ssh.connections.operation", "ssh.connections.list",
           "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit",
           "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release",
-          "ssh.tools.read", "ssh.connect", "ssh.reconnect", "ssh.close", "changes.wait", "relay.open",
+          "ssh.tools.read", "ssh.connect", "ssh.close", "changes.wait", "relay.open",
         ])),
     ]
   }
@@ -316,24 +360,11 @@ actor OwnerPaneService: ServerServiceTransport {
         call["identity"] as? [String: String],
         ["serverID": identity.serverID, "epoch": identity.epoch])
       switch method {
-      case "ssh.reconnect":
-        if missingReconnectProfile {
-          throw ServerServiceError.remote(code: "missing_profile", message: "The saved profile is unavailable.")
-        }
-        let paneID = try XCTUnwrap(payload["paneID"] as? String)
-        let old = try XCTUnwrap(paneBindings[paneID])
-        XCTAssertEqual(payload["expectedGeneration"] as? String, old.generation)
-        XCTAssertTrue(simulatedClose || ["failed", "lost", "disconnected"].contains(connectionState))
-        closedConnectionIDs.insert(old.connectionID)
-        simulatedClose = false
-        connectionState = holdReconnectProgress ? "accepted" : "connected"
-        milestones = ["connecting"]
-        result = try createSSHConnection(paneID: paneID, operationID: nil, replacing: true)
       case "ssh.retry_remote_helper":
         let resource = try knownConnection(payload)
         helperRetries += 1
         // Like the owner: only a helper that gave up restarts.
-        if helperState == "unavailable" { publishSSH(state: "connected", milestones: []) }
+        if helperState == "unavailable" { setSSH(state: "connected", milestones: []) }
         result = try snapshot(of: resource)
       case "ssh.connections.read":
         connectionReads += 1
@@ -464,8 +495,31 @@ actor OwnerPaneService: ServerServiceTransport {
   }
 
   /// What the server does for `ssh.connect_profile` once it has made the pane: it starts the connection.
-  func connectFromServer(paneID: String) throws {
+  func connectFromServer(paneID: String) async throws -> ServerSSHConnectionResource {
     _ = try createSSHConnection(paneID: paneID, operationID: nil)
+    await writeRows()
+    return try XCTUnwrap(paneBindings[paneID])
+  }
+
+  /// What the server does for `ssh.reconnect`: a down connection is replaced by a new attempt in the
+  /// same pane. Any other state is a no-op, and nil is returned.
+  func reconnectFromServer(
+    paneID: String, expectedGeneration: String?
+  ) async throws -> ServerSSHConnectionResource? {
+    if missingReconnectProfile {
+      throw ServerServiceError.remote(code: "profile_not_found", message: "The saved profile is unavailable.")
+    }
+    let old = try XCTUnwrap(paneBindings[paneID])
+    XCTAssertEqual(expectedGeneration, old.generation)
+    XCTAssertTrue(simulatedClose || ["failed", "lost", "disconnected"].contains(connectionState))
+    closedConnectionIDs.insert(old.connectionID)
+    simulatedClose = false
+    connectionState = holdReconnectProgress ? "accepted" : "connected"
+    milestones = ["connecting"]
+    exitCode = nil
+    _ = try createSSHConnection(paneID: paneID, operationID: nil, replacing: true)
+    await writeRows()
+    return paneBindings[paneID]
   }
 
   /// The first connection of a pane starts as the static one unless it replaces a persisted connection.
@@ -668,6 +722,7 @@ extension ForwardedWorkspaceGraph {
   @discardableResult
   func standInSSHServer(_ owner: OwnerPaneService) -> PaneCreateServer {
     let server = standInPaneCreateServer()
+    mirrorSSHRows(from: owner)
     attachSSHProfile(to: server, owner: owner)
     server.onSSHPaneArrived = { [weak self] pane, tabID in self?.terminalBootstrap.prepare(pane, in: tabID) }
     objc_setAssociatedObject(self, &sshServerKey, server, .OBJC_ASSOCIATION_RETAIN)
@@ -680,6 +735,7 @@ extension IbudoRuntime {
   /// The same for the owner Mac's own runtime.
   @discardableResult
   func standInSSHServer(_ owner: OwnerPaneService) -> PaneCreateServer {
+    mirrorSSHRows(from: owner)
     attachSSHProfile(to: paneCreateServer, owner: owner)
     paneCreateServer.onSSHPaneArrived = { [weak self] pane, tabID in
       self?.terminalRuntimeBootstrap.prepare(pane, in: tabID)
@@ -694,4 +750,7 @@ private func attachSSHProfile(to server: PaneCreateServer, owner: OwnerPaneServi
     id: OwnerPaneService.profileID, profileRevision: 1, displayName: "Fixture owner",
     address: "fixture.invalid", createdAt: Date(), updatedAt: Date())
   server.onSSHConnect = { pane in try? await owner.connectFromServer(paneID: pane.rawValue) }
+  server.onSSHReconnect = { pane, generation in
+    try await owner.reconnectFromServer(paneID: pane.rawValue, expectedGeneration: generation)
+  }
 }

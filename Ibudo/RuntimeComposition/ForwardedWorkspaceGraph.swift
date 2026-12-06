@@ -5,7 +5,7 @@ import IbudoBrowserRuntime
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
-@_spi(WorkspaceLifecycle) @_spi(TerminalContextProviderWriters) import IbudoPaneRuntime
+@_spi(TerminalContextProviderWriters) import IbudoPaneRuntime
 import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
@@ -79,7 +79,6 @@ final class ForwardedWorkspaceGraph {
   private let trace: RuntimeTraceRecorder
   private let lifecycle: WorkspaceTabTraceRecorder
   private let restoredWindow: RestoredSessionWindow?
-  private let terminateDetachedTerminal: @MainActor (PaneContentID) -> Void
   private let onReconnect: @MainActor () -> Void
   private(set) var retired = false
   private var suspended = false
@@ -171,15 +170,6 @@ final class ForwardedWorkspaceGraph {
       surfaceRegistry.surface(for: tab)?.updatePaneContent(pane)
     })
 
-  private(set) lazy var workspaceActions = WorkspacePaneRuntimeCoordinator(
-    workspaceStore: workspaceStore, workspaceRuntimeAccess: runtimeAccess,
-    terminalRuntimeRegistry: terminalRuntimeRegistry, terminalRuntimeBootstrap: terminalBootstrap,
-    bonsplitWorkspaceTabSurfaceRegistry: surfaceRegistry,
-    paneKeyboardFocusState: focus,
-    workspaceProjectionInvalidationObserver: { [weak self] in self?.refreshProjection() },
-    terminateDetachedForwardedTerminal: terminateDetachedTerminal,
-    requiresManagedSSHDeletionConfirmation: true)
-
   private(set) var actionRegistry: ActionRegistry
   private(set) lazy var sessionPersistenceCoordinator = SessionPersistenceCoordinator(
     sessionStore: nil, serverSessionPersistence: sessionWriter,
@@ -187,7 +177,6 @@ final class ForwardedWorkspaceGraph {
       SessionPersistenceWriteSnapshot(workspaceStore: workspaceStore)
     },
     actionRegistry: actionRegistry,
-    paneSurfaceForTab: surfaceRegistry.surface(for:),
     windowMetadataProvider: { [restoredWindow] in
       let frame = restoredWindow?.frame.map {
         SessionWindowFramePayloadV1(
@@ -234,9 +223,6 @@ final class ForwardedWorkspaceGraph {
     browserSearchEngine = configuration?.config.browser.defaultSearchEngine ?? .default
     lifecycle = WorkspaceTabTraceRecorder(runtimeTraceRecorder: trace)
     terminalRuntimeRegistry = TerminalRuntimeRegistry(adapter: adapter)
-    terminateDetachedTerminal = { paneID in
-      (adapter as? TerminalChildTerminatingAdapter)?.terminateChild(paneID)
-    }
     terminalBootstrap = TerminalRuntimeBootstrap(
       registry: terminalRuntimeRegistry, defaultTerminalCWD: home,
       runtimeTraceRecorder: trace, configuration: configuration,
@@ -600,7 +586,9 @@ final class ForwardedWorkspaceGraph {
       managedSSHCloseState: store.managedSSHCloseState)
     surface.paneOwnerServerID = { [serverID] in serverID }
     surface.setDividerRatio = { [weak self] branch, ratio in
-      let arrangement = PaneArrangement(commands: { self?.sessionWriter.sessionCommands })
+      let arrangement = PaneArrangement(
+        commands: { self?.sessionWriter.sessionCommands },
+        focusGuard: { [weak self] tabID in self?.terminalLinkFocusGuard(in: tabID) ?? { false } })
       return await arrangement.setRatio(tab: tabID, branch: branch, ratio: ratio)
     }
     surface.currentTabRecord = { [store] in store.tabs.first { $0.id == tabID } }

@@ -3,11 +3,10 @@ import IbudoCore
 import IbudoPaneRuntime
 
 extension ForwardedWorkspaceGraph {
+  /// The navigation actions, which change only what this Mac shows.
   func performWorkspaceAction(
-    _ request: ActionRequest, context: ActionContextSnapshot,
-    confirmation: ActionDispatchConfirmation
+    _ request: ActionRequest, context: ActionContextSnapshot
   ) -> ActionDispatchResult {
-    let success = ActionDispatchResult.succeeded(ActionDispatchReceipt(actionID: request.id))
     let missing = ActionDispatchResult.unavailable(
       ActionUnavailable(
         reason: "The workspace is no longer available.", diagnosticCode: "workspace_not_found"))
@@ -15,10 +14,7 @@ extension ForwardedWorkspaceGraph {
       if case .string(let id)? = request.payload["workspace_id"] {
         WorkspaceID(id)
       } else { context.workspace?.id }
-    let name: String? = if case .string(let name)? = request.payload["name"] { name } else { nil }
     switch request.id {
-    case "workspace.create":
-      _ = workspaceActions.createWorkspace(name: name, didActivateSelectedWorkspace: {})
     case "workspace.select":
       guard let workspaceID else { return missing }
       if workspaceStore.selectedWorkspaceID != workspaceID,
@@ -34,24 +30,49 @@ extension ForwardedWorkspaceGraph {
       case .success(let id): workspaceStore.selectWorkspace(id)
       case .failure(let unavailable): return .unavailable(unavailable)
       }
-    case "workspace.delete":
-      guard let workspaceID else { return missing }
-      switch workspaceActions.deleteWorkspace(
-        workspaceID, confirmation: confirmation, removeTerminalContextProviders: { _ in },
-        didActivateSelectedWorkspace: {}, didDeleteWorkspace: {}
-      ) {
-      case .deleted: break
-      case .requiresConfirmation(let prompt): return .requiresConfirmation(prompt)
-      case .protectedDefault:
-        return .unavailable(
-          ActionUnavailable(
-            reason: "The default workspace cannot be deleted.",
-            diagnosticCode: "protected_workspace"))
-      default: return missing
-      }
     default: return .unavailable(Self.unsupportedAction)
     }
-    return success
+    return .succeeded(ActionDispatchReceipt(actionID: request.id))
+  }
+
+  /// A new workspace is made by the owner's server. It is shown once its rows arrive.
+  func createWorkspace(_ request: ActionRequest, creator: SessionCreator) async -> ActionDispatchResult {
+    await creator.createWorkspace(
+      name: Self.workspaceName(request), actionID: request.id, select: showCreatedWorkspace)
+  }
+
+  func startCreateWorkspace(_ request: ActionRequest, creator: SessionCreator) -> ActionDispatchResult {
+    creator.startCreateWorkspace(
+      name: Self.workspaceName(request), actionID: request.id, select: showCreatedWorkspace)
+  }
+
+  private static func workspaceName(_ request: ActionRequest) -> String {
+    if case .string(let name)? = request.payload["name"] { name } else { "" }
+  }
+
+  private var showCreatedWorkspace: SessionCreator.Select {
+    { [weak self] created in
+      guard let self, case .selected = workspaceStore.selectWorkspace(created.workspaceID) else {
+        return
+      }
+      _ = claimFocus(created.paneID, in: created.tabID)
+      refreshProjection()
+    }
+  }
+
+  /// The owner's server deletes the workspace and asks first when something would end.
+  func deleteWorkspace(
+    _ request: ActionRequest, context: ActionContextSnapshot,
+    confirmation: ActionDispatchConfirmation, closer: PaneCloser
+  ) async -> ActionDispatchResult {
+    let id: WorkspaceID? =
+      if case .string(let rawID)? = request.payload["workspace_id"] { WorkspaceID(rawID) }
+      else { context.workspace?.id }
+    guard let id else {
+      return .unavailable(ActionUnavailable(
+        reason: "The workspace is no longer available.", diagnosticCode: "workspace_not_found"))
+    }
+    return await closer.deleteWorkspace(id, confirmation: confirmation)
   }
 
   /// A rename goes to the owner's server. The renamed row comes back on the session stream.
@@ -84,24 +105,4 @@ extension ForwardedWorkspaceGraph {
 
   private static let workspaceNotFound = ActionUnavailable(
     reason: "The workspace is no longer available.", diagnosticCode: "workspace_not_found")
-
-  func workspaceRequiresAcknowledgedDeletion(_ workspaceID: WorkspaceID) -> Bool {
-    !workspaceActions.managedSSHPaneIDs(in: workspaceID).isEmpty
-  }
-
-  func performWorkspaceDeletionAcknowledged(
-    _ request: ActionRequest, context: ActionContextSnapshot, confirmation: ActionDispatchConfirmation
-  ) async -> ActionDispatchResult {
-    let id: WorkspaceID? =
-      if case .string(let rawID)? = request.payload["workspace_id"] { WorkspaceID(rawID) }
-      else { context.workspace?.id }
-    guard let id else {
-      return .unavailable(ActionUnavailable(
-        reason: "The workspace is no longer available.", diagnosticCode: "workspace_not_found"))
-    }
-    let result = await workspaceActions.deleteWorkspaceAcknowledged(
-      id, confirmation: confirmation, removeTerminalContextProviders: { _ in },
-      didActivateSelectedWorkspace: {}, didDeleteWorkspace: {}, canCommit: { servicesAvailable })
-    return WorkspaceActionHandlers.deletionDispatchResult(result)
-  }
 }

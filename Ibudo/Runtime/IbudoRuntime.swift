@@ -6,7 +6,7 @@ import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoDiffRuntime
-@_spi(WorkspaceLifecycle) @_spi(TerminalContextProviderWriters) import IbudoPaneRuntime
+@_spi(TerminalContextProviderWriters) import IbudoPaneRuntime
 import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
@@ -65,6 +65,9 @@ final class IbudoRuntime {
     (@MainActor (RemoteFileLocation, Int?, ActionContextSnapshot) async -> FilePreviewActionResult)?
   /// Stands in for the session stream's command channel in a runtime that has no server.
   @ObservationIgnored var sessionCommandsForTesting: ServerSessionCommands?
+  var sessionCommands: ServerSessionCommands? {
+    sessionCommandsForTesting ?? sessionPersistenceCoordinator?.serverSessionPersistence?.sessionCommands
+  }
   let localGraphID = UUID()
   var composerCommentObserver: ComposerCommentObserver?
 
@@ -543,14 +546,6 @@ extension IbudoRuntime {
   func refreshSSHProfilePaneProjection() {
     refreshSSHProfilePaneSnapshot()
   }
-  @discardableResult
-  func createWorkspace(name: String? = nil) -> WorkspaceStoreCreateResult {
-    workspacePaneRuntimeCoordinator.createWorkspace(name: name) {
-      scheduleSelectedWorkspaceActivationReconciles()
-      refreshSSHProfilePaneProjection()
-    }
-  }
-
   @discardableResult
   func selectWorkspace(_ id: WorkspaceID) -> WorkspaceStoreSelectResult {
     workspacePaneRuntimeCoordinator.selectWorkspace(id) {

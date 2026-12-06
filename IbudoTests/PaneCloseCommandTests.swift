@@ -65,6 +65,37 @@ final class PaneCloseCommandTests: XCTestCase {
     XCTAssertEqual(recorder.sent, [Sent(target: .tab("t1"), acknowledged: false)])
   }
 
+  func testWorkspaceDeleteConfirmsWithItsOwnTitleThenResendsAcknowledged() async {
+    let recorder = Recorder()
+    recorder.replies = [remote("requires_confirmation")]
+    let closer = recorder.closer()
+
+    guard case .requiresConfirmation(let prompt) = await closer.deleteWorkspace("w1", confirmation: .none)
+    else { return XCTFail("Expected a confirmation prompt") }
+    XCTAssertEqual(prompt.title, "Delete Workspace?")
+
+    let confirmed = await closer.deleteWorkspace("w1", confirmation: .confirmed(prompt.id))
+    XCTAssertEqual(confirmed, .succeeded(ActionDispatchReceipt(actionID: "workspace.delete")))
+    XCTAssertEqual(
+      recorder.sent,
+      [
+        Sent(target: .workspace("w1"), acknowledged: false),
+        Sent(target: .workspace("w1"), acknowledged: true),
+      ])
+  }
+
+  func testWorkspaceDeleteRefusalsSurfaceAsUnavailable() async {
+    for code in ["protected_default_workspace", "workspace_not_found"] {
+      let recorder = Recorder()
+      recorder.replies = [remote(code)]
+      let result = await recorder.closer().deleteWorkspace("w1", confirmation: .none)
+      guard case .unavailable(let unavailable) = result else {
+        return XCTFail("\(code) must be unavailable, got \(result)")
+      }
+      XCTAssertEqual(unavailable.diagnosticCode, code)
+    }
+  }
+
   func testConfirmationPromptsThenResendsAcknowledged() async {
     let recorder = Recorder()
     recorder.replies = [remote("requires_confirmation")]

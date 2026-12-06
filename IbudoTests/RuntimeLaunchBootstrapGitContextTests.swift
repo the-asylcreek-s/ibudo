@@ -447,7 +447,7 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
     await runtime.reconcileGitFocusedRepoRuntime()
     XCTAssertEqual(try resolvedContext(in: runtime).repoRoot, canonicalPath(firstRepo))
 
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext()
     )
@@ -484,15 +484,12 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
     XCTAssertEqual(try resolvedContext(in: runtime).repoRoot, canonicalPath(firstRepo))
 
     let createRequest = ActionRequest(id: "workspace_tab.create")
-    let createResult = runtime.actionDispatcher.dispatch(
+    let createResult = try await runtime.dispatchThroughServer(
       createRequest,
       context: runtime.currentActionContext()
     )
     observeRuntimePostDispatch(runtime: runtime, request: createRequest, result: createResult)
-    XCTAssertEqual(
-      createResult,
-      .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.create"))
-    )
+    assertSucceeded(createResult)
 
     let secondTabID = runtime.workspaceTabStore.selectedTabID
     let terminalPaneID = try XCTUnwrap(

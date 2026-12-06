@@ -30,6 +30,7 @@ extension BuiltInActions {
         payloadSchema: workspaceCreatePayloadSchema,
         sideEffects: [.mutatesSession],
         availability: actions.createAvailability,
+        asyncHandler: actions.createAsync,
         handler: actions.create
       ),
       descriptor(

@@ -1,6 +1,6 @@
 import AppKit
 import IbudoCore
-@_spi(WorkspaceLifecycle) import IbudoPaneRuntime
+import IbudoPaneRuntime
 import IbudoStorage
 import IbudoTerminalRuntime
 import SwiftUI
@@ -215,10 +215,6 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     writerTerminal.terminalContext?.requestedCWD = "/repo/committed"
     writerTerminal.terminalContext?.reportedCWD = "/repo/writer-cwd"
     _ = writer.selectedTabStore.replacePaneContent(terminal.id, with: writerTerminal, in: tabID)
-    var writerSSH = try XCTUnwrap(
-      writer.selectedTabStore.selectedTab?.paneContents.first { $0.id == sshID })
-    writerSSH.sshTerminalContext?.closePending = true
-    _ = writer.selectedTabStore.replacePaneContent(sshID, with: writerSSH, in: tabID)
     let rows = try snapshots.snapshot(from: writer, selectedWindowID: "window", now: now)
 
     _ = try AppShellRestorer.installAuthoritativeLayout(
@@ -233,8 +229,12 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     XCTAssertEqual(installedTerminal.terminalContext?.reportedCWD, terminalCWD)
     XCTAssertEqual(installedTerminal.terminalContext?.shellIntegrationStatus, .injected)
     let installedSSH = try XCTUnwrap(tabs.selectedTab?.paneContents.first { $0.id == sshID })
-    XCTAssertEqual(installedSSH.sshTerminalContext?.closePending, false)
-    XCTAssertEqual(installedSSH.sshTerminalContext, sshContext)
+    // The rows say what the server wrote: the viewer keeps its own reports and nothing else.
+    var expectedSSH = sshContext
+    expectedSSH.serverResource = nil
+    expectedSSH.connection = nil
+    expectedSSH.processState = .notStarted
+    XCTAssertEqual(installedSSH.sshTerminalContext, expectedSSH)
   }
 
 
@@ -499,14 +499,8 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     weak var deletedStore = viewer.selectedTabStore
     let registry = BonsplitWorkspaceTabSurfaceRegistry()
     registry.installRestoredTabs(in: viewer.workspaces, previousTabStores: [:], activeTabID: nil)
-    guard case .planned(let plan) = viewer.deletionPlan(for: workspaceID) else {
-      return XCTFail("Expected a workspace deletion plan")
-    }
-
-    XCTAssertEqual(
-      viewer.commitDeletionClosingTabs(plan),
-      .deleted(workspaceID, selectedWorkspaceID: WorkspaceStore.defaultWorkspaceID)
-    )
+    XCTAssertTrue(viewer.removeSessionWorkspace(workspaceID))
+    XCTAssertEqual(viewer.selectedWorkspaceID, WorkspaceStore.defaultWorkspaceID)
     let currentTabs = viewer.selectedTabStore
     registry.transitionSelection(
       to: currentTabs.selectedTabID, activeTabIDs: Set(currentTabs.tabs.map(\.id))

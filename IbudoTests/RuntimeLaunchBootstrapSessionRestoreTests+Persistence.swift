@@ -127,7 +127,7 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     try harness.dispatchSuccessfulDurableAction()
 
     let rows = try harness.sessionStore.currentSessionRows()
-    XCTAssertEqual(rows.workspaceTabs.map(\.id), ["tab-1", "tab-2"])
+    XCTAssertEqual(rows.workspaceTabs.map(\.id), ["tab-1"])
     XCTAssertNotEqual(rows, harness.savedRows)
   }
 
@@ -135,7 +135,8 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
 
 extension SessionRestoreHarness {
   fileprivate func dispatchSuccessfulDurableAction() throws {
-    let request = ActionRequest(id: "workspace_tab.create")
+    let request = ActionRequest(
+      id: "workspace_tab.select", payload: ["workspace_tab_id": .string("tab-1")])
     let result = RuntimeLaunchBootstrap.dispatchWithTrace(
       request,
       context: runtime.currentActionContext(focusedWindowID: "main-window"),
@@ -144,7 +145,7 @@ extension SessionRestoreHarness {
     )
     runtime.postDispatchObserver?(request, result)
     guard case .succeeded = result else {
-      XCTFail("Expected workspace_tab.create to succeed")
+      XCTFail("Expected workspace_tab.select to succeed")
       return
     }
   }

@@ -140,8 +140,7 @@ struct ManagedSSHCopyInventory {
   }
 
   private static func managedContext(_ pane: PaneContentRecord) -> SSHTerminalPaneContext? {
-    guard pane.kind == .sshTerminal, let context = pane.sshTerminalContext, !context.closePending
-    else { return nil }
+    guard pane.kind == .sshTerminal, let context = pane.sshTerminalContext else { return nil }
     return context
   }
 
@@ -202,7 +201,7 @@ extension ForwardedWorkspaceGraph {
     var inventory = ManagedSSHCopyInventory(
       service: managedSSHService, workspaceStore: workspaceStore, owner: handshake.cursor.identity,
       isCurrent: { [weak self] in self?.servicesAvailable == true })
-    if isDisplayed, servicesAvailable, handshake.info.methods.contains("ssh.reconnect") {
+    if isDisplayed, servicesAvailable {
       inventory.reconnect = { [weak self] in await self?.terminalBootstrap.reconnectSSHPane($0) ?? false }
       inventory.canReconnect = { [weak self] in self?.terminalBootstrap.canReconnectSSHPane($0) ?? false }
     }

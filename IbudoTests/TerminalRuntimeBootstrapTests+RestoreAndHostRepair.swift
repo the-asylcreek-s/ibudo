@@ -13,10 +13,10 @@ import XCTest
 
 @MainActor
 extension TerminalRuntimeBootstrapTests {
-  func testWorkspaceTabGotoPropagatesKeyboardFocusClaimFailure() throws {
+  func testWorkspaceTabGotoPropagatesKeyboardFocusClaimFailure() async throws {
     let adapter = RecordingBootstrapTerminalRuntimeAdapter()
     let runtime = try Self.runtime(adapter: adapter)
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
@@ -56,7 +56,7 @@ extension TerminalRuntimeBootstrapTests {
     }
   }
 
-  func testWorkspaceLaunchLeavesInheritedCWDValidationToServer() throws {
+  func testWorkspaceLaunchLeavesInheritedCWDValidationToServer() async throws {
     let adapter = RecordingBootstrapTerminalRuntimeAdapter()
     let lines = RuntimeTraceLineSink()
     let defaultCWD = try Self.temporaryDirectory()
@@ -79,12 +79,12 @@ extension TerminalRuntimeBootstrapTests {
       in: "tab-1"
     )
 
-    let result = runtime.actionDispatcher.dispatch(
+    let result = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
 
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.create")))
+    assertSucceeded(result)
     XCTAssertEqual(adapter.prepareRequests.last?.paneContentID, "pane-2")
     XCTAssertEqual(adapter.prepareRequests.last?.requestedCWD, invalidCWD)
     XCTAssertNil(try lines.record(named: "terminal.cwd.invalid_fallback"))

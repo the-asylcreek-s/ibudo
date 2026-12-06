@@ -369,9 +369,14 @@ extension ForwardedFilesOwnershipTests {
     let wrote = await ownerRuntime.sessionPersistenceCoordinator?.writeNowAndWait(reason: "test_preview")
     XCTAssertEqual(wrote, true)
     let writes = await owner.session.submissions
-    let saved = try XCTUnwrap(writes.compactMap(\.snapshot).first {
+    let written = try XCTUnwrap(writes.compactMap(\.snapshot).first {
       $0.paneTabs.contains { $0.kind == "filePreview" }
     })
+    // The app's write carries no connection keys; the real server keeps the ones it wrote.
+    let saved = ServerSessionSnapshot(
+      rows: try SessionRestoreFixture.settingConnection(
+        written.storageRows, paneID: "nested-pane",
+        resource: OwnerPaneService.persistedResource(owner: owner.identity), state: .init(state: .connected)))
     let ownerPreview = try XCTUnwrap(
       ownerRuntime.workspaceTabStore.selectedTab?.paneContents.first { $0.filePreviewContext?.location.path == path })
     _ = ownerRuntime.focusPaneKeyboardOwner(

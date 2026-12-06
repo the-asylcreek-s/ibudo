@@ -59,7 +59,7 @@ extension RuntimeLaunchBootstrapTests {
   }
 
   func testPaneCloseAvailabilityIsAvailableForSolePaneInNonLastWorkspaceTabWhenPolicyClosesWorkspaceTab()
-    throws
+    async throws
   {
     let adapter = PaneCloseWorkspaceTabTerminalAdapter()
     let runtime = try RuntimeLaunchBootstrap.runtime(
@@ -70,7 +70,7 @@ extension RuntimeLaunchBootstrapTests {
       workspaceTabIDGenerator: .deterministic(prefix: "tab"),
       terminalRuntimeAdapterFactory: { _, _, _ in adapter }
     )
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
@@ -206,7 +206,7 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertNil(runtime.currentActionContext(focusedWindowID: "window-1").keyboardOwnerPane)
   }
 
-  func testPaneFocusUsesExplicitWorkspaceTabForCoordinatorPresentation() throws {
+  func testPaneFocusUsesExplicitWorkspaceTabForCoordinatorPresentation() async throws {
     let database = try Self.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
@@ -221,7 +221,7 @@ extension RuntimeLaunchBootstrapTests {
     )
     let tabOneSurface = try XCTUnwrap(projection.selectedBonsplitSurface())
     let tabOneBonsplitPaneID = try XCTUnwrap(tabOneSurface.paneID(for: "pane-1"))
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
@@ -242,7 +242,7 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(tabOneSurface.controller.keyboardFocusedPaneId, tabOneBonsplitPaneID)
   }
 
-  func testWorkspaceTabSelectFocusesPaneUsingSelectedTabContext() throws {
+  func testWorkspaceTabSelectFocusesPaneUsingSelectedTabContext() async throws {
     let database = try Self.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
@@ -257,7 +257,7 @@ extension RuntimeLaunchBootstrapTests {
     )
     let tabOneSurface = try XCTUnwrap(projection.selectedBonsplitSurface())
     let tabOneBonsplitPaneID = try XCTUnwrap(tabOneSurface.paneID(for: "pane-1"))
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
@@ -277,7 +277,7 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(tabOneSurface.controller.keyboardFocusedPaneId, tabOneBonsplitPaneID)
   }
 
-  func testPaneToggleMaximizeAvailabilityUsesRequestTargetWhenStoreSelectionDiffers() throws {
+  func testPaneToggleMaximizeAvailabilityUsesRequestTargetWhenStoreSelectionDiffers() async throws {
     let database = try Self.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
@@ -293,7 +293,7 @@ extension RuntimeLaunchBootstrapTests {
     let tabOneSurface = try XCTUnwrap(projection.selectedBonsplitSurface())
     _ = tabOneSurface.performSplitRight(targetPaneContentID: "pane-1")
 
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
@@ -344,7 +344,7 @@ extension RuntimeLaunchBootstrapTests {
     )
   }
 
-  func testPaneCloseAvailabilityUsesRequestTargetWhenStoreSelectionDiffers() throws {
+  func testPaneCloseAvailabilityUsesRequestTargetWhenStoreSelectionDiffers() async throws {
     let database = try Self.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
@@ -360,7 +360,7 @@ extension RuntimeLaunchBootstrapTests {
     let tabOneSurface = try XCTUnwrap(projection.selectedBonsplitSurface())
     _ = tabOneSurface.performSplitRight(targetPaneContentID: "pane-1")
 
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )

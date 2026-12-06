@@ -499,11 +499,29 @@ extension PaneActionHandlers {
   ) -> AsyncActionHandler {
     { request, context, _, _ in
       let runtime = runtime.scoped(to: context)
-      return await arrangePane(
-        kind, request: request,
-        target: PaneActionTarget.resolve(request: request, context: context, store: runtime.store()),
-        context: context, arrangement: runtime.arrangement, surfaceForTab: runtime.surfaceForTab,
-        claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus)
+      let store = runtime.store()
+      let target = PaneActionTarget.resolve(request: request, context: context, store: store)
+      let result: ActionDispatchResult
+      if let tabID = target.tabID, !store.tabs.contains(where: { $0.id == tabID }) {
+        result = paneUnavailable(
+          reason: "Workspace tab was not found.",
+          diagnosticCode: "workspace_tab_not_found"
+        )
+      } else {
+        result = await arrangePane(
+          kind, request: request, target: target, context: context,
+          arrangement: runtime.arrangement, surfaceForTab: runtime.surfaceForTab,
+          claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus)
+      }
+      return tracePaneOperation(
+        runtimeTraceRecorder: runtime.runtimeTraceRecorder,
+        spanName: arrangementSpanName(kind),
+        actionID: request.id,
+        context: context,
+        target: target,
+        store: store,
+        additionalAttributes: arrangementTraceAttributes(kind)(request)
+      ) { result }
     }
   }
 

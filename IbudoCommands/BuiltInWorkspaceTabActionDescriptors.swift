@@ -17,6 +17,7 @@ extension BuiltInActions {
         context: .workspace,
         sideEffects: [.mutatesSession],
         availability: { _, _ in .available },
+        asyncHandler: actions.createAsync,
         handler: actions.create
       ),
       descriptor(

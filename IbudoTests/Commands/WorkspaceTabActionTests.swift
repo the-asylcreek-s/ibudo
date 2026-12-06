@@ -104,16 +104,19 @@ final class WorkspaceTabActionTests: XCTestCase {
     )
   }
 
-  func testStoreBackedCreateCreatesAndSelectsTabTwo() throws {
+  func testStoreBackedCreateWithoutAServerLeavesTheStoreAlone() throws {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
     let dispatcher = try workspaceTabDispatcher(store: store)
 
     let result = dispatcher.dispatch(
       ActionRequest(id: "workspace_tab.create"), context: ActionContextSnapshot())
 
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.create")))
-    XCTAssertEqual(store.tabs.map(\.id), ["tab-1", "tab-2"])
-    XCTAssertEqual(store.selectedTabID, "tab-2")
+    XCTAssertEqual(
+      result,
+      .unavailable(
+        ActionUnavailable(
+          reason: "The tab could not be created.", diagnosticCode: "tab_source_unavailable")))
+    XCTAssertEqual(store.tabs.map(\.id), ["tab-1"])
   }
 
   func testStoreBackedMissingRenameTitleFails() throws {

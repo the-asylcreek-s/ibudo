@@ -225,12 +225,13 @@ final class ServerSessionPersistenceTests: XCTestCase {
     let afterSelection = await transport.submissions
     XCTAssertEqual(afterSelection.map(\.method), ["read", "reset"])
 
-    assertDispatch(ActionRequest(id: "workspace.create", payload: ["name": .string("New")]),
-      to: runtime)
+    assertDispatch(ActionRequest(id: "pane.rename", payload: [
+      "workspace_tab_id": .string("tab-a"), "pane_id": .string("pane-b"), "title": .string("New"),
+    ]), to: runtime)
     try await writer.finishSaving()
-    let afterCreation = await transport.submissions
-    XCTAssertEqual(afterCreation.map(\.method), ["read", "reset", "replace"])
-    XCTAssertEqual(afterCreation.last?.revision, "reset")
+    let afterRename = await transport.submissions
+    XCTAssertEqual(afterRename.map(\.method), ["read", "reset", "replace"])
+    XCTAssertEqual(afterRename.last?.revision, "reset")
   }
 
   func testAppRootsKeepSeparateWorkspaceAndTabSelectionOnTheSameLayout() async throws {
@@ -349,13 +350,15 @@ final class ServerSessionPersistenceTests: XCTestCase {
     XCTAssertEqual(
       reopened.workspaces.first?.tabs.first?.focusState.selectedPaneContentID, "pane-b")
 
-    assertDispatch(ActionRequest(id: "workspace_tab.create"), to: runtime)
+    assertDispatch(ActionRequest(id: "pane.rename", payload: [
+      "workspace_tab_id": .string("tab-a"), "pane_id": .string("pane-b"), "title": .string("Renamed"),
+    ]), to: runtime)
     try await writer.finishSaving()
     let afterRename = await transport.submissions
     XCTAssertEqual(afterRename.map(\.method), ["replace"])
     let shared = try XCTUnwrap(afterRename.first?.snapshot).storageRows
     let sharedPlan = try planner.plan(from: shared, restoreOnStartup: .lastSession)
-    XCTAssertEqual(shared.workspaceTabs.count, legacy.workspaceTabs.count + 1)
+    XCTAssertEqual(shared.workspaceTabs.count, legacy.workspaceTabs.count)
     XCTAssertNil(sharedPlan.window?.frame)
     let sharedTab = try XCTUnwrap(shared.workspaceTabs.first)
     XCTAssertFalse(sharedTab.payload.contains("selectedPaneContentID"))
@@ -617,6 +620,30 @@ actor SessionPersistenceTransport: ServerServiceTransport {
 
   func replaceEpoch() { replacementEpoch = "replacement-epoch" }
 
+  /// What the server writes on an SSH pane row. An app replace keeps it, as the server does.
+  private var serverKeys: [String: (resource: ServerSSHConnectionResource, state: SSHConnectionRowState)] = [:]
+
+  func writeServerKeys(
+    paneID: String, resource: ServerSSHConnectionResource, state: SSHConnectionRowState
+  ) {
+    serverKeys[paneID] = (resource, state)
+    if case .layout(let revision, let snapshot, let reset, let counter, let metadata)? = sharedLayout {
+      sharedLayout = .layout(
+        revision, keyed(snapshot), resetTerminals: reset, resetCounter: counter,
+        terminalMetadata: metadata)
+    }
+  }
+
+  private func keyed(_ snapshot: ServerSessionSnapshot) -> ServerSessionSnapshot {
+    var rows = snapshot.storageRows
+    for (paneID, keys) in serverKeys {
+      guard rows.paneTabs.contains(where: { $0.id == paneID }) else { continue }
+      rows = (try? SessionRestoreFixture.settingConnection(
+        rows, paneID: paneID, resource: keys.resource, state: keys.state)) ?? rows
+    }
+    return ServerSessionSnapshot(rows: rows)
+  }
+
   func publishLayout(_ reply: Reply) {
     if sharedLayout == nil { replies.append(reply) } else { sharedLayout = reply }
     revision += 1
@@ -843,7 +870,8 @@ actor SessionPersistenceTransport: ServerServiceTransport {
           let committed = "shared-\(revision + 1)"
           reply = .mutation(committed)
           sharedCommitCount += 1
-          publishLayout(.layout(committed, snapshot, resetCounter: counter, terminalMetadata: metadata))
+          publishLayout(
+            .layout(committed, keyed(snapshot), resetCounter: counter, terminalMetadata: metadata))
         } else {
           reply = .conflict
         }

@@ -88,7 +88,7 @@ final class WorkspaceTabReorderReportingTests: XCTestCase {
       return XCTFail("Expected a destination tab")
     }
     let context = runtime.currentActionContext()
-    _ = runtime.createWorkspace(name: "Other")
+    _ = runtime.workspaceStore.createWorkspace(name: "Other")
     let foreignTab = runtime.selectedWorkspaceTabStore.selectedTabID
 
     func availability(before: WorkspaceTabID?) -> ActionAvailability {

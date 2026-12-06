@@ -501,24 +501,22 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
     let baseRequest = try XCTUnwrap(adapter.sshPrepareRequests.first)
     XCTAssertEqual(profileRuntime.panelProjection?.validRows.first?.processCounts.launching, 1)
 
-    XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
+    assertSucceeded(
+      try await runtime.dispatchThroughServer(
         ActionRequest(id: "workspace.create", payload: ["name": .string("Feature")]),
         context: runtime.currentActionContext(focusedWindowID: "window-1")
-      ),
-      .succeeded(ActionDispatchReceipt(actionID: "workspace.create"))
+      )
     )
     try await Self.connect(profile, in: runtime)
     let featureRequest = try XCTUnwrap(adapter.sshPrepareRequests.last)
     XCTAssertNotEqual(baseRequest.workspaceTabID, featureRequest.workspaceTabID)
     XCTAssertEqual(profileRuntime.panelProjection?.validRows.first?.processCounts.launching, 2)
 
-    XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
+    assertSucceeded(
+      try await runtime.dispatchThroughServer(
         ActionRequest(id: "workspace_tab.create"),
         context: runtime.currentActionContext(focusedWindowID: "window-1")
-      ),
-      .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.create"))
+      )
     )
 
     adapter.startHostManagedSSH(for: featureRequest.paneContentID)
@@ -555,12 +553,11 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
     var publicationCount = 0
     let publicationObservation = profileRuntime.addObserver { publicationCount += 1 }
 
-    XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
+    assertSucceeded(
+      try await runtime.dispatchThroughServer(
         ActionRequest(id: "workspace.create", payload: ["name": .string("Feature")]),
         context: runtime.currentActionContext(focusedWindowID: "window-1")
-      ),
-      .succeeded(ActionDispatchReceipt(actionID: "workspace.create"))
+      )
     )
     let afterCreate = publicationCount
     XCTAssertEqual(afterCreate, 0)
@@ -581,16 +578,17 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
     XCTAssertEqual(afterActivation, afterPaneCreate)
     XCTAssertEqual(profileRuntime.panelProjection?.validRows.first?.processCounts.totalCount, 2)
 
-    XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
+    assertSucceeded(
+      try await runtime.dispatchThroughServer(
         ActionRequest(
           id: "workspace.delete",
           payload: ["workspace_id": .string("workspace-1")]
         ),
         context: runtime.currentActionContext(focusedWindowID: "window-1")
-      ),
-      .succeeded(ActionDispatchReceipt(actionID: "workspace.delete"))
+      )
     )
+    // The server's batch removed the workspace; the runtime republishes the profile counts.
+    runtime.refreshSSHProfilePaneProjection()
     XCTAssertEqual(publicationCount, afterActivation + 1)
     XCTAssertEqual(profileRuntime.panelProjection?.validRows.first?.processCounts.totalCount, 1)
     XCTAssertEqual(loader.callCount, 1)

@@ -114,9 +114,13 @@ enum StreamFixtures {
         }, updatedAt: new.updatedAt))
     typealias Delete = ServerSessionEvent.Delete
     let deletes =
-      gone(old.workspaceTabs, new.workspaceTabs, { $0.id }).map {
+      gone(old.workspaces, new.workspaces, { $0.id }).map { Delete(table: .workspaces, id: $0) }
+      + gone(old.workspaceTabs, new.workspaceTabs, { $0.id }).map {
         Delete(table: .workspaceTabs, id: $0)
       } + gone(old.paneTabs, new.paneTabs, { $0.id }).map { Delete(table: .paneTabs, id: $0) }
+      + gone(old.layoutSnapshots, new.layoutSnapshots, { $0.workspaceTabID }).map {
+        Delete(table: .layouts, id: $0)
+      }
     return ServerSessionEvent.Batch(
       sequence: sequence, sessionRevision: revision, upserts: upserts, deletes: deletes,
       reveal: reveal)
@@ -143,7 +147,9 @@ final class StreamHarness {
   private(set) var reloads: [Error] = []
   let lineage = StreamFixtures.lineage
 
-  init(mode: Mode = .owner, advertisesStream: Bool = true) async throws {
+  init(
+    mode: Mode = .owner, advertisesStream: Bool = true, sshService: ServerSSHService? = nil
+  ) async throws {
     let rows = try liveLayoutRows()
     self.rows = rows
     let transport = SessionPersistenceTransport(
@@ -165,8 +171,8 @@ final class StreamHarness {
     let viewer = try RuntimeLaunchBootstrap.runtime(
       localServer: LocalServerService(socketPath: "/nonexistent/ibudo-stream.sock"),
       filesServices: .localFixture, configuration: nil,
-      database: try StorageTestFixture.migratedDatabase(), restorePlan: plan,
-      serverSessionPersistence: writer,
+      database: try StorageTestFixture.migratedDatabase(), sshService: sshService,
+      restorePlan: plan, serverSessionPersistence: writer,
       windowMetadataProvider: {
         SessionPersistenceWindowSnapshotContext(windowID: SessionRestoreFixture.windowID)
       },

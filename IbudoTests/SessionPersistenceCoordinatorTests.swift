@@ -11,8 +11,8 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
     let harness = try Self.harness()
 
     harness.coordinator.recordDispatch(
-      request: ActionRequest(id: "workspace_tab.create"),
-      result: .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.create"))
+      request: ActionRequest(id: "workspace_tab.select"),
+      result: .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.select"))
     )
 
     let rows = try harness.sessionStore.currentSessionRows()
@@ -26,12 +26,12 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
     let harness = try Self.harness()
 
     harness.coordinator.recordDispatch(
-      request: ActionRequest(id: "workspace_tab.create"),
+      request: ActionRequest(id: "workspace_tab.select"),
       result: .failed(
         ActionDispatchFailure(
           message: "failed",
           diagnostic: ActionDispatchDiagnostic(
-            actionID: "workspace_tab.create",
+            actionID: "workspace_tab.select",
             domain: .system,
             severity: .error,
             recovery: .needsUserAction,
@@ -42,11 +42,11 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
       )
     )
     harness.coordinator.recordDispatch(
-      request: ActionRequest(id: "workspace_tab.create"),
+      request: ActionRequest(id: "workspace_tab.select"),
       result: .unavailable(ActionUnavailable(reason: "unavailable", diagnosticCode: "unavailable"))
     )
     harness.coordinator.recordDispatch(
-      request: ActionRequest(id: "workspace_tab.create"),
+      request: ActionRequest(id: "workspace_tab.select"),
       result: .requiresConfirmation(
         ActionConfirmationPrompt(title: "Confirm", message: "Confirm?", destructive: false)
       )
@@ -95,8 +95,8 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
       harness.coordinator.writeNow(reason: "restore.write_now")
     }
     harness.coordinator.recordDispatch(
-      request: ActionRequest(id: "workspace_tab.create"),
-      result: .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.create"))
+      request: ActionRequest(id: "workspace_tab.select"),
+      result: .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.select"))
     )
 
     let rows = try harness.sessionStore.currentSessionRows()
@@ -416,8 +416,8 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
     _ = harness.workspaceStore.createWorkspace(name: "Feature")
     harness.coordinator.recordWorkspaceTabStoreMutation(
       WorkspaceTabStoreMutationNotification(
-        workspaceTabAction: ActionRequest(id: "workspace_tab.create"),
-        result: .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.create"))
+        workspaceTabAction: ActionRequest(id: "workspace_tab.select"),
+        result: .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.select"))
       )
     )
     harness.scheduler.runScheduled()

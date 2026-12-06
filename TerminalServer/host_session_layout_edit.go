@@ -121,6 +121,9 @@ func editTabLayout(ctx context.Context, tx *sql.Tx, tabID string, now time.Time,
 	if err != nil {
 		return nil, err
 	}
+	if len(panes) == 0 {
+		return nil, sessionRefusal("invalid_layout")
+	}
 	layout, version, err := readTabLayout(ctx, tx, tabID)
 	if err != nil {
 		return nil, err

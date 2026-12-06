@@ -94,6 +94,7 @@ func sshConnectProfile(ctx context.Context, h *hostServices, tx *sql.Tx, argumen
 			AuthenticationMode: profile.AuthenticationMode, IdentityFiles: profile.IdentityFiles, Options: profile.Options,
 		}},
 		"resolvedDisplayLabel": label,
+		"connection":           sshRowConnection{State: sshAccepted},
 		"serverResource":       resource,
 		"startupIntent":        "ssh_session",
 		"titleMetadata":        map[string]string{},
@@ -109,11 +110,29 @@ func sshConnectProfile(ctx context.Context, h *hostServices, tx *sql.Tx, argumen
 	effect.afterCommit = func() {
 		h.owner.mu.Lock()
 		defer h.owner.mu.Unlock()
-		// The reply stays a success: the pane is failed as a lost connection is,
-		// and a retry from the app would create a second pane.
-		if _, code := h.registerSSHConnectionLocked(profile, paneID, resource, sshConnectInitialCols, sshConnectInitialRows, nil); code != "" {
-			log.Printf("ssh connect: connection for pane %s not started: %s", paneID, code)
-		}
+		// The reply stays a success even if no connection starts: a retry from the
+		// app would create a second pane.
+		h.startSSHConnectionLocked(profile, paneID, resource, nil)
 	}
 	return effect, nil
+}
+
+// startSSHConnectionLocked registers the connection a committed row names. The
+// row shows it accepted, so one that cannot be registered is recorded failed:
+// the pane's reconnect applies. Requires sessionMu and owner.mu.
+func (h *hostServices) startSSHConnectionLocked(profile sshProfile, paneID string, resource sshConnectionResource, current *sshConnection) {
+	s := h.owner
+	snapshot, code := h.registerSSHConnectionLocked(profile, paneID, resource, sshConnectInitialCols, sshConnectInitialRows, current)
+	if code == "" {
+		s.sshConnections[resource.ConnectionID].rowWritten, _ = snapshot.rowProjection()
+		return
+	}
+	log.Printf("ssh connect: connection for pane %s not started: %s", paneID, code)
+	if current != nil {
+		current.snapshot.Closed = true
+	}
+	failed := &sshConnection{profile: profile, snapshot: &sshConnectionSnapshot{PaneID: paneID, Resource: resource,
+		State: sshFailed, Error: code, EndedAt: time.Now().UnixMilli()}}
+	s.sshConnections[resource.ConnectionID] = failed
+	s.sshChangedLocked(failed)
 }

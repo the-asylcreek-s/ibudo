@@ -25,8 +25,20 @@ public struct ServerSSHConnectionResource: Codable, Hashable, Sendable {
 }
 
 public struct ServerSSHConnectionSnapshot: Decodable, Sendable {
-  public enum State: String, Decodable, Sendable {
+  public enum State: String, Codable, Sendable {
     case accepted, starting, authenticating, connected, disconnecting, disconnected, failed, lost
+
+    public var processState: SSHProcessState {
+      switch self {
+      case .accepted, .starting, .authenticating: .launching
+      case .connected: .running
+      case .disconnecting: .cancelled
+      case .disconnected, .lost: .exited
+      case .failed: .launchFailed
+      }
+    }
+
+    public var isDown: Bool { self == .failed || self == .lost || self == .disconnected }
   }
 
   public enum StartupMilestone: String, Decodable, Sendable {
@@ -44,21 +56,11 @@ public struct ServerSSHConnectionSnapshot: Decodable, Sendable {
   public let startedAt: Int64?
   public let endedAt: Int64?
 
-  public var processState: SSHProcessState {
-    switch state {
-    case .accepted, .starting, .authenticating: .launching
-    case .connected: .running
-    case .disconnecting: .cancelled
-    case .disconnected, .lost: .exited
-    case .failed: .launchFailed
-    }
-  }
+  public var processState: SSHProcessState { state.processState }
 
   public var exitedCleanly: Bool { state == .disconnected && exitCode == 0 }
 
-  public var isDown: Bool {
-    state == .failed || state == .lost || state == .disconnected
-  }
+  public var isDown: Bool { state.isDown }
 }
 
 public struct ServerSSHHelperSnapshot: Decodable, Sendable {

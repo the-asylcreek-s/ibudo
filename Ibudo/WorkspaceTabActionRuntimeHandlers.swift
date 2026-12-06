@@ -2,7 +2,6 @@ import Foundation
 import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
-import IbudoTerminalRuntime
 
 typealias WorkspaceTabStoreForActionContextProvider =
   @MainActor @Sendable (ActionContextSnapshot) -> WorkspaceTabStore?
@@ -20,20 +19,20 @@ extension WorkspaceTabActionHandlers {
 
   static func storeBacked(
     _ store: WorkspaceTabStore,
-    terminalRuntimeBootstrap: TerminalRuntimeBootstrap? = nil,
     onFilesSidebarShown: WorkspaceTabFilesSidebarShownHandler? = nil,
     onSidebarChanged: WorkspaceTabSidebarChangedHandler? = nil,
     closer: PaneCloser? = nil,
+    creator: SessionCreator? = nil,
     reorderReporter: WorkspaceTabReorderReporter? = nil,
     titleOrderSender: @escaping @MainActor () -> TitleOrderSender? = { nil }
   ) -> WorkspaceTabActionHandlers {
     storeBacked(
       storeProvider: { store },
-      terminalRuntimeBootstrap: terminalRuntimeBootstrap,
       focusPaneKeyboardOwner: nil,
       onFilesSidebarShown: onFilesSidebarShown,
       onSidebarChanged: onSidebarChanged,
       closer: closer,
+      creator: creator,
       reorderReporter: reorderReporter,
       titleOrderSender: titleOrderSender
     )
@@ -42,11 +41,11 @@ extension WorkspaceTabActionHandlers {
   static func storeBacked(
     storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
     storeProviderForContext: WorkspaceTabStoreForActionContextProvider? = nil,
-    terminalRuntimeBootstrap: TerminalRuntimeBootstrap? = nil,
     focusPaneKeyboardOwner: WorkspaceTabPaneFocusHandler? = nil,
     onFilesSidebarShown: WorkspaceTabFilesSidebarShownHandler? = nil,
     onSidebarChanged: WorkspaceTabSidebarChangedHandler? = nil,
     closer: PaneCloser? = nil,
+    creator: SessionCreator? = nil,
     reorderReporter: WorkspaceTabReorderReporter? = nil,
     titleOrderSender: @escaping @MainActor () -> TitleOrderSender? = { nil }
   ) -> WorkspaceTabActionHandlers {
@@ -60,11 +59,8 @@ extension WorkspaceTabActionHandlers {
       prepare: reorderPreparation(store, reporter: reorderReporter), sender: titleOrderSender)
     return WorkspaceTabActionHandlers(
       create: createHandler(
-        storeProvider,
-        storeProviderForContext: storeProviderForContext,
-        terminalRuntimeBootstrap: terminalRuntimeBootstrap,
-        focusPaneKeyboardOwner: focusPaneKeyboardOwner
-      ),
+        storeProvider, storeProviderForContext: storeProviderForContext, creator: creator,
+        focusPaneKeyboardOwner: focusPaneKeyboardOwner),
       select: selectHandler(
         storeProvider,
         storeProviderForContext: storeProviderForContext,
@@ -72,6 +68,9 @@ extension WorkspaceTabActionHandlers {
       ),
       rename: rename.sync,
       close: closeHandler(),
+      createAsync: createAsyncHandler(
+        storeProvider, storeProviderForContext: storeProviderForContext, creator: creator,
+        focusPaneKeyboardOwner: focusPaneKeyboardOwner),
       renameAsync: rename.async,
       clearTitle: clearTitle.sync,
       clearTitleAsync: clearTitle.async,
@@ -123,46 +122,81 @@ extension WorkspaceTabActionHandlers {
     )
   }
 
+  /// What a new tab needs from the action's workspace: the pane the server copies the folder from,
+  /// the workspace the user clicked in, and how to show the tab once it arrives.
+  private struct TabCreation {
+    let source: PaneContentID
+    let workspaceID: WorkspaceID
+    let select: SessionCreator.Select
+  }
+
+  private static func tabCreation(
+    _ store: WorkspaceTabStore, creator: SessionCreator, context: ActionContextSnapshot,
+    focusPaneKeyboardOwner: WorkspaceTabPaneFocusHandler?
+  ) -> TabCreation? {
+    guard let workspaces = creator.store(),
+      let workspace = workspaces.workspaces.first(where: { $0.tabStore === store }),
+      let tab = store.selectedTab,
+      let source = tab.focusState.lastFocusedTerminalLikePaneContentID ?? tab.paneContents.first?.id
+    else { return nil }
+    return TabCreation(
+      source: source, workspaceID: workspace.id,
+      select: { created in
+        guard case .selected = store.selectTab(created.tabID) else { return }
+        focusSelectedPane(
+          in: created.tabID, store: store, context: context,
+          focusPaneKeyboardOwner: focusPaneKeyboardOwner)
+      })
+  }
+
+  private static func creationUnavailable() -> ActionDispatchResult {
+    .unavailable(
+      ActionUnavailable(
+        reason: "The tab could not be created.", diagnosticCode: "tab_source_unavailable"))
+  }
+
   private static func createHandler(
     _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
     storeProviderForContext: WorkspaceTabStoreForActionContextProvider?,
-    terminalRuntimeBootstrap: TerminalRuntimeBootstrap?,
+    creator: SessionCreator?,
     focusPaneKeyboardOwner: WorkspaceTabPaneFocusHandler?
   ) -> ActionHandler {
     { _, context, _ in
       guard Thread.isMainThread else {
         return offMainThreadFailure(actionID: "workspace_tab.create")
       }
-
       return MainActor.assumeIsolated {
         let store = resolvedStore(
-          storeProvider,
-          storeProviderForContext: storeProviderForContext,
-          context: context
-        )
-        let select = SessionPersistenceCoordinator.selectCreatedTabOnReplay
-        let result = store.createTab(
-          tabID: SessionPersistenceCoordinator.replayID("new_tab_id").map { WorkspaceTabID($0) },
-          paneID: SessionPersistenceCoordinator.replayID("new_pane_id").map { PaneContentID($0) },
-          slotID: SessionPersistenceCoordinator.replayID("new_slot_id").map { PaneSlotID($0) },
-          select: select)
-        if case .created(let tabID) = result,
-          let tab = store.tabs.first(where: { $0.id == tabID })
-        {
-          for paneContent in tab.paneContents {
-            terminalRuntimeBootstrap?.prepare(paneContent, in: tab.id)
-          }
-          if select {
-            focusSelectedPane(
-              in: tabID,
-              store: store,
-              context: context,
-              focusPaneKeyboardOwner: focusPaneKeyboardOwner
-            )
-          }
-        }
-        return succeeded("workspace_tab.create")
+          storeProvider, storeProviderForContext: storeProviderForContext, context: context)
+        guard let creator,
+          let creation = tabCreation(
+            store, creator: creator, context: context,
+            focusPaneKeyboardOwner: focusPaneKeyboardOwner)
+        else { return creationUnavailable() }
+        return creator.startCreateTab(
+          from: creation.source, in: creation.workspaceID, actionID: "workspace_tab.create",
+          select: creation.select)
       }
+    }
+  }
+
+  private static func createAsyncHandler(
+    _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
+    storeProviderForContext: WorkspaceTabStoreForActionContextProvider?,
+    creator: SessionCreator?,
+    focusPaneKeyboardOwner: WorkspaceTabPaneFocusHandler?
+  ) -> AsyncActionHandler {
+    { _, context, _, _ in
+      let store = resolvedStore(
+        storeProvider, storeProviderForContext: storeProviderForContext, context: context)
+      guard let creator,
+        let creation = tabCreation(
+          store, creator: creator, context: context,
+          focusPaneKeyboardOwner: focusPaneKeyboardOwner)
+      else { return creationUnavailable() }
+      return await creator.createTab(
+        from: creation.source, in: creation.workspaceID, actionID: "workspace_tab.create",
+        select: creation.select)
     }
   }
 
@@ -578,31 +612,5 @@ extension WorkspaceTabActionHandlers {
           diagnosticCode: diagnosticCode
         )
       ))
-  }
-}
-
-@MainActor
-enum ManagedSSHExplicitClose {
-  static var inProgress: ActionDispatchResult {
-    .unavailable(
-      ActionUnavailable(
-        reason: "A close is in progress. Try again when it finishes.",
-        diagnosticCode: "close_in_progress"))
-  }
-
-  static func persistedPaneIDs(in panes: [PaneContentRecord]) -> Set<PaneContentID> {
-    Set(
-      panes.filter {
-        $0.sshTerminalContext?.serverResource != nil
-          || $0.sshTerminalContext?.pendingServerConnection != nil
-      }.map(\.id))
-  }
-
-  static func layoutIsCurrent(_ tab: WorkspaceTabRecord, in store: WorkspaceTabStore) -> Bool {
-    guard let current = store.tabs.first(where: { $0.id == tab.id }) else { return false }
-    return current.layoutState == tab.layoutState && current.focusState == tab.focusState
-      && current.paneContents.map(\.id) == tab.paneContents.map(\.id)
-      && current.paneContents.map { $0.sshTerminalContext?.launchIdentity }
-        == tab.paneContents.map { $0.sshTerminalContext?.launchIdentity }
   }
 }

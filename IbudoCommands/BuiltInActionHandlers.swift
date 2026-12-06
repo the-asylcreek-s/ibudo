@@ -4,6 +4,7 @@ import IbudoCore
 public struct WorkspaceActionHandlers: Sendable {
   public let createAvailability: ActionAvailabilityEvaluator
   public let create: ActionHandler
+  public let createAsync: AsyncActionHandler?
   public let selectAvailability: ActionAvailabilityEvaluator
   public let select: ActionHandler
   public let renameAvailability: ActionAvailabilityEvaluator
@@ -22,6 +23,7 @@ public struct WorkspaceActionHandlers: Sendable {
   public init(
     createAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
     create: @escaping ActionHandler,
+    createAsync: AsyncActionHandler? = nil,
     selectAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
     select: @escaping ActionHandler,
     renameAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
@@ -41,6 +43,7 @@ public struct WorkspaceActionHandlers: Sendable {
     self.openRenameModal = openRenameModal ?? Self.unavailableHandler
     self.createAvailability = createAvailability
     self.create = create
+    self.createAsync = createAsync
     self.selectAvailability = selectAvailability
     self.select = select
     self.renameAvailability = renameAvailability
@@ -89,6 +92,7 @@ public struct WorkspaceActionHandlers: Sendable {
 
 public struct WorkspaceTabActionHandlers: Sendable {
   public let create: ActionHandler
+  public let createAsync: AsyncActionHandler?
   public let select: ActionHandler
   public let rename: ActionHandler
   public let renameAsync: AsyncActionHandler?
@@ -138,6 +142,7 @@ public struct WorkspaceTabActionHandlers: Sendable {
     select: @escaping ActionHandler,
     rename: @escaping ActionHandler,
     close: @escaping ActionHandler,
+    createAsync: AsyncActionHandler? = nil,
     renameAsync: AsyncActionHandler? = nil,
     clearTitle: ActionHandler? = nil,
     clearTitleAsync: AsyncActionHandler? = nil,
@@ -208,6 +213,7 @@ public struct WorkspaceTabActionHandlers: Sendable {
     }
   ) {
     self.create = create
+    self.createAsync = createAsync
     self.select = select
     self.rename = rename
     self.renameAsync = renameAsync
