@@ -113,7 +113,7 @@ actor OwnerPaneService: ServerServiceTransport {
       await layout.writeServerKeys(paneID: row.0, resource: row.1, state: row.2)
     }
   }
-  /// Set by `ssh.connect`, as the owner records the profile's launch.
+  /// Set when a connection starts, as the owner records the profile's launch.
   private var lastLaunchAttemptAt: Date?
   private let readyHelper: Bool
   private let reportsCWD: Bool
@@ -226,7 +226,7 @@ actor OwnerPaneService: ServerServiceTransport {
       profileID: profileID.uuidString, profileRevision: 1)
   }
 
-  func omitCloseAndConnect() { omittedMethods.formUnion(["ssh.close", "ssh.connect"]) }
+  func omitClose() { omittedMethods.insert("ssh.close") }
 
 
   func simulateClosedConnection() async {
@@ -250,7 +250,7 @@ actor OwnerPaneService: ServerServiceTransport {
           "ssh.profiles.read", "ssh.connections.read", "ssh.connections.operation", "ssh.connections.list",
           "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit",
           "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release",
-          "ssh.tools.read", "ssh.connect", "ssh.close", "changes.wait", "relay.open",
+          "ssh.tools.read", "ssh.close", "changes.wait", "relay.open",
         ])),
     ]
   }
@@ -398,12 +398,6 @@ actor OwnerPaneService: ServerServiceTransport {
           operations[id] = operation
           result = receipt(id, operation)
         case "ssh.exchange.submit":
-          if operation.method == "ssh.connect" {
-            let input = try jsonObject(operation.input)
-            let paneID = try XCTUnwrap(input["paneID"] as? String)
-            let saved = await layout.submissions.last(where: { $0.snapshot != nil })?.snapshot?.paneTabs
-            XCTAssertTrue(saved?.contains { $0.id == paneID && !$0.payload.contains("serverResource") } == true)
-          }
           operation.output = try submit(id, operation)
           operations[id] = operation
           result = receipt(id, operation)
@@ -477,13 +471,6 @@ actor OwnerPaneService: ServerServiceTransport {
       return try JSONSerialization.data(withJSONObject: ["home": "/ssh-home"])
     case "ssh.upload.begin":
       return try JSONSerialization.data(withJSONObject: upload(operation.method, input))
-    case "ssh.connect":
-      XCTAssertEqual(input["profileID"] as? String, Self.profileID.uuidString)
-      XCTAssertEqual(input["expectedRevision"] as? Int, 1)
-      XCTAssertNil(input["environment"])
-      XCTAssertNil(input["executable"])
-      let paneID = try XCTUnwrap(input["paneID"] as? String)
-      return try JSONSerialization.data(withJSONObject: createSSHConnection(paneID: paneID, operationID: id))
     case "ssh.close":
       let target = try knownConnection(input)
       closed += 1

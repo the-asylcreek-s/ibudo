@@ -14,7 +14,7 @@ import (
 // minted here, never a credential. The connection is registered after the
 // commit and before the batch is recorded, so no Mac sees the row without it.
 
-// The grid the app sent on ssh.connect. The first attach resizes the terminal.
+// The starting grid. The first attach resizes the terminal.
 const (
 	sshConnectInitialCols = 80
 	sshConnectInitialRows = 24

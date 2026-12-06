@@ -1297,7 +1297,7 @@ is `{connectionID,generation}`. Its generation identifies one SSH attempt.
 | --- | --- | --- |
 | `ssh.connections.list` | `{}` | `{connections: [snapshot]}` for every unclosed connection, ordered by `connectionID`. |
 | `ssh.connections.read` | `{connectionID,generation}` | Current snapshot for the exact attempt. |
-| `ssh.connections.operation` | `{operationID}` | Snapshot started by that `ssh.connect` exchange. |
+| `ssh.connections.operation` | `{operationID}` | Snapshot of the connection started under that operation. |
 
 A snapshot is `{paneID,closed,resource:{operationID?,owner,connectionID,generation,terminalID,profileID,profileRevision},state,helper?,startupMilestones?,error?,exitCode?,startedAt?,endedAt?}`.
 Read the list and use its response cursor with `changes.wait` on

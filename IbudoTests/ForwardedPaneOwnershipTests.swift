@@ -486,7 +486,7 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     try await wait("offline detach") { socket.detaches == 3 }
     restored.retire()
 
-    await owner.omitCloseAndConnect()
+    await owner.omitClose()
     let reconnected = try makeGraph(
       (try await ServerServiceClient(transport: owner).handshake(), loaded.service, restoredLayout),
       adapter: adapter, viewStateRoot: root)
