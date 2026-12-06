@@ -138,23 +138,16 @@ struct PaneCloser {
     return .unavailable(ActionUnavailable(reason: reason, diagnosticCode: code))
   }
 
+  /// One wording for every close that would end something: the server asks only then.
   private func prompt(for target: Target) -> ActionConfirmationPrompt {
     let subject: String
-    let title: String
-    let message: String
     switch target {
-    case .pane(let paneID, _) where sshScope(target) != nil:
-      subject = paneID.rawValue
-      (title, message) = ("Close SSH Session?", "This SSH connection is still open.")
-    case .pane(let paneID, _):
-      subject = paneID.rawValue
-      (title, message) = ("Close Terminal?", "This terminal is still running.")
-    case .tab(let tabID):
-      subject = tabID.rawValue
-      (title, message) = ("Close Tab?", "A terminal in this tab is still running or connected.")
+    case .pane(let paneID, _): subject = paneID.rawValue
+    case .tab(let tabID): subject = tabID.rawValue
     }
     return ActionConfirmationPrompt(
-      id: "terminal-close-\(subject)", title: title, message: message, destructive: true)
+      id: "terminal-close-\(subject)", title: "Close Tab?",
+      message: "This ends a running command or SSH session.", destructive: true)
   }
 
   /// The sender of a stream's command channel.
