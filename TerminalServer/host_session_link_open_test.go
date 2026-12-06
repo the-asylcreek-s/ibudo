@@ -207,7 +207,8 @@ func TestSessionLinkOpenRefusals(t *testing.T) {
 		{"missing tab row", linkArguments("nope", "p1", "a.txt", ""), "tab_not_found"},
 		{"missing source pane", linkArguments("t1", "nope", "a.txt", ""), "source_pane_not_found"},
 		{"source pane of another tab", linkArguments("t1", "ssh1", "a.txt", ""), "source_pane_not_in_tab"},
-		{"ssh source", linkArguments("t2", "ssh1", "a.txt", ""), "link_unsupported_pane"},
+		{"ssh source without a connection", linkArguments("t2", "ssh1", "a.txt", ""), "helper_unavailable"},
+		{"ssh source and text that is no file", linkArguments("t2", "ssh1", "https://example.com", ""), "link_not_a_file"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assertLinkRefused(t, linkHost(t, f), tc.arguments, tc.code)
@@ -364,6 +365,21 @@ func TestSessionLinkOpenTimesOut(t *testing.T) {
 		return func(context.Context, *hostServices, json.RawMessage) (json.RawMessage, error) {
 			<-release
 			return nil, nil
+		}
+	})
+	assertLinkRefused(t, h, linkArguments("t1", "p1", "a.txt", ""), "link_timeout")
+}
+
+func TestSessionLinkOpenAnswerAfterTheBudgetIsRefused(t *testing.T) {
+	f := newLinkFixture(t)
+	h := linkHost(t, f)
+	previous := sessionPrepareTimeout
+	sessionPrepareTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { sessionPrepareTimeout = previous })
+	wrapLinkPrepare(t, func(prepare sessionPrepareFunc) sessionPrepareFunc {
+		return func(ctx context.Context, h *hostServices, arguments json.RawMessage) (json.RawMessage, error) {
+			<-ctx.Done() // a check that treats the missed deadline as "could not ask" and carries on
+			return prepare(context.Background(), h, arguments)
 		}
 	})
 	assertLinkRefused(t, h, linkArguments("t1", "p1", "a.txt", ""), "link_timeout")

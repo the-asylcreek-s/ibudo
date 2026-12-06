@@ -222,6 +222,11 @@ func runPrepare(ctx context.Context, h *hostServices, prepare sessionPrepareFunc
 	}()
 	select {
 	case o := <-done:
+		// An answer that came after the budget is spent is no answer: a check
+		// that could not be answered in time may have let the open go on.
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, sessionRefusal(sessionPrepareTimeoutCode)
+		}
 		return o.arguments, o.err
 	case <-ctx.Done():
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {

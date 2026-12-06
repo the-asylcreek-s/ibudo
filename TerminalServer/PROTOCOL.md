@@ -676,6 +676,15 @@ app and a viewer take the same path. Arguments:
 - The file must be a regular file once links are followed. A link inside the
   root keeps the clicked name. A link leaving the root opens its target, rooted
   at the target's folder.
+- For an `sshTerminal` source the file is on the pane's host, checked through
+  the connection's filesystem helper. `~` is unresolved, and `cwd` defaults to
+  the directory the helper reports. The helper's reads refuse links, so a link
+  inside the root is rewritten to its target (in the same root) and a link
+  leaving the root opens its target rooted at the target's folder. The check is
+  a `fs.stat` plus two `fs.resolve` requests (the path and the root) when the
+  root is the pane's directory, otherwise two `fs.resolve` requests. A pane with
+  no known directory is checked against root `/`. The preview is an SSH
+  preview of the source pane: a reuse also compares the launch identity.
 - The preview goes in the source pane's slot (`sameSlot`). An existing preview
   of the same file is reused, by the `pane.create` rule.
 - The reply's `result.created` is `{paneID,slotID,outcome,line?}` as for
@@ -686,8 +695,10 @@ retried `commandId` is looked up first and returns its receipt without checking
 again. The check runs with no lock and no transaction, so other commands on any
 connection proceed. It has a 10 second budget (`link_timeout`). The command then
 runs under the lock like any other and re-validates the source pane (still
-present, still in the tab, same kind); a change since the check is
-`stale_context`. The receipt fingerprint is of the client's arguments.
+present, still in the tab, same kind; for an SSH pane also the same connection,
+connected, with a ready helper of the same session as the check used); a change
+since the check is `stale_context`. The receipt fingerprint is of the client's
+arguments.
 
 Because the check can take time, the server runs a command with a prepare phase
 on its own goroutine: its reply may arrive after the replies of commands sent
@@ -695,14 +706,16 @@ later on the same connection. Match replies by `service.id`. As for every
 command, every batch up to `result.sequence` is on the wire before the reply.
 
 Codes: `invalid_request`, `tab_not_found`, `source_pane_not_found`,
-`source_pane_not_in_tab`, `link_unsupported_pane` (the source is an SSH pane),
-`link_not_a_file` (an external scheme, a `file:` URL without an absolute path,
+`source_pane_not_in_tab`, `link_not_a_file` (an external scheme, a `file:` URL without an absolute path,
 or text that is not a path), `link_unresolved` (`~user`, `$VAR`, or a relative
-path with no directory), `link_not_found` (nothing there, a dangling link or a
-path through a file), `link_is_directory`, `link_not_regular` (a FIFO, socket
-or device), `link_loop`, `link_unresolvable` (the system could not look it up,
-for example permission denied), `link_timeout`, `stale_context`, and the
-`pane.create` codes for the preview. Each refusal writes nothing. A source pane
+path with no directory, or an SSH path the helper cannot be asked about),
+`link_not_found` (nothing there, a dangling link or a path through a file),
+`link_is_directory`, `link_not_regular` (a FIFO, socket or device), `link_loop`,
+`link_unresolvable` (the system could not look it up, for example permission
+denied, or the helper could not resolve a link, as an old helper cannot),
+`link_timeout`, `helper_unavailable` (an SSH source whose connection has no
+ready helper, or the helper went away while it resolved a link),
+`stale_context`, and the `pane.create` codes for the preview. Each refusal writes nothing. A source pane
 that is neither a terminal nor an SSH terminal is `invalid_request`.
 
 ### Managed SSH helper retry
