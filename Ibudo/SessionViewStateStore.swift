@@ -63,8 +63,9 @@ final class SessionViewStateStore {
   }
 
   func markDirty() {
-    guard !paused, let scheduler else { return }
+    // A change during a reset is saved when the reset resumes.
     dirty = true
+    guard !paused, let scheduler else { return }
     cancelPendingSave()
     let revision = saveRevision
     pendingSave = scheduler.schedule(after: 0.05) { [weak self] in

@@ -157,7 +157,10 @@ final class ForwardedWorkspaceGraph {
     },
     selectedWorkspaceTabStoreProvider: { [workspaceStore] in workspaceStore.selectedTabStore },
     onSessionMetadataChanged: { [weak self] in
-      guard let self, servicesAvailable, !sessionWriter.usesServerTerminalMetadata else { return }
+      guard let self, servicesAvailable else { return }
+      guard !sessionWriter.usesServerTerminalMetadata else {
+        return sessionPersistenceCoordinator.markViewStateDirty()
+      }
       sessionPersistenceCoordinator.scheduleDebouncedWrite(reason: "terminal.metadata")
     },
     onProjectionInvalidated: { [weak self] in self?.refreshProjection() },

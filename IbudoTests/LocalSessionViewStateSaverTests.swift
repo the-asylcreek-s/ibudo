@@ -191,6 +191,23 @@ final class LocalSessionViewStateSaverTests: XCTestCase {
     XCTAssertTrue(cleared.tabs.isEmpty)
   }
 
+  func testChangeDuringResetIsSavedWhenItEnds() throws {
+    let scheduler = TestSessionPersistenceScheduler()
+    let root = root()
+    let viewState = SessionViewStateStore(root: root, serverID: "server")
+    let fresh = SessionViewStateRows.extract(try SessionRestoreFixture.validTwoTabRows())
+    viewState.bind(scheduler: scheduler) { fresh }
+
+    viewState.pauseForReset()
+    viewState.clearAfterReset()
+    // The fresh session is installed before the reset ends.
+    viewState.markDirty()
+    viewState.resumeAfterReset()
+    scheduler.runScheduled()
+
+    XCTAssertEqual(try savedState(root, id: "server").workspaces["base"]?.selectedTabID, "tab-a")
+  }
+
   private func root() -> URL {
     let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
     addTeardownBlock { try? FileManager.default.removeItem(at: root) }

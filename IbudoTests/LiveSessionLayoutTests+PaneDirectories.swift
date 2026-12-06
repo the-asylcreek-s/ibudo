@@ -53,6 +53,31 @@ extension LiveSessionLayoutTests {
     try await viewer.stop()
   }
 
+  func testServerTitleIsSavedAsThisMacsRestoreHint() async throws {
+    let scheduler = TestSessionPersistenceScheduler()
+    let snapshot = ServerSessionSnapshot(rows: try liveLayoutRows())
+    let transport = SessionPersistenceTransport(
+      replies: [], sharedLayout: .layout("initial", snapshot, resetCounter: 0))
+    let owner = try await Fixture(forwarded: false, localScheduler: scheduler, sharedTransport: transport)
+    scheduler.runScheduled()
+
+    await transport.publishLayout(.layout(
+      "initial", snapshot, resetCounter: 0, terminalMetadata: ["pane-feature": ["title": "Editor"]]))
+    try await eventually {
+      owner.store.workspace(containingPaneContentID: "pane-feature")?.tabStore.tabs
+        .flatMap(\.paneContents).first { $0.id == "pane-feature" }?
+        .terminalContext?.titleMetadata.programTitle == "Editor"
+    }
+    scheduler.runScheduled()
+
+    let key = transport.identity.serverID.utf8.map { String(format: "%02x", $0) }.joined()
+    let saved = try JSONDecoder().decode(
+      SessionViewState.self,
+      from: Data(contentsOf: owner.root.appendingPathComponent("session-view-state/\(key).json")))
+    XCTAssertEqual(saved.tabs["tab-feature"]?.lastProgramTitle, "Editor")
+    try await owner.stop()
+  }
+
   func testPassiveInstallSchedulesOnlyAViewStateSave() async throws {
     let scheduler = TestSessionPersistenceScheduler()
     let fixture = try await Fixture(forwarded: false, localScheduler: scheduler)

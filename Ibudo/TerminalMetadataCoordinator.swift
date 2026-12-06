@@ -163,7 +163,8 @@ final class TerminalMetadataCoordinator {
         sshContext?.titleMetadata.programTitle
         ?? ownerStore.terminalMetadataSnapshot(for: paneID)?.titleMetadata.programTitle
       if let title = report.title, title != previousTitle {
-        applyTitle(title, for: paneID, in: ownerStore, persist: false)
+        // The title is also this Mac's restore hint, so the change is reported for saving.
+        applyTitle(title, for: paneID, in: ownerStore)
       }
     }
   }
@@ -271,8 +272,7 @@ final class TerminalMetadataCoordinator {
   }
 
   private func applyTitle(
-    _ title: String, for paneContentID: PaneContentID, in ownerStore: WorkspaceTabStore,
-    persist: Bool = true
+    _ title: String, for paneContentID: PaneContentID, in ownerStore: WorkspaceTabStore
   ) {
     let sshPane = sshPaneRecord(for: paneContentID, in: ownerStore)
     let acceptedAt = Date()
@@ -309,7 +309,7 @@ final class TerminalMetadataCoordinator {
     if let paneContent, isSelected(ownerStore) {
       syncVisiblePaneContent?(paneContent.tab.id, paneContent.pane)
     }
-    if didMutateStore && persist {
+    if didMutateStore {
       onSessionMetadataChanged()
     }
     if isSelected(ownerStore) {

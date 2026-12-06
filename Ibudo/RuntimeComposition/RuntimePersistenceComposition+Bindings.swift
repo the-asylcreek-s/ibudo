@@ -203,9 +203,9 @@ extension RuntimePersistenceComposition {
           resolvedWorkspaceStore().selectedTabStore
         },
         onSessionMetadataChanged: {
-          guard let coordinator = persistenceSchedulingReference.coordinator,
-            !coordinator.usesServerTerminalMetadata
-          else { return }
+          guard let coordinator = persistenceSchedulingReference.coordinator else { return }
+          // The server owns the shared metadata. The last program title is this Mac's own hint.
+          guard !coordinator.usesServerTerminalMetadata else { return coordinator.markViewStateDirty() }
           coordinator.scheduleDebouncedWrite(
             reason: "terminal.metadata"
           )
