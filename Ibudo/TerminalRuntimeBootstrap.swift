@@ -107,26 +107,6 @@ struct TerminalRuntimeMetadataInputs {
 }
 
 @MainActor
-struct TerminalRuntimeExitAssembly {
-  let router: TerminalExitRouter
-}
-
-@MainActor
-struct TerminalRuntimeExitInputs {
-  let store: WorkspaceTabStore
-  let registry: TerminalRuntimeRegistry
-  let bootstrap: TerminalRuntimeBootstrap
-  let surfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
-  let lastPaneExitPolicy: TerminalLastPaneExitPolicy
-  let runtimeTraceRecorder: RuntimeTraceRecorder
-  let activityEventStore: any ActivityEventSink
-  let paneOwnerProvider: (PaneContentID) -> WorkspaceRuntimeOwner?
-  let selectedWorkspaceTabStoreProvider: () -> WorkspaceTabStore
-  let workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver?
-  let focusPane: @MainActor @Sendable (PaneContentID, WorkspaceTabID) -> Void
-}
-
-@MainActor
 final class TerminalLaunchCWDResolver {
   private let defaultTerminalCWD: String
   private let fileManager: FileManager
@@ -306,29 +286,16 @@ public final class TerminalRuntimeBootstrap {
     return TerminalRuntimeMetadataAssembly(coordinator: terminalMetadataCoordinator)
   }
 
-  static func bindExitRouting(
-    inputs: TerminalRuntimeExitInputs
-  ) -> TerminalRuntimeExitAssembly {
-    let terminalExitRouter = TerminalExitRouter(
-      store: inputs.store,
-      registry: inputs.registry,
-      bootstrap: inputs.bootstrap,
-      bonsplitSurfaceRegistry: inputs.surfaceRegistry,
-      lastPaneExitPolicy: inputs.lastPaneExitPolicy,
-      runtimeTraceRecorder: inputs.runtimeTraceRecorder,
-      activityEventStore: inputs.activityEventStore,
-      paneOwnerProvider: inputs.paneOwnerProvider,
-      selectedWorkspaceTabStoreProvider: inputs.selectedWorkspaceTabStoreProvider,
-      workspaceTabMutationObserver: inputs.workspaceTabMutationObserver,
-      focusPane: inputs.focusPane
-    )
-    inputs.bootstrap.managedSSHRuntime?.handleCleanExit = { [weak terminalExitRouter] paneID, resource in
-      terminalExitRouter?.handleManagedSSHExit(paneID, resource: resource)
+  /// The server applies the exit policy and sends the changed rows. An exit only marks the
+  /// process as exited.
+  static func bindProcessExit(registry: TerminalRuntimeRegistry, bootstrap: TerminalRuntimeBootstrap) {
+    registry.bindProcessExitHandler { [weak registry, weak bootstrap] paneContentID, report in
+      guard let registry, let bootstrap, bootstrap.managedSSHPaneIDs(in: [paneContentID]).isEmpty,
+        registry.managedSSHResource(for: paneContentID) == nil
+      else { return }
+      registry.recordSSHProcessExit(paneContentID, report: report)
+      registry.processExited(paneContentID, report: report, retainingSurface: true)
     }
-    inputs.registry.bindProcessExitHandler { [weak terminalExitRouter] paneContentID, report in
-      terminalExitRouter?.handleExit(paneContentID: paneContentID, report: report)
-    }
-    return TerminalRuntimeExitAssembly(router: terminalExitRouter)
   }
 
   func managedSSHPaneIDs(in paneIDs: Set<PaneContentID>) -> Set<PaneContentID> {

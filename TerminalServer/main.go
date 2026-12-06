@@ -564,7 +564,12 @@ func (s *server) read(t *terminal) {
 	}
 	s.recordTerminalOwnerEvent(t.id, "exited", &code, intentional, t.activityContext)
 	s.sshTerminalExitedLocked(t, code)
+	exit := s.policyExitLocked(t, code, intentional, exitContext)
 	s.mu.Unlock()
+	// The policy write takes sessionMu, which comes before s.mu.
+	if exit != nil {
+		s.host.applyTerminalExit(context.Background(), *exit)
+	}
 }
 
 // close forgets the ledger entry and fences late attaches for this epoch.

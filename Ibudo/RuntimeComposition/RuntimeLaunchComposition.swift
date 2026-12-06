@@ -214,7 +214,6 @@ enum RuntimeLaunchComposition {
       terminalRuntimeRegistry: terminal.registryAssembly.registry,
       terminalRuntimeBootstrap: terminal.bootstrap,
       terminalMetadataCoordinator: persistence.terminalMetadataCoordinator,
-      terminalExitRouter: persistence.terminalExitRouter,
       bonsplitWorkspaceTabSurfaceRegistry: foundation.surfaceRegistry,
       filePreviewRuntimeStore: filesRuntime.previewTree.previewStore,
       fileTreeRuntimeStore: filesRuntime.previewTree.treeStore,

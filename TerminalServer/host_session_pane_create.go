@@ -88,10 +88,7 @@ func createPane(ctx context.Context, h *hostServices, tx *sql.Tx, args *paneCrea
 		if !ok {
 			return nil, sessionRefusal("cwd_unavailable")
 		}
-		contextKey, paneContext = "terminalContext", map[string]any{
-			"environmentOverrides": map[string]string{}, "requestedCWD": cwd,
-			"shellIntegrationStatus": "requested", "startupIntent": "local_shell", "titleMetadata": map[string]string{},
-		}
+		contextKey, paneContext = "terminalContext", terminalPaneContext(cwd)
 	case "filePreview":
 		location, identity, err := previewLocation(ctx, tx, args.Location)
 		if err != nil {
@@ -162,14 +159,29 @@ func createPane(ctx context.Context, h *hostServices, tx *sql.Tx, args *paneCrea
 	if err != nil {
 		return nil, err
 	}
-	row := sessionLayout{WorkspaceTabID: args.WorkspaceTabID, LayoutVersion: layoutVersion, sessionRow: sessionRow{Payload: encodedLayout, UpdatedAt: activityTimestamp(now)}}
-	if _, err := tx.ExecContext(ctx, "UPDATE session_layout_snapshots SET payload = ?, updated_at = ? WHERE workspace_tab_id = ?",
-		row.Payload, row.UpdatedAt, row.WorkspaceTabID); err != nil {
+	row, err := writeTabLayout(ctx, tx, args.WorkspaceTabID, layoutVersion, encodedLayout, now)
+	if err != nil {
 		return nil, err
 	}
 	effect.upserts.LayoutSnapshots = []sessionLayout{row}
 	effect.created = paneCreated(paneID, slotID, "created")
 	return effect, nil
+}
+
+// terminalPaneContext is the terminalContext of a new local terminal pane.
+func terminalPaneContext(cwd string) map[string]any {
+	return map[string]any{
+		"environmentOverrides": map[string]string{}, "requestedCWD": cwd,
+		"shellIntegrationStatus": "requested", "startupIntent": "local_shell", "titleMetadata": map[string]string{},
+	}
+}
+
+// writeTabLayout stores an encoded layout for a tab that already has a layout row.
+func writeTabLayout(ctx context.Context, tx *sql.Tx, tabID string, version int, encoded string, now time.Time) (sessionLayout, error) {
+	row := sessionLayout{WorkspaceTabID: tabID, LayoutVersion: version, sessionRow: sessionRow{Payload: encoded, UpdatedAt: activityTimestamp(now)}}
+	_, err := tx.ExecContext(ctx, "UPDATE session_layout_snapshots SET payload = ?, updated_at = ? WHERE workspace_tab_id = ?",
+		row.Payload, row.UpdatedAt, row.WorkspaceTabID)
+	return row, err
 }
 
 func requireTab(ctx context.Context, tx *sql.Tx, tabID string) error {

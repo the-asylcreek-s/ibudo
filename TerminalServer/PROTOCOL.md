@@ -60,7 +60,9 @@ detaches the viewer; it does not terminate the shell.
   Attaching a recorded exited ID returns `exited` with its `exitCode` and spawns
   nothing. For ordinary shells with host services, `exitContext` carries the
   owner policy and latest accepted cwd at exit. These inputs are retained with
-  the tombstone. Its pane ID identifies the exit until committed layout removal. An invalid managed SSH record is reduced to a lost ID that cannot be
+  the tombstone. The server applies the exit policy itself (see Terminal exit
+  policy under `session.command`), so apps ignore `exitContext`. Its pane ID
+  identifies the exit until committed layout removal. An invalid managed SSH record is reduced to a lost ID that cannot be
   recreated. Terminating a lost or exited ID forgets it.
 - `input`: base64 `data`, delivered to the attached PTY. Input leaves size ownership unchanged.
   `server.info` and the attach snapshot advertise `inputAcknowledgements: true`.
@@ -719,6 +721,37 @@ denied, or the helper could not resolve a link, as an old helper cannot),
 ready helper, or the helper went away while it resolved a link),
 `stale_context`, and the `pane.create` codes for the preview. Each refusal writes nothing. A source pane
 that is neither a terminal nor an SSH terminal is `invalid_request`.
+
+#### Terminal exit policy
+
+The server applies the exit policy once, when a pane's shell exits on its own.
+There is no command: the server starts the write itself, under the session lock,
+with no `commandId` and no receipt, and records one batch that every stream
+client receives. Apps only mark the process as exited and draw the rows that
+arrive.
+
+- It applies to a shell that exits without the app closing its pane. For a
+  managed SSH terminal it applies only on exit code 0; any other code leaves the
+  pane with its exited terminal.
+- The pane's tab has more than one pane row (any kind, a file preview counts):
+  the pane is removed from the layout, its row is deleted and the remaining
+  positions are renumbered. The policy does not matter.
+- Otherwise, under `close_workspace_tab`, when the tab's workspace has more than
+  one tab, the tab, its pane rows and its layout row are deleted and the
+  remaining tabs' positions are renumbered.
+- Otherwise the pane becomes a fresh `terminal` pane with a new id in the same
+  slot and at the same position, keeping the old pane's generated title and
+  title override. It starts in the directory the shell reported at exit, else
+  the pane's requested directory, else the home directory. A replaced SSH pane
+  becomes a local terminal in home.
+- A workspace is never left without tabs, and no workspace row changes. A
+  missing pane row is a no-op. Any other failure is logged and nothing is
+  written; the pane keeps its exited terminal and the user can close it.
+- For a removed row, the server then does what `replace` does for a removed
+  pane: it retires the SSH binding of a removed `sshTerminal` row, and closes
+  and forgets the terminal of a removed local row, so its id is fenced.
+
+The `exited` event still carries `exitContext`. Apps ignore it.
 
 ### Managed SSH helper retry
 

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 )
@@ -33,6 +34,10 @@ type sessionEffect struct {
 	upserts sessionSnapshot
 	deletes []sessionRowKey
 	created map[string]string
+	// removedPanes are the pane rows the write deleted. After the commit the
+	// runner retires their SSH bindings and closes their terminals, as replace
+	// does. Only for a write with readsTerminals, which holds owner.mu.
+	removedPanes []sessionPaneTab
 }
 
 func (e *sessionEffect) writesNothing() bool {
@@ -166,14 +171,37 @@ func (h *hostServices) runSessionCommand(ctx context.Context, payload json.RawMe
 	if receipt, code, known := h.sessionReceipts.answer(request.CommandID, fingerprint); known {
 		return receipt, h.currentRevision(), code
 	}
-	if err := h.reconcilePendingSSHLedger(ctx); err != nil {
-		return reply, h.currentRevision(), sessionCommandFailureCode(err)
+	effect, sequence, hostCursor, err := h.commitSession(ctx, command.readsTerminals,
+		func(tx *sql.Tx, now time.Time) (*sessionEffect, error) {
+			return command.run(ctx, h, tx, runArguments, now)
+		})
+	if err != nil {
+		return reply, hostCursor, sessionCommandFailureCode(err)
 	}
-	var effect *sessionEffect
+	reply.CommandID, reply.Sequence = request.CommandID, sequence
+	if effect != nil {
+		reply.Created = effect.created
+	}
+	h.sessionReceipts.store(request.CommandID, sessionReceipt{fingerprint, reply})
+	return reply, hostCursor, ""
+}
+
+// commitSession runs one write in one transaction and records its batch. It
+// returns the batch's sequence (the current counter when nothing changed) and
+// the host cursor after it. Requires sessionMu. readsTerminals as for
+// sessionCommand.
+func (h *hostServices) commitSession(ctx context.Context, readsTerminals bool,
+	run func(tx *sql.Tx, now time.Time) (*sessionEffect, error)) (effect *sessionEffect, sequence, hostCursor uint64, err error) {
+	if err = h.reconcilePendingSSHLedger(ctx); err != nil {
+		return nil, 0, h.currentRevision(), err
+	}
 	var token string
-	err := h.storage.withDatabase(ctx, func(db *sql.DB) error {
+	var remainingTabs []sessionWorkspaceTab
+	var closed []*terminal
+	var removedSSH []managedTerminalReference
+	err = h.storage.withDatabase(ctx, func(db *sql.DB) error {
 		generation := h.storage.generation
-		if command.readsTerminals && h.owner != nil {
+		if readsTerminals && h.owner != nil {
 			// Terminal creation can write activity to this database, so take the
 			// creation lock before SQLite's write lock, as replace does.
 			h.owner.mu.Lock()
@@ -184,7 +212,7 @@ func (h *hostServices) runSessionCommand(ctx context.Context, payload json.RawMe
 			return err
 		}
 		defer tx.Rollback()
-		if effect, err = command.run(ctx, h, tx, runArguments, time.Now()); err != nil || effect.writesNothing() {
+		if effect, err = run(tx, time.Now()); err != nil || effect.writesNothing() {
 			return err
 		}
 		stored, err := readSessionSnapshot(ctx, tx)
@@ -194,24 +222,53 @@ func (h *hostServices) runSessionCommand(ctx context.Context, payload json.RawMe
 		if token, err = h.sessionRevision(generation, stored, h.sessionCounter+1); err != nil {
 			return err
 		}
-		return tx.Commit()
+		if err = tx.Commit(); err != nil {
+			return err
+		}
+		remainingTabs = stored.WorkspaceTabs
+		if readsTerminals && h.owner != nil {
+			// As replace does, under owner.mu: retire the removed SSH panes' bindings
+			// and fence the removed local terminals.
+			removedSSH = h.owner.retireRemovedSSHBindingsLocked(effect.removedPanes, nil)
+			for _, pane := range effect.removedPanes {
+				if pane.Kind != "terminal" {
+					continue
+				}
+				if t := h.owner.close(pane.ID); t != nil {
+					closed = append(closed, t)
+				}
+			}
+		}
+		return nil
 	})
 	if err != nil {
-		return reply, h.currentRevision(), sessionCommandFailureCode(err)
+		return nil, 0, h.currentRevision(), err
 	}
-	reply.CommandID = request.CommandID
 	if effect.writesNothing() {
-		reply.Sequence, hostCursor = h.sessionCounter, h.currentRevision()
-		if effect != nil {
-			reply.Created = effect.created
-		}
-	} else {
-		var batch sessionBatch
-		batch, hostCursor = h.recordSessionBatch(token, effect.upserts, effect.deletes)
-		reply.Sequence, reply.Created = batch.Sequence, effect.created
+		return effect, h.sessionCounter, h.currentRevision(), nil
 	}
-	h.sessionReceipts.store(request.CommandID, sessionReceipt{fingerprint, reply})
-	return reply, hostCursor, ""
+	if readsTerminals && h.owner != nil {
+		h.releaseRemovedTerminals(removedSSH, closed)
+	}
+	if slices.ContainsFunc(effect.deletes, func(key sessionRowKey) bool { return key.Table == sessionTableWorkspaceTabs }) {
+		h.pruneComposerTabs(remainingTabs)
+	}
+	batch, hostCursor := h.recordSessionBatch(token, effect.upserts, effect.deletes)
+	return effect, batch.Sequence, hostCursor, nil
+}
+
+// writeSession is a write the server starts itself. It takes sessionMu and has
+// no commandId and no receipt: a second attempt finds its row gone and does
+// nothing. The code is empty on success.
+func (h *hostServices) writeSession(ctx context.Context, readsTerminals bool,
+	run func(tx *sql.Tx, now time.Time) (*sessionEffect, error)) (*sessionEffect, string) {
+	h.sessionMu.Lock()
+	defer h.sessionMu.Unlock()
+	effect, _, _, err := h.commitSession(ctx, readsTerminals, run)
+	if err != nil {
+		return nil, sessionCommandFailureCode(err)
+	}
+	return effect, ""
 }
 
 // runPrepare runs prepare under the prepare budget. It stops waiting at the

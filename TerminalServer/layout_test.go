@@ -742,3 +742,43 @@ func TestLayoutOperations(t *testing.T) {
 		})
 	})
 }
+
+func TestLayoutReplacePane(t *testing.T) {
+	const base = "(H b1 0.5 (V b2 0.3 s1 s2) s3)"
+	runLayoutOpCases(t, []layoutOpCase{
+		{
+			name: "keeps the slot, the index and the selection on the pane",
+			op:   func(s *layoutState) error { return s.replacePane("p2", "n1", layoutTestNow) },
+			want: base + " | s1=p1,n1,p3 s2=p4 s3=p5", touched: []string{"s1"},
+			check: func(t *testing.T, got *layoutState) {
+				slot := got.slot("s1")
+				if sel := slot.SelectedContentID; sel == nil || *sel != "n1" || slot.UpdatedAt != layoutTestNowStamp {
+					t.Fatalf("slot = %+v", slot)
+				}
+			},
+		},
+		{
+			name: "a selection naming another pane survives",
+			op:   func(s *layoutState) error { return s.replacePane("p3", "n1", layoutTestNow) },
+			want: base + " | s1=p1,p2,n1 s2=p4 s3=p5", touched: []string{"s1"},
+			check: func(t *testing.T, got *layoutState) {
+				if sel := got.slot("s1").SelectedContentID; sel == nil || *sel != "p2" {
+					t.Fatalf("selectedContentID = %v", sel)
+				}
+			},
+		},
+		{
+			name: "the only pane of the only slot", from: layoutTestSingleLeaf,
+			op:   func(s *layoutState) error { return s.replacePane("p1", "n1", layoutTestNow) },
+			want: "s1 | s1=n1", touched: []string{"s1"},
+		},
+		{
+			name: "unknown pane", err: errLayoutPaneNotFound,
+			op: func(s *layoutState) error { return s.replacePane("ghost", "n1", layoutTestNow) },
+		},
+		{
+			name: "new id already in the layout", err: errLayoutPaneExists,
+			op: func(s *layoutState) error { return s.replacePane("p2", "p5", layoutTestNow) },
+		},
+	})
+}

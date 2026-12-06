@@ -18,7 +18,6 @@ struct RuntimeLaunchPersistenceAssembly {
   let terminalMetadataCoordinator: TerminalMetadataCoordinator
   let postDispatchObserver: ActionPostDispatchObserver?
   let workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver?
-  let terminalExitRouter: TerminalExitRouter
   let actionObservationSuppressor: ActionObservationSuppressor
 }
 
@@ -133,10 +132,7 @@ enum RuntimePersistenceComposition {
       bindSSHProcessProjection(bindingInputs)
       let terminalMetadataCoordinator = makeMetadataBinding(bindingInputs)
       let observers = makePersistenceObservers(bindingInputs)
-      let terminalExitRouter = makeTerminalExitRouter(
-        bindingInputs,
-        workspaceTabMutationObserver: observers.workspaceTabMutationObserver
-      )
+      bindTerminalProcessExit(bindingInputs)
       let coordinator = dependencies.coordinator
       let actionObservationSuppressor: ActionObservationSuppressor = { request, perform in
         coordinator.withActionMediatedObservationSuppression(
@@ -153,7 +149,6 @@ enum RuntimePersistenceComposition {
         terminalMetadataCoordinator: terminalMetadataCoordinator,
         postDispatchObserver: observers.postDispatchObserver,
         workspaceTabMutationObserver: observers.workspaceTabMutationObserver,
-        terminalExitRouter: terminalExitRouter,
         actionObservationSuppressor: actionObservationSuppressor
       )
     }

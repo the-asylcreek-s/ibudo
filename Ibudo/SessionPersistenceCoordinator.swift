@@ -88,8 +88,6 @@ struct SessionPersistenceWriteSnapshot {
 final class SessionPersistenceCoordinator {
   @TaskLocal private static var replayRequest: ActionRequest?
   @TaskLocal static var selectCreatedTabOnReplay = true
-  private var terminalExit: (retry: ServerSessionPersistence.Retry?, activity: TerminalExitActivity)?
-  @TaskLocal static var replayingTerminalExit = false
   var onLayoutRetryRefused: ((String) -> Void)?
 
   static var isReplayingAction: Bool { replayRequest != nil }
@@ -613,38 +611,6 @@ final class SessionPersistenceCoordinator {
     return perform()
   }
 
-  func performReplayableTerminalExit(
-    _ paneID: PaneContentID, kind: PaneKind = .terminal,
-    isCurrent: @escaping () -> Bool = { true }, perform: @escaping () -> Void
-  ) {
-    guard isCurrent() else { return }
-    guard let serverSessionPersistence else {
-      perform()
-      return
-    }
-    let activity = TerminalExitActivity()
-    let retry = serverSessionPersistence.terminalExitRetry(
-      paneID, kind: kind, isCurrent: isCurrent, activity: activity
-    ) { [weak self] in
-      guard let self else { throw CancellationError() }
-      return try Self.$replayingTerminalExit.withValue(true) {
-        activity.capture(perform)
-        guard let snapshot = captureSnapshot(reason: "terminal.process_exit") else {
-          throw CancellationError()
-        }
-        return snapshot
-      }
-    }
-    let previousExit = terminalExit
-    terminalExit = (serverSessionPersistence.canReplayActions ? retry : nil, activity)
-    defer { terminalExit = previousExit }
-    activity.capture(perform)
-  }
-
-  func serverReportedTerminalDirectory(_ paneID: PaneContentID) -> String? {
-    serverSessionPersistence?.terminalMetadata[paneID.rawValue]?.cwd
-  }
-
   func recordWorkspaceTabStoreMutation(_ notification: WorkspaceTabStoreMutationNotification) {
     guard case .succeeded(let receipt) = notification.result else {
       return
@@ -655,11 +621,7 @@ final class SessionPersistenceCoordinator {
     for id in notification.removedTerminalPaneIDs {
       serverSessionPersistence?.recordOrdinaryRemoval(id)
     }
-    guard !Self.replayingTerminalExit else { return }
-    switch writeDurableReplacement(
-      reason: notification.workspaceTabAction.id.rawValue, retry: terminalExit?.retry,
-      complete: terminalExit?.activity.complete
-    ) {
+    switch writeDurableReplacement(reason: notification.workspaceTabAction.id.rawValue) {
     case .wroteReplacement:
       cancelPendingDebouncedWrite(supersededBy: notification.workspaceTabAction.id.rawValue)
     case .skippedNonBaseSnapshot, .skipped:
@@ -672,7 +634,7 @@ final class SessionPersistenceCoordinator {
   }
 
   private func shouldWriteOrTraceSkip(reason: String) -> Bool {
-    guard !layoutUnsaved, terminalExit == nil, !Self.replayingTerminalExit else { return false }
+    guard !layoutUnsaved else { return false }
     if applyingRestore {
       traceSkip(reason: reason, diagnosticCode: "restore_applying")
       return false
@@ -690,8 +652,7 @@ final class SessionPersistenceCoordinator {
 
   @discardableResult
   private func writeDurableReplacement(
-    reason: String, retry: ServerSessionPersistence.Retry? = nil,
-    complete: (@MainActor (Result<Void, Error>) -> Void)? = nil
+    reason: String, retry: ServerSessionPersistence.Retry? = nil
   ) -> DurableReplacementWriteResult {
     guard !layoutUnsaved else { return .skipped }
     guard !applyingRestore else {
@@ -711,7 +672,7 @@ final class SessionPersistenceCoordinator {
     {
       return .skipped
     }
-    guard write(reason: reason, snapshot: rowSnapshot, retry: retry, complete: complete) else {
+    guard write(reason: reason, snapshot: rowSnapshot, retry: retry) else {
       return .skipped
     }
     finishStartupPreservation()
