@@ -574,8 +574,7 @@ extension ForwardedFilesOwnershipTests {
       .mutation("first"), .mutation("second"),
     ])
     let (viewer, graph) = try await makeRuntime(owner: owner)
-    let server = BrowserPaneServer(store: { graph.workspaceStore })
-    graph.sessionWriter.sessionCommands = server.commands
+    let server = graph.standInPaneCreateServer()
     let store = graph.workspaceStore.selectedTabStore
     let source = try XCTUnwrap(store.selectedTab?.focusState.selectedPaneContentID)
     // Local control and routed keys decide the same way the palette does.
@@ -597,7 +596,7 @@ extension ForwardedFilesOwnershipTests {
     await palette.waitForPendingDispatchForTesting()
 
     XCTAssertNil(palette.feedback)
-    XCTAssertEqual(server.received.map(\.sourcePaneID), [source.rawValue, source.rawValue])
+    XCTAssertEqual(server.browserReceived.map(\.sourcePaneID), [source.rawValue, source.rawValue])
     let pane = try XCTUnwrap(store.selectedTab?.paneContents.first { $0.kind == .browser })
     XCTAssertEqual(store.selectedTab?.focusState.selectedPaneContentID, pane.id)
   }
@@ -605,7 +604,7 @@ extension ForwardedFilesOwnershipTests {
   func testLocalPaletteOpensABrowserPaneThroughTheServer() async throws {
     let (viewer, _) = try await makeRuntime()
     viewer.remoteServers.activateLocal()
-    let server = viewer.browserPaneServer
+    let server = viewer.paneCreateServer
     let source = try XCTUnwrap(
       viewer.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
 
@@ -622,7 +621,7 @@ extension ForwardedFilesOwnershipTests {
     await palette.waitForPendingDispatchForTesting()
 
     XCTAssertNil(palette.feedback)
-    XCTAssertEqual(server.received.map(\.sourcePaneID), [source.rawValue, source.rawValue])
+    XCTAssertEqual(server.browserReceived.map(\.sourcePaneID), [source.rawValue, source.rawValue])
     let pane = try XCTUnwrap(viewer.browserPanes().first)
     XCTAssertEqual(viewer.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, pane.id)
   }
