@@ -12,7 +12,7 @@ import os
 
 /// Feeds `ServerSessionEvent`s to the observer through one source per `makeSource` call.
 @MainActor
-private final class StreamSources {
+final class StreamSources {
   typealias Continuation = AsyncThrowingStream<ServerSessionEvent, Error>.Continuation
   private(set) var continuations: [Continuation] = []
   private let stopCount = OSAllocatedUnfairLock(initialState: 0)
@@ -28,6 +28,78 @@ private final class StreamSources {
         stopCount.withLock { $0 += 1 }
         continuation.finish()
       })
+  }
+}
+
+/// The peer's side of a stream: a store standing in for the peer, and the events it sends.
+enum StreamFixtures {
+  static let lineage = ServerSessionService.Lineage(databaseGeneration: "fixture-db", resetCounter: 0)
+
+  @MainActor
+  static func peerStore(from rows: SessionRowSnapshot) throws -> WorkspaceStore {
+    let plan = try SessionRestorePlanner(defaultTerminalCWD: "/repo")
+      .plan(from: rows, restoreOnStartup: .lastSession)
+    return WorkspaceStore(
+      restoredWorkspaces: try XCTUnwrap(AppShellRestorer.restoredWorkspaceRecords(from: plan)),
+      selectedWorkspaceID: "base")
+  }
+
+  @MainActor
+  static func rows(of peer: WorkspaceStore, now: Date) throws -> SessionRowSnapshot {
+    try SessionSnapshotProjection().snapshot(
+      from: peer, selectedWindowID: SessionRestoreFixture.windowID, now: now)
+  }
+
+  @MainActor
+  @discardableResult
+  static func split(_ peer: WorkspaceStore, tab: WorkspaceTabID = "tab-a") throws -> PaneContentID {
+    guard case .created(let pane) = peer.selectedTabStore.createLocalTerminalPane(in: tab) else {
+      XCTFail("Could not add a peer pane")
+      throw CancellationError()
+    }
+    return pane
+  }
+
+  static func snapshot(
+    identity: ServerIdentity, rows: SessionRowSnapshot, sequence: UInt64, revision: String,
+    cause: String = "subscribe", lineage: ServerSessionService.Lineage = lineage,
+    resetTerminals: [String] = []
+  ) -> ServerSessionEvent {
+    .snapshot(
+      ServerSessionEvent.Snapshot(
+        identity: identity, cause: cause, sequence: sequence, sessionRevision: revision,
+        lineage: lineage, rows: ServerSessionSnapshot(rows: rows),
+        resetTerminals: resetTerminals, terminalMetadata: [:]))
+  }
+
+  /// The rows that differ between two snapshots, as one server batch.
+  static func batch(
+    _ sequence: UInt64, _ revision: String, from old: SessionRowSnapshot, to new: SessionRowSnapshot
+  ) -> ServerSessionEvent.Batch {
+    let stamp = Date.distantPast
+    func changed<Row: Equatable>(_ new: [Row], _ old: [Row], _ stamped: (Row) -> Row) -> [Row] {
+      new.filter { row in !old.contains { stamped($0) == stamped(row) } }
+    }
+    func gone<Row>(_ old: [Row], _ new: [Row], _ id: (Row) -> String) -> [String] {
+      let kept = Set(new.map(id))
+      return old.map(id).filter { !kept.contains($0) }
+    }
+    let upserts = ServerSessionSnapshot(
+      rows: SessionRowSnapshot(
+        windows: [],
+        workspaces: changed(new.workspaces, old.workspaces) { $0.withUpdatedAt(stamp) },
+        workspaceTabs: changed(new.workspaceTabs, old.workspaceTabs) { $0.withUpdatedAt(stamp) },
+        paneTabs: changed(new.paneTabs, old.paneTabs) { $0.withUpdatedAt(stamp) },
+        layoutSnapshots: changed(new.layoutSnapshots, old.layoutSnapshots) {
+          $0.withUpdatedAt(stamp)
+        }, updatedAt: new.updatedAt))
+    typealias Delete = ServerSessionEvent.Delete
+    let deletes =
+      gone(old.workspaceTabs, new.workspaceTabs, { $0.id }).map {
+        Delete(table: .workspaceTabs, id: $0)
+      } + gone(old.paneTabs, new.paneTabs, { $0.id }).map { Delete(table: .paneTabs, id: $0) }
+    return ServerSessionEvent.Batch(
+      sequence: sequence, sessionRevision: revision, upserts: upserts, deletes: deletes)
   }
 }
 
@@ -49,7 +121,7 @@ private final class StreamHarness {
   let sources: StreamSources
   private let root: URL
   private(set) var reloads: [Error] = []
-  let lineage = ServerSessionService.Lineage(databaseGeneration: "fixture-db", resetCounter: 0)
+  let lineage = StreamFixtures.lineage
 
   init(mode: Mode = .owner, advertisesStream: Bool = true) async throws {
     let rows = try liveLayoutRows()
@@ -145,11 +217,9 @@ private final class StreamHarness {
     source: Int? = nil
   ) {
     send(
-      .snapshot(
-        ServerSessionEvent.Snapshot(
-          identity: transport.identity, cause: cause, sequence: sequence, sessionRevision: revision,
-          lineage: lineage ?? self.lineage, rows: ServerSessionSnapshot(rows: snapshot),
-          resetTerminals: resetTerminals, terminalMetadata: [:])),
+      StreamFixtures.snapshot(
+        identity: transport.identity, rows: snapshot, sequence: sequence, revision: revision,
+        cause: cause, lineage: lineage ?? self.lineage, resetTerminals: resetTerminals),
       source: source)
   }
 
@@ -158,56 +228,22 @@ private final class StreamHarness {
   }
 
   /// A store restored from the rows the app holds, standing in for the peer that makes a change.
-  func peerStore() throws -> WorkspaceStore {
-    let plan = try SessionRestorePlanner(defaultTerminalCWD: "/repo")
-      .plan(from: rows, restoreOnStartup: .lastSession)
-    return WorkspaceStore(
-      restoredWorkspaces: try XCTUnwrap(AppShellRestorer.restoredWorkspaceRecords(from: plan)),
-      selectedWorkspaceID: "base")
-  }
+  func peerStore() throws -> WorkspaceStore { try StreamFixtures.peerStore(from: rows) }
 
   func rows(of peer: WorkspaceStore) throws -> SessionRowSnapshot {
-    try SessionSnapshotProjection().snapshot(
-      from: peer, selectedWindowID: SessionRestoreFixture.windowID, now: rows.updatedAt)
+    try StreamFixtures.rows(of: peer, now: rows.updatedAt)
   }
 
   @discardableResult
   func split(_ peer: WorkspaceStore, tab: WorkspaceTabID = "tab-a") throws -> PaneContentID {
-    guard case .created(let pane) = peer.selectedTabStore.createLocalTerminalPane(in: tab) else {
-      XCTFail("Could not add a peer pane")
-      throw CancellationError()
-    }
-    return pane
+    try StreamFixtures.split(peer, tab: tab)
   }
 
   /// The rows that differ between two snapshots, as one server batch.
   func batch(
     _ sequence: UInt64, _ revision: String, from old: SessionRowSnapshot, to new: SessionRowSnapshot
   ) -> ServerSessionEvent.Batch {
-    let stamp = Date.distantPast
-    func changed<Row: Equatable>(_ new: [Row], _ old: [Row], _ stamped: (Row) -> Row) -> [Row] {
-      new.filter { row in !old.contains { stamped($0) == stamped(row) } }
-    }
-    func gone<Row>(_ old: [Row], _ new: [Row], _ id: (Row) -> String) -> [String] {
-      let kept = Set(new.map(id))
-      return old.map(id).filter { !kept.contains($0) }
-    }
-    let upserts = ServerSessionSnapshot(
-      rows: SessionRowSnapshot(
-        windows: [],
-        workspaces: changed(new.workspaces, old.workspaces) { $0.withUpdatedAt(stamp) },
-        workspaceTabs: changed(new.workspaceTabs, old.workspaceTabs) { $0.withUpdatedAt(stamp) },
-        paneTabs: changed(new.paneTabs, old.paneTabs) { $0.withUpdatedAt(stamp) },
-        layoutSnapshots: changed(new.layoutSnapshots, old.layoutSnapshots) {
-          $0.withUpdatedAt(stamp)
-        }, updatedAt: new.updatedAt))
-    typealias Delete = ServerSessionEvent.Delete
-    let deletes =
-      gone(old.workspaceTabs, new.workspaceTabs, { $0.id }).map {
-        Delete(table: .workspaceTabs, id: $0)
-      } + gone(old.paneTabs, new.paneTabs, { $0.id }).map { Delete(table: .paneTabs, id: $0) }
-    return ServerSessionEvent.Batch(
-      sequence: sequence, sessionRevision: revision, upserts: upserts, deletes: deletes)
+    StreamFixtures.batch(sequence, revision, from: old, to: new)
   }
 
   /// One local edit saved through `replace`, answered with `revision`.
