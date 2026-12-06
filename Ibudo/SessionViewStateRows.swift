@@ -369,7 +369,10 @@ enum SessionViewStateRows {
           {
             browser["currentURL"] = view.url.absoluteString
           }
-          if let browserURLs { browser["currentURL"] = browserURLs[PaneContentID(row.id)] }
+          if let browserURLs {
+            browser["currentURL"] = browserURLs[PaneContentID(row.id)]
+            browser["droppedCurrentURL"] = false
+          }
           json["browserContext"] = browser
         }
         // Rows saved before IBD-361 keep the old key until the next capture rewrites them.
