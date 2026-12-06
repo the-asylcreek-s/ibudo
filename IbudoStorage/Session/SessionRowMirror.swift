@@ -71,6 +71,7 @@ public enum SessionSnapshotReason: Equatable, Sendable {
   case emptyWorkspace(String)
   case baseWorkspaceMissing
   case undecodableTab(String)
+  case undecodableWorkspace(String)
 }
 
 public struct RemovedTab: Equatable, Sendable {
@@ -182,7 +183,12 @@ public struct SessionRowMirror: Equatable, Sendable {
 
   fileprivate static let baseID = "base"
 
-  fileprivate static func normalized(_ workspaceID: String) -> String {
+  public func workspaceRow(_ workspaceID: String) -> SessionWorkspaceRow? {
+    workspaces.values.first { Self.normalized($0.id) == Self.normalized(workspaceID) }
+  }
+
+  /// A legacy `"default"` workspace id reads as `"base"`.
+  public static func normalized(_ workspaceID: String) -> String {
     workspaceID == "default" ? baseID : workspaceID
   }
 
@@ -206,7 +212,9 @@ public struct SessionRowMirror: Equatable, Sendable {
       windows[key.id] = nil
     case .workspaces:
       workspaces[key.id] = nil
-      let children = tabs.values.filter { Self.normalized($0.workspaceID) == Self.normalized(key.id) }
+      let children = tabs.values.filter {
+        Self.normalized($0.workspaceID) == Self.normalized(key.id)
+      }
       for tab in children { remove(SessionRowKey(table: .workspaceTabs, id: tab.id)) }
     case .workspaceTabs:
       tabs[key.id] = nil

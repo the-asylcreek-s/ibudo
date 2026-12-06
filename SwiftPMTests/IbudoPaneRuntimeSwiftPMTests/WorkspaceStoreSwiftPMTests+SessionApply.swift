@@ -17,7 +17,8 @@ private func terminal(_ id: PaneContentID) -> PaneContentRecord {
 private func preview(_ id: PaneContentID) throws -> PaneContentRecord {
   PaneContentRecord(
     id: id, displayIndex: 1, kind: .filePreview,
-    filePreviewContext: FilePreviewPaneContext(location: try LocalFileLocation(path: "/repo/a.txt")),
+    filePreviewContext: FilePreviewPaneContext(
+      location: try LocalFileLocation(path: "/repo/a.txt")),
     fallbackTitle: "a.txt")
 }
 
@@ -69,7 +70,8 @@ private func layoutTab(
 
 @MainActor
 private func store(
-  _ tabs: [WorkspaceTabRecord], selectedTab: WorkspaceTabID, selectedWorkspace: WorkspaceID = "base",
+  _ tabs: [WorkspaceTabRecord], selectedTab: WorkspaceTabID,
+  selectedWorkspace: WorkspaceID = "base",
   extra: [RestoredWorkspaceRecord] = []
 ) -> WorkspaceStore {
   WorkspaceStore(
@@ -166,7 +168,9 @@ extension WorkspaceStoreSwiftPMTests {
     #expect(installed.focusState == previous.focusState)
     #expect(installed.composerState.draft == "draft")
     #expect(installed.paneContents[2].filePreviewContext?.scroll.line == 7)
-    #expect(installed.paneContents[2].filePreviewContext?.selection == FilePreviewSelection(start: 1, end: 4))
+    #expect(
+      installed.paneContents[2].filePreviewContext?.selection
+        == FilePreviewSelection(start: 1, end: 4))
     #expect(installed.paneContents[3].diffContext?.selectedFile == "a.swift")
     #expect(installed.paneContents[3].diffContext?.fileRailState.filterText == "x")
     #expect(installed.paneContents[4].browserContext?.isLoading == true)
@@ -176,7 +180,9 @@ extension WorkspaceStoreSwiftPMTests {
   @Test func installFallsBackFocusWhenFocusedPaneRemoved() {
     var previous = layoutTab(
       "tab-1",
-      slots: [("slot-1", [terminal("pane-1")], "pane-1"), ("slot-2", [terminal("pane-2")], "pane-2")],
+      slots: [
+        ("slot-1", [terminal("pane-1")], "pane-1"), ("slot-2", [terminal("pane-2")], "pane-2"),
+      ],
       focus: "pane-2", selectedSlot: "slot-2")
     previous.focusState.focusHistory = ["pane-2", "pane-1"]
     let store = store([previous], selectedTab: "tab-1")
@@ -194,9 +200,12 @@ extension WorkspaceStoreSwiftPMTests {
 
   @Test func removeTabMovesSelectionAndRefusesLast() {
     func tab(_ name: String) -> WorkspaceTabRecord {
-      restoredTab(tabID: WorkspaceTabID("tab-\(name)"), paneID: PaneContentID("pane-\(name)"), slotID: PaneSlotID("slot-\(name)"), now: applyNow)
+      restoredTab(
+        tabID: WorkspaceTabID("tab-\(name)"), paneID: PaneContentID("pane-\(name)"),
+        slotID: PaneSlotID("slot-\(name)"), now: applyNow)
     }
-    let tabStore = store([tab("a"), tab("b"), tab("c")], selectedTab: "tab-b").workspaces[0].tabStore
+    let tabStore = store([tab("a"), tab("b"), tab("c")], selectedTab: "tab-b").workspaces[0]
+      .tabStore
 
     #expect(tabStore.removeSessionTab("tab-b"))
     #expect(tabStore.selectedTabID == "tab-a")
@@ -210,9 +219,12 @@ extension WorkspaceStoreSwiftPMTests {
 
   @Test func orderTabsReindexesAndKeepsSelection() {
     func tab(_ name: String) -> WorkspaceTabRecord {
-      restoredTab(tabID: WorkspaceTabID("tab-\(name)"), paneID: PaneContentID("pane-\(name)"), slotID: PaneSlotID("slot-\(name)"), now: applyNow)
+      restoredTab(
+        tabID: WorkspaceTabID("tab-\(name)"), paneID: PaneContentID("pane-\(name)"),
+        slotID: PaneSlotID("slot-\(name)"), now: applyNow)
     }
-    let tabStore = store([tab("a"), tab("b"), tab("c")], selectedTab: "tab-b").workspaces[0].tabStore
+    let tabStore = store([tab("a"), tab("b"), tab("c")], selectedTab: "tab-b").workspaces[0]
+      .tabStore
 
     tabStore.orderSessionTabs(["tab-c", "tab-a"])
 

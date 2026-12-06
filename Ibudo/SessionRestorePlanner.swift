@@ -620,6 +620,30 @@ struct SessionRestorePlanner {
   }
 }
 
+struct PlannedSessionTab {
+  let record: WorkspaceTabRecord
+  let warnings: [SessionRestoreWarning]
+  let authoritativePaneIDs: Set<PaneContentID>
+}
+
+extension SessionRestorePlanner {
+  /// Plans one tab from its rows, as `plan` would inside a whole session: view state is stripped
+  /// and panes or layout the rows cannot supply are recovered with a warning. Nil when the tab
+  /// row itself does not decode.
+  func planTab(_ rows: SessionTabRows, displayIndex: Int) throws -> PlannedSessionTab? {
+    let decoded = rowDecoder.decodeRows(try SessionViewStateRows.stripped(rows.snapshot))
+    guard let tab = decoded.tabs.first else { return nil }
+    var warnings = decoded.warnings
+    let record = buildTab(
+      tab, displayIndex: displayIndex,
+      panes: decoded.panes.compactMap(restoredPane).filter { $0.workspaceTabID == tab.id },
+      layouts: decoded.layouts, warnings: &warnings)
+    return PlannedSessionTab(
+      record: record, warnings: warnings,
+      authoritativePaneIDs: Set(rows.panes.map { PaneContentID($0.id) }))
+  }
+}
+
 private enum RestoredPaneSource {
   case restored
   case recovered

@@ -189,7 +189,8 @@ public struct SessionPaneDelta: Equatable, Sendable {
     before: [SessionPane], after: [SessionPane], authoritative: Set<PaneContentID>
   ) -> Self {
     func kinds(_ panes: [SessionPane]) -> [PaneContentID: PaneKind] {
-      Dictionary(panes.map { ($0.content.id, $0.content.kind) }, uniquingKeysWith: { first, _ in first })
+      Dictionary(
+        panes.map { ($0.content.id, $0.content.kind) }, uniquingKeysWith: { first, _ in first })
     }
     let oldKinds = kinds(before)
     let newKinds = kinds(after)

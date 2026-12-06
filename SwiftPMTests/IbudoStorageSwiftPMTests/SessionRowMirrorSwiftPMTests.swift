@@ -7,7 +7,8 @@ import Testing
 struct SessionRowMirrorSwiftPMTests {
   private let stamp = Date(timeIntervalSince1970: 1)
 
-  private func workspace(_ id: String, position: Int = 1, name: String = "") -> SessionWorkspaceRow {
+  private func workspace(_ id: String, position: Int = 1, name: String = "") -> SessionWorkspaceRow
+  {
     SessionWorkspaceRow(
       id: id, windowID: "w", position: position, payload: "ws-\(id)-\(name)", updatedAt: stamp)
   }

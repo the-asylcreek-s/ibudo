@@ -804,6 +804,7 @@ targets:
           - WorkspaceTabWindowActionBridgeTests.swift
           - IbudoAppDispatchSupportSessionPersistenceTests.swift
       - Ibudo/RuntimeComposition/RuntimePersistenceReconciliationPolicy.swift
+      - Ibudo/RuntimeComposition/SessionBatchApplier.swift
       - Ibudo/SessionPayloads.swift
       - Ibudo/SessionSnapshotProjection.swift
       - Ibudo/SessionRestorePlan.swift

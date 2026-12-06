@@ -32,7 +32,8 @@ extension WorkspaceTabStore {
     pruneSessionBookkeeping()
     nextPaneSlotIndex = max(
       nextPaneSlotIndex,
-      Self.nextNumericSuffix(after: record.layoutState.slotRecords.map(\.id.rawValue), prefix: "slot-")
+      Self.nextNumericSuffix(
+        after: record.layoutState.slotRecords.map(\.id.rawValue), prefix: "slot-")
     )
     return true
   }
@@ -80,7 +81,9 @@ extension WorkspaceTabStore {
 
   private func pruneSessionBookkeeping() {
     let sshIDs = Set(tabs.flatMap(\.paneContents).filter { $0.kind == .sshTerminal }.map(\.id))
-    sshRemoteCapabilityGenerations = sshRemoteCapabilityGenerations.filter { sshIDs.contains($0.key) }
+    sshRemoteCapabilityGenerations = sshRemoteCapabilityGenerations.filter {
+      sshIDs.contains($0.key)
+    }
   }
 }
 
