@@ -1,7 +1,6 @@
 import IbudoCore
 import IbudoServices
 import IbudoStorage
-import os
 
 /// Lets tests feed `ServerSessionEvent`s without a socket.
 struct SessionEventSource {
@@ -48,8 +47,7 @@ struct SessionStreamBinding {
   }
 }
 
-/// Follows the server's session stream in place of polling `changes.wait` and rereading the
-/// whole session. Persistence owns the settle window and what a batch changes.
+/// Follows the server's session stream. Persistence owns reconciliation and what a batch changes.
 @MainActor
 enum SessionStreamObserver {
   static func start(
@@ -59,10 +57,10 @@ enum SessionStreamObserver {
     isCurrent: @escaping @MainActor () -> Bool,
     applyMetadata: @escaping @MainActor ([String: ServerSessionService.TerminalMetadata]) -> Void,
     install: @escaping @MainActor (SessionRowSnapshot) throws -> Void,
-    reload: (@MainActor (Error) -> Void)?,
-    fallback: @escaping @MainActor () -> Task<Void, Never>
+    reload: (@MainActor (Error) -> Void)?
   ) -> Task<Void, Never> {
     Task { @MainActor [weak persistence, weak coordinator] in
+      guard !Task.isCancelled, isCurrent() else { return }
       var source = binding.makeSource() {
         didSet { persistence?.sessionCommands = source.commands }
       }
@@ -75,7 +73,7 @@ enum SessionStreamObserver {
       var identity = initialIdentity
       var lineage = initialLineage
 
-      // A layout that cannot be followed ends the observation like the polling observer does.
+      // A layout that cannot be followed: the viewer reloads it, the owner stops following.
       @MainActor func end(with error: Error) {
         if let reload {
           reload(error)
@@ -105,16 +103,16 @@ enum SessionStreamObserver {
                   throw ServerSessionService.ForwardedLayoutError.ownerResetPending
                 }
                 persistence.recordTerminalMetadata(snapshot.terminalMetadata)
-                try await persistence.reconcileStreamedSnapshot(
+                try persistence.reconcileStreamedSnapshot(
                   snapshot, binding: binding, coordinator: coordinator, isCurrent: isCurrent,
                   install: install)
                 identity = snapshot.identity
                 lineage = snapshot.lineage
                 applyMetadata(snapshot.terminalMetadata)
               case .batch(let batch):
-                let step = try await persistence.reconcileStreamedBatch(
+                let step = try persistence.reconcileStreamedBatch(
                   batch, binding: binding, coordinator: coordinator, isCurrent: isCurrent,
-                  applyMetadata: applyMetadata, install: install)
+                  applyMetadata: applyMetadata)
                 restart = step == .restart
                 // The server leaves the reveal off batches it replays after a reconnect.
                 if step == .proceed, isCurrent(), let reveal = batch.reveal {
@@ -134,14 +132,7 @@ enum SessionStreamObserver {
           return
         } catch {
           guard !Task.isCancelled, isCurrent() else { return }
-          if case ServerServiceError.staleIdentity = error {
-            end(with: error)
-          } else {
-            // A refusal that repeats (an oversize snapshot, a version mismatch) would loop a reload.
-            Logger(subsystem: "com.ibudo.app", category: "SessionStream")
-              .warning("The session stream ended: \(String(describing: error), privacy: .private)")
-            _ = fallback()
-          }
+          end(with: error)
           return
         }
         guard restart else { return }

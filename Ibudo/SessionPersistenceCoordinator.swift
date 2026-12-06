@@ -386,12 +386,7 @@ final class SessionPersistenceCoordinator {
     return try perform()
   }
 
-  func seedStartupServerBaseline() {
-    guard let serverSessionPersistence, serverSessionPersistence.comparesSharedLayout,
-      let snapshot = captureSnapshot(reason: "startup_baseline")
-    else { return }
-    serverSessionPersistence.seedSharedBaseline(snapshot)
-  }
+  func seedStartupServerBaseline() {}
 
   func finishStartupPreservation() {
     preservingStartupRows = false
@@ -418,9 +413,6 @@ final class SessionPersistenceCoordinator {
     do {
       guard let serverSessionPersistence else { throw ServerServiceError.unsupported }
       try await serverSessionPersistence.reset()
-      if let snapshot = captureSnapshot(reason: "reset_baseline") {
-        serverSessionPersistence.seedSharedBaseline(snapshot)
-      }
       recordResetSuccess()
     } catch {
       recordResetFailure(error)
@@ -484,9 +476,6 @@ final class SessionPersistenceCoordinator {
     guard notification.persistsSession || isDurableSessionAction(receipt.actionID) else {
       return
     }
-    for id in notification.removedTerminalPaneIDs {
-      serverSessionPersistence?.recordOrdinaryRemoval(id)
-    }
     if serverSessionPersistence != nil {
       markViewStateDirty()
       if notification.removedTerminalPaneIDs.isEmpty,
@@ -538,11 +527,6 @@ final class SessionPersistenceCoordinator {
       return .skippedNonBaseSnapshot
     }
     guard let rowSnapshot = captureSnapshot(reason: reason, from: snapshot) else {
-      return .skipped
-    }
-    if (preservingStartupRows || suppressingGenericWritesAfterReset),
-      serverSessionPersistence?.matchesSharedBaseline(rowSnapshot) == true
-    {
       return .skipped
     }
     guard write(reason: reason, snapshot: rowSnapshot) else {
@@ -625,16 +609,10 @@ final class SessionPersistenceCoordinator {
     complete: (@MainActor (Result<Void, Error>) -> Void)? = nil
   ) -> Bool {
     let startedAt = Date()
-    if let serverSessionPersistence {
-      return serverSessionPersistence.enqueue(snapshot) { [weak self] result in
-        switch result {
-        case .success:
-          self?.traceWriteSuccess(reason: reason, snapshot: snapshot, startedAt: startedAt)
-        case .failure:
-          self?.traceWriteFailure(reason: reason, startedAt: startedAt)
-        }
-        complete?(result)
-      }
+    if serverSessionPersistence != nil {
+      markViewStateDirty()
+      complete?(.success(()))
+      return true
     }
     guard let sessionStore else { return false }
     do {

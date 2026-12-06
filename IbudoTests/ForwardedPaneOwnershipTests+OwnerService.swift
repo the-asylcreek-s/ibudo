@@ -188,11 +188,11 @@ actor OwnerPaneService: ServerServiceTransport {
   var hasHeldCloseReply: Bool { closeReply != nil }
 
   init(
-    rows: SessionRowSnapshot, pauseCloseReply: Bool = false, liveLayout: Bool = false,
+    rows: SessionRowSnapshot, pauseCloseReply: Bool = false, liveLayout: Bool = true,
     listsProfiles: Bool = false, omittedMethods: Set<String> = [], epoch: String = "remote-epoch",
     readyHelper: Bool = false, serverID: String = "remote-owner",
     copyBytes: Data? = nil, changeDuringCopy: Bool = false, reportsCWD: Bool = false,
-    advertisesActivity: Bool = false, advertisesSessionStream: Bool = false
+    advertisesActivity: Bool = false, advertisesSessionStream: Bool = true
   ) {
     self.advertisesActivity = advertisesActivity
     self.advertisesSessionStream = advertisesSessionStream
@@ -213,9 +213,9 @@ actor OwnerPaneService: ServerServiceTransport {
     self.omittedMethods = omittedMethods
     self.pauseCloseReply = pauseCloseReply
     self.liveLayout = liveLayout
-    let replies =
-      [.layout("initial", ServerSessionSnapshot(rows: rows), resetCounter: liveLayout ? 0 : nil)]
-      + (1...20).map { SessionPersistenceTransport.Reply.mutation("layout-\($0)") }
+    let replies: [SessionPersistenceTransport.Reply] = [
+      .layout("initial", ServerSessionSnapshot(rows: rows), resetCounter: liveLayout ? 0 : nil),
+    ]
     layout = SessionPersistenceTransport(replies: replies, identity: identity)
   }
 
@@ -241,7 +241,7 @@ actor OwnerPaneService: ServerServiceTransport {
     closeReply = nil
   }
 
-  static func info(liveLayout: Bool = false) -> [String: Any] {
+  static func info(liveLayout: Bool = true) -> [String: Any] {
     [
       "hostname": "owner", "home": "/owner", "os": "darwin", "hostDefaults": true,
       "sessionLayoutCleanup": liveLayout,

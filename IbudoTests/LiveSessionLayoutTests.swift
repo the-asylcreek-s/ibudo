@@ -9,79 +9,6 @@ import XCTest
 
 @MainActor
 final class LiveSessionLayoutTests: XCTestCase {
-  func testStartupPaneCanBeDisplacedBeforeTheFirstReplace() async throws {
-    let rows = try liveLayoutRows()
-    let empty = SessionRowSnapshot(
-      windows: [], workspaceTabs: [], paneTabs: [], layoutSnapshots: [], updatedAt: rows.updatedAt)
-    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
-    let fixture = try await Fixture(forwarded: false, adapter: adapter, initialRows: empty)
-    let startup = try XCTUnwrap(adapter.prepareRequests.first?.paneContentID)
-    try await fixture.waitForWaits([1])
-    var terminated: [String] = []
-    fixture.writer.terminateUncommittedTerminal = { terminated.append($0) }
-    await fixture.transport.publishLayout(.layout("peer", .init(rows: rows), resetCounter: 0))
-    try await fixture.waitForWaits([1, 2])
-    XCTAssertNil(fixture.store.workspace(containingPaneContentID: startup))
-    XCTAssertTrue(adapter.destroyedPaneContentIDs.contains(startup))
-    let requests = await fixture.transport.submissions
-    XCTAssertEqual(requests.map(\.method), ["read", "read"])
-    XCTAssertEqual(terminated, [startup.rawValue])
-    try await fixture.stop()
-  }
-
-  func testDroppedNativeCreationTerminatesOnlyItsUncommittedShell() async throws {
-    for forwarded in [false, true] {
-      let fixture = try await Fixture(forwarded: forwarded)
-      try await fixture.waitForWaits([1])
-      var terminated: [String] = []
-      fixture.writer.terminateUncommittedTerminal = { id in terminated.append(id) }
-      let tabs = fixture.store.selectedTabStore
-      guard case .created(let tabID) = tabs.createTab() else { return XCTFail("Could not add tab") }
-      let pane = try XCTUnwrap(tabs.selectedTab?.paneContents.first)
-      let bootstrap = fixture.remote?.graph(for: fixture.transport.identity.serverID)?.terminalBootstrap
-        ?? fixture.viewer.terminalRuntimeBootstrap
-      bootstrap.prepare(pane, in: tabID)
-      await fixture.transport.enqueueReply(.conflict)
-      await fixture.transport.enqueueReply(.layout(
-        "foreign", try renamedLayout(fixture.rows, "Peer edit"), resetCounter: 0))
-      let saved = await fixture.coordinator.writeNowAndWait(reason: "native-split")
-      XCTAssertFalse(saved)
-      XCTAssertEqual(terminated, [pane.id.rawValue])
-      XCTAssertFalse(fixture.store.selectedTabStore.tabs.contains { $0.id == tabID })
-      try await fixture.stop()
-    }
-  }
-
-  func testConflictingAutomaticCaptureIsDroppedAndNextEditSaves() async throws {
-    for forwarded in [false, true] {
-      let fixture = try await Fixture(forwarded: forwarded)
-      try await fixture.waitForWaits([1])
-      await fixture.transport.enqueueReply(.conflict)
-      await fixture.transport.enqueueReply(.layout(
-        "foreign", try renamedLayout(fixture.rows, "Peer's committed edit"), resetCounter: 0))
-      _ = fixture.store.renameWorkspace("feature", name: "Dropped capture")
-      fixture.coordinator.scheduleDebouncedWrite(reason: "terminal.title", delay: 60)
-      fixture.coordinator.flush()
-      try await eventually {
-        let submissions = await fixture.transport.submissions
-        return submissions.count >= 3 || !fixture.writer.acceptsStructuralActions || fixture.writer.failed
-      }
-      try await eventually {
-        fixture.store.workspaces.last?.name == "Peer's committed edit"
-          || !fixture.writer.acceptsStructuralActions || fixture.writer.failed
-      }
-      XCTAssertEqual(fixture.store.workspaces.last?.name, "Peer's committed edit")
-      XCTAssertFalse(fixture.writer.failed)
-      _ = fixture.store.renameWorkspace("feature", name: "Next edit")
-      await fixture.transport.enqueueReply(.mutation("saved"))
-      let saved = await fixture.coordinator.writeNowAndWait(reason: "test-next-edit")
-      XCTAssertTrue(saved)
-      try await fixture.stop()
-      let writes = await fixture.transport.submissions.filter { $0.method == "replace" }
-      XCTAssertEqual(writes.compactMap(\.revision), ["initial", "foreign"])
-    }
-  }
-
   func testConcurrentHostWaitsCancelIndependentlyAndWakeTogether() async throws {
     let transport = SessionPersistenceTransport(replies: [])
     let client = ServerServiceClient(transport: transport)
@@ -117,91 +44,13 @@ final class LiveSessionLayoutTests: XCTestCase {
     await fulfillment(of: [woke], timeout: 5)
   }
 
-  func testResetSupersedesConflictingWriteAndResumesObservation() async throws {
-    let fixture = try await Fixture(forwarded: false)
-    try await fixture.waitForWaits([1])
-    await fixture.transport.pauseNextSubmit(for: "replace")
-    await fixture.transport.enqueueReply(.conflict)
-    try fixture.queueLayoutChange("Conflicting edit")
-    try await eventually { await fixture.transport.submissions.last?.method == "replace" }
-
-    var resetDiscardedPendingCapture = false
-    XCTAssertTrue(fixture.writer.enqueue(fixture.rows) { result in
-      if case .failure(let error) = result, error is CancellationError {
-        resetDiscardedPendingCapture = true
-      }
-    })
-    let empty = SessionRowSnapshot(
-      windows: [], workspaceTabs: [], paneTabs: [], layoutSnapshots: [], updatedAt: fixture.rows.updatedAt)
-    await fixture.transport.enqueueReply(.layout("peer", .init(rows: fixture.rows), resetCounter: 0))
-    await fixture.transport.enqueueReply(.mutation("reset"))
-    let reset = Task { try await fixture.coordinator.resetServerSessionRestore() }
-    try await eventually { resetDiscardedPendingCapture }
-    await fixture.transport.enqueueReply(.layout("reset", .init(rows: empty), resetCounter: 1))
-    await fixture.transport.enqueueReply(.bootstrap)
-    await fixture.transport.enqueueReply(.layout("bootstrapped", .init(rows: fixture.rows), resetCounter: 1))
-    await fixture.transport.resumeFirstSubmit()
-    try await reset.value
-
-    XCTAssertFalse(fixture.writer.failed)
-    guard !fixture.writer.failed else { return }
-    try await fixture.waitForWaits([1, 1])
-    await fixture.transport.enqueueReply(.mutation("saved"))
-    try fixture.queueLayoutChange("Edit after reset")
-    try await eventually { fixture.writer.revision == "saved" }
-    await fixture.transport.publishLayout(.layout(
-      "later", try renamedLayout(fixture.rows, "Peer after reset"), resetCounter: 1))
-    try await eventually { fixture.store.workspaces.last?.name == "Peer after reset" }
-    try await fixture.stop()
-    let writes = await fixture.transport.submissions.filter { $0.method == "replace" }
-    XCTAssertEqual(writes.compactMap(\.revision), ["initial", "bootstrapped"])
-  }
-
-  func testExplicitResetRemainsWritableWhenCommitWakesObserverBeforeReceipt() async throws {
-    let fixture = try await Fixture(forwarded: false)
-    try await fixture.waitForWaits([1])
-    await fixture.transport.enqueueReply(
-      .layout("initial", ServerSessionSnapshot(rows: fixture.rows), resetCounter: 0))
-    await fixture.transport.enqueueReply(.mutation("reset"))
-    await fixture.transport.pauseNextPage(for: "reset")
-    let reset = Task { try await fixture.coordinator.resetServerSessionRestore() }
-    try await eventually { await fixture.transport.pausedPageMethod == "reset" }
-
-    let empty = SessionRowSnapshot(
-      windows: [], workspaceTabs: [], paneTabs: [], layoutSnapshots: [],
-      updatedAt: fixture.rows.updatedAt)
-    await fixture.transport.publishLayout(
-      .layout("reset", ServerSessionSnapshot(rows: empty), resetCounter: 1))
-    try await eventually {
-      if fixture.writer.failed { return true }
-      return await fixture.transport.didCancelWait
-    }
-    await fixture.transport.enqueueReply(.bootstrap)
-    await fixture.transport.enqueueReply(.layout("bootstrapped", .init(rows: fixture.rows), resetCounter: 1))
-    await fixture.transport.resumePage()
-    try await reset.value
-
-    XCTAssertFalse(fixture.writer.failed)
-    try await fixture.waitForWaits([1, 2])
-    await fixture.transport.enqueueReply(.mutation("edited"))
-    try fixture.queueLayoutChange("Edit after reset")
-    try await eventually { await fixture.transport.submissions.last?.method == "replace" }
-    await fixture.transport.publishLayout(.layout(
-      "later", try renamedLayout(fixture.rows, "Peer after reset"), resetCounter: 1))
-    try await eventually { fixture.store.workspaces.last?.name == "Peer after reset" }
-    try await fixture.stop()
-    let writes = await fixture.transport.submissions.filter { $0.method != "read" }
-    XCTAssertEqual(writes.map(\.method), ["reset", "bootstrap", "replace"])
-    XCTAssertEqual(writes.compactMap(\.revision), ["initial", "bootstrapped"])
-  }
-
   func testResetClosesThenAcknowledgesThenBootstraps() async throws {
     let empty = ServerSessionSnapshot(
       windows: [], workspaces: [], workspaceTabs: [], paneTabs: [], layoutSnapshots: [])
     let fresh = try SessionRestoreFixture.bootstrappedRows()
     for bootstrapFails in [false, true] {
       let fixture = try await Fixture(forwarded: false)
-      try await fixture.waitForWaits([1])
+      try await eventually { fixture.sources.count == 1 }
       let keys = try SessionResetTerminalIntent.keys(for: fixture.rows.paneTabs)
       for reply in [
         .layout("initial", .init(rows: fixture.rows), resetCounter: 0), .mutation("reset"),
@@ -229,281 +78,9 @@ final class LiveSessionLayoutTests: XCTestCase {
         XCTAssertEqual(
           fixture.store.selectedTabStore.selectedTab?.focusState.selectedPaneContentID?.rawValue,
           "server-pane")
-        try await fixture.waitForWaits([1, 1])
+        try await eventually { fixture.sources.count == 2 }
       }
       try await fixture.stop()
-    }
-  }
-
-  func testQuitWaitsForCaptureQueuedWhileObserverSettles() async throws {
-    let fixture = try await Fixture(forwarded: true)
-    let first = try renamedLayout(fixture.rows, "First edit")
-    let service = ServerSessionService(
-      client: .init(transport: fixture.transport), identity: fixture.transport.identity)
-    await fixture.transport.enqueueReply(.layout("first", first, resetCounter: 0))
-    let read = try await service.read().value
-    await fixture.transport.pauseNextPage(for: "replace")
-    await fixture.transport.enqueueReply(.mutation("first"))
-    await fixture.transport.enqueueReply(.mutation("last"))
-
-    let quitFinished = expectation(description: "Quit finished and retired the forwarded graph")
-    XCTAssertTrue(fixture.writer.enqueue(first.storageRows) { result in
-      if case .failure(let error) = result { XCTFail("First write failed: \(error)") }
-      // Queue quit from the receipt callback, before the observer can resume from worker.value.
-      Task(priority: .high) {
-        do { try await fixture.stop() }
-        catch { XCTFail("Quit failed: \(error)") }
-        quitFinished.fulfill()
-      }
-    })
-    try await eventually { await fixture.transport.pausedPageMethod == "replace" }
-
-    let settleStarted = expectation(description: "Observation entered reconciliation")
-    let settling = Task {
-      settleStarted.fulfill()
-      return try await fixture.writer.reconcileObservedLayout(
-        read, previousRevision: "initial", isCurrent: { true },
-        install: { _ in XCTFail("Own write should never be installed") })
-    }
-    await fulfillment(of: [settleStarted], timeout: 5)
-    _ = fixture.store.renameWorkspace("feature", name: "Last edit")
-    fixture.coordinator.flushForAppTermination()
-    await fixture.transport.resumePage()
-    await fulfillment(of: [quitFinished], timeout: 5)
-    _ = await settling.result
-
-    let replaces = await fixture.transport.submissions.filter { $0.method == "replace" }
-    XCTAssertEqual(replaces.map(\.revision), ["initial", "first"])
-    let lastRows = try XCTUnwrap(replaces.last?.snapshot).storageRows
-    XCTAssertTrue(lastRows.workspaces.last?.payload.contains("Last edit") == true)
-  }
-
-  func testOwnSaveWakesObserverWithoutInstallingOverNewerViewerEdit() async throws {
-    for forwarded in [false, true] {
-      let fixture = try await Fixture(forwarded: forwarded)
-      try await fixture.waitForWaits([1])
-      await fixture.transport.pauseNextReadPage()
-      await fixture.transport.wakeAfterNextWrite()
-      await fixture.transport.enqueueReply(.mutation("mine"))
-      _ = fixture.store.renameWorkspace("feature", name: "My saved edit")
-      let saved = await fixture.coordinator.writeNowAndWait(reason: "test_edit")
-      XCTAssertTrue(saved)
-      try await eventually { await fixture.transport.readPagePaused }
-      _ = fixture.store.renameWorkspace("feature", name: "My next edit")
-      await fixture.transport.resumeReadPage()
-      try await fixture.waitForWaits([1, 2])
-      XCTAssertEqual(fixture.store.workspaces.last?.name, "My next edit")
-      try await fixture.stop()
-      let submissions = await fixture.transport.submissions
-      XCTAssertEqual(submissions.map(\.method), ["read", "replace", "read"])
-      XCTAssertEqual(submissions.compactMap(\.revision), ["initial"])
-    }
-  }
-
-  func testTimeoutAndTwoForeignCommitsKeepSelectionAndDropOldCapture() async throws {
-    for forwarded in [false, true] {
-      let fixture = try await Fixture(forwarded: forwarded)
-      let workspaceID = fixture.store.selectedWorkspaceID
-      let tabs = fixture.store.selectedTabStore
-      _ = tabs.selectTab("tab-a")
-      _ = tabs.selectPaneContent("pane-b", in: "tab-a")
-      try await fixture.waitForWaits([1])
-      await fixture.transport.finishWait()
-      try await fixture.waitForWaits([1, 1])
-      let domains = await fixture.transport.waitDomains
-      XCTAssertEqual(domains, [["session"], ["session"]])
-      let before = await fixture.transport.submissions
-      XCTAssertEqual(before.map(\.method), ["read"])
-
-      _ = fixture.store.renameWorkspace("feature", name: "Stale pending capture")
-      fixture.coordinator.scheduleDebouncedWrite(reason: "old_geometry", delay: 60)
-      await fixture.transport.pauseNextReadPage()
-      try await fixture.publish("First host edit", revision: "first")
-      try await eventually { await fixture.transport.readPagePaused }
-      try await fixture.publish("Second host edit", revision: "second")
-      await fixture.transport.resumeReadPage()
-      // The first read page envelope already reports cursor 3. Its receipt still belongs to 2.
-      try await fixture.waitForWaits([1, 1, 2, 3])
-      XCTAssertEqual(fixture.store.workspaces.last?.name, "Second host edit")
-      XCTAssertEqual(fixture.store.selectedWorkspaceID, workspaceID)
-      XCTAssertTrue(fixture.store.selectedTabStore === tabs)
-      XCTAssertEqual(tabs.selectedTabID, "tab-a")
-      XCTAssertEqual(tabs.selectedTab?.focusState.selectedPaneContentID, "pane-b")
-
-      fixture.coordinator.flush(reason: "test_stale_capture")
-      try await fixture.stop()
-      let submissions = await fixture.transport.submissions
-      XCTAssertEqual(submissions.map(\.method), ["read", "read", "read"])
-      XCTAssertEqual(submissions.compactMap(\.includeLineage), [true, true, true])
-      if forwarded {
-        XCTAssertTrue(try SessionStore(database: fixture.viewer.database).currentSessionRows().windows.isEmpty)
-      }
-    }
-  }
-
-  func testRetiredGraphIgnoresReadAlreadyInFlight() async throws {
-    for forwarded in [false, true] {
-      let fixture = try await Fixture(forwarded: forwarded)
-      try await fixture.waitForWaits([1])
-      await fixture.transport.pauseNextReadPage()
-      try await fixture.publish("Late reply", revision: "late")
-      try await eventually { await fixture.transport.readPagePaused }
-      try fixture.retireRemoteGraph()
-      try await fixture.stop()
-      await fixture.transport.resumeReadPage()
-      try await eventually { await !fixture.transport.readPagePaused }
-      XCTAssertEqual(fixture.store.workspaces.last?.name, "Feature")
-      let waits = await fixture.transport.waits
-      XCTAssertEqual(waits, [1])
-    }
-  }
-
-  func testEndpointReplacementRejectsReadFromPreviousConnection() async throws {
-    let fixture = try await Fixture(forwarded: true)
-    try await fixture.waitForWaits([1])
-    await fixture.transport.pauseNextReadPage()
-    try await fixture.publish("Old endpoint reply", revision: "old-connection")
-    try await eventually { await fixture.transport.readPagePaused }
-    try await fixture.publish("New endpoint layout", revision: "new-connection")
-    try fixture.replaceRemoteEndpoint()
-    try await fixture.waitForWaits([1, 3])
-    await fixture.transport.resumeReadPage()
-    try await eventually { await !fixture.transport.readPagePaused }
-    XCTAssertEqual(fixture.store.workspaces.last?.name, "Feature")
-    XCTAssertEqual(fixture.remote?.graph(for: fixture.transport.identity.serverID)?
-      .workspaceStore.workspaces.last?.name, "New endpoint layout")
-    try await fixture.stop()
-  }
-
-  func testChangedLocalEpochRejectsPagedReadAndStopsWriter() async throws {
-    let fixture = try await Fixture(forwarded: false)
-    try await fixture.waitForWaits([1])
-    await fixture.transport.pauseNextReadPage()
-    try await fixture.publish("Previous epoch reply", revision: "old-epoch")
-    try await eventually { await fixture.transport.readPagePaused }
-    await fixture.transport.replaceEpoch()
-    await fixture.transport.resumeReadPage()
-    try await eventually { fixture.writer.failed }
-    XCTAssertEqual(fixture.store.workspaces.last?.name, "Feature")
-    try await fixture.stop()
-  }
-
-  func testLineageChangeStopsLocalWriterAndReloadsForwardedGraph() async throws {
-    for forwarded in [false, true] {
-      let fixture = try await Fixture(forwarded: forwarded)
-      try await fixture.waitForWaits([1])
-      let afterReset = try renamedLayout(fixture.rows, "After reset")
-      let reset = SessionPersistenceTransport.Reply.layout("reset", afterReset, resetCounter: 1)
-      if forwarded {
-        await fixture.transport.enqueueReply(reset)
-      }
-      await fixture.transport.publishLayout(reset)
-      if forwarded {
-        try await eventually {
-          fixture.remote?.graph(for: fixture.transport.identity.serverID)?
-            .workspaceStore.workspaces.last?.name == "After reset"
-        }
-      } else {
-        try await eventually { fixture.writer.failed }
-      }
-      XCTAssertEqual(fixture.store.workspaces.last?.name, "Feature")
-      try await fixture.stop()
-    }
-  }
-
-  func testConnectionDropUsesPinnedCursorLocallyAndFreshReadOnForward() async throws {
-    for forwarded in [false, true] {
-      let fixture = try await Fixture(forwarded: forwarded)
-      try await fixture.waitForWaits([1])
-      let afterDrop = try renamedLayout(fixture.rows, "While disconnected")
-      await fixture.transport.dropConnection(
-        with: .layout("reconnected", afterDrop, resetCounter: 0))
-      try await fixture.waitForWaits(forwarded ? [1, 2] : [1, 1, 2])
-      if let remote = fixture.remote {
-        XCTAssertEqual(remote.graph(for: fixture.transport.identity.serverID)?
-          .workspaceStore.workspaces.last?.name, "While disconnected")
-        XCTAssertEqual(fixture.store.workspaces.last?.name, "Feature")
-      } else {
-        XCTAssertEqual(fixture.store.workspaces.last?.name, "While disconnected")
-      }
-      try await fixture.stop()
-    }
-  }
-
-  func testLegacyServerLoadsWithoutObservingOrRequestingLineage() async throws {
-    for forwarded in [false, true] {
-      let fixture = try await Fixture(forwarded: forwarded, liveLayout: false)
-      try await fixture.publish("Host edit", revision: "foreign")
-      await fixture.transport.enqueueReply(.mutation("unused"))
-      let saved = await fixture.coordinator.writeNowAndWait(reason: "test_legacy")
-      XCTAssertTrue(saved)
-      try await fixture.stop()
-      let waits = await fixture.transport.waits
-      let submissions = await fixture.transport.submissions
-      XCTAssertTrue(waits.isEmpty)
-      XCTAssertEqual(submissions.map(\.method), ["read"])
-      XCTAssertNil(submissions.first?.includeLineage)
-      XCTAssertEqual(fixture.store.workspaces.last?.name, "Feature")
-    }
-  }
-
-  func testOlderReadCannotUndoWriteAcknowledgedDuringPaging() async throws {
-    for forwarded in [false, true] {
-      let fixture = try await Fixture(forwarded: forwarded)
-      try await fixture.waitForWaits([1])
-      await fixture.transport.pauseNextReadPage()
-      let equivalent = try SessionViewStateRows.stripped(fixture.rows)
-      await fixture.transport.publishLayout(.layout(
-        "initial", ServerSessionSnapshot(rows: equivalent), resetCounter: 0))
-      try await eventually { await fixture.transport.readPagePaused }
-      await fixture.transport.wakeAfterNextWrite()
-      await fixture.transport.enqueueReply(.mutation("mine"))
-      _ = fixture.store.renameWorkspace("feature", name: "New commit")
-      let saved = await fixture.coordinator.writeNowAndWait(reason: "new_commit")
-      XCTAssertTrue(saved)
-      await fixture.transport.resumeReadPage()
-      try await fixture.waitForWaits([1, 1, 3])
-      XCTAssertEqual(fixture.store.workspaces.last?.name, "New commit")
-      try await fixture.stop()
-      let submissions = await fixture.transport.submissions
-      XCTAssertEqual(submissions.map(\.method), ["read", "read", "replace", "read"])
-    }
-  }
-
-  func testWriteFailureStopsObservationWithoutInstallingLateReply() async throws {
-    let fixture = try await Fixture(forwarded: false)
-    try await fixture.waitForWaits([1])
-    await fixture.transport.pauseNextReadPage()
-    try await fixture.publish("Foreign edit", revision: "foreign")
-    try await eventually { await fixture.transport.readPagePaused }
-    await fixture.transport.enqueueReply(.unavailable("storage_unavailable"))
-    _ = fixture.store.renameWorkspace("feature", name: "Conflicting edit")
-    let saved = await fixture.coordinator.writeNowAndWait(reason: "test_conflict")
-    XCTAssertFalse(saved)
-    XCTAssertTrue(fixture.writer.failed)
-    await fixture.transport.resumeReadPage()
-    try await eventually { await !fixture.transport.readPagePaused }
-    XCTAssertEqual(fixture.store.workspaces.last?.name, "Conflicting edit")
-    try await fixture.stop()
-  }
-
-  func testEquivalentRowsAdvanceBaseWithoutDroppingPendingEdit() async throws {
-    for forwarded in [false, true] {
-      let fixture = try await Fixture(forwarded: forwarded)
-      try await fixture.waitForWaits([1])
-      _ = fixture.store.renameWorkspace("feature", name: "Pending edit")
-      fixture.coordinator.scheduleDebouncedWrite(reason: "pending_edit", delay: 60)
-      let rows = try SessionViewStateRows.stripped(fixture.rows)
-      await fixture.transport.publishLayout(.layout(
-        "equivalent", ServerSessionSnapshot(rows: rows), resetCounter: 0))
-      try await fixture.waitForWaits([1, 2])
-      XCTAssertEqual(fixture.store.workspaces.last?.name, "Pending edit")
-      await fixture.transport.enqueueReply(.mutation("saved"))
-      fixture.coordinator.flush(reason: "test_advanced_base")
-      try await fixture.stop()
-      let submissions = await fixture.transport.submissions
-      XCTAssertEqual(submissions.map(\.method), ["read", "read", "replace"])
-      XCTAssertEqual(submissions.compactMap(\.revision), ["equivalent"])
     }
   }
 
@@ -511,6 +88,7 @@ final class LiveSessionLayoutTests: XCTestCase {
   struct Fixture {
     let rows: SessionRowSnapshot
     let transport: SessionPersistenceTransport
+    let sources: StreamSources
     let viewer: IbudoRuntime
     let remote: RemoteServersRuntime?
     let store: WorkspaceStore
@@ -522,7 +100,7 @@ final class LiveSessionLayoutTests: XCTestCase {
     let savedServerID = UUID()
 
     init(
-      forwarded: Bool, liveLayout: Bool = true, adapter: RecordingClosePolicyTerminalRuntimeAdapter? = nil,
+      forwarded: Bool, adapter: RecordingClosePolicyTerminalRuntimeAdapter? = nil,
       initialRows: SessionRowSnapshot? = nil,
       serverExitPolicy: TerminalLastPaneExitPolicy? = nil,
       localConfiguration: ConfigurationBootstrapResult? = nil,
@@ -534,14 +112,15 @@ final class LiveSessionLayoutTests: XCTestCase {
       let rows = try initialRows ?? liveLayoutRows()
       self.rows = rows
       let transport = sharedTransport ?? SessionPersistenceTransport(
-        replies: [.layout("initial", ServerSessionSnapshot(rows: rows),
-                          resetCounter: liveLayout ? 0 : nil)])
+        replies: [.layout("initial", ServerSessionSnapshot(rows: rows), resetCounter: 0)])
       self.transport = transport
+      let sources = StreamSources()
+      self.sources = sources
       if let serverExitPolicy { await transport.setTerminalExitPolicy(serverExitPolicy) }
       root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
       let client = ServerServiceClient(transport: transport)
       let service = ServerSessionService(
-        client: client, identity: transport.identity, supportsLiveLayout: liveLayout)
+        client: client, identity: transport.identity, supportsLiveLayout: true)
       let localServer = LocalServerService(socketPath: "/nonexistent/ibudo-live-local.sock")
       let database = try StorageTestFixture.migratedDatabase()
       let viewState = SessionViewStateStore(root: root, serverID: transport.identity.serverID)
@@ -584,14 +163,16 @@ final class LiveSessionLayoutTests: XCTestCase {
         store = viewer.workspaceStore
         writer = localWriter
         coordinator = try XCTUnwrap(viewer.sessionPersistenceCoordinator)
-        viewer.observeLocalSessionLayout(loaded, projection: projection, defaultTerminalCWD: "/repo")
+        viewer.observeLocalSessionLayout(
+          loaded, projection: projection, defaultTerminalCWD: "/repo",
+          streamSource: { sources.make() })
       } else {
         let runtime = RemoteServersRuntime(
           client: localServer.client,
           loadLayout: loadLayout ?? { _, epoch in
             let info = try JSONDecoder().decode(ServerInfo.self, from: Data("""
               {"hostname":"host","home":"/repo","os":"darwin","hostDefaults":true,
-               "sessionLayoutCleanup":\(liveLayout),
+               "sessionLayoutCleanup":true,
                "methods":\(Self.encodedMethods(hasTerminalPolicy: serverExitPolicy != nil)),
                "whenLastPaneExits":"\((serverExitPolicy ?? .default).rawValue)"}
               """.utf8))
@@ -609,7 +190,8 @@ final class LiveSessionLayoutTests: XCTestCase {
           adapter: forwardedAdapter ?? { _ in
             if let adapter { return adapter }
             return RecordingSessionRestoreTerminalAdapter()
-          })
+          },
+          streamSource: { sources.make() })
         runtime.apply(
           try Self.listing(owner: transport.identity, id: savedServerID), identity: viewerIdentity)
         try await eventually { runtime.graph(for: transport.identity.serverID) != nil }
@@ -621,17 +203,10 @@ final class LiveSessionLayoutTests: XCTestCase {
       }
     }
 
-    func publish(_ name: String, revision: String) async throws {
-      await transport.publishLayout(.layout(revision, try renamedLayout(rows, name), resetCounter: 0))
-    }
-
-    func queueLayoutChange(_ name: String) throws {
-      let targetWriter = remote?.graph(for: transport.identity.serverID)?.sessionWriter ?? writer
-      XCTAssertTrue(targetWriter.enqueue(try renamedLayout(rows, name).storageRows) { _ in })
-    }
-
-    func waitForWaits(_ cursors: [UInt64]) async throws {
-      try await eventually { await transport.waits == cursors }
+    func sendSnapshot(_ rows: SessionRowSnapshot, sequence: UInt64, revision: String) {
+      sources.continuations[sources.count - 1].yield(
+        StreamFixtures.snapshot(
+          identity: transport.identity, rows: rows, sequence: sequence, revision: revision))
     }
 
     func stop() async throws {
@@ -646,14 +221,8 @@ final class LiveSessionLayoutTests: XCTestCase {
       }
     }
 
-    func replaceRemoteEndpoint() throws {
-      try XCTUnwrap(remote).apply(
-        try Self.listing(owner: transport.identity, id: savedServerID, socket: "/fixture/new.sock"),
-        identity: viewerIdentity)
-    }
-
     private static func encodedMethods(hasTerminalPolicy: Bool) throws -> String {
-      var methods = ServerSessionService.methods.sorted()
+      var methods = ServerSessionService.methods.union([ServerSessionStream.method]).sorted()
       if hasTerminalPolicy { methods.append("terminal.policy.set") }
       return String(decoding: try JSONEncoder().encode(methods), as: UTF8.self)
     }

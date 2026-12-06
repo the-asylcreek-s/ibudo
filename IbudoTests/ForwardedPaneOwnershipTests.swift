@@ -65,32 +65,6 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     try await wait("retired activity observer to cancel") { await replacementOwner.pendingActivityWaits == 0 }
   }
 
-  func testTitleFilteringUsesForwardedServerHome() async throws {
-    let owner = OwnerPaneService(rows: try SessionRestoreFixture.validTwoTabRows())
-    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
-    let graph = try makeGraph(await load(owner), adapter: adapter)
-    defer { graph.retire() }
-    let store = graph.workspaceStore.selectedTabStore
-    let tab = try XCTUnwrap(store.selectedTab)
-    let serverPane = try XCTUnwrap(tab.paneContents.first).id
-    let viewerPane = try XCTUnwrap(tab.paneContents.dropFirst().first).id
-    let hostname = graph.handshake.info.hostname
-    let serverHome = graph.handshake.info.home
-    let viewerPath = NSHomeDirectory() + "/ibd-233"
-    adapter.emitMetadata(serverPane, .workingDirectory("kitty-shell-cwd://\(hostname)\(serverHome)"))
-    adapter.emitMetadata(viewerPane, .workingDirectory("kitty-shell-cwd://\(hostname)\(viewerPath)"))
-    XCTAssertEqual(store.terminalPaneLocation(for: serverPane)?.reportedCWD, serverHome)
-    XCTAssertEqual(store.terminalPaneLocation(for: viewerPane)?.reportedCWD, viewerPath)
-
-    adapter.emitMetadata(serverPane, .title("~"))
-    adapter.emitMetadata(viewerPane, .title("~/ibd-233"))
-
-    try await wait("the viewer-relative title to be accepted") {
-      store.terminalMetadataSnapshot(for: viewerPane)?.titleMetadata.programTitle == "~/ibd-233"
-    }
-    XCTAssertNil(store.terminalMetadataSnapshot(for: serverPane)?.titleMetadata.programTitle)
-  }
-
   func testOfflinePaneTabCloseReportsFailureAndKeepsTab() async throws {
     let owner = OwnerPaneService(rows: try SessionRestoreFixture.validTwoTabRows())
     let graph = try makeGraph(await load(owner))
@@ -286,7 +260,8 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     local.remoteServers = servers
     servers.configureWorkspaceLoading(
       viewStateRoot: makeViewStateRoot(), configuration: nil, trace: trace,
-      adapter: { _ in adapter })
+      adapter: { _ in adapter },
+      streamSource: { SessionEventSource(events: AsyncThrowingStream { _ in }, stop: {}) })
     let savedID = UUID().uuidString
     func listing(online: Bool) throws -> RemoteServersSnapshot {
       var row: [String: Any] = [
@@ -430,25 +405,20 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     XCTAssertEqual(pane.id, duplicate.id)
 
     try await attach(pane.id, adapter: adapter, socket: socket, count: 1)
-    // The stand-in appends through the native surface, which still debounces a structural write.
-    try await wait("fixture SSH pane replacement") {
-      await owner.layout.submissions.contains { $0.method == "replace" }
-    }
-    let submissions = await owner.layout.submissions
-    let savedPayloads = submissions.compactMap { submission in
-      submission.snapshot?.paneTabs.first { $0.id == pane.id.rawValue }?.payload
-    }
-    XCTAssertFalse(savedPayloads.isEmpty)
-    XCTAssertTrue(savedPayloads.allSatisfy {
-      !$0.contains("pendingServerConnection") && !$0.contains("serverResource")
-    })
-    // The app wrote no connection keys; the owner's rows carry them.
+    let replaces = await owner.layout.submissions.filter { $0.method == "replace" }
+    XCTAssertTrue(replaces.isEmpty)
+    let projected = try SessionSnapshotProjection().snapshot(
+      from: graph.workspaceStore, selectedWindowID: SessionRestoreFixture.windowID, now: Date())
+    let panePayload = try XCTUnwrap(projected.paneTabs.first { $0.id == pane.id.rawValue }?.payload)
+    XCTAssertFalse(panePayload.contains("pendingServerConnection"))
+    XCTAssertFalse(panePayload.contains("serverResource"))
+    // The app writes no connection keys; the owner's rows carry them.
     let resource = OwnerPaneService.persistedResource(owner: owner.identity)
     let remoteSnapshot = ServerSessionSnapshot(
       rows: try SessionRestoreFixture.settingConnection(
-        try XCTUnwrap(submissions.last?.snapshot).storageRows, paneID: pane.id.rawValue,
+        projected, paneID: pane.id.rawValue,
         resource: resource, state: .init(state: .connected)))
-    let remoteRevision = "layout-\(submissions.count - 1)"
+    let remoteRevision = "layout-1"
 
     graph.isDisplayed = false
     try await wait("switch-away detach") { socket.detaches == 1 }
@@ -539,7 +509,8 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     local.remoteServers = servers
     servers.configureWorkspaceLoading(
       viewStateRoot: makeViewStateRoot(), configuration: nil, trace: trace,
-      adapter: { _ in adapter })
+      adapter: { _ in adapter },
+      streamSource: { SessionEventSource(events: AsyncThrowingStream { _ in }, stop: {}) })
     let savedID = UUID()
     let viewerIdentity = ServerIdentity(serverID: "viewer", epoch: "viewer-epoch")
     func listing(epoch: String) throws -> RemoteServersSnapshot {

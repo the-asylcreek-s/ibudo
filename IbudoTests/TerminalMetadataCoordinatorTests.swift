@@ -563,9 +563,12 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     defer { graph.retire() }
     await owner.addNotification("before-connect", terminal: "pane-b", active: false)
     graph.isDisplayed = true
-    graph.observeLayout(loaded: loaded.layout, isCurrent: { true }, reload: {
-      XCTFail("Layout observation failed: \($0)")
-    })
+    let sources = StreamSources()
+    graph.observeLayout(
+      loaded: loaded.layout, isCurrent: { true },
+      reload: { XCTFail("Layout observation failed: \($0)") },
+      streamSource: { sources.make() })
+    try await eventually { sources.count == 1 }
     let pane: PaneContentID = "late-pane"
     try await waitForActivity(owner, 1)
     XCTAssertEqual(graph.terminalMetadata.unreadNotificationCount(for: "pane-b"), 1)
@@ -581,8 +584,9 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     XCTAssertEqual(peer.selectedTabStore.createLocalTerminalPane(paneID: pane), .created(pane))
     let peerRows = try SessionSnapshotProjection().snapshot(
       from: peer, selectedWindowID: SessionRestoreFixture.windowID, now: rows.updatedAt)
-    await owner.layout.setReplies([])
-    await owner.layout.publishLayout(.layout("peer", .init(rows: peerRows), resetCounter: 0))
+    sources.continuations[0].yield(
+      StreamFixtures.snapshot(
+        identity: owner.identity, rows: peerRows, sequence: 1, revision: "peer"))
     for _ in 0..<200 {
       if graph.workspaceStore.workspace(containingPaneContentID: pane) != nil { break }
       try await Task.sleep(for: .milliseconds(10))

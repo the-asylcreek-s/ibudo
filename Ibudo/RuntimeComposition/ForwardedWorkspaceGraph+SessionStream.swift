@@ -26,7 +26,7 @@ extension ForwardedWorkspaceGraph {
       }, reload: reload)
   }
 
-  /// Nil for a connection that cannot open a stream; the layout is then polled.
+  /// Nil for a connection that cannot open a stream.
   private func streamBinding(streamSource: (@MainActor () -> SessionEventSource)?)
     -> SessionStreamBinding?
   {

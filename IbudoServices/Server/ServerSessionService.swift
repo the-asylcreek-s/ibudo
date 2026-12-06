@@ -9,30 +9,24 @@ public struct ServerSessionService: Sendable {
   private let exchange: ServerExchange
   private let allowsReset: Bool
   public let supportsLiveLayout: Bool
-  /// The server advertises `session.subscribe`. Without it the layout is followed by polling.
-  public let supportsSessionStream: Bool
 
   public var serverID: String { exchange.identity.serverID }
   public var client: ServerServiceClient { exchange.client }
   public var identity: ServerIdentity { exchange.identity }
 
   public init(
-    client: ServerServiceClient, identity: ServerIdentity, supportsLiveLayout: Bool = false,
-    supportsSessionStream: Bool = false
+    client: ServerServiceClient, identity: ServerIdentity, supportsLiveLayout: Bool = false
   ) {
     self.init(
-      client: client, identity: identity, allowsReset: true, supportsLiveLayout: supportsLiveLayout,
-      supportsSessionStream: supportsSessionStream)
+      client: client, identity: identity, allowsReset: true, supportsLiveLayout: supportsLiveLayout)
   }
 
   private init(
-    client: ServerServiceClient, identity: ServerIdentity, allowsReset: Bool, supportsLiveLayout: Bool,
-    supportsSessionStream: Bool
+    client: ServerServiceClient, identity: ServerIdentity, allowsReset: Bool, supportsLiveLayout: Bool
   ) {
     exchange = ServerExchange(namespace: "session", client: client, identity: identity)
     self.allowsReset = allowsReset
     self.supportsLiveLayout = supportsLiveLayout
-    self.supportsSessionStream = supportsSessionStream
   }
 
   /// Use only with the handshake verified by the forwarded connection.
@@ -41,14 +35,14 @@ public struct ServerSessionService: Sendable {
   ) async throws -> (service: ServerSessionService, layout: ServerServiceResult<ReadResult>) {
     let identity = handshake.cursor.identity
     guard identity.epoch == expectedEpoch else { throw ServerServiceError.staleIdentity }
-    guard handshake.info.hostDefaults == true, methods.isSubset(of: handshake.info.methods)
+    guard handshake.info.hostDefaults == true, methods.isSubset(of: handshake.info.methods),
+      handshake.info.sessionLayoutCleanup == true,
+      ServerSessionStream.isAvailable(in: handshake.info)
     else { throw ServerServiceError.unsupported }
 
     let bound = try client.bound(to: identity)
     let service = ServerSessionService(
-      client: bound, identity: identity, allowsReset: false,
-      supportsLiveLayout: handshake.info.sessionLayoutCleanup == true,
-      supportsSessionStream: ServerSessionStream.isAvailable(in: handshake.info))
+      client: bound, identity: identity, allowsReset: false, supportsLiveLayout: true)
     var layout = try await service.read()
     guard layout.value.resetTerminals.isEmpty else { throw ForwardedLayoutError.ownerResetPending }
     if layout.value.snapshot.isEmpty {
@@ -108,16 +102,6 @@ public struct ServerSessionService: Sendable {
     let loaded = try await read()
     guard !loaded.value.snapshot.isEmpty else { throw ServerServiceError.invalidResponse }
     return loaded
-  }
-
-  public func replace(
-    _ snapshot: ServerSessionSnapshot, expectedRevision: String, removedTerminalIDs: [String]? = nil
-  ) async throws -> MutationResult {
-    try await mutate(
-      "replace", request: Replace(
-        expectedSessionRevision: expectedRevision, snapshot: snapshot,
-        removedTerminalIDs: removedTerminalIDs),
-      returning: MutationResult.self)
   }
 
   public func reset(
@@ -201,11 +185,6 @@ public struct ServerSessionService: Sendable {
     let sequence: UInt64
   }
   private struct Read: Encodable, Sendable { let includeLineage: Bool? }
-  private struct Replace: Encodable, Sendable {
-    let expectedSessionRevision: String
-    let snapshot: ServerSessionSnapshot
-    let removedTerminalIDs: [String]?
-  }
   private struct Reset: Encodable, Sendable {
     let expectedSessionRevision: String
     let resetTerminals: [String]
