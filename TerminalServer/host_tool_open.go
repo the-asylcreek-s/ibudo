@@ -17,7 +17,11 @@ import (
 // plugin with the outcome. Every app draws the pane from the stream; the batch's
 // reveal tells the Macs whose keyboard is on the source pane to bring it forward.
 
-const toolOpenWriteTimeout = 5 * time.Second
+// toolOpenBudget covers the whole open, waits for the session lock included. It
+// is shorter than the plugin's wait for its helper (5 s over SSH, 6 s locally),
+// so an open the plugin already reported as failed never lands afterwards. A var
+// so tests can shorten it.
+var toolOpenBudget = 4 * time.Second
 
 // toolOpenChecked runs between the file check and the write. Tests change the
 // session there.
@@ -37,6 +41,8 @@ type sshToolSource struct {
 
 // openHostToolFile validates under the session locks, then opens with none held.
 func (s *server) openHostToolFile(id string, session *hosttools.Session, request hosttools.Request) string {
+	ctx, cancel := context.WithTimeout(context.Background(), toolOpenBudget)
+	defer cancel()
 	var open toolOpen
 	code := s.withHostToolPane(id, session, func(pane committedToolPane) string {
 		open = toolOpen{paneID: pane.id, tabID: pane.tabID, file: request.AbsoluteRemotePath}
@@ -45,7 +51,7 @@ func (s *server) openHostToolFile(id string, session *hosttools.Session, request
 	if code != "" {
 		return code
 	}
-	return s.performToolOpen(open, request.CWD, func(ctx context.Context, tx *sql.Tx) string {
+	return s.performToolOpen(ctx, open, request.CWD, func(tx *sql.Tx) string {
 		terminal, code := s.lockHostToolTerminal(id, session)
 		if code != "" {
 			return code
@@ -56,6 +62,8 @@ func (s *server) openHostToolFile(id string, session *hosttools.Session, request
 }
 
 func (s *server) openSSHToolFile(connection *sshConnection, helper *sshHelperSession, request sshclient.ToolRequest) string {
+	ctx, cancel := context.WithTimeout(context.Background(), toolOpenBudget)
+	defer cancel()
 	var open toolOpen
 	code := s.withSSHToolPane(connection, helper, request, func(pane committedToolPane, resource sshConnectionResource, session string) string {
 		open = toolOpen{paneID: pane.id, tabID: pane.tabID, file: request.AbsoluteRemotePath, ssh: &sshToolSource{resource, session}}
@@ -64,7 +72,7 @@ func (s *server) openSSHToolFile(connection *sshConnection, helper *sshHelperSes
 	if code != "" {
 		return code
 	}
-	return s.performToolOpen(open, request.CWD, func(ctx context.Context, tx *sql.Tx) string {
+	return s.performToolOpen(ctx, open, request.CWD, func(tx *sql.Tx) string {
 		resource, code := s.sshToolIdentity(connection, helper, request)
 		if code == "" {
 			helper.mu.Lock()
@@ -85,6 +93,9 @@ func (s *server) openSSHToolFile(connection *sshConnection, helper *sshHelperSes
 // saw it, and for an SSH pane still bound to the same connection.
 func paneStillThere(ctx context.Context, tx *sql.Tx, open toolOpen, kind string, resource *sshConnectionResource) string {
 	pane, err := readSessionPane(ctx, tx, open.paneID)
+	if err != nil && !errors.Is(err, sessionRefusal("pane_not_found")) {
+		return sessionCommandFailureCode(err)
+	}
 	if err != nil || pane.WorkspaceTabID != open.tabID || pane.Kind != kind {
 		return "stale_tool_context"
 	}
@@ -98,7 +109,7 @@ func paneStillThere(ctx context.Context, tx *sql.Tx, open toolOpen, kind string,
 
 // performToolOpen runs on the helper's own goroutine, outside any handler's
 // guard, so it recovers here.
-func (s *server) performToolOpen(open toolOpen, cwd *string, current func(ctx context.Context, tx *sql.Tx) string) (code string) {
+func (s *server) performToolOpen(ctx context.Context, open toolOpen, cwd *string, current func(tx *sql.Tx) string) (code string) {
 	defer func() {
 		if p := recover(); p != nil {
 			logHandlerPanic("tools.open", p)
@@ -110,7 +121,7 @@ func (s *server) performToolOpen(open toolOpen, cwd *string, current func(ctx co
 	if cwd != nil {
 		directory = *cwd
 	}
-	location, err := runPrepare(context.Background(), h, func(ctx context.Context, h *hostServices, _ json.RawMessage) (json.RawMessage, error) {
+	location, err := runPrepare(ctx, h, func(ctx context.Context, h *hostServices, _ json.RawMessage) (json.RawMessage, error) {
 		return prepareToolOpen(ctx, h, open, directory)
 	}, nil)
 	if err != nil {
@@ -127,10 +138,8 @@ func (s *server) performToolOpen(open toolOpen, cwd *string, current func(ctx co
 	if open.ssh != nil {
 		args.Location.SSHPaneID = open.paneID
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), toolOpenWriteTimeout)
-	defer cancel()
 	_, code = h.writeSession(ctx, true, func(tx *sql.Tx, now time.Time) (*sessionEffect, error) {
-		if code := current(ctx, tx); code != "" {
+		if code := current(tx); code != "" {
 			return nil, sessionRefusal(code)
 		}
 		effect, err := createPane(ctx, h, tx, args, now)
@@ -141,6 +150,10 @@ func (s *server) performToolOpen(open toolOpen, cwd *string, current func(ctx co
 		effect.reveal = &sessionReveal{PaneID: effect.created["paneID"], SourcePaneID: open.paneID}
 		return effect, nil
 	})
+	// A write that ran out of time waiting for the session lock fails in storage.
+	if code != "" && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return sessionPrepareTimeoutCode
+	}
 	return code
 }
 

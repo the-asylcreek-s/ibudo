@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"ibudo-remote/hosttools"
 	"ibudo-remote/sshclient"
@@ -134,6 +135,48 @@ func TestToolOpenLocalRefusesASourceThatChangedDuringTheCheck(t *testing.T) {
 			}
 			if h.sessionCounter != counter {
 				t.Fatal("a refused open wrote")
+			}
+		})
+	}
+}
+
+// The plugin stops waiting for its helper after a few seconds. An open that is
+// still waiting behind another session write by then must not land afterwards.
+func TestToolOpenThatOutlivesItsBudgetWritesNothing(t *testing.T) {
+	f := newLinkFixture(t)
+	budget := toolOpenBudget
+	toolOpenBudget = 100 * time.Millisecond
+	t.Cleanup(func() { toolOpenBudget = budget })
+	late := 5 * toolOpenBudget
+	open := func(h *hostServices, session *hosttools.Session) string {
+		return openLocal(h, session, filepath.Join(f.root, "a.txt"), f.root)
+	}
+	for _, tc := range []struct {
+		name string
+		open func(*hostServices, *hosttools.Session) string
+	}{
+		{"before the check", func(h *hostServices, session *hosttools.Session) string {
+			h.sessionMu.Lock()
+			done := make(chan string, 1)
+			go func() { done <- open(h, session) }()
+			time.Sleep(late)
+			h.sessionMu.Unlock()
+			return <-done
+		}},
+		{"between the check and the write", func(h *hostServices, session *hosttools.Session) string {
+			toolOpenChecked = func() { time.Sleep(late) }
+			t.Cleanup(func() { toolOpenChecked = func() {} })
+			return open(h, session)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, session := toolOpenHost(t, f)
+			counter := h.sessionCounter
+			if code := tc.open(h, session); code != "link_timeout" {
+				t.Fatalf("got %q, want link_timeout", code)
+			}
+			if h.sessionCounter != counter {
+				t.Fatal("a timed-out open wrote")
 			}
 		})
 	}

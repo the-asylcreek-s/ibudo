@@ -1253,4 +1253,7 @@ The plugin gets the outcome immediately: success, or a refusal code
 (`link.open`'s refusals except `link_not_found`: `link_is_directory`,
 `link_loop`, `link_not_regular`, `link_unresolvable`, `link_timeout`;
 `invalid_request`, `helper_unavailable`, `stale_tool_identity`,
-`stale_tool_context`, `invalid_location`, or a storage code).
+`stale_tool_context`, `invalid_location`, `internal_error`, or a storage
+code). The whole open has 4 seconds, less than the plugin waits for its helper:
+an open that runs out of time, in the check or waiting for the write, answers
+`link_timeout` and writes nothing.
