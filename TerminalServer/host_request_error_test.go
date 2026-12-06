@@ -27,8 +27,8 @@ func TestServerInfoAdvertisesOnlyRoutedMethods(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	for _, method := range info.Methods {
-		if method == "relay.open" {
-			continue // served by the relay stream op, not the host service
+		if method == "relay.open" || method == "session.subscribe" {
+			continue // served by a stream op, not the host service
 		}
 		reply := h.execute(ctx, hostRequest{Version: 1, ID: "probe", Identity: &h.identity, Method: method, Payload: json.RawMessage(`[]`)})
 		if reply.Error != nil && reply.Error.Code == "unsupported_method" && hostExchangeRoute(method) == "" {

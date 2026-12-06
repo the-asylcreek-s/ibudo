@@ -1,0 +1,407 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"reflect"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+type streamFrame struct {
+	Type             string                      `json:"type"`
+	Cause            string                      `json:"cause"`
+	Sequence         uint64                      `json:"sequence"`
+	SessionRevision  string                      `json:"sessionRevision"`
+	Lineage          *sessionLineage             `json:"lineage"`
+	Snapshot         *sessionSnapshot            `json:"snapshot"`
+	ResetTerminals   []string                    `json:"resetTerminals"`
+	Upserts          *sessionSnapshot            `json:"upserts"`
+	Deletes          []sessionRowKey             `json:"deletes"`
+	TerminalMetadata map[string]terminalMetadata `json:"terminalMetadata"`
+	Service          *hostResponse               `json:"service"`
+	raw              string
+}
+
+func (f streamFrame) mode() string {
+	var result struct{ Mode string }
+	json.Unmarshal(f.Service.Result, &result)
+	return result.Mode
+}
+
+type streamClient struct {
+	t      *testing.T
+	conn   net.Conn
+	reader *bufio.Reader
+	h      *hostServices
+}
+
+func streamServer(t *testing.T) *server {
+	t.Helper()
+	s := testServer(t)
+	s.host = sessionFixture(t)
+	s.host.owner = s
+	return s
+}
+
+func dialStream(t *testing.T, s *server) *streamClient {
+	t.Helper()
+	client, peer := net.Pipe()
+	done := make(chan struct{})
+	go func() { defer close(done); s.handle(peer) }()
+	t.Cleanup(func() { client.Close(); <-done })
+	return &streamClient{t: t, conn: client, reader: bufio.NewReader(client), h: s.host}
+}
+
+func (c *streamClient) send(req hostRequest) {
+	c.t.Helper()
+	c.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+	if err := json.NewEncoder(c.conn).Encode(request{Op: "session", Service: &req}); err != nil {
+		c.t.Fatal(err)
+	}
+}
+
+func (c *streamClient) subscribe(id string, after *uint64) streamFrame {
+	c.t.Helper()
+	payload := `{}`
+	if after != nil {
+		payload = `{"afterSequence":` + strconv.FormatUint(*after, 10) + `}`
+	}
+	c.send(hostRequest{Version: 1, ID: id, Identity: &c.h.identity, Method: "session.subscribe", Payload: json.RawMessage(payload)})
+	return c.next()
+}
+
+func (c *streamClient) next() streamFrame {
+	c.t.Helper()
+	c.conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+	line, err := c.reader.ReadBytes('\n')
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	frame := streamFrame{raw: string(line)}
+	if err := json.Unmarshal(line, &frame); err != nil {
+		c.t.Fatal(err, string(line))
+	}
+	return frame
+}
+
+// closed reports whether the server has closed the connection.
+func (c *streamClient) closed() bool {
+	c.conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+	_, err := c.reader.ReadBytes('\n')
+	return err == io.EOF || err == io.ErrClosedPipe
+}
+
+func (c *streamClient) expect(frameType string) streamFrame {
+	c.t.Helper()
+	frame := c.next()
+	if frame.Type != frameType {
+		c.t.Fatalf("got %s, want %s", frame.raw, frameType)
+	}
+	return frame
+}
+
+func (c *streamClient) expectBatch(sequence uint64, revision string) {
+	c.t.Helper()
+	batch := c.expect("session.batch")
+	if batch.Sequence != sequence || (revision != "" && batch.SessionRevision != revision) {
+		c.t.Fatalf("batch %d %s, want %d %s", batch.Sequence, batch.SessionRevision, sequence, revision)
+	}
+}
+
+// expectOnlyReply proves no other frame was pending: the writer drains before
+// it writes a reply, so a pending batch or metadata frame would come first.
+func (c *streamClient) expectOnlyReply(id string) {
+	c.t.Helper()
+	c.send(hostRequest{Version: 1, ID: id, Identity: &c.h.identity, Method: "session.nope", Payload: json.RawMessage(`{}`)})
+	reply := c.expect("service")
+	if reply.Service.ID != id || reply.Service.Error == nil || reply.Service.Error.Code != "unsupported_method" {
+		c.t.Fatal(reply.raw)
+	}
+}
+
+func recordBatches(h *hostServices, count int) {
+	h.sessionMu.Lock()
+	defer h.sessionMu.Unlock()
+	for range count {
+		h.recordSessionBatch("r", sessionSnapshot{}, nil)
+	}
+}
+
+// replaceWith changes pane p1's payload and returns the new revision.
+func replaceWith(t *testing.T, h *hostServices, previous, payload string) string {
+	t.Helper()
+	next := batchTestSnapshot()
+	next.PaneTabs[0].Payload = payload
+	result, _, code := sessionReplace(t, h, previous, next)
+	if code != "" {
+		t.Fatal(code)
+	}
+	return result.SessionRevision
+}
+
+func TestSessionStreamSubscribeWithoutCursorSendsSnapshot(t *testing.T) {
+	s := streamServer(t)
+	h := s.host
+	revision := replaceWith(t, h, sessionRead(t, h).SessionRevision, "{}")
+	s.mu.Lock()
+	s.terminalMetadata = map[string]terminalMetadata{"p1": {CWD: "/tmp", Title: "shell"}}
+	s.mu.Unlock()
+
+	c := dialStream(t, s)
+	ack := c.subscribe("s-1", nil)
+	if ack.Type != "service" || ack.Service.ID != "s-1" || ack.Service.Error != nil || ack.Service.Identity != h.identity || ack.mode() != "snapshot" {
+		t.Fatal(ack.raw)
+	}
+	snapshot := c.expect("session.snapshot")
+	want := sessionReadPayload(t, h, `{"includeLineage":true}`)
+	if snapshot.Cause != "subscribe" || snapshot.Sequence != 1 || snapshot.SessionRevision != revision ||
+		snapshot.SessionRevision != want.SessionRevision || !reflect.DeepEqual(snapshot.Lineage, want.Lineage) ||
+		!reflect.DeepEqual(*snapshot.Snapshot, want.Snapshot) || !strings.Contains(snapshot.raw, `"resetTerminals":[]`) {
+		t.Fatal(snapshot.raw)
+	}
+	if got := snapshot.TerminalMetadata["p1"]; got.Title != "shell" || got.CWD != "/tmp" {
+		t.Fatal(snapshot.TerminalMetadata)
+	}
+	// The snapshot already carried the metadata, so only the reply follows.
+	c.expectOnlyReply("probe")
+}
+
+func TestSessionStreamResumeReplaysMissedBatches(t *testing.T) {
+	s := streamServer(t)
+	h := s.host
+	revisions := []string{sessionRead(t, h).SessionRevision}
+	for _, payload := range []string{"{}", `{"a":1}`, `{"a":2}`} {
+		revisions = append(revisions, replaceWith(t, h, revisions[len(revisions)-1], payload))
+	}
+
+	c := dialStream(t, s)
+	one := uint64(1)
+	if ack := c.subscribe("r-1", &one); ack.mode() != "resume" {
+		t.Fatal(ack.raw)
+	}
+	c.expectBatch(2, revisions[2])
+	c.expectBatch(3, revisions[3])
+	c.expectOnlyReply("probe")
+
+	live := replaceWith(t, h, revisions[3], `{"a":3}`)
+	c.expectBatch(4, live)
+
+	// A cursor at the current sequence replays nothing.
+	current := uint64(4)
+	caughtUp := dialStream(t, s)
+	if ack := caughtUp.subscribe("r-2", &current); ack.mode() != "resume" {
+		t.Fatal(ack.raw)
+	}
+	caughtUp.expectOnlyReply("probe")
+}
+
+func TestSessionStreamResumePastKeptBatchesSendsSnapshot(t *testing.T) {
+	s := streamServer(t)
+	recordBatches(s.host, 300)
+	for _, cursor := range []uint64{10, 100000} {
+		c := dialStream(t, s)
+		if ack := c.subscribe("k-1", &cursor); ack.mode() != "snapshot" {
+			t.Fatal(cursor, ack.raw)
+		}
+		if snapshot := c.expect("session.snapshot"); snapshot.Cause != "subscribe" || snapshot.Sequence != 300 {
+			t.Fatal(cursor, snapshot.raw)
+		}
+	}
+}
+
+func TestSessionStreamTwoSubscribersReceiveSameBatches(t *testing.T) {
+	s := streamServer(t)
+	h := s.host
+	first, second := dialStream(t, s), dialStream(t, s)
+	for _, c := range []*streamClient{first, second} {
+		c.subscribe("t-1", nil)
+		c.expect("session.snapshot")
+	}
+	revision := sessionRead(t, h).SessionRevision
+	var written []string
+	for i := range 20 {
+		revision = replaceWith(t, h, revision, `{"n":`+strconv.Itoa(i)+`}`)
+		written = append(written, revision)
+	}
+	for _, c := range []*streamClient{first, second} {
+		for i, want := range written {
+			c.expectBatch(uint64(i+1), want)
+		}
+	}
+}
+
+func TestSessionStreamStalledSubscriberIsResynced(t *testing.T) {
+	s := streamServer(t)
+	h := s.host
+	stalled, healthy := dialStream(t, s), dialStream(t, s)
+	for _, c := range []*streamClient{stalled, healthy} {
+		c.subscribe("x-1", nil)
+		c.expect("session.snapshot")
+	}
+	// The healthy subscriber keeps up while the stalled one reads nothing.
+	for i := uint64(1); i <= 300; i++ {
+		recordBatches(h, 1)
+		healthy.expectBatch(i, "r")
+	}
+
+	var last uint64
+	var snapshot streamFrame
+	for {
+		frame := stalled.next()
+		if frame.Type == "session.snapshot" {
+			snapshot = frame
+			break
+		}
+		if frame.Type != "session.batch" || frame.Sequence != last+1 {
+			t.Fatal(frame.raw)
+		}
+		last = frame.Sequence
+	}
+	if snapshot.Cause != "behind" || snapshot.Sequence != 300 {
+		t.Fatal(snapshot.raw)
+	}
+	recordBatches(h, 1)
+	stalled.expectBatch(301, "r")
+	healthy.expectBatch(301, "r")
+}
+
+func TestSessionStreamResetSendsSnapshot(t *testing.T) {
+	s := streamServer(t)
+	h := s.host
+	revision := replaceWith(t, h, sessionRead(t, h).SessionRevision, "{}")
+
+	live := dialStream(t, s)
+	live.subscribe("z-1", nil)
+	live.expect("session.snapshot")
+
+	data, _ := json.Marshal(sessionResetRequest{ExpectedSessionRevision: revision, sessionResetKeys: sessionResetKeys{ResetTerminals: []string{"orphan"}}})
+	var output bytes.Buffer
+	if _, code := h.writeSessionOperation(context.Background(), "reset", bytes.NewReader(data), &output, ""); code != "" {
+		t.Fatal(code)
+	}
+	want := sessionReadPayload(t, h, `{"includeLineage":true}`)
+	check := func(c *streamClient) {
+		t.Helper()
+		snapshot := c.expect("session.snapshot")
+		if snapshot.Cause != "reset" || snapshot.Sequence != 2 || snapshot.Lineage.ResetCounter != 1 ||
+			!reflect.DeepEqual(snapshot.Lineage, want.Lineage) || !reflect.DeepEqual(snapshot.ResetTerminals, []string{"orphan"}) ||
+			snapshot.SessionRevision != want.SessionRevision {
+			t.Fatal(snapshot.raw)
+		}
+		// No batch was sent for the reset's sequence.
+		c.expectOnlyReply("probe")
+	}
+	check(live)
+
+	one := uint64(1)
+	resumed := dialStream(t, s)
+	if ack := resumed.subscribe("z-2", &one); ack.mode() != "resume" {
+		t.Fatal(ack.raw)
+	}
+	check(resumed)
+}
+
+func TestSessionStreamRejectsBadSubscribe(t *testing.T) {
+	good := func(s *server) hostRequest {
+		return hostRequest{Version: 1, ID: "b-1", Identity: &s.host.identity, Method: "session.subscribe", Payload: json.RawMessage(`{}`)}
+	}
+	for _, tc := range []struct {
+		name   string
+		code   string
+		phase  string
+		mutate func(*server, *hostRequest)
+	}{
+		{"nil identity", "stale_identity", "before_execution", func(_ *server, r *hostRequest) { r.Identity = nil }},
+		{"wrong epoch", "stale_identity", "before_execution", func(_ *server, r *hostRequest) { r.Identity = &hostIdentity{"owner", "other"} }},
+		{"wrong server", "stale_identity", "before_execution", func(_ *server, r *hostRequest) { r.Identity = &hostIdentity{"other", "epoch"} }},
+		{"version 2", "incompatible", "", func(_ *server, r *hostRequest) { r.Version = 2 }},
+		{"wrong method", "invalid_request", "", func(_ *server, r *hostRequest) { r.Method = "session.command" }},
+		{"unknown field", "invalid_request", "", func(_ *server, r *hostRequest) { r.Payload = json.RawMessage(`{"after":1}`) }},
+		{"array payload", "invalid_request", "", func(_ *server, r *hostRequest) { r.Payload = json.RawMessage(`[]`) }},
+		{"no payload", "invalid_request", "", func(_ *server, r *hostRequest) { r.Payload = nil }},
+		{"storage busy", string(errStorageBusy), "", func(s *server, _ *hostRequest) { s.host.storage.startupError = errStorageBusy }},
+		{"storage unavailable", "storage_unavailable", "", func(s *server, _ *hostRequest) { s.host.storage.startupError = errStorageUnavailable }},
+		{"no host", "unavailable", "", func(s *server, _ *hostRequest) { s.host = nil }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := streamServer(t)
+			req := good(s)
+			tc.mutate(s, &req)
+			identity := hostIdentity{}
+			if s.host != nil {
+				identity = s.host.identity
+			}
+			c := dialStream(t, s)
+			c.send(req)
+			reply := c.expect("service")
+			if reply.Service.Error == nil || reply.Service.Error.Code != tc.code || reply.Service.Error.Phase != tc.phase ||
+				reply.Service.ID != "b-1" || reply.Service.Identity != identity {
+				t.Fatal(reply.raw)
+			}
+			if !c.closed() {
+				t.Fatal("connection stayed open")
+			}
+		})
+	}
+}
+
+func TestSessionStreamMetadataFrame(t *testing.T) {
+	s := streamServer(t)
+	c := dialStream(t, s)
+	c.subscribe("m-1", nil)
+	c.expect("session.snapshot")
+
+	setMetadata := func(m map[string]terminalMetadata) {
+		s.mu.Lock()
+		s.terminalMetadata = m
+		s.mu.Unlock()
+		s.host.invalidate(hostDomainSession)
+	}
+	setMetadata(map[string]terminalMetadata{"p1": {CWD: "/tmp", Title: "shell"}})
+	frame := c.expect("session.metadata")
+	if got := frame.TerminalMetadata; len(got) != 1 || got["p1"] != (terminalMetadata{CWD: "/tmp", Title: "shell"}) {
+		t.Fatal(frame.raw)
+	}
+
+	// The same map again sends nothing; the next frame is the probe's reply.
+	setMetadata(map[string]terminalMetadata{"p1": {CWD: "/tmp", Title: "shell"}})
+	c.expectOnlyReply("probe")
+
+	// Replacing with nothing is still a frame, with an empty object.
+	setMetadata(nil)
+	if frame := c.expect("session.metadata"); !strings.Contains(frame.raw, `"terminalMetadata":{}`) {
+		t.Fatal(frame.raw)
+	}
+}
+
+func TestSessionStreamUnknownMethodKeepsConnection(t *testing.T) {
+	s := streamServer(t)
+	h := s.host
+	c := dialStream(t, s)
+	c.subscribe("u-1", nil)
+	c.expect("session.snapshot")
+
+	// A batch recorded before the request is on the wire before its reply.
+	replaceWith(t, h, sessionRead(t, h).SessionRevision, "{}")
+	c.send(hostRequest{Version: 1, ID: "u-2", Identity: &h.identity, Method: "session.nope", Payload: json.RawMessage(`{}`)})
+	c.expectBatch(1, "")
+	if reply := c.expect("service"); reply.Service.ID != "u-2" || reply.Service.Error == nil || reply.Service.Error.Code != "unsupported_method" {
+		t.Fatal(reply.raw)
+	}
+
+	c.send(hostRequest{Version: 1, ID: "u-3", Identity: &h.identity, Method: "session.subscribe", Payload: json.RawMessage(`{}`)})
+	if reply := c.expect("service"); reply.Service.ID != "u-3" || reply.Service.Error == nil || reply.Service.Error.Code != "invalid_request" {
+		t.Fatal(reply.raw)
+	}
+	c.send(hostRequest{Version: 1, ID: "u-4", Method: "session.nope", Payload: json.RawMessage(`{}`)})
+	if reply := c.expect("service"); reply.Service.ID != "u-4" || reply.Service.Error == nil || reply.Service.Error.Code != "stale_identity" {
+		t.Fatal(reply.raw)
+	}
+}

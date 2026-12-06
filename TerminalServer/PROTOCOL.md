@@ -503,6 +503,83 @@ pending SSH resources. It closes resources through the existing helper before
 acknowledging successfully cleaned or obsolete keys. The server treats keys
 as opaque text and leaves terminal closing to the app.
 
+### Session stream
+
+`session.subscribe` opens a long-lived view of the session on a fresh Unix
+socket connection. It is advertised in `server.info` `methods` as a capability
+marker and is not callable through the one-shot `service` op. Frames are NDJSON,
+as for attach. A client may send `hello` first; the connection must have no
+terminal attached. The client sends its frames in the host service envelope
+inside `{"op":"session","service":<hostRequest>}`. Replies use
+`{"type":"service","service":<hostResponse>}` and match a request by
+`service.id`. Everything else the server sends is a flat `type`-tagged line.
+
+Subscribe with `{"version":1,"id","identity","method":"session.subscribe",
+"payload":{"afterSequence"?}}`. `payload` must be an object with an optional
+unsigned `afterSequence`; unknown fields are rejected. The first server frame
+is always the reply: `result:{"mode":"snapshot"|"resume"}`, or an error and the
+server closes the connection. Errors: `stale_identity` (nil or different
+identity; phase `before_execution`; the reply carries the current identity),
+`incompatible` (version other than 1), `invalid_request` (bad payload, or the
+first frame is not `session.subscribe`), storage failure codes or
+`storage_unavailable` (storage is not ready, in both modes), `unavailable`
+(no host services) and `snapshot_too_large`.
+
+`mode` is `resume` when `afterSequence` was given and the server still keeps
+every batch after it; the missed batches follow. Otherwise it is `snapshot` and
+a `session.snapshot` frame follows. Sequences are the session counter and
+restart with the server process, so a cursor is only meaningful with the
+identity epoch it came from.
+
+| Frame | Fields |
+| --- | --- |
+| `session.snapshot` | `cause` (`subscribe`, `behind`, `reset`), `sequence`, `sessionRevision`, `lineage`, `snapshot`, `resetTerminals` (`[]` when empty), `terminalMetadata` (omitted when empty) |
+| `session.batch` | `sequence`, `sessionRevision`, `upserts` (the five row arrays, never null), `deletes` (`[{table,id}]`, never null) |
+| `session.metadata` | `terminalMetadata` |
+
+- `session.snapshot` replaces the client's whole mirror and can arrive at any
+  time. Its rows, revision, sequence, lineage and reset keys come from one
+  consistent read, as in a staged `read`.
+- `session.batch` lists the rows one session write changed. Batches arrive in
+  sequence order. An empty batch is sent: a write that changes nothing still
+  takes a sequence.
+- A batch recorded by `reset` is never sent as a batch. The server sends a
+  `session.snapshot` with `cause:"reset"` instead, also on resume, so batches
+  never cross a reset and the last snapshot's lineage stays true.
+- A subscriber the server kept no batches for (it fell too far behind) gets a
+  `session.snapshot` with `cause:"behind"`. So does one whose batch would
+  exceed the frame budget.
+- `session.metadata` carries the whole pane-keyed map (local terminals by
+  terminal ID, managed SSH panes by pane ID) as a replacement, unfiltered by
+  rows. It is sent only when the map differs from the last one sent on the
+  connection, and never on a server without an owner. It has no `sequence`:
+  metadata is independent of the layout revision. A snapshot's
+  `terminalMetadata` is the same map.
+- Server frames stay under the snapshot frame budget. A snapshot over it is
+  answered with a `service` error `snapshot_too_large` (empty `id` once
+  streaming) and the server closes the connection.
+- Client frames are capped by the per-method request size limit. An
+  undecodable or oversize line closes the connection.
+- A write that stalls for 5 seconds closes the connection. Reconnect with the
+  last `sequence` as `afterSequence`.
+
+After subscribing the client may send more frames on the same connection.
+Handlers run in order. `session.subscribe` again returns `invalid_request`
+(`Already subscribed.`), and an unknown method returns `unsupported_method`
+with the `id` echoed; neither closes the connection. Every frame's envelope is
+checked as for one-shot calls, so a wrong identity returns `stale_identity`.
+
+Ordering: before the server writes any reply it first writes every
+`session.batch` that is due, so a client that receives a reply has already
+received every batch up to that reply's `result.sequence`.
+
+Reserved, not implemented yet: commands share the connection.
+
+```json
+{"op":"session","service":{"version":1,"id":"c-18","identity":{…},"method":"session.command","payload":{"commandId":"uuid","operation":"…","arguments":{…}}}}
+{"type":"service","service":{"version":1,"id":"c-18","identity":{…},"revision":58,"result":{"commandId":"uuid","sequence":14,"created":{…}}}}
+```
+
 ### Managed SSH helper retry
 
 `ssh.retry_remote_helper` accepts `{connectionID,generation}` and returns the

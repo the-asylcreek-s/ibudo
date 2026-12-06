@@ -1,0 +1,380 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"log"
+	"maps"
+	"net"
+	"slices"
+	"time"
+)
+
+// A session stream is one long-lived connection: a snapshot (or a resume), then
+// numbered row batches and terminal metadata. One writer goroutine owns every
+// write and pulls from the session batch ring through its own cursor, so a slow
+// subscriber costs the recorder nothing and falls back to a snapshot.
+
+var (
+	sessionStreamWriteTimeout = 5 * time.Second
+	sessionStreamReplyQueue   = 16
+)
+
+var errSessionSnapshotTooLarge = errors.New("snapshot_too_large")
+
+type sessionSubscribeRequest struct {
+	AfterSequence *uint64 `json:"afterSequence"`
+}
+
+type sessionStreamSnapshot struct {
+	Type             string                      `json:"type"`
+	Cause            string                      `json:"cause"`
+	Sequence         uint64                      `json:"sequence"`
+	SessionRevision  string                      `json:"sessionRevision"`
+	Lineage          sessionLineage              `json:"lineage"`
+	Snapshot         sessionSnapshot             `json:"snapshot"`
+	ResetTerminals   []string                    `json:"resetTerminals"`
+	TerminalMetadata map[string]terminalMetadata `json:"terminalMetadata,omitempty"`
+}
+
+type sessionStreamBatch struct {
+	Type string `json:"type"`
+	sessionBatch
+}
+
+type sessionStreamMetadata struct {
+	Type             string                      `json:"type"`
+	TerminalMetadata map[string]terminalMetadata `json:"terminalMetadata"`
+}
+
+type sessionStreamReply struct {
+	Type    string       `json:"type"`
+	Service hostResponse `json:"service"`
+}
+
+// sessionStream's fields belong to the writer goroutine once it runs.
+type sessionStream struct {
+	h        *hostServices
+	conn     net.Conn
+	replies  chan hostResponse
+	sent     uint64
+	metadata map[string]terminalMetadata
+}
+
+// paneMetadata is local terminals by terminal id and ssh panes by pane id.
+func (h *hostServices) paneMetadata() map[string]terminalMetadata {
+	local, ssh := h.metadataSources()
+	panes := make(map[string]terminalMetadata, len(local)+len(ssh))
+	maps.Copy(panes, local)
+	maps.Copy(panes, ssh)
+	return panes
+}
+
+// sessionSnapshotFrame reads rows, revision, sequence, lineage and reset keys
+// under one sessionMu hold, as a session read does. The caller sets Cause.
+func (h *hostServices) sessionSnapshotFrame(ctx context.Context) (sessionStreamSnapshot, error) {
+	frame := sessionStreamSnapshot{Type: "session.snapshot"}
+	h.sessionMu.Lock()
+	defer h.sessionMu.Unlock()
+	if err := h.reconcilePendingSSHLedger(ctx); err != nil {
+		return frame, err
+	}
+	frame.TerminalMetadata = h.paneMetadata()
+	err := h.storage.withDatabase(ctx, func(db *sql.DB) error {
+		generation := h.storage.generation
+		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if frame.Snapshot, err = readSessionSnapshot(ctx, tx); err != nil {
+			return err
+		}
+		if frame.SessionRevision, err = h.sessionRevision(generation, frame.Snapshot, h.sessionCounter); err != nil {
+			return err
+		}
+		if frame.ResetTerminals, err = readSessionResetKeys(ctx, tx); err != nil {
+			return err
+		}
+		frame.Sequence = h.sessionCounter
+		frame.Lineage = sessionLineage{generation, h.sessionResets}
+		return nil
+	})
+	return frame, err
+}
+
+func (st *sessionStream) writeLine(data []byte) error {
+	st.conn.SetWriteDeadline(time.Now().Add(sessionStreamWriteTimeout))
+	_, err := st.conn.Write(append(data, '\n'))
+	return err
+}
+
+func (st *sessionStream) write(v any) error {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return st.writeLine(data)
+}
+
+func (st *sessionStream) response() hostResponse {
+	return hostResponse{Version: hostProtocolVersion, Identity: st.h.identity, Revision: st.h.currentRevision()}
+}
+
+func failedResponse(base hostResponse, id, code, message, phase string) hostResponse {
+	base.ID = id
+	base.Error = &hostServiceError{Code: code, Message: message, Phase: phase}
+	return base
+}
+
+// snapshot encodes a fresh snapshot without writing it, so a failure can still
+// be reported as the first frame.
+func (st *sessionStream) snapshot(ctx context.Context, cause string) (sessionStreamSnapshot, []byte, error) {
+	frame, err := st.h.sessionSnapshotFrame(ctx)
+	if err != nil {
+		return frame, nil, err
+	}
+	frame.Cause = cause
+	if frame.ResetTerminals == nil {
+		frame.ResetTerminals = []string{}
+	}
+	data, err := json.Marshal(frame)
+	if err == nil && len(data)+1 > snapshotFrameBudget {
+		err = errSessionSnapshotTooLarge
+	}
+	return frame, data, err
+}
+
+func (st *sessionStream) sendSnapshot(frame sessionStreamSnapshot, data []byte) error {
+	if err := st.writeLine(data); err != nil {
+		return err
+	}
+	log.Printf("session snapshot sent: cause=%s sequence=%d bytes=%d", frame.Cause, frame.Sequence, len(data)+1)
+	st.sent = frame.Sequence
+	st.metadata = frame.TerminalMetadata
+	return nil
+}
+
+func (st *sessionStream) resync(ctx context.Context, cause string) error {
+	frame, data, err := st.snapshot(ctx, cause)
+	if err != nil {
+		return err
+	}
+	return st.sendSnapshot(frame, data)
+}
+
+// drain writes every batch after the cursor, then metadata if it changed. A
+// reset, a cursor the ring no longer covers, or an oversize batch becomes a
+// snapshot, so batches never cross a reset.
+func (st *sessionStream) drain(ctx context.Context) error {
+	batches, err := st.h.sessionBatchesAfter(st.sent)
+	switch {
+	case errors.Is(err, errSessionSnapshotRequired):
+		err = st.resync(ctx, "behind")
+	case slices.ContainsFunc(batches, func(b sessionBatch) bool { return b.reset }):
+		err = st.resync(ctx, "reset")
+	default:
+		for _, batch := range batches {
+			var data []byte
+			if data, err = json.Marshal(sessionStreamBatch{"session.batch", batch}); err != nil {
+				break
+			}
+			if len(data)+1 > snapshotFrameBudget {
+				err = st.resync(ctx, "behind")
+				break
+			}
+			if err = st.writeLine(data); err != nil {
+				break
+			}
+			st.sent = batch.Sequence
+		}
+	}
+	if err != nil {
+		return err
+	}
+	return st.sendMetadata()
+}
+
+func (st *sessionStream) sendMetadata() error {
+	if st.h.owner == nil {
+		return nil
+	}
+	panes := st.h.paneMetadata()
+	if maps.Equal(panes, st.metadata) {
+		return nil
+	}
+	if err := st.write(sessionStreamMetadata{"session.metadata", panes}); err != nil {
+		return err
+	}
+	st.metadata = panes
+	return nil
+}
+
+// reply queues a response for the writer, which drains batches first so every
+// batch up to the reply's sequence is on the wire before it.
+func (st *sessionStream) reply(ctx context.Context, resp hostResponse) {
+	select {
+	case st.replies <- resp:
+	case <-ctx.Done():
+	}
+}
+
+// dispatch runs on the read goroutine, so commands stay ordered.
+func (st *sessionStream) dispatch(ctx context.Context, req hostRequest) {
+	resp := st.response()
+	resp.ID = req.ID
+	if code, message, phase := st.h.envelopeFailure(req); code != "" {
+		st.reply(ctx, failedResponse(resp, req.ID, code, message, phase))
+		return
+	}
+	switch req.Method {
+	case "session.subscribe":
+		resp = failedResponse(resp, req.ID, "invalid_request", "Already subscribed.", "")
+	// IBD-439 adds: case "session.command".
+	default:
+		resp = failedResponse(resp, req.ID, "unsupported_method", "This stream does not support the requested method.", "")
+	}
+	st.reply(ctx, resp)
+}
+
+// run is the writer goroutine. rev and changed were captured before any read.
+func (st *sessionStream) run(ctx context.Context, rev uint64, changed <-chan struct{}) {
+	defer st.conn.Close()
+	for {
+		var err error
+		select {
+		case <-changed:
+			var relevant bool
+			rev, changed, relevant = st.h.changeWaitState(rev, []hostChangeDomain{hostDomainSession})
+			if relevant {
+				err = st.drain(ctx)
+			}
+		case resp := <-st.replies:
+			if err = st.drain(ctx); err == nil {
+				err = st.write(sessionStreamReply{"service", resp})
+			}
+		case <-ctx.Done():
+			return
+		}
+		if err != nil {
+			if errors.Is(err, errSessionSnapshotTooLarge) {
+				st.write(sessionStreamReply{"service", failedResponse(st.response(), "", "snapshot_too_large", "The session snapshot is too large to send.", "")})
+			}
+			return
+		}
+	}
+}
+
+// refuse answers a subscribe with an error as the first frame.
+func (st *sessionStream) refuse(req *hostRequest, code, message, phase string) {
+	id := ""
+	if req != nil {
+		id = req.ID
+	}
+	st.write(sessionStreamReply{"service", failedResponse(st.response(), id, code, message, phase)})
+}
+
+// subscribe validates the first frame and sends the ack and the initial
+// snapshot or replay. It reports whether the stream may start.
+func (st *sessionStream) subscribe(ctx context.Context, req *hostRequest, size int) bool {
+	if req == nil || size > hostRequestSizeLimit(req.Method) {
+		st.refuse(req, "invalid_request", "Invalid service envelope.", "")
+		return false
+	}
+	if code, message, phase := st.h.envelopeFailure(*req); code != "" {
+		st.refuse(req, code, message, phase)
+		return false
+	}
+	payload := decodeSessionRequest[sessionSubscribeRequest](bytes.NewReader(req.Payload))
+	if req.Method != "session.subscribe" || payload == nil {
+		st.refuse(req, "invalid_request", "Subscribe with session.subscribe and an object payload.", "")
+		return false
+	}
+	if err := st.h.storage.startupFailure(); err != nil {
+		code := storageFailureCode(err)
+		if code == "" {
+			code = "storage_unavailable"
+		}
+		st.refuse(req, code, "Session storage is not ready.", "")
+		return false
+	}
+	mode := "snapshot"
+	if payload.AfterSequence != nil {
+		if _, err := st.h.sessionBatchesAfter(*payload.AfterSequence); err == nil {
+			mode, st.sent = "resume", *payload.AfterSequence
+		}
+	}
+	var frame sessionStreamSnapshot
+	var data []byte
+	if mode == "snapshot" {
+		var err error
+		if frame, data, err = st.snapshot(ctx, "subscribe"); err != nil {
+			code := storageFailureCode(err)
+			switch {
+			case errors.Is(err, errSessionSnapshotTooLarge):
+				code = "snapshot_too_large"
+			case code == "":
+				code = "storage_unavailable"
+			}
+			st.refuse(req, code, "The session snapshot is unavailable.", "")
+			return false
+		}
+	}
+	ack := st.response()
+	ack.ID = req.ID
+	ack.Result = json.RawMessage(`{"mode":"` + mode + `"}`)
+	if st.write(sessionStreamReply{"service", ack}) != nil {
+		return false
+	}
+	if mode == "snapshot" {
+		return st.sendSnapshot(frame, data) == nil
+	}
+	return st.drain(ctx) == nil
+}
+
+// serveSessionStream takes over a connection until it closes. The read loop
+// stays here; the writer goroutine owns every write once the stream starts.
+func (s *server) serveSessionStream(conn net.Conn, scan *bufio.Scanner, first *hostRequest, size int) {
+	if s.host == nil {
+		id := ""
+		if first != nil {
+			id = first.ID
+		}
+		(&sessionStream{conn: conn}).write(sessionStreamReply{"service",
+			failedResponse(hostResponse{Version: hostProtocolVersion}, id, "unavailable", "Host services are unavailable.", "")})
+		return
+	}
+	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), hostPeerKey{}, authenticateHostPeer(conn)))
+	st := &sessionStream{h: s.host, conn: conn, replies: make(chan hostResponse, sessionStreamReplyQueue)}
+	rev, changed, _ := s.host.changeWaitState(0, nil) // before any read, so no change is missed
+	writerDone := make(chan struct{})
+	started := false
+	defer func() {
+		cancel()
+		conn.Close()
+		if started {
+			<-writerDone
+		}
+	}()
+	if !st.subscribe(ctx, first, size) {
+		return
+	}
+	started = true
+	go func() {
+		defer close(writerDone)
+		defer cancel() // a failed writer must not leave the read loop blocked on a reply
+		st.run(ctx, rev, changed)
+	}()
+	for scan.Scan() {
+		var r request
+		if json.Unmarshal(scan.Bytes(), &r) != nil || r.Op != "session" || r.Service == nil ||
+			len(scan.Bytes()) > hostRequestSizeLimit(r.Service.Method) {
+			return
+		}
+		st.dispatch(ctx, *r.Service)
+	}
+}

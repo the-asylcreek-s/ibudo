@@ -947,6 +947,17 @@ func (s *server) handle(conn net.Conn) {
 			s.serveRelay(conn, r)
 			return
 		}
+		if r.Op == "session" {
+			if t != nil {
+				v.send(event{Type: "error", Message: "session requires an unattached connection"})
+				continue
+			}
+			// The stream's own writer owns the connection from here.
+			stopWriter()
+			<-writerStopped
+			s.serveSessionStream(conn, scan, r.Service, len(scan.Bytes()))
+			return
+		}
 		if r.Op == "list" {
 			result := event{Type: "list", ServerPID: os.Getpid(), Terminals: []event{}}
 			s.mu.Lock()

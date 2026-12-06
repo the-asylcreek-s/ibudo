@@ -28,6 +28,8 @@ type sessionBatch struct {
 	SessionRevision string          `json:"sessionRevision"`
 	Upserts         sessionSnapshot `json:"upserts"`
 	Deletes         []sessionRowKey `json:"deletes"`
+	// reset marks a batch recorded by reset. Streams send a snapshot for it.
+	reset bool
 }
 
 const sessionBatchLimit = 256
@@ -104,6 +106,10 @@ func diffSessionSnapshots(previous, next sessionSnapshot) (sessionSnapshot, []se
 // Requires sessionMu; call after the SQLite commit. The counter, the ring and the
 // invalidation move together, so a woken waiter always finds its batch.
 func (h *hostServices) recordSessionBatch(sessionRevision string, upserts sessionSnapshot, deletes []sessionRowKey) (sessionBatch, uint64) {
+	return h.recordSessionWrite(sessionRevision, upserts, deletes, false)
+}
+
+func (h *hostServices) recordSessionWrite(sessionRevision string, upserts sessionSnapshot, deletes []sessionRowKey, reset bool) (sessionBatch, uint64) {
 	if upserts.Windows == nil {
 		upserts.Windows = []sessionWindow{}
 	}
@@ -123,7 +129,7 @@ func (h *hostServices) recordSessionBatch(sessionRevision string, upserts sessio
 		deletes = []sessionRowKey{}
 	}
 	h.sessionCounter++
-	batch := sessionBatch{h.sessionCounter, sessionRevision, upserts, deletes}
+	batch := sessionBatch{h.sessionCounter, sessionRevision, upserts, deletes, reset}
 	h.sessionLog.mu.Lock()
 	h.sessionLog.batches = append(h.sessionLog.batches, batch)
 	if len(h.sessionLog.batches) > sessionBatchLimit {
