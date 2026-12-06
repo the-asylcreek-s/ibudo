@@ -147,7 +147,9 @@ final class StreamHarness {
   private(set) var reloads: [Error] = []
   let lineage = StreamFixtures.lineage
 
-  init(mode: Mode = .owner, advertisesStream: Bool = true) async throws {
+  init(
+    mode: Mode = .owner, advertisesStream: Bool = true, sshService: ServerSSHService? = nil
+  ) async throws {
     let rows = try liveLayoutRows()
     self.rows = rows
     let transport = SessionPersistenceTransport(
@@ -169,8 +171,8 @@ final class StreamHarness {
     let viewer = try RuntimeLaunchBootstrap.runtime(
       localServer: LocalServerService(socketPath: "/nonexistent/ibudo-stream.sock"),
       filesServices: .localFixture, configuration: nil,
-      database: try StorageTestFixture.migratedDatabase(), restorePlan: plan,
-      serverSessionPersistence: writer,
+      database: try StorageTestFixture.migratedDatabase(), sshService: sshService,
+      restorePlan: plan, serverSessionPersistence: writer,
       windowMetadataProvider: {
         SessionPersistenceWindowSnapshotContext(windowID: SessionRestoreFixture.windowID)
       },

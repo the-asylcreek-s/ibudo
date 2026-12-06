@@ -66,6 +66,7 @@ extension ForwardedWorkspaceGraph {
           terminalRuntimeRegistry.focus(paneID)
         }
       }, didConnect: { [weak self] in self?.panels.refreshProfiles() },
+      sessionCommands: { [weak self] in self?.sessionWriter.sessionCommands },
       supportsClose: handshake.info.methods.contains("ssh.close"))
     terminalRuntimeRegistry.bindSSHStartupProgressHandler { [weak self] paneID, progress in
       self?.updateSSHPane(paneID) { $0.updateSSHStartupProgress(progress, for: paneID) }
@@ -74,15 +75,11 @@ extension ForwardedWorkspaceGraph {
       self?.updateSSHPane(paneID) { $0.updateSSHTerminalProcessState(snapshot.state, for: paneID) }
     }
     terminalBootstrap.reconnectSSHPane = { [weak self] paneID in
-      guard let self, isDisplayed, servicesAvailable, !retired,
-        handshake.info.methods.contains("ssh.reconnect")
-      else { return false }
+      guard let self, isDisplayed, servicesAvailable, !retired else { return false }
       return await terminalBootstrap.managedSSHRuntime?.reconnect(paneID) ?? false
     }
     terminalBootstrap.canReconnectSSHPane = { [weak self] paneID in
-      guard let self, isDisplayed, servicesAvailable, !retired,
-        handshake.info.methods.contains("ssh.reconnect")
-      else { return false }
+      guard let self, isDisplayed, servicesAvailable, !retired else { return false }
       return terminalBootstrap.managedSSHRuntime?.canReconnect(paneID) ?? false
     }
   }

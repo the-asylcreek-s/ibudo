@@ -764,7 +764,9 @@ extension CommandRoutingLaunchBootstrap {
       creation: PaneCreation(
         sender: { [weak graph] in PaneCreation.sender(for: graph?.sessionWriter.sessionCommands) },
         focusGuard: { [weak graph] tabID in graph?.terminalLinkFocusGuard(in: tabID) ?? { false } }),
-      arrangement: PaneArrangement(commands: { [weak graph] in graph?.sessionWriter.sessionCommands }),
+      arrangement: PaneArrangement(
+        commands: { [weak graph] in graph?.sessionWriter.sessionCommands },
+        focusGuard: { [weak graph] tabID in graph?.terminalLinkFocusGuard(in: tabID) ?? { false } }),
       surfaceForTab: graph.surfaceRegistry.surface(for:))
     let descriptors = BuiltInActions.descriptors(
       shellActions: .unavailable,

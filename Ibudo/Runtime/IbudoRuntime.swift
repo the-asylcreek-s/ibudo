@@ -62,6 +62,9 @@ final class IbudoRuntime {
     (@MainActor (RemoteFileLocation, Int?, ActionContextSnapshot) async -> FilePreviewActionResult)?
   /// Stands in for the session stream's command channel in a runtime that has no server.
   @ObservationIgnored var sessionCommandsForTesting: ServerSessionCommands?
+  var sessionCommands: ServerSessionCommands? {
+    sessionCommandsForTesting ?? sessionPersistenceCoordinator?.serverSessionPersistence?.sessionCommands
+  }
   let localGraphID = UUID()
   var composerCommentObserver: ComposerCommentObserver?
 

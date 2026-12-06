@@ -3,10 +3,12 @@ import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
+import IbudoServices
 import IbudoStorage
 import XCTest
 
 @testable import IbudoAppShell
+@testable import IbudoServices
 
 extension RuntimeLaunchBootstrapTests {
   func testPaneSplitRightDispatchEmitsOperationSpan() throws {
@@ -51,6 +53,29 @@ extension RuntimeLaunchBootstrapTests {
     let record = try Self.parseTraceObject(from: lines.lines, named: "pane.operation.split_right")
     let attributes = try XCTUnwrap(record["attributes"] as? [String: Any])
     XCTAssertEqual(record["status"] as? String, "succeeded")
+    XCTAssertEqual(attributes["pane.id"] as? String, "pane-1")
+    XCTAssertEqual(attributes["pane.direction"] as? String, "right")
+  }
+
+  func testPaneMoveRightAsyncDispatchEmitsOperationSpan() async throws {
+    let (runtime, _, lines) = try Self.runtimeWithSplitSurfaceWithLines()
+    let commands = ServerSessionCommands()
+    let channel = HeldCommandChannel.attach(to: commands)
+    runtime.sessionCommandsForTesting = commands
+
+    let result = try await runtime.actionDispatcher.dispatchAsync(
+      ActionRequest(
+        id: "pane.move_right",
+        payload: ["workspace_tab_id": .string("tab-1"), "pane_id": .string("pane-1")]),
+      context: runtime.currentActionContext(focusedWindowID: "window-1"))
+
+    guard case .succeeded = result else { return XCTFail("Expected success, got \(result)") }
+    XCTAssertEqual(channel.sent.map(\.operation), ["pane.move_to_slot"])
+    let record = try Self.parseTraceObject(from: lines.lines, named: "pane.operation.move")
+    let attributes = try XCTUnwrap(record["attributes"] as? [String: Any])
+    XCTAssertEqual(record["status"] as? String, "succeeded")
+    XCTAssertEqual(attributes["action.id"] as? String, "pane.move_right")
+    XCTAssertEqual(attributes["workspace_tab.id"] as? String, "tab-1")
     XCTAssertEqual(attributes["pane.id"] as? String, "pane-1")
     XCTAssertEqual(attributes["pane.direction"] as? String, "right")
   }

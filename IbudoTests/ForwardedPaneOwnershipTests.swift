@@ -438,7 +438,12 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     XCTAssertTrue(savedPayloads.allSatisfy {
       !$0.contains("pendingServerConnection") && !$0.contains("serverResource")
     })
-    let remoteSnapshot = try XCTUnwrap(submissions.last?.snapshot)
+    // The app wrote no connection keys; the owner's rows carry them.
+    let resource = OwnerPaneService.persistedResource(owner: owner.identity)
+    let remoteSnapshot = ServerSessionSnapshot(
+      rows: try SessionRestoreFixture.settingConnection(
+        try XCTUnwrap(submissions.last?.snapshot).storageRows, paneID: pane.id.rawValue,
+        resource: resource, state: .init(state: .connected)))
     let remoteRevision = "layout-\(submissions.count - 1)"
 
     graph.isDisplayed = false
@@ -469,7 +474,7 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     defer { restored.retire() }
     let restoredPane = restored.workspaceStore.selectedTabStore.tabs
       .flatMap(\.paneContents).first { $0.id == pane.id }
-    XCTAssertNil(restoredPane?.sshTerminalContext?.serverResource)
+    XCTAssertEqual(restoredPane?.sshTerminalContext?.serverResource, resource)
     restored.isDisplayed = true
     try await attach(pane.id, adapter: adapter, socket: socket, count: 3)
     restored.suspend()

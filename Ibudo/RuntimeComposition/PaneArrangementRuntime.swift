@@ -27,6 +27,8 @@ struct PaneArrangement {
 
   /// Nil when the session stream is not available.
   let commands: @MainActor () -> ServerSessionCommands?
+  /// Called at the action. The guard it returns is asked before claiming the keyboard after the reply.
+  let focusGuard: @MainActor (WorkspaceTabID) -> TerminalLinkOpener.FocusGuard
   var failed: @MainActor (PaneContentID, String) -> Void = PaneArrangement.logFailure
 
   /// A move has no UI to report a refusal to yet, so the reason goes to the log.
@@ -67,10 +69,14 @@ struct PaneArrangement {
 
   /// This Mac as the server's owner: the commands go through its own session stream.
   static func owner(_ runtime: @escaping @MainActor () -> IbudoRuntime?) -> PaneArrangement {
-    PaneArrangement(commands: {
-      let runtime = runtime()
-      return runtime?.sessionCommandsForTesting
-        ?? runtime?.sessionPersistenceCoordinator?.serverSessionPersistence?.sessionCommands
-    })
+    PaneArrangement(
+      commands: {
+        let runtime = runtime()
+        return runtime?.sessionCommandsForTesting
+          ?? runtime?.sessionPersistenceCoordinator?.serverSessionPersistence?.sessionCommands
+      },
+      focusGuard: { tabID in
+        runtime()?.terminalLinkFocusGuard(in: tabID) ?? { false }
+      })
   }
 }

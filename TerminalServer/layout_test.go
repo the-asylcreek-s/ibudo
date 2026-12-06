@@ -729,12 +729,12 @@ func TestLayoutOperations(t *testing.T) {
 				want: "(H b1 0.5 (V b2 0.6 s1 s2) s3) | s1=p1,p2,p3 s2=p4 s3=p5", branches: []string{"b2"},
 			},
 			{
-				name: "0.05 clamps to 0.1", op: ratio("b1", 0.05),
-				want: "(H b1 0.1 (V b2 0.3 s1 s2) s3) | s1=p1,p2,p3 s2=p4 s3=p5", branches: []string{"b1"},
+				name: "0.05 is stored as is", op: ratio("b1", 0.05),
+				want: "(H b1 0.05 (V b2 0.3 s1 s2) s3) | s1=p1,p2,p3 s2=p4 s3=p5", branches: []string{"b1"},
 			},
 			{
-				name: "0.95 clamps to 0.9", op: ratio("b2", 0.95),
-				want: "(H b1 0.5 (V b2 0.9 s1 s2) s3) | s1=p1,p2,p3 s2=p4 s3=p5", branches: []string{"b2"},
+				name: "0.95 is stored as is", op: ratio("b2", 0.95),
+				want: "(H b1 0.5 (V b2 0.95 s1 s2) s3) | s1=p1,p2,p3 s2=p4 s3=p5", branches: []string{"b2"},
 			},
 			{name: "NaN", err: errLayoutRatioNotFinite, op: ratio("b1", math.NaN())},
 			{name: "infinity", err: errLayoutRatioNotFinite, op: ratio("b1", math.Inf(-1))},

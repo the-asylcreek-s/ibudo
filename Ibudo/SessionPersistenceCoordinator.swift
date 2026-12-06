@@ -100,7 +100,6 @@ final class SessionPersistenceCoordinator {
   private let writeSnapshotProvider: @MainActor () -> SessionPersistenceWriteSnapshot
   private let projection: SessionSnapshotProjection
   private let actionRegistry: ActionRegistry
-  private let paneSurfaceForTab: PaneActionSurfaceLookup?
   private let windowMetadataProvider: @MainActor () -> SessionPersistenceWindowSnapshotContext
   private let scheduler: SessionPersistenceScheduling
   private let activityEventStore: (any ActivityEventSink)?
@@ -128,7 +127,6 @@ final class SessionPersistenceCoordinator {
     writeSnapshotProvider: @escaping @MainActor () -> SessionPersistenceWriteSnapshot,
     projection: SessionSnapshotProjection = SessionSnapshotProjection(),
     actionRegistry: ActionRegistry,
-    paneSurfaceForTab: PaneActionSurfaceLookup? = nil,
     windowMetadataProvider: @escaping @MainActor () -> SessionPersistenceWindowSnapshotContext = {
       SessionPersistenceWindowSnapshotContext()
     },
@@ -144,7 +142,6 @@ final class SessionPersistenceCoordinator {
     self.writeSnapshotProvider = writeSnapshotProvider
     self.projection = projection
     self.actionRegistry = actionRegistry
-    self.paneSurfaceForTab = paneSurfaceForTab
     self.windowMetadataProvider = windowMetadataProvider
     self.scheduler = scheduler
     self.activityEventStore = activityEventStore

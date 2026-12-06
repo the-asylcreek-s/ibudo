@@ -21,14 +21,6 @@ func (h *hostServices) executeSSHConnectionsDetailed(ctx context.Context, method
 		return nil, "unavailable", ""
 	}
 	invalid := func(err error) (any, string, string) { return nil, "invalid_request", requestErrorDetail(err) }
-	if method == "ssh.connect" || method == "ssh.reconnect" {
-		request, err := decodeSSHConnectRequest(payload, method == "ssh.reconnect")
-		if err != nil {
-			return invalid(err)
-		}
-		result, code := h.connectSSHRequest(ctx, request)
-		return result, code, ""
-	}
 	if method == "ssh.connections.list" {
 		var request struct{}
 		if err := decodeSSHRequest(payload, &request); err != nil {
@@ -194,16 +186,14 @@ type sshConnectionList struct {
 }
 
 type sshConnectRequest struct {
-	ExpectedGeneration json.RawMessage `json:"expectedGeneration,omitempty"`
-	generation         string
-	PaneID             string `json:"paneID"`
-	ProfileID          string `json:"profileID"`
-	ExpectedRevision   uint64 `json:"expectedRevision"`
-	Cols               int    `json:"cols,omitempty"`
-	Rows               int    `json:"rows,omitempty"`
+	PaneID           string `json:"paneID"`
+	ProfileID        string `json:"profileID"`
+	ExpectedRevision uint64 `json:"expectedRevision"`
+	Cols             int    `json:"cols,omitempty"`
+	Rows             int    `json:"rows,omitempty"`
 }
 
-func decodeSSHConnectRequest(payload json.RawMessage, reconnect bool) (sshConnectRequest, error) {
+func decodeSSHConnectRequest(payload json.RawMessage) (sshConnectRequest, error) {
 	var request sshConnectRequest
 	if err := decodeSSHRequest(payload, &request); err != nil {
 		return request, err
@@ -214,23 +204,14 @@ func decodeSSHConnectRequest(payload json.RawMessage, reconnect bool) (sshConnec
 	if err := uuidFieldProblem("profileID", request.ProfileID); err != nil {
 		return request, err
 	}
-	if !reconnect && request.ExpectedRevision == 0 {
+	if request.ExpectedRevision == 0 {
 		return request, fieldProblem("expectedRevision", "is required")
-	}
-	if reconnect {
-		if len(request.ExpectedGeneration) == 0 ||
-			json.Unmarshal(request.ExpectedGeneration, &request.generation) != nil ||
-			(string(request.ExpectedGeneration) != "null" && !sshUUID(request.generation)) {
-			return request, fieldProblem("expectedGeneration", "must be a UUID or null")
-		}
-	} else if len(request.ExpectedGeneration) != 0 {
-		return request, fieldProblem("expectedGeneration", "is only allowed on reconnect")
 	}
 	return request, nil
 }
 
 func (h *hostServices) connectSSH(ctx context.Context, payload json.RawMessage, operationIDs ...string) (any, string) {
-	request, err := decodeSSHConnectRequest(payload, false)
+	request, err := decodeSSHConnectRequest(payload)
 	if err != nil {
 		return nil, "invalid_request"
 	}
@@ -255,18 +236,11 @@ func (h *hostServices) connectSSHRequest(ctx context.Context, request sshConnect
 	s := h.owner
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	current := s.sshConnectionForPaneLocked(request.PaneID)
-	if current != nil {
+	if current := s.sshConnectionForPaneLocked(request.PaneID); current != nil {
 		if !strings.EqualFold(current.snapshot.Resource.ProfileID, request.ProfileID) {
 			return nil, "pane_profile_mismatch"
 		}
-		if len(request.ExpectedGeneration) == 0 ||
-			current.snapshot.Resource.Generation != request.generation ||
-			!current.snapshot.isDown() || current.snapshot.exitedCleanly() {
-			return *current.snapshot, ""
-		}
-	} else if request.generation != "" {
-		return nil, "missing_connection"
+		return *current.snapshot, ""
 	}
 
 	var profile sshProfile
@@ -336,7 +310,7 @@ func (h *hostServices) connectSSHRequest(ctx context.Context, request sshConnect
 	if len(operationIDs) == 1 {
 		resource.OperationID = operationIDs[0]
 	}
-	snapshot, code := h.registerSSHConnectionLocked(profile, request.PaneID, resource, request.Cols, request.Rows, current)
+	snapshot, code := h.registerSSHConnectionLocked(profile, request.PaneID, resource, request.Cols, request.Rows, nil)
 	if code != "" {
 		return nil, code
 	}

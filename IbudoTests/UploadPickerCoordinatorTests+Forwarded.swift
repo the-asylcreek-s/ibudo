@@ -646,11 +646,12 @@ extension UploadPickerCoordinatorTests {
       panes: [SessionRestoreFixture.panePayload(
         id: pane, tabID: tab, kind: .sshTerminal, terminalContext: nil, sshTerminalContext: context)],
       layouts: [SessionRestoreFixture.layoutPayload(tabID: tab, paneIDs: [pane], slotIDs: ["ssh"])])
-    let ssh = OwnerPaneService(
-      rows: rows, epoch: identity.epoch, readyHelper: true, serverID: id,
+    let ssh = OwnerPaneService(rows: rows, epoch: identity.epoch, readyHelper: true, serverID: id,
       copyBytes: bytes, changeDuringCopy: changeDuringCopy)
     let host = ForwardedPickerService(id: id, rows: rows, host: true, ssh: ssh)
-    return (try await makeFixtureGraph(host), host, ssh)
+    let graph = try await makeFixtureGraph(host)
+    graph.standInSSHServer(ssh)
+    return (graph, host, ssh)
   }
 
   private var hostBytes: Data { Data((0..<40_000).map { UInt8(truncatingIfNeeded: $0) }) }

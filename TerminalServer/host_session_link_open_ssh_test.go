@@ -18,11 +18,10 @@ const (
 	linkSSHGeneration   = "A0000000-0000-4000-8000-000000000001"
 )
 
-// sshLinkHost is a host whose SSH pane ssh1 (tab t2) is bound to a connection
-// with a ready helper. The helper is the real filesystem helper serving this
-// machine's disk, so the fixture's tree is the "remote" tree. It skips when the
-// helper catalog has no binary for this platform.
-func sshLinkHost(t *testing.T, cwd string) (*hostServices, *sshConnection) {
+// sshLinkHelper is a ready helper session: the real filesystem helper serving
+// this machine's disk, so the fixture's tree is the "remote" tree. It skips when
+// the helper catalog has no binary for this platform.
+func sshLinkHelper(t *testing.T, cwd string) (*sshHelperSnapshot, *sshHelperSession) {
 	t.Helper()
 	const catalogRoot = "../Ibudo/remote-helpers"
 	catalog, err := sshclient.LoadCatalog(catalogRoot)
@@ -49,18 +48,25 @@ func sshLinkHost(t *testing.T, cwd string) (*hostServices, *sshConnection) {
 	}
 	files := newSSHFilesystem(client, nil)
 	t.Cleanup(files.Close)
-
-	h := paneCreateHost(t, true)
-	resource := sshConnectionResource{ConnectionID: linkSSHConnectionID, Generation: linkSSHGeneration, TerminalID: "ssh1-terminal"}
-	encoded, _ := json.Marshal(resource)
-	sessionSQL(t, h, `UPDATE session_pane_tabs SET payload = replace(payload, '"sshTerminalContext":{', '"sshTerminalContext":{"serverResource":`+string(encoded)+`,') WHERE id = 'ssh1'`)
 	helper := &sshHelperSnapshot{State: "ready", SessionID: "session-1"}
 	if cwd != "" {
 		helper.CWD = &sshclient.CWDEvent{Path: cwd}
 	}
+	return helper, &sshHelperSession{filesystem: files}
+}
+
+// sshLinkHost is a host whose SSH pane ssh1 (tab t2) is bound to a connection
+// with a ready helper.
+func sshLinkHost(t *testing.T, cwd string) (*hostServices, *sshConnection) {
+	t.Helper()
+	helper, session := sshLinkHelper(t, cwd)
+	h := paneCreateHost(t, true)
+	resource := sshConnectionResource{ConnectionID: linkSSHConnectionID, Generation: linkSSHGeneration, TerminalID: "ssh1-terminal"}
+	encoded, _ := json.Marshal(resource)
+	sessionSQL(t, h, `UPDATE session_pane_tabs SET payload = replace(payload, '"sshTerminalContext":{', '"sshTerminalContext":{"serverResource":`+string(encoded)+`,') WHERE id = 'ssh1'`)
 	connection := &sshConnection{
 		snapshot: &sshConnectionSnapshot{Resource: resource, State: sshConnected, PaneID: "ssh1", Helper: helper},
-		helper:   &sshHelperSession{filesystem: files},
+		helper:   session,
 	}
 	h.owner.mu.Lock()
 	if h.owner.sshConnections == nil {

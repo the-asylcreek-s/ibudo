@@ -1263,7 +1263,9 @@ func main() {
 		if err := s.host.drainSessionResetAtStartup(context.Background()); err != nil {
 			log.Printf("session reset startup cleanup: %v", err)
 		}
+		s.host.writeSSHRowsAtStartup(context.Background())
 	}
+	go s.host.runSSHRowWriter(context.Background())
 	listener, err := net.Listen("unix", *socket)
 	if err != nil {
 		log.Fatal(err)
