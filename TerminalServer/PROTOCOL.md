@@ -630,6 +630,10 @@ records one batch.
 | `workspace.rename` | `{workspaceID,name}` | Sets the workspace's `name` to the trimmed name. |
 | `pane.close` | `{paneID,acknowledged?}` | Closes the pane. See below. |
 | `tab.close` | `{workspaceTabID,acknowledged?}` | Closes the tab and its panes. See below. |
+| `pane.move_to_slot` | `{paneID,targetSlotID,targetIndex?}` | Moves the pane into a slot of its tab. See "Layout commands". |
+| `pane.reorder_in_slot` | `{paneID,targetIndex}` | Moves the pane within its slot. See "Layout commands". |
+| `pane.split_with_pane` | `{paneID,targetSlotID,edge}` | Moves the pane into a new slot on one edge of a slot. See "Layout commands". |
+| `layout.set_ratio` | `{workspaceTabID,branchID,ratio}` | Sets a divider's ratio. See "Layout commands". |
 
 Codes: `invalid_request` (malformed payload or arguments, empty or over-long
 `commandId`), `unsupported_operation`, `pane_not_found`, `invalid_pane_title`
@@ -892,6 +896,39 @@ Codes: `invalid_request`, `pane_not_found`, `tab_not_found`,
 `last_pane_rejected`, `last_workspace_tab`, `requires_confirmation`,
 `invalid_layout`. Each refusal writes nothing. Structural refusals come before
 `requires_confirmation`.
+
+##### Layout commands
+
+`pane.move_to_slot`, `pane.reorder_in_slot`, `pane.split_with_pane` and
+`layout.set_ratio` edit one tab's layout. The reply is `{commandId,sequence}`
+with no `created`. Each writes the tab's layout row and the pane rows whose
+`position` changed (positions are renumbered in layout order), and nothing else.
+Selection and focus are device state and are never written.
+
+- The pane operations take the tab from the pane's row. A slot of another tab is
+  `slot_not_found`; the server never moves a pane between tabs.
+- `pane.move_to_slot` puts the pane in the slot at `targetIndex`, clamped to the
+  slot's length; omitted appends. A source slot the move empties is removed and
+  its sibling takes the parent split's place. Moving within the pane's own slot
+  is a reorder.
+- `pane.reorder_in_slot` needs `targetIndex`, the drop position (clamped): the
+  pane ends up before the pane now at that index. `targetIndex` is the pane's own
+  index or the one after it changes nothing.
+- `pane.split_with_pane` splits `targetSlotID` and puts the pane alone in the
+  new slot. `edge` is `left`, `right`, `up` or `down`; `left` and `up` put the new
+  slot first; `left` and `right` split horizontally. A source slot the move
+  empties is removed. A pane alone in its own target is `invalid_layout`.
+- `layout.set_ratio` sets the divider `branchID` to `ratio`, clamped to 0.1 to
+  0.9. A branch id survives every change except the one that removes its split
+  (a move that empties a slot, a close); a command that names a removed branch is
+  `branch_not_found`.
+- A command that would change nothing (a pane onto its own position, the ratio
+  already stored) succeeds, writes nothing, records no batch and gets a receipt.
+
+Codes: `invalid_request` (a missing id, a missing `targetIndex` or `ratio`, an
+unknown `edge`), `pane_not_found`, `tab_not_found`, `slot_not_found`,
+`branch_not_found`, `invalid_layout` (including a layout that fails validation
+after the edit). Each refusal writes nothing.
 
 #### Terminal exit policy
 

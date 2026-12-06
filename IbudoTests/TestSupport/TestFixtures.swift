@@ -42,8 +42,28 @@ enum RootSearchRowFixture {
 }
 
 enum StorageTestFixture {
+  private static let directoryPrefix = "ibudo-fixture-databases-"
+
+  // One directory per test process, removed when the process exits. A crashed run
+  // cannot remove its own, so the first use also removes directories of dead processes.
+  private static let databaseDirectory: URL = {
+    let fileManager = FileManager.default
+    let temporary = fileManager.temporaryDirectory
+    for name in (try? fileManager.contentsOfDirectory(atPath: temporary.path)) ?? []
+    where name.hasPrefix(directoryPrefix) {
+      guard let pid = pid_t(name.dropFirst(directoryPrefix.count)),
+        kill(pid, 0) != 0, errno == ESRCH
+      else { continue }
+      try? fileManager.removeItem(at: temporary.appendingPathComponent(name))
+    }
+    atexit { try? FileManager.default.removeItem(at: StorageTestFixture.databaseDirectory) }
+    return temporary.appendingPathComponent("\(directoryPrefix)\(getpid())", isDirectory: true)
+  }()
+
   static func migratedDatabase() throws -> AppDatabase {
-    let databaseURL = FileManager.default.temporaryDirectory
+    try FileManager.default.createDirectory(
+      at: databaseDirectory, withIntermediateDirectories: true)
+    let databaseURL = databaseDirectory
       .appendingPathComponent(UUID().uuidString)
       .appendingPathExtension("sqlite")
     let database = try AppDatabase.open(at: databaseURL)

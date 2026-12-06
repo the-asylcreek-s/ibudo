@@ -237,44 +237,6 @@ final class IbudoAppDispatchSupportSessionPersistenceTests: XCTestCase {
 
   func testRepresentativePaneMutationDispatchesWriteOnceAndSkipActionMediatedObservation() throws {
     try assertPaneMutationWritesOnce(
-      ActionRequest(id: "pane.move_right"),
-      prepare: { runtime in try Self.splitSelectedTab(runtime) }
-    )
-    try assertPaneMutationWritesOnce(
-      ActionRequest(
-        id: "pane.reorder_in_slot",
-        payload: [
-          "workspace_tab_id": .string("tab-1"),
-          "pane_id": .string("pane-2"),
-          "target_index": .number(0),
-        ]
-      ),
-      prepare: { runtime in try Self.splitSelectedTab(runtime) }
-    )
-    try assertPaneMutationWritesOnce(
-      ActionRequest(
-        id: "pane.move_to_slot",
-        payload: [
-          "workspace_tab_id": .string("tab-1"),
-          "pane_id": .string("pane-1"),
-          "target_slot_id": .string("slot-2"),
-        ]
-      ),
-      prepare: { runtime in try Self.splitSelectedTab(runtime) }
-    )
-    try assertPaneMutationWritesOnce(
-      ActionRequest(
-        id: "pane.split_with_pane",
-        payload: [
-          "workspace_tab_id": .string("tab-1"),
-          "pane_id": .string("pane-2"),
-          "target_slot_id": .string("slot-1"),
-          "edge": .string("right"),
-        ]
-      ),
-      prepare: { runtime in try Self.splitSelectedTab(runtime) }
-    )
-    try assertPaneMutationWritesOnce(
       ActionRequest(
         id: "pane.focus_in_slot",
         payload: [
@@ -489,20 +451,13 @@ final class IbudoAppDispatchSupportSessionPersistenceTests: XCTestCase {
 
   private static func stackSelectedTab(_ runtime: IbudoRuntime) throws {
     try splitSelectedTab(runtime)
+    let store = runtime.workspaceTabStore
+    _ = store.movePaneContent("pane-2", to: "slot-1", in: "tab-1")
+    _ = store.selectPaneContent("pane-1", in: "tab-1")
     let projection = WorkspaceTabActionContextProjection(
-      workspaceTabStore: runtime.workspaceTabStore,
-      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
-    )
+      workspaceTabStore: store, bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry)
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
-    XCTAssertEqual(
-      surface.performMoveToSlot(
-        paneContentID: "pane-2",
-        targetSlotID: "slot-1",
-        targetIndex: nil
-      ),
-      .succeeded
-    )
-    XCTAssertEqual(surface.performFocus(paneContentID: "pane-1"), .succeeded)
+    surface.installRestoredTab(try XCTUnwrap(store.selectedTab))
   }
 
   private static func decodeWorkspaceTabPayload(_ payload: String) throws

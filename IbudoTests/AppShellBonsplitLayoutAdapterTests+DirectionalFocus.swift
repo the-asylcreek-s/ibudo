@@ -81,4 +81,14 @@ extension AppShellBonsplitLayoutAdapterTests {
       surface.focusAdjacentTarget(direction: .up, from: "pane-2"),
       .unavailable("pane_adjacent_target_missing"))
   }
+
+  func testAdjacentSlotFollowsTheGeometryInEveryDirection() {
+    let surface = BonsplitSurfaceHarness().makeSurface()
+    XCTAssertEqual(surface.performSplitDown(targetPaneContentID: "pane-1"), .succeeded)
+    XCTAssertEqual(surface.adjacentSlotID(direction: .down, from: "pane-1"), "slot-2")
+    XCTAssertEqual(surface.adjacentSlotID(direction: .up, from: "pane-2"), "slot-1")
+    XCTAssertNil(surface.adjacentSlotID(direction: .up, from: "pane-1"))
+    XCTAssertNil(surface.adjacentSlotID(direction: .left, from: "pane-2"))
+  }
 }
+

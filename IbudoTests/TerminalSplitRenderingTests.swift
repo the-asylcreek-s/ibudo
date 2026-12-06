@@ -11,7 +11,7 @@ import XCTest
 
 @MainActor
 final class TerminalSplitRenderingTests: XCTestCase {
-  func testSurvivingTerminalsStayAttachedAfterDropAndRemoval() throws {
+  func testSurvivingTerminalsStayAttachedAfterRemoval() throws {
     _ = NSApplication.shared
     let store = WorkspaceStore(defaultTerminalCWD: "/").selectedTabStore
     let adapter = InMemorySplitTerminalAdapter()
@@ -23,7 +23,6 @@ final class TerminalSplitRenderingTests: XCTestCase {
       terminalRuntimeBootstrap: bootstrap)
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
     let top = try XCTUnwrap(store.selectedTab?.paneContents.first?.id)
-    let topSlot = try XCTUnwrap(store.selectedTab?.layoutState.slotRecords.first?.id)
     XCTAssertEqual(surface.performSplitDown(targetPaneContentID: top), .succeeded)
     let bottomLeft = try XCTUnwrap(store.selectedTab?.paneContents.last?.id)
     XCTAssertEqual(surface.performSplitRight(targetPaneContentID: bottomLeft), .succeeded)
@@ -47,14 +46,6 @@ final class TerminalSplitRenderingTests: XCTestCase {
     let topSurface = try XCTUnwrap(topView.surface)
     let leftSurface = try XCTUnwrap(leftView.surface)
     try assertRendered([topView, leftView, rightView], in: host, phase: "initial")
-
-    XCTAssertEqual(
-      surface.performSplitWithPane(paneContentID: bottomLeft, targetSlotID: topSlot, edge: .right),
-      .succeeded)
-    RunLoop.current.run(until: Date().addingTimeInterval(0.4))
-    try assertRendered([topView, leftView, rightView], in: host, phase: "drop")
-    XCTAssertIdentical(topView.surface, topSurface)
-    XCTAssertIdentical(leftView.surface, leftSurface)
 
     // The server's rows remove the pane from the store; the surface follows the store.
     guard case .closed = store.closePaneContent(bottomRight, in: store.selectedTabID) else {

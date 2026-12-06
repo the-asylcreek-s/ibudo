@@ -36,18 +36,25 @@ public struct PaneActionHandlers: Sendable {
   public let focusDown: ActionHandler
   public let moveLeftAvailability: ActionAvailabilityEvaluator
   public let moveLeft: ActionHandler
+  public let moveLeftAsync: AsyncActionHandler?
   public let moveRightAvailability: ActionAvailabilityEvaluator
   public let moveRight: ActionHandler
+  public let moveRightAsync: AsyncActionHandler?
   public let moveUpAvailability: ActionAvailabilityEvaluator
   public let moveUp: ActionHandler
+  public let moveUpAsync: AsyncActionHandler?
   public let moveDownAvailability: ActionAvailabilityEvaluator
   public let moveDown: ActionHandler
+  public let moveDownAsync: AsyncActionHandler?
   public let reorderInSlotAvailability: ActionAvailabilityEvaluator
   public let reorderInSlot: ActionHandler
+  public let reorderInSlotAsync: AsyncActionHandler?
   public let moveToSlotAvailability: ActionAvailabilityEvaluator
   public let moveToSlot: ActionHandler
+  public let moveToSlotAsync: AsyncActionHandler?
   public let splitWithPaneAvailability: ActionAvailabilityEvaluator
   public let splitWithPane: ActionHandler
+  public let splitWithPaneAsync: AsyncActionHandler?
   public let focusInSlotAvailability: ActionAvailabilityEvaluator
   public let focusInSlot: ActionHandler
   public let renameAvailability: ActionAvailabilityEvaluator
@@ -91,18 +98,25 @@ public struct PaneActionHandlers: Sendable {
     focusDown: @escaping ActionHandler,
     moveLeftAvailability: @escaping ActionAvailabilityEvaluator,
     moveLeft: @escaping ActionHandler,
+    moveLeftAsync: AsyncActionHandler? = nil,
     moveRightAvailability: @escaping ActionAvailabilityEvaluator,
     moveRight: @escaping ActionHandler,
+    moveRightAsync: AsyncActionHandler? = nil,
     moveUpAvailability: @escaping ActionAvailabilityEvaluator,
     moveUp: @escaping ActionHandler,
+    moveUpAsync: AsyncActionHandler? = nil,
     moveDownAvailability: @escaping ActionAvailabilityEvaluator,
     moveDown: @escaping ActionHandler,
+    moveDownAsync: AsyncActionHandler? = nil,
     reorderInSlotAvailability: @escaping ActionAvailabilityEvaluator,
     reorderInSlot: @escaping ActionHandler,
+    reorderInSlotAsync: AsyncActionHandler? = nil,
     moveToSlotAvailability: @escaping ActionAvailabilityEvaluator,
     moveToSlot: @escaping ActionHandler,
+    moveToSlotAsync: AsyncActionHandler? = nil,
     splitWithPaneAvailability: @escaping ActionAvailabilityEvaluator,
     splitWithPane: @escaping ActionHandler,
+    splitWithPaneAsync: AsyncActionHandler? = nil,
     focusInSlotAvailability: @escaping ActionAvailabilityEvaluator =
       paneOperationUnavailableEvaluator,
     focusInSlot: @escaping ActionHandler = paneOperationUnavailableHandler,
@@ -145,18 +159,25 @@ public struct PaneActionHandlers: Sendable {
     self.focusDown = focusDown
     self.moveLeftAvailability = moveLeftAvailability
     self.moveLeft = moveLeft
+    self.moveLeftAsync = moveLeftAsync
     self.moveRightAvailability = moveRightAvailability
     self.moveRight = moveRight
+    self.moveRightAsync = moveRightAsync
     self.moveUpAvailability = moveUpAvailability
     self.moveUp = moveUp
+    self.moveUpAsync = moveUpAsync
     self.moveDownAvailability = moveDownAvailability
     self.moveDown = moveDown
+    self.moveDownAsync = moveDownAsync
     self.reorderInSlotAvailability = reorderInSlotAvailability
     self.reorderInSlot = reorderInSlot
+    self.reorderInSlotAsync = reorderInSlotAsync
     self.moveToSlotAvailability = moveToSlotAvailability
     self.moveToSlot = moveToSlot
+    self.moveToSlotAsync = moveToSlotAsync
     self.splitWithPaneAvailability = splitWithPaneAvailability
     self.splitWithPane = splitWithPane
+    self.splitWithPaneAsync = splitWithPaneAsync
     self.focusInSlotAvailability = focusInSlotAvailability
     self.focusInSlot = focusInSlot
     self.renameAvailability = renameAvailability

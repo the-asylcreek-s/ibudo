@@ -98,6 +98,11 @@ var sessionCommands = map[string]sessionCommand{
 	"tab.close":        {run: tabClose, readsTerminals: true},
 	// Not readsTerminals: its afterCommit takes owner.mu.
 	"ssh.connect_profile": {run: sshConnectProfile},
+
+	"pane.move_to_slot":    {run: paneMoveToSlot},
+	"pane.reorder_in_slot": {run: paneReorderInSlot},
+	"pane.split_with_pane": {run: paneSplitWithPane},
+	"layout.set_ratio":     {run: layoutSetRatio},
 }
 
 const (

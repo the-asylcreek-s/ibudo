@@ -17,11 +17,7 @@ extension BonsplitWorkspaceTabSurface {
       }
       suppressProgrammaticSplitGeometryUntil = nil
     }
-    if let installedGeometryRoot {
-      guard currentLayoutSnapshot().root != installedGeometryRoot else { return }
-      self.installedGeometryRoot = nil
-    }
-    _ = reconcile()
+    sendMovedDividers()
   }
 
   public func splitTabBar(_ controller: BonsplitController, didFocusPane pane: PaneID) {
