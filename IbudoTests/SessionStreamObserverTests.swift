@@ -315,6 +315,19 @@ final class SessionStreamObserverTests: XCTestCase {
     try await harness.waitForSequence(7)
     XCTAssertEqual(harness.writer.layoutInstallCount, 2)
     XCTAssertEqual(harness.writer.revision, "initial")
+
+    // The batches that follow bring the store forward again, row by row.
+    let peer = try harness.peerStore()
+    let base = try harness.rows(of: peer)
+    _ = peer.renameWorkspace("feature", name: "Mine")
+    let saved = try harness.rows(of: peer)
+    harness.send(harness.batch(8, "saved", from: base, to: saved))
+    _ = peer.renameWorkspace("feature", name: "Peer name")
+    harness.send(harness.batch(9, "peer", from: saved, to: try harness.rows(of: peer)))
+    try await harness.waitForSequence(9)
+    XCTAssertEqual(harness.writer.layoutInstallCount, 2)
+    XCTAssertEqual(harness.writer.revision, "peer")
+    XCTAssertEqual(harness.store.workspaces.last?.name, "Peer name")
     try await harness.stop()
   }
 
