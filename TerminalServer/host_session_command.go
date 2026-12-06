@@ -244,7 +244,7 @@ func (h *hostServices) commitSession(ctx context.Context, readsTerminals bool,
 		generation := h.storage.generation
 		if readsTerminals && h.owner != nil {
 			// Terminal creation can write activity to this database, so take the
-			// creation lock before SQLite's write lock, as replace does.
+			// creation lock before SQLite's write lock.
 			h.owner.mu.Lock()
 			defer h.owner.mu.Unlock()
 		}
@@ -268,9 +268,8 @@ func (h *hostServices) commitSession(ctx context.Context, readsTerminals bool,
 		}
 		remainingTabs = stored.WorkspaceTabs
 		if readsTerminals && h.owner != nil {
-			// As replace does, under owner.mu: retire the removed SSH panes' bindings
-			// and fence the removed local terminals.
-			removedSSH = h.owner.retireRemovedSSHBindingsLocked(effect.removedPanes, nil)
+			// Under owner.mu, retire the removed SSH bindings and fence local terminals.
+			removedSSH = h.owner.retireRemovedSSHBindingsLocked(effect.removedPanes)
 			for _, pane := range effect.removedPanes {
 				if pane.Kind != "terminal" {
 					continue

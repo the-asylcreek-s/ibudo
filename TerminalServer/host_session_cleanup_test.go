@@ -1,11 +1,9 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
-	"io"
 	"syscall"
 	"testing"
 	"time"
@@ -47,17 +45,6 @@ func startSessionCleanupTerminal(t *testing.T, s *server, id string) *terminal {
 		t.Fatal(err)
 	}
 	return term
-}
-
-func sessionCleanupInput(t *testing.T, token string, snapshot sessionSnapshot, removals string) []byte {
-	t.Helper()
-	input, err := json.Marshal(sessionReplaceRequest{
-		ExpectedSessionRevision: token, Snapshot: snapshot, RemovedTerminalIDs: json.RawMessage(removals),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return input
 }
 
 func TestSessionCleanupRefusalLeavesTerminalRunning(t *testing.T) {
@@ -122,31 +109,6 @@ func TestSessionCleanupLostReplyRecoversCommittedRemoval(t *testing.T) {
 			t.Fatalf("unaffected terminal %s was closed", term.id)
 		}
 	}
-}
-
-func TestSessionCleanupClosesTerminalWhosePaneChangesKind(t *testing.T) {
-	s := sessionCleanupFixture(t)
-	before := sessionRead(t, s.host)
-	term := startSessionCleanupTerminal(t, s, "removed")
-	next := before.Snapshot
-	next.PaneTabs = append([]sessionPaneTab(nil), next.PaneTabs...)
-	for i := range next.PaneTabs {
-		if next.PaneTabs[i].ID == "removed" {
-			next.PaneTabs[i].Kind = "browser"
-		}
-	}
-	replace := func(removals string) string {
-		input := sessionCleanupInput(t, before.SessionRevision, next, removals)
-		_, code := s.host.writeSessionOperation(context.Background(), "replace", bytes.NewReader(input), io.Discard, "")
-		return code
-	}
-	if code := replace(`[]`); code != "session_removal_mismatch" || syscall.Kill(term.pid, 0) != nil {
-		t.Fatalf("a kind change kept the shell without naming it: %q", code)
-	}
-	if code := replace(`["removed"]`); code != "" {
-		t.Fatal(code)
-	}
-	assertSessionCleanupFenced(t, s, "removed")
 }
 
 func assertSessionCleanupFenced(t *testing.T, s *server, id string) {

@@ -27,6 +27,59 @@ func batchTestSnapshot() sessionSnapshot {
 	}
 }
 
+func (r *sessionRow) clearStamp() { r.UpdatedAt = "" }
+
+// diffSessionTable compares row contents without timestamps.
+func diffSessionTable[T any, P interface {
+	*T
+	clearStamp()
+}](table sessionTable, previous, next []T, id func(T) string) (upserts []T, deletes []sessionRowKey) {
+	blank := func(row T) T {
+		P(&row).clearStamp()
+		return row
+	}
+	before := make(map[string]T, len(previous))
+	for _, row := range previous {
+		before[id(row)] = blank(row)
+	}
+	upserts = []T{}
+	kept := make(map[string]bool, len(next))
+	for _, row := range next {
+		kept[id(row)] = true
+		if old, ok := before[id(row)]; !ok || !reflect.DeepEqual(old, blank(row)) {
+			upserts = append(upserts, row)
+		}
+	}
+	for _, row := range previous {
+		if !kept[id(row)] {
+			deletes = append(deletes, sessionRowKey{table, id(row)})
+		}
+	}
+	return upserts, deletes
+}
+
+func diffSessionSnapshots(previous, next sessionSnapshot) (sessionSnapshot, []sessionRowKey) {
+	var upserts sessionSnapshot
+	deletes := []sessionRowKey{}
+	var removed []sessionRowKey
+	upserts.Windows, removed = diffSessionTable(sessionTableWindows, previous.Windows, next.Windows,
+		func(r sessionWindow) string { return r.ID })
+	deletes = append(deletes, removed...)
+	upserts.Workspaces, removed = diffSessionTable(sessionTableWorkspaces, previous.Workspaces, next.Workspaces,
+		func(r sessionWorkspace) string { return r.ID })
+	deletes = append(deletes, removed...)
+	upserts.WorkspaceTabs, removed = diffSessionTable(sessionTableWorkspaceTabs, previous.WorkspaceTabs, next.WorkspaceTabs,
+		func(r sessionWorkspaceTab) string { return r.ID })
+	deletes = append(deletes, removed...)
+	upserts.PaneTabs, removed = diffSessionTable(sessionTablePaneTabs, previous.PaneTabs, next.PaneTabs,
+		func(r sessionPaneTab) string { return r.ID })
+	deletes = append(deletes, removed...)
+	upserts.LayoutSnapshots, removed = diffSessionTable(sessionTableLayouts, previous.LayoutSnapshots, next.LayoutSnapshots,
+		func(r sessionLayout) string { return r.WorkspaceTabID })
+	deletes = append(deletes, removed...)
+	return upserts, deletes
+}
+
 func TestSessionDiffReportsOnlyChangedRows(t *testing.T) {
 	previous := batchTestSnapshot()
 

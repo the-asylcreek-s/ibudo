@@ -173,6 +173,22 @@ func (h *hostServices) metadataSources() (local, ssh map[string]terminalMetadata
 	return local, ssh
 }
 
+// Requires sessionMu and owner.mu. Fence accepted launches before releasing owner.mu.
+func (s *server) retireRemovedSSHBindingsLocked(panes []sessionPaneTab) []managedTerminalReference {
+	var removed []managedTerminalReference
+	for _, pane := range panes {
+		if pane.Kind != "sshTerminal" {
+			continue
+		}
+		if c := s.sshConnectionForPaneLocked(pane.ID); c != nil {
+			c.snapshot.Closed = true
+			r := c.snapshot.Resource
+			removed = append(removed, managedTerminalReference{r.ConnectionID, r.Generation})
+		}
+	}
+	return removed
+}
+
 // releaseRemovedTerminals closes the SSH connections and terminates the shells
 // of panes a committed write removed. Call it after the commit, without owner.mu.
 func (h *hostServices) releaseRemovedTerminals(removedSSH []managedTerminalReference, closed []*terminal) {
@@ -188,24 +204,12 @@ func (h *hostServices) releaseRemovedTerminals(removedSSH []managedTerminalRefer
 
 func (h *hostServices) writeSessionOperation(ctx context.Context, method string, input io.Reader, output io.Writer, _ string) (uint64, string) {
 	var read *sessionReadRequest
-	var replacement *sessionReplaceRequest
-	var removedIDs map[string]bool
 	var reset *sessionResetRequest
 	var acknowledgement *sessionResetKeys
 	switch method {
 	case "read":
 		read = decodeSessionRequest[sessionReadRequest](input)
 		if read == nil {
-			return 0, "invalid_request"
-		}
-	case "replace":
-		replacement = decodeSessionRequest[sessionReplaceRequest](input)
-		if replacement == nil || replacement.ExpectedSessionRevision == "" || !replacement.Snapshot.valid() {
-			return 0, "invalid_request"
-		}
-		var valid bool
-		removedIDs, valid = replacement.expectedRemovals()
-		if !valid || (removedIDs != nil && h.owner == nil) {
 			return 0, "invalid_request"
 		}
 	case "reset":
@@ -237,12 +241,11 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 	if read != nil {
 		metadata, sshMetadata = h.metadataSources()
 	}
-	var closed []*terminal
 	var removedSSH []managedTerminalReference
-	var staged sessionStagedWrite
+	var staged sessionStagedReset
 	err := h.storage.withDatabase(ctx, func(db *sql.DB) error {
 		generation := h.storage.generation
-		if h.owner != nil && (replacement != nil || reset != nil) {
+		if h.owner != nil && reset != nil {
 			// Terminal creation can write activity to this database. Take the
 			// creation lock before SQLite's write lock and hold it through fencing.
 			h.owner.mu.Lock()
@@ -294,16 +297,6 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 				result.Lineage = &sessionLineage{generation, h.sessionResets}
 			}
 			return json.NewEncoder(output).Encode(result)
-		case "replace":
-			if token != replacement.ExpectedSessionRevision {
-				return errSessionConflict
-			}
-			if removedIDs != nil && !h.owner.matchesSessionRemovals(snapshot, replacement.Snapshot, removedIDs) {
-				return errSessionRemovalMismatch
-			}
-			if staged, err = h.replaceSessionSnapshot(ctx, tx, generation, snapshot, replacement.Snapshot, output); err != nil {
-				return err
-			}
 		case "reset":
 			if token != reset.ExpectedSessionRevision {
 				return errSessionConflict
@@ -315,38 +308,22 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 		if err := tx.Commit(); err != nil {
 			return err
 		}
-		if h.owner != nil {
-			switch {
-			case replacement != nil:
-				removedSSH = h.owner.retireRemovedSSHBindingsLocked(snapshot.PaneTabs, replacement.Snapshot.PaneTabs)
-			case reset != nil:
-				removedSSH = h.owner.retireRemovedSSHBindingsLocked(snapshot.PaneTabs, nil)
-			}
-		}
-		for id := range removedIDs {
-			if t := h.owner.close(id); t != nil {
-				closed = append(closed, t)
-			}
+		if h.owner != nil && reset != nil {
+			removedSSH = h.owner.retireRemovedSSHBindingsLocked(snapshot.PaneTabs)
 		}
 		return nil
 	})
 	switch {
 	case err == nil:
-		h.releaseRemovedTerminals(removedSSH, closed)
 		if reset != nil {
+			h.releaseRemovedTerminals(removedSSH, nil)
 			h.sessionResets++
 			h.pruneComposerTabs(nil)
-		} else if replacement != nil {
-			h.pruneComposerTabs(replacement.Snapshot.WorkspaceTabs)
-		}
-		if replacement != nil || reset != nil {
-			_, revision = h.recordSessionWrite(staged.revision, staged.upserts, staged.deletes, nil, reset != nil)
+			_, revision = h.recordSessionWrite(staged.revision, sessionSnapshot{}, staged.deletes, nil, true)
 		}
 		return revision, ""
 	case errors.Is(err, errSessionConflict):
 		return revision, "session_conflict"
-	case errors.Is(err, errSessionRemovalMismatch):
-		return revision, "session_removal_mismatch"
 	case storageFailureCode(err) != "":
 		return revision, storageFailureCode(err)
 	default:
