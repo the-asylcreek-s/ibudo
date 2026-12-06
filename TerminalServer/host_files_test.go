@@ -397,10 +397,19 @@ func TestHostFilesWatchReportsChangedParentDirectories(t *testing.T) {
 				if code == "cancelled" {
 					break
 				}
-				if code != "" || !next.Changed || next.Directories == nil || next.After <= cursor {
+				if code != "" || !next.Changed || next.After <= cursor {
 					t.Fatalf("watch: %+v %s", next, code)
 				}
 				cursor = next.After
+				if next.Directories == nil {
+					// A rescan answer: the client lists everything again. The watcher
+					// asks for one when FSEvents delivers the creation of Root itself
+					// late, because that event's parent lies outside the watched root.
+					if _, err := os.ReadDir(root); err != nil {
+						t.Fatalf("rescan: %v", err)
+					}
+					return
+				}
 				for _, path := range next.Directories {
 					if !slices.Contains(wantDirectories, path) {
 						t.Fatalf("unexpected listing %q in %+v", path, next)
