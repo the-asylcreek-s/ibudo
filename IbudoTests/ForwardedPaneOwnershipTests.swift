@@ -65,31 +65,6 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     try await wait("retired activity observer to cancel") { await replacementOwner.pendingActivityWaits == 0 }
   }
 
-  func testLastPaneExitWithoutCWDRequestsForwardedServerHome() async throws {
-    let rows = SessionRowSnapshot(
-      windows: [], workspaceTabs: [], paneTabs: [], layoutSnapshots: [], updatedAt: Date())
-    let owner = OwnerPaneService(rows: rows)
-    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
-    let graph = try makeGraph(await load(owner), adapter: adapter)
-    defer { graph.retire() }
-    let store = graph.workspaceStore.selectedTabStore
-    let tab = try XCTUnwrap(store.selectedTab)
-    XCTAssertEqual(tab.paneContents.count, 1)
-    var pane = try XCTUnwrap(tab.paneContents.first)
-    // A terminal-like pane may have no local terminal context.
-    pane.terminalContext = nil
-    _ = store.replacePaneContent(pane.id, with: pane, in: tab.id)
-    XCTAssertNil(store.terminalPaneLocation(for: pane.id)?.effectiveCWD)
-
-    adapter.emitProcessExit(pane.id, status: .exited(code: 0))
-
-    let replacement = try XCTUnwrap(store.selectedTab?.paneContents.first)
-    XCTAssertNotEqual(replacement.id, pane.id)
-    let request = try XCTUnwrap(adapter.prepareRequests.last)
-    XCTAssertEqual(request.paneContentID, replacement.id)
-    XCTAssertEqual(request.requestedCWD, graph.handshake.info.home)
-  }
-
   func testTitleFilteringUsesForwardedServerHome() async throws {
     let owner = OwnerPaneService(rows: try SessionRestoreFixture.validTwoTabRows())
     let adapter = RecordingClosePolicyTerminalRuntimeAdapter()

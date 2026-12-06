@@ -462,13 +462,13 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
       request.paneContentID,
       report: .statusOnly(.exited(code: 42))
     )
-    // Closing the pane refreshes the palette context synchronously. The local file
-    // index can refresh it again once the remaining pane's search root is available.
-    XCTAssertEqual(try readySearchCount(), baselineSearches + 1)
+    // The exit only marks the process: the server removes the pane, so the palette context
+    // stays as it is.
+    XCTAssertEqual(try readySearchCount(), baselineSearches)
     // Let any database reload the exit started finish before asserting there was none.
     await profileRuntime.waitForAllPendingLoadsForTesting()
 
-    XCTAssertEqual(panePublications, 4)
+    XCTAssertEqual(panePublications, 3)
     XCTAssertEqual(databasePublications, 0)
     XCTAssertEqual(loader.callCount, baselineLoads)
     XCTAssertEqual(scheduler.pendingCount, 1)

@@ -480,7 +480,7 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(store.selectedTab?.paneContents.count, 3)
   }
 
-  func testRemotePaletteRefusesConfirmedCloseAfterTargetPaneExits() async throws {
+  func testRemotePaletteRefusesConfirmedCloseAfterTargetPaneIsRemoved() async throws {
     try await checkRemotePaletteRefusesConfirmedClose(browserSurvivor: false)
   }
 
@@ -525,7 +525,9 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(palette.selectedRow?.actionID, "pane.close")
     let identity = viewer.paletteWorkspaceIdentity
     onConfirm = { [weak viewer, weak graph] in
-      adapter.emitProcessExit("pane-a", status: .exited(code: 0))
+      // The pane goes away while the prompt is up, as when its shell exits and the server
+      // removes its row.
+      _ = tabStore.closePaneContent("pane-a", in: "tab-a")
       XCTAssertEqual(graph?.actionContext().selectedPane?.id, survivor)
       XCTAssertEqual(viewer?.paletteWorkspaceIdentity, identity)
     }

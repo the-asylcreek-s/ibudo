@@ -532,12 +532,16 @@ final class SessionStreamObserverTests: XCTestCase {
     harness.viewer.focusSelectedLocalWorkspacePane()
     XCTAssertEqual(harness.viewer.paneKeyboardOwner(in: "tab-a"), "pane-a")
     let peer = try harness.peerStore()
+    // The server replaces a pane only when it is its tab's last one.
+    let twoPanes = try SessionViewStateRows.stripped(try harness.rows(of: peer))
+    _ = peer.selectedTabStore.closePaneContent("pane-b", in: "tab-a")
     // The server's rows carry no per-Mac selection.
     let base = try SessionViewStateRows.stripped(try harness.rows(of: peer))
+    harness.send(harness.batch(2, "peer1", from: twoPanes, to: base))
+    try await harness.waitForSequence(2)
+    XCTAssertEqual(harness.viewer.paneKeyboardOwner(in: "tab-a"), "pane-a")
     let prepared = harness.adapter.prepareRequests.count
 
-    // The server only replaces a tab's last pane. Two panes here show that focus follows the
-    // replacement instead of falling back to the neighbour.
     let replacement: PaneContentID = "pane-fresh"
     let old = try XCTUnwrap(peer.selectedTabStore.selectedTab?.paneContents.first { $0.id == "pane-a" })
     let fresh = PaneContentRecord(
@@ -546,11 +550,11 @@ final class SessionStreamObserverTests: XCTestCase {
     guard case .replaced = peer.selectedTabStore.replacePaneContent("pane-a", with: fresh, in: "tab-a")
     else { return XCTFail("The peer could not replace the pane") }
     let replaced = try SessionViewStateRows.stripped(try harness.rows(of: peer))
-    harness.send(harness.batch(2, "peer1", from: base, to: replaced))
-    try await harness.waitForSequence(2)
+    harness.send(harness.batch(3, "peer2", from: base, to: replaced))
+    try await harness.waitForSequence(3)
 
     let tab = try XCTUnwrap(harness.tab("tab-a"))
-    XCTAssertEqual(tab.paneContents.map(\.id), [replacement, "pane-b"])
+    XCTAssertEqual(tab.paneContents.map(\.id), [replacement])
     XCTAssertEqual(
       harness.adapter.prepareRequests.dropFirst(prepared).map(\.paneContentID), [replacement])
     XCTAssertEqual(tab.focusState.selectedPaneContentID, replacement)
@@ -560,6 +564,29 @@ final class SessionStreamObserverTests: XCTestCase {
     let replaces = await harness.replaces()
     XCTAssertEqual(replaces.first?.removedTerminalIDs, [])
     XCTAssertFalse(harness.writer.failed)
+    try await harness.stop()
+  }
+
+  func testLinkFocusGuardSurvivesAnArrivingPaneAndFailsOnceTheKeyboardMoved() async throws {
+    let harness = try await StreamHarness()
+    try await harness.start()
+    harness.viewer.focusSelectedLocalWorkspacePane()
+    XCTAssertEqual(harness.viewer.paneKeyboardOwner(in: "tab-a"), "pane-a")
+    let mayFocus = harness.viewer.terminalLinkFocusGuard(in: "tab-a")
+
+    let peer = try harness.peerStore()
+    let base = try harness.rows(of: peer)
+    try harness.split(peer)
+    harness.send(harness.batch(2, "peer1", from: base, to: try harness.rows(of: peer)))
+    try await harness.waitForSequence(2)
+    XCTAssertTrue(mayFocus())
+
+    let context = try XCTUnwrap(harness.viewer.actionContext(tabID: "tab-a"))
+    _ = harness.viewer.focusPaneKeyboardOwner(
+      "pane-b", tabID: "tab-a", context: context, reason: .paneFocusAction,
+      scheduleFileWatchReconcile: false)
+    XCTAssertEqual(harness.viewer.paneKeyboardOwner(in: "tab-a"), "pane-b")
+    XCTAssertFalse(mayFocus())
     try await harness.stop()
   }
 

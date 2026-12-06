@@ -295,33 +295,6 @@ final class RemoteServersRuntimeTests: XCTestCase {
     XCTAssertTrue(local.remoteServers.activeGraph === remote)
   }
 
-  func testLocalTerminalExitKeepsRemoteFocusUntilReturningToThisMac() async throws {
-    let localAdapter = RecordingClosePolicyTerminalRuntimeAdapter()
-    let (local, remote, _) = try await localControlFixture(localAdapter: localAdapter)
-    let localSurface = try TerminalRuntimeClosePolicyTests.selectedSurface(local)
-    let localFocusBeforeExit = localAdapter.focusedPaneContentIDs
-    local.focusActiveWorkspace(in: nil)
-    XCTAssertEqual(remote.actionContext().keyboardOwnerPane?.id, "project-pane")
-
-    localAdapter.emitProcessExit("base-pane", status: .exited(code: 0))
-
-    let replacement = try XCTUnwrap(
-      local.selectedWorkspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
-    XCTAssertNotEqual(replacement, "base-pane")
-    XCTAssertEqual(localAdapter.prepareRequests.last?.paneContentID, replacement)
-    XCTAssertEqual(TerminalRuntimeClosePolicyTests.surfacePaneContentIDs(localSurface), [replacement])
-    XCTAssertEqual(localAdapter.focusedPaneContentIDs, localFocusBeforeExit)
-    XCTAssertNotEqual(local.paneKeyboardOwner(in: "tab-a"), replacement)
-    XCTAssertEqual(remote.actionContext().keyboardOwnerPane?.id, "project-pane")
-    XCTAssertEqual(remote.terminalRuntimeRegistry.focusedPaneID, "project-pane")
-
-    local.remoteServers.activateLocal()
-    local.focusActiveWorkspace(in: nil)
-
-    XCTAssertEqual(localAdapter.focusedPaneContentIDs.last, replacement)
-    XCTAssertEqual(local.paneKeyboardOwner(in: "tab-a"), replacement)
-  }
-
   func localControlFixture(
     localAdapter: RecordingClosePolicyTerminalRuntimeAdapter = .init(),
     localTransport: LocalRequestSpy = .init(), remoteTransport: SessionPersistenceTransport? = nil,
