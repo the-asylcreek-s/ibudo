@@ -18,12 +18,22 @@ final class PaneCloseCommandTests: XCTestCase {
     var sent: [Sent] = []
     var replies: [Error?] = []
     var present = true
+    /// Makes the first command slow, as `ssh.close` can be, and fails the second.
+    var firstSendTakes: Duration?
+    var secondError: Error?
 
     func closer() -> PaneCloser {
       PaneCloser(
         sender: { [self] in
           { [self] target, acknowledged in
             sent.append(Sent(target: target, acknowledged: acknowledged))
+            let number = sent.count
+            if number == 1, let firstSendTakes {
+              try await Task.sleep(for: firstSendTakes)
+              present = false
+              return
+            }
+            if number == 2, let secondError { throw secondError }
             if !replies.isEmpty, let error = replies.removeFirst() { throw error }
             present = false
           }
@@ -97,6 +107,97 @@ final class PaneCloseCommandTests: XCTestCase {
     let result = await closer.close(pane: "p1", in: "t1", confirmation: .none)
     guard case .unavailable(let unavailable) = result else { return XCTFail("\(result)") }
     XCTAssertEqual(unavailable.diagnosticCode, "close_not_applied")
+  }
+
+  func testNotFoundWhileAnEarlierCloseRunsSucceedsOnceTheRowLeaves() async {
+    let recorder = Recorder()
+    recorder.firstSendTakes = .milliseconds(60)
+    recorder.secondError = remote("pane_not_found")
+    let closer = PaneCloser(
+      sender: recorder.closer().sender, isPresent: { [recorder] _ in recorder.present },
+      presenceWait: .milliseconds(500), pollInterval: .milliseconds(5))
+
+    async let first = closer.close(pane: "p1", in: "t1", confirmation: .none)
+    try? await Task.sleep(for: .milliseconds(20))
+    let second = await closer.close(pane: "p1", in: "t1", confirmation: .none)
+
+    XCTAssertEqual(second, .succeeded(ActionDispatchReceipt(actionID: "pane.close")))
+    let firstResult = await first
+    XCTAssertEqual(firstResult, .succeeded(ActionDispatchReceipt(actionID: "pane.close")))
+  }
+
+  func testTabNotFoundForAnAbsentTabSucceeds() async {
+    let recorder = Recorder()
+    recorder.present = false
+    recorder.replies = [remote("tab_not_found")]
+    let result = await recorder.closer().closeTab("t1", confirmation: .none)
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.close")))
+  }
+
+  func testAnSSHPaneIsMarkedClosingWhileTheCommandIsInFlight() async throws {
+    let store = WorkspaceStore(defaultTerminalCWD: "/").selectedTabStore
+    let state = store.managedSSHCloseState
+    var during: (covered: Set<PaneContentID>, closing: Set<PaneContentID>)?
+    var present = true
+    let closer = PaneCloser(
+      sender: {
+        { _, _ in
+          during = (state.coveredPaneIDs, state.paneIDs)
+          present = false
+        }
+      },
+      isPresent: { _ in present },
+      sshScope: { _ in PaneCloser.SSHScope(paneIDs: ["p1"], state: state) },
+      presenceWait: .milliseconds(100), pollInterval: .milliseconds(5))
+
+    _ = await closer.close(pane: "p1", in: "t1", confirmation: .none)
+
+    XCTAssertEqual(during?.covered, ["p1"])
+    XCTAssertEqual(during?.closing, ["p1"])
+    XCTAssertTrue(state.coveredPaneIDs.isEmpty)
+    XCTAssertTrue(state.paneIDs.isEmpty)
+  }
+
+  func testTheClosingMarkIsClearedWhenTheServerRefuses() async {
+    let state = WorkspaceStore(defaultTerminalCWD: "/").selectedTabStore.managedSSHCloseState
+    let closer = PaneCloser(
+      sender: { { _, _ in throw ServerServiceError.remote(code: "requires_confirmation", message: "") } },
+      isPresent: { _ in true },
+      sshScope: { _ in PaneCloser.SSHScope(paneIDs: ["p1"], state: state) })
+
+    _ = await closer.close(pane: "p1", in: "t1", confirmation: .none)
+
+    XCTAssertTrue(state.coveredPaneIDs.isEmpty)
+    XCTAssertTrue(state.paneIDs.isEmpty)
+  }
+
+  func testConfirmationTextFitsTheTarget() async {
+    let state = WorkspaceStore(defaultTerminalCWD: "/").selectedTabStore.managedSSHCloseState
+    func prompt(ssh: Bool, tab: Bool) async -> ActionConfirmationPrompt? {
+      let closer = PaneCloser(
+        sender: { { _, _ in throw ServerServiceError.remote(code: "requires_confirmation", message: "") } },
+        isPresent: { _ in true },
+        sshScope: { _ in ssh ? PaneCloser.SSHScope(paneIDs: ["p1"], state: state) : nil })
+      let result =
+        tab
+        ? await closer.closeTab("t1", confirmation: .none)
+        : await closer.close(pane: "p1", in: "t1", confirmation: .none)
+      guard case .requiresConfirmation(let prompt) = result else { return nil }
+      return prompt
+    }
+
+    let terminal = await prompt(ssh: false, tab: false)
+    XCTAssertEqual(terminal?.title, "Close Terminal?")
+    XCTAssertEqual(terminal?.message, "This terminal is still running.")
+    let ssh = await prompt(ssh: true, tab: false)
+    XCTAssertEqual(ssh?.title, "Close SSH Session?")
+    XCTAssertEqual(ssh?.message, "This SSH connection is still open.")
+    let tab = await prompt(ssh: true, tab: true)
+    XCTAssertEqual(tab?.title, "Close Tab?")
+    XCTAssertEqual(tab?.message, "A terminal in this tab is still running or connected.")
+    XCTAssertEqual([terminal, ssh, tab].compactMap { $0?.destructive }, [true, true, true])
+    XCTAssertEqual(terminal?.id, "terminal-close-p1")
+    XCTAssertEqual(tab?.id, "terminal-close-t1")
   }
 
   // MARK: Entry points on a real store
@@ -220,5 +321,92 @@ final class PaneCloseCommandTests: XCTestCase {
     XCTAssertEqual(requests.map(\.id), ["pane.close", "pane.close", "pane.close"])
     XCTAssertEqual(store.tabs, before)
     XCTAssertEqual(controller.allPaneIds.count, 2)
+  }
+}
+
+// MARK: Owner wiring
+
+/// The owner's real runtime, its real closer and a recording command channel. The rows that
+/// remove the pane or tab arrive on the stream, as the server sends them.
+extension PaneCloseCommandTests {
+  private func paneShape(_ store: WorkspaceStore) -> [String] {
+    store.workspaces.flatMap(\.tabStore.tabs).map {
+      "\($0.id.rawValue):\($0.paneContents.map(\.id.rawValue))"
+    }
+  }
+
+  private func ownerClose(
+    _ request: ActionRequest, sends expected: RecordingCommandChannel.Sent,
+    removing remove: (WorkspaceStore) -> Void
+  ) async throws {
+    let harness = try await StreamHarness()
+    try await harness.start()
+    let channel = RecordingCommandChannel.attach(to: try XCTUnwrap(harness.writer.sessionCommands))
+    let peer = try harness.peerStore()
+    let base = try harness.rows(of: peer)
+    let before = paneShape(harness.store)
+    let dispatcher = harness.viewer.actionDispatcher
+    let context = harness.viewer.currentActionContext()
+
+    let closing = Task { @MainActor in
+      try await dispatcher.dispatchAsync(request, context: context)
+    }
+    try await eventually { channel.sent.count == 1 }
+    XCTAssertEqual(channel.sent, [expected])
+    XCTAssertEqual(paneShape(harness.store), before, "Nothing changes before the rows arrive")
+    let writtenBeforeRows = await harness.replaces()
+    XCTAssertTrue(writtenBeforeRows.isEmpty)
+
+    remove(peer)
+    harness.send(harness.batch(2, "peer1", from: base, to: try harness.rows(of: peer)))
+    try await harness.waitForSequence(2)
+    let result = try await closing.value
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: request.id)))
+    XCTAssertNotEqual(paneShape(harness.store), before)
+    let written = await harness.replaces()
+    XCTAssertTrue(written.isEmpty)
+    try await harness.stop()
+  }
+
+  func testOwnerPaneCloseSendsTheCommandAndWaitsForTheRows() async throws {
+    try await ownerClose(
+      ActionRequest(
+        id: "pane.close",
+        payload: ["workspace_tab_id": .string("tab-a"), "pane_id": .string("pane-b")]),
+      sends: .init(
+        operation: "pane.close", arguments: ["paneID": "pane-b", "acknowledged": "false"])
+    ) { _ = $0.selectedTabStore.closePaneContent("pane-b", in: "tab-a") }
+  }
+
+  func testOwnerTabCloseSendsTheCommandAndWaitsForTheRows() async throws {
+    try await ownerClose(
+      ActionRequest(
+        id: "workspace_tab.close", payload: ["workspace_tab_id": .string("tab-b")]),
+      sends: .init(
+        operation: "tab.close", arguments: ["workspaceTabID": "tab-b", "acknowledged": "false"])
+    ) { _ = $0.selectedTabStore.closeTab("tab-b") }
+  }
+
+  func testAPreviewRuntimeIsReleasedWhenTheStreamRemovesItsPane() async throws {
+    let harness = try await StreamHarness()
+    try await harness.start()
+    let peer = try harness.peerStore()
+    var base = try harness.rows(of: peer)
+    let preview = try StreamFixtures.preview(peer)
+    var next = try harness.rows(of: peer)
+    harness.send(harness.batch(2, "peer1", from: base, to: next))
+    try await harness.waitForSequence(2)
+    await harness.viewer.reconcileFilePreviewRuntimes()
+    XCTAssertNotNil(harness.viewer.filePreviewRuntimeStore.model(for: preview))
+
+    base = next
+    _ = peer.selectedTabStore.closePaneContent(preview, in: "tab-a")
+    next = try harness.rows(of: peer)
+    harness.send(harness.batch(3, "peer2", from: base, to: next))
+    try await harness.waitForSequence(3)
+
+    try await eventually { harness.viewer.filePreviewRuntimeStore.model(for: preview) == nil }
+    try await harness.stop()
   }
 }
