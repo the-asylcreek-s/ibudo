@@ -519,6 +519,23 @@ func TestSessionReplaceKeepsSSHServerKeys(t *testing.T) {
 		t.Fatalf("a new pane got %+v, %+v", resource, connection)
 	}
 	assertRowState(t, h, "ssh1", sshConnected, "")
+
+	// A stored payload that does not parse must not let app-sent server keys through.
+	sessionSQL(t, h, "UPDATE session_pane_tabs SET payload = 'not-json' WHERE id = 'ssh2'")
+	replaceWith(func(snapshot *sessionSnapshot) {
+		for i, pane := range snapshot.PaneTabs {
+			if pane.ID != "ssh2" {
+				continue
+			}
+			replacement := pcSSHRow("ssh2", pane.WorkspaceTabID, 1)
+			replacement.Payload = strings.Replace(replacement.Payload, `"sshTerminalContext":{`,
+				`"sshTerminalContext":{"connection":{"state":"connected"},"serverResource":{"connectionID":"X"},`, 1)
+			snapshot.PaneTabs[i].Payload = replacement.Payload
+		}
+	})
+	if resource, connection := rowConnection(t, h, "ssh2"); resource != nil || connection != nil {
+		t.Fatalf("corrupt stored row let app-sent keys through: %+v, %+v", resource, connection)
+	}
 }
 
 // appReplaceWithoutServerKeys writes the whole session back the way the app does: the pane row

@@ -126,8 +126,8 @@ func keepSSHServerKeys(previous, next []sessionPaneTab) []sessionPaneTab {
 		var old struct {
 			Context map[string]json.RawMessage `json:"sshTerminalContext"`
 		}
-		if json.Unmarshal([]byte(stored[pane.ID]), &old) != nil && stored[pane.ID] != "" {
-			continue
+		if json.Unmarshal([]byte(stored[pane.ID]), &old) != nil {
+			old.Context = nil
 		}
 		payload, err := editSSHContext(pane.Payload, func(fields map[string]json.RawMessage) (bool, error) {
 			changed := false
