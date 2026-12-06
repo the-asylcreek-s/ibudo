@@ -137,6 +137,10 @@ extension AppShellBonsplitLayoutAdapterTests {
         XCTAssertEqual(try paneID(surface, slot: "slot-1"), existingPane, message)
         XCTAssertEqual(try tabID(surface, content: "pane-1"), existingTab, message)
         XCTAssertEqual(surface.controller.allPaneIds.count, 2, message)
+        let newTab = try tabID(surface, content: "pane-2")
+        XCTAssertEqual(surface.paneID(for: newTab), try paneID(surface, slot: "slot-2"), message)
+        XCTAssertNotEqual(try paneID(surface, slot: "slot-2"), existingPane, message)
+        XCTAssertEqual(surface.contentByID[PaneContentID("pane-2")]?.id, "pane-2", message)
         guard case .split(let tree) = surface.controller.treeSnapshot() else {
           return XCTFail("expected a split \(message)")
         }
@@ -205,6 +209,42 @@ extension AppShellBonsplitLayoutAdapterTests {
     surface.setKeyboardFocusedPaneContentID("pane-2")
     surface.installRestoredTab(record(leaf("slot-1"), [("slot-1", ["pane-1"])]))
     XCTAssertNil(surface.controller.keyboardFocusedPaneId)
+  }
+
+  func testCombinedDifferencesRebuild() {
+    let surface = BonsplitSurfaceHarness().makeSurface()
+    let two = { self.split(.horizontal, self.leaf("slot-1"), self.leaf("slot-2")) }
+    let three = {
+      self.split(
+        .horizontal, self.leaf("slot-1"),
+        self.split(.vertical, self.leaf("slot-2"), self.leaf("slot-3")))
+    }
+    let cases: [(name: String, current: WorkspaceTabRecord, incoming: WorkspaceTabRecord)] = [
+      (
+        "add and remove in different slots",
+        record(two(), [("slot-1", ["pane-1"]), ("slot-2", ["pane-2", "pane-3"])]),
+        record(two(), [("slot-1", ["pane-1", "pane-4"]), ("slot-2", ["pane-2"])])
+      ),
+      (
+        "split beside and add in an existing slot",
+        record(leaf("slot-1"), [("slot-1", ["pane-1"])]),
+        record(two(), [("slot-1", ["pane-1", "pane-3"]), ("slot-2", ["pane-2"])])
+      ),
+      (
+        "close slot and move",
+        record(
+          three(),
+          [("slot-1", ["pane-1", "pane-4"]), ("slot-2", ["pane-2"]), ("slot-3", ["pane-3"])]),
+        record(
+          split(.horizontal, leaf("slot-1"), leaf("slot-3")),
+          [("slot-1", ["pane-1"]), ("slot-3", ["pane-3", "pane-4"])])
+      ),
+    ]
+    for item in cases {
+      XCTAssertEqual(
+        surface.installPlan(current: item.current.layoutState, incoming: item.incoming.layoutState),
+        .rebuild, item.name)
+    }
   }
 
   func testUnrelatedShapeChangeStillRebuilds() throws {
