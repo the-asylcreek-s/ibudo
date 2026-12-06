@@ -271,4 +271,80 @@ extension WorkspaceStoreSwiftPMTests {
     #expect(!store.removeSessionWorkspace("base"))
     #expect(!store.removeSessionWorkspace("missing"))
   }
+
+  @Test func preserveViewerStateDropsSSHAttemptStateWhenGenerationChanges() throws {
+    let profile = try SSHProfile(
+      id: try #require(UUID(uuidString: "A6C24E85-1D43-4B74-915E-2C8993F9A103")),
+      profileRevision: 1, displayName: "Prod", address: "prod.example.com",
+      createdAt: applyNow, updatedAt: applyNow)
+    let identity = try SSHPaneLaunchIdentity(profile: profile)
+    let owner = ServerIdentity(serverID: "owner", epoch: "epoch")
+    let firstResource = ServerSSHConnectionResource(
+      owner: owner, connectionID: UUID().uuidString, generation: UUID().uuidString,
+      terminalID: "ssh-first", profileID: profile.id.uuidString, profileRevision: 1)
+    let secondResource = ServerSSHConnectionResource(
+      owner: owner, connectionID: UUID().uuidString, generation: UUID().uuidString,
+      terminalID: "ssh-second", profileID: profile.id.uuidString, profileRevision: 1)
+    let resourceJSON = try JSONSerialization.jsonObject(
+      with: JSONEncoder().encode(firstResource))
+    let snapshotData = try JSONSerialization.data(withJSONObject: [
+      "paneID": "pane-ssh", "closed": false, "state": "failed", "error": "process_exited",
+      "resource": resourceJSON,
+    ] as [String: Any])
+    let failedSnapshot = try JSONDecoder().decode(ServerSSHConnectionSnapshot.self, from: snapshotData)
+    let stoppedProgress = SSHStartupProgress(paneContentID: "pane-ssh", managed: failedSnapshot)
+    let reportedCWD = RemoteLocation(
+      authority: "prod.example.com", path: "/srv/app", trust: .reported)
+
+    var liveContext = SSHTerminalPaneContext(
+      launchIdentity: identity, resolvedDisplayLabel: "Prod",
+      titleMetadata: TerminalTitleMetadata(programTitle: "live-title"),
+      serverResource: firstResource,
+      connection: SSHConnectionRowState(state: .failed, error: "process_exited"))
+    liveContext.startupProgress = stoppedProgress
+    liveContext.reportedRemoteCWD = reportedCWD
+    liveContext.remoteCapabilityState = .ready
+
+    let livePane = PaneContentRecord(
+      id: "pane-ssh", displayIndex: 1, kind: .sshTerminal,
+      sshTerminalContext: liveContext, fallbackTitle: "Prod")
+    let tabStore = store(
+      [layoutTab("tab-1", slots: [("slot-1", [livePane], "pane-ssh")], focus: "pane-ssh")],
+      selectedTab: "tab-1"
+    ).workspaces[0].tabStore
+
+    // Same generation keeps viewer-local SSH state.
+    let sameGenPane = PaneContentRecord(
+      id: "pane-ssh", displayIndex: 1, kind: .sshTerminal,
+      sshTerminalContext: SSHTerminalPaneContext(
+        launchIdentity: identity, resolvedDisplayLabel: "Prod",
+        serverResource: firstResource,
+        connection: SSHConnectionRowState(state: .failed, error: "process_exited")),
+      fallbackTitle: "Prod")
+    tabStore.installRestoredTabs(
+      [layoutTab("tab-1", slots: [("slot-1", [sameGenPane], "pane-ssh")], focus: "pane-ssh")],
+      savedTerminalDirectories: [:], savedPaneTitles: [:], savedWorkspaceTabTitles: [:])
+    let kept = try #require(tabStore.tabs[0].paneContents[0].sshTerminalContext)
+    #expect(kept.startupProgress == stoppedProgress)
+    #expect(kept.reportedRemoteCWD == reportedCWD)
+    #expect(kept.remoteCapabilityState == .ready)
+    #expect(kept.titleMetadata.programTitle == "live-title")
+
+    // New generation drops viewer-local SSH attempt state, keeping titleMetadata.
+    let nextGenPane = PaneContentRecord(
+      id: "pane-ssh", displayIndex: 1, kind: .sshTerminal,
+      sshTerminalContext: SSHTerminalPaneContext(
+        launchIdentity: identity, resolvedDisplayLabel: "Prod",
+        serverResource: secondResource,
+        connection: SSHConnectionRowState(state: .accepted)),
+      fallbackTitle: "Prod")
+    tabStore.installRestoredTabs(
+      [layoutTab("tab-1", slots: [("slot-1", [nextGenPane], "pane-ssh")], focus: "pane-ssh")],
+      savedTerminalDirectories: [:], savedPaneTitles: [:], savedWorkspaceTabTitles: [:])
+    let reset = try #require(tabStore.tabs[0].paneContents[0].sshTerminalContext)
+    #expect(reset.startupProgress == nil)
+    #expect(reset.reportedRemoteCWD == nil)
+    #expect(reset.remoteCapabilityState == .notStarted)
+    #expect(reset.titleMetadata.programTitle == "live-title")
+  }
 }
