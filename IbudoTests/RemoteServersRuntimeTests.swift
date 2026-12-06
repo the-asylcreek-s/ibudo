@@ -818,7 +818,7 @@ final class RemoteServersRuntimeTests: XCTestCase {
     XCTAssertNil(runtime.graph(for: transport.identity.serverID))
   }
 
-  private func configure(
+  func configure(
     _ runtime: RemoteServersRuntime,
     adapter: @escaping @MainActor (ServerConnection) -> TerminalRuntimeAdapter
   ) {
