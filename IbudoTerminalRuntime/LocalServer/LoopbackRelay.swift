@@ -104,12 +104,13 @@ public final class LoopbackRelay: @unchecked Sendable {
       listener.exited.wait()
     }
     for connection in open {
-      connection.task?.cancel()
-      shutdown(connection.client, SHUT_RDWR)
-      lock.lock()
-      let stream = connection.stream
-      lock.unlock()
-      if let stream { shutdown(stream.descriptor, SHUT_RDWR) }
+      // Under the lock so `finish` cannot close the descriptor between the check and the shutdown.
+      lock.withLock {
+        guard !connection.finished else { return }
+        connection.task?.cancel()
+        shutdown(connection.client, SHUT_RDWR)
+        if let stream = connection.stream { shutdown(stream.descriptor, SHUT_RDWR) }
+      }
     }
   }
 
