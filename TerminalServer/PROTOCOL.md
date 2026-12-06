@@ -143,6 +143,20 @@ detaches the viewer; it does not terminate the shell.
   the server was built from (absent in development builds and servers older than it),
   and `replaced: true` once the executable it started from has been replaced on disk.
 
+- `relay`: stream op on a fresh connection, after `hello`; advertised as
+  `relay.open` in `server.info` methods on an owning server. Request:
+  `{"op":"relay","target":{"kind":"loopback","host":"localhost","port":3000}}`.
+  The server dials the target on its own machine and replies `{"type":"relay"}`;
+  from then on both directions carry raw bytes with no framing, and the client
+  sends nothing until it has read that line. Failure replies
+  `{"type":"error","code":...,"message":...}` and closes. Codes: `relay_invalid`
+  (unknown `kind`, missing target, port outside 1-65535), `relay_refused` (host is
+  not `localhost` or a loopback IP literal; names are never resolved),
+  `relay_unreachable` (dial failed or timed out after 5 seconds). `localhost`
+  tries `127.0.0.1`, then `::1`. When one side ends cleanly the other side's write
+  end is half-closed and the stream finishes once both directions have; any other
+  error closes both. No authorization beyond socket access.
+
 Protocol 3 requires the host services used by panels. Protocol 2 supported terminals only.
 
 A serving process holds an exclusive lock on `owner.lock` in its state directory
