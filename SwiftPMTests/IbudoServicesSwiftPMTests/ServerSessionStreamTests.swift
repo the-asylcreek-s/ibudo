@@ -244,6 +244,32 @@ struct ServerSessionStreamTests {
     for await _ in connection.closed {}
   }
 
+  @Test(.timeLimit(.minutes(1)))
+  func batchBeforeAnySnapshotResubscribesFresh() async throws {
+    let early = FakeConnection([Frames.ack("s-1"), Frames.batch(5)])
+    let ready = FakeConnection([Frames.ack("s-2"), Frames.snapshot(9)])
+    let stream = makeStream(FakeConnector([.connection(early), .connection(ready)]))
+    defer { stream.stop() }
+    #expect(try await labels(stream, count: 1) == ["snapshot 9"])
+    #expect(ready.afterSequences == [nil])
+  }
+
+  @Test(.timeLimit(.minutes(1)))
+  func cancellingTheConsumerClosesTheConnection() async throws {
+    let connection = FakeConnection([Frames.ack("s-1"), Frames.snapshot(1)])
+    let stream = makeStream(FakeConnector([.connection(connection)]))
+    let (started, signal) = AsyncStream<Void>.makeStream()
+    let consumer = Task {
+      var events = stream.events.makeAsyncIterator()
+      _ = try await events.next()
+      signal.finish()
+      _ = try await events.next()
+    }
+    for await _ in started {}
+    consumer.cancel()
+    for await _ in connection.closed {}
+  }
+
   private func makeStream(
     _ connector: FakeConnector, follows: Bool = true,
     retryDelay: @escaping @Sendable (Int) -> Duration = { _ in .zero }
