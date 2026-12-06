@@ -568,6 +568,22 @@ func TestSSHConnectionRowExportFixtures(t *testing.T) {
 		sshRowPass(t, h)
 		exportSSHRow(t, h, dir, tc.name, paneID, profile.ID, i+1)
 	}
+
+	// A reconnect puts a new attempt, accepted, in the failed one's place.
+	h, profile := sshConnectHost(t)
+	const paneID = "7B5C1E2A-0000-4000-8000-000000000104"
+	pinSessionIDs(t, paneID)
+	if _, code := runCommand(h, "connect", "ssh.connect_profile", sshConnectArguments(profile.ID, profile.Revision)); code != "" {
+		t.Fatal(code)
+	}
+	failed := waitConnectionState(t, h, paneID, sshAuthenticating)
+	generation := failed.snapshot.Resource.Generation
+	changeSSHConnection(h, failed, func(s *sshConnectionSnapshot) { s.State, s.Error, s.ExitCode = sshFailed, "process_exited", &exitCode })
+	sshRowPass(t, h)
+	if _, code := runCommand(h, "reconnect", "ssh.reconnect", sshReconnectArgumentsJSON(paneID, &generation)); code != "" {
+		t.Fatal(code)
+	}
+	exportSSHRow(t, h, dir, "ssh-profile-reconnected", paneID, profile.ID, 4)
 }
 
 // exportSSHRow writes the pane's row with its random ids replaced by fixed ones.

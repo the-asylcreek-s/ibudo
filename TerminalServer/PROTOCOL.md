@@ -630,6 +630,7 @@ records one batch.
 | `link.open` | `{workspaceTabID,sourcePaneID,text,cwd?}` | Opens a clicked path as a file preview in the source pane's slot. See below. |
 | `diff.open` | `{workspaceTabID,sourcePaneID?,diff}` | Opens a Diff pane for a repository state in the sender's slot, or reuses the pane that shows it. See below. |
 | `ssh.connect_profile` | `{workspaceTabID,sourcePaneID,placement,profileID,expectedRevision?}` | Adds an SSH pane for a saved profile and starts its connection. See below. |
+| `ssh.reconnect` | `{paneID,expectedGeneration}` | Replaces a pane's down connection with a new attempt. See below. |
 | `tab.rename` | `{workspaceTabID,title}` | Sets the tab's `titleOverride` to the trimmed title. |
 | `tab.clear_title` | `{workspaceTabID}` | Removes the tab's `titleOverride`. |
 | `tab.reorder` | `{workspaceTabID,beforeWorkspaceTabID?}` | Moves the tab before the named tab of the same workspace, or to the end when omitted. |
@@ -847,6 +848,33 @@ Codes: the `pane.create` codes for the tab, source and placement
 `invalid_profile` (the profile does not decode, or its address is empty, has
 boundary whitespace, starts with `-` or holds a NUL), `stale_revision`,
 `ssh_unavailable` (the server has no owner). Each refusal writes nothing.
+
+##### `ssh.reconnect`
+
+Replaces a pane's down connection with a new attempt in the same pane.
+Arguments are `{paneID,expectedGeneration}`: `expectedGeneration` is the
+`serverResource.generation` the app saw down, or `null` for a pane whose row has
+no `serverResource`. The profile is the saved profile named by the row's
+`launchIdentity` at its current revision. The reply is the standard command
+reply with no `created`.
+
+- The decision is made from the row alone. It applies when the row's generation
+  equals `expectedGeneration` and `connection.state` is `failed`, `lost`, or
+  `disconnected` with an exit code other than 0 (or the row has no
+  `connection`), or when the row has no `serverResource` and `expectedGeneration`
+  is `null`. Anything else is a successful no-op that writes nothing: a live
+  attempt, a clean exit, a newer generation, or a uuid for a pane with no
+  resource.
+- When it applies, one transaction writes the row with a new `serverResource`
+  and `connection` `{state: "accepted"}` and stamps the profile's
+  `last_launch_attempt_at`. After the commit and before the batch is on the
+  wire the server registers the new connection, which closes the pane's old one,
+  as `ssh.connect_profile` does. A retried `commandId` returns its receipt and
+  registers nothing.
+
+Codes: `invalid_request` (also a pane that is not an `sshTerminal`),
+`pane_not_found`, `profile_not_found`, `invalid_profile` (as for
+`ssh.connect_profile`), `ssh_unavailable`. Each refusal writes nothing.
 
 ##### `pane.close` and `tab.close`
 
@@ -1156,14 +1184,14 @@ is `{connectionID,generation}`. Its generation identifies one SSH attempt.
 | Method | Payload | Result |
 | --- | --- | --- |
 | `ssh.connect` via `ssh.exchange.begin` | `{paneID,profileID,expectedRevision,cols?,rows?}` | Create the binding for a committed SSH pane or return its current snapshot. |
-| `ssh.reconnect` | `{paneID,expectedGeneration,profileID,expectedRevision?,cols?,rows?}` | Replace an observed failed, lost, or non-clean disconnected attempt in the same pane. Pass `null` for an unbound pane. A newer, still-live, or cleanly exited binding is returned as-is. If `expectedRevision` is omitted, the owner uses the current saved profile revision. |
 | `ssh.connections.list` | `{}` | `{connections: [snapshot]}` for every unclosed connection, ordered by `connectionID`. |
 | `ssh.connections.read` | `{connectionID,generation}` | Current snapshot for the exact attempt. |
 | `ssh.connections.operation` | `{operationID}` | Snapshot started by that `ssh.connect` exchange. |
 
 A snapshot is `{paneID,closed,resource:{operationID?,owner,connectionID,generation,terminalID,profileID,profileRevision},state,helper?,startupMilestones?,error?,exitCode?,startedAt?,endedAt?}`.
 Read the list and use its response cursor with `changes.wait` on
-`sshConnections`. Reconcile connections by pane ID and attach to
+`sshConnections`. Look a connection up by the `connectionID` and `generation`
+of the pane row's `serverResource`, not by pane ID, and attach to
 `resource.terminalID` with the exact managed connection reference.
 `startupMilestones` records the ordered stages reached by the attempt:
 `connecting`, `authenticating`, `helperStarting`, `helperReady`, and

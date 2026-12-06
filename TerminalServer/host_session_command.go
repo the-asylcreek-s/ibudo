@@ -97,6 +97,7 @@ var sessionCommands = map[string]sessionCommand{
 	"tab.close":        {run: tabClose, readsTerminals: true},
 	// Not readsTerminals: its afterCommit takes owner.mu.
 	"ssh.connect_profile": {run: sshConnectProfile},
+	"ssh.reconnect":       {run: sshReconnect},
 }
 
 const (
