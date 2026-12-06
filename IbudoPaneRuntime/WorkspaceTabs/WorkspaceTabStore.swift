@@ -42,7 +42,7 @@ public final class ManagedSSHCloseState {
 public final class WorkspaceTabStore {
   public let managedSSHCloseState = ManagedSSHCloseState()
   public internal(set) var tabs: [WorkspaceTabRecord]
-  public private(set) var selectedTabID: WorkspaceTabID
+  public internal(set) var selectedTabID: WorkspaceTabID
   internal var composerDraftObservers: [UUID: (WorkspaceTabID) -> Void] = [:]
   internal var composerCommentObservers: [UUID: (WorkspaceTabID) -> Void] = [:]
   internal weak var lifecycleRecorder: WorkspaceTabLifecycleRecording?
@@ -170,7 +170,7 @@ public final class WorkspaceTabStore {
     )
   }
 
-  private func preservingPresentation(
+  func preservingPresentation(
     of previous: WorkspaceTabRecord, in record: WorkspaceTabRecord,
     savedTerminalDirectories: [PaneContentID: String], savedPaneTitles: [PaneContentID: String],
     savedWorkspaceTabTitle: String?

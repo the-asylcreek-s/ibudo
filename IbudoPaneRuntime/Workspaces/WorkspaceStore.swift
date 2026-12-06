@@ -146,6 +146,58 @@ public final class WorkspaceStore {
     }
   }
 
+  /// Session-stream entry points. They change one workspace at a time and never change the
+  /// selected workspace except when the selected one is removed.
+  @discardableResult
+  public func addSessionWorkspace(_ record: RestoredWorkspaceRecord) -> Bool {
+    guard workspace(for: record.id) == nil, !record.isDefault, !record.tabs.isEmpty else {
+      return false
+    }
+    idGenerator.advance(
+      toNextIndex: Self.nextNumericSuffix(after: [record.id.rawValue], prefix: "workspace-"))
+    ownedIDAllocator.register(restoredWorkspaces: [record])
+    workspaces.append(makeRestoredWorkspace(record))
+    reindexWorkspaces()
+    return true
+  }
+
+  @discardableResult
+  public func renameSessionWorkspace(_ id: WorkspaceID, name: String, updatedAt: Date) -> Bool {
+    guard let workspace = workspace(for: id), !workspace.isDefault else { return false }
+    workspace.rename(to: name, updatedAt: updatedAt)
+    return true
+  }
+
+  /// False for the base workspace and unknown ids. Selection follows `commitDeletion`.
+  @discardableResult
+  public func removeSessionWorkspace(_ id: WorkspaceID) -> Bool {
+    guard let index = workspaces.firstIndex(where: { $0.id == id }), !workspaces[index].isDefault
+    else { return false }
+    workspaces.remove(at: index)
+    pendingDeletionPlans[id] = nil
+    reindexWorkspaces()
+    if selectedWorkspaceID == id { selectedWorkspaceID = workspaces[max(index - 1, 0)].id }
+    return true
+  }
+
+  /// Workspaces missing from `ids` keep their relative order after the listed ones.
+  public func orderSessionWorkspaces(_ ids: [WorkspaceID]) {
+    var remaining = Dictionary(
+      workspaces.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    var ordered = ids.compactMap { remaining.removeValue(forKey: $0) }
+    ordered += workspaces.filter { remaining[$0.id] != nil }
+    workspaces = ordered
+    reindexWorkspaces()
+  }
+
+  public func sessionPanes() -> [SessionPane] {
+    workspaces.flatMap { workspace in
+      workspace.tabStore.tabs.flatMap { tab in
+        tab.paneContents.map { SessionPane(tabID: tab.id, content: $0) }
+      }
+    }
+  }
+
   private func makeRestoredWorkspace(_ record: RestoredWorkspaceRecord) -> WorkspaceRecord {
     WorkspaceRecord(
       id: record.id,
