@@ -126,12 +126,26 @@ final class PaneCloseCommandTests: XCTestCase {
     XCTAssertEqual(firstResult, .succeeded(ActionDispatchReceipt(actionID: "pane.close")))
   }
 
-  func testTabNotFoundForAnAbsentTabSucceeds() async {
+  func testNotFoundForATabThisMacNeverHadIsUnavailable() async {
     let recorder = Recorder()
     recorder.present = false
     recorder.replies = [remote("tab_not_found")]
     let result = await recorder.closer().closeTab("t1", confirmation: .none)
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.close")))
+    guard case .unavailable(let unavailable) = result else { return XCTFail("\(result)") }
+    XCTAssertEqual(unavailable.diagnosticCode, "tab_not_found")
+  }
+
+  func testARepeatCloseLeavesTheFirstClosesMarkInPlace() async {
+    let state = WorkspaceStore(defaultTerminalCWD: "/").selectedTabStore.managedSSHCloseState
+    state.begin(.pane("p1"), covering: ["p1"], managedPaneIDs: ["p1"])
+    let closer = PaneCloser(
+      sender: { { _, _ in throw ServerServiceError.remote(code: "requires_confirmation", message: "") } },
+      isPresent: { _ in true },
+      sshScope: { _ in PaneCloser.SSHScope(paneIDs: ["p1"], state: state) })
+
+    _ = await closer.close(pane: "p1", in: "t1", confirmation: .none)
+
+    XCTAssertEqual(state.coveredPaneIDs, ["p1"])
   }
 
   func testAnSSHPaneIsMarkedClosingWhileTheCommandIsInFlight() async throws {

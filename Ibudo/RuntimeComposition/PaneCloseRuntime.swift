@@ -51,13 +51,15 @@ struct PaneCloser {
     }
     var acknowledged = false
     if case .confirmed = confirmation { acknowledged = true }
+    let wasPresent = isPresent(target)
     var notFound: Error?
     do {
       try await sendMarkingSSHClosing(send, target, acknowledged)
     } catch {
       // A close already running for this target answers a second one "not found" while the
-      // target is still leaving, so the store has the last word.
-      guard ["pane_not_found", "tab_not_found"].contains(Self.code(of: error)) else {
+      // target is still leaving, so the store has the last word. A target this Mac never had
+      // was not closed by anyone.
+      guard wasPresent, ["pane_not_found", "tab_not_found"].contains(Self.code(of: error)) else {
         return result(for: error, target: target)
       }
       notFound = error
@@ -73,7 +75,10 @@ struct PaneCloser {
   private func sendMarkingSSHClosing(
     _ send: Sender, _ target: Target, _ acknowledged: Bool
   ) async throws {
-    guard let ssh = sshScope(target) else { return try await send(target, acknowledged) }
+    // A close already marking these panes keeps the mark until it ends.
+    guard let ssh = sshScope(target), !ssh.paneIDs.isSubset(of: ssh.state.coveredPaneIDs) else {
+      return try await send(target, acknowledged)
+    }
     let scope: ManagedSSHCloseState.Scope
     switch target {
     case .pane(let paneID, _): scope = .pane(paneID)
