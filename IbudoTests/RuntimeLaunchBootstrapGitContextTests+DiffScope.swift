@@ -3,9 +3,11 @@ import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
 import IbudoServices
+import IbudoStorage
 import XCTest
 
 @testable import IbudoAppShell
+@testable import IbudoServices
 
 /// The diff scope menu's runtime state: the pane's Commits list and the sidebar's per-tab scope.
 @MainActor
@@ -121,15 +123,50 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let refs = await branch()?.refList()
     XCTAssertEqual(refs?.rows.map(\.name), ["feature", "main"])
 
+    let commands = ServerSessionCommands()
+    runtime.sessionCommandsForTesting = commands
+    let channel = RecordingCommandChannel.attach(to: commands)
+    let original = try XCTUnwrap(persistedDiffSource(in: runtime))
+    let before = try StreamFixtures.rows(of: runtime.workspaceStore, now: Date())
+    let peer = try StreamFixtures.peerStore(from: before)
+    let tabID = peer.selectedTabStore.selectedTabID
+    let applier = SessionBatchApplier(
+      workspaceStore: runtime.workspaceStore, planner: SessionRestorePlanner(defaultTerminalCWD: repo.path))
+    applier.mirror = SessionRowMirror(snapshot: before, sequence: 1, sessionRevision: "before")
+
+    func installSource(_ source: CapturedDiffSource, sequence: UInt64, from rows: SessionRowSnapshot) throws -> SessionRowSnapshot {
+      var pane = try XCTUnwrap(peer.selectedTabStore.selectedTab?.paneContents.first { $0.id == paneID })
+      pane.diffContext = try XCTUnwrap(pane.diffContext).replacingCapturedSource(source)
+      peer.selectedTabStore.replacePaneContent(paneID, with: pane, in: tabID)
+      let next = try StreamFixtures.rows(of: peer, now: rows.updatedAt)
+      let batch = StreamFixtures.batch(sequence, "scope-\(sequence)", from: rows, to: next)
+      guard case .applied = applier.apply(SessionRowBatch(batch)) else {
+        XCTFail("Scope batch did not apply")
+        throw CancellationError()
+      }
+      coordinator.scheduleReconcile()
+      return next
+    }
+
     let picked = GitBranchScopeRefs(against: "refs/heads/feature")
     branch()?.select(picked)
+    try await eventually { channel.sent.count == 1 }
+    XCTAssertEqual(channel.sent.map(\.operation), ["diff.set_source"])
+    XCTAssertEqual(persistedDiffSource(in: runtime), original)
+    XCTAssertEqual(branch()?.refs, GitBranchScopeRefs())
+
+    let pickedRows = try installSource(.branch(picked), sequence: 2, from: before)
+    try await eventually { branch()?.resolution?.against == "feature" }
     XCTAssertEqual(persistedDiffSource(in: runtime), .branch(picked))
-    let repicked = await waitUntilGitContext { branch()?.resolution?.against == "feature" }
-    XCTAssertTrue(repicked)
+    XCTAssertEqual(channel.sent.count, 1)
 
     XCTAssertTrue(coordinator.selectDiffScope(.uncommitted, for: paneID))
+    try await eventually { channel.sent.count == 2 }
+    XCTAssertEqual(persistedDiffSource(in: runtime), .branch(picked))
+    _ = try installSource(.uncommitted, sequence: 3, from: pickedRows)
+    try await eventually { branch() == nil }
     XCTAssertEqual(persistedDiffSource(in: runtime), .uncommitted)
-    XCTAssertNil(branch())
+    XCTAssertEqual(channel.sent.count, 2)
   }
 
   private func persistedDiffSource(in runtime: IbudoRuntime) -> CapturedDiffSource? {

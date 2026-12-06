@@ -2,8 +2,11 @@ import Foundation
 import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
+import IbudoServices
 import IbudoStorage
 import XCTest
+
+@testable import IbudoServices
 
 @MainActor
 final class RemoteFilePreviewRecoveryTests: XCTestCase {
@@ -121,7 +124,7 @@ final class RemoteFilePreviewRecoveryTests: XCTestCase {
     }
   }
 
-  func testRetryPersistsNewSourceBeforeReadingAfterOriginalPaneClosed() async throws {
+  func testRetryLoadsTheStreamedSourceAfterOriginalPaneClosed() async throws {
     let launch = SSHPaneLaunchIdentity.testProfile(address: "book")
     let original = try RemoteFileLocation(
       sourcePaneContentID: "closed-ssh", launchIdentity: launch,
@@ -174,8 +177,14 @@ final class RemoteFilePreviewRecoveryTests: XCTestCase {
     await store.reconcile(workspaces: [.init(workspaceID: "w", tabs: [tab])])
     let oldRequest = try XCTUnwrap(store.model(for: pane.id)).beginLoad()
     updates.removeAll()
-    _ = await store.refresh(paneID: pane.id)
+    let submitted = await store.refresh(paneID: pane.id)
+    XCTAssertTrue(submitted)
     let model = try XCTUnwrap(store.model(for: pane.id))
+    XCTAssertEqual(model.context.location, .remote(original))
+    XCTAssertEqual(readCount, 0)
+    var streamedTab = tab
+    streamedTab.paneContents[0].filePreviewContext?.location = .remote(recovered)
+    await store.reconcile(workspaces: [.init(workspaceID: "w", tabs: [streamedTab])])
     XCTAssertEqual(model.context.location, .remote(recovered))
     XCTAssertEqual(readCount, 1)
     XCTAssertFalse(
@@ -215,8 +224,29 @@ final class RemoteFilePreviewRecoveryTests: XCTestCase {
     let update = FilePreviewRuntimeContextUpdate(
       workspaceID: runtime.workspaceStore.selectedWorkspaceID, tabID: tab.id, paneID: pane.id,
       context: .init(location: .remote(recovered)))
+    let commands = ServerSessionCommands()
+    runtime.sessionCommandsForTesting = commands
+    let channel = RecordingCommandChannel.attach(to: commands)
     let apply = runtime.filePreviewRuntimeStore.recoveryContextUpdateHandler
     XCTAssertTrue(apply(update, .remote(original)))
+    try await eventually { channel.sent.contains { $0.operation == "file_preview.set_location" } }
+    XCTAssertEqual(channel.sent.map(\.operation), ["file_preview.set_location"])
+    XCTAssertEqual(store.selectedTab?.paneContents.first?.filePreviewContext?.location, .remote(original))
+
+    let before = try StreamFixtures.rows(of: runtime.workspaceStore, now: Date())
+    let peer = try StreamFixtures.peerStore(from: before)
+    var updated = preview
+    updated.filePreviewContext = update.context
+    peer.selectedTabStore.replacePaneContent(pane.id, with: updated, in: tab.id)
+    let next = try StreamFixtures.rows(of: peer, now: before.updatedAt)
+    let applier = SessionBatchApplier(
+      workspaceStore: runtime.workspaceStore, planner: SessionRestorePlanner(defaultTerminalCWD: "/home"))
+    applier.mirror = SessionRowMirror(snapshot: before, sequence: 1, sessionRevision: "before")
+    let batch = StreamFixtures.batch(2, "recovered", from: before, to: next)
+    guard case .applied = AppShellRestorer.applyBatch(
+      SessionRowBatch(batch), applier: applier, in: runtime.workspaceStore,
+      projection: projection, terminalRegistry: runtime.terminalRuntimeRegistry, isGraphActive: true)
+    else { return XCTFail("The recovery row did not apply") }
     let renderRequest = try XCTUnwrap(surface.renderRequest(for: surfaceTabID, in: surfacePaneID))
     XCTAssertEqual(renderRequest.paneContent.filePreviewContext?.location, .remote(recovered))
     await runtime.reconcileFilePreviewRuntimes()
@@ -248,5 +278,7 @@ final class RemoteFilePreviewRecoveryTests: XCTestCase {
     preview.filePreviewContext = nil
     _ = store.replacePaneContent(pane.id, with: preview, in: tab.id)
     XCTAssertFalse(apply(update, .remote(recovered)))
+    try await Task.sleep(for: .milliseconds(30))
+    XCTAssertEqual(channel.sent.map(\.operation), ["file_preview.set_location"])
   }
 }

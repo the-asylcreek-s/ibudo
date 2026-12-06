@@ -52,6 +52,9 @@ final class ForwardedFilesRuntime {
     let service = ServerFilePreviewService(service: files)
     previews = FilePreviewRuntimeStore(
       loader: { await service.load($0) }, traceRecorder: nil)
+    FilesRuntimeComposition.bindPreviewSharedFields(
+      previews, workspaceStore: { [weak graph] in graph?.workspaceStore },
+      sender: SharedPaneFieldSender { [weak graph] in graph?.sessionWriter.sessionCommands })
     commentBridge = FilePreviewSourceCommentRuntimeBridge(
       workspaceStore: graph.workspaceStore, runtimeStore: previews, refreshWorkspaceProjection: {})
     commentBridge.sharedComments = { [weak graph] tabID in

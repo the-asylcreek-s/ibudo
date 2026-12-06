@@ -93,6 +93,7 @@ extension ForwardedWorkspaceGraph {
     retryPendingTerminalNotifications()
     panels.profiles.publishPaneProjection(workspaceStore.sshProfilePaneProjection)
     git?.scheduleReconcile()
+    git?.reconcileDiffPanes()
     files.reconcile()
     tools.reconcile()
   }

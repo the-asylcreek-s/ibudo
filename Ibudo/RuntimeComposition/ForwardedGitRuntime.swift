@@ -70,6 +70,10 @@ final class ForwardedGitRuntime {
     if diffCreated { diff.releaseRuntime(for: paneID) }
   }
 
+  func reconcileDiffPanes() {
+    if diffCreated { diff.scheduleReconcile() }
+  }
+
   lazy var diff: DiffRuntimeCoordinator = {
     diffCreated = true
     let sessions = NativeDiffPaneSessionFactory(
@@ -95,6 +99,7 @@ final class ForwardedGitRuntime {
       sessionPersistenceCoordinator: persistence,
       bonsplitWorkspaceTabSurfaceRegistry: surfaces,
       refreshWorkspaceProjection: { [weak graph] in graph?.refreshGitProjection() })
+    coordinator.sharedFields = SharedPaneFieldSender { [weak graph] in graph?.sessionWriter.sessionCommands }
     coordinator.sharedComments = { [weak graph] tabID in graph?.sharedComposerComments(for: tabID) }
     coordinator.nativeConflictStore = store
     if graph?.files.supports(ForwardedFilesRuntime.previewMethods) == true {

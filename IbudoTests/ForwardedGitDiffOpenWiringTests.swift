@@ -2,9 +2,11 @@ import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
 import IbudoServices
+import IbudoStorage
 import XCTest
 
 @testable import IbudoAppShell
+@testable import IbudoServices
 
 /// A viewer's Diff opens go through the real opener and a stand-in for the owner's server, with no
 /// override seam: one `diff.open`, and the pane the server's row brings is selected by the viewer.
@@ -37,6 +39,55 @@ final class ForwardedGitDiffOpenWiringTests: ForwardedGitWorkspaceTestCase {
     return DiffViewer(
       fixture: fixture, graph: graph, server: server,
       tabID: graph.workspaceStore.selectedTabStore.selectedTabID)
+  }
+
+  func testViewerReplacesTheDiffModelWhenItsSourceRowChanges() async throws {
+    let viewer = try await makeDiffViewer()
+    let graph = viewer.graph
+    let git = try XCTUnwrap(graph.git)
+    let opened = try await graph.dispatchAsync(ActionRequest(id: "git.open_diff_pane"))
+    assertSucceeded(opened)
+    let tabID = viewer.tabID
+    let tabs = graph.workspaceStore.selectedTabStore
+    var pane = try XCTUnwrap(viewer.diffPanes.first)
+    pane.diffContext = try XCTUnwrap(pane.diffContext)
+      .replacingSelectedFile("a.txt")
+      .replacingRendererRestoreState(.init(values: ["focused_file": "a.txt"]))
+    tabs.replacePaneContent(pane.id, with: pane, in: tabID)
+    _ = git.renderDiff(PaneContentRenderRequest(
+      workspaceTabID: tabID, paneContentID: pane.id, displayIndex: pane.displayIndex,
+      title: pane.effectiveTitle, kind: .diff, paneContent: pane, isKeyboardFocused: true))
+    let commands = try XCTUnwrap(graph.sessionWriter.sessionCommands)
+    let channel = RecordingCommandChannel.attach(to: commands)
+    let oldRows = try StreamFixtures.rows(of: graph.workspaceStore, now: Date())
+    let peer = try StreamFixtures.peerStore(from: oldRows)
+    let nextSource = CapturedDiffSource.commit(objectID: try GitObjectID(String(repeating: "a", count: 40)))
+    pane.diffContext = try XCTUnwrap(pane.diffContext).replacingCapturedSource(nextSource)
+    peer.selectedTabStore.replacePaneContent(pane.id, with: pane, in: tabID)
+    let nextRows = try StreamFixtures.rows(of: peer, now: oldRows.updatedAt)
+
+    let snapshot = ServerSessionSnapshot(rows: oldRows)
+    let reply = SessionPersistenceTransport.Reply.layout("before", snapshot)
+    let loaded = ServerServiceResult(
+      value: try JSONDecoder().decode(ServerSessionService.ReadResult.self, from: reply.encoded()),
+      cursor: graph.handshake.cursor)
+    let sources = StreamSources()
+    graph.observeLayout(
+      loaded: loaded, isCurrent: { true }, reload: { XCTFail("\($0)") },
+      streamSource: { sources.make() })
+    let binding = try XCTUnwrap(graph.sessionWriter.streamBinding)
+    binding.applier.mirror = SessionRowMirror(snapshot: oldRows, sequence: 1, sessionRevision: "before")
+    let batch = StreamFixtures.batch(2, "source", from: oldRows, to: nextRows)
+    guard case .applied = binding.apply(SessionRowBatch(batch)) else {
+      return XCTFail("Diff source batch did not apply")
+    }
+
+    try await eventually { git.diff.diffContext(for: pane.id)?.capturedSource == nextSource }
+    let stored = try XCTUnwrap(viewer.diffPanes.first?.diffContext)
+    XCTAssertNil(stored.selectedFile)
+    XCTAssertEqual(stored.rendererRestoreState, DiffPaneRendererRestoreState())
+    XCTAssertTrue(channel.sent.isEmpty)
+    XCTAssertFalse(graph.sessionPersistenceCoordinator.hasPendingDebouncedWrite)
   }
 
   func testViewerPaletteOpenDiffPaneSendsOneDiffOpenAndFinishesOnlyOnceThePaneIsSelected() async throws {

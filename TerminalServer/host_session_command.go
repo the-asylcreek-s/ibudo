@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -108,6 +109,10 @@ var sessionCommands = map[string]sessionCommand{
 	"tab.create":       {run: tabCreate, readsTerminals: true},
 	"workspace.create": {run: workspaceCreate},
 	"workspace.delete": {run: workspaceDelete, readsTerminals: true},
+
+	"file_preview.set_metadata": {run: previewSetMetadata},
+	"file_preview.set_location": {run: previewSetLocation},
+	"diff.set_source":           {run: diffSetSource},
 }
 
 const (
@@ -408,6 +413,10 @@ func writePaneTitle(ctx context.Context, tx *sql.Tx, pane sessionPaneTab, title 
 	if err != nil {
 		return nil, sessionRefusal("internal_error")
 	}
+	return writePanePayload(ctx, tx, pane, payload, now)
+}
+
+func writePanePayload(ctx context.Context, tx *sql.Tx, pane sessionPaneTab, payload string, now time.Time) (*sessionEffect, error) {
 	if payload == pane.Payload {
 		return nil, nil
 	}
@@ -429,21 +438,45 @@ func setTitleOverride(payload string, title *string) (string, error) {
 // bytes. A nil value removes the key. Go sorts keys by bytes, as Swift's
 // sorted-keys encoders do for camelCase keys.
 func setPayloadField(payload, key string, value *string) (string, error) {
-	var fields map[string]json.RawMessage
-	if json.Unmarshal([]byte(payload), &fields) != nil || fields == nil {
-		return "", errPanePayloadNotObject
-	}
-	if value == nil {
-		delete(fields, key)
-	} else {
+	var raw json.RawMessage
+	if value != nil {
 		encoded, err := encodeJSON(*value)
 		if err != nil {
 			return "", err
 		}
-		fields[key] = encoded
+		raw = encoded
 	}
-	encoded, err := encodeJSON(fields)
-	return string(encoded), err
+	return setRawPayloadField(payload, key, raw)
+}
+
+func setRawPayloadField(payload, key string, raw json.RawMessage) (string, error) {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal([]byte(payload), &fields) != nil || fields == nil {
+		return "", errPanePayloadNotObject
+	}
+	if raw == nil {
+		delete(fields, key)
+	} else {
+		fields[key] = raw
+	}
+	return encodePayloadFields(fields), nil
+}
+
+// Encode the keys and separators without re-encoding the values of untouched fields.
+func encodePayloadFields(fields map[string]json.RawMessage) string {
+	var payload strings.Builder
+	payload.WriteByte('{')
+	for i, key := range slices.Sorted(maps.Keys(fields)) {
+		if i > 0 {
+			payload.WriteByte(',')
+		}
+		encodedKey, _ := encodeJSON(key) // Encoding a string cannot fail.
+		payload.Write(encodedKey)
+		payload.WriteByte(':')
+		payload.Write(fields[key])
+	}
+	payload.WriteByte('}')
+	return payload.String()
 }
 
 // encodeJSON leaves <, > and & as they are, as Swift does.

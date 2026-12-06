@@ -88,11 +88,12 @@ extension PaneContentRecord {
       filePreviewContext?.scroll = live.scroll
       filePreviewContext?.selection = live.selection
     }
-    if let live = previous.diffContext {
-      diffContext = diffContext?.replacingSelectedFile(live.selectedFile)
+    if let live = previous.diffContext, let incoming = diffContext {
+      let sameSource = incoming.capturedSource.hasSameStableIdentity(as: live.capturedSource)
+      diffContext = incoming.replacingSelectedFile(sameSource ? live.selectedFile : nil)
         .replacingDisplayMode(live.displayMode)
         .replacingFileRailState(live.fileRailState)
-        .replacingRendererRestoreState(live.rendererRestoreState)
+        .replacingRendererRestoreState(sameSource ? live.rendererRestoreState : .init())
     }
     if let live = previous.browserContext {
       // The page is this Mac's own: a peer pointing the pane elsewhere must not move it.
