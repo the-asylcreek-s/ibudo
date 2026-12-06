@@ -301,7 +301,7 @@ extension SessionRowDelta {
     tabsChanged = after.tabRowIDs.filter { id in
       let old = before.tabRows(id)
       let new = after.tabRows(id)
-      // A tab without its workspace has no rows on either side and is not in the store.
+      // A tab whose workspace row is missing has no rows on either side to compare.
       guard let old, let new else { return old != nil || new != nil }
       return !old.hasSameContent(as: new)
     }
