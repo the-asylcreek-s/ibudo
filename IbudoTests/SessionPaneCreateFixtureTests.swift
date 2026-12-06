@@ -111,6 +111,19 @@ final class SessionPaneCreateFixtureTests: XCTestCase {
       .stash(ref: "stash@{0}", objectID: try GitObjectID(String(repeating: "ab", count: 20))))
   }
 
+  func testCreatedBrowserRestoresWithItsPageAndProfile() throws {
+    let pane = try decodedPane("browser")
+
+    XCTAssertEqual(pane.kind, .browser)
+    XCTAssertEqual(pane.id, "7B5C1E2A-0000-4000-8000-000000000005")
+    XCTAssertEqual(pane.payload.generatedTitle, "Browser 6")
+    guard case .browser(.restored(let context)) = pane.context else {
+      return XCTFail("expected a browser context")
+    }
+    XCTAssertEqual(context.currentURL?.absoluteString, "https://example.com/a?x=1")
+    XCTAssertEqual(context.profileID, .default)
+  }
+
   private func decodedPane(_ name: String) throws -> DecodedSessionPane {
     let url = URL(fileURLWithPath: #filePath)
       .deletingLastPathComponent()

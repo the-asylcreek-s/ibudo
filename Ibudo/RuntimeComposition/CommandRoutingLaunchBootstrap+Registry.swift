@@ -718,9 +718,7 @@ extension CommandRoutingLaunchBootstrap {
         graph?.claimFocus(paneID, in: tabID) ?? .unavailable(ForwardedWorkspaceGraph.offlineAction)
       },
       scheduleReconcile: { [weak graph] in graph?.browserCoordinator.scheduleRuntimeReconcile() },
-      schedulePersistence: { [weak graph] in
-        graph?.sessionPersistenceCoordinator.scheduleDebouncedWrite(reason: $0)
-      })
+      paneOpener: { [weak graph] in graph?.browserPaneOpener() })
     let closer = PaneCloser(
       sender: { [weak graph] in PaneCloser.sender(for: graph?.sessionWriter.sessionCommands) },
       isPresent: { [weak graph] target in

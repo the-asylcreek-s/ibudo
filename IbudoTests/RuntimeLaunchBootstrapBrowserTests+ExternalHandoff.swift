@@ -6,7 +6,7 @@ import XCTest
 
 @MainActor
 extension RuntimeLaunchBootstrapBrowserTests {
-  func testTargetedExternalSchemeOpenURLValidatesTargetBeforeHandoff() throws {
+  func testTargetedExternalSchemeOpenURLValidatesTargetBeforeHandoff() async throws {
     var openedURLs: [URL] = []
     let runtime = try Self.runtime(browserExternalOpenURL: { url in
       openedURLs.append(url)
@@ -14,7 +14,7 @@ extension RuntimeLaunchBootstrapBrowserTests {
     })
     let tabID = runtime.workspaceTabStore.selectedTabID
     let terminal = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.paneContents.first)
-    let browser = try prepareBrowserPane(in: runtime)
+    let browser = try await prepareBrowserPane(in: runtime)
 
     XCTAssertUnavailableDiagnostic(
       runtime.actionDispatcher.dispatch(

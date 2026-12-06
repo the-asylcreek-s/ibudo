@@ -95,6 +95,10 @@ final class ForwardedWorkspaceGraph {
   private var pendingPreviewFocus: (paneID: PaneContentID, tabID: WorkspaceTabID)?
   private static let focusLogger = Logger(subsystem: "com.ibudo.app", category: "TerminalFocus")
 
+  private lazy var sharedURL = BrowserSharedURLWriter(
+    sender: { [weak self] in BrowserSharedURLWriter.sender(for: self?.sessionWriter.sessionCommands) },
+    ownerURL: { [weak self] url in self?.ownerURL(url) ?? url })
+
   private(set) lazy var browser = BrowserRuntimeComposition.makeAssembly(
     inputs: .init(
       webViewFactory: browserWebViewFactory, profileDataStoreProvider: .init(),
@@ -106,7 +110,8 @@ final class ForwardedWorkspaceGraph {
       externalOpenURL: { NSWorkspace.shared.open($0) }, runtimeFocusSuppressionOverride: nil,
       focusRetryScheduler: BrowserFocusDispatchRetryScheduler()),
     trace: trace,
-    rewriteLoadURL: { [weak self] url in self?.relayedURL(url) ?? url }
+    rewriteLoadURL: { [weak self] url in self?.relayedURL(url) ?? url },
+    urlDidCommit: { [weak self] paneID, url in self?.sharedURL.urlDidCommit(paneID, url) }
   ) { [weak self] paneID, context in
     guard let self, servicesAvailable else { return }
     BrowserRuntimeComposition.updateContext(
@@ -119,7 +124,6 @@ final class ForwardedWorkspaceGraph {
     browserRuntimeStore: browser.runtimeStore,
     pendingWebViewFocusRequests: browser.pendingWebViewFocusRequests,
     addressFocusRegistry: browser.addressFocusRegistry,
-    sessionPersistenceCoordinator: sessionPersistenceCoordinator,
     canRecordRuntimeFailure: { [weak self] in self?.servicesAvailable == true })
 
   var servicesAvailable: Bool {

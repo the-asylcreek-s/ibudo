@@ -249,7 +249,7 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     let owner = OwnerPaneService(rows: try SessionRestoreFixture.validTwoTabRows())
     let graph = try makeGraph(await load(owner))
     graph.isDisplayed = true
-    XCTAssertSuccess(graph.dispatch(ActionRequest(id: "browser.open_url")))
+    _ = graph.workspaceStore.selectedTabStore.createBrowserPane(context: BrowserPaneContext())
     let tab = try XCTUnwrap(graph.workspaceStore.selectedTabStore.selectedTab)
     var pane = try XCTUnwrap(tab.paneContents.first { $0.kind == .browser })
     pane.browserContext = BrowserPaneContext(
@@ -409,11 +409,7 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
   func testBrowserPaneUsesTheRemoteLayoutAfterSwitchingToThisMac() async throws {
     let rows = try SessionRestoreFixture.validTwoTabRows()
     let local = try makeLocal(rows)
-    XCTAssertSuccess(
-      local.actionDispatcher.dispatch(
-        ActionRequest(id: "browser.open_url"), context: local.currentActionContext()))
     let localPanes = try XCTUnwrap(local.workspaceTabStore.selectedTab?.paneContents)
-    let localBrowser = try XCTUnwrap(localPanes.first { $0.kind == .browser })
 
     let owner = OwnerPaneService(rows: rows)
     let loaded = try await load(owner)
@@ -422,20 +418,16 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     defer { graph.retire() }
     graph.isDisplayed = true
     _ = graph.selectedSurface()
-    XCTAssertSuccess(graph.dispatch(ActionRequest(id: "browser.open_url")))
-    let pane = try XCTUnwrap(
-      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .browser })
-    XCTAssertEqual(pane.id, localBrowser.id)
-    try await wait("initial browser layout") {
-      await owner.layout.submissions.last?.snapshot?.paneTabs.contains {
-        $0.id == pane.id.rawValue && $0.kind == "browser"
-      } == true
-    }
+    let channel = RecordingCommandChannel.install(on: graph.sessionWriter)
+    guard
+      case .created(let pane) = graph.workspaceStore.selectedTabStore.createBrowserPane(
+        context: BrowserPaneContext(currentURL: URL(string: "https://example.invalid/start")))
+    else { return XCTFail("Could not add a browser pane") }
 
     let navigation = ActionRequest(
       id: "browser.open_url",
       payload: [
-        "pane_id": .string(pane.id.rawValue), "url": .string("https://example.invalid/first"),
+        "pane_id": .string(pane.rawValue), "url": .string("https://example.invalid/first"),
       ])
     XCTAssertSuccess(graph.dispatch(navigation))
     let webView = try XCTUnwrap(factory.webViews.first)
@@ -444,30 +436,34 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     local.remoteServers.activateLocal()
     callback(
       BrowserRuntimeMetadata(
-        paneContentID: pane.id, profileID: .default,
+        paneContentID: pane, profileID: .default,
         navigationGeneration: webView.navigationGeneration,
         url: URL(string: "https://example.invalid/late"), title: "Late owner page",
         isLoading: false,
         estimatedProgress: 1, canGoBack: true, canGoForward: false, committed: true))
+
     XCTAssertEqual(local.workspaceTabStore.selectedTab?.paneContents, localPanes)
     XCTAssertEqual(
-      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.id == pane.id }?
+      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.id == pane }?
         .browserContext?.currentURL?.absoluteString, "https://example.invalid/late")
-    try await wait("browser navigation layout") {
-      await owner.layout.submissions.last?.snapshot?.paneTabs.contains {
-        $0.id == pane.id.rawValue && $0.payload.contains("example.invalid")
-          && $0.payload.contains("late")
-      } == true
+    // The page reaches the owner's server as a command, not as part of the layout.
+    try await wait("browser page command") {
+      channel.sent == [
+        .init(
+          operation: "browser.set_url",
+          arguments: ["paneID": pane.rawValue, "url": "https://example.invalid/late"])
+      ]
     }
+    let submissions = await owner.layout.submissions
+    XCTAssertFalse(
+      submissions.contains { $0.snapshot?.paneTabs.contains { $0.payload.contains("late") } == true })
   }
 
   func testManagedSSHConnectResolvesTheProfileThroughTheRemoteOwner() async throws {
     let rows = try SessionRestoreFixture.validTwoTabRows()
     let localService = ViewerPaneService()
     let local = try makeLocal(rows, service: localService)
-    XCTAssertSuccess(
-      local.actionDispatcher.dispatch(
-        ActionRequest(id: "browser.open_url"), context: local.currentActionContext()))
+    _ = local.workspaceTabStore.createBrowserPane(context: BrowserPaneContext())
     let localPanes = try XCTUnwrap(local.workspaceTabStore.selectedTab?.paneContents)
     let duplicate = try XCTUnwrap(localPanes.first { $0.kind == .browser })
 

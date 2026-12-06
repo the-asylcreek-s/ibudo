@@ -56,7 +56,7 @@ struct DiffPaneOpener {
     guard
       await TerminalLinkOpener.waitForPane(
         paneID, in: tabID, timeout: paneWait, poll: pollInterval, isPresent: isPresent)
-    else { return .refused("pane_not_received") }
+    else { return .refused("pane_not_arrived") }
     if !opened.reused, let userReadIntent { registerUserReadIntent(paneID, userReadIntent) }
     if mayFocus() { focus(paneID, tabID) }
     if activatesFile, let file = context.selectedFile { activateFile(paneID, file) }
