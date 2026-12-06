@@ -29,6 +29,8 @@ final class FilePreviewRuntimeStore {
   @ObservationIgnored let textContainers = FilePreviewTextContainerCache()
   @ObservationIgnored var openCapturedComment:
     (@MainActor @Sendable (FilePreviewLocation, ActionContextSnapshot) -> FilePreviewActionResult)?
+  @ObservationIgnored var openCapturedCommentAsync:
+    (@MainActor @Sendable (FilePreviewLocation, ActionContextSnapshot) async -> FilePreviewActionResult)?
   @ObservationIgnored var remoteRuntime: RemoteFilePreviewRuntime?
   @ObservationIgnored var recoveryContextUpdateHandler:
     @MainActor (FilePreviewRuntimeContextUpdate, FilePreviewLocation) -> Bool = { _, _ in false }

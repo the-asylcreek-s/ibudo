@@ -29,6 +29,9 @@ final class PaneCreateServer {
   var refusal: String?
   /// False answers without adding the pane, as a stream that is slow to deliver it.
   var deliversPane = true
+  /// Keeps each answer back until `releaseReplies()`, as a slow server.
+  var holdsReplies = false
+  private var held: [@MainActor () -> Void] = []
   private let store: @MainActor () -> WorkspaceStore?
   private let surface: @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
   private let arrived: @MainActor () -> Void
@@ -76,6 +79,22 @@ final class PaneCreateServer {
       path: location["path"] as? String ?? "", rootPath: location["rootPath"] as? String,
       sshPaneID: location["sshPaneID"] as? String)
     received.append(command)
+    if holdsReplies {
+      held.append { [weak self] in self?.answer(command, id: id, commandID: commandID, location: location) }
+      return
+    }
+    answer(command, id: id, commandID: commandID, location: location)
+  }
+
+  /// Answers the commands held back, in order.
+  func releaseReplies() {
+    holdsReplies = false
+    let pending = held
+    held = []
+    pending.forEach { $0() }
+  }
+
+  private func answer(_ command: Command, id: String, commandID: String, location: [String: Any]) {
     let reply: [String: Any]
     if let refusal {
       reply = ["error": ["code": refusal, "message": "refused"]]
@@ -122,6 +141,9 @@ final class PaneCreateServer {
     if deliversPane {
       let context = FilePreviewPaneContext(location: location)
       let source = PaneContentID(command.sourcePaneID)
+      // A stream batch changes neither selection nor focus; only the opener does.
+      let restoreFocus = keepFocus(in: owner.tabStore, tabID: tab.id)
+      defer { restoreFocus() }
       if let surface = surface(tab.id),
         let pane = owner.tabStore.reserveLocalFilePreviewPaneContent(context: context, in: tab.id)
       {
@@ -139,6 +161,24 @@ final class PaneCreateServer {
     }
     created += 1
     return ("undelivered-\(created)", "created")
+  }
+
+  /// The store's `create` calls select and focus the new pane. This returns what puts the tab's
+  /// selected pane and the surface's keyboard pane back, as the stream's batch leaves them.
+  private func keepFocus(in tabStore: WorkspaceTabStore, tabID: WorkspaceTabID) -> () -> Void {
+    let tabSurface = surface(tabID)
+    let tab = tabStore.tabs.first { $0.id == tabID }
+    let selected = tab?.focusState.selectedPaneContentID
+    let keyboard = tab?.paneContents.first {
+      tabSurface?.isKeyboardFocusedPaneContentID($0.id) == true
+    }?.id
+    return {
+      if let selected { _ = tabStore.selectPaneContent(selected, in: tabID) }
+      if let restored = tabStore.tabs.first(where: { $0.id == tabID }) {
+        tabSurface?.installRestoredTab(restored)
+      }
+      tabSurface?.setKeyboardFocusedPaneContentID(keyboard)
+    }
   }
 }
 
