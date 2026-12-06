@@ -34,7 +34,7 @@ final class ForwardedWorkspaceGraph {
   let handshake: ServerHandshake
   let serverConnection: ServerConnection?
   let serviceClient: ServerServiceClient
-  let relay: LoopbackRelay?
+  var relay: LoopbackRelay?
   lazy var managedSSHService = ServerSSHService(client: serviceClient)
   let githubPersistence: GitHubPersistenceAdapter?
   var openGitHubURL: @MainActor (URL) -> Bool = { NSWorkspace.shared.open($0) }
@@ -109,7 +109,9 @@ final class ForwardedWorkspaceGraph {
       externalOpenURL: { NSWorkspace.shared.open($0) }, runtimeFocusSuppressionOverride: nil,
       focusRetryScheduler: BrowserFocusDispatchRetryScheduler()),
     trace: trace,
-    rewriteLoadURL: { [weak self] url in self?.relayedURL(url) ?? url },
+    rewriteLoadURL: { [weak self] url, sshPaneID in
+      self?.relayedURL(url, sshPaneID: sshPaneID) ?? url
+    },
     urlDidCommit: { [weak self] paneID, url in self?.sharedURL.urlDidCommit(paneID, url) }
   ) { [weak self] paneID, context in
     guard let self, servicesAvailable else { return }

@@ -250,7 +250,7 @@ actor OwnerPaneService: ServerServiceTransport {
           "ssh.profiles.read", "ssh.connections.read", "ssh.connections.operation", "ssh.connections.list",
           "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit",
           "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release",
-          "ssh.tools.read", "ssh.connect", "ssh.close", "changes.wait",
+          "ssh.tools.read", "ssh.connect", "ssh.close", "changes.wait", "relay.open",
         ])),
     ]
   }

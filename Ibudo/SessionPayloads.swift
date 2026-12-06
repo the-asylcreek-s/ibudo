@@ -744,26 +744,31 @@ struct SessionBrowserPaneContextPayloadV1: Codable, Equatable {
   /// history, so none of those are in the row.
   var currentURL: URL?
   var profileID: String?
+  var sshPaneID: String?
   // An empty new pane saves no URL; a saved URL dropped by bounds is still invalid.
   private(set) var droppedCurrentURL = false
 
   private enum CodingKeys: String, CodingKey {
     case currentURL
     case profileID
+    case sshPaneID
     case droppedCurrentURL
   }
 
-  init(currentURL: URL?, profileID: String?) {
+  init(currentURL: URL?, profileID: String?, sshPaneID: String? = nil) {
     self.currentURL = Self.bounded(currentURL, limit: Self.maximumURLLength)
     self.droppedCurrentURL = currentURL != nil && self.currentURL == nil
     self.profileID = profileID?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmedSSH = sshPaneID?.trimmingCharacters(in: .whitespacesAndNewlines)
+    self.sshPaneID = trimmedSSH?.isEmpty == false ? trimmedSSH : nil
   }
 
   init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     self.init(
       currentURL: try container.decodeIfPresent(URL.self, forKey: .currentURL),
-      profileID: try container.decodeIfPresent(String.self, forKey: .profileID)
+      profileID: try container.decodeIfPresent(String.self, forKey: .profileID),
+      sshPaneID: try container.decodeIfPresent(String.self, forKey: .sshPaneID)
     )
     let savedDroppedCurrentURL =
       try container.decodeIfPresent(Bool.self, forKey: .droppedCurrentURL) ?? false
@@ -771,7 +776,9 @@ struct SessionBrowserPaneContextPayloadV1: Codable, Equatable {
   }
 
   init(_ context: BrowserPaneContext) {
-    self.init(currentURL: context.currentURL, profileID: context.profileID.rawValue)
+    self.init(
+      currentURL: context.currentURL, profileID: context.profileID.rawValue,
+      sshPaneID: context.sshPaneID?.rawValue)
   }
 
   private static func bounded(_ url: URL?, limit: Int) -> URL? {

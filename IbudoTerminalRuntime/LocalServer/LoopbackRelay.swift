@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import IbudoCore
+import IbudoServices
 
 /// A connected raw descriptor and whatever must stay alive to keep it open.
 public struct RelayStream: @unchecked Sendable {
@@ -258,7 +259,14 @@ public final class LoopbackRelay: @unchecked Sendable {
     let open = openStream
     let task = Task { [self] in
       let stream: RelayStream
-      do { stream = try await open(target) } catch {
+      do { stream = try await open(target) } catch ServerServiceError.remote(let code, _) {
+        let message = Self.failureMessage(code: code, port: target.port)
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+          Self.writeBadGateway(to: client, body: message)
+          finish(connection)
+        }
+        return
+      } catch {
         finish(connection)
         return
       }
@@ -321,6 +329,73 @@ public final class LoopbackRelay: @unchecked Sendable {
         }
         written += result
       }
+    }
+  }
+
+  private static func failureMessage(code: String, port: UInt16) -> String {
+    switch code {
+    case "relay_forward_failed":
+      return
+        "The SSH host did not open port \(port): it forbids TCP forwarding (AllowTcpForwarding no) or nothing listens there."
+    case "relay_no_connection":
+      return "This pane's SSH connection is not connected."
+    case "relay_busy":
+      return "Too many relay connections are open on this SSH pane."
+    case "relay_unreachable":
+      return "The relay target did not accept the connection on port \(port)."
+    default:
+      return "The relay could not connect to port \(port)."
+    }
+  }
+
+  /// Reads a bounded HTTP request head (at most 8 KiB, 1 s) before answering 502 so the client
+  /// does not see RST while still writing its request. Never echoes the request path or headers.
+  private static func writeBadGateway(to client: Int32, body: String) {
+    drainRequestHead(client, maxBytes: 8192, timeoutSeconds: 1.0)
+    let payload = body + "\n"
+    let response =
+      "HTTP/1.1 502 Bad Gateway\r\n"
+      + "Content-Type: text/plain; charset=utf-8\r\n"
+      + "Content-Length: \(payload.utf8.count)\r\n"
+      + "Connection: close\r\n"
+      + "\r\n"
+      + payload
+    let bytes = Array(response.utf8)
+    var written = 0
+    while written < bytes.count {
+      let result = bytes.withUnsafeBytes {
+        Darwin.write(client, $0.baseAddress!.advanced(by: written), bytes.count - written)
+      }
+      if result < 0 && errno == EINTR { continue }
+      guard result > 0 else { break }
+      written += result
+    }
+    shutdown(client, SHUT_WR)
+  }
+
+  private static func drainRequestHead(
+    _ client: Int32, maxBytes: Int, timeoutSeconds: TimeInterval
+  ) {
+    let deadline = ProcessInfo.processInfo.systemUptime + timeoutSeconds
+    var buffer = [UInt8](repeating: 0, count: 1024)
+    var total = 0
+    var tail: [UInt8] = []
+    let crlfcrlf: [UInt8] = [13, 10, 13, 10]
+    while total < maxBytes {
+      let remaining = deadline - ProcessInfo.processInfo.systemUptime
+      guard remaining > 0 else { return }
+      var ready = pollfd(fd: client, events: Int16(POLLIN), revents: 0)
+      let polled = poll(&ready, 1, Int32((remaining * 1000).rounded(.up)))
+      if polled < 0 && errno == EINTR { continue }
+      guard polled > 0, (ready.revents & Int16(POLLIN)) != 0 else { return }
+      let toRead = min(buffer.count, maxBytes - total)
+      let count = Darwin.read(client, &buffer, toRead)
+      if count < 0 && errno == EINTR { continue }
+      guard count > 0 else { return }
+      total += count
+      tail.append(contentsOf: buffer[0..<count])
+      if tail.contains(crlfcrlf) { return }
+      if tail.count > 3 { tail = Array(tail.suffix(3)) }
     }
   }
 

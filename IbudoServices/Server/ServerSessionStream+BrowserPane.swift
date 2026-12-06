@@ -10,6 +10,7 @@ extension ServerSessionCommands {
     struct Browser: Encodable, Sendable {
       let url: String
       let profileID: String
+      let sshPaneID: String?
     }
 
     let workspaceTabID: String
@@ -22,13 +23,13 @@ extension ServerSessionCommands {
   /// Asks the server for a browser pane in the slot of `sourcePaneID`. A nil `url` makes an empty
   /// pane. The server never reuses a browser pane.
   public func createBrowserPane(
-    tabID: String, sourcePaneID: String, url: URL?, profileID: String
+    tabID: String, sourcePaneID: String, url: URL?, profileID: String, sshPaneID: String? = nil
   ) async throws -> String {
     let reply = try await command(
       "pane.create",
       arguments: CreateArguments(
         workspaceTabID: tabID, sourcePaneID: sourcePaneID,
-        browser: .init(url: url?.absoluteString ?? "", profileID: profileID)))
+        browser: .init(url: url?.absoluteString ?? "", profileID: profileID, sshPaneID: sshPaneID)))
     return try reply.createdPane().paneID
   }
 

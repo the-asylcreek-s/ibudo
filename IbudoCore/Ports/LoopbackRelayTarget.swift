@@ -1,12 +1,13 @@
 import Foundation
 
-/// Where a viewer-side relay connection ends up on the owner.
+/// Where a relay connection ends up (the owner Mac or an SSH pane's host).
 public enum RelayTarget: Hashable, Sendable {
   /// `localhost`, `127.0.0.1` and `[::1]` share one case value with the host `localhost`.
   case loopback(host: String, port: UInt16)
+  case ssh(paneID: String, host: String, port: UInt16)
 
   /// Accepts `localhost`, `127.0.0.1` and `[::1]`, with an explicit or scheme-default port.
-  public init?(url: URL) {
+  public init?(url: URL, sshPaneID: String? = nil) {
     guard let scheme = url.scheme?.lowercased(),
       let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
       var host = components.host?.lowercased()
@@ -16,12 +17,29 @@ public enum RelayTarget: Hashable, Sendable {
     guard let value = components.port ?? defaultPort, let port = UInt16(exactly: value), port > 0
     else { return nil }
     guard ["localhost", "::1", "127.0.0.1"].contains(host) else { return nil }
-    self = .loopback(host: "localhost", port: port)
+    if let sshPaneID {
+      guard !sshPaneID.isEmpty else { return nil }
+      self = .ssh(paneID: sshPaneID, host: "localhost", port: port)
+    } else {
+      self = .loopback(host: "localhost", port: port)
+    }
   }
 
   public var port: UInt16 {
     switch self {
-    case .loopback(_, let port): port
+    case .loopback(_, let port), .ssh(_, _, let port): port
+    }
+  }
+
+  public var relayRequest: [String: Any] {
+    switch self {
+    case .loopback(let host, let port):
+      return ["op": "relay", "target": ["kind": "loopback", "host": host, "port": Int(port)]]
+    case .ssh(let paneID, let host, let port):
+      return [
+        "op": "relay",
+        "target": ["kind": "ssh", "paneID": paneID, "host": host, "port": Int(port)],
+      ]
     }
   }
 }

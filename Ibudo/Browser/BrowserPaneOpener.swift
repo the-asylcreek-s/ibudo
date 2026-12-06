@@ -8,7 +8,8 @@ import IbudoServices
 @MainActor
 struct BrowserPaneOpener {
   typealias Sender =
-    @MainActor (WorkspaceTabID, PaneContentID, URL?, BrowserProfileID) async throws -> String
+    @MainActor (WorkspaceTabID, PaneContentID, URL?, BrowserProfileID, PaneContentID?) async throws
+    -> String
 
   /// Nil when the session stream is not available.
   let sender: @MainActor () -> Sender?
@@ -27,15 +28,17 @@ struct BrowserPaneOpener {
     let source: PaneContentID
     let url: URL?
     let profileID: BrowserProfileID
+    let sshPaneID: PaneContentID?
     let send: Sender
     let mayFocus: TerminalLinkOpener.FocusGuard
   }
 
   /// Returns when the pane is open. Nil is success; otherwise the reason it was refused.
   func open(
-    url: URL?, profileID: BrowserProfileID, in tabID: WorkspaceTabID, from source: PaneContentID?
+    url: URL?, profileID: BrowserProfileID, in tabID: WorkspaceTabID, from source: PaneContentID?,
+    sshPaneID: PaneContentID? = nil
   ) async -> String? {
-    switch request(url, profileID, tabID, source) {
+    switch request(url, profileID, tabID, source, sshPaneID) {
     case .failure(let refusal): return refusal.code
     case .success(let request): return await run(request)
     }
@@ -44,9 +47,10 @@ struct BrowserPaneOpener {
   /// For callers that cannot wait: what can be checked at once is returned, and the open goes on in
   /// the background. A refusal that comes later is logged.
   func start(
-    url: URL?, profileID: BrowserProfileID, in tabID: WorkspaceTabID, from source: PaneContentID?
+    url: URL?, profileID: BrowserProfileID, in tabID: WorkspaceTabID, from source: PaneContentID?,
+    sshPaneID: PaneContentID? = nil
   ) -> String? {
-    switch request(url, profileID, tabID, source) {
+    switch request(url, profileID, tabID, source, sshPaneID) {
     case .failure(let refusal):
       return refusal.code
     case .success(let request):
@@ -60,7 +64,8 @@ struct BrowserPaneOpener {
   private struct Refusal: Error { let code: String }
 
   private func request(
-    _ url: URL?, _ profileID: BrowserProfileID, _ tabID: WorkspaceTabID, _ source: PaneContentID?
+    _ url: URL?, _ profileID: BrowserProfileID, _ tabID: WorkspaceTabID, _ source: PaneContentID?,
+    _ sshPaneID: PaneContentID?
   ) -> Result<Request, Refusal> {
     guard let source = source ?? firstPane(tabID) else {
       return .failure(Refusal(code: "missing_workspace_tab"))
@@ -68,14 +73,15 @@ struct BrowserPaneOpener {
     guard let send = sender() else { return .failure(Refusal(code: "session_unavailable")) }
     return .success(
       Request(
-        tabID: tabID, source: source, url: url, profileID: profileID, send: send,
-        mayFocus: focusGuard(tabID)))
+        tabID: tabID, source: source, url: url, profileID: profileID, sshPaneID: sshPaneID,
+        send: send, mayFocus: focusGuard(tabID)))
   }
 
   private func run(_ request: Request) async -> String? {
     let created: String
     do {
-      created = try await request.send(request.tabID, request.source, request.url, request.profileID)
+      created = try await request.send(
+        request.tabID, request.source, request.url, request.profileID, request.sshPaneID)
     } catch {
       return TerminalLinkOpener.reason(error)
     }
@@ -91,10 +97,10 @@ struct BrowserPaneOpener {
   /// The sender of a stream's command channel.
   static func sender(for commands: ServerSessionCommands?) -> Sender? {
     guard let commands else { return nil }
-    return { tabID, source, url, profileID in
+    return { tabID, source, url, profileID, sshPaneID in
       try await commands.createBrowserPane(
         tabID: tabID.rawValue, sourcePaneID: source.rawValue, url: url,
-        profileID: profileID.rawValue)
+        profileID: profileID.rawValue, sshPaneID: sshPaneID?.rawValue)
     }
   }
 }

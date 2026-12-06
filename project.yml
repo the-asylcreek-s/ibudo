@@ -726,6 +726,7 @@ targets:
           - ForwardedPaneOwnershipTests+TitleOrder.swift
           - BrowserPaneOpenTests.swift
           - BrowserSharedPageTests.swift
+          - SSHLoopbackRelayTests.swift
           - LocalServerStartupTests.swift
           - RuntimeLaunchBootstrapTests+NewTerminalPane.swift
           - RuntimeLaunchBootstrapTests+PaneNavigationAcceptance.swift
@@ -1177,6 +1178,7 @@ targets:
       - IbudoTests/ForwardedPaneOwnershipTests+TitleOrder.swift
       - IbudoTests/BrowserPaneOpenTests.swift
       - IbudoTests/BrowserSharedPageTests.swift
+      - IbudoTests/SSHLoopbackRelayTests.swift
       - IbudoTests/LocalServerStartupTests.swift
       - IbudoTests/SettingsConfigurationTests.swift
       - IbudoTests/SettingsAppearanceTests.swift

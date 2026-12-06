@@ -119,6 +119,11 @@ func createPane(ctx context.Context, h *hostServices, tx *sql.Tx, args *paneCrea
 			"scroll": map[string]int{"column": 0, "line": 0, "verticalOffset": 0},
 		}
 	case "browser":
+		if args.Browser != nil && args.Browser.SSHPaneID != "" {
+			if err := requireBrowserSSHPane(ctx, tx, args.WorkspaceTabID, args.Browser.SSHPaneID); err != nil {
+				return nil, err
+			}
+		}
 		contextKey, paneContext = "browserContext", browserPaneContext(args.Browser)
 	case "sshTerminal":
 		contextKey, paneContext = "sshTerminalContext", args.ssh.context
