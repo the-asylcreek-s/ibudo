@@ -90,6 +90,7 @@ type hostServices struct {
 	toolOpens          toolOpenQueue
 	sessionCounter     uint64
 	sessionLog         sessionBatchLog
+	sessionReceipts    sessionReceipts // Guarded by sessionMu.
 	sessionResets      uint64
 	activity           *hostActivity
 	trace              *hostTrace

@@ -573,12 +573,44 @@ Ordering: before the server writes any reply it first writes every
 `session.batch` that is due, so a client that receives a reply has already
 received every batch up to that reply's `result.sequence`.
 
-Reserved, not implemented yet: commands share the connection.
+#### `session.command`
+
+Commands share the connection. The client sends an intent and the server
+decides under the session lock, writes only the rows the operation names, and
+records one batch.
 
 ```json
-{"op":"session","service":{"version":1,"id":"c-18","identity":{…},"method":"session.command","payload":{"commandId":"uuid","operation":"…","arguments":{…}}}}
-{"type":"service","service":{"version":1,"id":"c-18","identity":{…},"revision":58,"result":{"commandId":"uuid","sequence":14,"created":{…}}}}
+{"op":"session","service":{"version":1,"id":"c-18","identity":{…},"method":"session.command","payload":{"commandId":"uuid","operation":"pane.rename","arguments":{"paneID":"…","title":"…"}}}}
+{"type":"service","service":{"version":1,"id":"c-18","identity":{…},"revision":58,"result":{"commandId":"uuid","sequence":14}}}
 ```
+
+- The reply matches its request by `service.id`; `revision` is the host
+  cursor. `result.sequence` is the sequence of the batch the command recorded
+  (the current sequence if it changed nothing), and that batch is on the wire
+  before the reply. `result.created` (string map) appears only when an
+  operation creates something.
+- The payload and `arguments` reject unknown fields. `commandId` is 1 to 128
+  bytes. Any peer on the stream may send commands, as for `replace`.
+- Receipts: the server keeps the reply of the last 1024 successful commands by
+  `commandId`, in memory only. The same `commandId` with the same operation
+  and arguments returns the stored reply (original `sequence`) and writes
+  nothing. With other arguments it fails with `command_id_reused`. A command
+  that changes nothing is a success and gets a receipt. A failed command has
+  none and may be retried under the same id. After a server restart the
+  identity epoch changes, so a retry gets `stale_identity`.
+- A failed command returns `error:{code,message}` with the same `id`; the
+  connection stays open.
+
+| Operation | Arguments | Effect |
+| --- | --- | --- |
+| `pane.rename` | `{paneID,title}` | Sets the pane's `titleOverride` to the trimmed title. |
+| `pane.clear_title` | `{paneID}` | Removes the pane's `titleOverride`. |
+
+Codes: `invalid_request` (malformed payload or arguments, empty or over-long
+`commandId`), `unsupported_operation`, `pane_not_found`, `invalid_pane_title`
+(blank after trimming), `command_id_reused`, `internal_error` (the stored pane
+payload is not a JSON object), and storage failure codes or
+`storage_unavailable`.
 
 ### Managed SSH helper retry
 
