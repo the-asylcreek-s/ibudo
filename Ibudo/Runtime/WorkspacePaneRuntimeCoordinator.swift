@@ -678,19 +678,4 @@ extension IbudoRuntime {
       }
     )
   }
-
-  func terminalProcessDidExit(
-    _ paneContentID: PaneContentID,
-    status: TerminalProcessExitStatus
-  ) {
-    workspacePaneRuntimeCoordinator.terminalProcessDidExit(paneContentID, status: status)
-  }
-
-  func terminalProcessDidExit(
-    _ paneContentID: PaneContentID,
-    report: TerminalProcessExitReport
-  ) {
-    workspacePaneRuntimeCoordinator.terminalProcessDidExit(paneContentID, report: report)
-  }
-
 }

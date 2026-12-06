@@ -631,7 +631,7 @@ final class ForwardedWorkspaceGraph {
   private func closeSurfacePane(
     _ paneID: PaneContentID, in tabID: WorkspaceTabID, store: WorkspaceTabStore
   ) -> PaneContentCloseResult {
-    if isRoutedPaneClose || SessionPersistenceCoordinator.replayingTerminalExit {
+    if isRoutedPaneClose {
       return store.closePaneContent(paneID, in: tabID)
     }
     let preflight = store.preflightClosePaneContent(paneID, in: tabID)
