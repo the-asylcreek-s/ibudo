@@ -2,240 +2,181 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"path"
-	"sync"
 	"time"
 
 	"ibudo-remote/hosttools"
 	"ibudo-remote/sshclient"
 )
 
-const toolOpenTimeout = 4 * time.Second
+// tools.open is :IbudoOpen from the Neovim plugin. The server opens the file as
+// a preview in the source pane's slot with one session write, and answers the
+// plugin with the outcome. Every app draws the pane from the stream; the batch's
+// reveal tells the Macs whose keyboard is on the source pane to bring it forward.
 
-type toolOpenRequest struct {
-	ID        string                 `json:"id"`
-	TabID     string                 `json:"workspaceTabID"`
-	PaneID    string                 `json:"paneContentID"`
-	Path      string                 `json:"path"`
-	Root      string                 `json:"rootPath"`
-	SSH       *sshConnectionResource `json:"sshResource,omitempty"`
-	SessionID string                 `json:"sshSessionID,omitempty"`
+const toolOpenWriteTimeout = 5 * time.Second
+
+// toolOpenChecked runs between the file check and the write. Tests change the
+// session there.
+var toolOpenChecked = func() {}
+
+// toolOpen is the source pane as the validation saw it, and what to open.
+type toolOpen struct {
+	paneID, tabID string
+	file, root    string
+	ssh           *sshToolSource // nil for a local terminal
 }
 
-type pendingToolOpen struct {
-	request           toolOpenRequest
-	reply             chan string
-	claim             string
-	expires           time.Time
-	withCurrentSource func(award func()) string
+type sshToolSource struct {
+	resource  sshConnectionResource
+	sessionID string
 }
 
-type toolOpenQueue struct {
-	mu      sync.Mutex
-	pending []*pendingToolOpen
-	changed chan struct{}
-}
-
-func (q *toolOpenQueue) enqueue(request toolOpenRequest, withCurrentSource func(award func()) string) *pendingToolOpen {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	if len(q.pending) >= 64 {
-		return nil
-	}
-	request.ID = rand.Text()
-	entry := &pendingToolOpen{request: request, reply: make(chan string, 1), expires: time.Now().Add(toolOpenTimeout), withCurrentSource: withCurrentSource}
-	q.pending = append(q.pending, entry)
-	if q.changed != nil {
-		close(q.changed)
-		q.changed = nil
-	}
-	return entry
-}
-
-func (q *toolOpenQueue) await(entry *pendingToolOpen) string {
-	if entry == nil {
-		return "tool_open_busy"
-	}
-	timer := time.NewTimer(time.Until(entry.expires))
-	defer timer.Stop()
-	select {
-	case result := <-entry.reply:
-		return result
-	case <-timer.C:
-		q.mu.Lock()
-		defer q.mu.Unlock()
-		for i, pending := range q.pending {
-			if pending == entry {
-				q.remove(i)
-				if entry.claim == "" {
-					return "no Ibudo app is showing this tab"
-				}
-				return "Ibudo did not confirm the preview"
-			}
-		}
-		// A reply removed the entry while the timer fired.
-		return <-entry.reply
-	}
-}
-
-func (q *toolOpenQueue) remove(index int) {
-	copy(q.pending[index:], q.pending[index+1:])
-	q.pending[len(q.pending)-1] = nil
-	q.pending = q.pending[:len(q.pending)-1]
-}
-
-type toolOpenClaim struct {
-	Request         *toolOpenRequest `json:"request,omitempty"`
-	Token           string           `json:"claimToken,omitempty"`
-	// Relative, so viewers on another Mac never compare against the owner's wall clock.
-	ExpiresInMS int64 `json:"expiresInMs,omitempty"`
-}
-
-func (q *toolOpenQueue) claim(ctx context.Context, tabs []string) toolOpenClaim {
-	shown := make(map[string]bool, len(tabs))
-	for _, tab := range tabs {
-		shown[tab] = true
-	}
-search:
-	for {
-		q.mu.Lock()
-		if ctx.Err() != nil {
-			q.mu.Unlock()
-			return toolOpenClaim{}
-		}
-		for _, entry := range q.pending {
-			if entry.claim == "" && shown[entry.request.TabID] && time.Now().Before(entry.expires) {
-				q.mu.Unlock()
-				if result := q.claimEntry(ctx, entry); result.Request != nil {
-					return result
-				}
-				continue search
-			}
-		}
-		if q.changed == nil {
-			q.changed = make(chan struct{})
-		}
-		changed := q.changed
-		q.mu.Unlock()
-		select {
-		case <-ctx.Done():
-			return toolOpenClaim{}
-		case <-changed:
-		}
-	}
-}
-
-func (q *toolOpenQueue) claimEntry(ctx context.Context, entry *pendingToolOpen) toolOpenClaim {
-	var result toolOpenClaim
-	finish := func(failure string) {
-		q.mu.Lock()
-		defer q.mu.Unlock()
-		for i, pending := range q.pending {
-			if pending != entry || pending.claim != "" || ctx.Err() != nil || !time.Now().Before(pending.expires) {
-				continue
-			}
-			if failure != "" {
-				entry.reply <- failure
-				q.remove(i)
-				return
-			}
-			entry.claim = rand.Text()
-			result = toolOpenClaim{Request: &entry.request, Token: entry.claim, ExpiresInMS: time.Until(entry.expires).Milliseconds()}
-			return
-		}
-	}
-	// Reuse the enqueue lock order: source locks first, then the queue lock.
-	if entry.withCurrentSource == nil {
-		finish("")
-	} else if code := entry.withCurrentSource(func() { finish("") }); code != "" {
-		finish(code)
-	}
-	return result
-}
-
-func (q *toolOpenQueue) reply(id, token, failure string) bool {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	for i, entry := range q.pending {
-		if entry.request.ID == id && entry.claim == token && token != "" && time.Now().Before(entry.expires) {
-			entry.reply <- failure
-			q.remove(i)
-			return true
-		}
-	}
-	return false
-}
-
-func (h *hostServices) executeToolOpen(ctx context.Context, method string, payload json.RawMessage) (any, string) {
-	switch method {
-	case "tools.open.claim":
-		var request struct {
-			TabIDs []string `json:"workspaceTabIDs"`
-		}
-		if decodeSSHRequest(payload, &request) != nil || len(request.TabIDs) == 0 || len(request.TabIDs) > 128 {
-			return nil, "invalid_request"
-		}
-		ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		defer cancel()
-		return h.toolOpens.claim(ctx, request.TabIDs), ""
-	case "tools.open.reply":
-		var request struct {
-			ID      string `json:"id"`
-			Token   string `json:"claimToken"`
-			Failure string `json:"failure,omitempty"`
-		}
-		if decodeSSHRequest(payload, &request) != nil || request.ID == "" || request.Token == "" || len(request.Failure) > 128 {
-			return nil, "invalid_request"
-		}
-		if !h.toolOpens.reply(request.ID, request.Token, request.Failure) {
-			return nil, "stale_tool_open_claim"
-		}
-		return struct{}{}, ""
-	}
-	return nil, "unsupported_method"
-}
-
-func toolOpenFile(pane committedToolPane, file string, cwd *string) toolOpenRequest {
-	root := path.Dir(file)
-	if cwd != nil && *cwd != file && commentPathWithinRoot(file, *cwd) {
-		root = *cwd
-	}
-	return toolOpenRequest{TabID: pane.tabID, PaneID: pane.id, Path: file, Root: root}
-}
-
+// openHostToolFile validates under the session locks, then opens with none held.
 func (s *server) openHostToolFile(id string, session *hosttools.Session, request hosttools.Request) string {
-	var entry *pendingToolOpen
+	var open toolOpen
 	code := s.withHostToolPane(id, session, func(pane committedToolPane) string {
-		open := toolOpenFile(pane, request.AbsoluteRemotePath, request.CWD)
-		entry = s.host.toolOpens.enqueue(open, func(award func()) string {
-			return s.withHostToolPane(id, session, func(current committedToolPane) string {
-				if current.id != open.PaneID || current.tabID != open.TabID {
-					return "stale_tool_context"
-				}
-				award()
-				return ""
-			})
-		})
+		open = toolOpen{paneID: pane.id, tabID: pane.tabID, file: request.AbsoluteRemotePath}
 		return ""
 	})
 	if code != "" {
 		return code
 	}
-	return s.host.toolOpens.await(entry)
+	return s.performToolOpen(open, request.CWD, func(ctx context.Context, tx *sql.Tx) string {
+		terminal, code := s.lockHostToolTerminal(id, session)
+		if code != "" {
+			return code
+		}
+		terminal.mu.Unlock()
+		return paneStillThere(ctx, tx, open, "terminal", nil)
+	})
 }
 
 func (s *server) openSSHToolFile(connection *sshConnection, helper *sshHelperSession, request sshclient.ToolRequest) string {
-	var entry *pendingToolOpen
+	var open toolOpen
 	code := s.withSSHToolPane(connection, helper, request, func(pane committedToolPane, resource sshConnectionResource, session string) string {
-		open := toolOpenFile(pane, request.AbsoluteRemotePath, request.CWD)
-		open.SSH, open.SessionID = &resource, session
-		entry = s.host.toolOpens.enqueue(open, nil)
+		open = toolOpen{paneID: pane.id, tabID: pane.tabID, file: request.AbsoluteRemotePath, ssh: &sshToolSource{resource, session}}
 		return ""
 	})
 	if code != "" {
 		return code
 	}
-	return s.host.toolOpens.await(entry)
+	return s.performToolOpen(open, request.CWD, func(ctx context.Context, tx *sql.Tx) string {
+		resource, code := s.sshToolIdentity(connection, helper, request)
+		if code == "" {
+			helper.mu.Lock()
+			closed := helper.closed
+			helper.mu.Unlock()
+			if closed {
+				code = "stale_tool_identity"
+			}
+		}
+		if code != "" {
+			return code
+		}
+		return paneStillThere(ctx, tx, open, "sshTerminal", &resource)
+	})
+}
+
+// paneStillThere re-reads the source pane inside the write: where the validation
+// saw it, and for an SSH pane still bound to the same connection.
+func paneStillThere(ctx context.Context, tx *sql.Tx, open toolOpen, kind string, resource *sshConnectionResource) string {
+	pane, err := readSessionPane(ctx, tx, open.paneID)
+	if err != nil || pane.WorkspaceTabID != open.tabID || pane.Kind != kind {
+		return "stale_tool_context"
+	}
+	if resource != nil {
+		if bound := sshPaneResource(pane.Payload); bound == nil || *bound != *resource {
+			return "stale_tool_context"
+		}
+	}
+	return ""
+}
+
+// performToolOpen runs on the helper's own goroutine, outside any handler's
+// guard, so it recovers here.
+func (s *server) performToolOpen(open toolOpen, cwd *string, current func(ctx context.Context, tx *sql.Tx) string) (code string) {
+	defer func() {
+		if p := recover(); p != nil {
+			logHandlerPanic("tools.open", p)
+			code = "internal_error"
+		}
+	}()
+	h := s.host
+	var directory string
+	if cwd != nil {
+		directory = *cwd
+	}
+	location, err := runPrepare(context.Background(), h, func(ctx context.Context, h *hostServices, _ json.RawMessage) (json.RawMessage, error) {
+		return prepareToolOpen(ctx, h, open, directory)
+	}, nil)
+	if err != nil {
+		return sessionCommandFailureCode(err)
+	}
+	toolOpenChecked()
+	args := &paneCreateArguments{
+		WorkspaceTabID: open.tabID, SourcePaneID: open.paneID, Placement: paneCreatePlacementSame,
+		Kind: "filePreview", Location: &paneCreateLocation{},
+	}
+	if json.Unmarshal(location, args.Location) != nil {
+		return "internal_error"
+	}
+	if open.ssh != nil {
+		args.Location.SSHPaneID = open.paneID
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), toolOpenWriteTimeout)
+	defer cancel()
+	_, code = h.writeSession(ctx, true, func(tx *sql.Tx, now time.Time) (*sessionEffect, error) {
+		if code := current(ctx, tx); code != "" {
+			return nil, sessionRefusal(code)
+		}
+		effect, err := createPane(ctx, h, tx, args, now)
+		if err != nil {
+			return nil, err
+		}
+		// A reused preview writes no rows, and still comes forward.
+		effect.reveal = &sessionReveal{PaneID: effect.created["paneID"], SourcePaneID: open.paneID}
+		return effect, nil
+	})
+	return code
+}
+
+// prepareToolOpen checks the file with no lock held, by the link.open rules: a
+// link that leaves the root opens its target, rooted at the target's folder, and
+// a folder is refused. A path that does not exist opens: Neovim names unsaved
+// buffers too.
+func prepareToolOpen(ctx context.Context, h *hostServices, open toolOpen, cwd string) (json.RawMessage, error) {
+	file := path.Clean(open.file)
+	root := linkRoot(file, cwd)
+	missing := sessionRefusal("link_not_found")
+	if open.ssh == nil {
+		if !validLocalPath(file) {
+			return nil, sessionRefusal("invalid_request")
+		}
+		if err := checkLocalLinkFile(file); err != nil && !errors.Is(err, missing) {
+			return nil, err
+		}
+		if target, folder, escaped := localLinkEscape(file, root); escaped {
+			file, root = target, folder
+		}
+	} else {
+		if !validRemotePath(file) || !validRemotePath(root) {
+			return nil, sessionRefusal("invalid_request")
+		}
+		session := sshTransferSession{ConnectionID: open.ssh.resource.ConnectionID, Generation: open.ssh.resource.Generation, SessionID: open.ssh.sessionID}
+		_, _, files, code := h.transferSession(session)
+		if code != "" {
+			return nil, sessionRefusal("helper_unavailable")
+		}
+		switch target, folder, err := checkSSHLink(ctx, files, file, root, "/"); {
+		case err == nil:
+			file, root = target, folder
+		case !errors.Is(err, missing):
+			return nil, err
+		}
+	}
+	return json.Marshal(paneCreateLocation{Path: file, RootPath: root})
 }

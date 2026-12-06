@@ -536,7 +536,7 @@ identity epoch it came from.
 | Frame | Fields |
 | --- | --- |
 | `session.snapshot` | `cause` (`subscribe`, `behind`, `reset`), `sequence`, `sessionRevision`, `lineage`, `snapshot`, `resetTerminals` (`[]` when empty), `terminalMetadata` (omitted when empty) |
-| `session.batch` | `sequence`, `sessionRevision`, `upserts` (the five row arrays, never null), `deletes` (`[{table,id}]`, never null) |
+| `session.batch` | `sequence`, `sessionRevision`, `upserts` (the five row arrays, never null), `deletes` (`[{table,id}]`, never null), `reveal` (`{paneID,sourcePaneID}`, omitted when absent) |
 | `session.metadata` | `terminalMetadata` |
 
 - `session.snapshot` replaces the client's whole mirror and can arrive at any
@@ -545,6 +545,16 @@ identity epoch it came from.
 - `session.batch` lists the rows one session write changed. Batches arrive in
   sequence order. An empty batch is sent: a write that changes nothing still
   takes a sequence.
+- `reveal` asks every Mac that follows the stream to bring `paneID` forward: a
+  Mac whose keyboard focus is on `sourcePaneID` selects and focuses `paneID`,
+  and a Mac whose keyboard is anywhere else does nothing. Only a write the
+  server starts for a tool sets it (`tools.open`); `link.open`, `pane.create`
+  and the terminal exit policy never do. A reveal can ride a batch with no
+  rows, as when `tools.open` reuses a preview, so the sequence stays
+  consecutive and the mirror and revision move as for any batch. The server
+  omits `reveal` from batches it replays on a resume, so a reconnecting client
+  never refocuses for an old open. A batch that follows a `session.snapshot`
+  is live.
 - A batch recorded by `reset` is never sent as a batch. The server sends a
   `session.snapshot` with `cause:"reset"` instead, also on resume, so batches
   never cross a reset and the last snapshot's lineage stays true.
@@ -1216,3 +1226,31 @@ registration lifetime, live foreground process or tmux client ownership,
 and action target. Neovim paths must be clean, absolute, and free of
 control characters. Helper paths, IPC sockets, and channel secrets stay
 server-side.
+
+#### `tools.open`
+
+`tools.open` is `:IbudoOpen` from the Neovim plugin. It is not a host service
+method: the plugin reaches the server through the host tools helper, locally or
+over a managed SSH connection, and the server answers it directly. No app claims
+it, so it needs no app to be showing the tab.
+
+1. The server checks that the request still comes from the live terminal (or
+   the managed SSH pane's ready helper) and reads the source pane's tab. The
+   root is Neovim's working directory when it contains the file, else the
+   file's folder.
+2. With no lock held, it checks the path by the `link.open` rules: a link that
+   leaves the root opens its target, rooted at the target's folder, and a
+   folder or a path that is not a regular file is refused. A path that does not
+   exist still opens, so an unsaved buffer gets its missing preview.
+3. One session write creates the preview in the source pane's slot, as
+   `pane.create` does, or reuses a preview that already shows the file. The
+   write first re-reads the source pane: one that moved to another tab, exited,
+   or is no longer bound to the same connection is refused at once.
+4. The batch carries `reveal:{paneID,sourcePaneID}` with the preview's pane ID.
+   A reused preview records a batch with no rows and the same `reveal`.
+
+The plugin gets the outcome immediately: success, or a refusal code
+(`link.open`'s refusals except `link_not_found`: `link_is_directory`,
+`link_loop`, `link_not_regular`, `link_unresolvable`, `link_timeout`;
+`invalid_request`, `helper_unavailable`, `stale_tool_identity`,
+`stale_tool_context`, `invalid_location`, or a storage code).

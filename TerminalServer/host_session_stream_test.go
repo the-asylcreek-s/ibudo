@@ -24,6 +24,7 @@ type streamFrame struct {
 	ResetTerminals   []string                    `json:"resetTerminals"`
 	Upserts          *sessionSnapshot            `json:"upserts"`
 	Deletes          []sessionRowKey             `json:"deletes"`
+	Reveal           *sessionReveal              `json:"reveal"`
 	TerminalMetadata map[string]terminalMetadata `json:"terminalMetadata"`
 	Service          *hostResponse               `json:"service"`
 	raw              string
@@ -130,7 +131,7 @@ func recordBatches(h *hostServices, count int) {
 	h.sessionMu.Lock()
 	defer h.sessionMu.Unlock()
 	for range count {
-		h.recordSessionBatch("r", sessionSnapshot{}, nil)
+		h.recordSessionBatch("r", sessionSnapshot{}, nil, nil)
 	}
 }
 

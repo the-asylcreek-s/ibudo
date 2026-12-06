@@ -136,7 +136,7 @@ func TestSessionBatchesAfterRequiresSnapshotWhenCursorTooOld(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range sessionBatchLimit + 1 {
-		h.recordSessionBatch("revision", sessionSnapshot{}, nil)
+		h.recordSessionBatch("revision", sessionSnapshot{}, nil, nil)
 	}
 	for _, after := range []uint64{0, 258} {
 		if _, err := h.sessionBatchesAfter(after); !errors.Is(err, errSessionSnapshotRequired) {
