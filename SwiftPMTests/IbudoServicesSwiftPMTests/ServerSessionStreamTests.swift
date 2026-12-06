@@ -179,7 +179,10 @@ struct ServerSessionStreamTests {
 
   @Test(
     .timeLimit(.minutes(1)),
-    arguments: ["incompatible", "invalid_request", "snapshot_too_large", "unsupported_method"])
+    arguments: [
+      "incompatible", "invalid_request", "snapshot_too_large", "unsupported_method",
+      "storage_schema_too_new",
+    ])
   func fatalErrorCodesFinish(code: String) async throws {
     let connector = FakeConnector([
       .connection(FakeConnection([Frames.failure("s-1", code)])),

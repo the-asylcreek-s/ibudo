@@ -274,7 +274,10 @@ extension ServerSessionStream {
     }
 
     private static func retry(for error: RemoteError) throws -> Retry {
-      if error.code == "unavailable" || error.code.hasPrefix("storage_") { return .afterDelay }
+      // Storage that is starting or busy recovers. A schema or ledger failure does not.
+      if ["unavailable", "storage_unavailable", "storage_busy"].contains(error.code) {
+        return .afterDelay
+      }
       if let phase = error.phase {
         throw ServerServiceError.remoteWithPhase(
           code: error.code, message: error.message, phase: phase)
