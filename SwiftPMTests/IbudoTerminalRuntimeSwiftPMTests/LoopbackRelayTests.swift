@@ -5,7 +5,8 @@ import Testing
 
 @testable import IbudoTerminalRuntime
 
-/// Uses OS-chosen loopback ports only, so nothing here collides with a real service.
+/// Uses OS-chosen loopback ports only, so nothing here collides with a real service, a parallel
+/// test, or another checkout's run.
 struct LoopbackRelayTests {
   private final class DescriptorOwner {
     let descriptor: Int32
@@ -64,7 +65,12 @@ struct LoopbackRelayTests {
     return Darwin.read(descriptor, &buffer, buffer.count)
   }
 
-  private static let target = RelayTarget.loopback(host: "localhost", port: 3000)
+  /// Holds the target's port for the life of the process, so every relay asked for `target`
+  /// listens on a spare port the OS chose.
+  private static let occupied = LoopbackRelay { _ in throw Refused() }
+  private static let target = RelayTarget.loopback(
+    host: "localhost",
+    port: (try? occupied.localPort(for: .loopback(host: "localhost", port: 1))) ?? 1)
 
   @Test func echoesBytesAndReusesTheListener() throws {
     let relay = LoopbackRelay(openStream: { try Self.echoStream($0) })
