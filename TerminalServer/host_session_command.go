@@ -50,8 +50,17 @@ func (r sessionRefusal) Error() string { return string(r) }
 
 type sessionCommandFunc func(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json.RawMessage, now time.Time) (*sessionEffect, error)
 
+// sessionPrepareFunc checks what the operation needs from outside the session
+// (a file on disk, a remote host). It runs with no lock held and returns the
+// arguments run receives in place of the client's.
+type sessionPrepareFunc func(ctx context.Context, h *hostServices, arguments json.RawMessage) (json.RawMessage, error)
+
 type sessionCommand struct {
-	run sessionCommandFunc
+	// prepare is optional. A prepared command is dispatched off the connection's
+	// reader, so a slow check cannot hold up its other commands. run must
+	// re-validate what could have changed while prepare ran.
+	prepare sessionPrepareFunc
+	run     sessionCommandFunc
 	// readsTerminals marks an operation that reads h.owner.terminalMetadata. The
 	// runner then holds owner.mu from before the transaction begins, as replace
 	// does, so the operation must not take it.
@@ -62,12 +71,28 @@ var sessionCommands = map[string]sessionCommand{
 	"pane.rename":      {run: paneRename},
 	"pane.clear_title": {run: paneClearTitle},
 	"pane.create":      {run: paneCreate, readsTerminals: true},
+	"link.open":        {prepare: linkOpenPrepare, run: linkOpen, readsTerminals: true},
 }
 
 const (
 	sessionReceiptLimit   = 1024
 	sessionCommandIDLimit = 128
+	// sessionPrepareTimeoutCode is what a prepare that outlives its budget
+	// answers; link.open is the only operation with a prepare.
+	sessionPrepareTimeoutCode = "link_timeout"
 )
+
+// sessionPrepareTimeout bounds a prepare. A var so tests can shorten it.
+var sessionPrepareTimeout = 10 * time.Second
+
+// hasPrepare reports whether the session.command payload names an operation
+// with a prepare phase.
+func hasPrepare(payload json.RawMessage) bool {
+	var request struct {
+		Operation string `json:"operation"`
+	}
+	return json.Unmarshal(payload, &request) == nil && sessionCommands[request.Operation].prepare != nil
+}
 
 type sessionReceipt struct {
 	fingerprint string
@@ -108,7 +133,22 @@ func (h *hostServices) runSessionCommand(ctx context.Context, payload json.RawMe
 	if !ok {
 		return reply, h.currentRevision(), "unsupported_operation"
 	}
+	// The fingerprint is of the client's arguments, never the prepared ones.
 	fingerprint := request.Operation + "\x00" + arguments.String()
+	runArguments := request.Arguments
+
+	if command.prepare != nil {
+		// A retry returns its receipt without checking again.
+		h.sessionMu.Lock()
+		_, known := h.sessionReceipts.byID[request.CommandID]
+		h.sessionMu.Unlock()
+		if !known {
+			var err error
+			if runArguments, err = runPrepare(ctx, h, command.prepare, request.Arguments); err != nil {
+				return reply, h.currentRevision(), sessionCommandFailureCode(err)
+			}
+		}
+	}
 
 	h.sessionMu.Lock()
 	defer h.sessionMu.Unlock()
@@ -136,7 +176,7 @@ func (h *hostServices) runSessionCommand(ctx context.Context, payload json.RawMe
 			return err
 		}
 		defer tx.Rollback()
-		if effect, err = command.run(ctx, h, tx, request.Arguments, time.Now()); err != nil || effect.writesNothing() {
+		if effect, err = command.run(ctx, h, tx, runArguments, time.Now()); err != nil || effect.writesNothing() {
 			return err
 		}
 		stored, err := readSessionSnapshot(ctx, tx)
@@ -164,6 +204,36 @@ func (h *hostServices) runSessionCommand(ctx context.Context, payload json.RawMe
 	}
 	h.sessionReceipts.store(request.CommandID, sessionReceipt{fingerprint, reply})
 	return reply, hostCursor, ""
+}
+
+// runPrepare runs prepare under the prepare budget. It stops waiting at the
+// deadline even if prepare ignores its context, as a stat on a hung mount does.
+func runPrepare(ctx context.Context, h *hostServices, prepare sessionPrepareFunc, arguments json.RawMessage) (json.RawMessage, error) {
+	ctx, cancel := context.WithTimeout(ctx, sessionPrepareTimeout)
+	defer cancel()
+	type outcome struct {
+		arguments json.RawMessage
+		err       error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		prepared, err := prepare(ctx, h, arguments)
+		done <- outcome{prepared, err}
+	}()
+	select {
+	case o := <-done:
+		// An answer that came after the budget is spent is no answer: a check
+		// that could not be answered in time may have let the open go on.
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, sessionRefusal(sessionPrepareTimeoutCode)
+		}
+		return o.arguments, o.err
+	case <-ctx.Done():
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, sessionRefusal(sessionPrepareTimeoutCode)
+		}
+		return nil, ctx.Err()
+	}
 }
 
 func sessionCommandFailureCode(err error) string {

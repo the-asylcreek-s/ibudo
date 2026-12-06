@@ -225,7 +225,26 @@ func (st *sessionStream) reply(ctx context.Context, resp hostResponse) {
 	}
 }
 
-// dispatch runs on the read goroutine, so commands stay ordered.
+// command runs one session.command and queues its reply. The writer drains
+// batches before it writes the reply, so every batch up to the reply's sequence
+// is on the wire first.
+func (st *sessionStream) command(ctx context.Context, req hostRequest) {
+	resp := st.response()
+	resp.ID = req.ID
+	reply, revision, code := st.h.runSessionCommand(ctx, req.Payload)
+	resp.Revision = revision
+	if code != "" {
+		resp = failedResponse(resp, req.ID, code, "Session command: "+code, "")
+	} else {
+		resp.Result, _ = json.Marshal(reply)
+	}
+	st.reply(ctx, resp)
+}
+
+// dispatch runs on the read goroutine, so commands stay ordered, except a
+// command with a prepare phase: it runs on its own goroutine so a slow check
+// does not hold up the connection. Its reply, matched by request id, may come
+// after the replies of commands sent later.
 func (st *sessionStream) dispatch(ctx context.Context, req hostRequest) {
 	resp := st.response()
 	resp.ID = req.ID
@@ -237,13 +256,12 @@ func (st *sessionStream) dispatch(ctx context.Context, req hostRequest) {
 	case "session.subscribe":
 		resp = failedResponse(resp, req.ID, "invalid_request", "Already subscribed.", "")
 	case "session.command":
-		reply, revision, code := st.h.runSessionCommand(ctx, req.Payload)
-		resp.Revision = revision
-		if code != "" {
-			resp = failedResponse(resp, req.ID, code, "Session command: "+code, "")
+		if hasPrepare(req.Payload) {
+			go st.command(ctx, req)
 		} else {
-			resp.Result, _ = json.Marshal(reply)
+			st.command(ctx, req)
 		}
+		return
 	default:
 		resp = failedResponse(resp, req.ID, "unsupported_method", "This stream does not support the requested method.", "")
 	}
