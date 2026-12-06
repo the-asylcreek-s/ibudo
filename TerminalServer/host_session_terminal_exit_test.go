@@ -272,24 +272,60 @@ func TestTerminalExitIntentionalCloseChangesNothing(t *testing.T) {
 	}
 	// Wait for its shell to exit on the hangup, then let another pane exit on its
 	// own: the only batches are the close and that exit.
+	waitForShells(t, s)
+	exitBarrier(t, s)
+	// One batch for the initial snapshot, one for the close, one for the barrier.
+	if counter := exitCounter(s); counter != 3 {
+		t.Fatalf("session counter = %d, want 3", counter)
+	}
+}
+
+// waitForShells waits until every shell the server started has exited.
+func waitForShells(t *testing.T, s *server) {
+	t.Helper()
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		s.mu.Lock()
 		running := len(s.children)
 		s.mu.Unlock()
 		if running == 0 {
-			break
+			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("the closed shell did not exit")
+			t.Fatal("a shell did not exit")
 		}
 	}
-	startExitingShell(t, s, "c", 0, "")
-	waitForSession(t, s.host, "the second exit", func(s sessionSnapshot) bool { return exitPane(s, "c") == nil })
+}
+
+// exitBarrier lets pane p1 exit on its own and waits for its write, which
+// queues behind any write an earlier exit started.
+func exitBarrier(t *testing.T, s *server) sessionSnapshot {
+	t.Helper()
+	startExitingShell(t, s, "p1", 0, "")
+	return waitForSession(t, s.host, "the barrier exit", func(s sessionSnapshot) bool { return exitPane(s, "p1") == nil })
+}
+
+func exitCounter(s *server) uint64 {
 	s.host.sessionMu.Lock()
 	defer s.host.sessionMu.Unlock()
-	// One batch for the initial snapshot, one for the close, one for pane c.
-	if s.host.sessionCounter != 3 {
-		t.Fatalf("session counter = %d, want 3", s.host.sessionCounter)
+	return s.host.sessionCounter
+}
+
+// The app closes a pane by terminating its shell first; the row goes in a later
+// write. Only the exit being intentional keeps the policy away from that row.
+func TestTerminalExitAfterTerminateLeavesTheRow(t *testing.T) {
+	s := exitServer(t, "new_terminal", exitSnapshot())
+	sleeper := request{Backend: "ghostty", TerminalID: "c", Command: &launchCommand{Kind: "direct", Arguments: []string{"/bin/sleep", "60"}}}
+	if _, err := s.get(sleeper, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	if reply := s.terminateUnattachedTerminal("c"); reply.Type != "terminated" {
+		t.Fatalf("terminate replied %q", reply.Type)
+	}
+	waitForShells(t, s)
+	snapshot := exitBarrier(t, s)
+	// One batch for the initial snapshot and one for the barrier.
+	if counter := exitCounter(s); counter != 2 || exitPane(snapshot, "c") == nil {
+		t.Fatalf("a terminated shell's exit changed the session (counter %d)", counter)
 	}
 }
 
@@ -339,10 +375,9 @@ func TestTerminalExitManagedSSH(t *testing.T) {
 	t.Run("exit 255 leaves the pane", func(t *testing.T) {
 		s, connection, ref := start(t, 255)
 		waitSSHState(t, s.host, ref, sshFailed)
-		s.host.sessionMu.Lock()
-		counter := s.host.sessionCounter
-		s.host.sessionMu.Unlock()
-		if counter != 1 || exitPane(sessionRead(t, s.host).Snapshot, "c") == nil {
+		snapshot := exitBarrier(t, s)
+		// One batch for the initial snapshot and one for the barrier.
+		if counter := exitCounter(s); counter != 2 || exitPane(snapshot, "c") == nil {
 			t.Fatalf("a failed SSH exit changed the session (counter %d)", counter)
 		}
 		s.mu.Lock()
