@@ -155,6 +155,8 @@ detaches the viewer; it does not terminate the shell.
   second grace period on the first open to a port (subsequent opens to that
   port skip the grace) because `ssh -W` is silent on success and exits on
   refusal; `AllowTcpForwarding no` and a closed port are not distinguishable.
+  If a relay skips the grace period and ends without sending any bytes, the
+  next open waits again.
   On success the server replies `{"type":"relay"}`; from then on both
   directions carry raw bytes with no framing, and the client sends nothing
   until it has read that line. Failure replies
