@@ -43,7 +43,7 @@ struct DiffPaneOpener {
     mayFocus: TerminalLinkOpener.FocusGuard? = nil, activatesFile: Bool = true
   ) async -> DiffPaneOpenOutcome {
     let mayFocus = mayFocus ?? focusGuard(tabID)
-    guard let send = sender() else { return .refused("session_stream_unavailable") }
+    guard let send = sender() else { return .refused("session_unavailable") }
     let opened: DiffOpenResult
     do {
       opened = try await send(

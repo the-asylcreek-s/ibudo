@@ -91,7 +91,7 @@ final class DiffPaneOpenerTests: XCTestCase {
     let offline = DiffOpenDevice()
     offline.hasSender = false
     let unavailable = await offline.opener().open(diffContext(), in: tab, sourcePaneID: nil)
-    XCTAssertEqual(unavailable, .refused("session_stream_unavailable"))
+    XCTAssertEqual(unavailable, .refused("session_unavailable"))
     XCTAssertTrue(offline.requests.isEmpty)
   }
 

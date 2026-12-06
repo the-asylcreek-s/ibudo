@@ -159,7 +159,7 @@ extension RuntimeLaunchBootstrapNvimTests {
       ActionRequest(id: "tool.nvim.open_file_in_ibudo", payload: ["path": .string(fileURL.path)]),
       context: runtime.currentActionContext())
 
-    Self.expectUnavailable(result, code: "session_stream_unavailable")
+    Self.expectUnavailable(result, code: "session_unavailable")
     XCTAssertEqual(observedActions.map(\.id), ["file_preview.open"])
     XCTAssertEqual(Self.observedPaths(observedActions), [fileURL.path])
     XCTAssertEqual(Self.state(runtime), stateBefore)

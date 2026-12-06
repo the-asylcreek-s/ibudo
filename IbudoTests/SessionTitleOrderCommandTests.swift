@@ -240,8 +240,8 @@ final class SessionTitleOrderCommandTests: XCTestCase {
     harness.writer.sessionCommands = nil
     let sync = dispatcher.dispatch(request, context: context)
     let async = try await dispatcher.dispatchAsync(request, context: context)
-    XCTAssertEqual(TitleOrderCase.diagnostic(of: sync), "session_stream_unavailable")
-    XCTAssertEqual(TitleOrderCase.diagnostic(of: async), "session_stream_unavailable")
+    XCTAssertEqual(TitleOrderCase.diagnostic(of: sync), "session_unavailable")
+    XCTAssertEqual(TitleOrderCase.diagnostic(of: async), "session_unavailable")
     XCTAssertEqual(channel.sent.count, 1)
     try await harness.stop()
   }
