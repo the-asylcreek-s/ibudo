@@ -139,14 +139,6 @@ final class SSHSecretInsertionRuntimeCompositionTests: XCTestCase {
     XCTAssertEqual(fields["duration_bucket"], "under_100_milliseconds")
   }
 
-  func testSecretInsertionActionsAreNotDurableSessionActions() {
-    let policy = DurableSessionActionPolicy()
-
-    XCTAssertFalse(policy.contains(SSHSecretInsertionActionID.loginPassword))
-    XCTAssertFalse(policy.contains(SSHSecretInsertionActionID.privateKeyPassphrase))
-    XCTAssertFalse(policy.contains(SSHSecretInsertionActionID.administratorPassword))
-  }
-
   func testInitialCrossWindowFocusRejectsWithoutRetrieval() async {
     let fixture = SSHSecretInsertionRuntimeCompositionFixture()
     fixture.activeWindowIdentity = NSObject()

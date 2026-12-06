@@ -506,17 +506,14 @@ extension CommandRoutingLaunchBootstrap {
             request, context: dispatchContext, runtime: inputs.runtimeReference.runtime, target: target),
           appendActivity: recordDispatchActivity)
       let result = RemoteServersRuntime.$actionTarget.withValue(target) {
-        trace.commandRoutingRuntime
-          .dispatchSuppressingActionMediatedObservations(request) {
-            RuntimeLaunchBootstrap.dispatchWithTrace(
-              request,
-              context: dispatchContext,
-              runtime: trace.commandRoutingRuntime,
-              source: "command_palette",
-              confirmation: confirmation,
-              tracing: traceContext
-            )
-          }
+        RuntimeLaunchBootstrap.dispatchWithTrace(
+          request,
+          context: dispatchContext,
+          runtime: trace.commandRoutingRuntime,
+          source: "command_palette",
+          confirmation: confirmation,
+          tracing: traceContext
+        )
       }
       if !isSecretInsertion {
         trace.postDispatchObserver?(request, result)

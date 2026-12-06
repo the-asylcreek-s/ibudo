@@ -671,7 +671,6 @@ extension SSHProfilesRuntimeIntegrationTests {
     let descriptor = try XCTUnwrap(registry.descriptor(for: "workspace_tab.toggle_ssh_sidebar"))
     XCTAssertEqual(descriptor.context, .workspaceTab)
     XCTAssertTrue(descriptor.sideEffects.contains(.mutatesSession))
-    XCTAssertTrue(DurableSessionActionPolicy().contains("workspace_tab.toggle_ssh_sidebar"))
     XCTAssertTrue(
       RuntimePersistenceReconciliationPolicy.contains("workspace_tab.toggle_ssh_sidebar")
     )

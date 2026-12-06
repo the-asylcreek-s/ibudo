@@ -39,7 +39,6 @@ final class ServerSessionPersistenceTests: XCTestCase {
     surface.splitTabBar(surface.controller, didChangeGeometry: surface.controller.layoutSnapshot())
     XCTAssertEqual(geometryCallbacks, 0)
     coordinator.recordObservedLayoutMutation(reason: "pane.layout.geometry")
-    XCTAssertFalse(coordinator.hasPendingDebouncedWrite)
     scheduler.runScheduled()
     try await writer.finishSaving()
     let submissions = await transport.submissions
@@ -198,7 +197,7 @@ final class ServerSessionPersistenceTests: XCTestCase {
     _ = store.selectWorkspace(feature)
     let writer = try makeWriter(transport, viewState: first)
     let coordinator = SessionPersistenceCoordinator(
-      sessionStore: nil, serverSessionPersistence: writer,
+      serverSessionPersistence: writer,
       writeSnapshotProvider: { .init(workspaceStore: store) },
       actionRegistry: try ActionRegistry(descriptors: []), windowMetadataProvider: { .init(windowID: "window") })
     coordinator.markViewStateDirty()
@@ -224,11 +223,7 @@ final class ServerSessionPersistenceTests: XCTestCase {
     file: StaticString = #filePath, line: UInt = #line
   ) {
     let context = runtime.currentActionContext()
-    let result = runtime.commandRoutingRuntime.dispatchSuppressingActionMediatedObservations(
-      request
-    ) {
-      runtime.actionDispatcher.dispatch(request, context: context)
-    }
+    let result = runtime.actionDispatcher.dispatch(request, context: context)
     runtime.postDispatchObserver?(request, result)
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: request.id)),
       file: file, line: line)

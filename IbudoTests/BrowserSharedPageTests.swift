@@ -187,7 +187,6 @@ extension ForwardedPaneOwnershipTests {
     XCTAssertEqual(
       channel.sent,
       [.init(operation: "browser.set_url", arguments: ["paneID": pane.rawValue, "url": BrowserSharedPageTests.mine])])
-    try await eventually { !stream.graph.sessionPersistenceCoordinator.hasPendingDebouncedWrite }
 
     // A peer points the pane elsewhere: this Mac's page, title and load stay.
     var peerRecord = try XCTUnwrap(
@@ -229,11 +228,10 @@ extension ForwardedPaneOwnershipTests {
       ).handle)
     let webView = try XCTUnwrap(handle.webView as? TestBrowserWebView)
 
-    // This Mac loads its own page, scheduling a debounced write. Do not wait for it to clear.
+    // This Mac loads its own page, scheduling a view-state save. Do not wait for it to flush.
     BrowserSharedPageTests.commit(BrowserSharedPageTests.mine, on: webView, handle: handle)
-    XCTAssertFalse(stream.graph.sessionPersistenceCoordinator.hasPendingDebouncedWrite)
 
-    // A peer points the pane elsewhere while the debounced write is still pending.
+    // A peer points the pane elsewhere while the view-state save is still pending.
     var peerRecord = try XCTUnwrap(
       stream.peer.selectedTabStore.tabs.first { $0.id == "tab-a" }?.paneContents.first { $0.id == pane })
     peerRecord.browserContext?.currentURL = URL(string: "https://peer.example/c")

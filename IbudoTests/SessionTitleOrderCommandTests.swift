@@ -206,7 +206,7 @@ final class SessionTitleOrderCommandTests: XCTestCase {
     XCTAssertEqual(channel.sent, expected)
     XCTAssertEqual(TitleOrderCase.shape(of: harness.store), before)
     for useCase in TitleOrderCase.all {
-      XCTAssertFalse(harness.coordinator.isDurableSessionAction(useCase.request.id))
+      XCTAssertFalse(harness.coordinator.isLocalViewAction(useCase.request.id))
     }
     let replaces = await harness.replaces()
     XCTAssertTrue(replaces.isEmpty)

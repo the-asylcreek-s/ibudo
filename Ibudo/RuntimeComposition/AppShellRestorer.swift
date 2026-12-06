@@ -20,7 +20,6 @@ private struct SessionRestoreApplyFailure: LocalizedError {
 
 struct StartupRestoreApplicationState {
   let appliesRestore: Bool
-  let preservesSavedRows: Bool
 }
 
 @MainActor
@@ -122,9 +121,8 @@ enum AppShellRestorer {
   static func startupApplicationState(
     for restorePlan: SessionRestorePlan?
   ) -> StartupRestoreApplicationState {
-    return StartupRestoreApplicationState(
-      appliesRestore: restorePlan?.containsRestorableStructure == true,
-      preservesSavedRows: restorePlan?.preservesFixtureRows == true
+    StartupRestoreApplicationState(
+      appliesRestore: restorePlan?.containsRestorableStructure == true
     )
   }
 
@@ -385,8 +383,6 @@ enum AppShellRestorer {
       return "restored"
     case .emptyDefault:
       return "emptyDefault"
-    case .disabled:
-      return "disabled"
     case .recoveredDefault:
       return "recoveredDefault"
     }

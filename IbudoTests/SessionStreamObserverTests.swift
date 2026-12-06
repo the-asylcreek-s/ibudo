@@ -470,7 +470,6 @@ final class SessionStreamObserverTests: XCTestCase {
     let destroyed = harness.adapter.destroyedPaneContentIDs.count
 
     harness.adapter.emitProcessExit("pane-a", status: .exited(code: 3))
-    let saved = await harness.coordinator.writeNowAndWait(reason: "after_exit")
 
     XCTAssertEqual(
       harness.viewer.terminalRuntimeRegistry.debugSnapshot(for: "pane-a")?.lastProcessExitStatus,
@@ -478,7 +477,6 @@ final class SessionStreamObserverTests: XCTestCase {
     XCTAssertEqual(harness.store.selectedTabStore.tabs, tabs)
     XCTAssertEqual(harness.adapter.prepareRequests.count, prepared)
     XCTAssertEqual(harness.adapter.destroyedPaneContentIDs.count, destroyed)
-    XCTAssertTrue(saved)
     let replaces = await harness.replaces()
     XCTAssertTrue(replaces.isEmpty, "The exit wrote no layout: \(replaces.count) replace(s)")
     try await harness.stop()

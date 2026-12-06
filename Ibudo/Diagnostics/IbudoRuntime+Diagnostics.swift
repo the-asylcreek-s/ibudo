@@ -66,7 +66,6 @@ extension IbudoRuntime {
     switch restorePlan.mode {
     case .restored: mode = .restored
     case .emptyDefault: mode = .emptyDefault
-    case .disabled: mode = .disabled
     case .recoveredDefault: mode = .recoveredDefault
     }
     // Capture persisted restore inputs before later connections can add live identities.

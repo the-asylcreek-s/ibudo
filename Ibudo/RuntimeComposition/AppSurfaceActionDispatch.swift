@@ -16,13 +16,9 @@ func makePaneSurfaceActionDispatcher(
       {
         return result
       }
-      let result = runtime.commandRoutingRuntime.dispatchSuppressingActionMediatedObservations(
-        request
-      ) {
-        RuntimeLaunchBootstrap.dispatchWithTrace(
-          request, context: context, runtime: runtime.commandRoutingRuntime,
-          source: "pane_surface", confirmation: confirmation, tracing: tracing)
-      }
+      let result = RuntimeLaunchBootstrap.dispatchWithTrace(
+        request, context: context, runtime: runtime.commandRoutingRuntime,
+        source: "pane_surface", confirmation: confirmation, tracing: tracing)
       observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
       refresh()
       return result

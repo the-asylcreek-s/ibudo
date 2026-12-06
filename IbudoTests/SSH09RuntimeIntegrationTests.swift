@@ -196,8 +196,8 @@ final class SSH09RuntimeIntegrationTests: XCTestCase {
         .generation,
       freshRequest.generation
     )
-    runtime.sessionPersistenceCoordinator?.writeNow(reason: "ssh09.integration")
-    let savedRows = try SessionStore(database: database).currentSessionRows()
+    let savedRows = try SessionSnapshotProjection().snapshot(
+      from: runtime.workspaceStore, selectedWindowID: "window-1", now: Date())
     let savedPayload = try XCTUnwrap(
       savedRows.paneTabs.first { $0.kind == PaneKind.sshTerminal.rawValue }?.payload)
     XCTAssertFalse(savedPayload.contains("processState"))

@@ -454,10 +454,6 @@ final class IbudoAppLaunch {
       onSessionLayoutChanged: {
         initializedRuntime.recordObservedSessionLayoutMutation(reason: "pane.layout.geometry")
       },
-      onSessionStructureChanged: {
-        initializedRuntime.recordObservedSessionLayoutMutation(
-          reason: "pane.layout.structure", changesStructure: true)
-      },
       onSessionFocusChanged: {
         initializedRuntime.recordObservedSessionFocusMutation(reason: "pane.focus")
       },

@@ -63,32 +63,6 @@ extension TerminalRuntimeClosePolicyTests {
       XCTAssertEqual(store.tabs, before)
     }
   }
-
-  func testRejectedManagedSSHRemovalLeavesOwnerUntouched() async throws {
-    let transport = SessionPersistenceTransport(replies: [.conflict], pauseFirstSubmit: true)
-    let database = try StorageTestFixture.migratedDatabase()
-    let writer = ServerSessionPersistence(
-      service: ServerSessionService(
-        client: ServerServiceClient(transport: transport), identity: transport.identity),
-      revision: "first", owner: .local(clientDatabase: database))
-    let ssh = ManagedSSHCloseUnavailableTransport()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
-      localServer: LocalServerService(socketPath: "/nonexistent/close-policy-ibudo-test.sock"),
-      configuration: nil, database: database, sshService: ServerSSHService(client: .init(transport: ssh)),
-      serverSessionPersistence: writer,
-      terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
-    try Self.replacePaneWithSSHTerminal("pane-1", in: runtime)
-    let coordinator = try XCTUnwrap(runtime.sessionPersistenceCoordinator)
-    let save = Task { await coordinator.writeNowAndWait(reason: "pane.close") }
-    await transport.waitForFirstSubmit()
-    let before = await ssh.calls
-    await transport.resumeFirstSubmit()
-    let saved = await save.value
-    let after = await ssh.calls
-    XCTAssertFalse(saved)
-    XCTAssertEqual(after, before)
-    XCTAssertTrue(writer.failed)
-  }
 }
 
 private actor ManagedSSHCloseUnavailableTransport: ServerServiceTransport {

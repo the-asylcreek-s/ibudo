@@ -18,7 +18,6 @@ struct RuntimeLaunchPersistenceAssembly {
   let terminalMetadataCoordinator: TerminalMetadataCoordinator
   let postDispatchObserver: ActionPostDispatchObserver?
   let workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver?
-  let actionObservationSuppressor: ActionObservationSuppressor
 }
 
 @MainActor
@@ -47,8 +46,6 @@ enum RuntimePersistenceComposition {
     registry: RuntimeLaunchRegistryAssembly
   ) -> SessionPersistenceCoordinator {
     let coordinator = SessionPersistenceCoordinator(
-      sessionStore: inputs.persistence.serverSessionPersistence == nil
-        ? SessionStore(database: inputs.core.database) : nil,
       serverSessionPersistence: inputs.persistence.serverSessionPersistence,
       writeSnapshotProvider: {
         SessionPersistenceWriteSnapshot(workspaceStore: foundation.workspaceStore())
@@ -58,9 +55,7 @@ enum RuntimePersistenceComposition {
       scheduler: inputs.persistence.sessionPersistenceScheduler,
       activityEventStore: foundation.activityEventStore,
       runtimeTraceRecorder: foundation.traceRecorder,
-      startsApplyingRestore: foundation.startupRestoreApplication.appliesRestore,
-      startsPreservingStartupRows: inputs.persistence.serverSessionPersistence == nil
-        && foundation.startupRestoreApplication.preservesSavedRows
+      startsApplyingRestore: foundation.startupRestoreApplication.appliesRestore
     )
     foundation.persistenceSchedulingReference.coordinator = coordinator
     foundation.persistenceDiagnosticReference.coordinator = coordinator
@@ -128,13 +123,6 @@ enum RuntimePersistenceComposition {
       let terminalMetadataCoordinator = makeMetadataBinding(bindingInputs)
       let observers = makePersistenceObservers(bindingInputs)
       bindTerminalProcessExit(bindingInputs)
-      let coordinator = dependencies.coordinator
-      let actionObservationSuppressor: ActionObservationSuppressor = { request, perform in
-        coordinator.withActionMediatedObservationSuppression(
-          for: request,
-          perform: perform
-        )
-      }
       return RuntimeLaunchPersistenceAssembly(
         workspaceLaunchState: workspaceLaunchState,
         activeWorkspaceStore: activeWorkspaceStore,
@@ -143,8 +131,7 @@ enum RuntimePersistenceComposition {
         workspaceRuntimeAccess: workspaceRuntimeAccess,
         terminalMetadataCoordinator: terminalMetadataCoordinator,
         postDispatchObserver: observers.postDispatchObserver,
-        workspaceTabMutationObserver: observers.workspaceTabMutationObserver,
-        actionObservationSuppressor: actionObservationSuppressor
+        workspaceTabMutationObserver: observers.workspaceTabMutationObserver
       )
     }
   }

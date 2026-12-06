@@ -11,37 +11,6 @@ import XCTest
 
 @MainActor
 final class IbudoAppSessionRestoreTests: XCTestCase {
-  func testStartupPlanReadsRowsRecordsDiagnosticsAndPreservesRowsWhenRestoreIsEmpty() throws {
-    let harness = try Self.harness(restoreOnStartup: .empty)
-    let activityStore = ActivityEventStore(database: harness.database)
-
-    let plan = try AppSessionRestoreBootstrap.plan(
-      sessionStore: harness.sessionStore,
-      configuration: Self.configuration(restoreOnStartup: .empty),
-      defaultTerminalCWD: "/Users/example",
-      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: harness.traceLines.enqueue),
-      activityEventStore: activityStore
-    )
-
-    XCTAssertEqual(plan.mode, .disabled)
-    XCTAssertTrue(plan.preservesFixtureRows)
-    XCTAssertEqual(try harness.sessionStore.currentSessionRows(), harness.savedRows)
-
-    let planRecord = try XCTUnwrap(
-      harness.traceLines.attributes(named: "storage.session.restore_plan"))
-    XCTAssertEqual(planRecord["session.row_count"] as? Double, 9)
-    XCTAssertEqual(planRecord["session.workspace_row_count"] as? Double, 1)
-    XCTAssertEqual(planRecord["session.selected_workspace_id"] as? String, "base")
-    XCTAssertEqual(planRecord["session.workspace_count"] as? Double, 0)
-    XCTAssertEqual(planRecord["session.workspace_tab_count"] as? Double, 0)
-    XCTAssertEqual(planRecord["session.tab_count"] as? Double, 0)
-    XCTAssertEqual(planRecord["session.pane_count"] as? Double, 0)
-    XCTAssertEqual(planRecord["session.layout_count"] as? Double, 0)
-    XCTAssertEqual(planRecord["session.restore_mode"] as? String, "disabled")
-    XCTAssertEqual(planRecord["session.warning_count"] as? Double, 0)
-    XCTAssertTrue(try activityStore.recent(limit: 10).isEmpty)
-  }
-
   func testStartupPlanCompactsRowsAndRecordsPrunedWarnings() throws {
     let harness = try Self.harness(restoreOnStartup: .lastSession)
     var rows = harness.savedRows
@@ -361,16 +330,6 @@ final class IbudoAppSessionRestoreTests: XCTestCase {
       runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-b")?.state, .running)
     XCTAssertEqual(
       runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-c")?.state, .running)
-
-    runtime.sessionPersistenceCoordinator?.writeNow(reason: "window.metadata")
-    let rows = try harness.sessionStore.currentSessionRows()
-    XCTAssertEqual(rows.workspaces.map(\.id), ["base", "workspace-main"])
-    XCTAssertEqual(rows.windows.map(\.selectedWorkspaceID), ["workspace-main"])
-    XCTAssertEqual(rows.workspaceTabs.map(\.workspaceID), ["base", "workspace-main"])
-    XCTAssertEqual(rows.workspaceTabs.map(\.id), ["tab-a", "tab-b"])
-    XCTAssertEqual(rows.paneTabs.map(\.id), ["pane-a", "pane-b", "pane-c"])
-    XCTAssertEqual(rows.layoutSnapshots.map(\.workspaceTabID), ["tab-a", "tab-b"])
-    XCTAssertEqual(harness.traceLines.records(named: "storage.session.write").count, 1)
   }
 
   private static func harness(

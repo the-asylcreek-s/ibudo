@@ -367,7 +367,6 @@ public final class WorkspaceTabActionContextProjection {
   private let paneKeyboardOwner: (@MainActor (WorkspaceTabID) -> PaneContentID?)?
   private let confirmAction: ActionConfirmationRequester?
   private let onSessionLayoutChanged: (() -> Void)?
-  private let onSessionStructureChanged: (() -> Void)?
   private let onSessionFocusChanged: ((PaneContentID?) -> Void)?
 
   public init(
@@ -416,7 +415,6 @@ public final class WorkspaceTabActionContextProjection {
     self.paneKeyboardOwner = paneKeyboardOwner
     self.confirmAction = confirmAction
     self.onSessionLayoutChanged = onSessionLayoutChanged
-    self.onSessionStructureChanged = nil
     self.onSessionFocusChanged = onSessionFocusTransition ?? { _ in onSessionFocusChanged?() }
     self.model = workspaceTabStore.workspaceTabStripModel()
     self.selectedComposerProjection = workspaceTabStore.selectedTabComposerProjection
@@ -439,7 +437,6 @@ public final class WorkspaceTabActionContextProjection {
     paneKeyboardOwner: (@MainActor (WorkspaceTabID) -> PaneContentID?)? = nil,
     confirmAction: ActionConfirmationRequester? = nil,
     onSessionLayoutChanged: (() -> Void)? = nil,
-    onSessionStructureChanged: (() -> Void)? = nil,
     onSessionFocusChanged: (() -> Void)? = nil,
     onSessionFocusTransition: ((PaneContentID?) -> Void)? = nil,
     selectedWorkspaceContext: @escaping @MainActor () -> WorkspaceActionContext? = { nil },
@@ -473,7 +470,6 @@ public final class WorkspaceTabActionContextProjection {
     self.paneKeyboardOwner = paneKeyboardOwner
     self.confirmAction = confirmAction
     self.onSessionLayoutChanged = onSessionLayoutChanged
-    self.onSessionStructureChanged = onSessionStructureChanged
     self.onSessionFocusChanged = onSessionFocusTransition ?? { _ in onSessionFocusChanged?() }
     let initialTabStore = selectedTabStore()
     self.model = initialTabStore.workspaceTabStripModel()
@@ -610,12 +606,11 @@ public final class WorkspaceTabActionContextProjection {
         [
           workspaceTabStore,
           terminalRuntimeBootstrap,
-          onSessionLayoutChanged, onSessionStructureChanged,
+          onSessionLayoutChanged,
           weak bonsplitSurfaceRegistry,
         ]
         snapshot,
         paneContent in
-        let previous = workspaceTabStore.tabs.first { $0.id == tab.id }?.layoutState
         let result = workspaceTabStore.applyBonsplitLayoutSnapshot(
           snapshot,
           to: tab.id,
@@ -626,11 +621,7 @@ public final class WorkspaceTabActionContextProjection {
             terminalRuntimeBootstrap?.prepare(paneContent, in: tab.id)
           }
           bonsplitSurfaceRegistry?.refreshViewMenuAvailability()
-          if let onSessionStructureChanged, let previous, snapshot.changesSharedStructure(from: previous) {
-            onSessionStructureChanged()
-          } else {
-            onSessionLayoutChanged?()
-          }
+          onSessionLayoutChanged?()
         }
         return result
       },
@@ -726,13 +717,5 @@ public final class WorkspaceTabActionContextProjection {
     model = workspaceTabStore.workspaceTabStripModel()
     selectedComposerProjection = composerProjection(for: workspaceTabStore.selectedTabID)
     workspaceSwitcherModel = workspaceSwitcherModelProvider()
-  }
-}
-
-extension WorkspaceTabLayoutState {
-  func changesSharedStructure(from previous: Self) -> Bool {
-    root != previous.root
-      || Dictionary(uniqueKeysWithValues: slotRecords.map { ($0.id, $0.contentIDs) })
-        != Dictionary(uniqueKeysWithValues: previous.slotRecords.map { ($0.id, $0.contentIDs) })
   }
 }

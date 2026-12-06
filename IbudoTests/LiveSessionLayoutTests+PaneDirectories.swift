@@ -94,7 +94,6 @@ extension LiveSessionLayoutTests {
     let renamed = try renamedLayout(fixture.rows, "Peer rename")
     fixture.sendSnapshot(renamed.storageRows, sequence: 1, revision: "peer")
     try await eventually { fixture.store.workspaces.last?.name == "Peer rename" }
-    XCTAssertFalse(fixture.coordinator.hasPendingDebouncedWrite)
     XCTAssertEqual(scheduler.scheduleInvocationCount, scheduledBefore + 1)
     scheduler.runScheduled()
     try await fixture.stop()

@@ -36,7 +36,6 @@ extension SessionPersistenceCoordinator {
     _ rows: SessionRowSnapshot, perform install: (SessionRowSnapshot) throws -> Void
   ) throws {
     try withApplyingRestore(when: true) {
-      cancelPendingDebouncedWrite(supersededBy: "observed_layout")
       try install(rows)
     }
     markViewStateDirty()

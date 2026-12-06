@@ -47,8 +47,6 @@ final class ForwardedGitDiffOpenWiringTests: ForwardedGitWorkspaceTestCase {
     let git = try XCTUnwrap(graph.git)
     let opened = try await graph.dispatchAsync(ActionRequest(id: "git.open_diff_pane"))
     assertSucceeded(opened)
-    // The stand-in opens through the native surface. Let its structural write settle first.
-    try await eventually { !graph.sessionPersistenceCoordinator.hasPendingDebouncedWrite }
     let tabID = viewer.tabID
     let tabs = graph.workspaceStore.selectedTabStore
     var pane = try XCTUnwrap(viewer.diffPanes.first)
@@ -89,7 +87,6 @@ final class ForwardedGitDiffOpenWiringTests: ForwardedGitWorkspaceTestCase {
     XCTAssertNil(stored.selectedFile)
     XCTAssertEqual(stored.rendererRestoreState, DiffPaneRendererRestoreState())
     XCTAssertTrue(channel.sent.isEmpty)
-    XCTAssertFalse(graph.sessionPersistenceCoordinator.hasPendingDebouncedWrite)
   }
 
   func testViewerPaletteOpenDiffPaneSendsOneDiffOpenAndFinishesOnlyOnceThePaneIsSelected() async throws {
