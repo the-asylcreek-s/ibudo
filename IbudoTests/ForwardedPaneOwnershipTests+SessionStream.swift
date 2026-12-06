@@ -10,7 +10,7 @@ import XCTest
 
 /// The viewer's own stream binding, driven by peer batches through a real `ForwardedWorkspaceGraph`.
 @MainActor
-private final class ViewerStream {
+final class ViewerStream {
   let graph: ForwardedWorkspaceGraph
   let adapter: RecordingClosePolicyTerminalRuntimeAdapter
   let peer: WorkspaceStore
@@ -63,7 +63,7 @@ private final class ViewerStream {
 
 @MainActor
 extension ForwardedPaneOwnershipTests {
-  private func startViewerStream() async throws -> ViewerStream {
+  func startViewerStream() async throws -> ViewerStream {
     let rows = try liveLayoutRows()
     let owner = OwnerPaneService(rows: rows, liveLayout: true, advertisesSessionStream: true)
     let loaded = try await load(owner)

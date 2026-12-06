@@ -7,27 +7,6 @@ import XCTest
 
 @MainActor
 extension SessionPersistenceCoordinatorTests {
-  func testWorkspaceTabReorderImmediatelyPersistsOrderAndSelection() throws {
-    let harness = try Self.multiWorkspaceHarness()
-    let store = harness.workspaceStore.selectedTabStore
-    _ = store.createTab()
-    _ = store.createTab()
-    let originalIDs = store.tabs.map(\.id)
-    _ = store.reorderTab(originalIDs[2], before: originalIDs[0])
-    harness.coordinator.recordDispatch(
-      request: ActionRequest(id: "workspace_tab.reorder"),
-      result: .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.reorder")))
-    let rows = try harness.sessionStore.currentSessionRows()
-    XCTAssertEqual(
-      rows.workspaceTabs.sorted { $0.position < $1.position }.map(\.id),
-      [originalIDs[2], originalIDs[0], originalIDs[1]].map(\.rawValue))
-    let decoder = JSONDecoder()
-    decoder.dateDecodingStrategy = .iso8601
-    let workspace = try decoder.decode(SessionWorkspacePayloadV1.self,
-      from: Data(try XCTUnwrap(rows.workspaces.first?.payload).utf8))
-    XCTAssertEqual(workspace.selectedWorkspaceTabID, originalIDs[2].rawValue)
-  }
-
   func testDurableDispatchSupersedesPendingDebouncedWrite() throws {
     let harness = try Self.multiWorkspaceHarness()
 
@@ -287,28 +266,6 @@ extension SessionPersistenceCoordinatorTests {
     )
     let clearedRows = try harness.sessionStore.currentSessionRows()
     XCTAssertTrue(SessionViewStateRows.paneTitles(in: clearedRows).isEmpty)
-  }
-
-  func testDurablePolicySavesWorkspaceTabRenameAndClear() throws {
-    let harness = try Self.harness()
-    let tabID = harness.runtime.workspaceTabStore.selectedTabID
-    let target: [String: ActionPayload] = ["workspace_tab_id": .string(tabID.rawValue)]
-    var rename = target
-    rename["title"] = .string("User Title")
-    let requests = [
-      ActionRequest(id: "workspace_tab.rename", payload: rename),
-      ActionRequest(id: "workspace_tab.clear_title", payload: target),
-    ]
-    for (request, expectedTitle) in zip(requests, ["User Title", nil]) {
-      XCTAssertTrue(harness.coordinator.isDurableSessionAction(request.id))
-      let result = harness.runtime.actionDispatcher.dispatch(
-        request, context: harness.runtime.currentActionContext())
-      XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: request.id)))
-      harness.coordinator.recordDispatch(request: request, result: result)
-      let rows = try harness.sessionStore.currentSessionRows()
-      XCTAssertEqual(rows.workspaceTabs.map(\.id), [tabID.rawValue])
-      XCTAssertEqual(SessionViewStateRows.workspaceTabTitles(in: rows)[tabID], expectedTitle)
-    }
   }
 
   func testOpeningARemoteSiblingPreviewIsDurableReconciledAndForwarded() {

@@ -165,7 +165,12 @@ extension CommandRoutingLaunchBootstrap {
           runtimeReference.runtime?.scheduleDiffRuntimeReconcile()
         },
         reorderReporter: WorkspaceTabReorderReporter(
-          traceRecorder: foundation.traceRecorder, activityStore: foundation.activityEventStore)
+          traceRecorder: foundation.traceRecorder, activityStore: foundation.activityEventStore),
+        titleOrderSender: {
+          TitleOrderCommand.sender(
+            for: runtimeReference.runtime?.sessionPersistenceCoordinator?.serverSessionPersistence?
+              .sessionCommands)
+        }
       )
     }
 
@@ -660,6 +665,12 @@ extension CommandRoutingLaunchBootstrap {
           ?? .unavailable(ForwardedWorkspaceGraph.offlineAction)
       }
     }
+    let workspaceRename = TitleOrderCommand.handlers(
+      prepare: { [weak graph] request, context in
+        graph?.prepareWorkspaceRename(request, context: context)
+          ?? .refused(.unavailable(ForwardedWorkspaceGraph.offlineAction))
+      },
+      sender: { [weak graph] in TitleOrderCommand.sender(for: graph?.sessionWriter.sessionCommands) })
     let store = graph.workspaceStore
     let selectedStore: @MainActor () -> WorkspaceTabStore = { store.selectedTabStore }
     let targetStore: WorkspaceTabStoreForActionContextProvider = { context in
@@ -728,7 +739,8 @@ extension CommandRoutingLaunchBootstrap {
       terminalRuntimeBootstrap: bootstrap, terminalRuntimeRegistry: registry,
       focusPaneKeyboardOwner: { [weak graph] tabID, paneID, _ in
         graph?.claimFocus(paneID, in: tabID) ?? .unavailable(ForwardedWorkspaceGraph.offlineAction)
-      })
+      },
+      titleOrderSender: { [weak graph] in TitleOrderCommand.sender(for: graph?.sessionWriter.sessionCommands) })
     let paneActions = PaneActionHandlers.storeBacked(
       storeProvider: selectedStore, storeProviderForContext: targetStore,
       terminalRuntimeBootstrap: bootstrap, terminalRuntimeRegistry: registry,
@@ -742,7 +754,8 @@ extension CommandRoutingLaunchBootstrap {
     let descriptors = BuiltInActions.descriptors(
       shellActions: .unavailable,
       workspaceActions: WorkspaceActionHandlers(
-        create: workspaceHandler, select: workspaceHandler, rename: workspaceHandler,
+        create: workspaceHandler, select: workspaceHandler, rename: workspaceRename.sync,
+        renameAsync: workspaceRename.async,
         delete: workspaceHandler,
         deleteAsync: { [weak graph] request, context, confirmation, _ in
           await graph?.performWorkspaceDeletionAcknowledged(

@@ -113,12 +113,14 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
     let firstGraph = try XCTUnwrap(runtime.graph(for: first.identity.serverID))
     let secondGraph = try XCTUnwrap(runtime.graph(for: second.identity.serverID))
     for round in 1...2 {
-      var payload: [String: ActionPayload] = ["workspace_tab_id": .string("tab-a")]
-      if round == 2 { payload["before_workspace_tab_id"] = .string("tab-b") }
+      let payload: [String: ActionPayload] = [
+        "workspace_tab_id": .string("tab-a"), "pane_id": .string("pane-a"),
+        "title": .string("Round \(round)"),
+      ]
       for graph in [firstGraph, secondGraph] {
         guard case .succeeded = graph.dispatch(
-          ActionRequest(id: "workspace_tab.reorder", payload: payload)
-        ) else { return XCTFail("Could not reorder tab-a in \(graph.serverID)") }
+          ActionRequest(id: "pane.rename", payload: payload)
+        ) else { return XCTFail("Could not rename pane-a in \(graph.serverID)") }
       }
       for _ in 0..<200 {
         let counts = (await first.submissions.count, await second.submissions.count)
@@ -135,8 +137,10 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
       XCTAssertEqual(submissions.map(\.method), ["read", "replace", "replace"])
       XCTAssertEqual(submissions.compactMap(\.revision), expected)
       XCTAssertEqual(
-        submissions.dropFirst().compactMap { $0.snapshot?.workspaceTabs.map(\.id) },
-        [["tab-b", "tab-a"], ["tab-a", "tab-b"]])
+        submissions.dropFirst().compactMap {
+          $0.snapshot.flatMap { SessionViewStateRows.paneTitles(in: $0.storageRows)["pane-a"] }
+        },
+        ["Round 1", "Round 2"])
     }
     let viewerMethods = try queuedViewerMethods(listener)
     XCTAssertFalse(

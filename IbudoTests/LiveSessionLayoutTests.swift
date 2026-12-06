@@ -152,7 +152,7 @@ final class LiveSessionLayoutTests: XCTestCase {
     XCTAssertEqual(writes.compactMap(\.revision), ["initial", "peer"])
     XCTAssertEqual(writes.first?.removedTerminalIDs, ["pane-a", "pane-b"])
     XCTAssertEqual(writes.last?.removedTerminalIDs, [])
-    XCTAssertEqual(fixture.store.workspaces.last?.name, "Queued rename")
+    XCTAssertEqual(fixture.queuedTitle, "Queued rename")
     try await fixture.stop()
   }
 
@@ -319,13 +319,12 @@ final class LiveSessionLayoutTests: XCTestCase {
       try await eventually {
         let writes = await fixture.transport.submissions.filter { $0.method == "replace" }
         return writes.count == 2 || fixture.writer.failed || !fixture.writer.acceptsStructuralActions
-          || fixture.store.workspaces.last?.name == "Feature"
       }
       let writes = await fixture.transport.submissions.filter { $0.method == "replace" }
       XCTAssertEqual(writes.compactMap(\.revision), ["initial", "peer"])
       let base = fixture.store.workspaces.first { $0.id == "base" }
       XCTAssertEqual(base?.tabStore.tabs.map(\.id), ["tab-b", "tab-a"])
-      XCTAssertEqual(fixture.store.workspaces.last?.name, "My rename")
+      XCTAssertEqual(fixture.queuedTitle, "My rename")
       try await fixture.stop()
     }
   }
@@ -496,8 +495,9 @@ final class LiveSessionLayoutTests: XCTestCase {
 
     XCTAssertFalse(fixture.writer.failed)
     try await fixture.waitForWaits([1, 2])
-    let request = ActionRequest(id: "workspace.rename", payload: [
-      "workspace_id": .string("feature"), "name": .string("Edit after reset"),
+    let request = ActionRequest(id: "pane.rename", payload: [
+      "workspace_tab_id": .string("tab-b"), "pane_id": .string("pane-c"),
+      "title": .string("Edit after reset"),
     ])
     await fixture.transport.enqueueReply(.mutation("edited"))
     let result = fixture.viewer.commandRoutingRuntime.dispatchSuppressingActionMediatedObservations(
@@ -902,10 +902,17 @@ final class LiveSessionLayoutTests: XCTestCase {
       await transport.publishLayout(.layout(revision, try renamedLayout(rows, name), resetCounter: 0))
     }
 
+    /// A local edit that still goes through the session replace and its retry: a pane title.
     func dispatchRename(_ name: String) {
-      dispatch(ActionRequest(id: "workspace.rename", payload: [
-        "workspace_id": .string("feature"), "name": .string(name),
+      dispatch(ActionRequest(id: "pane.rename", payload: [
+        "workspace_tab_id": .string("tab-b"), "pane_id": .string("pane-c"),
+        "title": .string(name),
       ]))
+    }
+
+    var queuedTitle: String? {
+      store.workspaces.flatMap(\.tabStore.tabs).flatMap(\.paneContents)
+        .first { $0.id == "pane-c" }?.titleOverride
     }
 
     func dispatch(_ request: ActionRequest) {

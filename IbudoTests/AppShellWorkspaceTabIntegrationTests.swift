@@ -12,13 +12,14 @@ import XCTest
 
 @MainActor
 final class AppShellWorkspaceTabIntegrationTests: XCTestCase {
-  func testReorderDispatchPreservesSelectionAndRejectsStaleDestination() throws {
+  func testReorderDispatchPreservesSelectionAndRejectsStaleDestination() async throws {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
     _ = store.createTab()
     _ = store.createTab()
     let dispatcher = ActionDispatcher(
       registry: try ActionRegistry.builtIns(
-        workspaceTabActions: .storeBacked(store)))
+        workspaceTabActions: .storeBacked(
+          store, titleOrderSender: { TitleOrderCommand.applying(to: store) })))
     let dispatch: (ActionRequest) -> ActionDispatchResult = {
       dispatcher.dispatch($0, context: ActionContextSnapshot())
     }
@@ -26,7 +27,7 @@ final class AppShellWorkspaceTabIntegrationTests: XCTestCase {
     XCTAssertEqual(
       model.reorderTab("tab-3", before: "tab-1", dispatch: dispatch),
       .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.reorder")))
-    XCTAssertEqual(store.tabs.map(\.id), ["tab-3", "tab-1", "tab-2"])
+    try await eventually { store.tabs.map(\.id) == ["tab-3", "tab-1", "tab-2"] }
     XCTAssertEqual(store.selectedTabID, "tab-3")
     XCTAssertEqual(store.workspaceTabStripModel().tabs.map(\.index), [1, 2, 3])
     _ = store.closeTab("tab-2")
@@ -37,7 +38,7 @@ final class AppShellWorkspaceTabIntegrationTests: XCTestCase {
     XCTAssertEqual(
       model.reorderTab("tab-3", before: nil, dispatch: dispatch),
       .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.reorder")))
-    XCTAssertEqual(store.tabs.map(\.id), ["tab-1", "tab-3"])
+    try await eventually { store.tabs.map(\.id) == ["tab-1", "tab-3"] }
   }
 
   func testTabDragStripReleasesItsHostedViews() {
@@ -163,15 +164,6 @@ final class AppShellWorkspaceTabIntegrationTests: XCTestCase {
     }
     XCTAssertEqual(projection.model.selectedTabID, "tab-2")
     XCTAssertEqual(projection.model.tabs.count, 2)
-
-    _ = projection.dispatchWorkspaceTabAction(
-      WorkspaceTabStripModel.renameTabRequest("tab-1", title: "API"),
-      focusedWindowID: "window-1"
-    ) { request, context in
-      runtime.actionDispatcher.dispatch(request, context: context)
-    }
-    XCTAssertEqual(projection.model.tabs.first?.title, "API")
-    XCTAssertEqual(projection.model.selectedTabID, "tab-2")
 
     _ = projection.dispatchWorkspaceTabAction(
       ActionRequest(id: "workspace_tab.select", payload: ["workspace_tab_id": .string("tab-1")]),

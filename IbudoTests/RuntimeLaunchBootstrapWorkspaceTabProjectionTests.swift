@@ -181,16 +181,6 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
     XCTAssertEqual(projection?.actionContext().workspace?.name, "Feature")
 
     XCTAssertEqual(
-      dispatch(
-        ActionRequest(
-          id: "workspace.rename",
-          payload: ["workspace_id": .string("workspace-1"), "name": .string("Renamed")]
-        )),
-      .succeeded(ActionDispatchReceipt(actionID: "workspace.rename"))
-    )
-    XCTAssertEqual(projection?.actionContext().workspace?.name, "Renamed")
-
-    XCTAssertEqual(
       dispatch(ActionRequest(id: "workspace.select", payload: ["workspace_id": .string("base")])),
       .succeeded(ActionDispatchReceipt(actionID: "workspace.select"))
     )

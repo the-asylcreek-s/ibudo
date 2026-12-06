@@ -621,12 +621,27 @@ records one batch.
 | `pane.clear_title` | `{paneID}` | Removes the pane's `titleOverride`. |
 | `pane.create` | `{workspaceTabID,sourcePaneID,placement,kind,location?}` | Adds a `terminal` or `filePreview` pane next to the source pane. See below. |
 | `link.open` | `{workspaceTabID,sourcePaneID,text,cwd?}` | Opens a clicked path as a file preview in the source pane's slot. See below. |
+| `tab.rename` | `{workspaceTabID,title}` | Sets the tab's `titleOverride` to the trimmed title. |
+| `tab.clear_title` | `{workspaceTabID}` | Removes the tab's `titleOverride`. |
+| `tab.reorder` | `{workspaceTabID,beforeWorkspaceTabID?}` | Moves the tab before the named tab of the same workspace, or to the end when omitted. |
+| `workspace.rename` | `{workspaceID,name}` | Sets the workspace's `name` to the trimmed name. |
 
 Codes: `invalid_request` (malformed payload or arguments, empty or over-long
 `commandId`), `unsupported_operation`, `pane_not_found`, `invalid_pane_title`
-(blank after trimming), `command_id_reused`, `internal_error` (the stored pane
-payload is not a JSON object), and storage failure codes or
-`storage_unavailable`.
+(blank after trimming), `command_id_reused`, `internal_error` (the stored pane,
+tab or workspace payload is not a JSON object), and storage failure codes or
+`storage_unavailable`. The tab and workspace operations add `tab_not_found`
+(the tab is missing, or `beforeWorkspaceTabID` is missing or in another
+workspace), `invalid_tab_title` (blank after trimming), `workspace_not_found`,
+`invalid_workspace_name` (blank after trimming) and
+`protected_default_workspace` (the workspace's payload has `isDefault: true`).
+
+The rename and clear operations write only the one row's `payload` and
+`updated_at`; every other payload key keeps its bytes. `tab.reorder` renumbers
+the workspace's tab positions 0..n-1 and writes only the tab rows whose
+position changes, no pane or layout row. A command that would change nothing
+(same title, no title to clear, a tab already in the target slot) succeeds,
+writes nothing and records no batch. None of them moves selection.
 
 ##### `pane.create`
 

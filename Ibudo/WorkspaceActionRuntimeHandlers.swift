@@ -39,13 +39,21 @@ extension WorkspaceActionHandlers {
     runtimeProvider: @escaping @MainActor () -> IbudoRuntime?
   ) -> WorkspaceActionHandlers {
     let runtime = WorkspaceActionRuntimeContext(runtimeProvider: runtimeProvider)
+    let rename = TitleOrderCommand.handlers(
+      prepare: renamePreparation(runtime),
+      sender: {
+        TitleOrderCommand.sender(
+          for: runtimeProvider()?.sessionPersistenceCoordinator?.serverSessionPersistence?
+            .sessionCommands)
+      })
     return WorkspaceActionHandlers(
       createAvailability: runtimeAvailability(runtime),
       create: createHandler(runtime),
       selectAvailability: workspaceIDAvailability(runtime),
       select: selectHandler(runtime),
       renameAvailability: renameAvailability(runtime),
-      rename: renameHandler(runtime),
+      rename: rename.sync,
+      renameAsync: rename.async,
       deleteAvailability: deleteAvailability(runtime),
       delete: deleteHandler(runtime),
       deleteAsync: deleteAsyncHandler(runtime),
@@ -138,48 +146,31 @@ extension WorkspaceActionHandlers {
     }
   }
 
-  private static func renameHandler(_ runtime: WorkspaceActionRuntimeContext) -> ActionHandler {
-    { request, _, _ in
-      guard Thread.isMainThread else {
-        return failure(
-          actionID: "workspace.rename",
-          message: "Workspace actions must run on the main thread.",
-          diagnosticCode: "workspace_runtime_off_main_thread"
-        )
+  private static func renamePreparation(_ runtime: WorkspaceActionRuntimeContext) -> TitleOrderPrepare {
+    { request, _ in
+      guard let runtime = runtime.runtime() else { return .refused(missingRuntime(request)) }
+      guard let workspaceID = payloadWorkspaceID(in: request) else {
+        return .refused(missingWorkspaceID(actionID: request.id))
       }
-
-      return MainActor.assumeIsolated {
-        guard let runtime = runtime.runtime() else {
-          return missingRuntime(request)
-        }
-        guard let workspaceID = payloadWorkspaceID(in: request) else {
-          return missingWorkspaceID(actionID: "workspace.rename")
-        }
-        guard let name = payloadString("name", in: request) else {
-          return failure(
-            actionID: "workspace.rename",
-            message: "Missing workspace name.",
-            diagnosticCode: "missing_workspace_name"
-          )
-        }
-        if let remote = dispatchToRemote(
-          request, runtime: runtime, confirmation: .none,
-          action: { .rename($0, name: name, graphID: $1.id) })
-        {
-          return remote
-        }
-
-        switch runtime.renameWorkspace(workspaceID, name: name) {
-        case .renamed:
-          return succeeded("workspace.rename")
-        case .invalidName:
-          return .unavailable(invalidWorkspaceName())
-        case .protectedDefault:
-          return .unavailable(protectedDefault())
-        case .notFound:
-          return workspaceNotFound()
-        }
+      guard let name = payloadString("name", in: request) else {
+        return .refused(
+          failure(
+            actionID: request.id, message: "Missing workspace name.",
+            diagnosticCode: "missing_workspace_name"))
       }
+      if let remote = dispatchToRemote(
+        request, runtime: runtime, confirmation: .none,
+        action: { .rename($0, name: name, graphID: $1.id) })
+      {
+        return .done(remote)
+      }
+      guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        return .refused(.unavailable(invalidWorkspaceName()))
+      }
+      guard let workspace = runtime.workspaceStore.workspaces.first(where: { $0.id == workspaceID })
+      else { return .refused(workspaceNotFound()) }
+      guard !workspace.isDefault else { return .refused(.unavailable(protectedDefault())) }
+      return .send(.renameWorkspace(workspaceID, name: name))
     }
   }
 

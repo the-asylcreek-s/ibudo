@@ -122,7 +122,7 @@ struct TerminalLinkOpener {
     return true
   }
 
-  private static func reason(_ error: Error) -> String {
+  static func reason(_ error: Error) -> String {
     switch error {
     case ServerServiceError.remote(let code, _), ServerServiceError.remoteWithPhase(let code, _, _):
       return code

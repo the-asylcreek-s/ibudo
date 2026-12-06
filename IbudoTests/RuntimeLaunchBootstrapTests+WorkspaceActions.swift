@@ -451,18 +451,6 @@ extension RuntimeLaunchBootstrapTests {
 
     XCTAssertEqual(
       runtime.actionDispatcher.dispatch(
-        ActionRequest(
-          id: "workspace.rename",
-          payload: ["workspace_id": .string("workspace-1"), "name": .string("Renamed")]
-        ),
-        context: runtime.currentActionContext(focusedWindowID: "window-1")
-      ),
-      .succeeded(ActionDispatchReceipt(actionID: "workspace.rename"))
-    )
-    XCTAssertEqual(runtime.workspaceStore.workspaces[1].name, "Renamed")
-
-    XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
         ActionRequest(id: "workspace.next"),
         context: runtime.currentActionContext(focusedWindowID: "window-1")
       ),
