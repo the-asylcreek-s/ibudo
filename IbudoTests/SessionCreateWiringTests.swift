@@ -93,6 +93,51 @@ final class SessionCreateWiringTests: XCTestCase {
     try await harness.stop()
   }
 
+  func testOwnerSyncNewTabUpdatesTheTabStripWhenTheRowArrives() async throws {
+    let harness = try await StreamHarness()
+    try await harness.start()
+    let channel = RecordingCommandChannel.attach(to: try XCTUnwrap(harness.writer.sessionCommands))
+    let peer = try harness.peerStore()
+    let base = try harness.rows(of: peer)
+    let created = try peerTab(peer, channel)
+    let oldTab = harness.store.selectedTabStore.selectedTabID
+
+    let result = harness.viewer.actionDispatcher.dispatch(
+      newTab, context: harness.viewer.currentActionContext())
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: newTab.id)))
+    harness.projection.refresh()
+    try await eventually { channel.sent.count == 1 }
+    XCTAssertEqual(harness.projection.model.selectedTabID, oldTab)
+
+    harness.send(harness.batch(2, "peer1", from: base, to: try harness.rows(of: peer)))
+    try await eventually { harness.store.selectedTabStore.selectedTabID == created.tab }
+
+    XCTAssertEqual(harness.projection.model.tabs.filter(\.isSelected).map(\.id), [created.tab])
+    XCTAssertEqual(harness.projection.model.selectedTabID, created.tab)
+    try await harness.stop()
+  }
+
+  func testOwnerSyncNewWorkspaceUpdatesTheTabStripWhenTheRowsArrive() async throws {
+    let harness = try await StreamHarness()
+    try await harness.start()
+    let channel = RecordingCommandChannel.attach(to: try XCTUnwrap(harness.writer.sessionCommands))
+    let peer = try harness.peerStore()
+    let base = try harness.rows(of: peer)
+    let created = try peerWorkspace(peer, channel)
+
+    let result = harness.viewer.actionDispatcher.dispatch(
+      newWorkspace, context: harness.viewer.currentActionContext())
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: newWorkspace.id)))
+    harness.projection.refresh()
+    try await eventually { channel.sent.count == 1 }
+
+    harness.send(harness.batch(2, "peer1", from: base, to: try harness.rows(of: peer)))
+    try await eventually { harness.store.selectedWorkspaceID == created.workspace }
+
+    XCTAssertEqual(harness.projection.model.selectedTabID, created.tab)
+    try await harness.stop()
+  }
+
   func testOwnerNewTabKeepsTheSelectionWhenTheUserMovedOn() async throws {
     let harness = try await StreamHarness()
     try await harness.start()

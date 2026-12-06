@@ -137,6 +137,7 @@ extension CommandRoutingLaunchBootstrap {
                 diagnosticCode: "missing_focus_transition_coordinator"
               ))
           }
+          defer { runtime.workspaceProjectionInvalidationObserver?() }
           return runtime.focusPaneKeyboardOwner(
             paneID,
             tabID: tabID,

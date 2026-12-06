@@ -168,6 +168,7 @@ final class StreamHarness {
       owner: .local(clientDatabase: nil), viewState: viewState)
     self.writer = writer
     let adapter = self.adapter
+    weak var liveProjection: WorkspaceTabActionContextProjection?
     let viewer = try RuntimeLaunchBootstrap.runtime(
       localServer: LocalServerService(socketPath: "/nonexistent/ibudo-stream.sock"),
       filesServices: .localFixture, configuration: nil,
@@ -176,15 +177,17 @@ final class StreamHarness {
       windowMetadataProvider: {
         SessionPersistenceWindowSnapshotContext(windowID: SessionRestoreFixture.windowID)
       },
-      terminalRuntimeAdapterFactory: { _, _, _ in adapter })
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter },
+      workspaceProjectionInvalidationObserver: { liveProjection?.refresh() })
     self.viewer = viewer
     store = viewer.workspaceStore
     let projection = WorkspaceTabActionContextProjection(
-      workspaceTabStore: viewer.workspaceStore.selectedTabStore,
+      selectedTabStore: { viewer.workspaceStore.selectedTabStore },
       bonsplitSurfaceRegistry: viewer.bonsplitWorkspaceTabSurfaceRegistry,
       onSessionLayoutChanged: {
         viewer.recordObservedSessionLayoutMutation(reason: "pane.layout.geometry")
       })
+    liveProjection = projection
     self.projection = projection
     coordinator = try XCTUnwrap(viewer.sessionPersistenceCoordinator)
     let sources = StreamSources()
