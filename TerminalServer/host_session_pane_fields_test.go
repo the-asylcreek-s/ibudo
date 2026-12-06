@@ -107,10 +107,18 @@ func TestPaneFieldRefusals(t *testing.T) {
 		{"file_preview.set_metadata", `{"paneID":"missing","metadata":{"displayName":"a","detectedType":"text"}}`, "pane_not_found"},
 		{"file_preview.set_metadata", `{"paneID":"p2","metadata":{"displayName":"a","detectedType":"text"}}`, "invalid_pane_kind"},
 		{"diff.set_source", `{"paneID":"p3","source":{"kind":"uncommitted"}}`, "invalid_pane_kind"},
+		{"diff.set_source", `{"paneID":"p1","source":{"kind":"uncommitted"}}`, "invalid_pane_kind"},
+		{"diff.set_source", `{"paneID":"p3","source":{"kind":"commit"}}`, "invalid_diff_source"},
+		{"file_preview.set_location", `{"paneID":"p2","expectedSSHPaneID":"old","location":{"path":"/work/a","rootPath":"/work","sshPaneID":"p2"}}`, "invalid_pane_kind"},
 	} {
 		if _, code := runCommand(h, "refusal", tc.op, tc.args); code != tc.code {
 			t.Fatal(tc, code)
 		}
+	}
+	// A preview of a local file has no SSH pane to recover.
+	sessionSQL(t, h, `UPDATE session_pane_tabs SET payload = '{"filePreviewContext":{"location":{"local":{"path":"/work/a"}}}}' WHERE id = 'p1'`)
+	if _, code := runCommand(h, "local", "file_preview.set_location", `{"paneID":"p1","expectedSSHPaneID":"old","location":{"path":"/work/a","rootPath":"/work","sshPaneID":"p2"}}`); code != "invalid_location" {
+		t.Fatal(code)
 	}
 	if batchCount(t, h) != 1 {
 		t.Fatal("refusal wrote a batch")
