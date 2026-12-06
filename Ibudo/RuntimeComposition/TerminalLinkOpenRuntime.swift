@@ -157,6 +157,9 @@ extension ForwardedWorkspaceGraph {
     terminalRuntimeRegistry.bindOpenPathHandler { [weak self] pane, text in
       self?.openTerminalLink(text, in: pane) ?? false
     }
+    terminalRuntimeRegistry.bindOpenURLRewriteHandler { [weak self] pane, text in
+      self?.relayedTerminalLink(text, in: pane)
+    }
   }
 
   func openTerminalLink(_ text: String, in paneID: PaneContentID) -> Bool {

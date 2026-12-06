@@ -31,6 +31,7 @@ public final class BrowserRuntimeStore {
   private let externalNavigationPolicy: BrowserExternalNavigationPolicy
   private let contextDidUpdate: @MainActor (PaneContentID, BrowserPaneContext) -> Void
   private let diagnostics: BrowserRuntimeTraceRecorder?
+  private let rewriteLoadURL: (@MainActor (URL) -> URL)?
   private var handles: [PaneContentID: BrowserRuntimeHandle] = [:]
   private var restoredPaneContentIDs = Set<PaneContentID>()
 
@@ -39,8 +40,10 @@ public final class BrowserRuntimeStore {
     profileDataStoreProvider: BrowserProfileDataStoreProvider = BrowserProfileDataStoreProvider(),
     externalNavigationPolicy: BrowserExternalNavigationPolicy = .declining,
     diagnostics: BrowserRuntimeTraceRecorder? = nil,
+    rewriteLoadURL: (@MainActor (URL) -> URL)? = nil,
     contextDidUpdate: @escaping @MainActor (PaneContentID, BrowserPaneContext) -> Void = { _, _ in }
   ) {
+    self.rewriteLoadURL = rewriteLoadURL
     self.webViewFactory = webViewFactory
     self.profileDataStoreProvider = profileDataStoreProvider
     self.externalNavigationPolicy = externalNavigationPolicy
@@ -100,7 +103,8 @@ public final class BrowserRuntimeStore {
       context: request.context,
       webView: webView,
       contextDidUpdate: contextDidUpdate,
-      diagnostics: diagnostics
+      diagnostics: diagnostics,
+      rewriteLoadURL: rewriteLoadURL
     )
     handles[request.paneContentID] = handle
     if restoredPaneContentIDs.remove(request.paneContentID) != nil {

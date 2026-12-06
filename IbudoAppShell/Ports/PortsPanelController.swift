@@ -13,6 +13,7 @@ public final class PortsPanelController {
   @ObservationIgnored private var confirmationDismissal: Task<Void, Never>?
   private let recordAction: @MainActor (PortsPanelAction, PortsPanelActionOutcome) -> Void
   private let allowsListenerURLs: Bool
+  private let routeURL: (@MainActor (URL) -> URL?)?
   private var isActive = true
   private var revision = 0
   private let scan: @MainActor (LocalPortRefreshReason) async -> LocalPortSnapshot
@@ -27,6 +28,7 @@ public final class PortsPanelController {
     copyURL: @escaping @MainActor (String) -> Bool = { _ in false },
     openURL: @escaping @MainActor (URL) -> Bool = { _ in false },
     allowsListenerURLs: Bool = true,
+    routeURL: (@MainActor (URL) -> URL?)? = nil,
     now: @escaping @MainActor () -> Date = Date.init,
     recordAction: @escaping @MainActor (PortsPanelAction, PortsPanelActionOutcome) -> Void = {
       _, _ in
@@ -34,6 +36,7 @@ public final class PortsPanelController {
   ) {
     self.scan = scan
     self.allowsListenerURLs = allowsListenerURLs
+    self.routeURL = routeURL
     self.copyURL = copyURL
     self.openURL = openURL
     self.now = now
@@ -80,7 +83,7 @@ public final class PortsPanelController {
   }
 
   public var canUseListenerURLs: Bool {
-    allowsListenerURLs && isActive && (snapshot.host?.isLocal ?? true)
+    allowsListenerURLs && isActive && (routeURL != nil || (snapshot.host?.isLocal ?? true))
   }
 
   public func perform(_ action: PortsPanelAction, listener: LocalPortListener) async {
@@ -101,12 +104,18 @@ public final class PortsPanelController {
       let current = snapshot.listeners.first(where: { $0.id == listener.id }),
       current.endpoints == listener.endpoints,
       current.freshness?.isStale(at: now()) != true,
-      let url = LocalPortURLPolicy.url(for: current)
+      let listenerURL = LocalPortURLPolicy.url(for: current)
     else {
       actionMessage =
         canUseListenerURLs
         ? "This listener is no longer available. Refresh and try again."
         : "Opening this host's ports requires a configured access route."
+      recordAction(action, .unavailable)
+      return
+    }
+    let routed = routeURL.map { $0(listenerURL) } ?? listenerURL
+    guard let url = routed else {
+      actionMessage = "Opening this host's ports requires a configured access route."
       recordAction(action, .unavailable)
       return
     }

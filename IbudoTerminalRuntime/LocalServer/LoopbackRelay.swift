@@ -1,0 +1,343 @@
+import Darwin
+import Foundation
+import IbudoCore
+
+/// A connected raw descriptor and whatever must stay alive to keep it open.
+public struct RelayStream: @unchecked Sendable {
+  public let descriptor: Int32
+  public let owner: AnyObject
+
+  public init(descriptor: Int32, owner: AnyObject) {
+    self.descriptor = descriptor
+    self.owner = owner
+  }
+}
+
+public enum LoopbackRelayError: Error, Equatable {
+  case closed
+  case listenFailed(Int32)
+}
+
+/// Local TCP listeners on `127.0.0.1` that pipe each accepted connection through a relay stream.
+/// Listeners are created on first use and live until `close()`.
+public final class LoopbackRelay: @unchecked Sendable {
+  static let maxConnectionsPerListener = 64
+
+  private final class Listener: @unchecked Sendable {
+    let descriptor: Int32
+    let wakeRead: Int32
+    let wakeWrite: Int32
+    let port: UInt16
+    let exited = DispatchSemaphore(value: 0)
+    var connectionCount = 0
+
+    init(descriptor: Int32, wakeRead: Int32, wakeWrite: Int32, port: UInt16) {
+      self.descriptor = descriptor
+      self.wakeRead = wakeRead
+      self.wakeWrite = wakeWrite
+      self.port = port
+    }
+  }
+
+  private final class Connection: @unchecked Sendable {
+    let client: Int32
+    let listener: Listener
+    var stream: RelayStream?
+    var task: Task<Void, Never>?
+    var runningPumps = 0
+    var finished = false
+
+    init(client: Int32, listener: Listener) {
+      self.client = client
+      self.listener = listener
+    }
+  }
+
+  private let openStream: @Sendable (RelayTarget) async throws -> RelayStream
+  private let lock = NSLock()
+  private var listeners: [RelayTarget: Listener] = [:]
+  private var ownerPorts: [UInt16: UInt16] = [:]
+  private var connections: [ObjectIdentifier: Connection] = [:]
+  private var closed = false
+
+  public init(openStream: @escaping @Sendable (RelayTarget) async throws -> RelayStream) {
+    self.openStream = openStream
+  }
+
+  /// The local port that reaches `target`. It is the owner's port when this Mac leaves it free.
+  public func localPort(for target: RelayTarget) throws -> UInt16 {
+    lock.lock()
+    defer { lock.unlock() }
+    guard !closed else { throw LoopbackRelayError.closed }
+    if let existing = listeners[target] { return existing.port }
+    let listener = try Self.makeListener(preferring: target.port)
+    listeners[target] = listener
+    if listener.port != target.port { ownerPorts[listener.port] = target.port }
+    let thread = Thread { [self] in acceptLoop(listener, target: target) }
+    thread.name = "ibudo.loopback-relay.accept"
+    thread.start()
+    return listener.port
+  }
+
+  /// The owner's port behind a spare local port, or nil when the port is not a spare.
+  public func ownerPort(forLocal port: UInt16) -> UInt16? {
+    lock.lock()
+    defer { lock.unlock() }
+    return ownerPorts[port]
+  }
+
+  public func close() {
+    lock.lock()
+    guard !closed else {
+      lock.unlock()
+      return
+    }
+    closed = true
+    let listening = Array(listeners.values)
+    let open = Array(connections.values)
+    listeners.removeAll()
+    ownerPorts.removeAll()
+    lock.unlock()
+    for listener in listening {
+      var byte: UInt8 = 0
+      _ = Darwin.write(listener.wakeWrite, &byte, 1)
+      listener.exited.wait()
+    }
+    for connection in open {
+      connection.task?.cancel()
+      shutdown(connection.client, SHUT_RDWR)
+      lock.lock()
+      let stream = connection.stream
+      lock.unlock()
+      if let stream { shutdown(stream.descriptor, SHUT_RDWR) }
+    }
+  }
+
+  // MARK: Listener
+
+  private static func makeListener(preferring port: UInt16) throws -> Listener {
+    let descriptor: Int32
+    if isIPv6LoopbackFree(port), let preferred = try? bind(port: port) {
+      descriptor = preferred
+    } else {
+      descriptor = try bind(port: 0)
+    }
+    var cleanup = true
+    defer { if cleanup { Darwin.close(descriptor) } }
+    guard listen(descriptor, 128) == 0 else { throw LoopbackRelayError.listenFailed(errno) }
+    guard fcntl(descriptor, F_SETFL, O_NONBLOCK) == 0 else {
+      throw LoopbackRelayError.listenFailed(errno)
+    }
+    var address = sockaddr_in()
+    var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+    let named = withUnsafeMutablePointer(to: &address) {
+      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(descriptor, $0, &length) }
+    }
+    guard named == 0 else { throw LoopbackRelayError.listenFailed(errno) }
+    var wake: [Int32] = [0, 0]
+    try NativeDescriptorInheritance.withCreationOrFork {
+      guard pipe(&wake) == 0 else { throw LoopbackRelayError.listenFailed(errno) }
+      for end in wake { _ = fcntl(end, F_SETFD, FD_CLOEXEC) }
+    }
+    cleanup = false
+    return Listener(
+      descriptor: descriptor, wakeRead: wake[0], wakeWrite: wake[1],
+      port: UInt16(bigEndian: address.sin_port))
+  }
+
+  private static func makeSocket(family: Int32) throws -> Int32 {
+    try NativeDescriptorInheritance.withCreationOrFork {
+      let descriptor = socket(family, SOCK_STREAM, 0)
+      guard descriptor >= 0 else { throw LoopbackRelayError.listenFailed(errno) }
+      guard fcntl(descriptor, F_SETFD, FD_CLOEXEC) == 0 else {
+        let code = errno
+        Darwin.close(descriptor)
+        throw LoopbackRelayError.listenFailed(code)
+      }
+      var enabled: Int32 = 1
+      setsockopt(
+        descriptor, SOL_SOCKET, SO_NOSIGPIPE, &enabled, socklen_t(MemoryLayout<Int32>.size))
+      return descriptor
+    }
+  }
+
+  /// No SO_REUSEADDR: on Darwin it would let this bind succeed beside a wildcard listener.
+  private static func bind(port: UInt16) throws -> Int32 {
+    let descriptor = try makeSocket(family: AF_INET)
+    var address = sockaddr_in()
+    address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    address.sin_family = sa_family_t(AF_INET)
+    address.sin_port = port.bigEndian
+    address.sin_addr = in_addr(s_addr: UInt32(INADDR_LOOPBACK).bigEndian)
+    let result = withUnsafePointer(to: &address) {
+      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+        Darwin.bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+      }
+    }
+    guard result == 0 else {
+      let code = errno
+      Darwin.close(descriptor)
+      throw LoopbackRelayError.listenFailed(code)
+    }
+    return descriptor
+  }
+
+  /// A viewer-local service on `::1` would take `localhost` away from the relay.
+  private static func isIPv6LoopbackFree(_ port: UInt16) -> Bool {
+    guard let descriptor = try? makeSocket(family: AF_INET6) else { return true }
+    defer { Darwin.close(descriptor) }
+    var only: Int32 = 1
+    setsockopt(descriptor, IPPROTO_IPV6, IPV6_V6ONLY, &only, socklen_t(MemoryLayout<Int32>.size))
+    var address = sockaddr_in6()
+    address.sin6_len = UInt8(MemoryLayout<sockaddr_in6>.size)
+    address.sin6_family = sa_family_t(AF_INET6)
+    address.sin6_port = port.bigEndian
+    address.sin6_addr = in6addr_loopback
+    let result = withUnsafePointer(to: &address) {
+      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+        Darwin.bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in6>.size))
+      }
+    }
+    return result == 0 || errno != EADDRINUSE
+  }
+
+  // MARK: Accept
+
+  private func acceptLoop(_ listener: Listener, target: RelayTarget) {
+    defer {
+      Darwin.close(listener.descriptor)
+      Darwin.close(listener.wakeRead)
+      Darwin.close(listener.wakeWrite)
+      listener.exited.signal()
+    }
+    while true {
+      var polled = [
+        pollfd(fd: listener.descriptor, events: Int16(POLLIN), revents: 0),
+        pollfd(fd: listener.wakeRead, events: Int16(POLLIN), revents: 0),
+      ]
+      let ready = poll(&polled, 2, -1)
+      if ready < 0 && errno == EINTR { continue }
+      let failed = Int16(POLLERR | POLLHUP | POLLNVAL)
+      guard ready > 0, polled[1].revents == 0, polled[0].revents & failed == 0 else { return }
+      guard let client = Self.accept(listener.descriptor) else { continue }
+      handle(client, listener: listener, target: target)
+    }
+  }
+
+  private static func accept(_ listener: Int32) -> Int32? {
+    NativeDescriptorInheritance.withCreationOrFork {
+      let descriptor = Darwin.accept(listener, nil, nil)
+      guard descriptor >= 0 else { return nil }
+      // Darwin hands the listener's O_NONBLOCK to the accepted socket.
+      guard fcntl(descriptor, F_SETFD, FD_CLOEXEC) == 0, fcntl(descriptor, F_SETFL, 0) == 0 else {
+        Darwin.close(descriptor)
+        return nil
+      }
+      var enabled: Int32 = 1
+      setsockopt(
+        descriptor, SOL_SOCKET, SO_NOSIGPIPE, &enabled, socklen_t(MemoryLayout<Int32>.size))
+      setsockopt(
+        descriptor, IPPROTO_TCP, TCP_NODELAY, &enabled, socklen_t(MemoryLayout<Int32>.size))
+      return descriptor
+    }
+  }
+
+  private func handle(_ client: Int32, listener: Listener, target: RelayTarget) {
+    let connection = Connection(client: client, listener: listener)
+    let id = ObjectIdentifier(connection)
+    lock.lock()
+    guard !closed, listener.connectionCount < Self.maxConnectionsPerListener else {
+      lock.unlock()
+      Darwin.close(client)
+      return
+    }
+    listener.connectionCount += 1
+    connections[id] = connection
+    lock.unlock()
+    let open = openStream
+    let task = Task { [self] in
+      let stream: RelayStream
+      do { stream = try await open(target) } catch {
+        finish(connection)
+        return
+      }
+      guard attach(stream, to: connection) else {
+        shutdown(stream.descriptor, SHUT_RDWR)
+        finish(connection)
+        return
+      }
+      startPump(from: client, to: stream.descriptor, connection)
+      startPump(from: stream.descriptor, to: client, connection)
+    }
+    lock.withLock { connection.task = task }
+  }
+
+  private func attach(_ stream: RelayStream, to connection: Connection) -> Bool {
+    lock.withLock {
+      guard !closed else { return false }
+      connection.stream = stream
+      connection.runningPumps = 2
+      return true
+    }
+  }
+
+  // MARK: Pump
+
+  private func startPump(from source: Int32, to destination: Int32, _ connection: Connection) {
+    let thread = Thread { [self] in
+      Self.pump(from: source, to: destination)
+      lock.lock()
+      connection.runningPumps -= 1
+      let last = connection.runningPumps == 0
+      lock.unlock()
+      if last { finish(connection) }
+    }
+    thread.name = "ibudo.loopback-relay.pump"
+    thread.start()
+  }
+
+  /// Copies until EOF, then half-closes the destination. A failure closes both ends.
+  private static func pump(from source: Int32, to destination: Int32) {
+    var buffer = [UInt8](repeating: 0, count: 65_536)
+    while true {
+      let count = Darwin.read(source, &buffer, buffer.count)
+      if count < 0 && errno == EINTR { continue }
+      guard count > 0 else {
+        if count < 0 { shutdown(source, SHUT_RDWR) }
+        shutdown(destination, count < 0 ? SHUT_RDWR : SHUT_WR)
+        return
+      }
+      var written = 0
+      while written < count {
+        let result = buffer.withUnsafeBytes {
+          Darwin.write(destination, $0.baseAddress!.advanced(by: written), count - written)
+        }
+        if result < 0 && errno == EINTR { continue }
+        guard result > 0 else {
+          shutdown(source, SHUT_RDWR)
+          shutdown(destination, SHUT_RDWR)
+          return
+        }
+        written += result
+      }
+    }
+  }
+
+  /// Runs once, after the last pump ended or when no pump ever started.
+  private func finish(_ connection: Connection) {
+    lock.lock()
+    guard !connection.finished else {
+      lock.unlock()
+      return
+    }
+    connection.finished = true
+    let id = ObjectIdentifier(connection)
+    connection.listener.connectionCount -= 1
+    connections[id] = nil
+    let stream = connection.stream
+    connection.stream = nil
+    lock.unlock()
+    Darwin.close(connection.client)
+    withExtendedLifetime(stream) {}
+  }
+}

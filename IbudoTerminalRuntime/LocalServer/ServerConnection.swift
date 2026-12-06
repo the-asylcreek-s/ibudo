@@ -99,6 +99,48 @@ public enum ServerConnection: Sendable {
       return verified.handshake
     }
 
+    /// Opens a raw byte stream to `target` on the owner. Nothing may be sent on it before this returns.
+    public func openRelay(_ target: RelayTarget) async throws -> RelayStream {
+      let verified = try await openVerifiedStream()
+      let stream = verified.stream
+      guard verified.handshake.info.methods.contains("relay.open") else {
+        stream.stop()
+        throw ServerServiceError.unsupported
+      }
+      return try await withTaskCancellationHandler {
+        do {
+          let reply = try await stream.readRelayReply(to: Self.relayRequest(for: target))
+          let decoded = try? JSONDecoder().decode(RelayReply.self, from: reply)
+          switch decoded?.type {
+          case "relay":
+            return RelayStream(descriptor: stream.rawDescriptorForRelay(), owner: stream)
+          case "error":
+            throw ServerServiceError.remote(
+              code: decoded?.code ?? "relay_error", message: "relay refused")
+          default:
+            throw ServerServiceError.invalidResponse
+          }
+        } catch {
+          stream.stop()
+          throw error
+        }
+      } onCancel: {
+        stream.stop()
+      }
+    }
+
+    private static func relayRequest(for target: RelayTarget) -> [String: Any] {
+      switch target {
+      case .loopback(let host, let port):
+        return ["op": "relay", "target": ["kind": "loopback", "host": host, "port": Int(port)]]
+      }
+    }
+
+    private struct RelayReply: Decodable {
+      let type: String
+      let code: String?
+    }
+
     func matches(_ identity: ServerIdentity) -> Bool {
       pinnedServerID == identity.serverID && expectedEpoch == identity.epoch
     }
@@ -116,7 +158,7 @@ public enum ServerConnection: Sendable {
       return (handshake, loaded.service, loaded.layout)
     }
 
-    fileprivate func openVerifiedStream() async throws
+    func openVerifiedStream() async throws
       -> (stream: LocalServerConnection, handshake: ServerHandshake)
     {
       let hostCheck: Result<ServerHandshake, ServerServiceError>

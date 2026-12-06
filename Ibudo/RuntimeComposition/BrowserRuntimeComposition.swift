@@ -386,6 +386,7 @@ enum BrowserRuntimeComposition {
 
   static func makeAssembly(
     inputs: RuntimeLaunchInputs.Browser, trace: RuntimeTraceRecorder,
+    rewriteLoadURL: (@MainActor (URL) -> URL)? = nil,
     contextDidUpdate: @escaping @MainActor (PaneContentID, BrowserPaneContext) -> Void
   ) -> BrowserRuntimeAssembly {
     let diagnostics = BrowserRuntimeDiagnostics(traceRecorder: trace)
@@ -400,6 +401,7 @@ enum BrowserRuntimeComposition {
         confirmInPlaceRedirect: externalURLOpener.confirmInPlaceRedirect
       ),
       diagnostics: { event in recordRuntimeTraceEvent(event, runtimeTraceRecorder: trace) },
+      rewriteLoadURL: rewriteLoadURL,
       contextDidUpdate: contextDidUpdate
     )
     return BrowserRuntimeAssembly(

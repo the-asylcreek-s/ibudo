@@ -1,0 +1,142 @@
+import Darwin
+import Foundation
+import IbudoCore
+import Testing
+
+@testable import IbudoTerminalRuntime
+
+/// Uses OS-chosen loopback ports only, so nothing here collides with a real service.
+struct LoopbackRelayTests {
+  private final class DescriptorOwner {
+    let descriptor: Int32
+    init(_ descriptor: Int32) { self.descriptor = descriptor }
+    deinit { Darwin.close(descriptor) }
+  }
+
+  private struct Refused: Error {}
+
+  /// Hands out one end of a socketpair and echoes whatever arrives on the other end.
+  private static func echoStream(_ target: RelayTarget) throws -> RelayStream {
+    var pair: [Int32] = [0, 0]
+    guard socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else { throw Refused() }
+    let server = pair[1]
+    Thread {
+      var buffer = [UInt8](repeating: 0, count: 4096)
+      while true {
+        let count = Darwin.read(server, &buffer, buffer.count)
+        guard count > 0 else { break }
+        _ = Darwin.write(server, buffer, count)
+      }
+      Darwin.close(server)
+    }.start()
+    return RelayStream(descriptor: pair[0], owner: DescriptorOwner(pair[0]))
+  }
+
+  private static func freePort() throws -> UInt16 {
+    let probe = LoopbackRelay { _ in throw Refused() }
+    defer { probe.close() }
+    return try probe.localPort(for: .loopback(host: "localhost", port: 1))
+  }
+
+  private static func connect(to port: UInt16) throws -> Int32 {
+    let descriptor = socket(AF_INET, SOCK_STREAM, 0)
+    var address = sockaddr_in()
+    address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    address.sin_family = sa_family_t(AF_INET)
+    address.sin_port = port.bigEndian
+    address.sin_addr = in_addr(s_addr: UInt32(INADDR_LOOPBACK).bigEndian)
+    let result = withUnsafePointer(to: &address) {
+      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+        Darwin.connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+      }
+    }
+    guard result == 0 else {
+      Darwin.close(descriptor)
+      throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+    var timeout = timeval(tv_sec: 5, tv_usec: 0)
+    setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+    return descriptor
+  }
+
+  private static func readAll(_ descriptor: Int32) -> Int {
+    var buffer = [UInt8](repeating: 0, count: 4096)
+    return Darwin.read(descriptor, &buffer, buffer.count)
+  }
+
+  private static let target = RelayTarget.loopback(host: "localhost", port: 3000)
+
+  @Test func echoesBytesAndReusesTheListener() throws {
+    let relay = LoopbackRelay(openStream: { try Self.echoStream($0) })
+    defer { relay.close() }
+    let port = try relay.localPort(for: Self.target)
+    #expect(try relay.localPort(for: Self.target) == port)
+    let client = try Self.connect(to: port)
+    defer { Darwin.close(client) }
+    #expect(Darwin.write(client, "hello", 5) == 5)
+    var buffer = [UInt8](repeating: 0, count: 16)
+    #expect(Darwin.read(client, &buffer, 16) == 5)
+    #expect(String(decoding: buffer.prefix(5), as: UTF8.self) == "hello")
+    // Half-close reaches the echo end, which then closes: the client sees EOF.
+    shutdown(client, SHUT_WR)
+    #expect(Darwin.read(client, &buffer, 16) == 0)
+  }
+
+  @Test func usesASparePortWhenTheOwnerPortIsTaken() throws {
+    let occupied = LoopbackRelay { _ in throw Refused() }
+    defer { occupied.close() }
+    let takenPort = try occupied.localPort(for: .loopback(host: "localhost", port: 1))
+    let relay = LoopbackRelay(openStream: { try Self.echoStream($0) })
+    defer { relay.close() }
+    let local = try relay.localPort(for: .loopback(host: "localhost", port: takenPort))
+    #expect(local != takenPort)
+    #expect(relay.ownerPort(forLocal: local) == takenPort)
+    #expect(relay.ownerPort(forLocal: takenPort) == nil)
+  }
+
+  @Test func usesTheOwnerPortWhenFree() throws {
+    let port = try Self.freePort()
+    let relay = LoopbackRelay(openStream: { try Self.echoStream($0) })
+    defer { relay.close() }
+    #expect(try relay.localPort(for: .loopback(host: "localhost", port: port)) == port)
+    #expect(relay.ownerPort(forLocal: port) == nil)
+  }
+
+  @Test func failedOpenClosesTheClient() throws {
+    let relay = LoopbackRelay { _ in throw Refused() }
+    defer { relay.close() }
+    let client = try Self.connect(to: try relay.localPort(for: Self.target))
+    defer { Darwin.close(client) }
+    #expect(Self.readAll(client) == 0)
+  }
+
+  @Test func closeStopsListeningAndEndsConnections() throws {
+    let relay = LoopbackRelay(openStream: { try Self.echoStream($0) })
+    let port = try relay.localPort(for: Self.target)
+    let client = try Self.connect(to: port)
+    defer { Darwin.close(client) }
+    #expect(Darwin.write(client, "x", 1) == 1)
+    #expect(Self.readAll(client) == 1)
+    relay.close()
+    #expect(Self.readAll(client) <= 0)
+    #expect(throws: Error.self) { try Self.connect(to: port) }
+    #expect(throws: LoopbackRelayError.closed) { try relay.localPort(for: Self.target) }
+  }
+
+  @Test func connectionsBeyondTheCapAreClosed() async throws {
+    let relay = LoopbackRelay(openStream: { try Self.echoStream($0) })
+    defer { relay.close() }
+    let port = try relay.localPort(for: Self.target)
+    var held: [Int32] = []
+    defer { for client in held { Darwin.close(client) } }
+    for _ in 0..<LoopbackRelay.maxConnectionsPerListener {
+      let client = try Self.connect(to: port)
+      held.append(client)
+      #expect(Darwin.write(client, "x", 1) == 1)
+      #expect(Self.readAll(client) == 1)
+    }
+    let extra = try Self.connect(to: port)
+    defer { Darwin.close(extra) }
+    #expect(Self.readAll(extra) <= 0)
+  }
+}
