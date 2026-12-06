@@ -15,6 +15,7 @@ actor OwnerPaneService: ServerServiceTransport {
   private(set) var activityWaits = 0
   private(set) var pendingActivityWaits = 0
   private let advertisesActivity: Bool
+  private let advertisesSessionStream: Bool
   private var activityRevision: UInt64 = 1
   private var notifications: [[String: Any]] = []
   private(set) var connected = 0
@@ -157,9 +158,10 @@ actor OwnerPaneService: ServerServiceTransport {
     listsProfiles: Bool = false, omittedMethods: Set<String> = [], epoch: String = "remote-epoch",
     readyHelper: Bool = false, serverID: String = "remote-owner",
     copyBytes: Data? = nil, changeDuringCopy: Bool = false, reportsCWD: Bool = false,
-    advertisesActivity: Bool = false
+    advertisesActivity: Bool = false, advertisesSessionStream: Bool = false
   ) {
     self.advertisesActivity = advertisesActivity
+    self.advertisesSessionStream = advertisesSessionStream
     self.reportsCWD = reportsCWD
     identity = ServerIdentity(serverID: serverID, epoch: epoch)
     self.copyBytes = copyBytes
@@ -307,6 +309,7 @@ actor OwnerPaneService: ServerServiceTransport {
       if advertisesActivity {
         advertised.formUnion(["activity.history", "changes.wait"])
       }
+      if advertisesSessionStream { advertised.insert(ServerSessionStream.method) }
       if readyHelper {
         advertised.formUnion([
           "ssh.upload.status", "ssh.upload.append", "ssh.upload.commit",

@@ -7,9 +7,10 @@ import IbudoTerminalRuntime
 extension ForwardedWorkspaceGraph {
   func observeLayout(
     loaded: ServerServiceResult<ServerSessionService.ReadResult>,
-    isCurrent: @escaping @MainActor () -> Bool, reload: @escaping @MainActor (Error) -> Void
+    isCurrent: @escaping @MainActor () -> Bool, reload: @escaping @MainActor (Error) -> Void,
+    streamSource: (@MainActor () -> SessionEventSource)? = nil
   ) {
-    sessionWriter.streamBinding = streamBinding()
+    sessionWriter.streamBinding = streamBinding(streamSource: streamSource)
     sessionPersistenceCoordinator.observeLayout(
       loaded: loaded, isCurrent: isCurrent,
       applyMetadata: { [weak self] in self?.terminalMetadata.applyServerMetadata($0) },
@@ -26,16 +27,24 @@ extension ForwardedWorkspaceGraph {
   }
 
   /// Nil for a connection that cannot open a stream; the layout is then polled.
-  private func streamBinding() -> SessionStreamBinding? {
-    guard case .forwarded? = serverConnection, let serverConnection else { return nil }
-    let identity = handshake.cursor.identity
+  private func streamBinding(streamSource: (@MainActor () -> SessionEventSource)?)
+    -> SessionStreamBinding?
+  {
+    let makeSource: @MainActor () -> SessionEventSource
+    if let streamSource {
+      makeSource = streamSource
+    } else if case .forwarded? = serverConnection, let serverConnection {
+      let identity = handshake.cursor.identity
+      makeSource = { SessionEventSource(serverConnection.sessionStream(identity: identity)) }
+    } else {
+      return nil
+    }
     let applier = SessionBatchApplier(
       workspaceStore: workspaceStore,
       planner: SessionRestorePlanner(
         defaultTerminalCWD: handshake.info.home, usesReportedCWDForRelaunch: false))
     return SessionStreamBinding(
-      makeSource: { SessionEventSource(serverConnection.sessionStream(identity: identity)) },
-      applier: applier,
+      makeSource: makeSource, applier: applier,
       apply: { [weak self] batch in
         guard let self else { return .stale }
         // The focused pane of the selected tab, read before a batch can remove it.
