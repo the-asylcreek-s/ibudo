@@ -351,6 +351,8 @@ public final class WorkspaceTabActionContextProjection {
   }
   /// The local server's installation ID, which scopes copied pane IDs.
   @ObservationIgnored var paneOwnerServerID: String?
+  /// Sends the dividers the user moves; set once the runtime exists.
+  @ObservationIgnored var arrangement: PaneArrangement?
   private let selectedTabStore: @MainActor () -> WorkspaceTabStore
   private let tabStoreForTab: @MainActor (WorkspaceTabID) -> WorkspaceTabStore?
   private let selectedWorkspaceContext: @MainActor () -> WorkspaceActionContext?
@@ -664,6 +666,12 @@ public final class WorkspaceTabActionContextProjection {
       managedSSHCloseState: workspaceTabStore.managedSSHCloseState
     )
     surface.paneOwnerServerID = { [weak self] in self?.paneOwnerServerID }
+    surface.setDividerRatio = { [weak self] branch, ratio in
+      await self?.arrangement?.setRatio(tab: tabID, branch: branch, ratio: ratio) ?? false
+    }
+    surface.currentTabRecord = { [workspaceTabStore] in
+      workspaceTabStore.tabs.first { $0.id == tabID }
+    }
     surface.setActive(tabID == selectedTabStore().selectedTabID)
     bonsplitSurfaceRegistry.register(surface, for: tabID)
     replayPaneKeyboardOwner(on: surface, for: tabID)

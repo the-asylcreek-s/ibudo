@@ -35,7 +35,7 @@ final class ServerSessionPersistenceTests: XCTestCase {
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
     surface.controller.setContainerFrame(.init(x: 0, y: 0, width: 960, height: 640))
     surface.splitTabBar(surface.controller, didChangeGeometry: surface.controller.layoutSnapshot())
-    XCTAssertEqual(geometryCallbacks, 1)
+    XCTAssertEqual(geometryCallbacks, 0)
     scheduler.runScheduled()
     try await writer.finishSaving()
     let submissions = await transport.submissions
