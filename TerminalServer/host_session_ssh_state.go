@@ -162,15 +162,18 @@ func (h *hostServices) wakeSSHRows() {
 
 // runSSHRowWriter is the one goroutine that writes connection state to rows.
 func (h *hostServices) runSSHRowWriter(ctx context.Context) {
+	var retry <-chan time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-h.sshRowWake:
+		case <-retry:
 		}
-		if code := h.writeSSHRows(ctx); code != "" {
+		retry = nil
+		if code := h.writeSSHRows(ctx); code != "" && ctx.Err() == nil {
 			log.Printf("ssh row writer: %s", code)
-			time.AfterFunc(time.Second, h.wakeSSHRows)
+			retry = time.After(time.Second)
 		}
 	}
 }
