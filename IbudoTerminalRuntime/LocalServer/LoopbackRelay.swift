@@ -281,10 +281,12 @@ public final class LoopbackRelay: @unchecked Sendable {
       let stream: RelayStream
       do { stream = try await open(target) } catch ServerServiceError.remote(let code, _) {
         let message = Self.failureMessage(code: code, port: target.port)
-        DispatchQueue.global(qos: .userInitiated).async { [self] in
+        let thread = Thread { [self] in
           Self.writeBadGateway(to: client, body: message)
           finish(connection)
         }
+        thread.name = "ibudo.loopback-relay.bad-gateway"
+        thread.start()
         return
       } catch {
         finish(connection)
