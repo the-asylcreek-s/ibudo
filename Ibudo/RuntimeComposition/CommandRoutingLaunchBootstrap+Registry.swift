@@ -223,6 +223,7 @@ extension CommandRoutingLaunchBootstrap {
           focusGuard: { tabID in
             runtimeReference.runtime?.terminalLinkFocusGuard(in: tabID) ?? { false }
           }),
+        arrangement: PaneArrangement.owner { runtimeReference.runtime },
         surfaceForTab: bonsplitWorkspaceTabSurfaceRegistry.surface(for:)
       )
     }
@@ -746,6 +747,7 @@ extension CommandRoutingLaunchBootstrap {
       creation: PaneCreation(
         sender: { [weak graph] in PaneCreation.sender(for: graph?.sessionWriter.sessionCommands) },
         focusGuard: { [weak graph] tabID in graph?.terminalLinkFocusGuard(in: tabID) ?? { false } }),
+      arrangement: PaneArrangement(commands: { [weak graph] in graph?.sessionWriter.sessionCommands }),
       surfaceForTab: graph.surfaceRegistry.surface(for:))
     let descriptors = BuiltInActions.descriptors(
       shellActions: .unavailable,

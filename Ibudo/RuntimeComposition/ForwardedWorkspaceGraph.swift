@@ -592,6 +592,11 @@ final class ForwardedWorkspaceGraph {
       layoutLifecycleRecorder: lifecycle, paneContentRenderer: renderer,
       managedSSHCloseState: store.managedSSHCloseState)
     surface.paneOwnerServerID = { [serverID] in serverID }
+    surface.setDividerRatio = { [weak self] branch, ratio in
+      let arrangement = PaneArrangement(commands: { self?.sessionWriter.sessionCommands })
+      return await arrangement.setRatio(tab: tabID, branch: branch, ratio: ratio)
+    }
+    surface.currentTabRecord = { [store] in store.tabs.first { $0.id == tabID } }
     surfaceRegistry.register(surface, for: tabID)
     restoreForwardedPasteLoading(in: tab, surface: surface)
     surface.setActive(true)

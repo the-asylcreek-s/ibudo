@@ -6,10 +6,11 @@ import IbudoPaneRuntime
 
 extension BonsplitWorkspaceTabSurface {
   public func suppressUnchangedGeometryAfterInstall() {
-    installedGeometryRoot = currentLayoutSnapshot().root
+    recordDividerBaseline()
   }
 
-  public func installRestoredTab(_ tab: WorkspaceTabRecord) {
+  /// `force` installs every divider from the tab, as after the server refused one.
+  public func installRestoredTab(_ tab: WorkspaceTabRecord, force: Bool = false) {
     let layout = tab.layoutState
     let current = currentLayoutSnapshot()
     let oldKeyboardPane = controller.keyboardFocusedPaneId.flatMap(selectedPaneContentID(for:))
@@ -51,7 +52,9 @@ extension BonsplitWorkspaceTabSurface {
     }
 
     let currentRoot = plan == .patch ? current.root : currentLayoutSnapshot().root
-    installDividerPositions(from: currentRoot, to: layout.root)
+    var movingDividers: [Set<PaneSlotID>: Double] = [:]
+    installDividerPositions(
+      from: currentRoot, to: layout.root, force: force, movingDividers: &movingDividers)
     let zoomedPane = tab.maximizedPaneContentID.flatMap(paneID(for:))
     if controller.zoomedPaneId != zoomedPane {
       _ = controller.clearPaneZoom()
@@ -66,7 +69,7 @@ extension BonsplitWorkspaceTabSurface {
     }
     knownSlotRecordsByID = Dictionary(uniqueKeysWithValues: layout.slotRecords.map { ($0.id, $0) })
     // Rehosting or a window resize can report geometry after this call, even when no divider moved.
-    installedGeometryRoot = currentLayoutSnapshot().root
+    recordDividerBaseline(keeping: movingDividers)
     if plan != .patch && controller.isInteractive {
       repairVisibleTerminalHostsAfterLayout()
     }
@@ -87,17 +90,26 @@ extension BonsplitWorkspaceTabSurface {
     }
   }
 
+  /// A divider the user is still dragging keeps its place: the baseline it is judged against stays.
   private func installDividerPositions(
-    from old: SerializedSplitLayoutNode, to new: SerializedSplitLayoutNode
+    from old: SerializedSplitLayoutNode, to new: SerializedSplitLayoutNode, force: Bool,
+    movingDividers: inout [Set<PaneSlotID>: Double]
   ) {
     guard case .split(let oldBranch) = old, case .split(let newBranch) = new else { return }
+    let slots = Set(new.leafSlotIDs)
     if oldBranch.ratio != newBranch.ratio,
       let split = splitID(matchingLeafSlotIDs: new.leafSlotIDs)
     {
-      controller.setDividerPosition(CGFloat(newBranch.ratio), forSplit: split, fromExternal: true)
+      if !force, let baseline = dividerBaseline?[slots], isDividerMoved(oldBranch.ratio, from: baseline) {
+        movingDividers[slots] = baseline
+      } else {
+        controller.setDividerPosition(CGFloat(newBranch.ratio), forSplit: split, fromExternal: true)
+      }
     }
-    installDividerPositions(from: oldBranch.first, to: newBranch.first)
-    installDividerPositions(from: oldBranch.second, to: newBranch.second)
+    installDividerPositions(
+      from: oldBranch.first, to: newBranch.first, force: force, movingDividers: &movingDividers)
+    installDividerPositions(
+      from: oldBranch.second, to: newBranch.second, force: force, movingDividers: &movingDividers)
   }
 
   func restoreControllerOrderAndSelection(to layout: WorkspaceTabLayoutState) {

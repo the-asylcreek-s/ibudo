@@ -26,6 +26,7 @@ private struct PaneActionRuntimeContext: @unchecked Sendable {
   let claimPaneKeyboardFocus: PaneKeyboardFocusClaimer?
   let closer: PaneCloser?
   let creation: PaneCreation?
+  let arrangement: PaneArrangement?
   let copyToPasteboard: @MainActor (String) -> Bool
 
   @MainActor
@@ -47,6 +48,7 @@ private struct PaneActionRuntimeContext: @unchecked Sendable {
       claimPaneKeyboardFocus: claimPaneKeyboardFocus,
       closer: closer,
       creation: creation,
+      arrangement: arrangement,
       copyToPasteboard: copyToPasteboard
     )
   }
@@ -63,6 +65,7 @@ extension PaneActionHandlers {
     claimPaneKeyboardFocus: PaneKeyboardFocusClaimer? = nil,
     closer: PaneCloser? = nil,
     creation: PaneCreation? = nil,
+    arrangement: PaneArrangement? = nil,
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?,
     copyToPasteboard: @escaping @MainActor (String) -> Bool = PaneActionHandlers.copyToGeneralPasteboard
   ) -> PaneActionHandlers {
@@ -75,6 +78,7 @@ extension PaneActionHandlers {
       claimPaneKeyboardFocus: claimPaneKeyboardFocus,
       closer: closer,
       creation: creation,
+      arrangement: arrangement,
       surfaceForTab: surfaceForTab,
       copyToPasteboard: copyToPasteboard
     )
@@ -90,6 +94,7 @@ extension PaneActionHandlers {
     claimPaneKeyboardFocus: PaneKeyboardFocusClaimer? = nil,
     closer: PaneCloser? = nil,
     creation: PaneCreation? = nil,
+    arrangement: PaneArrangement? = nil,
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?,
     copyToPasteboard: @escaping @MainActor (String) -> Bool = PaneActionHandlers.copyToGeneralPasteboard
   ) -> PaneActionHandlers {
@@ -104,6 +109,7 @@ extension PaneActionHandlers {
       claimPaneKeyboardFocus: claimPaneKeyboardFocus,
       closer: closer,
       creation: creation,
+      arrangement: arrangement,
       copyToPasteboard: copyToPasteboard
     )
 
@@ -136,19 +142,26 @@ extension PaneActionHandlers {
       focusDownAvailability: focusAdjacentAvailability(runtime, direction: .down),
       focusDown: focusAdjacentHandler(runtime, direction: .down),
       moveLeftAvailability: adjacentAvailability(runtime, direction: .left),
-      moveLeft: moveAdjacentHandler(runtime, direction: .left),
+      moveLeft: arrangementHandler(runtime, .moveAdjacent(.left)),
+      moveLeftAsync: arrangementAsyncHandler(runtime, .moveAdjacent(.left)),
       moveRightAvailability: adjacentAvailability(runtime, direction: .right),
-      moveRight: moveAdjacentHandler(runtime, direction: .right),
+      moveRight: arrangementHandler(runtime, .moveAdjacent(.right)),
+      moveRightAsync: arrangementAsyncHandler(runtime, .moveAdjacent(.right)),
       moveUpAvailability: adjacentAvailability(runtime, direction: .up),
-      moveUp: moveAdjacentHandler(runtime, direction: .up),
+      moveUp: arrangementHandler(runtime, .moveAdjacent(.up)),
+      moveUpAsync: arrangementAsyncHandler(runtime, .moveAdjacent(.up)),
       moveDownAvailability: adjacentAvailability(runtime, direction: .down),
-      moveDown: moveAdjacentHandler(runtime, direction: .down),
+      moveDown: arrangementHandler(runtime, .moveAdjacent(.down)),
+      moveDownAsync: arrangementAsyncHandler(runtime, .moveAdjacent(.down)),
       reorderInSlotAvailability: arrangementAvailability(runtime),
-      reorderInSlot: reorderInSlotHandler(runtime),
+      reorderInSlot: arrangementHandler(runtime, .reorderInSlot),
+      reorderInSlotAsync: arrangementAsyncHandler(runtime, .reorderInSlot),
       moveToSlotAvailability: arrangementAvailability(runtime),
-      moveToSlot: moveToSlotHandler(runtime),
+      moveToSlot: arrangementHandler(runtime, .moveToSlot),
+      moveToSlotAsync: arrangementAsyncHandler(runtime, .moveToSlot),
       splitWithPaneAvailability: arrangementAvailability(runtime),
-      splitWithPane: splitWithPaneHandler(runtime),
+      splitWithPane: arrangementHandler(runtime, .splitWithPane),
+      splitWithPaneAsync: arrangementAsyncHandler(runtime, .splitWithPane),
       focusInSlotAvailability: focusInSlotAvailability(runtime),
       focusInSlot: focusInSlotHandler(runtime),
       renameAvailability: focusedAvailability(runtime),
@@ -453,85 +466,62 @@ extension PaneActionHandlers {
     )
   }
 
-  private static func moveAdjacentHandler(
-    _ runtime: PaneActionRuntimeContext,
-    direction: NavigationDirection
+  /// The sync handler of an arrangement action, for UI callbacks that cannot wait for the server.
+  private static func arrangementHandler(
+    _ runtime: PaneActionRuntimeContext, _ kind: PaneArrangementKind
   ) -> ActionHandler {
-    directionalPaneHandler(
+    tracedPaneHandler(
       runtime,
-      spanName: "pane.operation.move",
-      direction: direction,
-      operation: { direction, target, runtime, context in
-        dispatchMoveAdjacent(
-          direction: direction,
-          target: target,
-          context: context,
-          claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus,
-          surfaceForTab: runtime.surfaceForTab
-        )
+      spanName: arrangementSpanName(kind),
+      additionalAttributes: arrangementTraceAttributes(kind),
+      operation: { request, target, runtime, context, _ in
+        startArrangePane(
+          kind, request: request, target: target, context: context,
+          arrangement: runtime.arrangement, surfaceForTab: runtime.surfaceForTab,
+          claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus)
       }
     )
   }
 
-  private static func reorderInSlotHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
-    tracedPaneHandler(
-      runtime,
-      spanName: "pane.operation.reorder_in_slot",
-      additionalAttributes: { request in
-        payloadInt("target_index", in: request).map {
-          ["pane.target_index": .number(Double($0))]
-        } ?? [:]
-      },
-      operation: { request, target, runtime, context, _ in
-        dispatchReorderInSlot(
-          request: request,
-          target: target,
-          context: context,
-          store: runtime.store(),
-          terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
-          claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus,
-          surfaceForTab: runtime.surfaceForTab
-        )
-      }
-    )
+  /// The async handler of an arrangement action: it answers once the server did, or refused.
+  private static func arrangementAsyncHandler(
+    _ runtime: PaneActionRuntimeContext, _ kind: PaneArrangementKind
+  ) -> AsyncActionHandler {
+    { request, context, _, _ in
+      let runtime = runtime.scoped(to: context)
+      return await arrangePane(
+        kind, request: request,
+        target: PaneActionTarget.resolve(request: request, context: context, store: runtime.store()),
+        context: context, arrangement: runtime.arrangement, surfaceForTab: runtime.surfaceForTab,
+        claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus)
+    }
   }
 
-  private static func moveToSlotHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
-    tracedPaneHandler(
-      runtime,
-      spanName: "pane.operation.move_to_slot",
-      additionalAttributes: moveToSlotTraceAttributes,
-      operation: { request, target, runtime, context, _ in
-        dispatchMoveToSlot(
-          request: request,
-          target: target,
-          context: context,
-          store: runtime.store(),
-          terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
-          claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus,
-          surfaceForTab: runtime.surfaceForTab
-        )
-      }
-    )
+  private nonisolated static func arrangementSpanName(_ kind: PaneArrangementKind) -> String {
+    switch kind {
+    case .moveToSlot: "pane.operation.move_to_slot"
+    case .reorderInSlot: "pane.operation.reorder_in_slot"
+    case .splitWithPane: "pane.operation.split_with_pane"
+    case .moveAdjacent: "pane.operation.move"
+    }
   }
 
-  private static func splitWithPaneHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
-    tracedPaneHandler(
-      runtime,
-      spanName: "pane.operation.split_with_pane",
-      additionalAttributes: splitWithPaneTraceAttributes,
-      operation: { request, target, runtime, context, _ in
-        dispatchSplitWithPane(
-          request: request,
-          target: target,
-          context: context,
-          store: runtime.store(),
-          terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
-          claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus,
-          surfaceForTab: runtime.surfaceForTab
-        )
+  private nonisolated static func arrangementTraceAttributes(
+    _ kind: PaneArrangementKind
+  ) -> @Sendable (ActionRequest) -> [String: RuntimeTraceAttributeValue] {
+    switch kind {
+    case .moveToSlot:
+      return moveToSlotTraceAttributes
+    case .splitWithPane:
+      return splitWithPaneTraceAttributes
+    case .reorderInSlot:
+      return { request in
+        payloadInt("target_index", in: request).map { ["pane.target_index": .number(Double($0))] }
+          ?? [:]
       }
-    )
+    case .moveAdjacent(let direction):
+      return { _ in ["pane.direction": .string(directionName(direction))] }
+    }
   }
 
   private static func renameHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
