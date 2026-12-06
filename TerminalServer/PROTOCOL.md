@@ -1040,8 +1040,11 @@ tabs.
 - `workspace.delete` deletes every pane, layout and tab row of the workspace and
   then its row, in one batch, and ends the removed panes' terminals and managed
   SSH connections as `pane.close` does. Remaining workspace positions are not
-  renumbered. A window row that names the deleted workspace as selected is left
-  as it is. The reply has no `created`. Unless `acknowledged` is true, the server
+  renumbered. A window selection that names the deleted workspace is repaired
+  in both the column and payload, with a window upsert in the same batch. It
+  selects the surviving base workspace, or the first survivor by position and
+  ID if base is absent. Each Mac keeps its own selection while it stays valid.
+  The reply has no `created`. Unless `acknowledged` is true, the server
   answers `requires_confirmation` under the same rule as `pane.close`, over all
   the workspace's panes.
 

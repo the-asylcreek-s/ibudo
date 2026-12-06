@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -11,7 +12,9 @@ func workspaceDeleteArgs(workspace string, acknowledged bool) string {
 }
 
 func TestWorkspaceDeleteRemovesEveryRow(t *testing.T) {
-	s := exitServer(t, "new_terminal", exitSnapshot())
+	initial := exitSnapshot()
+	initial.Windows[0].Payload = `{"selectedWorkspaceID":"ws","unknown":1.50,"version":2}`
+	s := exitServer(t, "new_terminal", initial)
 	// Idle terminals in two of the workspace's tabs, and one in the other workspace.
 	startIdleShell(t, s, "a")
 	startIdleShell(t, s, "c")
@@ -27,7 +30,8 @@ func TestWorkspaceDeleteRemovesEveryRow(t *testing.T) {
 		t.Fatalf("reply = %+v", reply)
 	}
 	// One batch: 4 panes, 3 layouts, 3 tabs and the workspace.
-	if batch := lastBatch(t, s.host, counter); len(batch.Deletes) != 11 {
+	batch := lastBatch(t, s.host, counter)
+	if len(batch.Deletes) != 11 {
 		t.Fatalf("deletes = %v", batch.Deletes)
 	}
 	snapshot := sessionRead(t, s.host).Snapshot
@@ -35,8 +39,15 @@ func TestWorkspaceDeleteRemovesEveryRow(t *testing.T) {
 		len(snapshot.PaneTabs) != 1 || len(snapshot.LayoutSnapshots) != 1 {
 		t.Fatalf("rows left: %+v", snapshot)
 	}
+	if len(snapshot.Windows) != 1 || snapshot.Windows[0].SelectedWorkspaceID != "ws2" ||
+		snapshot.Windows[0].Payload != `{"selectedWorkspaceID":"ws2","unknown":1.50,"version":2}` {
+		t.Fatal("window column and V2 payload should select the surviving workspace")
+	}
+	if !reflect.DeepEqual(batch.Upserts.Windows, snapshot.Windows) {
+		t.Fatal("window repair should be published with the deletes")
+	}
 	if upserts, deleted := diffSessionSnapshots(before.Snapshot, snapshot); len(deleted) != 11 ||
-		len(upserts.Windows)+len(upserts.Workspaces)+len(upserts.WorkspaceTabs)+len(upserts.PaneTabs)+len(upserts.LayoutSnapshots) != 0 {
+		len(upserts.Windows) != 1 || len(upserts.Workspaces)+len(upserts.WorkspaceTabs)+len(upserts.PaneTabs)+len(upserts.LayoutSnapshots) != 0 {
 		t.Fatalf("upserts = %+v, deletes = %v", upserts, deleted)
 	}
 	for deadline := time.Now().Add(10 * time.Second); !exitTerminalForgotten(s, "a") || !exitTerminalForgotten(s, "c"); time.Sleep(10 * time.Millisecond) {
@@ -48,6 +59,39 @@ func TestWorkspaceDeleteRemovesEveryRow(t *testing.T) {
 		t.Fatal("another workspace's terminal was retired")
 	}
 	requireWorkspacesHaveTabs(t, s.host)
+}
+
+func TestWorkspaceDeleteLegacyWindowSelection(t *testing.T) {
+	for _, tc := range []struct{ name, selected, want string }{
+		{"prefer base", "ws", "base"},
+		{"keep surviving selection", "ws2", "ws2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			initial := exitSnapshot()
+			initial.Windows[0].SelectedWorkspaceID = tc.selected
+			initial.Windows[0].Payload = fmt.Sprintf(`{"version":1,"workspaceID":%q}`, tc.selected)
+			position := 9
+			initial.Workspaces = append(initial.Workspaces, sessionWorkspace{
+				ID: "base", WindowID: "w", Position: &position,
+				sessionRow: sessionRow{Payload: baseFixturePayload, UpdatedAt: "t0"},
+			})
+			s := exitServer(t, "new_terminal", initial)
+			counter := s.host.sessionCounter
+			if _, code := runCommand(s.host, "delete", "workspace.delete", workspaceDeleteArgs("ws", true)); code != "" {
+				t.Fatal(code)
+			}
+			window := sessionRead(t, s.host).Snapshot.Windows[0]
+			if window.SelectedWorkspaceID != tc.want ||
+				window.Payload != fmt.Sprintf(`{"version":1,"workspaceID":%q}`, tc.want) {
+				t.Fatal("unexpected V1 window selection")
+			}
+			windows := lastBatch(t, s.host, counter).Upserts.Windows
+			if tc.selected == tc.want && len(windows) != 0 ||
+				tc.selected != tc.want && !reflect.DeepEqual(windows, []sessionWindow{window}) {
+				t.Fatal("delete batch must upsert only a repaired window")
+			}
+		})
+	}
 }
 
 func TestWorkspaceDeleteConfirmation(t *testing.T) {

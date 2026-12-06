@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"time"
 )
 
@@ -18,7 +19,7 @@ type workspaceDeleteArguments struct {
 	Acknowledged bool   `json:"acknowledged"`
 }
 
-func workspaceDelete(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json.RawMessage, _ time.Time) (*sessionEffect, error) {
+func workspaceDelete(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json.RawMessage, now time.Time) (*sessionEffect, error) {
 	args := decodeSessionRequest[workspaceDeleteArguments](bytes.NewReader(arguments))
 	if args == nil || args.WorkspaceID == "" {
 		return nil, sessionRefusal("invalid_request")
@@ -57,6 +58,9 @@ func workspaceDelete(ctx context.Context, h *hostServices, tx *sql.Tx, arguments
 		}
 	}
 	effect := &sessionEffect{removedPanes: panes}
+	if err := repairWindowWorkspaceSelection(ctx, tx, workspace, now, &effect.upserts); err != nil {
+		return nil, err
+	}
 	for _, pane := range panes {
 		effect.deletes = append(effect.deletes, sessionRowKey{sessionTablePaneTabs, pane.ID})
 	}
@@ -65,4 +69,54 @@ func workspaceDelete(ctx context.Context, h *hostServices, tx *sql.Tx, arguments
 	}
 	effect.deletes = append(effect.deletes, sessionRowKey{sessionTableWorkspaces, workspace.ID})
 	return effect, nil
+}
+
+func repairWindowWorkspaceSelection(ctx context.Context, tx *sql.Tx, deleted sessionWorkspace, now time.Time, upserts *sessionSnapshot) error {
+	window := sessionWindow{ID: deleted.WindowID}
+	err := tx.QueryRowContext(ctx, "SELECT selected_workspace_id, payload FROM session_windows WHERE id = ?", window.ID).
+		Scan(&window.SelectedWorkspaceID, &window.Payload)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var payload struct {
+		Version             int
+		WorkspaceID         string
+		SelectedWorkspaceID string
+	}
+	var key, selected string
+	if json.Unmarshal([]byte(window.Payload), &payload) == nil {
+		switch payload.Version {
+		case 1:
+			key, selected = "workspaceID", payload.WorkspaceID
+		case 2:
+			key, selected = "selectedWorkspaceID", payload.SelectedWorkspaceID
+		}
+	}
+	if window.SelectedWorkspaceID != deleted.ID && selected != deleted.ID {
+		return nil
+	}
+	err = tx.QueryRowContext(ctx, `SELECT id FROM session_workspaces WHERE window_id = ?
+		ORDER BY (id = 'base') DESC, position, id LIMIT 1`, window.ID).Scan(&window.SelectedWorkspaceID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if key != "" {
+		window.Payload, err = setPayloadField(window.Payload, key, &window.SelectedWorkspaceID)
+		if err != nil {
+			return err
+		}
+	}
+	window.UpdatedAt = activityTimestamp(now)
+	if _, err := tx.ExecContext(ctx, "UPDATE session_windows SET selected_workspace_id = ?, payload = ?, updated_at = ? WHERE id = ?",
+		window.SelectedWorkspaceID, window.Payload, window.UpdatedAt, window.ID); err != nil {
+		return err
+	}
+	upserts.Windows = append(upserts.Windows, window)
+	return nil
 }
