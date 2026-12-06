@@ -22,10 +22,10 @@ extension RuntimeLaunchBootstrapTests {
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
 
-    XCTAssertEqual(
-      surface.performSplitRight(
-        targetPaneContentID: try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.paneContents.first?.id)),
-      .succeeded)
+    XCTAssertNotNil(
+      runtime.workspaceTabStore.splitTestPane(
+        from: try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.paneContents.first?.id),
+        surface: surface))
 
     let paneIDs = try XCTUnwrap(runtime.workspaceTabStore.selectedTab).paneContents.map(\.id.rawValue)
     XCTAssertEqual(paneIDs.count, 2)

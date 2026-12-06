@@ -253,7 +253,10 @@ final class PaneCloseCommandTests: XCTestCase {
     let runtime = try TerminalRuntimeClosePolicyTests.runtime(
       adapter: RecordingClosePolicyTerminalRuntimeAdapter())
     let surface = try TerminalRuntimeClosePolicyTests.selectedSurface(runtime)
-    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+    XCTAssertNotNil(
+      runtime.workspaceTabStore.splitTestPane(
+        from: "pane-1", surface: surface,
+        prepare: { runtime.terminalRuntimeBootstrap.prepare($0, in: $1) }))
     return SplitFixture(runtime: runtime, surface: surface, tabID: runtime.workspaceTabStore.selectedTabID)
   }
 

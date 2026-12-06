@@ -546,14 +546,7 @@ extension WorkspaceTabStoreSwiftPMTests {
       paneContentIDGenerator: .deterministic(prefix: "pane"),
       defaultTerminalCWD: "/workspace"
     )
-    let placeholder = store.reservePlaceholderPaneIdentity()
-    expectEqual(
-      store.applyBonsplitLayoutSnapshot(
-        oneSlotStackSnapshot(secondPaneID: placeholder.paneContent.id),
-        appendingPaneContent: placeholder.paneContent
-      ),
-      .applied("tab-1")
-    )
+    expectEqual(store.createLocalTerminalPane(), .created("pane-2"))
     expectEqual(store.focusPaneContent("pane-2", in: "tab-1"), .focused("pane-2"))
 
     expectEqual(

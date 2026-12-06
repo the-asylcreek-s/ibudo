@@ -51,38 +51,7 @@ extension WorkspaceTabStoreSwiftPMTests {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
 
     _ = store.createTab()
-    let secondTabPlaceholder = store.reservePlaceholderPaneIdentity()
-    _ = store.applyBonsplitLayoutSnapshot(
-      WorkspaceTabLayoutState(
-        root: .split(
-          SerializedSplitLayoutBranch(
-            id: "split-1",
-            axis: .horizontal,
-            ratio: 0.5,
-            first: .leaf(slotID: "slot-2"),
-            second: .leaf(slotID: secondTabPlaceholder.slotID)
-          )
-        ),
-        selectedSlotID: secondTabPlaceholder.slotID,
-        slotRecords: [
-          PaneSlotRecord(
-            id: "slot-2",
-            contentIDs: ["pane-2"],
-            selectedContentID: "pane-2",
-            createdAt: Date(timeIntervalSince1970: 1),
-            updatedAt: Date(timeIntervalSince1970: 1)
-          ),
-          PaneSlotRecord(
-            id: secondTabPlaceholder.slotID,
-            contentIDs: [secondTabPlaceholder.paneContent.id],
-            selectedContentID: secondTabPlaceholder.paneContent.id,
-            createdAt: Date(timeIntervalSince1970: 2),
-            updatedAt: Date(timeIntervalSince1970: 2)
-          ),
-        ]
-      ),
-      appendingPaneContent: secondTabPlaceholder.paneContent
-    )
+    _ = store.createLocalTerminalPane()
     _ = store.selectTab("tab-1")
     let firstTabPlaceholder = store.reservePlaceholderPaneIdentity()
 

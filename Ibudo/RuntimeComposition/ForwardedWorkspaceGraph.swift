@@ -545,25 +545,12 @@ final class ForwardedWorkspaceGraph {
     let tabID = tab.id
     let surface = BonsplitWorkspaceTabSurface(
       workspaceTabID: tabID, layoutState: tab.layoutState, paneContents: tab.paneContents,
-      reservePane: {
-        store.reservePlaceholderPaneIdentity(
-          for: tabID, inheritingFrom: $0)
-      },
-      applySnapshot: { [weak self] snapshot, pane in
+      applySnapshot: { [weak self] snapshot in
         guard let self, sessionPersistenceCoordinator.acceptsStructuralActions else {
           return .rejected(Self.offlineAction.diagnosticCode)
         }
-        guard pane == nil || pane?.kind == .terminal || pane?.kind == .browser
-          || (pane?.kind == .diff && git != nil)
-          || (pane?.kind == .sshTerminal && terminalBootstrap.managedSSHRuntime != nil)
-           || (pane?.kind == .filePreview && files.supports(ForwardedFilesRuntime.previewMethods))
-        else {
-          return .rejected(Self.unsupportedAction.diagnosticCode)
-        }
-        let result = store.applyBonsplitLayoutSnapshot(
-          snapshot, to: tabID, appendingPaneContent: pane)
+        let result = store.applyBonsplitLayoutSnapshot(snapshot, to: tabID)
         if case .applied = result {
-          if let pane, pane.kind == .terminal { terminalBootstrap.prepare(pane, in: tabID) }
           retryPendingTerminalNotifications()
           sessionPersistenceCoordinator.markViewStateDirty()
         }

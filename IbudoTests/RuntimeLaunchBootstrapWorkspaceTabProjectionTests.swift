@@ -327,7 +327,7 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
 
-    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+    XCTAssertNotNil(store.splitTestPane(from: "pane-1", surface: surface))
     focusChangeCount = 0
     XCTAssertEqual(surface.performFocus(paneContentID: "pane-1"), .succeeded)
 
@@ -355,7 +355,7 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
 
-    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+    XCTAssertNotNil(runtime.workspaceTabStore.splitTestPane(from: "pane-1", surface: surface))
     projectionInvalidationCount = 0
     XCTAssertEqual(surface.performFocus(paneContentID: "pane-1"), .succeeded)
 
@@ -364,10 +364,11 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
 
   func testBonsplitSurfaceCreationAppliesCurrentPaneKeyboardOwner() throws {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
-    let placeholder = store.reservePlaceholderPaneIdentity()
+    guard case .created(let secondPaneID) = store.createLocalTerminalPane() else {
+      return XCTFail("Expected second pane")
+    }
     _ = store.applyBonsplitLayoutSnapshot(
-      RuntimeLaunchBootstrapTests.twoPaneSnapshot(secondPaneID: placeholder.paneContent.id),
-      appendingPaneContent: placeholder.paneContent
+      RuntimeLaunchBootstrapTests.twoPaneSnapshot(secondPaneID: secondPaneID)
     )
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: store,
@@ -381,10 +382,11 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
 
   func testBonsplitSurfaceCreationDoesNotInferSelectedPaneAsKeyboardOwner() throws {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
-    let placeholder = store.reservePlaceholderPaneIdentity()
+    guard case .created(let secondPaneID) = store.createLocalTerminalPane() else {
+      return XCTFail("Expected second pane")
+    }
     _ = store.applyBonsplitLayoutSnapshot(
-      RuntimeLaunchBootstrapTests.twoPaneSnapshot(secondPaneID: placeholder.paneContent.id),
-      appendingPaneContent: placeholder.paneContent
+      RuntimeLaunchBootstrapTests.twoPaneSnapshot(secondPaneID: secondPaneID)
     )
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: store,

@@ -291,7 +291,7 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
     let source = try XCTUnwrap(restoredIDs.first)
 
-    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: source), .succeeded)
+    XCTAssertNotNil(runtime.workspaceTabStore.splitTestPane(from: source, surface: surface))
 
     let paneIDs = Set(try XCTUnwrap(runtime.workspaceTabStore.selectedTab).paneContents.map(\.id))
     let addedIDs = paneIDs.subtracting(restoredIDs)

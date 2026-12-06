@@ -670,7 +670,10 @@ extension RuntimeLaunchBootstrapTests {
       )
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
-    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+    XCTAssertNotNil(
+      runtime.workspaceTabStore.splitTestPane(
+        from: "pane-1", surface: surface,
+        prepare: { runtime.terminalRuntimeBootstrap.prepare($0, in: $1) }))
 
     adapter.emitObservedFocus("pane-2", focused: true)
 
@@ -701,7 +704,7 @@ extension RuntimeLaunchBootstrapTests {
       }
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
-    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+    XCTAssertNotNil(runtime.workspaceTabStore.splitTestPane(from: "pane-1", surface: surface))
     XCTAssertEqual(surface.performFocus(paneContentID: "pane-1"), .succeeded)
     let initialGeneration = runtime.localControlRuntimeIdentity.contextGeneration
 

@@ -698,35 +698,21 @@ extension RuntimeLaunchBootstrapBrowserTests {
     guard case .created(let destinationTabID) = runtime.workspaceTabStore.createTab() else {
       return XCTFail("Expected destination workspace tab")
     }
-    let destinationTab = try XCTUnwrap(
-      runtime.workspaceTabStore.tabs.first(where: { $0.id == destinationTabID })
-    )
-    let destinationTerminal = try XCTUnwrap(destinationTab.paneContents.first)
-    var destinationSnapshot = destinationTab.layoutState
-    let destinationSlotID = try XCTUnwrap(destinationSnapshot.slotRecords.first?.id)
-    destinationSnapshot.slotRecords[0].contentIDs = [destinationTerminal.id, browser.id]
-    destinationSnapshot.slotRecords[0].selectedContentID = browser.id
-    destinationSnapshot.selectedSlotID = destinationSlotID
-
     XCTAssertEqual(
-      runtime.workspaceTabStore.applyBonsplitLayoutSnapshot(
-        .initial(
-          slotID: sourceSlot.id,
-          paneContentID: sourceTerminal.id,
-          now: Date(timeIntervalSince1970: 1)
-        ),
-        to: sourceTabID
-      ),
-      .applied(sourceTabID)
+      runtime.workspaceTabStore.closePaneContent(browser.id, in: sourceTabID),
+      .closed(closedPaneContentID: browser.id, selectedPaneContentID: sourceTerminal.id)
     )
+    guard case .created(let placeholderID) = runtime.workspaceTabStore.createLocalTerminalPane(
+      in: destinationTabID)
+    else {
+      return XCTFail("Expected destination pane")
+    }
     XCTAssertEqual(
-      runtime.workspaceTabStore.applyBonsplitLayoutSnapshot(
-        destinationSnapshot,
-        to: destinationTabID,
-        appendingPaneContent: browser
-      ),
-      .applied(destinationTabID)
+      runtime.workspaceTabStore.replacePaneContent(
+        placeholderID, with: browser, in: destinationTabID),
+      .replaced(oldPaneContentID: placeholderID, newPaneContentID: browser.id)
     )
+    _ = sourceSlot
     XCTAssertEqual(
       runtime.workspaceStore.workspace(containingPaneContentID: browser.id)?.workspaceTabID,
       destinationTabID

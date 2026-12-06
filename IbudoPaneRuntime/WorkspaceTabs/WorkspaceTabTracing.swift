@@ -30,20 +30,6 @@ public protocol WorkspaceLifecycleRecording: AnyObject {
 }
 
 public protocol PaneLayoutLifecycleRecording: AnyObject {
-  func recordSplitRight(
-    tabID: WorkspaceTabID,
-    sourceSlotID: PaneSlotID?,
-    createdSlotID: PaneSlotID,
-    createdPaneContentID: PaneContentID,
-    splitID: String?
-  )
-  func recordSplitDown(
-    tabID: WorkspaceTabID,
-    sourceSlotID: PaneSlotID?,
-    createdSlotID: PaneSlotID,
-    createdPaneContentID: PaneContentID,
-    splitID: String?
-  )
   func recordReconcile(
     tabID: WorkspaceTabID,
     selectedSlotID: PaneSlotID?,

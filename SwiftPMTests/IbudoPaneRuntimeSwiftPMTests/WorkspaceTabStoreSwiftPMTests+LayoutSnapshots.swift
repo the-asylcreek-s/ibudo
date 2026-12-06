@@ -4,105 +4,96 @@ import Foundation
 import Testing
 
 extension WorkspaceTabStoreSwiftPMTests {
-  @Test func testApplyBonsplitLayoutSnapshotUpdatesSelectedTabAndAppendsPaneContent() {
+  @Test func testApplyBonsplitLayoutSnapshotRejectsContentMismatchAndAllowsRatioChange() {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
-    let placeholder = store.reservePlaceholderPaneIdentity()
-    let snapshot = WorkspaceTabLayoutState(
+    guard case .created(let secondPaneID) = store.createLocalTerminalPane() else {
+      Issue.record("Expected second pane")
+      return
+    }
+    let splitSnapshot = twoPaneSnapshot(selectedSlotID: "slot-1", secondPaneID: secondPaneID)
+    expectEqual(store.applyBonsplitLayoutSnapshot(splitSnapshot), .applied("tab-1"))
+    let beforeTab = store.selectedTab!
+
+    let fewerSnapshot = WorkspaceTabLayoutState.initial(
+      slotID: "slot-1",
+      paneContentID: "pane-1",
+      now: Date(timeIntervalSince1970: 3)
+    )
+    expectEqual(
+      store.applyBonsplitLayoutSnapshot(fewerSnapshot, now: Date(timeIntervalSince1970: 4)),
+      .rejected("layout_content_mismatch")
+    )
+    expectEqual(store.selectedTab, beforeTab)
+
+    let moreSnapshot = WorkspaceTabLayoutState(
+      root: splitSnapshot.root,
+      selectedSlotID: "slot-1",
+      slotRecords: [
+        PaneSlotRecord(
+          id: "slot-1",
+          contentIDs: ["pane-1", "pane-extra"],
+          selectedContentID: "pane-1",
+          createdAt: Date(timeIntervalSince1970: 1),
+          updatedAt: Date(timeIntervalSince1970: 4)
+        ),
+        PaneSlotRecord(
+          id: "slot-2",
+          contentIDs: [secondPaneID],
+          selectedContentID: secondPaneID,
+          createdAt: Date(timeIntervalSince1970: 2),
+          updatedAt: Date(timeIntervalSince1970: 4)
+        ),
+      ]
+    )
+    expectEqual(
+      store.applyBonsplitLayoutSnapshot(moreSnapshot, now: Date(timeIntervalSince1970: 5)),
+      .rejected("layout_content_mismatch")
+    )
+    expectEqual(store.selectedTab, beforeTab)
+
+    let ratioSnapshot = WorkspaceTabLayoutState(
       root: .split(
         SerializedSplitLayoutBranch(
           id: "split-1",
           axis: .horizontal,
-          ratio: 0.5,
+          ratio: 0.35,
           first: .leaf(slotID: "slot-1"),
           second: .leaf(slotID: "slot-2")
         )
       ),
-      selectedSlotID: "slot-2",
-      slotRecords: [
-        PaneSlotRecord(
-          id: "slot-1",
-          contentIDs: ["pane-1"],
-          selectedContentID: "pane-1",
-          createdAt: Date(timeIntervalSince1970: 1),
-          updatedAt: Date(timeIntervalSince1970: 1)
-        ),
-        PaneSlotRecord(
-          id: "slot-2",
-          contentIDs: ["pane-2"],
-          selectedContentID: "pane-2",
-          createdAt: Date(timeIntervalSince1970: 2),
-          updatedAt: Date(timeIntervalSince1970: 2)
-        ),
-      ]
+      selectedSlotID: "slot-1",
+      slotRecords: splitSnapshot.slotRecords
     )
-
-    let result = store.applyBonsplitLayoutSnapshot(
-      snapshot,
-      appendingPaneContent: placeholder.paneContent,
-      now: Date(timeIntervalSince1970: 3)
+    expectEqual(
+      store.applyBonsplitLayoutSnapshot(ratioSnapshot, now: Date(timeIntervalSince1970: 6)),
+      .applied("tab-1")
     )
-
-    expectEqual(result, .applied(store.selectedTabID))
-    expectEqual(store.selectedTab?.layoutState, snapshot)
-    expectEqual(store.selectedTab?.paneContents.map(\.id), ["pane-1", "pane-2"])
-    expectEqual(store.selectedTab?.updatedAt, Date(timeIntervalSince1970: 3))
+    expectEqual(store.selectedTab?.layoutState, ratioSnapshot)
+    expectEqual(store.selectedTab?.paneContents.map(\.id), ["pane-1", secondPaneID])
   }
 
   @Test func testApplyBonsplitLayoutSnapshotAdoptsSnapshotSelectedPaneFocus() {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
-    let placeholder = store.reservePlaceholderPaneIdentity()
+    guard case .created(let secondPaneID) = store.createLocalTerminalPane() else {
+      Issue.record("Expected second pane")
+      return
+    }
+    _ = store.focusPaneContent("pane-1", in: "tab-1")
 
     let result = store.applyBonsplitLayoutSnapshot(
-      twoPaneSnapshot(selectedSlotID: placeholder.slotID, secondPaneID: placeholder.paneContent.id),
-      appendingPaneContent: placeholder.paneContent,
+      twoPaneSnapshot(selectedSlotID: "slot-2", secondPaneID: secondPaneID),
       now: Date(timeIntervalSince1970: 3)
     )
 
     expectEqual(result, .applied("tab-1"))
-    expectEqual(store.selectedTab?.focusState.selectedPaneContentID, placeholder.paneContent.id)
+    expectEqual(store.selectedTab?.focusState.selectedPaneContentID, secondPaneID)
     expectEqual(
-      store.selectedTab?.focusState.focusHistory, [placeholder.paneContent.id, "pane-1"])
+      store.selectedTab?.focusState.focusHistory, [secondPaneID, "pane-1"])
     expectEqual(
-      store.selectedTab?.focusState.lastFocusedTerminalLikePaneContentID, placeholder.paneContent.id
+      store.selectedTab?.focusState.lastFocusedTerminalLikePaneContentID, secondPaneID
     )
     assertSelectedLayoutFocus(
-      store.selectedTab, paneID: placeholder.paneContent.id, slotID: placeholder.slotID)
-  }
-
-  @Test func testApplyBonsplitLayoutSnapshotPrunesContentAbsentFromAcceptedSnapshot() {
-    let recorder = RecordingPaneContentLifecycleRecorder()
-    let store = WorkspaceTabStore(
-      idGenerator: .deterministic(prefix: "tab"),
-      paneLifecycleRecorder: recorder
-    )
-    let placeholder = store.reservePlaceholderPaneIdentity()
-    _ = store.applyBonsplitLayoutSnapshot(
-      twoPaneSnapshot(selectedSlotID: placeholder.slotID, secondPaneID: placeholder.paneContent.id),
-      appendingPaneContent: placeholder.paneContent,
-      now: Date(timeIntervalSince1970: 4)
-    )
-
-    let shrinkResult = store.applyBonsplitLayoutSnapshot(
-      .initial(
-        slotID: "slot-1",
-        paneContentID: "pane-1",
-        now: Date(timeIntervalSince1970: 4)
-      ),
-      now: Date(timeIntervalSince1970: 5)
-    )
-
-    expectEqual(shrinkResult, .applied("tab-1"))
-    expectEqual(store.selectedTab?.paneContents.map(\.id), ["pane-1"])
-    expectEqual(store.selectedTab?.layoutState.slotRecords.flatMap(\.contentIDs), ["pane-1"])
-    expectEqual(store.selectedTab?.focusState.selectedPaneContentID, "pane-1")
-    expectEqual(store.selectedTab?.focusState.focusHistory, ["pane-1"])
-    expectEqual(
-      recorder.events,
-      [
-        .focused("pane-2", Date(timeIntervalSince1970: 4)),
-        .focused("pane-1", Date(timeIntervalSince1970: 5)),
-      ]
-    )
+      store.selectedTab, paneID: secondPaneID, slotID: "slot-2")
   }
 
   @Test func testApplyBonsplitLayoutSnapshotRecordsFocusWhenSnapshotChangesFocus() {
@@ -111,11 +102,15 @@ extension WorkspaceTabStoreSwiftPMTests {
       idGenerator: .deterministic(prefix: "tab"),
       paneLifecycleRecorder: recorder
     )
-    let placeholder = store.reservePlaceholderPaneIdentity()
+    guard case .created(let secondPaneID) = store.createLocalTerminalPane() else {
+      Issue.record("Expected second pane")
+      return
+    }
+    _ = store.focusPaneContent("pane-1", in: "tab-1")
+    recorder.reset()
 
     _ = store.applyBonsplitLayoutSnapshot(
-      twoPaneSnapshot(selectedSlotID: placeholder.slotID, secondPaneID: placeholder.paneContent.id),
-      appendingPaneContent: placeholder.paneContent,
+      twoPaneSnapshot(selectedSlotID: "slot-2", secondPaneID: secondPaneID),
       now: Date(timeIntervalSince1970: 3)
     )
 
@@ -205,42 +200,21 @@ extension WorkspaceTabStoreSwiftPMTests {
       idGenerator: .deterministic(prefix: "tab"),
       now: Date(timeIntervalSince1970: 1)
     )
-    let placeholder = store.reservePlaceholderPaneIdentity()
+    guard case .created(let secondPaneID) = store.createLocalTerminalPane() else {
+      Issue.record("Expected second pane")
+      return
+    }
+    _ = store.focusPaneContent("pane-1", in: "tab-1")
     _ = store.applyBonsplitLayoutSnapshot(
       twoPaneSnapshotWithoutSelectedContent(
-        selectedSlotID: placeholder.slotID,
-        secondPaneID: placeholder.paneContent.id
+        selectedSlotID: "slot-2",
+        secondPaneID: secondPaneID
       ),
-      appendingPaneContent: placeholder.paneContent,
       now: Date(timeIntervalSince1970: 2)
     )
 
     expectEqual(store.selectedTab?.focusState.selectedPaneContentID, "pane-1")
     assertSelectedLayoutFocus(store.selectedTab, paneID: "pane-1", slotID: "slot-1")
     expectEqual(store.selectedTab?.updatedAt, Date(timeIntervalSince1970: 2))
-  }
-
-  @Test func testSnapshotPruneMaximizedPaneClearsMaximizedState() {
-    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
-    let placeholder = store.reservePlaceholderPaneIdentity()
-    _ = store.applyBonsplitLayoutSnapshot(
-      twoPaneSnapshot(selectedSlotID: placeholder.slotID, secondPaneID: placeholder.paneContent.id),
-      appendingPaneContent: placeholder.paneContent
-    )
-
-    expectEqual(store.toggleMaximizedPane("pane-2", in: "tab-1"), .maximized("pane-2"))
-    expectEqual(store.selectedTab?.maximizedPaneContentID, "pane-2")
-
-    let result = store.applyBonsplitLayoutSnapshot(
-      .initial(
-        slotID: "slot-1",
-        paneContentID: "pane-1",
-        now: Date(timeIntervalSince1970: 3)
-      )
-    )
-
-    expectEqual(result, .applied("tab-1"))
-    #expect(store.selectedTab?.maximizedPaneContentID == nil)
-    expectEqual(store.selectedTab?.paneContents.map(\.id), ["pane-1"])
   }
 }

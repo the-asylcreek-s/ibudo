@@ -156,87 +156,12 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
     XCTAssertNil(surface.placeholderItem(for: TabID()))
   }
 
-  func testSplitRightCreatesTwoIbudoPaneSlotsAndHorizontalSnapshot() {
-    let harness = BonsplitSurfaceHarness()
-    let surface = harness.makeSurface()
-
-    surface.splitRight(from: surface.controller.focusedPaneId!)
-
-    XCTAssertEqual(surface.ibudoPaneCount, 2)
-    XCTAssertEqual(harness.appliedSnapshots.last?.slotRecords.map(\.id), ["slot-1", "slot-2"])
-    XCTAssertEqual(
-      harness.appliedSnapshots.last?.slotRecords.flatMap(\.contentIDs), ["pane-1", "pane-2"])
-
-    guard case .split(let branch) = harness.appliedSnapshots.last?.root else {
-      return XCTFail("Expected split root")
-    }
-    XCTAssertEqual(branch.axis, .horizontal)
-    XCTAssertEqual(branch.ratio, 0.5, accuracy: 0.001)
-    XCTAssertEqual(branch.first.leafSlotID, "slot-1")
-    XCTAssertEqual(branch.second.leafSlotID, "slot-2")
-  }
-
-  func testSplitRightFocusesCreatedPaneContent() {
-    let harness = BonsplitSurfaceHarness()
-    let surface = harness.makeSurface()
-
-    surface.splitRight(from: surface.controller.focusedPaneId!)
-
-    XCTAssertEqual(harness.focusedPaneContentIDs.last, "pane-2")
-  }
-
-  func testSplitPreservesExistingSlotCreationTimestamp() {
-    let harness = BonsplitSurfaceHarness()
-    let surface = harness.makeSurface()
-
-    surface.splitRight(from: surface.controller.focusedPaneId!)
-
-    XCTAssertEqual(
-      harness.appliedSnapshots.last?.slotRecords.first { $0.id == "slot-1" }?.createdAt,
-      Date(timeIntervalSince1970: 1)
-    )
-    XCTAssertNotEqual(
-      harness.appliedSnapshots.last?.slotRecords.first { $0.id == "slot-2" }?.createdAt,
-      Date(timeIntervalSince1970: 0)
-    )
-  }
-
-  func testSplitDownCreatesVerticalBranch() {
-    let harness = BonsplitSurfaceHarness()
-    let surface = harness.makeSurface()
-
-    surface.splitDown(from: surface.controller.focusedPaneId!)
-
-    guard case .split(let branch) = harness.appliedSnapshots.last?.root else {
-      return XCTFail("Expected split root")
-    }
-    XCTAssertEqual(branch.axis, .vertical)
-    XCTAssertEqual(branch.ratio, 0.5, accuracy: 0.001)
-    XCTAssertEqual(branch.first.leafSlotID, "slot-1")
-    XCTAssertEqual(branch.second.leafSlotID, "slot-2")
-  }
-
-  func testNestedSplitPreservesExistingContentIDs() {
-    let harness = BonsplitSurfaceHarness()
-    let surface = harness.makeSurface()
-
-    surface.splitRight(from: surface.controller.focusedPaneId!)
-    let originalTabIDs = Set(harness.appliedSnapshots.last?.slotRecords.flatMap(\.contentIDs) ?? [])
-    surface.splitDown(from: surface.controller.focusedPaneId!)
-
-    let contentIDs = Set(harness.appliedSnapshots.last?.slotRecords.flatMap(\.contentIDs) ?? [])
-    XCTAssertTrue(contentIDs.isSuperset(of: originalTabIDs))
-    XCTAssertEqual(
-      harness.appliedSnapshots.last?.slotRecords.map(\.id), ["slot-1", "slot-2", "slot-3"])
-  }
-
   func testNestedDividerResizeClampsAndPreservesIbudoIDs() {
     let harness = BonsplitSurfaceHarness()
     let surface = harness.makeSurface()
     surface.controller.setContainerFrame(CGRect(x: 0, y: 0, width: 900, height: 600))
 
-    surface.splitRight(from: surface.controller.focusedPaneId!)
-    surface.splitDown(from: surface.controller.focusedPaneId!)
+    harness.installNestedSplit(on: surface)
     surface.reconcile()
 
     guard
@@ -269,25 +194,25 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
     XCTAssertNotEqual(afterResize.lastGeometrySnapshot?.frames, framesBeforeResize)
   }
 
-  func testFocusReconcileSetsSelectedSlotToFocusedBonsplitPane() {
+  func testFocusReconcileSetsSelectedSlotToFocusedBonsplitPane() throws {
     let harness = BonsplitSurfaceHarness()
     let surface = harness.makeSurface()
 
-    let firstPane = surface.controller.focusedPaneId!
-    surface.splitRight(from: firstPane)
+    harness.installSplit(on: surface)
+    let firstPane = try XCTUnwrap(surface.paneID(for: "pane-1"))
     surface.controller.focusPane(firstPane)
     surface.reconcile()
 
     XCTAssertEqual(harness.appliedSnapshots.last?.selectedSlotID, "slot-1")
   }
 
-  func testBonsplitFocusCallbackFocusesSelectedPaneContent() {
+  func testBonsplitFocusCallbackFocusesSelectedPaneContent() throws {
     let recorder = ActionDispatchRecorder()
     let harness = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch)
     let surface = harness.makeSurface()
 
-    let firstPane = surface.controller.focusedPaneId!
-    surface.splitRight(from: firstPane)
+    harness.installSplit(on: surface)
+    let firstPane = try XCTUnwrap(surface.paneID(for: "pane-1"))
     let focusedCountBefore = harness.focusedPaneContentIDs.count
     let requestCountBefore = recorder.requests.count
     surface.controller.focusPane(firstPane)
@@ -300,13 +225,13 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
     XCTAssertEqual(harness.focusedPaneContentIDs.count, focusedCountBefore)
   }
 
-  func testBonsplitPaneCloseRequestsTheCloseActionAndChangesNothingLocally() {
+  func testBonsplitPaneCloseRequestsTheCloseActionAndChangesNothingLocally() throws {
     let recorder = ActionDispatchRecorder()
     let harness = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch)
     let surface = harness.makeSurface()
 
-    surface.splitRight(from: surface.controller.focusedPaneId!)
-    let closingPane = surface.controller.focusedPaneId!
+    harness.installSplit(on: surface)
+    let closingPane = try XCTUnwrap(surface.paneID(for: "pane-2"))
 
     XCTAssertFalse(surface.controller.closePane(closingPane))
 
@@ -316,15 +241,13 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
     XCTAssertEqual(surface.mappedTabCount, 2)
   }
 
-  func testBonsplitTabCloseRequestsTheCloseActionAndChangesNothingLocally() {
+  func testBonsplitTabCloseRequestsTheCloseActionAndChangesNothingLocally() throws {
     let recorder = ActionDispatchRecorder()
     let harness = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch)
     let surface = harness.makeSurface()
 
-    surface.splitRight(from: surface.controller.focusedPaneId!)
-    let closingTab = surface.controller.allTabIds.first {
-      surface.placeholderItem(for: $0)?.id == "pane-2"
-    }!
+    harness.installSplit(on: surface)
+    let closingTab = try XCTUnwrap(surface.tabID(for: "pane-2"))
 
     XCTAssertFalse(surface.controller.closeTab(closingTab))
 
@@ -334,58 +257,20 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
     XCTAssertEqual(surface.mappedTabCount, 2)
   }
 
-  func testRecordsSplitAndValidationFailureCallbacks() {
+  func testRecordsReconcileAndValidationFailureCallbacks() {
     let harness = BonsplitSurfaceHarness()
     let recorder = RecordingPaneLayoutLifecycleRecorder()
     let surface = harness.makeSurface(layoutLifecycleRecorder: recorder)
-    let now = Date(timeIntervalSince1970: 1)
-    surface.programmaticSplitSuppressionNow = { now }
     harness.applyResult = .rejected("invalid_layout")
 
-    surface.splitRight(from: surface.controller.focusedPaneId!)
-    surface.splitTabBar(surface.controller, didChangeGeometry: surface.controller.layoutSnapshot())
+    _ = surface.reconcile()
 
     XCTAssertEqual(
       recorder.events,
       [
-        "split_right:slot-1:slot-2:pane-2:split",
-        "reconcile:slot-2:2",
-        "validation_failed:slot-2:2:invalid_layout",
+        "reconcile:slot-1:1",
+        "validation_failed:slot-1:1:invalid_layout",
       ])
-  }
-
-  func testRejectedSplitRollsBackSurfaceToAcceptedLayout() {
-    let harness = BonsplitSurfaceHarness()
-    let surface = harness.makeSurface()
-    harness.applyResult = .rejected("invalid_layout")
-
-    surface.splitRight(from: surface.controller.focusedPaneId!)
-
-    XCTAssertEqual(surface.ibudoPaneCount, 1)
-    XCTAssertEqual(surface.mappedTabCount, 1)
-    XCTAssertEqual(surface.controller.allPaneIds.count, 1)
-    XCTAssertEqual(surface.controller.allTabIds.count, 1)
-
-    harness.applyResult = .applied("tab-1")
-    surface.reconcile()
-
-    XCTAssertEqual(harness.appliedSnapshots.last?.slotRecords.map(\.id), ["slot-1"])
-    XCTAssertEqual(harness.appliedSnapshots.last?.slotRecords.flatMap(\.contentIDs), ["pane-1"])
-    XCTAssertEqual(harness.appliedSnapshots.last?.root.leafSlotID, "slot-1")
-  }
-
-  func testTabNotFoundSplitRollsBackSurfaceToAcceptedLayout() {
-    let harness = BonsplitSurfaceHarness()
-    let surface = harness.makeSurface()
-    harness.applyResult = .tabNotFound("tab-missing")
-
-    surface.splitRight(from: surface.controller.focusedPaneId!)
-
-    XCTAssertEqual(surface.ibudoPaneCount, 1)
-    XCTAssertEqual(surface.mappedTabCount, 1)
-    XCTAssertEqual(surface.controller.allPaneIds.count, 1)
-    XCTAssertEqual(surface.controller.allTabIds.count, 1)
-    XCTAssertEqual(harness.focusedPaneContentIDs, [])
   }
 
   func testStaleFocusCallbackRecordsIgnoredFocusFailure() {
@@ -400,10 +285,10 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
 
   func testSnapshotConversionKeepsDuplicatePaneTitlesMappedToDistinctContent() {
     let harness = BonsplitSurfaceHarness()
-    harness.reservedTitleOverride = "Terminal"
     let surface = harness.makeSurface(initialTitleOverride: "Terminal")
 
-    surface.splitRight(from: surface.controller.focusedPaneId!)
+    harness.installSplit(on: surface, titleOverride: "Terminal")
+    _ = surface.reconcile()
 
     XCTAssertEqual(
       surface.controller.allTabIds.compactMap(surface.placeholderItem(for:)).map(\.title),
@@ -418,18 +303,6 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
         ["pane-1"],
         ["pane-2"],
       ])
-  }
-
-  func testSplitRightOperationCreatesAndFocusesNewPane() {
-    let harness = BonsplitSurfaceHarness()
-    let surface = harness.makeSurface()
-
-    let result = surface.performSplitRight(targetPaneContentID: "pane-1")
-
-    XCTAssertEqual(result, .succeeded)
-    XCTAssertEqual(surface.ibudoPaneCount, 2)
-    XCTAssertEqual(surface.mappedTabCount, 2)
-    XCTAssertEqual(harness.focusedPaneContentIDs.last, "pane-2")
   }
 
   func testFocusInSlotSelectsSecondVisibleTab() throws {
@@ -509,7 +382,7 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
     let singleResult = surface.performToggleMaximize(paneContentID: "pane-1")
     XCTAssertEqual(singleResult, .unavailable("single_pane_zoom_unavailable"))
 
-    _ = surface.performSplitRight(targetPaneContentID: "pane-1")
+    harness.installSplit(on: surface)
 
     let splitResult = surface.performToggleMaximize(paneContentID: "pane-1")
     XCTAssertEqual(splitResult, .succeeded)
@@ -517,38 +390,6 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
   }
   private final class RecordingPaneLayoutLifecycleRecorder: PaneLayoutLifecycleRecording {
     private(set) var events: [String] = []
-
-    func recordSplitRight(
-      tabID: WorkspaceTabID,
-      sourceSlotID: PaneSlotID?,
-      createdSlotID: PaneSlotID,
-      createdPaneContentID: PaneContentID,
-      splitID: String?
-    ) {
-      let splitLabel = splitID == nil ? "nil" : "split"
-      events.append(
-        "split_right:\(sourceSlotID?.rawValue ?? "nil")"
-          + ":\(createdSlotID.rawValue)"
-          + ":\(createdPaneContentID.rawValue)"
-          + ":\(splitLabel)"
-      )
-    }
-
-    func recordSplitDown(
-      tabID: WorkspaceTabID,
-      sourceSlotID: PaneSlotID?,
-      createdSlotID: PaneSlotID,
-      createdPaneContentID: PaneContentID,
-      splitID: String?
-    ) {
-      let splitLabel = splitID == nil ? "nil" : "split"
-      events.append(
-        "split_down:\(sourceSlotID?.rawValue ?? "nil")"
-          + ":\(createdSlotID.rawValue)"
-          + ":\(createdPaneContentID.rawValue)"
-          + ":\(splitLabel)"
-      )
-    }
 
     func recordReconcile(tabID: WorkspaceTabID, selectedSlotID: PaneSlotID?, slotCount: Int) {
       events.append("reconcile:\(selectedSlotID?.rawValue ?? "nil"):\(slotCount)")

@@ -288,6 +288,11 @@ extension WorkspaceTabStoreSwiftPMTests {
     private(set) var events: [PaneLifecycleEvent] = []
     private(set) var contexts: [PaneContentLifecycleContext] = []
 
+    func reset() {
+      events.removeAll()
+      contexts.removeAll()
+    }
+
     func recordMount(paneID: PaneContentID, context: PaneContentLifecycleContext, at date: Date) {
       contexts.append(context)
       events.append(.mounted(paneID, date))

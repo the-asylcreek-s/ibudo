@@ -299,7 +299,7 @@ final class PaneArrangementTests: XCTestCase {
     guard case .split(var branch) = layout.root else { return XCTFail("Expected a split") }
     branch.ratio = 0.8
     layout.root = .split(branch)
-    _ = peer.selectedTabStore.applyBonsplitLayoutSnapshot(layout, to: "tab-a", appendingPaneContent: nil)
+    _ = peer.selectedTabStore.applyBonsplitLayoutSnapshot(layout, to: "tab-a")
 
     surface.controller.setDividerPosition(0.3, forSplit: split, fromExternal: true)
     harness.send(harness.batch(2, "peer1", from: base, to: try harness.rows(of: peer)))
@@ -461,8 +461,7 @@ final class PaneArrangementTests: XCTestCase {
         )
       ]
     )
-    _ = peer.selectedTabStore.applyBonsplitLayoutSnapshot(
-      stacked, to: "tab-a", appendingPaneContent: nil)
+    _ = peer.selectedTabStore.applyBonsplitLayoutSnapshot(stacked, to: "tab-a")
     harness.send(harness.batch(2, "peer1", from: base, to: try harness.rows(of: peer)))
     try await harness.waitForSequence(2)
     _ = try XCTUnwrap(harness.projection.bonsplitSurface(for: "tab-a"))

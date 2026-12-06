@@ -96,20 +96,20 @@ struct WorkspaceTabStoreFilePreviewSwiftPMTests {
       defaultTerminalCWD: "/workspace"
     )
     let helpers = WorkspaceTabStoreSwiftPMTests()
-    let firstSlotPane = store.reservePlaceholderPaneIdentity()
-    _ = store.applyBonsplitLayoutSnapshot(
-      helpers.oneSlotStackSnapshot(secondPaneID: firstSlotPane.paneContent.id),
-      appendingPaneContent: firstSlotPane.paneContent
-    )
-    let secondSlotPane = store.reservePlaceholderPaneIdentity()
+    guard case .created(let firstSlotPaneID) = store.createLocalTerminalPane(),
+      case .created(let secondSlotPaneID) = store.createLocalTerminalPane()
+    else {
+      Issue.record("Expected terminal panes")
+      return
+    }
+    let secondSlotID: PaneSlotID = "slot-2"
     _ = store.applyBonsplitLayoutSnapshot(
       helpers.twoSlotStackSnapshot(
-        selectedSlotID: secondSlotPane.slotID,
-        firstSlotSecondPaneID: firstSlotPane.paneContent.id,
-        secondSlotID: secondSlotPane.slotID,
-        secondSlotPaneID: secondSlotPane.paneContent.id
-      ),
-      appendingPaneContent: secondSlotPane.paneContent
+        selectedSlotID: secondSlotID,
+        firstSlotSecondPaneID: firstSlotPaneID,
+        secondSlotID: secondSlotID,
+        secondSlotPaneID: secondSlotPaneID
+      )
     )
 
     let result = store.createOrFocusLocalFilePreviewPane(
@@ -122,11 +122,11 @@ struct WorkspaceTabStoreFilePreviewSwiftPMTests {
       return
     }
     let selectedSlot = try #require(
-      store.selectedTab?.layoutState.slotRecords.first { $0.id == secondSlotPane.slotID }
+      store.selectedTab?.layoutState.slotRecords.first { $0.id == secondSlotID }
     )
-    #expect(selectedSlot.contentIDs == [secondSlotPane.paneContent.id, paneID])
+    #expect(selectedSlot.contentIDs == [secondSlotPaneID, paneID])
     #expect(selectedSlot.selectedContentID == paneID)
-    #expect(store.selectedTab?.layoutState.selectedSlotID == secondSlotPane.slotID)
+    #expect(store.selectedTab?.layoutState.selectedSlotID == secondSlotID)
     #expect(store.selectedTab?.focusState.selectedPaneContentID == paneID)
   }
 

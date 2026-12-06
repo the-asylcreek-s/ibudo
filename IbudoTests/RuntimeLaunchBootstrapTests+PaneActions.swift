@@ -291,7 +291,7 @@ extension RuntimeLaunchBootstrapTests {
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
     )
     let tabOneSurface = try XCTUnwrap(projection.selectedBonsplitSurface())
-    _ = tabOneSurface.performSplitRight(targetPaneContentID: "pane-1")
+    _ = runtime.workspaceTabStore.splitTestPane(from: "pane-1", surface: tabOneSurface)
 
     _ = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
@@ -358,7 +358,7 @@ extension RuntimeLaunchBootstrapTests {
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
     )
     let tabOneSurface = try XCTUnwrap(projection.selectedBonsplitSurface())
-    _ = tabOneSurface.performSplitRight(targetPaneContentID: "pane-1")
+    _ = runtime.workspaceTabStore.splitTestPane(from: "pane-1", surface: tabOneSurface)
 
     _ = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
@@ -394,7 +394,7 @@ extension RuntimeLaunchBootstrapTests {
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
     )
     let tabOneSurface = try XCTUnwrap(projection.selectedBonsplitSurface())
-    _ = tabOneSurface.performSplitRight(targetPaneContentID: "pane-1")
+    _ = runtime.workspaceTabStore.splitTestPane(from: "pane-1", surface: tabOneSurface)
 
     let request = ActionRequest(
       id: "pane.close",
@@ -433,7 +433,7 @@ extension RuntimeLaunchBootstrapTests {
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
     )
     let tabOneSurface = try XCTUnwrap(projection.selectedBonsplitSurface())
-    _ = tabOneSurface.performSplitRight(targetPaneContentID: "pane-1")
+    _ = runtime.workspaceTabStore.splitTestPane(from: "pane-1", surface: tabOneSurface)
 
     let request = ActionRequest(
       id: "pane.close",

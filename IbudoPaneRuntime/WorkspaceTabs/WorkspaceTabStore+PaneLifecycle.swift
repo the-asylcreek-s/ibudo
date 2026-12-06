@@ -6,7 +6,6 @@ extension WorkspaceTabStore {
   public func applyBonsplitLayoutSnapshot(
     _ snapshot: WorkspaceTabLayoutState,
     to tabID: WorkspaceTabID? = nil,
-    appendingPaneContent paneContent: PaneContentRecord? = nil,
     now: Date = Date()
   ) -> ApplyBonsplitLayoutSnapshotResult {
     let targetTabID = tabID ?? selectedTabID
@@ -14,12 +13,7 @@ extension WorkspaceTabStore {
       return .tabNotFound(targetTabID)
     }
 
-    var contentIDs = Set(tabs[index].paneContents.map(\.id))
-    if let paneContent {
-      contentIDs.insert(paneContent.id)
-    }
-
-    let validationResult = snapshot.validationResult(contentIDs: contentIDs)
+    let validationResult = snapshot.validationResult()
     guard validationResult == .valid else {
       if case .invalid(let reason) = validationResult {
         return .rejected(reason)
@@ -27,14 +21,14 @@ extension WorkspaceTabStore {
       return .rejected("invalid_layout")
     }
 
-    let previousFocusedPaneID = tabs[index].focusState.selectedPaneContentID
+    let tabContentIDs = Set(tabs[index].paneContents.map(\.id))
     let visiblePaneContentIDs = Set(snapshot.slotRecords.flatMap(\.contentIDs))
-    tabs[index].layoutState = snapshot
-    if let paneContent, !tabs[index].paneContents.contains(where: { $0.id == paneContent.id }) {
-      tabs[index].paneContents.append(paneContent)
+    guard visiblePaneContentIDs == tabContentIDs else {
+      return .rejected("layout_content_mismatch")
     }
-    tabs[index].paneContents.removeAll { !visiblePaneContentIDs.contains($0.id) }
-    invalidateMissingMaximizedPane(in: &tabs[index], validPaneContentIDs: visiblePaneContentIDs)
+
+    let previousFocusedPaneID = tabs[index].focusState.selectedPaneContentID
+    tabs[index].layoutState = snapshot
     if let selectedPaneID = snapshot.selectedPaneContentID {
       _ = PaneFocusReducer.focus(
         selectedPaneID,
@@ -60,6 +54,29 @@ extension WorkspaceTabStore {
       at: now
     )
     return .applied(targetTabID)
+  }
+
+  internal func appendPaneContent(
+    _ paneContent: PaneContentRecord,
+    applying snapshot: WorkspaceTabLayoutState,
+    to tabID: WorkspaceTabID,
+    now: Date
+  ) -> ApplyBonsplitLayoutSnapshotResult {
+    guard let index = tabs.firstIndex(where: { $0.id == tabID }) else {
+      return .tabNotFound(tabID)
+    }
+    let inserted = !tabs[index].paneContents.contains(where: { $0.id == paneContent.id })
+    if inserted {
+      tabs[index].paneContents.append(paneContent)
+    }
+    let result = applyBonsplitLayoutSnapshot(snapshot, to: tabID, now: now)
+    if case .applied = result {
+      return result
+    }
+    if inserted {
+      tabs[index].paneContents.removeAll { $0.id == paneContent.id }
+    }
+    return result
   }
 
   @discardableResult

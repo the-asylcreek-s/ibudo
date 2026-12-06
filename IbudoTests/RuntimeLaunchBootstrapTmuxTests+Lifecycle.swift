@@ -97,7 +97,10 @@ extension RuntimeLaunchBootstrapTmuxTests {
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
-    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: initialPaneID), .succeeded)
+    XCTAssertNotNil(
+      runtime.workspaceTabStore.splitTestPane(
+        from: initialPaneID, surface: surface,
+        prepare: { runtime.terminalRuntimeBootstrap.prepare($0, in: $1) }))
     let focusedPaneID = try XCTUnwrap(runtime.currentActionContext().commandDeliveryTargetPane?.id)
     let survivorPaneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.id != focusedPaneID }?.id

@@ -173,10 +173,32 @@ final class PaneContentRendererTests: XCTestCase {
 
   func testMultiTerminalRenderRequestsOnlyMarkKeyboardOwnerFocused() throws {
     let surface = PaneContentRendererHarness(kind: .terminal).makeSurface()
+    let now = Date(timeIntervalSince1970: 1)
+    let splitLayout = WorkspaceTabLayoutState(
+      root: .split(
+        SerializedSplitLayoutBranch(
+          id: "split-1", axis: .horizontal, ratio: 0.5,
+          first: .leaf(slotID: "slot-1"), second: .leaf(slotID: "slot-2"))),
+      selectedSlotID: "slot-2",
+      slotRecords: [
+        PaneSlotRecord(
+          id: "slot-1", contentIDs: ["pane-1"], selectedContentID: "pane-1",
+          createdAt: now, updatedAt: now),
+        PaneSlotRecord(
+          id: "slot-2", contentIDs: ["pane-2"], selectedContentID: "pane-2",
+          createdAt: now, updatedAt: now),
+      ])
+    surface.installRestoredTab(
+      WorkspaceTabRecord(
+        id: "tab-1", displayIndex: 1, fallbackTitle: "Terminal 1", layoutState: splitLayout,
+        paneContents: [
+          PaneContentRecord(id: "pane-1", displayIndex: 1, kind: .terminal, fallbackTitle: "Terminal 1"),
+          PaneContentRecord(id: "pane-2", displayIndex: 2, kind: .terminal, fallbackTitle: "Terminal 2"),
+        ],
+        focusState: WorkspaceTabFocusState(selectedPaneContentID: "pane-2"),
+        createdAt: now, updatedAt: now))
+
     let firstPaneID = try XCTUnwrap(surface.paneID(for: "pane-1"))
-
-    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
-
     let firstTabID = try XCTUnwrap(surface.tabID(for: "pane-1"))
     let secondTabID = try XCTUnwrap(surface.tabID(for: "pane-2"))
     let secondPaneID = try XCTUnwrap(surface.paneID(for: "pane-2"))
@@ -458,18 +480,7 @@ private final class PaneContentRendererHarness {
           fallbackTitle: fallbackTitle
         )
       ],
-      reservePane: { _ in
-        ReservedPanePlaceholder(
-          slotID: "slot-2",
-          paneContent: PaneContentRecord(
-            id: "pane-2",
-            displayIndex: 2,
-            kind: .terminal,
-            fallbackTitle: "Terminal 2"
-          )
-        )
-      },
-      applySnapshot: { _, _ in .applied("tab-1") },
+      applySnapshot: { _ in .applied("tab-1") },
       paneContentRenderer: paneContentRenderer
     )
   }

@@ -451,8 +451,7 @@ final class RuntimeLaunchBootstrapDiffPaneCompositionTests: XCTestCase {
       workspaceTabID: currentTab.id,
       layoutState: currentTab.layoutState,
       paneContents: currentTab.paneContents,
-      reservePane: { _ in fatalError("Unexpected pane reservation") },
-      applySnapshot: { _, _ in .applied(currentTab.id) })
+      applySnapshot: { _ in .applied(currentTab.id) })
     let registry = BonsplitWorkspaceTabSurfaceRegistry()
     registry.register(surface, for: currentTab.id)
     let recorder = DiffPaneCompositionRecorder()

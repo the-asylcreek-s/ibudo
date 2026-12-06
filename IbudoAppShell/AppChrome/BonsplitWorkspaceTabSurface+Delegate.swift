@@ -8,7 +8,7 @@ extension BonsplitWorkspaceTabSurface {
     _ controller: BonsplitController,
     didChangeGeometry snapshot: LayoutSnapshot
   ) {
-    guard !isApplyingProgrammaticSplit, !isApplyingProgrammaticClose else {
+    guard !isApplyingProgrammaticSplit else {
       return
     }
     if let suppressionDeadline = suppressProgrammaticSplitGeometryUntil {
@@ -21,7 +21,7 @@ extension BonsplitWorkspaceTabSurface {
   }
 
   public func splitTabBar(_ controller: BonsplitController, didFocusPane pane: PaneID) {
-    guard !isApplyingProgrammaticSplit, !isApplyingProgrammaticClose, !isApplyingProgrammaticFocus
+    guard !isApplyingProgrammaticSplit, !isApplyingProgrammaticFocus
     else {
       return
     }
@@ -45,7 +45,7 @@ extension BonsplitWorkspaceTabSurface {
   }
 
   public func splitTabBar(_ controller: BonsplitController, shouldClosePane pane: PaneID) -> Bool {
-    guard !isApplyingProgrammaticSplit, !isApplyingProgrammaticClose else {
+    guard !isApplyingProgrammaticSplit else {
       return true
     }
     guard let paneContentID = selectedPaneContentID(for: pane) else {
@@ -64,9 +64,6 @@ extension BonsplitWorkspaceTabSurface {
     inPane pane: PaneID
   ) -> Bool {
     guard !isApplyingProgrammaticSplit else {
-      return true
-    }
-    guard !isApplyingProgrammaticClose else {
       return true
     }
     guard let paneContentID = tabIDMap[tab.id] else {

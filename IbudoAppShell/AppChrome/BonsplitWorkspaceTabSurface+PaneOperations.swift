@@ -4,28 +4,6 @@ import IbudoCore
 import IbudoPaneRuntime
 
 extension BonsplitWorkspaceTabSurface {
-  public func splitRight(from paneID: PaneID) {
-    _ = split(from: paneID, edge: .right)
-  }
-
-  public func splitDown(from paneID: PaneID) {
-    _ = split(from: paneID, edge: .down)
-  }
-
-  public func performSplitRight(targetPaneContentID: PaneContentID) -> PaneSurfaceOperationResult {
-    guard let paneID = paneID(for: targetPaneContentID) else {
-      return .unavailable("pane_not_found")
-    }
-    return split(from: paneID, sourcePaneContentID: targetPaneContentID, edge: .right)
-  }
-
-  public func performSplitDown(targetPaneContentID: PaneContentID) -> PaneSurfaceOperationResult {
-    guard let paneID = paneID(for: targetPaneContentID) else {
-      return .unavailable("pane_not_found")
-    }
-    return split(from: paneID, sourcePaneContentID: targetPaneContentID, edge: .down)
-  }
-
   public func performFocus(paneContentID: PaneContentID) -> PaneSurfaceOperationResult {
     guard let tabID = tabID(for: paneContentID), let paneID = paneID(for: paneContentID) else {
       return .unavailable("pane_not_found")
@@ -150,46 +128,6 @@ extension BonsplitWorkspaceTabSurface {
     return tabIDMap[tabs[neighbourIndex].id]
   }
 
-  public func performAppendPaneContent(
-    _ paneContent: PaneContentRecord, inSplitContaining sourcePaneID: PaneContentID? = nil
-  ) -> PaneSurfaceOperationResult {
-    let target = sourcePaneID.flatMap { paneID(for: $0) } ?? controller.focusedPaneId
-    guard let targetPaneID = target else {
-      return .unavailable("pane_not_found")
-    }
-    guard
-      let tabID = controller.createTab(
-        title: Self.tabTitle(for: paneContent),
-        hasCustomTitle: paneContent.titleOverride != nil,
-        icon: Self.tabIconName(for: paneContent),
-        leadingBadge: tabLeadingBadge(for: paneContent),
-        tooltip: tabTooltip(for: paneContent),
-        kind: Self.tabKindName(for: paneContent),
-        inPane: targetPaneID
-      )
-    else {
-      return .rejected("pane_operation_rejected")
-    }
-
-    tabIDMap[tabID] = paneContent.id
-    contentByID[paneContent.id] = paneContent
-    isApplyingProgrammaticFocus = true
-    controller.selectTab(tabID)
-    isApplyingProgrammaticFocus = false
-
-    switch reconcile(appendingPaneContent: paneContent) {
-    case .applied:
-      _ = focusPaneContent(paneContent.id)
-      return .succeeded
-    case .rejected:
-      rollbackRejectedAppend(tabID: tabID, paneContentID: paneContent.id)
-      return .rejected("pane_operation_rejected")
-    case .tabNotFound:
-      rollbackRejectedAppend(tabID: tabID, paneContentID: paneContent.id)
-      return .unavailable("workspace_tab_not_found")
-    }
-  }
-
   public func hasAdjacentPane(direction: NavigationDirection, from paneContentID: PaneContentID)
     -> Bool
   {
@@ -253,18 +191,6 @@ extension BonsplitWorkspaceTabSurface {
       return .unavailable("workspace_tab_not_found")
     }
     return .succeeded
-  }
-
-  private func rollbackRejectedAppend(tabID: TabID, paneContentID: PaneContentID) {
-    let wasApplyingProgrammaticClose = isApplyingProgrammaticClose
-    isApplyingProgrammaticClose = true
-    defer {
-      isApplyingProgrammaticClose = wasApplyingProgrammaticClose
-    }
-
-    _ = controller.closeTab(tabID)
-    tabIDMap[tabID] = nil
-    contentByID[paneContentID] = nil
   }
 }
 

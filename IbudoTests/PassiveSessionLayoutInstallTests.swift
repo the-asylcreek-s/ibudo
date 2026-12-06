@@ -36,7 +36,9 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
     let controller = surface.controller
-    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: surviving), .succeeded)
+    XCTAssertNotNil(
+      tabStore.splitTestPane(
+        from: surviving, surface: surface, prepare: { bootstrap.prepare($0, in: $1) }))
     let removed = try XCTUnwrap(tabStore.selectedTab?.paneContents.first { $0.id != surviving }?.id)
     let survivingHost = terminalRegistry.hostView(for: surviving)
     let removedContainer = TerminalHostContainerView(
@@ -64,7 +66,6 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
       "Peer pane title", paneID: surviving,
       in: snapshots.snapshot(from: writer, selectedWindowID: "window", now: now))
     let writesBeforeInstall = sharedWrites
-    XCTAssertGreaterThan(writesBeforeInstall, 0)
     let projectionRevision = projection.viewMenuAvailabilityRevision
 
     let installed = try AppShellRestorer.installAuthoritativeLayout(
@@ -107,7 +108,7 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     let paneID = try XCTUnwrap(tabs.selectedTab?.paneContents.first?.id)
     let setup = WorkspaceTabActionContextProjection(workspaceTabStore: tabs)
     let setupSurface = try XCTUnwrap(setup.selectedBonsplitSurface())
-    XCTAssertEqual(setupSurface.performSplitRight(targetPaneContentID: paneID), .succeeded)
+    XCTAssertNotNil(tabs.splitTestPane(from: paneID, surface: setupSurface))
     _ = tabs.createTab(now: now)
     let removedID = tabs.selectedTabID
 
@@ -246,7 +247,7 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     let paneID = try XCTUnwrap(tabs.selectedTab?.paneContents.first?.id)
     let setup = WorkspaceTabActionContextProjection(workspaceTabStore: tabs)
     let setupSurface = try XCTUnwrap(setup.selectedBonsplitSurface())
-    XCTAssertEqual(setupSurface.performSplitRight(targetPaneContentID: paneID), .succeeded)
+    XCTAssertNotNil(tabs.splitTestPane(from: paneID, surface: setupSurface))
 
     var sharedWrites = 0
     let projection = WorkspaceTabActionContextProjection(
@@ -340,27 +341,6 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
 
   func testHostedResizeAfterUnchangedInstallDoesNotSave() throws {
     try assertHostedRestoredDivider(.unchangedInstall)
-  }
-
-  func testHostedInteractiveSplitRequestsEntryAnimationAndOpensAtHalf() throws {
-    let viewer = WorkspaceStore(defaultTerminalCWD: "/repo")
-    let projection = WorkspaceTabActionContextProjection(workspaceTabStore: viewer.selectedTabStore)
-    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
-    let pane = try XCTUnwrap(viewer.selectedTabStore.selectedTab?.paneContents.first)
-    surface.controller.configuration.appearance.enableAnimations = true
-    let window = mount(surface)
-    defer { window.close() }
-
-    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: pane.id), .succeeded)
-    guard case .split(let split) = surface.controller.internalController.rootNode else {
-      return XCTFail("Expected an interactive split")
-    }
-    XCTAssertEqual(split.animationOrigin, .fromSecond)
-    XCTAssertEqual(split.dividerPosition, 0.5)
-    RunLoop.current.run(until: Date().addingTimeInterval(0.35))
-    XCTAssertNil(split.animationOrigin)
-    XCTAssertEqual(try dividerRatio(in: surface), 0.5, accuracy: 0.000001)
-    XCTAssertEqual(try nativeDividerRatio(in: window), 0.5, accuracy: 0.015)
   }
 
   private enum HostedRestorePath: String {

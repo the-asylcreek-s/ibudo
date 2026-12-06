@@ -144,10 +144,15 @@ extension RuntimeLaunchBootstrapTests {
   func testPaneArrangementAvailabilityRequiresDestinationInAddressedTab() throws {
     let (runtime, _) = try Self.runtimeWithSplitSurface()
     let store = runtime.workspaceTabStore
-    _ = store.createTab()
-    let foreignSlot = try XCTUnwrap(
-      store.tabs.first(where: { $0.id != "tab-1" })?.layoutState.slotRecords.first?.id
-    )
+    guard case .created(let foreignTabID) = store.createTab(),
+      let foreignPaneID = store.tabs.first(where: { $0.id == foreignTabID })?.paneContents.first?.id
+    else { return XCTFail("Expected foreign tab") }
+    let foreignSlot: PaneSlotID = "slot-foreign"
+    XCTAssertEqual(
+      store.applyBonsplitLayoutSnapshot(
+        .initial(slotID: foreignSlot, paneContentID: foreignPaneID, now: Date()),
+        to: foreignTabID),
+      .applied(foreignTabID))
     _ = store.selectTab("tab-1")
     let context = runtime.currentActionContext(focusedWindowID: "window-1")
 
@@ -586,8 +591,11 @@ extension RuntimeLaunchBootstrapTests {
       terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
-    let rootPaneID = try XCTUnwrap(surface.controller.focusedPaneId)
-    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+    XCTAssertNotNil(
+      runtime.workspaceTabStore.splitTestPane(
+        from: "pane-1", surface: surface,
+        prepare: { runtime.terminalRuntimeBootstrap.prepare($0, in: $1) }))
+    let rootPaneID = try XCTUnwrap(surface.paneID(for: "pane-1"))
     surface.controller.focusPane(rootPaneID)
     return (runtime, surface, adapter)
   }

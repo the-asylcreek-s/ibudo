@@ -228,14 +228,22 @@ extension LocalControlEndpointTests {
     let endpoint = fixture.endpoint(
       dispatcher: ActionDispatcher(registry: registry),
       runAction: { request, _, _ in
-        XCTAssertEqual(
-          store.applyBonsplitLayoutSnapshot(
-            layout, to: tab.id, appendingPaneContent: reserved.paneContent),
-          .applied(tab.id))
-        XCTAssertEqual(
-          store.applyBonsplitLayoutSnapshot(
-            crowded, to: tab.id, appendingPaneContent: other.paneContent),
-          .applied(tab.id))
+        guard case .created(let createdID) = store.createLocalTerminalPane(
+          in: tab.id, paneID: reserved.paneContent.id)
+        else {
+          XCTFail("Expected split pane")
+          return .succeeded(ActionDispatchReceipt(actionID: request.id))
+        }
+        XCTAssertEqual(createdID, reserved.paneContent.id)
+        XCTAssertEqual(store.applyBonsplitLayoutSnapshot(layout, to: tab.id), .applied(tab.id))
+        guard case .created(let otherID) = store.createLocalTerminalPane(
+          in: tab.id, paneID: other.paneContent.id)
+        else {
+          XCTFail("Expected concurrent pane")
+          return .succeeded(ActionDispatchReceipt(actionID: request.id))
+        }
+        XCTAssertEqual(otherID, other.paneContent.id)
+        XCTAssertEqual(store.applyBonsplitLayoutSnapshot(crowded, to: tab.id), .applied(tab.id))
         return .succeeded(
           ActionDispatchReceipt(
             actionID: request.id,
@@ -276,9 +284,14 @@ extension LocalControlEndpointTests {
     let endpoint = fixture.endpoint(
       dispatcher: ActionDispatcher(registry: registry),
       runAction: { request, _, _ in
-        XCTAssertEqual(
-          store.applyBonsplitLayoutSnapshot(layout, to: tab.id, appendingPaneContent: created),
-          .applied(tab.id))
+        guard case .created(let createdID) = store.createLocalTerminalPane(
+          in: tab.id, paneID: created.id)
+        else {
+          XCTFail("Expected created pane")
+          return .succeeded(ActionDispatchReceipt(actionID: request.id))
+        }
+        XCTAssertEqual(createdID, created.id)
+        XCTAssertEqual(store.applyBonsplitLayoutSnapshot(layout, to: tab.id), .applied(tab.id))
         return .succeeded(
           ActionDispatchReceipt(
             actionID: request.id, details: ["pane_id": .string(created.id.rawValue)]))
