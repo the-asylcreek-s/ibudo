@@ -33,6 +33,7 @@ final class ForwardedWorkspaceGraph {
   let serverID: String
   let handshake: ServerHandshake
   let serviceClient: ServerServiceClient
+  let relay: LoopbackRelay?
   lazy var managedSSHService = ServerSSHService(client: serviceClient)
   let githubPersistence: GitHubPersistenceAdapter?
   var openGitHubURL: @MainActor (URL) -> Bool = { NSWorkspace.shared.open($0) }
@@ -98,11 +99,12 @@ final class ForwardedWorkspaceGraph {
       },
       externalOpenURL: { NSWorkspace.shared.open($0) }, runtimeFocusSuppressionOverride: nil,
       focusRetryScheduler: BrowserFocusDispatchRetryScheduler()),
-    trace: trace
+    trace: trace,
+    rewriteLoadURL: { [weak self] url in self?.relayedURL(url) ?? url }
   ) { [weak self] paneID, context in
     guard let self, servicesAvailable else { return }
     BrowserRuntimeComposition.updateContext(
-      paneID: paneID, browserContext: context, workspaceStore: workspaceStore,
+      paneID: paneID, browserContext: ownerContext(context), workspaceStore: workspaceStore,
       surfaceRegistry: surfaceRegistry, persistence: sessionPersistenceCoordinator)
   }
 
@@ -216,6 +218,11 @@ final class ForwardedWorkspaceGraph {
     serverID = service.serverID
     self.handshake = handshake
     serviceClient = service.client
+    if case .forwarded(let forwarded)? = serverConnection {
+      relay = LoopbackRelay { try await forwarded.openRelay($0) }
+    } else {
+      relay = nil
+    }
     githubPersistence = clientDatabase.map {
       GitHubRuntimePersistenceComposition.make(
         configuration, $0, installationID: handshake.cursor.identity.serverID,
@@ -748,6 +755,8 @@ final class ForwardedWorkspaceGraph {
     terminalRuntimeRegistry.bindMetadataHandler(nil)
     terminalRuntimeRegistry.bindObservedFocusHandler(nil)
     terminalRuntimeRegistry.bindOpenPathHandler(nil)
+    terminalRuntimeRegistry.bindOpenURLRewriteHandler(nil)
+    relay?.close()
     for pane in workspaceStore.workspaces.flatMap({ $0.tabStore.tabs }).flatMap(\.paneContents)
     where pane.kind == .terminal {
       terminalRuntimeRegistry.destroy(pane.id)

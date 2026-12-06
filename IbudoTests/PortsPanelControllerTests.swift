@@ -187,6 +187,64 @@ final class PortsPanelControllerTests: XCTestCase {
     XCTAssertEqual(controller.hostLabel, "Mac A · TCP listeners")
   }
 
+  func testRemoteHostCopiesAndOpensTheRoutedURL() async throws {
+    let base = snapshot()
+    let remote = LocalPortSnapshot(
+      status: base.status, listeners: base.listeners, freshness: base.freshness,
+      host: PortHost(
+        identity: ServerIdentity(serverID: "remote", epoch: "one"), name: "Mac A", isLocal: false))
+    var copied: [String] = []
+    var opened: [URL] = []
+    let controller = PortsPanelController(
+      scan: { _ in remote },
+      copyURL: {
+        copied.append($0)
+        return true
+      },
+      openURL: {
+        opened.append($0)
+        return true
+      },
+      routeURL: { $0.replacingPort(49_999) },
+      now: { self.date })
+    await controller.activate()
+    let row = try XCTUnwrap(controller.snapshot.listeners.first)
+    XCTAssertTrue(controller.canUseListenerURLs)
+    await controller.perform(.copyURL, listener: row)
+    await controller.perform(.openInSystemBrowser, listener: row)
+    XCTAssertEqual(copied.count, 1)
+    XCTAssertEqual(opened.count, 1)
+    XCTAssertEqual(opened.first?.port, 49_999)
+    XCTAssertEqual(copied.first, opened.first?.absoluteString)
+  }
+
+  func testNilRouteRefusesWithTheAccessRouteMessage() async throws {
+    let base = snapshot()
+    let remote = LocalPortSnapshot(
+      status: base.status, listeners: base.listeners, freshness: base.freshness,
+      host: PortHost(
+        identity: ServerIdentity(serverID: "remote", epoch: "one"), name: "Mac A", isLocal: false))
+    var actions = 0
+    let controller = PortsPanelController(
+      scan: { _ in remote },
+      copyURL: { _ in
+        actions += 1
+        return true
+      },
+      openURL: { _ in
+        actions += 1
+        return true
+      },
+      routeURL: { _ in nil },
+      now: { self.date })
+    await controller.activate()
+    let row = try XCTUnwrap(controller.snapshot.listeners.first)
+    await controller.perform(.openInSystemBrowser, listener: row)
+    XCTAssertEqual(actions, 0)
+    XCTAssertEqual(
+      controller.actionMessage, "Opening this host's ports requires a configured access route.")
+  }
+
   func testActionDoesNotCrossAnOwnerEpochChangeDuringRefresh() async throws {
     var clock = date
     var epoch = "old"

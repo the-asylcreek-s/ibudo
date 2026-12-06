@@ -67,7 +67,7 @@ final class ForwardedWorkspacePanels {
   init(graph: ForwardedWorkspaceGraph) {
     self.graph = graph
     let client = graph.serviceClient
-    ports = Self.makePorts(client: client)
+    ports = Self.makePorts(client: client, route: { [weak graph] in graph?.relayedURL($0) })
     activity = makeForwardedActivityPanel(client: client, copy: Self.copyPanelText)
     let snippetsService = ServerSnippetsService(client: client)
     snippets = ServerSnippetsRuntime(service: snippetsService) { operation in
@@ -146,11 +146,13 @@ final class ForwardedWorkspacePanels {
     reason: "This panel is unavailable on the owning server.",
     diagnosticCode: "workspace_panel_unavailable")
 
-  private static func makePorts(client: ServerServiceClient) -> PortsPanelController {
+  private static func makePorts(
+    client: ServerServiceClient, route: @escaping @MainActor (URL) -> URL?
+  ) -> PortsPanelController {
     let scanner = ServerPortScanner(client: client)
     return PortsPanelController(
       scan: { _ in await scanner.scan(requestID: nil, generation: 0) },
-      allowsListenerURLs: false)
+      copyURL: copyPanelText, openURL: { NSWorkspace.shared.open($0) }, routeURL: route)
   }
 
   private static func copyPanelText(_ text: String) -> Bool {
