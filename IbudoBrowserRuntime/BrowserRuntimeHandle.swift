@@ -846,7 +846,11 @@ public final class BrowserRuntimeHandle {
     context.currentURL = loadURL
     context.lastError = nil
     record(.navigate, url: loadURL, classification: classification)
-    webView.load(rewriteLoadURL?(loadURL) ?? loadURL)
+    let targetURL = rewriteLoadURL?(loadURL) ?? loadURL
+    if lastReportedURL == loadURL || lastReportedURL == url {
+      lastReportedURL = targetURL
+    }
+    webView.load(targetURL)
   }
 
   public func synchronizeTransientError(_ error: BrowserPaneError) {
