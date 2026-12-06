@@ -34,13 +34,15 @@ struct SessionRowMirrorSwiftPMTests {
   }
 
   /// base: t1 (p1), t2 (p2); w2: t3 (p3).
-  private func mirror(sequence: UInt64 = 10) -> SessionRowMirror {
+  private func mirror(sequence: UInt64 = 10, extraPanes: [SessionPaneTabRow] = [])
+    -> SessionRowMirror
+  {
     SessionRowMirror(
       snapshot: SessionRowSnapshot(
         windows: [SessionWindowRow(id: "w", payload: "win", updatedAt: stamp)],
         workspaces: [workspace("base"), workspace("w2", position: 2)],
         workspaceTabs: [tab("t1"), tab("t2", position: 2), tab("t3", in: "w2")],
-        paneTabs: [pane("p1", in: "t1"), pane("p2", in: "t2"), pane("p3", in: "t3")],
+        paneTabs: [pane("p1", in: "t1"), pane("p2", in: "t2"), pane("p3", in: "t3")] + extraPanes,
         layoutSnapshots: [layout("t1"), layout("t2"), layout("t3")], updatedAt: stamp),
       sequence: sequence, sessionRevision: "rev-\(sequence)")
   }
@@ -112,6 +114,49 @@ struct SessionRowMirrorSwiftPMTests {
     #expect(rebuiltDelta.tabsChanged == ["t4"])
     #expect(rebuilt.orderedTabIDs(in: "w2") == ["t4"])
     #expect(rebuilt.tabRows("t4")?.panes.map(\.id) == ["p4"])
+  }
+
+  @Test
+  func paneUpsertedUnderAnotherTabMarksBothTabsChanged() throws {
+    var mirror = mirror()
+    let delta = try applied(mirror.apply(batch(panes: [pane("p1", in: "t2")])))
+
+    #expect(delta.tabsChanged == ["t1", "t2"])
+    #expect(mirror.tabRows("t1")?.panes.isEmpty == true)
+    #expect(mirror.tabRows("t2")?.panes.map(\.id) == ["p1", "p2"])
+  }
+
+  @Test
+  func tabMovingBetweenWorkspacesChangesMembershipOfBoth() throws {
+    // w2 keeps t3, so the move does not empty it.
+    var mirror = SessionRowMirror(
+      snapshot: SessionRowSnapshot(
+        windows: [], workspaces: [workspace("base"), workspace("w2", position: 2)],
+        workspaceTabs: [
+          tab("t1"), tab("t2", position: 2), tab("t3", in: "w2"), tab("t4", in: "w2", position: 2),
+        ],
+        paneTabs: [], layoutSnapshots: [], updatedAt: stamp),
+      sequence: 10, sessionRevision: "rev-10")
+    let delta = try applied(mirror.apply(batch(tabs: [tab("t4", in: "base", position: 3)])))
+
+    #expect(delta.workspacesWithTabMembershipChange == ["base", "w2"])
+    #expect(delta.workspacesWithTabOrderChange.isEmpty)
+    #expect(delta.tabsRemoved.isEmpty)
+  }
+
+  @Test
+  func rowsThatWereAlreadyInconsistentDoNotFailLaterBatches() throws {
+    let orphan = pane("orphan", in: "gone")
+    var mirror = mirror(extraPanes: [orphan])
+    let delta = try applied(mirror.apply(batch(panes: [pane("p1b", in: "t1", position: 2)])))
+    #expect(delta.tabsChanged == ["t1"])
+
+    // A batch that creates a new orphan is still refused, with the lowest new key.
+    let untouched = mirror
+    #expect(
+      mirror.apply(batch(12, panes: [pane("zz", in: "gone2"), pane("aa", in: "gone3")]))
+        == .snapshotRequired(.danglingRow(SessionRowKey(table: .paneTabs, id: "aa"))))
+    #expect(mirror == untouched)
   }
 
   @Test
