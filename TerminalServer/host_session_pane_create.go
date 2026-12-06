@@ -32,7 +32,7 @@ const (
 	paneCreatePlacementBelow = "splitBelow"
 )
 
-var defaultPaneTitle = regexp.MustCompile(`^(?:Terminal|Preview) (\d+)$`)
+var defaultPaneTitle = regexp.MustCompile(`^(?:Terminal|Preview|Diff) (\d+)$`)
 
 type paneCreateArguments struct {
 	WorkspaceTabID string              `json:"workspaceTabID"`
@@ -133,6 +133,19 @@ func createPane(ctx context.Context, h *hostServices, tx *sql.Tx, args *paneCrea
 	if err != nil {
 		return nil, sessionRefusal("invalid_layout")
 	}
+	title := "Terminal "
+	if args.Kind == "filePreview" {
+		title = "Preview "
+	}
+	return writeNewPane(ctx, tx, args, panes, layout, layoutVersion, paneID, slotID, title, contextKey, paneContext, now)
+}
+
+// writeNewPane stores a pane the layout already holds: its row, the siblings
+// whose position changed and the tab's layout row. title is the default title's
+// prefix, as "Terminal ".
+func writeNewPane(ctx context.Context, tx *sql.Tx, args *paneCreateArguments, panes []sessionPaneTab,
+	layout *layoutPayload, layoutVersion int, paneID, slotID, title, contextKey string, paneContext any, now time.Time) (*sessionEffect, error) {
+	state := &layout.LayoutState
 	// Against the tab's rows, so a layout that names a pane without a row is refused.
 	rowIDs := []string{paneID}
 	for _, pane := range panes {
@@ -142,11 +155,6 @@ func createPane(ctx context.Context, h *hostServices, tx *sql.Tx, args *paneCrea
 		return nil, sessionRefusal("invalid_layout")
 	}
 	order := layoutPaneOrder(state, panes)
-
-	title := "Terminal "
-	if args.Kind == "filePreview" {
-		title = "Preview "
-	}
 	payload, err := encodePanePayload(args, paneID, title+strconv.Itoa(nextPaneNumber(panes)), contextKey, paneContext)
 	if err != nil {
 		return nil, sessionRefusal("internal_error")
@@ -456,7 +464,7 @@ func layoutPaneOrder(state *layoutState, panes []sessionPaneTab) []string {
 	return order
 }
 
-func encodePanePayload(args *paneCreateArguments, paneID, title, contextKey string, paneContext map[string]any) (string, error) {
+func encodePanePayload(args *paneCreateArguments, paneID, title, contextKey string, paneContext any) (string, error) {
 	encoded, err := encodeJSON(map[string]any{
 		"createdAt": paneCreateEpoch, "updatedAt": paneCreateEpoch, "generatedTitle": title, "kind": args.Kind,
 		"paneContentID": paneID, "sanitizedEnvironmentOverrides": map[string]string{}, "version": 1,
