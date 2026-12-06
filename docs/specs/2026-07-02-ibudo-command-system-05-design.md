@@ -259,7 +259,7 @@ Send `{"kind":"ssh.profiles.list"}` as the intent with no payload or address. It
 
 Pass the returned `profile_id` in the action payload for `ssh.connect_profile`. Inventory includes only host and port in the host summary.
 
-Successful `workspace_tab.create`, `pane.split_right`, and `pane.split_down` results add `data.created_handles`. The existing `target` envelope still identifies the original action target. Use the returned window, workspace, tab, and pane fields as applicable to address follow-up actions. The `slot` field identifies the new pane's layout slot.
+Successful `workspace_tab.create`, `pane.split_right`, `pane.split_down`, and `terminal.new_pane` results add `data.created_handles`. The existing `target` envelope still identifies the original action target. Use the returned window, workspace, tab, and pane fields as applicable to address follow-up actions. The `slot` field identifies the new pane's layout slot.
 
 ```json
 {"ok":true,"schema_version":1,"request_id":"create","target":{"window":"window:main","workspace":"workspace:base","workspace_tab":"tab:t1"},"data":{"receipt":{"action_id":"workspace_tab.create"},"created_handles":{"window":"window:main","workspace":"workspace:base","workspace_tab":"tab:t2","pane":"pane:p2","slot":"slot:s2"}}}

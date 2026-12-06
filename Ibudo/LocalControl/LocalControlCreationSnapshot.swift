@@ -15,7 +15,7 @@ enum LocalControlCreationSnapshot {
     switch action.request.id.rawValue {
     case "workspace_tab.create":
       self = .tabs(Set(target.tabStore.tabs.map(\.id)))
-    case "pane.split_right", "pane.split_down":
+    case "pane.split_right", "pane.split_down", "terminal.new_pane":
       self = .pane
     default:
       return nil

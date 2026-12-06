@@ -247,6 +247,39 @@ extension LocalControlEndpointTests {
     XCTAssertEqual(tree?["second"]?.objectValue?["slot"], handles["slot"])
     XCTAssertEqual(window?["focused_pane"], handles["pane"])
   }
+
+  func testNewTerminalReturnsCreatedPaneAndItsSlot() throws {
+    let fixture = LocalControlEndpointFixture()
+    let store = fixture.workspaceStore.selectedTabStore
+    let tab = try XCTUnwrap(store.selectedTab)
+    let created = store.reservePlaceholderPaneIdentity(for: tab.id).paneContent
+    var layout = tab.layoutState
+    let slot = try XCTUnwrap(layout.slotRecords.first).id
+    layout.slotRecords[0].contentIDs.append(created.id)
+    let registry = try ActionRegistry(descriptors: [
+      LocalControlEndpointFixture.descriptor(id: "terminal.new_pane", fields: [:])
+    ])
+    let endpoint = fixture.endpoint(
+      dispatcher: ActionDispatcher(registry: registry),
+      runAction: { request, _, _ in
+        XCTAssertEqual(
+          store.applyBonsplitLayoutSnapshot(layout, to: tab.id, appendingPaneContent: created),
+          .applied(tab.id))
+        return .succeeded(
+          ActionDispatchReceipt(
+            actionID: request.id, details: ["pane_id": .string(created.id.rawValue)]))
+      })
+
+    let response = try fixture.response(
+      from: endpoint,
+      request: Self.request(
+        address: fixture.validTabAddress(),
+        intent: ["kind": "action.run", "action_id": "terminal.new_pane"]))
+
+    let handles = try XCTUnwrap(response.data?["created_handles"]?.objectValue)
+    XCTAssertEqual(handles["pane"], .string(LocalControlHandle.pane(created.id.rawValue).rawValue))
+    XCTAssertEqual(handles["slot"], .string(LocalControlHandle.slot(slot.rawValue).rawValue))
+  }
 }
 
 extension LocalControlEndpointTests {
