@@ -32,6 +32,13 @@ struct SessionCreator {
     let tabID: WorkspaceTabID?
   }
 
+  @MainActor
+  private final class CreateSequence {
+    var latest = 0
+  }
+
+  private let sequence = CreateSequence()
+
   private static let logger = Logger(subsystem: "com.ibudo.app", category: "SessionCreate")
 
   /// Nil when the session stream is not available.
@@ -91,6 +98,8 @@ struct SessionCreator {
   private func create(
     _ request: Request, in workspaceID: WorkspaceID?, actionID: ActionID, select: Select
   ) async -> ActionDispatchResult {
+    sequence.latest += 1
+    let started = sequence.latest
     guard let send = sender(), let store = store() else {
       return Self.unavailable("session_unavailable")
     }
@@ -113,8 +122,9 @@ struct SessionCreator {
     let created = Created(
       workspaceID: owner.workspaceID, tabID: tabID, paneID: paneID,
       isNewWorkspace: reply.workspaceID != nil)
-    // The user moved while the server worked: the new tab stays where it is, unselected.
-    if clicked == selection(in: store, workspaceID: workspaceID) { select(created) }
+    if started == sequence.latest, clicked == selection(in: store, workspaceID: workspaceID) {
+      select(created)
+    }
     var details: [String: LocalControlJSONValue] = [
       "workspace_tab_id": .string(reply.tabID), "pane_id": .string(reply.paneID),
     ]

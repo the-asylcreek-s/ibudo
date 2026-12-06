@@ -5,6 +5,7 @@ import IbudoPaneRuntime
 import XCTest
 
 @testable import IbudoAppShell
+@testable import IbudoServices
 
 /// New tabs and workspaces and workspace deletes go out as one server command from the owner's
 /// runtime and from a viewer's graph alike. The rows come in on the stream, and the Mac that asked
@@ -91,6 +92,99 @@ final class SessionCreateWiringTests: XCTestCase {
     let written = await harness.replaces()
     XCTAssertTrue(written.isEmpty)
     try await harness.stop()
+  }
+
+  func testOwnerSyncNewTabUpdatesTheTabStripWhenTheRowArrives() async throws {
+    let harness = try await StreamHarness()
+    try await harness.start()
+    let channel = RecordingCommandChannel.attach(to: try XCTUnwrap(harness.writer.sessionCommands))
+    let peer = try harness.peerStore()
+    let base = try harness.rows(of: peer)
+    let created = try peerTab(peer, channel)
+    let oldTab = harness.store.selectedTabStore.selectedTabID
+
+    let result = harness.viewer.actionDispatcher.dispatch(
+      newTab, context: harness.viewer.currentActionContext())
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: newTab.id)))
+    harness.projection.refresh()
+    try await eventually { channel.sent.count == 1 }
+    XCTAssertEqual(harness.projection.model.selectedTabID, oldTab)
+
+    harness.send(harness.batch(2, "peer1", from: base, to: try harness.rows(of: peer)))
+    try await eventually { harness.store.selectedTabStore.selectedTabID == created.tab }
+
+    XCTAssertEqual(harness.projection.model.tabs.filter(\.isSelected).map(\.id), [created.tab])
+    XCTAssertEqual(harness.projection.model.selectedTabID, created.tab)
+    try await harness.stop()
+  }
+
+  func testOwnerSyncNewWorkspaceUpdatesTheTabStripWhenTheRowsArrive() async throws {
+    let harness = try await StreamHarness()
+    try await harness.start()
+    let channel = RecordingCommandChannel.attach(to: try XCTUnwrap(harness.writer.sessionCommands))
+    let peer = try harness.peerStore()
+    let base = try harness.rows(of: peer)
+    let created = try peerWorkspace(peer, channel)
+
+    let result = harness.viewer.actionDispatcher.dispatch(
+      newWorkspace, context: harness.viewer.currentActionContext())
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: newWorkspace.id)))
+    harness.projection.refresh()
+    try await eventually { channel.sent.count == 1 }
+
+    harness.send(harness.batch(2, "peer1", from: base, to: try harness.rows(of: peer)))
+    try await eventually { harness.store.selectedWorkspaceID == created.workspace }
+
+    XCTAssertEqual(harness.projection.model.selectedTabID, created.tab)
+    try await harness.stop()
+  }
+
+  func testNewestInFlightCreateSelectsItsTabInEitherReplyOrder() async throws {
+    try await assertNewestCreateWins(replyOrder: [0, 1])
+    try await assertNewestCreateWins(replyOrder: [1, 0])
+  }
+
+  private func assertNewestCreateWins(replyOrder: [Int]) async throws {
+    let store = WorkspaceStore()
+    let tabs = store.selectedTabStore
+    let source = try XCTUnwrap(tabs.selectedTab?.paneContents.first?.id)
+    let original = tabs.selectedTabID
+    var replies: [CheckedContinuation<SessionCreatedTab, Never>] = []
+    let creator = SessionCreator(
+      sender: { { _ in await withCheckedContinuation { replies.append($0) } } },
+      store: { store })
+    let creatorCopy = creator
+
+    func start(_ creator: SessionCreator) -> Task<ActionDispatchResult, Never> {
+      Task { @MainActor in
+        await creator.createTab(
+          from: source, in: store.selectedWorkspaceID, actionID: "workspace_tab.create"
+        ) { _ = tabs.selectTab($0.tabID) }
+      }
+    }
+
+    let first = start(creator)
+    try await eventually { replies.count == 1 }
+    let second = start(creatorCopy)
+    try await eventually { replies.count == 2 }
+    let requests = [first, second]
+    let createdTabs: [WorkspaceTabID] = ["first-create", "second-create"]
+    var expectedSelection = original
+    for index in replyOrder {
+      let tab = createdTabs[index]
+      let pane = PaneContentID("pane-\(tab.rawValue)")
+      replies[index].resume(
+        returning: SessionCreatedTab(workspaceID: nil, tabID: tab.rawValue, paneID: pane.rawValue))
+      _ = tabs.createTab(tabID: tab, paneID: pane, select: false)
+      let result = await requests[index].value
+      XCTAssertEqual(
+        result,
+        Self.receipt("workspace_tab.create", tab: tab.rawValue, pane: pane.rawValue))
+      if index == 1 { expectedSelection = tab }
+      XCTAssertEqual(tabs.selectedTabID, expectedSelection, "Reply order: \(replyOrder)")
+    }
+    XCTAssertTrue(tabs.tabs.contains { $0.id == createdTabs[0] })
+    XCTAssertEqual(tabs.selectedTabID, createdTabs[1], "Reply order: \(replyOrder)")
   }
 
   func testOwnerNewTabKeepsTheSelectionWhenTheUserMovedOn() async throws {

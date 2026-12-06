@@ -452,7 +452,21 @@ final class RemoteServersRuntime {
     var confirmation = confirmation
     while isCurrent(graph) {
       let result = try? await Self.$actionTarget.withValue(.forwarded(graph)) {
-        try await graph.dispatchAsync(request, confirmation: confirmation)
+        let context = graph.actionContext(focusedWindowID: "main-window")
+        let span = graph.trace.startSpan(
+          name: "action.dispatch", category: .action,
+          attributes: RuntimeLaunchBootstrap.dispatchSpanAttributes(
+            request: request, source: "workspace_switcher", context: context))
+        do {
+          let result = try await graph.dispatchAsync(request, context: context, confirmation: confirmation)
+          span.finish(
+            status: RuntimeLaunchBootstrap.traceStatus(for: result),
+            attributes: RuntimeLaunchBootstrap.traceAttributes(for: result))
+          return result
+        } catch {
+          if error is CancellationError { span.cancel() } else { span.fail(error: error) }
+          throw error
+        }
       }
       guard isCurrent(graph) else { break }
       switch result {

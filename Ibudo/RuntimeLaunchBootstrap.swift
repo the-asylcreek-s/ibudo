@@ -863,7 +863,7 @@ extension RuntimeLaunchBootstrap {
     return "..." + value.suffix(157)
   }
 
-  private static func traceStatus(for result: ActionDispatchResult) -> RuntimeTraceStatus {
+  static func traceStatus(for result: ActionDispatchResult) -> RuntimeTraceStatus {
     switch result {
     case .succeeded:
       return .succeeded
@@ -872,7 +872,7 @@ extension RuntimeLaunchBootstrap {
     }
   }
 
-  private static func traceAttributes(for result: ActionDispatchResult) -> [String:
+  static func traceAttributes(for result: ActionDispatchResult) -> [String:
     RuntimeTraceAttributeValue]
   {
     switch result {
