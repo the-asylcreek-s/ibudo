@@ -154,17 +154,17 @@ func (s sessionSnapshot) valid() bool {
 	return true
 }
 
-func (h *hostServices) replaceSessionSnapshot(ctx context.Context, tx *sql.Tx, generation string, previous, next sessionSnapshot, output io.Writer) error {
+func (h *hostServices) replaceSessionSnapshot(ctx context.Context, tx *sql.Tx, generation string, previous, next sessionSnapshot, output io.Writer) (sessionStagedWrite, error) {
 	if err := deleteSessionSnapshot(ctx, tx); err != nil {
-		return err
+		return sessionStagedWrite{}, err
 	}
 	if err := insertSessionSnapshot(ctx, tx, next); err != nil {
-		return err
+		return sessionStagedWrite{}, err
 	}
 	return h.stageSessionMutation(ctx, tx, generation, previous, next, output)
 }
 
-func (h *hostServices) stageSessionMutation(ctx context.Context, tx *sql.Tx, generation string, previous, next sessionSnapshot, output io.Writer) error {
+func (h *hostServices) stageSessionMutation(ctx context.Context, tx *sql.Tx, generation string, previous, next sessionSnapshot, output io.Writer) (sessionStagedWrite, error) {
 	tabs := make(map[string]bool, len(next.WorkspaceTabs))
 	for _, row := range next.WorkspaceTabs {
 		tabs[row.ID] = true
@@ -177,14 +177,15 @@ func (h *hostServices) stageSessionMutation(ctx context.Context, tx *sql.Tx, gen
 	}
 	stored, err := readSessionSnapshot(ctx, tx)
 	if err != nil {
-		return err
+		return sessionStagedWrite{}, err
 	}
 	token, err := h.sessionRevision(generation, stored, h.sessionCounter+1)
 	if err != nil {
-		return err
+		return sessionStagedWrite{}, err
 	}
+	upserts, deletes := diffSessionSnapshots(previous, stored)
 	// If staging the acknowledgement fails, the caller rolls back the mutation.
-	return json.NewEncoder(output).Encode(sessionReplaceResult{token, removed})
+	return sessionStagedWrite{token, upserts, deletes}, json.NewEncoder(output).Encode(sessionReplaceResult{token, removed})
 }
 
 func deleteSessionSnapshot(ctx context.Context, tx *sql.Tx) error {

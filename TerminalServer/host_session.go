@@ -216,6 +216,7 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 	}
 	var closed []*terminal
 	var removedSSH []managedTerminalReference
+	var staged sessionStagedWrite
 	err := h.storage.withDatabase(ctx, func(db *sql.DB) error {
 		generation := h.storage.generation
 		if h.owner != nil && (replacement != nil || reset != nil) {
@@ -277,14 +278,14 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 			if removedIDs != nil && !h.owner.matchesSessionRemovals(snapshot, replacement.Snapshot, removedIDs) {
 				return errSessionRemovalMismatch
 			}
-			if err := h.replaceSessionSnapshot(ctx, tx, generation, snapshot, replacement.Snapshot, output); err != nil {
+			if staged, err = h.replaceSessionSnapshot(ctx, tx, generation, snapshot, replacement.Snapshot, output); err != nil {
 				return err
 			}
 		case "reset":
 			if token != reset.ExpectedSessionRevision {
 				return errSessionConflict
 			}
-			if err := h.resetSessionSnapshot(ctx, tx, generation, snapshot, reset.ResetTerminals, output); err != nil {
+			if staged, err = h.resetSessionSnapshot(ctx, tx, generation, snapshot, reset.ResetTerminals, output); err != nil {
 				return err
 			}
 		}
@@ -323,8 +324,7 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 			h.pruneComposerTabs(replacement.Snapshot.WorkspaceTabs)
 		}
 		if replacement != nil || reset != nil {
-			h.sessionCounter++
-			revision = h.invalidate(hostDomainSession)
+			_, revision = h.recordSessionBatch(staged.revision, staged.upserts, staged.deletes)
 		}
 		return revision, ""
 	case errors.Is(err, errSessionConflict):
