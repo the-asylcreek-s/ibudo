@@ -706,7 +706,7 @@ pane keeps its own page; the row never moves it. Writes only that pane row's
 `browserContext.currentURL` and removes `droppedCurrentURL`; every other key
 keeps its bytes. Nothing is written, and no batch recorded, when the stored URL
 already decodes to `url` (Swift escapes `/`; Go does not) and `droppedCurrentURL`
-is absent. Codes:
+is not true. Codes:
 `invalid_request`, `pane_not_found`, `not_a_browser_pane`, `invalid_url` (the
 `pane.create` rule; an empty `url` is refused). Each refusal writes nothing.
 
