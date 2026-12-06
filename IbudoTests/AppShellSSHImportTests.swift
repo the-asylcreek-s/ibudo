@@ -17,8 +17,7 @@ final class AppShellSSHImportTests: XCTestCase {
   func testProductionConfirmationPersistsImmutablePreviewProjectionWithSentinelPreserved()
     async throws
   {
-    let databaseURL = FileManager.default.temporaryDirectory
-      .appendingPathComponent(UUID().uuidString).appendingPathExtension("sqlite")
+    let databaseURL = try StorageTestFixture.temporaryDatabaseURL()
     let database = try AppDatabase.open(at: databaseURL)
     _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
     let store = SSHProfileStore(database: database)
@@ -79,8 +78,7 @@ final class AppShellSSHImportTests: XCTestCase {
   }
 
   func testProductionConfirmationZeroSelectionDoesNotWrite() async throws {
-    let databaseURL = FileManager.default.temporaryDirectory
-      .appendingPathComponent(UUID().uuidString).appendingPathExtension("sqlite")
+    let databaseURL = try StorageTestFixture.temporaryDatabaseURL()
     let database = try AppDatabase.open(at: databaseURL)
     _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
     let store = SSHProfileStore(database: database)
@@ -166,8 +164,7 @@ final class AppShellSSHImportTests: XCTestCase {
   }
 
   func testProductionDiagnosticEmissionPersistsOnlyAllowedAggregateMetadata() async throws {
-    let databaseURL = FileManager.default.temporaryDirectory
-      .appendingPathComponent(UUID().uuidString).appendingPathExtension("sqlite")
+    let databaseURL = try StorageTestFixture.temporaryDatabaseURL()
     let database = try AppDatabase.open(at: databaseURL)
     _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
     let activityStore = ActivityEventStore(database: database)
@@ -742,8 +739,7 @@ final class AppShellSSHImportTests: XCTestCase {
   }
 
   private func migratedSSHDatabase() throws -> AppDatabase {
-    let url = FileManager.default.temporaryDirectory
-      .appendingPathComponent(UUID().uuidString).appendingPathExtension("sqlite")
+    let url = try StorageTestFixture.temporaryDatabaseURL()
     let database = try AppDatabase.open(at: url)
     _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
     return database

@@ -337,7 +337,8 @@ func TestHostFilesWatchReportsChangedParentDirectories(t *testing.T) {
 		InvalidatedDirectories []string
 	}
 	check := func(name string, mutate func(t *testing.T, root string), wantDirectories, wantInvalidated []string) {
-		t.Run(name, func(t *testing.T) {
+		// Reports false when the watch asked for a rescan instead of naming directories.
+		attempt := func(t *testing.T) bool {
 			// FSEvents can report an operation again after the first watch returns.
 			// Give each operation its own root so earlier operations cannot satisfy its assertions.
 			fixture := t.TempDir()
@@ -402,13 +403,10 @@ func TestHostFilesWatchReportsChangedParentDirectories(t *testing.T) {
 				}
 				cursor = next.After
 				if next.Directories == nil {
-					// A rescan answer: the client lists everything again. The watcher
-					// asks for one when FSEvents delivers the creation of Root itself
-					// late, because that event's parent lies outside the watched root.
-					if _, err := os.ReadDir(root); err != nil {
-						t.Fatalf("rescan: %v", err)
-					}
-					return
+					// A rescan answer. The watcher gives one when FSEvents delivers the
+					// creation of Root itself late, because that event's parent lies
+					// outside the watched root. It proves nothing about this operation.
+					return false
 				}
 				for _, path := range next.Directories {
 					if !slices.Contains(wantDirectories, path) {
@@ -423,11 +421,20 @@ func TestHostFilesWatchReportsChangedParentDirectories(t *testing.T) {
 					invalidated[path] = true
 				}
 				if len(directories) == len(wantDirectories) && len(invalidated) == len(wantInvalidated) {
-					return
+					return true
 				}
 			}
 			t.Fatalf("got listings %v and invalidations %v, want %v and %v",
 				directories, invalidated, wantDirectories, wantInvalidated)
+			return false
+		}
+		t.Run(name, func(t *testing.T) {
+			for range 3 {
+				if attempt(t) {
+					return
+				}
+			}
+			t.Fatal("the watch asked for a rescan on every attempt")
 		})
 	}
 	for _, step := range []struct {

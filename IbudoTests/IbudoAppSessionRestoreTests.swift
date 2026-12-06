@@ -454,9 +454,7 @@ final class IbudoAppSessionRestoreTests: XCTestCase {
   }
 
   private static func migratedDatabaseWithoutWorkspaceSessionSchema() throws -> AppDatabase {
-    let databaseURL = FileManager.default.temporaryDirectory
-      .appendingPathComponent(UUID().uuidString)
-      .appendingPathExtension("sqlite")
+    let databaseURL = try StorageTestFixture.temporaryDatabaseURL()
     let database = try AppDatabase.open(at: databaseURL)
     _ = try MigrationRunner(migrations: [
       .initialSchema, .commandUsageSchema, .activityEventsSchema,

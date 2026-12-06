@@ -54,7 +54,7 @@ func testServerInDir(t *testing.T, dir string) *server {
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
-		t.Error("terminal activity did not finish before storage teardown")
+		t.Error("terminal activity did not finish before teardown")
 	})
 	return s
 }
