@@ -199,8 +199,8 @@ private func composerFilePreviewOpenRequest(_ file: LocalFileLocation) -> Action
 @MainActor
 private func reportComposerPreviewFailure(_ result: ComposerActionUpdateResult) {
   switch result {
-  case .unavailable(let refusal): GestureFailurePresenter.report(refusal.diagnosticCode)
-  case .failed(let failure): GestureFailurePresenter.report(failure.diagnostic.diagnosticCode)
+  case .unavailable(let refusal): GestureFailurePresenter.report(result: refusal.diagnosticCode)
+  case .failed(let failure): GestureFailurePresenter.report(result: failure.diagnostic.diagnosticCode)
   default: break
   }
 }

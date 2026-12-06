@@ -100,8 +100,8 @@ extension CommandRoutingLaunchBootstrap {
           }
           switch result {
           case .unavailable(let refusal) where !refusal.isRemoteWorkspaceRefusal:
-            GestureFailurePresenter.report(refusal.diagnosticCode)
-          case .failed(let failure): GestureFailurePresenter.report(failure.diagnostic.diagnosticCode)
+            GestureFailurePresenter.report(result: refusal.diagnosticCode)
+          case .failed(let failure): GestureFailurePresenter.report(result: failure.diagnostic.diagnosticCode)
           case .succeeded, .unavailable: break
           }
           return recordResult(result, target, context)

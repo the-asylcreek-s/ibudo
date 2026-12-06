@@ -160,8 +160,8 @@ final class FileTreeRuntimeStore {
         target = followed
       }
       switch open(target, context) {
-      case .unavailable(let refusal): GestureFailurePresenter.report(refusal.diagnosticCode)
-      case .failed(let failure): GestureFailurePresenter.report(failure.diagnostic.diagnosticCode)
+      case .unavailable(let refusal): GestureFailurePresenter.report(result: refusal.diagnosticCode)
+      case .failed(let failure): GestureFailurePresenter.report(result: failure.diagnostic.diagnosticCode)
       case .succeeded: break
       }
     }

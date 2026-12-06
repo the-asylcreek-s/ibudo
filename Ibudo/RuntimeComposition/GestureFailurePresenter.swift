@@ -48,19 +48,32 @@ final class GestureFailurePresenter {
     report(result)
   }
 
+  /// An action's own result. It can also be a local precondition (no pane to the left, nothing
+  /// focused), which was silent before commands existed and stays silent: only a code with its own
+  /// sentence is reported.
   static func report(_ result: ActionDispatchResult) {
     switch result {
-    case .unavailable(let refusal): report(refusal.diagnosticCode)
-    case .failed(let failure): report(failure.diagnostic.diagnosticCode)
+    case .unavailable(let refusal): report(result: refusal.diagnosticCode)
+    case .failed(let failure): report(result: failure.diagnostic.diagnosticCode)
     case .succeeded, .requiresConfirmation: break
     }
   }
 
+  static func report(result code: String) {
+    guard let sentence = sentence(for: code) else { return }
+    report(code, sentence)
+  }
+
+  /// A failed send or a missing arrival: the user is always told.
   static func report(_ code: String) {
+    report(code, sentence(for: code) ?? "The action could not be completed.")
+  }
+
+  private static func report(_ code: String, _ sentence: String) {
     guard !isSuppressed, !Task.isCancelled else { return }
     switch code {
     case "cancelled", "requires_confirmation", "last_pane_rejected", "last_workspace_tab": return
-    default: (override ?? shared).show(message(for: code))
+    default: (override ?? shared).show(sentence)
     }
   }
 
@@ -71,7 +84,7 @@ final class GestureFailurePresenter {
     deliver(message)
   }
 
-  private static func message(for code: String) -> String {
+  private static func sentence(for code: String) -> String? {
     switch code {
     case "session_unavailable", "disconnected", "remote_workspace_offline":
       "The workspace connection is unavailable."
@@ -80,9 +93,7 @@ final class GestureFailurePresenter {
     case "pane_not_arrived", "tab_not_arrived":
       "The server replied, but the new item did not appear."
     case "pane_not_found", "source_pane_not_found", "source_pane_not_in_tab", "tab_not_found",
-      "workspace_not_found", "window_not_found", "slot_not_found", "branch_not_found",
-      "missing_workspace_tab", "missing_focused_pane", "pane_adjacent_target_missing",
-      "missing_pane_target_slot":
+      "workspace_not_found", "window_not_found", "slot_not_found", "branch_not_found":
       "The item you acted on is no longer available."
     case "protected_default_workspace":
       "The default workspace is protected."
@@ -108,7 +119,7 @@ final class GestureFailurePresenter {
     case "storage_unavailable", "storage_busy":
       "Workspace storage is unavailable."
     default:
-      "The action could not be completed."
+      nil
     }
   }
 }

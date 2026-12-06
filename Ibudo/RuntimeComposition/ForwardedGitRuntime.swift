@@ -331,10 +331,10 @@ final class ForwardedGitRuntime {
       switch graph.files.openSSHFilePreview(location, context: context) {
       case .succeeded: return nil
       case .unavailable(let error):
-        GestureFailurePresenter.report(error.diagnosticCode)
+        GestureFailurePresenter.report(result: error.diagnosticCode)
         return error.reason
       case .failed(let error):
-        GestureFailurePresenter.report(error.diagnostic.diagnosticCode)
+        GestureFailurePresenter.report(result: error.diagnostic.diagnosticCode)
         return error.message
       }
     }
