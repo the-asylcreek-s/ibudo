@@ -61,6 +61,10 @@ final class ForwardedGitRuntime {
 
   private var diffCreated = false
 
+  func commitDiffRestoreHints() async {
+    if diffCreated { await diff.commitRestoreHints() }
+  }
+
   /// Reading `diff` would create the coordinator just to cancel nothing.
   func cancelPendingDiffFocus() {
     if diffCreated { diff.cancelPendingFocus() }

@@ -156,8 +156,9 @@ extension IbudoRuntime {
       context: focusContext,
       reason: reason
     )
-    if scheduleFileWatchReconcile, case .succeeded = result {
-      scheduleFileWatchSubscriptionReconcile()
+    if case .succeeded = result {
+      sessionPersistenceCoordinator?.markViewStateDirty()
+      if scheduleFileWatchReconcile { scheduleFileWatchSubscriptionReconcile() }
     }
     return result
   }

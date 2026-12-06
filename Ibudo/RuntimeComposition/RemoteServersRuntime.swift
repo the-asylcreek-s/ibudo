@@ -594,7 +594,7 @@ final class RemoteServersRuntime {
     await withTaskGroup(of: Void.self) { group in
       for graph in graphs {
         group.addTask {
-          await graph.sessionPersistenceCoordinator.finishSavingForAppTermination()
+          await graph.finishSavingForAppTermination()
         }
       }
     }
@@ -714,6 +714,7 @@ final class RemoteServersRuntime {
         else { throw ServerServiceError.staleIdentity }
         // The live store is replaced only after a successful authoritative read.
         let previous = entries[row.id]?.graph
+        previous?.sessionWriter.viewState?.flush()
         let composerRemovals =
           previous?.handshake.cursor.identity == loaded.handshake.cursor.identity
             ? previous?.composerCommentObserver?.removalQueue : nil

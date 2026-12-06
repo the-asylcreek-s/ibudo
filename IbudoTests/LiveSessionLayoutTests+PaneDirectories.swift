@@ -53,7 +53,7 @@ extension LiveSessionLayoutTests {
     try await viewer.stop()
   }
 
-  func testPassiveInstallWithoutLocalEditsSchedulesNoWrite() async throws {
+  func testPassiveInstallSchedulesOnlyAViewStateSave() async throws {
     let scheduler = TestSessionPersistenceScheduler()
     let fixture = try await Fixture(forwarded: false, localScheduler: scheduler)
     try await fixture.waitForWaits([1])
@@ -61,7 +61,8 @@ extension LiveSessionLayoutTests {
     try await fixture.publish("Peer rename", revision: "peer")
     try await fixture.waitForWaits([1, 2])
     XCTAssertEqual(fixture.store.workspaces.last?.name, "Peer rename")
-    XCTAssertEqual(scheduler.scheduleInvocationCount, scheduledBefore)
+    XCTAssertFalse(fixture.coordinator.hasPendingDebouncedWrite)
+    XCTAssertEqual(scheduler.scheduleInvocationCount, scheduledBefore + 1)
     scheduler.runScheduled()
     try await fixture.stop()
     let writes = await fixture.transport.submissions.filter { $0.method == "replace" }

@@ -114,7 +114,11 @@ final class BrowserSharedPageTests: XCTestCase {
 
     let first = SessionViewStateStore(root: root, serverID: "owner")
     _ = first.load(shared)
-    first.capture(try Self.rows(url: Self.mine))
+    first.bind(scheduler: TestSessionPersistenceScheduler()) {
+      SessionViewStateRows.extract(try Self.rows(url: Self.mine))
+    }
+    first.markDirty()
+    first.flush()
 
     let reopened = SessionViewStateStore(root: root, serverID: "owner").load(shared)
     XCTAssertEqual(try pageInRow(reopened), Self.mine)
@@ -258,7 +262,7 @@ extension ForwardedPaneOwnershipTests {
 
     // This Mac loads its own page, scheduling a debounced write. Do not wait for it to clear.
     BrowserSharedPageTests.commit(BrowserSharedPageTests.mine, on: webView, handle: handle)
-    XCTAssertTrue(stream.graph.sessionPersistenceCoordinator.hasPendingDebouncedWrite)
+    XCTAssertFalse(stream.graph.sessionPersistenceCoordinator.hasPendingDebouncedWrite)
 
     // A peer points the pane elsewhere while the debounced write is still pending.
     var peerRecord = try XCTUnwrap(
@@ -274,6 +278,7 @@ extension ForwardedPaneOwnershipTests {
     let keptPreview = try XCTUnwrap(stream.tab("tab-a")?.paneContents.first { $0.id == preview })
     XCTAssertEqual(keptPreview.filePreviewContext?.scroll, savedScroll)
 
+    stream.graph.sessionWriter.viewState?.flush()
     // The saved view state keeps this Mac's page too.
     let key = stream.graph.serverID.utf8.map { String(format: "%02x", $0) }.joined()
     let fileURL = viewStateRoot
@@ -292,8 +297,7 @@ extension ForwardedPaneOwnershipTests {
     // Seed this Mac's saved view state with a different page than the server's shared page.
     let owner = OwnerPaneService(rows: sharedRows, liveLayout: true, advertisesSessionStream: true)
     let seed = SessionViewStateStore(root: viewStateRoot, serverID: owner.identity.serverID)
-    _ = seed.load(sharedRows)
-    seed.capture(try BrowserSharedPageTests.rows(url: BrowserSharedPageTests.mine))
+    _ = seed.load(try BrowserSharedPageTests.rows(url: BrowserSharedPageTests.mine))
 
     // Consequence 1: once observation starts, an unrelated save sends no replace.
     let loaded = try await load(owner)
@@ -309,10 +313,8 @@ extension ForwardedPaneOwnershipTests {
         identity: owner.identity, rows: sharedRows, sequence: 1, revision: "initial"))
     try await eventually { graph.sessionWriter.streamBinding?.applier.mirror.sequence == 1 }
 
-    // Flush a capture where nothing shared changed.
-    graph.sessionPersistenceCoordinator.scheduleDebouncedWrite(reason: "unrelated_local")
-    graph.sessionPersistenceCoordinator.flush(reason: "unrelated_local_flush")
-    try await Task.sleep(for: .milliseconds(50))
+    graph.sessionPersistenceCoordinator.markViewStateDirty()
+    graph.sessionWriter.viewState?.flush()
     let observedSubmissions = await owner.layout.submissions.filter { $0.method == "replace" }
     XCTAssertTrue(
       observedSubmissions.isEmpty,
@@ -323,8 +325,7 @@ extension ForwardedPaneOwnershipTests {
     let noLiveOwner = OwnerPaneService(rows: sharedRows, liveLayout: false)
     let seedNoLive = SessionViewStateStore(
       root: viewStateRoot, serverID: noLiveOwner.identity.serverID)
-    _ = seedNoLive.load(sharedRows)
-    seedNoLive.capture(try BrowserSharedPageTests.rows(url: BrowserSharedPageTests.mine))
+    _ = seedNoLive.load(try BrowserSharedPageTests.rows(url: BrowserSharedPageTests.mine))
 
     let noLiveLoaded = try await load(noLiveOwner)
     let noLiveGraph = try makeGraph(noLiveLoaded, viewStateRoot: viewStateRoot)

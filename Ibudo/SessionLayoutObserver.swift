@@ -124,8 +124,8 @@ extension SessionPersistenceCoordinator {
     }
     if let snapshot = captureSnapshot(reason: "observed_layout"), let writer = serverSessionPersistence {
       writer.seedSharedBaseline(snapshot, layoutStateFrom: rows)
-      writer.captureViewerState(snapshot)
     }
+    markViewStateDirty()
   }
 }
 
