@@ -298,6 +298,26 @@ final class SessionStreamObserverTests: XCTestCase {
     try await harness.stop()
   }
 
+  func testSnapshotFromBeforeAConflictRecoveryInstallsInsteadOfSeeding() async throws {
+    let harness = try await StreamHarness()
+    try await harness.start()
+    try await harness.ownWrite("Mine", revision: "saved")
+    let recovered = try renamedLayout(harness.rows, "Peer name")
+    await harness.transport.enqueueReply(.conflict)
+    await harness.transport.enqueueReply(.layout("peer", recovered, resetCounter: 0))
+    _ = harness.store.renameWorkspace("feature", name: "Local name")
+    _ = await harness.coordinator.writeNowAndWait(reason: "test_conflict")
+    XCTAssertEqual(harness.writer.revision, "peer")
+    XCTAssertEqual(harness.writer.layoutInstallCount, 1)
+
+    // The store holds rows from a read now, not this app's own writes on top of "initial".
+    harness.send(snapshot: harness.rows, sequence: 7, revision: "initial")
+    try await harness.waitForSequence(7)
+    XCTAssertEqual(harness.writer.layoutInstallCount, 2)
+    XCTAssertEqual(harness.writer.revision, "initial")
+    try await harness.stop()
+  }
+
   func testOwnWriteEchoIsAbsorbedWithoutTouchingTheStore() async throws {
     let harness = try await StreamHarness()
     try await harness.start()

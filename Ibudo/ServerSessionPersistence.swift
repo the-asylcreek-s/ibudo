@@ -359,8 +359,8 @@ final class ServerSessionPersistence {
     let seeded = SessionRowMirror(
       snapshot: rows, sequence: snapshot.sequence, sessionRevision: snapshot.sessionRevision)
     // The own writes the snapshot already holds: all of them, or those before the one that
-    // expected its revision. A successful write means no peer wrote in between, so the rest are
-    // every batch from the snapshot to the store.
+    // expected its revision. A successful write means no peer wrote in between, and an install
+    // empties the list, so the rest are every batch from the snapshot to the store.
     let included =
       snapshot.sessionRevision == revision
       ? ownWrites.count : ownWrites.firstIndex { $0.expected == snapshot.sessionRevision }
@@ -369,8 +369,6 @@ final class ServerSessionPersistence {
       binding.applier.mirror = seeded
       streamSyncedInstallCount = layoutInstallCount
     } else {
-      // Cleared first, so a write the install replays is still known when its batch arrives.
-      ownWrites.removeAll()
       try await installStreamed(
         rows: rows, revision: snapshot.sessionRevision, mirror: seeded, binding: binding,
         coordinator: coordinator, install: install)
@@ -627,6 +625,9 @@ final class ServerSessionPersistence {
     observedSharedRows = shared
     self.revision = revision
     layoutInstallCount += 1
+    // The store no longer continues this app's own writes. A write replayed over the install
+    // comes after this and is kept.
+    ownWrites.removeAll()
     updateFileSearchMembership(rows)
   }
 
