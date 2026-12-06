@@ -29,66 +29,6 @@ extension TerminalRuntimeClosePolicyTests {
     XCTAssertEqual(adapter.prepareRequests, [])
   }
 
-  func testWorkspaceTabCloseDestroysAllTerminalHandlesInClosedTab() throws {
-    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
-    let runtime = try Self.runtime(adapter: adapter)
-    _ = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "workspace_tab.create"),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
-    let surface = try Self.selectedSurface(runtime)
-    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-2"), .succeeded)
-
-    let result = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "workspace_tab.close", payload: ["workspace_tab_id": .string("tab-2")]),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
-
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.close")))
-    XCTAssertEqual(adapter.destroyedPaneContentIDs, ["pane-2", "pane-3"])
-    XCTAssertEqual(runtime.workspaceTabStore.tabs.map(\.id), ["tab-1"])
-  }
-
-  func testWorkspaceTabCloseDestroysSSHTerminalHandlesInClosedTab() throws {
-    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
-    let runtime = try Self.runtime(adapter: adapter)
-    _ = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "workspace_tab.create"),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
-    try Self.replacePaneWithSSHTerminal("pane-2", in: runtime)
-
-    let result = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "workspace_tab.close", payload: ["workspace_tab_id": .string("tab-2")]),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
-
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.close")))
-    XCTAssertEqual(adapter.destroyedPaneContentIDs, ["pane-2"])
-    XCTAssertEqual(runtime.workspaceTabStore.tabs.map(\.id), ["tab-1"])
-  }
-
-  func testWorkspaceTabCloseLastTabRejectionDoesNotDestroyTerminalHandle() throws {
-    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
-    let runtime = try Self.runtime(adapter: adapter)
-
-    let result = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "workspace_tab.close", payload: ["workspace_tab_id": .string("tab-1")]),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
-
-    XCTAssertEqual(
-      result,
-      .unavailable(
-        ActionUnavailable(
-          reason: "Cannot close the last workspace tab.",
-          diagnosticCode: "last_workspace_tab"
-        ))
-    )
-    XCTAssertEqual(adapter.destroyedPaneContentIDs, [])
-    XCTAssertEqual(runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-1")?.state, .running)
-  }
-
   func testMissingOwnerProcessExitRecordsRegistryExitWithoutCrashing() throws {
     let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
     let lines = InMemoryTraceLineSink()

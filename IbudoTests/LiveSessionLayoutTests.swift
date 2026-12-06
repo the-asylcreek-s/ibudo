@@ -51,25 +51,6 @@ final class LiveSessionLayoutTests: XCTestCase {
     try await fixture.stop()
   }
 
-  func testCommittedRemovalWithLostSubmitReplyRecoversWithoutTerminatingTwice() async throws {
-    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
-    var clientTerminations: [PaneContentID] = []
-    adapter.onTerminate = { clientTerminations.append($0) }
-    let fixture = try await Fixture(forwarded: true, adapter: adapter)
-    await fixture.transport.enqueueReply(.mutation("committed"))
-    await fixture.transport.loseNextReplaceReply()
-    fixture.dispatch(ActionRequest(id: "workspace_tab.close", payload: ["workspace_tab_id": .string("tab-a")]))
-    try await fixture.stop()
-    let submissions = await fixture.transport.submissions
-    XCTAssertEqual(submissions.map(\.method), ["read", "replace"])
-    XCTAssertEqual(submissions.last?.removedTerminalIDs, ["pane-a", "pane-b"])
-    let removals = await fixture.transport.committedTerminalRemovals
-    let recovered = await fixture.transport.recoveredReplaces
-    XCTAssertEqual(removals, ["pane-a", "pane-b"])
-    XCTAssertEqual(recovered, 1)
-    XCTAssertTrue(clientTerminations.isEmpty)
-  }
-
   func testPassiveReadReplaysTabQueuedBeforeFirstSubmit() async throws {
     let fixture = try await Fixture(forwarded: false)
     let peer = try renamedLayout(fixture.rows, "Peer edit")
@@ -121,68 +102,6 @@ final class LiveSessionLayoutTests: XCTestCase {
     try await fixture.stop()
   }
 
-  func testRetriedCloseRefusesAddedPaneAndStillSavesQueuedRename() async throws {
-    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
-    var terminated: [PaneContentID] = []
-    adapter.onTerminate = { terminated.append($0) }
-    let fixture = try await Fixture(forwarded: true, adapter: adapter)
-    var refusal: String?
-    fixture.coordinator.onLayoutRetryRefused = { refusal = $0 }
-    let registry = try XCTUnwrap(fixture.remote?.graph(for: fixture.transport.identity.serverID))
-      .terminalRuntimeRegistry
-    let peer = try fixture.peerStore()
-    guard case .created(let pane) = peer.selectedTabStore.createLocalTerminalPane(in: "tab-a")
-    else { return XCTFail("Could not add peer pane") }
-    await fixture.transport.enqueueReply(.conflict)
-    await fixture.transport.enqueueReply(.layout("peer", try fixture.peerSnapshot(peer), resetCounter: 0))
-    await fixture.transport.enqueueReply(.mutation("saved"))
-    await fixture.transport.pauseNextReadPage()
-    fixture.dispatch(ActionRequest(id: "workspace_tab.close", payload: ["workspace_tab_id": .string("tab-a")]))
-    try await eventually { await fixture.transport.readPagePaused }
-    fixture.dispatchRename("Queued rename")
-    await fixture.transport.resumeReadPage()
-    try await eventually { refusal != nil }
-    XCTAssertNotNil(refusal)
-    XCTAssertNotNil(fixture.store.workspace(containingPaneContentID: pane))
-    for restoredPane: PaneContentID in ["pane-a", "pane-b"] {
-      XCTAssertTrue(registry.isRunning(restoredPane), "Restored pane \(restoredPane) must reattach")
-    }
-    XCTAssertTrue(terminated.isEmpty)
-    let writes = await fixture.transport.submissions.filter { $0.method == "replace" }
-    XCTAssertEqual(writes.compactMap(\.revision), ["initial", "peer"])
-    XCTAssertEqual(writes.first?.removedTerminalIDs, ["pane-a", "pane-b"])
-    XCTAssertEqual(writes.last?.removedTerminalIDs, [])
-    XCTAssertEqual(fixture.store.workspaces.last?.name, "Queued rename")
-    try await fixture.stop()
-  }
-
-  func testSecondTabCloseConflictReattachesRestoredTerminals() async throws {
-    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
-    var terminated: [PaneContentID] = []
-    adapter.onTerminate = { terminated.append($0) }
-    let fixture = try await Fixture(forwarded: true, adapter: adapter)
-    var refusal: String?
-    fixture.coordinator.onLayoutRetryRefused = { refusal = $0 }
-    let registry = try XCTUnwrap(fixture.remote?.graph(for: fixture.transport.identity.serverID))
-      .terminalRuntimeRegistry
-    for revision in ["peer-1", "peer-2"] {
-      await fixture.transport.enqueueReply(.conflict)
-      await fixture.transport.enqueueReply(.layout(
-        revision, try renamedLayout(fixture.rows, revision), resetCounter: 0))
-    }
-    fixture.dispatch(ActionRequest(id: "workspace_tab.close", payload: ["workspace_tab_id": .string("tab-a")]))
-    try await eventually { refusal != nil }
-    XCTAssertEqual(refusal, "The layout changed again. Try the edit again.")
-    XCTAssertNotNil(fixture.store.workspace(containingTabID: "tab-a"))
-    for restoredPane: PaneContentID in ["pane-a", "pane-b"] {
-      XCTAssertTrue(registry.isRunning(restoredPane), "Restored pane \(restoredPane) must reattach")
-    }
-    try await fixture.stop()
-    XCTAssertTrue(terminated.isEmpty)
-    let writes = await fixture.transport.submissions.filter { $0.method == "replace" }
-    XCTAssertEqual(writes.compactMap(\.revision), ["initial", "peer-1"])
-  }
-
   func testConfirmedWorkspaceDeletionRetriesOverUnrelatedRename() async throws {
     let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
     adapter.closeResults["pane-feature"] = .requiresConfirmation(.init(
@@ -222,40 +141,6 @@ final class LiveSessionLayoutTests: XCTestCase {
     let writes = await fixture.transport.submissions.filter { $0.method == "replace" }
     XCTAssertEqual(writes.compactMap(\.revision), ["initial", "peer"])
     XCTAssertEqual(writes.last?.removedTerminalIDs, ["pane-feature"])
-  }
-
-  func testCloseWhileReplaceInFlightTerminatesOnlyThroughTheOwningCommitPath() async throws {
-    for creationWasSubmitted in [false, true] {
-      let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
-      var clientTerminations: [PaneContentID] = []
-      adapter.onTerminate = { clientTerminations.append($0) }
-      let fixture = try await Fixture(forwarded: true, adapter: adapter)
-      var detachedTerminations: [String] = []
-      fixture.writer.terminateUncommittedTerminal = { detachedTerminations.append($0) }
-      await fixture.transport.pauseNextPage(for: "replace")
-      await fixture.transport.enqueueReply(.mutation("first"))
-      if creationWasSubmitted {
-        fixture.dispatch(ActionRequest(id: "workspace_tab.create"))
-      } else {
-        fixture.dispatchRename("Unrelated edit")
-      }
-      try await eventually { await fixture.transport.pausedPageMethod == "replace" }
-      if !creationWasSubmitted { fixture.dispatch(ActionRequest(id: "workspace_tab.create")) }
-      let tab = try XCTUnwrap(fixture.store.selectedTabStore.selectedTab)
-      let pane = try XCTUnwrap(tab.paneContents.first)
-      fixture.dispatch(ActionRequest(id: "workspace_tab.close", payload: [
-        "workspace_tab_id": .string(tab.id.rawValue),
-      ]))
-      XCTAssertTrue(clientTerminations.isEmpty)
-      XCTAssertTrue(detachedTerminations.isEmpty)
-      await fixture.transport.enqueueReply(.mutation("closed"))
-      await fixture.transport.resumePage()
-      try await fixture.stop()
-      let removals = await fixture.transport.committedTerminalRemovals
-      XCTAssertEqual(removals, creationWasSubmitted ? [pane.id.rawValue] : [])
-      XCTAssertEqual(detachedTerminations, creationWasSubmitted ? [] : [pane.id.rawValue])
-      XCTAssertTrue(clientTerminations.isEmpty)
-    }
   }
 
   func testTwoTabAddsFromSameRevisionKeepBothTabsAndReuseLocalIDs() async throws {

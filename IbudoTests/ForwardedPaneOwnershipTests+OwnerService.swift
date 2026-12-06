@@ -194,7 +194,6 @@ actor OwnerPaneService: ServerServiceTransport {
 
   func omitCloseAndConnect() { omittedMethods.formUnion(["ssh.close", "ssh.connect"]) }
 
-  func advertiseClose() { omittedMethods.remove("ssh.close") }
 
   func simulateClosedConnection() {
     closed += 1

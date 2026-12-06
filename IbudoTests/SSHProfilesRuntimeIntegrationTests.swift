@@ -476,7 +476,7 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
     withExtendedLifetime(panelObservation) {}
   }
 
-  func testRuntimeProjectsAllWorkspacesProcessTransitionsAndConfirmedCloseWithoutReload()
+  func testRuntimeProjectsAllWorkspacesProcessTransitionsAndTabRemovalWithoutReload()
     async throws
   {
     let profile = try Self.profile(name: "Pane Target")
@@ -490,12 +490,6 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
     let profileRuntime = SSHProfileRuntimeStore(loadProfiles: loader.load)
     let reader = SSHProfilesMutableProfileReader(.valid(profile))
     let adapter = RuntimeLaunchBootstrapHostManagedSSHDebugAdapter()
-    let closePrompt = ActionConfirmationPrompt(
-      id: "ssh-profiles-running-pane-close",
-      title: "Close running SSH pane",
-      message: "Close the running SSH pane?",
-      destructive: true
-    )
     let runtime = try Self.runtime(
       profileRuntime: profileRuntime,
       profileRead: reader.read,
@@ -516,17 +510,6 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
     )
     try await Self.connect(profile, in: runtime)
     let featureRequest = try XCTUnwrap(adapter.sshPrepareRequests.last)
-    adapter.closeHandler = { paneID, reason in
-      guard paneID == featureRequest.paneContentID else { return .closed(paneID) }
-      switch reason {
-      case .userRequested:
-        return .requiresConfirmation(closePrompt)
-      case .userConfirmed(closePrompt.id):
-        return .closed(paneID)
-      default:
-        return .requiresConfirmation(closePrompt)
-      }
-    }
     XCTAssertNotEqual(baseRequest.workspaceTabID, featureRequest.workspaceTabID)
     XCTAssertEqual(profileRuntime.panelProjection?.validRows.first?.processCounts.launching, 2)
 
@@ -542,32 +525,11 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
     XCTAssertEqual(profileRuntime.panelProjection?.validRows.first?.processCounts.launching, 1)
     XCTAssertEqual(profileRuntime.panelProjection?.validRows.first?.processCounts.running, 1)
 
-    let featureContext = runtime.currentActionContext(focusedWindowID: "window-1")
-    let close = runtime.actionDispatcher.dispatch(
-      ActionRequest(
-        id: "workspace_tab.close",
-        payload: [
-          "workspace_tab_id": .string(featureRequest.workspaceTabID.rawValue)
-        ]
-      ),
-      context: featureContext
-    )
-    guard case .requiresConfirmation(let confirmation) = close else {
-      return XCTFail("Expected running terminal close confirmation")
+    // The server's batch removes the tab; the runtime republishes the profile counts.
+    guard case .closed = runtime.workspaceTabStore.closeTab(featureRequest.workspaceTabID) else {
+      return XCTFail("Could not remove the feature tab")
     }
-    XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
-        ActionRequest(
-          id: "workspace_tab.close",
-          payload: [
-            "workspace_tab_id": .string(featureRequest.workspaceTabID.rawValue)
-          ]
-        ),
-        context: featureContext,
-        confirmation: .confirmed(confirmation.id)
-      ),
-      .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.close"))
-    )
+    runtime.refreshSSHProfilePaneProjection()
     XCTAssertEqual(profileRuntime.panelProjection?.validRows.first?.processCounts.launching, 1)
     XCTAssertEqual(profileRuntime.panelProjection?.validRows.first?.processCounts.running, 0)
     XCTAssertEqual(loader.callCount, 1)

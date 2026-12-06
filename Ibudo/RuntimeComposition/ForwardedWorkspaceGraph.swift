@@ -83,6 +83,12 @@ final class ForwardedWorkspaceGraph {
   private let onReconnect: @MainActor () -> Void
   private(set) var retired = false
   private var suspended = false
+  /// Shows why a close did not happen; tests replace it because notifications need an app host.
+  var showCloseFailure: @MainActor (String, @MainActor () -> Bool) async -> Void = {
+    message, isStillShown in
+    await ImagePasteNotificationService.shared.notifyCloseFailure(
+      message: message, isStillShown: isStillShown)
+  }
   private var managedSSHWorkspaceID: WorkspaceID?
   private var managedSSHResumeTask: Task<Void, Never>?
   // A tab whose surface does not exist yet realizes preview focus once the surface is made.

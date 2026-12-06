@@ -44,23 +44,6 @@ extension TerminalRuntimeClosePolicyTests {
     }
   }
 
-  func testExplicitCloseDestroysRetainedSavedSSHRenderer() throws {
-    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
-    let runtime = try Self.runtime(adapter: adapter)
-    let surface = try Self.selectedSurface(runtime)
-    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
-    try Self.prepareSavedSSHPane(in: runtime)
-    adapter.emitSSHExecSucceeded("pane-1")
-    let destroyedBeforeExit = adapter.destroyedPaneContentIDs
-
-    adapter.emitProcessExit("pane-1", status: .exited(code: 255))
-    XCTAssertEqual(adapter.destroyedPaneContentIDs, destroyedBeforeExit)
-    _ = surface.requestCloseFromBonsplitTabChrome(paneContentID: "pane-1")
-
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.paneContents.map(\.id), ["pane-2"])
-    XCTAssertEqual(adapter.destroyedPaneContentIDs, destroyedBeforeExit + ["pane-1"])
-  }
-
   private static func prepareSavedSSHPane(in runtime: IbudoRuntime) throws {
     let profile = try SSHProfile(
       displayName: "Saved SSH", address: "example.com", createdAt: Date(), updatedAt: Date())

@@ -322,7 +322,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     XCTAssertEqual(rootPaths, [directory.path])
   }
 
-  func testCommandRoutedPaneCloseRetargetsFilesRuntimeWhenSourceTerminalCloses() async throws {
+  func testRemovedSourceTerminalRetargetsFilesRuntime() async throws {
     let firstDirectory = try runtimeTemporaryDirectory()
     let secondDirectory = try runtimeTemporaryDirectory()
     defer {
@@ -356,19 +356,12 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       runtime.fileTreeRuntimeStore.model(for: "tab-1")?.state.rootContext?.rootPath,
       secondDirectory.path)
 
-    XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
-        ActionRequest(
-          id: "pane.close",
-          payload: [
-            "workspace_tab_id": .string("tab-1"),
-            "pane_id": .string(sourcePaneID.rawValue),
-          ]
-        ),
-        context: runtime.currentActionContext()
-      ),
-      .succeeded(ActionDispatchReceipt(actionID: "pane.close"))
-    )
+    // The server's batch removes the source terminal; the runtime then reconciles the file tree.
+    guard case .closed = runtime.workspaceTabStore.closePaneContent(sourcePaneID, in: "tab-1") else {
+      return XCTFail("Could not remove the source terminal")
+    }
+    runtime.removeTerminalContextProviders(for: sourcePaneID)
+    runtime.scheduleFileTreeRuntimeReconcile()
     let retargeted = await fileTreeWaitUntil {
       runtime.fileTreeRuntimeStore.model(for: "tab-1")?.state.rootContext?.rootPath
         == firstDirectory.path

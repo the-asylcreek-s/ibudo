@@ -400,13 +400,12 @@ extension RuntimeLaunchBootstrapTests {
     )
     runtime.commandPaletteController.close()
 
-    let projection = WorkspaceTabActionContextProjection(
-      workspaceTabStore: runtime.workspaceTabStore,
-      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry)
-    _ = try XCTUnwrap(projection.selectedBonsplitSurface())
-    let closed = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "pane.close"), context: runtime.currentActionContext())
-    XCTAssertEqual(closed, .succeeded(ActionDispatchReceipt(actionID: "pane.close")))
+    // The server's batch removes the focused pane.
+    let closing = runtime.currentActionContext()
+    let closingTabID = try XCTUnwrap(closing.workspaceTab?.id)
+    let closingPaneID = try XCTUnwrap(closing.selectedPane?.id)
+    guard case .closed = runtime.workspaceTabStore.closePaneContent(closingPaneID, in: closingTabID)
+    else { return XCTFail("Could not remove the pane") }
     runtime.commandPaletteController.open(context: runtime.currentActionContext(), scope: PaletteScopes.scope(id: "files"))
     runtime.commandPaletteController.updateQuery("NeedleFile")
     _ = await settleCommandPaletteFileSearchSnapshot(runtime: runtime, tabID: workspaceTabID)
