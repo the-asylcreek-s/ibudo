@@ -149,12 +149,12 @@ actor GitOwnerFixture: ServerServiceTransport {
     case "server.info":
       result = [
         "hostname": identity.serverID, "home": "/fixture/home", "os": "darwin",
-        "methods": Array(ServerSessionService.methods) + (advertisesGit ? [
+        "methods": Array(ServerSessionService.methods) + [ServerSessionStream.method] + (advertisesGit ? [
           "git.command.start", "git.command.status", "git.command.input", "git.command.page",
           "git.command.cancel", "git.command.ack", "git.lease.acquire", "git.lease.renew",
           "git.lease.release", "git.watch",
         ].map { ssh == nil ? $0 : "ssh." + $0 } : []) + ["composer.add", "composer.remove", "composer.update"] + (previewText == nil ? [] : ["files.stat", "files.read"]) + githubMethods.sorted(),
-        "hostDefaults": true,
+        "hostDefaults": true, "sessionLayoutCleanup": true,
       ]
     case "composer.add":
       XCTAssertEqual(frame["identity"] as? [String: String], ["serverID": identity.serverID, "epoch": identity.epoch])

@@ -25,6 +25,7 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
         service: .init(client: .init(transport: local), identity: local.identity),
         revision: "viewer", owner: .local(clientDatabase: nil)),
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingSessionRestoreTerminalAdapter() })
+    let sources = StreamSources()
     let runtime = RemoteServersRuntime(client: .init(transport: local)) { _, epoch in
       try await self.loadLayout(transport, expectedEpoch: epoch, liveLayout: true)
     }
@@ -33,20 +34,24 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: root) }
     runtime.configureWorkspaceLoading(
       viewStateRoot: root, configuration: nil, trace: viewer.runtimeTraceRecorder,
-      adapter: { _ in RecordingSessionRestoreTerminalAdapter() })
+      adapter: { _ in RecordingSessionRestoreTerminalAdapter() },
+      streamSource: { sources.make() })
     runtime.apply(try listing([transport.identity]), identity: local.identity)
     for _ in 0..<200 {
       if runtime.graph(for: transport.identity.serverID) != nil { break }
       try await Task.sleep(for: .milliseconds(10))
     }
     let graph = try XCTUnwrap(runtime.graph(for: transport.identity.serverID))
+    try await eventually { sources.count == 1 }
     let workspaceID = graph.workspaceStore.selectedWorkspaceID
     let tabs = graph.workspaceStore.selectedTabStore
     let tabID = tabs.selectedTabID
     let paneID = tabs.selectedTab?.focusState.selectedPaneContentID
     XCTAssertFalse(graph.isDisplayed)
     let edit = try renamedLayout(rows, "Changed on host")
-    await transport.publishLayout(.layout("foreign", edit, resetCounter: 0))
+    sources.continuations[0].yield(
+      StreamFixtures.snapshot(
+        identity: transport.identity, rows: edit.storageRows, sequence: 1, revision: "foreign"))
     for _ in 0..<200 {
       if graph.workspaceStore.workspaces.last?.name == "Changed on host" { break }
       try await Task.sleep(for: .milliseconds(10))
@@ -58,10 +63,9 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
     XCTAssertEqual(tabs.selectedTabID, tabID)
     XCTAssertEqual(tabs.selectedTab?.focusState.selectedPaneContentID, paneID)
     await runtime.finishWorkspaceSaving()
-    await transport.finishWait()
     let localSubmissions = await local.submissions
     let remoteSubmissions = await transport.submissions
-    XCTAssertEqual(remoteSubmissions.map(\.method), ["read", "read"])
+    XCTAssertEqual(remoteSubmissions.map(\.method), ["read"])
     XCTAssertTrue(localSubmissions.isEmpty)
     XCTAssertTrue(try SessionStore(database: clientDatabase).currentSessionRows().windows.isEmpty)
   }
@@ -70,10 +74,10 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
     let rows = try SessionRestoreFixture.validTwoTabRows()
     let snapshot = ServerSessionSnapshot(rows: rows)
     let first = SessionPersistenceTransport(
-      replies: [.layout("first", snapshot), .mutation("first-next"), .mutation("first-last")],
+      replies: [.layout("first", snapshot)],
       identity: ServerIdentity(serverID: "first-host", epoch: "first-epoch"))
     let second = SessionPersistenceTransport(
-      replies: [.layout("second", snapshot), .mutation("second-next"), .mutation("second-last")],
+      replies: [.layout("second", snapshot)],
       identity: ServerIdentity(serverID: "second-host", epoch: "second-epoch"))
 
     let root = URL.temporaryDirectory.appendingPathComponent("b5-\(UUID().uuidString.prefix(8))")
@@ -211,11 +215,11 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
     return try JSONDecoder().decode(RemoteServersSnapshot.self, from: data)
   }
 
-  func testOfflineDropsPendingWriteAndConflictReloadsWithoutLosingViewState() async throws {
+  func testSuspendStopsObservationAndViewStateSurvivesReload() async throws {
     let rows = try SessionRestoreFixture.validTwoTabRows()
     let snapshot = ServerSessionSnapshot(rows: rows)
     let previous = SessionPersistenceTransport(
-      replies: [.mutation("lost-reply")], pauseFirstSubmit: true,
+      replies: [],
       identity: ServerIdentity(serverID: "host", epoch: "old-epoch"))
     let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -223,47 +227,32 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
     _ = viewState.load(rows)
     let oldWriter = forwardedWriter((
       service: ServerSessionService(
-        client: ServerServiceClient(transport: previous), identity: previous.identity),
+        client: ServerServiceClient(transport: previous), identity: previous.identity,
+        supportsLiveLayout: true),
       revision: "before-drop"
     ), viewState: viewState)
-    XCTAssertTrue(oldWriter.enqueue(rows) { result in
-      if case .success = result { XCTFail("Accepted a reply after disconnect") }
-    })
-    await previous.waitForFirstSubmit()
-
-    var dropped = false
-    XCTAssertTrue(oldWriter.enqueue(rows) { result in
-      if case .failure = result { dropped = true }
-    })
-    oldWriter.suspendForwardedWrites()
-    XCTAssertTrue(dropped)
+    XCTAssertTrue(oldWriter.acceptsStructuralActions)
+    oldWriter.suspendForwardedObservation()
     XCTAssertFalse(oldWriter.acceptsStructuralActions)
-    XCTAssertFalse(oldWriter.enqueue(rows) { _ in })
-    await previous.resumeFirstSubmit()
+    XCTAssertFalse(oldWriter.canObserveLayout)
     try await oldWriter.finishSaving()
-    let previousSubmissions = await previous.submissions
-    XCTAssertEqual(previousSubmissions.map(\.method), ["replace"])
 
     let replacement = SessionPersistenceTransport(
       replies: [
-        .layout("after-reconnect", snapshot), .conflict, .layout("after-conflict", snapshot),
+        .layout("after-reconnect", snapshot), .layout("after-reload", snapshot),
       ],
       identity: ServerIdentity(serverID: "host", epoch: "new-epoch"))
     let reconnected = try await load(replacement)
     var reload: Task<Load, Error>?
-    let conflict = forwardedWriter(
+    let writer = forwardedWriter(
       reconnected, viewState: viewState,
       onWriteFailure: { error in
-        XCTAssertEqual(
-          error as? ServerServiceError,
-          .remote(code: "session_conflict", message: "Session operation: session_conflict"))
+        XCTAssertEqual(error as? ServerServiceError, .disconnected)
         reload = Task { try await self.load(replacement) }
       })
-    let rejected = expectation(description: "Conflict completes the write")
-    XCTAssertTrue(conflict.enqueue(rows) { _ in rejected.fulfill() })
-    await fulfillment(of: [rejected], timeout: 5)
-    XCTAssertFalse(conflict.acceptsStructuralActions)
-    XCTAssertFalse(conflict.failed)
+    writer.fail(ServerServiceError.disconnected)
+    XCTAssertFalse(writer.acceptsStructuralActions)
+    XCTAssertFalse(writer.failed)
 
     var selection = rows
     let window = try XCTUnwrap(rows.windows.first)
@@ -279,13 +268,12 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
     viewState.markDirty()
     scheduler.runScheduled()
     let reloaded = try await XCTUnwrap(reload).value
-    XCTAssertEqual(reloaded.revision, "after-conflict")
+    XCTAssertEqual(reloaded.revision, "after-reload")
     let reopened = SessionViewStateStore(root: root, serverID: "host").load(rows)
     XCTAssertFalse(try XCTUnwrap(SessionRestorePlanner(defaultTerminalCWD: "/remote").plan(
       from: reopened).window).isFullscreen)
     let submissions = await replacement.submissions
-    XCTAssertEqual(submissions.map(\.method), ["read", "replace", "read"])
-    XCTAssertEqual(submissions[1].revision, "after-reconnect")
+    XCTAssertEqual(submissions.map(\.method), ["read", "read"])
   }
 
   func testUnavailableLayoutCanBeRetriedAndOnlyOwnerMayReset() async throws {
@@ -295,9 +283,14 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
       .layout("reset-pending", snapshot, resetTerminals: ["pane-a"]),
       .layout("ready", snapshot),
     ])
-    for (hostDefaults, methods) in [(false, Array(ServerSessionService.methods)), (true, [])] {
+    let fullMethods = Array(ServerSessionService.methods) + [ServerSessionStream.method]
+    for (hostDefaults, methods, liveLayout) in [
+      (false, fullMethods, true), (true, [], true),
+      (true, Array(ServerSessionService.methods), true), (true, fullMethods, false),
+    ] {
       do {
-        _ = try await load(transport, hostDefaults: hostDefaults, methods: methods)
+        _ = try await loadLayout(
+          transport, hostDefaults: hostDefaults, methods: methods, liveLayout: liveLayout)
         XCTFail("Expected missing capability to block loading")
       } catch {
         XCTAssertEqual(reason(error), "Update Ibudo on mini.")
@@ -393,7 +386,8 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
 
   private func load(
     _ transport: SessionPersistenceTransport, hostDefaults: Bool = true,
-    methods: [String] = Array(ServerSessionService.methods), expectedEpoch: String? = nil
+    methods: [String] = Array(ServerSessionService.methods) + [ServerSessionStream.method],
+    expectedEpoch: String? = nil
   ) async throws -> Load {
     let result = try await loadLayout(
       transport, hostDefaults: hostDefaults, methods: methods, expectedEpoch: expectedEpoch)
@@ -402,8 +396,9 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
 
   private func loadLayout(
     _ transport: SessionPersistenceTransport, hostDefaults: Bool = true,
-    methods: [String] = Array(ServerSessionService.methods), expectedEpoch: String? = nil,
-    liveLayout: Bool = false
+    methods: [String] = Array(ServerSessionService.methods) + [ServerSessionStream.method],
+    expectedEpoch: String? = nil,
+    liveLayout: Bool = true
   ) async throws -> RemoteServersRuntime.LayoutLoad {
     let metadata: [String: Any] = [
       "hostname": "mini", "home": "/remote", "os": "darwin",

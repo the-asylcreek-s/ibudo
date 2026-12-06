@@ -148,7 +148,7 @@ final class StreamHarness {
   let lineage = StreamFixtures.lineage
 
   init(
-    mode: Mode = .owner, advertisesStream: Bool = true, sshService: ServerSSHService? = nil
+    mode: Mode = .owner, sshService: ServerSSHService? = nil
   ) async throws {
     let rows = try liveLayoutRows()
     self.rows = rows
@@ -158,7 +158,7 @@ final class StreamHarness {
     root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
     let service = ServerSessionService(
       client: ServerServiceClient(transport: transport), identity: transport.identity,
-      supportsLiveLayout: true, supportsSessionStream: advertisesStream)
+      supportsLiveLayout: true)
     let viewState = SessionViewStateStore(root: root, serverID: transport.identity.serverID)
     let loaded = try await service.read()
     let plan = try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
@@ -276,14 +276,6 @@ final class StreamHarness {
     StreamFixtures.batch(sequence, revision, from: old, to: new, reveal: reveal)
   }
 
-  /// One local edit saved through `replace`, answered with `revision`.
-  func ownWrite(_ name: String, revision: String) async throws {
-    await transport.enqueueReply(.mutation(revision))
-    _ = store.renameWorkspace("feature", name: name)
-    let saved = await coordinator.writeNowAndWait(reason: "test_\(revision)")
-    XCTAssertTrue(saved)
-  }
-
   func tab(_ id: WorkspaceTabID) -> WorkspaceTabRecord? {
     store.workspaces.flatMap(\.tabStore.tabs).first { $0.id == id }
   }
@@ -338,147 +330,7 @@ final class SessionStreamObserverTests: XCTestCase {
     try await harness.stop()
   }
 
-  func testSnapshotTakenBeforeAnOwnWriteOnlySeedsAndItsBatchIsAnEcho() async throws {
-    let harness = try await StreamHarness()
-    try await harness.start()
-    let peer = try harness.peerStore()
-    let base = try harness.rows(of: peer)
-    let prepared = harness.adapter.prepareRequests.count
-
-    try await harness.ownWrite("Mine", revision: "saved")
-    let tabs = harness.store.selectedTabStore.tabs
-    // A new subscription whose snapshot the server took before the write landed.
-    harness.send(snapshot: harness.rows, sequence: 7, revision: "initial")
-    try await harness.waitForSequence(7)
-    XCTAssertEqual(harness.writer.layoutInstallCount, 0)
-    XCTAssertEqual(harness.writer.revision, "saved")
-    XCTAssertEqual(harness.store.workspaces.last?.name, "Mine")
-
-    _ = peer.renameWorkspace("feature", name: "Mine")
-    try harness.split(peer)
-    harness.send(harness.batch(8, "saved", from: base, to: try harness.rows(of: peer)))
-    try await harness.waitForSequence(8)
-    XCTAssertEqual(harness.store.selectedTabStore.tabs, tabs)
-    XCTAssertEqual(harness.adapter.prepareRequests.count, prepared)
-    XCTAssertEqual(harness.writer.layoutInstallCount, 0)
-    try await harness.stop()
-  }
-
-  func testSnapshotFromBeforeAConflictRecoveryInstallsInsteadOfSeeding() async throws {
-    let harness = try await StreamHarness()
-    try await harness.start()
-    try await harness.ownWrite("Mine", revision: "saved")
-    let recovered = try renamedLayout(harness.rows, "Peer name")
-    await harness.transport.enqueueReply(.conflict)
-    await harness.transport.enqueueReply(.layout("peer", recovered, resetCounter: 0))
-    _ = harness.store.renameWorkspace("feature", name: "Local name")
-    _ = await harness.coordinator.writeNowAndWait(reason: "test_conflict")
-    XCTAssertEqual(harness.writer.revision, "peer")
-    XCTAssertEqual(harness.writer.layoutInstallCount, 1)
-
-    // The store holds rows from a read now, not this app's own writes on top of "initial".
-    harness.send(snapshot: harness.rows, sequence: 7, revision: "initial")
-    try await harness.waitForSequence(7)
-    XCTAssertEqual(harness.writer.layoutInstallCount, 2)
-    XCTAssertEqual(harness.writer.revision, "initial")
-
-    // The batches that follow bring the store forward again, row by row.
-    let peer = try harness.peerStore()
-    let base = try harness.rows(of: peer)
-    _ = peer.renameWorkspace("feature", name: "Mine")
-    let saved = try harness.rows(of: peer)
-    harness.send(harness.batch(8, "saved", from: base, to: saved))
-    _ = peer.renameWorkspace("feature", name: "Peer name")
-    harness.send(harness.batch(9, "peer", from: saved, to: try harness.rows(of: peer)))
-    try await harness.waitForSequence(9)
-    XCTAssertEqual(harness.writer.layoutInstallCount, 2)
-    XCTAssertEqual(harness.writer.revision, "peer")
-    XCTAssertEqual(harness.store.workspaces.last?.name, "Peer name")
-    try await harness.stop()
-  }
-
-  func testOwnWriteEchoIsAbsorbedWithoutTouchingTheStore() async throws {
-    let harness = try await StreamHarness()
-    try await harness.start()
-    let peer = try harness.peerStore()
-    let base = try harness.rows(of: peer)
-    let tabs = harness.store.selectedTabStore.tabs
-    let prepared = harness.adapter.prepareRequests.count
-    let destroyed = harness.adapter.destroyedPaneContentIDs.count
-
-    try await harness.ownWrite("Mine", revision: "saved")
-    // The pane is content the app did not write, so only the echo rule keeps it out of the store.
-    _ = peer.renameWorkspace("feature", name: "Mine")
-    try harness.split(peer)
-    harness.send(harness.batch(2, "saved", from: base, to: try harness.rows(of: peer)))
-    try await harness.waitForSequence(2)
-
-    XCTAssertEqual(harness.store.selectedTabStore.tabs, tabs)
-    XCTAssertEqual(harness.adapter.prepareRequests.count, prepared)
-    XCTAssertEqual(harness.adapter.destroyedPaneContentIDs.count, destroyed)
-    XCTAssertEqual(harness.writer.revision, "saved")
-    XCTAssertEqual(harness.writer.layoutInstallCount, 0)
-    let replaces = await harness.replaces()
-    XCTAssertEqual(replaces.count, 1)
-    try await harness.stop()
-  }
-
-  func testEchoesStayEchoesWhenTwoWritesCompleteBeforeTheFirstBatchArrives() async throws {
-    let harness = try await StreamHarness()
-    try await harness.start()
-    let peer = try harness.peerStore()
-    let base = try harness.rows(of: peer)
-    let tabs = harness.store.selectedTabStore.tabs
-    let prepared = harness.adapter.prepareRequests.count
-
-    try await harness.ownWrite("One", revision: "w1")
-    try await harness.ownWrite("Two", revision: "w2")
-    _ = peer.renameWorkspace("feature", name: "One")
-    try harness.split(peer)
-    let first = try harness.rows(of: peer)
-    _ = peer.renameWorkspace("feature", name: "Two")
-    try harness.split(peer, tab: "tab-b")
-    harness.send(harness.batch(2, "w1", from: base, to: first))
-    harness.send(harness.batch(3, "w2", from: first, to: try harness.rows(of: peer)))
-    try await harness.waitForSequence(3)
-
-    XCTAssertEqual(harness.store.selectedTabStore.tabs, tabs)
-    XCTAssertEqual(harness.adapter.prepareRequests.count, prepared)
-    XCTAssertEqual(harness.writer.revision, "w2")
-    try await harness.stop()
-  }
-
-  func testBatchArrivingWhileItsReplyIsPausedIsAnEcho() async throws {
-    let harness = try await StreamHarness()
-    try await harness.start()
-    let peer = try harness.peerStore()
-    let base = try harness.rows(of: peer)
-    let tabs = harness.store.selectedTabStore.tabs
-    let prepared = harness.adapter.prepareRequests.count
-
-    await harness.transport.pauseNextSubmit(for: "replace")
-    await harness.transport.enqueueReply(.mutation("saved"))
-    _ = harness.store.renameWorkspace("feature", name: "Mine")
-    let write = Task { await harness.coordinator.writeNowAndWait(reason: "test_paused") }
-    await harness.transport.waitForFirstSubmit()
-    _ = peer.renameWorkspace("feature", name: "Mine")
-    try harness.split(peer)
-    harness.send(harness.batch(2, "saved", from: base, to: try harness.rows(of: peer)))
-    try await Task.sleep(for: .milliseconds(100))
-    XCTAssertEqual(harness.mirrorSequence, 1, "The batch waits for the write in flight")
-
-    await harness.transport.resumeFirstSubmit()
-    let saved = await write.value
-    XCTAssertTrue(saved)
-    try await harness.waitForSequence(2)
-
-    XCTAssertEqual(harness.store.selectedTabStore.tabs, tabs)
-    XCTAssertEqual(harness.adapter.prepareRequests.count, prepared)
-    XCTAssertEqual(harness.writer.layoutInstallCount, 0)
-    try await harness.stop()
-  }
-
-  func testRemoteSplitInstallsOnePaneAndTheNextWriteIsAccepted() async throws {
+  func testRemoteSplitInstallsOnePaneAndAdvancesRevision() async throws {
     let harness = try await StreamHarness()
     try await harness.start()
     let peer = try harness.peerStore()
@@ -496,16 +348,13 @@ final class SessionStreamObserverTests: XCTestCase {
     XCTAssertEqual(harness.adapter.prepareRequests.last?.paneContentID, pane)
     XCTAssertEqual(harness.writer.revision, "peer1")
     XCTAssertEqual(harness.writer.layoutInstallCount, 0)
-
-    try await harness.ownWrite("Mine", revision: "saved")
-    let replaces = await harness.replaces()
-    XCTAssertEqual(replaces.map(\.revision), ["peer1"])
-    XCTAssertEqual(replaces.first?.removedTerminalIDs, [])
     XCTAssertFalse(harness.writer.failed)
+    let replaces = await harness.replaces()
+    XCTAssertTrue(replaces.isEmpty)
     try await harness.stop()
   }
 
-  func testRemoteCloseDetachesOnceAndTheNextWriteIsAccepted() async throws {
+  func testRemoteCloseDetachesOnceAndAdvancesRevision() async throws {
     let harness = try await StreamHarness()
     try await harness.start()
     let peer = try harness.peerStore()
@@ -521,11 +370,9 @@ final class SessionStreamObserverTests: XCTestCase {
     XCTAssertEqual(
       harness.adapter.destroyedPaneContentIDs.filter { $0 == closed }.count, destroyed + 1)
     XCTAssertEqual(harness.writer.revision, "peer1")
-
-    try await harness.ownWrite("Mine", revision: "saved")
-    let replaces = await harness.replaces()
-    XCTAssertEqual(replaces.first?.removedTerminalIDs, [])
     XCTAssertFalse(harness.writer.failed)
+    let replaces = await harness.replaces()
+    XCTAssertTrue(replaces.isEmpty)
     try await harness.stop()
   }
 
@@ -586,11 +433,9 @@ final class SessionStreamObserverTests: XCTestCase {
       harness.adapter.prepareRequests.dropFirst(prepared).map(\.paneContentID), [replacement])
     XCTAssertEqual(tab.focusState.selectedPaneContentID, replacement)
     XCTAssertEqual(harness.viewer.paneKeyboardOwner(in: "tab-a"), replacement)
-
-    try await harness.ownWrite("Mine", revision: "saved")
-    let replaces = await harness.replaces()
-    XCTAssertEqual(replaces.first?.removedTerminalIDs, [])
     XCTAssertFalse(harness.writer.failed)
+    let replaces = await harness.replaces()
+    XCTAssertTrue(replaces.isEmpty)
     try await harness.stop()
   }
 
@@ -716,88 +561,6 @@ final class SessionStreamObserverTests: XCTestCase {
     try await harness.stop()
   }
 
-  func testConflictRecoveryRestartsTheStreamAndDropsTheHeldBatch() async throws {
-    let harness = try await StreamHarness()
-    try await harness.start()
-    let recovered = try renamedLayout(harness.rows, "Peer name")
-    await harness.transport.enqueueReply(.conflict)
-    await harness.transport.enqueueReply(.layout("peer", recovered, resetCounter: 0))
-    _ = harness.store.renameWorkspace("feature", name: "Local name")
-    _ = await harness.coordinator.writeNowAndWait(reason: "test_conflict")
-    XCTAssertEqual(harness.writer.revision, "peer")
-    XCTAssertEqual(harness.store.workspaces.last?.name, "Peer name")
-    XCTAssertEqual(harness.writer.layoutInstallCount, 1)
-
-    // A batch the server sent before the conflict was resolved is older than the store.
-    let peer = try harness.peerStore()
-    let base = try harness.rows(of: peer)
-    let tabs = harness.store.selectedTabStore.tabs
-    try harness.split(peer)
-    harness.send(harness.batch(2, "held", from: base, to: try harness.rows(of: peer)))
-    try await eventually { harness.sources.count == 2 }
-    XCTAssertEqual(harness.store.selectedTabStore.tabs, tabs)
-    XCTAssertEqual(harness.writer.revision, "peer")
-
-    // The new stream starts at the revision the recovery installed, so it only seeds.
-    harness.send(snapshot: recovered.storageRows, sequence: 7, revision: "peer", source: 1)
-    try await harness.waitForSequence(7)
-    XCTAssertEqual(harness.writer.layoutInstallCount, 1)
-    let nextPeer = try harness.peerStore()
-    _ = nextPeer.renameWorkspace("feature", name: "Peer name")
-    let nextBase = try harness.rows(of: nextPeer)
-    let pane = try harness.split(nextPeer)
-    harness.send(harness.batch(8, "peer3", from: nextBase, to: try harness.rows(of: nextPeer)))
-    try await harness.waitForSequence(8)
-    XCTAssertEqual(harness.writer.layoutInstallCount, 1)
-    XCTAssertEqual(harness.tab("tab-a")?.paneContents.map(\.id).contains(pane), true)
-    try await harness.stop()
-  }
-
-  func testQueuedWriteTakesTheFullInstallPathOverAPeerBatch() async throws {
-    let harness = try await StreamHarness()
-    try await harness.start()
-    let peer = try harness.peerStore()
-    let base = try harness.rows(of: peer)
-
-    await harness.transport.pauseNextSubmit(for: "replace")
-    await harness.transport.enqueueReply(.mutation("first"))
-    _ = harness.store.renameWorkspace("feature", name: "One")
-    let first = Task { await harness.coordinator.writeNowAndWait(reason: "test_first") }
-    await harness.transport.waitForFirstSubmit()
-    _ = harness.store.renameWorkspace("feature", name: "Two")
-    XCTAssertTrue(harness.coordinator.writeNow(reason: "test_queued"))
-    let pane = try harness.split(peer)
-    harness.send(harness.batch(2, "peer1", from: base, to: try harness.rows(of: peer)))
-    try await Task.sleep(for: .milliseconds(100))
-    await harness.transport.resumeFirstSubmit()
-    _ = await first.value
-    try await harness.waitForSequence(2)
-
-    XCTAssertEqual(harness.writer.layoutInstallCount, 1)
-    XCTAssertEqual(harness.writer.revision, "peer1")
-    XCTAssertEqual(harness.tab("tab-a")?.paneContents.map(\.id).contains(pane), true)
-    try await harness.stop()
-  }
-
-  func testDebouncedWriteTakesTheFullInstallPathOverAPeerBatch() async throws {
-    let harness = try await StreamHarness()
-    try await harness.start()
-    let peer = try harness.peerStore()
-    let base = try harness.rows(of: peer)
-    _ = harness.store.renameWorkspace("feature", name: "Pending edit")
-    harness.coordinator.scheduleDebouncedWrite(reason: "pending_edit", delay: 60)
-    XCTAssertTrue(harness.coordinator.hasPendingDebouncedWrite)
-
-    let pane = try harness.split(peer)
-    harness.send(harness.batch(2, "peer1", from: base, to: try harness.rows(of: peer)))
-    try await harness.waitForSequence(2)
-
-    XCTAssertEqual(harness.writer.layoutInstallCount, 1)
-    XCTAssertFalse(harness.coordinator.hasPendingDebouncedWrite)
-    XCTAssertEqual(harness.tab("tab-a")?.paneContents.map(\.id).contains(pane), true)
-    try await harness.stop()
-  }
-
   func testLineageChangeReloadsTheViewerAndFailsTheOwner() async throws {
     let reset = ServerSessionService.Lineage(databaseGeneration: "fixture-db", resetCounter: 1)
 
@@ -827,30 +590,27 @@ final class SessionStreamObserverTests: XCTestCase {
     try await harness.stop()
   }
 
-  func testStreamErrorsFallBackToPollingExceptAStaleIdentity() async throws {
-    let refused = try await StreamHarness(mode: .viewer)
-    try await refused.start()
-    refused.sources.continuations[0].finish(
-      throwing: ServerServiceError.remote(code: "snapshot_too_large", message: "too large"))
-    try await eventually { await !refused.transport.waits.isEmpty }
-    XCTAssertTrue(refused.reloads.isEmpty)
-    XCTAssertFalse(refused.writer.failed)
-    try await refused.stop()
+  func testStreamErrorsReloadTheViewerAndFailTheOwnerWithoutPolling() async throws {
+    for error: Error in [
+      ServerServiceError.remote(code: "snapshot_too_large", message: "too large"),
+      ServerServiceError.staleIdentity,
+    ] {
+      let viewer = try await StreamHarness(mode: .viewer)
+      try await viewer.start()
+      viewer.sources.continuations[0].finish(throwing: error)
+      try await eventually { viewer.reloads.count == 1 }
+      let viewerWaits = await viewer.transport.waits
+      XCTAssertTrue(viewerWaits.isEmpty)
+      try await viewer.stop()
 
-    let stale = try await StreamHarness(mode: .viewer)
-    try await stale.start()
-    stale.sources.continuations[0].finish(throwing: ServerServiceError.staleIdentity)
-    try await eventually { stale.reloads.count == 1 }
-    let waits = await stale.transport.waits
-    XCTAssertTrue(waits.isEmpty)
-    try await stale.stop()
-  }
-
-  func testServerWithoutTheStreamKeepsPolling() async throws {
-    let harness = try await StreamHarness(advertisesStream: false)
-    try await eventually { await harness.transport.waits == [1] }
-    XCTAssertEqual(harness.sources.count, 0)
-    try await harness.stop()
+      let owner = try await StreamHarness()
+      try await owner.start()
+      owner.sources.continuations[0].finish(throwing: error)
+      try await eventually { owner.writer.failed }
+      let ownerWaits = await owner.transport.waits
+      XCTAssertTrue(ownerWaits.isEmpty)
+      try await owner.stop()
+    }
   }
 
   func testStoppingObservationStopsTheSource() async throws {
@@ -878,14 +638,14 @@ final class SessionStreamObserverTests: XCTestCase {
     try await eventually { restarted.writer.sessionCommands == nil }
     try await restarted.stop()
 
-    let fallenBack = try await StreamHarness(mode: .viewer)
-    try await fallenBack.start()
-    XCTAssertTrue(fallenBack.writer.sessionCommands === fallenBack.sources.commands[0])
-    fallenBack.sources.continuations[0].finish(
+    let errored = try await StreamHarness(mode: .viewer)
+    try await errored.start()
+    XCTAssertTrue(errored.writer.sessionCommands === errored.sources.commands[0])
+    errored.sources.continuations[0].finish(
       throwing: ServerServiceError.remote(code: "snapshot_too_large", message: "too large"))
-    try await eventually { await !fallenBack.transport.waits.isEmpty }
-    XCTAssertNil(fallenBack.writer.sessionCommands)
-    try await fallenBack.stop()
+    try await eventually { errored.reloads.count == 1 }
+    XCTAssertNil(errored.writer.sessionCommands)
+    try await errored.stop()
   }
 
   func testRefreshAfterALayoutInstallLeavesTabsOutsideTheSetAlone() throws {

@@ -54,12 +54,13 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
     terminal.emitMetadata(
       context.sourcePaneContentID, .workingDirectory("file://third-host/repo/ignored"))
     XCTAssertEqual(graph.actionContext().lastTerminalLikePane?.localCWD, "/repo")
-    terminal.emitMetadata(
-      context.sourcePaneContentID, .workingDirectory("kitty-shell-cwd://mini/repo/c#?100%41"))
-    XCTAssertEqual(graph.actionContext().lastTerminalLikePane?.localCWD, "/repo/c#?100%41")
-    terminal.emitMetadata(
-      context.sourcePaneContentID, .workingDirectory("file://mini/repo/owner-subdir"))
-    XCTAssertEqual(graph.actionContext().lastTerminalLikePane?.localCWD, "/repo/owner-subdir")
+    let paneKey = context.sourcePaneContentID.rawValue
+    for path in ["/repo/c#?100%41", "/repo/owner-subdir"] {
+      let meta = try JSONDecoder().decode(
+        ServerSessionService.TerminalMetadata.self, from: Data("{\"cwd\":\"\(path)\"}".utf8))
+      graph.terminalMetadata.applyServerMetadata([paneKey: meta])
+      XCTAssertEqual(graph.actionContext().lastTerminalLikePane?.localCWD, path)
+    }
     try await waitUntil {
       git.store.model(for: tabID)?.state.resolvedContext?.localCWD == "/repo/owner-subdir"
     }

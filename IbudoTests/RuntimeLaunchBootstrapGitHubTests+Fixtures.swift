@@ -138,14 +138,16 @@ private struct GitHubCacheOwnerTransport: ServerServiceTransport {
       throw ServerServiceError.unsupported
     }
     let methods = ServerSessionService.methods.union(ServerActivityWriter.methods)
-      .union([ServerStorageStatus.method]).union(ServerSSHCredentialService.methods)
+      .union([ServerStorageStatus.method, ServerSessionStream.method])
+      .union(ServerSSHCredentialService.methods)
     return try JSONSerialization.data(withJSONObject: [
       "type": "service", "service": [
         "version": 1, "id": try XCTUnwrap(service["id"]), "revision": 1,
         "identity": ["serverID": "github-cache-fixture", "epoch": "test"],
         "result": [
           "hostname": "fixture", "home": "/fixture", "os": "darwin",
-          "directOwnerGUI": true, "serverOwnedStorage": true, "methods": methods.sorted(),
+          "directOwnerGUI": true, "serverOwnedStorage": true, "sessionLayoutCleanup": true,
+          "methods": methods.sorted(),
         ],
       ],
     ])

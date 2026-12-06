@@ -637,6 +637,7 @@ extension ForwardedWorkspaceGraph {
       store: { [weak self] in self?.workspaceStore },
       surface: { [weak self] in self?.surfaceRegistry.surface(for: $0) },
       prepared: { [weak self] pane, tab in self?.terminalBootstrap.prepareSyncedPane(pane, in: tab) })
+    sessionWriter.stopObservingLayout()
     sessionWriter.sessionCommands = server.commands
     return server
   }

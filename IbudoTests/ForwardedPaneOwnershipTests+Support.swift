@@ -107,6 +107,7 @@ final class TerminalAttachFixture: Sendable {
     while let line = readLine(fd) {
       let frame = try jsonObject(line)
       if let call = frame["service"] as? [String: Any] {
+        if call["method"] as? String == "session.subscribe" { return }
         XCTAssertEqual(call["method"] as? String, "server.info")
         var info = OwnerPaneService.info()
         info["inputAcknowledgements"] = capturesInput

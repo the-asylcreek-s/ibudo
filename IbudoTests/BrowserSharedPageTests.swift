@@ -54,12 +54,6 @@ final class BrowserSharedPageTests: XCTestCase {
       revision: "first", owner: .local(clientDatabase: try StorageTestFixture.migratedDatabase()))
   }
 
-  private func save(_ rows: SessionRowSnapshot, on writer: ServerSessionPersistence) async throws {
-    try await withCheckedThrowingContinuation { continuation in
-      writer.enqueue(rows) { continuation.resume(with: $0) }
-    }
-  }
-
   private func pageInRow(_ rows: SessionRowSnapshot?) throws -> String? {
     let row = try XCTUnwrap(rows?.paneTabs.first { $0.id == "pane-browser" })
     let payload = try XCTUnwrap(
@@ -67,35 +61,10 @@ final class BrowserSharedPageTests: XCTestCase {
     return (payload["browserContext"] as? [String: Any])?["currentURL"] as? String
   }
 
-  func testAWholeSessionReplaceNeverCarriesThisMacsPage() async throws {
-    let transport = SessionPersistenceTransport(replies: [.mutation("second")])
-    let writer = try makeWriter(transport)
-    writer.seedSharedBaseline(try Self.rows(url: Self.shared))
-
-    // This Mac moved to another page: nothing shared changed, so nothing is written.
-    try await save(try Self.rows(url: Self.mine), on: writer)
-    let untouched = await transport.submissions
-    XCTAssertTrue(untouched.isEmpty)
-
-    // A shared edit goes out with the shared page, not this Mac's.
-    try await save(try Self.rows(url: Self.mine, tabTitle: "Tab 2"), on: writer)
-    let submissions = await transport.submissions
-    XCTAssertEqual(submissions.map(\.method), ["replace"])
-    XCTAssertEqual(try pageInRow(submissions.first?.snapshot?.storageRows), Self.shared)
-  }
-
-  func testOverlongLivePageDoesNotTriggerReplaceOrPoisonSharedRow() async throws {
-    let transport = SessionPersistenceTransport(replies: [.mutation("second")])
-    let writer = try makeWriter(transport)
-    writer.seedSharedBaseline(try Self.rows(url: Self.shared))
-
+  func testOverlongLivePageDoesNotPoisonStrippedSharedRow() throws {
     let overlong = "https://mine.example/" + String(
       repeating: "a", count: SessionBrowserPaneContextPayloadV1.maximumURLLength)
     let overlongRows = try Self.rows(url: overlong)
-
-    try await save(overlongRows, on: writer)
-    let submissions = await transport.submissions
-    XCTAssertTrue(submissions.isEmpty)
 
     let stripped = try SessionViewStateRows.stripped(
       overlongRows, browserURLs: ["pane-browser": Self.shared])
@@ -319,30 +288,5 @@ extension ForwardedPaneOwnershipTests {
     XCTAssertTrue(
       observedSubmissions.isEmpty,
       "Expected no replace when nothing shared changed, got \(observedSubmissions.count)")
-
-    // Consequence 2: a replace before observation starts (or without live layout) carries the
-    // server's shared URL, never this Mac's overlaid page.
-    let noLiveOwner = OwnerPaneService(rows: sharedRows, liveLayout: false)
-    let seedNoLive = SessionViewStateStore(
-      root: viewStateRoot, serverID: noLiveOwner.identity.serverID)
-    _ = seedNoLive.load(try BrowserSharedPageTests.rows(url: BrowserSharedPageTests.mine))
-
-    let noLiveLoaded = try await load(noLiveOwner)
-    let noLiveGraph = try makeGraph(noLiveLoaded, viewStateRoot: viewStateRoot)
-    defer { noLiveGraph.retire() }
-
-    // Make a shared edit (rename the tab) before any observation.
-    _ = noLiveGraph.workspaceStore.selectedTabStore.renameTab("tab-a", title: "Renamed")
-    noLiveGraph.sessionPersistenceCoordinator.flush(reason: "shared_edit")
-    try await eventually {
-      await noLiveOwner.layout.submissions.contains { $0.method == "replace" }
-    }
-    let replaceSubmission = await noLiveOwner.layout.submissions.first { $0.method == "replace" }
-    let paneRow = try XCTUnwrap(
-      replaceSubmission?.snapshot?.storageRows.paneTabs.first { $0.id == "pane-browser" })
-    let payload = try XCTUnwrap(
-      JSONSerialization.jsonObject(with: Data(paneRow.payload.utf8)) as? [String: Any])
-    let sentURL = (payload["browserContext"] as? [String: Any])?["currentURL"] as? String
-    XCTAssertEqual(sentURL, BrowserSharedPageTests.shared)
   }
 }

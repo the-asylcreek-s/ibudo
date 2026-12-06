@@ -910,7 +910,8 @@ private actor ForwardedPickerService: ServerServiceTransport {
   private func serverInfo() -> [String: Any] {
     var info = OwnerPaneService.info()
     info["hostname"] = identity.serverID
-    var methods = ServerSessionService.methods.union(UploadPickerServer.browseMethods)
+    var methods = ServerSessionService.methods.union([ServerSessionStream.method])
+      .union(UploadPickerServer.browseMethods)
       .union(HostFileUpload.methods).union(["files.upload.destination"])
     if ssh != nil {
       methods.formUnion(OwnerPaneService.info()["methods"] as? [String] ?? [])

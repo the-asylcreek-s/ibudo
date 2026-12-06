@@ -223,11 +223,11 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     XCTAssertNotEqual(local.paletteWorkspaceIdentity, filesOrigin)
     _ = try XCTUnwrap(remote.selectedSurface())
     let paneID = try XCTUnwrap(remote.actionContext().selectedPane?.id)
-    let committed = ServerSessionSnapshot(
-      rows: try SessionSnapshotProjection().snapshot(
-        from: remote.workspaceStore, selectedWindowID: "main-window", now: Date()))
-    await owner.session.publishLayout(.layout(
-      "new-tab", committed, resetCounter: 0, terminalMetadata: [paneID.rawValue: ["cwd": root]]))
+    remote.terminalMetadata.applyServerMetadata([
+      paneID.rawValue: try JSONDecoder().decode(
+        ServerSessionService.TerminalMetadata.self,
+        from: JSONSerialization.data(withJSONObject: ["cwd": root])),
+    ])
     let result = local.actionDispatcher.dispatch(
       ActionRequest(id: "workspace_tab.toggle_files_sidebar"), context: remote.actionContext())
     guard case .succeeded = result else { return XCTFail("Files refused: \(result)") }
@@ -717,7 +717,11 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     await palette.waitForPendingSearchForTesting()
     XCTAssertEqual(palette.flatRows.filter { $0.kind == .file }.map(\.title), ["needle-before.txt"])
 
-    adapter.emitMetadata("files-terminal", .workingDirectory("file://owner/moved"))
+    graph.terminalMetadata.applyServerMetadata([
+      "files-terminal": try JSONDecoder().decode(
+        ServerSessionService.TerminalMetadata.self,
+        from: JSONSerialization.data(withJSONObject: ["cwd": "/moved"])),
+    ])
     try await waitForFiles {
       FileTreePanelModel(presentation: local.fileTreePanelPresentation()).visibleRows
         .map(\.entry.absolutePath) == ["/moved/needle-after.txt"]
@@ -727,7 +731,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
 
   func testQueuedPaletteEnterDoesNotOpenAFileFromTheNextDirectory() async throws {
     let owner = FilesOwnerFixture(
-      replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows())), .mutation("directory")],
+      replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))],
       files: ["/repo/needle-before.txt": "before", "/moved/needle-after.txt": "after"],
       paused: ["files.page"])
     let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
@@ -740,7 +744,11 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     XCTAssertTrue(scanStarted)
     palette.runSelected()
 
-    adapter.emitMetadata("files-terminal", .workingDirectory("file://owner/moved"))
+    graph.terminalMetadata.applyServerMetadata([
+      "files-terminal": try JSONDecoder().decode(
+        ServerSessionService.TerminalMetadata.self,
+        from: JSONSerialization.data(withJSONObject: ["cwd": "/moved"])),
+    ])
     await owner.resumeRequests()
     try await waitForFiles {
       palette.flatRows.filter { $0.kind == .file }.map(\.title) == ["needle-after.txt"]
@@ -806,8 +814,9 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
         ServerInfo.self,
         from: JSONSerialization.data(withJSONObject: [
           "hostname": "owner", "home": "/remote-home", "os": "darwin",
-          "methods": Array(ServerSessionService.methods.union(methods)), "hostDefaults": true,
-          "sessionLayoutCleanup": liveLayout,
+          "methods": Array(
+            ServerSessionService.methods.union([ServerSessionStream.method]).union(methods)),
+          "hostDefaults": true, "sessionLayoutCleanup": true,
         ]))
       let handshake = ServerHandshake(
         info: info, cursor: ServerChangeCursor(identity: owner.identity, revision: 1))

@@ -842,7 +842,8 @@ final class RemoteServersRuntimeTests: XCTestCase {
       from: JSONSerialization.data(
         withJSONObject: [
           "hostname": "mini", "home": "/remote-home", "os": "darwin",
-          "methods": Array(ServerSessionService.methods) + methods, "hostDefaults": true,
+          "methods": Array(ServerSessionService.methods) + [ServerSessionStream.method] + methods,
+          "hostDefaults": true, "sessionLayoutCleanup": true,
         ]))
     let handshake = ServerHandshake(
       info: info, cursor: ServerChangeCursor(identity: transport.identity, revision: 1))

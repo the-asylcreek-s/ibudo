@@ -15,6 +15,7 @@ extension LiveSessionLayoutTests {
     let viewerAdapter = RecordingClosePolicyTerminalRuntimeAdapter()
     let owner = try await Fixture(forwarded: false, adapter: ownerAdapter, sharedTransport: transport)
     let viewer = try await Fixture(forwarded: true, adapter: viewerAdapter, sharedTransport: transport)
+    try await eventually { owner.sources.count == 1 && viewer.sources.count == 1 }
     XCTAssertNotEqual(viewer.store.selectedWorkspaceID, "feature")
     for adapter in [ownerAdapter, viewerAdapter] {
       adapter.emitMetadata("pane-feature", .workingDirectory("file://host/viewer-only"))
@@ -22,9 +23,14 @@ extension LiveSessionLayoutTests {
     }
 
     let cwd = "/owner/project#work?draft"
-    await transport.publishLayout(.layout(
-      "initial", snapshot, resetCounter: 0,
-      terminalMetadata: ["pane-feature": ["cwd": cwd, "title": "Editor"]]))
+    let metadata: [String: ServerSessionService.TerminalMetadata] = [
+      "pane-feature": try JSONDecoder().decode(
+        ServerSessionService.TerminalMetadata.self,
+        from: JSONSerialization.data(withJSONObject: ["cwd": cwd, "title": "Editor"])),
+    ]
+    for app in [owner, viewer] {
+      app.sources.continuations[0].yield(.metadata(metadata))
+    }
     func context(_ app: Fixture) -> TerminalPaneContext? {
       app.store.workspace(containingPaneContentID: "pane-feature")?.tabStore.tabs
         .flatMap(\.paneContents).first { $0.id == "pane-feature" }?.terminalContext
@@ -38,7 +44,9 @@ extension LiveSessionLayoutTests {
     XCTAssertEqual(writes.count, 0)
 
     let renamed = try SessionRestoreFixture.settingPaneTitle("Owner rename", paneID: "pane-feature", in: rows)
-    await transport.publishLayout(.layout("renamed", .init(rows: renamed), resetCounter: 0))
+    for app in [owner, viewer] {
+      app.sendSnapshot(renamed, sequence: 1, revision: "renamed")
+    }
     try await eventually {
       [owner, viewer].allSatisfy {
         $0.store.sessionPanes().first { $0.content.id == "pane-feature" }?
@@ -56,11 +64,11 @@ extension LiveSessionLayoutTests {
   func testPassiveInstallSchedulesOnlyAViewStateSave() async throws {
     let scheduler = TestSessionPersistenceScheduler()
     let fixture = try await Fixture(forwarded: false, localScheduler: scheduler)
-    try await fixture.waitForWaits([1])
+    try await eventually { fixture.sources.count == 1 }
     let scheduledBefore = scheduler.scheduleInvocationCount
-    try await fixture.publish("Peer rename", revision: "peer")
-    try await fixture.waitForWaits([1, 2])
-    XCTAssertEqual(fixture.store.workspaces.last?.name, "Peer rename")
+    let renamed = try renamedLayout(fixture.rows, "Peer rename")
+    fixture.sendSnapshot(renamed.storageRows, sequence: 1, revision: "peer")
+    try await eventually { fixture.store.workspaces.last?.name == "Peer rename" }
     XCTAssertFalse(fixture.coordinator.hasPendingDebouncedWrite)
     XCTAssertEqual(scheduler.scheduleInvocationCount, scheduledBefore + 1)
     scheduler.runScheduled()

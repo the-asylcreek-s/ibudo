@@ -182,7 +182,8 @@ final class RemoteServersRuntime {
     (
       viewStateRoot: URL, configuration: ConfigurationBootstrapResult?,
       trace: RuntimeTraceRecorder, clientDatabase: AppDatabase?,
-      adapter: @MainActor (ServerConnection) -> TerminalRuntimeAdapter
+      adapter: @MainActor (ServerConnection) -> TerminalRuntimeAdapter,
+      streamSource: (@MainActor () -> SessionEventSource)?
     )?
 
   var workspaceSections: [WorkspaceSwitcherSection] {
@@ -531,9 +532,10 @@ final class RemoteServersRuntime {
     clientDatabase: AppDatabase? = nil,
     installLocalActivityMonitor: LocalActivityMonitorInstaller? = nil,
     adapter: @escaping @MainActor (ServerConnection) -> TerminalRuntimeAdapter =
-      LocalTerminalServer.makeTerminalRuntimeAdapter
+      LocalTerminalServer.makeTerminalRuntimeAdapter,
+    streamSource: (@MainActor () -> SessionEventSource)? = nil
   ) {
-    graphConfiguration = (viewStateRoot, configuration, trace, clientDatabase, adapter)
+    graphConfiguration = (viewStateRoot, configuration, trace, clientDatabase, adapter, streamSource)
     guard let displayedServerFile else { return }
     do {
       pendingDisplayedServerID = try JSONDecoder().decode(
@@ -765,7 +767,7 @@ final class RemoteServersRuntime {
         }, reload: { [weak self] error in
           self?.load(
             row, at: endpoint, recoveringWriteFailure: Self.isLayoutTransportFailure(error))
-        })
+        }, streamSource: config.streamSource)
       } catch {
         guard !Task.isCancelled, entries[row.id]?.generation == generation else { return }
         if recoveringWriteFailure, Self.isLayoutTransportFailure(error) {

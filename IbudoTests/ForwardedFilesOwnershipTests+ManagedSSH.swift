@@ -365,17 +365,13 @@ extension ForwardedFilesOwnershipTests {
         $0.filePreviewContext?.location.path == path
       } == true
     }
-    // The stand-in server keeps no layout; this write stands for the one the real server makes.
-    let wrote = await ownerRuntime.sessionPersistenceCoordinator?.writeNowAndWait(reason: "test_preview")
-    XCTAssertEqual(wrote, true)
-    let writes = await owner.session.submissions
-    let written = try XCTUnwrap(writes.compactMap(\.snapshot).first {
-      $0.paneTabs.contains { $0.kind == "filePreview" }
-    })
-    // The app's write carries no connection keys; the real server keeps the ones it wrote.
+    let projected = try SessionSnapshotProjection().snapshot(
+      from: ownerRuntime.workspaceStore, selectedWindowID: SessionRestoreFixture.windowID, now: Date())
+    XCTAssertTrue(projected.paneTabs.contains { $0.kind == "filePreview" })
+    // The real server keeps the connection keys it wrote on the SSH pane row.
     let saved = ServerSessionSnapshot(
       rows: try SessionRestoreFixture.settingConnection(
-        written.storageRows, paneID: "nested-pane",
+        projected, paneID: "nested-pane",
         resource: OwnerPaneService.persistedResource(owner: owner.identity), state: .init(state: .connected)))
     let ownerPreview = try XCTUnwrap(
       ownerRuntime.workspaceTabStore.selectedTab?.paneContents.first { $0.filePreviewContext?.location.path == path })

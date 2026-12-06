@@ -238,8 +238,6 @@ final class ForwardedWorkspaceGraph {
       service: service, revision: layout.sessionRevision,
       owner: .forwarded(onWriteFailure: onWriteFailure), viewState: viewState,
       committedRows: layout.snapshot.storageRows)
-    sessionWriter.bindTerminalLifecycle(
-      bootstrap: terminalBootstrap, connection: serverConnection)
     let plan = try SessionRestorePlanner(defaultTerminalCWD: home, usesReportedCWDForRelaunch: false)
       .plan(from: viewState.load(layout.snapshot.storageRows))
     restoredWindow = plan.window
@@ -623,7 +621,7 @@ final class ForwardedWorkspaceGraph {
     refreshManagedSSHViewers()
     panels.setActive(false)
     files.invalidate()
-    sessionWriter.suspendForwardedWrites()
+    sessionWriter.suspendForwardedObservation()
     sessionPersistenceCoordinator.flush(reason: "remote_suspended")
   }
 
@@ -646,7 +644,7 @@ final class ForwardedWorkspaceGraph {
     browser.runtimeStore.reconcile(livePaneContentIDs: [])
     panels.setActive(false)
     files.invalidate()
-    sessionWriter.suspendForwardedWrites()
+    sessionWriter.suspendForwardedObservation()
     terminalRuntimeRegistry.bindProcessExitHandler(nil)
     terminalRuntimeRegistry.bindMetadataHandler(nil)
     terminalRuntimeRegistry.bindObservedFocusHandler(nil)

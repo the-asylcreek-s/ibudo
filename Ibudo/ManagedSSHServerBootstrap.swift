@@ -32,6 +32,8 @@ final class ManagedSSHServerBootstrap {
     let methods = ServerSessionService.methods.union(ServerActivityWriter.methods)
       .union([ServerStorageStatus.method]).union(ServerSSHCredentialService.methods)
     guard handshake.info.serverOwnedStorage == true, handshake.info.directOwnerGUI == true,
+      handshake.info.sessionLayoutCleanup == true,
+      ServerSessionStream.isAvailable(in: handshake.info),
       methods.isSubset(of: handshake.info.methods)
     else {
       throw SessionMethodsMissing()
@@ -44,9 +46,6 @@ final class ManagedSSHServerBootstrap {
     let client = try localServer.client.pinLocalOwner(handshake)
     let identity = handshake.cursor.identity
     ownerClient = client
-    return ServerSessionService(
-      client: client, identity: identity,
-      supportsLiveLayout: handshake.info.sessionLayoutCleanup == true,
-      supportsSessionStream: ServerSessionStream.isAvailable(in: handshake.info))
+    return ServerSessionService(client: client, identity: identity, supportsLiveLayout: true)
   }
 }

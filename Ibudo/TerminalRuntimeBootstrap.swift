@@ -383,8 +383,6 @@ public final class TerminalRuntimeBootstrap {
     prepare(paneContent, in: workspaceTabID, isRestoredLaunch: false)
   }
 
-  var didPrepareOrdinaryTerminal: ((PaneContentID) -> Void)?
-
   private func prepare(
     _ paneContent: PaneContentRecord,
     in workspaceTabID: WorkspaceTabID,
@@ -393,7 +391,6 @@ public final class TerminalRuntimeBootstrap {
     switch paneContent.kind {
     case .terminal:
       prepareLocalTerminal(paneContent, in: workspaceTabID, isRestoredLaunch: isRestoredLaunch)
-      didPrepareOrdinaryTerminal?(paneContent.id)
     case .sshTerminal where !isForwarded || managedSSHRuntime != nil:
       prepareSSHTerminal(paneContent, in: workspaceTabID, isRestoredLaunch: isRestoredLaunch)
     default:
