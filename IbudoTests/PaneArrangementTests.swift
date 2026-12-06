@@ -345,6 +345,99 @@ final class PaneArrangementTests: XCTestCase {
     XCTAssertEqual(afterBranch.id, initialBranch.id)
     try await harness.stop()
   }
+
+  func testAwaitedMoveDoesNotClaimFocusIfUserMovedOnWhileInFlight() async throws {
+    let harness = try await StreamHarness()
+    try await harness.start()
+    let channel = HeldCommandChannel.attach(to: try XCTUnwrap(harness.writer.sessionCommands))
+    _ = try XCTUnwrap(harness.projection.bonsplitSurface(for: "tab-a"))
+    channel.holds = true
+    let context = harness.viewer.currentActionContext()
+    let request = PaneArrangementFixture.request("pane.move_right", "pane-a")
+    let target = PaneActionTarget.resolve(
+      request: request, context: context, store: harness.store.selectedTabStore)
+    var claimed: [PaneContentID] = []
+
+    let arranging = Task { @MainActor in
+      await PaneActionHandlers.arrangePane(
+        .moveAdjacent(.right), request: request, target: target, context: context,
+        arrangement: PaneArrangement.owner { [weak harness] in harness?.viewer },
+        surfaceForTab: harness.projection.bonsplitSurface(for:),
+        claimPaneKeyboardFocus: { _, paneID, _, _ in
+          claimed.append(paneID)
+          return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+        })
+    }
+    try await eventually { channel.sent.count == 1 }
+    XCTAssertEqual(
+      harness.viewer.actionDispatcher.dispatch(
+        PaneArrangementFixture.request("pane.focus", "pane-b"), context: context),
+      .succeeded(ActionDispatchReceipt(actionID: "pane.focus")))
+
+    channel.release()
+    let result = await arranging.value
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.move_right")))
+    XCTAssertTrue(claimed.isEmpty, "Must not claim focus after the user moved on")
+    try await harness.stop()
+  }
+
+  func testAwaitedMoveStillSucceedsWhenFocusClaimIsUnavailable() async throws {
+    let harness = try await StreamHarness()
+    try await harness.start()
+    _ = HeldCommandChannel.attach(to: try XCTUnwrap(harness.writer.sessionCommands))
+    _ = try XCTUnwrap(harness.projection.bonsplitSurface(for: "tab-a"))
+    let context = harness.viewer.currentActionContext()
+    let request = PaneArrangementFixture.request("pane.move_right", "pane-a")
+    let target = PaneActionTarget.resolve(
+      request: request, context: context, store: harness.store.selectedTabStore)
+    var claimed: [PaneContentID] = []
+
+    let result = await PaneActionHandlers.arrangePane(
+      .moveAdjacent(.right), request: request, target: target, context: context,
+      arrangement: PaneArrangement.owner { [weak harness] in harness?.viewer },
+      surfaceForTab: harness.projection.bonsplitSurface(for:),
+      claimPaneKeyboardFocus: { _, paneID, _, _ in
+        claimed.append(paneID)
+        return .unavailable(
+          ActionUnavailable(
+            reason: "Workspace is not displayed.",
+            diagnosticCode: "local_workspace_not_displayed"))
+      })
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.move_right")))
+    XCTAssertEqual(claimed, ["pane-a"])
+    try await harness.stop()
+  }
+
+  func testAwaitedMoveClaimsFocusWhenFocusIsUnchanged() async throws {
+    let harness = try await StreamHarness()
+    try await harness.start()
+    let channel = HeldCommandChannel.attach(to: try XCTUnwrap(harness.writer.sessionCommands))
+    _ = try XCTUnwrap(harness.projection.bonsplitSurface(for: "tab-a"))
+    channel.holds = true
+    let context = harness.viewer.currentActionContext()
+    let request = PaneArrangementFixture.request("pane.move_right", "pane-a")
+    let target = PaneActionTarget.resolve(
+      request: request, context: context, store: harness.store.selectedTabStore)
+    var claimed: [PaneContentID] = []
+
+    let arranging = Task { @MainActor in
+      await PaneActionHandlers.arrangePane(
+        .moveAdjacent(.right), request: request, target: target, context: context,
+        arrangement: PaneArrangement.owner { [weak harness] in harness?.viewer },
+        surfaceForTab: harness.projection.bonsplitSurface(for:),
+        claimPaneKeyboardFocus: { _, paneID, _, _ in
+          claimed.append(paneID)
+          return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+        })
+    }
+    try await eventually { channel.sent.count == 1 }
+    channel.release()
+    let result = await arranging.value
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.move_right")))
+    XCTAssertEqual(claimed, ["pane-a"])
+    try await harness.stop()
+  }
 }
 
 @MainActor
