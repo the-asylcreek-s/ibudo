@@ -76,7 +76,7 @@ final class ForwardedWorkspaceGraph {
   private let browserSearchEngine: BrowserSearchEngine
   private let focus = PaneKeyboardFocusState()
   private(set) var focusRevision: UInt64 = 0
-  private let trace: RuntimeTraceRecorder
+  let trace: RuntimeTraceRecorder
   private let lifecycle: WorkspaceTabTraceRecorder
   private let restoredWindow: RestoredSessionWindow?
   private let onReconnect: @MainActor () -> Void
