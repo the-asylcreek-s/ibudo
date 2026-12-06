@@ -2,19 +2,17 @@ import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
 
-// The before read is taken at dispatch. An async creation action answers once its pane is in the
-// store, so the after read sees it. A split's receipt names its pane: other callers can add panes
-// to the same tab while the server answers, so the tab's new panes do not identify it.
+// Creation actions answer after their rows reach the store. The receipt names the created pane
+// and, for a new tab, its tab, even when other callers add rows during dispatch.
 @MainActor
 enum LocalControlCreationSnapshot {
-  case tabs(Set<WorkspaceTabID>)
+  case tab
   case pane
 
   init?(action: LocalControlNormalizedAction) {
-    let target = action.target
     switch action.request.id.rawValue {
     case "workspace_tab.create":
-      self = .tabs(Set(target.tabStore.tabs.map(\.id)))
+      self = .tab
     case "pane.split_right", "pane.split_down", "terminal.new_pane":
       self = .pane
     default:
@@ -25,30 +23,25 @@ enum LocalControlCreationSnapshot {
   func createdHandles(
     in target: LocalControlResolvedTarget, result: ActionDispatchResult
   ) -> [String: String] {
-    let tab: WorkspaceTabRecord
-    let newPanes: [PaneContentRecord]
+    guard case .succeeded(let receipt) = result,
+      case .string(let createdPane)? = receipt.details["pane_id"]
+    else { return [:] }
+    let tabID: WorkspaceTabID
     switch self {
-    case .tabs(let before):
-      let added = target.tabStore.tabs.filter { !before.contains($0.id) }
-      guard added.count == 1, let createdTab = added.first else { return [:] }
-      tab = createdTab
-      newPanes = tab.paneContents
+    case .tab:
+      guard case .string(let createdTab)? = receipt.details["workspace_tab_id"] else { return [:] }
+      tabID = WorkspaceTabID(createdTab)
     case .pane:
-      guard case .succeeded(let receipt) = result,
-        case .string(let created)? = receipt.details["pane_id"],
-        let existing = target.tabStore.tabs.first(where: { $0.id == target.workspaceTabID })
-      else { return [:] }
-      tab = existing
-      newPanes = tab.paneContents.filter { $0.id.rawValue == created }
-      guard newPanes.count == 1 else { return [:] }
+      tabID = target.workspaceTabID
     }
-    let paneID = newPanes.count == 1 ? newPanes.first?.id : nil
+    let paneID = PaneContentID(createdPane)
+    guard let tab = target.tabStore.tabs.first(where: { $0.id == tabID }),
+      tab.paneContents.contains(where: { $0.id == paneID })
+    else { return [:] }
     var handles = LocalControlTargetResolver.canonicalHandles(
-      workspaceID: target.workspaceID, tabID: tab.id, paneID: paneID
+      workspaceID: target.workspaceID, tabID: tabID, paneID: paneID
     )
-    if let paneID,
-      let slot = tab.layoutState.slotRecords.first(where: { $0.contentIDs.contains(paneID) })
-    {
+    if let slot = tab.layoutState.slotRecords.first(where: { $0.contentIDs.contains(paneID) }) {
       handles["slot"] = LocalControlHandle.slot(slot.id.rawValue).rawValue
     }
     return handles
