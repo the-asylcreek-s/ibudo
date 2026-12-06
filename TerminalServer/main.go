@@ -922,6 +922,14 @@ func (s *server) handle(conn net.Conn) {
 			s.serveHost(conn, scan, r.Service, len(scan.Bytes()))
 			return
 		}
+		if r.Op == "session" {
+			if t != nil {
+				v.send(event{Type: "error", Message: "session requires an unattached connection"})
+				continue
+			}
+			s.serveSessionStream(conn, scan, r.Service, len(scan.Bytes()))
+			return
+		}
 		if r.Op == "list" {
 			result := event{Type: "list", ServerPID: os.Getpid(), Terminals: []event{}}
 			s.mu.Lock()

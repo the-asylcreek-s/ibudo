@@ -153,6 +153,26 @@ func decodeSessionRequest[T any](input io.Reader) *T {
 	return request
 }
 
+// metadataSources returns local terminal metadata by terminal id and ssh pane
+// metadata by pane id. Both are nil without an owner. Takes owner.mu.
+func (h *hostServices) metadataSources() (local, ssh map[string]terminalMetadata) {
+	if h.owner == nil {
+		return nil, nil
+	}
+	h.owner.mu.Lock()
+	defer h.owner.mu.Unlock()
+	local = maps.Clone(h.owner.terminalMetadata)
+	ssh = make(map[string]terminalMetadata)
+	for _, c := range h.owner.sshConnections {
+		id := c.snapshot.Resource.TerminalID
+		if report, ok := local[id]; ok && !c.snapshot.Closed {
+			ssh[c.snapshot.PaneID] = report
+		}
+		delete(local, id)
+	}
+	return local, ssh
+}
+
 func (h *hostServices) writeSessionOperation(ctx context.Context, method string, input io.Reader, output io.Writer, _ string) (uint64, string) {
 	var read *sessionReadRequest
 	var replacement *sessionReplaceRequest
@@ -201,18 +221,8 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 	revision := h.currentRevision()
 	var metadata map[string]terminalMetadata
 	var sshMetadata map[string]terminalMetadata
-	if read != nil && h.owner != nil {
-		h.owner.mu.Lock()
-		metadata = maps.Clone(h.owner.terminalMetadata)
-		sshMetadata = make(map[string]terminalMetadata)
-		for _, c := range h.owner.sshConnections {
-			id := c.snapshot.Resource.TerminalID
-			if report, ok := metadata[id]; ok && !c.snapshot.Closed {
-				sshMetadata[c.snapshot.PaneID] = report
-			}
-			delete(metadata, id)
-		}
-		h.owner.mu.Unlock()
+	if read != nil {
+		metadata, sshMetadata = h.metadataSources()
 	}
 	var closed []*terminal
 	var removedSSH []managedTerminalReference
@@ -324,7 +334,7 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 			h.pruneComposerTabs(replacement.Snapshot.WorkspaceTabs)
 		}
 		if replacement != nil || reset != nil {
-			_, revision = h.recordSessionBatch(staged.revision, staged.upserts, staged.deletes)
+			_, revision = h.recordSessionWrite(staged.revision, staged.upserts, staged.deletes, reset != nil)
 		}
 		return revision, ""
 	case errors.Is(err, errSessionConflict):
