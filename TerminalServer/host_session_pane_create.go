@@ -1,0 +1,435 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"os"
+	"path"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// pane.create adds a terminal or file preview pane next to a source pane. It
+// writes rows only: the terminal process starts when the app first attaches,
+// with the pane id as its terminal id.
+
+// newSessionID mints pane, slot and branch ids. Tests pin it.
+var newSessionID = sshNewUUID
+
+const (
+	paneCreateEpoch          = "1970-01-01T00:00:00Z" // Swift writes epoch dates in pane payloads.
+	remotePathMaximumBytes   = 4096                   // SSHRemoteFilesLimits.maximumPathBytes
+	paneCreatePlacementSame  = "sameSlot"
+	paneCreatePlacementRight = "splitRight"
+	paneCreatePlacementBelow = "splitBelow"
+)
+
+var defaultPaneTitle = regexp.MustCompile(`^(?:Terminal|Preview) (\d+)$`)
+
+type paneCreateArguments struct {
+	WorkspaceTabID string              `json:"workspaceTabID"`
+	SourcePaneID   string              `json:"sourcePaneID"`
+	Placement      string              `json:"placement"`
+	Kind           string              `json:"kind"`
+	Location       *paneCreateLocation `json:"location"`
+}
+
+type paneCreateLocation struct {
+	Path       string `json:"path"`
+	RootPath   string `json:"rootPath"`
+	SSHPaneID  string `json:"sshPaneID"`
+	SourceName string `json:"sourceName"`
+}
+
+func paneCreate(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json.RawMessage, now time.Time) (*sessionEffect, error) {
+	args := decodeSessionRequest[paneCreateArguments](bytes.NewReader(arguments))
+	if err := args.check(); err != nil {
+		return nil, err
+	}
+	var tabs int
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM session_workspace_tabs WHERE id = ?", args.WorkspaceTabID).Scan(&tabs); err != nil {
+		return nil, err
+	}
+	if tabs == 0 {
+		return nil, sessionRefusal("tab_not_found")
+	}
+	panes, err := readTabPanes(ctx, tx, args.WorkspaceTabID)
+	if err != nil {
+		return nil, err
+	}
+	layout, layoutVersion, err := readTabLayout(ctx, tx, args.WorkspaceTabID)
+	if err != nil {
+		return nil, err
+	}
+	state := &layout.LayoutState
+	sourceIndex := slices.IndexFunc(panes, func(p sessionPaneTab) bool { return p.ID == args.SourcePaneID })
+	if sourceIndex < 0 {
+		var elsewhere int
+		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM session_pane_tabs WHERE id = ?", args.SourcePaneID).Scan(&elsewhere); err != nil {
+			return nil, err
+		}
+		if elsewhere > 0 {
+			return nil, sessionRefusal("source_pane_not_in_tab")
+		}
+		return nil, sessionRefusal("source_pane_not_found")
+	}
+	slot := state.slotHolding(args.SourcePaneID)
+	if slot == nil {
+		return nil, sessionRefusal("invalid_layout")
+	}
+
+	var paneContext map[string]any
+	var contextKey string
+	switch args.Kind {
+	case "terminal":
+		cwd, ok := terminalCWD(h, panes, panes[sourceIndex])
+		if !ok {
+			return nil, sessionRefusal("cwd_unavailable")
+		}
+		contextKey, paneContext = "terminalContext", map[string]any{
+			"environmentOverrides": map[string]string{}, "requestedCWD": cwd,
+			"shellIntegrationStatus": "requested", "startupIntent": "local_shell", "titleMetadata": map[string]string{},
+		}
+	case "filePreview":
+		location, remote, err := previewLocation(ctx, tx, args.Location)
+		if err != nil {
+			return nil, err
+		}
+		for _, pane := range panes {
+			if pane.Kind != "filePreview" || !previewHasLocation(pane.Payload, args.Location, remote) {
+				continue
+			}
+			if held := state.slotHolding(pane.ID); held != nil {
+				return &sessionEffect{created: paneCreated(pane.ID, held.ID, "reused")}, nil
+			}
+		}
+		contextKey, paneContext = "filePreviewContext", map[string]any{
+			"location": location, "mode": "automatic",
+			"scroll": map[string]int{"column": 0, "line": 0, "verticalOffset": 0},
+		}
+	}
+
+	paneID, err := newSessionID()
+	if err != nil {
+		return nil, sessionRefusal("internal_error")
+	}
+	slotID := slot.ID
+	switch args.Placement {
+	case paneCreatePlacementSame:
+		err = state.appendPane(slotID, paneID, now)
+	default:
+		var branchID string
+		if slotID, err = newSessionID(); err == nil {
+			branchID, err = newSessionID()
+		}
+		if err != nil {
+			return nil, sessionRefusal("internal_error")
+		}
+		axis := layoutAxisHorizontal
+		if args.Placement == paneCreatePlacementBelow {
+			axis = layoutAxisVertical
+		}
+		err = state.splitSlot(layoutSplit{TargetSlotID: slot.ID, NewSlotID: slotID, BranchID: branchID, PaneID: paneID, Axis: axis}, now)
+	}
+	if err != nil {
+		return nil, sessionRefusal("invalid_layout")
+	}
+	order := layoutPaneOrder(state, panes)
+	if state.validate(order) != nil {
+		return nil, sessionRefusal("invalid_layout")
+	}
+
+	title := "Terminal "
+	if args.Kind == "filePreview" {
+		title = "Preview "
+	}
+	payload, err := encodePanePayload(args, paneID, title+strconv.Itoa(nextPaneNumber(panes)), contextKey, paneContext)
+	if err != nil {
+		return nil, sessionRefusal("internal_error")
+	}
+	encodedLayout, err := layout.encode()
+	if err != nil {
+		return nil, sessionRefusal("internal_error")
+	}
+	effect, err := writePaneCreate(ctx, tx, args, panes, order, paneID, payload, now)
+	if err != nil {
+		return nil, err
+	}
+	row := sessionLayout{WorkspaceTabID: args.WorkspaceTabID, LayoutVersion: layoutVersion, sessionRow: sessionRow{Payload: encodedLayout, UpdatedAt: activityTimestamp(now)}}
+	if _, err := tx.ExecContext(ctx, "UPDATE session_layout_snapshots SET payload = ?, updated_at = ? WHERE workspace_tab_id = ?",
+		row.Payload, row.UpdatedAt, row.WorkspaceTabID); err != nil {
+		return nil, err
+	}
+	effect.upserts.LayoutSnapshots = []sessionLayout{row}
+	effect.created = paneCreated(paneID, slotID, "created")
+	return effect, nil
+}
+
+func (a *paneCreateArguments) check() error {
+	if a == nil || a.WorkspaceTabID == "" || a.SourcePaneID == "" {
+		return sessionRefusal("invalid_request")
+	}
+	switch a.Placement {
+	case paneCreatePlacementSame, paneCreatePlacementRight, paneCreatePlacementBelow:
+	default:
+		return sessionRefusal("invalid_request")
+	}
+	switch a.Kind {
+	case "terminal":
+		if a.Location != nil {
+			return sessionRefusal("invalid_request")
+		}
+	case "filePreview":
+		l := a.Location
+		if l == nil || (l.SSHPaneID != "" && l.RootPath == "") || (l.SSHPaneID == "" && l.SourceName != "") {
+			return sessionRefusal("invalid_request")
+		}
+	case "":
+		return sessionRefusal("invalid_request")
+	default:
+		return sessionRefusal("unsupported_kind")
+	}
+	return nil
+}
+
+func paneCreated(paneID, slotID, outcome string) map[string]string {
+	return map[string]string{"paneID": paneID, "slotID": slotID, "outcome": outcome}
+}
+
+func readTabPanes(ctx context.Context, tx *sql.Tx, tabID string) ([]sessionPaneTab, error) {
+	rows, err := tx.QueryContext(ctx,
+		"SELECT id, workspace_tab_id, position, kind, payload, updated_at FROM session_pane_tabs WHERE workspace_tab_id = ? ORDER BY position, id", tabID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var panes []sessionPaneTab
+	for rows.Next() {
+		var r sessionPaneTab
+		if err := rows.Scan(&r.ID, &r.WorkspaceTabID, &r.Position, &r.Kind, &r.Payload, &r.UpdatedAt); err != nil {
+			return nil, err
+		}
+		panes = append(panes, r)
+	}
+	return panes, rows.Err()
+}
+
+// readTabLayout returns the decoded layout and its row's layout_version.
+func readTabLayout(ctx context.Context, tx *sql.Tx, tabID string) (*layoutPayload, int, error) {
+	var payload string
+	var version int
+	err := tx.QueryRowContext(ctx, "SELECT layout_version, payload FROM session_layout_snapshots WHERE workspace_tab_id = ?", tabID).Scan(&version, &payload)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, 0, sessionRefusal("invalid_layout")
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+	layout, err := decodeLayoutPayload(payload)
+	if err != nil {
+		return nil, 0, sessionRefusal("invalid_layout")
+	}
+	return &layout, version, nil
+}
+
+// terminalCWD tries the source pane, then the tab's first terminal pane (the
+// source may be an SSH pane), then the home directory.
+func terminalCWD(h *hostServices, panes []sessionPaneTab, source sessionPaneTab) (string, bool) {
+	candidates := []sessionPaneTab{source}
+	if i := slices.IndexFunc(panes, func(p sessionPaneTab) bool { return p.Kind == "terminal" }); i >= 0 {
+		candidates = append(candidates, panes[i])
+	}
+	for _, pane := range candidates {
+		if h.owner != nil {
+			if cwd := h.owner.terminalMetadata[pane.ID].CWD; cwd != "" {
+				return cwd, true
+			}
+		}
+		var payload struct {
+			TerminalContext *struct {
+				RequestedCWD string `json:"requestedCWD"`
+			} `json:"terminalContext"`
+		}
+		if json.Unmarshal([]byte(pane.Payload), &payload) == nil && payload.TerminalContext != nil && payload.TerminalContext.RequestedCWD != "" {
+			return payload.TerminalContext.RequestedCWD, true
+		}
+	}
+	home, err := os.UserHomeDir()
+	return home, err == nil && home != ""
+}
+
+// previewLocation validates the location and returns its payload form, and for
+// a remote location the source pane id that identifies it.
+func previewLocation(ctx context.Context, tx *sql.Tx, l *paneCreateLocation) (location map[string]any, remote string, err error) {
+	invalid := sessionRefusal("invalid_location")
+	if l.SSHPaneID == "" {
+		if !validLocalPath(l.Path) || (l.RootPath != "" && !(validLocalPath(l.RootPath) && contained(l.Path, l.RootPath))) {
+			return nil, "", invalid
+		}
+		location = map[string]any{"path": l.Path}
+		if l.RootPath != "" {
+			location["rootPath"] = l.RootPath
+		}
+		return location, "", nil
+	}
+	if !validRemotePath(l.Path) || !validRemotePath(l.RootPath) || !contained(l.Path, l.RootPath) {
+		return nil, "", invalid
+	}
+	ssh, err := readSessionPane(ctx, tx, l.SSHPaneID)
+	if err != nil {
+		if errors.As(err, new(sessionRefusal)) {
+			return nil, "", invalid
+		}
+		return nil, "", err
+	}
+	var payload struct {
+		SSHTerminalContext *struct {
+			LaunchIdentity json.RawMessage `json:"launchIdentity"`
+		} `json:"sshTerminalContext"`
+	}
+	if ssh.Kind != "sshTerminal" || json.Unmarshal([]byte(ssh.Payload), &payload) != nil ||
+		payload.SSHTerminalContext == nil || len(payload.SSHTerminalContext.LaunchIdentity) == 0 {
+		return nil, "", invalid
+	}
+	inner := map[string]any{
+		"sourcePaneContentID": l.SSHPaneID, "launchIdentity": payload.SSHTerminalContext.LaunchIdentity,
+		"rootPath": l.RootPath, "path": l.Path,
+	}
+	if l.SourceName != "" {
+		inner["sourceName"] = l.SourceName
+	}
+	return map[string]any{"remote": inner}, l.SSHPaneID, nil
+}
+
+func validLocalPath(p string) bool {
+	return strings.HasPrefix(p, "/") && !strings.ContainsRune(p, 0) && p == path.Clean(p)
+}
+
+// validRemotePath mirrors SSHRemoteFilesRequest.isValidPath.
+func validRemotePath(p string) bool {
+	if !strings.HasPrefix(p, "/") || len(p) > remotePathMaximumBytes || !utf8.ValidString(p) {
+		return false
+	}
+	for _, r := range p {
+		if r < 32 || (r >= 127 && r <= 159) {
+			return false
+		}
+	}
+	if p == "/" {
+		return true
+	}
+	for _, component := range strings.Split(p[1:], "/") {
+		if component == "" || component == "." || component == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+func contained(p, root string) bool {
+	return root == "/" || p == root || strings.HasPrefix(p, root+"/")
+}
+
+// previewHasLocation reports whether a stored preview shows the location: the
+// same local path (root ignored), or the same remote source pane and path.
+func previewHasLocation(payload string, l *paneCreateLocation, remote string) bool {
+	var p struct {
+		FilePreviewContext *struct {
+			Location struct {
+				Path   string `json:"path"`
+				Remote *struct {
+					SourcePaneContentID string `json:"sourcePaneContentID"`
+					Path                string `json:"path"`
+				} `json:"remote"`
+			} `json:"location"`
+		} `json:"filePreviewContext"`
+	}
+	if json.Unmarshal([]byte(payload), &p) != nil || p.FilePreviewContext == nil {
+		return false
+	}
+	stored := p.FilePreviewContext.Location
+	if remote == "" {
+		return stored.Remote == nil && stored.Path == l.Path
+	}
+	return stored.Remote != nil && stored.Remote.SourcePaneContentID == remote && stored.Remote.Path == l.Path
+}
+
+// nextPaneNumber is cosmetic: restore regenerates default titles.
+func nextPaneNumber(panes []sessionPaneTab) int {
+	highest := len(panes)
+	for _, pane := range panes {
+		var payload struct {
+			GeneratedTitle string `json:"generatedTitle"`
+		}
+		if json.Unmarshal([]byte(pane.Payload), &payload) != nil {
+			continue
+		}
+		if m := defaultPaneTitle.FindStringSubmatch(payload.GeneratedTitle); m != nil {
+			if n, err := strconv.Atoi(m[1]); err == nil {
+				highest = max(highest, n)
+			}
+		}
+	}
+	return highest + 1
+}
+
+// layoutPaneOrder lists the tab's pane ids in layout leaf order, then each
+// slot's content order. Panes the layout does not hold keep their order after.
+func layoutPaneOrder(state *layoutState, panes []sessionPaneTab) []string {
+	var order []string
+	for _, slotID := range state.Root.leafSlotIDs(nil) {
+		order = append(order, state.slot(slotID).ContentIDs...)
+	}
+	for _, pane := range panes {
+		if !slices.Contains(order, pane.ID) {
+			order = append(order, pane.ID)
+		}
+	}
+	return order
+}
+
+func encodePanePayload(args *paneCreateArguments, paneID, title, contextKey string, paneContext map[string]any) (string, error) {
+	encoded, err := encodeJSON(map[string]any{
+		"createdAt": paneCreateEpoch, "updatedAt": paneCreateEpoch, "generatedTitle": title, "kind": args.Kind,
+		"paneContentID": paneID, "sanitizedEnvironmentOverrides": map[string]string{}, "version": 1,
+		"workspaceTabID": args.WorkspaceTabID, contextKey: paneContext,
+	})
+	return string(encoded), err
+}
+
+// writePaneCreate inserts the new pane and renumbers the siblings whose
+// position changed. The new pane is already in order.
+func writePaneCreate(ctx context.Context, tx *sql.Tx, args *paneCreateArguments, panes []sessionPaneTab, order []string,
+	paneID, payload string, now time.Time) (*sessionEffect, error) {
+	stamp := activityTimestamp(now)
+	effect := &sessionEffect{}
+	for position, id := range order {
+		if id == paneID {
+			row := sessionPaneTab{ID: paneID, WorkspaceTabID: args.WorkspaceTabID, Position: &position, Kind: args.Kind,
+				sessionRow: sessionRow{Payload: payload, UpdatedAt: stamp}}
+			if _, err := tx.ExecContext(ctx, "INSERT INTO session_pane_tabs (id, workspace_tab_id, position, kind, payload, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+				row.ID, row.WorkspaceTabID, position, row.Kind, row.Payload, row.UpdatedAt); err != nil {
+				return nil, err
+			}
+			effect.upserts.PaneTabs = append(effect.upserts.PaneTabs, row)
+			continue
+		}
+		pane := panes[slices.IndexFunc(panes, func(p sessionPaneTab) bool { return p.ID == id })]
+		if pane.Position != nil && *pane.Position == position {
+			continue
+		}
+		pane.Position, pane.UpdatedAt = &position, stamp
+		if _, err := tx.ExecContext(ctx, "UPDATE session_pane_tabs SET position = ?, updated_at = ? WHERE id = ?", position, stamp, pane.ID); err != nil {
+			return nil, err
+		}
+		effect.upserts.PaneTabs = append(effect.upserts.PaneTabs, pane)
+	}
+	return effect, nil
+}

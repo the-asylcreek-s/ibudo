@@ -1,0 +1,100 @@
+import Foundation
+import IbudoCore
+import IbudoStorage
+import XCTest
+
+/// Decodes the pane rows the server's `pane.create` writes with the app's restore decoder. The
+/// rows come from TerminalServer/testdata/panes, exported by
+/// TestSessionPaneCreateExportFixtures with `IBUDO_PANE_FIXTURE_DIR`.
+@MainActor
+final class SessionPaneCreateFixtureTests: XCTestCase {
+  private struct FixtureRow: Decodable {
+    let id: String
+    let workspaceTabID: String
+    let position: Int
+    let kind: String
+    let payload: String
+  }
+
+  func testCreatedTerminalRestoresWithItsRequestedDirectory() throws {
+    let pane = try decodedPane("terminal-split")
+
+    XCTAssertEqual(pane.kind, .terminal)
+    XCTAssertEqual(pane.id, "7B5C1E2A-0000-4000-8000-000000000001")
+    XCTAssertEqual(pane.position, 1)
+    XCTAssertEqual(pane.payload.generatedTitle, "Terminal 4")
+    XCTAssertNil(pane.payload.titleOverride)
+    XCTAssertEqual(pane.payload.createdAt, Date(timeIntervalSince1970: 0))
+    guard case .terminal(let context?) = pane.context else {
+      return XCTFail("expected a terminal context")
+    }
+    XCTAssertEqual(context.requestedCWD, "/work/p1")
+    XCTAssertEqual(context.startupIntent, .localShell)
+    XCTAssertEqual(context.shellIntegrationStatus, .requested)
+    XCTAssertTrue(context.environmentOverrides.isEmpty)
+  }
+
+  func testCreatedLocalPreviewRestoresWithItsFile() throws {
+    let pane = try decodedPane("preview-local")
+
+    XCTAssertEqual(pane.kind, .filePreview)
+    XCTAssertEqual(pane.id, "7B5C1E2A-0000-4000-8000-000000000002")
+    XCTAssertEqual(pane.payload.generatedTitle, "Preview 5")
+    guard case .filePreview(let context?) = pane.context else {
+      return XCTFail("expected a file preview context")
+    }
+    XCTAssertEqual(
+      context.location,
+      .local(try LocalFileLocation(path: "/work/src/main.go", rootPath: "/work")))
+    XCTAssertEqual(context.mode, .automatic)
+    XCTAssertEqual(context.scroll, FilePreviewScrollPosition())
+  }
+
+  func testCreatedRemotePreviewRestoresWithItsSourcePane() throws {
+    let pane = try decodedPane("preview-remote")
+
+    XCTAssertEqual(pane.kind, .filePreview)
+    XCTAssertEqual(pane.payload.generatedTitle, "Preview 3")
+    guard case .filePreview(let context?) = pane.context,
+      let remote = context.location.remote
+    else {
+      return XCTFail("expected a remote file preview context")
+    }
+    XCTAssertEqual(remote.sourcePaneContentID, "ssh1")
+    XCTAssertEqual(remote.rootPath, "/srv/app")
+    XCTAssertEqual(remote.path, "/srv/app/main.go")
+    XCTAssertEqual(remote.sourceName, "Owner")
+    XCTAssertEqual(remote.launchIdentity.address, "owner.example")
+    XCTAssertEqual(context.mode, .automatic)
+  }
+
+  private func decodedPane(_ name: String) throws -> DecodedSessionPane {
+    let url = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .appendingPathComponent("TerminalServer/testdata/panes/\(name).json")
+    let row = try JSONDecoder().decode(FixtureRow.self, from: Data(contentsOf: url))
+    let tabID = WorkspaceTabID(row.workspaceTabID)
+    var rows = try SessionRestoreFixture.rows(
+      selectedTabID: tabID,
+      tabs: [SessionRestoreFixture.tabPayload(id: tabID)],
+      panes: []
+    )
+    rows.paneTabs = [
+      SessionPaneTabRow(
+        id: row.id,
+        workspaceTabID: row.workspaceTabID,
+        position: row.position,
+        kind: row.kind,
+        payload: row.payload,
+        updatedAt: SessionRestoreFixture.now
+      )
+    ]
+
+    let decoded = SessionRestoreRowDecoder().decodeRows(rows)
+
+    XCTAssertTrue(decoded.warnings.isEmpty, "\(decoded.warnings)")
+    XCTAssertEqual(decoded.panes.count, 1)
+    return try XCTUnwrap(decoded.panes.first)
+  }
+}

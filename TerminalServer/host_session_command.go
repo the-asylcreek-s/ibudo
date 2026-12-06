@@ -26,11 +26,21 @@ type sessionCommandReply struct {
 	Created   map[string]string `json:"created,omitempty"`
 }
 
-// sessionEffect is what an operation changed. A nil effect means nothing did.
+// sessionEffect is what an operation changed. A nil effect, or one without
+// upserts and deletes, means no row changed: the runner commits nothing and
+// records no batch, but still returns created and stores the receipt.
 type sessionEffect struct {
 	upserts sessionSnapshot
 	deletes []sessionRowKey
 	created map[string]string
+}
+
+func (e *sessionEffect) writesNothing() bool {
+	if e == nil {
+		return true
+	}
+	u := e.upserts
+	return len(e.deletes)+len(u.Windows)+len(u.Workspaces)+len(u.WorkspaceTabs)+len(u.PaneTabs)+len(u.LayoutSnapshots) == 0
 }
 
 // sessionRefusal is an operation's own refusal; its value is the error code.
@@ -38,11 +48,20 @@ type sessionRefusal string
 
 func (r sessionRefusal) Error() string { return string(r) }
 
-type sessionCommandFunc func(ctx context.Context, tx *sql.Tx, arguments json.RawMessage, now time.Time) (*sessionEffect, error)
+type sessionCommandFunc func(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json.RawMessage, now time.Time) (*sessionEffect, error)
 
-var sessionCommands = map[string]sessionCommandFunc{
-	"pane.rename":      paneRename,
-	"pane.clear_title": paneClearTitle,
+type sessionCommand struct {
+	run sessionCommandFunc
+	// readsTerminals marks an operation that reads h.owner.terminalMetadata. The
+	// runner then holds owner.mu from before the transaction begins, as replace
+	// does, so the operation must not take it.
+	readsTerminals bool
+}
+
+var sessionCommands = map[string]sessionCommand{
+	"pane.rename":      {run: paneRename},
+	"pane.clear_title": {run: paneClearTitle},
+	"pane.create":      {run: paneCreate, readsTerminals: true},
 }
 
 const (
@@ -85,7 +104,7 @@ func (h *hostServices) runSessionCommand(ctx context.Context, payload json.RawMe
 		json.Compact(&arguments, request.Arguments) != nil {
 		return reply, h.currentRevision(), "invalid_request"
 	}
-	operation, ok := sessionCommands[request.Operation]
+	command, ok := sessionCommands[request.Operation]
 	if !ok {
 		return reply, h.currentRevision(), "unsupported_operation"
 	}
@@ -106,12 +125,18 @@ func (h *hostServices) runSessionCommand(ctx context.Context, payload json.RawMe
 	var token string
 	err := h.storage.withDatabase(ctx, func(db *sql.DB) error {
 		generation := h.storage.generation
+		if command.readsTerminals && h.owner != nil {
+			// Terminal creation can write activity to this database, so take the
+			// creation lock before SQLite's write lock, as replace does.
+			h.owner.mu.Lock()
+			defer h.owner.mu.Unlock()
+		}
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
 			return err
 		}
 		defer tx.Rollback()
-		if effect, err = operation(ctx, tx, request.Arguments, time.Now()); err != nil || effect == nil {
+		if effect, err = command.run(ctx, h, tx, request.Arguments, time.Now()); err != nil || effect.writesNothing() {
 			return err
 		}
 		stored, err := readSessionSnapshot(ctx, tx)
@@ -127,8 +152,11 @@ func (h *hostServices) runSessionCommand(ctx context.Context, payload json.RawMe
 		return reply, h.currentRevision(), sessionCommandFailureCode(err)
 	}
 	reply.CommandID = request.CommandID
-	if effect == nil {
+	if effect.writesNothing() {
 		reply.Sequence, hostCursor = h.sessionCounter, h.currentRevision()
+		if effect != nil {
+			reply.Created = effect.created
+		}
 	} else {
 		var batch sessionBatch
 		batch, hostCursor = h.recordSessionBatch(token, effect.upserts, effect.deletes)
@@ -158,7 +186,7 @@ type paneClearTitleArguments struct {
 	PaneID string `json:"paneID"`
 }
 
-func paneRename(ctx context.Context, tx *sql.Tx, arguments json.RawMessage, now time.Time) (*sessionEffect, error) {
+func paneRename(ctx context.Context, _ *hostServices, tx *sql.Tx, arguments json.RawMessage, now time.Time) (*sessionEffect, error) {
 	args := decodeSessionRequest[paneRenameArguments](bytes.NewReader(arguments))
 	if args == nil || args.PaneID == "" {
 		return nil, sessionRefusal("invalid_request")
@@ -174,7 +202,7 @@ func paneRename(ctx context.Context, tx *sql.Tx, arguments json.RawMessage, now 
 	return writePaneTitle(ctx, tx, pane, &title, now)
 }
 
-func paneClearTitle(ctx context.Context, tx *sql.Tx, arguments json.RawMessage, now time.Time) (*sessionEffect, error) {
+func paneClearTitle(ctx context.Context, _ *hostServices, tx *sql.Tx, arguments json.RawMessage, now time.Time) (*sessionEffect, error) {
 	args := decodeSessionRequest[paneClearTitleArguments](bytes.NewReader(arguments))
 	if args == nil || args.PaneID == "" {
 		return nil, sessionRefusal("invalid_request")
