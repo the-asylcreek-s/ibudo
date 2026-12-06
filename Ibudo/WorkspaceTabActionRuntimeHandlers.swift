@@ -592,10 +592,7 @@ enum ManagedSSHExplicitClose {
 
   static func persistedPaneIDs(in panes: [PaneContentRecord]) -> Set<PaneContentID> {
     Set(
-      panes.filter {
-        $0.sshTerminalContext?.serverResource != nil
-          || $0.sshTerminalContext?.pendingServerConnection != nil
-      }.map(\.id))
+      panes.filter { $0.sshTerminalContext?.serverResource != nil }.map(\.id))
   }
 
   static func layoutIsCurrent(_ tab: WorkspaceTabRecord, in store: WorkspaceTabStore) -> Bool {

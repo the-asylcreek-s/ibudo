@@ -90,6 +90,33 @@ final class SessionPaneCreateFixtureTests: XCTestCase {
     XCTAssertEqual(context.serverResource?.profileID, profileID.uuidString)
   }
 
+  func testSSHConnectionStatesRestoreAsProcessStateAndReconnect() throws {
+    let expected: [(name: String, state: ServerSSHConnectionSnapshot.State, process: SSHProcessState, canReconnect: Bool)] = [
+      ("ssh-profile-connected", .connected, .running, false),
+      ("ssh-profile-failed", .failed, .launchFailed, true),
+      ("ssh-profile-lost", .lost, .exited, true),
+      ("ssh-profile-reconnected", .accepted, .launching, false),
+    ]
+    var generations: Set<String> = []
+    for fixture in expected {
+      guard case .sshTerminal(let context?) = try decodedPane(fixture.name).context else {
+        return XCTFail("\(fixture.name): expected an SSH terminal context")
+      }
+      XCTAssertEqual(context.connection?.state, fixture.state, fixture.name)
+      XCTAssertEqual(context.processState, fixture.process, fixture.name)
+      XCTAssertEqual(context.canReconnect, fixture.canReconnect, fixture.name)
+      generations.insert(try XCTUnwrap(context.serverResource?.generation))
+    }
+    XCTAssertEqual(generations.count, expected.count, "each attempt has its own generation")
+  }
+
+  func testFailedSSHRowCarriesTheClosedErrorAndExitCode() throws {
+    guard case .sshTerminal(let context?) = try decodedPane("ssh-profile-failed").context else {
+      return XCTFail("expected an SSH terminal context")
+    }
+    XCTAssertEqual(context.connection, SSHConnectionRowState(state: .failed, exitCode: 255, error: "process_exited"))
+  }
+
   func testCreatedUncommittedDiffRestoresWithItsContext() throws {
     let pane = try decodedPane("diff-uncommitted")
 

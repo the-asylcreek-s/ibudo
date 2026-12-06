@@ -343,12 +343,6 @@ extension SessionRestoreRowDecoder {
     _ context: SSHTerminalPaneContext?
   ) -> SSHTerminalPaneContext? {
     guard let context else { return nil }
-    if let pending = context.pendingServerConnection {
-      guard !pending.owner.serverID.isEmpty, !pending.owner.epoch.isEmpty,
-        UUID(uuidString: pending.operationID) != nil,
-        context.serverResource == nil
-      else { return nil }
-    }
     if let resource = context.serverResource {
       guard !resource.owner.serverID.isEmpty, !resource.owner.epoch.isEmpty,
         UUID(uuidString: resource.connectionID) != nil,
@@ -358,9 +352,7 @@ extension SessionRestoreRowDecoder {
         UUID(uuidString: resource.profileID) == profileID,
         resource.profileRevision == revision.rawValue
       else { return nil }
-    } else if context.pendingServerConnection == nil,
-      (try? SSHArgvBuilder().buildInvocation(for: context.launchIdentity)) == nil
-    {
+    } else if (try? SSHArgvBuilder().buildInvocation(for: context.launchIdentity)) == nil {
       return nil
     }
     return SessionSSHTerminalContextSanitizer.sanitized(context)

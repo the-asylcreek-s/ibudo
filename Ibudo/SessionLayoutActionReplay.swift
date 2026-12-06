@@ -194,9 +194,6 @@ enum SessionLayoutActionReplay {
     if let resource = pane.sshTerminalContext?.serverResource {
       return "\(base):\(resource.owner.serverID):\(resource.owner.epoch):\(resource.connectionID):\(resource.generation)"
     }
-    if let pending = pane.sshTerminalContext?.pendingServerConnection {
-      return "\(base):\(pending.owner.serverID):\(pending.owner.epoch):\(pending.operationID)"
-    }
     return base
   }
 

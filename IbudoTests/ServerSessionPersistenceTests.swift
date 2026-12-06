@@ -617,6 +617,30 @@ actor SessionPersistenceTransport: ServerServiceTransport {
 
   func replaceEpoch() { replacementEpoch = "replacement-epoch" }
 
+  /// What the server writes on an SSH pane row. An app replace keeps it, as the server does.
+  private var serverKeys: [String: (resource: ServerSSHConnectionResource, state: SSHConnectionRowState)] = [:]
+
+  func writeServerKeys(
+    paneID: String, resource: ServerSSHConnectionResource, state: SSHConnectionRowState
+  ) {
+    serverKeys[paneID] = (resource, state)
+    if case .layout(let revision, let snapshot, let reset, let counter, let metadata)? = sharedLayout {
+      sharedLayout = .layout(
+        revision, keyed(snapshot), resetTerminals: reset, resetCounter: counter,
+        terminalMetadata: metadata)
+    }
+  }
+
+  private func keyed(_ snapshot: ServerSessionSnapshot) -> ServerSessionSnapshot {
+    var rows = snapshot.storageRows
+    for (paneID, keys) in serverKeys {
+      guard rows.paneTabs.contains(where: { $0.id == paneID }) else { continue }
+      rows = (try? SessionRestoreFixture.settingConnection(
+        rows, paneID: paneID, resource: keys.resource, state: keys.state)) ?? rows
+    }
+    return ServerSessionSnapshot(rows: rows)
+  }
+
   func publishLayout(_ reply: Reply) {
     if sharedLayout == nil { replies.append(reply) } else { sharedLayout = reply }
     revision += 1
@@ -843,7 +867,8 @@ actor SessionPersistenceTransport: ServerServiceTransport {
           let committed = "shared-\(revision + 1)"
           reply = .mutation(committed)
           sharedCommitCount += 1
-          publishLayout(.layout(committed, snapshot, resetCounter: counter, terminalMetadata: metadata))
+          publishLayout(
+            .layout(committed, keyed(snapshot), resetCounter: counter, terminalMetadata: metadata))
         } else {
           reply = .conflict
         }

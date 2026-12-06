@@ -215,10 +215,6 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     writerTerminal.terminalContext?.requestedCWD = "/repo/committed"
     writerTerminal.terminalContext?.reportedCWD = "/repo/writer-cwd"
     _ = writer.selectedTabStore.replacePaneContent(terminal.id, with: writerTerminal, in: tabID)
-    var writerSSH = try XCTUnwrap(
-      writer.selectedTabStore.selectedTab?.paneContents.first { $0.id == sshID })
-    writerSSH.sshTerminalContext?.closePending = true
-    _ = writer.selectedTabStore.replacePaneContent(sshID, with: writerSSH, in: tabID)
     let rows = try snapshots.snapshot(from: writer, selectedWindowID: "window", now: now)
 
     _ = try AppShellRestorer.installAuthoritativeLayout(
@@ -233,8 +229,12 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     XCTAssertEqual(installedTerminal.terminalContext?.reportedCWD, terminalCWD)
     XCTAssertEqual(installedTerminal.terminalContext?.shellIntegrationStatus, .injected)
     let installedSSH = try XCTUnwrap(tabs.selectedTab?.paneContents.first { $0.id == sshID })
-    XCTAssertEqual(installedSSH.sshTerminalContext?.closePending, false)
-    XCTAssertEqual(installedSSH.sshTerminalContext, sshContext)
+    // The rows say what the server wrote: the viewer keeps its own reports and nothing else.
+    var expectedSSH = sshContext
+    expectedSSH.serverResource = nil
+    expectedSSH.connection = nil
+    expectedSSH.processState = .notStarted
+    XCTAssertEqual(installedSSH.sshTerminalContext, expectedSSH)
   }
 
 

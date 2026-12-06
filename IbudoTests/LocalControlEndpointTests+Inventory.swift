@@ -59,8 +59,10 @@ extension LocalControlEndpointTests {
       owner: ServerIdentity(serverID: "server", epoch: "epoch"), connectionID: "conn-1",
       generation: "gen-1", terminalID: "ssh-conn-1", profileID: profile.id.uuidString,
       profileRevision: profile.profileRevision)
-    XCTAssertTrue(
-      tabStore.updateSSHServerConnection(resource: resource, pending: nil, for: connectedID))
+    var withResource = try XCTUnwrap(
+      tabStore.selectedTab?.paneContents.first { $0.id == connectedID })
+    withResource.sshTerminalContext?.serverResource = resource
+    tabStore.replacePaneContent(connectedID, with: withResource, in: tabStore.selectedTabID)
 
     let response = try fixture.response(
       from: fixture.endpoint(),

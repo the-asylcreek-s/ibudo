@@ -75,6 +75,10 @@ final class PaneCreateServer {
       await handleSSHConnect(id: id, commandID: commandID, arguments: arguments)
       return
     }
+    if payload["operation"] as? String == "ssh.reconnect" {
+      await handleSSHReconnect(id: id, commandID: commandID, arguments: arguments)
+      return
+    }
     guard payload["operation"] as? String == "pane.create"
     else { return }
     let kind = arguments["kind"] as? String ?? ""
@@ -130,7 +134,11 @@ final class PaneCreateServer {
   var sshProfile: SSHProfile?
 
   /// Runs after the pane is made, as the server starts the connection before it answers.
-  var onSSHConnect: (@MainActor (PaneContentID) async -> Void)?
+  var onSSHConnect: (@MainActor (PaneContentID) async -> ServerSSHConnectionResource?)?
+  /// Runs for `ssh.reconnect` with the generation the app named; throws to refuse with its code.
+  var onSSHReconnect: (@MainActor (PaneContentID, String?) async throws -> ServerSSHConnectionResource?)?
+  /// The `ssh.reconnect` commands received: the pane and the generation named, nil for null.
+  private(set) var sshReconnects: [(paneID: String, expectedGeneration: String?)] = []
   /// What rendering the arrived pane does: prepares its terminal.
   var onSSHPaneArrived: (@MainActor (PaneContentRecord, WorkspaceTabID) -> Void)?
 
@@ -140,7 +148,7 @@ final class PaneCreateServer {
     if let refusal {
       reply = ["error": ["code": refusal, "message": "refused"]]
     } else if let paneID = createSSHPane(arguments) {
-      await onSSHConnect?(PaneContentID(paneID))
+      _ = await onSSHConnect?(PaneContentID(paneID))
       if let tabID = (arguments["workspaceTabID"] as? String).map({ WorkspaceTabID($0) }),
         let pane = store()?.workspace(containingTabID: tabID)?.tabStore.tabs
           .first(where: { $0.id == tabID })?.paneContents.first(where: { $0.id.rawValue == paneID })
@@ -155,6 +163,25 @@ final class PaneCreateServer {
       ]
     } else {
       reply = ["error": ["code": "invalid_request", "message": "refused"]]
+    }
+    if let data = try? JSONSerialization.data(withJSONObject: ["service": reply]) {
+      _ = routes.deliver(id, data)
+    }
+  }
+
+  private func handleSSHReconnect(id: String, commandID: String, arguments: [String: Any]) async {
+    let paneID = arguments["paneID"] as? String ?? ""
+    let generation = arguments["expectedGeneration"] as? String
+    sshReconnects.append((paneID, generation))
+    let reply: [String: Any]
+    do {
+      if let refusal { throw ServerServiceError.remote(code: refusal, message: "refused") }
+      _ = try await onSSHReconnect?(PaneContentID(paneID), generation)
+      reply = ["result": ["commandId": commandID, "sequence": sshReconnects.count]]
+    } catch ServerServiceError.remote(let code, _) {
+      reply = ["error": ["code": code, "message": "refused"]]
+    } catch {
+      reply = ["error": ["code": "internal_error", "message": "refused"]]
     }
     if let data = try? JSONSerialization.data(withJSONObject: ["service": reply]) {
       _ = routes.deliver(id, data)
@@ -355,4 +382,48 @@ func openedPreview(
     return preview != nil
   }
   return try XCTUnwrap(preview, file: file, line: line)
+}
+
+/// Writes the server-owned keys of a pane row into a test store, as the stream's batch does, and
+/// tells the managed runtime that rows changed.
+@MainActor
+func writeSSHRow(
+  _ paneID: String, resource: ServerSSHConnectionResource, state: SSHConnectionRowState,
+  in workspaceStore: WorkspaceStore, managed: ManagedSSHConnectionRuntime?
+) {
+  let id = PaneContentID(paneID)
+  guard let owner = workspaceStore.workspace(containingPaneContentID: id),
+    let tab = owner.tabStore.tabs.first(where: { $0.paneContents.contains { $0.id == id } }),
+    var pane = tab.paneContents.first(where: { $0.id == id }), pane.sshTerminalContext != nil
+  else { return }
+  pane.sshTerminalContext?.serverResource = resource
+  pane.sshTerminalContext?.connection = state
+  pane.sshTerminalContext?.processState = state.processState
+  _ = owner.tabStore.replacePaneContent(id, with: pane, in: tab.id)
+  managed?.rowsChanged()
+}
+
+@MainActor
+extension ForwardedWorkspaceGraph {
+  /// This graph's store receives the owner fixture's connection rows.
+  func mirrorSSHRows(from owner: OwnerPaneService) {
+    owner.rowSinks.add { [weak self] paneID, resource, state in
+      guard let self else { return }
+      writeSSHRow(
+        paneID, resource: resource, state: state, in: workspaceStore,
+        managed: terminalBootstrap.managedSSHRuntime)
+    }
+  }
+}
+
+@MainActor
+extension IbudoRuntime {
+  func mirrorSSHRows(from owner: OwnerPaneService) {
+    owner.rowSinks.add { [weak self] paneID, resource, state in
+      guard let self else { return }
+      writeSSHRow(
+        paneID, resource: resource, state: state, in: workspaceStore,
+        managed: terminalRuntimeBootstrap.managedSSHRuntime)
+    }
+  }
 }
