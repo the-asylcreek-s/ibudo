@@ -324,6 +324,27 @@ final class PaneArrangementTests: XCTestCase {
     XCTAssertEqual(channel.sent.map(\.operation), ["layout.set_ratio"])
     try await harness.stop()
   }
+
+  func testReconcileOnFocusChangeKeepsTheStoresDividerRatio() async throws {
+    let (harness, _, surface, split) = try await dividerFixture()
+    let storedTab = try XCTUnwrap(PaneArrangementFixture.tabs(harness.store).first { $0.id == "tab-a" })
+    guard case .split(let initialBranch) = storedTab.layoutState.root else {
+      return XCTFail("Expected a split")
+    }
+    let serverRatio = initialBranch.ratio
+
+    surface.controller.setDividerPosition(0.3, forSplit: split, fromExternal: true)
+    XCTAssertEqual(try XCTUnwrap(liveRatio(surface)), 0.3, accuracy: 0.001)
+    XCTAssertEqual(surface.performFocus(paneContentID: "pane-b"), .succeeded)
+
+    let afterTab = try XCTUnwrap(PaneArrangementFixture.tabs(harness.store).first { $0.id == "tab-a" })
+    guard case .split(let afterBranch) = afterTab.layoutState.root else {
+      return XCTFail("Expected a split")
+    }
+    XCTAssertEqual(afterBranch.ratio, serverRatio, accuracy: 0.001)
+    XCTAssertEqual(afterBranch.id, initialBranch.id)
+    try await harness.stop()
+  }
 }
 
 @MainActor
