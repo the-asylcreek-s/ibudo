@@ -700,6 +700,9 @@ public final class BrowserRuntimeHandle {
   /// The page last reported through `urlDidCommit`; the page the handle loads counts as reported.
   private var lastReportedURL: URL?
 
+  /// For a handle made to load a page the server has not heard of: its first commit is reported.
+  public func forgetReportedURL() { lastReportedURL = nil }
+
   init(
     paneContentID: PaneContentID,
     context: BrowserPaneContext,

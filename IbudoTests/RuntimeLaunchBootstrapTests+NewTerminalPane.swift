@@ -8,7 +8,7 @@ import XCTest
 @testable import IbudoAppShell
 
 extension RuntimeLaunchBootstrapTests {
-  func testNewTerminalPaneAppendsToFocusedSlotStartsRuntimeAndClaimsFocus() throws {
+  func testNewTerminalPaneAppendsToFocusedSlotStartsRuntimeAndClaimsFocus() async throws {
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: Self.migratedDatabase(),
@@ -26,7 +26,7 @@ extension RuntimeLaunchBootstrapTests {
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
     XCTAssertTrue(runtime.workspaceTabStore.recordTerminalReportedCWD("/repo", for: "pane-2"))
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchBrowserOpen(
       ActionRequest(id: "browser.open_url"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )

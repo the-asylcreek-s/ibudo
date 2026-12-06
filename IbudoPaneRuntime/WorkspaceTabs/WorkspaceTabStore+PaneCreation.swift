@@ -339,17 +339,6 @@ extension WorkspaceTabStore {
     return makeLocalFilePreviewPaneContent(context: context, in: targetTabID)
   }
 
-  public func reserveBrowserPaneContent(
-    context: BrowserPaneContext,
-    in tabID: WorkspaceTabID? = nil
-  ) -> PaneContentRecord? {
-    let targetTabID = tabID ?? selectedTabID
-    guard tabs.contains(where: { $0.id == targetTabID }), isValidBrowserContext(context) else {
-      return nil
-    }
-    return makeBrowserPaneContent(context: context, in: targetTabID)
-  }
-
   public func reserveDiffPaneContent(
     context: DiffPaneContext,
     in tabID: WorkspaceTabID? = nil

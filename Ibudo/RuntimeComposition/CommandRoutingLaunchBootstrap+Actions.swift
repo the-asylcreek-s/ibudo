@@ -438,7 +438,7 @@ extension CommandRoutingLaunchBootstrap {
             livePaneContentIDs: liveBrowserPaneContentIDs(in: workspaceStore())
           )
       },
-      schedulePersistence: { persistence.coordinator?.scheduleDebouncedWrite(reason: $0) })
+      paneOpener: { runtimeReference.runtime?.browserPaneOpener() })
   }
 
   static func makeBrowserActions(
@@ -449,7 +449,7 @@ extension CommandRoutingLaunchBootstrap {
       PaneContentID, WorkspaceTabID, ActionContextSnapshot
     ) -> ActionDispatchResult,
     scheduleReconcile: @escaping @MainActor @Sendable () -> Void,
-    schedulePersistence: @escaping @MainActor @Sendable (String) -> Void
+    paneOpener: @escaping @MainActor @Sendable () -> BrowserPaneOpener?
   ) -> BrowserActionHandlers {
     let paneActions: @MainActor @Sendable () -> BrowserPaneRuntimeActions = {
       BrowserPaneRuntimeActions(
@@ -465,19 +465,20 @@ extension CommandRoutingLaunchBootstrap {
         },
         addressFocusRegistry: browser.addressFocusRegistry)
     }
+    let openActions: @MainActor @Sendable () -> BrowserOpenURLRuntimeActions = {
+      BrowserOpenURLRuntimeActions(
+        workspaceStore: workspaceStore(),
+        surfaceForTab: surfaceRegistry.surface(for:),
+        runtimeStore: browser.runtimeStore,
+        externalOpener: browser.externalURLOpener.open,
+        searchEngine: browser.searchEngine,
+        focusPane: { paneID, tabID, context in _ = focusPane(paneID, tabID, context) },
+        scheduleReconcile: scheduleReconcile,
+        paneOpener: paneOpener)
+    }
     return BrowserActionHandlers(
-      openURL: { request, context in
-        BrowserOpenURLRuntimeActions(
-          workspaceStore: workspaceStore(),
-          surfaceForTab: surfaceRegistry.surface(for:),
-          runtimeStore: browser.runtimeStore,
-          externalOpener: browser.externalURLOpener.open,
-          searchEngine: browser.searchEngine,
-          focusPane: { paneID, tabID, context in _ = focusPane(paneID, tabID, context) },
-          scheduleReconcile: scheduleReconcile,
-          scheduleSessionPersistence: schedulePersistence
-        ).openURL(request, context: context)
-      },
+      openURL: { request, context in openActions().openURL(request, context: context) },
+      openURLAsync: { request, context in await openActions().openURLAsync(request, context: context) },
       paneActionAvailability: { request, context in
         guard Thread.isMainThread else {
           return .unavailable(

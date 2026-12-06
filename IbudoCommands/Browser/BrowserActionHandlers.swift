@@ -48,6 +48,8 @@ public struct BrowserPaneActionRequest: Equatable, Sendable {
 public struct BrowserActionHandlers: Sendable {
   public let openURLAvailability: ActionAvailabilityEvaluator
   public let openURL: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
+  /// Waits for a new pane to open, so a refusal reaches the caller.
+  public let openURLAsync: AsyncActionHandler?
   public let paneActionAvailability: ActionAvailabilityEvaluator
   public let paneAction: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
 
@@ -56,6 +58,9 @@ public struct BrowserActionHandlers: Sendable {
     openURL:
       @escaping @MainActor @Sendable (BrowserOpenURLActionRequest, ActionContextSnapshot) ->
       BrowserActionResult,
+    openURLAsync:
+      (@MainActor @Sendable (BrowserOpenURLActionRequest, ActionContextSnapshot) async ->
+        BrowserActionResult)? = nil,
     paneActionAvailability:
       @escaping @Sendable (BrowserPaneActionRequest, ActionContextSnapshot) -> ActionAvailability =
       {
@@ -99,6 +104,18 @@ public struct BrowserActionHandlers: Sendable {
             "Browser URL payload is invalid.",
             "invalid_browser_open_url_payload"
           ))
+      }
+    }
+    self.openURLAsync = openURLAsync.map { open -> AsyncActionHandler in
+      { @MainActor @Sendable request, context, _, _ in
+        do {
+          let openRequest = try Self.openURLRequest(from: request)
+          return Self.dispatch(request.id, await open(openRequest, context))
+        } catch {
+          return .failed(
+            Self.failure(
+              request.id, "Browser URL payload is invalid.", "invalid_browser_open_url_payload"))
+        }
       }
     }
     self.paneActionAvailability = { request, context in

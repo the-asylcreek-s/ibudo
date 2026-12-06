@@ -255,6 +255,33 @@ struct BrowserRuntimeStoreSwiftPMTests {
   }
 
   @Test
+  func theFirstPageOfAHandleThatLoadsAnUnreportedPageIsReported() throws {
+    let factory = FakeBrowserWebViewFactory()
+    var committed: [URL] = []
+    let store = BrowserRuntimeStore(
+      webViewFactory: factory,
+      profileDataStoreProvider: BrowserProfileDataStoreProvider(),
+      urlDidCommit: { _, url in committed.append(url) }
+    )
+    let typed = try #require(URL(string: "https://example.com/typed"))
+    let handle = try #require(
+      store.prepareHandle(
+        BrowserRuntimeRequest(
+          paneContentID: PaneContentID("browser-pane"), context: BrowserPaneContext(currentURL: typed))
+      ).handle
+    )
+    handle.forgetReportedURL()
+    let webView = try #require(factory.createdWebViews.first)
+
+    webView.emitMetadata(
+      url: typed, title: "Title", isLoading: false, estimatedProgress: 1,
+      canGoBack: false, canGoForward: false, committed: true,
+      generation: handle.navigationGeneration)
+
+    #expect(committed == [typed])
+  }
+
+  @Test
   func navigationSnapshotAdvancesCoherentlyAndRejectsStaleMetadata() throws {
     let factory = FakeBrowserWebViewFactory()
     let store = BrowserRuntimeStore(

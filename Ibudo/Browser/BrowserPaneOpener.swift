@@ -1,0 +1,131 @@
+import Foundation
+import IbudoCore
+import IbudoServices
+
+/// Opens a browser pane by asking the server for it. The owner Mac and a viewer take the same path:
+/// the server creates the pane, and this Mac waits for it to arrive on the session stream, then
+/// takes focus. Only the Mac that asked focuses. The page itself then loads on this Mac alone.
+@MainActor
+struct BrowserPaneOpener {
+  typealias Sender =
+    @MainActor (WorkspaceTabID, PaneContentID, URL?, BrowserProfileID) async throws -> String
+
+  /// Nil when the session stream is not available.
+  let sender: @MainActor () -> Sender?
+  /// The pane to open next to when the caller names none.
+  let firstPane: @MainActor (WorkspaceTabID) -> PaneContentID?
+  let isPresent: @MainActor (PaneContentID, WorkspaceTabID) -> Bool
+  /// Called at the open. The guard it returns is asked after the pane arrived.
+  let focusGuard: @MainActor (WorkspaceTabID) -> TerminalLinkOpener.FocusGuard
+  let focus: @MainActor (PaneContentID, WorkspaceTabID) -> Void
+  var failed: @MainActor (PaneContentID, String) -> Void = TerminalLinkOpener.logFailure
+  var paneWait: Duration = .seconds(3)
+  var pollInterval: Duration = .milliseconds(20)
+
+  private struct Request {
+    let tabID: WorkspaceTabID
+    let source: PaneContentID
+    let url: URL?
+    let profileID: BrowserProfileID
+    let send: Sender
+    let mayFocus: TerminalLinkOpener.FocusGuard
+  }
+
+  /// Returns when the pane is open. Nil is success; otherwise the reason it was refused.
+  func open(
+    url: URL?, profileID: BrowserProfileID, in tabID: WorkspaceTabID, from source: PaneContentID?
+  ) async -> String? {
+    switch request(url, profileID, tabID, source) {
+    case .failure(let refusal): return refusal.code
+    case .success(let request): return await run(request)
+    }
+  }
+
+  /// For callers that cannot wait: what can be checked at once is returned, and the open goes on in
+  /// the background. A refusal that comes later is logged.
+  func start(
+    url: URL?, profileID: BrowserProfileID, in tabID: WorkspaceTabID, from source: PaneContentID?
+  ) -> String? {
+    switch request(url, profileID, tabID, source) {
+    case .failure(let refusal):
+      return refusal.code
+    case .success(let request):
+      Task { @MainActor in
+        if let reason = await run(request) { failed(request.source, reason) }
+      }
+      return nil
+    }
+  }
+
+  private struct Refusal: Error { let code: String }
+
+  private func request(
+    _ url: URL?, _ profileID: BrowserProfileID, _ tabID: WorkspaceTabID, _ source: PaneContentID?
+  ) -> Result<Request, Refusal> {
+    guard let source = source ?? firstPane(tabID) else {
+      return .failure(Refusal(code: "missing_workspace_tab"))
+    }
+    guard let send = sender() else { return .failure(Refusal(code: "session_unavailable")) }
+    return .success(
+      Request(
+        tabID: tabID, source: source, url: url, profileID: profileID, send: send,
+        mayFocus: focusGuard(tabID)))
+  }
+
+  private func run(_ request: Request) async -> String? {
+    let created: String
+    do {
+      created = try await request.send(request.tabID, request.source, request.url, request.profileID)
+    } catch {
+      return TerminalLinkOpener.reason(error)
+    }
+    let pane = PaneContentID(created)
+    guard
+      await TerminalLinkOpener.waitForPane(
+        pane, in: request.tabID, timeout: paneWait, poll: pollInterval, isPresent: isPresent)
+    else { return "pane_not_received" }
+    if request.mayFocus() { focus(pane, request.tabID) }
+    return nil
+  }
+
+  /// The sender of a stream's command channel.
+  static func sender(for commands: ServerSessionCommands?) -> Sender? {
+    guard let commands else { return nil }
+    return { tabID, source, url, profileID in
+      try await commands.createBrowserPane(
+        tabID: tabID.rawValue, sourcePaneID: source.rawValue, url: url,
+        profileID: profileID.rawValue)
+    }
+  }
+}
+
+extension IbudoRuntime {
+  func browserPaneOpener() -> BrowserPaneOpener {
+    let lookup = TerminalLinkOpener.store(workspaceStore)
+    return BrowserPaneOpener(
+      sender: { [weak self] in BrowserPaneOpener.sender(for: self?.browserSessionCommands) },
+      firstPane: { [weak self] tabID in
+        self.flatMap { FilePreviewOpener.firstPane(in: $0.workspaceStore, tabID) }
+      },
+      isPresent: { paneID, tabID in lookup.record(paneID, tabID) != nil },
+      focusGuard: { [weak self] tabID in self?.terminalLinkFocusGuard(in: tabID) ?? { false } },
+      focus: { [weak self] paneID, tabID in
+        guard let self, let context = actionContext(tabID: tabID) else { return }
+        _ = focusPaneKeyboardOwner(paneID, tabID: tabID, context: context, reason: .paneFocusAction)
+      })
+  }
+}
+
+extension ForwardedWorkspaceGraph {
+  func browserPaneOpener() -> BrowserPaneOpener {
+    let lookup = TerminalLinkOpener.store(workspaceStore)
+    return BrowserPaneOpener(
+      sender: { [weak self] in BrowserPaneOpener.sender(for: self?.sessionWriter.sessionCommands) },
+      firstPane: { [weak self] tabID in
+        self.flatMap { FilePreviewOpener.firstPane(in: $0.workspaceStore, tabID) }
+      },
+      isPresent: { paneID, tabID in lookup.record(paneID, tabID) != nil },
+      focusGuard: { [weak self] tabID in self?.terminalLinkFocusGuard(in: tabID) ?? { false } },
+      focus: { [weak self] paneID, tabID in _ = self?.claimFocus(paneID, in: tabID) })
+  }
+}
