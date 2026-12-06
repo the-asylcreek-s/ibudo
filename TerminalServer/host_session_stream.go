@@ -236,7 +236,14 @@ func (st *sessionStream) dispatch(ctx context.Context, req hostRequest) {
 	switch req.Method {
 	case "session.subscribe":
 		resp = failedResponse(resp, req.ID, "invalid_request", "Already subscribed.", "")
-	// IBD-439 adds: case "session.command".
+	case "session.command":
+		reply, revision, code := st.h.runSessionCommand(ctx, req.Payload)
+		resp.Revision = revision
+		if code != "" {
+			resp = failedResponse(resp, req.ID, code, "Session command: "+code, "")
+		} else {
+			resp.Result, _ = json.Marshal(reply)
+		}
 	default:
 		resp = failedResponse(resp, req.ID, "unsupported_method", "This stream does not support the requested method.", "")
 	}
