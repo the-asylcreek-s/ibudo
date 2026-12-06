@@ -51,7 +51,7 @@ enum StorageTestFixture {
     let temporary = fileManager.temporaryDirectory
     for name in (try? fileManager.contentsOfDirectory(atPath: temporary.path)) ?? []
     where name.hasPrefix(directoryPrefix) {
-      guard let pid = pid_t(name.dropFirst(directoryPrefix.count)),
+      guard let pid = pid_t(name.dropFirst(directoryPrefix.count)), pid > 0,
         kill(pid, 0) != 0, errno == ESRCH
       else { continue }
       try? fileManager.removeItem(at: temporary.appendingPathComponent(name))
@@ -60,13 +60,16 @@ enum StorageTestFixture {
     return temporary.appendingPathComponent("\(directoryPrefix)\(getpid())", isDirectory: true)
   }()
 
-  static func migratedDatabase() throws -> AppDatabase {
+  /// A path for a new database that is removed with the test process.
+  static func temporaryDatabaseURL() throws -> URL {
     try FileManager.default.createDirectory(
       at: databaseDirectory, withIntermediateDirectories: true)
-    let databaseURL = databaseDirectory
-      .appendingPathComponent(UUID().uuidString)
-      .appendingPathExtension("sqlite")
-    let database = try AppDatabase.open(at: databaseURL)
+    let name = UUID().uuidString
+    return databaseDirectory.appendingPathComponent(name).appendingPathExtension("sqlite")
+  }
+
+  static func migratedDatabase() throws -> AppDatabase {
+    let database = try AppDatabase.open(at: temporaryDatabaseURL())
     _ = try MigrationRunner(migrations: [
       .initialSchema, .commandUsageSchema, .activityEventsSchema, .workspaceSessionSchema,
       .sessionResetCleanup,

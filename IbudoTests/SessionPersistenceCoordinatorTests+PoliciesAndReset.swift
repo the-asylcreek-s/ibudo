@@ -135,9 +135,7 @@ extension SessionPersistenceCoordinatorTests {
   }
 
   func testWriteFailureUsesFailureTraceName() throws {
-    let databaseURL = FileManager.default.temporaryDirectory
-      .appendingPathComponent(UUID().uuidString)
-      .appendingPathExtension("sqlite")
+    let databaseURL = try StorageTestFixture.temporaryDatabaseURL()
     let database = try AppDatabase.open(at: databaseURL)
     let traceLines = TraceLineSink()
     let coordinator = SessionPersistenceCoordinator(
