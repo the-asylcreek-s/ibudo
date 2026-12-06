@@ -52,7 +52,11 @@ public struct ServerSessionService: Sendable {
     var layout = try await service.read()
     guard layout.value.resetTerminals.isEmpty else { throw ForwardedLayoutError.ownerResetPending }
     if layout.value.snapshot.isEmpty {
-      layout = try await service.bootstrapIfEmpty()
+      do {
+        layout = try await service.bootstrapIfEmpty()
+      } catch ServerServiceError.remote("owner_reset_pending", _) {
+        throw ForwardedLayoutError.ownerResetPending
+      }
       guard layout.value.resetTerminals.isEmpty else { throw ForwardedLayoutError.ownerResetPending }
     }
     return (service, layout)

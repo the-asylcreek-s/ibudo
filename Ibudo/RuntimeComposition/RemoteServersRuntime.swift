@@ -687,7 +687,8 @@ final class RemoteServersRuntime {
   }
 
   private func load(
-    _ row: RemoteServerRow, at endpoint: Endpoint, recoveringWriteFailure: Bool = false
+    _ row: RemoteServerRow, at endpoint: Endpoint, recoveringWriteFailure: Bool = false,
+    resetWaits: Int = 10
   ) {
     guard !isQuitting, let config = graphConfiguration else { return }
     var entry = entries[row.id] ?? Entry()
@@ -771,6 +772,15 @@ final class RemoteServersRuntime {
           do { try await Task.sleep(for: .seconds(1)) } catch { return }
           guard !Task.isCancelled, entries[row.id]?.generation == generation else { return }
           load(row, at: endpoint, recoveringWriteFailure: true)
+          return
+        }
+        if resetWaits > 0, case ServerSessionService.ForwardedLayoutError.ownerResetPending = error {
+          // A running owner finishes its reset within moments. One that is not running never does.
+          do { try await Task.sleep(for: .seconds(1)) } catch { return }
+          guard !Task.isCancelled, entries[row.id]?.generation == generation else { return }
+          load(
+            row, at: endpoint, recoveringWriteFailure: recoveringWriteFailure,
+            resetWaits: resetWaits - 1)
           return
         }
         if pendingDisplayedServerID == row.installationID {
