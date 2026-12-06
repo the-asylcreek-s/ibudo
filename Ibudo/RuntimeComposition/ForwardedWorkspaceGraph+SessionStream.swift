@@ -64,7 +64,19 @@ extension ForwardedWorkspaceGraph {
           focusSelectedPane(realizeFocus: isDisplayed)
         }
         return outcome
-      })
+      },
+      reveal: { [weak self] in self?.revealToolPreview($0) })
+  }
+
+  /// A tool opened `reveal.paneID` next to the pane the user is typing in. A keyboard anywhere else
+  /// stays where it is.
+  private func revealToolPreview(_ reveal: ServerSessionEvent.Reveal) {
+    let preview = PaneContentID(reveal.paneID)
+    guard isDisplayed, let tab = workspaceStore.selectedTabStore.selectedTab,
+      paneHasKeyboardFocus(PaneContentID(reveal.sourcePaneID), in: tab.id),
+      tab.paneContents.contains(where: { $0.id == preview })
+    else { return }
+    _ = claimFocus(preview, in: tab.id)
   }
 
   private func didChangePanes(removed: [SessionPane], inserted: [SessionPane]) {

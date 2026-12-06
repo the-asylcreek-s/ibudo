@@ -63,6 +63,21 @@ enum StreamFixtures {
     return pane
   }
 
+  @MainActor
+  @discardableResult
+  static func preview(
+    _ peer: WorkspaceStore, path: String = "/repo/a.txt", tab: WorkspaceTabID = "tab-a"
+  ) throws -> PaneContentID {
+    guard
+      case .created(let pane) = peer.selectedTabStore.createOrFocusLocalFilePreviewPane(
+        location: try LocalFileLocation(path: path), in: tab)
+    else {
+      XCTFail("Could not add a peer preview")
+      throw CancellationError()
+    }
+    return pane
+  }
+
   static func snapshot(
     identity: ServerIdentity, rows: SessionRowSnapshot, sequence: UInt64, revision: String,
     cause: String = "subscribe", lineage: ServerSessionService.Lineage = lineage,
@@ -77,7 +92,8 @@ enum StreamFixtures {
 
   /// The rows that differ between two snapshots, as one server batch.
   static func batch(
-    _ sequence: UInt64, _ revision: String, from old: SessionRowSnapshot, to new: SessionRowSnapshot
+    _ sequence: UInt64, _ revision: String, from old: SessionRowSnapshot, to new: SessionRowSnapshot,
+    reveal: ServerSessionEvent.Reveal? = nil
   ) -> ServerSessionEvent.Batch {
     let stamp = Date.distantPast
     func changed<Row: Equatable>(_ new: [Row], _ old: [Row], _ stamped: (Row) -> Row) -> [Row] {
@@ -102,12 +118,13 @@ enum StreamFixtures {
         Delete(table: .workspaceTabs, id: $0)
       } + gone(old.paneTabs, new.paneTabs, { $0.id }).map { Delete(table: .paneTabs, id: $0) }
     return ServerSessionEvent.Batch(
-      sequence: sequence, sessionRevision: revision, upserts: upserts, deletes: deletes)
+      sequence: sequence, sessionRevision: revision, upserts: upserts, deletes: deletes,
+      reveal: reveal)
   }
 }
 
 @MainActor
-private final class StreamHarness {
+final class StreamHarness {
   enum Mode {
     case owner
     case viewer
@@ -244,9 +261,10 @@ private final class StreamHarness {
 
   /// The rows that differ between two snapshots, as one server batch.
   func batch(
-    _ sequence: UInt64, _ revision: String, from old: SessionRowSnapshot, to new: SessionRowSnapshot
+    _ sequence: UInt64, _ revision: String, from old: SessionRowSnapshot, to new: SessionRowSnapshot,
+    reveal: ServerSessionEvent.Reveal? = nil
   ) -> ServerSessionEvent.Batch {
-    StreamFixtures.batch(sequence, revision, from: old, to: new)
+    StreamFixtures.batch(sequence, revision, from: old, to: new, reveal: reveal)
   }
 
   /// One local edit saved through `replace`, answered with `revision`.

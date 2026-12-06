@@ -313,8 +313,8 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(usedOwner, .server(owner.identity.serverID))
   }
 
-  func testOwnerSSHClaimRestoresPreviewAndAcceptsViewerComment() async throws {
-    let (owner, ssh, resource) = try nestedToolOwner(
+  func testOwnerSSHPreviewRestoresAndAcceptsViewerComment() async throws {
+    let (owner, ssh, _) = try nestedToolOwner(
       reportsCWD: true, otherSplit: true, snippetTitle: "SSH fixture")
     let client = ServerServiceClient(transport: owner)
     let session = ServerSessionService(client: client, identity: owner.identity)
@@ -349,30 +349,32 @@ extension ForwardedFilesOwnershipTests {
     let root = "/nvim/project"
     let path = root + "/notes.txt"
     await ssh.allowCapturedFileReads(root: root)
-    await owner.publishToolOpen(
-      tabID: tabID.rawValue, paneID: "nested-pane", path: path, root: root,
-      ssh: (resource, OwnerPaneService.helperID))
-    let claim = Task {
-      await ownerRuntime.observeToolOpens(
-        in: .init(graphID: ownerRuntime.localGraphID, tabID: tabID), isShowing: { true })
+    let ownerContext = try XCTUnwrap(ownerRuntime.actionContext(tabID: tabID))
+    let source = try XCTUnwrap(
+      ownerRuntime.workspaceTabStore.selectedTab?.paneContents.first { $0.id == "nested-pane" })
+    let previewLocation = try RemoteFileLocation(
+      sourcePaneContentID: "nested-pane",
+      launchIdentity: try XCTUnwrap(source.sshTerminalContext?.launchIdentity), rootPath: root,
+      path: path)
+    let result = ToolOpenRuntime.$sourcePaneID.withValue("nested-pane") {
+      ownerRuntime.openToolSSHPreview?(previewLocation, nil, ownerContext)
     }
-    defer { claim.cancel() }
-    let reply = try await openReply(from: owner)
-    XCTAssertEqual(reply, ["id": "request", "claimToken": "claim"])
+    XCTAssertEqual(result, .succeeded)
+    let wrote = await ownerRuntime.sessionPersistenceCoordinator?.writeNowAndWait(reason: "test_preview")
+    XCTAssertEqual(wrote, true)
     let writes = await owner.session.submissions
     let saved = try XCTUnwrap(writes.compactMap(\.snapshot).first {
       $0.paneTabs.contains { $0.kind == "filePreview" }
     })
     let ownerPreview = try XCTUnwrap(
       ownerRuntime.workspaceTabStore.selectedTab?.paneContents.first { $0.filePreviewContext?.location.path == path })
-    let ownerContext = try XCTUnwrap(ownerRuntime.actionContext(tabID: tabID))
     _ = ownerRuntime.focusPaneKeyboardOwner(
       "other-terminal", tabID: tabID, context: ownerContext, reason: .paneFocusAction)
     XCTAssertEqual(ownerRuntime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, "other-terminal")
     await ownerRuntime.reconcileFilePreviewRuntimes()
     _ = await ownerRuntime.filePreviewRuntimeStore.refresh(paneID: ownerPreview.id)
     guard case .text(let content) = ownerRuntime.filePreviewRuntimeStore.model(for: ownerPreview.id)?.content else {
-      return XCTFail("The owner could not read its claimed preview")
+      return XCTFail("The owner could not read its preview")
     }
     XCTAssertEqual(content.text, "owner preview")
     try await writer.finishSaving()

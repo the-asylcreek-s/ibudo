@@ -543,28 +543,18 @@ final class ForwardedFilesRuntime {
       paneID = existing.id
     } else if let surface = graph.surfaceRegistry.surface(for: tabID) {
       guard let pane = store.reserveLocalFilePreviewPaneContent(context: previewContext, in: tabID),
-        case .succeeded = surface.performAppendPaneContent(
-          pane, inSplitContaining: ToolOpenRuntime.sourcePaneID)
+        case .succeeded = surface.performAppendPaneContent(pane)
       else { return .unavailable(Self.unavailable) }
       paneID = pane.id
     } else {
       guard
         case .created(let id) = store.createOrFocusLocalFilePreviewPane(
-          context: previewContext, in: tabID, inSplitContaining: ToolOpenRuntime.sourcePaneID)
+          context: previewContext, in: tabID)
       else { return .unavailable(Self.unavailable) }
       paneID = id
     }
     if let line { previews.requestReveal(line: line, in: paneID) }
-    if ToolOpenRuntime.defersForwardedPreviewFocus {
-      if store.selectedTab?.focusState.selectedPaneContentID != paneID {
-        _ = store.selectPaneContent(paneID, in: tabID)
-        if let updated = store.selectedTab {
-          graph.surfaceRegistry.surface(for: tabID)?.installRestoredTab(updated)
-        }
-      }
-    } else {
-      _ = graph.claimFocus(paneID, in: tabID)
-    }
+    _ = graph.claimFocus(paneID, in: tabID)
     return .succeeded
   }
 

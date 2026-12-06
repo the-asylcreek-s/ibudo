@@ -700,7 +700,6 @@ targets:
           - DeferredLocalPaneCloseTests.swift
           - ForwardedFilesOwnershipTests.swift
           - ForwardedFilesOwnerFixture.swift
-          - ToolOpenRuntimeTests.swift
           - TerminalLinkOpenTests.swift
           - ForwardedFilesOwnershipTests+Tools.swift
           - ForwardedFilesOwnershipTests+Download.swift
@@ -747,6 +746,7 @@ targets:
           - ServerSessionPersistenceTests.swift
           - ForwardedSessionPersistenceTests.swift
           - SessionStreamObserverTests.swift
+          - SessionStreamObserverRevealTests.swift
           - SessionPersistenceCoordinatorTests+PoliciesAndReset.swift
           - SessionPersistenceSQLiteInspectionTests.swift
           - SessionRestoreSQLiteInspectionTests.swift
@@ -1097,6 +1097,7 @@ targets:
       - IbudoTests/ServerSessionPersistenceTests.swift
       - IbudoTests/ForwardedSessionPersistenceTests.swift
       - IbudoTests/SessionStreamObserverTests.swift
+      - IbudoTests/SessionStreamObserverRevealTests.swift
       - IbudoTests/SessionPersistenceCoordinatorTests+PoliciesAndReset.swift
       - IbudoTests/IbudoAppDispatchSupportSessionPersistenceTests.swift
       - IbudoTests/SSH09RuntimeIntegrationTests.swift
@@ -1128,7 +1129,6 @@ targets:
       - IbudoTests/DeferredLocalPaneCloseTests.swift
       - IbudoTests/ForwardedFilesOwnershipTests.swift
       - IbudoTests/ForwardedFilesOwnerFixture.swift
-      - IbudoTests/ToolOpenRuntimeTests.swift
       - IbudoTests/TerminalLinkOpenTests.swift
       - IbudoTests/ForwardedFilesOwnershipTests+Tools.swift
       - IbudoTests/ForwardedFilesOwnershipTests+Download.swift

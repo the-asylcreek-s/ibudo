@@ -22,6 +22,30 @@ public enum ServerSessionEvent: Sendable {
     public let sessionRevision: String
     public let upserts: ServerSessionSnapshot
     public let deletes: [Delete]
+    /// Set by the server when a tool opens a pane: a device whose keyboard is on `sourcePaneID`
+    /// brings `paneID` forward. A batch with a reveal can carry no rows.
+    public let reveal: Reveal?
+
+    public init(
+      sequence: UInt64, sessionRevision: String, upserts: ServerSessionSnapshot,
+      deletes: [Delete], reveal: Reveal? = nil
+    ) {
+      self.sequence = sequence
+      self.sessionRevision = sessionRevision
+      self.upserts = upserts
+      self.deletes = deletes
+      self.reveal = reveal
+    }
+  }
+
+  public struct Reveal: Decodable, Equatable, Sendable {
+    public let paneID: String
+    public let sourcePaneID: String
+
+    public init(paneID: String, sourcePaneID: String) {
+      self.paneID = paneID
+      self.sourcePaneID = sourcePaneID
+    }
   }
 
   public struct Delete: Decodable, Sendable {
@@ -96,7 +120,7 @@ extension ServerSessionStream {
           .batch(
             ServerSessionEvent.Batch(
               sequence: frame.sequence, sessionRevision: frame.sessionRevision,
-              upserts: frame.upserts.rows, deletes: frame.deletes ?? [])))
+              upserts: frame.upserts.rows, deletes: frame.deletes ?? [], reveal: frame.reveal)))
       case "session.metadata":
         let frame = try decoder.decode(MetadataFrame.self, from: line)
         return .event(.metadata(frame.terminalMetadata ?? [:]))
@@ -123,6 +147,7 @@ extension ServerSessionStream {
     let sessionRevision: String
     let upserts: Rows
     let deletes: [ServerSessionEvent.Delete]?
+    let reveal: ServerSessionEvent.Reveal?
   }
 
   private struct MetadataFrame: Decodable {

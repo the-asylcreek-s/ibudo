@@ -54,8 +54,6 @@ final class IbudoRuntime {
   /// Bumped when a managed SSH pane's remote tools change; views that offer them read it.
   let remoteToolRevision = ObservedRevision()
   var localControlSocketPath: String?
-  var localToolOpenService: ServerToolOpenService?
-  var openToolLocalPreview: FilePreviewActionHandlers?
   var openToolSSHPreview: (@MainActor (RemoteFileLocation, Int?, ActionContextSnapshot) -> FilePreviewActionResult)?
   let localGraphID = UUID()
   var composerCommentObserver: ComposerCommentObserver?
