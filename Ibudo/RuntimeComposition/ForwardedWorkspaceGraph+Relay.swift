@@ -11,7 +11,7 @@ extension ForwardedWorkspaceGraph {
     guard !retired, let relay, handshake.info.methods.contains("relay.open"),
       let target = RelayTarget(url: url), let port = try? relay.localPort(for: target)
     else { return nil }
-    return url.replacingPort(port)
+    return url.relayed(toLocalPort: port)
   }
 
   /// The URL as the owner knows it: a spare local port goes back to the owner's port.
