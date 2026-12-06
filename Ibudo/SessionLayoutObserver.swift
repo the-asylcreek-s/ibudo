@@ -207,9 +207,7 @@ extension IbudoRuntime {
 
   private func didChangePanes(removed: [SessionPane], inserted: [SessionPane]) {
     for pane in removed {
-      if pane.content.kind == .sshTerminal {
-        activeLoopbackRelay?.closeSSHPane(pane.content.id.rawValue)
-      }
+      activeLoopbackRelay?.closeListeners(forRemoved: pane.content, in: workspaceStore)
       removeTerminalContextProviders(for: pane.content.id)
       releaseBrowserRuntime(for: pane.content.id)
       releaseDiffRuntime(for: pane.content.id)

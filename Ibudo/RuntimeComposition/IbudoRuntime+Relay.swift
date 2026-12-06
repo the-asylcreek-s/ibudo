@@ -1,5 +1,6 @@
 import Foundation
 import IbudoCore
+import IbudoPaneRuntime
 import IbudoTerminalRuntime
 
 /// Reaches an SSH pane host's loopback ports from the owner Mac. Plain loopback URLs on the owner
@@ -38,5 +39,20 @@ extension IbudoRuntime {
         .first(where: { $0.id == paneID })?.kind == .sshTerminal
     else { return nil }
     return relayedURL(url, sshPaneID: paneID)?.absoluteString
+  }
+}
+
+extension LoopbackRelay {
+  /// Closes the listeners a removed pane leaves behind. A browser pane that outlives its SSH pane
+  /// opens that pane's listener again when it navigates, so its own removal closes it too.
+  @MainActor
+  func closeListeners(forRemoved pane: PaneContentRecord, in store: WorkspaceStore) {
+    if pane.kind == .sshTerminal {
+      closeSSHPane(pane.id.rawValue)
+    } else if let sshPane = pane.browserContext?.sshPaneID,
+      store.workspace(containingPaneContentID: sshPane) == nil
+    {
+      closeSSHPane(sshPane.rawValue)
+    }
   }
 }

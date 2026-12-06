@@ -83,9 +83,7 @@ extension ForwardedWorkspaceGraph {
 
   private func didChangePanes(removed: [SessionPane], inserted: [SessionPane]) {
     for pane in removed {
-      if pane.content.kind == .sshTerminal {
-        relay?.closeSSHPane(pane.content.id.rawValue)
-      }
+      relay?.closeListeners(forRemoved: pane.content, in: workspaceStore)
       browserCoordinator.releaseRuntime(for: pane.content.id)
       git?.releaseDiffRuntime(for: pane.content.id)
     }
