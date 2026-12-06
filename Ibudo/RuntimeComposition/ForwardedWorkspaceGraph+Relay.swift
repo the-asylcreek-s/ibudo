@@ -8,6 +8,7 @@ extension ForwardedWorkspaceGraph {
   /// The URL to use on this Mac, or nil when the owner cannot relay it: not a loopback URL,
   /// an old server, a retired graph or a listener that could not be created.
   func relayedURL(_ url: URL, sshPaneID: PaneContentID? = nil) -> URL? {
+    let url = ownerURL(url)
     guard !retired, let relay, handshake.info.methods.contains("relay.open"),
       let target = RelayTarget(url: url, sshPaneID: sshPaneID?.rawValue),
       let port = try? relay.localPort(for: target)

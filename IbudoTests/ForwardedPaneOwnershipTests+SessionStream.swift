@@ -52,6 +52,10 @@ final class ViewerStream {
     try await eventually { self.mirrorSequence == 1 }
   }
 
+  func send(_ event: ServerSessionEvent) {
+    sources.continuations[0].yield(event)
+  }
+
   /// Sends what the peer changed since the last send and waits until the graph applied it.
   func sendPeerChange(
     reveal: ServerSessionEvent.Reveal? = nil,
@@ -86,6 +90,41 @@ extension ForwardedPaneOwnershipTests {
       rows: rows)
     try await stream.start()
     return stream
+  }
+
+  func testViewerNewTabLeavesTheComposerFocusedAfterTheUserMoves() async throws {
+    let stream = try await startViewerStream()
+    defer { stream.graph.retire() }
+    let graph = stream.graph
+    let channel = RecordingCommandChannel.attach(
+      to: try XCTUnwrap(graph.sessionWriter.sessionCommands))
+    let peerTabs = stream.peer.selectedTabStore
+    guard case .created(let createdTab) = peerTabs.createTab(select: false),
+      let createdPane = peerTabs.tabs.last?.paneContents.first?.id
+    else { return XCTFail("The peer made no tab") }
+    channel.created = ["tabID": createdTab.rawValue, "paneID": createdPane.rawValue, "slotID": "slot"]
+    let request = ActionRequest(id: "workspace_tab.create")
+
+    let creating = Task { @MainActor in try await graph.dispatchAsync(request) }
+    try await eventually { channel.sent.count == 1 }
+    let otherTab: WorkspaceTabID = "tab-b"
+    let selection = graph.dispatch(
+      ActionRequest(
+        id: "workspace_tab.select", payload: ["workspace_tab_id": .string(otherTab.rawValue)]))
+    guard case .succeeded = selection else { return XCTFail("\(selection)") }
+    graph.claimComposerFocus(in: otherTab)
+    XCTAssertTrue(graph.actionContext().composerFocused)
+    let focusRevision = graph.focusRevision
+
+    try await stream.sendPeerChange()
+    let result = try await creating.value
+
+    XCTAssertEqual(
+      result,
+      SessionCreateWiringTests.receipt(request.id, tab: createdTab.rawValue, pane: createdPane.rawValue))
+    XCTAssertEqual(graph.workspaceStore.selectedTabStore.selectedTabID, otherTab)
+    XCTAssertEqual(graph.focusRevision, focusRevision)
+    XCTAssertTrue(graph.actionContext().composerFocused)
   }
 
   func testPeerPaneIsPreparedOnceAndDoesNotMoveFocus() async throws {

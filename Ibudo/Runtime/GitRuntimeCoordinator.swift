@@ -226,7 +226,7 @@ final class GitRuntimeCoordinator {
   #endif
 
   /// Starts the open and returns once it is sent: the callers that use this have no use for the
-  /// answer, and the keyboard does not move from them. A refusal goes to the activity log.
+  /// answer, and the keyboard does not move from them. Reports a late refusal.
   func openDiffPaneFromFocusedContext(
     actionContext: ActionContextSnapshot,
     selectedFile: String?,
@@ -240,6 +240,7 @@ final class GitRuntimeCoordinator {
         open.context, in: open.tabID, sourcePaneID: actionContext.selectedPane?.id,
         mayFocus: mayFocus)
       guard case .refused(let code) = outcome else { return }
+      GestureFailurePresenter.report(code)
       recordDiffPaneCaptureUnavailable(
         actionContext: actionContext, resolvedContext: open.resolvedContext,
         unavailable: DiffPaneOpener.unavailable(code: code))
@@ -327,7 +328,7 @@ final class GitRuntimeCoordinator {
       return .succeeded
     case .refused("stash_not_found"):
       await requestCapturedSliceRefresh(.stash, repositoryID: context.repositoryID)
-      return capturedSourceStale()
+      return capturedSourceStale(code: "stash_not_found")
     case .refused(let code):
       return .unavailable(DiffPaneOpener.unavailable(code: code))
     }
@@ -428,11 +429,11 @@ final class GitRuntimeCoordinator {
     }
   }
 
-  private func capturedSourceStale() -> GitActionResult {
+  private func capturedSourceStale(code: String = "git_captured_source_stale") -> GitActionResult {
     .unavailable(
       ActionUnavailable(
         reason: "The selected Git item is no longer current. Refresh and use the current row.",
-        diagnosticCode: "git_captured_source_stale"
+        diagnosticCode: code
       )
     )
   }

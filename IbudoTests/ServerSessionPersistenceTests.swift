@@ -225,9 +225,7 @@ final class ServerSessionPersistenceTests: XCTestCase {
     let afterSelection = await transport.submissions
     XCTAssertEqual(afterSelection.map(\.method), ["read", "reset"])
 
-    assertDispatch(ActionRequest(id: "pane.rename", payload: [
-      "workspace_tab_id": .string("tab-a"), "pane_id": .string("pane-b"), "title": .string("New"),
-    ]), to: runtime)
+    XCTAssertTrue(writer.enqueue(try SessionRestoreFixture.settingPaneTitle("New", paneID: "pane-b", in: legacy)) { _ in })
     try await writer.finishSaving()
     let afterRename = await transport.submissions
     XCTAssertEqual(afterRename.map(\.method), ["read", "reset", "replace"])
@@ -350,9 +348,8 @@ final class ServerSessionPersistenceTests: XCTestCase {
     XCTAssertEqual(
       reopened.workspaces.first?.tabs.first?.focusState.selectedPaneContentID, "pane-b")
 
-    assertDispatch(ActionRequest(id: "pane.rename", payload: [
-      "workspace_tab_id": .string("tab-a"), "pane_id": .string("pane-b"), "title": .string("Renamed"),
-    ]), to: runtime)
+    _ = runtime.workspaceStore.renameWorkspace("feature", name: "Renamed")
+    runtime.sessionPersistenceCoordinator?.scheduleWrite(reason: "test_shared_edit")
     try await writer.finishSaving()
     let afterRename = await transport.submissions
     XCTAssertEqual(afterRename.map(\.method), ["replace"])

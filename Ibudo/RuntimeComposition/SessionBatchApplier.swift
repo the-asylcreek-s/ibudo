@@ -217,7 +217,6 @@ final class SessionBatchApplier {
     guard let snapshot = before.tabRows(tabID)?.snapshot else { return SessionSavedValues() }
     return SessionSavedValues(
       terminalDirectories: SessionViewStateRows.terminalDirectories(in: snapshot),
-      paneTitles: SessionViewStateRows.paneTitles(in: snapshot),
       tabTitle: SessionViewStateRows.workspaceTabTitles(in: snapshot)[WorkspaceTabID(tabID)])
   }
 }

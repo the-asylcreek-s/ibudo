@@ -151,7 +151,6 @@ extension IbudoRuntime {
           rows, in: workspaceStore, projection: projection, terminalRegistry: terminalRuntimeRegistry,
           defaultTerminalCWD: defaultTerminalCWD, isGraphActive: remoteServers.activeGraph == nil,
           savedTerminalDirectories: sessionPersistenceCoordinator?.savedTerminalDirectories ?? [:],
-          savedPaneTitles: sessionPersistenceCoordinator?.savedPaneTitles ?? [:],
           savedWorkspaceTabTitles: sessionPersistenceCoordinator?.savedWorkspaceTabTitles ?? [:])
         didChangePanes(removed: installed.removedPanes, inserted: installed.insertedPanes)
         terminalRuntimeBootstrap.managedSSHRuntime?.rowsChanged()
@@ -207,6 +206,9 @@ extension IbudoRuntime {
 
   private func didChangePanes(removed: [SessionPane], inserted: [SessionPane]) {
     for pane in removed {
+      if pane.content.kind == .sshTerminal {
+        activeLoopbackRelay?.closeSSHPane(pane.content.id.rawValue)
+      }
       removeTerminalContextProviders(for: pane.content.id)
       releaseBrowserRuntime(for: pane.content.id)
       releaseDiffRuntime(for: pane.content.id)

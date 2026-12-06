@@ -28,7 +28,7 @@ struct BrowserSharedURLWriter {
       } catch {
         // The URL stays out of the log: it can carry tokens.
         Self.logger.notice(
-          "browser.set_url_failed pane=\(paneID.rawValue.prefix(8), privacy: .public) reason=\(TerminalLinkOpener.reason(error), privacy: .public)"
+          "browser.set_url_failed code=\(TerminalLinkOpener.reason(error), privacy: .public)"
         )
       }
     }

@@ -5,16 +5,13 @@ import IbudoCore
 /// device's own edits: a live value that differs from the saved one is the device's.
 public struct SessionSavedValues: Equatable, Sendable {
   public var terminalDirectories: [PaneContentID: String]
-  public var paneTitles: [PaneContentID: String]
   public var tabTitle: String?
 
   public init(
     terminalDirectories: [PaneContentID: String] = [:],
-    paneTitles: [PaneContentID: String] = [:],
     tabTitle: String? = nil
   ) {
     self.terminalDirectories = terminalDirectories
-    self.paneTitles = paneTitles
     self.tabTitle = tabTitle
   }
 }
@@ -63,7 +60,7 @@ extension WorkspaceTabStore {
   ) -> WorkspaceTabRecord {
     var tab = preservingPresentation(
       of: previous, in: record, savedTerminalDirectories: saved.terminalDirectories,
-      savedPaneTitles: saved.paneTitles, savedWorkspaceTabTitle: saved.tabTitle)
+      savedWorkspaceTabTitle: saved.tabTitle)
     let leafSlotIDs = Set(tab.layoutState.root.leafSlotIDs)
     tab.layoutState.lastGeometrySnapshot = previous.layoutState.lastGeometrySnapshot.map {
       LayoutGeometrySnapshot(

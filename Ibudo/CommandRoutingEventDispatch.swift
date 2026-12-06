@@ -481,7 +481,8 @@ extension CommandRoutingLaunchBootstrap {
           context: context,
           runtime: runtime,
           source: source,
-          tracing: tracing
+          tracing: tracing,
+          reportsRemoteRefusal: reportsRemoteRefusal && target?.isLocal == false
         )
       }
       if !SSHSecretInsertionActionID.contains(request.id) {
@@ -504,7 +505,8 @@ extension CommandRoutingLaunchBootstrap {
           runtime: runtime,
           source: source,
           confirmation: .confirmed(prompt.id),
-          tracing: tracing
+          tracing: tracing,
+          reportsRemoteRefusal: reportsRemoteRefusal && target?.isLocal == false
         )
       }
       if !SSHSecretInsertionActionID.contains(request.id) {

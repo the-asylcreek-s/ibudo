@@ -430,7 +430,7 @@ extension PaneActionHandlers {
     return store.selectedTab
   }
 
-  private static func targetPaneID(
+  static func targetPaneID(
     request: ActionRequest,
     context: ActionContextSnapshot,
     store: WorkspaceTabStore,

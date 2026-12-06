@@ -20,7 +20,6 @@ extension ForwardedWorkspaceGraph {
           rows, in: workspaceStore, projection: projection, terminalRegistry: terminalRuntimeRegistry,
           defaultTerminalCWD: handshake.info.home, isGraphActive: isDisplayed,
           savedTerminalDirectories: sessionPersistenceCoordinator.savedTerminalDirectories,
-          savedPaneTitles: sessionPersistenceCoordinator.savedPaneTitles,
           savedWorkspaceTabTitles: sessionPersistenceCoordinator.savedWorkspaceTabTitles)
         didChangePanes(removed: installed.removedPanes, inserted: installed.insertedPanes)
         terminalBootstrap.managedSSHRuntime?.rowsChanged()
@@ -83,6 +82,9 @@ extension ForwardedWorkspaceGraph {
 
   private func didChangePanes(removed: [SessionPane], inserted: [SessionPane]) {
     for pane in removed {
+      if pane.content.kind == .sshTerminal {
+        relay?.closeSSHPane(pane.content.id.rawValue)
+      }
       browserCoordinator.releaseRuntime(for: pane.content.id)
       git?.releaseDiffRuntime(for: pane.content.id)
     }

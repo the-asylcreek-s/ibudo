@@ -35,7 +35,18 @@ public final class ServerSessionCommands: Sendable {
 
   private let state = OSAllocatedUnfairLock(initialState: State())
 
-  init() {}
+  private let now: @Sendable () -> ContinuousClock.Instant
+  private let waitForAttachmentPoll: @Sendable (Duration) async throws -> Void
+
+  init(
+    now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
+    waitForAttachmentPoll: @escaping @Sendable (Duration) async throws -> Void = {
+      try await Task.sleep(for: $0)
+    }
+  ) {
+    self.now = now
+    self.waitForAttachmentPoll = waitForAttachmentPoll
+  }
 
   func attach(
     _ connection: any ServerSessionConnection, routes: ServiceRoutes, identity: ServerIdentity
@@ -74,13 +85,18 @@ public final class ServerSessionCommands: Sendable {
     _ operation: String, arguments: Arguments, commandID: String = UUID().uuidString,
     timeout: Duration = .seconds(15)
   ) async throws -> SessionCommandReply {
-    let deadline = ContinuousClock.now + timeout + Self.reconnectGrace
+    let (attached, closed) = state.withLock { ($0.attachment != nil, $0.closed) }
+    if closed { throw ServerServiceError.disconnected }
+    let started = now()
+    let deadline = started + timeout + Self.reconnectGrace
+    let firstDeadline = attached ? deadline : min(deadline, started + Self.reconnectGrace)
     var sentOn: Attachment?
     for attempt in 0..<2 {
-      let attachment = try await attachment(after: sentOn?.generation, until: deadline)
+      let attachment = try await attachment(
+        after: sentOn?.generation, until: attempt == 0 ? firstDeadline : deadline)
       if let sentOn, sentOn.identity != attachment.identity { throw ServerServiceError.staleIdentity }
       sentOn = attachment
-      let remaining = min(timeout, deadline - .now)
+      let remaining = min(timeout, deadline - now())
       do {
         let line = try await send(
           operation, arguments: arguments, commandID: commandID, on: attachment, timeout: remaining)
@@ -100,9 +116,10 @@ public final class ServerSessionCommands: Sendable {
       try Task.checkCancellation()
       let (current, closed) = state.withLock { ($0.attachment, $0.closed) }
       if closed { throw ServerServiceError.disconnected }
+      let remaining = deadline - now()
+      if remaining <= .zero { throw ServerServiceError.timeout }
       if let current, current.generation > (generation ?? 0) { return current }
-      if ContinuousClock.now >= deadline { throw ServerServiceError.timeout }
-      try await Task.sleep(for: Self.attachmentPoll)
+      try await waitForAttachmentPoll(min(Self.attachmentPoll, remaining))
     }
   }
 

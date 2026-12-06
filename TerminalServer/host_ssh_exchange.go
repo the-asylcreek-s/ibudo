@@ -93,7 +93,7 @@ func (h *hostServices) executeSSHExchange(ctx context.Context, method string, pa
 			return invalid(fieldProblem("size", fmt.Sprintf("exceeds the %d-byte limit", sshExchangeRequestLimit)))
 		}
 		if !sshExchangeMethod(request.Method) {
-			return invalid(exchangeMethodProblem(request.Method, "use the full method name, such as \"ssh.connect\""))
+			return invalid(exchangeMethodProblem(request.Method, "use the full method name, such as \"ssh.close\""))
 		}
 		if request.Method == "github.mutation.begin" {
 			if h.githubMutator() == nil {
@@ -222,7 +222,7 @@ func sshExchangeMethod(method string) bool {
 	switch method {
 	case "ssh.paste.create", "ssh.paste.cleanup", "ssh.paste.release", "github.mutation.begin":
 		return true
-	case "ssh.tools.action", "ssh.copy.begin", "ssh.upload.home", "ssh.upload.begin", "ssh.files.request", "ssh.connect", "ssh.disconnect", "ssh.close", "ssh.import.preview", "ssh.import.commit", "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.create", "ssh.profiles.update", "ssh.profiles.favorite", "ssh.profiles.duplicate", "ssh.profiles.delete", "ssh.profiles.recovery", "ssh.profiles.invalidDeletionToken", "ssh.profiles.recover", "ssh.profiles.deleteInvalid":
+	case "ssh.tools.action", "ssh.copy.begin", "ssh.upload.home", "ssh.upload.begin", "ssh.files.request", "ssh.disconnect", "ssh.close", "ssh.import.preview", "ssh.import.commit", "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.create", "ssh.profiles.update", "ssh.profiles.favorite", "ssh.profiles.duplicate", "ssh.profiles.delete", "ssh.profiles.recovery", "ssh.profiles.invalidDeletionToken", "ssh.profiles.recover", "ssh.profiles.deleteInvalid":
 		return true
 	default:
 		return false
@@ -272,8 +272,6 @@ func (h *hostServices) runSSHExchange(parent context.Context, entry *sshExchange
 					result, code = h.beginSSHUpload(entry.input)
 				} else if entry.method == "ssh.files.request" {
 					result, code = h.executeSSHFiles(ctx, entry.input)
-				} else if entry.method == "ssh.connect" {
-					result, code = h.connectSSH(ctx, entry.input, entry.id)
 				} else if entry.method == "ssh.disconnect" || entry.method == "ssh.close" {
 					result, code = h.executeSSHConnections(ctx, entry.method, entry.input)
 				} else if entry.method == "ssh.import.preview" || entry.method == "ssh.import.commit" {
@@ -296,7 +294,7 @@ func (h *hostServices) runSSHExchange(parent context.Context, entry *sshExchange
 		h.trace.serviceFailure(hostRequest{ID: entry.id, Method: entry.method}, code, time.Since(started))
 	}
 	revision := entry.receipt.Revision
-	if (sshCredentialExchangeMethod(entry.method) && entry.method != "ssh.credentials.profile") || sshProfileMethodMutates(entry.method) || entry.method == "ssh.import.commit" || entry.method == "ssh.connect" || entry.method == "ssh.disconnect" || entry.method == "ssh.close" {
+	if (sshCredentialExchangeMethod(entry.method) && entry.method != "ssh.credentials.profile") || sshProfileMethodMutates(entry.method) || entry.method == "ssh.import.commit" || entry.method == "ssh.disconnect" || entry.method == "ssh.close" {
 		revision = h.currentRevision()
 	}
 	x := h.sshExchanges

@@ -50,7 +50,7 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertFalse(surface.controller.isSplitZoomed)
   }
 
-  func testPaneRenameUsesContextWorkspaceWhenItIsNotSelected() throws {
+  func testPaneRenameUsesContextWorkspaceWhenItIsNotSelected() async throws {
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: Self.migratedDatabase(),
@@ -61,7 +61,7 @@ extension RuntimeLaunchBootstrapTests {
     )
     let baseStore = runtime.selectedWorkspaceTabStore
     _ = runtime.workspaceStore.createWorkspace(name: "Feature")
-    let selectedStore = runtime.selectedWorkspaceTabStore
+    let channel = recordPaneTitleCommands(on: runtime)
     let baseContext = baseStore.actionContext(
       tabID: "tab-1",
       focusedWindowID: "window-1",
@@ -81,8 +81,8 @@ extension RuntimeLaunchBootstrapTests {
     )
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.rename")))
-    XCTAssertEqual(baseStore.selectedTab?.paneContents.first?.effectiveTitle, "Base renamed")
-    XCTAssertNotEqual(selectedStore.selectedTab?.paneContents.first?.effectiveTitle, "Base renamed")
+    try await eventually { channel.sent.count == 1 }
+    XCTAssertEqual(channel.sent.first?.arguments, ["paneID": "pane-1", "title": "Base renamed"])
   }
 
   func testPaneArrangementRejectsUnrepresentableIndexes() throws {

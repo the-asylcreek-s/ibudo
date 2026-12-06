@@ -232,33 +232,6 @@ extension SessionPersistenceCoordinatorTests {
     try Self.assertEmptySessionRows(sessionStore.currentSessionRows())
   }
 
-  func testDurablePolicySavesPaneTitles() throws {
-    let harness = try Self.harness()
-    let tabs = harness.runtime.workspaceTabStore
-    let tabID = tabs.selectedTabID
-    let paneID = try XCTUnwrap(tabs.selectedTab?.paneContents.first?.id)
-
-    XCTAssertTrue(harness.coordinator.isDurableSessionAction("pane.rename"))
-    XCTAssertTrue(harness.coordinator.isDurableSessionAction("pane.clear_title"))
-
-    XCTAssertEqual(
-      tabs.renamePaneContent(paneID, in: tabID, title: "User Title"), .renamed(paneID))
-    harness.coordinator.recordDispatch(
-      request: ActionRequest(id: "pane.rename"),
-      result: .succeeded(ActionDispatchReceipt(actionID: "pane.rename"))
-    )
-    let namedRows = try harness.sessionStore.currentSessionRows()
-    XCTAssertEqual(SessionViewStateRows.paneTitles(in: namedRows), [paneID: "User Title"])
-
-    XCTAssertEqual(tabs.clearPaneContentTitle(paneID, in: tabID), .cleared(paneID))
-    harness.coordinator.recordDispatch(
-      request: ActionRequest(id: "pane.clear_title"),
-      result: .succeeded(ActionDispatchReceipt(actionID: "pane.clear_title"))
-    )
-    let clearedRows = try harness.sessionStore.currentSessionRows()
-    XCTAssertTrue(SessionViewStateRows.paneTitles(in: clearedRows).isEmpty)
-  }
-
   func testPreviewOpensAreForwardedAndNeitherDurableNorReconciledByTheAction() {
     for actionID: ActionID in ["file_preview.open", "file_preview.open_remote_sibling", "file_tree.open_preview"] {
       XCTAssertFalse(DurableSessionActionPolicy().contains(actionID))
@@ -280,7 +253,6 @@ extension SessionPersistenceCoordinatorTests {
     for actionID: ActionID in ["terminal.new_pane", "pane.split_right", "pane.split_down"] {
       XCTAssertFalse(DurableSessionActionPolicy().contains(actionID))
       XCTAssertFalse(RuntimePersistenceReconciliationPolicy.contains(actionID))
-      XCTAssertFalse(SessionLayoutActionReplay.supports(actionID))
     }
   }
 

@@ -464,13 +464,14 @@ extension ForwardedFilesOwnershipTests {
     _ = try XCTUnwrap(graph.selectedSurface())
     let tab = try XCTUnwrap(graph.actionContext().workspaceTab?.id)
     let store = graph.workspaceStore.selectedTabStore
-    XCTAssertEqual(
-      graph.dispatch(ActionRequest(id: "pane.rename", payload: ["title": .string("Owner pane")])),
-      .succeeded(ActionDispatchReceipt(actionID: "pane.rename")))
+    let paneCommands = graph.sessionWriter.sessionCommands
+    let channel = RecordingCommandChannel.install(on: graph.sessionWriter)
+    channel.refusal = "pane_not_found"
     for id: ActionID in [
       "pane.clear_title", "pane.toggle_maximize", "pane.toggle_maximize",
       "pane.focus_right", "pane.focus_left", "pane.split_right", "pane.split_down",
     ] {
+      if id == "pane.split_right" { graph.sessionWriter.sessionCommands = paneCommands }
       // Make each directional command available even if its predecessor fails.
       let pane: PaneContentID = id == "pane.focus_left" ? "other-terminal" : "files-terminal"
       XCTAssertEqual(
@@ -479,6 +480,12 @@ extension ForwardedFilesOwnershipTests {
       let index = try XCTUnwrap(palette.flatRows.firstIndex { $0.actionID == id }, id.rawValue)
       palette.runRow(at: index, renderedRowID: palette.flatRows[index].id)
       await palette.waitForPendingDispatchForTesting()
+      if id == "pane.clear_title" {
+        XCTAssertTrue(palette.isOpen)
+        XCTAssertEqual(palette.feedback, "The server refused the change: pane_not_found.")
+        palette.close()
+        continue
+      }
       if let feedback = palette.feedback {
         XCTFail("\(id.rawValue): \(feedback)")
         palette.close()
@@ -488,6 +495,9 @@ extension ForwardedFilesOwnershipTests {
     }
     XCTAssertEqual(graph.actionContext().workspaceTab?.id, tab)
     XCTAssertEqual(store.selectedTab?.paneContents.count, 4)
+    XCTAssertEqual(channel.sent.filter { $0.operation == "pane.clear_title" }, [
+      .init(operation: "pane.clear_title", arguments: ["paneID": "files-terminal"]),
+    ])
   }
 
   func testRemotePaletteCopiesSelectedBrowserURL() async throws {

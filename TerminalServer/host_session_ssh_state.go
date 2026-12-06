@@ -126,8 +126,8 @@ func keepSSHServerKeys(previous, next []sessionPaneTab) []sessionPaneTab {
 		var old struct {
 			Context map[string]json.RawMessage `json:"sshTerminalContext"`
 		}
-		if json.Unmarshal([]byte(stored[pane.ID]), &old) != nil && stored[pane.ID] != "" {
-			continue
+		if json.Unmarshal([]byte(stored[pane.ID]), &old) != nil {
+			old.Context = nil
 		}
 		payload, err := editSSHContext(pane.Payload, func(fields map[string]json.RawMessage) (bool, error) {
 			changed := false
@@ -162,15 +162,18 @@ func (h *hostServices) wakeSSHRows() {
 
 // runSSHRowWriter is the one goroutine that writes connection state to rows.
 func (h *hostServices) runSSHRowWriter(ctx context.Context) {
+	var retry <-chan time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-h.sshRowWake:
+		case <-retry:
 		}
-		if code := h.writeSSHRows(ctx); code != "" {
+		retry = nil
+		if code := h.writeSSHRows(ctx); code != "" && ctx.Err() == nil {
 			log.Printf("ssh row writer: %s", code)
-			time.AfterFunc(time.Second, h.wakeSSHRows)
+			retry = time.After(time.Second)
 		}
 	}
 }
@@ -193,11 +196,20 @@ type sshRowCopy struct {
 }
 
 // dirtySSHRows copies every open, bound connection whose row is out of date.
-func (s *server) dirtySSHRows() []sshRowCopy {
+// When collectKnown is true, it also returns the set of connection IDs the
+// owner currently knows.
+func (s *server) dirtySSHRows(collectKnown bool) ([]sshRowCopy, map[string]struct{}) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var dirty []sshRowCopy
-	for _, c := range s.sshConnections {
+	var known map[string]struct{}
+	if collectKnown {
+		known = make(map[string]struct{}, len(s.sshConnections))
+	}
+	for id, c := range s.sshConnections {
+		if collectKnown {
+			known[id] = struct{}{}
+		}
 		snapshot := c.snapshot
 		if snapshot.Closed || snapshot.PaneID == "" {
 			continue
@@ -207,7 +219,74 @@ func (s *server) dirtySSHRows() []sshRowCopy {
 		}
 	}
 	slices.SortFunc(dirty, func(a, b sshRowCopy) int { return cmp.Compare(a.paneID, b.paneID) })
-	return dirty
+	return dirty, known
+}
+
+func sshPaneRowState(payload string) (*sshConnectionResource, *sshRowConnection) {
+	var row struct {
+		Context struct {
+			ServerResource *sshConnectionResource `json:"serverResource"`
+			Connection     *sshRowConnection      `json:"connection"`
+		} `json:"sshTerminalContext"`
+	}
+	if json.Unmarshal([]byte(payload), &row) != nil {
+		return nil, nil
+	}
+	return row.Context.ServerResource, row.Context.Connection
+}
+
+func sweepOrphanSSHRows(ctx context.Context, tx *sql.Tx, known map[string]struct{}, now time.Time) ([]sessionPaneTab, error) {
+	rows, err := tx.QueryContext(ctx,
+		"SELECT id, workspace_tab_id, position, kind, payload, updated_at FROM session_pane_tabs WHERE kind = 'sshTerminal' ORDER BY id")
+	if err != nil {
+		return nil, err
+	}
+	var panes []sessionPaneTab
+	for rows.Next() {
+		var pane sessionPaneTab
+		if err := rows.Scan(&pane.ID, &pane.WorkspaceTabID, &pane.Position, &pane.Kind, &pane.Payload, &pane.UpdatedAt); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		panes = append(panes, pane)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	var upserts []sessionPaneTab
+	for _, pane := range panes {
+		resource, connection := sshPaneRowState(pane.Payload)
+		if resource == nil {
+			continue
+		}
+		if _, ok := known[resource.ConnectionID]; ok {
+			continue
+		}
+		if connection != nil {
+			switch connection.State {
+			case sshFailed, sshLost, sshDisconnected:
+				continue
+			}
+		}
+		payload, err := editSSHContext(pane.Payload, func(fields map[string]json.RawMessage) (bool, error) {
+			var err error
+			fields["connection"], err = encodeJSON(sshRowConnection{State: sshLost, Error: "server_restarted"})
+			return true, err
+		})
+		if err != nil || payload == pane.Payload {
+			continue
+		}
+		pane.Payload, pane.UpdatedAt = payload, activityTimestamp(now)
+		if _, err := tx.ExecContext(ctx, "UPDATE session_pane_tabs SET payload = ?, updated_at = ? WHERE id = ?",
+			pane.Payload, pane.UpdatedAt, pane.ID); err != nil {
+			return nil, err
+		}
+		upserts = append(upserts, pane)
+	}
+	return upserts, nil
 }
 
 // writeSSHRows brings the rows up to date in one batch. The code is empty on
@@ -219,8 +298,9 @@ func (h *hostServices) writeSSHRows(ctx context.Context) string {
 	}
 	h.sessionMu.Lock()
 	defer h.sessionMu.Unlock()
-	dirty := h.owner.dirtySSHRows()
-	if len(dirty) == 0 {
+	sweepOrphans := !h.sshRowStartupSweepDone
+	dirty, known := h.owner.dirtySSHRows(sweepOrphans)
+	if len(dirty) == 0 && !sweepOrphans {
 		return ""
 	}
 	var written []sshRowCopy
@@ -255,6 +335,13 @@ func (h *hostServices) writeSSHRows(ctx context.Context) string {
 			}
 			upserts = append(upserts, pane)
 		}
+		if sweepOrphans {
+			orphanUpserts, err := sweepOrphanSSHRows(ctx, tx, known, now)
+			if err != nil {
+				return nil, err
+			}
+			upserts = append(upserts, orphanUpserts...)
+		}
 		if len(upserts) == 0 {
 			return nil, nil
 		}
@@ -262,6 +349,9 @@ func (h *hostServices) writeSSHRows(ctx context.Context) string {
 	})
 	if err != nil {
 		return sessionCommandFailureCode(err)
+	}
+	if sweepOrphans {
+		h.sshRowStartupSweepDone = true
 	}
 	// What was copied is what was written: a change since the copy stays dirty.
 	h.owner.mu.Lock()

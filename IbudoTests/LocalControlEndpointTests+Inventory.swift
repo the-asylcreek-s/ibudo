@@ -150,7 +150,7 @@ extension LocalControlEndpointTests {
     XCTAssertEqual(profiles.last?.objectValue?["usable"], .bool(false))
   }
 
-  func testCreateReturnsAddressableTabAndPreservesStaleGenerationError() throws {
+  func testCreateReturnsAddressableTabWhenAPeerAddsATabAndPreservesStaleGenerationError() throws {
     let fixture = LocalControlEndpointFixture()
     let endpoint = fixture.endpoint(
       dispatcher: ActionDispatcher(
@@ -159,11 +159,21 @@ extension LocalControlEndpointTests {
           LocalControlEndpointFixture.descriptor(id: "workspace_tab.select", fields: [:]),
         ])),
       runAction: { request, _, _ in
-        if request.id == "workspace_tab.create" {
-          _ = fixture.workspaceStore.selectedTabStore.createTab()
-          fixture.identity.advanceContextGeneration()
+        guard request.id == "workspace_tab.create" else {
+          return .succeeded(ActionDispatchReceipt(actionID: request.id))
         }
-        return .succeeded(ActionDispatchReceipt(actionID: request.id))
+        let tabs = fixture.workspaceStore.selectedTabStore
+        _ = tabs.createTab()
+        _ = tabs.createTab(select: false)
+        fixture.identity.advanceContextGeneration()
+        guard let tab = tabs.selectedTab, let pane = tab.paneContents.first?.id else {
+          XCTFail("Expected a tab and pane for the create receipt")
+          return .succeeded(ActionDispatchReceipt(actionID: request.id))
+        }
+        return .succeeded(
+          ActionDispatchReceipt(
+            actionID: request.id,
+            details: ["workspace_tab_id": .string(tab.id.rawValue), "pane_id": .string(pane.rawValue)]))
       })
     var address = fixture.validTabAddress()
     let created = try fixture.response(
@@ -172,8 +182,10 @@ extension LocalControlEndpointTests {
         address: address, intent: ["kind": "action.run", "action_id": "workspace_tab.create"]))
     XCTAssertEqual(created.target?["workspace_tab"], "tab:tab-one-a")
     let handles = try XCTUnwrap(created.data?["created_handles"]?.objectValue)
-    let tab = fixture.workspaceStore.selectedTabStore.selectedTabID
-    XCTAssertEqual(handles["workspace_tab"], .string(LocalControlHandle.tab(tab.rawValue).rawValue))
+    let tab = try XCTUnwrap(fixture.workspaceStore.selectedTabStore.selectedTab)
+    let pane = try XCTUnwrap(tab.paneContents.first?.id)
+    XCTAssertEqual(handles["workspace_tab"], .string(LocalControlHandle.tab(tab.id.rawValue).rawValue))
+    XCTAssertEqual(handles["pane"], .string(LocalControlHandle.pane(pane.rawValue).rawValue))
     guard case .string(let returnedTab) = handles["workspace_tab"] else {
       return XCTFail("Expected a returned tab handle")
     }
@@ -423,6 +435,7 @@ extension LocalControlEndpointTests {
     XCTAssertNotEqual(paneHandle, address["pane"] as? String)
     XCTAssertEqual(paneHandles["workspace_tab"], .string(tabHandle))
 
+    let channel = recordPaneTitleCommands(on: runtime)
     address["pane"] = paneHandle
     let afterSplit = try await call(["kind": "layout.get"], address: ["workspace_tab": tabHandle])
     address["context_generation"] = try Self.wireGeneration(afterSplit)
@@ -431,9 +444,13 @@ extension LocalControlEndpointTests {
       address: address
     )
     XCTAssertEqual(rename.target?["pane"], paneHandle)
+    XCTAssertEqual(channel.sent, [
+      .init(operation: "pane.rename", arguments: [
+        "paneID": String(paneHandle.dropFirst("pane:".count)), "title": "Split target",
+      ]),
+    ])
     let tab = try XCTUnwrap(hidden.tabStore.tabs.first { $0.id == tabID })
-    let renamed = try XCTUnwrap(tab.paneContents.first { $0.titleOverride == "Split target" })
-    XCTAssertEqual(LocalControlHandle.pane(renamed.id.rawValue).rawValue, paneHandle)
+    XCTAssertFalse(tab.paneContents.contains { $0.titleOverride == "Split target" })
   }
 
   private static func wireString(_ value: LocalControlJSONValue?) throws -> String {

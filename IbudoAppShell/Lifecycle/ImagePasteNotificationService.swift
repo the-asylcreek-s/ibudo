@@ -162,6 +162,12 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
       isStillShown: isStillShown)
   }
 
+  public func notifyGestureFailure(message: String) async {
+    await notifyWorkspaceActionFailure(
+      title: "Action failed", category: "gesture-action-failure", message: message,
+      isStillShown: { true })
+  }
+
   private func notifyWorkspaceActionFailure(
     title: String, category: String, message: String, isStillShown: @MainActor () -> Bool,
     fallback: (@MainActor (String) -> Void)? = nil

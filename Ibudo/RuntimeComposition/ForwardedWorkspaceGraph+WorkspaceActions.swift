@@ -55,6 +55,7 @@ extension ForwardedWorkspaceGraph {
       guard let self, case .selected = workspaceStore.selectWorkspace(created.workspaceID) else {
         return
       }
+      refreshManagedSSHViewers()
       _ = claimFocus(created.paneID, in: created.tabID)
       refreshProjection()
     }

@@ -81,6 +81,7 @@ extension RuntimeLaunchBootstrapTests {
 
   func testPaneOperationTraceUsesTargetPaneKindWhenTargetDiffersFromFocus() throws {
     let (runtime, _, lines) = try Self.runtimeWithSplitSurfaceWithLines()
+    _ = recordPaneTitleCommands(on: runtime)
     let browserPane = PaneContentRecord(
       id: "pane-2",
       displayIndex: 2,
@@ -146,6 +147,7 @@ extension RuntimeLaunchBootstrapTests {
 
   func testPaneRenameDispatchEmitsOperationSpan() throws {
     let (runtime, _, lines) = try Self.runtimeWithSplitSurfaceWithLines()
+    _ = recordPaneTitleCommands(on: runtime)
 
     let result = runtime.actionDispatcher.dispatch(
       ActionRequest(

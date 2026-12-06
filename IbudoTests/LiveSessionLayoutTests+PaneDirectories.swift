@@ -37,14 +37,16 @@ extension LiveSessionLayoutTests {
     let writes = await transport.submissions.filter { $0.method == "replace" }
     XCTAssertEqual(writes.count, 0)
 
-    viewer.dispatchRename("Viewer rename")
-    try await eventually { owner.queuedTitle == "Viewer rename" }
-    let committed = await transport.submissions.last { $0.method == "replace" }
-    let pane = try XCTUnwrap(committed?.snapshot?.paneTabs.first { $0.id == "pane-feature" })
-    let payload = try SessionRestoreRowDecoder.makeDecoder()
-      .decode(SessionPanePayloadV1.self, from: Data(pane.payload.utf8))
-    XCTAssertNil(payload.terminalContext?.reportedCWD)
-    XCTAssertNil(payload.terminalContext?.titleMetadata.programTitle)
+    let renamed = try SessionRestoreFixture.settingPaneTitle("Owner rename", paneID: "pane-feature", in: rows)
+    await transport.publishLayout(.layout("renamed", .init(rows: renamed), resetCounter: 0))
+    try await eventually {
+      [owner, viewer].allSatisfy {
+        $0.store.sessionPanes().first { $0.content.id == "pane-feature" }?
+          .content.titleOverride == "Owner rename"
+      }
+    }
+    let writesAfterTitle = await transport.submissions.filter { $0.method == "replace" }
+    XCTAssertTrue(writesAfterTitle.isEmpty)
     XCTAssertEqual(context(owner)?.reportedCWD, cwd)
     XCTAssertEqual(context(viewer)?.reportedCWD, cwd)
     try await owner.stop()

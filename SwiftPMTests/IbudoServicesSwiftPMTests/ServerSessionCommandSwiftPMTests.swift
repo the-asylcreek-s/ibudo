@@ -88,22 +88,65 @@ struct ServerSessionCommandSwiftPMTests {
   }
 
   @Test(.timeLimit(.minutes(1)))
+  func alreadyDetachedTimesOutAfterFiveSecondsWithoutSending() async {
+    let start = ContinuousClock.now
+    let elapsed = OSAllocatedUnfairLock(initialState: Duration.zero)
+    let commands = ServerSessionCommands(
+      now: { start + elapsed.withLock { $0 } },
+      waitForAttachmentPoll: { interval in elapsed.withLock { $0 += interval } })
+    defer { commands.close() }
+
+    let first = FakeConnection([])
+    commands.detach(commands.attach(first, routes: ServiceRoutes(), identity: identity))
+    await #expect(throws: ServerServiceError.timeout) {
+      _ = try await commands.command("pane.rename", arguments: Args())
+    }
+    #expect(elapsed.withLock { $0 } == .seconds(5))
+    let later = FakeConnection([])
+    _ = commands.attach(later, routes: ServiceRoutes(), identity: identity)
+    #expect(first.commands.isEmpty)
+    #expect(later.commands.isEmpty)
+  }
+
+  @Test(.timeLimit(.minutes(1)))
   func dropBeforeTheReplyResendsTheSameCommandOnce() async throws {
-    let first = FakeConnection([Frames.ack("s-1"), Frames.snapshot(1)])
+    let start = ContinuousClock.now
+    let elapsed = OSAllocatedUnfairLock(initialState: Duration.zero)
+    let (waiting, waitStarted) = AsyncStream<Void>.makeStream()
+    let (reattached, resume) = AsyncStream<Void>.makeStream()
+    let commands = ServerSessionCommands(
+      now: { start + elapsed.withLock { $0 } },
+      waitForAttachmentPoll: { _ in
+        waitStarted.yield(())
+        var next = reattached.makeAsyncIterator()
+        _ = await next.next()
+      })
+    defer { commands.close() }
+
+    let first = FakeConnection([])
+    let firstRoutes = ServiceRoutes()
+    let attachment = commands.attach(first, routes: firstRoutes, identity: identity)
     first.respond { _, _ in
-      first.drop()
+      firstRoutes.finishAll()
       return []
     }
-    let second = FakeConnection([Frames.ack("s-2", mode: "resume")])
-    // The server kept the receipt of the first attempt: the stored reply comes back.
+    let second = FakeConnection([])
+    let secondRoutes = ServiceRoutes()
     second.respond { id, commandID in
-      [Frames.commandReply(id, commandID: commandID ?? "", sequence: 9)]
+      _ = secondRoutes.deliver(
+        id, Data(Frames.commandReply(id, commandID: commandID ?? "", sequence: 9).utf8))
+      return []
     }
-    let stream = makeStream(FakeConnector([.connection(first), .connection(second)]))
-    defer { stream.stop() }
 
-    let reply = try await stream.commands.command(
-      "pane.rename", arguments: Args(), commandID: "once")
+    async let pending = commands.command("pane.rename", arguments: Args(), commandID: "once")
+    var startedWaiting = waiting.makeAsyncIterator()
+    _ = await startedWaiting.next()
+    commands.detach(attachment)
+    // The initial attachment grace has passed, but a sent command has its original deadline.
+    elapsed.withLock { $0 = .seconds(6) }
+    _ = commands.attach(second, routes: secondRoutes, identity: identity)
+    resume.yield(())
+    let reply = try await pending
     #expect(reply.commandID == "once")
     #expect(reply.sequence == 9)
     #expect(first.commands.map(\.commandID) == ["once"])
@@ -247,6 +290,24 @@ struct ServerSessionCommandSwiftPMTests {
         ["operation": "tab.reorder", "workspaceTabID": "t1"],
         ["operation": "workspace.rename", "workspaceID": "w1", "name": "Work"],
       ])
+  }
+
+  @Test(.timeLimit(.minutes(1)))
+  func reconnectSSHWithNilGenerationEncodesExplicitNull() async throws {
+    let connection = FakeConnection([Frames.ack("s-1"), Frames.snapshot(1)])
+    connection.respond { id, commandID in
+      [Frames.commandReply(id, commandID: commandID ?? "")]
+    }
+    let stream = makeStream(FakeConnector([.connection(connection)]))
+    defer { stream.stop() }
+    try await stream.commands.reconnectSSH(paneID: "p1", expectedGeneration: nil)
+
+    let service = try #require(connection.sent.last?["service"] as? [String: Any])
+    let payload = try #require(service["payload"] as? [String: Any])
+    #expect(payload["operation"] as? String == "ssh.reconnect")
+    let arguments = try #require(payload["arguments"] as? [String: Any])
+    #expect(arguments["paneID"] as? String == "p1")
+    #expect(arguments["expectedGeneration"] is NSNull)
   }
 
   @Test(

@@ -258,3 +258,78 @@ func TestRelaySSHOpenedPortSkipsGrace(t *testing.T) {
 		t.Fatalf("second stream waited grace: %v >= %v", secondElapsed, grace/2)
 	}
 }
+
+func TestRelaySSHEmptyCachedOpenRestoresGrace(t *testing.T) {
+	refused := sshShellQuote(filepath.Join(t.TempDir(), "refused"))
+	pinRelaySSH(t, `[ ! -f `+refused+` ] || exit 255
+read -r input || exit 0
+if [ "$input" = refuse ]; then
+	: > `+refused+`
+	exit 255
+fi
+printf 'ok'`, 300*time.Millisecond)
+	s := testServer(t)
+	pane, _ := addConnectedSSHPane(t, s, "ssh-pane-1")
+	const port = 3000
+
+	open := func() *wireClient {
+		c := connectTest(t, s)
+		c.conn.SetDeadline(time.Now().Add(5 * time.Second))
+		c.send(t, sshRelayRequest("ssh-pane-1", "localhost", port))
+		return c
+	}
+	for range 2 {
+		c := open()
+		c.kind(t, "relay")
+		if _, err := io.WriteString(c.conn, "echo\n"); err != nil {
+			t.Fatal(err)
+		}
+		got := make([]byte, 2)
+		if _, err := io.ReadFull(c.conn, got); err != nil || string(got) != "ok" {
+			t.Fatalf("output = %q, %v", got, err)
+		}
+		expectClosed(t, c)
+		c.conn.Close()
+		s.mu.Lock()
+		cached := pane.relayOpened[port]
+		s.mu.Unlock()
+		if !cached {
+			t.Fatal("relay that carried bytes cleared the cached port")
+		}
+	}
+
+	// A browser's unused connection: the client leaves first and nothing comes back.
+	unused := open()
+	unused.kind(t, "relay")
+	unused.conn.Close()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		s.mu.Lock()
+		running, cached := pane.relays, pane.relayOpened[port]
+		s.mu.Unlock()
+		if running == 0 {
+			if !cached {
+				t.Fatal("an unused connection cleared the cached port")
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the unused relay did not end")
+		}
+	}
+
+	c := open()
+	c.kind(t, "relay")
+	if _, err := io.WriteString(c.conn, "refuse\n"); err != nil {
+		t.Fatal(err)
+	}
+	expectClosed(t, c)
+	c.conn.Close()
+
+	var failed event
+	if err := open().decoder.Decode(&failed); err != nil {
+		t.Fatal(err)
+	}
+	if failed.Type != "error" || failed.Code != "relay_forward_failed" {
+		t.Fatalf("reply = %+v, want relay_forward_failed", failed)
+	}
+}

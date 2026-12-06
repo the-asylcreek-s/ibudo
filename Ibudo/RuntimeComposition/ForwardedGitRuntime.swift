@@ -317,27 +317,37 @@ final class ForwardedGitRuntime {
     workspaceID: WorkspaceID, tabID: WorkspaceTabID
   ) -> String? {
     guard let graph, isCurrent, graph.sessionWriter.acceptsStructuralActions else {
+      GestureFailurePresenter.report("session_unavailable")
       return "File preview is unavailable."
     }
     let context = graph.actionContext()
     guard context.workspace?.id == workspaceID, context.workspaceTab?.id == tabID else {
+      GestureFailurePresenter.report("stale_context")
       return "The workspace context changed. Retry from the current file list."
     }
     if case .ssh(let launch) = repository.endpoint {
       guard let location = try? RemoteFileLocation(
         sourcePaneContentID: sourcePaneID, launchIdentity: launch,
         rootPath: repository.root, path: path)
-      else { return "The remote file path is invalid." }
+      else {
+        GestureFailurePresenter.report("invalid_location")
+        return "The remote file path is invalid."
+      }
       switch graph.files.openSSHFilePreview(location, context: context) {
       case .succeeded: return nil
-      case .unavailable(let error): return error.reason
-      case .failed(let error): return error.message
+      case .unavailable(let error):
+        GestureFailurePresenter.report(result: error.diagnosticCode)
+        return error.reason
+      case .failed(let error):
+        GestureFailurePresenter.report(result: error.diagnostic.diagnosticCode)
+        return error.message
       }
     }
     let result = graph.dispatch(
       ActionRequest(id: "file_preview.open", payload: [
         "path": .string(path), "root_path": .string(repository.root),
       ]), context: context)
+    GestureFailurePresenter.report(result)
     switch result {
     case .succeeded: return nil
     case .unavailable(let error): return error.reason

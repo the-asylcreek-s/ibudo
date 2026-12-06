@@ -58,12 +58,12 @@ extension PaneActionHandlers {
         try prepare(actionID, placement, target, context, creation), store: store,
         claimPaneKeyboardFocus: claimPaneKeyboardFocus)
     } catch {
-      return (error as? Refused)?.result ?? .unavailable(unavailable("\(error)"))
+      return (error as? Refused)?.result ?? .unavailable(unavailable(TerminalLinkOpener.reason(error)))
     }
   }
 
   /// For callers that cannot wait: what can be checked at once is returned, and the creation goes
-  /// on in the background. A refusal that comes later is logged.
+  /// on in the background. A refusal that comes later is reported.
   static func startCreatePane(
     actionID: ActionID, placement: PaneCreatePlacement, target: PaneActionTarget,
     context: ActionContextSnapshot, store: WorkspaceTabStore, creation: PaneCreation?,
@@ -73,13 +73,14 @@ extension PaneActionHandlers {
     do {
       request = try prepare(actionID, placement, target, context, creation)
     } catch {
-      return (error as? Refused)?.result ?? .unavailable(unavailable("\(error)"))
+      return (error as? Refused)?.result ?? .unavailable(unavailable(TerminalLinkOpener.reason(error)))
     }
     Task { @MainActor in
       if case .unavailable(let unavailable) = await run(
         request, store: store, claimPaneKeyboardFocus: claimPaneKeyboardFocus)
       {
-        request.creation.failed(request.source, unavailable.diagnosticCode ?? unavailable.reason)
+        request.creation.failed(request.source, unavailable.diagnosticCode)
+        GestureFailurePresenter.report(unavailable.diagnosticCode)
       }
     }
     return succeeded(actionID)

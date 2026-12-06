@@ -10,32 +10,12 @@ import os
 @MainActor
 @Observable
 final class ServerSessionPersistence {
-  struct Retry {
-    let shouldPerform: (_ current: ServerSessionSnapshot, _ installed: ServerSessionSnapshot) throws -> Bool
-    let perform: () throws -> SessionRowSnapshot
-    let retriesConflicts: Bool
-
-    init(
-      shouldPerform: @escaping (_ current: ServerSessionSnapshot, _ installed: ServerSessionSnapshot) throws -> Bool,
-      perform: @escaping () throws -> SessionRowSnapshot, retriesConflicts: Bool = false
-    ) {
-      self.shouldPerform = shouldPerform
-      self.perform = perform
-      self.retriesConflicts = retriesConflicts
-    }
-  }
-
-  private struct Action {
-    let retry: Retry?
-    let complete: @MainActor (Result<Void, Error>) -> Void
-  }
-
   private struct Write {
     let snapshot: SessionRowSnapshot
-    let actions: [Action]
+    let completions: [@MainActor (Result<Void, Error>) -> Void]
 
     @MainActor func complete(_ result: Result<Void, Error>) {
-      for action in actions { action.complete(result) }
+      for complete in completions { complete(result) }
     }
   }
 
@@ -119,8 +99,6 @@ final class ServerSessionPersistence {
     terminalMetadata = metadata
   }
 
-  var canReplayActions: Bool { recoverLayout != nil && canObserveLayout }
-
   var canObserveLayout: Bool { !failed && !suspended && !finishing }
 
   private var isForwarded: Bool {
@@ -135,7 +113,6 @@ final class ServerSessionPersistence {
     sharedBaseline = try? SessionViewStateRows.sharedContent(
       snapshot, terminalDirectories: incoming.map { SessionViewStateRows.terminalDirectories(in: $0) },
       browserURLs: browserSource.map { SessionViewStateRows.browserURLs(in: $0) },
-      paneTitles: incoming.map { SessionViewStateRows.paneTitles(in: $0) },
       workspaceTabTitles: incoming.map { SessionViewStateRows.workspaceTabTitles(in: $0) },
       stripsProgramMetadata: usesServerTerminalMetadata)
   }
@@ -148,10 +125,6 @@ final class ServerSessionPersistence {
   /// whole-session write.
   var savedBrowserURLs: [PaneContentID: String] {
     (observedSharedRows ?? sharedBaseline).map { SessionViewStateRows.browserURLs(in: $0) } ?? [:]
-  }
-
-  var savedPaneTitles: [PaneContentID: String] {
-    sharedBaseline.map { SessionViewStateRows.paneTitles(in: $0) } ?? [:]
   }
 
   var savedWorkspaceTabTitles: [WorkspaceTabID: String] {
@@ -167,15 +140,13 @@ final class ServerSessionPersistence {
   }
 
   func bindTerminalLifecycle(
-    bootstrap: TerminalRuntimeBootstrap, registry: TerminalRuntimeRegistry,
-    connection: ServerConnection?
+    bootstrap: TerminalRuntimeBootstrap, connection: ServerConnection?
   ) {
     guard service.supportsLiveLayout else { return }
     bootstrap.didPrepareOrdinaryTerminal = { [weak self] id in
       guard let self, committedOrdinaryIDs?.contains(id.rawValue) != true else { return }
       preparedOrdinaryIDs.insert(id.rawValue)
     }
-    registry.deferUserCloseToLayout = { [weak self] id in self?.recordOrdinaryRemoval(id) == true }
     if let connection {
       terminateUncommittedTerminal = { [service] id in
         let identity = service.client.pinnedLocalOwnerIdentity ?? service.identity
@@ -217,7 +188,7 @@ final class ServerSessionPersistence {
 
   @discardableResult
   func enqueue(
-    _ snapshot: SessionRowSnapshot, retry: Retry? = nil,
+    _ snapshot: SessionRowSnapshot,
     complete: @escaping @MainActor (Result<Void, Error>) -> Void
   ) -> Bool {
     guard !failed, !resetting, !finishing else {
@@ -232,7 +203,7 @@ final class ServerSessionPersistence {
     }
     // The newer capture covers every caller waiting on the superseded pending capture.
     pending = Write(
-      snapshot: snapshot, actions: (pending?.actions ?? []) + [Action(retry: retry, complete: complete)])
+      snapshot: snapshot, completions: (pending?.completions ?? []) + [complete])
     startWorker()
     return true
   }
@@ -351,7 +322,7 @@ final class ServerSessionPersistence {
   /// The first snapshot normally carries the revision the app already holds: it only seeds the
   /// mirror. So does one the server took before writes of this app's own that have since
   /// succeeded: the store is already ahead of it and their batches follow. Any other snapshot
-  /// installs the whole layout, replaying a queued write over it.
+  /// installs the whole layout and drops superseded captures.
   func reconcileStreamedSnapshot(
     _ snapshot: ServerSessionEvent.Snapshot, binding: SessionStreamBinding,
     coordinator: SessionPersistenceCoordinator, isCurrent: () -> Bool,
@@ -462,7 +433,6 @@ final class ServerSessionPersistence {
     binding: SessionStreamBinding, coordinator: SessionPersistenceCoordinator,
     install: (SessionRowSnapshot) throws -> Void
   ) async throws {
-    let installsBefore = layoutInstallCount
     do {
       try await settleLayout(rows: rows, revision: revision, rejected: nil) { stripped in
         try coordinator.installSessionLayout(stripped, perform: install)
@@ -474,8 +444,7 @@ final class ServerSessionPersistence {
       throw error
     }
     binding.applier.mirror = mirror
-    // A replay that conflicted again installed more than this layout; the stream restarts.
-    if layoutInstallCount == installsBefore + 1 { streamSyncedInstallCount = layoutInstallCount }
+    streamSyncedInstallCount = layoutInstallCount
   }
 
   func captureViewerState(_ snapshot: SessionRowSnapshot) {
@@ -635,8 +604,7 @@ final class ServerSessionPersistence {
     observedSharedRows = shared
     self.revision = revision
     layoutInstallCount += 1
-    // The store no longer continues this app's own writes. A write replayed over the install
-    // comes after this and is kept.
+    // The installed rows supersede the app's previous writes.
     ownWrites.removeAll()
     updateFileSearchMembership(rows)
   }
@@ -654,56 +622,14 @@ final class ServerSessionPersistence {
     rows layoutRows: SessionRowSnapshot, revision layoutRevision: String, rejected: Write?,
     perform install: (SessionRowSnapshot) throws -> Void
   ) async throws {
-    let snapshot = ServerSessionSnapshot(rows: layoutRows)
     let waiting = pending
     pending = nil
-    let actions = [rejected, waiting].compactMap { $0 }.flatMap(\.actions)
     let eligible = preparedOrdinaryIDs
     do {
       try installLayout(rows: layoutRows, revision: layoutRevision, perform: install)
-      var replayedSnapshot: SessionRowSnapshot?
-      let results: [Result<Void, Error>]
-      do {
-        results = try actions.map { action in
-          guard let retry = action.retry else { return .failure(CancellationError()) }
-          do {
-            let current = replayedSnapshot.map { ServerSessionSnapshot(rows: $0) } ?? snapshot
-            guard try retry.shouldPerform(current, snapshot) else { return .success(()) }
-          } catch {
-            return .failure(error)
-          }
-          replayedSnapshot = try retry.perform()
-          return .success(())
-        }
-      } catch {
-        try installLayout(rows: layoutRows, revision: layoutRevision, perform: install)
-        await cleanUncommittedTerminals(eligible)
-        for action in actions { action.complete(.failure(error)) }
-        return
-      }
-      if let replayedSnapshot {
-        do {
-          try await replace(replayedSnapshot)
-        } catch ServerServiceError.remote("session_conflict", _) {
-          guard let recoverLayout else { throw CancellationError() }
-          let latest = try await recoverLayout()
-          let retryingExits = zip(actions, results).compactMap { action, result in
-            guard action.retry?.retriesConflicts == true, case .success = result else { return nil as Action? }
-            return action
-          }
-          let retrying = retryingExits.isEmpty ? nil : Write(snapshot: replayedSnapshot, actions: retryingExits)
-          try await settleLayout(latest, rejected: retrying, perform: install)
-          let error = ServerServiceError.remote(
-            code: "session_conflict", message: "The layout changed again. Try the edit again.")
-          for (action, result) in zip(actions, results) {
-            if action.retry?.retriesConflicts == true, case .success = result { continue }
-            action.complete(result.flatMap { .failure(error) })
-          }
-          return
-        }
-      }
       await cleanUncommittedTerminals(eligible)
-      for (action, result) in zip(actions, results) { action.complete(result) }
+      rejected?.complete(.failure(CancellationError()))
+      waiting?.complete(.failure(CancellationError()))
     } catch {
       waiting?.complete(.failure(error))
       throw error

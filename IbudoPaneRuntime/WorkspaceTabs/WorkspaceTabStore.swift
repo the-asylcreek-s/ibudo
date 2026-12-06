@@ -142,7 +142,7 @@ public final class WorkspaceTabStore {
 
   internal func installRestoredTabs(
     _ records: [WorkspaceTabRecord], savedTerminalDirectories: [PaneContentID: String],
-    savedPaneTitles: [PaneContentID: String], savedWorkspaceTabTitles: [WorkspaceTabID: String]
+    savedWorkspaceTabTitles: [WorkspaceTabID: String]
   ) {
     precondition(!records.isEmpty)
     let incomingIDs = Set(records.map(\.id))
@@ -158,7 +158,6 @@ public final class WorkspaceTabStore {
       guard let previous = existing[record.id] else { return record }
       return preservingPresentation(
         of: previous, in: record, savedTerminalDirectories: savedTerminalDirectories,
-        savedPaneTitles: savedPaneTitles,
         savedWorkspaceTabTitle: savedWorkspaceTabTitles[record.id])
     }
     let sshIDs = Set(tabs.flatMap(\.paneContents).filter { $0.kind == .sshTerminal }.map(\.id))
@@ -172,7 +171,7 @@ public final class WorkspaceTabStore {
 
   func preservingPresentation(
     of previous: WorkspaceTabRecord, in record: WorkspaceTabRecord,
-    savedTerminalDirectories: [PaneContentID: String], savedPaneTitles: [PaneContentID: String],
+    savedTerminalDirectories: [PaneContentID: String],
     savedWorkspaceTabTitle: String?
   ) -> WorkspaceTabRecord {
     var tab = record
@@ -187,8 +186,7 @@ public final class WorkspaceTabStore {
     for index in tab.paneContents.indices {
       if let previousPane = previousPanes[tab.paneContents[index].id] {
         tab.paneContents[index].preserveViewerState(
-          from: previousPane, savedTerminalDirectory: savedTerminalDirectories[previousPane.id],
-          savedPaneTitle: savedPaneTitles[previousPane.id])
+          from: previousPane, savedTerminalDirectory: savedTerminalDirectories[previousPane.id])
         tab.paneContents[index].preserveLocalPaneState(from: previousPane)
       }
     }
@@ -403,48 +401,6 @@ public final class WorkspaceTabStore {
     tabs[index].sidebarState.isVisible = true
     tabs[index].updatedAt = now
     return true
-  }
-
-  @discardableResult
-  public func renamePaneContent(
-    _ paneID: PaneContentID,
-    in tabID: WorkspaceTabID,
-    title: String,
-    now: Date = Date()
-  ) -> PaneTitleMutationResult {
-    guard let tabIndex = tabs.firstIndex(where: { $0.id == tabID }) else {
-      return .tabNotFound(tabID)
-    }
-    guard let paneIndex = tabs[tabIndex].paneContents.firstIndex(where: { $0.id == paneID }) else {
-      return .paneNotFound(paneID)
-    }
-
-    let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmedTitle.isEmpty else {
-      return .invalidTitle
-    }
-
-    tabs[tabIndex].paneContents[paneIndex].titleOverride = trimmedTitle
-    tabs[tabIndex].updatedAt = now
-    return .renamed(paneID)
-  }
-
-  @discardableResult
-  public func clearPaneContentTitle(
-    _ paneID: PaneContentID,
-    in tabID: WorkspaceTabID,
-    now: Date = Date()
-  ) -> PaneTitleMutationResult {
-    guard let tabIndex = tabs.firstIndex(where: { $0.id == tabID }) else {
-      return .tabNotFound(tabID)
-    }
-    guard let paneIndex = tabs[tabIndex].paneContents.firstIndex(where: { $0.id == paneID }) else {
-      return .paneNotFound(paneID)
-    }
-
-    tabs[tabIndex].paneContents[paneIndex].titleOverride = nil
-    tabs[tabIndex].updatedAt = now
-    return .cleared(paneID)
   }
 
   @discardableResult
@@ -691,18 +647,6 @@ public final class WorkspaceTabStore {
     }
 
     return nil
-  }
-
-  internal func titleSource(for pane: PaneContentRecord) -> TerminalTitleSource {
-    if pane.titleOverride != nil {
-      return .userOverride
-    }
-    if pane.terminalContext?.titleMetadata.programTitle != nil
-      || pane.sshTerminalContext?.titleMetadata.programTitle != nil
-    {
-      return .program
-    }
-    return .fallback
   }
 
   internal func containsPaneContentID(

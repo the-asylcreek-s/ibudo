@@ -640,6 +640,9 @@ enum CommandRoutingLaunchBootstrap {
         }
         // A refused secret shortcut is announced and shown: the banner can be silenced by Focus.
         if isStillShown() {
+          GestureFailurePresenter.reportDispatch(
+            result, action: runtime.dispatcher.registry.canonicalID(for: request.id),
+            source: source, reportsRemoteRefusal: target?.isLocal == false)
           reportRemoteWorkspaceRefusal(result, target: target) { reason in
             Task {
               await ImagePasteNotificationService.shared.notifyRemoteActionUnavailable(
@@ -777,33 +780,6 @@ extension CommandRoutingLaunchBootstrap {
                   canonical, context: appContext, confirmation: $0)
               },
               availability: { appDispatcher.availability(canonical, context: appContext) })
-          }
-          if servers.routedActionTarget.isLocal,
-            let persistence = runtimeReference.runtime?.sessionPersistenceCoordinator,
-            persistence.replaysLayoutAction(canonical.id)
-          {
-            let dispatch: @MainActor @Sendable (ActionDispatchConfirmation) -> ActionDispatchResult = {
-              confirmation in
-              persistence.dispatchLayoutAction(canonical, context: context) { request, context in
-                appDispatcher.dispatch(request, context: context, confirmation: confirmation)
-              }
-            }
-            return ActionDispatcher.Route(
-              dispatch: { confirmation in MainActor.assumeIsolated { dispatch(confirmation) } },
-              dispatchAsync: { confirmation in
-                let record = persistence.layoutActionRecorder(canonical, context: context) {
-                  request, context in
-                  appDispatcher.dispatch(request, context: context, confirmation: confirmation)
-                }
-                let result = try await appDispatcher.dispatchAsync(
-                  canonical, context: context, confirmation: confirmation
-                ) { operation in
-                  persistence.withActionMediatedObservationSuppression(for: canonical, perform: operation)
-                }
-                record(result)
-                return result
-              },
-              availability: { appDispatcher.availability(canonical, context: context) })
           }
           return servers.actionRoute(canonical, context: context)
         }

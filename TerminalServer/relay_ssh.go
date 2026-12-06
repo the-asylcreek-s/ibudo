@@ -6,6 +6,7 @@ import (
 	"net"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -66,6 +67,14 @@ func (s *server) serveSSHRelay(conn net.Conn, target *relayTarget) {
 	}
 	defer p.Close()
 
+	resetGrace := func() {
+		if skipGrace {
+			s.mu.Lock()
+			delete(c.relayOpened, target.Port)
+			s.mu.Unlock()
+		}
+	}
+
 	// ssh -W is silent on success and exits quickly when the remote refuses the channel.
 	if !skipGrace {
 		timer := time.NewTimer(relaySSHGrace)
@@ -85,6 +94,7 @@ func (s *server) serveSSHRelay(conn net.Conn, target *relayTarget) {
 	} else {
 		select {
 		case <-p.done:
+			resetGrace()
 			writeRelayError(conn, "relay_forward_failed")
 			return
 		default:
@@ -94,12 +104,12 @@ func (s *server) serveSSHRelay(conn net.Conn, target *relayTarget) {
 	if writeEvent(conn, event{Type: "relay"}) != nil {
 		return
 	}
-	pumpProcess(conn, p)
+	pumpProcess(conn, p, resetGrace)
 }
 
 // pumpProcess copies conn to p.input and p.output to conn until both finish.
 // A clean EOF closes the downstream write side; any error closes both.
-func pumpProcess(conn net.Conn, p *sshHelperProcess) {
+func pumpProcess(conn net.Conn, p *sshHelperProcess, onEmptyOutput func()) {
 	var closeOnce sync.Once
 	closeBoth := func() {
 		closeOnce.Do(func() {
@@ -110,15 +120,25 @@ func pumpProcess(conn net.Conn, p *sshHelperProcess) {
 	defer closeBoth()
 	var wg sync.WaitGroup
 	wg.Add(2)
+	var clientDone atomic.Bool
 	go func() {
 		defer wg.Done()
-		if _, err := io.Copy(p.input, conn); err != nil || p.input.Close() != nil {
+		_, err := io.Copy(p.input, conn)
+		clientDone.Store(true)
+		if err != nil || p.input.Close() != nil {
 			closeBoth()
 		}
 	}()
 	go func() {
 		defer wg.Done()
-		if _, err := io.Copy(conn, p.output); err != nil || !closeWrite(conn) {
+		n, err := io.Copy(conn, p.output)
+		// A refused forward ends by itself with no output. A browser's unused
+		// connection also has none, but there the client leaves first.
+		if n == 0 && err == nil && !clientDone.Load() {
+			// Restore the grace before the client sees EOF and can try again.
+			onEmptyOutput()
+		}
+		if err != nil || !closeWrite(conn) {
 			closeBoth()
 		}
 	}()

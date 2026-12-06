@@ -8,6 +8,8 @@ import os
 /// session stream and updates the store, so no handler changes the store itself. The owner Mac and
 /// a viewer use the same sender, built from the commands channel of their stream.
 enum TitleOrderCommand: Equatable {
+  case renamePane(PaneContentID, title: String)
+  case clearPaneTitle(PaneContentID)
   case renameTab(WorkspaceTabID, title: String)
   case clearTabTitle(WorkspaceTabID)
   case reorderTab(WorkspaceTabID, before: WorkspaceTabID?)
@@ -35,6 +37,8 @@ extension TitleOrderCommand {
     guard let commands else { return nil }
     return { command in
       switch command {
+      case .renamePane(let paneID, let title): try await commands.renamePane(paneID.rawValue, title: title)
+      case .clearPaneTitle(let paneID): try await commands.clearPaneTitle(paneID.rawValue)
       case .renameTab(let tabID, let title): try await commands.renameTab(tabID.rawValue, title: title)
       case .clearTabTitle(let tabID): try await commands.clearTabTitle(tabID.rawValue)
       case .reorderTab(let tabID, let before):
@@ -46,7 +50,7 @@ extension TitleOrderCommand {
 
   /// The sync handler and the async handler of one action, sharing `prepare`. The async one answers
   /// after the server replied, so a caller that waits sees a refusal. The sync one is for UI
-  /// callbacks: it starts the command and a refusal goes to the log.
+  /// callbacks: it starts the command and reports a late refusal.
   static func handlers(
     prepare: @escaping TitleOrderPrepare, sender: @escaping @MainActor () -> TitleOrderSender?
   ) -> (sync: ActionHandler, async: AsyncActionHandler) {
@@ -66,9 +70,9 @@ extension TitleOrderCommand {
               try await send(command)
               sent?()
             } catch {
-              logger.notice(
-                "title_order.failed action=\(request.id.rawValue, privacy: .public) reason=\(TerminalLinkOpener.reason(error), privacy: .public)"
-              )
+              let code = TerminalLinkOpener.reason(error)
+              logger.notice("title_order.failed code=\(code, privacy: .public)")
+              GestureFailurePresenter.report(code)
             }
           }
           return .succeeded(ActionDispatchReceipt(actionID: request.id))

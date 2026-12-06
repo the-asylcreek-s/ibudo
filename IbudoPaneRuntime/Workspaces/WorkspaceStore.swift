@@ -111,7 +111,6 @@ public final class WorkspaceStore {
   public func installRestoredWorkspaces(
     _ records: [RestoredWorkspaceRecord],
     savedTerminalDirectories: [PaneContentID: String] = [:],
-    savedPaneTitles: [PaneContentID: String] = [:],
     savedWorkspaceTabTitles: [WorkspaceTabID: String] = [:],
     now: Date = Date()
   ) {
@@ -139,7 +138,7 @@ public final class WorkspaceStore {
       workspace.updateDisplayIndex(record.displayIndex)
       workspace.tabStore.installRestoredTabs(
         record.tabs, savedTerminalDirectories: savedTerminalDirectories,
-        savedPaneTitles: savedPaneTitles, savedWorkspaceTabTitles: savedWorkspaceTabTitles)
+        savedWorkspaceTabTitles: savedWorkspaceTabTitles)
       return workspace
     }
   }

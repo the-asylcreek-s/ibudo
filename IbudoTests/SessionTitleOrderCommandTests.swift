@@ -206,7 +206,6 @@ final class SessionTitleOrderCommandTests: XCTestCase {
     XCTAssertEqual(channel.sent, expected)
     XCTAssertEqual(TitleOrderCase.shape(of: harness.store), before)
     for useCase in TitleOrderCase.all {
-      XCTAssertFalse(SessionLayoutActionReplay.supports(useCase.request.id))
       XCTAssertFalse(harness.coordinator.isDurableSessionAction(useCase.request.id))
     }
     let replaces = await harness.replaces()
@@ -304,7 +303,7 @@ extension TitleOrderCommand {
       case .renameTab(let id, let title): _ = store.renameTab(id, title: title)
       case .clearTabTitle(let id): _ = store.clearTabTitle(id)
       case .reorderTab(let id, let before): _ = store.reorderTab(id, before: before)
-      case .renameWorkspace: break
+      case .renameWorkspace, .renamePane, .clearPaneTitle: break
       }
     }
   }
