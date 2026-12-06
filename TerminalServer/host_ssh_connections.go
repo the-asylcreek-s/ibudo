@@ -309,9 +309,7 @@ func (h *hostServices) connectSSHRequest(ctx context.Context, request sshConnect
 		if request.ExpectedRevision != 0 && profile.Revision != request.ExpectedRevision {
 			return errors.New("stale_revision")
 		}
-		// Usage metadata does not change the editable profile revision.
-		now := float64(time.Now().UnixMilli()) / 1000
-		if _, err = tx.ExecContext(ctx, "UPDATE ssh_profiles SET last_launch_attempt_at = CASE WHEN last_launch_attempt_at IS NULL OR last_launch_attempt_at < ? THEN ? ELSE last_launch_attempt_at END WHERE id = ?", now, now, profile.ID); err != nil {
+		if err = recordSSHLaunchAttempt(ctx, tx, profile.ID, time.Now()); err != nil {
 			return err
 		}
 		return tx.Commit()
@@ -334,11 +332,32 @@ func (h *hostServices) connectSSHRequest(ctx context.Context, request sshConnect
 	if err != nil {
 		return nil, "unavailable"
 	}
-	terminalID := "ssh-" + connectionID
-	snapshot := &sshConnectionSnapshot{PaneID: request.PaneID, Resource: sshConnectionResource{Owner: h.identity, ConnectionID: connectionID, Generation: generation, TerminalID: terminalID, ProfileID: profile.ID, ProfileRevision: profile.Revision}, State: sshAccepted, StartupMilestones: []string{"connecting"}}
+	resource := sshConnectionResource{Owner: h.identity, ConnectionID: connectionID, Generation: generation, TerminalID: "ssh-" + connectionID, ProfileID: profile.ID, ProfileRevision: profile.Revision}
 	if len(operationIDs) == 1 {
-		snapshot.Resource.OperationID = operationIDs[0]
+		resource.OperationID = operationIDs[0]
 	}
+	snapshot, code := h.registerSSHConnectionLocked(profile, request.PaneID, resource, request.Cols, request.Rows, current)
+	if code != "" {
+		return nil, code
+	}
+	return *snapshot, ""
+}
+
+// recordSSHLaunchAttempt stamps the profile. Usage metadata does not change the
+// editable profile revision.
+func recordSSHLaunchAttempt(ctx context.Context, tx *sql.Tx, profileID string, at time.Time) error {
+	now := float64(at.UnixMilli()) / 1000
+	_, err := tx.ExecContext(ctx, "UPDATE ssh_profiles SET last_launch_attempt_at = CASE WHEN last_launch_attempt_at IS NULL OR last_launch_attempt_at < ? THEN ? ELSE last_launch_attempt_at END WHERE id = ?", now, now, profileID)
+	return err
+}
+
+// registerSSHConnectionLocked records the connection in the ledger, replaces
+// the pane's current one if any, and starts the process. Requires sessionMu and
+// h.owner.mu. The code is empty on success.
+func (h *hostServices) registerSSHConnectionLocked(profile sshProfile, paneID string, resource sshConnectionResource,
+	cols, rows int, current *sshConnection) (*sshConnectionSnapshot, string) {
+	s := h.owner
+	snapshot := &sshConnectionSnapshot{PaneID: paneID, Resource: resource, State: sshAccepted, StartupMilestones: []string{"connecting"}}
 	c := &sshConnection{snapshot: snapshot, profile: profile}
 	if s.sshConnections == nil {
 		s.sshConnections = make(map[string]*sshConnection)
@@ -346,6 +365,7 @@ func (h *hostServices) connectSSHRequest(ctx context.Context, request sshConnect
 	if s.managedLedger == nil {
 		s.managedLedger = make(map[string]*sshConnectionSnapshot)
 	}
+	terminalID := resource.TerminalID
 	s.managedLedger[terminalID] = snapshot
 	if current != nil {
 		if report, ok := s.terminalMetadata[current.snapshot.Resource.TerminalID]; ok {
@@ -361,16 +381,16 @@ func (h *hostServices) connectSSHRequest(ctx context.Context, request sshConnect
 		}
 		return nil, "state_persistence_failed"
 	}
-	s.sshConnections[connectionID] = c
+	s.sshConnections[resource.ConnectionID] = c
 	if current != nil {
 		old := current.snapshot.Resource
 		s.applySSHConnectionMethodLocked("ssh.close", managedTerminalReference{old.ConnectionID, old.Generation})
 	}
 	s.recordSSHConnectionOwnerEvent(c)
 	h.invalidate(hostDomainSSHConnections)
-	cols, rows := dimensions(request.Cols, request.Rows)
+	cols, rows = dimensions(cols, rows)
 	go s.launchSSHConnection(c, cols, rows)
-	return *snapshot, ""
+	return snapshot, ""
 }
 
 // Requires s.mu.

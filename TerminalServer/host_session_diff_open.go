@@ -10,6 +10,7 @@ import (
 	"ibudo-remote/gitrepository"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -247,7 +248,7 @@ func diffOpen(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json.R
 		return nil, sessionRefusal("invalid_layout")
 	}
 	create := &paneCreateArguments{WorkspaceTabID: args.WorkspaceTabID, Kind: "diff"}
-	return writeNewPane(ctx, tx, create, panes, layout, layoutVersion, paneID, slot.ID, "Diff ", "diffContext", args.Diff, now)
+	return writeNewPane(ctx, tx, create, panes, layout, layoutVersion, paneID, slot.ID, "Diff "+strconv.Itoa(nextPaneNumber(panes)), "diffContext", args.Diff, now)
 }
 
 func storedDiffContext(payload string) *diffContext {

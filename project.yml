@@ -757,6 +757,7 @@ targets:
           - PaneCreateServer.swift
           - PaneCreationTests.swift
           - PaneCreationWiringTests.swift
+          - SSHProfileConnectTests.swift
           - SessionPersistenceCoordinatorTests+PoliciesAndReset.swift
           - SessionPersistenceSQLiteInspectionTests.swift
           - SessionRestoreSQLiteInspectionTests.swift
@@ -806,7 +807,6 @@ targets:
           - TerminalRuntime/TerminalRuntimeClosePolicyTests+ManagedSSHClose.swift
           - TerminalRuntime/TerminalRuntimeClosePolicyTests+ManagedSSHObservation.swift
           - TerminalRuntimeBootstrapTests.swift
-          - TerminalRuntimeBootstrapTestSupport.swift
           - TerminalRuntimeBootstrapTests+SSHProfileDispatch.swift
           - TerminalRuntimeBootstrapTests+RestoreAndHostRepair.swift
           - WindowAppearancePlanTests.swift
@@ -1117,6 +1117,7 @@ targets:
       - IbudoTests/PaneCreateServer.swift
       - IbudoTests/PaneCreationTests.swift
       - IbudoTests/PaneCreationWiringTests.swift
+      - IbudoTests/SSHProfileConnectTests.swift
       - IbudoTests/SessionPersistenceCoordinatorTests+PoliciesAndReset.swift
       - IbudoTests/IbudoAppDispatchSupportSessionPersistenceTests.swift
       - IbudoTests/SSH09RuntimeIntegrationTests.swift
@@ -1181,7 +1182,6 @@ targets:
       - IbudoTests/TerminalRuntime/TerminalRuntimeClosePolicyTests+ManagedSSHClose.swift
       - IbudoTests/TerminalRuntime/TerminalRuntimeClosePolicyTests+ManagedSSHObservation.swift
       - IbudoTests/TerminalRuntimeBootstrapTests.swift
-      - IbudoTests/TerminalRuntimeBootstrapTestSupport.swift
       - IbudoTests/TerminalRuntimeBootstrapTests+SSHProfileDispatch.swift
       - IbudoTests/TerminalRuntimeBootstrapTests+RestoreAndHostRepair.swift
       - IbudoTests/WindowAppearancePlanComponentTests.swift

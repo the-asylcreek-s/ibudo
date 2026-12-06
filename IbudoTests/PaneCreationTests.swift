@@ -107,7 +107,11 @@ final class PaneCreationTests: XCTestCase {
       let expectedAsync = async.expected(useCase.placement)
       let result = try await async.dispatcher.dispatchAsync(
         ActionRequest(id: useCase.action), context: ActionContextSnapshot())
-      XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: useCase.action)))
+      XCTAssertEqual(
+        result,
+        .succeeded(
+          ActionDispatchReceipt(actionID: useCase.action, details: ["pane_id": .string("pane-new")])),
+        "The receipt names the created pane")
       XCTAssertTrue(async.hasPane(async.newPane), "The async result waits for the pane")
       XCTAssertEqual(async.sent, [expectedAsync], "\(useCase.action)")
       XCTAssertEqual(async.claims.map(\.inStore), [true])
@@ -119,7 +123,10 @@ final class PaneCreationTests: XCTestCase {
     device.mayFocus = false
     let result = try await device.dispatcher.dispatchAsync(
       ActionRequest(id: "pane.split_right"), context: ActionContextSnapshot())
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.split_right")))
+    XCTAssertEqual(
+      result,
+      .succeeded(
+        ActionDispatchReceipt(actionID: "pane.split_right", details: ["pane_id": .string("pane-new")])))
     XCTAssertTrue(device.hasPane(device.newPane))
     XCTAssertTrue(device.claims.isEmpty)
   }

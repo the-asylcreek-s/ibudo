@@ -79,56 +79,6 @@ final class SSH09RuntimeIntegrationTests: XCTestCase {
     XCTAssertEqual(profileRuntime.validProfiles, [initial, imported])
   }
 
-  func testSelectionResolvesCurrentProfileAndKeepsImmutableInvocation()
-    async throws
-  {
-    let profileID = UUID(uuidString: "11111111-2222-3333-4444-555555555555")!
-    let stale = try Self.profile(id: profileID, revision: 1, address: "stale.example.com")
-    let edited = try Self.profile(id: profileID, revision: 2, address: "edited.example.com")
-    let later = try Self.profile(id: profileID, revision: 3, address: "later.example.com")
-    let profileRuntime = SSHProfileRuntimeStore(loadProfiles: { [.valid(stale)] })
-    let reader = MutableSSHProfileReader(result: nil)
-    let adapter = RecordingBootstrapTerminalRuntimeAdapter()
-    let runtime = try Self.runtime(
-      profileRuntime: profileRuntime,
-      currentProfileRead: reader.read,
-      adapter: adapter
-    )
-
-    await profileRuntime.waitForPendingLoadForTesting()
-    runtime.commandPaletteController.open(
-      context: runtime.currentActionContext(focusedWindowID: "window-1"))
-    runtime.commandPaletteController.updateQuery("Production")
-    await runtime.commandPaletteController.waitForPendingSearchForTesting()
-    runtime.commandPaletteController.runSelected()
-    await runtime.commandPaletteController.waitForPendingDispatchForTesting()
-    XCTAssertTrue(adapter.sshPrepareRequests.isEmpty)
-
-    reader.result = .invalid(
-      try SSHProfileInvalidResult(profileID: profileID, reasonCodes: [.emptyAddress]))
-    await runtime.commandPaletteController.waitForPendingSearchForTesting()
-    runtime.commandPaletteController.runSelected()
-    await runtime.commandPaletteController.waitForPendingDispatchForTesting()
-    XCTAssertTrue(adapter.sshPrepareRequests.isEmpty)
-
-    reader.result = .valid(edited)
-    await runtime.commandPaletteController.waitForPendingSearchForTesting()
-    runtime.commandPaletteController.runSelected()
-    await runtime.commandPaletteController.waitForPendingDispatchForTesting()
-    reader.result = .valid(later)
-
-    let profileRequest = try XCTUnwrap(adapter.sshPrepareRequests.first)
-    let profilePane = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.paneContents.last?.sshTerminalContext)
-    XCTAssertEqual(profileRequest.launchIdentity, try SSHPaneLaunchIdentity(profile: edited))
-    XCTAssertEqual(profilePane.launchIdentity, try SSHPaneLaunchIdentity(profile: edited))
-    XCTAssertNotNil(profileRequest.ownedConnection)
-    XCTAssertTrue(profileRequest.argv.arguments.joined().contains("edited.example.com"))
-    XCTAssertFalse(profileRequest.argv.arguments.joined().contains("later.example.com"))
-
-
-  }
-
   func testProcessEvidenceProjectsIntoPanePortsExitPolicyAndRedactedDiagnostics()
     async throws
   {
@@ -150,6 +100,7 @@ final class SSH09RuntimeIntegrationTests: XCTestCase {
       context: runtime.currentActionContext(focusedWindowID: "window-1"))
     runtime.commandPaletteController.updateQuery("PRIVATE_DISPLAY")
     await runtime.commandPaletteController.waitForPendingSearchForTesting()
+    runtime.standInSSHServer(profile: profile)
     runtime.commandPaletteController.runSelected()
     await runtime.commandPaletteController.waitForPendingDispatchForTesting()
 
@@ -234,6 +185,7 @@ final class SSH09RuntimeIntegrationTests: XCTestCase {
       context: runtime.currentActionContext(focusedWindowID: "window-1"))
     runtime.commandPaletteController.updateQuery("Production")
     await runtime.commandPaletteController.waitForPendingSearchForTesting()
+    runtime.standInSSHServer(profile: profile)
     runtime.commandPaletteController.runSelected()
     await runtime.commandPaletteController.waitForPendingDispatchForTesting()
 

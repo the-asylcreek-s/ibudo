@@ -407,7 +407,7 @@ private struct SSHProfilePanelRow: View {
 
       if !unavailableActions.contains("ssh.connect_profile") {
         Button {
-          connect(SSHProfilesPanelActionRequests.connect(row.profile.id))
+          connect(SSHProfilesPanelActionRequests.connect(row.profile))
         } label: {
           Text("Connect").font(AppChromeStyle.bodyFont(size: 11))
         }

@@ -113,10 +113,14 @@ extension PaneActionHandlers {
         poll: request.creation.pollInterval,
         isPresent: { paneRecord($0, in: $1, store: store) != nil })
     else { return .unavailable(unavailable("pane_not_arrived")) }
-    guard request.mayFocus(), let claimPaneKeyboardFocus else { return succeeded(request.actionID) }
-    return remapSuccessfulPaneFocusClaim(
-      claimPaneKeyboardFocus(request.tabID, created, request.context, .paneFocusAction),
-      actionID: request.actionID)
+    // The receipt names the pane, so a caller need not guess it from what changed in the tab.
+    let receipt = ActionDispatchResult.succeeded(
+      ActionDispatchReceipt(
+        actionID: request.actionID, details: ["pane_id": .string(created.rawValue)]))
+    guard request.mayFocus(), let claimPaneKeyboardFocus else { return receipt }
+    let claim = claimPaneKeyboardFocus(request.tabID, created, request.context, .paneFocusAction)
+    if case .succeeded = claim { return receipt }
+    return claim
   }
 
   private static func refused(_ code: String) -> Refused {

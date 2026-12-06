@@ -62,11 +62,6 @@ enum RuntimePersistenceComposition {
       startsApplyingRestore: foundation.startupRestoreApplication.appliesRestore,
       startsPreservingStartupRows: foundation.startupRestoreApplication.preservesSavedRows
     )
-    if terminal.bootstrap.managedSSHRuntime != nil {
-      coordinator.didCommitSSHPaneCreation = { [weak bootstrap = terminal.bootstrap] pane, tabID in
-        bootstrap?.connectCommittedSSHPane(pane, in: tabID)
-      }
-    }
     foundation.persistenceSchedulingReference.coordinator = coordinator
     foundation.persistenceDiagnosticReference.coordinator = coordinator
     inputs.persistence.restoreApplicationCoordinatorHook?(coordinator)

@@ -100,7 +100,7 @@ struct FilePreviewOpener {
     guard
       await TerminalLinkOpener.waitForPane(
         preview, in: request.tabID, timeout: paneWait, poll: pollInterval, isPresent: isPresent)
-    else { return .unavailable(Self.unavailable("the pane did not arrive")) }
+    else { return .unavailable(Self.unavailable("pane_not_arrived")) }
     arrived(preview)
     if let line = request.line { reveal(preview, line) }
     if request.mayFocus() { focus(preview, request.tabID, request.focusedWindowID) }
