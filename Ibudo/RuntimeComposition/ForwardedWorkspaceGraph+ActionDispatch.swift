@@ -88,18 +88,14 @@ extension ForwardedWorkspaceGraph {
     switch request.id {
     case "workspace.select", "workspace.next", "workspace.previous", "workspace.create",
       "workspace.delete", "workspace_tab.select", "workspace_tab.next", "workspace_tab.previous",
-      "workspace_tab.goto", "workspace_tab.create", "workspace_tab.close":
+      "workspace_tab.goto", "workspace_tab.create":
       if isDisplayed {
         refreshManagedSSHViewers()
         focusSelectedPane()
       }
     default: break
     }
-    switch request.id {
-    case "pane.close", "workspace_tab.close", "workspace.delete":
-      browserCoordinator.reconcileRuntimes()
-    default: break
-    }
+    if request.id == "workspace.delete" { browserCoordinator.reconcileRuntimes() }
   }
 
   func actionRefusal(_ id: ActionID) -> ActionUnavailable? {
