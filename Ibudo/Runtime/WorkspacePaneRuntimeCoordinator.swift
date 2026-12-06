@@ -117,14 +117,6 @@ final class WorkspacePaneRuntimeCoordinator {
     return result
   }
 
-  func renameWorkspace(_ id: WorkspaceID, name: String) -> WorkspaceStoreRenameResult {
-    let result = workspaceStore.renameWorkspace(id, name: name)
-    if case .renamed = result {
-      workspaceProjectionInvalidationObserver?()
-    }
-    return result
-  }
-
   func deleteWorkspace(
     _ id: WorkspaceID,
     confirmation: ActionDispatchConfirmation,

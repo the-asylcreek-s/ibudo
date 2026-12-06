@@ -553,11 +553,6 @@ extension IbudoRuntime {
     }
   }
 
-  @discardableResult
-  func renameWorkspace(_ id: WorkspaceID, name: String) -> WorkspaceStoreRenameResult {
-    workspacePaneRuntimeCoordinator.renameWorkspace(id, name: name)
-  }
-
   func hasPendingBrowserWebViewFocus(for paneID: PaneContentID) -> Bool {
     browserRuntimeCoordinator.hasPendingWebViewFocus(for: paneID)
   }

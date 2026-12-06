@@ -17,13 +17,12 @@ enum SessionLayoutActionReplay {
 
   static func supports(_ id: ActionID) -> Bool {
     creationIDs.contains(id) || surfaceActionIDs.contains(id) || editsTitle(id) || [
-      "workspace.rename", "workspace_tab.reorder", "workspace_tab.close", "workspace.delete",
-      "file_preview.open",
+      "workspace_tab.close", "workspace.delete", "file_preview.open",
     ].contains(id.rawValue)
   }
 
   static func editsTitle(_ id: ActionID) -> Bool {
-    paneTitleIDs.contains(id) || id == "workspace_tab.rename" || id == "workspace_tab.clear_title"
+    paneTitleIDs.contains(id)
   }
 
   static func pinTitleTarget(
@@ -50,17 +49,13 @@ enum SessionLayoutActionReplay {
         code: "session_retry_refused", message: "The workspace tab is no longer available.")
     }
     // Installing the peer layout already merges titles for surviving targets.
-    if paneTitleIDs.contains(request.id) {
-      guard let paneID = value("pane_id", request),
-        tab.paneContents.contains(where: { $0.id.rawValue == paneID })
-      else {
-        throw ServerServiceError.remote(
-          code: "session_retry_refused", message: "The pane is no longer available.")
-      }
-      if installedRows.paneTabs.contains(where: { $0.id == paneID && $0.workspaceTabID == tab.id.rawValue }) {
-        return nil
-      }
-    } else if installedRows.workspaceTabs.contains(where: { $0.id == tab.id.rawValue }) {
+    guard let paneID = value("pane_id", request),
+      tab.paneContents.contains(where: { $0.id.rawValue == paneID })
+    else {
+      throw ServerServiceError.remote(
+        code: "session_retry_refused", message: "The pane is no longer available.")
+    }
+    if installedRows.paneTabs.contains(where: { $0.id == paneID && $0.workspaceTabID == tab.id.rawValue }) {
       return nil
     }
 
@@ -209,13 +204,6 @@ enum SessionLayoutActionReplay {
     _ request: ActionRequest, context: ActionContextSnapshot, store: WorkspaceStore?
   ) throws {
     guard let store else { return }
-    if request.id == "workspace.rename",
-      let workspaceID = value("workspace_id", request) ?? context.workspace?.id.rawValue,
-      !store.workspaces.contains(where: { $0.id.rawValue == workspaceID })
-    {
-      throw ServerServiceError.remote(
-        code: "session_retry_refused", message: "The workspace is no longer available.")
-    }
     if request.id == "file_preview.open" {
       guard let tabID = context.workspaceTab?.id,
         let workspace = store.workspace(containingTabID: tabID),
