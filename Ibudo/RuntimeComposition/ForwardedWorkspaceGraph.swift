@@ -185,7 +185,6 @@ final class ForwardedWorkspaceGraph {
       SessionPersistenceWriteSnapshot(workspaceStore: workspaceStore)
     },
     actionRegistry: actionRegistry,
-    paneSurfaceForTab: surfaceRegistry.surface(for:),
     windowMetadataProvider: { [restoredWindow] in
       let frame = restoredWindow?.frame.map {
         SessionWindowFramePayloadV1(
