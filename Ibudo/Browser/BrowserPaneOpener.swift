@@ -83,7 +83,7 @@ struct BrowserPaneOpener {
     guard
       await TerminalLinkOpener.waitForPane(
         pane, in: request.tabID, timeout: paneWait, poll: pollInterval, isPresent: isPresent)
-    else { return "pane_not_received" }
+    else { return "pane_not_arrived" }
     if request.mayFocus() { focus(pane, request.tabID) }
     return nil
   }
