@@ -164,7 +164,7 @@ final class ManagedSSHConnectionRuntime {
       return
     }
     if registry.managedSSHResource(for: paneID) == nil, snapshot.resource.owner == owner,
-      snapshot.state != .accepted, snapshot.state != .starting, !snapshot.isDown
+      snapshot.state == .authenticating || snapshot.state == .connected
     {
       registry.discardDestroyedEntry(paneID)
       _ = registry.prepareManagedSSHTerminal(ManagedSSHTerminalPreparationRequest(

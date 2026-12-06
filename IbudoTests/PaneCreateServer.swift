@@ -317,8 +317,9 @@ final class PaneCreateServer {
   }
 
   private func handleSSHReconnect(id: String, commandID: String, arguments: [String: Any]) async {
+    guard let rawGeneration = arguments["expectedGeneration"] else { return }
     let paneID = arguments["paneID"] as? String ?? ""
-    let generation = arguments["expectedGeneration"] as? String
+    let generation = rawGeneration as? String
     sshReconnects.append((paneID, generation))
     let reply: [String: Any]
     do {

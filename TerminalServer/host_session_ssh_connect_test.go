@@ -217,4 +217,23 @@ func TestSSHConnectProfileRowHoldsNoSecret(t *testing.T) {
 			t.Fatalf("%s holds a secret: %s", name, text)
 		}
 	}
+
+	// Reconnecting the failed pane must also keep secrets out of row, receipt, batch, and log.
+	reconnectCounter := h.sessionCounter
+	generation := c.snapshot.Resource.Generation
+	reconnectReply, code := runCommand(h, "r1", "ssh.reconnect", sshReconnectArgumentsJSON("N1", &generation))
+	if code != "" {
+		t.Fatal(code)
+	}
+	reconnectReceipt, _ := json.Marshal(reconnectReply)
+	reconnectBatches, err := h.sessionBatchesAfter(reconnectCounter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reconnectBatch, _ := json.Marshal(reconnectBatches)
+	for name, text := range map[string]string{"reconnect row": paneRowByID(t, h, "N1").Payload, "reconnect receipt": string(reconnectReceipt), "reconnect batch": string(reconnectBatch), "log": logs.String()} {
+		if strings.Contains(strings.ToLower(text), strings.ToLower(credential)) || strings.Contains(text, "credentialLinks") || strings.Contains(text, sentinel) {
+			t.Fatalf("%s holds a secret: %s", name, text)
+		}
+	}
 }
