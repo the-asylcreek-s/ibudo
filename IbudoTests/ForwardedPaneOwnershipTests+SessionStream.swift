@@ -14,6 +14,7 @@ final class ViewerStream {
   let graph: ForwardedWorkspaceGraph
   let adapter: RecordingClosePolicyTerminalRuntimeAdapter
   let peer: WorkspaceStore
+  let owner: OwnerPaneService
   private let sources: StreamSources
   private let identity: ServerIdentity
   private var rows: SessionRowSnapshot
@@ -21,9 +22,11 @@ final class ViewerStream {
 
   init(
     graph: ForwardedWorkspaceGraph, adapter: RecordingClosePolicyTerminalRuntimeAdapter,
-    sources: StreamSources, identity: ServerIdentity, rows: SessionRowSnapshot
+    owner: OwnerPaneService, sources: StreamSources, identity: ServerIdentity,
+    rows: SessionRowSnapshot
   ) throws {
     self.graph = graph
+    self.owner = owner
     self.adapter = adapter
     self.sources = sources
     self.identity = identity
@@ -76,7 +79,8 @@ extension ForwardedPaneOwnershipTests {
       loaded: loaded.layout, isCurrent: { true }, reload: { XCTFail("\($0)") },
       streamSource: { sources.make() })
     let stream = try ViewerStream(
-      graph: graph, adapter: adapter, sources: sources, identity: owner.identity, rows: rows)
+      graph: graph, adapter: adapter, owner: owner, sources: sources, identity: owner.identity,
+      rows: rows)
     try await stream.start()
     return stream
   }
@@ -228,5 +232,96 @@ extension ForwardedPaneOwnershipTests {
     try await stream.sendPeerChange()
 
     XCTAssertFalse(store.activePaneContentIDs.contains(pane))
+  }
+
+  // MARK: Closing through the server
+
+  private func paneShape(_ stream: ViewerStream) -> [String] {
+    stream.graph.workspaceStore.workspaces.flatMap(\.tabStore.tabs).map {
+      "\($0.id.rawValue):\($0.paneContents.map(\.id.rawValue))"
+    }
+  }
+
+  private func replaces(_ stream: ViewerStream) async -> [SessionPersistenceTransport.Submission] {
+    await stream.owner.layout.submissions.filter { $0.method == "replace" }
+  }
+
+  func testViewerPaneCloseSendsTheCommandAndChangesNothingUntilTheRowsArrive() async throws {
+    let stream = try await startViewerStream()
+    defer { stream.graph.retire() }
+    let channel = RecordingCommandChannel.attach(
+      to: try XCTUnwrap(stream.graph.sessionWriter.sessionCommands))
+    let before = paneShape(stream)
+
+    let request = ActionRequest(
+      id: "pane.close",
+      payload: ["workspace_tab_id": .string("tab-a"), "pane_id": .string("pane-b")])
+    _ = stream.graph.dispatchSurfaceAction(request, confirmation: .none)
+    try await eventually { channel.sent.count == 1 }
+
+    XCTAssertEqual(
+      channel.sent,
+      [.init(operation: "pane.close", arguments: ["paneID": "pane-b", "acknowledged": "false"])])
+    XCTAssertEqual(paneShape(stream), before)
+    let written = await replaces(stream)
+    XCTAssertTrue(written.isEmpty)
+
+    _ = stream.peer.selectedTabStore.closePaneContent("pane-b", in: "tab-a")
+    try await stream.sendPeerChange()
+    XCTAssertEqual(stream.tab("tab-a")?.paneContents.map(\.id), ["pane-a"])
+    let writtenAfter = await replaces(stream)
+    XCTAssertTrue(writtenAfter.isEmpty)
+  }
+
+  /// Dispatches the tab close, waits for its command, and returns once the rows removed the tab.
+  private func closeTab(_ id: WorkspaceTabID, on stream: ViewerStream) async throws
+    -> RecordingCommandChannel
+  {
+    let channel = RecordingCommandChannel.attach(
+      to: try XCTUnwrap(stream.graph.sessionWriter.sessionCommands))
+    let before = paneShape(stream)
+    let request = ActionRequest(
+      id: "workspace_tab.close", payload: ["workspace_tab_id": .string(id.rawValue)])
+    let closing = Task { @MainActor in try await stream.graph.dispatchAsync(request) }
+    try await eventually { channel.sent.count == 1 }
+    XCTAssertEqual(
+      channel.sent,
+      [.init(operation: "tab.close", arguments: ["workspaceTabID": id.rawValue, "acknowledged": "false"])])
+    XCTAssertEqual(paneShape(stream), before)
+    let written = await replaces(stream)
+    XCTAssertTrue(written.isEmpty)
+
+    _ = stream.peer.selectedTabStore.closeTab(id)
+    try await stream.sendPeerChange()
+    let result = try await closing.value
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.close")))
+    XCTAssertNil(stream.tab(id))
+    let writtenAfter = await replaces(stream)
+    XCTAssertTrue(writtenAfter.isEmpty)
+    return channel
+  }
+
+  func testViewerTabCloseSendsTheCommandAndLeavesAKeyboardElsewhereAlone() async throws {
+    let stream = try await startViewerStream()
+    defer { stream.graph.retire() }
+    stream.graph.composerFocus = ("tab-a", "pane-a")
+    let focusEvents = stream.adapter.focusedPaneContentIDs.count
+
+    _ = try await closeTab("tab-b", on: stream)
+
+    XCTAssertNotNil(stream.graph.composerFocus)
+    XCTAssertEqual(stream.adapter.focusedPaneContentIDs.count, focusEvents)
+  }
+
+  func testViewerTabCloseMovesTheKeyboardWhenItWasOnAPaneOfTheClosedTab() async throws {
+    let stream = try await startViewerStream()
+    defer { stream.graph.retire() }
+    XCTAssertTrue(stream.holdsFocus("pane-a"))
+
+    _ = try await closeTab("tab-a", on: stream)
+
+    let survivor = try XCTUnwrap(stream.tab("tab-b")?.paneContents.first?.id)
+    XCTAssertEqual(stream.graph.workspaceStore.selectedTabStore.selectedTabID, "tab-b")
+    XCTAssertTrue(stream.holdsFocus(survivor, in: "tab-b"))
   }
 }
