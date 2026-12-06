@@ -173,6 +173,19 @@ func (h *hostServices) metadataSources() (local, ssh map[string]terminalMetadata
 	return local, ssh
 }
 
+// releaseRemovedTerminals closes the SSH connections and terminates the shells
+// of panes a committed write removed. Call it after the commit, without owner.mu.
+func (h *hostServices) releaseRemovedTerminals(removedSSH []managedTerminalReference, closed []*terminal) {
+	for _, ref := range removedSSH {
+		h.owner.applySSHConnectionMethod("ssh.close", ref, runSSHHelper)
+	}
+	for _, t := range closed {
+		t.mu.Lock()
+		t.terminateClosedLocked()
+		t.mu.Unlock()
+	}
+}
+
 func (h *hostServices) writeSessionOperation(ctx context.Context, method string, input io.Reader, output io.Writer, _ string) (uint64, string) {
 	var read *sessionReadRequest
 	var replacement *sessionReplaceRequest
@@ -319,14 +332,7 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 	})
 	switch {
 	case err == nil:
-		for _, ref := range removedSSH {
-			h.owner.applySSHConnectionMethod("ssh.close", ref, runSSHHelper)
-		}
-		for _, t := range closed {
-			t.mu.Lock()
-			t.terminateClosedLocked()
-			t.mu.Unlock()
-		}
+		h.releaseRemovedTerminals(removedSSH, closed)
 		if reset != nil {
 			h.sessionResets++
 			h.pruneComposerTabs(nil)

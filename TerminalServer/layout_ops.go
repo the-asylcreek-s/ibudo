@@ -72,6 +72,26 @@ func (s *layoutState) removePane(paneID string, now time.Time) error {
 	})
 }
 
+// replacePane swaps a pane's id for a new one in place: the slot, its index in
+// the slot and a selection on the pane are kept.
+func (s *layoutState) replacePane(oldID, newID string, now time.Time) error {
+	return s.transact(func(next *layoutState) error {
+		slot := next.slotHolding(oldID)
+		if slot == nil {
+			return errLayoutPaneNotFound
+		}
+		if next.slotHolding(newID) != nil {
+			return errLayoutPaneExists
+		}
+		slot.ContentIDs[slices.Index(slot.ContentIDs, oldID)] = newID
+		if slot.SelectedContentID != nil && *slot.SelectedContentID == oldID {
+			slot.SelectedContentID = &newID
+		}
+		slot.UpdatedAt = layoutTimestamp(now)
+		return nil
+	})
+}
+
 // movePane moves a pane to targetSlotID at index (clamped to the slot's length; layoutEnd
 // appends). Within one slot it is a reorder.
 func (s *layoutState) movePane(paneID, targetSlotID string, index int, now time.Time) error {

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 )
@@ -33,6 +34,10 @@ type sessionEffect struct {
 	upserts sessionSnapshot
 	deletes []sessionRowKey
 	created map[string]string
+	// removedPanes are the pane rows the write deleted. After the commit the
+	// runner retires their SSH bindings and closes their terminals, as replace
+	// does. Only for a write with readsTerminals, which holds owner.mu.
+	removedPanes []sessionPaneTab
 }
 
 func (e *sessionEffect) writesNothing() bool {
@@ -191,6 +196,9 @@ func (h *hostServices) commitSession(ctx context.Context, readsTerminals bool,
 		return nil, 0, h.currentRevision(), err
 	}
 	var token string
+	var remainingTabs []sessionWorkspaceTab
+	var closed []*terminal
+	var removedSSH []managedTerminalReference
 	err = h.storage.withDatabase(ctx, func(db *sql.DB) error {
 		generation := h.storage.generation
 		if readsTerminals && h.owner != nil {
@@ -214,13 +222,36 @@ func (h *hostServices) commitSession(ctx context.Context, readsTerminals bool,
 		if token, err = h.sessionRevision(generation, stored, h.sessionCounter+1); err != nil {
 			return err
 		}
-		return tx.Commit()
+		if err = tx.Commit(); err != nil {
+			return err
+		}
+		remainingTabs = stored.WorkspaceTabs
+		if readsTerminals && h.owner != nil {
+			// As replace does, under owner.mu: retire the removed SSH panes' bindings
+			// and fence the removed local terminals.
+			removedSSH = h.owner.retireRemovedSSHBindingsLocked(effect.removedPanes, nil)
+			for _, pane := range effect.removedPanes {
+				if pane.Kind != "terminal" {
+					continue
+				}
+				if t := h.owner.close(pane.ID); t != nil {
+					closed = append(closed, t)
+				}
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, 0, h.currentRevision(), err
 	}
 	if effect.writesNothing() {
 		return effect, h.sessionCounter, h.currentRevision(), nil
+	}
+	if readsTerminals && h.owner != nil {
+		h.releaseRemovedTerminals(removedSSH, closed)
+	}
+	if slices.ContainsFunc(effect.deletes, func(key sessionRowKey) bool { return key.Table == sessionTableWorkspaceTabs }) {
+		h.pruneComposerTabs(remainingTabs)
 	}
 	batch, hostCursor := h.recordSessionBatch(token, effect.upserts, effect.deletes)
 	return effect, batch.Sequence, hostCursor, nil
