@@ -246,6 +246,13 @@ func TestSessionSetRatio(t *testing.T) {
 			t.Fatalf("code %q, counter %d", code, h.sessionCounter)
 		}
 	})
+	t.Run("a tab with no pane rows", func(t *testing.T) {
+		h := layoutEditHost(t)
+		sessionSQL(t, h, "DELETE FROM session_pane_tabs WHERE workspace_tab_id = ?", "t1")
+		if _, code := runCommand(h, "c1", "layout.set_ratio", ratioArguments("b0", 0.3)); code != "invalid_layout" || h.sessionCounter != 1 {
+			t.Fatalf("code %q, counter %d", code, h.sessionCounter)
+		}
+	})
 }
 
 func TestSessionLayoutEditRefusals(t *testing.T) {
