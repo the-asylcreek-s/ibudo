@@ -800,7 +800,12 @@ func coalesceOutput(e event, out <-chan event) (event, *event) {
 
 func (v *viewer) writeEvents(done <-chan struct{}) {
 	conn := v.conn
-	defer conn.Close()
+	closeConn := true
+	defer func() {
+		if closeConn {
+			conn.Close()
+		}
+	}()
 	var pending *event
 	for {
 		var e event
@@ -814,6 +819,8 @@ func (v *viewer) writeEvents(done <-chan struct{}) {
 				}
 				e = next
 			case <-done:
+				// The handler stopped the writer and owns the connection from here.
+				closeConn = false
 				return
 			}
 		}
@@ -873,7 +880,12 @@ func (s *server) handle(conn net.Conn) {
 	}()
 	v := &viewer{conn: conn, out: make(chan event, viewerQueueCapacity)}
 	done := make(chan struct{})
-	go v.writeEvents(done)
+	stopWriter := sync.OnceFunc(func() { close(done) })
+	writerStopped := make(chan struct{})
+	go func() {
+		defer close(writerStopped)
+		v.writeEvents(done)
+	}()
 	var t *terminal
 	defer func() {
 		if t != nil {
@@ -901,7 +913,7 @@ func (s *server) handle(conn net.Conn) {
 			}
 			t.mu.Unlock()
 		}
-		close(done)
+		stopWriter()
 		conn.Close()
 	}()
 	scan := bufio.NewScanner(conn)
@@ -928,6 +940,10 @@ func (s *server) handle(conn net.Conn) {
 				v.send(event{Type: "error", Message: "relay requires a fresh connection"})
 				continue
 			}
+			// Nothing else may write once the stream turns raw. Replies still queued for a
+			// client that did not wait for them are dropped.
+			stopWriter()
+			<-writerStopped
 			s.serveRelay(conn, r)
 			return
 		}

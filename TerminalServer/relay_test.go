@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -70,6 +71,79 @@ func TestRelayEcho(t *testing.T) {
 		if _, err := io.ReadFull(c.conn, got); err != nil || string(got) != "ping" {
 			t.Fatalf("%s: echo = %q, %v", host, got, err)
 		}
+	}
+}
+
+// A relay asked for while earlier replies are still being written starts with a
+// clean raw stream: the event writer is stopped first, mid-write or not.
+func TestRelayStartsCleanWithRepliesStillQueued(t *testing.T) {
+	port := echoBackend(t)
+	c := connectTest(t, testServer(t))
+	for range 3 {
+		c.send(t, request{Op: "list"})
+	}
+	c.send(t, relayRequest("127.0.0.1", port))
+	c.kind(t, "relay")
+	c.conn.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := c.conn.Write([]byte("ping")); err != nil {
+		t.Fatal(err)
+	}
+	got := make([]byte, 4)
+	if _, err := io.ReadFull(c.conn, got); err != nil || string(got) != "ping" {
+		t.Fatalf("after the relay line read %q, %v", got, err)
+	}
+}
+
+// Many dev servers bind only ::1, which is why localhost falls back to it.
+func TestRelayLocalhostReachesIPv6OnlyBackend(t *testing.T) {
+	l, err := net.Listen("tcp", "[::1]:0")
+	if err != nil {
+		t.Skip("no IPv6 loopback:", err)
+	}
+	t.Cleanup(func() { l.Close() })
+	port := l.Addr().(*net.TCPAddr).Port
+	if busy, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port))); err == nil {
+		busy.Close() // nothing listens on the IPv4 side of this port
+	} else {
+		t.Skip("the IPv4 side of the port is taken:", err)
+	}
+	go func() {
+		if c, err := l.Accept(); err == nil {
+			c.Write([]byte("six"))
+			c.Close()
+		}
+	}()
+	c := connectTest(t, testServer(t))
+	c.send(t, relayRequest("localhost", port))
+	c.kind(t, "relay")
+	c.conn.SetDeadline(time.Now().Add(5 * time.Second))
+	got := make([]byte, 3)
+	if _, err := io.ReadFull(c.conn, got); err != nil || string(got) != "six" {
+		t.Fatalf("read %q, %v", got, err)
+	}
+}
+
+// A client that goes away ends the backend connection too.
+func TestRelayClientCloseReachesBackend(t *testing.T) {
+	l, port := loopbackListener(t)
+	ended := make(chan error, 1)
+	go func() {
+		c, err := l.Accept()
+		if err != nil {
+			ended <- err
+			return
+		}
+		defer c.Close()
+		c.SetReadDeadline(time.Now().Add(5 * time.Second))
+		_, err = io.ReadAll(c)
+		ended <- err
+	}()
+	c := connectTest(t, testServer(t))
+	c.send(t, relayRequest("127.0.0.1", port))
+	c.kind(t, "relay")
+	c.conn.Close()
+	if err := <-ended; err != nil {
+		t.Fatalf("backend did not see the stream end: %v", err)
 	}
 }
 

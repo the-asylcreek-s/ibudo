@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"io"
 	"net"
 	"strconv"
@@ -80,7 +79,7 @@ func pumpRelay(a, b net.Conn) {
 	copyDirection := func(dst, src net.Conn) {
 		defer wg.Done()
 		_, err := io.Copy(dst, src)
-		if err != nil && !errors.Is(err, net.ErrClosed) || !closeWrite(dst) {
+		if err != nil || !closeWrite(dst) {
 			closeBoth()
 		}
 	}
