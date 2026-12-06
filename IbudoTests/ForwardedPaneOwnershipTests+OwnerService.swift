@@ -3,6 +3,7 @@ import Foundation
 import IbudoCore
 import IbudoServices
 import IbudoStorage
+import ObjectiveC
 import XCTest
 
 actor OwnerPaneService: ServerServiceTransport {
@@ -57,16 +58,6 @@ actor OwnerPaneService: ServerServiceTransport {
     previousEpoch = (Self.connectionID, ServerIdentity(serverID: identity.serverID, epoch: "previous-epoch"))
     publishSSH(state: "lost", milestones: [])
   }
-  private var holdsConnect = false
-  private var pendingConnect: CheckedContinuation<Void, Never>?
-
-  func holdConnect() { holdsConnect = true }
-  func resumeConnect() {
-    holdsConnect = false
-    pendingConnect?.resume()
-    pendingConnect = nil
-  }
-
   func driveReconnectProgress() { holdReconnectProgress = true }
 
   func holdSSHWaits() { holdsSSHWaits = true }
@@ -382,9 +373,6 @@ actor OwnerPaneService: ServerServiceTransport {
             let saved = await layout.submissions.last(where: { $0.snapshot != nil })?.snapshot?.paneTabs
             XCTAssertTrue(saved?.contains { $0.id == paneID && !$0.payload.contains("serverResource") } == true)
           }
-          if holdsConnect, operation.method == "ssh.connect" {
-            await withCheckedContinuation { pendingConnect = $0 }
-          }
           operation.output = try submit(id, operation)
           operations[id] = operation
           result = receipt(id, operation)
@@ -473,6 +461,11 @@ actor OwnerPaneService: ServerServiceTransport {
     default:
       throw ServerServiceError.unsupported
     }
+  }
+
+  /// What the server does for `ssh.connect_profile` once it has made the pane: it starts the connection.
+  func connectFromServer(paneID: String) throws {
+    _ = try createSSHConnection(paneID: paneID, operationID: nil)
   }
 
   /// The first connection of a pane starts as the static one unless it replaces a persisted connection.
@@ -664,4 +657,41 @@ actor OwnerPaneService: ServerServiceTransport {
       "size": op.output?.count ?? 0, "revision": 1,
     ]
   }
+}
+
+private nonisolated(unsafe) var sshServerKey: UInt8 = 0
+
+@MainActor
+extension ForwardedWorkspaceGraph {
+  /// Stands in for the owner's `ssh.connect_profile`: it makes the pane and starts the owner
+  /// fixture's connection before it answers. The graph keeps the server alive.
+  @discardableResult
+  func standInSSHServer(_ owner: OwnerPaneService) -> PaneCreateServer {
+    let server = standInPaneCreateServer()
+    attachSSHProfile(to: server, owner: owner)
+    server.onSSHPaneArrived = { [weak self] pane, tabID in self?.terminalBootstrap.prepare(pane, in: tabID) }
+    objc_setAssociatedObject(self, &sshServerKey, server, .OBJC_ASSOCIATION_RETAIN)
+    return server
+  }
+}
+
+@MainActor
+extension IbudoRuntime {
+  /// The same for the owner Mac's own runtime.
+  @discardableResult
+  func standInSSHServer(_ owner: OwnerPaneService) -> PaneCreateServer {
+    attachSSHProfile(to: paneCreateServer, owner: owner)
+    paneCreateServer.onSSHPaneArrived = { [weak self] pane, tabID in
+      self?.terminalRuntimeBootstrap.prepare(pane, in: tabID)
+    }
+    return paneCreateServer
+  }
+}
+
+@MainActor
+private func attachSSHProfile(to server: PaneCreateServer, owner: OwnerPaneService) {
+  server.sshProfile = try? SSHProfile(
+    id: OwnerPaneService.profileID, profileRevision: 1, displayName: "Fixture owner",
+    address: "fixture.invalid", createdAt: Date(), updatedAt: Date())
+  server.onSSHConnect = { pane in try? await owner.connectFromServer(paneID: pane.rawValue) }
 }

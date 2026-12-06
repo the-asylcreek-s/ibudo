@@ -1,0 +1,8 @@
+{
+  "id": "7B5C1E2A-0000-4000-8000-000000000004",
+  "workspaceTabID": "t1",
+  "position": 1,
+  "kind": "sshTerminal",
+  "payload": "{\"createdAt\":\"1970-01-01T00:00:00Z\",\"generatedTitle\":\"ssh owned connection\",\"kind\":\"sshTerminal\",\"paneContentID\":\"7B5C1E2A-0000-4000-8000-000000000004\",\"sanitizedEnvironmentOverrides\":{},\"sshTerminalContext\":{\"launchIdentity\":{\"kind\":\"profile\",\"profileID\":\"9AE01BE0-9527-4A9C-A1B1-EA9895319DE3\",\"profileRevision\":1,\"snapshot\":{\"displayName\":\"owned connection\",\"address\":\"example.invalid\",\"authenticationMode\":\"agent_or_default\",\"identityFileReferences\":[],\"supportedOptions\":{\"setEnv\":[],\"proxyCommand\":\"exec /bin/sleep 60\"}}},\"resolvedDisplayLabel\":\"owned connection\",\"serverResource\":{\"owner\":{\"serverID\":\"owner\",\"epoch\":\"epoch\"},\"connectionID\":\"C0000000-0000-4000-8000-000000000002\",\"generation\":\"A0000000-0000-4000-8000-000000000002\",\"terminalID\":\"ssh-C0000000-0000-4000-8000-000000000002\",\"profileID\":\"9AE01BE0-9527-4A9C-A1B1-EA9895319DE3\",\"profileRevision\":1},\"startupIntent\":\"ssh_session\",\"titleMetadata\":{}},\"updatedAt\":\"1970-01-01T00:00:00Z\",\"version\":1,\"workspaceTabID\":\"t1\"}",
+  "updatedAt": "2027-01-15T09:00:00.000Z"
+}

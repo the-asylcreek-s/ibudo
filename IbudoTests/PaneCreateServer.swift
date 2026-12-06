@@ -50,7 +50,7 @@ final class PaneCreateServer {
     self.surface = surface
     self.arrived = arrived
     let connection = Connection { [weak self] frame in
-      Task { @MainActor in self?.handle(frame) }
+      Task { @MainActor in await self?.handle(frame) }
     }
     _ = commands.attach(
       connection, routes: routes, identity: ServerIdentity(serverID: "owner", epoch: "e1"))
@@ -64,13 +64,18 @@ final class PaneCreateServer {
     func close() {}
   }
 
-  private func handle(_ frame: Data) {
+  private func handle(_ frame: Data) async {
     guard let object = try? JSONSerialization.jsonObject(with: frame) as? [String: Any],
       let service = object["service"] as? [String: Any], let id = service["id"] as? String,
       let payload = service["payload"] as? [String: Any],
       let commandID = payload["commandId"] as? String,
-      payload["operation"] as? String == "pane.create",
       let arguments = payload["arguments"] as? [String: Any]
+    else { return }
+    if payload["operation"] as? String == "ssh.connect_profile" {
+      await handleSSHConnect(id: id, commandID: commandID, arguments: arguments)
+      return
+    }
+    guard payload["operation"] as? String == "pane.create"
     else { return }
     let kind = arguments["kind"] as? String ?? ""
     let location = arguments["location"] as? [String: Any] ?? [:]
@@ -117,6 +122,63 @@ final class PaneCreateServer {
     if let data = try? JSONSerialization.data(withJSONObject: ["service": reply]) {
       _ = routes.deliver(id, data)
     }
+  }
+
+  /// The `ssh.connect_profile` commands received, as the arguments the app sent.
+  private(set) var sshConnects: [[String: String]] = []
+  /// The profile an `ssh.connect_profile` command connects to.
+  var sshProfile: SSHProfile?
+
+  /// Runs after the pane is made, as the server starts the connection before it answers.
+  var onSSHConnect: (@MainActor (PaneContentID) async -> Void)?
+  /// What rendering the arrived pane does: prepares its terminal.
+  var onSSHPaneArrived: (@MainActor (PaneContentRecord, WorkspaceTabID) -> Void)?
+
+  private func handleSSHConnect(id: String, commandID: String, arguments: [String: Any]) async {
+    sshConnects.append(arguments.compactMapValues { "\($0)" })
+    let reply: [String: Any]
+    if let refusal {
+      reply = ["error": ["code": refusal, "message": "refused"]]
+    } else if let paneID = createSSHPane(arguments) {
+      await onSSHConnect?(PaneContentID(paneID))
+      if let tabID = (arguments["workspaceTabID"] as? String).map({ WorkspaceTabID($0) }),
+        let pane = store()?.workspace(containingTabID: tabID)?.tabStore.tabs
+          .first(where: { $0.id == tabID })?.paneContents.first(where: { $0.id.rawValue == paneID })
+      {
+        onSSHPaneArrived?(pane, tabID)
+      }
+      reply = [
+        "result": [
+          "commandId": commandID, "sequence": sshConnects.count,
+          "created": ["paneID": paneID, "slotID": "slot", "outcome": "created"],
+        ]
+      ]
+    } else {
+      reply = ["error": ["code": "invalid_request", "message": "refused"]]
+    }
+    if let data = try? JSONSerialization.data(withJSONObject: ["service": reply]) {
+      _ = routes.deliver(id, data)
+    }
+  }
+
+  private func createSSHPane(_ arguments: [String: Any]) -> String? {
+    guard let profile = sshProfile, let identity = try? SSHPaneLaunchIdentity(profile: profile),
+      let tabID = (arguments["workspaceTabID"] as? String).map({ WorkspaceTabID($0) }),
+      let owner = store()?.workspace(containingTabID: tabID)
+    else { return nil }
+    guard deliversPane else { return "undelivered" }
+    if let surface = surface(tabID),
+      let pane = owner.tabStore.reserveSSHTerminalPaneContent(launchIdentity: identity, in: tabID)
+    {
+      let source = PaneContentID(arguments["sourcePaneID"] as? String ?? "")
+      guard case .succeeded = surface.performAppendPaneContent(pane, inSplitContaining: source)
+      else { return nil }
+      return pane.id.rawValue
+    }
+    guard case .created(let paneID) = owner.tabStore.createSSHTerminalPane(
+      launchIdentity: identity, in: tabID)
+    else { return nil }
+    return paneID.rawValue
   }
 
   private func createTerminal(_ command: Command) -> (paneID: String, outcome: String)? {
@@ -227,6 +289,18 @@ extension IbudoRuntime {
       arrived: { [weak self] in self?.scheduleFileTreeRuntimeReconcile() })
     sessionCommandsForTesting = server.commands
     objc_setAssociatedObject(self, &paneCreateServerKey, server, .OBJC_ASSOCIATION_RETAIN)
+    return server
+  }
+
+  /// Stands in for the server's `ssh.connect_profile`: the pane it makes arrives and is prepared, as
+  /// rendering does.
+  @discardableResult
+  func standInSSHServer(profile: SSHProfile) -> PaneCreateServer {
+    let server = paneCreateServer
+    server.sshProfile = profile
+    server.onSSHPaneArrived = { [weak self] pane, tabID in
+      self?.terminalRuntimeBootstrap.prepare(pane, in: tabID)
+    }
     return server
   }
 

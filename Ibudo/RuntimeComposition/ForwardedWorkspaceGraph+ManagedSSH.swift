@@ -5,39 +5,8 @@ import IbudoCore
 import IbudoServices
 import IbudoTerminalRuntime
 
-/// Owner-held SSH connections shown in a forwarded workspace: creation, status projection and
-/// reconnect. The owning server runs the SSH process; this viewer reads and closes it.
+/// Owner-held SSH connections shown in a forwarded workspace: status projection and reconnect. The owning server runs the SSH process; this viewer reads and closes it.
 extension ForwardedWorkspaceGraph {
-  func createManagedSSHPane(
-    _ identity: SSHPaneLaunchIdentity, context: ActionContextSnapshot
-  ) -> SSHPaneCreationResult {
-    if let refusal = actionRefusal("ssh.connect_profile") { return .unavailable(refusal) }
-    guard isDisplayed, let tabID = context.workspaceTab?.id,
-      let owner = workspaceStore.workspace(containingTabID: tabID),
-      owner.workspaceID == workspaceStore.selectedWorkspaceID
-    else { return .unavailable(Self.offlineAction) }
-    let store = owner.tabStore
-    let pane: PaneContentRecord
-    if let surface = surfaceRegistry.surface(for: tabID) {
-      guard let reserved = store.reserveSSHTerminalPaneContent(
-        launchIdentity: identity, in: tabID),
-        case .succeeded = surface.performAppendPaneContent(reserved)
-      else { return .unavailable(Self.unsupportedAction) }
-      pane = reserved
-    } else {
-      guard case .created(let paneID) = store.createSSHTerminalPane(
-        launchIdentity: identity, in: tabID),
-        let created = store.tabs.first(where: { $0.id == tabID })?
-          .paneContents.first(where: { $0.id == paneID })
-      else { return .unavailable(Self.unsupportedAction) }
-      pane = created
-    }
-    terminalBootstrap.prepare(pane, in: tabID)
-    sessionPersistenceCoordinator.connectCreatedSSHPane(pane, tabID: tabID)
-    _ = claimFocus(pane.id, in: tabID)
-    return .created(pane.id)
-  }
-
   func remoteHelperRetryTarget(_ context: ActionContextSnapshot) -> PaneContentID? {
     guard isDisplayed, servicesAvailable,
       let pane = context.selectedPane, pane.kind == .sshTerminal,
@@ -98,10 +67,6 @@ extension ForwardedWorkspaceGraph {
         }
       }, didConnect: { [weak self] in self?.panels.refreshProfiles() },
       supportsClose: handshake.info.methods.contains("ssh.close"))
-    sessionPersistenceCoordinator.didCommitSSHPaneCreation = { [weak self] pane, tabID in
-      guard let self, servicesAvailable, !retired else { return }
-      terminalBootstrap.connectCommittedSSHPane(pane, in: tabID)
-    }
     terminalRuntimeRegistry.bindSSHStartupProgressHandler { [weak self] paneID, progress in
       self?.updateSSHPane(paneID) { $0.updateSSHStartupProgress(progress, for: paneID) }
     }

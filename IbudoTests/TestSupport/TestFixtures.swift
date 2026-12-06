@@ -84,8 +84,12 @@ enum SSHProfileActionFixture {
     profiles.first { $0.id == id }.map(SSHProfileReadResult.valid)
   }
 
+  static func profile(address: String = "prod") -> SSHProfile {
+    profiles.first { $0.address == address }!
+  }
+
   static func request(address: String = "prod") -> ActionRequest {
-    let profile = profiles.first { $0.address == address }!
+    let profile = profile(address: address)
     return ActionRequest(
       id: "ssh.connect_profile", payload: ["profile_id": .string(profile.id.uuidString)])
   }

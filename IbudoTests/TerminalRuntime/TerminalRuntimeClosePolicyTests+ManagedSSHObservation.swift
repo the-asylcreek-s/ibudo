@@ -34,31 +34,6 @@ extension TerminalRuntimeClosePolicyTests {
     XCTAssertFalse(methods.contains("ssh.exchange.begin"))
   }
 
-  func testPendingManagedSSHConnectSuppressesMissingBindingFallback() async throws {
-    let (runtime, managed, owner, _) = try await makeManagedSSHObservation(
-      state: nil, waitForObservation: false)
-    defer { managed.cancelPreparations() }
-    let connect = Task { await managed.connect("pane-1") }
-    defer { connect.cancel() }
-    try await observeSSHCondition {
-      let pending = await owner.isConnectPending
-      let listings = await owner.listings
-      return pending && listings == 1
-    }
-    try await Task.sleep(for: .milliseconds(100))
-
-    let context = { runtime.workspaceTabStore.selectedTab?.paneContents.first?.sshTerminalContext }
-    XCTAssertEqual(context()?.managedBindingState, .awaiting)
-    XCTAssertEqual(context()?.processState, .launching)
-    _ = await managed.reconnect("pane-1")
-    let methods = await owner.methods
-    XCTAssertFalse(methods.contains("ssh.reconnect"))
-
-    await owner.failConnect()
-    await connect.value
-    XCTAssertEqual(context()?.managedBindingState, .missing)
-  }
-
   func testManagedSSHObservationSurvivesUnansweredWaitAndCancelsOnDetach() async throws {
     let (runtime, managed, owner, resource) = try await makeManagedSSHObservation()
     defer { managed.cancelPreparations() }
@@ -99,7 +74,7 @@ extension TerminalRuntimeClosePolicyTests {
     XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.paneContents.first?.sshTerminalContext?.startupProgress?.canReconnect, false)
   }
 
-  func makeManagedSSHObservation(state: String? = "connected", waitForObservation: Bool = true) async throws
+  func makeManagedSSHObservation(state: String? = "connected") async throws
     -> (IbudoRuntime, ManagedSSHConnectionRuntime, ManagedSSHObservationTransport, ServerSSHConnectionResource)
   {
     let runtime = try Self.runtime(adapter: RecordingClosePolicyTerminalRuntimeAdapter())
@@ -118,11 +93,9 @@ extension TerminalRuntimeClosePolicyTests {
       registry: runtime.terminalRuntimeRegistry, workspaceStore: { runtime.workspaceStore },
       didUpdate: { _, _ in }, bindingWait: .milliseconds(30))
     managed.prepare(pane, configuration: nil)
-    if waitForObservation {
-      try await observeSSHCondition {
-        let context = runtime.workspaceTabStore.selectedTab?.paneContents.first?.sshTerminalContext
-        return state == nil ? context?.managedBindingState == .missing : context?.processState == .running
-      }
+    try await observeSSHCondition {
+      let context = runtime.workspaceTabStore.selectedTab?.paneContents.first?.sshTerminalContext
+      return state == nil ? context?.managedBindingState == .missing : context?.processState == .running
     }
     return (runtime, managed, transport, resource)
   }
@@ -142,8 +115,6 @@ actor ManagedSSHObservationTransport: ServerServiceTransport {
   private var state: String?
   private var revision: UInt64 = 1
   private var dropWait = false
-  private var holdsConnect = true
-  private(set) var isConnectPending = false
   private(set) var methods: [String] = []
   private(set) var listings = 0
 
@@ -158,8 +129,6 @@ actor ManagedSSHObservationTransport: ServerServiceTransport {
   }
 
   func dropNextWait() { dropWait = true }
-
-  func failConnect() { holdsConnect = false }
 
   func replaceConnection() {
     resource = ServerSSHConnectionResource(
@@ -184,11 +153,6 @@ actor ManagedSSHObservationTransport: ServerServiceTransport {
         let value = try JSONSerialization.jsonObject(with: JSONEncoder().encode(resource))
         return [["paneID": "pane-1", "state": state, "closed": false, "resource": value] as [String: Any]]
       } ?? []]
-    case "ssh.exchange.begin":
-      isConnectPending = true
-      defer { isConnectPending = false }
-      while holdsConnect { try await Task.sleep(for: .milliseconds(10)) }
-      throw ServerServiceError.timeout
     case "changes.wait":
       let payload = try XCTUnwrap(call["payload"] as? [String: Any])
       let after = try XCTUnwrap(payload["after"] as? UInt64)
