@@ -107,6 +107,15 @@ type sessionReceipts struct {
 	order []string
 }
 
+// answer is the reply for a command id that already has a receipt.
+func (r *sessionReceipts) answer(id, fingerprint string) (reply sessionCommandReply, code string, known bool) {
+	receipt, known := r.byID[id]
+	if known && receipt.fingerprint != fingerprint {
+		return reply, "command_id_reused", true
+	}
+	return receipt.reply, "", known
+}
+
 func (r *sessionReceipts) store(id string, receipt sessionReceipt) {
 	if r.byID == nil {
 		r.byID = make(map[string]sessionReceipt)
@@ -138,25 +147,24 @@ func (h *hostServices) runSessionCommand(ctx context.Context, payload json.RawMe
 	runArguments := request.Arguments
 
 	if command.prepare != nil {
-		// A retry returns its receipt without checking again.
+		// A retry returns its receipt without checking again. It returns here, so
+		// run only ever receives what prepare produced.
 		h.sessionMu.Lock()
-		_, known := h.sessionReceipts.byID[request.CommandID]
+		receipt, code, known := h.sessionReceipts.answer(request.CommandID, fingerprint)
 		h.sessionMu.Unlock()
-		if !known {
-			var err error
-			if runArguments, err = runPrepare(ctx, h, command.prepare, request.Arguments); err != nil {
-				return reply, h.currentRevision(), sessionCommandFailureCode(err)
-			}
+		if known {
+			return receipt, h.currentRevision(), code
+		}
+		var err error
+		if runArguments, err = runPrepare(ctx, h, command.prepare, request.Arguments); err != nil {
+			return reply, h.currentRevision(), sessionCommandFailureCode(err)
 		}
 	}
 
 	h.sessionMu.Lock()
 	defer h.sessionMu.Unlock()
-	if receipt, ok := h.sessionReceipts.byID[request.CommandID]; ok {
-		if receipt.fingerprint != fingerprint {
-			return reply, h.currentRevision(), "command_id_reused"
-		}
-		return receipt.reply, h.currentRevision(), ""
+	if receipt, code, known := h.sessionReceipts.answer(request.CommandID, fingerprint); known {
+		return receipt, h.currentRevision(), code
 	}
 	if err := h.reconcilePendingSSHLedger(ctx); err != nil {
 		return reply, h.currentRevision(), sessionCommandFailureCode(err)

@@ -274,22 +274,31 @@ func terminalCWD(h *hostServices, panes []sessionPaneTab, source sessionPaneTab)
 		candidates = append(candidates, panes[i])
 	}
 	for _, pane := range candidates {
-		if h.owner != nil {
-			if cwd := h.owner.terminalMetadata[pane.ID].CWD; cwd != "" {
-				return cwd, true
-			}
-		}
-		var payload struct {
-			TerminalContext *struct {
-				RequestedCWD string `json:"requestedCWD"`
-			} `json:"terminalContext"`
-		}
-		if json.Unmarshal([]byte(pane.Payload), &payload) == nil && payload.TerminalContext != nil && payload.TerminalContext.RequestedCWD != "" {
-			return payload.TerminalContext.RequestedCWD, true
+		if cwd := paneCWD(h, pane); cwd != "" {
+			return cwd, true
 		}
 	}
 	home, err := os.UserHomeDir()
 	return home, err == nil && home != ""
+}
+
+// paneCWD is the directory the pane's shell reported, else the one it was
+// started in, else "". The caller holds h.owner.mu.
+func paneCWD(h *hostServices, pane sessionPaneTab) string {
+	if h.owner != nil {
+		if cwd := h.owner.terminalMetadata[pane.ID].CWD; cwd != "" {
+			return cwd
+		}
+	}
+	var payload struct {
+		TerminalContext *struct {
+			RequestedCWD string `json:"requestedCWD"`
+		} `json:"terminalContext"`
+	}
+	if json.Unmarshal([]byte(pane.Payload), &payload) == nil && payload.TerminalContext != nil {
+		return payload.TerminalContext.RequestedCWD
+	}
+	return ""
 }
 
 // previewLocation validates the location and returns its payload form, and for

@@ -117,7 +117,7 @@ func startSSHResolve(ctx context.Context, files sshFileRequester, path, sessionR
 		if err == nil && code == "" {
 			var resolved struct{ Path, Kind string }
 			if json.Unmarshal(body, &resolved) != nil {
-				r.err = errors.New("invalid resolve reply")
+				r.code = "internal_error" // a reply the helper got wrong, not a lost helper
 			}
 			r.path, r.kind = resolved.Path, resolved.Kind
 		}

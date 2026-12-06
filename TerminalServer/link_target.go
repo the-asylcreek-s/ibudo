@@ -20,7 +20,8 @@ var linkColonSchemes = []string{"mailto:", "ssh:", "tel:", "magnet:", "news:"}
 // control characters, an external URL, or a file: URL without an absolute path.
 // The column is parsed and dropped.
 func parseLinkTarget(text string) (file string, line int, ok bool) {
-	if text == "" || strings.IndexFunc(text, unicode.IsControl) >= 0 {
+	// Cc and Cf, as Swift's CharacterSet.controlCharacters.
+	if text == "" || strings.IndexFunc(text, func(r rune) bool { return unicode.In(r, unicode.Cc, unicode.Cf) }) >= 0 {
 		return "", 0, false
 	}
 	lowercased := strings.ToLower(text)

@@ -168,13 +168,18 @@ func TestSessionLinkOpenTilde(t *testing.T) {
 
 func TestSessionLinkOpenWithoutADirectory(t *testing.T) {
 	f := newLinkFixture(t)
-	t.Setenv("HOME", "")
+	// Neither the tab's first terminal (p1, in the root) nor the home directory
+	// stands in for a pane that has no directory of its own.
+	t.Setenv("HOME", f.root)
 	h := linkHost(t, f)
-	sessionSQL(t, h, `UPDATE session_pane_tabs SET payload = replace(payload, ',"terminalContext":{"requestedCWD":"`+f.root+`"}', '') WHERE id = 'p1'`)
-	assertLinkRefused(t, h, linkArguments("t1", "p1", "a.txt", ""), "link_unresolved")
-	assertLinkRefused(t, h, linkArguments("t1", "p1", "~/a.txt", ""), "link_unresolved")
-	if _, code := runCommand(h, "ok", "link.open", linkArguments("t1", "p1", filepath.Join(f.root, "a.txt"), "")); code != "" {
+	sessionSQL(t, h, `UPDATE session_pane_tabs SET payload = replace(payload, ',"terminalContext":{"requestedCWD":"/work/p2"}', '') WHERE id = 'p2'`)
+	assertLinkRefused(t, h, linkArguments("t1", "p2", "a.txt", ""), "link_unresolved")
+	reply, code := runCommand(h, "ok", "link.open", linkArguments("t1", "p2", filepath.Join(f.root, "sub/b.txt"), ""))
+	if code != "" {
 		t.Fatal(code)
+	}
+	if path, root := previewLocationOf(t, h, reply.Created["paneID"]); path != filepath.Join(f.root, "sub/b.txt") || root != filepath.Join(f.root, "sub") {
+		t.Fatal(path, root)
 	}
 }
 

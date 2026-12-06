@@ -32,6 +32,7 @@ type fakeAnswer struct {
 	kind, path string // a response: stat's kind, or resolve's path and kind
 	code       string // the helper's error code
 	err        error  // a transport error
+	malformed  bool   // a response that is not the expected object
 }
 
 func newFakeSSHHost() *fakeSSHHost {
@@ -82,6 +83,9 @@ func (f *fakeSSHHost) Request(_ context.Context, channel sshclient.Channel, payl
 	case answer.code != "":
 		body, _ := json.Marshal(map[string]string{"code": answer.code})
 		return sshclient.Frame{MessageKind: "error", Payload: body}, nil
+	}
+	if answer.malformed {
+		return sshclient.Frame{MessageKind: "response", Payload: []byte("[]")}, nil
 	}
 	body, _ := json.Marshal(map[string]any{"kind": answer.kind, "path": answer.path, "size": 1})
 	return sshclient.Frame{MessageKind: "response", Payload: body}, nil
@@ -201,6 +205,11 @@ func TestSSHLinkCheck(t *testing.T) {
 			f.stats["/work/link"] = fakeAnswer{kind: "symlink"}
 			f.resolved["/work/link"] = fakeAnswer{err: errors.New("closed")}
 		}, "/work/link", nil, linkCheckResult{code: "helper_unavailable"}},
+		// Swift's protocolFailure: the helper answered, so it is not a lost helper.
+		{"aLinkWhoseResolveReplyIsMalformedIsRefused", func(f *fakeSSHHost) {
+			f.stats["/work/link"] = fakeAnswer{kind: "symlink"}
+			f.resolved["/work/link"] = fakeAnswer{malformed: true}
+		}, "/work/link", nil, linkCheckResult{code: "link_unresolvable"}},
 		// `fs.resolve` answers with every link followed, the folder itself included, so the
 		// target is judged against the resolved root and kept in terms of the root as written.
 		{"aLinkInAFolderReachedThroughALinkIsNotReRooted", func(f *fakeSSHHost) {

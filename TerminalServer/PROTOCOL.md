@@ -667,8 +667,10 @@ app and a viewer take the same path. Arguments:
   knows the tmux or Neovim directory; the server knows only the one the shell
   reported). When present it overrides the server's own lookup and must be
   absolute and clean (for an SSH pane, valid under the remote file rules); else
-  `invalid_request`. When absent the server uses what `pane.create` uses for a
-  terminal's directory.
+  `invalid_request`. When absent the server uses the pane's own directory: the
+  one its shell reported, else the one it was started in. With neither, a
+  relative path is `link_unresolved`; no other pane's directory and no home
+  directory stands in.
 - The path is resolved as the Swift app did: `~` and `~/…` expand to the
   server's home directory, `~user` and `$VAR…` are unresolved, a relative path
   joins the directory. The preview's root is the directory when it contains the

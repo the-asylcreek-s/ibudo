@@ -63,6 +63,7 @@ func TestParseLinkTarget(t *testing.T) {
 		// rejectsUnusableText
 		{"empty", "", "", 0, false},
 		{"control character", "a\x07b", "", 0, false},
+		{"format character", "a\u202eb", "", 0, false},
 		{"colon number only", ":42", "", 0, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

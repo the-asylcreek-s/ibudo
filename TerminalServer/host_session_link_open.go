@@ -39,7 +39,7 @@ type linkOpenPrepared struct {
 // linkSource is the source pane as the prepare phase read it.
 type linkSource struct {
 	kind     string
-	cwd      string                 // what pane.create would use, for a terminal
+	cwd      string                 // a terminal's own directory, "" when unknown
 	resource *sshConnectionResource // the connection of an SSH pane, if its payload names one
 }
 
@@ -107,7 +107,9 @@ func (h *hostServices) readLinkSource(ctx context.Context, args *linkOpenArgumen
 		source.kind = panes[i].Kind
 		switch source.kind {
 		case "terminal":
-			source.cwd, _ = terminalCWD(h, panes, panes[i])
+			// The pane's own directory only, as the app resolved it: another
+			// pane's or the home directory would widen the preview's root.
+			source.cwd = paneCWD(h, panes[i])
 		case "sshTerminal":
 			source.resource = sshPaneResource(panes[i].Payload)
 		}
