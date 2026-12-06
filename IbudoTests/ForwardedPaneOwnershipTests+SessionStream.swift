@@ -73,9 +73,13 @@ final class ViewerStream {
 
 @MainActor
 extension ForwardedPaneOwnershipTests {
-  func startViewerStream(viewStateRoot: URL? = nil) async throws -> ViewerStream {
+  func startViewerStream(
+    viewStateRoot: URL? = nil, listsProfiles: Bool = false
+  ) async throws -> ViewerStream {
     let rows = try liveLayoutRows()
-    let owner = OwnerPaneService(rows: rows, liveLayout: true, advertisesSessionStream: true)
+    let owner = OwnerPaneService(
+      rows: rows, liveLayout: true, listsProfiles: listsProfiles,
+      advertisesSessionStream: true)
     let loaded = try await load(owner)
     let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
     let graph = try makeGraph(loaded, adapter: adapter, viewStateRoot: viewStateRoot)
@@ -392,5 +396,108 @@ extension ForwardedPaneOwnershipTests {
     let survivor = try XCTUnwrap(stream.tab("tab-b")?.paneContents.first?.id)
     XCTAssertEqual(stream.graph.workspaceStore.selectedTabStore.selectedTabID, "tab-b")
     XCTAssertTrue(stream.holdsFocus(survivor, in: "tab-b"))
+  }
+
+  func testViewerMixedSessionSendsCommandsWithoutReplace() async throws {
+    let viewStateRoot = URL.temporaryDirectory.appendingPathComponent(
+      UUID().uuidString, isDirectory: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: viewStateRoot) }
+    let stream = try await startViewerStream(viewStateRoot: viewStateRoot, listsProfiles: true)
+    defer { stream.graph.retire() }
+    let channel = RecordingCommandChannel.attach(
+      to: try XCTUnwrap(stream.graph.sessionWriter.sessionCommands))
+
+    // 1. Split
+    let splitPane = try StreamFixtures.split(stream.peer, tab: "tab-a")
+    channel.createdPaneID = splitPane.rawValue
+    let splitReq = ActionRequest(
+      id: "pane.split_right",
+      payload: ["workspace_tab_id": .string("tab-a"), "pane_id": .string("pane-a")])
+    let splitting = Task { @MainActor in try await stream.graph.dispatchAsync(splitReq) }
+    try await eventually { channel.sent.count == 1 }
+    try await stream.sendPeerChange()
+    let splitRes = try await splitting.value
+    XCTAssertEqual(
+      splitRes,
+      .succeeded(ActionDispatchReceipt(actionID: "pane.split_right", details: ["pane_id": .string(splitPane.rawValue)])))
+    XCTAssertTrue(stream.tab("tab-a")?.paneContents.contains { $0.id == splitPane } == true)
+
+    // 2. Rename
+    let renameReq = ActionRequest(
+      id: "pane.rename",
+      payload: [
+        "workspace_tab_id": .string("tab-a"), "pane_id": .string("pane-a"),
+        "title": .string("Renamed"),
+      ])
+    let renameRes = try await stream.graph.dispatchAsync(renameReq)
+    XCTAssertEqual(renameRes, .succeeded(ActionDispatchReceipt(actionID: "pane.rename")))
+    var renamed = try XCTUnwrap(
+      stream.peer.selectedTabStore.tabs.first { $0.id == "tab-a" }?.paneContents.first {
+        $0.id == "pane-a"
+      })
+    renamed.titleOverride = "Renamed"
+    _ = stream.peer.selectedTabStore.replacePaneContent("pane-a", with: renamed, in: "tab-a")
+    try await stream.sendPeerChange()
+    XCTAssertEqual(
+      stream.tab("tab-a")?.paneContents.first { $0.id == "pane-a" }?.titleOverride, "Renamed")
+
+    // 3. Move
+    let targetSlot = try XCTUnwrap(
+      stream.tab("tab-a")?.layoutState.slotRecords.first { $0.contentIDs.contains("pane-a") }?.id)
+    let moveReq = ActionRequest(
+      id: "pane.move_to_slot",
+      payload: [
+        "workspace_tab_id": .string("tab-a"), "pane_id": .string(splitPane.rawValue),
+        "target_slot_id": .string(targetSlot.rawValue),
+      ])
+    let moveRes = try await stream.graph.dispatchAsync(moveReq)
+    XCTAssertEqual(moveRes, .succeeded(ActionDispatchReceipt(actionID: "pane.move_to_slot")))
+    _ = stream.peer.selectedTabStore.movePaneContent(splitPane, to: targetSlot, in: "tab-a")
+    try await stream.sendPeerChange()
+    XCTAssertTrue(
+      stream.tab("tab-a")?.layoutState.slotRecords.first { $0.id == targetSlot }?.contentIDs
+        .contains(splitPane) == true)
+
+    // 4. Close
+    let closeReq = ActionRequest(
+      id: "pane.close",
+      payload: ["workspace_tab_id": .string("tab-a"), "pane_id": .string(splitPane.rawValue)])
+    let closing = Task { @MainActor in try await stream.graph.dispatchAsync(closeReq) }
+    try await eventually { channel.sent.count == 4 }
+    _ = stream.peer.selectedTabStore.closePaneContent(splitPane, in: "tab-a")
+    try await stream.sendPeerChange()
+    let closeRes = try await closing.value
+    XCTAssertEqual(closeRes, .succeeded(ActionDispatchReceipt(actionID: "pane.close")))
+    XCTAssertFalse(stream.tab("tab-a")?.paneContents.contains { $0.id == splitPane } == true)
+
+    // 5. Focus
+    let focusReq = ActionRequest(
+      id: "pane.focus",
+      payload: ["workspace_tab_id": .string("tab-a"), "pane_id": .string("pane-b")])
+    XCTAssertEqual(
+      stream.graph.dispatch(focusReq), .succeeded(ActionDispatchReceipt(actionID: "pane.focus")))
+
+    // 6. Sidebar
+    let sidebarReq = ActionRequest(id: "workspace_tab.toggle_ssh_sidebar")
+    XCTAssertEqual(
+      stream.graph.dispatch(sidebarReq),
+      .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.toggle_ssh_sidebar")))
+
+    // 7. Quit
+    await stream.graph.finishSavingForAppTermination()
+
+    let key = stream.owner.identity.serverID.utf8.map { String(format: "%02x", $0) }.joined()
+    let saved = try JSONDecoder().decode(
+      SessionViewState.self,
+      from: Data(contentsOf: viewStateRoot.appendingPathComponent("session-view-state/\(key).json")))
+    XCTAssertEqual(saved.tabs["tab-a"]?.selectedPaneID, "pane-b")
+    XCTAssertEqual(saved.tabs["tab-a"]?.sidebar.isVisible, true)
+    XCTAssertEqual(saved.tabs["tab-a"]?.sidebar.activeMode, PanelModeID.ssh.rawValue)
+
+    XCTAssertEqual(
+      channel.sent.map(\.operation), ["pane.create", "pane.rename", "pane.move_to_slot", "pane.close"])
+    let allowed: Set<String> = ["read", "subscribe", "command", "reset"]
+    let methods = await stream.owner.layout.submissions.map(\.method)
+    XCTAssertTrue(methods.allSatisfy(allowed.contains), "Unexpected transport methods: \(methods)")
   }
 }
