@@ -109,6 +109,43 @@ struct ServerSessionCommandSwiftPMTests {
   }
 
   @Test(.timeLimit(.minutes(1)))
+  func commandsThatWaitedOutAReconnectAreSentInTheOrderIssued() async throws {
+    let gates = OSAllocatedUnfairLock(initialState: [CheckedContinuation<Void, Never>]())
+    let (polls, pollStarted) = AsyncStream<Void>.makeStream()
+    let commands = ServerSessionCommands(
+      waitForAttachmentPoll: { _ in
+        await withCheckedContinuation { gate in
+          gates.withLock { $0.append(gate) }
+          pollStarted.yield(())
+        }
+      })
+    defer { commands.close() }
+    var polled = polls.makeAsyncIterator()
+
+    async let first = commands.command("pane.rename", arguments: Args(), commandID: "first")
+    _ = await polled.next()
+    async let second = commands.command("pane.rename", arguments: Args(), commandID: "second")
+    _ = await polled.next()
+
+    let connection = FakeConnection([])
+    let routes = ServiceRoutes()
+    connection.respond { id, commandID in
+      _ = routes.deliver(
+        id, Data(Frames.commandReply(id, commandID: commandID ?? "", sequence: 1).utf8))
+      return []
+    }
+    _ = commands.attach(connection, routes: routes, identity: identity)
+    // The later command notices the reconnect first and still waits for its turn.
+    gates.withLock { $0[1] }.resume()
+    _ = await polled.next()
+    gates.withLock { $0[0] }.resume()
+    _ = try await first
+    gates.withLock { $0[2] }.resume()
+    _ = try await second
+    #expect(connection.commands.map(\.commandID) == ["first", "second"])
+  }
+
+  @Test(.timeLimit(.minutes(1)))
   func dropBeforeTheReplyResendsTheSameCommandOnce() async throws {
     let start = ContinuousClock.now
     let elapsed = OSAllocatedUnfairLock(initialState: Duration.zero)

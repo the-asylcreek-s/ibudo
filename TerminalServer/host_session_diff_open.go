@@ -52,9 +52,13 @@ type diffCapturedSource struct {
 	Against  *string `json:"against"`
 }
 
-// captured is the captured source; the zero value when it does not decode.
+// captured is the captured source; the zero value when it does not decode. A
+// row saved before IBD-357 calls the uncommitted diff "working_tree".
 func (d *diffContext) captured() (source diffCapturedSource) {
 	_ = json.Unmarshal(d.CapturedSource, &source)
+	if source.Kind == "working_tree" {
+		source.Kind = "uncommitted"
+	}
 	return source
 }
 
