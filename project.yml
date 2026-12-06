@@ -761,6 +761,7 @@ targets:
           - PaneCreationWiringTests.swift
           - PaneArrangementTests.swift
           - SSHProfileConnectTests.swift
+          - SessionCreateWiringTests.swift
           - SessionPersistenceCoordinatorTests+PoliciesAndReset.swift
           - SessionPersistenceSQLiteInspectionTests.swift
           - SessionRestoreSQLiteInspectionTests.swift
@@ -1122,6 +1123,7 @@ targets:
       - IbudoTests/PaneCreationWiringTests.swift
       - IbudoTests/PaneArrangementTests.swift
       - IbudoTests/SSHProfileConnectTests.swift
+      - IbudoTests/SessionCreateWiringTests.swift
       - IbudoTests/SessionPersistenceCoordinatorTests+PoliciesAndReset.swift
       - IbudoTests/IbudoAppDispatchSupportSessionPersistenceTests.swift
       - IbudoTests/SSH09RuntimeIntegrationTests.swift

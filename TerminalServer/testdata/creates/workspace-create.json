@@ -1,0 +1,40 @@
+{
+  "windows": [],
+  "workspaces": [
+    {
+      "id": "7B5C1E2A-0000-4000-8000-0000000000D1",
+      "windowID": "w",
+      "position": 1,
+      "payload": "{\"createdAt\":\"2027-01-15T09:00:00Z\",\"isDefault\":false,\"name\":\"Workspace 2\",\"selectedWorkspaceTabID\":\"7B5C1E2A-0000-4000-8000-0000000000D2\",\"updatedAt\":\"2027-01-15T09:00:00Z\",\"version\":1,\"workspaceID\":\"7B5C1E2A-0000-4000-8000-0000000000D1\"}",
+      "updatedAt": "2027-01-15T09:00:00.000Z"
+    }
+  ],
+  "workspaceTabs": [
+    {
+      "id": "7B5C1E2A-0000-4000-8000-0000000000D2",
+      "windowID": "w",
+      "workspaceID": "7B5C1E2A-0000-4000-8000-0000000000D1",
+      "position": 0,
+      "payload": "{\"createdAt\":\"2027-01-15T09:00:00Z\",\"focusHistory\":[\"7B5C1E2A-0000-4000-8000-0000000000D3\"],\"generatedTitle\":\"Tab 1\",\"lastFocusedTerminalLikePaneContentID\":\"7B5C1E2A-0000-4000-8000-0000000000D3\",\"selectedPaneContentID\":\"7B5C1E2A-0000-4000-8000-0000000000D3\",\"sidebarState\":{\"activeMode\":\"files\",\"isVisible\":false,\"modeWidths\":{}},\"updatedAt\":\"2027-01-15T09:00:00Z\",\"version\":2,\"workspaceID\":\"7B5C1E2A-0000-4000-8000-0000000000D1\",\"workspaceTabID\":\"7B5C1E2A-0000-4000-8000-0000000000D2\"}",
+      "updatedAt": "2027-01-15T09:00:00.000Z"
+    }
+  ],
+  "paneTabs": [
+    {
+      "id": "7B5C1E2A-0000-4000-8000-0000000000D3",
+      "workspaceTabID": "7B5C1E2A-0000-4000-8000-0000000000D2",
+      "position": 0,
+      "kind": "terminal",
+      "payload": "{\"createdAt\":\"2027-01-15T09:00:00Z\",\"generatedTitle\":\"Terminal 1\",\"kind\":\"terminal\",\"paneContentID\":\"7B5C1E2A-0000-4000-8000-0000000000D3\",\"sanitizedEnvironmentOverrides\":{},\"terminalContext\":{\"environmentOverrides\":{},\"requestedCWD\":\"/Users/fixture\",\"shellIntegrationStatus\":\"requested\",\"startupIntent\":\"local_shell\",\"titleMetadata\":{}},\"updatedAt\":\"2027-01-15T09:00:00Z\",\"version\":1,\"workspaceTabID\":\"7B5C1E2A-0000-4000-8000-0000000000D2\"}",
+      "updatedAt": "2027-01-15T09:00:00.000Z"
+    }
+  ],
+  "layoutSnapshots": [
+    {
+      "workspaceTabID": "7B5C1E2A-0000-4000-8000-0000000000D2",
+      "layoutVersion": 1,
+      "payload": "{\"layoutState\":{\"root\":{\"kind\":\"leaf\",\"slotID\":\"7B5C1E2A-0000-4000-8000-0000000000D4\"},\"slotRecords\":[{\"contentIDs\":[\"7B5C1E2A-0000-4000-8000-0000000000D3\"],\"createdAt\":\"2027-01-15T09:00:00Z\",\"id\":\"7B5C1E2A-0000-4000-8000-0000000000D4\",\"updatedAt\":\"2027-01-15T09:00:00Z\"}],\"version\":1},\"version\":1,\"workspaceTabID\":\"7B5C1E2A-0000-4000-8000-0000000000D2\"}",
+      "updatedAt": "2027-01-15T09:00:00.000Z"
+    }
+  ]
+}

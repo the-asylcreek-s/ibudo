@@ -642,6 +642,9 @@ records one batch.
 | `pane.reorder_in_slot` | `{paneID,targetIndex}` | Moves the pane within its slot. See "Layout commands". |
 | `pane.split_with_pane` | `{paneID,targetSlotID,edge}` | Moves the pane into a new slot on one edge of a slot. See "Layout commands". |
 | `layout.set_ratio` | `{workspaceTabID,branchID,ratio}` | Sets a divider's ratio. See "Layout commands". |
+| `tab.create` | `{sourcePaneID}` | Adds a tab with one terminal at the end of the source pane's workspace. See below. |
+| `workspace.create` | `{name?}` | Adds a workspace with one tab and one terminal. See below. |
+| `workspace.delete` | `{workspaceID,acknowledged?}` | Deletes the workspace with its tabs and panes. See below. |
 
 Codes: `invalid_request` (malformed payload or arguments, empty or over-long
 `commandId`), `unsupported_operation`, `pane_not_found`, `invalid_pane_title`
@@ -907,8 +910,8 @@ Codes: `invalid_request` (also a pane that is not an `sshTerminal`),
 
 The app asks; the server decides, edits the rows and layout, and ends the work.
 The reply is `{commandId,sequence}` with no `created`. Selection and focus are
-device state and are never written. No command deletes a workspace or leaves one
-without tabs.
+device state and are never written. These two never delete a workspace or leave
+one without tabs.
 
 - `pane.close` deletes the pane row, closes its slot in the tab's layout and
   renumbers the sibling positions. A tab's last pane closes the tab instead, but
@@ -965,6 +968,39 @@ Codes: `invalid_request` (a missing id, a missing `targetIndex` or `ratio`, an
 unknown `edge`), `pane_not_found`, `tab_not_found`, `slot_not_found`,
 `branch_not_found`, `invalid_layout` (including a layout that fails validation
 after the edit). Each refusal writes nothing.
+
+##### `tab.create`, `workspace.create` and `workspace.delete`
+
+The server mints the ids and writes rows only: a new terminal process starts when
+an app first attaches to its pane. Selection and focus are device state and are
+never written: the app that asked selects what was created, once the rows have
+arrived. No command deletes the default workspace or leaves a workspace without
+tabs.
+
+- `tab.create` adds a tab at the end of the source pane's workspace, titled
+  `Tab N` (N = tabs in the workspace + 1), with one terminal `Terminal 1` in a
+  one-slot layout. The terminal starts in the source pane's reported directory,
+  else its requested one, else the source tab's first terminal's, else the home
+  directory. `result.created` is `{tabID,paneID,slotID}`.
+- `workspace.create` adds a workspace after the last one in the window of the
+  first workspace by position. A blank `name` (after trimming) becomes
+  `Workspace N` (N = workspaces in that window + 1). It is never the default
+  workspace. It gets one tab `Tab 1` with one terminal in the home directory.
+  `result.created` is `{workspaceID,tabID,paneID,slotID}`. The window row is not
+  written.
+- `workspace.delete` deletes every pane, layout and tab row of the workspace and
+  then its row, in one batch, and ends the removed panes' terminals and managed
+  SSH connections as `pane.close` does. Remaining workspace positions are not
+  renumbered. A window row that names the deleted workspace as selected is left
+  as it is. The reply has no `created`. Unless `acknowledged` is true, the server
+  answers `requires_confirmation` under the same rule as `pane.close`, over all
+  the workspace's panes.
+
+Codes: `invalid_request`; `source_pane_not_found`, `cwd_unavailable` (no home
+directory) and `invalid_layout` for `tab.create`; `window_not_found` (no
+workspace rows) and `cwd_unavailable` for `workspace.create`;
+`workspace_not_found`, `protected_default_workspace` and `requires_confirmation`
+for `workspace.delete`. Each refusal writes nothing.
 
 #### Terminal exit policy
 

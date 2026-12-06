@@ -53,6 +53,8 @@ final class PaneCreateServer {
   private let store: @MainActor () -> WorkspaceStore?
   private let surface: @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
   private let arrived: @MainActor () -> Void
+  private let prepared: @MainActor (PaneContentRecord, WorkspaceTabID) -> Void
+  private let lostFocus: @MainActor () -> Void
   private let routes = ServiceRoutes()
   private var created = 0
 
@@ -61,11 +63,15 @@ final class PaneCreateServer {
   init(
     store: @escaping @MainActor () -> WorkspaceStore?,
     surface: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface? = { _ in nil },
-    arrived: @escaping @MainActor () -> Void = {}
+    arrived: @escaping @MainActor () -> Void = {},
+    prepared: @escaping @MainActor (PaneContentRecord, WorkspaceTabID) -> Void = { _, _ in },
+    lostFocus: @escaping @MainActor () -> Void = {}
   ) {
     self.store = store
     self.surface = surface
     self.arrived = arrived
+    self.prepared = prepared
+    self.lostFocus = lostFocus
     let connection = Connection { [weak self] frame in
       Task { @MainActor in await self?.handle(frame) }
     }
@@ -88,19 +94,30 @@ final class PaneCreateServer {
       let commandID = payload["commandId"] as? String,
       let arguments = payload["arguments"] as? [String: Any]
     else { return }
-    if payload["operation"] as? String == "diff.open" {
+    switch payload["operation"] as? String {
+    case "diff.open":
       handleDiff(id: id, commandID: commandID, arguments: arguments)
       return
-    }
-    if payload["operation"] as? String == "ssh.connect_profile" {
+    case "ssh.connect_profile":
       await handleSSHConnect(id: id, commandID: commandID, arguments: arguments)
       return
-    }
-    if payload["operation"] as? String == "ssh.reconnect" {
+    case "ssh.reconnect":
       await handleSSHReconnect(id: id, commandID: commandID, arguments: arguments)
       return
+    case "tab.create":
+      answerTabCreate(sourcePaneID: arguments["sourcePaneID"] as? String ?? "", id: id, commandID: commandID)
+      return
+    case "workspace.create":
+      answerWorkspaceCreate(name: arguments["name"] as? String ?? "", id: id, commandID: commandID)
+      return
+    case "workspace.delete":
+      answerWorkspaceDelete(
+        workspaceID: arguments["workspaceID"] as? String ?? "",
+        acknowledged: arguments["acknowledged"] as? Bool ?? false, id: id, commandID: commandID)
+      return
+    case "pane.create": break
+    default: return
     }
-    guard payload["operation"] as? String == "pane.create" else { return }
     let kind = arguments["kind"] as? String ?? ""
     if kind == "browser" {
       handleBrowser(id: id, commandID: commandID, arguments: arguments)
@@ -120,6 +137,82 @@ final class PaneCreateServer {
       return
     }
     answer(command, id: id, commandID: commandID, location: location)
+  }
+
+  /// Workspace ids whose delete asks the user first, as a workspace with a running terminal does.
+  var confirmedDeletes: Set<String> = []
+  /// Workspace ids the stand-in deleted.
+  private(set) var deletedWorkspaces: [String] = []
+
+  private func deliver(_ reply: [String: Any], id: String) {
+    if let data = try? JSONSerialization.data(withJSONObject: ["service": reply]) {
+      _ = routes.deliver(id, data)
+    }
+  }
+
+  private func refused(_ code: String) -> [String: Any] {
+    ["error": ["code": code, "message": "refused"]]
+  }
+
+  private func created(_ commandID: String, _ fields: [String: String]) -> [String: Any] {
+    ["result": ["commandId": commandID, "sequence": received.count + 1, "created": fields]]
+  }
+
+  /// Appends an unselected tab to the source pane's workspace, as the stream's batch would.
+  private func answerTabCreate(sourcePaneID: String, id: String, commandID: String) {
+    if let refusal { return deliver(refused(refusal), id: id) }
+    guard
+      let workspace = store()?.workspaces.first(where: { workspace in
+        workspace.tabStore.tabs.contains { $0.paneContents.contains { $0.id.rawValue == sourcePaneID } }
+      }), case .created(let tabID) = workspace.tabStore.createTab(select: false),
+      let pane = workspace.tabStore.tabs.first(where: { $0.id == tabID })?.paneContents.first
+    else { return deliver(refused("source_pane_not_found"), id: id) }
+    prepared(pane, tabID)
+    deliver(
+      created(commandID, ["tabID": tabID.rawValue, "paneID": pane.id.rawValue, "slotID": "slot"]),
+      id: id)
+  }
+
+  /// Appends a workspace with one tab, without selecting it, as the stream's batch would.
+  private func answerWorkspaceCreate(name: String, id: String, commandID: String) {
+    if let refusal { return deliver(refused(refusal), id: id) }
+    guard let store = store() else { return deliver(refused("window_not_found"), id: id) }
+    let shown = store.selectedWorkspaceID
+    let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard case .created(let workspaceID) = store.createWorkspace(name: trimmed.isEmpty ? nil : trimmed),
+      let workspace = store.workspaces.first(where: { $0.id == workspaceID }),
+      let tab = workspace.tabStore.tabs.first, let pane = tab.paneContents.first
+    else { return deliver(refused("window_not_found"), id: id) }
+    store.selectWorkspace(shown)
+    prepared(pane, tab.id)
+    deliver(
+      created(
+        commandID,
+        [
+          "workspaceID": workspaceID.rawValue, "tabID": tab.id.rawValue,
+          "paneID": pane.id.rawValue, "slotID": "slot",
+        ]), id: id)
+  }
+
+  /// Removes the workspace, as the stream's batch would. The default workspace is protected.
+  private func answerWorkspaceDelete(
+    workspaceID: String, acknowledged: Bool, id: String, commandID: String
+  ) {
+    if let refusal { return deliver(refused(refusal), id: id) }
+    guard let store = store(),
+      let workspace = store.workspaces.first(where: { $0.id.rawValue == workspaceID })
+    else { return deliver(refused("workspace_not_found"), id: id) }
+    if workspace.isDefault { return deliver(refused("protected_default_workspace"), id: id) }
+    if !acknowledged, confirmedDeletes.contains(workspaceID) {
+      return deliver(refused("requires_confirmation"), id: id)
+    }
+    let wasShown = store.selectedWorkspaceID == workspace.id
+    store.removeSessionWorkspace(workspace.id)
+    deletedWorkspaces.append(workspaceID)
+    arrived()
+    // The stream's batch moves the keyboard when the focused pane is the one removed.
+    if wasShown { lostFocus() }
+    deliver(["result": ["commandId": commandID, "sequence": received.count + 1]], id: id)
   }
 
   private func handleDiff(id: String, commandID: String, arguments: [String: Any]) {
@@ -462,7 +555,9 @@ extension IbudoRuntime {
     let server = PaneCreateServer(
       store: { [weak self] in self?.workspaceStore },
       surface: { [weak self] in self?.bonsplitWorkspaceTabSurfaceRegistry.surface(for: $0) },
-      arrived: { [weak self] in self?.scheduleFileTreeRuntimeReconcile() })
+      arrived: { [weak self] in self?.scheduleFileTreeRuntimeReconcile() },
+      prepared: { [weak self] pane, tab in self?.terminalRuntimeBootstrap.prepareSyncedPane(pane, in: tab) },
+      lostFocus: { [weak self] in self?.focusSelectedLocalWorkspacePane() })
     sessionCommandsForTesting = server.commands
     objc_setAssociatedObject(self, &paneCreateServerKey, server, .OBJC_ASSOCIATION_RETAIN)
     return server
@@ -495,6 +590,25 @@ extension IbudoRuntime {
     _ = paneCreateServer
     return try await actionDispatcher.dispatchAsync(request, context: context)
   }
+
+  /// Dispatches a create or delete the way the palette does, and returns once the tab or
+  /// workspace is in the store (or gone from it).
+  @discardableResult
+  func dispatchThroughServer(
+    _ request: ActionRequest, context: ActionContextSnapshot
+  ) async throws -> ActionDispatchResult {
+    try await dispatchPreviewOpen(request, context: context)
+  }
+}
+
+/// The async create path's receipt carries the new ids, so tests that only need it to have
+/// succeeded check the case.
+func assertSucceeded(
+  _ result: ActionDispatchResult, file: StaticString = #filePath, line: UInt = #line
+) {
+  guard case .succeeded = result else {
+    return XCTFail("Action did not succeed: \(result)", file: file, line: line)
+  }
 }
 
 /// Polls until a pane the stand-in server made has reached the store.
@@ -516,7 +630,8 @@ extension ForwardedWorkspaceGraph {
   func standInPaneCreateServer() -> PaneCreateServer {
     let server = PaneCreateServer(
       store: { [weak self] in self?.workspaceStore },
-      surface: { [weak self] in self?.surfaceRegistry.surface(for: $0) })
+      surface: { [weak self] in self?.surfaceRegistry.surface(for: $0) },
+      prepared: { [weak self] pane, tab in self?.terminalBootstrap.prepareSyncedPane(pane, in: tab) })
     sessionWriter.sessionCommands = server.commands
     return server
   }

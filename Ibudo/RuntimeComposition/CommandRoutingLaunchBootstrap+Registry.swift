@@ -117,20 +117,18 @@ extension CommandRoutingLaunchBootstrap {
 
     private func makeWorkspaceActions() -> WorkspaceActionHandlers {
       let runtimeReference = foundation.runtimeReference
-      return .runtimeBacked {
-        runtimeReference.runtime
-      }
+      return .runtimeBacked(
+        runtimeProvider: { runtimeReference.runtime }, creator: makeSessionCreator(),
+        closer: makePaneCloser())
     }
 
     private func makeWorkspaceTabActions() -> WorkspaceTabActionHandlers {
       let resolvedWorkspaceStore = foundation.workspaceStore
       let workspaceTabStoreForContext = dependencies.earlyHandlers.workspaceTabStore
-      let terminalRuntimeBootstrap = terminal.bootstrap
       let runtimeReference = foundation.runtimeReference
       return .storeBacked(
         storeProvider: { resolvedWorkspaceStore().selectedTabStore },
         storeProviderForContext: workspaceTabStoreForContext,
-        terminalRuntimeBootstrap: terminalRuntimeBootstrap,
         focusPaneKeyboardOwner: { tabID, paneID, context in
           guard let runtime = runtimeReference.runtime else {
             return .unavailable(
@@ -154,6 +152,7 @@ extension CommandRoutingLaunchBootstrap {
           runtimeReference.runtime?.scheduleGitFocusedRepoRuntimeReconcile()
         },
         closer: makePaneCloser(),
+        creator: makeSessionCreator(),
         reorderReporter: WorkspaceTabReorderReporter(
           traceRecorder: foundation.traceRecorder, activityStore: foundation.activityEventStore),
         titleOrderSender: {
@@ -170,12 +169,27 @@ extension CommandRoutingLaunchBootstrap {
       let runtimeReference = foundation.runtimeReference
       return PaneCloser(
         sender: {
-          PaneCloser.sender(
-            for: runtimeReference.runtime?.sessionPersistenceCoordinator?.serverSessionPersistence?
-              .sessionCommands)
+          let runtime = runtimeReference.runtime
+          return PaneCloser.sender(
+            for: runtime?.sessionCommandsForTesting
+              ?? runtime?.sessionPersistenceCoordinator?.serverSessionPersistence?.sessionCommands)
         },
         isPresent: { PaneCloser.isPresent($0, in: resolvedWorkspaceStore()) },
         sshScope: { PaneCloser.sshScope($0, in: resolvedWorkspaceStore()) })
+    }
+
+    /// The owner sends a create to its own server, as a viewer sends it to the one it forwards to.
+    private func makeSessionCreator() -> SessionCreator {
+      let resolvedWorkspaceStore = foundation.workspaceStore
+      let runtimeReference = foundation.runtimeReference
+      return SessionCreator(
+        sender: {
+          let runtime = runtimeReference.runtime
+          return SessionCreator.sender(
+            for: runtime?.sessionCommandsForTesting
+              ?? runtime?.sessionPersistenceCoordinator?.serverSessionPersistence?.sessionCommands)
+        },
+        store: { resolvedWorkspaceStore() })
     }
 
     private func makePaneActions() -> PaneActionHandlers {
@@ -653,7 +667,7 @@ extension CommandRoutingLaunchBootstrap {
   ) throws -> ActionRegistry {
     let workspaceHandler: ActionHandler = { [weak graph] request, context, confirmation in
       MainActor.assumeIsolated {
-        graph?.performWorkspaceAction(request, context: context, confirmation: confirmation)
+        graph?.performWorkspaceAction(request, context: context)
           ?? .unavailable(ForwardedWorkspaceGraph.offlineAction)
       }
     }
@@ -728,13 +742,17 @@ extension CommandRoutingLaunchBootstrap {
       sshScope: { [weak graph] target in
         graph.flatMap { PaneCloser.sshScope(target, in: $0.workspaceStore) }
       })
+    let creator = SessionCreator(
+      sender: { [weak graph] in SessionCreator.sender(for: graph?.sessionWriter.sessionCommands) },
+      store: { [weak graph] in graph?.workspaceStore })
     let tabActions = WorkspaceTabActionHandlers.storeBacked(
       storeProvider: selectedStore, storeProviderForContext: targetStore,
-      terminalRuntimeBootstrap: bootstrap,
       focusPaneKeyboardOwner: { [weak graph] tabID, paneID, _ in
-        graph?.claimFocus(paneID, in: tabID) ?? .unavailable(ForwardedWorkspaceGraph.offlineAction)
+        // The tab strip follows the selection that just changed (a created tab is shown this way).
+        defer { graph?.refreshProjection() }
+        return graph?.claimFocus(paneID, in: tabID) ?? .unavailable(ForwardedWorkspaceGraph.offlineAction)
       },
-      closer: closer,
+      closer: closer, creator: creator,
       titleOrderSender: { [weak graph] in TitleOrderCommand.sender(for: graph?.sessionWriter.sessionCommands) })
     let paneActions = PaneActionHandlers.storeBacked(
       storeProvider: selectedStore, storeProviderForContext: targetStore,
@@ -753,13 +771,27 @@ extension CommandRoutingLaunchBootstrap {
     let descriptors = BuiltInActions.descriptors(
       shellActions: .unavailable,
       workspaceActions: WorkspaceActionHandlers(
-        create: workspaceHandler, select: workspaceHandler, rename: workspaceRename.sync,
-        renameAsync: workspaceRename.async,
-        delete: workspaceHandler,
-        deleteAsync: { [weak graph] request, context, confirmation, _ in
-          await graph?.performWorkspaceDeletionAcknowledged(
-            request, context: context, confirmation: confirmation)
+        create: { [weak graph] request, _, _ in
+          MainActor.assumeIsolated {
+            graph?.startCreateWorkspace(request, creator: creator)
+              ?? .unavailable(ForwardedWorkspaceGraph.offlineAction)
+          }
+        },
+        createAsync: { [weak graph] request, _, _, _ in
+          await graph?.createWorkspace(request, creator: creator)
             ?? .unavailable(ForwardedWorkspaceGraph.offlineAction)
+        },
+        select: workspaceHandler, rename: workspaceRename.sync,
+        renameAsync: workspaceRename.async,
+        delete: { _, _, _ in
+          .unavailable(
+            ActionUnavailable(
+              reason: "Delete needs the async dispatch.", diagnosticCode: "delete_requires_async"))
+        },
+        deleteAsync: { [weak graph] request, context, confirmation, _ in
+          guard let graph else { return .unavailable(ForwardedWorkspaceGraph.offlineAction) }
+          return await graph.deleteWorkspace(
+            request, context: context, confirmation: confirmation, closer: closer)
         },
         next: workspaceHandler, previous: workspaceHandler),
       workspaceTabActions: tabActions, paneActions: paneActions,

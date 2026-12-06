@@ -119,7 +119,10 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
     XCTAssertEqual(
       baseSurface.renderRequest(for: baseTabID, in: basePaneID)?.isKeyboardFocused, true)
 
-    XCTAssertEqual(runtime.createWorkspace(name: "Feature"), .created("workspace-1"))
+    // The server's batch adds the workspace; selecting it goes through the runtime.
+    XCTAssertEqual(runtime.workspaceStore.createWorkspace(name: "Feature"), .created("workspace-1"))
+    runtime.workspaceStore.selectWorkspace(WorkspaceStore.defaultWorkspaceID)
+    XCTAssertEqual(runtime.selectWorkspace("workspace-1"), .selected("workspace-1"))
     let featureSurface = try XCTUnwrap(projection.selectedBonsplitSurface())
 
     XCTAssertEqual(baseSurface.workspaceTabID, "tab-1")
@@ -138,7 +141,7 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
     XCTAssertFalse(featureSurface.controller.isInteractive)
   }
 
-  func testWorkspaceActionDispatchRefreshesSelectedWorkspaceProjectionAndContext() throws {
+  func testWorkspaceActionDispatchRefreshesSelectedWorkspaceProjectionAndContext() async throws {
     var projection: WorkspaceTabActionContextProjection?
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
@@ -161,8 +164,8 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
       }
     )
 
-    func dispatch(_ request: ActionRequest) -> ActionDispatchResult {
-      let result = runtime.actionDispatcher.dispatch(
+    func dispatch(_ request: ActionRequest) async throws -> ActionDispatchResult {
+      let result = try await runtime.dispatchThroughServer(
         request,
         context: projection?.actionContext(focusedWindowID: "window-1")
           ?? runtime.currentActionContext(focusedWindowID: "window-1")
@@ -171,40 +174,31 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
       return result
     }
 
-    XCTAssertEqual(
-      dispatch(ActionRequest(id: "workspace.create", payload: ["name": .string("Feature")])),
-      .succeeded(ActionDispatchReceipt(actionID: "workspace.create"))
-    )
+    assertSucceeded(
+      try await dispatch(ActionRequest(id: "workspace.create", payload: ["name": .string("Feature")])))
     XCTAssertEqual(projection?.model.selectedTabID, "tab-2")
     XCTAssertEqual(projection?.actionContext().workspace?.id, "workspace-1")
     XCTAssertEqual(projection?.actionContext().workspace?.index, 2)
     XCTAssertEqual(projection?.actionContext().workspace?.name, "Feature")
 
-    XCTAssertEqual(
-      dispatch(ActionRequest(id: "workspace.select", payload: ["workspace_id": .string("base")])),
-      .succeeded(ActionDispatchReceipt(actionID: "workspace.select"))
-    )
+    let selected = try await dispatch(
+      ActionRequest(id: "workspace.select", payload: ["workspace_id": .string("base")]))
+    XCTAssertEqual(selected, .succeeded(ActionDispatchReceipt(actionID: "workspace.select")))
     XCTAssertEqual(projection?.model.selectedTabID, "tab-1")
     XCTAssertEqual(projection?.actionContext().workspace?.id, "base")
 
-    XCTAssertEqual(
-      dispatch(ActionRequest(id: "workspace.next")),
-      .succeeded(ActionDispatchReceipt(actionID: "workspace.next"))
-    )
+    let next = try await dispatch(ActionRequest(id: "workspace.next"))
+    XCTAssertEqual(next, .succeeded(ActionDispatchReceipt(actionID: "workspace.next")))
     XCTAssertEqual(projection?.model.selectedTabID, "tab-2")
     XCTAssertEqual(projection?.actionContext().workspace?.id, "workspace-1")
 
-    XCTAssertEqual(
-      dispatch(ActionRequest(id: "workspace.previous")),
-      .succeeded(ActionDispatchReceipt(actionID: "workspace.previous"))
-    )
+    let previous = try await dispatch(ActionRequest(id: "workspace.previous"))
+    XCTAssertEqual(previous, .succeeded(ActionDispatchReceipt(actionID: "workspace.previous")))
     XCTAssertEqual(projection?.model.selectedTabID, "tab-1")
 
-    XCTAssertEqual(
-      dispatch(
-        ActionRequest(id: "workspace.delete", payload: ["workspace_id": .string("workspace-1")])),
-      .succeeded(ActionDispatchReceipt(actionID: "workspace.delete"))
-    )
+    assertSucceeded(
+      try await dispatch(
+        ActionRequest(id: "workspace.delete", payload: ["workspace_id": .string("workspace-1")])))
     XCTAssertEqual(projection?.model.selectedTabID, "tab-1")
     XCTAssertEqual(projection?.actionContext().workspace?.id, "base")
   }
@@ -217,8 +211,8 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
       workspaceTabIDGenerator: .deterministic(prefix: "tab"),
       workspaceIDGenerator: .deterministic(prefix: "workspace")
     )
-    _ = runtime.createWorkspace(name: "One")
-    _ = runtime.createWorkspace(name: "Two")
+    _ = runtime.workspaceStore.createWorkspace(name: "One")
+    _ = runtime.workspaceStore.createWorkspace(name: "Two")
     let projection = WorkspaceTabActionContextProjection(
       selectedTabStore: { runtime.selectedWorkspaceTabStore },
       selectedWorkspaceContext: {
@@ -281,7 +275,7 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
     )
   }
 
-  func testPostDispatchObserverRefreshesProjectionAfterWorkspaceAction() throws {
+  func testPostDispatchObserverRefreshesProjectionAfterWorkspaceAction() async throws {
     var projection: WorkspaceTabActionContextProjection?
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
@@ -298,14 +292,14 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
     )
     let observer = makeWorkspaceTabDispatchObserver(projectionProvider: { projection })
     let request = ActionRequest(id: "workspace.create", payload: ["name": .string("Feature")])
-    let result = runtime.actionDispatcher.dispatch(
+    let result = try await runtime.dispatchThroughServer(
       request,
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
 
     observer(request, result)
 
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace.create")))
+    assertSucceeded(result)
     XCTAssertEqual(projection?.model.selectedTabID, "tab-2")
     XCTAssertEqual(projection?.actionContext().workspace?.id, "workspace-1")
   }

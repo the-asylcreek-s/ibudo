@@ -1,6 +1,6 @@
 import AppKit
 import IbudoCore
-@_spi(WorkspaceLifecycle) import IbudoPaneRuntime
+import IbudoPaneRuntime
 import IbudoStorage
 import IbudoTerminalRuntime
 import SwiftUI
@@ -499,14 +499,8 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     weak var deletedStore = viewer.selectedTabStore
     let registry = BonsplitWorkspaceTabSurfaceRegistry()
     registry.installRestoredTabs(in: viewer.workspaces, previousTabStores: [:], activeTabID: nil)
-    guard case .planned(let plan) = viewer.deletionPlan(for: workspaceID) else {
-      return XCTFail("Expected a workspace deletion plan")
-    }
-
-    XCTAssertEqual(
-      viewer.commitDeletionClosingTabs(plan),
-      .deleted(workspaceID, selectedWorkspaceID: WorkspaceStore.defaultWorkspaceID)
-    )
+    XCTAssertTrue(viewer.removeSessionWorkspace(workspaceID))
+    XCTAssertEqual(viewer.selectedWorkspaceID, WorkspaceStore.defaultWorkspaceID)
     let currentTabs = viewer.selectedTabStore
     registry.transitionSelection(
       to: currentTabs.selectedTabID, activeTabIDs: Set(currentTabs.tabs.map(\.id))

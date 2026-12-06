@@ -791,9 +791,8 @@ extension CommandRoutingLaunchBootstrap {
             return ActionDispatcher.Route(
               dispatch: { confirmation in MainActor.assumeIsolated { dispatch(confirmation) } },
               dispatchAsync: { confirmation in
-                let record = persistence.layoutActionRecorder(
-                  canonical, context: context, acknowledgedClose: true
-                ) { request, context in
+                let record = persistence.layoutActionRecorder(canonical, context: context) {
+                  request, context in
                   appDispatcher.dispatch(request, context: context, confirmation: confirmation)
                 }
                 let result = try await appDispatcher.dispatchAsync(

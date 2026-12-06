@@ -60,7 +60,7 @@ extension RuntimeLaunchBootstrapTests {
       workspaceIDGenerator: .deterministic(prefix: "workspace")
     )
     let baseStore = runtime.selectedWorkspaceTabStore
-    _ = runtime.createWorkspace(name: "Feature")
+    _ = runtime.workspaceStore.createWorkspace(name: "Feature")
     let selectedStore = runtime.selectedWorkspaceTabStore
     let baseContext = baseStore.actionContext(
       tabID: "tab-1",

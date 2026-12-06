@@ -2,7 +2,7 @@ import Foundation
 import IbudoCore
 import Testing
 
-@_spi(WorkspaceLifecycle) @testable import IbudoPaneRuntime
+@testable import IbudoPaneRuntime
 
 private let applyNow = Date(timeIntervalSince1970: 1)
 

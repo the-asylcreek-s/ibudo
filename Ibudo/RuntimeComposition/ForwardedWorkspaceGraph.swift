@@ -5,7 +5,7 @@ import IbudoBrowserRuntime
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
-@_spi(WorkspaceLifecycle) @_spi(TerminalContextProviderWriters) import IbudoPaneRuntime
+@_spi(TerminalContextProviderWriters) import IbudoPaneRuntime
 import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
@@ -79,7 +79,6 @@ final class ForwardedWorkspaceGraph {
   private let trace: RuntimeTraceRecorder
   private let lifecycle: WorkspaceTabTraceRecorder
   private let restoredWindow: RestoredSessionWindow?
-  private let terminateDetachedTerminal: @MainActor (PaneContentID) -> Void
   private let onReconnect: @MainActor () -> Void
   private(set) var retired = false
   private var suspended = false
@@ -169,15 +168,6 @@ final class ForwardedWorkspaceGraph {
       surfaceRegistry.surface(for: tab)?.updatePaneContent(pane)
     })
 
-  private(set) lazy var workspaceActions = WorkspacePaneRuntimeCoordinator(
-    workspaceStore: workspaceStore, workspaceRuntimeAccess: runtimeAccess,
-    terminalRuntimeRegistry: terminalRuntimeRegistry, terminalRuntimeBootstrap: terminalBootstrap,
-    bonsplitWorkspaceTabSurfaceRegistry: surfaceRegistry,
-    paneKeyboardFocusState: focus,
-    workspaceProjectionInvalidationObserver: { [weak self] in self?.refreshProjection() },
-    terminateDetachedForwardedTerminal: terminateDetachedTerminal,
-    requiresManagedSSHDeletionConfirmation: true)
-
   private(set) var actionRegistry: ActionRegistry
   private(set) lazy var sessionPersistenceCoordinator = SessionPersistenceCoordinator(
     sessionStore: nil, serverSessionPersistence: sessionWriter,
@@ -231,9 +221,6 @@ final class ForwardedWorkspaceGraph {
     browserSearchEngine = configuration?.config.browser.defaultSearchEngine ?? .default
     lifecycle = WorkspaceTabTraceRecorder(runtimeTraceRecorder: trace)
     terminalRuntimeRegistry = TerminalRuntimeRegistry(adapter: adapter)
-    terminateDetachedTerminal = { paneID in
-      (adapter as? TerminalChildTerminatingAdapter)?.terminateChild(paneID)
-    }
     terminalBootstrap = TerminalRuntimeBootstrap(
       registry: terminalRuntimeRegistry, defaultTerminalCWD: home,
       runtimeTraceRecorder: trace, configuration: configuration,

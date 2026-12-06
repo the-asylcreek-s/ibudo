@@ -35,15 +35,14 @@ extension RuntimeLaunchBootstrapTmuxTests {
     XCTAssertEqual(commands, [])
   }
 
-  func testRemovedTabDropsTmuxStateForItsPanes() throws {
+  func testRemovedTabDropsTmuxStateForItsPanes() async throws {
     let runtime = try RuntimeLaunchBootstrapTests.tmuxRuntime()
     let initialTabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
-    let createResult = runtime.actionDispatcher.dispatch(
+    let createResult = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext()
     )
-    XCTAssertEqual(
-      createResult, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.create")))
+    assertSucceeded(createResult)
     let closingTab = try XCTUnwrap(runtime.workspaceTabStore.selectedTab)
     let closingTabID = closingTab.id
     XCTAssertNotEqual(closingTabID, initialTabID)

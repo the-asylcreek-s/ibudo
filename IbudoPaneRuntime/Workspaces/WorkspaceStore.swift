@@ -14,7 +14,6 @@ public final class WorkspaceStore {
   private weak var lifecycleRecorder: WorkspaceTabLifecycleRecording?
   private weak var workspaceLifecycleRecorder: WorkspaceLifecycleRecording?
   private weak var paneLifecycleRecorder: PaneContentLifecycleRecording?
-  private var pendingDeletionPlans: [WorkspaceID: WorkspaceDeletionPlan] = [:]
 
   public var selectedWorkspace: WorkspaceRecord? {
     workspace(for: selectedWorkspaceID)
@@ -127,7 +126,6 @@ public final class WorkspaceStore {
         ?? shape.selectedWorkspaceID
     }
 
-    pendingDeletionPlans.removeAll()
     idGenerator.advance(
       toNextIndex: Self.nextNumericSuffix(
         after: shape.workspaces.map(\.id.rawValue), prefix: "workspace-")
@@ -168,13 +166,13 @@ public final class WorkspaceStore {
     return true
   }
 
-  /// False for the base workspace and unknown ids. Selection follows `commitDeletion`.
+  /// False for the base workspace and unknown ids. The previous neighbour is selected when the
+  /// removed workspace was shown.
   @discardableResult
   public func removeSessionWorkspace(_ id: WorkspaceID) -> Bool {
     guard let index = workspaces.firstIndex(where: { $0.id == id }), !workspaces[index].isDefault
     else { return false }
     workspaces.remove(at: index)
-    pendingDeletionPlans[id] = nil
     reindexWorkspaces()
     if selectedWorkspaceID == id { selectedWorkspaceID = workspaces[max(index - 1, 0)].id }
     return true
@@ -309,102 +307,6 @@ public final class WorkspaceStore {
     return .renamed(id)
   }
 
-  @_spi(WorkspaceLifecycle) public func deletionPlan(for id: WorkspaceID)
-    -> WorkspaceStoreDeleteResult
-  {
-    guard let workspace = workspace(for: id) else {
-      recordWorkspaceDeleteBlocked(id, diagnosticCode: "not_found")
-      return .notFound(id)
-    }
-    guard !workspace.isDefault else {
-      recordWorkspaceDeleteBlocked(workspace.id, diagnosticCode: "protected_default")
-      return .protectedDefault(id)
-    }
-
-    workspaceLifecycleRecorder?.recordWorkspaceDeleteRequest(
-      workspaceID: workspace.id,
-      workspaceName: workspace.name,
-      index: workspace.displayIndex,
-      selectedTabID: workspace.tabStore.selectedTabID
-    )
-    let plan = WorkspaceDeletionPlan(
-      workspaceID: workspace.id,
-      workspaceTabIDs: workspace.tabStore.tabs.map(\.id),
-      paneContentIDs: workspace.tabStore.tabs.flatMap(\.paneContents).map(\.id)
-    )
-    pendingDeletionPlans[workspace.id] = plan
-    return .planned(plan)
-  }
-
-  public func recordDeleteBlocked(
-    for id: WorkspaceID,
-    diagnosticCode: String
-  ) {
-    recordWorkspaceDeleteBlocked(id, diagnosticCode: diagnosticCode)
-  }
-
-  @_spi(WorkspaceLifecycle) @discardableResult public func commitDeletion(
-    _ plan: WorkspaceDeletionPlan
-  ) -> WorkspaceDeletionCommitResult {
-    guard let deletingIndex = workspaces.firstIndex(where: { $0.id == plan.workspaceID }) else {
-      recordWorkspaceDeleteBlocked(plan.workspaceID, diagnosticCode: "not_found")
-      return .notFound(plan.workspaceID)
-    }
-    let workspace = workspaces[deletingIndex]
-    guard !workspace.isDefault else {
-      recordWorkspaceDeleteBlocked(plan.workspaceID, diagnosticCode: "protected_default")
-      return .protectedDefault(plan.workspaceID)
-    }
-    guard pendingDeletionPlans[workspace.id] == plan else {
-      recordWorkspaceDeleteBlocked(plan.workspaceID, diagnosticCode: "stale_plan")
-      return .stalePlan(plan.workspaceID)
-    }
-    guard workspace.tabStore.tabs.isEmpty else {
-      recordWorkspaceDeleteBlocked(plan.workspaceID, diagnosticCode: "cleanup_incomplete")
-      return .cleanupIncomplete(plan.workspaceID)
-    }
-
-    let deletedDisplayIndex = workspace.displayIndex
-    let deletedSelectedTabID = workspace.tabStore.selectedTabID
-    let wasSelected = selectedWorkspaceID == plan.workspaceID
-    workspaces.remove(at: deletingIndex)
-    pendingDeletionPlans[plan.workspaceID] = nil
-    reindexWorkspaces()
-    if wasSelected {
-      selectedWorkspaceID = workspaces[max(deletingIndex - 1, 0)].id
-    }
-    workspaceLifecycleRecorder?.recordWorkspaceDelete(
-      workspaceID: plan.workspaceID,
-      workspaceName: workspace.name,
-      index: deletedDisplayIndex,
-      selectedTabID: deletedSelectedTabID
-    )
-    return .deleted(plan.workspaceID, selectedWorkspaceID: selectedWorkspaceID)
-  }
-
-  @_spi(WorkspaceLifecycle) @discardableResult public func commitDeletionClosingTabs(
-    _ plan: WorkspaceDeletionPlan
-  ) -> WorkspaceDeletionCommitResult {
-    guard let workspace = workspaces.first(where: { $0.id == plan.workspaceID }) else {
-      recordWorkspaceDeleteBlocked(plan.workspaceID, diagnosticCode: "not_found")
-      return .notFound(plan.workspaceID)
-    }
-    guard !workspace.isDefault else {
-      recordWorkspaceDeleteBlocked(plan.workspaceID, diagnosticCode: "protected_default")
-      return .protectedDefault(plan.workspaceID)
-    }
-    guard pendingDeletionPlans[workspace.id] == plan,
-      workspace.tabStore.tabs.map(\.id) == plan.workspaceTabIDs,
-      workspace.tabStore.tabs.flatMap(\.paneContents).map(\.id) == plan.paneContentIDs
-    else {
-      recordWorkspaceDeleteBlocked(plan.workspaceID, diagnosticCode: "stale_plan")
-      return .stalePlan(plan.workspaceID)
-    }
-
-    workspace.tabStore.closeTabsForWorkspaceDeletion()
-    return commitDeletion(plan)
-  }
-
   public func workspace(containingTabID tabID: WorkspaceTabID) -> WorkspaceRuntimeOwner? {
     for workspace in workspaces {
       if workspace.tabStore.tabs.contains(where: { $0.id == tabID }) {
@@ -476,20 +378,6 @@ public final class WorkspaceStore {
       workspaceName: workspace.name,
       index: workspace.displayIndex,
       selectedTabID: workspace.tabStore.selectedTabID
-    )
-  }
-
-  private func recordWorkspaceDeleteBlocked(
-    _ id: WorkspaceID,
-    diagnosticCode: String
-  ) {
-    let workspace = workspace(for: id)
-    workspaceLifecycleRecorder?.recordWorkspaceDeleteBlocked(
-      workspaceID: id,
-      workspaceName: workspace?.name,
-      index: workspace?.displayIndex,
-      selectedTabID: workspace?.tabStore.selectedTabID,
-      diagnosticCode: diagnosticCode
     )
   }
 
@@ -726,14 +614,6 @@ public final class WorkspaceStore {
     return maxSuffix + 1
   }
 
-}
-
-public enum WorkspaceDeletionCommitResult: Equatable, Sendable {
-  case deleted(WorkspaceID, selectedWorkspaceID: WorkspaceID)
-  case protectedDefault(WorkspaceID)
-  case notFound(WorkspaceID)
-  case stalePlan(WorkspaceID)
-  case cleanupIncomplete(WorkspaceID)
 }
 
 @MainActor

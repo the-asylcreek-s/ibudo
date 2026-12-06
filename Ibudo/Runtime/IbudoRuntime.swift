@@ -6,7 +6,7 @@ import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoDiffRuntime
-@_spi(WorkspaceLifecycle) @_spi(TerminalContextProviderWriters) import IbudoPaneRuntime
+@_spi(TerminalContextProviderWriters) import IbudoPaneRuntime
 import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
@@ -543,14 +543,6 @@ extension IbudoRuntime {
   func refreshSSHProfilePaneProjection() {
     refreshSSHProfilePaneSnapshot()
   }
-  @discardableResult
-  func createWorkspace(name: String? = nil) -> WorkspaceStoreCreateResult {
-    workspacePaneRuntimeCoordinator.createWorkspace(name: name) {
-      scheduleSelectedWorkspaceActivationReconciles()
-      refreshSSHProfilePaneProjection()
-    }
-  }
-
   @discardableResult
   func selectWorkspace(_ id: WorkspaceID) -> WorkspaceStoreSelectResult {
     workspacePaneRuntimeCoordinator.selectWorkspace(id) {

@@ -87,17 +87,9 @@ struct SessionPersistenceWriteSnapshot {
 @MainActor
 final class SessionPersistenceCoordinator {
   @TaskLocal private static var replayRequest: ActionRequest?
-  @TaskLocal static var selectCreatedTabOnReplay = true
   var onLayoutRetryRefused: ((String) -> Void)?
 
   static var isReplayingAction: Bool { replayRequest != nil }
-  static var replayingAcknowledgedClose: Bool {
-    if case .bool(true)? = replayRequest?.payload["managed_close_acknowledged"] { return true }
-    return false
-  }
-
-  static var replayingWorkspaceDeletion: Bool { replayRequest?.id == "workspace.delete" }
-
   static func replayID(_ key: String) -> String? {
     if case .string(let id)? = replayRequest?.payload[key] { return id }
     return nil
@@ -231,7 +223,7 @@ final class SessionPersistenceCoordinator {
     var retry: ServerSessionPersistence.Retry?
     if SessionLayoutActionReplay.editsTitle(receipt.actionID) {
       // Dispatches outside the layout recorder can still save surviving titles.
-      retry = .init(prepare: {}, shouldPerform: { _, _ in true }, perform: { [weak self] in
+      retry = .init(shouldPerform: { _, _ in true }, perform: { [weak self] in
         guard let snapshot = self?.captureSnapshot(reason: reason) else { throw CancellationError() }
         return snapshot
       })
@@ -261,15 +253,11 @@ final class SessionPersistenceCoordinator {
   }
 
   func layoutActionRecorder(
-    _ request: ActionRequest, context: ActionContextSnapshot, acknowledgedClose: Bool = false,
+    _ request: ActionRequest, context: ActionContextSnapshot,
     onComplete: ((ActionDispatchResult, Bool) -> Void)? = nil,
     replay perform: @escaping @MainActor (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   ) -> (ActionDispatchResult) -> Void {
     let workspaceStore = writeSnapshotProvider().workspaceStore
-    let previousPanes = Set(workspaceStore?.workspaces.flatMap {
-      $0.tabStore.tabs.flatMap { $0.paneContents.map(\.id) }
-    } ?? [])
-    let confirmed = SessionLayoutActionReplay.closeContents(request, context: context, store: workspaceStore)
     let targetedRequest = SessionLayoutActionReplay.pinTitleTarget(request, context: context, store: workspaceStore)
     return { [weak self] result in
       guard let self, case .succeeded = result,
@@ -278,40 +266,12 @@ final class SessionPersistenceCoordinator {
         onComplete?(result, false)
         return
       }
-      var replayRequest = SessionLayoutActionReplay.addCreationIDs(
-        to: request, previousPanes: previousPanes, store: workspaceStore)
-      if acknowledgedClose, confirmed != nil {
-        var payload = replayRequest.payload
-        payload["managed_close_acknowledged"] = .bool(true)
-        replayRequest = ActionRequest(id: replayRequest.id, payload: payload)
-      }
-      let tabStore = request.id == "workspace_tab.create"
-        ? workspaceStore?.workspaces.first { $0.id == context.workspace?.id }?.tabStore : nil
-      let workspaceSelection = workspaceStore?.selectedWorkspaceID
-      let tabSelection = tabStore?.selectedTabID
-      var selectCreatedTab = true
-      let dispatchRequest = targetedRequest
       var dispatchContext: ActionContextSnapshot? = context
-      let retry = ServerSessionPersistence.Retry(prepare: {
-        guard let tabStore else { return }
-        selectCreatedTab = workspaceStore?.selectedWorkspaceID == workspaceSelection
-          && tabStore.selectedTabID == tabSelection
-      }, shouldPerform: { _, installedRows in
+      let retry = ServerSessionPersistence.Retry(shouldPerform: { _, installedRows in
         if SessionLayoutActionReplay.editsTitle(request.id) {
           dispatchContext = try SessionLayoutActionReplay.titleReplayContext(
             targetedRequest, context: context, store: workspaceStore, installedRows: installedRows)
-          return true
         }
-        if let confirmed, let current = SessionLayoutActionReplay.closeContents(
-          request, context: context, store: workspaceStore)
-        {
-          if current.isEmpty { return false }
-          guard current.isSubset(of: confirmed) else {
-            throw ServerServiceError.remote(
-              code: "session_retry_refused", message: "The target gained a tab or pane. Confirm the close again.")
-          }
-        }
-        try SessionLayoutActionReplay.validateTarget(replayRequest, context: context, store: workspaceStore)
         return true
       }, perform: { [weak self] in
         guard let self else { throw CancellationError() }
@@ -319,11 +279,9 @@ final class SessionPersistenceCoordinator {
           guard let snapshot = captureSnapshot(reason: request.id.rawValue) else { throw CancellationError() }
           return snapshot
         }
-        let replay = Self.$replayRequest.withValue(replayRequest) {
-          Self.$selectCreatedTabOnReplay.withValue(selectCreatedTab) {
-            withActionMediatedObservationSuppression(for: dispatchRequest) {
-              return perform(dispatchRequest, dispatchContext)
-            }
+        let replay = Self.$replayRequest.withValue(request) {
+          withActionMediatedObservationSuppression(for: targetedRequest) {
+            perform(targetedRequest, dispatchContext)
           }
         }
         switch replay {

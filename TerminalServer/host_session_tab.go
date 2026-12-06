@@ -141,14 +141,8 @@ func workspaceRename(ctx context.Context, _ *hostServices, tx *sql.Tx, arguments
 	if name == "" {
 		return nil, sessionRefusal("invalid_workspace_name")
 	}
-	var current struct {
-		IsDefault bool `json:"isDefault"`
-	}
-	if json.Unmarshal([]byte(workspace.Payload), &current) != nil {
-		return nil, sessionRefusal("internal_error")
-	}
-	if current.IsDefault {
-		return nil, sessionRefusal("protected_default_workspace")
+	if err := refuseDefaultWorkspace(workspace); err != nil {
+		return nil, err
 	}
 	payload, err := setPayloadField(workspace.Payload, "name", &name)
 	if err != nil {
@@ -163,6 +157,20 @@ func workspaceRename(ctx context.Context, _ *hostServices, tx *sql.Tx, arguments
 		return nil, err
 	}
 	return &sessionEffect{upserts: sessionSnapshot{Workspaces: []sessionWorkspace{workspace}}}, nil
+}
+
+// refuseDefaultWorkspace refuses the base workspace, which is never renamed or deleted.
+func refuseDefaultWorkspace(workspace sessionWorkspace) error {
+	var current struct {
+		IsDefault bool `json:"isDefault"`
+	}
+	if json.Unmarshal([]byte(workspace.Payload), &current) != nil {
+		return sessionRefusal("internal_error")
+	}
+	if current.IsDefault {
+		return sessionRefusal("protected_default_workspace")
+	}
+	return nil
 }
 
 func readSessionTab(ctx context.Context, tx *sql.Tx, id string) (sessionWorkspaceTab, error) {

@@ -1,7 +1,7 @@
 import IbudoAppShell
 import IbudoCommands
 import IbudoCore
-@_spi(WorkspaceLifecycle) import IbudoPaneRuntime
+import IbudoPaneRuntime
 import IbudoServices
 import IbudoTerminalRuntime
 

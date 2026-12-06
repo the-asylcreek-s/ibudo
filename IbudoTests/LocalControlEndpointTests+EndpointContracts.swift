@@ -4,7 +4,7 @@ import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 @_spi(TerminalContextProviderWriters) import IbudoPaneRuntime
-import IbudoServices
+@testable import IbudoServices
 import XCTest
 
 extension LocalControlEndpointTests {
@@ -504,55 +504,25 @@ extension LocalControlEndpointTests {
         $0.objectValue?["id"] == .string("workspace.delete")
       }?.objectValue)
     XCTAssertEqual(delete["requires_confirmation"], .bool(true))
+    fixture.channel.refusal = "requires_confirmation"
     let runtimeToken = try await fixture.continuation(tabID: fixture.firstTabID)
 
-    fixture.adapter.closeResults[fixture.paneID] = .closed(fixture.paneID)
+    fixture.channel.refusal = nil
+    // The stream's batch is what removes the workspace.
+    let removal = Task { @MainActor in
+      try await eventually { fixture.channel.sent.count == 2 }
+      _ = fixture.runtime.workspaceStore.removeSessionWorkspace(fixture.workspaceID)
+    }
     let result = try await fixture.confirm(runtimeToken, tabID: fixture.firstTabID)
+    try await removal.value
     XCTAssertEqual(result.data?["status"], .string("succeeded"))
     XCTAssertEqual(
       result.data?["result"]?.objectValue?["receipt"]?.objectValue?["action_id"],
       .string("workspace.delete"))
-    XCTAssertEqual(
-      fixture.adapter.closeRequests.map(\.reason),
-      [.userRequested, .userConfirmed(fixture.prompt.id)])
+    XCTAssertEqual(fixture.channel.sent.map(\.operation), ["workspace.delete", "workspace.delete"])
+    XCTAssertEqual(fixture.channel.sent.map { $0.arguments["acknowledged"] }, ["false", "true"])
     XCTAssertFalse(
       fixture.runtime.workspaceStore.workspaces.contains { $0.id == fixture.workspaceID })
-  }
-
-  func testWorkspaceDeleteContinuationRejectsReplacementThroughAnotherTab() async throws {
-    let fixture = try WorkspaceDeleteFixture()
-    _ = fixture.runtime.selectedWorkspaceTabStore.createTab()
-    let otherTabID = fixture.runtime.selectedWorkspaceTabStore.selectedTabID
-    let firstToken = try await fixture.continuation(tabID: fixture.firstTabID)
-    let replacementToken = try await fixture.continuation(tabID: otherTabID)
-
-    fixture.adapter.closeResults[fixture.paneID] = .closed(fixture.paneID)
-    let stale = try await fixture.confirm(firstToken, tabID: fixture.firstTabID)
-    XCTAssertEqual(stale.data?["status"], .string("failed"))
-    XCTAssertEqual(
-      stale.data?["error"]?.objectValue?["diagnostic_code"],
-      .string("stale_workspace_deletion_plan"))
-    XCTAssertFalse(
-      fixture.adapter.closeRequests.map(\.reason).contains(.userConfirmed(fixture.prompt.id)))
-
-    let replacement = try await fixture.confirm(replacementToken, tabID: otherTabID)
-    XCTAssertEqual(replacement.data?["status"], .string("succeeded"))
-  }
-
-  func testWorkspaceDeleteContinuationRejectsReplacementStartedByUI() async throws {
-    let fixture = try WorkspaceDeleteFixture()
-    let token = try await fixture.continuation(tabID: fixture.firstTabID)
-    guard case .requiresConfirmation = fixture.runtime.deleteWorkspace(fixture.workspaceID) else {
-      return XCTFail("Expected UI deletion to replace the plan and prompt")
-    }
-
-    fixture.adapter.closeResults[fixture.paneID] = .closed(fixture.paneID)
-    let stale = try await fixture.confirm(token, tabID: fixture.firstTabID)
-    XCTAssertEqual(stale.data?["status"], .string("failed"))
-    XCTAssertEqual(
-      stale.data?["error"]?.objectValue?["diagnostic_code"],
-      .string("stale_workspace_deletion_plan"))
-    XCTAssertEqual(fixture.adapter.closeRequests.map(\.reason), [.userRequested, .userRequested])
   }
 
   func testContextCurrentAndAddressedDispatchUseCanonicalTargets() throws {
@@ -776,34 +746,28 @@ private final class LocalControlEndpointCounter: @unchecked Sendable {
 @MainActor
 private struct WorkspaceDeleteFixture {
   let runtime: IbudoRuntime
-  let adapter = WorkspaceDeletionTerminalAdapter()
-  let prompt = ActionConfirmationPrompt(
-    id: "busy", title: "Busy terminal", message: "Close it?", destructive: true)
+  let channel: RecordingCommandChannel
   let workspaceID: WorkspaceID
   let firstTabID: WorkspaceTabID
-  let paneID: PaneContentID
   let endpoint: LocalControlEndpoint
   private let fixture = LocalControlEndpointFixture()
 
   init() throws {
     let traceRecorder = RuntimeLaunchBootstrapTests.testTraceRecorder()
-    let adapter = self.adapter
     runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: RuntimeLaunchBootstrapTests.migratedDatabase(),
       runtimeTraceRecorder: traceRecorder,
       copyToPasteboard: { _ in },
-      terminalRuntimeAdapterFactory: { _, _, _ in adapter },
       localControlEndpointFactory: { _, _, _, _, _, _, _, _ in nil })
-    _ = runtime.createWorkspace(name: "Busy")
+    _ = runtime.workspaceStore.createWorkspace(name: "Busy")
     let workspace = try XCTUnwrap(runtime.workspaceStore.selectedWorkspace)
     let tab = try XCTUnwrap(workspace.tabStore.selectedTab)
-    let pane = try XCTUnwrap(tab.paneContents.first)
     workspaceID = workspace.id
     firstTabID = tab.id
-    paneID = pane.id
-    runtime.terminalRuntimeBootstrap.prepare(pane, in: tab.id)
-    adapter.closeResults[pane.id] = .requiresConfirmation(prompt)
+    let commands = ServerSessionCommands()
+    runtime.sessionCommandsForTesting = commands
+    channel = RecordingCommandChannel.attach(to: commands)
     let identity = runtime.localControlRuntimeIdentity
     endpoint = LocalControlEndpoint(
       identity: identity, workspaceStore: runtime.workspaceStore, bundleID: "test", pid: getpid(),
