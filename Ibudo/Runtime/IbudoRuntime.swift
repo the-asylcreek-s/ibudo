@@ -133,7 +133,7 @@ final class IbudoRuntime {
 
   private static let focusLogger = Logger(subsystem: "com.ibudo.app", category: "TerminalFocus")
 
-  private func focusSelectedLocalWorkspacePane() {
+  func focusSelectedLocalWorkspacePane() {
     guard workspaceServices.isLocal,
       let tab = selectedWorkspaceTabStore.selectedTab,
       let pane = tab.focusState.selectedPaneContentID

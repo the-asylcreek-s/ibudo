@@ -8,24 +8,30 @@ public struct ServerSessionService: Sendable {
   private let exchange: ServerExchange
   private let allowsReset: Bool
   public let supportsLiveLayout: Bool
+  /// The server advertises `session.subscribe`. Without it the layout is followed by polling.
+  public let supportsSessionStream: Bool
 
   public var serverID: String { exchange.identity.serverID }
   public var client: ServerServiceClient { exchange.client }
   public var identity: ServerIdentity { exchange.identity }
 
   public init(
-    client: ServerServiceClient, identity: ServerIdentity, supportsLiveLayout: Bool = false
+    client: ServerServiceClient, identity: ServerIdentity, supportsLiveLayout: Bool = false,
+    supportsSessionStream: Bool = false
   ) {
     self.init(
-      client: client, identity: identity, allowsReset: true, supportsLiveLayout: supportsLiveLayout)
+      client: client, identity: identity, allowsReset: true, supportsLiveLayout: supportsLiveLayout,
+      supportsSessionStream: supportsSessionStream)
   }
 
   private init(
-    client: ServerServiceClient, identity: ServerIdentity, allowsReset: Bool, supportsLiveLayout: Bool
+    client: ServerServiceClient, identity: ServerIdentity, allowsReset: Bool, supportsLiveLayout: Bool,
+    supportsSessionStream: Bool
   ) {
     exchange = ServerExchange(namespace: "session", client: client, identity: identity)
     self.allowsReset = allowsReset
     self.supportsLiveLayout = supportsLiveLayout
+    self.supportsSessionStream = supportsSessionStream
   }
 
   /// Use only with the handshake verified by the forwarded connection.
@@ -40,7 +46,8 @@ public struct ServerSessionService: Sendable {
     let bound = try client.bound(to: identity)
     let service = ServerSessionService(
       client: bound, identity: identity, allowsReset: false,
-      supportsLiveLayout: handshake.info.sessionLayoutCleanup == true)
+      supportsLiveLayout: handshake.info.sessionLayoutCleanup == true,
+      supportsSessionStream: ServerSessionStream.isAvailable(in: handshake.info))
     let layout = try await service.read()
     guard layout.value.resetTerminals.isEmpty else { throw ForwardedLayoutError.ownerResetPending }
     return (service, layout)

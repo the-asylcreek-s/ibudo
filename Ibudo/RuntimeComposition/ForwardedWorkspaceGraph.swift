@@ -32,6 +32,7 @@ final class ForwardedWorkspaceGraph {
   let id = UUID()
   let serverID: String
   let handshake: ServerHandshake
+  let serverConnection: ServerConnection?
   let serviceClient: ServerServiceClient
   let relay: LoopbackRelay?
   lazy var managedSSHService = ServerSSHService(client: serviceClient)
@@ -217,6 +218,7 @@ final class ForwardedWorkspaceGraph {
     self.composerRemovalQueue = composerRemovalQueue
     serverID = service.serverID
     self.handshake = handshake
+    self.serverConnection = serverConnection
     serviceClient = service.client
     if case .forwarded(let forwarded)? = serverConnection {
       relay = LoopbackRelay { try await forwarded.openRelay($0) }
@@ -319,37 +321,6 @@ final class ForwardedWorkspaceGraph {
 
   var tabStripModel: WorkspaceTabStripModel { projection.model }
   var viewMenuAvailabilityRevision: Int { projection.viewMenuAvailabilityRevision }
-
-  func observeLayout(
-    loaded: ServerServiceResult<ServerSessionService.ReadResult>,
-    isCurrent: @escaping @MainActor () -> Bool, reload: @escaping @MainActor (Error) -> Void
-  ) {
-    sessionPersistenceCoordinator.observeLayout(
-      loaded: loaded, isCurrent: isCurrent,
-      applyMetadata: { [weak self] in self?.terminalMetadata.applyServerMetadata($0) }, install: {
-      [weak self] rows in
-      guard let self else { throw CancellationError() }
-      let installed = try AppShellRestorer.installAuthoritativeLayout(
-        rows, in: workspaceStore, projection: projection, terminalRegistry: terminalRuntimeRegistry,
-        defaultTerminalCWD: handshake.info.home, isGraphActive: isDisplayed,
-        savedTerminalDirectories: sessionPersistenceCoordinator.savedTerminalDirectories,
-        savedPaneTitles: sessionPersistenceCoordinator.savedPaneTitles,
-        savedWorkspaceTabTitles: sessionPersistenceCoordinator.savedWorkspaceTabTitles)
-      for pane in installed.removedPanes {
-        browserCoordinator.releaseRuntime(for: pane.content.id)
-        git?.releaseDiffRuntime(for: pane.content.id)
-      }
-      for pane in installed.insertedPanes {
-        terminalBootstrap.prepareSyncedPane(pane.content, in: pane.tabID)
-      }
-      observeComposerSelection()
-      retryPendingTerminalNotifications()
-      panels.profiles.publishPaneProjection(workspaceStore.sshProfilePaneProjection)
-      git?.scheduleReconcile()
-      files.reconcile()
-      tools.reconcile()
-    }, reload: reload)
-  }
 
   // The stores are not observable. Reading the projection's copy makes the switcher ask for
   // the rows again after a rename, which changes neither the selection nor the tab strip.

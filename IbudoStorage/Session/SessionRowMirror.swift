@@ -158,6 +158,22 @@ public struct SessionRowMirror: Equatable, Sendable {
     return .applied(delta)
   }
 
+  /// Every row the mirror holds, ordered by id.
+  public var snapshot: SessionRowSnapshot {
+    let epoch = Date(timeIntervalSince1970: 0)
+    let windows = self.windows.values.sorted { $0.id < $1.id }
+    let workspaces = self.workspaces.values.sorted { $0.id < $1.id }
+    let tabs = self.tabs.values.sorted { $0.id < $1.id }
+    let panes = self.panes.values.sorted { $0.id < $1.id }
+    let layouts = self.layouts.values.sorted { $0.workspaceTabID < $1.workspaceTabID }
+    let stamps =
+      windows.map(\.updatedAt) + workspaces.map(\.updatedAt) + tabs.map(\.updatedAt)
+      + panes.map(\.updatedAt) + layouts.map(\.updatedAt)
+    return SessionRowSnapshot(
+      windows: windows, workspaces: workspaces, workspaceTabs: tabs, paneTabs: panes,
+      layoutSnapshots: layouts, updatedAt: stamps.max() ?? epoch)
+  }
+
   public func tabRows(_ tabID: String) -> SessionTabRows? {
     guard let tab = tabs[tabID],
       let workspace = workspaces.values.first(where: {

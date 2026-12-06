@@ -746,6 +746,7 @@ targets:
           - SessionPersistenceCoordinatorTests.swift
           - ServerSessionPersistenceTests.swift
           - ForwardedSessionPersistenceTests.swift
+          - SessionStreamObserverTests.swift
           - SessionPersistenceCoordinatorTests+PoliciesAndReset.swift
           - SessionPersistenceSQLiteInspectionTests.swift
           - SessionRestoreSQLiteInspectionTests.swift
@@ -805,6 +806,7 @@ targets:
           - IbudoAppDispatchSupportSessionPersistenceTests.swift
       - Ibudo/RuntimeComposition/RuntimePersistenceReconciliationPolicy.swift
       - Ibudo/RuntimeComposition/SessionBatchApplier.swift
+      - Ibudo/SessionServerRows.swift
       - Ibudo/SessionPayloads.swift
       - Ibudo/SessionSnapshotProjection.swift
       - Ibudo/SessionRestorePlan.swift
@@ -1095,6 +1097,7 @@ targets:
       - IbudoTests/SessionPersistenceCoordinatorTests.swift
       - IbudoTests/ServerSessionPersistenceTests.swift
       - IbudoTests/ForwardedSessionPersistenceTests.swift
+      - IbudoTests/SessionStreamObserverTests.swift
       - IbudoTests/SessionPersistenceCoordinatorTests+PoliciesAndReset.swift
       - IbudoTests/IbudoAppDispatchSupportSessionPersistenceTests.swift
       - IbudoTests/SSH09RuntimeIntegrationTests.swift

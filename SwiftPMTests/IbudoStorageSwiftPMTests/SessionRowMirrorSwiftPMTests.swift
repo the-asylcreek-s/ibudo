@@ -67,6 +67,27 @@ struct SessionRowMirrorSwiftPMTests {
 
   private struct Failure: Error, CustomStringConvertible { var description: String }
 
+  @Test func snapshotHoldsTheSeedAfterABatchThatChangesNothing() throws {
+    var mirror = mirror()
+    let seed = mirror.snapshot
+    _ = try applied(mirror.apply(batch()))
+    #expect(mirror.snapshot == seed)
+    #expect(SessionRowMirror(snapshot: seed, sequence: 10, sessionRevision: "rev-10").snapshot == seed)
+  }
+
+  @Test func snapshotFollowsUpsertsAndOmitsDeletedRows() throws {
+    var mirror = mirror()
+    _ = try applied(
+      mirror.apply(
+        batch(
+          panes: [pane("p4", in: "t1", position: 2)],
+          deletes: [SessionRowKey(table: .workspaceTabs, id: "t2")])))
+    let rows = mirror.snapshot
+    #expect(rows.workspaceTabs.map(\.id) == ["t1", "t3"])
+    #expect(rows.paneTabs.map(\.id) == ["p1", "p3", "p4"])
+    #expect(rows.layoutSnapshots.map(\.workspaceTabID) == ["t1", "t3"])
+  }
+
   @Test
   func paneRowBatchMarksOnlyThatTabChanged() throws {
     var mirror = mirror()

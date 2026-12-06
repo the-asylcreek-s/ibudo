@@ -72,3 +72,26 @@ extension ServerSessionSnapshot {
       layoutSnapshots: layouts, updatedAt: timestamps.max() ?? epoch)
   }
 }
+
+extension SessionRowBatch {
+  init(_ batch: ServerSessionEvent.Batch) {
+    let rows = batch.upserts.storageRows
+    self.init(
+      sequence: batch.sequence, sessionRevision: batch.sessionRevision, windows: rows.windows,
+      workspaces: rows.workspaces, workspaceTabs: rows.workspaceTabs, paneTabs: rows.paneTabs,
+      layoutSnapshots: rows.layoutSnapshots,
+      deletes: batch.deletes.map { SessionRowKey(table: SessionTable($0.table), id: $0.id) })
+  }
+}
+
+extension SessionTable {
+  fileprivate init(_ table: ServerSessionEvent.Table) {
+    switch table {
+    case .windows: self = .windows
+    case .workspaces: self = .workspaces
+    case .workspaceTabs: self = .workspaceTabs
+    case .paneTabs: self = .paneTabs
+    case .layouts: self = .layoutSnapshots
+    }
+  }
+}
