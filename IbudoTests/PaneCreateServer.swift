@@ -37,6 +37,7 @@ final class PaneCreateServer {
     let kind: String
     let url: String
     let profileID: String
+    var sshPaneID: String?
   }
 
   let commands = ServerSessionCommands()
@@ -193,7 +194,8 @@ final class PaneCreateServer {
       placement: arguments["placement"] as? String ?? "",
       kind: arguments["kind"] as? String ?? "",
       url: browser["url"] as? String ?? "",
-      profileID: browser["profileID"] as? String ?? "")
+      profileID: browser["profileID"] as? String ?? "",
+      sshPaneID: browser["sshPaneID"] as? String)
     browserReceived.append(command)
     let answer: @MainActor () -> Void = { [weak self] in
       guard let self else { return }

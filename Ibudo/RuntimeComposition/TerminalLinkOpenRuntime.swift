@@ -218,6 +218,9 @@ extension IbudoRuntime {
     terminalRuntimeRegistry.bindOpenPathHandler { pane, text in
       await opener.open(text, in: pane)
     }
+    terminalRuntimeRegistry.bindOpenURLRewriteHandler { [weak self] pane, text in
+      self?.relayedTerminalLink(text, in: pane)
+    }
   }
 
   /// The click keeps the focus while this window shows the tab and the keyboard stays on the pane

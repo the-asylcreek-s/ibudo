@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import IbudoCore
+import IbudoServices
 import Testing
 
 @testable import IbudoTerminalRuntime
@@ -144,5 +145,66 @@ struct LoopbackRelayTests {
     let extra = try Self.connect(to: port)
     defer { Darwin.close(extra) }
     #expect(Self.readAll(extra) <= 0)
+  }
+
+  private static func readHTTPResponse(_ descriptor: Int32) -> String {
+    var data = Data()
+    var buffer = [UInt8](repeating: 0, count: 4096)
+    while true {
+      let count = Darwin.read(descriptor, &buffer, buffer.count)
+      guard count > 0 else { break }
+      data.append(contentsOf: buffer[0..<count])
+    }
+    return String(decoding: data, as: UTF8.self)
+  }
+
+  @Test func refusedOpenReturns502WithFixedMessageAndNoRequestLeak() throws {
+    let target = RelayTarget.ssh(paneID: "ssh-1", host: "localhost", port: 3000)
+    let relay = LoopbackRelay { _ in
+      throw ServerServiceError.remote(
+        code: "relay_forward_failed", message: "secret-stderr-must-not-appear")
+    }
+    defer { relay.close() }
+    let port = try relay.localPort(for: target)
+    let client = try Self.connect(to: port)
+    defer { Darwin.close(client) }
+    let request = "GET /secret-path?token=xyz HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer topsecret\r\n\r\n"
+    _ = request.withCString { Darwin.write(client, $0, request.utf8.count) }
+    let response = Self.readHTTPResponse(client)
+    #expect(response.hasPrefix("HTTP/1.1 502 Bad Gateway\r\n"))
+    #expect(
+      response.contains(
+        "The SSH host did not open port 3000: it forbids TCP forwarding (AllowTcpForwarding no) or nothing listens there."
+      ))
+    #expect(!response.contains("secret-path"))
+    #expect(!response.contains("topsecret"))
+    #expect(!response.contains("secret-stderr"))
+  }
+
+  @Test func disconnectedSSHReturns502NoConnectionMessage() throws {
+    let target = RelayTarget.ssh(paneID: "ssh-1", host: "localhost", port: 4000)
+    let relay = LoopbackRelay { _ in
+      throw ServerServiceError.remote(code: "relay_no_connection", message: "")
+    }
+    defer { relay.close() }
+    let port = try relay.localPort(for: target)
+    let client = try Self.connect(to: port)
+    defer { Darwin.close(client) }
+    let request = "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"
+    _ = request.withCString { Darwin.write(client, $0, request.utf8.count) }
+    let response = Self.readHTTPResponse(client)
+    #expect(response.hasPrefix("HTTP/1.1 502 Bad Gateway\r\n"))
+    #expect(response.contains("This pane's SSH connection is not connected."))
+  }
+
+  @Test func samePortOnOwnerAndSSHHostUseSeparateListeners() throws {
+    let port = try Self.freePort()
+    let relay = LoopbackRelay(openStream: { try Self.echoStream($0) })
+    defer { relay.close() }
+    let ownerLocal = try relay.localPort(for: .loopback(host: "localhost", port: port))
+    let sshLocal = try relay.localPort(for: .ssh(paneID: "ssh-1", host: "localhost", port: port))
+    #expect(ownerLocal == port)
+    #expect(sshLocal != port)
+    #expect(relay.ownerPort(forLocal: sshLocal) == port)
   }
 }

@@ -396,8 +396,9 @@ extension SessionRestoreRowDecoder {
         message: "Browser pane payload has an invalid profile ID"
       )
     }
+    let sshPaneID = payload.sshPaneID.flatMap { $0.isEmpty ? nil : PaneContentID($0) }
     guard let currentURL = payload.currentURL else {
-      return .restored(BrowserPaneContext(profileID: profileID))
+      return .restored(BrowserPaneContext(profileID: profileID, sshPaneID: sshPaneID))
     }
     let resolvedURL = BrowserURLPolicy.resolve(
       currentURL.absoluteString,
@@ -415,7 +416,9 @@ extension SessionRestoreRowDecoder {
         message: "Browser pane payload has an unsupported current URL"
       )
     }
-    return .restored(BrowserPaneContext(currentURL: restoredCurrentURL, profileID: profileID))
+    return .restored(
+      BrowserPaneContext(
+        currentURL: restoredCurrentURL, profileID: profileID, sshPaneID: sshPaneID))
   }
 
   private func decodeLayouts(
