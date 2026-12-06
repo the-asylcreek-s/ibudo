@@ -23,40 +23,6 @@ extension WorkspaceTabStore {
   }
 
   @discardableResult
-  public func updateSSHServerConnection(
-    resource: ServerSSHConnectionResource?, pending: ServerSSHPendingConnection?,
-    for paneContentID: PaneContentID
-  ) -> Bool {
-    updateSSHTerminalContext(for: paneContentID) { context in
-      context.serverResource = resource
-      context.pendingServerConnection = pending
-    }
-  }
-
-  @discardableResult
-  public func updateManagedSSHBindingState(
-    _ state: SSHTerminalPaneContext.ManagedBindingState?, for paneID: PaneContentID
-  ) -> Bool {
-    updateSSHTerminalContext(for: paneID) { context in
-      context.managedBindingState = state
-      if let state {
-        context.serverResource = nil
-        context.pendingServerConnection = nil
-        context.startupProgress = nil
-        context.processState = state == .awaiting ? .launching : .notStarted
-      }
-    }
-  }
-
-  @discardableResult
-  public func updateSSHClosePending(_ closePending: Bool, for paneContentID: PaneContentID) -> Bool
-  {
-    updateSSHTerminalContext(for: paneContentID) { context in
-      context.closePending = closePending
-    }
-  }
-
-  @discardableResult
   public func recordTerminalReportedCWD(
     _ cwd: String,
     for paneContentID: PaneContentID
@@ -102,6 +68,8 @@ extension WorkspaceTabStore {
     for paneContentID: PaneContentID
   ) -> Bool {
     updateSSHTerminalContext(for: paneContentID) { context in
+      // A pane with a connection resource shows the state the server wrote on its row.
+      guard context.serverResource == nil else { return }
       context.processState = state
     }
   }
@@ -193,9 +161,6 @@ extension PaneContentRecord {
       }
       // SSH reports are viewer-local and never enter session rows.
       restored.reportedRemoteCWD = live.reportedRemoteCWD
-      restored.serverResource = live.serverResource
-      restored.managedBindingState = live.managedBindingState
-      restored.processState = live.processState
       restored.startupProgress = live.startupProgress
       restored.remoteConnectionGeneration = live.remoteConnectionGeneration
       restored.updateRemoteCapabilitySessionID(live.remoteCapabilitySessionID)

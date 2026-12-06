@@ -6,29 +6,6 @@ import Testing
 
 struct ServerSSHConnectionServiceTests {
   @Test
-  func pendingConnectionUsesDurableOperationLookupAndChecksOriginalOwner() async throws {
-    let operation = ServerSSHPendingConnection(
-      owner: Self.resource.owner, operationID: UUID().uuidString)
-    for epoch in ["epoch", "replacement"] {
-      let transport = SSHConnectionServiceStub(epoch: epoch, operationID: operation.operationID)
-      let service = ServerSSHService(client: ServerServiceClient(transport: transport))
-      do {
-        let snapshot = try await service.pendingConnectionResult(operation)
-        #expect(epoch == "epoch")
-        #expect(snapshot.resource.connectionID == Self.resource.connectionID)
-        #expect(snapshot.resource.operationID == operation.operationID)
-      } catch {
-        #expect(epoch == "replacement")
-        #expect(error as? ServerServiceError == .staleIdentity)
-      }
-      #expect(
-        await transport.methods
-          == (epoch == "epoch"
-            ? ["server.info", "ssh.connections.operation"] : ["server.info"]))
-    }
-  }
-
-  @Test
   func restoredResourceRejectsReplacedOwnerEpochBeforeReadingConnection() async throws {
     let transport = SSHConnectionServiceStub(epoch: "new-epoch")
     let service = ServerSSHService(client: ServerServiceClient(transport: transport))

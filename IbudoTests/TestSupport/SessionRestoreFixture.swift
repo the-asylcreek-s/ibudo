@@ -142,7 +142,7 @@ enum SessionRestoreFixture {
         workspaceTabID: payload.workspaceTabID,
         position: panePositions[payload.paneContentID] ?? index + 1,
         kind: payload.kind,
-        payload: try json(payload),
+        payload: try paneJSON(payload),
         updatedAt: now
       )
     }
@@ -423,6 +423,51 @@ enum SessionRestoreFixture {
       processState: processState,
       titleMetadata: TerminalTitleMetadata(programTitle: programTitle)
     )
+  }
+
+  /// A pane row as the server writes it: the app never encodes `serverResource` or `connection`,
+  /// so a context that carries them gets them added. A resource with no state is a live connection.
+  static func paneJSON(_ payload: SessionPanePayloadV1) throws -> String {
+    guard let context = payload.sshTerminalContext,
+      context.serverResource != nil || context.connection != nil
+    else { return try json(payload) }
+    guard var object = try JSONSerialization.jsonObject(
+      with: JSONEncoder().encode(payload)) as? [String: Any]
+    else { throw CocoaError(.coderInvalidValue) }
+    var ssh = object["sshTerminalContext"] as? [String: Any] ?? [:]
+    if let resource = context.serverResource {
+      ssh["serverResource"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(resource))
+      let connection = context.connection ?? SSHConnectionRowState(state: .connected)
+      ssh["connection"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(connection))
+    }
+    object["sshTerminalContext"] = ssh
+    return String(
+      decoding: try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
+      as: UTF8.self)
+  }
+
+  /// The rows after the server wrote `resource` and `state` on one SSH pane row.
+  static func settingConnection(
+    _ rows: SessionRowSnapshot, paneID: String, resource: ServerSSHConnectionResource,
+    state: SSHConnectionRowState
+  ) throws -> SessionRowSnapshot {
+    var rows = rows
+    guard let index = rows.paneTabs.firstIndex(where: { $0.id == paneID }),
+      var object = try JSONSerialization.jsonObject(
+        with: Data(rows.paneTabs[index].payload.utf8)) as? [String: Any]
+    else { throw CocoaError(.coderInvalidValue) }
+    var ssh = object["sshTerminalContext"] as? [String: Any] ?? [:]
+    ssh["serverResource"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(resource))
+    ssh["connection"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(state))
+    object["sshTerminalContext"] = ssh
+    let old = rows.paneTabs[index]
+    rows.paneTabs[index] = SessionPaneTabRow(
+      id: old.id, workspaceTabID: old.workspaceTabID, position: old.position, kind: old.kind,
+      payload: String(
+        decoding: try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
+        as: UTF8.self),
+      updatedAt: old.updatedAt)
+    return rows
   }
 
   static func json<T: Encodable>(_ value: T) throws -> String {

@@ -155,6 +155,7 @@ func (s sessionSnapshot) valid() bool {
 }
 
 func (h *hostServices) replaceSessionSnapshot(ctx context.Context, tx *sql.Tx, generation string, previous, next sessionSnapshot, output io.Writer) (sessionStagedWrite, error) {
+	next.PaneTabs = keepSSHServerKeys(previous.PaneTabs, next.PaneTabs)
 	if err := deleteSessionSnapshot(ctx, tx); err != nil {
 		return sessionStagedWrite{}, err
 	}

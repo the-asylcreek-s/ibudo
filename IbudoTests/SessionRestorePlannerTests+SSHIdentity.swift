@@ -50,8 +50,7 @@ extension SessionRestorePlannerTests {
           sshTerminalContext: SSHTerminalPaneContext(
             launchIdentity: savedIdentity,
             resolvedDisplayLabel: "Saved",
-            serverResource: resource,
-            closePending: true
+            serverResource: resource
           )
         )
       ],
@@ -72,11 +71,10 @@ extension SessionRestorePlannerTests {
       restoredWorkspace(plan).tabs[0].paneContents[0].sshTerminalContext?.launchIdentity
     )
 
-    XCTAssertNil(try restoredWorkspace(plan).tabs[0].paneContents[0].sshTerminalContext?.serverResource)
-    XCTAssertEqual(restoredIdentity, savedIdentity)
+    // The row is the server's: the connection it names is restored as written.
     XCTAssertEqual(
-      try restoredWorkspace(plan).tabs[0].paneContents[0].sshTerminalContext?.closePending,
-      false)
+      try restoredWorkspace(plan).tabs[0].paneContents[0].sshTerminalContext?.serverResource, resource)
+    XCTAssertEqual(restoredIdentity, savedIdentity)
     XCTAssertNotEqual(restoredIdentity, currentIdentity)
     XCTAssertEqual(
       try SSHArgvBuilder().buildInvocation(for: restoredIdentity).arguments,

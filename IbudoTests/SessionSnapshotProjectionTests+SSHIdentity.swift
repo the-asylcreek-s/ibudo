@@ -5,39 +5,26 @@ import XCTest
 
 @MainActor
 extension SessionSnapshotProjectionTests {
-  func testManagedResourceStaysOutOfSessionPayload() throws {
+  func testServerOwnedKeysStayOutOfSessionPayload() throws {
     var context = SessionRestoreFixture.sshTerminalContext(rawHost: "saved")
     let resource = ServerSSHConnectionResource(
       owner: ServerIdentity(serverID: "owner", epoch: "epoch"), connectionID: "connection",
       generation: "generation", terminalID: "terminal", profileID: "profile", profileRevision: 1)
     context.serverResource = resource
-    context.closePending = true
+    context.connection = SSHConnectionRowState(state: .failed, error: "launch_failed")
     context.updateRemoteCapabilitySessionID("live-helper-session")
     let payload = SessionRestoreFixture.panePayload(
       id: PaneContentID("pane-managed"), tabID: WorkspaceTabID("tab-managed"), kind: .sshTerminal,
       terminalContext: nil, sshTerminalContext: context)
     let data = try JSONEncoder().encode(payload)
     let restored = try JSONDecoder().decode(SessionPanePayloadV1.self, from: data)
+    let text = String(decoding: data, as: UTF8.self)
     XCTAssertNil(restored.sshTerminalContext?.serverResource)
-    XCTAssertEqual(restored.sshTerminalContext?.closePending, false)
+    XCTAssertNil(restored.sshTerminalContext?.connection)
     XCTAssertNil(restored.sshTerminalContext?.remoteCapabilitySessionID)
-    XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("live-helper-session"))
-  }
-
-  func testPendingCloseStaysOutOfSessionPayload() throws {
-    var context = SessionRestoreFixture.sshTerminalContext(rawHost: "saved")
-    let operation = ServerSSHPendingConnection(
-      owner: ServerIdentity(serverID: "owner", epoch: "epoch"), operationID: UUID().uuidString)
-    context.pendingServerConnection = operation
-    context.closePending = true
-    let payload = SessionRestoreFixture.panePayload(
-      id: PaneContentID("pane-managed"), tabID: WorkspaceTabID("tab-managed"), kind: .sshTerminal,
-      terminalContext: nil, sshTerminalContext: context)
-    let restored = try JSONDecoder().decode(
-      SessionPanePayloadV1.self, from: JSONEncoder().encode(payload))
-    XCTAssertNil(restored.sshTerminalContext?.pendingServerConnection)
-    XCTAssertEqual(restored.sshTerminalContext?.closePending, false)
-    XCTAssertNil(restored.sshTerminalContext?.serverResource)
+    XCTAssertFalse(text.contains("serverResource"))
+    XCTAssertFalse(text.contains("\"connection\""))
+    XCTAssertFalse(text.contains("live-helper-session"))
   }
 
   func testProjectionPersistsSSHTerminalContextSeparatelyFromLocalTerminalContext() throws {

@@ -465,6 +465,13 @@ A stale revision returns `session_conflict` without changing rows or publishing
 an invalidation. A successful commit advances both the session revision and
 the host cursor. Reset intents and other tables stay outside the replacement.
 
+`serverResource` and `connection` in an `sshTerminal` row's
+`sshTerminalContext` are server-owned keys (see Managed SSH connections). A
+`replace` ignores what it carries for them: a pane that exists before and after
+keeps the stored values (or has none if the stored row has none), and a new
+pane gets none. An app holding an older copy of a row can neither remove nor
+roll back the connection resource or state.
+
 Include `removedTerminalIDs` in the staged replace payload to opt in to owner
 cleanup. Send an array of unique terminal ID strings, or `[]` to assert that
 the edit removes no ordinary terminals. Order has no effect. IDs must be
@@ -624,6 +631,7 @@ records one batch.
 | `link.open` | `{workspaceTabID,sourcePaneID,text,cwd?}` | Opens a clicked path as a file preview in the source pane's slot. See below. |
 | `diff.open` | `{workspaceTabID,sourcePaneID?,diff}` | Opens a Diff pane for a repository state in the sender's slot, or reuses the pane that shows it. See below. |
 | `ssh.connect_profile` | `{workspaceTabID,sourcePaneID,placement,profileID,expectedRevision?}` | Adds an SSH pane for a saved profile and starts its connection. See below. |
+| `ssh.reconnect` | `{paneID,expectedGeneration}` | Replaces a pane's down connection with a new attempt. See below. |
 | `tab.rename` | `{workspaceTabID,title}` | Sets the tab's `titleOverride` to the trimmed title. |
 | `tab.clear_title` | `{workspaceTabID}` | Removes the tab's `titleOverride`. |
 | `tab.reorder` | `{workspaceTabID,beforeWorkspaceTabID?}` | Moves the tab before the named tab of the same workspace, or to the end when omitted. |
@@ -844,8 +852,8 @@ revision the user saw; omitted or 0 means the current revision.
   `resolvedDisplayLabel` (the display name, or `SSH`), `startupIntent`
   `ssh_session`, empty `titleMetadata`, and a pre-minted `serverResource`
   (`owner`, `connectionID`, `generation`, `terminalID` `ssh-<connectionID>`,
-  `profileID`, `profileRevision`). The title is `ssh <label>`. No secret is in
-  the row, the receipt or the batch.
+  `profileID`, `profileRevision`) and `connection` `{state: "accepted"}`. The
+  title is `ssh <label>`. No secret is in the row, the receipt or the batch.
 - The transaction also stamps the profile's `last_launch_attempt_at`. It does
   not change the profile revision.
 - The reply's `result.created` is `{paneID,slotID,outcome}` with outcome
@@ -855,8 +863,8 @@ revision the user saw; omitted or 0 means the current revision.
   connection starts at 80 columns by 24 rows and the first attach resizes it.
   Starting is not part of the reply. If the connection cannot be registered
   (`state_persistence_failed` in the server log), the reply is still a success
-  and the pane has a row and no connection, as a lost connection does; the
-  app's reconnect applies. A retried `commandId` returns its receipt and starts
+  and the row soon shows `failed` with `state_persistence_failed`; the app's
+  reconnect applies. A retried `commandId` returns its receipt and starts
   nothing.
 - Passwords are not sent: OpenSSH prompts in the pane, or the user inserts a
   saved password from the Mac that holds it.
@@ -867,6 +875,33 @@ Codes: the `pane.create` codes for the tab, source and placement
 `invalid_profile` (the profile does not decode, or its address is empty, has
 boundary whitespace, starts with `-` or holds a NUL), `stale_revision`,
 `ssh_unavailable` (the server has no owner). Each refusal writes nothing.
+
+##### `ssh.reconnect`
+
+Replaces a pane's down connection with a new attempt in the same pane.
+Arguments are `{paneID,expectedGeneration}`: `expectedGeneration` is the
+`serverResource.generation` the app saw down, or `null` for a pane whose row has
+no `serverResource`. The profile is the saved profile named by the row's
+`launchIdentity` at its current revision. The reply is the standard command
+reply with no `created`.
+
+- The decision is made from the row alone. It applies when the row's generation
+  equals `expectedGeneration` and `connection.state` is `failed`, `lost`, or
+  `disconnected` with an exit code other than 0 (or the row has no
+  `connection`), or when the row has no `serverResource` and `expectedGeneration`
+  is `null`. Anything else is a successful no-op that writes nothing: a live
+  attempt, a clean exit, a newer generation, or a uuid for a pane with no
+  resource.
+- When it applies, one transaction writes the row with a new `serverResource`
+  and `connection` `{state: "accepted"}` and stamps the profile's
+  `last_launch_attempt_at`. After the commit and before the batch is on the
+  wire the server registers the new connection, which closes the pane's old one,
+  as `ssh.connect_profile` does. A retried `commandId` returns its receipt and
+  registers nothing.
+
+Codes: `invalid_request` (also a pane that is not an `sshTerminal`),
+`pane_not_found`, `profile_not_found`, `invalid_profile` (as for
+`ssh.connect_profile`), `ssh_unavailable`. Each refusal writes nothing.
 
 ##### `pane.close` and `tab.close`
 
@@ -1209,19 +1244,38 @@ is `{connectionID,generation}`. Its generation identifies one SSH attempt.
 | Method | Payload | Result |
 | --- | --- | --- |
 | `ssh.connect` via `ssh.exchange.begin` | `{paneID,profileID,expectedRevision,cols?,rows?}` | Create the binding for a committed SSH pane or return its current snapshot. |
-| `ssh.reconnect` | `{paneID,expectedGeneration,profileID,expectedRevision?,cols?,rows?}` | Replace an observed failed, lost, or non-clean disconnected attempt in the same pane. Pass `null` for an unbound pane. A newer, still-live, or cleanly exited binding is returned as-is. If `expectedRevision` is omitted, the owner uses the current saved profile revision. |
 | `ssh.connections.list` | `{}` | `{connections: [snapshot]}` for every unclosed connection, ordered by `connectionID`. |
 | `ssh.connections.read` | `{connectionID,generation}` | Current snapshot for the exact attempt. |
 | `ssh.connections.operation` | `{operationID}` | Snapshot started by that `ssh.connect` exchange. |
 
 A snapshot is `{paneID,closed,resource:{operationID?,owner,connectionID,generation,terminalID,profileID,profileRevision},state,helper?,startupMilestones?,error?,exitCode?,startedAt?,endedAt?}`.
 Read the list and use its response cursor with `changes.wait` on
-`sshConnections`. Reconcile connections by pane ID and attach to
+`sshConnections`. Look a connection up by the `connectionID` and `generation`
+of the pane row's `serverResource`, not by pane ID, and attach to
 `resource.terminalID` with the exact managed connection reference.
 `startupMilestones` records the ordered stages reached by the attempt:
 `connecting`, `authenticating`, `helperStarting`, `helperReady`, and
 `connected`. The SSH transport can be connected while the helper is starting
 or degraded. Use the current `state` and `helper` for the live presentation.
+
+The server writes the connection's resource and state on the pane row, in the
+`sshTerminalContext` of every `sshTerminal` row bound to a connection:
+`serverResource` (the connection resource) and `connection`
+`{state,exitCode?,error?}`. Both are server-owned: only the server writes them,
+an app only reads them, and `replace` keeps them (see `replace`).
+
+- `state` is `accepted` (also while the process is starting), `authenticating`,
+  `connected`, `disconnected`, `failed` or `lost`. A disconnect in progress is
+  not written; the row keeps its state until the process ends.
+- `error` is one of `launch_failed`, `process_exited`, `server_restarted`,
+  `state_persistence_failed`; never free text. `exitCode` is the process's.
+- A change of state, exit code, error or generation is one write to the row and
+  one batch (a pass covers every connection that changed). Startup milestones,
+  helper state and timestamps stay on the connection snapshot and write nothing.
+- At startup, before the server listens, the rows of connections the restart
+  lost show `lost` with `server_restarted`, and a bound row with no
+  `serverResource` gets one. A row bound to another connection than the one
+  that changed, and a removed row, are left alone.
 
 The owner records the binding before launching the process. A successful
 `session.replace` or `session.reset` retires bindings for removed SSH panes.

@@ -1,13 +1,25 @@
-public struct SSHTerminalPaneContext: Sendable, Codable, Equatable {
-  public enum ManagedBindingState: Sendable, Equatable {
-    case awaiting, missing
+/// The connection state the server writes on an SSH pane row, beside `serverResource`.
+public struct SSHConnectionRowState: Sendable, Codable, Equatable {
+  public var state: ServerSSHConnectionSnapshot.State
+  public var exitCode: Int?
+  public var error: String?
+
+  public init(state: ServerSSHConnectionSnapshot.State, exitCode: Int? = nil, error: String? = nil) {
+    self.state = state
+    self.exitCode = exitCode
+    self.error = error
   }
 
-  public var managedBindingState: ManagedBindingState? = nil
+  public var processState: SSHProcessState { state.processState }
+  public var exitedCleanly: Bool { state == .disconnected && exitCode == 0 }
+}
+
+public struct SSHTerminalPaneContext: Sendable, Codable, Equatable {
   public var startupProgress: SSHStartupProgress? = nil
-  public var pendingServerConnection: ServerSSHPendingConnection?
+  /// The connection and its state belong to the server: it writes both on the row, and an app
+  /// only reads them. Neither is ever encoded back.
   public var serverResource: ServerSSHConnectionResource?
-  public var closePending: Bool
+  public var connection: SSHConnectionRowState?
   public var launchIdentity: SSHPaneLaunchIdentity
   public var resolvedDisplayLabel: String
   public var requestedRemoteCWD: RemoteLocation? {
@@ -38,12 +50,10 @@ public struct SSHTerminalPaneContext: Sendable, Codable, Equatable {
     titleMetadata: TerminalTitleMetadata = TerminalTitleMetadata(),
     startupIntent: SSHStartupIntent = .sshSession,
     serverResource: ServerSSHConnectionResource? = nil,
-    pendingServerConnection: ServerSSHPendingConnection? = nil,
-    closePending: Bool = false
+    connection: SSHConnectionRowState? = nil
   ) {
-    self.pendingServerConnection = pendingServerConnection
     self.serverResource = serverResource
-    self.closePending = closePending
+    self.connection = connection
     self.launchIdentity = launchIdentity
     self.resolvedDisplayLabel = resolvedDisplayLabel ?? launchIdentity.displayLabel
     self.requestedRemoteCWD = Self.requestedLocation(requestedRemoteCWD)
@@ -65,9 +75,8 @@ public struct SSHTerminalPaneContext: Sendable, Codable, Equatable {
 
   private enum CodingKeys: String, CodingKey {
     case launchIdentity
-    case pendingServerConnection
     case serverResource
-    case closePending
+    case connection
     case resolvedDisplayLabel
     case requestedRemoteCWD
     case reportedRemoteCWD
@@ -80,11 +89,10 @@ public struct SSHTerminalPaneContext: Sendable, Codable, Equatable {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     let launchIdentity = try container.decode(SSHPaneLaunchIdentity.self, forKey: .launchIdentity)
 
-    self.pendingServerConnection = try container.decodeIfPresent(
-      ServerSSHPendingConnection.self, forKey: .pendingServerConnection)
     self.serverResource = try container.decodeIfPresent(
       ServerSSHConnectionResource.self, forKey: .serverResource)
-    self.closePending = try container.decodeIfPresent(Bool.self, forKey: .closePending) ?? false
+    self.connection = try container.decodeIfPresent(
+      SSHConnectionRowState.self, forKey: .connection)
     self.launchIdentity = launchIdentity
     self.resolvedDisplayLabel =
       try container.decodeIfPresent(String.self, forKey: .resolvedDisplayLabel)
@@ -111,9 +119,6 @@ public struct SSHTerminalPaneContext: Sendable, Codable, Equatable {
   public func encode(to encoder: Encoder) throws {
     var container = encoder.container(keyedBy: CodingKeys.self)
     try container.encode(launchIdentity, forKey: .launchIdentity)
-    try container.encodeIfPresent(serverResource, forKey: .serverResource)
-    try container.encodeIfPresent(pendingServerConnection, forKey: .pendingServerConnection)
-    if closePending { try container.encode(true, forKey: .closePending) }
     try container.encode(resolvedDisplayLabel, forKey: .resolvedDisplayLabel)
     try container.encodeIfPresent(
       Self.requestedLocation(requestedRemoteCWD),
@@ -122,6 +127,13 @@ public struct SSHTerminalPaneContext: Sendable, Codable, Equatable {
     try container.encode(processState, forKey: .processState)
     try container.encode(titleMetadata, forKey: .titleMetadata)
     try container.encode(startupIntent, forKey: .startupIntent)
+  }
+
+  /// Reconnect applies to a pane with no connection resource, and to one whose connection is down
+  /// and did not end cleanly.
+  public var canReconnect: Bool {
+    guard serverResource != nil else { return true }
+    return connection.map { $0.state.isDown && !$0.exitedCleanly } ?? true
   }
 
   public var effectiveRemoteCWD: RemoteLocation? {
