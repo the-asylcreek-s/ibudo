@@ -407,7 +407,7 @@ final class ForwardedFilesRuntime {
       sessionID: sessionID, context: context)
   }
 
-  func openSSHSearchPreview(_ request: ActionRequest, focusedWindowID: String?)
+  func openSSHSearchPreview(_ request: ActionRequest, focusedWindowID: String?) async
     -> ActionDispatchResult
   {
     guard let graph, graph.sessionWriter.acceptsStructuralActions else {
@@ -427,7 +427,7 @@ final class ForwardedFilesRuntime {
       }),
       let resource = source.sshTerminalContext?.serverResource
     else { return SSHPaletteFileSource.previewUnavailable }
-    switch openSSHPreview(
+    switch await openSSHPreviewAsync(
       path: path, root: root, source: source, resource: resource,
       sessionID: sessionID, context: context)
     {
@@ -442,6 +442,30 @@ final class ForwardedFilesRuntime {
     path: String, root: String, line: Int? = nil, source: PaneContentRecord,
     resource: ServerSSHConnectionResource, sessionID: String, context: ActionContextSnapshot
   ) -> FilePreviewActionResult {
+    guard
+      let location = capturedSSHLocation(
+        path: path, root: root, source: source, resource: resource, sessionID: sessionID)
+    else { return .unavailable(Self.unavailable) }
+    return openPreview(.remote(location), line: line, context: context)
+  }
+
+  /// Returns once the preview is open, for the caller that must run after it holds the keyboard.
+  private func openSSHPreviewAsync(
+    path: String, root: String, source: PaneContentRecord,
+    resource: ServerSSHConnectionResource, sessionID: String, context: ActionContextSnapshot
+  ) async -> FilePreviewActionResult {
+    guard
+      let location = capturedSSHLocation(
+        path: path, root: root, source: source, resource: resource, sessionID: sessionID),
+      let opener = previewOpener(in: context)
+    else { return .unavailable(Self.unavailable) }
+    return await opener.open(.remote(location), line: nil, context: context)
+  }
+
+  private func capturedSSHLocation(
+    path: String, root: String, source: PaneContentRecord,
+    resource: ServerSSHConnectionResource, sessionID: String
+  ) -> RemoteFileLocation? {
     guard let graph, let identity = source.sshTerminalContext?.launchIdentity,
       graph.terminalRuntimeRegistry.managedSSHResource(for: source.id) == resource,
       let location = try? RemoteFileLocation(
@@ -449,14 +473,14 @@ final class ForwardedFilesRuntime {
         rootPath: root, path: path),
       let target = sshPreviewTarget(location), target.remoteCapabilitySessionID == sessionID,
       let runtime = previews.remoteRuntime
-    else { return .unavailable(Self.unavailable) }
+    else { return nil }
     do {
       try runtime.capture(location, target: target)
-      guard runtime.isCurrent(location) else { return .unavailable(Self.unavailable) }
+      guard runtime.isCurrent(location) else { return nil }
     } catch {
-      return .unavailable(Self.unavailable)
+      return nil
     }
-    return openPreview(.remote(location), line: line, context: context)
+    return location
   }
 
   func sshTreePreviewTarget(
@@ -514,13 +538,31 @@ final class ForwardedFilesRuntime {
   }
 
   func openSSHComment(_ comment: ComposerSourceComment, tabID: WorkspaceTabID) -> FilePreviewActionResult {
+    guard let graph, let location = boundSSHCommentLocation(comment, tabID: tabID)
+    else { return .unavailable(Self.unavailable) }
+    return openPreview(.remote(location), context: graph.actionContext())
+  }
+
+  /// Returns once the preview is open, for the caller that must run after it holds the keyboard.
+  func openSSHCommentAsync(
+    _ comment: ComposerSourceComment, tabID: WorkspaceTabID
+  ) async -> FilePreviewActionResult {
+    guard let graph, let location = boundSSHCommentLocation(comment, tabID: tabID),
+      let opener = previewOpener(in: graph.actionContext())
+    else { return .unavailable(Self.unavailable) }
+    return await opener.open(.remote(location), line: nil, context: graph.actionContext())
+  }
+
+  private func boundSSHCommentLocation(
+    _ comment: ComposerSourceComment, tabID: WorkspaceTabID
+  ) -> RemoteFileLocation? {
     guard let graph, let location = comment.location.remote,
       let target = liveCommentTarget(comment, location: location, tabID: tabID),
       graph.workspaceStore.selectedTabStore.selectedTabID == tabID,
       let remoteRuntime = previews.remoteRuntime,
       (try? remoteRuntime.bindComment(location, target: target)) != nil
-    else { return .unavailable(Self.unavailable) }
-    return openPreview(.remote(location), context: graph.actionContext())
+    else { return nil }
+    return location
   }
 
   /// Reopening an unchanged pane skips reconciliation, so a preview that failed before

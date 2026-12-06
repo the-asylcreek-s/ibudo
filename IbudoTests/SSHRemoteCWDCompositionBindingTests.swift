@@ -243,11 +243,12 @@ final class SSHRemoteCWDCompositionBindingTests: XCTestCase {
       XCTAssertEqual(action.payload?["open_mode"], .string(mode.rawValue))
     }
     var openedPreview: RemoteFileLocation?
-    runtime.openToolSSHPreview = { location, _, _ in
+    runtime.openToolSSHPreviewAsync = { location, _, _ in
       openedPreview = location
       return .succeeded
     }
     palette.runSelected()
+    await palette.waitForPendingDispatchForTesting()
     XCTAssertEqual(openedPreview?.path, path)
     XCTAssertEqual(openedPreview?.rootPath, "/nvim/second")
     XCTAssertEqual(openedPreview?.sourcePaneContentID, pane.id)

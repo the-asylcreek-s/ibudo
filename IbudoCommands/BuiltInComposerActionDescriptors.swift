@@ -76,7 +76,7 @@ extension BuiltInActions {
         id: "composer.comment.open", title: "Open Source", category: .composer,
         context: .workspaceTab, payloadSchema: composerCommentPayloadSchema,
         recordsActivity: true, availability: actions.comments.openAvailability,
-        handler: actions.comments.open),
+        asyncHandler: actions.comments.openAsync, handler: actions.comments.open),
       descriptor(
         id: "composer.comment.delete", title: "Delete Comment", category: .composer,
         context: .workspaceTab, payloadSchema: composerCommentPayloadSchema,
