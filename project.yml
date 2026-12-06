@@ -717,6 +717,7 @@ targets:
           - ForwardedPaletteActionsTests.swift
           - GitOwnerFixture.swift
           - ForwardedGitOwnershipTests.swift
+          - GestureFailurePresenterTests.swift
           - ForwardedGitFocusedPaneTests.swift
           - ForwardedPaneOwnershipTests.swift
           - ForwardedPaneOwnershipTests+ManagedSSH.swift
