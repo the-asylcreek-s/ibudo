@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -31,6 +32,82 @@ func sessionSQL(t *testing.T, h *hostServices, query string, args ...any) {
 	}
 }
 
+func sessionRead(t *testing.T, h *hostServices) sessionReadResult {
+	t.Helper()
+	return sessionReadPayload(t, h, "{}")
+}
+
+func sessionReadPayload(t *testing.T, h *hostServices, payload string) sessionReadResult {
+	t.Helper()
+	var output bytes.Buffer
+	if _, code := h.writeSessionOperation(context.Background(), "read", strings.NewReader(payload), &output, ""); code != "" {
+		t.Fatal(code)
+	}
+	var result sessionReadResult
+	if err := json.Unmarshal(output.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+type failingSessionOutput struct{}
+
+func (failingSessionOutput) Write([]byte) (int, error) { return 0, errors.New("result spool full") }
+
+func seedSession(t *testing.T, h *hostServices, snapshot sessionSnapshot) {
+	t.Helper()
+	ctx := t.Context()
+	_, code := h.writeSession(ctx, false, func(tx *sql.Tx, _ time.Time) (*sessionEffect, error) {
+		previous, err := readSessionSnapshot(ctx, tx)
+		if err != nil {
+			return nil, err
+		}
+		if len(previous.Windows)+len(previous.Workspaces)+len(previous.WorkspaceTabs)+len(previous.PaneTabs)+len(previous.LayoutSnapshots) != 0 {
+			t.Fatal("seedSession requires empty tables")
+		}
+		if err := insertSessionSnapshot(ctx, tx, snapshot); err != nil {
+			return nil, err
+		}
+		stored, err := readSessionSnapshot(ctx, tx)
+		if err != nil {
+			return nil, err
+		}
+		return &sessionEffect{upserts: stored}, nil
+	})
+	if code != "" {
+		t.Fatal(code)
+	}
+}
+
+func resetSession(t *testing.T, h *hostServices, revision string, keys ...string) (sessionReplaceResult, uint64, string) {
+	t.Helper()
+	if keys == nil {
+		keys = []string{}
+	}
+	input, err := json.Marshal(sessionResetRequest{revision, sessionResetKeys{keys}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	cursor, code := h.writeSessionOperation(t.Context(), "reset", bytes.NewReader(input), &output, "")
+	var result sessionReplaceResult
+	if code == "" {
+		if err := json.Unmarshal(output.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return result, cursor, code
+}
+
+func bootstrapSession(t *testing.T, h *hostServices, id string) sessionCommandReply {
+	t.Helper()
+	result, code := runCommand(h, id, "session.bootstrap", "{}")
+	if code != "" {
+		t.Fatal(code)
+	}
+	return result
+}
+
 func TestSessionNativeInterop(t *testing.T) {
 	path := os.Getenv("IBUDO_STORAGE_INTEROP_FIXTURE")
 	if path == "" {
@@ -53,10 +130,11 @@ func TestSessionNativeInterop(t *testing.T) {
 	if err := os.WriteFile(path+".session.json", output.Bytes(), 0600); err != nil {
 		t.Fatal(err)
 	}
-	reply.Snapshot.PaneTabs[1].Payload = `{"url":"https://changed.invalid"}`
-	result, _, code := sessionReplace(t, h, reply.SessionRevision, reply.Snapshot)
-	if code != "" || result.SessionRevision == reply.SessionRevision {
-		t.Fatal(result, code)
+	if _, code := runCommand(h, "native-rename", "pane.rename", renameArguments(reply.Snapshot.PaneTabs[1].ID, "Go browser title")); code != "" {
+		t.Fatal(code)
+	}
+	if sessionRead(t, h).SessionRevision == reply.SessionRevision {
+		t.Fatal("pane.rename did not write")
 	}
 	data, err := os.ReadFile(h.storage.databasePath)
 	if err != nil {

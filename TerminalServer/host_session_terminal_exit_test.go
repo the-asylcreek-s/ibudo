@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -53,9 +52,7 @@ func exitServer(t *testing.T, policy string, snapshot sessionSnapshot) *server {
 			t.Fatal(err)
 		}
 	}
-	if _, _, code := sessionReplace(t, s.host, sessionRead(t, s.host).SessionRevision, snapshot); code != "" {
-		t.Fatal(code)
-	}
+	seedSession(t, s.host, snapshot)
 	return s
 }
 
@@ -262,12 +259,7 @@ func TestTerminalExitIntentionalCloseChangesNothing(t *testing.T) {
 	if _, err := s.get(sleeper, 80, 24); err != nil {
 		t.Fatal(err)
 	}
-	// The app closes pane a through replace, naming its terminal.
-	before := sessionRead(t, s.host)
-	next := before.Snapshot
-	next.PaneTabs = slices.DeleteFunc(slices.Clone(next.PaneTabs), func(p sessionPaneTab) bool { return p.ID == "a" })
-	input := sessionCleanupInput(t, before.SessionRevision, next, `["a"]`)
-	if _, code := s.host.writeSessionOperation(t.Context(), "replace", bytes.NewReader(input), &bytes.Buffer{}, ""); code != "" {
+	if _, code := runCommand(s.host, "close-a", "pane.close", closePaneArguments("a", true)); code != "" {
 		t.Fatal(code)
 	}
 	// Wait for its shell to exit on the hangup, then let another pane exit on its

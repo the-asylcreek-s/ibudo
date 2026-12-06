@@ -42,9 +42,7 @@ func seededTabHost(t *testing.T) *hostServices {
 			sessionPaneTab{ID: "p-" + tab.ID, WorkspaceTabID: tab.ID, Position: position(0), Kind: "terminal", sessionRow: row("{}")})
 		snapshot.LayoutSnapshots = append(snapshot.LayoutSnapshots, sessionLayout{WorkspaceTabID: tab.ID, LayoutVersion: 1, sessionRow: row("{}")})
 	}
-	if _, _, code := sessionReplace(t, h, sessionRead(t, h).SessionRevision, snapshot); code != "" {
-		t.Fatal(code)
-	}
+	seedSession(t, h, snapshot)
 	return h
 }
 

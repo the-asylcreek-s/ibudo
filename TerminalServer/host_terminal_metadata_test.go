@@ -11,7 +11,8 @@ import (
 )
 
 func TestSessionTerminalMetadataIsSharedOutsideLayoutRevision(t *testing.T) {
-	s, before, _ := sessionCleanupFixture(t)
+	s := sessionCleanupFixture(t)
+	before := sessionRead(t, s.host)
 	viewer, peer := connectTest(t, s), connectTest(t, s)
 	attach := request{Op: "attach", Backend: "ghostty", TerminalID: "kept", CWD: "/tmp", Command: &launchCommand{
 		Kind: "direct", Arguments: []string{"/bin/sh", "-c", `
@@ -58,18 +59,17 @@ done
 	}
 	viewer.send(t, request{Op: "input", Data: []byte("check\n")})
 	viewer.output(t, "unchanged")
-	before.Snapshot.PaneTabs[0].Payload = `{"titleOverride":"user title"}`
-	if _, _, code := sessionReplace(t, s.host, before.SessionRevision, before.Snapshot); code != "" {
+	if _, code := runCommand(s.host, "rename-kept", "pane.rename", renameArguments("kept", "user title")); code != "" {
 		t.Fatal(code)
 	}
 	_, metadata := readMetadata()
 	if metadata["kept"]["cwd"] != "/tmp" || metadata["kept"]["title"] != "editor" {
-		t.Fatalf("rejected reports or layout replacement overwrote metadata: %v", metadata)
+		t.Fatalf("rejected reports or pane rename overwrote metadata: %v", metadata)
 	}
 }
 
 func TestSessionSSHTitleSurvivesReconnectUntilPaneRemoval(t *testing.T) {
-	s, _, next := sessionCleanupFixture(t)
+	s := sessionCleanupFixture(t)
 	h := s.host
 	created, code := h.executeSSHProfiles(context.Background(), "ssh.profiles.create",
 		json.RawMessage(`{"draft":{"displayName":"test","address":"example.invalid","proxyCommand":"exec /bin/sleep 60"}}`))
@@ -126,7 +126,7 @@ func TestSessionSSHTitleSurvivesReconnectUntilPaneRemoval(t *testing.T) {
 		t.Errorf("reconnect lost the SSH title: %v", got)
 	}
 
-	if _, _, code := sessionReplace(t, h, sessionRead(t, h).SessionRevision, next); code != "" {
+	if _, code := runCommand(h, "close-ssh", "pane.close", closePaneArguments(snapshot.PaneID, true)); code != "" {
 		t.Fatal(code)
 	}
 	if _, ok := sessionRead(t, h).TerminalMetadata[snapshot.PaneID]; ok {
@@ -141,7 +141,7 @@ func TestSessionSSHTitleSurvivesReconnectUntilPaneRemoval(t *testing.T) {
 }
 
 func TestSessionSSHTitleRestoresAndPrunesFromLedger(t *testing.T) {
-	s, _, _ := sessionCleanupFixture(t)
+	s := sessionCleanupFixture(t)
 	owner := hostIdentity{s.host.identity.ServerID, "retired"}
 
 	kept := testSSHConnectionSnapshot()

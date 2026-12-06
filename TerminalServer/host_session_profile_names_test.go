@@ -31,9 +31,7 @@ func TestProfileRenameUpdatesPaneNames(t *testing.T) {
 	snapshot.PaneTabs[1].Payload = fmt.Sprintf(previewPayload, strings.ToLower(created.Profile.ID))
 	snapshot.PaneTabs[2].Kind = "sshTerminal"
 	snapshot.PaneTabs[2].Payload = fmt.Sprintf(sshPayload, otherID)
-	if _, _, code := sessionReplace(t, h, sessionRead(t, h).SessionRevision, snapshot); code != "" {
-		t.Fatal(code)
-	}
+	seedSession(t, h, snapshot)
 	seq := h.sessionCounter
 	update := func(revision uint64, address string) {
 		t.Helper()

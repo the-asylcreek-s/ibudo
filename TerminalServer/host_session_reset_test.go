@@ -70,12 +70,16 @@ func TestSessionResetAndAcknowledgeKeepOpaqueKeys(t *testing.T) {
 		!reflect.DeepEqual(final.ResetTerminals, []string{"local", "previous"}) {
 		t.Fatal(final)
 	}
-	if _, _, code := sessionReplace(t, h, final.SessionRevision, before.Snapshot); code != "" {
-		t.Fatal(code)
+	reply.Reset()
+	if revision, code := run("acknowledgeReset", sessionResetKeys{final.ResetTerminals}, &reply); revision != 1 || code != "" {
+		t.Fatal(revision, code)
 	}
+	bootstrapped := bootstrapSession(t, h, "after-reset")
 	repopulated := sessionReadPayload(t, h, lineageRead)
-	if !reflect.DeepEqual(repopulated.Snapshot, before.Snapshot) || !reflect.DeepEqual(repopulated.Lineage, after.Lineage) {
-		t.Fatal(repopulated)
+	if bootstrapped.Sequence != 2 || len(repopulated.Snapshot.Windows) != 1 ||
+		len(repopulated.Snapshot.PaneTabs) != 1 || repopulated.Snapshot.PaneTabs[0].ID != bootstrapped.Created["paneID"] ||
+		len(repopulated.ResetTerminals) != 0 || !reflect.DeepEqual(repopulated.Lineage, after.Lineage) {
+		t.Fatal(bootstrapped, repopulated)
 	}
 }
 

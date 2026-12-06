@@ -135,22 +135,19 @@ func recordBatches(h *hostServices, count int) {
 	}
 }
 
-// replaceWith changes pane p1's payload and returns the new revision.
-func replaceWith(t *testing.T, h *hostServices, previous, payload string) string {
+func renameStreamPane(t *testing.T, h *hostServices, title string) string {
 	t.Helper()
-	next := batchTestSnapshot()
-	next.PaneTabs[0].Payload = payload
-	result, _, code := sessionReplace(t, h, previous, next)
-	if code != "" {
+	if _, code := runCommand(h, "rename-"+title, "pane.rename", renameArguments("p1", title)); code != "" {
 		t.Fatal(code)
 	}
-	return result.SessionRevision
+	return sessionRead(t, h).SessionRevision
 }
 
 func TestSessionStreamSubscribeWithoutCursorSendsSnapshot(t *testing.T) {
 	s := streamServer(t)
 	h := s.host
-	revision := replaceWith(t, h, sessionRead(t, h).SessionRevision, "{}")
+	seedSession(t, h, batchTestSnapshot())
+	revision := sessionRead(t, h).SessionRevision
 	s.mu.Lock()
 	s.terminalMetadata = map[string]terminalMetadata{"p1": {CWD: "/tmp", Title: "shell"}}
 	s.mu.Unlock()
@@ -177,22 +174,21 @@ func TestSessionStreamSubscribeWithoutCursorSendsSnapshot(t *testing.T) {
 func TestSessionStreamResumeReplaysMissedBatches(t *testing.T) {
 	s := streamServer(t)
 	h := s.host
-	revisions := []string{sessionRead(t, h).SessionRevision}
-	for _, payload := range []string{"{}", `{"a":1}`, `{"a":2}`} {
-		revisions = append(revisions, replaceWith(t, h, revisions[len(revisions)-1], payload))
-	}
+	seedSession(t, h, batchTestSnapshot())
+	second := renameStreamPane(t, h, "second")
+	third := renameStreamPane(t, h, "third")
 
 	c := dialStream(t, s)
 	one := uint64(1)
 	if ack := c.subscribe("r-1", &one); ack.mode() != "resume" {
 		t.Fatal(ack.raw)
 	}
-	c.expectBatch(2, revisions[2])
-	c.expectBatch(3, revisions[3])
+	c.expectBatch(2, second)
+	c.expectBatch(3, third)
 	c.expect("session.metadata") // a resume always gets the current map
 	c.expectOnlyReply("probe")
 
-	live := replaceWith(t, h, revisions[3], `{"a":3}`)
+	live := renameStreamPane(t, h, "live")
 	c.expectBatch(4, live)
 
 	// A cursor at the current sequence replays nothing.
@@ -222,20 +218,19 @@ func TestSessionStreamResumePastKeptBatchesSendsSnapshot(t *testing.T) {
 func TestSessionStreamTwoSubscribersReceiveSameBatches(t *testing.T) {
 	s := streamServer(t)
 	h := s.host
+	seedSession(t, h, batchTestSnapshot())
 	first, second := dialStream(t, s), dialStream(t, s)
 	for _, c := range []*streamClient{first, second} {
 		c.subscribe("t-1", nil)
 		c.expect("session.snapshot")
 	}
-	revision := sessionRead(t, h).SessionRevision
 	var written []string
 	for i := range 20 {
-		revision = replaceWith(t, h, revision, `{"n":`+strconv.Itoa(i)+`}`)
-		written = append(written, revision)
+		written = append(written, renameStreamPane(t, h, strconv.Itoa(i)))
 	}
 	for _, c := range []*streamClient{first, second} {
 		for i, want := range written {
-			c.expectBatch(uint64(i+1), want)
+			c.expectBatch(uint64(i+2), want)
 		}
 	}
 }
@@ -278,7 +273,8 @@ func TestSessionStreamStalledSubscriberIsResynced(t *testing.T) {
 func TestSessionStreamResetSendsSnapshot(t *testing.T) {
 	s := streamServer(t)
 	h := s.host
-	revision := replaceWith(t, h, sessionRead(t, h).SessionRevision, "{}")
+	seedSession(t, h, batchTestSnapshot())
+	revision := sessionRead(t, h).SessionRevision
 
 	live := dialStream(t, s)
 	live.subscribe("z-1", nil)
@@ -411,8 +407,9 @@ func TestSessionStreamResumeSendsMetadataEvenWhenEmpty(t *testing.T) {
 func TestSessionStreamResumeReportsOversizeSnapshot(t *testing.T) {
 	s := streamServer(t)
 	h := s.host
-	first := replaceWith(t, h, sessionRead(t, h).SessionRevision, `{"title":"one"}`)
-	replaceWith(t, h, first, `{"title":"two"}`)
+	seedSession(t, h, batchTestSnapshot())
+	renameStreamPane(t, h, "one")
+	renameStreamPane(t, h, "two")
 	budget := snapshotFrameBudget
 	snapshotFrameBudget = 64
 	t.Cleanup(func() { snapshotFrameBudget = budget })
@@ -434,14 +431,15 @@ func TestSessionStreamResumeReportsOversizeSnapshot(t *testing.T) {
 func TestSessionStreamUnknownMethodKeepsConnection(t *testing.T) {
 	s := streamServer(t)
 	h := s.host
+	seedSession(t, h, batchTestSnapshot())
 	c := dialStream(t, s)
 	c.subscribe("u-1", nil)
 	c.expect("session.snapshot")
 
 	// A batch recorded before the request is on the wire before its reply.
-	replaceWith(t, h, sessionRead(t, h).SessionRevision, "{}")
+	revision := renameStreamPane(t, h, "before-reply")
 	c.send(hostRequest{Version: 1, ID: "u-2", Identity: &h.identity, Method: "session.nope", Payload: json.RawMessage(`{}`)})
-	c.expectBatch(1, "")
+	c.expectBatch(2, revision)
 	if reply := c.expect("service"); reply.Service.ID != "u-2" || reply.Service.Error == nil || reply.Service.Error.Code != "unsupported_method" {
 		t.Fatal(reply.raw)
 	}
