@@ -132,6 +132,7 @@ final class ServerSessionPersistence {
   ) {
     sharedBaseline = try? SessionViewStateRows.sharedContent(
       snapshot, terminalDirectories: incoming.map { SessionViewStateRows.terminalDirectories(in: $0) },
+      browserURLs: incoming.map { SessionViewStateRows.browserURLs(in: $0) },
       paneTitles: incoming.map { SessionViewStateRows.paneTitles(in: $0) },
       workspaceTabTitles: incoming.map { SessionViewStateRows.workspaceTabTitles(in: $0) },
       stripsProgramMetadata: usesServerTerminalMetadata)
@@ -139,6 +140,12 @@ final class ServerSessionPersistence {
 
   var savedTerminalDirectories: [PaneContentID: String] {
     (sharedBaseline ?? observedSharedRows).map { SessionViewStateRows.terminalDirectories(in: $0) } ?? [:]
+  }
+
+  /// The pages the server shares, as last observed. This Mac's own pages are never part of a
+  /// whole-session write.
+  var savedBrowserURLs: [PaneContentID: String] {
+    (observedSharedRows ?? sharedBaseline).map { SessionViewStateRows.browserURLs(in: $0) } ?? [:]
   }
 
   var savedPaneTitles: [PaneContentID: String] {
@@ -153,6 +160,7 @@ final class ServerSessionPersistence {
     guard let sharedBaseline else { return false }
     return (try? SessionViewStateRows.sharedContent(
       snapshot, terminalDirectories: usesServerTerminalMetadata ? savedTerminalDirectories : nil,
+      browserURLs: savedBrowserURLs,
       stripsProgramMetadata: usesServerTerminalMetadata)) == sharedBaseline
   }
 
@@ -706,15 +714,18 @@ final class ServerSessionPersistence {
     let stripped: SessionRowSnapshot?
     if service.supportsLiveLayout {
       stripped = try SessionViewStateRows.stripped(
-        snapshot, terminalDirectories: savedTerminalDirectories, stripsProgramMetadata: true)
+        snapshot, terminalDirectories: savedTerminalDirectories, browserURLs: savedBrowserURLs,
+        stripsProgramMetadata: true)
     } else {
-      stripped = comparesSharedLayout ? (try? SessionViewStateRows.stripped(snapshot)) : nil
+      stripped =
+        comparesSharedLayout
+        ? (try? SessionViewStateRows.stripped(snapshot, browserURLs: savedBrowserURLs)) : nil
     }
     let comparison =
       isForwarded || stripped != nil
       ? (try? SessionViewStateRows.sharedContent(
         snapshot, terminalDirectories: usesServerTerminalMetadata ? savedTerminalDirectories : nil,
-        stripsProgramMetadata: usesServerTerminalMetadata)) : nil
+        browserURLs: savedBrowserURLs, stripsProgramMetadata: usesServerTerminalMetadata)) : nil
     let closedUncommittedIDs = intendedRemovals.intersection(preparedOrdinaryIDs)
       .subtracting(snapshot.paneTabs.map(\.id))
     if let comparison, comparison == sharedBaseline {

@@ -32,7 +32,10 @@ const (
 	paneCreatePlacementBelow = "splitBelow"
 )
 
-var defaultPaneTitle = regexp.MustCompile(`^(?:Terminal|Preview|Diff) (\d+)$`)
+var defaultPaneTitle = regexp.MustCompile(`^(?:Terminal|Preview|Browser|Diff) (\d+)$`)
+
+// paneTitlePrefix is the default title's prefix of each kind pane.create makes.
+var paneTitlePrefix = map[string]string{"terminal": "Terminal ", "filePreview": "Preview ", "browser": "Browser "}
 
 type paneCreateArguments struct {
 	WorkspaceTabID string              `json:"workspaceTabID"`
@@ -40,6 +43,7 @@ type paneCreateArguments struct {
 	Placement      string              `json:"placement"`
 	Kind           string              `json:"kind"`
 	Location       *paneCreateLocation `json:"location"`
+	Browser        *paneCreateBrowser  `json:"browser"`
 }
 
 type paneCreateLocation struct {
@@ -106,6 +110,8 @@ func createPane(ctx context.Context, h *hostServices, tx *sql.Tx, args *paneCrea
 			"location": location, "mode": "automatic",
 			"scroll": map[string]int{"column": 0, "line": 0, "verticalOffset": 0},
 		}
+	case "browser":
+		contextKey, paneContext = "browserContext", browserPaneContext(args.Browser)
 	}
 
 	paneID, err := newSessionID()
@@ -133,11 +139,7 @@ func createPane(ctx context.Context, h *hostServices, tx *sql.Tx, args *paneCrea
 	if err != nil {
 		return nil, sessionRefusal("invalid_layout")
 	}
-	title := "Terminal "
-	if args.Kind == "filePreview" {
-		title = "Preview "
-	}
-	return writeNewPane(ctx, tx, args, panes, layout, layoutVersion, paneID, slotID, title, contextKey, paneContext, now)
+	return writeNewPane(ctx, tx, args, panes, layout, layoutVersion, paneID, slotID, paneTitlePrefix[args.Kind], contextKey, paneContext, now)
 }
 
 // writeNewPane stores a pane the layout already holds: its row, the siblings
@@ -228,6 +230,9 @@ func (a *paneCreateArguments) check() error {
 	default:
 		return sessionRefusal("invalid_request")
 	}
+	if a.Browser != nil && a.Kind != "browser" {
+		return sessionRefusal("invalid_request")
+	}
 	switch a.Kind {
 	case "terminal":
 		if a.Location != nil {
@@ -238,6 +243,11 @@ func (a *paneCreateArguments) check() error {
 		if l == nil || (l.SSHPaneID != "" && l.RootPath == "") || (l.SSHPaneID == "" && l.SourceName != "") {
 			return sessionRefusal("invalid_request")
 		}
+	case "browser":
+		if a.Location != nil {
+			return sessionRefusal("invalid_request")
+		}
+		return a.Browser.check()
 	case "":
 		return sessionRefusal("invalid_request")
 	default:

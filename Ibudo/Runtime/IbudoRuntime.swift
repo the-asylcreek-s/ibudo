@@ -460,8 +460,7 @@ final class IbudoRuntime {
       bonsplitWorkspaceTabSurfaceRegistry: bonsplitWorkspaceTabSurfaceRegistry,
       browserRuntimeStore: browserRuntimeStore,
       pendingWebViewFocusRequests: pendingBrowserWebViewFocusRequests,
-      addressFocusRegistry: browserAddressFocusRegistry,
-      sessionPersistenceCoordinator: sessionPersistenceCoordinator
+      addressFocusRegistry: browserAddressFocusRegistry
     )
     self.diffRuntimeCoordinator = DiffRuntimeCoordinator(
       workspaceStore: workspaceStore,

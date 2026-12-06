@@ -621,9 +621,7 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
       sanitizedEnvironmentOverrides: [:],
       browserContext: SessionBrowserPaneContextPayloadV1(
         currentURL: try XCTUnwrap(URL(string: currentURL)),
-        profileID: BrowserProfileID.default.rawValue,
-        title: "Example Docs",
-        lastCommittedURL: try XCTUnwrap(URL(string: "https://example.com/home"))
+        profileID: BrowserProfileID.default.rawValue
       ),
       filePreviewContext: nil,
       diffContext: nil,

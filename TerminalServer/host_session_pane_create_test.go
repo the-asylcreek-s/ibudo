@@ -391,7 +391,6 @@ func TestSessionPaneCreateRefusals(t *testing.T) {
 		{"remote without root", createArguments("t2", "ssh1", "sameSlot", "filePreview", `{"path":"/a","sshPaneID":"ssh1"}`), "invalid_request"},
 		{"source name on a local file", createArguments("t1", "p1", "sameSlot", "filePreview", `{"path":"/a","sourceName":"x"}`), "invalid_request"},
 		{"ssh terminal", createArguments("t1", "p1", "sameSlot", "sshTerminal", ""), "unsupported_kind"},
-		{"browser", createArguments("t1", "p1", "sameSlot", "browser", ""), "unsupported_kind"},
 		{"diff", createArguments("t1", "p1", "sameSlot", "diff", ""), "unsupported_kind"},
 		{"captured panel", createArguments("t1", "p1", "sameSlot", "capturedPanel", ""), "unsupported_kind"},
 		{"unknown kind", createArguments("t1", "p1", "sameSlot", "spreadsheet", ""), "unsupported_kind"},
@@ -530,6 +529,7 @@ func TestSessionPaneCreateExportFixtures(t *testing.T) {
 		{"terminal-split", "7B5C1E2A-0000-4000-8000-000000000001", createArguments("t1", "p1", "splitRight", "terminal", "")},
 		{"preview-local", "7B5C1E2A-0000-4000-8000-000000000002", createArguments("t1", "p3", "sameSlot", "filePreview", `{"path":"/work/src/main.go","rootPath":"/work"}`)},
 		{"preview-remote", "7B5C1E2A-0000-4000-8000-000000000003", createArguments("t2", "ssh1", "sameSlot", "filePreview", `{"path":"/srv/app/main.go","rootPath":"/srv/app","sshPaneID":"ssh1","sourceName":"Owner"}`)},
+		{"browser", "7B5C1E2A-0000-4000-8000-000000000005", browserCreateArguments("t1", `{"url":"https://example.com/a?x=1","profileID":"default"}`)},
 	} {
 		pinSessionIDs(t, tc.id, "7B5C1E2A-0000-4000-8000-0000000000A1", "7B5C1E2A-0000-4000-8000-0000000000B1")
 		if _, code := runCommand(h, tc.name, "pane.create", tc.arguments); code != "" {
