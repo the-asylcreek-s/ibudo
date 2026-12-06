@@ -70,8 +70,7 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
     assertSuccess(dispatcher.dispatch(
       ActionRequest(id: "git.open_diff_pane", payload: ["path": .string("owner.txt")]),
       context: graph.actionContext()))
-    let pane = try XCTUnwrap(graph.workspaceStore.selectedTabStore.selectedTab?.paneContents
-      .first { $0.kind == .diff })
+    let pane = try await awaitDiffPane(in: graph.workspaceStore.selectedTabStore)
     _ = git.renderDiff(PaneContentRenderRequest(
       workspaceTabID: tabID, paneContentID: pane.id, displayIndex: 0, title: "Changes",
       kind: .diff, paneContent: pane, isKeyboardFocused: true))
@@ -143,9 +142,7 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
       }
       XCTAssertFalse(palette.isOpen)
     }
-    XCTAssertTrue(
-      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.contains { $0.kind == .diff }
-        == true)
+    _ = try await awaitDiffPane(in: graph.workspaceStore.selectedTabStore)
   }
 
   func testRemotePaletteRemotesScopeListsTheOwnersRemotes() async throws {
@@ -412,7 +409,7 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
     let viewerCallsBeforeReveal = await fixture.local.gitRequests
     let ownerCallsBeforeReveal = await fixture.remote.gitRequests
     XCTAssertEqual(graph.openComposerSourceComment(comment.id, tabID: tabID), .updated)
-    let changes = try XCTUnwrap(store.selectedTab?.paneContents.first { $0.kind == .diff })
+    let changes = try await awaitDiffPane(in: store)
     XCTAssertEqual(changes.diffContext?.selectedFile, "owner.txt")
     _ = git.renderDiff(.init(
       workspaceTabID: tabID, paneContentID: changes.id, displayIndex: 0, title: "Changes",
@@ -448,8 +445,7 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
 
     assertSuccess(graph.dispatch(
       ActionRequest(id: "git.open_diff_pane", payload: ["path": .string("owner.txt")])))
-    let changes = try XCTUnwrap(
-      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .diff })
+    let changes = try await awaitDiffPane(in: graph.workspaceStore.selectedTabStore)
     _ = git.renderDiff(PaneContentRenderRequest(
       workspaceTabID: tabID, paneContentID: changes.id, displayIndex: 0, title: "Changes",
       kind: .diff, paneContent: changes, isKeyboardFocused: true))
@@ -911,7 +907,9 @@ class ForwardedGitWorkspaceTestCase: XCTestCase {
         .select(ServerResourceReference(serverID: owner.serverID, resourceID: "base")),
         confirmation: .none)
       guard case .succeeded = result else { throw ServerServiceError.unsupported }
-      return try XCTUnwrap(servers.activeGraph)
+      let graph = try XCTUnwrap(servers.activeGraph)
+      graph.serveDiffOpens()
+      return graph
     }
   }
 

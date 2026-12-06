@@ -68,6 +68,27 @@ final class SessionPaneCreateFixtureTests: XCTestCase {
     XCTAssertEqual(context.mode, .automatic)
   }
 
+  func testCreatedUncommittedDiffRestoresWithItsContext() throws {
+    let pane = try decodedPane("diff-uncommitted")
+
+    XCTAssertEqual(pane.kind, .diff)
+    XCTAssertEqual(pane.payload.generatedTitle, "Diff 4")
+    guard case .diff(let context?) = pane.context else { return XCTFail("expected a diff context") }
+    XCTAssertEqual(context.repositoryID, GitRepositoryID(root: "/work"))
+    XCTAssertEqual(context.sourceWorkspaceTabID, "t1")
+    XCTAssertEqual(context.sourcePaneContentID, "p1")
+    XCTAssertEqual(context.capturedSource, .uncommitted)
+  }
+
+  func testCreatedStashDiffRestoresWithItsCapturedSource() throws {
+    let pane = try decodedPane("diff-stash")
+
+    guard case .diff(let context?) = pane.context else { return XCTFail("expected a diff context") }
+    XCTAssertEqual(
+      context.capturedSource,
+      .stash(ref: "stash@{0}", objectID: try GitObjectID(String(repeating: "ab", count: 20))))
+  }
+
   private func decodedPane(_ name: String) throws -> DecodedSessionPane {
     let url = URL(fileURLWithPath: #filePath)
       .deletingLastPathComponent()

@@ -377,6 +377,9 @@ final class ForwardedWorkspaceGraph {
 
   func refreshGitProjection() { refreshProjection() }
 
+  /// Replaces this graph's session stream as the way Diff panes open, for component tests.
+  var diffPaneOpenerOverride: DiffPaneOpener?
+
   var isDisplayed = false {
     didSet {
       observeComposerSelection()

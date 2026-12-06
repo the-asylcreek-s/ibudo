@@ -646,10 +646,7 @@ extension ForwardedFilesOwnershipTests {
         .init(id: "git.open_diff_pane", payload: ["path": .string("a.txt")]),
         context: graph.actionContext()),
       .succeeded(.init(actionID: "git.open_diff_pane")))
-    let changes = try XCTUnwrap(
-      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first {
-        $0.kind == .diff
-      })
+    let changes = try await awaitDiffPane(in: graph.workspaceStore.selectedTabStore)
     _ = git.renderDiff(
       .init(
         workspaceTabID: tab, paneContentID: changes.id, displayIndex: 0, title: "Changes",
@@ -740,8 +737,7 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertNil(git.store.executionRuntime?.commentBundle(for: comment))
     XCTAssertTrue(graph.composerCommentSourceIsAvailable(comment, tabID: tabID))
     XCTAssertEqual(graph.openComposerSourceComment(comment.id, tabID: tabID), .updated)
-    let changes = try XCTUnwrap(
-      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .diff })
+    let changes = try await awaitDiffPane(in: graph.workspaceStore.selectedTabStore)
     _ = git.renderDiff(.init(
       workspaceTabID: tabID, paneContentID: changes.id, displayIndex: 0, title: "Changes",
       kind: .diff, paneContent: changes, isKeyboardFocused: true))
@@ -804,6 +800,7 @@ extension ForwardedFilesOwnershipTests {
     let session = try XCTUnwrap(sidebar.commentSession(repo, file, 3))
     let added = await session.mutate(.add(anchor, "Captured local SSH diff"))
     XCTAssertEqual(added, .updated)
+    runtime.serveDiffOpens()
     let store = runtime.workspaceTabStore
     let comment = try XCTUnwrap(store.selectedTab?.composerState.composerDraft.sourceComments.first)
     await ssh.reportFileSearchCWD("/srv/next")
@@ -816,7 +813,7 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertTrue(runtime.composerCommentSourceIsAvailable(comment, tabID: tab))
     XCTAssertEqual(openWorkspaceTabComposerSourceComment(
       tabID: tab, commentID: comment.id, runtime: runtime, projection: nil), .updated)
-    let changes = try XCTUnwrap(store.selectedTab?.paneContents.first { $0.kind == .diff })
+    let changes = try await awaitDiffPane(in: store)
     _ = runtime.diffRuntimeCoordinator.paneContentRenderer { _ in true }(.init(
       workspaceTabID: tab, paneContentID: changes.id, displayIndex: 0, title: "Changes",
       kind: .diff, paneContent: changes, isKeyboardFocused: true))

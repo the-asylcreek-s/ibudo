@@ -54,7 +54,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
 
     // Re-rendering does not retry; the history stays failed instead of going back to Loading.
     try validHead.write(to: head, atomically: true, encoding: .utf8)
-    _ = try renderVisibleDiffPane(in: runtime)
+    _ = try await renderVisibleDiffPane(in: runtime)
     XCTAssertEqual(scope.commits(), .unavailable)
 
     runtime.diffRuntimeCoordinator.refreshDiffPane(for: paneID)
@@ -168,9 +168,9 @@ extension RuntimeLaunchBootstrapGitContextTests {
     XCTAssertEqual(
       runtime.actionDispatcher.dispatch(ActionRequest(id: "git.open_diff_pane"), context: runtime.currentActionContext()),
       .succeeded(ActionDispatchReceipt(actionID: "git.open_diff_pane")))
+    var pane = try await awaitDiffPane(in: runtime)
     if source != .uncommitted {
       let tabID = runtime.workspaceTabStore.selectedTabID
-      var pane = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff })
       pane.diffContext = try XCTUnwrap(pane.diffContext).replacingCapturedSource(source)
       guard case .replaced = runtime.workspaceTabStore.replacePaneContent(pane.id, with: pane, in: tabID) else {
         throw XCTSkip("Could not restore the pane's source")
@@ -178,6 +178,6 @@ extension RuntimeLaunchBootstrapGitContextTests {
       runtime.bonsplitWorkspaceTabSurfaceRegistry.surface(for: tabID)?.updatePaneContent(pane)
     }
     await beforeRender()
-    return try renderVisibleDiffPane(in: runtime)
+    return try await renderVisibleDiffPane(in: runtime)
   }
 }

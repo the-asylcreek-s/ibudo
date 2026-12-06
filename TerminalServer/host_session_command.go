@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -73,6 +74,9 @@ type sessionCommand struct {
 	// runner then holds owner.mu from before the transaction begins, as replace
 	// does, so the operation must not take it.
 	readsTerminals bool
+	// timeoutCode is what a prepare that outlives its budget answers. Empty is
+	// sessionPrepareTimeoutCode.
+	timeoutCode string
 }
 
 var sessionCommands = map[string]sessionCommand{
@@ -80,6 +84,7 @@ var sessionCommands = map[string]sessionCommand{
 	"pane.clear_title": {run: paneClearTitle},
 	"pane.create":      {run: paneCreate, readsTerminals: true},
 	"link.open":        {prepare: linkOpenPrepare, run: linkOpen, readsTerminals: true},
+	"diff.open":        {prepare: diffOpenPrepare, run: diffOpen, readsTerminals: true, timeoutCode: "git_timeout"},
 	"tab.rename":       {run: tabRename},
 	"tab.clear_title":  {run: tabClearTitle},
 	"tab.reorder":      {run: tabReorder},
@@ -92,7 +97,7 @@ const (
 	sessionReceiptLimit   = 1024
 	sessionCommandIDLimit = 128
 	// sessionPrepareTimeoutCode is what a prepare that outlives its budget
-	// answers; link.open is the only operation with a prepare.
+	// answers, unless its command names another.
 	sessionPrepareTimeoutCode = "link_timeout"
 )
 
@@ -170,7 +175,8 @@ func (h *hostServices) runSessionCommand(ctx context.Context, payload json.RawMe
 			return receipt, h.currentRevision(), code
 		}
 		var err error
-		if runArguments, err = runPrepare(ctx, h, command.prepare, request.Arguments); err != nil {
+		timeoutCode := cmp.Or(command.timeoutCode, sessionPrepareTimeoutCode)
+		if runArguments, err = runPrepare(ctx, h, command.prepare, request.Arguments, timeoutCode); err != nil {
 			return reply, h.currentRevision(), sessionCommandFailureCode(err)
 		}
 	}
@@ -282,7 +288,7 @@ func (h *hostServices) writeSession(ctx context.Context, readsTerminals bool,
 
 // runPrepare runs prepare under the prepare budget. It stops waiting at the
 // deadline even if prepare ignores its context, as a stat on a hung mount does.
-func runPrepare(ctx context.Context, h *hostServices, prepare sessionPrepareFunc, arguments json.RawMessage) (json.RawMessage, error) {
+func runPrepare(ctx context.Context, h *hostServices, prepare sessionPrepareFunc, arguments json.RawMessage, timeoutCode string) (json.RawMessage, error) {
 	ctx, cancel := context.WithTimeout(ctx, sessionPrepareTimeout)
 	defer cancel()
 	type outcome struct {
@@ -305,12 +311,12 @@ func runPrepare(ctx context.Context, h *hostServices, prepare sessionPrepareFunc
 		// An answer that came after the budget is spent is no answer: a check
 		// that could not be answered in time may have let the open go on.
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return nil, sessionRefusal(sessionPrepareTimeoutCode)
+			return nil, sessionRefusal(timeoutCode)
 		}
 		return o.arguments, o.err
 	case <-ctx.Done():
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return nil, sessionRefusal(sessionPrepareTimeoutCode)
+			return nil, sessionRefusal(timeoutCode)
 		}
 		return nil, ctx.Err()
 	}

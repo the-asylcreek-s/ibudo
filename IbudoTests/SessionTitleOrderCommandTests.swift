@@ -20,7 +20,8 @@ final class RecordingCommandChannel: ServerSessionConnection, Sendable {
 
   let frames = AsyncThrowingStream<Data, Error>.makeStream().stream
   private let routes = ServiceRoutes()
-  private let state = OSAllocatedUnfairLock(initialState: (sent: [Sent](), refusal: String?.none))
+  private let state = OSAllocatedUnfairLock(
+    initialState: (sent: [Sent](), refusal: String?.none, created: [String: String]?.none, arguments: [Data]()))
 
   var sent: [Sent] { state.withLock { $0.sent } }
   /// The code every later command is refused with.
@@ -28,6 +29,14 @@ final class RecordingCommandChannel: ServerSessionConnection, Sendable {
     get { state.withLock { $0.refusal } }
     set { state.withLock { $0.refusal = newValue } }
   }
+
+  /// What every later accepted command reports as created, as `diff.open` and `pane.create` do.
+  var created: [String: String]? {
+    get { state.withLock { $0.created } }
+    set { state.withLock { $0.created = newValue } }
+  }
+  /// Each command's `arguments` object as it went over the wire.
+  var sentArguments: [Data] { state.withLock { $0.arguments } }
 
   static func attach(to commands: ServerSessionCommands) -> RecordingCommandChannel {
     let channel = RecordingCommandChannel()
@@ -59,13 +68,20 @@ final class RecordingCommandChannel: ServerSessionConnection, Sendable {
     let command = Sent(
       operation: payload["operation"] as? String ?? "",
       arguments: (payload["arguments"] as? [String: Any] ?? [:]).mapValues(Self.text))
-    let refusal = state.withLock { state -> String? in
-      state.sent.append(command)
-      return state.refusal
+    let wireArguments = (payload["arguments"]).flatMap {
+      try? JSONSerialization.data(withJSONObject: $0, options: [.sortedKeys])
     }
+    let (refusal, created) = state.withLock { state -> (String?, [String: String]?) in
+      state.sent.append(command)
+      if let wireArguments { state.arguments.append(wireArguments) }
+      return (state.refusal, state.created)
+    }
+    let createdJSON = try created.map {
+      #","created":"# + String(decoding: try JSONEncoder().encode($0), as: UTF8.self)
+    } ?? ""
     let outcome =
       refusal.map { #""error":{"code":"\#($0)","message":"refused"}"# }
-      ?? #""result":{"commandId":"\#(commandID)","sequence":5}"#
+      ?? #""result":{"commandId":"\#(commandID)","sequence":5\#(createdJSON)}"#
     let reply =
       #"{"type":"service","service":{"version":1,"id":"\#(id)","#
       + #""identity":{"serverID":"owner","epoch":"e1"},"revision":7,\#(outcome)}}"#
