@@ -21,7 +21,7 @@ enum TitleOrderPreparation {
   case refused(ActionDispatchResult)
   /// Nothing to send: the request would change nothing, or another route already answered it.
   case done(ActionDispatchResult)
-  /// `sent` runs once the command was started (sync) or accepted by the server (async).
+  /// `sent` runs once the server accepted the command.
   case send(TitleOrderCommand, sent: (@MainActor () -> Void)? = nil)
 }
 
@@ -62,13 +62,15 @@ extension TitleOrderCommand {
         case .send(let command, let sent):
           guard let send = sender() else { return unavailable(code: "session_stream_unavailable") }
           Task { @MainActor in
-            do { try await send(command) } catch {
+            do {
+              try await send(command)
+              sent?()
+            } catch {
               logger.notice(
                 "title_order.failed action=\(request.id.rawValue, privacy: .public) reason=\(TerminalLinkOpener.reason(error), privacy: .public)"
               )
             }
           }
-          sent?()
           return .succeeded(ActionDispatchReceipt(actionID: request.id))
         }
       }

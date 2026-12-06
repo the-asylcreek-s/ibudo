@@ -3,6 +3,8 @@ import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
 import IbudoServices
+import IbudoStorage
+import IbudoTerminalRuntime
 import XCTest
 import os
 
@@ -220,6 +222,42 @@ final class SessionTitleOrderCommandTests: XCTestCase {
     XCTAssertEqual(TitleOrderCase.diagnostic(of: async), "session_stream_unavailable")
     XCTAssertEqual(channel.sent.count, 1)
     try await harness.stop()
+  }
+}
+
+extension SessionTitleOrderCommandTests {
+  /// No handler renames the store any more, so the switcher follows the arriving workspace row.
+  func testAStreamedWorkspaceRenameRefreshesTheSwitcher() throws {
+    let rows = try liveLayoutRows()
+    let plan = try SessionRestorePlanner(defaultTerminalCWD: "/repo")
+      .plan(from: rows, restoreOnStartup: .lastSession)
+    let store = WorkspaceStore(
+      restoredWorkspaces: try XCTUnwrap(AppShellRestorer.restoredWorkspaceRecords(from: plan)),
+      selectedWorkspaceID: "base")
+    let projection = WorkspaceTabActionContextProjection(
+      selectedTabStore: { store.selectedTabStore },
+      workspaceSwitcherModelProvider: { store.workspaceSwitcherModel() })
+    XCTAssertEqual(projection.workspaceSwitcherModel?.items.map(\.name).contains("Feature"), true)
+    let applier = SessionBatchApplier(
+      workspaceStore: store,
+      planner: SessionRestorePlanner(defaultTerminalCWD: "/repo", usesReportedCWDForRelaunch: false))
+    applier.mirror = SessionRowMirror(snapshot: rows, sequence: 1, sessionRevision: "r1")
+    let old = try XCTUnwrap(rows.workspaces.first { $0.payload.contains("\"Feature\"") })
+    let renamed = SessionWorkspaceRow(
+      id: old.id, windowID: old.windowID, position: old.position,
+      payload: old.payload.replacingOccurrences(of: "\"Feature\"", with: "\"Renamed\""),
+      updatedAt: old.updatedAt)
+
+    let outcome = AppShellRestorer.applyBatch(
+      SessionRowBatch(sequence: 2, sessionRevision: "r2", workspaces: [renamed]),
+      applier: applier, in: store, projection: projection,
+      terminalRegistry: TerminalRuntimeRegistry(adapter: RecordingClosePolicyTerminalRuntimeAdapter()),
+      isGraphActive: true)
+
+    guard case .applied = outcome else { return XCTFail("not applied: \(outcome)") }
+    let names = projection.workspaceSwitcherModel?.items.map(\.name) ?? []
+    XCTAssertTrue(names.contains("Renamed"), "\(names)")
+    XCTAssertFalse(names.contains("Feature"), "\(names)")
   }
 }
 
