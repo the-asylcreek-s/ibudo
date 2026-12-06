@@ -197,15 +197,17 @@ private func composerFileOpenResult(_ result: ActionDispatchResult?) -> Composer
   switch result {
   case .succeeded: return .updated
   case .failed: return .failed(composerSourceOpenFailure())
-  case .unavailable, .requiresConfirmation, nil:
-    return .unavailable(ComposerCommentActionHandlers.missingSource)
+  // A refused open keeps its own reason and code.
+  case .unavailable(let refused): return .unavailable(refused)
+  case .requiresConfirmation, nil: return .unavailable(ComposerCommentActionHandlers.missingSource)
   }
 }
 
 private func composerRemoteOpenResult(_ result: FilePreviewActionResult?) -> ComposerActionUpdateResult {
   switch result {
   case .succeeded: return .updated
-  case .unavailable, nil: return .unavailable(ComposerCommentActionHandlers.missingSource)
+  case .unavailable(let refused): return .unavailable(refused)
+  case nil: return .unavailable(ComposerCommentActionHandlers.missingSource)
   case .failed: return .failed(composerSourceOpenFailure())
   }
 }
