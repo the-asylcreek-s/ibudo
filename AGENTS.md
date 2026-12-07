@@ -28,6 +28,7 @@
   - Build what a test needs in a temp dir: fake scripts on `PATH`, theme files, a temp `HOME`. Derive layout values from the view's geometry, not constants.
   - Product integrations that need an external tool (tmux, nvim, Bash 4.4+) skip with a reason when it is missing; they never fail.
   - SwiftUI accessibility tests set `AXEnhancedUserInterface` on `NSApp` in `setUp` and restore it in `tearDown`. Do not rely on a window manager to set it.
+  - Never call `setenv`/`unsetenv` in a test: libghostty keeps its own copy of the environment from `ghostty_init`, and a later change can free the memory that copy still points to, which crashes Ghostty in a later test. Inject the value instead.
   - Stock-macOS traps: `NSHomeDirectory()` and `homeDirectoryForCurrentUser` ignore `HOME`, so pass the directory in rather than reading the real home. `/bin/bash` is 3.2. `/usr/bin/git` is an xcrun launcher that fails under `sandbox-exec`, so resolve the real binary with `xcrun --find git`. Xcode's Python 3.9 `pty.spawn` hangs at end of input unless the read function raises `OSError`, so reuse the package's `ptySpawn` snippet.
   - Before landing test changes, run `just fresh-mac-test`.
 - For Xcode reruns without source changes, prefer `just build-for-testing` once, then `just test-without-building`. Pass a scheme name when iterating outside `IbudoUnitTests`.
