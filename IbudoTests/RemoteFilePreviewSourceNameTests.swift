@@ -81,6 +81,10 @@ final class RemoteFilePreviewSourceNameTests: XCTestCase {
     let restored = try JSONDecoder().decode(SSHTerminalPaneContext.self,
       from: JSONEncoder().encode(try XCTUnwrap(named.sshTerminalContext)))
     XCTAssertEqual(restored.resolvedDisplayLabel, "Saved label")
+    // The badge prefers the reloaded profile name, so a refresh draws the SSH pane again.
+    var redrawn: [PaneContentID] = []
+    SSHProfilePaneNames.refresh(in: runtime.workspaceStore) { _, pane in redrawn.append(pane.id) }
+    XCTAssertEqual(redrawn, [pane.id])
     let updatedAt = store.selectedTab?.updatedAt
     runtime.refreshSSHProfilePaneProjection()
     XCTAssertEqual(store.selectedTab?.updatedAt, updatedAt)

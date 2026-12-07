@@ -17,16 +17,22 @@ enum SSHProfilePaneNames {
     return named
   }
 
+  private static func showsProfileName(_ pane: PaneContentRecord) -> Bool {
+    if pane.sshTerminalContext != nil || pane.filePreviewContext?.location.remote != nil {
+      return true
+    }
+    if case .ssh = pane.diffContext?.repositoryID.endpoint { return true }
+    return false
+  }
+
   static func refresh(
     in workspaceStore: WorkspaceStore, didUpdate: (WorkspaceTabID, PaneContentRecord) -> Void
   ) {
     for workspace in workspaceStore.workspaces {
       for tab in workspace.tabStore.tabs {
-        for pane in tab.paneContents {
-          if let context = pane.diffContext, case .ssh = context.repositoryID.endpoint {
-            didUpdate(tab.id, pane)
-          }
-        }
+        // These badges prefer the current profile name. A renamed pane row can arrive before
+        // the profile list has reloaded, so the badge is drawn again here.
+        for pane in tab.paneContents where showsProfileName(pane) { didUpdate(tab.id, pane) }
       }
     }
   }
