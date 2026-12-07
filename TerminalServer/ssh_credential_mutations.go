@@ -16,6 +16,7 @@ type sshCredentialMutationResult struct {
 	Outcome     string                    `json:"outcome"`
 	Profile     *sshProfile               `json:"profile,omitempty"`
 	CleanupWork *sshCredentialCleanupWork `json:"cleanupWork,omitempty"`
+	nameChanged bool
 }
 
 func (r sshCredentialProfileRequest) valid(operation string) bool {
@@ -160,7 +161,8 @@ func mutateOwnerSSHCredentials(ctx context.Context, tx *sql.Tx, operation string
 	if err != nil {
 		return unavailable, err
 	}
-	return sshCredentialMutationResult{Outcome: "succeeded", Profile: &profile, CleanupWork: &work}, nil
+	return sshCredentialMutationResult{Outcome: "succeeded", Profile: &profile, CleanupWork: &work,
+		nameChanged: operation == "update" && previous.DisplayName != profile.DisplayName}, nil
 }
 
 func credentialLinkIDs(links []sshCredentialLink) map[string]bool {

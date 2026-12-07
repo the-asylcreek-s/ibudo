@@ -62,3 +62,33 @@ func TestProfileRenameUpdatesPaneNames(t *testing.T) {
 		t.Fatal("same name should not publish a session batch")
 	}
 }
+
+// The profile editor saves through the credentials route.
+func TestCredentialRouteRenameUpdatesPaneNames(t *testing.T) {
+	h := sessionFixture(t)
+	req := hostRequest{Version: hostProtocolVersion, ID: "profile", Identity: &h.identity, Method: "ssh.profiles.create"}
+	req.Payload = json.RawMessage(`{"draft":{"displayName":"Old","address":"example.invalid"}}`)
+	create := h.execute(context.Background(), req)
+	var created sshProfileMutationResult
+	if create.Error != nil || json.Unmarshal(create.Result, &created) != nil || created.Profile == nil {
+		t.Fatal("could not create test profile")
+	}
+	snapshot := batchTestSnapshot()
+	snapshot.PaneTabs[0].Kind = "sshTerminal"
+	snapshot.PaneTabs[0].Payload = fmt.Sprintf(
+		`{"sshTerminalContext":{"launchIdentity":{"kind":"profile","profileID":%q},"resolvedDisplayLabel":"Old"}}`,
+		created.Profile.ID)
+	seedSession(t, h, snapshot)
+	req.Method = "ssh.credentials.update"
+	req.Payload, _ = json.Marshal(sshCredentialProfileRequest{ID: created.Profile.ID,
+		ExpectedRevision: created.Profile.Revision, Draft: &sshProfileDraft{DisplayName: "New", Address: "example.invalid"}})
+	owner := context.WithValue(context.Background(), hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: true})
+	res := h.execute(owner, req)
+	var mutation sshCredentialMutationResult
+	if res.Error != nil || json.Unmarshal(res.Result, &mutation) != nil || mutation.Outcome != "succeeded" {
+		t.Fatal("credential route update failed")
+	}
+	if got := sessionRead(t, h).Snapshot.PaneTabs[0].Payload; !strings.Contains(got, `"resolvedDisplayLabel":"New"`) {
+		t.Fatalf("pane label not updated: %s", got)
+	}
+}
