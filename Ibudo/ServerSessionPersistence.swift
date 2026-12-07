@@ -260,9 +260,14 @@ final class ServerSessionPersistence {
     stopObservingLayout()
     let before: ServerSessionService.Lineage?
     do {
-      before = try await resetCurrentRows()
-    } catch ServerServiceError.remote("session_conflict", _) {
-      before = try await resetCurrentRows()
+      do {
+        before = try await resetCurrentRows()
+      } catch ServerServiceError.remote("session_conflict", _) {
+        before = try await resetCurrentRows()
+      }
+    } catch {
+      await followLayoutAfterFailedReset()
+      throw error
     }
     observedSharedRows = nil
     viewState?.clearAfterReset()
@@ -279,6 +284,18 @@ final class ServerSessionPersistence {
         try installLayout(fresh.value, perform: installRows)
       }
       restartObservation?(fresh)
+    } catch {
+      fail(error)
+    }
+  }
+
+  /// The layout that is still there is followed again; commands need its stream.
+  private func followLayoutAfterFailedReset() async {
+    guard let restartObservation else { return }
+    do {
+      let fresh =
+        if let readAfterReset { try await readAfterReset() } else { try await service.read() }
+      restartObservation(fresh)
     } catch {
       fail(error)
     }

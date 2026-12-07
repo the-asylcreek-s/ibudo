@@ -610,6 +610,32 @@ final class SessionStreamObserverTests: XCTestCase {
     try await owner.stop()
   }
 
+  func testOwnerFollowsTheLayoutAgainWhenAResetFails() async throws {
+    let owner = try await StreamHarness()
+    try await owner.start()
+    let layout = SessionPersistenceTransport.Reply.layout(
+      "initial", ServerSessionSnapshot(rows: owner.rows), resetCounter: 0)
+    // Each attempt reads, then loses to a writer on another Mac; the last read restarts the stream.
+    for reply in [layout, .conflict, layout, .conflict, layout] {
+      await owner.transport.enqueueReply(reply)
+    }
+
+    do {
+      try await owner.writer.reset()
+      XCTFail("Expected the reset to fail")
+    } catch ServerServiceError.remote("session_conflict", _) {}
+
+    try await eventually { owner.sources.count == 2 }
+    XCTAssertFalse(owner.writer.failed)
+    owner.send(snapshot: owner.rows, sequence: 5, revision: "initial")
+    try await owner.waitForSequence(5)
+    XCTAssertNotNil(owner.writer.sessionCommands)
+    let renamed = try renamedLayout(owner.rows, "After a failed reset").storageRows
+    owner.send(owner.batch(6, "renamed", from: owner.rows, to: renamed))
+    try await eventually { owner.store.workspaces.last?.name == "After a failed reset" }
+    try await owner.stop()
+  }
+
   func testViewerReloadsWhenTheOwnerHasAResetPending() async throws {
     let harness = try await StreamHarness(mode: .viewer)
     try await harness.start()
