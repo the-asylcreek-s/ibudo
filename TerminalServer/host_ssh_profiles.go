@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
+	"ibudo-terminal-server/internal/activity"
 	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/sshprofile"
 	"ibudo-terminal-server/internal/storage"
@@ -136,4 +138,52 @@ func sshProfileMethodMutates(method string) bool {
 	default:
 		return false
 	}
+}
+
+func (h *hostServices) recordSSHProfileMutation(method string, payload json.RawMessage, result any, code string, previousName string) {
+	operation := strings.TrimPrefix(method, "ssh.profiles.")
+	var request struct {
+		ID    string            `json:"id"`
+		Draft *sshprofile.Draft `json:"draft"`
+	}
+	// This read only extracts the identity and human label. Credentials, options,
+	// command strings and authentication material never enter the event.
+	_ = json.Unmarshal(payload, &request)
+	mutation, _ := result.(sshprofile.MutationResult)
+	status := "succeeded"
+	if code != "" {
+		status = "failed"
+	} else if mutation.Outcome != "succeeded" {
+		status = "blocked"
+	}
+	if mutation.Outcome == "missing" {
+		status = "failed"
+		code = "profile_missing"
+	}
+	label := previousName
+	if request.Draft != nil {
+		label = request.Draft.DisplayName
+	}
+	if mutation.Profile != nil {
+		label = mutation.Profile.DisplayName
+		request.ID = mutation.Profile.ID
+	}
+	if !hostapi.ValidUUID(request.ID) {
+		request.ID = ""
+	}
+	id := activity.OwnerEventID("ssh_profile", h.identity.Epoch, time.Now().UTC().Format(time.RFC3339Nano))
+	event := activity.OwnerEvent(id, id, "ssh", "ssh.profile."+operation, status, map[string]any{"operation": operation, "display_name": label})
+	event.Context = activity.Context{HostAlias: activity.Text(label), ScopeType: activity.Text("host"), ScopeID: activity.Text(request.ID)}
+	event.DiagnosticCode = code
+	if status == "blocked" {
+		switch mutation.Outcome {
+		case "stale":
+			event.DiagnosticCode = "profile_conflict"
+		case "local_authentication_required":
+			event.DiagnosticCode = "local_authentication_required"
+		default:
+			event.Status, event.Severity, event.DiagnosticCode = "failed", "warning", "profile_unavailable"
+		}
+	}
+	h.recordOwnerEvent(event)
 }

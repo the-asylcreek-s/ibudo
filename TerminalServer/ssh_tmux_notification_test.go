@@ -196,7 +196,7 @@ func TestSSHHelperRecordsLiveTmuxNotificationsAcrossReconnect(t *testing.T) {
 }
 
 func TestSSHNotificationAdmissionRejectsStaleGenerationAndDeduplicatesOccurrence(t *testing.T) {
-	activity, _ := activityFixture(t)
+	activity, _, _ := activityFixture(t)
 	address := sshclient.ToolSessionAddress{RemoteCapabilitySessionID: "helper", PaneContentID: "terminal", ConnectionGeneration: "live"}
 	h := &sshHelperSession{}
 	c := &sshConnection{helper: h, snapshot: &sshConnectionSnapshot{

@@ -1,18 +1,13 @@
-package main
+package activity
 
 import (
-	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"regexp"
 	"strings"
-	"time"
 	"unicode"
 
 	"ibudo-remote/gitrepository"
-
-	"ibudo-terminal-server/internal/hostapi"
-	"ibudo-terminal-server/internal/sshprofile"
 )
 
 // Display fields are deliberately separate from diagnostic metadata. They may
@@ -24,9 +19,9 @@ var activityDisplaySecrets = []*regexp.Regexp{
 	regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]+)\b`),
 }
 
-func activityDisplayText(value string) string { return boundedActivityDisplayText(value, 256) }
+func activityDisplayText(value string) string { return BoundedDisplayText(value, 256) }
 
-func boundedActivityDisplayText(value string, limit int) string {
+func BoundedDisplayText(value string, limit int) string {
 	if strings.Contains(value, "-----BEGIN ") {
 		return "[redacted]"
 	}
@@ -47,9 +42,9 @@ func boundedActivityDisplayText(value string, limit int) string {
 	return value
 }
 
-func safeHostActivityContext(input hostActivityContext) hostActivityContext {
+func safeHostActivityContext(input Context) Context {
 	// Owners currently know terminal/repository/host scope, not GUI workspace IDs.
-	output := hostActivityContext{PaneIndexAtCreation: input.PaneIndexAtCreation}
+	output := Context{PaneIndexAtCreation: input.PaneIndexAtCreation}
 	for _, pair := range []struct {
 		in  *string
 		out **string
@@ -63,7 +58,7 @@ func safeHostActivityContext(input hostActivityContext) hostActivityContext {
 			if pair.in == input.CWD || pair.in == input.RepoPath {
 				limit = 4096
 			}
-			value := boundedActivityDisplayText(*pair.in, limit)
+			value := BoundedDisplayText(*pair.in, limit)
 			if value != "" {
 				*pair.out = &value
 			}
@@ -72,14 +67,14 @@ func safeHostActivityContext(input hostActivityContext) hostActivityContext {
 	return output
 }
 
-func activityText(value string) *string {
+func Text(value string) *string {
 	if value == "" {
 		return nil
 	}
 	return &value
 }
 
-func gitActivityOperation(request gitrepository.Request) string {
+func GitOperation(request gitrepository.Request) string {
 	switch request.Method {
 	case "git.replace":
 		return "replace_file"
@@ -101,11 +96,11 @@ func gitActivityOperation(request gitrepository.Request) string {
 	return "mutation"
 }
 
-func hostActivitySummary(event hostActivityEvent) string {
+func hostActivitySummary(event Event) string {
 	operation, _ := event.Metadata["operation"].(string)
 	label := "Server operation"
 	switch {
-	case event.EventType == terminalNotificationEvent:
+	case event.EventType == TerminalNotificationEvent:
 		if event.Summary == "" {
 			return "Terminal notification"
 		}
@@ -168,7 +163,7 @@ func hostActivitySummary(event hostActivityEvent) string {
 		}
 	}
 	if detail != "" {
-		detail = boundedActivityDisplayText(detail, 100)
+		detail = BoundedDisplayText(detail, 100)
 		label += ": " + detail
 	}
 	switch event.Status {
@@ -203,52 +198,4 @@ func hostActivitySummary(event hostActivityEvent) string {
 		label += fmt.Sprintf(" · exit %v", code)
 	}
 	return label
-}
-
-func (h *hostServices) recordSSHProfileMutation(method string, payload json.RawMessage, result any, code string, previousName string) {
-	operation := strings.TrimPrefix(method, "ssh.profiles.")
-	var request struct {
-		ID    string            `json:"id"`
-		Draft *sshprofile.Draft `json:"draft"`
-	}
-	// This read only extracts the identity and human label. Credentials, options,
-	// command strings and authentication material never enter the event.
-	_ = json.Unmarshal(payload, &request)
-	mutation, _ := result.(sshprofile.MutationResult)
-	status := "succeeded"
-	if code != "" {
-		status = "failed"
-	} else if mutation.Outcome != "succeeded" {
-		status = "blocked"
-	}
-	if mutation.Outcome == "missing" {
-		status = "failed"
-		code = "profile_missing"
-	}
-	label := previousName
-	if request.Draft != nil {
-		label = request.Draft.DisplayName
-	}
-	if mutation.Profile != nil {
-		label = mutation.Profile.DisplayName
-		request.ID = mutation.Profile.ID
-	}
-	if !hostapi.ValidUUID(request.ID) {
-		request.ID = ""
-	}
-	id := ownerEventID("ssh_profile", h.identity.Epoch, time.Now().UTC().Format(time.RFC3339Nano))
-	event := ownerEvent(id, id, "ssh", "ssh.profile."+operation, status, map[string]any{"operation": operation, "display_name": label})
-	event.Context = hostActivityContext{HostAlias: activityText(label), ScopeType: activityText("host"), ScopeID: activityText(request.ID)}
-	event.DiagnosticCode = code
-	if status == "blocked" {
-		switch mutation.Outcome {
-		case "stale":
-			event.DiagnosticCode = "profile_conflict"
-		case "local_authentication_required":
-			event.DiagnosticCode = "local_authentication_required"
-		default:
-			event.Status, event.Severity, event.DiagnosticCode = "failed", "warning", "profile_unavailable"
-		}
-	}
-	h.recordOwnerEvent(event)
 }

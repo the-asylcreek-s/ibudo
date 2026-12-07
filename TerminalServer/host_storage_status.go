@@ -103,16 +103,7 @@ func (h *hostServices) retryStorage(ctx context.Context) {
 		store.PublishStartup(opened)
 		return
 	}
-	a := h.activity
-	a.mu.Lock()
-	if err := a.repairStorage(ctx, opened); err != nil {
-		a.recordFailure(err)
-		opened.SetStartupError(storage.ErrUnavailable)
-	}
-	// Publish under the activity lock so events queued during startup are
-	// flushed before the next producer can write.
-	store.PublishStartup(opened)
-	a.mu.Unlock()
+	h.activity.AdoptStorage(ctx, store, opened)
 	if opened.StartupFailure() == nil {
 		h.recoverGitHubMutationsAtStartup()
 		h.wakeSSHRows()

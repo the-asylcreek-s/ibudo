@@ -2,50 +2,30 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"strings"
 	"time"
 
 	"ibudo-remote/gitrepository"
+
+	"ibudo-terminal-server/internal/activity"
 )
 
 // Recording never retries the operation. The writer owns bounded pending
 // evidence and non-recursive health counters when storage is unavailable.
-func (h *hostServices) recordOwnerEvent(event hostActivityEvent) {
+func (h *hostServices) recordOwnerEvent(event activity.Event) {
 	if h == nil || h.activity == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
 	defer cancel()
-	err := h.activity.write(ctx, event)
+	err := h.activity.Write(ctx, event)
 	h.trace.ownerEvent(event, err != nil)
 }
 
-func ownerEventID(kind string, parts ...string) string {
-	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
-	return kind + "/" + hex.EncodeToString(sum[:])
-}
-
-func ownerEvent(id, operationID, category, kind, status string, metadata map[string]any) hostActivityEvent {
-	severity := "info"
-	if status == "failed" || status == "blocked" {
-		severity = "warning"
-	}
-	if operationID == "" {
-		operationID = id
-	}
-	if !activityCode.MatchString(operationID) {
-		operationID = ownerEventID("operation", operationID)
-	}
-	return hostActivityEvent{ID: id, OperationID: operationID, Category: category, EventType: kind, Severity: severity, Status: status, Metadata: metadata}
-}
-
-func (s *server) recordTerminalOwnerEvent(id, kind string, code *int, intentional bool, contexts ...hostActivityContext) {
+func (s *server) recordTerminalOwnerEvent(id, kind string, code *int, intentional bool, contexts ...activity.Context) {
 	if s.host == nil {
 		return
 	}
-	metadata := map[string]any{"resource_id": ownerEventID("terminal", id)}
+	metadata := map[string]any{"resource_id": activity.OwnerEventID("terminal", id)}
 	status := "succeeded"
 	if kind == "lost" {
 		status = "blocked"
@@ -60,12 +40,12 @@ func (s *server) recordTerminalOwnerEvent(id, kind string, code *int, intentiona
 	if intentional {
 		metadata["reason"] = "intentional_close"
 	}
-	eventID := ownerEventID("terminal", s.id, id, kind)
+	eventID := activity.OwnerEventID("terminal", s.id, id, kind)
 	if kind == "failed" {
-		eventID = ownerEventID("terminal", s.id, id, kind, time.Now().UTC().Format(time.RFC3339Nano))
+		eventID = activity.OwnerEventID("terminal", s.id, id, kind, time.Now().UTC().Format(time.RFC3339Nano))
 	}
-	event := ownerEvent(eventID, "", "terminal", "terminal."+kind, status, metadata)
-	event.Context = hostActivityContext{PaneKind: activityText("terminal"), PaneTitle: activityText("Terminal"), ScopeType: activityText("pane"), ScopeID: activityText(metadata["resource_id"].(string))}
+	event := activity.OwnerEvent(eventID, "", "terminal", "terminal."+kind, status, metadata)
+	event.Context = activity.Context{PaneKind: activity.Text("terminal"), PaneTitle: activity.Text("Terminal"), ScopeType: activity.Text("pane"), ScopeID: activity.Text(metadata["resource_id"].(string))}
 	if len(contexts) > 0 {
 		event.Context.CWD = contexts[0].CWD
 		event.Context.HostAlias = contexts[0].HostAlias
@@ -110,7 +90,7 @@ func (s *server) recordSSHConnectionOwnerEvent(c *sshConnection) {
 	if state == sshAccepted || state == sshConnected || ((state == sshFailed || state == sshDisconnected) && !c.activityConnected) {
 		key = "connect"
 	}
-	event := ownerEvent(ownerEventID("ssh", r.ConnectionID, r.Generation, key), r.OperationID, "ssh", kind, status, map[string]any{"resource_id": r.ConnectionID, "generation": r.Generation, "outcome": string(state)})
+	event := activity.OwnerEvent(activity.OwnerEventID("ssh", r.ConnectionID, r.Generation, key), r.OperationID, "ssh", kind, status, map[string]any{"resource_id": r.ConnectionID, "generation": r.Generation, "outcome": string(state)})
 	event.Context = sshActivityContext(c)
 	if state == sshDisconnected && !c.activityConnected {
 		event.Status, event.Severity, event.DiagnosticCode = "blocked", "warning", "connection_not_established"
@@ -141,7 +121,7 @@ func (s *server) recordSSHHelperOwnerEvent(c *sshConnection, snapshot sshHelperS
 	if snapshot.State != "ready" && snapshot.State != "ended" {
 		status = "failed"
 	}
-	event := ownerEvent(ownerEventID("helper", c.snapshot.Resource.ConnectionID, snapshot.Generation, snapshot.State), c.snapshot.Resource.OperationID, "remote_helper", "ssh.helper."+snapshot.State, status, map[string]any{"resource_id": c.snapshot.Resource.ConnectionID, "generation": snapshot.Generation})
+	event := activity.OwnerEvent(activity.OwnerEventID("helper", c.snapshot.Resource.ConnectionID, snapshot.Generation, snapshot.State), c.snapshot.Resource.OperationID, "remote_helper", "ssh.helper."+snapshot.State, status, map[string]any{"resource_id": c.snapshot.Resource.ConnectionID, "generation": snapshot.Generation})
 	event.Context = sshActivityContext(c)
 	if status == "failed" {
 		event.DiagnosticCode = "helper_unavailable"
@@ -186,6 +166,6 @@ func (j *sshUploadJob) recordOwnerOutcomeLocked() {
 	j.recordOwnerEvent(event)
 }
 
-func sshActivityContext(c *sshConnection) hostActivityContext {
-	return hostActivityContext{HostAlias: activityText(c.profile.DisplayName), ScopeType: activityText("host"), ScopeID: activityText(c.snapshot.Resource.ConnectionID)}
+func sshActivityContext(c *sshConnection) activity.Context {
+	return activity.Context{HostAlias: activity.Text(c.profile.DisplayName), ScopeType: activity.Text("host"), ScopeID: activity.Text(c.snapshot.Resource.ConnectionID)}
 }

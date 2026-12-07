@@ -9,6 +9,7 @@ import (
 
 	"ibudo-remote/terminalnotification"
 
+	"ibudo-terminal-server/internal/activity"
 	"ibudo-terminal-server/internal/hostapi"
 )
 
@@ -55,14 +56,14 @@ func TestTerminalNotificationActivityWithoutViewer(t *testing.T) {
 	}
 	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		rows := ownerActivityRows(t, h)
-		if slices.ContainsFunc(rows, func(row hostActivityRecord) bool { return row.EventType == "terminal.exited" }) {
+		if slices.ContainsFunc(rows, func(row activity.Record) bool { return row.EventType == "terminal.exited" }) {
 			break
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("terminal exit not recorded: %+v", rows)
 		}
 	}
-	page := activityRead(t, h.activity, "activity.history", `{"limit":10,"filter":{"eventType":"terminal.notification"}}`).(hostActivityPage)
+	page := activityRead(t, h.activity, "activity.history", `{"limit":10,"filter":{"eventType":"terminal.notification"}}`).(activity.Page)
 	if len(page.Events) != 3 {
 		t.Fatalf("notifications: %+v", page.Events)
 	}
@@ -100,10 +101,10 @@ func TestTerminalNotificationAcknowledgement(t *testing.T) {
 	now := time.Now()
 	record := func(pane, id string) {
 		t.Helper()
-		event := ownerEvent(id, "", "terminal", terminalNotificationEvent, "succeeded", nil)
+		event := activity.OwnerEvent(id, "", "terminal", activity.TerminalNotificationEvent, "succeeded", nil)
 		event.Context.PaneID = &pane
 		event.OccurredAt = now
-		if err := h.activity.write(context.Background(), event); err != nil {
+		if err := h.activity.Write(context.Background(), event); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -113,7 +114,7 @@ func TestTerminalNotificationAcknowledgement(t *testing.T) {
 
 	history := func() map[string]string {
 		t.Helper()
-		page := activityRead(t, h.activity, "activity.history", `{"limit":10,"filter":{"eventType":"terminal.notification"}}`).(hostActivityPage)
+		page := activityRead(t, h.activity, "activity.history", `{"limit":10,"filter":{"eventType":"terminal.notification"}}`).(activity.Page)
 		states := make(map[string]string)
 		for _, row := range page.Events {
 			states[row.ID] = row.AttentionState

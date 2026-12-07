@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"ibudo-terminal-server/internal/activity"
 )
 
 const gitPageBytes = 512 * 1024
@@ -38,9 +40,9 @@ type hostGitExecutor interface {
 }
 
 type hostGit struct {
-	recordOwnerEvent   func(hostActivityEvent)
+	recordOwnerEvent   func(activity.Event)
 	activityScope      string
-	activityContext    hostActivityContext
+	activityContext    activity.Context
 	retainActiveLeases bool
 	leaseIdle          time.Duration
 	receiptTTL         time.Duration

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"ibudo-terminal-server/internal/activity"
 	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/sshprofile"
 )
@@ -98,7 +99,7 @@ type remoteServers struct {
 	loadProfile  func(context.Context, string) (sshprofile.Profile, string)
 	connect      remoteServerConnect
 	invalidate   func() uint64
-	record       func(hostActivityEvent)
+	record       func(activity.Event)
 	ctx          context.Context
 	cancel       context.CancelFunc
 	mu           sync.Mutex
@@ -108,7 +109,7 @@ type remoteServers struct {
 	unavailable  bool
 }
 
-func newRemoteServers(dir, installation string, invalidate func() uint64, record func(hostActivityEvent), loadProfile func(context.Context, string) (sshprofile.Profile, string), connect remoteServerConnect) *remoteServers {
+func newRemoteServers(dir, installation string, invalidate func() uint64, record func(activity.Event), loadProfile func(context.Context, string) (sshprofile.Profile, string), connect remoteServerConnect) *remoteServers {
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &remoteServers{
 		path: filepath.Join(dir, "remote-servers.json"), installation: installation, invalidate: invalidate, record: record,
@@ -442,12 +443,12 @@ func (r *remoteServers) giveUp(ctx context.Context, entry *remoteServerEntry, co
 	if r.record == nil {
 		return
 	}
-	id := ownerEventID("remote_server", r.installation, row.ID, time.Now().UTC().Format(time.RFC3339Nano))
+	id := activity.OwnerEventID("remote_server", r.installation, row.ID, time.Now().UTC().Format(time.RFC3339Nano))
 	// Activity derives display text on the server, so the summary carries the explanation.
-	event := ownerEvent(id, id, "ssh", "remote_server.reconnect_gave_up", "failed",
+	event := activity.OwnerEvent(id, id, "ssh", "remote_server.reconnect_gave_up", "failed",
 		map[string]any{"display_name": row.DisplayName, "code": code})
 	event.DiagnosticCode = "reconnect_gave_up"
-	event.Context = hostActivityContext{HostAlias: activityText(row.DisplayName), ScopeType: activityText("host"), ScopeID: activityText(row.ID)}
+	event.Context = activity.Context{HostAlias: activity.Text(row.DisplayName), ScopeType: activity.Text("host"), ScopeID: activity.Text(row.ID)}
 	r.record(event)
 }
 

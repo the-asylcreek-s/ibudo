@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"ibudo-terminal-server/internal/activity"
 	"ibudo-terminal-server/internal/layout"
 )
 
@@ -125,7 +126,7 @@ func insertSessionWorkspace(ctx context.Context, tx *sql.Tx, windowID, workspace
 		return sessionRefusal("internal_error")
 	}
 	workspace := sessionWorkspace{ID: workspaceID, WindowID: windowID, Position: &position,
-		sessionRow: sessionRow{Payload: string(payload), UpdatedAt: activityTimestamp(now)}}
+		sessionRow: sessionRow{Payload: string(payload), UpdatedAt: activity.Timestamp(now)}}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO session_workspaces (id, window_id, position, payload, updated_at) VALUES (?, ?, ?, ?, ?)",
 		workspace.ID, workspace.WindowID, position, workspace.Payload, workspace.UpdatedAt); err != nil {
 		return err
@@ -143,7 +144,7 @@ type newTab struct {
 
 // write inserts the tab, pane and layout rows and appends them to upserts.
 func (n newTab) write(ctx context.Context, tx *sql.Tx, title string, now time.Time, upserts *sessionSnapshot) error {
-	stamp, layoutStamp := activityTimestamp(now), layout.Timestamp(now)
+	stamp, layoutStamp := activity.Timestamp(now), layout.Timestamp(now)
 	// Swift decodes these dates as ISO 8601 without fractions.
 	tabPayload, err := encodeJSON(map[string]any{
 		"version": 2, "workspaceID": n.workspaceID, "workspaceTabID": n.tabID, "generatedTitle": title,

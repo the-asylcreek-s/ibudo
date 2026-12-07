@@ -1,4 +1,4 @@
-package main
+package activity
 
 import (
 	"context"
@@ -29,7 +29,7 @@ type hostActivityFilter struct {
 	Until     string `json:"until,omitempty"`
 }
 
-type hostActivityContext struct {
+type Context struct {
 	WorkspaceID         *string `json:"workspaceID,omitempty"`
 	WorkspaceTabID      *string `json:"workspaceTabID,omitempty"`
 	PaneID              *string `json:"paneID,omitempty"`
@@ -44,36 +44,36 @@ type hostActivityContext struct {
 	ScopeID             *string `json:"scopeID,omitempty"`
 }
 
-type hostActivityRecord struct {
-	ID             string              `json:"id"`
-	OccurredAt     string              `json:"occurredAt"`
-	Category       string              `json:"category"`
-	EventType      string              `json:"eventType"`
-	Severity       string              `json:"severity"`
-	Status         string              `json:"status"`
-	Summary        string              `json:"summary"`
-	Message        *string             `json:"message,omitempty"`
-	ActionID       *string             `json:"actionID,omitempty"`
-	DiagnosticCode *string             `json:"diagnosticCode,omitempty"`
-	Recovery       *string             `json:"recovery,omitempty"`
-	DurationMS     *int64              `json:"durationMS,omitempty"`
-	AttentionState string              `json:"attentionState"`
-	Context        hostActivityContext `json:"context"`
-	Metadata       map[string]any      `json:"metadata"`
-	TraceID        *string             `json:"traceID,omitempty"`
-	SpanID         *string             `json:"spanID,omitempty"`
+type Record struct {
+	ID             string         `json:"id"`
+	OccurredAt     string         `json:"occurredAt"`
+	Category       string         `json:"category"`
+	EventType      string         `json:"eventType"`
+	Severity       string         `json:"severity"`
+	Status         string         `json:"status"`
+	Summary        string         `json:"summary"`
+	Message        *string        `json:"message,omitempty"`
+	ActionID       *string        `json:"actionID,omitempty"`
+	DiagnosticCode *string        `json:"diagnosticCode,omitempty"`
+	Recovery       *string        `json:"recovery,omitempty"`
+	DurationMS     *int64         `json:"durationMS,omitempty"`
+	AttentionState string         `json:"attentionState"`
+	Context        Context        `json:"context"`
+	Metadata       map[string]any `json:"metadata"`
+	TraceID        *string        `json:"traceID,omitempty"`
+	SpanID         *string        `json:"spanID,omitempty"`
 }
 
-type hostActivityPage struct {
-	Events     []hostActivityRecord `json:"events"`
-	HasMore    bool                 `json:"hasMore"`
-	NextOffset int                  `json:"nextOffset"`
+type Page struct {
+	Events     []Record `json:"events"`
+	HasMore    bool     `json:"hasMore"`
+	NextOffset int      `json:"nextOffset"`
 }
 
 const hostActivityColumns = `id,occurred_at,category,event_type,severity,status,summary,message,action_id,diagnostic_code,recovery,duration_ms,attention_state,workspace_id,workspace_tab_id,pane_id,pane_index_at_creation,pane_kind,pane_title,cwd,repo_path,host_alias,remote_context,scope_type,scope_id,metadata,trace_id,span_id`
 
-func scanHostActivity(row interface{ Scan(...any) error }) (hostActivityRecord, error) {
-	var r hostActivityRecord
+func scanHostActivity(row interface{ Scan(...any) error }) (Record, error) {
+	var r Record
 	var raw string
 	c := &r.Context
 	err := row.Scan(&r.ID, &r.OccurredAt, &r.Category, &r.EventType, &r.Severity, &r.Status, &r.Summary, &r.Message, &r.ActionID, &r.DiagnosticCode, &r.Recovery, &r.DurationMS, &r.AttentionState, &c.WorkspaceID, &c.WorkspaceTabID, &c.PaneID, &c.PaneIndexAtCreation, &c.PaneKind, &c.PaneTitle, &c.CWD, &c.RepoPath, &c.HostAlias, &c.RemoteContext, &c.ScopeType, &c.ScopeID, &raw, &r.TraceID, &r.SpanID)
@@ -95,9 +95,9 @@ func scanHostActivity(row interface{ Scan(...any) error }) (hostActivityRecord, 
 	return r, err
 }
 
-func (a *hostActivity) execute(ctx context.Context, method string, payload json.RawMessage) (any, string) {
+func (a *Log) Execute(ctx context.Context, method string, payload json.RawMessage) (any, string) {
 	if method == "activity.health" {
-		return a.health(), ""
+		return a.Health(), ""
 	}
 	if method == "activity.get" {
 		var req struct {
@@ -106,7 +106,7 @@ func (a *hostActivity) execute(ctx context.Context, method string, payload json.
 		if hostapi.Decode(payload, &req) != nil || req.ID == "" || len(req.ID) > 256 {
 			return nil, "invalid_request"
 		}
-		var event *hostActivityRecord
+		var event *Record
 		err := a.storage.WithDatabase(ctx, func(db *sql.DB) error {
 			record, err := scanHostActivity(db.QueryRowContext(ctx, "SELECT "+hostActivityColumns+" FROM activity_events WHERE id=?", req.ID))
 			if errors.Is(err, sql.ErrNoRows) {
@@ -126,8 +126,8 @@ func (a *hostActivity) execute(ctx context.Context, method string, payload json.
 			return nil
 		})
 		return struct {
-			Event *hostActivityRecord `json:"event"`
-		}{event}, activityErrorCode(err)
+			Event *Record `json:"event"`
+		}{event}, errorCode(err)
 	}
 	if method != "activity.history" {
 		return nil, "unsupported_method"
@@ -144,11 +144,11 @@ func (a *hostActivity) execute(ctx context.Context, method string, payload json.
 	if err != nil {
 		return nil, "invalid_request"
 	}
-	page := hostActivityPage{Events: []hostActivityRecord{}, NextOffset: req.Offset}
+	page := Page{Events: []Record{}, NextOffset: req.Offset}
 	err = a.storage.WithDatabase(ctx, func(db *sql.DB) error {
 		args = append(args, req.Limit+1, req.Offset)
 		order := "occurred_at DESC,id DESC"
-		if req.Filter.EventType == terminalNotificationEvent {
+		if req.Filter.EventType == TerminalNotificationEvent {
 			order = "rowid DESC"
 		}
 		rows, err := db.QueryContext(ctx, "SELECT "+hostActivityColumns+" FROM activity_events"+where+" ORDER BY "+order+" LIMIT ? OFFSET ?", args...)
@@ -183,12 +183,12 @@ func (a *hostActivity) execute(ctx context.Context, method string, payload json.
 		}
 		return rows.Err()
 	})
-	return page, activityErrorCode(err)
+	return page, errorCode(err)
 }
 
 var errActivityTooLarge = errors.New("activity_record_too_large")
 
-func activityErrorCode(err error) string {
+func errorCode(err error) string {
 	if errors.Is(err, errActivityTooLarge) {
 		return "activity_record_too_large"
 	}
@@ -216,7 +216,7 @@ func (f hostActivityFilter) query() (string, []any, error) {
 			return "", nil, err
 		}
 		clauses = append(clauses, "occurred_at "+date.operator+" ?")
-		args = append(args, activityTimestamp(parsed))
+		args = append(args, Timestamp(parsed))
 	}
 	if len(clauses) == 0 {
 		return "", args, nil
@@ -224,4 +224,4 @@ func (f hostActivityFilter) query() (string, []any, error) {
 	return " WHERE " + strings.Join(clauses, " AND "), args, nil
 }
 
-func activityTimestamp(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
+func Timestamp(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }

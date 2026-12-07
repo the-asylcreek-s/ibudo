@@ -10,6 +10,7 @@ import (
 	"slices"
 	"time"
 
+	"ibudo-terminal-server/internal/activity"
 	"ibudo-terminal-server/internal/layout"
 )
 
@@ -104,7 +105,7 @@ func removePaneEffect(ctx context.Context, tx *sql.Tx, pane sessionPaneTab, pane
 		return nil, err
 	}
 	effect := &sessionEffect{removedPanes: []sessionPaneTab{pane}, deletes: []sessionRowKey{{sessionTablePaneTabs, pane.ID}}}
-	stamp := activityTimestamp(now)
+	stamp := activity.Timestamp(now)
 	for position, sibling := range remaining {
 		if sibling.Position != nil && *sibling.Position == position {
 			continue
@@ -167,7 +168,7 @@ func deleteTabEffect(ctx context.Context, tx *sql.Tx, tabID string, tabs []sessi
 		effect.deletes = append(effect.deletes, sessionRowKey{sessionTablePaneTabs, pane.ID})
 	}
 	effect.deletes = append(effect.deletes, sessionRowKey{sessionTableLayouts, tabID}, sessionRowKey{sessionTableWorkspaceTabs, tabID})
-	stamp := activityTimestamp(now)
+	stamp := activity.Timestamp(now)
 	position := 0
 	for _, tab := range tabs {
 		if tab.ID == tabID {
@@ -212,7 +213,7 @@ func replaceExitedPane(ctx context.Context, h *hostServices, tx *sql.Tx, pane se
 	if err != nil {
 		return nil, sessionRefusal("internal_error")
 	}
-	stamp := activityTimestamp(now)
+	stamp := activity.Timestamp(now)
 	if _, err := tx.ExecContext(ctx, "DELETE FROM session_pane_tabs WHERE id = ?", pane.ID); err != nil {
 		return nil, err
 	}

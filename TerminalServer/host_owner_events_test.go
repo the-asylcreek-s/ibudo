@@ -17,6 +17,7 @@ import (
 	"ibudo-remote/gitrepository"
 	"ibudo-remote/sshclient"
 
+	"ibudo-terminal-server/internal/activity"
 	"ibudo-terminal-server/internal/sshprofile"
 )
 
@@ -24,17 +25,17 @@ const ownerSecret = "private-body-output-password-value"
 
 func ownerActivityHost(t *testing.T) *hostServices {
 	t.Helper()
-	a, _ := activityFixture(t)
-	return &hostServices{activity: a, storage: a.storage, identity: a.identity, changed: make(chan struct{})}
+	a, store, identity := activityFixture(t)
+	return &hostServices{activity: a, storage: store, identity: identity, changed: make(chan struct{})}
 }
-func ownerActivityRows(t *testing.T, h *hostServices) []hostActivityRecord {
+func ownerActivityRows(t *testing.T, h *hostServices) []activity.Record {
 	t.Helper()
-	page := activityRead(t, h.activity, "activity.history", `{"limit":100}`).(hostActivityPage)
+	page := activityRead(t, h.activity, "activity.history", `{"limit":100}`).(activity.Page)
 	data, _ := json.Marshal(page)
 	if bytes.Contains(data, []byte(ownerSecret)) {
 		t.Fatal("private owner input entered Activity")
 	}
-	if health := h.activity.health(); health.Failures != 0 {
+	if health := h.activity.Health(); health.Failures != 0 {
 		t.Fatalf("recording failure: %+v", health)
 	}
 	return page.Events
@@ -136,8 +137,8 @@ func TestOwnerTransferCancellationAndUnconfirmedCommit(t *testing.T) {
 	for _, state := range []string{"receiving", "finalizing"} {
 		t.Run(state, func(t *testing.T) {
 			h := ownerActivityHost(t)
-			event := ownerEvent("transfer", "transfer", "ssh", "ssh.transfer", "started", map[string]any{"operation": "copy", "display_name": "archive.zip", "source_name": "Staging:/home/source/archive.zip", "destination_name": "/srv/uploads"})
-			event.Context = hostActivityContext{HostAlias: activityText("Production"), CWD: activityText("/srv/uploads")}
+			event := activity.OwnerEvent("transfer", "transfer", "ssh", "ssh.transfer", "started", map[string]any{"operation": "copy", "display_name": "archive.zip", "source_name": "Staging:/home/source/archive.zip", "destination_name": "/srv/uploads"})
+			event.Context = activity.Context{HostAlias: activity.Text("Production"), CWD: activity.Text("/srv/uploads")}
 			h.recordOwnerEvent(event)
 			j := &sshUploadJob{status: sshUploadStatus{ID: "transfer", State: state, Received: 42}, cancel: func() {}, activity: &event, activityStarted: time.Now(), recordOwnerEvent: h.recordOwnerEvent}
 			j.failLocked(context.Canceled)
@@ -192,7 +193,7 @@ func TestOwnerSSHTransitionsExcludeRepeatedHelperCWD(t *testing.T) {
 func TestOwnerTerminalLossRecordedOnceAcrossRepeatedStartup(t *testing.T) {
 	h := ownerActivityHost(t)
 	previous := &server{id: "prior-epoch", host: h}
-	previous.recordTerminalOwnerEvent(ownerSecret, "created", nil, false, hostActivityContext{CWD: activityText("/Users/test/work")})
+	previous.recordTerminalOwnerEvent(ownerSecret, "created", nil, false, activity.Context{CWD: activity.Text("/Users/test/work")})
 
 	dir := t.TempDir()
 	data, _ := json.Marshal([]ledgerEntry{{ID: ownerSecret}})
@@ -207,7 +208,7 @@ func TestOwnerTerminalLossRecordedOnceAcrossRepeatedStartup(t *testing.T) {
 	if err := s.loadLedger(); err != nil {
 		t.Fatal(err)
 	}
-	page := activityRead(t, h.activity, "activity.history", `{"limit":100}`).(hostActivityPage)
+	page := activityRead(t, h.activity, "activity.history", `{"limit":100}`).(activity.Page)
 	if len(page.Events) != 2 {
 		t.Fatal(page)
 	}
@@ -231,9 +232,9 @@ func TestOwnerTerminalLossRecordedOnceAcrossRepeatedStartup(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	before := h.activity.health().Failures
+	before := h.activity.Health().Failures
 	s.recordTerminalOwnerEvent(ownerSecret, "lost", nil, false)
-	if h.activity.health().Failures != before {
+	if h.activity.Health().Failures != before {
 		t.Fatal("loss replay conflicted after source receipt retention")
 	}
 	data, _ = json.Marshal(page)

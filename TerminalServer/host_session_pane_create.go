@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"ibudo-terminal-server/internal/activity"
 	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/layout"
 	"ibudo-terminal-server/internal/linktarget"
@@ -211,7 +212,7 @@ func terminalPaneContext(cwd string) map[string]any {
 
 // writeTabLayout stores an encoded layout for a tab that already has a layout row.
 func writeTabLayout(ctx context.Context, tx *sql.Tx, tabID string, version int, encoded string, now time.Time) (sessionLayout, error) {
-	row := sessionLayout{WorkspaceTabID: tabID, LayoutVersion: version, sessionRow: sessionRow{Payload: encoded, UpdatedAt: activityTimestamp(now)}}
+	row := sessionLayout{WorkspaceTabID: tabID, LayoutVersion: version, sessionRow: sessionRow{Payload: encoded, UpdatedAt: activity.Timestamp(now)}}
 	_, err := tx.ExecContext(ctx, "UPDATE session_layout_snapshots SET payload = ?, updated_at = ? WHERE workspace_tab_id = ?",
 		row.Payload, row.UpdatedAt, row.WorkspaceTabID)
 	return row, err
@@ -513,7 +514,7 @@ func encodePanePayload(args *paneCreateArguments, paneID, title, contextKey stri
 // position changed. The new pane is already in order.
 func writePaneCreate(ctx context.Context, tx *sql.Tx, args *paneCreateArguments, panes []sessionPaneTab, order []string,
 	paneID, payload string, now time.Time) (*sessionEffect, error) {
-	stamp := activityTimestamp(now)
+	stamp := activity.Timestamp(now)
 	effect := &sessionEffect{}
 	for position, id := range order {
 		if id == paneID {

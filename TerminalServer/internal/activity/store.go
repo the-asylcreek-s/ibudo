@@ -1,4 +1,4 @@
-package main
+package activity
 
 import (
 	"context"
@@ -19,7 +19,7 @@ const hostActivityPendingLimit = 256
 
 // Server producers use this API. Direct GUI writes use the separate typed RPCs.
 // Notifications are the only events with caller-supplied display text.
-type hostActivityEvent struct {
+type Event struct {
 	ID             string
 	OperationID    string
 	Category       string
@@ -32,61 +32,61 @@ type hostActivityEvent struct {
 	OccurredAt     time.Time
 	DurationMS     *int64
 	Metadata       map[string]any
-	Context        hostActivityContext
+	Context        Context
 }
 
-type hostActivityHealth struct {
+type Health struct {
 	Failures uint64 `json:"failures"`
 	LastCode string `json:"lastCode,omitempty"`
 	Pending  int    `json:"pending"`
 	Dropped  uint64 `json:"dropped"`
 }
 
-type hostActivity struct {
+type Log struct {
 	storage               *storage.Store
 	identity              hostapi.Identity
 	mu                    sync.Mutex
-	pending               []hostActivityEvent
+	pending               []Event
 	failureCount          uint64
 	lastCode              string
 	dropped               uint64
 	retryTimer            *time.Timer
 	retryAttempt          int
-	retryBaseDelay        time.Duration
-	notificationCommitted func()
+	RetryBaseDelay        time.Duration
+	NotificationCommitted func()
 }
 
-func newHostActivity(storage *storage.Store, identity hostapi.Identity) *hostActivity {
-	return &hostActivity{storage: storage, identity: identity}
+func New(storage *storage.Store, identity hostapi.Identity) *Log {
+	return &Log{storage: storage, identity: identity}
 }
 
-func (a *hostActivity) health() hostActivityHealth {
+func (a *Log) Health() Health {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return hostActivityHealth{a.failureCount, a.lastCode, len(a.pending), a.dropped}
+	return Health{a.failureCount, a.lastCode, len(a.pending), a.dropped}
 }
 
-var errActivityConflict = errors.New("activity_conflict")
+var ErrConflict = errors.New("activity_conflict")
 var errActivityInvalid = errors.New("activity_invalid")
 var activityCode = regexp.MustCompile(`^[A-Za-z0-9_.:/-]{1,192}$`)
 var activityTmuxPaneID = regexp.MustCompile(`^%[0-9]{1,10}$`)
 
-func (a *hostActivity) recordFailure(err error) {
+func (a *Log) recordFailure(err error) {
 	a.failureCount++
 	switch {
-	case errors.Is(err, errActivityConflict):
+	case errors.Is(err, ErrConflict):
 		a.lastCode = "activity_conflict"
 	case errors.Is(err, errActivityInvalid):
 		a.lastCode = "activity_invalid"
 	default:
-		a.lastCode = activityErrorCode(err)
+		a.lastCode = errorCode(err)
 	}
 }
 
-func (a *hostActivity) write(ctx context.Context, event hostActivityEvent) error {
+func (a *Log) Write(ctx context.Context, event Event) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	event, err := sanitizeHostActivityEvent(event)
+	event, err := Sanitize(event)
 	if err == nil {
 		err = a.storage.WithDatabase(ctx, func(db *sql.DB) error {
 			if err := a.flushPending(ctx, db); err != nil {
@@ -110,13 +110,13 @@ func (a *hostActivity) write(ctx context.Context, event hostActivityEvent) error
 	return err
 }
 
-func (a *hostActivity) retainPending(event hostActivityEvent) {
+func (a *Log) retainPending(event Event) {
 	for i, existing := range a.pending {
 		if existing.ID != event.ID {
 			continue
 		}
 		if existing.OperationID != event.OperationID || existing.Category != event.Category {
-			a.recordFailure(errActivityConflict)
+			a.recordFailure(ErrConflict)
 			return
 		}
 		if existing.Status == "started" && event.Status != "started" {
@@ -128,7 +128,7 @@ func (a *hostActivity) retainPending(event hostActivityEvent) {
 			existing.OccurredAt = time.Time{}
 			event.OccurredAt = time.Time{}
 			if !reflect.DeepEqual(existing, event) {
-				a.recordFailure(errActivityConflict)
+				a.recordFailure(ErrConflict)
 			}
 		}
 		return
@@ -141,7 +141,7 @@ func (a *hostActivity) retainPending(event hostActivityEvent) {
 }
 
 // Repair interrupted writes before the server starts serving requests.
-func (a *hostActivity) storageReady(ctx context.Context) error {
+func (a *Log) StorageReady(ctx context.Context) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	err := a.repairStorage(ctx, a.storage)
@@ -156,7 +156,7 @@ func (a *hostActivity) storageReady(ctx context.Context) error {
 }
 
 // Call with the activity lock held.
-func (a *hostActivity) repairStorage(ctx context.Context, storage *storage.Store) error {
+func (a *Log) repairStorage(ctx context.Context, storage *storage.Store) error {
 	return storage.WithDatabase(ctx, func(db *sql.DB) error {
 		if err := a.reconcile(ctx, db); err != nil {
 			return err
@@ -165,8 +165,21 @@ func (a *hostActivity) repairStorage(ctx context.Context, storage *storage.Store
 	})
 }
 
+// AdoptStorage repairs a reopened store, then publishes it into current. The
+// publish happens under the activity lock, so events queued during startup
+// are flushed before the next producer can write.
+func (a *Log) AdoptStorage(ctx context.Context, current, opened *storage.Store) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.repairStorage(ctx, opened); err != nil {
+		a.recordFailure(err)
+		opened.SetStartupError(storage.ErrUnavailable)
+	}
+	current.PublishStartup(opened)
+}
+
 // Flush earlier evidence before any new outcome so its original order survives.
-func (a *hostActivity) flushPending(ctx context.Context, db *sql.DB) error {
+func (a *Log) flushPending(ctx context.Context, db *sql.DB) error {
 	for len(a.pending) > 0 {
 		if err := a.persist(ctx, db, a.pending[0]); err != nil {
 			if activityWriteRecoverable(err) {
@@ -175,14 +188,14 @@ func (a *hostActivity) flushPending(ctx context.Context, db *sql.DB) error {
 			// One conflicting receipt must not strand unrelated owner evidence.
 			a.recordFailure(err)
 		}
-		a.pending[0] = hostActivityEvent{}
+		a.pending[0] = Event{}
 		a.pending = a.pending[1:]
 	}
 	a.retryAttempt = 0
 	return nil
 }
 
-func sanitizeHostActivityEvent(event hostActivityEvent) (hostActivityEvent, error) {
+func Sanitize(event Event) (Event, error) {
 	if !activityCode.MatchString(event.ID) || !activityCode.MatchString(event.OperationID) || !activityCode.MatchString(event.EventType) {
 		return event, errActivityInvalid
 	}
@@ -212,14 +225,14 @@ func sanitizeHostActivityEvent(event hostActivityEvent) (hostActivityEvent, erro
 	}
 	paneID := event.Context.PaneID
 	event.Context = safeHostActivityContext(event.Context)
-	if event.EventType == terminalNotificationEvent {
+	if event.EventType == TerminalNotificationEvent {
 		if paneID == nil || !hostapi.ValidTerminalID(*paneID) {
 			return event, errActivityInvalid
 		}
 		// Terminal IDs are opaque; apply display sanitization only to display fields.
 		event.Context.PaneID, event.Context.ScopeID = paneID, paneID
 		event.Summary = activityDisplayText(event.Summary)
-		event.Message = boundedActivityDisplayText(event.Message, 2048)
+		event.Message = BoundedDisplayText(event.Message, 2048)
 	} else {
 		event.Summary, event.Message = "", ""
 	}
@@ -302,7 +315,7 @@ func safeGitActivityValue(key, value string) string {
 	return "other"
 }
 
-func (a *hostActivity) metadata(event hostActivityEvent) map[string]any {
+func (a *Log) metadata(event Event) map[string]any {
 	metadata := safeHostActivityMetadata(event.Metadata)
 	metadata["operation_id"] = event.OperationID
 	metadata["producer_kind"] = "server"
@@ -312,7 +325,7 @@ func (a *hostActivity) metadata(event hostActivityEvent) map[string]any {
 	return metadata
 }
 
-func (a *hostActivity) persist(ctx context.Context, db *sql.DB, event hostActivityEvent) error {
+func (a *Log) persist(ctx context.Context, db *sql.DB, event Event) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -321,7 +334,7 @@ func (a *hostActivity) persist(ctx context.Context, db *sql.DB, event hostActivi
 	if event.EventType == "terminal.lost" && event.Context.CWD == nil {
 		// Recover display context at persistence time: startup loss can be queued
 		// before the database is rebound. Never borrow another producer's row.
-		var previous hostActivityContext
+		var previous Context
 		lookupErr := tx.QueryRowContext(ctx, `SELECT cwd,host_alias,pane_title FROM activity_events WHERE category='terminal' AND event_type IN ('terminal.created','terminal.exited','terminal.lost') AND CASE WHEN json_valid(metadata) THEN json_extract(metadata,'$.resource_id') END=? AND CASE WHEN json_valid(metadata) THEN json_extract(metadata,'$.producer_kind') END='server' AND CASE WHEN json_valid(metadata) THEN json_extract(metadata,'$.owning_server') END=? ORDER BY occurred_at DESC,id DESC LIMIT 1`, event.Metadata["resource_id"], a.identity.ServerID).Scan(&previous.CWD, &previous.HostAlias, &previous.PaneTitle)
 		if lookupErr != nil && !errors.Is(lookupErr, sql.ErrNoRows) {
 			return lookupErr
@@ -341,11 +354,11 @@ func (a *hostActivity) persist(ctx context.Context, db *sql.DB, event hostActivi
 		return marshalErr
 	}
 	summary := hostActivitySummary(event)
-	message := activityText(event.Message)
+	message := Text(event.Message)
 	if err == nil {
 		m := existing.Metadata
 		if m["producer_kind"] != "server" || m["owning_server"] != a.identity.ServerID || m["epoch"] != a.identity.Epoch || m["producer_instance"] != a.identity.Epoch || m["operation_id"] != event.OperationID || existing.Category != event.Category {
-			return errActivityConflict
+			return ErrConflict
 		}
 		if existing.Status != "started" || event.Status == "started" {
 			// A lost start reply can be retried after completion without changing it.
@@ -357,21 +370,21 @@ func (a *hostActivity) persist(ctx context.Context, db *sql.DB, event hostActivi
 			if existing.DiagnosticCode != nil {
 				code = *existing.DiagnosticCode
 			}
-			if event.EventType == terminalNotificationEvent && (existing.Summary != summary || !reflect.DeepEqual(existing.Message, message)) {
-				return errActivityConflict
+			if event.EventType == TerminalNotificationEvent && (existing.Summary != summary || !reflect.DeepEqual(existing.Message, message)) {
+				return ErrConflict
 			}
 			if existing.EventType == event.EventType && existing.Severity == event.Severity && existing.Status == event.Status && code == event.DiagnosticCode && string(encoded) == string(raw) && reflect.DeepEqual(existing.DurationMS, event.DurationMS) && reflect.DeepEqual(existing.Context, event.Context) {
 				return nil
 			}
-			return errActivityConflict
+			return ErrConflict
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE activity_events SET event_type=?,severity=?,status=?,summary=?,message=?,diagnostic_code=?,duration_ms=?,metadata=?,pane_id=?,pane_index_at_creation=?,pane_kind=?,pane_title=?,cwd=?,repo_path=?,host_alias=?,remote_context=?,scope_type=?,scope_id=? WHERE id=?`, event.EventType, event.Severity, event.Status, summary, message, activityNullable(event.DiagnosticCode), event.DurationMS, string(raw), event.Context.PaneID, event.Context.PaneIndexAtCreation, event.Context.PaneKind, event.Context.PaneTitle, event.Context.CWD, event.Context.RepoPath, event.Context.HostAlias, event.Context.RemoteContext, event.Context.ScopeType, event.Context.ScopeID, event.ID)
 	} else if errors.Is(err, sql.ErrNoRows) {
 		attention := "none"
-		if event.EventType == terminalNotificationEvent {
+		if event.EventType == TerminalNotificationEvent {
 			attention = "unread"
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO activity_events(id,occurred_at,category,event_type,severity,status,summary,message,diagnostic_code,duration_ms,attention_state,metadata,pane_id,pane_index_at_creation,pane_kind,pane_title,cwd,repo_path,host_alias,remote_context,scope_type,scope_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, event.ID, activityTimestamp(event.OccurredAt), event.Category, event.EventType, event.Severity, event.Status, summary, message, activityNullable(event.DiagnosticCode), event.DurationMS, attention, string(raw), event.Context.PaneID, event.Context.PaneIndexAtCreation, event.Context.PaneKind, event.Context.PaneTitle, event.Context.CWD, event.Context.RepoPath, event.Context.HostAlias, event.Context.RemoteContext, event.Context.ScopeType, event.Context.ScopeID)
+		_, err = tx.ExecContext(ctx, `INSERT INTO activity_events(id,occurred_at,category,event_type,severity,status,summary,message,diagnostic_code,duration_ms,attention_state,metadata,pane_id,pane_index_at_creation,pane_kind,pane_title,cwd,repo_path,host_alias,remote_context,scope_type,scope_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, event.ID, Timestamp(event.OccurredAt), event.Category, event.EventType, event.Severity, event.Status, summary, message, activityNullable(event.DiagnosticCode), event.DurationMS, attention, string(raw), event.Context.PaneID, event.Context.PaneIndexAtCreation, event.Context.PaneKind, event.Context.PaneTitle, event.Context.CWD, event.Context.RepoPath, event.Context.HostAlias, event.Context.RemoteContext, event.Context.ScopeType, event.Context.ScopeID)
 		if err == nil {
 			err = pruneHostActivity(ctx, tx, time.Now())
 		}
@@ -382,8 +395,8 @@ func (a *hostActivity) persist(ctx context.Context, db *sql.DB, event hostActivi
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	if event.EventType == terminalNotificationEvent && a.notificationCommitted != nil {
-		a.notificationCommitted()
+	if event.EventType == TerminalNotificationEvent && a.NotificationCommitted != nil {
+		a.NotificationCommitted()
 	}
 	return nil
 }
@@ -396,14 +409,14 @@ func activityNullable(value string) any {
 }
 
 func pruneHostActivity(ctx context.Context, tx *sql.Tx, now time.Time) error {
-	if _, err := tx.ExecContext(ctx, `DELETE FROM activity_events WHERE occurred_at < ?`, activityTimestamp(now.Add(-30*24*time.Hour))); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM activity_events WHERE occurred_at < ?`, Timestamp(now.Add(-30*24*time.Hour))); err != nil {
 		return err
 	}
 	_, err := tx.ExecContext(ctx, `DELETE FROM activity_events WHERE id IN (SELECT id FROM activity_events ORDER BY occurred_at DESC,id DESC LIMIT -1 OFFSET 10000)`)
 	return err
 }
 
-func (a *hostActivity) reconcile(ctx context.Context, db *sql.DB) error {
+func (a *Log) reconcile(ctx context.Context, db *sql.DB) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -413,7 +426,7 @@ func (a *hostActivity) reconcile(ctx context.Context, db *sql.DB) error {
 	if err != nil {
 		return err
 	}
-	var records []hostActivityRecord
+	var records []Record
 	for rows.Next() {
 		record, err := scanHostActivity(rows)
 		if err != nil {
@@ -442,7 +455,7 @@ func (a *hostActivity) reconcile(ctx context.Context, db *sql.DB) error {
 		if err != nil {
 			return err
 		}
-		if _, err = tx.ExecContext(ctx, `UPDATE activity_events SET status='blocked',severity='warning',summary=?,diagnostic_code='owner_interrupted',metadata=? WHERE id=? AND status='started'`, hostActivitySummary(hostActivityEvent{Category: record.Category, EventType: record.EventType, Status: "blocked", DiagnosticCode: "owner_interrupted", Context: safeHostActivityContext(record.Context), Metadata: metadata}), string(raw), record.ID); err != nil {
+		if _, err = tx.ExecContext(ctx, `UPDATE activity_events SET status='blocked',severity='warning',summary=?,diagnostic_code='owner_interrupted',metadata=? WHERE id=? AND status='started'`, hostActivitySummary(Event{Category: record.Category, EventType: record.EventType, Status: "blocked", DiagnosticCode: "owner_interrupted", Context: safeHostActivityContext(record.Context), Metadata: metadata}), string(raw), record.ID); err != nil {
 			return err
 		}
 	}

@@ -9,6 +9,8 @@ import (
 	"log"
 	"slices"
 	"time"
+
+	"ibudo-terminal-server/internal/activity"
 )
 
 // The server is the only writer of an SSH pane's connection resource and state.
@@ -238,7 +240,7 @@ func sweepOrphanSSHRows(ctx context.Context, tx *sql.Tx, known map[string]struct
 		if err != nil || payload == pane.Payload {
 			continue
 		}
-		pane.Payload, pane.UpdatedAt = payload, activityTimestamp(now)
+		pane.Payload, pane.UpdatedAt = payload, activity.Timestamp(now)
 		if _, err := tx.ExecContext(ctx, "UPDATE session_pane_tabs SET payload = ?, updated_at = ? WHERE id = ?",
 			pane.Payload, pane.UpdatedAt, pane.ID); err != nil {
 			return nil, err
@@ -287,7 +289,7 @@ func (h *hostServices) writeSSHRows(ctx context.Context) string {
 			if payload == pane.Payload {
 				continue
 			}
-			pane.Payload, pane.UpdatedAt = payload, activityTimestamp(now)
+			pane.Payload, pane.UpdatedAt = payload, activity.Timestamp(now)
 			if _, err := tx.ExecContext(ctx, "UPDATE session_pane_tabs SET payload = ?, updated_at = ? WHERE id = ?",
 				pane.Payload, pane.UpdatedAt, pane.ID); err != nil {
 				return nil, err

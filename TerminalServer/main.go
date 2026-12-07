@@ -31,6 +31,7 @@ import (
 	"ibudo-remote/hosttools"
 	"ibudo-remote/terminalnotification"
 
+	"ibudo-terminal-server/internal/activity"
 	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/vt"
 )
@@ -225,7 +226,7 @@ type terminal struct {
 	tools                   *hosttools.Session
 	toolsReady              chan struct{}
 	toolSlave               *os.File
-	activityContext         hostActivityContext
+	activityContext         activity.Context
 	protectedInput          sshProtectedInputGate
 	managed                 *managedTerminalReference
 	mu                      sync.Mutex
@@ -333,7 +334,7 @@ func (s *server) get(r request, cols, rows int) (*terminal, error) {
 	}
 	cmd, err := s.prepareTerminalLaunch(&r)
 	if err != nil {
-		s.recordTerminalOwnerEvent(id, "failed", nil, false, hostActivityContext{CWD: activityText(r.CWD)})
+		s.recordTerminalOwnerEvent(id, "failed", nil, false, activity.Context{CWD: activity.Text(r.CWD)})
 		return nil, err
 	}
 	// Installation and tool discovery can block independently of the PTY registry.
@@ -362,7 +363,7 @@ func (s *server) get(r request, cols, rows int) (*terminal, error) {
 		if tools != nil {
 			tools.Close()
 		}
-		s.recordTerminalOwnerEvent(id, "failed", nil, false, hostActivityContext{CWD: activityText(cmd.Dir)})
+		s.recordTerminalOwnerEvent(id, "failed", nil, false, activity.Context{CWD: activity.Text(cmd.Dir)})
 		return nil, err
 	}
 	if tools != nil {
@@ -411,7 +412,7 @@ func (s *server) existingTerminalLocked(r request) (*terminal, error) {
 // is never briefly visible as an ordinary, recreatable local terminal.
 func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, managed *managedTerminalReference, tools *hosttools.Session) (*terminal, error) {
 	id := r.TerminalID
-	t := &terminal{activityContext: hostActivityContext{CWD: activityText(cmd.Dir)}, id: id, cols: cols, rows: rows, cmd: cmd, managed: managed, viewers: make(map[*viewer]bool), hangupGrace: s.effectiveHangupGrace()}
+	t := &terminal{activityContext: activity.Context{CWD: activity.Text(cmd.Dir)}, id: id, cols: cols, rows: rows, cmd: cmd, managed: managed, viewers: make(map[*viewer]bool), hangupGrace: s.effectiveHangupGrace()}
 	if managed != nil {
 		if connection := s.sshConnections[managed.ConnectionID]; connection != nil {
 			t.activityContext = sshActivityContext(connection)

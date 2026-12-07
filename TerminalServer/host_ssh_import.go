@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"ibudo-terminal-server/internal/activity"
 	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/sshprofile"
 	"ibudo-terminal-server/internal/storage"
@@ -93,7 +94,7 @@ func (h *hostServices) executeSSHImport(ctx context.Context, method string, payl
 		}
 		names := make([]string, 0, 3)
 		for _, profile := range selected[:min(3, len(selected))] {
-			names = append(names, boundedActivityDisplayText(profile.DisplayName, 20))
+			names = append(names, activity.BoundedDisplayText(profile.DisplayName, 20))
 		}
 		label := strings.Join(names, ", ")
 		if len(selected) > 3 {
@@ -104,7 +105,7 @@ func (h *hostServices) executeSSHImport(ctx context.Context, method string, payl
 		} else {
 			label += fmt.Sprintf(" (%d SSH profiles)", len(selected))
 		}
-		event := ownerEvent(ownerEventID("ssh_import", operationID), operationID, "ssh", "ssh.profile.import", status, map[string]any{"operation": "import", "count": len(result.Profiles), "display_name": label})
+		event := activity.OwnerEvent(activity.OwnerEventID("ssh_import", operationID), operationID, "ssh", "ssh.profile.import", status, map[string]any{"operation": "import", "count": len(result.Profiles), "display_name": label})
 		source := ""
 		if selected[0].Provenance != nil {
 			source = selected[0].Provenance.SourceID

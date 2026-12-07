@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"ibudo-terminal-server/internal/activity"
 	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/storage"
 )
@@ -46,8 +47,8 @@ func TestHostStorageRetryKeepsServerAndTerminal(t *testing.T) {
 	}
 	// Put a valid DB back with evidence from the interrupted process.
 	restored := storage.New(s.dir, false)
-	oldActivity := newHostActivity(restored, hostapi.Identity{ServerID: h.identity.ServerID, Epoch: "previous-epoch"})
-	if err := oldActivity.write(context.Background(), activityEvent("interrupted-at-retry", "started")); err != nil {
+	oldActivity := activity.New(restored, hostapi.Identity{ServerID: h.identity.ServerID, Epoch: "previous-epoch"})
+	if err := oldActivity.Write(context.Background(), activityEvent("interrupted-at-retry", "started")); err != nil {
 		t.Fatal(err)
 	}
 	if _, code := h.writeSessionOperation(context.Background(), "read", strings.NewReader("{}"), io.Discard, ""); code != "storage_unavailable" {
@@ -92,7 +93,7 @@ func TestHostStorageRetryKeepsServerAndTerminal(t *testing.T) {
 	}); err != nil {
 		t.Error(err)
 	}
-	if pending := h.activity.health().Pending; pending != 0 {
+	if pending := h.activity.Health().Pending; pending != 0 {
 		t.Errorf("retry left %d activity events pending", pending)
 	}
 }

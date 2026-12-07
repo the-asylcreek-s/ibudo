@@ -1,4 +1,4 @@
-package main
+package activity
 
 import (
 	"context"
@@ -13,19 +13,19 @@ import (
 	"ibudo-terminal-server/internal/storage"
 )
 
-func activityFixture(t *testing.T) (*hostActivity, string) {
+func activityFixture(t *testing.T) (*Log, string) {
 	t.Helper()
 	storage, path := storageFixture(t)
-	return newHostActivity(storage, hostapi.Identity{ServerID: "owner", Epoch: "epoch"}), path
+	return New(storage, hostapi.Identity{ServerID: "owner", Epoch: "epoch"}), path
 }
 
-func activityEvent(id, status string) hostActivityEvent {
-	return hostActivityEvent{ID: id, OperationID: id, Category: "git", EventType: "git.operation", Severity: "info", Status: status, Metadata: map[string]any{"operation": "fetch"}}
+func activityEvent(id, status string) Event {
+	return Event{ID: id, OperationID: id, Category: "git", EventType: "git.operation", Severity: "info", Status: status, Metadata: map[string]any{"operation": "fetch"}}
 }
 
-func activityRead(t *testing.T, a *hostActivity, method, payload string) any {
+func activityRead(t *testing.T, a *Log, method, payload string) any {
 	t.Helper()
-	result, code := a.execute(context.Background(), method, json.RawMessage(payload))
+	result, code := a.Execute(context.Background(), method, json.RawMessage(payload))
 	if code != "" {
 		t.Fatal(code)
 	}
@@ -36,10 +36,10 @@ func TestActivityOwnerWriteUpdatesOnceAndProtectsForeignRows(t *testing.T) {
 	a, _ := activityFixture(t)
 	ctx := context.Background()
 	event := activityEvent("operation", "started")
-	if err := a.write(ctx, event); err != nil {
+	if err := a.Write(ctx, event); err != nil {
 		t.Fatal(err)
 	}
-	page := activityRead(t, a, "activity.history", `{"limit":10}`).(hostActivityPage)
+	page := activityRead(t, a, "activity.history", `{"limit":10}`).(Page)
 	started := page.Events[0]
 	if err := a.storage.WithDatabase(ctx, func(db *sql.DB) error {
 		_, err := db.Exec(`UPDATE activity_events SET attention_state='unread' WHERE id='operation'`)
@@ -48,26 +48,26 @@ func TestActivityOwnerWriteUpdatesOnceAndProtectsForeignRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	event.Status = "succeeded"
-	if err := a.write(ctx, event); err != nil {
+	if err := a.Write(ctx, event); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.write(ctx, event); err != nil {
+	if err := a.Write(ctx, event); err != nil {
 		t.Fatal(err)
 	}
 	retry := activityEvent("operation", "started")
-	if err := a.write(ctx, retry); err != nil {
+	if err := a.Write(ctx, retry); err != nil {
 		t.Fatal(err)
 	}
-	page = activityRead(t, a, "activity.history", `{"limit":10}`).(hostActivityPage)
+	page = activityRead(t, a, "activity.history", `{"limit":10}`).(Page)
 	if len(page.Events) != 1 || page.Events[0].Status != "succeeded" || page.Events[0].OccurredAt != started.OccurredAt || page.Events[0].AttentionState != "unread" {
 		t.Fatal(page)
 	}
 	event.Status = "failed"
-	if !errors.Is(a.write(ctx, event), errActivityConflict) {
+	if !errors.Is(a.Write(ctx, event), ErrConflict) {
 		t.Fatal("conflicting completion accepted")
 	}
 	event.OperationID = "other"
-	if !errors.Is(a.write(ctx, event), errActivityConflict) {
+	if !errors.Is(a.Write(ctx, event), ErrConflict) {
 		t.Fatal("conflicting identity accepted")
 	}
 	if err := a.storage.WithDatabase(ctx, func(db *sql.DB) error {
@@ -76,11 +76,11 @@ func TestActivityOwnerWriteUpdatesOnceAndProtectsForeignRows(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if !errors.Is(a.write(ctx, event), errActivityConflict) {
+	if !errors.Is(a.Write(ctx, event), ErrConflict) {
 		t.Fatal("legacy ownership stolen")
 	}
-	if a.health().Failures != 3 {
-		t.Fatal(a.health())
+	if a.Health().Failures != 3 {
+		t.Fatal(a.Health())
 	}
 }
 
@@ -89,21 +89,21 @@ func TestActivityMetadataPrivacyAndReconciliation(t *testing.T) {
 	ctx := context.Background()
 	event := activityEvent("pending", "started")
 	event.Metadata = map[string]any{"operation": "fetch", "argv": "secret", "stderr": "secret", "snippet_body": "secret", "environment": "secret", "code": "has spaces secret", "bytes": 42, "uncertain": true, "producer_kind": "client"}
-	if err := a.write(ctx, event); err != nil {
+	if err := a.Write(ctx, event); err != nil {
 		t.Fatal(err)
 	}
 	finished := activityEvent("finished", "succeeded")
-	if err := a.write(ctx, finished); err != nil {
+	if err := a.Write(ctx, finished); err != nil {
 		t.Fatal(err)
 	}
-	next := newHostActivity(a.storage, hostapi.Identity{ServerID: "owner", Epoch: "new-epoch"})
-	if err := next.storageReady(ctx); err != nil {
+	next := New(a.storage, hostapi.Identity{ServerID: "owner", Epoch: "new-epoch"})
+	if err := next.StorageReady(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := next.storageReady(ctx); err != nil {
+	if err := next.StorageReady(ctx); err != nil {
 		t.Fatal(err)
 	}
-	page := activityRead(t, next, "activity.history", `{"limit":10}`).(hostActivityPage)
+	page := activityRead(t, next, "activity.history", `{"limit":10}`).(Page)
 	data, _ := json.Marshal(page)
 	if strings.Contains(string(data), "secret") {
 		t.Fatal("private value persisted", string(data))
@@ -116,7 +116,7 @@ func TestActivityMetadataPrivacyAndReconciliation(t *testing.T) {
 			t.Fatal(r)
 		}
 	}
-	if err := next.write(ctx, event); !errors.Is(err, errActivityConflict) {
+	if err := next.Write(ctx, event); !errors.Is(err, ErrConflict) {
 		t.Fatal("foreign epoch accepted", err)
 	}
 }
@@ -128,7 +128,7 @@ func TestActivityHistoryFiltersOrderAndExternalUpdates(t *testing.T) {
 	for _, id := range []string{"a", "b", "c"} {
 		event := activityEvent(id, "succeeded")
 		event.OccurredAt = now
-		if err := a.write(ctx, event); err != nil {
+		if err := a.Write(ctx, event); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -138,27 +138,27 @@ func TestActivityHistoryFiltersOrderAndExternalUpdates(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	payload, _ := json.Marshal(map[string]any{"limit": 10, "filter": hostActivityFilter{Category: "git", Severity: "warning", Status: "failed", ActionID: "action", PaneID: "pane", RepoPath: "/repo", HostAlias: "host", Since: activityTimestamp(now), Until: activityTimestamp(now)}})
-	result, code := a.execute(ctx, "activity.history", payload)
+	payload, _ := json.Marshal(map[string]any{"limit": 10, "filter": hostActivityFilter{Category: "git", Severity: "warning", Status: "failed", ActionID: "action", PaneID: "pane", RepoPath: "/repo", HostAlias: "host", Since: Timestamp(now), Until: Timestamp(now)}})
+	result, code := a.Execute(ctx, "activity.history", payload)
 	if code != "" {
 		t.Fatal(code)
 	}
-	page := result.(hostActivityPage)
+	page := result.(Page)
 	if len(page.Events) != 1 || page.Events[0].ID != "b" || len(page.Events[0].Metadata) != 0 {
 		t.Fatal(page)
 	}
-	page = activityRead(t, a, "activity.history", `{"limit":1}`).(hostActivityPage)
+	page = activityRead(t, a, "activity.history", `{"limit":1}`).(Page)
 	if page.Events[0].ID != "c" || !page.HasMore || page.NextOffset != 1 {
 		t.Fatal(page)
 	}
-	page = activityRead(t, a, "activity.history", `{"limit":1,"offset":1}`).(hostActivityPage)
+	page = activityRead(t, a, "activity.history", `{"limit":1,"offset":1}`).(Page)
 	if page.Events[0].ID != "b" || !page.HasMore {
 		t.Fatal(page)
 	}
 	if err := a.storage.WithDatabase(ctx, func(db *sql.DB) error { _, err := db.Exec(`DELETE FROM activity_events WHERE id='c'`); return err }); err != nil {
 		t.Fatal(err)
 	}
-	page = activityRead(t, a, "activity.history", `{"limit":1}`).(hostActivityPage)
+	page = activityRead(t, a, "activity.history", `{"limit":1}`).(Page)
 	if page.Events[0].ID != "b" {
 		t.Fatal("cached stale prefix", page)
 	}
@@ -183,12 +183,12 @@ func TestActivityByteBoundAndRetention(t *testing.T) {
 		}
 		defer tx.Rollback()
 		for i := 0; i < 10002; i++ {
-			_, err = tx.Exec(`INSERT INTO activity_events(id,occurred_at,category,event_type,severity,status,summary,attention_state,metadata) VALUES(?,?,'system','test','info','succeeded','retained','none','{}')`, i, activityTimestamp(time.Now()))
+			_, err = tx.Exec(`INSERT INTO activity_events(id,occurred_at,category,event_type,severity,status,summary,attention_state,metadata) VALUES(?,?,'system','test','info','succeeded','retained','none','{}')`, i, Timestamp(time.Now()))
 			if err != nil {
 				return err
 			}
 		}
-		_, err = tx.Exec(`INSERT INTO activity_events(id,occurred_at,category,event_type,severity,status,summary,attention_state,metadata) VALUES('old',?,'system','test','info','succeeded','old','none','{}')`, activityTimestamp(time.Now().Add(-31*24*time.Hour)))
+		_, err = tx.Exec(`INSERT INTO activity_events(id,occurred_at,category,event_type,severity,status,summary,attention_state,metadata) VALUES('old',?,'system','test','info','succeeded','old','none','{}')`, Timestamp(time.Now().Add(-31*24*time.Hour)))
 		if err != nil {
 			return err
 		}
@@ -196,7 +196,7 @@ func TestActivityByteBoundAndRetention(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.write(ctx, activityEvent("latest", "succeeded")); err != nil {
+	if err := a.Write(ctx, activityEvent("latest", "succeeded")); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.storage.WithDatabase(ctx, func(db *sql.DB) error {
@@ -215,7 +215,7 @@ func TestActivityByteBoundAndRetention(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	page := activityRead(t, a, "activity.history", `{"limit":10000}`).(hostActivityPage)
+	page := activityRead(t, a, "activity.history", `{"limit":10000}`).(Page)
 	data, _ := json.Marshal(page)
 	if len(data) > hostActivityPageBytes || !page.HasMore || len(page.Events) == 0 {
 		t.Fatal(len(data), len(page.Events), page.HasMore)
@@ -226,7 +226,7 @@ func TestActivityByteBoundAndRetention(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, code := a.execute(ctx, "activity.get", json.RawMessage(`{"id":"latest"}`)); code != "activity_record_too_large" {
+	if _, code := a.Execute(ctx, "activity.get", json.RawMessage(`{"id":"latest"}`)); code != "activity_record_too_large" {
 		t.Fatal(code)
 	}
 }
@@ -239,22 +239,22 @@ func TestActivityPendingBootstrapAndBoundedFailureHealth(t *testing.T) {
 	a.storage.SetStartupError(storage.ErrUnavailable)
 	for i := 0; i < hostActivityPendingLimit+2; i++ {
 		event := activityEvent("event/"+time.Unix(int64(i), 0).UTC().Format("150405"), "started")
-		if !errors.Is(a.write(ctx, event), storage.ErrUnavailable) {
+		if !errors.Is(a.Write(ctx, event), storage.ErrUnavailable) {
 			t.Fatal("missing binding accepted")
 		}
 	}
-	health := a.health()
+	health := a.Health()
 	if health.Pending != hostActivityPendingLimit || health.Dropped != 2 || health.LastCode != "storage_unavailable" {
 		t.Fatal(health)
 	}
 	a.storage = store
-	if err := a.storageReady(ctx); err != nil {
+	if err := a.StorageReady(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if a.health().Pending != 0 {
-		t.Fatal(a.health())
+	if a.Health().Pending != 0 {
+		t.Fatal(a.Health())
 	}
-	page := activityRead(t, a, "activity.history", `{"limit":1000}`).(hostActivityPage)
+	page := activityRead(t, a, "activity.history", `{"limit":1000}`).(Page)
 	if len(page.Events) != hostActivityPendingLimit {
 		t.Fatal(len(page.Events))
 	}
@@ -268,24 +268,24 @@ func TestActivityBootstrapCompletionRetriesPreserveOneOutcome(t *testing.T) {
 	ctx := context.Background()
 	started := activityEvent("operation", "started")
 	started.OccurredAt = time.Now().Add(-time.Minute)
-	if !errors.Is(a.write(ctx, started), storage.ErrUnavailable) {
+	if !errors.Is(a.Write(ctx, started), storage.ErrUnavailable) {
 		t.Fatal("expected pending start")
 	}
 	final := activityEvent("operation", "succeeded")
-	for _, event := range []hostActivityEvent{final, final, started} {
-		if !errors.Is(a.write(ctx, event), storage.ErrUnavailable) {
+	for _, event := range []Event{final, final, started} {
+		if !errors.Is(a.Write(ctx, event), storage.ErrUnavailable) {
 			t.Fatal("expected pending retry")
 		}
 	}
-	if health := a.health(); health.Pending != 1 || health.Failures != 4 {
+	if health := a.Health(); health.Pending != 1 || health.Failures != 4 {
 		t.Fatal(health)
 	}
 	a.storage = store
-	if err := a.storageReady(ctx); err != nil {
+	if err := a.StorageReady(ctx); err != nil {
 		t.Fatal(err)
 	}
-	page := activityRead(t, a, "activity.history", `{"limit":10}`).(hostActivityPage)
-	if len(page.Events) != 1 || page.Events[0].Status != "succeeded" || page.Events[0].OccurredAt != activityTimestamp(started.OccurredAt) {
+	page := activityRead(t, a, "activity.history", `{"limit":10}`).(Page)
+	if len(page.Events) != 1 || page.Events[0].Status != "succeeded" || page.Events[0].OccurredAt != Timestamp(started.OccurredAt) {
 		t.Fatal(page)
 	}
 }
@@ -298,24 +298,24 @@ func TestActivityBoundCompletionFlushesPendingStartBeforeStorageReady(t *testing
 	ctx := context.Background()
 	started := activityEvent("operation", "started")
 	started.OccurredAt = time.Now().Add(-time.Minute)
-	if !errors.Is(a.write(ctx, started), storage.ErrUnavailable) {
+	if !errors.Is(a.Write(ctx, started), storage.ErrUnavailable) {
 		t.Fatal("expected pending start")
 	}
 	// Binding is visible before its storageReady callback acquires the writer.
 	a.storage = store
 	final := activityEvent("operation", "succeeded")
-	if err := a.write(ctx, final); err != nil {
+	if err := a.Write(ctx, final); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.storageReady(ctx); err != nil {
+	if err := a.StorageReady(ctx); err != nil {
 		t.Fatal(err)
 	}
-	page := activityRead(t, a, "activity.history", `{"limit":10}`).(hostActivityPage)
-	if len(page.Events) != 1 || page.Events[0].Status != "succeeded" || page.Events[0].OccurredAt != activityTimestamp(started.OccurredAt) {
+	page := activityRead(t, a, "activity.history", `{"limit":10}`).(Page)
+	if len(page.Events) != 1 || page.Events[0].Status != "succeeded" || page.Events[0].OccurredAt != Timestamp(started.OccurredAt) {
 		t.Fatal(page)
 	}
-	if a.health().Pending != 0 {
-		t.Fatal(a.health())
+	if a.Health().Pending != 0 {
+		t.Fatal(a.Health())
 	}
 }
 
@@ -329,7 +329,7 @@ func TestActivityReconciliationLeavesIncompleteOrInconsistentAttributionUntouche
 		"missing_owner":       `{"producer_kind":"server","epoch":"epoch","producer_instance":"epoch"}`,
 	}
 	for id, metadata := range fixtures {
-		if err := a.write(ctx, activityEvent(id, "started")); err != nil {
+		if err := a.Write(ctx, activityEvent(id, "started")); err != nil {
 			t.Fatal(err)
 		}
 		if err := a.storage.WithDatabase(ctx, func(db *sql.DB) error {
@@ -339,11 +339,11 @@ func TestActivityReconciliationLeavesIncompleteOrInconsistentAttributionUntouche
 			t.Fatal(err)
 		}
 	}
-	next := newHostActivity(a.storage, hostapi.Identity{ServerID: "owner", Epoch: "next"})
-	if err := next.storageReady(ctx); err != nil {
+	next := New(a.storage, hostapi.Identity{ServerID: "owner", Epoch: "next"})
+	if err := next.StorageReady(ctx); err != nil {
 		t.Fatal(err)
 	}
-	page := activityRead(t, next, "activity.history", `{"limit":10}`).(hostActivityPage)
+	page := activityRead(t, next, "activity.history", `{"limit":10}`).(Page)
 	if len(page.Events) != len(fixtures) {
 		t.Fatal(page)
 	}
@@ -361,4 +361,13 @@ func TestActivityReconciliationLeavesIncompleteOrInconsistentAttributionUntouche
 			t.Fatal("legacy attribution changed", string(actual), string(original))
 		}
 	}
+}
+
+func storageFixture(t *testing.T) (*storage.Store, string) {
+	t.Helper()
+	s := storage.New(t.TempDir(), false)
+	if s.StartupFailure() != nil {
+		t.Fatal(s.StartupFailure())
+	}
+	return s, s.Path()
 }

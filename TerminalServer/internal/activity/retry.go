@@ -1,4 +1,4 @@
-package main
+package activity
 
 import (
 	"context"
@@ -19,11 +19,11 @@ func activityWriteRecoverable(err error) bool {
 
 // Call with a.mu held. Retries only persist sanitized evidence, never operations.
 // After the bounded burst, evidence stays pending for the next write or successful storage startup.
-func (a *hostActivity) scheduleRetry() {
+func (a *Log) scheduleRetry() {
 	if len(a.pending) == 0 || a.retryTimer != nil || a.retryAttempt >= hostActivityRetryLimit {
 		return
 	}
-	base := a.retryBaseDelay
+	base := a.RetryBaseDelay
 	if base <= 0 {
 		base = 250 * time.Millisecond
 	}

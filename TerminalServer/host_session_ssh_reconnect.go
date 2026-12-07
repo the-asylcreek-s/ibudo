@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"ibudo-terminal-server/internal/activity"
 	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/sshprofile"
 )
@@ -88,7 +89,7 @@ func sshReconnect(ctx context.Context, h *hostServices, tx *sql.Tx, arguments js
 	if err := recordSSHLaunchAttempt(ctx, tx, profile.ID, now); err != nil {
 		return nil, err
 	}
-	pane.Payload, pane.UpdatedAt = payload, activityTimestamp(now)
+	pane.Payload, pane.UpdatedAt = payload, activity.Timestamp(now)
 	if _, err := tx.ExecContext(ctx, "UPDATE session_pane_tabs SET payload = ?, updated_at = ? WHERE id = ?",
 		pane.Payload, pane.UpdatedAt, pane.ID); err != nil {
 		return nil, err

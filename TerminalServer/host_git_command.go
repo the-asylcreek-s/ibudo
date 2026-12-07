@@ -8,11 +8,13 @@ import (
 	"ibudo-remote/gitrepository"
 	"os"
 	"time"
+
+	"ibudo-terminal-server/internal/activity"
 )
 
 type hostGitJob struct {
 	id                   string
-	activity             *hostActivityEvent
+	activity             *activity.Event
 	started              time.Time
 	done                 chan struct{}
 	acknowledged         bool
@@ -99,15 +101,15 @@ func (g *hostGit) startLocked(r hostGitRequest) (any, string) {
 		if operationID == "" {
 			operationID = r.ID
 		}
-		event := ownerEvent(ownerEventID("git", g.activityScope, r.Owner, r.ID), operationID, "git", "git.operation", "started", map[string]any{"operation": gitActivityOperation(request), "transport": "local"})
+		event := activity.OwnerEvent(activity.OwnerEventID("git", g.activityScope, r.Owner, r.ID), operationID, "git", "git.operation", "started", map[string]any{"operation": activity.GitOperation(request), "transport": "local"})
 		if g.activityScope != "" {
 			event.Metadata["transport"] = "ssh"
 		}
 		event.Context = g.activityContext
-		event.Context.RepoPath = activityText(request.Root)
-		event.Context.ScopeType = activityText("repo")
-		event.Context.ScopeID = activityText(request.Root)
-		event.Context.CWD = activityText(request.CWD)
+		event.Context.RepoPath = activity.Text(request.Root)
+		event.Context.ScopeType = activity.Text("repo")
+		event.Context.ScopeID = activity.Text(request.Root)
+		event.Context.CWD = activity.Text(request.CWD)
 		job.activity, job.started = &event, time.Now()
 		g.recordOwnerEvent(event)
 	}

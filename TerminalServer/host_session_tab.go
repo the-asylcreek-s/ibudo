@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"ibudo-terminal-server/internal/activity"
 )
 
 // Rename and reorder commands for workspace tabs and workspaces. Each writes
@@ -71,7 +73,7 @@ func writeTabTitle(ctx context.Context, tx *sql.Tx, tab sessionWorkspaceTab, tit
 	if payload == tab.Payload {
 		return nil, nil
 	}
-	tab.Payload, tab.UpdatedAt = payload, activityTimestamp(now)
+	tab.Payload, tab.UpdatedAt = payload, activity.Timestamp(now)
 	if _, err := tx.ExecContext(ctx, "UPDATE session_workspace_tabs SET payload = ?, updated_at = ? WHERE id = ?",
 		tab.Payload, tab.UpdatedAt, tab.ID); err != nil {
 		return nil, err
@@ -113,7 +115,7 @@ func tabReorder(ctx context.Context, _ *hostServices, tx *sql.Tx, arguments json
 	}
 
 	effect := &sessionEffect{}
-	stamp := activityTimestamp(now)
+	stamp := activity.Timestamp(now)
 	for position, tab := range reordered {
 		if tab.Position != nil && *tab.Position == position {
 			continue
@@ -151,7 +153,7 @@ func workspaceRename(ctx context.Context, _ *hostServices, tx *sql.Tx, arguments
 	if payload == workspace.Payload {
 		return nil, nil
 	}
-	workspace.Payload, workspace.UpdatedAt = payload, activityTimestamp(now)
+	workspace.Payload, workspace.UpdatedAt = payload, activity.Timestamp(now)
 	if _, err := tx.ExecContext(ctx, "UPDATE session_workspaces SET payload = ?, updated_at = ? WHERE id = ?",
 		workspace.Payload, workspace.UpdatedAt, workspace.ID); err != nil {
 		return nil, err

@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+
+	"ibudo-terminal-server/internal/activity"
 )
 
 // workspace.delete removes the workspace with every tab, pane and layout row.
@@ -112,7 +114,7 @@ func repairWindowWorkspaceSelection(ctx context.Context, tx *sql.Tx, deleted ses
 			return err
 		}
 	}
-	window.UpdatedAt = activityTimestamp(now)
+	window.UpdatedAt = activity.Timestamp(now)
 	if _, err := tx.ExecContext(ctx, "UPDATE session_windows SET selected_workspace_id = ?, payload = ?, updated_at = ? WHERE id = ?",
 		window.SelectedWorkspaceID, window.Payload, window.UpdatedAt, window.ID); err != nil {
 		return err

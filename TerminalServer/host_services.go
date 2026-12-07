@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"ibudo-terminal-server/internal/activity"
 	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/ports"
 	"ibudo-terminal-server/internal/storage"
@@ -39,7 +40,7 @@ type hostServices struct {
 	sessionLog         sessionBatchLog
 	sessionReceipts    sessionReceipts // Guarded by sessionMu.
 	sessionResets      uint64
-	activity           *hostActivity
+	activity           *activity.Log
 	trace              *hostTrace
 	mu                 sync.Mutex
 	revision           uint64
@@ -60,12 +61,12 @@ func newHostServices(dir, epoch string, macStorage ...bool) (*hostServices, erro
 	h := &hostServices{identity: hostapi.Identity{ServerID: id, Epoch: epoch}, changed: make(chan struct{}), sshRowWake: make(chan struct{}, 1), git: newHostGit(), sshExchanges: newSSHExchanges(), snippets: newHostExchanges(), sessions: newHostExchanges(), storage: storage.New(dir, len(macStorage) > 0 && macStorage[0])}
 	h.deviceKind = hostDeviceKind()
 	h.terminalPolicyPath = filepath.Join(dir, "terminal-policy.json")
-	h.activity = newHostActivity(h.storage, h.identity)
-	h.activity.notificationCommitted = func() { h.invalidate(hostapi.DomainActivity) }
+	h.activity = activity.New(h.storage, h.identity)
+	h.activity.NotificationCommitted = func() { h.invalidate(hostapi.DomainActivity) }
 	h.trace = newHostTrace(dir, h.identity)
 	h.git.recordOwnerEvent = h.recordOwnerEvent
 	if h.storage.StartupFailure() == nil {
-		if err := h.activity.storageReady(context.Background()); err != nil {
+		if err := h.activity.StorageReady(context.Background()); err != nil {
 			h.storage.SetStartupError(storage.ErrUnavailable)
 		}
 	}
@@ -329,13 +330,13 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 		if !directOwnerGUI(ctx) {
 			return fail("local_owner_required", "Activity writes require the direct owning GUI.")
 		}
-		if code := h.activity.executeOwnerWrite(ctx, req.Method, req.Payload); code != "" {
+		if code := h.activity.ExecuteOwnerWrite(ctx, req.Method, req.Payload); code != "" {
 			return fail(code, "Activity service: "+code)
 		}
 		response.Revision = h.invalidate(hostapi.DomainActivity)
 		result = struct{}{}
 	case "activity.acknowledge_terminal_notifications":
-		changed, code := h.activity.acknowledgeTerminalNotifications(ctx, req.Payload)
+		changed, code := h.activity.AcknowledgeTerminalNotifications(ctx, req.Payload)
 		if code != "" {
 			return fail(code, "Terminal notification acknowledgement: "+code)
 		}
@@ -345,15 +346,15 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 		result = struct{}{}
 	case "activity.history", "activity.get", "activity.health":
 		var code string
-		result, code = h.activity.execute(ctx, req.Method, req.Payload)
+		result, code = h.activity.Execute(ctx, req.Method, req.Payload)
 		if code != "" {
 			return fail(code, "Activity service: "+code)
 		}
 		if req.Method == "activity.health" {
 			result = struct {
-				hostActivityHealth
+				activity.Health
 				TraceFailures uint64 `json:"traceFailures"`
-			}{h.activity.health(), h.trace.failureCount()}
+			}{h.activity.Health(), h.trace.failureCount()}
 		}
 	case "ports.scan":
 		result = ports.Scan(ctx)

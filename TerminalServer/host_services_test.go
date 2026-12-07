@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"ibudo-terminal-server/internal/activity"
 	"ibudo-terminal-server/internal/hostapi"
 )
 
@@ -157,7 +158,7 @@ func TestHostWaitFiltersUnrelatedWrites(t *testing.T) {
 	owner := context.WithValue(context.Background(), hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: true})
 	for i, write := range []struct{ method, payload string }{
 		{"ssh.profiles.create", `{"draft":{"displayName":"Test","address":"example.invalid","identityFilePaths":[],"tags":[],"setEnv":[]}}`},
-		{"activity.append", `{"id":"gui-event","producerInstance":"test-gui","occurredAt":"` + activityTimestamp(time.Now()) + `","category":"github","eventType":"github.operation","severity":"info","status":"started","summary":"Starting","attentionState":"unread"}`},
+		{"activity.append", `{"id":"gui-event","producerInstance":"test-gui","occurredAt":"` + activity.Timestamp(time.Now()) + `","category":"github","eventType":"github.operation","severity":"info","status":"started","summary":"Starting","attentionState":"unread"}`},
 		{"snippets.create", `{"id":"snippet","title":"Test","body":"test"}`},
 	} {
 		r := h.execute(owner, hostapi.Request{

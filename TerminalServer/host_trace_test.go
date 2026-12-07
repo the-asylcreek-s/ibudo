@@ -7,13 +7,14 @@ import (
 	"testing"
 	"time"
 
+	"ibudo-terminal-server/internal/activity"
 	"ibudo-terminal-server/internal/hostapi"
 )
 
 func TestHostTraceBoundsPrivacyAndIndependentHealth(t *testing.T) {
 	trace := newHostTrace(t.TempDir(), hostapi.Identity{ServerID: "owner", Epoch: "epoch"})
 	trace.serviceFailure(hostapi.Request{Method: "PRIVATE_METHOD", ID: "PRIVATE_REQUEST"}, "PRIVATE_ERROR", time.Second)
-	trace.ownerEvent(hostActivityEvent{ID: "event", OperationID: "operation", Category: "git", EventType: "git.command", Severity: "info", Status: "succeeded", Metadata: map[string]any{"stdout": "PRIVATE_OUTPUT", "environment": "PRIVATE_ENV", "bytes": 32}}, false)
+	trace.ownerEvent(activity.Event{ID: "event", OperationID: "operation", Category: "git", EventType: "git.command", Severity: "info", Status: "succeeded", Metadata: map[string]any{"stdout": "PRIVATE_OUTPUT", "environment": "PRIVATE_ENV", "bytes": 32}}, false)
 	data, err := os.ReadFile(trace.path)
 	if err != nil || strings.Contains(string(data), "PRIVATE") {
 		t.Fatalf("unsafe trace or read failure: %v", err)

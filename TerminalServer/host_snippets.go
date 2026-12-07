@@ -12,6 +12,7 @@ import (
 
 	"github.com/mattn/go-sqlite3"
 
+	"ibudo-terminal-server/internal/activity"
 	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/storage"
 )
@@ -90,18 +91,18 @@ func (h *hostServices) writeSnippetOperation(ctx context.Context, method string,
 				operationID = operationIDs[0]
 			}
 			if operationID == "" {
-				operationID = ownerEventID("snippet", h.identity.Epoch, time.Now().UTC().Format(time.RFC3339Nano))
+				operationID = activity.OwnerEventID("snippet", h.identity.Epoch, time.Now().UTC().Format(time.RFC3339Nano))
 			}
 			status := "succeeded"
 			if codeResult != "" || missing {
 				status = "failed"
 			}
-			event := ownerEvent(ownerEventID("snippet", operationID), operationID, "system", "snippet."+method, status, map[string]any{"operation": method, "display_name": request.Title})
+			event := activity.OwnerEvent(activity.OwnerEventID("snippet", operationID), operationID, "system", "snippet."+method, status, map[string]any{"operation": method, "display_name": request.Title})
 			event.DiagnosticCode = codeResult
 			if missing {
 				event.DiagnosticCode = "snippet_missing"
 			}
-			event.Context = hostActivityContext{ScopeType: activityText("action"), ScopeID: activityText(ownerEventID("snippet", request.ID))}
+			event.Context = activity.Context{ScopeType: activity.Text("action"), ScopeID: activity.Text(activity.OwnerEventID("snippet", request.ID))}
 			h.recordOwnerEvent(event)
 		}()
 	}

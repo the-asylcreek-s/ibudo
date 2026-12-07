@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"ibudo-terminal-server/internal/activity"
 	"ibudo-terminal-server/internal/storage"
 )
 
@@ -436,7 +437,7 @@ func writePanePayload(ctx context.Context, tx *sql.Tx, pane sessionPaneTab, payl
 	if payload == pane.Payload {
 		return nil, nil
 	}
-	pane.Payload, pane.UpdatedAt = payload, activityTimestamp(now)
+	pane.Payload, pane.UpdatedAt = payload, activity.Timestamp(now)
 	if _, err := tx.ExecContext(ctx, "UPDATE session_pane_tabs SET payload = ?, updated_at = ? WHERE id = ?",
 		pane.Payload, pane.UpdatedAt, pane.ID); err != nil {
 		return nil, err

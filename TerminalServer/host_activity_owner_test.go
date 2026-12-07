@@ -8,13 +8,14 @@ import (
 	"testing"
 	"time"
 
+	"ibudo-terminal-server/internal/activity"
 	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/storage"
 )
 
 func TestActivityOwnerRPC(t *testing.T) {
-	a, _ := activityFixture(t)
-	h := &hostServices{identity: a.identity, activity: a, storage: a.storage, changed: make(chan struct{})}
+	a, store, identity := activityFixture(t)
+	h := &hostServices{identity: identity, activity: a, storage: store, changed: make(chan struct{})}
 	peer := context.Background()
 	owner := context.WithValue(peer, hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: true})
 	call := func(ctx context.Context, method, payload string) hostapi.Response {
@@ -30,7 +31,7 @@ func TestActivityOwnerRPC(t *testing.T) {
 			t.Fatalf("code = %q, want %q", got, code)
 		}
 	}
-	now := activityTimestamp(time.Now())
+	now := activity.Timestamp(time.Now())
 	appendEvent := `{"id":"gui-event","producerInstance":"test-gui","occurredAt":"` + now + `","category":"github","eventType":"github.operation","severity":"info","status":"started","summary":"Starting","message":"Original message","attentionState":"unread","context":{"repoPath":"/repo"},"metadata":{"display_name":"Repository","producer_kind":"server"},"traceID":"trace"}`
 	reclassify := `{"id":"gui-event","expectedCategory":"github","eventType":"github.operation_failed","severity":"error","status":"failed","summary":"Failed","diagnosticCode":"example","metadata":{"retryable":true}}`
 
@@ -62,7 +63,7 @@ func TestActivityOwnerRPC(t *testing.T) {
 		}
 		read := call(peer, "activity.get", `{"id":"gui-event"}`)
 		expect(t, read, "")
-		var reply struct{ Event hostActivityRecord }
+		var reply struct{ Event activity.Record }
 		if err := json.Unmarshal(read.Result, &reply); err != nil {
 			t.Fatal(err)
 		}
@@ -72,26 +73,26 @@ func TestActivityOwnerRPC(t *testing.T) {
 		}
 	})
 	t.Run("cannot reclassify server event", func(t *testing.T) {
-		if err := a.write(owner, activityEvent("server-event", "started")); err != nil {
+		if err := a.Write(owner, activityEvent("server-event", "started")); err != nil {
 			t.Fatal(err)
 		}
 		payload := strings.NewReplacer("gui-event", "server-event", "github", "git").Replace(reclassify)
 		expect(t, call(owner, "activity.reclassify", payload), "activity_foreign_producer")
 	})
 	t.Run("retention", func(t *testing.T) {
-		err := a.storage.WithDatabase(owner, func(db *sql.DB) error {
+		err := store.WithDatabase(owner, func(db *sql.DB) error {
 			_, err := db.Exec(`
 				WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<10000)
 				INSERT INTO activity_events(id,occurred_at,category,event_type,severity,status,summary,attention_state,metadata)
 				SELECT printf('fixture-%05d',x),?,'system','fixture','info','succeeded','Fixture','none','{}' FROM n
 				UNION ALL SELECT 'expired',?,'system','fixture','info','succeeded','Fixture','none','{}'
-			`, activityTimestamp(time.Now().Add(-time.Hour)), activityTimestamp(time.Now().Add(-31*24*time.Hour)))
+			`, activity.Timestamp(time.Now().Add(-time.Hour)), activity.Timestamp(time.Now().Add(-31*24*time.Hour)))
 			return err
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		expect(t, call(owner, "activity.append", strings.NewReplacer("gui-event", "newest", now, activityTimestamp(time.Now().Add(time.Second))).Replace(appendEvent)), "")
+		expect(t, call(owner, "activity.append", strings.NewReplacer("gui-event", "newest", now, activity.Timestamp(time.Now().Add(time.Second))).Replace(appendEvent)), "")
 		for _, id := range []string{"fixture-00001", "expired"} {
 			reply := call(peer, "activity.get", `{"id":"`+id+`"}`)
 			if string(reply.Result) != `{"event":null}` {
@@ -106,17 +107,17 @@ func TestActivityOwnerRPC(t *testing.T) {
 }
 
 func TestStorageStatusRPC(t *testing.T) {
-	a, _ := activityFixture(t)
-	h := &hostServices{identity: a.identity, storage: a.storage, changed: make(chan struct{})}
+	a, store, identity := activityFixture(t)
+	h := &hostServices{identity: identity, storage: store, changed: make(chan struct{})}
 	peer := context.Background()
 	owner := context.WithValue(peer, hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: true})
 	call := func(ctx context.Context, payload string) hostapi.Response {
 		return h.execute(ctx, hostapi.Request{Version: hostapi.Version, ID: "status-test", Identity: &h.identity, Method: "storage.status", Payload: json.RawMessage(payload)})
 	}
-	if err := a.write(owner, activityEvent("fixture", "failed")); err != nil {
+	if err := a.Write(owner, activityEvent("fixture", "failed")); err != nil {
 		t.Fatal(err)
 	}
-	err := a.storage.WithDatabase(owner, func(db *sql.DB) error {
+	err := store.WithDatabase(owner, func(db *sql.DB) error {
 		_, err := db.Exec("CREATE TABLE private_table(value TEXT)")
 		return err
 	})

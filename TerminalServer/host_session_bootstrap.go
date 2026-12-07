@@ -8,6 +8,7 @@ import (
 	"os"
 	"time"
 
+	"ibudo-terminal-server/internal/activity"
 	"ibudo-terminal-server/internal/layout"
 )
 
@@ -48,7 +49,7 @@ func sessionBootstrap(ctx context.Context, _ *hostServices, tx *sql.Tx, argument
 		return nil, sessionRefusal("internal_error")
 	}
 	window := sessionWindow{ID: windowID, SelectedWorkspaceID: workspaceID,
-		sessionRow: sessionRow{Payload: string(payload), UpdatedAt: activityTimestamp(now)}}
+		sessionRow: sessionRow{Payload: string(payload), UpdatedAt: activity.Timestamp(now)}}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO session_windows (id, selected_workspace_id, payload, updated_at) VALUES (?, ?, ?, ?)",
 		window.ID, window.SelectedWorkspaceID, window.Payload, window.UpdatedAt); err != nil {
 		return nil, err

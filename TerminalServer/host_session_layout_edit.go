@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"ibudo-terminal-server/internal/activity"
 	"ibudo-terminal-server/internal/layout"
 )
 
@@ -173,7 +174,7 @@ func layoutEditRefusal(err error) error {
 
 // writePanePositions renumbers the panes to the given order and records the rows that changed.
 func writePanePositions(ctx context.Context, tx *sql.Tx, effect *sessionEffect, panes []sessionPaneTab, order []string, now time.Time) error {
-	stamp := activityTimestamp(now)
+	stamp := activity.Timestamp(now)
 	for position, id := range order {
 		pane := panes[slices.IndexFunc(panes, func(p sessionPaneTab) bool { return p.ID == id })]
 		if pane.Position != nil && *pane.Position == position {

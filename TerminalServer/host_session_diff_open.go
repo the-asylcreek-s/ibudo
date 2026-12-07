@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"ibudo-terminal-server/internal/activity"
 )
 
 // diff.open shows a repository state in a Diff pane in the sender's slot, or
@@ -333,7 +335,7 @@ func activateDiffPane(ctx context.Context, tx *sql.Tx, effect *sessionEffect, pa
 	if err != nil {
 		return sessionRefusal("internal_error")
 	}
-	pane.Payload, pane.UpdatedAt = string(encoded), activityTimestamp(now)
+	pane.Payload, pane.UpdatedAt = string(encoded), activity.Timestamp(now)
 	if _, err := tx.ExecContext(ctx, "UPDATE session_pane_tabs SET payload = ?, updated_at = ? WHERE id = ?",
 		pane.Payload, pane.UpdatedAt, pane.ID); err != nil {
 		return err

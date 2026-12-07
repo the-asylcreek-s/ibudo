@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"ibudo-remote/terminalnotification"
+
+	"ibudo-terminal-server/internal/activity"
 )
 
 func awaitTmuxNotification(t *testing.T, description string, ready func() bool) {
@@ -22,10 +24,10 @@ func awaitTmuxNotification(t *testing.T, description string, ready func() bool) 
 	t.Fatalf("timed out waiting for %s", description)
 }
 
-func notificationTmuxRows(t *testing.T, s *server) []hostActivityRecord {
+func notificationTmuxRows(t *testing.T, s *server) []activity.Record {
 	t.Helper()
 	return activityRead(t, s.host.activity, "activity.history",
-		`{"limit":10,"filter":{"eventType":"terminal.notification"}}`).(hostActivityPage).Events
+		`{"limit":10,"filter":{"eventType":"terminal.notification"}}`).(activity.Page).Events
 }
 
 func attachNotificationTmux(t *testing.T, s *server, home, socket, binary, id, session string, run func(...string) string) string {

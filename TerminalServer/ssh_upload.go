@@ -10,6 +10,7 @@ import (
 
 	"ibudo-remote/sshclient"
 
+	"ibudo-terminal-server/internal/activity"
 	"ibudo-terminal-server/internal/hostapi"
 )
 
@@ -22,8 +23,8 @@ type sshUploadStatus struct {
 	Error        string                 `json:"error,omitempty"`
 }
 type sshUploadJob struct {
-	recordOwnerEvent                 func(hostActivityEvent)
-	activity                         *hostActivityEvent
+	recordOwnerEvent                 func(activity.Event)
+	activity                         *activity.Event
 	activityStarted                  time.Time
 	activityFinal, activityCancelled bool
 	copy                             bool
@@ -118,9 +119,9 @@ func (h *hostServices) beginSSHUpload(payload json.RawMessage, copySources ...st
 		c.uploads = map[string]*sshUploadJob{}
 	}
 	c.uploads[id] = j
-	event := ownerEvent(ownerEventID("transfer", request.ConnectionID, request.Generation, id), id, "ssh", "ssh.transfer", "started", map[string]any{"operation": "transfer", "transport": "ssh"})
+	event := activity.OwnerEvent(activity.OwnerEventID("transfer", request.ConnectionID, request.Generation, id), id, "ssh", "ssh.transfer", "started", map[string]any{"operation": "transfer", "transport": "ssh"})
 	event.Context = sshActivityContext(c)
-	event.Context.CWD = activityText(request.Destination)
+	event.Context.CWD = activity.Text(request.Destination)
 	event.Metadata["display_name"] = request.Basename
 	event.Metadata["destination_name"] = request.Destination
 	if len(copySources) == 1 {

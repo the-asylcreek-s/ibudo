@@ -1,4 +1,4 @@
-package main
+package activity
 
 import (
 	"context"
@@ -23,7 +23,7 @@ var (
 )
 
 type hostActivityAppend struct {
-	hostActivityRecord
+	Record
 	ProducerInstance string `json:"producerInstance"`
 }
 
@@ -41,7 +41,7 @@ type hostActivityReclassification struct {
 	DurationMS       *int64         `json:"durationMS"`
 }
 
-func (a *hostActivity) executeOwnerWrite(ctx context.Context, method string, payload json.RawMessage) string {
+func (a *Log) ExecuteOwnerWrite(ctx context.Context, method string, payload json.RawMessage) string {
 	if len(payload) > hostActivityWriteBytes {
 		return "activity_record_too_large"
 	}
@@ -74,15 +74,15 @@ func (a *hostActivity) executeOwnerWrite(ctx context.Context, method string, pay
 		return tx.Commit()
 	})
 	switch {
-	case errors.Is(err, errActivityConflict), errors.Is(err, errActivityMissing), errors.Is(err, errActivityCategory), errors.Is(err, errActivityProducer):
+	case errors.Is(err, ErrConflict), errors.Is(err, errActivityMissing), errors.Is(err, errActivityCategory), errors.Is(err, errActivityProducer):
 		return err.Error()
 	default:
-		return activityErrorCode(err)
+		return errorCode(err)
 	}
 }
 
 func validOwnerActivityAppend(req hostActivityAppend) bool {
-	r, c := req.hostActivityRecord, req.Context
+	r, c := req.Record, req.Context
 	if !validOwnerActivityFields(r.ID, r.Category, r.EventType, r.Severity, r.Status, r.Summary, r.DiagnosticCode, r.Message, r.Recovery, r.DurationMS, r.Metadata) ||
 		!activityCode.MatchString(req.ProducerInstance) ||
 		!activityValueIn(r.AttentionState, "none", "unread", "stale", "cleared") {
@@ -149,7 +149,7 @@ func activityValueIn(value string, allowed ...string) bool {
 }
 
 func insertOwnerActivity(ctx context.Context, tx *sql.Tx, req hostActivityAppend) error {
-	r, c := req.hostActivityRecord, req.Context
+	r, c := req.Record, req.Context
 	occurredAt, _ := time.Parse(time.RFC3339Nano, r.OccurredAt)
 	metadata := ownerActivityMetadata(r.Metadata, map[string]any{
 		"producer_kind": "client", "producer_instance": req.ProducerInstance,
@@ -159,13 +159,13 @@ func insertOwnerActivity(ctx context.Context, tx *sql.Tx, req hostActivityAppend
 		return err
 	}
 	_, err = tx.ExecContext(ctx, "INSERT INTO activity_events("+hostActivityColumns+") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-		r.ID, activityTimestamp(occurredAt), r.Category, r.EventType, r.Severity, r.Status, r.Summary, r.Message, r.ActionID, r.DiagnosticCode, r.Recovery, r.DurationMS, r.AttentionState,
+		r.ID, Timestamp(occurredAt), r.Category, r.EventType, r.Severity, r.Status, r.Summary, r.Message, r.ActionID, r.DiagnosticCode, r.Recovery, r.DurationMS, r.AttentionState,
 		c.WorkspaceID, c.WorkspaceTabID, c.PaneID, c.PaneIndexAtCreation, c.PaneKind, c.PaneTitle, c.CWD, c.RepoPath, c.HostAlias, c.RemoteContext, c.ScopeType, c.ScopeID,
 		string(raw), r.TraceID, r.SpanID)
 	if err != nil {
 		var sqliteErr sqlite3.Error
 		if errors.As(err, &sqliteErr) && (sqliteErr.ExtendedCode == sqlite3.ErrConstraintPrimaryKey || sqliteErr.ExtendedCode == sqlite3.ErrConstraintUnique) {
-			return errActivityConflict
+			return ErrConflict
 		}
 		return err
 	}

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"ibudo-terminal-server/internal/activity"
 	"ibudo-terminal-server/internal/hostapi"
 )
 
@@ -90,8 +91,8 @@ func (t *hostTrace) failureCount() uint64 {
 	return t.failures
 }
 
-func (t *hostTrace) ownerEvent(event hostActivityEvent, recordingFailed bool) {
-	event, err := sanitizeHostActivityEvent(event)
+func (t *hostTrace) ownerEvent(event activity.Event, recordingFailed bool) {
+	event, err := activity.Sanitize(event)
 	if err != nil {
 		t.append(hostTraceRecord{Name: "activity.record_failed", Status: "failed", Code: "invalid_event"})
 		return

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"ibudo-terminal-server/internal/activity"
 )
 
 // A browser pane's shared row holds the pane and its profile, plus the page it
@@ -129,7 +131,7 @@ func browserSetURL(ctx context.Context, _ *hostServices, tx *sql.Tx, arguments j
 	if !changed {
 		return nil, nil
 	}
-	pane.Payload, pane.UpdatedAt = payload, activityTimestamp(now)
+	pane.Payload, pane.UpdatedAt = payload, activity.Timestamp(now)
 	if _, err := tx.ExecContext(ctx, "UPDATE session_pane_tabs SET payload = ?, updated_at = ? WHERE id = ?",
 		pane.Payload, pane.UpdatedAt, pane.ID); err != nil {
 		return nil, err

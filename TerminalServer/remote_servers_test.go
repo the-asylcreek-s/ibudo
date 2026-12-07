@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"ibudo-terminal-server/internal/activity"
 	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/sshprofile"
 )
@@ -730,15 +731,15 @@ func TestRemoteServersTurnOffAfterReconnectBudget(t *testing.T) {
 		connectCalls.Add(1)
 		return nil, remoteServerFailure{"connection_lost", "connect"}
 	}
-	events := make(chan hostActivityEvent, 1)
+	events := make(chan activity.Event, 1)
 	registry := newRemoteServers(dir, "local", func() uint64 { return 0 },
-		func(event hostActivityEvent) { events <- event },
+		func(event activity.Event) { events <- event },
 		func(_ context.Context, id string) (sshprofile.Profile, string) {
 			return sshprofile.Profile{ID: id, DisplayName: "Mini", Address: "mini.test"}, ""
 		}, connect)
 	t.Cleanup(registry.close)
 
-	var event hostActivityEvent
+	var event activity.Event
 	select {
 	case event = <-events:
 	case <-time.After(5 * time.Second):

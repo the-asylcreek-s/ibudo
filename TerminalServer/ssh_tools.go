@@ -9,6 +9,7 @@ import (
 
 	"ibudo-remote/sshclient"
 
+	"ibudo-terminal-server/internal/activity"
 	"ibudo-terminal-server/internal/hostapi"
 )
 
@@ -126,7 +127,7 @@ func (b *sshToolBridge) accept(s *server, c *sshConnection, h *sshHelperSession,
 		if err != nil || event.Address != b.address || !b.tmuxCovered.Load() {
 			return errors.New("invalid_tool_message")
 		}
-		id := ownerEventID("notification", t.id, event.OccurrenceID)
+		id := activity.OwnerEventID("notification", t.id, event.OccurrenceID)
 		s.recordTerminalNotificationWithID(t, id, event.Title, event.Body, map[string]any{
 			"tmux_pane_id": event.TmuxPaneID, "active": event.Active,
 		})

@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"testing"
 
+	"ibudo-terminal-server/internal/activity"
 	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/sshprofile"
 )
@@ -51,7 +52,7 @@ func TestSSHImportCommitUsesRetainedOwnerPreviewAndRiskSelection(t *testing.T) {
 	if len(result.Profiles) != 1 || result.Profiles[0].DisplayName != "accepted" || result.Profiles[0].ID == accepted.ID || !reflect.DeepEqual(result.Profiles[0].Provenance, accepted.Provenance) {
 		t.Fatal("owner preview or selection changed")
 	}
-	page := activityRead(t, h.activity, "activity.history", `{"limit":100}`).(hostActivityPage)
+	page := activityRead(t, h.activity, "activity.history", `{"limit":100}`).(activity.Page)
 	foundReceipt := false
 	for _, row := range page.Events {
 		if row.Metadata["operation_id"] == commitID {
