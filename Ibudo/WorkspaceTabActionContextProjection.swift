@@ -363,7 +363,6 @@ public final class WorkspaceTabActionContextProjection {
   private let bonsplitSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
   private let sshProfileDisplayName: (UUID) -> String?
   private let paneContentRenderer: PaneContentRenderer?
-  private let terminalRuntimeBootstrap: TerminalRuntimeBootstrap?
   private let paneKeyboardOwner: (@MainActor (WorkspaceTabID) -> PaneContentID?)?
   private let confirmAction: ActionConfirmationRequester?
   private let onSessionLayoutChanged: (() -> Void)?
@@ -376,7 +375,6 @@ public final class WorkspaceTabActionContextProjection {
       BonsplitWorkspaceTabSurfaceRegistry(),
     sshProfileDisplayName: @escaping (UUID) -> String? = { _ in nil },
     paneContentRenderer: PaneContentRenderer? = nil,
-    terminalRuntimeBootstrap: TerminalRuntimeBootstrap? = nil,
     paneKeyboardOwner: (@MainActor (WorkspaceTabID) -> PaneContentID?)? = nil,
     confirmAction: ActionConfirmationRequester? = nil,
     onSessionLayoutChanged: (() -> Void)? = nil,
@@ -411,7 +409,6 @@ public final class WorkspaceTabActionContextProjection {
     self.bonsplitSurfaceRegistry = bonsplitSurfaceRegistry
     self.sshProfileDisplayName = sshProfileDisplayName
     self.paneContentRenderer = paneContentRenderer
-    self.terminalRuntimeBootstrap = terminalRuntimeBootstrap
     self.paneKeyboardOwner = paneKeyboardOwner
     self.confirmAction = confirmAction
     self.onSessionLayoutChanged = onSessionLayoutChanged
@@ -433,7 +430,6 @@ public final class WorkspaceTabActionContextProjection {
       BonsplitWorkspaceTabSurfaceRegistry(),
     sshProfileDisplayName: @escaping (UUID) -> String? = { _ in nil },
     paneContentRenderer: PaneContentRenderer? = nil,
-    terminalRuntimeBootstrap: TerminalRuntimeBootstrap? = nil,
     paneKeyboardOwner: (@MainActor (WorkspaceTabID) -> PaneContentID?)? = nil,
     confirmAction: ActionConfirmationRequester? = nil,
     onSessionLayoutChanged: (() -> Void)? = nil,
@@ -466,7 +462,6 @@ public final class WorkspaceTabActionContextProjection {
     self.bonsplitSurfaceRegistry = bonsplitSurfaceRegistry
     self.sshProfileDisplayName = sshProfileDisplayName
     self.paneContentRenderer = paneContentRenderer
-    self.terminalRuntimeBootstrap = terminalRuntimeBootstrap
     self.paneKeyboardOwner = paneKeyboardOwner
     self.confirmAction = confirmAction
     self.onSessionLayoutChanged = onSessionLayoutChanged

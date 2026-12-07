@@ -183,8 +183,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
-      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
-      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap)
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer())
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
     func focus(_ paneID: PaneContentID) {
       dispatch(
@@ -268,8 +267,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
-      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
-      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer()
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
 

@@ -445,7 +445,6 @@ final class IbudoAppLaunch {
           workspaceTabActionContextProjection?.refresh()
         }
       ),
-      terminalRuntimeBootstrap: initializedRuntime.terminalRuntimeBootstrap,
       paneKeyboardOwner: initializedRuntime.paneKeyboardOwner(in:),
       confirmAction: { prompt, _ in
         RuntimeLaunchBootstrap.confirmAction(prompt)

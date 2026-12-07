@@ -249,7 +249,7 @@ final class AppShellWorkspaceTabIntegrationTests: XCTestCase {
     XCTAssertGreaterThan(projection.viewMenuAvailabilityRevision, initialRevision)
   }
 
-  func testWorkspaceTabProjectionRefreshesViewMenuAvailabilityAfterPaneLayoutMutation() {
+  func testWorkspaceTabProjectionRefreshesViewMenuAvailabilityWhenTheSurfaceReconciles() {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
     let projection = WorkspaceTabActionContextProjection(workspaceTabStore: store)
 
@@ -353,7 +353,7 @@ final class AppShellWorkspaceTabIntegrationTests: XCTestCase {
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
 
     XCTAssertEqual(surface.ibudoPaneCount, 2)
-    XCTAssertEqual(store.selectedTab?.layoutState.slotRecords.count, 2)
+    XCTAssertEqual(store.selectedTab?.layoutState, split)
     XCTAssertEqual(store.selectedTab?.paneContents.count, 2)
   }
 
@@ -368,41 +368,6 @@ final class AppShellWorkspaceTabIntegrationTests: XCTestCase {
     _ = projection.selectedBonsplitSurface()
 
     XCTAssertEqual(store.selectedTab, originalTab)
-  }
-
-  func testRecreatedBonsplitSurfacePreservesStoredSplitLayout() throws {
-    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
-    guard case .created(let secondPaneID) = store.createLocalTerminalPane() else {
-      return XCTFail("Expected second pane")
-    }
-    let now = Date(timeIntervalSince1970: 1)
-    let split = WorkspaceTabLayoutState(
-      root: .split(
-        SerializedSplitLayoutBranch(
-          id: "split-1", axis: .horizontal, ratio: 0.5,
-          first: .leaf(slotID: "slot-1"), second: .leaf(slotID: "slot-2"))),
-      selectedSlotID: "slot-2",
-      slotRecords: [
-        PaneSlotRecord(
-          id: "slot-1", contentIDs: ["pane-1"], selectedContentID: "pane-1",
-          createdAt: now, updatedAt: now),
-        PaneSlotRecord(
-          id: "slot-2", contentIDs: [secondPaneID], selectedContentID: secondPaneID,
-          createdAt: now, updatedAt: now),
-      ])
-    XCTAssertEqual(store.applyBonsplitLayoutSnapshot(split), .applied("tab-1"))
-    let firstProjection = WorkspaceTabActionContextProjection(workspaceTabStore: store)
-    let firstSurface = try XCTUnwrap(firstProjection.selectedBonsplitSurface())
-    XCTAssertEqual(firstSurface.ibudoPaneCount, 2)
-
-    let recreatedProjection = WorkspaceTabActionContextProjection(workspaceTabStore: store)
-    let recreatedSurface = try XCTUnwrap(recreatedProjection.selectedBonsplitSurface())
-
-    XCTAssertEqual(recreatedSurface.ibudoPaneCount, 2)
-    XCTAssertEqual(store.selectedTab?.layoutState.slotRecords.count, 2)
-    guard case .split = store.selectedTab?.layoutState.root else {
-      return XCTFail("Expected stored layout to remain split")
-    }
   }
 
   func testCommandPaletteWorkspaceTabCreateRefreshesProjectionModel() async throws {

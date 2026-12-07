@@ -47,8 +47,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
-      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
-      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer()
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
 
@@ -69,8 +68,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
-      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
-      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer()
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
 
@@ -119,8 +117,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
-      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
-      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer()
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
 
@@ -251,8 +248,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
-      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
-      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer()
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
 
@@ -271,8 +267,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
-      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
-      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer()
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
     XCTAssertNotNil(Self.splitRight(in: runtime, surface: surface))
@@ -384,8 +379,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
         onObservedFocus: { paneContentID in
           Self.dispatchPaneFocus(paneContentID, in: runtime)
         }
-      ),
-      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
+      )
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
     XCTAssertNotNil(Self.splitRight(in: runtime, surface: surface))

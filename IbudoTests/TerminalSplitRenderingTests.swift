@@ -19,39 +19,17 @@ final class TerminalSplitRenderingTests: XCTestCase {
     let bootstrap = TerminalRuntimeBootstrap(registry: registry, defaultTerminalCWD: "/")
     bootstrap.prepareExistingTerminals(in: store)
     let projection = WorkspaceTabActionContextProjection(
-      workspaceTabStore: store, paneContentRenderer: bootstrap.paneContentRenderer(),
-      terminalRuntimeBootstrap: bootstrap)
+      workspaceTabStore: store, paneContentRenderer: bootstrap.paneContentRenderer())
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
     let top = try XCTUnwrap(store.selectedTab?.paneContents.first?.id)
-    guard case .created(let bottomLeft) = store.createLocalTerminalPane(),
-      case .created(let bottomRight) = store.createLocalTerminalPane()
-    else {
-      return XCTFail("Could not create split terminals")
+    // One pane per install, as the server's batches arrive.
+    let prepare: @MainActor (PaneContentRecord, WorkspaceTabID) -> Void = {
+      bootstrap.prepare($0, in: $1)
     }
-    let now = Date(timeIntervalSince1970: 1)
-    let layout = WorkspaceTabLayoutState(
-      root: .split(
-        SerializedSplitLayoutBranch(
-          id: "split-1", axis: .vertical, ratio: 0.5,
-          first: .leaf(slotID: "slot-1"),
-          second: .split(
-            SerializedSplitLayoutBranch(
-              id: "split-2", axis: .horizontal, ratio: 0.5,
-              first: .leaf(slotID: "slot-2"), second: .leaf(slotID: "slot-3"))))),
-      selectedSlotID: "slot-3",
-      slotRecords: [
-        PaneSlotRecord(
-          id: "slot-1", contentIDs: [top], selectedContentID: top, createdAt: now, updatedAt: now),
-        PaneSlotRecord(
-          id: "slot-2", contentIDs: [bottomLeft], selectedContentID: bottomLeft,
-          createdAt: now, updatedAt: now),
-        PaneSlotRecord(
-          id: "slot-3", contentIDs: [bottomRight], selectedContentID: bottomRight,
-          createdAt: now, updatedAt: now),
-      ])
-    XCTAssertEqual(store.applyBonsplitLayoutSnapshot(layout), .applied(store.selectedTabID))
-    bootstrap.prepareExistingTerminals(in: store)
-    surface.installRestoredTab(try XCTUnwrap(store.selectedTab))
+    let bottomLeft = try XCTUnwrap(
+      store.splitTestPane(from: top, axis: .vertical, surface: surface, prepare: prepare))
+    let bottomRight = try XCTUnwrap(
+      store.splitTestPane(from: bottomLeft, axis: .horizontal, surface: surface, prepare: prepare))
 
     let bounds = NSRect(x: 0, y: 0, width: 960, height: 680)
     let window = NSWindow(contentRect: bounds, styleMask: [.titled], backing: .buffered, defer: false)

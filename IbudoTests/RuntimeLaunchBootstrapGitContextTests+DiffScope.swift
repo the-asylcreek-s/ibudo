@@ -199,8 +199,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     _ = try XCTUnwrap(WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
-      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
-      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer()
     ).selectedBonsplitSurface())
     XCTAssertEqual(
       runtime.actionDispatcher.dispatch(ActionRequest(id: "git.open_diff_pane"), context: runtime.currentActionContext()),

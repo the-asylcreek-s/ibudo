@@ -31,7 +31,6 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: tabStore,
       bonsplitSurfaceRegistry: surfaces,
-      terminalRuntimeBootstrap: bootstrap,
       onSessionLayoutChanged: { sharedWrites += 1 }
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
@@ -65,7 +64,9 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     let rows = try SessionRestoreFixture.settingPaneTitle(
       "Peer pane title", paneID: surviving,
       in: snapshots.snapshot(from: writer, selectedWindowID: "window", now: now))
+    XCTAssertEqual(surface.reconcile(), .applied(tabID))
     let writesBeforeInstall = sharedWrites
+    XCTAssertGreaterThan(writesBeforeInstall, 0)
     let projectionRevision = projection.viewMenuAvailabilityRevision
 
     let installed = try AppShellRestorer.installAuthoritativeLayout(

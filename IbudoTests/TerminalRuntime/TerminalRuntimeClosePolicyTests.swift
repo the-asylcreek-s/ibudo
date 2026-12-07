@@ -37,7 +37,6 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
       workspaceTabStore: runtime.workspaceTabStore,
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
       paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
-      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap,
       dispatchAction: { request, confirmation in
         runtime.actionDispatcher.dispatch(
           request,
@@ -56,7 +55,6 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
       workspaceTabStore: runtime.workspaceTabStore,
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
       paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
-      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap,
       onSessionLayoutChanged: {
         runtime.sessionPersistenceCoordinator?.markViewStateDirty()
       },
