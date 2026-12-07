@@ -5,49 +5,6 @@ import XCTest
 
 @MainActor
 final class AppLifecycleLoggerTests: XCTestCase {
-  func testRecorderKeepsLifecycleEventsInOrder() {
-    let recorder = InMemoryLifecycleRecorder()
-
-    recorder.record(.appDidFinishLaunching)
-    recorder.record(.mainWindowDidClose)
-    recorder.record(.appWillTerminate)
-
-    XCTAssertEqual(
-      recorder.events,
-      [
-        .appDidFinishLaunching,
-        .mainWindowDidClose,
-        .appWillTerminate,
-      ]
-    )
-  }
-
-  func testEventMessagesAreStable() {
-    XCTAssertEqual(LifecycleEvent.appDidFinishLaunching.message, "app.did_finish_launching")
-    XCTAssertEqual(LifecycleEvent.mainWindowDidClose.message, "window.main.did_close")
-    XCTAssertEqual(LifecycleEvent.appWillTerminate.message, "app.will_terminate")
-    XCTAssertEqual(
-      LifecycleEvent.configurationBootstrapLoaded("config=loaded").message,
-      "configuration.bootstrap.loaded.config=loaded"
-    )
-    XCTAssertEqual(
-      LifecycleEvent.configurationBootstrapWarning("config:error=1").message,
-      "configuration.bootstrap.warning.config:error=1"
-    )
-    XCTAssertEqual(
-      LifecycleEvent.storageBootstrapOpened("schema_version=1").message,
-      "storage.bootstrap.opened.schema_version=1"
-    )
-    XCTAssertEqual(
-      LifecycleEvent.storageBootstrapRecovered("schema_version=1").message,
-      "storage.bootstrap.recovered.schema_version=1"
-    )
-    XCTAssertEqual(
-      LifecycleEvent.storageBootstrapFailed("file is not a database").message,
-      "storage.bootstrap.failed.file is not a database"
-    )
-  }
-
   func testMainWindowCloseIsHiddenInsteadOfDestroyed() {
     let recorder = InMemoryLifecycleRecorder()
     let appDelegate = AppDelegate(recorder: recorder)

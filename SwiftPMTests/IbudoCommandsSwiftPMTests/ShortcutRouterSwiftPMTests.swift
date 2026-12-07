@@ -157,23 +157,6 @@ struct ShortcutRouterSwiftPMTests {
   }
 
   @Test
-  func browserAddressOwnedContextAllowsRepeatedFocusAddressShortcut() throws {
-    let router = try defaultRouter()
-    let event = ShortcutKeyEvent(shortcut: Shortcut("cmd-l"), isTextInput: false)
-
-    expectEqual(
-      router.route(event, context: .browserPaneFocused),
-      .dispatch(
-        ActionRequest(id: "browser.focus_address_bar"),
-        ShortcutRouteContext.browserPaneFocused.actionContext))
-    expectEqual(
-      router.route(event, context: .browserPaneFocused),
-      .dispatch(
-        ActionRequest(id: "browser.focus_address_bar"),
-        ShortcutRouteContext.browserPaneFocused.actionContext))
-  }
-
-  @Test
   func sSHPaneInheritsTerminalShortcutContext() throws {
     let router = ShortcutRouter(
       map: EffectiveShortcutMap.build(

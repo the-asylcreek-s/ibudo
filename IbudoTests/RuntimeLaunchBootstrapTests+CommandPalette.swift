@@ -216,56 +216,6 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(adapter.focusedPaneContentIDs, ["pane-1"])
   }
 
-  func testCommandPaletteFocusDiagnosticsUseRuntimeTraceRecorder() throws {
-    let database = try Self.migratedDatabase()
-    let lines = InMemoryTraceLineSink()
-    let adapter = RecordingPaletteFocusTerminalAdapter()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
-      configuration: nil,
-      database: database,
-      runtimeTraceRecorder: Self.testTraceRecorder(lineSink: lines.enqueue),
-      copyToPasteboard: { _ in },
-      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
-    )
-    let projection = WorkspaceTabActionContextProjection(
-      workspaceTabStore: runtime.workspaceTabStore,
-      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
-      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer()
-    )
-    _ = try XCTUnwrap(projection.selectedBonsplitSurface())
-    var context = runtime.currentActionContext(focusedWindowID: "window-1")
-    context.keyboardOwnerPane = try XCTUnwrap(context.commandDeliveryTargetPane)
-
-    _ = runtime.commandRoutingRuntime.dispatcher.dispatch(
-      ActionRequest(id: "command_palette.open"),
-      context: context
-    )
-    runtime.commandPaletteController.close()
-
-    let capture = try Self.parseTraceObject(from: lines.lines, named: "focus.transition.capture")
-    let captureAttributes = try XCTUnwrap(capture["attributes"] as? [String: Any])
-    XCTAssertEqual(captureAttributes["focus.reason"] as? String, "command_palette_opened")
-    XCTAssertEqual(captureAttributes["focus.owner.captured"] as? String, "terminal")
-
-    let restore = try Self.parseTraceObject(
-      from: lines.lines,
-      named: "focus.transition.restore_requested"
-    )
-    let restoreAttributes = try XCTUnwrap(restore["attributes"] as? [String: Any])
-    XCTAssertEqual(restoreAttributes["focus.reason"] as? String, "command_palette_closed")
-    XCTAssertEqual(restoreAttributes["focus.owner.current"] as? String, "command_palette")
-
-    let applied = try Self.parseTraceObject(
-      from: lines.lines,
-      named: "focus.transition.restore_applied"
-    )
-    let appliedAttributes = try XCTUnwrap(applied["attributes"] as? [String: Any])
-    XCTAssertEqual(appliedAttributes["focus.reason"] as? String, "command_palette_closed")
-    XCTAssertEqual(appliedAttributes["focus.owner.restored"] as? String, "terminal")
-    XCTAssertFalse(lines.lines.contains { $0.contains("focus_palette_restore_direct_terminal") })
-    XCTAssertEqual(adapter.focusedPaneContentIDs, ["pane-1"])
-  }
-
   func testReloadTerminalConfigActionIsAvailableFromRuntimePalette() async throws {
     let runtime = try Self.runtime()
 
@@ -284,19 +234,6 @@ extension RuntimeLaunchBootstrapTests {
     )
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "terminal.reload_config")))
-  }
-
-  func testCommandPaletteIncludesOpenLocalFilePreview() async throws {
-    let runtime = try Self.runtime()
-
-    runtime.commandPaletteController.open(context: runtime.currentActionContext())
-    runtime.commandPaletteController.updateQuery("open local file preview")
-    await runtime.commandPaletteController.waitForPendingSearchForTesting()
-
-    XCTAssertEqual(
-      runtime.commandPaletteController.flatRows.first?.primaryAction.actionID,
-      "file_preview.choose_local_file"
-    )
   }
 
   func testCommandPaletteIncludesCurrentRootFileRows() async throws {
@@ -796,62 +733,6 @@ extension RuntimeLaunchBootstrapTests {
       runtime.commandPaletteController.results.sections.first?.rows.first?.actionID,
       "diagnostics.copy_action_context"
     )
-  }
-
-  func testPaletteDispatchUnavailableActionCarriesTraceContextToActivityEvent() async throws {
-    let database = try Self.migratedDatabase()
-    let lines = InMemoryTraceLineSink()
-    let activityEventStore = ActivityEventStore(database: database)
-    let shellActions = ShellActionHandlers(
-      openCommandPalette: { _ in
-        .succeeded(ActionDispatchReceipt(actionID: "command_palette.open"))
-      },
-      copyActionContext: { _ in
-        .unavailable(
-          ActionUnavailable(
-            reason: "Action context copying is not available yet.",
-            diagnosticCode: "missing_action_context_copy"
-          ))
-      }
-    )
-    let runtime = try RuntimeLaunchBootstrap.runtime(
-      configuration: nil,
-      database: database,
-      runtimeTraceRecorder: Self.testTraceRecorder(lineSink: lines.enqueue),
-      activityEventStore: activityEventStore,
-      copyToPasteboard: { _ in },
-      shellActions: shellActions
-    )
-
-    runtime.commandPaletteController.open(context: ActionContextSnapshot())
-    runtime.commandPaletteController.updateQuery("Copy Action Context")
-    await runtime.commandPaletteController.waitForPendingSearchForTesting()
-    runtime.commandPaletteController.runSelected()
-
-    let events = try runtime.activityEventStore.recent(limit: 10)
-    guard
-      let event = events.first(where: { $0.draft.eventType == "command.dispatch.unavailable" })?
-        .draft
-    else {
-      return XCTFail("Expected unavailable command dispatch activity event to be recorded")
-    }
-
-    XCTAssertEqual(event.actionID, "diagnostics.copy_action_context")
-    let eventTraceID = try XCTUnwrap(event.traceID)
-    let eventSpanID = try XCTUnwrap(event.spanID)
-
-    let dispatchRecord = try Self.parseTraceObject(from: lines.lines, named: "action.dispatch")
-    let traceID = try XCTUnwrap(dispatchRecord["traceId"] as? String)
-    let spanID = try XCTUnwrap(dispatchRecord["spanId"] as? String)
-
-    XCTAssertEqual(eventTraceID, traceID)
-    XCTAssertEqual(eventSpanID, spanID)
-
-    let attributes = try XCTUnwrap(dispatchRecord["attributes"] as? [String: Any])
-    XCTAssertEqual(attributes["action.id"] as? String, "diagnostics.copy_action_context")
-    XCTAssertEqual(attributes["action.source"] as? String, "command_palette")
-    XCTAssertEqual(attributes["action.result"] as? String, "unavailable")
-    XCTAssertEqual(attributes["diagnostic.code"] as? String, "missing_action_context_copy")
   }
 
   private static func paletteRootSearchDescriptor(

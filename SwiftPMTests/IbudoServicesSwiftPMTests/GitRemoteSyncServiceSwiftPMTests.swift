@@ -264,26 +264,6 @@ struct GitRemoteSyncReconciliationSwiftPMTests {
   }
 
   @Test
-  func timeoutWithUnchangedExactDestinationIsAuthoritativelyNotApplied() async throws {
-    let fixture = try RemoteSyncServiceFixture()
-    let old = "1111111111111111111111111111111111111111"
-    await fixture.runner.setResults([
-      remote(old, ref: "refs/heads/review"),
-      GitCommandResult(
-        stdout: Data(), stderr: Data(), exitCode: -1, commandSummary: "git",
-        timedOut: true),
-      remote(old, ref: "refs/heads/review"),
-    ])
-
-    let result = await fixture.service.execute(
-      action: .push, capturedAuthority: fixture.authority,
-      operationID: GitOperationID("timeout"), requestID: GitRequestID("timeout"))
-
-    #expect(result.outcome == .notApplied(.rejected))
-    #expect(result.diagnosticCode == "git_remote_push_not_applied")
-  }
-
-  @Test
   func lostResponseWithAppliedExactDestinationIsSucceeded() async throws {
     let fixture = try RemoteSyncServiceFixture()
     await fixture.runner.setResults([

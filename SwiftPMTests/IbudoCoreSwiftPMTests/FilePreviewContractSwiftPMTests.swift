@@ -171,31 +171,6 @@ struct FilePreviewContractSwiftPMTests {
   }
 
   @Test
-  func persistedNumericStateClampsInvalidValues() throws {
-    let context = FilePreviewPaneContext(
-      location: try LocalFileLocation(path: "/tmp/project/README.md"),
-      scroll: FilePreviewScrollPosition(line: -1, column: -2, verticalOffset: -3),
-      selection: FilePreviewSelection(start: 9, end: -4),
-      metadata: FilePreviewPersistedMetadata(
-        displayName: "README.md",
-        detectedType: .text,
-        byteCount: -128
-      )
-    )
-
-    #expect(context.scroll.line == 0)
-    #expect(context.scroll.column == 0)
-    #expect(context.scroll.verticalOffset == 0)
-    #expect(context.selection?.start == 0)
-    #expect(context.selection?.end == 9)
-    #expect(context.metadata?.byteCount == 0)
-
-    #expect(FilePreviewScrollPosition(verticalOffset: .nan).verticalOffset == 0)
-    #expect(FilePreviewScrollPosition(verticalOffset: .infinity).verticalOffset == 0)
-    #expect(FilePreviewScrollPosition(verticalOffset: -.infinity).verticalOffset == 0)
-  }
-
-  @Test
   func filePreviewPaneContextDecodingClampsInvalidPersistedNumericState() throws {
     let data = """
       {

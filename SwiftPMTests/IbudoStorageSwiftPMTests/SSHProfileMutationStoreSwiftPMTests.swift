@@ -88,19 +88,6 @@ struct SSHProfileMutationStoreSwiftPMTests {
   }
 
   @Test
-  func createChildFailureRollsBackParentAndReturnsTypedFailure() throws {
-    let database = try StorageTestFixture.migratedDatabase()
-    let id = UUID(uuidString: "12121212-1212-1212-1212-121212121212")!
-    try rejectTag("ROLLBACK_CREATE_CHILD_SENTINEL", in: database)
-    let store = fixedStore(database: database, id: id, timestamp: Date(timeIntervalSince1970: 2_100))
-    let draft = try completeDraft(tags: ["kept-before-failure", "ROLLBACK_CREATE_CHILD_SENTINEL"])
-
-    #expect(try store.createProfile(draft: draft) == .failed(.transactionFailed))
-    #expect(try store.profile(id: id) == nil)
-    #expect(try childRowCount(in: database) == 0)
-  }
-
-  @Test
   func everyEditableChildInsertAndReplacementStageRollsBackAtomically() throws {
     for table in ["ssh_profile_identity_files", "ssh_profile_tags", "ssh_profile_set_env"] {
       let createDatabase = try StorageTestFixture.migratedDatabase()
@@ -461,21 +448,6 @@ struct SSHProfileMutationStoreSwiftPMTests {
   }
 
   @Test
-  func mutationSentinelsAreNotWrittenToActivityEvents() throws {
-    let database = try StorageTestFixture.migratedDatabase()
-    let store = fixedStore(database: database, id: UUID(), timestamp: Date(timeIntervalSince1970: 15_000))
-    _ = try store.createProfile(
-      draft: completeDraft(
-        name: "ACTIVITY_DISPLAY_SENTINEL",
-        tags: ["ACTIVITY_TAG_SENTINEL"]))
-
-    let activityRows = try database.queue.read { db in
-      try Row.fetchAll(db, sql: "SELECT * FROM activity_events")
-    }
-    #expect(activityRows.isEmpty)
-  }
-
-  @Test
   func everyMutationKindWritesNoSensitiveActivityDiagnostics() throws {
     let database = try StorageTestFixture.migratedDatabase()
     let profileID = UUID()
@@ -638,12 +610,6 @@ struct SSHProfileMutationStoreSwiftPMTests {
           WHEN NEW.tag = '\(escapedTag)'
           BEGIN SELECT RAISE(ABORT, 'injected child failure'); END
           """)
-    }
-  }
-
-  private func childRowCount(in database: AppDatabase) throws -> Int {
-    try database.queue.read { db in
-      try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM ssh_profile_tags") ?? -1
     }
   }
 

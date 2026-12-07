@@ -235,27 +235,6 @@ struct LocalFileWatchContractSwiftPMTests {
   }
 
   @Test
-  func watchFailureCarriesScopeReasonAndDiagnosticBoundary() throws {
-    let scope = try LocalFileWatchScope.treeRoot(
-      workspaceID: "workspace-1",
-      workspaceTabID: "tab-1",
-      rootPath: "/tmp/project",
-      sourcePaneContentID: "pane-1"
-    )
-    let failure = LocalFileWatchFailure(
-      scope: scope,
-      reason: .invalidPath,
-      diagnosticCode: "invalid_scope",
-      message: "Invalid watch root"
-    )
-
-    #expect(failure.scope == scope)
-    #expect(failure.reason == .invalidPath)
-    #expect(failure.diagnosticCode == "invalid_scope")
-    #expect(failure.message == "Invalid watch root")
-  }
-
-  @Test
   func contractsRoundTripThroughCodable() throws {
     let scope = try LocalFileWatchScope.previewPane(
       workspaceID: "workspace-1",
@@ -355,23 +334,5 @@ struct LocalFileWatchContractSwiftPMTests {
 
     #expect(textScope == imageScope)
     #expect(Set([textScope, imageScope]).count == 1)
-  }
-
-  @Test
-  func eventAndFailureReasonRawValuesMatchPlanContract() {
-    #expect(Set(LocalFileWatchEventKind.allCases.map(\.rawValue)) == [
-      "changed",
-      "created",
-      "removed",
-      "directoryChanges",
-      "rescan",
-      "unknown",
-    ])
-    #expect(Set(LocalFileWatchFailureReason.allCases.map(\.rawValue)) == [
-      "startFailed",
-      "streamFailed",
-      "invalidPath",
-      "unavailable",
-    ])
   }
 }

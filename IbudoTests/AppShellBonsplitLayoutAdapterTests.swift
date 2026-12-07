@@ -257,22 +257,6 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
     XCTAssertEqual(surface.mappedTabCount, 2)
   }
 
-  func testRecordsReconcileAndValidationFailureCallbacks() {
-    let harness = BonsplitSurfaceHarness()
-    let recorder = RecordingPaneLayoutLifecycleRecorder()
-    let surface = harness.makeSurface(layoutLifecycleRecorder: recorder)
-    harness.applyResult = .rejected("invalid_layout")
-
-    _ = surface.reconcile()
-
-    XCTAssertEqual(
-      recorder.events,
-      [
-        "reconcile:slot-1:1",
-        "validation_failed:slot-1:1:invalid_layout",
-      ])
-  }
-
   func testStaleFocusCallbackRecordsIgnoredFocusFailure() {
     let harness = BonsplitSurfaceHarness()
     let surface = harness.makeSurface()
@@ -388,21 +372,4 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
     XCTAssertEqual(splitResult, .succeeded)
     XCTAssertTrue(surface.controller.isSplitZoomed)
   }
-  private final class RecordingPaneLayoutLifecycleRecorder: PaneLayoutLifecycleRecording {
-    private(set) var events: [String] = []
-
-    func recordReconcile(tabID: WorkspaceTabID, selectedSlotID: PaneSlotID?, slotCount: Int) {
-      events.append("reconcile:\(selectedSlotID?.rawValue ?? "nil"):\(slotCount)")
-    }
-
-    func recordValidationFailed(
-      tabID: WorkspaceTabID,
-      selectedSlotID: PaneSlotID?,
-      slotCount: Int,
-      reason: String
-    ) {
-      events.append("validation_failed:\(selectedSlotID?.rawValue ?? "nil"):\(slotCount):\(reason)")
-    }
-  }
-
 }

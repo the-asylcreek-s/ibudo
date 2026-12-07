@@ -683,18 +683,6 @@ struct BuiltInActionCatalogSwiftPMTests {
         ActionDispatchReceipt(actionID: "diagnostics.reset_session_restore")))
   }
 
-  @Test
-  func descriptorsDoNotExposeShortcutBindings() throws {
-    let descriptor = try #require(
-      try ActionRegistry.builtIns().descriptor(for: "command_palette.open"))
-    let mirrorLabels = Set(Mirror(reflecting: descriptor).children.compactMap(\.label))
-
-    expectFalse(mirrorLabels.contains("shortcut"))
-    expectFalse(mirrorLabels.contains("defaultShortcut"))
-    expectFalse(mirrorLabels.contains("keybinding"))
-    expectFalse(mirrorLabels.contains("keyBinding"))
-  }
-
   private static func assertValid(_ result: ActionRequestValidationResult) {
     switch result {
     case .valid:

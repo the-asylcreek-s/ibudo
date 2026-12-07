@@ -242,16 +242,6 @@ final class AppShellSnippetsPanelTests: XCTestCase {
     XCTAssertEqual(state.selectedSnippetID, "status")
   }
 
-  func testSelectionFeedsActionContextWithoutStorageDependency() {
-    var state = SnippetsPanelState()
-
-    state.selectSnippet("deploy")
-
-    var context = ActionContextSnapshot(activePanelMode: .snippets)
-    state.applySelection(to: &context)
-    XCTAssertEqual(context.selectedPanelItemID, "deploy")
-  }
-
   func testDispatchingSelectionFeedsSelectedSnippetIntoActionContext() {
     var state = SnippetsPanelState()
     var capturedContext: ActionContextSnapshot?

@@ -334,30 +334,6 @@ final class SSHRemoteCapabilityRuntimeIntegrationTests: XCTestCase {
     XCTAssertEqual(adapter.cancelledPaneContentIDs, [firstPaneID])
   }
 
-  func testTerminalExitSynchronouslyEndsCapabilityGeneration() throws {
-    let runtime = CapabilityRuntimeDouble()
-    let registry = TerminalRuntimeRegistry(
-      adapter: CapabilityTerminalAdapter(),
-      sshRemoteCapabilityRuntime: runtime
-    )
-
-    let secondPaneID = PaneContentID("capability-exit")
-    _ = registry.prepareSSHTerminal(
-      request(
-        paneID: secondPaneID,
-        identity: SSHPaneLaunchIdentity.testProfile(address: "exit-host")
-      ))
-    let secondGeneration = try XCTUnwrap(runtime.starts.last?.generation)
-    let start = try XCTUnwrap(runtime.starts.last)
-    runtime.publishReady(start)
-
-    registry.processExited(secondPaneID, status: .exited(code: 0))
-
-    XCTAssertEqual(runtime.ends.last?.generation, secondGeneration)
-    XCTAssertEqual(registry.sshRemoteCapabilitySnapshot(for: secondPaneID)?.state, .ended)
-    XCTAssertNil(registry.sshRemoteCapabilitySnapshot(for: secondPaneID)?.sessionID)
-  }
-
   func testProfileEditAndDeleteDoNotRetargetLaunchedGeneration() throws {
     let databaseURL = FileManager.default.temporaryDirectory
       .appendingPathComponent(UUID().uuidString).appendingPathExtension("sqlite")

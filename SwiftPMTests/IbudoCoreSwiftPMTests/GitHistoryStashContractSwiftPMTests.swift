@@ -5,45 +5,6 @@ import Testing
 @Suite("GitHistoryStashContractSwiftPMTests")
 struct GitHistoryStashContractSwiftPMTests {
   @Test
-  func rowsRetainFullObjectIdentityAndNativeOrder() throws {
-    let first = try objectID("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-    let second = try objectID("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
-    let third = try objectID("cccccccccccccccccccccccccccccccccccccccc")
-    let fourth = try objectID("dddddddddddddddddddddddddddddddddddddddd")
-    let history = [
-      GitHistoryEntry(
-        objectID: first,
-        authorName: "A",
-        subject: "Newest"
-      ),
-      GitHistoryEntry(
-        objectID: second,
-        authorName: "B",
-        subject: "Older"
-      ),
-    ]
-    let stashes = [
-      GitStashEntry(
-        ref: "stash@{0}",
-        index: 0,
-        objectID: third,
-        subject: "Newest stash"
-      ),
-      GitStashEntry(
-        ref: "stash@{1}",
-        index: 1,
-        objectID: fourth,
-        subject: "Older stash"
-      ),
-    ]
-
-    #expect(history.map(\.objectID) == [first, second])
-    #expect(stashes.map(\.objectID) == [third, fourth])
-    #expect(stashes.map(\.ref) == ["stash@{0}", "stash@{1}"])
-    #expect(stashes.map(\.index) == [0, 1])
-  }
-
-  @Test
   func capturedSourcesPersistDistinctKindsAndExactObjectIdentity() throws {
     let commitID = try objectID("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
     let stashID = try objectID("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")

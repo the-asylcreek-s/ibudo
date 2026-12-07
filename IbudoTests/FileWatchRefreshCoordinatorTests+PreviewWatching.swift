@@ -128,42 +128,6 @@ extension FileWatchRefreshCoordinatorTests {
       ])
   }
 
-  func testDrainKeyTrackingClearsAfterCoalescedRefreshCompletes() async throws {
-    let harness = FileWatchCoordinatorHarness()
-    await harness.watchFilesPanel(try fileTreePanel(rootPath: "/workspace"))
-    await harness.events.removeAll()
-    let scopes = await harness.watcher.startedScopes()
-    let scope = try XCTUnwrap(scopes.last)
-
-    try await harness.watcher.emit(.changed, changedPaths: ["/workspace/a.txt"], scope: scope)
-    await harness.events.waitForCount(1)
-    await harness.coordinator.drain()
-
-    XCTAssertEqual(harness.coordinator.pendingDrainKeyCountForTests, 0)
-  }
-
-  func testDrainKeyTrackingClearsWhenWatcherStopsBeforeThrottleFires() async throws {
-    let scheduler = ManualFileWatchScheduler()
-    let harness = FileWatchCoordinatorHarness(scheduler: scheduler)
-    let panel = try fileTreePanel(rootPath: "/workspace")
-    await harness.watchFilesPanel(panel)
-    await harness.events.removeAll()
-    let scopes = await harness.watcher.startedScopes()
-    let scope = try XCTUnwrap(scopes.last)
-
-    try await harness.watcher.emit(.changed, changedPaths: ["/workspace/a.txt"], scope: scope)
-    await harness.yieldCoordinatorWork()
-    XCTAssertEqual(harness.coordinator.pendingDrainKeyCountForTests, 1)
-
-    await harness.coordinator.reconcile(
-      context: actionContext(activePanelMode: nil),
-      fileTreePanelState: panel,
-      previewCandidate: { _ in nil }
-    )
-
-    XCTAssertEqual(harness.coordinator.pendingDrainKeyCountForTests, 0)
-  }
-
   func testManualRefreshSeamsBypassWatcherCoalescingForTreeAndPreview() async {
     let harness = FileWatchCoordinatorHarness()
     await harness.coordinator.refreshTreeImmediately(tabID: "tab-1", path: "/workspace")

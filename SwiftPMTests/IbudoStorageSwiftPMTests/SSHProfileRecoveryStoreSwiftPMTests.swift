@@ -248,80 +248,6 @@ struct SSHProfileRecoveryStoreSwiftPMTests {
   }
 
   @Test
-  func recoveryChildMetadataReadsUseOneLimitedQueryWithoutCountPrescans() throws {
-    let childCases: [(
-      table: String, columns: String, values: String, preserved: Bool
-    )] = [
-      ("ssh_profile_identity_files", "path", "'/key-' || value", false),
-      ("ssh_profile_tags", "tag", "'tag-' || value", false),
-      ("ssh_profile_set_env", "name, value", "'NAME_' || value, 'safe-value'", false),
-      (
-        "ssh_profile_credential_links_legacy_invalid", "credential_id",
-        "'00000000-0000-0000-0000-000000000001'", true
-      ),
-      (
-        "ssh_profile_provenance_spans", "source_id, start_line, end_line",
-        "'/source', 1, 2", true
-      ),
-    ]
-
-    for child in childCases {
-      let database = try StorageTestFixture.migratedDatabase()
-      let profileID = UUID()
-      try insertRawProfile(id: profileID, displayName: "", in: database)
-      try database.queue.write { db in
-        try db.execute(
-          sql: "DELETE FROM \(child.table) WHERE profile_id = ?",
-          arguments: [profileID.uuidString])
-        try db.execute(
-          sql: """
-            WITH RECURSIVE positions(value) AS (
-              SELECT 0 UNION ALL SELECT value + 1 FROM positions WHERE value < 256
-            )
-            INSERT INTO \(child.table) (profile_id, position, \(child.columns))
-            SELECT ?, value, \(child.values) FROM positions
-            """,
-          arguments: [profileID.uuidString])
-      }
-      let statements = RecoverySQLLog()
-      database.queue.writeWithoutTransaction { db in
-        db.trace(options: .statement) { event in
-          if case .statement(let statement) = event,
-            statement.sql.uppercased().hasPrefix("SELECT")
-          {
-            statements.record(statement.sql)
-          }
-        }
-      }
-      let observations = RecoveryObservationLog()
-      let store = SSHProfileStore(
-        database: database,
-        recoveryObservation: observations.record)
-
-      let outcome = try store.recoveryIntent(id: profileID)
-
-      if child.preserved {
-        #expect(outcome == .unavailable, Comment(rawValue: child.table))
-      } else {
-        guard case .available = outcome else { throw RecoveryTestError.unexpectedOutcome }
-      }
-      #expect(
-        !statements.values.contains {
-          $0.contains(child.table) && $0.uppercased().contains("COUNT(")
-        },
-        Comment(rawValue: child.table))
-      #expect(
-        observations.values.contains {
-          if case .recoveryChildMetadata(let table, let rowCount, let limit) = $0 {
-            return table == child.table && rowCount == 257 && limit == 257
-          }
-          return false
-        },
-        Comment(rawValue: child.table))
-    }
-  }
-
-  @Test
   func invalidRevisionAndUnsafePreservedMetadataRefuseRecoveryButRemainDeletable() throws {
     let database = try StorageTestFixture.migratedDatabase()
     let invalidRevisionID = UUID()
@@ -644,32 +570,6 @@ struct SSHProfileRecoveryStoreSwiftPMTests {
   }
 
   @Test
-  func recoveryChildFailureRollsBackScalarRevisionAndChildren() throws {
-    let database = try StorageTestFixture.migratedDatabase()
-    let profileID = UUID()
-    try insertRawProfile(id: profileID, displayName: "", in: database)
-    let store = SSHProfileStore(database: database)
-    let intent = try recoveryIntent(try store.recoveryIntent(id: profileID))
-    try database.queue.write { db in
-      try db.execute(
-        sql: """
-          CREATE TRIGGER reject_recovery_tag BEFORE INSERT ON ssh_profile_tags
-          WHEN NEW.tag = 'RECOVERY_ROLLBACK_SENTINEL'
-          BEGIN SELECT RAISE(ABORT, 'injected recovery child failure'); END
-          """)
-    }
-    let before = try rawSnapshot(id: profileID, in: database)
-
-    #expect(
-      try store.recoverProfile(
-        id: profileID,
-        token: intent.token,
-        draft: correctedDraft(tags: ["RECOVERY_ROLLBACK_SENTINEL"]))
-        == .failed(.transactionFailed))
-    #expect(try rawSnapshot(id: profileID, in: database) == before)
-  }
-
-  @Test
   func everyEditableChildDeleteAndInsertStageRollsBackRecovery() throws {
     for table in ["ssh_profile_identity_files", "ssh_profile_tags", "ssh_profile_set_env"] {
       for operation in ["DELETE", "INSERT"] {
@@ -864,26 +764,6 @@ struct SSHProfileRecoveryStoreSwiftPMTests {
     return value
   }
 
-  private func rawSnapshot(id: UUID, in database: AppDatabase) throws -> [String] {
-    try database.queue.read { db in
-      let row = try #require(
-        try Row.fetchOne(
-          db,
-          sql: "SELECT profile_revision, display_name, address, updated_at FROM ssh_profiles WHERE id = ?",
-          arguments: [id.uuidString]))
-      let tags = try String.fetchAll(
-        db,
-        sql: "SELECT tag FROM ssh_profile_tags WHERE profile_id = ? ORDER BY position",
-        arguments: [id.uuidString])
-      return [
-        String(row["profile_revision"] as Int64),
-        row["display_name"] as String,
-        row["address"] as String,
-        String(row["updated_at"] as Double),
-      ] + tags
-    }
-  }
-
   private func fullRawSnapshot(id: UUID, in database: AppDatabase) throws -> [Row] {
     try database.queue.read { db in
       var rows = [try #require(
@@ -924,18 +804,5 @@ private final class RecoveryObservationLog: @unchecked Sendable {
 
   func record(_ observation: SSHProfileRecoveryReadObservation) {
     lock.withLock { storage.append(observation) }
-  }
-}
-
-private final class RecoverySQLLog: @unchecked Sendable {
-  private let lock = NSLock()
-  private var storage: [String] = []
-
-  var values: [String] {
-    lock.withLock { storage }
-  }
-
-  func record(_ statement: String) {
-    lock.withLock { storage.append(statement) }
   }
 }

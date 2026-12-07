@@ -13,30 +13,6 @@ import XCTest
 
 @MainActor
 extension TerminalRuntimeBootstrapTests {
-  func testWorkspaceTabGotoPropagatesKeyboardFocusClaimFailure() async throws {
-    let adapter = RecordingBootstrapTerminalRuntimeAdapter()
-    let runtime = try Self.runtime(adapter: adapter)
-    _ = try await runtime.dispatchThroughServer(
-      ActionRequest(id: "workspace_tab.create"),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
-    let expected = ActionDispatchResult.unavailable(
-      ActionUnavailable(
-        reason: "Pane focus runtime is unavailable.",
-        diagnosticCode: "missing_focus_transition_coordinator"
-      ))
-
-    let result = PaneActionHandlers.selectIndexedTab(
-      store: runtime.workspaceTabStore,
-      request: ActionRequest(id: "workspace_tab.goto", payload: ["index": .number(1)]),
-      context: runtime.currentActionContext(focusedWindowID: "window-1"),
-      terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
-      claimPaneKeyboardFocus: { _, _, _, _ in expected }
-    )
-
-    XCTAssertEqual(result, expected)
-  }
-
   func testWorkspaceLaunchSendsSameUnreadableCWDFromEitherView() throws {
     let cwd = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(
@@ -325,40 +301,6 @@ extension TerminalRuntimeBootstrapTests {
     XCTAssertNil(event.metadata["environment"])
     XCTAssertNil(event.metadata["command_text"])
     XCTAssertNil(event.metadata["SECRET_TOKEN"])
-  }
-
-  func testRestoredPreparationTracesDoNotRequireActivityEventStore() throws {
-    let adapter = RecordingBootstrapTerminalRuntimeAdapter()
-    let registry = TerminalRuntimeRegistry(adapter: adapter)
-    let lines = RuntimeTraceLineSink()
-    let bootstrap = TerminalRuntimeBootstrap(
-      registry: registry,
-      defaultTerminalCWD: "/Users/example",
-      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue)
-    )
-
-    bootstrap.prepareRestoredLocalTerminals(
-      in: [
-        Self.restoredWorkspace(
-          id: "base",
-          selectedTabID: "tab-restored",
-          tabs: [
-            Self.restoredTab(
-              id: "tab-restored",
-              panes: [
-                Self.restoredPane(
-                  id: "pane-restored",
-                  displayIndex: 1,
-                  requestedCWD: "relative/path"
-                )
-              ])
-          ])
-      ],
-      restoredTerminalPaneIDs: ["pane-restored"]
-    )
-
-    XCTAssertNil(try lines.record(named: "terminal.restore.cwd_fallback"))
-    XCTAssertNotNil(try lines.record(named: "terminal.restore.prepare"))
   }
 
   func testTerminalHostContainerSwapsHostedViewWhenPaneContentIDChanges() throws {

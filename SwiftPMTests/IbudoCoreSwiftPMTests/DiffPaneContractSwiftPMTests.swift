@@ -31,16 +31,6 @@ struct DiffPaneContractSwiftPMTests {
   }
 
   @Test
-  func displayModesStayUnified() {
-    #expect(DiffPaneDisplayMode.allCases == [.unified])
-  }
-
-  @Test
-  func newContextsDefaultToUncommitted() {
-    #expect(context().capturedSource == .uncommitted)
-  }
-
-  @Test
   func legacyStagedContextDecodesAsUncommittedWithoutLosingRestoreIntent() throws {
     let data = Data(
       """

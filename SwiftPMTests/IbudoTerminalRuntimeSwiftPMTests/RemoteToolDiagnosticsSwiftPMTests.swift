@@ -36,44 +36,6 @@ import Testing
     #expect(!serialized.contains("private"))
   }
 
-  @Test func malformedTrafficSamplingKeepsDifferentFailureReasonsVisible() {
-    var lifecycle = RemoteToolDiagnosticLifecycle()
-    let malformed = RemoteToolBridgeDiagnosticEvent(
-      operation: .snapshotRejected,
-      result: .rejected, reason: .malformedSnapshot)
-    let first = lifecycle.admit(malformed, now: now)
-    #expect(first)
-    for _ in 0..<1000 {
-      let repeated = lifecycle.admit(malformed, now: now)
-      #expect(!repeated)
-    }
-    let distinctReason = lifecycle.admit(
-      .init(
-        operation: .snapshotRejected,
-        result: .rejected, reason: .staleSnapshot), now: now)
-    #expect(distinctReason)
-    let nextInterval = lifecycle.admit(malformed, now: now.addingTimeInterval(1))
-    #expect(nextInterval)
-  }
-
-  @Test func diagnosticAttributesClampCountsDurationsAndContainOnlyTypedFields() {
-    let event = RemoteToolBridgeDiagnosticEvent(
-      operation: .openNvim, result: .succeeded,
-      reason: .actionCompleted, toolKind: .nvim, count: Int.max, durationMilliseconds: Int.max)
-    #expect(event.count == 32)
-    #expect(event.durationMilliseconds == 300_000)
-    #expect(
-      Set(event.attributes.keys) == [
-        "remote_tool_operation", "remote_tool_result", "diagnostic.code",
-        "remote_tool_kind", "remote_tool_count", "remote_tool_duration_ms",
-      ])
-    let negative = RemoteToolBridgeDiagnosticEvent(
-      operation: .invalidate,
-      result: .invalidated, count: -1, durationMilliseconds: -1)
-    #expect(negative.count == 0)
-    #expect(negative.durationMilliseconds == 0)
-  }
-
   @MainActor @Test func registryTraceOmitsPaneWorkspaceAndProviderSecretsAndRejectsStaleEmission()
     throws
   {

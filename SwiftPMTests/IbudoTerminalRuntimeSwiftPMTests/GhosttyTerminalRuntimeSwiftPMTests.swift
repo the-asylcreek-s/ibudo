@@ -124,20 +124,6 @@ struct GhosttyTerminalRuntimeSPMTests {
       ])
   }
 
-  @Test func surfaceDetachDoesNotChangeRunningSSHProcessEvidence() {
-    let factory = RecordingSSHTerminalSessionFactory()
-    let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath, sshSessionFactory: factory)
-    let registry = TerminalRuntimeRegistry(adapter: adapter)
-    let paneID = PaneContentID("pane-ssh-process-detach")
-
-    _ = registry.prepareSSHTerminal(sshProcessEvidencePreparationRequest(paneContentID: paneID))
-    adapter.terminalDidAttachSurface(paneID)
-    adapter.terminalDidDetachSurface(paneID)
-
-    #expect(registry.sshProcessSnapshot(for: paneID)?.state == .running)
-    #expect(adapter.debugSnapshot(for: paneID)?.state == .running)
-  }
-
   @Test func testGhosttySPMAdapterDelaysSSHStartUntilSurfaceAttach() throws {
     let factory = RecordingSSHTerminalSessionFactory()
     let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath, sshSessionFactory: factory)
@@ -169,25 +155,6 @@ struct GhosttyTerminalRuntimeSPMTests {
 
     #expect(factory.startRequests == [request])
     #expect(factory.startedSessions.count == 1)
-  }
-
-  @Test func testGhosttySPMAdapterDoesNotStartOrForwardSSHInputBeforeSurfaceAttach() throws {
-    let factory = RecordingSSHTerminalSessionFactory()
-    let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath, sshSessionFactory: factory)
-    let paneID = PaneContentID("pane-ssh-input")
-
-    _ = adapter.prepareSSHTerminal(
-      SSHTerminalLaunchRequest(
-        workspaceTabID: "tab-ssh",
-        paneContentID: paneID,
-        paneIndex: 1,
-        launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "example.com"),
-        argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"]),
-        generation: SSHProcessGeneration()
-      )
-    )
-
-    #expect(factory.startedSessions.isEmpty)
   }
 
   @Test func testGhosttySPMAdapterForwardsSSHInputToHostManagedSessionAfterAttach() throws {

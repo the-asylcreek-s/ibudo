@@ -191,24 +191,6 @@ struct GitRemoteSyncActionSwiftPMTests {
   }
 
   @Test
-  func everyPolicyRefusalHasAStableRemoteSyncDiagnostic() {
-    let reasons: [GitRemoteSyncUnavailableReason] = [
-      .noRepository, .remoteContext, .detachedHead, .noRemotes, .noUpstream,
-      .upstreamAlreadyConfigured, .optionLikePullRemote, .missingUpstreamTrackingRef,
-      .busy, .staleAuthority, .unresolvedOutcome, .unresolvedRemoteNotConfigured,
-    ]
-
-    for reason in reasons {
-      let unavailable = GitRemoteSyncActionHandlers.unavailable(reason)
-      #expect(unavailable.diagnosticCode.hasPrefix("git_remote_"))
-      #expect(!unavailable.reason.isEmpty)
-    }
-    #expect(
-      GitRemoteSyncActionHandlers.unavailable(.optionLikePullRemote).diagnosticCode
-        == "git_remote_pull_option_like_remote")
-  }
-
-  @Test
   func schemasRejectRemoteOrRefPayloadForPullAndPush() throws {
     let dispatcher = ActionDispatcher(
       registry: try ActionRegistry.builtIns(

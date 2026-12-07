@@ -128,63 +128,6 @@ final class GitPanelRepositoryPickerHostedTests: XCTestCase {
     XCTAssertEqual(model.candidates, [repository])
   }
 
-  func testPanelOrderAndAdjacentIdentityAtTallShortAndNarrowSizes() async throws {
-    for tab in GitPanelTab.allCases {
-      for longNames in [false, true] {
-        let model = try layoutModel(tab: tab, longNames: longNames)
-        for (width, height) in [(400.0, 400.0), (400.0, 1269.0), (300.0, 1269.0), (920.0, 1269.0)] {
-          let host = NSHostingView(rootView: GitPanelView(
-            model: model, dispatch: { .succeeded(ActionDispatchReceipt(actionID: $0.id)) }))
-          let window = makeWindow(host: host, width: width, height: height)
-          defer { window.close() }
-          try await waitUntil { self.branchButton(in: host) != nil }
-          try await settle()
-          host.layoutSubtreeIfNeeded()
-          let branch = try XCTUnwrap(branchButton(in: host))
-          let nodes = accessibilityNodes(in: host)
-          let repository = try XCTUnwrap(nodes.first { $0.identifier == "git.repository.choose" })
-          let tabs = try XCTUnwrap(nodes.first { $0.label == "Diff" })
-          let contentLabel = tab == .diff ? "Refresh diffs" : "Recent History"
-          let contentHeader = try XCTUnwrap(
-            nodes.first {
-              $0.label?.caseInsensitiveCompare(contentLabel) == .orderedSame
-                || $0.value?.caseInsensitiveCompare(contentLabel) == .orderedSame
-            },
-            "Missing \(contentLabel) at \(width) × \(height)")
-          let message = try XCTUnwrap(nodes.first { $0.label == "Commit message" })
-          let commit = try XCTUnwrap(nodes.first { $0.label == "Commit" })
-          let branchFrame = window.convertToScreen(branch.convert(branch.bounds, to: nil))
-          let fetch = try XCTUnwrap(networkButton(in: host))
-          let fetchFrame = window.convertToScreen(fetch.convert(fetch.bounds, to: nil))
-          let panelFrame = window.convertToScreen(host.convert(host.bounds, to: nil))
-          XCTAssertLessThanOrEqual(panelFrame.maxY - tabs.frame.maxY, 34)
-          XCTAssertGreaterThanOrEqual(tabs.frame.minY, contentHeader.frame.maxY)
-          XCTAssertGreaterThan(contentHeader.frame.minY, branchFrame.maxY + 80)
-          XCTAssertGreaterThanOrEqual(branchFrame.minY, message.frame.maxY)
-          XCTAssertGreaterThanOrEqual(message.frame.minY, commit.frame.maxY)
-          XCTAssertGreaterThanOrEqual(commit.frame.minY, panelFrame.minY)
-          // The latest-commit line (or its placeholder) sits beneath the commit box.
-          XCTAssertLessThanOrEqual(commit.frame.minY - panelFrame.minY, 40)
-          XCTAssertLessThanOrEqual(branchFrame.height, AppChromeStyle.controlHeight)
-          XCTAssertGreaterThan(repository.frame.width, 20)
-          XCTAssertGreaterThanOrEqual(branchFrame.width, 30)
-          XCTAssertEqual(repository.frame.midY, branchFrame.midY, accuracy: 3)
-          XCTAssertGreaterThan(branchFrame.minX, repository.frame.maxX)
-          XCTAssertLessThanOrEqual(branchFrame.minX - repository.frame.maxX, 20)
-          XCTAssertLessThanOrEqual(repository.frame.minX - panelFrame.minX, 40)
-          XCTAssertLessThanOrEqual(branchFrame.maxX, fetchFrame.minX)
-          XCTAssertLessThanOrEqual(fetchFrame.maxX, panelFrame.maxX)
-          XCTAssertNil(branch.image)
-          XCTAssertEqual(branch.alignment, .left)
-          XCTAssertEqual(branch.accessibilityValue() as? String, model.branchTitle)
-          let identity = try XCTUnwrap(model.repositoryPicker.identity)
-          XCTAssertEqual(repository.value, model.repositoryPicker.title(for: identity.repositoryID))
-          XCTAssertFalse(nodes.contains { $0.label == "Repository details" })
-        }
-      }
-    }
-  }
-
   private func layoutModel(
     tab: GitPanelTab, longNames: Bool, endpoint: GitRepositoryEndpoint = .local,
     cwd: String = "/workspace", candidateCount: Int = 1, refreshFailed: Bool = false

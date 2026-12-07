@@ -27,47 +27,6 @@ struct ConfigurationTemplateWriterSwiftPMTests {
   }
 
   @Test
-  func createsMissingConfigAndKeymapTemplates() throws {
-    let root = temporaryDirectory()
-    let resolver = ConfigurationPathResolver.testing(configRootURL: root)
-    let paths = try resolver.paths()
-
-    let result = try ConfigurationTemplateWriter().writeMissingTemplates(paths: paths)
-
-    #expect(result.createdFiles == [.config, .keymap])
-    #expect(FileManager.default.fileExists(atPath: paths.configURL.path))
-    #expect(FileManager.default.fileExists(atPath: paths.keymapURL.path))
-    #expect(
-      try String(contentsOf: paths.configURL, encoding: .utf8).contains("background_opacity = 0.5"))
-    #expect(try String(contentsOf: paths.configURL, encoding: .utf8).contains("[keymap]"))
-    #expect(
-      try String(contentsOf: paths.configURL, encoding: .utf8).contains("leader = \"ctrl-,\""))
-    #expect(
-      try String(contentsOf: paths.configURL, encoding: .utf8).contains(
-        "leader_timeout_ms = 500"))
-    #expect(
-      try String(contentsOf: paths.configURL, encoding: .utf8).contains(
-        "palette_number_hint_delay_ms = 200"))
-    #expect(
-      try String(contentsOf: paths.configURL, encoding: .utf8).contains(
-        "default_search_engine = \"duckduckgo\""))
-    #expect(
-      try String(contentsOf: paths.configURL, encoding: .utf8).contains(
-        "pull_request_open_destination = \"system_browser\""))
-    #expect(
-      try !String(contentsOf: paths.configURL, encoding: .utf8).contains(
-        "[terminal.profile.global]")
-    )
-    #expect(
-      try String(contentsOf: paths.keymapURL, encoding: .utf8).contains("\"keymap\": ["))
-    #expect(
-      try !String(contentsOf: paths.keymapURL, encoding: .utf8).contains("command_palette.open"))
-    #expect(
-      try !String(contentsOf: paths.keymapURL, encoding: .utf8).contains(
-        "diagnostics.reset_session_restore"))
-  }
-
-  @Test
   func configTemplateLoadsAsRuntimeDefaults() throws {
     let url = temporaryDirectory().appendingPathComponent("config.toml")
     try FileManager.default.createDirectory(

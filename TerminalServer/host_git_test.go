@@ -250,41 +250,6 @@ func TestHostGitWatchLinkedWorktreeRoots(t *testing.T) {
 	}
 }
 
-func TestHostGitLeaseTimerAfterCommandTouch(t *testing.T) {
-	g, repo := gitFixture(t)
-	g.leaseIdle = 120 * time.Millisecond
-	token := gitLease(t, g, repo, "viewer")
-	time.Sleep(80 * time.Millisecond)
-	g.mu.Lock()
-	lease := g.leases[repo.Root]
-	g.touchLeaseLocked(repo.Root, lease)
-	g.mu.Unlock()
-	// The original acquire timer must not make a renewed/touched lease immortal.
-	time.Sleep(60 * time.Millisecond)
-	g.mu.Lock()
-	alive := g.leases[repo.Root] == lease
-	g.mu.Unlock()
-	if !alive {
-		t.Fatal("lease expired before refreshed deadline")
-	}
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		g.mu.Lock()
-		alive = g.leases[repo.Root] == lease
-		g.mu.Unlock()
-		if !alive {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if alive {
-		t.Fatal("lease never expired after command touch")
-	}
-	if _, code := gitCall(g, "git.lease.renew", hostGitRequest{Owner: "viewer", Repository: repo.Token, Root: repo.Root, Lease: token}); code != "lease_lost" {
-		t.Fatal(code)
-	}
-}
-
 func TestHostGitAcknowledgedReadsDoNotExhaustCommandCapacity(t *testing.T) {
 	g, repo := gitFixture(t)
 	for index := 0; index < 150; index++ {

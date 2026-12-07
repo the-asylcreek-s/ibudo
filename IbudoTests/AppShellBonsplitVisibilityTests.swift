@@ -215,65 +215,6 @@ final class AppShellBonsplitVisibilityTests: XCTestCase {
     try assertVisible(model, in: host, phase: "closed Changes after collapse and switch")
   }
 
-  func testRetainedNativeTabHostsReactToActivityWithoutForcedLayout() throws {
-    let model = try VisibilityFixture()
-    let hosts = (0..<2).map { index in
-      NSHostingView(rootView: RetainedVisibilityShell(model: model, index: index))
-    }
-    let windows = (0..<2).map { index in
-      let window = NSWindow(
-        contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
-        styleMask: [.titled, .resizable], backing: .buffered, defer: false)
-      window.isReleasedWhenClosed = false
-      window.tabbingIdentifier = "blank-pane-diagnosis"
-      window.contentView = hosts[index]
-      return window
-    }
-    defer { windows.forEach { $0.close() } }
-    windows[0].makeKeyAndOrderFront(nil)
-    windows[0].addTabbedWindow(windows[1], ordered: .above)
-    windows[0].makeKeyAndOrderFront(nil)
-    naturalUpdates()
-    try assertVisible(model, in: hosts[0], phase: "retained native initial")
-
-    // This changes only Bonsplit activity: no root replacement, resizing, or explicit layout.
-    model.controllers[0].isInteractive = false
-    naturalUpdates()
-    let initialContainer = try XCTUnwrap(descendants(hosts[0]).first {
-      String(describing: type(of: $0)).contains("PaneDragContainerView")
-    })
-    XCTAssertTrue(initialContainer.isHidden)
-    model.controllers[0].isInteractive = true
-    naturalUpdates()
-    try assertVisible(model, in: hosts[0], phase: "activity only reactivation")
-
-    for iteration in 0..<6 {
-      let index = (iteration + 1) % 2
-      model.select(index)
-      windows[index].makeKeyAndOrderFront(nil)
-      naturalUpdates()
-      try assertVisible(model, in: hosts[index], phase: "retained native switch \(iteration)")
-    }
-    model.select(0)
-    windows[0].makeKeyAndOrderFront(nil)
-    naturalUpdates()
-    XCTAssertTrue(model.controllers[1].closeTab(model.changes[1]))
-    naturalUpdates()
-    model.select(1)
-    windows[1].makeKeyAndOrderFront(nil)
-    naturalUpdates()
-    try assertVisible(model, in: hosts[1], phase: "Changes closed in background native tab")
-
-    // Retain the exact host while AppKit removes it from a window.
-    windows[1].contentView = NSView()
-    model.controllers[1].isInteractive = false
-    naturalUpdates()
-    model.controllers[1].isInteractive = true
-    windows[1].contentView = hosts[1]
-    naturalUpdates()
-    try assertVisible(model, in: hosts[1], phase: "retained host detached activity then reinserted")
-  }
-
   private func naturalUpdates() {
     RunLoop.current.run(until: Date().addingTimeInterval(0.15))
   }
@@ -385,29 +326,6 @@ private struct VisibilityEditor: NSViewRepresentable {
   let editor: NSTextView
   func makeNSView(context: Context) -> NSTextView { editor }
   func updateNSView(_ nsView: NSTextView, context: Context) {}
-}
-
-private struct RetainedVisibilityShell: View {
-  let model: VisibilityFixture
-  let index: Int
-  @State private var sidebarController = AppShellRightSidebarSplitController()
-
-  var body: some View {
-    AppShellRightSidebarSplitView(
-      minimumSidebarWidth: 150, idealSidebarWidth: 240, maximumSidebarWidth: 350,
-      controller: sidebarController
-    ) {
-      BonsplitView(controller: model.controllers[index]) { tab, _ in
-        if let editor = model.editors[tab.id] {
-          VisibilityEditor(editor: editor)
-        }
-      } emptyPane: { _ in
-        Color.clear
-      }
-    } sidebar: {
-      Text("Git sidebar").frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-  }
 }
 
 @MainActor

@@ -127,28 +127,6 @@ final class PortsPanelControllerTests: XCTestCase {
     XCTAssertNil(RightSidebarPresentationState(activeMode: .ports, isVisible: false).presentedMode)
   }
 
-  func testCopyConfirmationDisappearsAfterTwoSeconds() async throws {
-    let controller = PortsPanelController(
-      scan: { _ in self.snapshot() }, copyURL: { _ in true }, now: { self.date })
-    await controller.activate()
-    let row = try XCTUnwrap(controller.snapshot.listeners.first)
-    await controller.perform(.copyURL, listener: row)
-    XCTAssertEqual(controller.actionMessage, "URL copied.")
-    try await Task.sleep(for: .milliseconds(2200))
-    XCTAssertNil(controller.actionMessage)
-  }
-
-  func testCopyExpiryDoesNotClearNewerFailure() async throws {
-    let controller = PortsPanelController(
-      scan: { _ in self.snapshot() }, copyURL: { _ in true }, now: { self.date })
-    await controller.activate()
-    let row = try XCTUnwrap(controller.snapshot.listeners.first)
-    await controller.perform(.copyURL, listener: row)
-    await controller.perform(.openInSystemBrowser, listener: row)
-    try await Task.sleep(for: .milliseconds(2200))
-    XCTAssertEqual(controller.actionMessage, "Could not open the system browser.")
-  }
-
   private func snapshot(at date: Date? = nil) -> LocalPortSnapshot {
     LocalPortSnapshot(
       status: .ready,

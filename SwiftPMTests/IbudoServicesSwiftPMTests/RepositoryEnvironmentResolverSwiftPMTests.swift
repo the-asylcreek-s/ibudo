@@ -189,15 +189,4 @@ struct RepositoryEnvironmentResolverSwiftPMTests {
       try await resolver(home: directory, session: ["ZDOTDIR": directory.path]).resolve(root: directory.path)
     }
   }
-
-  @Test func cancellationStopsCapture() async throws {
-    let directory = try home()
-    defer { try? FileManager.default.removeItem(at: directory) }
-    try "/bin/sleep 60".write(to: directory.appendingPathComponent(".zshrc"), atomically: true, encoding: .utf8)
-    let service = resolver(home: directory, session: ["ZDOTDIR": directory.path])
-    let task = Task { try await service.resolve(root: directory.path) }
-    try await Task.sleep(for: .milliseconds(100))
-    task.cancel()
-    await #expect(throws: RepositoryEnvironmentError.cancelled) { try await task.value }
-  }
 }

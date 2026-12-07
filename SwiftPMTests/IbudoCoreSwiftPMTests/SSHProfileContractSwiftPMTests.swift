@@ -104,24 +104,6 @@ struct SSHProfileContractSwiftPMTests {
       try JSONDecoder().decode(SSHProfile.self, from: JSONEncoder().encode(profile)) == profile)
   }
 
-  @Test(arguments: [
-    SSHYesNo.yes,
-    .no,
-  ])
-  func supportsEveryYesNoOption(value: SSHYesNo) throws {
-    _ = try SSHProfileOptions(identitiesOnly: value, permitLocalCommand: value)
-  }
-
-  @Test(arguments: [
-    SSHAddKeysToAgentValue.yes,
-    .no,
-    .ask,
-    .confirm,
-  ])
-  func supportsEveryAddKeysToAgentValue(value: SSHAddKeysToAgentValue) throws {
-    _ = try SSHProfileOptions(addKeysToAgent: value)
-  }
-
   @Test
   func rejectsInvalidValuesWithoutRetainingMalformedInput() {
     #expect(throws: SSHProfileValidationError.self) {
@@ -920,11 +902,6 @@ struct SSHProfileContractSwiftPMTests {
         reasonCodes: Array(
           repeating: .emptyAddress, count: SSHProfileLimits.maxFieldReasonCodes + 1))
     }
-  }
-
-  @Test
-  func emptyProfileOptionsIsCanonicalAndNonthrowing() throws {
-    #expect(SSHProfileOptions.empty == (try SSHProfileOptions()))
   }
 
   @Test

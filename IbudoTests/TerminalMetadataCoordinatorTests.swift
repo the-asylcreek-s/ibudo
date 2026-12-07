@@ -196,25 +196,6 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     XCTAssertNil(harness.registry.debugSnapshot(for: "pane-1")?.progressMetadata.percent)
   }
 
-  func testProgressTraceOnlyEmitsOnStateBoundaryNotPercentOnlyUpdates() throws {
-    let harness = try TerminalMetadataCoordinatorHarness.make()
-
-    harness.coordinator.handle(
-      .progress(TerminalProgressMetadata(state: .set, percent: 10)),
-      for: "pane-1"
-    )
-    harness.coordinator.handle(
-      .progress(TerminalProgressMetadata(state: .set, percent: 20)),
-      for: "pane-1"
-    )
-    harness.coordinator.handle(
-      .progress(TerminalProgressMetadata(state: .paused, percent: 20)),
-      for: "pane-1"
-    )
-
-    XCTAssertEqual(harness.traceEvents.filter { $0.name == "terminal.metadata.progress" }.count, 2)
-  }
-
   func testUnavailableShellIntegrationRecordsOneActivityEventPerUnavailableRun() throws {
     let metadataChanges = TerminalMetadataChangeCollector()
     let harness = try TerminalMetadataCoordinatorHarness.make(

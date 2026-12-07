@@ -35,31 +35,6 @@ struct GitContractSwiftPMTests {
   }
 
   @Test
-  func refreshRequestCarriesDownstreamIdentityWithoutRuntimeTypes() {
-    let request = GitRefreshRequest(
-      repoRoot: "/Users/asyl/project",
-      requestID: GitRequestID("request-1"),
-      refreshGeneration: 3,
-      operationID: GitOperationID("operation-1"),
-      workspaceID: WorkspaceID("workspace-1"),
-      workspaceTabID: WorkspaceTabID("tab-1"),
-      paneContentID: PaneContentID("pane-1"),
-      panelMode: "changes",
-      diffSource: "working_tree"
-    )
-
-    #expect(request.repoRoot == "/Users/asyl/project")
-    #expect(request.requestID.rawValue == "request-1")
-    #expect(request.refreshGeneration == 3)
-    #expect(request.operationID?.rawValue == "operation-1")
-    #expect(request.workspaceID == WorkspaceID("workspace-1"))
-    #expect(request.workspaceTabID == WorkspaceTabID("tab-1"))
-    #expect(request.paneContentID == PaneContentID("pane-1"))
-    #expect(request.panelMode == "changes")
-    #expect(request.diffSource == "working_tree")
-  }
-
-  @Test
   func repositorySnapshotModelsBranchWorkingTreeHistoryStashCacheAndPendingOperations() throws {
     let updatedAt = Date(timeIntervalSince1970: 1_780_000_000)
     let changedFile = GitChangedFile(

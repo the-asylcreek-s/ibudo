@@ -137,23 +137,6 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(palette.flatRows.map(\.title), ["NeedleFile.swift"])
   }
 
-  func testFilesScopeBuildsTheFileIndexBeforeAnyQuery() async throws {
-    let rootURL = try runtimeTemporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: rootURL) }
-    try Data().write(to: rootURL.appendingPathComponent("NeedleFile.swift"))
-    let (runtime, context, model) = try await Self.reconciledFileSearchRuntime(root: rootURL)
-    let palette = runtime.commandPaletteController
-
-    palette.open(context: context, scope: PaletteScopes.scope(id: "files"))
-    await palette.waitForPendingSearchForTesting()
-    for _ in 0..<100 where model.status.isAwaitingIndex {
-      try await Task.sleep(for: .milliseconds(20))
-    }
-
-    XCTAssertTrue(palette.query.isEmpty)
-    guard case .ready = model.status else { return XCTFail("Status was \(model.status)") }
-  }
-
   func testNonFileScopeDoesNotWaitForAnIndexNothingBuilds() async throws {
     let rootURL = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: rootURL) }

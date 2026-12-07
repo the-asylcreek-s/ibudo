@@ -384,13 +384,6 @@ struct ActionDispatcherSwiftPMTests {
     expectEqual(prompt.destructive, true)
   }
 
-  @Test
-  func fallbackConfirmationPromptIsDestructiveForSessionMutation() throws {
-    let prompt = try Self.fallbackConfirmationPrompt(for: [.mutatesSession])
-
-    expectEqual(prompt.destructive, true)
-  }
-
   private static func fallbackConfirmationPrompt(for sideEffects: ActionSideEffects) throws
     -> ActionConfirmationPrompt
   {

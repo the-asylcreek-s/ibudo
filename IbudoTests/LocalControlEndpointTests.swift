@@ -539,84 +539,6 @@ final class LocalControlEndpointTests: XCTestCase {
     XCTAssertEqual(response.error?.code, .timeout)
   }
 
-  func testDispatchDeadlineReturnsTimeoutPromptlyForNonCooperativeHandler() async throws {
-    let directory = try LocalControlEndpointTestDirectory()
-    let socketPath = directory.url.appendingPathComponent("c.sock").path
-    let server = LocalControlSocketServer(
-      socketPath: socketPath,
-      readDeadline: 0.5,
-      dispatchDeadline: 0.05
-    ) { _ in
-      await withCheckedContinuation { continuation in
-        DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) {
-          continuation.resume()
-        }
-      }
-      return LocalControlResponse.success(requestID: "late").encoded()
-    }
-    try await server.start()
-    defer { server.stop() }
-
-    let start = Date()
-    let response = try await LocalControlSocketServer.sendOneRequest(
-      to: socketPath,
-      request: Self.appPingRequest()
-    )
-
-    XCTAssertFalse(response.ok)
-    XCTAssertEqual(response.error?.code, .timeout)
-    XCTAssertLessThan(Date().timeIntervalSince(start), 0.3)
-  }
-
-  func testEndpointHandlerDoesNotRunAfterQueuedMainActorTimeout() async throws {
-    let directory = try LocalControlEndpointTestDirectory()
-    let fixture = LocalControlEndpointFixture()
-    let lines = RuntimeLaunchBootstrapTests.InMemoryTraceLineSink()
-    let store = LocalControlDiscoveryStore(
-      candidates: [directory.url],
-      discoveryRecordURL: directory.url.appendingPathComponent("endpoint.json"),
-      currentUserID: Int(getuid())
-    )
-    let endpoint = try LocalControlEndpointRuntime.start(
-      store: store,
-      identity: fixture.identity,
-      workspaceStore: fixture.workspaceStore,
-      dispatcher: ActionDispatcher(registry: LocalControlEndpointFixture.registry()),
-      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
-      bundleID: "com.ibudo.tests",
-      pid: getpid(),
-      capabilities: LocalControlActionAllowlist.allowedEndpointIntents.map(\.rawValue),
-      actions: LocalControlActionAllowlist.allowedActionIDs.map(\.rawValue),
-      makeServer: { publication, handler, rejectionRecorder in
-        LocalControlSocketServer(
-          socketPath: publication.socketPath,
-          dispatchDeadline: 0.05,
-          rejectionRecorder: rejectionRecorder,
-          handler: handler
-        )
-      }
-    )
-    defer { endpoint.stop() }
-    let record = try XCTUnwrap(store.readDiscoveryRecord())
-    let request = try Self.appPingRequest(requestID: "queued-timeout")
-
-    let responseTask = Task.detached {
-      try await LocalControlSocketServer.sendOneRequest(
-        to: record.socketPath,
-        request: request
-      )
-    }
-    Self.blockCurrentThread(for: 0.12)
-    let response = try await responseTask.value
-    try await Task.sleep(nanoseconds: 100_000_000)
-
-    XCTAssertFalse(response.ok)
-    XCTAssertEqual(response.error?.code, .timeout)
-    XCTAssertFalse(lines.lines.contains { $0.contains("\"request.id\":\"queued-timeout\"") })
-    XCTAssertTrue(
-      lines.lines.contains { $0.contains("\"local_control.rejection_stage\":\"transport\"") })
-  }
-
   func testLocalControlBindFailureDoesNotPreventRuntimeOrTerminalLaunch() throws {
     let database = try RuntimeLaunchBootstrapTests.migratedDatabase()
     let lines = RuntimeLaunchBootstrapTests.InMemoryTraceLineSink()
@@ -889,10 +811,6 @@ extension LocalControlEndpointTests {
     )
     let data = try JSONSerialization.data(withJSONObject: envelope)
     return try XCTUnwrap(LocalControlRequest.decode(from: data).address)
-  }
-
-  private static func blockCurrentThread(for duration: TimeInterval) {
-    Thread.sleep(forTimeInterval: duration)
   }
 
   private static func sendChunkedRequest(

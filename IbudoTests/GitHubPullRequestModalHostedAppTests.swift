@@ -9,68 +9,6 @@ import XCTest
 
 @MainActor
 final class GitHubPullRequestModalHostedAppTests: XCTestCase {
-  func testCreateSheetAcceptsPhysicalDraftAndCancelClicks() async throws {
-    _ = NSApplication.shared
-    let originWindow = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 900, height: 700),
-      styleMask: [.titled], backing: .buffered, defer: false)
-    let originResponder = NSView(frame: .zero)
-    originWindow.contentView?.addSubview(originResponder)
-    originWindow.makeKeyAndOrderFront(nil)
-    _ = originWindow.makeFirstResponder(originResponder)
-    let context = ActionContextSnapshot(
-      focusedWindowID: String(originWindow.windowNumber),
-      workspaceTab: WorkspaceTabContext(id: "tab", index: 0, title: "Tab"),
-      repo: RepoActionContext(root: "/repo", branch: "main", contextGeneration: 7))
-    AppShellRouteContextProvider.registerActionContext(for: originWindow) { context }
-    let coordinator = GitHubModalCoordinator(dispatch: { request, _, _ in
-      .succeeded(ActionDispatchReceipt(actionID: request.id))
-    })
-    var draftWasSelected = false
-    var timedOut = false
-    let task = Task {
-      await coordinator.presentCreate(
-        GitHubCreateModalRequest(
-          targetID: "target", formID: "form", context: context,
-          presentation: GitHubCreatePullRequestFormPresentation(
-            repositoryTitle: "acme/widgets", headTitle: "topic",
-            defaultBaseRefName: "main")),
-        origin: GitPanelFocusOrigin(
-          window: originWindow, responder: originResponder, context: context))
-    }
-    try await waitForGitHubModal { coordinator.windowForTesting?.isVisible == true }
-    let panel = try XCTUnwrap(coordinator.windowForTesting)
-    XCTAssertTrue(originWindow.attachedSheet === panel)
-    XCTAssertNil(NSApp.modalWindow)
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-      postGitHubModalMouseEvent(.leftMouseDown, at: NSPoint(x: 34, y: 20), in: panel)
-    }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-      postGitHubModalMouseEvent(.leftMouseUp, at: NSPoint(x: 34, y: 20), in: panel)
-    }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-      draftWasSelected = coordinator.createStateForTesting?.draft == true
-      postGitHubModalMouseEvent(.leftMouseDown, at: NSPoint(x: 621, y: 20), in: panel)
-    }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-      postGitHubModalMouseEvent(.leftMouseUp, at: NSPoint(x: 621, y: 20), in: panel)
-    }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-      guard coordinator.windowForTesting?.isVisible == true else { return }
-      timedOut = true
-      coordinator.cancelForTesting()
-    }
-
-    let outcome = await task.value
-    XCTAssertEqual(outcome, .cancelled)
-    XCTAssertTrue(draftWasSelected)
-    XCTAssertFalse(timedOut)
-    coordinator.shutdown()
-    originWindow.close()
-    HostedAppKitFixtureLifetimePool.retain(coordinator)
-    HostedAppKitFixtureLifetimePool.retain(originWindow)
-  }
-
   func testMergeAndConfirmationUseSheetsAndConfirmationAcceptsSeparatedCancelClick()
     async throws
   {

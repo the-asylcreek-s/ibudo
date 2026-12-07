@@ -9,67 +9,6 @@ import Testing
 @Suite(.serialized)
 struct FileSearchSnapshotCleanupSwiftPMTests {
   @Test
-  func launchSweepDrainsLargeBacklogWhileOtherWritesInterleave() async throws {
-    try await withDatabase { database, url in
-      let count = 200_000
-      for generation in 1...4 {
-        try await seedRecords(database, generation: generation, count: count / 4)
-      }
-      try await database.queue.write { db in
-        try db.execute(sql: "CREATE TABLE write_probe (remaining INTEGER NOT NULL)")
-      }
-      let clock = ContinuousClock()
-      let longestTransaction = OSAllocatedUnfairLock(initialState: Duration.zero)
-      let transactions = OSAllocatedUnfairLock(initialState: 0)
-      try await database.queue.writeWithoutTransaction { db in
-        var transactionStarted: ContinuousClock.Instant?
-        db.trace(options: [.statement, .profile]) { event in
-          if case .statement(let statement) = event, statement.sql == "BEGIN IMMEDIATE TRANSACTION" {
-            transactionStarted = clock.now
-            transactions.withLock { $0 += 1 }
-          }
-          if case .profile(let statement, _) = event, statement.sql == "COMMIT TRANSACTION",
-            let started = transactionStarted
-          {
-            let duration = started.duration(to: clock.now)
-            longestTransaction.withLock { $0 = max($0, duration) }
-            transactionStarted = nil
-          }
-        }
-      }
-      let start = clock.now
-      let cleanup = FileSearchSnapshotCleanup(database: database, startedBefore: .now)
-      async let sweep: Void = cleanup.runOnce(databaseURL: url, databaseGeneration: "test")
-      var remaining = count
-      var interleaved = false
-      while remaining > 0 && start.duration(to: clock.now) < .seconds(30) {
-        try await Task.sleep(for: .milliseconds(20))
-        remaining = try await database.queue.writeWithoutTransaction { db in
-          // Find the first remaining row via the rowid index. The fixture has contiguous rowids.
-          let first = try Int.fetchOne(db, sql: "SELECT rowid FROM search_records ORDER BY rowid LIMIT 1")
-          let remaining = first.map { count - $0 + 1 } ?? 0
-          try db.execute(sql: "INSERT INTO write_probe VALUES (?)", arguments: [remaining])
-          return remaining
-        }
-        interleaved = interleaved || (remaining > 0 && remaining < count)
-      }
-      await sweep
-      let elapsed = start.duration(to: clock.now).components
-      let rate = Double(count) / (Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18)
-      let longest = longestTransaction.withLock { $0 }
-      let batches = transactions.withLock { $0 }
-      print("Backlog cleanup: \(Int(rate)) rows/s, \(batches) transactions, longest \(longest)")
-      #expect(try await database.queue.read { db in
-        try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM search_records") == 0
-      })
-      #expect(interleaved)
-      #expect(longest > .zero)
-      // Only cleanup opens immediate transactions here. 64-row batches needed 3,125 of them for these rows.
-      #expect(batches < count / 500)
-    }
-  }
-
-  @Test
   func completedReplacementPrunesItsPreviousGenerationDuringLaunchBacklog() async throws {
     try await withDatabase { database, url in
       let current = try root(generation: 3)

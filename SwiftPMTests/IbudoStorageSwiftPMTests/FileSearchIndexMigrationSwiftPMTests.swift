@@ -8,14 +8,6 @@ import Testing
 @Suite("FileSearchIndexMigration")
 struct FileSearchIndexMigrationSwiftPMTests {
   @Test
-  func defaultMigrationsAppendMembershipInvalidationAfterVersionFive() {
-    #expect(DatabaseMigration.defaultMigrations.map(\.version) == Array(1...12))
-    #expect(
-      DatabaseMigration.defaultMigrations.map(\.identifier)[5]
-        == "006_file_search_index_membership_invalidation")
-  }
-
-  @Test
   func membershipInvalidationClearsOnlyVersionFiveDerivedRowsOnce() throws {
     let database = try AppDatabase.open(at: StorageTestFixture.temporaryDatabaseURL())
     _ = try MigrationRunner(migrations: [

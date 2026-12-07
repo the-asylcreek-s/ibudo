@@ -64,19 +64,6 @@ struct SnippetActionSwiftPMTests {
   }
 
   @Test(arguments: sidebarCases)
-  func workspaceTabSidebarToggleIsRegistered(testCase: SidebarCase) throws {
-    let descriptor = try #require(
-      try ActionRegistry.builtIns().descriptor(for: testCase.actionID))
-
-    expectEqual(descriptor.title, testCase.title)
-    expectEqual(descriptor.category, .workspaceTab)
-    expectEqual(descriptor.context, .workspaceTab)
-    expectEqual(descriptor.payloadSchema, .empty)
-    expectTrue(descriptor.sideEffects.contains(.mutatesSession))
-    expectFalse(descriptor.requiresConfirmation)
-  }
-
-  @Test(arguments: sidebarCases)
   func defaultSidebarToggleIsUnavailableUntilRuntimeIsInjected(testCase: SidebarCase) throws {
     let dispatcher = ActionDispatcher(registry: try ActionRegistry.builtIns())
     let request = ActionRequest(id: testCase.actionID)

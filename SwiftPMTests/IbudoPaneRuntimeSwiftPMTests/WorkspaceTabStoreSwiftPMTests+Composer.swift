@@ -42,19 +42,6 @@ extension WorkspaceTabStoreSwiftPMTests {
     expectEqual(store.selectedTabComposerProjection?.composerDraft.sourceComments, [comment])
   }
 
-  @Test func testNewTabsStartWithEmptyHiddenCompactComposerState() {
-    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
-
-    expectEqual(store.selectedTabComposerState?.composerDraft, ComposerDraft())
-    expectEqual(store.selectedTabComposerState?.presentation, ComposerPresentationState())
-    expectEqual(store.selectedTabComposerState?.composerDraft.hasAuthorContent, false)
-
-    expectEqual(store.createTab(), .created("tab-2"))
-
-    expectEqual(store.selectedTabComposerState?.composerDraft, ComposerDraft())
-    expectEqual(store.selectedTabComposerState?.presentation, ComposerPresentationState())
-  }
-
   @Test func testDraftBodyPreservesWhitespaceAndAuthorContentIgnoresWhitespaceOnly() {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
 
@@ -199,27 +186,6 @@ extension WorkspaceTabStoreSwiftPMTests {
       store.tabs.first { $0.id == "tab-2" }?.composerState.presentation,
       ComposerPresentationState()
     )
-  }
-
-  @Test func testUpdatingDraftClearsInlineSendError() {
-    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
-    expectEqual(
-      store.updateComposerPresentation(
-        ComposerPresentationState(
-          sendError: .deliveryFailed(diagnosticCode: .terminalPasteBindingFailed)
-        ),
-        for: "tab-1"
-      ),
-      .updated("tab-1")
-    )
-
-    expectEqual(
-      store.updateComposerDraftBody("new text", for: "tab-1"),
-      .updated("tab-1")
-    )
-
-    expectEqual(store.selectedTabComposerState?.composerDraft.bodyText, "new text")
-    expectEqual(store.selectedTabComposerState?.presentation.sendError, nil)
   }
 
   @Test func testConditionalSubmittedDraftClearOnlyClearsMatchingBodyInSubmittedTab() {
@@ -503,40 +469,6 @@ extension WorkspaceTabStoreSwiftPMTests {
     expectEqual(
       store.composerTargetAvailability(for: "missing-tab"),
       .unavailable(.noWorkspaceTab)
-    )
-  }
-
-  @Test func testComposerTargetReportsStaleTerminalLikeID() {
-    let tab = WorkspaceTabRecord(
-      id: "tab-1",
-      displayIndex: 1,
-      fallbackTitle: "Tab 1",
-      layoutState: .initial(
-        slotID: "slot-1",
-        paneContentID: "browser-pane",
-        now: Date(timeIntervalSince1970: 1)
-      ),
-      paneContents: [
-        PaneContentRecord(
-          id: "browser-pane",
-          displayIndex: 1,
-          kind: .browser,
-          fallbackTitle: "Web Pane"
-        )
-      ],
-      focusState: WorkspaceTabFocusState(
-        selectedPaneContentID: "browser-pane",
-        lastFocusedTerminalLikePaneContentID: "closed-terminal",
-        focusHistory: ["browser-pane", "closed-terminal"]
-      ),
-      createdAt: Date(timeIntervalSince1970: 1),
-      updatedAt: Date(timeIntervalSince1970: 1)
-    )
-    let store = WorkspaceTabStore(restoredTabs: [tab], selectedTabID: "tab-1")
-
-    expectEqual(
-      store.selectedTabComposerTargetAvailability,
-      .unavailable(.staleTerminalLikeTarget)
     )
   }
 

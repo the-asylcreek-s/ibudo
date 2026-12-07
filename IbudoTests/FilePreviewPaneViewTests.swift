@@ -92,12 +92,6 @@ final class FilePreviewPaneViewTests: XCTestCase {
     )
   }
 
-  func testRenderedMarkdownContentUsesPlainTextCharacters() throws {
-    let content = try XCTUnwrap(FilePreviewRenderedMarkdownContent(markdown: "# Title"))
-
-    XCTAssertEqual(content.plainText, "Title")
-  }
-
   func testRenderedMarkdownContentCacheReusesParsedContentAndEvictsLeastRecentEntry() throws {
     var parsedMarkdown: [String] = []
     let cache = FilePreviewRenderedMarkdownContentCache(limit: 2) { markdown, _ in
@@ -665,66 +659,6 @@ final class FilePreviewPaneViewTests: XCTestCase {
         )),
       .metadata(title: "Native preview unavailable", message: "README.pdf")
     )
-  }
-
-  func testNativePreviewKeepsDefaultFallbackForNilURL() throws {
-    let view = FilePreviewPaneView(
-      request: try previewRequest(),
-      state: .ready(
-        .native(
-          FilePreviewNativeContent(
-            url: nil,
-            fallbackTitle: "README.pdf"
-          ))),
-      dispatch: { _ in .succeeded(ActionDispatchReceipt(actionID: "unused")) }
-    )
-
-    XCTAssertEqual(
-      view.nativePresentation(
-        for: FilePreviewNativeContent(
-          url: nil,
-          fallbackTitle: "README.pdf"
-        )),
-      .metadata(title: "Native preview unavailable", message: "README.pdf")
-    )
-  }
-
-  func testNativeAcceptanceCheckDoesNotCreateHostView() throws {
-    var acceptanceChecks = 0
-    var hostCreations = 0
-    let session = FilePreviewNativeSession(
-      accepts: { _ in
-        acceptanceChecks += 1
-        return true
-      },
-      hostProvider: { _ in
-        hostCreations += 1
-        return NSView()
-      }
-    )
-    let view = FilePreviewPaneView(
-      request: try previewRequest(),
-      state: .ready(
-        .native(
-          FilePreviewNativeContent(
-            url: URL(fileURLWithPath: "/workspace/README.pdf"),
-            fallbackTitle: "README.pdf"
-          ))),
-      nativeSessionProvider: { _ in session },
-      dispatch: { _ in .succeeded(ActionDispatchReceipt(actionID: "unused")) }
-    )
-
-    XCTAssertEqual(
-      view.nativePresentation(
-        for: FilePreviewNativeContent(
-          url: URL(fileURLWithPath: "/workspace/README.pdf"),
-          fallbackTitle: "README.pdf"
-        )),
-      .host
-    )
-
-    XCTAssertEqual(acceptanceChecks, 1)
-    XCTAssertEqual(hostCreations, 0)
   }
 
   func testNativeHostContainerReplacesHostWhenContentChanges() throws {

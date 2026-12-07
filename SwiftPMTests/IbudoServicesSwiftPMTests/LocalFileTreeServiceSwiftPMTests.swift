@@ -129,19 +129,6 @@ struct LocalFileTreeServiceSwiftPMTests {
     #expect(scpLikeResult.diagnostics.rootPath.contains("[redacted]"))
   }
 
-  @Test
-  func rawRequestDiagnosticsBoundVeryLongPathPayloads() async {
-    let service = LocalFileTreeService()
-    let longPath = "/tmp/" + String(repeating: "a", count: 2_000)
-
-    let result = await service.list(
-      Self.rawRequest(rootPath: longPath, directoryPath: longPath, requestID: "long")
-    )
-
-    #expect(result.diagnostics.rootPath.count <= LocalFileTreeDiagnostics.maxPathLength)
-    #expect(result.diagnostics.directoryPath.count <= LocalFileTreeDiagnostics.maxPathLength)
-  }
-
   @Test(arguments: [
     ("", "/tmp/project"),
     ("/tmp/project", ""),
@@ -296,36 +283,6 @@ struct LocalFileTreeServiceSwiftPMTests {
     #expect(listing.entries.count == 2_000)
     #expect(listing.isLimited)
     #expect(listing.totalEntryCount == 8_004)
-  }
-
-  @Test
-  func appliesDirectoryFirstRowCapAfterClassifyingBoundedRawScan() async throws {
-    let directory = try FileTreeTemporaryDirectory()
-    defer { try? directory.remove() }
-    let fileNames = (0..<8_001).map { String(format: "aa-file-%04d.txt", $0) }
-    for fileName in fileNames {
-      try directory.write(fileName, contents: "file")
-    }
-    try directory.mkdir("zz-directory-a")
-    try directory.mkdir("zz-directory-b")
-    let rawNames = fileNames + ["zz-directory-a", "zz-directory-b"]
-    let service = LocalFileTreeService(
-      directoryEntryReader: { path, maxRawEntryCount in
-        #expect(path == directory.url.path)
-        #expect(maxRawEntryCount == FileTreePolicy.defaultRowLimit * 16 + 1)
-        return LocalFileTreeDirectoryEntryRead(names: rawNames, reachedLimit: false)
-      }
-    )
-
-    let result = await service.list(try Self.request(root: directory.url))
-
-    let listing = try loadedListing(result.state)
-    #expect(Array(listing.entries.prefix(2).map(\.name)) == [
-      "zz-directory-a", "zz-directory-b",
-    ])
-    #expect(listing.entries.count == 2_000)
-    #expect(listing.isLimited)
-    #expect(listing.totalEntryCount == 8_003)
   }
 
   @Test

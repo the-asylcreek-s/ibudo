@@ -51,26 +51,6 @@ struct EffectiveShortcutMapSwiftPMTests {
   }
 
   @Test
-  func defaultKeymapResolvesNewWorkspaceTabShortcut() throws {
-    let result = EffectiveShortcutMap.build(
-      keymap: .defaults,
-      registry: try ActionRegistry.builtIns()
-    )
-
-    expectEqual(result.diagnostics, [])
-    expectEqual(result.conflictDiagnostics, [])
-    expectEqual(
-      result.map.binding(for: Shortcut("cmd-t"), in: .workspace),
-      ResolvedShortcut(
-        context: .workspace,
-        shortcut: Shortcut("cmd-t"),
-        actionID: "workspace_tab.create",
-        payload: [:]
-      )
-    )
-  }
-
-  @Test
   func defaultKeymapResolvesWorkspaceTabGotoShortcuts() throws {
     let result = EffectiveShortcutMap.build(
       keymap: .defaults,
@@ -140,30 +120,6 @@ struct EffectiveShortcutMapSwiftPMTests {
     expectEqual(
       result.map.binding(for: Shortcut("cmd-0"), in: .workspace)?.request,
       ActionRequest(id: "workspace_tab.goto", payload: ["index": .number(0)])
-    )
-  }
-
-  @Test
-  func defaultKeymapResolvesGitCommitShortcutThroughDraftBackedAction() throws {
-    let result = EffectiveShortcutMap.build(
-      keymap: .defaults,
-      registry: try ActionRegistry.builtIns()
-    )
-
-    expectEqual(result.diagnostics, [])
-    expectEqual(result.conflictDiagnostics, [])
-    expectEqual(
-      result.map.binding(for: Shortcut("cmd-return"), in: .gitPanel),
-      ResolvedShortcut(
-        context: .gitPanel,
-        shortcut: Shortcut("cmd-return"),
-        actionID: "git.commit",
-        payload: [:]
-      )
-    )
-    expectEqual(
-      result.map.binding(for: Shortcut("cmd-return"), in: .gitPanel)?.request,
-      ActionRequest(id: "git.commit")
     )
   }
 

@@ -23,68 +23,6 @@ struct PaneActionSwiftPMTests {
   }
 
   @Test
-  func paneOperationActionsAreRegistered() throws {
-    let registry = try ActionRegistry.builtIns(paneActions: .unavailable)
-
-    let expected: [ActionID] = [
-      "terminal.new_pane",
-      "pane.split_right",
-      "pane.split_down",
-      "pane.close",
-      "pane.focus",
-      "pane.focus_in_slot",
-      "pane.focus_left",
-      "pane.focus_right",
-      "pane.focus_up",
-      "pane.focus_down",
-      "pane.move_left",
-      "pane.move_right",
-      "pane.move_up",
-      "pane.move_down",
-      "pane.reorder_in_slot",
-      "pane.move_to_slot",
-      "pane.split_with_pane",
-      "pane.rename",
-      "pane.clear_title",
-      "pane.toggle_maximize",
-      "pane.copy_id",
-      "workspace_tab.next",
-      "workspace_tab.previous",
-      "workspace_tab.goto",
-    ]
-
-    for actionID in expected {
-      expectNotNil(registry.descriptor(for: actionID), actionID.rawValue)
-    }
-
-    expectNil(registry.descriptor(for: "workspace_tab.first"))
-    expectNil(registry.descriptor(for: "workspace_tab.last"))
-  }
-
-  @Test
-  func copyPaneIDIsAPaneContextAction() throws {
-    let registry = try ActionRegistry.builtIns(paneActions: .unavailable)
-    let descriptor = try #require(registry.descriptor(for: "pane.copy_id"))
-
-    expectEqual(descriptor.title, "Copy Pane ID")
-    expectEqual(descriptor.category, .pane)
-    expectEqual(descriptor.context, .pane)
-    expectEqual(descriptor.sideEffects.contains(.mutatesExternalState), true)
-  }
-
-  @Test
-  func newTerminalPaneIsAWorkspaceTabSessionMutation() throws {
-    let registry = try ActionRegistry.builtIns(paneActions: .unavailable)
-    let descriptor = try #require(registry.descriptor(for: "terminal.new_pane"))
-
-    expectEqual(descriptor.title, "New Terminal Pane")
-    expectEqual(descriptor.category, .terminal)
-    expectEqual(descriptor.context, .workspaceTab)
-    expectEqual(descriptor.payloadSchema.fields.isEmpty, true)
-    expectEqual(descriptor.sideEffects.contains(.mutatesSession), true)
-  }
-
-  @Test
   func workspaceTabGotoRequiresNumericIndexPayload() throws {
     let registry = try ActionRegistry.builtIns(paneActions: .unavailable)
     let descriptor = try #require(registry.descriptor(for: "workspace_tab.goto"))

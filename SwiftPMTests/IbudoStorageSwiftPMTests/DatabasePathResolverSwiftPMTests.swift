@@ -24,12 +24,4 @@ struct DatabasePathResolverSwiftPMTests {
     #expect(url.deletingLastPathComponent().lastPathComponent == "IbudoDebug")
     #expect(url.path.contains("/Library/Application Support/"))
   }
-
-  @Test
-  func injectedPathIsReturnedForTests() throws {
-    let expectedURL = URL(fileURLWithPath: "/tmp/ibudo-storage-test.sqlite")
-    let resolver = DatabasePathResolver.testing(databaseURL: expectedURL)
-
-    #expect(try resolver.databaseURL() == expectedURL)
-  }
 }

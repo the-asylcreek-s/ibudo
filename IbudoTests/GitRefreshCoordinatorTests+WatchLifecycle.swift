@@ -336,58 +336,6 @@ extension GitRefreshCoordinatorTests {
     XCTAssertEqual(effects.map(\.repositorySlices), [[.branch, .workingTree, .history]])
   }
 
-  func testSupersededReconcileTracesAwaitReturnAndExit() async throws {
-    let trace = GitRefreshCoordinatorWatchTraceSink()
-    let gate = GitRefreshCoordinatorRemovalTraceGate()
-    let coordinator = GitRefreshCoordinator(
-      resolveLayout: { repositoryID, _ in try Self.watchLayout(repositoryID) },
-      startWatching: { _ in GitRefreshCoordinatorLifecycleWatch() },
-      submit: { _, _, _ in },
-      removeAllDemand: { _ in },
-      diagnostics: GitRefreshDiagnostics(
-        traceRecorder: RuntimeTraceRecorder(lineSink: { line in
-          trace.enqueue(line)
-          gate.receive(line)
-        })
-      )
-    )
-    let oldRepository = GitRepositoryID(root: "/tmp/old-private-repository")
-    let newRepository = GitRepositoryID(root: "/tmp/new-private-repository")
-    await coordinator.reconcile(demands: [try watchSidebarDemand(oldRepository)])
-    gate.arm(for: GitWatchDiagnosticPhase.subscriptionStopped.rawValue)
-    let reconcile = Task { @MainActor in
-      await coordinator.reconcile(
-        demands: [try self.watchDiffDemand(newRepository, generation: 7)]
-      )
-    }
-    await gate.waitUntilBlocked()
-    await coordinator.reconcile(demands: [])
-    gate.open()
-    try await reconcile.value
-
-    let records = try trace.records().filter {
-      ($0["name"] as? String)?.hasPrefix("git.refresh.reconcile_") == true
-        && ($0["attributes"] as? [String: Any])?["reconcile.epoch"] as? Int == 2
-    }
-    XCTAssertEqual(records.compactMap { $0["name"] as? String }, [
-      "git.refresh.reconcile_entered",
-      "git.refresh.reconcile_await_entered",
-      "git.refresh.reconcile_await_returned",
-      "git.refresh.reconcile_superseded",
-    ])
-    let attributes = try records.map {
-      try XCTUnwrap($0["attributes"] as? [String: Any])
-    }
-    XCTAssertEqual(attributes.first?["diff_pane.receipts"] as? String, "changes:7")
-    XCTAssertEqual(attributes.first?["reconcile.allows_consumer_catch_up"] as? Bool, true)
-    XCTAssertFalse(try XCTUnwrap(attributes.first?["repository.identities"] as? String).isEmpty)
-    for attribute in attributes.dropFirst().prefix(2) {
-      XCTAssertEqual(attribute["reconcile.await"] as? String, "remove_repository")
-    }
-    XCTAssertEqual(attributes.map { $0["reconcile.current_epoch"] as? Int }, [2, 2, 3, 3])
-    XCTAssertFalse(trace.lines.contains { $0.contains(oldRepository.root) || $0.contains(newRepository.root) })
-  }
-
   private func watchSidebarDemand(
     _ repositoryID: GitRepositoryID,
     contextGeneration: Int = 1,

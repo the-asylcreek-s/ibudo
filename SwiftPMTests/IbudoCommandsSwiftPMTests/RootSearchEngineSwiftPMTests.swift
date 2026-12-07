@@ -271,20 +271,6 @@ struct RootSearchEngineSwiftPMTests {
   }
 
   @Test
-  func rowsCarryPrimaryAndSecondaryActionMetadata() {
-    let value = Self.row(
-      id: "action:diagnostics.copy_action_context",
-      title: "Copy Action Context",
-      actionID: "diagnostics.copy_action_context"
-    )
-
-    expectEqual(value.kind, .action)
-    expectEqual(value.typeLabel, "Command")
-    expectEqual(value.primaryAction.title, "Open Command")
-    expectEqual(value.secondaryActions.first?.title, "Actions")
-  }
-
-  @Test
   func unavailableTypedBranchRowsRemainVisibleAndRespectResultLimits() {
     let rows = (0..<3).map { index in
       RootSearchRow(

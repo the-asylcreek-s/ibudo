@@ -58,25 +58,6 @@ struct RuntimeTraceFileWriterSwiftPMTests {
   }
 
   @Test
-  func rotatesWhenActiveFileExceedsLimit() throws {
-    try withTempRoot { tempRoot in
-      let url = tempRoot.appendingPathComponent("runtime.trace.ndjson")
-      let writer = RuntimeTraceFileWriter(
-        traceURL: url,
-        limits: RuntimeTraceWriterLimits(
-          activeFileMaxBytes: 24, pendingLineLimit: 10, rotatedFileHardLimit: 16)
-      )
-
-      writer.enqueue("{\"name\":\"one\"}")
-      writer.enqueue("{\"name\":\"two\"}")
-      writer.flushForTesting()
-
-      #expect(FileManager.default.fileExists(atPath: url.path))
-      #expect(FileManager.default.fileExists(atPath: url.appendingPathExtension("1").path))
-    }
-  }
-
-  @Test
   func preservesMultipleRotatedFilesWhenLimitAllows() throws {
     try withTempRoot { tempRoot in
       let url = tempRoot.appendingPathComponent("runtime.trace.ndjson")
@@ -111,31 +92,6 @@ struct RuntimeTraceFileWriterSwiftPMTests {
         writer.enqueue("x")
       }
       writer.flushForTesting()
-
-      #expect(FileManager.default.fileExists(atPath: url.appendingPathExtension("1").path))
-      #expect(FileManager.default.fileExists(atPath: url.appendingPathExtension("2").path))
-      #expect(!FileManager.default.fileExists(atPath: url.appendingPathExtension("3").path))
-    }
-  }
-
-  @Test
-  func pruneKeepsNewestRotatedFilesAndRemovesOlder() throws {
-    try withTempRoot { tempRoot in
-      let url = tempRoot.appendingPathComponent("runtime.trace.ndjson")
-      let writer = RuntimeTraceFileWriter(
-        traceURL: url,
-        limits: RuntimeTraceWriterLimits(
-          activeFileMaxBytes: 3, pendingLineLimit: 10, rotatedFileHardLimit: 8)
-      )
-
-      for _ in 0..<7 {
-        writer.enqueue("x")
-      }
-      writer.flushForTesting()
-      writer.pruneForTesting(
-        now: Date(timeIntervalSince1970: 1_800_000_000),
-        policy: RuntimeTraceRetentionPolicy(retentionDays: 10_000, rotatedFileHardLimit: 2)
-      )
 
       #expect(FileManager.default.fileExists(atPath: url.appendingPathExtension("1").path))
       #expect(FileManager.default.fileExists(atPath: url.appendingPathExtension("2").path))

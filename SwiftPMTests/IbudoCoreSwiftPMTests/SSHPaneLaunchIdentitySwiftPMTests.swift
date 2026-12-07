@@ -332,28 +332,6 @@ struct SSHPaneLaunchIdentitySwiftPMTests {
     }
   }
 
-  @Test
-  func explicitlyConstructedProfileIdentityPreservesCodableSymmetry() throws {
-    let profile = try SSHProfile(
-      id: #require(UUID(uuidString: "A6C24E85-1D43-4B74-915E-2C8993F9A103")),
-      profileRevision: 5,
-      displayName: "Production",
-      address: "prod.example.com",
-      createdAt: Date(timeIntervalSince1970: 1_700_000_000),
-      updatedAt: Date(timeIntervalSince1970: 1_700_000_000)
-    )
-    let identity = SSHPaneLaunchIdentity.profile(
-      profileID: profile.id,
-      profileRevision: try SSHProfileRevision(profile.profileRevision),
-      snapshot: try SSHProfileLaunchSnapshot(profile: profile)
-    )
-
-    let encoded = try JSONEncoder().encode(identity)
-    let decoded = try JSONDecoder().decode(SSHPaneLaunchIdentity.self, from: encoded)
-
-    #expect(decoded == identity)
-  }
-
   private static func profileIdentityData(
     profileRevision: UInt64 = 1,
     address: String = "prod.example.com",

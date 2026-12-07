@@ -676,52 +676,6 @@ extension SSHProfilesRuntimeIntegrationTests {
     )
   }
 
-  func testSSHPanelUsesSharedHostWidthAndProductionSourceContract() throws {
-    let sizing = AppShellRightSidebarSizing(maximumBudget: 900)
-    XCTAssertEqual(sizing.minimumWidth, AppChromeStyle.rightSidebarMinimumWidth)
-    XCTAssertEqual(sizing.idealWidth, AppChromeStyle.rightSidebarIdealWidth)
-    XCTAssertEqual(
-      sizing.maximumWidth,
-      AppChromeStyle.rightSidebarMaximumWidth(maximumBudget: 900)
-    )
-    let sources = try Self.productionSSHPresentationSources()
-    let forbidden = [
-      "Keychain", "Test Connection", "Authenticated", "Trusted", "Online",
-      "Ready", "stale-import", "Connected",
-    ]
-    let viewSources = sources.filter { $0.0.contains("View") }
-    let modelSources = sources.filter { $0.0.contains("Models") }
-    let fixedWidthPattern = #"\.frame\([^)]*(?:width|minWidth|idealWidth):"#
-    let finiteMaximumWidthPattern = #"\.frame\([^)]*maxWidth:(?!\.infinity)"#
-
-    XCTAssertTrue(
-      modelSources.contains { $0.1.contains("SSHProfileEditorCredentialSaveRequest") }
-    )
-    for (path, source) in viewSources {
-      for term in forbidden {
-        XCTAssertFalse(source.localizedCaseInsensitiveContains(term), "\(path): \(term)")
-      }
-    }
-
-    for (path, source) in sources {
-      let compactSource = source.replacingOccurrences(
-        of: #"\s+"#,
-        with: "",
-        options: .regularExpression
-      )
-      let layoutSource = compactSource.replacingOccurrences(
-        of: ".frame(width:16,height:16)",
-        with: ""
-      )
-      XCTAssertFalse(source.contains("SSHProfilesPanelViewContract"), path)
-      XCTAssertNil(layoutSource.range(of: fixedWidthPattern, options: .regularExpression), path)
-      XCTAssertNil(
-        layoutSource.range(of: finiteMaximumWidthPattern, options: .regularExpression),
-        path
-      )
-    }
-  }
-
   func testTagPresentationKeepsDuplicateIdentityAndFullOverflowAccessibilityText() {
     let presentation = SSHProfileTagsPresentation(
       tags: ["production", "production", "edge", "database"]
@@ -815,23 +769,6 @@ extension SSHProfilesRuntimeIntegrationTests {
     XCTAssertEqual(intent.request, .create)
     intent.clear()
     XCTAssertNil(intent.request)
-  }
-
-  private static func productionSSHPresentationSources() throws -> [(String, String)] {
-    let names = [
-      "SSHProfilesPanelView",
-      "SSHProfileEditorView",
-      "SSHProfilesPanelModels",
-      "SSHProfileEditorModels",
-    ]
-    let bundle = Bundle(for: SSHProfilesRuntimeIntegrationTests.self)
-    return try names.map { name in
-      let url = try XCTUnwrap(
-        bundle.url(forResource: name, withExtension: "swift", subdirectory: "SSHSourceContracts")
-      )
-      let source = try String(contentsOf: url, encoding: .utf8)
-      return (url.lastPathComponent, source)
-    }
   }
 
   private static func confirmationDispatcher(

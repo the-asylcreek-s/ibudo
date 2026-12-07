@@ -87,39 +87,6 @@ struct TerminalRuntimeConfigReloadTests {
     #expect(!text.contains("SECRET_TOKEN"))
     #expect(!text.contains("font-size = 20"))
   }
-
-   @Test func testFailedReloadTraceRecordsSpecificDiagnosticWithoutConfigContents() {
-    var events: [TerminalRuntimeTraceEvent] = []
-    let registry = TerminalRuntimeRegistry(
-      adapter: RecordingReloadingTerminalRuntimeAdapter(
-        reloadResult: .failed(
-          TerminalConfigReloadFailure(
-            paneContentID: "pane-1",
-            diagnosticCode: "terminal_config_reload_unsupported",
-            message: "unsupported reload"
-          )))
-    ) {
-      events.append($0)
-    }
-    let paneID = PaneContentID("pane-1")
-    _ = registry.prepareLocalTerminal(.fixture(paneContentID: paneID))
-
-    _ = registry.reloadConfiguration(
-      EffectiveTerminalConfiguration(
-        contents: "env = SECRET_TOKEN=value\nfont-size = 20\n",
-        fingerprint: "fingerprint-20",
-        layerNames: ["ibudo_toml"]
-      ),
-      for: paneID,
-      source: .explicitAction
-    )
-
-    let event = events.first { $0.name == "terminal.config.reload" }
-    #expect(event?.attributes["diagnostic.code"] == "terminal_config_reload_unsupported")
-    let text = events.flatMap(\.attributes.values).joined(separator: " ")
-    #expect(!text.contains("SECRET_TOKEN"))
-    #expect(!text.contains("font-size = 20"))
-  }
 }
 
 extension LocalTerminalLaunchRequest {

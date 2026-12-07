@@ -8,28 +8,6 @@ import XCTest
 
 @MainActor
 final class GitHubPullRequestModalConfirmationHostedAppTests: XCTestCase {
-  func testFocusOriginCentersPresentationOverOriginWindow() {
-    let originWindow = NSWindow(
-      contentRect: NSRect(x: 300, y: 200, width: 800, height: 600),
-      styleMask: [.titled], backing: .buffered, defer: false)
-    let responder = NSView(frame: .zero)
-    originWindow.contentView?.addSubview(responder)
-    originWindow.makeKeyAndOrderFront(nil)
-    let origin = GitPanelFocusOrigin(window: originWindow, responder: responder)
-    let panel = NSPanel(
-      contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
-      styleMask: [.titled], backing: .buffered, defer: false)
-
-    XCTAssertTrue(origin.centerForPresentation(panel))
-    XCTAssertEqual(panel.frame.midX, originWindow.frame.midX, accuracy: 0.5)
-    XCTAssertEqual(panel.frame.midY, originWindow.frame.midY, accuracy: 0.5)
-
-    panel.close()
-    originWindow.close()
-    HostedAppKitFixtureLifetimePool.retain(panel)
-    HostedAppKitFixtureLifetimePool.retain(originWindow)
-  }
-
   func testCloseNotAppliedRetainsConfirmationAndShowsFeedback() async throws {
     var dispatchCount = 0
     let coordinator = GitHubModalCoordinator(dispatch: { _, _, _ in

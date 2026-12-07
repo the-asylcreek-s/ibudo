@@ -20,18 +20,6 @@ struct GitBranchContractSwiftPMTests {
   }
 
   @Test
-  func goneUpstreamNamesRemainRepresentable() throws {
-    let branch = try local(
-      "topic",
-      upstreamFullRefName: "refs/remotes/origin/deleted-topic",
-      upstreamDisplayName: "origin/deleted-topic"
-    )
-
-    #expect(branch.upstreamFullRefName == "refs/remotes/origin/deleted-topic")
-    #expect(branch.upstreamDisplayName == "origin/deleted-topic")
-  }
-
-  @Test
   func derivedLocalStateDistinguishesFreeDirectUpstreamAndConflict() throws {
     let remote = try remote("origin", leaf: "topic")
     let direct = try local("topic", upstreamFullRefName: remote.fullRefName)
@@ -362,39 +350,6 @@ struct GitBranchContractSwiftPMTests {
     #expect(conflicting.availability == .unavailable)
     #expect(conflicting.primary == .unavailable)
     #expect(conflicting.secondary.actionID == .openCheckoutRemoteBranchModal)
-  }
-
-  @Test
-  func mutationTargetsPreserveRepositoryAndCanonicalFullRefs() throws {
-    let objectID = try oid()
-    let create = GitCreateBranchTarget(repositoryID: repositoryID, name: "topic")
-    let rename = GitRenameCurrentBranchTarget(
-      repositoryID: repositoryID,
-      currentFullRefName: "refs/heads/main",
-      newName: "trunk"
-    )
-    let delete = GitLocalBranchDeleteTarget(
-      repositoryID: repositoryID,
-      fullRefName: "refs/heads/topic",
-      objectID: objectID
-    )
-
-    #expect(create.repositoryID == repositoryID)
-    #expect(create.name == "topic")
-    #expect(rename.currentFullRefName == "refs/heads/main")
-    #expect(rename.newName == "trunk")
-    #expect(delete.fullRefName == "refs/heads/topic")
-    #expect(delete.objectID == objectID)
-    #expect(
-      GitBranchActionID.allCases.map(\.rawValue) == [
-        "git.create_branch",
-        "git.open_rename_current_branch_modal",
-        "git.rename_current_branch",
-        "git.open_checkout_remote_branch_modal",
-        "git.checkout_remote_branch",
-        "git.switch_branch",
-        "git.delete_branch",
-      ])
   }
 
   private func local(

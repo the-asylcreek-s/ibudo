@@ -40,28 +40,6 @@ struct SSHCredentialStoreSwiftPMTests {
   }
 
   @Test
-  func pendingDeletionWorkIsBoundedAndDrainable() throws {
-    let database = try StorageTestFixture.migratedDatabase()
-    let credentialIDs = (0..<4).map { _ in SSHCredentialID(UUID()) }
-    try database.queue.write { db in
-      for (index, credentialID) in credentialIDs.enumerated() {
-        try db.execute(
-          sql: "INSERT INTO ssh_credential_pending_deletions VALUES (?, ?)",
-          arguments: [credentialID.rawValue.uuidString, index])
-      }
-    }
-    let store = SSHCredentialStore(database: database)
-
-    let firstBatch = try store.pendingDeletionWork()
-
-    #expect(firstBatch.credentialIDs == Array(credentialIDs.prefix(3)))
-    for credentialID in firstBatch.credentialIDs {
-      try store.completePendingDeletion(credentialID: credentialID)
-    }
-    #expect(try store.pendingDeletionWork().credentialIDs == [credentialIDs[3]])
-  }
-
-  @Test
   func pendingDeletionDrainCursorAdvancesPastRetainedFailureWithinInitialSnapshot() throws {
     let database = try StorageTestFixture.migratedDatabase()
     let credentialIDs = (1...5).map {

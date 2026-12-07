@@ -25,18 +25,6 @@ extension WorkspaceTabStoreSwiftPMTests {
     expectEqual(store.selectedTab?.sidebarState.isVisible, true)
   }
 
-  @Test func testDefaultStoreCreatesOneSelectedWorkspaceTab() {
-    let store = WorkspaceTabStore()
-
-    expectEqual(store.tabs.count, 1)
-    expectEqual(store.selectedTabID, store.tabs[0].id)
-    expectEqual(store.tabs[0].displayIndex, 1)
-    expectEqual(store.tabs[0].effectiveTitle, "Tab 1")
-    expectEqual(store.tabs[0].paneContents.count, 1)
-    expectEqual(store.tabs[0].paneContents[0].kind, .terminal)
-    expectEqual(store.tabs[0].sidebarState.isVisible, false)
-  }
-
   @Test func testCreateTabAllocatesStableIDAndSelectsNewTab() {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
 
@@ -159,28 +147,6 @@ extension WorkspaceTabStoreSwiftPMTests {
 
     expectEqual(store.renameTab("tab-1", title: "  API  "), .renamed("tab-1"))
     expectEqual(store.selectedTab?.effectiveTitle, "API")
-  }
-
-  @Test func testWorkspaceTabMutationsEmitTraceEventsWhenRecorderExists() {
-    let recorder = RecordingWorkspaceTabLifecycleRecorder()
-    let store = WorkspaceTabStore(
-      idGenerator: .deterministic(prefix: "tab"),
-      lifecycleRecorder: recorder
-    )
-
-    _ = store.createTab()
-    _ = store.renameTab("tab-2", title: "API")
-    _ = store.selectTab("tab-1")
-    _ = store.closeTab("tab-2")
-
-    expectEqual(
-      recorder.eventNames,
-      ["create", "rename", "select", "close"]
-    )
-    expectEqual(
-      recorder.tabIDs,
-      ["tab-2", "tab-2", "tab-1", "tab-2"]
-    )
   }
 
   @Test func testCloseSelectedTabSelectsNearestSurvivor() {

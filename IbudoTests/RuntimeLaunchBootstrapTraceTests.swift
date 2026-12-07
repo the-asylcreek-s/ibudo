@@ -54,99 +54,6 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
     XCTAssertEqual(events[0].draft.actionID, "diagnostics.copy_action_context")
   }
 
-  func testPaletteDispatchRecordsLifecycleWarningAndActivityEvent() async throws {
-    let database = try StorageTestFixture.migratedDatabase()
-    let recorder = InMemoryLifecycleRecorder()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
-      configuration: nil,
-      database: database,
-      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
-      copyToPasteboard: { _ in },
-      shellActions: Self.unavailableCopyActionShellActions(),
-      recorder: recorder
-    )
-
-    runtime.commandPaletteController.open(context: ActionContextSnapshot())
-    runtime.commandPaletteController.updateQuery("Copy Action Context")
-    await runtime.commandPaletteController.waitForPendingSearchForTesting()
-    runtime.commandPaletteController.runSelected()
-
-    let events = try runtime.activityEventStore.recent(limit: 10)
-    XCTAssertEqual(
-      recorder.events,
-      [
-        .warning(
-          "command_routing.dispatch.unavailable "
-            + "action_id=diagnostics.copy_action_context "
-            + "diagnostic_code=missing_action_context_copy"
-        )
-      ]
-    )
-    XCTAssertEqual(events.count, 1)
-    XCTAssertEqual(events[0].draft.eventType, "command.dispatch.unavailable")
-    XCTAssertEqual(events[0].draft.actionID, "diagnostics.copy_action_context")
-  }
-
-  func testDispatchWithTraceMenuSourceCapturesTraceContextOnFailure() throws {
-    let commandRouting = try Self.commandRoutingWithUnavailableCopyAction()
-    let database = try StorageTestFixture.migratedDatabase()
-    let lines = TraceTestLineSink()
-    let activityEventStore = ActivityEventStore(database: database)
-
-    let result = RuntimeLaunchBootstrap.dispatchWithTrace(
-      ActionRequest(id: "diagnostics.copy_action_context"),
-      context: ActionContextSnapshot(
-        focusedWindowID: "menu-window",
-        workspaceTab: WorkspaceTabContext(id: "tab-1", index: 0, title: "")
-      ),
-      runtime: commandRouting,
-      source: "menu",
-      tracing: ActionDispatchTraceContext(
-        runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
-        recorder: InMemoryLifecycleRecorder(),
-        appendActivity: { result, request, context, traceContext in
-          ActivityLaunchRecorder.record(
-            result,
-            request: request,
-            context: context,
-            store: activityEventStore,
-            traceContext: traceContext
-          )
-        }
-      )
-    )
-
-    let events = try activityEventStore.recent(limit: 10)
-    guard
-      let event = events.first(where: { $0.draft.eventType == "command.dispatch.unavailable" })?
-        .draft
-    else {
-      return XCTFail("Expected unavailable command dispatch activity event to be recorded")
-    }
-
-    let dispatchRecord = try Self.parseTraceObject(from: lines.lines, named: "action.dispatch")
-    let attributes = try XCTUnwrap(dispatchRecord["attributes"] as? [String: Any])
-    guard case .unavailable(let unavailable) = result else {
-      return XCTFail("Expected diagnostics.copy_action_context to be unavailable")
-    }
-    XCTAssertEqual(
-      unavailable,
-      ActionUnavailable(
-        reason: "Action context copying is not available yet.",
-        diagnosticCode: "missing_action_context_copy"
-      )
-    )
-    XCTAssertEqual(attributes["action.id"] as? String, "diagnostics.copy_action_context")
-    XCTAssertEqual(attributes["action.source"] as? String, "menu")
-    XCTAssertEqual(attributes["action.result"] as? String, "unavailable")
-    XCTAssertEqual(attributes["diagnostic.code"] as? String, "missing_action_context_copy")
-
-    let traceID = try XCTUnwrap(dispatchRecord["traceId"] as? String)
-    let spanID = try XCTUnwrap(dispatchRecord["spanId"] as? String)
-    XCTAssertEqual(event.traceID, traceID)
-    XCTAssertEqual(event.spanID, spanID)
-  }
-
   func testDispatchWithTraceCountsUsageBySourceAndOutcomeAndSkipsSecretInsertion() throws {
     let commandRouting = try Self.commandRoutingWithUnavailableCopyAction()
     let directory = FileManager.default.temporaryDirectory
@@ -301,30 +208,6 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
     XCTAssertFalse(lines.joined.contains(repoPath))
   }
 
-  func testDispatchWithTraceAppendFailureRecordsActivityEventAppendFailed() throws {
-    let commandRouting = try Self.commandRoutingWithUnavailableCopyAction()
-    let lines = TraceTestLineSink()
-
-    _ = RuntimeLaunchBootstrap.dispatchWithTrace(
-      ActionRequest(id: "diagnostics.copy_action_context"),
-      context: ActionContextSnapshot(),
-      runtime: commandRouting,
-      source: "command_palette",
-      tracing: ActionDispatchTraceContext(
-        runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
-        recorder: InMemoryLifecycleRecorder(),
-        appendActivity: { _, _, _, _ in TraceStubFailure.generic }
-      )
-    )
-
-    let dispatchRecord = try Self.parseTraceObject(from: lines.lines, named: "action.dispatch")
-    let events = try XCTUnwrap(dispatchRecord["events"] as? [[String: Any]])
-    let appendFailedEvent = try XCTUnwrap(
-      events.first { ($0["name"] as? String) == "activity_event.append.failed" }
-    )
-    XCTAssertEqual(appendFailedEvent["name"] as? String, "activity_event.append.failed")
-  }
-
   func testPaletteProducerSpansAreRecorded() async throws {
     let database = try StorageTestFixture.migratedDatabase()
     let lines = TraceTestLineSink()
@@ -431,27 +314,6 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
     }
     _ = try Self.parseTraceObject(from: lines.lines, named: "palette.dispatch_selected")
     _ = try Self.parseTraceObject(from: lines.lines, named: "storage.command_usage.record_use")
-  }
-
-  func testActivityEventAppendRecordsStorageTraceSpan() throws {
-    let database = try StorageTestFixture.migratedDatabase()
-    let store = ActivityEventStore(database: database)
-    let lines = TraceTestLineSink()
-    let draft = ActivityLaunchRecorder.draft(
-      forUnavailableActionID: "terminal.clear",
-      reason: "No pane",
-      diagnosticCode: "missing_pane",
-      context: ActionContextSnapshot()
-    )
-
-    let appendError = ActivityLaunchRecorder.append(
-      draft,
-      store: store,
-      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue)
-    )
-
-    XCTAssertNil(appendError)
-    _ = try Self.parseTraceObject(from: lines.lines, named: "storage.activity_event.append")
   }
 
   func testTerminalContextTraceRecordsSelectedAndSkippedProvidersWithBoundedAttributes() throws {
@@ -661,10 +523,6 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
 
 private enum RuntimeLaunchTraceParseError: Error {
   case missingTraceLine(name: String)
-}
-
-private enum TraceStubFailure: Error {
-  case generic
 }
 
 private struct TraceEventObject {

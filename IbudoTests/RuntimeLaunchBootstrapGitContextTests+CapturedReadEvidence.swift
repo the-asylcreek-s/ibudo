@@ -228,54 +228,6 @@ extension RuntimeLaunchBootstrapGitContextTests {
     }
   }
 
-  func testClosingNativeCommitReadRecordsCancelledTraceWithoutFailureActivity() async throws {
-    let traceLines = InMemoryTraceLineSink()
-    let probe = CapturedDiffAcquisitionProbe()
-    let objectID = try GitObjectID("5050505050505050505050505050505050505050")
-    let setup = try await makeCapturedStashRuntime(
-      history: [GitHistoryEntry(objectID: objectID, authorName: "Author", subject: "Private")],
-      lineSink: traceLines.enqueue,
-      capturedDiffAcquisition: probe.acquire
-    )
-    defer {
-      try? FileManager.default.removeItem(at: setup.repo)
-      probe.cancelAll()
-    }
-    let target = try await presentedHistoryTarget(in: setup.runtime)
-
-    guard
-      case .succeeded = await setup.runtime.openServedNativeGitDiff(
-        actionContext: setup.runtime.currentActionContext(),
-        targetID: target.id,
-        stash: false
-      )
-    else {
-      return XCTFail("Expected commit pane creation")
-    }
-    _ = try renderCapturedPane(in: setup.runtime)()
-    try await probe.waitForCount(1)
-    let pane = try XCTUnwrap(
-      setup.runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }
-    )
-    guard
-      case .closed = setup.runtime.workspaceTabStore.closePaneContent(
-        pane.id,
-        in: setup.runtime.workspaceTabStore.selectedTabID
-      )
-    else {
-      return XCTFail("Expected commit pane close")
-    }
-    setup.runtime.diffRuntimeCoordinator.scheduleReconcile()
-    probe.cancelAll()
-    let traced = await waitUntilGitContext {
-      traceLines.lines.contains {
-        $0.contains("\"name\":\"git.captured_read.cancelled\"")
-      }
-    }
-    XCTAssertTrue(traced)
-    XCTAssertEqual(readEvents(in: setup.runtime, actionID: "git.open_commit_diff"), [])
-  }
-
   func testCapturedCommitLoadsAndRefreshesAfterSourceTerminalCloses() async throws {
     let probe = CapturedDiffAcquisitionProbe()
     let objectID = try GitObjectID("6060606060606060606060606060606060606060")

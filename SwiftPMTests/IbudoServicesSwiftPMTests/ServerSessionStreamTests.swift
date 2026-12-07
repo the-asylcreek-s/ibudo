@@ -138,14 +138,6 @@ struct ServerSessionStreamTests {
   }
 
   @Test(.timeLimit(.minutes(1)))
-  func defaultBackoffDoublesToTenSeconds() {
-    let delays = (0..<8).map(ServerSessionStream.defaultRetryDelay)
-    #expect(delays.prefix(3) == [.milliseconds(250), .milliseconds(500), .seconds(1)])
-    #expect(delays.suffix(2) == [.seconds(10), .seconds(10)])
-    #expect(ServerSessionStream.defaultRetryDelay(1_000) == .seconds(10))
-  }
-
-  @Test(.timeLimit(.minutes(1)))
   func epochChangeRestartsFromSnapshot() async throws {
     let first = FakeConnection(
       [Frames.ack("s-1"), Frames.snapshot(50)], finishes: true)

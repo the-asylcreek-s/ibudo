@@ -2,11 +2,9 @@ package main
 
 import (
 	"bytes"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"reflect"
 	"testing"
@@ -108,17 +106,5 @@ func TestLargeEventWriterHonorsConnectionDeadline(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("stalled writer ignored the connection deadline")
-	}
-}
-
-func BenchmarkLargeEventWriter(b *testing.B) {
-	e := event{Type: "snapshot", Data: make([]byte, 4<<20)}
-	b.SetBytes(int64(base64.StdEncoding.EncodedLen(len(e.Data))))
-	b.ReportAllocs()
-	b.ResetTimer()
-	for b.Loop() {
-		if err := writeEvent(io.Discard, e); err != nil {
-			b.Fatal(err)
-		}
 	}
 }

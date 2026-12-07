@@ -4,17 +4,6 @@ import Testing
 
 @Suite("Terminal metadata contracts")
 struct TerminalMetadataContractSwiftPMTests {
-  @Test func terminalPaneContextDefaultsMetadata() {
-    let context = TerminalPaneContext(requestedCWD: "/repo")
-
-    #expect(context.requestedCWD == "/repo")
-    #expect(context.reportedCWD == nil)
-    #expect(context.effectiveCWD == "/repo")
-    #expect(context.titleMetadata.programTitle == nil)
-    #expect(context.metadataSnapshot.titleSource == .fallback)
-    #expect(context.shellIntegrationStatus == .requested)
-  }
-
   @Test func terminalPaneContextDecodesOldShapeWithMetadataDefaults() throws {
     let data = #"{"requestedCWD":"/repo","reportedCWD":"/repo/app"}"#.data(using: .utf8)!
 

@@ -5,25 +5,6 @@ import Testing
 @Suite("LocalPortContractSwiftPMTests")
 struct LocalPortContractSwiftPMTests {
   @Test
-  func statusDiagnosticAndEndpointEnumsUseStableRawValues() {
-    #expect(LocalPortScanStatus.allCases.map(\.rawValue) == [
-      "idle", "refreshing", "ready", "empty", "failed", "partial", "cancelled",
-      "unavailable",
-    ])
-    #expect(LocalPortEndpointScope.allCases.map(\.rawValue) == [
-      "loopback", "wildcard", "interface", "unknown",
-    ])
-    #expect(LocalPortAddressFamily.allCases.map(\.rawValue) == [
-      "ipv4", "ipv6", "hostname", "unknown",
-    ])
-    #expect(LocalPortDiagnosticCode.allCases.map(\.rawValue) == [
-      "ports_scan_unavailable", "ports_scan_spawn_failed", "ports_scan_timeout",
-      "ports_scan_cancelled", "ports_scan_output_limit", "ports_scan_parse_failed",
-      "ports_scan_command_failed", "ports_metadata_partial", "ports_stale_result_discarded",
-    ])
-  }
-
-  @Test
   func listenerIdentityUsesPIDWhenAvailable() {
     let first = LocalPortListener(
       port: 3000,

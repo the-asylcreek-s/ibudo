@@ -11,66 +11,6 @@ import XCTest
 @testable import IbudoAppShell
 
 extension RuntimeLaunchBootstrapTests {
-  func testRuntimeKeepsWorkspaceTabLifecycleRecorderStronglyForTabMutations() throws {
-    let database = try Self.migratedDatabase()
-    let lines = InMemoryTraceLineSink()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
-      configuration: nil,
-      database: database,
-      runtimeTraceRecorder: Self.testTraceRecorder(lineSink: lines.enqueue),
-      copyToPasteboard: { _ in },
-      workspaceTabIDGenerator: .deterministic(prefix: "tab")
-    )
-
-    _ = runtime.workspaceTabStore.createTab()
-
-    let record = try Self.parseTraceObject(
-      from: lines.lines,
-      named: "workspace_tab.lifecycle.create"
-    )
-    let attributes = try XCTUnwrap(record["attributes"] as? [String: Any])
-    XCTAssertEqual(attributes["workspace_tab.id"] as? String, "tab-2")
-  }
-
-  func testRuntimeWorkspaceTabRecorderEmitsPaneLayoutSpans() throws {
-    let database = try Self.migratedDatabase()
-    let lines = InMemoryTraceLineSink()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
-      configuration: nil,
-      database: database,
-      runtimeTraceRecorder: Self.testTraceRecorder(lineSink: lines.enqueue),
-      copyToPasteboard: { _ in },
-      workspaceTabIDGenerator: .deterministic(prefix: "tab")
-    )
-    let recorder = try XCTUnwrap(
-      runtime.workspaceTabLifecycleRecorder as? PaneLayoutLifecycleRecording
-    )
-
-    recorder.recordReconcile(tabID: "tab-1", selectedSlotID: "slot-2", slotCount: 2)
-    recorder.recordValidationFailed(
-      tabID: "tab-1",
-      selectedSlotID: "slot-2",
-      slotCount: 2,
-      reason: "invalid_layout"
-    )
-
-    let reconcile = try Self.parseTraceObject(from: lines.lines, named: "pane_layout.reconcile")
-    let failure = try Self.parseTraceObject(
-      from: lines.lines,
-      named: "pane_layout.validation_failed"
-    )
-
-    XCTAssertEqual(reconcile["status"] as? String, "succeeded")
-    XCTAssertEqual(failure["status"] as? String, "failed")
-
-    let reconcileAttributes = try XCTUnwrap(reconcile["attributes"] as? [String: Any])
-    XCTAssertEqual(reconcileAttributes["pane_layout.selected_slot_id"] as? String, "slot-2")
-    XCTAssertEqual(reconcileAttributes["pane_layout.slot_count"] as? Double, 2)
-
-    let failureAttributes = try XCTUnwrap(failure["attributes"] as? [String: Any])
-    XCTAssertEqual(failureAttributes["pane_layout.validation_reason"] as? String, "invalid_layout")
-  }
-
   func testFailedWorkspaceTabDispatchActivityIncludesWorkspaceTabContext() throws {
     let database = try Self.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(

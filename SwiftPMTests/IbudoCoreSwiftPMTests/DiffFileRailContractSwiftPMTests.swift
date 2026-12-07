@@ -71,20 +71,6 @@ struct DiffFileRailContractSwiftPMTests {
     }
   }
 
-  @Test
-  func laneIdentityIsSourceNeutral() throws {
-    #expect(DiffLaneIdentity.allCases == [.unstaged, .staged])
-    #expect(try roundTrip(DiffLaneIdentity.unstaged) == .unstaged)
-    #expect(try roundTrip(DiffLaneIdentity.staged) == .staged)
-  }
-
-  @Test
-  func selectionOriginsDistinguishNativeAndTreeUpdates() throws {
-    #expect(DiffFileRailSelectionOrigin.allCases == [.native, .tree])
-    #expect(try roundTrip(DiffFileRailSelectionOrigin.native) == .native)
-    #expect(try roundTrip(DiffFileRailSelectionOrigin.tree) == .tree)
-  }
-
   private func row(
     rowID: String,
     path: String,

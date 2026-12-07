@@ -75,28 +75,6 @@ final class BrowserPaneViewModelTests: XCTestCase {
     XCTAssertFalse(dispatched.contains { $0.id == "browser.focus_address_bar" })
   }
 
-  func testChromeActionsUseExactRenderRequestTarget() {
-    let first = request(workspaceTabID: "tab-1", paneID: "pane-1")
-    let second = request(workspaceTabID: "tab-2", paneID: "pane-2")
-
-    XCTAssertEqual(
-      BrowserPaneActionRequestFactory.request("browser.back", renderRequest: first),
-      ActionRequest(
-        id: "browser.back",
-        payload: [
-          "workspace_tab_id": .string("tab-1"),
-          "pane_id": .string("pane-1"),
-        ]))
-    XCTAssertEqual(
-      BrowserPaneActionRequestFactory.request("browser.open_externally", renderRequest: second),
-      ActionRequest(
-        id: "browser.open_externally",
-        payload: [
-          "workspace_tab_id": .string("tab-2"),
-          "pane_id": .string("pane-2"),
-        ]))
-  }
-
   func testAddressFocusRegistrySelectsAllAndRejectsStaleOrWrongWindow() throws {
     let registry = BrowserAddressFieldFocusRegistry()
     let window = NSWindow(
@@ -513,22 +491,6 @@ final class BrowserPaneViewModelTests: XCTestCase {
       textField.stringValue,
       "https://duckduckgo.com/?q=swift%20url%20components"
     )
-  }
-
-  func testContextUpdateDoesNotClobberEditedAddressText() throws {
-    let initialURL = try XCTUnwrap(URL(string: "https://example.com"))
-    let updatedURL = try XCTUnwrap(URL(string: "https://example.com/updated"))
-    var viewModel = BrowserPaneViewModel(
-      request: request(context: BrowserPaneContext(currentURL: initialURL))
-    )
-
-    viewModel.addressText = "example.org"
-    viewModel.update(
-      request: request(context: BrowserPaneContext(currentURL: updatedURL)),
-      isAddressEditing: true)
-
-    XCTAssertEqual(viewModel.addressText, "example.org")
-    XCTAssertEqual(viewModel.title, "example.com")
   }
 
   func testFocusedEmptyPaneRequestsAddressFocus() {

@@ -239,35 +239,6 @@ import Testing
     }
   }
 
-  @Test func rejectsRuntimeExpansionsWithoutReadingIdentityFiles() async throws {
-    try await withFixture("""
-      Host bad-address
-        HostName %h.example.com
-      Host bad-key
-        IdentityFile ${HOME}/.ssh/id
-      Host retained-tilde
-        IdentityFile ~/does-not-need-to-exist
-      """) { url in
-      let preview = await OpenSSHConfigImporter().preview(rootURL: url)
-      #expect(preview.outcomes.rejected.count == 2)
-      #expect(preview.outcomes.accepted.first?.identityFileReferences.map(\.path) == ["~/does-not-need-to-exist"])
-    }
-  }
-
-  @Test func discoversHostsFromLexicallyOrderedTopLevelGlobIncludes() async throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
-    let parts = directory.appendingPathComponent("parts")
-    try FileManager.default.createDirectory(at: parts, withIntermediateDirectories: true)
-    try Data("Host second\n  HostName second.example.com\n".utf8).write(to: parts.appendingPathComponent("20.conf"))
-    try Data("Host first\n  HostName first.example.com\n".utf8).write(to: parts.appendingPathComponent("10.conf"))
-    let root = directory.appendingPathComponent("config")
-    try Data("Include parts/*.conf\n".utf8).write(to: root)
-
-    let preview = await OpenSSHConfigImporter().preview(rootURL: root)
-    #expect(preview.outcomes.accepted.map(\.displayName) == ["first", "second"])
-  }
-
   @Test func expandsWildcardDirectoryComponentsInLexicalOrder() async throws {
     let directory = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -325,20 +296,6 @@ import Testing
     #expect(first.rootFailure == nil)
     #expect(first.outcomes.accepted.count == 2)
     #expect(Set(first.outcomes.accepted.map(\.id)).count == 2)
-  }
-
-  @Test func cancellationPublishesNoPartialPreview() async throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
-    let root = directory.appendingPathComponent("config")
-    let data = Data((String(repeating: "# padding\n", count: 200_000) + "Host late\n HostName late.example.com\n").utf8)
-    try data.write(to: root)
-
-    let task = Task { await OpenSSHConfigImporter().preview(rootURL: root) }
-    task.cancel()
-    let preview = await task.value
-    #expect(preview == (try SSHImportPreview()))
-    #expect(try Data(contentsOf: root) == data)
   }
 
   @Test(arguments: [

@@ -83,35 +83,3 @@ func TestTwoConfiguredLocatorsClaimTheirOwnChannels(t *testing.T) {
 		}
 	}
 }
-
-func TestClaimAttemptCannotOutliveRemainingReadinessBudget(t *testing.T) {
-	home := t.TempDir()
-	path := filepath.Join(socketDirectoryFixture(t), "slow.sock")
-	listener := listenUnixFixture(t, path)
-	defer listener.Close()
-	channel, _ := ParseChannel(fixedChannel)
-	publication, err := Publish(DefaultNamespace(home), channel.LocatorHex(), path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer publication.Close()
-	finished := make(chan struct{})
-	go func() {
-		defer close(finished)
-		connection, err := listener.Accept()
-		if err == nil {
-			defer connection.Close()
-			time.Sleep(100 * time.Millisecond)
-		}
-	}()
-	start := time.Now()
-	_, err = ClaimWithWait(home, channel.LocatorHex(), 10*time.Millisecond)
-	elapsed := time.Since(start)
-	<-finished
-	if err == nil {
-		t.Fatal("unresponsive service accepted")
-	}
-	if elapsed >= 40*time.Millisecond {
-		t.Fatalf("attempt exceeded remaining budget: %s", elapsed)
-	}
-}

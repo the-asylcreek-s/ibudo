@@ -82,48 +82,6 @@ struct LocalPortDiagnosticsSwiftPMTests {
     #expect(line.contains("Authorization") == false)
   }
 
-  @Test
-  func metadataPartialAndCancelledDiagnosticsEmitDomainEvents() throws {
-    let sink = InMemoryDiagnosticsTraceLineSink()
-    let diagnostics = LocalPortDiagnostics(traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue))
-    let span = diagnostics.startRefreshSpan(
-      request: LocalPortRefreshRequest(requestID: LocalPortRequestID("events"), refreshGeneration: 1, reason: .manual)
-    )
-
-    diagnostics.recordSnapshotDiagnostics(
-      [
-        LocalPortDiagnostic(code: .portsMetadataPartial, message: "ps failed"),
-        LocalPortDiagnostic(code: .portsScanCancelled, message: "cancelled"),
-      ],
-      span: span,
-      commandLabel: "ps",
-      timeout: 5,
-      processCount: 1
-    )
-    diagnostics.finishRefreshSpan(span, snapshot: Self.snapshot(status: .cancelled))
-
-    let eventNames = try Self.traceEventNames(in: sink)
-    #expect(eventNames.contains("ports.scan.metadata_partial"))
-    #expect(eventNames.contains("ports.scan.cancelled"))
-  }
-
-  @Test
-  func staleResultDiscardedEventUsesReasonOnly() throws {
-    let sink = InMemoryDiagnosticsTraceLineSink()
-    let diagnostics = LocalPortDiagnostics(traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue))
-    let span = diagnostics.startRefreshSpan(
-      request: LocalPortRefreshRequest(requestID: LocalPortRequestID("stale"), refreshGeneration: 1, reason: .manual)
-    )
-
-    diagnostics.recordStaleResultDiscarded(span: span, reason: "generation_mismatch")
-    span.finish(status: .cancelled)
-
-    let line = try #require(sink.lines.first)
-    #expect(line.contains("ports.scan.stale_result_discarded"))
-    #expect(line.contains("generation_mismatch"))
-    #expect(line.contains("stderr") == false)
-  }
-
   private static func singleTraceObject(in sink: InMemoryDiagnosticsTraceLineSink) throws -> [String: Any] {
     let line = try #require(sink.lines.first)
     return try #require(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])

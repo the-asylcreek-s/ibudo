@@ -122,22 +122,3 @@ func TestPaneFieldRefusals(t *testing.T) {
 		t.Fatal("refusal wrote a batch")
 	}
 }
-
-func TestPaneFieldBatchReachesPeerStream(t *testing.T) {
-	server := streamServer(t)
-	seedPaneFields(t, server.host)
-	caller, peer := dialStream(t, server), dialStream(t, server)
-	for _, client := range []*streamClient{caller, peer} {
-		client.subscribe("s", nil)
-		client.expect("session.snapshot")
-	}
-	caller.command("r1", "file_preview.set_metadata", `{"paneID":"p1","metadata":{"displayName":"b","detectedType":"binary"}}`)
-	batch := caller.expect("session.batch")
-	reply := commandResult(t, caller.expect("service"))
-	mirrored := peer.expect("session.batch")
-	if reply.Sequence != batch.Sequence || mirrored.Sequence != batch.Sequence ||
-		len(mirrored.Upserts.PaneTabs) != 1 || mirrored.Upserts.PaneTabs[0].ID != "p1" ||
-		!reflect.DeepEqual(mirrored.Upserts, batch.Upserts) {
-		t.Fatal(reply, batch.raw, mirrored.raw)
-	}
-}

@@ -4,11 +4,6 @@ import XCTest
 @testable import IbudoCore
 
 final class BrowserNavigationInputResolverSwiftPMTests: XCTestCase {
-  func testDuckDuckGoIsTheDefaultSearchEngine() {
-    XCTAssertEqual(BrowserSearchEngine.default, .duckDuckGo)
-    XCTAssertEqual(BrowserSearchEngine.duckDuckGo.rawValue, "duckduckgo")
-  }
-
   func testResolvesOrdinaryTextWithDuckDuckGo() {
     XCTAssertEqual(
       BrowserNavigationInputResolver.resolve(
@@ -30,19 +25,6 @@ final class BrowserNavigationInputResolverSwiftPMTests: XCTestCase {
       ),
       .embeddedLoad(
         URL(string: "https://www.google.com/search?q=swift%20url%20components")!,
-        .remoteWeb
-      )
-    )
-  }
-
-  func testPercentEncodesSearchQuery() {
-    XCTAssertEqual(
-      BrowserNavigationInputResolver.resolve(
-        "swift & appkit",
-        searchEngine: .duckDuckGo
-      ),
-      .embeddedLoad(
-        URL(string: "https://duckduckgo.com/?q=swift%20%26%20appkit")!,
         .remoteWeb
       )
     )

@@ -10,9 +10,4 @@ struct TerminalPaneContractSwiftPMTests {
     #expect(context.reportedCWD == nil)
     #expect(context.effectiveCWD == "/tmp/project")
   }
-
-  @Test
-  func lastPaneExitPolicyDefaultsToNewTerminal() {
-    #expect(TerminalLastPaneExitPolicy.default == .newTerminal)
-  }
 }

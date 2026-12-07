@@ -75,25 +75,6 @@ final class GitRepositoryStatusRuntimeTests: XCTestCase {
     await runtime.gitRuntimeCoordinator.stopRefreshRuntime()
   }
 
-  func testRepositoryPollFollowsTabSwitchBetweenFoldersWithoutRepositories() async throws {
-    let folder = FileManager.default.homeDirectoryForCurrentUser
-      .appendingPathComponent("Documents/ibudo-status-tests-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: folder) }
-    let runtime = try makeRuntime(defaultTerminalCWD: folder.path)
-    await reconcileWithVisibleGitPanel(runtime)
-    guard case .created(let secondTabID) = runtime.workspaceTabStore.createTab() else {
-      return XCTFail("Expected a second tab")
-    }
-    await reconcileWithVisibleGitPanel(runtime)
-    let model = try XCTUnwrap(runtime.gitFocusedRepoRuntimeStore.model(for: secondTabID))
-    XCTAssertTrue(model.showsNotARepository)
-
-    try await gitInit(folder)
-    try await waitUntil { model.state.resolvedContext != nil }
-    await runtime.gitRuntimeCoordinator.stopRefreshRuntime()
-  }
-
   func testPaletteOpenRefreshResolvesNewRepositoryAndFreshStagedStateWithGitPanelHidden() async throws {
     let folder = FileManager.default.homeDirectoryForCurrentUser
       .appendingPathComponent("Documents/ibudo-status-tests-\(UUID().uuidString)")

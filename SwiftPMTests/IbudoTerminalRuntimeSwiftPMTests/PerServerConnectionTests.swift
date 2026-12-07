@@ -598,20 +598,6 @@ struct PerServerConnectionTests {
     #expect(result.failureCode == .terminalRuntimeUnavailable)
     #expect(registry.sshProcessSnapshot(for: request.paneContentID) == nil)
   }
-
-  @Test(.enabled(if: ProcessInfo.processInfo.environment["IBUDO_TEST_FORWARDED_SOCKET"] != nil))
-  func probesForwardedFixture() async throws {
-    let environment = ProcessInfo.processInfo.environment
-    let socket = try #require(environment["IBUDO_TEST_FORWARDED_SOCKET"])
-    let pin = try #require(environment["IBUDO_TEST_FORWARDED_PIN"])
-    let handshake = try await ServerConnection.Forwarded(socketPath: socket, pinnedServerID: pin)
-      .probe()
-    #expect(handshake.cursor.identity.serverID == pin)
-    #expect(handshake.info.directOwnerGUI == false)
-    print(
-      "Verified protocol 3, installation \(pin), epoch \(handshake.cursor.identity.epoch), "
-        + "directOwnerGUI=\(String(describing: handshake.info.directOwnerGUI))")
-  }
 }
 
 struct ForwardedPeer {

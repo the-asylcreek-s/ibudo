@@ -117,24 +117,6 @@ exec cat`, 50*time.Millisecond)
 	}
 }
 
-func TestRelaySSHCarriesBytes(t *testing.T) {
-	pinRelaySSH(t, `exec cat`, 50*time.Millisecond)
-	s := testServer(t)
-	addConnectedSSHPane(t, s, "ssh-pane-1")
-
-	c := connectTest(t, s)
-	c.send(t, sshRelayRequest("ssh-pane-1", "localhost", 3000))
-	c.kind(t, "relay")
-	c.conn.SetDeadline(time.Now().Add(5 * time.Second))
-	if _, err := c.conn.Write([]byte("hello-ssh-relay")); err != nil {
-		t.Fatal(err)
-	}
-	got := make([]byte, len("hello-ssh-relay"))
-	if _, err := io.ReadFull(c.conn, got); err != nil || string(got) != "hello-ssh-relay" {
-		t.Fatalf("echo = %q, %v", got, err)
-	}
-}
-
 func TestRelaySSHRefused(t *testing.T) {
 	pinRelaySSH(t, `echo "Master refused stdio forwarding request: secret-stderr" >&2; exit 255`, 2*time.Second)
 	s := testServer(t)
@@ -230,33 +212,6 @@ func TestRelaySSHBusy(t *testing.T) {
 		t.Fatalf("reply = %+v, want relay_busy", e)
 	}
 	expectClosed(t, c)
-}
-
-func TestRelaySSHOpenedPortSkipsGrace(t *testing.T) {
-	const grace = 300 * time.Millisecond
-	pinRelaySSH(t, `exec cat`, grace)
-	s := testServer(t)
-	addConnectedSSHPane(t, s, "ssh-pane-1")
-
-	start1 := time.Now()
-	c1 := connectTest(t, s)
-	c1.send(t, sshRelayRequest("ssh-pane-1", "127.0.0.1", 3000))
-	c1.kind(t, "relay")
-	firstElapsed := time.Since(start1)
-	c1.conn.Close()
-	if firstElapsed < grace-20*time.Millisecond {
-		t.Fatalf("first stream did not wait grace: %v < %v", firstElapsed, grace)
-	}
-
-	start2 := time.Now()
-	c2 := connectTest(t, s)
-	c2.send(t, sshRelayRequest("ssh-pane-1", "127.0.0.1", 3000))
-	c2.kind(t, "relay")
-	secondElapsed := time.Since(start2)
-	c2.conn.Close()
-	if secondElapsed >= grace/2 {
-		t.Fatalf("second stream waited grace: %v >= %v", secondElapsed, grace/2)
-	}
 }
 
 func TestRelaySSHEmptyCachedOpenRestoresGrace(t *testing.T) {

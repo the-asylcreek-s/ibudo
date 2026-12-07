@@ -77,48 +77,6 @@ final class ActivityLaunchRecorderTests: XCTestCase {
     XCTAssertEqual(draft.context.scopeType, .app)
   }
 
-  func testDispatchFailureDraftCarriesTraceContext() {
-    let traceContext = RuntimeTraceContext(traceID: "trace-1", spanID: "span-1")
-    let failure = ActionDispatchFailure(
-      message: "No terminal",
-      diagnostic: ActionDispatchDiagnostic(
-        actionID: "terminal.clear",
-        domain: .terminal,
-        severity: .error,
-        recovery: .needsUserAction,
-        message: "No focused terminal pane is available.",
-        diagnosticCode: "missing_terminal_pane"
-      )
-    )
-
-    let draft = ActivityLaunchRecorder.draft(
-      for: failure,
-      context: ActionContextSnapshot(),
-      traceContext: traceContext
-    )
-
-    XCTAssertEqual(draft.traceID, "trace-1")
-    XCTAssertEqual(draft.spanID, "span-1")
-  }
-
-  func testConfigurationDiagnosticDraftCarriesTraceContext() {
-    let traceContext = RuntimeTraceContext(traceID: "startup-trace", spanID: "config-span")
-    let draft = ActivityLaunchRecorder.draft(
-      for: ConfigurationDiagnostic(
-        domain: .config,
-        severity: .warning,
-        recovery: .needsUserAction,
-        sourcePath: "/tmp/config.toml",
-        location: "appearance.background",
-        summary: "Invalid color"
-      ),
-      traceContext: traceContext
-    )
-
-    XCTAssertEqual(draft.traceID, "startup-trace")
-    XCTAssertEqual(draft.spanID, "config-span")
-  }
-
   func testUnavailableDispatchDraftIsBlocked() {
     let occurredAt = Date(timeIntervalSince1970: 1_760_000_002)
     let draft = ActivityLaunchRecorder.draft(

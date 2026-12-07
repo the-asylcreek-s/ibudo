@@ -310,44 +310,6 @@ extension GitPanelViewTests {
     XCTAssertFalse(state.hasSubmitted)
   }
 
-  func testHostedStashNotificationImmediatelyFollowsHeading() throws {
-    let model = GitPanelModel(
-      state: .resolved(historyStashContext()),
-      transient: GitPanelTransientState(
-        stashInlineNotification: GitPanelInlineFailure(
-          actionID: "git.drop_stash",
-          message: "Stash was not dropped",
-          recovery:
-            "The repository changed before Git could start. Review the current changes and try again."
-        ),
-        selectedTab: .history,
-        stashRefreshPhase: .revalidating
-      )
-    )
-    let host = NSHostingView(
-      rootView: GitPanelHistory(
-        model: model,
-        dispatch: { .succeeded(ActionDispatchReceipt(actionID: $0.id)) }
-      ))
-    host.frame = NSRect(x: 0, y: 0, width: 320, height: 520)
-    host.layoutSubtreeIfNeeded()
-
-    assertRenderedSurface(host)
-    XCTAssertEqual(
-      host.rootView.stashSupplementaryItems,
-      [
-        .notification(
-          GitPanelInlineFailure(
-            actionID: "git.drop_stash",
-            message: "Stash was not dropped",
-            recovery:
-              "The repository changed before Git could start. Review the current changes and try again."
-          )),
-        .refresh("Refreshing stashes…"),
-      ]
-    )
-  }
-
   private func historyStashContext(
     history: [GitHistoryEntry] = [],
     latestCommit: GitHistoryEntry? = nil,

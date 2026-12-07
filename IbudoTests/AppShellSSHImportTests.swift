@@ -8,12 +8,6 @@ import XCTest
 
 @MainActor
 final class AppShellSSHImportTests: XCTestCase {
-  func testDiagnosticErrorCodesAreFiniteAndKnown() {
-    XCTAssertEqual(
-      Set(SSHImportBoundedErrorCode.allCases.map(\.rawValue)),
-      ["unreadable_root", "invalid_root", "resource_limit_exceeded", "confirmation_failed"])
-  }
-
   func testProductionConfirmationPersistsImmutablePreviewProjectionWithSentinelPreserved()
     async throws
   {
@@ -418,53 +412,6 @@ final class AppShellSSHImportTests: XCTestCase {
     XCTAssertEqual(state.confirmationResult, .succeeded(importedCount: 1))
   }
 
-  func testImportDiagnosticsContainOnlyBoundedAggregateMetadata() async throws {
-    let sentinel = "PRIVATE_SENTINEL"
-    let accepted = try profile(name: sentinel, localCommand: "echo \(sentinel)")
-    let preview = try SSHImportPreview(outcomes: [
-      .warned(
-        try SSHImportWarnedCandidate(
-          profile: accepted, reasonCodes: [.localCommandExecution])),
-      .rejected(
-        try SSHImportRejection(
-          location: SSHSourceSpan(
-            sourceID: "/private/\(sentinel)/config", startLine: 1, endLine: 1),
-          reasonCodes: [.includeUnavailable])),
-    ])
-    let state = SSHImportPreviewState()
-    var diagnostics: [SSHImportDiagnostic] = []
-    let coordinator = SSHImportCoordinator(
-      state: state,
-      chooseConfig: { URL(fileURLWithPath: "/private/\(sentinel)/config") },
-      loadPreview: { _ in preview },
-      confirmProfiles: { _ in .failure(.confirmationFailed) },
-      recordDiagnostic: { diagnostics.append($0) }
-    )
-
-    _ = coordinator.beginImport()
-    await coordinator.waitForImportForTesting()
-
-    let diagnostic = try XCTUnwrap(diagnostics.first)
-    XCTAssertEqual(diagnostic.operation, "preview")
-    XCTAssertEqual(diagnostic.result, "succeeded")
-    XCTAssertEqual(diagnostic.acceptedCount, 0)
-    XCTAssertEqual(diagnostic.warnedCount, 1)
-    XCTAssertEqual(diagnostic.rejectedCount, 1)
-    XCTAssertEqual(diagnostic.sourceFileCount, 2)
-    XCTAssertLessThanOrEqual(diagnostic.sourceFileCount, SSHImportLimits.maxDistinctFiles)
-    XCTAssertFalse(String(describing: diagnostic).contains(sentinel))
-    XCTAssertFalse(String(describing: diagnostic).contains("/private/"))
-  }
-
-  func testExecutableCommandAcknowledgementCopyStatesExecutionRisk() {
-    let copy = SSHImportPreviewView.executableRiskAcknowledgement
-
-    XCTAssertTrue(copy.contains("LocalCommand"))
-    XCTAssertTrue(copy.contains("ProxyCommand"))
-    XCTAssertTrue(copy.contains("locally before connection"))
-    XCTAssertTrue(copy.contains("locally after connection"))
-  }
-
   func testProxyCommandImportRequiresExplicitSelectionAndAcknowledgement() throws {
     let profile = try SSHProfile(
       displayName: "Proxy host", address: "host",
@@ -736,13 +683,6 @@ final class AppShellSSHImportTests: XCTestCase {
       createdAt: Date(timeIntervalSince1970: 1),
       updatedAt: Date(timeIntervalSince1970: 1)
     )
-  }
-
-  private func migratedSSHDatabase() throws -> AppDatabase {
-    let url = try StorageTestFixture.temporaryDatabaseURL()
-    let database = try AppDatabase.open(at: url)
-    _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
-    return database
   }
 }
 

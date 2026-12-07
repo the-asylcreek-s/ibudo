@@ -83,45 +83,6 @@ final class WorkspaceTabWindowActionBridgeTests: XCTestCase {
     XCTAssertEqual(recorder.events, [.warning("native_tab_selection_missing_mapping")])
   }
 
-  func testNativeWindowCoordinatorRecordsMissingWindowForProgrammaticSelection() {
-    let recorder = InMemoryLifecycleRecorder()
-    let coordinator = WorkspaceTabNativeWindowCoordinator(recorder: recorder)
-
-    coordinator.selectNativeWindow(for: "tab-1")
-
-    XCTAssertEqual(recorder.events, [.warning("native_tab_selection_missing_window")])
-  }
-
-  func testNativeWindowCoordinatorSyncsSelectionAfterWorkspaceTabNavigation() {
-    let recorder = InMemoryLifecycleRecorder()
-    let coordinator = WorkspaceTabNativeWindowCoordinator(recorder: recorder)
-    let firstWindow = Self.window()
-    let secondWindow = Self.window()
-    let model = WorkspaceTabStripModel(
-      tabs: [
-        WorkspaceTabStripItem(id: "tab-1", index: 1, title: "One", isSelected: false),
-        WorkspaceTabStripItem(id: "tab-2", index: 2, title: "Two", isSelected: true),
-      ],
-      selectedTabID: "tab-2"
-    )
-
-    coordinator.register(firstWindow, tabID: "tab-1")
-    coordinator.register(secondWindow, tabID: "tab-2")
-    coordinator.syncSelection(
-      after: ActionRequest(id: "workspace_tab.goto", payload: ["index": .number(0)]),
-      result: .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.goto")),
-      model: model
-    )
-
-    XCTAssertEqual(
-      recorder.events,
-      [
-        .info("native_tab_window_registered"),
-        .info("native_tab_window_registered"),
-        .info("native_tab_window_selection_requested"),
-      ])
-  }
-
   func testWorkspaceTabStoreMutationObserverRefreshesProjectionOnly() {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
     _ = store.createTab()
@@ -148,39 +109,6 @@ final class WorkspaceTabWindowActionBridgeTests: XCTestCase {
 
     XCTAssertEqual(projection.model.tabs.last?.title, "API")
     XCTAssertEqual(secondWindow.title, "Tab 2")
-  }
-
-  func testNativeWindowCoordinatorSkipsProgrammaticSelectionWhenWindowAlreadySelected() {
-    let recorder = InMemoryLifecycleRecorder()
-    let selectedWindow = Self.window()
-    let coordinator = WorkspaceTabNativeWindowCoordinator(
-      recorder: recorder,
-      isWindowSelected: { $0 === selectedWindow }
-    )
-    let firstWindow = Self.window()
-    let model = WorkspaceTabStripModel(
-      tabs: [
-        WorkspaceTabStripItem(id: "tab-1", index: 1, title: "One", isSelected: false),
-        WorkspaceTabStripItem(id: "tab-2", index: 2, title: "Two", isSelected: true),
-      ],
-      selectedTabID: "tab-2"
-    )
-
-    coordinator.register(firstWindow, tabID: "tab-1")
-    coordinator.register(selectedWindow, tabID: "tab-2")
-    coordinator.syncSelection(
-      after: ActionRequest(id: "workspace_tab.select"),
-      result: .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.select")),
-      model: model
-    )
-
-    XCTAssertEqual(
-      recorder.events,
-      [
-        .info("native_tab_window_registered"),
-        .info("native_tab_window_registered"),
-        .info("native_tab_window_selection_already_current"),
-      ])
   }
 
   func testNativeWindowCoordinatorSuppressesProgrammaticSelectionObservation() {

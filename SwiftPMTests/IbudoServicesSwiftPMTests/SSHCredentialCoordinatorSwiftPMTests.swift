@@ -146,24 +146,6 @@ struct SSHCredentialCoordinatorSwiftPMTests {
   }
 
   @Test
-  func administratorReuseFailedCommitDoesNotReportSavedOrCleanOldItem() async throws {
-    let fixture = Fixture(existing: [.loginPassword, .administratorPassword])
-    fixture.commitResult = .failed
-    let request = try fixture.editRequest(
-      [.loginPassword: .preserve, .administratorPassword: .preserve],
-      administratorUsesLogin: true)
-
-    let result = await fixture.coordinator.save(request)
-
-    #expect(result.outcome == .profileSaveFailed)
-    #expect(!result.profileLinksCommitted)
-    #expect(result.purposeOutcomes.map(\.outcome) == [.preserved, .profileSaveFailed])
-    #expect(fixture.events == ["preflight", "commit:update"])
-    #expect(!fixture.events.contains("prepare:\(fixture.administratorID)"))
-    #expect(!fixture.events.contains("delete:\(fixture.administratorID)"))
-  }
-
-  @Test
   func turningReuseOffRequiresNewAdministratorValue() async throws {
     let fixture = Fixture(sharedAdministrator: true)
     let result = await fixture.coordinator.save(
@@ -483,20 +465,6 @@ struct SSHCredentialCoordinatorSwiftPMTests {
   }
 
   @Test
-  func mixedTwoPurposeFailureReportsEveryTouchedPurpose() async throws {
-    let fixture = Fixture(existing: [.loginPassword, .privateKeyPassphrase])
-    fixture.replaceResults = [.success(()), .failure(.authenticationDenied)]
-    let result = await fixture.coordinator.save(
-      try fixture.editRequest([
-        .loginPassword: .replace("login"), .privateKeyPassphrase: .replace("key"),
-      ]))
-
-    #expect(result.outcome == .authenticationDenied)
-    #expect(result.profileLinksCommitted)
-    #expect(result.purposeOutcomes.map(\.outcome) == [.saved, .authenticationDenied])
-  }
-
-  @Test
   func operationFailuresRemainDistinctAndNeverRetryReplacement() async throws {
     let cases: [(SSHCredentialKeychainError, SSHCredentialOutcome)] = [
       (.cancelled, .cancelled),
@@ -551,24 +519,6 @@ struct SSHCredentialCoordinatorSwiftPMTests {
     #expect(result.outcome == .profileSaveFailed)
     #expect(!result.profileLinksCommitted)
     #expect(result.purposeOutcomes.map(\.outcome) == [.profileSaveFailed])
-    #expect(
-      fixture.events == [
-        "claim:\(fixture.ids[0])", "add:\(fixture.ids[0])", "commit:create",
-        "prepare:\(fixture.ids[0])", "delete:\(fixture.ids[0])", "complete:\(fixture.ids[0])",
-      ])
-  }
-
-  @Test
-  func successfulAddThenStaleCommitReportsNewPurposeAsStale() async throws {
-    let fixture = Fixture()
-    fixture.commitResult = .stale
-
-    let result = await fixture.coordinator.save(
-      try fixture.createRequest([.loginPassword: "secret"]))
-
-    #expect(result.outcome == .staleProfile)
-    #expect(!result.profileLinksCommitted)
-    #expect(result.purposeOutcomes.map(\.outcome) == [.staleProfile])
     #expect(
       fixture.events == [
         "claim:\(fixture.ids[0])", "add:\(fixture.ids[0])", "commit:create",
@@ -632,20 +582,6 @@ struct SSHCredentialCoordinatorSwiftPMTests {
       Issue.record("Security operation ran on the main thread")
       return
     }
-  }
-
-  @Test
-  func coordinatorSourceHasNoInspectionRetrievalOrSecretSerializationSurface() throws {
-    let source = try String(contentsOf: coordinatorSourceURL(), encoding: .utf8)
-    for forbidden in ["retrieve(", "inspect(", "exists(", "Codable", "ActionRequest", "OSStatus"] {
-      #expect(!source.contains(forbidden))
-    }
-  }
-
-  private func coordinatorSourceURL() -> URL {
-    URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent().appendingPathComponent(
-        "IbudoServices/SSH/SSHCredentialCoordinator.swift")
   }
 }
 

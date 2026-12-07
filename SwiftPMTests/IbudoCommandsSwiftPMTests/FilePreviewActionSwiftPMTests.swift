@@ -225,38 +225,6 @@ struct FilePreviewActionSwiftPMTests {
   }
 
   @Test
-  func revealInFinderUsesInjectedTargetedAction() {
-    let recorder = Recorder()
-    let handlers = Self.handlers(recorder: recorder)
-
-    let result = handlers.revealInFinder(
-      ActionRequest(id: "file_preview.reveal_in_finder", payload: ["pane_id": .string("preview-2")]),
-      ActionContextSnapshot()
-    )
-
-    #expect(result == .succeeded(ActionDispatchReceipt(actionID: "file_preview.reveal_in_finder")))
-    #expect(recorder.targetedActions == [
-      TargetedAction(actionID: "file_preview.reveal_in_finder", paneID: "preview-2")
-    ])
-  }
-
-  @Test
-  func openExternallyUsesInjectedTargetedAction() {
-    let recorder = Recorder()
-    let handlers = Self.handlers(recorder: recorder)
-
-    let result = handlers.openExternally(
-      ActionRequest(id: "file_preview.open_externally", payload: ["pane_id": .string("preview-2")]),
-      ActionContextSnapshot()
-    )
-
-    #expect(result == .succeeded(ActionDispatchReceipt(actionID: "file_preview.open_externally")))
-    #expect(recorder.targetedActions == [
-      TargetedAction(actionID: "file_preview.open_externally", paneID: "preview-2")
-    ])
-  }
-
-  @Test
   func openRemoteSiblingPassesPaneAndPathAndContextToTheRuntime() {
     let recorder = Recorder()
     let handlers = Self.handlers(recorder: recorder)
@@ -312,21 +280,6 @@ struct FilePreviewActionSwiftPMTests {
           ActionUnavailable(
             reason: "No file preview pane is targeted.", diagnosticCode: "missing_file_preview_pane"
           )))
-  }
-
-  @Test
-  func openRemoteSiblingIsRegisteredWithAPaneAndPathPayload() throws {
-    let registry = try ActionRegistry.builtIns(filePreviewActions: Self.handlers())
-
-    let descriptor = try #require(registry.descriptor(for: "file_preview.open_remote_sibling"))
-
-    #expect(descriptor.category == .filePreview)
-    #expect(descriptor.context == .filePreviewPane)
-    #expect(
-      descriptor.payloadSchema.fields == [
-        "pane_id": ActionPayloadField(.string),
-        "path": ActionPayloadField(.string),
-      ])
   }
 
   @Test

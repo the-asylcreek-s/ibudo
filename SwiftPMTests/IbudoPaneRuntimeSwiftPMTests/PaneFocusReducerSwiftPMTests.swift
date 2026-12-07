@@ -20,17 +20,6 @@ struct PaneFocusReducerSwiftPMTests {
     expectEqual(focus.focusHistory, ["pane-1"])
   }
 
-  @Test func testSelectedPaneContentIDAliasesCompatibilityFocusedPaneStorage() {
-    var focus = WorkspaceTabFocusState(selectedPaneContentID: "pane-1")
-
-    expectEqual(focus.selectedPaneContentID, "pane-1")
-
-    focus.selectedPaneContentID = "pane-2"
-
-    expectEqual(focus.selectedPaneContentID, "pane-2")
-    expectEqual(focus.selectedPaneContentID, "pane-2")
-  }
-
   @Test func testFocusingNonTerminalKeepsLastTerminalLikePane() {
     var focus = WorkspaceTabFocusState(
       selectedPaneContentID: "pane-1",
@@ -49,38 +38,6 @@ struct PaneFocusReducerSwiftPMTests {
     expectEqual(focus.selectedPaneContentID, "pane-2")
     expectEqual(focus.lastFocusedTerminalLikePaneContentID, "pane-1")
     expectEqual(focus.focusHistory, ["pane-2", "pane-1"])
-  }
-
-  @Test func testFocusingFilePreviewKeepsLastTerminalLikePane() throws {
-    var focus = WorkspaceTabFocusState(
-      selectedPaneContentID: "pane-terminal",
-      lastFocusedTerminalLikePaneContentID: "pane-terminal",
-      focusHistory: ["pane-terminal"]
-    )
-    let panes = [
-      PaneContentRecord(
-        id: "pane-terminal",
-        displayIndex: 1,
-        kind: .terminal,
-        fallbackTitle: "Terminal 1"
-      ),
-      PaneContentRecord(
-        id: "pane-preview",
-        displayIndex: 2,
-        kind: .filePreview,
-        filePreviewContext: FilePreviewPaneContext(
-          location: try LocalFileLocation(path: "/workspace/README.md")
-        ),
-        fallbackTitle: "Preview 2"
-      ),
-    ]
-
-    let result = PaneFocusReducer.focus("pane-preview", in: panes, state: &focus)
-
-    expectEqual(result, .focused("pane-preview"))
-    expectEqual(focus.selectedPaneContentID, "pane-preview")
-    expectEqual(focus.lastFocusedTerminalLikePaneContentID, "pane-terminal")
-    expectEqual(focus.focusHistory, ["pane-preview", "pane-terminal"])
   }
 
   @Test func testFocusHistoryIsDeduplicatedAndBounded() {

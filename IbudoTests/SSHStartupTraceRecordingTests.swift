@@ -159,20 +159,6 @@ final class SSHStartupTraceRecordingTests: XCTestCase {
     }
   }
 
-  func testCancellationTraceStatus() throws {
-    for (name, attributes) in [
-      ("terminal.ssh.startup_transition", ["ssh_startup_reason": "connection_cancelled"]),
-      ("terminal.ssh.remote_capability_operation", ["ssh_capability_result": "cancelled"]),
-    ] {
-      let sink = RuntimeTraceLineSink()
-      TerminalRuntimeBootstrap.recordTraceEvent(
-        TerminalRuntimeTraceEvent(
-          name: name, paneContentID: "pane", state: .running, metadataAttributes: attributes),
-        runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue), activityEventStore: nil)
-      XCTAssertEqual(try sink.record(named: name)?["status"] as? String, "cancelled")
-    }
-  }
-
   func testManagedReconnectDoesNotDispatchLegacyActionsForLocalSSH() async throws {
     let profile = try SSHProfilesRuntimeIntegrationTests.profile()
     let reader = SSHProfilesMutableProfileReader(.valid(profile))

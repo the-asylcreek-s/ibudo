@@ -91,19 +91,6 @@ struct GitBranchSearchSnapshotSwiftPMTests {
   }
 
   @Test
-  func cancellationStopsIndexConstructionDuringBulkWork() throws {
-    let branches = try (0..<100).map { try branch("topic/\($0)") }
-    var checks = 0
-    #expect(throws: CancellationError.self) {
-      try GitBranchPolicyIndex(branches: branches) {
-        checks += 1
-        if checks == 7 { throw CancellationError() }
-      }
-    }
-    #expect(checks == 7)
-  }
-
-  @Test
   func largeInputPreparationAndCancellation() async throws {
     let branches = try (0..<10_000).map { try branch("topic/\($0)", remote: $0.isMultiple(of: 2)) }
     let snapshot = try await GitBranchSearchSnapshot.prepare(

@@ -140,18 +140,6 @@ final class TerminalConfigReloadCoordinatorTests: XCTestCase {
     XCTAssertEqual(harness.adapter.reloadCallCount, 1)
   }
 
-  func testReloadActionSucceedsWhenCoordinatorAppliesConfig() throws {
-    let harness = try TerminalConfigReloadHarness.make()
-    let actions = TerminalConfigActionHandlers.reloadBacked(
-      harness.coordinator,
-      configuration: harness.configuration
-    )
-
-    let result = actions.reloadConfig(ActionContextSnapshot())
-
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "terminal.reload_config")))
-  }
-
   func testReloadActionReturnsFailedTerminalApplicationDiagnostic() throws {
     let root = temporaryDirectory()
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

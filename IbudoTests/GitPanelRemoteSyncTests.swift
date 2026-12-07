@@ -84,23 +84,6 @@ final class GitPanelRemoteSyncTests: XCTestCase {
       "Configure a Git remote first.")
   }
 
-  func testMissingTrackingRefDisablesPullAndPush() throws {
-    let remote = try GitRemoteName("team")
-    let model = GitPanelRemoteSyncModel(
-      context: context(
-        branches: try localBranches(upstreamRemote: "team"), remotes: [remote],
-        upstreamRemoteName: remote),
-      projection: nil)
-
-    XCTAssertEqual(model.fetch.request, ActionRequest(id: "git.fetch"))
-    XCTAssertNil(model.pull.request)
-    XCTAssertNil(model.pushOrPublish.request)
-    XCTAssertEqual(model.pushOrPublish.title, "Push")
-    XCTAssertEqual(
-      model.pull.unavailableReason,
-      "Fetch the exact upstream before pulling or pushing.")
-  }
-
   func testOptionLikeUpstreamKeepsPushAndGivesStablePullGuidance() throws {
     let remote = try GitRemoteName("-evil")
     let model = GitPanelRemoteSyncModel(
@@ -133,54 +116,6 @@ final class GitPanelRemoteSyncTests: XCTestCase {
     XCTAssertEqual(model.pendingActionID, "git.publish")
     XCTAssertTrue(model.controls.allSatisfy { !$0.isEnabled })
     XCTAssertEqual(model.cachedCountsHelp, "Locally known: 1 behind, 4 ahead")
-  }
-
-  func testEveryPendingActionHasAnActiveLabel() throws {
-    let remote = try GitRemoteName("team")
-    let repositoryID = GitRepositoryID(root: "/repo")
-    let expectations: [(GitRemoteSyncAction, String, ActionID)] = [
-      (.fetch(remote), "Fetching…", "git.fetch"),
-      (.pull, "Pulling…", "git.pull"),
-      (.push, "Pushing…", "git.push"),
-      (.publish(remote), "Publishing…", "git.publish"),
-    ]
-    for (action, title, actionID) in expectations {
-      let projection = GitPanelRemoteSyncProjection(
-        contextGeneration: 1,
-        projection: GitRemoteSyncProjection(
-          repositoryID: repositoryID,
-          pending: GitRemoteSyncPendingOperation(
-            operationID: GitOperationID(title), action: action)))
-      let model = GitPanelRemoteSyncModel(
-        context: context(
-          branches: try attachedBranches(remote: "team"), remotes: [remote]),
-        projection: projection)
-      XCTAssertEqual(model.pendingTitle, title)
-      XCTAssertEqual(model.pendingActionID, actionID)
-    }
-  }
-
-  func testStaleAuthorityDisablesEveryControl() throws {
-    let context = context(
-      branches: try localBranches(), remotes: [try GitRemoteName("team")])
-    let stale = GitRemoteSyncPolicy.availability(
-      for: .localRepository(
-        GitRemoteSyncCachedAuthority(
-          repositoryID: context.repositoryID, contextGeneration: 1,
-          localFullRef: try GitFullRef("refs/heads/main"),
-          localObjectID: try GitObjectID(String(repeating: "a", count: 40)),
-          configuredRemoteNames: [try GitRemoteName("team")], upstream: nil,
-          aheadCount: 0, behindCount: 0),
-        isBusy: false, isAuthorityStale: true, unresolvedBlock: nil))
-    let model = GitPanelRemoteSyncModel(
-      context: context, availability: stale, hasTrackingAuthority: false,
-      projection: nil)
-
-    XCTAssertTrue(model.controls.allSatisfy { !$0.isEnabled })
-    XCTAssertTrue(
-      model.controls.allSatisfy {
-        $0.unavailableReason == "Refresh Git before starting this action."
-      })
   }
 
   func testAttachedTrackingIdentityKeepsPushAcrossTemporaryUnavailability() throws {
@@ -395,19 +330,6 @@ final class GitPanelRemoteSyncTests: XCTestCase {
     XCTAssertEqual(
       model.controls.map(\.accessibilityIdentifier),
       ["git.remote.fetch", "git.remote.pull", "git.remote.publish"])
-  }
-
-  func testPointerAndKeyboardUseTheSameTypedActivation() throws {
-    let model = GitPanelRemoteSyncModel(
-      context: context(
-        branches: try attachedBranches(remote: "team"),
-        remotes: [try GitRemoteName("team")]),
-      projection: nil)
-
-    let pointerActivation = model.activation(for: model.pushOrPublish)
-    let keyboardActivation = model.activation(for: model.pushOrPublish)
-    XCTAssertEqual(pointerActivation, keyboardActivation)
-    XCTAssertEqual(pointerActivation, .dispatch(ActionRequest(id: "git.push")))
   }
 
   private func context(

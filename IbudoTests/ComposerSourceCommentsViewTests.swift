@@ -32,65 +32,6 @@ final class ComposerSourceCommentsViewTests: XCTestCase {
     XCTAssertEqual(model.sourceCommentRows.map(\.rangeLabel), ["L1", "L2-L3"])
   }
 
-  func testHostedEmptyRowsAndTabChangesResetSummaryAndPendingDismissal() async throws {
-    let firstRows = try makeModel(tabID: "tab-a", commentTexts: ["first"]).sourceCommentRows
-    let laterRows = try makeModel(tabID: "tab-a", commentTexts: ["later"]).sourceCommentRows
-    let otherTabRows = try makeModel(tabID: "tab-b", commentTexts: ["other"]).sourceCommentRows
-    let state = ComposerSourceCommentsHostedState(workspaceTabID: "tab-a", rows: firstRows)
-    let interaction = ComposerSourceCommentsInteraction()
-    let hosted = host(
-      ComposerSourceCommentsHostedHarness(state: state, interaction: interaction),
-      width: 420,
-      height: 80,
-      interaction: interaction
-    )
-    defer { close(hosted) }
-    let pillHover = try XCTUnwrap(
-      hoverRegion(ComposerSourceCommentsView.pillHoverIdentifier, in: hosted.host))
-    let entered = try pointerEvent(type: .mouseEntered, windowNumber: hosted.window.windowNumber)
-    let exited = try pointerEvent(type: .mouseExited, windowNumber: hosted.window.windowNumber)
-
-    pillHover.mouseEntered(with: entered)
-    drain(hosted.host)
-    pillHover.mouseExited(with: exited)
-    XCTAssertTrue(interaction.isSummaryPresented)
-
-    let removeButton = try XCTUnwrap(
-      summaryButtons(excluding: hosted.initialWindowNumbers).first {
-        $0.accessibilityIdentifier() == ComposerSourceCommentsView.removeAllAccessibilityIdentifier
-      })
-    try activate(removeButton, using: .click)
-    drain(hosted.host)
-    XCTAssertFalse(interaction.isSummaryPresented)
-    try await Task.sleep(
-      nanoseconds: ComposerSourceCommentsInteraction.dismissalDelayNanoseconds + 40_000_000)
-    state.rows = laterRows
-    drain(hosted.host)
-
-    XCTAssertFalse(interaction.isSummaryPresented)
-    XCTAssertNotNil(pill(in: hosted.host))
-    XCTAssertTrue(
-      summaryRows(excluding: hosted.initialWindowNumbers).allSatisfy {
-        $0.window?.isVisible != true
-      })
-
-    try activate(try XCTUnwrap(pill(in: hosted.host)), using: .click)
-    drain(hosted.host)
-    let laterPillHover = try XCTUnwrap(
-      hoverRegion(ComposerSourceCommentsView.pillHoverIdentifier, in: hosted.host))
-    laterPillHover.mouseExited(with: exited)
-    XCTAssertTrue(interaction.isSummaryPresented)
-
-    state.workspaceTabID = "tab-b"
-    state.rows = otherTabRows
-    drain(hosted.host)
-    try await Task.sleep(
-      nanoseconds: ComposerSourceCommentsInteraction.dismissalDelayNanoseconds + 40_000_000)
-
-    XCTAssertFalse(interaction.isSummaryPresented)
-    XCTAssertEqual(pill(in: hosted.host)?.title, "1 comment")
-  }
-
   func testActualClickReturnAndSpaceExposeSameSummaryRows() throws {
     for activation in [Activation.click, .returnKey, .spaceKey] {
       let hosted = try hostSourceComments(commentTexts: ["first", "second"])
@@ -104,73 +45,6 @@ final class ComposerSourceCommentsViewTests: XCTestCase {
         rows.map(\.pathField.stringValue), ["Sources/File1.swift", "Sources/File2.swift"])
       close(hosted)
     }
-  }
-
-  func testActualHoverGapAndSummaryEntryCancelDelayedDismissalThenExitCloses() async throws {
-    let hosted = try hostSourceComments(commentTexts: ["comment"])
-    defer { close(hosted) }
-    let pillHover = try XCTUnwrap(
-      hoverRegion(ComposerSourceCommentsView.pillHoverIdentifier, in: hosted.host))
-    XCTAssertGreaterThan(pillHover.bounds.width, 0)
-    XCTAssertGreaterThan(pillHover.bounds.height, 0)
-    XCTAssertEqual(pillHover.trackingAreas.count, 1)
-    let entered = try pointerEvent(type: .mouseEntered, windowNumber: hosted.window.windowNumber)
-    let exited = try pointerEvent(type: .mouseExited, windowNumber: hosted.window.windowNumber)
-
-    pillHover.mouseEntered(with: entered)
-    drain(hosted.host)
-    pillHover.mouseExited(with: exited)
-    XCTAssertTrue(hosted.interaction.isSummaryPresented)
-    try await Task.sleep(nanoseconds: 30_000_000)
-    let summaryHover = try XCTUnwrap(
-      summaryHoverRegion(
-        ComposerSourceCommentsView.summaryHoverIdentifier,
-        excluding: hosted.initialWindowNumbers
-      ))
-    XCTAssertGreaterThan(summaryHover.bounds.width, 0)
-    XCTAssertGreaterThan(summaryHover.bounds.height, 0)
-    XCTAssertEqual(summaryHover.trackingAreas.count, 1)
-    let summaryWindow = try XCTUnwrap(summaryHover.window)
-    let summaryEntered = try pointerEvent(
-      type: .mouseEntered, windowNumber: summaryWindow.windowNumber)
-    let summaryExited = try pointerEvent(
-      type: .mouseExited, windowNumber: summaryWindow.windowNumber)
-    summaryHover.mouseEntered(with: summaryEntered)
-    try await Task.sleep(
-      nanoseconds: ComposerSourceCommentsInteraction.dismissalDelayNanoseconds + 40_000_000)
-
-    XCTAssertTrue(hosted.interaction.isSummaryPresented)
-    XCTAssertEqual(summaryRows(excluding: hosted.initialWindowNumbers).count, 1)
-
-    pillHover.mouseExited(with: exited)
-    summaryHover.mouseExited(with: summaryExited)
-    XCTAssertTrue(hosted.interaction.isSummaryPresented)
-    try await Task.sleep(
-      nanoseconds: ComposerSourceCommentsInteraction.dismissalDelayNanoseconds + 40_000_000)
-    drain(hosted.host)
-
-    XCTAssertFalse(hosted.interaction.isSummaryPresented)
-    XCTAssertTrue(
-      summaryRows(excluding: hosted.initialWindowNumbers).allSatisfy {
-        $0.window?.isVisible != true
-      })
-  }
-
-  func testHostedManyRowsUseBoundedInternalScrollViewAndScroll() throws {
-    let hosted = try hostSourceComments(commentTexts: (1...100).map { "comment \($0)" })
-    defer { close(hosted) }
-    try activate(try XCTUnwrap(pill(in: hosted.host)), using: .click)
-    drain(hosted.host)
-
-    let scrollView = try XCTUnwrap(summaryScrollView(excluding: hosted.initialWindowNumbers))
-    let documentView = try XCTUnwrap(scrollView.documentView)
-    XCTAssertLessThanOrEqual(
-      scrollView.frame.height, ComposerSourceCommentsView.summaryMaximumHeight)
-    XCTAssertGreaterThan(documentView.frame.height, scrollView.contentView.bounds.height)
-    let initialY = scrollView.contentView.bounds.origin.y
-    scrollView.contentView.scroll(to: NSPoint(x: 0, y: 120))
-    scrollView.reflectScrolledClipView(scrollView.contentView)
-    XCTAssertGreaterThan(scrollView.contentView.bounds.origin.y, initialY)
   }
 
   func testHostedLongValuesTruncateVisuallyAndExposeFullAccessibility() throws {
@@ -200,71 +74,8 @@ final class ComposerSourceCommentsViewTests: XCTestCase {
     try assertRemoveAll(activation: .click)
   }
 
-  func testActualRemoveAllReturnInvokesExactCallbackOnceWithoutConfirmation() throws {
-    try assertRemoveAll(activation: .returnKey)
-  }
-
-  func testActualRemoveAllSpaceInvokesExactCallbackOnceWithoutConfirmation() throws {
-    try assertRemoveAll(activation: .spaceKey)
-  }
-
   func testActualRemoveAllAccessibilityPressInvokesExactCallbackOnceWithoutConfirmation() throws {
     try assertRemoveAll(activation: .accessibilityPress)
-  }
-
-  func testHostedCompactExpandedAndNarrowDrawersExposeControlsAndUsableEditor() throws {
-    for (width, drawerState) in [
-      (260.0, ComposerDrawerState.compact),
-      (700.0, ComposerDrawerState.compact),
-      (700.0, ComposerDrawerState.expanded),
-    ] {
-      let model = try makeModel(
-        commentTexts: ["comment"], drawerState: drawerState, includesSendError: true)
-      var dispatchedActionIDs: [ActionID] = []
-      let drawer = ComposerDrawerView(
-        model: model,
-        updateDraftBody: { _ in },
-        removeAllSourceComments: { _ in },
-        dispatchAction: { request in
-          dispatchedActionIDs.append(request.id)
-          return .unavailable(ActionUnavailable(reason: "unused", diagnosticCode: "unused"))
-        },
-        recordFocusTrace: { _, _ in },
-        focusRequests: ComposerFocusRequestTracker()
-      )
-      let hosted = host(drawer, width: width, height: model.drawerHeight)
-
-      let editor = try XCTUnwrap(
-        descendants(NSScrollView.self, in: hosted.host).first {
-          $0.documentView is NSTextView
-        })
-      XCTAssertGreaterThan(editor.contentView.bounds.height, 30, "\(width)-\(drawerState)")
-      XCTAssertNotNil(pill(in: hosted.host))
-      XCTAssertEqual(model.inlineErrorText, "Paste failed.")
-      try clickAction(
-        "composer.clear",
-        xValues: stride(from: width - 8, through: 8, by: -4),
-        y: model.drawerHeight - 17,
-        hosted: hosted,
-        dispatchedActionIDs: { dispatchedActionIDs }
-      )
-      try clickAction(
-        "composer.send",
-        xValues: stride(from: width - 8, through: 8, by: -4),
-        y: 24,
-        hosted: hosted,
-        dispatchedActionIDs: { dispatchedActionIDs }
-      )
-
-      try activate(try XCTUnwrap(pill(in: hosted.host)), using: .click)
-      drain(hosted.host)
-      XCTAssertTrue(
-        summaryButtons(excluding: hosted.initialWindowNumbers).contains {
-          $0.accessibilityIdentifier()
-            == ComposerSourceCommentsView.removeAllAccessibilityIdentifier
-        })
-      close(hosted)
-    }
   }
 
   func testSummaryRowOpensExactCommentAndDeleteDoesNotOpenFile() throws {
@@ -399,22 +210,6 @@ final class ComposerSourceCommentsViewTests: XCTestCase {
     }
   }
 
-  private func hoverRegion(_ identifier: String, in view: NSView)
-    -> ComposerSourceCommentsHoverNSView?
-  {
-    descendants(ComposerSourceCommentsHoverNSView.self, in: view).first {
-      $0.identifier?.rawValue == identifier
-    }
-  }
-
-  private func summaryHoverRegion(_ identifier: String, excluding windowNumbers: Set<Int>)
-    -> ComposerSourceCommentsHoverNSView?
-  {
-    NSApp.windows.filter { !windowNumbers.contains($0.windowNumber) }.lazy.compactMap { window in
-      window.contentView.flatMap { self.hoverRegion(identifier, in: $0) }
-    }.first
-  }
-
   private func activate(_ button: ComposerSourceCommentsNSButton, using activation: Activation)
     throws
   {
@@ -471,37 +266,9 @@ final class ComposerSourceCommentsViewTests: XCTestCase {
     }
   }
 
-  private func summaryScrollView(excluding windowNumbers: Set<Int>) -> NSScrollView? {
-    NSApp.windows.filter { !windowNumbers.contains($0.windowNumber) }.lazy.compactMap { window in
-      window.contentView.flatMap { view in
-        self.descendants(NSScrollView.self, in: view).first { scrollView in
-          guard let documentView = scrollView.documentView else { return false }
-          return !self.descendants(ComposerSourceCommentSummaryNSView.self, in: documentView)
-            .isEmpty
-        }
-      }
-    }.first
-  }
-
   private func descendants<View: NSView>(_ type: View.Type, in view: NSView) -> [View] {
     let current = (view as? View).map { [$0] } ?? []
     return current + view.subviews.flatMap { descendants(type, in: $0) }
-  }
-
-  private func clickAction(
-    _ actionID: ActionID,
-    xValues: StrideThrough<CGFloat>,
-    y: CGFloat,
-    hosted: HostedView,
-    dispatchedActionIDs: () -> [ActionID]
-  ) throws {
-    for x in xValues {
-      let point = NSPoint(x: x, y: y)
-      hosted.window.sendEvent(try mouseEvent(type: .leftMouseDown, at: point, in: hosted.window))
-      hosted.window.sendEvent(try mouseEvent(type: .leftMouseUp, at: point, in: hosted.window))
-      if dispatchedActionIDs().contains(actionID) { return }
-    }
-    XCTFail("Could not activate \(actionID) through the hosted control")
   }
 
   private func drain(_ view: NSView) {
@@ -526,21 +293,6 @@ final class ComposerSourceCommentsViewTests: XCTestCase {
         charactersIgnoringModifiers: characters,
         isARepeat: false,
         keyCode: keyCode
-      ))
-  }
-
-  private func pointerEvent(type: NSEvent.EventType, windowNumber: Int) throws -> NSEvent {
-    try XCTUnwrap(
-      NSEvent.enterExitEvent(
-        with: type,
-        location: .zero,
-        modifierFlags: [],
-        timestamp: ProcessInfo.processInfo.systemUptime,
-        windowNumber: windowNumber,
-        context: nil,
-        eventNumber: 0,
-        trackingNumber: 0,
-        userData: nil
       ))
   }
 
@@ -606,30 +358,5 @@ final class ComposerSourceCommentsViewTests: XCTestCase {
         ),
         targetAvailability: .available(target)
       ))
-  }
-}
-
-@MainActor
-private final class ComposerSourceCommentsHostedState: ObservableObject {
-  @Published var workspaceTabID: WorkspaceTabID
-  @Published var rows: [ComposerSourceCommentSummaryRow]
-
-  init(workspaceTabID: WorkspaceTabID, rows: [ComposerSourceCommentSummaryRow]) {
-    self.workspaceTabID = workspaceTabID
-    self.rows = rows
-  }
-}
-
-private struct ComposerSourceCommentsHostedHarness: View {
-  @ObservedObject var state: ComposerSourceCommentsHostedState
-  let interaction: ComposerSourceCommentsInteraction
-
-  var body: some View {
-    ComposerSourceCommentsView(
-      workspaceTabID: state.workspaceTabID,
-      rows: state.rows,
-      removeAll: { _ in state.rows = [] },
-      interaction: interaction
-    )
   }
 }

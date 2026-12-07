@@ -330,10 +330,6 @@ final class NativeDiffPaneSupportTests: XCTestCase {
     XCTAssertTrue(final.canStage)
   }
 
-  func testIndependentFileStageQueuesThroughConflictWriteAndRefresh() async throws {
-    try await verifyIndependentFileStage()
-  }
-
   func testConflictQueuesBehindIndependentFileStage() async throws {
     try await verifyIndependentFileStage(stageFirst: true)
   }

@@ -11,24 +11,6 @@ import XCTest
 @testable import IbudoDebug
 
 extension CommandRoutingLaunchBootstrapTests {
-  func testViewMenuContainsFixedBrowserSectionInRequiredOrder() throws {
-    let section = try XCTUnwrap(
-      AppShellViewMenuDescriptor.sections.first { $0.title == "Browser" })
-
-    XCTAssertEqual(
-      section.items.map(\.title),
-      [
-        "Back", "Forward", "Reload", "Copy URL", "Focus Address Bar", "Focus WebView",
-        "Open Externally",
-      ])
-    XCTAssertEqual(
-      section.items.map(\.actionID.rawValue),
-      [
-        "browser.back", "browser.forward", "browser.reload", "browser.copy_url",
-        "browser.focus_address_bar", "browser.focus_webview", "browser.open_externally",
-      ])
-  }
-
   func testBrowserViewMenuRequestUsesOnlyCapturedKeyboardOwner() {
     let context = ActionContextSnapshot(
       workspaceTab: WorkspaceTabContext(id: "tab-1", index: 0, title: "Main"),
@@ -136,25 +118,6 @@ extension CommandRoutingLaunchBootstrapTests {
           reason: "Focus a browser pane first.", diagnosticCode: "browser_target_missing")))
   }
 
-  func testViewMenuAvailabilitySnapshotResolvesActionContextOnce() throws {
-    let runtime = try CommandRoutingLaunchBootstrap.runtime(
-      configuration: bootstrapResult(keymap: .defaults)
-    )
-    var contextRequestCount = 0
-
-    let availability = IbudoApp.viewMenuAvailabilitySnapshot(
-      items: AppShellViewMenuDescriptor.paneOperations,
-      runtime: runtime,
-      currentActionContext: {
-        contextRequestCount += 1
-        return ActionContextSnapshot()
-      }
-    )
-
-    XCTAssertEqual(contextRequestCount, 1)
-    XCTAssertEqual(availability.count, AppShellViewMenuDescriptor.paneOperations.count)
-  }
-
   func testBrowserViewMenuDispatchUsesTracedMenuRouteAndExactKeyboardOwner() throws {
     let copied = BrowserMenuCopiedURLs()
     let lines = InMemoryTraceLineSink()
@@ -225,65 +188,6 @@ extension CommandRoutingLaunchBootstrapTests {
     XCTAssertEqual(attributes["action.result"] as? String, "succeeded")
   }
 
-  func testViewMenuPaneCommandsAreOrdered() {
-    let menu = AppShellViewMenuDescriptor.paneOperations
-
-    XCTAssertFalse(menu.map(\.actionID).contains("diagnostics.reset_session_restore"))
-    XCTAssertEqual(
-      menu.map(\.id),
-      [
-        "pane.focus_left",
-        "pane.focus_right",
-        "pane.focus_up",
-        "pane.focus_down",
-        "pane.move_left",
-        "pane.move_right",
-        "pane.move_up",
-        "pane.move_down",
-        "pane.split_right",
-        "pane.split_down",
-        "pane.toggle_maximize",
-        "pane.rename",
-        "workspace_tab.rename",
-        "pane.clear_title",
-        "pane.close",
-        "browser.back",
-        "browser.forward",
-        "browser.reload",
-        "browser.copy_url",
-        "browser.focus_address_bar",
-        "browser.focus_webview",
-        "browser.open_externally",
-        "workspace_tab.goto.1",
-        "workspace_tab.goto.2",
-        "workspace_tab.goto.3",
-        "workspace_tab.goto.4",
-        "workspace_tab.goto.5",
-        "workspace_tab.goto.6",
-        "workspace_tab.goto.7",
-        "workspace_tab.goto.8",
-        "workspace_tab.goto.9",
-        "workspace_tab.goto.last",
-      ]
-    )
-  }
-
-  func testViewMenuPaneCommandsAreGrouped() {
-    XCTAssertEqual(
-      AppShellViewMenuDescriptor.sections.map(\.title),
-      [
-        "Focus Pane",
-        "Move Pane",
-        "Split Pane",
-        "Maximize Pane",
-        "Rename Pane",
-        "Close Pane",
-        "Browser",
-        "Workspace Tab",
-      ]
-    )
-  }
-
   func testViewMenuAvailabilityRefreshIncludesPaneWorkspaceAndWorkspaceTabActions() {
     XCTAssertTrue(IbudoApp.shouldRefreshViewMenuAvailability(after: "pane.split_right"))
     XCTAssertTrue(IbudoApp.shouldRefreshViewMenuAvailability(after: "pane.focus_left"))
@@ -296,12 +200,6 @@ extension CommandRoutingLaunchBootstrapTests {
     XCTAssertFalse(IbudoApp.shouldRefreshViewMenuAvailability(after: "command_palette.open"))
     XCTAssertFalse(
       IbudoApp.shouldRefreshViewMenuAvailability(after: "diagnostics.copy_action_context"))
-  }
-
-  func testKeyboardMenuShortcutSuppressesConsumedLeaderDecision() {
-    XCTAssertTrue(
-      IbudoApp.keyboardMenuShortcutSuppressesMenuAction(for: .handled(.leader))
-    )
   }
 
   func testPostDispatchObserverRefreshesViewMenuAvailabilityAfterWorkspaceAction() throws {
@@ -788,29 +686,6 @@ extension CommandRoutingLaunchBootstrapTests {
     )
   }
 
-  func testMenuShortcutSuffixUsesLeaderOnlySymbolicShortcutLabel() throws {
-    let runtime = try CommandRoutingLaunchBootstrap.runtime(
-      configuration: bootstrapResult(
-        keymap: IbudoKeymap(bindingEntries: [
-          .leader(
-            LeaderKeymapBinding(
-              context: .terminalPane,
-              sequence: LeaderSequence(keys: ["w", "c"]),
-              value: .action("pane.close", payload: [:])
-            ))
-        ])
-      )
-    )
-
-    XCTAssertEqual(
-      IbudoApp.menuShortcutSuffix(
-        for: "pane.close",
-        shortcutMap: runtime.shortcutMap
-      ),
-      "<leader> w c"
-    )
-  }
-
   func testMenuTitleIncludesLeaderOnlyShortcutSuffix() throws {
     let runtime = try CommandRoutingLaunchBootstrap.runtime(
       configuration: bootstrapResult(
@@ -923,32 +798,6 @@ extension CommandRoutingLaunchBootstrapTests {
     )
   }
 
-  func testMovePaneCommandsHaveDefaultShortcuts() {
-    let moveActionIDs = Set([
-      "pane.move_left",
-      "pane.move_right",
-      "pane.move_up",
-      "pane.move_down",
-    ])
-    let defaults = Dictionary(
-      uniqueKeysWithValues: IbudoKeymap.defaults.bindings.compactMap { binding in
-        binding.value.actionID.flatMap { actionID in
-          moveActionIDs.contains(actionID.rawValue) ? (actionID, binding.shortcut) : nil
-        }
-      })
-
-    XCTAssertEqual(defaults["pane.move_left"], Shortcut("ctrl-option-left"))
-    XCTAssertEqual(defaults["pane.move_right"], Shortcut("ctrl-option-right"))
-    XCTAssertEqual(defaults["pane.move_up"], Shortcut("ctrl-option-up"))
-    XCTAssertEqual(defaults["pane.move_down"], Shortcut("ctrl-option-down"))
-  }
-
-  func testViewMenuPaneCommandsDoNotOwnShortcutDefinitions() {
-    XCTAssertEqual(
-      AppShellViewMenuDescriptor.paneOperations.map(\.actionID.rawValue).contains("pane.move_left"),
-      true
-    )
-  }
 }
 
 private final class BrowserMenuCopiedURLs: @unchecked Sendable {

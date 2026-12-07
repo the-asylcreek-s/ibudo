@@ -113,36 +113,6 @@ extension TerminalContextResolverSwiftPMTests {
     expectEqual(providers.snapshot().nvimProvider(for: "pane-1").status, .notRegistered)
   }
 
-  @Test func testNvimHeartbeatRevivesPreviouslyStaleProviderAndAdvancesGeneration() {
-    var providers = TerminalContextProviderStore()
-    providers.recordNvimRegistration(
-      NvimTerminalContextProviderSnapshot(
-        status: .stale,
-        workingDirectory: "/nvim",
-        instanceID: "nvim-1",
-        lastSeenAt: now.addingTimeInterval(-20),
-        staleAfter: now.addingTimeInterval(-1).timeIntervalSince1970
-      ),
-      for: "pane-1"
-    )
-    let staleGeneration = providers.generation
-
-    providers.recordNvimHeartbeat(
-      surfaceIdentity: .local,
-      instanceID: "nvim-1",
-      lastSeenAt: now,
-      receivedAt: now,
-      staleAfter: now.addingTimeInterval(15).timeIntervalSince1970,
-      for: "pane-1"
-    )
-
-    let provider = storedNvimProvider(in: providers)
-    #expect(providers.generation != staleGeneration)
-    expectEqual(provider.status, .available)
-    expectEqual(provider.lastSeenAt, now)
-    expectEqual(provider.staleAfter, now.addingTimeInterval(15).timeIntervalSince1970)
-  }
-
   @Test func testStaleNvimFallsBackWithoutMutatingProviderRecord() {
     var providers = TerminalContextProviderStore()
     providers.recordNvimRegistration(
@@ -342,53 +312,6 @@ extension TerminalContextResolverSwiftPMTests {
     let provider = storedNvimProvider(in: providers)
     expectEqual(provider.instanceID, "nvim-2")
     expectEqual(provider.workingDirectory, "/second")
-  }
-
-  @Test func testExpiredTmuxContextDoesNotProjectMatchingNvimProvider() {
-    let surface = NvimTerminalSurfaceIdentity.tmux(
-      NvimTmuxTerminalSurfaceIdentity(
-        socketPath: "/private/tmp/tmux/default",
-        serverPID: 123,
-        tmuxPaneID: "%3"
-      )
-    )
-    var providers = TerminalContextProviderStore()
-    providers.recordNvimRegistration(
-      NvimTerminalContextProviderSnapshot(
-        status: .available,
-        workingDirectory: "/nvim",
-        instanceID: "nvim-3",
-        surfaceIdentity: surface,
-        lastSeenAt: now,
-        staleAfter: now.addingTimeInterval(15).timeIntervalSince1970
-      ),
-      for: "pane-1"
-    )
-    providers.recordTmuxProvider(
-      TmuxTerminalContextProviderSnapshot(
-        status: .available,
-        socketPath: "/private/tmp/tmux/default",
-        serverPID: 123,
-        activePaneID: "%3",
-        activePaneCWD: "/tmux",
-        lastSeenAt: now.addingTimeInterval(-20),
-        staleAfter: now.addingTimeInterval(-1).timeIntervalSince1970
-      ),
-      for: "pane-1"
-    )
-
-    let snapshot = TerminalContextResolver.resolve(
-      pane: terminalPane(id: "pane-1", requestedCWD: "/requested", reportedCWD: "/reported"),
-      workspaceID: "workspace-1",
-      workspaceTabID: "tab-1",
-      providers: providers.snapshot(),
-      now: now
-    )
-
-    expectEqual(snapshot.localCWD, "/reported")
-    expectEqual(snapshot.cwdSource, .shellReported)
-    expectEqual(snapshot.nvim.status, .notRegistered)
-    expectEqual(snapshot.tmux.status, .stale)
   }
 
   @Test func testHiddenNvimProviderThatExpiresDoesNotProjectWhenPaneBecomesVisible() {

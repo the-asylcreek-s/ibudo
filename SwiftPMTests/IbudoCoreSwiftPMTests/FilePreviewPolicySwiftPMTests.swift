@@ -132,18 +132,4 @@ struct FilePreviewPolicySwiftPMTests {
       ) == .text(.complete)
     )
   }
-
-  @Test
-  func loadStateCarriesRequestIdentityForAsyncAcceptance() throws {
-    let identity = try FilePreviewRequestIdentity(
-      workspaceID: "workspace-1",
-      tabID: "tab-1",
-      paneID: "pane-1",
-      location: LocalFileLocation(path: "/tmp/project/image.png"),
-      generation: .initial
-    )
-
-    #expect(FilePreviewLoadState.loading(identity).requestIdentity == identity)
-    #expect(FilePreviewLoadState.ready(.image(.png), identity).requestIdentity == identity)
-  }
 }

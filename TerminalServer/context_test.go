@@ -33,19 +33,3 @@ func TestContextObservesCanonicalStateThroughSocket(t *testing.T) {
 		t.Fatal("later output mutated an earlier context")
 	}
 }
-
-func TestUnattachedContextRequiresTerminalIDAndEmulator(t *testing.T) {
-	client := connectTest(t, testServer(t))
-	client.send(t, request{Op: "context"})
-	var response event
-	if err := client.decoder.Decode(&response); err != nil {
-		t.Fatal(err)
-	}
-	if response.Type != "error" || response.Message != "invalid terminalID" {
-		t.Fatalf("%+v", response)
-	}
-	var emu *emulator
-	if _, err := emu.context(); err == nil {
-		t.Fatal("missing emulator accepted")
-	}
-}

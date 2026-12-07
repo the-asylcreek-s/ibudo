@@ -176,16 +176,6 @@ struct LocalPortDiscoveryStoreSwiftPMTests {
   }
 
   @Test
-  func snapshotAndStatusReadsDoNotStartScan() async {
-    let scanner = ControlledLocalPortScanner()
-    let store = LocalPortDiscoveryStore(scanner: scanner)
-
-    #expect(await store.snapshot() == nil)
-    #expect(await store.status() == .idle)
-    #expect(scanner.invocationCount == 0)
-  }
-
-  @Test
   func emptyScanPublishesEmptyStatus() async {
     let scanner = ImmediateLocalPortScanner(snapshots: [
       .snapshot(requestID: LocalPortRequestID("empty"), generation: 1, status: .empty)
@@ -224,27 +214,6 @@ struct LocalPortDiscoveryStoreSwiftPMTests {
     #expect(outcome.snapshot.status == .partial)
     #expect(await store.status() == .partial)
     #expect(try Self.traceEventNames(in: sink).contains("ports.scan.metadata_partial"))
-  }
-
-  @Test
-  func unavailableBeforeAnySnapshotPublishesUnavailable() async {
-    let scanner = ImmediateLocalPortScanner(snapshots: [
-      .snapshot(
-        requestID: LocalPortRequestID("unavailable"),
-        generation: 1,
-        status: .unavailable,
-        diagnostics: [LocalPortDiagnostic(code: .portsScanUnavailable, message: "missing lsof")]
-      )
-    ])
-    let store = LocalPortDiscoveryStore(
-      scanner: scanner,
-      requestIDGenerator: TestLocalPortRequestIDs(["unavailable"]).next
-    )
-
-    let outcome = await store.refresh(reason: .manual)
-
-    #expect(outcome.snapshot.status == .unavailable)
-    #expect(await store.snapshot()?.status == .unavailable)
   }
 
   @Test

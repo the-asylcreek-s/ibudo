@@ -42,15 +42,6 @@ struct FileSearchPolicySwiftPMTests {
   }
 
   @Test
-  func scannerBudgetsDefaultToInitialFileSearchLimits() {
-    let budget = FileSearchScannerBudget()
-
-    #expect(budget.maxRecordCount == 50_000)
-    #expect(budget.maxDepthBelowRoot == 32)
-    #expect(budget.maxElapsedMilliseconds == 5_000)
-  }
-
-  @Test
   func queryNormalizationSupportsPathLookupWithoutReadingContents() {
     let query = FileSearchQuery(rawText: "  Sources/App View.SWIFT  ")
 

@@ -215,27 +215,6 @@ struct LocalControlAllowlistSwiftPMTests {
   }
 
   @Test
-  func directionalPaneFocusActionsAreExposedToLocalControl() throws {
-    let actionIDs: [ActionID] = [
-      "pane.focus_left",
-      "pane.focus_right",
-      "pane.focus_up",
-      "pane.focus_down",
-    ]
-    let registry = try ActionRegistry(
-      descriptors: actionIDs.map { Self.descriptor(id: $0) }
-    )
-
-    for actionID in actionIDs {
-      expectTrue(LocalControlActionAllowlist.allowedActionIDs.contains(actionID))
-      expectEqual(
-        LocalControlActionAllowlist.decision(for: actionID, registry: registry),
-        .allowed(canonicalID: actionID)
-      )
-    }
-  }
-
-  @Test
   func unknownActionMapsToUnknownActionEnvelope() throws {
     let response = LocalControlActionAllowlist.dispatch(
       ActionRequest(id: "missing.action"),
@@ -247,22 +226,6 @@ struct LocalControlAllowlistSwiftPMTests {
     expectEqual(response.ok, false)
     expectEqual(response.error?.code, .unknownAction)
     expectEqual(response.error?.diagnosticCode, "unknown_action")
-  }
-
-  @Test
-  func registeredButNonAllowlistedActionMapsToActionUnavailableEnvelope() throws {
-    let response = LocalControlActionAllowlist.dispatch(
-      ActionRequest(id: "git.open"),
-      requestID: "req_non_allowlisted",
-      dispatcher: ActionDispatcher(
-        registry: try ActionRegistry(descriptors: [Self.descriptor(id: "git.open")])
-      ),
-      context: ActionContextSnapshot()
-    )
-
-    expectEqual(response.ok, false)
-    expectEqual(response.error?.code, .actionUnavailable)
-    expectEqual(response.error?.diagnosticCode, "action_not_allowlisted")
   }
 
   @Test

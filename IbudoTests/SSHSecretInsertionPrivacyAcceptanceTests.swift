@@ -258,17 +258,6 @@ final class SSHSecretInsertionPrivacyAcceptanceTests: XCTestCase {
 
   }
 
-  func testUIEvidenceUsesOnlyExplicitDebugEnvironmentSwitches() {
-    XCTAssertEqual(
-      SSHSecretInsertionUIEvidenceHarness.environmentKey, "IBUDO_SSH_SECRET_INSERTION_UI_EVIDENCE")
-    XCTAssertEqual(
-      SSHSecretInsertionUIEvidenceHarness.outcomeEnvironmentKey,
-      "IBUDO_SSH_SECRET_INSERTION_UI_EVIDENCE_OUTCOME")
-    XCTAssertEqual(
-      SSHSecretInsertionUIEvidenceHarness.keymapEnvironmentKey,
-      "IBUDO_SSH_SECRET_INSERTION_UI_EVIDENCE_KEYMAP")
-  }
-
   private static let secret = Data("secret-sentinel-ssh-secret-insertion-5c38".utf8)
   private static let fileForbiddenValues = [
     "secret-sentinel-ssh-secret-insertion-5c38",

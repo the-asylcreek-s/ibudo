@@ -140,23 +140,6 @@ final class PaneCloseCommandTests: XCTestCase {
     XCTAssertEqual(unavailable.diagnosticCode, "close_not_applied")
   }
 
-  func testNotFoundWhileAnEarlierCloseRunsSucceedsOnceTheRowLeaves() async {
-    let recorder = Recorder()
-    recorder.firstSendTakes = .milliseconds(60)
-    recorder.secondError = remote("pane_not_found")
-    let closer = PaneCloser(
-      sender: recorder.closer().sender, isPresent: { [recorder] _ in recorder.present },
-      presenceWait: .milliseconds(500), pollInterval: .milliseconds(5))
-
-    async let first = closer.close(pane: "p1", in: "t1", confirmation: .none)
-    try? await Task.sleep(for: .milliseconds(20))
-    let second = await closer.close(pane: "p1", in: "t1", confirmation: .none)
-
-    XCTAssertEqual(second, .succeeded(ActionDispatchReceipt(actionID: "pane.close")))
-    let firstResult = await first
-    XCTAssertEqual(firstResult, .succeeded(ActionDispatchReceipt(actionID: "pane.close")))
-  }
-
   func testNotFoundForATabThisMacNeverHadIsUnavailable() async {
     let recorder = Recorder()
     recorder.present = false

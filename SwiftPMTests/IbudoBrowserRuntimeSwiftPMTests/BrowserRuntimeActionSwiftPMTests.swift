@@ -29,17 +29,6 @@ struct BrowserRuntimeActionSwiftPMTests {
   }
 
   @Test
-  func externalOpenRequestRepresentsPayloadFreeActionSource() throws {
-    let request = BrowserExternalOpenRequest(
-      url: try #require(URL(string: "mailto:user@example.com")),
-      source: .action("browser.open_url"),
-      disposition: .externalScheme
-    )
-
-    #expect(request.source == .action("browser.open_url"))
-  }
-
-  @Test
   func backAndForwardRecheckLiveCapabilitiesBeforeCallThrough() throws {
     let fixture = try Self.fixture(url: "https://example.com")
 

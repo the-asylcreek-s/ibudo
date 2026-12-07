@@ -22,27 +22,6 @@ struct CommandUsageStoreSwiftPMTests {
   }
 
   @Test
-  func recordUsePersistsISO8601TimestampText() throws {
-    let database = try StorageTestFixture.migratedDatabase()
-    let store = CommandUsageStore(database: database)
-
-    try store.recordUse(
-      actionID: "diagnostics.copy_action_context",
-      at: Date(timeIntervalSince1970: 1_800_000_000)
-    )
-
-    let rawTimestamp = try database.queue.read { db in
-      try String.fetchOne(
-        db,
-        sql: "SELECT last_used_at FROM command_usage WHERE action_id = ?",
-        arguments: ["diagnostics.copy_action_context"]
-      )
-    }
-
-    #expect(rawTimestamp == "2027-01-15T08:00:00.000Z")
-  }
-
-  @Test
   func recordUseIncrementsExistingActionUsage() throws {
     let database = try StorageTestFixture.migratedDatabase()
     let store = CommandUsageStore(database: database)

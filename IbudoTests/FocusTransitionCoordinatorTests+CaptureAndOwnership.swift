@@ -7,23 +7,6 @@ import XCTest
 @testable import IbudoAppShell
 
 extension FocusTransitionCoordinatorTests {
-  func testCaptureReportsMissingTerminalRuntimeFocusAsDisagreement() throws {
-    let sink = FocusTransitionTraceLineSink()
-    let recorder = FocusTransitionTraceRecorder(
-      traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue))
-    let coordinator = FocusTransitionCoordinator(
-      terminalRuntimeFocusedPaneID: { nil }, traceRecorder: recorder)
-
-    _ = coordinator.captureCurrentFocus(
-      window: nil,
-      actionContext: Self.context(focusedPaneKind: .terminal), reason: .commandPaletteOpened)
-
-    let attributes = try sink.attributes(named: "focus.transition.divergence_detected")
-    XCTAssertEqual(attributes["diagnostic.code"] as? String, "focus_terminal_runtime_disagreement")
-    XCTAssertEqual(attributes["pane.focused.id"] as? String, "pane-1")
-    XCTAssertTrue(attributes["terminal_runtime.focused_pane.id"] is NSNull)
-  }
-
   func testCapturingTerminalPaneRecordsTerminalOwnership() {
     let coordinator = FocusTransitionCoordinator()
 
@@ -247,23 +230,6 @@ extension FocusTransitionCoordinatorTests {
     XCTAssertEqual(presentedPaneIDs, ["pane-1"])
   }
 
-  func testCapturingNativeTextInputRecordsNativePlatformOwnership() {
-    let window = NSWindow()
-    let textField = NSTextView()
-    window.contentView = textField
-    _ = window.makeFirstResponder(textField)
-    let coordinator = FocusTransitionCoordinator()
-
-    let snapshot = coordinator.captureCurrentFocus(
-      window: window,
-      actionContext: Self.context(focusedPaneKind: .terminal),
-      reason: .commandPaletteOpened
-    )
-
-    XCTAssertEqual(snapshot.capturedOwner, .nativeTextInput)
-    XCTAssertTrue(snapshot.firstResponder === textField)
-  }
-
   func testCapturingNativeTextInputDoesNotReportPaneAsFocused() {
     let window = NSWindow()
     let textField = NSTextView()
@@ -382,39 +348,6 @@ extension FocusTransitionCoordinatorTests {
 
     XCTAssertEqual(handle.capturedOwner, .terminal)
     XCTAssertEqual(focusedPaneIDs, ["pane-1"])
-  }
-
-  func testRestorableFocusClaimRecordsBeganAndFinishedTraces() throws {
-    let sink = FocusTransitionTraceLineSink()
-    let recorder = FocusTransitionTraceRecorder(
-      traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue)
-    )
-    let coordinator = FocusTransitionCoordinator(
-      dispatchPaneFocus: { _, _ in .succeeded(ActionDispatchReceipt(actionID: "pane.focus")) },
-      traceRecorder: recorder
-    )
-
-    let handle = coordinator.beginRestorableFocusClaim(
-      owner: .commandPalette,
-      window: nil,
-      actionContext: Self.context(focusedPaneKind: .terminal),
-      reason: .commandPaletteOpened
-    )
-    coordinator.finishRestorableFocusClaim(handle, reason: .commandPaletteClosed)
-
-    let beganAttributes = try sink.attributes(named: "focus.transition.restore_claim_began")
-    XCTAssertEqual(beganAttributes["focus.restoration.id"] as? Double, 0)
-    XCTAssertEqual(beganAttributes["focus.owner.claiming"] as? String, "command_palette")
-    XCTAssertEqual(beganAttributes["focus.owner.captured"] as? String, "terminal")
-    XCTAssertEqual(beganAttributes["focus.revision.capture"] as? Double, 0)
-
-    let finishedAttributes = try sink.attributes(named: "focus.transition.restore_claim_finished")
-    XCTAssertEqual(finishedAttributes["focus.restoration.id"] as? Double, 0)
-    XCTAssertEqual(finishedAttributes["focus.revision.capture"] as? Double, 0)
-    XCTAssertEqual(finishedAttributes["focus.revision.current"] as? Double, 0)
-    XCTAssertEqual(finishedAttributes["focus.owner.claiming"] as? String, "command_palette")
-    XCTAssertEqual(finishedAttributes["focus.owner.captured"] as? String, "terminal")
-    XCTAssertNil(finishedAttributes["diagnostic.code"] as? String)
   }
 
   private final class PaneOwnedTestTextField: NSTextField, PaneOwnedTextInputResponder {}

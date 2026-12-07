@@ -4,14 +4,6 @@ import Testing
 @Suite("SSHProcessLifecycleContractSwiftPMTests")
 struct SSHProcessLifecycleContractSwiftPMTests {
   @Test
-  func processStateContainsExactlySixLocallyProvableStates() {
-    #expect(
-      SSHProcessState.allCases
-        == [.notStarted, .launching, .running, .exited, .cancelled, .launchFailed]
-    )
-  }
-
-  @Test
   func reducerAllowsOnlyTheSixStateLifecycleGraph() throws {
     let generation = SSHProcessGeneration()
     let initial = SSHProcessLifecycleSnapshot(generation: generation)

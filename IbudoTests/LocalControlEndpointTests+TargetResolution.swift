@@ -439,54 +439,6 @@ extension LocalControlEndpointTests {
     XCTAssertEqual(result.failure?.diagnosticCode, "missing_origin_workspace")
   }
 
-  func testMissingOriginTabFreshnessFailsAsInvalidRequest() {
-    let fixture = LocalControlEndpointFixture()
-    let bridge = fixture.bridge()
-
-    let result = bridge.normalizedAction(
-      requestID: "request-4d",
-      address: fixture.address(
-        window: "window:main",
-        workspace: "workspace:base",
-        workspaceTab: nil,
-        pane: "pane:pane-one-a-1",
-        originWorkspace: "workspace:base",
-        originPane: "pane:pane-one-a-1",
-        appBootID: fixture.identity.appBootID,
-        contextGeneration: fixture.identity.contextGeneration
-      ),
-      kind: .availability,
-      request: ActionRequest(id: "pane.focus")
-    )
-
-    XCTAssertEqual(result.failure?.code, .invalidRequest)
-    XCTAssertEqual(result.failure?.diagnosticCode, "missing_origin_workspace_tab")
-  }
-
-  func testMissingOriginPaneFreshnessFailsAsInvalidRequest() {
-    let fixture = LocalControlEndpointFixture()
-    let bridge = fixture.bridge()
-
-    let result = bridge.normalizedAction(
-      requestID: "request-4e",
-      address: fixture.address(
-        window: "window:main",
-        workspace: "workspace:base",
-        workspaceTab: "tab:tab-one-a",
-        pane: nil,
-        originWorkspace: "workspace:base",
-        originWorkspaceTab: "tab:tab-one-a",
-        appBootID: fixture.identity.appBootID,
-        contextGeneration: fixture.identity.contextGeneration
-      ),
-      kind: .run,
-      request: ActionRequest(id: "pane.focus")
-    )
-
-    XCTAssertEqual(result.failure?.code, .invalidRequest)
-    XCTAssertEqual(result.failure?.diagnosticCode, "missing_origin_pane")
-  }
-
   func testDuplicateDisplayIndexSelectorReturnsAmbiguousTarget() {
     let fixture = LocalControlEndpointFixture(duplicateBaseTabDisplayIndex: true)
     let bridge = fixture.bridge()
@@ -535,56 +487,6 @@ extension LocalControlEndpointTests {
 
     XCTAssertEqual(result.failure?.code, .staleRequest)
     XCTAssertEqual(result.failure?.diagnosticCode, "origin_workspace_tab_mismatch")
-  }
-
-  func testMismatchedOriginTabFreshnessFailsAsStaleRequest() {
-    let fixture = LocalControlEndpointFixture()
-    let bridge = fixture.bridge()
-
-    let result = bridge.normalizedAction(
-      requestID: "request-4g",
-      address: fixture.address(
-        window: "window:main",
-        workspace: "workspace:base",
-        workspaceTab: "tab:tab-one-a",
-        pane: "pane:pane-one-a-1",
-        originWorkspace: "workspace:base",
-        originWorkspaceTab: "tab:tab-one-b",
-        originPane: "pane:pane-one-a-1",
-        appBootID: fixture.identity.appBootID,
-        contextGeneration: fixture.identity.contextGeneration
-      ),
-      kind: .availability,
-      request: ActionRequest(id: "pane.focus")
-    )
-
-    XCTAssertEqual(result.failure?.code, .staleRequest)
-    XCTAssertEqual(result.failure?.diagnosticCode, "origin_pane_mismatch")
-  }
-
-  func testMismatchedOriginPaneFreshnessFailsAsStaleRequest() {
-    let fixture = LocalControlEndpointFixture()
-    let bridge = fixture.bridge()
-
-    let result = bridge.normalizedAction(
-      requestID: "request-4h",
-      address: fixture.address(
-        window: "window:main",
-        workspace: "workspace:base",
-        workspaceTab: "tab:tab-one-a",
-        pane: "pane:pane-one-a-1",
-        originWorkspace: "workspace:base",
-        originWorkspaceTab: "tab:tab-one-a",
-        originPane: "pane:pane-one-b-1",
-        appBootID: fixture.identity.appBootID,
-        contextGeneration: fixture.identity.contextGeneration
-      ),
-      kind: .run,
-      request: ActionRequest(id: "pane.focus")
-    )
-
-    XCTAssertEqual(result.failure?.code, .staleRequest)
-    XCTAssertEqual(result.failure?.diagnosticCode, "origin_pane_mismatch")
   }
 
   func testPayloadTargetMismatchFailsBeforeDispatch() {

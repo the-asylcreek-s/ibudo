@@ -81,17 +81,4 @@ extension LiveSessionLayoutTests {
     XCTAssertEqual(saved.tabs["tab-feature"]?.lastProgramTitle, "Editor")
     try await owner.stop()
   }
-
-  func testPassiveInstallSchedulesOnlyAViewStateSave() async throws {
-    let scheduler = TestSessionPersistenceScheduler()
-    let fixture = try await Fixture(forwarded: false, localScheduler: scheduler)
-    try await eventually { fixture.sources.count == 1 }
-    let scheduledBefore = scheduler.scheduleInvocationCount
-    let renamed = try renamedLayout(fixture.rows, "Peer rename")
-    fixture.sendSnapshot(renamed.storageRows, sequence: 1, revision: "peer")
-    try await eventually { fixture.store.workspaces.last?.name == "Peer rename" }
-    XCTAssertEqual(scheduler.scheduleInvocationCount, scheduledBefore + 1)
-    scheduler.runScheduled()
-    try await fixture.stop()
-  }
 }

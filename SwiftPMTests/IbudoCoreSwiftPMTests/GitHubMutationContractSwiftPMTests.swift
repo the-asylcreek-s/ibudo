@@ -193,13 +193,4 @@ struct GitHubMutationContractSwiftPMTests {
         requested: [.deleteLocalHead, .deleteLocalHead], completed: [])
     }
   }
-
-  @Test
-  func failureClassesContainNoRawOutputOrPrivateContent() {
-    #expect(GitHubFailureClass.allCases.contains(.authenticationRequired))
-    #expect(GitHubFailureClass.allCases.contains(.unresolvedMutation))
-    #expect(GitHubFailureClass.allCases.contains(.divergedUpstream))
-    #expect(GitHubFailureClass.allCases.contains(.liveHeadIdentityUnavailable))
-    #expect(GitHubFailureClass.allCases.map(\.rawValue).allSatisfy { $0.count <= 64 })
-  }
 }

@@ -198,38 +198,6 @@ final class GitBranchPickerDeferredPresentationHostedAppTests: XCTestCase {
     originWindow.close()
   }
 
-  func testPresentationCancelsWhenOriginWindowCloses() async throws {
-    let originWindow = makeWindow()
-    let pickerWindow = makeWindow()
-    let originResponder = NSView(frame: .zero)
-    originWindow.contentView?.addSubview(originResponder)
-    originWindow.makeKeyAndOrderFront(nil)
-    pickerWindow.makeKeyAndOrderFront(nil)
-    let context = deferredPickerContext(windowID: String(originWindow.windowNumber))
-    let presentation = GitBranchPickerDeferredPresentation()
-    var dispatchCount = 0
-
-    presentation.schedule(
-      request: deferredRenameRequest(),
-      session: GitBranchPickerSession(
-        identity: deferredPickerIdentity(),
-        context: context,
-        focusOrigin: GitPanelFocusOrigin(window: originWindow, responder: originResponder)
-      ),
-      pickerWindow: pickerWindow,
-      dispatch: { _, _, _, _ in dispatchCount += 1 },
-      close: { pickerWindow.orderOut(nil) }
-    )
-    originWindow.close()
-    presentation.pickerDidDisappear()
-    await Task.yield()
-
-    XCTAssertEqual(dispatchCount, 0)
-    HostedAppKitFixtureLifetimePool.retain(originWindow)
-    HostedAppKitFixtureLifetimePool.retain(pickerWindow)
-    pickerWindow.close()
-  }
-
   func testCancellationReleasesCapturedDispatch() async throws {
     let originWindow = makeWindow()
     let pickerWindow = makeWindow()

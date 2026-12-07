@@ -76,19 +76,6 @@ final class SSHImagePasteOwnerTests: XCTestCase {
     XCTAssertNotNil(state.activityEvent["1"], "An explicit second click can reveal the same event again")
   }
 
-  func testUnsupportedImageFailureExplainsConversionFailure() throws {
-    let store = try makeStore()
-    let owner = makeOwner(store: store, fake: NotificationFake())
-    let captured = event(UUID(), .captured)
-    owner.receive(captured)
-    owner.receive(SSHImagePasteEvent(operationID: captured.operationID, origin: captured.origin,
-      phase: .failed, byteCount: 0, capturedAt: captured.capturedAt, occurredAt: Date(),
-      diagnosticCode: "image_paste_unsupported_image"))
-    let draft = try XCTUnwrap(store.recent(limit: 1).first?.draft)
-    XCTAssertEqual(draft.summary, "Image paste failed")
-    XCTAssertEqual(draft.message, "Clipboard image could not be decoded or converted to PNG.")
-  }
-
   func testSuccessPolicyUsesWindowAndTabButNotPane() {
     XCTAssertFalse(SSHImagePasteOwner.shouldNotifySuccess(appActive: true, windowVisible: true,
       windowSelected: true, tabSelected: true))

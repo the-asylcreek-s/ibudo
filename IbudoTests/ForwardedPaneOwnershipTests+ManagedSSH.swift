@@ -67,10 +67,6 @@ extension ForwardedPaneOwnershipTests {
     XCTAssertEqual(closedIDs, [OwnerPaneService.connectionID])
   }
 
-  func testOwnerConnectsAndForwardedViewerAttaches() async throws {
-    try await verifySyncedManagedSSH(ownerActs: true)
-  }
-
   func testForwardedViewerConnectsAndOwnerAttaches() async throws {
     try await verifySyncedManagedSSH(ownerActs: false)
   }

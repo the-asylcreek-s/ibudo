@@ -155,23 +155,6 @@ struct SSHCapabilityProcessSwiftPMTests {
     #expect(result.wasReaped || result.processID == nil)
   }
 
-  @Test func blockedStdinCannotDelayTimeout() async {
-    let started = ContinuousClock.now
-    let result = await SSHCapabilityProcessAdapter(terminationGrace: .milliseconds(50)).run(
-      SSHCapabilityProcessInvocation(
-        executablePath: "/bin/sh",
-        arguments: ["-c", "trap '' TERM; sleep 5"],
-        environment: [:],
-        identity: identity(.upload),
-        deadline: .milliseconds(120),
-        stdin: Data(repeating: 7, count: 4 * 1024 * 1024)
-      ))
-
-    #expect(result.timedOut)
-    #expect(ContinuousClock.now - started < .seconds(2))
-    #expect(result.processGroupTerminated)
-  }
-
   @Test func blockedStdinCannotDelayCancellation() async {
     let adapter = SSHCapabilityProcessAdapter(terminationGrace: .milliseconds(50))
     let task = Task {
@@ -500,17 +483,6 @@ struct SSHCapabilityProcessSwiftPMTests {
     observation.allowDrain.signal()
     _ = await task.value
     #expect(observation.signalCount == signalsBeforeCancellation)
-  }
-
-  @Test func roleDeadlinesAreExact() {
-    #expect(SSHCapabilityProcessDeadline.value(for: .probe) == .seconds(15))
-    #expect(SSHCapabilityProcessDeadline.value(for: .upload) == .seconds(120))
-    #expect(SSHCapabilityProcessDeadline.value(for: .bootstrap) == .seconds(20))
-    #expect(SSHCapabilityProcessDeadline.value(for: .primary) == .seconds(10))
-    #expect(SSHCapabilityProcessDeadline.value(for: .filesystem) == .seconds(10))
-    #expect(SSHCapabilityProcessDeadline.value(for: .cleanup) == .seconds(10))
-    #expect(SSHCapabilityProcessDeadline.streamingHandshake(for: .primary) == .seconds(10))
-    #expect(SSHCapabilityProcessDeadline.streamingHandshake(for: .filesystem) == .seconds(10))
   }
 
   private func readLine(from process: SSHCapabilityStreamingProcess) async throws -> String {

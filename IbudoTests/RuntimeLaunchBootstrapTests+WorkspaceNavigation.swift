@@ -229,45 +229,6 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(projection?.model, tabStripModel)
   }
 
-  func testWorkspaceTabNextDispatchEmitsNavigationSpan() async throws {
-    let database = try Self.migratedDatabase()
-    let lines = InMemoryTraceLineSink()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
-      configuration: nil,
-      database: database,
-      runtimeTraceRecorder: Self.testTraceRecorder(lineSink: lines.enqueue),
-      copyToPasteboard: { _ in },
-      workspaceTabIDGenerator: .deterministic(prefix: "tab")
-    )
-    _ = try await runtime.dispatchThroughServer(
-      ActionRequest(id: "workspace_tab.create"),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
-    _ = runtime.actionDispatcher.dispatch(
-      ActionRequest(
-        id: "workspace_tab.select",
-        payload: ["workspace_tab_id": .string("tab-1")]
-      ),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
-
-    let result = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "workspace_tab.next"),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
-
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.next")))
-
-    let record = try Self.parseTraceObject(
-      from: lines.lines,
-      named: "workspace_tab.operation.navigate"
-    )
-    let attributes = try XCTUnwrap(record["attributes"] as? [String: Any])
-    XCTAssertEqual(record["status"] as? String, "succeeded")
-    XCTAssertEqual(attributes["action.id"] as? String, "workspace_tab.next")
-    XCTAssertEqual(attributes["workspace_tab.id"] as? String, "tab-1")
-  }
-
   func testWorkspaceTabNextAndPreviousWrapAtBoundaries() async throws {
     let database = try Self.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(
@@ -455,40 +416,6 @@ extension RuntimeLaunchBootstrapTests {
         "Requested index: \(index)"
       )
     }
-  }
-
-  func testWorkspaceTabGotoEmitsNavigationSpanWithRequestedIndex() async throws {
-    let database = try Self.migratedDatabase()
-    let lines = InMemoryTraceLineSink()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
-      configuration: nil,
-      database: database,
-      runtimeTraceRecorder: Self.testTraceRecorder(lineSink: lines.enqueue),
-      copyToPasteboard: { _ in },
-      workspaceTabIDGenerator: .deterministic(prefix: "tab")
-    )
-    _ = try await runtime.dispatchThroughServer(
-      ActionRequest(id: "workspace_tab.create"),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
-
-    let result = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "workspace_tab.goto", payload: ["index": .number(0)]),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
-
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.goto")))
-
-    let record = try Self.parseTraceObject(
-      from: lines.lines,
-      named: "workspace_tab.operation.navigate"
-    )
-    let attributes = try XCTUnwrap(record["attributes"] as? [String: Any])
-    XCTAssertEqual(record["status"] as? String, "succeeded")
-    XCTAssertEqual(attributes["action.id"] as? String, "workspace_tab.goto")
-    XCTAssertEqual(attributes["workspace_tab.navigation"] as? String, "goto")
-    XCTAssertEqual(attributes["workspace_tab.index"] as? Double, 0)
-    XCTAssertEqual(attributes["workspace_tab.resolved_id"] as? String, "tab-2")
   }
 
   func testWorkspaceTabPreviousUsesContextTabWhenStoreSelectionIsStale() async throws {

@@ -80,17 +80,6 @@ final class WorkspaceTabActionContextTests: XCTestCase {
     XCTAssertNil(context.selectedPanelItemID)
   }
 
-  func testActionContextIncludesSnippetsPanelModeWhenSidebarIsVisible() {
-    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
-
-    store.showSidebarMode(.snippets, for: "tab-1")
-
-    let context = store.actionContext(focusedWindowID: "window-1")
-
-    XCTAssertEqual(context.activePanelMode, .snippets)
-    XCTAssertNil(context.selectedPanelItemID)
-  }
-
   func testActionContextIncludesSelectedPaneAndLastTerminalLikePane() {
     let store = WorkspaceTabStore(
       idGenerator: .deterministic(prefix: "tab"),

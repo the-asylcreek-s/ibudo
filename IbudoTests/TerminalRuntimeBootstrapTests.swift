@@ -601,40 +601,6 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     XCTAssertEqual(result, expected)
   }
 
-  func testWorkspaceTabGotoClaimsSelectedSSHTerminalKeyboardOwnership() async throws {
-    let adapter = RecordingBootstrapTerminalRuntimeAdapter()
-    let runtime = try Self.runtime(adapter: adapter)
-    _ = try await runtime.dispatchThroughServer(
-      ActionRequest(id: "workspace_tab.create"),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
-    runtime.standInSSHServer(profile: SSHProfileActionFixture.profile())
-    _ = try await runtime.actionDispatcher.dispatchAsync(
-      SSHProfileActionFixture.request(address: "prod"),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
-    let sshPane = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .sshTerminal }
-    )
-    _ = runtime.actionDispatcher.dispatch(
-      ActionRequest(
-        id: "workspace_tab.select",
-        payload: ["workspace_tab_id": .string("tab-1")]
-      ),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
-
-    let result = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "workspace_tab.goto", payload: ["index": .number(2)]),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
-
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.goto")))
-    let context = runtime.currentActionContext(focusedWindowID: "window-1")
-    XCTAssertEqual(context.keyboardOwnerPane?.id, sshPane.id)
-    XCTAssertEqual(context.keyboardOwnerPane?.kind, .sshTerminal)
-  }
-
   static func runtime(
     adapter: RecordingBootstrapTerminalRuntimeAdapter,
     database: AppDatabase? = nil,

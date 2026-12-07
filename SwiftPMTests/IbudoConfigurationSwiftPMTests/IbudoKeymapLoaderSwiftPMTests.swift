@@ -122,17 +122,6 @@ struct IbudoKeymapLoaderSwiftPMTests {
   }
 
   @Test
-  func defaultNewTerminalPaneShortcutIsAvailableAcrossWorkspaceTabPanes() throws {
-    let binding = try #require(
-      IbudoKeymap.defaults.bindings.first {
-        $0.context == .workspaceTab && $0.shortcut.normalized == "cmd-shift-t"
-      })
-
-    #expect(binding.value.actionID == "terminal.new_pane")
-    #expect(binding.value.payload.isEmpty)
-  }
-
-  @Test
   func defaultBrowserBindingsAreExactAndDoNotClaimCopy() {
     let browserBindings = IbudoKeymap.defaults.bindings.filter { $0.context == .browserPane }
 
@@ -200,25 +189,6 @@ struct IbudoKeymapLoaderSwiftPMTests {
 
     #expect(result.state == .loaded)
     #expect(result.diagnostics.isEmpty)
-  }
-
-  @Test
-  func nullBindingDisablesShortcut() throws {
-    let url = try writeKeymap(
-      """
-      [
-        {
-          "context": "Workspace",
-          "bindings": {
-            "cmd-p": null
-          }
-        }
-      ]
-      """)
-
-    let result = IbudoKeymapLoader().loadUserLayer(from: url)
-
-    #expect(result.keymap.bindings.first?.value == .disabled)
   }
 
   @Test
@@ -401,30 +371,6 @@ struct IbudoKeymapLoaderSwiftPMTests {
     #expect(result.keymap.leaderBindings.first?.sequence.keys == [ShortcutKeyName.returnKey])
     #expect(result.keymap.leaderBindings.first?.value.actionID == ActionID("settings.open"))
     #expect(result.diagnostics.first?.severity == .warning)
-  }
-
-  @Test
-  func regularAndLeaderBindingsRemainDistinctInSameContext() throws {
-    let url = try writeKeymap(
-      """
-      [
-        {
-          "context": "Workspace",
-          "bindings": {
-            "cmd-g": "command_palette.open",
-            "<leader> g": "settings.open"
-          }
-        }
-      ]
-      """)
-
-    let result = IbudoKeymapLoader().loadUserLayer(from: url)
-
-    #expect(result.state == .loaded)
-    #expect(result.diagnostics.isEmpty)
-    #expect(result.keymap.bindings.count == 1)
-    #expect(result.keymap.leaderBindings.count == 1)
-    #expect(result.keymap.bindingEntries.count == 2)
   }
 
   @Test

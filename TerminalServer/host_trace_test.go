@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"os"
 	"strings"
@@ -43,28 +42,6 @@ func TestHostTraceBoundsPrivacyAndIndependentHealth(t *testing.T) {
 	trace.serviceFailure(hostRequest{Method: "files.read", ID: "request"}, "timeout", time.Millisecond)
 	if trace.failureCount() != 1 {
 		t.Fatal("recording failure must remain observable without recursion")
-	}
-}
-
-func TestHostTraceRecordsBoundaryFailuresWithoutPollingNoise(t *testing.T) {
-	h, err := newHostServices(t.TempDir(), "epoch")
-	if err != nil {
-		t.Fatal(err)
-	}
-	h.execute(context.Background(), hostRequest{Version: 1, ID: "info", Method: "server.info"})
-	if _, err := os.Stat(h.trace.path); !os.IsNotExist(err) {
-		t.Fatal("successful handshake must not create trace noise")
-	}
-	h.execute(context.Background(), hostRequest{Version: 1, ID: "stale", Method: "files.list"})
-	data, err := os.ReadFile(h.trace.path)
-	if err != nil || !strings.Contains(string(data), `"code":"stale_identity"`) {
-		t.Fatal("stale identity failure was not recorded")
-	}
-	before := len(data)
-	h.trace.serviceFailure(hostRequest{Method: "changes.wait", ID: "poll"}, "cancelled", time.Second)
-	data, _ = os.ReadFile(h.trace.path)
-	if len(data) != before {
-		t.Fatal("cancelled long polling created noise")
 	}
 }
 

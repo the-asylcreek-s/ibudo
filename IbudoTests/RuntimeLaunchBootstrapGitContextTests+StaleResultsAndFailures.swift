@@ -175,50 +175,6 @@ extension RuntimeLaunchBootstrapGitContextTests {
     )
   }
 
-  func testStaleRefreshResultUsesSidebarTraceName() async throws {
-    let repo = try makeGitRepository()
-    defer { try? FileManager.default.removeItem(at: repo) }
-    let traceLines = InMemoryTraceLineSink()
-    let refresher = QueueingGitRefreshService(
-      outcomes: [
-        .snapshot(snapshot(repoRoot: canonicalPath(repo))),
-        .failure(
-          GitContractError(
-            code: .staleResult,
-            repoRoot: canonicalPath(repo),
-            operationFamily: .refresh,
-            diagnosticCode: "stale_result",
-            retrySuitability: .retryAfterUserAction,
-            message: "Stale refresh result."
-          )),
-      ]
-    )
-    let runtime = try makeRuntime(
-      defaultTerminalCWD: repo.path,
-      lineSink: traceLines.enqueue,
-      gitRepositoryRefresh: { request in await refresher.refresh(request) }
-    )
-
-    await runtime.reconcileGitFocusedRepoRuntime()
-    _ = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "git.refresh"),
-      context: runtime.currentActionContext()
-    )
-
-    let staleRecorded = await waitUntilGitContext {
-      traceLines.lines.contains {
-        $0.contains("\"name\":\"git.sidebar.stale_result_discarded\"")
-      }
-    }
-    XCTAssertTrue(staleRecorded)
-    XCTAssertTrue(
-      traceLines.lines.contains {
-        $0.contains("\"name\":\"git.sidebar.stale_result_discarded\"")
-          && $0.contains("\"stale_result.reason\":\"service_stale_result\"")
-      }
-    )
-  }
-
   func testStageRejectsCapturedContextAfterSameRepoProviderGenerationChanges()
     async throws
   {

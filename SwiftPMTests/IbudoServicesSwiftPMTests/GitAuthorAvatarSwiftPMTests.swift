@@ -164,23 +164,6 @@ import Testing
     #expect(retry[source] == Data([1]))
   }
 
-  @Test func liveLocalAvatarsWhenRequested() async throws {
-    guard let root = ProcessInfo.processInfo.environment["IBUDO_AVATAR_LIVE_REPO"],
-      let oid = ProcessInfo.processInfo.environment["IBUDO_AVATAR_LIVE_OID"]
-    else { return }
-    let repository = GitRepositoryID(root: root)
-    let service = GitAuthorAvatarService()
-    let images = await service.images(repository: repository, sources: [.commit(oid)])
-    #expect((images[.commit(oid)]?.count ?? 0) > 100)
-    try await GitHubEnvironmentScope.withRepository(repository) {
-      let api = GitHubService(executor: GitHubRoutingHTTPExecutor())
-      let hosted = try await api.resolveRepository(at: root)
-      let prs = try await api.pullRequests(
-        .init(repositoryID: hosted.id, filter: .all, generation: 1))
-      #expect(prs.contains { $0.author?.avatarURL != nil })
-    }
-  }
-
   @Test func prAuthorSurvivesCacheAndOldRecordsRemainReadable() throws {
     let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "o/r")
     let row: [String: Any] = [

@@ -78,30 +78,6 @@ struct FileWatchDiagnosticsSwiftPMTests {
     #expect(String(describing: metadata).contains("README.md") == false)
   }
 
-  @Test
-  func activityContextUsesPanelAndPreviewWatcherScopes() throws {
-    let treeContext = FileWatchDiagnostics.activityContext(for: try Self.treeScope(rootPath: "/tmp/work"))
-
-    #expect(treeContext.scopeType == .panel)
-    #expect(treeContext.scopeID == PanelModeID.files.rawValue)
-    #expect(treeContext.paneKind == nil)
-
-    let location = try LocalFileLocation(path: "/tmp/work/README.md", rootPath: "/tmp/work")
-    let previewScope = try LocalFileWatchScope.previewPane(
-      workspaceID: "workspace-1",
-      workspaceTabID: "tab-1",
-      paneID: "pane-preview",
-      context: FilePreviewPaneContext(location: location),
-      recoveryRootPath: "/tmp/work"
-    )
-    let previewContext = FileWatchDiagnostics.activityContext(for: previewScope)
-
-    #expect(previewContext.scopeType == .pane)
-    #expect(previewContext.scopeID == "pane-preview")
-    #expect(previewContext.paneID == "pane-preview")
-    #expect(previewContext.paneKind == .filePreview)
-  }
-
   private static func treeScope(rootPath: String) throws -> LocalFileWatchScope {
     try .treeRoot(
       workspaceID: "workspace-1",

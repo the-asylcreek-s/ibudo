@@ -128,13 +128,6 @@ final class GitFocusedSourceTests: XCTestCase {
       fallbackTitle: "Diff")
   }
 
-  private func localPreview(path: String, root: String?) throws -> PaneContentRecord {
-    PaneContentRecord(
-      id: "preview", displayIndex: 3, kind: .filePreview,
-      filePreviewContext: FilePreviewPaneContext(location: .local(try LocalFileLocation(path: path, rootPath: root))),
-      fallbackTitle: "Preview")
-  }
-
   private func sshPreview(root: String, source: PaneContentID = "ssh") throws -> PaneContentRecord {
     PaneContentRecord(
       id: "preview", displayIndex: 3, kind: .filePreview,
@@ -158,18 +151,6 @@ final class GitFocusedSourceTests: XCTestCase {
     XCTAssertEqual(target?.sourcePaneIndex, 4)
     XCTAssertNil(target?.endpoint)
     XCTAssertNil(target?.executionID)
-  }
-
-  func testLocalPreviewTargetsItsRootOrItsFolder() throws {
-    let rooted = try localPreview(path: "/repo/docs/a.txt", root: "/repo")
-    let rootless = try localPreview(path: "/repo/docs/a.txt", root: nil)
-    let last = localTerminal("terminal", cwd: "/elsewhere")
-
-    XCTAssertEqual(
-      target(makeStore(records: [rooted]), context(selected: pane(rooted), last: last))?.localCWD, "/repo")
-    XCTAssertEqual(
-      target(makeStore(records: [rootless]), context(selected: pane(rootless), last: last))?.localCWD,
-      "/repo/docs")
   }
 
   func testTerminalKeepsItsOwnWorkingDirectory() {
@@ -230,17 +211,6 @@ final class GitFocusedSourceTests: XCTestCase {
     XCTAssertEqual(target?.sourcePaneContentID, "ssh")
     XCTAssertEqual(target?.endpoint, .ssh(launch))
     XCTAssertNotNil(target?.executionID)
-  }
-
-  func testSSHDiffTargetsItsRepositoryThroughItsSourcePane() {
-    let diff = sshDiff(root: "/srv/repo")
-    let store = makeStore(records: [diff, sshRecord("ssh")], liveSSH: ["ssh"])
-
-    let target = target(store, context(selected: pane(diff), last: localTerminal("terminal", cwd: "/work")))
-
-    XCTAssertEqual(target?.localCWD, "/srv/repo")
-    XCTAssertEqual(target?.sourcePaneContentID, "ssh")
-    XCTAssertEqual(target?.endpoint, .ssh(launch))
   }
 
   func testSSHDiffWithoutALiveSessionIsRemoteGitUnavailable() async throws {

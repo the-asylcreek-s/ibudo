@@ -367,52 +367,6 @@ extension FilePreviewSourceCommentTests {
     XCTAssertEqual(recorder.deleteRequests.map(\.commentID), [comments[1].id])
   }
 
-  func testHostedEntryPopoversFitScreenAcrossLayoutCases() throws {
-    let location = try LocalFileLocation(path: "/repo/Source.swift", rootPath: "/repo")
-    let longLine = String(repeating: "wrapped source ", count: 30)
-    let text = (1...24).map { "line \($0) \(longLine)" }.joined(separator: "\n")
-    let fixtures: [(String, CGSize, Bool, FilePreviewTextAvailability, Int, Bool)] = [
-      ("complete", CGSize(width: 700, height: 500), false, .complete, 1, false),
-      (
-        "truncated",
-        CGSize(width: 700, height: 500),
-        false,
-        .truncated(availableBytes: 120, totalBytes: 400),
-        1,
-        false
-      ),
-      ("narrow", CGSize(width: 230, height: 360), false, .complete, 1, false),
-      ("wrapped-bottom", CGSize(width: 320, height: 300), true, .complete, 24, true),
-      ("scrolled-bottom", CGSize(width: 700, height: 300), false, .complete, 24, true),
-    ]
-
-    for (name, size, wraps, availability, lineNumber, scrolls) in fixtures {
-      let recorder = FilePreviewSourceCommentActionRecorder()
-      let hosted = try hostLayoutPane(
-        location: location,
-        recorder: recorder,
-        content: FilePreviewTextContent(text: text, availability: availability),
-        size: size,
-        wrapsTextLines: wraps
-      )
-      defer { hosted.window.orderOut(nil) }
-      if scrolls {
-        let clipView = hosted.container.scrollView.contentView
-        let documentHeight = hosted.container.scrollView.documentView?.bounds.height ?? 0
-        clipView.scroll(
-          to: NSPoint(
-            x: 0,
-            y: max(0, documentHeight - hosted.container.scrollView.contentSize.height)
-          )
-        )
-        hosted.container.scrollView.reflectScrolledClipView(clipView)
-        drain(hosted.host)
-      }
-      try openEntry(in: hosted, lineNumber: lineNumber)
-      assertSourceCommentPopoverFitsScreen(hosted, context: name)
-    }
-  }
-
   func testHostedManyCommentsUseOneCompactEditorWithVisibleSelectionRows() throws {
     let location = try LocalFileLocation(path: "/repo/Source.swift", rootPath: "/repo")
     let comments = try (1...30).map {

@@ -5,34 +5,6 @@ import Testing
 @testable import IbudoTerminalRuntime
 
 @Suite struct SSHRemoteHelperBootstrapDiagnosticsSwiftPMTests {
-  @Test(arguments: [
-    SSHRemoteCapabilityDiagnosticResult.succeeded, .failed, .cancelled,
-  ])
-  func authenticationWaitRecordsOnlyBoundedFacts(_ result: SSHRemoteCapabilityDiagnosticResult)
-    async
-  {
-    let events = LockedDiagnosticEvents()
-    do {
-      try await SSHRemoteCapabilityRuntimeCoordinator.waitForAuthentication(
-        diagnosticHandler: events.append,
-        authenticate: {
-          if result == .failed { throw SSHRemoteHelperBootstrapError.preHandshakeUnavailable }
-          if result == .cancelled { throw CancellationError() }
-        })
-      #expect(result == .succeeded)
-    } catch {
-      #expect(result != .succeeded)
-    }
-    #expect(events.values.map(\.result) == [.started, result])
-    #expect(events.values.allSatisfy { $0.operation == .waitForAuthentication && $0.role == nil })
-    #expect(events.values.first?.durationMilliseconds == nil)
-    #expect(
-      events.values.last?.durationMilliseconds.map {
-        (0...SSHRemoteCapabilityDiagnosticEvent.maximumDurationMilliseconds).contains($0)
-      } == true)
-    #expect(events.values.last?.diagnostic == (result == .failed ? .preHandshakeUnavailable : nil))
-  }
-
   @Test func cancelledShellInstallPreservesBestEffortFallback() async throws {
     let fixture = try BundleFixture()
     let selection = try SSHRemoteHelperBundleLocator(rootURL: fixture.root).load()

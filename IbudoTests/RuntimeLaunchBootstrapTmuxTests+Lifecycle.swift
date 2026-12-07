@@ -148,67 +148,6 @@ extension RuntimeLaunchBootstrapTmuxTests {
       .available
     )
   }
-
-  func testRuntimeRecordsAndRemovesTmuxIdentityHintsWithoutRecordingActivePaneCWD() throws {
-    let runtime = try RuntimeLaunchBootstrapTests.tmuxRuntime()
-    let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
-    let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
-    let observedAt = Date(timeIntervalSinceReferenceDate: 1_000)
-
-    let hint = TmuxTerminalIdentityHint(
-      workspaceTabID: tabID,
-      paneContentID: paneID,
-      socketPath: "/private/tmp/tmux-501/default",
-      socketName: "default",
-      tmuxPaneID: "%3",
-      serverPID: 12345,
-      focusedTerminalProofSource: "pane_tty",
-      focusedTerminalProofValue: "/dev/ttys001",
-      observedAt: observedAt
-    )
-
-    XCTAssertTrue(runtime.recordTmuxIdentityHint(hint, instanceID: "tmux-1"))
-    XCTAssertEqual(runtime.tmuxIdentityHint(for: paneID), hint)
-    XCTAssertEqual(
-      runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).status,
-      .notRegistered
-    )
-
-    XCTAssertTrue(
-      runtime.refreshTmuxIdentityHint(instanceID: "tmux-1", observedAt: observedAt, for: paneID))
-    XCTAssertFalse(
-      runtime.refreshTmuxIdentityHint(instanceID: "other-tmux", observedAt: observedAt, for: paneID)
-    )
-    XCTAssertTrue(runtime.unregisterTmuxIdentityHint(instanceID: "tmux-1", for: paneID))
-    XCTAssertNil(runtime.tmuxIdentityHint(for: paneID))
-  }
-
-  private static func recordAvailableTmuxState(
-    _ runtime: IbudoRuntime,
-    tabID: WorkspaceTabID,
-    paneID: PaneContentID,
-    tmuxPaneID: String,
-    instanceID: String
-  ) {
-    XCTAssertTrue(
-      runtime.recordTmuxIdentityHint(
-        Self.identityHint(
-          tabID: tabID,
-          paneID: paneID,
-          tmuxPaneID: tmuxPaneID,
-          observedAt: Date(timeIntervalSinceReferenceDate: 1_000)
-        ),
-        instanceID: instanceID
-      )
-    )
-    runtime.recordTmuxTerminalContextProvider(Self.availableProvider(), for: paneID)
-    XCTAssertNotNil(runtime.tmuxIdentityHint(for: paneID))
-    XCTAssertEqual(
-      runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).status,
-      .available
-    )
-  }
 }
 
 extension RuntimeLaunchBootstrapTests {

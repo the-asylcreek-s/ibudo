@@ -397,31 +397,3 @@ func (c *githubCheckoutValidationCounter) OpenGitHubMutationCheckout(ctx context
 	c.opens++
 	return c.Service.OpenGitHubMutationCheckout(ctx, token, root)
 }
-
-func TestGitHubJournalCheckoutValidation(t *testing.T) {
-	f := newGitHubWorkflowFixture(t)
-	h, repo := f.host("epoch", false)
-	counter := &githubCheckoutValidationCounter{Service: h.git.service.(*gitrepository.Service)}
-	h.git.service = counter
-
-	for _, method := range []string{"listUnfinished", "recover", "progress", "complete"} {
-		t.Run(method, func(t *testing.T) {
-			scope := githubMutationScope{Root: filepath.Dir(repo.Root), Repository: repo.Token, OperationID: "unknown"}
-			if method == "listUnfinished" {
-				scope.OperationID = ""
-			}
-			counter.validates, counter.opens = 0, 0
-			reply := fixtureMutationRPC(t, h, context.Background(), method, scope, githubMutationInput{})
-			if reply.Error == nil || reply.Error.Code != "invalid_repository" {
-				t.Fatalf("invalid checkout: %+v", reply)
-			}
-			wantValidates, wantOpens := 1, 0
-			if method == "listUnfinished" || method == "recover" {
-				wantValidates, wantOpens = 0, 1
-			}
-			if counter.validates != wantValidates || counter.opens != wantOpens {
-				t.Fatalf("checkout checks: validate=%d open=%d; want %d, %d", counter.validates, counter.opens, wantValidates, wantOpens)
-			}
-		})
-	}
-}

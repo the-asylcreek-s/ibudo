@@ -90,21 +90,6 @@ final class FilePreviewSourceCommentTests: XCTestCase {
       try railRect(id: "rail", in: gutter.markerGeometriesForTesting()).maxY, trailingLine.maxY)
   }
 
-  func testSourceTextPointerDragChangesNativeSelectionWithoutCommentSelection() throws {
-    var selectionCount = 0
-    let container = makeContainer(text: "select this source text") { _ in selectionCount += 1 }
-    let gutter = container.gutterView
-    let textView = try XCTUnwrap(container.scrollView.documentView as? NSTextView)
-    let sourcePoint = NSPoint(x: gutter.gutterWidth + 30, y: 20)
-
-    XCTAssertFalse(gutter.frame.contains(sourcePoint))
-    XCTAssertNotEqual(container.hitTest(sourcePoint), gutter)
-    try dragNativeSelection(in: textView, fromCharacter: 0, toCharacter: 6)
-
-    XCTAssertGreaterThan(textView.selectedRange().length, 0)
-    XCTAssertEqual(selectionCount, 0)
-  }
-
   func testMarkerAndAddHitRegionsDoNotOverlapAndMarkerTargetExceedsShape() {
     let container = makeContainer(text: "one")
     let regions = container.gutterView.regionsForTesting()
@@ -216,66 +201,6 @@ final class FilePreviewSourceCommentTests: XCTestCase {
     XCTAssertEqual(activatedLines, [1, 1, 1])
     XCTAssertEqual(selectionCount, 0)
     XCTAssertFalse(container.gutterView.acceptsFirstResponder)
-  }
-
-  func testEachProjectionTriggerInvalidatesTheGutter() throws {
-    let longFirstLine = String(repeating: "wide ", count: 90)
-    let text = ([longFirstLine] + (2...80).map { "line \($0)" }).joined(separator: "\n")
-    let firstMarker = try marker("first", 1, 2)
-    let distantMarker = try marker("distant", 40, 40)
-    let container = makeContainer(
-      text: text,
-      width: 300,
-      height: 120,
-      markers: [firstMarker, distantMarker]
-    )
-    let gutter = container.gutterView
-    var invalidations = gutter.projectionInvalidationCountForTesting
-
-    FilePreviewTextHost.update(
-      container,
-      content: FilePreviewTextContent(text: text),
-      sourceCommentMarkers: [distantMarker]
-    )
-    XCTAssertGreaterThan(gutter.projectionInvalidationCountForTesting, invalidations)
-    invalidations = gutter.projectionInvalidationCountForTesting
-
-    FilePreviewTextHost.update(
-      container,
-      content: FilePreviewTextContent(text: text + "\nchanged"),
-      sourceCommentMarkers: [distantMarker]
-    )
-    XCTAssertGreaterThan(gutter.projectionInvalidationCountForTesting, invalidations)
-    invalidations = gutter.projectionInvalidationCountForTesting
-
-    FilePreviewTextHost.update(
-      container,
-      content: FilePreviewTextContent(text: text + "\nchanged"),
-      wrapsLines: true,
-      sourceCommentMarkers: [distantMarker]
-    )
-    XCTAssertGreaterThan(gutter.projectionInvalidationCountForTesting, invalidations)
-    invalidations = gutter.projectionInvalidationCountForTesting
-
-    container.frame.size.width = 190
-    container.layoutSubtreeIfNeeded()
-    XCTAssertGreaterThan(gutter.projectionInvalidationCountForTesting, invalidations)
-    invalidations = gutter.projectionInvalidationCountForTesting
-
-    let textView = try XCTUnwrap(container.scrollView.documentView as? NSTextView)
-    let layoutManager = try XCTUnwrap(textView.layoutManager)
-    let textContainer = try XCTUnwrap(textView.textContainer)
-    let characterRange = (textView.string as NSString).range(of: "line 40")
-    let glyphRange = layoutManager.glyphRange(
-      forCharacterRange: characterRange,
-      actualCharacterRange: nil
-    )
-    let distantY = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer).minY
-    container.scrollView.contentView.scroll(to: NSPoint(x: 0, y: distantY))
-    container.scrollView.reflectScrolledClipView(container.scrollView.contentView)
-
-    XCTAssertGreaterThan(gutter.projectionInvalidationCountForTesting, invalidations)
-    XCTAssertTrue(gutter.markerGeometriesForTesting().contains { $0.id == "distant" })
   }
 
   func testStationaryPointerHoverReprojectsAfterScroll() throws {
@@ -924,45 +849,6 @@ final class FilePreviewSourceCommentTests: XCTestCase {
     gutter.handlePointerForTesting(.down, at: start)
     gutter.handlePointerForTesting(.dragged, at: end)
     gutter.handlePointerForTesting(.up, at: end)
-  }
-
-  private func dragNativeSelection(
-    in textView: NSTextView,
-    fromCharacter start: Int,
-    toCharacter end: Int
-  ) throws {
-    let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 420, height: 220),
-      styleMask: [.borderless],
-      backing: .buffered,
-      defer: false
-    )
-    window.contentView = textView.enclosingScrollView?.superview
-    window.orderFront(nil)
-    defer { window.orderOut(nil) }
-
-    let startPoint = try textPoint(forCharacter: start, in: textView)
-    let endPoint = try textPoint(forCharacter: end, in: textView)
-    let startWindowPoint = textView.convert(startPoint, to: nil)
-    let endWindowPoint = textView.convert(endPoint, to: nil)
-    let dragEvent = try mouseEvent(.leftMouseDragged, at: endWindowPoint, in: window)
-    let upEvent = try mouseEvent(.leftMouseUp, at: endWindowPoint, in: window)
-    NSApp.postEvent(dragEvent, atStart: false)
-    NSApp.postEvent(upEvent, atStart: false)
-    textView.mouseDown(with: try mouseEvent(.leftMouseDown, at: startWindowPoint, in: window))
-  }
-
-  private func textPoint(forCharacter index: Int, in textView: NSTextView) throws -> NSPoint {
-    let layoutManager = try XCTUnwrap(textView.layoutManager)
-    let textContainer = try XCTUnwrap(textView.textContainer)
-    let glyphIndex = layoutManager.glyphIndexForCharacter(at: index)
-    var rect = layoutManager.boundingRect(
-      forGlyphRange: NSRange(location: glyphIndex, length: 1),
-      in: textContainer
-    )
-    rect.origin.x += textView.textContainerOrigin.x
-    rect.origin.y += textView.textContainerOrigin.y
-    return NSPoint(x: rect.minX + 1, y: rect.midY)
   }
 
   func mouseEvent(

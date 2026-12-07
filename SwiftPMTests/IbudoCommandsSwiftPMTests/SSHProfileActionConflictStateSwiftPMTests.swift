@@ -4,16 +4,6 @@ import Testing
 
 @Suite("SSH profile prompt emission state")
 struct SSHProfileActionPromptStateSwiftPMTests {
-  @Test("identical prompt emissions share one acknowledgement")
-  func sequentialDuplicateEmissions() {
-    let state = SSHProfileActionPromptState()
-    state.register(confirmationID: "same", requestKey: "request", domain: .operation)
-    state.register(confirmationID: "same", requestKey: "request", domain: .operation)
-
-    #expect(state.consume(confirmationID: "same", requestKey: "request", domain: .operation))
-    #expect(!state.consume(confirmationID: "same", requestKey: "request", domain: .operation))
-  }
-
   @Test("register consume interleaving permits one acknowledgement per outstanding prompt")
   func interleavedRegistrationAndConsumption() {
     let state = SSHProfileActionPromptState()

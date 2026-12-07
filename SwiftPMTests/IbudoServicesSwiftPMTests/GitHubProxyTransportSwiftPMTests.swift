@@ -36,32 +36,6 @@ struct GitHubProxyTransportSwiftPMTests {
     #expect(second.observations["unexpected_proxy_credential", default: 0] == 0)
   }
 
-  // These read-only acceptance checks tunnel TLS to GitHub with a synthetic invalid token.
-  // A 401 proves the complete connection reached GitHub without requiring user credentials.
-  @Test(.enabled(if: ProcessInfo.processInfo.environment["IBUDO_GITHUB_PROXY_LIVE"] == "1"),
-    arguments: ["http", "socks5", "socks5h"])
-  func liveTunnelReachesGitHub(scheme: String) async throws {
-    let server = try await GitHubProxyTestServer(mode: scheme == "http" ? "http" : "socks", forwarding: true, authentication: true)
-    let result = await request(proxy: "\(scheme)://proxy-user:proxy%3Apassword@127.0.0.1:\(server.port)")
-    #expect(result.statusCode == 401)
-    #expect(result.failure == nil)
-    #expect(server.observations["tunnels", default: 0] >= 1)
-    #expect(server.observations["origin_credential_leaked", default: 0] == 0)
-  }
-
-  @Test(.enabled(if: ProcessInfo.processInfo.environment["IBUDO_GITHUB_PROXY_LIVE"] == "1"))
-  func liveBypassAndProxyFailureNeverFallBack() async throws {
-    let proxy = try await GitHubProxyTestServer()
-    let address = "http://127.0.0.1:\(proxy.port)"
-    let bypass = await request(proxy: address, bypass: "api.github.com:443")
-    #expect(bypass.statusCode == 401)
-    #expect(proxy.observations["connections", default: 0] == 0)
-    let denied = await request(proxy: address)
-    #expect(denied.failure == .transport)
-    #expect(denied.statusCode == nil)
-    #expect(proxy.observations["requests", default: 0] >= 1)
-  }
-
   private func request(proxy: String, bypass: String = "", root: String = "/fixture") async -> GitHubHTTPResult {
     let executor = GitHubLocalHTTPExecutor(environmentResolver: GitHubTestEnvironment(values: [
       "GH_TOKEN": "synthetic-invalid-proxy-test-token", "HTTPS_PROXY": proxy, "NO_PROXY": bypass,

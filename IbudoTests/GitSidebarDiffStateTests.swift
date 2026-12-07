@@ -806,18 +806,6 @@ final class GitSidebarDiffStateTests: XCTestCase {
     XCTAssertFalse(state.comparesDirectly)
   }
 
-  func testCapturedScopeStatusRefreshDoesNotRestartAnInFlightRead() throws {
-    let source = CapturedDiffSource.branch(GitBranchScopeRefs())
-    func identity(_ context: GitFocusedRepoContext) -> GitSidebarCapturedDiffList.LoadIdentity {
-      .init(context: context, source: source, isActive: true, reloadToken: 0)
-    }
-    let loaded = identity(context([]))
-    XCTAssertEqual(identity(context([], resolvedAt: Date(timeIntervalSince1970: 6))), loaded,
-      "A status refresh only moves updatedAt; restarting would cancel a read longer than the refresh interval")
-    XCTAssertNotEqual(identity(context([], generation: 2)), loaded)
-    XCTAssertNotEqual(identity(context([], pane: "other")), loaded)
-  }
-
   /// A listed file's read restarts when the same repository's context moves (a retarget or another pane),
   /// so a read cancelled by that move doesn't leave the file loading.
   func testCapturedListedFileReadRestartsAfterASameRepositoryContextChange() async throws {

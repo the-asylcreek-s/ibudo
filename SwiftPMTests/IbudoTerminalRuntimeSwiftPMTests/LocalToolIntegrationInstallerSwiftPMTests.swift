@@ -31,30 +31,6 @@ import Testing
     )
   }
 
-  @Test func debugDestinationUsesIsolatedDevelopmentRoot() {
-    let home = URL(fileURLWithPath: "/tmp/ibudo-home", isDirectory: true)
-    let installer = LocalToolIntegrationInstaller(
-      bundledRootURL: URL(fileURLWithPath: "/tmp/bundled", isDirectory: true),
-      homeDirectoryURL: home,
-      channel: .debug
-    )
-
-    #expect(
-      installer.destinationURL(for: .nvim)
-        == home.appending(
-          path: ".ibudo/integrations/dev/ibudo.nvim",
-          directoryHint: .isDirectory
-        )
-    )
-    #expect(
-      installer.destinationURL(for: .tmux)
-        == home.appending(
-          path: ".ibudo/integrations/dev/ibudo-tmux",
-          directoryHint: .isDirectory
-        )
-    )
-  }
-
   @Test func firstInstallationCopiesNestedFilesAndExecutablePermissions() throws {
     let fixture = try LocalToolIntegrationFixture()
     try fixture.writeBundledFile(

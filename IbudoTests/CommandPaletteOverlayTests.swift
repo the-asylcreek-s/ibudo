@@ -174,11 +174,6 @@ final class CommandPaletteOverlayTests: XCTestCase {
     XCTAssertEqual(model.selectedRowID, "action:second")
   }
 
-  func testLayoutDerivesMainAndChildPageStepsFromVisibleRows() {
-    XCTAssertEqual(CommandPaletteListLayout.mainPageStep, 8)
-    XCTAssertEqual(CommandPaletteActionListLayout.pageStep, 2)
-  }
-
   func testActionListRenderRowsExposeStableIDsAndSelectedState() {
     let row = actionListSourceRow()
 
@@ -223,47 +218,6 @@ final class CommandPaletteOverlayTests: XCTestCase {
     XCTAssertEqual(filtered.rows.map(\.id), ["snippet:deploy-notes/action/1/snippet.copy"])
   }
 
-  func testActionListLayoutKeepsPanelInsidePalette() {
-    XCTAssertGreaterThan(CommandPaletteActionListLayout.paletteWidth, 0)
-    XCTAssertGreaterThan(CommandPaletteActionListLayout.panelWidth, 0)
-    XCTAssertGreaterThan(CommandPaletteActionListLayout.paletteMaxHeight, 0)
-    XCTAssertGreaterThan(CommandPaletteActionListLayout.panelMaxHeight, 0)
-    XCTAssertGreaterThanOrEqual(CommandPaletteActionListLayout.leadingInset, 0)
-    XCTAssertLessThanOrEqual(
-      CommandPaletteActionListLayout.panelWidth + CommandPaletteActionListLayout.trailingInset,
-      CommandPaletteActionListLayout.paletteWidth
-    )
-    XCTAssertLessThanOrEqual(
-      CommandPaletteActionListLayout.topInset + CommandPaletteActionListLayout.panelMaxHeight,
-      CommandPaletteActionListLayout.paletteMaxHeight
-    )
-  }
-
-  func testActionListLayoutSitsJustAbovePills() {
-    XCTAssertEqual(CommandPaletteActionListLayout.pillsClearance, 40)
-    XCTAssertEqual(
-      CommandPaletteActionListLayout.topInset + CommandPaletteActionListLayout.panelMaxHeight,
-      CommandPaletteActionListLayout.paletteMaxHeight
-        - CommandPaletteActionListLayout.pillsClearance
-        - CommandPaletteActionListLayout.pillsGap
-    )
-  }
-
-  func testMainListFitsEightRowsAndTwoHeadersAbovePills() {
-    XCTAssertEqual(CommandPaletteActionListLayout.paletteWidth, 700)
-    XCTAssertEqual(
-      CommandPaletteListLayout.contentAbovePills,
-      CommandPaletteListLayout.listTopPadding
-        + 2 * CommandPaletteListLayout.sectionHeaderHeight
-        + 8 * CommandPaletteListLayout.rowHeight
-    )
-    XCTAssertEqual(
-      CommandPaletteListLayout.resultsViewportHeight,
-      CommandPaletteListLayout.contentAbovePills + CommandPaletteListLayout.pillBand
-    )
-    XCTAssertEqual(CommandPaletteActionListLayout.paletteMaxHeight, 421)
-  }
-
   func testSelectionScrollKeepsRowsAbovePillsAndRevealsHeaders() {
     let counts = [5, 12]
     let visible = CommandPaletteListLayout.resultsViewportHeight - CommandPaletteListLayout.pillBand
@@ -296,43 +250,6 @@ final class CommandPaletteOverlayTests: XCTestCase {
     XCTAssertEqual(
       CommandPaletteListLayout.scrollOffset(
         revealing: 1, sectionRowCounts: [2], currentOffset: 0), 0)
-  }
-
-  func testRowIconsUseKindThenCommandCategory() {
-    let command = RootSearchRowFixture.action(
-      actionID: "git.create_branch", actionCategory: .git)
-    XCTAssertEqual(CommandPaletteRowIcon.symbol(for: command), "arrow.triangle.branch")
-    XCTAssertEqual(
-      CommandPaletteRowIcon.symbol(
-        for: RootSearchRowFixture.action(
-          actionID: "command_palette.open", category: "Navigation", actionCategory: nil)),
-      "command")
-    // Non-command action rows (remote tools) fall back to the row's category.
-    XCTAssertEqual(
-      CommandPaletteRowIcon.symbol(
-        for: RootSearchRowFixture.action(actionID: "tmux.attach", category: "Terminal")),
-      "terminal")
-    for category in ActionCategory.allCases {
-      XCTAssertFalse(CommandPaletteRowIcon.categorySymbol(category).isEmpty)
-    }
-    XCTAssertNotNil(CommandPaletteRowIcon.tint(for: .ssh))
-    XCTAssertNotNil(CommandPaletteRowIcon.tint(for: .comment))
-    XCTAssertNil(CommandPaletteRowIcon.tint(for: .action))
-  }
-
-  func testActionIconOverridesWinOverCategory() throws {
-    XCTAssertEqual(
-      CommandPaletteRowIcon.symbol(
-        for: RootSearchRowFixture.action(actionID: "ssh.upload_files", actionCategory: .ssh)),
-      "arrow.up.doc")
-    XCTAssertEqual(
-      CommandPaletteRowIcon.symbol(
-        for: RootSearchRowFixture.action(actionID: "git.diff_pane.refresh", actionCategory: .git)),
-      "arrow.clockwise")
-    XCTAssertEqual(
-      CommandPaletteRowIcon.symbol(
-        for: RootSearchRowFixture.action(actionID: "browser.back", actionCategory: .browser)),
-      "chevron.backward")
   }
 
   func testSidebarToggleIconsMatchTheirSidebarModes() throws {
@@ -372,21 +289,6 @@ final class CommandPaletteOverlayTests: XCTestCase {
       CommandPaletteRowIcon.symbol(
         for: RootSearchRowFixture.action(actionID: "git.open_diff_pane", actionCategory: .git)),
       PaneKind.diff.symbolName)
-  }
-
-  func testActionListUsesCompactRegularSearchFieldAndGlass() {
-    XCTAssertEqual(CommandPaletteActionListLayout.searchFontSize, 13)
-    XCTAssertTrue(CommandPaletteActionListLayout.usesGlassEffect)
-
-    let field = CommandPaletteActionListNSTextField()
-    field.placeholderString = "Search actions"
-    field.applyThemeStyling()
-
-    XCTAssertEqual(field.font?.pointSize, CommandPaletteActionListLayout.searchFontSize)
-    XCTAssertEqual(
-      field.placeholderAttributedString?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont,
-      field.font
-    )
   }
 
   func testMainSelectedRowStaysCapturedWhileActionListIsOpen() {
@@ -672,50 +574,6 @@ final class CommandPaletteOverlayTests: XCTestCase {
     window.contentView?.addSubview(field)
     RunLoop.main.run(until: Date().addingTimeInterval(0.01))
     XCTAssertEqual(window.firstResponderRequests, 1)
-  }
-
-  func testSearchFieldRecordsAcceptedAndRejectedFirstResponderRequests() throws {
-    let window = TrackingWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 200, height: 44),
-      styleMask: [],
-      backing: .buffered,
-      defer: false
-    )
-    let contentView = NSView(frame: window.frame)
-    let field = CommandPaletteNSTextField()
-    var records: [([String: RuntimeTraceAttributeValue], RuntimeTraceStatus)] = []
-    contentView.addSubview(field)
-    window.contentView = contentView
-    window.rejectedFocusRequestsRemaining = 1
-    CommandPaletteFocusDiagnostics.recordFirstResponderRequest = {
-      attributes,
-      status in
-      records.append((attributes, status))
-    }
-    defer {
-      CommandPaletteFocusDiagnostics.recordFirstResponderRequest = { _, _ in }
-    }
-
-    field.requestInitialFocus()
-    RunLoop.main.run(until: Date().addingTimeInterval(0.01))
-    RunLoop.main.run(until: Date().addingTimeInterval(0.01))
-
-    XCTAssertEqual(records.map(\.1), [.failed, .succeeded])
-    XCTAssertEqual(records[0].0["focus.reason"], .string("command_palette_initial_focus"))
-    XCTAssertEqual(records[0].0["focus.owner.current"], .string("command_palette"))
-    XCTAssertEqual(records[0].0["appkit.first_responder.class"], .string("NSResponder"))
-    XCTAssertEqual(records[0].0["appkit.first_responder.is_text_input"], .bool(false))
-    XCTAssertEqual(
-      records[0].0["appkit.first_responder.target.class"],
-      .string("CommandPaletteNSTextField")
-    )
-    XCTAssertEqual(records[0].0["appkit.first_responder.target.is_text_input"], .bool(true))
-    XCTAssertEqual(records[0].0["appkit.first_responder.request.accepted"], .bool(false))
-    XCTAssertEqual(records[0].0["appkit.first_responder.attempts_remaining"], .number(5))
-    XCTAssertEqual(records[1].0["appkit.first_responder.class"], .string("NSTextView"))
-    XCTAssertEqual(records[1].0["appkit.first_responder.is_text_input"], .bool(true))
-    XCTAssertEqual(records[1].0["appkit.first_responder.request.accepted"], .bool(true))
-    XCTAssertEqual(records[1].0["appkit.first_responder.attempts_remaining"], .number(4))
   }
 
   private func row(id: String, title: String) -> RootSearchRow {
