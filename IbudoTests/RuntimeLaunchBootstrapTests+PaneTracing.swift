@@ -209,15 +209,19 @@ extension RuntimeLaunchBootstrapTests {
       copyToPasteboard: { _ in },
       workspaceTabIDGenerator: .deterministic(prefix: "tab")
     )
-    let placeholder = runtime.workspaceTabStore.reservePlaceholderPaneIdentity()
+    guard case .created(let secondPaneID) = runtime.workspaceTabStore.createLocalTerminalPane()
+    else {
+      return XCTFail("Expected second pane")
+    }
     _ = runtime.workspaceTabStore.applyBonsplitLayoutSnapshot(
-      Self.twoPaneSnapshot(secondPaneID: placeholder.paneContent.id),
-      appendingPaneContent: placeholder.paneContent
+      Self.twoPaneSnapshot(secondPaneID: secondPaneID)
     )
+    let beforeCount = lines.lines.count
 
     _ = runtime.workspaceTabStore.focusPaneContent("pane-2", in: "tab-1")
 
-    let focus = try Self.parseTraceObject(from: lines.lines, named: "pane.lifecycle.focus")
+    let focus = try Self.parseTraceObject(
+      from: Array(lines.lines.dropFirst(beforeCount)), named: "pane.lifecycle.focus")
     let attributes = try XCTUnwrap(focus["attributes"] as? [String: Any])
     XCTAssertEqual(focus["status"] as? String, "succeeded")
     XCTAssertEqual(attributes["pane.id"] as? String, "pane-2")
@@ -267,10 +271,12 @@ extension RuntimeLaunchBootstrapTests {
       copyToPasteboard: { _ in },
       workspaceTabIDGenerator: .deterministic(prefix: "tab")
     )
-    let placeholder = runtime.workspaceTabStore.reservePlaceholderPaneIdentity()
+    guard case .created(let secondPaneID) = runtime.workspaceTabStore.createLocalTerminalPane()
+    else {
+      return XCTFail("Expected second pane")
+    }
     _ = runtime.workspaceTabStore.applyBonsplitLayoutSnapshot(
-      Self.twoPaneSnapshot(secondPaneID: placeholder.paneContent.id),
-      appendingPaneContent: placeholder.paneContent
+      Self.twoPaneSnapshot(secondPaneID: secondPaneID)
     )
 
     _ = runtime.workspaceTabStore.closePaneContent("pane-2", in: "tab-1")

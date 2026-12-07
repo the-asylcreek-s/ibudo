@@ -38,9 +38,8 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
   public private(set) var keyboardFocusRevision: UInt64 = 0
 
   let sshProfileDisplayName: (UUID) -> String?
-  let reservePane: (PaneContentID?) -> ReservedPanePlaceholder
   let applySnapshot:
-    (WorkspaceTabLayoutState, PaneContentRecord?)
+    (WorkspaceTabLayoutState)
       -> ApplyBonsplitLayoutSnapshotResult
   let focusPaneContent: (PaneContentID) -> PaneFocusResult
   let recordIgnoredFocusCallback: (PaneContentID?, PaneSlotID?) -> Void
@@ -69,7 +68,6 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
   var contentByID: [PaneContentID: PaneContentRecord] = [:]
   var knownSlotRecordsByID: [PaneSlotID: PaneSlotRecord] = [:]
   var isApplyingProgrammaticSplit = false
-  var isApplyingProgrammaticClose = false
   var isApplyingProgrammaticFocus = false
   var suppressProgrammaticSplitGeometryUntil: Date?
   @ObservationIgnored var programmaticSplitSuppressionNow: () -> Date = Date.init
@@ -193,12 +191,8 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     workspaceTabID: WorkspaceTabID,
     layoutState: WorkspaceTabLayoutState,
     paneContents: [PaneContentRecord],
-    reservePane: @escaping (PaneContentID?) -> ReservedPanePlaceholder,
     applySnapshot:
-      @escaping (
-        WorkspaceTabLayoutState,
-        PaneContentRecord?
-      ) -> ApplyBonsplitLayoutSnapshotResult,
+      @escaping (WorkspaceTabLayoutState) -> ApplyBonsplitLayoutSnapshotResult,
     focusPaneContent: @escaping (PaneContentID) -> PaneFocusResult = { .notFound($0) },
     recordIgnoredFocusCallback: @escaping (PaneContentID?, PaneSlotID?) -> Void = { _, _ in },
     dispatchAction:
@@ -218,7 +212,6 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     self.sshProfileDisplayName = sshProfileDisplayName
     self.managedSSHCloseState = managedSSHCloseState
     self.workspaceTabID = workspaceTabID
-    self.reservePane = reservePane
     self.applySnapshot = applySnapshot
     self.focusPaneContent = focusPaneContent
     self.recordIgnoredFocusCallback = recordIgnoredFocusCallback
@@ -452,21 +445,6 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     }
     contentByID[paneContent.id] = paneContent
     updateControllerTabTitle(for: paneContent.id)
-  }
-
-  public func replacePaneContent(
-    _ oldPaneContentID: PaneContentID,
-    with paneContent: PaneContentRecord
-  ) -> Bool {
-    guard let tabID = tabID(for: oldPaneContentID) else {
-      return false
-    }
-
-    tabIDMap[tabID] = paneContent.id
-    contentByID[oldPaneContentID] = nil
-    contentByID[paneContent.id] = paneContent
-    updateControllerTabTitle(for: paneContent.id)
-    return true
   }
 
   public func setPaneContentLoading(_ paneContentID: PaneContentID, isLoading: Bool) {

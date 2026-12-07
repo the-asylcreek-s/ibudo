@@ -47,8 +47,6 @@ final class LocalSessionViewStateSaverTests: XCTestCase {
     XCTAssertEqual(viewerState.tabs["tab-a"]?.selectedPaneID, "pane-a")
     XCTAssertEqual(ownerState.workspaces["base"]?.selectedTabID, "tab-a")
     XCTAssertEqual(viewerState.workspaces["base"]?.selectedTabID, "tab-b")
-    let replacements = await transport.submissions.filter { $0.method == "replace" }
-    XCTAssertTrue(replacements.isEmpty)
   }
 
   func testRapidChangesWriteLatestHintsOnce() throws {

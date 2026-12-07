@@ -33,6 +33,14 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     )
   }
 
+  private static func splitRight(
+    in runtime: IbudoRuntime, surface: BonsplitWorkspaceTabSurface
+  ) -> PaneContentID? {
+    runtime.workspaceTabStore.splitTestPane(
+      from: "pane-1", surface: surface,
+      prepare: { runtime.terminalRuntimeBootstrap.prepare($0, in: $1) })
+  }
+
   func testAcceptedSplitPreparesNewTerminalHandle() throws {
     let adapter = RecordingBootstrapTerminalRuntimeAdapter()
     let runtime = try Self.runtime(adapter: adapter)
@@ -44,9 +52,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
 
-    let result = surface.performSplitRight(targetPaneContentID: "pane-1")
-
-    XCTAssertEqual(result, .succeeded)
+    XCTAssertNotNil(Self.splitRight(in: runtime, surface: surface))
     XCTAssertEqual(adapter.prepareRequests.map(\.paneContentID), ["pane-1", "pane-2"])
     XCTAssertEqual(adapter.prepareRequests.last?.workspaceTabID, "tab-1")
     XCTAssertEqual(adapter.prepareRequests.last?.paneIndex, 2)
@@ -68,9 +74,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
 
-    let result = surface.performSplitRight(targetPaneContentID: "pane-1")
-
-    XCTAssertEqual(result, .succeeded)
+    XCTAssertNotNil(Self.splitRight(in: runtime, surface: surface))
     XCTAssertEqual(
       adapter.prepareRequests.last?.environment,
       [
@@ -121,9 +125,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
 
     adapter.emitWorkingDirectory("pane-1", cwd: reportedCWD.path)
-    let result = surface.performSplitRight(targetPaneContentID: "pane-1")
-
-    XCTAssertEqual(result, .succeeded)
+    XCTAssertNotNil(Self.splitRight(in: runtime, surface: surface))
     XCTAssertEqual(adapter.prepareRequests.map(\.paneContentID), ["pane-1", "pane-2"])
     XCTAssertEqual(adapter.prepareRequests.last?.requestedCWD, reportedCWD.path)
   }
@@ -254,9 +256,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
 
-    let result = surface.performSplitRight(targetPaneContentID: "pane-1")
-
-    XCTAssertEqual(result, .succeeded)
+    XCTAssertNotNil(Self.splitRight(in: runtime, surface: surface))
     XCTAssertNil(adapter.prepareRequests.last?.environment["IBUDO_SOCKET_PATH"])
     XCTAssertNil(adapter.prepareRequests.last?.environment["IBUDO_APP_BOOT_ID"])
     XCTAssertNil(adapter.prepareRequests.last?.environment["IBUDO_WORKSPACE_ID"])
@@ -275,7 +275,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
       terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
-    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+    XCTAssertNotNil(Self.splitRight(in: runtime, surface: surface))
 
     let result = runtime.actionDispatcher.dispatch(
       ActionRequest(
@@ -388,7 +388,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
       terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
-    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+    XCTAssertNotNil(Self.splitRight(in: runtime, surface: surface))
     XCTAssertEqual(
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, "pane-2")
 

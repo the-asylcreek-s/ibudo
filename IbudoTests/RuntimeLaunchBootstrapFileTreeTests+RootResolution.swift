@@ -35,7 +35,9 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
-    _ = surface.performSplitRight(targetPaneContentID: "pane-1")
+    _ = runtime.workspaceTabStore.splitTestPane(
+      from: "pane-1", surface: surface,
+      prepare: { runtime.terminalRuntimeBootstrap.prepare($0, in: $1) })
     let secondPaneID = PaneContentID("pane-2")
     runtime.recordNvimTerminalContextProvider(
       localProvider(workingDirectory: secondDirectory.path),
@@ -347,7 +349,10 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
-    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+    XCTAssertNotNil(
+      runtime.workspaceTabStore.splitTestPane(
+        from: "pane-1", surface: surface,
+        prepare: { runtime.terminalRuntimeBootstrap.prepare($0, in: $1) }))
     let sourcePaneID = PaneContentID("pane-2")
     runtime.recordNvimTerminalContextProvider(
       localProvider(workingDirectory: secondDirectory.path), for: sourcePaneID)
@@ -390,7 +395,11 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       return paneID
     }
     let previousPaneIDs = Set(selectedTab.paneContents.map(\.id))
-    guard surface.performSplitRight(targetPaneContentID: "pane-1") == .succeeded else {
+    guard
+      runtime.workspaceTabStore.splitTestPane(
+        from: "pane-1", surface: surface,
+        prepare: { runtime.terminalRuntimeBootstrap.prepare($0, in: $1) }) != nil
+    else {
       XCTFail("Expected split to apply for \(kind)")
       return paneID
     }

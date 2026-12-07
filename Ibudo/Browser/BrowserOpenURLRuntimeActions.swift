@@ -262,9 +262,9 @@ struct BrowserOpenURLRuntimeActions {
       preparedHandle = handle
     }
 
-    let result = target.owner.tabStore.createBrowserPane(
-      context: browserContext,
-      targeting: paneID,
+    let result = target.owner.tabStore.focusExistingBrowserPane(
+      paneID,
+      updatingContext: browserContext,
       in: target.tabID
     )
     guard case .focusedExisting = result else {

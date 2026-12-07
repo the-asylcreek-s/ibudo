@@ -269,17 +269,18 @@ final class PaneCreateServer {
     // A stream batch changes neither selection nor focus; only the opener does.
     let restoreFocus = keepFocus(in: owner.tabStore, tabID: tabID)
     defer { restoreFocus() }
-    if let surface = surface(tabID),
-      let pane = owner.tabStore.reserveDiffPaneContent(context: command.context, in: tabID)
-    {
-      let source = command.sourcePaneID.isEmpty ? nil : PaneContentID(command.sourcePaneID)
-      guard case .succeeded = surface.performAppendPaneContent(pane, inSplitContaining: source)
-      else { return nil }
-      return (pane.id.rawValue, "created")
-    }
     guard case .created(let paneID) = owner.tabStore.createOrFocusDiffPane(
       context: command.context, in: tabID)
     else { return nil }
+    if !command.sourcePaneID.isEmpty,
+      let sourceSlot = owner.tabStore.tabs.first(where: { $0.id == tabID })?.layoutState.slotRecords
+        .first(where: { $0.contentIDs.contains(PaneContentID(command.sourcePaneID)) })
+    {
+      _ = owner.tabStore.movePaneContent(paneID, to: sourceSlot.id, in: tabID)
+    }
+    if let updatedTab = owner.tabStore.tabs.first(where: { $0.id == tabID }) {
+      surface(tabID)?.installRestoredTab(updatedTab)
+    }
     return (paneID.rawValue, "created")
   }
 
@@ -441,17 +442,18 @@ final class PaneCreateServer {
     guard deliversPane else { return "undelivered" }
     let restoreFocus = keepFocus(in: owner.tabStore, tabID: tabID)
     defer { restoreFocus() }
-    if let surface = surface(tabID),
-      let pane = owner.tabStore.reserveSSHTerminalPaneContent(launchIdentity: identity, in: tabID)
-    {
-      let source = PaneContentID(arguments["sourcePaneID"] as? String ?? "")
-      guard case .succeeded = surface.performAppendPaneContent(pane, inSplitContaining: source)
-      else { return nil }
-      return pane.id.rawValue
-    }
     guard case .created(let paneID) = owner.tabStore.createSSHTerminalPane(
       launchIdentity: identity, in: tabID)
     else { return nil }
+    if let sourceRaw = arguments["sourcePaneID"] as? String, !sourceRaw.isEmpty,
+      let sourceSlot = owner.tabStore.tabs.first(where: { $0.id == tabID })?.layoutState.slotRecords
+        .first(where: { $0.contentIDs.contains(PaneContentID(sourceRaw)) })
+    {
+      _ = owner.tabStore.movePaneContent(paneID, to: sourceSlot.id, in: tabID)
+    }
+    if let updatedTab = owner.tabStore.tabs.first(where: { $0.id == tabID }) {
+      surface(tabID)?.installRestoredTab(updatedTab)
+    }
     return paneID.rawValue
   }
 
@@ -461,22 +463,14 @@ final class PaneCreateServer {
       created += 1
       return ("undelivered-\(created)", "created")
     }
-    guard let surface = surface(tabID),
-      let tab = store()?.workspace(containingTabID: tabID)?.tabStore.tabs.first(where: {
-        $0.id == tabID
-      })
-    else { return nil }
-    let before = Set(tab.paneContents.map(\.id))
+    guard let owner = store()?.workspace(containingTabID: tabID) else { return nil }
     let source = PaneContentID(command.sourcePaneID)
-    let split =
-      command.placement == "splitBelow"
-      ? surface.performSplitDown(targetPaneContentID: source)
-      : surface.performSplitRight(targetPaneContentID: source)
-    guard case .succeeded = split,
-      let pane = store()?.workspace(containingTabID: tabID)?.tabStore.tabs
-        .first(where: { $0.id == tabID })?.paneContents.first(where: { !before.contains($0.id) })
+    let axis: SerializedSplitAxis = command.placement == "splitBelow" ? .vertical : .horizontal
+    guard
+      let paneID = owner.tabStore.splitTestPane(
+        from: source, in: tabID, axis: axis, surface: surface(tabID), prepare: prepared)
     else { return nil }
-    return (pane.id.rawValue, "created")
+    return (paneID.rawValue, "created")
   }
 
   private func create(_ command: Command, sourceName: String?) -> (paneID: String, outcome: String)? {
@@ -509,19 +503,13 @@ final class PaneCreateServer {
       // A stream batch changes neither selection nor focus; only the opener does.
       let restoreFocus = keepFocus(in: owner.tabStore, tabID: tab.id)
       defer { restoreFocus() }
-      if let surface = surface(tab.id),
-        let pane = owner.tabStore.reserveLocalFilePreviewPaneContent(context: context, in: tab.id)
-      {
-        guard
-          case .succeeded = surface.performAppendPaneContent(pane, inSplitContaining: source)
-        else { return nil }
-        return (pane.id.rawValue, "created")
-      }
       guard
         case .created(let paneID) = owner.tabStore.createOrFocusLocalFilePreviewPane(
-          context: FilePreviewPaneContext(location: location), in: tab.id,
-          inSplitContaining: PaneContentID(command.sourcePaneID))
+          context: context, in: tab.id, inSplitContaining: source)
       else { return nil }
+      if let updatedTab = owner.tabStore.tabs.first(where: { $0.id == tab.id }) {
+        surface(tab.id)?.installRestoredTab(updatedTab)
+      }
       return (paneID.rawValue, "created")
     }
     created += 1
@@ -700,6 +688,74 @@ extension IbudoRuntime {
       writeSSHRow(
         paneID, resource: resource, state: state, in: workspaceStore,
         managed: terminalRuntimeBootstrap.managedSSHRuntime)
+    }
+  }
+}
+
+@MainActor
+extension WorkspaceTabStore {
+  @discardableResult
+  func splitTestPane(
+    from sourcePaneID: PaneContentID,
+    in tabID: WorkspaceTabID? = nil,
+    axis: SerializedSplitAxis = .horizontal,
+    surface: BonsplitWorkspaceTabSurface? = nil,
+    prepare: (@MainActor (PaneContentRecord, WorkspaceTabID) -> Void)? = nil
+  ) -> PaneContentID? {
+    let targetTabID = tabID ?? selectedTabID
+    guard let tab = tabs.first(where: { $0.id == targetTabID }),
+      let sourceSlot = tab.layoutState.slotRecords.first(where: { $0.contentIDs.contains(sourcePaneID) })
+    else { return nil }
+    guard case .created(let newPaneID) = createLocalTerminalPane(
+      inheritingFrom: sourcePaneID, in: targetTabID)
+    else { return nil }
+    guard let afterCreate = tabs.first(where: { $0.id == targetTabID }),
+      let newPane = afterCreate.paneContents.first(where: { $0.id == newPaneID })
+    else { return nil }
+    let existingSlots = Set(afterCreate.layoutState.slotRecords.map(\.id))
+    var slotNum = existingSlots.count + 1
+    while existingSlots.contains(PaneSlotID("slot-\(slotNum)")) { slotNum += 1 }
+    let newSlotID = PaneSlotID("slot-\(slotNum)")
+    let now = Date()
+    let branch = SerializedSplitLayoutBranch(
+      id: "split-\(UUID().uuidString)", axis: axis, ratio: 0.5,
+      first: .leaf(slotID: sourceSlot.id), second: .leaf(slotID: newSlotID))
+    let updatedSlots: [PaneSlotRecord] = afterCreate.layoutState.slotRecords.map { slot in
+      let filtered = slot.contentIDs.filter { $0 != newPaneID }
+      let selected = slot.selectedContentID == newPaneID ? filtered.first : slot.selectedContentID
+      return PaneSlotRecord(
+        id: slot.id, contentIDs: filtered, selectedContentID: selected,
+        createdAt: slot.createdAt, updatedAt: now)
+    } + [
+      PaneSlotRecord(
+        id: newSlotID, contentIDs: [newPaneID], selectedContentID: newPaneID,
+        createdAt: now, updatedAt: now)
+    ]
+    let layout = WorkspaceTabLayoutState(
+      root: Self.replacingLeaf(sourceSlot.id, in: afterCreate.layoutState.root, with: .split(branch)),
+      selectedSlotID: newSlotID,
+      slotRecords: updatedSlots)
+    guard case .applied = applyBonsplitLayoutSnapshot(layout, to: targetTabID, now: now),
+      let updatedTab = tabs.first(where: { $0.id == targetTabID })
+    else { return nil }
+    prepare?(newPane, targetTabID)
+    surface?.installRestoredTab(updatedTab)
+    return newPaneID
+  }
+
+  private static func replacingLeaf(
+    _ target: PaneSlotID, in node: SerializedSplitLayoutNode,
+    with replacement: SerializedSplitLayoutNode
+  ) -> SerializedSplitLayoutNode {
+    switch node {
+    case .leaf(let slotID):
+      return slotID == target ? replacement : node
+    case .split(let branch):
+      return .split(
+        SerializedSplitLayoutBranch(
+          id: branch.id, axis: branch.axis, ratio: branch.ratio,
+          first: replacingLeaf(target, in: branch.first, with: replacement),
+          second: replacingLeaf(target, in: branch.second, with: replacement)))
     }
   }
 }

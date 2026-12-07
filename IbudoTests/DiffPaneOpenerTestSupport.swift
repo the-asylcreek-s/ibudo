@@ -65,7 +65,7 @@ final class DiffOpenDevice {
   /// found again after.
   static func serving(
     _ tabStore: WorkspaceTabStore,
-    append: @escaping @MainActor (PaneContentRecord, WorkspaceTabID) -> Bool = { _, _ in false }
+    onInstall: @escaping @MainActor (WorkspaceTabRecord) -> Void = { _ in }
   ) -> DiffOpenDevice {
     let device = DiffOpenDevice()
     device.isPresent = { pane, tab in
@@ -76,13 +76,11 @@ final class DiffOpenDevice {
       if let existing = tabStore.preferredDiffPane(matching: request.context, in: tab) {
         return DiffOpenResult(paneID: existing.id.rawValue, slotID: "slot", reused: true)
       }
-      if let content = tabStore.reserveDiffPaneContent(context: request.context, in: tab),
-        append(content, tab)
-      {
-        return DiffOpenResult(paneID: content.id.rawValue, slotID: "slot", reused: false)
-      }
       guard case .created(let paneID) = tabStore.createOrFocusDiffPane(context: request.context, in: tab)
       else { return nil }
+      if let updatedTab = tabStore.tabs.first(where: { $0.id == tab }) {
+        onInstall(updatedTab)
+      }
       return DiffOpenResult(paneID: paneID.rawValue, slotID: "slot", reused: false)
     }
     return device
@@ -93,9 +91,8 @@ final class DiffOpenDevice {
   static func serving(_ runtime: IbudoRuntime) -> DiffOpenDevice {
     let device = serving(
       runtime.workspaceTabStore,
-      append: { content, tab in
-        runtime.bonsplitWorkspaceTabSurfaceRegistry.surface(for: tab)?
-          .performAppendPaneContent(content) == .succeeded
+      onInstall: { tab in
+        runtime.bonsplitWorkspaceTabSurfaceRegistry.surface(for: tab.id)?.installRestoredTab(tab)
       })
     device.onFocus = { [weak runtime] pane, tab in
       guard let runtime else { return }

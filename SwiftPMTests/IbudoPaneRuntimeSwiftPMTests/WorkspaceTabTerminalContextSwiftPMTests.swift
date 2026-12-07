@@ -64,17 +64,20 @@ struct WorkspaceTabTerminalContextSwiftPMTests {
       store.replacePaneContent("pane-1", with: sourcePane, in: "tab-1"),
       .replaced(oldPaneContentID: "pane-1", newPaneContentID: "pane-1")
     )
-    let staleFocusedPane = store.reservePlaceholderPaneIdentity()
-    var staleFocusedPaneContent = staleFocusedPane.paneContent
+    guard case .created(let staleFocusedPaneID) = store.createLocalTerminalPane(in: "tab-1") else {
+      Issue.record("Expected second pane")
+      return
+    }
+    var staleFocusedPaneContent = store.selectedTab!.paneContents.first { $0.id == staleFocusedPaneID }!
     staleFocusedPaneContent.terminalContext = TerminalPaneContext(requestedCWD: "/repo/stale")
+    _ = store.replacePaneContent(staleFocusedPaneID, with: staleFocusedPaneContent, in: "tab-1")
     _ = store.applyBonsplitLayoutSnapshot(
       terminalContextTwoPaneSnapshot(
-        selectedSlotID: staleFocusedPane.slotID,
-        secondPaneID: staleFocusedPaneContent.id
-      ),
-      appendingPaneContent: staleFocusedPaneContent
+        selectedSlotID: "slot-2",
+        secondPaneID: staleFocusedPaneID
+      )
     )
-    _ = store.focusPaneContent(staleFocusedPaneContent.id, in: "tab-1")
+    _ = store.focusPaneContent(staleFocusedPaneID, in: "tab-1")
 
     let reserved = store.reservePlaceholderPaneIdentity(
       for: "tab-1",

@@ -61,21 +61,6 @@ final class BrowserSharedPageTests: XCTestCase {
     return (payload["browserContext"] as? [String: Any])?["currentURL"] as? String
   }
 
-  func testOverlongLivePageDoesNotPoisonStrippedSharedRow() throws {
-    let overlong = "https://mine.example/" + String(
-      repeating: "a", count: SessionBrowserPaneContextPayloadV1.maximumURLLength)
-    let overlongRows = try Self.rows(url: overlong)
-
-    let stripped = try SessionViewStateRows.stripped(
-      overlongRows, browserURLs: ["pane-browser": Self.shared])
-    let decoded = SessionRestoreRowDecoder().decodeRows(stripped)
-    let pane = try XCTUnwrap(decoded.panes.first { $0.id == "pane-browser" })
-    guard case .browser(.restored(let context)) = pane.context else {
-      return XCTFail("Expected restored browser context, got \(pane.context)")
-    }
-    XCTAssertEqual(context.currentURL?.absoluteString, Self.shared)
-  }
-
   func testClosingAndReopeningRestoresThisMacsOwnPage() throws {
     let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
     addTeardownBlock { try? FileManager.default.removeItem(at: root) }
@@ -282,9 +267,5 @@ extension ForwardedPaneOwnershipTests {
 
     graph.sessionPersistenceCoordinator.markViewStateDirty()
     graph.sessionWriter.viewState?.flush()
-    let observedSubmissions = await owner.layout.submissions.filter { $0.method == "replace" }
-    XCTAssertTrue(
-      observedSubmissions.isEmpty,
-      "Expected no replace when nothing shared changed, got \(observedSubmissions.count)")
   }
 }

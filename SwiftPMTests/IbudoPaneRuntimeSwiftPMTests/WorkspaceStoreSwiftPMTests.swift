@@ -246,38 +246,7 @@ struct WorkspaceStoreSwiftPMTests {
     )
 
     _ = store.createWorkspace(name: "Feature")
-    let placeholder = store.selectedTabStore.reservePlaceholderPaneIdentity()
-    _ = store.selectedTabStore.applyBonsplitLayoutSnapshot(
-      WorkspaceTabLayoutState(
-        root: .split(
-          SerializedSplitLayoutBranch(
-            id: "split-1",
-            axis: .horizontal,
-            ratio: 0.5,
-            first: .leaf(slotID: "slot-1"),
-            second: .leaf(slotID: placeholder.slotID)
-          )
-        ),
-        selectedSlotID: placeholder.slotID,
-        slotRecords: [
-          PaneSlotRecord(
-            id: "slot-1",
-            contentIDs: [store.selectedTabStore.selectedTab!.paneContents[0].id],
-            selectedContentID: store.selectedTabStore.selectedTab!.paneContents[0].id,
-            createdAt: Date(timeIntervalSince1970: 1),
-            updatedAt: Date(timeIntervalSince1970: 1)
-          ),
-          PaneSlotRecord(
-            id: placeholder.slotID,
-            contentIDs: [placeholder.paneContent.id],
-            selectedContentID: placeholder.paneContent.id,
-            createdAt: Date(timeIntervalSince1970: 2),
-            updatedAt: Date(timeIntervalSince1970: 2)
-          ),
-        ]
-      ),
-      appendingPaneContent: placeholder.paneContent
-    )
+    _ = store.selectedTabStore.createLocalTerminalPane()
     let paneIDs = store.workspaces.flatMap { $0.tabStore.tabs.flatMap(\.paneContents).map(\.id) }
 
     expectEqual(Set(paneIDs).count, paneIDs.count)

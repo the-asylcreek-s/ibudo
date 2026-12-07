@@ -166,10 +166,10 @@ enum SessionViewStateRows {
 
   static func stripped(
     _ rows: SessionRowSnapshot, terminalDirectories: [PaneContentID: String]? = nil,
-    browserURLs: [PaneContentID: String]? = nil, stripsProgramMetadata: Bool = false
+    stripsProgramMetadata: Bool = false
   ) throws -> SessionRowSnapshot {
     try applying(
-      nil, to: rows, terminalDirectories: terminalDirectories, browserURLs: browserURLs,
+      nil, to: rows, terminalDirectories: terminalDirectories,
       stripsProgramMetadata: stripsProgramMetadata)
   }
 
@@ -189,16 +189,6 @@ enum SessionViewStateRows {
     return directories
   }
 
-  static func browserURLs(in rows: SessionRowSnapshot) -> [PaneContentID: String] {
-    var urls: [PaneContentID: String] = [:]
-    for row in rows.paneTabs where row.kind == PaneKind.browser.rawValue {
-      let payload = (try? JSONSerialization.jsonObject(with: Data(row.payload.utf8))) as? JSON
-      let context = payload?["browserContext"] as? JSON
-      urls[PaneContentID(row.id)] = context?["currentURL"] as? String
-    }
-    return urls
-  }
-
   static func workspaceTabTitles(in rows: SessionRowSnapshot) -> [WorkspaceTabID: String] {
     var titles: [WorkspaceTabID: String] = [:]
     for row in rows.workspaceTabs {
@@ -210,13 +200,12 @@ enum SessionViewStateRows {
 
   static func sharedContent(
     _ rows: SessionRowSnapshot, terminalDirectories: [PaneContentID: String]? = nil,
-    browserURLs: [PaneContentID: String]? = nil,
     workspaceTabTitles: [WorkspaceTabID: String]? = nil,
     stripsProgramMetadata: Bool = false
   ) throws -> SessionRowSnapshot {
     var result = try applying(
       nil, to: rows.withUpdatedAt(.distantPast), comparing: true,
-      terminalDirectories: terminalDirectories, browserURLs: browserURLs,
+      terminalDirectories: terminalDirectories,
       workspaceTabTitles: workspaceTabTitles, stripsProgramMetadata: stripsProgramMetadata)
     result.windows.sort { $0.id < $1.id }
     result.workspaces.sort { $0.id < $1.id }
@@ -229,7 +218,6 @@ enum SessionViewStateRows {
   private static func applying(
     _ state: SessionViewState?, to rows: SessionRowSnapshot, comparing: Bool = false,
     terminalDirectories: [PaneContentID: String]? = nil,
-    browserURLs: [PaneContentID: String]? = nil,
     workspaceTabTitles: [WorkspaceTabID: String]? = nil,
     stripsProgramMetadata: Bool = false
   ) throws -> SessionRowSnapshot {
@@ -356,10 +344,6 @@ enum SessionViewStateRows {
             row.kind == PaneKind.browser.rawValue
           {
             browser["currentURL"] = view.url.absoluteString
-          }
-          if let browserURLs {
-            browser["currentURL"] = browserURLs[PaneContentID(row.id)]
-            browser["droppedCurrentURL"] = false
           }
           json["browserContext"] = browser
         }

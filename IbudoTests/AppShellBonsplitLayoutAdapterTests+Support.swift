@@ -60,8 +60,7 @@ extension AppShellBonsplitLayoutAdapterTests {
             fallbackTitle: "Terminal 1"
           )
         ],
-        reservePane: { [self] _ in reservePane() },
-        applySnapshot: { [weak self] snapshot, _ in
+        applySnapshot: { [weak self] snapshot in
           guard let self else {
             return .applied("tab-1")
           }
@@ -97,6 +96,81 @@ extension AppShellBonsplitLayoutAdapterTests {
           fallbackTitle: "Terminal \(nextPaneIndex)"
         )
       )
+    }
+
+    func installSplit(
+      on surface: BonsplitWorkspaceTabSurface,
+      axis: SerializedSplitAxis = .horizontal,
+      selectedSlotID: PaneSlotID = "slot-2",
+      firstSlotContentIDs: [PaneContentID] = ["pane-1"],
+      secondSlotContentIDs: [PaneContentID] = ["pane-2"],
+      titleOverride: String? = nil
+    ) {
+      let now = Date(timeIntervalSince1970: 1)
+      let allContentIDs = firstSlotContentIDs + secondSlotContentIDs
+      let layout = WorkspaceTabLayoutState(
+        root: .split(
+          SerializedSplitLayoutBranch(
+            id: "split-1", axis: axis, ratio: 0.5,
+            first: .leaf(slotID: "slot-1"), second: .leaf(slotID: "slot-2"))),
+        selectedSlotID: selectedSlotID,
+        slotRecords: [
+          PaneSlotRecord(
+            id: "slot-1", contentIDs: firstSlotContentIDs,
+            selectedContentID: firstSlotContentIDs.first, createdAt: now, updatedAt: now),
+          PaneSlotRecord(
+            id: "slot-2", contentIDs: secondSlotContentIDs,
+            selectedContentID: secondSlotContentIDs.first, createdAt: now, updatedAt: now),
+        ])
+      let contents = allContentIDs.enumerated().map { index, id in
+        PaneContentRecord(
+          id: id, displayIndex: index + 1, kind: .terminal,
+          titleOverride: titleOverride, fallbackTitle: "Terminal \(index + 1)")
+      }
+      surface.installRestoredTab(
+        WorkspaceTabRecord(
+          id: "tab-1", displayIndex: 1, fallbackTitle: "Terminal 1", layoutState: layout,
+          paneContents: contents,
+          focusState: WorkspaceTabFocusState(
+            selectedPaneContentID: selectedSlotID == "slot-1"
+              ? firstSlotContentIDs.first : secondSlotContentIDs.first),
+          createdAt: now, updatedAt: now))
+    }
+
+    func installNestedSplit(on surface: BonsplitWorkspaceTabSurface) {
+      let now = Date(timeIntervalSince1970: 1)
+      let layout = WorkspaceTabLayoutState(
+        root: .split(
+          SerializedSplitLayoutBranch(
+            id: "split-1", axis: .horizontal, ratio: 0.5,
+            first: .leaf(slotID: "slot-1"),
+            second: .split(
+              SerializedSplitLayoutBranch(
+                id: "split-2", axis: .vertical, ratio: 0.5,
+                first: .leaf(slotID: "slot-2"), second: .leaf(slotID: "slot-3"))))),
+        selectedSlotID: "slot-3",
+        slotRecords: [
+          PaneSlotRecord(
+            id: "slot-1", contentIDs: ["pane-1"], selectedContentID: "pane-1",
+            createdAt: now, updatedAt: now),
+          PaneSlotRecord(
+            id: "slot-2", contentIDs: ["pane-2"], selectedContentID: "pane-2",
+            createdAt: now, updatedAt: now),
+          PaneSlotRecord(
+            id: "slot-3", contentIDs: ["pane-3"], selectedContentID: "pane-3",
+            createdAt: now, updatedAt: now),
+        ])
+      let contents = ["pane-1", "pane-2", "pane-3"].enumerated().map { index, id in
+        PaneContentRecord(
+          id: PaneContentID(id), displayIndex: index + 1, kind: .terminal,
+          fallbackTitle: "Terminal \(index + 1)")
+      }
+      surface.installRestoredTab(
+        WorkspaceTabRecord(
+          id: "tab-1", displayIndex: 1, fallbackTitle: "Terminal 1", layoutState: layout,
+          paneContents: contents,
+          focusState: WorkspaceTabFocusState(selectedPaneContentID: "pane-3"),
+          createdAt: now, updatedAt: now))
     }
 
     func appendPaneContent(

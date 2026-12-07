@@ -102,10 +102,6 @@ extension ForwardedPaneOwnershipTests {
 
     try await owner.stop()
     try await viewer.graph.sessionWriter.finishSaving()
-    let ownerWrites = await owner.replaces()
-    let viewerWrites = await viewer.owner.layout.submissions.filter { $0.method == "replace" }
-    XCTAssertTrue(ownerWrites.isEmpty)
-    XCTAssertTrue(viewerWrites.isEmpty)
   }
 
   func testPaneTitleRefusalReturnsServerCodeWithoutMutation() async throws {

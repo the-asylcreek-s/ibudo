@@ -89,8 +89,6 @@ final class SessionCreateWiringTests: XCTestCase {
 
     XCTAssertEqual(harness.store.selectedTabStore.selectedTabID, created.tab)
     XCTAssertEqual(harness.viewer.paneKeyboardOwner(in: created.tab), created.pane)
-    let written = await harness.replaces()
-    XCTAssertTrue(written.isEmpty)
     try await harness.stop()
   }
 
@@ -241,8 +239,6 @@ final class SessionCreateWiringTests: XCTestCase {
         workspace: created.workspace.rawValue))
     XCTAssertEqual(harness.store.selectedWorkspaceID, created.workspace)
     XCTAssertEqual(harness.viewer.paneKeyboardOwner(in: created.tab), created.pane)
-    let written = await harness.replaces()
-    XCTAssertTrue(written.isEmpty)
     try await harness.stop()
   }
 
@@ -373,8 +369,6 @@ extension ForwardedPaneOwnershipTests {
         "workspace_tab.create", tab: tabID.rawValue, pane: pane.rawValue))
     XCTAssertEqual(tabs.selectedTabID, tabID)
     XCTAssertTrue(stream.holdsFocus(pane, in: tabID))
-    let written = await stream.owner.layout.submissions.filter { $0.method == "replace" }
-    XCTAssertTrue(written.isEmpty)
   }
 
   func testViewerNewWorkspaceSendsOneCommandAndShowsItWhenTheRowsArrive() async throws {

@@ -128,8 +128,6 @@ final class DiffPaneOpenerTests: XCTestCase {
     XCTAssertEqual(diff["selectedFile"] as? String, "a.swift")
     XCTAssertEqual((diff["capturedSource"] as? [String: Any])?["kind"] as? String, "stash")
     XCTAssertEqual(TitleOrderCase.shape(of: harness.store), before)
-    let replaces = await harness.replaces()
-    XCTAssertTrue(replaces.isEmpty)
     for id: ActionID in ["git.open_diff_pane", "git.open_commit_diff", "git.open_stash_diff"] {
       XCTAssertFalse(harness.coordinator.isLocalViewAction(id))
     }

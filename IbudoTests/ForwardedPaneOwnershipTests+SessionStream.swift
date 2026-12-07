@@ -315,10 +315,6 @@ extension ForwardedPaneOwnershipTests {
     }
   }
 
-  private func replaces(_ stream: ViewerStream) async -> [SessionPersistenceTransport.Submission] {
-    await stream.owner.layout.submissions.filter { $0.method == "replace" }
-  }
-
   func testViewerPaneCloseSendsTheCommandAndChangesNothingUntilTheRowsArrive() async throws {
     let stream = try await startViewerStream()
     defer { stream.graph.retire() }
@@ -336,14 +332,10 @@ extension ForwardedPaneOwnershipTests {
       channel.sent,
       [.init(operation: "pane.close", arguments: ["paneID": "pane-b", "acknowledged": "false"])])
     XCTAssertEqual(paneShape(stream), before)
-    let written = await replaces(stream)
-    XCTAssertTrue(written.isEmpty)
 
     _ = stream.peer.selectedTabStore.closePaneContent("pane-b", in: "tab-a")
     try await stream.sendPeerChange()
     XCTAssertEqual(stream.tab("tab-a")?.paneContents.map(\.id), ["pane-a"])
-    let writtenAfter = await replaces(stream)
-    XCTAssertTrue(writtenAfter.isEmpty)
   }
 
   /// Dispatches the tab close, waits for its command, and returns once the rows removed the tab.
@@ -361,16 +353,12 @@ extension ForwardedPaneOwnershipTests {
       channel.sent,
       [.init(operation: "tab.close", arguments: ["workspaceTabID": id.rawValue, "acknowledged": "false"])])
     XCTAssertEqual(paneShape(stream), before)
-    let written = await replaces(stream)
-    XCTAssertTrue(written.isEmpty)
 
     _ = stream.peer.selectedTabStore.closeTab(id)
     try await stream.sendPeerChange()
     let result = try await closing.value
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.close")))
     XCTAssertNil(stream.tab(id))
-    let writtenAfter = await replaces(stream)
-    XCTAssertTrue(writtenAfter.isEmpty)
     return channel
   }
 

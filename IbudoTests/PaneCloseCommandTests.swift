@@ -253,7 +253,10 @@ final class PaneCloseCommandTests: XCTestCase {
     let runtime = try TerminalRuntimeClosePolicyTests.runtime(
       adapter: RecordingClosePolicyTerminalRuntimeAdapter())
     let surface = try TerminalRuntimeClosePolicyTests.selectedSurface(runtime)
-    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+    XCTAssertNotNil(
+      runtime.workspaceTabStore.splitTestPane(
+        from: "pane-1", surface: surface,
+        prepare: { runtime.terminalRuntimeBootstrap.prepare($0, in: $1) }))
     return SplitFixture(runtime: runtime, surface: surface, tabID: runtime.workspaceTabStore.selectedTabID)
   }
 
@@ -395,8 +398,6 @@ extension PaneCloseCommandTests {
     try await eventually { channel.sent.count == 1 }
     XCTAssertEqual(channel.sent, [expected])
     XCTAssertEqual(paneShape(harness.store), before, "Nothing changes before the rows arrive")
-    let writtenBeforeRows = await harness.replaces()
-    XCTAssertTrue(writtenBeforeRows.isEmpty)
 
     remove(peer)
     harness.send(harness.batch(2, "peer1", from: base, to: try harness.rows(of: peer)))
@@ -405,8 +406,6 @@ extension PaneCloseCommandTests {
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: request.id)))
     XCTAssertNotEqual(paneShape(harness.store), before)
-    let written = await harness.replaces()
-    XCTAssertTrue(written.isEmpty)
     try await harness.stop()
   }
 

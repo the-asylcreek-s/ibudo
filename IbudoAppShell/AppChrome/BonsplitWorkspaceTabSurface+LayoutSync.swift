@@ -5,82 +5,6 @@ import IbudoPaneRuntime
 
 extension BonsplitWorkspaceTabSurface {
   public func reconcile() -> ApplyBonsplitLayoutSnapshotResult {
-    reconcile(appendingPaneContent: nil)
-  }
-
-  func split(
-    from paneID: PaneID,
-    sourcePaneContentID: PaneContentID? = nil,
-    edge: PaneSplitEdge
-  ) -> PaneSurfaceOperationResult {
-    let reservation = reservePane(sourcePaneContentID ?? selectedPaneContentID(for: paneID))
-    let tab = Tab(
-      title: Self.tabTitle(for: reservation.paneContent),
-      hasCustomTitle: reservation.paneContent.titleOverride != nil,
-      icon: Self.tabIconName(for: reservation.paneContent),
-      leadingBadge: tabLeadingBadge(for: reservation.paneContent),
-      tooltip: tabTooltip(for: reservation.paneContent),
-      kind: Self.tabKindName(for: reservation.paneContent)
-    )
-    let orientation: SplitOrientation = edge == .right ? .horizontal : .vertical
-
-    tabIDMap[tab.id] = reservation.paneContent.id
-    contentByID[reservation.paneContent.id] = reservation.paneContent
-    let sourceSlotID = paneIDMap[paneID]
-
-    isApplyingProgrammaticSplit = true
-    defer { isApplyingProgrammaticSplit = false }
-
-    guard
-      let newPaneID = controller.splitPane(
-        paneID,
-        orientation: orientation,
-        withTab: tab
-      )
-    else {
-      tabIDMap[tab.id] = nil
-      contentByID[reservation.paneContent.id] = nil
-      return .rejected("pane_operation_rejected")
-    }
-
-    suppressProgrammaticSplitGeometryUntil =
-      programmaticSplitSuppressionNow().addingTimeInterval(0.25)
-    paneIDMap[newPaneID] = reservation.slotID
-    controller.focusPane(newPaneID)
-    settleCreatedSplitDivider(sourceSlotID: sourceSlotID, createdSlotID: reservation.slotID)
-    recordSplit(
-      edge: edge,
-      sourcePaneID: paneID,
-      sourceSlotID: sourceSlotID,
-      reservation: reservation
-    )
-    let result = reconcile(appendingPaneContent: reservation.paneContent)
-    switch result {
-    case .applied:
-      focusPaneContent(for: newPaneID)
-      return .succeeded
-    case .rejected:
-      rollbackRejectedSplit(
-        newPaneID: newPaneID,
-        createdTabID: tab.id,
-        createdPaneContentID: reservation.paneContent.id,
-        sourcePaneID: paneID
-      )
-      return .rejected("pane_operation_rejected")
-    case .tabNotFound:
-      rollbackRejectedSplit(
-        newPaneID: newPaneID,
-        createdTabID: tab.id,
-        createdPaneContentID: reservation.paneContent.id,
-        sourcePaneID: paneID
-      )
-      return .unavailable("workspace_tab_not_found")
-    }
-  }
-
-  func reconcile(
-    appendingPaneContent paneContent: PaneContentRecord?
-  ) -> ApplyBonsplitLayoutSnapshotResult {
     guard !isRetiredFromLayout else { return .tabNotFound(workspaceTabID) }
     let snapshot = currentLayoutSnapshotKeepingBranchIDsAndRatios()
     layoutLifecycleRecorder?.recordReconcile(
@@ -88,7 +12,7 @@ extension BonsplitWorkspaceTabSurface {
       selectedSlotID: snapshot.selectedSlotID,
       slotCount: snapshot.slotRecords.count
     )
-    let result = applySnapshot(snapshot, paneContent)
+    let result = applySnapshot(snapshot)
     if case .rejected(let reason) = result {
       layoutLifecycleRecorder?.recordValidationFailed(
         tabID: workspaceTabID,
@@ -117,15 +41,6 @@ extension BonsplitWorkspaceTabSurface {
         existingSlotRecordsByID: knownSlotRecordsByID
       )
     )
-  }
-
-  func focusPaneContent(for bonsplitPaneID: PaneID) {
-    guard let paneContentID = selectedPaneContentID(for: bonsplitPaneID) else {
-      recordIgnoredFocusCallback(nil, paneIDMap[bonsplitPaneID])
-      return
-    }
-
-    _ = focusPaneContent(paneContentID)
   }
 
   func selectedPaneContentID(for bonsplitPaneID: PaneID) -> PaneContentID? {
@@ -174,20 +89,5 @@ extension BonsplitWorkspaceTabSurface {
   func pruneClosedPaneMappings() {
     let livePaneIDs = Set(controller.allPaneIds)
     paneIDMap = paneIDMap.filter { livePaneIDs.contains($0.key) }
-  }
-
-  func rollbackRejectedSplit(
-    newPaneID: PaneID,
-    createdTabID: TabID,
-    createdPaneContentID: PaneContentID,
-    sourcePaneID: PaneID
-  ) {
-    _ = controller.closePane(newPaneID)
-    paneIDMap[newPaneID] = nil
-    tabIDMap[createdTabID] = nil
-    contentByID[createdPaneContentID] = nil
-    controller.focusPane(sourcePaneID)
-    suppressProgrammaticSplitGeometryUntil =
-      programmaticSplitSuppressionNow().addingTimeInterval(0.25)
   }
 }

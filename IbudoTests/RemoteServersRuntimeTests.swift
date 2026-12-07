@@ -78,7 +78,7 @@ final class RemoteServersRuntimeTests: XCTestCase {
     let selected = ServerResourceReference(serverID: remoteID, resourceID: "base")
     assertSuccess(runtime.dispatchSwitcherAction(.select(selected), confirmation: .none))
     XCTAssertTrue(runtime.activeGraph === previous)
-    let surface = try XCTUnwrap(previous.selectedSurface())
+    _ = try XCTUnwrap(previous.selectedSurface())
     XCTAssertEqual(adapters[0].prepareRequests.first?.remoteCWD, "/repo")
     XCTAssertTrue(adapters[0].prepareRequests.allSatisfy { $0.environment.isEmpty })
 
@@ -89,7 +89,12 @@ final class RemoteServersRuntimeTests: XCTestCase {
     XCTAssertEqual(
       previous.dispatch(ActionRequest(id: "workspace.create")),
       .unavailable(ForwardedWorkspaceGraph.offlineAction))
-    XCTAssertNotEqual(surface.performSplitRight(targetPaneContentID: "pane-a"), .succeeded)
+    XCTAssertEqual(
+      previous.dispatch(
+        ActionRequest(
+          id: "pane.split_right",
+          payload: ["workspace_tab_id": .string("tab-a"), "pane_id": .string("pane-a")])),
+      .unavailable(ForwardedWorkspaceGraph.offlineAction))
     XCTAssertEqual(previous.workspaceStore.selectedTabStore.selectedTab?.paneContents.count, 2)
     assertSuccess(
       previous.dispatch(

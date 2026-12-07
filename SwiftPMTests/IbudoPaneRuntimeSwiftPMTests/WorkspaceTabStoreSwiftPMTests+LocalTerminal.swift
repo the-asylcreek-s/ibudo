@@ -11,13 +11,17 @@ extension WorkspaceTabStoreSwiftPMTests {
       defaultTerminalCWD: "/default"
     )
     #expect(store.recordTerminalReportedCWD("/repo", for: "pane-1"))
-    let secondSlotPane = store.reservePlaceholderPaneIdentity(inheritingFrom: "pane-1")
+    guard case .created(let secondSlotPaneID) = store.createLocalTerminalPane(inheritingFrom: "pane-1")
+    else {
+      Issue.record("Expected second terminal pane")
+      return
+    }
+    let secondSlotID: PaneSlotID = "slot-2"
     _ = store.applyBonsplitLayoutSnapshot(
       twoPaneSnapshot(
-        selectedSlotID: secondSlotPane.slotID,
-        secondPaneID: secondSlotPane.paneContent.id
-      ),
-      appendingPaneContent: secondSlotPane.paneContent
+        selectedSlotID: secondSlotID,
+        secondPaneID: secondSlotPaneID
+      )
     )
     guard
       case .created(let browserPaneID) = store.createBrowserPane(
@@ -40,15 +44,15 @@ extension WorkspaceTabStoreSwiftPMTests {
     }
     let tab = try #require(store.selectedTab)
     let selectedSlot = try #require(
-      tab.layoutState.slotRecords.first { $0.id == secondSlotPane.slotID }
+      tab.layoutState.slotRecords.first { $0.id == secondSlotID }
     )
     let terminalPane = try #require(
       tab.paneContents.first { $0.id == terminalPaneID }
     )
     #expect(
-      selectedSlot.contentIDs == [secondSlotPane.paneContent.id, browserPaneID, terminalPaneID])
+      selectedSlot.contentIDs == [secondSlotPaneID, browserPaneID, terminalPaneID])
     #expect(selectedSlot.selectedContentID == terminalPaneID)
-    #expect(tab.layoutState.selectedSlotID == secondSlotPane.slotID)
+    #expect(tab.layoutState.selectedSlotID == secondSlotID)
     #expect(tab.focusState.selectedPaneContentID == terminalPaneID)
     #expect(tab.focusState.lastFocusedTerminalLikePaneContentID == terminalPaneID)
     #expect(terminalPane.kind == .terminal)

@@ -596,30 +596,18 @@ public final class WorkspaceTabActionContextProjection {
       workspaceTabID: tab.id,
       layoutState: tab.layoutState,
       paneContents: tab.paneContents,
-      reservePane: { [workspaceTabStore] sourcePaneContentID in
-        workspaceTabStore.reservePlaceholderPaneIdentity(
-          for: tab.id,
-          inheritingFrom: sourcePaneContentID
-        )
-      },
       applySnapshot: {
         [
           workspaceTabStore,
-          terminalRuntimeBootstrap,
           onSessionLayoutChanged,
           weak bonsplitSurfaceRegistry,
         ]
-        snapshot,
-        paneContent in
+        snapshot in
         let result = workspaceTabStore.applyBonsplitLayoutSnapshot(
           snapshot,
-          to: tab.id,
-          appendingPaneContent: paneContent
+          to: tab.id
         )
         if case .applied = result {
-          if let paneContent {
-            terminalRuntimeBootstrap?.prepare(paneContent, in: tab.id)
-          }
           bonsplitSurfaceRegistry?.refreshViewMenuAvailability()
           onSessionLayoutChanged?()
         }

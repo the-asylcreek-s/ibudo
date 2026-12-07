@@ -779,6 +779,8 @@ private final class TerminalMetadataCoordinatorHarness {
       terminalContext: TerminalPaneContext(requestedCWD: "/tmp/ibudo-metadata"),
       fallbackTitle: "Terminal"
     )
+    _ = store.createLocalTerminalPane(in: tabID, paneID: "pane-2", now: now)
+    _ = store.replacePaneContent("pane-2", with: secondPane, in: tabID, now: now)
     _ = store.applyBonsplitLayoutSnapshot(
       WorkspaceTabLayoutState(
         root: .split(
@@ -808,7 +810,6 @@ private final class TerminalMetadataCoordinatorHarness {
         ]
       ),
       to: tabID,
-      appendingPaneContent: secondPane,
       now: now
     )
     return tabID

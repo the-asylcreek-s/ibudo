@@ -9,20 +9,16 @@ struct PaneOperationSwiftPMTests {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
     let tabID = store.selectedTabID
     let sourcePaneID = store.selectedTab!.focusState.selectedPaneContentID!
-    let placeholderPaneID: PaneContentID = "pane-2"
+    guard case .created(let placeholderPaneID) = store.createLocalTerminalPane(in: tabID) else {
+      Issue.record("Expected second pane")
+      return
+    }
     let snapshot = twoPaneSnapshot(
       selectedSlotID: "slot-1",
       secondPaneID: placeholderPaneID
     )
-    let appendingPane = PaneContentRecord(
-      id: placeholderPaneID,
-      displayIndex: 2,
-      kind: .terminal,
-      titleOverride: nil,
-      fallbackTitle: "Terminal 2"
-    )
 
-    _ = store.applyBonsplitLayoutSnapshot(snapshot, to: tabID, appendingPaneContent: appendingPane)
+    _ = store.applyBonsplitLayoutSnapshot(snapshot, to: tabID)
 
     expectEqual(store.selectedTab!.maximizedPaneContentID, nil)
     expectEqual(store.toggleMaximizedPane(sourcePaneID, in: tabID), .maximized(sourcePaneID))

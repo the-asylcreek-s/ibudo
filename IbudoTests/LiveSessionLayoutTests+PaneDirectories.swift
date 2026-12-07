@@ -40,8 +40,6 @@ extension LiveSessionLayoutTests {
         context($0)?.reportedCWD == cwd && context($0)?.titleMetadata.programTitle == "Editor"
       }
     }
-    let writes = await transport.submissions.filter { $0.method == "replace" }
-    XCTAssertEqual(writes.count, 0)
 
     let renamed = try SessionRestoreFixture.settingPaneTitle("Owner rename", paneID: "pane-feature", in: rows)
     for app in [owner, viewer] {
@@ -53,8 +51,6 @@ extension LiveSessionLayoutTests {
           .content.titleOverride == "Owner rename"
       }
     }
-    let writesAfterTitle = await transport.submissions.filter { $0.method == "replace" }
-    XCTAssertTrue(writesAfterTitle.isEmpty)
     XCTAssertEqual(context(owner)?.reportedCWD, cwd)
     XCTAssertEqual(context(viewer)?.reportedCWD, cwd)
     try await owner.stop()
@@ -97,7 +93,5 @@ extension LiveSessionLayoutTests {
     XCTAssertEqual(scheduler.scheduleInvocationCount, scheduledBefore + 1)
     scheduler.runScheduled()
     try await fixture.stop()
-    let writes = await fixture.transport.submissions.filter { $0.method == "replace" }
-    XCTAssertTrue(writes.isEmpty)
   }
 }

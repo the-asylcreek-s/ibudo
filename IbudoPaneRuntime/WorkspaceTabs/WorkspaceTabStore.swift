@@ -799,17 +799,6 @@ public final class WorkspaceTabStore {
       .first
   }
 
-  internal func invalidateMissingMaximizedPane(
-    in tab: inout WorkspaceTabRecord, validPaneContentIDs: Set<PaneContentID>
-  ) {
-    guard let maximizedPaneID = tab.maximizedPaneContentID,
-      !validPaneContentIDs.contains(maximizedPaneID)
-    else {
-      return
-    }
-    tab.maximizedPaneContentID = nil
-  }
-
   internal func recordFocusTransition(
     from oldPaneID: PaneContentID?,
     to newPaneID: PaneContentID?,

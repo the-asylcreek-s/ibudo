@@ -39,8 +39,8 @@ extension RuntimeLaunchBootstrapTests {
       dispatchAction: surfaceDispatchAction(runtime)
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
-    let rootPaneID = try XCTUnwrap(surface.controller.focusedPaneId)
-    _ = surface.performSplitRight(targetPaneContentID: "pane-1")
+    _ = runtime.workspaceTabStore.splitTestPane(from: "pane-1", surface: surface)
+    let rootPaneID = try XCTUnwrap(surface.paneID(for: "pane-1"))
     surface.controller.focusPane(rootPaneID)
     return (runtime, surface)
   }
@@ -87,8 +87,8 @@ extension RuntimeLaunchBootstrapTests {
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
-    let rootPaneID = try XCTUnwrap(surface.controller.focusedPaneId)
-    _ = surface.performSplitRight(targetPaneContentID: "pane-1")
+    _ = runtime.workspaceTabStore.splitTestPane(from: "pane-1", surface: surface)
+    let rootPaneID = try XCTUnwrap(surface.paneID(for: "pane-1"))
     surface.controller.focusPane(rootPaneID)
     return (runtime, surface, lines)
   }

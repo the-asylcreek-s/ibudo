@@ -15,7 +15,10 @@ extension TerminalRuntimeClosePolicyTests {
         let runtime = try Self.runtime(adapter: adapter, lastPaneExitPolicy: policy)
         let surface = try Self.selectedSurface(runtime)
         if split {
-          XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+          XCTAssertNotNil(
+            runtime.workspaceTabStore.splitTestPane(
+              from: "pane-1", surface: surface,
+              prepare: { runtime.terminalRuntimeBootstrap.prepare($0, in: $1) }))
         }
         try Self.prepareSavedSSHPane(in: runtime)
         adapter.emitSSHExecSucceeded("pane-1")

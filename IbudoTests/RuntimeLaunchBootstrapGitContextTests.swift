@@ -516,7 +516,10 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
     let previousPaneIDs = Set(runtime.workspaceTabStore.selectedTab?.paneContents.map(\.id) ?? [])
-    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: terminalPaneID), .succeeded)
+    XCTAssertNotNil(
+      runtime.workspaceTabStore.splitTestPane(
+        from: terminalPaneID, surface: surface,
+        prepare: { runtime.terminalRuntimeBootstrap.prepare($0, in: $1) }))
     let browserPane = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first {
         !previousPaneIDs.contains($0.id)
@@ -775,7 +778,11 @@ func appendNonTerminalPane(
 ) throws -> PaneContentID {
   let tabID = runtime.workspaceTabStore.selectedTabID
   let previousPaneIDs = Set(runtime.workspaceTabStore.selectedTab?.paneContents.map(\.id) ?? [])
-  guard surface.performSplitRight(targetPaneContentID: "pane-1") == .succeeded else {
+  guard
+    runtime.workspaceTabStore.splitTestPane(
+      from: "pane-1", surface: surface,
+      prepare: { runtime.terminalRuntimeBootstrap.prepare($0, in: $1) }) != nil
+  else {
     throw NSError(domain: "RuntimeLaunchBootstrapGitContextTests", code: 5)
   }
   let paneID = try XCTUnwrap(

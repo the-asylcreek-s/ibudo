@@ -63,17 +63,4 @@ final class SessionViewStateBrowserTests: XCTestCase {
     XCTAssertEqual(
       try restoredURL(SessionViewStateRows.overlay(state, on: try rows(url: shared))), shared)
   }
-
-  func testTheSharedPageIsReadFromTheRowAndStrippedRowsTakeItInPlaceOfAnyOther() throws {
-    let local = try rows(url: mine)
-    XCTAssertEqual(
-      SessionViewStateRows.browserURLs(in: try rows(url: shared)), ["pane-browser": shared])
-
-    let stripped = try SessionViewStateRows.stripped(
-      local, browserURLs: SessionViewStateRows.browserURLs(in: try rows(url: shared)))
-    XCTAssertEqual(try restoredURL(stripped), shared)
-
-    let unknown = try SessionViewStateRows.stripped(local, browserURLs: [:])
-    XCTAssertNil(try restoredURL(unknown))
-  }
 }

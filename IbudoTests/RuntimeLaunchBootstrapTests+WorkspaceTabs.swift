@@ -131,10 +131,12 @@ extension RuntimeLaunchBootstrapTests {
       copyToPasteboard: { _ in },
       workspaceTabIDGenerator: .deterministic(prefix: "tab")
     )
-    let placeholder = runtime.workspaceTabStore.reservePlaceholderPaneIdentity()
+    guard case .created(let secondPaneID) = runtime.workspaceTabStore.createLocalTerminalPane()
+    else {
+      return XCTFail("Expected second pane")
+    }
     _ = runtime.workspaceTabStore.applyBonsplitLayoutSnapshot(
-      Self.twoPaneSnapshot(secondPaneID: placeholder.paneContent.id),
-      appendingPaneContent: placeholder.paneContent
+      Self.twoPaneSnapshot(secondPaneID: secondPaneID)
     )
     _ = runtime.workspaceTabStore.focusPaneContent("pane-2", in: "tab-1")
     let context = try XCTUnwrap(runtime.actionContext(tabID: "tab-1"))

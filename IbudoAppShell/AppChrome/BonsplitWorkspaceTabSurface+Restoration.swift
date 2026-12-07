@@ -192,17 +192,6 @@ extension BonsplitWorkspaceTabSurface {
       programmaticSplitSuppressionNow().addingTimeInterval(0.25)
   }
 
-  func settleCreatedSplitDivider(sourceSlotID: PaneSlotID?, createdSlotID: PaneSlotID) {
-    guard
-      let sourceSlotID,
-      let splitID = splitID(matchingLeafSlotIDs: [sourceSlotID, createdSlotID])
-    else {
-      return
-    }
-
-    _ = controller.setDividerPosition(0.5, forSplit: splitID)
-  }
-
   func restore(
     node: SerializedSplitLayoutNode,
     into paneID: PaneID,
@@ -329,39 +318,6 @@ extension BonsplitWorkspaceTabSurface {
     }
     let contentID = slotRecord.selectedContentID ?? slotRecord.contentIDs.first
     return contentID.flatMap { paneContentsByID[$0] }
-  }
-
-  func recordSplit(
-    edge: PaneSplitEdge,
-    sourcePaneID: PaneID,
-    sourceSlotID: PaneSlotID?,
-    reservation: ReservedPanePlaceholder
-  ) {
-    let splitID: String?
-    if let sourceSlotID {
-      splitID = self.splitID(matchingLeafSlotIDs: [sourceSlotID, reservation.slotID])?.uuidString
-    } else {
-      splitID = nil
-    }
-
-    switch edge {
-    case .right:
-      layoutLifecycleRecorder?.recordSplitRight(
-        tabID: workspaceTabID,
-        sourceSlotID: sourceSlotID,
-        createdSlotID: reservation.slotID,
-        createdPaneContentID: reservation.paneContent.id,
-        splitID: splitID
-      )
-    case .down:
-      layoutLifecycleRecorder?.recordSplitDown(
-        tabID: workspaceTabID,
-        sourceSlotID: sourceSlotID,
-        createdSlotID: reservation.slotID,
-        createdPaneContentID: reservation.paneContent.id,
-        splitID: splitID
-      )
-    }
   }
 
   func splitID(matchingLeafSlotIDs expectedSlotIDs: [PaneSlotID]) -> UUID? {

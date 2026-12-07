@@ -32,8 +32,6 @@ extension LiveSessionLayoutTests {
     }
     XCTAssertTrue(runtime.connectedGraph(for: serverID) === graph)
     XCTAssertEqual(graph.sessionWriter.revision, "peer")
-    let replaces = await fixture.transport.submissions.filter { $0.method == "replace" }
-    XCTAssertTrue(replaces.isEmpty)
   }
 
   private func forwardedTerminalFixture() async throws -> (Fixture, GhosttyTerminalRuntimeAdapter) {

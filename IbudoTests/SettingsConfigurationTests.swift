@@ -187,7 +187,10 @@ final class SettingsConfigurationTests: XCTestCase {
       paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
       terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap)
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
-    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+    XCTAssertNotNil(
+      runtime.workspaceTabStore.splitTestPane(
+        from: "pane-1", surface: surface,
+        prepare: { runtime.terminalRuntimeBootstrap.prepare($0, in: $1) }))
     let request = try XCTUnwrap(adapter.prepareRequests.last)
     XCTAssertEqual(request.paneContentID, "pane-2")
     XCTAssertTrue(request.effectiveConfiguration?.contents.contains("font-size = 19") == true)

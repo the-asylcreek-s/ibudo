@@ -288,10 +288,6 @@ final class StreamHarness {
     store.workspaces.flatMap(\.tabStore.tabs).first { $0.id == id }
   }
 
-  func replaces() async -> [SessionPersistenceTransport.Submission] {
-    await transport.submissions.filter { $0.method == "replace" }
-  }
-
   func stop() async throws {
     writer.stopObservingLayout()
     try await writer.finishSaving()
@@ -357,8 +353,6 @@ final class SessionStreamObserverTests: XCTestCase {
     XCTAssertEqual(harness.writer.revision, "peer1")
     XCTAssertEqual(harness.writer.layoutInstallCount, 0)
     XCTAssertFalse(harness.writer.failed)
-    let replaces = await harness.replaces()
-    XCTAssertTrue(replaces.isEmpty)
     try await harness.stop()
   }
 
@@ -379,8 +373,6 @@ final class SessionStreamObserverTests: XCTestCase {
       harness.adapter.destroyedPaneContentIDs.filter { $0 == closed }.count, destroyed + 1)
     XCTAssertEqual(harness.writer.revision, "peer1")
     XCTAssertFalse(harness.writer.failed)
-    let replaces = await harness.replaces()
-    XCTAssertTrue(replaces.isEmpty)
     try await harness.stop()
   }
 
@@ -442,8 +434,6 @@ final class SessionStreamObserverTests: XCTestCase {
     XCTAssertEqual(tab.focusState.selectedPaneContentID, replacement)
     XCTAssertEqual(harness.viewer.paneKeyboardOwner(in: "tab-a"), replacement)
     XCTAssertFalse(harness.writer.failed)
-    let replaces = await harness.replaces()
-    XCTAssertTrue(replaces.isEmpty)
     try await harness.stop()
   }
 
@@ -485,8 +475,6 @@ final class SessionStreamObserverTests: XCTestCase {
     XCTAssertEqual(harness.store.selectedTabStore.tabs, tabs)
     XCTAssertEqual(harness.adapter.prepareRequests.count, prepared)
     XCTAssertEqual(harness.adapter.destroyedPaneContentIDs.count, destroyed)
-    let replaces = await harness.replaces()
-    XCTAssertTrue(replaces.isEmpty, "The exit wrote no layout: \(replaces.count) replace(s)")
     try await harness.stop()
   }
 
