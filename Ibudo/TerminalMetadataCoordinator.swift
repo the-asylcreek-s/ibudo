@@ -17,7 +17,7 @@ final class TerminalMetadataCoordinator {
   private let activityEventStore: (any ActivityEventSink)?
   private let policy: TerminalMetadataPolicy
   private let onProjectionInvalidated: () -> Void
-  private let onTerminalWorkingDirectoryReported: (PaneContentID, String, Bool) -> Void
+  private let onTerminalWorkingDirectoryReported: (PaneContentID, String) -> Void
   private let onSessionMetadataChanged: () -> Void
   private let syncVisiblePaneContent: ((WorkspaceTabID, PaneContentRecord) -> Void)?
   private var notifications: [PaneContentID: TerminalNotificationMetadata] = [:]
@@ -40,7 +40,7 @@ final class TerminalMetadataCoordinator {
     selectedWorkspaceTabStoreProvider: (() -> WorkspaceTabStore)? = nil,
     onSessionMetadataChanged: @escaping () -> Void = {},
     onProjectionInvalidated: @escaping () -> Void = {},
-    onTerminalWorkingDirectoryReported: @escaping (PaneContentID, String, Bool) -> Void = { _, _, _ in },
+    onTerminalWorkingDirectoryReported: @escaping (PaneContentID, String) -> Void = { _, _ in },
     syncVisiblePaneContent: ((WorkspaceTabID, PaneContentRecord) -> Void)? = nil
   ) {
     self.workspaceTabStore = workspaceTabStore
@@ -136,11 +136,11 @@ final class TerminalMetadataCoordinator {
   private func recordAcceptedWorkingDirectory(
     _ cwd: String, for paneContentID: PaneContentID
   ) {
-    let didMutateStore = store(for: paneContentID).recordTerminalReportedCWD(cwd, for: paneContentID)
+    _ = store(for: paneContentID).recordTerminalReportedCWD(cwd, for: paneContentID)
     terminalRuntimeRegistry.updateMetadataSnapshot(for: paneContentID) { snapshot in
       snapshot.reportedCWD = cwd
     }
-    onTerminalWorkingDirectoryReported(paneContentID, cwd, didMutateStore)
+    onTerminalWorkingDirectoryReported(paneContentID, cwd)
     recordTrace("terminal.metadata.cwd_changed", paneContentID: paneContentID)
   }
 

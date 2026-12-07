@@ -101,7 +101,7 @@ struct TerminalRuntimeMetadataInputs {
   let selectedWorkspaceTabStoreProvider: () -> WorkspaceTabStore
   let onSessionMetadataChanged: () -> Void
   let onProjectionInvalidated: () -> Void
-  let onTerminalWorkingDirectoryReported: (PaneContentID, String, Bool) -> Void
+  let onTerminalWorkingDirectoryReported: (PaneContentID, String) -> Void
   let syncVisiblePaneContent: (WorkspaceTabID, PaneContentRecord) -> Void
 }
 
