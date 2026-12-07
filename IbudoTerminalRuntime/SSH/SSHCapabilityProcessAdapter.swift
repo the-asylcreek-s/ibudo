@@ -504,13 +504,20 @@ public struct SSHCapabilityProcessAdapter: Sendable {
           } else if count < 0, errno == EINTR {
             continue
           } else if count < 0, errno == EAGAIN || errno == EWOULDBLOCK {
-            usleep(5_000)
+            waitUntilWritable(descriptor)
           } else {
             return
           }
         }
       }
     }
+  }
+
+  /// Waits for room in a full pipe. Sleeping a fixed time here held a 10 MB helper upload to
+  /// about 250 KB/s. The timeout lets the caller notice a stop request.
+  static func waitUntilWritable(_ descriptor: Int32) {
+    var entry = pollfd(fd: descriptor, events: Int16(POLLOUT), revents: 0)
+    _ = poll(&entry, 1, 50)
   }
 
   private static func reapLeader(

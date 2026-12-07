@@ -378,7 +378,7 @@ private final class SSHCapabilityStreamingStdin: @unchecked Sendable {
       } else if written < 0, errno == EINTR {
         continue
       } else if written < 0, errno == EAGAIN || errno == EWOULDBLOCK {
-        usleep(5_000)
+        SSHCapabilityProcessAdapter.waitUntilWritable(descriptor)
       } else {
         throw SSHCapabilityStreamingProcessError.processEnded
       }
