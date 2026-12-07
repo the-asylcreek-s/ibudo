@@ -130,6 +130,16 @@ func loadGitHubWorkflowTemplate() githubWorkflowTemplate {
 			githubTemplate.err = err
 			return
 		}
+		// Apple's /usr/bin/git is a launcher that forks xcodebuild, which the read sandbox
+		// forbids. The product swaps it for the real binary; this wrapper must do the same.
+		if git == "/usr/bin/git" {
+			found, err := exec.Command("/usr/bin/xcrun", "--find", "git").Output()
+			if err != nil {
+				githubTemplate.err = err
+				return
+			}
+			git = strings.TrimSpace(string(found))
+		}
 		// Keep remote URL resolution real. Only fixture push/fetch replace the
 		// network endpoint, and they use actual Git against a local bare repository.
 		wrapper := `#!/bin/sh

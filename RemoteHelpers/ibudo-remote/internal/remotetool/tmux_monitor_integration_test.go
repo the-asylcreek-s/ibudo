@@ -75,7 +75,7 @@ func TestNativeTmuxHooksRegisterDeduplicateDetachAndReattach(t *testing.T) {
 	}
 	native("-f", "/dev/null", "new-session", "-d", "-s", "main", "sleep 60")
 	defer exec.Command("tmux", "-S", socket, "kill-server").Run()
-	shell := exec.Command("python3", "-c", "import pty,sys; pty.spawn(sys.argv[1:])", "bash", "--noprofile", "--norc")
+	shell := exec.Command("python3", "-c", ptySpawn, "bash", "--noprofile", "--norc")
 	shell.Env = append(os.Environ(), "TERM=xterm-256color", "HOME="+home, "IBUDO_REMOTE_TOOL_CHANNEL="+derived)
 	input, _ := shell.StdinPipe()
 	if err := shell.Start(); err != nil {
@@ -216,7 +216,7 @@ func TestNativeTmuxHooksRegisterDeduplicateDetachAndReattach(t *testing.T) {
 		}
 	}
 	t.Setenv("PATH", originalPath)
-	second := exec.Command("python3", "-c", "import pty,sys; pty.spawn(sys.argv[1:])", "bash", "--noprofile", "--norc")
+	second := exec.Command("python3", "-c", ptySpawn, "bash", "--noprofile", "--norc")
 	second.Env = append(os.Environ(), "HOME="+home, "TERM=xterm-256color", "TMUX=", "TMUX_PANE=", "IBUDO_REMOTE_TOOL_CHANNEL="+derived)
 	secondInput, _ := second.StdinPipe()
 	if err := second.Start(); err != nil {

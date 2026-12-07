@@ -9,6 +9,16 @@ import (
 	"testing"
 )
 
+// ptySpawn runs its arguments on a pseudo-terminal. Ending the copy loop at end-of-file keeps
+// Xcode's Python 3.9, the stock python3 on macOS, from blocking forever in select([]).
+const ptySpawn = `import os, pty, sys
+def read(fd):
+    data = os.read(fd, 1024)
+    if not data:
+        raise OSError
+    return data
+pty.spawn(sys.argv[1:], read)`
+
 func TestBashHookMarksPromptAndCommandWhilePreservingUserHooks(t *testing.T) {
 	t.Parallel()
 	requirePromptMarkBash(t)
@@ -125,7 +135,7 @@ func TestBashHookKeepsBashPreexecFiringForTheNextCommand(t *testing.T) {
 			if err := os.WriteFile(rcfile, []byte(rc), 0600); err != nil {
 				t.Fatal(err)
 			}
-			command := exec.Command("python3", "-c", "import pty,sys; pty.spawn(sys.argv[1:])", "bash", "--noprofile", "--rcfile", rcfile, "-i")
+			command := exec.Command("python3", "-c", ptySpawn, "bash", "--noprofile", "--rcfile", rcfile, "-i")
 			command.Env = []string{"HOME=" + directory, "PATH=" + os.Getenv("PATH"), "TERM=dumb"}
 			command.Stdin = strings.NewReader(input)
 			output, err := command.CombinedOutput()
@@ -234,7 +244,7 @@ func runZshPromptSession(t *testing.T, rcBefore, rcAfter, input string) string {
 	if err := os.WriteFile(filepath.Join(directory, ".zshrc"), []byte(rc), 0600); err != nil {
 		t.Fatal(err)
 	}
-	command := exec.Command("python3", "-c", "import pty,sys; pty.spawn(sys.argv[1:])", "zsh", "--no-globalrcs", "-i")
+	command := exec.Command("python3", "-c", ptySpawn, "zsh", "--no-globalrcs", "-i")
 	command.Env = []string{"HOME=" + directory, "ZDOTDIR=" + directory, "PATH=" + os.Getenv("PATH"), "TERM=dumb"}
 	command.Stdin = strings.NewReader(input)
 	output, err := command.CombinedOutput()
