@@ -14,6 +14,7 @@ import (
 
 	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/sshprofile"
+	"ibudo-terminal-server/internal/storage"
 )
 
 type sshImportSelection struct {
@@ -122,7 +123,7 @@ func (h *hostServices) executeSSHImport(ctx context.Context, method string, payl
 		}
 		h.recordOwnerEvent(event)
 	}()
-	err = h.storage.withDatabase(ctx, func(db *sql.DB) error {
+	err = h.storage.WithDatabase(ctx, func(db *sql.DB) error {
 		var err error
 		result.Profiles, err = commitSSHImport(ctx, db, selected)
 		if err == nil && len(result.Profiles) > 0 {
@@ -133,8 +134,8 @@ func (h *hostServices) executeSSHImport(ctx context.Context, method string, payl
 	switch {
 	case err == nil:
 		return result, ""
-	case storageFailureCode(err) != "":
-		return nil, storageFailureCode(err)
+	case storage.FailureCode(err) != "":
+		return nil, storage.FailureCode(err)
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return nil, "cancelled"
 	default:

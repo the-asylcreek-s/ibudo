@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/storage"
 )
 
 // TestSessionStreamExportFixtures writes one real line of each frame the session
@@ -32,7 +34,14 @@ func TestSessionStreamExportFixtures(t *testing.T) {
 
 	s := streamServer(t)
 	h := s.host
-	h.storage.generation = "8978E691-0B91-4881-BD98-6990FC2217CB"
+	// Pin the generation so the exported lineage is stable: write it, then reopen.
+	if err := h.storage.WithDatabase(context.Background(), func(db *sql.DB) error {
+		_, err := db.Exec("UPDATE host_storage_metadata SET generation = ?", "8978E691-0B91-4881-BD98-6990FC2217CB")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h.storage.PublishStartup(storage.Open(h.storage.Path()))
 	rows := batchTestSnapshot()
 	rows.PaneTabs[0].Payload = `{"title":"a/b"}`
 	seedSession(t, h, rows)

@@ -1260,7 +1260,7 @@ func main() {
 	if err := s.loadLedger(); err != nil {
 		log.Fatal(err)
 	}
-	if s.host.storage.startupFailure() == nil {
+	if s.host.storage.StartupFailure() == nil {
 		if err := s.host.drainSessionResetAtStartup(context.Background()); err != nil {
 			log.Printf("session reset startup cleanup: %v", err)
 		}

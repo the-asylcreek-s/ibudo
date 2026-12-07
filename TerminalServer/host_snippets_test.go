@@ -74,7 +74,7 @@ func TestSnippetsIdentityValidationAndExactBody(t *testing.T) {
 }
 func TestSnippetsDatesOrderingAndLastWriterWins(t *testing.T) {
 	h := snippetFixture(t)
-	err := h.storage.withDatabase(context.Background(), func(db *sql.DB) error {
+	err := h.storage.WithDatabase(context.Background(), func(db *sql.DB) error {
 		for _, row := range [][3]string{{"c", "Alpha", "2026-11-12T01:00:00Z"}, {"b", "alpha", "2026-11-12T01:00:00.000Z"}, {"a", "Zulu", "2026-11-12T01:00:00.001Z"}} {
 			if _, err := db.Exec("INSERT INTO snippets VALUES(?,?,?,'2020-01-01T00:00:00Z',?)", row[0], row[1], "body", row[2]); err != nil {
 				return err
@@ -131,7 +131,7 @@ func TestSnippetsRollbackBeforeInvalidation(t *testing.T) {
 		t.Fatal(reply, revision, code)
 	}
 	// A trigger rejects the write before the result is spooled or revision advances.
-	if err := h.storage.withDatabase(context.Background(), func(db *sql.DB) error {
+	if err := h.storage.WithDatabase(context.Background(), func(db *sql.DB) error {
 		_, err := db.Exec("CREATE TRIGGER reject_insert BEFORE INSERT ON snippets BEGIN SELECT RAISE(ABORT,'fixture'); END")
 		return err
 	}); err != nil {

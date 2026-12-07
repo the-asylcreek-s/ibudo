@@ -240,7 +240,7 @@ func TestSessionConcurrentResetsPublishOnlyOneChange(t *testing.T) {
 		t.Fatal("same-content commit reused token")
 	}
 	for _, table := range []string{"session_reset_terminals", "unrelated"} {
-		err := h.storage.withDatabase(ctx, func(db *sql.DB) error {
+		err := h.storage.WithDatabase(ctx, func(db *sql.DB) error {
 			var id string
 			if err := db.QueryRow("SELECT id FROM " + table).Scan(&id); err != nil {
 				return err
@@ -293,7 +293,7 @@ func TestSessionRevisionExpiresWithEpochAndDatabaseGeneration(t *testing.T) {
 	h := sessionFixture(t)
 	const lineageRead = `{"includeLineage":true}`
 	initial := sessionReadPayload(t, h, lineageRead)
-	if initial.Lineage == nil || initial.Lineage.DatabaseGeneration != h.storage.generation || initial.Lineage.ResetCounter != 0 {
+	if initial.Lineage == nil || initial.Lineage.DatabaseGeneration != h.storage.Generation() || initial.Lineage.ResetCounter != 0 {
 		t.Fatal(initial.Lineage)
 	}
 	restarted := &hostServices{identity: hostapi.Identity{ServerID: h.identity.ServerID, Epoch: "restarted"}, storage: h.storage, changed: make(chan struct{})}
@@ -302,7 +302,7 @@ func TestSessionRevisionExpiresWithEpochAndDatabaseGeneration(t *testing.T) {
 	}
 	// Replace storage with a fresh database with the same empty rows.
 	h.storage = sessionFixture(t).storage
-	if read := sessionReadPayload(t, h, lineageRead); read.Lineage == nil || read.Lineage.DatabaseGeneration != h.storage.generation {
+	if read := sessionReadPayload(t, h, lineageRead); read.Lineage == nil || read.Lineage.DatabaseGeneration != h.storage.Generation() {
 		t.Fatal(read.Lineage)
 	}
 	if _, _, code := resetSession(t, h, initial.SessionRevision); code != "session_conflict" {

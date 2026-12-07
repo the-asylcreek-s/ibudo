@@ -7,17 +7,19 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"ibudo-terminal-server/internal/storage"
 )
 
 func TestOwnerActivityRecoversAfterSQLiteWriterTimeout(t *testing.T) {
 	h := ownerActivityHost(t)
-	h.storage.busyTimeout = 300 * time.Millisecond
+	h.storage.BusyTimeout = 300 * time.Millisecond
 	h.activity.retryBaseDelay = 10 * time.Millisecond
 	c := &sshConnection{snapshot: &sshConnectionSnapshot{State: sshAccepted, Resource: sshConnectionResource{ConnectionID: "connection", Generation: "generation", OperationID: "workflow"}}}
 	s := &server{host: h}
 	s.recordSSHConnectionOwnerEvent(c)
 	var app *sql.DB
-	if err := h.storage.withDatabase(context.Background(), func(db *sql.DB) error {
+	if err := h.storage.WithDatabase(context.Background(), func(db *sql.DB) error {
 		var path string
 		var sequence int
 		var name string
@@ -81,7 +83,7 @@ func TestActivityRetryBurstExhaustsAndNextWriteRecovers(t *testing.T) {
 	if err := os.Rename(path, path+".offline"); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.write(context.Background(), activityEvent("retained", "succeeded")); !errors.Is(err, errStorageUnavailable) {
+	if err := a.write(context.Background(), activityEvent("retained", "succeeded")); !errors.Is(err, storage.ErrUnavailable) {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(25 * time.Second)
@@ -119,20 +121,21 @@ func TestActivityConflictingPendingRowDoesNotStrandOtherEvidence(t *testing.T) {
 	if err := a.write(ctx, activityEvent("foreign", "succeeded")); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.storage.withDatabase(ctx, func(db *sql.DB) error {
+	if err := a.storage.WithDatabase(ctx, func(db *sql.DB) error {
 		_, err := db.Exec(`UPDATE activity_events SET metadata='{}' WHERE id='foreign'`)
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
-	storage := a.storage
-	a.storage = &hostStorage{startupError: errStorageUnavailable}
+	store := a.storage
+	a.storage = &storage.Store{}
+	a.storage.SetStartupError(storage.ErrUnavailable)
 	for _, event := range []hostActivityEvent{activityEvent("foreign", "succeeded"), activityEvent("other", "succeeded")} {
-		if err := a.write(ctx, event); !errors.Is(err, errStorageUnavailable) {
+		if err := a.write(ctx, event); !errors.Is(err, storage.ErrUnavailable) {
 			t.Fatal(err)
 		}
 	}
-	a.storage = storage
+	a.storage = store
 	if err := a.storageReady(ctx); err != nil {
 		t.Fatal(err)
 	}

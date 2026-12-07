@@ -17,6 +17,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/storage"
 )
 
 const (
@@ -295,7 +296,7 @@ func (h *hostServices) composerTabMembership(ctx context.Context, tabID string) 
 	if tabID == "" {
 		return "invalid_request"
 	}
-	err := h.storage.withDatabase(ctx, func(db *sql.DB) error {
+	err := h.storage.WithDatabase(ctx, func(db *sql.DB) error {
 		var exists int
 		return db.QueryRowContext(ctx, "SELECT 1 FROM session_workspace_tabs WHERE id = ?", tabID).Scan(&exists)
 	})
@@ -306,8 +307,8 @@ func (h *hostServices) composerTabMembership(ctx context.Context, tabID string) 
 		return "tab_not_found"
 	case ctx.Err() != nil:
 		return "cancelled"
-	case storageFailureCode(err) != "":
-		return storageFailureCode(err)
+	case storage.FailureCode(err) != "":
+		return storage.FailureCode(err)
 	default:
 		return "storage_unavailable"
 	}

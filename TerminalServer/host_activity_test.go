@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/storage"
 )
 
 func activityFixture(t *testing.T) (*hostActivity, string) {
@@ -40,7 +41,7 @@ func TestActivityOwnerWriteUpdatesOnceAndProtectsForeignRows(t *testing.T) {
 	}
 	page := activityRead(t, a, "activity.history", `{"limit":10}`).(hostActivityPage)
 	started := page.Events[0]
-	if err := a.storage.withDatabase(ctx, func(db *sql.DB) error {
+	if err := a.storage.WithDatabase(ctx, func(db *sql.DB) error {
 		_, err := db.Exec(`UPDATE activity_events SET attention_state='unread' WHERE id='operation'`)
 		return err
 	}); err != nil {
@@ -69,7 +70,7 @@ func TestActivityOwnerWriteUpdatesOnceAndProtectsForeignRows(t *testing.T) {
 	if !errors.Is(a.write(ctx, event), errActivityConflict) {
 		t.Fatal("conflicting identity accepted")
 	}
-	if err := a.storage.withDatabase(ctx, func(db *sql.DB) error {
+	if err := a.storage.WithDatabase(ctx, func(db *sql.DB) error {
 		_, err := db.Exec(`UPDATE activity_events SET metadata='{}' WHERE id='operation'`)
 		return err
 	}); err != nil {
@@ -131,7 +132,7 @@ func TestActivityHistoryFiltersOrderAndExternalUpdates(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := a.storage.withDatabase(ctx, func(db *sql.DB) error {
+	if err := a.storage.WithDatabase(ctx, func(db *sql.DB) error {
 		_, err := db.Exec(`UPDATE activity_events SET action_id='action',pane_id='pane',repo_path='/repo',host_alias='host',severity='warning',status='failed',metadata='malformed' WHERE id='b'`)
 		return err
 	}); err != nil {
@@ -154,7 +155,7 @@ func TestActivityHistoryFiltersOrderAndExternalUpdates(t *testing.T) {
 	if page.Events[0].ID != "b" || !page.HasMore {
 		t.Fatal(page)
 	}
-	if err := a.storage.withDatabase(ctx, func(db *sql.DB) error { _, err := db.Exec(`DELETE FROM activity_events WHERE id='c'`); return err }); err != nil {
+	if err := a.storage.WithDatabase(ctx, func(db *sql.DB) error { _, err := db.Exec(`DELETE FROM activity_events WHERE id='c'`); return err }); err != nil {
 		t.Fatal(err)
 	}
 	page = activityRead(t, a, "activity.history", `{"limit":1}`).(hostActivityPage)
@@ -175,7 +176,7 @@ func TestActivityHistoryFiltersOrderAndExternalUpdates(t *testing.T) {
 func TestActivityByteBoundAndRetention(t *testing.T) {
 	a, _ := activityFixture(t)
 	ctx := context.Background()
-	if err := a.storage.withDatabase(ctx, func(db *sql.DB) error {
+	if err := a.storage.WithDatabase(ctx, func(db *sql.DB) error {
 		tx, err := db.Begin()
 		if err != nil {
 			return err
@@ -198,7 +199,7 @@ func TestActivityByteBoundAndRetention(t *testing.T) {
 	if err := a.write(ctx, activityEvent("latest", "succeeded")); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.storage.withDatabase(ctx, func(db *sql.DB) error {
+	if err := a.storage.WithDatabase(ctx, func(db *sql.DB) error {
 		var count int
 		err := db.QueryRow(`SELECT COUNT(*) FROM activity_events`).Scan(&count)
 		if count != 10000 {
@@ -208,7 +209,7 @@ func TestActivityByteBoundAndRetention(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.storage.withDatabase(ctx, func(db *sql.DB) error {
+	if err := a.storage.WithDatabase(ctx, func(db *sql.DB) error {
 		_, err := db.Exec(`UPDATE activity_events SET summary=?`, strings.Repeat("x", 40000))
 		return err
 	}); err != nil {
@@ -219,7 +220,7 @@ func TestActivityByteBoundAndRetention(t *testing.T) {
 	if len(data) > hostActivityPageBytes || !page.HasMore || len(page.Events) == 0 {
 		t.Fatal(len(data), len(page.Events), page.HasMore)
 	}
-	if err := a.storage.withDatabase(ctx, func(db *sql.DB) error {
+	if err := a.storage.WithDatabase(ctx, func(db *sql.DB) error {
 		_, err := db.Exec(`UPDATE activity_events SET summary=? WHERE id='latest'`, strings.Repeat("x", hostapi.PayloadLimit))
 		return err
 	}); err != nil {
@@ -233,11 +234,12 @@ func TestActivityByteBoundAndRetention(t *testing.T) {
 func TestActivityPendingBootstrapAndBoundedFailureHealth(t *testing.T) {
 	a, _ := activityFixture(t)
 	ctx := context.Background()
-	storage := a.storage
-	a.storage = &hostStorage{startupError: errStorageUnavailable}
+	store := a.storage
+	a.storage = &storage.Store{}
+	a.storage.SetStartupError(storage.ErrUnavailable)
 	for i := 0; i < hostActivityPendingLimit+2; i++ {
 		event := activityEvent("event/"+time.Unix(int64(i), 0).UTC().Format("150405"), "started")
-		if !errors.Is(a.write(ctx, event), errStorageUnavailable) {
+		if !errors.Is(a.write(ctx, event), storage.ErrUnavailable) {
 			t.Fatal("missing binding accepted")
 		}
 	}
@@ -245,7 +247,7 @@ func TestActivityPendingBootstrapAndBoundedFailureHealth(t *testing.T) {
 	if health.Pending != hostActivityPendingLimit || health.Dropped != 2 || health.LastCode != "storage_unavailable" {
 		t.Fatal(health)
 	}
-	a.storage = storage
+	a.storage = store
 	if err := a.storageReady(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -260,24 +262,25 @@ func TestActivityPendingBootstrapAndBoundedFailureHealth(t *testing.T) {
 
 func TestActivityBootstrapCompletionRetriesPreserveOneOutcome(t *testing.T) {
 	a, _ := activityFixture(t)
-	storage := a.storage
-	a.storage = &hostStorage{startupError: errStorageUnavailable}
+	store := a.storage
+	a.storage = &storage.Store{}
+	a.storage.SetStartupError(storage.ErrUnavailable)
 	ctx := context.Background()
 	started := activityEvent("operation", "started")
 	started.OccurredAt = time.Now().Add(-time.Minute)
-	if !errors.Is(a.write(ctx, started), errStorageUnavailable) {
+	if !errors.Is(a.write(ctx, started), storage.ErrUnavailable) {
 		t.Fatal("expected pending start")
 	}
 	final := activityEvent("operation", "succeeded")
 	for _, event := range []hostActivityEvent{final, final, started} {
-		if !errors.Is(a.write(ctx, event), errStorageUnavailable) {
+		if !errors.Is(a.write(ctx, event), storage.ErrUnavailable) {
 			t.Fatal("expected pending retry")
 		}
 	}
 	if health := a.health(); health.Pending != 1 || health.Failures != 4 {
 		t.Fatal(health)
 	}
-	a.storage = storage
+	a.storage = store
 	if err := a.storageReady(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -289,16 +292,17 @@ func TestActivityBootstrapCompletionRetriesPreserveOneOutcome(t *testing.T) {
 
 func TestActivityBoundCompletionFlushesPendingStartBeforeStorageReady(t *testing.T) {
 	a, _ := activityFixture(t)
-	storage := a.storage
-	a.storage = &hostStorage{startupError: errStorageUnavailable}
+	store := a.storage
+	a.storage = &storage.Store{}
+	a.storage.SetStartupError(storage.ErrUnavailable)
 	ctx := context.Background()
 	started := activityEvent("operation", "started")
 	started.OccurredAt = time.Now().Add(-time.Minute)
-	if !errors.Is(a.write(ctx, started), errStorageUnavailable) {
+	if !errors.Is(a.write(ctx, started), storage.ErrUnavailable) {
 		t.Fatal("expected pending start")
 	}
 	// Binding is visible before its storageReady callback acquires the writer.
-	a.storage = storage
+	a.storage = store
 	final := activityEvent("operation", "succeeded")
 	if err := a.write(ctx, final); err != nil {
 		t.Fatal(err)
@@ -328,7 +332,7 @@ func TestActivityReconciliationLeavesIncompleteOrInconsistentAttributionUntouche
 		if err := a.write(ctx, activityEvent(id, "started")); err != nil {
 			t.Fatal(err)
 		}
-		if err := a.storage.withDatabase(ctx, func(db *sql.DB) error {
+		if err := a.storage.WithDatabase(ctx, func(db *sql.DB) error {
 			_, err := db.Exec(`UPDATE activity_events SET metadata=? WHERE id=?`, metadata, id)
 			return err
 		}); err != nil {

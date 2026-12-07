@@ -11,6 +11,7 @@ import (
 	"maps"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/storage"
 )
 
 type sessionRow struct {
@@ -237,7 +238,7 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 		h.releaseRemovedTerminals(released, nil)
 	}()
 	if err := h.reconcilePendingSSHLedger(ctx); err != nil {
-		if code := storageFailureCode(err); code != "" {
+		if code := storage.FailureCode(err); code != "" {
 			return 0, code
 		}
 		return 0, "storage_unavailable"
@@ -251,8 +252,8 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 	}
 	var removedSSH []managedTerminalReference
 	var staged sessionStagedReset
-	err := h.storage.withDatabase(ctx, func(db *sql.DB) error {
-		generation := h.storage.generation
+	err := h.storage.WithDatabase(ctx, func(db *sql.DB) error {
+		generation := h.storage.Generation()
 		if h.owner != nil && reset != nil {
 			// Terminal creation can write activity to this database. Take the
 			// creation lock before SQLite's write lock and hold it through fencing.
@@ -332,8 +333,8 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 		return revision, ""
 	case errors.Is(err, errSessionConflict):
 		return revision, "session_conflict"
-	case storageFailureCode(err) != "":
-		return revision, storageFailureCode(err)
+	case storage.FailureCode(err) != "":
+		return revision, storage.FailureCode(err)
 	default:
 		return revision, "storage_unavailable"
 	}

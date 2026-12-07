@@ -15,6 +15,7 @@ import (
 
 	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/ports"
+	"ibudo-terminal-server/internal/storage"
 )
 
 var changesWaitTimeout = 25 * time.Second
@@ -27,7 +28,7 @@ type hostServices struct {
 	identity           hostapi.Identity
 	git                *hostGit
 	githubRunners      sync.Map
-	storage            *hostStorage
+	storage            *storage.Store
 	storageRetry       sync.Mutex
 	sshExchanges       *sshExchanges
 	snippets           *hostExchanges
@@ -56,16 +57,16 @@ func newHostServices(dir, epoch string, macStorage ...bool) (*hostServices, erro
 	if err != nil {
 		return nil, err
 	}
-	h := &hostServices{identity: hostapi.Identity{ServerID: id, Epoch: epoch}, changed: make(chan struct{}), sshRowWake: make(chan struct{}, 1), git: newHostGit(), sshExchanges: newSSHExchanges(), snippets: newHostExchanges(), sessions: newHostExchanges(), storage: newHostStorage(dir, len(macStorage) > 0 && macStorage[0])}
+	h := &hostServices{identity: hostapi.Identity{ServerID: id, Epoch: epoch}, changed: make(chan struct{}), sshRowWake: make(chan struct{}, 1), git: newHostGit(), sshExchanges: newSSHExchanges(), snippets: newHostExchanges(), sessions: newHostExchanges(), storage: storage.New(dir, len(macStorage) > 0 && macStorage[0])}
 	h.deviceKind = hostDeviceKind()
 	h.terminalPolicyPath = filepath.Join(dir, "terminal-policy.json")
 	h.activity = newHostActivity(h.storage, h.identity)
 	h.activity.notificationCommitted = func() { h.invalidate(hostapi.DomainActivity) }
 	h.trace = newHostTrace(dir, h.identity)
 	h.git.recordOwnerEvent = h.recordOwnerEvent
-	if h.storage.startupError == nil {
+	if h.storage.StartupFailure() == nil {
 		if err := h.activity.storageReady(context.Background()); err != nil {
-			h.storage.startupError = errStorageUnavailable
+			h.storage.SetStartupError(storage.ErrUnavailable)
 		}
 	}
 	h.recoverGitHubMutationsAtStartup()
@@ -139,11 +140,11 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 			h.trace.serviceFailure(req, code, time.Since(started))
 		}
 		switch code {
-		case string(errStorageBusy):
+		case string(storage.ErrBusy):
 			message = "Another process is using workspace storage. Retry when it is available."
-		case string(errStorageSchemaTooOld):
+		case string(storage.ErrSchemaTooOld):
 			message = "Open the previous version of Ibudo once to upgrade this database."
-		case string(errStorageSchemaTooNew):
+		case string(storage.ErrSchemaTooNew):
 			message = "This database is from a newer version of Ibudo. Update Ibudo to open it."
 		}
 		response.Error = &hostapi.Error{Code: code, Message: message}

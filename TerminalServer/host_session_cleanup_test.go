@@ -222,7 +222,7 @@ func TestSSHCommittedRemovalFencesPendingLaunchDuringCleanup(t *testing.T) {
 	defer cancel()
 	for {
 		var count int
-		err := s.host.storage.withDatabase(ctx, func(db *sql.DB) error {
+		err := s.host.storage.WithDatabase(ctx, func(db *sql.DB) error {
 			return db.QueryRowContext(ctx, "SELECT COUNT(*) FROM session_pane_tabs WHERE id = 'pending'").Scan(&count)
 		})
 		if err != nil {
@@ -266,7 +266,7 @@ func TestSlowSSHTeardownDoesNotHoldTheSessionLock(t *testing.T) {
 	defer cancel()
 	for {
 		var count int
-		err := s.host.storage.withDatabase(ctx, func(db *sql.DB) error {
+		err := s.host.storage.WithDatabase(ctx, func(db *sql.DB) error {
 			return db.QueryRowContext(ctx, "SELECT COUNT(*) FROM session_pane_tabs WHERE id = 'ssh-pane'").Scan(&count)
 		})
 		if err != nil {

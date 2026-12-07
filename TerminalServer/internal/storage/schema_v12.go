@@ -1,4 +1,4 @@
-package main
+package storage
 
 // The SQLite DDL emitted by the Swift v12 migration chain.
 const hostSchemaV12 = `

@@ -152,7 +152,7 @@ func TestSSHCredentialPendingRepairAfterKeychainDeletion(t *testing.T) {
 	}
 	prepare()
 	// Stop after the Keychain step and before acknowledging completion.
-	restarted, err := newHostServices(filepath.Dir(h.storage.databasePath), "restarted")
+	restarted, err := newHostServices(filepath.Dir(h.storage.Path()), "restarted")
 	if err != nil {
 		t.Fatal(err)
 	}

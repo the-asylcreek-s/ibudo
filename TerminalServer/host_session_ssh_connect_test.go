@@ -95,7 +95,7 @@ func TestSSHConnectProfileCreatesRowAndConnection(t *testing.T) {
 		t.Fatalf("connection = %+v, resource = %+v", connection, resource)
 	}
 	var attempt sql.NullFloat64
-	if err := h.storage.withDatabase(context.Background(), func(db *sql.DB) error {
+	if err := h.storage.WithDatabase(context.Background(), func(db *sql.DB) error {
 		return db.QueryRow("SELECT last_launch_attempt_at FROM ssh_profiles WHERE id = ?", profile.ID).Scan(&attempt)
 	}); err != nil || !attempt.Valid {
 		t.Fatalf("last_launch_attempt_at = %v, %v", attempt, err)

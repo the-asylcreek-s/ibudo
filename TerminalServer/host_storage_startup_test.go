@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/storage"
 )
 
 func TestFreshServerStartsHostStorageWithoutGUI(t *testing.T) {
@@ -36,43 +37,6 @@ func TestFreshServerStartsHostStorageWithoutGUI(t *testing.T) {
 		if response.Error != nil {
 			t.Errorf("%s: %+v", method, response.Error)
 		}
-	}
-}
-
-func TestHostStorageFreshCreateAdoptsDatabaseThatAppearedBeforePublish(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "server.sqlite")
-	existing := newHostStorage(t.TempDir(), false)
-	ctx := context.Background()
-	if err := existing.withDatabase(ctx, func(db *sql.DB) error {
-		_, err := db.Exec("INSERT INTO snippets VALUES ('existing','Kept','content','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')")
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	storage := &hostStorage{
-		databasePath: path,
-		beforeCreatePublish: func() error {
-			return os.Link(existing.databasePath, path)
-		},
-	}
-	if err := storage.start(); err != nil {
-		t.Fatal(err)
-	}
-	if storage.generation != existing.generation {
-		t.Errorf("generation = %q, want existing %q", storage.generation, existing.generation)
-	}
-	if err := storage.withDatabase(ctx, func(db *sql.DB) error {
-		var title string
-		if err := db.QueryRow("SELECT title FROM snippets WHERE id='existing'").Scan(&title); err != nil {
-			return err
-		}
-		if title != "Kept" {
-			t.Errorf("existing snippet title = %q", title)
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
 	}
 }
 
@@ -98,11 +62,11 @@ func TestHostStorageAdoptsNativeV12WithWALBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if h.storage.generation != generation {
-		t.Errorf("adoption generation = %q, want %q", h.storage.generation, generation)
+	if h.storage.Generation() != generation {
+		t.Errorf("adoption generation = %q, want %q", h.storage.Generation(), generation)
 	}
-	if err := h.storage.withDatabase(ctx, func(db *sql.DB) error {
-		checkAdoptedRows(t, db, hostStorageSchemaVersion)
+	if err := h.storage.WithDatabase(ctx, func(db *sql.DB) error {
+		checkAdoptedRows(t, db, storage.SchemaVersion)
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -210,7 +174,7 @@ func TestHostStorageRecoversCorruptDatabaseAtOpen(t *testing.T) {
 			t.Fatalf("pre-recovery revision was not fenced: %s", code)
 		}
 	}
-	if err := h.storage.withDatabase(context.Background(), func(db *sql.DB) error {
+	if err := h.storage.WithDatabase(context.Background(), func(db *sql.DB) error {
 		var n int
 		err := db.QueryRow("SELECT COUNT(*) FROM storage_recovery_events").Scan(&n)
 		if n != 1 {
@@ -261,12 +225,12 @@ func TestHostStorageFreshSchemaMatchesNativeV12(t *testing.T) {
 	_, nativePath := copyV12ForStartup(t)
 	// Existing installs reach the current schema by adopting native v12 and
 	// running the later host migrations, so a fresh database must match that.
-	adopted := openHostStorage(nativePath)
-	if err := adopted.startupFailure(); err != nil {
+	adopted := storage.Open(nativePath)
+	if err := adopted.StartupFailure(); err != nil {
 		t.Fatal(err)
 	}
 	var want [][4]string
-	if err := adopted.withDatabase(context.Background(), func(db *sql.DB) error {
+	if err := adopted.WithDatabase(context.Background(), func(db *sql.DB) error {
 		want = schemaDefinitions(t, db)
 		return nil
 	}); err != nil {
@@ -277,7 +241,7 @@ func TestHostStorageFreshSchemaMatchesNativeV12(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := h.storage.withDatabase(context.Background(), func(db *sql.DB) error {
+	if err := h.storage.WithDatabase(context.Background(), func(db *sql.DB) error {
 		got := schemaDefinitions(t, db)
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("fresh schema differs from adopted Swift v12: got %v, want %v", got, want)
@@ -327,8 +291,8 @@ func TestHostStorageRefusesNewerLedgerInWALWithoutCheckpointing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h.storage.startupError != errStorageSchemaTooNew {
-		t.Errorf("WAL schema refusal = %v", h.storage.startupError)
+	if h.storage.StartupFailure() != storage.ErrSchemaTooNew {
+		t.Errorf("WAL schema refusal = %v", h.storage.StartupFailure())
 	}
 	for suffix, snapshot := range before {
 		if !bytes.Equal(snapshot, readStartupFile(t, path+suffix)) {
@@ -350,8 +314,8 @@ func TestHostStorageRefusesReadOnlyDatabaseWithoutUpgrading(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h.storage.startupError != errStorageUnavailable {
-		t.Errorf("startup with read-only storage = %v", h.storage.startupError)
+	if h.storage.StartupFailure() != storage.ErrUnavailable {
+		t.Errorf("startup with read-only storage = %v", h.storage.StartupFailure())
 	}
 	if !bytes.Equal(before, readStartupFile(t, path)) {
 		t.Error("refusal modified the database")

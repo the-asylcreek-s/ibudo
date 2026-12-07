@@ -1,4 +1,4 @@
-package main
+package storage
 
 import (
 	"context"
@@ -19,38 +19,54 @@ import (
 	"ibudo-terminal-server/internal/hostapi"
 )
 
-const hostStorageSchemaVersion = 15
+const SchemaVersion = 15
 const hostDatabaseFileName = "server.sqlite"
 
-type storageFailure string
+type Failure string
 
-func (f storageFailure) Error() string { return string(f) }
+func (f Failure) Error() string { return string(f) }
 
 const (
-	errStorageUnavailable      storageFailure = "storage_unavailable"
-	errStorageBusy             storageFailure = "storage_busy"
-	errStorageSchemaTooOld     storageFailure = "storage_schema_too_old"
-	errStorageSchemaTooNew     storageFailure = "storage_schema_too_new"
-	errStorageInvalidLedger    storageFailure = "storage_invalid_ledger"
-	errStorageFilenameConflict storageFailure = "storage_filename_conflict"
+	ErrUnavailable             Failure = "storage_unavailable"
+	ErrBusy                    Failure = "storage_busy"
+	ErrSchemaTooOld            Failure = "storage_schema_too_old"
+	ErrSchemaTooNew            Failure = "storage_schema_too_new"
+	errStorageInvalidLedger    Failure = "storage_invalid_ledger"
+	errStorageFilenameConflict Failure = "storage_filename_conflict"
 )
 
-func storageFailureCode(err error) string {
-	var failure storageFailure
+func FailureCode(err error) string {
+	var failure Failure
 	if errors.As(err, &failure) {
 		return string(failure)
 	}
 	return ""
 }
 
-type hostStorage struct {
+// ErrorCode maps a storage error to its wire code.
+func ErrorCode(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case FailureCode(err) != "":
+		return FailureCode(err)
+	case errors.Is(err, context.Canceled):
+		return "cancelled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	default:
+		return "storage_unavailable"
+	}
+}
+
+type Store struct {
 	readinessMu         sync.RWMutex
 	databasePath        string
 	generation          string
 	recovered           bool
 	startupError        error
 	beforeCreatePublish func() error
-	busyTimeout         time.Duration
+	BusyTimeout         time.Duration
 }
 
 func hostDatabasePath(stateDir string, macStorage bool) string {
@@ -60,25 +76,25 @@ func hostDatabasePath(stateDir string, macStorage bool) string {
 	return filepath.Join(stateDir, hostDatabaseFileName)
 }
 
-func newHostStorage(dir string, macStorage bool) *hostStorage {
-	return openHostStorage(hostDatabasePath(dir, macStorage))
+func New(dir string, macStorage bool) *Store {
+	return Open(hostDatabasePath(dir, macStorage))
 }
 
-func openHostStorage(path string) *hostStorage {
-	s := &hostStorage{databasePath: path}
+func Open(path string) *Store {
+	s := &Store{databasePath: path}
 	if err := s.start(); err != nil {
 		log.Printf("host storage startup: %v", err)
-		s.startupError = errStorageUnavailable
-		if storageFailureCode(err) != "" {
+		s.startupError = ErrUnavailable
+		if FailureCode(err) != "" {
 			s.startupError = err
 		}
 	}
 	return s
 }
 
-func (s *hostStorage) startupFailure() error {
+func (s *Store) StartupFailure() error {
 	if s == nil {
-		return errStorageUnavailable
+		return ErrUnavailable
 	}
 	s.readinessMu.RLock()
 	defer s.readinessMu.RUnlock()
@@ -87,7 +103,7 @@ func (s *hostStorage) startupFailure() error {
 
 // The retry publishes once preparation is over. Path and generation stay
 // immutable after storage is ready, so ordinary requests only need the gate.
-func (s *hostStorage) publishStartup(opened *hostStorage) {
+func (s *Store) PublishStartup(opened *Store) {
 	s.readinessMu.Lock()
 	defer s.readinessMu.Unlock()
 	s.databasePath = opened.databasePath
@@ -96,28 +112,39 @@ func (s *hostStorage) publishStartup(opened *hostStorage) {
 	s.startupError = opened.startupError
 }
 
-func (s *hostStorage) withDatabase(ctx context.Context, operation func(*sql.DB) error) error {
-	if err := s.startupFailure(); err != nil {
+func (s *Store) SetStartupError(err error) {
+	s.readinessMu.Lock()
+	s.startupError = err
+	s.readinessMu.Unlock()
+}
+
+// Path, Generation and Recovered are unguarded, as their existing readers are.
+func (s *Store) Path() string       { return s.databasePath }
+func (s *Store) Generation() string { return s.generation }
+func (s *Store) Recovered() bool    { return s.recovered }
+
+func (s *Store) WithDatabase(ctx context.Context, operation func(*sql.DB) error) error {
+	if err := s.StartupFailure(); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	db, err := openHostDatabaseWithBusyTimeout(s.databasePath, "rw", s.busyTimeout)
+	db, err := openHostDatabaseWithBusyTimeout(s.databasePath, "rw", s.BusyTimeout)
 	if err != nil {
-		return errStorageUnavailable
+		return ErrUnavailable
 	}
 	defer db.Close()
 	if err = db.PingContext(ctx); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return errStorageUnavailable
+		return ErrUnavailable
 	}
 	return operation(db)
 }
 
-func openHostDatabase(path, mode string) (*sql.DB, error) {
+func OpenDatabase(path, mode string) (*sql.DB, error) {
 	return openHostDatabaseWithBusyTimeout(path, mode, 0)
 }
 
@@ -149,7 +176,7 @@ func openHostDatabaseWithBusyTimeout(path, mode string, busyTimeout time.Duratio
 	return db, err
 }
 
-func (s *hostStorage) start() error {
+func (s *Store) start() error {
 	if filepath.Base(s.databasePath) == hostDatabaseFileName {
 		if err := adoptLegacyHostDatabase(s.databasePath); err != nil {
 			return err
@@ -166,7 +193,7 @@ func (s *hostStorage) start() error {
 		return err
 	}
 	if !info.Mode().IsRegular() {
-		return errStorageUnavailable
+		return ErrUnavailable
 	}
 	path, err := filepath.EvalSymlinks(s.databasePath)
 	if err != nil {
@@ -183,14 +210,14 @@ func (s *hostStorage) start() error {
 		return err
 	}
 	err = s.probe(info)
-	if sqliteBusy(err) {
-		return errStorageBusy
+	if SQLiteBusy(err) {
+		return ErrBusy
 	}
 	return err
 }
 
-func (s *hostStorage) probe(original os.FileInfo) error {
-	db, err := openHostDatabase(s.databasePath, "probe")
+func (s *Store) probe(original os.FileInfo) error {
+	db, err := OpenDatabase(s.databasePath, "probe")
 	if err != nil {
 		return err
 	}
@@ -242,7 +269,7 @@ func (s *hostStorage) probe(original os.FileInfo) error {
 	return nil
 }
 
-func sqliteBusy(err error) bool {
+func SQLiteBusy(err error) bool {
 	var sqliteError sqlite3.Error
 	return errors.As(err, &sqliteError) && (sqliteError.Code == sqlite3.ErrBusy || sqliteError.Code == sqlite3.ErrLocked)
 }
@@ -252,7 +279,7 @@ func sqliteCorrupt(err error) bool {
 	return errors.As(err, &sqliteError) && (sqliteError.Code == sqlite3.ErrCorrupt || sqliteError.Code == sqlite3.ErrNotADB)
 }
 
-func (s *hostStorage) recoverCorrupt() error {
+func (s *Store) recoverCorrupt() error {
 	moved, err := quarantineHostDatabase(s.databasePath)
 	if err != nil {
 		return err
@@ -263,7 +290,7 @@ func (s *hostStorage) recoverCorrupt() error {
 // A corrupt header can prevent SQLite from entering the transaction. Take
 // SQLite's Unix file lock bytes before renaming, and abandon the diagnosis
 // if the file changed since the live probe.
-func (s *hostStorage) recoverBeforeTransaction(original os.FileInfo) error {
+func (s *Store) recoverBeforeTransaction(original os.FileInfo) error {
 	file, err := os.OpenFile(s.databasePath, os.O_RDWR, 0)
 	if err != nil {
 		return err
@@ -282,7 +309,7 @@ func (s *hostStorage) recoverBeforeTransaction(original os.FileInfo) error {
 	}
 	if !os.SameFile(locked, original) || !os.SameFile(locked, named) ||
 		locked.Size() != original.Size() || !locked.ModTime().Equal(original.ModTime()) {
-		return errStorageBusy
+		return ErrBusy
 	}
 	return s.recoverCorrupt()
 }
@@ -293,7 +320,7 @@ func lockHostDatabaseFile(file *os.File) error {
 	lock := syscall.Flock_t{Type: syscall.F_WRLCK, Whence: 0, Start: pendingByte, Len: lockBytes}
 	err := syscall.FcntlFlock(file.Fd(), syscall.F_SETLK, &lock)
 	if errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EAGAIN) {
-		return errStorageBusy
+		return ErrBusy
 	}
 	return err
 }
@@ -310,8 +337,8 @@ func inspectHostDatabase(tx *sql.Tx) (int, string, error) {
 	if err := tx.QueryRow("SELECT COALESCE(MAX(version),0) FROM schema_migrations").Scan(&version); err != nil {
 		return 0, "", ledgerError(err)
 	}
-	if version > hostStorageSchemaVersion {
-		return 0, "", errStorageSchemaTooNew
+	if version > SchemaVersion {
+		return 0, "", ErrSchemaTooNew
 	}
 	var minimum, count int
 	if err := tx.QueryRow("SELECT COALESCE(MIN(version),0), COUNT(*) FROM schema_migrations").Scan(&minimum, &count); err != nil {
@@ -321,7 +348,7 @@ func inspectHostDatabase(tx *sql.Tx) (int, string, error) {
 		return 0, "", errStorageInvalidLedger
 	}
 	if version < 12 {
-		return 0, "", errStorageSchemaTooOld
+		return 0, "", ErrSchemaTooOld
 	}
 	if err := validateHostLedger(tx, version); err != nil {
 		return 0, "", err

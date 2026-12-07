@@ -88,7 +88,7 @@ type githubMutationWorker struct {
 
 func (w *githubMutationWorker) checkpoint(ctx context.Context, phase githubMutationPhase, step string) bool {
 	w.record.Intent.DispatchStep = step
-	next, err := w.host.storage.checkpointGitHubMutation(ctx, w.record, phase)
+	next, err := checkpointGitHubMutation(ctx, w.host.storage, w.record, phase)
 	if err != nil {
 		return false
 	}
@@ -98,7 +98,7 @@ func (w *githubMutationWorker) checkpoint(ctx context.Context, phase githubMutat
 }
 
 func (w *githubMutationWorker) advance(ctx context.Context, phase githubMutationPhase, completed githubMutationCleanupSteps) bool {
-	next, err := w.host.storage.advanceGitHubMutation(ctx, w.record.OperationID, w.record.Revision, phase, completed)
+	next, err := advanceGitHubMutation(ctx, w.host.storage, w.record.OperationID, w.record.Revision, phase, completed)
 	if err != nil {
 		return false
 	}
@@ -116,7 +116,7 @@ func (w *githubMutationWorker) finish(ctx context.Context, result githubMutation
 	// Once the result is known, a spent worker deadline must not strand it.
 	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	if _, err := w.host.storage.finishGitHubMutation(persistCtx, w.record.OperationID, w.record.Revision, result); err == nil {
+	if _, err := finishGitHubMutation(persistCtx, w.host.storage, w.record.OperationID, w.record.Revision, result); err == nil {
 		w.host.invalidate(hostapi.DomainGitHub)
 	}
 }

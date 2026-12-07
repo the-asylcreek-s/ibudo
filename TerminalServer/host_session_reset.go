@@ -135,7 +135,7 @@ func (c sessionResetSSHContext) adopts(intent *managedResetIntent) bool {
 func (h *hostServices) drainSessionResetAtStartup(ctx context.Context) error {
 	h.sessionMu.Lock()
 	defer h.sessionMu.Unlock()
-	return h.storage.withDatabase(ctx, func(db *sql.DB) error {
+	return h.storage.WithDatabase(ctx, func(db *sql.DB) error {
 		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 		if err != nil {
 			return err

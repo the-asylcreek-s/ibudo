@@ -189,7 +189,7 @@ func TestGitActivityLabelsNeverCopyArguments(t *testing.T) {
 func TestOwnerSSHProfileFailuresHaveSafeReceipts(t *testing.T) {
 	h := ownerActivityHost(t)
 	// Simulate a write failure after the database has started.
-	if err := h.storage.withDatabase(context.Background(), func(db *sql.DB) error {
+	if err := h.storage.WithDatabase(context.Background(), func(db *sql.DB) error {
 		_, err := db.Exec(`CREATE TRIGGER reject_profile BEFORE INSERT ON ssh_profiles
 			BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END`)
 		return err
@@ -229,7 +229,7 @@ func TestOwnerSSHProfileFailuresHaveSafeReceipts(t *testing.T) {
 
 func TestOwnerSnippetDeleteLabelDoesNotValidateUnrelatedLegacyDates(t *testing.T) {
 	h := ownerActivityHost(t)
-	err := h.storage.withDatabase(context.Background(), func(db *sql.DB) error {
+	err := h.storage.WithDatabase(context.Background(), func(db *sql.DB) error {
 		_, err := db.Exec(`INSERT INTO snippets VALUES('legacy','Old snippet','PRIVATE_BODY','legacy-date','legacy-date')`)
 		return err
 	})

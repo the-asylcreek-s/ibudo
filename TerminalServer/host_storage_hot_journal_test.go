@@ -18,6 +18,7 @@ import (
 	"github.com/mattn/go-sqlite3"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/storage"
 )
 
 func TestHostStorageHotJournal(t *testing.T) {
@@ -33,8 +34,8 @@ func TestHostStorageHotJournal(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			path := filepath.Join(dir, "server.sqlite")
-			storage := newHostStorage(dir, false)
-			if err := storage.withDatabase(context.Background(), func(db *sql.DB) error {
+			store := storage.New(dir, false)
+			if err := store.WithDatabase(context.Background(), func(db *sql.DB) error {
 				if _, err := db.Exec(`WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<63)
 					INSERT INTO snippets SELECT printf('fixture-%d',i),'committed',hex(zeroblob(4096)),
 					'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z' FROM n`); err != nil {
@@ -54,7 +55,7 @@ func TestHostStorageHotJournal(t *testing.T) {
 			if output, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("interrupted writer: %v\n%s", err, output)
 			}
-			db, err := openHostDatabase(path, "ro")
+			db, err := storage.OpenDatabase(path, "ro")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -94,8 +95,8 @@ func TestHostStorageHotJournal(t *testing.T) {
 func TestHostStorageWaitsForLiveRollbackJournalWriter(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "server.sqlite")
-	if storage := newHostStorage(dir, false); storage.startupFailure() != nil {
-		t.Fatal(storage.startupFailure())
+	if store := storage.New(dir, false); store.StartupFailure() != nil {
+		t.Fatal(store.StartupFailure())
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^TestHostStorageInterruptedWriterProcess$")
 	cmd.Env = append(os.Environ(), "IBUDO_HOT_JOURNAL_DB="+path, "IBUDO_HOT_JOURNAL_HOLD=1")
@@ -129,7 +130,7 @@ func TestHostStorageWaitsForLiveRollbackJournalWriter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if code := storageFailureCode(h.storage.startupFailure()); code != "storage_busy" {
+	if code := storage.FailureCode(h.storage.StartupFailure()); code != "storage_busy" {
 		t.Errorf("startup while writer still holds the lock: %q, want storage_busy", code)
 	}
 	if inventory, err := filepath.Glob(path + "*.corrupt-*"); err != nil || len(inventory) != 0 {
@@ -148,7 +149,7 @@ func TestHostStorageWaitsForLiveRollbackJournalWriter(t *testing.T) {
 	req := hostapi.Request{Version: hostapi.Version, ID: "retry", Identity: &h.identity, Method: "storage.status", Payload: json.RawMessage("{}")}
 	reply := h.execute(owner, req)
 	var status hostStorageStatus
-	if err := json.Unmarshal(reply.Result, &status); reply.Error != nil || err != nil || status.SchemaVersion != hostStorageSchemaVersion {
+	if err := json.Unmarshal(reply.Result, &status); reply.Error != nil || err != nil || status.SchemaVersion != storage.SchemaVersion {
 		t.Fatalf("retry after writer rolled back: %s, %+v, %v", reply.Result, reply.Error, err)
 	}
 }
@@ -158,7 +159,7 @@ func TestHostStorageInterruptedWriterProcess(t *testing.T) {
 	if path == "" {
 		t.Skip("only used to leave a real hot journal")
 	}
-	db, err := openHostDatabase(path, "rw")
+	db, err := storage.OpenDatabase(path, "rw")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +181,7 @@ func TestHostStorageInterruptedWriterProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	if os.Getenv("IBUDO_HOT_JOURNAL_HOLD") != "" {
-		if _, err := tx.Exec("INSERT INTO schema_migrations VALUES (?,'pending','2026-01-01')", hostStorageSchemaVersion+1); err != nil {
+		if _, err := tx.Exec("INSERT INTO schema_migrations VALUES (?,'pending','2026-01-01')", storage.SchemaVersion+1); err != nil {
 			t.Fatal(err)
 		}
 		fmt.Println("writer ready")

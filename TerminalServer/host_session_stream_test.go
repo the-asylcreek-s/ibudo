@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/storage"
 )
 
 type streamFrame struct {
@@ -327,8 +328,8 @@ func TestSessionStreamRejectsBadSubscribe(t *testing.T) {
 		{"unknown field", "invalid_request", "", func(_ *server, r *hostapi.Request) { r.Payload = json.RawMessage(`{"after":1}`) }},
 		{"array payload", "invalid_request", "", func(_ *server, r *hostapi.Request) { r.Payload = json.RawMessage(`[]`) }},
 		{"no payload", "invalid_request", "", func(_ *server, r *hostapi.Request) { r.Payload = nil }},
-		{"storage busy", string(errStorageBusy), "", func(s *server, _ *hostapi.Request) { s.host.storage.startupError = errStorageBusy }},
-		{"storage unavailable", "storage_unavailable", "", func(s *server, _ *hostapi.Request) { s.host.storage.startupError = errStorageUnavailable }},
+		{"storage busy", string(storage.ErrBusy), "", func(s *server, _ *hostapi.Request) { s.host.storage.SetStartupError(storage.ErrBusy) }},
+		{"storage unavailable", "storage_unavailable", "", func(s *server, _ *hostapi.Request) { s.host.storage.SetStartupError(storage.ErrUnavailable) }},
 		{"no host", "unavailable", "", func(s *server, _ *hostapi.Request) { s.host = nil }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

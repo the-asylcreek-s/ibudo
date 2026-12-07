@@ -1,4 +1,4 @@
-package main
+package storage
 
 import (
 	"database/sql"
@@ -82,7 +82,7 @@ func applyHostV15(tx *sql.Tx, timestamp string) error {
 	return err
 }
 
-func (s *hostStorage) create(movedPath string) error {
+func (s *Store) create(movedPath string) error {
 	generation, err := hostapi.NewUUID()
 	if err != nil {
 		return err
@@ -96,7 +96,7 @@ func (s *hostStorage) create(movedPath string) error {
 	if err := file.Close(); err != nil {
 		return err
 	}
-	db, err := openHostDatabase(tempPath, "rw")
+	db, err := OpenDatabase(tempPath, "rw")
 	if err != nil {
 		return err
 	}
@@ -156,7 +156,7 @@ func upgradeV12(path string, tx *sql.Tx) (string, error) {
 	}
 	// VACUUM INTO needs its own connection. The migration transaction keeps
 	// the committed snapshot stable by holding the SQLite writer lock.
-	reader, err := openHostDatabase(path, "ro")
+	reader, err := OpenDatabase(path, "ro")
 	if err != nil {
 		return "", err
 	}

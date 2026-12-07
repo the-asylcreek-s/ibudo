@@ -10,6 +10,7 @@ import (
 
 	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/sshprofile"
+	"ibudo-terminal-server/internal/storage"
 )
 
 func nativeSSHHost(t *testing.T) *hostServices {
@@ -19,8 +20,8 @@ func nativeSSHHost(t *testing.T) *hostServices {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h.storage.startupError != nil {
-		t.Fatal(h.storage.startupError)
+	if h.storage.StartupFailure() != nil {
+		t.Fatal(h.storage.StartupFailure())
 	}
 	return h
 }
@@ -88,7 +89,7 @@ func (c *sshStorageWaitContext) Done() <-chan struct{} {
 
 func TestSSHProfileReadRetainsEntryInvalidationCursor(t *testing.T) {
 	h := nativeSSHHost(t)
-	db, err := openHostDatabase(h.storage.databasePath, "rw")
+	db, err := storage.OpenDatabase(h.storage.Path(), "rw")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -62,7 +62,7 @@ func (a *hostActivity) executeOwnerWrite(ctx context.Context, method string, pay
 	default:
 		return "unsupported_method"
 	}
-	err := a.storage.withDatabase(ctx, func(db *sql.DB) error {
+	err := a.storage.WithDatabase(ctx, func(db *sql.DB) error {
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
 			return err

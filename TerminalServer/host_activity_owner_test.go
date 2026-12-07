@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/storage"
 )
 
 func TestActivityOwnerRPC(t *testing.T) {
@@ -78,7 +79,7 @@ func TestActivityOwnerRPC(t *testing.T) {
 		expect(t, call(owner, "activity.reclassify", payload), "activity_foreign_producer")
 	})
 	t.Run("retention", func(t *testing.T) {
-		err := a.storage.withDatabase(owner, func(db *sql.DB) error {
+		err := a.storage.WithDatabase(owner, func(db *sql.DB) error {
 			_, err := db.Exec(`
 				WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<10000)
 				INSERT INTO activity_events(id,occurred_at,category,event_type,severity,status,summary,attention_state,metadata)
@@ -115,7 +116,7 @@ func TestStorageStatusRPC(t *testing.T) {
 	if err := a.write(owner, activityEvent("fixture", "failed")); err != nil {
 		t.Fatal(err)
 	}
-	err := a.storage.withDatabase(owner, func(db *sql.DB) error {
+	err := a.storage.WithDatabase(owner, func(db *sql.DB) error {
 		_, err := db.Exec("CREATE TABLE private_table(value TEXT)")
 		return err
 	})
@@ -143,11 +144,11 @@ func TestStorageStatusRPC(t *testing.T) {
 		if err := json.Unmarshal(result.Result, &reply); err != nil {
 			t.Fatal(err)
 		}
-		if reply.SchemaVersion != hostStorageSchemaVersion || len(reply.AppliedMigrationVersions) != hostStorageSchemaVersion || reply.TableCount != len(hostStatusTables) {
+		if reply.SchemaVersion != storage.SchemaVersion || len(reply.AppliedMigrationVersions) != storage.SchemaVersion || reply.TableCount != len(hostStatusTables) {
 			t.Fatalf("unexpected status: %+v", reply)
 		}
 		if includeRowCounts {
-			if len(reply.RowCounts) != len(hostStatusTables) || reply.RowCounts["activity_events"] != 1 || reply.RowCounts["schema_migrations"] != hostStorageSchemaVersion {
+			if len(reply.RowCounts) != len(hostStatusTables) || reply.RowCounts["activity_events"] != 1 || reply.RowCounts["schema_migrations"] != storage.SchemaVersion {
 				t.Fatalf("unexpected row counts: %+v", reply)
 			}
 		} else if len(reply.RowCounts) != 0 {

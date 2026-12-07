@@ -1,4 +1,4 @@
-package main
+package storage
 
 import (
 	"context"
@@ -9,7 +9,7 @@ import (
 
 func TestHostStorageV15DropsLegacyClientTables(t *testing.T) {
 	path := v14Fixture(t, 14)
-	db, err := openHostDatabase(path, "rw")
+	db, err := OpenDatabase(path, "rw")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -22,14 +22,14 @@ func TestHostStorageV15DropsLegacyClientTables(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	storage := openHostStorage(path)
-	if err := storage.startupFailure(); err != nil {
+	storage := Open(path)
+	if err := storage.StartupFailure(); err != nil {
 		t.Fatal(err)
 	}
 	if storage.generation != v14FixtureGeneration {
 		t.Errorf("generation = %q, want %q", storage.generation, v14FixtureGeneration)
 	}
-	if err := storage.withDatabase(context.Background(), func(db *sql.DB) error {
+	if err := storage.WithDatabase(context.Background(), func(db *sql.DB) error {
 		var version int
 		var identifier string
 		if err := db.QueryRow("SELECT version, identifier FROM schema_migrations ORDER BY version DESC LIMIT 1").Scan(&version, &identifier); err != nil {

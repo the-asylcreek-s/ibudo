@@ -11,6 +11,8 @@ import (
 
 	"ibudo-remote/hosttools"
 	"ibudo-remote/sshclient"
+
+	"ibudo-terminal-server/internal/storage"
 )
 
 func (s *server) appendHostToolComment(id string, session *hosttools.Session, root string, request hosttools.Request) string {
@@ -159,7 +161,7 @@ type committedToolPane struct {
 func (h *hostServices) committedToolPane(ctx context.Context, kind, terminalID string) (committedToolPane, string) {
 	var pane committedToolPane
 	var payload string
-	err := h.storage.withDatabase(ctx, func(db *sql.DB) error {
+	err := h.storage.WithDatabase(ctx, func(db *sql.DB) error {
 		rows, err := db.QueryContext(ctx, `
 SELECT p.id, t.id, p.payload FROM session_pane_tabs p
 JOIN session_workspace_tabs t ON t.id = p.workspace_tab_id
@@ -190,7 +192,7 @@ END = ? LIMIT 2`, kind, terminalID)
 	case errors.Is(err, sql.ErrNoRows):
 		return pane, "stale_tool_context"
 	case err != nil:
-		if code := storageFailureCode(err); code != "" {
+		if code := storage.FailureCode(err); code != "" {
 			return pane, code
 		}
 		return pane, "storage_unavailable"

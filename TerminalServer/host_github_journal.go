@@ -15,6 +15,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"ibudo-terminal-server/internal/storage"
 )
 
 var (
@@ -275,7 +277,7 @@ func (r githubMutationRequest) fingerprint() [sha256.Size]byte {
 
 // Checkpoints record the next effect and its guards in the same revision as
 // the phase transition. No request content is copied into the intent.
-func (s *hostStorage) checkpointGitHubMutation(ctx context.Context, record githubMutationRecord, phase githubMutationPhase) (githubMutationRecord, error) {
+func checkpointGitHubMutation(ctx context.Context, s *storage.Store, record githubMutationRecord, phase githubMutationPhase) (githubMutationRecord, error) {
 	if record.Intent == nil || phase < record.Phase || phase >= githubMutationFinished {
 		return githubMutationRecord{}, errGitHubMutationInvalid
 	}
@@ -284,21 +286,21 @@ func (s *hostStorage) checkpointGitHubMutation(ctx context.Context, record githu
 		return githubMutationRecord{}, err
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	return s.updateGitHubMutation(ctx, `
+	return updateGitHubMutation(ctx, s, `
 		UPDATE github_mutations SET phase = ?1, intent = ?2, revision = revision + 1, updated_at = ?3
 		WHERE operation_id = ?4 AND revision = ?5 AND finished_at IS NULL`,
 		phase, string(intent), now, record.OperationID, record.Revision)
 }
 
-func (s *hostStorage) beginGitHubMutation(ctx context.Context, request githubMutationRequest) (githubMutationRecord, bool, error) {
+func beginGitHubMutation(ctx context.Context, s *storage.Store, request githubMutationRequest) (githubMutationRecord, bool, error) {
 	if !request.normalize() {
 		return githubMutationRecord{}, false, errGitHubMutationInvalid
 	}
 	fingerprint := request.fingerprint()
 	var record githubMutationRecord
 	admitted := false
-	err := s.withDatabase(ctx, func(db *sql.DB) error {
-		tx, err := db.BeginTx(ctx, nil) // BEGIN IMMEDIATE via openHostDatabase.
+	err := s.WithDatabase(ctx, func(db *sql.DB) error {
+		tx, err := db.BeginTx(ctx, nil) // BEGIN IMMEDIATE via storage.OpenDatabase.
 		if err != nil {
 			return err
 		}
@@ -347,13 +349,13 @@ func (s *hostStorage) beginGitHubMutation(ctx context.Context, request githubMut
 	return record, admitted, nil
 }
 
-func (s *hostStorage) advanceGitHubMutation(ctx context.Context, id string, revision int64, phase githubMutationPhase, completed githubMutationCleanupSteps) (githubMutationRecord, error) {
+func advanceGitHubMutation(ctx context.Context, s *storage.Store, id string, revision int64, phase githubMutationPhase, completed githubMutationCleanupSteps) (githubMutationRecord, error) {
 	if phase <= githubMutationAdmitted || phase >= githubMutationFinished ||
 		completed&^githubMutationAllCleanup != 0 || (completed != 0 && phase != githubMutationCleanupPending) {
 		return githubMutationRecord{}, errGitHubMutationInvalid
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	return s.updateGitHubMutation(ctx, `
+	return updateGitHubMutation(ctx, s, `
 		UPDATE github_mutations
 		SET phase = ?1, cleanup_completed = ?2, revision = revision + 1, updated_at = ?3,
 			published = published OR (?1 = ?6)
@@ -362,7 +364,7 @@ func (s *hostStorage) advanceGitHubMutation(ctx context.Context, id string, revi
 		  AND (cleanup_completed & ?2) = cleanup_completed`, phase, completed, now, id, revision, githubMutationPublishConfirmed)
 }
 
-func (s *hostStorage) finishGitHubMutation(ctx context.Context, id string, revision int64, result githubMutationResult) (githubMutationRecord, error) {
+func finishGitHubMutation(ctx context.Context, s *storage.Store, id string, revision int64, result githubMutationResult) (githubMutationRecord, error) {
 	switch result.Outcome {
 	case "applied", "queued", "not_applied":
 	default:
@@ -378,16 +380,16 @@ func (s *hostStorage) finishGitHubMutation(ctx context.Context, id string, revis
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	// Clearing intent leaves a small receipt. Setting finished_at releases the
 	// partial unique index entry in the same transaction.
-	return s.updateGitHubMutation(ctx, `
+	return updateGitHubMutation(ctx, s, `
 		UPDATE github_mutations SET phase = ?, revision = revision + 1, intent = NULL,
 			result = ?, updated_at = ?, finished_at = ?
 		WHERE operation_id = ? AND revision = ? AND finished_at IS NULL`,
 		githubMutationFinished, string(encoded), now, now, id, revision)
 }
 
-func (s *hostStorage) updateGitHubMutation(ctx context.Context, statement string, args ...any) (githubMutationRecord, error) {
+func updateGitHubMutation(ctx context.Context, s *storage.Store, statement string, args ...any) (githubMutationRecord, error) {
 	var record githubMutationRecord
-	err := s.withDatabase(ctx, func(db *sql.DB) error {
+	err := s.WithDatabase(ctx, func(db *sql.DB) error {
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
 			return err
@@ -410,9 +412,9 @@ func (s *hostStorage) updateGitHubMutation(ctx context.Context, statement string
 
 // Step 2 must look up the receipt by ID before resolving mutable checkout facts
 // and check the request fingerprint before returning the receipt.
-func (s *hostStorage) gitHubMutationReceipt(ctx context.Context, id string) (githubMutationRecord, error) {
+func gitHubMutationReceipt(ctx context.Context, s *storage.Store, id string) (githubMutationRecord, error) {
 	var record githubMutationRecord
-	err := s.withDatabase(ctx, func(db *sql.DB) error {
+	err := s.WithDatabase(ctx, func(db *sql.DB) error {
 		var err error
 		record, err = scanGitHubMutation(db.QueryRowContext(ctx, githubMutationByID, id))
 		return err
@@ -422,21 +424,21 @@ func (s *hostStorage) gitHubMutationReceipt(ctx context.Context, id string) (git
 
 const unfinishedGitHubMutationQuery = "SELECT " + githubMutationColumns + " FROM github_mutations WHERE finished_at IS NULL"
 
-func (s *hostStorage) allUnfinishedGitHubMutations(ctx context.Context) ([]githubMutationRecord, error) {
-	return s.queryUnfinishedGitHubMutations(ctx, unfinishedGitHubMutationQuery)
+func allUnfinishedGitHubMutations(ctx context.Context, s *storage.Store) ([]githubMutationRecord, error) {
+	return queryUnfinishedGitHubMutations(ctx, s, unfinishedGitHubMutationQuery)
 }
 
-func (s *hostStorage) unfinishedGitHubMutations(ctx context.Context, host, repo string) ([]githubMutationRecord, error) {
+func unfinishedGitHubMutations(ctx context.Context, s *storage.Store, host, repo string) ([]githubMutationRecord, error) {
 	host, repo, ok := normalizeGitHubJournalRepository(host, repo)
 	if !ok {
 		return nil, errGitHubMutationInvalid
 	}
-	return s.queryUnfinishedGitHubMutations(ctx, unfinishedGitHubMutationQuery+" AND github_host = ? AND repository = ?", host, repo)
+	return queryUnfinishedGitHubMutations(ctx, s, unfinishedGitHubMutationQuery+" AND github_host = ? AND repository = ?", host, repo)
 }
 
-func (s *hostStorage) queryUnfinishedGitHubMutations(ctx context.Context, query string, args ...any) ([]githubMutationRecord, error) {
+func queryUnfinishedGitHubMutations(ctx context.Context, s *storage.Store, query string, args ...any) ([]githubMutationRecord, error) {
 	var records []githubMutationRecord
-	err := s.withDatabase(ctx, func(db *sql.DB) error {
+	err := s.WithDatabase(ctx, func(db *sql.DB) error {
 		rows, err := db.QueryContext(ctx, query, args...)
 		if err != nil {
 			return err

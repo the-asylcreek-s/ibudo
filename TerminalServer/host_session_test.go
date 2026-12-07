@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/storage"
 )
 
 func sessionFixture(t *testing.T) *hostServices {
@@ -26,7 +27,7 @@ func sessionFixture(t *testing.T) *hostServices {
 
 func sessionSQL(t *testing.T, h *hostServices, query string, args ...any) {
 	t.Helper()
-	if err := h.storage.withDatabase(context.Background(), func(db *sql.DB) error {
+	if err := h.storage.WithDatabase(context.Background(), func(db *sql.DB) error {
 		_, err := db.Exec(query, args...)
 		return err
 	}); err != nil {
@@ -172,7 +173,7 @@ func TestSessionNativeInterop(t *testing.T) {
 	if sessionRead(t, h).SessionRevision == reply.SessionRevision {
 		t.Fatal("pane.rename did not write")
 	}
-	data, err := os.ReadFile(h.storage.databasePath)
+	data, err := os.ReadFile(h.storage.Path())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +183,8 @@ func TestSessionNativeInterop(t *testing.T) {
 }
 
 func TestSessionReadWithFailedStorageAndLegacyImportRejected(t *testing.T) {
-	h := &hostServices{storage: &hostStorage{startupError: errStorageUnavailable}}
+	h := &hostServices{storage: &storage.Store{}}
+	h.storage.SetStartupError(storage.ErrUnavailable)
 	for input, expected := range map[string]string{
 		"{}": "storage_unavailable", "null": "invalid_request",
 		`{"includeLegacyViewerState":true}`: "invalid_request",

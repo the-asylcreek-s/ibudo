@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/storage"
 )
 
 const hostActivityPageBytes = hostapi.PayloadLimit - 16*1024
@@ -106,7 +107,7 @@ func (a *hostActivity) execute(ctx context.Context, method string, payload json.
 			return nil, "invalid_request"
 		}
 		var event *hostActivityRecord
-		err := a.storage.withDatabase(ctx, func(db *sql.DB) error {
+		err := a.storage.WithDatabase(ctx, func(db *sql.DB) error {
 			record, err := scanHostActivity(db.QueryRowContext(ctx, "SELECT "+hostActivityColumns+" FROM activity_events WHERE id=?", req.ID))
 			if errors.Is(err, sql.ErrNoRows) {
 				return nil
@@ -144,7 +145,7 @@ func (a *hostActivity) execute(ctx context.Context, method string, payload json.
 		return nil, "invalid_request"
 	}
 	page := hostActivityPage{Events: []hostActivityRecord{}, NextOffset: req.Offset}
-	err = a.storage.withDatabase(ctx, func(db *sql.DB) error {
+	err = a.storage.WithDatabase(ctx, func(db *sql.DB) error {
 		args = append(args, req.Limit+1, req.Offset)
 		order := "occurred_at DESC,id DESC"
 		if req.Filter.EventType == terminalNotificationEvent {
@@ -188,20 +189,10 @@ func (a *hostActivity) execute(ctx context.Context, method string, payload json.
 var errActivityTooLarge = errors.New("activity_record_too_large")
 
 func activityErrorCode(err error) string {
-	switch {
-	case err == nil:
-		return ""
-	case errors.Is(err, errActivityTooLarge):
+	if errors.Is(err, errActivityTooLarge) {
 		return "activity_record_too_large"
-	case storageFailureCode(err) != "":
-		return storageFailureCode(err)
-	case errors.Is(err, context.Canceled):
-		return "cancelled"
-	case errors.Is(err, context.DeadlineExceeded):
-		return "timeout"
-	default:
-		return "storage_unavailable"
 	}
+	return storage.ErrorCode(err)
 }
 
 func (f hostActivityFilter) query() (string, []any, error) {

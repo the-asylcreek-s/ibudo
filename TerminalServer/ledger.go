@@ -219,7 +219,7 @@ func (s *server) reconcileManagedLedger(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 	var panes []sessionPaneTab
-	err := s.host.storage.withDatabase(ctx, func(db *sql.DB) error {
+	err := s.host.storage.WithDatabase(ctx, func(db *sql.DB) error {
 		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 		if err != nil {
 			return err

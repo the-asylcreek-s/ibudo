@@ -13,6 +13,7 @@ import (
 	"github.com/mattn/go-sqlite3"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/storage"
 )
 
 type hostSnippet struct {
@@ -116,7 +117,7 @@ func (h *hostServices) writeSnippetOperation(ctx context.Context, method string,
 	if h.storage == nil {
 		return revision, "storage_unavailable"
 	}
-	err := h.storage.withDatabase(ctx, func(db *sql.DB) error {
+	err := h.storage.WithDatabase(ctx, func(db *sql.DB) error {
 		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: method == "list" || method == "read"})
 		if err != nil {
 			return err
@@ -209,7 +210,7 @@ func (h *hostServices) writeSnippetOperation(ctx context.Context, method string,
 	if err == nil {
 		return revision, ""
 	}
-	if code := storageFailureCode(err); code != "" {
+	if code := storage.FailureCode(err); code != "" {
 		return revision, code
 	}
 	if errors.Is(err, errSnippetReplyTooLarge) {

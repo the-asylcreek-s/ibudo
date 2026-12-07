@@ -1,4 +1,4 @@
-package main
+package storage
 
 import (
 	"bytes"
@@ -19,14 +19,14 @@ func TestHostStorageMigratesToV14(t *testing.T) {
 	for _, version := range []int{0, 12, 13} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) {
 			path := v14Fixture(t, version)
-			s := openHostStorage(path)
-			if err := s.startupFailure(); err != nil {
+			s := Open(path)
+			if err := s.StartupFailure(); err != nil {
 				t.Fatal(err)
 			}
 			if !hostapi.ValidUUID(s.generation) || (version != 0 && s.generation != v14FixtureGeneration) {
 				t.Fatalf("generation = %q", s.generation)
 			}
-			if err := s.withDatabase(context.Background(), func(db *sql.DB) error {
+			if err := s.WithDatabase(context.Background(), func(db *sql.DB) error {
 				var identifier string
 				if err := db.QueryRow("SELECT identifier FROM schema_migrations WHERE version = 14").Scan(&identifier); err != nil {
 					return err
@@ -48,9 +48,9 @@ func TestHostStorageMigratesToV14(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			reopened := openHostStorage(path)
-			if reopened.generation != s.generation || reopened.startupFailure() != nil {
-				t.Fatalf("reopen = %q, %v", reopened.generation, reopened.startupFailure())
+			reopened := Open(path)
+			if reopened.generation != s.generation || reopened.StartupFailure() != nil {
+				t.Fatalf("reopen = %q, %v", reopened.generation, reopened.StartupFailure())
 			}
 		})
 	}
@@ -60,7 +60,7 @@ func TestHostStorageV14LedgerFailureRollsBack(t *testing.T) {
 	for _, version := range []int{12, 13} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) {
 			path := v14Fixture(t, version)
-			db, err := openHostDatabase(path, "rw")
+			db, err := OpenDatabase(path, "rw")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -69,9 +69,9 @@ func TestHostStorageV14LedgerFailureRollsBack(t *testing.T) {
 				WHEN NEW.version = 14 BEGIN SELECT RAISE(ABORT, 'injected ledger failure'); END`); err != nil {
 				t.Fatal(err)
 			}
-			s := openHostStorage(path)
-			if s.startupFailure() != errStorageUnavailable {
-				t.Fatalf("startup failure = %v", s.startupFailure())
+			s := Open(path)
+			if s.StartupFailure() != ErrUnavailable {
+				t.Fatalf("startup failure = %v", s.StartupFailure())
 			}
 			var gotVersion, journal, metadata int
 			if err := db.QueryRow(`SELECT MAX(version),
@@ -87,9 +87,9 @@ func TestHostStorageV14LedgerFailureRollsBack(t *testing.T) {
 			if _, err := db.Exec("DROP TRIGGER reject_v14"); err != nil {
 				t.Fatal(err)
 			}
-			s = openHostStorage(path)
-			if s.startupFailure() != nil || s.generation != v14FixtureGeneration {
-				t.Fatalf("retry = %q, %v", s.generation, s.startupFailure())
+			s = Open(path)
+			if s.StartupFailure() != nil || s.generation != v14FixtureGeneration {
+				t.Fatalf("retry = %q, %v", s.generation, s.StartupFailure())
 			}
 		})
 	}
@@ -104,7 +104,7 @@ func v14Fixture(t *testing.T, version int) string {
 	if err := os.WriteFile(path, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	db, err := openHostDatabase(path, "rw")
+	db, err := OpenDatabase(path, "rw")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,11 +162,11 @@ func TestHostStorageRefusesMismatchedServerLedgerIdentifiers(t *testing.T) {
 		t.Run(fmt.Sprint(version), func(t *testing.T) {
 			path := v14Fixture(t, min(version, 14))
 			if version == 15 {
-				if err := openHostStorage(path).startupFailure(); err != nil {
+				if err := Open(path).StartupFailure(); err != nil {
 					t.Fatal(err)
 				}
 			}
-			db, err := openHostDatabase(path, "rw")
+			db, err := OpenDatabase(path, "rw")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -175,7 +175,7 @@ func TestHostStorageRefusesMismatchedServerLedgerIdentifiers(t *testing.T) {
 				t.Fatal(err)
 			}
 			before := readStartupFile(t, path)
-			if err := openHostStorage(path).startupFailure(); err != errStorageInvalidLedger {
+			if err := Open(path).StartupFailure(); err != errStorageInvalidLedger {
 				t.Fatalf("startup failure = %v", err)
 			}
 			if !bytes.Equal(before, readStartupFile(t, path)) {
@@ -183,4 +183,13 @@ func TestHostStorageRefusesMismatchedServerLedgerIdentifiers(t *testing.T) {
 			}
 		})
 	}
+}
+
+func readStartupFile(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
 }

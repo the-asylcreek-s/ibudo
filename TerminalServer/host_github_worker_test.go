@@ -21,6 +21,7 @@ import (
 	"ibudo-remote/gitrepository"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/storage"
 )
 
 type githubRecordingTransport func(*http.Request) (*http.Response, error)
@@ -260,13 +261,13 @@ func (f *githubWorkflowFixture) host(epoch string, startup bool) (*hostServices,
 	})
 	f.t.Cleanup(service.Close)
 	h := &hostServices{
-		storage: newHostStorage(f.state, false), identity: hostapi.Identity{ServerID: "installation", Epoch: epoch},
+		storage: storage.New(f.state, false), identity: hostapi.Identity{ServerID: "installation", Epoch: epoch},
 		git: newHostGit(), changed: make(chan struct{}), sshExchanges: newSSHExchanges(),
 	}
 	h.git.service = service
 	rs := service.Execute(context.Background(), gitrepository.Request{Method: "git.discover", CWD: f.root}, nil, func(gitrepository.Event) error { return nil })
-	if len(rs.Repositories) != 1 || h.storage.startupFailure() != nil {
-		f.t.Fatalf("host fixture: %+v %v", rs, h.storage.startupFailure())
+	if len(rs.Repositories) != 1 || h.storage.StartupFailure() != nil {
+		f.t.Fatalf("host fixture: %+v %v", rs, h.storage.StartupFailure())
 	}
 	if startup {
 		h.recoverGitHubMutationsAtStartup()
@@ -337,13 +338,13 @@ func fixtureAwait(t *testing.T, h *hostServices, scope githubMutationScope, cond
 func (f *githubWorkflowFixture) seed(h *hostServices, id, kind string, intent githubMutationIntent, phase githubMutationPhase) {
 	f.t.Helper()
 	ctx := context.Background()
-	r, admitted, err := h.storage.beginGitHubMutation(ctx, githubMutationRequest{OperationID: id, CheckoutRoot: f.root,
+	r, admitted, err := beginGitHubMutation(ctx, h.storage, githubMutationRequest{OperationID: id, CheckoutRoot: f.root,
 		Host: "github.com", Repository: "fixture/project", Kind: kind, Intent: intent, RequestDigest: sha256.Sum256([]byte(id))})
 	if err != nil || !admitted {
 		f.t.Fatalf("seed: %t %v", admitted, err)
 	}
 	if phase != githubMutationAdmitted {
-		if _, err = h.storage.advanceGitHubMutation(ctx, id, r.Revision, phase, 0); err != nil {
+		if _, err = advanceGitHubMutation(ctx, h.storage, id, r.Revision, phase, 0); err != nil {
 			f.t.Fatal(err)
 		}
 	}

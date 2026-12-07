@@ -89,7 +89,7 @@ func TestOwnerGitAcceptedAndFinalIgnoreViewersAndReceiptRetries(t *testing.T) {
 			if len(started) != 1 || started[0].Status != "started" || started[0].Summary != "Stage files: repo · in progress" || started[0].Context.RepoPath == nil || *started[0].Context.RepoPath != "/repo" {
 				t.Fatal(started)
 			}
-			if err := h.storage.withDatabase(context.Background(), func(db *sql.DB) error {
+			if err := h.storage.WithDatabase(context.Background(), func(db *sql.DB) error {
 				_, err := db.Exec(`UPDATE activity_events SET attention_state='unread'`)
 				return err
 			}); err != nil {
@@ -225,7 +225,7 @@ func TestOwnerTerminalLossRecordedOnceAcrossRepeatedStartup(t *testing.T) {
 	}
 	// Retention can remove the original creation row after loss is recorded.
 	// A replay still recovers the already recorded context and remains a no-op.
-	if err := h.storage.withDatabase(context.Background(), func(db *sql.DB) error {
+	if err := h.storage.WithDatabase(context.Background(), func(db *sql.DB) error {
 		_, err := db.Exec("DELETE FROM activity_events WHERE event_type='terminal.created'")
 		return err
 	}); err != nil {

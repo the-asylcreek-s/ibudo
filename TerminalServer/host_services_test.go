@@ -205,7 +205,7 @@ func TestHostWaitFilteredStorageReady(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h.storage.startupFailure() == nil {
+	if h.storage.StartupFailure() == nil {
 		t.Fatal("storage unexpectedly ready")
 	}
 	awaitWait, reply := startHostWait(t, h, `{"after":0,"domains":["session"]}`)

@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+
+	"ibudo-terminal-server/internal/storage"
 )
 
 func TestHostStorageAdoptsLegacyFilename(t *testing.T) {
@@ -17,8 +19,8 @@ func TestHostStorageAdoptsLegacyFilename(t *testing.T) {
 			dir := t.TempDir()
 			legacy := filepath.Join(dir, "ibudo.sqlite")
 			current := filepath.Join(dir, "server.sqlite")
-			fixture := openHostStorage(legacy)
-			if err := fixture.startupFailure(); err != nil {
+			fixture := storage.Open(legacy)
+			if err := fixture.StartupFailure(); err != nil {
 				t.Fatal(err)
 			}
 			cmd := exec.Command(os.Args[0], "-test.run=^TestHostStorageInterruptedWriterProcess$")
@@ -57,22 +59,22 @@ func TestHostStorageAdoptsLegacyFilename(t *testing.T) {
 				lock.Close()
 				t.Fatal(err)
 			}
-			blocked := newHostStorage(dir, false).startupFailure()
+			blocked := storage.New(dir, false).StartupFailure()
 			if err := lock.Close(); err != nil {
 				t.Fatal(err)
 			}
-			if blocked != errStorageBusy {
+			if blocked != storage.ErrBusy {
 				t.Fatalf("startup under the legacy access lock = %v, want storage_busy", blocked)
 			}
 			for attempt := 0; attempt < 2; attempt++ {
-				storage := newHostStorage(dir, false)
-				if err := storage.startupFailure(); err != nil {
+				storage := storage.New(dir, false)
+				if err := storage.StartupFailure(); err != nil {
 					t.Fatalf("start %d: %v", attempt, err)
 				}
-				if filepath.Base(storage.databasePath) != "server.sqlite" || storage.generation != fixture.generation {
-					t.Fatalf("start %d: path %q, generation %q", attempt, storage.databasePath, storage.generation)
+				if filepath.Base(storage.Path()) != "server.sqlite" || storage.Generation() != fixture.Generation() {
+					t.Fatalf("start %d: path %q, generation %q", attempt, storage.Path(), storage.Generation())
 				}
-				if err := storage.withDatabase(context.Background(), func(db *sql.DB) error {
+				if err := storage.WithDatabase(context.Background(), func(db *sql.DB) error {
 					var title string
 					if err := db.QueryRow("SELECT title FROM snippets WHERE id='wal'").Scan(&title); err != nil {
 						return err
@@ -104,8 +106,8 @@ func TestHostStorageRefusesBothDatabaseFilenames(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	err := newHostStorage(dir, false).startupFailure()
-	var failure storageFailure
+	err := storage.New(dir, false).StartupFailure()
+	var failure storage.Failure
 	if !errors.As(err, &failure) || failure != "storage_filename_conflict" {
 		t.Fatalf("startup failure = %v, want storage_filename_conflict", err)
 	}

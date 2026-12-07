@@ -9,6 +9,7 @@ import (
 
 	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/sshprofile"
+	"ibudo-terminal-server/internal/storage"
 )
 
 func (h *hostServices) executeSSHProfiles(ctx context.Context, method string, payload json.RawMessage) (any, string) {
@@ -26,7 +27,7 @@ func (h *hostServices) executeSSHProfilesDetailed(ctx context.Context, method st
 		return nil, "storage_unavailable", ""
 	}
 	var result any
-	err := h.storage.withDatabase(ctx, func(db *sql.DB) error {
+	err := h.storage.WithDatabase(ctx, func(db *sql.DB) error {
 		if sshProfileMethodMutates(method) {
 			var identity struct {
 				ID string `json:"id"`
@@ -112,7 +113,7 @@ func (h *hostServices) executeSSHProfilesDetailed(ctx context.Context, method st
 		}
 		return result, "", ""
 	}
-	if code := storageFailureCode(err); code != "" {
+	if code := storage.FailureCode(err); code != "" {
 		return nil, code, ""
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {

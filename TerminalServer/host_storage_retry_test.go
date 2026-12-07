@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/storage"
 )
 
 func TestHostStorageRetryKeepsServerAndTerminal(t *testing.T) {
@@ -44,7 +45,7 @@ func TestHostStorageRetryKeepsServerAndTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Put a valid DB back with evidence from the interrupted process.
-	restored := newHostStorage(s.dir, false)
+	restored := storage.New(s.dir, false)
 	oldActivity := newHostActivity(restored, hostapi.Identity{ServerID: h.identity.ServerID, Epoch: "previous-epoch"})
 	if err := oldActivity.write(context.Background(), activityEvent("interrupted-at-retry", "started")); err != nil {
 		t.Fatal(err)
@@ -57,7 +58,7 @@ func TestHostStorageRetryKeepsServerAndTerminal(t *testing.T) {
 		t.Errorf("retry status: %+v", reply.Error)
 	} else {
 		var status hostStorageStatus
-		if err := json.Unmarshal(reply.Result, &status); err != nil || status.SchemaVersion != hostStorageSchemaVersion {
+		if err := json.Unmarshal(reply.Result, &status); err != nil || status.SchemaVersion != storage.SchemaVersion {
 			t.Errorf("retry status: %s, %v", reply.Result, err)
 		}
 	}
@@ -74,7 +75,7 @@ func TestHostStorageRetryKeepsServerAndTerminal(t *testing.T) {
 	}
 	check.send(t, request{Op: "input", Data: []byte("alive\r")})
 	check.output(t, "kept:alive")
-	if err := h.storage.withDatabase(context.Background(), func(db *sql.DB) error {
+	if err := h.storage.WithDatabase(context.Background(), func(db *sql.DB) error {
 		var got string
 		if err := db.QueryRow("SELECT status FROM activity_events WHERE id='interrupted-at-retry'").Scan(&got); err != nil {
 			return err

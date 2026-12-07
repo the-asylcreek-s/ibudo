@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/storage"
 )
 
 const hostActivityPendingLimit = 256
@@ -42,7 +43,7 @@ type hostActivityHealth struct {
 }
 
 type hostActivity struct {
-	storage               *hostStorage
+	storage               *storage.Store
 	identity              hostapi.Identity
 	mu                    sync.Mutex
 	pending               []hostActivityEvent
@@ -55,7 +56,7 @@ type hostActivity struct {
 	notificationCommitted func()
 }
 
-func newHostActivity(storage *hostStorage, identity hostapi.Identity) *hostActivity {
+func newHostActivity(storage *storage.Store, identity hostapi.Identity) *hostActivity {
 	return &hostActivity{storage: storage, identity: identity}
 }
 
@@ -87,7 +88,7 @@ func (a *hostActivity) write(ctx context.Context, event hostActivityEvent) error
 	defer a.mu.Unlock()
 	event, err := sanitizeHostActivityEvent(event)
 	if err == nil {
-		err = a.storage.withDatabase(ctx, func(db *sql.DB) error {
+		err = a.storage.WithDatabase(ctx, func(db *sql.DB) error {
 			if err := a.flushPending(ctx, db); err != nil {
 				return err
 			}
@@ -98,7 +99,7 @@ func (a *hostActivity) write(ctx context.Context, event hostActivityEvent) error
 		a.recordFailure(err)
 		if activityWriteRecoverable(err) {
 			a.retainPending(event)
-			if a.storage.startupFailure() == nil {
+			if a.storage.StartupFailure() == nil {
 				if a.retryTimer == nil {
 					a.retryAttempt = 0
 				}
@@ -146,7 +147,7 @@ func (a *hostActivity) storageReady(ctx context.Context) error {
 	err := a.repairStorage(ctx, a.storage)
 	if err != nil {
 		a.recordFailure(err)
-		if activityWriteRecoverable(err) && a.storage.startupFailure() == nil {
+		if activityWriteRecoverable(err) && a.storage.StartupFailure() == nil {
 			a.retryAttempt = 0
 			a.scheduleRetry()
 		}
@@ -155,8 +156,8 @@ func (a *hostActivity) storageReady(ctx context.Context) error {
 }
 
 // Call with the activity lock held.
-func (a *hostActivity) repairStorage(ctx context.Context, storage *hostStorage) error {
-	return storage.withDatabase(ctx, func(db *sql.DB) error {
+func (a *hostActivity) repairStorage(ctx context.Context, storage *storage.Store) error {
+	return storage.WithDatabase(ctx, func(db *sql.DB) error {
 		if err := a.reconcile(ctx, db); err != nil {
 			return err
 		}

@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"ibudo-terminal-server/internal/storage"
 )
 
 // A session command is one intent from a client: the server decides under
@@ -246,8 +248,8 @@ func (h *hostServices) commitSession(ctx context.Context, readsTerminals bool,
 	var remainingTabs []sessionWorkspaceTab
 	var closed []*terminal
 	var removedSSH []managedTerminalReference
-	err = h.storage.withDatabase(ctx, func(db *sql.DB) error {
-		generation := h.storage.generation
+	err = h.storage.WithDatabase(ctx, func(db *sql.DB) error {
+		generation := h.storage.Generation()
 		if readsTerminals && h.owner != nil {
 			// Terminal creation can write activity to this database, so take the
 			// creation lock before SQLite's write lock.
@@ -366,7 +368,7 @@ func sessionCommandFailureCode(err error) string {
 	if errors.As(err, &refusal) {
 		return string(refusal)
 	}
-	if code := storageFailureCode(err); code != "" {
+	if code := storage.FailureCode(err); code != "" {
 		return code
 	}
 	return "storage_unavailable"

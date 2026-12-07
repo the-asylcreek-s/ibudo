@@ -252,7 +252,7 @@ func sweepOrphanSSHRows(ctx context.Context, tx *sql.Tx, known map[string]struct
 // success. It takes sessionMu, then owner.mu only to copy and to mark rows
 // written, never inside the transaction.
 func (h *hostServices) writeSSHRows(ctx context.Context) string {
-	if h.owner == nil || h.storage == nil || h.storage.startupFailure() != nil {
+	if h.owner == nil || h.storage == nil || h.storage.StartupFailure() != nil {
 		return ""
 	}
 	h.sessionMu.Lock()

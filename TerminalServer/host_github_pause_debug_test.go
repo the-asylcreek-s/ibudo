@@ -55,7 +55,7 @@ func testGitHubAcceptancePause(t *testing.T, release bool) {
 	// Give the accepted HTTP response time to reach a worker that would finish
 	// immediately if the debug flag were ignored.
 	for range 10 {
-		row, err := observer.storage.gitHubMutationReceipt(context.Background(), "debug-close")
+		row, err := gitHubMutationReceipt(context.Background(), observer.storage, "debug-close")
 		if err != nil || row.Phase != githubMutationDispatch || row.Result != nil {
 			t.Fatalf("close did not stay at dispatch: %+v %v", row, err)
 		}
@@ -69,7 +69,7 @@ func testGitHubAcceptancePause(t *testing.T, release bool) {
 			t.Fatalf("child stayed paused after deleting the file: %v", err)
 		}
 		waited = true
-		row, err := observer.storage.gitHubMutationReceipt(context.Background(), "debug-close")
+		row, err := gitHubMutationReceipt(context.Background(), observer.storage, "debug-close")
 		if err != nil || row.Result == nil || row.Result.Outcome != "applied" {
 			t.Fatalf("released close receipt: %+v %v", row.Result, err)
 		}
@@ -129,14 +129,14 @@ func TestGitHubClosePersistsAfterPauseCancellation(t *testing.T) {
 	h, _ := f.host("epoch", false)
 	f.seed(h, "close", "close", githubMutationIntent{Version: 1, PullRequestNumber: 7}, githubMutationDispatch)
 	ctx, cancel := context.WithCancel(context.Background())
-	row, err := h.storage.gitHubMutationReceipt(ctx, "close")
+	row, err := gitHubMutationReceipt(ctx, h.storage, "close")
 	if err != nil {
 		t.Fatal(err)
 	}
 	cancel()
 	worker := githubMutationWorker{host: h, record: row}
 	worker.completeGitHubClose(ctx, 7)
-	row, err = h.storage.gitHubMutationReceipt(context.Background(), "close")
+	row, err = gitHubMutationReceipt(context.Background(), h.storage, "close")
 	if err != nil || row.Result == nil || row.Result.Outcome != "applied" {
 		t.Fatalf("pause cancellation prevented receipt: %+v %v", row.Result, err)
 	}

@@ -5,14 +5,16 @@ import (
 	"database/sql"
 	"errors"
 	"time"
+
+	"ibudo-terminal-server/internal/storage"
 )
 
 const hostActivityRetryLimit = 6
 
 func activityWriteRecoverable(err error) bool {
 	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) ||
-		errors.Is(err, errStorageUnavailable) || errors.Is(err, errStorageBusy) ||
-		sqliteBusy(err)
+		errors.Is(err, storage.ErrUnavailable) || errors.Is(err, storage.ErrBusy) ||
+		storage.SQLiteBusy(err)
 }
 
 // Call with a.mu held. Retries only persist sanitized evidence, never operations.
@@ -36,10 +38,10 @@ func (a *hostActivity) scheduleRetry() {
 		a.retryAttempt++
 		ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
 		defer cancel()
-		err := a.storage.withDatabase(ctx, func(db *sql.DB) error { return a.flushPending(ctx, db) })
+		err := a.storage.WithDatabase(ctx, func(db *sql.DB) error { return a.flushPending(ctx, db) })
 		if err != nil {
 			a.recordFailure(err)
-			if a.storage.startupFailure() == nil {
+			if a.storage.StartupFailure() == nil {
 				a.scheduleRetry()
 			}
 		}

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/storage"
 )
 
 // A session stream is one long-lived connection: a snapshot (or a resume), then
@@ -86,8 +87,8 @@ func (h *hostServices) sessionSnapshotFrame(ctx context.Context) (sessionStreamS
 		return frame, err
 	}
 	frame.TerminalMetadata = h.paneMetadata()
-	err := h.storage.withDatabase(ctx, func(db *sql.DB) error {
-		generation := h.storage.generation
+	err := h.storage.WithDatabase(ctx, func(db *sql.DB) error {
+		generation := h.storage.Generation()
 		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 		if err != nil {
 			return err
@@ -342,8 +343,8 @@ func (st *sessionStream) subscribe(ctx context.Context, req *hostapi.Request, si
 		st.refuse(req, "invalid_request", "Subscribe with session.subscribe and an object payload.", "")
 		return false
 	}
-	if err := st.h.storage.startupFailure(); err != nil {
-		code := storageFailureCode(err)
+	if err := st.h.storage.StartupFailure(); err != nil {
+		code := storage.FailureCode(err)
 		if code == "" {
 			code = "storage_unavailable"
 		}
@@ -361,7 +362,7 @@ func (st *sessionStream) subscribe(ctx context.Context, req *hostapi.Request, si
 	if mode == "snapshot" {
 		var err error
 		if frame, data, err = st.snapshot(ctx, "subscribe"); err != nil {
-			code := storageFailureCode(err)
+			code := storage.FailureCode(err)
 			switch {
 			case errors.Is(err, errSessionSnapshotTooLarge):
 				code = "snapshot_too_large"

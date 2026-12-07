@@ -1,4 +1,4 @@
-package main
+package storage
 
 import (
 	"errors"
@@ -115,7 +115,7 @@ func withLegacyAccessLock(legacy string, create bool, operation func() error) er
 	defer lock.Close()
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return errStorageBusy
+			return ErrBusy
 		}
 		return err
 	}

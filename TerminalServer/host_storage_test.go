@@ -4,22 +4,23 @@ import (
 	"context"
 	"database/sql"
 	"os"
-	"path/filepath"
 	"testing"
+
+	"ibudo-terminal-server/internal/storage"
 )
 
-func storageFixture(t *testing.T) (*hostStorage, string) {
+func storageFixture(t *testing.T) (*storage.Store, string) {
 	t.Helper()
-	s := newHostStorage(t.TempDir(), false)
-	if s.startupError != nil {
-		t.Fatal(s.startupError)
+	s := storage.New(t.TempDir(), false)
+	if s.StartupFailure() != nil {
+		t.Fatal(s.StartupFailure())
 	}
-	return s, s.databasePath
+	return s, s.Path()
 }
 
 func TestStorageNativeSchemaInterop(t *testing.T) {
 	s := nativeSSHHost(t).storage
-	err := s.withDatabase(context.Background(), func(db *sql.DB) error {
+	err := s.WithDatabase(context.Background(), func(db *sql.DB) error {
 		const id = "11111111-2222-3333-4444-555555555555"
 		var revision int
 		if err := db.QueryRow("SELECT profile_revision FROM ssh_profiles WHERE id=?", id).Scan(&revision); err != nil {
@@ -54,42 +55,12 @@ func TestStorageNativeSchemaInterop(t *testing.T) {
 		t.Fatal(err)
 	}
 	if output := os.Getenv("IBUDO_STORAGE_INTEROP_MUTATION"); output != "" {
-		data, err := os.ReadFile(s.databasePath)
+		data, err := os.ReadFile(s.Path())
 		if err != nil {
 			t.Fatal(err)
 		}
 		if err = os.WriteFile(output, data, 0600); err != nil {
 			t.Fatal(err)
 		}
-	}
-}
-
-func TestStorageCreatesRollbackJournalOwnerOnly(t *testing.T) {
-	s, path := storageFixture(t)
-	ctx := context.Background()
-	if err := s.withDatabase(ctx, func(db *sql.DB) error {
-		tx, err := db.BeginTx(ctx, nil)
-		if err != nil {
-			return err
-		}
-		defer tx.Rollback()
-		if _, err := tx.ExecContext(ctx, "CREATE TABLE example (id INTEGER)"); err != nil {
-			return err
-		}
-		assertStorageFileOwnerOnly(t, path+"-journal")
-		return tx.Commit()
-	}); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func assertStorageFileOwnerOnly(t *testing.T, path string) {
-	t.Helper()
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if mode := info.Mode().Perm(); mode != 0600 {
-		t.Errorf("%s mode = %04o, want 0600", filepath.Base(path), mode)
 	}
 }

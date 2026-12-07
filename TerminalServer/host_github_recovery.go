@@ -10,12 +10,12 @@ import (
 )
 
 func (h *hostServices) recoverGitHubMutationsAtStartup() {
-	if h.githubMutator() == nil || h.storage.startupFailure() != nil {
+	if h.githubMutator() == nil || h.storage.StartupFailure() != nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	records, err := h.storage.allUnfinishedGitHubMutations(ctx)
+	records, err := allUnfinishedGitHubMutations(ctx, h.storage)
 	if err != nil {
 		return
 	}
@@ -34,7 +34,7 @@ func (h *hostServices) scheduleGitHubRecovery(record githubMutationRecord, reque
 	}
 	go h.runGitHubWorker(id, func(ctx context.Context) {
 		// The current receipt can have changed before this runner acquired the slot.
-		current, err := h.storage.gitHubMutationReceipt(ctx, id)
+		current, err := gitHubMutationReceipt(ctx, h.storage, id)
 		if err != nil || current.Result != nil || current.Intent == nil {
 			return
 		}

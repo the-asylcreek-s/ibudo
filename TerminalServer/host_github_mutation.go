@@ -15,6 +15,7 @@ import (
 	"ibudo-remote/gitrepository"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/storage"
 )
 
 var hostGitHubMutationMethods = []string{
@@ -218,7 +219,7 @@ func githubMutationError(err error) string {
 	case errors.Is(err, errGitHubMutationRepoBusy):
 		return "busy"
 	default:
-		return activityErrorCode(err)
+		return storage.ErrorCode(err)
 	}
 }
 
@@ -227,7 +228,7 @@ func (h *hostServices) executeGitHubMutation(ctx context.Context, method string,
 	if service == nil {
 		return nil, "unavailable"
 	}
-	if err := h.storage.startupFailure(); err != nil {
+	if err := h.storage.StartupFailure(); err != nil {
 		return nil, githubMutationError(err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -263,7 +264,7 @@ func (h *hostServices) executeGitHubMutation(ctx context.Context, method string,
 		// The runner commits its receipt before it exits. Sampling it before the
 		// row read means a stopped runner can't hide a receipt it just wrote.
 		_, running := h.githubRunners.Load(scope.OperationID)
-		record, err := h.storage.gitHubMutationReceipt(ctx, scope.OperationID)
+		record, err := gitHubMutationReceipt(ctx, h.storage, scope.OperationID)
 		if err != nil {
 			return nil, githubMutationError(err)
 		}
@@ -279,7 +280,7 @@ func (h *hostServices) executeGitHubMutation(ctx context.Context, method string,
 			return nil, code
 		}
 		if method == "github.mutation.recover" {
-			record, err := h.storage.gitHubMutationReceipt(ctx, scope.OperationID)
+			record, err := gitHubMutationReceipt(ctx, h.storage, scope.OperationID)
 			if err != nil {
 				return nil, githubMutationError(err)
 			}
@@ -289,7 +290,7 @@ func (h *hostServices) executeGitHubMutation(ctx context.Context, method string,
 			h.scheduleGitHubRecovery(record, checkout, scope.Root)
 			return h.githubStatus(record), ""
 		}
-		records, err := h.storage.unfinishedGitHubMutations(ctx, checkout.Base.Host, checkout.Base.NameWithOwner)
+		records, err := unfinishedGitHubMutations(ctx, h.storage, checkout.Base.Host, checkout.Base.NameWithOwner)
 		if err != nil {
 			return nil, githubMutationError(err)
 		}
@@ -336,7 +337,7 @@ func (h *hostServices) beginGitHubMutation(ctx context.Context, service hostGitH
 	receipt := func() (any, string, bool) {
 		_, running := h.githubRunners.Load(scope.OperationID) // Before the row read; see complete.
 		done := startStep("receipt_read")
-		record, err := h.storage.gitHubMutationReceipt(ctx, scope.OperationID)
+		record, err := gitHubMutationReceipt(ctx, h.storage, scope.OperationID)
 		done()
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
@@ -401,7 +402,7 @@ func (h *hostServices) beginGitHubMutation(ctx context.Context, service hostGitH
 		return nil, "busy"
 	}
 	done = startStep("journal_begin")
-	record, admitted, err := h.storage.beginGitHubMutation(ctx, request)
+	record, admitted, err := beginGitHubMutation(ctx, h.storage, request)
 	done()
 	if !admitted {
 		h.githubRunners.Delete(scope.OperationID)

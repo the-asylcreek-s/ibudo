@@ -173,8 +173,8 @@ func freshHost(t *testing.T) *hostServices {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h.storage.startupError != nil {
-		t.Fatal(h.storage.startupError)
+	if h.storage.StartupFailure() != nil {
+		t.Fatal(h.storage.StartupFailure())
 	}
 	return h
 }

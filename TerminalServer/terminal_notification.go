@@ -48,7 +48,7 @@ func (a *hostActivity) acknowledgeTerminalNotifications(ctx context.Context, pay
 		CASE WHEN json_valid(metadata) THEN json_extract(metadata,'$.producer_kind') END='server' AND
 		CASE WHEN json_valid(metadata) THEN json_extract(metadata,'$.owning_server') END=?`
 	changed := false
-	err := a.storage.withDatabase(ctx, func(db *sql.DB) error {
+	err := a.storage.WithDatabase(ctx, func(db *sql.DB) error {
 		result, err := db.ExecContext(ctx, `UPDATE activity_events SET attention_state='cleared'
 			WHERE attention_state='unread' AND `+ownerNotification+
 			` AND rowid <= (SELECT rowid FROM activity_events WHERE id=? AND `+ownerNotification+`)`,

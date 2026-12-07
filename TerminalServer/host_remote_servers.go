@@ -28,7 +28,7 @@ func (h *hostServices) startRemoteServers(dir, socket string) {
 
 func (h *hostServices) remoteServerProfile(ctx context.Context, id string) (sshprofile.Profile, string) {
 	var profile sshprofile.Profile
-	err := h.storage.withDatabase(ctx, func(db *sql.DB) error {
+	err := h.storage.WithDatabase(ctx, func(db *sql.DB) error {
 		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 		if err != nil {
 			return err

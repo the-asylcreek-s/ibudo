@@ -9,6 +9,7 @@ import (
 
 	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/sshprofile"
+	"ibudo-terminal-server/internal/storage"
 )
 
 var sshCredentialOwnerMethods = []string{
@@ -53,7 +54,7 @@ func (h *hostServices) executeSSHCredentials(ctx context.Context, method string,
 	operation := strings.TrimPrefix(method, "ssh.credentials.")
 	var result any
 	var renamedProfileID string
-	err := h.storage.withDatabase(ctx, func(db *sql.DB) error {
+	err := h.storage.WithDatabase(ctx, func(db *sql.DB) error {
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
 			return err
@@ -100,8 +101,8 @@ func (h *hostServices) executeSSHCredentials(ctx context.Context, method string,
 			h.updateProfilePaneNames(context.WithoutCancel(ctx), renamedProfileID)
 		}
 		return result, ""
-	case storageFailureCode(err) != "":
-		return nil, storageFailureCode(err)
+	case storage.FailureCode(err) != "":
+		return nil, storage.FailureCode(err)
 	case errors.Is(err, errInvalidCredentialRequest):
 		return nil, "invalid_request"
 	case errors.Is(err, errSSHCredentialMetadata):

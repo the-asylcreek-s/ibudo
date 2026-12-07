@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/storage"
 )
 
 func (f *githubWorkflowFixture) fixtureBranch(oid string) string {
@@ -108,7 +109,7 @@ func TestGitHubCreatePublishesAndPreservesPartialResults(t *testing.T) {
 					t.Fatalf("receipt leaked %s", secret)
 				}
 				for _, suffix := range []string{"", "-wal"} {
-					data, _ := os.ReadFile(h.storage.databasePath + suffix)
+					data, _ := os.ReadFile(h.storage.Path() + suffix)
 					if strings.Contains(string(data), secret) {
 						t.Fatalf("journal leaked %s", secret)
 					}
@@ -348,7 +349,7 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 				}
 				f.git("add", "--", "staged.txt")
 			case "cleanup_checkpoint_failed", "cleanup_advance_failed":
-				db, err := openHostDatabase(h.storage.databasePath, "rw")
+				db, err := storage.OpenDatabase(h.storage.Path(), "rw")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -428,7 +429,7 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 						t.Fatalf("remote cleanup diagnostics: %+v", issues)
 					}
 				}
-				pending, err := h.storage.unfinishedGitHubMutations(context.Background(), "github.com", "fixture/project")
+				pending, err := unfinishedGitHubMutations(context.Background(), h.storage, "github.com", "fixture/project")
 				if err != nil || len(pending) != 0 {
 					t.Fatalf("finished merge retained exclusion: %+v %v", pending, err)
 				}
@@ -436,7 +437,7 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 				if done.Result != nil || done.Phase != "cleanup_pending" || done.CleanupCompleted != 0 || deletes.Load() != 0 {
 					t.Fatalf("journal failure did not keep the row pending: %+v %+v, deletes=%d", done, done.Result, deletes.Load())
 				}
-				db, err := openHostDatabase(h.storage.databasePath, "rw")
+				db, err := storage.OpenDatabase(h.storage.Path(), "rw")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -606,7 +607,8 @@ func TestGitHubMutationRejectsUnboundSpoofedStaleAndDenied(t *testing.T) {
 			t.Fatalf("stale head: %+v", r.Error)
 		}
 		original := h.storage
-		h.storage = &hostStorage{startupError: errStorageUnavailable}
+		h.storage = &storage.Store{}
+		h.storage.SetStartupError(storage.ErrUnavailable)
 		if r := fixtureMutationRPC(t, h, ctx, "begin", scope, input); r.Error == nil || r.Error.Code != "storage_unavailable" {
 			t.Fatalf("denied storage: %+v", r.Error)
 		}
