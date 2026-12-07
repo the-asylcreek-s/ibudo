@@ -311,10 +311,14 @@ func (h *hostServices) commitSession(ctx context.Context, readsTerminals bool,
 // nothing. The code is empty on success.
 func (h *hostServices) writeSession(ctx context.Context, readsTerminals bool,
 	run func(tx *sql.Tx, now time.Time) (*sessionEffect, error)) (*sessionEffect, string) {
+	release := func() {}
 	h.sessionMu.Lock()
+	// Deferred so a panic the caller recovers from still frees the lock.
+	defer func() {
+		h.sessionMu.Unlock()
+		release()
+	}()
 	effect, _, _, release, err := h.commitSession(ctx, readsTerminals, run)
-	h.sessionMu.Unlock()
-	release()
 	if err != nil {
 		return nil, sessionCommandFailureCode(err)
 	}
