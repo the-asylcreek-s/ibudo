@@ -308,7 +308,7 @@ func TestReconnectRefreshesAppearancePreservingTUICursor(t *testing.T) {
 	// Model output from an app while its viewer is disconnected.
 	term := s.terminals["appearance-pane"]
 	term.mu.Lock()
-	term.emu.write([]byte("\x1b[2 q\x1b[?1h"))
+	term.emu.Write([]byte("\x1b[2 q\x1b[?1h"))
 	term.mu.Unlock()
 	current, err := loadAppearance("testdata/appearance/appearance.json")
 	if err != nil {
@@ -331,8 +331,8 @@ func TestReconnectRefreshesAppearancePreservingTUICursor(t *testing.T) {
 	term.mu.Lock()
 	// Reset must use new configuration defaults, proving this updated defaults
 	// without forcing those defaults onto the app's current cursor.
-	term.emu.write([]byte("\x1b[0 q"))
-	reset, err := term.emu.snapshot()
+	term.emu.Write([]byte("\x1b[0 q"))
+	reset, err := term.emu.Snapshot()
 	term.mu.Unlock()
 	if err != nil {
 		t.Fatal(err)

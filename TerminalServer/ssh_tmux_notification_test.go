@@ -145,7 +145,7 @@ func TestSSHHelperRecordsLiveTmuxNotificationsAcrossReconnect(t *testing.T) {
 		awaitTmuxNotification(t, "PTY output after OSC", func() bool {
 			terminal.mu.Lock()
 			defer terminal.mu.Unlock()
-			snapshot, err := terminal.emu.snapshot()
+			snapshot, err := terminal.emu.Snapshot()
 			return err == nil && strings.Contains(string(snapshot), marker)
 		})
 	}

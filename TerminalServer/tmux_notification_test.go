@@ -143,7 +143,7 @@ func TestTmuxNotificationPassthrough(t *testing.T) {
 				awaitTmuxNotification(t, "PTY output after wrapper", func() bool {
 					client.mu.Lock()
 					defer client.mu.Unlock()
-					snapshot, err := client.emu.snapshot()
+					snapshot, err := client.emu.Snapshot()
 					return err == nil && strings.Contains(string(snapshot), "wrapped-drained")
 				})
 			}

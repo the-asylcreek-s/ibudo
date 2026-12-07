@@ -6,11 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+
+	"ibudo-terminal-server/internal/vt"
 )
 
 var snapshotFrameBudget = 60 << 20
-
-var errSnapshotTooLarge = errors.New("Scrollback is too large to restore. Lower scrollback-limit and start a new terminal.")
 
 // Requires t.mu. Measure the entire NDJSON frame before allocating replay data.
 func (t *terminal) snapshotEvent(cause string, sizeOwner bool, resizeSnapshotID string) (event, error) {
@@ -27,9 +27,9 @@ func (t *terminal) snapshotEvent(cause string, sizeOwner bool, resizeSnapshotID 
 	// data field and the newline in the frame budget.
 	remaining := snapshotFrameBudget - len(metadata) - len(`,"data":""`+"\n")
 	if remaining < 0 {
-		return event{}, errSnapshotTooLarge
+		return event{}, vt.ErrSnapshotTooLarge
 	}
-	e.Data, err = t.emu.snapshotWithLimit(remaining / 4 * 3)
+	e.Data, err = t.emu.SnapshotWithLimit(remaining / 4 * 3)
 	return e, err
 }
 
@@ -65,7 +65,7 @@ func (t *terminal) sendResizeSnapshot(v *viewer, r request) {
 }
 
 func snapshotError(err error, code string) event {
-	if errors.Is(err, errSnapshotTooLarge) {
+	if errors.Is(err, vt.ErrSnapshotTooLarge) {
 		code = "snapshot_too_large"
 	}
 	return event{Type: "error", Code: code, Message: err.Error()}

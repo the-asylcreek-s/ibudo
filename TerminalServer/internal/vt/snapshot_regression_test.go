@@ -1,4 +1,4 @@
-package main
+package vt
 
 import (
 	"bytes"
@@ -25,36 +25,36 @@ func TestSnapshotReplayPlacement(t *testing.T) {
 		{"wrap_disabled", history + "\x1b[2J\x1b[?7l\x1b[5;70HANCHORED", "_TAIL"},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
-			source, err := newEmulator(80, 24, -1)
+			source, err := New(80, 24, -1)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer source.close()
-			restored, err := newEmulator(80, 24, -1)
+			defer source.Close()
+			restored, err := New(80, 24, -1)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer restored.close()
-			source.write([]byte(fixture.input))
+			defer restored.Close()
+			source.Write([]byte(fixture.input))
 			if fixture.name == "history_resize" {
-				source.resize(57, 19, 0, 0)
-				restored.resize(57, 19, 0, 0)
+				source.Resize(57, 19, 0, 0)
+				restored.Resize(57, 19, 0, 0)
 			}
-			snapshot, err := source.snapshot()
+			snapshot, err := source.Snapshot()
 			if err != nil {
 				t.Fatal(err)
 			}
-			restored.write(snapshot)
-			sx, sy := source.cursorPosition()
-			rx, ry := restored.cursorPosition()
+			restored.Write(snapshot)
+			sx, sy := source.CursorPosition()
+			rx, ry := restored.CursorPosition()
 			if sx != rx || sy != ry {
 				t.Fatalf("cursor differs: expected (%d,%d), actual (%d,%d)", sx, sy, rx, ry)
 			}
-			visible, err := source.visibleText()
+			visible, err := source.VisibleText()
 			if err != nil {
 				t.Fatal(err)
 			}
-			replayVisible, err := restored.visibleText()
+			replayVisible, err := restored.VisibleText()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -62,31 +62,31 @@ func TestSnapshotReplayPlacement(t *testing.T) {
 				t.Fatalf("active viewport differs: expected %q actual %q", visible, replayVisible)
 			}
 			// Idempotent serialization also checks active row placement, history and modes.
-			again, err := source.snapshot()
+			again, err := source.Snapshot()
 			if err != nil {
 				t.Fatal(err)
 			}
 			if !bytes.Equal(snapshot, again) {
 				t.Fatal("snapshot mutated canonical state")
 			}
-			source.write([]byte(fixture.tail))
-			restored.write([]byte(fixture.tail))
-			expected, err := source.activeText()
+			source.Write([]byte(fixture.tail))
+			restored.Write([]byte(fixture.tail))
+			expected, err := source.ActiveText()
 			if err != nil {
 				t.Fatal(err)
 			}
-			actual, err := restored.activeText()
+			actual, err := restored.ActiveText()
 			if err != nil {
 				t.Fatal(err)
 			}
 			if !bytes.Equal(expected, actual) {
 				t.Fatalf("replay text differs after next input\nexpected %q\nactual %q", expected, actual)
 			}
-			expected, err = source.snapshot()
+			expected, err = source.Snapshot()
 			if err != nil {
 				t.Fatal(err)
 			}
-			actual, err = restored.snapshot()
+			actual, err = restored.Snapshot()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -103,32 +103,32 @@ func TestSnapshotReplayMultiPageNativeGeometry(t *testing.T) {
 		"\x1b[2J\x1b[2;1HWRAP_START" + strings.Repeat("wrapped-", 137) + "WRAP_END",
 		"\x1b[2J\x1b[7;13HPRIMARY\x1b[?1049h\x1b[2J\x1b[4;9HALTERNATE",
 	} {
-		source, err := newEmulator(250, 76, -1)
+		source, err := New(250, 76, -1)
 		if err != nil {
 			t.Fatal(err)
 		}
-		restored, err := newEmulator(250, 76, -1)
+		restored, err := New(250, 76, -1)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for i := 0; i < 420; i++ {
-			source.write([]byte(fmt.Sprintf("HISTORY_%03d\r\n", i)))
+			source.Write([]byte(fmt.Sprintf("HISTORY_%03d\r\n", i)))
 		}
-		source.write([]byte(content))
-		snapshot, err := source.snapshot()
+		source.Write([]byte(content))
+		snapshot, err := source.Snapshot()
 		if err != nil {
 			t.Fatal(err)
 		}
-		restored.write(snapshot)
+		restored.Write(snapshot)
 		for _, tail := range []string{"", "_TAIL", "\x1b[?1049l_PRIMARY_TAIL"} {
-			source.write([]byte(tail))
-			restored.write([]byte(tail))
-			sx, sy := source.cursorPosition()
-			rx, ry := restored.cursorPosition()
+			source.Write([]byte(tail))
+			restored.Write([]byte(tail))
+			sx, sy := source.CursorPosition()
+			rx, ry := restored.CursorPosition()
 			if sx != rx || sy != ry {
 				t.Fatalf("cursor expected %d,%d actual %d,%d", sx, sy, rx, ry)
 			}
-			for readIndex, read := range []func(*emulator) ([]byte, error){(*emulator).visibleText, (*emulator).activeText} {
+			for readIndex, read := range []func(*Emulator) ([]byte, error){(*Emulator).VisibleText, (*Emulator).ActiveText} {
 				expected, err := read(source)
 				if err != nil {
 					t.Fatal(err)
@@ -142,8 +142,8 @@ func TestSnapshotReplayMultiPageNativeGeometry(t *testing.T) {
 				}
 			}
 		}
-		source.close()
-		restored.close()
+		source.Close()
+		restored.Close()
 	}
 }
 
@@ -157,18 +157,18 @@ func TestSnapshotHoldsFrameWithSynchronizedOutput(t *testing.T) {
 		{"program_holding", "\x1b]2;title\a\x1b[?2026hHELLO\x1b[3;5HWORLD", true, 0},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
-			source, err := newEmulator(80, 24, -1)
+			source, err := New(80, 24, -1)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer source.close()
-			restored, err := newEmulator(80, 24, -1)
+			defer source.Close()
+			restored, err := New(80, 24, -1)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer restored.close()
-			source.write([]byte(fixture.input))
-			snapshot, err := source.snapshot()
+			defer restored.Close()
+			source.Write([]byte(fixture.input))
+			snapshot, err := source.Snapshot()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -181,15 +181,15 @@ func TestSnapshotHoldsFrameWithSynchronizedOutput(t *testing.T) {
 			if end := bytes.Index(snapshot, []byte("\x1b[?2026l")); end >= 0 && end > bytes.Index(snapshot, []byte("\x1b]2;title")) {
 				t.Fatal("hold must end before the title sequence")
 			}
-			restored.write(snapshot)
+			restored.Write(snapshot)
 			if restored.synchronizedOutput() != fixture.held {
 				t.Fatalf("expected restored synchronized output %v", fixture.held)
 			}
-			expected, err := source.visibleText()
+			expected, err := source.VisibleText()
 			if err != nil {
 				t.Fatal(err)
 			}
-			actual, err := restored.visibleText()
+			actual, err := restored.VisibleText()
 			if err != nil {
 				t.Fatal(err)
 			}

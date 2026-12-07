@@ -1,4 +1,4 @@
-package main
+package vt
 
 import (
 	"bytes"
@@ -16,33 +16,33 @@ func TestSnapshotContinuesPartialInput(t *testing.T) {
 		"PRIMARY\x1b[?1049hALTERNATE\x1b[?1049lTAIL",
 	} {
 		for split := 1; split < len(input); split++ {
-			source, err := newEmulator(80, 24, -1)
+			source, err := New(80, 24, -1)
 			if err != nil {
 				t.Fatal(err)
 			}
-			restored, err := newEmulator(80, 24, -1)
+			restored, err := New(80, 24, -1)
 			if err != nil {
-				source.close()
+				source.Close()
 				t.Fatal(err)
 			}
-			source.write([]byte(input[:split]))
-			snapshot, err := source.snapshot()
-			if err != nil {
-				t.Fatal(err)
-			}
-			restored.write(snapshot)
-			source.write([]byte(input[split:]))
-			restored.write([]byte(input[split:]))
-			expected, err := source.snapshot()
+			source.Write([]byte(input[:split]))
+			snapshot, err := source.Snapshot()
 			if err != nil {
 				t.Fatal(err)
 			}
-			actual, err := restored.snapshot()
+			restored.Write(snapshot)
+			source.Write([]byte(input[split:]))
+			restored.Write([]byte(input[split:]))
+			expected, err := source.Snapshot()
 			if err != nil {
 				t.Fatal(err)
 			}
-			source.close()
-			restored.close()
+			actual, err := restored.Snapshot()
+			if err != nil {
+				t.Fatal(err)
+			}
+			source.Close()
+			restored.Close()
 			if !bytes.Equal(expected, actual) {
 				t.Fatalf("reconnect inside %q at byte %d changed state", input, split)
 			}
@@ -51,18 +51,18 @@ func TestSnapshotContinuesPartialInput(t *testing.T) {
 }
 
 func TestSnapshotRejectsUnavailableContinuationAndRecovers(t *testing.T) {
-	source, err := newEmulator(80, 24, -1)
+	source, err := New(80, 24, -1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer source.close()
+	defer source.Close()
 	// A bounded tracker cannot reconstruct this unfinished OSC payload.
-	source.write(append([]byte("\x1b]2;"), bytes.Repeat([]byte("x"), 1024*1024+1)...))
-	if _, err := source.snapshot(); err == nil {
+	source.Write(append([]byte("\x1b]2;"), bytes.Repeat([]byte("x"), 1024*1024+1)...))
+	if _, err := source.Snapshot(); err == nil {
 		t.Fatal("incomplete overlimit sequence was silently lost")
 	}
-	source.write([]byte("\x07\x1b]2;recovered\x07"))
-	if _, err := source.snapshot(); err != nil {
+	source.Write([]byte("\x07\x1b]2;recovered\x07"))
+	if _, err := source.Snapshot(); err != nil {
 		t.Fatalf("ground state did not recover: %v", err)
 	}
 }

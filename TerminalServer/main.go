@@ -32,6 +32,7 @@ import (
 	"ibudo-remote/terminalnotification"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/vt"
 )
 
 type workspacePaneIdentity struct {
@@ -56,7 +57,7 @@ type request struct {
 	EnvironmentOverrides map[string]string         `json:"environmentOverrides,omitempty"`
 	PaneIdentity         *workspacePaneIdentity    `json:"paneIdentity,omitempty"`
 	Command              *launchCommand            `json:"command"`
-	Appearance           *appearance               `json:"appearance"`
+	Appearance           *vt.Appearance            `json:"appearance"`
 	// ScrollbackLimit is Ghostty's scrollback-limit in bytes, applied on creation.
 	ScrollbackLimit *uint64 `json:"scrollbackLimit"`
 	// ScrollbackLimitLines is Ghostty's scrollback-limit-lines, applied on
@@ -76,28 +77,28 @@ type request struct {
 	InputID string `json:"inputID,omitempty"`
 }
 type event struct {
-	ProtocolVersion    int              `json:"protocolVersion,omitempty"`
-	Type               string           `json:"type"`
-	Data               []byte           `json:"data,omitempty"`
-	TerminalID         string           `json:"terminalID,omitempty"`
-	Backend            string           `json:"backend,omitempty"`
-	PID                int              `json:"pid,omitempty"`
-	ServerPID          int              `json:"serverPID,omitempty"`
-	ServerID           string           `json:"serverID,omitempty"`
-	Build              string           `json:"build,omitempty"`
-	ServerOwnedStorage bool             `json:"serverOwnedStorage,omitempty"`
-	Replaced           bool             `json:"replaced,omitempty"`
-	Sequence           uint64           `json:"sequence"`
-	Cols               int              `json:"cols,omitempty"`
-	Rows               int              `json:"rows,omitempty"`
-	SizeOwner          *bool            `json:"sizeOwner,omitempty"`
-	Code               string           `json:"code,omitempty"`
-	Message            string           `json:"message,omitempty"`
-	Busy               bool             `json:"busy"`
-	Exited             bool             `json:"exited"`
-	ExitCode           *int             `json:"exitCode,omitempty"`
-	Terminals          []event          `json:"terminals,omitempty"`
-	Context            *terminalContext `json:"context,omitempty"`
+	ProtocolVersion    int         `json:"protocolVersion,omitempty"`
+	Type               string      `json:"type"`
+	Data               []byte      `json:"data,omitempty"`
+	TerminalID         string      `json:"terminalID,omitempty"`
+	Backend            string      `json:"backend,omitempty"`
+	PID                int         `json:"pid,omitempty"`
+	ServerPID          int         `json:"serverPID,omitempty"`
+	ServerID           string      `json:"serverID,omitempty"`
+	Build              string      `json:"build,omitempty"`
+	ServerOwnedStorage bool        `json:"serverOwnedStorage,omitempty"`
+	Replaced           bool        `json:"replaced,omitempty"`
+	Sequence           uint64      `json:"sequence"`
+	Cols               int         `json:"cols,omitempty"`
+	Rows               int         `json:"rows,omitempty"`
+	SizeOwner          *bool       `json:"sizeOwner,omitempty"`
+	Code               string      `json:"code,omitempty"`
+	Message            string      `json:"message,omitempty"`
+	Busy               bool        `json:"busy"`
+	Exited             bool        `json:"exited"`
+	ExitCode           *int        `json:"exitCode,omitempty"`
+	Terminals          []event     `json:"terminals,omitempty"`
+	Context            *vt.Context `json:"context,omitempty"`
 	snapshotCause      string
 
 	ResizeSnapshotID      string `json:"resizeSnapshotID,omitempty"`
@@ -234,7 +235,7 @@ type terminal struct {
 	sequence                uint64
 	master                  *os.File
 	cmd                     *exec.Cmd
-	emu                     *emulator
+	emu                     *vt.Emulator
 	viewers                 map[*viewer]bool
 	sizeOwner               *viewer
 	pendingResize           *pendingResize
@@ -254,7 +255,7 @@ func (t *terminal) release() {
 		t.cancelResize()
 	}
 	if t.exited && t.closed && t.emu != nil {
-		t.emu.close()
+		t.emu.Close()
 		t.emu = nil
 	}
 }
@@ -430,7 +431,7 @@ func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, m
 	var err error
 	config := r.Appearance
 	if config != nil {
-		if err := config.validate(); err != nil {
+		if err := config.Validate(); err != nil {
 			return nil, err
 		}
 	}
@@ -445,7 +446,7 @@ func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, m
 		return nil, err
 	}
 	t.pid = t.cmd.Process.Pid
-	scrollbackLimit := uint64(defaultScrollbackLimit)
+	scrollbackLimit := uint64(vt.DefaultScrollbackLimit)
 	if r.ScrollbackLimit != nil {
 		scrollbackLimit = *r.ScrollbackLimit
 	}
@@ -457,7 +458,7 @@ func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, m
 		raw, err = t.master.SyscallConn()
 		if err == nil {
 			controlErr := raw.Control(func(fd uintptr) {
-				t.emu, err = newEmulatorWithScrollback(cols, rows, int(fd), scrollbackLimit, r.ScrollbackLimitLines)
+				t.emu, err = vt.NewWithScrollback(cols, rows, int(fd), scrollbackLimit, r.ScrollbackLimitLines)
 			})
 			if controlErr != nil {
 				err = controlErr
@@ -465,14 +466,14 @@ func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, m
 		}
 	}
 	if err == nil {
-		err = t.emu.configureTerminfo(t.cmd.Env)
+		err = t.emu.ConfigureTerminfo(t.cmd.Env)
 	}
 	if err == nil {
-		err = t.emu.applyAppearance(config)
+		err = t.emu.ApplyAppearance(config)
 	}
 	if err != nil {
 		if t.emu != nil {
-			t.emu.close()
+			t.emu.Close()
 		}
 		t.cmd.Process.Kill()
 		if t.toolSlave != nil {
@@ -515,12 +516,12 @@ func (s *server) read(t *terminal) {
 			})
 		}
 		t.mu.Lock()
-		t.emu.write(b)
+		t.emu.Write(b)
 		var metadata terminalMetadata
 		if s.host != nil {
-			metadata.Title = t.emu.titleReport()
+			metadata.Title = t.emu.TitleReport()
 			if t.managed == nil {
-				metadata.CWD = t.emu.pwdReport()
+				metadata.CWD = t.emu.PWDReport()
 			}
 		}
 		t.sendOutput(b)
@@ -654,7 +655,7 @@ func (t *terminal) resize(r request, cols, rows int) bool {
 		return false
 	}
 	cellWidth, cellHeight := cellSize(r)
-	t.emu.resize(cols, rows, cellWidth, cellHeight)
+	t.emu.Resize(cols, rows, cellWidth, cellHeight)
 	if raw, err := t.master.SyscallConn(); err == nil {
 		size := winsize(r, cols, rows)
 		raw.Control(func(fd uintptr) {
@@ -842,7 +843,7 @@ func (v *viewer) writeEvents(done <-chan struct{}) {
 		}
 		if err != nil {
 			log.Printf("viewer resync failed: %v", err)
-			if errors.Is(err, errSnapshotTooLarge) {
+			if errors.Is(err, vt.ErrSnapshotTooLarge) {
 				conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 				_ = writeEvent(conn, snapshotError(err, ""))
 			}
@@ -1030,9 +1031,9 @@ func (s *server) handle(conn net.Conn) {
 				continue
 			}
 			if r.Appearance != nil {
-				err = r.Appearance.validate()
+				err = r.Appearance.Validate()
 				if err == nil {
-					err = target.emu.applyAppearance(r.Appearance)
+					err = target.emu.ApplyAppearance(r.Appearance)
 				}
 				// The same request fails the same way, so retrying cannot help.
 				if err != nil {
@@ -1116,14 +1117,14 @@ func (s *server) handle(conn net.Conn) {
 		case "configure":
 			if r.Appearance == nil {
 				v.send(event{Type: "error", Message: "appearance required"})
-			} else if err := r.Appearance.validate(); err != nil {
+			} else if err := r.Appearance.Validate(); err != nil {
 				v.send(event{Type: "error", Message: err.Error()})
 			} else if t.emu != nil {
-				if err := t.emu.applyAppearance(r.Appearance); err != nil {
+				if err := t.emu.ApplyAppearance(r.Appearance); err != nil {
 					v.send(event{Type: "error", Message: err.Error()})
 				} else {
 					t.sequence++
-					update := t.event("output", t.emu.cursorSequence())
+					update := t.event("output", t.emu.CursorSequence())
 					for viewer := range t.viewers {
 						viewer.send(update)
 					}

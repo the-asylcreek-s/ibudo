@@ -4,6 +4,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"ibudo-terminal-server/internal/vt"
 )
 
 // An owner resize reflows the client's screen before the server's. Only output
@@ -29,11 +31,11 @@ func TestOwnerResizeRepairNeedsRacingOutput(t *testing.T) {
 			quietPeriod := resizeQuietPeriod
 			resizeQuietPeriod = 100 * time.Millisecond
 			t.Cleanup(func() { resizeQuietPeriod = quietPeriod })
-			emu, err := newEmulator(52, 12, -1)
+			emu, err := vt.New(52, 12, -1)
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(emu.close)
+			t.Cleanup(emu.Close)
 			owner := &viewer{out: make(chan event, 8)}
 			follower := &viewer{out: make(chan event, 8)}
 			term := &terminal{
@@ -85,11 +87,11 @@ func TestOwnerResizeRepairNeedsRacingOutput(t *testing.T) {
 }
 
 func TestOwnerResizeRepairIsSkippedWithoutFollowers(t *testing.T) {
-	emu, err := newEmulator(52, 12, -1)
+	emu, err := vt.New(52, 12, -1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(emu.close)
+	t.Cleanup(emu.Close)
 	owner := &viewer{out: make(chan event, 8)}
 	term := &terminal{
 		cols: 40, rows: 12, emu: emu, sizeOwner: owner, viewers: map[*viewer]bool{owner: true},
@@ -121,11 +123,11 @@ func TestOwnerResizeBounceIsRepaired(t *testing.T) {
 			quietPeriod := resizeQuietPeriod
 			resizeQuietPeriod = 100 * time.Millisecond
 			t.Cleanup(func() { resizeQuietPeriod = quietPeriod })
-			emu, err := newEmulator(52, 12, -1)
+			emu, err := vt.New(52, 12, -1)
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(emu.close)
+			t.Cleanup(emu.Close)
 			owner := &viewer{out: make(chan event, 8)}
 			term := &terminal{
 				cols: 52, rows: 12, sequence: 5, emu: emu, sizeOwner: owner,

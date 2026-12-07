@@ -1,6 +1,6 @@
 //go:build darwin && vt_upgrade
 
-package main
+package vt
 
 import (
 	"bytes"
@@ -15,17 +15,17 @@ func TestVTUpgradeScrollback(t *testing.T) {
 	e := newVTUpgradeEmulator(t)
 	line := []byte("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ\r\n")
 	chunk := bytes.Repeat(line, 1024)
-	e.write([]byte("oldest-marker\r\n"))
+	e.Write([]byte("oldest-marker\r\n"))
 	const writes = 4096
 	before := vtUpgradePeakRSS(t)
 	start := time.Now()
 	for i := 0; i < writes; i++ {
-		e.write(chunk)
+		e.Write(chunk)
 	}
 	elapsed := time.Since(start)
 	after := vtUpgradePeakRSS(t)
-	e.write([]byte("latest-marker"))
-	snapshot, err := e.snapshot()
+	e.Write([]byte("latest-marker"))
+	snapshot, err := e.Snapshot()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +39,7 @@ func TestVTUpgradeScrollback(t *testing.T) {
 func TestVTUpgradeResize(t *testing.T) {
 	e := newVTUpgradeEmulator(t)
 	chunk := bytes.Repeat([]byte("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ\r\n"), 256)
-	e.write(chunk)
+	e.Write(chunk)
 	sizes := [][2]int{{132, 32}, {60, 48}, {100, 15}, {80, 24}}
 	positions := make([][]byte, len(sizes))
 	for i, size := range sizes {
@@ -50,12 +50,12 @@ func TestVTUpgradeResize(t *testing.T) {
 	start := time.Now()
 	for i := 0; i < cycles; i++ {
 		for j, size := range sizes {
-			e.resize(size[0], size[1], 8, 16)
-			e.write(positions[j])
-			if x, y := e.cursorPosition(); int(x) != size[0]-1 || int(y) != size[1]-1 {
+			e.Resize(size[0], size[1], 8, 16)
+			e.Write(positions[j])
+			if x, y := e.CursorPosition(); int(x) != size[0]-1 || int(y) != size[1]-1 {
 				t.Fatalf("resize to %dx%d left bottom-right cursor at (%d,%d)", size[0], size[1], x, y)
 			}
-			e.write(chunk)
+			e.Write(chunk)
 		}
 	}
 	elapsed := time.Since(start)
@@ -64,14 +64,14 @@ func TestVTUpgradeResize(t *testing.T) {
 		float64(cycles*len(sizes))/elapsed.Seconds(), after-before, after)
 }
 
-func newVTUpgradeEmulator(t *testing.T) *emulator {
+func newVTUpgradeEmulator(t *testing.T) *Emulator {
 	t.Helper()
 	lines := uint64(100)
-	e, err := newEmulatorWithScrollback(80, 24, -1, ^uint64(0), &lines)
+	e, err := NewWithScrollback(80, 24, -1, ^uint64(0), &lines)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(e.close)
+	t.Cleanup(e.Close)
 	return e
 }
 

@@ -1,18 +1,15 @@
-package main
+package vt
 
 // #include <ghostty/vt.h>
 import "C"
 
 import (
-	"errors"
 	"fmt"
 	"unsafe"
-
-	"ibudo-terminal-server/internal/hostapi"
 )
 
 // Title, PWD and AtPrompt are terminal reports, not OS process observations.
-type terminalContext struct {
+type Context struct {
 	Text     string `json:"text"`
 	Title    string `json:"title"`
 	PWD      string `json:"pwd"`
@@ -23,11 +20,11 @@ type terminalContext struct {
 }
 
 // Caller holds terminal.mu so borrowed strings and screen data share a sequence.
-func (e *emulator) context() (*terminalContext, error) {
+func (e *Emulator) Context() (*Context, error) {
 	if e == nil {
 		return nil, fmt.Errorf("context requires an available Ghostty terminal")
 	}
-	text, err := e.visibleText()
+	text, err := e.VisibleText()
 	if err != nil {
 		return nil, err
 	}
@@ -47,12 +44,12 @@ func (e *emulator) context() (*terminalContext, error) {
 			return nil, fmt.Errorf("Ghostty context field %d: %d", item.key, result)
 		}
 	}
-	x, y := e.cursorPosition()
+	x, y := e.CursorPosition()
 	name := "primary"
 	if screen == C.GHOSTTY_TERMINAL_SCREEN_ALTERNATE {
 		name = "alternate"
 	}
-	return &terminalContext{
+	return &Context{
 		Text: string(text), Title: C.GoStringN((*C.char)(unsafe.Pointer(title.ptr)), C.int(title.len)),
 		PWD:    C.GoStringN((*C.char)(unsafe.Pointer(pwd.ptr)), C.int(pwd.len)),
 		Screen: name, CursorX: x, CursorY: y, AtPrompt: bool(prompt),
@@ -60,7 +57,7 @@ func (e *emulator) context() (*terminalContext, error) {
 }
 
 // imagePlacements exposes canonical state for replay roundtrip verification.
-func (e *emulator) imagePlacements() (map[uint32]string, error) {
+func (e *Emulator) imagePlacements() (map[uint32]string, error) {
 	var storage C.GhosttyKittyGraphics
 	if r := C.ghostty_terminal_get(e.terminal, C.GHOSTTY_TERMINAL_DATA_KITTY_GRAPHICS, unsafe.Pointer(&storage)); r != C.GHOSTTY_SUCCESS {
 		return nil, fmt.Errorf("graphics: %d", r)
@@ -90,48 +87,4 @@ func (e *emulator) imagePlacements() (map[uint32]string, error) {
 		result[uint32(id)] = fmt.Sprintf("%d:%d:%d:%d:%x", pid, r, point.x, point.y, C.GoBytes(unsafe.Pointer(pixels.ptr), C.int(pixels.len)))
 	}
 	return result, nil
-}
-
-// Caller holds terminal.mu.
-func (t *terminal) contextEvent() event {
-	if t.emu == nil {
-		return event{Type: "error", Message: "terminal closed"}
-	}
-	context, err := t.emu.context()
-	if err != nil {
-		return event{Type: "error", Message: err.Error()}
-	}
-	response := t.event("context", nil)
-	response.Context = context
-	return response
-}
-
-// observeContext answers an unattached context request with the same lookup
-// attach uses for existing terminals, so it never spawns a shell.
-func (s *server) observeContext(r request) event {
-	if !hostapi.ValidTerminalID(r.TerminalID) {
-		return event{Type: "error", Message: "invalid terminalID"}
-	}
-	s.mu.Lock()
-	target, err := s.existingTerminalLocked(r)
-	// recreate only lets attach respawn a lost ID; context never recreates.
-	lost := target == nil && err == nil && s.lost[r.TerminalID]
-	s.mu.Unlock()
-	var exited exitedError
-	switch {
-	case lost || errors.Is(err, errLost):
-		return event{Type: "lost", TerminalID: r.TerminalID}
-	case errors.As(err, &exited):
-		return event{Type: "exited", TerminalID: r.TerminalID, Exited: true, ExitCode: &exited.code}
-	case err != nil:
-		return event{Type: "error", Message: err.Error()}
-	case target == nil:
-		return event{Type: "missing", TerminalID: r.TerminalID}
-	}
-	target.mu.Lock()
-	defer target.mu.Unlock()
-	if target.exited {
-		return target.event("exited", nil)
-	}
-	return target.contextEvent()
 }

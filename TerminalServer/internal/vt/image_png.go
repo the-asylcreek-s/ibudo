@@ -1,4 +1,4 @@
-package main
+package vt
 
 /*
 #include <ghostty/vt.h>

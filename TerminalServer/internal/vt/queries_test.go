@@ -1,4 +1,4 @@
-package main
+package vt
 
 import (
 	"os"
@@ -19,16 +19,16 @@ func TestCanonicalQueries(t *testing.T) {
 	if err := syscall.SetNonblock(fd, true); err != nil {
 		t.Fatal(err)
 	}
-	terminal, err := newEmulator(91, 37, int(write.Fd()))
+	terminal, err := New(91, 37, int(write.Fd()))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer terminal.close()
+	defer terminal.Close()
 	query := func(input, expected string) {
 		t.Helper()
 		// Feed byte by byte to exercise the persistent DCS and OSC parsers.
 		for _, b := range []byte(input) {
-			terminal.write([]byte{b})
+			terminal.Write([]byte{b})
 		}
 		var got []byte
 		for {
@@ -77,14 +77,14 @@ func TestCanonicalQueries(t *testing.T) {
 	query("\x1bP+q"+strings.Repeat("41", 32)+"\x1b\\", "\x1bP0+r"+strings.Repeat("41", 32)+"\x1b\\")
 	query("\x1bP+q436f\x1b\\", "\x1bP1+r436F=323536\x1b\\")
 	query("\x1bP+q544e;FFFF\x1b\\", "\x1bP0+r544E\x1b\\\x1bP0+rFFFF\x1b\\")
-	if err := terminal.configureTerminfo([]string{"TERM=xterm-256color"}); err != nil {
+	if err := terminal.ConfigureTerminfo([]string{"TERM=xterm-256color"}); err != nil {
 		t.Fatal(err)
 	}
 	query("\x1bP+q544e;FFFF\x1b\\", "\x1bP1+r544E=787465726D2D323536636F6C6F72\x1b\\\x1bP0+rFFFF\x1b\\")
 	query("\x1b[18t", "\x1b[8;37;91t")
 	// Pixel sizes are unknown until a viewer sends its cell size.
 	query("\x1b[14t\x1b[16t", "\x1b[4;0;0t\x1b[6;0;0t")
-	terminal.resize(103, 41, 9, 18)
+	terminal.Resize(103, 41, 9, 18)
 	query("\x1b[18t", "\x1b[8;41;103t")
 	query("\x1b[14t\x1b[16t", "\x1b[4;738;927t\x1b[6;18;9t")
 	// The title is never reported: output could set one and have it typed into the shell.

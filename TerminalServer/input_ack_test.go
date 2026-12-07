@@ -7,6 +7,8 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"ibudo-terminal-server/internal/vt"
 )
 
 func TestTaggedInputAcknowledgesAfterOrderedPTYWrite(t *testing.T) {
@@ -16,11 +18,11 @@ func TestTaggedInputAcknowledgesAfterOrderedPTYWrite(t *testing.T) {
 	}
 	defer reader.Close()
 	defer writer.Close()
-	emu, err := newEmulator(80, 24, -1)
+	emu, err := vt.New(80, 24, -1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer emu.close()
+	defer emu.Close()
 	const id = "input-ack"
 	s := &server{terminals: map[string]*terminal{
 		id: {id: id, master: writer, emu: emu, viewers: make(map[*viewer]bool)},

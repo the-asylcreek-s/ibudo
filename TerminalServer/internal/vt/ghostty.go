@@ -1,4 +1,4 @@
-package main
+package vt
 
 /*
 #include <ghostty/vt.h>
@@ -78,6 +78,7 @@ static int snapshot(GhosttyTerminal t, uint8_t **out, size_t *len, int plain) {
 */
 import "C"
 import (
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -85,18 +86,18 @@ import (
 	"unsafe"
 )
 
-type emulator struct{ terminal C.GhosttyTerminal }
+type Emulator struct{ terminal C.GhosttyTerminal }
 
 // defaultScrollbackLimit is Ghostty's default scrollback-limit, in bytes.
-const defaultScrollbackLimit = 10_000_000
+const DefaultScrollbackLimit = 10_000_000
 
-func newEmulator(cols, rows, fd int) (*emulator, error) {
-	return newEmulatorWithScrollback(cols, rows, fd, defaultScrollbackLimit, nil)
+func New(cols, rows, fd int) (*Emulator, error) {
+	return NewWithScrollback(cols, rows, fd, DefaultScrollbackLimit, nil)
 }
 
 // newEmulatorWithScrollback applies Ghostty's byte limit and, when set, its
 // line limit; whichever is reached first trims history.
-func newEmulatorWithScrollback(cols, rows, fd int, scrollbackLimit uint64, scrollbackLimitLines *uint64) (*emulator, error) {
+func NewWithScrollback(cols, rows, fd int, scrollbackLimit uint64, scrollbackLimitLines *uint64) (*Emulator, error) {
 	lines := ^C.size_t(0) // SIZE_MAX: no line limit
 	if scrollbackLimitLines != nil {
 		lines = C.size_t(*scrollbackLimitLines)
@@ -105,23 +106,23 @@ func newEmulatorWithScrollback(cols, rows, fd int, scrollbackLimit uint64, scrol
 	if t == nil {
 		return nil, fmt.Errorf("Ghostty allocation failed")
 	}
-	return &emulator{t}, nil
+	return &Emulator{t}, nil
 }
-func (e *emulator) write(b []byte) {
+func (e *Emulator) Write(b []byte) {
 	if len(b) > 0 {
 		C.ghostty_terminal_vt_write(e.terminal, (*C.uint8_t)(unsafe.Pointer(&b[0])), C.size_t(len(b)))
 	}
 }
 
 // resize takes the cell size in pixels, zero when the viewer did not send one.
-func (e *emulator) resize(cols, rows, cellWidth, cellHeight int) {
+func (e *Emulator) Resize(cols, rows, cellWidth, cellHeight int) {
 	C.ghostty_terminal_resize(e.terminal, C.uint16_t(cols), C.uint16_t(rows), C.uint32_t(cellWidth), C.uint32_t(cellHeight))
 }
-func (e *emulator) snapshot() ([]byte, error) {
-	return e.snapshotWithLimit(math.MaxInt)
+func (e *Emulator) Snapshot() ([]byte, error) {
+	return e.SnapshotWithLimit(math.MaxInt)
 }
 
-func (e *emulator) snapshotWithLimit(maxBytes int) ([]byte, error) {
+func (e *Emulator) SnapshotWithLimit(maxBytes int) ([]byte, error) {
 	var formatter C.GhosttyFormatter
 	if r := C.snapshot_formatter(e.terminal, &formatter, 0); r != C.GHOSTTY_SUCCESS {
 		return nil, fmt.Errorf("Ghostty formatter: %d", r)
@@ -134,7 +135,7 @@ func (e *emulator) snapshotWithLimit(maxBytes int) ([]byte, error) {
 	// The formatter omits dynamic cursor color; reset stale replay RGB when absent.
 	// RIS clears the viewer's previous parser state before canonical reconstruction.
 	// Synchronized output keeps the viewer from drawing the reset before the cells arrive.
-	prefix := append([]byte("\x1bc\x1b[?2026h"), e.cursorSequence()...)
+	prefix := append([]byte("\x1bc\x1b[?2026h"), e.CursorSequence()...)
 	// When the program holds frames itself, the formatter re-emits mode 2026 and the
 	// program's own ?2026l ends the hold.
 	var syncEnd []byte
@@ -143,7 +144,7 @@ func (e *emulator) snapshotWithLimit(maxBytes int) ([]byte, error) {
 	}
 	// The formatter reconstructs screen state and PWD, but omits window title.
 	var titleSequence string
-	if text := e.titleReport(); text != "" {
+	if text := e.TitleReport(); text != "" {
 		text = strings.Map(func(r rune) rune {
 			if r < 32 || r == 127 {
 				return -1
@@ -163,7 +164,7 @@ func (e *emulator) snapshotWithLimit(maxBytes int) ([]byte, error) {
 	// leave empty malloc regions resident after large snapshots on macOS.
 	size := len(prefix) + int(n) + len(syncEnd) + len(titleSequence) + int(length)
 	if size > maxBytes {
-		return nil, errSnapshotTooLarge
+		return nil, ErrSnapshotTooLarge
 	}
 	result := make([]byte, size)
 	offset := copy(result, prefix)
@@ -183,13 +184,13 @@ func (e *emulator) snapshotWithLimit(maxBytes int) ([]byte, error) {
 	return result[:offset], nil
 }
 
-func (e *emulator) synchronizedOutput() bool {
+func (e *Emulator) synchronizedOutput() bool {
 	config := C.GhosttyTerminalModeConfig{mode: C.GHOSTTY_MODE_SYNCHRONIZED_OUTPUT}
 	return C.ghostty_terminal_get(e.terminal, C.GHOSTTY_TERMINAL_DATA_MODE, unsafe.Pointer(&config)) == C.GHOSTTY_SUCCESS && bool(config.value)
 }
 
 // titleReport copies the program title while the caller holds the terminal lock.
-func (e *emulator) titleReport() string {
+func (e *Emulator) TitleReport() string {
 	var title C.GhosttyString
 	if C.ghostty_terminal_get(e.terminal, C.GHOSTTY_TERMINAL_DATA_TITLE, unsafe.Pointer(&title)) != C.GHOSTTY_SUCCESS || title.len == 0 {
 		return ""
@@ -198,7 +199,7 @@ func (e *emulator) titleReport() string {
 }
 
 // pwdReport copies the raw OSC 7 payload while the caller holds the terminal lock.
-func (e *emulator) pwdReport() string {
+func (e *Emulator) PWDReport() string {
 	var pwd C.GhosttyString
 	if C.ghostty_terminal_get(e.terminal, C.GHOSTTY_TERMINAL_DATA_PWD, unsafe.Pointer(&pwd)) != C.GHOSTTY_SUCCESS || pwd.len == 0 {
 		return ""
@@ -206,7 +207,7 @@ func (e *emulator) pwdReport() string {
 	return C.GoStringN((*C.char)(unsafe.Pointer(pwd.ptr)), C.int(pwd.len))
 }
 
-func (e *emulator) cursorSequence() []byte {
+func (e *Emulator) CursorSequence() []byte {
 	var cursor C.GhosttyColorRgb
 	if C.ghostty_terminal_get(e.terminal, C.GHOSTTY_TERMINAL_DATA_COLOR_CURSOR, unsafe.Pointer(&cursor)) == C.GHOSTTY_SUCCESS {
 		return []byte(fmt.Sprintf("\x1b]12;rgb:%02x/%02x/%02x\a", cursor.r, cursor.g, cursor.b))
@@ -214,9 +215,9 @@ func (e *emulator) cursorSequence() []byte {
 	return []byte("\x1b]112\a")
 }
 
-func (e *emulator) close() { C.ghostty_terminal_free(e.terminal) }
+func (e *Emulator) Close() { C.ghostty_terminal_free(e.terminal) }
 
-func (e *emulator) configureTerminfo(environment []string) error {
+func (e *Emulator) ConfigureTerminfo(environment []string) error {
 	for _, entry := range environment {
 		name, found := strings.CutPrefix(entry, "TERM=")
 		if !found {
@@ -237,7 +238,7 @@ func (e *emulator) configureTerminfo(environment []string) error {
 	return nil
 }
 
-func (e *emulator) applyAppearance(a *appearance) error {
+func (e *Emulator) ApplyAppearance(a *Appearance) error {
 	if a == nil {
 		return nil
 	}
@@ -289,7 +290,7 @@ func (e *emulator) applyAppearance(a *appearance) error {
 }
 
 // activeText is used by parser roundtrip checks, independently of VT extras.
-func (e *emulator) activeText() ([]byte, error) {
+func (e *Emulator) ActiveText() ([]byte, error) {
 	var p *C.uint8_t
 	var n C.size_t
 	if r := C.snapshot(e.terminal, &p, &n, 1); r != 0 {
@@ -300,13 +301,13 @@ func (e *emulator) activeText() ([]byte, error) {
 }
 
 // Parser-state inspection for focused snapshot regressions.
-func (e *emulator) cursorPosition() (uint16, uint16) {
+func (e *Emulator) CursorPosition() (uint16, uint16) {
 	var x, y C.uint16_t
 	C.ghostty_terminal_get(e.terminal, C.GHOSTTY_TERMINAL_DATA_CURSOR_X, unsafe.Pointer(&x))
 	C.ghostty_terminal_get(e.terminal, C.GHOSTTY_TERMINAL_DATA_CURSOR_Y, unsafe.Pointer(&y))
 	return uint16(x), uint16(y)
 }
-func (e *emulator) visibleText() ([]byte, error) {
+func (e *Emulator) VisibleText() ([]byte, error) {
 	var p *C.uint8_t
 	var n C.size_t
 	if r := C.snapshot(e.terminal, &p, &n, 2); r != 0 {
@@ -315,3 +316,5 @@ func (e *emulator) visibleText() ([]byte, error) {
 	defer C.ghostty_free(nil, p, n)
 	return C.GoBytes(unsafe.Pointer(p), C.int(n)), nil
 }
+
+var ErrSnapshotTooLarge = errors.New("Scrollback is too large to restore. Lower scrollback-limit and start a new terminal.")

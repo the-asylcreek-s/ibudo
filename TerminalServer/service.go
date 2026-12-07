@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/vt"
 )
 
 // buildID identifies the sources this binary was built from. scripts/build-terminal-server.sh
@@ -130,11 +131,11 @@ func checkServerState(stateDir string) error {
 	if stateDir == "" {
 		return errors.New("--state-dir required")
 	}
-	emulator, err := newEmulator(80, 24, -1)
+	emulator, err := vt.New(80, 24, -1)
 	if err != nil {
 		return err
 	}
-	emulator.close()
+	emulator.Close()
 	if _, err := os.ReadDir(stateDir); err != nil {
 		return fmt.Errorf("read state directory: %w", err)
 	}

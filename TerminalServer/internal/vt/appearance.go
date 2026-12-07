@@ -1,4 +1,4 @@
-package main
+package vt
 
 import (
 	"fmt"
@@ -7,14 +7,14 @@ import (
 )
 
 // Appearance comes from the native renderer on attachment and configuration reload.
-type appearance struct {
+type Appearance struct {
 	Colors      map[string]string `json:"colors"`
 	Palette     map[string]string `json:"palette"`
 	CursorStyle string            `json:"cursorStyle"`
 	CursorBlink bool              `json:"cursorBlink"`
 }
 
-func (value *appearance) validate() error {
+func (value *Appearance) Validate() error {
 	for _, key := range []string{"foreground", "background"} {
 		if _, err := appearanceRGB(value.Colors[key]); err != nil {
 			return fmt.Errorf("%s: %w", key, err)

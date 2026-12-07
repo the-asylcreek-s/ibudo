@@ -37,7 +37,7 @@ func (s *server) uploadDestination(id string) (any, string) {
 	if term == nil {
 		return nil, "terminal_unavailable"
 	}
-	report, dir := term.emu.pwdReport(), term.cmd.Dir
+	report, dir := term.emu.PWDReport(), term.cmd.Dir
 	unlock()
 
 	home, err := os.UserHomeDir()

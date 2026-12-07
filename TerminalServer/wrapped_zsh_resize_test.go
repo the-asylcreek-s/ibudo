@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/creack/pty"
+
+	"ibudo-terminal-server/internal/vt"
 )
 
 func TestIBD215WrappedZshPromptResize(t *testing.T) {
@@ -84,17 +86,17 @@ func TestIBD215WrappedZshPromptResize(t *testing.T) {
 				client.output(t, "\x1b[?2004h")
 			}
 
-			dump := func(label string, emu *emulator) []byte {
+			dump := func(label string, emu *vt.Emulator) []byte {
 				t.Helper()
-				visible, err := emu.visibleText()
+				visible, err := emu.VisibleText()
 				if err != nil {
 					t.Fatal(err)
 				}
-				all, err := emu.activeText()
+				all, err := emu.ActiveText()
 				if err != nil {
 					t.Fatal(err)
 				}
-				x, y := emu.cursorPosition()
+				x, y := emu.CursorPosition()
 				t.Logf("%s cursor=(%d,%d) visible=%q history+visible=%q", label, x, y, visible, all)
 				return all
 			}
@@ -122,22 +124,22 @@ func TestIBD215WrappedZshPromptResize(t *testing.T) {
 			}
 			assertPrompt(initialCols, 1, 1, dumpTerminal("52 columns initial"))
 			for i, cols := range []int{14, 52, 15, 20, 17, 52} {
-				var viewer *emulator
+				var viewer *vt.Emulator
 				if variant == "ibudo" && cols == 14 {
 					term.mu.Lock()
-					snapshot, err := term.emu.snapshot()
+					snapshot, err := term.emu.Snapshot()
 					term.mu.Unlock()
 					if err != nil {
 						t.Fatal(err)
 					}
 					t.Logf("repair snapshot contains OSC 133=%t", bytes.Contains(snapshot, []byte("\x1b]133;")))
-					viewer, err = newEmulator(initialCols, rows, -1)
+					viewer, err = vt.New(initialCols, rows, -1)
 					if err != nil {
 						t.Fatal(err)
 					}
-					defer viewer.close()
-					viewer.write(snapshot)
-					viewer.resize(cols, rows, 0, 0)
+					defer viewer.Close()
+					viewer.Write(snapshot)
+					viewer.Resize(cols, rows, 0, 0)
 				}
 				if variant == "ibudo-queued" {
 					client.send(t, request{Op: "resize", Cols: queuedCols, Rows: rows})
@@ -155,7 +157,7 @@ func TestIBD215WrappedZshPromptResize(t *testing.T) {
 				})
 				t.Logf("%d columns zsh redraw=%q", cols, redraw)
 				if viewer != nil {
-					viewer.write(redraw)
+					viewer.Write(redraw)
 					dump("14 columns snapshot viewer after zsh redraw", viewer)
 				}
 				headers, historyLines := 1, 1
@@ -262,8 +264,8 @@ func assertIBD215ResizeGrid(t *testing.T, s *server, id string, last request) {
 		t.Errorf("PTY winsize = %+v, want %+v", size, want)
 	}
 	// Ghostty clamps cursor addressing to the size of its active grid.
-	term.emu.write([]byte("\x1b[9999;9999H"))
-	if x, y := term.emu.cursorPosition(); int(x)+1 != last.Cols || int(y)+1 != last.Rows {
+	term.emu.Write([]byte("\x1b[9999;9999H"))
+	if x, y := term.emu.CursorPosition(); int(x)+1 != last.Cols || int(y)+1 != last.Rows {
 		t.Errorf("emulator grid = %dx%d, want %dx%d", x+1, y+1, last.Cols, last.Rows)
 	}
 }

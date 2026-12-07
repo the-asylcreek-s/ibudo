@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"ibudo-terminal-server/internal/vt"
 )
 
 // A viewer that stops reading during a burst must stay attached and converge on
@@ -28,11 +30,11 @@ func TestSlowViewerResynchronizesInsteadOfDisconnecting(t *testing.T) {
 	term.mu.Lock()
 	for i := 1; i <= 20000; i++ {
 		line := fmt.Appendf(nil, "L%05d\r\n", i)
-		term.emu.write(line)
+		term.emu.Write(line)
 		term.sendOutput(line)
 	}
 	tail := []byte("BURST_DONE\r\n")
-	term.emu.write(tail)
+	term.emu.Write(tail)
 	term.sendOutput(tail)
 	term.mu.Unlock()
 
@@ -162,12 +164,12 @@ func TestViewerCapsCoalescedOutputFrames(t *testing.T) {
 }
 
 func TestViewerWritesHeldEventBeforeResyncAndDeferredEvents(t *testing.T) {
-	term := &terminal{id: "a", sequence: 3, cols: 100, rows: 30, emu: measurementEmulator(t, defaultScrollbackLimit)}
+	term := &terminal{id: "a", sequence: 3, cols: 100, rows: 30, emu: measurementEmulator(t, vt.DefaultScrollbackLimit)}
 	v := &viewer{out: make(chan event, 3), term: term}
 	v.send(event{Type: "output", TerminalID: "a", Sequence: 1, Data: []byte("a")})
 	v.send(event{Type: "output", TerminalID: "a", Sequence: 2, Data: []byte("b")})
 	v.send(event{Type: "context", Message: "queued"})
-	term.emu.write([]byte("abc"))
+	term.emu.Write([]byte("abc"))
 	v.send(event{Type: "output", TerminalID: "a", Sequence: 3, Data: []byte("c")})
 	v.send(event{Type: "status", Sequence: 3})
 	v.send(event{Type: "context", Message: "deferred"})
@@ -180,12 +182,12 @@ func TestViewerWritesHeldEventBeforeResyncAndDeferredEvents(t *testing.T) {
 	}
 }
 
-func measurementEmulator(t *testing.T, limit uint64) *emulator {
+func measurementEmulator(t *testing.T, limit uint64) *vt.Emulator {
 	t.Helper()
-	emu, err := newEmulatorWithScrollback(100, 30, -1, limit, nil)
+	emu, err := vt.NewWithScrollback(100, 30, -1, limit, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(emu.close)
+	t.Cleanup(emu.Close)
 	return emu
 }

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"ibudo-terminal-server/internal/vt"
 )
 
 func TestAttachReplaysLastReportedWorkingDirectory(t *testing.T) {
@@ -80,7 +82,7 @@ func TestFailedAttachLeavesConnectionUnattached(t *testing.T) {
 	original := first.kind(t, "snapshot")
 
 	badAttach := attach
-	badAttach.Appearance = &appearance{}
+	badAttach.Appearance = &vt.Appearance{}
 	retry.send(t, badAttach)
 	retry.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	var failure event
@@ -171,7 +173,7 @@ func TestOversizedSnapshotsKeepServerUsable(t *testing.T) {
 	term := s.terminals[attach.TerminalID]
 	s.mu.Unlock()
 	term.mu.Lock()
-	term.emu.write([]byte(strings.Repeat(strings.Repeat("a", 70)+"\r\n", 600)))
+	term.emu.Write([]byte(strings.Repeat(strings.Repeat("a", 70)+"\r\n", 600)))
 	term.mu.Unlock()
 
 	expectError := func(c *wireClient, code, message string) {
@@ -274,7 +276,7 @@ func TestFailedRecreatePreservesLostTerminalAndSavedDirectory(t *testing.T) {
 	viewer := connectTest(t, s)
 	failed := attach
 	failed.Recreate = true
-	failed.Appearance = &appearance{}
+	failed.Appearance = &vt.Appearance{}
 	viewer.send(t, failed)
 	var reply event
 	if err := viewer.decoder.Decode(&reply); err != nil || reply.Type != "error" {
