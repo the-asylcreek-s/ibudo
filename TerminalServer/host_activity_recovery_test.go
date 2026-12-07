@@ -11,6 +11,8 @@ import (
 
 func TestOwnerActivityRecoversAfterSQLiteWriterTimeout(t *testing.T) {
 	h := ownerActivityHost(t)
+	h.storage.busyTimeout = 300 * time.Millisecond
+	h.activity.retryBaseDelay = 10 * time.Millisecond
 	c := &sshConnection{snapshot: &sshConnectionSnapshot{State: sshAccepted, Resource: sshConnectionResource{ConnectionID: "connection", Generation: "generation", OperationID: "workflow"}}}
 	s := &server{host: h}
 	s.recordSSHConnectionOwnerEvent(c)
@@ -75,6 +77,7 @@ func TestOwnerActivityRecoversAfterSQLiteWriterTimeout(t *testing.T) {
 
 func TestActivityRetryBurstExhaustsAndNextWriteRecovers(t *testing.T) {
 	a, path := activityFixture(t)
+	a.retryBaseDelay = 5 * time.Millisecond
 	if err := os.Rename(path, path+".offline"); err != nil {
 		t.Fatal(err)
 	}

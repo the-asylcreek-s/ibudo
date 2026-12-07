@@ -47,7 +47,11 @@ func (bridge *ingressBridge) forwardEditorRequest(request remotetool.Request) (a
 	if err != nil {
 		return nil, errors.New("tool_unavailable")
 	}
-	timer := time.NewTimer(5 * time.Second)
+	timeout := bridge.commentTimeout
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	for {
 		select {

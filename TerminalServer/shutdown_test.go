@@ -27,6 +27,11 @@ func TestShutdownServerProcess(t *testing.T) {
 	if namespace := os.Getenv("IBUDO_TEST_STORAGE_NAMESPACE"); namespace != "" {
 		os.Args = append(os.Args, "--storage-namespace", namespace)
 	}
+	if grace := os.Getenv("IBUDO_TEST_HANGUP_GRACE"); grace != "" {
+		if d, err := time.ParseDuration(grace); err == nil && d > 0 {
+			defaultHangupGrace = d
+		}
+	}
 	main()
 }
 
@@ -35,6 +40,11 @@ func TestSelfCheckServerProcess(t *testing.T) {
 		if arg == "--" {
 			flag.CommandLine = flag.NewFlagSet("terminal-server", flag.ExitOnError)
 			os.Args = append([]string{"terminal-server"}, os.Args[i+1:]...)
+			if grace := os.Getenv("IBUDO_TEST_HANGUP_GRACE"); grace != "" {
+				if d, err := time.ParseDuration(grace); err == nil && d > 0 {
+					defaultHangupGrace = d
+				}
+			}
 			main()
 			return
 		}
@@ -43,7 +53,11 @@ func TestSelfCheckServerProcess(t *testing.T) {
 
 func shutdownServerCommand(ctx context.Context, socket string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestShutdownServerProcess$")
-	cmd.Env = append(os.Environ(), "IBUDO_SHUTDOWN_TEST_SOCKET="+socket)
+	env := append(os.Environ(), "IBUDO_SHUTDOWN_TEST_SOCKET="+socket)
+	if os.Getenv("IBUDO_TEST_HANGUP_GRACE") == "" {
+		env = append(env, "IBUDO_TEST_HANGUP_GRACE=50ms")
+	}
+	cmd.Env = env
 	return cmd
 }
 
@@ -234,6 +248,7 @@ func shutdownClient(t *testing.T, socket string) *wireClient {
 }
 
 func TestServerShutdownReapsClosedTerminal(t *testing.T) {
+	t.Setenv("IBUDO_TEST_HANGUP_GRACE", "500ms")
 	dir := serverProcessTestDir(t)
 	socket := filepath.Join(dir, "s")
 	ready := filepath.Join(dir, "ready")
@@ -281,6 +296,7 @@ func TestServerShutdownReapsClosedTerminal(t *testing.T) {
 func TestServerShutdownPreservesAttachedPanes(t *testing.T) {
 	for _, signal := range []syscall.Signal{syscall.SIGTERM, syscall.SIGINT} {
 		t.Run(signal.String(), func(t *testing.T) {
+			t.Parallel()
 			dir := serverProcessTestDir(t)
 			socket := filepath.Join(dir, "s")
 			process := startShutdownServer(t, socket)

@@ -27,7 +27,7 @@ func testServerInDir(t *testing.T, dir string) *server {
 			t.Fatal(err)
 		}
 	}
-	s := &server{dir: dir, namespace: defaultStorageNamespace, terminals: make(map[string]*terminal)}
+	s := &server{dir: dir, namespace: defaultStorageNamespace, terminals: make(map[string]*terminal), hangupGrace: 50 * time.Millisecond}
 	t.Cleanup(func() {
 		s.mu.Lock()
 		// Suppress ledger writes during teardown. Wait for every shell to exit
@@ -44,7 +44,7 @@ func testServerInDir(t *testing.T, dir string) *server {
 			child.mu.Unlock()
 		}
 		s.mu.Unlock()
-		deadline := time.Now().Add(hangupGrace + 3*time.Second)
+		deadline := time.Now().Add(s.effectiveHangupGrace() + 3*time.Second)
 		for time.Now().Before(deadline) {
 			s.mu.Lock()
 			remaining := len(s.children)
@@ -113,6 +113,7 @@ var jobPattern = regexp.MustCompile(`JOB:(\d+):`)
 
 func TestIndependentPTYReconnectAndTermination(t *testing.T) {
 	s := testServer(t)
+	s.hangupGrace = hangupGrace
 	first, second := connectTest(t, s), connectTest(t, s)
 	oneDir, _ := filepath.EvalSymlinks(t.TempDir())
 	twoDir, _ := filepath.EvalSymlinks(t.TempDir())

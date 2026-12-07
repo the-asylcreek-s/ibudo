@@ -9,6 +9,16 @@ import (
 // How long a closed terminal's processes have to act on SIGHUP before SIGKILL.
 const hangupGrace = 2 * time.Second
 
+// defaultHangupGrace allows tests to shorten the grace period without changing production defaults.
+var defaultHangupGrace = hangupGrace
+
+func (s *server) effectiveHangupGrace() time.Duration {
+	if s != nil && s.hangupGrace > 0 {
+		return s.hangupGrace
+	}
+	return defaultHangupGrace
+}
+
 // Job-control shells place a foreground application in a different process
 // group. Closing the terminal must terminate that job as well as its shell.
 func (t *terminal) foregroundGroup() int {
@@ -51,7 +61,11 @@ func (t *terminal) terminate() {
 	for _, group := range groups {
 		syscall.Kill(-group, syscall.SIGHUP)
 	}
-	time.AfterFunc(hangupGrace, func() {
+	grace := t.hangupGrace
+	if grace <= 0 {
+		grace = defaultHangupGrace
+	}
+	time.AfterFunc(grace, func() {
 		for _, group := range groups {
 			syscall.Kill(-group, syscall.SIGKILL)
 		}

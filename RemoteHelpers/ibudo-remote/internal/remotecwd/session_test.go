@@ -8,14 +8,32 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 )
 
+var (
+	sessionReporterOnce sync.Once
+	sessionReporterDir  string
+	sessionReporterPath string
+	sessionReporterErr  error
+)
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if sessionReporterDir != "" {
+		_ = os.RemoveAll(sessionReporterDir)
+	}
+	os.Exit(code)
+}
+
 func TestManagedSessionPreservesStartupAndClaimsWithoutChannelEnvironment(t *testing.T) {
+	t.Parallel()
 	for _, fixture := range []struct{ name, shell string }{{"bash", "bash"}, {"system-bash", "/bin/bash"}, {"zsh", "zsh"}} {
 		t.Run(fixture.name, func(t *testing.T) {
+			t.Parallel()
 			shell := filepath.Base(fixture.shell)
 			shellPath, err := exec.LookPath(fixture.shell)
 			if err != nil {
@@ -146,17 +164,42 @@ func writeSessionFixture(t *testing.T, path, content string) {
 
 func buildSessionReporter(t *testing.T, home string) string {
 	t.Helper()
+	sessionReporterOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "ibudo-remotecwd-reporter-*")
+		if err != nil {
+			sessionReporterErr = err
+			return
+		}
+		sessionReporterDir = dir
+		path := filepath.Join(dir, "ibudo-remote")
+		command := exec.Command("go", "build", "-o", path, "../../cmd/ibudo-remote")
+		if output, err := command.CombinedOutput(); err != nil {
+			sessionReporterErr = fmt.Errorf("build helper: %w: %s", err, output)
+			return
+		}
+		sessionReporterPath = path
+	})
+	if sessionReporterErr != nil {
+		t.Fatal(sessionReporterErr)
+	}
 	reporter := filepath.Join(home, "ibudo-remote-"+strings.Repeat("a", 64))
-	command := exec.Command("go", "build", "-o", reporter, "../../cmd/ibudo-remote")
-	if output, err := command.CombinedOutput(); err != nil {
-		t.Fatalf("build helper: %v: %s", err, output)
+	if err := os.Link(sessionReporterPath, reporter); err != nil {
+		data, readErr := os.ReadFile(sessionReporterPath)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if writeErr := os.WriteFile(reporter, data, 0700); writeErr != nil {
+			t.Fatal(writeErr)
+		}
 	}
 	return reporter
 }
 
 func TestManagedSessionMissingReporterFallsBackToUsableShell(t *testing.T) {
+	t.Parallel()
 	for _, shell := range []string{"bash", "zsh", "sh"} {
 		t.Run(shell, func(t *testing.T) {
+			t.Parallel()
 			shellPath, err := exec.LookPath(shell)
 			if err != nil {
 				t.Skip(err)
@@ -188,9 +231,11 @@ func TestManagedSessionMissingReporterFallsBackToUsableShell(t *testing.T) {
 }
 
 func TestManagedSessionWriteFailureRestoresOrdinaryLoginAndCleansTemporaryFiles(t *testing.T) {
+	t.Parallel()
 	for _, shell := range []string{"bash", "zsh"} {
 		for failedWrite := 1; failedWrite <= 6; failedWrite++ {
 			t.Run(fmt.Sprintf("%s/write-%d", shell, failedWrite), func(t *testing.T) {
+				t.Parallel()
 				shellPath, err := exec.LookPath(shell)
 				if err != nil {
 					t.Skip(err)

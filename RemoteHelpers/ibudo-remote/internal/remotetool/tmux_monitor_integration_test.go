@@ -170,8 +170,30 @@ func TestNativeTmuxHooksRegisterDeduplicateDetachAndReattach(t *testing.T) {
 	if len(s.Current().Registrations) != 2 {
 		t.Fatalf("native nvim did not register: %s", native("capture-pane", "-p", "-t", "editor"))
 	}
+	var beforeNvimID string
+	for _, entry := range s.Current().Registrations {
+		if entry.Address.ToolKind == "nvim" {
+			beforeNvimID = entry.RegistrationID
+		}
+	}
 	native("send-keys", "-t", "editor", ":lua require('ibudo').unload(); require('ibudo').setup()", "Enter")
-	time.Sleep(1500 * time.Millisecond)
+	for i := 0; i < 250; i++ {
+		nvimReloaded := false
+		tmuxOnEditor := false
+		for _, entry := range s.Current().Registrations {
+			if entry.Address.ToolKind == "nvim" && entry.RegistrationID != beforeNvimID && entry.CurrentFile != nil {
+				nvimReloaded = true
+			}
+			if entry.Tmux != nil && entry.Tmux.PaneID == editorPane {
+				tmuxOnEditor = true
+			}
+		}
+		if nvimReloaded && tmuxOnEditor {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	time.Sleep(150 * time.Millisecond)
 	count := 0
 	for _, entry := range s.Current().Registrations {
 		if entry.Address.ToolKind == "nvim" {

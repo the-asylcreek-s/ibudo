@@ -50,10 +50,12 @@ func TestHostFilesSearchReportsContextErrors(t *testing.T) {
 
 func TestHostFilesTreeWatchIgnoresSearchFailureTrace(t *testing.T) {
 	t.Run("root as created", func(t *testing.T) {
+		t.Parallel()
 		testTreeWatchIgnoresIbudoWrites(t, func(root string) string { return root })
 	})
 	// A shell can report its directory in any capitalisation on a case-insensitive volume.
 	t.Run("root in another case", func(t *testing.T) {
+		t.Parallel()
 		testTreeWatchIgnoresIbudoWrites(t, func(root string) string {
 			return filepath.Join(filepath.Dir(root), strings.ToLower(filepath.Base(root)))
 		})
@@ -106,7 +108,7 @@ func testTreeWatchIgnoresIbudoWrites(t *testing.T, spell func(string) string) {
 		t.Fatal(err)
 	}
 	for drained := false; !drained; {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
 		next, failure := watch(ctx, cursor, "")
 		cancel()
 		if drained = failure != nil; !drained {
@@ -123,7 +125,7 @@ func testTreeWatchIgnoresIbudoWrites(t *testing.T, spell func(string) string) {
 	if reply.Error == nil {
 		t.Fatal("cancelled search succeeded")
 	}
-	ctx, cancel = context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel = context.WithTimeout(context.Background(), 250*time.Millisecond)
 	defer cancel()
 	next, failure := watch(ctx, cursor, "")
 	if failure == nil || failure.Code != "cancelled" {
@@ -139,7 +141,7 @@ func testTreeWatchIgnoresIbudoWrites(t *testing.T, spell func(string) string) {
 			t.Fatal(err)
 		}
 	}
-	ctx, cancel = context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel = context.WithTimeout(context.Background(), 250*time.Millisecond)
 	defer cancel()
 	next, failure = watch(ctx, cursor, "")
 	if failure == nil || failure.Code != "cancelled" {
@@ -425,6 +427,7 @@ func TestHostFilesWatchReportsChangedParentDirectories(t *testing.T) {
 			return false
 		}
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			for range 3 {
 				if attempt(t) {
 					return

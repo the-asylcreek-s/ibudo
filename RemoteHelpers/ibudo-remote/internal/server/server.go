@@ -365,6 +365,7 @@ type ingressBridge struct {
 	handshakeTimeout time.Duration
 	idleTimeout      time.Duration
 	responseTimeout  time.Duration
+	commentTimeout   time.Duration
 	remoteCWD        *remotecwd.Service
 	remoteTools      *remotetool.Service
 	tmuxLockRoot     string

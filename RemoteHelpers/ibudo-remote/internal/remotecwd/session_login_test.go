@@ -108,6 +108,7 @@ trap 'printf "USER_EXIT:%s\n" "$?" >> "$HOME/startup"' EXIT
 }
 
 func TestManagedBashRetainsLegacyRouteForOldOrIntentionalPOSIX(t *testing.T) {
+	t.Parallel()
 	modern, err := exec.LookPath("bash")
 	if err != nil {
 		t.Skip(err)
@@ -121,6 +122,7 @@ func TestManagedBashRetainsLegacyRouteForOldOrIntentionalPOSIX(t *testing.T) {
 		{"posix-shell-option", modern, []string{"SHELLOPTS=posix"}},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
 			if _, err := os.Stat(testCase.shell); err != nil {
 				t.Skip(err)
 			}

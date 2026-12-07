@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"syscall"
 	"time"
@@ -47,6 +48,7 @@ type hostStorage struct {
 	recovered           bool
 	startupError        error
 	beforeCreatePublish func() error
+	busyTimeout         time.Duration
 }
 
 func hostDatabasePath(stateDir string, macStorage bool) string {
@@ -99,7 +101,7 @@ func (s *hostStorage) withDatabase(ctx context.Context, operation func(*sql.DB) 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	db, err := openHostDatabase(s.databasePath, "rw")
+	db, err := openHostDatabaseWithBusyTimeout(s.databasePath, "rw", s.busyTimeout)
 	if err != nil {
 		return errStorageUnavailable
 	}
@@ -114,9 +116,16 @@ func (s *hostStorage) withDatabase(ctx context.Context, operation func(*sql.DB) 
 }
 
 func openHostDatabase(path, mode string) (*sql.DB, error) {
+	return openHostDatabaseWithBusyTimeout(path, mode, 0)
+}
+
+func openHostDatabaseWithBusyTimeout(path, mode string, busyTimeout time.Duration) (*sql.DB, error) {
 	uri := url.URL{Scheme: "file", Path: path}
 	query := url.Values{
 		"mode": {mode}, "_foreign_keys": {"on"}, "_busy_timeout": {"5000"},
+	}
+	if busyTimeout > 0 && mode != "probe" {
+		query.Set("_busy_timeout", strconv.FormatInt(busyTimeout.Milliseconds(), 10))
 	}
 	if mode == "probe" {
 		if hostStorageProbeRegistration != 0 {

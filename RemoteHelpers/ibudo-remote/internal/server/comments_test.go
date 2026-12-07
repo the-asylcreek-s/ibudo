@@ -80,6 +80,7 @@ func TestCommentsWaitForIndividualAppAcknowledgements(t *testing.T) {
 }
 func TestCommentTimeoutIgnoresLateAckAndDisconnectReleasesWaiter(t *testing.T) {
 	bridge, reader := commentBridge(t)
+	bridge.commentTimeout = 50 * time.Millisecond
 	result := make(chan error, 1)
 	go func() {
 		_, err := bridge.forwardEditorRequest(remotetool.Request{Method: remotetool.CommentMethod})
