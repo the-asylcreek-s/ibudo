@@ -68,6 +68,35 @@ final class SharedPaneFieldCommandTests: XCTestCase {
     XCTAssertEqual(channel.sent.map(\.operation), ["pane.create", "file_preview.set_metadata"])
     try await harness.stop()
   }
+
+  func testAFailedDiffSourcePickIsShownAndABackgroundWriteIsNot() async throws {
+    let harness = try await StreamHarness()
+    try await harness.start()
+    let commands = try XCTUnwrap(harness.writer.sessionCommands)
+    let channel = RecordingCommandChannel.attach(to: commands)
+    channel.refusal = "pane_not_found"
+    var messages: [String] = []
+    var instant = ContinuousClock.now
+    let presenter = GestureFailurePresenter(now: {
+      // Count every report, including repeats a production presenter would coalesce.
+      instant += .seconds(3)
+      return instant
+    }) { messages.append($0) }
+    try await GestureFailurePresenter.$override.withValue(presenter) {
+      let sender = SharedPaneFieldSender { commands }
+      XCTAssertTrue(sender.setDiffSource(.uncommitted, for: "pane-a"))
+      XCTAssertTrue(sender.setDiffSource(.uncommitted, for: "pane-a", isUserGesture: true))
+      try await eventually { channel.sent.count == 2 && messages.count == 1 }
+
+      let offline = SharedPaneFieldSender { nil }
+      XCTAssertFalse(offline.setDiffSource(.uncommitted, for: "pane-a"))
+      XCTAssertFalse(offline.setDiffSource(.uncommitted, for: "pane-a", isUserGesture: true))
+    }
+    XCTAssertEqual(
+      messages,
+      ["The item you acted on is no longer available.", "The workspace connection is unavailable."])
+    try await harness.stop()
+  }
 }
 
 @MainActor

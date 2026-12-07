@@ -46,27 +46,31 @@ struct SharedPaneFieldSender {
           sshPaneID: location.sourcePaneContentID.rawValue, sourceName: location.sourceName)))
   }
 
+  /// `isUserGesture` is true when the person picked the source, so a failure is shown to them.
   @discardableResult
-  func setDiffSource(_ source: CapturedDiffSource, for paneID: PaneContentID) -> Bool {
-    send("diff.set_source", DiffArguments(paneID: paneID.rawValue, source: source))
+  func setDiffSource(
+    _ source: CapturedDiffSource, for paneID: PaneContentID, isUserGesture: Bool = false
+  ) -> Bool {
+    send(
+      "diff.set_source", DiffArguments(paneID: paneID.rawValue, source: source),
+      reportsFailure: isUserGesture)
   }
 
   @discardableResult
-  private func send(_ operation: String, _ arguments: some Encodable & Sendable) -> Bool {
-    guard let commands = commands() else { return false }
+  private func send(
+    _ operation: String, _ arguments: some Encodable & Sendable, reportsFailure: Bool = false
+  ) -> Bool {
+    guard let commands = commands() else {
+      if reportsFailure { GestureFailurePresenter.report("session_unavailable") }
+      return false
+    }
     Task {
       do {
         _ = try await commands.command(operation, arguments: arguments)
-      } catch ServerServiceError.remote(let code, _), ServerServiceError.remoteWithPhase(let code, _, _) {
-        Self.logger.notice("\(code, privacy: .public)")
-      } catch ServerServiceError.timeout {
-        Self.logger.notice("timeout")
-      } catch ServerServiceError.disconnected {
-        Self.logger.notice("disconnected")
-      } catch ServerServiceError.staleIdentity {
-        Self.logger.notice("stale_identity")
       } catch {
-        Self.logger.notice("command_failed")
+        let code = TerminalLinkOpener.reason(error)
+        Self.logger.notice("\(code, privacy: .public)")
+        if reportsFailure { GestureFailurePresenter.report(code) }
       }
     }
     return true

@@ -387,7 +387,7 @@ final class DiffRuntimeCoordinator: DiffPaneSharedRefreshRuntime {
     if case .stash = model.context.capturedSource { return false }
     if case .stash = source { return false }
     guard !model.context.capturedSource.hasSameStableIdentity(as: source) else { return true }
-    return sharedFields?.setDiffSource(source, for: paneID) ?? false
+    return sharedFields?.setDiffSource(source, for: paneID, isUserGesture: true) ?? false
   }
 
   func resumeDiffAfterExecutionStartup(for sourcePaneID: PaneContentID) {
