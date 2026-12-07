@@ -706,7 +706,8 @@ extension WorkspaceTabStore {
     guard let tab = tabs.first(where: { $0.id == targetTabID }),
       let sourceSlot = tab.layoutState.slotRecords.first(where: { $0.contentIDs.contains(sourcePaneID) })
     else { return nil }
-    let sourceSelection = sourceSlot.selectedContentID
+    let previousSelections = Dictionary(
+      uniqueKeysWithValues: tab.layoutState.slotRecords.map { ($0.id, $0.selectedContentID) })
     guard case .created(let newPaneID) = createLocalTerminalPane(
       inheritingFrom: sourcePaneID, in: targetTabID)
     else { return nil }
@@ -723,8 +724,10 @@ extension WorkspaceTabStore {
       first: .leaf(slotID: sourceSlot.id), second: .leaf(slotID: newSlotID))
     let updatedSlots: [PaneSlotRecord] = afterCreate.layoutState.slotRecords.map { slot in
       let filtered = slot.contentIDs.filter { $0 != newPaneID }
-      // The server leaves the source slot's selected tab alone.
-      let selected = slot.id == sourceSlot.id ? sourceSelection : slot.selectedContentID
+      // The server leaves every existing slot's selected tab alone.
+      let selected =
+        slot.selectedContentID == newPaneID
+        ? previousSelections[slot.id] ?? filtered.first : slot.selectedContentID
       return PaneSlotRecord(
         id: slot.id, contentIDs: filtered, selectedContentID: selected,
         createdAt: slot.createdAt, updatedAt: now)
