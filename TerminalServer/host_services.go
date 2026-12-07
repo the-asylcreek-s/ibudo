@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/ports"
 )
 
 var changesWaitTimeout = 25 * time.Second
@@ -354,7 +355,7 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 			}{h.activity.health(), h.trace.failureCount()}
 		}
 	case "ports.scan":
-		result = scanHostPorts(ctx)
+		result = ports.Scan(ctx)
 	case "files.paste.begin", "files.paste.finish":
 		if h.owner == nil {
 			return fail("unavailable", "Host paste is unavailable.")

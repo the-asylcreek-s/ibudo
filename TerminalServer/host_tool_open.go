@@ -10,6 +10,8 @@ import (
 
 	"ibudo-remote/hosttools"
 	"ibudo-remote/sshclient"
+
+	"ibudo-terminal-server/internal/linktarget"
 )
 
 // tools.open is :IbudoOpen from the Neovim plugin. The server opens the file as
@@ -163,7 +165,7 @@ func (s *server) performToolOpen(ctx context.Context, open toolOpen, cwd *string
 // buffers too.
 func prepareToolOpen(ctx context.Context, h *hostServices, open toolOpen, cwd string) (json.RawMessage, error) {
 	file := path.Clean(open.file)
-	root := linkRoot(file, cwd)
+	root := linktarget.Root(file, cwd)
 	missing := sessionRefusal("link_not_found")
 	if open.ssh == nil {
 		if !validLocalPath(file) {
@@ -172,7 +174,7 @@ func prepareToolOpen(ctx context.Context, h *hostServices, open toolOpen, cwd st
 		if err := checkLocalLinkFile(file); err != nil && !errors.Is(err, missing) {
 			return nil, err
 		}
-		if target, folder, escaped := localLinkEscape(file, root); escaped {
+		if target, folder, escaped := linktarget.LocalEscape(file, root); escaped {
 			file, root = target, folder
 		}
 	} else {

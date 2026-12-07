@@ -6,6 +6,8 @@ import (
 	"errors"
 
 	"ibudo-remote/sshclient"
+
+	"ibudo-terminal-server/internal/linktarget"
 )
 
 // checkSSHLink ports IbudoCore/SSH/SSHLinkCheck.swift. The helper's stat does
@@ -140,7 +142,7 @@ func decideSSHLink(resolution, rootResolution sshResolution, file, root string, 
 			if rootResolution.err == nil && rootResolution.code == "" {
 				resolvedRoot = rootResolution.path
 			}
-			if target, folder, escaped := escapedLinkTarget(resolution.path, resolvedRoot); escaped {
+			if target, folder, escaped := linktarget.Escaped(resolution.path, resolvedRoot); escaped {
 				return target, folder, nil
 			}
 			return rebasedLinkPath(resolution.path, resolvedRoot, root), root, nil

@@ -1,4 +1,4 @@
-package main
+package ports
 
 import (
 	"bytes"
@@ -29,7 +29,7 @@ type hostPortScan struct {
 }
 
 // Only these fixed discovery commands run here; clients cannot supply commands or PIDs.
-func scanHostPorts(ctx context.Context) hostPortScan {
+func Scan(ctx context.Context) hostPortScan {
 	listeners := runHostPortCommand(ctx, "/usr/sbin/lsof", []string{"-b", "-w", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcnt"}, 1024*1024)
 	result := hostPortScan{Listeners: listeners, Processes: hostPortProcessResult{Stdout: []byte{}, Stderr: []byte{}}}
 	if listeners.ExitCode != 0 || listeners.StdoutLimitExceeded || listeners.StderrLimitExceeded {

@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"syscall"
 	"time"
+
+	"ibudo-terminal-server/internal/linktarget"
 )
 
 // link.open turns a clicked terminal text into a file preview in the source
@@ -132,7 +134,7 @@ func linkOpenPrepare(ctx context.Context, h *hostServices, arguments json.RawMes
 	if source.kind != "terminal" && source.kind != "sshTerminal" {
 		return nil, sessionRefusal("invalid_request")
 	}
-	text, line, ok := parseLinkTarget(args.Text)
+	text, line, ok := linktarget.Parse(args.Text)
 	if !ok {
 		return nil, sessionRefusal("link_not_a_file")
 	}
@@ -166,15 +168,15 @@ func prepareLocalLink(args *linkOpenArguments, cwd, text string) (file, root str
 		}
 	}
 	home, _ := os.UserHomeDir()
-	file, ok := resolveLinkPath(text, cwd, home)
+	file, ok := linktarget.ResolvePath(text, cwd, home)
 	if !ok {
 		return "", "", sessionRefusal("link_unresolved")
 	}
-	root = linkRoot(file, cwd)
+	root = linktarget.Root(file, cwd)
 	if err := checkLocalLinkFile(file); err != nil {
 		return "", "", err
 	}
-	if target, folder, escaped := localLinkEscape(file, root); escaped {
+	if target, folder, escaped := linktarget.LocalEscape(file, root); escaped {
 		file, root = target, folder
 	}
 	return file, root, nil
@@ -204,7 +206,7 @@ func prepareSSHLink(ctx context.Context, h *hostServices, args *linkOpenArgument
 	if !validRemotePath(cwd) {
 		cwd = "" // a directory the helper reported that we cannot address is no directory
 	}
-	file, ok := resolveLinkPath(text, cwd, "")
+	file, ok := linktarget.ResolvePath(text, cwd, "")
 	if !ok || !validRemotePath(file) {
 		return "", "", nil, sessionRefusal("link_unresolved")
 	}
@@ -221,7 +223,7 @@ func prepareSSHLink(ctx context.Context, h *hostServices, args *linkOpenArgument
 	if sessionRoot == "" {
 		sessionRoot = "/"
 	}
-	file, root, err = checkSSHLink(ctx, files, file, linkRoot(file, cwd), sessionRoot)
+	file, root, err = checkSSHLink(ctx, files, file, linktarget.Root(file, cwd), sessionRoot)
 	return file, root, session, err
 }
 

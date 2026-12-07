@@ -1,4 +1,4 @@
-package main
+package ports
 
 import (
 	"context"
@@ -15,7 +15,7 @@ func TestHostPortsDiscoverOwnedListener(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer listener.Close()
-	result := scanHostPorts(context.Background())
+	result := Scan(context.Background())
 	if result.Listeners.ExitCode != 0 {
 		t.Fatalf("lsof failed: %d", result.Listeners.ExitCode)
 	}

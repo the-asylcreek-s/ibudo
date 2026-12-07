@@ -1,4 +1,4 @@
-package main
+package linktarget
 
 import (
 	"net/url"
@@ -15,11 +15,11 @@ import (
 // Colon-only schemes from Ghostty's link pattern. Other schemes need "://".
 var linkColonSchemes = []string{"mailto:", "ssh:", "tel:", "magnet:", "news:"}
 
-// parseLinkTarget returns the path a clicked text names, and its line (0 when
+// Parse returns the path a clicked text names, and its line (0 when
 // the text carried none). ok is false for text that is no file: empty text,
 // control characters, an external URL, or a file: URL without an absolute path.
 // The column is parsed and dropped.
-func parseLinkTarget(text string) (file string, line int, ok bool) {
+func Parse(text string) (file string, line int, ok bool) {
 	// Cc and Cf, as Swift's CharacterSet.controlCharacters.
 	if text == "" || strings.IndexFunc(text, func(r rune) bool { return unicode.In(r, unicode.Cc, unicode.Cf) }) >= 0 {
 		return "", 0, false
@@ -84,10 +84,10 @@ func hasLinkURLScheme(text, lowercased string) bool {
 	return true
 }
 
-// resolveLinkPath returns an absolute, clean path, or false when the text has
+// ResolvePath returns an absolute, clean path, or false when the text has
 // no known expansion here. Pass home for local panes only: ~ and $VAR text on a
 // remote host stays unresolved.
-func resolveLinkPath(p, cwd, home string) (string, bool) {
+func ResolvePath(p, cwd, home string) (string, bool) {
 	if p == "" || strings.ContainsRune(p, 0) {
 		return "", false
 	}
@@ -111,30 +111,30 @@ func resolveLinkPath(p, cwd, home string) (string, bool) {
 	return path.Clean(joined), true
 }
 
-// linkRoot is the Neovim open rule: the cwd when it contains the file,
+// Root is the Neovim open rule: the cwd when it contains the file,
 // otherwise the file's folder.
-func linkRoot(file, cwd string) string {
+func Root(file, cwd string) string {
 	if strings.HasPrefix(cwd, "/") {
 		cwd = path.Clean(cwd)
-		if cwd != file && contained(file, cwd) {
+		if cwd != file && Contained(file, cwd) {
 			return cwd
 		}
 	}
 	return path.Dir(file)
 }
 
-// escapedLinkTarget returns the target and its folder for a link that leaves
+// Escaped returns the target and its folder for a link that leaves
 // root, and false when the resolved path stays inside the resolved root.
-func escapedLinkTarget(resolvedPath, resolvedRoot string) (target, root string, escaped bool) {
-	if contained(resolvedPath, resolvedRoot) {
+func Escaped(resolvedPath, resolvedRoot string) (target, root string, escaped bool) {
+	if Contained(resolvedPath, resolvedRoot) {
 		return "", "", false
 	}
 	return resolvedPath, path.Dir(resolvedPath), true
 }
 
-// localLinkEscape is escapedLinkTarget for real paths on this machine. A path
+// LocalEscape is Escaped for real paths on this machine. A path
 // or root that cannot be resolved is not an escape.
-func localLinkEscape(file, root string) (target, folder string, escaped bool) {
+func LocalEscape(file, root string) (target, folder string, escaped bool) {
 	resolvedPath, err := filepath.EvalSymlinks(file)
 	if err != nil {
 		return "", "", false
@@ -143,5 +143,9 @@ func localLinkEscape(file, root string) (target, folder string, escaped bool) {
 	if err != nil {
 		return "", "", false
 	}
-	return escapedLinkTarget(resolvedPath, resolvedRoot)
+	return Escaped(resolvedPath, resolvedRoot)
+}
+
+func Contained(p, root string) bool {
+	return root == "/" || p == root || strings.HasPrefix(p, root+"/")
 }

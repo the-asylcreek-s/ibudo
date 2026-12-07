@@ -18,6 +18,7 @@ import (
 
 	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/layout"
+	"ibudo-terminal-server/internal/linktarget"
 )
 
 // pane.create adds a terminal or file preview pane next to a source pane. It
@@ -365,7 +366,7 @@ func paneCWD(h *hostServices, pane sessionPaneTab) string {
 func previewLocation(ctx context.Context, tx *sql.Tx, l *paneCreateLocation) (location map[string]any, identity json.RawMessage, err error) {
 	invalid := sessionRefusal("invalid_location")
 	if l.SSHPaneID == "" {
-		if !validLocalPath(l.Path) || (l.RootPath != "" && !(validLocalPath(l.RootPath) && contained(l.Path, l.RootPath))) {
+		if !validLocalPath(l.Path) || (l.RootPath != "" && !(validLocalPath(l.RootPath) && linktarget.Contained(l.Path, l.RootPath))) {
 			return nil, nil, invalid
 		}
 		location = map[string]any{"path": l.Path}
@@ -374,7 +375,7 @@ func previewLocation(ctx context.Context, tx *sql.Tx, l *paneCreateLocation) (lo
 		}
 		return location, nil, nil
 	}
-	if !validRemotePath(l.Path) || !validRemotePath(l.RootPath) || !contained(l.Path, l.RootPath) {
+	if !validRemotePath(l.Path) || !validRemotePath(l.RootPath) || !linktarget.Contained(l.Path, l.RootPath) {
 		return nil, nil, invalid
 	}
 	ssh, err := readSessionPane(ctx, tx, l.SSHPaneID)
@@ -426,10 +427,6 @@ func validRemotePath(p string) bool {
 		}
 	}
 	return true
-}
-
-func contained(p, root string) bool {
-	return root == "/" || p == root || strings.HasPrefix(p, root+"/")
 }
 
 // previewHasLocation reports whether a stored preview shows the location: the

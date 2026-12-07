@@ -1,4 +1,4 @@
-package main
+package linktarget
 
 import (
 	"os"
@@ -56,45 +56,9 @@ func TestParseLinkTarget(t *testing.T) {
 		{"colon number only", ":42", "", 0, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			file, line, ok := parseLinkTarget(tc.text)
+			file, line, ok := Parse(tc.text)
 			if file != tc.file || line != tc.line || ok != tc.ok {
 				t.Fatalf("parseLinkTarget(%q) = %q, %d, %v; want %q, %d, %v", tc.text, file, line, ok, tc.file, tc.line, tc.ok)
-			}
-		})
-	}
-}
-
-func TestResolveLinkPath(t *testing.T) {
-	for _, tc := range []struct {
-		name, path, cwd, home, want string // want "" is unresolved
-	}{
-		// absolutePathsAreNormalised
-		{"absolute normalised", "/a/./b/../c//d/", "", "", "/a/c/d"},
-		{"absolute above root", "/../a", "", "", "/a"},
-		// relativePathsJoinTheCWD
-		{"relative", "src/a.swift", "/p", "", "/p/src/a.swift"},
-		{"relative dot", "./a.swift", "/p/q", "", "/p/q/a.swift"},
-		{"relative dot dot", "../a.swift", "/p/q", "", "/p/a.swift"},
-		// relativePathsNeedAnAbsoluteCWD
-		{"relative without cwd", "a.swift", "", "", ""},
-		{"relative with relative cwd", "a.swift", "p", "", ""},
-		// tildeExpandsOnlyWithAHome
-		{"tilde path", "~/a", "/p", "/Users/me", "/Users/me/a"},
-		{"tilde alone", "~", "/p", "/Users/me", "/Users/me"},
-		{"tilde without home", "~/a", "/p", "", ""},
-		{"tilde user", "~other/a", "/p", "/Users/me", ""},
-		// variablesStayUnresolved
-		{"variable", "$HOME/a", "/p", "/Users/me", ""},
-		// resolvedPathsAreValidRemotePaths
-		{"dot dot in the middle", "../x/./y.txt", "/a/b", "", "/a/x/y.txt"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, ok := resolveLinkPath(tc.path, tc.cwd, tc.home)
-			if got != tc.want || ok != (tc.want != "") {
-				t.Fatalf("got %q, %v; want %q", got, ok, tc.want)
-			}
-			if ok && !validRemotePath(got) {
-				t.Fatal("not a valid remote path", got)
 			}
 		})
 	}
@@ -113,7 +77,7 @@ func TestLinkRoot(t *testing.T) {
 		{"no cwd", "/p/a.swift", "", "/p"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := linkRoot(tc.file, tc.cwd); got != tc.want {
+			if got := Root(tc.file, tc.cwd); got != tc.want {
 				t.Fatalf("got %q, want %q", got, tc.want)
 			}
 		})
@@ -122,22 +86,22 @@ func TestLinkRoot(t *testing.T) {
 
 func TestEscapedLinkTarget(t *testing.T) {
 	// targetOutsideTheRootIsRootedAtItsOwnFolder
-	target, root, escaped := escapedLinkTarget("/nix/store/abc-home-files/.zshrc", "/Users/me")
+	target, root, escaped := Escaped("/nix/store/abc-home-files/.zshrc", "/Users/me")
 	if !escaped || target != "/nix/store/abc-home-files/.zshrc" || root != "/nix/store/abc-home-files" {
 		t.Fatal(target, root, escaped)
 	}
 	// targetsInsideTheRootAreNotFollowed
 	for _, tc := range []struct{ path, root string }{{"/Users/me/a.txt", "/Users/me"}, {"/Users/me", "/Users/me"}, {"/a.txt", "/"}} {
-		if _, _, escaped := escapedLinkTarget(tc.path, tc.root); escaped {
+		if _, _, escaped := Escaped(tc.path, tc.root); escaped {
 			t.Fatal("followed", tc)
 		}
 	}
 	// siblingFolderSharingTheRootPrefixIsOutside
-	if _, root, escaped := escapedLinkTarget("/Users/me-other/a.txt", "/Users/me"); !escaped || root != "/Users/me-other" {
+	if _, root, escaped := Escaped("/Users/me-other/a.txt", "/Users/me"); !escaped || root != "/Users/me-other" {
 		t.Fatal(root, escaped)
 	}
 	// a target directly under the filesystem root is rooted at "/"
-	if _, root, escaped := escapedLinkTarget("/a.txt", "/Users/me"); !escaped || root != "/" {
+	if _, root, escaped := Escaped("/a.txt", "/Users/me"); !escaped || root != "/" {
 		t.Fatal(root, escaped)
 	}
 }
@@ -167,11 +131,11 @@ func TestLocalLinkEscapeResolvesRealLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if target, folder, escaped := localLinkEscape(escaping, root); !escaped || target != filepath.Join(outside, "real.txt") || folder != outside {
+	if target, folder, escaped := LocalEscape(escaping, root); !escaped || target != filepath.Join(outside, "real.txt") || folder != outside {
 		t.Fatal(target, folder, escaped)
 	}
 	for _, file := range []string{inside, filepath.Join(root, "missing")} {
-		if _, _, escaped := localLinkEscape(file, root); escaped {
+		if _, _, escaped := LocalEscape(file, root); escaped {
 			t.Fatal("followed", file)
 		}
 	}
