@@ -593,8 +593,11 @@ struct IbudoApp: App {
             },
             renameIntent: runtime?.workspaceRenameIntent,
             // Closing the list leaves the keyboard on nothing in a forwarded workspace.
+            // An open palette keeps its search field; its own close hands the keyboard back.
             onSwitcherClosed: {
-              guard let runtime, runtime.remoteServers.activeGraph != nil else { return }
+              guard let runtime, runtime.remoteServers.activeGraph != nil,
+                !runtime.commandPaletteController.isOpen
+              else { return }
               runtime.focusActiveWorkspace(in: launch.workspaceWindow)
             },
             onTabDragCancelled: { workspaceID, event in
