@@ -99,6 +99,37 @@ func testTreeWatchIgnoresIbudoWrites(t *testing.T, spell func(string) string) {
 		}
 		return result.After, nil
 	}
+	// FSEvents can deliver a late event for the root listing after the fixture's
+	// own writes. Only a wake in another directory, or a rescan, breaks the exclusion.
+	expectNoWake := func(cause string, cursor uint64) uint64 {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+		defer cancel()
+		for {
+			payload, err := json.Marshal(map[string]any{"root": watched, "after": cursor, "path": ""})
+			if err != nil {
+				t.Fatal(err)
+			}
+			reply := h.execute(ctx, hostRequest{Version: hostProtocolVersion, ID: "watch", Identity: &h.identity, Method: "files.watch", Payload: payload})
+			if reply.Error != nil {
+				if reply.Error.Code != "cancelled" {
+					t.Fatalf("%s: watch failed: %+v", cause, reply.Error)
+				}
+				return cursor
+			}
+			var result struct {
+				After       uint64
+				Directories *[]string
+			}
+			if err := json.Unmarshal(reply.Result, &result); err != nil {
+				t.Fatal(err)
+			}
+			if result.Directories == nil || slices.ContainsFunc(*result.Directories, func(dir string) bool { return dir != "." }) {
+				t.Fatalf("%s woke tree watch: %s", cause, reply.Result)
+			}
+			cursor = result.After
+		}
+	}
 	cursor, failure := watch(context.Background(), 0, "")
 	if failure != nil || cursor == 0 {
 		t.Fatalf("watch baseline: cursor %d, error %+v", cursor, failure)
@@ -125,12 +156,7 @@ func testTreeWatchIgnoresIbudoWrites(t *testing.T, spell func(string) string) {
 	if reply.Error == nil {
 		t.Fatal("cancelled search succeeded")
 	}
-	ctx, cancel = context.WithTimeout(context.Background(), 250*time.Millisecond)
-	defer cancel()
-	next, failure := watch(ctx, cursor, "")
-	if failure == nil || failure.Code != "cancelled" {
-		t.Fatalf("tree watch woke after a %s search: cursor %d -> %d, error %+v", reply.Error.Code, cursor, next, failure)
-	}
+	cursor = expectNoWake("a "+reply.Error.Code+" search", cursor)
 
 	for _, path := range []string{
 		h.trace.path,
@@ -141,19 +167,14 @@ func testTreeWatchIgnoresIbudoWrites(t *testing.T, spell func(string) string) {
 			t.Fatal(err)
 		}
 	}
-	ctx, cancel = context.WithTimeout(context.Background(), 250*time.Millisecond)
-	defer cancel()
-	next, failure = watch(ctx, cursor, "")
-	if failure == nil || failure.Code != "cancelled" {
-		t.Fatalf("owner database or runtime trace write woke tree watch: cursor %d -> %d, error %+v", cursor, next, failure)
-	}
+	cursor = expectNoWake("an owner database or runtime trace write", cursor)
 
 	if err := os.WriteFile(filepath.Join(root, "new.txt"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel = context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	next, failure = watch(ctx, cursor, "")
+	next, failure := watch(ctx, cursor, "")
 	if failure != nil || next <= cursor {
 		t.Fatalf("user file did not wake tree watch: cursor %d -> %d, error %+v", cursor, next, failure)
 	}

@@ -114,6 +114,7 @@ final class TerminalConfigReloadCoordinatorTests: XCTestCase {
   func testBridgeReportsUnknownPaneProfileWhenPerPaneProfilesAreEnabled() throws {
     var config = IbudoConfig.defaults
     config.terminal.perPane.enabled = true
+    config.ghostty.readUserConfig = false
     let pane = terminalPane(
       terminalContext: TerminalPaneContext(
         requestedCWD: "/tmp",

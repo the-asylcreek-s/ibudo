@@ -204,7 +204,9 @@ final class FileTreePanelViewTests: XCTestCase {
   }
 
   func testRootHeaderUsesBasenameHomeRelativeTooltipAndSourcePaneDetail() throws {
-    let model = FileTreePanelModel(state: try panelState(rootPath: "/Users/asyl/Documents/ibudo"))
+    // The tooltip abbreviates paths under the current home, so the root must live there.
+    let root = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Documents/ibudo")
+    let model = FileTreePanelModel(state: try panelState(rootPath: root.path))
 
     XCTAssertEqual(model.header?.title, "ibudo")
     XCTAssertEqual(model.header?.tooltip, "~/Documents/ibudo")

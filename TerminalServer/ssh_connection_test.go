@@ -226,7 +226,7 @@ func TestSSHSlaveAndOwnerEnvironmentCannotUseViewerLaunchSettings(t *testing.T) 
 		t.Fatal(err)
 	}
 	joined := strings.Join(env, "\n")
-	if strings.Contains(joined, "private") || strings.Contains(joined, "/evil") || !strings.Contains(joined, "SSH_AUTH_SOCK=/owner/agent") {
+	if strings.Contains(joined, "IBUDO_REMOTE_CWD_CHANNEL") || strings.Contains(joined, "/evil") || !strings.Contains(joined, "SSH_AUTH_SOCK=/owner/agent") {
 		t.Fatal(joined)
 	}
 	args := sshSlaveArguments([]string{"-i", "/key", "-F", "/config", "-o", "ProxyCommand=unexpected", "host"}, "/private/s", true)
