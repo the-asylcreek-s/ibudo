@@ -9,16 +9,18 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"ibudo-terminal-server/internal/sshprofile"
 )
 
 func TestRemoteSSHArguments(t *testing.T) {
 	user, port, identities, proxy, keys, strict, timeout, yes, local := "owner", uint16(2222), "yes", "proxy %h %p", "/one/known hosts", "yes", uint32(30), "yes", "touch /tmp/never"
-	profile := sshProfile{
-		Address: "mini-alias", Username: &user, Port: &port, IdentityFiles: []sshIdentityFile{"one", "two"},
-		Options: sshProfileOptions{
+	profile := sshprofile.Profile{
+		Address: "mini-alias", Username: &user, Port: &port, IdentityFiles: []sshprofile.IdentityFile{"one", "two"},
+		Options: sshprofile.Options{
 			IdentitiesOnly: &identities, ProxyCommand: &proxy, UserKnownHostsFile: &keys,
 			StrictHostKeyChecking: &strict, ConnectTimeout: &timeout, PermitLocalCommand: &yes,
-			LocalCommand: &local, SetEnv: []sshEnvironmentAssignment{{"TEST", "ignored"}},
+			LocalCommand: &local, SetEnv: []sshprofile.EnvironmentAssignment{{Name: "TEST", Value: "ignored"}},
 		},
 	}
 	common := []string{
@@ -107,13 +109,13 @@ if [ "$1" = -nT ]; then
   printf '%s\n' 'ibudo-remote-server-v1' 'found' '/Users/fixture'
   exit
 fi
-printf '%s' ` + sshShellQuote(forwardStderr) + ` >&2
+printf '%s' ` + sshprofile.ShellQuote(forwardStderr) + ` >&2
 while [ "$1" != "-L" ]; do shift; done
 socket="${2%%:*}"
 export IBUDO_FAKE_SSH_SOCKET="$socket"
-export IBUDO_FAKE_SSH_INACTIVE=` + sshShellQuote(inactive) + `
-export IBUDO_FAKE_SSH_VERSIONS=` + sshShellQuote(versions) + `
-exec ` + sshShellQuote(executable) + ` -test.run='^TestRemoteSSHListenerFixture$'
+export IBUDO_FAKE_SSH_INACTIVE=` + sshprofile.ShellQuote(inactive) + `
+export IBUDO_FAKE_SSH_VERSIONS=` + sshprofile.ShellQuote(versions) + `
+exec ` + sshprofile.ShellQuote(executable) + ` -test.run='^TestRemoteSSHListenerFixture$'
 `
 	if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
 		t.Fatal(err)
@@ -125,7 +127,7 @@ func TestRemoteSSHForwardLifecycle(t *testing.T) {
 	fake, inactive, versions := fakeRemoteSSH(t, "")
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	link, failure := connectRemoteSSH(ctx, fake, defaultRemoteServerSocket, sshProfile{Address: "fake"})
+	link, failure := connectRemoteSSH(ctx, fake, defaultRemoteServerSocket, sshprofile.Profile{Address: "fake"})
 	if failure.code != "" {
 		t.Fatal(failure)
 	}
@@ -167,7 +169,7 @@ func TestRemoteSSHConnectsWithForwardDiagnosticFromRunningProcess(t *testing.T) 
 	fake, _, _ := fakeRemoteSSH(t, "channel_setup_fwd_listener_tcpip: cannot listen to port: 18080\r\n")
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	link, failure := connectRemoteSSH(ctx, fake, defaultRemoteServerSocket, sshProfile{Address: "fake"})
+	link, failure := connectRemoteSSH(ctx, fake, defaultRemoteServerSocket, sshprofile.Profile{Address: "fake"})
 	if failure.code != "" {
 		t.Fatal(failure)
 	}
@@ -204,13 +206,13 @@ func TestRemoteSSHReportsSafeDiscoveryFailures(t *testing.T) {
 		{"remote script", "ibudo-remote-server-v1", "private diagnostic", "ssh_failed", "findServer"},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
-			script := "#!/bin/sh\nprintf '%s\\n' " + sshShellQuote(fixture.stdout) +
-				"\nprintf '%s\\n' " + sshShellQuote(fixture.stderr) + " >&2\nexit 1\n"
+			script := "#!/bin/sh\nprintf '%s\\n' " + sshprofile.ShellQuote(fixture.stdout) +
+				"\nprintf '%s\\n' " + sshprofile.ShellQuote(fixture.stderr) + " >&2\nexit 1\n"
 			executable := filepath.Join(t.TempDir(), "ssh")
 			if err := os.WriteFile(executable, []byte(script), 0700); err != nil {
 				t.Fatal(err)
 			}
-			link, failure := connectRemoteSSH(t.Context(), executable, defaultRemoteServerSocket, sshProfile{Address: "fake"})
+			link, failure := connectRemoteSSH(t.Context(), executable, defaultRemoteServerSocket, sshprofile.Profile{Address: "fake"})
 			if link != nil || failure != (remoteServerFailure{fixture.code, fixture.phase}) {
 				t.Fatalf("unexpected failure: %+v", failure)
 			}
@@ -232,7 +234,7 @@ func TestRemoteSSHReportsConfigForwardFailure(t *testing.T) {
 			socket := filepath.Join(directory, "s")
 			executable := filepath.Join(directory, "ssh")
 			stderr := strings.ReplaceAll(fixture.stderr, "$SOCKET", socket)
-			script := "#!/bin/sh\nprintf '%s' " + sshShellQuote(stderr) + " >&2\nexit 255\n"
+			script := "#!/bin/sh\nprintf '%s' " + sshprofile.ShellQuote(stderr) + " >&2\nexit 255\n"
 			if err := os.WriteFile(executable, []byte(script), 0700); err != nil {
 				t.Fatal(err)
 			}

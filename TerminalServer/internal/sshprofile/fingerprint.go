@@ -1,4 +1,4 @@
-package main
+package sshprofile
 
 import (
 	"context"
@@ -39,7 +39,7 @@ func (f *sshFingerprint) text(value string) { f.append([]byte(value)) }
 
 // Chunk framing and ordering deliberately match SSHProfileExactFingerprint.
 // Tokens cover malformed fields and every child, without loading large values.
-func exactSSHProfileFingerprint(ctx context.Context, tx *sql.Tx, id string) (*string, error) {
+func ExactFingerprint(ctx context.Context, tx *sql.Tx, id string) (*string, error) {
 	var exists bool
 	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM ssh_profiles WHERE id=?)", id).Scan(&exists); err != nil {
 		return nil, err

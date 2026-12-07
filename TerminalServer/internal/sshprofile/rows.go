@@ -1,4 +1,4 @@
-package main
+package sshprofile
 
 import (
 	"context"
@@ -10,7 +10,7 @@ import (
 	"ibudo-terminal-server/internal/hostapi"
 )
 
-const foundationEpochOffset = 978307200
+const FoundationEpochOffset = 978307200
 
 type sshProfileTextColumn struct {
 	name     string
@@ -38,7 +38,7 @@ var sshProfileTextColumns = []sshProfileTextColumn{
 	{"source_kind", 64, true, "invalid_source_provenance"},
 }
 
-func sshProfileProjection() string {
+func Projection() string {
 	columns := []string{"rowid", "profile_revision", "port", "is_favorite", "source_declaration_start_line", "source_declaration_end_line", "source_importer_version", "created_at", "updated_at", "last_successful_connection_at", "last_launch_attempt_at", "connect_timeout"}
 	for _, column := range sshProfileTextColumns {
 		valid := fmt.Sprintf("typeof(%s)='text' AND length(CAST(%s AS BLOB))<=%d", column.name, column.name, column.bytes)
@@ -51,9 +51,9 @@ func sshProfileProjection() string {
 	return strings.Join(columns, ",")
 }
 
-type sshRow map[string]any
+type Row map[string]any
 
-func readSSHRows(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]sshRow, error) {
+func ReadRows(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]Row, error) {
 	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
@@ -63,7 +63,7 @@ func readSSHRows(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]
 	if err != nil {
 		return nil, err
 	}
-	result := []sshRow{}
+	result := []Row{}
 	for rows.Next() {
 		values := make([]any, len(columns))
 		pointers := make([]any, len(columns))
@@ -73,7 +73,7 @@ func readSSHRows(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]
 		if err = rows.Scan(pointers...); err != nil {
 			return nil, err
 		}
-		row := sshRow{}
+		row := Row{}
 		for i, name := range columns {
 			row[name] = values[i]
 		}
@@ -81,15 +81,15 @@ func readSSHRows(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]
 	}
 	return result, rows.Err()
 }
-func (r sshRow) rawText(key string) string { value, _ := r[key].(string); return value }
+func (r Row) rawText(key string) string { value, _ := r[key].(string); return value }
 
 // GRDB repairs malformed UTF-8 when SQLite TEXT is read as a String. Recovery
 // scalar readers use rawText because their native path decodes Data strictly.
-func (r sshRow) text(key string) string {
+func (r Row) Text(key string) string {
 	value, _ := unicode.UTF8.NewDecoder().String(r.rawText(key))
 	return value
 }
-func (r sshRow) optionalText(key string) *string {
+func (r Row) optionalText(key string) *string {
 	value, ok := r[key].(string)
 	if !ok {
 		return nil
@@ -97,8 +97,8 @@ func (r sshRow) optionalText(key string) *string {
 	value, _ = unicode.UTF8.NewDecoder().String(value)
 	return &value
 }
-func (r sshRow) integer(key string) (int64, bool) { value, ok := r[key].(int64); return value, ok }
-func (r sshRow) number(key string) (float64, bool) {
+func (r Row) integer(key string) (int64, bool) { value, ok := r[key].(int64); return value, ok }
+func (r Row) number(key string) (float64, bool) {
 	switch value := r[key].(type) {
 	case int64:
 		return float64(value), true
@@ -107,18 +107,18 @@ func (r sshRow) number(key string) (float64, bool) {
 	}
 	return 0, false
 }
-func (r sshRow) date(key string) *float64 {
+func (r Row) date(key string) *float64 {
 	value, ok := r.number(key)
 	if !ok {
 		return nil
 	}
-	value -= foundationEpochOffset
+	value -= FoundationEpochOffset
 	return &value
 }
 
-type sshProfileReadResult struct {
+type ReadResult struct {
 	Valid *struct {
-		Value sshProfile `json:"_0"`
+		Value Profile `json:"_0"`
 	} `json:"valid,omitempty"`
 	Invalid *struct {
 		Value sshInvalidProfile `json:"_0"`
@@ -129,19 +129,19 @@ type sshInvalidProfile struct {
 	ReasonCodes []string `json:"reasonCodes"`
 }
 
-func invalidSSHProfile(id, reason string) sshProfileReadResult {
+func invalidSSHProfile(id, reason string) ReadResult {
 	invalid := sshInvalidProfile{ReasonCodes: []string{reason}}
 	if hostapi.ValidUUID(id) {
 		canonical := strings.ToUpper(id)
 		invalid.ProfileID = &canonical
 	}
-	return sshProfileReadResult{Invalid: &struct {
+	return ReadResult{Invalid: &struct {
 		Value sshInvalidProfile `json:"_0"`
 	}{invalid}}
 }
 
-func decodeSSHProfile(ctx context.Context, tx *sql.Tx, row sshRow, listing bool) (sshProfileReadResult, error) {
-	id := row.text("id")
+func Decode(ctx context.Context, tx *sql.Tx, row Row, listing bool) (ReadResult, error) {
+	id := row.Text("id")
 	if !hostapi.ValidUUID(id) {
 		return invalidSSHProfile(id, "invalid_source_identity"), nil
 	}
@@ -157,7 +157,7 @@ func decodeSSHProfile(ctx context.Context, tx *sql.Tx, row sshRow, listing bool)
 	if !ok {
 		return invalidSSHProfile(id, "invalid_revision"), nil
 	}
-	p := sshProfile{ID: strings.ToUpper(id), Revision: uint64(revision), DisplayName: row.text("display_name"), Address: row.text("address"), Username: row.optionalText("username"), AuthenticationMode: row.text("authentication_mode"), IdentityFiles: []sshIdentityFile{}, Tags: []string{}, CredentialLinks: []sshCredentialLink{}}
+	p := Profile{ID: strings.ToUpper(id), Revision: uint64(revision), DisplayName: row.Text("display_name"), Address: row.Text("address"), Username: row.optionalText("username"), AuthenticationMode: row.Text("authentication_mode"), IdentityFiles: []IdentityFile{}, Tags: []string{}, CredentialLinks: []CredentialLink{}}
 	if row["port"] != nil {
 		port, ok := row.integer("port")
 		if !ok {
@@ -193,7 +193,7 @@ func decodeSSHProfile(ctx context.Context, tx *sql.Tx, row sshRow, listing bool)
 	p.UpdatedAt = *row.date("updated_at")
 	p.LastSuccessfulConnectionAt = row.date("last_successful_connection_at")
 	p.LastLaunchAttemptAt = row.date("last_launch_attempt_at")
-	p.Options = sshProfileOptions{IdentitiesOnly: row.optionalText("identities_only"), AddKeysToAgent: row.optionalText("add_keys_to_agent"), PermitLocalCommand: row.optionalText("permit_local_command"), LocalCommand: row.optionalText("local_command"), ProxyCommand: row.optionalText("proxy_command"), StrictHostKeyChecking: row.optionalText("strict_host_key_checking"), UserKnownHostsFile: row.optionalText("user_known_hosts_file"), LogLevel: row.optionalText("log_level"), SetEnv: []sshEnvironmentAssignment{}}
+	p.Options = Options{IdentitiesOnly: row.optionalText("identities_only"), AddKeysToAgent: row.optionalText("add_keys_to_agent"), PermitLocalCommand: row.optionalText("permit_local_command"), LocalCommand: row.optionalText("local_command"), ProxyCommand: row.optionalText("proxy_command"), StrictHostKeyChecking: row.optionalText("strict_host_key_checking"), UserKnownHostsFile: row.optionalText("user_known_hosts_file"), LogLevel: row.optionalText("log_level"), SetEnv: []EnvironmentAssignment{}}
 	if row["connect_timeout"] != nil {
 		timeout, ok := row.integer("connect_timeout")
 		if !ok {
@@ -207,7 +207,7 @@ func decodeSSHProfile(ctx context.Context, tx *sql.Tx, row sshRow, listing bool)
 	}
 	reason, err := readSSHProfileChildren(ctx, tx, id, &p, listing)
 	if err != nil {
-		return sshProfileReadResult{}, err
+		return ReadResult{}, err
 	}
 	if reason != "" {
 		return invalidSSHProfile(id, reason), nil
@@ -243,17 +243,17 @@ func decodeSSHProfile(ctx context.Context, tx *sql.Tx, row sshRow, listing bool)
 			return invalidSSHProfile(id, reason), nil
 		}
 	}
-	if reason = validateSSHProfile(p); reason != "" {
+	if reason = Validate(p); reason != "" {
 		return invalidSSHProfile(id, reason), nil
 	}
-	return sshProfileReadResult{Valid: &struct {
-		Value sshProfile `json:"_0"`
+	return ReadResult{Valid: &struct {
+		Value Profile `json:"_0"`
 	}{p}}, nil
 }
 
 // Match the native codec's phases: parent storage classes, child structure,
 // nested value construction, then the profile's cross-field invariants.
-func parentSSHStorageReason(row sshRow) string {
+func parentSSHStorageReason(row Row) string {
 	if _, ok := row.integer("profile_revision"); !ok {
 		return "invalid_revision"
 	}

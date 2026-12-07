@@ -7,6 +7,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"ibudo-terminal-server/internal/sshprofile"
 )
 
 type remoteSSHOutput struct {
@@ -43,7 +45,7 @@ type remoteSSHProcess struct {
 }
 
 func startRemoteSSH(ctx context.Context, executable string, args []string, captureStdout bool) (*remoteSSHProcess, error) {
-	env, home, err := sshOwnerEnvironment()
+	env, home, err := sshprofile.OwnerEnvironment()
 	if err != nil {
 		return nil, err
 	}

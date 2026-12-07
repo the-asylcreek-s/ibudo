@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/sshprofile"
 )
 
 type sshImportSelection struct {
@@ -26,8 +27,8 @@ type sshImportCommitRequest struct {
 	Selection sshImportSelection `json:"selection"`
 }
 type sshImportCommitResult struct {
-	Profiles                []sshProfile `json:"profiles"`
-	ConfirmationOperationID string       `json:"confirmationOperationID,omitempty"`
+	Profiles                []sshprofile.Profile `json:"profiles"`
+	ConfirmationOperationID string               `json:"confirmationOperationID,omitempty"`
 }
 
 func (h *hostServices) executeSSHImport(ctx context.Context, method string, payload json.RawMessage, operationID string) (any, string) {
@@ -49,7 +50,7 @@ func (h *hostServices) executeSSHImport(ctx context.Context, method string, payl
 		if !filepath.IsAbs(path) || len(path) > 4096 || strings.ContainsRune(path, 0) {
 			return nil, "invalid_request"
 		}
-		preview := previewSSHImport(ctx, path, home)
+		preview := sshprofile.PreviewImport(ctx, path, home)
 		if ctx.Err() != nil {
 			return nil, "cancelled"
 		}
@@ -75,10 +76,10 @@ func (h *hostServices) executeSSHImport(ctx context.Context, method string, payl
 		return nil, code
 	}
 	if prior != "" {
-		return sshImportCommitResult{Profiles: []sshProfile{}, ConfirmationOperationID: prior}, ""
+		return sshImportCommitResult{Profiles: []sshprofile.Profile{}, ConfirmationOperationID: prior}, ""
 	}
 	if len(selected) == 0 {
-		return sshImportCommitResult{Profiles: []sshProfile{}}, ""
+		return sshImportCommitResult{Profiles: []sshprofile.Profile{}}, ""
 	}
 	if h.storage == nil {
 		return nil, "storage_unavailable"
@@ -143,22 +144,22 @@ func (h *hostServices) executeSSHImport(ctx context.Context, method string, payl
 
 // Confirmation consumes only profiles from the owner's retained preview. JSON
 // supplied by a viewer cannot inject provenance, credentials or executable text.
-func (h *hostServices) sshImportPreview(id string) (sshImportPreview, string) {
+func (h *hostServices) sshImportPreview(id string) (sshprofile.ImportPreview, string) {
 	x := h.sshExchanges
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	entry := x.entries[id]
 	if entry == nil || entry.method != "ssh.import.preview" || entry.receipt.State != "completed" || entry.receipt.Error != "" || entry.output == nil {
-		return sshImportPreview{}, "missing_preview"
+		return sshprofile.ImportPreview{}, "missing_preview"
 	}
-	var preview sshImportPreview
+	var preview sshprofile.ImportPreview
 	if json.NewDecoder(io.NewSectionReader(entry.output, 0, entry.receipt.Size)).Decode(&preview) != nil {
-		return sshImportPreview{}, "unavailable"
+		return sshprofile.ImportPreview{}, "unavailable"
 	}
 	entry.timer.Reset(sshExchangeLifetime)
 	return preview, ""
 }
-func selectSSHImport(preview sshImportPreview, selection sshImportSelection) ([]sshProfile, error) {
+func selectSSHImport(preview sshprofile.ImportPreview, selection sshImportSelection) ([]sshprofile.Profile, error) {
 	invalid := errors.New("invalid_selection")
 	sets := []map[string]bool{{}, {}, {}}
 	union := map[string]bool{}
@@ -191,7 +192,7 @@ func selectSSHImport(preview sshImportPreview, selection sshImportSelection) ([]
 			return nil, invalid
 		}
 	}
-	profiles := []sshProfile{}
+	profiles := []sshprofile.Profile{}
 	for _, outcome := range preview.Outcomes {
 		if outcome.Accepted != nil {
 			candidate := outcome.Accepted.Value
@@ -208,8 +209,8 @@ func selectSSHImport(preview sshImportPreview, selection sshImportSelection) ([]
 	}
 	return profiles, nil
 }
-func commitSSHImport(ctx context.Context, db *sql.DB, selected []sshProfile) ([]sshProfile, error) {
-	result := []sshProfile{}
+func commitSSHImport(ctx context.Context, db *sql.DB, selected []sshprofile.Profile) ([]sshprofile.Profile, error) {
+	result := []sshprofile.Profile{}
 	if len(selected) == 0 {
 		return result, nil
 	}
@@ -221,7 +222,7 @@ func commitSSHImport(ctx context.Context, db *sql.DB, selected []sshProfile) ([]
 		return nil, err
 	}
 	defer tx.Rollback()
-	timestamp := float64(time.Now().UnixNano())/1e9 - foundationEpochOffset
+	timestamp := float64(time.Now().UnixNano())/1e9 - sshprofile.FoundationEpochOffset
 	for _, profile := range selected {
 		if err = ctx.Err(); err != nil {
 			return nil, err
@@ -238,10 +239,10 @@ func commitSSHImport(ctx context.Context, db *sql.DB, selected []sshProfile) ([]
 		profile.UpdatedAt = timestamp
 		profile.LastSuccessfulConnectionAt = nil
 		profile.LastLaunchAttemptAt = nil
-		if reason := validateSSHProfile(profile); reason != "" {
+		if reason := sshprofile.Validate(profile); reason != "" {
 			return nil, errors.New(reason)
 		}
-		if err = writeSSHProfile(ctx, tx, profile, true); err != nil {
+		if err = sshprofile.Write(ctx, tx, profile, true); err != nil {
 			return nil, err
 		}
 		result = append(result, profile)

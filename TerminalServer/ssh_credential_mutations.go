@@ -9,14 +9,15 @@ import (
 	"time"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/sshprofile"
 )
 
 type sshCredentialCleanupWork struct {
-	CredentialIDs []sshCredentialID `json:"credentialIDs"`
+	CredentialIDs []sshprofile.CredentialID `json:"credentialIDs"`
 }
 type sshCredentialMutationResult struct {
 	Outcome     string                    `json:"outcome"`
-	Profile     *sshProfile               `json:"profile,omitempty"`
+	Profile     *sshprofile.Profile       `json:"profile,omitempty"`
 	CleanupWork *sshCredentialCleanupWork `json:"cleanupWork,omitempty"`
 	nameChanged bool
 }
@@ -40,7 +41,7 @@ func (r sshCredentialProfileRequest) valid(operation string) bool {
 	return false
 }
 
-func loadCredentialMutationProfile(ctx context.Context, tx *sql.Tx, id string, expectedRevision uint64) (*sshProfile, string, error) {
+func loadCredentialMutationProfile(ctx context.Context, tx *sql.Tx, id string, expectedRevision uint64) (*sshprofile.Profile, string, error) {
 	var revision sql.NullInt64
 	err := tx.QueryRowContext(ctx, "SELECT profile_revision FROM ssh_profiles WHERE id=?", id).Scan(&revision)
 	if err == sql.ErrNoRows {
@@ -52,7 +53,7 @@ func loadCredentialMutationProfile(ctx context.Context, tx *sql.Tx, id string, e
 	if revision.Int64 < 0 || uint64(revision.Int64) != expectedRevision {
 		return nil, "stale", nil
 	}
-	stored, err := readSSHProfile(ctx, tx, id)
+	stored, err := sshprofile.Read(ctx, tx, id)
 	if err != nil || stored == nil || stored.Valid == nil {
 		return nil, "unavailable", err
 	}
@@ -65,7 +66,7 @@ func mutateOwnerSSHCredentials(ctx context.Context, tx *sql.Tx, operation string
 	if operation == "deleteInvalid" {
 		return deleteInvalidOwnerSSHProfile(ctx, tx, id, r.Token)
 	}
-	var previous *sshProfile
+	var previous *sshprofile.Profile
 	if operation != "create" {
 		var outcome string
 		var err error
@@ -74,7 +75,7 @@ func mutateOwnerSSHCredentials(ctx context.Context, tx *sql.Tx, operation string
 			return sshCredentialMutationResult{Outcome: outcome}, err
 		}
 	}
-	var oldLinks []sshCredentialLink
+	var oldLinks []sshprofile.CredentialLink
 	if previous != nil {
 		oldLinks = previous.CredentialLinks
 	}
@@ -85,11 +86,11 @@ func mutateOwnerSSHCredentials(ctx context.Context, tx *sql.Tx, operation string
 	if previous != nil && previous.Revision >= math.MaxInt64 {
 		return unavailable, nil
 	}
-	var profile sshProfile
+	var profile sshprofile.Profile
 	var err error
 	links := r.Links
 	if operation == "unlink" {
-		links = make([]sshCredentialLink, 0, len(oldLinks))
+		links = make([]sshprofile.CredentialLink, 0, len(oldLinks))
 		for _, link := range oldLinks {
 			if link.Purpose != r.Purpose {
 				links = append(links, link)
@@ -101,22 +102,22 @@ func mutateOwnerSSHCredentials(ctx context.Context, tx *sql.Tx, operation string
 		profile = *previous
 		profile.Revision++
 	} else {
-		profile, err = r.Draft.profile(previous)
+		profile, err = r.Draft.Profile(previous)
 		if err != nil {
 			return unavailable, nil
 		}
 	}
-	profile.UpdatedAt = now - foundationEpochOffset
+	profile.UpdatedAt = now - sshprofile.FoundationEpochOffset
 	if previous == nil {
 		profile.CreatedAt = profile.UpdatedAt
 	}
 	if links == nil {
-		links = []sshCredentialLink{}
+		links = []sshprofile.CredentialLink{}
 	}
 	for i := range links {
 		links[i].CredentialID.RawValue = strings.ToUpper(links[i].CredentialID.RawValue)
 	}
-	slices.SortFunc(links, func(a, b sshCredentialLink) int {
+	slices.SortFunc(links, func(a, b sshprofile.CredentialLink) int {
 		order := func(p string) int {
 			switch p {
 			case "login_password":
@@ -130,7 +131,7 @@ func mutateOwnerSSHCredentials(ctx context.Context, tx *sql.Tx, operation string
 		return order(a.Purpose) - order(b.Purpose)
 	})
 	profile.CredentialLinks = links
-	if validateSSHProfile(profile) != "" {
+	if sshprofile.Validate(profile) != "" {
 		return unavailable, nil
 	}
 	oldIDs, newIDs := credentialLinkIDs(oldLinks), credentialLinkIDs(links)
@@ -143,7 +144,7 @@ func mutateOwnerSSHCredentials(ctx context.Context, tx *sql.Tx, operation string
 	if operation == "unlink" {
 		_, err = tx.ExecContext(ctx, "UPDATE ssh_profiles SET profile_revision=?, updated_at=? WHERE id=?", profile.Revision, now, id)
 	} else {
-		err = writeSSHProfile(ctx, tx, profile, operation == "create")
+		err = sshprofile.Write(ctx, tx, profile, operation == "create")
 	}
 	if err != nil {
 		return unavailable, err
@@ -167,7 +168,7 @@ func mutateOwnerSSHCredentials(ctx context.Context, tx *sql.Tx, operation string
 		nameChanged: operation == "update" && previous.DisplayName != profile.DisplayName}, nil
 }
 
-func credentialLinkIDs(links []sshCredentialLink) map[string]bool {
+func credentialLinkIDs(links []sshprofile.CredentialLink) map[string]bool {
 	ids := make(map[string]bool, len(links))
 	for _, link := range links {
 		ids[link.CredentialID.RawValue] = true
@@ -198,7 +199,7 @@ func attachSSHCredential(ctx context.Context, tx *sql.Tx, profileID, id string, 
 }
 
 func deleteInvalidOwnerSSHProfile(ctx context.Context, tx *sql.Tx, id, expectedToken string) (sshCredentialMutationResult, error) {
-	token, err := exactSSHProfileFingerprint(ctx, tx, id)
+	token, err := sshprofile.ExactFingerprint(ctx, tx, id)
 	if err != nil {
 		return sshCredentialMutationResult{}, err
 	}
@@ -208,7 +209,7 @@ func deleteInvalidOwnerSSHProfile(ctx context.Context, tx *sql.Tx, id, expectedT
 	if *token != expectedToken {
 		return sshCredentialMutationResult{Outcome: "stale"}, nil
 	}
-	candidate, err := readSSHRecoveryCandidate(ctx, tx, id)
+	candidate, err := sshprofile.ReadRecoveryCandidate(ctx, tx, id)
 	if err != nil {
 		return sshCredentialMutationResult{}, err
 	}
@@ -239,7 +240,7 @@ func deleteOwnerSSHProfile(ctx context.Context, tx *sql.Tx, id string, ids map[s
 }
 
 func queueOrphanedSSHCredentials(ctx context.Context, tx *sql.Tx, ids map[string]bool, now float64) (sshCredentialCleanupWork, error) {
-	work := sshCredentialCleanupWork{CredentialIDs: []sshCredentialID{}}
+	work := sshCredentialCleanupWork{CredentialIDs: []sshprofile.CredentialID{}}
 	keys := make([]string, 0, len(ids))
 	for id := range ids {
 		keys = append(keys, id)
@@ -259,7 +260,7 @@ func queueOrphanedSSHCredentials(ctx context.Context, tx *sql.Tx, ids map[string
 		if err = recordPendingSSHCredential(ctx, tx, id, now); err != nil {
 			return work, err
 		}
-		work.CredentialIDs = append(work.CredentialIDs, sshCredentialID{id})
+		work.CredentialIDs = append(work.CredentialIDs, sshprofile.CredentialID{RawValue: id})
 	}
 	if len(work.CredentialIDs) > 3 {
 		return work, errSSHCredentialMetadata

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/sshprofile"
 )
 
 func sshExchangeCall(t *testing.T, h *hostServices, method string, request sshExchangeRequest) hostapi.Response {
@@ -97,12 +98,12 @@ func sshExchangeResult(t *testing.T, h *hostServices, id string) ([]byte, sshExc
 }
 func TestSSHExchangeLargeMutationSurvivesLostSubmitAndCannotReplay(t *testing.T) {
 	h := nativeSSHHost(t)
-	draft := sshProfileDraft{DisplayName: "large exchange", Address: "example.invalid", IdentityFilePaths: []string{}, Tags: []string{}}
+	draft := sshprofile.Draft{DisplayName: "large exchange", Address: "example.invalid", IdentityFilePaths: []string{}, Tags: []string{}}
 	for i := 0; i < 256; i++ {
 		draft.IdentityFilePaths = append(draft.IdentityFilePaths, "/"+strings.Repeat("k", 4095))
-		draft.SetEnv = append(draft.SetEnv, sshEnvironmentAssignment{Name: "NAME", Value: strings.Repeat("v", 4096)})
+		draft.SetEnv = append(draft.SetEnv, sshprofile.EnvironmentAssignment{Name: "NAME", Value: strings.Repeat("v", 4096)})
 	}
-	payload, err := json.Marshal(sshProfileMutation{Draft: &draft})
+	payload, err := json.Marshal(sshprofile.Mutation{Draft: &draft})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +122,7 @@ func TestSSHExchangeLargeMutationSurvivesLostSubmitAndCannotReplay(t *testing.T)
 	if len(data) <= hostapi.PayloadLimit || receipt.Revision != 1 {
 		t.Fatal("large result or commit missing", len(data), receipt)
 	}
-	var mutation sshProfileMutationResult
+	var mutation sshprofile.MutationResult
 	if err = json.Unmarshal(data, &mutation); err != nil {
 		t.Fatal(err)
 	}

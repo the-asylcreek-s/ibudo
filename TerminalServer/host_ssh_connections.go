@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/sshprofile"
 )
 
 func (h *hostServices) executeSSHConnections(ctx context.Context, method string, payload json.RawMessage) (any, string) {
@@ -197,7 +198,7 @@ func recordSSHLaunchAttempt(ctx context.Context, tx *sql.Tx, profileID string, a
 // registerSSHConnectionLocked records the connection in the ledger, replaces
 // the pane's current one if any, and starts the process. Requires sessionMu and
 // h.owner.mu. The code is empty on success.
-func (h *hostServices) registerSSHConnectionLocked(profile sshProfile, paneID string, resource sshConnectionResource,
+func (h *hostServices) registerSSHConnectionLocked(profile sshprofile.Profile, paneID string, resource sshConnectionResource,
 	cols, rows int, current *sshConnection) (*sshConnectionSnapshot, string) {
 	s := h.owner
 	snapshot := &sshConnectionSnapshot{PaneID: paneID, Resource: resource, State: sshAccepted, StartupMilestones: []string{"connecting"}}

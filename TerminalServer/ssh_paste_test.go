@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"ibudo-terminal-server/internal/sshprofile"
 )
 
 func TestSSHPastePrivateDirectoryOpaqueCleanupAndRelease(t *testing.T) {
@@ -19,7 +21,7 @@ func TestSSHPastePrivateDirectoryOpaqueCleanupAndRelease(t *testing.T) {
 	c := &sshConnection{snapshot: snapshot, helper: helper}
 	h := &hostServices{owner: &server{sshConnections: map[string]*sshConnection{snapshot.Resource.ConnectionID: c}}}
 	calls := 0
-	run := func(ctx context.Context, _ sshProfile, _, command string, _ []byte) ([]byte, error) {
+	run := func(ctx context.Context, _ sshprofile.Profile, _, command string, _ []byte) ([]byte, error) {
 		calls++
 		return exec.CommandContext(ctx, "/bin/sh", "-c", command).Output()
 	}
@@ -126,7 +128,7 @@ func TestSSHPasteCloseRemovesStagedDirectory(t *testing.T) {
 	createStarted, resumeCreate := make(chan struct{}), make(chan struct{})
 	createResult := make(chan string, 1)
 	var removals []string
-	run := func(ctx context.Context, _ sshProfile, _, command string, _ []byte) ([]byte, error) {
+	run := func(ctx context.Context, _ sshprofile.Profile, _, command string, _ []byte) ([]byte, error) {
 		if strings.HasPrefix(command, "rm -rf -- ") {
 			if !s.mu.TryLock() {
 				t.Error("cleanup ran under the server lock")
@@ -137,7 +139,7 @@ func TestSSHPasteCloseRemovesStagedDirectory(t *testing.T) {
 			if state != sshConnected {
 				t.Error("close changed state before cleanup", state)
 			}
-			rejectCommand := func(context.Context, sshProfile, string, string, []byte) ([]byte, error) {
+			rejectCommand := func(context.Context, sshprofile.Profile, string, string, []byte) ([]byte, error) {
 				t.Error("paste creation ran a command during cleanup")
 				return nil, nil
 			}
@@ -182,7 +184,7 @@ func TestSSHPasteCloseRemovesStagedDirectory(t *testing.T) {
 	go func() {
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		pendingRun := func(ctx context.Context, _ sshProfile, _, command string, _ []byte) ([]byte, error) {
+		pendingRun := func(ctx context.Context, _ sshprofile.Profile, _, command string, _ []byte) ([]byte, error) {
 			output, err := exec.CommandContext(ctx, "/bin/sh", "-c", command).Output()
 			if strings.HasPrefix(command, "sh -c ") {
 				close(createStarted)
@@ -234,7 +236,7 @@ func TestSSHPasteConcurrentCloseWaitsForCleanup(t *testing.T) {
 
 	cleanupStarted := make(chan struct{})
 	finishCleanup := make(chan struct{})
-	run := func(ctx context.Context, _ sshProfile, _, _ string, _ []byte) ([]byte, error) {
+	run := func(ctx context.Context, _ sshprofile.Profile, _, _ string, _ []byte) ([]byte, error) {
 		close(cleanupStarted)
 		select {
 		case <-finishCleanup:

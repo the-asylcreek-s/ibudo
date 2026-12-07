@@ -1,4 +1,4 @@
-package main
+package sshprofile
 
 import (
 	"math"
@@ -36,9 +36,9 @@ func sshEnum(value *string, allowed ...string) bool {
 	}
 	return false
 }
-func sshFinite(value float64) bool { return !math.IsNaN(value) && !math.IsInf(value, 0) }
+func Finite(value float64) bool { return !math.IsNaN(value) && !math.IsInf(value, 0) }
 
-func validateSSHProfile(p sshProfile) string {
+func Validate(p Profile) string {
 	if !hostapi.ValidUUID(p.ID) {
 		return "invalid_source_identity"
 	}
@@ -93,11 +93,11 @@ func validateSSHProfile(p sshProfile) string {
 			return "value_too_long"
 		}
 	}
-	if !sshFinite(p.CreatedAt) || !sshFinite(p.UpdatedAt) || p.UpdatedAt < p.CreatedAt {
+	if !Finite(p.CreatedAt) || !Finite(p.UpdatedAt) || p.UpdatedAt < p.CreatedAt {
 		return "invalid_timestamp_order"
 	}
 	for _, date := range []*float64{p.LastSuccessfulConnectionAt, p.LastLaunchAttemptAt} {
-		if date != nil && !sshFinite(*date) {
+		if date != nil && !Finite(*date) {
 			return "invalid_timestamp_order"
 		}
 	}
@@ -107,7 +107,7 @@ func validateSSHProfile(p sshProfile) string {
 	return ""
 }
 
-func validateSSHOptions(o sshProfileOptions) string {
+func validateSSHOptions(o Options) string {
 	if !sshEnum(o.IdentitiesOnly, "yes", "no") || !sshEnum(o.AddKeysToAgent, "yes", "no", "ask", "confirm") {
 		return "invalid_supported_option"
 	}

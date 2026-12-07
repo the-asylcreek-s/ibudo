@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"ibudo-terminal-server/internal/sshprofile"
 )
 
 func TestRemoteServerColorsAllocateAndBackfill(t *testing.T) {
@@ -19,10 +21,10 @@ func TestRemoteServerColorsAllocateAndBackfill(t *testing.T) {
 		t.Fatal(err)
 	}
 	connected := make(chan struct{}, 1)
-	profileReader := func(_ context.Context, id string) (sshProfile, string) {
-		return sshProfile{ID: id}, ""
+	profileReader := func(_ context.Context, id string) (sshprofile.Profile, string) {
+		return sshprofile.Profile{ID: id}, ""
 	}
-	connect := func(_ context.Context, profile sshProfile) (*remoteServerLink, remoteServerFailure) {
+	connect := func(_ context.Context, profile sshprofile.Profile) (*remoteServerLink, remoteServerFailure) {
 		installation := fmt.Sprintf("%032s", profile.ID[len(profile.ID)-12:])
 		if profile.ID == legacy.ProfileID {
 			installation = legacy.InstallationID

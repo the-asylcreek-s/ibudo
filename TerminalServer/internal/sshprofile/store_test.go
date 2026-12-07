@@ -1,4 +1,4 @@
-package main
+package sshprofile
 
 import (
 	"context"
@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"ibudo-terminal-server/internal/hostapi"
+
+	_ "github.com/mattn/go-sqlite3"
 )
 
 func TestSSHProfileReadsMatchNativeCodec(t *testing.T) {
@@ -21,7 +23,7 @@ func TestSSHProfileReadsMatchNativeCodec(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var expected []sshProfileReadResult
+	var expected []ReadResult
 	if err = json.Unmarshal(data, &expected); err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +32,7 @@ func TestSSHProfileReadsMatchNativeCodec(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	actual, err := listSSHProfiles(context.Background(), db)
+	actual, err := List(context.Background(), db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +63,7 @@ func TestSSHProfileNativeUnicodeSemantics(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"e\u0301", "é", "漢", "a١", "a1\ufe0f\u20e3"} {
-		if reason := validateSSHOptions(sshProfileOptions{SetEnv: []sshEnvironmentAssignment{{name, "value"}}}); reason != "" {
+		if reason := validateSSHOptions(Options{SetEnv: []EnvironmentAssignment{{name, "value"}}}); reason != "" {
 			t.Fatal(name, reason)
 		}
 	}
@@ -90,7 +92,7 @@ func TestSSHIndividualProfileReadsMatchNativeCodec(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var expected map[string]sshProfileReadResult
+	var expected map[string]ReadResult
 	if err = json.Unmarshal(data, &expected); err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +107,7 @@ func TestSSHIndividualProfileReadsMatchNativeCodec(t *testing.T) {
 	}
 	defer tx.Rollback()
 	for id, want := range expected {
-		actual, err := readSSHProfile(context.Background(), tx, id)
+		actual, err := Read(context.Background(), tx, id)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -1,4 +1,4 @@
-package main
+package sshprofile
 
 import (
 	"errors"
@@ -12,7 +12,7 @@ import (
 	"ibudo-remote/sshclient"
 )
 
-func sshOwnerEnvironment() ([]string, string, error) {
+func OwnerEnvironment() ([]string, string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
 		return nil, "", errors.New("missing owner home")
@@ -31,7 +31,7 @@ func sshOwnerEnvironment() ([]string, string, error) {
 	return entries, home, nil
 }
 
-func sshSlaveArguments(base []string, socket string, session bool) []string {
+func SlaveArguments(base []string, socket string, session bool) []string {
 	args := []string{"-F", "/dev/null", "-o", "ControlPath=" + socket, "-o", "ControlMaster=no", "-o", "ControlPersist=no", "-o", "ProxyCommand=/usr/bin/false", "-o", "ProxyJump=none", "-o", "PermitLocalCommand=no"}
 	if session {
 		args = append(args, "-tt", "-o", "ClearAllForwardings=yes")
@@ -51,23 +51,23 @@ func sshSlaveArguments(base []string, socket string, session bool) []string {
 	return args
 }
 
-func sshShellQuote(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'" }
-func sshShellCommand(executable string, arguments []string) string {
-	words := []string{sshShellQuote(executable)}
+func ShellQuote(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'" }
+func ShellCommand(executable string, arguments []string) string {
+	words := []string{ShellQuote(executable)}
 	for _, arg := range arguments {
-		words = append(words, sshShellQuote(arg))
+		words = append(words, ShellQuote(arg))
 	}
 	return strings.Join(words, " ")
 }
 
 // helperDigests let the remote launcher wait for the ibudo.session that the
 // concurrent helper bootstrap installs instead of running an older one.
-func sshOwnerCommand(profile sshProfile, locator string, helperDigests []string) (*exec.Cmd, string, error) {
-	base, err := sshProfileArguments(profile)
+func OwnerCommand(profile Profile, locator string, helperDigests []string) (*exec.Cmd, string, error) {
+	base, err := Arguments(profile)
 	if err != nil {
 		return nil, "", err
 	}
-	env, home, err := sshOwnerEnvironment()
+	env, home, err := OwnerEnvironment()
 	if err != nil {
 		return nil, "", err
 	}
@@ -80,7 +80,7 @@ func sshOwnerCommand(profile sshProfile, locator string, helperDigests []string)
 		os.RemoveAll(directory)
 		return nil, "", errors.New("SSH socket path too long")
 	}
-	cmd := sshOwnerScript("/usr/bin/ssh", base, directory, sshclient.SessionCommand(locator, helperDigests...))
+	cmd := OwnerScript("/usr/bin/ssh", base, directory, sshclient.SessionCommand(locator, helperDigests...))
 	cmd.Env, cmd.Dir = env, home
 	return cmd, directory, nil
 }
@@ -88,19 +88,19 @@ func sshOwnerCommand(profile sshProfile, locator string, helperDigests []string)
 // The owner and PTY slave share the controlling terminal so ordinary OpenSSH
 // host-key/password interaction stays available. Only the server owns this
 // script; loss of a viewer cannot run its cleanup trap.
-func sshMasterCheckArguments(socket string) []string {
+func MasterCheckArguments(socket string) []string {
 	return []string{"-F", "/dev/null", "-S", socket, "-O", "check", "ibudo-owned-connection"}
 }
 
-func sshOwnerScript(executable string, base []string, directory string, remoteSession ...string) *exec.Cmd {
+func OwnerScript(executable string, base []string, directory string, remoteSession ...string) *exec.Cmd {
 	socket := filepath.Join(directory, "s")
-	owner := sshShellCommand(executable, append([]string{"-M", "-N", "-S", socket, "-o", "ControlPersist=no"}, base...))
-	check := sshShellCommand(executable, sshMasterCheckArguments(socket))
-	sessionArgs := sshSlaveArguments(base, socket, true)
+	owner := ShellCommand(executable, append([]string{"-M", "-N", "-S", socket, "-o", "ControlPersist=no"}, base...))
+	check := ShellCommand(executable, MasterCheckArguments(socket))
+	sessionArgs := SlaveArguments(base, socket, true)
 	if len(remoteSession) > 0 && remoteSession[0] != "" {
 		sessionArgs = append(sessionArgs, remoteSession[0])
 	}
-	session := sshShellCommand(executable, sessionArgs)
+	session := ShellCommand(executable, sessionArgs)
 	script := fmt.Sprintf(`owner= session= check=
 cleanup() {
   trap - EXIT HUP INT TERM
@@ -149,6 +149,6 @@ wait "$session"
 result=$?
 session=
 exit "$result"
-`, sshShellQuote(directory), sshShellQuote(directory), owner, sshShellQuote(directory), sshShellQuote(socket), check, sshShellQuote(directory), sshShellQuote(filepath.Join(directory, "authenticated")), session)
+`, ShellQuote(directory), ShellQuote(directory), owner, ShellQuote(directory), ShellQuote(socket), check, ShellQuote(directory), ShellQuote(filepath.Join(directory, "authenticated")), session)
 	return exec.Command("/bin/sh", "-c", script)
 }

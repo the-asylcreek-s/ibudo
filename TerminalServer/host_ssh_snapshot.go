@@ -8,6 +8,7 @@ import (
 	"io"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/sshprofile"
 )
 
 // One JSON record per profile lets the viewer decode incrementally. Parent rows
@@ -28,12 +29,12 @@ func (h *hostServices) writeSSHProfileList(ctx context.Context, payload json.Raw
 		defer tx.Rollback()
 		encoder := json.NewEncoder(writer)
 		for offset := 0; ; offset += 64 {
-			rows, err := readSSHRows(ctx, tx, "SELECT "+sshProfileProjection()+" FROM ssh_profiles ORDER BY rowid LIMIT 64 OFFSET ?", offset)
+			rows, err := sshprofile.ReadRows(ctx, tx, "SELECT "+sshprofile.Projection()+" FROM ssh_profiles ORDER BY rowid LIMIT 64 OFFSET ?", offset)
 			if err != nil {
 				return err
 			}
 			for _, row := range rows {
-				profile, err := decodeSSHProfile(ctx, tx, row, true)
+				profile, err := sshprofile.Decode(ctx, tx, row, true)
 				if err != nil {
 					return err
 				}

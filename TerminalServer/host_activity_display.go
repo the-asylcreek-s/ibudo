@@ -12,6 +12,7 @@ import (
 	"ibudo-remote/gitrepository"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/sshprofile"
 )
 
 // Display fields are deliberately separate from diagnostic metadata. They may
@@ -207,13 +208,13 @@ func hostActivitySummary(event hostActivityEvent) string {
 func (h *hostServices) recordSSHProfileMutation(method string, payload json.RawMessage, result any, code string, previousName string) {
 	operation := strings.TrimPrefix(method, "ssh.profiles.")
 	var request struct {
-		ID    string           `json:"id"`
-		Draft *sshProfileDraft `json:"draft"`
+		ID    string            `json:"id"`
+		Draft *sshprofile.Draft `json:"draft"`
 	}
 	// This read only extracts the identity and human label. Credentials, options,
 	// command strings and authentication material never enter the event.
 	_ = json.Unmarshal(payload, &request)
-	mutation, _ := result.(sshProfileMutationResult)
+	mutation, _ := result.(sshprofile.MutationResult)
 	status := "succeeded"
 	if code != "" {
 		status = "failed"

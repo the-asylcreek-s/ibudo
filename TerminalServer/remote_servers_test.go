@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/sshprofile"
 )
 
 const testRemoteProfileID = "D644173E-436D-4202-AC5B-12314CBD29E4"
@@ -61,7 +62,7 @@ func TestRemoteServersHostService(t *testing.T) {
 	}
 	attempts := make(chan attempt, 5)
 	var differentInstallation atomic.Bool
-	connect := func(_ context.Context, _ sshProfile) (*remoteServerLink, remoteServerFailure) {
+	connect := func(_ context.Context, _ sshprofile.Profile) (*remoteServerLink, remoteServerFailure) {
 		a := attempt{make(chan struct{}), make(chan struct{})}
 		attempts <- a
 		installation := testRemoteInstallation
@@ -75,8 +76,8 @@ func TestRemoteServersHostService(t *testing.T) {
 			close:      func() { close(a.closed) },
 		}, remoteServerFailure{}
 	}
-	profileReader := func(_ context.Context, id string) (sshProfile, string) {
-		return sshProfile{ID: id, DisplayName: "Mini", Address: "mini.test"}, ""
+	profileReader := func(_ context.Context, id string) (sshprofile.Profile, string) {
+		return sshprofile.Profile{ID: id, DisplayName: "Mini", Address: "mini.test"}, ""
 	}
 	registry := newRemoteServers(dir, h.identity.ServerID, h.invalidateRemoteServers, nil, profileReader, connect)
 	h.remoteServers = registry
@@ -305,10 +306,10 @@ func TestRemoteServersVersionMismatchDoesNotPublishEndpoint(t *testing.T) {
 			registryPath := filepath.Join(dir, "remote-servers.json")
 			start := func() *remoteServers {
 				registry := newRemoteServers(dir, h.identity.ServerID, h.invalidateRemoteServers, nil,
-					func(_ context.Context, id string) (sshProfile, string) {
-						return sshProfile{ID: id, DisplayName: "Mini", Address: "mini.test"}, ""
+					func(_ context.Context, id string) (sshprofile.Profile, string) {
+						return sshprofile.Profile{ID: id, DisplayName: "Mini", Address: "mini.test"}, ""
 					},
-					func(ctx context.Context, profile sshProfile) (*remoteServerLink, remoteServerFailure) {
+					func(ctx context.Context, profile sshprofile.Profile) (*remoteServerLink, remoteServerFailure) {
 						if holdRetry.Load() {
 							close(attemptStarted)
 							select {
@@ -414,7 +415,7 @@ func TestRemoteServersToggleEnabled(t *testing.T) {
 	}
 	attempts := make(chan attempt, 5)
 	var connectCalls atomic.Int32
-	connect := func(_ context.Context, _ sshProfile) (*remoteServerLink, remoteServerFailure) {
+	connect := func(_ context.Context, _ sshprofile.Profile) (*remoteServerLink, remoteServerFailure) {
 		connectCalls.Add(1)
 		a := attempt{make(chan struct{}), make(chan struct{})}
 		attempts <- a
@@ -425,8 +426,8 @@ func TestRemoteServersToggleEnabled(t *testing.T) {
 			close:      func() { close(a.closed) },
 		}, remoteServerFailure{}
 	}
-	profileReader := func(_ context.Context, id string) (sshProfile, string) {
-		return sshProfile{ID: id, DisplayName: "Book", Address: "book.test"}, ""
+	profileReader := func(_ context.Context, id string) (sshprofile.Profile, string) {
+		return sshprofile.Profile{ID: id, DisplayName: "Book", Address: "book.test"}, ""
 	}
 	startRegistry := func() *remoteServers {
 		registry := newRemoteServers(dir, h.identity.ServerID, h.invalidateRemoteServers, nil, profileReader, connect)
@@ -595,7 +596,7 @@ func TestRemoteServersRapidToggleWaitsForPreviousForwardToClose(t *testing.T) {
 	firstClosing := make(chan struct{})
 	secondStarted := make(chan struct{})
 	var connectCalls atomic.Int32
-	connect := func(_ context.Context, _ sshProfile) (*remoteServerLink, remoteServerFailure) {
+	connect := func(_ context.Context, _ sshprofile.Profile) (*remoteServerLink, remoteServerFailure) {
 		n := connectCalls.Add(1)
 		if n == 2 {
 			close(secondStarted)
@@ -612,8 +613,8 @@ func TestRemoteServersRapidToggleWaitsForPreviousForwardToClose(t *testing.T) {
 			},
 		}, remoteServerFailure{}
 	}
-	profileReader := func(_ context.Context, id string) (sshProfile, string) {
-		return sshProfile{ID: id, DisplayName: "Book", Address: "book.test"}, ""
+	profileReader := func(_ context.Context, id string) (sshprofile.Profile, string) {
+		return sshprofile.Profile{ID: id, DisplayName: "Book", Address: "book.test"}, ""
 	}
 	registry := newRemoteServers(dir, h.identity.ServerID, h.invalidateRemoteServers, nil, profileReader, connect)
 	h.remoteServers = registry
@@ -725,15 +726,15 @@ func TestRemoteServersTurnOffAfterReconnectBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	var connectCalls atomic.Int32
-	connect := func(context.Context, sshProfile) (*remoteServerLink, remoteServerFailure) {
+	connect := func(context.Context, sshprofile.Profile) (*remoteServerLink, remoteServerFailure) {
 		connectCalls.Add(1)
 		return nil, remoteServerFailure{"connection_lost", "connect"}
 	}
 	events := make(chan hostActivityEvent, 1)
 	registry := newRemoteServers(dir, "local", func() uint64 { return 0 },
 		func(event hostActivityEvent) { events <- event },
-		func(_ context.Context, id string) (sshProfile, string) {
-			return sshProfile{ID: id, DisplayName: "Mini", Address: "mini.test"}, ""
+		func(_ context.Context, id string) (sshprofile.Profile, string) {
+			return sshprofile.Profile{ID: id, DisplayName: "Mini", Address: "mini.test"}, ""
 		}, connect)
 	t.Cleanup(registry.close)
 

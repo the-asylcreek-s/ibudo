@@ -14,6 +14,7 @@ import (
 	"ibudo-remote/gitrepository"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/sshprofile"
 )
 
 func TestActivityDisplayPersistsEveryOwnerFamily(t *testing.T) {
@@ -208,7 +209,7 @@ func TestOwnerSSHProfileFailuresHaveSafeReceipts(t *testing.T) {
 		t.Fatal("environment copied into receipt")
 	}
 	for _, outcome := range []string{"missing", "stale", "unavailable", "local_authentication_required"} {
-		h.recordSSHProfileMutation("ssh.profiles.delete", nil, sshProfileMutationResult{Outcome: outcome}, "", "Production")
+		h.recordSSHProfileMutation("ssh.profiles.delete", nil, sshprofile.MutationResult{Outcome: outcome}, "", "Production")
 	}
 	rows = ownerActivityRows(t, h)
 	if len(rows) != 5 {

@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"ibudo-remote/sshclient"
+
+	"ibudo-terminal-server/internal/sshprofile"
 )
 
 func TestSSHCopyStreamsExistingHelperAndRejectsChangedSource(t *testing.T) {
@@ -216,7 +218,7 @@ func TestSSHCopyRejectsSameFileThroughDifferentProfiles(t *testing.T) {
 				snapshot.Resource.ConnectionID = id
 				snapshot.State = sshConnected
 				snapshot.Helper = &sshHelperSnapshot{State: "ready", SessionID: id}
-				return &sshConnection{snapshot: snapshot, profile: sshProfile{Address: "mini"}, helper: &sshHelperSession{context: ctx, filesystem: files}}
+				return &sshConnection{snapshot: snapshot, profile: sshprofile.Profile{Address: "mini"}, helper: &sshHelperSession{context: ctx, filesystem: files}}
 			}
 			source := makeConnection("source")
 			target := makeConnection("target")

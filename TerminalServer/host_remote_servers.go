@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/sshprofile"
 )
 
 func (h *hostServices) invalidateRemoteServers() uint64 {
@@ -20,20 +21,20 @@ func (h *hostServices) startRemoteServers(dir, socket string) {
 	home, _ := os.UserHomeDir()
 	relative := remoteServerSocketRelative(socket, home)
 	h.remoteServers = newRemoteServers(dir, h.identity.ServerID, h.invalidateRemoteServers, h.recordOwnerEvent, h.remoteServerProfile,
-		func(ctx context.Context, profile sshProfile) (*remoteServerLink, remoteServerFailure) {
+		func(ctx context.Context, profile sshprofile.Profile) (*remoteServerLink, remoteServerFailure) {
 			return connectRemoteSSH(ctx, "/usr/bin/ssh", relative, profile)
 		})
 }
 
-func (h *hostServices) remoteServerProfile(ctx context.Context, id string) (sshProfile, string) {
-	var profile sshProfile
+func (h *hostServices) remoteServerProfile(ctx context.Context, id string) (sshprofile.Profile, string) {
+	var profile sshprofile.Profile
 	err := h.storage.withDatabase(ctx, func(db *sql.DB) error {
 		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 		if err != nil {
 			return err
 		}
 		defer tx.Rollback()
-		read, err := readSSHProfile(ctx, tx, id)
+		read, err := sshprofile.Read(ctx, tx, id)
 		if err != nil {
 			return err
 		}
@@ -43,7 +44,7 @@ func (h *hostServices) remoteServerProfile(ctx context.Context, id string) (sshP
 		return tx.Commit()
 	})
 	if err != nil || profile.ID == "" {
-		return sshProfile{}, "profile_missing"
+		return sshprofile.Profile{}, "profile_missing"
 	}
 	return profile, ""
 }

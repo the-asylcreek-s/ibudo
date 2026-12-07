@@ -14,6 +14,7 @@ import (
 	"ibudo-remote/sshclient"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/sshprofile"
 )
 
 type sshHelperSnapshot struct {
@@ -104,7 +105,7 @@ func (s *server) startSSHHelpers(ctx context.Context, c *sshConnection, director
 	masterAlive := func(ctx context.Context) bool {
 		ctx, cancel := context.WithTimeout(ctx, time.Second)
 		defer cancel()
-		return exec.CommandContext(ctx, "/usr/bin/ssh", sshMasterCheckArguments(filepath.Join(directory, "s"))...).Run() == nil
+		return exec.CommandContext(ctx, "/usr/bin/ssh", sshprofile.MasterCheckArguments(filepath.Join(directory, "s"))...).Run() == nil
 	}
 	s.superviseSSHHelpers(ctx, c, root, run, launch, masterAlive)
 }

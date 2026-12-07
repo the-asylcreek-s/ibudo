@@ -1,4 +1,4 @@
-package main
+package sshprofile
 
 import (
 	"context"
@@ -31,7 +31,7 @@ func TestSSHImportMatchesNativePreviews(t *testing.T) {
 	}
 	for name, fixture := range fixtures {
 		t.Run(name, func(t *testing.T) {
-			result := previewSSHImport(context.Background(), fixture.Root, home)
+			result := PreviewImport(context.Background(), fixture.Root, home)
 			actual, err := json.Marshal(result)
 			if err != nil {
 				t.Fatal(err)
@@ -59,7 +59,7 @@ func TestSSHImportRejectsOversizedRootAndCancelsWithoutPartialPreview(t *testing
 	if err = file.Close(); err != nil {
 		t.Fatal(err)
 	}
-	preview := previewSSHImport(context.Background(), path, t.TempDir())
+	preview := PreviewImport(context.Background(), path, t.TempDir())
 	if preview.RootFailure != "resource_limit_exceeded" || len(preview.Outcomes) != 0 {
 		t.Fatal("oversized root was partially imported")
 	}
@@ -68,7 +68,7 @@ func TestSSHImportRejectsOversizedRootAndCancelsWithoutPartialPreview(t *testing
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	preview = previewSSHImport(ctx, path, t.TempDir())
+	preview = PreviewImport(ctx, path, t.TempDir())
 	if preview.RootFailure != "" || len(preview.Outcomes) != 0 {
 		t.Fatal("cancelled preview retained results")
 	}

@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"ibudo-terminal-server/internal/sshprofile"
 )
 
 func bundledHostToolFixture(t *testing.T) string {
@@ -106,8 +108,8 @@ func TestHostDefaultsNeovimRoutes(t *testing.T) {
 
 				file := filepath.Join(home, "owner.txt")
 				plugin := filepath.Join(install, "ibudo.nvim")
-				command := sshShellQuote(nvim) + " -u NONE --cmd " + sshShellQuote("set runtimepath^="+plugin) +
-					" -c 'lua require(\"ibudo\").setup()' -- " + sshShellQuote(file)
+				command := sshprofile.ShellQuote(nvim) + " -u NONE --cmd " + sshprofile.ShellQuote("set runtimepath^="+plugin) +
+					" -c 'lua require(\"ibudo\").setup()' -- " + sshprofile.ShellQuote(file)
 				if insideTmux {
 					socketFile, err := os.CreateTemp("/tmp", "ibudo-tmux-test-")
 					if err != nil {
@@ -117,7 +119,7 @@ func TestHostDefaultsNeovimRoutes(t *testing.T) {
 					socket := socketFile.Name()
 					os.Remove(socket)
 					t.Cleanup(func() { _ = exec.Command(tmux, "-S", socket, "kill-server").Run() })
-					command = sshShellQuote(tmux) + " -S " + sshShellQuote(socket) + " -f /dev/null new-session " + sshShellQuote(command)
+					command = sshprofile.ShellQuote(tmux) + " -S " + sshprofile.ShellQuote(socket) + " -f /dev/null new-session " + sshprofile.ShellQuote(command)
 				}
 				c.send(t, request{Op: "input", Data: []byte("exec " + command + "\r")})
 

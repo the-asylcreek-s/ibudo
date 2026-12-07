@@ -1,4 +1,4 @@
-package main
+package sshprofile
 
 import (
 	"context"
@@ -51,31 +51,31 @@ func TestSSHProfileMutationsPreserveOwnerMetadata(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	draft := &sshProfileDraft{DisplayName: "Changed", Address: "changed.invalid", IdentityFilePaths: []string{"second", "first"}, Tags: []string{"ordered", "tags"}}
-	result, err := mutateSSHProfile(ctx, db, "update", sshProfileMutation{ID: id, ExpectedRevision: 7, Draft: draft})
+	draft := &Draft{DisplayName: "Changed", Address: "changed.invalid", IdentityFilePaths: []string{"second", "first"}, Tags: []string{"ordered", "tags"}}
+	result, err := Mutate(ctx, db, "update", Mutation{ID: id, ExpectedRevision: 7, Draft: draft})
 	if err != nil || result.Outcome != "succeeded" {
 		t.Fatal(result, err)
 	}
 	p := result.Profile
-	if p.ID != id || p.Revision != 8 || len(p.CredentialLinks) != 1 || p.CredentialLinks[0].CredentialID.RawValue != credentialID || p.Provenance == nil || len(p.Provenance.ContributingSpans) != 1 || p.CreatedAt != now-foundationEpochOffset {
+	if p.ID != id || p.Revision != 8 || len(p.CredentialLinks) != 1 || p.CredentialLinks[0].CredentialID.RawValue != credentialID || p.Provenance == nil || len(p.Provenance.ContributingSpans) != 1 || p.CreatedAt != now-FoundationEpochOffset {
 		t.Fatal("owner metadata changed", p)
 	}
-	stale, err := mutateSSHProfile(ctx, db, "update", sshProfileMutation{ID: id, ExpectedRevision: 7, Draft: draft})
+	stale, err := Mutate(ctx, db, "update", Mutation{ID: id, ExpectedRevision: 7, Draft: draft})
 	if err != nil || stale.Outcome != "stale" {
 		t.Fatal(stale, err)
 	}
-	denied, err := mutateSSHProfile(ctx, db, "delete", sshProfileMutation{ID: id, ExpectedRevision: 8})
+	denied, err := Mutate(ctx, db, "delete", Mutation{ID: id, ExpectedRevision: 8})
 	if err != nil || denied.Outcome != "local_authentication_required" {
 		t.Fatal(denied, err)
 	}
-	duplicate, err := mutateSSHProfile(ctx, db, "duplicate", sshProfileMutation{ID: id, ExpectedRevision: 8})
+	duplicate, err := Mutate(ctx, db, "duplicate", Mutation{ID: id, ExpectedRevision: 8})
 	if err != nil || duplicate.Outcome != "succeeded" {
 		t.Fatal(duplicate, err)
 	}
 	if duplicate.Profile.ID == id || duplicate.Profile.Revision != 1 || len(duplicate.Profile.CredentialLinks) != 0 || duplicate.Profile.Provenance != nil {
 		t.Fatal("duplicate inherited ownership", duplicate)
 	}
-	deleted, err := mutateSSHProfile(ctx, db, "delete", sshProfileMutation{ID: duplicate.Profile.ID, ExpectedRevision: 1})
+	deleted, err := Mutate(ctx, db, "delete", Mutation{ID: duplicate.Profile.ID, ExpectedRevision: 1})
 	if err != nil || deleted.Outcome != "succeeded" {
 		t.Fatal(deleted, err)
 	}
@@ -94,7 +94,7 @@ func TestSSHFavoritePreservesChildPositions(t *testing.T) {
 	if _, err := db.Exec("UPDATE ssh_profile_identity_files SET position=position+10 WHERE profile_id=?", id); err != nil {
 		t.Fatal(err)
 	}
-	result, err := mutateSSHProfile(context.Background(), db, "favorite", sshProfileMutation{ID: id, ExpectedRevision: 7, Favorite: true})
+	result, err := Mutate(context.Background(), db, "favorite", Mutation{ID: id, ExpectedRevision: 7, Favorite: true})
 	if err != nil || result.Outcome != "succeeded" {
 		t.Fatal(result, err)
 	}

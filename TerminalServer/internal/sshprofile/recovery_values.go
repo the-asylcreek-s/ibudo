@@ -1,4 +1,4 @@
-package main
+package sshprofile
 
 import (
 	"context"
@@ -8,7 +8,7 @@ import (
 )
 
 func recoverySSHStrings(ctx context.Context, tx *sql.Tx, id, table, column string, bytes int, field, reason string, values *sshRecoveryValues) (*[]string, error) {
-	rows, err := readSSHRows(ctx, tx, "SELECT position,"+sshBoundedText(column, bytes)+" FROM "+table+" WHERE profile_id=? ORDER BY position,rowid LIMIT 257", id)
+	rows, err := ReadRows(ctx, tx, "SELECT position,"+BoundedText(column, bytes)+" FROM "+table+" WHERE profile_id=? ORDER BY position,rowid LIMIT 257", id)
 	if err != nil {
 		return nil, err
 	}
@@ -33,8 +33,8 @@ func recoverySSHStrings(ctx context.Context, tx *sql.Tx, id, table, column strin
 	return &result, nil
 }
 
-func recoverySSHEnvironment(ctx context.Context, tx *sql.Tx, id string, values *sshRecoveryValues) (*[]sshEnvironmentAssignment, error) {
-	rows, err := readSSHRows(ctx, tx, "SELECT position,"+sshBoundedText("name", 1024)+","+sshBoundedText("value", 16384)+" FROM ssh_profile_set_env WHERE profile_id=? ORDER BY position,rowid LIMIT 257", id)
+func recoverySSHEnvironment(ctx context.Context, tx *sql.Tx, id string, values *sshRecoveryValues) (*[]EnvironmentAssignment, error) {
+	rows, err := ReadRows(ctx, tx, "SELECT position,"+BoundedText("name", 1024)+","+BoundedText("value", 16384)+" FROM ssh_profile_set_env WHERE profile_id=? ORDER BY position,rowid LIMIT 257", id)
 	if err != nil {
 		return nil, err
 	}
@@ -47,7 +47,7 @@ func recoverySSHEnvironment(ctx context.Context, tx *sql.Tx, id string, values *
 			return nil, errSSHUnsafeRecovery
 		}
 	}
-	result := []sshEnvironmentAssignment{}
+	result := []EnvironmentAssignment{}
 	for _, row := range rows {
 		name, value := row.optionalText("name"), row.optionalText("value")
 		if name == nil || value == nil || strings.ContainsRune(*name, 0) || strings.ContainsRune(*value, 0) || !utf8.ValidString(*name) || !utf8.ValidString(*value) {
@@ -57,7 +57,7 @@ func recoverySSHEnvironment(ctx context.Context, tx *sql.Tx, id string, values *
 		if !sshText(*name, 256) || !sshText(*value, 4096) || strings.ContainsFunc(*name, sshControl) {
 			return nil, errSSHUnsafeRecovery
 		}
-		result = append(result, sshEnvironmentAssignment{*name, *value})
+		result = append(result, EnvironmentAssignment{*name, *value})
 	}
 	return &result, nil
 }
@@ -97,7 +97,7 @@ func (v *sshRecoveryValues) classify() {
 	})
 	classifyStrings(v.IdentityFiles, "identity_file_paths", "invalid_identity_file_path", func(s string) bool { return nonempty(s) && !strings.ContainsRune(s, 0) })
 	classifyStrings(v.Tags, "tags", "value_too_long", func(s string) bool { return s != "" && sshTrimSpace(s) == s && !strings.ContainsFunc(s, sshControl) })
-	if v.SetEnv != nil && validateSSHOptions(sshProfileOptions{SetEnv: *v.SetEnv}) != "" {
+	if v.SetEnv != nil && validateSSHOptions(Options{SetEnv: *v.SetEnv}) != "" {
 		v.mark("set_env", "invalid_value_available", "invalid_environment_assignment")
 	}
 	classifyText(v.LocalCommand, "local_command", "invalid_local_command_policy", func(s string) bool {

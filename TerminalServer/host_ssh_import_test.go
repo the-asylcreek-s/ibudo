@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/sshprofile"
 )
 
 func TestSSHImportCommitUsesRetainedOwnerPreviewAndRiskSelection(t *testing.T) {
@@ -23,7 +25,7 @@ func TestSSHImportCommitUsesRetainedOwnerPreviewAndRiskSelection(t *testing.T) {
 		t.Fatal(reply.Error)
 	}
 	data, _ := sshExchangeResult(t, h, id)
-	var preview sshImportPreview
+	var preview sshprofile.ImportPreview
 	if err := json.Unmarshal(data, &preview); err != nil {
 		t.Fatal(err)
 	}
@@ -129,26 +131,26 @@ func TestSSHImportCommitRollsBackAllCandidatesAndRejectsCredentialInjection(t *t
 	if err := db.QueryRow("SELECT count(*) FROM ssh_profiles").Scan(&before); err != nil {
 		t.Fatal(err)
 	}
-	profile, err := (sshProfileDraft{DisplayName: "candidate", Address: "host"}).profile(nil)
+	profile, err := (sshprofile.Draft{DisplayName: "candidate", Address: "host"}).Profile(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	invalid := profile
 	invalid.DisplayName = ""
-	if _, err = commitSSHImport(context.Background(), db, []sshProfile{profile, invalid}); err == nil {
+	if _, err = commitSSHImport(context.Background(), db, []sshprofile.Profile{profile, invalid}); err == nil {
 		t.Fatal("invalid candidate committed")
 	}
 	if err = db.QueryRow("SELECT count(*) FROM ssh_profiles").Scan(&after); err != nil || after != before {
 		t.Fatal("partial import committed", before, after, err)
 	}
 	invalid = profile
-	invalid.CredentialLinks = []sshCredentialLink{{Purpose: "login_password", CredentialID: sshCredentialID{RawValue: "11111111-2222-3333-4444-555555555555"}}}
-	if _, err = commitSSHImport(context.Background(), db, []sshProfile{profile, invalid}); err == nil {
+	invalid.CredentialLinks = []sshprofile.CredentialLink{{Purpose: "login_password", CredentialID: sshprofile.CredentialID{RawValue: "11111111-2222-3333-4444-555555555555"}}}
+	if _, err = commitSSHImport(context.Background(), db, []sshprofile.Profile{profile, invalid}); err == nil {
 		t.Fatal("credential injected")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err = commitSSHImport(ctx, db, []sshProfile{profile}); err == nil {
+	if _, err = commitSSHImport(ctx, db, []sshprofile.Profile{profile}); err == nil {
 		t.Fatal("cancelled import committed")
 	}
 	if err = db.QueryRow("SELECT count(*) FROM ssh_profiles").Scan(&after); err != nil || after != before {
@@ -215,4 +217,26 @@ func TestSSHImportConcurrentConfirmationsKeepOneReceiptEvenAfterItExpires(t *tes
 	if retry.ConfirmationOperationID != winner || h.currentRevision() != 1 {
 		t.Fatal("expired receipt allowed replay")
 	}
+}
+
+func nativeSSHDatabase(t *testing.T) *sql.DB {
+	t.Helper()
+	path := os.Getenv("IBUDO_STORAGE_INTEROP_FIXTURE")
+	if path == "" {
+		t.Skip("requires native profile fixture")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copyPath := filepath.Join(t.TempDir(), "profiles.sqlite")
+	if err = os.WriteFile(copyPath, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite3", "file:"+copyPath+"?mode=rw&_foreign_keys=on")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	return db
 }

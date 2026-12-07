@@ -10,21 +10,23 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"ibudo-terminal-server/internal/sshprofile"
 )
 
 // sshConnectHost is a session host with an owner and one saved profile that
 // connects through a local proxy, so no remote host is used.
-func sshConnectHost(t *testing.T) (*hostServices, sshProfile) {
+func sshConnectHost(t *testing.T) (*hostServices, sshprofile.Profile) {
 	t.Helper()
 	h := paneCreateHost(t, true)
 	proxy := "exec /bin/sleep 60"
-	draft := sshProfileDraft{DisplayName: "owned connection", Address: "example.invalid", sshProfileOptions: sshProfileOptions{ProxyCommand: &proxy}}
-	payload, _ := json.Marshal(sshProfileMutation{Draft: &draft})
+	draft := sshprofile.Draft{DisplayName: "owned connection", Address: "example.invalid", Options: sshprofile.Options{ProxyCommand: &proxy}}
+	payload, _ := json.Marshal(sshprofile.Mutation{Draft: &draft})
 	result, code := h.executeSSHProfiles(context.Background(), "ssh.profiles.create", payload)
 	if code != "" {
 		t.Fatal(code)
 	}
-	profile := result.(sshProfileMutationResult).Profile
+	profile := result.(sshprofile.MutationResult).Profile
 	if profile == nil {
 		t.Fatal(result)
 	}

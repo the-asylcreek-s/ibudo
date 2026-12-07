@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"ibudo-terminal-server/internal/sshprofile"
 )
 
 func attachWorkspaceTerminal(t *testing.T, s *server, id, cwd string, overrides map[string]string) *wireClient {
@@ -121,7 +123,7 @@ func testWorkspaceNeovimViews(t *testing.T, ownerPublished bool) {
 				filepath.Join(s.resourcesRoot, "tool-integrations", "ibudo.nvim"), "-c", "lua require('ibudo').setup()", "--", file}
 			line := ""
 			for _, arg := range args {
-				line += sshShellQuote(arg) + " "
+				line += sshprofile.ShellQuote(arg) + " "
 			}
 			client.send(t, request{Op: "input", Data: []byte(line + "\r")})
 			viewerRead, registration := toolRegistration(t, s, id, "nvim")

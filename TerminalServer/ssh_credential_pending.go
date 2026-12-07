@@ -7,11 +7,12 @@ import (
 	"strings"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/sshprofile"
 )
 
 type sshCredentialCursor struct {
-	CreatedAt    float64         `json:"createdAt"`
-	CredentialID sshCredentialID `json:"credentialID"`
+	CreatedAt    float64                 `json:"createdAt"`
+	CredentialID sshprofile.CredentialID `json:"credentialID"`
 }
 
 func executeSSHPendingCredentials(ctx context.Context, tx *sql.Tx, operation string, payload json.RawMessage) (any, error) {
@@ -36,7 +37,7 @@ func executeSSHPendingCredentials(ctx context.Context, tx *sql.Tx, operation str
 		return pendingSSHCredentialPage(ctx, tx, request.After, *request.Through)
 	}
 	var request struct {
-		CredentialID sshCredentialID `json:"credentialID"`
+		CredentialID sshprofile.CredentialID `json:"credentialID"`
 	}
 	if hostapi.Decode(payload, &request) != nil || !hostapi.ValidUUID(request.CredentialID.RawValue) {
 		return nil, errInvalidCredentialRequest
@@ -122,7 +123,7 @@ const sshCredentialPendingProjection = `SELECT ` +
 	FROM ssh_credential_pending_deletions`
 
 func (c *sshCredentialCursor) valid() bool {
-	return sshFinite(c.CreatedAt) && hostapi.ValidUUID(c.CredentialID.RawValue)
+	return sshprofile.Finite(c.CreatedAt) && hostapi.ValidUUID(c.CredentialID.RawValue)
 }
 
 func pendingSSHCredentialUpperBound(ctx context.Context, tx *sql.Tx) (*sshCredentialCursor, error) {
@@ -155,7 +156,7 @@ func pendingSSHCredentialPage(ctx context.Context, tx *sql.Tx, after *sshCredent
 	reply := struct {
 		Work sshCredentialCleanupWork `json:"work"`
 		Next *sshCredentialCursor     `json:"nextCursor"`
-	}{Work: sshCredentialCleanupWork{CredentialIDs: []sshCredentialID{}}}
+	}{Work: sshCredentialCleanupWork{CredentialIDs: []sshprofile.CredentialID{}}}
 	for rows.Next() {
 		var cursor sshCredentialCursor
 		if err := rows.Scan(&cursor.CreatedAt, &cursor.CredentialID.RawValue); err != nil {

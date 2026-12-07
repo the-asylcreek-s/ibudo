@@ -1,4 +1,4 @@
-package main
+package sshprofile
 
 import (
 	"errors"
@@ -9,11 +9,11 @@ import (
 
 // This is the owner's launch snapshot. No viewer-supplied executable, argv, or
 // environment is accepted by the managed connection service.
-func sshProfileArguments(profile sshProfile) ([]string, error) {
-	if err := validateSSHAddress(profile.Address); err != nil {
+func Arguments(profile Profile) ([]string, error) {
+	if err := ValidateAddress(profile.Address); err != nil {
 		return nil, err
 	}
-	args := appendSSHProfileDestination([]string{"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=5"}, profile)
+	args := AppendDestination([]string{"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=5"}, profile)
 	locale := false
 	for _, entry := range profile.Options.SetEnv {
 		if entry.Name == "LC_ALL" || entry.Name == "LC_CTYPE" || entry.Name == "LANG" {
@@ -24,7 +24,7 @@ func sshProfileArguments(profile sshProfile) ([]string, error) {
 		args = append(args, "-o", "SendEnv=LC_CTYPE")
 	}
 	option := func(key string, value *string) {
-		args = appendSSHProfileOption(args, key, value)
+		args = AppendOption(args, key, value)
 	}
 	options := profile.Options
 	option("IdentitiesOnly", options.IdentitiesOnly)
@@ -46,19 +46,19 @@ func sshProfileArguments(profile sshProfile) ([]string, error) {
 		args = append(args, "-o", "ConnectTimeout="+strconv.Itoa(int(*options.ConnectTimeout)))
 	}
 	option("StrictHostKeyChecking", options.StrictHostKeyChecking)
-	args = appendSSHKnownHosts(args, options.UserKnownHostsFile)
+	args = AppendKnownHosts(args, options.UserKnownHostsFile)
 	option("LogLevel", options.LogLevel)
 	return append(args, profile.Address), nil
 }
 
-func validateSSHAddress(address string) error {
+func ValidateAddress(address string) error {
 	if address == "" || sshTrimSpace(address) != address || strings.HasPrefix(address, "-") || strings.ContainsRune(address, 0) {
 		return errors.New("invalid_ssh_address")
 	}
 	return nil
 }
 
-func appendSSHProfileDestination(args []string, profile sshProfile) []string {
+func AppendDestination(args []string, profile Profile) []string {
 	if profile.Username != nil {
 		args = append(args, "-l", *profile.Username)
 	}
@@ -71,14 +71,14 @@ func appendSSHProfileDestination(args []string, profile sshProfile) []string {
 	return args
 }
 
-func appendSSHProfileOption(args []string, key string, value *string) []string {
+func AppendOption(args []string, key string, value *string) []string {
 	if value != nil {
 		return append(args, "-o", key+"="+*value)
 	}
 	return args
 }
 
-func appendSSHKnownHosts(args []string, path *string) []string {
+func AppendKnownHosts(args []string, path *string) []string {
 	if path == nil {
 		return args
 	}

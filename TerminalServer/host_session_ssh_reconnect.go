@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/sshprofile"
 )
 
 // ssh.reconnect replaces a pane's down connection with a new attempt in the same
@@ -59,14 +60,14 @@ func sshReconnect(ctx context.Context, h *hostServices, tx *sql.Tx, arguments js
 	if !reconnectApplies(expected, row.Context.ServerResource, row.Context.Connection) {
 		return nil, nil
 	}
-	stored, err := readSSHProfile(ctx, tx, row.Context.LaunchIdentity.ProfileID)
+	stored, err := sshprofile.Read(ctx, tx, row.Context.LaunchIdentity.ProfileID)
 	if err != nil {
 		return nil, err
 	}
 	if stored == nil {
 		return nil, sessionRefusal("profile_not_found")
 	}
-	if stored.Valid == nil || validateSSHAddress(stored.Valid.Value.Address) != nil {
+	if stored.Valid == nil || sshprofile.ValidateAddress(stored.Valid.Value.Address) != nil {
 		return nil, sessionRefusal("invalid_profile")
 	}
 	profile := stored.Valid.Value

@@ -16,6 +16,8 @@ import (
 
 	"ibudo-remote/gitrepository"
 	"ibudo-remote/sshclient"
+
+	"ibudo-terminal-server/internal/sshprofile"
 )
 
 const ownerSecret = "private-body-output-password-value"
@@ -159,7 +161,7 @@ func TestOwnerTransferCancellationAndUnconfirmedCommit(t *testing.T) {
 func TestOwnerSSHTransitionsExcludeRepeatedHelperCWD(t *testing.T) {
 	h := ownerActivityHost(t)
 	s := &server{host: h}
-	c := &sshConnection{profile: sshProfile{DisplayName: "Production"}, snapshot: &sshConnectionSnapshot{State: sshAccepted, Resource: sshConnectionResource{ConnectionID: "connection", Generation: "generation", OperationID: "workflow"}}}
+	c := &sshConnection{profile: sshprofile.Profile{DisplayName: "Production"}, snapshot: &sshConnectionSnapshot{State: sshAccepted, Resource: sshConnectionResource{ConnectionID: "connection", Generation: "generation", OperationID: "workflow"}}}
 	s.recordSSHConnectionOwnerEvent(c)
 	s.recordSSHConnectionOwnerEvent(c)
 	c.snapshot.State = sshConnected

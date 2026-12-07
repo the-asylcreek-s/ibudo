@@ -1,4 +1,4 @@
-package main
+package sshprofile
 
 import (
 	"context"
@@ -9,10 +9,10 @@ import (
 	"ibudo-terminal-server/internal/hostapi"
 )
 
-type sshRecoveryRequest struct {
-	ID    string           `json:"id"`
-	Token string           `json:"token,omitempty"`
-	Draft *sshProfileDraft `json:"draft,omitempty"`
+type RecoveryRequest struct {
+	ID    string `json:"id"`
+	Token string `json:"token,omitempty"`
+	Draft *Draft `json:"draft,omitempty"`
 }
 type sshRecoveryReply struct {
 	Outcome    string               `json:"outcome"`
@@ -22,7 +22,7 @@ type sshRecoveryReply struct {
 	Provenance *sshSourceProvenance `json:"sourceProvenance,omitempty"`
 }
 
-func readSSHRecovery(ctx context.Context, db *sql.DB, id string, deletion bool) (sshRecoveryReply, error) {
+func ReadRecovery(ctx context.Context, db *sql.DB, id string, deletion bool) (sshRecoveryReply, error) {
 	reply := sshRecoveryReply{Outcome: "unavailable"}
 	id = strings.ToUpper(id)
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -30,7 +30,7 @@ func readSSHRecovery(ctx context.Context, db *sql.DB, id string, deletion bool) 
 		return reply, err
 	}
 	defer tx.Rollback()
-	candidate, err := readSSHRecoveryCandidate(ctx, tx, id)
+	candidate, err := ReadRecoveryCandidate(ctx, tx, id)
 	if err != nil {
 		return reply, err
 	}
@@ -41,7 +41,7 @@ func readSSHRecovery(ctx context.Context, db *sql.DB, id string, deletion bool) 
 	if candidate.Outcome == "valid" || (!deletion && candidate.Outcome != "available") {
 		return reply, nil
 	}
-	token, err := exactSSHProfileFingerprint(ctx, tx, id)
+	token, err := ExactFingerprint(ctx, tx, id)
 	if err != nil {
 		return reply, err
 	}
@@ -57,8 +57,8 @@ func readSSHRecovery(ctx context.Context, db *sql.DB, id string, deletion bool) 
 	return reply, tx.Commit()
 }
 
-func mutateSSHRecovery(ctx context.Context, db *sql.DB, request sshRecoveryRequest, deletion bool) (sshProfileMutationResult, error) {
-	result := func(outcome string) sshProfileMutationResult { return sshProfileMutationResult{Outcome: outcome} }
+func MutateRecovery(ctx context.Context, db *sql.DB, request RecoveryRequest, deletion bool) (MutationResult, error) {
+	result := func(outcome string) MutationResult { return MutationResult{Outcome: outcome} }
 	if err := hostapi.UUIDFieldProblem("id", request.ID); err != nil {
 		return result("unavailable"), err
 	}
@@ -74,7 +74,7 @@ func mutateSSHRecovery(ctx context.Context, db *sql.DB, request sshRecoveryReque
 		return result("unavailable"), err
 	}
 	defer tx.Rollback()
-	token, err := exactSSHProfileFingerprint(ctx, tx, request.ID)
+	token, err := ExactFingerprint(ctx, tx, request.ID)
 	if err != nil {
 		return result("unavailable"), err
 	}
@@ -84,7 +84,7 @@ func mutateSSHRecovery(ctx context.Context, db *sql.DB, request sshRecoveryReque
 	if *token != request.Token {
 		return result("stale"), nil
 	}
-	candidate, err := readSSHRecoveryCandidate(ctx, tx, request.ID)
+	candidate, err := ReadRecoveryCandidate(ctx, tx, request.ID)
 	if err != nil {
 		return result("unavailable"), err
 	}
@@ -113,16 +113,16 @@ func mutateSSHRecovery(ctx context.Context, db *sql.DB, request sshRecoveryReque
 	if request.Draft == nil {
 		return result("unavailable"), hostapi.FieldProblem("draft", "is required")
 	}
-	profile, err := request.Draft.profile(candidate.preserved)
+	profile, err := request.Draft.Profile(candidate.preserved)
 	if err != nil {
 		return result("unavailable"), err
 	}
-	if err = writeSSHProfile(ctx, tx, profile, false); err != nil {
+	if err = Write(ctx, tx, profile, false); err != nil {
 		return result("unavailable"), err
 	}
 	if err = tx.Commit(); err != nil {
 		return result("unavailable"), err
 	}
 	// The stored name was unreadable, so open panes may show any earlier name.
-	return sshProfileMutationResult{Outcome: "succeeded", Profile: &profile, nameChanged: true}, nil
+	return MutationResult{Outcome: "succeeded", Profile: &profile, NameChanged: true}, nil
 }

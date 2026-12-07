@@ -1,4 +1,4 @@
-package main
+package sshprofile
 
 import (
 	"context"
@@ -32,7 +32,7 @@ func TestSSHProfileFingerprintMatchesNative(t *testing.T) {
 	}
 	defer tx.Rollback()
 	for id, want := range expected {
-		actual, err := exactSSHProfileFingerprint(context.Background(), tx, id)
+		actual, err := ExactFingerprint(context.Background(), tx, id)
 		if err != nil {
 			t.Fatal(err)
 		}

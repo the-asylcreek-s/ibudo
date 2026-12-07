@@ -1,4 +1,4 @@
-package main
+package sshprofile
 
 import (
 	"context"
@@ -6,14 +6,14 @@ import (
 	"strings"
 )
 
-func writeSSHProfile(ctx context.Context, tx *sql.Tx, p sshProfile, insert bool) error {
+func Write(ctx context.Context, tx *sql.Tx, p Profile, insert bool) error {
 	columns := []string{"profile_revision", "display_name", "address", "username", "port", "authentication_mode", "identities_only", "add_keys_to_agent", "permit_local_command", "local_command", "proxy_command", "connect_timeout", "strict_host_key_checking", "user_known_hosts_file", "log_level", "is_favorite", "updated_at"}
 	o := p.Options
-	values := []any{p.Revision, p.DisplayName, p.Address, p.Username, p.Port, p.AuthenticationMode, o.IdentitiesOnly, o.AddKeysToAgent, o.PermitLocalCommand, o.LocalCommand, o.ProxyCommand, o.ConnectTimeout, o.StrictHostKeyChecking, o.UserKnownHostsFile, o.LogLevel, p.Favorite, p.UpdatedAt + foundationEpochOffset}
+	values := []any{p.Revision, p.DisplayName, p.Address, p.Username, p.Port, p.AuthenticationMode, o.IdentitiesOnly, o.AddKeysToAgent, o.PermitLocalCommand, o.LocalCommand, o.ProxyCommand, o.ConnectTimeout, o.StrictHostKeyChecking, o.UserKnownHostsFile, o.LogLevel, p.Favorite, p.UpdatedAt + FoundationEpochOffset}
 	var err error
 	if insert {
 		columns = append(columns, "id", "created_at")
-		values = append(values, p.ID, p.CreatedAt+foundationEpochOffset)
+		values = append(values, p.ID, p.CreatedAt+FoundationEpochOffset)
 		if p.Provenance != nil {
 			source := p.Provenance
 			columns = append(columns, "source_id", "source_host_selector", "source_declaration_start_line", "source_declaration_end_line", "source_kind", "source_importer_version")

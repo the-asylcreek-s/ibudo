@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"ibudo-remote/hosttools"
+
+	"ibudo-terminal-server/internal/sshprofile"
 )
 
 type appToolRequest struct {
@@ -193,7 +195,7 @@ func testOwnerAppNeovimRoutes(t *testing.T, nvim, scenario string) {
 			t.Fatalf("legacy plugin probe should choose local mode: %v", err)
 		}
 		for i, arg := range nvimArgs {
-			nvimArgs[i] = sshShellQuote(arg)
+			nvimArgs[i] = sshprofile.ShellQuote(arg)
 		}
 		tmuxRun("send-keys", "-t", "old", "-l", strings.Join(nvimArgs, " "))
 		tmuxRun("send-keys", "-t", "old", "Enter")

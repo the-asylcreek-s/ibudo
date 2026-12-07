@@ -1,4 +1,4 @@
-package main
+package sshprofile
 
 import (
 	"encoding/json"
@@ -17,14 +17,14 @@ func TestSSHArgumentsMatchNativeBuilder(t *testing.T) {
 		t.Fatal(err)
 	}
 	var fixtures []struct {
-		Profile   sshProfile `json:"profile"`
-		Arguments []string   `json:"arguments"`
+		Profile   Profile  `json:"profile"`
+		Arguments []string `json:"arguments"`
 	}
 	if err = json.Unmarshal(data, &fixtures); err != nil {
 		t.Fatal(err)
 	}
 	for _, fixture := range fixtures {
-		args, err := sshProfileArguments(fixture.Profile)
+		args, err := Arguments(fixture.Profile)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -36,7 +36,7 @@ func TestSSHArgumentsMatchNativeBuilder(t *testing.T) {
 
 func TestSSHArgumentsRejectOptionLikeHost(t *testing.T) {
 	for _, address := range []string{"", "-F", " host", "host\x00", "\u200bhost", "host\u200b"} {
-		if _, err := sshProfileArguments(sshProfile{Address: address}); err == nil {
+		if _, err := Arguments(Profile{Address: address}); err == nil {
 			t.Fatal("accepted invalid address")
 		}
 	}

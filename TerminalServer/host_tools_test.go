@@ -15,6 +15,7 @@ import (
 	"ibudo-remote/hosttools"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/sshprofile"
 )
 
 func TestHostToolEnvelopeAndUnavailableTerminal(t *testing.T) {
@@ -181,7 +182,7 @@ func TestHostToolsReadAndOpenNeovim(t *testing.T) {
 			drainToolTerminal(t, client)
 			if !ownerApp {
 				for i, arg := range args {
-					args[i] = sshShellQuote(arg)
+					args[i] = sshprofile.ShellQuote(arg)
 				}
 				client.send(t, request{Op: "input", Data: []byte(strings.Join(args, " ") + "\r")})
 			}
@@ -274,7 +275,7 @@ func TestHostToolsSelectOnlyOwningTmuxClient(t *testing.T) {
 		c.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: id, HostDefaults: true})
 		c.kind(t, "snapshot")
 		drainToolTerminal(t, c)
-		c.send(t, request{Op: "input", Data: []byte("exec " + sshShellQuote(tmux) + " -S " + sshShellQuote(socket) + " attach-session -t old\r")})
+		c.send(t, request{Op: "input", Data: []byte("exec " + sshprofile.ShellQuote(tmux) + " -S " + sshprofile.ShellQuote(socket) + " attach-session -t old\r")})
 		var tty string
 		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 			tty = run("list-clients", "-F", "#{client_tty}")
@@ -359,8 +360,8 @@ func TestHostToolsSelectOnlyOwningTmuxClient(t *testing.T) {
 			t.Fatal(err)
 		}
 		plugin := filepath.Join(s.resourcesRoot, "tool-integrations", "ibudo.nvim")
-		command := sshShellQuote(nvim) + " -u NONE -i NONE --cmd " + sshShellQuote("set runtimepath^="+plugin) +
-			" -c 'lua require(\"ibudo\").setup()' -- " + sshShellQuote(file)
+		command := sshprofile.ShellQuote(nvim) + " -u NONE -i NONE --cmd " + sshprofile.ShellQuote("set runtimepath^="+plugin) +
+			" -c 'lua require(\"ibudo\").setup()' -- " + sshprofile.ShellQuote(file)
 		owner("send-keys", "-t", "old:", "-l", command)
 		owner("send-keys", "-t", "old:", "Enter")
 		editor, reg := toolRegistration(t, s, "owner-tmux", "nvim")

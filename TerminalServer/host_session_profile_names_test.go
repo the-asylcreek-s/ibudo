@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/sshprofile"
 )
 
 func TestProfileRenameUpdatesPaneNames(t *testing.T) {
@@ -16,7 +17,7 @@ func TestProfileRenameUpdatesPaneNames(t *testing.T) {
 	req := hostapi.Request{Version: hostapi.Version, ID: "profile", Identity: &h.identity, Method: "ssh.profiles.create"}
 	req.Payload = json.RawMessage(`{"draft":{"displayName":"Old","address":"example.invalid"}}`)
 	create := h.execute(context.Background(), req)
-	var created sshProfileMutationResult
+	var created sshprofile.MutationResult
 	if create.Error != nil || json.Unmarshal(create.Result, &created) != nil || created.Profile == nil {
 		t.Fatal("could not create test profile")
 	}
@@ -38,10 +39,10 @@ func TestProfileRenameUpdatesPaneNames(t *testing.T) {
 	update := func(revision uint64, address string) {
 		t.Helper()
 		req.Method = "ssh.profiles.update"
-		req.Payload, _ = json.Marshal(sshProfileMutation{ID: created.Profile.ID, ExpectedRevision: revision,
-			Draft: &sshProfileDraft{DisplayName: "New", Address: address}})
+		req.Payload, _ = json.Marshal(sshprofile.Mutation{ID: created.Profile.ID, ExpectedRevision: revision,
+			Draft: &sshprofile.Draft{DisplayName: "New", Address: address}})
 		res := h.execute(context.Background(), req)
-		var mutation sshProfileMutationResult
+		var mutation sshprofile.MutationResult
 		if res.Error != nil || json.Unmarshal(res.Result, &mutation) != nil || mutation.Outcome != "succeeded" {
 			t.Fatal("profile update failed")
 		}
@@ -71,7 +72,7 @@ func TestCredentialRouteRenameUpdatesPaneNames(t *testing.T) {
 	req := hostapi.Request{Version: hostapi.Version, ID: "profile", Identity: &h.identity, Method: "ssh.profiles.create"}
 	req.Payload = json.RawMessage(`{"draft":{"displayName":"Old","address":"example.invalid"}}`)
 	create := h.execute(context.Background(), req)
-	var created sshProfileMutationResult
+	var created sshprofile.MutationResult
 	if create.Error != nil || json.Unmarshal(create.Result, &created) != nil || created.Profile == nil {
 		t.Fatal("could not create test profile")
 	}
@@ -83,7 +84,7 @@ func TestCredentialRouteRenameUpdatesPaneNames(t *testing.T) {
 	seedSession(t, h, snapshot)
 	req.Method = "ssh.credentials.update"
 	req.Payload, _ = json.Marshal(sshCredentialProfileRequest{ID: created.Profile.ID,
-		ExpectedRevision: created.Profile.Revision, Draft: &sshProfileDraft{DisplayName: "New", Address: "example.invalid"}})
+		ExpectedRevision: created.Profile.Revision, Draft: &sshprofile.Draft{DisplayName: "New", Address: "example.invalid"}})
 	owner := context.WithValue(context.Background(), hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: true})
 	res := h.execute(owner, req)
 	var mutation sshCredentialMutationResult

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/sshprofile"
 )
 
 const (
@@ -83,7 +84,7 @@ type remoteServerFailure struct {
 	phase string
 }
 
-type remoteServerConnect func(context.Context, sshProfile) (*remoteServerLink, remoteServerFailure)
+type remoteServerConnect func(context.Context, sshprofile.Profile) (*remoteServerLink, remoteServerFailure)
 
 type remoteServerAdd struct {
 	done    chan struct{}
@@ -94,7 +95,7 @@ type remoteServerAdd struct {
 type remoteServers struct {
 	path         string
 	installation string
-	loadProfile  func(context.Context, string) (sshProfile, string)
+	loadProfile  func(context.Context, string) (sshprofile.Profile, string)
 	connect      remoteServerConnect
 	invalidate   func() uint64
 	record       func(hostActivityEvent)
@@ -107,7 +108,7 @@ type remoteServers struct {
 	unavailable  bool
 }
 
-func newRemoteServers(dir, installation string, invalidate func() uint64, record func(hostActivityEvent), loadProfile func(context.Context, string) (sshProfile, string), connect remoteServerConnect) *remoteServers {
+func newRemoteServers(dir, installation string, invalidate func() uint64, record func(hostActivityEvent), loadProfile func(context.Context, string) (sshprofile.Profile, string), connect remoteServerConnect) *remoteServers {
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &remoteServers{
 		path: filepath.Join(dir, "remote-servers.json"), installation: installation, invalidate: invalidate, record: record,
@@ -591,7 +592,7 @@ func (row *remoteServerRow) setConnected(link *remoteServerLink) {
 	row.Endpoint = &remoteServerEndpoint{link.socketPath, link.info.Epoch}
 }
 
-func (row *remoteServerRow) setProfile(profile sshProfile) {
+func (row *remoteServerRow) setProfile(profile sshprofile.Profile) {
 	row.ProfileLabel, row.Target = profile.DisplayName, profile.Address
 }
 

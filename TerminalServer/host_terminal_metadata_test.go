@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/sshprofile"
 )
 
 func TestSessionTerminalMetadataIsSharedOutsideLayoutRevision(t *testing.T) {
@@ -78,7 +79,7 @@ func TestSessionSSHTitleSurvivesReconnectUntilPaneRemoval(t *testing.T) {
 	if code != "" {
 		t.Fatal(code)
 	}
-	profile := created.(sshProfileMutationResult).Profile
+	profile := created.(sshprofile.MutationResult).Profile
 	snapshot := testSSHConnectionSnapshot()
 	snapshot.PaneID = "ssh-pane"
 	snapshot.Resource.Owner = h.identity

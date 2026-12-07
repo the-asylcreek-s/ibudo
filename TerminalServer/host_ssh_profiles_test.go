@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/sshprofile"
 )
 
 func nativeSSHHost(t *testing.T) *hostServices {
@@ -50,7 +51,7 @@ func TestSSHProfileAPIInvalidatesAfterCommittedMutation(t *testing.T) {
 	if reply.Revision != 1 {
 		t.Fatal("missing invalidation", reply.Revision)
 	}
-	var mutation sshProfileMutationResult
+	var mutation sshprofile.MutationResult
 	if err := json.Unmarshal(reply.Result, &mutation); err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +65,7 @@ func TestSSHProfileAPIInvalidatesAfterCommittedMutation(t *testing.T) {
 		t.Fatal(reply.Error)
 	}
 	var read struct {
-		Profile *sshProfileReadResult `json:"profile"`
+		Profile *sshprofile.ReadResult `json:"profile"`
 	}
 	if err := json.Unmarshal(reply.Result, &read); err != nil {
 		t.Fatal(err)

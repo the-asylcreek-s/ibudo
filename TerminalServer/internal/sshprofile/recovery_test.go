@@ -1,4 +1,4 @@
-package main
+package sshprofile
 
 import (
 	"context"
@@ -34,7 +34,7 @@ func TestSSHRecoveryMatchesNativeMatrix(t *testing.T) {
 	}
 	defer tx.Rollback()
 	for id, want := range expected {
-		actual, err := readSSHRecoveryCandidate(context.Background(), tx, id)
+		actual, err := ReadRecoveryCandidate(context.Background(), tx, id)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -55,30 +55,30 @@ func TestSSHRecoveryUsesExactTokenAndPreservesProfile(t *testing.T) {
 	if _, err := db.Exec("UPDATE ssh_profiles SET display_name='',created_at=?,updated_at=? WHERE id=?", now, now, id); err != nil {
 		t.Fatal(err)
 	}
-	intent, err := readSSHRecovery(ctx, db, id, false)
+	intent, err := ReadRecovery(ctx, db, id, false)
 	if err != nil || intent.Outcome != "available" || intent.Values == nil {
 		t.Fatal(intent, err)
 	}
 	if _, err = db.Exec("UPDATE ssh_profile_tags SET tag='changed' WHERE profile_id=? AND position=0", id); err != nil {
 		t.Fatal(err)
 	}
-	draft := &sshProfileDraft{DisplayName: "Recovered", Address: "example.invalid", Tags: []string{"preserved"}}
-	stale, err := mutateSSHRecovery(ctx, db, sshRecoveryRequest{ID: id, Token: intent.Token, Draft: draft}, false)
+	draft := &Draft{DisplayName: "Recovered", Address: "example.invalid", Tags: []string{"preserved"}}
+	stale, err := MutateRecovery(ctx, db, RecoveryRequest{ID: id, Token: intent.Token, Draft: draft}, false)
 	if err != nil || stale.Outcome != "stale" {
 		t.Fatal(stale, err)
 	}
-	intent, err = readSSHRecovery(ctx, db, id, false)
+	intent, err = ReadRecovery(ctx, db, id, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := mutateSSHRecovery(ctx, db, sshRecoveryRequest{ID: id, Token: intent.Token, Draft: draft}, false)
+	result, err := MutateRecovery(ctx, db, RecoveryRequest{ID: id, Token: intent.Token, Draft: draft}, false)
 	if err != nil || result.Outcome != "succeeded" || result.Profile == nil {
 		t.Fatal(result, err)
 	}
-	if result.Profile.ID != id || result.Profile.Revision != 8 || result.Profile.CreatedAt != now-foundationEpochOffset {
+	if result.Profile.ID != id || result.Profile.Revision != 8 || result.Profile.CreatedAt != now-FoundationEpochOffset {
 		t.Fatal("recovery replaced immutable metadata")
 	}
-	repeated, err := mutateSSHRecovery(ctx, db, sshRecoveryRequest{ID: id, Token: intent.Token, Draft: draft}, false)
+	repeated, err := MutateRecovery(ctx, db, RecoveryRequest{ID: id, Token: intent.Token, Draft: draft}, false)
 	if err != nil || repeated.Outcome != "stale" {
 		t.Fatal(repeated, err)
 	}
@@ -98,11 +98,11 @@ func TestSSHInvalidProfileDeletionRequiresTokenAndLocalCredentialOwner(t *testin
 	if _, err := db.Exec("INSERT INTO ssh_profile_credential_links VALUES(?,'login_password',?)", id, credentialID); err != nil {
 		t.Fatal(err)
 	}
-	intent, err := readSSHRecovery(ctx, db, id, true)
+	intent, err := ReadRecovery(ctx, db, id, true)
 	if err != nil || intent.Outcome != "available" {
 		t.Fatal(intent, err)
 	}
-	denied, err := mutateSSHRecovery(ctx, db, sshRecoveryRequest{ID: id, Token: intent.Token}, true)
+	denied, err := MutateRecovery(ctx, db, RecoveryRequest{ID: id, Token: intent.Token}, true)
 	if err != nil || denied.Outcome != "local_authentication_required" {
 		t.Fatal(denied, err)
 	}
@@ -110,15 +110,15 @@ func TestSSHInvalidProfileDeletionRequiresTokenAndLocalCredentialOwner(t *testin
 	if _, err = db.Exec("DELETE FROM ssh_profile_credential_links WHERE profile_id=?", id); err != nil {
 		t.Fatal(err)
 	}
-	stale, err := mutateSSHRecovery(ctx, db, sshRecoveryRequest{ID: id, Token: intent.Token}, true)
+	stale, err := MutateRecovery(ctx, db, RecoveryRequest{ID: id, Token: intent.Token}, true)
 	if err != nil || stale.Outcome != "stale" {
 		t.Fatal(stale, err)
 	}
-	intent, err = readSSHRecovery(ctx, db, id, true)
+	intent, err = ReadRecovery(ctx, db, id, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	deleted, err := mutateSSHRecovery(ctx, db, sshRecoveryRequest{ID: id, Token: intent.Token}, true)
+	deleted, err := MutateRecovery(ctx, db, RecoveryRequest{ID: id, Token: intent.Token}, true)
 	if err != nil || deleted.Outcome != "succeeded" {
 		t.Fatal(deleted, err)
 	}
@@ -131,19 +131,19 @@ func TestSSHProfileRevisionExhaustionIsUnavailable(t *testing.T) {
 	if _, err := db.Exec("UPDATE ssh_profiles SET profile_revision=9223372036854775807 WHERE id=?", id); err != nil {
 		t.Fatal(err)
 	}
-	draft := &sshProfileDraft{DisplayName: "Changed", Address: "host"}
-	update, err := mutateSSHProfile(ctx, db, "update", sshProfileMutation{ID: id, ExpectedRevision: 9223372036854775807, Draft: draft})
+	draft := &Draft{DisplayName: "Changed", Address: "host"}
+	update, err := Mutate(ctx, db, "update", Mutation{ID: id, ExpectedRevision: 9223372036854775807, Draft: draft})
 	if err != nil || update.Outcome != "unavailable" {
 		t.Fatal(update, err)
 	}
 	if _, err = db.Exec("UPDATE ssh_profiles SET display_name='' WHERE id=?", id); err != nil {
 		t.Fatal(err)
 	}
-	intent, err := readSSHRecovery(ctx, db, id, false)
+	intent, err := ReadRecovery(ctx, db, id, false)
 	if err != nil || intent.Outcome != "available" {
 		t.Fatal(intent, err)
 	}
-	recovered, err := mutateSSHRecovery(ctx, db, sshRecoveryRequest{ID: id, Token: intent.Token, Draft: draft}, false)
+	recovered, err := MutateRecovery(ctx, db, RecoveryRequest{ID: id, Token: intent.Token, Draft: draft}, false)
 	if err != nil || recovered.Outcome != "unavailable" {
 		t.Fatal(recovered, err)
 	}

@@ -1,4 +1,4 @@
-package main
+package sshprofile
 
 import (
 	"context"
@@ -8,14 +8,14 @@ import (
 	"strings"
 )
 
-type sshImportPreview struct {
+type ImportPreview struct {
 	Outcomes    []sshImportOutcome `json:"outcomes"`
 	RootFailure string             `json:"rootFailure,omitempty"`
 }
 type sshImportCandidate struct {
-	Profile  sshProfile `json:"profile"`
-	Selected bool       `json:"selectedByDefault"`
-	Reasons  []string   `json:"reasonCodes,omitempty"`
+	Profile  Profile  `json:"profile"`
+	Selected bool     `json:"selectedByDefault"`
+	Reasons  []string `json:"reasonCodes,omitempty"`
 }
 type sshImportRejection struct {
 	Location sshSourceSpan `json:"location"`
@@ -55,8 +55,8 @@ type sshImporter struct {
 	ordinal                                            uint64
 }
 
-func previewSSHImport(ctx context.Context, root, home string) sshImportPreview {
-	empty := sshImportPreview{Outcomes: []sshImportOutcome{}}
+func PreviewImport(ctx context.Context, root, home string) ImportPreview {
+	empty := ImportPreview{Outcomes: []sshImportOutcome{}}
 	if !filepath.IsAbs(root) {
 		empty.RootFailure = "invalid_root"
 		return empty
@@ -103,7 +103,7 @@ func previewSSHImport(ctx context.Context, root, home string) sshImportPreview {
 			ids[id] = true
 		}
 	}
-	return sshImportPreview{Outcomes: importer.outcomes}
+	return ImportPreview{Outcomes: importer.outcomes}
 }
 func (e *sshImporter) evaluateFile(path string, depth int, root bool) error {
 	if err := e.ctx.Err(); err != nil {

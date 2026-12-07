@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"ibudo-terminal-server/internal/sshprofile"
 )
 
 const (
@@ -48,8 +50,8 @@ func remoteServerSocketRelative(localSocket, home string) string {
 	return rel
 }
 
-func remoteSSHArguments(profile sshProfile, localSocket, remoteSocket, relativeSocket string) ([]string, error) {
-	if err := validateSSHAddress(profile.Address); err != nil {
+func remoteSSHArguments(profile sshprofile.Profile, localSocket, remoteSocket, relativeSocket string) ([]string, error) {
+	if err := sshprofile.ValidateAddress(profile.Address); err != nil {
 		return nil, err
 	}
 	args := []string{"-nT"}
@@ -74,14 +76,14 @@ func remoteSSHArguments(profile sshProfile, localSocket, remoteSocket, relativeS
 		// Config forwards also open on this connection (IBD-148); "yes" would clear the -L.
 		args = append(args, "-o", "ClearAllForwardings=no", "-o", "ExitOnForwardFailure=yes", "-o", "StreamLocalBindMask=0177", "-L", forward)
 	}
-	args = appendSSHProfileDestination(args, profile)
-	args = appendSSHProfileOption(args, "IdentitiesOnly", profile.Options.IdentitiesOnly)
-	args = appendSSHProfileOption(args, "ProxyCommand", profile.Options.ProxyCommand)
-	args = appendSSHProfileOption(args, "StrictHostKeyChecking", profile.Options.StrictHostKeyChecking)
-	args = appendSSHKnownHosts(args, profile.Options.UserKnownHostsFile)
+	args = sshprofile.AppendDestination(args, profile)
+	args = sshprofile.AppendOption(args, "IdentitiesOnly", profile.Options.IdentitiesOnly)
+	args = sshprofile.AppendOption(args, "ProxyCommand", profile.Options.ProxyCommand)
+	args = sshprofile.AppendOption(args, "StrictHostKeyChecking", profile.Options.StrictHostKeyChecking)
+	args = sshprofile.AppendKnownHosts(args, profile.Options.UserKnownHostsFile)
 	args = append(args, "--", profile.Address)
 	if localSocket == "" {
-		args = append(args, sshShellCommand("/bin/sh", []string{"-c", remoteDiscoveryScript, "ibudo-discover", relativeSocket}))
+		args = append(args, sshprofile.ShellCommand("/bin/sh", []string{"-c", remoteDiscoveryScript, "ibudo-discover", relativeSocket}))
 	}
 	return args, nil
 }
@@ -141,7 +143,7 @@ func remoteSSHExitFailure(process *remoteSSHProcess) string {
 	return code
 }
 
-func connectRemoteSSH(ctx context.Context, executable, relativeSocket string, profile sshProfile) (*remoteServerLink, remoteServerFailure) {
+func connectRemoteSSH(ctx context.Context, executable, relativeSocket string, profile sshprofile.Profile) (*remoteServerLink, remoteServerFailure) {
 	args, err := remoteSSHArguments(profile, "", "", relativeSocket)
 	if err != nil {
 		return nil, remoteServerFailure{"profile_missing", "connect"}
@@ -173,7 +175,7 @@ func connectRemoteSSH(ctx context.Context, executable, relativeSocket string, pr
 	return forwardRemoteSSH(ctx, executable, profile, remoteSocket)
 }
 
-func forwardRemoteSSH(ctx context.Context, executable string, profile sshProfile, remoteSocket string) (*remoteServerLink, remoteServerFailure) {
+func forwardRemoteSSH(ctx context.Context, executable string, profile sshprofile.Profile, remoteSocket string) (*remoteServerLink, remoteServerFailure) {
 	directory, err := os.MkdirTemp("/tmp", "ibudo-forward-")
 	if err != nil {
 		return nil, remoteServerFailure{"ssh_failed", "connect"}

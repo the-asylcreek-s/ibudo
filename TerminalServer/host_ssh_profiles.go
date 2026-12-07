@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/sshprofile"
 )
 
 func (h *hostServices) executeSSHProfiles(ctx context.Context, method string, payload json.RawMessage) (any, string) {
@@ -41,9 +42,9 @@ func (h *hostServices) executeSSHProfilesDetailed(ctx context.Context, method st
 			if err := hostapi.Decode(payload, &request); err != nil {
 				return err
 			}
-			profiles, err := listSSHProfiles(ctx, db)
+			profiles, err := sshprofile.List(ctx, db)
 			result = struct {
-				Profiles []sshProfileReadResult `json:"profiles"`
+				Profiles []sshprofile.ReadResult `json:"profiles"`
 			}{profiles}
 			return err
 		case "ssh.profiles.read":
@@ -61,12 +62,12 @@ func (h *hostServices) executeSSHProfilesDetailed(ctx context.Context, method st
 				return err
 			}
 			defer tx.Rollback()
-			profile, err := readSSHProfile(ctx, tx, request.ID)
+			profile, err := sshprofile.Read(ctx, tx, request.ID)
 			if err != nil {
 				return err
 			}
 			result = struct {
-				Profile *sshProfileReadResult `json:"profile"`
+				Profile *sshprofile.ReadResult `json:"profile"`
 			}{profile}
 			return tx.Commit()
 		case "ssh.profiles.recovery", "ssh.profiles.invalidDeletionToken":
@@ -76,26 +77,26 @@ func (h *hostServices) executeSSHProfilesDetailed(ctx context.Context, method st
 			if err := hostapi.Decode(payload, &request); err != nil {
 				return err
 			}
-			reply, err := readSSHRecovery(ctx, db, request.ID, method == "ssh.profiles.invalidDeletionToken")
+			reply, err := sshprofile.ReadRecovery(ctx, db, request.ID, method == "ssh.profiles.invalidDeletionToken")
 			result = reply
 			return err
 		case "ssh.profiles.recover", "ssh.profiles.deleteInvalid":
-			var request sshRecoveryRequest
+			var request sshprofile.RecoveryRequest
 			if err := hostapi.Decode(payload, &request); err != nil {
 				return err
 			}
-			mutation, err := mutateSSHRecovery(ctx, db, request, method == "ssh.profiles.deleteInvalid")
+			mutation, err := sshprofile.MutateRecovery(ctx, db, request, method == "ssh.profiles.deleteInvalid")
 			result = mutation
 			if err == nil && mutation.Outcome == "succeeded" {
 				h.invalidate(hostapi.DomainSSHProfiles)
 			}
 			return err
 		default:
-			var request sshProfileMutation
+			var request sshprofile.Mutation
 			if err := hostapi.Decode(payload, &request); err != nil {
 				return err
 			}
-			mutation, err := mutateSSHProfile(ctx, db, strings.TrimPrefix(method, "ssh.profiles."), request)
+			mutation, err := sshprofile.Mutate(ctx, db, strings.TrimPrefix(method, "ssh.profiles."), request)
 			result = mutation
 			if err == nil && mutation.Outcome == "succeeded" {
 				h.invalidate(hostapi.DomainSSHProfiles)
@@ -104,7 +105,7 @@ func (h *hostServices) executeSSHProfilesDetailed(ctx context.Context, method st
 		}
 	})
 	if err == nil {
-		if mutation, ok := result.(sshProfileMutationResult); ok && mutation.nameChanged {
+		if mutation, ok := result.(sshprofile.MutationResult); ok && mutation.NameChanged {
 			// The profile has committed: a client disconnect must not cancel the pane
 			// update, and a failed pane update must not report the profile as failed.
 			h.updateProfilePaneNames(context.WithoutCancel(ctx), mutation.Profile.ID)

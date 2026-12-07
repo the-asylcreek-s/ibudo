@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/sshprofile"
 )
 
 var sshCredentialOwnerMethods = []string{
@@ -21,9 +22,9 @@ var sshCredentialOwnerMethods = []string{
 var errInvalidCredentialRequest = errors.New("invalid_request")
 
 type sshCredentialReference struct {
-	ID        sshCredentialID `json:"id"`
-	CreatedAt float64         `json:"createdAt"`
-	UpdatedAt float64         `json:"updatedAt"`
+	ID        sshprofile.CredentialID `json:"id"`
+	CreatedAt float64                 `json:"createdAt"`
+	UpdatedAt float64                 `json:"updatedAt"`
 }
 
 type sshLinkedCredential struct {
@@ -37,12 +38,12 @@ type sshCredentialPreflight struct {
 }
 
 type sshCredentialProfileRequest struct {
-	ID               string              `json:"id,omitempty"`
-	ExpectedRevision uint64              `json:"expectedRevision,omitempty"`
-	Draft            *sshProfileDraft    `json:"draft,omitempty"`
-	Links            []sshCredentialLink `json:"links,omitempty"`
-	Purpose          string              `json:"purpose,omitempty"`
-	Token            string              `json:"token,omitempty"`
+	ID               string                      `json:"id,omitempty"`
+	ExpectedRevision uint64                      `json:"expectedRevision,omitempty"`
+	Draft            *sshprofile.Draft           `json:"draft,omitempty"`
+	Links            []sshprofile.CredentialLink `json:"links,omitempty"`
+	Purpose          string                      `json:"purpose,omitempty"`
+	Token            string                      `json:"token,omitempty"`
 }
 
 func (h *hostServices) executeSSHCredentials(ctx context.Context, method string, payload json.RawMessage) (any, string) {
@@ -124,9 +125,9 @@ func readOwnerSSHCredentials(ctx context.Context, tx *sql.Tx, operation string, 
 	id := strings.ToUpper(request.ID)
 	switch operation {
 	case "profile":
-		profile, err := readSSHProfile(ctx, tx, id)
+		profile, err := sshprofile.Read(ctx, tx, id)
 		return struct {
-			Profile *sshProfileReadResult `json:"profile"`
+			Profile *sshprofile.ReadResult `json:"profile"`
 		}{profile}, err
 	case "references":
 		references, err := readSSHCredentialReferences(ctx, tx, id)
@@ -157,9 +158,9 @@ func validSSHCredentialPurpose(purpose string) bool {
 
 // Invalid profile deletion keeps only safely typed IDs. Normal reads fail closed
 // if any link is malformed or lacks metadata.
-func readSSHCredentialReferenceRows(ctx context.Context, tx *sql.Tx, id string) ([]sshRow, error) {
-	return readSSHRows(ctx, tx, `SELECT `+sshBoundedText("purpose", 64)+`,`+
-		sshBoundedText("credential_id", 36)+`,
+func readSSHCredentialReferenceRows(ctx context.Context, tx *sql.Tx, id string) ([]sshprofile.Row, error) {
+	return sshprofile.ReadRows(ctx, tx, `SELECT `+sshprofile.BoundedText("purpose", 64)+`,`+
+		sshprofile.BoundedText("credential_id", 36)+`,
 		CASE WHEN `+validSSHCredentialMetadata+` THEN CAST(c.created_at AS REAL) END AS created_at,
 		CASE WHEN `+validSSHCredentialMetadata+` THEN CAST(c.updated_at AS REAL) END AS updated_at
 		FROM ssh_profile_credential_links l LEFT JOIN ssh_credentials c ON c.id=l.credential_id
@@ -168,15 +169,15 @@ func readSSHCredentialReferenceRows(ctx context.Context, tx *sql.Tx, id string) 
 		WHEN 'administrator_password' THEN 2 ELSE 3 END LIMIT 257`, id)
 }
 
-func decodeSSHCredentialReference(row sshRow) (sshLinkedCredential, bool) {
-	purpose, id := row.text("purpose"), row.text("credential_id")
+func decodeSSHCredentialReference(row sshprofile.Row) (sshLinkedCredential, bool) {
+	purpose, id := row.Text("purpose"), row.Text("credential_id")
 	created, createdOK := row["created_at"].(float64)
 	updated, updatedOK := row["updated_at"].(float64)
 	if !validSSHCredentialPurpose(purpose) || !hostapi.ValidUUID(id) || !createdOK || !updatedOK {
 		return sshLinkedCredential{}, false
 	}
 	return sshLinkedCredential{purpose, sshCredentialReference{
-		sshCredentialID{strings.ToUpper(id)}, created - foundationEpochOffset, updated - foundationEpochOffset,
+		sshprofile.CredentialID{RawValue: strings.ToUpper(id)}, created - sshprofile.FoundationEpochOffset, updated - sshprofile.FoundationEpochOffset,
 	}}, true
 }
 

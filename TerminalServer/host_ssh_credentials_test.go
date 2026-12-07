@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/sshprofile"
 )
 
 const credentialA = "AAAAAAAA-1111-2222-3333-444444444444"
@@ -59,8 +60,8 @@ func TestSSHCredentialProfileTransactions(t *testing.T) {
 	}
 	type mutation struct {
 		Outcome     string
-		Profile     *sshProfile
-		CleanupWork struct{ CredentialIDs []sshCredentialID }
+		Profile     *sshprofile.Profile
+		CleanupWork struct{ CredentialIDs []sshprofile.CredentialID }
 	}
 	read := func(reply hostapi.Response) mutation {
 		t.Helper()
@@ -72,10 +73,10 @@ func TestSSHCredentialProfileTransactions(t *testing.T) {
 	}
 	draft := map[string]any{"displayName": "Credential fixture", "address": "example.invalid"}
 	link := func(id string) []map[string]any {
-		return []map[string]any{{"purpose": "login_password", "credentialID": sshCredentialID{id}}}
+		return []map[string]any{{"purpose": "login_password", "credentialID": sshprofile.CredentialID{RawValue: id}}}
 	}
 	claim := func(id string) {
-		call("pending.record", map[string]any{"credentialID": sshCredentialID{id}})
+		call("pending.record", map[string]any{"credentialID": sshprofile.CredentialID{RawValue: id}})
 	}
 	invalid := read(call("create", map[string]any{"draft": draft, "links": link(credentialA)}))
 	if invalid.Outcome != "unavailable" || h.currentRevision() != 0 {
@@ -90,7 +91,7 @@ func TestSSHCredentialProfileTransactions(t *testing.T) {
 	references := func() []struct {
 		Purpose   string
 		Reference struct {
-			ID                   sshCredentialID
+			ID                   sshprofile.CredentialID
 			CreatedAt, UpdatedAt float64
 		}
 	} {
@@ -99,7 +100,7 @@ func TestSSHCredentialProfileTransactions(t *testing.T) {
 			References []struct {
 				Purpose   string
 				Reference struct {
-					ID                   sshCredentialID
+					ID                   sshprofile.CredentialID
 					CreatedAt, UpdatedAt float64
 				}
 			}
@@ -114,7 +115,7 @@ func TestSSHCredentialProfileTransactions(t *testing.T) {
 	if original.ID.RawValue != credentialA || original.CreatedAt != original.UpdatedAt {
 		t.Fatalf("initial metadata = %+v", original)
 	}
-	call("advanceUpdatedAt", map[string]any{"credentialID": sshCredentialID{credentialA}})
+	call("advanceUpdatedAt", map[string]any{"credentialID": sshprofile.CredentialID{RawValue: credentialA}})
 	replaced := references()[0].Reference
 	if replaced.CreatedAt != original.CreatedAt || replaced.UpdatedAt <= original.UpdatedAt {
 		t.Fatalf("replacement metadata = %+v", replaced)
@@ -139,7 +140,7 @@ func TestSSHCredentialProfileTransactions(t *testing.T) {
 
 func TestSSHCredentialPendingRepairAfterKeychainDeletion(t *testing.T) {
 	h := nativeSSHHost(t)
-	request := map[string]any{"credentialID": sshCredentialID{credentialA}}
+	request := map[string]any{"credentialID": sshprofile.CredentialID{RawValue: credentialA}}
 	callCredential(t, h, h.identity, true, "pending.record", request, "")
 	prepare := func() {
 		t.Helper()
@@ -163,7 +164,7 @@ func TestSSHCredentialPendingRepairAfterKeychainDeletion(t *testing.T) {
 	}
 	page := callCredential(t, h, h.identity, true, "pending.page", map[string]any{"through": upper.Cursor}, "")
 	var work struct {
-		Work struct{ CredentialIDs []sshCredentialID }
+		Work struct{ CredentialIDs []sshprofile.CredentialID }
 	}
 	if err := json.Unmarshal(page.Result, &work); err != nil || len(work.Work.CredentialIDs) != 1 ||
 		work.Work.CredentialIDs[0].RawValue != credentialA {

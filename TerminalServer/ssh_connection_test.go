@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/sshprofile"
 )
 
 func testSSHConnectionSnapshot() *sshConnectionSnapshot {
@@ -86,8 +87,8 @@ else:
 	c := &sshConnection{snapshot: snapshot, directory: directory, cancel: cancel}
 	s.managedLedger = map[string]*sshConnectionSnapshot{snapshot.Resource.TerminalID: snapshot}
 	s.sshConnections = map[string]*sshConnection{ref.ConnectionID: c}
-	cmd := sshOwnerScript(fake, []string{"example.invalid"}, directory)
-	cmd.Env, cmd.Dir, err = sshOwnerEnvironment()
+	cmd := sshprofile.OwnerScript(fake, []string{"example.invalid"}, directory)
+	cmd.Env, cmd.Dir, err = sshprofile.OwnerEnvironment()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,25 +220,6 @@ func TestSSHManagedLedgerDropsClosedRecordsAtRestart(t *testing.T) {
 	}
 }
 
-func TestSSHSlaveAndOwnerEnvironmentCannotUseViewerLaunchSettings(t *testing.T) {
-	t.Setenv("IBUDO_REMOTE_CWD_CHANNEL", "private")
-	t.Setenv("SSH_ASKPASS", "/evil")
-	t.Setenv("SSH_AUTH_SOCK", "/owner/agent")
-	env, home, err := sshOwnerEnvironment()
-	if err != nil || home == "" {
-		t.Fatal(err)
-	}
-	joined := strings.Join(env, "\n")
-	if strings.Contains(joined, "IBUDO_REMOTE_CWD_CHANNEL") || strings.Contains(joined, "/evil") || !strings.Contains(joined, "SSH_AUTH_SOCK=/owner/agent") {
-		t.Fatal(joined)
-	}
-	args := sshSlaveArguments([]string{"-i", "/key", "-F", "/config", "-o", "ProxyCommand=unexpected", "host"}, "/private/s", true)
-	joined = strings.Join(args, " ")
-	if strings.Contains(joined, "/key") || strings.Contains(joined, "/config") || !strings.HasPrefix(joined, "-F /dev/null") || !strings.Contains(joined, "ClearAllForwardings=yes") || strings.Index(joined, "ProxyCommand=/usr/bin/false") > strings.Index(joined, "ProxyCommand=unexpected") {
-		t.Fatal(args)
-	}
-}
-
 // The helper bootstrap runs beside the session, so the remote launcher must
 // know which ibudo.session builds are current.
 func TestSSHOwnerCommandCarriesBundledHelperDigests(t *testing.T) {
@@ -245,7 +227,7 @@ func TestSSHOwnerCommandCarriesBundledHelperDigests(t *testing.T) {
 	if len(digests) == 0 {
 		t.Fatal("bundled helper catalog has no digests")
 	}
-	cmd, directory, err := sshOwnerCommand(sshProfile{Address: "example.invalid"}, "locator", digests)
+	cmd, directory, err := sshprofile.OwnerCommand(sshprofile.Profile{Address: "example.invalid"}, "locator", digests)
 	if err != nil {
 		t.Fatal(err)
 	}

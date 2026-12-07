@@ -1,4 +1,4 @@
-package main
+package sshprofile
 
 import (
 	"context"
@@ -7,11 +7,11 @@ import (
 	"strings"
 )
 
-func sshBoundedText(column string, bytes int) string {
+func BoundedText(column string, bytes int) string {
 	return fmt.Sprintf("CASE WHEN typeof(%s)='text' AND length(CAST(%s AS BLOB))<=%d THEN %s ELSE NULL END AS %s", column, column, bytes, column, column)
 }
 
-func readSSHProfileChildren(ctx context.Context, tx *sql.Tx, id string, p *sshProfile, listing bool) (string, error) {
+func readSSHProfileChildren(ctx context.Context, tx *sql.Tx, id string, p *Profile, listing bool) (string, error) {
 	retainedLimit := 256
 	if listing {
 		retainedLimit = 257
@@ -24,7 +24,7 @@ func readSSHProfileChildren(ctx context.Context, tx *sql.Tx, id string, p *sshPr
 		{"ssh_profile_identity_files", "path", 16384, "invalid_identity_file_path"},
 		{"ssh_profile_tags", "tag", 1024, "value_too_long"},
 	} {
-		rows, err := readSSHRows(ctx, tx, "SELECT position,"+sshBoundedText(child.column, child.bytes)+" FROM "+child.table+" WHERE profile_id=? ORDER BY position LIMIT 258", id)
+		rows, err := ReadRows(ctx, tx, "SELECT position,"+BoundedText(child.column, child.bytes)+" FROM "+child.table+" WHERE profile_id=? ORDER BY position LIMIT 258", id)
 		if err != nil {
 			return "", err
 		}
@@ -38,7 +38,7 @@ func readSSHProfileChildren(ctx context.Context, tx *sql.Tx, id string, p *sshPr
 				return child.reason, nil
 			}
 			if child.column == "path" {
-				p.IdentityFiles = append(p.IdentityFiles, sshIdentityFile(*value))
+				p.IdentityFiles = append(p.IdentityFiles, IdentityFile(*value))
 			} else {
 				p.Tags = append(p.Tags, *value)
 			}
@@ -50,7 +50,7 @@ func readSSHProfileChildren(ctx context.Context, tx *sql.Tx, id string, p *sshPr
 	if reason, err := readSSHCredentialChildren(ctx, tx, id, p, retainedLimit); reason != "" || err != nil {
 		return reason, err
 	}
-	environment, err := readSSHRows(ctx, tx, "SELECT position,"+sshBoundedText("name", 1024)+","+sshBoundedText("value", 16384)+" FROM ssh_profile_set_env WHERE profile_id=? ORDER BY position LIMIT 258", id)
+	environment, err := ReadRows(ctx, tx, "SELECT position,"+BoundedText("name", 1024)+","+BoundedText("value", 16384)+" FROM ssh_profile_set_env WHERE profile_id=? ORDER BY position LIMIT 258", id)
 	if err != nil {
 		return "", err
 	}
@@ -64,7 +64,7 @@ func readSSHProfileChildren(ctx context.Context, tx *sql.Tx, id string, p *sshPr
 		if row.optionalText("name") == nil || row.optionalText("value") == nil {
 			return "invalid_environment_assignment", nil
 		}
-		p.Options.SetEnv = append(p.Options.SetEnv, sshEnvironmentAssignment{row.text("name"), row.text("value")})
+		p.Options.SetEnv = append(p.Options.SetEnv, EnvironmentAssignment{row.Text("name"), row.Text("value")})
 	}
 	if len(environment) > retainedLimit {
 		return "too_many_values", nil
@@ -72,7 +72,7 @@ func readSSHProfileChildren(ctx context.Context, tx *sql.Tx, id string, p *sshPr
 	return readSSHProvenanceChildren(ctx, tx, id, p, retainedLimit, listing)
 }
 
-func readSSHCredentialChildren(ctx context.Context, tx *sql.Tx, id string, p *sshProfile, retainedLimit int) (string, error) {
+func readSSHCredentialChildren(ctx context.Context, tx *sql.Tx, id string, p *Profile, retainedLimit int) (string, error) {
 	var legacy bool
 	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM ssh_profile_credential_links_legacy_invalid WHERE profile_id=?)", id).Scan(&legacy); err != nil {
 		return "", err
@@ -80,7 +80,7 @@ func readSSHCredentialChildren(ctx context.Context, tx *sql.Tx, id string, p *ss
 	if legacy {
 		return "invalid_credential_link", nil
 	}
-	links, err := readSSHRows(ctx, tx, `SELECT `+sshBoundedText("purpose", 64)+","+sshBoundedText("credential_id", 36)+`,
+	links, err := ReadRows(ctx, tx, `SELECT `+BoundedText("purpose", 64)+","+BoundedText("credential_id", 36)+`,
  EXISTS(SELECT 1 FROM ssh_credentials c WHERE c.id=l.credential_id
  AND typeof(c.created_at) IN ('real','integer') AND typeof(c.updated_at) IN ('real','integer')
  AND c.created_at > -1.7976931348623157e308 AND c.created_at < 1.7976931348623157e308
@@ -97,7 +97,7 @@ func readSSHCredentialChildren(ctx context.Context, tx *sql.Tx, id string, p *ss
 		if owns != 1 || link.optionalText("purpose") == nil || link.optionalText("credential_id") == nil {
 			return "invalid_credential_link", nil
 		}
-		p.CredentialLinks = append(p.CredentialLinks, sshCredentialLink{link.text("purpose"), sshCredentialID{strings.ToUpper(link.text("credential_id"))}})
+		p.CredentialLinks = append(p.CredentialLinks, CredentialLink{link.Text("purpose"), CredentialID{strings.ToUpper(link.Text("credential_id"))}})
 	}
 	if tooManyLinks {
 		return "too_many_values", nil
@@ -105,8 +105,8 @@ func readSSHCredentialChildren(ctx context.Context, tx *sql.Tx, id string, p *ss
 	return "", nil
 }
 
-func readSSHProvenanceChildren(ctx context.Context, tx *sql.Tx, id string, p *sshProfile, retainedLimit int, listing bool) (string, error) {
-	spans, err := readSSHRows(ctx, tx, "SELECT position,"+sshBoundedText("source_id", 4096)+",start_line,end_line FROM ssh_profile_provenance_spans WHERE profile_id=? ORDER BY position LIMIT 258", id)
+func readSSHProvenanceChildren(ctx context.Context, tx *sql.Tx, id string, p *Profile, retainedLimit int, listing bool) (string, error) {
+	spans, err := ReadRows(ctx, tx, "SELECT position,"+BoundedText("source_id", 4096)+",start_line,end_line FROM ssh_profile_provenance_spans WHERE profile_id=? ORDER BY position LIMIT 258", id)
 	if err != nil {
 		return "", err
 	}
@@ -123,7 +123,7 @@ func readSSHProvenanceChildren(ctx context.Context, tx *sql.Tx, id string, p *ss
 		if !positionOK || !startOK || !endOK || row.optionalText("source_id") == nil {
 			return "invalid_source_provenance", nil
 		}
-		p.Provenance.ContributingSpans = append(p.Provenance.ContributingSpans, sshSourceSpan{row.text("source_id"), start, end})
+		p.Provenance.ContributingSpans = append(p.Provenance.ContributingSpans, sshSourceSpan{row.Text("source_id"), start, end})
 	}
 	if len(spans) > retainedLimit {
 		return "too_many_contributing_spans", nil
@@ -131,7 +131,7 @@ func readSSHProvenanceChildren(ctx context.Context, tx *sql.Tx, id string, p *ss
 	return "", nil
 }
 
-func readSSHProvenance(row sshRow, p *sshProfile) string {
+func readSSHProvenance(row Row, p *Profile) string {
 	absent := true
 	for _, key := range []string{"source_id", "source_host_selector", "source_declaration_start_line", "source_declaration_end_line", "source_kind", "source_importer_version"} {
 		if row[key] != nil {

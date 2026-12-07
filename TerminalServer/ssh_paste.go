@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/sshprofile"
 )
 
 // Only the owner can name a directory for removal; callers hold an opaque ID.
@@ -24,7 +25,7 @@ type sshPasteResult struct {
 	ID        string `json:"id"`
 	Directory string `json:"directory,omitempty"`
 }
-type sshPasteRun func(context.Context, sshProfile, string, string, []byte) ([]byte, error)
+type sshPasteRun func(context.Context, sshprofile.Profile, string, string, []byte) ([]byte, error)
 
 func (h *hostServices) executeSSHPaste(ctx context.Context, method string, payload json.RawMessage) (any, string) {
 	return h.executeSSHPasteWithRunner(ctx, method, payload, runSSHHelper)

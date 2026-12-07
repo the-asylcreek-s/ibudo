@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"ibudo-terminal-server/internal/sshprofile"
 )
 
 func writeRelaySSHShim(t *testing.T, script string) string {
@@ -42,7 +44,7 @@ func addConnectedSSHPane(t *testing.T, s *server, paneID string) (*sshConnection
 				TerminalID:   "term-" + paneID,
 			},
 		},
-		profile:   sshProfile{Address: "fake.example"},
+		profile:   sshprofile.Profile{Address: "fake.example"},
 		directory: dir,
 	}
 	s.mu.Lock()
@@ -62,8 +64,8 @@ func TestRelaySSHArgv(t *testing.T) {
 	capture := filepath.Join(t.TempDir(), "argv")
 	envCapture := filepath.Join(t.TempDir(), "env")
 	t.Setenv("SSH_AUTH_SOCK", "/tmp/must-not-leak.sock")
-	pinRelaySSH(t, `printf '%s\n' "$@" > `+sshShellQuote(capture)+`
-printf '%s' "${SSH_AUTH_SOCK:-}" > `+sshShellQuote(envCapture)+`
+	pinRelaySSH(t, `printf '%s\n' "$@" > `+sshprofile.ShellQuote(capture)+`
+printf '%s' "${SSH_AUTH_SOCK:-}" > `+sshprofile.ShellQuote(envCapture)+`
 exec cat`, 50*time.Millisecond)
 
 	s := testServer(t)
@@ -215,7 +217,7 @@ func TestRelaySSHBusy(t *testing.T) {
 }
 
 func TestRelaySSHEmptyCachedOpenRestoresGrace(t *testing.T) {
-	refused := sshShellQuote(filepath.Join(t.TempDir(), "refused"))
+	refused := sshprofile.ShellQuote(filepath.Join(t.TempDir(), "refused"))
 	pinRelaySSH(t, `[ ! -f `+refused+` ] || exit 255
 read -r input || exit 0
 if [ "$input" = refuse ]; then

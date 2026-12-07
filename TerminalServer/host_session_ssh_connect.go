@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/sshprofile"
 )
 
 // ssh.connect_profile adds an SSH pane for a saved profile and starts its
@@ -33,13 +34,13 @@ type sshConnectProfileArguments struct {
 // sshLaunchSnapshot mirrors SSHProfileLaunchSnapshot: the profile without its
 // credential links, tags or usage metadata.
 type sshLaunchSnapshot struct {
-	DisplayName        string            `json:"displayName,omitempty"`
-	Address            string            `json:"address"`
-	Username           *string           `json:"username,omitempty"`
-	Port               *uint16           `json:"port,omitempty"`
-	AuthenticationMode string            `json:"authenticationMode"`
-	IdentityFiles      []sshIdentityFile `json:"identityFileReferences"`
-	Options            sshProfileOptions `json:"supportedOptions"`
+	DisplayName        string                    `json:"displayName,omitempty"`
+	Address            string                    `json:"address"`
+	Username           *string                   `json:"username,omitempty"`
+	Port               *uint16                   `json:"port,omitempty"`
+	AuthenticationMode string                    `json:"authenticationMode"`
+	IdentityFiles      []sshprofile.IdentityFile `json:"identityFileReferences"`
+	Options            sshprofile.Options        `json:"supportedOptions"`
 }
 
 type sshLaunchIdentity struct {
@@ -61,14 +62,14 @@ func sshConnectProfile(ctx context.Context, h *hostServices, tx *sql.Tx, argumen
 	if h.owner == nil {
 		return nil, sessionRefusal("ssh_unavailable")
 	}
-	stored, err := readSSHProfile(ctx, tx, args.ProfileID)
+	stored, err := sshprofile.Read(ctx, tx, args.ProfileID)
 	if err != nil {
 		return nil, err
 	}
 	if stored == nil {
 		return nil, sessionRefusal("profile_not_found")
 	}
-	if stored.Valid == nil || validateSSHAddress(stored.Valid.Value.Address) != nil {
+	if stored.Valid == nil || sshprofile.ValidateAddress(stored.Valid.Value.Address) != nil {
 		return nil, sessionRefusal("invalid_profile")
 	}
 	profile := stored.Valid.Value
@@ -122,7 +123,7 @@ func sshConnectProfile(ctx context.Context, h *hostServices, tx *sql.Tx, argumen
 // startSSHConnectionLocked registers the connection a committed row names. The
 // row shows it accepted, so one that cannot be registered is recorded failed:
 // the pane's reconnect applies. Requires sessionMu and owner.mu.
-func (h *hostServices) startSSHConnectionLocked(profile sshProfile, paneID string, resource sshConnectionResource, current *sshConnection) {
+func (h *hostServices) startSSHConnectionLocked(profile sshprofile.Profile, paneID string, resource sshConnectionResource, current *sshConnection) {
 	s := h.owner
 	snapshot, code := h.registerSSHConnectionLocked(profile, paneID, resource, sshConnectInitialCols, sshConnectInitialRows, current)
 	if code == "" {

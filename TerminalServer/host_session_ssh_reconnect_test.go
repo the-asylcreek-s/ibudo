@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"ibudo-terminal-server/internal/sshprofile"
 )
 
 func sshReconnectArgumentsJSON(paneID string, generation *string) string {
@@ -12,7 +14,7 @@ func sshReconnectArgumentsJSON(paneID string, generation *string) string {
 }
 
 // reconnectPane connects a pane of the SSH host and returns its connection.
-func reconnectPane(t *testing.T, h *hostServices, profile sshProfile) (paneID string, c *sshConnection) {
+func reconnectPane(t *testing.T, h *hostServices, profile sshprofile.Profile) (paneID string, c *sshConnection) {
 	t.Helper()
 	pinSessionIDs(t, "N1")
 	if _, code := runCommand(h, "connect", "ssh.connect_profile", sshConnectArguments(profile.ID, profile.Revision)); code != "" {

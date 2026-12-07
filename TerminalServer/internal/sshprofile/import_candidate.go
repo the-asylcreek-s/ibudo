@@ -1,4 +1,4 @@
-package main
+package sshprofile
 
 import (
 	"encoding/hex"
@@ -22,8 +22,8 @@ func (e *sshImporter) finish(block sshImportBlock) error {
 	reasons := append([]string{}, block.reasons...)
 	var host, user *string
 	var port *uint16
-	identities := []sshIdentityFile{}
-	options := sshProfileOptions{SetEnv: []sshEnvironmentAssignment{}}
+	identities := []IdentityFile{}
+	options := Options{SetEnv: []EnvironmentAssignment{}}
 	seen := map[string]bool{}
 	spans := []sshSourceSpan{}
 	literal := func(values []string, reason string) *string {
@@ -72,7 +72,7 @@ func (e *sshImporter) finish(block sshImportBlock) error {
 			reasons = append(reasons, "invalid_port")
 		case "identityfile":
 			if len(line.values) == 1 && strings.ToLower(line.values[0]) != "none" && !sshImportExpansion(line.values[0]) {
-				identities = append(identities, sshIdentityFile(line.values[0]))
+				identities = append(identities, IdentityFile(line.values[0]))
 			} else {
 				reasons = append(reasons, "invalid_identity_file")
 			}
@@ -87,8 +87,8 @@ func (e *sshImporter) finish(block sshImportBlock) error {
 					reasons = append(reasons, "invalid_set_env")
 					continue
 				}
-				assignment := sshEnvironmentAssignment{parts[0], parts[1]}
-				if validateSSHOptions(sshProfileOptions{SetEnv: []sshEnvironmentAssignment{assignment}}) != "" {
+				assignment := EnvironmentAssignment{parts[0], parts[1]}
+				if validateSSHOptions(Options{SetEnv: []EnvironmentAssignment{assignment}}) != "" {
 					reasons = append(reasons, "invalid_set_env")
 					continue
 				}
@@ -174,8 +174,8 @@ func (e *sshImporter) finish(block sshImportBlock) error {
 	} else if len(identities) > 1 {
 		authentication = "interactive"
 	}
-	profile := sshProfile{ID: sshImportStableID(provenance, e.ordinal), Revision: 1, DisplayName: selector, Address: address, Username: user, Port: port, AuthenticationMode: authentication, IdentityFiles: identities, Options: options, CredentialLinks: []sshCredentialLink{}, Tags: []string{}, Provenance: &provenance, CreatedAt: -foundationEpochOffset, UpdatedAt: -foundationEpochOffset}
-	if validateSSHProfile(profile) != "" {
+	profile := Profile{ID: sshImportStableID(provenance, e.ordinal), Revision: 1, DisplayName: selector, Address: address, Username: user, Port: port, AuthenticationMode: authentication, IdentityFiles: identities, Options: options, CredentialLinks: []CredentialLink{}, Tags: []string{}, Provenance: &provenance, CreatedAt: -FoundationEpochOffset, UpdatedAt: -FoundationEpochOffset}
+	if Validate(profile) != "" {
 		return reject()
 	}
 	warnings := []string{}

@@ -12,6 +12,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"ibudo-terminal-server/internal/sshprofile"
 )
 
 type sshHelperProcess struct {
@@ -39,18 +41,18 @@ func (w *sshHelperStderr) Write(data []byte) (int, error) {
 }
 func (w *sshHelperStderr) empty() bool { w.mu.Lock(); defer w.mu.Unlock(); return w.count == 0 }
 
-func sshMuxCommand(executable string, profile sshProfile, directory string, prefix, tail []string) (*exec.Cmd, error) {
-	base, err := sshProfileArguments(profile)
+func sshMuxCommand(executable string, profile sshprofile.Profile, directory string, prefix, tail []string) (*exec.Cmd, error) {
+	base, err := sshprofile.Arguments(profile)
 	if err != nil {
 		return nil, err
 	}
-	slave := sshSlaveArguments(base, filepath.Join(directory, "s"), false)
+	slave := sshprofile.SlaveArguments(base, filepath.Join(directory, "s"), false)
 	args := make([]string, 0, len(prefix)+len(slave)+len(tail))
 	args = append(args, prefix...)
 	args = append(args, slave...)
 	args = append(args, tail...)
 	cmd := exec.Command(executable, args...)
-	cmd.Env, cmd.Dir, err = sshOwnerEnvironment()
+	cmd.Env, cmd.Dir, err = sshprofile.OwnerEnvironment()
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +68,7 @@ func sshMuxCommand(executable string, profile sshProfile, directory string, pref
 	return cmd, nil
 }
 
-func startSSHHelper(ctx context.Context, profile sshProfile, directory, remoteCommand string) (*sshHelperProcess, error) {
+func startSSHHelper(ctx context.Context, profile sshprofile.Profile, directory, remoteCommand string) (*sshHelperProcess, error) {
 	cmd, err := sshMuxCommand("/usr/bin/ssh", profile, directory, []string{"-T", "-o", "BatchMode=yes"}, []string{remoteCommand})
 	if err != nil {
 		return nil, err
@@ -128,7 +130,7 @@ func (p *sshHelperProcess) Close() error {
 	})
 	return nil
 }
-func runSSHHelper(ctx context.Context, profile sshProfile, directory, command string, input []byte) ([]byte, error) {
+func runSSHHelper(ctx context.Context, profile sshprofile.Profile, directory, command string, input []byte) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	p, err := startSSHHelper(ctx, profile, directory, command)

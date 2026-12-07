@@ -1,4 +1,4 @@
-package main
+package sshprofile
 
 import (
 	"context"
@@ -11,7 +11,7 @@ import (
 	"ibudo-terminal-server/internal/hostapi"
 )
 
-type sshProfileDraft struct {
+type Draft struct {
 	DisplayName       string   `json:"displayName"`
 	Address           string   `json:"address"`
 	Username          *string  `json:"username,omitempty"`
@@ -19,24 +19,24 @@ type sshProfileDraft struct {
 	IdentityFilePaths []string `json:"identityFilePaths"`
 	Tags              []string `json:"tags"`
 	Favorite          bool     `json:"isFavorite"`
-	sshProfileOptions
+	Options
 }
 
-type sshProfileMutation struct {
-	ID               string           `json:"id"`
-	ExpectedRevision uint64           `json:"expectedRevision"`
-	Draft            *sshProfileDraft `json:"draft,omitempty"`
-	Favorite         bool             `json:"isFavorite"`
+type Mutation struct {
+	ID               string `json:"id"`
+	ExpectedRevision uint64 `json:"expectedRevision"`
+	Draft            *Draft `json:"draft,omitempty"`
+	Favorite         bool   `json:"isFavorite"`
 }
-type sshProfileMutationResult struct {
-	Outcome     string      `json:"outcome"`
-	Profile     *sshProfile `json:"profile,omitempty"`
-	nameChanged bool
+type MutationResult struct {
+	Outcome     string   `json:"outcome"`
+	Profile     *Profile `json:"profile,omitempty"`
+	NameChanged bool
 }
 
-func (draft sshProfileDraft) profile(previous *sshProfile) (sshProfile, error) {
-	now := float64(time.Now().UnixNano())/1e9 - foundationEpochOffset
-	p := sshProfile{Revision: 1, CreatedAt: now, UpdatedAt: now, CredentialLinks: []sshCredentialLink{}}
+func (draft Draft) Profile(previous *Profile) (Profile, error) {
+	now := float64(time.Now().UnixNano())/1e9 - FoundationEpochOffset
+	p := Profile{Revision: 1, CreatedAt: now, UpdatedAt: now, CredentialLinks: []CredentialLink{}}
 	if previous != nil {
 		p = *previous
 		p.Revision++
@@ -52,9 +52,9 @@ func (draft sshProfileDraft) profile(previous *sshProfile) (sshProfile, error) {
 	p.Address = draft.Address
 	p.Username = draft.Username
 	p.Port = draft.Port
-	p.IdentityFiles = []sshIdentityFile{}
+	p.IdentityFiles = []IdentityFile{}
 	for _, path := range draft.IdentityFilePaths {
-		p.IdentityFiles = append(p.IdentityFiles, sshIdentityFile(path))
+		p.IdentityFiles = append(p.IdentityFiles, IdentityFile(path))
 	}
 	p.AuthenticationMode = "agent_or_default"
 	if len(p.IdentityFiles) == 1 {
@@ -64,30 +64,30 @@ func (draft sshProfileDraft) profile(previous *sshProfile) (sshProfile, error) {
 	}
 	p.Tags = append([]string{}, draft.Tags...)
 	p.Favorite = draft.Favorite
-	p.Options = draft.sshProfileOptions
+	p.Options = draft.Options
 	if p.Options.SetEnv == nil {
-		p.Options.SetEnv = []sshEnvironmentAssignment{}
+		p.Options.SetEnv = []EnvironmentAssignment{}
 	}
-	if reason := validateSSHProfile(p); reason != "" {
+	if reason := Validate(p); reason != "" {
 		return p, errors.New(reason)
 	}
-	if _, err := sshProfileArguments(p); err != nil {
+	if _, err := Arguments(p); err != nil {
 		return p, err
 	}
 	return p, nil
 }
 
-func mutateSSHProfile(ctx context.Context, db *sql.DB, method string, request sshProfileMutation) (sshProfileMutationResult, error) {
-	result := func(outcome string) sshProfileMutationResult { return sshProfileMutationResult{Outcome: outcome} }
+func Mutate(ctx context.Context, db *sql.DB, method string, request Mutation) (MutationResult, error) {
+	result := func(outcome string) MutationResult { return MutationResult{Outcome: outcome} }
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return result("unavailable"), err
 	}
 	defer tx.Rollback()
 	request.ID = strings.ToUpper(request.ID)
-	var previous *sshProfile
+	var previous *Profile
 	if method != "create" {
-		stored, err := readSSHProfile(ctx, tx, request.ID)
+		stored, err := Read(ctx, tx, request.ID)
 		if err != nil {
 			return result("unavailable"), err
 		}
@@ -106,7 +106,7 @@ func mutateSSHProfile(ctx context.Context, db *sql.DB, method string, request ss
 		}
 		previous = &stored.Valid.Value
 	}
-	var updated sshProfile
+	var updated Profile
 	switch method {
 	case "create", "update":
 		if previous != nil && previous.Revision >= math.MaxInt64 {
@@ -115,22 +115,22 @@ func mutateSSHProfile(ctx context.Context, db *sql.DB, method string, request ss
 		if request.Draft == nil {
 			return result("unavailable"), hostapi.FieldProblem("draft", "is required")
 		}
-		updated, err = request.Draft.profile(previous)
+		updated, err = request.Draft.Profile(previous)
 	case "favorite":
 		updated = *previous
 		updated.Revision++
 		updated.Favorite = request.Favorite
-		updated.UpdatedAt = float64(time.Now().UnixNano())/1e9 - foundationEpochOffset
-		if reason := validateSSHProfile(updated); reason != "" {
+		updated.UpdatedAt = float64(time.Now().UnixNano())/1e9 - FoundationEpochOffset
+		if reason := Validate(updated); reason != "" {
 			return result("unavailable"), nil
 		}
 	case "duplicate":
 		// Duplicate keeps editable values only, including inferred authentication mode.
-		draft := sshProfileDraft{DisplayName: previous.DisplayName, Address: previous.Address, Username: previous.Username, Port: previous.Port, Tags: previous.Tags, Favorite: previous.Favorite, sshProfileOptions: previous.Options}
+		draft := Draft{DisplayName: previous.DisplayName, Address: previous.Address, Username: previous.Username, Port: previous.Port, Tags: previous.Tags, Favorite: previous.Favorite, Options: previous.Options}
 		for _, identity := range previous.IdentityFiles {
 			draft.IdentityFilePaths = append(draft.IdentityFilePaths, string(identity))
 		}
-		updated, err = draft.profile(nil)
+		updated, err = draft.Profile(nil)
 	case "delete":
 		if len(previous.CredentialLinks) > 0 {
 			return result("local_authentication_required"), nil
@@ -150,9 +150,9 @@ func mutateSSHProfile(ctx context.Context, db *sql.DB, method string, request ss
 		return result("unavailable"), err
 	}
 	if method == "favorite" {
-		_, err = tx.ExecContext(ctx, "UPDATE ssh_profiles SET is_favorite=?,profile_revision=?,updated_at=? WHERE id=?", updated.Favorite, updated.Revision, updated.UpdatedAt+foundationEpochOffset, updated.ID)
+		_, err = tx.ExecContext(ctx, "UPDATE ssh_profiles SET is_favorite=?,profile_revision=?,updated_at=? WHERE id=?", updated.Favorite, updated.Revision, updated.UpdatedAt+FoundationEpochOffset, updated.ID)
 	} else {
-		err = writeSSHProfile(ctx, tx, updated, method == "create" || method == "duplicate")
+		err = Write(ctx, tx, updated, method == "create" || method == "duplicate")
 	}
 	if err != nil {
 		return result("unavailable"), err
@@ -160,6 +160,6 @@ func mutateSSHProfile(ctx context.Context, db *sql.DB, method string, request ss
 	if err = tx.Commit(); err != nil {
 		return result("unavailable"), err
 	}
-	return sshProfileMutationResult{Outcome: "succeeded", Profile: &updated,
-		nameChanged: method == "update" && previous.DisplayName != updated.DisplayName}, nil
+	return MutationResult{Outcome: "succeeded", Profile: &updated,
+		NameChanged: method == "update" && previous.DisplayName != updated.DisplayName}, nil
 }

@@ -1,4 +1,4 @@
-package main
+package sshprofile
 
 import (
 	"context"
@@ -16,30 +16,30 @@ type sshRecoveryMarker struct {
 	Reasons     []string `json:"reasonCodes"`
 }
 type sshRecoveryValues struct {
-	DisplayName           *string                     `json:"displayName,omitempty"`
-	Address               *string                     `json:"address,omitempty"`
-	Username              *string                     `json:"username,omitempty"`
-	Port                  *uint16                     `json:"port,omitempty"`
-	IdentityFiles         *[]string                   `json:"identityFilePaths,omitempty"`
-	Tags                  *[]string                   `json:"tags,omitempty"`
-	Favorite              *bool                       `json:"isFavorite,omitempty"`
-	IdentitiesOnly        *string                     `json:"identitiesOnly,omitempty"`
-	AddKeysToAgent        *string                     `json:"addKeysToAgent,omitempty"`
-	SetEnv                *[]sshEnvironmentAssignment `json:"setEnv,omitempty"`
-	PermitLocalCommand    *string                     `json:"permitLocalCommand,omitempty"`
-	LocalCommand          *string                     `json:"localCommand,omitempty"`
-	ProxyCommand          *string                     `json:"proxyCommand,omitempty"`
-	ConnectTimeout        *uint32                     `json:"connectTimeout,omitempty"`
-	StrictHostKeyChecking *string                     `json:"strictHostKeyChecking,omitempty"`
-	UserKnownHostsFile    *string                     `json:"userKnownHostsFile,omitempty"`
-	LogLevel              *string                     `json:"logLevel,omitempty"`
-	Markers               []sshRecoveryMarker         `json:"fieldMarkers"`
+	DisplayName           *string                  `json:"displayName,omitempty"`
+	Address               *string                  `json:"address,omitempty"`
+	Username              *string                  `json:"username,omitempty"`
+	Port                  *uint16                  `json:"port,omitempty"`
+	IdentityFiles         *[]string                `json:"identityFilePaths,omitempty"`
+	Tags                  *[]string                `json:"tags,omitempty"`
+	Favorite              *bool                    `json:"isFavorite,omitempty"`
+	IdentitiesOnly        *string                  `json:"identitiesOnly,omitempty"`
+	AddKeysToAgent        *string                  `json:"addKeysToAgent,omitempty"`
+	SetEnv                *[]EnvironmentAssignment `json:"setEnv,omitempty"`
+	PermitLocalCommand    *string                  `json:"permitLocalCommand,omitempty"`
+	LocalCommand          *string                  `json:"localCommand,omitempty"`
+	ProxyCommand          *string                  `json:"proxyCommand,omitempty"`
+	ConnectTimeout        *uint32                  `json:"connectTimeout,omitempty"`
+	StrictHostKeyChecking *string                  `json:"strictHostKeyChecking,omitempty"`
+	UserKnownHostsFile    *string                  `json:"userKnownHostsFile,omitempty"`
+	LogLevel              *string                  `json:"logLevel,omitempty"`
+	Markers               []sshRecoveryMarker      `json:"fieldMarkers"`
 }
 type sshRecoveryCandidate struct {
 	Outcome    string               `json:"outcome"`
 	Values     *sshRecoveryValues   `json:"values,omitempty"`
 	Provenance *sshSourceProvenance `json:"sourceProvenance,omitempty"`
-	preserved  *sshProfile
+	preserved  *Profile
 }
 
 var errSSHUnsafeRecovery = errors.New("unsafe_recovery_values")
@@ -54,17 +54,17 @@ func (v *sshRecoveryValues) mark(field, disposition, reason string) {
 }
 func (v *sshRecoveryValues) unavailable(field, reason string) { v.mark(field, "unavailable", reason) }
 
-func readSSHRecoveryCandidate(ctx context.Context, tx *sql.Tx, id string) (sshRecoveryCandidate, error) {
+func ReadRecoveryCandidate(ctx context.Context, tx *sql.Tx, id string) (sshRecoveryCandidate, error) {
 	unavailable := sshRecoveryCandidate{Outcome: "unavailable"}
 	if err := hostapi.UUIDFieldProblem("id", id); err != nil {
 		return unavailable, err
 	}
 	id = strings.ToUpper(id)
-	projection := sshProfileProjection()
+	projection := Projection()
 	for _, column := range sshProfileTextColumns {
 		projection += ",typeof(" + column.name + ") AS " + column.name + "__type,length(CAST(" + column.name + " AS BLOB)) AS " + column.name + "__bytes"
 	}
-	rows, err := readSSHRows(ctx, tx, "SELECT "+projection+" FROM ssh_profiles WHERE id=?", id)
+	rows, err := ReadRows(ctx, tx, "SELECT "+projection+" FROM ssh_profiles WHERE id=?", id)
 	if err != nil {
 		return unavailable, err
 	}
@@ -72,7 +72,7 @@ func readSSHRecoveryCandidate(ctx context.Context, tx *sql.Tx, id string) (sshRe
 		return sshRecoveryCandidate{Outcome: "missing"}, nil
 	}
 	row := rows[0]
-	current, err := decodeSSHProfile(ctx, tx, row, false)
+	current, err := Decode(ctx, tx, row, false)
 	if err != nil {
 		return unavailable, err
 	}
@@ -85,13 +85,13 @@ func readSSHRecoveryCandidate(ctx context.Context, tx *sql.Tx, id string) (sshRe
 	}
 	values := sshRecoveryValues{Markers: []sshRecoveryMarker{}}
 	text := func(column, field, reason string, required bool, target **string) {
-		if row.text(column+"__type") == "null" {
+		if row.Text(column+"__type") == "null" {
 			if required {
 				values.unavailable(field, reason)
 			}
 			return
 		}
-		if row.text(column+"__type") != "text" {
+		if row.Text(column+"__type") != "text" {
 			values.unavailable(field, reason)
 			return
 		}
@@ -134,7 +134,7 @@ func readSSHRecoveryCandidate(ctx context.Context, tx *sql.Tx, id string) (sshRe
 		values.Favorite = &value
 	}
 	enum := func(column string, target **string, allowed ...string) {
-		if row.text(column+"__type") == "null" {
+		if row.Text(column+"__type") == "null" {
 			return
 		}
 		value := row.optionalText(column)
@@ -199,8 +199,8 @@ func recoverySSHError(err error) error {
 	return err
 }
 
-func readSSHPreservedValues(ctx context.Context, tx *sql.Tx, id string, row sshRow) (sshProfile, error) {
-	p := sshProfile{ID: id, DisplayName: "preserved", Address: "preserved", AuthenticationMode: "agent_or_default", IdentityFiles: []sshIdentityFile{}, CredentialLinks: []sshCredentialLink{}, Tags: []string{}, Options: sshProfileOptions{SetEnv: []sshEnvironmentAssignment{}}}
+func readSSHPreservedValues(ctx context.Context, tx *sql.Tx, id string, row Row) (Profile, error) {
+	p := Profile{ID: id, DisplayName: "preserved", Address: "preserved", AuthenticationMode: "agent_or_default", IdentityFiles: []IdentityFile{}, CredentialLinks: []CredentialLink{}, Tags: []string{}, Options: Options{SetEnv: []EnvironmentAssignment{}}}
 	revision, ok := row.integer("profile_revision")
 	if !ok || revision < 1 {
 		return p, errSSHUnsafeRecovery
@@ -211,7 +211,7 @@ func readSSHPreservedValues(ctx context.Context, tx *sql.Tx, id string, row sshR
 			continue
 		}
 		value, ok := row.number(column)
-		if !ok || !sshFinite(value) {
+		if !ok || !Finite(value) {
 			return p, errSSHUnsafeRecovery
 		}
 	}
@@ -237,7 +237,7 @@ func readSSHPreservedValues(ctx context.Context, tx *sql.Tx, id string, row sshR
 	if reason := readSSHProvenance(row, &p); reason != "" {
 		return p, errSSHUnsafeRecovery
 	}
-	if reason := validateSSHProfile(p); reason != "" {
+	if reason := Validate(p); reason != "" {
 		return p, errSSHUnsafeRecovery
 	}
 	return p, nil
