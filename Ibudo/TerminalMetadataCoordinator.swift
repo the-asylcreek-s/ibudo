@@ -8,52 +8,6 @@ import IbudoStorage
 import IbudoTerminalRuntime
 
 @MainActor
-final class TerminalMetadataScheduledTask {
-  private let operation: @MainActor () -> Void
-  private var isCancelled = false
-  private var hasRun = false
-
-  init(_ operation: @escaping @MainActor () -> Void) {
-    self.operation = operation
-  }
-
-  func cancel() {
-    isCancelled = true
-  }
-
-  func runIfNeeded() {
-    guard !isCancelled, !hasRun else {
-      return
-    }
-    hasRun = true
-    operation()
-  }
-}
-
-@MainActor
-protocol TerminalMetadataScheduling {
-  @discardableResult
-  func schedule(after delay: TimeInterval, _ operation: @escaping @MainActor () -> Void)
-    -> TerminalMetadataScheduledTask
-}
-
-@MainActor
-final class TerminalMetadataDispatchScheduler: TerminalMetadataScheduling {
-  @discardableResult
-  func schedule(after delay: TimeInterval, _ operation: @escaping @MainActor () -> Void)
-    -> TerminalMetadataScheduledTask
-  {
-    let task = TerminalMetadataScheduledTask(operation)
-    DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-      Task { @MainActor in
-        task.runIfNeeded()
-      }
-    }
-    return task
-  }
-}
-
-@MainActor
 final class TerminalMetadataCoordinator {
   private let workspaceTabStore: WorkspaceTabStore
   private let paneOwnerProvider: (PaneContentID) -> WorkspaceRuntimeOwner?
@@ -62,12 +16,10 @@ final class TerminalMetadataCoordinator {
   private let traceRecorder: TerminalRuntimeTraceRecorder?
   private let activityEventStore: (any ActivityEventSink)?
   private let policy: TerminalMetadataPolicy
-  private let scheduler: TerminalMetadataScheduling
   private let onProjectionInvalidated: () -> Void
   private let onTerminalWorkingDirectoryReported: (PaneContentID, String, Bool) -> Void
   private let onSessionMetadataChanged: () -> Void
   private let syncVisiblePaneContent: ((WorkspaceTabID, PaneContentRecord) -> Void)?
-  private var pendingTitles: [PaneContentID: PendingTitle] = [:]
   private var notifications: [PaneContentID: TerminalNotificationMetadata] = [:]
   private var notificationRows: [ActivityEventDraft] = []
   private var unreadNotifications: [PaneContentID: ActivityEventDraft] = [:]
@@ -84,7 +36,6 @@ final class TerminalMetadataCoordinator {
     traceRecorder: TerminalRuntimeTraceRecorder? = nil,
     activityEventStore: (any ActivityEventSink)? = nil,
     policy: TerminalMetadataPolicy = TerminalMetadataPolicy(),
-    scheduler: TerminalMetadataScheduling = TerminalMetadataDispatchScheduler(),
     paneOwnerProvider: ((PaneContentID) -> WorkspaceRuntimeOwner?)? = nil,
     selectedWorkspaceTabStoreProvider: (() -> WorkspaceTabStore)? = nil,
     onSessionMetadataChanged: @escaping () -> Void = {},
@@ -111,24 +62,24 @@ final class TerminalMetadataCoordinator {
     self.traceRecorder = traceRecorder
     self.activityEventStore = activityEventStore
     self.policy = policy
-    self.scheduler = scheduler
     self.onSessionMetadataChanged = onSessionMetadataChanged
     self.onProjectionInvalidated = onProjectionInvalidated
     self.onTerminalWorkingDirectoryReported = onTerminalWorkingDirectoryReported
     self.syncVisiblePaneContent = syncVisiblePaneContent
   }
 
-  var serverOwnsOrdinaryMetadata = false
-
   func handle(_ signal: TerminalMetadataSignal, for paneContentID: PaneContentID) {
     switch signal {
-    case .workingDirectory where receivesServerMetadata(for: paneContentID),
-      .title where receivesServerMetadata(for: paneContentID, includesSSH: true):
+    case .workingDirectory:
+      if isSSHTerminalPane(paneContentID) {
+        recordTrace(
+          "terminal.metadata.cwd_ignored",
+          paneContentID: paneContentID,
+          metadataAttributes: ["terminal_metadata_ignore_reason": "ssh_pane"]
+        )
+      }
+    case .title:
       return
-    case .workingDirectory(let cwd):
-      handleWorkingDirectory(cwd, for: paneContentID)
-    case .title(let title):
-      handleTitle(title, for: paneContentID)
     case .progress(let progress):
       handleProgress(progress, for: paneContentID)
     case .desktopNotification:
@@ -140,15 +91,6 @@ final class TerminalMetadataCoordinator {
     }
   }
 
-  private func receivesServerMetadata(
-    for paneID: PaneContentID, includesSSH: Bool = false
-  ) -> Bool {
-    guard serverOwnsOrdinaryMetadata else { return false }
-    let ownerStore = store(for: paneID)
-    return ownerStore.terminalPaneLocation(for: paneID) != nil
-      || (includesSSH && sshPaneRecord(for: paneID, in: ownerStore) != nil)
-  }
-
   func applyServerMetadata(_ metadata: [String: ServerSessionService.TerminalMetadata]) {
     for (id, report) in metadata {
       let paneID = PaneContentID(id)
@@ -157,7 +99,7 @@ final class TerminalMetadataCoordinator {
       let sshContext = sshPaneRecord(for: paneID, in: ownerStore)?.pane.sshTerminalContext
       guard location != nil || sshContext != nil else { continue }
       if let location, let cwd = report.cwd, cwd != location.reportedCWD {
-        recordAcceptedWorkingDirectory(cwd, for: paneID, persist: false)
+        recordAcceptedWorkingDirectory(cwd, for: paneID)
       }
       let previousTitle =
         sshContext?.titleMetadata.programTitle
@@ -191,84 +133,15 @@ final class TerminalMetadataCoordinator {
     }
   }
 
-  private func handleWorkingDirectory(_ cwd: String, for paneContentID: PaneContentID) {
-    guard !isSSHTerminalPane(paneContentID) else {
-      recordTrace(
-        "terminal.metadata.cwd_ignored",
-        paneContentID: paneContentID,
-        metadataAttributes: ["terminal_metadata_ignore_reason": "ssh_pane"]
-      )
-      return
-    }
-    switch policy.acceptWorkingDirectory(cwd) {
-    case .accepted(let acceptedCWD):
-      recordAcceptedWorkingDirectory(acceptedCWD, for: paneContentID)
-    case .ignored(let reason):
-      recordTrace(
-        "terminal.metadata.cwd_ignored",
-        paneContentID: paneContentID,
-        metadataAttributes: ["terminal_metadata_ignore_reason": reason]
-      )
-    }
-  }
-
-  func recordAcceptedWorkingDirectory(
-    _ cwd: String, for paneContentID: PaneContentID, persist: Bool = true
+  private func recordAcceptedWorkingDirectory(
+    _ cwd: String, for paneContentID: PaneContentID
   ) {
     let didMutateStore = store(for: paneContentID).recordTerminalReportedCWD(cwd, for: paneContentID)
     terminalRuntimeRegistry.updateMetadataSnapshot(for: paneContentID) { snapshot in
       snapshot.reportedCWD = cwd
     }
-    if didMutateStore && persist {
-      onSessionMetadataChanged()
-    }
     onTerminalWorkingDirectoryReported(paneContentID, cwd, didMutateStore)
     recordTrace("terminal.metadata.cwd_changed", paneContentID: paneContentID)
-  }
-
-  private func handleTitle(_ title: String, for paneContentID: PaneContentID) {
-    let ownerStore = store(for: paneContentID)
-    let location = ownerStore.terminalPaneLocation(for: paneContentID)
-    let context = TerminalTitlePolicyContext(
-      requestedCWD: location?.requestedCWD,
-      reportedCWD: location?.reportedCWD,
-      currentProgramTitle: ownerStore.terminalMetadataSnapshot(for: paneContentID)?
-        .titleMetadata.programTitle
-    )
-
-    switch policy.acceptTitle(title, context: context) {
-    case .accepted(let acceptedTitle):
-      pendingTitles[paneContentID]?.task.cancel()
-      let task = scheduler.schedule(after: 0.03) { [weak self] in
-        self?.flushTitle(for: paneContentID)
-      }
-      pendingTitles[paneContentID] = PendingTitle(title: acceptedTitle, task: task)
-    case .ignored(let reason):
-      recordTrace(
-        "terminal.metadata.title_ignored",
-        paneContentID: paneContentID,
-        metadataAttributes: ["terminal_metadata_ignore_reason": reason]
-      )
-    }
-  }
-
-  private func flushTitle(for paneContentID: PaneContentID) {
-    guard let pending = pendingTitles.removeValue(forKey: paneContentID) else {
-      return
-    }
-    let ownerStore = store(for: paneContentID)
-    guard terminalRuntimeRegistry.isLive(paneContentID) else {
-      return
-    }
-    let location = ownerStore.terminalPaneLocation(for: paneContentID)
-    let sshPane = sshPaneRecord(for: paneContentID, in: ownerStore)
-    guard location != nil || sshPane != nil,
-      terminalRuntimeRegistry.isLive(paneContentID)
-    else {
-      return
-    }
-
-    applyTitle(pending.title, for: paneContentID, in: ownerStore)
   }
 
   private func applyTitle(
@@ -681,9 +554,4 @@ final class TerminalMetadataCoordinator {
     }
     return record
   }
-}
-
-private struct PendingTitle {
-  var title: String
-  var task: TerminalMetadataScheduledTask
 }

@@ -97,7 +97,6 @@ struct TerminalRuntimeMetadataInputs {
   let registry: TerminalRuntimeRegistry
   let traceRecorder: @MainActor @Sendable (TerminalRuntimeTraceEvent) -> Void
   let activityEventStore: any ActivityEventSink
-  let scheduler: TerminalMetadataScheduling
   let paneOwnerProvider: (PaneContentID) -> WorkspaceRuntimeOwner?
   let selectedWorkspaceTabStoreProvider: () -> WorkspaceTabStore
   let onSessionMetadataChanged: () -> Void
@@ -271,7 +270,6 @@ public final class TerminalRuntimeBootstrap {
       terminalRuntimeRegistry: inputs.registry,
       traceRecorder: inputs.traceRecorder,
       activityEventStore: inputs.activityEventStore,
-      scheduler: inputs.scheduler,
       paneOwnerProvider: inputs.paneOwnerProvider,
       selectedWorkspaceTabStoreProvider: inputs.selectedWorkspaceTabStoreProvider,
       onSessionMetadataChanged: inputs.onSessionMetadataChanged,

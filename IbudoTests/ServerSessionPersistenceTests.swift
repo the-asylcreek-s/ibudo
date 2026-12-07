@@ -281,11 +281,15 @@ actor SessionPersistenceTransport: ServerServiceTransport {
           ["workspaceID": "base", "tabID": $0]
         }]
       case .read(let revision, let terminal):
-        ["sessionRevision": revision, "resetTerminals": [], "snapshot": [
-          "windows": [], "workspaces": [], "workspaceTabs": [], "layoutSnapshots": [],
-          "paneTabs": [["id": terminal, "workspaceTabID": "tab", "position": 0,
-                        "kind": "terminal", "payload": "{}", "updatedAt": ""]],
-        ]]
+        [
+          "sessionRevision": revision, "resetTerminals": [],
+          "lineage": ["databaseGeneration": "gen", "resetCounter": 0],
+          "snapshot": [
+            "windows": [], "workspaces": [], "workspaceTabs": [], "layoutSnapshots": [],
+            "paneTabs": [["id": terminal, "workspaceTabID": "tab", "position": 0,
+                          "kind": "terminal", "payload": "{}", "updatedAt": ""]],
+          ],
+        ]
       case .layout, .unavailable, .conflict, .bootstrap, .bootstrapTimeout: [:]
       }
     }

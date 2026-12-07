@@ -131,8 +131,7 @@ final class SessionPaneTitleTests: XCTestCase {
     }
     let named = try settingPaneTitle("Named Pane", paneID: paneID, in: snapshot(store))
     try install(named, in: store)
-    let baseline = try SessionViewStateRows.sharedContent(
-      snapshot(store), stripsProgramMetadata: true)
+    let baseline = try SessionViewStateRows.sharedContent(snapshot(store))
     XCTAssertTrue(tabs.recordSSHTerminalProgramTitle("editor", for: paneID))
     let rows = try snapshot(store)
 
@@ -145,13 +144,15 @@ final class SessionPaneTitleTests: XCTestCase {
     XCTAssertEqual(try payload(in: rows).sshTerminalContext?.titleMetadata.programTitle, "editor")
     XCTAssertEqual(try payload(in: rows).lastProgramTitle, "editor")
 
-    XCTAssertEqual(
-      try SessionViewStateRows.sharedContent(rows, stripsProgramMetadata: true), baseline)
-    let shared = try payload(in: SessionViewStateRows.stripped(rows, stripsProgramMetadata: true))
-    XCTAssertNotNil(shared.sshTerminalContext)
-    XCTAssertNil(shared.sshTerminalContext?.titleMetadata.programTitle)
-    XCTAssertNil(shared.lastProgramTitle)
-    XCTAssertEqual(shared.titleOverride, "Named Pane")
+    XCTAssertEqual(try SessionViewStateRows.sharedContent(rows), baseline)
+    let sharedRow = try XCTUnwrap(
+      SessionViewStateRows.sharedContent(rows).paneTabs.first { $0.id == paneID.rawValue })
+    let shared = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: Data(sharedRow.payload.utf8)) as? [String: Any])
+    let sshContext = try XCTUnwrap(shared["sshTerminalContext"] as? [String: Any])
+    XCTAssertNil(sshContext["titleMetadata"])
+    XCTAssertNil(shared["lastProgramTitle"])
+    XCTAssertEqual(shared["titleOverride"] as? String, "Named Pane")
   }
 
   private func snapshot(_ store: WorkspaceStore) throws -> SessionRowSnapshot {

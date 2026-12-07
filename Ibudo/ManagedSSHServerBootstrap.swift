@@ -46,6 +46,6 @@ final class ManagedSSHServerBootstrap {
     let client = try localServer.client.pinLocalOwner(handshake)
     let identity = handshake.cursor.identity
     ownerClient = client
-    return ServerSessionService(client: client, identity: identity, supportsLiveLayout: true)
+    return ServerSessionService(client: client, identity: identity)
   }
 }

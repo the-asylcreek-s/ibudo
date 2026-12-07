@@ -14,7 +14,6 @@ import XCTest
 final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
   func testRuntimeRefreshesWorkspaceTabProjectionAfterTerminalTitleMetadata() throws {
     let adapter = RecordingRuntimeMetadataTerminalAdapter()
-    let scheduler = TerminalMetadataTestScheduler()
     var projection: WorkspaceTabActionContextProjection?
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
@@ -22,7 +21,6 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
       copyToPasteboard: { _ in },
       workspaceTabIDGenerator: .deterministic(prefix: "tab"),
       terminalRuntimeAdapterFactory: { _, _, _ in adapter },
-      terminalMetadataScheduler: scheduler,
       terminalMetadataProjectionInvalidationObserver: {
         projection?.refresh()
       },
@@ -37,8 +35,7 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
     let surface = try XCTUnwrap(projection?.selectedBonsplitSurface())
     let tabID = try XCTUnwrap(surface.controller.allTabIds.first)
 
-    adapter.emitMetadata("pane-1", .title("vim"))
-    scheduler.run()
+    runtime.terminalMetadataCoordinator.applyServerMetadata(["pane-1": .init(title: "vim")])
 
     XCTAssertEqual(projection?.model.tabs.first?.title, "vim", "The window follows its focused pane")
     XCTAssertEqual(surface.placeholderItem(for: tabID)?.title, "vim")

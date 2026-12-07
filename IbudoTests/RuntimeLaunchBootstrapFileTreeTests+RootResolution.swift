@@ -149,7 +149,9 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       firstDirectory.path
     )
 
-    adapter.emitMetadata("pane-1", .workingDirectory(secondDirectory.path))
+    runtime.terminalMetadataCoordinator.applyServerMetadata([
+      "pane-1": .init(cwd: secondDirectory.path),
+    ])
 
     let retargeted = await fileTreeWaitUntil {
       runtime.fileTreeRuntimeStore.model(for: runtime.workspaceTabStore.selectedTabID)?.state

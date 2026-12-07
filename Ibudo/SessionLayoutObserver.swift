@@ -30,8 +30,6 @@ extension SessionPersistenceCoordinator {
       install: install, reload: reload)
   }
 
-  var usesServerTerminalMetadata: Bool { serverSessionPersistence?.usesServerTerminalMetadata == true }
-
   func installSessionLayout(
     _ rows: SessionRowSnapshot, perform install: (SessionRowSnapshot) throws -> Void
   ) throws {

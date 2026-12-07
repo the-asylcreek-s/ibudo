@@ -98,7 +98,7 @@ extension RuntimeLaunchBootstrapTests {
       terminalRuntimeAdapterFactory: { _, _, _ in adapter }
     )
 
-    adapter.emitMetadata("pane-1", .workingDirectory(directory.path))
+    runtime.terminalMetadataCoordinator.applyServerMetadata(["pane-1": .init(cwd: directory.path)])
 
     XCTAssertEqual(
       runtime.workspaceTabStore.terminalMetadataSnapshot(for: "pane-1")?.reportedCWD,
@@ -151,7 +151,7 @@ extension RuntimeLaunchBootstrapTests {
       terminalRuntimeAdapterFactory: { _, _, _ in adapter }
     )
 
-    adapter.emitMetadata("pane-1", .workingDirectory(directory.path))
+    runtime.terminalMetadataCoordinator.applyServerMetadata(["pane-1": .init(cwd: directory.path)])
 
     let context = runtime.currentActionContext(focusedWindowID: "window-1")
     XCTAssertNil(context.keyboardOwnerPane)
@@ -518,7 +518,9 @@ extension RuntimeLaunchBootstrapTests {
       dispatcher: runtime.commandRoutingRuntime.dispatcher
     )
 
-    adapter.emitMetadata(paneID, .workingDirectory(directory.path))
+    runtime.terminalMetadataCoordinator.applyServerMetadata([
+      paneID.rawValue: .init(cwd: directory.path),
+    ])
 
     XCTAssertEqual(projectionRefreshCount, 1)
     XCTAssertNil(runtime.currentActionContext().keyboardOwnerPane)
@@ -558,7 +560,9 @@ extension RuntimeLaunchBootstrapTests {
     runtime.commandPaletteController.open(
       context: runtime.currentActionContext(focusedWindowID: "window-1"))
 
-    adapter.emitMetadata(paneID, .workingDirectory(directory.path))
+    runtime.terminalMetadataCoordinator.applyServerMetadata([
+      paneID.rawValue: .init(cwd: directory.path),
+    ])
 
     let openedContext = try XCTUnwrap(runtime.commandPaletteController.openedContext)
     XCTAssertEqual(openedContext.focusedWindowID, "window-1")

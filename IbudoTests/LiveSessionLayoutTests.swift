@@ -119,8 +119,7 @@ final class LiveSessionLayoutTests: XCTestCase {
       if let serverExitPolicy { await transport.setTerminalExitPolicy(serverExitPolicy) }
       root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
       let client = ServerServiceClient(transport: transport)
-      let service = ServerSessionService(
-        client: client, identity: transport.identity, supportsLiveLayout: true)
+      let service = ServerSessionService(client: client, identity: transport.identity)
       let localServer = LocalServerService(socketPath: "/nonexistent/ibudo-live-local.sock")
       let database = try StorageTestFixture.migratedDatabase()
       let viewState = SessionViewStateStore(root: root, serverID: transport.identity.serverID)

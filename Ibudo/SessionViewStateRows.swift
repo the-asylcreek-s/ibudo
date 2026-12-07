@@ -165,12 +165,9 @@ enum SessionViewStateRows {
   }
 
   static func stripped(
-    _ rows: SessionRowSnapshot, terminalDirectories: [PaneContentID: String]? = nil,
-    stripsProgramMetadata: Bool = false
+    _ rows: SessionRowSnapshot, terminalDirectories: [PaneContentID: String]? = nil
   ) throws -> SessionRowSnapshot {
-    try applying(
-      nil, to: rows, terminalDirectories: terminalDirectories,
-      stripsProgramMetadata: stripsProgramMetadata)
+    try applying(nil, to: rows, terminalDirectories: terminalDirectories)
   }
 
   static func overlay(_ state: SessionViewState, on rows: SessionRowSnapshot) throws
@@ -200,13 +197,12 @@ enum SessionViewStateRows {
 
   static func sharedContent(
     _ rows: SessionRowSnapshot, terminalDirectories: [PaneContentID: String]? = nil,
-    workspaceTabTitles: [WorkspaceTabID: String]? = nil,
-    stripsProgramMetadata: Bool = false
+    workspaceTabTitles: [WorkspaceTabID: String]? = nil
   ) throws -> SessionRowSnapshot {
     var result = try applying(
       nil, to: rows.withUpdatedAt(.distantPast), comparing: true,
       terminalDirectories: terminalDirectories,
-      workspaceTabTitles: workspaceTabTitles, stripsProgramMetadata: stripsProgramMetadata)
+      workspaceTabTitles: workspaceTabTitles)
     result.windows.sort { $0.id < $1.id }
     result.workspaces.sort { $0.id < $1.id }
     result.workspaceTabs.sort { $0.id < $1.id }
@@ -218,8 +214,7 @@ enum SessionViewStateRows {
   private static func applying(
     _ state: SessionViewState?, to rows: SessionRowSnapshot, comparing: Bool = false,
     terminalDirectories: [PaneContentID: String]? = nil,
-    workspaceTabTitles: [WorkspaceTabID: String]? = nil,
-    stripsProgramMetadata: Bool = false
+    workspaceTabTitles: [WorkspaceTabID: String]? = nil
   ) throws -> SessionRowSnapshot {
     var result = rows
     let workspacesByWindow = Dictionary(grouping: rows.workspaces, by: \.windowID)
@@ -318,12 +313,12 @@ enum SessionViewStateRows {
           if let terminalDirectories {
             terminal["reportedCWD"] = terminalDirectories[PaneContentID(row.id)]
           }
-          if stripsProgramMetadata {
+          if comparing {
             terminal["titleMetadata"] = nil
             json["lastProgramTitle"] = nil
           }
           json["terminalContext"] = terminal
-        } else if stripsProgramMetadata, row.kind == PaneKind.sshTerminal.rawValue {
+        } else if comparing, row.kind == PaneKind.sshTerminal.rawValue {
           if var ssh = json["sshTerminalContext"] as? JSON {
             ssh["titleMetadata"] = nil
             json["sshTerminalContext"] = ssh

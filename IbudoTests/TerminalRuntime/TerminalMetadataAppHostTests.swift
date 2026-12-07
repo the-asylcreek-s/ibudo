@@ -10,7 +10,6 @@ final class TerminalMetadataAppHostTests: XCTestCase {
   func testAppHostCoordinatorUpdatesRegistryActionContextAndTrace() throws {
     let directory = try Self.temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
-    let scheduler = ManualTerminalMetadataScheduler()
     let lines = TerminalMetadataTraceLineSink()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
@@ -18,13 +17,12 @@ final class TerminalMetadataAppHostTests: XCTestCase {
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
       copyToPasteboard: { _ in },
       workspaceTabIDGenerator: .deterministic(prefix: "tab"),
-      defaultTerminalCWD: "/Users/example",
-      terminalMetadataScheduler: scheduler
+      defaultTerminalCWD: "/Users/example"
     )
 
-    runtime.terminalMetadataCoordinator.handle(.workingDirectory(directory.path), for: "pane-1")
-    runtime.terminalMetadataCoordinator.handle(.title("zsh"), for: "pane-1")
-    scheduler.run()
+    runtime.terminalMetadataCoordinator.applyServerMetadata([
+      "pane-1": .init(cwd: directory.path, title: "zsh"),
+    ])
 
     let snapshot = try XCTUnwrap(runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-1"))
     XCTAssertEqual(snapshot.requestedCWD, "/Users/example")
@@ -44,26 +42,6 @@ final class TerminalMetadataAppHostTests: XCTestCase {
       .appendingPathComponent("ibudo-terminal-metadata-app-host-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     return directory
-  }
-}
-
-@MainActor
-private final class ManualTerminalMetadataScheduler: TerminalMetadataScheduling {
-  private var pending: [TerminalMetadataScheduledTask] = []
-
-  @discardableResult
-  func schedule(after delay: TimeInterval, _ operation: @escaping @MainActor () -> Void)
-    -> TerminalMetadataScheduledTask
-  {
-    let task = TerminalMetadataScheduledTask(operation)
-    pending.append(task)
-    return task
-  }
-
-  func run() {
-    let tasks = pending
-    pending = []
-    tasks.forEach { $0.runIfNeeded() }
   }
 }
 

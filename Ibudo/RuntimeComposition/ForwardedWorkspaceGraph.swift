@@ -263,19 +263,6 @@ final class ForwardedWorkspaceGraph {
           .terminalPaneLocation(for: pane) != nil
       })
 
-    terminalMetadata.serverOwnsOrdinaryMetadata = sessionWriter.usesServerTerminalMetadata
-    terminalRuntimeRegistry.bindMetadataHandler { [weak self] paneID, signal in
-      guard let self, servicesAvailable else { return }
-      switch signal {
-      case .title: terminalMetadata.handle(signal, for: paneID)
-      case .workingDirectory(let report):
-        guard !sessionWriter.usesServerTerminalMetadata,
-          let path = ownerReportedDirectory(report)
-        else { return }
-        terminalMetadata.recordAcceptedWorkingDirectory(path, for: paneID)
-      default: break
-      }
-    }
     bindTerminalLinkOpening()
     TerminalRuntimeBootstrap.bindProcessExit(registry: terminalRuntimeRegistry, bootstrap: terminalBootstrap)
     if let ghostty = adapter as? GhosttyTerminalRuntimeAdapter {

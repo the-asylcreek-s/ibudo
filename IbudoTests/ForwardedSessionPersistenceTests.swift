@@ -227,8 +227,7 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
     _ = viewState.load(rows)
     let oldWriter = forwardedWriter((
       service: ServerSessionService(
-        client: ServerServiceClient(transport: previous), identity: previous.identity,
-        supportsLiveLayout: true),
+        client: ServerServiceClient(transport: previous), identity: previous.identity),
       revision: "before-drop"
     ), viewState: viewState)
     XCTAssertTrue(oldWriter.acceptsStructuralActions)

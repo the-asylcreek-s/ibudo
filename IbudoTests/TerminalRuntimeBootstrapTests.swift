@@ -121,7 +121,9 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
 
-    adapter.emitWorkingDirectory("pane-1", cwd: reportedCWD.path)
+    runtime.terminalMetadataCoordinator.applyServerMetadata([
+      "pane-1": .init(cwd: reportedCWD.path),
+    ])
     XCTAssertNotNil(Self.splitRight(in: runtime, surface: surface))
     XCTAssertEqual(adapter.prepareRequests.map(\.paneContentID), ["pane-1", "pane-2"])
     XCTAssertEqual(adapter.prepareRequests.last?.requestedCWD, reportedCWD.path)
@@ -953,10 +955,6 @@ final class RecordingBootstrapTerminalRuntimeAdapter: TerminalRuntimeAdapter,
 
   func emitFocusChange(_ paneContentID: PaneContentID, focused: Bool) {
     observedFocusHandler?(paneContentID, focused)
-  }
-
-  func emitWorkingDirectory(_ paneContentID: PaneContentID, cwd: String) {
-    metadataHandler?(paneContentID, .workingDirectory(cwd))
   }
 }
 

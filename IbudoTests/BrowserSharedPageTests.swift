@@ -49,8 +49,7 @@ final class BrowserSharedPageTests: XCTestCase {
   private func makeWriter(_ transport: SessionPersistenceTransport) throws -> ServerSessionPersistence {
     ServerSessionPersistence(
       service: ServerSessionService(
-        client: ServerServiceClient(transport: transport), identity: transport.identity,
-        supportsLiveLayout: true),
+        client: ServerServiceClient(transport: transport), identity: transport.identity),
       revision: "first", owner: .local(clientDatabase: try StorageTestFixture.migratedDatabase()))
   }
 
