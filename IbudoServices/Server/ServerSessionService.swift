@@ -8,25 +8,18 @@ public struct ServerSessionService: Sendable {
 
   private let exchange: ServerExchange
   private let allowsReset: Bool
-  public let supportsLiveLayout: Bool
 
   public var serverID: String { exchange.identity.serverID }
   public var client: ServerServiceClient { exchange.client }
   public var identity: ServerIdentity { exchange.identity }
 
-  public init(
-    client: ServerServiceClient, identity: ServerIdentity, supportsLiveLayout: Bool = false
-  ) {
-    self.init(
-      client: client, identity: identity, allowsReset: true, supportsLiveLayout: supportsLiveLayout)
+  public init(client: ServerServiceClient, identity: ServerIdentity) {
+    self.init(client: client, identity: identity, allowsReset: true)
   }
 
-  private init(
-    client: ServerServiceClient, identity: ServerIdentity, allowsReset: Bool, supportsLiveLayout: Bool
-  ) {
+  private init(client: ServerServiceClient, identity: ServerIdentity, allowsReset: Bool) {
     exchange = ServerExchange(namespace: "session", client: client, identity: identity)
     self.allowsReset = allowsReset
-    self.supportsLiveLayout = supportsLiveLayout
   }
 
   /// Use only with the handshake verified by the forwarded connection.
@@ -41,8 +34,7 @@ public struct ServerSessionService: Sendable {
     else { throw ServerServiceError.unsupported }
 
     let bound = try client.bound(to: identity)
-    let service = ServerSessionService(
-      client: bound, identity: identity, allowsReset: false, supportsLiveLayout: true)
+    let service = ServerSessionService(client: bound, identity: identity, allowsReset: false)
     var layout = try await service.read()
     guard layout.value.resetTerminals.isEmpty else { throw ForwardedLayoutError.ownerResetPending }
     if layout.value.snapshot.isEmpty {
@@ -78,10 +70,10 @@ public struct ServerSessionService: Sendable {
   public func read() async throws -> ServerServiceResult<ReadResult> {
     let result = try await withExchange { exchange in
       try await exchange.execute(
-        "read", payload: Read(includeLineage: supportsLiveLayout ? true : nil),
+        "read", payload: Read(includeLineage: true),
         mutation: false, returning: ReadResult.self)
     }
-    guard !supportsLiveLayout || result.value.lineage != nil else {
+    guard result.value.lineage != nil else {
       throw ServerServiceError.invalidResponse
     }
     return result
@@ -149,6 +141,11 @@ public struct ServerSessionService: Sendable {
   public struct TerminalMetadata: Decodable, Equatable, Sendable {
     public let cwd: String?
     public let title: String?
+
+    public init(cwd: String? = nil, title: String? = nil) {
+      self.cwd = cwd
+      self.title = title
+    }
   }
 
   public struct ReadResult: Decodable, Sendable {

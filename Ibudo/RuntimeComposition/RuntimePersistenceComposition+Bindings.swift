@@ -195,7 +195,6 @@ extension RuntimePersistenceComposition {
           )
         },
         activityEventStore: activityEventStore,
-        scheduler: launchInputs.terminal.metadataScheduler,
         paneOwnerProvider: { paneContentID in
           resolvedWorkspaceStore().workspace(containingPaneContentID: paneContentID)
         },
@@ -240,7 +239,6 @@ extension RuntimePersistenceComposition {
         }
       )
     )
-    assembly.coordinator.serverOwnsOrdinaryMetadata = dependencies.coordinator.usesServerTerminalMetadata
     return assembly.coordinator
   }
 

@@ -791,7 +791,6 @@ targets:
           - SettingsAppearanceTests.swift
           - TerminalMetadataCoordinatorTests.swift
           - TmuxEventForwarderTests.swift
-          - TerminalMetadataTestScheduler.swift
           - TestSupport/EnvironmentSessionPersistenceScheduler.swift
           - TestSupport/SSHCredentialOwnerFixture.swift
           - TestSupport/SSHOpenSSHFixture.swift
@@ -1190,7 +1189,6 @@ targets:
       - IbudoTests/SettingsAppearanceTests.swift
       - IbudoTests/TerminalMetadataCoordinatorTests.swift
       - IbudoTests/TmuxEventForwarderTests.swift
-      - IbudoTests/TerminalMetadataTestScheduler.swift
       - IbudoTests/TerminalRuntime/TerminalMetadataAppHostTests.swift
       - IbudoTests/TerminalRuntime/TerminalRuntimeClosePolicyTests.swift
       - IbudoTests/TerminalRuntime/TerminalRuntimeClosePolicyTests+ProcessExitAndWorkspacePersistence.swift

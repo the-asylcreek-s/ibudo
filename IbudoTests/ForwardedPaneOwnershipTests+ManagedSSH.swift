@@ -176,7 +176,7 @@ extension ForwardedPaneOwnershipTests {
     graph.observeLayout(loaded: loaded.layout, isCurrent: { true }, reload: { XCTFail("\($0)") })
 
     let client = ServerServiceClient(transport: owner)
-    let session = ServerSessionService(client: client, identity: owner.identity, supportsLiveLayout: true)
+    let session = ServerSessionService(client: client, identity: owner.identity)
     let writer = ServerSessionPersistence(service: session, revision: loaded.layout.value.sessionRevision,
                                           owner: .local(clientDatabase: nil))
     let local = try RuntimeLaunchBootstrap.runtime(

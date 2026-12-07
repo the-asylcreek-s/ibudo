@@ -214,7 +214,6 @@ enum RuntimeLaunchBootstrap {
           )
           : nil
       },
-    terminalMetadataScheduler: TerminalMetadataScheduling = TerminalMetadataDispatchScheduler(),
     terminalMetadataProjectionInvalidationObserver: (@MainActor () -> Void)? = nil,
     workspaceProjectionInvalidationObserver: (@MainActor () -> Void)? = nil,
     terminalMetadataVisiblePaneSync:
@@ -346,7 +345,6 @@ enum RuntimeLaunchBootstrap {
         defaultCWD: defaultTerminalCWD,
         adapterFactory: terminalRuntimeAdapterFactory,
         sshRemoteCapabilityRuntimeFactory: sshRemoteCapabilityRuntimeFactory,
-        metadataScheduler: terminalMetadataScheduler,
         metadataProjectionInvalidationObserver:
           terminalMetadataProjectionInvalidationObserver,
         metadataVisiblePaneSync: terminalMetadataVisiblePaneSync

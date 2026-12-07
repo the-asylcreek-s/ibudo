@@ -73,7 +73,6 @@ struct RuntimeLaunchInputs {
     let adapterFactory: TerminalRuntimeAdapterFactory?
     let sshRemoteCapabilityRuntimeFactory:
       @MainActor () -> (any SSHRemoteCapabilityRuntimeManaging)?
-    let metadataScheduler: TerminalMetadataScheduling
     let metadataProjectionInvalidationObserver: (@MainActor () -> Void)?
     let metadataVisiblePaneSync: (@MainActor (WorkspaceTabID, PaneContentRecord) -> Void)?
   }

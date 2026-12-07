@@ -49,8 +49,7 @@ final class ServerSessionPersistence {
     self.viewState = viewState
     self.readAfterReset = readAfterReset
     if let committedRows {
-      observedSharedRows = try? SessionViewStateRows.sharedContent(
-        committedRows, stripsProgramMetadata: usesServerTerminalMetadata)
+      observedSharedRows = try? SessionViewStateRows.sharedContent(committedRows)
     }
     updateFileSearchMembership(committedRows)
   }
@@ -66,8 +65,6 @@ final class ServerSessionPersistence {
   }
 
   private(set) var terminalMetadata: [String: ServerSessionService.TerminalMetadata] = [:]
-
-  var usesServerTerminalMetadata: Bool { service.supportsLiveLayout }
 
   func recordTerminalMetadata(_ metadata: [String: ServerSessionService.TerminalMetadata]) {
     terminalMetadata = metadata
@@ -91,13 +88,12 @@ final class ServerSessionPersistence {
     install: @escaping @MainActor (SessionRowSnapshot) throws -> Void,
     reload: (@MainActor (Error) -> Void)?
   ) {
-    guard service.supportsLiveLayout, let streamBinding, let lineage = loaded.value.lineage,
+    guard let streamBinding, let lineage = loaded.value.lineage,
       canObserveLayout, observation == nil
     else { return }
     terminalMetadata = loaded.value.terminalMetadata ?? [:]
     applyMetadata(terminalMetadata)
-    observedSharedRows = try? SessionViewStateRows.sharedContent(
-      loaded.value.snapshot.storageRows, stripsProgramMetadata: usesServerTerminalMetadata)
+    observedSharedRows = try? SessionViewStateRows.sharedContent(loaded.value.snapshot.storageRows)
     updateFileSearchMembership(loaded.value.snapshot.storageRows)
     restartObservation = { [weak self, weak coordinator] fresh in
       guard let self, let coordinator, isCurrent() else { return }
@@ -164,8 +160,7 @@ final class ServerSessionPersistence {
     case .applied: break
     }
     let nextRows = next.snapshot
-    let shared = try? SessionViewStateRows.sharedContent(
-      nextRows, stripsProgramMetadata: usesServerTerminalMetadata)
+    let shared = try? SessionViewStateRows.sharedContent(nextRows)
     if let shared, shared == observedSharedRows {
       applier.mirror = next
       revision = batch.sessionRevision
@@ -320,8 +315,7 @@ final class ServerSessionPersistence {
   private func installLayout(
     rows: SessionRowSnapshot, revision: String, perform install: (SessionRowSnapshot) throws -> Void
   ) throws {
-    let shared = try SessionViewStateRows.sharedContent(
-      rows, stripsProgramMetadata: usesServerTerminalMetadata)
+    let shared = try SessionViewStateRows.sharedContent(rows)
     let stripped = try SessionViewStateRows.stripped(rows)
     try install(stripped)
     observedSharedRows = shared

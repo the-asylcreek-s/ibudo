@@ -8,7 +8,8 @@ struct ServerSessionServiceTests {
   @Test
   func readRequiresACompletePage() async throws {
     let result = Data("""
-      {"sessionRevision":"current","resetTerminals":["local"],"snapshot":{
+      {"sessionRevision":"current","resetTerminals":["local"],
+      "lineage":{"databaseGeneration":"gen","resetCounter":0},"snapshot":{
       "windows":[],"workspaces":[],"workspaceTabs":[],"paneTabs":[],"layoutSnapshots":[]}}
       """.utf8)
     for shortPage in [false, true] {

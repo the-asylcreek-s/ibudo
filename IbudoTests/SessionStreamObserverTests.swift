@@ -165,8 +165,7 @@ final class StreamHarness {
       client = try client.pinLocalOwner(
         ServerHandshake(info: info, cursor: .init(identity: transport.identity, revision: 1)))
     }
-    let service = ServerSessionService(
-      client: client, identity: transport.identity, supportsLiveLayout: true)
+    let service = ServerSessionService(client: client, identity: transport.identity)
     let viewState = SessionViewStateStore(root: root, serverID: transport.identity.serverID)
     let loaded = try await service.read()
     let plan = try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
