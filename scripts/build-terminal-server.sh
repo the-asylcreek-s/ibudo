@@ -38,7 +38,9 @@ server_fingerprint() {
   { (cd "$ROOT/RemoteHelpers/ibudo-remote" && find . -type f \( -name '*.go' ! -name '*_test.go' -o -name '*.sh' -o -name go.mod -o -name go.sum \) | LC_ALL=C sort | xargs shasum -a 256)
     vt_fingerprint
     cd "$SERVER"
-    find . -maxdepth 1 \( -name '*.go' ! -name '*_test.go' -o -name go.mod -o -name go.sum -o -name Info.plist \) | LC_ALL=C sort |
+    # Every package in the module. testdata and dot-directories are not built; '.?*' leaves '.' itself.
+    find . \( -name testdata -o -name '.?*' \) -prune -o -type f \
+      \( -name '*.go' ! -name '*_test.go' -o -name go.mod -o -name go.sum -o -name Info.plist \) -print | LC_ALL=C sort |
       while read -r file; do printf '%s\n' "$file"; cat "$file"; done
   } | shasum -a 256 | cut -d' ' -f1
 }
