@@ -6,39 +6,15 @@ public enum TerminalMetadataCWDDecision: Equatable, Sendable {
   case ignored(reason: String)
 }
 
-public struct TerminalTitlePolicyContext: Equatable, Sendable {
-  public var requestedCWD: String?
-  public var reportedCWD: String?
-  public var currentProgramTitle: String?
-
-  public init(
-    requestedCWD: String?,
-    reportedCWD: String?,
-    currentProgramTitle: String?
-  ) {
-    self.requestedCWD = requestedCWD
-    self.reportedCWD = reportedCWD
-    self.currentProgramTitle = currentProgramTitle
-  }
-}
-
-public enum TerminalMetadataTitleDecision: Equatable, Sendable {
-  case accepted(String)
-  case ignored(reason: String)
-}
-
 public struct TerminalMetadataPolicy {
   private let fileManager: FileManager
-  private let homeDirectory: String
   private let redaction: SensitiveDataRedaction
 
   public init(
     fileManager: FileManager = .default,
-    homeDirectory: String = NSHomeDirectory(),
     redaction: SensitiveDataRedaction = SensitiveDataRedaction()
   ) {
     self.fileManager = fileManager
-    self.homeDirectory = homeDirectory
     self.redaction = redaction
   }
 
@@ -65,26 +41,6 @@ public struct TerminalMetadataPolicy {
     return .accepted(trimmed)
   }
 
-  public func acceptTitle(
-    _ rawValue: String,
-    context: TerminalTitlePolicyContext
-  ) -> TerminalMetadataTitleDecision {
-    let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else {
-      return .ignored(reason: "empty")
-    }
-    guard !pathLikeTitles(context: context).contains(trimmed) else {
-      return .ignored(reason: "path")
-    }
-
-    let candidate = String(trimmed.prefix(TerminalTitleMetadata.maxTitleCharacters))
-    guard candidate != context.currentProgramTitle else {
-      return .ignored(reason: "unchanged")
-    }
-
-    return .accepted(candidate)
-  }
-
   public func normalizeProgress(
     state: TerminalMetadataProgressState,
     percent: Int?,
@@ -107,23 +63,5 @@ public struct TerminalMetadataPolicy {
 
   private func isRemotePath(_ value: String) -> Bool {
     value.contains("://") || value.hasPrefix("ssh:")
-  }
-
-  private func pathLikeTitles(context: TerminalTitlePolicyContext) -> Set<String> {
-    Set([context.requestedCWD, context.reportedCWD].compactMap { $0 }.flatMap { path in
-      [path, homeRelative(path)]
-    })
-  }
-
-  private func homeRelative(_ path: String) -> String {
-    guard path == homeDirectory || path.hasPrefix(homeDirectory + "/") else {
-      return path
-    }
-
-    if path == homeDirectory {
-      return "~"
-    }
-
-    return "~/" + path.dropFirst(homeDirectory.count + 1)
   }
 }

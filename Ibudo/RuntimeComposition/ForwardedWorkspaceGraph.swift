@@ -151,7 +151,6 @@ final class ForwardedWorkspaceGraph {
   private(set) lazy var terminalMetadata = TerminalMetadataCoordinator(
     workspaceTabStore: workspaceStore.selectedTabStore,
     terminalRuntimeRegistry: terminalRuntimeRegistry,
-    policy: TerminalMetadataPolicy(homeDirectory: handshake.info.home),
     paneOwnerProvider: { [workspaceStore] in
       workspaceStore.workspace(containingPaneContentID: $0)
     },
@@ -161,8 +160,8 @@ final class ForwardedWorkspaceGraph {
       sessionPersistenceCoordinator.markViewStateDirty()
     },
     onProjectionInvalidated: { [weak self] in self?.refreshProjection() },
-    onTerminalWorkingDirectoryReported: { [weak self] _, _, didMutateStore in
-      guard let self, didMutateStore else { return }
+    onTerminalWorkingDirectoryReported: { [weak self] _, _ in
+      guard let self else { return }
       git?.scheduleReconcile()
       files.reconcile()
     },
@@ -614,7 +613,6 @@ final class ForwardedWorkspaceGraph {
     files.invalidate()
     sessionWriter.suspendForwardedObservation()
     terminalRuntimeRegistry.bindProcessExitHandler(nil)
-    terminalRuntimeRegistry.bindMetadataHandler(nil)
     terminalRuntimeRegistry.bindObservedFocusHandler(nil)
     terminalRuntimeRegistry.bindOpenPathHandler(nil)
     terminalRuntimeRegistry.bindOpenURLRewriteHandler(nil)
