@@ -8,6 +8,23 @@ import XCTest
 
 @MainActor
 final class GitPanelRepositoryPickerHostedTests: XCTestCase {
+  // SwiftUI builds its accessibility nodes only once something asks for enhanced UI, as
+  // assistive clients and window managers do. Ask in-process so no running app is required.
+  private static let enhancedUserInterface = NSAccessibility.Attribute(
+    rawValue: "AXEnhancedUserInterface")
+  private var previousEnhancedUserInterface: Any?
+
+  override func setUp() async throws {
+    previousEnhancedUserInterface = NSApplication.shared.accessibilityAttributeValue(
+      Self.enhancedUserInterface)
+    NSApp.accessibilitySetValue(true, forAttribute: Self.enhancedUserInterface)
+  }
+
+  override func tearDown() async throws {
+    NSApp.accessibilitySetValue(
+      previousEnhancedUserInterface ?? false, forAttribute: Self.enhancedUserInterface)
+  }
+
   func testEmptyRepositoryPanelHasNoBottomRepositoryControls() async throws {
     let host = NSHostingView(rootView: GitPanelView(
       model: GitPanelModel(state: .unavailable(.init(reason: .notARepository))),

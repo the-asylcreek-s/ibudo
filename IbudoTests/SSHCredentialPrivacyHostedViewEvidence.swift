@@ -15,6 +15,16 @@ struct SSHCredentialPrivacyHostedViewEvidence {
         save: { _ in },
         cancel: {}))
     host.frame = NSRect(x: 0, y: 0, width: 720, height: 760)
+    // SwiftUI builds its accessibility nodes only once something asks for enhanced UI, as
+    // assistive clients and window managers do. Ask in-process so the capture never depends
+    // on which of those happen to be running.
+    let enhancedUserInterface = NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
+    let previousEnhancedUserInterface = NSApp.accessibilityAttributeValue(enhancedUserInterface)
+    NSApp.accessibilitySetValue(true, forAttribute: enhancedUserInterface)
+    defer {
+      NSApp.accessibilitySetValue(
+        previousEnhancedUserInterface ?? false, forAttribute: enhancedUserInterface)
+    }
     host.layoutSubtreeIfNeeded()
 
     let accessibilityText = accessibilityText(in: host)
@@ -53,17 +63,18 @@ struct SSHCredentialPrivacyHostedViewEvidence {
         + children.flatMap { accessibilityText(in: $0, depth: depth + 1) }
         + view.subviews.flatMap { accessibilityText(in: $0, depth: depth + 1) }
     }
-    guard let element = element as? NSAccessibilityElement else { return [] }
-    let own = [
-      element.accessibilityLabel(),
-      element.accessibilityHelp(),
-      element.accessibilityIdentifier(),
-      element.accessibilityValue() as? String,
+    // SwiftUI nodes conform to the protocol without subclassing NSAccessibilityElement.
+    guard element is NSAccessibilityElementProtocol else { return [] }
+    let node = element as AnyObject
+    let value: Any? = node.accessibilityValue?()
+    let own: [String] = [
+      node.accessibilityLabel?(),
+      node.accessibilityHelp?(),
+      node.accessibilityIdentifier?(),
+      value as? String,
     ].compactMap { $0 }
-    return own
-      + (element.accessibilityChildren() ?? []).flatMap {
-        accessibilityText(in: $0, depth: depth + 1)
-      }
+    let children: [Any] = node.accessibilityChildren?() ?? []
+    return own + children.flatMap { accessibilityText(in: $0, depth: depth + 1) }
   }
 
   @MainActor
