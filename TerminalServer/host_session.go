@@ -190,7 +190,8 @@ func (s *server) retireRemovedSSHBindingsLocked(panes []sessionPaneTab) []manage
 }
 
 // releaseRemovedTerminals closes the SSH connections and terminates the shells
-// of panes a committed write removed. Call it after the commit, without owner.mu.
+// of panes a committed write removed. Call it after the commit, without
+// sessionMu or owner.mu.
 func (h *hostServices) releaseRemovedTerminals(removedSSH []managedTerminalReference, closed []*terminal) {
 	for _, ref := range removedSSH {
 		h.owner.applySSHConnectionMethod("ssh.close", ref, runSSHHelper)
@@ -226,8 +227,13 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 		return 0, "unsupported_method"
 	}
 
+	var released []managedTerminalReference
 	h.sessionMu.Lock()
-	defer h.sessionMu.Unlock()
+	defer func() {
+		h.sessionMu.Unlock()
+		// Closing a removed SSH pane can wait seconds on a remote cleanup.
+		h.releaseRemovedTerminals(released, nil)
+	}()
 	if err := h.reconcilePendingSSHLedger(ctx); err != nil {
 		if code := storageFailureCode(err); code != "" {
 			return 0, code
@@ -316,7 +322,7 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 	switch {
 	case err == nil:
 		if reset != nil {
-			h.releaseRemovedTerminals(removedSSH, nil)
+			released = removedSSH
 			h.sessionResets++
 			h.pruneComposerTabs(nil)
 			_, revision = h.recordSessionWrite(staged.revision, sessionSnapshot{}, staged.deletes, nil, true)

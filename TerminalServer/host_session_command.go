@@ -207,12 +207,16 @@ func (h *hostServices) runDecodedSessionCommand(ctx context.Context, request *se
 		}
 	}
 
+	release := func() {}
 	h.sessionMu.Lock()
-	defer h.sessionMu.Unlock()
+	defer func() {
+		h.sessionMu.Unlock()
+		release()
+	}()
 	if receipt, code, known := h.sessionReceipts.answer(request.CommandID, fingerprint); known {
 		return receipt, h.currentRevision(), code
 	}
-	effect, sequence, hostCursor, err := h.commitSession(ctx, command.readsTerminals,
+	effect, sequence, hostCursor, release, err := h.commitSession(ctx, command.readsTerminals,
 		func(tx *sql.Tx, now time.Time) (*sessionEffect, error) {
 			return command.run(ctx, h, tx, runArguments, now)
 		})
@@ -230,11 +234,13 @@ func (h *hostServices) runDecodedSessionCommand(ctx context.Context, request *se
 // commitSession runs one write in one transaction and records its batch. It
 // returns the batch's sequence (the current counter when nothing changed) and
 // the host cursor after it. Requires sessionMu. readsTerminals as for
-// sessionCommand.
+// sessionCommand. The caller runs release after unlocking sessionMu: closing a
+// removed SSH pane can wait seconds on a remote cleanup. It is never nil.
 func (h *hostServices) commitSession(ctx context.Context, readsTerminals bool,
-	run func(tx *sql.Tx, now time.Time) (*sessionEffect, error)) (effect *sessionEffect, sequence, hostCursor uint64, err error) {
+	run func(tx *sql.Tx, now time.Time) (*sessionEffect, error)) (effect *sessionEffect, sequence, hostCursor uint64, release func(), err error) {
+	release = func() {}
 	if err = h.reconcilePendingSSHLedger(ctx); err != nil {
-		return nil, 0, h.currentRevision(), err
+		return nil, 0, h.currentRevision(), release, err
 	}
 	var token string
 	var remainingTabs []sessionWorkspaceTab
@@ -282,13 +288,13 @@ func (h *hostServices) commitSession(ctx context.Context, readsTerminals bool,
 		return nil
 	})
 	if err != nil {
-		return nil, 0, h.currentRevision(), err
+		return nil, 0, h.currentRevision(), release, err
 	}
 	if effect.writesNothing() {
-		return effect, h.sessionCounter, h.currentRevision(), nil
+		return effect, h.sessionCounter, h.currentRevision(), release, nil
 	}
-	if readsTerminals && h.owner != nil {
-		h.releaseRemovedTerminals(removedSSH, closed)
+	if len(removedSSH)+len(closed) > 0 {
+		release = func() { h.releaseRemovedTerminals(removedSSH, closed) }
 	}
 	if effect.afterCommit != nil {
 		effect.afterCommit()
@@ -297,7 +303,7 @@ func (h *hostServices) commitSession(ctx context.Context, readsTerminals bool,
 		h.pruneComposerTabs(remainingTabs)
 	}
 	batch, hostCursor := h.recordSessionBatch(token, effect.upserts, effect.deletes, effect.reveal)
-	return effect, batch.Sequence, hostCursor, nil
+	return effect, batch.Sequence, hostCursor, release, nil
 }
 
 // writeSession is a write the server starts itself. It takes sessionMu and has
@@ -306,8 +312,9 @@ func (h *hostServices) commitSession(ctx context.Context, readsTerminals bool,
 func (h *hostServices) writeSession(ctx context.Context, readsTerminals bool,
 	run func(tx *sql.Tx, now time.Time) (*sessionEffect, error)) (*sessionEffect, string) {
 	h.sessionMu.Lock()
-	defer h.sessionMu.Unlock()
-	effect, _, _, err := h.commitSession(ctx, readsTerminals, run)
+	effect, _, _, release, err := h.commitSession(ctx, readsTerminals, run)
+	h.sessionMu.Unlock()
+	release()
 	if err != nil {
 		return nil, sessionCommandFailureCode(err)
 	}

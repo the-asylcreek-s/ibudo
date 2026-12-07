@@ -116,6 +116,7 @@ func (h *hostServices) wakeSSHRows() {
 // runSSHRowWriter is the one goroutine that writes connection state to rows.
 func (h *hostServices) runSSHRowWriter(ctx context.Context) {
 	var retry <-chan time.Time
+	var logged string
 	for {
 		select {
 		case <-ctx.Done():
@@ -124,10 +125,15 @@ func (h *hostServices) runSSHRowWriter(ctx context.Context) {
 		case <-retry:
 		}
 		retry = nil
-		if code := h.writeSSHRows(ctx); code != "" && ctx.Err() == nil {
-			log.Printf("ssh row writer: %s", code)
+		code := h.writeSSHRows(ctx)
+		if code != "" && ctx.Err() == nil {
+			// A failure that persists is logged once, not once a second.
+			if code != logged {
+				log.Printf("ssh row writer: %s", code)
+			}
 			retry = time.After(time.Second)
 		}
+		logged = code
 	}
 }
 
@@ -257,7 +263,7 @@ func (h *hostServices) writeSSHRows(ctx context.Context) string {
 		return ""
 	}
 	var written []sshRowCopy
-	_, _, _, err := h.commitSession(ctx, false, func(tx *sql.Tx, now time.Time) (*sessionEffect, error) {
+	_, _, _, _, err := h.commitSession(ctx, false, func(tx *sql.Tx, now time.Time) (*sessionEffect, error) {
 		var upserts []sessionPaneTab
 		for _, row := range dirty {
 			pane, err := readSessionPane(ctx, tx, row.paneID)

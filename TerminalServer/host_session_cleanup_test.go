@@ -240,6 +240,54 @@ func TestSSHCommittedRemovalFencesPendingLaunchDuringCleanup(t *testing.T) {
 	}
 }
 
+func TestSlowSSHTeardownDoesNotHoldTheSessionLock(t *testing.T) {
+	s := sessionCleanupFixture(t)
+	active := testSSHConnectionSnapshot()
+	active.PaneID, active.State = "ssh-pane", sshConnected
+	// The close waits here, as it does on a remote cleanup of pasted files.
+	cleanup := make(chan struct{})
+	s.sshConnections = map[string]*sshConnection{
+		active.Resource.ConnectionID: {snapshot: active, pasteCleanupDone: cleanup},
+	}
+	closed := make(chan string, 1)
+	go func() {
+		_, code := runCommand(s.host, "close-ssh-tab", "tab.close", closeTabArguments("t2", true))
+		closed <- code
+	}()
+	defer func() {
+		close(cleanup)
+		if code := <-closed; code != "" {
+			t.Error(code)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	for {
+		var count int
+		err := s.host.storage.withDatabase(ctx, func(db *sql.DB) error {
+			return db.QueryRowContext(ctx, "SELECT COUNT(*) FROM session_pane_tabs WHERE id = 'ssh-pane'").Scan(&count)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if count == 0 {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	free := make(chan struct{})
+	go func() {
+		s.host.sessionMu.Lock()
+		s.host.sessionMu.Unlock()
+		close(free)
+	}()
+	select {
+	case <-free:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the session lock was held across the SSH teardown")
+	}
+}
+
 func TestCommittedOrdinaryRemovalClearsExitTombstone(t *testing.T) {
 	// Start with a process ledger from before session services were attached.
 	s := testServer(t)
