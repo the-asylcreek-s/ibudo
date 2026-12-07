@@ -1,4 +1,4 @@
-package main
+package layout
 
 import (
 	"errors"
@@ -8,54 +8,54 @@ import (
 	"time"
 )
 
-// Operations on layoutState. The caller mints every id and passes now, and validates the result.
+// Operations on State. The caller mints every id and passes now, and validates the result.
 // Each operation works on a copy and commits it only on success, so an error leaves the state
 // unchanged. updatedAt is stamped only on slots an operation changes.
 
-// layoutEnd as an index means "append".
-const layoutEnd = math.MaxInt
+// End as an index means "append".
+const End = math.MaxInt
 
 var (
-	errLayoutSlotNotFound       = errors.New("layout slot not found")
+	ErrSlotNotFound             = errors.New("layout slot not found")
 	errLayoutPaneNotFound       = errors.New("layout pane not found")
 	errLayoutPaneExists         = errors.New("layout pane already exists")
 	errLayoutSlotExists         = errors.New("layout slot already exists")
 	errLayoutBranchExists       = errors.New("layout branch already exists")
-	errLayoutBranchNotFound     = errors.New("layout branch not found")
+	ErrBranchNotFound           = errors.New("layout branch not found")
 	errLayoutLastPane           = errors.New("layout would lose its last pane")
 	errLayoutEmptiesSplitTarget = errors.New("layout split would empty its target slot")
 	errLayoutRatioNotFinite     = errors.New("layout ratio is not finite")
 )
 
-// layoutSplit names a split. TargetSlotID is divided; NewSlotID holds the pane and sits second
+// Split names a split. TargetSlotID is divided; NewSlotID holds the pane and sits second
 // unless NewFirst. Axis "horizontal" puts the slots side by side, "vertical" stacks them.
-type layoutSplit struct {
+type Split struct {
 	TargetSlotID, NewSlotID, BranchID, PaneID, Axis string
 	NewFirst                                        bool
 }
 
-func layoutTimestamp(now time.Time) string {
+func Timestamp(now time.Time) string {
 	return now.UTC().Truncate(time.Second).Format("2006-01-02T15:04:05Z")
 }
 
-func (s *layoutState) appendPane(slotID, paneID string, now time.Time) error {
-	return s.transact(func(next *layoutState) error {
-		slot := next.slot(slotID)
+func (s *State) AppendPane(slotID, paneID string, now time.Time) error {
+	return s.transact(func(next *State) error {
+		slot := next.Slot(slotID)
 		if slot == nil {
-			return errLayoutSlotNotFound
+			return ErrSlotNotFound
 		}
-		if next.slotHolding(paneID) != nil {
+		if next.SlotHolding(paneID) != nil {
 			return errLayoutPaneExists
 		}
 		slot.ContentIDs = append(slot.ContentIDs, paneID)
-		slot.UpdatedAt = layoutTimestamp(now)
+		slot.UpdatedAt = Timestamp(now)
 		return nil
 	})
 }
 
-func (s *layoutState) removePane(paneID string, now time.Time) error {
-	return s.transact(func(next *layoutState) error {
-		slot := next.slotHolding(paneID)
+func (s *State) RemovePane(paneID string, now time.Time) error {
+	return s.transact(func(next *State) error {
+		slot := next.SlotHolding(paneID)
 		if slot == nil {
 			return errLayoutPaneNotFound
 		}
@@ -69,61 +69,61 @@ func (s *layoutState) removePane(paneID string, now time.Time) error {
 
 // replacePane swaps a pane's id for a new one in place: the slot, its index in
 // the slot and a selection on the pane are kept.
-func (s *layoutState) replacePane(oldID, newID string, now time.Time) error {
-	return s.transact(func(next *layoutState) error {
-		slot := next.slotHolding(oldID)
+func (s *State) ReplacePane(oldID, newID string, now time.Time) error {
+	return s.transact(func(next *State) error {
+		slot := next.SlotHolding(oldID)
 		if slot == nil {
 			return errLayoutPaneNotFound
 		}
-		if next.slotHolding(newID) != nil {
+		if next.SlotHolding(newID) != nil {
 			return errLayoutPaneExists
 		}
 		slot.ContentIDs[slices.Index(slot.ContentIDs, oldID)] = newID
 		if slot.SelectedContentID != nil && *slot.SelectedContentID == oldID {
 			slot.SelectedContentID = &newID
 		}
-		slot.UpdatedAt = layoutTimestamp(now)
+		slot.UpdatedAt = Timestamp(now)
 		return nil
 	})
 }
 
-// movePane moves a pane to targetSlotID at index (clamped to the slot's length; layoutEnd
+// movePane moves a pane to targetSlotID at index (clamped to the slot's length; End
 // appends). Within one slot it is a reorder.
-func (s *layoutState) movePane(paneID, targetSlotID string, index int, now time.Time) error {
-	return s.transact(func(next *layoutState) error {
-		source := next.slotHolding(paneID)
+func (s *State) MovePane(paneID, targetSlotID string, index int, now time.Time) error {
+	return s.transact(func(next *State) error {
+		source := next.SlotHolding(paneID)
 		if source == nil {
 			return errLayoutPaneNotFound
 		}
-		target := next.slot(targetSlotID)
+		target := next.Slot(targetSlotID)
 		if target == nil {
-			return errLayoutSlotNotFound
+			return ErrSlotNotFound
 		}
 		if source == target {
 			_, err := next.reorder(paneID, index, now)
 			return err
 		}
 		next.takePane(source, paneID, now) // may remove the source record and move the others
-		target = next.slot(targetSlotID)
+		target = next.Slot(targetSlotID)
 		at := max(0, min(index, len(target.ContentIDs)))
 		target.ContentIDs = slices.Insert(target.ContentIDs, at, paneID)
-		target.UpdatedAt = layoutTimestamp(now)
+		target.UpdatedAt = Timestamp(now)
 		return nil
 	})
 }
 
 // reorderPane moves a pane within its slot to a drop position (clamped to the slot's length),
 // as Swift's PaneSlotRecord.reorderContent does. Dropping next to itself changes nothing.
-func (s *layoutState) reorderPane(paneID string, index int, now time.Time) (changed bool, err error) {
-	err = s.transact(func(next *layoutState) (err error) {
+func (s *State) ReorderPane(paneID string, index int, now time.Time) (changed bool, err error) {
+	err = s.transact(func(next *State) (err error) {
 		changed, err = next.reorder(paneID, index, now)
 		return err
 	})
 	return changed, err
 }
 
-func (s *layoutState) reorder(paneID string, index int, now time.Time) (bool, error) {
-	slot := s.slotHolding(paneID)
+func (s *State) reorder(paneID string, index int, now time.Time) (bool, error) {
+	slot := s.SlotHolding(paneID)
 	if slot == nil {
 		return false, errLayoutPaneNotFound
 	}
@@ -137,14 +137,14 @@ func (s *layoutState) reorder(paneID string, index int, now time.Time) (bool, er
 		idx--
 	}
 	slot.ContentIDs = slices.Insert(slot.ContentIDs, idx, paneID)
-	slot.UpdatedAt = layoutTimestamp(now)
+	slot.UpdatedAt = Timestamp(now)
 	return true, nil
 }
 
 // splitSlot divides a slot and gives the new slot one new pane.
-func (s *layoutState) splitSlot(sp layoutSplit, now time.Time) error {
-	return s.transact(func(next *layoutState) error {
-		if next.slotHolding(sp.PaneID) != nil {
+func (s *State) SplitSlot(sp Split, now time.Time) error {
+	return s.transact(func(next *State) error {
+		if next.SlotHolding(sp.PaneID) != nil {
 			return errLayoutPaneExists
 		}
 		return next.split(sp, now)
@@ -153,64 +153,64 @@ func (s *layoutState) splitSlot(sp layoutSplit, now time.Time) error {
 
 // splitSlotWithPane divides a slot and moves an existing pane into the new slot. A source slot
 // the move empties is removed.
-func (s *layoutState) splitSlotWithPane(sp layoutSplit, now time.Time) error {
-	return s.transact(func(next *layoutState) error {
-		source := next.slotHolding(sp.PaneID)
+func (s *State) SplitSlotWithPane(sp Split, now time.Time) error {
+	return s.transact(func(next *State) error {
+		source := next.SlotHolding(sp.PaneID)
 		if source == nil {
 			return errLayoutPaneNotFound
 		}
 		if source.ID == sp.TargetSlotID && len(source.ContentIDs) == 1 {
 			return errLayoutEmptiesSplitTarget
 		}
-		if next.slot(sp.TargetSlotID) == nil {
-			return errLayoutSlotNotFound
+		if next.Slot(sp.TargetSlotID) == nil {
+			return ErrSlotNotFound
 		}
 		next.takePane(source, sp.PaneID, now)
 		return next.split(sp, now)
 	})
 }
 
-func (s *layoutState) split(sp layoutSplit, now time.Time) error {
-	if sp.Axis != layoutAxisHorizontal && sp.Axis != layoutAxisVertical {
+func (s *State) split(sp Split, now time.Time) error {
+	if sp.Axis != AxisHorizontal && sp.Axis != AxisVertical {
 		return fmt.Errorf("layout axis %q is not horizontal or vertical", sp.Axis)
 	}
-	if s.slot(sp.TargetSlotID) == nil {
-		return errLayoutSlotNotFound
+	if s.Slot(sp.TargetSlotID) == nil {
+		return ErrSlotNotFound
 	}
-	if s.slot(sp.NewSlotID) != nil {
+	if s.Slot(sp.NewSlotID) != nil {
 		return errLayoutSlotExists
 	}
 	if s.Root.branch(sp.BranchID) != nil {
 		return errLayoutBranchExists
 	}
-	existing := layoutNode{Kind: layoutKindLeaf, SlotID: sp.TargetSlotID}
-	added := layoutNode{Kind: layoutKindLeaf, SlotID: sp.NewSlotID}
+	existing := Node{Kind: KindLeaf, SlotID: sp.TargetSlotID}
+	added := Node{Kind: KindLeaf, SlotID: sp.NewSlotID}
 	first, second := existing, added
 	if sp.NewFirst {
 		first, second = added, existing
 	}
-	replacement := layoutNode{Kind: layoutKindSplit, Branch: &layoutBranch{
+	replacement := Node{Kind: KindSplit, Branch: &Branch{
 		Axis: sp.Axis, First: first, ID: sp.BranchID, Ratio: 0.5, Second: second,
 	}}
 	if !s.Root.replaceLeaf(sp.TargetSlotID, replacement) {
-		return errLayoutSlotNotFound
+		return ErrSlotNotFound
 	}
-	stamp := layoutTimestamp(now)
-	s.SlotRecords = append(s.SlotRecords, layoutSlot{
+	stamp := Timestamp(now)
+	s.SlotRecords = append(s.SlotRecords, Slot{
 		ContentIDs: []string{sp.PaneID}, CreatedAt: stamp, ID: sp.NewSlotID, UpdatedAt: stamp,
 	})
 	return nil
 }
 
 // setRatio sets a branch's ratio.
-func (s *layoutState) setRatio(branchID string, ratio float64) error {
+func (s *State) SetRatio(branchID string, ratio float64) error {
 	if math.IsNaN(ratio) || math.IsInf(ratio, 0) {
 		return errLayoutRatioNotFinite
 	}
-	return s.transact(func(next *layoutState) error {
+	return s.transact(func(next *State) error {
 		branch := next.Root.branch(branchID)
 		if branch == nil {
-			return errLayoutBranchNotFound
+			return ErrBranchNotFound
 		}
 		branch.Ratio = ratio
 		return nil
@@ -218,7 +218,7 @@ func (s *layoutState) setRatio(branchID string, ratio float64) error {
 }
 
 // transact runs fn on a copy and commits it only when fn succeeds.
-func (s *layoutState) transact(fn func(next *layoutState) error) error {
+func (s *State) transact(fn func(next *State) error) error {
 	next := s.clone()
 	if err := fn(&next); err != nil {
 		return err
@@ -227,10 +227,10 @@ func (s *layoutState) transact(fn func(next *layoutState) error) error {
 	return nil
 }
 
-func (s *layoutState) clone() layoutState {
+func (s *State) clone() State {
 	c := *s
 	c.Root = s.Root.clone()
-	c.SlotRecords = make([]layoutSlot, len(s.SlotRecords))
+	c.SlotRecords = make([]Slot, len(s.SlotRecords))
 	for i, slot := range s.SlotRecords {
 		slot.ContentIDs = slices.Clone(slot.ContentIDs)
 		c.SlotRecords[i] = slot
@@ -238,7 +238,7 @@ func (s *layoutState) clone() layoutState {
 	return c
 }
 
-func (n layoutNode) clone() layoutNode {
+func (n Node) clone() Node {
 	if n.Branch != nil {
 		b := *n.Branch
 		b.First, b.Second = b.First.clone(), b.Second.clone()
@@ -247,7 +247,7 @@ func (n layoutNode) clone() layoutNode {
 	return n
 }
 
-func (s *layoutState) slot(id string) *layoutSlot {
+func (s *State) Slot(id string) *Slot {
 	for i := range s.SlotRecords {
 		if s.SlotRecords[i].ID == id {
 			return &s.SlotRecords[i]
@@ -256,7 +256,7 @@ func (s *layoutState) slot(id string) *layoutSlot {
 	return nil
 }
 
-func (s *layoutState) slotHolding(paneID string) *layoutSlot {
+func (s *State) SlotHolding(paneID string) *Slot {
 	for i := range s.SlotRecords {
 		if slices.Contains(s.SlotRecords[i].ContentIDs, paneID) {
 			return &s.SlotRecords[i]
@@ -267,18 +267,18 @@ func (s *layoutState) slotHolding(paneID string) *layoutSlot {
 
 // takePane removes a pane from its slot. A slot left empty is removed and its sibling takes the
 // parent split's place. A selection that would dangle is cleared.
-func (s *layoutState) takePane(slot *layoutSlot, paneID string, now time.Time) {
+func (s *State) takePane(slot *Slot, paneID string, now time.Time) {
 	at := slices.Index(slot.ContentIDs, paneID)
 	slot.ContentIDs = slices.Delete(slot.ContentIDs, at, at+1)
 	if slot.SelectedContentID != nil && *slot.SelectedContentID == paneID {
 		slot.SelectedContentID = nil
 	}
 	if len(slot.ContentIDs) > 0 {
-		slot.UpdatedAt = layoutTimestamp(now)
+		slot.UpdatedAt = Timestamp(now)
 		return
 	}
 	slotID := slot.ID
-	s.SlotRecords = slices.DeleteFunc(s.SlotRecords, func(r layoutSlot) bool { return r.ID == slotID })
+	s.SlotRecords = slices.DeleteFunc(s.SlotRecords, func(r Slot) bool { return r.ID == slotID })
 	s.Root.removeLeaf(slotID)
 	if s.SelectedSlotID != nil && *s.SelectedSlotID == slotID {
 		s.SelectedSlotID = nil
@@ -287,7 +287,7 @@ func (s *layoutState) takePane(slot *layoutSlot, paneID string, now time.Time) {
 
 // removeLeaf drops a leaf; its sibling replaces the parent split, so the parent's id and ratio
 // vanish. The caller guarantees the leaf is not the whole tree.
-func (n *layoutNode) removeLeaf(slotID string) bool {
+func (n *Node) removeLeaf(slotID string) bool {
 	if n.Branch == nil {
 		return false
 	}
@@ -303,7 +303,7 @@ func (n *layoutNode) removeLeaf(slotID string) bool {
 	return b.First.removeLeaf(slotID) || b.Second.removeLeaf(slotID)
 }
 
-func (n *layoutNode) replaceLeaf(slotID string, with layoutNode) bool {
+func (n *Node) replaceLeaf(slotID string, with Node) bool {
 	if n.isLeaf(slotID) {
 		*n = with
 		return true
@@ -314,11 +314,11 @@ func (n *layoutNode) replaceLeaf(slotID string, with layoutNode) bool {
 	return n.Branch.First.replaceLeaf(slotID, with) || n.Branch.Second.replaceLeaf(slotID, with)
 }
 
-func (n layoutNode) isLeaf(slotID string) bool {
-	return n.Branch == nil && n.Kind == layoutKindLeaf && n.SlotID == slotID
+func (n Node) isLeaf(slotID string) bool {
+	return n.Branch == nil && n.Kind == KindLeaf && n.SlotID == slotID
 }
 
-func (n *layoutNode) branch(id string) *layoutBranch {
+func (n *Node) branch(id string) *Branch {
 	if n.Branch == nil {
 		return nil
 	}

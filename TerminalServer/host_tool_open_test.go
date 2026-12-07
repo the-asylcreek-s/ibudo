@@ -64,7 +64,7 @@ func TestToolOpenLocalCreatesOnePreviewAndOneBatch(t *testing.T) {
 	if path, root := previewLocationOf(t, h, "N1"); path != filepath.Join(f.root, "a.txt") || root != f.root {
 		t.Fatal(path, root)
 	}
-	if layout := storedLayout(t, h, "t1"); layout.slotHolding("N1") == nil || layout.slotHolding("N1").ID != "s1" {
+	if layout := storedLayout(t, h, "t1"); layout.SlotHolding("N1") == nil || layout.SlotHolding("N1").ID != "s1" {
 		t.Fatal("the preview is not in the source pane's slot")
 	}
 }

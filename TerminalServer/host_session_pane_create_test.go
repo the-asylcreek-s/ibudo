@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"ibudo-terminal-server/internal/layout"
 )
 
 const paneCreateLaunchIdentity = `{"kind":"profile","profileID":"9AE01BE0-9527-4A9C-A1B1-EA9895319DE3","profileRevision":1,` +
@@ -57,8 +59,8 @@ func pcPaneRow(id, tab string, position int, kind, payload string) sessionPaneTa
 	return sessionPaneTab{ID: id, WorkspaceTabID: tab, Position: &position, Kind: kind, sessionRow: sessionRow{Payload: payload, UpdatedAt: "t0"}}
 }
 
-func pcLayoutRow(tab string, root layoutNode, slots ...layoutSlot) sessionLayout {
-	payload, err := layoutPayload{LayoutState: layoutState{Root: root, SlotRecords: slots, Version: 1}, Version: 1, WorkspaceTabID: tab}.encode()
+func pcLayoutRow(tab string, root layout.Node, slots ...layout.Slot) sessionLayout {
+	payload, err := layout.Payload{LayoutState: layout.State{Root: root, SlotRecords: slots, Version: 1}, Version: 1, WorkspaceTabID: tab}.Encode()
 	if err != nil {
 		panic(err)
 	}
@@ -82,7 +84,7 @@ func paneCreateSnapshot() sessionSnapshot {
 		pcSSHRow("ssh2", "t3", 0),
 	}
 	snapshot.LayoutSnapshots = []sessionLayout{
-		pcLayoutRow("t1", layoutTestSplitNode("b0", layoutAxisHorizontal, 0.5, layoutTestLeaf("s1"), layoutTestLeaf("s2")),
+		pcLayoutRow("t1", layoutTestSplitNode("b0", layout.AxisHorizontal, 0.5, layoutTestLeaf("s1"), layoutTestLeaf("s2")),
 			layoutTestSlot("s1", "p1"), layoutTestSlot("s2", "p2", "p3")),
 		pcLayoutRow("t2", layoutTestLeaf("s1"), layoutTestSlot("s1", "ssh1", "t2term")),
 		pcLayoutRow("t3", layoutTestLeaf("s1"), layoutTestSlot("s1", "ssh2")),
@@ -131,11 +133,11 @@ func paneRowByID(t *testing.T, h *hostServices, id string) sessionPaneTab {
 	return sessionPaneTab{}
 }
 
-func storedLayout(t *testing.T, h *hostServices, tab string) layoutState {
+func storedLayout(t *testing.T, h *hostServices, tab string) layout.State {
 	t.Helper()
 	for _, row := range sessionRead(t, h).Snapshot.LayoutSnapshots {
 		if row.WorkspaceTabID == tab {
-			layout, err := decodeLayoutPayload(row.Payload)
+			layout, err := layout.DecodePayload(row.Payload)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -147,10 +149,12 @@ func storedLayout(t *testing.T, h *hostServices, tab string) layoutState {
 		}
 	}
 	t.Fatal("no layout", tab)
-	return layoutState{}
+	return layout.State{}
 }
 
-func maskedSlot(id string, panes ...string) layoutSlot { return layoutSlot{ContentIDs: panes, ID: id} }
+func maskedSlot(id string, panes ...string) layout.Slot {
+	return layout.Slot{ContentIDs: panes, ID: id}
+}
 
 func terminalPayload(id, tab, title, cwd string) string {
 	return fmt.Sprintf(`{"createdAt":"1970-01-01T00:00:00Z","generatedTitle":%q,"kind":"terminal","paneContentID":%q,`+
@@ -168,30 +172,30 @@ func previewPayload(id, tab, title, location string) string {
 func TestSessionPaneCreatePlacements(t *testing.T) {
 	for _, tc := range []struct {
 		name, source, placement string
-		root                    layoutNode
-		slots                   []layoutSlot
+		root                    layout.Node
+		slots                   []layout.Slot
 		slotID                  string
 		positions               map[string]int
 		upserted                []string
 	}{
 		{
 			name: "same slot", source: "p1", placement: "sameSlot", slotID: "s1",
-			root:      layoutTestSplitNode("b0", layoutAxisHorizontal, 0.5, layoutTestLeaf("s1"), layoutTestLeaf("s2")),
-			slots:     []layoutSlot{maskedSlot("s1", "p1", "N1"), maskedSlot("s2", "p2", "p3")},
+			root:      layoutTestSplitNode("b0", layout.AxisHorizontal, 0.5, layoutTestLeaf("s1"), layoutTestLeaf("s2")),
+			slots:     []layout.Slot{maskedSlot("s1", "p1", "N1"), maskedSlot("s2", "p2", "p3")},
 			positions: map[string]int{"p1": 0, "N1": 1, "p2": 2, "p3": 3}, upserted: []string{"N1", "p2", "p3"},
 		},
 		{
 			name: "split right", source: "p1", placement: "splitRight", slotID: "S1",
-			root: layoutTestSplitNode("b0", layoutAxisHorizontal, 0.5,
-				layoutTestSplitNode("B1", layoutAxisHorizontal, 0.5, layoutTestLeaf("s1"), layoutTestLeaf("S1")), layoutTestLeaf("s2")),
-			slots:     []layoutSlot{maskedSlot("s1", "p1"), maskedSlot("s2", "p2", "p3"), maskedSlot("S1", "N1")},
+			root: layoutTestSplitNode("b0", layout.AxisHorizontal, 0.5,
+				layoutTestSplitNode("B1", layout.AxisHorizontal, 0.5, layoutTestLeaf("s1"), layoutTestLeaf("S1")), layoutTestLeaf("s2")),
+			slots:     []layout.Slot{maskedSlot("s1", "p1"), maskedSlot("s2", "p2", "p3"), maskedSlot("S1", "N1")},
 			positions: map[string]int{"p1": 0, "N1": 1, "p2": 2, "p3": 3}, upserted: []string{"N1", "p2", "p3"},
 		},
 		{
 			name: "split below", source: "p3", placement: "splitBelow", slotID: "S1",
-			root: layoutTestSplitNode("b0", layoutAxisHorizontal, 0.5, layoutTestLeaf("s1"),
-				layoutTestSplitNode("B1", layoutAxisVertical, 0.5, layoutTestLeaf("s2"), layoutTestLeaf("S1"))),
-			slots:     []layoutSlot{maskedSlot("s1", "p1"), maskedSlot("s2", "p2", "p3"), maskedSlot("S1", "N1")},
+			root: layoutTestSplitNode("b0", layout.AxisHorizontal, 0.5, layoutTestLeaf("s1"),
+				layoutTestSplitNode("B1", layout.AxisVertical, 0.5, layoutTestLeaf("s2"), layoutTestLeaf("S1"))),
+			slots:     []layout.Slot{maskedSlot("s1", "p1"), maskedSlot("s2", "p2", "p3"), maskedSlot("S1", "N1")},
 			positions: map[string]int{"p1": 0, "p2": 1, "p3": 2, "N1": 3}, upserted: []string{"N1"},
 		},
 	} {
@@ -237,7 +241,7 @@ func TestSessionPaneCreatePlacements(t *testing.T) {
 			if got := tabPositions(t, h, "t1"); !reflect.DeepEqual(got, tc.positions) {
 				t.Fatal(got)
 			}
-			if got, want := storedLayout(t, h, "t1"), (layoutState{Root: tc.root, SlotRecords: tc.slots, Version: 1}); !reflect.DeepEqual(got, want) {
+			if got, want := storedLayout(t, h, "t1"), (layout.State{Root: tc.root, SlotRecords: tc.slots, Version: 1}); !reflect.DeepEqual(got, want) {
 				t.Fatalf("layout\n got %+v\nwant %+v", got, want)
 			}
 			if !reflect.DeepEqual(tabPositions(t, h, "t2"), map[string]int{"ssh1": 0, "t2term": 1}) {

@@ -74,7 +74,7 @@ func TestSSHConnectProfileCreatesRowAndConnection(t *testing.T) {
 		t.Fatalf("row = %s", row.Payload)
 	}
 	layout := storedLayout(t, h, "t1")
-	if slot := layout.slotHolding("N1"); slot == nil || slot.ID != "s1" || reply.Created["slotID"] != "s1" {
+	if slot := layout.SlotHolding("N1"); slot == nil || slot.ID != "s1" || reply.Created["slotID"] != "s1" {
 		t.Fatalf("slot = %v, created = %v", slot, reply.Created)
 	}
 	if batch := lastBatch(t, h, counter); len(batch.Upserts.PaneTabs) == 0 || batch.Upserts.PaneTabs[0].ID != "N1" {

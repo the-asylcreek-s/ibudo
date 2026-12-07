@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"slices"
 	"testing"
+
+	"ibudo-terminal-server/internal/layout"
 )
 
 func workspaceCreateArgs(name string) string {
@@ -49,7 +51,7 @@ func requireWorkspacesHaveTabs(t *testing.T, h *hostServices) {
 		for i, pane := range panes {
 			ids[i] = pane.ID
 		}
-		if layout := exitLayout(t, snapshot, tab.ID); layout == nil || layout.validate(ids) != nil {
+		if layout := exitLayout(t, snapshot, tab.ID); layout == nil || layout.Validate(ids) != nil {
 			t.Fatalf("tab %s has no valid layout", tab.ID)
 		}
 	}
@@ -103,7 +105,7 @@ func TestTabCreateRows(t *testing.T) {
 				pane.Payload != terminalPayload("NP", "NT", "Terminal 1", tc.want) {
 				t.Fatalf("pane = %+v", pane)
 			}
-			if got, want := storedLayout(t, h, "NT"), (layoutState{Root: layoutTestLeaf("NS"), SlotRecords: []layoutSlot{maskedSlot("NS", "NP")}, Version: 1}); !reflect.DeepEqual(got, want) {
+			if got, want := storedLayout(t, h, "NT"), (layout.State{Root: layoutTestLeaf("NS"), SlotRecords: []layout.Slot{maskedSlot("NS", "NP")}, Version: 1}); !reflect.DeepEqual(got, want) {
 				t.Fatalf("layout\n got %+v\nwant %+v", got, want)
 			}
 			requireWorkspacesHaveTabs(t, h)

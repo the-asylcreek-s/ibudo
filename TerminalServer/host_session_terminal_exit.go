@@ -9,6 +9,8 @@ import (
 	"os"
 	"slices"
 	"time"
+
+	"ibudo-terminal-server/internal/layout"
 )
 
 // When a pane's shell exits on its own, the server applies the exit policy once,
@@ -89,13 +91,13 @@ func exitedPaneEffect(ctx context.Context, h *hostServices, tx *sql.Tx, paneID, 
 // removePaneEffect deletes one pane of a tab with several, closes its slot in
 // the layout and closes the gap in the siblings' positions.
 func removePaneEffect(ctx context.Context, tx *sql.Tx, pane sessionPaneTab, panes []sessionPaneTab,
-	layout *layoutPayload, version int, now time.Time) (*sessionEffect, error) {
+	layout *layout.Payload, version int, now time.Time) (*sessionEffect, error) {
 	remaining := slices.DeleteFunc(slices.Clone(panes), func(p sessionPaneTab) bool { return p.ID == pane.ID })
 	ids := make([]string, len(remaining))
 	for i, p := range remaining {
 		ids[i] = p.ID
 	}
-	if layout.LayoutState.removePane(pane.ID, now) != nil || layout.LayoutState.validate(ids) != nil {
+	if layout.LayoutState.RemovePane(pane.ID, now) != nil || layout.LayoutState.Validate(ids) != nil {
 		return nil, sessionRefusal("invalid_layout")
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM session_pane_tabs WHERE id = ?", pane.ID); err != nil {
@@ -186,12 +188,12 @@ func deleteTabEffect(ctx context.Context, tx *sql.Tx, tabID string, tabs []sessi
 
 // replaceExitedPane puts a fresh local terminal in the exited pane's slot and position.
 func replaceExitedPane(ctx context.Context, h *hostServices, tx *sql.Tx, pane sessionPaneTab,
-	layout *layoutPayload, version int, now time.Time) (*sessionEffect, error) {
+	layout *layout.Payload, version int, now time.Time) (*sessionEffect, error) {
 	paneID, err := newSessionID()
 	if err != nil {
 		return nil, sessionRefusal("internal_error")
 	}
-	if layout.LayoutState.replacePane(pane.ID, paneID, now) != nil || layout.LayoutState.validate([]string{paneID}) != nil {
+	if layout.LayoutState.ReplacePane(pane.ID, paneID, now) != nil || layout.LayoutState.Validate([]string{paneID}) != nil {
 		return nil, sessionRefusal("invalid_layout")
 	}
 	var old struct {
@@ -240,8 +242,8 @@ func replacementCWD(h *hostServices, pane sessionPaneTab) string {
 	return home
 }
 
-func writeLayoutEffect(ctx context.Context, tx *sql.Tx, effect *sessionEffect, tabID string, version int, layout *layoutPayload, now time.Time) error {
-	encoded, err := layout.encode()
+func writeLayoutEffect(ctx context.Context, tx *sql.Tx, effect *sessionEffect, tabID string, version int, layout *layout.Payload, now time.Time) error {
+	encoded, err := layout.Encode()
 	if err != nil {
 		return sessionRefusal("internal_error")
 	}

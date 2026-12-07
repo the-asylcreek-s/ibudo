@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/layout"
 )
 
 func TestSessionBootstrapCreatesOnce(t *testing.T) {
@@ -25,7 +26,7 @@ func TestSessionBootstrapCreatesOnce(t *testing.T) {
 		t.Fatal("expected one row of each type")
 	}
 	window, workspace, tab, pane := rows.Windows[0], rows.Workspaces[0], rows.WorkspaceTabs[0], rows.PaneTabs[0]
-	layout, err := decodeLayoutPayload(rows.LayoutSnapshots[0].Payload)
+	layout, err := layout.DecodePayload(rows.LayoutSnapshots[0].Payload)
 	if err != nil {
 		t.Fatal(err)
 	}

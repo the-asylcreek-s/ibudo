@@ -1,4 +1,4 @@
-package main
+package layout
 
 import (
 	"bytes"
@@ -16,45 +16,45 @@ import (
 // alphabetical JSON-key order so the output matches Swift's .sortedKeys.
 
 const (
-	layoutVersion        = 1
-	layoutKindLeaf       = "leaf"
-	layoutKindSplit      = "split"
-	layoutAxisHorizontal = "horizontal"
-	layoutAxisVertical   = "vertical"
+	Version        = 1
+	KindLeaf       = "leaf"
+	KindSplit      = "split"
+	AxisHorizontal = "horizontal"
+	AxisVertical   = "vertical"
 )
 
-type layoutPayload struct {
-	LayoutState    layoutState `json:"layoutState"`
-	Version        int         `json:"version"`
-	WorkspaceTabID string      `json:"workspaceTabID"`
+type Payload struct {
+	LayoutState    State  `json:"layoutState"`
+	Version        int    `json:"version"`
+	WorkspaceTabID string `json:"workspaceTabID"`
 }
 
-// layoutState carries the per-Mac fields (LastGeometrySnapshot, SelectedSlotID and each slot's
+// State carries the per-Mac fields (LastGeometrySnapshot, SelectedSlotID and each slot's
 // SelectedContentID) when present; the server's stored payload normally lacks them.
-type layoutState struct {
+type State struct {
 	LastGeometrySnapshot json.RawMessage `json:"lastGeometrySnapshot,omitempty"`
-	Root                 layoutNode      `json:"root"`
+	Root                 Node            `json:"root"`
 	SelectedSlotID       *string         `json:"selectedSlotID,omitempty"`
-	SlotRecords          []layoutSlot    `json:"slotRecords"`
+	SlotRecords          []Slot          `json:"slotRecords"`
 	Version              int             `json:"version"`
 }
 
-// layoutNode is a leaf (SlotID) or a split (Branch), told apart by Kind.
-type layoutNode struct {
-	Branch *layoutBranch `json:"branch,omitempty"`
-	Kind   string        `json:"kind"`
-	SlotID string        `json:"slotID,omitempty"`
+// Node is a leaf (SlotID) or a split (Branch), told apart by Kind.
+type Node struct {
+	Branch *Branch `json:"branch,omitempty"`
+	Kind   string  `json:"kind"`
+	SlotID string  `json:"slotID,omitempty"`
 }
 
-type layoutBranch struct {
-	Axis   string     `json:"axis"`
-	First  layoutNode `json:"first"`
-	ID     string     `json:"id"`
-	Ratio  float64    `json:"ratio"`
-	Second layoutNode `json:"second"`
+type Branch struct {
+	Axis   string  `json:"axis"`
+	First  Node    `json:"first"`
+	ID     string  `json:"id"`
+	Ratio  float64 `json:"ratio"`
+	Second Node    `json:"second"`
 }
 
-type layoutSlot struct {
+type Slot struct {
 	ContentIDs        []string `json:"contentIDs"`
 	CreatedAt         string   `json:"createdAt"`
 	ID                string   `json:"id"`
@@ -67,47 +67,47 @@ type layoutInvalid struct{ Reason string }
 
 func (e *layoutInvalid) Error() string { return "invalid layout: " + e.Reason }
 
-func decodeLayoutPayload(payload string) (layoutPayload, error) {
-	var p layoutPayload
+func DecodePayload(payload string) (Payload, error) {
+	var p Payload
 	dec := json.NewDecoder(strings.NewReader(payload))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&p); err != nil {
-		return layoutPayload{}, fmt.Errorf("decode layout payload: %w", err)
+		return Payload{}, fmt.Errorf("decode layout payload: %w", err)
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return layoutPayload{}, errors.New("decode layout payload: trailing data")
+		return Payload{}, errors.New("decode layout payload: trailing data")
 	}
 	if bytes.Equal(p.LayoutState.LastGeometrySnapshot, []byte("null")) {
 		p.LayoutState.LastGeometrySnapshot = nil
 	}
 	if p.LayoutState.SlotRecords == nil {
-		return layoutPayload{}, errors.New("decode layout payload: slotRecords missing")
+		return Payload{}, errors.New("decode layout payload: slotRecords missing")
 	}
 	for _, slot := range p.LayoutState.SlotRecords {
 		if slot.ContentIDs == nil {
-			return layoutPayload{}, fmt.Errorf("decode layout payload: slot %q has no contentIDs", slot.ID)
+			return Payload{}, fmt.Errorf("decode layout payload: slot %q has no contentIDs", slot.ID)
 		}
 	}
 	if err := p.LayoutState.Root.checkShape(); err != nil {
-		return layoutPayload{}, fmt.Errorf("decode layout payload: %w", err)
+		return Payload{}, fmt.Errorf("decode layout payload: %w", err)
 	}
 	return p, nil
 }
 
 // checkShape rejects what Swift's custom decoder rejects: an unknown kind, a leaf without a
 // slotID, a split without a branch, an unknown axis.
-func (n layoutNode) checkShape() error {
+func (n Node) checkShape() error {
 	switch n.Kind {
-	case layoutKindLeaf:
+	case KindLeaf:
 		if n.SlotID == "" || n.Branch != nil {
 			return errors.New("leaf node needs a slotID and no branch")
 		}
 		return nil
-	case layoutKindSplit:
+	case KindSplit:
 		if n.Branch == nil || n.SlotID != "" {
 			return errors.New("split node needs a branch and no slotID")
 		}
-		if n.Branch.Axis != layoutAxisHorizontal && n.Branch.Axis != layoutAxisVertical {
+		if n.Branch.Axis != AxisHorizontal && n.Branch.Axis != AxisVertical {
 			return fmt.Errorf("unknown axis %q", n.Branch.Axis)
 		}
 		if err := n.Branch.First.checkShape(); err != nil {
@@ -119,7 +119,7 @@ func (n layoutNode) checkShape() error {
 	}
 }
 
-func (p layoutPayload) encode() (string, error) {
+func (p Payload) Encode() (string, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
@@ -131,11 +131,11 @@ func (p layoutPayload) encode() (string, error) {
 
 // validate mirrors WorkspaceTabLayoutState.validationResult: same checks, same order, same
 // reasons. An empty contentIDs skips the missing_content_records check, as in Swift.
-func (s *layoutState) validate(contentIDs []string) error {
-	if s.Version != layoutVersion {
+func (s *State) Validate(contentIDs []string) error {
+	if s.Version != Version {
 		return &layoutInvalid{"unsupported_version"}
 	}
-	treeIDs := s.Root.leafSlotIDs(nil)
+	treeIDs := s.Root.LeafSlotIDs(nil)
 	if layoutHasDuplicates(treeIDs) {
 		return &layoutInvalid{"duplicate_slot_ids"}
 	}
@@ -183,17 +183,17 @@ func (s *layoutState) validate(contentIDs []string) error {
 }
 
 // leafSlotIDs appends the leaf slot ids in tree order, first subtree before second.
-func (n layoutNode) leafSlotIDs(ids []string) []string {
+func (n Node) LeafSlotIDs(ids []string) []string {
 	if n.Branch == nil {
-		if n.Kind == layoutKindLeaf {
+		if n.Kind == KindLeaf {
 			ids = append(ids, n.SlotID)
 		}
 		return ids
 	}
-	return n.Branch.Second.leafSlotIDs(n.Branch.First.leafSlotIDs(ids))
+	return n.Branch.Second.LeafSlotIDs(n.Branch.First.LeafSlotIDs(ids))
 }
 
-func (n layoutNode) allRatios(ok func(float64) bool) bool {
+func (n Node) allRatios(ok func(float64) bool) bool {
 	if n.Branch == nil {
 		return true
 	}

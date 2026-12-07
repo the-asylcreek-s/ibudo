@@ -8,6 +8,8 @@ import (
 	"errors"
 	"slices"
 	"time"
+
+	"ibudo-terminal-server/internal/layout"
 )
 
 // pane.move_to_slot, pane.reorder_in_slot, pane.split_with_pane and
@@ -42,12 +44,12 @@ func paneMoveToSlot(ctx context.Context, _ *hostServices, tx *sql.Tx, arguments 
 	if args == nil || args.PaneID == "" || args.TargetSlotID == "" {
 		return nil, sessionRefusal("invalid_request")
 	}
-	index := layoutEnd
+	index := layout.End
 	if args.TargetIndex != nil {
 		index = *args.TargetIndex
 	}
-	return editPaneLayout(ctx, tx, args.PaneID, now, func(state *layoutState) error {
-		return state.movePane(args.PaneID, args.TargetSlotID, index, now)
+	return editPaneLayout(ctx, tx, args.PaneID, now, func(state *layout.State) error {
+		return state.MovePane(args.PaneID, args.TargetSlotID, index, now)
 	})
 }
 
@@ -56,8 +58,8 @@ func paneReorderInSlot(ctx context.Context, _ *hostServices, tx *sql.Tx, argumen
 	if args == nil || args.PaneID == "" || args.TargetIndex == nil {
 		return nil, sessionRefusal("invalid_request")
 	}
-	return editPaneLayout(ctx, tx, args.PaneID, now, func(state *layoutState) error {
-		_, err := state.reorderPane(args.PaneID, *args.TargetIndex, now)
+	return editPaneLayout(ctx, tx, args.PaneID, now, func(state *layout.State) error {
+		_, err := state.ReorderPane(args.PaneID, *args.TargetIndex, now)
 		return err
 	})
 }
@@ -68,15 +70,15 @@ func paneSplitWithPane(ctx context.Context, _ *hostServices, tx *sql.Tx, argumen
 	if args == nil || args.PaneID == "" || args.TargetSlotID == "" {
 		return nil, sessionRefusal("invalid_request")
 	}
-	split := layoutSplit{TargetSlotID: args.TargetSlotID, PaneID: args.PaneID, Axis: layoutAxisHorizontal}
+	split := layout.Split{TargetSlotID: args.TargetSlotID, PaneID: args.PaneID, Axis: layout.AxisHorizontal}
 	switch args.Edge {
 	case "left":
 		split.NewFirst = true
 	case "right":
 	case "up":
-		split.Axis, split.NewFirst = layoutAxisVertical, true
+		split.Axis, split.NewFirst = layout.AxisVertical, true
 	case "down":
-		split.Axis = layoutAxisVertical
+		split.Axis = layout.AxisVertical
 	default:
 		return nil, sessionRefusal("invalid_request")
 	}
@@ -87,8 +89,8 @@ func paneSplitWithPane(ctx context.Context, _ *hostServices, tx *sql.Tx, argumen
 	if err != nil {
 		return nil, sessionRefusal("internal_error")
 	}
-	return editPaneLayout(ctx, tx, args.PaneID, now, func(state *layoutState) error {
-		return state.splitSlotWithPane(split, now)
+	return editPaneLayout(ctx, tx, args.PaneID, now, func(state *layout.State) error {
+		return state.SplitSlotWithPane(split, now)
 	})
 }
 
@@ -100,13 +102,13 @@ func layoutSetRatio(ctx context.Context, _ *hostServices, tx *sql.Tx, arguments 
 	if err := requireTab(ctx, tx, args.WorkspaceTabID); err != nil {
 		return nil, err
 	}
-	return editTabLayout(ctx, tx, args.WorkspaceTabID, now, func(state *layoutState) error {
-		return state.setRatio(args.BranchID, *args.Ratio)
+	return editTabLayout(ctx, tx, args.WorkspaceTabID, now, func(state *layout.State) error {
+		return state.SetRatio(args.BranchID, *args.Ratio)
 	})
 }
 
 // editPaneLayout edits the layout of the tab the pane's row belongs to.
-func editPaneLayout(ctx context.Context, tx *sql.Tx, paneID string, now time.Time, mutate func(*layoutState) error) (*sessionEffect, error) {
+func editPaneLayout(ctx context.Context, tx *sql.Tx, paneID string, now time.Time, mutate func(*layout.State) error) (*sessionEffect, error) {
 	pane, err := readSessionPane(ctx, tx, paneID)
 	if err != nil {
 		return nil, err
@@ -116,7 +118,7 @@ func editPaneLayout(ctx context.Context, tx *sql.Tx, paneID string, now time.Tim
 
 // editTabLayout applies mutate to the tab's layout and writes the layout row and
 // the renumbered pane positions. It writes nothing when the layout is unchanged.
-func editTabLayout(ctx context.Context, tx *sql.Tx, tabID string, now time.Time, mutate func(*layoutState) error) (*sessionEffect, error) {
+func editTabLayout(ctx context.Context, tx *sql.Tx, tabID string, now time.Time, mutate func(*layout.State) error) (*sessionEffect, error) {
 	panes, err := readTabPanes(ctx, tx, tabID)
 	if err != nil {
 		return nil, err
@@ -128,7 +130,7 @@ func editTabLayout(ctx context.Context, tx *sql.Tx, tabID string, now time.Time,
 	if err != nil {
 		return nil, err
 	}
-	before, err := layout.encode()
+	before, err := layout.Encode()
 	if err != nil {
 		return nil, sessionRefusal("internal_error")
 	}
@@ -139,10 +141,10 @@ func editTabLayout(ctx context.Context, tx *sql.Tx, tabID string, now time.Time,
 	for i, pane := range panes {
 		rowIDs[i] = pane.ID
 	}
-	if layout.LayoutState.validate(rowIDs) != nil {
+	if layout.LayoutState.Validate(rowIDs) != nil {
 		return nil, sessionRefusal("invalid_layout")
 	}
-	after, err := layout.encode()
+	after, err := layout.Encode()
 	if err != nil {
 		return nil, sessionRefusal("internal_error")
 	}
@@ -161,9 +163,9 @@ func editTabLayout(ctx context.Context, tx *sql.Tx, tabID string, now time.Time,
 
 func layoutEditRefusal(err error) error {
 	switch {
-	case errors.Is(err, errLayoutSlotNotFound):
+	case errors.Is(err, layout.ErrSlotNotFound):
 		return sessionRefusal("slot_not_found")
-	case errors.Is(err, errLayoutBranchNotFound):
+	case errors.Is(err, layout.ErrBranchNotFound):
 		return sessionRefusal("branch_not_found")
 	}
 	return sessionRefusal("invalid_layout")

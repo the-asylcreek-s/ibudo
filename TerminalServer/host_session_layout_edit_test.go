@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+
+	"ibudo-terminal-server/internal/layout"
 )
 
 // The fixture is paneCreateSnapshot's t1: b0 (horizontal, 0.5) of [s1: p1] and
@@ -13,8 +15,8 @@ import (
 type layoutEditCase struct {
 	name, operation, arguments string
 	ids                        []string // pinned ids, minted slot first
-	root                       layoutNode
-	slots                      []layoutSlot
+	root                       layout.Node
+	slots                      []layout.Slot
 	positions                  map[string]int
 	upserted                   []string // pane rows in the batch
 }
@@ -62,7 +64,7 @@ func checkLayoutEdit(t *testing.T, tc layoutEditCase) {
 	if got := tabPositions(t, h, "t1"); !reflect.DeepEqual(got, tc.positions) {
 		t.Fatal(got)
 	}
-	if got, want := storedLayout(t, h, "t1"), (layoutState{Root: tc.root, SlotRecords: tc.slots, Version: 1}); !reflect.DeepEqual(got, want) {
+	if got, want := storedLayout(t, h, "t1"), (layout.State{Root: tc.root, SlotRecords: tc.slots, Version: 1}); !reflect.DeepEqual(got, want) {
 		t.Fatalf("layout\n got %+v\nwant %+v", got, want)
 	}
 	if !reflect.DeepEqual(tabPositions(t, h, "t2"), map[string]int{"ssh1": 0, "t2term": 1}) {
@@ -107,8 +109,8 @@ func ratioArguments(branch string, ratio float64) string {
 	return fmt.Sprintf(`{"workspaceTabID":"t1","branchID":%q,"ratio":%v}`, branch, ratio)
 }
 
-func fixtureRoot(first, second layoutNode) layoutNode {
-	return layoutTestSplitNode("b0", layoutAxisHorizontal, 0.5, first, second)
+func fixtureRoot(first, second layout.Node) layout.Node {
+	return layoutTestSplitNode("b0", layout.AxisHorizontal, 0.5, first, second)
 }
 
 func TestSessionMoveToSlot(t *testing.T) {
@@ -117,25 +119,25 @@ func TestSessionMoveToSlot(t *testing.T) {
 		{
 			name:      "into another slot at an index, emptying and collapsing the source",
 			operation: "pane.move_to_slot", arguments: moveArguments("p1", "s2", at(1)),
-			root: layoutTestLeaf("s2"), slots: []layoutSlot{maskedSlot("s2", "p2", "p1", "p3")},
+			root: layoutTestLeaf("s2"), slots: []layout.Slot{maskedSlot("s2", "p2", "p1", "p3")},
 			positions: map[string]int{"p2": 0, "p1": 1, "p3": 2}, upserted: []string{"p1", "p2"},
 		},
 		{
 			name: "to the end of another slot", operation: "pane.move_to_slot", arguments: moveArguments("p3", "s1", nil),
 			root:      fixtureRoot(layoutTestLeaf("s1"), layoutTestLeaf("s2")),
-			slots:     []layoutSlot{maskedSlot("s1", "p1", "p3"), maskedSlot("s2", "p2")},
+			slots:     []layout.Slot{maskedSlot("s1", "p1", "p3"), maskedSlot("s2", "p2")},
 			positions: map[string]int{"p1": 0, "p3": 1, "p2": 2}, upserted: []string{"p2", "p3"},
 		},
 		{
 			name: "to the front of another slot", operation: "pane.move_to_slot", arguments: moveArguments("p3", "s1", at(0)),
 			root:      fixtureRoot(layoutTestLeaf("s1"), layoutTestLeaf("s2")),
-			slots:     []layoutSlot{maskedSlot("s1", "p3", "p1"), maskedSlot("s2", "p2")},
+			slots:     []layout.Slot{maskedSlot("s1", "p3", "p1"), maskedSlot("s2", "p2")},
 			positions: map[string]int{"p3": 0, "p1": 1, "p2": 2}, upserted: []string{"p1", "p2", "p3"},
 		},
 		{
 			name: "onto its own slot is a reorder", operation: "pane.move_to_slot", arguments: moveArguments("p3", "s2", at(0)),
 			root:      fixtureRoot(layoutTestLeaf("s1"), layoutTestLeaf("s2")),
-			slots:     []layoutSlot{maskedSlot("s1", "p1"), maskedSlot("s2", "p3", "p2")},
+			slots:     []layout.Slot{maskedSlot("s1", "p1"), maskedSlot("s2", "p3", "p2")},
 			positions: map[string]int{"p1": 0, "p3": 1, "p2": 2}, upserted: []string{"p2", "p3"},
 		},
 	} {
@@ -151,19 +153,19 @@ func TestSessionReorderInSlot(t *testing.T) {
 		{
 			name: "to the end", operation: "pane.reorder_in_slot", arguments: reorderArguments("p2", 2),
 			root:      fixtureRoot(layoutTestLeaf("s1"), layoutTestLeaf("s2")),
-			slots:     []layoutSlot{maskedSlot("s1", "p1"), maskedSlot("s2", "p3", "p2")},
+			slots:     []layout.Slot{maskedSlot("s1", "p1"), maskedSlot("s2", "p3", "p2")},
 			positions: map[string]int{"p1": 0, "p3": 1, "p2": 2}, upserted: []string{"p2", "p3"},
 		},
 		{
 			name: "an index past the end is clamped", operation: "pane.reorder_in_slot", arguments: reorderArguments("p2", 99),
 			root:      fixtureRoot(layoutTestLeaf("s1"), layoutTestLeaf("s2")),
-			slots:     []layoutSlot{maskedSlot("s1", "p1"), maskedSlot("s2", "p3", "p2")},
+			slots:     []layout.Slot{maskedSlot("s1", "p1"), maskedSlot("s2", "p3", "p2")},
 			positions: map[string]int{"p1": 0, "p3": 1, "p2": 2}, upserted: []string{"p2", "p3"},
 		},
 		{
 			name: "to the front", operation: "pane.reorder_in_slot", arguments: reorderArguments("p3", 0),
 			root:      fixtureRoot(layoutTestLeaf("s1"), layoutTestLeaf("s2")),
-			slots:     []layoutSlot{maskedSlot("s1", "p1"), maskedSlot("s2", "p3", "p2")},
+			slots:     []layout.Slot{maskedSlot("s1", "p1"), maskedSlot("s2", "p3", "p2")},
 			positions: map[string]int{"p1": 0, "p3": 1, "p2": 2}, upserted: []string{"p2", "p3"},
 		},
 	} {
@@ -182,7 +184,7 @@ func TestSessionReorderInSlot(t *testing.T) {
 }
 
 func TestSessionSplitWithPane(t *testing.T) {
-	split := func(axis string, first, second layoutNode) layoutNode {
+	split := func(axis string, first, second layout.Node) layout.Node {
 		return layoutTestSplitNode("B1", axis, 0.5, first, second)
 	}
 	s1, s2, new1 := layoutTestLeaf("s1"), layoutTestLeaf("s2"), layoutTestLeaf("S1")
@@ -190,26 +192,26 @@ func TestSessionSplitWithPane(t *testing.T) {
 		{
 			name:      "right of a slot, emptying and collapsing the source",
 			operation: "pane.split_with_pane", arguments: splitArguments("p1", "s2", "right"), ids: []string{"S1", "B1"},
-			root:      split(layoutAxisHorizontal, s2, new1),
-			slots:     []layoutSlot{maskedSlot("s2", "p2", "p3"), maskedSlot("S1", "p1")},
+			root:      split(layout.AxisHorizontal, s2, new1),
+			slots:     []layout.Slot{maskedSlot("s2", "p2", "p3"), maskedSlot("S1", "p1")},
 			positions: map[string]int{"p2": 0, "p3": 1, "p1": 2}, upserted: []string{"p1", "p2", "p3"},
 		},
 		{
 			name: "left of a slot", operation: "pane.split_with_pane", arguments: splitArguments("p3", "s1", "left"), ids: []string{"S1", "B1"},
-			root:      fixtureRoot(split(layoutAxisHorizontal, new1, s1), s2),
-			slots:     []layoutSlot{maskedSlot("s1", "p1"), maskedSlot("s2", "p2"), maskedSlot("S1", "p3")},
+			root:      fixtureRoot(split(layout.AxisHorizontal, new1, s1), s2),
+			slots:     []layout.Slot{maskedSlot("s1", "p1"), maskedSlot("s2", "p2"), maskedSlot("S1", "p3")},
 			positions: map[string]int{"p3": 0, "p1": 1, "p2": 2}, upserted: []string{"p1", "p2", "p3"},
 		},
 		{
 			name: "above its own slot", operation: "pane.split_with_pane", arguments: splitArguments("p2", "s2", "up"), ids: []string{"S1", "B1"},
-			root:      fixtureRoot(s1, split(layoutAxisVertical, new1, s2)),
-			slots:     []layoutSlot{maskedSlot("s1", "p1"), maskedSlot("s2", "p3"), maskedSlot("S1", "p2")},
+			root:      fixtureRoot(s1, split(layout.AxisVertical, new1, s2)),
+			slots:     []layout.Slot{maskedSlot("s1", "p1"), maskedSlot("s2", "p3"), maskedSlot("S1", "p2")},
 			positions: map[string]int{"p1": 0, "p2": 1, "p3": 2},
 		},
 		{
 			name: "below a slot", operation: "pane.split_with_pane", arguments: splitArguments("p2", "s1", "down"), ids: []string{"S1", "B1"},
-			root:      fixtureRoot(split(layoutAxisVertical, s1, new1), s2),
-			slots:     []layoutSlot{maskedSlot("s1", "p1"), maskedSlot("s2", "p3"), maskedSlot("S1", "p2")},
+			root:      fixtureRoot(split(layout.AxisVertical, s1, new1), s2),
+			slots:     []layout.Slot{maskedSlot("s1", "p1"), maskedSlot("s2", "p3"), maskedSlot("S1", "p2")},
 			positions: map[string]int{"p1": 0, "p2": 1, "p3": 2},
 		},
 	} {
@@ -224,10 +226,10 @@ func TestSessionSplitWithPane(t *testing.T) {
 }
 
 func TestSessionSetRatio(t *testing.T) {
-	ratioRoot := func(ratio float64) layoutNode {
-		return layoutTestSplitNode("b0", layoutAxisHorizontal, ratio, layoutTestLeaf("s1"), layoutTestLeaf("s2"))
+	ratioRoot := func(ratio float64) layout.Node {
+		return layoutTestSplitNode("b0", layout.AxisHorizontal, ratio, layoutTestLeaf("s1"), layoutTestLeaf("s2"))
 	}
-	slots := []layoutSlot{maskedSlot("s1", "p1"), maskedSlot("s2", "p2", "p3")}
+	slots := []layout.Slot{maskedSlot("s1", "p1"), maskedSlot("s2", "p2", "p3")}
 	positions := map[string]int{"p1": 0, "p2": 1, "p3": 2}
 	for _, tc := range []layoutEditCase{
 		{name: "set", operation: "layout.set_ratio", arguments: ratioArguments("b0", 0.3), root: ratioRoot(0.3), slots: slots, positions: positions},

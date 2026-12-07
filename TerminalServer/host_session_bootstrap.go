@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"os"
 	"time"
+
+	"ibudo-terminal-server/internal/layout"
 )
 
 func sessionBootstrap(ctx context.Context, _ *hostServices, tx *sql.Tx, arguments json.RawMessage, now time.Time) (*sessionEffect, error) {
@@ -40,7 +42,7 @@ func sessionBootstrap(ctx context.Context, _ *hostServices, tx *sql.Tx, argument
 	const windowID, workspaceID = "main-window", "base"
 	payload, err := encodeJSON(map[string]any{
 		"version": 2, "selectedWorkspaceID": workspaceID, "isMiniaturized": false,
-		"isFullscreen": false, "updatedAt": layoutTimestamp(now),
+		"isFullscreen": false, "updatedAt": layout.Timestamp(now),
 	})
 	if err != nil {
 		return nil, sessionRefusal("internal_error")

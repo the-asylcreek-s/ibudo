@@ -9,6 +9,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"ibudo-terminal-server/internal/layout"
 )
 
 // exitSnapshot has two workspaces:
@@ -94,11 +96,11 @@ func exitPane(snapshot sessionSnapshot, id string) *sessionPaneTab {
 	return nil
 }
 
-func exitLayout(t *testing.T, snapshot sessionSnapshot, tab string) *layoutState {
+func exitLayout(t *testing.T, snapshot sessionSnapshot, tab string) *layout.State {
 	t.Helper()
 	for _, row := range snapshot.LayoutSnapshots {
 		if row.WorkspaceTabID == tab {
-			layout, err := decodeLayoutPayload(row.Payload)
+			layout, err := layout.DecodePayload(row.Payload)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -144,7 +146,7 @@ func TestTerminalExitPolicy(t *testing.T) {
 			if payload.PaneContentID != newID || payload.TerminalContext.RequestedCWD != cwd || payload.GeneratedTitle != title {
 				t.Fatalf("replacement payload = %s", row.Payload)
 			}
-			if slot := exitLayout(t, snapshot, tab).slot("s1"); !slices.Equal(slot.ContentIDs, []string{newID}) {
+			if slot := exitLayout(t, snapshot, tab).Slot("s1"); !slices.Equal(slot.ContentIDs, []string{newID}) {
 				t.Fatalf("layout slot = %+v", slot)
 			}
 		}
@@ -190,7 +192,7 @@ func TestTerminalExitPolicy(t *testing.T) {
 				if pv := exitPane(snapshot, "pv"); pv == nil || *pv.Position != 0 || len(snapshot.WorkspaceTabs) != 4 {
 					t.Fatalf("pv = %+v, tabs = %d", pv, len(snapshot.WorkspaceTabs))
 				}
-				if slot := exitLayout(t, snapshot, "t2").slot("s1"); !slices.Equal(slot.ContentIDs, []string{"pv"}) {
+				if slot := exitLayout(t, snapshot, "t2").Slot("s1"); !slices.Equal(slot.ContentIDs, []string{"pv"}) {
 					t.Fatalf("slot = %+v", slot)
 				}
 			},

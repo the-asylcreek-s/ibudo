@@ -228,7 +228,7 @@ func TestSessionDiffOpenCreatesTheRowForEachSource(t *testing.T) {
 			if got := tabPositions(t, h, "t1"); !reflect.DeepEqual(got, tc.positions) {
 				t.Fatal(got)
 			}
-			if got := storedLayout(t, h, "t1"); got.slotHolding("N1") == nil || got.slotHolding("N1").ID != tc.slotID {
+			if got := storedLayout(t, h, "t1"); got.SlotHolding("N1") == nil || got.SlotHolding("N1").ID != tc.slotID {
 				t.Fatal("the pane is not in the sender's slot", got)
 			}
 		})

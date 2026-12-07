@@ -234,7 +234,7 @@ func diffOpen(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json.R
 		if pane.Kind != "diff" {
 			continue
 		}
-		held := state.slotHolding(pane.ID)
+		held := state.SlotHolding(pane.ID)
 		stored := storedDiffContext(pane.Payload)
 		if held == nil || stored == nil || !sameDiffIdentity(stored, diff) {
 			continue
@@ -250,7 +250,7 @@ func diffOpen(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json.R
 	if _, err := sourcePaneIndex(ctx, tx, panes, sourceID); err != nil {
 		return nil, err
 	}
-	slot := state.slotHolding(sourceID)
+	slot := state.SlotHolding(sourceID)
 	if slot == nil {
 		return nil, sessionRefusal("invalid_layout")
 	}
@@ -258,7 +258,7 @@ func diffOpen(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json.R
 	if err != nil {
 		return nil, sessionRefusal("internal_error")
 	}
-	if state.appendPane(slot.ID, paneID, now) != nil {
+	if state.AppendPane(slot.ID, paneID, now) != nil {
 		return nil, sessionRefusal("invalid_layout")
 	}
 	create := &paneCreateArguments{WorkspaceTabID: args.WorkspaceTabID, Kind: "diff"}

@@ -46,7 +46,7 @@ func TestPaneCreateBrowserCreates(t *testing.T) {
 		t.Fatal("not one batch")
 	}
 	layout := storedLayout(t, h, "t1")
-	if slot := layout.slotHolding("B1"); slot == nil || slot.ID != "s1" {
+	if slot := layout.SlotHolding("B1"); slot == nil || slot.ID != "s1" {
 		t.Fatal("the pane is not in the source pane's slot")
 	}
 }

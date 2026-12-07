@@ -10,6 +10,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"ibudo-terminal-server/internal/layout"
 )
 
 // tab.create and workspace.create add a tab or workspace with one terminal. The
@@ -114,7 +116,7 @@ func workspaceCreate(ctx context.Context, _ *hostServices, tx *sql.Tx, arguments
 }
 
 func insertSessionWorkspace(ctx context.Context, tx *sql.Tx, windowID, workspaceID, tabID, name string, position int, isDefault bool, now time.Time, upserts *sessionSnapshot) error {
-	stamp := layoutTimestamp(now)
+	stamp := layout.Timestamp(now)
 	payload, err := encodeJSON(map[string]any{
 		"version": 1, "workspaceID": workspaceID, "name": name, "isDefault": isDefault,
 		"selectedWorkspaceTabID": tabID, "createdAt": stamp, "updatedAt": stamp,
@@ -141,7 +143,7 @@ type newTab struct {
 
 // write inserts the tab, pane and layout rows and appends them to upserts.
 func (n newTab) write(ctx context.Context, tx *sql.Tx, title string, now time.Time, upserts *sessionSnapshot) error {
-	stamp, layoutStamp := activityTimestamp(now), layoutTimestamp(now)
+	stamp, layoutStamp := activityTimestamp(now), layout.Timestamp(now)
 	// Swift decodes these dates as ISO 8601 without fractions.
 	tabPayload, err := encodeJSON(map[string]any{
 		"version": 2, "workspaceID": n.workspaceID, "workspaceTabID": n.tabID, "generatedTitle": title,
@@ -157,18 +159,18 @@ func (n newTab) write(ctx context.Context, tx *sql.Tx, title string, now time.Ti
 	if err != nil {
 		return sessionRefusal("internal_error")
 	}
-	layout := layoutPayload{Version: layoutVersion, WorkspaceTabID: n.tabID, LayoutState: layoutState{
-		Version: layoutVersion, Root: layoutNode{Kind: layoutKindLeaf, SlotID: n.slotID},
-		SlotRecords: []layoutSlot{{ContentIDs: []string{n.paneID}, CreatedAt: layoutStamp, ID: n.slotID, UpdatedAt: layoutStamp}},
+	layout := layout.Payload{Version: layout.Version, WorkspaceTabID: n.tabID, LayoutState: layout.State{
+		Version: layout.Version, Root: layout.Node{Kind: layout.KindLeaf, SlotID: n.slotID},
+		SlotRecords: []layout.Slot{{ContentIDs: []string{n.paneID}, CreatedAt: layoutStamp, ID: n.slotID, UpdatedAt: layoutStamp}},
 	}}
 	if n.selectSlot {
 		layout.LayoutState.SelectedSlotID = &n.slotID
 		layout.LayoutState.SlotRecords[0].SelectedContentID = &n.paneID
 	}
-	if layout.LayoutState.validate([]string{n.paneID}) != nil {
+	if layout.LayoutState.Validate([]string{n.paneID}) != nil {
 		return sessionRefusal("invalid_layout")
 	}
-	layoutJSON, err := layout.encode()
+	layoutJSON, err := layout.Encode()
 	if err != nil {
 		return sessionRefusal("internal_error")
 	}
@@ -177,7 +179,7 @@ func (n newTab) write(ctx context.Context, tx *sql.Tx, title string, now time.Ti
 		sessionRow: sessionRow{Payload: string(tabPayload), UpdatedAt: stamp}}
 	pane := sessionPaneTab{ID: n.paneID, WorkspaceTabID: n.tabID, Position: &paneRow, Kind: "terminal",
 		sessionRow: sessionRow{Payload: panePayload, UpdatedAt: stamp}}
-	row := sessionLayout{WorkspaceTabID: n.tabID, LayoutVersion: layoutVersion, sessionRow: sessionRow{Payload: layoutJSON, UpdatedAt: stamp}}
+	row := sessionLayout{WorkspaceTabID: n.tabID, LayoutVersion: layout.Version, sessionRow: sessionRow{Payload: layoutJSON, UpdatedAt: stamp}}
 	for _, statement := range []struct {
 		query string
 		args  []any

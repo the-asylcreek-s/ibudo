@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/layout"
 )
 
 // pane.create adds a terminal or file preview pane next to a source pane. It
@@ -80,16 +81,16 @@ func createPane(ctx context.Context, h *hostServices, tx *sql.Tx, args *paneCrea
 	if err != nil {
 		return nil, err
 	}
-	layout, layoutVersion, err := readTabLayout(ctx, tx, args.WorkspaceTabID)
+	tabLayout, layoutVersion, err := readTabLayout(ctx, tx, args.WorkspaceTabID)
 	if err != nil {
 		return nil, err
 	}
-	state := &layout.LayoutState
+	state := &tabLayout.LayoutState
 	sourceIndex, err := sourcePaneIndex(ctx, tx, panes, args.SourcePaneID)
 	if err != nil {
 		return nil, err
 	}
-	slot := state.slotHolding(args.SourcePaneID)
+	slot := state.SlotHolding(args.SourcePaneID)
 	if slot == nil {
 		return nil, sessionRefusal("invalid_layout")
 	}
@@ -112,7 +113,7 @@ func createPane(ctx context.Context, h *hostServices, tx *sql.Tx, args *paneCrea
 			if pane.Kind != "filePreview" || !previewHasLocation(pane.Payload, args.Location, identity) {
 				continue
 			}
-			if held := state.slotHolding(pane.ID); held != nil {
+			if held := state.SlotHolding(pane.ID); held != nil {
 				return &sessionEffect{created: paneCreated(pane.ID, held.ID, "reused")}, nil
 			}
 		}
@@ -138,7 +139,7 @@ func createPane(ctx context.Context, h *hostServices, tx *sql.Tx, args *paneCrea
 	slotID := slot.ID
 	switch args.Placement {
 	case paneCreatePlacementSame:
-		err = state.appendPane(slotID, paneID, now)
+		err = state.AppendPane(slotID, paneID, now)
 	default:
 		var branchID string
 		if slotID, err = newSessionID(); err == nil {
@@ -147,11 +148,11 @@ func createPane(ctx context.Context, h *hostServices, tx *sql.Tx, args *paneCrea
 		if err != nil {
 			return nil, sessionRefusal("internal_error")
 		}
-		axis := layoutAxisHorizontal
+		axis := layout.AxisHorizontal
 		if args.Placement == paneCreatePlacementBelow {
-			axis = layoutAxisVertical
+			axis = layout.AxisVertical
 		}
-		err = state.splitSlot(layoutSplit{TargetSlotID: slot.ID, NewSlotID: slotID, BranchID: branchID, PaneID: paneID, Axis: axis}, now)
+		err = state.SplitSlot(layout.Split{TargetSlotID: slot.ID, NewSlotID: slotID, BranchID: branchID, PaneID: paneID, Axis: axis}, now)
 	}
 	if err != nil {
 		return nil, sessionRefusal("invalid_layout")
@@ -160,21 +161,21 @@ func createPane(ctx context.Context, h *hostServices, tx *sql.Tx, args *paneCrea
 	if args.Kind == "sshTerminal" {
 		title = args.ssh.title
 	}
-	return writeNewPane(ctx, tx, args, panes, layout, layoutVersion, paneID, slotID, title, contextKey, paneContext, now)
+	return writeNewPane(ctx, tx, args, panes, tabLayout, layoutVersion, paneID, slotID, title, contextKey, paneContext, now)
 }
 
 // writeNewPane stores a pane the layout already holds: its row, the siblings
 // whose position changed and the tab's layout row. title is the pane's default
 // title.
 func writeNewPane(ctx context.Context, tx *sql.Tx, args *paneCreateArguments, panes []sessionPaneTab,
-	layout *layoutPayload, layoutVersion int, paneID, slotID, title, contextKey string, paneContext any, now time.Time) (*sessionEffect, error) {
+	layout *layout.Payload, layoutVersion int, paneID, slotID, title, contextKey string, paneContext any, now time.Time) (*sessionEffect, error) {
 	state := &layout.LayoutState
 	// Against the tab's rows, so a layout that names a pane without a row is refused.
 	rowIDs := []string{paneID}
 	for _, pane := range panes {
 		rowIDs = append(rowIDs, pane.ID)
 	}
-	if state.validate(rowIDs) != nil {
+	if state.Validate(rowIDs) != nil {
 		return nil, sessionRefusal("invalid_layout")
 	}
 	order := layoutPaneOrder(state, panes)
@@ -182,7 +183,7 @@ func writeNewPane(ctx context.Context, tx *sql.Tx, args *paneCreateArguments, pa
 	if err != nil {
 		return nil, sessionRefusal("internal_error")
 	}
-	encodedLayout, err := layout.encode()
+	encodedLayout, err := layout.Encode()
 	if err != nil {
 		return nil, sessionRefusal("internal_error")
 	}
@@ -307,7 +308,7 @@ func readTabPanes(ctx context.Context, tx *sql.Tx, tabID string) ([]sessionPaneT
 }
 
 // readTabLayout returns the decoded layout and its row's layout_version.
-func readTabLayout(ctx context.Context, tx *sql.Tx, tabID string) (*layoutPayload, int, error) {
+func readTabLayout(ctx context.Context, tx *sql.Tx, tabID string) (*layout.Payload, int, error) {
 	var payload string
 	var version int
 	err := tx.QueryRowContext(ctx, "SELECT layout_version, payload FROM session_layout_snapshots WHERE workspace_tab_id = ?", tabID).Scan(&version, &payload)
@@ -317,7 +318,7 @@ func readTabLayout(ctx context.Context, tx *sql.Tx, tabID string) (*layoutPayloa
 	if err != nil {
 		return nil, 0, err
 	}
-	layout, err := decodeLayoutPayload(payload)
+	layout, err := layout.DecodePayload(payload)
 	if err != nil {
 		return nil, 0, sessionRefusal("invalid_layout")
 	}
@@ -486,11 +487,11 @@ func nextPaneNumber(panes []sessionPaneTab) int {
 
 // layoutPaneOrder lists the tab's pane ids in layout leaf order, then each
 // slot's content order. Panes the layout does not hold keep their order after.
-func layoutPaneOrder(state *layoutState, panes []sessionPaneTab) []string {
+func layoutPaneOrder(state *layout.State, panes []sessionPaneTab) []string {
 	var order []string
-	for _, slotID := range state.Root.leafSlotIDs(nil) {
+	for _, slotID := range state.Root.LeafSlotIDs(nil) {
 		// A stored layout can name a leaf without a slot record; validate refuses it next.
-		if slot := state.slot(slotID); slot != nil {
+		if slot := state.Slot(slotID); slot != nil {
 			order = append(order, slot.ContentIDs...)
 		}
 	}

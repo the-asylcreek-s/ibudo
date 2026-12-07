@@ -66,7 +66,7 @@ func TestPaneCloseIdle(t *testing.T) {
 	if pv := exitPane(snapshot, "pv"); pv == nil || *pv.Position != 0 {
 		t.Fatalf("pv = %+v", pv)
 	}
-	if slot := exitLayout(t, snapshot, "t2").slot("s1"); !slices.Equal(slot.ContentIDs, []string{"pv"}) {
+	if slot := exitLayout(t, snapshot, "t2").Slot("s1"); !slices.Equal(slot.ContentIDs, []string{"pv"}) {
 		t.Fatalf("slot = %+v", slot)
 	}
 	waitForShells(t, s)
