@@ -545,8 +545,8 @@ identity epoch it came from.
   time. Its rows, revision, sequence, lineage and reset keys come from one
   consistent read, as in a staged `read`.
 - `session.batch` lists the rows one session write changed. Batches arrive in
-  sequence order. An empty batch is sent: a write that changes nothing still
-  takes a sequence.
+  sequence order. A write that changes nothing records no batch and takes no
+  sequence; a batch without rows is sent only when it carries a `reveal`.
 - `reveal` asks every Mac that follows the stream to bring `paneID` forward: a
   Mac whose keyboard focus is on `sourcePaneID` selects and focuses `paneID`,
   and a Mac whose keyboard is anywhere else does nothing. Only a write the

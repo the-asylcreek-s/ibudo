@@ -129,7 +129,8 @@ func (h *hostServices) startSSHConnectionLocked(profile sshProfile, paneID strin
 	}
 	log.Printf("ssh connect: connection for pane %s not started: %s", paneID, code)
 	if current != nil {
-		current.snapshot.Closed = true
+		old := current.snapshot.Resource
+		s.applySSHConnectionMethodLocked("ssh.close", managedTerminalReference{old.ConnectionID, old.Generation})
 	}
 	failed := &sshConnection{profile: profile, snapshot: &sshConnectionSnapshot{PaneID: paneID, Resource: resource,
 		State: sshFailed, Error: code, EndedAt: time.Now().UnixMilli()}}
