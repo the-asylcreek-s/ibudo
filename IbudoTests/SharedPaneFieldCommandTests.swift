@@ -84,9 +84,13 @@ final class SharedPaneFieldCommandTests: XCTestCase {
     }) { messages.append($0) }
     try await GestureFailurePresenter.$override.withValue(presenter) {
       let sender = SharedPaneFieldSender { commands }
-      XCTAssertTrue(sender.setDiffSource(.uncommitted, for: "pane-a"))
       XCTAssertTrue(sender.setDiffSource(.uncommitted, for: "pane-a", isUserGesture: true))
-      try await eventually { channel.sent.count == 2 && messages.count == 1 }
+      try await eventually { messages.count == 1 }
+      XCTAssertTrue(sender.setDiffSource(.uncommitted, for: "pane-a"))
+      try await eventually { channel.sent.count == 2 }
+      // Long enough for the refused background write to have reported, had it done so.
+      try await Task.sleep(for: .milliseconds(50))
+      XCTAssertEqual(messages.count, 1)
 
       let offline = SharedPaneFieldSender { nil }
       XCTAssertFalse(offline.setDiffSource(.uncommitted, for: "pane-a"))
