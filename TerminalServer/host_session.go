@@ -9,6 +9,8 @@ import (
 	"errors"
 	"io"
 	"maps"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 type sessionRow struct {
@@ -118,7 +120,7 @@ func readSessionSnapshot(ctx context.Context, tx *sql.Tx) (snapshot sessionSnaps
 func (h *hostServices) sessionRevision(generation string, snapshot sessionSnapshot, counter uint64) (string, error) {
 	digest := sha256.New()
 	err := json.NewEncoder(digest).Encode(struct {
-		Identity   hostIdentity
+		Identity   hostapi.Identity
 		Generation string
 		Counter    uint64
 		Snapshot   sessionSnapshot

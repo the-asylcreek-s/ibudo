@@ -1,4 +1,4 @@
-package main
+package hostapi
 
 import (
 	"crypto/rand"
@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-type hostIdentity struct {
+type Identity struct {
 	ServerID string `json:"serverID"`
 	Epoch    string `json:"epoch"`
 }
@@ -20,7 +20,7 @@ type hostIdentity struct {
 // doing so would silently reassign persisted resources to another server.
 // An empty file (creation interrupted before its write was durable) holds no
 // identity to protect, and refusing it would stop the server starting forever.
-func loadHostIdentity(dir string) (string, error) {
+func LoadIdentity(dir string) (string, error) {
 	id, empty, err := ensureHostIdentity(dir)
 	if empty {
 		if err := os.Remove(filepath.Join(dir, "installation-id")); err != nil {
@@ -49,10 +49,10 @@ func ensureHostIdentity(dir string) (string, bool, error) {
 	if !errors.Is(err, os.ErrExist) {
 		return "", false, err
 	}
-	return readHostIdentity(path)
+	return ReadIdentity(path)
 }
 
-func readHostIdentity(path string) (string, bool, error) {
+func ReadIdentity(path string) (string, bool, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return "", false, err

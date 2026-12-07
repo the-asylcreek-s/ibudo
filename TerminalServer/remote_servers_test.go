@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 const testRemoteProfileID = "D644173E-436D-4202-AC5B-12314CBD29E4"
@@ -67,7 +69,7 @@ func TestRemoteServersHostService(t *testing.T) {
 			installation = "33333333333333333333333333333333"
 		}
 		return &remoteServerLink{
-			info:       remoteServerProbe{remoteServerVersion{"mini", protocolVersion, "build", "mini"}, installation, testRemoteEpoch},
+			info:       remoteServerProbe{remoteServerVersion{"mini", hostapi.TerminalProtocolVersion, "build", "mini"}, installation, testRemoteEpoch},
 			socketPath: "/tmp/fake/forward",
 			exited:     a.exited,
 			close:      func() { close(a.closed) },
@@ -81,10 +83,10 @@ func TestRemoteServersHostService(t *testing.T) {
 	t.Cleanup(registry.close)
 	peer := context.Background()
 	owner := context.WithValue(peer, hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: true})
-	call := func(ctx context.Context, method, payload string) hostResponse {
-		return h.execute(ctx, hostRequest{Version: 1, ID: "fixture", Identity: &h.identity, Method: method, Payload: json.RawMessage(payload)})
+	call := func(ctx context.Context, method, payload string) hostapi.Response {
+		return h.execute(ctx, hostapi.Request{Version: 1, ID: "fixture", Identity: &h.identity, Method: method, Payload: json.RawMessage(payload)})
 	}
-	list := func() (hostResponse, []remoteServerRow) {
+	list := func() (hostapi.Response, []remoteServerRow) {
 		t.Helper()
 		resp := call(owner, "servers.list", "{}")
 		var result struct {
@@ -100,7 +102,7 @@ func TestRemoteServersHostService(t *testing.T) {
 		}
 		return resp, result.Servers
 	}
-	wantOK := func(resp hostResponse) {
+	wantOK := func(resp hostapi.Response) {
 		t.Helper()
 		if resp.Error != nil {
 			t.Fatal(resp.Error)
@@ -150,7 +152,7 @@ func TestRemoteServersHostService(t *testing.T) {
 		t.Fatalf("accepted non-object payload: %+v", invalid)
 	}
 	info := call(owner, "server.info", "{}")
-	var capabilities hostInfo
+	var capabilities hostapi.Info
 	if json.Unmarshal(info.Result, &capabilities) != nil || !slices.Contains(capabilities.Methods, "servers.rename") {
 		t.Errorf("rename is not advertised: %s", info.Result)
 	}
@@ -324,9 +326,9 @@ func TestRemoteServersVersionMismatchDoesNotPublishEndpoint(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			owner := context.WithValue(ctx, hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: true})
-			call := func(method, payload string) hostResponse {
-				return h.execute(owner, hostRequest{
-					Version: hostProtocolVersion, ID: "test", Identity: &h.identity,
+			call := func(method, payload string) hostapi.Response {
+				return h.execute(owner, hostapi.Request{
+					Version: hostapi.Version, ID: "test", Identity: &h.identity,
 					Method: method, Payload: json.RawMessage(payload),
 				})
 			}
@@ -386,7 +388,7 @@ func TestRemoteServersVersionMismatchDoesNotPublishEndpoint(t *testing.T) {
 			holdRetry.Store(false)
 			close(proceed)
 			assertMismatch(wait("offline"))
-			setVersions(protocolVersion, hostProtocolVersion)
+			setVersions(hostapi.TerminalProtocolVersion, hostapi.Version)
 			if result := call("servers.retry", `{"id":"`+pin.ID+`"}`); result.Error != nil {
 				t.Fatal(result.Error)
 			}
@@ -417,7 +419,7 @@ func TestRemoteServersToggleEnabled(t *testing.T) {
 		a := attempt{make(chan struct{}), make(chan struct{})}
 		attempts <- a
 		return &remoteServerLink{
-			info:       remoteServerProbe{remoteServerVersion{"book", protocolVersion, "build", "laptop"}, testRemoteInstallation, testRemoteEpoch},
+			info:       remoteServerProbe{remoteServerVersion{"book", hostapi.TerminalProtocolVersion, "build", "laptop"}, testRemoteInstallation, testRemoteEpoch},
 			socketPath: "/tmp/fake/book",
 			exited:     a.exited,
 			close:      func() { close(a.closed) },
@@ -436,10 +438,10 @@ func TestRemoteServersToggleEnabled(t *testing.T) {
 
 	peer := context.Background()
 	owner := context.WithValue(peer, hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: true})
-	call := func(ctx context.Context, method, payload string) hostResponse {
-		return h.execute(ctx, hostRequest{Version: 1, ID: "toggle", Identity: &h.identity, Method: method, Payload: json.RawMessage(payload)})
+	call := func(ctx context.Context, method, payload string) hostapi.Response {
+		return h.execute(ctx, hostapi.Request{Version: 1, ID: "toggle", Identity: &h.identity, Method: method, Payload: json.RawMessage(payload)})
 	}
-	list := func() (hostResponse, []remoteServerRow) {
+	list := func() (hostapi.Response, []remoteServerRow) {
 		t.Helper()
 		resp := call(owner, "servers.list", "{}")
 		var result struct {
@@ -450,7 +452,7 @@ func TestRemoteServersToggleEnabled(t *testing.T) {
 		}
 		return resp, result.Servers
 	}
-	wantOK := func(resp hostResponse) {
+	wantOK := func(resp hostapi.Response) {
 		t.Helper()
 		if resp.Error != nil {
 			t.Fatal(resp.Error)
@@ -482,7 +484,7 @@ func TestRemoteServersToggleEnabled(t *testing.T) {
 	}
 
 	info := call(owner, "server.info", "{}")
-	var capabilities hostInfo
+	var capabilities hostapi.Info
 	if json.Unmarshal(info.Result, &capabilities) != nil || !slices.Contains(capabilities.Methods, "servers.setEnabled") {
 		t.Fatalf("servers.setEnabled is not advertised: %s", info.Result)
 	}
@@ -599,7 +601,7 @@ func TestRemoteServersRapidToggleWaitsForPreviousForwardToClose(t *testing.T) {
 			close(secondStarted)
 		}
 		return &remoteServerLink{
-			info:       remoteServerProbe{remoteServerVersion{"book", protocolVersion, "build", "laptop"}, testRemoteInstallation, testRemoteEpoch},
+			info:       remoteServerProbe{remoteServerVersion{"book", hostapi.TerminalProtocolVersion, "build", "laptop"}, testRemoteInstallation, testRemoteEpoch},
 			socketPath: "/tmp/fake/book",
 			exited:     make(chan struct{}),
 			close: func() {
@@ -625,8 +627,8 @@ func TestRemoteServersRapidToggleWaitsForPreviousForwardToClose(t *testing.T) {
 	}()
 
 	owner := context.WithValue(context.Background(), hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: true})
-	call := func(method, payload string) hostResponse {
-		return h.execute(owner, hostRequest{Version: 1, ID: "rapid", Identity: &h.identity, Method: method, Payload: json.RawMessage(payload)})
+	call := func(method, payload string) hostapi.Response {
+		return h.execute(owner, hostapi.Request{Version: 1, ID: "rapid", Identity: &h.identity, Method: method, Payload: json.RawMessage(payload)})
 	}
 	added := call("servers.add", fmt.Sprintf(`{"profileID":%q}`, testRemoteProfileID))
 	if added.Error != nil {
@@ -637,7 +639,7 @@ func TestRemoteServersRapidToggleWaitsForPreviousForwardToClose(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	firstOffDone := make(chan hostResponse, 1)
+	firstOffDone := make(chan hostapi.Response, 1)
 	go func() {
 		firstOffDone <- call("servers.setEnabled", fmt.Sprintf(`{"id":%q,"enabled":false}`, row.ID))
 	}()
@@ -648,7 +650,7 @@ func TestRemoteServersRapidToggleWaitsForPreviousForwardToClose(t *testing.T) {
 	}
 
 	// A duplicate Turn Off while teardown is still running must also wait for the forward to close.
-	duplicateOffDone := make(chan hostResponse, 1)
+	duplicateOffDone := make(chan hostapi.Response, 1)
 	go func() {
 		duplicateOffDone <- call("servers.setEnabled", fmt.Sprintf(`{"id":%q,"enabled":false}`, row.ID))
 	}()
@@ -662,7 +664,7 @@ func TestRemoteServersRapidToggleWaitsForPreviousForwardToClose(t *testing.T) {
 	if resp := call("servers.setEnabled", fmt.Sprintf(`{"id":%q,"enabled":true}`, row.ID)); resp.Error != nil {
 		t.Fatal(resp.Error)
 	}
-	secondOffDone := make(chan hostResponse, 1)
+	secondOffDone := make(chan hostapi.Response, 1)
 	go func() {
 		secondOffDone <- call("servers.setEnabled", fmt.Sprintf(`{"id":%q,"enabled":false}`, row.ID))
 	}()

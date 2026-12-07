@@ -3,6 +3,8 @@ package main
 import (
 	"errors"
 	"sync"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 type sessionTable string
@@ -85,7 +87,7 @@ func (h *hostServices) recordSessionWrite(sessionRevision string, upserts sessio
 		h.sessionLog.batches = h.sessionLog.batches[1:]
 	}
 	h.sessionLog.mu.Unlock()
-	return batch, h.invalidate(hostDomainSession)
+	return batch, h.invalidate(hostapi.DomainSession)
 }
 
 // Cursor 0 is the rows as loaded at process start. The returned batches share

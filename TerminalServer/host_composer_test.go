@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 // Also used by ServerComposerServiceTests.swift to pin the Go/Swift wire shape.
@@ -29,21 +31,21 @@ func composerServer(t *testing.T) *server {
 	return &server{host: h}
 }
 
-func composerRPC(t *testing.T, s *server, method string, payload string) hostResponse {
+func composerRPC(t *testing.T, s *server, method string, payload string) hostapi.Response {
 	t.Helper()
-	return hostExchange(t, s, hostRequest{
+	return hostExchange(t, s, hostapi.Request{
 		Version: 1, ID: "composer-test", Identity: &s.host.identity, Method: method, Payload: json.RawMessage(payload),
 	})
 }
 
-func requireComposerCode(t *testing.T, reply hostResponse, code string) {
+func requireComposerCode(t *testing.T, reply hostapi.Response, code string) {
 	t.Helper()
 	if reply.Error == nil || reply.Error.Code != code {
 		t.Fatalf("want %s, got %+v %s", code, reply.Error, reply.Result)
 	}
 }
 
-func requireComposerChange(t *testing.T, reply hostResponse, changed bool, revision uint64) {
+func requireComposerChange(t *testing.T, reply hostapi.Response, changed bool, revision uint64) {
 	t.Helper()
 	if reply.Error != nil || reply.Revision != revision || string(reply.Result) != fmt.Sprintf(`{"changed":%t}`, changed) {
 		t.Fatalf("want changed=%t at %d, got %+v %s", changed, revision, reply, reply.Result)
@@ -52,8 +54,8 @@ func requireComposerChange(t *testing.T, reply hostResponse, changed bool, revis
 
 func TestComposerFramedPeersAndRetries(t *testing.T) {
 	s := composerServer(t)
-	info := hostExchange(t, s, hostRequest{Version: 1, ID: "info", Method: "server.info"})
-	var advertised hostInfo
+	info := hostExchange(t, s, hostapi.Request{Version: 1, ID: "info", Method: "server.info"})
+	var advertised hostapi.Info
 	if info.Error != nil || json.Unmarshal(info.Result, &advertised) != nil {
 		t.Fatal(info)
 	}
@@ -69,8 +71,8 @@ func TestComposerFramedPeersAndRetries(t *testing.T) {
 	}
 	stale := s.host.identity
 	stale.Epoch = "stale"
-	for _, identity := range []*hostIdentity{nil, &stale, {ServerID: "different-owner", Epoch: s.host.identity.Epoch}} {
-		requireComposerCode(t, hostExchange(t, s, hostRequest{
+	for _, identity := range []*hostapi.Identity{nil, &stale, {ServerID: "different-owner", Epoch: s.host.identity.Epoch}} {
+		requireComposerCode(t, hostExchange(t, s, hostapi.Request{
 			Version: 1, ID: "stale", Identity: identity, Method: "composer.list", Payload: json.RawMessage(list),
 		}), "stale_identity")
 	}
@@ -83,17 +85,17 @@ func TestComposerFramedPeersAndRetries(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitPayload := fmt.Sprintf(`{"after":%d,"domains":["composer"]}`, initial.Revision)
-	if err := json.NewEncoder(waiter).Encode(request{Op: "service", Service: &hostRequest{
+	if err := json.NewEncoder(waiter).Encode(request{Op: "service", Service: &hostapi.Request{
 		Version: 1, ID: "wait", Identity: &s.host.identity, Method: "changes.wait", Payload: json.RawMessage(waitPayload),
 	}}); err != nil {
 		t.Fatal(err)
 	}
 
-	add := func(fixture string) hostResponse {
+	add := func(fixture string) hostapi.Response {
 		return composerRPC(t, s, "composer.add", `{"workspaceTabID":"tab","comment":`+fixture+`}`)
 	}
 	requireComposerChange(t, add(composerOwnerFixture), true, initial.Revision+1)
-	var waited struct{ Service hostResponse }
+	var waited struct{ Service hostapi.Response }
 	if err := json.NewDecoder(waiter).Decode(&waited); err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +306,7 @@ func TestComposerLimitsAndFrameAllowance(t *testing.T) {
 		LineRange: composerLineRange{1, 1}, CommentText: strings.Repeat("c", composerTextLimit),
 		SelectedText: strings.Repeat("x", composerSelectionLimit-1) + "é",
 	}
-	add := func(c composerComment) hostResponse {
+	add := func(c composerComment) hostapi.Response {
 		t.Helper()
 		data, err := json.Marshal(c)
 		if err != nil {
@@ -372,14 +374,14 @@ func TestComposerLimitsAndFrameAllowance(t *testing.T) {
 func TestComposerUpdate(t *testing.T) {
 	s := composerServer(t)
 	const list = `{"workspaceTabID":"tab"}`
-	update := func(tab, id, text string) hostResponse {
+	update := func(tab, id, text string) hostapi.Response {
 		payload, err := json.Marshal(map[string]string{"workspaceTabID": tab, "commentID": id, "commentText": text})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return composerRPC(t, s, "composer.update", string(payload))
 	}
-	add := func(fixture string) hostResponse {
+	add := func(fixture string) hostapi.Response {
 		return composerRPC(t, s, "composer.add", `{"workspaceTabID":"tab","comment":`+fixture+`}`)
 	}
 	requireComposerChange(t, add(composerOwnerFixture), true, 1)
@@ -392,13 +394,13 @@ func TestComposerUpdate(t *testing.T) {
 	if err := waiter.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if err := json.NewEncoder(waiter).Encode(request{Op: "service", Service: &hostRequest{
+	if err := json.NewEncoder(waiter).Encode(request{Op: "service", Service: &hostapi.Request{
 		Version: 1, ID: "wait", Identity: &s.host.identity, Method: "changes.wait", Payload: json.RawMessage(`{"after":2,"domains":["composer"]}`),
 	}}); err != nil {
 		t.Fatal(err)
 	}
 	requireComposerChange(t, update("tab", "note-1", "Edited."), true, 3)
-	var waited struct{ Service hostResponse }
+	var waited struct{ Service hostapi.Response }
 	if err := json.NewDecoder(waiter).Decode(&waited); err != nil {
 		t.Fatal(err)
 	}

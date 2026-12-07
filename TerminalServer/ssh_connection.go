@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"ibudo-remote/sshclient"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 type sshConnectionState string
@@ -23,13 +25,13 @@ const (
 )
 
 type sshConnectionResource struct {
-	OperationID     string       `json:"operationID,omitempty"`
-	Owner           hostIdentity `json:"owner"`
-	ConnectionID    string       `json:"connectionID"`
-	Generation      string       `json:"generation"`
-	TerminalID      string       `json:"terminalID"`
-	ProfileID       string       `json:"profileID"`
-	ProfileRevision uint64       `json:"profileRevision"`
+	OperationID     string           `json:"operationID,omitempty"`
+	Owner           hostapi.Identity `json:"owner"`
+	ConnectionID    string           `json:"connectionID"`
+	Generation      string           `json:"generation"`
+	TerminalID      string           `json:"terminalID"`
+	ProfileID       string           `json:"profileID"`
+	ProfileRevision uint64           `json:"profileRevision"`
 }
 
 type sshConnectionSnapshot struct {
@@ -89,7 +91,7 @@ type sshConnection struct {
 func (s *server) restoreSSHConnectionLocked(terminalID string, snapshot *sshConnectionSnapshot) error {
 	snapshot.Helper = nil
 	r := snapshot.Resource
-	if r.TerminalID != terminalID || !sshUUID(r.ConnectionID) || !sshUUID(r.Generation) || !sshUUID(r.ProfileID) || r.Owner.ServerID == "" || r.Owner.Epoch == "" || r.ProfileRevision == 0 || s.sshConnections[r.ConnectionID] != nil {
+	if r.TerminalID != terminalID || !hostapi.ValidUUID(r.ConnectionID) || !hostapi.ValidUUID(r.Generation) || !hostapi.ValidUUID(r.ProfileID) || r.Owner.ServerID == "" || r.Owner.Epoch == "" || r.ProfileRevision == 0 || s.sshConnections[r.ConnectionID] != nil {
 		return errors.New("invalid managed connection ledger")
 	}
 	if s.host != nil && r.Owner.ServerID != s.host.identity.ServerID {
@@ -127,7 +129,7 @@ func (s *server) sshChangedLocked(connection *sshConnection) {
 	}
 	s.recordSSHConnectionOwnerEvent(connection)
 	if s.host != nil {
-		s.host.invalidate(hostDomainSSHConnections)
+		s.host.invalidate(hostapi.DomainSSHConnections)
 		s.host.wakeSSHRows()
 	}
 }

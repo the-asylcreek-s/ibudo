@@ -6,6 +6,8 @@ import (
 	"errors"
 	"strings"
 	"unicode/utf8"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 type sshRecoveryMarker struct {
@@ -54,7 +56,7 @@ func (v *sshRecoveryValues) unavailable(field, reason string) { v.mark(field, "u
 
 func readSSHRecoveryCandidate(ctx context.Context, tx *sql.Tx, id string) (sshRecoveryCandidate, error) {
 	unavailable := sshRecoveryCandidate{Outcome: "unavailable"}
-	if err := uuidFieldProblem("id", id); err != nil {
+	if err := hostapi.UUIDFieldProblem("id", id); err != nil {
 		return unavailable, err
 	}
 	id = strings.ToUpper(id)

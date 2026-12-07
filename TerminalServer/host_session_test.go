@@ -12,12 +12,14 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func sessionFixture(t *testing.T) *hostServices {
 	t.Helper()
 	storage, _ := storageFixture(t)
-	h := &hostServices{storage: storage, identity: hostIdentity{"owner", "epoch"}, sessions: newHostExchanges(), changed: make(chan struct{}), sshRowWake: make(chan struct{}, 1)}
+	h := &hostServices{storage: storage, identity: hostapi.Identity{ServerID: "owner", Epoch: "epoch"}, sessions: newHostExchanges(), changed: make(chan struct{}), sshRowWake: make(chan struct{}, 1)}
 
 	return h
 }
@@ -194,7 +196,7 @@ func TestSessionReadWithFailedStorageAndLegacyImportRejected(t *testing.T) {
 
 func TestSessionLargeReadThroughSharedExchange(t *testing.T) {
 	h := sessionFixture(t)
-	payload := strings.Repeat("x", hostPayloadLimit+1)
+	payload := strings.Repeat("x", hostapi.PayloadLimit+1)
 	sessionSQL(t, h, "INSERT INTO session_windows (id,selected_workspace_id,payload,updated_at) VALUES ('window','base',?,'stored timestamp')", payload)
 	call := func(operation string, request hostExchangeRequest, owner bool) (any, string) {
 		data, _ := json.Marshal(request)
@@ -231,7 +233,7 @@ func TestSessionLargeReadThroughSharedExchange(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	if receipt.Error != "" || receipt.Size <= hostPayloadLimit {
+	if receipt.Error != "" || receipt.Size <= hostapi.PayloadLimit {
 		t.Fatal(receipt)
 	}
 	var result bytes.Buffer
@@ -264,7 +266,7 @@ func TestSessionExchangeRejectsReplace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := hostRequest{Version: 1, ID: "replace-exchange", Identity: &h.identity, Method: "session.exchange.begin", Payload: payload}
+	req := hostapi.Request{Version: 1, ID: "replace-exchange", Identity: &h.identity, Method: "session.exchange.begin", Payload: payload}
 	reply := h.execute(t.Context(), req)
 	if reply.Error == nil || reply.Error.Code != "invalid_request" || len(reply.Result) != 0 || len(h.sessions.entries) != 0 {
 		for id := range h.sessions.entries {

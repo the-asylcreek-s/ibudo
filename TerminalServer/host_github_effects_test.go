@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func (f *githubWorkflowFixture) fixtureBranch(oid string) string {
@@ -622,13 +624,13 @@ func fixtureBeginViaExchange(t *testing.T, h *hostServices, scope githubMutation
 		githubMutationScope
 		githubMutationInput
 	}{scope, input})
-	if err != nil || len(payload) <= hostRequestLimit {
+	if err != nil || len(payload) <= hostapi.RequestLimit {
 		t.Fatalf("expected oversized typed payload: %d %v", len(payload), err)
 	}
 	call := func(method string, request sshExchangeRequest) sshExchangeReceipt {
 		t.Helper()
 		data, _ := json.Marshal(request)
-		reply := h.execute(ctx, hostRequest{Version: 1, ID: "exchange", Identity: &h.identity, Method: "ssh.exchange." + method, Payload: data})
+		reply := h.execute(ctx, hostapi.Request{Version: 1, ID: "exchange", Identity: &h.identity, Method: "ssh.exchange." + method, Payload: data})
 		var receipt sshExchangeReceipt
 		if reply.Error != nil || json.Unmarshal(reply.Result, &receipt) != nil || receipt.Error != "" {
 			t.Fatalf("exchange %s: %+v %s", method, reply.Error, reply.Result)
@@ -766,12 +768,12 @@ func TestGitHubCreateUsesSelectedBranchWithoutCheckingItOut(t *testing.T) {
 				"kind": "create", "expectedHost": "github.com", "expectedRepository": "fixture/project",
 				"create": create,
 			}
-			begin := func() hostResponse {
+			begin := func() hostapi.Response {
 				payload, err := json.Marshal(request)
 				if err != nil {
 					t.Fatal(err)
 				}
-				return h.execute(context.Background(), hostRequest{
+				return h.execute(context.Background(), hostapi.Request{
 					Version: 1, ID: "request", Identity: &h.identity, Method: "github.mutation.begin", Payload: payload,
 				})
 			}

@@ -9,6 +9,8 @@ import (
 	"net"
 	"strings"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 const managedResetPrefix = "\nibudo-reset-v1:"
@@ -29,16 +31,16 @@ func decodeManagedReset(key string) (*managedResetIntent, error) {
 		return nil, errors.New("invalid reset intent")
 	}
 	var intent managedResetIntent
-	if len(key) > 4096 || decodeSSHRequest([]byte(strings.TrimPrefix(key, managedResetPrefix)), &intent) != nil {
+	if len(key) > 4096 || hostapi.Decode([]byte(strings.TrimPrefix(key, managedResetPrefix)), &intent) != nil {
 		return nil, errors.New("invalid reset intent")
 	}
 	switch intent.Kind {
 	case "managedSSH":
-		if !sshUUID(intent.ConnectionID) || !sshUUID(intent.Generation) || intent.TerminalID != "ssh-"+intent.ConnectionID || (intent.OperationID != "" && !sshUUID(intent.OperationID)) {
+		if !hostapi.ValidUUID(intent.ConnectionID) || !hostapi.ValidUUID(intent.Generation) || intent.TerminalID != "ssh-"+intent.ConnectionID || (intent.OperationID != "" && !hostapi.ValidUUID(intent.OperationID)) {
 			return nil, errors.New("invalid reset intent")
 		}
 	case "pendingSSH":
-		if !sshUUID(intent.OperationID) || intent.ConnectionID != "" || intent.Generation != "" || intent.TerminalID != "" {
+		if !hostapi.ValidUUID(intent.OperationID) || intent.ConnectionID != "" || intent.Generation != "" || intent.TerminalID != "" {
 			return nil, errors.New("invalid reset intent")
 		}
 	default:
@@ -53,7 +55,7 @@ func decodeManagedReset(key string) (*managedResetIntent, error) {
 }
 
 func (i managedResetIntent) matchesResource(r sshConnectionResource) bool {
-	if r.Owner != (hostIdentity{i.ServerID, i.Epoch}) {
+	if r.Owner != (hostapi.Identity{ServerID: i.ServerID, Epoch: i.Epoch}) {
 		return false
 	}
 	if i.Kind == "pendingSSH" {
@@ -97,15 +99,15 @@ func (s *server) closeStartupManagedReset(intent *managedResetIntent) bool {
 	return code == ""
 }
 
-func resetHostCall(path string, identity *hostIdentity, method string, payload any) (hostResponse, error) {
-	var response hostResponse
+func resetHostCall(path string, identity *hostapi.Identity, method string, payload any) (hostapi.Response, error) {
+	var response hostapi.Response
 	conn, err := net.DialTimeout("unix", path, time.Second)
 	if err != nil {
 		return response, err
 	}
 	defer conn.Close()
 	conn.SetDeadline(time.Now().Add(2 * time.Second))
-	id, err := sshNewUUID()
+	id, err := hostapi.NewUUID()
 	if err != nil {
 		return response, err
 	}
@@ -113,18 +115,18 @@ func resetHostCall(path string, identity *hostIdentity, method string, payload a
 	if err != nil {
 		return response, err
 	}
-	if err = json.NewEncoder(conn).Encode(request{Op: "service", Service: &hostRequest{Version: hostProtocolVersion, ID: id, Identity: identity, Method: method, Payload: data}}); err != nil {
+	if err = json.NewEncoder(conn).Encode(request{Op: "service", Service: &hostapi.Request{Version: hostapi.Version, ID: id, Identity: identity, Method: method, Payload: data}}); err != nil {
 		return response, err
 	}
 	var envelope struct {
-		Type    string       `json:"type"`
-		Service hostResponse `json:"service"`
+		Type    string           `json:"type"`
+		Service hostapi.Response `json:"service"`
 	}
-	if err = json.NewDecoder(io.LimitReader(conn, hostEnvelopeLimit+1)).Decode(&envelope); err != nil {
+	if err = json.NewDecoder(io.LimitReader(conn, hostapi.EnvelopeLimit+1)).Decode(&envelope); err != nil {
 		return response, err
 	}
 	response = envelope.Service
-	if envelope.Type != "service" || response.Version != hostProtocolVersion || response.ID != id || response.Identity.ServerID == "" || response.Identity.Epoch == "" || (identity != nil && response.Identity != *identity) {
+	if envelope.Type != "service" || response.Version != hostapi.Version || response.ID != id || response.Identity.ServerID == "" || response.Identity.Epoch == "" || (identity != nil && response.Identity != *identity) {
 		return response, errors.New("invalid reset service reply")
 	}
 	if response.Error != nil {
@@ -155,7 +157,7 @@ func closeManagedReset(path string, intent managedResetIntent) error {
 			}
 			return snapshot, err
 		}
-		if json.Unmarshal(reply.Result, &snapshot) != nil || snapshot.Resource.Owner != (hostIdentity{ServerID: intent.ServerID, Epoch: intent.Epoch}) || snapshot.Resource.ConnectionID != intent.ConnectionID || snapshot.Resource.Generation != intent.Generation || snapshot.Resource.TerminalID != intent.TerminalID {
+		if json.Unmarshal(reply.Result, &snapshot) != nil || snapshot.Resource.Owner != (hostapi.Identity{ServerID: intent.ServerID, Epoch: intent.Epoch}) || snapshot.Resource.ConnectionID != intent.ConnectionID || snapshot.Resource.Generation != intent.Generation || snapshot.Resource.TerminalID != intent.TerminalID {
 			return snapshot, errors.New("reset resource mismatch")
 		}
 		return snapshot, nil

@@ -8,10 +8,12 @@ import (
 	"os"
 	"strings"
 	"unicode/utf8"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func (h *hostServices) invalidateRemoteServers() uint64 {
-	return h.invalidate(hostDomainServers)
+	return h.invalidate(hostapi.DomainServers)
 }
 
 func (h *hostServices) startRemoteServers(dir, socket string) {
@@ -60,7 +62,7 @@ func (h *hostServices) executeRemoteServers(ctx context.Context, method string, 
 	switch method {
 	case "servers.list":
 		var request struct{}
-		if decodeSSHRequest(payload, &request) != nil {
+		if hostapi.Decode(payload, &request) != nil {
 			return nil, remoteServerFailure{code: "invalid_request"}
 		}
 		rows, code := h.remoteServers.list()
@@ -80,13 +82,13 @@ func (h *hostServices) executeRemoteServers(ctx context.Context, method string, 
 			ColorPalette []string            `json:"colorPalette,omitempty"`
 			Local        remoteServerVersion `json:"local"`
 			Servers      []remoteServerRow   `json:"servers"`
-		}{palette, remoteServerVersion{hostname, protocolVersion, buildID, h.deviceKind}, rows}, remoteServerFailure{code: code}
+		}{palette, remoteServerVersion{hostname, hostapi.TerminalProtocolVersion, buildID, h.deviceKind}, rows}, remoteServerFailure{code: code}
 	case "servers.add":
 		var request struct {
 			ProfileID   string `json:"profileID"`
 			DisplayName string `json:"displayName"`
 		}
-		if !utf8.Valid(payload) || decodeSSHRequest(payload, &request) != nil || !sshUUID(request.ProfileID) {
+		if !utf8.Valid(payload) || hostapi.Decode(payload, &request) != nil || !hostapi.ValidUUID(request.ProfileID) {
 			return nil, remoteServerFailure{code: "invalid_request"}
 		}
 		name := strings.TrimSpace(request.DisplayName)
@@ -99,7 +101,7 @@ func (h *hostServices) executeRemoteServers(ctx context.Context, method string, 
 			ID          string `json:"id"`
 			DisplayName string `json:"displayName"`
 		}
-		if !utf8.Valid(payload) || decodeSSHRequest(payload, &request) != nil || !sshUUID(request.ID) {
+		if !utf8.Valid(payload) || hostapi.Decode(payload, &request) != nil || !hostapi.ValidUUID(request.ID) {
 			return nil, remoteServerFailure{code: "invalid_request"}
 		}
 		name := strings.TrimSpace(request.DisplayName)
@@ -112,7 +114,7 @@ func (h *hostServices) executeRemoteServers(ctx context.Context, method string, 
 			ID    string `json:"id"`
 			Color string `json:"color"`
 		}
-		if decodeSSHRequest(payload, &request) != nil || !sshUUID(request.ID) || !validRemoteServerColor(request.Color) {
+		if hostapi.Decode(payload, &request) != nil || !hostapi.ValidUUID(request.ID) || !validRemoteServerColor(request.Color) {
 			return nil, remoteServerFailure{code: "invalid_request"}
 		}
 		return struct{}{}, remoteServerFailure{code: h.remoteServers.setColor(request.ID, strings.ToUpper(request.Color))}
@@ -121,7 +123,7 @@ func (h *hostServices) executeRemoteServers(ctx context.Context, method string, 
 			ID      string `json:"id"`
 			Enabled *bool  `json:"enabled"`
 		}
-		if decodeSSHRequest(payload, &request) != nil || !sshUUID(request.ID) || request.Enabled == nil {
+		if hostapi.Decode(payload, &request) != nil || !hostapi.ValidUUID(request.ID) || request.Enabled == nil {
 			return nil, remoteServerFailure{code: "invalid_request"}
 		}
 		return struct{}{}, remoteServerFailure{code: h.remoteServers.setEnabled(request.ID, *request.Enabled)}
@@ -129,7 +131,7 @@ func (h *hostServices) executeRemoteServers(ctx context.Context, method string, 
 		var request struct {
 			ID string `json:"id"`
 		}
-		if decodeSSHRequest(payload, &request) != nil || !sshUUID(request.ID) {
+		if hostapi.Decode(payload, &request) != nil || !hostapi.ValidUUID(request.ID) {
 			return nil, remoteServerFailure{code: "invalid_request"}
 		}
 		if method == "servers.retry" {

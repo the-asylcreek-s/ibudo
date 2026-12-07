@@ -10,11 +10,13 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func testSSHConnectionSnapshot() *sshConnectionSnapshot {
 	return &sshConnectionSnapshot{Resource: sshConnectionResource{
-		Owner: hostIdentity{"installation", "epoch"}, ConnectionID: "11111111-2222-3333-4444-555555555555", Generation: "22222222-2222-3333-4444-555555555555", TerminalID: "ssh-test", ProfileID: "33333333-2222-3333-4444-555555555555", ProfileRevision: 7,
+		Owner: hostapi.Identity{ServerID: "installation", Epoch: "epoch"}, ConnectionID: "11111111-2222-3333-4444-555555555555", Generation: "22222222-2222-3333-4444-555555555555", TerminalID: "ssh-test", ProfileID: "33333333-2222-3333-4444-555555555555", ProfileRevision: 7,
 	}, State: sshAuthenticating}
 }
 
@@ -48,7 +50,7 @@ func waitSSHState(t *testing.T, h *hostServices, ref managedTerminalReference, s
 
 func TestSSHOwnedPTYSurvivesZeroViewersAndDisconnectsExactGeneration(t *testing.T) {
 	s := testServer(t)
-	s.host = &hostServices{owner: s, identity: hostIdentity{"installation", "epoch"}, changed: make(chan struct{})}
+	s.host = &hostServices{owner: s, identity: hostapi.Identity{ServerID: "installation", Epoch: "epoch"}, changed: make(chan struct{})}
 	directory, err := os.MkdirTemp("/tmp", "ibudo-ssh-test-")
 	if err != nil {
 		t.Fatal(err)

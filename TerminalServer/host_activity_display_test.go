@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	"ibudo-remote/gitrepository"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func TestActivityDisplayPersistsEveryOwnerFamily(t *testing.T) {
@@ -148,7 +150,7 @@ func TestActivityDisplaySanitizesBoundsAndNeverEntersTrace(t *testing.T) {
 	if err := h.activity.write(context.Background(), pending); err != nil {
 		t.Fatal(err)
 	}
-	next := newHostActivity(h.storage, hostIdentity{h.identity.ServerID, "next-epoch"})
+	next := newHostActivity(h.storage, hostapi.Identity{ServerID: h.identity.ServerID, Epoch: "next-epoch"})
 	if err := next.storageReady(context.Background()); err != nil {
 		t.Fatal(err)
 	}

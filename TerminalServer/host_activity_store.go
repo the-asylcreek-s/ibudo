@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 const hostActivityPendingLimit = 256
@@ -41,7 +43,7 @@ type hostActivityHealth struct {
 
 type hostActivity struct {
 	storage               *hostStorage
-	identity              hostIdentity
+	identity              hostapi.Identity
 	mu                    sync.Mutex
 	pending               []hostActivityEvent
 	failureCount          uint64
@@ -53,7 +55,7 @@ type hostActivity struct {
 	notificationCommitted func()
 }
 
-func newHostActivity(storage *hostStorage, identity hostIdentity) *hostActivity {
+func newHostActivity(storage *hostStorage, identity hostapi.Identity) *hostActivity {
 	return &hostActivity{storage: storage, identity: identity}
 }
 
@@ -210,7 +212,7 @@ func sanitizeHostActivityEvent(event hostActivityEvent) (hostActivityEvent, erro
 	paneID := event.Context.PaneID
 	event.Context = safeHostActivityContext(event.Context)
 	if event.EventType == terminalNotificationEvent {
-		if paneID == nil || !validTerminalID(*paneID) {
+		if paneID == nil || !hostapi.ValidTerminalID(*paneID) {
 			return event, errActivityInvalid
 		}
 		// Terminal IDs are opaque; apply display sanitization only to display fields.

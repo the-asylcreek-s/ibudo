@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"strings"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 type sshCredentialCursor struct {
@@ -15,7 +17,7 @@ type sshCredentialCursor struct {
 func executeSSHPendingCredentials(ctx context.Context, tx *sql.Tx, operation string, payload json.RawMessage) (any, error) {
 	switch operation {
 	case "pending.upperBound":
-		if decodeSSHRequest(payload, &struct{}{}) != nil {
+		if hostapi.Decode(payload, &struct{}{}) != nil {
 			return nil, errInvalidCredentialRequest
 		}
 		cursor, err := pendingSSHCredentialUpperBound(ctx, tx)
@@ -27,7 +29,7 @@ func executeSSHPendingCredentials(ctx context.Context, tx *sql.Tx, operation str
 			After   *sshCredentialCursor `json:"after,omitempty"`
 			Through *sshCredentialCursor `json:"through"`
 		}
-		if decodeSSHRequest(payload, &request) != nil || request.Through == nil ||
+		if hostapi.Decode(payload, &request) != nil || request.Through == nil ||
 			!request.Through.valid() || (request.After != nil && !request.After.valid()) {
 			return nil, errInvalidCredentialRequest
 		}
@@ -36,7 +38,7 @@ func executeSSHPendingCredentials(ctx context.Context, tx *sql.Tx, operation str
 	var request struct {
 		CredentialID sshCredentialID `json:"credentialID"`
 	}
-	if decodeSSHRequest(payload, &request) != nil || !sshUUID(request.CredentialID.RawValue) {
+	if hostapi.Decode(payload, &request) != nil || !hostapi.ValidUUID(request.CredentialID.RawValue) {
 		return nil, errInvalidCredentialRequest
 	}
 	id := strings.ToUpper(request.CredentialID.RawValue)
@@ -120,7 +122,7 @@ const sshCredentialPendingProjection = `SELECT ` +
 	FROM ssh_credential_pending_deletions`
 
 func (c *sshCredentialCursor) valid() bool {
-	return sshFinite(c.CreatedAt) && sshUUID(c.CredentialID.RawValue)
+	return sshFinite(c.CreatedAt) && hostapi.ValidUUID(c.CredentialID.RawValue)
 }
 
 func pendingSSHCredentialUpperBound(ctx context.Context, tx *sql.Tx) (*sshCredentialCursor, error) {

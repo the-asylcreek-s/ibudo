@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"sort"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 // errLost marks a terminal created by a previous server instance. Its process
@@ -311,7 +313,7 @@ func (h *hostServices) reconcilePendingSSHLedger(ctx context.Context) error {
 		return err
 	}
 	h.sshLedgerReconcilePending = false
-	h.invalidate(hostDomainSSHConnections)
+	h.invalidate(hostapi.DomainSSHConnections)
 	h.wakeSSHRows()
 	return nil
 }

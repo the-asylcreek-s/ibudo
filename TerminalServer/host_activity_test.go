@@ -8,12 +8,14 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func activityFixture(t *testing.T) (*hostActivity, string) {
 	t.Helper()
 	storage, path := storageFixture(t)
-	return newHostActivity(storage, hostIdentity{"owner", "epoch"}), path
+	return newHostActivity(storage, hostapi.Identity{ServerID: "owner", Epoch: "epoch"}), path
 }
 
 func activityEvent(id, status string) hostActivityEvent {
@@ -93,7 +95,7 @@ func TestActivityMetadataPrivacyAndReconciliation(t *testing.T) {
 	if err := a.write(ctx, finished); err != nil {
 		t.Fatal(err)
 	}
-	next := newHostActivity(a.storage, hostIdentity{"owner", "new-epoch"})
+	next := newHostActivity(a.storage, hostapi.Identity{ServerID: "owner", Epoch: "new-epoch"})
 	if err := next.storageReady(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +220,7 @@ func TestActivityByteBoundAndRetention(t *testing.T) {
 		t.Fatal(len(data), len(page.Events), page.HasMore)
 	}
 	if err := a.storage.withDatabase(ctx, func(db *sql.DB) error {
-		_, err := db.Exec(`UPDATE activity_events SET summary=? WHERE id='latest'`, strings.Repeat("x", hostPayloadLimit))
+		_, err := db.Exec(`UPDATE activity_events SET summary=? WHERE id='latest'`, strings.Repeat("x", hostapi.PayloadLimit))
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -333,7 +335,7 @@ func TestActivityReconciliationLeavesIncompleteOrInconsistentAttributionUntouche
 			t.Fatal(err)
 		}
 	}
-	next := newHostActivity(a.storage, hostIdentity{"owner", "next"})
+	next := newHostActivity(a.storage, hostapi.Identity{ServerID: "owner", Epoch: "next"})
 	if err := next.storageReady(ctx); err != nil {
 		t.Fatal(err)
 	}

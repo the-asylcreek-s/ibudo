@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"ibudo-remote/sshclient"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func TestSSHHelperRecovery(t *testing.T) {
@@ -35,7 +37,7 @@ func TestSSHHelperRecovery(t *testing.T) {
 				t.Skip(err)
 			}
 			s := testServer(t)
-			s.host = &hostServices{owner: s, changed: make(chan struct{}), trace: newHostTrace(t.TempDir(), hostIdentity{})}
+			s.host = &hostServices{owner: s, changed: make(chan struct{}), trace: newHostTrace(t.TempDir(), hostapi.Identity{})}
 			snapshot := testSSHConnectionSnapshot()
 			snapshot.State = sshConnected
 			ref := managedTerminalReference{snapshot.Resource.ConnectionID, snapshot.Resource.Generation}
@@ -188,7 +190,7 @@ func TestSSHHelperRecovery(t *testing.T) {
 					s.superviseSSHHelpers(ctx, c, root, run, launch, func(context.Context) bool { return true })
 				}
 				s.mu.Unlock()
-				after, changed, _ := s.host.changeWaitState(0, []hostChangeDomain{hostDomainSSHConnections})
+				after, changed, _ := s.host.changeWaitState(0, []hostapi.Domain{hostapi.DomainSSHConnections})
 				response, code := sshConnectionRequest(t, s.host, "ssh.retry_remote_helper", ref)
 				if code != "" || response.Resource.Generation != ref.Generation {
 					t.Fatalf("retry changed the SSH connection: code=%s, snapshot=%+v", code, response)
@@ -199,7 +201,7 @@ func TestSSHHelperRecovery(t *testing.T) {
 				}()
 				select {
 				case <-changed:
-					if _, _, relevant := s.host.changeWaitState(after, []hostChangeDomain{hostDomainSSHConnections}); !relevant {
+					if _, _, relevant := s.host.changeWaitState(after, []hostapi.Domain{hostapi.DomainSSHConnections}); !relevant {
 						t.Fatal("helper retry did not invalidate SSH connections")
 					}
 				default:

@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func TestSessionResetAndAcknowledgeKeepOpaqueKeys(t *testing.T) {
@@ -198,16 +200,16 @@ func (c sessionWaitContext) Done() <-chan struct{} {
 func TestSessionConcurrentResetsPublishOnlyOneChange(t *testing.T) {
 	h := sessionFixture(t)
 	initial := sessionRead(t, h)
-	h.invalidate(hostDomainActivity) // Other services publish on the same host cursor.
+	h.invalidate(hostapi.DomainActivity) // Other services publish on the same host cursor.
 	sessionSQL(t, h, "INSERT INTO session_reset_terminals VALUES ('preserve')")
 	sessionSQL(t, h, "CREATE TABLE unrelated(id TEXT); INSERT INTO unrelated VALUES ('preserve')")
 	input, _ := json.Marshal(sessionResetRequest{initial.SessionRevision, sessionResetKeys{[]string{}}})
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	waiter := make(chan hostResponse, 1)
+	waiter := make(chan hostapi.Response, 1)
 	waiting := make(chan struct{})
 	go func() {
-		waiter <- h.execute(sessionWaitContext{ctx, waiting}, hostRequest{Version: 1, ID: "wait", Identity: &h.identity, Method: "changes.wait", Payload: json.RawMessage(`{"after":1}`)})
+		waiter <- h.execute(sessionWaitContext{ctx, waiting}, hostapi.Request{Version: 1, ID: "wait", Identity: &h.identity, Method: "changes.wait", Payload: json.RawMessage(`{"after":1}`)})
 	}()
 	select {
 	case <-waiting:
@@ -294,7 +296,7 @@ func TestSessionRevisionExpiresWithEpochAndDatabaseGeneration(t *testing.T) {
 	if initial.Lineage == nil || initial.Lineage.DatabaseGeneration != h.storage.generation || initial.Lineage.ResetCounter != 0 {
 		t.Fatal(initial.Lineage)
 	}
-	restarted := &hostServices{identity: hostIdentity{h.identity.ServerID, "restarted"}, storage: h.storage, changed: make(chan struct{})}
+	restarted := &hostServices{identity: hostapi.Identity{ServerID: h.identity.ServerID, Epoch: "restarted"}, storage: h.storage, changed: make(chan struct{})}
 	if _, _, code := resetSession(t, restarted, initial.SessionRevision); code != "session_conflict" {
 		t.Fatal(code)
 	}

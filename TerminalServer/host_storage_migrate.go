@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 const hostV13MigrationID = "013_server_owned_storage"
@@ -81,7 +83,7 @@ func applyHostV15(tx *sql.Tx, timestamp string) error {
 }
 
 func (s *hostStorage) create(movedPath string) error {
-	generation, err := sshNewUUID()
+	generation, err := hostapi.NewUUID()
 	if err != nil {
 		return err
 	}
@@ -144,10 +146,10 @@ func (s *hostStorage) create(movedPath string) error {
 
 func upgradeV12(path string, tx *sql.Tx) (string, error) {
 	generation := ""
-	if legacy, err := os.ReadFile(path + ".generation"); err == nil && sshUUID(string(legacy)) {
+	if legacy, err := os.ReadFile(path + ".generation"); err == nil && hostapi.ValidUUID(string(legacy)) {
 		generation = string(legacy)
 	} else {
-		generation, err = sshNewUUID()
+		generation, err = hostapi.NewUUID()
 		if err != nil {
 			return "", err
 		}

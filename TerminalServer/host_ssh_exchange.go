@@ -10,6 +10,8 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 const sshExchangeChunk = 32 * 1024
@@ -71,9 +73,9 @@ func (x *sshExchanges) expire(id string) {
 // detail explains an invalid_request by field or inner method name only. It is
 // returned to the caller and never stored in a receipt.
 func (h *hostServices) executeSSHExchange(ctx context.Context, method string, payload json.RawMessage) (result any, code, detail string) {
-	invalid := func(err error) (any, string, string) { return nil, "invalid_request", requestErrorDetail(err) }
+	invalid := func(err error) (any, string, string) { return nil, "invalid_request", hostapi.RequestErrorDetail(err) }
 	var request sshExchangeRequest
-	if err := decodeSSHRequest(payload, &request); err != nil {
+	if err := hostapi.Decode(payload, &request); err != nil {
 		return invalid(err)
 	}
 	x := h.sshExchanges
@@ -81,26 +83,26 @@ func (h *hostServices) executeSSHExchange(ctx context.Context, method string, pa
 	defer x.mu.Unlock()
 	if method == "ssh.exchange.begin" {
 		if request.ID != "" {
-			return invalid(fieldProblem("id", "is not allowed on begin"))
+			return invalid(hostapi.FieldProblem("id", "is not allowed on begin"))
 		}
-		if err := exchangeUnexpectedChunk("begin", int64(request.Offset), len(request.Data)); err != nil {
+		if err := hostapi.ExchangeUnexpectedChunk("begin", int64(request.Offset), len(request.Data)); err != nil {
 			return invalid(err)
 		}
 		if request.Size < 2 {
-			return invalid(fieldProblem("size", "must be at least 2"))
+			return invalid(hostapi.FieldProblem("size", "must be at least 2"))
 		}
 		if request.Size > sshExchangeRequestLimit {
-			return invalid(fieldProblem("size", fmt.Sprintf("exceeds the %d-byte limit", sshExchangeRequestLimit)))
+			return invalid(hostapi.FieldProblem("size", fmt.Sprintf("exceeds the %d-byte limit", sshExchangeRequestLimit)))
 		}
 		if !sshExchangeMethod(request.Method) {
-			return invalid(exchangeMethodProblem(request.Method, "use the full method name, such as \"ssh.close\""))
+			return invalid(hostapi.ExchangeMethodProblem(request.Method, "use the full method name, such as \"ssh.close\""))
 		}
 		if request.Method == "github.mutation.begin" {
 			if h.githubMutator() == nil {
-				return invalid(exchangeMethodProblem(request.Method, "this server has no GitHub mutator"))
+				return invalid(hostapi.ExchangeMethodProblem(request.Method, "this server has no GitHub mutator"))
 			}
-			if request.Size > hostPayloadLimit {
-				return invalid(fieldProblem("size", fmt.Sprintf("exceeds the %d-byte limit for this method", hostPayloadLimit)))
+			if request.Size > hostapi.PayloadLimit {
+				return invalid(hostapi.FieldProblem("size", fmt.Sprintf("exceeds the %d-byte limit for this method", hostapi.PayloadLimit)))
 			}
 		}
 		if sshCredentialExchangeMethod(request.Method) && !directOwnerGUI(ctx) {
@@ -108,12 +110,12 @@ func (h *hostServices) executeSSHExchange(ctx context.Context, method string, pa
 		}
 		digest, err := hex.DecodeString(request.Digest)
 		if err != nil || len(digest) != sha256.Size {
-			return invalid(exchangeDigestProblem)
+			return invalid(hostapi.ExchangeDigestProblem)
 		}
 		if len(x.entries) >= 8 {
 			return nil, "busy", ""
 		}
-		id, err := sshNewUUID()
+		id, err := hostapi.NewUUID()
 		if err != nil {
 			return nil, "unavailable", ""
 		}
@@ -122,7 +124,7 @@ func (h *hostServices) executeSSHExchange(ctx context.Context, method string, pa
 		x.entries[id] = entry
 		return entry.receipt, "", ""
 	}
-	if err := exchangeBeginOnlyFields(request.Method, request.Size != 0, request.Digest); err != nil {
+	if err := hostapi.ExchangeBeginOnlyFields(request.Method, request.Size != 0, request.Digest); err != nil {
 		return invalid(err)
 	}
 	entry := x.entries[request.ID]
@@ -137,33 +139,33 @@ func (h *hostServices) executeSSHExchange(ctx context.Context, method string, pa
 	switch method {
 	case "ssh.exchange.append":
 		if entry.receipt.State != "staging" {
-			return invalid(exchangeNotStaging)
+			return invalid(hostapi.ExchangeNotStaging)
 		}
 		if request.Offset < 0 || request.Offset > len(entry.input) {
-			return invalid(fieldProblem("offset", fmt.Sprintf("must be between 0 and the received byte count %d", len(entry.input))))
+			return invalid(hostapi.FieldProblem("offset", fmt.Sprintf("must be between 0 and the received byte count %d", len(entry.input))))
 		}
-		if err := exchangeChunkProblem(len(request.Data), sshExchangeChunk, int64(entry.size-request.Offset)); err != nil {
+		if err := hostapi.ExchangeChunkProblem(len(request.Data), sshExchangeChunk, int64(entry.size-request.Offset)); err != nil {
 			return invalid(err)
 		}
 		end := request.Offset + len(request.Data)
 		if request.Offset < len(entry.input) {
 			if end > len(entry.input) || string(entry.input[request.Offset:end]) != string(request.Data) {
-				return invalid(fieldProblem("data", "does not match the bytes already received at this offset"))
+				return invalid(hostapi.FieldProblem("data", "does not match the bytes already received at this offset"))
 			}
 		} else {
 			entry.input = append(entry.input, request.Data...)
 		}
 		entry.receipt.Received = len(entry.input)
 	case "ssh.exchange.submit":
-		if err := exchangeUnexpectedChunk("submit", int64(request.Offset), len(request.Data)); err != nil {
+		if err := hostapi.ExchangeUnexpectedChunk("submit", int64(request.Offset), len(request.Data)); err != nil {
 			return invalid(err)
 		}
 		if entry.receipt.State == "staging" {
 			if len(entry.input) != entry.size {
-				return invalid(exchangeIncomplete)
+				return invalid(hostapi.ExchangeIncomplete)
 			}
 			if digest := sha256.Sum256(entry.input); hex.EncodeToString(digest[:]) != entry.digest {
-				return invalid(exchangeDigestMismatch)
+				return invalid(hostapi.ExchangeDigestMismatch)
 			}
 			entry.receipt.State = "running"
 			entry.receipt.Revision = h.currentRevision()
@@ -180,11 +182,11 @@ func (h *hostServices) executeSSHExchange(ctx context.Context, method string, pa
 			}
 		}
 	case "ssh.exchange.status":
-		if err := exchangeUnexpectedChunk("status", int64(request.Offset), len(request.Data)); err != nil {
+		if err := hostapi.ExchangeUnexpectedChunk("status", int64(request.Offset), len(request.Data)); err != nil {
 			return invalid(err)
 		}
 	case "ssh.exchange.page":
-		if err := exchangePageProblem(len(request.Data), entry.receipt.State, entry.receipt.Error, int64(request.Offset), entry.receipt.Size); err != nil {
+		if err := hostapi.ExchangePageProblem(len(request.Data), entry.receipt.State, entry.receipt.Error, int64(request.Offset), entry.receipt.Size); err != nil {
 			return invalid(err)
 		}
 		data := make([]byte, min(int64(sshExchangeChunk), entry.receipt.Size-int64(request.Offset)))
@@ -198,11 +200,11 @@ func (h *hostServices) executeSSHExchange(ctx context.Context, method string, pa
 			Size   int64  `json:"size"`
 		}{entry.id, request.Offset, data, entry.receipt.Size}, "", ""
 	case "ssh.exchange.release":
-		if err := exchangeUnexpectedChunk("release", int64(request.Offset), len(request.Data)); err != nil {
+		if err := hostapi.ExchangeUnexpectedChunk("release", int64(request.Offset), len(request.Data)); err != nil {
 			return invalid(err)
 		}
 		if entry.receipt.State == "running" {
-			return invalid(exchangeRunning)
+			return invalid(hostapi.ExchangeRunning)
 		}
 		entry.timer.Stop()
 		if entry.output != nil {
@@ -291,7 +293,7 @@ func (h *hostServices) runSSHExchange(parent context.Context, entry *sshExchange
 		}
 	}
 	if code != "" && (entry.method == "ssh.files.request" || entry.method == "ssh.tools.action") {
-		h.trace.serviceFailure(hostRequest{ID: entry.id, Method: entry.method}, code, time.Since(started))
+		h.trace.serviceFailure(hostapi.Request{ID: entry.id, Method: entry.method}, code, time.Since(started))
 	}
 	revision := entry.receipt.Revision
 	if (sshCredentialExchangeMethod(entry.method) && entry.method != "ssh.credentials.profile") || sshProfileMethodMutates(entry.method) || entry.method == "ssh.import.commit" || entry.method == "ssh.disconnect" || entry.method == "ssh.close" {

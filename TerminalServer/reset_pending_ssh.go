@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 // Resolve accepted work from the durable connection ledger even after its
@@ -23,7 +25,7 @@ func closePendingSSHReset(path string, intent managedResetIntent) error {
 		}{intent.OperationID})
 		if readErr == nil {
 			var snapshot sshConnectionSnapshot
-			if json.Unmarshal(reply.Result, &snapshot) != nil || snapshot.Resource.OperationID != intent.OperationID || snapshot.Resource.Owner != (hostIdentity{ServerID: intent.ServerID, Epoch: intent.Epoch}) {
+			if json.Unmarshal(reply.Result, &snapshot) != nil || snapshot.Resource.OperationID != intent.OperationID || snapshot.Resource.Owner != (hostapi.Identity{ServerID: intent.ServerID, Epoch: intent.Epoch}) {
 				return errors.New("reset operation mismatch")
 			}
 			resource := snapshot.Resource

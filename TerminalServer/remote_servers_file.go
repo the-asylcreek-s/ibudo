@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 const remoteServersFileLimit = 256 * 1024
@@ -45,7 +47,7 @@ func loadRemoteServers(path, localInstallation string) ([]savedRemoteServer, err
 	installations := map[string]bool{localInstallation: true}
 	for i, row := range saved.Servers {
 		row.ID, row.ProfileID = strings.ToUpper(row.ID), strings.ToUpper(row.ProfileID)
-		if !sshUUID(row.ID) || !sshUUID(row.ProfileID) || !validRemoteServerIdentity(row.InstallationID) ||
+		if !hostapi.ValidUUID(row.ID) || !hostapi.ValidUUID(row.ProfileID) || !validRemoteServerIdentity(row.InstallationID) ||
 			row.DisplayName == "" || len(row.DisplayName) > remoteServerNameLimit ||
 			(row.Color != "" && !validRemoteServerColor(row.Color)) ||
 			ids[row.ID] || profiles[row.ProfileID] || installations[row.InstallationID] {

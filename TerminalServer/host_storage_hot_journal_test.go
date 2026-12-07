@@ -16,6 +16,8 @@ import (
 	"testing"
 
 	"github.com/mattn/go-sqlite3"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func TestHostStorageHotJournal(t *testing.T) {
@@ -143,7 +145,7 @@ func TestHostStorageWaitsForLiveRollbackJournalWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 	owner := context.WithValue(context.Background(), hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: true})
-	req := hostRequest{Version: hostProtocolVersion, ID: "retry", Identity: &h.identity, Method: "storage.status", Payload: json.RawMessage("{}")}
+	req := hostapi.Request{Version: hostapi.Version, ID: "retry", Identity: &h.identity, Method: "storage.status", Payload: json.RawMessage("{}")}
 	reply := h.execute(owner, req)
 	var status hostStorageStatus
 	if err := json.Unmarshal(reply.Result, &status); reply.Error != nil || err != nil || status.SchemaVersion != hostStorageSchemaVersion {

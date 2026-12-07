@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 type uploadTestReceipt struct {
@@ -67,7 +69,7 @@ func uploadTestCall(t *testing.T, s *server, method string, args map[string]any,
 	if err != nil {
 		t.Fatal(err)
 	}
-	response := hostExchange(t, s, hostRequest{Version: 1, ID: method, Method: "files.upload." + method, Identity: &s.host.identity, Payload: payload})
+	response := hostExchange(t, s, hostapi.Request{Version: 1, ID: method, Method: "files.upload." + method, Identity: &s.host.identity, Payload: payload})
 	if code != "" {
 		if response.Error == nil || response.Error.Code != code {
 			t.Fatalf("%s: wanted %s, got %+v", method, code, response.Error)
@@ -165,8 +167,8 @@ func TestHostUploadPublishesAndRecoversReceipts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	info := hostExchange(t, s, hostRequest{Version: 1, ID: "info", Method: "server.info"})
-	var caps hostInfo
+	info := hostExchange(t, s, hostapi.Request{Version: 1, ID: "info", Method: "server.info"})
+	var caps hostapi.Info
 	if err := json.Unmarshal(info.Result, &caps); err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +231,7 @@ func TestHostUploadPublishesAndRecoversReceipts(t *testing.T) {
 	stale := s.host.identity
 	stale.Epoch = "previous"
 	payload, _ := json.Marshal(map[string]any{"id": id})
-	r := hostExchange(t, s, hostRequest{Version: 1, ID: "stale", Method: "files.upload.cancel", Identity: &stale, Payload: payload})
+	r := hostExchange(t, s, hostapi.Request{Version: 1, ID: "stale", Method: "files.upload.cancel", Identity: &stale, Payload: payload})
 	if r.Error == nil || r.Error.Code != "stale_identity" {
 		t.Fatalf("stale identity: %+v", r.Error)
 	}

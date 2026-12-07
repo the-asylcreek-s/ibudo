@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 // Swift-style pane payload: every key JSONEncoder writes, in byte-sorted order,
@@ -334,7 +336,7 @@ func TestSessionResetBesideCommands(t *testing.T) {
 
 func (c *streamClient) command(id, operation, arguments string) {
 	c.t.Helper()
-	c.send(hostRequest{Version: 1, ID: id, Identity: &c.h.identity, Method: "session.command", Payload: commandPayload("cmd-"+id, operation, arguments)})
+	c.send(hostapi.Request{Version: 1, ID: id, Identity: &c.h.identity, Method: "session.command", Payload: commandPayload("cmd-"+id, operation, arguments)})
 }
 
 func commandResult(t *testing.T, frame streamFrame) sessionCommandReply {

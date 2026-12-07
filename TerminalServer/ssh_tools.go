@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"ibudo-remote/sshclient"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 type sshToolBridge struct {
@@ -134,7 +136,7 @@ func (b *sshToolBridge) accept(s *server, c *sshConnection, h *sshHelperSession,
 			return err
 		}
 		if s.host != nil {
-			s.host.invalidate(hostDomainSSHConnections)
+			s.host.invalidate(hostapi.DomainSSHConnections)
 		}
 		return nil
 	}

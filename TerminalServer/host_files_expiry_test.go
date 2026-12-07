@@ -4,11 +4,13 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func TestAbandonedFilePagesExpireWithoutAnotherRequest(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		token, count, code := storeFilePages([]string{"abandoned search result"}, "/fixture", hostIdentity{"owner", "epoch"})
+		token, count, code := storeFilePages([]string{"abandoned search result"}, "/fixture", hostapi.Identity{ServerID: "owner", Epoch: "epoch"})
 		if code != "" || count != 1 {
 			t.Fatalf("store: %s, %d", code, count)
 		}

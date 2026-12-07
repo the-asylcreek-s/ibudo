@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func TestTerminalPolicyOwnerPublication(t *testing.T) {
@@ -18,7 +20,7 @@ func TestTerminalPolicyOwnerPublication(t *testing.T) {
 	}
 	peer := context.Background()
 	owner := context.WithValue(peer, hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: true})
-	request := hostRequest{Version: 1, ID: "publish", Identity: &h.identity, Method: "terminal.policy.set",
+	request := hostapi.Request{Version: 1, ID: "publish", Identity: &h.identity, Method: "terminal.policy.set",
 		Payload: json.RawMessage(`{"version":1,"whenLastPaneExits":"close_workspace_tab"}`)}
 	path := filepath.Join(dir, "terminal-policy.json")
 	if response := h.execute(peer, request); response.Error == nil || response.Error.Code != "local_owner_required" {
@@ -47,7 +49,7 @@ func TestTerminalPolicyOwnerPublication(t *testing.T) {
 	}
 	read := func(want string) {
 		t.Helper()
-		response := h.execute(peer, hostRequest{Version: 1, ID: "info", Method: "server.info"})
+		response := h.execute(peer, hostapi.Request{Version: 1, ID: "info", Method: "server.info"})
 		var info struct {
 			Methods           []string
 			WhenLastPaneExits string
@@ -64,7 +66,7 @@ func TestTerminalPolicyOwnerPublication(t *testing.T) {
 		t.Fatal(response.Error)
 	}
 	read("new_terminal")
-	response := h.execute(peer, hostRequest{Version: 1, ID: "info", Method: "server.info"})
+	response := h.execute(peer, hostapi.Request{Version: 1, ID: "info", Method: "server.info"})
 	if strings.Contains(string(response.Result), "POLICY_MARKER") {
 		t.Fatal("server.info exposed the configured environment")
 	}
@@ -91,7 +93,7 @@ func TestHostDefaultsAppliesPublishedTerminalPolicy(t *testing.T) {
 	ctx := context.WithValue(context.Background(), hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: true})
 	publish := func(payload string) {
 		t.Helper()
-		response := h.execute(ctx, hostRequest{Version: 1, ID: "set", Identity: &h.identity,
+		response := h.execute(ctx, hostapi.Request{Version: 1, ID: "set", Identity: &h.identity,
 			Method: "terminal.policy.set", Payload: json.RawMessage(payload)})
 		if response.Error != nil {
 			t.Fatal(response.Error)

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 var sshCredentialOwnerMethods = []string{
@@ -62,7 +64,7 @@ func (h *hostServices) executeSSHCredentials(ctx context.Context, method string,
 			result, err = readOwnerSSHCredentials(ctx, tx, operation, payload)
 		case "create", "update", "unlink", "delete", "deleteInvalid":
 			var request sshCredentialProfileRequest
-			if decodeSSHRequest(payload, &request) != nil || !request.valid(operation) {
+			if hostapi.Decode(payload, &request) != nil || !request.valid(operation) {
 				return errInvalidCredentialRequest
 			}
 			mutation, mutationErr := mutateOwnerSSHCredentials(ctx, tx, operation, request)
@@ -85,7 +87,7 @@ func (h *hostServices) executeSSHCredentials(ctx context.Context, method string,
 			return err
 		}
 		if invalidate {
-			h.invalidate(hostDomainSSHProfiles)
+			h.invalidate(hostapi.DomainSSHProfiles)
 		}
 		return nil
 	})
@@ -115,7 +117,7 @@ func readOwnerSSHCredentials(ctx context.Context, tx *sql.Tx, operation string, 
 		ID               string `json:"id"`
 		ExpectedRevision uint64 `json:"expectedRevision,omitempty"`
 	}
-	if decodeSSHRequest(payload, &request) != nil || !sshUUID(request.ID) ||
+	if hostapi.Decode(payload, &request) != nil || !hostapi.ValidUUID(request.ID) ||
 		(operation == "preflight") != (request.ExpectedRevision != 0) {
 		return nil, errInvalidCredentialRequest
 	}
@@ -170,7 +172,7 @@ func decodeSSHCredentialReference(row sshRow) (sshLinkedCredential, bool) {
 	purpose, id := row.text("purpose"), row.text("credential_id")
 	created, createdOK := row["created_at"].(float64)
 	updated, updatedOK := row["updated_at"].(float64)
-	if !validSSHCredentialPurpose(purpose) || !sshUUID(id) || !createdOK || !updatedOK {
+	if !validSSHCredentialPurpose(purpose) || !hostapi.ValidUUID(id) || !createdOK || !updatedOK {
 		return sshLinkedCredential{}, false
 	}
 	return sshLinkedCredential{purpose, sshCredentialReference{

@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"ibudo-remote/hosttools"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func TestHostToolEnvelopeAndUnavailableTerminal(t *testing.T) {
@@ -23,7 +25,7 @@ func TestHostToolEnvelopeAndUnavailableTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.host, h.owner = h, s
-	info := hostExchange(t, s, hostRequest{Version: 1, ID: "info", Method: "server.info"})
+	info := hostExchange(t, s, hostapi.Request{Version: 1, ID: "info", Method: "server.info"})
 	var advertised struct {
 		Methods []string
 		Tools   map[string]string
@@ -41,7 +43,7 @@ func TestHostToolEnvelopeAndUnavailableTerminal(t *testing.T) {
 			t.Errorf("missing discovery for %s: %q", name, state)
 		}
 	}
-	read := hostExchange(t, s, hostRequest{Version: 1, ID: "read", Identity: &h.identity, Method: "tools.read",
+	read := hostExchange(t, s, hostapi.Request{Version: 1, ID: "read", Identity: &h.identity, Method: "tools.read",
 		Payload: json.RawMessage(`{"terminalID":"missing"}`)})
 	if read.Error != nil || string(read.Result) != `{"terminalID":"missing","state":"unavailable"}` {
 		t.Fatalf("missing terminal did not produce an unavailable result: %+v %s", read, read.Result)
@@ -78,13 +80,13 @@ func hostToolFixture(t *testing.T) (*server, string) {
 	return s, home
 }
 
-func toolRequest(t *testing.T, s *server, method string, payload any) hostResponse {
+func toolRequest(t *testing.T, s *server, method string, payload any) hostapi.Response {
 	t.Helper()
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return hostExchange(t, s, hostRequest{Version: 1, ID: "tools", Identity: &s.host.identity, Method: method, Payload: raw})
+	return hostExchange(t, s, hostapi.Request{Version: 1, ID: "tools", Identity: &s.host.identity, Method: method, Payload: raw})
 }
 
 func readToolState(t *testing.T, s *server, terminalID string) hostToolObservation {
@@ -114,7 +116,7 @@ func toolRegistration(t *testing.T, s *server, terminalID, kind string) (hostToo
 	return hostToolObservation{}, hosttools.Registration{}
 }
 
-func toolActionRequest(t *testing.T, s *server, state hostToolObservation, action hosttools.Request) hostResponse {
+func toolActionRequest(t *testing.T, s *server, state hostToolObservation, action hosttools.Request) hostapi.Response {
 	t.Helper()
 	return toolRequest(t, s, "tools.action", map[string]any{
 		"terminalID": state.TerminalID, "incarnation": state.Incarnation, "action": action,

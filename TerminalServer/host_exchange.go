@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 const hostExchangeChunkSize = 32 * 1024
@@ -91,34 +93,34 @@ func (x *hostExchanges) expire(id string) {
 // detail explains an invalid_request by field or inner method name only. It is
 // returned to the caller and never stored in a receipt.
 func (x *hostExchanges) execute(operation string, payload json.RawMessage, directOwner bool, methods []string, run hostExchangeOperation) (result any, code, detail string) {
-	invalid := func(err error) (any, string, string) { return nil, "invalid_request", requestErrorDetail(err) }
+	invalid := func(err error) (any, string, string) { return nil, "invalid_request", hostapi.RequestErrorDetail(err) }
 	var request hostExchangeRequest
-	if err := decodeSSHRequest(payload, &request); err != nil {
+	if err := hostapi.Decode(payload, &request); err != nil {
 		return invalid(err)
 	}
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	if operation == "begin" {
 		if request.ID != "" {
-			return invalid(fieldProblem("id", "is not allowed on begin"))
+			return invalid(hostapi.FieldProblem("id", "is not allowed on begin"))
 		}
-		if err := exchangeUnexpectedChunk("begin", request.Offset, len(request.Data)); err != nil {
+		if err := hostapi.ExchangeUnexpectedChunk("begin", request.Offset, len(request.Data)); err != nil {
 			return invalid(err)
 		}
 		if request.Size < 2 {
-			return invalid(fieldProblem("size", "must be at least 2"))
+			return invalid(hostapi.FieldProblem("size", "must be at least 2"))
 		}
 		if !slices.Contains(methods, request.Method) {
-			return invalid(exchangeMethodProblem(request.Method, "use one of "+strings.Join(methods, ", ")))
+			return invalid(hostapi.ExchangeMethodProblem(request.Method, "use one of "+strings.Join(methods, ", ")))
 		}
 		digest, err := hex.DecodeString(request.Digest)
 		if err != nil || len(digest) != sha256.Size {
-			return invalid(exchangeDigestProblem)
+			return invalid(hostapi.ExchangeDigestProblem)
 		}
 		if len(x.entries) >= 8 {
 			return nil, "busy", ""
 		}
-		id, err := sshNewUUID()
+		id, err := hostapi.NewUUID()
 		if err != nil {
 			return nil, "unavailable", ""
 		}
@@ -131,7 +133,7 @@ func (x *hostExchanges) execute(operation string, payload json.RawMessage, direc
 		x.entries[id] = entry
 		return entry.receipt, "", ""
 	}
-	if err := exchangeBeginOnlyFields(request.Method, request.Size != 0, request.Digest); err != nil {
+	if err := hostapi.ExchangeBeginOnlyFields(request.Method, request.Size != 0, request.Digest); err != nil {
 		return invalid(err)
 	}
 	entry := x.entries[request.ID]
@@ -142,12 +144,12 @@ func (x *hostExchanges) execute(operation string, payload json.RawMessage, direc
 	switch operation {
 	case "append":
 		if entry.receipt.State != "staging" {
-			return invalid(exchangeNotStaging)
+			return invalid(hostapi.ExchangeNotStaging)
 		}
 		if request.Offset != entry.receipt.Received {
-			return invalid(fieldProblem("offset", fmt.Sprintf("must equal the received byte count %d", entry.receipt.Received)))
+			return invalid(hostapi.FieldProblem("offset", fmt.Sprintf("must equal the received byte count %d", entry.receipt.Received)))
 		}
-		if err := exchangeChunkProblem(len(request.Data), hostExchangeChunkSize, entry.size-request.Offset); err != nil {
+		if err := hostapi.ExchangeChunkProblem(len(request.Data), hostExchangeChunkSize, entry.size-request.Offset); err != nil {
 			return invalid(err)
 		}
 		n, err := entry.input.Write(request.Data)
@@ -156,12 +158,12 @@ func (x *hostExchanges) execute(operation string, payload json.RawMessage, direc
 		}
 		entry.receipt.Received += int64(n)
 	case "submit":
-		if err := exchangeUnexpectedChunk("submit", request.Offset, len(request.Data)); err != nil {
+		if err := hostapi.ExchangeUnexpectedChunk("submit", request.Offset, len(request.Data)); err != nil {
 			return invalid(err)
 		}
 		if entry.receipt.State == "staging" {
 			if entry.receipt.Received != entry.size {
-				return invalid(exchangeIncomplete)
+				return invalid(hostapi.ExchangeIncomplete)
 			}
 			if _, err := entry.input.Seek(0, io.SeekStart); err != nil {
 				return nil, "unavailable", ""
@@ -171,7 +173,7 @@ func (x *hostExchanges) execute(operation string, payload json.RawMessage, direc
 				return nil, "unavailable", ""
 			}
 			if hex.EncodeToString(digest.Sum(nil)) != entry.digest {
-				return invalid(exchangeDigestMismatch)
+				return invalid(hostapi.ExchangeDigestMismatch)
 			}
 			if _, err := entry.input.Seek(0, io.SeekStart); err != nil {
 				return nil, "unavailable", ""
@@ -180,11 +182,11 @@ func (x *hostExchanges) execute(operation string, payload json.RawMessage, direc
 			go x.run(entry, run)
 		}
 	case "status":
-		if err := exchangeUnexpectedChunk("status", request.Offset, len(request.Data)); err != nil {
+		if err := hostapi.ExchangeUnexpectedChunk("status", request.Offset, len(request.Data)); err != nil {
 			return invalid(err)
 		}
 	case "page":
-		if err := exchangePageProblem(len(request.Data), entry.receipt.State, entry.receipt.Error, request.Offset, entry.receipt.Size); err != nil {
+		if err := hostapi.ExchangePageProblem(len(request.Data), entry.receipt.State, entry.receipt.Error, request.Offset, entry.receipt.Size); err != nil {
 			return invalid(err)
 		}
 		data := make([]byte, min(int64(hostExchangeChunkSize), entry.receipt.Size-request.Offset))
@@ -198,11 +200,11 @@ func (x *hostExchanges) execute(operation string, payload json.RawMessage, direc
 			Size   int64  `json:"size"`
 		}{request.ID, request.Offset, data, entry.receipt.Size}, "", ""
 	case "release":
-		if err := exchangeUnexpectedChunk("release", request.Offset, len(request.Data)); err != nil {
+		if err := hostapi.ExchangeUnexpectedChunk("release", request.Offset, len(request.Data)); err != nil {
 			return invalid(err)
 		}
 		if entry.receipt.State == "running" {
-			return invalid(exchangeRunning)
+			return invalid(hostapi.ExchangeRunning)
 		}
 		receipt := entry.receipt
 		x.remove(request.ID)

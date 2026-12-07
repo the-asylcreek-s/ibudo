@@ -8,6 +8,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 // Use the existing close protocol, including with a helper from an older build.
@@ -46,7 +48,7 @@ func closeResetTerminals(path string, ids []string) error {
 	if err := decoder.Decode(&hello); err != nil {
 		return err
 	}
-	if hello.Type != "hello" || hello.ProtocolVersion != protocolVersion {
+	if hello.Type != "hello" || hello.ProtocolVersion != hostapi.TerminalProtocolVersion {
 		return errIncompatible
 	}
 	for _, id := range local {

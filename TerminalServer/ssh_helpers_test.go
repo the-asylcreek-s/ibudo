@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"ibudo-remote/sshclient"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func TestRequiredSSHHelperLossClearsCapabilitiesWithoutDisconnecting(t *testing.T) {
@@ -137,9 +139,9 @@ func (c *lateSSHHealthClient) Health(ctx context.Context) error {
 }
 
 func TestSSHHelperFailureTraceAllowlist(t *testing.T) {
-	trace := newHostTrace(t.TempDir(), hostIdentity{})
+	trace := newHostTrace(t.TempDir(), hostapi.Identity{})
 	s := &server{host: &hostServices{trace: trace}}
-	generation, err := sshNewUUID()
+	generation, err := hostapi.NewUUID()
 	if err != nil {
 		t.Fatal(err)
 	}

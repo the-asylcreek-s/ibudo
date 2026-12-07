@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"math"
 	"strings"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 type sshRecoveryRequest struct {
@@ -57,14 +59,14 @@ func readSSHRecovery(ctx context.Context, db *sql.DB, id string, deletion bool) 
 
 func mutateSSHRecovery(ctx context.Context, db *sql.DB, request sshRecoveryRequest, deletion bool) (sshProfileMutationResult, error) {
 	result := func(outcome string) sshProfileMutationResult { return sshProfileMutationResult{Outcome: outcome} }
-	if err := uuidFieldProblem("id", request.ID); err != nil {
+	if err := hostapi.UUIDFieldProblem("id", request.ID); err != nil {
 		return result("unavailable"), err
 	}
 	if request.Token == "" {
-		return result("unavailable"), fieldProblem("token", "is required")
+		return result("unavailable"), hostapi.FieldProblem("token", "is required")
 	}
 	if len(request.Token) > 1024 {
-		return result("unavailable"), fieldProblem("token", "is too long")
+		return result("unavailable"), hostapi.FieldProblem("token", "is too long")
 	}
 	request.ID = strings.ToUpper(request.ID)
 	tx, err := db.BeginTx(ctx, nil)
@@ -109,7 +111,7 @@ func mutateSSHRecovery(ctx context.Context, db *sql.DB, request sshRecoveryReque
 		return result("unavailable"), nil
 	}
 	if request.Draft == nil {
-		return result("unavailable"), fieldProblem("draft", "is required")
+		return result("unavailable"), hostapi.FieldProblem("draft", "is required")
 	}
 	profile, err := request.Draft.profile(candidate.preserved)
 	if err != nil {

@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"ibudo-remote/hosttools"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 type hostToolObservation struct {
@@ -65,11 +67,11 @@ func (h *hostServices) executeTools(method string, payload json.RawMessage) (any
 		var request struct {
 			TerminalID string `json:"terminalID"`
 		}
-		if err := decodeSSHRequest(payload, &request); err != nil {
-			return nil, "invalid_request", requestErrorDetail(err)
+		if err := hostapi.Decode(payload, &request); err != nil {
+			return nil, "invalid_request", hostapi.RequestErrorDetail(err)
 		}
-		if !validTerminalID(request.TerminalID) {
-			return nil, "invalid_request", requestErrorDetail(terminalIDProblem)
+		if !hostapi.ValidTerminalID(request.TerminalID) {
+			return nil, "invalid_request", hostapi.RequestErrorDetail(hostapi.TerminalIDProblem)
 		}
 		result := hostToolObservation{TerminalID: request.TerminalID, State: "unavailable"}
 		if tools := h.toolSession(request.TerminalID); tools != nil {
@@ -88,14 +90,14 @@ func (h *hostServices) executeTools(method string, payload json.RawMessage) (any
 		Incarnation string          `json:"incarnation"`
 		Action      json.RawMessage `json:"action"`
 	}
-	if err := decodeSSHRequest(payload, &request); err != nil {
-		return nil, "invalid_request", requestErrorDetail(err)
+	if err := hostapi.Decode(payload, &request); err != nil {
+		return nil, "invalid_request", hostapi.RequestErrorDetail(err)
 	}
-	if !validTerminalID(request.TerminalID) {
-		return nil, "invalid_request", requestErrorDetail(terminalIDProblem)
+	if !hostapi.ValidTerminalID(request.TerminalID) {
+		return nil, "invalid_request", hostapi.RequestErrorDetail(hostapi.TerminalIDProblem)
 	}
 	if request.Incarnation == "" || len(request.Incarnation) > 128 {
-		return nil, "invalid_request", requestErrorDetail(fieldProblem("incarnation", "is required and at most 128 bytes"))
+		return nil, "invalid_request", hostapi.RequestErrorDetail(hostapi.FieldProblem("incarnation", "is required and at most 128 bytes"))
 	}
 	tools := h.toolSession(request.TerminalID)
 	if tools == nil {

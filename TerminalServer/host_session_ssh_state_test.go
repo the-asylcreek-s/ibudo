@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 // sshRowPass runs one writer pass and fails the test on an error.
@@ -65,11 +67,11 @@ func waitConnectionState(t *testing.T, h *hostServices, paneID string, state ssh
 // a process, so a test can drive its transitions.
 func bindSSHConnection(t *testing.T, h *hostServices, paneID string, state sshConnectionState) *sshConnection {
 	t.Helper()
-	connectionID, err := sshNewUUID()
+	connectionID, err := hostapi.NewUUID()
 	if err != nil {
 		t.Fatal(err)
 	}
-	generation, err := sshNewUUID()
+	generation, err := hostapi.NewUUID()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -307,7 +309,7 @@ func TestSSHRowStartupMarksLostAndMigratesResource(t *testing.T) {
 	s := h.owner
 	// ssh1's row has no resource (an existing install); ssh2's shows a live
 	// connection of the previous server.
-	previous := hostIdentity{h.identity.ServerID, "retired"}
+	previous := hostapi.Identity{ServerID: h.identity.ServerID, Epoch: "retired"}
 	one, two := bindSSHConnection(t, h, "ssh1", sshConnected).snapshot, bindSSHConnection(t, h, "ssh2", sshConnected).snapshot
 	one.Resource.Owner, two.Resource.Owner = previous, previous
 	s.mu.Lock()
@@ -347,11 +349,11 @@ func TestSSHRowStartupSweepMarksOrphanRowsLostOnce(t *testing.T) {
 	t.Run("orphan row becomes lost and reconnect applies", func(t *testing.T) {
 		h, profile := sshConnectHost(t)
 		sessionSQL(t, h, `UPDATE session_pane_tabs SET payload = replace(payload, '9AE01BE0-9527-4A9C-A1B1-EA9895319DE3', ?) WHERE id = 'ssh1'`, profile.ID)
-		connID, err := sshNewUUID()
+		connID, err := hostapi.NewUUID()
 		if err != nil {
 			t.Fatal(err)
 		}
-		generation, err := sshNewUUID()
+		generation, err := hostapi.NewUUID()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -393,11 +395,11 @@ func TestSSHRowStartupSweepMarksOrphanRowsLostOnce(t *testing.T) {
 	// does not run again on a later pass.
 	t.Run("preserves failed, writes known, and sweeps only once", func(t *testing.T) {
 		h := paneCreateHost(t, true)
-		failedConnID, err := sshNewUUID()
+		failedConnID, err := hostapi.NewUUID()
 		if err != nil {
 			t.Fatal(err)
 		}
-		failedGen, err := sshNewUUID()
+		failedGen, err := hostapi.NewUUID()
 		if err != nil {
 			t.Fatal(err)
 		}

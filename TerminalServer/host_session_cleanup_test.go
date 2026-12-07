@@ -7,6 +7,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func sessionCleanupFixture(t *testing.T) *server {
@@ -71,8 +73,8 @@ func TestSessionCleanupLostReplyRecoversCommittedRemoval(t *testing.T) {
 	s.managedLedger = map[string]*sshConnectionSnapshot{"managed": {}}
 	s.mu.Unlock()
 
-	info := hostExchange(t, s, hostRequest{Version: 1, ID: "info", Method: "server.info"})
-	var capabilities hostInfo
+	info := hostExchange(t, s, hostapi.Request{Version: 1, ID: "info", Method: "server.info"})
+	var capabilities hostapi.Info
 	if err := json.Unmarshal(info.Result, &capabilities); err != nil || !capabilities.SessionCleanup {
 		t.Fatalf("server.info did not advertise sessionLayoutCleanup: %s", info.Result)
 	}
@@ -82,7 +84,7 @@ func TestSessionCleanupLostReplyRecoversCommittedRemoval(t *testing.T) {
 	client := dialStream(t, s)
 	client.subscribe("cleanup", nil)
 	client.expect("session.snapshot")
-	closeRequest := hostRequest{Version: 1, ID: id, Identity: &s.host.identity, Method: "session.command",
+	closeRequest := hostapi.Request{Version: 1, ID: id, Identity: &s.host.identity, Method: "session.command",
 		Payload: commandPayload(id, "pane.close", arguments)}
 	client.send(closeRequest)
 	client.conn.Close()

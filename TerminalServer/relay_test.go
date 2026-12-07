@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func loopbackListener(t *testing.T) (*net.TCPListener, int) {
@@ -224,8 +226,8 @@ func TestRelayAdvertisedByOwner(t *testing.T) {
 		if owned {
 			s.host.owner = s
 		}
-		var info hostInfo
-		if err := json.Unmarshal(hostExchange(t, s, hostRequest{Version: 1, ID: "info", Method: "server.info"}).Result, &info); err != nil {
+		var info hostapi.Info
+		if err := json.Unmarshal(hostExchange(t, s, hostapi.Request{Version: 1, ID: "info", Method: "server.info"}).Result, &info); err != nil {
 			t.Fatal(err)
 		}
 		return info.Methods

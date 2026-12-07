@@ -10,6 +10,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 const (
@@ -49,7 +51,7 @@ func (h *hostServices) executePaste(ctx context.Context, op string, payload json
 			TerminalID, Kind string
 			Count            int
 		}](payload)
-		if !ok || !validTerminalID(req.TerminalID) || (req.Kind != "png" && req.Kind != "files") {
+		if !ok || !hostapi.ValidTerminalID(req.TerminalID) || (req.Kind != "png" && req.Kind != "files") {
 			return nil, "invalid_request"
 		}
 		if req.Count < 1 || req.Count > hostPasteMaxFiles || (req.Kind == "png" && req.Count != 1) {
@@ -59,7 +61,7 @@ func (h *hostServices) executePaste(ctx context.Context, op string, payload json
 	}
 
 	req, ok := decodeUpload[struct{ ID, Disposition string }](payload)
-	if !ok || !sshUUID(req.ID) || (req.Disposition != "keep" && req.Disposition != "abort") {
+	if !ok || !hostapi.ValidUUID(req.ID) || (req.Disposition != "keep" && req.Disposition != "abort") {
 		return nil, "invalid_request"
 	}
 	batch := x.paste[req.ID]
@@ -129,7 +131,7 @@ func (h *hostServices) beginPaste(terminalID string, png bool, count int, direct
 	defer root.Close()
 	x := &h.uploads
 	x.sweepPaste(root)
-	id, err := sshNewUUID()
+	id, err := hostapi.NewUUID()
 	if err != nil {
 		return nil, "unavailable"
 	}
@@ -273,7 +275,7 @@ func (x *hostUploads) sweepPaste(root *os.Root) {
 	now := time.Now()
 	for _, entry := range entries {
 		id := entry.Name()
-		if !sshUUID(id) || !entry.IsDir() {
+		if !hostapi.ValidUUID(id) || !entry.IsDir() {
 			continue
 		}
 		info, err := entry.Info()

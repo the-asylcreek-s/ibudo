@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func TestSessionTerminalMetadataIsSharedOutsideLayoutRevision(t *testing.T) {
@@ -110,7 +112,7 @@ func TestSessionSSHTitleSurvivesReconnectUntilPaneRemoval(t *testing.T) {
 	if read.SessionRevision != before.SessionRevision {
 		t.Error("SSH title changed the layout revision")
 	}
-	if _, _, relevant := h.changeWaitState(cursor, []hostChangeDomain{hostDomainSession}); !relevant {
+	if _, _, relevant := h.changeWaitState(cursor, []hostapi.Domain{hostapi.DomainSession}); !relevant {
 		t.Error("SSH title did not wake session waiters")
 	}
 
@@ -142,7 +144,7 @@ func TestSessionSSHTitleSurvivesReconnectUntilPaneRemoval(t *testing.T) {
 
 func TestSessionSSHTitleRestoresAndPrunesFromLedger(t *testing.T) {
 	s := sessionCleanupFixture(t)
-	owner := hostIdentity{s.host.identity.ServerID, "retired"}
+	owner := hostapi.Identity{ServerID: s.host.identity.ServerID, Epoch: "retired"}
 
 	kept := testSSHConnectionSnapshot()
 	kept.PaneID = "ssh-pane"

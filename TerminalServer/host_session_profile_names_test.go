@@ -7,18 +7,20 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func TestProfileRenameUpdatesPaneNames(t *testing.T) {
 	h := sessionFixture(t)
-	req := hostRequest{Version: hostProtocolVersion, ID: "profile", Identity: &h.identity, Method: "ssh.profiles.create"}
+	req := hostapi.Request{Version: hostapi.Version, ID: "profile", Identity: &h.identity, Method: "ssh.profiles.create"}
 	req.Payload = json.RawMessage(`{"draft":{"displayName":"Old","address":"example.invalid"}}`)
 	create := h.execute(context.Background(), req)
 	var created sshProfileMutationResult
 	if create.Error != nil || json.Unmarshal(create.Result, &created) != nil || created.Profile == nil {
 		t.Fatal("could not create test profile")
 	}
-	otherID, err := sshNewUUID()
+	otherID, err := hostapi.NewUUID()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +68,7 @@ func TestProfileRenameUpdatesPaneNames(t *testing.T) {
 // The profile editor saves through the credentials route.
 func TestCredentialRouteRenameUpdatesPaneNames(t *testing.T) {
 	h := sessionFixture(t)
-	req := hostRequest{Version: hostProtocolVersion, ID: "profile", Identity: &h.identity, Method: "ssh.profiles.create"}
+	req := hostapi.Request{Version: hostapi.Version, ID: "profile", Identity: &h.identity, Method: "ssh.profiles.create"}
 	req.Payload = json.RawMessage(`{"draft":{"displayName":"Old","address":"example.invalid"}}`)
 	create := h.execute(context.Background(), req)
 	var created sshProfileMutationResult

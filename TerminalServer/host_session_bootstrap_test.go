@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"reflect"
 	"testing"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func TestSessionBootstrapCreatesOnce(t *testing.T) {
 	h := sessionFixture(t)
-	req := hostRequest{Version: hostProtocolVersion, ID: "r", Identity: &h.identity, Method: "session.command"}
+	req := hostapi.Request{Version: hostapi.Version, ID: "r", Identity: &h.identity, Method: "session.command"}
 	req.Payload = commandPayload("bootstrap", "session.bootstrap", "{}")
 	response := h.execute(context.Background(), req)
 	var reply sessionCommandReply
@@ -50,7 +52,7 @@ func TestSessionBootstrapCreatesOnce(t *testing.T) {
 	if response := h.execute(context.Background(), req); response.Error == nil || response.Error.Code != "unsupported_operation" {
 		t.Fatal("one-shot command must only allow bootstrap")
 	}
-	stale := hostIdentity{"owner", "previous"}
+	stale := hostapi.Identity{ServerID: "owner", Epoch: "previous"}
 	req.Identity = &stale
 	req.Payload = commandPayload("other", "session.bootstrap", "{}")
 	if response := h.execute(context.Background(), req); response.Error == nil || response.Error.Code != "stale_identity" {

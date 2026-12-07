@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"golang.org/x/text/encoding/unicode"
 	"strings"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 const foundationEpochOffset = 978307200
@@ -129,7 +131,7 @@ type sshInvalidProfile struct {
 
 func invalidSSHProfile(id, reason string) sshProfileReadResult {
 	invalid := sshInvalidProfile{ReasonCodes: []string{reason}}
-	if sshUUID(id) {
+	if hostapi.ValidUUID(id) {
 		canonical := strings.ToUpper(id)
 		invalid.ProfileID = &canonical
 	}
@@ -140,7 +142,7 @@ func invalidSSHProfile(id, reason string) sshProfileReadResult {
 
 func decodeSSHProfile(ctx context.Context, tx *sql.Tx, row sshRow, listing bool) (sshProfileReadResult, error) {
 	id := row.text("id")
-	if !sshUUID(id) {
+	if !hostapi.ValidUUID(id) {
 		return invalidSSHProfile(id, "invalid_source_identity"), nil
 	}
 	for _, column := range sshProfileTextColumns {
@@ -229,7 +231,7 @@ func decodeSSHProfile(ctx context.Context, tx *sql.Tx, row sshRow, listing bool)
 		}
 	}
 	for _, link := range p.CredentialLinks {
-		if !sshUUID(link.CredentialID.RawValue) || !sshEnum(&link.Purpose, "login_password", "private_key_passphrase", "administrator_password") {
+		if !hostapi.ValidUUID(link.CredentialID.RawValue) || !sshEnum(&link.Purpose, "login_password", "private_key_passphrase", "administrator_password") {
 			return invalidSSHProfile(id, "invalid_credential_link"), nil
 		}
 	}

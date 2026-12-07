@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 type sshCredentialCleanupWork struct {
@@ -27,13 +29,13 @@ func (r sshCredentialProfileRequest) valid(operation string) bool {
 	case "create":
 		return r.ID == "" && r.ExpectedRevision == 0 && r.Draft != nil && r.Purpose == "" && r.Token == ""
 	case "update":
-		return sshUUID(r.ID) && r.ExpectedRevision > 0 && r.Draft != nil && r.Purpose == "" && r.Token == ""
+		return hostapi.ValidUUID(r.ID) && r.ExpectedRevision > 0 && r.Draft != nil && r.Purpose == "" && r.Token == ""
 	case "unlink":
-		return sshUUID(r.ID) && r.ExpectedRevision > 0 && r.Draft == nil && len(r.Links) == 0 && validSSHCredentialPurpose(r.Purpose) && r.Token == ""
+		return hostapi.ValidUUID(r.ID) && r.ExpectedRevision > 0 && r.Draft == nil && len(r.Links) == 0 && validSSHCredentialPurpose(r.Purpose) && r.Token == ""
 	case "delete":
-		return sshUUID(r.ID) && r.ExpectedRevision > 0 && r.Draft == nil && len(r.Links) == 0 && r.Purpose == "" && r.Token == ""
+		return hostapi.ValidUUID(r.ID) && r.ExpectedRevision > 0 && r.Draft == nil && len(r.Links) == 0 && r.Purpose == "" && r.Token == ""
 	case "deleteInvalid":
-		return sshUUID(r.ID) && r.ExpectedRevision == 0 && r.Draft == nil && len(r.Links) == 0 && r.Purpose == "" && r.Token != "" && len(r.Token) <= 1024
+		return hostapi.ValidUUID(r.ID) && r.ExpectedRevision == 0 && r.Draft == nil && len(r.Links) == 0 && r.Purpose == "" && r.Token != "" && len(r.Token) <= 1024
 	}
 	return false
 }

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 type streamFrame struct {
@@ -26,7 +28,7 @@ type streamFrame struct {
 	Deletes          []sessionRowKey             `json:"deletes"`
 	Reveal           *sessionReveal              `json:"reveal"`
 	TerminalMetadata map[string]terminalMetadata `json:"terminalMetadata"`
-	Service          *hostResponse               `json:"service"`
+	Service          *hostapi.Response           `json:"service"`
 	raw              string
 }
 
@@ -60,7 +62,7 @@ func dialStream(t *testing.T, s *server) *streamClient {
 	return &streamClient{t: t, conn: client, reader: bufio.NewReader(client), h: s.host}
 }
 
-func (c *streamClient) send(req hostRequest) {
+func (c *streamClient) send(req hostapi.Request) {
 	c.t.Helper()
 	c.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 	if err := json.NewEncoder(c.conn).Encode(request{Op: "session", Service: &req}); err != nil {
@@ -74,7 +76,7 @@ func (c *streamClient) subscribe(id string, after *uint64) streamFrame {
 	if after != nil {
 		payload = `{"afterSequence":` + strconv.FormatUint(*after, 10) + `}`
 	}
-	c.send(hostRequest{Version: 1, ID: id, Identity: &c.h.identity, Method: "session.subscribe", Payload: json.RawMessage(payload)})
+	c.send(hostapi.Request{Version: 1, ID: id, Identity: &c.h.identity, Method: "session.subscribe", Payload: json.RawMessage(payload)})
 	return c.next()
 }
 
@@ -120,7 +122,7 @@ func (c *streamClient) expectBatch(sequence uint64, revision string) {
 // it writes a reply, so a pending batch or metadata frame would come first.
 func (c *streamClient) expectOnlyReply(id string) {
 	c.t.Helper()
-	c.send(hostRequest{Version: 1, ID: id, Identity: &c.h.identity, Method: "session.nope", Payload: json.RawMessage(`{}`)})
+	c.send(hostapi.Request{Version: 1, ID: id, Identity: &c.h.identity, Method: "session.nope", Payload: json.RawMessage(`{}`)})
 	reply := c.expect("service")
 	if reply.Service.ID != id || reply.Service.Error == nil || reply.Service.Error.Code != "unsupported_method" {
 		c.t.Fatal(reply.raw)
@@ -308,32 +310,32 @@ func TestSessionStreamResetSendsSnapshot(t *testing.T) {
 }
 
 func TestSessionStreamRejectsBadSubscribe(t *testing.T) {
-	good := func(s *server) hostRequest {
-		return hostRequest{Version: 1, ID: "b-1", Identity: &s.host.identity, Method: "session.subscribe", Payload: json.RawMessage(`{}`)}
+	good := func(s *server) hostapi.Request {
+		return hostapi.Request{Version: 1, ID: "b-1", Identity: &s.host.identity, Method: "session.subscribe", Payload: json.RawMessage(`{}`)}
 	}
 	for _, tc := range []struct {
 		name   string
 		code   string
 		phase  string
-		mutate func(*server, *hostRequest)
+		mutate func(*server, *hostapi.Request)
 	}{
-		{"nil identity", "stale_identity", "before_execution", func(_ *server, r *hostRequest) { r.Identity = nil }},
-		{"wrong epoch", "stale_identity", "before_execution", func(_ *server, r *hostRequest) { r.Identity = &hostIdentity{"owner", "other"} }},
-		{"wrong server", "stale_identity", "before_execution", func(_ *server, r *hostRequest) { r.Identity = &hostIdentity{"other", "epoch"} }},
-		{"version 2", "incompatible", "", func(_ *server, r *hostRequest) { r.Version = 2 }},
-		{"wrong method", "invalid_request", "", func(_ *server, r *hostRequest) { r.Method = "session.command" }},
-		{"unknown field", "invalid_request", "", func(_ *server, r *hostRequest) { r.Payload = json.RawMessage(`{"after":1}`) }},
-		{"array payload", "invalid_request", "", func(_ *server, r *hostRequest) { r.Payload = json.RawMessage(`[]`) }},
-		{"no payload", "invalid_request", "", func(_ *server, r *hostRequest) { r.Payload = nil }},
-		{"storage busy", string(errStorageBusy), "", func(s *server, _ *hostRequest) { s.host.storage.startupError = errStorageBusy }},
-		{"storage unavailable", "storage_unavailable", "", func(s *server, _ *hostRequest) { s.host.storage.startupError = errStorageUnavailable }},
-		{"no host", "unavailable", "", func(s *server, _ *hostRequest) { s.host = nil }},
+		{"nil identity", "stale_identity", "before_execution", func(_ *server, r *hostapi.Request) { r.Identity = nil }},
+		{"wrong epoch", "stale_identity", "before_execution", func(_ *server, r *hostapi.Request) { r.Identity = &hostapi.Identity{ServerID: "owner", Epoch: "other"} }},
+		{"wrong server", "stale_identity", "before_execution", func(_ *server, r *hostapi.Request) { r.Identity = &hostapi.Identity{ServerID: "other", Epoch: "epoch"} }},
+		{"version 2", "incompatible", "", func(_ *server, r *hostapi.Request) { r.Version = 2 }},
+		{"wrong method", "invalid_request", "", func(_ *server, r *hostapi.Request) { r.Method = "session.command" }},
+		{"unknown field", "invalid_request", "", func(_ *server, r *hostapi.Request) { r.Payload = json.RawMessage(`{"after":1}`) }},
+		{"array payload", "invalid_request", "", func(_ *server, r *hostapi.Request) { r.Payload = json.RawMessage(`[]`) }},
+		{"no payload", "invalid_request", "", func(_ *server, r *hostapi.Request) { r.Payload = nil }},
+		{"storage busy", string(errStorageBusy), "", func(s *server, _ *hostapi.Request) { s.host.storage.startupError = errStorageBusy }},
+		{"storage unavailable", "storage_unavailable", "", func(s *server, _ *hostapi.Request) { s.host.storage.startupError = errStorageUnavailable }},
+		{"no host", "unavailable", "", func(s *server, _ *hostapi.Request) { s.host = nil }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := streamServer(t)
 			req := good(s)
 			tc.mutate(s, &req)
-			identity := hostIdentity{}
+			identity := hostapi.Identity{}
 			if s.host != nil {
 				identity = s.host.identity
 			}
@@ -361,7 +363,7 @@ func TestSessionStreamMetadataFrame(t *testing.T) {
 		s.mu.Lock()
 		s.terminalMetadata = m
 		s.mu.Unlock()
-		s.host.invalidate(hostDomainSession)
+		s.host.invalidate(hostapi.DomainSession)
 	}
 	setMetadata(map[string]terminalMetadata{"p1": {CWD: "/tmp", Title: "shell"}})
 	frame := c.expect("session.metadata")
@@ -383,7 +385,7 @@ func TestSessionStreamMetadataFrame(t *testing.T) {
 	s.mu.Lock()
 	s.terminalMetadata = map[string]terminalMetadata{"p1": {CWD: "/var", Title: "ssh"}}
 	s.mu.Unlock()
-	s.host.invalidate(hostDomainSSHConnections)
+	s.host.invalidate(hostapi.DomainSSHConnections)
 	if frame := c.expect("session.metadata"); frame.TerminalMetadata["p1"].CWD != "/var" {
 		t.Fatal(frame.raw)
 	}
@@ -438,17 +440,17 @@ func TestSessionStreamUnknownMethodKeepsConnection(t *testing.T) {
 
 	// A batch recorded before the request is on the wire before its reply.
 	revision := renameStreamPane(t, h, "before-reply")
-	c.send(hostRequest{Version: 1, ID: "u-2", Identity: &h.identity, Method: "session.nope", Payload: json.RawMessage(`{}`)})
+	c.send(hostapi.Request{Version: 1, ID: "u-2", Identity: &h.identity, Method: "session.nope", Payload: json.RawMessage(`{}`)})
 	c.expectBatch(2, revision)
 	if reply := c.expect("service"); reply.Service.ID != "u-2" || reply.Service.Error == nil || reply.Service.Error.Code != "unsupported_method" {
 		t.Fatal(reply.raw)
 	}
 
-	c.send(hostRequest{Version: 1, ID: "u-3", Identity: &h.identity, Method: "session.subscribe", Payload: json.RawMessage(`{}`)})
+	c.send(hostapi.Request{Version: 1, ID: "u-3", Identity: &h.identity, Method: "session.subscribe", Payload: json.RawMessage(`{}`)})
 	if reply := c.expect("service"); reply.Service.ID != "u-3" || reply.Service.Error == nil || reply.Service.Error.Code != "invalid_request" {
 		t.Fatal(reply.raw)
 	}
-	c.send(hostRequest{Version: 1, ID: "u-4", Method: "session.nope", Payload: json.RawMessage(`{}`)})
+	c.send(hostapi.Request{Version: 1, ID: "u-4", Method: "session.nope", Payload: json.RawMessage(`{}`)})
 	if reply := c.expect("service"); reply.Service.ID != "u-4" || reply.Service.Error == nil || reply.Service.Error.Code != "stale_identity" {
 		t.Fatal(reply.raw)
 	}

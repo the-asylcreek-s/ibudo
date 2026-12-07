@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"ibudo-remote/sshclient"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 type sshUploadStatus struct {
@@ -75,10 +77,10 @@ func (h *hostServices) beginSSHUpload(payload json.RawMessage, copySources ...st
 		ExpectedSize    *int64 `json:"expectedSize"`
 		CollisionPolicy string `json:"collisionPolicy"`
 	}
-	if decodeSSHRequest(payload, &request) != nil {
+	if hostapi.Decode(payload, &request) != nil {
 		return nil, "invalid_request"
 	}
-	id, err := sshNewUUID()
+	id, err := hostapi.NewUUID()
 	if err != nil {
 		return nil, "unavailable"
 	}
@@ -179,7 +181,7 @@ func (h *hostServices) executeSSHUpload(method string, payload json.RawMessage) 
 		Data         []byte `json:"data,omitempty"`
 		SHA256       string `json:"sha256,omitempty"`
 	}
-	if decodeSSHRequest(payload, &request) != nil || len(request.Data) > 32*1024 {
+	if hostapi.Decode(payload, &request) != nil || len(request.Data) > 32*1024 {
 		return nil, "invalid_request"
 	}
 	if h.owner == nil {

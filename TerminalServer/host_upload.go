@@ -16,6 +16,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 const (
@@ -62,7 +64,7 @@ type uploadReceipt struct {
 
 func decodeUpload[T any](payload json.RawMessage) (T, bool) {
 	var input *T
-	if decodeSSHRequest(payload, &input) != nil || input == nil {
+	if hostapi.Decode(payload, &input) != nil || input == nil {
 		var zero T
 		return zero, false
 	}
@@ -73,7 +75,7 @@ func (h *hostServices) executeUpload(ctx context.Context, op string, payload jso
 	switch op {
 	case "destination":
 		req, ok := decodeUpload[struct{ TerminalID string }](payload)
-		if !ok || !validTerminalID(req.TerminalID) {
+		if !ok || !hostapi.ValidTerminalID(req.TerminalID) {
 			return nil, "invalid_request"
 		}
 		return h.owner.uploadDestination(req.TerminalID)
@@ -82,7 +84,7 @@ func (h *hostServices) executeUpload(ctx context.Context, op string, payload jso
 		if !ok {
 			return nil, "invalid_request"
 		}
-		if !validTerminalID(req.TerminalID) {
+		if !hostapi.ValidTerminalID(req.TerminalID) {
 			return nil, "invalid_request"
 		}
 		return h.beginUpload(req, directOwnerGUI(ctx))
@@ -221,7 +223,7 @@ func (h *hostServices) beginUpload(req uploadBegin, directOwner bool) (any, stri
 		unlock()
 	}
 
-	id, err := sshNewUUID()
+	id, err := hostapi.NewUUID()
 	if err != nil {
 		return nil, "unavailable"
 	}

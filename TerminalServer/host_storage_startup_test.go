@@ -13,6 +13,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func TestFreshServerStartsHostStorageWithoutGUI(t *testing.T) {
@@ -30,7 +32,7 @@ func TestFreshServerStartsHostStorageWithoutGUI(t *testing.T) {
 	for method, payload := range map[string]string{
 		"ssh.profiles.list": "{}", "activity.history": `{"limit":10}`,
 	} {
-		response := h.execute(ctx, hostRequest{Version: hostProtocolVersion, ID: method, Identity: &h.identity, Method: method, Payload: json.RawMessage(payload)})
+		response := h.execute(ctx, hostapi.Request{Version: hostapi.Version, ID: method, Identity: &h.identity, Method: method, Payload: json.RawMessage(payload)})
 		if response.Error != nil {
 			t.Errorf("%s: %+v", method, response.Error)
 		}

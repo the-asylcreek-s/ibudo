@@ -4,6 +4,8 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func batchTestSnapshot() sessionSnapshot {
@@ -145,7 +147,7 @@ func TestSessionCommandsAndResetRecordBatchAndSequence(t *testing.T) {
 	if batches, err := h.sessionBatchesAfter(2); err != nil || len(batches) != 0 {
 		t.Fatal(batches, err)
 	}
-	if _, _, relevant := h.changeWaitState(0, []hostChangeDomain{hostDomainSession}); !relevant {
+	if _, _, relevant := h.changeWaitState(0, []hostapi.Domain{hostapi.DomainSession}); !relevant {
 		t.Fatal("no session change reported")
 	}
 

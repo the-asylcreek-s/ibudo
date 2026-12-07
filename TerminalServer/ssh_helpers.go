@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"ibudo-remote/sshclient"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 type sshHelperSnapshot struct {
@@ -78,7 +80,7 @@ func (s *server) publishSSHHelperLocked(c *sshConnection, snapshot sshHelperSnap
 	// CWD and helper sessions are process-local observations, never restored as
 	// live capabilities from the terminal ledger.
 	if s.host != nil {
-		s.host.invalidate(hostDomainSSHConnections)
+		s.host.invalidate(hostapi.DomainSSHConnections)
 	}
 }
 
@@ -120,11 +122,11 @@ func (s *server) superviseSSHHelpers(ctx context.Context, c *sshConnection, root
 	})
 	var retryStarted time.Time
 	for attempt := 0; ; attempt++ {
-		generation, err := sshNewUUID()
+		generation, err := hostapi.NewUUID()
 		if err != nil {
 			return
 		}
-		sessionID, err := sshNewUUID()
+		sessionID, err := hostapi.NewUUID()
 		if err != nil {
 			return
 		}
@@ -438,7 +440,7 @@ func (h *hostServices) executeSSHFiles(ctx context.Context, payload json.RawMess
 		SessionID    string `json:"sessionID,omitempty"`
 		Payload      []byte `json:"payload"`
 	}
-	if decodeSSHRequest(payload, &request) != nil || len(request.Payload) == 0 || len(request.Payload) > 1024*1024 {
+	if hostapi.Decode(payload, &request) != nil || len(request.Payload) == 0 || len(request.Payload) > 1024*1024 {
 		return nil, "invalid_request"
 	}
 	if h.owner == nil {

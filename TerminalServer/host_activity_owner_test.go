@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func TestActivityOwnerRPC(t *testing.T) {
@@ -14,10 +16,10 @@ func TestActivityOwnerRPC(t *testing.T) {
 	h := &hostServices{identity: a.identity, activity: a, storage: a.storage, changed: make(chan struct{})}
 	peer := context.Background()
 	owner := context.WithValue(peer, hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: true})
-	call := func(ctx context.Context, method, payload string) hostResponse {
-		return h.execute(ctx, hostRequest{Version: hostProtocolVersion, ID: "activity-test", Identity: &h.identity, Method: method, Payload: json.RawMessage(payload)})
+	call := func(ctx context.Context, method, payload string) hostapi.Response {
+		return h.execute(ctx, hostapi.Request{Version: hostapi.Version, ID: "activity-test", Identity: &h.identity, Method: method, Payload: json.RawMessage(payload)})
 	}
-	expect := func(t *testing.T, result hostResponse, code string) {
+	expect := func(t *testing.T, result hostapi.Response, code string) {
 		t.Helper()
 		got := ""
 		if result.Error != nil {
@@ -107,8 +109,8 @@ func TestStorageStatusRPC(t *testing.T) {
 	h := &hostServices{identity: a.identity, storage: a.storage, changed: make(chan struct{})}
 	peer := context.Background()
 	owner := context.WithValue(peer, hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: true})
-	call := func(ctx context.Context, payload string) hostResponse {
-		return h.execute(ctx, hostRequest{Version: hostProtocolVersion, ID: "status-test", Identity: &h.identity, Method: "storage.status", Payload: json.RawMessage(payload)})
+	call := func(ctx context.Context, payload string) hostapi.Response {
+		return h.execute(ctx, hostapi.Request{Version: hostapi.Version, ID: "status-test", Identity: &h.identity, Method: "storage.status", Payload: json.RawMessage(payload)})
 	}
 	if err := a.write(owner, activityEvent("fixture", "failed")); err != nil {
 		t.Fatal(err)

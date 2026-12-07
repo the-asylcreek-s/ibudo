@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"ibudo-remote/sshclient"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 type sshGitCapabilities struct {
@@ -19,7 +21,7 @@ func (h *hostServices) executeSSHGit(ctx context.Context, method string, payload
 		SessionID    string         `json:"sessionID"`
 		Operation    hostGitRequest `json:"operation"`
 	}
-	if decodeSSHRequest(payload, &request) != nil || request.SessionID == "" {
+	if hostapi.Decode(payload, &request) != nil || request.SessionID == "" {
 		return nil, "invalid_request"
 	}
 	if h.owner == nil {

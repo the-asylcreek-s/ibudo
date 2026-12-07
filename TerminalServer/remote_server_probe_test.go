@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 type remoteProbeFrames struct{ hello, info string }
@@ -19,7 +21,7 @@ type remoteProbeFixture struct {
 }
 
 func goodRemoteProbeFrames() remoteProbeFrames {
-	return versionedRemoteProbeFrames(protocolVersion, hostProtocolVersion)
+	return versionedRemoteProbeFrames(hostapi.TerminalProtocolVersion, hostapi.Version)
 }
 
 func versionedRemoteProbeFrames(terminal, host int) remoteProbeFrames {
@@ -34,10 +36,10 @@ var remoteVersionFixtures = []struct {
 	name, code     string
 	terminal, host int
 }{
-	{"terminal viewer lower", remoteViewerVersionLower, protocolVersion + 1, hostProtocolVersion},
-	{"terminal remote lower", remoteServerVersionLower, protocolVersion - 1, hostProtocolVersion},
-	{"host viewer lower", remoteViewerVersionLower, protocolVersion, hostProtocolVersion + 1},
-	{"host remote lower", remoteServerVersionLower, protocolVersion, hostProtocolVersion - 1},
+	{"terminal viewer lower", remoteViewerVersionLower, hostapi.TerminalProtocolVersion + 1, hostapi.Version},
+	{"terminal remote lower", remoteServerVersionLower, hostapi.TerminalProtocolVersion - 1, hostapi.Version},
+	{"host viewer lower", remoteViewerVersionLower, hostapi.TerminalProtocolVersion, hostapi.Version + 1},
+	{"host remote lower", remoteServerVersionLower, hostapi.TerminalProtocolVersion, hostapi.Version - 1},
 }
 
 func TestRemoteServerProbe(t *testing.T) {
@@ -46,13 +48,13 @@ func TestRemoteServerProbe(t *testing.T) {
 		{"compatible", "", good},
 		{"device kind", "", remoteProbeFrames{good.hello,
 			strings.Replace(good.info, `"hostname":"fixture"`, `"hostname":"fixture","deviceKind":"studio"`, 1)}},
-		{"terminal takes precedence", remoteServerVersionLower, versionedRemoteProbeFrames(protocolVersion-1, hostProtocolVersion+1)},
+		{"terminal takes precedence", remoteServerVersionLower, versionedRemoteProbeFrames(hostapi.TerminalProtocolVersion-1, hostapi.Version+1)},
 		{"host error envelope", remoteViewerVersionLower, remoteProbeFrames{good.hello, fmt.Sprintf(
-			`{"type":"service","service":{"version":%d,"id":"remote-probe","error":{"code":"incompatible"}}}`+"\n", hostProtocolVersion+1)}},
+			`{"type":"service","service":{"version":%d,"id":"remote-probe","error":{"code":"incompatible"}}}`+"\n", hostapi.Version+1)}},
 		{"host wrong request with different version", "ssh_failed", remoteProbeFrames{good.hello,
-			strings.Replace(versionedRemoteProbeFrames(protocolVersion, hostProtocolVersion+1).info, "remote-probe", "wrong", 1)}},
+			strings.Replace(versionedRemoteProbeFrames(hostapi.TerminalProtocolVersion, hostapi.Version+1).info, "remote-probe", "wrong", 1)}},
 		{"missing host version", "ssh_failed", remoteProbeFrames{good.hello,
-			strings.Replace(good.info, fmt.Sprintf(`"version":%d,`, hostProtocolVersion), "", 1)}},
+			strings.Replace(good.info, fmt.Sprintf(`"version":%d,`, hostapi.Version), "", 1)}},
 		{"silent host reply", remoteProbeUnavailable, remoteProbeFrames{good.hello, ""}},
 		{"changed epoch", remoteProbeEpochChanged, remoteProbeFrames{good.hello, strings.Replace(good.info, testRemoteEpoch, strings.Repeat("f", 32), 1)}},
 		{"direct owner", "ssh_failed", remoteProbeFrames{good.hello, strings.Replace(good.info, ":false", ":true", 1)}},
@@ -77,7 +79,7 @@ func TestRemoteServerProbe(t *testing.T) {
 				t.Fatalf("probe code = %q, want %q", code, fixture.code)
 			}
 			if code == "" && (probe.InstallationID != testRemoteInstallation || probe.Epoch != testRemoteEpoch ||
-				probe.Hostname != "fixture" || probe.ProtocolVersion != protocolVersion || probe.Build != "fixture") {
+				probe.Hostname != "fixture" || probe.ProtocolVersion != hostapi.TerminalProtocolVersion || probe.Build != "fixture") {
 				t.Fatalf("unexpected probe: %+v", probe)
 			}
 			if code == "" {
@@ -121,7 +123,7 @@ func serveFakeRemoteProbe(t *testing.T, socket string, reply func() remoteProbeF
 				case line == "{\"op\":\"hello\"}\n":
 					_, _ = fmt.Fprint(conn, frames.hello)
 				case strings.Contains(line, `"method":"server.info"`) &&
-					strings.Contains(line, fmt.Sprintf(`"version":%d,`, hostProtocolVersion)):
+					strings.Contains(line, fmt.Sprintf(`"version":%d,`, hostapi.Version)):
 					_, _ = fmt.Fprint(conn, frames.info)
 				}
 			}()

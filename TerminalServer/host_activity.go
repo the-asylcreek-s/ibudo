@@ -7,9 +7,11 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
-const hostActivityPageBytes = hostPayloadLimit - 16*1024
+const hostActivityPageBytes = hostapi.PayloadLimit - 16*1024
 
 // Offset pages describe one requested prefix. Readers must replace that prefix on
 // refresh, since native inserts and retention can move offsets between requests.
@@ -100,7 +102,7 @@ func (a *hostActivity) execute(ctx context.Context, method string, payload json.
 		var req struct {
 			ID string `json:"id"`
 		}
-		if decodeSSHRequest(payload, &req) != nil || req.ID == "" || len(req.ID) > 256 {
+		if hostapi.Decode(payload, &req) != nil || req.ID == "" || len(req.ID) > 256 {
 			return nil, "invalid_request"
 		}
 		var event *hostActivityRecord
@@ -134,7 +136,7 @@ func (a *hostActivity) execute(ctx context.Context, method string, payload json.
 		Offset int                `json:"offset"`
 		Filter hostActivityFilter `json:"filter"`
 	}
-	if decodeSSHRequest(payload, &req) != nil || req.Limit < 1 || req.Limit > 10000 || req.Offset < 0 || req.Offset > 10000 {
+	if hostapi.Decode(payload, &req) != nil || req.Limit < 1 || req.Limit > 10000 || req.Offset < 0 || req.Offset > 10000 {
 		return nil, "invalid_request"
 	}
 	where, args, err := req.Filter.query()

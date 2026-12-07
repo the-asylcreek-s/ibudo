@@ -1,6 +1,9 @@
 package main
 
-import "time"
+import (
+	"ibudo-terminal-server/internal/hostapi"
+	"time"
+)
 
 type sshHelperFailure struct {
 	stage, code string
@@ -18,7 +21,7 @@ func newSSHHelperFailure(stage, code string, started time.Time) sshHelperFailure
 }
 
 func (s *server) traceSSHHelperFailure(generation string, failure sshHelperFailure) {
-	if s.host == nil || !sshUUID(generation) {
+	if s.host == nil || !hostapi.ValidUUID(generation) {
 		return
 	}
 	switch failure.stage {

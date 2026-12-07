@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 const hostTraceLimit = 4 * 1024 * 1024
@@ -16,22 +18,22 @@ const hostTraceLimit = 4 * 1024 * 1024
 type hostTrace struct {
 	mu       sync.Mutex
 	path     string
-	identity hostIdentity
+	identity hostapi.Identity
 	failures uint64
 }
 
 type hostTraceRecord struct {
-	Time       string         `json:"time"`
-	Owner      hostIdentity   `json:"owner"`
-	Name       string         `json:"name"`
-	RequestID  string         `json:"requestID,omitempty"`
-	Operation  string         `json:"operationID,omitempty"`
-	EventID    string         `json:"eventID,omitempty"`
-	Method     string         `json:"method,omitempty"`
-	Code       string         `json:"code,omitempty"`
-	Status     string         `json:"status"`
-	DurationMS int64          `json:"durationMS,omitempty"`
-	Metadata   map[string]any `json:"metadata,omitempty"`
+	Time       string           `json:"time"`
+	Owner      hostapi.Identity `json:"owner"`
+	Name       string           `json:"name"`
+	RequestID  string           `json:"requestID,omitempty"`
+	Operation  string           `json:"operationID,omitempty"`
+	EventID    string           `json:"eventID,omitempty"`
+	Method     string           `json:"method,omitempty"`
+	Code       string           `json:"code,omitempty"`
+	Status     string           `json:"status"`
+	DurationMS int64            `json:"durationMS,omitempty"`
+	Metadata   map[string]any   `json:"metadata,omitempty"`
 }
 
 func (t *hostTrace) append(record hostTraceRecord) {
@@ -75,7 +77,7 @@ func (t *hostTrace) append(record hostTraceRecord) {
 	}
 }
 
-func newHostTrace(dir string, identity hostIdentity) *hostTrace {
+func newHostTrace(dir string, identity hostapi.Identity) *hostTrace {
 	return &hostTrace{path: filepath.Join(dir, "services.trace.ndjson"), identity: identity}
 }
 
@@ -109,7 +111,7 @@ func (t *hostTrace) ownerEvent(event hostActivityEvent, recordingFailed bool) {
 	}
 }
 
-func (t *hostTrace) serviceFailure(request hostRequest, code string, elapsed time.Duration) {
+func (t *hostTrace) serviceFailure(request hostapi.Request, code string, elapsed time.Duration) {
 	method, requestID := request.Method, request.ID
 	// Method and error text can originate in an untrusted request or helper.
 	// Unknown values are categorized, never copied into diagnostic output.
@@ -139,7 +141,7 @@ func (t *hostTrace) serviceFailure(request hostRequest, code string, elapsed tim
 	}
 	sum := sha256.Sum256([]byte(requestID))
 	correlation := hex.EncodeToString(sum[:])
-	if sshUUID(requestID) {
+	if hostapi.ValidUUID(requestID) {
 		correlation = requestID
 	}
 	record := hostTraceRecord{Name: "service.failed", Method: method, RequestID: correlation,
@@ -158,7 +160,7 @@ func (t *hostTrace) serviceFailure(request hostRequest, code string, elapsed tim
 				"git.queue.stash", "git.queue.remote":
 				purpose = lease.Purpose
 			}
-			if sshUUID(lease.OperationID) {
+			if hostapi.ValidUUID(lease.OperationID) {
 				record.Operation = lease.OperationID
 			}
 		}

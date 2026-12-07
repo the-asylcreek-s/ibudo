@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func TestSSHProfileReadsMatchNativeCodec(t *testing.T) {
@@ -70,7 +72,7 @@ func TestSSHProfileNativeUnicodeSemantics(t *testing.T) {
 
 func TestSSHUUIDRejectsExtraSeparatorsLikeNative(t *testing.T) {
 	id := "--111111-2222-3333-4444-555555555555"
-	if sshUUID(id) {
+	if hostapi.ValidUUID(id) {
 		t.Fatal("accepted malformed native UUID")
 	}
 	result := invalidSSHProfile(id, "invalid_source_identity")

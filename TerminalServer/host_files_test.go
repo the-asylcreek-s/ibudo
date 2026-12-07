@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func TestHostFilesSearchReportsContextErrors(t *testing.T) {
@@ -18,7 +20,7 @@ func TestHostFilesSearchReportsContextErrors(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "file.txt"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	owner := hostIdentity{"owner", "epoch"}
+	owner := hostapi.Identity{ServerID: "owner", Epoch: "epoch"}
 	h := &hostServices{identity: owner}
 	payload, err := json.Marshal(map[string]any{"root": root, "count": 10000, "depth": 32, "milliseconds": 5000})
 	if err != nil {
@@ -40,7 +42,7 @@ func TestHostFilesSearchReportsContextErrors(t *testing.T) {
 			if ctx.Err() != want.err {
 				t.Fatal(ctx.Err())
 			}
-			reply := h.execute(ctx, hostRequest{Version: hostProtocolVersion, ID: want.code, Identity: &owner, Method: "files.search", Payload: payload})
+			reply := h.execute(ctx, hostapi.Request{Version: hostapi.Version, ID: want.code, Identity: &owner, Method: "files.search", Payload: payload})
 			if reply.Error == nil || reply.Error.Code != want.code {
 				t.Errorf("with %v, files.search returned %+v, want %s", ctx.Err(), reply.Error, want.code)
 			}
@@ -83,13 +85,13 @@ func testTreeWatchIgnoresIbudoWrites(t *testing.T, spell func(string) string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	watch := func(ctx context.Context, after uint64, path string) (uint64, *hostServiceError) {
+	watch := func(ctx context.Context, after uint64, path string) (uint64, *hostapi.Error) {
 		t.Helper()
 		payload, err := json.Marshal(map[string]any{"root": watched, "after": after, "path": path})
 		if err != nil {
 			t.Fatal(err)
 		}
-		reply := h.execute(ctx, hostRequest{Version: hostProtocolVersion, ID: "watch", Identity: &h.identity, Method: "files.watch", Payload: payload})
+		reply := h.execute(ctx, hostapi.Request{Version: hostapi.Version, ID: "watch", Identity: &h.identity, Method: "files.watch", Payload: payload})
 		if reply.Error != nil {
 			return 0, reply.Error
 		}
@@ -110,7 +112,7 @@ func testTreeWatchIgnoresIbudoWrites(t *testing.T, spell func(string) string) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			reply := h.execute(ctx, hostRequest{Version: hostProtocolVersion, ID: "watch", Identity: &h.identity, Method: "files.watch", Payload: payload})
+			reply := h.execute(ctx, hostapi.Request{Version: hostapi.Version, ID: "watch", Identity: &h.identity, Method: "files.watch", Payload: payload})
 			if reply.Error != nil {
 				if reply.Error.Code != "cancelled" {
 					t.Fatalf("%s: watch failed: %+v", cause, reply.Error)
@@ -152,7 +154,7 @@ func testTreeWatchIgnoresIbudoWrites(t *testing.T, spell func(string) string) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	reply := h.execute(ctx, hostRequest{Version: hostProtocolVersion, ID: "search", Identity: &h.identity, Method: "files.search", Payload: search})
+	reply := h.execute(ctx, hostapi.Request{Version: hostapi.Version, ID: "search", Identity: &h.identity, Method: "files.search", Payload: search})
 	if reply.Error == nil {
 		t.Fatal("cancelled search succeeded")
 	}
@@ -191,7 +193,7 @@ func testTreeWatchIgnoresIbudoWrites(t *testing.T, spell func(string) string) {
 func filesCall(t *testing.T, method string, payload any) (json.RawMessage, string) {
 	t.Helper()
 	data, _ := json.Marshal(payload)
-	h := &hostServices{identity: hostIdentity{"owner", "epoch"}}
+	h := &hostServices{identity: hostapi.Identity{ServerID: "owner", Epoch: "epoch"}}
 	value, code := h.executeFiles(context.Background(), method, data)
 	encoded, _ := json.Marshal(value)
 	return encoded, code
@@ -587,7 +589,7 @@ func TestHostFilesPreviewWatchFollowsContainedSymlink(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	payload, _ := json.Marshal(map[string]any{"root": root, "path": link, "after": baseline.After})
-	h := &hostServices{identity: hostIdentity{"owner", "epoch"}}
+	h := &hostServices{identity: hostapi.Identity{ServerID: "owner", Epoch: "epoch"}}
 	result, code := h.executeFiles(ctx, "files.watch", payload)
 	if code != "" {
 		t.Fatal(code)

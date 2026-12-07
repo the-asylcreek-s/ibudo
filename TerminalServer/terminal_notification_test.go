@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"ibudo-remote/terminalnotification"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func TestTerminalNotificationParserSplitAndBounded(t *testing.T) {
@@ -34,7 +36,7 @@ func TestTerminalNotificationActivityWithoutViewer(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.host = h
-	after, changed, _ := h.changeWaitState(0, []hostChangeDomain{hostDomainActivity})
+	after, changed, _ := h.changeWaitState(0, []hostapi.Domain{hostapi.DomainActivity})
 	id := "terminal-without-viewer"
 	_, err = s.get(request{Backend: "ghostty", TerminalID: id, Command: &launchCommand{
 		Kind:      "direct",
@@ -45,7 +47,7 @@ func TestTerminalNotificationActivityWithoutViewer(t *testing.T) {
 	}
 	select {
 	case <-changed:
-		if _, _, relevant := h.changeWaitState(after, []hostChangeDomain{hostDomainActivity}); !relevant {
+		if _, _, relevant := h.changeWaitState(after, []hostapi.Domain{hostapi.DomainActivity}); !relevant {
 			t.Fatal("notification did not invalidate Activity")
 		}
 	case <-time.After(3 * time.Second):
@@ -124,8 +126,8 @@ func TestTerminalNotificationAcknowledgement(t *testing.T) {
 
 	// Sorts before the observed ID in a tied timestamp, but was inserted later.
 	record("notification-pane", "a-newer")
-	after, changed, _ := h.changeWaitState(0, []hostChangeDomain{hostDomainActivity})
-	request := hostRequest{Version: hostProtocolVersion, ID: "ack", Identity: &h.identity,
+	after, changed, _ := h.changeWaitState(0, []hostapi.Domain{hostapi.DomainActivity})
+	request := hostapi.Request{Version: hostapi.Version, ID: "ack", Identity: &h.identity,
 		Method:  "activity.acknowledge_terminal_notifications",
 		Payload: []byte(`{"paneID":"notification-pane","throughID":"observed"}`)}
 	if reply := h.execute(context.Background(), request); reply.Error != nil {
@@ -133,7 +135,7 @@ func TestTerminalNotificationAcknowledgement(t *testing.T) {
 	}
 	select {
 	case <-changed:
-		if _, _, relevant := h.changeWaitState(after, []hostChangeDomain{hostDomainActivity}); !relevant {
+		if _, _, relevant := h.changeWaitState(after, []hostapi.Domain{hostapi.DomainActivity}); !relevant {
 			t.Fatal("acknowledgement did not invalidate activity")
 		}
 	default:

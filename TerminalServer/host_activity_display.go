@@ -10,6 +10,8 @@ import (
 	"unicode"
 
 	"ibudo-remote/gitrepository"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 // Display fields are deliberately separate from diagnostic metadata. They may
@@ -230,7 +232,7 @@ func (h *hostServices) recordSSHProfileMutation(method string, payload json.RawM
 		label = mutation.Profile.DisplayName
 		request.ID = mutation.Profile.ID
 	}
-	if !sshUUID(request.ID) {
+	if !hostapi.ValidUUID(request.ID) {
 		request.ID = ""
 	}
 	id := ownerEventID("ssh_profile", h.identity.Epoch, time.Now().UTC().Format(time.RFC3339Nano))

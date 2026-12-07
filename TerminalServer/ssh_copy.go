@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"ibudo-remote/sshclient"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 var errSSHCopySourceChanged = &sshclient.UploadError{Code: "source_changed"}
@@ -70,7 +72,7 @@ func readSSHCopyFile(ctx context.Context, client sshFileRequester, file, revisio
 		var failure struct {
 			Code string `json:"code"`
 		}
-		if decodeSSHRequest(frame.Payload, &failure) == nil {
+		if hostapi.Decode(frame.Payload, &failure) == nil {
 			switch failure.Code {
 			case "file_changed":
 				return result, errSSHCopySourceChanged
@@ -80,7 +82,7 @@ func readSSHCopyFile(ctx context.Context, client sshFileRequester, file, revisio
 		}
 		return result, errors.New("filesystem read failed")
 	}
-	if frame.MessageKind != "response" || decodeSSHRequest(frame.Payload, &result) != nil || result.Kind != "file" || result.Encoding != "base64" || result.Offset != offset || result.Size < 0 || len(result.Data) > count || result.Revision == "" {
+	if frame.MessageKind != "response" || hostapi.Decode(frame.Payload, &result) != nil || result.Kind != "file" || result.Encoding != "base64" || result.Offset != offset || result.Size < 0 || len(result.Data) > count || result.Revision == "" {
 		return result, errors.New("invalid filesystem read reply")
 	}
 	if revision != "" && result.Revision != revision {
@@ -110,7 +112,7 @@ func (h *hostServices) beginSSHCopy(ctx context.Context, payload json.RawMessage
 		Directory       string             `json:"directory"`
 		CollisionPolicy string             `json:"collisionPolicy"`
 	}
-	if decodeSSHRequest(payload, &request) != nil || request.Revision == "" || request.Size < 0 || !strings.HasPrefix(request.Path, "/") {
+	if hostapi.Decode(payload, &request) != nil || request.Revision == "" || request.Size < 0 || !strings.HasPrefix(request.Path, "/") {
 		return nil, "invalid_request"
 	}
 	source, sourceHelper, reader, code := h.transferSession(request.Source)
@@ -267,7 +269,7 @@ func (j *sshUploadJob) runCopy(copyCtx context.Context, reader sshFileRequester,
 
 func (h *hostServices) sshUploadHome(ctx context.Context, payload json.RawMessage) (any, string) {
 	var ref sshTransferSession
-	if decodeSSHRequest(payload, &ref) != nil {
+	if hostapi.Decode(payload, &ref) != nil {
 		return nil, "invalid_request"
 	}
 	c, helper, _, code := h.transferSession(ref)
@@ -288,7 +290,7 @@ func (h *hostServices) sshUploadHome(ctx context.Context, payload json.RawMessag
 	var result struct {
 		Home string `json:"home"`
 	}
-	if err != nil || len(data) > 8192 || decodeSSHRequest(data, &result) != nil || !strings.HasPrefix(result.Home, "/") || len(result.Home) > 4096 || strings.ContainsRune(result.Home, 0) {
+	if err != nil || len(data) > 8192 || hostapi.Decode(data, &result) != nil || !strings.HasPrefix(result.Home, "/") || len(result.Home) > 4096 || strings.ContainsRune(result.Home, 0) {
 		return nil, "helper_unavailable"
 	}
 	return result, ""

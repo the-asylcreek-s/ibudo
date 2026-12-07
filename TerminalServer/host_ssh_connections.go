@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func (h *hostServices) executeSSHConnections(ctx context.Context, method string, payload json.RawMessage) (any, string) {
@@ -19,10 +21,10 @@ func (h *hostServices) executeSSHConnectionsDetailed(ctx context.Context, method
 	if h.owner == nil {
 		return nil, "unavailable", ""
 	}
-	invalid := func(err error) (any, string, string) { return nil, "invalid_request", requestErrorDetail(err) }
+	invalid := func(err error) (any, string, string) { return nil, "invalid_request", hostapi.RequestErrorDetail(err) }
 	if method == "ssh.connections.list" {
 		var request struct{}
-		if err := decodeSSHRequest(payload, &request); err != nil {
+		if err := hostapi.Decode(payload, &request); err != nil {
 			return invalid(err)
 		}
 		return h.owner.listSSHConnections(), "", ""
@@ -31,10 +33,10 @@ func (h *hostServices) executeSSHConnectionsDetailed(ctx context.Context, method
 		var request struct {
 			OperationID string `json:"operationID"`
 		}
-		if err := decodeSSHRequest(payload, &request); err != nil {
+		if err := hostapi.Decode(payload, &request); err != nil {
 			return invalid(err)
 		}
-		if err := uuidFieldProblem("operationID", request.OperationID); err != nil {
+		if err := hostapi.UUIDFieldProblem("operationID", request.OperationID); err != nil {
 			return invalid(err)
 		}
 		h.owner.mu.Lock()
@@ -47,13 +49,13 @@ func (h *hostServices) executeSSHConnectionsDetailed(ctx context.Context, method
 		return nil, "missing_connection", ""
 	}
 	var ref managedTerminalReference
-	if err := decodeSSHRequest(payload, &ref); err != nil {
+	if err := hostapi.Decode(payload, &ref); err != nil {
 		return invalid(err)
 	}
-	if err := uuidFieldProblem("connectionID", ref.ConnectionID); err != nil {
+	if err := hostapi.UUIDFieldProblem("connectionID", ref.ConnectionID); err != nil {
 		return invalid(err)
 	}
-	if err := uuidFieldProblem("generation", ref.Generation); err != nil {
+	if err := hostapi.UUIDFieldProblem("generation", ref.Generation); err != nil {
 		return invalid(err)
 	}
 	if method == "ssh.close" || method == "ssh.disconnect" {
@@ -228,7 +230,7 @@ func (h *hostServices) registerSSHConnectionLocked(profile sshProfile, paneID st
 		s.applySSHConnectionMethodLocked("ssh.close", managedTerminalReference{old.ConnectionID, old.Generation})
 	}
 	s.recordSSHConnectionOwnerEvent(c)
-	h.invalidate(hostDomainSSHConnections)
+	h.invalidate(hostapi.DomainSSHConnections)
 	cols, rows = dimensions(cols, rows)
 	go s.launchSSHConnection(c, cols, rows)
 	return snapshot, ""

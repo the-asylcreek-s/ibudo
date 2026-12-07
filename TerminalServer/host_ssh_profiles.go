@@ -1,27 +1,14 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"io"
 	"strings"
-)
 
-func decodeSSHRequest(data json.RawMessage, value any) error {
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(value); err != nil {
-		return decodeRequestProblem(err)
-	}
-	var extra any
-	if err := decoder.Decode(&extra); err != io.EOF {
-		return &requestError{"the request has trailing data"}
-	}
-	return nil
-}
+	"ibudo-terminal-server/internal/hostapi"
+)
 
 func (h *hostServices) executeSSHProfiles(ctx context.Context, method string, payload json.RawMessage) (any, string) {
 	result, code, _ := h.executeSSHProfilesDetailed(ctx, method, payload)
@@ -44,14 +31,14 @@ func (h *hostServices) executeSSHProfilesDetailed(ctx context.Context, method st
 				ID string `json:"id"`
 			}
 			_ = json.Unmarshal(payload, &identity)
-			if sshUUID(identity.ID) {
+			if hostapi.ValidUUID(identity.ID) {
 				_ = db.QueryRowContext(ctx, "SELECT display_name FROM ssh_profiles WHERE id=?", strings.ToUpper(identity.ID)).Scan(&displayName)
 			}
 		}
 		switch method {
 		case "ssh.profiles.list":
 			var request struct{}
-			if err := decodeSSHRequest(payload, &request); err != nil {
+			if err := hostapi.Decode(payload, &request); err != nil {
 				return err
 			}
 			profiles, err := listSSHProfiles(ctx, db)
@@ -63,10 +50,10 @@ func (h *hostServices) executeSSHProfilesDetailed(ctx context.Context, method st
 			var request struct {
 				ID string `json:"id"`
 			}
-			if err := decodeSSHRequest(payload, &request); err != nil {
+			if err := hostapi.Decode(payload, &request); err != nil {
 				return err
 			}
-			if err := uuidFieldProblem("id", request.ID); err != nil {
+			if err := hostapi.UUIDFieldProblem("id", request.ID); err != nil {
 				return err
 			}
 			tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -86,7 +73,7 @@ func (h *hostServices) executeSSHProfilesDetailed(ctx context.Context, method st
 			var request struct {
 				ID string `json:"id"`
 			}
-			if err := decodeSSHRequest(payload, &request); err != nil {
+			if err := hostapi.Decode(payload, &request); err != nil {
 				return err
 			}
 			reply, err := readSSHRecovery(ctx, db, request.ID, method == "ssh.profiles.invalidDeletionToken")
@@ -94,24 +81,24 @@ func (h *hostServices) executeSSHProfilesDetailed(ctx context.Context, method st
 			return err
 		case "ssh.profiles.recover", "ssh.profiles.deleteInvalid":
 			var request sshRecoveryRequest
-			if err := decodeSSHRequest(payload, &request); err != nil {
+			if err := hostapi.Decode(payload, &request); err != nil {
 				return err
 			}
 			mutation, err := mutateSSHRecovery(ctx, db, request, method == "ssh.profiles.deleteInvalid")
 			result = mutation
 			if err == nil && mutation.Outcome == "succeeded" {
-				h.invalidate(hostDomainSSHProfiles)
+				h.invalidate(hostapi.DomainSSHProfiles)
 			}
 			return err
 		default:
 			var request sshProfileMutation
-			if err := decodeSSHRequest(payload, &request); err != nil {
+			if err := hostapi.Decode(payload, &request); err != nil {
 				return err
 			}
 			mutation, err := mutateSSHProfile(ctx, db, strings.TrimPrefix(method, "ssh.profiles."), request)
 			result = mutation
 			if err == nil && mutation.Outcome == "succeeded" {
-				h.invalidate(hostDomainSSHProfiles)
+				h.invalidate(hostapi.DomainSSHProfiles)
 			}
 			return err
 		}
@@ -132,7 +119,7 @@ func (h *hostServices) executeSSHProfilesDetailed(ctx context.Context, method st
 	}
 	switch err.Error() {
 	case "invalid_request", "too_large", "unsupported_method":
-		return nil, err.Error(), requestErrorDetail(err)
+		return nil, err.Error(), hostapi.RequestErrorDetail(err)
 	case "invalid_revision", "empty_display_name", "empty_address", "invalid_username", "invalid_port", "invalid_authentication_mode", "too_many_values", "invalid_identity_file_path", "value_too_long", "invalid_supported_option", "invalid_environment_assignment", "invalid_local_command_policy", "invalid_ssh_address":
 		return nil, "invalid_profile", ""
 	default:

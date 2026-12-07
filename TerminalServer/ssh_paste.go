@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 // Only the owner can name a directory for removal; callers hold an opaque ID.
@@ -35,7 +37,7 @@ func (h *hostServices) executeSSHPasteWithRunner(ctx context.Context, method str
 		SessionID    string `json:"sessionID"`
 		ID           string `json:"id,omitempty"`
 	}
-	if decodeSSHRequest(payload, &request) != nil {
+	if hostapi.Decode(payload, &request) != nil {
 		return nil, "invalid_request"
 	}
 	ref := sshTransferSession{ConnectionID: request.ConnectionID, Generation: request.Generation, SessionID: request.SessionID}
@@ -49,7 +51,7 @@ func (h *hostServices) executeSSHPasteWithRunner(ctx context.Context, method str
 		if request.ID != "" {
 			return nil, "invalid_request"
 		}
-		id, err := sshNewUUID()
+		id, err := hostapi.NewUUID()
 		if err != nil {
 			return nil, "unavailable"
 		}
@@ -101,7 +103,7 @@ func (h *hostServices) executeSSHPasteWithRunner(ctx context.Context, method str
 		}
 		return sshPasteResult{ID: id, Directory: path}, ""
 	case "ssh.paste.cleanup", "ssh.paste.release":
-		if !sshUUID(request.ID) {
+		if !hostapi.ValidUUID(request.ID) {
 			return nil, "invalid_request"
 		}
 		s.mu.Lock()
@@ -158,7 +160,7 @@ func (h *hostServices) executeSSHPasteWithRunner(ctx context.Context, method str
 
 func sshPasteQuote(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'" }
 func validSSHPastePath(path, id string) bool {
-	if !sshUUID(id) || len(path) > 256 {
+	if !hostapi.ValidUUID(id) || len(path) > 256 {
 		return false
 	}
 	matched, _ := regexp.MatchString("^/tmp/ibudo-paste-"+regexp.QuoteMeta(id)+"-[A-Za-z0-9]{10}$", path)

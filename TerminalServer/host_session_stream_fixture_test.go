@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 // TestSessionStreamExportFixtures writes one real line of each frame the session
@@ -65,11 +67,11 @@ func TestSessionStreamExportFixtures(t *testing.T) {
 	s.terminalMetadata = map[string]terminalMetadata{"p1": {CWD: "/var", Title: "vim"}}
 	s.mu.Unlock()
 	// The writer sends changed metadata before it answers a request.
-	c.send(hostRequest{Version: 1, ID: "probe", Identity: &h.identity, Method: "session.nope", Payload: json.RawMessage(`{}`)})
+	c.send(hostapi.Request{Version: 1, ID: "probe", Identity: &h.identity, Method: "session.nope", Payload: json.RawMessage(`{}`)})
 	write("metadata", c.expect("session.metadata"))
 
 	stale := dialStream(t, s)
-	stale.send(hostRequest{Version: 1, ID: "s-1", Identity: &hostIdentity{"owner", "other"}, Method: "session.subscribe", Payload: json.RawMessage(`{}`)})
+	stale.send(hostapi.Request{Version: 1, ID: "s-1", Identity: &hostapi.Identity{ServerID: "owner", Epoch: "other"}, Method: "session.subscribe", Payload: json.RawMessage(`{}`)})
 	write("stale-identity", stale.next())
 
 	exportCommandFixtures(t, write)

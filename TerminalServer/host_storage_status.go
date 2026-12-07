@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 var hostStatusTables = [...]string{
@@ -29,7 +31,7 @@ func (h *hostServices) storageStatus(ctx context.Context, payload json.RawMessag
 		IncludeRowCounts bool `json:"includeRowCounts"`
 	}
 	var status hostStorageStatus
-	if decodeSSHRequest(payload, &req) != nil {
+	if hostapi.Decode(payload, &req) != nil {
 		return status, "invalid_request"
 	}
 	h.retryStorage(ctx)
@@ -113,6 +115,6 @@ func (h *hostServices) retryStorage(ctx context.Context) {
 	if opened.startupError == nil {
 		h.recoverGitHubMutationsAtStartup()
 		h.wakeSSHRows()
-		h.invalidate(hostDomainStorage)
+		h.invalidate(hostapi.DomainStorage)
 	}
 }

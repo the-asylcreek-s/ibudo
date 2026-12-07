@@ -1,22 +1,16 @@
 package main
 
 import (
-	"encoding/hex"
 	"math"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/rivo/uniseg"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
-func sshUUID(value string) bool {
-	if len(value) != 36 || value[8] != '-' || value[13] != '-' || value[18] != '-' || value[23] != '-' {
-		return false
-	}
-	decoded, err := hex.DecodeString(strings.ReplaceAll(value, "-", ""))
-	return err == nil && len(decoded) == 16
-}
 func sshText(value string, limit int) bool {
 	return utf8.ValidString(value) && len(value) <= limit*4 && uniseg.GraphemeClusterCount(value) <= limit
 }
@@ -45,7 +39,7 @@ func sshEnum(value *string, allowed ...string) bool {
 func sshFinite(value float64) bool { return !math.IsNaN(value) && !math.IsInf(value, 0) }
 
 func validateSSHProfile(p sshProfile) string {
-	if !sshUUID(p.ID) {
+	if !hostapi.ValidUUID(p.ID) {
 		return "invalid_source_identity"
 	}
 	if p.Revision == 0 || p.Revision > math.MaxInt64 {
@@ -82,7 +76,7 @@ func validateSSHProfile(p sshProfile) string {
 	credentials := map[string][]string{}
 	for _, link := range p.CredentialLinks {
 		purpose := link.Purpose
-		if purposes[purpose] || (purpose != "login_password" && purpose != "private_key_passphrase" && purpose != "administrator_password") || !sshUUID(link.CredentialID.RawValue) {
+		if purposes[purpose] || (purpose != "login_password" && purpose != "private_key_passphrase" && purpose != "administrator_password") || !hostapi.ValidUUID(link.CredentialID.RawValue) {
 			return "invalid_credential_link"
 		}
 		purposes[purpose] = true

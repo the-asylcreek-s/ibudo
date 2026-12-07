@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func listSSHProfiles(ctx context.Context, db *sql.DB) ([]sshProfileReadResult, error) {
@@ -32,7 +34,7 @@ func listSSHProfiles(ctx context.Context, db *sql.DB) ([]sshProfileReadResult, e
 }
 
 func readSSHProfile(ctx context.Context, tx *sql.Tx, id string) (*sshProfileReadResult, error) {
-	if err := uuidFieldProblem("id", id); err != nil {
+	if err := hostapi.UUIDFieldProblem("id", id); err != nil {
 		return nil, err
 	}
 	id = strings.ToUpper(id)

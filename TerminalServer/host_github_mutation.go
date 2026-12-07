@@ -13,6 +13,8 @@ import (
 	"unicode/utf8"
 
 	"ibudo-remote/gitrepository"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 var hostGitHubMutationMethods = []string{
@@ -232,7 +234,7 @@ func (h *hostServices) executeGitHubMutation(ctx context.Context, method string,
 	defer cancel()
 	var scope githubMutationScope
 	var input githubMutationInput
-	if len(payload) > hostPayloadLimit || !utf8.Valid(payload) {
+	if len(payload) > hostapi.PayloadLimit || !utf8.Valid(payload) {
 		return nil, "invalid_request"
 	}
 	if method == "github.mutation.begin" {
@@ -240,11 +242,11 @@ func (h *hostServices) executeGitHubMutation(ctx context.Context, method string,
 			githubMutationScope
 			githubMutationInput
 		}
-		if decodeSSHRequest(payload, &request) != nil || !request.githubMutationInput.valid() {
+		if hostapi.Decode(payload, &request) != nil || !request.githubMutationInput.valid() {
 			return nil, "invalid_request"
 		}
 		scope, input = request.githubMutationScope, request.githubMutationInput
-	} else if decodeSSHRequest(payload, &scope) != nil {
+	} else if hostapi.Decode(payload, &scope) != nil {
 		return nil, "invalid_request"
 	}
 	if (method != "github.mutation.listUnfinished" && !githubJournalName(scope.OperationID, 128)) ||
@@ -304,7 +306,7 @@ func (h *hostServices) executeGitHubMutation(ctx context.Context, method string,
 
 func (h *hostServices) beginGitHubMutation(ctx context.Context, service hostGitHubMutator, scope githubMutationScope, input githubMutationInput) (_ any, replyCode string) {
 	var stepsMS map[string]int64
-	if h.trace != nil && input.Kind == "merge" && sshUUID(scope.OperationID) {
+	if h.trace != nil && input.Kind == "merge" && hostapi.ValidUUID(scope.OperationID) {
 		stepsMS = make(map[string]int64, 6)
 		defer func() {
 			status := "succeeded"
@@ -409,11 +411,11 @@ func (h *hostServices) beginGitHubMutation(ctx context.Context, service hostGitH
 		return h.githubStatus(record), ""
 	}
 	started = true
-	if input.Kind == "merge" && sshUUID(record.OperationID) {
+	if input.Kind == "merge" && hostapi.ValidUUID(record.OperationID) {
 		h.trace.append(hostTraceRecord{Name: "github.merge.journal_admitted", Operation: record.OperationID,
 			Method: "github.mutation.begin", Status: "succeeded"})
 	}
-	h.invalidate(hostDomainGitHub)
+	h.invalidate(hostapi.DomainGitHub)
 	// Build the admission status while this call still holds the runner slot.
 	status := h.githubStatus(record)
 	go h.runGitHubWorker(record.OperationID, func(workerCtx context.Context) {

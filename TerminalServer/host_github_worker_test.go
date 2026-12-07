@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"ibudo-remote/gitrepository"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 type githubRecordingTransport func(*http.Request) (*http.Response, error)
@@ -258,7 +260,7 @@ func (f *githubWorkflowFixture) host(epoch string, startup bool) (*hostServices,
 	})
 	f.t.Cleanup(service.Close)
 	h := &hostServices{
-		storage: newHostStorage(f.state, false), identity: hostIdentity{"installation", epoch},
+		storage: newHostStorage(f.state, false), identity: hostapi.Identity{ServerID: "installation", Epoch: epoch},
 		git: newHostGit(), changed: make(chan struct{}), sshExchanges: newSSHExchanges(),
 	}
 	h.git.service = service
@@ -293,7 +295,7 @@ func fixtureJSON(request *http.Request) string {
 	return string(data)
 }
 
-func fixtureMutationRPC(t *testing.T, h *hostServices, ctx context.Context, method string, scope githubMutationScope, input githubMutationInput) hostResponse {
+func fixtureMutationRPC(t *testing.T, h *hostServices, ctx context.Context, method string, scope githubMutationScope, input githubMutationInput) hostapi.Response {
 	t.Helper()
 	payload, err := json.Marshal(struct {
 		githubMutationScope
@@ -305,10 +307,10 @@ func fixtureMutationRPC(t *testing.T, h *hostServices, ctx context.Context, meth
 	if err != nil {
 		t.Fatal(err)
 	}
-	return h.execute(ctx, hostRequest{Version: 1, ID: "request", Identity: &h.identity, Method: "github.mutation." + method, Payload: payload})
+	return h.execute(ctx, hostapi.Request{Version: 1, ID: "request", Identity: &h.identity, Method: "github.mutation." + method, Payload: payload})
 }
 
-func fixtureStatus(t *testing.T, reply hostResponse) githubMutationStatus {
+func fixtureStatus(t *testing.T, reply hostapi.Response) githubMutationStatus {
 	t.Helper()
 	var status githubMutationStatus
 	if reply.Error != nil || json.Unmarshal(reply.Result, &status) != nil {

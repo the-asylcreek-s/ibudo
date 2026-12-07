@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/mattn/go-sqlite3"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 const hostStorageSchemaVersion = 15
@@ -331,7 +333,7 @@ func inspectHostDatabase(tx *sql.Tx) (int, string, error) {
 	if err := tx.QueryRow("SELECT generation FROM host_storage_metadata WHERE id=1").Scan(&generation); err != nil {
 		return 0, "", ledgerError(err)
 	}
-	if !sshUUID(generation) {
+	if !hostapi.ValidUUID(generation) {
 		return 0, "", errStorageInvalidLedger
 	}
 	return version, generation, nil

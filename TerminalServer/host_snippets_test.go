@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func snippetFixture(t *testing.T) *hostServices {
@@ -271,10 +273,10 @@ func TestSnippetsConcurrentSnapshotDoesNotHideLaterCommit(t *testing.T) {
 
 func TestSnippetsDirectRoute(t *testing.T) {
 	h := freshHost(t)
-	call := func(method, payload string) hostResponse {
-		return h.execute(context.Background(), hostRequest{Version: 1, ID: "probe", Identity: &h.identity, Method: "snippets." + method, Payload: json.RawMessage(payload)})
+	call := func(method, payload string) hostapi.Response {
+		return h.execute(context.Background(), hostapi.Request{Version: 1, ID: "probe", Identity: &h.identity, Method: "snippets." + method, Payload: json.RawMessage(payload)})
 	}
-	must := func(method, payload string) hostResponse {
+	must := func(method, payload string) hostapi.Response {
 		t.Helper()
 		reply := call(method, payload)
 		if reply.Error != nil {

@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 const v14FixtureGeneration = "11111111-2222-3333-4444-555555555555"
@@ -21,7 +23,7 @@ func TestHostStorageMigratesToV14(t *testing.T) {
 			if err := s.startupFailure(); err != nil {
 				t.Fatal(err)
 			}
-			if !sshUUID(s.generation) || (version != 0 && s.generation != v14FixtureGeneration) {
+			if !hostapi.ValidUUID(s.generation) || (version != 0 && s.generation != v14FixtureGeneration) {
 				t.Fatalf("generation = %q", s.generation)
 			}
 			if err := s.withDatabase(context.Background(), func(db *sql.DB) error {

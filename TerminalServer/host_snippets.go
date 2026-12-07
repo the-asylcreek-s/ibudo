@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/mattn/go-sqlite3"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 type hostSnippet struct {
@@ -200,7 +202,7 @@ func (h *hostServices) writeSnippetOperation(ctx context.Context, method string,
 		}
 		if changed {
 			committed = true
-			revision = h.invalidateLocked(hostDomainSnippets)
+			revision = h.invalidateLocked(hostapi.DomainSnippets)
 		}
 		return nil
 	})
@@ -236,10 +238,10 @@ func (h *hostServices) executeSnippetExchange(method string, payload json.RawMes
 // snippets.exchange.*, which requires neither the direct owner nor any other
 // capability. The revision is the one the operation committed or read at.
 func (h *hostServices) executeSnippet(ctx context.Context, method string, payload json.RawMessage) (result any, revision uint64, code, detail string) {
-	if err := decodeSSHRequest(payload, &snippetRequest{}); err != nil {
-		return nil, 0, "invalid_request", requestErrorDetail(err)
+	if err := hostapi.Decode(payload, &snippetRequest{}); err != nil {
+		return nil, 0, "invalid_request", hostapi.RequestErrorDetail(err)
 	}
-	output := snippetReplyBuffer{limit: hostPayloadLimit - 64}
+	output := snippetReplyBuffer{limit: hostapi.PayloadLimit - 64}
 	revision, code = h.writeSnippetOperation(ctx, method, bytes.NewReader(payload), &output)
 	if code != "" {
 		return nil, revision, code, ""

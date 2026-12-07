@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func TestSSHImportCommitUsesRetainedOwnerPreviewAndRiskSelection(t *testing.T) {
@@ -109,7 +111,7 @@ func TestSSHImportCommitUsesRetainedOwnerPreviewAndRiskSelection(t *testing.T) {
 	}
 	request.Selection.Accepted = append(request.Selection.Accepted, accepted.ID)
 	payload, _ = json.Marshal(request)
-	operationID, _ := sshNewUUID()
+	operationID, _ := hostapi.NewUUID()
 	if _, code := h.executeSSHImport(context.Background(), "ssh.import.commit", payload, operationID); code != "invalid_request" {
 		t.Fatal("duplicate selection accepted", code)
 	}

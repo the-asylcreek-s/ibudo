@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 type pasteTestReceipt struct {
@@ -20,7 +22,7 @@ func pasteTestCall(t *testing.T, s *server, op string, args map[string]any, code
 	if err != nil {
 		t.Fatal(err)
 	}
-	reply := hostExchange(t, s, hostRequest{Version: 1, ID: op, Method: "files.paste." + op, Identity: &s.host.identity, Payload: payload})
+	reply := hostExchange(t, s, hostapi.Request{Version: 1, ID: op, Method: "files.paste." + op, Identity: &s.host.identity, Payload: payload})
 	if code != "" {
 		if reply.Error == nil || reply.Error.Code != code {
 			t.Fatalf("%s: wanted %s, got %+v", op, code, reply.Error)

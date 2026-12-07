@@ -2,13 +2,13 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	"math"
 	"strings"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 type sshProfileDraft struct {
@@ -34,16 +34,6 @@ type sshProfileMutationResult struct {
 	nameChanged bool
 }
 
-func sshNewUUID() (string, error) {
-	var bytes [16]byte
-	if _, err := rand.Read(bytes[:]); err != nil {
-		return "", err
-	}
-	bytes[6] = (bytes[6] & 15) | 64
-	bytes[8] = (bytes[8] & 63) | 128
-	raw := strings.ToUpper(hex.EncodeToString(bytes[:]))
-	return raw[:8] + "-" + raw[8:12] + "-" + raw[12:16] + "-" + raw[16:20] + "-" + raw[20:], nil
-}
 func (draft sshProfileDraft) profile(previous *sshProfile) (sshProfile, error) {
 	now := float64(time.Now().UnixNano())/1e9 - foundationEpochOffset
 	p := sshProfile{Revision: 1, CreatedAt: now, UpdatedAt: now, CredentialLinks: []sshCredentialLink{}}
@@ -52,7 +42,7 @@ func (draft sshProfileDraft) profile(previous *sshProfile) (sshProfile, error) {
 		p.Revision++
 		p.UpdatedAt = now
 	} else {
-		id, err := sshNewUUID()
+		id, err := hostapi.NewUUID()
 		if err != nil {
 			return p, err
 		}
@@ -123,7 +113,7 @@ func mutateSSHProfile(ctx context.Context, db *sql.DB, method string, request ss
 			return result("unavailable"), nil
 		}
 		if request.Draft == nil {
-			return result("unavailable"), fieldProblem("draft", "is required")
+			return result("unavailable"), hostapi.FieldProblem("draft", "is required")
 		}
 		updated, err = request.Draft.profile(previous)
 	case "favorite":

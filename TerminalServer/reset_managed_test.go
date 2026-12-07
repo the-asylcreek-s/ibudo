@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 // The socket lives outside t.TempDir, whose path can exceed the sun_path limit.
@@ -41,7 +43,7 @@ func resetTestKey(intent managedResetIntent) string {
 
 func TestManagedResetUsesExactResourceAndAcknowledgesRepeatedClose(t *testing.T) {
 	s := testServer(t)
-	s.host = &hostServices{owner: s, identity: hostIdentity{"installation", "epoch"}, changed: make(chan struct{}), sshExchanges: newSSHExchanges()}
+	s.host = &hostServices{owner: s, identity: hostapi.Identity{ServerID: "installation", Epoch: "epoch"}, changed: make(chan struct{}), sshExchanges: newSSHExchanges()}
 	snapshot := testSSHConnectionSnapshot()
 	snapshot.Resource.TerminalID = "ssh-" + snapshot.Resource.ConnectionID
 	snapshot.State = sshDisconnected
@@ -101,7 +103,7 @@ func TestManagedResetUsesExactResourceAndAcknowledgesRepeatedClose(t *testing.T)
 // a resource this owner no longer holds must be acknowledged.
 func TestManagedResetClosesRetiredRecordAndAcknowledgesAbsentResources(t *testing.T) {
 	s := testServer(t)
-	s.host = &hostServices{owner: s, identity: hostIdentity{"installation", "current"}, changed: make(chan struct{}), sshExchanges: newSSHExchanges()}
+	s.host = &hostServices{owner: s, identity: hostapi.Identity{ServerID: "installation", Epoch: "current"}, changed: make(chan struct{}), sshExchanges: newSSHExchanges()}
 	snapshot := testSSHConnectionSnapshot()
 	snapshot.Resource.TerminalID = "ssh-" + snapshot.Resource.ConnectionID
 	snapshot.State = sshLost

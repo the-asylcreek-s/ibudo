@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"ibudo-remote/gitrepository"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func TestHostGitHubForwardedRawFence(t *testing.T) {
@@ -33,7 +35,7 @@ func TestHostGitHubForwardedRawFence(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		req := hostRequest{Version: 1, ID: "raw", Identity: &h.identity, Method: "git.command.start", Payload: payload}
+		req := hostapi.Request{Version: 1, ID: "raw", Identity: &h.identity, Method: "git.command.start", Payload: payload}
 		if reply := h.execute(context.Background(), req); reply.Error == nil || reply.Error.Code != "local_owner_required" {
 			t.Fatalf("forwarded %s: %+v", method, reply.Error)
 		}
@@ -50,7 +52,7 @@ func TestHostGitHubForwardedRawFence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := hostRequest{Version: 1, ID: "raw", Identity: &h.identity, Method: "git.command.start", Payload: payload}
+	req := hostapi.Request{Version: 1, ID: "raw", Identity: &h.identity, Method: "git.command.start", Payload: payload}
 	if reply := h.execute(ctx, req); reply.Error != nil {
 		t.Fatalf("direct admission: %+v", reply.Error)
 	}
@@ -64,9 +66,9 @@ func TestHostGitHubReadCapabilitiesAndPayloadValidation(t *testing.T) {
 	h := &hostServices{git: g, terminalPolicyPath: t.TempDir() + "/policy.json"}
 	for _, direct := range []bool{false, true} {
 		ctx := context.WithValue(context.Background(), hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: direct})
-		req := hostRequest{Version: 1, ID: "read", Identity: &h.identity, Method: "server.info"}
+		req := hostapi.Request{Version: 1, ID: "read", Identity: &h.identity, Method: "server.info"}
 		reply := h.execute(ctx, req)
-		var info hostInfo
+		var info hostapi.Info
 		if reply.Error != nil || json.Unmarshal(reply.Result, &info) != nil || !slices.Contains(info.Methods, "github.pr.list") {
 			t.Fatalf("peer direct=%t lacks typed reads: %+v", direct, reply.Error)
 		}

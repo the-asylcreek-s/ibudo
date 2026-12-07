@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"ibudo-remote/sshclient"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func (h *hostServices) executeSSHTools(ctx context.Context, method string, payload json.RawMessage) (any, string) {
@@ -22,12 +24,12 @@ func (h *hostServices) executeSSHToolsDetailed(ctx context.Context, method strin
 		SessionID    string `json:"sessionID"`
 		Payload      []byte `json:"payload,omitempty"`
 	}
-	err := decodeSSHRequest(payload, &request)
+	err := hostapi.Decode(payload, &request)
 	if err == nil {
-		err = errors.Join(uuidFieldProblem("connectionID", request.ConnectionID), uuidFieldProblem("generation", request.Generation), uuidFieldProblem("sessionID", request.SessionID))
+		err = errors.Join(hostapi.UUIDFieldProblem("connectionID", request.ConnectionID), hostapi.UUIDFieldProblem("generation", request.Generation), hostapi.UUIDFieldProblem("sessionID", request.SessionID))
 	}
 	if err != nil {
-		return nil, "invalid_request", requestErrorDetail(err)
+		return nil, "invalid_request", hostapi.RequestErrorDetail(err)
 	}
 	_, helper, _, code := h.transferSession(sshTransferSession{request.ConnectionID, request.Generation, request.SessionID})
 	if code != "" {
@@ -45,8 +47,8 @@ func (h *hostServices) executeSSHToolsDetailed(ctx context.Context, method strin
 		return result, code, ""
 	case "ssh.tools.action":
 		var action sshclient.ToolRequest
-		if err := decodeSSHRequest(request.Payload, &action); err != nil {
-			return nil, "invalid_request", requestErrorDetail(err)
+		if err := hostapi.Decode(request.Payload, &action); err != nil {
+			return nil, "invalid_request", hostapi.RequestErrorDetail(err)
 		}
 		if (action.Method != "tool.tmux.select" && action.Method != "tool.nvim.open") || action.Address.SessionAddress != tools.address {
 			return nil, "invalid_request", ""

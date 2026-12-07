@@ -8,6 +8,8 @@ import (
 	"io"
 	"log"
 	"slices"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 var errSessionConflict = errors.New("session_conflict")
@@ -116,8 +118,8 @@ func readSessionResetKeys(ctx context.Context, tx *sql.Tx) ([]string, error) {
 type sessionResetSSHContext struct {
 	ServerResource          *sshConnectionResource `json:"serverResource"`
 	PendingServerConnection *struct {
-		Owner       hostIdentity `json:"owner"`
-		OperationID string       `json:"operationID"`
+		Owner       hostapi.Identity `json:"owner"`
+		OperationID string           `json:"operationID"`
 	} `json:"pendingServerConnection"`
 }
 
@@ -127,7 +129,7 @@ func (c sessionResetSSHContext) adopts(intent *managedResetIntent) bool {
 	}
 	pending := c.PendingServerConnection
 	return intent.Kind == "pendingSSH" && pending != nil &&
-		pending.Owner == (hostIdentity{intent.ServerID, intent.Epoch}) && pending.OperationID == intent.OperationID
+		pending.Owner == (hostapi.Identity{ServerID: intent.ServerID, Epoch: intent.Epoch}) && pending.OperationID == intent.OperationID
 }
 
 func (h *hostServices) drainSessionResetAtStartup(ctx context.Context) error {
@@ -173,7 +175,7 @@ func (h *hostServices) drainSessionResetAtStartup(ctx context.Context) error {
 		}
 		acknowledged := make([]string, 0, len(keys))
 		for _, key := range keys {
-			if validTerminalID(key) {
+			if hostapi.ValidTerminalID(key) {
 				if !local[key] {
 					h.owner.terminateUnattachedTerminal(key)
 				}

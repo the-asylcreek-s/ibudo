@@ -12,6 +12,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 const (
@@ -52,7 +54,7 @@ func probeRemoteServer(ctx context.Context, socket string) (remoteServerProbe, s
 		!validRemoteText(hello.Build, 128) {
 		return remoteServerProbe{}, "ssh_failed"
 	}
-	if code := remoteVersionMismatch(protocolVersion, *hello.ProtocolVersion); code != "" {
+	if code := remoteVersionMismatch(hostapi.TerminalProtocolVersion, *hello.ProtocolVersion); code != "" {
 		return remoteServerProbe{}, code
 	}
 
@@ -63,7 +65,7 @@ func probeRemoteServer(ctx context.Context, socket string) (remoteServerProbe, s
 	}
 	request := fmt.Sprintf(
 		`{"op":"service","service":{"version":%d,"id":%q,"method":"server.info","payload":{}}}`+"\n",
-		hostProtocolVersion, requestID)
+		hostapi.Version, requestID)
 	code = remoteServerExchange(ctx, socket, request, &reply)
 	if code != "" {
 		return remoteServerProbe{}, code
@@ -76,10 +78,10 @@ func probeRemoteServer(ctx context.Context, socket string) (remoteServerProbe, s
 		header.ID != requestID || header.Version == nil {
 		return remoteServerProbe{}, "ssh_failed"
 	}
-	if code := remoteVersionMismatch(hostProtocolVersion, *header.Version); code != "" {
+	if code := remoteVersionMismatch(hostapi.Version, *header.Version); code != "" {
 		return remoteServerProbe{}, code
 	}
-	var response hostResponse
+	var response hostapi.Response
 	if json.Unmarshal(reply.Service, &response) != nil || response.Error != nil ||
 		!validRemoteServerIdentity(response.Identity.ServerID) || !validRemoteServerIdentity(response.Identity.Epoch) {
 		return remoteServerProbe{}, "ssh_failed"

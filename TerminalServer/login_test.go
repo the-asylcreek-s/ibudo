@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func TestLoginServerPaths(t *testing.T) {
@@ -44,7 +46,7 @@ func TestLoginLeavesOlderLiveHelperRunning(t *testing.T) {
 			err = json.NewDecoder(conn).Decode(&hello)
 			if err == nil {
 				err = json.NewEncoder(conn).Encode(event{
-					Type: "hello", ProtocolVersion: protocolVersion, ServerID: "old", ServerPID: os.Getpid(),
+					Type: "hello", ProtocolVersion: hostapi.TerminalProtocolVersion, ServerID: "old", ServerPID: os.Getpid(),
 				})
 			}
 		}

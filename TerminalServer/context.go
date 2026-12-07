@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"unsafe"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 // Title, PWD and AtPrompt are terminal reports, not OS process observations.
@@ -107,7 +109,7 @@ func (t *terminal) contextEvent() event {
 // observeContext answers an unattached context request with the same lookup
 // attach uses for existing terminals, so it never spawns a shell.
 func (s *server) observeContext(r request) event {
-	if !validTerminalID(r.TerminalID) {
+	if !hostapi.ValidTerminalID(r.TerminalID) {
 		return event{Type: "error", Message: "invalid terminalID"}
 	}
 	s.mu.Lock()

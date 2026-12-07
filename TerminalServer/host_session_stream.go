@@ -12,6 +12,8 @@ import (
 	"net"
 	"slices"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 // A session stream is one long-lived connection: a snapshot (or a resume), then
@@ -52,15 +54,15 @@ type sessionStreamMetadata struct {
 }
 
 type sessionStreamReply struct {
-	Type    string       `json:"type"`
-	Service hostResponse `json:"service"`
+	Type    string           `json:"type"`
+	Service hostapi.Response `json:"service"`
 }
 
 // sessionStream's fields belong to the writer goroutine once it runs.
 type sessionStream struct {
 	h        *hostServices
 	conn     net.Conn
-	replies  chan hostResponse
+	replies  chan hostapi.Response
 	sent     uint64
 	metadata map[string]terminalMetadata
 }
@@ -121,13 +123,13 @@ func (st *sessionStream) write(v any) error {
 	return st.writeLine(data)
 }
 
-func (st *sessionStream) response() hostResponse {
-	return hostResponse{Version: hostProtocolVersion, Identity: st.h.identity, Revision: st.h.currentRevision()}
+func (st *sessionStream) response() hostapi.Response {
+	return hostapi.Response{Version: hostapi.Version, Identity: st.h.identity, Revision: st.h.currentRevision()}
 }
 
-func failedResponse(base hostResponse, id, code, message, phase string) hostResponse {
+func failedResponse(base hostapi.Response, id, code, message, phase string) hostapi.Response {
 	base.ID = id
-	base.Error = &hostServiceError{Code: code, Message: message, Phase: phase}
+	base.Error = &hostapi.Error{Code: code, Message: message, Phase: phase}
 	return base
 }
 
@@ -222,7 +224,7 @@ func (st *sessionStream) sendMetadata() error {
 
 // reply queues a response for the writer, which drains batches first so every
 // batch up to the reply's sequence is on the wire before it.
-func (st *sessionStream) reply(ctx context.Context, resp hostResponse) {
+func (st *sessionStream) reply(ctx context.Context, resp hostapi.Response) {
 	select {
 	case st.replies <- resp:
 	case <-ctx.Done():
@@ -232,7 +234,7 @@ func (st *sessionStream) reply(ctx context.Context, resp hostResponse) {
 // command runs one session.command and queues its reply. The writer drains
 // batches before it writes the reply, so every batch up to the reply's sequence
 // is on the wire first.
-func (st *sessionStream) command(ctx context.Context, req hostRequest) {
+func (st *sessionStream) command(ctx context.Context, req hostapi.Request) {
 	resp := st.response()
 	resp.ID = req.ID
 	reply, revision, code := st.h.runSessionCommand(ctx, req.Payload)
@@ -249,7 +251,7 @@ func (st *sessionStream) command(ctx context.Context, req hostRequest) {
 // command with a prepare phase: it runs on its own goroutine so a slow check
 // does not hold up the connection. Its reply, matched by request id, may come
 // after the replies of commands sent later.
-func (st *sessionStream) dispatch(ctx context.Context, req hostRequest) {
+func (st *sessionStream) dispatch(ctx context.Context, req hostapi.Request) {
 	resp := st.response()
 	resp.ID = req.ID
 	if code, message, phase := st.h.envelopeFailure(req); code != "" {
@@ -289,7 +291,7 @@ func (st *sessionStream) run(ctx context.Context, rev uint64, changed <-chan str
 		case <-changed:
 			var relevant bool
 			// Closing an ssh connection drops its pane's metadata without a session write.
-			rev, changed, relevant = st.h.changeWaitState(rev, []hostChangeDomain{hostDomainSession, hostDomainSSHConnections})
+			rev, changed, relevant = st.h.changeWaitState(rev, []hostapi.Domain{hostapi.DomainSession, hostapi.DomainSSHConnections})
 			if relevant {
 				err = st.drain(ctx, false)
 			}
@@ -316,7 +318,7 @@ func (st *sessionStream) reportFailure(err error) {
 }
 
 // refuse answers a subscribe with an error as the first frame.
-func (st *sessionStream) refuse(req *hostRequest, code, message, phase string) {
+func (st *sessionStream) refuse(req *hostapi.Request, code, message, phase string) {
 	id := ""
 	if req != nil {
 		id = req.ID
@@ -326,8 +328,8 @@ func (st *sessionStream) refuse(req *hostRequest, code, message, phase string) {
 
 // subscribe validates the first frame and sends the ack and the initial
 // snapshot or replay. It reports whether the stream may start.
-func (st *sessionStream) subscribe(ctx context.Context, req *hostRequest, size int) bool {
-	if req == nil || size > hostRequestSizeLimit(req.Method) {
+func (st *sessionStream) subscribe(ctx context.Context, req *hostapi.Request, size int) bool {
+	if req == nil || size > hostapi.RequestSizeLimit(req.Method) {
 		st.refuse(req, "invalid_request", "Invalid service envelope.", "")
 		return false
 	}
@@ -388,18 +390,18 @@ func (st *sessionStream) subscribe(ctx context.Context, req *hostRequest, size i
 
 // serveSessionStream takes over a connection until it closes. The read loop
 // stays here; the writer goroutine owns every write once the stream starts.
-func (s *server) serveSessionStream(conn net.Conn, scan *bufio.Scanner, first *hostRequest, size int) {
+func (s *server) serveSessionStream(conn net.Conn, scan *bufio.Scanner, first *hostapi.Request, size int) {
 	if s.host == nil {
 		id := ""
 		if first != nil {
 			id = first.ID
 		}
 		(&sessionStream{conn: conn}).write(sessionStreamReply{"service",
-			failedResponse(hostResponse{Version: hostProtocolVersion}, id, "unavailable", "Host services are unavailable.", "")})
+			failedResponse(hostapi.Response{Version: hostapi.Version}, id, "unavailable", "Host services are unavailable.", "")})
 		return
 	}
 	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), hostPeerKey{}, authenticateHostPeer(conn)))
-	st := &sessionStream{h: s.host, conn: conn, replies: make(chan hostResponse, sessionStreamReplyQueue)}
+	st := &sessionStream{h: s.host, conn: conn, replies: make(chan hostapi.Response, sessionStreamReplyQueue)}
 	rev, changed, _ := s.host.changeWaitState(0, nil) // before any read, so no change is missed
 	writerDone := make(chan struct{})
 	started := false
@@ -422,7 +424,7 @@ func (s *server) serveSessionStream(conn net.Conn, scan *bufio.Scanner, first *h
 	for scan.Scan() {
 		var r request
 		if json.Unmarshal(scan.Bytes(), &r) != nil || r.Op != "session" || r.Service == nil ||
-			len(scan.Bytes()) > hostRequestSizeLimit(r.Service.Method) {
+			len(scan.Bytes()) > hostapi.RequestSizeLimit(r.Service.Method) {
 			return
 		}
 		st.dispatch(ctx, *r.Service)

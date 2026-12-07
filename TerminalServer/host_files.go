@@ -12,6 +12,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 var fileSearchPages = struct {
@@ -23,7 +25,7 @@ var fileSearchPages = struct {
 type fileSearchPageSet struct {
 	data    []json.RawMessage
 	expires time.Time
-	owner   hostIdentity
+	owner   hostapi.Identity
 	root    string
 	bytes   int
 }
@@ -224,7 +226,7 @@ func fileTreeWatchExclusions(root, stateDir string) []string {
 
 // Snapshots bound transport pages without rescanning a changing directory. They
 // expire on abandonment and are released after the last page.
-func storeFilePages[T any](values []T, root string, owner hostIdentity) (string, int, string) {
+func storeFilePages[T any](values []T, root string, owner hostapi.Identity) (string, int, string) {
 	if len(values) == 0 {
 		return "", 0, ""
 	}
@@ -232,7 +234,7 @@ func storeFilePages[T any](values []T, root string, owner hostIdentity) (string,
 	bytes := 0
 	for start := 0; start < len(values); start += 256 {
 		data, err := json.Marshal(values[start:min(start+256, len(values))])
-		if err != nil || len(data) > hostPayloadLimit {
+		if err != nil || len(data) > hostapi.PayloadLimit {
 			return "", 0, "too_large"
 		}
 		bytes += len(data)

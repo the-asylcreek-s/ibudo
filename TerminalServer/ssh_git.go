@@ -12,6 +12,8 @@ import (
 
 	"ibudo-remote/gitrepository"
 	"ibudo-remote/sshclient"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 type sshGitBinding struct {
@@ -289,7 +291,7 @@ func executeSSHGitRequest(ctx context.Context, client *sshclient.Client, pending
 		}
 		if frame.MessageKind == "event" {
 			var event gitrepository.Event
-			if decodeSSHRequest(frame.Payload, &event) != nil {
+			if hostapi.Decode(frame.Payload, &event) != nil {
 				return protocolFailure()
 			}
 			if len(event.Data) > gitrepository.ChunkBytes {
@@ -321,7 +323,7 @@ func executeSSHGitRequest(ctx context.Context, client *sshclient.Client, pending
 			return protocolFailure()
 		}
 		var result gitrepository.Result
-		if decodeSSHRequest(frame.Payload, &result) != nil {
+		if hostapi.Decode(frame.Payload, &result) != nil {
 			return protocolFailure()
 		}
 		select {

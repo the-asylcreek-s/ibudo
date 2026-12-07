@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func TestSSHDisconnectAcceptedResourcePreventsLaunch(t *testing.T) {
@@ -59,7 +61,7 @@ func TestSSHConnectionsListReturnsUnclosedReferences(t *testing.T) {
 func TestSSHStartupMigratesAndPrunesLedger(t *testing.T) {
 	s := sessionCleanupFixture(t)
 	bound := testSSHConnectionSnapshot()
-	bound.Resource.Owner = hostIdentity{s.host.identity.ServerID, "retired"}
+	bound.Resource.Owner = hostapi.Identity{ServerID: s.host.identity.ServerID, Epoch: "retired"}
 	data, _ := json.Marshal(map[string]any{"sshTerminalContext": map[string]any{"serverResource": bound.Resource}})
 	sessionSQL(t, s.host, "UPDATE session_pane_tabs SET payload = ? WHERE id = 'ssh-pane'", string(data))
 	orphan := *bound

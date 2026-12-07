@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func TestHostStorageStatusRequiresVerifiedOwnerAndBindingIsRemoved(t *testing.T) {
@@ -12,7 +14,7 @@ func TestHostStorageStatusRequiresVerifiedOwnerAndBindingIsRemoved(t *testing.T)
 		t.Fatal(err)
 	}
 	trusted := context.WithValue(context.Background(), hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: true})
-	request := hostRequest{Version: 1, ID: "storage", Identity: &h.identity, Method: "storage.bind", Payload: json.RawMessage(`{}`)}
+	request := hostapi.Request{Version: 1, ID: "storage", Identity: &h.identity, Method: "storage.bind", Payload: json.RawMessage(`{}`)}
 	if reply := h.execute(trusted, request); reply.Error == nil || reply.Error.Code != "unsupported_method" {
 		t.Fatal("legacy binding was accepted", reply.Error)
 	}

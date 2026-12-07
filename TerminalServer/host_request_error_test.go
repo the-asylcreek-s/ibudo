@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func TestServerInfoAdvertisesOnlyRoutedMethods(t *testing.T) {
@@ -18,8 +20,8 @@ func TestServerInfoAdvertisesOnlyRoutedMethods(t *testing.T) {
 	if h.githubReader() == nil || h.githubMutator() == nil {
 		t.Fatal("GitHub method groups are not advertised")
 	}
-	reply := h.execute(context.Background(), hostRequest{Version: 1, ID: "info", Method: "server.info", Payload: json.RawMessage(`{}`)})
-	var info hostInfo
+	reply := h.execute(context.Background(), hostapi.Request{Version: 1, ID: "info", Method: "server.info", Payload: json.RawMessage(`{}`)})
+	var info hostapi.Info
 	if reply.Error != nil || json.Unmarshal(reply.Result, &info) != nil {
 		t.Fatal(reply.Error)
 	}
@@ -30,7 +32,7 @@ func TestServerInfoAdvertisesOnlyRoutedMethods(t *testing.T) {
 		if method == "relay.open" || method == "session.subscribe" {
 			continue // served by a stream op, not the host service
 		}
-		reply := h.execute(ctx, hostRequest{Version: 1, ID: "probe", Identity: &h.identity, Method: method, Payload: json.RawMessage(`[]`)})
+		reply := h.execute(ctx, hostapi.Request{Version: 1, ID: "probe", Identity: &h.identity, Method: method, Payload: json.RawMessage(`[]`)})
 		if reply.Error != nil && reply.Error.Code == "unsupported_method" && hostExchangeRoute(method) == "" {
 			t.Errorf("%s is advertised but not routed", method)
 		}
@@ -40,7 +42,7 @@ func TestServerInfoAdvertisesOnlyRoutedMethods(t *testing.T) {
 func TestExchangeOnlyMethodNamesItsRoute(t *testing.T) {
 	h := freshHost(t)
 	for method, route := range map[string]string{"ssh.disconnect": "ssh.exchange.begin", "ssh.close": "ssh.exchange.begin"} {
-		reply := h.execute(context.Background(), hostRequest{Version: 1, ID: "probe", Identity: &h.identity, Method: method, Payload: json.RawMessage(`{}`)})
+		reply := h.execute(context.Background(), hostapi.Request{Version: 1, ID: "probe", Identity: &h.identity, Method: method, Payload: json.RawMessage(`{}`)})
 		if reply.Error == nil || reply.Error.Code != "unsupported_method" || !strings.Contains(reply.Error.Message, route) {
 			t.Fatal(method, reply.Error)
 		}
@@ -52,9 +54,9 @@ func TestExchangeOnlyMethodNamesItsRoute(t *testing.T) {
 
 func TestExchangeInvalidRequestsNameTheProblem(t *testing.T) {
 	h := freshHost(t)
-	call := func(method string, payload any) *hostServiceError {
+	call := func(method string, payload any) *hostapi.Error {
 		data, _ := json.Marshal(payload)
-		return h.execute(context.Background(), hostRequest{Version: 1, ID: "probe", Identity: &h.identity, Method: method, Payload: data}).Error
+		return h.execute(context.Background(), hostapi.Request{Version: 1, ID: "probe", Identity: &h.identity, Method: method, Payload: data}).Error
 	}
 	body := []byte(`{"id":"x","title":"t","body":"b"}`)
 	digest := sha256.Sum256(body)
@@ -87,12 +89,12 @@ func TestExchangeInvalidRequestsNameTheProblem(t *testing.T) {
 		if service == "ssh" {
 			inner = "ssh.profiles.list"
 		}
-		reply := h.execute(context.Background(), hostRequest{Version: 1, ID: "begin", Identity: &h.identity, Method: service + ".exchange.begin", Payload: mustJSON(t, map[string]any{"method": inner, "size": len(body), "digest": goodDigest})})
+		reply := h.execute(context.Background(), hostapi.Request{Version: 1, ID: "begin", Identity: &h.identity, Method: service + ".exchange.begin", Payload: mustJSON(t, map[string]any{"method": inner, "size": len(body), "digest": goodDigest})})
 		var receipt struct{ ID string }
 		if reply.Error != nil || json.Unmarshal(reply.Result, &receipt) != nil {
 			t.Fatal(service, reply.Error)
 		}
-		appendChunk := func(offset int, data []byte) *hostServiceError {
+		appendChunk := func(offset int, data []byte) *hostapi.Error {
 			return call(service+".exchange.append", map[string]any{"id": receipt.ID, "offset": offset, "data": data})
 		}
 		if failure := appendChunk(5, body); failure == nil || !strings.Contains(failure.Message, `field "offset" must`) {
@@ -112,8 +114,8 @@ func TestSnippetExchangeReceiptStoresOnlyTheCode(t *testing.T) {
 	h := freshHost(t)
 	body := []byte(`{"id":"x","secret":"hunter2"}`)
 	digest := sha256.Sum256(body)
-	call := func(method string, payload any) hostResponse {
-		reply := h.execute(context.Background(), hostRequest{Version: 1, ID: "probe", Identity: &h.identity, Method: "snippets.exchange." + method, Payload: mustJSON(t, payload)})
+	call := func(method string, payload any) hostapi.Response {
+		reply := h.execute(context.Background(), hostapi.Request{Version: 1, ID: "probe", Identity: &h.identity, Method: "snippets.exchange." + method, Payload: mustJSON(t, payload)})
 		if reply.Error != nil {
 			t.Fatal(method, reply.Error)
 		}
@@ -155,7 +157,7 @@ func TestInvalidRequestMessagesNameFieldsWithoutValues(t *testing.T) {
 		{"ssh.connections.operation", `{"operationID":"11111111-2222-3333-4444-555555555555","token":"` + secret + `"}`, `field "token" is not allowed`},
 		{"ssh.tools.read", `{"terminalID":"` + secret + `"}`, `field "terminalID" is not allowed`},
 	} {
-		reply := h.execute(context.Background(), hostRequest{Version: 1, ID: "probe", Identity: &h.identity, Method: tc.method, Payload: json.RawMessage(tc.payload)})
+		reply := h.execute(context.Background(), hostapi.Request{Version: 1, ID: "probe", Identity: &h.identity, Method: tc.method, Payload: json.RawMessage(tc.payload)})
 		if reply.Error == nil || reply.Error.Code != "invalid_request" {
 			t.Fatalf("%s %s: %+v", tc.method, tc.payload, reply.Error)
 		}

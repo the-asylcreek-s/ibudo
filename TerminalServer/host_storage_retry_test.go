@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func TestHostStorageRetryKeepsServerAndTerminal(t *testing.T) {
@@ -24,7 +26,7 @@ func TestHostStorageRetryKeepsServerAndTerminal(t *testing.T) {
 	}
 	s.host, h.owner = h, s
 	owner := context.WithValue(context.Background(), hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: true})
-	req := hostRequest{Version: hostProtocolVersion, ID: "status", Identity: &h.identity, Method: "storage.status", Payload: json.RawMessage("{}")}
+	req := hostapi.Request{Version: hostapi.Version, ID: "status", Identity: &h.identity, Method: "storage.status", Payload: json.RawMessage("{}")}
 	if reply := h.execute(owner, req); reply.Error == nil || reply.Error.Code != "storage_unavailable" {
 		t.Fatalf("initial status: %+v", reply)
 	}
@@ -43,7 +45,7 @@ func TestHostStorageRetryKeepsServerAndTerminal(t *testing.T) {
 	}
 	// Put a valid DB back with evidence from the interrupted process.
 	restored := newHostStorage(s.dir, false)
-	oldActivity := newHostActivity(restored, hostIdentity{h.identity.ServerID, "previous-epoch"})
+	oldActivity := newHostActivity(restored, hostapi.Identity{ServerID: h.identity.ServerID, Epoch: "previous-epoch"})
 	if err := oldActivity.write(context.Background(), activityEvent("interrupted-at-retry", "started")); err != nil {
 		t.Fatal(err)
 	}

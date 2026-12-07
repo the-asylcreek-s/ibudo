@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"ibudo-remote/gitrepository"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func prepareGitHubMutation(ctx context.Context, checkout *gitrepository.GitHubMutationCheckout, input githubMutationInput) (githubMutationIntent, string) {
@@ -71,7 +73,7 @@ func matchesGitHubHead(pr gitrepository.GitHubMutationPR, intent githubMutationI
 func (h *hostServices) runGitHubWorker(id string, run func(context.Context)) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	defer h.invalidate(hostDomainGitHub)
+	defer h.invalidate(hostapi.DomainGitHub)
 	defer h.githubRunners.Delete(id)
 	run(ctx)
 }
@@ -91,7 +93,7 @@ func (w *githubMutationWorker) checkpoint(ctx context.Context, phase githubMutat
 		return false
 	}
 	w.record = next
-	w.host.invalidate(hostDomainGitHub)
+	w.host.invalidate(hostapi.DomainGitHub)
 	return true
 }
 
@@ -101,7 +103,7 @@ func (w *githubMutationWorker) advance(ctx context.Context, phase githubMutation
 		return false
 	}
 	w.record = next
-	w.host.invalidate(hostDomainGitHub)
+	w.host.invalidate(hostapi.DomainGitHub)
 	return true
 }
 
@@ -115,7 +117,7 @@ func (w *githubMutationWorker) finish(ctx context.Context, result githubMutation
 	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if _, err := w.host.storage.finishGitHubMutation(persistCtx, w.record.OperationID, w.record.Revision, result); err == nil {
-		w.host.invalidate(hostDomainGitHub)
+		w.host.invalidate(hostapi.DomainGitHub)
 	}
 }
 

@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 const terminalNotificationEvent = "terminal.notification"
@@ -38,7 +40,7 @@ func (a *hostActivity) acknowledgeTerminalNotifications(ctx context.Context, pay
 		PaneID    string `json:"paneID"`
 		ThroughID string `json:"throughID"`
 	}
-	if decodeSSHRequest(payload, &req) != nil || req.PaneID == "" || len(req.PaneID) > 8192 ||
+	if hostapi.Decode(payload, &req) != nil || req.PaneID == "" || len(req.PaneID) > 8192 ||
 		req.ThroughID == "" || len(req.ThroughID) > 256 {
 		return false, "invalid_request"
 	}

@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 // Run the real signal handler in a child: it intentionally exits the process.
@@ -122,13 +124,13 @@ func TestSecondServerOwnerLeavesLedgerAndSocketUntouched(t *testing.T) {
 func TestInvalidManagedLedgerRecordDoesNotBlockStartup(t *testing.T) {
 	dir := serverProcessTestDir(t)
 	socket := filepath.Join(dir, "s")
-	installation, err := loadHostIdentity(dir)
+	installation, err := hostapi.LoadIdentity(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	valid := sshConnectionSnapshot{
 		Resource: sshConnectionResource{
-			Owner:           hostIdentity{ServerID: installation, Epoch: "previous"},
+			Owner:           hostapi.Identity{ServerID: installation, Epoch: "previous"},
 			ConnectionID:    "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa",
 			Generation:      "bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb",
 			TerminalID:      "ssh-valid",

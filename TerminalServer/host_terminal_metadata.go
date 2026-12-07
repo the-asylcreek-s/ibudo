@@ -9,6 +9,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/rivo/uniseg"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 type terminalMetadata struct {
@@ -51,7 +53,7 @@ func (s *server) recordTerminalMetadata(t *terminal, report terminalMetadata) {
 	if err := s.saveLedger(); err != nil {
 		log.Printf("terminal metadata ledger write failed: %v", err)
 	}
-	s.host.invalidate(hostDomainSession)
+	s.host.invalidate(hostapi.DomainSession)
 }
 
 func acceptedProgramTitle(report, home string, directories ...string) string {

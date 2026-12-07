@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/mattn/go-sqlite3"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 const hostActivityWriteBytes = 48 * 1024
@@ -47,13 +49,13 @@ func (a *hostActivity) executeOwnerWrite(ctx context.Context, method string, pay
 	switch method {
 	case "activity.append":
 		var req hostActivityAppend
-		if decodeSSHRequest(payload, &req) != nil || !validOwnerActivityAppend(req) {
+		if hostapi.Decode(payload, &req) != nil || !validOwnerActivityAppend(req) {
 			return "invalid_request"
 		}
 		write = func(tx *sql.Tx) error { return insertOwnerActivity(ctx, tx, req) }
 	case "activity.reclassify":
 		var req hostActivityReclassification
-		if decodeSSHRequest(payload, &req) != nil || !validOwnerActivityFields(req.ID, req.ExpectedCategory, req.EventType, req.Severity, req.Status, req.Summary, req.DiagnosticCode, req.Message, req.Recovery, req.DurationMS, req.Metadata) {
+		if hostapi.Decode(payload, &req) != nil || !validOwnerActivityFields(req.ID, req.ExpectedCategory, req.EventType, req.Severity, req.Status, req.Summary, req.DiagnosticCode, req.Message, req.Recovery, req.DurationMS, req.Metadata) {
 			return "invalid_request"
 		}
 		write = func(tx *sql.Tx) error { return reclassifyOwnerActivity(ctx, tx, req) }

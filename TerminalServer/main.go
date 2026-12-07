@@ -30,6 +30,8 @@ import (
 	"github.com/creack/pty"
 	"ibudo-remote/hosttools"
 	"ibudo-remote/terminalnotification"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 type workspacePaneIdentity struct {
@@ -41,7 +43,7 @@ type workspacePaneIdentity struct {
 
 type request struct {
 	Managed              *managedTerminalReference `json:"managed,omitempty"`
-	Service              *hostRequest              `json:"service,omitempty"`
+	Service              *hostapi.Request          `json:"service,omitempty"`
 	Target               *relayTarget              `json:"target,omitempty"`
 	Op                   string                    `json:"op"`
 	Backend              string                    `json:"backend"`
@@ -308,16 +310,12 @@ func (s *server) command(name string, args ...string) *exec.Cmd {
 	return c
 }
 
-func validTerminalID(id string) bool {
-	return id != "" && len(id) <= 256 && !strings.ContainsAny(id, "\x00\r\n")
-}
-
 func (s *server) get(r request, cols, rows int) (*terminal, error) {
 	if r.Backend != "ghostty" {
 		return nil, fmt.Errorf("unsupported backend %q", r.Backend)
 	}
 	id := r.TerminalID
-	if !validTerminalID(id) {
+	if !hostapi.ValidTerminalID(id) {
 		return nil, fmt.Errorf("invalid terminalID")
 	}
 	s.mu.Lock()
@@ -586,7 +584,7 @@ func (s *server) terminateUnattachedTerminal(id string) event {
 	s.mu.Lock()
 	var target *terminal
 	// Fence an in-flight first attachment under the same lock as creation.
-	if validTerminalID(id) && !s.isManagedTerminalLocked(id) {
+	if hostapi.ValidTerminalID(id) && !s.isManagedTerminalLocked(id) {
 		target = s.close(id)
 	}
 	s.mu.Unlock()
@@ -979,7 +977,7 @@ func (s *server) handle(conn net.Conn) {
 			continue
 		}
 		if r.Op == "hello" {
-			v.send(event{Type: "hello", ProtocolVersion: protocolVersion, ServerPID: os.Getpid(), ServerID: s.id, Build: buildID, ServerOwnedStorage: true, Replaced: s.executable.replaced()})
+			v.send(event{Type: "hello", ProtocolVersion: hostapi.TerminalProtocolVersion, ServerPID: os.Getpid(), ServerID: s.id, Build: buildID, ServerOwnedStorage: true, Replaced: s.executable.replaced()})
 			continue
 		}
 		if r.Op == "terminate" && t == nil {
@@ -1001,8 +999,8 @@ func (s *server) handle(conn net.Conn) {
 				continue
 			}
 			if identity := r.PaneIdentity; identity != nil &&
-				(!r.HostDefaults || identity.PaneID != r.TerminalID || !validTerminalID(identity.WorkspaceID) ||
-					!validTerminalID(identity.WorkspaceTabID) || identity.PaneIndex < 0) {
+				(!r.HostDefaults || identity.PaneID != r.TerminalID || !hostapi.ValidTerminalID(identity.WorkspaceID) ||
+					!hostapi.ValidTerminalID(identity.WorkspaceTabID) || identity.PaneIndex < 0) {
 				v.send(event{Type: "error", Message: "invalid paneIdentity"})
 				continue
 			}

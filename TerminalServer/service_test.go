@@ -11,10 +11,12 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func TestProbeServerRejectsIncompatibleEndpoint(t *testing.T) {
-	for _, version := range []int{0, protocolVersion, protocolVersion + 1} {
+	for _, version := range []int{0, hostapi.TerminalProtocolVersion, hostapi.TerminalProtocolVersion + 1} {
 		t.Run(string(rune('0'+version)), func(t *testing.T) {
 			dir, err := os.MkdirTemp("", "ib-svc-")
 			if err != nil {
@@ -38,7 +40,7 @@ func TestProbeServerRejectsIncompatibleEndpoint(t *testing.T) {
 				json.NewEncoder(conn).Encode(event{Type: "hello", ProtocolVersion: version, ServerPID: 42, ServerID: "server-1"})
 			}()
 			hello, err := probeServer(path)
-			if version == protocolVersion {
+			if version == hostapi.TerminalProtocolVersion {
 				if err != nil || hello.ServerPID != 42 || hello.ServerID != "server-1" {
 					t.Fatalf("hello=%+v err=%v", hello, err)
 				}
@@ -68,7 +70,7 @@ func TestRestartReusesHelloFromCurrentServer(t *testing.T) {
 		var r request
 		if json.NewDecoder(conn).Decode(&r) == nil {
 			_ = json.NewEncoder(conn).Encode(event{
-				Type: "hello", ProtocolVersion: protocolVersion, ServerPID: os.Getpid(),
+				Type: "hello", ProtocolVersion: hostapi.TerminalProtocolVersion, ServerPID: os.Getpid(),
 				ServerID: "current", Build: buildID,
 			})
 		}
@@ -242,7 +244,7 @@ func TestRestartRefusesSpoofedPID(t *testing.T) {
 				var r request
 				_ = json.NewDecoder(conn).Decode(&r)
 				_ = json.NewEncoder(conn).Encode(event{
-					Type: "hello", ProtocolVersion: protocolVersion - 1,
+					Type: "hello", ProtocolVersion: hostapi.TerminalProtocolVersion - 1,
 					ServerPID: owner.Process.Pid, ServerID: "forwarded-server",
 				})
 				// Stay connected so the peer check reads a live socket, not a closed one.

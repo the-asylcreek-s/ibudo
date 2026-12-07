@@ -6,13 +6,15 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 // One JSON record per profile lets the viewer decode incrementally. Parent rows
 // and children come from the same SQLite snapshot, including malformed records.
 func (h *hostServices) writeSSHProfileList(ctx context.Context, payload json.RawMessage, writer io.Writer) string {
 	var request struct{}
-	if decodeSSHRequest(payload, &request) != nil {
+	if hostapi.Decode(payload, &request) != nil {
 		return "invalid_request"
 	}
 	if h.storage == nil {

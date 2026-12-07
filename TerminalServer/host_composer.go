@@ -15,6 +15,8 @@ import (
 
 	"github.com/rivo/uniseg"
 	"golang.org/x/text/unicode/norm"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 const (
@@ -224,7 +226,7 @@ func (h *hostServices) appendComposerCommentLocked(tabID string, comment compose
 		h.composerTabs = make(map[string]*composerTab)
 	}
 	h.composerTabs[tabID] = tab
-	h.invalidate(hostDomainComposer)
+	h.invalidate(hostapi.DomainComposer)
 	return true, ""
 }
 
@@ -260,7 +262,7 @@ func (h *hostServices) updateComposerCommentLocked(tabID, id, text string) (bool
 	}
 	tab.entries[index].encoded = encoded
 	tab.bytes = total
-	h.invalidate(hostDomainComposer)
+	h.invalidate(hostapi.DomainComposer)
 	return true, ""
 }
 
@@ -285,7 +287,7 @@ func (h *hostServices) removeComposerCommentsLocked(tabID string, ids []string) 
 	if len(tab.entries) == count {
 		return false
 	}
-	h.invalidate(hostDomainComposer)
+	h.invalidate(hostapi.DomainComposer)
 	return true
 }
 
@@ -329,7 +331,7 @@ func (h *hostServices) pruneComposerTabs(tabs []sessionWorkspaceTab) {
 		}
 	}
 	if changed {
-		h.invalidate(hostDomainComposer)
+		h.invalidate(hostapi.DomainComposer)
 	}
 }
 

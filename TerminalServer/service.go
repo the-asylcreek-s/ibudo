@@ -13,11 +13,9 @@ import (
 	"strings"
 	"syscall"
 	"time"
-)
 
-// Version 3 added the services every panel reads. A version 2 server runs terminals only,
-// so it must read as incompatible, not as an outdated build the user may keep.
-const protocolVersion = 3
+	"ibudo-terminal-server/internal/hostapi"
+)
 
 // buildID identifies the sources this binary was built from. scripts/build-terminal-server.sh
 // sets it; it is empty in development builds, which never call a running server outdated.
@@ -77,7 +75,7 @@ func probeServer(path string) (event, error) {
 }
 
 func serverCompatible(hello event) bool {
-	return hello.ProtocolVersion == protocolVersion && hello.ServerID != ""
+	return hello.ProtocolVersion == hostapi.TerminalProtocolVersion && hello.ServerID != ""
 }
 
 // stopServer ends a running server, and with it every shell it owns.
@@ -145,7 +143,7 @@ func checkServerState(stateDir string) error {
 		return fmt.Errorf("read terminal ledger: %w", err)
 	}
 	// Host storage is not checked: startup tolerates unavailable storage.
-	if _, _, err := readHostIdentity(filepath.Join(stateDir, "installation-id")); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if _, _, err := hostapi.ReadIdentity(filepath.Join(stateDir, "installation-id")); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return nil

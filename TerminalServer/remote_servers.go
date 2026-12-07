@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 const (
@@ -227,7 +229,7 @@ func (r *remoteServers) connectAndSave(ctx context.Context, profileID, displayNa
 			return remoteServerRow{}, remoteServerFailure{"duplicate_server", "checkVersion"}
 		}
 	}
-	id, err := sshNewUUID()
+	id, err := hostapi.NewUUID()
 	if err != nil {
 		return remoteServerRow{}, remoteServerFailure{"registry_unavailable", "checkVersion"}
 	}

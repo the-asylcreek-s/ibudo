@@ -13,19 +13,21 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 const credentialA = "AAAAAAAA-1111-2222-3333-444444444444"
 const credentialB = "BBBBBBBB-1111-2222-3333-444444444444"
 
-func callCredential(t *testing.T, h *hostServices, identity hostIdentity, owner bool, method string, payload any, code string) hostResponse {
+func callCredential(t *testing.T, h *hostServices, identity hostapi.Identity, owner bool, method string, payload any, code string) hostapi.Response {
 	t.Helper()
 	wire, err := json.Marshal(payload)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.WithValue(context.Background(), hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: owner})
-	reply := h.execute(ctx, hostRequest{Version: 1, ID: "credential-test", Identity: &identity, Method: "ssh.credentials." + method, Payload: wire})
+	reply := h.execute(ctx, hostapi.Request{Version: 1, ID: "credential-test", Identity: &identity, Method: "ssh.credentials." + method, Payload: wire})
 	actual := ""
 	if reply.Error != nil {
 		actual = reply.Error.Code
@@ -37,7 +39,7 @@ func callCredential(t *testing.T, h *hostServices, identity hostIdentity, owner 
 }
 
 func TestSSHCredentialOwnerAuthorization(t *testing.T) {
-	identity := hostIdentity{ServerID: "owner", Epoch: "test"}
+	identity := hostapi.Identity{ServerID: "owner", Epoch: "test"}
 	h := &hostServices{identity: identity, changed: make(chan struct{})}
 	for _, method := range []string{"profile", "references", "preflight", "create", "update", "unlink", "delete", "deleteInvalid",
 		"advanceUpdatedAt", "pending.record", "pending.upperBound", "pending.page", "pending.prepare", "pending.complete", "pending.discard"} {
@@ -52,7 +54,7 @@ func TestSSHCredentialOwnerAuthorization(t *testing.T) {
 
 func TestSSHCredentialProfileTransactions(t *testing.T) {
 	h := nativeSSHHost(t)
-	call := func(method string, request any) hostResponse {
+	call := func(method string, request any) hostapi.Response {
 		return callCredential(t, h, h.identity, true, method, request, "")
 	}
 	type mutation struct {
@@ -60,7 +62,7 @@ func TestSSHCredentialProfileTransactions(t *testing.T) {
 		Profile     *sshProfile
 		CleanupWork struct{ CredentialIDs []sshCredentialID }
 	}
-	read := func(reply hostResponse) mutation {
+	read := func(reply hostapi.Response) mutation {
 		t.Helper()
 		var value mutation
 		if err := json.Unmarshal(reply.Result, &value); err != nil {
@@ -182,7 +184,7 @@ func TestSSHCredentialFixtureProcess(t *testing.T) {
 	if socket == "" {
 		t.Skip("only used by credential composition tests")
 	}
-	epoch, err := sshNewUUID()
+	epoch, err := hostapi.NewUUID()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +216,7 @@ func TestSSHCredentialFixtureProcess(t *testing.T) {
 			defer cancel()
 			_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
 			scanner := bufio.NewScanner(conn)
-			scanner.Buffer(make([]byte, 4096), hostRequestLimit)
+			scanner.Buffer(make([]byte, 4096), hostapi.RequestLimit)
 			if !scanner.Scan() {
 				return
 			}
@@ -227,8 +229,8 @@ func TestSSHCredentialFixtureProcess(t *testing.T) {
 				cancel()
 			}()
 			reply := struct {
-				Type    string       `json:"type"`
-				Service hostResponse `json:"service"`
+				Type    string           `json:"type"`
+				Service hostapi.Response `json:"service"`
 			}{"service", h.execute(ctx, *envelope.Service)}
 			if ctx.Err() == nil {
 				_ = json.NewEncoder(conn).Encode(reply)
@@ -243,17 +245,17 @@ func TestSSHCredentialStagingRequiresOwnerForLargeProfile(t *testing.T) {
 		"displayName": "Large credential profile", "address": "example.invalid",
 		"identityFilePaths": slices.Repeat([]string{strings.Repeat("x", 4096)}, 18),
 	}})
-	if err != nil || len(payload) <= hostRequestLimit {
+	if err != nil || len(payload) <= hostapi.RequestLimit {
 		t.Fatalf("expected a draft beyond the direct request limit: %d (%v)", len(payload), err)
 	}
-	call := func(owner bool, op string, payload sshExchangeRequest, want string) hostResponse {
+	call := func(owner bool, op string, payload sshExchangeRequest, want string) hostapi.Response {
 		t.Helper()
 		wire, err := json.Marshal(payload)
 		if err != nil {
 			t.Fatal(err)
 		}
 		ctx := context.WithValue(context.Background(), hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: owner})
-		reply := h.execute(ctx, hostRequest{Version: 1, ID: "credential-exchange", Identity: &h.identity, Method: "ssh.exchange." + op, Payload: wire})
+		reply := h.execute(ctx, hostapi.Request{Version: 1, ID: "credential-exchange", Identity: &h.identity, Method: "ssh.exchange." + op, Payload: wire})
 		got := ""
 		if reply.Error != nil {
 			got = reply.Error.Code
@@ -286,7 +288,7 @@ func TestSSHCredentialStagingRequiresOwnerForLargeProfile(t *testing.T) {
 			t.Fatal(err)
 		}
 		if receipt.State == "completed" {
-			if receipt.Error != "" || receipt.Size <= hostRequestLimit || receipt.Revision != 1 {
+			if receipt.Error != "" || receipt.Size <= hostapi.RequestLimit || receipt.Revision != 1 {
 				t.Fatalf("receipt = %+v", receipt)
 			}
 			call(false, "page", ref, "local_owner_required")

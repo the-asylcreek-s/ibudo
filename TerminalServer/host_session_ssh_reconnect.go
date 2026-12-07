@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 // ssh.reconnect replaces a pane's down connection with a new attempt in the same
@@ -29,7 +31,7 @@ func sshReconnect(ctx context.Context, h *hostServices, tx *sql.Tx, arguments js
 		return nil, sessionRefusal("invalid_request")
 	}
 	var expected *string
-	if json.Unmarshal(args.ExpectedGeneration, &expected) != nil || (expected != nil && !sshUUID(*expected)) {
+	if json.Unmarshal(args.ExpectedGeneration, &expected) != nil || (expected != nil && !hostapi.ValidUUID(*expected)) {
 		return nil, sessionRefusal("invalid_request")
 	}
 	if h.owner == nil {
@@ -68,11 +70,11 @@ func sshReconnect(ctx context.Context, h *hostServices, tx *sql.Tx, arguments js
 		return nil, sessionRefusal("invalid_profile")
 	}
 	profile := stored.Valid.Value
-	connectionID, err := sshNewUUID()
+	connectionID, err := hostapi.NewUUID()
 	if err != nil {
 		return nil, sessionRefusal("internal_error")
 	}
-	generation, err := sshNewUUID()
+	generation, err := hostapi.NewUUID()
 	if err != nil {
 		return nil, sessionRefusal("internal_error")
 	}

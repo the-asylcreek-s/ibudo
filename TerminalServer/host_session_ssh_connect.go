@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"log"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 // ssh.connect_profile adds an SSH pane for a saved profile and starts its
@@ -49,7 +51,7 @@ type sshLaunchIdentity struct {
 
 func sshConnectProfile(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json.RawMessage, now time.Time) (*sessionEffect, error) {
 	args := decodeSessionRequest[sshConnectProfileArguments](bytes.NewReader(arguments))
-	if args == nil || uuidFieldProblem("profileID", args.ProfileID) != nil {
+	if args == nil || hostapi.UUIDFieldProblem("profileID", args.ProfileID) != nil {
 		return nil, sessionRefusal("invalid_request")
 	}
 	create := &paneCreateArguments{WorkspaceTabID: args.WorkspaceTabID, SourcePaneID: args.SourcePaneID, Placement: args.Placement, Kind: "sshTerminal"}
@@ -73,11 +75,11 @@ func sshConnectProfile(ctx context.Context, h *hostServices, tx *sql.Tx, argumen
 	if args.ExpectedRevision != 0 && profile.Revision != args.ExpectedRevision {
 		return nil, sessionRefusal("stale_revision")
 	}
-	connectionID, err := sshNewUUID()
+	connectionID, err := hostapi.NewUUID()
 	if err != nil {
 		return nil, sessionRefusal("internal_error")
 	}
-	generation, err := sshNewUUID()
+	generation, err := hostapi.NewUUID()
 	if err != nil {
 		return nil, sessionRefusal("internal_error")
 	}

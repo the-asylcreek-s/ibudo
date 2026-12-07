@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 type sshImportSelection struct {
@@ -33,7 +35,7 @@ func (h *hostServices) executeSSHImport(ctx context.Context, method string, payl
 		var request struct {
 			Path *string `json:"path,omitempty"`
 		}
-		if decodeSSHRequest(payload, &request) != nil {
+		if hostapi.Decode(payload, &request) != nil {
 			return nil, "invalid_request"
 		}
 		home, err := os.UserHomeDir()
@@ -57,7 +59,7 @@ func (h *hostServices) executeSSHImport(ctx context.Context, method string, payl
 		return nil, "unsupported_method"
 	}
 	var request sshImportCommitRequest
-	if decodeSSHRequest(payload, &request) != nil || !sshUUID(request.PreviewID) || !sshUUID(operationID) {
+	if hostapi.Decode(payload, &request) != nil || !hostapi.ValidUUID(request.PreviewID) || !hostapi.ValidUUID(operationID) {
 		return nil, "invalid_request"
 	}
 	preview, code := h.sshImportPreview(request.PreviewID)
@@ -123,7 +125,7 @@ func (h *hostServices) executeSSHImport(ctx context.Context, method string, payl
 		var err error
 		result.Profiles, err = commitSSHImport(ctx, db, selected)
 		if err == nil && len(result.Profiles) > 0 {
-			h.invalidate(hostDomainSSHProfiles)
+			h.invalidate(hostapi.DomainSSHProfiles)
 		}
 		return err
 	})
@@ -165,7 +167,7 @@ func selectSSHImport(preview sshImportPreview, selection sshImportSelection) ([]
 			return nil, invalid
 		}
 		for _, raw := range values {
-			if !sshUUID(raw) {
+			if !hostapi.ValidUUID(raw) {
 				return nil, invalid
 			}
 			id := strings.ToUpper(raw)
@@ -227,7 +229,7 @@ func commitSSHImport(ctx context.Context, db *sql.DB, selected []sshProfile) ([]
 		if len(profile.CredentialLinks) != 0 {
 			return nil, errors.New("invalid_credential_link")
 		}
-		profile.ID, err = sshNewUUID()
+		profile.ID, err = hostapi.NewUUID()
 		if err != nil {
 			return nil, err
 		}

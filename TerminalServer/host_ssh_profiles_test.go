@@ -7,6 +7,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func nativeSSHHost(t *testing.T) *hostServices {
@@ -24,7 +26,7 @@ func nativeSSHHost(t *testing.T) *hostServices {
 
 func TestSSHProfileAPIRejectsCredentialInjection(t *testing.T) {
 	h := nativeSSHHost(t)
-	request := hostRequest{Version: 1, ID: "request", Identity: &h.identity, Method: "ssh.profiles.create"}
+	request := hostapi.Request{Version: 1, ID: "request", Identity: &h.identity, Method: "ssh.profiles.create"}
 	for _, payload := range []string{
 		`{"draft":{"displayName":"name","address":"host","credentialLinks":[]}}`,
 		`{"draft":{"displayName":"name","address":"host"},"isLocal":true}`,
@@ -40,7 +42,7 @@ func TestSSHProfileAPIRejectsCredentialInjection(t *testing.T) {
 
 func TestSSHProfileAPIInvalidatesAfterCommittedMutation(t *testing.T) {
 	h := nativeSSHHost(t)
-	request := hostRequest{Version: 1, ID: "request", Identity: &h.identity, Method: "ssh.profiles.create", Payload: json.RawMessage(`{"draft":{"displayName":"new","address":"example.invalid","identityFilePaths":[],"tags":[],"setEnv":[]}}`)}
+	request := hostapi.Request{Version: 1, ID: "request", Identity: &h.identity, Method: "ssh.profiles.create", Payload: json.RawMessage(`{"draft":{"displayName":"new","address":"example.invalid","identityFilePaths":[],"tags":[],"setEnv":[]}}`)}
 	reply := h.execute(context.Background(), request)
 	if reply.Error != nil {
 		t.Fatal(reply.Error)
@@ -94,9 +96,9 @@ func TestSSHProfileReadRetainsEntryInvalidationCursor(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := &sshStorageWaitContext{Context: context.Background(), waiting: make(chan struct{})}
-	done := make(chan hostResponse, 1)
+	done := make(chan hostapi.Response, 1)
 	go func() {
-		done <- h.execute(ctx, hostRequest{Version: 1, ID: "read", Identity: &h.identity, Method: "ssh.profiles.list", Payload: json.RawMessage(`{}`)})
+		done <- h.execute(ctx, hostapi.Request{Version: 1, ID: "read", Identity: &h.identity, Method: "ssh.profiles.list", Payload: json.RawMessage(`{}`)})
 	}()
 	// The read captured its cursor and is waiting for the storage lease.
 	select {
@@ -104,7 +106,7 @@ func TestSSHProfileReadRetainsEntryInvalidationCursor(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("read did not reach storage barrier")
 	}
-	h.invalidate(hostDomainSSHProfiles)
+	h.invalidate(hostapi.DomainSSHProfiles)
 	if _, err = db.Exec("ROLLBACK"); err != nil {
 		t.Fatal(err)
 	}

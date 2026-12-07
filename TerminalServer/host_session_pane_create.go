@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 // pane.create adds a terminal or file preview pane next to a source pane. It
@@ -22,7 +24,7 @@ import (
 // with the pane id as its terminal id.
 
 // newSessionID mints pane, slot and branch ids. Tests pin it.
-var newSessionID = sshNewUUID
+var newSessionID = hostapi.NewUUID
 
 const (
 	paneCreateEpoch          = "1970-01-01T00:00:00Z" // Swift writes epoch dates in pane payloads.

@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func TestHostInstallationIdentity(t *testing.T) {
@@ -33,12 +35,12 @@ func TestHostInstallationIdentity(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "installation-id"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if id, err := loadHostIdentity(dir); err != nil || len(id) != 32 {
+	if id, err := hostapi.LoadIdentity(dir); err != nil || len(id) != 32 {
 		t.Fatal("empty identity not regenerated", id, err)
 	}
 }
 
-func hostExchange(t *testing.T, s *server, req hostRequest) hostResponse {
+func hostExchange(t *testing.T, s *server, req hostapi.Request) hostapi.Response {
 	t.Helper()
 	client, peer := net.Pipe()
 	defer client.Close()
@@ -49,7 +51,7 @@ func hostExchange(t *testing.T, s *server, req hostRequest) hostResponse {
 	}
 	var reply struct {
 		Type    string
-		Service hostResponse
+		Service hostapi.Response
 	}
 	if err := json.NewDecoder(client).Decode(&reply); err != nil {
 		t.Fatal(err)
@@ -70,11 +72,11 @@ func TestHostUnattachedAndSuccessiveWaits(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &server{host: h}
-	info := hostExchange(t, s, hostRequest{Version: 1, ID: "info", Method: "server.info"})
+	info := hostExchange(t, s, hostapi.Request{Version: 1, ID: "info", Method: "server.info"})
 	if info.Error != nil || info.Identity != h.identity || len(s.terminals) != 0 {
 		t.Fatalf("%+v", info)
 	}
-	var capabilities hostInfo
+	var capabilities hostapi.Info
 	if err := json.Unmarshal(info.Result, &capabilities); err != nil || !capabilities.HostDefaults {
 		t.Fatalf("server.info did not advertise host defaults: %s (%v)", info.Result, err)
 	}
@@ -82,15 +84,15 @@ func TestHostUnattachedAndSuccessiveWaits(t *testing.T) {
 		t.Fatalf("server.info did not advertise this host's device kind: %s", info.Result)
 	}
 	for i := uint64(0); i < 2; i++ {
-		h.invalidate(hostDomainActivity)
+		h.invalidate(hostapi.DomainActivity)
 		payload, _ := json.Marshal(map[string]uint64{"after": i})
-		response := hostExchange(t, s, hostRequest{Version: 1, ID: "wait", Identity: &h.identity, Method: "changes.wait", Payload: payload})
+		response := hostExchange(t, s, hostapi.Request{Version: 1, ID: "wait", Identity: &h.identity, Method: "changes.wait", Payload: payload})
 		if response.Error != nil || response.Revision != i+1 {
 			t.Fatalf("%+v", response)
 		}
 	}
-	wrong := hostIdentity{h.identity.ServerID, "old"}
-	response := hostExchange(t, s, hostRequest{Version: 1, ID: "stale", Identity: &wrong, Method: "changes.wait", Payload: json.RawMessage(`{"after":0}`)})
+	wrong := hostapi.Identity{ServerID: h.identity.ServerID, Epoch: "old"}
+	response := hostExchange(t, s, hostapi.Request{Version: 1, ID: "stale", Identity: &wrong, Method: "changes.wait", Payload: json.RawMessage(`{"after":0}`)})
 	if response.Error == nil || response.Error.Code != "stale_identity" {
 		t.Fatalf("%+v", response)
 	}
@@ -109,11 +111,11 @@ func (c hostWaitContext) Done() <-chan struct{} {
 	return c.Context.Done()
 }
 
-func startHostWait(t *testing.T, h *hostServices, payload string) (awaitWait func(), reply <-chan hostResponse) {
+func startHostWait(t *testing.T, h *hostServices, payload string) (awaitWait func(), reply <-chan hostapi.Response) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	waiting := make(chan struct{}, 1)
-	replies := make(chan hostResponse, 1)
+	replies := make(chan hostapi.Response, 1)
 	done := make(chan struct{})
 	t.Cleanup(func() {
 		cancel()
@@ -121,7 +123,7 @@ func startHostWait(t *testing.T, h *hostServices, payload string) (awaitWait fun
 	})
 	go func() {
 		defer close(done)
-		replies <- h.execute(hostWaitContext{ctx, waiting}, hostRequest{
+		replies <- h.execute(hostWaitContext{ctx, waiting}, hostapi.Request{
 			Version: 1, ID: "wait", Identity: &h.identity, Method: "changes.wait", Payload: json.RawMessage(payload),
 		})
 	}()
@@ -137,7 +139,7 @@ func startHostWait(t *testing.T, h *hostServices, payload string) (awaitWait fun
 	}, replies
 }
 
-func requireHostWaitRevision(t *testing.T, reply hostResponse, revision uint64) {
+func requireHostWaitRevision(t *testing.T, reply hostapi.Response, revision uint64) {
 	t.Helper()
 	if reply.Error != nil || reply.Revision != revision || string(reply.Result) != "{}" {
 		t.Fatalf("want revision %d and empty result, got %+v", revision, reply)
@@ -158,7 +160,7 @@ func TestHostWaitFiltersUnrelatedWrites(t *testing.T) {
 		{"activity.append", `{"id":"gui-event","producerInstance":"test-gui","occurredAt":"` + activityTimestamp(time.Now()) + `","category":"github","eventType":"github.operation","severity":"info","status":"started","summary":"Starting","attentionState":"unread"}`},
 		{"snippets.create", `{"id":"snippet","title":"Test","body":"test"}`},
 	} {
-		r := h.execute(owner, hostRequest{
+		r := h.execute(owner, hostapi.Request{
 			Version: 1, ID: "write", Identity: &h.identity, Method: write.method, Payload: json.RawMessage(write.payload),
 		})
 		if r.Error != nil || r.Revision != uint64(i+1) {
@@ -184,11 +186,11 @@ func TestHostWaitFilteredTimeoutPreservesCursor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.invalidate(hostDomainActivity)
-	h.invalidate(hostDomainActivity)
+	h.invalidate(hostapi.DomainActivity)
+	h.invalidate(hostapi.DomainActivity)
 	awaitWait, reply := startHostWait(t, h, `{"after":1,"domains":["session","unknown"]}`)
 	awaitWait()
-	h.invalidate(hostDomainActivity)
+	h.invalidate(hostapi.DomainActivity)
 	awaitWait()
 	requireHostWaitRevision(t, <-reply, 1)
 }
@@ -212,7 +214,7 @@ func TestHostWaitFilteredStorageReady(t *testing.T) {
 		t.Fatal(err)
 	}
 	owner := context.WithValue(context.Background(), hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: true})
-	status := h.execute(owner, hostRequest{
+	status := h.execute(owner, hostapi.Request{
 		Version: 1, ID: "status", Identity: &h.identity, Method: "storage.status", Payload: json.RawMessage("{}"),
 	})
 	if status.Error != nil {
@@ -230,7 +232,7 @@ func TestHostWaitWithoutDomainsWakesForAnyChange(t *testing.T) {
 			}
 			awaitWait, reply := startHostWait(t, h, payload)
 			awaitWait()
-			revision := h.invalidate(hostDomainActivity)
+			revision := h.invalidate(hostapi.DomainActivity)
 			requireHostWaitRevision(t, <-reply, revision)
 		})
 	}
@@ -242,13 +244,13 @@ func TestHostWaitFilteredChecksPriorChangeAndFutureCursor(t *testing.T) {
 		t.Fatal(err)
 	}
 	bootstrapSession(t, h, "prior-session-change")
-	revision := h.invalidate(hostDomainActivity)
+	revision := h.invalidate(hostapi.DomainActivity)
 	s := &server{host: h}
-	reply := hostExchange(t, s, hostRequest{
+	reply := hostExchange(t, s, hostapi.Request{
 		Version: 1, ID: "prior", Identity: &h.identity, Method: "changes.wait", Payload: json.RawMessage(`{"after":0,"domains":["session"]}`),
 	})
 	requireHostWaitRevision(t, reply, revision)
-	reply = hostExchange(t, s, hostRequest{
+	reply = hostExchange(t, s, hostapi.Request{
 		Version: 1, ID: "future", Identity: &h.identity, Method: "changes.wait", Payload: json.RawMessage(`{"after":3,"domains":["session"]}`),
 	})
 	if reply.Error == nil || reply.Error.Code != "stale_cursor" {
@@ -263,18 +265,18 @@ func TestHostCancellationAndBounds(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	r := h.execute(ctx, hostRequest{Version: 1, ID: "cancel", Identity: &h.identity, Method: "changes.wait", Payload: json.RawMessage(`{"after":0}`)})
+	r := h.execute(ctx, hostapi.Request{Version: 1, ID: "cancel", Identity: &h.identity, Method: "changes.wait", Payload: json.RawMessage(`{"after":0}`)})
 	if r.Error == nil || r.Error.Code != "cancelled" {
 		t.Fatalf("%+v", r)
 	}
-	r = h.execute(context.Background(), hostRequest{Version: 1, ID: "missing", Identity: &h.identity, Method: "changes.wait", Payload: json.RawMessage(`{}`)})
+	r = h.execute(context.Background(), hostapi.Request{Version: 1, ID: "missing", Identity: &h.identity, Method: "changes.wait", Payload: json.RawMessage(`{}`)})
 	if r.Error == nil || r.Error.Code != "invalid_request" {
 		t.Fatalf("%+v", r)
 	}
 	client, peer := net.Pipe()
 	done := make(chan struct{})
 	go func() { (&server{host: h}).handle(peer); close(done) }()
-	json.NewEncoder(client).Encode(request{Op: "service", Service: &hostRequest{Version: 1, ID: "cancel", Identity: &h.identity, Method: "changes.wait", Payload: json.RawMessage(`{"after":0}`)}})
+	json.NewEncoder(client).Encode(request{Op: "service", Service: &hostapi.Request{Version: 1, ID: "cancel", Identity: &h.identity, Method: "changes.wait", Payload: json.RawMessage(`{"after":0}`)}})
 	client.Close()
 	select {
 	case <-done:
@@ -297,10 +299,10 @@ func TestHostRejectsOversizedEnvelope(t *testing.T) {
 			defer client.Close()
 			go func() {
 				defer peer.Close()
-				req := &hostRequest{Version: 1, ID: "large", Method: tc.method}
+				req := &hostapi.Request{Version: 1, ID: "large", Method: tc.method}
 				(&server{host: h}).serveHost(peer, bufio.NewScanner(peer), req, tc.limit+1)
 			}()
-			var reply struct{ Service hostResponse }
+			var reply struct{ Service hostapi.Response }
 			if err := json.NewDecoder(client).Decode(&reply); err != nil {
 				t.Fatal(err)
 			}
@@ -316,16 +318,16 @@ func TestHostEnvelopeValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	foreign := hostIdentity{"another-installation", "epoch"}
+	foreign := hostapi.Identity{ServerID: "another-installation", Epoch: "epoch"}
 	cases := []struct {
-		req  hostRequest
+		req  hostapi.Request
 		code string
 	}{
-		{hostRequest{Version: 2, ID: "version", Method: "server.info"}, "incompatible"},
-		{hostRequest{Version: 1, ID: "", Method: "server.info"}, "invalid_request"},
-		{hostRequest{Version: 1, ID: "owner", Identity: &foreign, Method: "server.info"}, "stale_identity"},
-		{hostRequest{Version: 1, ID: "missing", Method: "changes.wait"}, "stale_identity"},
-		{hostRequest{Version: 1, ID: "future", Identity: &h.identity, Method: "changes.wait", Payload: json.RawMessage(`{"after":1}`)}, "stale_cursor"},
+		{hostapi.Request{Version: 2, ID: "version", Method: "server.info"}, "incompatible"},
+		{hostapi.Request{Version: 1, ID: "", Method: "server.info"}, "invalid_request"},
+		{hostapi.Request{Version: 1, ID: "owner", Identity: &foreign, Method: "server.info"}, "stale_identity"},
+		{hostapi.Request{Version: 1, ID: "missing", Method: "changes.wait"}, "stale_identity"},
+		{hostapi.Request{Version: 1, ID: "future", Identity: &h.identity, Method: "changes.wait", Payload: json.RawMessage(`{"after":1}`)}, "stale_cursor"},
 	}
 	for _, test := range cases {
 		r := hostExchange(t, &server{host: h}, test.req)
@@ -349,10 +351,10 @@ func TestHostCannotSwitchExistingTerminalProtocolConnection(t *testing.T) {
 	if err := decoder.Decode(&hello); err != nil {
 		t.Fatal(err)
 	}
-	if hello.Type != "hello" || hello.ServerID != s.id || hello.ProtocolVersion != protocolVersion {
+	if hello.Type != "hello" || hello.ServerID != s.id || hello.ProtocolVersion != hostapi.TerminalProtocolVersion {
 		t.Fatalf("%+v", hello)
 	}
-	if err := encoder.Encode(request{Op: "service", Service: &hostRequest{Version: 1, ID: "late", Method: "server.info"}}); err != nil {
+	if err := encoder.Encode(request{Op: "service", Service: &hostapi.Request{Version: 1, ID: "late", Method: "server.info"}}); err != nil {
 		t.Fatal(err)
 	}
 	var reply event
@@ -379,13 +381,13 @@ func TestHandlerPanicClosesOnlyThatConnection(t *testing.T) {
 	done := make(chan struct{})
 	go func() { s.handle(peer); close(done) }()
 	client.SetDeadline(time.Now().Add(time.Second))
-	json.NewEncoder(client).Encode(request{Op: "service", Service: &hostRequest{Version: 1, ID: "panic", Identity: &h.identity, Method: "activity.health", Payload: json.RawMessage(`{}`)}})
+	json.NewEncoder(client).Encode(request{Op: "service", Service: &hostapi.Request{Version: 1, ID: "panic", Identity: &h.identity, Method: "activity.health", Payload: json.RawMessage(`{}`)}})
 	if _, err := bufio.NewReader(client).ReadByte(); err == nil {
 		t.Fatal("panicking request replied")
 	}
 	<-done
 	h.activity = healthy
-	if r := hostExchange(t, s, hostRequest{Version: 1, ID: "after", Method: "server.info"}); r.Error != nil {
+	if r := hostExchange(t, s, hostapi.Request{Version: 1, ID: "after", Method: "server.info"}); r.Error != nil {
 		t.Fatalf("%+v", r)
 	}
 }

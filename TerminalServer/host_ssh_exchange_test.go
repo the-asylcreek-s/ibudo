@@ -9,9 +9,11 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
-func sshExchangeCall(t *testing.T, h *hostServices, method string, request sshExchangeRequest) hostResponse {
+func sshExchangeCall(t *testing.T, h *hostServices, method string, request sshExchangeRequest) hostapi.Response {
 	t.Helper()
 	payload, err := json.Marshal(request)
 	if err != nil {
@@ -20,7 +22,7 @@ func sshExchangeCall(t *testing.T, h *hostServices, method string, request sshEx
 	if len(payload) > 63*1024 {
 		t.Fatal("unbounded request", len(payload))
 	}
-	reply := h.execute(context.Background(), hostRequest{Version: 1, ID: "test", Identity: &h.identity, Method: "ssh.exchange." + method, Payload: payload})
+	reply := h.execute(context.Background(), hostapi.Request{Version: 1, ID: "test", Identity: &h.identity, Method: "ssh.exchange." + method, Payload: payload})
 	return reply
 }
 func sshExchangeStage(t *testing.T, h *hostServices, method string, payload []byte) string {
@@ -104,19 +106,19 @@ func TestSSHExchangeLargeMutationSurvivesLostSubmitAndCannotReplay(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(payload) <= hostPayloadLimit {
+	if len(payload) <= hostapi.PayloadLimit {
 		t.Fatal("fixture is not oversized")
 	}
 	id := sshExchangeStage(t, h, "ssh.profiles.create", payload)
 	submit, _ := json.Marshal(sshExchangeRequest{ID: id})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	reply := h.execute(ctx, hostRequest{Version: 1, ID: "lost", Identity: &h.identity, Method: "ssh.exchange.submit", Payload: submit})
+	reply := h.execute(ctx, hostapi.Request{Version: 1, ID: "lost", Identity: &h.identity, Method: "ssh.exchange.submit", Payload: submit})
 	if reply.Error == nil || reply.Error.Code != "cancelled" {
 		t.Fatal("expected lost acknowledgement", reply.Error)
 	}
 	data, receipt := sshExchangeResult(t, h, id)
-	if len(data) <= hostPayloadLimit || receipt.Revision != 1 {
+	if len(data) <= hostapi.PayloadLimit || receipt.Revision != 1 {
 		t.Fatal("large result or commit missing", len(data), receipt)
 	}
 	var mutation sshProfileMutationResult
