@@ -24,7 +24,7 @@ extension AppShellRestorer {
       terminalRegistry.detachFromLayout(pane.content.id)
     }
     for pane in result.panes.inserted where pane.content.kind.isTerminalLike {
-      // The server may still own the shell after an optimistic close retired its renderer.
+      // A pane this Mac destroyed locally can come back: the server still owns its shell.
       terminalRegistry.discardDestroyedEntry(pane.content.id)
     }
     refreshPaneTitlePresentation(before: before, after: workspaceStore.sessionPanes(), in: terminalRegistry)

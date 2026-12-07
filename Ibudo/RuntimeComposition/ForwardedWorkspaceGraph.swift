@@ -12,7 +12,7 @@ import IbudoTerminalRuntime
 import SwiftUI
 import os
 
-/// Owns the workspace, layout writer and pane runtimes for one forwarded installation.
+/// Owns the workspace, layout stream and pane runtimes for one forwarded installation.
 @MainActor
 final class ForwardedWorkspaceGraph {
   static let unsupportedAction = ActionUnavailable(

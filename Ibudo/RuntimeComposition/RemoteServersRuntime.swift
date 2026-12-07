@@ -726,15 +726,11 @@ final class RemoteServersRuntime {
           trace: config.trace, adapter: config.adapter(.forwarded(forwarded)),
           onWriteFailure: { [weak self] error in
             guard let self, entries[row.id]?.generation == generation else { return }
-            if case ServerServiceError.remote("session_conflict", _) = error {
-              load(row, at: endpoint)
-            } else {
-              entries[row.id]?.graph?.suspend()
-              entries[row.id]?.status = .unavailable(
-                reason: "Could not save the workspace layout on \(row.displayName).")
-              if Self.isLayoutTransportFailure(error) {
-                load(row, at: endpoint, recoveringWriteFailure: true)
-              }
+            entries[row.id]?.graph?.suspend()
+            entries[row.id]?.status = .unavailable(
+              reason: "Could not load the workspace layout on \(row.displayName).")
+            if Self.isLayoutTransportFailure(error) {
+              load(row, at: endpoint, recoveringWriteFailure: true)
             }
           },
           onReconnect: { [weak self] in
