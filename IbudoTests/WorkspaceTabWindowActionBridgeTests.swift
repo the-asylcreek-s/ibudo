@@ -5,7 +5,6 @@ import IbudoPaneRuntime
 import XCTest
 
 @testable import IbudoAppShell
-@testable import IbudoDebug
 
 @MainActor
 final class WorkspaceTabWindowActionBridgeTests: XCTestCase {

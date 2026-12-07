@@ -6,7 +6,6 @@ import IbudoDiagnostics
 import Observation
 import XCTest
 
-@testable import IbudoDebug
 
 @MainActor
 final class ServerSnippetsRuntimeTests: XCTestCase {

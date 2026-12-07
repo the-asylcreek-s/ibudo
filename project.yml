@@ -596,7 +596,7 @@ targets:
           - GitPanelBranchPickerTests.swift
           - GitBranchInputHostedAppTests.swift
           - GitBranchPickerDeferredPresentationHostedAppTests.swift
-          - PaletteFrecencyHostedAppTests.swift
+          - PaletteFrecencyPersistenceTests.swift
           - GitBranchInputShutdownHostedAppTests.swift
           - GitHubPullRequestModalHostedAppTests.swift
           - GitHubPullRequestModalConfirmationHostedAppTests.swift
@@ -662,7 +662,7 @@ targets:
           - RuntimeLaunchBootstrapDiffRendererTests+RestoreHints.swift
           - DiffPaneHostedAppTests.swift
           - NvimRemoteSourceCommentAcceptanceTests.swift
-          - NvimSourceCommentHostedTests.swift
+          - NvimSourceCommentTests.swift
           - RuntimeLaunchBootstrapNvimTests.swift
           - RuntimeLaunchBootstrapNvimTests+OpenFile.swift
           - RuntimeLaunchBootstrapNvimTests+OpenInIbudo.swift
@@ -855,6 +855,19 @@ targets:
     type: bundle.unit-test
     platform: macOS
     sources:
+      - IbudoTests/Commands/WorkspaceTabActionTests.swift
+      - IbudoTests/ConfigurationLaunchBootstrapTests.swift
+      - IbudoTests/Diagnostics/DiagnosticLifecycleRecorderTests.swift
+      - IbudoTests/NvimSourceCommentTests.swift
+      - IbudoTests/PaletteFrecencyPersistenceTests.swift
+      - IbudoTests/FilePreviewPaneViewTests.swift
+      - IbudoTests/WindowAppearancePlanTests.swift
+      - IbudoTests/PaneRuntime/WorkspaceTabActionContextTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapSnippetsTests.swift
+      - IbudoTests/ServerSnippetsRuntimeTests.swift
+      - IbudoTests/StorageLaunchBootstrapTests.swift
+      - IbudoTests/TerminalRuntime/TerminalRuntimeFocusAttachmentTests.swift
+      - IbudoTests/WorkspaceTabWindowActionBridgeTests.swift
       - IbudoTests/PassiveSessionLayoutInstallTests.swift
       - IbudoTests/ServerLoginStartupTests.swift
       - IbudoTests/LiveSessionLayoutTests.swift
@@ -1328,32 +1341,22 @@ targets:
     type: bundle.unit-test
     platform: macOS
     sources:
+      - IbudoTests/GitHubPullRequestModalBranchSelectionHostedAppTests.swift
+      - IbudoTests/GitHubPullRequestModalConfirmationHostedAppTests.swift
+      - IbudoTests/GitBranchPickerDeferredPresentationHostedAppTests.swift
       - IbudoTests/CommandRoutingLaunchBootstrapTests.swift
       - IbudoTests/CommandRoutingLaunchBootstrapTests+Support.swift
       - IbudoTests/CommandRoutingLaunchBootstrapTests+ViewMenu.swift
       - IbudoTests/CommandRoutingLaunchBootstrapTests+PaletteIsolation.swift
-      - IbudoTests/Commands/WorkspaceTabActionTests.swift
-      - IbudoTests/ConfigurationLaunchBootstrapTests.swift
-      - IbudoTests/Diagnostics/DiagnosticLifecycleRecorderTests.swift
       - IbudoTests/AppBundleExportTests.swift
-      - IbudoTests/NvimSourceCommentHostedTests.swift
       - IbudoTests/DiffPaneHostedAppTests.swift
       - IbudoTests/GitBranchInputHostedAppTests.swift
       - IbudoTests/GitPanelRemoteSyncHostedTests.swift
       - IbudoTests/GitPanelRepositoryPickerHostedTests.swift
-      - IbudoTests/GitBranchPickerDeferredPresentationHostedAppTests.swift
-      - IbudoTests/PaletteFrecencyHostedAppTests.swift
       - IbudoTests/GitBranchInputShutdownHostedAppTests.swift
       - IbudoTests/GitHubPullRequestModalHostedAppTests.swift
-      - IbudoTests/GitHubPullRequestModalConfirmationHostedAppTests.swift
-      - IbudoTests/GitHubPullRequestModalBranchSelectionHostedAppTests.swift
       - IbudoTests/GitHubPullRequestModalShutdownHostedAppTests.swift
       - IbudoTests/GitHubPullRequestModalStressHostedAppTests.swift
-      - IbudoTests/FilePreviewPaneViewTests.swift
-      - IbudoTests/WindowAppearancePlanTests.swift
-      - IbudoTests/PaneRuntime/WorkspaceTabActionContextTests.swift
-      - IbudoTests/RuntimeLaunchBootstrapSnippetsTests.swift
-      - IbudoTests/ServerSnippetsRuntimeTests.swift
       - IbudoTests/SSHProfilesPrivacyAcceptanceTests.swift
       - IbudoTests/SSHProfilesPrivacyAcceptanceSentinels.swift
       - IbudoTests/SSHProfilesRuntimeIntegrationTestSupport.swift
@@ -1369,10 +1372,7 @@ targets:
       - IbudoTests/SSHSecretInsertionProductionCompositionIntegrationTests.swift
       - IbudoTests/SSHSecretInsertionSignedHostAcceptanceTests.swift
       - IbudoTests/SSHSecretInsertionEvidenceRuntimeFixture.swift
-      - IbudoTests/StorageLaunchBootstrapTests.swift
-      - IbudoTests/TerminalRuntime/TerminalRuntimeFocusAttachmentTests.swift
       - IbudoTests/TestSupport/TestFixtures.swift
-      - IbudoTests/WorkspaceTabWindowActionBridgeTests.swift
     settings:
       groups:
         - integration_test_settings

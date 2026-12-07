@@ -2,7 +2,6 @@ import AppKit
 import IbudoCore
 import XCTest
 
-@testable import IbudoDebug
 @testable import IbudoTerminalRuntime
 
 @MainActor

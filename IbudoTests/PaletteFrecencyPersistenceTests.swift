@@ -2,16 +2,14 @@ import AppKit
 @testable import IbudoAppShell
 import IbudoCommands
 import IbudoCore
-@testable import IbudoDebug
 import IbudoDiagnostics
 import IbudoStorage
 import Synchronization
 import XCTest
 
 @MainActor
-final class PaletteFrecencyHostedAppTests: XCTestCase {
-  func testPaletteSelectionPersistsItemRankingAcrossRuntimeReloadInDebugHost() async throws {
-    XCTAssertTrue(Bundle.main.bundleURL.lastPathComponent == "IbudoDebug.app")
+final class PaletteFrecencyPersistenceTests: XCTestCase {
+  func testPaletteSelectionPersistsItemRankingAcrossRuntimeReload() async throws {
     let database = try StorageTestFixture.migratedDatabase()
     let snippets = SnippetStore(database: database)
     for id in ["alpha", "zulu"] {

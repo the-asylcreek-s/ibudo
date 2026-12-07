@@ -3,7 +3,6 @@ import IbudoCore
 @_spi(TerminalContextProviderWriters) import IbudoPaneRuntime
 import XCTest
 
-@testable import IbudoDebug
 
 @MainActor
 final class WorkspaceTabActionContextTests: XCTestCase {

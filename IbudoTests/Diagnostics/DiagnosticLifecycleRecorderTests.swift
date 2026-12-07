@@ -5,7 +5,6 @@ import IbudoStorage
 import XCTest
 
 @testable import IbudoAppShell
-@testable import IbudoDebug
 
 final class AppDiagnosticsBootstrapTests: XCTestCase {
   func testRuntimeForXCTestEnvironmentHasNoWriter() {

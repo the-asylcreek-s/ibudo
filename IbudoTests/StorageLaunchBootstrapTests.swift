@@ -2,7 +2,6 @@ import IbudoAppShell
 import IbudoDiagnostics
 import XCTest
 
-@testable import IbudoDebug
 @testable import IbudoStorage
 
 final class StorageLaunchBootstrapTests: XCTestCase {
