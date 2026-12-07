@@ -12,9 +12,9 @@ final class RuntimeLaunchTraceIsolationTests: XCTestCase {
     let root = FileManager.default.temporaryDirectory
       .appendingPathComponent("ibudo-trace-isolation-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    setenv("IBUDO_DEBUG_SETTINGS_ROOT", root.path, 1)
+    DebugSettingsEnvironment.testingRoot = root
     addTeardownBlock {
-      unsetenv("IBUDO_DEBUG_SETTINGS_ROOT")
+      DebugSettingsEnvironment.testingRoot = nil
       try? FileManager.default.removeItem(at: root)
     }
     XCTAssertEqual(DebugSettingsEnvironment.root()?.path, root.standardizedFileURL.path)

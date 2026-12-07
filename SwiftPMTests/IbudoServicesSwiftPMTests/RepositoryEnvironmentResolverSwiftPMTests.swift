@@ -23,8 +23,6 @@ struct RepositoryEnvironmentResolverSwiftPMTests {
   @Test func baselineUsesAccountAndAllowlistedSessionOnly() async throws {
     let directory = try home()
     defer { try? FileManager.default.removeItem(at: directory) }
-    setenv("IBUDO_REPOSITORY_ENV_TEST_PARENT", "synthetic-parent-value", 1)
-    defer { unsetenv("IBUDO_REPOSITORY_ENV_TEST_PARENT") }
     let config = directory.appendingPathComponent("configuration").path
     let environment = try await resolver(home: directory, session: [
       "ZDOTDIR": directory.path, "GH_CONFIG_DIR": config, "GH_TOKEN": "synthetic-token",
@@ -35,7 +33,10 @@ struct RepositoryEnvironmentResolverSwiftPMTests {
     #expect(environment["GH_CONFIG_DIR"] == config)
     #expect(environment["GH_TOKEN"] == "synthetic-token")
     #expect(environment["IBUDO_TRANSIENT"] == nil)
-    #expect(environment["IBUDO_REPOSITORY_ENV_TEST_PARENT"] == nil)
+    // Core Foundation sets this in every process that loads it; the shell does not.
+    // Checked instead of a setenv, which would invalidate libghostty's environment pointer.
+    _ = try #require(ProcessInfo.processInfo.environment["__CF_USER_TEXT_ENCODING"])
+    #expect(environment["__CF_USER_TEXT_ENCODING"] == nil)
   }
 
   @Test func zshHooksCaptureExportsRemovalsNoiseAndSeparateRoots() async throws {
