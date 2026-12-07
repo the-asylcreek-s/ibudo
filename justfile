@@ -292,7 +292,8 @@ fresh-mac-test schemes="IbudoUnitTests IbudoComponentTests": generate
     # A real home has no symlinks; under /tmp or $TMPDIR, Foundation reports /private paths without the
     # prefix and repository root comparisons fail. It must also sit outside any git repository.
     home="$(mktemp -d "$HOME/Library/Caches/ibudo-fresh-mac.XXXXXX")"
-    trap 'rm -rf -- "$home"' EXIT
+    # Go module caches are read-only, so make everything writable before removing it.
+    trap 'chmod -R u+w "$home"; rm -rf -- "$home"' EXIT
     mkdir -p "$home/Documents"
     # The stock per-user temp dir; a longer one overflows the 104-byte unix socket path limit.
     tmp="$(getconf DARWIN_USER_TEMP_DIR)"
@@ -305,7 +306,7 @@ fresh-mac-test schemes="IbudoUnitTests IbudoComponentTests": generate
     (cd RemoteHelpers/ibudo-remote && "${clean[@]}" go test -count=1 ./...)
     for scheme in {{schemes}}; do
       xcodebuild build-for-testing -project {{project}} -scheme "$scheme" -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}}
-      TEST_RUNNER_HOME="$home" TEST_RUNNER_CFFIXED_USER_HOME="$home" TEST_RUNNER_TMPDIR="$tmp" TEST_RUNNER_PATH="$clean_path" \
+      TEST_RUNNER_HOME="$home" TEST_RUNNER_CFFIXED_USER_HOME="$home" TEST_RUNNER_TMPDIR="$tmp" TEST_RUNNER_PATH="$clean_path" TEST_RUNNER_GOCACHE="$(go env GOCACHE)" TEST_RUNNER_GOMODCACHE="$(go env GOMODCACHE)" \
         xcodebuild test-without-building -project {{project}} -scheme "$scheme" -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}} -test-timeouts-enabled YES
     done
 
