@@ -2,6 +2,7 @@ import Foundation
 @testable import IbudoAppShell
 import IbudoCommands
 import IbudoCore
+import IbudoPaneRuntime
 import IbudoServices
 import XCTest
 
@@ -60,6 +61,72 @@ extension RemoteServersRuntimeTests {
     XCTAssertTrue(panels.activity.events.isEmpty)
     XCTAssertEqual(panels.activity.ownerHealth, .unknown)
     XCTAssertEqual(panels.ports.snapshot.status, .unavailable)
+  }
+
+  func testServerReplacementOfALocalPaneKeepsRemoteFocusUntilReturningToThisMac() async throws {
+    let harness = try await StreamHarness()
+    try await harness.start()
+    let local = harness.viewer
+    local.focusSelectedLocalWorkspacePane()
+    XCTAssertEqual(local.paneKeyboardOwner(in: "tab-a"), "pane-a")
+
+    let owner = ServerIdentity(serverID: "remote-mini", epoch: "remote-epoch")
+    let remoteTransport = SessionPersistenceTransport(
+      replies: [.layout("remote", ServerSessionSnapshot(rows: try twoWorkspaceRows()))],
+      identity: owner)
+    let servers = RemoteServersRuntime(client: .init(transport: LocalRequestSpy())) { _, epoch in
+      try await Self.load(remoteTransport, epoch: epoch)
+    }
+    local.remoteServers = servers
+    configure(servers) { _ in RecordingClosePolicyTerminalRuntimeAdapter() }
+    servers.apply(
+      try listing(UUID(), owner: owner),
+      identity: ServerIdentity(serverID: "local", epoch: "local-process"))
+    try await waitUntil { servers.workspaceSections.first?.status == .connected }
+    let remote = try XCTUnwrap(servers.graph(for: owner.serverID))
+    defer { remote.retire() }
+    guard case .succeeded = servers.dispatchSwitcherAction(
+      .select(.init(serverID: owner.serverID, resourceID: "project")), confirmation: .none)
+    else { return XCTFail("Could not show the remote workspace") }
+    local.focusActiveWorkspace(in: nil)
+    XCTAssertEqual(remote.actionContext().keyboardOwnerPane?.id, "project-pane")
+
+    let peer = try harness.peerStore()
+    // The server replaces a pane only when it is its tab's last one.
+    let twoPanes = try SessionViewStateRows.stripped(try harness.rows(of: peer))
+    _ = peer.selectedTabStore.closePaneContent("pane-b", in: "tab-a")
+    let base = try SessionViewStateRows.stripped(try harness.rows(of: peer))
+    harness.send(harness.batch(2, "peer1", from: twoPanes, to: base))
+    try await harness.waitForSequence(2)
+    let prepared = harness.adapter.prepareRequests.count
+    let focusedBefore = harness.adapter.focusedPaneContentIDs
+    XCTAssertEqual(local.paneKeyboardOwner(in: "tab-a"), "pane-a")
+
+    let replacement: PaneContentID = "pane-fresh"
+    let old = try XCTUnwrap(peer.selectedTabStore.selectedTab?.paneContents.first { $0.id == "pane-a" })
+    let fresh = PaneContentRecord(
+      id: replacement, displayIndex: old.displayIndex, kind: .terminal,
+      terminalContext: TerminalPaneContext(requestedCWD: "/repo"), fallbackTitle: old.fallbackTitle)
+    guard case .replaced = peer.selectedTabStore.replacePaneContent("pane-a", with: fresh, in: "tab-a")
+    else { return XCTFail("The peer could not replace the pane") }
+    let replaced = try SessionViewStateRows.stripped(try harness.rows(of: peer))
+    harness.send(harness.batch(3, "peer2", from: base, to: replaced))
+    try await harness.waitForSequence(3)
+
+    XCTAssertEqual(try XCTUnwrap(harness.tab("tab-a")).paneContents.map(\.id), [replacement])
+    XCTAssertEqual(
+      harness.adapter.prepareRequests.dropFirst(prepared).map(\.paneContentID), [replacement])
+    XCTAssertEqual(harness.adapter.focusedPaneContentIDs, focusedBefore)
+    XCTAssertNotEqual(local.paneKeyboardOwner(in: "tab-a"), replacement)
+    XCTAssertEqual(remote.actionContext().keyboardOwnerPane?.id, "project-pane")
+    XCTAssertEqual(remote.terminalRuntimeRegistry.focusedPaneID, "project-pane")
+
+    servers.activateLocal()
+    local.focusActiveWorkspace(in: nil)
+
+    XCTAssertEqual(harness.adapter.focusedPaneContentIDs.last, replacement)
+    XCTAssertEqual(local.paneKeyboardOwner(in: "tab-a"), replacement)
+    try await harness.stop()
   }
 
   func testSnippetListStaysVisibleDuringTransportRetry() async throws {
@@ -263,12 +330,19 @@ extension RemoteServersRuntimeTests {
     try await waitUntil { palette.flatRows.contains { $0.title == "Switch to Project" && $0.subtitle == "Workspace on Mini" } }
     XCTAssertFalse(servers.connectedGraph(for: mini.serverID) === mini)
 
-    await transport.enqueueReply(.mutation("renamed"))
+    let channel = RecordingCommandChannel.install(
+      on: try XCTUnwrap(servers.connectedGraph(for: mini.serverID)).sessionWriter)
     palette.updateQuery("Renamed")
     let renamed = servers.dispatchSwitcherAction(
       .rename(ServerResourceReference(serverID: mini.serverID, resourceID: "project"),
         name: "Renamed", graphID: servers.connectedGraph(for: mini.serverID)?.id), confirmation: .none)
     guard case .succeeded = renamed else { return XCTFail("Remote rename failed: \(renamed)") }
+    try await waitUntil { channel.sent.count == 1 }
+    // The server's row comes back on the session stream: it renames the workspace in the store and
+    // invalidates the projection.
+    let graph = try XCTUnwrap(servers.connectedGraph(for: mini.serverID))
+    _ = graph.workspaceStore.renameWorkspace("project", name: "Renamed")
+    graph.refreshProjection()
     try await waitUntil { palette.flatRows.contains { $0.title == "Switch to Renamed" && $0.subtitle == "Workspace on Mini" } }
   }
 

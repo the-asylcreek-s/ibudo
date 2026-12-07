@@ -38,14 +38,10 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
   public private(set) var keyboardFocusRevision: UInt64 = 0
 
   let sshProfileDisplayName: (UUID) -> String?
-  let reservePane: (PaneContentID?) -> ReservedPanePlaceholder
   let applySnapshot:
-    (WorkspaceTabLayoutState, PaneContentRecord?)
+    (WorkspaceTabLayoutState)
       -> ApplyBonsplitLayoutSnapshotResult
   let focusPaneContent: (PaneContentID) -> PaneFocusResult
-  let preflightClosePaneContent: (PaneContentID) -> PaneContentCloseResult
-  let closePaneContent: (PaneContentID) -> PaneContentCloseResult
-  let recordDirectCloseMutation: () -> Void
   let recordIgnoredFocusCallback: (PaneContentID?, PaneSlotID?) -> Void
   var dispatchAction: @MainActor (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult
   @ObservationIgnored public var confirmAction: ActionConfirmationRequester
@@ -56,7 +52,15 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
   weak var layoutLifecycleRecorder: PaneLayoutLifecycleRecording?
 
   var isRetiredFromLayout = false
-  var installedGeometryRoot: SerializedSplitLayoutNode?
+  /// Each divider's ratio, by the slots on its two sides, as Bonsplit reported it right after the
+  /// last install. A later ratio that differs is the user moving the divider.
+  var dividerBaseline: [Set<PaneSlotID>: Double]?
+  /// Sends a divider's ratio to the server, named by branch id; false when it was refused.
+  @ObservationIgnored public var setDividerRatio: @MainActor (String, Double) async -> Bool = {
+    _, _ in true
+  }
+  /// This tab as the store has it now, for reinstalling after the server refused a divider.
+  @ObservationIgnored public var currentTabRecord: @MainActor () -> WorkspaceTabRecord? = { nil }
   var paneIDMap: [PaneID: PaneSlotID] = [:]
   var tabIDMap: [TabID: PaneContentID] = [:]
   /// Survives tab rebuilds, which recreate Bonsplit tabs with loading off.
@@ -64,7 +68,6 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
   var contentByID: [PaneContentID: PaneContentRecord] = [:]
   var knownSlotRecordsByID: [PaneSlotID: PaneSlotRecord] = [:]
   var isApplyingProgrammaticSplit = false
-  var isApplyingProgrammaticClose = false
   var isApplyingProgrammaticFocus = false
   var suppressProgrammaticSplitGeometryUntil: Date?
   @ObservationIgnored var programmaticSplitSuppressionNow: () -> Date = Date.init
@@ -188,18 +191,9 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     workspaceTabID: WorkspaceTabID,
     layoutState: WorkspaceTabLayoutState,
     paneContents: [PaneContentRecord],
-    reservePane: @escaping (PaneContentID?) -> ReservedPanePlaceholder,
     applySnapshot:
-      @escaping (
-        WorkspaceTabLayoutState,
-        PaneContentRecord?
-      ) -> ApplyBonsplitLayoutSnapshotResult,
+      @escaping (WorkspaceTabLayoutState) -> ApplyBonsplitLayoutSnapshotResult,
     focusPaneContent: @escaping (PaneContentID) -> PaneFocusResult = { .notFound($0) },
-    preflightClosePaneContent: @escaping (PaneContentID) -> PaneContentCloseResult = {
-      .paneNotFound($0)
-    },
-    closePaneContent: @escaping (PaneContentID) -> PaneContentCloseResult = { .paneNotFound($0) },
-    recordDirectCloseMutation: @escaping () -> Void = {},
     recordIgnoredFocusCallback: @escaping (PaneContentID?, PaneSlotID?) -> Void = { _, _ in },
     dispatchAction:
       @escaping @MainActor (
@@ -218,12 +212,8 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     self.sshProfileDisplayName = sshProfileDisplayName
     self.managedSSHCloseState = managedSSHCloseState
     self.workspaceTabID = workspaceTabID
-    self.reservePane = reservePane
     self.applySnapshot = applySnapshot
     self.focusPaneContent = focusPaneContent
-    self.preflightClosePaneContent = preflightClosePaneContent
-    self.closePaneContent = closePaneContent
-    self.recordDirectCloseMutation = recordDirectCloseMutation
     self.recordIgnoredFocusCallback = recordIgnoredFocusCallback
     self.dispatchAction = dispatchAction
     self.confirmAction = confirmAction
@@ -304,6 +294,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     }
     controller.delegate = self
     installActionMediatedBonsplitRequests()
+    recordDividerBaseline()
     repairVisibleTerminalHostsAfterLayout()
   }
 
@@ -448,38 +439,12 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     controller.updateTab(tabID, showsNotificationBadge: visible)
   }
 
-  public func updatePaneContentTitle(
-    paneContentID: PaneContentID,
-    titleOverride: String?
-  ) {
-    guard contentByID[paneContentID] != nil else {
-      return
-    }
-    contentByID[paneContentID]?.titleOverride = titleOverride
-    updateControllerTabTitle(for: paneContentID)
-  }
-
   public func updatePaneContent(_ paneContent: PaneContentRecord) {
     guard contentByID[paneContent.id] != nil else {
       return
     }
     contentByID[paneContent.id] = paneContent
     updateControllerTabTitle(for: paneContent.id)
-  }
-
-  public func replacePaneContent(
-    _ oldPaneContentID: PaneContentID,
-    with paneContent: PaneContentRecord
-  ) -> Bool {
-    guard let tabID = tabID(for: oldPaneContentID) else {
-      return false
-    }
-
-    tabIDMap[tabID] = paneContent.id
-    contentByID[oldPaneContentID] = nil
-    contentByID[paneContent.id] = paneContent
-    updateControllerTabTitle(for: paneContent.id)
-    return true
   }
 
   public func setPaneContentLoading(_ paneContentID: PaneContentID, isLoading: Bool) {

@@ -37,6 +37,55 @@ final class TerminalConnectionStatusViewTests: XCTestCase {
     XCTAssertTrue(nextHost.constraints.isEmpty)
   }
 
+  func testClearingStatusReturnsTheKeyboardThePaneHadWhenItWasHidden() {
+    let (window, terminal) = hostedTerminal()
+    XCTAssertTrue(window.makeFirstResponder(terminal))
+
+    terminal.showConnectionStatus(NSView())
+    XCTAssertTrue(window.firstResponder === window)
+    // A second message during the same outage must not forget who had the keyboard.
+    terminal.showConnectionStatus(NSView())
+    terminal.showConnectionStatus(nil)
+
+    XCTAssertTrue(window.firstResponder === terminal)
+  }
+
+  func testClearingStatusLeavesTheKeyboardWithWhateverTookItMeanwhile() {
+    let (window, terminal) = hostedTerminal()
+    let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 100, height: 20))
+    window.contentView?.addSubview(field)
+    XCTAssertTrue(window.makeFirstResponder(terminal))
+
+    terminal.showConnectionStatus(NSView())
+    XCTAssertTrue(window.makeFirstResponder(field))
+    terminal.showConnectionStatus(nil)
+
+    XCTAssertFalse(window.firstResponder === terminal)
+  }
+
+  func testClearingStatusDoesNotTakeAKeyboardThePaneNeverHad() {
+    let (window, terminal) = hostedTerminal()
+    XCTAssertTrue(window.makeFirstResponder(nil))
+
+    terminal.showConnectionStatus(NSView())
+    terminal.showConnectionStatus(nil)
+
+    XCTAssertTrue(window.firstResponder === window)
+  }
+
+  private func hostedTerminal() -> (NSWindow, IbudoGhosttyTerminalView) {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled],
+      backing: .buffered, defer: true)
+    window.isReleasedWhenClosed = false
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      localServerSocketPath: unreachableLocalServerSocketPath)
+    let terminal = IbudoGhosttyTerminalView(
+      frame: NSRect(x: 0, y: 0, width: 400, height: 300), paneContentID: "status", adapter: adapter)
+    window.contentView?.addSubview(terminal)
+    return (window, terminal)
+  }
+
   func testReplacingStatusRemovesOldViewAndKeepsPaneBounds() {
     let adapter = GhosttyTerminalRuntimeAdapter(
       localServerSocketPath: unreachableLocalServerSocketPath)

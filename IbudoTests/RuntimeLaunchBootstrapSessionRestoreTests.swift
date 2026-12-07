@@ -30,10 +30,7 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     let savedRows = try savedRows ?? Self.multiWorkspaceRows()
     try sessionStore.replaceCurrentSession(savedRows, updatedAt: savedRows.updatedAt)
 
-    let plannedRestore = try Self.plannedRestore(
-      restoreOnStartup: restoreOnStartup,
-      rows: try sessionStore.currentSessionRows()
-    )
+    let plannedRestore = try Self.plannedRestore(rows: try sessionStore.currentSessionRows())
     let plan = planOverride ?? plannedRestore
     let adapter = RecordingSessionRestoreTerminalAdapter()
     adapter.failedPaneIDs = failedTerminalPaneIDs
@@ -75,18 +72,12 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     )
   }
 
-  static func plannedRestore(
-    restoreOnStartup: IbudoConfig.RestoreOnStartup,
-    rows: SessionRowSnapshot? = nil
-  ) throws -> SessionRestorePlan {
-    let planner = SessionRestorePlanner(defaultTerminalCWD: "/Users/example")
-    return try planner.plan(
-      from: rows ?? Self.multiWorkspaceRows(),
-      restoreOnStartup: restoreOnStartup
-    )
+  static func plannedRestore(rows: SessionRowSnapshot? = nil) throws -> SessionRestorePlan {
+    try AppSessionRestoreBootstrap.plan(
+      rows: rows ?? Self.multiWorkspaceRows(), defaultTerminalCWD: "/Users/example")
   }
 
-  private static func configuration(
+  static func configuration(
     restoreOnStartup: IbudoConfig.RestoreOnStartup
   ) -> ConfigurationBootstrapResult {
     var config = IbudoConfig.defaults
@@ -306,12 +297,6 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     return rows
   }
 
-}
-
-func projectionDecoder() -> JSONDecoder {
-  let decoder = JSONDecoder()
-  decoder.dateDecodingStrategy = .iso8601
-  return decoder
 }
 
 final class SessionRestoreTraceLineSink: @unchecked Sendable {

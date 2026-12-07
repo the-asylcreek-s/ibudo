@@ -85,10 +85,11 @@ enum RuntimeLaunchComposition {
       if let endpoint = localControlEndpoint as? LocalControlEndpointRuntime {
         endpoint.reads.gitStore = runtime.gitFocusedRepoRuntimeStore
       }
+      let remotePreviewInputs = RuntimeLaunchFileActionInputs(
+        inputs: inputs, foundation: foundation,
+        filesRuntime: filesRuntime, earlyHandlers: actions.earlyHandlers)
       let openRemotePreview = CommandRoutingLaunchBootstrap.makeRemoteFilePreviewCreationHandler(
-        RuntimeLaunchFileActionInputs(
-          inputs: inputs, foundation: foundation,
-          filesRuntime: filesRuntime, earlyHandlers: actions.earlyHandlers))
+        remotePreviewInputs)
       if let service = inputs.persistence.serverSessionPersistence?.service,
         ForwardedToolsRuntime.ordinaryMethods.isSubset(of: service.client.pinnedLocalOwnerMethods)
       {
@@ -99,9 +100,9 @@ enum RuntimeLaunchComposition {
         runtime.ordinaryTerminalTools = tools
       }
       runtime.localControlSocketPath = localControlEndpoint?.socketPath
-      runtime.localToolOpenService = inputs.persistence.serverSessionPersistence?.toolOpenService
-      runtime.openToolLocalPreview = actions.fileActions.previewActions
       runtime.openToolSSHPreview = openRemotePreview
+      runtime.openToolSSHPreviewAsync = CommandRoutingLaunchBootstrap.makeRemoteFilePreviewAsyncHandler(
+        remotePreviewInputs)
       runtime.bindTerminalLinkOpening()
       let openGitFilePreview:
         (GitRepositoryID, PaneContentID, String, ActionContextSnapshot) -> String? = {
@@ -214,7 +215,6 @@ enum RuntimeLaunchComposition {
       terminalRuntimeRegistry: terminal.registryAssembly.registry,
       terminalRuntimeBootstrap: terminal.bootstrap,
       terminalMetadataCoordinator: persistence.terminalMetadataCoordinator,
-      terminalExitRouter: persistence.terminalExitRouter,
       bonsplitWorkspaceTabSurfaceRegistry: foundation.surfaceRegistry,
       filePreviewRuntimeStore: filesRuntime.previewTree.previewStore,
       fileTreeRuntimeStore: filesRuntime.previewTree.treeStore,
@@ -272,16 +272,8 @@ enum RuntimeLaunchComposition {
       tmuxProviderRefreshWait: inputs.tools.tmuxProviderRefreshWait,
       refreshSSHProfileSnapshot: inputs.ssh.refreshProfiles,
       refreshSSHProfilePaneSnapshot: {
-        let profiles = inputs.ssh.profileSnapshot()
-        SSHProfilePaneNames.refresh(
-          in: persistence.activeWorkspaceStore,
-          readProfile: { id in profiles.first { $0.id == id }.map(SSHProfileReadResult.valid) }
-        ) { tabID, pane in
+        SSHProfilePaneNames.refresh(in: persistence.activeWorkspaceStore) { tabID, pane in
           foundation.surfaceRegistry.surface(for: tabID)?.updatePaneContent(pane)
-          if let context = pane.filePreviewContext {
-            filesRuntime.previewTree.previewStore.model(for: pane.id)?.updateContextWithoutReload(
-              context)
-          }
         }
         inputs.ssh.publishPaneProjection(in: persistence.activeWorkspaceStore)
       }
@@ -293,14 +285,13 @@ enum RuntimeLaunchComposition {
     try gitHubWorkflowExecutorReference.requireBound()
     runtime.settingsConfiguration = terminal.configurationOwner
     foundation.runtimeReference.runtime = runtime
-    scheduleInitialRuntimeWork(runtime, persistence: persistence, coordinator: coordinator)
+    scheduleInitialRuntimeWork(runtime, persistence: persistence)
     return runtime
   }
 
   private static func scheduleInitialRuntimeWork(
     _ runtime: IbudoRuntime,
-    persistence: RuntimeLaunchPersistenceAssembly,
-    coordinator: SessionPersistenceCoordinator
+    persistence: RuntimeLaunchPersistenceAssembly
   ) {
     runtime.scheduleInitialSnippetsLoad()
     runtime.refreshSSHProfiles()
@@ -312,11 +303,6 @@ enum RuntimeLaunchComposition {
     }
     runtime.scheduleGitFocusedRepoRuntimeReconcile()
     runtime.scheduleDiffRuntimeReconcile()
-    coordinator.seedServerBaselineIfPreservingStartupRows()
-    AppShellRestorer.finishStartupPreservation(
-      ifRestored: persistence.workspaceLaunchState,
-      coordinator: coordinator
-    )
   }
 }
 

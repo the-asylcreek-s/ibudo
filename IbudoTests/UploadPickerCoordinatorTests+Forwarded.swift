@@ -646,11 +646,12 @@ extension UploadPickerCoordinatorTests {
       panes: [SessionRestoreFixture.panePayload(
         id: pane, tabID: tab, kind: .sshTerminal, terminalContext: nil, sshTerminalContext: context)],
       layouts: [SessionRestoreFixture.layoutPayload(tabID: tab, paneIDs: [pane], slotIDs: ["ssh"])])
-    let ssh = OwnerPaneService(
-      rows: rows, epoch: identity.epoch, readyHelper: true, serverID: id,
+    let ssh = OwnerPaneService(rows: rows, epoch: identity.epoch, readyHelper: true, serverID: id,
       copyBytes: bytes, changeDuringCopy: changeDuringCopy)
     let host = ForwardedPickerService(id: id, rows: rows, host: true, ssh: ssh)
-    return (try await makeFixtureGraph(host), host, ssh)
+    let graph = try await makeFixtureGraph(host)
+    graph.standInSSHServer(ssh)
+    return (graph, host, ssh)
   }
 
   private var hostBytes: Data { Data((0..<40_000).map { UInt8(truncatingIfNeeded: $0) }) }
@@ -700,8 +701,7 @@ extension UploadPickerCoordinatorTests {
   private func makeHost(
     _ id: String, bytes: Data? = nil, holdSecondChunk: Bool = false, supportsHostUpload: Bool = true
   ) async throws -> (ForwardedWorkspaceGraph, ForwardedPickerService) {
-    let rows = SessionRowSnapshot(
-      windows: [], workspaceTabs: [], paneTabs: [], layoutSnapshots: [], updatedAt: Date())
+    let rows = try SessionRestoreFixture.bootstrappedRows()
     let fixture = ForwardedPickerService(
       id: id, rows: rows, host: supportsHostUpload, bytes: bytes,
       holdSecondChunk: holdSecondChunk)
@@ -910,7 +910,8 @@ private actor ForwardedPickerService: ServerServiceTransport {
   private func serverInfo() -> [String: Any] {
     var info = OwnerPaneService.info()
     info["hostname"] = identity.serverID
-    var methods = ServerSessionService.methods.union(UploadPickerServer.browseMethods)
+    var methods = ServerSessionService.methods.union([ServerSessionStream.method])
+      .union(UploadPickerServer.browseMethods)
       .union(HostFileUpload.methods).union(["files.upload.destination"])
     if ssh != nil {
       methods.formUnion(OwnerPaneService.info()["methods"] as? [String] ?? [])

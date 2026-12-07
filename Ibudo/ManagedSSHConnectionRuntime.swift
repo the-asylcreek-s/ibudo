@@ -4,13 +4,23 @@ import IbudoPaneRuntime
 import IbudoServices
 import IbudoTerminalRuntime
 
-/// The owner launches and retires connections. This runtime observes and attaches viewers.
+/// The owner launches and retires connections and writes their state on the pane rows. This
+/// runtime attaches viewers to the connection a row names and starts a reconnect on request.
 @MainActor
 final class ManagedSSHConnectionRuntime {
+  private struct Attempt: Hashable {
+    let connectionID: String
+    let generation: String
+
+    init(_ resource: ServerSSHConnectionResource) {
+      connectionID = resource.connectionID
+      generation = resource.generation
+    }
+  }
+
   private struct Viewer {
     var configuration: EffectiveTerminalConfiguration?
-    var bindingTimeout: Task<Void, Never>?
-    var bindingTimedOut = false
+    var attempt: Attempt?
   }
 
   private let service: ServerSSHService
@@ -19,15 +29,13 @@ final class ManagedSSHConnectionRuntime {
   private let didUpdate: (PaneContentRecord, WorkspaceTabID) -> Void
   private let didPrepare: (PaneContentID) -> Void
   private let didConnect: () -> Void
+  private let sessionCommands: () -> ServerSessionCommands?
   private let supportsClose: Bool
-  private let bindingWait: Duration
   private var viewers: [PaneContentID: Viewer] = [:]
-  private var connections: [PaneContentID: ServerSSHConnectionSnapshot] = [:]
+  private var connections: [Attempt: ServerSSHConnectionSnapshot] = [:]
   private var owner: ServerIdentity?
   private var observation: Task<Void, Never>?
-  private var connecting: Set<PaneContentID> = []
   private var reconnecting: Set<PaneContentID> = []
-  var handleCleanExit: ((PaneContentID, ServerSSHConnectionResource) -> Void)?
 
   init(
     service: ServerSSHService, registry: TerminalRuntimeRegistry,
@@ -35,8 +43,8 @@ final class ManagedSSHConnectionRuntime {
     didUpdate: @escaping (PaneContentRecord, WorkspaceTabID) -> Void,
     didPrepare: @escaping (PaneContentID) -> Void = { _ in },
     didConnect: @escaping () -> Void = {},
-    supportsClose: Bool = true,
-    bindingWait: Duration = .seconds(10)
+    sessionCommands: @escaping () -> ServerSessionCommands? = { nil },
+    supportsClose: Bool = true
   ) {
     self.service = service
     self.registry = registry
@@ -44,8 +52,8 @@ final class ManagedSSHConnectionRuntime {
     self.didUpdate = didUpdate
     self.didPrepare = didPrepare
     self.didConnect = didConnect
+    self.sessionCommands = sessionCommands
     self.supportsClose = supportsClose
-    self.bindingWait = bindingWait
   }
 
   func prepare(
@@ -58,74 +66,39 @@ final class ManagedSSHConnectionRuntime {
     } else {
       viewers[pane.id]?.configuration = configuration
     }
-    if owner != nil {
-      reconcile(pane.id)
-    } else if pane.sshTerminalContext?.serverResource == nil,
-      let workspace = workspaceStore().workspace(containingPaneContentID: pane.id),
-      let tabID = workspace.workspaceTabID,
-      workspace.tabStore.updateManagedSSHBindingState(.awaiting, for: pane.id)
-    {
-      publish(pane.id, tabID: tabID)
-    }
+    if owner != nil { reconcile(pane.id) }
     observe()
   }
 
-  func connect(_ paneID: PaneContentID) async {
-    guard let context = currentPane(paneID)?.sshTerminalContext,
-      case .profile(let profileID, let revision, _) = context.launchIdentity,
-      connecting.insert(paneID).inserted
-    else { return }
-    defer {
-      connecting.remove(paneID)
-      if owner != nil { reconcile(paneID) }
-    }
-    do {
-      _ = try await service.connect(paneID: paneID, profileID: profileID, revision: revision)
-      didConnect()
-    } catch {
-      // A lost reply cannot establish that the owner's connection failed.
-    }
-    observe()
+  /// A viewer's pane rows changed: the row names the attempt to show.
+  func rowsChanged() {
+    // Before the first listing there is nothing to attach to; the listing reconciles every viewer.
+    guard owner != nil else { return }
+    for paneID in Array(viewers.keys) { reconcile(paneID, refreshToolsWhenUnchanged: false) }
   }
 
   /// Whether `reconnect` would run now for a pane this runtime views; only viewers are rebound afterwards.
   func canReconnect(_ paneID: PaneContentID) -> Bool {
-    viewers[paneID] != nil && reconnectTarget(paneID) != nil
-  }
-
-  private func reconnectTarget(_ paneID: PaneContentID) -> (owner: ServerIdentity, profileID: UUID)? {
-    guard let owner, let context = currentPane(paneID)?.sshTerminalContext,
-      connections[paneID].map({ $0.isDown && !$0.exitedCleanly }) ?? bindingIsMissing(for: paneID),
-      case .profile(let profileID, _, _) = context.launchIdentity
-    else { return nil }
-    return (owner, profileID)
+    guard viewers[paneID] != nil, let context = currentPane(paneID)?.sshTerminalContext,
+      case .profile = context.launchIdentity
+    else { return false }
+    return context.canReconnect
   }
 
   func reconnect(_ paneID: PaneContentID) async -> Bool {
-    guard let target = reconnectTarget(paneID), reconnecting.insert(paneID).inserted
+    guard canReconnect(paneID), let commands = sessionCommands(),
+      let context = currentPane(paneID)?.sshTerminalContext,
+      reconnecting.insert(paneID).inserted
     else { return false }
-    let generation = connections[paneID]?.resource.generation
     defer { reconnecting.remove(paneID) }
     do {
-      _ = try await service.reconnect(
-        paneID: paneID, expectedGeneration: generation, profileID: target.profileID,
-        owner: target.owner)
+      try await commands.reconnectSSH(
+        paneID: paneID.rawValue, expectedGeneration: context.serverResource?.generation)
       didConnect()
       return true
     } catch {
       return false
     }
-  }
-
-  private func bindingIsMissing(for paneID: PaneContentID) -> Bool {
-    viewers[paneID]?.bindingTimedOut == true && !connecting.contains(paneID)
-  }
-
-  func isCurrentCleanExit(_ paneID: PaneContentID, resource: ServerSSHConnectionResource) -> Bool {
-    guard let snapshot = connections[paneID], snapshot.exitedCleanly, snapshot.resource == resource,
-      let context = currentPane(paneID)?.sshTerminalContext
-    else { return false }
-    return !context.closePending && context.serverResource == resource
   }
 
   private func observe() {
@@ -154,84 +127,56 @@ final class ManagedSSHConnectionRuntime {
     owner = listing.cursor.identity
     connections = [:]
     for snapshot in listing.value where !snapshot.closed {
-      guard let paneID = snapshot.paneID else { continue }
-      connections[PaneContentID(paneID)] = snapshot
+      connections[Attempt(snapshot.resource)] = snapshot
     }
-    for paneID in Array(viewers.keys) {
-      reconcile(paneID)
-    }
+    for paneID in Array(viewers.keys) { reconcile(paneID, refreshToolsWhenUnchanged: true) }
   }
 
-  private func reconcile(_ paneID: PaneContentID) {
+  private func reconcile(_ paneID: PaneContentID, refreshToolsWhenUnchanged: Bool = true) {
     guard let owner, let viewer = viewers[paneID],
       let pane = currentPane(paneID), let context = pane.sshTerminalContext,
       let workspace = workspaceStore().workspace(containingPaneContentID: paneID),
       let tabID = workspace.workspaceTabID
     else {
-      viewers.removeValue(forKey: paneID)?.bindingTimeout?.cancel()
+      viewers.removeValue(forKey: paneID)
       return
     }
-    if context.closePending {
-      workspace.tabStore.updateSSHClosePending(false, for: paneID)
-    }
-    guard let snapshot = connections[paneID],
-      case .profile(let profileID, _, _) = context.launchIdentity,
-      UUID(uuidString: snapshot.resource.profileID) == profileID
-    else {
-      if context.serverResource != nil || registry.managedSSHResource(for: paneID) != nil {
+    guard let rowResource = context.serverResource else {
+      if registry.managedSSHResource(for: paneID) != nil {
         registry.detachFromLayout(paneID)
-      }
-      if !viewer.bindingTimedOut, viewer.bindingTimeout == nil {
-        viewers[paneID]?.bindingTimeout = Task { [weak self, bindingWait] in
-          do { try await Task.sleep(for: bindingWait) } catch { return }
-          guard let self, viewers[paneID] != nil else { return }
-          viewers[paneID]?.bindingTimedOut = true
-          viewers[paneID]?.bindingTimeout = nil
-          reconcile(paneID)
-        }
-      }
-      if workspace.tabStore.updateManagedSSHBindingState(
-        bindingIsMissing(for: paneID) ? .missing : .awaiting, for: paneID)
-      {
         publish(paneID, tabID: tabID)
       }
+      viewers[paneID]?.attempt = nil
       return
     }
-    viewer.bindingTimeout?.cancel()
-    viewers[paneID]?.bindingTimeout = nil
-    viewers[paneID]?.bindingTimedOut = false
-    workspace.tabStore.updateManagedSSHBindingState(nil, for: paneID)
-    let resource = snapshot.resource
-    let attached = registry.managedSSHResource(for: paneID)
-    if attached != resource {
-      // A down process can have already cleared its capability binding while
-      // leaving the old terminal renderer alive to show the failure.
-      if attached != nil || context.serverResource != resource {
-        registry.detachFromLayout(paneID)
-      }
+    let attempt = Attempt(rowResource)
+    let attached = registry.managedSSHResource(for: paneID).map(Attempt.init)
+    var changed = false
+    // A down process can have already cleared its capability binding while leaving the old
+    // terminal renderer alive to show the failure.
+    if attached.map({ $0 != attempt }) ?? false || viewer.attempt.map({ $0 != attempt }) ?? false {
+      registry.detachFromLayout(paneID)
+      changed = true
+    }
+    viewers[paneID]?.attempt = attempt
+    guard let snapshot = connections[attempt] else {
+      if changed { publish(paneID, tabID: tabID) }
+      return
+    }
+    if registry.managedSSHResource(for: paneID) == nil, snapshot.resource.owner == owner,
+      snapshot.state == .authenticating || snapshot.state == .connected
+    {
       registry.discardDestroyedEntry(paneID)
-      if resource.owner == owner, snapshot.state != .accepted, snapshot.state != .starting,
-        !snapshot.isDown
-      {
-        _ = registry.prepareManagedSSHTerminal(ManagedSSHTerminalPreparationRequest(
-          workspaceTabID: tabID, paneContentID: paneID, paneIndex: pane.displayIndex,
-          launchIdentity: context.launchIdentity, resource: resource,
-          effectiveConfiguration: viewer.configuration))
-        didPrepare(paneID)
-      }
+      _ = registry.prepareManagedSSHTerminal(ManagedSSHTerminalPreparationRequest(
+        workspaceTabID: tabID, paneContentID: paneID, paneIndex: pane.displayIndex,
+        launchIdentity: context.launchIdentity, resource: snapshot.resource,
+        effectiveConfiguration: viewer.configuration))
+      didPrepare(paneID)
+      changed = true
     }
-    workspace.tabStore.updateSSHServerConnection(resource: resource, pending: nil, for: paneID)
     registry.applyManagedSSHConnection(snapshot, for: paneID)
-    workspace.tabStore.updateSSHTerminalProcessState(snapshot.processState, for: paneID)
-    publish(paneID, tabID: tabID)
-    if snapshot.exitedCleanly {
-      // Preparation can run during layout install. Let it finish before drafting an exit.
-      DispatchQueue.main.async { [weak self] in
-        guard let self, isCurrentCleanExit(paneID, resource: resource) else { return }
-        handleCleanExit?(paneID, resource)
-      }
-    }
-    if snapshot.helper?.state == "ready" {
+    if changed { publish(paneID, tabID: tabID) }
+    if snapshot.helper?.state == "ready", refreshToolsWhenUnchanged || changed {
       Task { await registry.refreshManagedSSHTools(for: paneID) }
     }
   }
@@ -248,7 +193,6 @@ final class ManagedSSHConnectionRuntime {
   func cancelPreparations() {
     observation?.cancel()
     observation = nil
-    for viewer in viewers.values { viewer.bindingTimeout?.cancel() }
     viewers.removeAll()
     connections.removeAll()
     owner = nil

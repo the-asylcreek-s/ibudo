@@ -99,13 +99,8 @@ struct SSHActionSwiftPMTests {
     }
   }
 
-  @Test func connectProfileDescriptorRequiresOnlyProfileIDAndStaysOutOfGenericSearch() throws {
-    let registry = try ActionRegistry.builtIns(
-      sshActions: SSHActionHandlers(
-        resolveProfileIdentity: { _ in nil },
-        createPaneIdentity: { _, _ in .succeeded }
-      )
-    )
+  @Test func connectProfileDescriptorTakesAProfileIDAndAnOptionalRevision() throws {
+    let registry = try ActionRegistry.builtIns(sshActions: SSHActionHandlers())
     let descriptor = try #require(registry.descriptor(for: "ssh.connect_profile"))
     let rows = ActionRootSearchSource(registry: registry, shortcutLabels: [:])
       .rows(context: .empty)
@@ -113,289 +108,102 @@ struct SSHActionSwiftPMTests {
     #expect(descriptor.title == "Connect SSH Profile")
     #expect(descriptor.category == .ssh)
     #expect(descriptor.context == .workspaceTab)
-    #expect(Set(descriptor.payloadSchema.fields.keys) == ["profile_id"])
+    #expect(Set(descriptor.payloadSchema.fields.keys) == ["profile_id", "expected_revision"])
     #expect(descriptor.payloadSchema.fields["profile_id"]?.isRequired == true)
+    #expect(descriptor.payloadSchema.fields["expected_revision"]?.isRequired == false)
     #expect(!rows.contains { $0.actionID == "ssh.connect_profile" })
   }
 
-  @Test func connectProfileReResolvesCurrentProfileAndCreatesImmutableIdentity() async throws {
+  @Test @MainActor
+  func connectProfileDispatchesTheIDAndTheRevisionTheUserSaw() async throws {
     let profileID = UUID(uuidString: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")!
-    let current = try Self.profile(id: profileID, revision: 9, address: "edited.example.com")
-    let recorder = SSHActionRecorder()
-    recorder.profileIdentity = try SSHPaneLaunchIdentity(profile: current)
-    let handlers = SSHActionHandlers(
-      resolveProfileIdentity: recorder.resolveProfileIdentity,
-      createPaneIdentity: recorder.createPane
-    )
+    let recorder = SSHConnectRecorder()
+    let dispatcher = ActionDispatcher(
+      registry: try ActionRegistry.builtIns(
+        sshActions: SSHActionHandlers(connectProfileAsync: recorder.connect)))
+    let receipt = ActionDispatchReceipt(actionID: "ssh.connect_profile", details: ["pane_id": .string("p1")])
+    recorder.result = .succeeded(receipt)
 
-    let request = ActionRequest(
-      id: "ssh.connect_profile",
-      payload: ["profile_id": .string(profileID.uuidString)]
-    )
-    let preparation = try await handlers.prepareConnectProfile(request)
-    let result = handlers.connectPreparedProfile(
-      preparation,
-      request,
-      ActionContextSnapshot()
-    )
+    for revision in [nil, "7"] as [String?] {
+      var payload: [String: ActionPayload] = ["profile_id": .string(profileID.uuidString)]
+      if let revision { payload["expected_revision"] = .string(revision) }
+      let result = try await dispatcher.dispatchAsync(
+        ActionRequest(id: "ssh.connect_profile", payload: payload), context: ActionContextSnapshot())
+      #expect(result == .succeeded(receipt))
+    }
 
-    #expect(result == .succeeded(ActionDispatchReceipt(actionID: "ssh.connect_profile")))
-    #expect(recorder.resolvedIDs == [profileID])
-    #expect(recorder.createdIdentities == [try SSHPaneLaunchIdentity(profile: current)])
+    #expect(recorder.calls == [Call(profileID: profileID, revision: nil), Call(profileID: profileID, revision: 7)])
   }
 
   @Test @MainActor
-  func connectProfileExecutesThroughRegisteredAsyncDispatcher() async throws {
-    let profileID = UUID(uuidString: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")!
-    let current = try Self.profile(id: profileID, revision: 9, address: "edited.example.com")
-    let recorder = SSHActionRecorder()
-    recorder.profileIdentity = try SSHPaneLaunchIdentity(profile: current)
-    let handlers = SSHActionHandlers(
-      resolveProfileIdentity: recorder.resolveProfileIdentity,
-      createPaneIdentity: recorder.createPane
-    )
-    let dispatcher = ActionDispatcher(
-      registry: try ActionRegistry.builtIns(sshActions: handlers)
-    )
-    let request = ActionRequest(
-      id: "ssh.connect_profile",
-      payload: ["profile_id": .string(profileID.uuidString)]
-    )
-
-    let result = try await dispatcher.dispatchAsync(
-      request,
-      context: ActionContextSnapshot()
-    )
-
-    #expect(result == .succeeded(ActionDispatchReceipt(actionID: "ssh.connect_profile")))
-    #expect(recorder.resolvedIDs == [profileID])
-    #expect(recorder.createdIdentities == [try SSHPaneLaunchIdentity(profile: current)])
-  }
-
-  @Test func connectProfileRejectsUnavailableMalformedAndFailedLookupsWithoutPane() async throws {
-    let profileID = UUID(uuidString: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")!
-    var created = false
-    let unavailableHandlers = SSHActionHandlers(
-      resolveProfileIdentity: { _ in nil },
-      createPaneIdentity: { _, _ in
-        created = true
-        return .succeeded
-      }
-    )
-    let request = ActionRequest(
-      id: "ssh.connect_profile",
-      payload: ["profile_id": .string(profileID.uuidString)]
-    )
-    let unavailablePreparation = try await unavailableHandlers.prepareConnectProfile(request)
-    guard
-      case .unavailable(let unavailable) = unavailableHandlers.connectPreparedProfile(
-        unavailablePreparation,
-        request,
-        ActionContextSnapshot()
-      )
-    else {
-      Issue.record("Expected unavailable profile")
-      return
-    }
-    #expect(unavailable.diagnosticCode == "ssh_profile_unavailable")
-    #expect(!created)
-
-    let failedHandlers = SSHActionHandlers(
-      resolveProfileIdentity: { _ in throw CancellationError() }
-
-    )
-    let failedPreparation = try await failedHandlers.prepareConnectProfile(request)
-    guard
-      case .failed(let lookupFailure) = failedHandlers.connectPreparedProfile(
-        failedPreparation,
-        request,
-        ActionContextSnapshot()
-      )
-    else {
-      Issue.record("Expected lookup failure")
-      return
-    }
-    #expect(lookupFailure.diagnostic.diagnosticCode == "ssh_profile_lookup_failed")
-
-    let handlers = SSHActionHandlers(
-      resolveProfileIdentity: {
-        _ in
-        Issue.record("Malformed payload must not resolve")
-        return nil
-      },
-      createPaneIdentity: { _, _ in
-        Issue.record("Malformed payload must not create")
-        return .succeeded
-      }
-    )
-    let invalidPayloads: [[String: ActionPayload]] = [
-      [:],
-      ["profile_id": .string("not-a-uuid")],
+  func connectProfileRefusesMalformedPayloadsBeforeAskingTheServer() async throws {
+    let recorder = SSHConnectRecorder()
+    let handlers = SSHActionHandlers(connectProfileAsync: recorder.connect)
+    let id = UUID().uuidString
+    let payloads: [([String: ActionPayload], String)] = [
+      ([:], "ssh_invalid_profile_id"),
+      (["profile_id": .string("not-a-uuid")], "ssh_invalid_profile_id"),
+      (["profile_id": .string(id), "expected_revision": .string("0")], "ssh_invalid_revision"),
+      (["profile_id": .string(id), "expected_revision": .string("-1")], "ssh_invalid_revision"),
+      (["profile_id": .string(id), "expected_revision": .string("07")], "ssh_invalid_revision"),
+      (["profile_id": .string(id), "expected_revision": .number(7)], "ssh_invalid_revision"),
     ]
-    for payload in invalidPayloads {
-      guard
-        case .failed(let failure) = handlers.connectProfile(
-          ActionRequest(id: "ssh.connect_profile", payload: payload),
-          ActionContextSnapshot()
-        )
-      else {
-        Issue.record("Expected payload failure")
+    for (payload, code) in payloads {
+      let result = try await handlers.connectProfileAsync(
+        ActionRequest(id: "ssh.connect_profile", payload: payload), ActionContextSnapshot(),
+        .none, { _ in .succeeded(ActionDispatchReceipt(actionID: "unused")) })
+      guard case .failed(let failure) = result else {
+        Issue.record("Expected a failure for \(payload)")
         continue
       }
-      #expect(failure.diagnostic.diagnosticCode == "ssh_invalid_profile_id")
+      #expect(failure.diagnostic.diagnosticCode == code)
     }
+    #expect(recorder.calls.isEmpty)
   }
 
-  @Test func overlappingSameProfilePreparationsStayCoupledToTheirInvocation() async throws {
-    let profileID = UUID(uuidString: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")!
-    let revisionA = try Self.profile(id: profileID, revision: 1, address: "a.example.com")
-    let revisionB = try Self.profile(id: profileID, revision: 2, address: "b.example.com")
-    let resolver = ControlledSSHIdentityResolver(
-      identities: [
-        try SSHPaneLaunchIdentity(profile: revisionA),
-        try SSHPaneLaunchIdentity(profile: revisionB),
-      ]
-    )
-    let recorder = SSHActionRecorder()
-    let handlers = SSHActionHandlers(
-      resolveProfileIdentity: resolver.resolve,
-      createPaneIdentity: recorder.createPane
-    )
+  @Test func connectProfileSyncHandlerStaysUnavailable() throws {
+    let handlers = SSHActionHandlers()
     let request = ActionRequest(
-      id: "ssh.connect_profile",
-      payload: ["profile_id": .string(profileID.uuidString)]
-    )
-
-    let preparationA = Task { try await handlers.prepareConnectProfile(request) }
-    await resolver.waitForCallCount(1)
-    let preparationB = Task { try await handlers.prepareConnectProfile(request) }
-    await resolver.waitForCallCount(2)
-
-    resolver.releaseCall(at: 1)
-    let preparedB = try await preparationB.value
-    let resultB = handlers.connectPreparedProfile(
-      preparedB,
-      request,
-      ActionContextSnapshot()
-    )
-
-    resolver.releaseCall(at: 0)
-    let preparedA = try await preparationA.value
-    let resultA = handlers.connectPreparedProfile(
-      preparedA,
-      request,
-      ActionContextSnapshot()
-    )
-    let repeatedResult = handlers.connectPreparedProfile(
-      preparedA,
-      request,
-      ActionContextSnapshot()
-    )
-
-    #expect(resultA == .succeeded(ActionDispatchReceipt(actionID: "ssh.connect_profile")))
-    #expect(resultB == .succeeded(ActionDispatchReceipt(actionID: "ssh.connect_profile")))
-    #expect(
-      recorder.createdIdentities == [
-        try SSHPaneLaunchIdentity(profile: revisionB),
-        try SSHPaneLaunchIdentity(profile: revisionA),
-      ])
-    guard case .unavailable(let unavailable) = repeatedResult else {
-      Issue.record("Expected consumed preparation to be unavailable")
+      id: "ssh.connect_profile", payload: ["profile_id": .string(UUID().uuidString)])
+    guard case .unavailable(let unavailable) = handlers.connectProfile(request, ActionContextSnapshot())
+    else {
+      Issue.record("Expected unavailable")
       return
     }
     #expect(unavailable.diagnosticCode == "ssh_profile_unavailable")
   }
-
 }
 
-extension SSHActionSwiftPMTests {
-  fileprivate static func profile(id: UUID, revision: UInt64, address: String) throws -> SSHProfile
+private struct Call: Equatable {
+  let profileID: UUID
+  let revision: UInt64?
+}
+
+private final class SSHConnectRecorder: @unchecked Sendable {
+  private let lock = NSLock()
+  private var stored: [Call] = []
+  private var storedResult: ActionDispatchResult = .succeeded(ActionDispatchReceipt(actionID: "ssh.connect_profile"))
+
+  var calls: [Call] { lock.withLock { stored } }
+  var result: ActionDispatchResult {
+    get { lock.withLock { storedResult } }
+    set { lock.withLock { storedResult = newValue } }
+  }
+
+  func connect(_ profileID: UUID, _ revision: UInt64?, _ context: ActionContextSnapshot) async
+    -> ActionDispatchResult
   {
-    try SSHProfile(
-      id: id,
-      profileRevision: revision,
-      displayName: "Production",
-      address: address,
-      username: "deploy",
-      createdAt: Date(timeIntervalSince1970: 1),
-      updatedAt: Date(timeIntervalSince1970: 2)
-    )
+    lock.withLock { stored.append(Call(profileID: profileID, revision: revision)) }
+    return result
   }
 }
 
 private final class SSHActionRecorder: @unchecked Sendable {
-  private let lock = NSLock()
   private(set) var importContexts: [ActionContextSnapshot] = []
-  private var storedResolvedIDs: [UUID] = []
-  private var storedProfileIdentity: SSHPaneLaunchIdentity?
-  private(set) var createdIdentities: [SSHPaneLaunchIdentity] = []
-
-  var resolvedIDs: [UUID] { lock.withLock { storedResolvedIDs } }
-  var profileIdentity: SSHPaneLaunchIdentity? {
-    get { lock.withLock { storedProfileIdentity } }
-    set { lock.withLock { storedProfileIdentity = newValue } }
-  }
-
-  func createPane(
-    _ identity: SSHPaneLaunchIdentity,
-    _ context: ActionContextSnapshot
-  ) -> SSHPaneCreationResult {
-    createdIdentities.append(identity)
-    return .succeeded
-  }
-
-  func resolveProfileIdentity(_ id: UUID) -> SSHPaneLaunchIdentity? {
-    lock.withLock {
-      storedResolvedIDs.append(id)
-      return storedProfileIdentity
-    }
-  }
 
   func importOpenSSHConfig(_ context: ActionContextSnapshot) -> ActionDispatchResult {
     importContexts.append(context)
     return .succeeded(ActionDispatchReceipt(actionID: "ssh.import_openssh_config"))
-  }
-}
-
-private final class ControlledSSHIdentityResolver: @unchecked Sendable {
-  private let condition = NSCondition()
-  private let identities: [SSHPaneLaunchIdentity]
-  private var releasedCalls: Set<Int> = []
-  private var calls = 0
-
-  init(identities: [SSHPaneLaunchIdentity]) {
-    self.identities = identities
-  }
-
-  func resolve(_ profileID: UUID) throws -> SSHPaneLaunchIdentity? {
-    condition.lock()
-    let index = calls
-    calls += 1
-    condition.broadcast()
-    while !releasedCalls.contains(index) {
-      condition.wait()
-    }
-    condition.unlock()
-    return identities[index]
-  }
-
-  func waitForCallCount(_ expectedCount: Int) async {
-    while !hasReachedCallCount(expectedCount) {
-      await Task.yield()
-    }
-  }
-
-  private func hasReachedCallCount(_ expectedCount: Int) -> Bool {
-    condition.lock()
-    defer { condition.unlock() }
-    return calls >= expectedCount
-  }
-
-  func releaseCall(at index: Int) {
-    condition.lock()
-    releasedCalls.insert(index)
-    condition.broadcast()
-    condition.unlock()
   }
 }
 

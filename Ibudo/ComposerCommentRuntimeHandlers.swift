@@ -23,6 +23,10 @@ extension ComposerCommentActionHandlers {
             tabID: tabID, commentID: commentID, runtime: runtimeReference.runtime, projection: nil)
         }
       },
+      openSourceAsync: { tabID, commentID in
+        await openWorkspaceTabComposerSourceCommentAsync(
+          tabID: tabID, commentID: commentID, runtime: runtimeReference.runtime, projection: nil)
+      },
       deleteComment: { tabID, commentID in
         onMain(fallback: .unavailable(missingComment)) {
           runtimeReference.runtime?.removeComposerComments(tabID: tabID, commentID: commentID)
@@ -49,6 +53,10 @@ extension ComposerCommentActionHandlers {
         onMain(fallback: .unavailable(missingSource)) {
           graph?.openComposerSourceComment(commentID, tabID: tabID) ?? .unavailable(missingSource)
         }
+      },
+      openSourceAsync: { [weak graph] tabID, commentID in
+        await graph?.openComposerSourceCommentAsync(commentID, tabID: tabID)
+          ?? .unavailable(missingSource)
       },
       deleteComment: { [weak graph] tabID, commentID in
         onMain(fallback: .unavailable(missingComment)) {

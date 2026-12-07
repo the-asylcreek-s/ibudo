@@ -27,42 +27,9 @@ public protocol WorkspaceLifecycleRecording: AnyObject {
     index: Int,
     selectedTabID: WorkspaceTabID?
   )
-  func recordWorkspaceDeleteRequest(
-    workspaceID: WorkspaceID,
-    workspaceName: String,
-    index: Int,
-    selectedTabID: WorkspaceTabID?
-  )
-  func recordWorkspaceDeleteBlocked(
-    workspaceID: WorkspaceID,
-    workspaceName: String?,
-    index: Int?,
-    selectedTabID: WorkspaceTabID?,
-    diagnosticCode: String
-  )
-  func recordWorkspaceDelete(
-    workspaceID: WorkspaceID,
-    workspaceName: String,
-    index: Int,
-    selectedTabID: WorkspaceTabID?
-  )
 }
 
 public protocol PaneLayoutLifecycleRecording: AnyObject {
-  func recordSplitRight(
-    tabID: WorkspaceTabID,
-    sourceSlotID: PaneSlotID?,
-    createdSlotID: PaneSlotID,
-    createdPaneContentID: PaneContentID,
-    splitID: String?
-  )
-  func recordSplitDown(
-    tabID: WorkspaceTabID,
-    sourceSlotID: PaneSlotID?,
-    createdSlotID: PaneSlotID,
-    createdPaneContentID: PaneContentID,
-    splitID: String?
-  )
   func recordReconcile(
     tabID: WorkspaceTabID,
     selectedSlotID: PaneSlotID?,

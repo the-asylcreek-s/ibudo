@@ -31,24 +31,6 @@ actor FilesOwnerFixture: ServerServiceTransport {
   private(set) var watchedFiles: [String] = []
   private var failFirstSearch: Bool
   private var toolSnapshots: [String: RemoteToolSnapshotEvent] = [:]
-  private var pendingToolOpen: [String: String]?
-  private var toolOpenDeadline: Date?
-  private var toolOpenSSH: (ServerSSHConnectionResource, String)?
-  private(set) var toolOpenReply: [String: String]?
-
-  func publishToolOpen(
-    tabID: String, paneID: String, path: String, root: String,
-    deadline: Date = Date().addingTimeInterval(4),
-    ssh: (ServerSSHConnectionResource, String)? = nil
-  ) {
-    toolOpenDeadline = deadline
-    toolOpenSSH = ssh
-    pendingToolOpen = [
-      "id": "request", "workspaceTabID": tabID, "paneContentID": paneID,
-      "path": path, "rootPath": root,
-    ]
-  }
-
   private var toolReadsDisconnected = false
   private(set) var failedToolReads = 0
 
@@ -165,9 +147,6 @@ actor FilesOwnerFixture: ServerServiceTransport {
     let call = try XCTUnwrap(envelope["service"] as? [String: Any])
     let method = try XCTUnwrap(call["method"] as? String)
     requests.append(method)
-    if method.hasPrefix("tools.open.") {
-      return try await exchangeToolOpen(method, call: call)
-    }
     if let sshGit, method == "server.info" || method.hasPrefix("ssh.git.") {
       return try await sshGit.exchange(request, timeout: timeout)
     }
@@ -362,44 +341,6 @@ actor FilesOwnerFixture: ServerServiceTransport {
       "type": "service", "service": [
         "id": try XCTUnwrap(call["id"] as? String), "version": 1, "revision": revision,
         "result": result, "identity": owner,
-      ],
-    ])
-  }
-
-  private func exchangeToolOpen(_ method: String, call: [String: Any]) async throws -> Data {
-    let payload = try XCTUnwrap(call["payload"] as? [String: Any])
-    XCTAssertEqual(
-      call["identity"] as? [String: String],
-      ["serverID": identity.serverID, "epoch": identity.epoch])
-    let result: [String: Any]
-    if method == "tools.open.claim" {
-      if let request = pendingToolOpen, let deadline = toolOpenDeadline {
-        XCTAssertEqual(
-          payload["workspaceTabIDs"] as? [String], request["workspaceTabID"].map { [$0] })
-        pendingToolOpen = nil
-        var payload: [String: Any] = request
-        if let (resource, sessionID) = toolOpenSSH {
-          payload["sshResource"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(resource))
-          payload["sshSessionID"] = sessionID
-        }
-        result = [
-          "request": payload, "claimToken": "claim",
-          "expiresInMs": Int64(deadline.timeIntervalSinceNow * 1_000),
-        ]
-      } else {
-        try await Task.sleep(for: .seconds(20))
-        result = [:]
-      }
-    } else {
-      toolOpenReply = try XCTUnwrap(payload as? [String: String])
-      result = [:]
-    }
-    return try JSONSerialization.data(withJSONObject: [
-      "type": "service",
-      "service": [
-        "id": try XCTUnwrap(call["id"] as? String), "version": 1, "revision": 1,
-        "result": result,
-        "identity": ["serverID": identity.serverID, "epoch": identity.epoch],
       ],
     ])
   }

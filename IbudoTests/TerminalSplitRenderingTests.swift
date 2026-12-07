@@ -11,7 +11,7 @@ import XCTest
 
 @MainActor
 final class TerminalSplitRenderingTests: XCTestCase {
-  func testSurvivingTerminalsStayAttachedAfterDropAndClose() throws {
+  func testSurvivingTerminalsStayAttachedAfterRemoval() throws {
     _ = NSApplication.shared
     let store = WorkspaceStore(defaultTerminalCWD: "/").selectedTabStore
     let adapter = InMemorySplitTerminalAdapter()
@@ -19,15 +19,17 @@ final class TerminalSplitRenderingTests: XCTestCase {
     let bootstrap = TerminalRuntimeBootstrap(registry: registry, defaultTerminalCWD: "/")
     bootstrap.prepareExistingTerminals(in: store)
     let projection = WorkspaceTabActionContextProjection(
-      workspaceTabStore: store, paneContentRenderer: bootstrap.paneContentRenderer(),
-      terminalRuntimeBootstrap: bootstrap)
+      workspaceTabStore: store, paneContentRenderer: bootstrap.paneContentRenderer())
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
     let top = try XCTUnwrap(store.selectedTab?.paneContents.first?.id)
-    let topSlot = try XCTUnwrap(store.selectedTab?.layoutState.slotRecords.first?.id)
-    XCTAssertEqual(surface.performSplitDown(targetPaneContentID: top), .succeeded)
-    let bottomLeft = try XCTUnwrap(store.selectedTab?.paneContents.last?.id)
-    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: bottomLeft), .succeeded)
-    let bottomRight = try XCTUnwrap(store.selectedTab?.paneContents.last?.id)
+    // One pane per install, as the server's batches arrive.
+    let prepare: @MainActor (PaneContentRecord, WorkspaceTabID) -> Void = {
+      bootstrap.prepare($0, in: $1)
+    }
+    let bottomLeft = try XCTUnwrap(
+      store.splitTestPane(from: top, axis: .vertical, surface: surface, prepare: prepare))
+    let bottomRight = try XCTUnwrap(
+      store.splitTestPane(from: bottomLeft, axis: .horizontal, surface: surface, prepare: prepare))
 
     let bounds = NSRect(x: 0, y: 0, width: 960, height: 680)
     let window = NSWindow(contentRect: bounds, styleMask: [.titled], backing: .buffered, defer: false)
@@ -48,15 +50,11 @@ final class TerminalSplitRenderingTests: XCTestCase {
     let leftSurface = try XCTUnwrap(leftView.surface)
     try assertRendered([topView, leftView, rightView], in: host, phase: "initial")
 
-    XCTAssertEqual(
-      surface.performSplitWithPane(paneContentID: bottomLeft, targetSlotID: topSlot, edge: .right),
-      .succeeded)
-    RunLoop.current.run(until: Date().addingTimeInterval(0.4))
-    try assertRendered([topView, leftView, rightView], in: host, phase: "drop")
-    XCTAssertIdentical(topView.surface, topSurface)
-    XCTAssertIdentical(leftView.surface, leftSurface)
-
-    XCTAssertEqual(surface.performClose(paneContentID: bottomRight), .succeeded)
+    // The server's rows remove the pane from the store; the surface follows the store.
+    guard case .closed = store.closePaneContent(bottomRight, in: store.selectedTabID) else {
+      return XCTFail("Could not remove the pane")
+    }
+    surface.installRestoredTab(try XCTUnwrap(store.selectedTab))
     RunLoop.current.run(until: Date().addingTimeInterval(0.4))
     try assertRendered([topView, leftView], in: host, phase: "close")
     XCTAssertNil(rightView.window)

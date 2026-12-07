@@ -2,23 +2,13 @@ import Foundation
 import IbudoCore
 import Testing
 
-@_spi(WorkspaceLifecycle) @testable import IbudoPaneRuntime
-
-@MainActor
-func tryPlanned(_ result: WorkspaceStoreDeleteResult) -> WorkspaceDeletionPlan {
-  guard case .planned(let plan) = result else {
-    Issue.record("Expected deletion plan, got \(result)")
-    return WorkspaceDeletionPlan(workspaceID: "missing", workspaceTabIDs: [], paneContentIDs: [])
-  }
-  return plan
-}
+@testable import IbudoPaneRuntime
 
 struct CapturedWorkspaceLifecycleEvent: Equatable {
   var name: String
   var workspaceID: WorkspaceID
   var index: Int?
   var selectedTabID: WorkspaceTabID?
-  var diagnosticCode: String?
 }
 
 final class CapturingWorkspaceLifecycleRecorder: WorkspaceLifecycleRecording {
@@ -51,54 +41,18 @@ final class CapturingWorkspaceLifecycleRecorder: WorkspaceLifecycleRecording {
     record("rename", workspaceID: workspaceID, index: index, selectedTabID: selectedTabID)
   }
 
-  func recordWorkspaceDeleteRequest(
-    workspaceID: WorkspaceID,
-    workspaceName: String,
-    index: Int,
-    selectedTabID: WorkspaceTabID?
-  ) {
-    record("delete_request", workspaceID: workspaceID, index: index, selectedTabID: selectedTabID)
-  }
-
-  func recordWorkspaceDeleteBlocked(
-    workspaceID: WorkspaceID,
-    workspaceName: String?,
-    index: Int?,
-    selectedTabID: WorkspaceTabID?,
-    diagnosticCode: String
-  ) {
-    record(
-      "delete_blocked",
-      workspaceID: workspaceID,
-      index: index,
-      selectedTabID: selectedTabID,
-      diagnosticCode: diagnosticCode
-    )
-  }
-
-  func recordWorkspaceDelete(
-    workspaceID: WorkspaceID,
-    workspaceName: String,
-    index: Int,
-    selectedTabID: WorkspaceTabID?
-  ) {
-    record("delete", workspaceID: workspaceID, index: index, selectedTabID: selectedTabID)
-  }
-
   private func record(
     _ name: String,
     workspaceID: WorkspaceID,
     index: Int?,
-    selectedTabID: WorkspaceTabID?,
-    diagnosticCode: String? = nil
+    selectedTabID: WorkspaceTabID?
   ) {
     events.append(
       CapturedWorkspaceLifecycleEvent(
         name: name,
         workspaceID: workspaceID,
         index: index,
-        selectedTabID: selectedTabID,
-        diagnosticCode: diagnosticCode
+        selectedTabID: selectedTabID
       )
     )
   }

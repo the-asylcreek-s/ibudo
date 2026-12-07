@@ -29,8 +29,9 @@ type sshProfileMutation struct {
 	Favorite         bool             `json:"isFavorite"`
 }
 type sshProfileMutationResult struct {
-	Outcome string      `json:"outcome"`
-	Profile *sshProfile `json:"profile,omitempty"`
+	Outcome     string      `json:"outcome"`
+	Profile     *sshProfile `json:"profile,omitempty"`
+	nameChanged bool
 }
 
 func sshNewUUID() (string, error) {
@@ -169,5 +170,6 @@ func mutateSSHProfile(ctx context.Context, db *sql.DB, method string, request ss
 	if err = tx.Commit(); err != nil {
 		return result("unavailable"), err
 	}
-	return sshProfileMutationResult{Outcome: "succeeded", Profile: &updated}, nil
+	return sshProfileMutationResult{Outcome: "succeeded", Profile: &updated,
+		nameChanged: method == "update" && previous.DisplayName != updated.DisplayName}, nil
 }

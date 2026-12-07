@@ -11,10 +11,10 @@ import XCTest
 
 @MainActor
 final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
-  func testBrowserOpenURLCreatesFocusedBrowserPane() throws {
+  func testBrowserOpenURLCreatesFocusedBrowserPane() async throws {
     let runtime = try Self.runtime()
 
-    let result = runtime.actionDispatcher.dispatch(
+    let result = try await runtime.dispatchBrowserOpen(
       ActionRequest(id: "browser.open_url", payload: ["url": .string("example.com")]),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
@@ -26,10 +26,10 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, browserPane.id)
   }
 
-  func testBrowserOpenURLWithoutURLCreatesFocusedEmptyPaneWithoutRuntimeHandle() throws {
+  func testBrowserOpenURLWithoutURLCreatesFocusedEmptyPaneWithoutRuntimeHandle() async throws {
     let runtime = try Self.runtime()
 
-    let result = runtime.actionDispatcher.dispatch(
+    let result = try await runtime.dispatchBrowserOpen(
       ActionRequest(id: "browser.open_url"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
@@ -54,10 +54,10 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
     XCTAssertFalse(runtime.browserRuntimeStore.activePaneContentIDs.contains(browserPane.id))
   }
 
-  func testBrowserOpenURLRejectsBlankExplicitURLWithoutCreatingEmptyPane() throws {
+  func testBrowserOpenURLRejectsBlankExplicitURLWithoutCreatingEmptyPane() async throws {
     let runtime = try Self.runtime()
 
-    let result = runtime.actionDispatcher.dispatch(
+    let result = try await runtime.dispatchBrowserOpen(
       ActionRequest(id: "browser.open_url", payload: ["url": .string(" ")]),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
@@ -66,9 +66,9 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
     XCTAssertTrue(runtime.browserPanes().isEmpty)
   }
 
-  func testBrowserOpenURLTargetsExistingBrowserPaneWithoutCreatingDuplicate() throws {
+  func testBrowserOpenURLTargetsExistingBrowserPaneWithoutCreatingDuplicate() async throws {
     let runtime = try Self.runtime()
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchBrowserOpen(
       ActionRequest(id: "browser.open_url", payload: ["url": .string("example.com")]),
       context: runtime.currentActionContext()
     )
@@ -94,10 +94,10 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
     )
   }
 
-  func testPaneFocusRestoresBrowserWebViewFirstResponder() throws {
+  func testPaneFocusRestoresBrowserWebViewFirstResponder() async throws {
     let factory = TestBrowserWebViewFactory()
     let runtime = try Self.runtime(browserWebViewFactory: factory)
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchBrowserOpen(
       ActionRequest(id: "browser.open_url", payload: ["url": .string("example.com")]),
       context: runtime.currentActionContext()
     )
@@ -134,10 +134,10 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
     XCTAssertTrue(window.firstResponder === webView.hostView)
   }
 
-  func testPaneFocusDefersBrowserWebViewFocusUntilHostAttaches() throws {
+  func testPaneFocusDefersBrowserWebViewFocusUntilHostAttaches() async throws {
     let factory = TestBrowserWebViewFactory()
     let runtime = try Self.runtime(browserWebViewFactory: factory)
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchBrowserOpen(
       ActionRequest(id: "browser.open_url", payload: ["url": .string("example.com")]),
       context: runtime.currentActionContext()
     )
@@ -187,14 +187,14 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
     XCTAssertEqual(webView.focusRequestCount, 1)
   }
 
-  func testPaneFocusFocusesAttachedBrowserWebViewImmediately() throws {
+  func testPaneFocusFocusesAttachedBrowserWebViewImmediately() async throws {
     let factory = TestBrowserWebViewFactory()
     let scheduler = ManualBrowserFocusRetryScheduler()
     let runtime = try Self.runtime(
       browserWebViewFactory: factory,
       browserFocusRetryScheduler: scheduler
     )
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchBrowserOpen(
       ActionRequest(id: "browser.open_url", payload: ["url": .string("example.com")]),
       context: runtime.currentActionContext()
     )
@@ -239,13 +239,13 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
     XCTAssertFalse(runtime.hasPendingBrowserWebViewFocus(for: browserPane.id))
   }
 
-  func testPaneFocusDoesNotStealFocusFromBrowserOwnedTextInput() throws {
+  func testPaneFocusDoesNotStealFocusFromBrowserOwnedTextInput() async throws {
     let factory = TestBrowserWebViewFactory()
     let runtime = try Self.runtime(
       browserWebViewFactory: factory,
       browserRuntimeFocusSuppressionOverride: { true }
     )
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchBrowserOpen(
       ActionRequest(id: "browser.open_url", payload: ["url": .string("example.com")]),
       context: runtime.currentActionContext()
     )
@@ -327,12 +327,12 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
     XCTAssertFalse(isBrowserAddressTextInput(editor, paneID: "browser-a"))
   }
 
-  func testDeferredBrowserFocusPreservesTheAddressEditorInANonKeyWindow() throws {
+  func testDeferredBrowserFocusPreservesTheAddressEditorInANonKeyWindow() async throws {
     let scheduler = ManualBrowserFocusRetryScheduler()
     let factory = TestBrowserWebViewFactory()
     let runtime = try Self.runtime(
       browserWebViewFactory: factory, browserFocusRetryScheduler: scheduler)
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchBrowserOpen(
       ActionRequest(id: "browser.open_url"), context: runtime.currentActionContext())
     let pane = try XCTUnwrap(runtime.browserPanes().first)
     _ = runtime.actionDispatcher.dispatch(
@@ -360,11 +360,11 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
     XCTAssertTrue(window.firstResponder === editor)
   }
 
-  func testBrowserOpenURLSearchesOrdinaryTextAndRejectsNonBrowserTarget() throws {
+  func testBrowserOpenURLSearchesOrdinaryTextAndRejectsNonBrowserTarget() async throws {
     let runtime = try Self.runtime()
     let terminalPane = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.paneContents.first)
 
-    let searchResult = runtime.actionDispatcher.dispatch(
+    let searchResult = try await runtime.dispatchBrowserOpen(
       ActionRequest(id: "browser.open_url", payload: ["url": .string("search terms")]),
       context: runtime.currentActionContext()
     )
@@ -391,10 +391,10 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
     XCTAssertEqual(runtime.browserPanes().count, 1)
   }
 
-  func testBrowserOpenURLUsesConfiguredGoogleSearchEngine() throws {
+  func testBrowserOpenURLUsesConfiguredGoogleSearchEngine() async throws {
     let runtime = try Self.runtime(configuration: Self.configuration(searchEngine: .google))
 
-    let result = runtime.actionDispatcher.dispatch(
+    let result = try await runtime.dispatchBrowserOpen(
       ActionRequest(id: "browser.open_url", payload: ["url": .string("search terms")]),
       context: runtime.currentActionContext()
     )
@@ -406,10 +406,10 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
     )
   }
 
-  func testClosingBrowserPaneReleasesPreparedRuntimeHandle() throws {
+  func testClosingBrowserPaneReleasesPreparedRuntimeHandle() async throws {
     let runtime = try Self.runtime()
-    _ = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "browser.open_url", payload: ["url": .string("about:blank")]),
+    _ = try await runtime.dispatchBrowserOpen(
+      ActionRequest(id: "browser.open_url", payload: ["url": .string("example.com")]),
       context: runtime.currentActionContext()
     )
     let browserPane = try XCTUnwrap(runtime.browserPanes().first)
@@ -559,8 +559,7 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
   ) throws -> IbudoRuntime {
     let rows = try restoredBrowserRows(currentURL: currentURL, selectedBrowser: selectedBrowser)
     let plan = try SessionRestorePlanner(defaultTerminalCWD: "/Users/example").plan(
-      from: rows,
-      restoreOnStartup: .lastSession
+      from: rows
     )
     return try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
@@ -621,9 +620,7 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
       sanitizedEnvironmentOverrides: [:],
       browserContext: SessionBrowserPaneContextPayloadV1(
         currentURL: try XCTUnwrap(URL(string: currentURL)),
-        profileID: BrowserProfileID.default.rawValue,
-        title: "Example Docs",
-        lastCommittedURL: try XCTUnwrap(URL(string: "https://example.com/home"))
+        profileID: BrowserProfileID.default.rawValue
       ),
       filePreviewContext: nil,
       diffContext: nil,

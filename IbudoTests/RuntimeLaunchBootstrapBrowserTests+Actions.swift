@@ -437,7 +437,7 @@ extension RuntimeLaunchBootstrapBrowserTests {
       searchEngine: .default,
       focusPane: { _, _, _ in },
       scheduleReconcile: {},
-      scheduleSessionPersistence: { _ in })
+      paneOpener: { nil })
     _ = openURLActions.openURL(
       BrowserOpenURLActionRequest(
         actionID: "browser.open_url",
@@ -698,35 +698,21 @@ extension RuntimeLaunchBootstrapBrowserTests {
     guard case .created(let destinationTabID) = runtime.workspaceTabStore.createTab() else {
       return XCTFail("Expected destination workspace tab")
     }
-    let destinationTab = try XCTUnwrap(
-      runtime.workspaceTabStore.tabs.first(where: { $0.id == destinationTabID })
-    )
-    let destinationTerminal = try XCTUnwrap(destinationTab.paneContents.first)
-    var destinationSnapshot = destinationTab.layoutState
-    let destinationSlotID = try XCTUnwrap(destinationSnapshot.slotRecords.first?.id)
-    destinationSnapshot.slotRecords[0].contentIDs = [destinationTerminal.id, browser.id]
-    destinationSnapshot.slotRecords[0].selectedContentID = browser.id
-    destinationSnapshot.selectedSlotID = destinationSlotID
-
     XCTAssertEqual(
-      runtime.workspaceTabStore.applyBonsplitLayoutSnapshot(
-        .initial(
-          slotID: sourceSlot.id,
-          paneContentID: sourceTerminal.id,
-          now: Date(timeIntervalSince1970: 1)
-        ),
-        to: sourceTabID
-      ),
-      .applied(sourceTabID)
+      runtime.workspaceTabStore.closePaneContent(browser.id, in: sourceTabID),
+      .closed(closedPaneContentID: browser.id, selectedPaneContentID: sourceTerminal.id)
     )
+    guard case .created(let placeholderID) = runtime.workspaceTabStore.createLocalTerminalPane(
+      in: destinationTabID)
+    else {
+      return XCTFail("Expected destination pane")
+    }
     XCTAssertEqual(
-      runtime.workspaceTabStore.applyBonsplitLayoutSnapshot(
-        destinationSnapshot,
-        to: destinationTabID,
-        appendingPaneContent: browser
-      ),
-      .applied(destinationTabID)
+      runtime.workspaceTabStore.replacePaneContent(
+        placeholderID, with: browser, in: destinationTabID),
+      .replaced(oldPaneContentID: placeholderID, newPaneContentID: browser.id)
     )
+    _ = sourceSlot
     XCTAssertEqual(
       runtime.workspaceStore.workspace(containingPaneContentID: browser.id)?.workspaceTabID,
       destinationTabID
@@ -743,9 +729,9 @@ extension RuntimeLaunchBootstrapBrowserTests {
     )
   }
 
-  func testBrowserPaneActionMissingHandleDoesNotPrepareRuntime() throws {
+  func testBrowserPaneActionMissingHandleDoesNotPrepareRuntime() async throws {
     let runtime = try Self.runtime()
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchBrowserOpen(
       ActionRequest(id: "browser.open_url"),
       context: runtime.currentActionContext()
     )
@@ -881,11 +867,15 @@ extension RuntimeLaunchBootstrapBrowserTests {
     XCTAssertEqual(refreshCount, 4)
   }
 
+  /// A focused browser pane with a rendered handle, as the server's row would add it.
   func prepareBrowserPane(in runtime: IbudoRuntime) throws -> PaneContentRecord {
-    _ = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "browser.open_url", payload: ["url": .string("example.com")]),
-      context: runtime.currentActionContext()
-    )
+    let tabID = runtime.workspaceTabStore.selectedTabID
+    guard
+      case .created(let created) = runtime.workspaceTabStore.createBrowserPane(
+        context: BrowserPaneContext(currentURL: URL(string: "https://example.com")), in: tabID)
+    else { throw CancellationError() }
+    _ = runtime.focusPaneKeyboardOwner(
+      created, tabID: tabID, context: runtime.currentActionContext(), reason: .paneFocusAction)
     let pane = try XCTUnwrap(runtime.browserPanes().first)
     _ = runtime.browserPaneContentRenderer()(
       PaneContentRenderRequest(

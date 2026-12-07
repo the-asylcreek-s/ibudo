@@ -245,9 +245,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       ),
       .succeeded
     )
-    let diffPane = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }
-    )
+    let diffPane = try await awaitDiffPane(in: runtime)
     let diffPaneID = diffPane.id
     _ = runtime.diffRuntimeCoordinator.paneContentRenderer(claimPaneFocus: { _ in true })(
       PaneContentRenderRequest(
@@ -492,7 +490,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     )
     let target = try XCTUnwrap(try focusedGitModel(in: setup.runtime).nativeStashTargets.first)
 
-    _ = await setup.runtime.openNativeGitDiff(
+    _ = await setup.runtime.openServedNativeGitDiff(
       actionContext: setup.runtime.currentActionContext(),
       targetID: target.id,
       stash: true
@@ -509,21 +507,21 @@ extension RuntimeLaunchBootstrapGitContextTests {
     defer { try? FileManager.default.removeItem(at: setup.repo) }
     let initialPaneCount = setup.runtime.workspaceTabStore.selectedTab?.paneContents.count
     let refreshCount = await setup.refreshProbe.coordinatedCount
-    var focusedPaneIDs: [PaneContentID] = []
+    let device = DiffOpenDevice.serving(setup.runtime)
 
     let result = await setup.runtime.gitRuntimeCoordinator
       .openCapturedDiffPaneFromFocusedContext(
         actionContext: setup.runtime.currentActionContext(),
         source: setup.source,
-        currentActionContext: { setup.runtime.currentActionContext() },
-        tabStore: { _ in setup.runtime.workspaceTabStore },
-        focusPane: { paneID, _, _ in focusedPaneIDs.append(paneID) }
+        opener: device.opener()
       )
 
     XCTAssertEqual(result, capturedSourceStaleResult())
+    // The row is no longer current here, so nothing is sent.
+    XCTAssertTrue(device.requests.isEmpty)
     XCTAssertEqual(
       setup.runtime.workspaceTabStore.selectedTab?.paneContents.count, initialPaneCount)
-    XCTAssertEqual(focusedPaneIDs, [])
+    XCTAssertTrue(device.focused.isEmpty)
     let refreshObservation = await setup.refreshProbe.coordinatedObservation()
     XCTAssertGreaterThan(refreshObservation.count, refreshCount)
     XCTAssertEqual(refreshObservation.lastRequest?.requestedSlices, [.stash])
@@ -546,124 +544,77 @@ extension RuntimeLaunchBootstrapGitContextTests {
     defer { try? FileManager.default.removeItem(at: setup.repo) }
     let initialPaneCount = setup.runtime.workspaceTabStore.selectedTab?.paneContents.count
     let refreshCount = await setup.refreshProbe.coordinatedCount
-    var focusedPaneIDs: [PaneContentID] = []
+    let device = DiffOpenDevice.serving(setup.runtime)
 
     let result = await setup.runtime.gitRuntimeCoordinator
       .openCapturedDiffPaneFromFocusedContext(
         actionContext: setup.runtime.currentActionContext(),
         source: setup.source,
-        currentActionContext: { setup.runtime.currentActionContext() },
-        tabStore: { _ in setup.runtime.workspaceTabStore },
-        focusPane: { paneID, _, _ in focusedPaneIDs.append(paneID) }
+        opener: device.opener()
       )
 
     XCTAssertEqual(result, capturedSourceStaleResult())
+    // The row is no longer current here, so nothing is sent.
+    XCTAssertTrue(device.requests.isEmpty)
     XCTAssertEqual(
       setup.runtime.workspaceTabStore.selectedTab?.paneContents.count, initialPaneCount)
-    XCTAssertEqual(focusedPaneIDs, [])
+    XCTAssertTrue(device.focused.isEmpty)
     let refreshObservation = await setup.refreshProbe.coordinatedObservation()
     XCTAssertGreaterThan(refreshObservation.count, refreshCount)
     XCTAssertEqual(refreshObservation.lastRequest?.requestedSlices, [.stash])
   }
 
-  func testCapturedStashOpenRejectsFocusChangeDuringObjectPreflight() async throws {
+  func testCapturedStashOpenSendsTheStashAndAServerRefusalIsStaleAndRefreshesStash() async throws {
     let setup = try await makeCapturedStashRuntime()
     defer { try? FileManager.default.removeItem(at: setup.repo) }
-    let resolver = SuspendedStashObjectIDResolver()
-    let initialPaneCount = setup.runtime.workspaceTabStore.selectedTab?.paneContents.count
-    var focusedPaneIDs: [PaneContentID] = []
+    let device = DiffOpenDevice()
+    device.reply = .failure(ServerServiceError.remote(code: "stash_not_found", message: ""))
+    let refreshCount = await setup.refreshProbe.coordinatedCount
 
-    let open = Task { @MainActor in
-      await setup.runtime.gitRuntimeCoordinator.openCapturedDiffPaneFromFocusedContext(
+    let result = await setup.runtime.gitRuntimeCoordinator
+      .openCapturedDiffPaneFromFocusedContext(
         actionContext: setup.runtime.currentActionContext(),
         source: setup.source,
-        currentActionContext: { setup.runtime.currentActionContext() },
-        stashObjectIDResolver: resolver.resolve,
-        tabStore: { _ in setup.runtime.workspaceTabStore },
-        focusPane: { paneID, _, _ in focusedPaneIDs.append(paneID) }
+        opener: device.opener()
       )
-    }
-    try await resolver.waitUntilSuspended()
-    try replaceSelectedPane(
-      in: setup.runtime,
-      withKind: .browser,
-      browserContext: BrowserPaneContext(currentURL: URL(string: "https://example.test"))
-    )
-    await setup.runtime.reconcileGitFocusedRepoRuntime()
-    await resolver.resume(with: setup.objectID)
-    let result = await open.value
 
-    XCTAssertEqual(result, capturedSourceStaleResult())
-    XCTAssertEqual(
-      setup.runtime.workspaceTabStore.selectedTab?.paneContents.count, initialPaneCount)
-    XCTAssertEqual(focusedPaneIDs, [])
+    XCTAssertEqual(result, capturedSourceStaleResult(code: "stash_not_found"))
+    let request = try XCTUnwrap(device.requests.first)
+    XCTAssertEqual(device.requests.count, 1)
+    XCTAssertEqual(request.context.capturedSource, setup.source)
+    XCTAssertEqual(request.sourcePaneID, setup.runtime.currentActionContext().selectedPane?.id)
+    XCTAssertTrue(device.focused.isEmpty)
+    let refreshObservation = await setup.refreshProbe.coordinatedObservation()
+    XCTAssertGreaterThan(refreshObservation.count, refreshCount)
+    XCTAssertEqual(refreshObservation.lastRequest?.requestedSlices, [.stash])
   }
 
-  func testCapturedStashOpenRejectsNativeRowDisappearanceDuringObjectPreflight() async throws {
+  func testCapturedStashOpenFromTheServerFocusesTheRowOnThisMacOnly() async throws {
     let setup = try await makeCapturedStashRuntime()
     defer { try? FileManager.default.removeItem(at: setup.repo) }
-    let resolver = SuspendedStashObjectIDResolver()
-    let initialPaneCount = setup.runtime.workspaceTabStore.selectedTab?.paneContents.count
-    var focusedPaneIDs: [PaneContentID] = []
+    let sender = DiffOpenDevice.serving(setup.runtime)
+    let receiver = DiffOpenDevice.serving(setup.runtime)
+    receiver.mayFocus = false
 
-    let open = Task { @MainActor in
-      await setup.runtime.gitRuntimeCoordinator.openCapturedDiffPaneFromFocusedContext(
+    let result = await setup.runtime.gitRuntimeCoordinator
+      .openCapturedDiffPaneFromFocusedContext(
         actionContext: setup.runtime.currentActionContext(),
         source: setup.source,
-        currentActionContext: { setup.runtime.currentActionContext() },
-        stashObjectIDResolver: resolver.resolve,
-        tabStore: { _ in setup.runtime.workspaceTabStore },
-        focusPane: { paneID, _, _ in focusedPaneIDs.append(paneID) }
-      )
-    }
-    try await resolver.waitUntilSuspended()
-    let context = try resolvedContext(in: setup.runtime)
-    let model = try focusedGitModel(in: setup.runtime)
-    let receipt = try GitSidebarRefreshReceipt(
-      workspaceID: context.workspaceID,
-      workspaceTabID: context.workspaceTabID,
-      sourcePaneContentID: context.sourcePaneContentID,
-      resolvedContextGeneration: context.contextGeneration,
-      terminalProviderGeneration: context.terminalProviderGeneration,
-      repositoryID: context.repositoryID,
-      repoRoot: context.repoRoot
-    )
-    let refreshed = GitRepositorySnapshot(
-      repositoryID: context.repositoryID,
-      displayName: "captured",
-      availability: GitRepositoryAvailability(state: .available)
-    )
-    let request = GitRefreshRequest(
-      repoRoot: context.repoRoot,
-      requestID: GitRequestID(UUID().uuidString),
-      refreshGeneration: 2
-    )
-    model.publishCoordinatedRefresh(
-      GitRepositoryRefreshOutcome(
-        request: request,
-        snapshot: refreshed,
-        model: GitRepositoryStoreModel(
-          repoRoot: context.repoRoot,
-          currentSnapshot: refreshed,
-          lastKnownGoodSnapshot: refreshed
-        ),
-        error: nil
-      ),
-      receipt: receipt,
-      effect: GitRepositoryRefreshEffect(
-        repositorySlices: [.stash],
-        triggers: [.context],
-        requestCount: 1
-      ),
-      slices: [.stash]
-    )
-    await resolver.resume(with: setup.objectID)
-    let result = await open.value
+        opener: sender.opener())
+    XCTAssertEqual(result, .succeeded)
+    XCTAssertEqual(sender.focused.count, 1)
 
-    XCTAssertEqual(result, capturedSourceStaleResult())
-    XCTAssertEqual(
-      setup.runtime.workspaceTabStore.selectedTab?.paneContents.count, initialPaneCount)
-    XCTAssertEqual(focusedPaneIDs, [])
+    // A Mac that did not ask has the pane from the stream and focuses nothing.
+    try refocusLastTerminal(in: setup.runtime)
+    await setup.runtime.reconcileGitFocusedRepoRuntime()
+    let again = await setup.runtime.gitRuntimeCoordinator
+      .openCapturedDiffPaneFromFocusedContext(
+        actionContext: setup.runtime.currentActionContext(),
+        source: setup.source,
+        opener: receiver.opener())
+    XCTAssertEqual(again, .succeeded)
+    XCTAssertEqual(receiver.requests.count, 1)
+    XCTAssertTrue(receiver.focused.isEmpty)
   }
 
   func makeCapturedStashRuntime(
@@ -737,11 +688,11 @@ extension RuntimeLaunchBootstrapGitContextTests {
     )
   }
 
-  private func capturedSourceStaleResult() -> GitActionResult {
+  private func capturedSourceStaleResult(code: String = "git_captured_source_stale") -> GitActionResult {
     .unavailable(
       ActionUnavailable(
         reason: "The selected Git item is no longer current. Refresh and use the current row.",
-        diagnosticCode: "git_captured_source_stale"
+        diagnosticCode: code
       )
     )
   }
@@ -923,35 +874,4 @@ private actor ChangedFinalStashPreflightObserver: GitStashPreflightObserving {
     releaseContinuation?.resume()
     releaseContinuation = nil
   }
-}
-
-private actor SuspendedStashObjectIDResolver {
-  private var continuation: CheckedContinuation<GitObjectID, any Error>?
-
-  func resolve(
-    repoRoot _: String,
-    selector _: String,
-    requestID _: GitRequestID
-  ) async throws -> GitObjectID {
-    try await withCheckedThrowingContinuation { continuation = $0 }
-  }
-
-  func waitUntilSuspended() async throws {
-    let deadline = ContinuousClock.now.advanced(by: .seconds(2))
-    while continuation == nil {
-      guard ContinuousClock.now < deadline else {
-        throw SuspendedStashResolverWaitError.timedOutWaitingForPreflightSuspension
-      }
-      try await Task.sleep(for: .milliseconds(10))
-    }
-  }
-
-  func resume(with objectID: GitObjectID) {
-    continuation?.resume(returning: objectID)
-    continuation = nil
-  }
-}
-
-private enum SuspendedStashResolverWaitError: Error {
-  case timedOutWaitingForPreflightSuspension
 }

@@ -343,24 +343,16 @@ extension SessionRestoreRowDecoder {
     _ context: SSHTerminalPaneContext?
   ) -> SSHTerminalPaneContext? {
     guard let context else { return nil }
-    if let pending = context.pendingServerConnection {
-      guard !pending.owner.serverID.isEmpty, !pending.owner.epoch.isEmpty,
-        UUID(uuidString: pending.operationID) != nil,
-        context.serverResource == nil
-      else { return nil }
-    }
     if let resource = context.serverResource {
       guard !resource.owner.serverID.isEmpty, !resource.owner.epoch.isEmpty,
         UUID(uuidString: resource.connectionID) != nil,
         UUID(uuidString: resource.generation) != nil,
         resource.terminalID == "ssh-\(resource.connectionID)",
-        case .profile(let profileID, let revision, _) = context.launchIdentity,
+        case .profile(let profileID, _, _) = context.launchIdentity,
         UUID(uuidString: resource.profileID) == profileID,
-        resource.profileRevision == revision.rawValue
+        resource.profileRevision > 0
       else { return nil }
-    } else if context.pendingServerConnection == nil,
-      (try? SSHArgvBuilder().buildInvocation(for: context.launchIdentity)) == nil
-    {
+    } else if (try? SSHArgvBuilder().buildInvocation(for: context.launchIdentity)) == nil {
       return nil
     }
     return SessionSSHTerminalContextSanitizer.sanitized(context)
@@ -396,14 +388,9 @@ extension SessionRestoreRowDecoder {
         message: "Browser pane payload has an invalid profile ID"
       )
     }
+    let sshPaneID = payload.sshPaneID.flatMap { $0.isEmpty ? nil : PaneContentID($0) }
     guard let currentURL = payload.currentURL else {
-      return .restored(
-        BrowserPaneContext(
-          profileID: profileID,
-          title: payload.title,
-          lastCommittedURL: payload.lastCommittedURL
-        )
-      )
+      return .restored(BrowserPaneContext(profileID: profileID, sshPaneID: sshPaneID))
     }
     let resolvedURL = BrowserURLPolicy.resolve(
       currentURL.absoluteString,
@@ -423,12 +410,7 @@ extension SessionRestoreRowDecoder {
     }
     return .restored(
       BrowserPaneContext(
-        currentURL: restoredCurrentURL,
-        profileID: profileID,
-        title: payload.title,
-        lastCommittedURL: payload.lastCommittedURL
-      )
-    )
+        currentURL: restoredCurrentURL, profileID: profileID, sshPaneID: sshPaneID))
   }
 
   private func decodeLayouts(

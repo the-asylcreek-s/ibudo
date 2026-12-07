@@ -248,7 +248,7 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
   }
 
   func testInvalidRestoreSelectedWorkspaceFallsBackToFreshRuntimeAndRecordsFailure() throws {
-    var invalidPlan = try Self.plannedRestore(restoreOnStartup: .lastSession)
+    var invalidPlan = try Self.plannedRestore()
     invalidPlan.selectedWorkspaceID = "missing-workspace"
     let harness = try Self.harness(restoreOnStartup: .lastSession, planOverride: invalidPlan)
 
@@ -396,20 +396,7 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
       await fulfillment(of: [loadCompleted], timeout: 5)
     }
     XCTAssertEqual(model.state.resolution?.detectedType, .text)
-    let snapshot = try SessionSnapshotProjection().snapshot(
-      from: harness.runtime.workspaceStore,
-      selectedWindowID: "main-window",
-      now: Date(timeIntervalSince1970: 2)
-    )
-    let previewPayload = try XCTUnwrap(
-      snapshot.paneTabs.first { $0.id == "pane-preview" }?.payload
-    )
-    let payload = try projectionDecoder().decode(
-      SessionPanePayloadV1.self,
-      from: Data(previewPayload.utf8)
-    )
-    XCTAssertEqual(payload.filePreviewContext?.metadata?.detectedType, .text)
-    XCTAssertEqual(payload.filePreviewContext?.metadata?.displayName, "restored-preview.txt")
+    XCTAssertEqual(model.context.metadata?.displayName, "restored-preview.txt")
     XCTAssertEqual(try harness.sessionStore.currentSessionRows(), savedRows)
   }
 

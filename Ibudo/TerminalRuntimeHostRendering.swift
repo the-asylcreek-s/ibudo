@@ -19,7 +19,7 @@ func terminalHostView(
 ) -> some View {
   VStack(spacing: 0) {
     if let sshContext, case .profile = sshContext.launchIdentity,
-      sshContext.managedBindingState == .missing
+      sshContext.serverResource == nil
         || (sshContext.processState == .launchFailed && sshContext.startupProgress?.isManaged != true
           && registry.sshProcessSnapshot(for: paneContentID) == nil)
     {
@@ -42,11 +42,10 @@ func terminalHostView(
       )
     }
     if let sshContext, case .profile = sshContext.launchIdentity,
-      sshContext.managedBindingState != .missing
+      sshContext.serverResource != nil
     {
       SSHStartupProgressView(
         progress: sshContext.startupProgress, profileLabel: sshContext.resolvedDisplayLabel,
-        awaitingBinding: sshContext.managedBindingState == .awaiting,
         reconnect: { await reconnectSSHPane(paneContentID) })
     }
   }

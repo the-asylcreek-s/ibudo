@@ -1,5 +1,6 @@
 import IbudoCommands
 import IbudoCore
+import IbudoServices
 import XCTest
 
 @testable import IbudoAppShell
@@ -26,8 +27,7 @@ final class ForwardedGitFocusedPaneTests: ForwardedGitWorkspaceTestCase {
     assertSuccess(fixture.runtime.actionDispatcher.dispatch(
       ActionRequest(id: "git.open_diff_pane", payload: ["path": .string("owner.txt")]),
       context: graph.actionContext()))
-    let diff = try XCTUnwrap(
-      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .diff })
+    let diff = try await awaitDiffPane(in: graph.workspaceStore.selectedTabStore)
     _ = graph.claimFocus(diff.id, in: tabID)
     try await step("diff \(diff.id)") {
       git.store.model(for: tabID)?.state.resolvedContext?.sourcePaneContentID == diff.id
@@ -61,15 +61,21 @@ final class ForwardedGitFocusedPaneTests: ForwardedGitWorkspaceTestCase {
     try await waitUntil { model()?.state.resolvedContext?.repoRoot == "/repo" }
     let terminalID = try XCTUnwrap(model()?.state.resolvedContext?.sourcePaneContentID)
     // The terminal works in a subfolder of the repository.
-    fixture.terminal.emitMetadata(terminalID, .workingDirectory("file://mini/repo/owner-subdir"))
+    func report(cwd: String) throws {
+      graph.terminalMetadata.applyServerMetadata([
+        terminalID.rawValue: try JSONDecoder().decode(
+          ServerSessionService.TerminalMetadata.self,
+          from: JSONSerialization.data(withJSONObject: ["cwd": cwd]))
+      ])
+    }
+    try report(cwd: "/repo/owner-subdir")
     try await waitUntil { model()?.state.resolvedContext?.localCWD == "/repo/owner-subdir" }
     let terminal = try XCTUnwrap(model()?.state.resolvedContext)
 
     assertSuccess(fixture.runtime.actionDispatcher.dispatch(
       ActionRequest(id: "git.open_diff_pane", payload: ["path": .string("owner.txt")]),
       context: graph.actionContext()))
-    let diff = try XCTUnwrap(
-      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .diff })
+    let diff = try await awaitDiffPane(in: graph.workspaceStore.selectedTabStore)
     _ = graph.claimFocus(diff.id, in: tabID)
     try await waitUntil { model()?.state.resolvedContext?.sourcePaneContentID == diff.id }
     // The diff names the repository root, yet nothing resets.
@@ -86,7 +92,7 @@ final class ForwardedGitFocusedPaneTests: ForwardedGitWorkspaceTestCase {
     XCTAssertEqual(model()?.state.resolvedContext?.requestID, terminal.requestID)
 
     // A folder outside the repository is a real retarget.
-    fixture.terminal.emitMetadata(terminalID, .workingDirectory("file://mini/elsewhere"))
+    try report(cwd: "/elsewhere")
     try await waitUntil { (model()?.contextGeneration ?? 0) > terminal.contextGeneration }
     XCTAssertNil(model()?.state.resolvedContext)
   }
@@ -102,8 +108,7 @@ final class ForwardedGitFocusedPaneTests: ForwardedGitWorkspaceTestCase {
     assertSuccess(fixture.runtime.actionDispatcher.dispatch(
       ActionRequest(id: "git.open_diff_pane", payload: ["path": .string("owner.txt")]),
       context: graph.actionContext()))
-    let diff = try XCTUnwrap(
-      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .diff })
+    let diff = try await awaitDiffPane(in: graph.workspaceStore.selectedTabStore)
     _ = graph.claimFocus(diff.id, in: tabID)
     try await waitUntil { resolved()?.sourcePaneContentID == diff.id }
 

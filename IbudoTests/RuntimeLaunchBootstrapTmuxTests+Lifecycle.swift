@@ -35,15 +35,14 @@ extension RuntimeLaunchBootstrapTmuxTests {
     XCTAssertEqual(commands, [])
   }
 
-  func testWorkspaceTabCloseRemovesTmuxStateForClosedTabPane() throws {
+  func testRemovedTabDropsTmuxStateForItsPanes() async throws {
     let runtime = try RuntimeLaunchBootstrapTests.tmuxRuntime()
     let initialTabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
-    let createResult = runtime.actionDispatcher.dispatch(
+    let createResult = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext()
     )
-    XCTAssertEqual(
-      createResult, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.create")))
+    assertSucceeded(createResult)
     let closingTab = try XCTUnwrap(runtime.workspaceTabStore.selectedTab)
     let closingTabID = closingTab.id
     XCTAssertNotEqual(closingTabID, initialTabID)
@@ -72,15 +71,12 @@ extension RuntimeLaunchBootstrapTmuxTests {
       )
     }
 
-    let closeResult = runtime.actionDispatcher.dispatch(
-      ActionRequest(
-        id: "workspace_tab.close",
-        payload: ["workspace_tab_id": .string(closingTabID.rawValue)]
-      ),
-      context: runtime.currentActionContext()
-    )
+    // The server's batch removes the tab; the runtime then drops its panes' providers.
+    guard case .closed = runtime.workspaceTabStore.closeTab(closingTabID) else {
+      return XCTFail("Could not remove the tab")
+    }
+    runtime.removeTerminalContextProviders(for: terminalPaneIDs)
 
-    XCTAssertEqual(closeResult, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.close")))
     XCTAssertFalse(runtime.workspaceTabStore.tabs.contains { $0.id == closingTabID })
     for terminalPaneID in terminalPaneIDs {
       XCTAssertNil(runtime.tmuxIdentityHint(for: terminalPaneID))
@@ -91,7 +87,7 @@ extension RuntimeLaunchBootstrapTmuxTests {
     }
   }
 
-  func testFocusedPaneCloseWithoutPayloadRemovesTmuxStateForClosedPane() throws {
+  func testRemovedPaneDropsItsTmuxState() throws {
     let runtime = try RuntimeLaunchBootstrapTests.tmuxRuntime()
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let initialPaneID = try XCTUnwrap(
@@ -101,7 +97,10 @@ extension RuntimeLaunchBootstrapTmuxTests {
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
-    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: initialPaneID), .succeeded)
+    XCTAssertNotNil(
+      runtime.workspaceTabStore.splitTestPane(
+        from: initialPaneID, surface: surface,
+        prepare: { runtime.terminalRuntimeBootstrap.prepare($0, in: $1) }))
     let focusedPaneID = try XCTUnwrap(runtime.currentActionContext().commandDeliveryTargetPane?.id)
     let survivorPaneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.id != focusedPaneID }?.id
@@ -132,12 +131,12 @@ extension RuntimeLaunchBootstrapTmuxTests {
     )
     runtime.recordTmuxTerminalContextProvider(Self.availableProvider(), for: survivorPaneID)
 
-    let closeResult = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "pane.close"),
-      context: runtime.currentActionContext()
-    )
+    // The server's batch removes the pane; the runtime then drops its providers.
+    guard case .closed = runtime.workspaceTabStore.closePaneContent(focusedPaneID, in: tabID) else {
+      return XCTFail("Could not remove the pane")
+    }
+    runtime.removeTerminalContextProviders(for: focusedPaneID)
 
-    XCTAssertEqual(closeResult, .succeeded(ActionDispatchReceipt(actionID: "pane.close")))
     XCTAssertNil(runtime.tmuxIdentityHint(for: focusedPaneID))
     XCTAssertEqual(
       runtime.terminalContextProviderSnapshot().tmuxProvider(for: focusedPaneID).status,
@@ -147,113 +146,6 @@ extension RuntimeLaunchBootstrapTmuxTests {
     XCTAssertEqual(
       runtime.terminalContextProviderSnapshot().tmuxProvider(for: survivorPaneID).status,
       .available
-    )
-  }
-
-  func testProcessExitClosePaneRemovesTmuxStateForExitedPane() throws {
-    let runtime = try RuntimeLaunchBootstrapTests.tmuxRuntime()
-    let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
-    let initialPaneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
-    let projection = WorkspaceTabActionContextProjection(
-      workspaceTabStore: runtime.workspaceTabStore,
-      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
-    )
-    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
-    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: initialPaneID), .succeeded)
-    let exitedPaneID = try XCTUnwrap(runtime.currentActionContext().commandDeliveryTargetPane?.id)
-    let survivorPaneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.id != exitedPaneID }?.id
-    )
-    Self.recordAvailableTmuxState(
-      runtime,
-      tabID: tabID,
-      paneID: exitedPaneID,
-      tmuxPaneID: "%3",
-      instanceID: "tmux-exited-pane"
-    )
-    Self.recordAvailableTmuxState(
-      runtime,
-      tabID: tabID,
-      paneID: survivorPaneID,
-      tmuxPaneID: "%4",
-      instanceID: "tmux-survivor-pane"
-    )
-
-    runtime.terminalProcessDidExit(exitedPaneID, status: .exited(code: 0))
-
-    XCTAssertNil(runtime.tmuxIdentityHint(for: exitedPaneID))
-    XCTAssertEqual(
-      runtime.terminalContextProviderSnapshot().tmuxProvider(for: exitedPaneID).status,
-      .notRegistered
-    )
-    XCTAssertNotNil(runtime.tmuxIdentityHint(for: survivorPaneID))
-    XCTAssertEqual(
-      runtime.terminalContextProviderSnapshot().tmuxProvider(for: survivorPaneID).status,
-      .available
-    )
-  }
-
-  func testProcessExitCloseTabRemovesTmuxStateForClosedTabPanes() throws {
-    let runtime = try RuntimeLaunchBootstrapTests.runtime(lastPaneExitPolicy: .closeWorkspaceTab)
-    let initialTabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
-    let createResult = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "workspace_tab.create"),
-      context: runtime.currentActionContext()
-    )
-    XCTAssertEqual(
-      createResult, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.create")))
-    let closingTab = try XCTUnwrap(runtime.workspaceTabStore.selectedTab)
-    let closingTabID = closingTab.id
-    XCTAssertNotEqual(closingTabID, initialTabID)
-    let terminalPaneIDs = closingTab.paneContents
-      .filter(\.kind.isTerminalLike)
-      .map(\.id)
-    XCTAssertEqual(terminalPaneIDs.count, 1)
-    for (offset, terminalPaneID) in terminalPaneIDs.enumerated() {
-      Self.recordAvailableTmuxState(
-        runtime,
-        tabID: closingTabID,
-        paneID: terminalPaneID,
-        tmuxPaneID: "%\(offset + 3)",
-        instanceID: "tmux-process-exit-tab-\(offset)"
-      )
-    }
-
-    runtime.terminalProcessDidExit(terminalPaneIDs[0], status: .exited(code: 0))
-
-    XCTAssertFalse(runtime.workspaceTabStore.tabs.contains { $0.id == closingTabID })
-    for terminalPaneID in terminalPaneIDs {
-      XCTAssertNil(runtime.tmuxIdentityHint(for: terminalPaneID))
-      XCTAssertEqual(
-        runtime.terminalContextProviderSnapshot().tmuxProvider(for: terminalPaneID).status,
-        .notRegistered
-      )
-    }
-  }
-
-  func testProcessExitReplaceTerminalRemovesTmuxStateForOldPane() throws {
-    let runtime = try RuntimeLaunchBootstrapTests.tmuxRuntime()
-    let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
-    let exitedPaneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
-    Self.recordAvailableTmuxState(
-      runtime,
-      tabID: tabID,
-      paneID: exitedPaneID,
-      tmuxPaneID: "%3",
-      instanceID: "tmux-replaced-pane"
-    )
-
-    runtime.terminalProcessDidExit(exitedPaneID, status: .exited(code: 0))
-
-    let replacementPaneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
-    XCTAssertNotEqual(replacementPaneID, exitedPaneID)
-    XCTAssertNil(runtime.tmuxIdentityHint(for: exitedPaneID))
-    XCTAssertEqual(
-      runtime.terminalContextProviderSnapshot().tmuxProvider(for: exitedPaneID).status,
-      .notRegistered
     )
   }
 

@@ -8,7 +8,7 @@ extension BonsplitWorkspaceTabSurface {
     _ controller: BonsplitController,
     didChangeGeometry snapshot: LayoutSnapshot
   ) {
-    guard !isApplyingProgrammaticSplit, !isApplyingProgrammaticClose else {
+    guard !isApplyingProgrammaticSplit else {
       return
     }
     if let suppressionDeadline = suppressProgrammaticSplitGeometryUntil {
@@ -17,15 +17,11 @@ extension BonsplitWorkspaceTabSurface {
       }
       suppressProgrammaticSplitGeometryUntil = nil
     }
-    if let installedGeometryRoot {
-      guard currentLayoutSnapshot().root != installedGeometryRoot else { return }
-      self.installedGeometryRoot = nil
-    }
-    _ = reconcile()
+    sendMovedDividers()
   }
 
   public func splitTabBar(_ controller: BonsplitController, didFocusPane pane: PaneID) {
-    guard !isApplyingProgrammaticSplit, !isApplyingProgrammaticClose, !isApplyingProgrammaticFocus
+    guard !isApplyingProgrammaticSplit, !isApplyingProgrammaticFocus
     else {
       return
     }
@@ -49,19 +45,17 @@ extension BonsplitWorkspaceTabSurface {
   }
 
   public func splitTabBar(_ controller: BonsplitController, shouldClosePane pane: PaneID) -> Bool {
-    guard !isApplyingProgrammaticSplit, !isApplyingProgrammaticClose else {
+    guard !isApplyingProgrammaticSplit else {
       return true
     }
     guard let paneContentID = selectedPaneContentID(for: pane) else {
       return false
     }
 
+    // The server closes the pane; the layout changes when its rows arrive.
     guard managedSSHCloseState?.coveredPaneIDs.contains(paneContentID) != true else { return false }
-    if requiresAcknowledgedClose(paneContentID) {
-      _ = requestCloseFromBonsplitTabChrome(paneContentID: paneContentID)
-      return false
-    }
-    return closePaneContentThroughStore(paneContentID)
+    _ = requestCloseFromBonsplitTabChrome(paneContentID: paneContentID)
+    return false
   }
 
   public func splitTabBar(
@@ -72,24 +66,13 @@ extension BonsplitWorkspaceTabSurface {
     guard !isApplyingProgrammaticSplit else {
       return true
     }
-    guard !isApplyingProgrammaticClose else {
-      return true
-    }
     guard let paneContentID = tabIDMap[tab.id] else {
       return false
     }
 
     guard managedSSHCloseState?.coveredPaneIDs.contains(paneContentID) != true else { return false }
-    if requiresAcknowledgedClose(paneContentID) {
-      _ = requestCloseFromBonsplitTabChrome(paneContentID: paneContentID)
-      return false
-    }
-    return closePaneContentThroughStore(paneContentID)
-  }
-
-  private func requiresAcknowledgedClose(_ paneID: PaneContentID) -> Bool {
-    guard let context = contentByID[paneID]?.sshTerminalContext else { return false }
-    return context.serverResource != nil || context.pendingServerConnection != nil
+    _ = requestCloseFromBonsplitTabChrome(paneContentID: paneContentID)
+    return false
   }
 
   public func splitTabBar(

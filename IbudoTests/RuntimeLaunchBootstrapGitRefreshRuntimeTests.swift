@@ -35,7 +35,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       dispatch("workspace_tab.toggle_git_sidebar", in: runtime)
       let sidebarReady = await harness.waitForAcquisitionCount(1)
       XCTAssertTrue(sidebarReady)
-      try realizeVisibleDiff(path: file.path, in: runtime)
+      try await realizeVisibleDiff(path: file.path, in: runtime)
       let changesReady = await harness.waitForDiffReceiptCount(1)
       XCTAssertTrue(changesReady)
       let initialGeneration = await harness.latestDiffGeneration()
@@ -135,7 +135,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let sidebarReady = await harness.waitForAcquisitionCount(1)
     XCTAssertTrue(sidebarReady)
     runtime.selectGitPanelTab(.history, context: runtime.currentActionContext())
-    try realizeVisibleDiff(path: file.path, in: runtime)
+    try await realizeVisibleDiff(path: file.path, in: runtime)
     let changesReady = await harness.waitForDiffReceiptCount(1)
     XCTAssertTrue(changesReady)
     let initialGeneration = await harness.latestDiffGeneration()
@@ -257,8 +257,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
-      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
-      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer()
     )
     _ = try XCTUnwrap(projection.selectedBonsplitSurface())
     XCTAssertEqual(
@@ -268,7 +267,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       ),
       .succeeded(ActionDispatchReceipt(actionID: "git.open_diff_pane"))
     )
-    try renderVisibleDiffPane(in: runtime)
+    try await renderVisibleDiffPane(in: runtime)
     await runtime.reconcileGitFocusedRepoRuntime()
     let branchBeforeRefresh = try resolvedContext(in: runtime).snapshot?.branch.currentName
     let acquisitionCount = await harness.acquisitionCount()
@@ -332,7 +331,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
 
     await runtime.reconcileGitFocusedRepoRuntime()
     let initialTabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
-    dispatch("workspace_tab.create", in: runtime)
+    _ = runtime.workspaceTabStore.createTab()
     let backgroundTabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     if runtime.workspaceTabStore.selectedTab?.sidebarState.isVisible == true {
       let mode = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.sidebarState.activeMode)
@@ -375,7 +374,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     await runtime.reconcileGitFocusedRepoRuntime()
     let thirdWatchStarted = await harness.waitForWatchStartCount(3)
     XCTAssertTrue(thirdWatchStarted)
-    dispatch("workspace.create", in: runtime)
+    runtime.workspaceStore.createWorkspace()
     await runtime.reconcileGitFocusedRepoRuntime()
     let backgroundWorkspaceReleased = await harness.waitForWatchStopCount(3)
     XCTAssertTrue(backgroundWorkspaceReleased)
@@ -402,13 +401,12 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
-      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
-      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer()
     )
     _ = try XCTUnwrap(projection.selectedBonsplitSurface())
     dispatch("git.open_diff_pane", in: runtime)
     let acquisitionCountBeforeChanges = await harness.acquisitionCount()
-    try renderVisibleDiffPane(in: runtime)
+    try await renderVisibleDiffPane(in: runtime)
     try refocusLastTerminal(in: runtime)
     let diffDemandRegistered = await harness.waitForAcquisitionCount(
       acquisitionCountBeforeChanges + 1)

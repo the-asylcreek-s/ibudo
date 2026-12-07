@@ -5,14 +5,14 @@ import IbudoBrowserRuntime
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
-@_spi(WorkspaceLifecycle) @_spi(TerminalContextProviderWriters) import IbudoPaneRuntime
+@_spi(TerminalContextProviderWriters) import IbudoPaneRuntime
 import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
 import SwiftUI
 import os
 
-/// Owns the workspace, layout writer and pane runtimes for one forwarded installation.
+/// Owns the workspace, layout stream and pane runtimes for one forwarded installation.
 @MainActor
 final class ForwardedWorkspaceGraph {
   static let unsupportedAction = ActionUnavailable(
@@ -32,7 +32,9 @@ final class ForwardedWorkspaceGraph {
   let id = UUID()
   let serverID: String
   let handshake: ServerHandshake
+  let serverConnection: ServerConnection?
   let serviceClient: ServerServiceClient
+  let relay: LoopbackRelay?
   lazy var managedSSHService = ServerSSHService(client: serviceClient)
   let githubPersistence: GitHubPersistenceAdapter?
   var openGitHubURL: @MainActor (URL) -> Bool = { NSWorkspace.shared.open($0) }
@@ -74,19 +76,27 @@ final class ForwardedWorkspaceGraph {
   private let browserSearchEngine: BrowserSearchEngine
   private let focus = PaneKeyboardFocusState()
   private(set) var focusRevision: UInt64 = 0
-  private let trace: RuntimeTraceRecorder
+  let trace: RuntimeTraceRecorder
   private let lifecycle: WorkspaceTabTraceRecorder
   private let restoredWindow: RestoredSessionWindow?
-  private let terminateDetachedTerminal: @MainActor (PaneContentID) -> Void
   private let onReconnect: @MainActor () -> Void
   private(set) var retired = false
   private var suspended = false
-  private var isRoutedPaneClose = false
+  /// Shows why a close did not happen; tests replace it because notifications need an app host.
+  var showCloseFailure: @MainActor (String, @MainActor () -> Bool) async -> Void = {
+    message, isStillShown in
+    await ImagePasteNotificationService.shared.notifyCloseFailure(
+      message: message, isStillShown: isStillShown)
+  }
   private var managedSSHWorkspaceID: WorkspaceID?
   private var managedSSHResumeTask: Task<Void, Never>?
   // A tab whose surface does not exist yet realizes preview focus once the surface is made.
   private var pendingPreviewFocus: (paneID: PaneContentID, tabID: WorkspaceTabID)?
   private static let focusLogger = Logger(subsystem: "com.ibudo.app", category: "TerminalFocus")
+
+  private lazy var sharedURL = BrowserSharedURLWriter(
+    sender: { [weak self] in BrowserSharedURLWriter.sender(for: self?.sessionWriter.sessionCommands) },
+    ownerURL: { [weak self] url in self?.ownerURL(url) ?? url })
 
   private(set) lazy var browser = BrowserRuntimeComposition.makeAssembly(
     inputs: .init(
@@ -98,11 +108,15 @@ final class ForwardedWorkspaceGraph {
       },
       externalOpenURL: { NSWorkspace.shared.open($0) }, runtimeFocusSuppressionOverride: nil,
       focusRetryScheduler: BrowserFocusDispatchRetryScheduler()),
-    trace: trace
+    trace: trace,
+    rewriteLoadURL: { [weak self] url, sshPaneID in
+      self?.relayedURL(url, sshPaneID: sshPaneID) ?? url
+    },
+    urlDidCommit: { [weak self] paneID, url in self?.sharedURL.urlDidCommit(paneID, url) }
   ) { [weak self] paneID, context in
     guard let self, servicesAvailable else { return }
     BrowserRuntimeComposition.updateContext(
-      paneID: paneID, browserContext: context, workspaceStore: workspaceStore,
+      paneID: paneID, browserContext: ownerContext(context), workspaceStore: workspaceStore,
       surfaceRegistry: surfaceRegistry, persistence: sessionPersistenceCoordinator)
   }
 
@@ -111,14 +125,13 @@ final class ForwardedWorkspaceGraph {
     browserRuntimeStore: browser.runtimeStore,
     pendingWebViewFocusRequests: browser.pendingWebViewFocusRequests,
     addressFocusRegistry: browser.addressFocusRegistry,
-    sessionPersistenceCoordinator: sessionPersistenceCoordinator,
     canRecordRuntimeFailure: { [weak self] in self?.servicesAvailable == true })
 
   var servicesAvailable: Bool {
     !retired && !suspended && sessionPersistenceCoordinator.acceptsStructuralActions
   }
 
-  private lazy var projection = WorkspaceTabActionContextProjection(
+  lazy var projection = WorkspaceTabActionContextProjection(
     selectedTabStore: { [workspaceStore] in workspaceStore.selectedTabStore },
     tabStoreForTab: { [workspaceStore] in workspaceStore.workspace(containingTabID: $0)?.tabStore },
     bonsplitSurfaceRegistry: surfaceRegistry,
@@ -138,18 +151,17 @@ final class ForwardedWorkspaceGraph {
   private(set) lazy var terminalMetadata = TerminalMetadataCoordinator(
     workspaceTabStore: workspaceStore.selectedTabStore,
     terminalRuntimeRegistry: terminalRuntimeRegistry,
-    policy: TerminalMetadataPolicy(homeDirectory: handshake.info.home),
     paneOwnerProvider: { [workspaceStore] in
       workspaceStore.workspace(containingPaneContentID: $0)
     },
     selectedWorkspaceTabStoreProvider: { [workspaceStore] in workspaceStore.selectedTabStore },
     onSessionMetadataChanged: { [weak self] in
       guard let self, servicesAvailable else { return }
-      sessionPersistenceCoordinator.scheduleDebouncedWrite(reason: "terminal.metadata")
+      sessionPersistenceCoordinator.markViewStateDirty()
     },
     onProjectionInvalidated: { [weak self] in self?.refreshProjection() },
-    onTerminalWorkingDirectoryReported: { [weak self] _, _, didMutateStore in
-      guard let self, didMutateStore else { return }
+    onTerminalWorkingDirectoryReported: { [weak self] _, _ in
+      guard let self else { return }
       git?.scheduleReconcile()
       files.reconcile()
     },
@@ -157,37 +169,14 @@ final class ForwardedWorkspaceGraph {
       surfaceRegistry.surface(for: tab)?.updatePaneContent(pane)
     })
 
-  private lazy var terminalExitRouter = TerminalExitRouter(
-    store: workspaceStore.selectedTabStore, registry: terminalRuntimeRegistry,
-    bootstrap: terminalBootstrap, bonsplitSurfaceRegistry: surfaceRegistry,
-    lastPaneExitPolicy: handshake.info.whenLastPaneExits ?? .default, runtimeTraceRecorder: trace,
-    fallbackCWD: handshake.info.home,
-    paneOwnerProvider: { [workspaceStore] in workspaceStore.workspace(containingPaneContentID: $0)
-    },
-    selectedWorkspaceTabStoreProvider: { [workspaceStore] in workspaceStore.selectedTabStore },
-    workspaceTabMutationObserver: { [weak self] notification in
-      self?.sessionPersistenceCoordinator.recordWorkspaceTabStoreMutation(notification)
-      self?.refreshProjection()
-    },
-    focusPane: { [weak self] paneID, tabID in _ = self?.claimFocus(paneID, in: tabID) })
-
-  private(set) lazy var workspaceActions = WorkspacePaneRuntimeCoordinator(
-    workspaceStore: workspaceStore, workspaceRuntimeAccess: runtimeAccess,
-    terminalRuntimeRegistry: terminalRuntimeRegistry, terminalRuntimeBootstrap: terminalBootstrap,
-    terminalExitRouter: terminalExitRouter, bonsplitWorkspaceTabSurfaceRegistry: surfaceRegistry,
-    paneKeyboardFocusState: focus,
-    workspaceProjectionInvalidationObserver: { [weak self] in self?.refreshProjection() },
-    terminateDetachedForwardedTerminal: terminateDetachedTerminal,
-    requiresManagedSSHDeletionConfirmation: true)
-
+  private let sessionPersistenceScheduler: SessionPersistenceScheduling
   private(set) var actionRegistry: ActionRegistry
   private(set) lazy var sessionPersistenceCoordinator = SessionPersistenceCoordinator(
-    sessionStore: nil, serverSessionPersistence: sessionWriter,
+    serverSessionPersistence: sessionWriter,
     writeSnapshotProvider: { [workspaceStore] in
       SessionPersistenceWriteSnapshot(workspaceStore: workspaceStore)
     },
     actionRegistry: actionRegistry,
-    paneSurfaceForTab: surfaceRegistry.surface(for:),
     windowMetadataProvider: { [restoredWindow] in
       let frame = restoredWindow?.frame.map {
         SessionWindowFramePayloadV1(
@@ -199,7 +188,8 @@ final class ForwardedWorkspaceGraph {
           frame: frame, isMiniaturized: restoredWindow?.isMiniaturized ?? false,
           isFullscreen: restoredWindow?.isFullscreen ?? false))
     },
-    runtimeTraceRecorder: trace, startsPreservingStartupRows: true)
+    scheduler: sessionPersistenceScheduler,
+    runtimeTraceRecorder: trace)
 
   init(
     handshake: ServerHandshake, service: ServerSessionService, layout: ServerSessionService.ReadResult,
@@ -210,12 +200,22 @@ final class ForwardedWorkspaceGraph {
     browserWebViewFactory: any BrowserWebViewFactory = WKBrowserWebViewFactory(),
     paneContentIDGenerator: PaneContentIDGenerator = .uuid(), serverConnection: ServerConnection? = nil,
     clientDatabase: AppDatabase? = nil, composerRemovalQueue: ComposerCommentRemovalQueue? = nil,
-    replacing previous: ForwardedWorkspaceGraph? = nil
+    relay: LoopbackRelay? = nil, replacing previous: ForwardedWorkspaceGraph? = nil,
+    sessionPersistenceScheduler: SessionPersistenceScheduling = SessionPersistenceDispatchScheduler()
   ) throws {
     self.composerRemovalQueue = composerRemovalQueue
+    self.sessionPersistenceScheduler = sessionPersistenceScheduler
     serverID = service.serverID
     self.handshake = handshake
+    self.serverConnection = serverConnection
     serviceClient = service.client
+    if let relay {
+      self.relay = relay
+    } else if case .forwarded(let forwarded)? = serverConnection {
+      self.relay = LoopbackRelay { try await forwarded.openRelay($0) }
+    } else {
+      self.relay = nil
+    }
     githubPersistence = clientDatabase.map {
       GitHubRuntimePersistenceComposition.make(
         configuration, $0, installationID: handshake.cursor.identity.serverID,
@@ -228,9 +228,6 @@ final class ForwardedWorkspaceGraph {
     browserSearchEngine = configuration?.config.browser.defaultSearchEngine ?? .default
     lifecycle = WorkspaceTabTraceRecorder(runtimeTraceRecorder: trace)
     terminalRuntimeRegistry = TerminalRuntimeRegistry(adapter: adapter)
-    terminateDetachedTerminal = { paneID in
-      (adapter as? TerminalChildTerminatingAdapter)?.terminateChild(paneID)
-    }
     terminalBootstrap = TerminalRuntimeBootstrap(
       registry: terminalRuntimeRegistry, defaultTerminalCWD: home,
       runtimeTraceRecorder: trace, configuration: configuration,
@@ -238,11 +235,10 @@ final class ForwardedWorkspaceGraph {
     let viewState = SessionViewStateStore(root: viewStateRoot, serverID: service.serverID)
     sessionWriter = ServerSessionPersistence(
       service: service, revision: layout.sessionRevision,
-      owner: .forwarded(onWriteFailure: onWriteFailure), viewState: viewState)
-    sessionWriter.bindTerminalLifecycle(
-      bootstrap: terminalBootstrap, registry: terminalRuntimeRegistry, connection: serverConnection)
+      owner: .forwarded(onWriteFailure: onWriteFailure), viewState: viewState,
+      committedRows: layout.snapshot.storageRows)
     let plan = try SessionRestorePlanner(defaultTerminalCWD: home, usesReportedCWDForRelaunch: false)
-      .plan(from: viewState.load(layout.snapshot.storageRows), restoreOnStartup: .lastSession)
+      .plan(from: viewState.load(layout.snapshot.storageRows))
     restoredWindow = plan.window
     let launchState = AppShellRestorer.makeWorkspaceStoreLaunchState(
       RuntimeLaunchWorkspaceStoreInputs(
@@ -266,28 +262,8 @@ final class ForwardedWorkspaceGraph {
           .terminalPaneLocation(for: pane) != nil
       })
 
-    terminalMetadata.serverOwnsOrdinaryMetadata = sessionWriter.usesServerTerminalMetadata
-    terminalRuntimeRegistry.bindMetadataHandler { [weak self] paneID, signal in
-      guard let self, servicesAvailable else { return }
-      switch signal {
-      case .title: terminalMetadata.handle(signal, for: paneID)
-      case .workingDirectory(let report):
-        guard !sessionWriter.usesServerTerminalMetadata,
-          let path = ownerReportedDirectory(report)
-        else { return }
-        terminalMetadata.recordAcceptedWorkingDirectory(path, for: paneID)
-      default: break
-      }
-    }
     bindTerminalLinkOpening()
-    terminalExitRouter.sessionPersistence = sessionPersistenceCoordinator
-    terminalRuntimeRegistry.bindProcessExitHandler { [weak self] paneID, report in
-      self?.routeTerminalExit(paneID, report: report, service: service)
-    }
-    terminalBootstrap.managedSSHRuntime?.handleCleanExit = { [weak self] paneID, resource in
-      self?.routeTerminalExit(
-        paneID, report: .statusOnly(.exited(code: 0)), service: service, resource: resource)
-    }
+    TerminalRuntimeBootstrap.bindProcessExit(registry: terminalRuntimeRegistry, bootstrap: terminalBootstrap)
     if let ghostty = adapter as? GhosttyTerminalRuntimeAdapter {
       ghostty.forwardedReconnectHandler = { _ in onReconnect() }
       ghostty.forwardedShellCWDProvider = { [workspaceStore] paneID in
@@ -305,44 +281,11 @@ final class ForwardedWorkspaceGraph {
     for workspace in workspaceStore.workspaces {
       terminalBootstrap.prepareExistingTerminals(in: workspace.tabStore)
     }
-    sessionPersistenceCoordinator.seedServerBaselineIfPreservingStartupRows()
-    sessionPersistenceCoordinator.finishStartupPreservation()
     observeTerminalNotifications(replacing: previous)
   }
 
   var tabStripModel: WorkspaceTabStripModel { projection.model }
   var viewMenuAvailabilityRevision: Int { projection.viewMenuAvailabilityRevision }
-
-  func observeLayout(
-    loaded: ServerServiceResult<ServerSessionService.ReadResult>,
-    isCurrent: @escaping @MainActor () -> Bool, reload: @escaping @MainActor (Error) -> Void
-  ) {
-    sessionPersistenceCoordinator.observeLayout(
-      loaded: loaded, isCurrent: isCurrent,
-      applyMetadata: { [weak self] in self?.terminalMetadata.applyServerMetadata($0) }, install: {
-      [weak self] rows in
-      guard let self else { throw CancellationError() }
-      let installed = try AppShellRestorer.installAuthoritativeLayout(
-        rows, in: workspaceStore, projection: projection, terminalRegistry: terminalRuntimeRegistry,
-        defaultTerminalCWD: handshake.info.home, isGraphActive: isDisplayed,
-        savedTerminalDirectories: sessionPersistenceCoordinator.savedTerminalDirectories,
-        savedPaneTitles: sessionPersistenceCoordinator.savedPaneTitles,
-        savedWorkspaceTabTitles: sessionPersistenceCoordinator.savedWorkspaceTabTitles)
-      for pane in installed.removedPanes {
-        browserCoordinator.releaseRuntime(for: pane.content.id)
-        git?.releaseDiffRuntime(for: pane.content.id)
-      }
-      for pane in installed.insertedPanes {
-        terminalBootstrap.prepareSyncedPane(pane.content, in: pane.tabID)
-      }
-      observeComposerSelection()
-      retryPendingTerminalNotifications()
-      panels.profiles.publishPaneProjection(workspaceStore.sshProfilePaneProjection)
-      git?.scheduleReconcile()
-      files.reconcile()
-      tools.reconcile()
-    }, reload: reload)
-  }
 
   // The stores are not observable. Reading the projection's copy makes the switcher ask for
   // the rows again after a rename, which changes neither the selection nor the tab strip.
@@ -415,114 +358,8 @@ final class ForwardedWorkspaceGraph {
 
   func refreshGitProjection() { refreshProjection() }
 
-  func dispatch(
-    _ request: ActionRequest, context: ActionContextSnapshot? = nil,
-    confirmation: ActionDispatchConfirmation = .none
-  ) -> ActionDispatchResult {
-    guard actionRegistry.contains(id: request.id) else {
-      return .unavailable(Self.unsupportedAction)
-    }
-    if sessionPersistenceCoordinator.replaysLayoutAction(request.id) {
-      let result = sessionPersistenceCoordinator.dispatchLayoutAction(
-        request, context: context ?? actionContext()
-      ) { [weak self] request, context in
-        guard let self, servicesAvailable else { return .unavailable(Self.offlineAction) }
-        return replayLayoutAction(request, context: context, confirmation: confirmation)
-      }
-      didDispatch(request, result: result)
-      return result
-    }
-    let result = sessionPersistenceCoordinator.withActionMediatedObservationSuppression(
-      for: request
-    ) {
-      if request.id == "pane.close" {
-        return withRoutedPaneClose {
-          ActionDispatcher(registry: actionRegistry).dispatch(
-            request, context: context ?? actionContext(), confirmation: confirmation)
-        }
-      }
-      return ActionDispatcher(registry: actionRegistry).dispatch(
-        request, context: context ?? actionContext(), confirmation: confirmation)
-    }
-    didDispatch(request, result: result)
-    return result
-  }
-
-  func dispatchAsync(
-    _ request: ActionRequest, context: ActionContextSnapshot? = nil,
-    confirmation: ActionDispatchConfirmation = .none
-  ) async throws -> ActionDispatchResult {
-    guard actionRegistry.contains(id: request.id) else {
-      return .unavailable(Self.unsupportedAction)
-    }
-    let context = context ?? actionContext()
-    let record = sessionPersistenceCoordinator.replaysLayoutAction(request.id)
-      ? sessionPersistenceCoordinator.layoutActionRecorder(
-        request, context: context, acknowledgedClose: true
-      ) { [weak self] request, context in
-        guard let self, servicesAvailable else { return .unavailable(Self.offlineAction) }
-        return replayLayoutAction(request, context: context, confirmation: confirmation)
-      } : nil
-    let gitAtDispatch = git
-    let result = try await ActionDispatcher(registry: actionRegistry).dispatchAsync(
-      request, context: context, confirmation: confirmation
-    ) { [self] operation in
-      if let refusal = actionRefusal(request.id) { return .unavailable(refusal) }
-      return sessionPersistenceCoordinator.withActionMediatedObservationSuppression(
-        for: request
-      ) {
-        if request.id == "pane.close" { return withRoutedPaneClose(perform: operation) }
-        return operation()
-      }
-    }
-    if (request.id.rawValue.hasPrefix("git.") || request.id.rawValue.hasPrefix("github.")),
-      gitAtDispatch !== git
-    {
-      return .unavailable(Self.gitUnavailable)
-    }
-    if let refusal = actionRefusal(request.id) { return .unavailable(refusal) }
-    record?(result)
-    didDispatch(request, result: result)
-    return result
-  }
-
-  private func replayLayoutAction(
-    _ request: ActionRequest, context: ActionContextSnapshot, confirmation: ActionDispatchConfirmation
-  ) -> ActionDispatchResult {
-    let perform = {
-      ActionDispatcher(registry: self.actionRegistry).dispatch(
-        request, context: context, confirmation: confirmation)
-    }
-    let result = request.id == "pane.close" ? withRoutedPaneClose(perform: perform) : perform()
-    refreshProjection()
-    return result
-  }
-
-  private func didDispatch(_ request: ActionRequest, result: ActionDispatchResult) {
-    guard !retired, case .succeeded = result else { return }
-    sessionPersistenceCoordinator.recordDispatch(request: request, result: result)
-    refreshProjection()
-    files.reconcile()
-    tools.reconcile()
-    git?.scheduleReconcile()
-    git?.diff.scheduleReconcile()
-    if isDisplayed { projection.refreshViewMenuAvailability() }
-    switch request.id {
-    case "workspace.select", "workspace.next", "workspace.previous", "workspace.create",
-      "workspace.delete", "workspace_tab.select", "workspace_tab.next", "workspace_tab.previous",
-      "workspace_tab.goto", "workspace_tab.create", "workspace_tab.close":
-      if isDisplayed {
-        refreshManagedSSHViewers()
-        focusSelectedPane()
-      }
-    default: break
-    }
-    switch request.id {
-    case "pane.close", "workspace_tab.close", "workspace.delete":
-      browserCoordinator.reconcileRuntimes()
-    default: break
-    }
-  }
+  /// Replaces this graph's session stream as the way Diff panes open, for component tests.
+  var diffPaneOpenerOverride: DiffPaneOpener?
 
   var isDisplayed = false {
     didSet {
@@ -561,43 +398,6 @@ final class ForwardedWorkspaceGraph {
     previous?.invalidate()
   }
 
-  func actionRefusal(_ id: ActionID) -> ActionUnavailable? {
-    if id.rawValue.hasPrefix("git.") || id == "workspace_tab.toggle_git_sidebar",
-      git == nil || !ownsDisplayedGit()
-    {
-      return Self.gitUnavailable
-    }
-    guard servicesAvailable || allowsOfflineNavigation(id) else { return Self.offlineAction }
-    if id.rawValue.hasPrefix("composer."), !isDisplayed { return Self.offlineAction }
-    if id.rawValue.hasPrefix("github."), let github = git?.github, !github.supports(id) {
-      return ActionUnavailable(
-        reason: "Not supported by the remote server.",
-        diagnosticCode: "remote_workspace_update_required")
-    }
-    let methods = CommandRoutingLaunchBootstrap.forwardedPaneMethods(for: id)
-    guard methods.isSubset(of: handshake.info.methods) else {
-      return ActionUnavailable(
-        reason: "Update Ibudo on the remote server.",
-        diagnosticCode: "remote_workspace_update_required")
-    }
-    return files.actionRefusal(id) ?? panels.actionRefusal(id)
-  }
-
-  // These actions act on the retained view and make no host service request.
-  func allowsOfflineNavigation(_ id: ActionID) -> Bool {
-    guard !retired else { return false }
-    if ForwardedWorkspacePanels.sidebarMethods[id] != nil || id == ForwardedFilesRuntime.sidebarAction { return true }
-    switch id {
-    case "workspace.select", "workspace.next", "workspace.previous",
-      "workspace_tab.select", "workspace_tab.next", "workspace_tab.previous", "workspace_tab.goto",
-      "pane.focus", "pane.focus_left", "pane.focus_right", "pane.focus_up", "pane.focus_down",
-      "pane.focus_in_slot", "pane.copy_id", "workspace_tab.toggle_git_sidebar":
-      return true
-    default:
-      return false
-    }
-  }
-
   func claimComposerFocus(in tabID: WorkspaceTabID) {
     guard observesComposerTab(tabID),
       let paneID = workspaceStore.selectedTabStore.selectedTab?
@@ -620,6 +420,7 @@ final class ForwardedWorkspaceGraph {
     else { return .unavailable(Self.offlineAction) }
 
     _ = store.selectPaneContent(paneID, in: tabID)
+    sessionPersistenceCoordinator.markViewStateDirty()
     let surface = surfaceRegistry.surface(for: tabID)
     if tab.focusState.selectedPaneContentID != paneID,
       let updatedTab = store.tabs.first(where: { $0.id == tabID })
@@ -671,9 +472,7 @@ final class ForwardedWorkspaceGraph {
 
   // The local projection's surface callbacks mutate stores directly. Bind the same surface
   // to this graph's gate so native drag, split and close gestures cannot bypass dispatch.
-  func selectedSurface(
-    showCloseFailure: (@MainActor (String) async -> Void)? = nil
-  ) -> BonsplitWorkspaceTabSurface? {
+  func selectedSurface() -> BonsplitWorkspaceTabSurface? {
     // The stores are not observable. Reading the projection makes the view that asks for
     // the surface ask again whenever this graph's tab or workspace selection changes.
     _ = projection.model
@@ -732,29 +531,14 @@ final class ForwardedWorkspaceGraph {
     let tabID = tab.id
     let surface = BonsplitWorkspaceTabSurface(
       workspaceTabID: tabID, layoutState: tab.layoutState, paneContents: tab.paneContents,
-      reservePane: {
-        store.reservePlaceholderPaneIdentity(
-          for: tabID, inheritingFrom: $0,
-          paneID: SessionPersistenceCoordinator.replayID("new_pane_id").map { PaneContentID($0) },
-          slotID: SessionPersistenceCoordinator.replayID("new_slot_id").map { PaneSlotID($0) })
-      },
-      applySnapshot: { [weak self] snapshot, pane in
+      applySnapshot: { [weak self] snapshot in
         guard let self, sessionPersistenceCoordinator.acceptsStructuralActions else {
           return .rejected(Self.offlineAction.diagnosticCode)
         }
-        guard pane == nil || pane?.kind == .terminal || pane?.kind == .browser
-          || (pane?.kind == .diff && git != nil)
-          || (pane?.kind == .sshTerminal && terminalBootstrap.managedSSHRuntime != nil)
-           || (pane?.kind == .filePreview && files.supports(ForwardedFilesRuntime.previewMethods))
-        else {
-          return .rejected(Self.unsupportedAction.diagnosticCode)
-        }
-        let result = store.applyBonsplitLayoutSnapshot(
-          snapshot, to: tabID, appendingPaneContent: pane)
+        let result = store.applyBonsplitLayoutSnapshot(snapshot, to: tabID)
         if case .applied = result {
-          if let pane, pane.kind == .terminal { terminalBootstrap.prepare(pane, in: tabID) }
           retryPendingTerminalNotifications()
-          sessionPersistenceCoordinator.recordObservedLayoutMutation(reason: "pane.layout.geometry")
+          sessionPersistenceCoordinator.markViewStateDirty()
         }
         return result
       },
@@ -762,49 +546,26 @@ final class ForwardedWorkspaceGraph {
         guard self?.retired == false else { return .notFound(paneID) }
         let result = store.selectPaneContent(paneID, in: tabID)
         if case .focused = result {
-          self?.sessionPersistenceCoordinator.recordObservedFocusMutation(reason: "pane.focus")
+          self?.sessionPersistenceCoordinator.markViewStateDirty()
           self?.files.reconcile()
         }
         return result
       },
-      preflightClosePaneContent: { [weak self] paneID in
-        guard self?.sessionPersistenceCoordinator.acceptsStructuralActions == true else {
-          return .paneNotFound(paneID)
-        }
-        return store.preflightClosePaneContent(paneID, in: tabID)
-      },
-      closePaneContent: { [weak self] paneID in
-        guard let self, sessionPersistenceCoordinator.acceptsStructuralActions else {
-          return .paneNotFound(paneID)
-        }
-        return closeSurfacePane(paneID, in: tabID, store: store)
-      },
-      recordDirectCloseMutation: { [weak self] in
-        self?.sessionPersistenceCoordinator.recordObservedLayoutMutation(reason: "pane.close")
-        self?.files.reconcile()
-      },
       dispatchAction: { [weak self] request, confirmation in
         guard let self else { return .unavailable(Self.offlineAction) }
-        let result = dispatchSurfaceAction(request, confirmation: confirmation)
-        if request.id == "pane.close" {
-          CommandRoutingLaunchBootstrap.reportRemoteWorkspaceRefusal(result, target: .forwarded(self)) { message in
-            Task { @MainActor [weak self] in
-              guard let self else { return }
-              let isStillShown: @MainActor () -> Bool = { self.isDisplayed && !self.retired }
-              guard isStillShown() else { return }
-              let showCloseFailure = showCloseFailure ?? { message in
-                await ImagePasteNotificationService.shared.notifyCloseFailure(message: message, isStillShown: isStillShown)
-              }
-              await showCloseFailure(message)
-            }
-          }
-        }
-        return result
+        return dispatchSurfaceAction(request, confirmation: confirmation)
       },
       confirmAction: { prompt, _ in RuntimeLaunchBootstrap.confirmAction(prompt) },
       layoutLifecycleRecorder: lifecycle, paneContentRenderer: renderer,
       managedSSHCloseState: store.managedSSHCloseState)
     surface.paneOwnerServerID = { [serverID] in serverID }
+    surface.setDividerRatio = { [weak self] branch, ratio in
+      let arrangement = PaneArrangement(
+        commands: { self?.sessionWriter.sessionCommands },
+        focusGuard: { [weak self] tabID in self?.terminalLinkFocusGuard(in: tabID) ?? { false } })
+      return await arrangement.setRatio(tab: tabID, branch: branch, ratio: ratio)
+    }
+    surface.currentTabRecord = { [store] in store.tabs.first { $0.id == tabID } }
     surfaceRegistry.register(surface, for: tabID)
     restoreForwardedPasteLoading(in: tab, surface: surface)
     surface.setActive(true)
@@ -817,59 +578,9 @@ final class ForwardedWorkspaceGraph {
     return surface
   }
 
-  private func withRoutedPaneClose<Result>(perform: () -> Result) -> Result {
-    let previous = isRoutedPaneClose
-    isRoutedPaneClose = true
-    defer { isRoutedPaneClose = previous }
-    return perform()
-  }
-
-  private func closeSurfacePane(
-    _ paneID: PaneContentID, in tabID: WorkspaceTabID, store: WorkspaceTabStore
-  ) -> PaneContentCloseResult {
-    if isRoutedPaneClose || SessionPersistenceCoordinator.replayingTerminalExit {
-      return store.closePaneContent(paneID, in: tabID)
-    }
-    let preflight = store.preflightClosePaneContent(paneID, in: tabID)
-    guard case .closed = preflight else { return preflight }
-    if store.tabs.first(where: { $0.id == tabID })?
-      .paneContents.first(where: { $0.id == paneID })?.kind == .terminal
-    {
-      terminalRuntimeRegistry.resetUserClosePreflight(paneID)
-      var result = terminalRuntimeRegistry.preflightUserClose(paneID, reason: .userRequested)
-      if case .requiresConfirmation(let prompt) = result,
-        RuntimeLaunchBootstrap.confirmAction(prompt),
-        servicesAvailable
-      {
-        result = terminalRuntimeRegistry.preflightUserClose(
-          paneID, reason: .userConfirmed(prompt.id))
-      }
-      switch result {
-      case .closed, .notRunning:
-        let closed = store.closePaneContent(paneID, in: tabID)
-        if case .closed = closed {
-          _ = terminalRuntimeRegistry.commitUserClose(paneID)
-          terminalRuntimeRegistry.destroy(paneID)
-        }
-        tools.reconcile()
-        return closed
-      case .requiresConfirmation, .failed: return .paneNotFound(paneID)
-      }
-    }
-    guard terminalBootstrap.managedSSHPaneIDs(in: [paneID]).isEmpty else {
-      _ = dispatchSurfaceAction(
-        ActionRequest(id: "pane.close", payload: [
-          "workspace_tab_id": .string(tabID.rawValue), "pane_id": .string(paneID.rawValue),
-        ]), confirmation: .none)
-      return .paneNotFound(paneID)
-    }
-    let result = store.closePaneContent(paneID, in: tabID)
-    if case .closed = result { browserCoordinator.releaseRuntime(for: paneID) }
-    return result
-  }
-
   func suspend() {
     guard !suspended else { return }
+    sessionWriter.viewState?.flush()
     suspended = true
     observeComposerSelection()
     terminalMetadata.stopObservingNotifications()
@@ -878,14 +589,18 @@ final class ForwardedWorkspaceGraph {
     refreshManagedSSHViewers()
     panels.setActive(false)
     files.invalidate()
-    sessionWriter.suspendForwardedWrites()
-    // Resolve a pending capture before another graph loads this installation's view state.
-    sessionPersistenceCoordinator.flush(reason: "remote_suspended")
+    sessionWriter.suspendForwardedObservation()
+  }
+
+  func finishSavingForAppTermination() async {
+    await git?.commitDiffRestoreHints()
+    await sessionPersistenceCoordinator.finishSavingForAppTermination()
   }
 
   func retire() {
     guard !retired else { return }
     retired = true
+    sessionWriter.viewState?.retire()
     observeComposerSelection()
     terminalMetadata.stopObservingNotifications()
     tools.reconcile()
@@ -896,11 +611,12 @@ final class ForwardedWorkspaceGraph {
     browser.runtimeStore.reconcile(livePaneContentIDs: [])
     panels.setActive(false)
     files.invalidate()
-    sessionWriter.suspendForwardedWrites()
+    sessionWriter.suspendForwardedObservation()
     terminalRuntimeRegistry.bindProcessExitHandler(nil)
-    terminalRuntimeRegistry.bindMetadataHandler(nil)
     terminalRuntimeRegistry.bindObservedFocusHandler(nil)
     terminalRuntimeRegistry.bindOpenPathHandler(nil)
+    terminalRuntimeRegistry.bindOpenURLRewriteHandler(nil)
+    relay?.close()
     for pane in workspaceStore.workspaces.flatMap({ $0.tabStore.tabs }).flatMap(\.paneContents)
     where pane.kind == .terminal {
       terminalRuntimeRegistry.destroy(pane.id)
@@ -915,31 +631,7 @@ final class ForwardedWorkspaceGraph {
     panels.profiles.publishPaneProjection(workspaceStore.sshProfilePaneProjection)
   }
 
-  private func routeTerminalExit(
-    _ paneID: PaneContentID, report: TerminalProcessExitReport, service: ServerSessionService,
-    resource: ServerSSHConnectionResource? = nil
-  ) {
-    guard !retired, resource != nil || terminalBootstrap.managedSSHPaneIDs(in: [paneID]).isEmpty
-    else { return }
-    terminalExitRouter.withForwardedExitPolicy(
-      for: paneID, report: report, service: service, handshake: handshake
-    ) { [weak self] policy in
-      guard let self, !retired else { return }
-      if let policy, sessionPersistenceCoordinator.acceptsStructuralActions {
-        withRoutedPaneClose {
-          if let resource {
-            terminalExitRouter.handleManagedSSHExit(paneID, resource: resource, policy: policy)
-          } else {
-            terminalExitRouter.handleExit(paneContentID: paneID, report: report, policy: policy)
-          }
-        }
-      } else {
-        terminalRuntimeRegistry.processExited(paneID, report: report, retainingSurface: true)
-      }
-    }
-  }
-
-  private func refreshManagedSSHViewers() {
+  func refreshManagedSSHViewers() {
     guard let managed = terminalBootstrap.managedSSHRuntime else { return }
     let next = isDisplayed && servicesAvailable ? workspaceStore.selectedWorkspaceID : nil
     guard next != managedSSHWorkspaceID else { return }

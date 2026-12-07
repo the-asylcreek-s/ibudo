@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import IbudoCommands
 import IbudoCore
+import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoServices
 import IbudoStorage
@@ -24,6 +25,7 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
         service: .init(client: .init(transport: local), identity: local.identity),
         revision: "viewer", owner: .local(clientDatabase: nil)),
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingSessionRestoreTerminalAdapter() })
+    let sources = StreamSources()
     let runtime = RemoteServersRuntime(client: .init(transport: local)) { _, epoch in
       try await self.loadLayout(transport, expectedEpoch: epoch, liveLayout: true)
     }
@@ -32,20 +34,24 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: root) }
     runtime.configureWorkspaceLoading(
       viewStateRoot: root, configuration: nil, trace: viewer.runtimeTraceRecorder,
-      adapter: { _ in RecordingSessionRestoreTerminalAdapter() })
+      adapter: { _ in RecordingSessionRestoreTerminalAdapter() },
+      streamSource: { sources.make() })
     runtime.apply(try listing([transport.identity]), identity: local.identity)
     for _ in 0..<200 {
       if runtime.graph(for: transport.identity.serverID) != nil { break }
       try await Task.sleep(for: .milliseconds(10))
     }
     let graph = try XCTUnwrap(runtime.graph(for: transport.identity.serverID))
+    try await eventually { sources.count == 1 }
     let workspaceID = graph.workspaceStore.selectedWorkspaceID
     let tabs = graph.workspaceStore.selectedTabStore
     let tabID = tabs.selectedTabID
     let paneID = tabs.selectedTab?.focusState.selectedPaneContentID
     XCTAssertFalse(graph.isDisplayed)
     let edit = try renamedLayout(rows, "Changed on host")
-    await transport.publishLayout(.layout("foreign", edit, resetCounter: 0))
+    sources.continuations[0].yield(
+      StreamFixtures.snapshot(
+        identity: transport.identity, rows: edit.storageRows, sequence: 1, revision: "foreign"))
     for _ in 0..<200 {
       if graph.workspaceStore.workspaces.last?.name == "Changed on host" { break }
       try await Task.sleep(for: .milliseconds(10))
@@ -57,22 +63,21 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
     XCTAssertEqual(tabs.selectedTabID, tabID)
     XCTAssertEqual(tabs.selectedTab?.focusState.selectedPaneContentID, paneID)
     await runtime.finishWorkspaceSaving()
-    await transport.finishWait()
     let localSubmissions = await local.submissions
     let remoteSubmissions = await transport.submissions
-    XCTAssertEqual(remoteSubmissions.map(\.method), ["read", "read"])
+    XCTAssertEqual(remoteSubmissions.map(\.method), ["read"])
     XCTAssertTrue(localSubmissions.isEmpty)
     XCTAssertTrue(try SessionStore(database: clientDatabase).currentSessionRows().windows.isEmpty)
   }
 
-  func testIdenticalIDsUseIndependentRevisionsAndLeaveViewerRowsAlone() async throws {
+  func testIdenticalIDsSendIndependentTitleCommandsAndLeaveViewerRowsAlone() async throws {
     let rows = try SessionRestoreFixture.validTwoTabRows()
     let snapshot = ServerSessionSnapshot(rows: rows)
     let first = SessionPersistenceTransport(
-      replies: [.layout("first", snapshot), .mutation("first-next"), .mutation("first-last")],
+      replies: [.layout("first", snapshot)],
       identity: ServerIdentity(serverID: "first-host", epoch: "first-epoch"))
     let second = SessionPersistenceTransport(
-      replies: [.layout("second", snapshot), .mutation("second-next"), .mutation("second-last")],
+      replies: [.layout("second", snapshot)],
       identity: ServerIdentity(serverID: "second-host", epoch: "second-epoch"))
 
     let root = URL.temporaryDirectory.appendingPathComponent("b5-\(UUID().uuidString.prefix(8))")
@@ -112,32 +117,20 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
     }
     let firstGraph = try XCTUnwrap(runtime.graph(for: first.identity.serverID))
     let secondGraph = try XCTUnwrap(runtime.graph(for: second.identity.serverID))
-    for round in 1...2 {
-      var payload: [String: ActionPayload] = ["workspace_tab_id": .string("tab-a")]
-      if round == 2 { payload["before_workspace_tab_id"] = .string("tab-b") }
-      for graph in [firstGraph, secondGraph] {
-        guard case .succeeded = graph.dispatch(
-          ActionRequest(id: "workspace_tab.reorder", payload: payload)
-        ) else { return XCTFail("Could not reorder tab-a in \(graph.serverID)") }
-      }
-      for _ in 0..<200 {
-        let counts = (await first.submissions.count, await second.submissions.count)
-        if counts == (round + 1, round + 1) { break }
-        try await Task.sleep(for: .milliseconds(10))
-      }
+    let request = ActionRequest(id: "pane.rename", payload: [
+      "workspace_tab_id": .string("tab-a"), "pane_id": .string("pane-a"), "title": .string("Owner"),
+    ])
+    for (graph, transport) in [(firstGraph, first), (secondGraph, second)] {
+      let channel = RecordingCommandChannel.install(on: graph.sessionWriter)
+      let result = try await graph.dispatchAsync(request)
+      XCTAssertEqual(result, .succeeded(.init(actionID: request.id)))
+      XCTAssertEqual(channel.sent, [
+        .init(operation: "pane.rename", arguments: ["paneID": "pane-a", "title": "Owner"]),
+      ])
+      let submissions = await transport.submissions
+      XCTAssertEqual(submissions.map(\.method), ["read"])
     }
     await runtime.finishWorkspaceSaving()
-
-    for (transport, expected) in [
-      (first, ["first", "first-next"]), (second, ["second", "second-next"]),
-    ] {
-      let submissions = await transport.submissions
-      XCTAssertEqual(submissions.map(\.method), ["read", "replace", "replace"])
-      XCTAssertEqual(submissions.compactMap(\.revision), expected)
-      XCTAssertEqual(
-        submissions.dropFirst().compactMap { $0.snapshot?.workspaceTabs.map(\.id) },
-        [["tab-b", "tab-a"], ["tab-a", "tab-b"]])
-    }
     let viewerMethods = try queuedViewerMethods(listener)
     XCTAssertFalse(
       viewerMethods.contains { $0.hasPrefix("session.") },
@@ -222,11 +215,11 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
     return try JSONDecoder().decode(RemoteServersSnapshot.self, from: data)
   }
 
-  func testOfflineDropsPendingWriteAndConflictReloadsWithoutLosingViewCapture() async throws {
+  func testSuspendStopsObservationAndViewStateSurvivesReload() async throws {
     let rows = try SessionRestoreFixture.validTwoTabRows()
     let snapshot = ServerSessionSnapshot(rows: rows)
     let previous = SessionPersistenceTransport(
-      replies: [.mutation("lost-reply")], pauseFirstSubmit: true,
+      replies: [],
       identity: ServerIdentity(serverID: "host", epoch: "old-epoch"))
     let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -237,44 +230,28 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
         client: ServerServiceClient(transport: previous), identity: previous.identity),
       revision: "before-drop"
     ), viewState: viewState)
-    XCTAssertTrue(oldWriter.enqueue(rows) { result in
-      if case .success = result { XCTFail("Accepted a reply after disconnect") }
-    })
-    await previous.waitForFirstSubmit()
-
-    var dropped = false
-    XCTAssertTrue(oldWriter.enqueue(rows) { result in
-      if case .failure = result { dropped = true }
-    })
-    oldWriter.suspendForwardedWrites()
-    XCTAssertTrue(dropped)
+    XCTAssertTrue(oldWriter.acceptsStructuralActions)
+    oldWriter.suspendForwardedObservation()
     XCTAssertFalse(oldWriter.acceptsStructuralActions)
-    XCTAssertFalse(oldWriter.enqueue(rows) { _ in })
-    await previous.resumeFirstSubmit()
+    XCTAssertFalse(oldWriter.canObserveLayout)
     try await oldWriter.finishSaving()
-    let previousSubmissions = await previous.submissions
-    XCTAssertEqual(previousSubmissions.map(\.method), ["replace"])
 
     let replacement = SessionPersistenceTransport(
       replies: [
-        .layout("after-reconnect", snapshot), .conflict, .layout("after-conflict", snapshot),
+        .layout("after-reconnect", snapshot), .layout("after-reload", snapshot),
       ],
       identity: ServerIdentity(serverID: "host", epoch: "new-epoch"))
     let reconnected = try await load(replacement)
     var reload: Task<Load, Error>?
-    let conflict = forwardedWriter(
+    let writer = forwardedWriter(
       reconnected, viewState: viewState,
       onWriteFailure: { error in
-        XCTAssertEqual(
-          error as? ServerServiceError,
-          .remote(code: "session_conflict", message: "Session operation: session_conflict"))
+        XCTAssertEqual(error as? ServerServiceError, .disconnected)
         reload = Task { try await self.load(replacement) }
       })
-    let rejected = expectation(description: "Conflict completes the write")
-    XCTAssertTrue(conflict.enqueue(rows) { _ in rejected.fulfill() })
-    await fulfillment(of: [rejected], timeout: 5)
-    XCTAssertFalse(conflict.acceptsStructuralActions)
-    XCTAssertFalse(conflict.failed)
+    writer.fail(ServerServiceError.disconnected)
+    XCTAssertFalse(writer.acceptsStructuralActions)
+    XCTAssertFalse(writer.failed)
 
     var selection = rows
     let window = try XCTUnwrap(rows.windows.first)
@@ -285,15 +262,17 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
       id: window.id, selectedWorkspaceID: window.selectedWorkspaceID,
       payload: String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self),
       updatedAt: window.updatedAt)
-    XCTAssertFalse(conflict.enqueue(selection) { _ in })
+    let scheduler = TestSessionPersistenceScheduler()
+    viewState.bind(scheduler: scheduler) { SessionViewStateRows.extract(selection) }
+    viewState.markDirty()
+    scheduler.runScheduled()
     let reloaded = try await XCTUnwrap(reload).value
-    XCTAssertEqual(reloaded.revision, "after-conflict")
+    XCTAssertEqual(reloaded.revision, "after-reload")
     let reopened = SessionViewStateStore(root: root, serverID: "host").load(rows)
     XCTAssertFalse(try XCTUnwrap(SessionRestorePlanner(defaultTerminalCWD: "/remote").plan(
-      from: reopened, restoreOnStartup: .lastSession).window).isFullscreen)
+      from: reopened).window).isFullscreen)
     let submissions = await replacement.submissions
-    XCTAssertEqual(submissions.map(\.method), ["read", "replace", "read"])
-    XCTAssertEqual(submissions[1].revision, "after-reconnect")
+    XCTAssertEqual(submissions.map(\.method), ["read", "read"])
   }
 
   func testUnavailableLayoutCanBeRetriedAndOnlyOwnerMayReset() async throws {
@@ -303,9 +282,14 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
       .layout("reset-pending", snapshot, resetTerminals: ["pane-a"]),
       .layout("ready", snapshot),
     ])
-    for (hostDefaults, methods) in [(false, Array(ServerSessionService.methods)), (true, [])] {
+    let fullMethods = Array(ServerSessionService.methods) + [ServerSessionStream.method]
+    for (hostDefaults, methods, liveLayout) in [
+      (false, fullMethods, true), (true, [], true),
+      (true, Array(ServerSessionService.methods), true), (true, fullMethods, false),
+    ] {
       do {
-        _ = try await load(transport, hostDefaults: hostDefaults, methods: methods)
+        _ = try await loadLayout(
+          transport, hostDefaults: hostDefaults, methods: methods, liveLayout: liveLayout)
         XCTFail("Expected missing capability to block loading")
       } catch {
         XCTAssertEqual(reason(error), "Update Ibudo on mini.")
@@ -342,6 +326,57 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
     XCTAssertEqual(methods, ["read", "read", "read"])
   }
 
+  func testEmptyOwnerAndViewerRestoreServerIDs() async throws {
+    let empty = ServerSessionSnapshot(
+      windows: [], workspaces: [], workspaceTabs: [], paneTabs: [], layoutSnapshots: [])
+    let rows = try SessionRestoreFixture.bootstrappedRows()
+    let owner = SessionPersistenceTransport(replies: [
+      .layout("empty", empty), .bootstrap, .layout("ready", .init(rows: rows)),
+    ])
+    let viewer = SessionPersistenceTransport(replies: [
+      .layout("empty", empty), .bootstrapTimeout, .layout("ready", .init(rows: rows)),
+    ])
+    let service = ServerSessionService(client: .init(transport: owner), identity: owner.identity)
+    let localServer = LocalServerService(socketPath: "/nonexistent/ibudo-session-bootstrap.sock")
+    let ownerLayout = try await LocalTerminalServer.readSession(afterCleaningUp: service, on: localServer)
+    let plan = try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
+      from: ownerLayout.layout.value.snapshot.storageRows)
+    XCTAssertFalse(ownerLayout.didReset)
+    XCTAssertEqual(plan.selectedTabID?.rawValue, "server-tab")
+    XCTAssertEqual(plan.restoredTerminalPaneIDs.map(\.rawValue), ["server-pane"])
+
+    let loaded = try await loadLayout(viewer)
+    let graph = try makeGraph(loaded)
+    XCTAssertEqual(graph.workspaceStore.selectedTabStore.selectedTabID.rawValue, "server-tab")
+    XCTAssertEqual(
+      graph.workspaceStore.selectedTabStore.selectedTab?.focusState.selectedPaneContentID?.rawValue,
+      "server-pane")
+    for transport in [owner, viewer] {
+      let methods = await transport.submissions.map(\.method)
+      XCTAssertEqual(methods, ["read", "bootstrap", "read"])
+    }
+  }
+
+  func testNonemptyViewerWithEmptyConfigurationOnlyReads() async throws {
+    let rows = try SessionRestoreFixture.bootstrappedRows()
+    let transport = SessionPersistenceTransport(replies: [.layout("ready", .init(rows: rows))])
+    let graph = try makeGraph(try await loadLayout(transport))
+    XCTAssertEqual(graph.workspaceStore.selectedTabStore.selectedTabID.rawValue, "server-tab")
+    let methods = await transport.submissions.map(\.method)
+    XCTAssertEqual(methods, ["read"])
+  }
+
+  private func makeGraph(_ loaded: RemoteServersRuntime.LayoutLoad) throws -> ForwardedWorkspaceGraph {
+    let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    return try ForwardedWorkspaceGraph(
+      handshake: loaded.handshake, service: loaded.service, layout: loaded.layout.value,
+      viewStateRoot: root,
+      configuration: RuntimeLaunchBootstrapSessionRestoreTests.configuration(restoreOnStartup: .empty),
+      trace: RuntimeTraceRecorder(lineSink: { _ in }), adapter: RecordingSessionRestoreTerminalAdapter(),
+      onWriteFailure: { _ in XCTFail("Unexpected write failure") }, onReconnect: {})
+  }
+
   private typealias Load = (service: ServerSessionService, revision: String)
 
   private func reason(_ error: Error) -> String {
@@ -350,7 +385,8 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
 
   private func load(
     _ transport: SessionPersistenceTransport, hostDefaults: Bool = true,
-    methods: [String] = Array(ServerSessionService.methods), expectedEpoch: String? = nil
+    methods: [String] = Array(ServerSessionService.methods) + [ServerSessionStream.method],
+    expectedEpoch: String? = nil
   ) async throws -> Load {
     let result = try await loadLayout(
       transport, hostDefaults: hostDefaults, methods: methods, expectedEpoch: expectedEpoch)
@@ -359,8 +395,9 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
 
   private func loadLayout(
     _ transport: SessionPersistenceTransport, hostDefaults: Bool = true,
-    methods: [String] = Array(ServerSessionService.methods), expectedEpoch: String? = nil,
-    liveLayout: Bool = false
+    methods: [String] = Array(ServerSessionService.methods) + [ServerSessionStream.method],
+    expectedEpoch: String? = nil,
+    liveLayout: Bool = true
   ) async throws -> RemoteServersRuntime.LayoutLoad {
     let metadata: [String: Any] = [
       "hostname": "mini", "home": "/remote", "os": "darwin",

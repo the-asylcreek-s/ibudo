@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import IbudoCore
 
@@ -21,40 +20,6 @@ extension WorkspaceTabStore {
     }
 
     tabs[tabIndex].paneContents[paneIndex].terminalContext = context
-  }
-
-  @discardableResult
-  public func updateSSHServerConnection(
-    resource: ServerSSHConnectionResource?, pending: ServerSSHPendingConnection?,
-    for paneContentID: PaneContentID
-  ) -> Bool {
-    updateSSHTerminalContext(for: paneContentID) { context in
-      context.serverResource = resource
-      context.pendingServerConnection = pending
-    }
-  }
-
-  @discardableResult
-  public func updateManagedSSHBindingState(
-    _ state: SSHTerminalPaneContext.ManagedBindingState?, for paneID: PaneContentID
-  ) -> Bool {
-    updateSSHTerminalContext(for: paneID) { context in
-      context.managedBindingState = state
-      if let state {
-        context.serverResource = nil
-        context.pendingServerConnection = nil
-        context.startupProgress = nil
-        context.processState = state == .awaiting ? .launching : .notStarted
-      }
-    }
-  }
-
-  @discardableResult
-  public func updateSSHClosePending(_ closePending: Bool, for paneContentID: PaneContentID) -> Bool
-  {
-    updateSSHTerminalContext(for: paneContentID) { context in
-      context.closePending = closePending
-    }
   }
 
   @discardableResult
@@ -103,6 +68,8 @@ extension WorkspaceTabStore {
     for paneContentID: PaneContentID
   ) -> Bool {
     updateSSHTerminalContext(for: paneContentID) { context in
+      // A pane with a connection resource shows the state the server wrote on its row.
+      guard context.serverResource == nil else { return }
       context.processState = state
     }
   }
@@ -158,7 +125,7 @@ extension WorkspaceTabStore {
       paneContentID: match.pane.id,
       paneIndex: match.pane.displayIndex,
       paneTitle: match.pane.effectiveTitle,
-      titleSource: titleSource(for: match.pane),
+      titleSource: match.pane.terminalTitleSource,
       hasUserTitleOverride: match.pane.titleOverride != nil,
       requestedCWD: context.requestedCWD,
       reportedCWD: context.reportedCWD,
@@ -167,68 +134,13 @@ extension WorkspaceTabStore {
         && match.tab.focusState.selectedPaneContentID == match.pane.id
     )
   }
-
-  @discardableResult
-  public func replaceExitedTerminalWithFreshTerminal(
-    paneContentID: PaneContentID,
-    requestedCWD: String
-  ) -> WorkspaceTabTerminalReplacementResult {
-    guard
-      let tabIndex = tabs.firstIndex(where: { tab in
-        tab.paneContents.contains { $0.id == paneContentID }
-      })
-    else {
-      return .paneNotFound(paneContentID)
-    }
-    guard let paneIndex = tabs[tabIndex].paneContents.firstIndex(where: { $0.id == paneContentID })
-    else {
-      return .paneNotFound(paneContentID)
-    }
-
-    let previousPane = tabs[tabIndex].paneContents[paneIndex]
-    guard previousPane.kind.isTerminalLike else {
-      return .notTerminal(paneContentID)
-    }
-
-    let newPaneID = Self.replacementID(for: paneContentID)
-    let newPane = PaneContentRecord(
-      id: newPaneID,
-      displayIndex: previousPane.displayIndex,
-      kind: .terminal,
-      terminalContext: TerminalPaneContext(requestedCWD: requestedCWD),
-      titleOverride: previousPane.titleOverride,
-      fallbackTitle: previousPane.fallbackTitle
-    )
-    guard case .replaced = replacePaneContent(paneContentID, with: newPane, in: tabs[tabIndex].id)
-    else { return .duplicatePaneContentID(newPaneID) }
-    return .replaced(oldPaneContentID: paneContentID, newPaneContentID: newPaneID)
-  }
-
-  // An exited ordinary terminal ID cannot start again, so it also identifies the exit.
-  // UUIDv5 gives every viewer the same replacement in Ibudo's fixed namespace.
-  private static func replacementID(for paneID: PaneContentID) -> PaneContentID {
-    let namespace = UUID(uuidString: "651C89B6-67FC-4FA4-B8B5-A3C64DB1BB2D")!.uuid
-    var name = withUnsafeBytes(of: namespace) { Data($0) }
-    name.append(contentsOf: paneID.rawValue.utf8)
-    var bytes = Array(Insecure.SHA1.hash(data: name).prefix(16))
-    bytes[6] = (bytes[6] & 0x0f) | 0x50
-    bytes[8] = (bytes[8] & 0x3f) | 0x80
-    return PaneContentID(UUID(uuid: (
-      bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-      bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]
-    )).uuidString)
-  }
-
 }
 
 extension PaneContentRecord {
   mutating func preserveViewerState(
-    from previous: PaneContentRecord, savedTerminalDirectory: String?, savedPaneTitle: String?
+    from previous: PaneContentRecord, savedTerminalDirectory: String?
   ) {
     guard kind == previous.kind else { return }
-    if previous.titleOverride != savedPaneTitle {
-      titleOverride = previous.titleOverride
-    }
 
     if let live = previous.terminalContext {
       if live.reportedCWD != savedTerminalDirectory {
@@ -244,17 +156,22 @@ extension PaneContentRecord {
       if restored.titleMetadata.programTitle == nil {
         restored.titleMetadata = live.titleMetadata
       }
-      // SSH reports are viewer-local and never enter session rows.
-      restored.reportedRemoteCWD = live.reportedRemoteCWD
-      restored.serverResource = live.serverResource
-      restored.managedBindingState = live.managedBindingState
-      restored.processState = live.processState
-      restored.startupProgress = live.startupProgress
-      restored.remoteConnectionGeneration = live.remoteConnectionGeneration
-      restored.updateRemoteCapabilitySessionID(live.remoteCapabilitySessionID)
-      restored.remoteCapabilityState = live.remoteCapabilityState
-      restored.remoteCapabilityDiagnostic = live.remoteCapabilityDiagnostic
-      restored.remoteCapabilitySummary = live.remoteCapabilitySummary
+      let attemptChanged =
+        if let liveResource = live.serverResource, let restoredResource = restored.serverResource {
+          liveResource.generation != restoredResource.generation
+        } else {
+          false
+        }
+      if !attemptChanged {
+        // SSH reports are viewer-local and never enter session rows.
+        restored.reportedRemoteCWD = live.reportedRemoteCWD
+        restored.startupProgress = live.startupProgress
+        restored.remoteConnectionGeneration = live.remoteConnectionGeneration
+        restored.updateRemoteCapabilitySessionID(live.remoteCapabilitySessionID)
+        restored.remoteCapabilityState = live.remoteCapabilityState
+        restored.remoteCapabilityDiagnostic = live.remoteCapabilityDiagnostic
+        restored.remoteCapabilitySummary = live.remoteCapabilitySummary
+      }
       sshTerminalContext = restored
     }
   }

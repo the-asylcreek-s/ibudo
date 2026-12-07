@@ -27,7 +27,7 @@ extension ForwardedFilesOwnershipTests {
     let owner = try RuntimeLaunchBootstrap.runtime(
       filesServices: .localFixture, configuration: nil, database: StorageTestFixture.migratedDatabase(),
       restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/repo")
-        .plan(from: rows, restoreOnStartup: .lastSession),
+        .plan(from: rows),
       serverSessionPersistence: ServerSessionPersistence(
         service: service, revision: "remote", owner: .local(clientDatabase: nil)),
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
@@ -399,14 +399,14 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(accepted.map(\.absoluteRemotePath), [path, outsidePath])
   }
 
-  func testForwardedNvimFileActionsSurviveClosingPreview() async throws {
+  func testForwardedNvimFileActionsSurviveRemovingPreview() async throws {
     let path = "/repo/other.txt"
     let owner = FilesOwnerFixture(
       replies: [
         .layout(
           "remote", ServerSessionSnapshot(rows: try Self.workspaceRows(secondPane: true)),
           resetCounter: 0),
-        .mutation("preview"), .mutation("close"),
+        .mutation("preview"), .mutation("removed"),
       ], files: [path: "owner"])
     await owner.publishTools(hostToolSnapshot())
     let (local, graph) = try await makeRuntime(
@@ -434,8 +434,14 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(selected.kind, "filePreview")
     XCTAssertEqual(surface.controller.tabs(inPane: slot).count, 2)
     XCTAssertEqual(graph.tools.nvimFilePayload(in: graph.actionContext()), payload)
+    // The chrome only asks the server to close; the server's batch removes the preview.
+    graph.showCloseFailure = { _, _ in }
     let close = try XCTUnwrap(surface.controller.onTabCloseRequest)
     XCTAssertFalse(close(selected.id, slot))
+    let previewID = try XCTUnwrap(surface.tabIDMap[selected.id])
+    let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
+    guard case .closed = graph.workspaceStore.selectedTabStore.closePaneContent(previewID, in: tabID)
+    else { return XCTFail("Could not remove the preview") }
 
     let context = graph.actionContext()
     XCTAssertEqual(context.selectedPane?.id, "files-terminal")
@@ -499,8 +505,8 @@ extension ForwardedFilesOwnershipTests {
     let open = graph.dispatch(panel.openPreviewRequest(for: row))
     guard case .succeeded = open else { return XCTFail("Could not open SSH Files row: \(open)") }
     let path = "/nvim/project/notes.txt"
-    let preview = graph.workspaceStore.selectedTabStore.selectedTab?.paneContents
-      .first { $0.kind == .filePreview }?.filePreviewContext?.location.remote
+    let preview = try await openedPreview(in: graph.workspaceStore.selectedTabStore)
+      .filePreviewContext?.location.remote
     XCTAssertEqual(preview?.path, path)
     XCTAssertEqual(preview?.sourcePaneContentID, "nested-pane")
     for _ in 0..<200 {
@@ -513,47 +519,6 @@ extension ForwardedFilesOwnershipTests {
     let ownerRequests = await owner.fileRequests
     XCTAssertFalse(ownerRequests.contains("files.list"))
     XCTAssertFalse(ownerRequests.contains("files.read"))
-  }
-
-  func testForwardedSSHNeovimClaimOpensInSourceSplit() async throws {
-    let (owner, ssh, resource) = try nestedToolOwner(reportsCWD: true, otherSplit: true)
-    let (_, graph) = try await makeRuntime(
-      owner: owner, methods: CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods
-        .union(Self.fileMethods).union(ServerToolOpenService.methods).union(ServerComposerService.methods))
-    try await waitForFiles { graph.liveSSHContext(paneID: "nested-pane", tabID: "files-tab") != nil }
-    _ = try XCTUnwrap(graph.selectedSurface())
-    XCTAssertEqual(graph.workspaceStore.selectedTabStore.selectedTab?.focusState.selectedPaneContentID, "other-terminal")
-    let root = "/nvim/project"
-    let path = root + "/notes.txt"
-    await ssh.allowCapturedFileReads(root: root)
-    await ssh.holdPreviewRead(root: root)
-    await owner.session.pauseNextSubmit(for: "replace")
-    addTeardownBlock {
-      await ssh.resumeFileSearch()
-      await owner.session.resumeFirstSubmit()
-    }
-    await owner.publishToolOpen(
-      tabID: "files-tab", paneID: "nested-pane", path: path, root: root,
-      ssh: (resource, OwnerPaneService.helperID))
-    let observer = Task { await graph.observeToolOpens(tabID: "files-tab", isShowing: { true }) }
-    defer { observer.cancel() }
-
-    for _ in 0..<200 {
-      let submitted = await owner.session.submissions.contains { $0.method == "replace" }
-      if submitted, await ssh.isFileSearchPaused { break }
-      try await Task.sleep(for: .milliseconds(10))
-    }
-    let readInFlight = await ssh.isFileSearchPaused
-    XCTAssertTrue(readInFlight)
-    await owner.session.resumeFirstSubmit()
-    let reply = try await openReply(from: owner)
-    await ssh.resumeFileSearch()
-    XCTAssertEqual(reply, ["id": "request", "claimToken": "claim"])
-    let tab = try XCTUnwrap(graph.workspaceStore.selectedTabStore.selectedTab)
-    let preview = try XCTUnwrap(tab.paneContents.first { $0.filePreviewContext?.location.path == path })
-    XCTAssertEqual(preview.filePreviewContext?.location.remote?.sourcePaneContentID, "nested-pane")
-    XCTAssertEqual(tab.layoutState.slotRecords.first { $0.id == "nested-slot" }?.contentIDs, ["nested-pane", preview.id])
-    try await assertForwardedSSHPreview(graph, paneID: preview.id, root: root)
   }
 
   func testForwardedPaletteSearchesManagedSSHWithOwnerActions() async throws {
@@ -611,8 +576,8 @@ extension ForwardedFilesOwnershipTests {
     palette.updateQuery("notes")
     await palette.waitForPendingSearchForTesting()
     palette.runSelected()
-    let preview = graph.workspaceStore.selectedTabStore.selectedTab?.paneContents
-      .first { $0.kind == .filePreview }?.filePreviewContext?.location.remote
+    let preview = try await openedPreview(in: graph.workspaceStore.selectedTabStore)
+      .filePreviewContext?.location.remote
     XCTAssertEqual(preview?.path, path)
     XCTAssertEqual(preview?.rootPath, "/nvim/project")
     XCTAssertEqual(preview?.sourcePaneContentID, "nested-pane")

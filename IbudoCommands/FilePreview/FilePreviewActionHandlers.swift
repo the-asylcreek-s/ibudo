@@ -23,6 +23,8 @@ public struct FilePreviewActionHandlers: Sendable {
     @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   public let openAvailability: ActionAvailabilityEvaluator
   public let open: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
+  /// Waits for the preview to open, so a refusal reaches the caller.
+  public let openAsync: AsyncActionHandler?
   public let refreshAvailability: ActionAvailabilityEvaluator
   public let refresh: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   public let copyPathAvailability: ActionAvailabilityEvaluator
@@ -47,6 +49,9 @@ public struct FilePreviewActionHandlers: Sendable {
     createOrFocusPreview:
       @escaping @MainActor @Sendable (LocalFileLocation, Int?, ActionContextSnapshot) ->
       FilePreviewActionResult,
+    createOrFocusPreviewAsync:
+      (@MainActor @Sendable (LocalFileLocation, Int?, ActionContextSnapshot) async ->
+        FilePreviewActionResult)? = nil,
     refresh:
       @escaping @MainActor @Sendable (FilePreviewPaneActionTarget) ->
       FilePreviewActionResult,
@@ -121,6 +126,20 @@ public struct FilePreviewActionHandlers: Sendable {
             "File preview location is invalid.",
             "invalid_file_preview_location"
           ))
+      }
+    }
+
+    self.openAsync = createOrFocusPreviewAsync.map { create -> AsyncActionHandler in
+      { @MainActor @Sendable request, context, _, _ in
+        do {
+          let location = try Self.location(from: request)
+          let line = try Self.line(from: request)
+          return Self.dispatch(request.id, await create(location, line, context))
+        } catch {
+          return .failed(
+            Self.failure(
+              request.id, "File preview location is invalid.", "invalid_file_preview_location"))
+        }
       }
     }
 

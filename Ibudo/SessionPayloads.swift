@@ -380,19 +380,19 @@ enum SessionSSHTerminalContextSanitizer {
       launchIdentity: context.launchIdentity,
       resolvedDisplayLabel: context.resolvedDisplayLabel,
       requestedRemoteCWD: context.requestedRemoteCWD,
+      processState: context.connection?.processState ?? .notStarted,
       titleMetadata: context.titleMetadata,
       startupIntent: context.startupIntent,
       serverResource: context.serverResource,
-      pendingServerConnection: context.pendingServerConnection,
-      closePending: context.closePending
+      connection: context.connection
     )
   }
 }
 
+/// `serverResource` and `connection` are the server's: decoded here, never encoded.
 private struct SessionSSHTerminalContextPayloadV1: Codable, Equatable {
-  let closePending: Bool
-  let pendingServerConnection: ServerSSHPendingConnection?
   let serverResource: ServerSSHConnectionResource?
+  let connection: SSHConnectionRowState?
   let launchIdentity: SSHPaneLaunchIdentity
   let resolvedDisplayLabel: String
   let requestedRemoteCWD: RemoteLocation?
@@ -401,9 +401,8 @@ private struct SessionSSHTerminalContextPayloadV1: Codable, Equatable {
 
   init(_ context: SSHTerminalPaneContext) {
     let sanitized = SessionSSHTerminalContextSanitizer.sanitized(context)
-    pendingServerConnection = sanitized.pendingServerConnection
     serverResource = sanitized.serverResource
-    closePending = sanitized.closePending
+    connection = sanitized.connection
     launchIdentity = sanitized.launchIdentity
     resolvedDisplayLabel = sanitized.resolvedDisplayLabel
     requestedRemoteCWD = sanitized.requestedRemoteCWD
@@ -412,9 +411,8 @@ private struct SessionSSHTerminalContextPayloadV1: Codable, Equatable {
   }
 
   private enum CodingKeys: String, CodingKey {
-    case pendingServerConnection
     case serverResource
-    case closePending
+    case connection
     case launchIdentity
     case resolvedDisplayLabel
     case requestedRemoteCWD
@@ -424,11 +422,9 @@ private struct SessionSSHTerminalContextPayloadV1: Codable, Equatable {
 
   init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
-    pendingServerConnection = try container.decodeIfPresent(
-      ServerSSHPendingConnection.self, forKey: .pendingServerConnection)
     serverResource = try container.decodeIfPresent(
       ServerSSHConnectionResource.self, forKey: .serverResource)
-    closePending = try container.decodeIfPresent(Bool.self, forKey: .closePending) ?? false
+    connection = try? container.decodeIfPresent(SSHConnectionRowState.self, forKey: .connection)
     launchIdentity = try container.decode(SSHPaneLaunchIdentity.self, forKey: .launchIdentity)
     resolvedDisplayLabel =
       try container.decodeIfPresent(String.self, forKey: .resolvedDisplayLabel)
@@ -455,17 +451,16 @@ private struct SessionSSHTerminalContextPayloadV1: Codable, Equatable {
   }
 
   func runtimeContext() -> SSHTerminalPaneContext {
-    SessionSSHTerminalContextSanitizer.sanitized(
-      SSHTerminalPaneContext(
-        launchIdentity: launchIdentity,
-        resolvedDisplayLabel: resolvedDisplayLabel,
-        requestedRemoteCWD: requestedRemoteCWD,
-        titleMetadata: titleMetadata,
-        startupIntent: startupIntent,
-        serverResource: serverResource,
-        pendingServerConnection: pendingServerConnection,
-        closePending: closePending
-      )
+    // The process state follows the connection state the server wrote.
+    SSHTerminalPaneContext(
+      launchIdentity: launchIdentity,
+      resolvedDisplayLabel: resolvedDisplayLabel,
+      requestedRemoteCWD: requestedRemoteCWD,
+      processState: connection?.processState ?? .notStarted,
+      titleMetadata: titleMetadata,
+      startupIntent: startupIntent,
+      serverResource: serverResource,
+      connection: connection
     )
   }
 }
@@ -745,32 +740,27 @@ private struct EmptyCheckCodingKey: CodingKey {
 struct SessionBrowserPaneContextPayloadV1: Codable, Equatable {
   static let maximumURLLength = 2_048
 
+  /// The page the pane was last pointed at, shared. Each Mac keeps its own live page, title and
+  /// history, so none of those are in the row.
   var currentURL: URL?
   var profileID: String?
-  var title: String?
-  var lastCommittedURL: URL?
+  var sshPaneID: String?
   // An empty new pane saves no URL; a saved URL dropped by bounds is still invalid.
   private(set) var droppedCurrentURL = false
 
   private enum CodingKeys: String, CodingKey {
     case currentURL
     case profileID
-    case title
-    case lastCommittedURL
+    case sshPaneID
     case droppedCurrentURL
   }
 
-  init(
-    currentURL: URL?,
-    profileID: String?,
-    title: String?,
-    lastCommittedURL: URL?
-  ) {
+  init(currentURL: URL?, profileID: String?, sshPaneID: String? = nil) {
     self.currentURL = Self.bounded(currentURL, limit: Self.maximumURLLength)
     self.droppedCurrentURL = currentURL != nil && self.currentURL == nil
     self.profileID = profileID?.trimmingCharacters(in: .whitespacesAndNewlines)
-    self.title = Self.bounded(title, limit: BrowserPaneContext.maximumTitleLength)
-    self.lastCommittedURL = Self.sanitizedLastCommittedURL(lastCommittedURL)
+    let trimmedSSH = sshPaneID?.trimmingCharacters(in: .whitespacesAndNewlines)
+    self.sshPaneID = trimmedSSH?.isEmpty == false ? trimmedSSH : nil
   }
 
   init(from decoder: Decoder) throws {
@@ -778,8 +768,7 @@ struct SessionBrowserPaneContextPayloadV1: Codable, Equatable {
     self.init(
       currentURL: try container.decodeIfPresent(URL.self, forKey: .currentURL),
       profileID: try container.decodeIfPresent(String.self, forKey: .profileID),
-      title: try container.decodeIfPresent(String.self, forKey: .title),
-      lastCommittedURL: try container.decodeIfPresent(URL.self, forKey: .lastCommittedURL)
+      sshPaneID: try container.decodeIfPresent(String.self, forKey: .sshPaneID)
     )
     let savedDroppedCurrentURL =
       try container.decodeIfPresent(Bool.self, forKey: .droppedCurrentURL) ?? false
@@ -788,20 +777,8 @@ struct SessionBrowserPaneContextPayloadV1: Codable, Equatable {
 
   init(_ context: BrowserPaneContext) {
     self.init(
-      currentURL: context.currentURL,
-      profileID: context.profileID.rawValue,
-      title: context.title,
-      lastCommittedURL: context.lastCommittedURL
-    )
-  }
-
-  private static func bounded(_ value: String?, limit: Int) -> String? {
-    guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
-      !trimmed.isEmpty
-    else {
-      return nil
-    }
-    return String(trimmed.prefix(limit))
+      currentURL: context.currentURL, profileID: context.profileID.rawValue,
+      sshPaneID: context.sshPaneID?.rawValue)
   }
 
   private static func bounded(_ url: URL?, limit: Int) -> URL? {
@@ -809,25 +786,6 @@ struct SessionBrowserPaneContextPayloadV1: Codable, Equatable {
       return nil
     }
     return url
-  }
-
-  private static func sanitizedLastCommittedURL(_ url: URL?) -> URL? {
-    guard let url, url.absoluteString.count <= maximumURLLength else {
-      return nil
-    }
-
-    let resolvedURL = BrowserURLPolicy.resolve(
-      url.absoluteString,
-      isEmptyNewPane: url.absoluteString == "about:blank"
-    )
-    switch resolvedURL {
-    case .embeddedLoad(let normalizedURL, _):
-      return normalizedURL
-    case .emptyNewPane:
-      return url
-    case .externalHandoff, .denied:
-      return nil
-    }
   }
 }
 

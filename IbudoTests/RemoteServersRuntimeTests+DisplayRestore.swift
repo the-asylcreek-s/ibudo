@@ -6,6 +6,27 @@ import IbudoServices
 import XCTest
 
 extension RemoteServersRuntimeTests {
+  func testViewerWaitsOutAnOwnerResetWithoutARetry() async throws {
+    let owner = ServerIdentity(serverID: "mini-installation", epoch: "mini-1")
+    let rows = ServerSessionSnapshot(rows: try SessionRestoreFixture.validTwoTabRows())
+    let remote = SessionPersistenceTransport(
+      replies: [.layout("reset-pending", rows, resetTerminals: ["pane-a"]), .layout("ready", rows)],
+      identity: owner)
+    let viewer = SessionPersistenceTransport(replies: [])
+    let runtime = RemoteServersRuntime(client: .init(transport: viewer)) { _, epoch in
+      try await Self.load(remote, epoch: epoch)
+    }
+    configure(runtime) { _ in RecordingClosePolicyTerminalRuntimeAdapter() }
+    runtime.apply(
+      try listing(UUID(), owner: owner),
+      identity: ServerIdentity(serverID: "local", epoch: "local-process"))
+    // The first read finds the owner still resetting; the viewer reads again by itself.
+    try await waitUntil { runtime.workspaceSections.first?.status == .connected }
+    let reads = await remote.submissions.map(\.method)
+    XCTAssertEqual(reads, ["read", "read"])
+    runtime.graph(for: owner.serverID)?.retire()
+  }
+
   func testRestoresDisplayedServerFromDiskAndClearsOnLocalSelection() async throws {
     let root = try makeDisplayRestoreRoot()
     let first = try makeDisplayRestoreRuntime(root: root)
@@ -15,6 +36,7 @@ extension RemoteServersRuntimeTests {
     guard case .succeeded = first.dispatchSwitcherAction(.select(selection), confirmation: .none)
     else { return XCTFail("Remote workspace selection failed") }
     XCTAssertEqual(try savedDisplayServerID(root), displayRestoreOwner.serverID)
+    await first.finishWorkspaceSaving()
 
     let relaunched = try makeDisplayRestoreRuntime(root: root)
     XCTAssertTrue(relaunched.workspaceServices.isLocal)
@@ -26,7 +48,6 @@ extension RemoteServersRuntimeTests {
 
     relaunched.activateLocal()
     XCTAssertFalse(FileManager.default.fileExists(atPath: displayRestoreFile(root).path))
-    await first.finishWorkspaceSaving()
     await relaunched.finishWorkspaceSaving()
   }
 

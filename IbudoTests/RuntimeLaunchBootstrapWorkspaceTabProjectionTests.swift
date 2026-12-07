@@ -14,7 +14,6 @@ import XCTest
 final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
   func testRuntimeRefreshesWorkspaceTabProjectionAfterTerminalTitleMetadata() throws {
     let adapter = RecordingRuntimeMetadataTerminalAdapter()
-    let scheduler = TerminalMetadataTestScheduler()
     var projection: WorkspaceTabActionContextProjection?
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
@@ -22,7 +21,6 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
       copyToPasteboard: { _ in },
       workspaceTabIDGenerator: .deterministic(prefix: "tab"),
       terminalRuntimeAdapterFactory: { _, _, _ in adapter },
-      terminalMetadataScheduler: scheduler,
       terminalMetadataProjectionInvalidationObserver: {
         projection?.refresh()
       },
@@ -37,8 +35,7 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
     let surface = try XCTUnwrap(projection?.selectedBonsplitSurface())
     let tabID = try XCTUnwrap(surface.controller.allTabIds.first)
 
-    adapter.emitMetadata("pane-1", .title("vim"))
-    scheduler.run()
+    runtime.terminalMetadataCoordinator.applyServerMetadata(["pane-1": .init(title: "vim")])
 
     XCTAssertEqual(projection?.model.tabs.first?.title, "vim", "The window follows its focused pane")
     XCTAssertEqual(surface.placeholderItem(for: tabID)?.title, "vim")
@@ -119,7 +116,10 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
     XCTAssertEqual(
       baseSurface.renderRequest(for: baseTabID, in: basePaneID)?.isKeyboardFocused, true)
 
-    XCTAssertEqual(runtime.createWorkspace(name: "Feature"), .created("workspace-1"))
+    // The server's batch adds the workspace; selecting it goes through the runtime.
+    XCTAssertEqual(runtime.workspaceStore.createWorkspace(name: "Feature"), .created("workspace-1"))
+    runtime.workspaceStore.selectWorkspace(WorkspaceStore.defaultWorkspaceID)
+    XCTAssertEqual(runtime.selectWorkspace("workspace-1"), .selected("workspace-1"))
     let featureSurface = try XCTUnwrap(projection.selectedBonsplitSurface())
 
     XCTAssertEqual(baseSurface.workspaceTabID, "tab-1")
@@ -138,7 +138,7 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
     XCTAssertFalse(featureSurface.controller.isInteractive)
   }
 
-  func testWorkspaceActionDispatchRefreshesSelectedWorkspaceProjectionAndContext() throws {
+  func testWorkspaceActionDispatchRefreshesSelectedWorkspaceProjectionAndContext() async throws {
     var projection: WorkspaceTabActionContextProjection?
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
@@ -161,8 +161,8 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
       }
     )
 
-    func dispatch(_ request: ActionRequest) -> ActionDispatchResult {
-      let result = runtime.actionDispatcher.dispatch(
+    func dispatch(_ request: ActionRequest) async throws -> ActionDispatchResult {
+      let result = try await runtime.dispatchThroughServer(
         request,
         context: projection?.actionContext(focusedWindowID: "window-1")
           ?? runtime.currentActionContext(focusedWindowID: "window-1")
@@ -171,50 +171,31 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
       return result
     }
 
-    XCTAssertEqual(
-      dispatch(ActionRequest(id: "workspace.create", payload: ["name": .string("Feature")])),
-      .succeeded(ActionDispatchReceipt(actionID: "workspace.create"))
-    )
+    assertSucceeded(
+      try await dispatch(ActionRequest(id: "workspace.create", payload: ["name": .string("Feature")])))
     XCTAssertEqual(projection?.model.selectedTabID, "tab-2")
     XCTAssertEqual(projection?.actionContext().workspace?.id, "workspace-1")
     XCTAssertEqual(projection?.actionContext().workspace?.index, 2)
     XCTAssertEqual(projection?.actionContext().workspace?.name, "Feature")
 
-    XCTAssertEqual(
-      dispatch(
-        ActionRequest(
-          id: "workspace.rename",
-          payload: ["workspace_id": .string("workspace-1"), "name": .string("Renamed")]
-        )),
-      .succeeded(ActionDispatchReceipt(actionID: "workspace.rename"))
-    )
-    XCTAssertEqual(projection?.actionContext().workspace?.name, "Renamed")
-
-    XCTAssertEqual(
-      dispatch(ActionRequest(id: "workspace.select", payload: ["workspace_id": .string("base")])),
-      .succeeded(ActionDispatchReceipt(actionID: "workspace.select"))
-    )
+    let selected = try await dispatch(
+      ActionRequest(id: "workspace.select", payload: ["workspace_id": .string("base")]))
+    XCTAssertEqual(selected, .succeeded(ActionDispatchReceipt(actionID: "workspace.select")))
     XCTAssertEqual(projection?.model.selectedTabID, "tab-1")
     XCTAssertEqual(projection?.actionContext().workspace?.id, "base")
 
-    XCTAssertEqual(
-      dispatch(ActionRequest(id: "workspace.next")),
-      .succeeded(ActionDispatchReceipt(actionID: "workspace.next"))
-    )
+    let next = try await dispatch(ActionRequest(id: "workspace.next"))
+    XCTAssertEqual(next, .succeeded(ActionDispatchReceipt(actionID: "workspace.next")))
     XCTAssertEqual(projection?.model.selectedTabID, "tab-2")
     XCTAssertEqual(projection?.actionContext().workspace?.id, "workspace-1")
 
-    XCTAssertEqual(
-      dispatch(ActionRequest(id: "workspace.previous")),
-      .succeeded(ActionDispatchReceipt(actionID: "workspace.previous"))
-    )
+    let previous = try await dispatch(ActionRequest(id: "workspace.previous"))
+    XCTAssertEqual(previous, .succeeded(ActionDispatchReceipt(actionID: "workspace.previous")))
     XCTAssertEqual(projection?.model.selectedTabID, "tab-1")
 
-    XCTAssertEqual(
-      dispatch(
-        ActionRequest(id: "workspace.delete", payload: ["workspace_id": .string("workspace-1")])),
-      .succeeded(ActionDispatchReceipt(actionID: "workspace.delete"))
-    )
+    assertSucceeded(
+      try await dispatch(
+        ActionRequest(id: "workspace.delete", payload: ["workspace_id": .string("workspace-1")])))
     XCTAssertEqual(projection?.model.selectedTabID, "tab-1")
     XCTAssertEqual(projection?.actionContext().workspace?.id, "base")
   }
@@ -227,8 +208,8 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
       workspaceTabIDGenerator: .deterministic(prefix: "tab"),
       workspaceIDGenerator: .deterministic(prefix: "workspace")
     )
-    _ = runtime.createWorkspace(name: "One")
-    _ = runtime.createWorkspace(name: "Two")
+    _ = runtime.workspaceStore.createWorkspace(name: "One")
+    _ = runtime.workspaceStore.createWorkspace(name: "Two")
     let projection = WorkspaceTabActionContextProjection(
       selectedTabStore: { runtime.selectedWorkspaceTabStore },
       selectedWorkspaceContext: {
@@ -291,7 +272,7 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
     )
   }
 
-  func testPostDispatchObserverRefreshesProjectionAfterWorkspaceAction() throws {
+  func testPostDispatchObserverRefreshesProjectionAfterWorkspaceAction() async throws {
     var projection: WorkspaceTabActionContextProjection?
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
@@ -308,14 +289,14 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
     )
     let observer = makeWorkspaceTabDispatchObserver(projectionProvider: { projection })
     let request = ActionRequest(id: "workspace.create", payload: ["name": .string("Feature")])
-    let result = runtime.actionDispatcher.dispatch(
+    let result = try await runtime.dispatchThroughServer(
       request,
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
 
     observer(request, result)
 
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace.create")))
+    assertSucceeded(result)
     XCTAssertEqual(projection?.model.selectedTabID, "tab-2")
     XCTAssertEqual(projection?.actionContext().workspace?.id, "workspace-1")
   }
@@ -343,7 +324,7 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
 
-    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+    XCTAssertNotNil(store.splitTestPane(from: "pane-1", surface: surface))
     focusChangeCount = 0
     XCTAssertEqual(surface.performFocus(paneContentID: "pane-1"), .succeeded)
 
@@ -366,74 +347,25 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
       onSessionFocusTransition: { previouslyFocusedPaneID in
         runtime.recordObservedSessionFocusMutation(
-          reason: "pane.focus",
-          previouslyFocusedPaneID: previouslyFocusedPaneID
-        )
+          previouslyFocusedPaneID: previouslyFocusedPaneID)
       }
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
 
-    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+    XCTAssertNotNil(runtime.workspaceTabStore.splitTestPane(from: "pane-1", surface: surface))
     projectionInvalidationCount = 0
     XCTAssertEqual(surface.performFocus(paneContentID: "pane-1"), .succeeded)
 
     XCTAssertEqual(projectionInvalidationCount, 1)
   }
 
-  func testSurfaceDirectCloseInvokesSessionLayoutCallback() throws {
-    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
-    var layoutChangeCount = 0
-    let projection = WorkspaceTabActionContextProjection(
-      workspaceTabStore: store,
-      onSessionLayoutChanged: { layoutChangeCount += 1 }
-    )
-    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
-
-    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
-    layoutChangeCount = 0
-    let closingPaneID = try XCTUnwrap(surface.controller.allPaneIds.last)
-    XCTAssertTrue(surface.splitTabBar(surface.controller, shouldClosePane: closingPaneID))
-
-    XCTAssertEqual(layoutChangeCount, 1)
-  }
-
-  func testSurfaceDirectCloseInvalidatesRuntimeProjection() throws {
-    var projectionInvalidationCount = 0
-    let runtime = try RuntimeLaunchBootstrap.runtime(
-      configuration: nil,
-      database: try StorageTestFixture.migratedDatabase(),
-      copyToPasteboard: { _ in },
-      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
-      workspaceProjectionInvalidationObserver: {
-        projectionInvalidationCount += 1
-      }
-    )
-    let projection = WorkspaceTabActionContextProjection(
-      workspaceTabStore: runtime.workspaceTabStore,
-      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
-      onSessionLayoutChanged: {
-        runtime.recordObservedSessionLayoutMutation(reason: "pane.layout.geometry")
-      },
-      onPaneContentClosed: { paneID in
-        runtime.removeTerminalContextProviders(for: paneID)
-      }
-    )
-    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
-
-    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
-    projectionInvalidationCount = 0
-    let closingPaneID = try XCTUnwrap(surface.controller.allPaneIds.last)
-    XCTAssertTrue(surface.splitTabBar(surface.controller, shouldClosePane: closingPaneID))
-
-    XCTAssertGreaterThanOrEqual(projectionInvalidationCount, 2)
-  }
-
   func testBonsplitSurfaceCreationAppliesCurrentPaneKeyboardOwner() throws {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
-    let placeholder = store.reservePlaceholderPaneIdentity()
+    guard case .created(let secondPaneID) = store.createLocalTerminalPane() else {
+      return XCTFail("Expected second pane")
+    }
     _ = store.applyBonsplitLayoutSnapshot(
-      RuntimeLaunchBootstrapTests.twoPaneSnapshot(secondPaneID: placeholder.paneContent.id),
-      appendingPaneContent: placeholder.paneContent
+      RuntimeLaunchBootstrapTests.twoPaneSnapshot(secondPaneID: secondPaneID)
     )
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: store,
@@ -447,10 +379,11 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
 
   func testBonsplitSurfaceCreationDoesNotInferSelectedPaneAsKeyboardOwner() throws {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
-    let placeholder = store.reservePlaceholderPaneIdentity()
+    guard case .created(let secondPaneID) = store.createLocalTerminalPane() else {
+      return XCTFail("Expected second pane")
+    }
     _ = store.applyBonsplitLayoutSnapshot(
-      RuntimeLaunchBootstrapTests.twoPaneSnapshot(secondPaneID: placeholder.paneContent.id),
-      appendingPaneContent: placeholder.paneContent
+      RuntimeLaunchBootstrapTests.twoPaneSnapshot(secondPaneID: secondPaneID)
     )
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: store,

@@ -273,29 +273,27 @@ import SwiftUI
       }
       let context = AppShellRouteContextProvider.currentActionContext()
       let request = ActionRequest(id: "command_palette.open")
-      _ = runtime.commandRoutingRuntime.dispatchSuppressingActionMediatedObservations(request) {
-        RuntimeLaunchBootstrap.dispatchWithTrace(
-          request,
-          context: context,
-          runtime: runtime.commandRoutingRuntime,
-          source: "menu",
-          tracing: ActionDispatchTraceContext(
-            runtimeTraceRecorder: runtime.runtimeTraceRecorder,
-            recorder: lifecycleRecorder,
-            appendActivity: { result, request, context, traceContext in
-              ActivityLaunchRecorder.record(
-                result,
-                request: request,
-                context: context,
-                store: runtime.activityEventStore,
-                traceContext: traceContext,
-                runtimeTraceRecorder: runtime.runtimeTraceRecorder,
-                recorder: lifecycleRecorder
-              )
-            }
-          )
+      _ = RuntimeLaunchBootstrap.dispatchWithTrace(
+        request,
+        context: context,
+        runtime: runtime.commandRoutingRuntime,
+        source: "menu",
+        tracing: ActionDispatchTraceContext(
+          runtimeTraceRecorder: runtime.runtimeTraceRecorder,
+          recorder: lifecycleRecorder,
+          appendActivity: { result, request, context, traceContext in
+            ActivityLaunchRecorder.record(
+              result,
+              request: request,
+              context: context,
+              store: runtime.activityEventStore,
+              traceContext: traceContext,
+              runtimeTraceRecorder: runtime.runtimeTraceRecorder,
+              recorder: lifecycleRecorder
+            )
+          }
         )
-      }
+      )
     }
 
     fileprivate func dispatchKeyboardMenuShortcutIfPresent() -> Bool {
@@ -446,11 +444,10 @@ import SwiftUI
       default:
         request = Self.viewMenuActionRequest(for: item, context: context)
       }
-      if case .forwarded = runtime.workspaceServices,
-        dispatchCloseActionIfAsync(
-          request, context: context, runtime: runtime, source: "menu",
-          tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder),
-          refresh: {}) != nil
+      if dispatchCloseActionIfAsync(
+        request, context: context, runtime: runtime, source: "menu",
+        tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder),
+        refresh: {}) != nil
       {
         return
       }

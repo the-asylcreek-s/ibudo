@@ -14,24 +14,41 @@ struct TerminalLinkRoutingSwiftPMTests {
     return (adapter, recorder)
   }
 
-  @Test func handledFilePathsSkipTheExternalOpener() {
+  /// The handler runs in a task the click starts.
+  private func settle(_ done: () -> Bool) async {
+    for _ in 0..<1_000 where !done() { await Task.yield() }
+  }
+
+  @Test func handledFilePathsSkipTheExternalOpener() async {
     let (adapter, recorder) = makeAdapter()
     adapter.openPathHandler = { pane, text in
       recorder.opened.append((pane, text))
       return true
     }
     adapter.openTerminalLink("src/a.swift:42", in: pane, ghosttyFile: false)
+    await settle { !recorder.opened.isEmpty }
+    for _ in 0..<20 { await Task.yield() }
     #expect(recorder.opened.map(\.1) == ["src/a.swift:42"])
     #expect(recorder.opened.map(\.0) == [pane])
     #expect(recorder.external.isEmpty)
   }
 
-  @Test func unhandledFilePathsFallBackToTheExternalOpener() {
+  @Test func unhandledFilePathsFallBackToTheExternalOpener() async {
     let (adapter, recorder) = makeAdapter()
     adapter.openPathHandler = { _, _ in false }
     adapter.openTerminalLink("/tmp/dir", in: pane, ghosttyFile: false)
+    await settle { !recorder.external.isEmpty }
     #expect(recorder.external.map(\.0) == ["/tmp/dir"])
     #expect(recorder.external.map(\.1) == [false])
+  }
+
+  @Test func unhandledFilePathsFallBackThroughTheURLRewrite() async {
+    let (adapter, recorder) = makeAdapter()
+    adapter.openPathHandler = { _, _ in false }
+    adapter.openURLRewriteHandler = { _, text in "rewritten:" + text }
+    adapter.openTerminalLink("/tmp/dir", in: pane, ghosttyFile: false)
+    await settle { !recorder.external.isEmpty }
+    #expect(recorder.external.map(\.0) == ["rewritten:/tmp/dir"])
   }
 
   @Test func filePathsWithoutAHandlerFallBackToTheExternalOpener() {
@@ -64,7 +81,7 @@ struct TerminalLinkRoutingSwiftPMTests {
     #expect(recorder.external.map(\.1) == [true])
   }
 
-  @Test func registryBindsAndClearsTheHandler() {
+  @Test func registryBindsAndClearsTheHandler() async {
     let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath)
     let registry = TerminalRuntimeRegistry(adapter: adapter)
     var seen: [String] = []
@@ -72,7 +89,7 @@ struct TerminalLinkRoutingSwiftPMTests {
       seen.append(text)
       return true
     }
-    #expect(adapter.openPathHandler?(pane, "a.txt") == true)
+    #expect(await adapter.openPathHandler?(pane, "a.txt") == true)
     #expect(seen == ["a.txt"])
     registry.bindOpenPathHandler(nil)
     #expect(adapter.openPathHandler == nil)

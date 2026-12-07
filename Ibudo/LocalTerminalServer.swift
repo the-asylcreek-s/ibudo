@@ -26,20 +26,53 @@ enum LocalTerminalServer {
 
   /// Run before constructing terminal runtimes, which can start new panes.
   static func readSession(
-    afterCleaningUp service: ServerSessionService, on localServer: LocalServerService
-  ) async throws
-    -> ServerServiceResult<ServerSessionService.ReadResult>
-  {
-    let loaded = try await service.read()
+    afterCleaningUp service: ServerSessionService, on localServer: LocalServerService,
+    startingFresh: Bool = false, onReset: () -> Void = {},
+    close: (([String]) async throws -> Void)? = nil
+  ) async throws -> (layout: ServerServiceResult<ServerSessionService.ReadResult>, didReset: Bool) {
+    let close = close ?? { ids in
+      try await Task.detached { try localServer.closeResetTerminals(ids) }.value
+    }
+    var loaded = try await finishResetCleanup(try await service.read(), service: service, close: close)
+    var didReset = false
+    if startingFresh, !loaded.value.snapshot.isEmpty {
+      do {
+        _ = try await resetSession(service, current: loaded.value)
+      } catch ServerServiceError.remote("session_conflict", _) {
+        loaded = try await finishResetCleanup(try await service.read(), service: service, close: close)
+        if !loaded.value.snapshot.isEmpty {
+          _ = try await resetSession(service, current: loaded.value)
+        }
+      }
+      didReset = !loaded.value.snapshot.isEmpty
+      if didReset {
+        onReset()
+        loaded = try await finishResetCleanup(try await service.read(), service: service, close: close)
+      }
+    }
+    if loaded.value.snapshot.isEmpty {
+      loaded = try await service.bootstrapIfEmpty()
+    }
+    return (loaded, didReset)
+  }
+
+  static func resetSession(
+    _ service: ServerSessionService, current: ServerSessionService.ReadResult
+  ) async throws -> ServerSessionService.MutationResult {
+    let keys = try SessionResetTerminalIntent.keys(for: current.snapshot.storageRows.paneTabs)
+    return try await service.reset(expectedRevision: current.sessionRevision, resetTerminals: keys)
+  }
+
+  private static func finishResetCleanup(
+    _ loaded: ServerServiceResult<ServerSessionService.ReadResult>, service: ServerSessionService,
+    close: ([String]) async throws -> Void
+  ) async throws -> ServerServiceResult<ServerSessionService.ReadResult> {
     let keys = loaded.value.resetTerminals
     guard !keys.isEmpty else { return loaded }
     let pending = try SessionResetTerminalIntent.pending(
       in: loaded.value.snapshot.storageRows.paneTabs, keys: keys)
     if !pending.isEmpty {
-      let ids = pending.map(\.storedKey)
-      try await Task.detached {
-        try localServer.closeResetTerminals(ids)
-      }.value
+      try await close(pending.map(\.storedKey))
     }
     // Once every close has succeeded, the original list contains only closed or obsolete keys.
     try await service.acknowledgeReset(keys)

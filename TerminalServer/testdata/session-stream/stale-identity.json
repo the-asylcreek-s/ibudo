@@ -1,0 +1,1 @@
+{"type":"service","service":{"version":1,"id":"s-1","identity":{"serverID":"owner","epoch":"epoch"},"revision":2,"error":{"code":"stale_identity","message":"The owning server or its process has changed. Refresh before retrying.","phase":"before_execution"}}}

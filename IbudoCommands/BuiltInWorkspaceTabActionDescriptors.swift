@@ -17,6 +17,7 @@ extension BuiltInActions {
         context: .workspace,
         sideEffects: [.mutatesSession],
         availability: { _, _ in .available },
+        asyncHandler: actions.createAsync,
         handler: actions.create
       ),
       descriptor(
@@ -39,6 +40,7 @@ extension BuiltInActions {
         ]),
         sideEffects: [.mutatesSession],
         availability: { _, _ in .available },
+        asyncHandler: actions.renameAsync,
         handler: actions.rename
       ),
       descriptor(
@@ -49,6 +51,7 @@ extension BuiltInActions {
         payloadSchema: workspaceTabIDPayloadSchema,
         sideEffects: [.mutatesSession],
         availability: { _, _ in .available },
+        asyncHandler: actions.clearTitleAsync,
         handler: actions.clearTitle
       ),
       descriptor(
@@ -62,6 +65,7 @@ extension BuiltInActions {
         ]),
         sideEffects: [.mutatesSession],
         availability: actions.reorderAvailability,
+        asyncHandler: actions.reorderAsync,
         handler: actions.reorder
       ),
       descriptor(

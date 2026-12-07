@@ -59,6 +59,7 @@ extension BuiltInActions {
         payloadSchema: filePreviewOpenPayloadSchema,
         sideEffects: [.mutatesSession],
         availability: actions.openAvailability,
+        asyncHandler: actions.openAsync,
         handler: { request, context, _ in actions.open(request, context) }
       ),
       descriptor(

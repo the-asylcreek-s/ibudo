@@ -721,7 +721,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       let terminalPaneID = try XCTUnwrap(
         runtime.workspaceTabStore.selectedTab?.focusState.lastFocusedTerminalLikePaneContentID
       )
-      try realizeMutationLifetimeDiff(path: file.path, in: runtime)
+      try await realizeMutationLifetimeDiff(path: file.path, in: runtime)
       let changesReady = await harness.waitForDiffReceiptCount(1)
       XCTAssertTrue(changesReady, transition.rawValue)
       let initialDiffGeneration = await harness.latestDiffGeneration()
@@ -795,12 +795,11 @@ extension RuntimeLaunchBootstrapGitContextTests {
   private func realizeMutationLifetimeDiff(
     path: String,
     in runtime: IbudoRuntime
-  ) throws {
+  ) async throws {
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
-      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
-      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer()
     )
     _ = try XCTUnwrap(projection.selectedBonsplitSurface())
     dispatchMutationLifetime(
@@ -808,9 +807,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       payload: ["path": .string(path)],
       in: runtime
     )
-    let pane = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }
-    )
+    let pane = try await awaitDiffPane(in: runtime)
     let surface = try XCTUnwrap(
       runtime.bonsplitWorkspaceTabSurfaceRegistry.surface(
         for: runtime.workspaceTabStore.selectedTabID

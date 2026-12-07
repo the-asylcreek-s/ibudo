@@ -45,7 +45,7 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertNil(runtime.workspaceRenameIntent.requested)
   }
 
-  func testRenameAndDeleteAcceptTheLocalServerPayload() throws {
+  func testRenameAndDeleteAcceptTheLocalServerPayload() async throws {
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: Self.migratedDatabase(),
@@ -64,8 +64,9 @@ extension RuntimeLaunchBootstrapTests {
       ActionRequest(
         id: "workspace.rename", payload: payload.merging(["name": .string("Renamed")]) { $1 }),
       context: context)
-    XCTAssertEqual(renamed, .succeeded(ActionDispatchReceipt(actionID: "workspace.rename")))
-    XCTAssertEqual(runtime.workspaceStore.workspaces.first { $0.id == feature.id }?.name, "Renamed")
+    // The payload is accepted and the rename goes to the session stream, which this runtime lacks.
+    XCTAssertEqual(TitleOrderCase.diagnostic(of: renamed), "session_unavailable")
+    XCTAssertEqual(runtime.workspaceStore.workspaces.first { $0.id == feature.id }?.name, "Feature")
 
     guard
       case .unavailable(let unknown) = runtime.actionDispatcher.dispatch(
@@ -75,7 +76,7 @@ extension RuntimeLaunchBootstrapTests {
     else { return XCTFail("An unknown machine must refuse") }
     XCTAssertEqual(unknown.diagnosticCode, "unknown_server")
 
-    let deleted = runtime.actionDispatcher.dispatch(
+    let deleted = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace.delete", payload: payload), context: context)
     XCTAssertEqual(deleted, .succeeded(ActionDispatchReceipt(actionID: "workspace.delete")))
     XCTAssertNil(runtime.workspaceStore.workspaces.first { $0.id == feature.id })

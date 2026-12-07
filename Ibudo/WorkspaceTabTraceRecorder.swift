@@ -74,96 +74,6 @@ final class WorkspaceTabTraceRecorder:
     )
   }
 
-  func recordWorkspaceDeleteRequest(
-    workspaceID: WorkspaceID,
-    workspaceName: String,
-    index: Int,
-    selectedTabID: WorkspaceTabID?
-  ) {
-    startWorkspaceSpan(
-      name: "workspace.lifecycle.delete_requested",
-      workspaceID: workspaceID,
-      workspaceName: workspaceName,
-      index: index,
-      selectedTabID: selectedTabID
-    )
-  }
-
-  func recordWorkspaceDeleteBlocked(
-    workspaceID: WorkspaceID,
-    workspaceName: String?,
-    index: Int?,
-    selectedTabID: WorkspaceTabID?,
-    diagnosticCode: String
-  ) {
-    startWorkspaceSpan(
-      name: "workspace.lifecycle.delete_blocked",
-      workspaceID: workspaceID,
-      workspaceName: workspaceName,
-      index: index,
-      selectedTabID: selectedTabID,
-      additional: ["diagnostic.code": .string(diagnosticCode)],
-      status: .failed
-    )
-  }
-
-  func recordWorkspaceDelete(
-    workspaceID: WorkspaceID,
-    workspaceName: String,
-    index: Int,
-    selectedTabID: WorkspaceTabID?
-  ) {
-    startWorkspaceSpan(
-      name: "workspace.lifecycle.delete",
-      workspaceID: workspaceID,
-      workspaceName: workspaceName,
-      index: index,
-      selectedTabID: selectedTabID
-    )
-  }
-
-  func recordSplitRight(
-    tabID: WorkspaceTabID,
-    sourceSlotID: PaneSlotID?,
-    createdSlotID: PaneSlotID,
-    createdPaneContentID: PaneContentID,
-    splitID: String?
-  ) {
-    startPaneLayoutSpan(
-      name: "pane_layout.split_right",
-      tabID: tabID,
-      selectedSlotID: nil,
-      slotCount: nil,
-      additional: splitAttributes(
-        sourceSlotID: sourceSlotID,
-        createdSlotID: createdSlotID,
-        createdPaneContentID: createdPaneContentID,
-        splitID: splitID
-      )
-    )
-  }
-
-  func recordSplitDown(
-    tabID: WorkspaceTabID,
-    sourceSlotID: PaneSlotID?,
-    createdSlotID: PaneSlotID,
-    createdPaneContentID: PaneContentID,
-    splitID: String?
-  ) {
-    startPaneLayoutSpan(
-      name: "pane_layout.split_down",
-      tabID: tabID,
-      selectedSlotID: nil,
-      slotCount: nil,
-      additional: splitAttributes(
-        sourceSlotID: sourceSlotID,
-        createdSlotID: createdSlotID,
-        createdPaneContentID: createdPaneContentID,
-        splitID: splitID
-      )
-    )
-  }
-
   func recordReconcile(
     tabID: WorkspaceTabID,
     selectedSlotID: PaneSlotID?,
@@ -245,9 +155,7 @@ final class WorkspaceTabTraceRecorder:
     workspaceID: WorkspaceID,
     workspaceName: String?,
     index: Int?,
-    selectedTabID: WorkspaceTabID?,
-    additional: [String: RuntimeTraceAttributeValue] = [:],
-    status: RuntimeTraceStatus = .succeeded
+    selectedTabID: WorkspaceTabID?
   ) {
     var attributes: [String: RuntimeTraceAttributeValue] = [
       "workspace.id": .string(workspaceID.rawValue)
@@ -261,33 +169,13 @@ final class WorkspaceTabTraceRecorder:
     if let selectedTabID {
       attributes["workspace.selected_tab_id"] = .string(selectedTabID.rawValue)
     }
-    attributes.merge(additional, uniquingKeysWith: { _, new in new })
 
     let span = runtimeTraceRecorder.startSpan(
       name: name,
       category: .paneLifecycle,
       attributes: attributes
     )
-    span.finish(status: status)
-  }
-
-  private func splitAttributes(
-    sourceSlotID: PaneSlotID?,
-    createdSlotID: PaneSlotID,
-    createdPaneContentID: PaneContentID,
-    splitID: String?
-  ) -> [String: RuntimeTraceAttributeValue] {
-    var attributes: [String: RuntimeTraceAttributeValue] = [
-      "pane_layout.created_slot_id": .string(createdSlotID.rawValue),
-      "pane_layout.created_pane_content_id": .string(createdPaneContentID.rawValue),
-    ]
-    if let sourceSlotID {
-      attributes["pane_layout.source_slot_id"] = .string(sourceSlotID.rawValue)
-    }
-    if let splitID {
-      attributes["pane_layout.split_id"] = .string(splitID)
-    }
-    return attributes
+    span.finish(status: .succeeded)
   }
 
   private func startPaneLayoutSpan(

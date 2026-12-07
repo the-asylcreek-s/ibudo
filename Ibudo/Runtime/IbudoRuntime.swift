@@ -6,7 +6,7 @@ import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoDiffRuntime
-@_spi(WorkspaceLifecycle) @_spi(TerminalContextProviderWriters) import IbudoPaneRuntime
+@_spi(TerminalContextProviderWriters) import IbudoPaneRuntime
 import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
@@ -54,9 +54,29 @@ final class IbudoRuntime {
   /// Bumped when a managed SSH pane's remote tools change; views that offer them read it.
   let remoteToolRevision = ObservedRevision()
   var localControlSocketPath: String?
-  var localToolOpenService: ServerToolOpenService?
-  var openToolLocalPreview: FilePreviewActionHandlers?
+  private(set) var activeLoopbackRelay: LoopbackRelay?
+  var loopbackRelay: LoopbackRelay {
+    get {
+      if let activeLoopbackRelay { return activeLoopbackRelay }
+      let relay = LoopbackRelay { [localServer] in
+        try await ServerConnection.local(localServer).openRelay($0)
+      }
+      activeLoopbackRelay = relay
+      return relay
+    }
+    set { activeLoopbackRelay = newValue }
+  }
+  /// Replaces this Mac's session stream as the way Diff panes open, for component tests.
+  var diffPaneOpenerOverride: DiffPaneOpener?
   var openToolSSHPreview: (@MainActor (RemoteFileLocation, Int?, ActionContextSnapshot) -> FilePreviewActionResult)?
+  /// The same open, for a caller that waits until the preview holds the keyboard.
+  var openToolSSHPreviewAsync:
+    (@MainActor (RemoteFileLocation, Int?, ActionContextSnapshot) async -> FilePreviewActionResult)?
+  /// Stands in for the session stream's command channel in a runtime that has no server.
+  @ObservationIgnored var sessionCommandsForTesting: ServerSessionCommands?
+  var sessionCommands: ServerSessionCommands? {
+    sessionCommandsForTesting ?? sessionPersistenceCoordinator?.serverSessionPersistence?.sessionCommands
+  }
   let localGraphID = UUID()
   var composerCommentObserver: ComposerCommentObserver?
 
@@ -133,7 +153,7 @@ final class IbudoRuntime {
 
   private static let focusLogger = Logger(subsystem: "com.ibudo.app", category: "TerminalFocus")
 
-  private func focusSelectedLocalWorkspacePane() {
+  func focusSelectedLocalWorkspacePane() {
     guard workspaceServices.isLocal,
       let tab = selectedWorkspaceTabStore.selectedTab,
       let pane = tab.focusState.selectedPaneContentID
@@ -316,7 +336,6 @@ final class IbudoRuntime {
     terminalRuntimeRegistry: TerminalRuntimeRegistry,
     terminalRuntimeBootstrap: TerminalRuntimeBootstrap,
     terminalMetadataCoordinator: TerminalMetadataCoordinator,
-    terminalExitRouter: TerminalExitRouter,
     bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry,
     filePreviewRuntimeStore: FilePreviewRuntimeStore,
     fileTreeRuntimeStore: FileTreeRuntimeStore,
@@ -435,7 +454,7 @@ final class IbudoRuntime {
     self.workspacePaneRuntimeCoordinator = WorkspacePaneRuntimeCoordinator(
       workspaceStore: workspaceStore, workspaceRuntimeAccess: workspaceRuntimeAccess,
       terminalRuntimeRegistry: terminalRuntimeRegistry,
-      terminalRuntimeBootstrap: terminalRuntimeBootstrap, terminalExitRouter: terminalExitRouter,
+      terminalRuntimeBootstrap: terminalRuntimeBootstrap,
       bonsplitWorkspaceTabSurfaceRegistry: bonsplitWorkspaceTabSurfaceRegistry,
       paneKeyboardFocusState: paneKeyboardFocusState,
       workspaceProjectionInvalidationObserver: workspaceProjectionInvalidationObserver
@@ -450,7 +469,6 @@ final class IbudoRuntime {
     self.gitRuntimeCoordinator = GitRuntimeCoordinator(
       workspaceStore: workspaceStore, gitFocusedRepoRuntimeStore: gitFocusedRepoRuntimeStore,
       refreshCoordinator: gitRefreshCoordinator,
-      bonsplitWorkspaceTabSurfaceRegistry: bonsplitWorkspaceTabSurfaceRegistry,
       runtimeTraceRecorder: runtimeTraceRecorder, activityEventStore: activityEventStore,
       remoteSyncWorkflowCoordinator: gitRemoteSyncWorkflowCoordinator,
       acquireRemoteSyncAuthority: gitRemoteSyncAuthority
@@ -460,8 +478,7 @@ final class IbudoRuntime {
       bonsplitWorkspaceTabSurfaceRegistry: bonsplitWorkspaceTabSurfaceRegistry,
       browserRuntimeStore: browserRuntimeStore,
       pendingWebViewFocusRequests: pendingBrowserWebViewFocusRequests,
-      addressFocusRegistry: browserAddressFocusRegistry,
-      sessionPersistenceCoordinator: sessionPersistenceCoordinator
+      addressFocusRegistry: browserAddressFocusRegistry
     )
     self.diffRuntimeCoordinator = DiffRuntimeCoordinator(
       workspaceStore: workspaceStore,
@@ -502,9 +519,9 @@ final class IbudoRuntime {
       refreshActionContext: terminalReference.refreshActionContext,
       dispatchObservedAction: terminalReference.dispatchObservedAction
     )
+    diffRuntimeCoordinator.sharedFields = SharedPaneFieldSender { [weak self] in self?.sessionCommands }
     terminalReference.bind(to: self)
     workspacePaneRuntimeCoordinator.onSelectedWorkspaceChanged = { [weak self] in
-      guard !SessionPersistenceCoordinator.isReplayingAction else { return }
       self?.focusSelectedLocalWorkspacePane()
     }
     remoteServers.prepareUploadPicker = { [weak self] graph, request, context in
@@ -539,24 +556,11 @@ extension IbudoRuntime {
     refreshSSHProfilePaneSnapshot()
   }
   @discardableResult
-  func createWorkspace(name: String? = nil) -> WorkspaceStoreCreateResult {
-    workspacePaneRuntimeCoordinator.createWorkspace(name: name) {
-      scheduleSelectedWorkspaceActivationReconciles()
-      refreshSSHProfilePaneProjection()
-    }
-  }
-
-  @discardableResult
   func selectWorkspace(_ id: WorkspaceID) -> WorkspaceStoreSelectResult {
     workspacePaneRuntimeCoordinator.selectWorkspace(id) {
       scheduleSelectedWorkspaceActivationReconciles()
       refreshSSHProfilePaneProjection()
     }
-  }
-
-  @discardableResult
-  func renameWorkspace(_ id: WorkspaceID, name: String) -> WorkspaceStoreRenameResult {
-    workspacePaneRuntimeCoordinator.renameWorkspace(id, name: name)
   }
 
   func hasPendingBrowserWebViewFocus(for paneID: PaneContentID) -> Bool {
@@ -609,9 +613,8 @@ extension IbudoRuntime {
     )
   }
 
-  func scheduleFilePreviewRuntimeReconcile(previewWatchOnly: Bool = false) {
+  func scheduleFilePreviewRuntimeReconcile() {
     filesRuntimeCoordinator.scheduleFilePreviewRuntimeReconcile(
-      previewWatchOnly: previewWatchOnly,
       currentActionContext: { [weak self] in self?.currentActionContextSnapshot() },
       paneOwner: { [weak self] paneID in self?.paneOwner(for: paneID) }
     )
@@ -768,68 +771,38 @@ extension IbudoRuntime {
     scheduleGitFocusedRepoRuntimeReconcile()
   }
 
+  /// `opener` is this Mac's own unless a test supplies one.
   func openDiffPaneFromFocusedGitContext(
     actionContext: ActionContextSnapshot,
-    selectedFile: String? = nil
+    selectedFile: String? = nil,
+    opener: DiffPaneOpener? = nil
   ) -> GitActionResult {
     gitRuntimeCoordinator.openDiffPaneFromFocusedContext(
-      actionContext: actionContext,
-      selectedFile: selectedFile,
-      tabStore: { tabID in
-        self.tabStore(containing: tabID)
-      },
-      focusPane: { paneID, tabID, context in
-        _ = focusPaneKeyboardOwner(
-          paneID,
-          tabID: tabID,
-          context: context,
-          reason: .paneFocusAction
-        )
-      },
-      activateFile: { paneID, path in
-        diffRuntimeCoordinator.activateDiffFile(path, for: paneID)
-      }
-    )
+      actionContext: actionContext, selectedFile: selectedFile, opener: opener ?? diffPaneOpener)
+  }
+
+  func openDiffPaneFromFocusedGitContextAsync(
+    actionContext: ActionContextSnapshot,
+    selectedFile: String? = nil,
+    opener: DiffPaneOpener? = nil
+  ) async -> GitActionResult {
+    await gitRuntimeCoordinator.openDiffPaneFromFocusedContextAsync(
+      actionContext: actionContext, selectedFile: selectedFile, opener: opener ?? diffPaneOpener)
   }
 
   func openNativeGitDiff(
     actionContext: ActionContextSnapshot,
     targetID: String,
-    stash: Bool
+    stash: Bool,
+    opener: DiffPaneOpener? = nil
   ) async -> GitActionResult {
-    let currentActionContext = { @MainActor in self.currentActionContextSnapshot() }
-    let tabStore = { @MainActor (tabID: WorkspaceTabID) in self.tabStore(containing: tabID) }
-    let focusPane = {
-      @MainActor (paneID: PaneContentID, tabID: WorkspaceTabID, context: ActionContextSnapshot) in
-      _ = self.focusPaneKeyboardOwner(
-        paneID,
-        tabID: tabID,
-        context: context,
-        reason: .paneFocusAction
-      )
-    }
+    let opener = opener ?? diffPaneOpener
     if stash {
       return await gitRuntimeCoordinator.openNativeStashDiff(
-        actionContext: actionContext,
-        targetID: targetID,
-        currentActionContext: currentActionContext,
-        tabStore: tabStore,
-        focusPane: focusPane,
-        registerUserReadIntent: {
-          self.diffRuntimeCoordinator.registerCapturedUserReadIntent($1, for: $0)
-        }
-      )
+        actionContext: actionContext, targetID: targetID, opener: opener)
     }
     return await gitRuntimeCoordinator.openNativeCommitDiff(
-      actionContext: actionContext,
-      targetID: targetID,
-      currentActionContext: currentActionContext,
-      tabStore: tabStore,
-      focusPane: focusPane,
-      registerUserReadIntent: {
-        self.diffRuntimeCoordinator.registerCapturedUserReadIntent($1, for: $0)
-      }
-    )
+      actionContext: actionContext, targetID: targetID, opener: opener)
   }
 
   func recordDiffPaneCaptureUnavailable(
@@ -885,16 +858,12 @@ extension IbudoRuntime {
           ))
       }
       let context = currentActionContext()
-      let result = commandRoutingRuntime.dispatchSuppressingActionMediatedObservations(
-        actionRequest
-      ) {
-        RuntimeLaunchBootstrap.dispatchWithTrace(
-          actionRequest,
-          context: context,
-          runtime: commandRoutingRuntime,
-          source: "file_preview_pane"
-        )
-      }
+      let result = RuntimeLaunchBootstrap.dispatchWithTrace(
+        actionRequest,
+        context: context,
+        runtime: commandRoutingRuntime,
+        source: "file_preview_pane"
+      )
       postDispatchObserver?(actionRequest, result)
       return result
     }
@@ -910,11 +879,9 @@ extension IbudoRuntime {
     {
       return result
     }
-    let result = commandRoutingRuntime.dispatchSuppressingActionMediatedObservations(request) {
-      RuntimeLaunchBootstrap.dispatchWithTrace(
-        request, context: context, runtime: commandRoutingRuntime, source: "diff_pane",
-        tracing: tracing)
-    }
+    let result = RuntimeLaunchBootstrap.dispatchWithTrace(
+      request, context: context, runtime: commandRoutingRuntime, source: "diff_pane",
+      tracing: tracing)
     if workspaceServices.isLocal { postDispatchObserver?(request, result) }
     return result
   }

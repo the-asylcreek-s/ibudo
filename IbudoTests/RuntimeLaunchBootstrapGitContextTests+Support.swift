@@ -42,7 +42,7 @@ func makeRuntime(
   githubWorkflowLifecycleTestSeam:
     GitHubProductionWorkflowCoordinator.LifecycleTestSeam = .init()
 ) throws -> IbudoRuntime {
-  try RuntimeLaunchBootstrap.runtime(
+  let runtime = try RuntimeLaunchBootstrap.runtime(
     localServer: localBinding?.localServer, localBinding: localBinding,
     configuration: nil,
     database: StorageTestFixture.migratedDatabase(),
@@ -73,6 +73,8 @@ func makeRuntime(
     githubWorkflowLifecycleTestSeam: githubWorkflowLifecycleTestSeam,
     diffSessionFactory: diffSessionFactory
   )
+  runtime.serveDiffOpens()
+  return runtime
 }
 
 @MainActor
@@ -475,12 +477,11 @@ actor DeferredGitMutationService {
 
 @MainActor
 extension RuntimeLaunchBootstrapGitContextTests {
-  func realizeVisibleDiff(path: String, in runtime: IbudoRuntime) throws {
+  func realizeVisibleDiff(path: String, in runtime: IbudoRuntime) async throws {
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
-      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
-      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer()
     )
     _ = try XCTUnwrap(projection.selectedBonsplitSurface())
     dispatch(
@@ -488,7 +489,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       payload: path.isEmpty ? [:] : ["path": .string(path)],
       in: runtime
     )
-    try renderVisibleDiffPane(in: runtime)
+    try await renderVisibleDiffPane(in: runtime)
     try refocusLastTerminal(in: runtime)
   }
 
@@ -508,9 +509,8 @@ extension RuntimeLaunchBootstrapGitContextTests {
   }
 
   @discardableResult
-  func renderVisibleDiffPane(in runtime: IbudoRuntime) throws -> PaneContentID {
-    let pane = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff })
+  func renderVisibleDiffPane(in runtime: IbudoRuntime) async throws -> PaneContentID {
+    let pane = try await awaitDiffPane(in: runtime)
     let surface = try XCTUnwrap(
       runtime.bonsplitWorkspaceTabSurfaceRegistry.surface(
         for: runtime.workspaceTabStore.selectedTabID))

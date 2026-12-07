@@ -76,8 +76,7 @@ extension ForwardedFilesOwnershipTests {
     guard case .succeeded = graph.dispatch(.init(id: "file_preview.open", payload: [
       "path": .string("/repo/other.txt"), "root_path": .string("/repo"),
     ])) else { return XCTFail("Could not open the owner preview") }
-    let preview = try XCTUnwrap(
-      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview })
+    let preview = try await openedPreview(in: graph.workspaceStore.selectedTabStore)
     try await waitForFiles {
       local.fileTreePanelPresentation().state.rootContext?.actingPaneContentID == preview.id
     }
@@ -134,7 +133,7 @@ extension ForwardedFilesOwnershipTests {
     let owner = try RuntimeLaunchBootstrap.runtime(
       filesServices: .localFixture, configuration: nil, database: StorageTestFixture.migratedDatabase(),
       restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/repo")
-        .plan(from: try Self.workspaceRows(), restoreOnStartup: .lastSession),
+        .plan(from: try Self.workspaceRows()),
       serverSessionPersistence: ServerSessionPersistence(
         service: service, revision: "remote", owner: .local(clientDatabase: nil)),
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })

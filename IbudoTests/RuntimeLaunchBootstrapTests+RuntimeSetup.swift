@@ -54,8 +54,8 @@ extension RuntimeLaunchBootstrapTests {
     )
     let initialGeneration = runtime.localControlRuntimeIdentity.contextGeneration
 
-    runtime.recordObservedSessionLayoutMutation(reason: "pane.layout.geometry")
-    runtime.recordObservedSessionFocusMutation(reason: "pane.focus")
+    runtime.recordObservedSessionLayoutMutation()
+    runtime.recordObservedSessionFocusMutation()
 
     XCTAssertEqual(runtime.localControlRuntimeIdentity.contextGeneration, initialGeneration + 2)
     let paneID = try XCTUnwrap(
@@ -64,7 +64,7 @@ extension RuntimeLaunchBootstrapTests {
       runtime.localControlRuntimeIdentity.focusObservation(for: paneID)?.paneID, paneID)
   }
 
-  func testRuntimeRouteContextReflectsSelectedWorkspaceTab() throws {
+  func testRuntimeRouteContextReflectsSelectedWorkspaceTab() async throws {
     let database = try Self.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
@@ -74,7 +74,7 @@ extension RuntimeLaunchBootstrapTests {
       workspaceTabIDGenerator: .deterministic(prefix: "tab")
     )
 
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
@@ -98,7 +98,7 @@ extension RuntimeLaunchBootstrapTests {
       terminalRuntimeAdapterFactory: { _, _, _ in adapter }
     )
 
-    adapter.emitMetadata("pane-1", .workingDirectory(directory.path))
+    runtime.terminalMetadataCoordinator.applyServerMetadata(["pane-1": .init(cwd: directory.path)])
 
     XCTAssertEqual(
       runtime.workspaceTabStore.terminalMetadataSnapshot(for: "pane-1")?.reportedCWD,
@@ -151,7 +151,7 @@ extension RuntimeLaunchBootstrapTests {
       terminalRuntimeAdapterFactory: { _, _, _ in adapter }
     )
 
-    adapter.emitMetadata("pane-1", .workingDirectory(directory.path))
+    runtime.terminalMetadataCoordinator.applyServerMetadata(["pane-1": .init(cwd: directory.path)])
 
     let context = runtime.currentActionContext(focusedWindowID: "window-1")
     XCTAssertNil(context.keyboardOwnerPane)
@@ -203,6 +203,7 @@ extension RuntimeLaunchBootstrapTests {
       terminalRuntimeAdapterFactory: { _, _, _ in adapter }
     )
 
+    runtime.standInSSHServer(profile: SSHProfileActionFixture.profile())
     _ = try await runtime.actionDispatcher.dispatchAsync(
       SSHProfileActionFixture.request(address: "prod"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
@@ -517,7 +518,9 @@ extension RuntimeLaunchBootstrapTests {
       dispatcher: runtime.commandRoutingRuntime.dispatcher
     )
 
-    adapter.emitMetadata(paneID, .workingDirectory(directory.path))
+    runtime.terminalMetadataCoordinator.applyServerMetadata([
+      paneID.rawValue: .init(cwd: directory.path),
+    ])
 
     XCTAssertEqual(projectionRefreshCount, 1)
     XCTAssertNil(runtime.currentActionContext().keyboardOwnerPane)
@@ -557,7 +560,9 @@ extension RuntimeLaunchBootstrapTests {
     runtime.commandPaletteController.open(
       context: runtime.currentActionContext(focusedWindowID: "window-1"))
 
-    adapter.emitMetadata(paneID, .workingDirectory(directory.path))
+    runtime.terminalMetadataCoordinator.applyServerMetadata([
+      paneID.rawValue: .init(cwd: directory.path),
+    ])
 
     let openedContext = try XCTUnwrap(runtime.commandPaletteController.openedContext)
     XCTAssertEqual(openedContext.focusedWindowID, "window-1")
@@ -669,7 +674,10 @@ extension RuntimeLaunchBootstrapTests {
       )
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
-    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+    XCTAssertNotNil(
+      runtime.workspaceTabStore.splitTestPane(
+        from: "pane-1", surface: surface,
+        prepare: { runtime.terminalRuntimeBootstrap.prepare($0, in: $1) }))
 
     adapter.emitObservedFocus("pane-2", focused: true)
 
@@ -696,13 +704,11 @@ extension RuntimeLaunchBootstrapTests {
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
       onSessionFocusTransition: { previouslyFocusedPaneID in
         runtime.recordObservedSessionFocusMutation(
-          reason: "pane.focus",
-          previouslyFocusedPaneID: previouslyFocusedPaneID
-        )
+          previouslyFocusedPaneID: previouslyFocusedPaneID)
       }
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
-    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+    XCTAssertNotNil(runtime.workspaceTabStore.splitTestPane(from: "pane-1", surface: surface))
     XCTAssertEqual(surface.performFocus(paneContentID: "pane-1"), .succeeded)
     let initialGeneration = runtime.localControlRuntimeIdentity.contextGeneration
 

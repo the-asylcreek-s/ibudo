@@ -484,7 +484,7 @@ def resolve_terminal_target(
     if target in live_by_id and not target.startswith("ssh-"):
         return target, live_by_id[target], None
 
-    # The daemon's list holds live managed references, including headless ssh.connect
+    # The daemon's list holds live managed references, including headless SSH
     # sessions; a saved-session reference can be stale. Older servers lack the method.
     live_refs: dict[str, tuple[str, dict[str, str]]] = {}
     for tid, snapshot in live_ssh_connections(sock_path, timeout=timeout).items():

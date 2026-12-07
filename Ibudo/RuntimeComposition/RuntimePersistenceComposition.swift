@@ -18,8 +18,6 @@ struct RuntimeLaunchPersistenceAssembly {
   let terminalMetadataCoordinator: TerminalMetadataCoordinator
   let postDispatchObserver: ActionPostDispatchObserver?
   let workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver?
-  let terminalExitRouter: TerminalExitRouter
-  let actionObservationSuppressor: ActionObservationSuppressor
 }
 
 @MainActor
@@ -48,26 +46,17 @@ enum RuntimePersistenceComposition {
     registry: RuntimeLaunchRegistryAssembly
   ) -> SessionPersistenceCoordinator {
     let coordinator = SessionPersistenceCoordinator(
-      sessionStore: inputs.persistence.serverSessionPersistence == nil
-        ? SessionStore(database: inputs.core.database) : nil,
       serverSessionPersistence: inputs.persistence.serverSessionPersistence,
       writeSnapshotProvider: {
         SessionPersistenceWriteSnapshot(workspaceStore: foundation.workspaceStore())
       },
       actionRegistry: registry.registry,
-      paneSurfaceForTab: foundation.surfaceRegistry.surface(for:),
       windowMetadataProvider: inputs.persistence.windowMetadataProvider,
       scheduler: inputs.persistence.sessionPersistenceScheduler,
       activityEventStore: foundation.activityEventStore,
       runtimeTraceRecorder: foundation.traceRecorder,
-      startsApplyingRestore: foundation.startupRestoreApplication.appliesRestore,
-      startsPreservingStartupRows: foundation.startupRestoreApplication.preservesSavedRows
+      startsApplyingRestore: foundation.startupRestoreApplication.appliesRestore
     )
-    if terminal.bootstrap.managedSSHRuntime != nil {
-      coordinator.didCommitSSHPaneCreation = { [weak bootstrap = terminal.bootstrap] pane, tabID in
-        bootstrap?.connectCommittedSSHPane(pane, in: tabID)
-      }
-    }
     foundation.persistenceSchedulingReference.coordinator = coordinator
     foundation.persistenceDiagnosticReference.coordinator = coordinator
     inputs.persistence.restoreApplicationCoordinatorHook?(coordinator)
@@ -133,17 +122,7 @@ enum RuntimePersistenceComposition {
       bindSSHProcessProjection(bindingInputs)
       let terminalMetadataCoordinator = makeMetadataBinding(bindingInputs)
       let observers = makePersistenceObservers(bindingInputs)
-      let terminalExitRouter = makeTerminalExitRouter(
-        bindingInputs,
-        workspaceTabMutationObserver: observers.workspaceTabMutationObserver
-      )
-      let coordinator = dependencies.coordinator
-      let actionObservationSuppressor: ActionObservationSuppressor = { request, perform in
-        coordinator.withActionMediatedObservationSuppression(
-          for: request,
-          perform: perform
-        )
-      }
+      bindTerminalProcessExit(bindingInputs)
       return RuntimeLaunchPersistenceAssembly(
         workspaceLaunchState: workspaceLaunchState,
         activeWorkspaceStore: activeWorkspaceStore,
@@ -152,9 +131,7 @@ enum RuntimePersistenceComposition {
         workspaceRuntimeAccess: workspaceRuntimeAccess,
         terminalMetadataCoordinator: terminalMetadataCoordinator,
         postDispatchObserver: observers.postDispatchObserver,
-        workspaceTabMutationObserver: observers.workspaceTabMutationObserver,
-        terminalExitRouter: terminalExitRouter,
-        actionObservationSuppressor: actionObservationSuppressor
+        workspaceTabMutationObserver: observers.workspaceTabMutationObserver
       )
     }
   }

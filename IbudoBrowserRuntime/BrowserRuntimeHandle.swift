@@ -695,6 +695,13 @@ public final class BrowserRuntimeHandle {
   private var context: BrowserPaneContext
   private let contextDidUpdate: @MainActor (PaneContentID, BrowserPaneContext) -> Void
   private let diagnostics: BrowserRuntimeTraceRecorder?
+  private let rewriteLoadURL: (@MainActor (URL, PaneContentID?) -> URL)?
+  private let urlDidCommit: (@MainActor (PaneContentID, URL) -> Void)?
+  /// The page last reported through `urlDidCommit`; the page the handle loads counts as reported.
+  private var lastReportedURL: URL?
+
+  /// For a handle made to load a page the server has not heard of: its first commit is reported.
+  public func forgetReportedURL() { lastReportedURL = nil }
 
   init(
     paneContentID: PaneContentID,
@@ -702,8 +709,13 @@ public final class BrowserRuntimeHandle {
     navigationGeneration: Int = 0,
     webView: any BrowserWebView,
     contextDidUpdate: @escaping @MainActor (PaneContentID, BrowserPaneContext) -> Void,
-    diagnostics: BrowserRuntimeTraceRecorder?
+    diagnostics: BrowserRuntimeTraceRecorder?,
+    rewriteLoadURL: (@MainActor (URL, PaneContentID?) -> URL)? = nil,
+    urlDidCommit: (@MainActor (PaneContentID, URL) -> Void)? = nil
   ) {
+    self.rewriteLoadURL = rewriteLoadURL
+    self.urlDidCommit = urlDidCommit
+    lastReportedURL = context.currentURL
     self.paneContentID = paneContentID
     profileID = context.profileID
     self.context = context
@@ -819,7 +831,8 @@ public final class BrowserRuntimeHandle {
       if case .emptyNewPane = resolvedURL {
         navigationGeneration += 1
         webView.navigationGeneration = navigationGeneration
-        context = BrowserPaneContext(currentURL: url, profileID: profileID)
+        context = BrowserPaneContext(
+          currentURL: url, profileID: profileID, sshPaneID: context.sshPaneID)
         contextDidUpdate(paneContentID, context)
         record(.navigate, url: url, classification: .emptyNewPane)
         return
@@ -834,7 +847,11 @@ public final class BrowserRuntimeHandle {
     context.currentURL = loadURL
     context.lastError = nil
     record(.navigate, url: loadURL, classification: classification)
-    webView.load(loadURL)
+    let targetURL = rewriteLoadURL?(loadURL, context.sshPaneID) ?? loadURL
+    if lastReportedURL == loadURL || lastReportedURL == url {
+      lastReportedURL = targetURL
+    }
+    webView.load(targetURL)
   }
 
   public func synchronizeTransientError(_ error: BrowserPaneError) {
@@ -857,6 +874,7 @@ public final class BrowserRuntimeHandle {
     context = BrowserPaneContext(
       currentURL: currentURL,
       profileID: profileID,
+      sshPaneID: context.sshPaneID,
       title: title,
       lastCommittedURL: lastCommittedURL,
       isLoading: metadata.isLoading,
@@ -871,6 +889,10 @@ public final class BrowserRuntimeHandle {
         url: currentURL,
         classification: currentURL.map(BrowserRuntimeURLClassifier.classification(for:))
       )
+      if let currentURL, currentURL != lastReportedURL {
+        lastReportedURL = currentURL
+        urlDidCommit?(paneContentID, currentURL)
+      }
     }
     contextDidUpdate(paneContentID, context)
     record(

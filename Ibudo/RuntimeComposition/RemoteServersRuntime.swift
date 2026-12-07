@@ -182,7 +182,8 @@ final class RemoteServersRuntime {
     (
       viewStateRoot: URL, configuration: ConfigurationBootstrapResult?,
       trace: RuntimeTraceRecorder, clientDatabase: AppDatabase?,
-      adapter: @MainActor (ServerConnection) -> TerminalRuntimeAdapter
+      adapter: @MainActor (ServerConnection) -> TerminalRuntimeAdapter,
+      streamSource: (@MainActor () -> SessionEventSource)?
     )?
 
   var workspaceSections: [WorkspaceSwitcherSection] {
@@ -367,6 +368,9 @@ final class RemoteServersRuntime {
     _ action: WorkspaceSwitcherAction, confirmation: ActionDispatchConfirmation,
     reportDeleteFailure: @escaping @MainActor (String) async -> Void = {
       await ImagePasteNotificationService.shared.notifyCloseFailure(message: $0)
+    },
+    confirmDelete: @escaping @MainActor (ActionConfirmationPrompt) -> Bool = {
+      RuntimeLaunchBootstrap.confirmAction($0)
     }
   ) -> ActionDispatchResult {
     let serverID: String
@@ -419,42 +423,62 @@ final class RemoteServersRuntime {
     case .addServer:
       return .unavailable(ForwardedWorkspaceGraph.unsupportedAction)
     }
+    let reportsFailure = request.id == "workspace.rename" || request.id == "workspace.create"
     guard let graph = connectedGraph(for: serverID),
       expectedGraphID == nil || expectedGraphID == graph.id
     else {
-      return .unavailable(ForwardedWorkspaceGraph.offlineAction)
+      let refusal = ForwardedWorkspaceGraph.offlineAction
+      if reportsFailure { GestureFailurePresenter.report(refusal.diagnosticCode) }
+      return .unavailable(refusal)
     }
-    if case .delete(let target, _) = action, case .confirmed = confirmation,
-      graph.workspaceRequiresAcknowledgedDeletion(WorkspaceID(target.resourceID))
-    {
+    // The server decides whether the delete needs the user's confirmation, so every delete runs
+    // the confirm loop.
+    if case .delete = action {
       Task {
-        await finishManagedWorkspaceDeletion(
-          request, on: graph, confirmation: confirmation, reportFailure: reportDeleteFailure)
+        await finishWorkspaceDeletion(
+          request, on: graph, confirmation: confirmation, confirm: confirmDelete,
+          reportFailure: reportDeleteFailure)
       }
       return .succeeded(ActionDispatchReceipt(actionID: request.id))
     }
     let result = graph.dispatch(request, confirmation: confirmation)
+    if reportsFailure { GestureFailurePresenter.report(result) }
     if activates, case .succeeded = result, activeServerID != serverID {
       activeServerID = serverID
     }
     return result
   }
 
-  private func finishManagedWorkspaceDeletion(
+  private func finishWorkspaceDeletion(
     _ request: ActionRequest, on graph: ForwardedWorkspaceGraph,
-    confirmation: ActionDispatchConfirmation, reportFailure: @MainActor (String) async -> Void
+    confirmation: ActionDispatchConfirmation, confirm: @MainActor (ActionConfirmationPrompt) -> Bool,
+    reportFailure: @MainActor (String) async -> Void
   ) async {
     var confirmation = confirmation
     while isCurrent(graph) {
       let result = try? await Self.$actionTarget.withValue(.forwarded(graph)) {
-        try await graph.dispatchAsync(request, confirmation: confirmation)
+        let context = graph.actionContext(focusedWindowID: "main-window")
+        let span = graph.trace.startSpan(
+          name: "action.dispatch", category: .action,
+          attributes: RuntimeLaunchBootstrap.dispatchSpanAttributes(
+            request: request, source: "workspace_switcher", context: context))
+        do {
+          let result = try await graph.dispatchAsync(request, context: context, confirmation: confirmation)
+          span.finish(
+            status: RuntimeLaunchBootstrap.traceStatus(for: result),
+            attributes: RuntimeLaunchBootstrap.traceAttributes(for: result))
+          return result
+        } catch {
+          if error is CancellationError { span.cancel() } else { span.fail(error: error) }
+          throw error
+        }
       }
       guard isCurrent(graph) else { break }
       switch result {
       case .succeeded:
         return
       case .requiresConfirmation(let prompt):
-        guard RuntimeLaunchBootstrap.confirmAction(prompt) else { return }
+        guard confirm(prompt) else { return }
         confirmation = .confirmed(prompt.id)
       case .unavailable(let reason):
         await reportFailure(reason.reason)
@@ -508,9 +532,10 @@ final class RemoteServersRuntime {
     clientDatabase: AppDatabase? = nil,
     installLocalActivityMonitor: LocalActivityMonitorInstaller? = nil,
     adapter: @escaping @MainActor (ServerConnection) -> TerminalRuntimeAdapter =
-      LocalTerminalServer.makeTerminalRuntimeAdapter
+      LocalTerminalServer.makeTerminalRuntimeAdapter,
+    streamSource: (@MainActor () -> SessionEventSource)? = nil
   ) {
-    graphConfiguration = (viewStateRoot, configuration, trace, clientDatabase, adapter)
+    graphConfiguration = (viewStateRoot, configuration, trace, clientDatabase, adapter, streamSource)
     guard let displayedServerFile else { return }
     do {
       pendingDisplayedServerID = try JSONDecoder().decode(
@@ -571,7 +596,7 @@ final class RemoteServersRuntime {
     await withTaskGroup(of: Void.self) { group in
       for graph in graphs {
         group.addTask {
-          await graph.sessionPersistenceCoordinator.finishSavingForAppTermination()
+          await graph.finishSavingForAppTermination()
         }
       }
     }
@@ -664,7 +689,8 @@ final class RemoteServersRuntime {
   }
 
   private func load(
-    _ row: RemoteServerRow, at endpoint: Endpoint, recoveringWriteFailure: Bool = false
+    _ row: RemoteServerRow, at endpoint: Endpoint, recoveringWriteFailure: Bool = false,
+    resetWaits: Int = 10
   ) {
     guard !isQuitting, let config = graphConfiguration else { return }
     var entry = entries[row.id] ?? Entry()
@@ -690,6 +716,7 @@ final class RemoteServersRuntime {
         else { throw ServerServiceError.staleIdentity }
         // The live store is replaced only after a successful authoritative read.
         let previous = entries[row.id]?.graph
+        previous?.sessionWriter.viewState?.flush()
         let composerRemovals =
           previous?.handshake.cursor.identity == loaded.handshake.cursor.identity
             ? previous?.composerCommentObserver?.removalQueue : nil
@@ -699,15 +726,11 @@ final class RemoteServersRuntime {
           trace: config.trace, adapter: config.adapter(.forwarded(forwarded)),
           onWriteFailure: { [weak self] error in
             guard let self, entries[row.id]?.generation == generation else { return }
-            if case ServerServiceError.remote("session_conflict", _) = error {
-              load(row, at: endpoint)
-            } else {
-              entries[row.id]?.graph?.suspend()
-              entries[row.id]?.status = .unavailable(
-                reason: "Could not save the workspace layout on \(row.displayName).")
-              if Self.isLayoutTransportFailure(error) {
-                load(row, at: endpoint, recoveringWriteFailure: true)
-              }
+            entries[row.id]?.graph?.suspend()
+            entries[row.id]?.status = .unavailable(
+              reason: "Could not load the workspace layout on \(row.displayName).")
+            if Self.isLayoutTransportFailure(error) {
+              load(row, at: endpoint, recoveringWriteFailure: true)
             }
           },
           onReconnect: { [weak self] in
@@ -740,7 +763,7 @@ final class RemoteServersRuntime {
         }, reload: { [weak self] error in
           self?.load(
             row, at: endpoint, recoveringWriteFailure: Self.isLayoutTransportFailure(error))
-        })
+        }, streamSource: config.streamSource)
       } catch {
         guard !Task.isCancelled, entries[row.id]?.generation == generation else { return }
         if recoveringWriteFailure, Self.isLayoutTransportFailure(error) {
@@ -748,6 +771,15 @@ final class RemoteServersRuntime {
           do { try await Task.sleep(for: .seconds(1)) } catch { return }
           guard !Task.isCancelled, entries[row.id]?.generation == generation else { return }
           load(row, at: endpoint, recoveringWriteFailure: true)
+          return
+        }
+        if resetWaits > 0, case ServerSessionService.ForwardedLayoutError.ownerResetPending = error {
+          // A running owner finishes its reset within moments. One that is not running never does.
+          do { try await Task.sleep(for: .seconds(1)) } catch { return }
+          guard !Task.isCancelled, entries[row.id]?.generation == generation else { return }
+          load(
+            row, at: endpoint, recoveringWriteFailure: recoveringWriteFailure,
+            resetWaits: resetWaits - 1)
           return
         }
         if pendingDisplayedServerID == row.installationID {

@@ -12,6 +12,7 @@ struct WorkspaceSwitcherView: View {
   @State private var renameItem: WorkspaceSwitcherItem?
   @State private var renameText = ""
   let renameIntent: WorkspaceRenameIntentState?
+  let onMenuClosed: (() -> Void)?
 
   init(
     model: WorkspaceSwitcherModel,
@@ -19,12 +20,14 @@ struct WorkspaceSwitcherView: View {
       (WorkspaceSwitcherAction, ActionDispatchConfirmation) -> ActionDispatchResult
     )? = nil,
     renameIntent: WorkspaceRenameIntentState? = nil,
+    onMenuClosed: (() -> Void)? = nil,
     dispatchAction: @escaping (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult
   ) {
     self.model = model
     self.dispatchAction = dispatchAction
     self.dispatchRemoteAction = dispatchRemoteAction
     self.renameIntent = renameIntent
+    self.onMenuClosed = onMenuClosed
   }
 
   var body: some View {
@@ -67,6 +70,7 @@ struct WorkspaceSwitcherView: View {
         },
         dismiss: { state.isPopoverPresented = false }
       )
+      .onDisappear { onMenuClosed?() }
     }
     .onChange(of: renameIntent?.requested, initial: true) { _, requested in
       guard let requested else { return }

@@ -121,5 +121,6 @@ func mutateSSHRecovery(ctx context.Context, db *sql.DB, request sshRecoveryReque
 	if err = tx.Commit(); err != nil {
 		return result("unavailable"), err
 	}
-	return sshProfileMutationResult{Outcome: "succeeded", Profile: &profile}, nil
+	// The stored name was unreadable, so open panes may show any earlier name.
+	return sshProfileMutationResult{Outcome: "succeeded", Profile: &profile, nameChanged: true}, nil
 }

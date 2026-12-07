@@ -434,7 +434,6 @@ targets:
           - LiveSessionLayoutTests.swift
           - LiveSessionLayoutTests+PaneDirectories.swift
           - LiveSessionLayoutTests+ReplayFailures.swift
-          - LiveSessionLayoutTests+TerminalPolicy.swift
           - CopyPickerEndpointTests.swift
           - UploadPickerCoordinatorTests.swift
           - UploadPickerCoordinatorTests+Forwarded.swift
@@ -497,7 +496,6 @@ targets:
           - SSHRemoteFilesTraceRecordingTests.swift
           - SSHStartupTraceRecordingTests.swift
           - DiffRendererNativeHostTests.swift
-          - RuntimeLaunchBootstrapDiffPaneIdentityTests.swift
           - GitHubRuntimePersistenceCompositionTests.swift
           - GitHubRemoteBackendCompositionTests.swift
           - GitHubWorkflowRefusalTests.swift
@@ -505,6 +503,11 @@ targets:
           - CapturedDiffPaneRevalidationTests.swift
           - RuntimeLaunchBootstrapCapturedDiffPaneTests.swift
           - RuntimeLaunchBootstrapDiffPaneTestSupport.swift
+          - DiffPaneOpenerTestSupport.swift
+          - DiffPaneOpenerTests.swift
+          - RuntimeLaunchBootstrapGitContextTests+DiffOpen.swift
+          - RuntimeLaunchBootstrapGitContextTests+DiffOpenWiring.swift
+          - ForwardedGitDiffOpenWiringTests.swift
           - DiffPaneDiffCommentRuntimeTests.swift
           - RuntimeLaunchBootstrapDiffPaneTests.swift
           - RuntimeLaunchBootstrapDiffPaneTests+Diagnostics.swift
@@ -698,11 +701,10 @@ targets:
           - RemoteServersRuntimeTests+DisplayRestore.swift
           - RemoteServersRuntimeTests+WorkspaceSwitching.swift
           - RemoteServersRuntimeTests+ToggleEnabled.swift
-          - DeferredLocalPaneCloseTests.swift
           - ForwardedFilesOwnershipTests.swift
           - ForwardedFilesOwnerFixture.swift
-          - ToolOpenRuntimeTests.swift
           - TerminalLinkOpenTests.swift
+          - PaneCloseCommandTests.swift
           - ForwardedFilesOwnershipTests+Tools.swift
           - ForwardedFilesOwnershipTests+Download.swift
           - ForwardedFilesOwnershipTests+Composer.swift
@@ -715,11 +717,17 @@ targets:
           - ForwardedPaletteActionsTests.swift
           - GitOwnerFixture.swift
           - ForwardedGitOwnershipTests.swift
+          - GestureFailurePresenterTests.swift
           - ForwardedGitFocusedPaneTests.swift
           - ForwardedPaneOwnershipTests.swift
           - ForwardedPaneOwnershipTests+ManagedSSH.swift
           - ForwardedPaneOwnershipTests+Support.swift
           - ForwardedPaneOwnershipTests+OwnerService.swift
+          - ForwardedPaneOwnershipTests+SessionStream.swift
+          - ForwardedPaneOwnershipTests+TitleOrder.swift
+          - BrowserPaneOpenTests.swift
+          - BrowserSharedPageTests.swift
+          - SSHLoopbackRelayTests.swift
           - LocalServerStartupTests.swift
           - RuntimeLaunchBootstrapTests+NewTerminalPane.swift
           - RuntimeLaunchBootstrapTests+PaneNavigationAcceptance.swift
@@ -746,9 +754,20 @@ targets:
           - SessionPersistenceCoordinatorTests.swift
           - ServerSessionPersistenceTests.swift
           - ForwardedSessionPersistenceTests.swift
+          - LocalSessionViewStateSaverTests.swift
+          - SessionStreamObserverTests.swift
+          - SessionStreamObserverRevealTests.swift
+          - SessionTitleOrderCommandTests.swift
+          - SessionPaneTitleCommandTests.swift
+          - FilePreviewOpenTests.swift
+          - PaneCreateServer.swift
+          - SharedPaneFieldCommandTests.swift
+          - PaneCreationTests.swift
+          - PaneCreationWiringTests.swift
+          - PaneArrangementTests.swift
+          - SSHProfileConnectTests.swift
+          - SessionCreateWiringTests.swift
           - SessionPersistenceCoordinatorTests+PoliciesAndReset.swift
-          - SessionPersistenceSQLiteInspectionTests.swift
-          - SessionRestoreSQLiteInspectionTests.swift
           - SSH09RuntimeIntegrationTests.swift
           - SSHSecretInsertionRuntimeCompositionTests.swift
           - SSHProfilesRuntimeIntegrationTests.swift
@@ -772,7 +791,6 @@ targets:
           - SettingsAppearanceTests.swift
           - TerminalMetadataCoordinatorTests.swift
           - TmuxEventForwarderTests.swift
-          - TerminalMetadataTestScheduler.swift
           - TestSupport/EnvironmentSessionPersistenceScheduler.swift
           - TestSupport/SSHCredentialOwnerFixture.swift
           - TestSupport/SSHOpenSSHFixture.swift
@@ -795,7 +813,6 @@ targets:
           - TerminalRuntime/TerminalRuntimeClosePolicyTests+ManagedSSHClose.swift
           - TerminalRuntime/TerminalRuntimeClosePolicyTests+ManagedSSHObservation.swift
           - TerminalRuntimeBootstrapTests.swift
-          - TerminalRuntimeBootstrapTestSupport.swift
           - TerminalRuntimeBootstrapTests+SSHProfileDispatch.swift
           - TerminalRuntimeBootstrapTests+RestoreAndHostRepair.swift
           - WindowAppearancePlanTests.swift
@@ -804,6 +821,8 @@ targets:
           - WorkspaceTabWindowActionBridgeTests.swift
           - IbudoAppDispatchSupportSessionPersistenceTests.swift
       - Ibudo/RuntimeComposition/RuntimePersistenceReconciliationPolicy.swift
+      - Ibudo/RuntimeComposition/SessionBatchApplier.swift
+      - Ibudo/SessionServerRows.swift
       - Ibudo/SessionPayloads.swift
       - Ibudo/SessionSnapshotProjection.swift
       - Ibudo/SessionRestorePlan.swift
@@ -856,7 +875,6 @@ targets:
       - IbudoTests/LiveSessionLayoutTests.swift
       - IbudoTests/LiveSessionLayoutTests+PaneDirectories.swift
       - IbudoTests/LiveSessionLayoutTests+ReplayFailures.swift
-      - IbudoTests/LiveSessionLayoutTests+TerminalPolicy.swift
       - IbudoTests/CopyPickerEndpointTests.swift
       - IbudoTests/UploadPickerCoordinatorTests.swift
       - IbudoTests/UploadPickerCoordinatorTests+Forwarded.swift
@@ -1024,7 +1042,6 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapGitRefreshRuntimeTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitRefreshRuntimeTests+Diagnostics.swift
       - IbudoTests/RuntimeLaunchBootstrapGitMutationLifetimeTests.swift
-      - IbudoTests/RuntimeLaunchBootstrapDiffPaneIdentityTests.swift
       - IbudoTests/GitHubRuntimePersistenceCompositionTests.swift
       - IbudoTests/ViewerStorageCompositionTests.swift
       - IbudoTests/GitHubRemoteBackendCompositionTests.swift
@@ -1032,6 +1049,11 @@ targets:
       - IbudoTests/CapturedDiffPaneRevalidationTests.swift
       - IbudoTests/RuntimeLaunchBootstrapCapturedDiffPaneTests.swift
       - IbudoTests/RuntimeLaunchBootstrapDiffPaneTestSupport.swift
+      - IbudoTests/DiffPaneOpenerTestSupport.swift
+      - IbudoTests/DiffPaneOpenerTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitContextTests+DiffOpen.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitContextTests+DiffOpenWiring.swift
+      - IbudoTests/ForwardedGitDiffOpenWiringTests.swift
       - IbudoTests/DiffPaneDiffCommentRuntimeTests.swift
       - IbudoTests/RuntimeLaunchBootstrapDiffPaneTests.swift
       - IbudoTests/RuntimeLaunchBootstrapDiffPaneTests+Diagnostics.swift
@@ -1094,6 +1116,19 @@ targets:
       - IbudoTests/SessionPersistenceCoordinatorTests.swift
       - IbudoTests/ServerSessionPersistenceTests.swift
       - IbudoTests/ForwardedSessionPersistenceTests.swift
+      - IbudoTests/LocalSessionViewStateSaverTests.swift
+      - IbudoTests/SessionStreamObserverTests.swift
+      - IbudoTests/SessionStreamObserverRevealTests.swift
+      - IbudoTests/SessionTitleOrderCommandTests.swift
+      - IbudoTests/SessionPaneTitleCommandTests.swift
+      - IbudoTests/FilePreviewOpenTests.swift
+      - IbudoTests/PaneCreateServer.swift
+      - IbudoTests/SharedPaneFieldCommandTests.swift
+      - IbudoTests/PaneCreationTests.swift
+      - IbudoTests/PaneCreationWiringTests.swift
+      - IbudoTests/PaneArrangementTests.swift
+      - IbudoTests/SSHProfileConnectTests.swift
+      - IbudoTests/SessionCreateWiringTests.swift
       - IbudoTests/SessionPersistenceCoordinatorTests+PoliciesAndReset.swift
       - IbudoTests/IbudoAppDispatchSupportSessionPersistenceTests.swift
       - IbudoTests/SSH09RuntimeIntegrationTests.swift
@@ -1122,11 +1157,10 @@ targets:
       - IbudoTests/RemoteServersRuntimeTests+DisplayRestore.swift
       - IbudoTests/RemoteServersRuntimeTests+WorkspaceSwitching.swift
       - IbudoTests/RemoteServersRuntimeTests+ToggleEnabled.swift
-      - IbudoTests/DeferredLocalPaneCloseTests.swift
       - IbudoTests/ForwardedFilesOwnershipTests.swift
       - IbudoTests/ForwardedFilesOwnerFixture.swift
-      - IbudoTests/ToolOpenRuntimeTests.swift
       - IbudoTests/TerminalLinkOpenTests.swift
+      - IbudoTests/PaneCloseCommandTests.swift
       - IbudoTests/ForwardedFilesOwnershipTests+Tools.swift
       - IbudoTests/ForwardedFilesOwnershipTests+Download.swift
       - IbudoTests/ForwardedFilesOwnershipTests+Composer.swift
@@ -1139,17 +1173,22 @@ targets:
       - IbudoTests/ForwardedPaletteActionsTests.swift
       - IbudoTests/GitOwnerFixture.swift
       - IbudoTests/ForwardedGitOwnershipTests.swift
+      - IbudoTests/GestureFailurePresenterTests.swift
       - IbudoTests/ForwardedGitFocusedPaneTests.swift
       - IbudoTests/ForwardedPaneOwnershipTests.swift
       - IbudoTests/ForwardedPaneOwnershipTests+ManagedSSH.swift
       - IbudoTests/ForwardedPaneOwnershipTests+Support.swift
       - IbudoTests/ForwardedPaneOwnershipTests+OwnerService.swift
+      - IbudoTests/ForwardedPaneOwnershipTests+SessionStream.swift
+      - IbudoTests/ForwardedPaneOwnershipTests+TitleOrder.swift
+      - IbudoTests/BrowserPaneOpenTests.swift
+      - IbudoTests/BrowserSharedPageTests.swift
+      - IbudoTests/SSHLoopbackRelayTests.swift
       - IbudoTests/LocalServerStartupTests.swift
       - IbudoTests/SettingsConfigurationTests.swift
       - IbudoTests/SettingsAppearanceTests.swift
       - IbudoTests/TerminalMetadataCoordinatorTests.swift
       - IbudoTests/TmuxEventForwarderTests.swift
-      - IbudoTests/TerminalMetadataTestScheduler.swift
       - IbudoTests/TerminalRuntime/TerminalMetadataAppHostTests.swift
       - IbudoTests/TerminalRuntime/TerminalRuntimeClosePolicyTests.swift
       - IbudoTests/TerminalRuntime/TerminalRuntimeClosePolicyTests+ProcessExitAndWorkspacePersistence.swift
@@ -1157,7 +1196,6 @@ targets:
       - IbudoTests/TerminalRuntime/TerminalRuntimeClosePolicyTests+ManagedSSHClose.swift
       - IbudoTests/TerminalRuntime/TerminalRuntimeClosePolicyTests+ManagedSSHObservation.swift
       - IbudoTests/TerminalRuntimeBootstrapTests.swift
-      - IbudoTests/TerminalRuntimeBootstrapTestSupport.swift
       - IbudoTests/TerminalRuntimeBootstrapTests+SSHProfileDispatch.swift
       - IbudoTests/TerminalRuntimeBootstrapTests+RestoreAndHostRepair.swift
       - IbudoTests/WindowAppearancePlanComponentTests.swift
@@ -1249,8 +1287,6 @@ targets:
           - tool-integrations/ibudo-tmux/README.md
           - tool-integrations/ibudo.nvim/README.md
       - IbudoTests/FileWatchProductionSmokeTests.swift
-      - IbudoTests/SessionRestoreSQLiteInspectionTests.swift
-      - IbudoTests/SessionPersistenceSQLiteInspectionTests.swift
       - IbudoTests/TestSupport/EnvironmentSessionPersistenceScheduler.swift
       - IbudoTests/TestSupport/TestFixtures.swift
       - IbudoTests/TestSupport/SessionRestoreFixture.swift
@@ -1500,7 +1536,6 @@ schemes:
         IBUDO_SSH_REMOTE_CWD_ACCEPTANCE: "$(IBUDO_SSH_REMOTE_CWD_ACCEPTANCE)"
         IBUDO_SSH_REMOTE_FILES_ACCEPTANCE: "$(IBUDO_SSH_REMOTE_FILES_ACCEPTANCE)"
         IBUDO_REAL_FILE_WATCHER_SMOKE: "$(IBUDO_REAL_FILE_WATCHER_SMOKE)"
-        IBUDO_SESSION_RESTORE_SQLITE_INSPECTION_DATABASE_URL: "$(IBUDO_SESSION_RESTORE_SQLITE_INSPECTION_DATABASE_URL)"
       targets:
         - name: IbudoEnvironmentTests
           parallelizable: false

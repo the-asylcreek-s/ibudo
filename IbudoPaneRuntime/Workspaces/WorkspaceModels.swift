@@ -120,18 +120,6 @@ public enum WorkspaceStoreRenameResult: Equatable, Sendable {
   case notFound(WorkspaceID)
 }
 
-public struct WorkspaceDeletionPlan: Equatable, Sendable {
-  public let workspaceID: WorkspaceID
-  public let workspaceTabIDs: [WorkspaceTabID]
-  public let paneContentIDs: [PaneContentID]
-}
-
-public enum WorkspaceStoreDeleteResult: Equatable, Sendable {
-  case planned(WorkspaceDeletionPlan)
-  case protectedDefault(WorkspaceID)
-  case notFound(WorkspaceID)
-}
-
 public struct RestoredWorkspaceRecord: Equatable, Sendable, Identifiable {
   public var id: WorkspaceID
   public var displayIndex: Int
@@ -160,6 +148,45 @@ public struct RestoredWorkspaceRecord: Equatable, Sendable, Identifiable {
     self.tabs = tabs
     self.createdAt = createdAt
     self.updatedAt = updatedAt
+  }
+}
+
+public struct SessionPane: Equatable, Sendable {
+  public let tabID: WorkspaceTabID
+  public let content: PaneContentRecord
+
+  public init(tabID: WorkspaceTabID, content: PaneContentRecord) {
+    self.tabID = tabID
+    self.content = content
+  }
+}
+
+/// Panes that entered or left the store, by pane id and kind, wherever they live. A pane that
+/// moves between tabs is neither.
+public struct SessionPaneDelta: Equatable, Sendable {
+  public var inserted: [SessionPane]
+  public var removed: [SessionPane]
+
+  public init(inserted: [SessionPane] = [], removed: [SessionPane] = []) {
+    self.inserted = inserted
+    self.removed = removed
+  }
+
+  /// Only panes the rows own are reported as inserted; recovered fallback panes are not.
+  public static func between(
+    before: [SessionPane], after: [SessionPane], authoritative: Set<PaneContentID>
+  ) -> Self {
+    func kinds(_ panes: [SessionPane]) -> [PaneContentID: PaneKind] {
+      Dictionary(
+        panes.map { ($0.content.id, $0.content.kind) }, uniquingKeysWith: { first, _ in first })
+    }
+    let oldKinds = kinds(before)
+    let newKinds = kinds(after)
+    return Self(
+      inserted: after.filter {
+        authoritative.contains($0.content.id) && oldKinds[$0.content.id] != $0.content.kind
+      },
+      removed: before.filter { newKinds[$0.content.id] != $0.content.kind })
   }
 }
 

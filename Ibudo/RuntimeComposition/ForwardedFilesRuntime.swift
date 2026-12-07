@@ -52,6 +52,9 @@ final class ForwardedFilesRuntime {
     let service = ServerFilePreviewService(service: files)
     previews = FilePreviewRuntimeStore(
       loader: { await service.load($0) }, traceRecorder: nil)
+    FilesRuntimeComposition.bindPreviewSharedFields(
+      previews, workspaceStore: { [weak graph] in graph?.workspaceStore },
+      sender: SharedPaneFieldSender { [weak graph] in graph?.sessionWriter.sessionCommands })
     commentBridge = FilePreviewSourceCommentRuntimeBridge(
       workspaceStore: graph.workspaceStore, runtimeStore: previews, refreshWorkspaceProjection: {})
     commentBridge.sharedComments = { [weak graph] tabID in
@@ -224,14 +227,29 @@ final class ForwardedFilesRuntime {
   func openPreview(
     _ location: LocalFileLocation, line: Int? = nil, context: ActionContextSnapshot
   ) -> FilePreviewActionResult {
+    guard let ownedLocation = rooted(location, context: context) else {
+      return .unavailable(Self.unavailable)
+    }
+    return openPreview(.local(ownedLocation), line: line, context: context)
+  }
+
+  func openPreviewAsync(
+    _ location: LocalFileLocation, line: Int?, context: ActionContextSnapshot
+  ) async -> FilePreviewActionResult {
+    guard let ownedLocation = rooted(location, context: context),
+      let opener = previewOpener(in: context)
+    else { return .unavailable(Self.unavailable) }
+    return await opener.open(.local(ownedLocation), line: line, context: context)
+  }
+
+  /// A file without a folder takes the focused terminal's.
+  private func rooted(_ location: LocalFileLocation, context: ActionContextSnapshot) -> LocalFileLocation? {
     let root =
       location.rootPath
       ?? graph.flatMap { graph in
         ForwardedFilesTree.localTerminalRoot(graph: graph, context: context)?.rootPath
       }
-    guard let root, let ownedLocation = try? LocalFileLocation(path: location.path, rootPath: root)
-    else { return .unavailable(Self.unavailable) }
-    return openPreview(.local(ownedLocation), line: line, context: context)
+    return root.flatMap { try? LocalFileLocation(path: location.path, rootPath: $0) }
   }
 
   /// The remote folder the focused pane searches: an SSH terminal's own, or the root of the
@@ -387,16 +405,12 @@ final class ForwardedFilesRuntime {
       let resource = source.sshTerminalContext?.serverResource,
       let sessionID = graph.liveSSHContext(paneID: source.id, tabID: tabID)?.remoteCapabilitySessionID
     else { return .unavailable(Self.unavailable) }
-    let result = openSSHPreview(
+    return openSSHPreview(
       path: location.path, root: location.rootPath, source: source, resource: resource,
       sessionID: sessionID, context: context)
-    if case .succeeded = result {
-      graph.sessionPersistenceCoordinator.writeNow(reason: "file_preview.open")
-    }
-    return result
   }
 
-  func openSSHSearchPreview(_ request: ActionRequest, focusedWindowID: String?)
+  func openSSHSearchPreview(_ request: ActionRequest, focusedWindowID: String?) async
     -> ActionDispatchResult
   {
     guard let graph, graph.sessionWriter.acceptsStructuralActions else {
@@ -416,14 +430,11 @@ final class ForwardedFilesRuntime {
       }),
       let resource = source.sshTerminalContext?.serverResource
     else { return SSHPaletteFileSource.previewUnavailable }
-    switch openSSHPreview(
+    switch await openSSHPreviewAsync(
       path: path, root: root, source: source, resource: resource,
       sessionID: sessionID, context: context)
     {
     case .succeeded:
-      graph.sessionPersistenceCoordinator.writeNow(reason: "file_preview.open")
-      graph.refreshProjection()
-      reconcile()
       return .succeeded(ActionDispatchReceipt(actionID: request.id))
     case .unavailable(let reason): return .unavailable(reason)
     case .failed(let failure): return .failed(failure)
@@ -434,6 +445,30 @@ final class ForwardedFilesRuntime {
     path: String, root: String, line: Int? = nil, source: PaneContentRecord,
     resource: ServerSSHConnectionResource, sessionID: String, context: ActionContextSnapshot
   ) -> FilePreviewActionResult {
+    guard
+      let location = capturedSSHLocation(
+        path: path, root: root, source: source, resource: resource, sessionID: sessionID)
+    else { return .unavailable(Self.unavailable) }
+    return openPreview(.remote(location), line: line, context: context)
+  }
+
+  /// Returns once the preview is open, for the caller that must run after it holds the keyboard.
+  private func openSSHPreviewAsync(
+    path: String, root: String, source: PaneContentRecord,
+    resource: ServerSSHConnectionResource, sessionID: String, context: ActionContextSnapshot
+  ) async -> FilePreviewActionResult {
+    guard
+      let location = capturedSSHLocation(
+        path: path, root: root, source: source, resource: resource, sessionID: sessionID),
+      let opener = previewOpener(in: context)
+    else { return .unavailable(Self.unavailable) }
+    return await opener.open(.remote(location), line: nil, context: context)
+  }
+
+  private func capturedSSHLocation(
+    path: String, root: String, source: PaneContentRecord,
+    resource: ServerSSHConnectionResource, sessionID: String
+  ) -> RemoteFileLocation? {
     guard let graph, let identity = source.sshTerminalContext?.launchIdentity,
       graph.terminalRuntimeRegistry.managedSSHResource(for: source.id) == resource,
       let location = try? RemoteFileLocation(
@@ -441,16 +476,14 @@ final class ForwardedFilesRuntime {
         rootPath: root, path: path),
       let target = sshPreviewTarget(location), target.remoteCapabilitySessionID == sessionID,
       let runtime = previews.remoteRuntime
-    else { return .unavailable(Self.unavailable) }
+    else { return nil }
     do {
       try runtime.capture(location, target: target)
-      guard runtime.isCurrent(location) else { return .unavailable(Self.unavailable) }
+      guard runtime.isCurrent(location) else { return nil }
     } catch {
-      return .unavailable(Self.unavailable)
+      return nil
     }
-    let result = openPreview(.remote(location), line: line, context: context)
-    if case .succeeded = result { refreshSelectedPreviewIfFailed() }
-    return result
+    return location
   }
 
   func sshTreePreviewTarget(
@@ -478,13 +511,21 @@ final class ForwardedFilesRuntime {
   private func openPreview(
     _ location: FilePreviewLocation, line: Int? = nil, context: ActionContextSnapshot
   ) -> FilePreviewActionResult {
+    previewOpener(in: context)?.start(location, line: line, context: context)
+      ?? .unavailable(Self.unavailable)
+  }
+
+  /// Nil unless the context is the tab this graph shows and the owner serves previews.
+  private func previewOpener(in context: ActionContextSnapshot) -> FilePreviewOpener? {
     guard let graph, supports(Self.previewMethods),
       let tabID = context.workspaceTab?.id,
       let workspaceID = context.workspace?.id,
       workspaceID == graph.workspaceStore.selectedWorkspaceID,
-      let tab = graph.workspaceStore.selectedTabStore.selectedTab, tab.id == tabID
-    else { return .unavailable(Self.unavailable) }
-    return openPreview(location, line: line, in: tab, graph: graph)
+      graph.workspaceStore.selectedTabStore.selectedTabID == tabID
+    else { return nil }
+    var opener = graph.filePreviewOpener()
+    opener.arrived = { [weak self] paneID in self?.refreshPreviewIfFailed(paneID) }
+    return opener
   }
 
   func liveCommentTarget(
@@ -500,72 +541,42 @@ final class ForwardedFilesRuntime {
   }
 
   func openSSHComment(_ comment: ComposerSourceComment, tabID: WorkspaceTabID) -> FilePreviewActionResult {
+    guard let graph, let location = boundSSHCommentLocation(comment, tabID: tabID)
+    else { return .unavailable(Self.unavailable) }
+    return openPreview(.remote(location), context: graph.actionContext())
+  }
+
+  /// Returns once the preview is open, for the caller that must run after it holds the keyboard.
+  func openSSHCommentAsync(
+    _ comment: ComposerSourceComment, tabID: WorkspaceTabID
+  ) async -> FilePreviewActionResult {
+    guard let graph, let location = boundSSHCommentLocation(comment, tabID: tabID),
+      let opener = previewOpener(in: graph.actionContext())
+    else { return .unavailable(Self.unavailable) }
+    return await opener.open(.remote(location), line: nil, context: graph.actionContext())
+  }
+
+  private func boundSSHCommentLocation(
+    _ comment: ComposerSourceComment, tabID: WorkspaceTabID
+  ) -> RemoteFileLocation? {
     guard let graph, let location = comment.location.remote,
       let target = liveCommentTarget(comment, location: location, tabID: tabID),
-      let tab = graph.workspaceStore.selectedTabStore.selectedTab, tab.id == tabID,
+      graph.workspaceStore.selectedTabStore.selectedTabID == tabID,
       let remoteRuntime = previews.remoteRuntime,
       (try? remoteRuntime.bindComment(location, target: target)) != nil
-    else { return .unavailable(Self.unavailable) }
-    let result = openPreview(.remote(location), in: tab, graph: graph)
-    if case .succeeded = result {
-      graph.sessionPersistenceCoordinator.writeNow(reason: "composer.comment.open")
-      reconcile()
-      refreshSelectedPreviewIfFailed()
-    }
-    return result
+    else { return nil }
+    return location
   }
 
   /// Reopening an unchanged pane skips reconciliation, so a preview that failed before
   /// its SSH helper was ready keeps its error until it is refreshed.
-  private func refreshSelectedPreviewIfFailed() {
-    guard
-      let paneID = graph?.workspaceStore.selectedTabStore.selectedTab?.focusState.selectedPaneContentID,
-      let model = previews.model(for: paneID), case .failed = model.state
-    else { return }
+  private func refreshPreviewIfFailed(_ paneID: PaneContentID) {
+    guard let model = previews.model(for: paneID), case .failed = model.state else { return }
     Task { [weak self, weak model] in
       guard let self, let model, previews.model(for: paneID) === model else { return }
       _ = await previews.refresh(paneID: paneID)
       tree.reconcile()
     }
-  }
-
-  private func openPreview(
-    _ location: FilePreviewLocation, line: Int? = nil, in tab: WorkspaceTabRecord,
-    graph: ForwardedWorkspaceGraph
-  ) -> FilePreviewActionResult {
-    let tabID = tab.id
-    let store = graph.workspaceStore.selectedTabStore
-    let previewContext = FilePreviewPaneContext(location: location)
-    let paneID: PaneContentID
-    if let existing = tab.paneContents.first(where: {
-      $0.filePreviewContext?.location.matchesSameFile(previewContext.location) == true
-    }) {
-      paneID = existing.id
-    } else if let surface = graph.surfaceRegistry.surface(for: tabID) {
-      guard let pane = store.reserveLocalFilePreviewPaneContent(context: previewContext, in: tabID),
-        case .succeeded = surface.performAppendPaneContent(
-          pane, inSplitContaining: ToolOpenRuntime.sourcePaneID)
-      else { return .unavailable(Self.unavailable) }
-      paneID = pane.id
-    } else {
-      guard
-        case .created(let id) = store.createOrFocusLocalFilePreviewPane(
-          context: previewContext, in: tabID, inSplitContaining: ToolOpenRuntime.sourcePaneID)
-      else { return .unavailable(Self.unavailable) }
-      paneID = id
-    }
-    if let line { previews.requestReveal(line: line, in: paneID) }
-    if ToolOpenRuntime.defersForwardedPreviewFocus {
-      if store.selectedTab?.focusState.selectedPaneContentID != paneID {
-        _ = store.selectPaneContent(paneID, in: tabID)
-        if let updated = store.selectedTab {
-          graph.surfaceRegistry.surface(for: tabID)?.installRestoredTab(updated)
-        }
-      }
-    } else {
-      _ = graph.claimFocus(paneID, in: tabID)
-    }
-    return .succeeded
   }
 
   func previewActions() -> FilePreviewActionHandlers {
@@ -575,6 +586,10 @@ final class ForwardedFilesRuntime {
       openChooser: { _ in .unavailable(Self.unavailable) },
       createOrFocusPreview: { [weak self] location, line, context in
         self?.openPreview(location, line: line, context: context) ?? .unavailable(Self.unavailable)
+      },
+      createOrFocusPreviewAsync: { [weak self] location, line, context in
+        await self?.openPreviewAsync(location, line: line, context: context)
+          ?? .unavailable(Self.unavailable)
       },
       refresh: { [weak self] target in
         guard let self, supports(Self.previewMethods) else { return .unavailable(Self.unavailable) }

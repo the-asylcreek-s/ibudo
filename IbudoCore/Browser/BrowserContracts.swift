@@ -74,6 +74,7 @@ public struct BrowserPaneContext: Codable, Equatable, Sendable {
 
   public var currentURL: URL?
   public var profileID: BrowserProfileID
+  public var sshPaneID: PaneContentID?
   public var title: String?
   public var lastCommittedURL: URL?
   public var isLoading: Bool
@@ -85,6 +86,7 @@ public struct BrowserPaneContext: Codable, Equatable, Sendable {
   public init(
     currentURL: URL? = nil,
     profileID: BrowserProfileID = .default,
+    sshPaneID: PaneContentID? = nil,
     title: String? = nil,
     lastCommittedURL: URL? = nil,
     isLoading: Bool = false,
@@ -95,6 +97,7 @@ public struct BrowserPaneContext: Codable, Equatable, Sendable {
   ) {
     self.currentURL = currentURL
     self.profileID = profileID
+    self.sshPaneID = sshPaneID
     self.title = Self.nonEmpty(title)
     self.lastCommittedURL = lastCommittedURL
     self.isLoading = isLoading
@@ -107,6 +110,7 @@ public struct BrowserPaneContext: Codable, Equatable, Sendable {
   private enum CodingKeys: String, CodingKey {
     case currentURL
     case profileID
+    case sshPaneID
     case title
     case lastCommittedURL
     case isLoading
@@ -122,6 +126,7 @@ public struct BrowserPaneContext: Codable, Equatable, Sendable {
       currentURL: try container.decodeIfPresent(URL.self, forKey: .currentURL),
       profileID: try container.decodeIfPresent(BrowserProfileID.self, forKey: .profileID)
         ?? .default,
+      sshPaneID: try container.decodeIfPresent(PaneContentID.self, forKey: .sshPaneID),
       title: try container.decodeIfPresent(String.self, forKey: .title),
       lastCommittedURL: try container.decodeIfPresent(URL.self, forKey: .lastCommittedURL),
       isLoading: try container.decodeIfPresent(Bool.self, forKey: .isLoading) ?? false,

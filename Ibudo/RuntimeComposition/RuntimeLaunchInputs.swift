@@ -73,7 +73,6 @@ struct RuntimeLaunchInputs {
     let adapterFactory: TerminalRuntimeAdapterFactory?
     let sshRemoteCapabilityRuntimeFactory:
       @MainActor () -> (any SSHRemoteCapabilityRuntimeManaging)?
-    let metadataScheduler: TerminalMetadataScheduling
     let metadataProjectionInvalidationObserver: (@MainActor () -> Void)?
     let metadataVisiblePaneSync: (@MainActor (WorkspaceTabID, PaneContentRecord) -> Void)?
   }
@@ -197,7 +196,6 @@ struct RuntimeLaunchInputs {
     let resumePendingMutation:
       @Sendable (SSHProfileMutationRequest) async throws -> ServerSSHProfileMutationResult?
     let profileSnapshot: @MainActor () -> [SSHProfile]
-    let resolveProfileIdentity: @Sendable (UUID) async throws -> SSHPaneLaunchIdentity?
     let readProfile: @Sendable (UUID) async throws -> SSHProfileReadResult?
     let readLocalCredentialProfile: @Sendable (UUID) async throws -> SSHProfileReadResult?
     let readRecoveryIntent: @Sendable (UUID) async throws -> SSHProfileRecoveryReadOutcome
@@ -240,12 +238,6 @@ struct RuntimeLaunchInputs {
         @escaping @MainActor () -> Void
       ) -> SSHProfileRuntimeObservation
     let publishPaneProjection: @MainActor ([SSHProfilePaneProjectionInput]) -> Void
-    let launchAttemptClock: @MainActor @Sendable () -> Date
-    let launchAttemptScheduler: @Sendable (@escaping @Sendable () -> Void) -> Void
-    let recordLaunchAttempt:
-      @Sendable (UUID, Date) throws ->
-        SSHProfileMutationOutcome<SSHProfileMutationAcknowledgement>
-    let recordLaunchAttemptDiagnostic: @Sendable (SSHProfileLaunchAttemptDiagnostic) -> Void
     let retrieveCredential: SSHSecretInsertionCoordinator.Retrieval
     let secretInsertionDiagnostics: SSHSecretInsertionDiagnostics.Sink
   }

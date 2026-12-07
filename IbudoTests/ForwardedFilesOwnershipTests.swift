@@ -15,6 +15,8 @@ import XCTest
 
 @MainActor
 final class ForwardedFilesOwnershipTests: XCTestCase {
+  /// Answers the `pane.create` of the graph `makeRuntime` made last.
+  var paneServer: PaneCreateServer?
   static var fileMethods: Set<String> {
     ["files.list", "files.page", "files.search", "files.watch", "files.stat", "files.read"]
   }
@@ -49,6 +51,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
       panel().primaryOpenRequest(for: row), context: local.activeActionContext(focusedWindowID: "main-window"),
       runtime: local.commandRoutingRuntime, source: "workspace_tab_strip")
     guard case .succeeded = result else { return XCTFail("Owner preview refused: \(result)") }
+    _ = try await openedPreview(in: remote.workspaceStore.selectedTabStore)
     let tab = try XCTUnwrap(remote.workspaceStore.selectedTabStore.selectedTab)
     XCTAssertEqual(
       tab.paneContents.compactMap { $0.filePreviewContext?.location.path },
@@ -74,8 +77,8 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     guard case .succeeded = graph.dispatch(.init(id: "file_preview.open", payload: [
       "path": .string(path), "root_path": .string("/repo"),
     ])) else { return XCTFail("Could not open the owner preview") }
-    let tab = try XCTUnwrap(graph.workspaceStore.selectedTabStore.selectedTab)
-    let preview = try XCTUnwrap(tab.paneContents.first { $0.kind == .filePreview })
+    let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
+    let preview = try await openedPreview(in: graph.workspaceStore.selectedTabStore)
     func text() -> String? {
       guard case .text(let content) = graph.files.previews.model(for: preview.id)?.content else { return nil }
       return content.text
@@ -99,7 +102,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     }
     let reading = await owner.isPreviewReadPaused
     XCTAssertTrue(reading)
-    _ = graph.claimFocus("files-terminal", in: tab.id)
+    _ = graph.claimFocus("files-terminal", in: tabID)
     let cancelled = try await owner.waitForWatchCancellation()
     XCTAssertTrue(cancelled)
     await owner.resumeRequests()
@@ -125,7 +128,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     ])) else { return XCTFail("Owner preview did not open") }
     let store = graph.workspaceStore.selectedTabStore
     let tabID = store.selectedTabID
-    let pane = try XCTUnwrap(store.selectedTab?.paneContents.first { $0.kind == .filePreview })
+    let pane = try await openedPreview(in: store)
     try await waitForFiles {
       guard case .text(let content) = graph.files.previews.model(for: pane.id)?.content else { return false }
       return content.text == "owner contents"
@@ -149,7 +152,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     let stale = await bridge.addSourceComment(add)
     XCTAssertEqual(stale, .stalePreview)
     XCTAssertEqual(graph.openComposerSourceComment(comment.id, tabID: tabID), .updated)
-    let revealed = try XCTUnwrap(store.selectedTab?.paneContents.first { $0.kind == .filePreview })
+    let revealed = try await openedPreview(in: store)
     XCTAssertNotEqual(revealed.id, pane.id)
     try await waitForFiles {
       guard case .text(let content) = graph.files.previews.model(for: revealed.id)?.content else { return false }
@@ -187,8 +190,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     let path = root + "/README.md"
     let owner = FilesOwnerFixture(
       replies: [
-        .layout("remote", ServerSessionSnapshot(rows: rows), resetCounter: 0),
-        .mutation("new-tab"),
+        .layout("remote", ServerSessionSnapshot(rows: rows), resetCounter: 0)
       ],
       files: [path: "owner contents"])
     let viewer = FilesOwnerFixture(
@@ -196,7 +198,10 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
       files: [path: "viewer"])
     let (local, remote) = try await makeRuntime(
       viewer: viewer, owner: owner, methods: Self.fileMethods, liveLayout: true)
-    XCTAssertTrue(remote.sessionPersistenceCoordinator.replaysLayoutAction("workspace_tab.create"))
+    // The owner keeps answering reads with its latest layout, as the server does.
+    await owner.session.shareLayout(ServerSessionSnapshot(rows: rows), revision: "remote")
+    let server = remote.standInPaneCreateServer()
+    defer { withExtendedLifetime(server) {} }
     let invalidated = OSAllocatedUnfairLock(initialState: false)
     let filesOrigin = withObservationTracking {
       // The window captures the Files origin alongside the workspace switcher model.
@@ -210,14 +215,19 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
       context: local.activeActionContext(focusedWindowID: "main-window"),
       runtime: local.commandRoutingRuntime, source: "workspace_tab_strip")
     guard case .succeeded = created else { return XCTFail("Tab creation refused: \(created)") }
+    let firstTabID = remote.workspaceStore.selectedTabStore.selectedTabID
+    try await waitForFiles {
+      let tabs = remote.workspaceStore.selectedTabStore
+      return tabs.tabs.count == 2 && tabs.selectedTabID != firstTabID
+    }
     XCTAssertNotEqual(local.paletteWorkspaceIdentity, filesOrigin)
     _ = try XCTUnwrap(remote.selectedSurface())
     let paneID = try XCTUnwrap(remote.actionContext().selectedPane?.id)
-    try await waitForFiles { remote.sessionWriter.revision == "new-tab" }
-    let submissions = await owner.session.submissions
-    let committed = try XCTUnwrap(submissions.last { $0.method == "replace" }?.snapshot)
-    await owner.session.publishLayout(.layout(
-      "new-tab", committed, resetCounter: 0, terminalMetadata: [paneID.rawValue: ["cwd": root]]))
+    remote.terminalMetadata.applyServerMetadata([
+      paneID.rawValue: try JSONDecoder().decode(
+        ServerSessionService.TerminalMetadata.self,
+        from: JSONSerialization.data(withJSONObject: ["cwd": root])),
+    ])
     let result = local.actionDispatcher.dispatch(
       ActionRequest(id: "workspace_tab.toggle_files_sidebar"), context: remote.actionContext())
     guard case .succeeded = result else { return XCTFail("Files refused: \(result)") }
@@ -291,6 +301,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
       let initialOpen = remote.dispatch(
         ActionRequest(id: "file_preview.open", payload: ["path": .string(initialPath)]))
       XCTAssertEqual(initialOpen, .succeeded(ActionDispatchReceipt(actionID: "file_preview.open")))
+      try await waitForFiles { remote.actionContext().selectedPane?.kind == .filePreview }
     }
     XCTAssertEqual(remote.actionContext().selectedPane?.kind, paneKind)
     let row = try await openOwnerFilePalette(local)
@@ -304,9 +315,13 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     XCTAssertFalse(palette.isOpen)
     await local.waitForPendingCommandUsageWrites()
     XCTAssertNil(try local.commandUsageStore.usageEntry(actionID: row.usageID))
+    try await waitForFiles {
+      let tab = remote.workspaceStore.selectedTabStore.selectedTab
+      let pane = tab?.paneContents.first { $0.filePreviewContext?.location.path == path }
+      return pane != nil && tab?.focusState.selectedPaneContentID == pane?.id
+    }
     let tab = try XCTUnwrap(remote.workspaceStore.selectedTabStore.selectedTab)
     let pane = try XCTUnwrap(tab.paneContents.first { $0.filePreviewContext?.location.path == path })
-    XCTAssertEqual(tab.focusState.selectedPaneContentID, pane.id)
     try await waitForFiles {
       guard case .text = remote.files.previews.model(for: pane.id)?.content else { return false }
       return true
@@ -525,9 +540,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
       ActionRequest(id: "file_preview.open", payload: ["path": .string("/repo/decoy.txt")]),
       context: remote.actionContext())
     guard case .succeeded = opened else { return XCTFail("Preview refused: \(opened)") }
-    let pane = try XCTUnwrap(
-      remote.workspaceStore.selectedTabStore.selectedTab?.paneContents
-        .first { $0.kind == .filePreview })
+    let pane = try await openedPreview(in: remote.workspaceStore.selectedTabStore)
     for id: ActionID in ["file_preview.reveal_in_finder", "file_preview.open_externally"] {
       XCTAssertEqual(
         local.actionDispatcher.dispatch(
@@ -704,7 +717,11 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     await palette.waitForPendingSearchForTesting()
     XCTAssertEqual(palette.flatRows.filter { $0.kind == .file }.map(\.title), ["needle-before.txt"])
 
-    adapter.emitMetadata("files-terminal", .workingDirectory("file://owner/moved"))
+    graph.terminalMetadata.applyServerMetadata([
+      "files-terminal": try JSONDecoder().decode(
+        ServerSessionService.TerminalMetadata.self,
+        from: JSONSerialization.data(withJSONObject: ["cwd": "/moved"])),
+    ])
     try await waitForFiles {
       FileTreePanelModel(presentation: local.fileTreePanelPresentation()).visibleRows
         .map(\.entry.absolutePath) == ["/moved/needle-after.txt"]
@@ -714,7 +731,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
 
   func testQueuedPaletteEnterDoesNotOpenAFileFromTheNextDirectory() async throws {
     let owner = FilesOwnerFixture(
-      replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows())), .mutation("directory")],
+      replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))],
       files: ["/repo/needle-before.txt": "before", "/moved/needle-after.txt": "after"],
       paused: ["files.page"])
     let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
@@ -727,7 +744,11 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     XCTAssertTrue(scanStarted)
     palette.runSelected()
 
-    adapter.emitMetadata("files-terminal", .workingDirectory("file://owner/moved"))
+    graph.terminalMetadata.applyServerMetadata([
+      "files-terminal": try JSONDecoder().decode(
+        ServerSessionService.TerminalMetadata.self,
+        from: JSONSerialization.data(withJSONObject: ["cwd": "/moved"])),
+    ])
     await owner.resumeRequests()
     try await waitForFiles {
       palette.flatRows.filter { $0.kind == .file }.map(\.title) == ["needle-after.txt"]
@@ -736,91 +757,6 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     XCTAssertEqual(
       graph.workspaceStore.selectedTabStore.selectedTab?.paneContents
         .compactMap { $0.filePreviewContext?.location.path }, [])
-  }
-
-  func testPaletteConfirmationCannotSurviveLeavingAndReturningToTheOwner() async throws {
-    try await checkPaletteCloseConfirmation(switchWithinGraph: false)
-  }
-
-  func testPaletteConfirmationCannotCloseAPaneAfterSelectingAnotherWorkspaceOnSameOwner()
-    async throws
-  {
-    try await checkPaletteCloseConfirmation(switchWithinGraph: true)
-  }
-
-  private func checkPaletteCloseConfirmation(switchWithinGraph: Bool) async throws {
-    let rows = try Self.workspaceRows(secondPane: true)
-    let replies: [SessionPersistenceTransport.Reply] =
-      [.layout("remote", ServerSessionSnapshot(rows: rows))]
-      + (switchWithinGraph ? [.mutation("created")] : []) + [.mutation("closed")]
-    let owner = FilesOwnerFixture(replies: replies)
-    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
-    let prompt = ActionConfirmationPrompt(
-      title: "Close terminal?", message: "A job is running.", destructive: true)
-    adapter.closeResults["files-terminal"] = .requiresConfirmation(prompt)
-    var onConfirm: (() -> Void)?
-    var shown = false
-    var closeDispatches = 0
-    let (local, graph) = try await makeRuntime(
-      owner: owner, remoteAdapter: adapter,
-      postDispatchObserver: { request, _ in
-        if request.id == "pane.close" { closeDispatches += 1 }
-      }
-    ) { received in
-      XCTAssertEqual(received.id, prompt.id)
-      shown = true
-      onConfirm?()
-      return true
-    }
-    let workspaceA = graph.workspaceStore.selectedWorkspaceID
-    let workspaceB: WorkspaceID?
-    let panesInB: [PaneContentRecord]?
-    if switchWithinGraph {
-      guard case .succeeded = graph.dispatch(ActionRequest(id: "workspace.create")) else {
-        return XCTFail("Workspace B could not be created")
-      }
-      workspaceB = graph.workspaceStore.selectedWorkspaceID
-      XCTAssertNotEqual(workspaceB, workspaceA)
-      panesInB = graph.workspaceStore.selectedTabStore.selectedTab?.paneContents
-      let selected = local.remoteServers.dispatchSwitcherAction(
-        .select(.init(serverID: graph.serverID, resourceID: workspaceA.rawValue)),
-        confirmation: .none)
-      XCTAssertEqual(selected, .succeeded(ActionDispatchReceipt(actionID: "workspace.select")))
-    } else {
-      workspaceB = nil
-      panesInB = nil
-    }
-    let storeA = graph.workspaceStore.selectedTabStore
-    onConfirm = { [weak local, weak graph] in
-      guard let local, let graph else { return XCTFail("Missing workspace") }
-      if !switchWithinGraph { local.remoteServers.activateLocal() }
-      let result = local.remoteServers.dispatchSwitcherAction(
-        .select(.init(serverID: graph.serverID, resourceID: (workspaceB ?? workspaceA).rawValue)),
-        confirmation: .none)
-      XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace.select")))
-    }
-    let palette = local.commandPaletteController
-    _ = try XCTUnwrap(graph.selectedSurface())
-    graph.focusSelectedPane()
-    palette.open(context: graph.actionContext())
-    palette.updateQuery("Close Pane")
-    await palette.waitForPendingSearchForTesting()
-    XCTAssertEqual(palette.selectedRow?.actionID, "pane.close")
-    palette.runSelected()
-    await palette.waitForPendingDispatchForTesting()
-    XCTAssertTrue(shown)
-    XCTAssertEqual(closeDispatches, 1, "Only the unconfirmed request may reach dispatch")
-    XCTAssertFalse(
-      adapter.closeRequests.contains { _, reason in
-        if case .userConfirmed = reason { return true }
-        return false
-      })
-    XCTAssertEqual(storeA.selectedTab?.paneContents.count, 2)
-    if let workspaceB {
-      XCTAssertTrue(local.remoteServers.activeGraph === graph)
-      XCTAssertEqual(graph.workspaceStore.selectedWorkspaceID, workspaceB)
-      XCTAssertEqual(graph.workspaceStore.selectedTabStore.selectedTab?.paneContents, panesInB)
-    }
   }
 
   static func workspaceRows(secondPane: Bool = false) throws -> SessionRowSnapshot {
@@ -878,8 +814,9 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
         ServerInfo.self,
         from: JSONSerialization.data(withJSONObject: [
           "hostname": "owner", "home": "/remote-home", "os": "darwin",
-          "methods": Array(ServerSessionService.methods.union(methods)), "hostDefaults": true,
-          "sessionLayoutCleanup": liveLayout,
+          "methods": Array(
+            ServerSessionService.methods.union([ServerSessionStream.method]).union(methods)),
+          "hostDefaults": true, "sessionLayoutCleanup": true,
         ]))
       let handshake = ServerHandshake(
         info: info, cursor: ServerChangeCursor(identity: owner.identity, revision: 1))
@@ -907,12 +844,14 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     runtime.apply(listing, identity: viewer.identity)
     try await waitForFiles { runtime.connectedGraph(for: owner.identity.serverID) != nil }
     let graph = try XCTUnwrap(runtime.connectedGraph(for: owner.identity.serverID))
+    paneServer = graph.standInPaneCreateServer()
     let selection = runtime.dispatchSwitcherAction(
       .select(
         .init(
           serverID: graph.serverID, resourceID: graph.workspaceStore.selectedWorkspaceID.rawValue)),
       confirmation: .none)
     guard case .succeeded = selection else { throw ServerServiceError.disconnected }
+    graph.serveDiffOpens()
     return (local, graph)
   }
 

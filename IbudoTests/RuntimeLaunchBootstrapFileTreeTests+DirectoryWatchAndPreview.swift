@@ -272,6 +272,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       copyToPasteboard: { _ in },
       defaultTerminalCWD: directory.path
     )
+    _ = runtime.paneCreateServer
     _ = runtime.workspaceTabStore.showSidebarMode(
       PanelModeID.files, for: runtime.workspaceTabStore.selectedTabID)
     await runtime.reconcileFileTreeRuntimes()
@@ -285,6 +286,10 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     )
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "file_tree.open_preview")))
+    try await waitForPaneArrival {
+      runtime.workspaceTabStore.selectedTab?.paneContents.contains { $0.kind == .filePreview }
+        == true
+    }
     XCTAssertEqual(
       runtime.workspaceTabStore.selectedTab?.paneContents.filter { $0.kind == .filePreview }.count,
       1
@@ -321,6 +326,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       copyToPasteboard: { _ in },
       defaultTerminalCWD: directory.path
     )
+    _ = runtime.paneCreateServer
     _ = runtime.workspaceTabStore.showSidebarMode(
       PanelModeID.files, for: runtime.workspaceTabStore.selectedTabID)
     await runtime.reconcileFileTreeRuntimes()
@@ -406,6 +412,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       defaultTerminalCWD: directory.path,
       localFileWatchStarter: { scope in await watcher.start(scope) }
     )
+    _ = runtime.paneCreateServer
     _ = runtime.workspaceTabStore.showSidebarMode(
       PanelModeID.files, for: runtime.workspaceTabStore.selectedTabID)
     await runtime.reconcileFileTreeRuntimes()
@@ -418,6 +425,10 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       .succeeded(ActionDispatchReceipt(actionID: "file_tree.open_preview"))
     )
 
+    try await waitForPaneArrival {
+      runtime.workspaceTabStore.selectedTab?.paneContents.contains { $0.kind == .filePreview }
+        == true
+    }
     let previewPane = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview }
     )

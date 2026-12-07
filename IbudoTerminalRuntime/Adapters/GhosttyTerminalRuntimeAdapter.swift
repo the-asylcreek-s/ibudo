@@ -27,7 +27,8 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   internal var confirmProgrammaticPaste: @MainActor (String) -> Bool = terminalConfirmUnsafePaste
   internal var imagePasteHandler: (@MainActor (PaneContentID) -> Bool)?
   /// Opens a clicked file path for a pane; false leaves it to the external opener.
-  internal var openPathHandler: (@MainActor (PaneContentID, String) -> Bool)?
+  internal var openPathHandler: (@MainActor (PaneContentID, String) async -> Bool)?
+  internal var openURLRewriteHandler: (@MainActor (PaneContentID, String) -> String?)?
   internal var openExternalURL: @MainActor (String, Bool) -> Void = {
     terminalOpenExternalURL($0, ghosttyFile: $1)
   }

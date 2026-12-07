@@ -5,13 +5,11 @@ import Testing
 @testable import IbudoServices
 
 struct ServerSessionServiceTests {
-  private let snapshot = ServerSessionSnapshot(
-    windows: [], workspaces: [], workspaceTabs: [], paneTabs: [], layoutSnapshots: [])
-
   @Test
   func readRequiresACompletePage() async throws {
     let result = Data("""
-      {"sessionRevision":"current","resetTerminals":["local"],"snapshot":{
+      {"sessionRevision":"current","resetTerminals":["local"],
+      "lineage":{"databaseGeneration":"gen","resetCounter":0},"snapshot":{
       "windows":[],"workspaces":[],"workspaceTabs":[],"paneTabs":[],"layoutSnapshots":[]}}
       """.utf8)
     for shortPage in [false, true] {
@@ -36,7 +34,8 @@ struct ServerSessionServiceTests {
     let transport = ExchangeTransport(
       loseSubmitReply: true, namespace: "session",
       result: Data(#"{"sessionRevision":"next","removedTabs":[]}"#.utf8), loseFirstPage: true)
-    let reply = try await session(using: transport).replace(snapshot, expectedRevision: "current")
+    let reply = try await session(using: transport).reset(
+      expectedRevision: "current", resetTerminals: [])
     #expect(reply.sessionRevision == "next")
     #expect(await transport.submitCount == 1)
     #expect(await transport.statusCount == 2)
@@ -47,7 +46,7 @@ struct ServerSessionServiceTests {
   func epochChangeThwartsThePinnedLayoutWrite() async throws {
     let transport = ExchangeTransport(changeEpochOnAppend: true, namespace: "session")
     do {
-      _ = try await session(using: transport).replace(snapshot, expectedRevision: "current")
+      _ = try await session(using: transport).reset(expectedRevision: "current", resetTerminals: [])
       Issue.record("Expected stale identity")
     } catch ServerServiceError.staleIdentity {}
     #expect(await transport.submitCount == 0)

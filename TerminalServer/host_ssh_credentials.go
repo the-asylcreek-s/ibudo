@@ -49,6 +49,7 @@ func (h *hostServices) executeSSHCredentials(ctx context.Context, method string,
 	}
 	operation := strings.TrimPrefix(method, "ssh.credentials.")
 	var result any
+	var renamedProfileID string
 	err := h.storage.withDatabase(ctx, func(db *sql.DB) error {
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
@@ -70,6 +71,9 @@ func (h *hostServices) executeSSHCredentials(ctx context.Context, method string,
 				return nil // Roll back any work preceding a rejected mutation.
 			}
 			invalidate = true
+			if mutation.nameChanged {
+				renamedProfileID = mutation.Profile.ID
+			}
 		default:
 			result, err = executeSSHPendingCredentials(ctx, tx, operation, payload)
 			invalidate = operation == "advanceUpdatedAt"
@@ -87,6 +91,11 @@ func (h *hostServices) executeSSHCredentials(ctx context.Context, method string,
 	})
 	switch {
 	case err == nil:
+		if renamedProfileID != "" {
+			// The profile has committed: a client disconnect must not cancel the pane
+			// update, and a failed pane update must not report the profile as failed.
+			h.updateProfilePaneNames(context.WithoutCancel(ctx), renamedProfileID)
+		}
 		return result, ""
 	case storageFailureCode(err) != "":
 		return nil, storageFailureCode(err)

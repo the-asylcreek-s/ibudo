@@ -87,8 +87,6 @@ extension CommandRoutingLaunchBootstrapTests {
       decision,
       .dispatch(ActionRequest(id: "workspace_tab.create"), ActionContextSnapshot())
     )
-    XCTAssertEqual(store.tabs.map(\.id), ["tab-1", "tab-2"])
-    XCTAssertEqual(store.selectedTabID, "tab-2")
   }
 
   func testAppDispatchAdvancesPendingLeaderAndDispatchesMatchingSequence() throws {

@@ -153,31 +153,29 @@ struct IbudoApp: App {
             ) {
               return result
             }
-            let result = runtime.commandRoutingRuntime
-              .dispatchSuppressingActionMediatedObservations(request) {
-                workspaceTabActionContextProjection?.dispatchWorkspaceAction(
+            let result =
+              workspaceTabActionContextProjection?.dispatchWorkspaceAction(
+                request,
+                confirmation: confirmation,
+                focusedWindowID: "main-window"
+              ) { request, context, confirmation in
+                RuntimeLaunchBootstrap.dispatchWithTrace(
                   request,
+                  context: context,
+                  runtime: runtime.commandRoutingRuntime,
+                  source: "workspace_switcher",
                   confirmation: confirmation,
-                  focusedWindowID: "main-window"
-                ) { request, context, confirmation in
-                  RuntimeLaunchBootstrap.dispatchWithTrace(
-                    request,
-                    context: context,
-                    runtime: runtime.commandRoutingRuntime,
-                    source: "workspace_switcher",
-                    confirmation: confirmation,
-                    tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
-                  )
-                }
-                  ?? RuntimeLaunchBootstrap.dispatchWithTrace(
-                    request,
-                    context: runtime.currentActionContext(focusedWindowID: "main-window"),
-                    runtime: runtime.commandRoutingRuntime,
-                    source: "workspace_switcher",
-                    confirmation: confirmation,
-                    tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
-                  )
+                  tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
+                )
               }
+                ?? RuntimeLaunchBootstrap.dispatchWithTrace(
+                  request,
+                  context: runtime.currentActionContext(focusedWindowID: "main-window"),
+                  runtime: runtime.commandRoutingRuntime,
+                  source: "workspace_switcher",
+                  confirmation: confirmation,
+                  tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
+                )
             if case .succeeded = result,
               request.id == "workspace.select" || request.id == "workspace.create"
             {
@@ -249,16 +247,13 @@ struct IbudoApp: App {
           ) {
             return result
           }
-          let result = runtime.commandRoutingRuntime
-            .dispatchSuppressingActionMediatedObservations(request) {
-              RuntimeLaunchBootstrap.dispatchWithTrace(
-                request,
-                context: context,
-                runtime: runtime.commandRoutingRuntime,
-                source: "workspace_tab_strip",
-                tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
-              )
-            }
+          let result = RuntimeLaunchBootstrap.dispatchWithTrace(
+            request,
+            context: context,
+            runtime: runtime.commandRoutingRuntime,
+            source: "workspace_tab_strip",
+            tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
+          )
           observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
           return result
         }
@@ -350,16 +345,13 @@ struct IbudoApp: App {
             )
           )
         }
-        let result = runtime.commandRoutingRuntime
-          .dispatchSuppressingActionMediatedObservations(request) {
-            RuntimeLaunchBootstrap.dispatchWithTrace(
-              request,
-              context: currentActionContext(),
-              runtime: runtime.commandRoutingRuntime,
-              source: "composer_drawer",
-              tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
-            )
-          }
+        let result = RuntimeLaunchBootstrap.dispatchWithTrace(
+          request,
+          context: currentActionContext(),
+          runtime: runtime.commandRoutingRuntime,
+          source: "composer_drawer",
+          tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
+        )
         if !SSHSecretInsertionActionID.contains(request.id) {
           observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
         }
@@ -600,6 +592,14 @@ struct IbudoApp: App {
               return result
             },
             renameIntent: runtime?.workspaceRenameIntent,
+            // Closing the list leaves the keyboard on nothing in a forwarded workspace.
+            // An open palette keeps its search field; its own close hands the keyboard back.
+            onSwitcherClosed: {
+              guard let runtime, runtime.remoteServers.activeGraph != nil,
+                !runtime.commandPaletteController.isOpen
+              else { return }
+              runtime.focusActiveWorkspace(in: launch.workspaceWindow)
+            },
             onTabDragCancelled: { workspaceID, event in
               guard let runtime else { return }
               WorkspaceTabReorderReporter(
@@ -864,20 +864,6 @@ struct IbudoApp: App {
           refreshTitlebarTitleVisibility: windowAppearanceController.refreshTitlebarTitleVisibility,
           onWindowResolved: onWindowResolved
         )
-        .claimToolOpens(
-          runtime: runtime,
-          display: runtime.flatMap { runtime in
-            guard runtime.workspaceServices.isLocal || runtime.remoteServers.activeGraph?.servicesAvailable == true
-            else { return nil }
-            return ToolOpenRuntime.Display(graphID: runtime.activeGraphID, tabID: workspaceTabStripModel().selectedTabID)
-          },
-          window: { launch.workspaceWindow },
-          isCurrent: { [graphID = runtime?.activeGraphID, tabID = workspaceTabStripModel().selectedTabID] in
-            guard let runtime, runtime.activeGraphID == graphID,
-              runtime.workspaceServices.isLocal || runtime.remoteServers.activeGraph?.servicesAvailable == true
-            else { return false }
-            return workspaceTabStripModel().selectedTabID == tabID
-          })
         .onChange(of: runtime?.activeGraphID) {
           runtime?.focusActiveWorkspace(in: launch.workspaceWindow)
         }

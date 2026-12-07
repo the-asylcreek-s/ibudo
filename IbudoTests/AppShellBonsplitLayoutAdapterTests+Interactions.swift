@@ -194,9 +194,10 @@ extension AppShellBonsplitLayoutAdapterTests {
 
   func testLocalSameSlotDropDispatchesReorderInSlot() throws {
     let recorder = ActionDispatchRecorder()
-    let surface = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch).makeSurface()
-    _ = surface.performSplitRight(targetPaneContentID: "pane-1")
-    _ = surface.performMoveToSlot(paneContentID: "pane-2", targetSlotID: "slot-1", targetIndex: nil)
+    let harness = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch)
+    let surface = harness.makeSurface()
+    harness.installSplit(on: surface)
+    surface.stack("pane-2", onto: "slot-1")
 
     let draggedTabID = try XCTUnwrap(surface.tabID(for: "pane-2"))
     let sourcePaneID = try XCTUnwrap(surface.paneID(for: "pane-2"))
@@ -217,8 +218,9 @@ extension AppShellBonsplitLayoutAdapterTests {
 
   func testLocalCrossSlotDropDispatchesMoveToSlot() throws {
     let recorder = ActionDispatchRecorder()
-    let surface = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch).makeSurface()
-    _ = surface.performSplitRight(targetPaneContentID: "pane-1")
+    let harness = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch)
+    let surface = harness.makeSurface()
+    harness.installSplit(on: surface)
 
     let draggedTabID = try XCTUnwrap(surface.tabID(for: "pane-1"))
     let sourcePaneID = try XCTUnwrap(surface.paneID(for: "pane-1"))
@@ -241,8 +243,9 @@ extension AppShellBonsplitLayoutAdapterTests {
 
   func testLocalCenterPaneDropDispatchesMoveToSlotWithoutTargetIndex() throws {
     let recorder = ActionDispatchRecorder()
-    let surface = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch).makeSurface()
-    _ = surface.performSplitRight(targetPaneContentID: "pane-1")
+    let harness = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch)
+    let surface = harness.makeSurface()
+    harness.installSplit(on: surface)
 
     let draggedTabID = try XCTUnwrap(surface.tabID(for: "pane-1"))
     let sourcePaneID = try XCTUnwrap(surface.paneID(for: "pane-1"))
@@ -273,8 +276,9 @@ extension AppShellBonsplitLayoutAdapterTests {
 
     for (dropEdge, payloadEdge) in cases {
       let recorder = ActionDispatchRecorder()
-      let surface = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch).makeSurface()
-      _ = surface.performSplitRight(targetPaneContentID: "pane-1")
+      let harness = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch)
+      let surface = harness.makeSurface()
+      harness.installSplit(on: surface)
 
       let draggedTabID = try XCTUnwrap(surface.tabID(for: "pane-2"))
       let sourcePaneID = try XCTUnwrap(surface.paneID(for: "pane-2"))
@@ -339,8 +343,9 @@ extension AppShellBonsplitLayoutAdapterTests {
 
     for result in rejectedResults {
       let recorder = ActionDispatchRecorder(result: result)
-      let surface = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch).makeSurface()
-      _ = surface.performSplitRight(targetPaneContentID: "pane-1")
+      let harness = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch)
+      let surface = harness.makeSurface()
+      harness.installSplit(on: surface)
       let before = BonsplitSurfaceSnapshot(surface)
 
       let draggedTabID = try XCTUnwrap(surface.tabID(for: "pane-1"))
@@ -361,8 +366,9 @@ extension AppShellBonsplitLayoutAdapterTests {
   }
 
   func testDefaultUnavailableLocalDropPreservesState() throws {
-    let surface = BonsplitSurfaceHarness().makeSurface()
-    _ = surface.performSplitRight(targetPaneContentID: "pane-1")
+    let harness = BonsplitSurfaceHarness()
+    let surface = harness.makeSurface()
+    harness.installSplit(on: surface)
     let before = BonsplitSurfaceSnapshot(surface)
 
     let draggedTabID = try XCTUnwrap(surface.tabID(for: "pane-1"))
@@ -389,8 +395,9 @@ extension AppShellBonsplitLayoutAdapterTests {
 
     for testCase in cases {
       let recorder = ActionDispatchRecorder()
-      let surface = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch).makeSurface()
-      _ = surface.performSplitRight(targetPaneContentID: "pane-1")
+      let harness = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch)
+      let surface = harness.makeSurface()
+      harness.installSplit(on: surface)
       let before = BonsplitSurfaceSnapshot(surface)
 
       let tabID = testCase.invalidTab ? TabID() : try XCTUnwrap(surface.tabID(for: "pane-1"))
@@ -414,9 +421,10 @@ extension AppShellBonsplitLayoutAdapterTests {
 
   func testSameSlotNilInsertRejectsWithoutDispatchOrMutation() throws {
     let recorder = ActionDispatchRecorder()
-    let surface = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch).makeSurface()
-    _ = surface.performSplitRight(targetPaneContentID: "pane-1")
-    _ = surface.performMoveToSlot(paneContentID: "pane-2", targetSlotID: "slot-1", targetIndex: nil)
+    let harness = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch)
+    let surface = harness.makeSurface()
+    harness.installSplit(on: surface)
+    surface.stack("pane-2", onto: "slot-1")
     let before = BonsplitSurfaceSnapshot(surface)
 
     let draggedTabID = try XCTUnwrap(surface.tabID(for: "pane-2"))
@@ -437,13 +445,10 @@ extension AppShellBonsplitLayoutAdapterTests {
   func testSameSlotNoOpIndexesHandleWithoutDispatchOrMutation() throws {
     for offset in [0, 1] {
       let recorder = ActionDispatchRecorder()
-      let surface = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch).makeSurface()
-      _ = surface.performSplitRight(targetPaneContentID: "pane-1")
-      _ = surface.performMoveToSlot(
-        paneContentID: "pane-2",
-        targetSlotID: "slot-1",
-        targetIndex: nil
-      )
+      let harness = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch)
+      let surface = harness.makeSurface()
+      harness.installSplit(on: surface)
+      surface.stack("pane-2", onto: "slot-1")
       let before = BonsplitSurfaceSnapshot(surface)
 
       let draggedTabID = try XCTUnwrap(surface.tabID(for: "pane-2"))
@@ -482,4 +487,13 @@ extension AppShellBonsplitLayoutAdapterTests {
     XCTAssertEqual(recorder.requests, [])
   }
 
+}
+
+extension BonsplitWorkspaceTabSurface {
+  /// Stacks the pane in another slot through Bonsplit, as a drop would, without the server.
+  fileprivate func stack(_ content: PaneContentID, onto slot: PaneSlotID) {
+    guard let tab = tabID(for: content), let pane = sourcePaneID(for: slot) else { return }
+    _ = controller.moveTab(tab, toPane: pane, atIndex: nil)
+    pruneClosedPaneMappings()
+  }
 }

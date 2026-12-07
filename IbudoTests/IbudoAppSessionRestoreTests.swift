@@ -11,39 +11,8 @@ import XCTest
 
 @MainActor
 final class IbudoAppSessionRestoreTests: XCTestCase {
-  func testStartupPlanReadsRowsRecordsDiagnosticsAndPreservesRowsWhenRestoreIsEmpty() throws {
-    let harness = try Self.harness(restoreOnStartup: .empty)
-    let activityStore = ActivityEventStore(database: harness.database)
-
-    let plan = try AppSessionRestoreBootstrap.plan(
-      sessionStore: harness.sessionStore,
-      configuration: Self.configuration(restoreOnStartup: .empty),
-      defaultTerminalCWD: "/Users/example",
-      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: harness.traceLines.enqueue),
-      activityEventStore: activityStore
-    )
-
-    XCTAssertEqual(plan.mode, .disabled)
-    XCTAssertTrue(plan.preservesExistingRowsOnFreshStartup)
-    XCTAssertEqual(try harness.sessionStore.currentSessionRows(), harness.savedRows)
-
-    let planRecord = try XCTUnwrap(
-      harness.traceLines.attributes(named: "storage.session.restore_plan"))
-    XCTAssertEqual(planRecord["session.row_count"] as? Double, 9)
-    XCTAssertEqual(planRecord["session.workspace_row_count"] as? Double, 1)
-    XCTAssertEqual(planRecord["session.selected_workspace_id"] as? String, "base")
-    XCTAssertEqual(planRecord["session.workspace_count"] as? Double, 0)
-    XCTAssertEqual(planRecord["session.workspace_tab_count"] as? Double, 0)
-    XCTAssertEqual(planRecord["session.tab_count"] as? Double, 0)
-    XCTAssertEqual(planRecord["session.pane_count"] as? Double, 0)
-    XCTAssertEqual(planRecord["session.layout_count"] as? Double, 0)
-    XCTAssertEqual(planRecord["session.restore_mode"] as? String, "disabled")
-    XCTAssertEqual(planRecord["session.warning_count"] as? Double, 0)
-    XCTAssertTrue(try activityStore.recent(limit: 10).isEmpty)
-  }
-
   func testStartupPlanCompactsRowsAndRecordsPrunedWarnings() throws {
-    let harness = try Self.harness(restoreOnStartup: .lastSession)
+    let harness = try Self.harness()
     var rows = harness.savedRows
     rows.paneTabs[1] = SessionPaneTabRow(
       id: "pane-b",
@@ -58,7 +27,6 @@ final class IbudoAppSessionRestoreTests: XCTestCase {
 
     let plan = try AppSessionRestoreBootstrap.plan(
       sessionStore: harness.sessionStore,
-      configuration: Self.configuration(restoreOnStartup: .lastSession),
       defaultTerminalCWD: "/Users/example",
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: harness.traceLines.enqueue),
       activityEventStore: activityStore
@@ -99,15 +67,11 @@ final class IbudoAppSessionRestoreTests: XCTestCase {
   func testStartupPlanTraceCountsAllRestoredWorkspaceTabs() throws {
     var savedRows = try Self.multiWorkspaceRows()
     savedRows.layoutSnapshots.removeAll { $0.workspaceTabID == "tab-a" }
-    let harness = try Self.harness(
-      restoreOnStartup: .lastSession,
-      savedRows: savedRows
-    )
+    let harness = try Self.harness(savedRows: savedRows)
     let activityStore = ActivityEventStore(database: harness.database)
 
     let plan = try AppSessionRestoreBootstrap.plan(
       sessionStore: harness.sessionStore,
-      configuration: Self.configuration(restoreOnStartup: .lastSession),
       defaultTerminalCWD: "/Users/example",
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: harness.traceLines.enqueue),
       activityEventStore: activityStore
@@ -169,8 +133,7 @@ final class IbudoAppSessionRestoreTests: XCTestCase {
     _ = try MigrationRunner(migrations: [.workspaceSessionSchema]).migrate(database)
     let rows = try SessionStore(database: database).currentSessionRows()
     let plan = try SessionRestorePlanner(defaultTerminalCWD: "/Users/example").plan(
-      from: rows,
-      restoreOnStartup: .lastSession
+      from: rows
     )
 
     XCTAssertEqual(plan.mode, .restored)
@@ -193,15 +156,11 @@ final class IbudoAppSessionRestoreTests: XCTestCase {
       selectedTabID: WorkspaceTabID("tab-a"),
       payloadID: WorkspaceStore.defaultWorkspaceID
     )
-    let harness = try Self.harness(
-      restoreOnStartup: .lastSession,
-      savedRows: savedRows
-    )
+    let harness = try Self.harness(savedRows: savedRows)
     let activityStore = ActivityEventStore(database: harness.database)
 
     let plan = try AppSessionRestoreBootstrap.plan(
       sessionStore: harness.sessionStore,
-      configuration: Self.configuration(restoreOnStartup: .lastSession),
       defaultTerminalCWD: "/Users/example",
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: harness.traceLines.enqueue),
       activityEventStore: activityStore
@@ -249,14 +208,12 @@ final class IbudoAppSessionRestoreTests: XCTestCase {
 
     let plan = try AppSessionRestoreBootstrap.plan(
       sessionStore: sessionStore,
-      configuration: Self.configuration(restoreOnStartup: .lastSession),
       defaultTerminalCWD: "/Users/example",
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: traceLines.enqueue),
       activityEventStore: activityStore
     )
 
     XCTAssertEqual(plan.mode, .recoveredDefault)
-    XCTAssertTrue(plan.preservesExistingRowsOnFreshStartup)
     XCTAssertNotNil(traceLines.record(named: "storage.session.restore_recovered_default"))
     let diagnosticCodes = try activityStore.recent(limit: 10).compactMap(\.draft.diagnosticCode)
     XCTAssertTrue(diagnosticCodes.contains("invalid_json"))
@@ -264,7 +221,7 @@ final class IbudoAppSessionRestoreTests: XCTestCase {
   }
 
   func testStartupPlanTracesRecoveredDefaultWhenRestoredTabUsesDefaultLayout() throws {
-    let harness = try Self.harness(restoreOnStartup: .lastSession)
+    let harness = try Self.harness()
     var rows = harness.savedRows
     rows.layoutSnapshots.removeAll { $0.workspaceTabID == "tab-a" }
     try harness.sessionStore.replaceCurrentSession(rows, updatedAt: rows.updatedAt)
@@ -272,7 +229,6 @@ final class IbudoAppSessionRestoreTests: XCTestCase {
 
     let plan = try AppSessionRestoreBootstrap.plan(
       sessionStore: harness.sessionStore,
-      configuration: Self.configuration(restoreOnStartup: .lastSession),
       defaultTerminalCWD: "/Users/example",
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: harness.traceLines.enqueue),
       activityEventStore: activityStore
@@ -290,7 +246,7 @@ final class IbudoAppSessionRestoreTests: XCTestCase {
   }
 
   func testStartupPlanRecordsPanePruningWarningAsStorageActivityEvent() throws {
-    let harness = try Self.harness(restoreOnStartup: .lastSession)
+    let harness = try Self.harness()
     var rows = harness.savedRows
     rows.paneTabs[0] = try Self.paneRowWithPayloadIDMismatch(rows.paneTabs[0])
     try harness.sessionStore.replaceCurrentSession(rows, updatedAt: rows.updatedAt)
@@ -298,7 +254,6 @@ final class IbudoAppSessionRestoreTests: XCTestCase {
 
     let plan = try AppSessionRestoreBootstrap.plan(
       sessionStore: harness.sessionStore,
-      configuration: Self.configuration(restoreOnStartup: .lastSession),
       defaultTerminalCWD: "/Users/example",
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: harness.traceLines.enqueue),
       activityEventStore: activityStore
@@ -317,24 +272,21 @@ final class IbudoAppSessionRestoreTests: XCTestCase {
   }
 
   func testStartupPlanPassedToRuntimeAppliesRestoredStoreAndPreservesSavedRows() throws {
-    let harness = try Self.harness(
-      restoreOnStartup: .lastSession,
-      savedRows: try Self.multiWorkspaceRows()
-    )
+    let harness = try Self.harness(savedRows: try Self.multiWorkspaceRows())
     let adapter = RecordingAppSessionRestoreTerminalAdapter()
     let scheduler = TestSessionPersistenceScheduler()
     let runtimeTraceRecorder = RuntimeTraceRecorder(lineSink: harness.traceLines.enqueue)
     let activityStore = ActivityEventStore(database: harness.database)
     let plan = try AppSessionRestoreBootstrap.plan(
       sessionStore: harness.sessionStore,
-      configuration: Self.configuration(restoreOnStartup: .lastSession),
       defaultTerminalCWD: "/Users/example",
       runtimeTraceRecorder: runtimeTraceRecorder,
       activityEventStore: activityStore
     )
 
     let runtime = try RuntimeLaunchBootstrap.runtime(
-      configuration: Self.configuration(restoreOnStartup: .lastSession),
+      configuration: RuntimeLaunchBootstrapSessionRestoreTests.configuration(
+        restoreOnStartup: .lastSession),
       database: harness.database,
       runtimeTraceRecorder: runtimeTraceRecorder,
       activityEventStore: activityStore,
@@ -363,20 +315,9 @@ final class IbudoAppSessionRestoreTests: XCTestCase {
       runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-b")?.state, .running)
     XCTAssertEqual(
       runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-c")?.state, .running)
-
-    runtime.sessionPersistenceCoordinator?.writeNow(reason: "window.metadata")
-    let rows = try harness.sessionStore.currentSessionRows()
-    XCTAssertEqual(rows.workspaces.map(\.id), ["base", "workspace-main"])
-    XCTAssertEqual(rows.windows.map(\.selectedWorkspaceID), ["workspace-main"])
-    XCTAssertEqual(rows.workspaceTabs.map(\.workspaceID), ["base", "workspace-main"])
-    XCTAssertEqual(rows.workspaceTabs.map(\.id), ["tab-a", "tab-b"])
-    XCTAssertEqual(rows.paneTabs.map(\.id), ["pane-a", "pane-b", "pane-c"])
-    XCTAssertEqual(rows.layoutSnapshots.map(\.workspaceTabID), ["tab-a", "tab-b"])
-    XCTAssertEqual(harness.traceLines.records(named: "storage.session.write").count, 1)
   }
 
   private static func harness(
-    restoreOnStartup: IbudoConfig.RestoreOnStartup,
     savedRows: SessionRowSnapshot? = nil
   ) throws -> AppSessionRestoreHarness {
     let database = try StorageTestFixture.migratedDatabase()
@@ -454,9 +395,7 @@ final class IbudoAppSessionRestoreTests: XCTestCase {
   }
 
   private static func migratedDatabaseWithoutWorkspaceSessionSchema() throws -> AppDatabase {
-    let databaseURL = FileManager.default.temporaryDirectory
-      .appendingPathComponent(UUID().uuidString)
-      .appendingPathExtension("sqlite")
+    let databaseURL = try StorageTestFixture.temporaryDatabaseURL()
     let database = try AppDatabase.open(at: databaseURL)
     _ = try MigrationRunner(migrations: [
       .initialSchema, .commandUsageSchema, .activityEventsSchema,
@@ -516,25 +455,6 @@ final class IbudoAppSessionRestoreTests: XCTestCase {
 
   private static func timestamp(_ date: Date) -> String {
     ISO8601DateFormatter().string(from: date)
-  }
-
-  private static func configuration(
-    restoreOnStartup: IbudoConfig.RestoreOnStartup
-  ) -> ConfigurationBootstrapResult {
-    var config = IbudoConfig.defaults
-    config.session.restoreOnStartup = restoreOnStartup
-    return ConfigurationBootstrapResult(
-      config: config,
-      keymap: IbudoKeymap(bindings: []),
-      paths: ConfigurationPaths(
-        configURL: URL(fileURLWithPath: "/tmp/ibudo-config.toml"),
-        keymapURL: URL(fileURLWithPath: "/tmp/ibudo-keymap.jsonc")
-      ),
-      createdFiles: [],
-      configState: .loaded,
-      keymapState: .loaded,
-      diagnostics: []
-    )
   }
 
   private static func paneRowWithPayloadIDMismatch(_ row: SessionPaneTabRow) throws

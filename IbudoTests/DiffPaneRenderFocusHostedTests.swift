@@ -99,16 +99,8 @@ final class DiffPaneRenderFocusHostedTests: XCTestCase {
       paneContents: [
         PaneContentRecord(id: "pane-1", displayIndex: 1, kind: .terminal, fallbackTitle: "Terminal 1")
       ],
-      reservePane: { _ in
-        ReservedPanePlaceholder(
-          slotID: "slot-2",
-          paneContent: PaneContentRecord(
-            id: "pane-2", displayIndex: 2, kind: .terminal, fallbackTitle: "Terminal 2"))
-      },
-      applySnapshot: { _, _ in .applied("tab-1") },
+      applySnapshot: { _ in .applied("tab-1") },
       focusPaneContent: { .focused($0) },
-      preflightClosePaneContent: { .closed(closedPaneContentID: $0, selectedPaneContentID: nil) },
-      closePaneContent: { .closed(closedPaneContentID: $0, selectedPaneContentID: nil) },
       recordIgnoredFocusCallback: { _, _ in },
       dispatchAction: { _, _ in
         .unavailable(ActionUnavailable(reason: "dispatch_unavailable", diagnosticCode: "dispatch_unavailable"))

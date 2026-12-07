@@ -372,7 +372,9 @@ extension CommandRoutingLaunchBootstrap {
               for: request, captured: context, current: current)
               ?? ActionContextSnapshot()
           }
-          if trace.commandRoutingRuntime.dispatcher.requiresAsyncDispatch(request) {
+          if request.id == SSHPaletteFileSource.previewAction
+            || trace.commandRoutingRuntime.dispatcher.requiresAsyncDispatch(request)
+          {
             return context
           }
           guard let runtime = inputs.runtimeReference.runtime else {
@@ -485,13 +487,6 @@ extension CommandRoutingLaunchBootstrap {
       confirmation: ActionDispatchConfirmation
     ) -> ActionDispatchResult {
       let target = dispatchTarget()
-      if request.id == SSHPaletteFileSource.previewAction {
-        if case .forwarded(let graph) = target {
-          return graph.files.openSSHSearchPreview(request, focusedWindowID: context.focusedWindowID)
-        }
-        guard target?.isLocal != false else { return SSHPaletteFileSource.previewUnavailable }
-        return openSSHSearchPreview(request, context: context)
-      }
       let dispatchContext = actionContext(for: request, openedContext: context, target: target)
       let isSecretInsertion = SSHSecretInsertionActionID.contains(request.id)
       let selectionSpan =
@@ -511,17 +506,14 @@ extension CommandRoutingLaunchBootstrap {
             request, context: dispatchContext, runtime: inputs.runtimeReference.runtime, target: target),
           appendActivity: recordDispatchActivity)
       let result = RemoteServersRuntime.$actionTarget.withValue(target) {
-        trace.commandRoutingRuntime
-          .dispatchSuppressingActionMediatedObservations(request) {
-            RuntimeLaunchBootstrap.dispatchWithTrace(
-              request,
-              context: dispatchContext,
-              runtime: trace.commandRoutingRuntime,
-              source: "command_palette",
-              confirmation: confirmation,
-              tracing: traceContext
-            )
-          }
+        RuntimeLaunchBootstrap.dispatchWithTrace(
+          request,
+          context: dispatchContext,
+          runtime: trace.commandRoutingRuntime,
+          source: "command_palette",
+          confirmation: confirmation,
+          tracing: traceContext
+        )
       }
       if !isSecretInsertion {
         trace.postDispatchObserver?(request, result)
@@ -540,6 +532,8 @@ extension CommandRoutingLaunchBootstrap {
     private func requiresAsyncDispatch(
       _ request: ActionRequest, target: RemoteServersRuntime.ActionTarget?
     ) -> Bool {
+      // Awaited, so the palette restores focus only after the preview holds the keyboard.
+      if request.id == SSHPaletteFileSource.previewAction { return true }
       if case .forwarded(let graph) = target, graph.actionRegistry.contains(id: request.id) {
         return ActionDispatcher(registry: graph.actionRegistry).requiresAsyncDispatch(request)
       }
@@ -553,6 +547,14 @@ extension CommandRoutingLaunchBootstrap {
     ) async throws -> ActionDispatchResult? {
       let target = dispatchTarget()
       guard requiresAsyncDispatch(request, target: target) else { return nil }
+      if request.id == SSHPaletteFileSource.previewAction {
+        if case .forwarded(let graph) = target {
+          return await graph.files.openSSHSearchPreview(
+            request, focusedWindowID: context.focusedWindowID)
+        }
+        guard target?.isLocal != false else { return SSHPaletteFileSource.previewUnavailable }
+        return await openSSHSearchPreview(request, context: context)
+      }
 
       let dispatchContext = actionContext(for: request, openedContext: context, target: target)
       let isSecretInsertion = SSHSecretInsertionActionID.contains(request.id)

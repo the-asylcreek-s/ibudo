@@ -1,6 +1,6 @@
 import AppKit
 import IbudoCore
-@_spi(WorkspaceLifecycle) import IbudoPaneRuntime
+import IbudoPaneRuntime
 import IbudoStorage
 import IbudoTerminalRuntime
 import SwiftUI
@@ -31,13 +31,13 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: tabStore,
       bonsplitSurfaceRegistry: surfaces,
-      terminalRuntimeBootstrap: bootstrap,
       onSessionLayoutChanged: { sharedWrites += 1 }
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
     let controller = surface.controller
-    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: surviving), .succeeded)
-    _ = tabStore.renamePaneContent(surviving, in: tabID, title: "Saved pane title")
+    XCTAssertNotNil(
+      tabStore.splitTestPane(
+        from: surviving, surface: surface, prepare: { bootstrap.prepare($0, in: $1) }))
     let removed = try XCTUnwrap(tabStore.selectedTab?.paneContents.first { $0.id != surviving }?.id)
     let survivingHost = terminalRegistry.hostView(for: surviving)
     let removedContainer = TerminalHostContainerView(
@@ -53,24 +53,25 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     let snapshots = SessionSnapshotProjection()
     let initial = try snapshots.snapshot(from: viewer, selectedWindowID: "window", now: now)
     let restore = try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
-      from: initial, restoreOnStartup: .lastSession
+      from: initial
     )
     let writer = WorkspaceStore(
       restoredWorkspaces: try XCTUnwrap(AppShellRestorer.restoredWorkspaceRecords(from: restore)),
       selectedWorkspaceID: viewer.selectedWorkspaceID
     )
     _ = writer.selectedTabStore.closePaneContent(removed, in: tabID)
-    _ = writer.selectedTabStore.renamePaneContent(surviving, in: tabID, title: "Peer pane title")
     _ = writer.renameWorkspace(workspaceID, name: "Renamed", now: now)
-    let rows = try snapshots.snapshot(from: writer, selectedWindowID: "window", now: now)
+    let rows = try SessionRestoreFixture.settingPaneTitle(
+      "Peer pane title", paneID: surviving,
+      in: snapshots.snapshot(from: writer, selectedWindowID: "window", now: now))
+    XCTAssertEqual(surface.reconcile(), .applied(tabID))
     let writesBeforeInstall = sharedWrites
     XCTAssertGreaterThan(writesBeforeInstall, 0)
     let projectionRevision = projection.viewMenuAvailabilityRevision
 
     let installed = try AppShellRestorer.installAuthoritativeLayout(
       rows, in: viewer, projection: projection, terminalRegistry: terminalRegistry,
-      defaultTerminalCWD: "/repo", isGraphActive: true,
-      savedPaneTitles: SessionViewStateRows.paneTitles(in: initial)
+      defaultTerminalCWD: "/repo", isGraphActive: true
     )
 
     XCTAssertEqual(installed.removedPanes.map(\.content.id), [removed])
@@ -81,6 +82,7 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
       surface.placeholderItem(for: $0)?.id == surviving
     })
     XCTAssertEqual(controller.tab(survivingTab)?.title, "Peer pane title")
+    XCTAssertEqual(terminalRegistry.debugSnapshot(for: surviving)?.titleSource, .userOverride)
     XCTAssertEqual(tabStore.selectedTab?.focusState.selectedPaneContentID, surviving)
     XCTAssertEqual(projection.viewMenuAvailabilityRevision, projectionRevision + 1)
     XCTAssertTrue(surfaces.surface(for: tabID) === surface)
@@ -107,14 +109,14 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     let paneID = try XCTUnwrap(tabs.selectedTab?.paneContents.first?.id)
     let setup = WorkspaceTabActionContextProjection(workspaceTabStore: tabs)
     let setupSurface = try XCTUnwrap(setup.selectedBonsplitSurface())
-    XCTAssertEqual(setupSurface.performSplitRight(targetPaneContentID: paneID), .succeeded)
+    XCTAssertNotNil(tabs.splitTestPane(from: paneID, surface: setupSurface))
     _ = tabs.createTab(now: now)
     let removedID = tabs.selectedTabID
 
     let snapshots = SessionSnapshotProjection()
     let initial = try snapshots.snapshot(from: viewer, selectedWindowID: "window", now: now)
     let restore = try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
-      from: initial, restoreOnStartup: .lastSession
+      from: initial
     )
     let writer = WorkspaceStore(
       restoredWorkspaces: try XCTUnwrap(AppShellRestorer.restoredWorkspaceRecords(from: restore)),
@@ -147,7 +149,7 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     XCTAssertTrue(controller.setDividerPosition(0.7, forSplit: try XCTUnwrap(UUID(uuidString: split.id))))
     let beforeDrag = sharedWrites
     surface.splitTabBar(controller, didChangeGeometry: controller.layoutSnapshot())
-    XCTAssertEqual(sharedWrites, beforeDrag + 1, "A divider change must save")
+    XCTAssertEqual(sharedWrites, beforeDrag, "A divider change goes to the server as a command")
   }
 
 
@@ -203,7 +205,7 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     let snapshots = SessionSnapshotProjection()
     let initial = try snapshots.snapshot(from: viewer, selectedWindowID: "window", now: now)
     let restore = try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
-      from: initial, restoreOnStartup: .lastSession
+      from: initial
     )
     let writer = WorkspaceStore(
       restoredWorkspaces: try XCTUnwrap(AppShellRestorer.restoredWorkspaceRecords(from: restore)),
@@ -215,10 +217,6 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     writerTerminal.terminalContext?.requestedCWD = "/repo/committed"
     writerTerminal.terminalContext?.reportedCWD = "/repo/writer-cwd"
     _ = writer.selectedTabStore.replacePaneContent(terminal.id, with: writerTerminal, in: tabID)
-    var writerSSH = try XCTUnwrap(
-      writer.selectedTabStore.selectedTab?.paneContents.first { $0.id == sshID })
-    writerSSH.sshTerminalContext?.closePending = true
-    _ = writer.selectedTabStore.replacePaneContent(sshID, with: writerSSH, in: tabID)
     let rows = try snapshots.snapshot(from: writer, selectedWindowID: "window", now: now)
 
     _ = try AppShellRestorer.installAuthoritativeLayout(
@@ -233,8 +231,12 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     XCTAssertEqual(installedTerminal.terminalContext?.reportedCWD, terminalCWD)
     XCTAssertEqual(installedTerminal.terminalContext?.shellIntegrationStatus, .injected)
     let installedSSH = try XCTUnwrap(tabs.selectedTab?.paneContents.first { $0.id == sshID })
-    XCTAssertEqual(installedSSH.sshTerminalContext?.closePending, false)
-    XCTAssertEqual(installedSSH.sshTerminalContext, sshContext)
+    // The rows say what the server wrote: the viewer keeps its own reports and nothing else.
+    var expectedSSH = sshContext
+    expectedSSH.serverResource = nil
+    expectedSSH.connection = nil
+    expectedSSH.processState = .notStarted
+    XCTAssertEqual(installedSSH.sshTerminalContext, expectedSSH)
   }
 
 
@@ -246,7 +248,7 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     let paneID = try XCTUnwrap(tabs.selectedTab?.paneContents.first?.id)
     let setup = WorkspaceTabActionContextProjection(workspaceTabStore: tabs)
     let setupSurface = try XCTUnwrap(setup.selectedBonsplitSurface())
-    XCTAssertEqual(setupSurface.performSplitRight(targetPaneContentID: paneID), .succeeded)
+    XCTAssertNotNil(tabs.splitTestPane(from: paneID, surface: setupSurface))
 
     var sharedWrites = 0
     let projection = WorkspaceTabActionContextProjection(
@@ -256,7 +258,7 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     let snapshots = SessionSnapshotProjection()
     let initial = try snapshots.snapshot(from: viewer, selectedWindowID: "window", now: now)
     let restore = try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
-      from: initial, restoreOnStartup: .lastSession
+      from: initial
     )
     let writer = WorkspaceStore(
       restoredWorkspaces: try XCTUnwrap(AppShellRestorer.restoredWorkspaceRecords(from: restore)),
@@ -309,7 +311,7 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     for savedRatio in [0.05, 0.95, 0.01] {
       let rows = try splitRows(from: initial, ratio: savedRatio)
       let plan = try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
-        from: rows, restoreOnStartup: .lastSession
+        from: rows
       )
       let viewer = WorkspaceStore(
         restoredWorkspaces: try XCTUnwrap(AppShellRestorer.restoredWorkspaceRecords(from: plan)),
@@ -342,27 +344,6 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     try assertHostedRestoredDivider(.unchangedInstall)
   }
 
-  func testHostedInteractiveSplitRequestsEntryAnimationAndOpensAtHalf() throws {
-    let viewer = WorkspaceStore(defaultTerminalCWD: "/repo")
-    let projection = WorkspaceTabActionContextProjection(workspaceTabStore: viewer.selectedTabStore)
-    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
-    let pane = try XCTUnwrap(viewer.selectedTabStore.selectedTab?.paneContents.first)
-    surface.controller.configuration.appearance.enableAnimations = true
-    let window = mount(surface)
-    defer { window.close() }
-
-    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: pane.id), .succeeded)
-    guard case .split(let split) = surface.controller.internalController.rootNode else {
-      return XCTFail("Expected an interactive split")
-    }
-    XCTAssertEqual(split.animationOrigin, .fromSecond)
-    XCTAssertEqual(split.dividerPosition, 0.5)
-    RunLoop.current.run(until: Date().addingTimeInterval(0.35))
-    XCTAssertNil(split.animationOrigin)
-    XCTAssertEqual(try dividerRatio(in: surface), 0.5, accuracy: 0.000001)
-    XCTAssertEqual(try nativeDividerRatio(in: window), 0.5, accuracy: 0.015)
-  }
-
   private enum HostedRestorePath: String {
     case launch
     case topologyRebuild
@@ -376,7 +357,7 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     let viewer: WorkspaceStore
     if path == .launch || path == .unchangedInstall {
       let plan = try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
-        from: rows, restoreOnStartup: .lastSession
+        from: rows
       )
       viewer = WorkspaceStore(
         restoredWorkspaces: try XCTUnwrap(AppShellRestorer.restoredWorkspaceRecords(from: plan)),
@@ -499,14 +480,8 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     weak var deletedStore = viewer.selectedTabStore
     let registry = BonsplitWorkspaceTabSurfaceRegistry()
     registry.installRestoredTabs(in: viewer.workspaces, previousTabStores: [:], activeTabID: nil)
-    guard case .planned(let plan) = viewer.deletionPlan(for: workspaceID) else {
-      return XCTFail("Expected a workspace deletion plan")
-    }
-
-    XCTAssertEqual(
-      viewer.commitDeletionClosingTabs(plan),
-      .deleted(workspaceID, selectedWorkspaceID: WorkspaceStore.defaultWorkspaceID)
-    )
+    XCTAssertTrue(viewer.removeSessionWorkspace(workspaceID))
+    XCTAssertEqual(viewer.selectedWorkspaceID, WorkspaceStore.defaultWorkspaceID)
     let currentTabs = viewer.selectedTabStore
     registry.transitionSelection(
       to: currentTabs.selectedTabID, activeTabIDs: Set(currentTabs.tabs.map(\.id))

@@ -286,8 +286,6 @@ final class RuntimeLaunchBootstrapGitRemoteSyncDispatchTests: XCTestCase {
         resolveLayout: { _, _ in throw GitRepositoryWatchContractError.repositoryMismatch },
         startWatching: { _ in fatalError("Unexpected remote-sync test watch") },
         submit: { _, _, _ in }, removeAllDemand: { _ in }),
-      bonsplitWorkspaceTabSurfaceRegistry:
-        setup.runtime.bonsplitWorkspaceTabSurfaceRegistry,
       runtimeTraceRecorder: setup.runtime.runtimeTraceRecorder,
       activityEventStore: setup.runtime.activityEventStore,
       remoteSyncWorkflowCoordinator: workflow,

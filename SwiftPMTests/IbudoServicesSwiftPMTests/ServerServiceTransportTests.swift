@@ -8,16 +8,27 @@ import XCTest
 final class ServerServiceTransportTests: XCTestCase {
   private let pinned = ServerIdentity(serverID: "owner", epoch: "epoch")
 
-  func testBoundClientRejectsWrongPinBeforeSendingDomainFrame() async throws {
-    try await assertBoundClientRejects(
-      peer: ServerIdentity(serverID: "other", epoch: pinned.epoch),
-      caller: pinned, expectedMethods: ["server.info"])
+  func testBoundClientSendsOneFramePerCall() async throws {
+    let transport = RecordingPeer(identity: pinned)
+    let client = ServerServiceClient(transport: transport, boundIdentity: pinned)
+    let result = try await client.execute(
+      method: "files.list", payload: ["path": "/fixture"], identity: pinned,
+      returning: [String: String].self)
+    XCTAssertEqual(result.value, ["ok": "yes"])
+    let methods = await transport.methods
+    XCTAssertEqual(methods, ["files.list"])
   }
 
-  func testBoundClientRejectsWrongEpochBeforeSendingDomainFrame() async throws {
+  func testBoundClientRefusesWrongServerFromReplyAfterOneFrame() async throws {
+    try await assertBoundClientRejects(
+      peer: ServerIdentity(serverID: "other", epoch: pinned.epoch),
+      caller: pinned, expectedMethods: ["files.list"])
+  }
+
+  func testBoundClientRefusesWrongEpochFromReplyAfterOneFrame() async throws {
     try await assertBoundClientRejects(
       peer: ServerIdentity(serverID: pinned.serverID, epoch: "other"),
-      caller: pinned, expectedMethods: ["server.info"])
+      caller: pinned, expectedMethods: ["files.list"])
   }
 
   func testBoundClientRejectsCallerIdentityBeforeSendingAnyFrame() async throws {
@@ -59,17 +70,24 @@ final class ServerServiceTransportTests: XCTestCase {
       let frame = try XCTUnwrap(message["service"] as? [String: Any])
       let method = try XCTUnwrap(frame["method"] as? String)
       methods.append(method)
-      guard method == "server.info" else { throw ServerServiceError.unsupported }
-      return try JSONSerialization.data(withJSONObject: [
-        "type": "service",
-        "service": [
-          "id": try XCTUnwrap(frame["id"]), "version": 1, "revision": 1,
-          "identity": ["serverID": identity.serverID, "epoch": identity.epoch],
-          "result": [
-            "hostname": "peer", "home": "/fixture", "os": "darwin", "methods": ["files.list"],
-          ],
-        ],
-      ])
+      // Like the Go server: always answer with its own identity and refuse a mismatched request.
+      var service: [String: Any] = [
+        "id": try XCTUnwrap(frame["id"]), "version": 1, "revision": 1,
+        "identity": ["serverID": identity.serverID, "epoch": identity.epoch],
+      ]
+      let requested = frame["identity"] as? [String: String]
+      if let requested, requested != ["serverID": identity.serverID, "epoch": identity.epoch] {
+        service["error"] = [
+          "code": "stale_identity", "message": "stale identity", "phase": "before_execution",
+        ]
+      } else if method == "server.info" {
+        service["result"] = [
+          "hostname": "peer", "home": "/fixture", "os": "darwin", "methods": ["files.list"],
+        ]
+      } else {
+        service["result"] = ["ok": "yes"]
+      }
+      return try JSONSerialization.data(withJSONObject: ["type": "service", "service": service])
     }
   }
 

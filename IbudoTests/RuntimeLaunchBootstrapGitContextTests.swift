@@ -208,113 +208,50 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
     }
   }
 
-  func testOpenDiffPaneActionCreatesCapturedDiffPaneFromResolvedRepo() async throws {
-    let repo = try makeGitRepository()
-    defer { try? FileManager.default.removeItem(at: repo) }
-    let traceLines = InMemoryTraceLineSink()
-    let runtime = try makeRuntime(defaultTerminalCWD: repo.path, lineSink: traceLines.enqueue)
-
-    await runtime.reconcileGitFocusedRepoRuntime()
-    let result = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "git.open_diff_pane"),
-      context: runtime.currentActionContext()
-    )
-
-    XCTAssertEqual(
-      result,
-      .succeeded(ActionDispatchReceipt(actionID: "git.open_diff_pane"))
-    )
-    let pane = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.paneContents.first {
-        $0.kind == .diff
-      })
-    XCTAssertEqual(pane.diffContext?.repoRoot, canonicalPath(repo))
-    XCTAssertEqual(pane.diffContext?.sourcePaneContentID, "pane-1")
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, pane.id)
-    let trace = try parseTraceObject(
-      from: traceLines.lines,
-      named: "git.diff_pane.capture_succeeded"
-    )
-    let attributes = try XCTUnwrap(trace["attributes"] as? [String: Any])
-    XCTAssertEqual(
-      attributes["workspace.id"] as? String, WorkspaceStore.defaultWorkspaceID.rawValue)
-    XCTAssertEqual(
-      attributes["workspace_tab.id"] as? String, runtime.workspaceTabStore.selectedTabID.rawValue)
-    XCTAssertEqual(attributes["pane.id"] as? String, "pane-1")
-    XCTAssertEqual(attributes["panel.mode"] as? String, "git")
-    XCTAssertEqual(
-      attributes["repository.identity"] as? String,
-      DiffPaneRuntimeDiagnostic.repositoryIdentity(for: canonicalPath(repo)))
-    XCTAssertNil(attributes["cwd.path"])
-    XCTAssertNil(attributes["cwd.source"])
-    XCTAssertNil(attributes["repo.root"])
-    XCTAssertNotNil(attributes["request.id"] as? String)
-    XCTAssertNotNil(attributes["context.generation"] as? Double)
-    XCTAssertNil(attributes["diagnostic.code"])
-    XCTAssertTrue(try runtime.activityEventStore.recent(limit: 10).isEmpty)
-  }
-
-  func testOpenDiffPaneActionCarriesSelectedFileIntoUncommittedDiffPane() async throws {
+  func testOpenDiffPaneActionSendsOneCommandAndLeavesTheStoreToTheServer() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }
     let runtime = try makeRuntime(defaultTerminalCWD: repo.path)
-
-    func open() async throws -> DiffPaneContext? {
-      await runtime.reconcileGitFocusedRepoRuntime()
-      let result = runtime.actionDispatcher.dispatch(
-        ActionRequest(id: "git.open_diff_pane", payload: ["path": .string("README.md")]),
-        context: runtime.currentActionContext())
-      XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "git.open_diff_pane")))
-      return try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }).diffContext
-    }
-
-    let opened = try await open()
-    XCTAssertEqual(opened?.repoRoot, canonicalPath(repo))
-    XCTAssertEqual(opened?.selectedFile, "README.md")
-    XCTAssertEqual(opened?.capturedSource, .uncommitted)
-    // Reopening reuses the pane.
-    let reopened = try await open()
-    XCTAssertEqual(reopened?.capturedSource, .uncommitted)
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.paneContents.filter { $0.kind == .diff }.count, 1)
-  }
-
-  func testOpenDiffPaneActionSelectsCapturedPaneWithFocusPendingWithoutHost()
-    async throws
-  {
-    let repo = try makeGitRepository()
-    defer { try? FileManager.default.removeItem(at: repo) }
-    let runtime = try makeRuntime(
-      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
-      defaultTerminalCWD: repo.path
-    )
-    let projection = WorkspaceTabActionContextProjection(
-      workspaceTabStore: runtime.workspaceTabStore,
-      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
-      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
-      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
-    )
-    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+    let device = DiffOpenDevice.serving(runtime)
 
     await runtime.reconcileGitFocusedRepoRuntime()
-    let result = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "git.open_diff_pane"),
-      context: runtime.currentActionContext()
-    )
+    let result = runtime.openDiffPaneFromFocusedGitContext(
+      actionContext: runtime.currentActionContext(), selectedFile: "README.md",
+      opener: device.opener())
 
+    XCTAssertEqual(result, .succeeded)
+    // The action only sends: nothing is in the store until the server's row arrives.
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.paneContents.filter { $0.kind == .diff }.count, 0)
+    try await eventually { device.requests.count == 1 }
+    let request = try XCTUnwrap(device.requests.first)
+    XCTAssertEqual(request.tabID, runtime.workspaceTabStore.selectedTabID)
+    XCTAssertEqual(request.sourcePaneID, "pane-1")
+    XCTAssertEqual(request.context.repoRoot, canonicalPath(repo))
+    XCTAssertEqual(request.context.sourcePaneContentID, "pane-1")
+    XCTAssertEqual(request.context.selectedFile, "README.md")
+    XCTAssertEqual(request.context.capturedSource, .uncommitted)
+    try await eventually { device.focused.count == 1 }
+    XCTAssertEqual(device.activated, ["README.md"])
+    XCTAssertTrue(try runtime.activityEventStore.recent(limit: 10).isEmpty)
+  }
+
+  func testOpenDiffPaneRefusalGoesToTheActivityLog() async throws {
+    let repo = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    let runtime = try makeRuntime(defaultTerminalCWD: repo.path)
+    let device = DiffOpenDevice()
+    device.reply = .failure(ServerServiceError.remote(code: "tab_not_found", message: ""))
+
+    await runtime.reconcileGitFocusedRepoRuntime()
     XCTAssertEqual(
-      result,
-      .succeeded(ActionDispatchReceipt(actionID: "git.open_diff_pane"))
-    )
-    let pane = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.paneContents.first {
-        $0.kind == .diff
-      })
-    let surfacePaneID = try XCTUnwrap(surface.paneID(for: pane.id))
-    let surfaceTabID = try XCTUnwrap(surface.tabID(for: pane.id))
-    XCTAssertEqual(pane.diffContext?.repoRoot, canonicalPath(repo))
-    XCTAssertEqual(surface.controller.selectedTab(inPane: surfacePaneID)?.id, surfaceTabID)
-    XCTAssertNil(surface.controller.keyboardFocusedPaneId)
-    XCTAssertNil(runtime.currentActionContext(focusedWindowID: "window-1").keyboardOwnerPane)
+      runtime.openDiffPaneFromFocusedGitContext(
+        actionContext: runtime.currentActionContext(), opener: device.opener()),
+      .succeeded)
+    try await eventually { (try? runtime.activityEventStore.recent(limit: 10).count) == 1 }
+    let event = try XCTUnwrap(runtime.activityEventStore.recent(limit: 10).first).draft
+    XCTAssertEqual(event.eventType, "git.diff_pane.open.unavailable")
+    XCTAssertEqual(event.diagnosticCode, "tab_not_found")
+    XCTAssertTrue(device.focused.isEmpty)
   }
 
   func testOpenDiffPaneActionUnavailableWithoutResolvedRepoDoesNotCreatePane() async throws {
@@ -411,10 +348,7 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
       result,
       .succeeded(ActionDispatchReceipt(actionID: "git.open_diff_pane"))
     )
-    let pane = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.paneContents.first {
-        $0.kind == .diff
-      })
+    let pane = try await awaitDiffPane(in: runtime)
     XCTAssertEqual(pane.diffContext?.repoRoot, canonicalPath(repo))
     XCTAssertTrue(try runtime.activityEventStore.recent(limit: 10).isEmpty)
   }
@@ -438,8 +372,7 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
       ),
       .succeeded(ActionDispatchReceipt(actionID: "git.open_diff_pane"))
     )
-    let diffPaneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }?.id)
+    let diffPaneID = try await awaitDiffPane(in: runtime).id
     XCTAssertEqual(
       diffPane(in: runtime, paneID: diffPaneID)?.repoRoot, canonicalPath(firstRepo))
 
@@ -514,7 +447,7 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
     await runtime.reconcileGitFocusedRepoRuntime()
     XCTAssertEqual(try resolvedContext(in: runtime).repoRoot, canonicalPath(firstRepo))
 
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext()
     )
@@ -551,15 +484,12 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
     XCTAssertEqual(try resolvedContext(in: runtime).repoRoot, canonicalPath(firstRepo))
 
     let createRequest = ActionRequest(id: "workspace_tab.create")
-    let createResult = runtime.actionDispatcher.dispatch(
+    let createResult = try await runtime.dispatchThroughServer(
       createRequest,
       context: runtime.currentActionContext()
     )
     observeRuntimePostDispatch(runtime: runtime, request: createRequest, result: createResult)
-    XCTAssertEqual(
-      createResult,
-      .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.create"))
-    )
+    assertSucceeded(createResult)
 
     let secondTabID = runtime.workspaceTabStore.selectedTabID
     let terminalPaneID = try XCTUnwrap(
@@ -581,12 +511,14 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
-      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
-      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer()
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
     let previousPaneIDs = Set(runtime.workspaceTabStore.selectedTab?.paneContents.map(\.id) ?? [])
-    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: terminalPaneID), .succeeded)
+    XCTAssertNotNil(
+      runtime.workspaceTabStore.splitTestPane(
+        from: terminalPaneID, surface: surface,
+        prepare: { runtime.terminalRuntimeBootstrap.prepare($0, in: $1) }))
     let browserPane = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first {
         !previousPaneIDs.contains($0.id)
@@ -845,7 +777,11 @@ func appendNonTerminalPane(
 ) throws -> PaneContentID {
   let tabID = runtime.workspaceTabStore.selectedTabID
   let previousPaneIDs = Set(runtime.workspaceTabStore.selectedTab?.paneContents.map(\.id) ?? [])
-  guard surface.performSplitRight(targetPaneContentID: "pane-1") == .succeeded else {
+  guard
+    runtime.workspaceTabStore.splitTestPane(
+      from: "pane-1", surface: surface,
+      prepare: { runtime.terminalRuntimeBootstrap.prepare($0, in: $1) }) != nil
+  else {
     throw NSError(domain: "RuntimeLaunchBootstrapGitContextTests", code: 5)
   }
   let paneID = try XCTUnwrap(

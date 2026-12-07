@@ -5,6 +5,7 @@ import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
+import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
 
@@ -13,10 +14,6 @@ typealias PaneActionSurfaceLookup =
 typealias PaneKeyboardFocusClaimer =
   @MainActor (WorkspaceTabID, PaneContentID, ActionContextSnapshot, FocusTransitionReason) ->
   ActionDispatchResult
-typealias PaneKeyboardFocusStatusChecker =
-  @MainActor (WorkspaceTabID, PaneContentID, ActionContextSnapshot) -> Bool
-typealias PaneClosedHandler =
-  @MainActor @Sendable (PaneContentID) -> Void
 
 private struct PaneActionRuntimeContext: @unchecked Sendable {
   let storeProvider: @MainActor () -> WorkspaceTabStore
@@ -24,13 +21,12 @@ private struct PaneActionRuntimeContext: @unchecked Sendable {
   let terminalRuntimeBootstrap: TerminalRuntimeBootstrap?
   let terminalRuntimeRegistry: TerminalRuntimeRegistry?
   let runtimeTraceRecorder: RuntimeTraceRecorder?
-  let activityEventStore: (any ActivityEventSink)?
   let lastPaneExitPolicy: TerminalLastPaneExitPolicy
   let surfaceForTab: PaneActionSurfaceLookup
   let claimPaneKeyboardFocus: PaneKeyboardFocusClaimer?
-  let isPaneKeyboardFocused: PaneKeyboardFocusStatusChecker?
-  let onPaneClosed: PaneClosedHandler?
-  let onTabClosed: WorkspaceTabClosedHandler?
+  let closer: PaneCloser?
+  let creation: PaneCreation?
+  let arrangement: PaneArrangement?
   let copyToPasteboard: @MainActor (String) -> Bool
 
   @MainActor
@@ -47,13 +43,12 @@ private struct PaneActionRuntimeContext: @unchecked Sendable {
       terminalRuntimeBootstrap: terminalRuntimeBootstrap,
       terminalRuntimeRegistry: terminalRuntimeRegistry,
       runtimeTraceRecorder: runtimeTraceRecorder,
-      activityEventStore: activityEventStore,
       lastPaneExitPolicy: lastPaneExitPolicy,
       surfaceForTab: surfaceForTab,
       claimPaneKeyboardFocus: claimPaneKeyboardFocus,
-      isPaneKeyboardFocused: isPaneKeyboardFocused,
-      onPaneClosed: onPaneClosed,
-      onTabClosed: onTabClosed,
+      closer: closer,
+      creation: creation,
+      arrangement: arrangement,
       copyToPasteboard: copyToPasteboard
     )
   }
@@ -66,12 +61,12 @@ extension PaneActionHandlers {
     terminalRuntimeBootstrap: TerminalRuntimeBootstrap? = nil,
     terminalRuntimeRegistry: TerminalRuntimeRegistry? = nil,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
-    activityEventStore: (any ActivityEventSink)? = nil,
     lastPaneExitPolicy: TerminalLastPaneExitPolicy = .default,
-    onPaneClosed: PaneClosedHandler? = nil,
-    onTabClosed: WorkspaceTabClosedHandler? = nil,
     claimPaneKeyboardFocus: PaneKeyboardFocusClaimer? = nil,
-    isPaneKeyboardFocused: PaneKeyboardFocusStatusChecker? = nil,
+    closer: PaneCloser? = nil,
+    creation: PaneCreation? = nil,
+    arrangement: PaneArrangement? = nil,
+    titleOrderSender: @escaping @MainActor () -> TitleOrderSender? = { nil },
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?,
     copyToPasteboard: @escaping @MainActor (String) -> Bool = PaneActionHandlers.copyToGeneralPasteboard
   ) -> PaneActionHandlers {
@@ -80,12 +75,12 @@ extension PaneActionHandlers {
       terminalRuntimeBootstrap: terminalRuntimeBootstrap,
       terminalRuntimeRegistry: terminalRuntimeRegistry,
       runtimeTraceRecorder: runtimeTraceRecorder,
-      activityEventStore: activityEventStore,
       lastPaneExitPolicy: lastPaneExitPolicy,
-      onPaneClosed: onPaneClosed,
-      onTabClosed: onTabClosed,
       claimPaneKeyboardFocus: claimPaneKeyboardFocus,
-      isPaneKeyboardFocused: isPaneKeyboardFocused,
+      closer: closer,
+      creation: creation,
+      arrangement: arrangement,
+      titleOrderSender: titleOrderSender,
       surfaceForTab: surfaceForTab,
       copyToPasteboard: copyToPasteboard
     )
@@ -97,12 +92,12 @@ extension PaneActionHandlers {
     terminalRuntimeBootstrap: TerminalRuntimeBootstrap? = nil,
     terminalRuntimeRegistry: TerminalRuntimeRegistry? = nil,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
-    activityEventStore: (any ActivityEventSink)? = nil,
     lastPaneExitPolicy: TerminalLastPaneExitPolicy = .default,
-    onPaneClosed: PaneClosedHandler? = nil,
-    onTabClosed: WorkspaceTabClosedHandler? = nil,
     claimPaneKeyboardFocus: PaneKeyboardFocusClaimer? = nil,
-    isPaneKeyboardFocused: PaneKeyboardFocusStatusChecker? = nil,
+    closer: PaneCloser? = nil,
+    creation: PaneCreation? = nil,
+    arrangement: PaneArrangement? = nil,
+    titleOrderSender: @escaping @MainActor () -> TitleOrderSender? = { nil },
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?,
     copyToPasteboard: @escaping @MainActor (String) -> Bool = PaneActionHandlers.copyToGeneralPasteboard
   ) -> PaneActionHandlers {
@@ -112,25 +107,39 @@ extension PaneActionHandlers {
       terminalRuntimeBootstrap: terminalRuntimeBootstrap,
       terminalRuntimeRegistry: terminalRuntimeRegistry,
       runtimeTraceRecorder: runtimeTraceRecorder,
-      activityEventStore: activityEventStore,
       lastPaneExitPolicy: lastPaneExitPolicy,
       surfaceForTab: surfaceForTab,
       claimPaneKeyboardFocus: claimPaneKeyboardFocus,
-      isPaneKeyboardFocused: isPaneKeyboardFocused,
-      onPaneClosed: onPaneClosed,
-      onTabClosed: onTabClosed,
+      closer: closer,
+      creation: creation,
+      arrangement: arrangement,
       copyToPasteboard: copyToPasteboard
     )
 
+    let rename = titleHandlers(runtime, rename: true, sender: titleOrderSender)
+    let clearTitle = titleHandlers(runtime, rename: false, sender: titleOrderSender)
     return PaneActionHandlers(
       newTerminalAvailability: focusedAvailability(runtime),
-      newTerminal: newTerminalHandler(runtime),
+      newTerminal: creationHandler(
+        runtime, "terminal.new_pane", .sameSlot, span: "pane.operation.new_terminal"),
+      newTerminalAsync: creationAsyncHandler(
+        runtime, "terminal.new_pane", .sameSlot, span: "pane.operation.new_terminal"),
       splitRightAvailability: focusedAvailability(runtime),
-      splitRight: splitRightHandler(runtime),
+      splitRight: creationHandler(
+        runtime, "pane.split_right", .splitRight, span: "pane.operation.split_right",
+        direction: "right"),
+      splitRightAsync: creationAsyncHandler(
+        runtime, "pane.split_right", .splitRight, span: "pane.operation.split_right",
+        direction: "right"),
       splitDownAvailability: focusedAvailability(runtime),
-      splitDown: splitDownHandler(runtime),
+      splitDown: creationHandler(
+        runtime, "pane.split_down", .splitBelow, span: "pane.operation.split_down",
+        direction: "down"),
+      splitDownAsync: creationAsyncHandler(
+        runtime, "pane.split_down", .splitBelow, span: "pane.operation.split_down",
+        direction: "down"),
       closeAvailability: closeAvailability(runtime),
-      close: closeHandler(runtime),
+      close: closeHandler(),
       closeAsync: closeAsyncHandler(runtime),
       focusAvailability: focusedAvailability(runtime),
       focus: focusHandler(runtime),
@@ -143,25 +152,34 @@ extension PaneActionHandlers {
       focusDownAvailability: focusAdjacentAvailability(runtime, direction: .down),
       focusDown: focusAdjacentHandler(runtime, direction: .down),
       moveLeftAvailability: adjacentAvailability(runtime, direction: .left),
-      moveLeft: moveAdjacentHandler(runtime, direction: .left),
+      moveLeft: arrangementHandler(runtime, .moveAdjacent(.left)),
+      moveLeftAsync: arrangementAsyncHandler(runtime, .moveAdjacent(.left)),
       moveRightAvailability: adjacentAvailability(runtime, direction: .right),
-      moveRight: moveAdjacentHandler(runtime, direction: .right),
+      moveRight: arrangementHandler(runtime, .moveAdjacent(.right)),
+      moveRightAsync: arrangementAsyncHandler(runtime, .moveAdjacent(.right)),
       moveUpAvailability: adjacentAvailability(runtime, direction: .up),
-      moveUp: moveAdjacentHandler(runtime, direction: .up),
+      moveUp: arrangementHandler(runtime, .moveAdjacent(.up)),
+      moveUpAsync: arrangementAsyncHandler(runtime, .moveAdjacent(.up)),
       moveDownAvailability: adjacentAvailability(runtime, direction: .down),
-      moveDown: moveAdjacentHandler(runtime, direction: .down),
+      moveDown: arrangementHandler(runtime, .moveAdjacent(.down)),
+      moveDownAsync: arrangementAsyncHandler(runtime, .moveAdjacent(.down)),
       reorderInSlotAvailability: arrangementAvailability(runtime),
-      reorderInSlot: reorderInSlotHandler(runtime),
+      reorderInSlot: arrangementHandler(runtime, .reorderInSlot),
+      reorderInSlotAsync: arrangementAsyncHandler(runtime, .reorderInSlot),
       moveToSlotAvailability: arrangementAvailability(runtime),
-      moveToSlot: moveToSlotHandler(runtime),
+      moveToSlot: arrangementHandler(runtime, .moveToSlot),
+      moveToSlotAsync: arrangementAsyncHandler(runtime, .moveToSlot),
       splitWithPaneAvailability: arrangementAvailability(runtime),
-      splitWithPane: splitWithPaneHandler(runtime),
+      splitWithPane: arrangementHandler(runtime, .splitWithPane),
+      splitWithPaneAsync: arrangementAsyncHandler(runtime, .splitWithPane),
       focusInSlotAvailability: focusInSlotAvailability(runtime),
       focusInSlot: focusInSlotHandler(runtime),
       renameAvailability: focusedAvailability(runtime),
-      rename: renameHandler(runtime),
+      rename: rename.sync,
+      renameAsync: rename.async,
       clearTitleAvailability: focusedAvailability(runtime),
-      clearTitle: clearTitleHandler(runtime),
+      clearTitle: clearTitle.sync,
+      clearTitleAsync: clearTitle.async,
       toggleMaximizeAvailability: maximizeAvailability(runtime),
       toggleMaximize: toggleMaximizeHandler(runtime),
       copyIDAvailability: focusedAvailability(runtime),
@@ -310,105 +328,71 @@ extension PaneActionHandlers {
     }
   }
 
-  private static func splitRightHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
+  /// The sync handler of a creation action, for UI callbacks that cannot wait for the server.
+  private static func creationHandler(
+    _ runtime: PaneActionRuntimeContext, _ actionID: ActionID, _ placement: PaneCreatePlacement,
+    span: String, direction: String? = nil
+  ) -> ActionHandler {
     tracedPaneHandler(
       runtime,
-      spanName: "pane.operation.split_right",
-      additionalAttributes: { _ in ["pane.direction": .string("right")] },
+      spanName: span,
+      additionalAttributes: { _ in direction.map { ["pane.direction": .string($0)] } ?? [:] },
       operation: { _, target, runtime, context, _ in
-        dispatchSplitRight(
-          target: target,
-          context: context,
-          store: runtime.store(),
-          claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus,
-          surfaceForTab: runtime.surfaceForTab
-        )
+        startCreatePane(
+          actionID: actionID, placement: placement, target: target, context: context,
+          store: runtime.store(), creation: runtime.creation,
+          claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus)
       }
     )
   }
 
-  private static func newTerminalHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
-    tracedPaneHandler(runtime, spanName: "pane.operation.new_terminal") {
-      _, target, runtime, context, _ in
-      dispatchNewTerminal(
-        target: target,
-        context: context,
-        store: runtime.store(),
-        terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap,
-        claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus,
-        surfaceForTab: runtime.surfaceForTab
-      )
+  /// The async handler of a creation action: it answers once the pane is in the store, or refused.
+  private static func creationAsyncHandler(
+    _ runtime: PaneActionRuntimeContext, _ actionID: ActionID, _ placement: PaneCreatePlacement,
+    span: String, direction: String? = nil
+  ) -> AsyncActionHandler {
+    { request, context, _, _ in
+      let runtime = runtime.scoped(to: context)
+      let store = runtime.store()
+      let target = PaneActionTarget.resolve(request: request, context: context, store: store)
+      let result = await createPane(
+        actionID: actionID, placement: placement, target: target, context: context, store: store,
+        creation: runtime.creation, claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus)
+      return tracePaneOperation(
+        runtimeTraceRecorder: runtime.runtimeTraceRecorder, spanName: span, actionID: request.id,
+        context: context, target: target, store: store,
+        additionalAttributes: direction.map { ["pane.direction": .string($0)] } ?? [:]
+      ) { result }
     }
   }
 
-  private static func splitDownHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
-    tracedPaneHandler(
-      runtime,
-      spanName: "pane.operation.split_down",
-      additionalAttributes: { _ in ["pane.direction": .string("down")] },
-      operation: { _, target, runtime, context, _ in
-        dispatchSplitDown(
-          target: target,
-          context: context,
-          store: runtime.store(),
-          claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus,
-          surfaceForTab: runtime.surfaceForTab
-        )
-      }
-    )
-  }
-
-  private static func closeHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
-    tracedPaneHandler(runtime, spanName: "pane.operation.close") {
-      _, target, runtime, context, confirmation in
-      dispatchClose(
-        target: target,
-        context: context,
-        store: runtime.store(),
-        terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
-        runtimeTraceRecorder: runtime.runtimeTraceRecorder,
-        activityEventStore: runtime.activityEventStore,
-        lastPaneExitPolicy: runtime.lastPaneExitPolicy,
-        confirmation: confirmation,
-        managedSSHPaneIDs: runtime.terminalRuntimeBootstrap?.managedSSHPaneIDs(
-          in: Set([target.paneID].compactMap { $0 })) ?? [],
-        managedSSHCloseAcknowledged: SessionPersistenceCoordinator.replayingAcknowledgedClose,
-        onPaneClosed: runtime.onPaneClosed,
-        onTabClosed: runtime.onTabClosed,
-        claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus,
-        isPaneKeyboardFocused: runtime.isPaneKeyboardFocused,
-        surfaceForTab: runtime.surfaceForTab
-      )
+  /// A close is a server command and so always dispatched async; the dispatch sites pick the
+  /// async path from the descriptor.
+  private static func closeHandler() -> ActionHandler {
+    { _, _, _ in
+      paneUnavailable(
+        reason: "Close needs the async dispatch.", diagnosticCode: "close_requires_async")
     }
   }
 
   private static func closeAsyncHandler(_ runtime: PaneActionRuntimeContext) -> AsyncActionHandler {
-    { request, context, confirmation, execute in
+    { request, context, confirmation, _ in
       let scoped = runtime.scoped(to: context)
-      let store = scoped.store()
-      let target = PaneActionTarget.resolve(request: request, context: context, store: store)
-      let closeManagedSSH: (@MainActor (Set<PaneContentID>) async throws -> Void)?
-      if let bootstrap = scoped.terminalRuntimeBootstrap {
-        closeManagedSSH = { paneIDs in try await bootstrap.closeManagedSSH(paneIDs: paneIDs) }
-      } else {
-        closeManagedSSH = nil
+      let target = PaneActionTarget.resolve(
+        request: request, context: context, store: scoped.store())
+      guard let tabID = target.tabID else {
+        return paneUnavailable(
+          reason: "No workspace tab is available.", diagnosticCode: "missing_workspace_tab")
       }
-      return await dispatchCloseAcknowledged(
-        target: target, context: context, store: store,
-        terminalRuntimeRegistry: scoped.terminalRuntimeRegistry,
-        runtimeTraceRecorder: scoped.runtimeTraceRecorder,
-        activityEventStore: scoped.activityEventStore,
-        lastPaneExitPolicy: scoped.lastPaneExitPolicy,
-        confirmation: confirmation,
-        managedSSHPaneIDs: scoped.terminalRuntimeBootstrap?.managedSSHPaneIDs(
-          in: Set([target.paneID].compactMap { $0 })) ?? [],
-        closeManagedSSH: closeManagedSSH,
-        isContextCurrent: { runtime.store() === store },
-        execute: execute,
-        onPaneClosed: scoped.onPaneClosed, onTabClosed: scoped.onTabClosed,
-        claimPaneKeyboardFocus: scoped.claimPaneKeyboardFocus,
-        isPaneKeyboardFocused: scoped.isPaneKeyboardFocused,
-        surfaceForTab: scoped.surfaceForTab)
+      guard let paneID = target.paneID else {
+        return paneUnavailable(
+          reason: "No focused pane is available.", diagnosticCode: "missing_focused_pane")
+      }
+      guard let closer = scoped.closer else {
+        return paneUnavailable(
+          reason: "Close is unavailable.", diagnosticCode: "close_unavailable")
+      }
+      return await closer.close(pane: paneID, in: tabID, confirmation: confirmation)
     }
   }
 
@@ -499,115 +483,126 @@ extension PaneActionHandlers {
     )
   }
 
-  private static func moveAdjacentHandler(
-    _ runtime: PaneActionRuntimeContext,
-    direction: NavigationDirection
+  /// The sync handler of an arrangement action, for UI callbacks that cannot wait for the server.
+  private static func arrangementHandler(
+    _ runtime: PaneActionRuntimeContext, _ kind: PaneArrangementKind
   ) -> ActionHandler {
-    directionalPaneHandler(
-      runtime,
-      spanName: "pane.operation.move",
-      direction: direction,
-      operation: { direction, target, runtime, context in
-        dispatchMoveAdjacent(
-          direction: direction,
-          target: target,
-          context: context,
-          claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus,
-          surfaceForTab: runtime.surfaceForTab
-        )
-      }
-    )
-  }
-
-  private static func reorderInSlotHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
     tracedPaneHandler(
       runtime,
-      spanName: "pane.operation.reorder_in_slot",
-      additionalAttributes: { request in
-        payloadInt("target_index", in: request).map {
-          ["pane.target_index": .number(Double($0))]
-        } ?? [:]
-      },
+      spanName: arrangementSpanName(kind),
+      additionalAttributes: arrangementTraceAttributes(kind),
       operation: { request, target, runtime, context, _ in
-        dispatchReorderInSlot(
-          request: request,
-          target: target,
-          context: context,
-          store: runtime.store(),
-          terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
-          claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus,
-          surfaceForTab: runtime.surfaceForTab
-        )
+        startArrangePane(
+          kind, request: request, target: target, context: context,
+          arrangement: runtime.arrangement, surfaceForTab: runtime.surfaceForTab,
+          claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus)
       }
     )
   }
 
-  private static func moveToSlotHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
-    tracedPaneHandler(
-      runtime,
-      spanName: "pane.operation.move_to_slot",
-      additionalAttributes: moveToSlotTraceAttributes,
-      operation: { request, target, runtime, context, _ in
-        dispatchMoveToSlot(
-          request: request,
-          target: target,
-          context: context,
-          store: runtime.store(),
-          terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
-          claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus,
-          surfaceForTab: runtime.surfaceForTab
+  /// The async handler of an arrangement action: it answers once the server did, or refused.
+  private static func arrangementAsyncHandler(
+    _ runtime: PaneActionRuntimeContext, _ kind: PaneArrangementKind
+  ) -> AsyncActionHandler {
+    { request, context, _, _ in
+      let runtime = runtime.scoped(to: context)
+      let store = runtime.store()
+      let target = PaneActionTarget.resolve(request: request, context: context, store: store)
+      let result: ActionDispatchResult
+      if let tabID = target.tabID, !store.tabs.contains(where: { $0.id == tabID }) {
+        result = paneUnavailable(
+          reason: "Workspace tab was not found.",
+          diagnosticCode: "workspace_tab_not_found"
         )
+      } else {
+        result = await arrangePane(
+          kind, request: request, target: target, context: context,
+          arrangement: runtime.arrangement, surfaceForTab: runtime.surfaceForTab,
+          claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus)
       }
-    )
-  }
-
-  private static func splitWithPaneHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
-    tracedPaneHandler(
-      runtime,
-      spanName: "pane.operation.split_with_pane",
-      additionalAttributes: splitWithPaneTraceAttributes,
-      operation: { request, target, runtime, context, _ in
-        dispatchSplitWithPane(
-          request: request,
-          target: target,
-          context: context,
-          store: runtime.store(),
-          terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
-          claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus,
-          surfaceForTab: runtime.surfaceForTab
-        )
-      }
-    )
-  }
-
-  private static func renameHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
-    tracedPaneHandler(
-      runtime,
-      spanName: "pane.operation.rename",
-      additionalAttributes: { request in
-        payloadString("title", in: request).map { ["pane.title": .string($0)] } ?? [:]
-      },
-      operation: { request, target, runtime, _, _ in
-        dispatchRename(
-          request: request,
-          target: target,
-          store: runtime.store(),
-          terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
-          surfaceForTab: runtime.surfaceForTab
-        )
-      }
-    )
-  }
-
-  private static func clearTitleHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
-    tracedPaneHandler(runtime, spanName: "pane.operation.clear_title") { _, target, runtime, _, _ in
-      dispatchClearTitle(
+      return tracePaneOperation(
+        runtimeTraceRecorder: runtime.runtimeTraceRecorder,
+        spanName: arrangementSpanName(kind),
+        actionID: request.id,
+        context: context,
         target: target,
-        store: runtime.store(),
-        terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
-        surfaceForTab: runtime.surfaceForTab
-      )
+        store: store,
+        additionalAttributes: arrangementTraceAttributes(kind)(request)
+      ) { result }
     }
+  }
+
+  private nonisolated static func arrangementSpanName(_ kind: PaneArrangementKind) -> String {
+    switch kind {
+    case .moveToSlot: "pane.operation.move_to_slot"
+    case .reorderInSlot: "pane.operation.reorder_in_slot"
+    case .splitWithPane: "pane.operation.split_with_pane"
+    case .moveAdjacent: "pane.operation.move"
+    }
+  }
+
+  private nonisolated static func arrangementTraceAttributes(
+    _ kind: PaneArrangementKind
+  ) -> @Sendable (ActionRequest) -> [String: RuntimeTraceAttributeValue] {
+    switch kind {
+    case .moveToSlot:
+      return moveToSlotTraceAttributes
+    case .splitWithPane:
+      return splitWithPaneTraceAttributes
+    case .reorderInSlot:
+      return { request in
+        payloadInt("target_index", in: request).map { ["pane.target_index": .number(Double($0))] }
+          ?? [:]
+      }
+    case .moveAdjacent(let direction):
+      return { _ in ["pane.direction": .string(directionName(direction))] }
+    }
+  }
+
+  private static func titleHandlers(
+    _ runtime: PaneActionRuntimeContext, rename: Bool,
+    sender: @escaping @MainActor () -> TitleOrderSender?
+  ) -> (sync: ActionHandler, async: AsyncActionHandler) {
+    let handlers = TitleOrderCommand.handlers(prepare: { request, context in
+      let store = runtime.scoped(to: context).store()
+      if case .unavailable(let refusal) = focusedPaneAvailability(
+        request: request, context: context, store: store)
+      {
+        return .refused(.unavailable(refusal))
+      }
+      let tabID = PaneActionTarget.resolve(request: request, context: context, store: store).tabID
+      guard let tab = store.tabs.first(where: { $0.id == tabID }) else {
+        return .refused(paneUnavailable(
+          reason: "Workspace tab was not found.", diagnosticCode: "workspace_tab_not_found"))
+      }
+      guard let paneID = targetPaneID(request: request, context: context, store: store, tab: tab) else {
+        return .refused(paneUnavailable(
+          reason: "No focused pane is available.", diagnosticCode: "missing_focused_pane"))
+      }
+      guard rename else { return .send(.clearPaneTitle(paneID)) }
+      guard let title = payloadString("title", in: request)?.trimmingCharacters(in: .whitespacesAndNewlines) else {
+        return .refused(paneUnavailable(reason: "Missing pane title.", diagnosticCode: "missing_pane_title"))
+      }
+      guard !title.isEmpty else {
+        return .refused(paneUnavailable(reason: "Pane title cannot be empty.", diagnosticCode: "invalid_pane_title"))
+      }
+      return .send(.renamePane(paneID, title: title))
+    }, sender: sender)
+    let span = rename ? "pane.operation.rename" : "pane.operation.clear_title"
+    return (
+      tracedPaneHandler(runtime, spanName: span) {
+        request, _, _, context, confirmation in handlers.sync(request, context, confirmation)
+      },
+      { request, context, confirmation, gate in
+        let store = runtime.scoped(to: context).store()
+        let target = PaneActionTarget.resolve(request: request, context: context, store: store)
+        let result = try await handlers.async(request, context, confirmation, gate)
+        return tracePaneOperation(
+          runtimeTraceRecorder: runtime.runtimeTraceRecorder,
+          spanName: span, actionID: request.id, context: context, target: target, store: store
+        ) { result }
+      }
+    )
   }
 
   private static func copyIDHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {

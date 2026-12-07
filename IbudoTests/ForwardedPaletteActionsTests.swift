@@ -30,10 +30,9 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(palette.selectedRow?.shortcut, ShortcutDisplay(strokes: [["⌘", "W"]]))
   }
 
-  func testRemoteTerminalShortcutsFocusAndCloseOwnerPane() async throws {
+  func testRemoteTerminalShortcutsFocusAndRouteCloseToOwnerPane() async throws {
     let owner = FilesOwnerFixture(replies: [
-      .layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows(secondPane: true))),
-      .mutation("close"),
+      .layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows(secondPane: true)))
     ])
     let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
     let (viewer, graph) = try await makeRuntime(owner: owner, remoteAdapter: adapter)
@@ -68,12 +67,9 @@ extension ForwardedFilesOwnershipTests {
     try dispatch("\u{F703}", keyCode: 124, flags: [.command, .option],
       actionID: "pane.focus_right", paneID: "files-terminal")
     XCTAssertEqual(adapter.focusedPaneContentIDs.last, "other-terminal")
+    // The route names the close; the server removes the row, so nothing changes here.
     try dispatch("w", keyCode: 13, flags: [.command],
       actionID: "pane.close", paneID: "other-terminal")
-    try await waitForFiles {
-      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.map(\.id) == ["files-terminal"]
-    }
-    XCTAssertTrue(adapter.closeRequests.contains { $0.paneContentID == "other-terminal" })
   }
 
   func testRemotePalettePastesSnippetIntoOwnerTerminal() async throws {
@@ -146,8 +142,8 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(
       graph.dispatch(ActionRequest(id: "file_preview.open", payload: ["path": .string(path)])),
       .succeeded(ActionDispatchReceipt(actionID: "file_preview.open")))
+    try await waitForFiles { graph.actionContext().selectedPane?.kind == .filePreview }
     let pane = try XCTUnwrap(graph.actionContext().selectedPane)
-    XCTAssertEqual(pane.kind, .filePreview)
     try await waitForFiles {
       guard case .text = graph.files.previews.model(for: pane.id)?.content else { return false }
       return true
@@ -207,8 +203,10 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(
       graph.dispatch(ActionRequest(id: "file_preview.open", payload: ["path": .string(path)])),
       .succeeded(ActionDispatchReceipt(actionID: "file_preview.open")))
-    let tab = try XCTUnwrap(graph.workspaceStore.selectedTabStore.selectedTab)
-    let preview = try XCTUnwrap(tab.paneContents.first { $0.kind == .filePreview })
+    let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
+    let preview = try await openedPreview(in: graph.workspaceStore.selectedTabStore)
+    // The opener selects the preview once its command is answered, which can be after the pane is here.
+    try await waitForPaneArrival { graph.actionContext().selectedPane?.id == preview.id }
     let slot = try XCTUnwrap(surface.controller.focusedPaneId)
     let tabs = surface.controller.tabs(inPane: slot)
     XCTAssertEqual(tabs.count, 2)
@@ -230,14 +228,27 @@ extension ForwardedFilesOwnershipTests {
       XCTAssertEqual(surface.controller.selectedTab(inPane: slot)?.id, target, paneID.rawValue)
     }
 
-    try await graph.sessionWriter.finishSaving()
-    let replacements = await owner.session.submissions.filter { $0.method == "replace" }
-    XCTAssertEqual(replacements.count, 1)
-    let saved = try XCTUnwrap(replacements.last?.snapshot)
+    // What the owner holds once its server has made the preview: both panes, in the slot as drawn.
+    let live = try XCTUnwrap(graph.workspaceStore.selectedTabStore.selectedTab)
+    let saved = ServerSessionSnapshot(
+      rows: try SessionRestoreFixture.rows(
+        selectedTabID: tabID,
+        tabs: [SessionRestoreFixture.tabPayload(id: tabID, focusedPaneID: terminalID)],
+        panes: [
+          SessionRestoreFixture.panePayload(
+            id: terminalID, tabID: tabID,
+            terminalContext: SessionRestoreFixture.terminalContext(
+              requestedCWD: "/earlier-directory", reportedCWD: "/repo")),
+          SessionRestoreFixture.panePayload(
+            id: preview.id, tabID: tabID, kind: .filePreview, terminalContext: nil,
+            filePreviewContext: preview.filePreviewContext),
+        ],
+        layouts: [
+          SessionLayoutPayloadV1(
+            version: 1, workspaceTabID: tabID.rawValue, layoutState: live.layoutState)
+        ]))
     XCTAssertEqual(Set(saved.paneTabs.map(\.id)), [terminalID.rawValue, preview.id.rawValue])
-    // The owner's rows carry membership only, so the restore below can only come from the viewer.
-    XCTAssertFalse(
-      try XCTUnwrap(saved.workspaceTabs.first).payload.contains("\"selectedPaneContentID\""))
+    // The owner's rows name the terminal, so a restore on the preview can only come from the viewer.
     await reconnected.session.enqueueReply(.layout("preview", saved, resetCounter: 0))
 
     let runtime = local.remoteServers
@@ -417,9 +428,9 @@ extension ForwardedFilesOwnershipTests {
         ForwardedWorkspacePanels.snippetReadMethods),
       remoteAdapter: adapter)
     let firstTab = try XCTUnwrap(graph.actionContext().workspaceTab?.id)
-    XCTAssertEqual(
-      graph.dispatch(ActionRequest(id: "workspace_tab.create")),
-      .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.create")))
+    let server = graph.standInPaneCreateServer()
+    assertSucceeded(try await graph.dispatchAsync(ActionRequest(id: "workspace_tab.create")))
+    withExtendedLifetime(server) {}
     let secondTab = try XCTUnwrap(graph.actionContext().workspaceTab?.id)
     XCTAssertNotEqual(firstTab, secondTab)
     func selectTab(_ id: WorkspaceTabID) {
@@ -447,20 +458,20 @@ extension ForwardedFilesOwnershipTests {
     let owner = FilesOwnerFixture(replies: [
       .layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows(secondPane: true))),
       .mutation("maximize"), .mutation("restore"), .mutation("split-right"),
-      .mutation("split-down"), .mutation("close"),
+      .mutation("split-down"),
     ])
     let (viewer, graph) = try await makeRuntime(owner: owner)
     _ = try XCTUnwrap(graph.selectedSurface())
     let tab = try XCTUnwrap(graph.actionContext().workspaceTab?.id)
     let store = graph.workspaceStore.selectedTabStore
-    XCTAssertEqual(
-      graph.dispatch(ActionRequest(id: "pane.rename", payload: ["title": .string("Owner pane")])),
-      .succeeded(ActionDispatchReceipt(actionID: "pane.rename")))
+    let paneCommands = graph.sessionWriter.sessionCommands
+    let channel = RecordingCommandChannel.install(on: graph.sessionWriter)
+    channel.refusal = "pane_not_found"
     for id: ActionID in [
       "pane.clear_title", "pane.toggle_maximize", "pane.toggle_maximize",
       "pane.focus_right", "pane.focus_left", "pane.split_right", "pane.split_down",
-      "pane.close",
     ] {
+      if id == "pane.split_right" { graph.sessionWriter.sessionCommands = paneCommands }
       // Make each directional command available even if its predecessor fails.
       let pane: PaneContentID = id == "pane.focus_left" ? "other-terminal" : "files-terminal"
       XCTAssertEqual(
@@ -469,6 +480,12 @@ extension ForwardedFilesOwnershipTests {
       let index = try XCTUnwrap(palette.flatRows.firstIndex { $0.actionID == id }, id.rawValue)
       palette.runRow(at: index, renderedRowID: palette.flatRows[index].id)
       await palette.waitForPendingDispatchForTesting()
+      if id == "pane.clear_title" {
+        XCTAssertTrue(palette.isOpen)
+        XCTAssertEqual(palette.feedback, "The server refused the change: pane_not_found.")
+        palette.close()
+        continue
+      }
       if let feedback = palette.feedback {
         XCTFail("\(id.rawValue): \(feedback)")
         palette.close()
@@ -477,63 +494,10 @@ extension ForwardedFilesOwnershipTests {
       XCTAssertFalse(palette.isOpen)
     }
     XCTAssertEqual(graph.actionContext().workspaceTab?.id, tab)
-    XCTAssertEqual(store.selectedTab?.paneContents.count, 3)
-  }
-
-  func testRemotePaletteRefusesConfirmedCloseAfterTargetPaneExits() async throws {
-    try await checkRemotePaletteRefusesConfirmedClose(browserSurvivor: false)
-  }
-
-  func testRemotePaletteRefusesConfirmedCloseOfANewlySelectedBrowser() async throws {
-    try await checkRemotePaletteRefusesConfirmedClose(browserSurvivor: true)
-  }
-
-  private func checkRemotePaletteRefusesConfirmedClose(browserSurvivor: Bool) async throws {
-    let owner = FilesOwnerFixture(replies: [
-      .layout("remote", ServerSessionSnapshot(rows: try SessionRestoreFixture.validTwoTabRows())),
-      .mutation("exit"), .mutation("close"),
+    XCTAssertEqual(store.selectedTab?.paneContents.count, 4)
+    XCTAssertEqual(channel.sent.filter { $0.operation == "pane.clear_title" }, [
+      .init(operation: "pane.clear_title", arguments: ["paneID": "files-terminal"]),
     ])
-    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
-    let prompt = ActionConfirmationPrompt(
-      title: "Close terminal?", message: "A job is running.", destructive: true)
-    adapter.closeResults["pane-a"] = .requiresConfirmation(prompt)
-    var onConfirm: (() -> Void)?
-    var prompts: [ActionConfirmationPrompt] = []
-    let (viewer, graph) = try await makeRuntime(
-      owner: owner, remoteAdapter: adapter,
-      confirmPaletteAction: { received in
-        prompts.append(received)
-        onConfirm?()
-        return true
-      })
-    let tabStore = graph.workspaceStore.selectedTabStore
-    let survivor: PaneContentID
-    if browserSurvivor {
-      let url = try XCTUnwrap(URL(string: "about:blank"))
-      guard case .created(let browser) = tabStore.createBrowserPane(
-        context: BrowserPaneContext(currentURL: url, profileID: .default))
-      else { return XCTFail("Could not seed the forwarded browser pane") }
-      _ = graph.claimFocus(browser, in: "tab-a", realizeFocus: false)
-      survivor = browser
-    } else {
-      survivor = "pane-b"
-    }
-    _ = try XCTUnwrap(graph.selectedSurface())
-    _ = graph.claimFocus("pane-a", in: "tab-a")
-    XCTAssertEqual(graph.actionContext().selectedPane?.id, "pane-a")
-    let palette = await openForwardedPalette(viewer, query: "Close Pane")
-    XCTAssertEqual(palette.selectedRow?.actionID, "pane.close")
-    let identity = viewer.paletteWorkspaceIdentity
-    onConfirm = { [weak viewer, weak graph] in
-      adapter.emitProcessExit("pane-a", status: .exited(code: 0))
-      XCTAssertEqual(graph?.actionContext().selectedPane?.id, survivor)
-      XCTAssertEqual(viewer?.paletteWorkspaceIdentity, identity)
-    }
-    palette.runSelected()
-    await palette.waitForPendingDispatchForTesting()
-    XCTAssertEqual(prompts.map(\.id), [prompt.id])
-    XCTAssertTrue(tabStore.selectedTab?.paneContents.contains { $0.id == survivor } == true)
-    XCTAssertEqual(palette.feedback, "Pane was not found.")
   }
 
   func testRemotePaletteCopiesSelectedBrowserURL() async throws {
@@ -612,6 +576,85 @@ extension ForwardedFilesOwnershipTests {
       })
     XCTAssertTrue(dispatch.contains("\"context.workspace_tab_id\""))
     XCTAssertTrue(dispatch.contains("\"context.pane_id\""))
+  }
+
+  /// `browser.open_url` without a pane from the palette must reach the async handler: it waits for
+  /// the server's pane, so a refusal shows in the palette. The sync handler could only log it.
+  func testRemotePaletteOpensABrowserPaneThroughTheOwnersServer() async throws {
+    let owner = FilesOwnerFixture(replies: [
+      .layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows())),
+      .mutation("first"), .mutation("second"),
+    ])
+    let (viewer, graph) = try await makeRuntime(owner: owner)
+    let server = graph.standInPaneCreateServer()
+    let store = graph.workspaceStore.selectedTabStore
+    let source = try XCTUnwrap(store.selectedTab?.focusState.selectedPaneContentID)
+    // Local control and routed keys decide the same way the palette does.
+    XCTAssertTrue(
+      ActionDispatcher(registry: graph.actionRegistry)
+        .requiresAsyncDispatch(ActionRequest(id: "browser.open_url")))
+
+    server.refusal = "invalid_profile"
+    let refused = await openForwardedPalette(viewer, query: "New Browser Pane")
+    try runBrowserRow(in: refused)
+    await refused.waitForPendingDispatchForTesting()
+    XCTAssertNotNil(refused.feedback)
+    XCTAssertTrue(refused.isOpen)
+    refused.close()
+
+    server.refusal = nil
+    let palette = await openForwardedPalette(viewer, query: "New Browser Pane")
+    try runBrowserRow(in: palette)
+    await palette.waitForPendingDispatchForTesting()
+
+    XCTAssertNil(palette.feedback)
+    XCTAssertEqual(server.browserReceived.map(\.sourcePaneID), [source.rawValue, source.rawValue])
+    let pane = try XCTUnwrap(store.selectedTab?.paneContents.first { $0.kind == .browser })
+    XCTAssertEqual(store.selectedTab?.focusState.selectedPaneContentID, pane.id)
+  }
+
+  func testLocalPaletteOpensABrowserPaneThroughTheServer() async throws {
+    let (viewer, _) = try await makeRuntime()
+    viewer.remoteServers.activateLocal()
+    let server = viewer.paneCreateServer
+    let source = try XCTUnwrap(
+      viewer.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
+
+    server.refusal = "invalid_profile"
+    let refused = await openLocalPalette(viewer, query: "New Browser Pane")
+    try runBrowserRow(in: refused)
+    await refused.waitForPendingDispatchForTesting()
+    XCTAssertNotNil(refused.feedback)
+    refused.close()
+
+    server.refusal = nil
+    let palette = await openLocalPalette(viewer, query: "New Browser Pane")
+    try runBrowserRow(in: palette)
+    await palette.waitForPendingDispatchForTesting()
+
+    XCTAssertNil(palette.feedback)
+    XCTAssertEqual(server.browserReceived.map(\.sourcePaneID), [source.rawValue, source.rawValue])
+    let pane = try XCTUnwrap(viewer.browserPanes().first)
+    XCTAssertEqual(viewer.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, pane.id)
+  }
+
+  private func openLocalPalette(
+    _ viewer: IbudoRuntime, query: String
+  ) async -> CommandPaletteController {
+    XCTAssertEqual(
+      viewer.actionDispatcher.dispatch(
+        ActionRequest(id: "command_palette.open"),
+        context: viewer.activeActionContext(focusedWindowID: "main-window")),
+      .succeeded(ActionDispatchReceipt(actionID: "command_palette.open")))
+    let palette = viewer.commandPaletteController
+    palette.updateQuery(query)
+    await palette.waitForPendingSearchForTesting()
+    return palette
+  }
+
+  private func runBrowserRow(in palette: CommandPaletteController) throws {
+    let index = try XCTUnwrap(palette.flatRows.firstIndex { $0.actionID == "browser.open_url" })
+    palette.runRow(at: index, renderedRowID: palette.flatRows[index].id)
   }
 
   private func openForwardedPalette(

@@ -1,0 +1,264 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"strings"
+	"testing"
+
+	"ibudo-remote/sshclient"
+)
+
+const (
+	linkSSHConnectionID = "C0000000-0000-4000-8000-000000000001"
+	linkSSHGeneration   = "A0000000-0000-4000-8000-000000000001"
+)
+
+// sshLinkHelper is a ready helper session: the real filesystem helper serving
+// this machine's disk, so the fixture's tree is the "remote" tree. It skips when
+// the helper catalog has no binary for this platform.
+func sshLinkHelper(t *testing.T, cwd string) (*sshHelperSnapshot, *sshHelperSession) {
+	t.Helper()
+	const catalogRoot = "../Ibudo/remote-helpers"
+	catalog, err := sshclient.LoadCatalog(catalogRoot)
+	if err != nil {
+		t.Skip(err)
+	}
+	artifact, err := catalog.Select(runtime.GOOS + "-" + runtime.GOARCH)
+	if err != nil {
+		t.Skip(err)
+	}
+	executable, err := filepath.Abs(filepath.Join(catalogRoot, artifact.Path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	process, err := startSSHHelperCommand(ctx, exec.Command(executable, "serve", "--stdio", "--transport", "filesystem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := sshclient.Connect(ctx, process, sshclient.Filesystem, artifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := newSSHFilesystem(client, nil)
+	t.Cleanup(files.Close)
+	helper := &sshHelperSnapshot{State: "ready", SessionID: "session-1"}
+	if cwd != "" {
+		helper.CWD = &sshclient.CWDEvent{Path: cwd}
+	}
+	return helper, &sshHelperSession{filesystem: files}
+}
+
+// sshLinkHost is a host whose SSH pane ssh1 (tab t2) is bound to a connection
+// with a ready helper.
+func sshLinkHost(t *testing.T, cwd string) (*hostServices, *sshConnection) {
+	t.Helper()
+	helper, session := sshLinkHelper(t, cwd)
+	h := paneCreateHost(t, true)
+	resource := sshConnectionResource{ConnectionID: linkSSHConnectionID, Generation: linkSSHGeneration, TerminalID: "ssh1-terminal"}
+	encoded, _ := json.Marshal(resource)
+	sessionSQL(t, h, `UPDATE session_pane_tabs SET payload = replace(payload, '"sshTerminalContext":{', '"sshTerminalContext":{"serverResource":`+string(encoded)+`,') WHERE id = 'ssh1'`)
+	connection := &sshConnection{
+		snapshot: &sshConnectionSnapshot{Resource: resource, State: sshConnected, PaneID: "ssh1", Helper: helper},
+		helper:   session,
+	}
+	h.owner.mu.Lock()
+	if h.owner.sshConnections == nil {
+		h.owner.sshConnections = map[string]*sshConnection{}
+	}
+	h.owner.sshConnections[linkSSHConnectionID] = connection
+	h.owner.mu.Unlock()
+	return h, connection
+}
+
+func (c *sshConnection) setHelper(owner *server, mutate func(*sshHelperSnapshot)) {
+	owner.mu.Lock()
+	defer owner.mu.Unlock()
+	mutate(c.snapshot.Helper)
+}
+
+func remotePreviewOf(t *testing.T, h *hostServices, paneID string) (path, root, source string) {
+	t.Helper()
+	var payload struct {
+		FilePreviewContext struct {
+			Location struct {
+				Remote struct {
+					Path, RootPath, SourcePaneContentID string
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(paneRowByID(t, h, paneID).Payload), &payload); err != nil {
+		t.Fatal(err)
+	}
+	remote := payload.FilePreviewContext.Location.Remote
+	return remote.Path, remote.RootPath, remote.SourcePaneContentID
+}
+
+func TestSessionLinkOpenSSH(t *testing.T) {
+	f := newLinkFixture(t)
+	outsideReal := filepath.Join(f.outside, "real.txt")
+	for _, tc := range []struct {
+		name, text, cwd, helperCWD string // helperCWD "-" is none
+		code, line                 string
+		path, root                 string
+	}{
+		{name: "plain file", text: filepath.Join(f.root, "a.txt"), path: filepath.Join(f.root, "a.txt"), root: f.root},
+		{name: "relative to the helper's directory", text: "sub/b.txt", path: filepath.Join(f.root, "sub/b.txt"), root: f.root},
+		{name: "relative to the app's directory", text: "b.txt", cwd: filepath.Join(f.root, "sub"),
+			path: filepath.Join(f.root, "sub/b.txt"), root: filepath.Join(f.root, "sub")},
+		{name: "line and column", text: "a.txt:12:3", path: filepath.Join(f.root, "a.txt"), root: f.root, line: "12"},
+		{name: "link inside the root is rewritten to its target", text: "inside", path: filepath.Join(f.root, "a.txt"), root: f.root},
+		{name: "link leaving the root opens its target", text: "escaping", path: outsideReal, root: f.outside},
+		{name: "file outside the directory", text: outsideReal, path: outsideReal, root: f.outside},
+		{name: "folder", text: "folder", code: "link_is_directory"},
+		{name: "missing", text: "nope.txt", code: "link_not_found"},
+		{name: "dangling link", text: "dangling", code: "link_not_found"},
+		{name: "link loop", text: "loop", code: "link_loop"},
+		{name: "fifo", text: "pipe", code: "link_not_regular"},
+		{name: "url", text: "https://example.com/a.txt", code: "link_not_a_file"},
+		{name: "tilde", text: "~/a.txt", code: "link_unresolved"},
+		{name: "variable", text: "$HOME/a.txt", code: "link_unresolved"},
+		{name: "relative path with no directory", text: "a.txt", helperCWD: "-", code: "link_unresolved"},
+		{name: "absolute path with no directory is checked against /", text: filepath.Join(f.root, "a.txt"), helperCWD: "-",
+			path: filepath.Join(f.root, "a.txt"), root: f.root},
+		{name: "link with no directory", text: filepath.Join(f.root, "escaping"), helperCWD: "-", path: outsideReal, root: f.outside},
+		{name: "missing with no directory", text: filepath.Join(f.root, "nope.txt"), helperCWD: "-", code: "link_not_found"},
+		{name: "relative cwd from the app", text: "a.txt", cwd: "root", code: "invalid_request"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			helperCWD := f.root
+			if tc.helperCWD == "-" {
+				helperCWD = ""
+			}
+			h, _ := sshLinkHost(t, helperCWD)
+			before, counter := sessionRead(t, h), h.sessionCounter
+			pinSessionIDs(t, "N1")
+			reply, code := runCommand(h, "c1", "link.open", linkArguments("t2", "ssh1", tc.text, tc.cwd))
+			if code != tc.code {
+				t.Fatalf("got %q, want %q", code, tc.code)
+			}
+			if code != "" {
+				if !reflect.DeepEqual(sessionRead(t, h).Snapshot, before.Snapshot) || h.sessionCounter != counter {
+					t.Fatal("a refusal wrote")
+				}
+				return
+			}
+			want := map[string]string{"paneID": "N1", "slotID": "s1", "outcome": "created"}
+			if tc.line != "" {
+				want["line"] = tc.line
+			}
+			if !reflect.DeepEqual(reply.Created, want) {
+				t.Fatal(reply.Created)
+			}
+			if path, root, source := remotePreviewOf(t, h, "N1"); path != tc.path || root != tc.root || source != "ssh1" {
+				t.Fatalf("preview at %q rooted at %q from %q, want %q rooted at %q", path, root, source, tc.path, tc.root)
+			}
+		})
+	}
+}
+
+func TestSessionLinkOpenSSHReusesAnExistingPreview(t *testing.T) {
+	f := newLinkFixture(t)
+	h, _ := sshLinkHost(t, f.root)
+	first, code := runCommand(h, "c1", "link.open", linkArguments("t2", "ssh1", "a.txt", ""))
+	if code != "" || first.Created["outcome"] != "created" {
+		t.Fatal(code, first)
+	}
+	counter, batches := h.sessionCounter, batchCount(t, h)
+	// A link to the same file lands on the same preview.
+	reused, code := runCommand(h, "c2", "link.open", linkArguments("t2", "ssh1", "inside:4", ""))
+	if code != "" || reused.Created["outcome"] != "reused" || reused.Created["paneID"] != first.Created["paneID"] || reused.Created["line"] != "4" {
+		t.Fatal(code, reused)
+	}
+	if h.sessionCounter != counter || batchCount(t, h) != batches {
+		t.Fatal("a reused preview wrote")
+	}
+	// The pane now launches another host: its earlier preview is not that file.
+	sessionSQL(t, h, `UPDATE session_pane_tabs SET payload = replace(payload, 'owner.example', 'other.example') WHERE id = 'ssh1'`)
+	if reply, code := runCommand(h, "c3", "link.open", linkArguments("t2", "ssh1", "a.txt", "")); code != "" || reply.Created["outcome"] != "created" {
+		t.Fatal(code, reply)
+	}
+}
+
+func TestSessionLinkOpenSSHHelperStates(t *testing.T) {
+	f := newLinkFixture(t)
+	t.Run("pane without a connection", func(t *testing.T) {
+		h := paneCreateHost(t, true)
+		assertLinkRefused(t, h, linkArguments("t2", "ssh1", "a.txt", ""), "helper_unavailable")
+	})
+	for _, tc := range []struct {
+		name   string
+		mutate func(*sshConnection, *server)
+		code   string
+	}{
+		{"helper not ready", func(c *sshConnection, s *server) {
+			c.setHelper(s, func(helper *sshHelperSnapshot) { helper.State = "bootstrapping" })
+		}, "helper_unavailable"},
+		{"connection not connected", func(c *sshConnection, s *server) {
+			s.mu.Lock()
+			c.snapshot.State = sshLost
+			s.mu.Unlock()
+		}, "helper_unavailable"},
+		{"connection of another generation", func(c *sshConnection, s *server) {
+			s.mu.Lock()
+			c.snapshot.Resource.Generation = "A0000000-0000-4000-8000-000000000002"
+			s.mu.Unlock()
+		}, "stale_context"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, connection := sshLinkHost(t, f.root)
+			tc.mutate(connection, h.owner)
+			assertLinkRefused(t, h, linkArguments("t2", "ssh1", "a.txt", ""), tc.code)
+		})
+	}
+
+	for _, tc := range []struct {
+		name   string
+		mutate func(*sshConnection, *server)
+	}{
+		{"helper session replaced", func(c *sshConnection, s *server) {
+			c.setHelper(s, func(helper *sshHelperSnapshot) { helper.SessionID = "session-2" })
+		}},
+		{"helper no longer ready", func(c *sshConnection, s *server) {
+			c.setHelper(s, func(helper *sshHelperSnapshot) { helper.State = "bootstrapping" })
+		}},
+		{"connection replaced", func(c *sshConnection, s *server) {
+			s.mu.Lock()
+			delete(s.sshConnections, linkSSHConnectionID)
+			s.mu.Unlock()
+		}},
+	} {
+		t.Run(tc.name+" during the check", func(t *testing.T) {
+			h, connection := sshLinkHost(t, f.root)
+			wrapLinkPrepare(t, func(prepare sessionPrepareFunc) sessionPrepareFunc {
+				return func(ctx context.Context, h *hostServices, arguments json.RawMessage) (json.RawMessage, error) {
+					prepared, err := prepare(ctx, h, arguments)
+					tc.mutate(connection, h.owner)
+					return prepared, err
+				}
+			})
+			assertLinkRefused(t, h, linkArguments("t2", "ssh1", "a.txt", ""), "stale_context")
+		})
+	}
+	t.Run("pane bound to another connection during the check", func(t *testing.T) {
+		h, _ := sshLinkHost(t, f.root)
+		wrapLinkPrepare(t, func(prepare sessionPrepareFunc) sessionPrepareFunc {
+			return func(ctx context.Context, h *hostServices, arguments json.RawMessage) (json.RawMessage, error) {
+				prepared, err := prepare(ctx, h, arguments)
+				sessionSQL(t, h, `UPDATE session_pane_tabs SET payload = replace(payload, ?, ?) WHERE id = 'ssh1'`, linkSSHGeneration, strings.Replace(linkSSHGeneration, "A", "B", 1))
+				return prepared, err
+			}
+		})
+		counter := h.sessionCounter
+		if _, code := runCommand(h, "c1", "link.open", linkArguments("t2", "ssh1", "a.txt", "")); code != "stale_context" || h.sessionCounter != counter {
+			t.Fatal(code)
+		}
+	})
+}

@@ -11,8 +11,7 @@ import XCTest
 @MainActor
 final class UploadPickerCoordinatorTests: XCTestCase {
   func testForwardedWorkspaceRequiresSharedPickerBinding() async throws {
-    let rows = SessionRowSnapshot(
-      windows: [], workspaceTabs: [], paneTabs: [], layoutSnapshots: [], updatedAt: Date())
+    let rows = try SessionRestoreFixture.bootstrappedRows()
     let owner = OwnerPaneService(rows: rows)
     let client = ServerServiceClient(transport: owner)
     let handshake = try await client.handshake()

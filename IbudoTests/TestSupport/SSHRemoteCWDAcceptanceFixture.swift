@@ -766,7 +766,10 @@ final class SSHRemoteCWDAcceptanceFixture {
       }
       try await Task.sleep(for: .milliseconds(10))
     }
-    throw SSHOpenSSHFixture.FixtureError.unavailable("remote capability did not become ready")
+    let last = registry.sshRemoteCapabilitySnapshot(for: paneID)
+    throw SSHOpenSSHFixture.FixtureError.unavailable(
+      "remote capability did not become ready (state: \(last?.state.rawValue ?? "none"), "
+        + "diagnostic: \(last?.diagnostic?.rawValue ?? "none"))")
   }
 
   func waitForRemoteCWD(

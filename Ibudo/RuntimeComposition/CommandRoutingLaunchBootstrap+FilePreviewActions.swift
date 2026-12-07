@@ -1,4 +1,3 @@
-import Bonsplit
 import Foundation
 import IbudoAppShell
 import IbudoCommands
@@ -12,10 +11,7 @@ private struct FilePreviewBuilderInputs {
   let defaultTerminalCWD: String
   let runtimeReference: RuntimeReference
   let resolvedWorkspaceStore: @MainActor () -> WorkspaceStore
-  let runtimeTraceRecorder: RuntimeTraceRecorder
-  let surfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
   let runtimeStore: FilePreviewRuntimeStore
-  let workspaceTabStoreForContext: @MainActor (ActionContextSnapshot) -> WorkspaceTabStore?
 }
 
 @MainActor
@@ -28,10 +24,7 @@ extension CommandRoutingLaunchBootstrap {
       defaultTerminalCWD: inputs.inputs.terminal.defaultCWD,
       runtimeReference: inputs.foundation.runtimeReference,
       resolvedWorkspaceStore: inputs.foundation.workspaceStore,
-      runtimeTraceRecorder: inputs.foundation.traceRecorder,
-      surfaceRegistry: inputs.foundation.surfaceRegistry,
-      runtimeStore: inputs.filesRuntime.previewTree.previewStore,
-      workspaceTabStoreForContext: inputs.earlyHandlers.workspaceTabStore
+      runtimeStore: inputs.filesRuntime.previewTree.previewStore
     )
     let externalActions = FilePreviewExternalActions(
       modelLookup: builderInputs.runtimeStore.model(for:),
@@ -44,6 +37,13 @@ extension CommandRoutingLaunchBootstrap {
       openChooser: makeFilePreviewChooserHandler(builderInputs),
       createOrFocusPreview: { location, line, context in
         makeFilePreviewCreationHandler(builderInputs)(.local(location), line, context)
+      },
+      createOrFocusPreviewAsync: { location, line, context in
+        guard !localFilePreviewPathIsDirectory(location.path) else { return directoryUnavailable }
+        guard let runtime = builderInputs.runtimeReference.runtime else {
+          return .unavailable(unavailableRuntime)
+        }
+        return await runtime.filePreviewOpener().open(.local(location), line: line, context: context)
       },
       refresh: { target in
         guard let model = runtimeStore.model(for: PaneContentID(target.paneID)) else {
@@ -103,19 +103,66 @@ extension CommandRoutingLaunchBootstrap {
   static func makeRemoteFilePreviewCreationHandler(
     _ inputs: RuntimeLaunchFileActionInputs
   ) -> @MainActor @Sendable (RemoteFileLocation, Int?, ActionContextSnapshot) -> FilePreviewActionResult {
+    let (builderInputs, prepare) = remoteFilePreviewPreparation(inputs)
+    return { location, line, context in
+      switch prepare(location, context) {
+      case .unavailable(let unavailable): return .unavailable(unavailable)
+      case .ready(let ready):
+        return makeFilePreviewCreationHandler(builderInputs)(.remote(ready), line, context)
+      }
+    }
+  }
+
+  /// Returns once the preview is open, for the caller that must run after it holds the keyboard.
+  static func makeRemoteFilePreviewAsyncHandler(
+    _ inputs: RuntimeLaunchFileActionInputs
+  ) -> @MainActor @Sendable (RemoteFileLocation, Int?, ActionContextSnapshot) async
+    -> FilePreviewActionResult
+  {
+    let (builderInputs, prepare) = remoteFilePreviewPreparation(inputs)
+    return { location, line, context in
+      switch prepare(location, context) {
+      case .unavailable(let unavailable): return .unavailable(unavailable)
+      case .ready(let ready):
+        guard let runtime = builderInputs.runtimeReference.runtime else {
+          return .unavailable(unavailableRuntime)
+        }
+        return await runtime.filePreviewOpener().open(
+          .remote(ready), line: line, context: context, from: ToolOpenRuntime.sourcePaneID)
+      }
+    }
+  }
+
+  private enum RemotePreviewPreparation {
+    case ready(RemoteFileLocation)
+    case unavailable(ActionUnavailable)
+  }
+
+  /// What both ways of opening a remote preview check and capture before they ask the server.
+  private static func remoteFilePreviewPreparation(
+    _ inputs: RuntimeLaunchFileActionInputs
+  ) -> (
+    FilePreviewBuilderInputs,
+    @MainActor (RemoteFileLocation, ActionContextSnapshot) -> RemotePreviewPreparation
+  ) {
     let builderInputs = FilePreviewBuilderInputs(
       localFilePreviewChooser: inputs.inputs.files.localPreviewChooser,
       defaultTerminalCWD: inputs.inputs.terminal.defaultCWD,
       runtimeReference: inputs.foundation.runtimeReference,
       resolvedWorkspaceStore: inputs.foundation.workspaceStore,
-      runtimeTraceRecorder: inputs.foundation.traceRecorder,
-      surfaceRegistry: inputs.foundation.surfaceRegistry,
-      runtimeStore: inputs.filesRuntime.previewTree.previewStore,
-      workspaceTabStoreForContext: inputs.earlyHandlers.workspaceTabStore)
+      runtimeStore: inputs.filesRuntime.previewTree.previewStore)
     builderInputs.runtimeStore.openCapturedComment = { location, context in
       makeFilePreviewCreationHandler(builderInputs)(location, nil, context)
     }
-    return { location, line, context in
+    builderInputs.runtimeStore.openCapturedCommentAsync = { location, context in
+      guard let runtime = builderInputs.runtimeReference.runtime else {
+        return .unavailable(unavailableRuntime)
+      }
+      return await runtime.filePreviewOpener().open(
+        location, line: nil, context: context, from: ToolOpenRuntime.sourcePaneID)
+    }
+    let prepare: @MainActor (RemoteFileLocation, ActionContextSnapshot) -> RemotePreviewPreparation = {
+      location, _ in
       let profiles = inputs.inputs.ssh.profileSnapshot()
       let location = SSHProfilePaneNames.resolve(
         location,
@@ -132,17 +179,10 @@ extension CommandRoutingLaunchBootstrap {
             reason: "Remote preview is unavailable.",
             diagnosticCode: "remote_preview_unavailable"))
       }
-      let target: TerminalContextTarget?
-      if ToolOpenRuntime.sourcePaneID == location.sourcePaneContentID,
-        let resource = runtime.terminalRuntimeRegistry.managedSSHResource(for: location.sourcePaneContentID)
-      {
-        target = runtime.terminalRuntimeRegistry.managedSSHPreviewContext(
-          location, resource: resource, workspaceID: owner.workspaceID, tabID: sourceTabID)?.contextTarget
-      } else {
-        target = runtime.refreshedTerminalLikeContext(
+      guard
+        let target = runtime.refreshedTerminalLikeContext(
           paneID: location.sourcePaneContentID, tabID: sourceTabID)?.resolvedTerminalContext?.contextTarget
-      }
-      guard let target else {
+      else {
         return .unavailable(
           ActionUnavailable(
             reason: "Remote preview context changed. Retry from Files.",
@@ -166,8 +206,9 @@ extension CommandRoutingLaunchBootstrap {
             reason: "Remote preview context changed. Retry from Files.",
             diagnosticCode: "remote_preview_stale_context"))
       }
-      return makeFilePreviewCreationHandler(builderInputs)(.remote(location), line, context)
+      return .ready(location)
     }
+    return (builderInputs, prepare)
   }
 
   private static func makeFilePreviewChooserHandler(
@@ -222,6 +263,15 @@ extension CommandRoutingLaunchBootstrap {
     }
   }
 
+  private static let directoryUnavailable = FilePreviewActionResult.unavailable(
+    ActionUnavailable(
+      reason: "Directories cannot be opened as file previews.",
+      diagnosticCode: "file_preview_directory_unsupported"))
+
+  private static let unavailableRuntime = ActionUnavailable(
+    reason: "File preview runtime is not available.",
+    diagnosticCode: "missing_file_preview_runtime")
+
   private static func makeFilePreviewCreationHandler(
     _ inputs: FilePreviewBuilderInputs
   )
@@ -232,112 +282,14 @@ extension CommandRoutingLaunchBootstrap {
     ) -> FilePreviewActionResult
   {
     let runtimeReference = inputs.runtimeReference
-    let resolvedWorkspaceStore = inputs.resolvedWorkspaceStore
-    let runtimeTraceRecorder = inputs.runtimeTraceRecorder
-    let surfaceRegistry = inputs.surfaceRegistry
-    let runtimeStore = inputs.runtimeStore
-    let workspaceTabStoreForContext = inputs.workspaceTabStoreForContext
     return { location, line, context in
       guard location.local == nil || !localFilePreviewPathIsDirectory(location.path) else {
-        return .unavailable(
-          ActionUnavailable(
-            reason: "Directories cannot be opened as file previews.",
-            diagnosticCode: "file_preview_directory_unsupported"
-          ))
+        return directoryUnavailable
       }
-      let store =
-        workspaceTabStoreForContext(context) ?? resolvedWorkspaceStore().selectedTabStore
-      let targetTabID = context.workspaceTab?.id ?? store.selectedTabID
-      let actionContext = context
-      let previewContext = FilePreviewPaneContext(location: location)
-      let result: WorkspaceTabLocalFilePreviewCreateResult
-      if let surface = surfaceRegistry.surface(for: targetTabID) {
-        if let existing = store.tabs.first(where: { $0.id == targetTabID })?.paneContents.first(
-          where: {
-            $0.kind == .filePreview
-              && $0.filePreviewContext?.location.matchesSameFile(location) == true
-          })
-        {
-          result = .focusedExisting(existing.id)
-        } else if let paneContent = store.reserveLocalFilePreviewPaneContent(
-          context: previewContext,
-          in: targetTabID
-        ) {
-          switch surface.performAppendPaneContent(
-            paneContent, inSplitContaining: ToolOpenRuntime.sourcePaneID)
-          {
-          case .succeeded:
-            result = .created(paneContent.id)
-          case .unavailable(let reason), .rejected(let reason):
-            result = .layoutRejected(reason)
-          }
-        } else {
-          result = .tabNotFound(targetTabID)
-        }
-      } else {
-        result = store.createOrFocusLocalFilePreviewPane(
-          context: previewContext,
-          in: targetTabID,
-          inSplitContaining: ToolOpenRuntime.sourcePaneID
-        )
-      }
-      switch result {
-      case .created(let paneID), .focusedExisting(let paneID):
-        if let line { runtimeStore.requestReveal(line: line, in: paneID) }
-        _ = runtimeReference.runtime?.focusPaneKeyboardOwner(
-          paneID,
-          tabID: targetTabID,
-          context: actionContext,
-          reason: .paneFocusAction,
-          scheduleFileWatchReconcile: false
-        )
-      case .invalidContext, .tabNotFound, .layoutRejected:
-        break
-      }
-      return handleFilePreviewCreateResult(
-        result,
-        runtimeStore: runtimeStore,
-        workspaceStore: resolvedWorkspaceStore(),
-        runtimeTraceRecorder: runtimeTraceRecorder
-      )
-    }
-  }
-  static func handleFilePreviewCreateResult(
-    _ result: WorkspaceTabLocalFilePreviewCreateResult,
-    runtimeStore: FilePreviewRuntimeStore,
-    workspaceStore: WorkspaceStore,
-    runtimeTraceRecorder: RuntimeTraceRecorder
-  ) -> FilePreviewActionResult {
-    switch result {
-    case .created(let paneID):
-      recordPaneEvent(
-        "file.preview.open", paneID: paneID, runtimeTraceRecorder: runtimeTraceRecorder)
-      scheduleReconcile(runtimeStore: runtimeStore, workspaceStore: workspaceStore)
-      return .succeeded
-    case .focusedExisting(let paneID):
-      recordPaneEvent(
-        "file.preview.focus_existing", paneID: paneID,
-        runtimeTraceRecorder: runtimeTraceRecorder)
-      scheduleReconcile(runtimeStore: runtimeStore, workspaceStore: workspaceStore)
-      return .succeeded
-    case .tabNotFound:
-      return .unavailable(
-        ActionUnavailable(
-          reason: "Workspace tab is no longer available.",
-          diagnosticCode: "missing_workspace_tab"
-        ))
-    case .invalidContext:
-      return .unavailable(
-        ActionUnavailable(
-          reason: "File preview context is invalid.",
-          diagnosticCode: "invalid_file_preview_context"
-        ))
-    case .layoutRejected(let reason):
-      return .unavailable(
-        ActionUnavailable(
-          reason: "File preview pane layout was rejected.",
-          diagnosticCode: reason
-        ))
+      guard let runtime = runtimeReference.runtime else { return .unavailable(unavailableRuntime) }
+      // An app-local Neovim open names the pane it came from; the preview opens next to it.
+      return runtime.filePreviewOpener().start(
+        location, line: line, context: context, from: ToolOpenRuntime.sourcePaneID)
     }
   }
 
@@ -365,26 +317,5 @@ extension CommandRoutingLaunchBootstrap {
       runtimeTraceRecorder: runtime.runtimeTraceRecorder
     )
     span.finish(status: result.traceStatus, attributes: result.traceAttributes)
-  }
-
-  private static func scheduleReconcile(
-    runtimeStore: FilePreviewRuntimeStore,
-    workspaceStore: WorkspaceStore
-  ) {
-    Task { @MainActor in
-      await runtimeStore.reconcile(workspaceStore: workspaceStore)
-    }
-  }
-
-  private static func recordPaneEvent(
-    _ name: String,
-    paneID: PaneContentID,
-    runtimeTraceRecorder: RuntimeTraceRecorder
-  ) {
-    runtimeTraceRecorder.startSpan(
-      name: name,
-      category: .paneLifecycle,
-      attributes: ["pane.id": .string(paneID.rawValue)]
-    ).finish(status: .succeeded)
   }
 }

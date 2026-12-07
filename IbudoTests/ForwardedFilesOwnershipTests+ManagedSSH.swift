@@ -10,7 +10,7 @@ import XCTest
 @testable import IbudoTerminalRuntime
 
 extension ForwardedFilesOwnershipTests {
-  func testVisibleSSHPreviewLoadsWithoutFocusAndDropsReadAfterClose() async throws {
+  func testVisibleSSHPreviewLoadsWithoutFocusAndDropsReadAfterRemoval() async throws {
     let root = "/repo"
     let (owner, ssh, _) = try nestedToolOwner(reportsCWD: true, otherSplit: true, previewRoot: root)
     await ssh.allowCapturedFileReads(root: root)
@@ -34,11 +34,10 @@ extension ForwardedFilesOwnershipTests {
     }
     let reading = await ssh.isFileSearchPaused
     XCTAssertTrue(reading)
-    _ = try XCTUnwrap(graph.selectedSurface())
-    let close = graph.dispatch(.init(id: "pane.close", payload: [
-      "workspace_tab_id": .string(tabID.rawValue), "pane_id": .string(paneID.rawValue),
-    ]))
-    guard case .succeeded = close else { return XCTFail("Could not close the preview: \(close)") }
+    // The server's batch removes the preview; the viewer reconciles its previews from the store.
+    guard case .closed = graph.workspaceStore.selectedTabStore.closePaneContent(paneID, in: tabID)
+    else { return XCTFail("Could not remove the preview") }
+    graph.files.reconcile()
     try await waitForFiles { model.isClosed }
     await ssh.resumeFileSearch()
     let published = await read.value
@@ -177,7 +176,7 @@ extension ForwardedFilesOwnershipTests {
       sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
       sshService: ServerSSHService(client: client),
       restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
-        from: snapshot.snapshot.storageRows, restoreOnStartup: .lastSession),
+        from: snapshot.snapshot.storageRows),
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
     defer { runtime.terminalRuntimeBootstrap.managedSSHRuntime?.cancelPreparations() }
     let store = runtime.workspaceTabStore
@@ -313,15 +312,15 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(usedOwner, .server(owner.identity.serverID))
   }
 
-  func testOwnerSSHClaimRestoresPreviewAndAcceptsViewerComment() async throws {
-    let (owner, ssh, resource) = try nestedToolOwner(
+  func testOwnerSSHPreviewRestoresAndAcceptsViewerComment() async throws {
+    let (owner, ssh, _) = try nestedToolOwner(
       reportsCWD: true, otherSplit: true, snippetTitle: "SSH fixture")
     let client = ServerServiceClient(transport: owner)
     let session = ServerSessionService(client: client, identity: owner.identity)
     let loaded = try await session.read().value
     await owner.session.setReplies((1...4).map { .mutation("owner-write-\($0)") })
     let plan = try SessionRestorePlanner(defaultTerminalCWD: "/srv/app").plan(
-      from: loaded.snapshot.storageRows, restoreOnStartup: .lastSession)
+      from: loaded.snapshot.storageRows)
     let writer = ServerSessionPersistence(
       service: session, revision: "remote", owner: .local(clientDatabase: nil))
     let ownerRuntime = try RuntimeLaunchBootstrap.runtime(
@@ -349,30 +348,40 @@ extension ForwardedFilesOwnershipTests {
     let root = "/nvim/project"
     let path = root + "/notes.txt"
     await ssh.allowCapturedFileReads(root: root)
-    await owner.publishToolOpen(
-      tabID: tabID.rawValue, paneID: "nested-pane", path: path, root: root,
-      ssh: (resource, OwnerPaneService.helperID))
-    let claim = Task {
-      await ownerRuntime.observeToolOpens(
-        in: .init(graphID: ownerRuntime.localGraphID, tabID: tabID), isShowing: { true })
+    let ownerContext = try XCTUnwrap(ownerRuntime.actionContext(tabID: tabID))
+    let source = try XCTUnwrap(
+      ownerRuntime.workspaceTabStore.selectedTab?.paneContents.first { $0.id == "nested-pane" })
+    let previewLocation = try RemoteFileLocation(
+      sourcePaneContentID: "nested-pane",
+      launchIdentity: try XCTUnwrap(source.sshTerminalContext?.launchIdentity), rootPath: root,
+      path: path)
+    _ = ownerRuntime.paneCreateServer
+    let result = ToolOpenRuntime.$sourcePaneID.withValue("nested-pane") {
+      ownerRuntime.openToolSSHPreview?(previewLocation, nil, ownerContext)
     }
-    defer { claim.cancel() }
-    let reply = try await openReply(from: owner)
-    XCTAssertEqual(reply, ["id": "request", "claimToken": "claim"])
-    let writes = await owner.session.submissions
-    let saved = try XCTUnwrap(writes.compactMap(\.snapshot).first {
-      $0.paneTabs.contains { $0.kind == "filePreview" }
-    })
+    XCTAssertEqual(result, .succeeded)
+    try await waitForPaneArrival {
+      ownerRuntime.workspaceTabStore.selectedTab?.paneContents.contains {
+        $0.filePreviewContext?.location.path == path
+      } == true
+    }
+    let projected = try SessionSnapshotProjection().snapshot(
+      from: ownerRuntime.workspaceStore, selectedWindowID: SessionRestoreFixture.windowID, now: Date())
+    XCTAssertTrue(projected.paneTabs.contains { $0.kind == "filePreview" })
+    // The real server keeps the connection keys it wrote on the SSH pane row.
+    let saved = ServerSessionSnapshot(
+      rows: try SessionRestoreFixture.settingConnection(
+        projected, paneID: "nested-pane",
+        resource: OwnerPaneService.persistedResource(owner: owner.identity), state: .init(state: .connected)))
     let ownerPreview = try XCTUnwrap(
       ownerRuntime.workspaceTabStore.selectedTab?.paneContents.first { $0.filePreviewContext?.location.path == path })
-    let ownerContext = try XCTUnwrap(ownerRuntime.actionContext(tabID: tabID))
     _ = ownerRuntime.focusPaneKeyboardOwner(
       "other-terminal", tabID: tabID, context: ownerContext, reason: .paneFocusAction)
     XCTAssertEqual(ownerRuntime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, "other-terminal")
     await ownerRuntime.reconcileFilePreviewRuntimes()
     _ = await ownerRuntime.filePreviewRuntimeStore.refresh(paneID: ownerPreview.id)
     guard case .text(let content) = ownerRuntime.filePreviewRuntimeStore.model(for: ownerPreview.id)?.content else {
-      return XCTFail("The owner could not read its claimed preview")
+      return XCTFail("The owner could not read its preview")
     }
     XCTAssertEqual(content.text, "owner preview")
     try await writer.finishSaving()
@@ -502,10 +511,8 @@ extension ForwardedFilesOwnershipTests {
       graph.terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: pane.id)?.generation)
     XCTAssertEqual(graph.composerProjection(for: tab)?.unavailableSourceCommentIDs, [])
     XCTAssertEqual(graph.openComposerSourceComment(comment.id, tabID: tab), .updated)
-    let preview = try XCTUnwrap(
-      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first {
-        $0.filePreviewContext?.location == .remote(location)
-      })
+    let preview = try await openedPreview(
+      in: graph.workspaceStore.selectedTabStore, location: location)
     try await waitForFiles {
       guard case .text(let content) = graph.files.previews.model(for: preview.id)?.content else {
         return false
@@ -558,10 +565,8 @@ extension ForwardedFilesOwnershipTests {
     }
     await ssh.allowCapturedFileReads(root: root)
     XCTAssertEqual(graph.openComposerSourceComment(comment.id, tabID: tab), .updated)
-    let markdown = try XCTUnwrap(
-      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first {
-        $0.filePreviewContext?.location == .remote(location)
-      })
+    let markdown = try await openedPreview(
+      in: graph.workspaceStore.selectedTabStore, location: location)
     try await waitForFiles {
       graph.files.previews.model(for: markdown.id)?.hasLoadedContent == true
     }
@@ -642,10 +647,7 @@ extension ForwardedFilesOwnershipTests {
         .init(id: "git.open_diff_pane", payload: ["path": .string("a.txt")]),
         context: graph.actionContext()),
       .succeeded(.init(actionID: "git.open_diff_pane")))
-    let changes = try XCTUnwrap(
-      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first {
-        $0.kind == .diff
-      })
+    let changes = try await awaitDiffPane(in: graph.workspaceStore.selectedTabStore)
     _ = git.renderDiff(
       .init(
         workspaceTabID: tab, paneContentID: changes.id, displayIndex: 0, title: "Changes",
@@ -663,8 +665,7 @@ extension ForwardedFilesOwnershipTests {
     let changesIdentity = try XCTUnwrap(git.diff.diffNativeActionIdentity(for: changes.id))
     let native = try XCTUnwrap(git.diff.nativeDiffSupport(identity: changesIdentity))
     XCTAssertNil(native.provider.performFileAction(native.context, "a.txt", .openPreview))
-    let preview = try XCTUnwrap(
-      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview })
+    let preview = try await openedPreview(in: graph.workspaceStore.selectedTabStore)
     XCTAssertEqual(preview.filePreviewContext?.location.remote?.path, "/repo/a.txt")
     try await waitForFiles {
       guard case .text(let content) = graph.files.previews.model(for: preview.id)?.content else { return false }
@@ -737,8 +738,7 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertNil(git.store.executionRuntime?.commentBundle(for: comment))
     XCTAssertTrue(graph.composerCommentSourceIsAvailable(comment, tabID: tabID))
     XCTAssertEqual(graph.openComposerSourceComment(comment.id, tabID: tabID), .updated)
-    let changes = try XCTUnwrap(
-      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .diff })
+    let changes = try await awaitDiffPane(in: graph.workspaceStore.selectedTabStore)
     _ = git.renderDiff(.init(
       workspaceTabID: tabID, paneContentID: changes.id, displayIndex: 0, title: "Changes",
       kind: .diff, paneContent: changes, isKeyboardFocused: true))
@@ -765,7 +765,7 @@ extension ForwardedFilesOwnershipTests {
       sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
       sshService: ServerSSHService(client: client),
       restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
-        from: snapshot.snapshot.storageRows, restoreOnStartup: .lastSession),
+        from: snapshot.snapshot.storageRows),
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
     addTeardownBlock { @MainActor in
       runtime.terminalRuntimeBootstrap.managedSSHRuntime?.cancelPreparations()
@@ -801,6 +801,7 @@ extension ForwardedFilesOwnershipTests {
     let session = try XCTUnwrap(sidebar.commentSession(repo, file, 3))
     let added = await session.mutate(.add(anchor, "Captured local SSH diff"))
     XCTAssertEqual(added, .updated)
+    runtime.serveDiffOpens()
     let store = runtime.workspaceTabStore
     let comment = try XCTUnwrap(store.selectedTab?.composerState.composerDraft.sourceComments.first)
     await ssh.reportFileSearchCWD("/srv/next")
@@ -813,7 +814,7 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertTrue(runtime.composerCommentSourceIsAvailable(comment, tabID: tab))
     XCTAssertEqual(openWorkspaceTabComposerSourceComment(
       tabID: tab, commentID: comment.id, runtime: runtime, projection: nil), .updated)
-    let changes = try XCTUnwrap(store.selectedTab?.paneContents.first { $0.kind == .diff })
+    let changes = try await awaitDiffPane(in: store)
     _ = runtime.diffRuntimeCoordinator.paneContentRenderer { _ in true }(.init(
       workspaceTabID: tab, paneContentID: changes.id, displayIndex: 0, title: "Changes",
       kind: .diff, paneContent: changes, isKeyboardFocused: true))

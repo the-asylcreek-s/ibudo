@@ -27,6 +27,9 @@ func TestServerInfoAdvertisesOnlyRoutedMethods(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	for _, method := range info.Methods {
+		if method == "relay.open" || method == "session.subscribe" {
+			continue // served by a stream op, not the host service
+		}
 		reply := h.execute(ctx, hostRequest{Version: 1, ID: "probe", Identity: &h.identity, Method: method, Payload: json.RawMessage(`[]`)})
 		if reply.Error != nil && reply.Error.Code == "unsupported_method" && hostExchangeRoute(method) == "" {
 			t.Errorf("%s is advertised but not routed", method)
@@ -36,7 +39,7 @@ func TestServerInfoAdvertisesOnlyRoutedMethods(t *testing.T) {
 
 func TestExchangeOnlyMethodNamesItsRoute(t *testing.T) {
 	h := freshHost(t)
-	for method, route := range map[string]string{"ssh.connect": "ssh.exchange.begin", "ssh.close": "ssh.exchange.begin"} {
+	for method, route := range map[string]string{"ssh.disconnect": "ssh.exchange.begin", "ssh.close": "ssh.exchange.begin"} {
 		reply := h.execute(context.Background(), hostRequest{Version: 1, ID: "probe", Identity: &h.identity, Method: method, Payload: json.RawMessage(`{}`)})
 		if reply.Error == nil || reply.Error.Code != "unsupported_method" || !strings.Contains(reply.Error.Message, route) {
 			t.Fatal(method, reply.Error)
@@ -63,11 +66,11 @@ func TestExchangeInvalidRequestsNameTheProblem(t *testing.T) {
 		want    string
 	}{
 		{"ssh.exchange.begin", map[string]any{"method": "connect", "size": 2, "digest": goodDigest}, `method "connect" is not allowed`},
-		{"ssh.exchange.begin", map[string]any{"method": "ssh.connect", "size": 2, "digest": secret}, `field "digest" must be`},
-		{"ssh.exchange.begin", map[string]any{"method": "ssh.connect", "size": 1 << 30, "digest": goodDigest}, `field "size" exceeds`},
-		{"ssh.exchange.begin", map[string]any{"method": "ssh.connect", "digest": goodDigest}, `field "size" must be at least 2`},
-		{"ssh.exchange.begin", map[string]any{"method": "ssh.connect", "size": 2, "digest": goodDigest, "token": secret}, `field "token" is not allowed`},
-		{"ssh.exchange.status", map[string]any{"id": "x", "method": "ssh.connect"}, `field "method" is only allowed on begin`},
+		{"ssh.exchange.begin", map[string]any{"method": "ssh.close", "size": 2, "digest": secret}, `field "digest" must be`},
+		{"ssh.exchange.begin", map[string]any{"method": "ssh.close", "size": 1 << 30, "digest": goodDigest}, `field "size" exceeds`},
+		{"ssh.exchange.begin", map[string]any{"method": "ssh.close", "digest": goodDigest}, `field "size" must be at least 2`},
+		{"ssh.exchange.begin", map[string]any{"method": "ssh.close", "size": 2, "digest": goodDigest, "token": secret}, `field "token" is not allowed`},
+		{"ssh.exchange.status", map[string]any{"id": "x", "method": "ssh.close"}, `field "method" is only allowed on begin`},
 		{"snippets.exchange.begin", map[string]any{"method": "snippets.list", "size": 2, "digest": goodDigest}, `method "snippets.list" is not allowed`},
 		{"snippets.exchange.begin", map[string]any{"size": 2, "digest": goodDigest}, `field "method" is required`},
 		{"snippets.exchange.begin", map[string]any{"method": "list", "size": "2"}, `field "size" has the wrong type`},
@@ -166,13 +169,6 @@ func TestInvalidRequestMessagesNameFieldsWithoutValues(t *testing.T) {
 		if !strings.Contains(reply.Error.Message, tc.want) || strings.Contains(reply.Error.Message, secret) {
 			t.Errorf("%s %s: %q", tc.method, tc.payload, reply.Error.Message)
 		}
-	}
-}
-
-func TestSSHConnectRequestNamesMissingRevision(t *testing.T) {
-	_, err := decodeSSHConnectRequest(json.RawMessage(`{"paneID":"pane","profileID":"11111111-2222-3333-4444-555555555555"}`), false)
-	if requestErrorDetail(err) != `field "expectedRevision" is required` {
-		t.Fatal(err)
 	}
 }
 

@@ -200,8 +200,7 @@ extension RuntimeLaunchBootstrapTests {
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
-      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
-      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer()
     )
     _ = try XCTUnwrap(projection.selectedBonsplitSurface())
     var context = runtime.currentActionContext(focusedWindowID: "window-1")
@@ -231,8 +230,7 @@ extension RuntimeLaunchBootstrapTests {
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
-      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
-      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer()
     )
     _ = try XCTUnwrap(projection.selectedBonsplitSurface())
     var context = runtime.currentActionContext(focusedWindowID: "window-1")
@@ -314,6 +312,7 @@ extension RuntimeLaunchBootstrapTests {
       runtimeTraceRecorder: Self.testTraceRecorder(),
       copyToPasteboard: { _ in }
     )
+    _ = runtime.paneCreateServer
     let context = runtime.currentActionContext()
     let workspaceID = try XCTUnwrap(context.workspace?.id)
     let workspaceTabID = try XCTUnwrap(context.workspaceTab?.id)
@@ -355,17 +354,14 @@ extension RuntimeLaunchBootstrapTests {
 
     runtime.commandPaletteController.runSelected()
 
+    let previewPane = try await openedPreview(in: runtime.workspaceTabStore)
+    try await waitForPaneArrival {
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID == previewPane.id
+    }
     await runtime.waitForPendingCommandUsageWrites()
     XCTAssertEqual(try runtime.commandUsageStore.usageEntry(actionID: row.usageID)?.useCount, 1)
 
-    let previewPane = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview }
-    )
     XCTAssertEqual(previewPane.filePreviewContext?.location.path, fileURL.path)
-    XCTAssertEqual(
-      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID,
-      previewPane.id
-    )
     XCTAssertNil(runtime.currentActionContext().keyboardOwnerPane)
     XCTAssertNil(try runtime.commandUsageStore.usageEntry(actionID: "file_preview.open"))
 
@@ -400,13 +396,12 @@ extension RuntimeLaunchBootstrapTests {
     )
     runtime.commandPaletteController.close()
 
-    let projection = WorkspaceTabActionContextProjection(
-      workspaceTabStore: runtime.workspaceTabStore,
-      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry)
-    _ = try XCTUnwrap(projection.selectedBonsplitSurface())
-    let closed = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "pane.close"), context: runtime.currentActionContext())
-    XCTAssertEqual(closed, .succeeded(ActionDispatchReceipt(actionID: "pane.close")))
+    // The server's batch removes the focused pane.
+    let closing = runtime.currentActionContext()
+    let closingTabID = try XCTUnwrap(closing.workspaceTab?.id)
+    let closingPaneID = try XCTUnwrap(closing.selectedPane?.id)
+    guard case .closed = runtime.workspaceTabStore.closePaneContent(closingPaneID, in: closingTabID)
+    else { return XCTFail("Could not remove the pane") }
     runtime.commandPaletteController.open(context: runtime.currentActionContext(), scope: PaletteScopes.scope(id: "files"))
     runtime.commandPaletteController.updateQuery("NeedleFile")
     _ = await settleCommandPaletteFileSearchSnapshot(runtime: runtime, tabID: workspaceTabID)

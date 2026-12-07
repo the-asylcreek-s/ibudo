@@ -12,7 +12,7 @@ extension SessionRestorePlannerTests {
       panePositions: [7, 9],
       reportedCWD: "/repo/app"
     )
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
     XCTAssertEqual(plan.mode, .restored)
     let workspace = try restoredWorkspace(plan)
     XCTAssertEqual(plan.selectedWorkspaceID, WorkspaceStore.defaultWorkspaceID)
@@ -38,7 +38,7 @@ extension SessionRestorePlannerTests {
       ]
     )
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     XCTAssertEqual(plan.mode, .restored)
     XCTAssertEqual(plan.selectedWorkspaceID, WorkspaceStore.defaultWorkspaceID)
@@ -60,7 +60,7 @@ extension SessionRestorePlannerTests {
       ]
     )
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     XCTAssertEqual(plan.workspaces.map(\.id), [WorkspaceStore.defaultWorkspaceID])
     XCTAssertTrue(plan.warnings.contains { $0.code == "legacy_workspace_recovered" })
@@ -83,7 +83,7 @@ extension SessionRestorePlannerTests {
       ]
     )
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     XCTAssertEqual(plan.workspaces.map(\.id), [WorkspaceStore.defaultWorkspaceID])
     XCTAssertNotEqual(plan.workspaces[0].tabs.map(\.id.rawValue), ["project-tab"])
@@ -119,7 +119,7 @@ extension SessionRestorePlannerTests {
       )
     ]
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     XCTAssertEqual(plan.mode, .restored)
     XCTAssertEqual(plan.workspaces.map(\.id), [WorkspaceStore.defaultWorkspaceID])
@@ -165,7 +165,7 @@ extension SessionRestorePlannerTests {
       )
     ]
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     XCTAssertEqual(plan.selectedWorkspaceID, projectID)
     XCTAssertNil(plan.window)
@@ -200,7 +200,7 @@ extension SessionRestorePlannerTests {
       updatedAt: SessionRestoreFixture.now
     )
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     XCTAssertEqual(plan.mode, .restored)
     XCTAssertEqual(plan.selectedWorkspaceID, WorkspaceStore.defaultWorkspaceID)
@@ -244,7 +244,7 @@ extension SessionRestorePlannerTests {
       ]
     )
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     XCTAssertEqual(plan.selectedWorkspaceID, projectID)
     XCTAssertEqual(plan.workspaces.map(\.id), [baseID, projectID])
@@ -290,7 +290,7 @@ extension SessionRestorePlannerTests {
           tabID: "project-tab-b", paneIDs: ["pane-pb"], slotIDs: ["slot-pb"]),
       ]
     )
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     let store = WorkspaceStore(
       restoredWorkspaces: plan.workspaces.map { restoredWorkspaceRecord(from: $0) },
@@ -349,7 +349,7 @@ extension SessionRestorePlannerTests {
       focusedPaneID: "pane-duplicate"
     )
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     XCTAssertEqual(plan.workspaces.map(\.id), [baseID])
     XCTAssertEqual(plan.workspaces[0].name, "base")
@@ -394,7 +394,7 @@ extension SessionRestorePlannerTests {
       focusedPaneID: "pane-default"
     )
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     XCTAssertEqual(plan.workspaces.map(\.id), [baseID])
     XCTAssertEqual(plan.workspaces[0].name, "base")
@@ -428,7 +428,7 @@ extension SessionRestorePlannerTests {
       at: 0
     )
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     XCTAssertEqual(plan.workspaces.map(\.id), [WorkspaceStore.defaultWorkspaceID, projectID])
     XCTAssertEqual(plan.workspaces.map(\.displayIndex), [1, 2])
@@ -458,7 +458,7 @@ extension SessionRestorePlannerTests {
       panes: []
     )
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     XCTAssertEqual(plan.mode, .restored)
     XCTAssertEqual(plan.workspaces.map(\.id), [WorkspaceStore.defaultWorkspaceID, projectID])
@@ -513,7 +513,7 @@ extension SessionRestorePlannerTests {
       focusedPaneID: "pane-missing"
     )
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     XCTAssertEqual(plan.workspaces.map(\.id), [WorkspaceStore.defaultWorkspaceID])
     XCTAssertEqual(plan.workspaces[0].tabs.map(\.id.rawValue), ["base-tab"])
@@ -568,7 +568,7 @@ extension SessionRestorePlannerTests {
       focusedPaneID: "pane-c"
     )
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     XCTAssertEqual(plan.workspaces[0].tabs.map(\.id.rawValue), ["tab-a"])
     XCTAssertTrue(plan.warnings.contains { $0.code == "tab_id_mismatch" })
@@ -620,7 +620,7 @@ extension SessionRestorePlannerTests {
       updatedAt: SessionRestoreFixture.now
     )
 
-    let plan = try planner.plan(from: mismatchedRows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: mismatchedRows)
 
     XCTAssertEqual(plan.selectedWorkspaceID, projectID)
     XCTAssertTrue(plan.warnings.contains { $0.code == "window_selected_workspace_mismatch" })
@@ -629,7 +629,7 @@ extension SessionRestorePlannerTests {
   func testPlannerDropsInvalidPaneAndRecoversLayout() throws {
     let planner = SessionRestorePlanner(defaultTerminalCWD: "/Users/example")
     let rows = try SessionRestoreFixture.rowsWithMissingPaneRecord()
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
     XCTAssertEqual(plan.mode, .restored)
     let workspace = try restoredWorkspace(plan)
     XCTAssertEqual(workspace.tabs.count, 1)
@@ -640,16 +640,6 @@ extension SessionRestorePlannerTests {
         contentIDs: Set(workspace.tabs[0].paneContents.map(\.id))),
       .valid
     )
-  }
-
-  func testPlannerReturnsDefaultWhenRestoreDisabledWithoutDeletingRows() throws {
-    let planner = SessionRestorePlanner(defaultTerminalCWD: "/Users/example")
-    let rows = try SessionRestoreFixture.validTwoTabRows()
-    let plan = try planner.plan(from: rows, restoreOnStartup: .empty)
-    XCTAssertEqual(plan.mode, .disabled)
-    XCTAssertFalse(plan.containsRestorableStructure)
-    XCTAssertNil(plan.selectedWorkspaceID)
-    XCTAssertTrue(plan.workspaces.isEmpty)
   }
 
   func testPlannerRejectsUnsupportedPayloadVersionsAndInvalidJSONWithWarnings() throws {
@@ -673,7 +663,7 @@ extension SessionRestorePlannerTests {
       updatedAt: SessionRestoreFixture.now
     )
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     let workspace = try restoredWorkspace(plan)
     XCTAssertEqual(workspace.tabs.map(\.id.rawValue), ["tab-b"])
@@ -709,7 +699,7 @@ extension SessionRestorePlannerTests {
       layoutVersion: 1
     )
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     let workspace = try restoredWorkspace(plan)
     XCTAssertEqual(workspace.tabs.map(\.id.rawValue), ["tab-b"])
@@ -753,7 +743,7 @@ extension SessionRestorePlannerTests {
       updatedAt: SessionRestoreFixture.now
     )
 
-    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try planner.plan(from: rows)
 
     XCTAssertEqual(
       try restoredWorkspace(plan).tabs.flatMap { $0.paneContents.map(\.id.rawValue) },

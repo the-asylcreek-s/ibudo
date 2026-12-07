@@ -7,10 +7,12 @@ import IbudoStorage
 import XCTest
 
 @testable import IbudoAppShell
+@testable import IbudoServices
 
 extension RuntimeLaunchBootstrapTests {
   func testPaneSplitRightDispatchEmitsOperationSpan() throws {
     let (runtime, _, lines) = try Self.runtimeWithSplitSurfaceWithLines()
+    _ = runtime.paneCreateServer
     let context = runtime.currentActionContext(focusedWindowID: "window-1")
 
     let result = runtime.actionDispatcher.dispatch(
@@ -35,8 +37,51 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(attributes["pane_content.id"] as? String, "pane-1")
   }
 
+  /// Keyboard, palette and local control take the async path.
+  func testPaneSplitRightAsyncDispatchEmitsOperationSpan() async throws {
+    let (runtime, _, lines) = try Self.runtimeWithSplitSurfaceWithLines()
+    _ = runtime.paneCreateServer
+
+    let result = try await runtime.actionDispatcher.dispatchAsync(
+      ActionRequest(
+        id: "pane.split_right",
+        payload: ["workspace_tab_id": .string("tab-1"), "pane_id": .string("pane-1")]),
+      context: runtime.currentActionContext(focusedWindowID: "window-1"))
+
+    guard case .succeeded = result else { return XCTFail("Expected success, got \(result)") }
+    let record = try Self.parseTraceObject(from: lines.lines, named: "pane.operation.split_right")
+    let attributes = try XCTUnwrap(record["attributes"] as? [String: Any])
+    XCTAssertEqual(record["status"] as? String, "succeeded")
+    XCTAssertEqual(attributes["pane.id"] as? String, "pane-1")
+    XCTAssertEqual(attributes["pane.direction"] as? String, "right")
+  }
+
+  func testPaneMoveRightAsyncDispatchEmitsOperationSpan() async throws {
+    let (runtime, _, lines) = try Self.runtimeWithSplitSurfaceWithLines()
+    let commands = ServerSessionCommands()
+    let channel = HeldCommandChannel.attach(to: commands)
+    runtime.sessionCommandsForTesting = commands
+
+    let result = try await runtime.actionDispatcher.dispatchAsync(
+      ActionRequest(
+        id: "pane.move_right",
+        payload: ["workspace_tab_id": .string("tab-1"), "pane_id": .string("pane-1")]),
+      context: runtime.currentActionContext(focusedWindowID: "window-1"))
+
+    guard case .succeeded = result else { return XCTFail("Expected success, got \(result)") }
+    XCTAssertEqual(channel.sent.map(\.operation), ["pane.move_to_slot"])
+    let record = try Self.parseTraceObject(from: lines.lines, named: "pane.operation.move")
+    let attributes = try XCTUnwrap(record["attributes"] as? [String: Any])
+    XCTAssertEqual(record["status"] as? String, "succeeded")
+    XCTAssertEqual(attributes["action.id"] as? String, "pane.move_right")
+    XCTAssertEqual(attributes["workspace_tab.id"] as? String, "tab-1")
+    XCTAssertEqual(attributes["pane.id"] as? String, "pane-1")
+    XCTAssertEqual(attributes["pane.direction"] as? String, "right")
+  }
+
   func testPaneOperationTraceUsesTargetPaneKindWhenTargetDiffersFromFocus() throws {
     let (runtime, _, lines) = try Self.runtimeWithSplitSurfaceWithLines()
+    _ = recordPaneTitleCommands(on: runtime)
     let browserPane = PaneContentRecord(
       id: "pane-2",
       displayIndex: 2,
@@ -102,6 +147,7 @@ extension RuntimeLaunchBootstrapTests {
 
   func testPaneRenameDispatchEmitsOperationSpan() throws {
     let (runtime, _, lines) = try Self.runtimeWithSplitSurfaceWithLines()
+    _ = recordPaneTitleCommands(on: runtime)
 
     let result = runtime.actionDispatcher.dispatch(
       ActionRequest(
@@ -163,15 +209,19 @@ extension RuntimeLaunchBootstrapTests {
       copyToPasteboard: { _ in },
       workspaceTabIDGenerator: .deterministic(prefix: "tab")
     )
-    let placeholder = runtime.workspaceTabStore.reservePlaceholderPaneIdentity()
+    guard case .created(let secondPaneID) = runtime.workspaceTabStore.createLocalTerminalPane()
+    else {
+      return XCTFail("Expected second pane")
+    }
     _ = runtime.workspaceTabStore.applyBonsplitLayoutSnapshot(
-      Self.twoPaneSnapshot(secondPaneID: placeholder.paneContent.id),
-      appendingPaneContent: placeholder.paneContent
+      Self.twoPaneSnapshot(secondPaneID: secondPaneID)
     )
+    let beforeCount = lines.lines.count
 
     _ = runtime.workspaceTabStore.focusPaneContent("pane-2", in: "tab-1")
 
-    let focus = try Self.parseTraceObject(from: lines.lines, named: "pane.lifecycle.focus")
+    let focus = try Self.parseTraceObject(
+      from: Array(lines.lines.dropFirst(beforeCount)), named: "pane.lifecycle.focus")
     let attributes = try XCTUnwrap(focus["attributes"] as? [String: Any])
     XCTAssertEqual(focus["status"] as? String, "succeeded")
     XCTAssertEqual(attributes["pane.id"] as? String, "pane-2")
@@ -221,10 +271,12 @@ extension RuntimeLaunchBootstrapTests {
       copyToPasteboard: { _ in },
       workspaceTabIDGenerator: .deterministic(prefix: "tab")
     )
-    let placeholder = runtime.workspaceTabStore.reservePlaceholderPaneIdentity()
+    guard case .created(let secondPaneID) = runtime.workspaceTabStore.createLocalTerminalPane()
+    else {
+      return XCTFail("Expected second pane")
+    }
     _ = runtime.workspaceTabStore.applyBonsplitLayoutSnapshot(
-      Self.twoPaneSnapshot(secondPaneID: placeholder.paneContent.id),
-      appendingPaneContent: placeholder.paneContent
+      Self.twoPaneSnapshot(secondPaneID: secondPaneID)
     )
 
     _ = runtime.workspaceTabStore.closePaneContent("pane-2", in: "tab-1")
@@ -252,20 +304,12 @@ extension RuntimeLaunchBootstrapTests {
       workspaceIDGenerator: .deterministic(prefix: "workspace")
     )
 
-    XCTAssertEqual(runtime.createWorkspace(name: "Feature"), .created("workspace-1"))
+    XCTAssertEqual(runtime.workspaceStore.createWorkspace(name: "Feature"), .created("workspace-1"))
     XCTAssertEqual(runtime.selectWorkspace(WorkspaceStore.defaultWorkspaceID), .selected("base"))
     XCTAssertEqual(runtime.selectWorkspace("workspace-1"), .selected("workspace-1"))
     XCTAssertEqual(
       runtime.workspaceStore.renameWorkspace("workspace-1", name: "Renamed"),
       .renamed("workspace-1"))
-    XCTAssertEqual(
-      runtime.deleteWorkspace(WorkspaceStore.defaultWorkspaceID),
-      .protectedDefault("base")
-    )
-    XCTAssertEqual(
-      runtime.deleteWorkspace("workspace-1"),
-      .deleted("workspace-1", selectedWorkspaceID: "base")
-    )
 
     let create = try Self.parseTraceObject(from: lines.lines, named: "workspace.lifecycle.create")
     let createAttributes = try XCTUnwrap(create["attributes"] as? [String: Any])
@@ -288,33 +332,5 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(renameAttributes["workspace.name"] as? String, "Renamed")
     XCTAssertEqual(renameAttributes["workspace.index"] as? Double, 2)
     XCTAssertEqual(renameAttributes["workspace.selected_tab_id"] as? String, "tab-2")
-
-    let deleteRequest = try Self.parseTraceObject(
-      from: lines.lines,
-      named: "workspace.lifecycle.delete_requested"
-    )
-    let deleteRequestAttributes = try XCTUnwrap(deleteRequest["attributes"] as? [String: Any])
-    XCTAssertEqual(deleteRequestAttributes["workspace.id"] as? String, "workspace-1")
-    XCTAssertEqual(deleteRequestAttributes["workspace.name"] as? String, "Renamed")
-    XCTAssertEqual(deleteRequestAttributes["workspace.index"] as? Double, 2)
-    XCTAssertEqual(deleteRequestAttributes["workspace.selected_tab_id"] as? String, "tab-2")
-
-    let deleteBlocked = try Self.parseTraceObject(
-      from: lines.lines,
-      named: "workspace.lifecycle.delete_blocked"
-    )
-    let deleteBlockedAttributes = try XCTUnwrap(deleteBlocked["attributes"] as? [String: Any])
-    XCTAssertEqual(deleteBlocked["status"] as? String, "failed")
-    XCTAssertEqual(deleteBlockedAttributes["workspace.id"] as? String, "base")
-    XCTAssertEqual(deleteBlockedAttributes["workspace.name"] as? String, "base")
-    XCTAssertEqual(deleteBlockedAttributes["diagnostic.code"] as? String, "protected_default")
-
-    let delete = try Self.parseTraceObject(from: lines.lines, named: "workspace.lifecycle.delete")
-    let deleteAttributes = try XCTUnwrap(delete["attributes"] as? [String: Any])
-    XCTAssertEqual(delete["status"] as? String, "succeeded")
-    XCTAssertEqual(deleteAttributes["workspace.id"] as? String, "workspace-1")
-    XCTAssertEqual(deleteAttributes["workspace.name"] as? String, "Renamed")
-    XCTAssertEqual(deleteAttributes["workspace.index"] as? Double, 2)
-    XCTAssertEqual(deleteAttributes["workspace.selected_tab_id"] as? String, "tab-2")
   }
 }

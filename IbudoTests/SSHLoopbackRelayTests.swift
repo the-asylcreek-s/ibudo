@@ -1,0 +1,351 @@
+import Darwin
+import Foundation
+import IbudoBrowserRuntime
+import IbudoCommands
+import IbudoCore
+import IbudoDiagnostics
+import IbudoPaneRuntime
+import IbudoServices
+import IbudoStorage
+import IbudoTerminalRuntime
+import XCTest
+
+@testable import IbudoAppShell
+@testable import IbudoServices
+
+/// Covers SSH loopback relay target selection on both owner and viewer, `sshPaneID` propagation
+/// through browser pane creation/navigation/restore, and reverse-mapping the spare relay port back
+/// to the SSH host URL on `browser.set_url`.
+@MainActor
+final class SSHLoopbackRelayTests: XCTestCase {
+  private final class TargetRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _targets: [RelayTarget] = []
+
+    func record(_ target: RelayTarget) {
+      lock.withLock { _targets.append(target) }
+    }
+
+    var targets: [RelayTarget] { lock.withLock { _targets } }
+  }
+
+  private struct ProbeRefused: Error {}
+
+  private static func makeRecordingRelay(recorder: TargetRecorder) -> LoopbackRelay {
+    LoopbackRelay { target in
+      recorder.record(target)
+      throw ServerServiceError.remote(code: "relay_forward_failed", message: "")
+    }
+  }
+
+  private static func makeSSHLaunchIdentity() throws -> SSHPaneLaunchIdentity {
+    let now = Date()
+    let profile = try SSHProfile(
+      displayName: "Remote",
+      address: "remote.example",
+      authenticationMode: .agentOrDefault,
+      createdAt: now,
+      updatedAt: now)
+    return .profile(
+      profileID: profile.id,
+      profileRevision: try SSHProfileRevision(1),
+      snapshot: try SSHProfileLaunchSnapshot(profile: profile))
+  }
+
+  private static func makeRuntime(
+    browserWebViewFactory: any BrowserWebViewFactory = TestBrowserWebViewFactory()
+  ) throws -> IbudoRuntime {
+    let database = try StorageTestFixture.migratedDatabase()
+    return try RuntimeLaunchBootstrap.runtime(
+      localServer: LocalServerService(socketPath: "/nonexistent/ssh-relay-ibudo-test.sock"),
+      filesServices: .localFixture,
+      configuration: nil,
+      database: database,
+      terminalRuntimeAdapterFactory: { _, _, _ in RecordingSessionRestoreTerminalAdapter() },
+      browserWebViewFactory: browserWebViewFactory)
+  }
+
+  private static func addSSHPane(
+    to tabStore: WorkspaceTabStore, in tabID: WorkspaceTabID? = nil
+  ) throws -> PaneContentID {
+    guard
+      case .created(let paneID) = tabStore.createSSHTerminalPane(
+        launchIdentity: try makeSSHLaunchIdentity(), in: tabID)
+    else {
+      XCTFail("Could not create SSH terminal pane")
+      throw CancellationError()
+    }
+    return paneID
+  }
+
+  private static func connectAndDrain(_ port: UInt16) throws {
+    let fd = socket(AF_INET, SOCK_STREAM, 0)
+    guard fd >= 0 else { throw ProbeRefused() }
+    defer { Darwin.close(fd) }
+    var addr = sockaddr_in()
+    addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    addr.sin_family = sa_family_t(AF_INET)
+    addr.sin_port = port.bigEndian
+    addr.sin_addr = in_addr(s_addr: UInt32(INADDR_LOOPBACK).bigEndian)
+    let connected = withUnsafePointer(to: &addr) {
+      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+        Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+      }
+    }
+    XCTAssertEqual(connected, 0)
+    let req = "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"
+    _ = req.withCString { Darwin.write(fd, $0, req.utf8.count) }
+    var buf = [UInt8](repeating: 0, count: 1024)
+    _ = Darwin.read(fd, &buf, buf.count)
+  }
+
+  func testOwnerRewritesLoopbackLinkOnlyForSSHPanesAndPicksSSHTarget() async throws {
+    let runtime = try Self.makeRuntime()
+    let recorder = TargetRecorder()
+    let relay = Self.makeRecordingRelay(recorder: recorder)
+    defer { relay.close() }
+    runtime.loopbackRelay = relay
+
+    let tab = try XCTUnwrap(runtime.workspaceTabStore.selectedTab)
+    let localPane = try XCTUnwrap(tab.paneContents.first { $0.kind == .terminal }?.id)
+    let sshPane = try Self.addSSHPane(to: runtime.workspaceTabStore, in: tab.id)
+
+    // Plain local terminal loopback link stays untouched on the owner.
+    XCTAssertNil(runtime.relayedTerminalLink("http://localhost:3123/a", in: localPane))
+    // Non-loopback link in SSH pane stays untouched.
+    XCTAssertNil(runtime.relayedTerminalLink("https://example.com:3123/a", in: sshPane))
+
+    let rewritten = try XCTUnwrap(
+      runtime.relayedTerminalLink("http://localhost:3123/a?x=1", in: sshPane))
+    let rewrittenURL = try XCTUnwrap(URL(string: rewritten))
+    let localPort = try XCTUnwrap(
+      URLComponents(url: rewrittenURL, resolvingAgainstBaseURL: false)?.port)
+    try Self.connectAndDrain(UInt16(localPort))
+    try await eventually { recorder.targets.count == 1 }
+    XCTAssertEqual(
+      recorder.targets, [.ssh(paneID: sshPane.rawValue, host: "localhost", port: 3123)])
+  }
+
+  func testOpeningLoopbackURLFromSSHPaneSendsSSHPaneIDInPaneCreate() async throws {
+    let runtime = try Self.makeRuntime()
+    let server = runtime.paneCreateServer
+    let tab = try XCTUnwrap(runtime.workspaceTabStore.selectedTab)
+    let sshPane = try Self.addSSHPane(to: runtime.workspaceTabStore, in: tab.id)
+    _ = runtime.workspaceTabStore.focusPaneContent(sshPane, in: tab.id)
+
+    let request = ActionRequest(
+      id: "browser.open_url", payload: ["url": .string("http://localhost:3000/app")])
+    let result = try await runtime.actionDispatcher.dispatchAsync(
+      request, context: runtime.currentActionContext())
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "browser.open_url")))
+
+    let first = try XCTUnwrap(server.browserReceived.first)
+    XCTAssertEqual(first.sshPaneID, sshPane.rawValue)
+    XCTAssertEqual(first.url, "http://localhost:3000/app")
+
+    // Opening a non-loopback URL from the same SSH pane omits sshPaneID.
+    _ = runtime.workspaceTabStore.focusPaneContent(sshPane, in: tab.id)
+    let externalRequest = ActionRequest(
+      id: "browser.open_url", payload: ["url": .string("https://example.com/")])
+    _ = try await runtime.actionDispatcher.dispatchAsync(
+      externalRequest, context: runtime.currentActionContext())
+    XCTAssertEqual(server.browserReceived.count, 2)
+    XCTAssertNil(server.browserReceived[1].sshPaneID)
+  }
+
+  func testOwnerBrowserPaneWithSSHPaneIDReportsHostURLNotSpareRelayPort() async throws {
+    // Occupy a port so the owner's LoopbackRelay must allocate a spare local port.
+    let occupier = LoopbackRelay { _ in throw ProbeRefused() }
+    defer { occupier.close() }
+    let busyPort = try occupier.localPort(for: .loopback(host: "localhost", port: 1))
+
+    let factory = TestBrowserWebViewFactory()
+    let runtime = try Self.makeRuntime(browserWebViewFactory: factory)
+    let recorder = TargetRecorder()
+    let relay = Self.makeRecordingRelay(recorder: recorder)
+    defer { relay.close() }
+    runtime.loopbackRelay = relay
+    let commands = ServerSessionCommands()
+    runtime.sessionCommandsForTesting = commands
+    let channel = RecordingCommandChannel.attach(to: commands)
+
+    let tab = try XCTUnwrap(runtime.workspaceTabStore.selectedTab)
+    let sshPane = try Self.addSSHPane(to: runtime.workspaceTabStore, in: tab.id)
+    let hostURL = try XCTUnwrap(URL(string: "http://localhost:\(busyPort)/start"))
+    guard
+      case .created(let browserPane) = runtime.workspaceTabStore.createBrowserPane(
+        context: BrowserPaneContext(currentURL: hostURL, sshPaneID: sshPane), in: tab.id)
+    else { return XCTFail("Could not create browser pane") }
+
+    let handle = try XCTUnwrap(
+      runtime.browserRuntimeStore.prepareHandle(
+        BrowserRuntimeRequest(
+          paneContentID: browserPane,
+          context: BrowserPaneContext(currentURL: hostURL, sshPaneID: sshPane))
+      ).handle)
+    let webView = try XCTUnwrap(factory.webViews.first)
+    let loadedURL = try XCTUnwrap(webView.liveNavigationState.currentURL)
+    let sparePort = try XCTUnwrap(
+      URLComponents(url: loadedURL, resolvingAgainstBaseURL: false)?.port)
+    XCTAssertNotEqual(sparePort, Int(busyPort))
+    XCTAssertEqual(runtime.relayedURL(loadedURL, sshPaneID: sshPane), loadedURL)
+    try Self.connectAndDrain(UInt16(sparePort))
+    XCTAssertEqual(
+      recorder.targets, [.ssh(paneID: sshPane.rawValue, host: "localhost", port: busyPort)])
+
+    // Navigating on the relay port reports the SSH host's port to the server, not the spare port,
+    // and preserves sshPaneID on the pane's browserContext.
+    let nextRelayURL = "http://localhost:\(sparePort)/next"
+    BrowserSharedPageTests.commit(nextRelayURL, on: webView, handle: handle)
+
+    try await eventually { channel.sent.count == 1 }
+    XCTAssertEqual(
+      channel.sent,
+      [
+        RecordingCommandChannel.Sent(
+          operation: "browser.set_url",
+          arguments: ["paneID": browserPane.rawValue, "url": "http://localhost:\(busyPort)/next"])
+      ])
+    let updatedPane = try XCTUnwrap(
+      runtime.workspaceTabStore.tabs.first { $0.id == tab.id }?.paneContents.first {
+        $0.id == browserPane
+      })
+    XCTAssertEqual(updatedPane.browserContext?.sshPaneID, sshPane)
+    XCTAssertEqual(
+      updatedPane.browserContext?.currentURL?.absoluteString, "http://localhost:\(busyPort)/next")
+  }
+
+  func testOwnerRemovingAnSSHPaneRowClosesItsListener() async throws {
+    let session = try await StreamHarness()
+    try await session.start()
+    let peer = try session.peerStore()
+    let pane = try Self.addSSHPane(to: peer.selectedTabStore, in: "tab-a")
+    guard
+      case .created(let browser) = peer.selectedTabStore.createBrowserPane(
+        context: BrowserPaneContext(
+          currentURL: URL(string: "http://localhost:3000/"), sshPaneID: pane), in: "tab-a")
+    else { return XCTFail("Could not create browser pane") }
+    let withSSH = try session.rows(of: peer)
+    session.send(session.batch(2, "ssh-open", from: session.rows, to: withSSH))
+    try await session.waitForSequence(2)
+    XCTAssertTrue(try XCTUnwrap(session.tab("tab-a")).paneContents.contains { $0.id == pane })
+
+    let relay = Self.makeRecordingRelay(recorder: TargetRecorder())
+    session.viewer.loopbackRelay = relay
+    defer { relay.close() }
+    let occupier = LoopbackRelay { _ in throw ProbeRefused() }
+    defer { occupier.close() }
+    let busyPort = try occupier.localPort(for: .loopback(host: "localhost", port: 1))
+    let port = try relay.localPort(for: .ssh(paneID: pane.rawValue, host: "localhost", port: busyPort))
+    XCTAssertNotEqual(port, busyPort)
+
+    _ = peer.selectedTabStore.closePaneContent(pane, in: "tab-a")
+    let withoutSSH = try session.rows(of: peer)
+    session.send(session.batch(3, "ssh-close", from: withSSH, to: withoutSSH))
+    try await session.waitForSequence(3)
+    XCTAssertFalse(try XCTUnwrap(session.tab("tab-a")).paneContents.contains { $0.id == pane })
+    XCTAssertEqual(try occupier.localPort(for: .loopback(host: "localhost", port: port)), port)
+
+    // The surviving browser pane navigates and opens the gone pane's listener again.
+    let reopened = try relay.localPort(
+      for: .ssh(paneID: pane.rawValue, host: "localhost", port: busyPort))
+    _ = peer.selectedTabStore.closePaneContent(browser, in: "tab-a")
+    session.send(session.batch(4, "browser-close", from: withoutSSH, to: try session.rows(of: peer)))
+    try await session.waitForSequence(4)
+    XCTAssertEqual(
+      try occupier.localPort(for: .loopback(host: "localhost", port: reopened)), reopened)
+  }
+
+  func testSSHPaneIDRoundTripsThroughSessionBrowserPayloadAndRestoreDecoder() throws {
+    let rows = try SessionRestoreFixture.rows(
+      tabs: [
+        SessionRestoreFixture.tabPayload(
+          id: "tab-a", generatedTitle: "Tab 1", focusedPaneID: "pane-browser")
+      ],
+      panes: [
+        SessionRestoreFixture.panePayload(
+          id: "pane-browser", tabID: "tab-a", kind: .browser, terminalContext: nil,
+          browserContext: BrowserPaneContext(
+            currentURL: URL(string: "http://localhost:3000/"), sshPaneID: "ssh-pane-1"))
+      ],
+      layouts: [
+        SessionRestoreFixture.layoutPayload(
+          tabID: "tab-a", paneIDs: ["pane-browser"], slotIDs: ["slot-browser"])
+      ])
+    let decoded = SessionRestoreRowDecoder().decodeRows(rows)
+    let pane = try XCTUnwrap(decoded.panes.first { $0.id == "pane-browser" })
+    guard case .browser(.restored(let context)) = pane.context else {
+      return XCTFail("Expected restored browser context, got \(pane.context)")
+    }
+    XCTAssertEqual(context.sshPaneID, "ssh-pane-1")
+    XCTAssertEqual(context.currentURL?.absoluteString, "http://localhost:3000/")
+  }
+
+  func testViewerPicksLoopbackForLocalPaneAndSSHForSSHPane() async throws {
+    let recorder = TargetRecorder()
+    let relay = Self.makeRecordingRelay(recorder: recorder)
+    defer { relay.close() }
+
+    let rows = try SessionRestoreFixture.rows(
+      tabs: [
+        SessionRestoreFixture.tabPayload(
+          id: "tab-a", generatedTitle: "Tab 1", focusedPaneID: "pane-local")
+      ],
+      panes: [
+        SessionRestoreFixture.panePayload(
+          id: "pane-local", tabID: "tab-a", kind: .terminal,
+          terminalContext: TerminalPaneContext(requestedCWD: "/repo")),
+        SessionRestoreFixture.panePayload(
+          id: "pane-ssh", tabID: "tab-a", kind: .sshTerminal,
+          terminalContext: nil,
+          sshTerminalContext: SSHTerminalPaneContext(
+            launchIdentity: try Self.makeSSHLaunchIdentity())),
+      ],
+      layouts: [
+        SessionRestoreFixture.layoutPayload(
+          tabID: "tab-a", paneIDs: ["pane-local", "pane-ssh"], slotIDs: ["slot-1", "slot-2"])
+      ])
+    let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+
+    let owner = OwnerPaneService(rows: rows, liveLayout: true)
+    let client = ServerServiceClient(transport: owner)
+    let handshake = try await client.handshake()
+    let loaded = try await ServerSessionService.loadForwarded(
+      client: client, handshake: handshake, expectedEpoch: owner.identity.epoch)
+    let graph = try ForwardedWorkspaceGraph(
+      handshake: handshake, service: loaded.service, layout: loaded.layout.value,
+      viewStateRoot: root, configuration: nil, trace: RuntimeTraceRecorder(lineSink: { _ in }),
+      adapter: RecordingSessionRestoreTerminalAdapter(),
+      onWriteFailure: { XCTFail("Layout write failed: \($0)") }, onReconnect: {},
+      browserWebViewFactory: TestBrowserWebViewFactory(), relay: relay)
+    defer { graph.retire() }
+
+    let occupier = LoopbackRelay { _ in throw ProbeRefused() }
+    defer { occupier.close() }
+    let busyPort = try occupier.localPort(for: .loopback(host: "localhost", port: 1))
+    let localRewritten = try XCTUnwrap(
+      graph.relayedTerminalLink("http://localhost:\(busyPort)/a", in: "pane-local"))
+    let sshRewritten = try XCTUnwrap(
+      graph.relayedTerminalLink("https://localhost:\(busyPort)/b?x=1", in: "pane-ssh"))
+    let localURL = try XCTUnwrap(URL(string: localRewritten))
+    let sshURL = try XCTUnwrap(URL(string: sshRewritten))
+    let localPort = try XCTUnwrap(localURL.port)
+    let sshPort = try XCTUnwrap(sshURL.port)
+    XCTAssertNotEqual(localPort, sshPort)
+    XCTAssertNotEqual(localPort, Int(busyPort))
+    XCTAssertNotEqual(sshPort, Int(busyPort))
+    XCTAssertEqual(graph.relayedURL(localURL), localURL)
+    XCTAssertEqual(graph.relayedURL(sshURL, sshPaneID: "pane-ssh"), sshURL)
+
+    try Self.connectAndDrain(UInt16(localPort))
+    try Self.connectAndDrain(UInt16(sshPort))
+    try await eventually { recorder.targets.count == 2 }
+    XCTAssertEqual(
+      recorder.targets,
+      [
+        .loopback(host: "localhost", port: busyPort),
+        .ssh(paneID: "pane-ssh", host: "localhost", port: busyPort),
+      ])
+  }
+}

@@ -33,20 +33,25 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     )
   }
 
+  private static func splitRight(
+    in runtime: IbudoRuntime, surface: BonsplitWorkspaceTabSurface
+  ) -> PaneContentID? {
+    runtime.workspaceTabStore.splitTestPane(
+      from: "pane-1", surface: surface,
+      prepare: { runtime.terminalRuntimeBootstrap.prepare($0, in: $1) })
+  }
+
   func testAcceptedSplitPreparesNewTerminalHandle() throws {
     let adapter = RecordingBootstrapTerminalRuntimeAdapter()
     let runtime = try Self.runtime(adapter: adapter)
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
-      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
-      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer()
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
 
-    let result = surface.performSplitRight(targetPaneContentID: "pane-1")
-
-    XCTAssertEqual(result, .succeeded)
+    XCTAssertNotNil(Self.splitRight(in: runtime, surface: surface))
     XCTAssertEqual(adapter.prepareRequests.map(\.paneContentID), ["pane-1", "pane-2"])
     XCTAssertEqual(adapter.prepareRequests.last?.workspaceTabID, "tab-1")
     XCTAssertEqual(adapter.prepareRequests.last?.paneIndex, 2)
@@ -63,14 +68,11 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
-      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
-      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer()
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
 
-    let result = surface.performSplitRight(targetPaneContentID: "pane-1")
-
-    XCTAssertEqual(result, .succeeded)
+    XCTAssertNotNil(Self.splitRight(in: runtime, surface: surface))
     XCTAssertEqual(
       adapter.prepareRequests.last?.environment,
       [
@@ -115,15 +117,14 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
-      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
-      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer()
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
 
-    adapter.emitWorkingDirectory("pane-1", cwd: reportedCWD.path)
-    let result = surface.performSplitRight(targetPaneContentID: "pane-1")
-
-    XCTAssertEqual(result, .succeeded)
+    runtime.terminalMetadataCoordinator.applyServerMetadata([
+      "pane-1": .init(cwd: reportedCWD.path),
+    ])
+    XCTAssertNotNil(Self.splitRight(in: runtime, surface: surface))
     XCTAssertEqual(adapter.prepareRequests.map(\.paneContentID), ["pane-1", "pane-2"])
     XCTAssertEqual(adapter.prepareRequests.last?.requestedCWD, reportedCWD.path)
   }
@@ -218,12 +219,14 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
       localControlEndpointFactory: { _, _, _, _, _, _, _, _ in endpoint }
     )
 
+    runtime.standInSSHServer(profile: SSHProfileActionFixture.profile())
     let result = try await runtime.actionDispatcher.dispatchAsync(
       SSHProfileActionFixture.request(address: "prod"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
 
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "ssh.connect_profile")))
+    guard case .succeeded(let receipt) = result else { return XCTFail("\(result)") }
+    XCTAssertEqual(receipt.actionID, "ssh.connect_profile")
     let sshPane = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .sshTerminal }
     )
@@ -247,14 +250,11 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
-      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
-      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer()
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
 
-    let result = surface.performSplitRight(targetPaneContentID: "pane-1")
-
-    XCTAssertEqual(result, .succeeded)
+    XCTAssertNotNil(Self.splitRight(in: runtime, surface: surface))
     XCTAssertNil(adapter.prepareRequests.last?.environment["IBUDO_SOCKET_PATH"])
     XCTAssertNil(adapter.prepareRequests.last?.environment["IBUDO_APP_BOOT_ID"])
     XCTAssertNil(adapter.prepareRequests.last?.environment["IBUDO_WORKSPACE_ID"])
@@ -269,11 +269,10 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
-      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
-      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer()
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
-    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+    XCTAssertNotNil(Self.splitRight(in: runtime, surface: surface))
 
     let result = runtime.actionDispatcher.dispatch(
       ActionRequest(
@@ -382,11 +381,10 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
         onObservedFocus: { paneContentID in
           Self.dispatchPaneFocus(paneContentID, in: runtime)
         }
-      ),
-      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
+      )
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
-    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+    XCTAssertNotNil(Self.splitRight(in: runtime, surface: surface))
     XCTAssertEqual(
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, "pane-2")
 
@@ -490,26 +488,26 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     XCTAssertIdentical(terminalHost.superview, activeContainer)
   }
 
-  func testNewTabPreparesCreatedTerminalHandle() throws {
+  func testNewTabPreparesCreatedTerminalHandle() async throws {
     let adapter = RecordingBootstrapTerminalRuntimeAdapter()
     let runtime = try Self.runtime(adapter: adapter)
 
-    let result = runtime.actionDispatcher.dispatch(
+    let result = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
 
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.create")))
+    assertSucceeded(result)
     XCTAssertEqual(adapter.prepareRequests.map(\.paneContentID), ["pane-1", "pane-2"])
     XCTAssertEqual(adapter.prepareRequests.last?.workspaceTabID, "tab-2")
     XCTAssertEqual(adapter.prepareRequests.last?.paneIndex, 1)
     XCTAssertEqual(adapter.prepareRequests.last?.requestedCWD, "/tmp/ibudo-bootstrap")
   }
 
-  func testWorkspaceTabSelectRoutesFocusToSelectedTerminalHandle() throws {
+  func testWorkspaceTabSelectRoutesFocusToSelectedTerminalHandle() async throws {
     let adapter = RecordingBootstrapTerminalRuntimeAdapter()
     let runtime = try Self.runtime(adapter: adapter)
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
@@ -526,10 +524,10 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     XCTAssertEqual(adapter.focusedPaneContentIDs, ["pane-2", "pane-1"])
   }
 
-  func testWorkspaceTabNextRoutesFocusToSelectedTerminalHandle() throws {
+  func testWorkspaceTabNextRoutesFocusToSelectedTerminalHandle() async throws {
     let adapter = RecordingBootstrapTerminalRuntimeAdapter()
     let runtime = try Self.runtime(adapter: adapter)
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
@@ -547,10 +545,11 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
   func testWorkspaceTabNextClaimsSelectedSSHTerminalKeyboardOwnership() async throws {
     let adapter = RecordingBootstrapTerminalRuntimeAdapter()
     let runtime = try Self.runtime(adapter: adapter)
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
+    runtime.standInSSHServer(profile: SSHProfileActionFixture.profile())
     _ = try await runtime.actionDispatcher.dispatchAsync(
       SSHProfileActionFixture.request(address: "prod"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
@@ -577,10 +576,10 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     XCTAssertEqual(context.keyboardOwnerPane?.kind, .sshTerminal)
   }
 
-  func testWorkspaceTabNextPropagatesKeyboardFocusClaimFailure() throws {
+  func testWorkspaceTabNextPropagatesKeyboardFocusClaimFailure() async throws {
     let adapter = RecordingBootstrapTerminalRuntimeAdapter()
     let runtime = try Self.runtime(adapter: adapter)
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
@@ -605,10 +604,11 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
   func testWorkspaceTabGotoClaimsSelectedSSHTerminalKeyboardOwnership() async throws {
     let adapter = RecordingBootstrapTerminalRuntimeAdapter()
     let runtime = try Self.runtime(adapter: adapter)
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
+    runtime.standInSSHServer(profile: SSHProfileActionFixture.profile())
     _ = try await runtime.actionDispatcher.dispatchAsync(
       SSHProfileActionFixture.request(address: "prod"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
@@ -890,7 +890,6 @@ final class RecordingBootstrapTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   private(set) var prepareRequests: [LocalTerminalLaunchRequest] = []
   private(set) var sshPrepareRequests: [SSHTerminalLaunchRequest] = []
   private(set) var sshPrepareCalledOnMainThread = false
-  var sshPrepareExpectation: XCTestExpectation?
   private var environmentKeys: [PaneContentID: [String]] = [:]
   private(set) var focusedPaneContentIDs: [PaneContentID] = []
   private(set) var blurredPaneContentIDs: [PaneContentID] = []
@@ -909,7 +908,6 @@ final class RecordingBootstrapTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   func prepareSSHTerminal(_ request: SSHTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
     sshPrepareCalledOnMainThread = Thread.isMainThread
     sshPrepareRequests.append(request)
-    sshPrepareExpectation?.fulfill()
     return prepareResult ?? .running(request.paneContentID)
   }
 
@@ -957,10 +955,6 @@ final class RecordingBootstrapTerminalRuntimeAdapter: TerminalRuntimeAdapter,
 
   func emitFocusChange(_ paneContentID: PaneContentID, focused: Bool) {
     observedFocusHandler?(paneContentID, focused)
-  }
-
-  func emitWorkingDirectory(_ paneContentID: PaneContentID, cwd: String) {
-    metadataHandler?(paneContentID, .workingDirectory(cwd))
   }
 }
 

@@ -15,7 +15,8 @@ final class FileTreeRuntimeStore {
   var unavailableReasonOverride: ((ActionContextSnapshot) -> FileTreeUnavailableReason)?
   @ObservationIgnored var serverFiles: ServerFilesService?
   /// A forwarded workspace's tree lists the owner's disk, not this Mac's.
-  @ObservationIgnored var isForwarded = false
+  /// The target the owner resolved for the link row an open is validating: its file and folder.
+  @ObservationIgnored var serverActionLinkTarget: (path: String, root: String)?
   @ObservationIgnored var serverActionMetadata: ServerFilesService.Metadata?
   private var models: [WorkspaceTabID: FileTreeRuntimeModel] = [:]
   @ObservationIgnored private var remoteLoader: RemoteFileTreeRuntimeLoader?
@@ -114,15 +115,12 @@ final class FileTreeRuntimeStore {
           }
           return filePreviewResult(openRemotePreview(location, remoteActionContext(context)))
         }
-        // A link in the tree that leaves the root opens at its target. A forwarded tree's paths
-        // live on the owner's disk, so only the owner can tell.
-        let target =
-          isForwarded
-          ? nil : FilePreviewSymlinkTarget.escaping(path: validated.path, root: validated.rootPath)
+        // A link in the tree that leaves the root opens at its target, as the owner resolved it.
+        let linked = serverActionLinkTarget
         return filePreviewResult(
           openFilePreview(
             try LocalFileLocation(
-              path: target?.path ?? validated.path, rootPath: target?.root ?? validated.rootPath),
+              path: linked?.path ?? validated.path, rootPath: linked?.root ?? validated.rootPath),
             context
           )
         )
@@ -161,7 +159,11 @@ final class FileTreeRuntimeStore {
       {
         target = followed
       }
-      _ = open(target, context)
+      switch open(target, context) {
+      case .unavailable(let refusal): GestureFailurePresenter.report(result: refusal.diagnosticCode)
+      case .failed(let failure): GestureFailurePresenter.report(result: failure.diagnostic.diagnosticCode)
+      case .succeeded: break
+      }
     }
   }
 
@@ -319,7 +321,9 @@ final class FileTreeRuntimeStore {
     guard model.retarget(target) else {
       return
     }
+    let started = ContinuousClock.now
     await model.revalidateRootAndExpandedDirectories(rereadingRemoteUnavailable: true)
+    LinkTiming.log("tree_retarget", since: started)
   }
 
   private func model(

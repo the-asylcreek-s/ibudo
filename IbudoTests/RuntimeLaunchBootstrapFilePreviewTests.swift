@@ -189,6 +189,7 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
       }
     )
 
+    _ = runtime.paneCreateServer
     let result = runtime.actionDispatcher.dispatch(
       ActionRequest(id: "file_preview.choose_local_file"),
       context: runtime.currentActionContext()
@@ -202,6 +203,9 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
     )
     let dispatchedOpen = await waitUntil { observedActions == ["file_preview.open"] }
     XCTAssertTrue(dispatchedOpen)
+    try await waitForPaneArrival {
+      runtime.workspaceTabStore.selectedTab?.paneContents.contains { $0.kind == .filePreview } == true
+    }
     XCTAssertEqual(chooserInitialDirectory?.path, directory.path)
     XCTAssertEqual(observedActions, ["file_preview.open"])
     XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.paneContents.last?.kind, .filePreview)
@@ -232,11 +236,11 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
-      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
-      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer()
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
 
+    _ = runtime.paneCreateServer
     let chooseResult = runtime.actionDispatcher.dispatch(
       ActionRequest(id: "file_preview.choose_local_file"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
@@ -247,6 +251,9 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
     )
     let dispatchedOpen = await waitUntil { observedActions == ["file_preview.open"] }
     XCTAssertTrue(dispatchedOpen)
+    try await waitForPaneArrival {
+      runtime.workspaceTabStore.selectedTab?.paneContents.contains { $0.kind == .filePreview } == true
+    }
     let previewPane = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview }
     )
@@ -402,7 +409,7 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let terminalPaneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchPreviewOpen(
       ActionRequest(id: "file_preview.open", payload: ["path": .string(fileURL.path)]),
       context: runtime.currentActionContext()
     )
@@ -514,14 +521,11 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
       context: capturedContext
     )
     try await runner.waitForCommand(named: "list-clients")
-    let closeResult = runtime.actionDispatcher.dispatch(
-      ActionRequest(
-        id: "workspace_tab.close",
-        payload: ["workspace_tab_id": .string(capturedTabID.rawValue)]
-      ),
-      context: runtime.currentActionContext()
-    )
-    XCTAssertEqual(closeResult, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.close")))
+    // The server's batch removes the tab while the chooser request is in flight.
+    guard case .closed = runtime.workspaceTabStore.closeTab(capturedTabID) else {
+      return XCTFail("Could not remove the tab")
+    }
+    runtime.removeTerminalContextProviders(for: capturedPaneID)
     await runner.setCommandDelay(nanoseconds: 0)
 
     XCTAssertEqual(

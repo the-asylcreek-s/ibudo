@@ -376,9 +376,22 @@ enum BrowserRuntimeComposition {
     inputs: RuntimeLaunchInputs.Browser,
     foundation: RuntimeLaunchFoundationAssembly
   ) -> BrowserRuntimeAssembly {
-    makeAssembly(inputs: inputs, trace: foundation.traceRecorder) { paneID, context in
+    let runtimeReference = foundation.runtimeReference
+    let sharedURL = BrowserSharedURLWriter(
+      sender: {
+        BrowserSharedURLWriter.sender(for: runtimeReference.runtime?.browserSessionCommands)
+      },
+      ownerURL: { url in runtimeReference.runtime?.ownerURL(url) ?? url })
+    return makeAssembly(
+      inputs: inputs, trace: foundation.traceRecorder,
+      rewriteLoadURL: { url, sshPaneID in
+        runtimeReference.runtime?.relayedURL(url, sshPaneID: sshPaneID) ?? url
+      },
+      urlDidCommit: sharedURL.urlDidCommit
+    ) { paneID, context in
+      let sharedContext = runtimeReference.runtime?.ownerContext(context) ?? context
       updateContext(
-        paneID: paneID, browserContext: context, workspaceStore: foundation.workspaceStore(),
+        paneID: paneID, browserContext: sharedContext, workspaceStore: foundation.workspaceStore(),
         surfaceRegistry: foundation.surfaceRegistry,
         persistence: foundation.persistenceSchedulingReference.coordinator)
     }
@@ -386,6 +399,8 @@ enum BrowserRuntimeComposition {
 
   static func makeAssembly(
     inputs: RuntimeLaunchInputs.Browser, trace: RuntimeTraceRecorder,
+    rewriteLoadURL: (@MainActor (URL, PaneContentID?) -> URL)? = nil,
+    urlDidCommit: (@MainActor (PaneContentID, URL) -> Void)? = nil,
     contextDidUpdate: @escaping @MainActor (PaneContentID, BrowserPaneContext) -> Void
   ) -> BrowserRuntimeAssembly {
     let diagnostics = BrowserRuntimeDiagnostics(traceRecorder: trace)
@@ -400,6 +415,8 @@ enum BrowserRuntimeComposition {
         confirmInPlaceRedirect: externalURLOpener.confirmInPlaceRedirect
       ),
       diagnostics: { event in recordRuntimeTraceEvent(event, runtimeTraceRecorder: trace) },
+      rewriteLoadURL: rewriteLoadURL,
+      urlDidCommit: urlDidCommit,
       contextDidUpdate: contextDidUpdate
     )
     return BrowserRuntimeAssembly(
@@ -429,10 +446,12 @@ enum BrowserRuntimeComposition {
     else {
       return
     }
+    // The shared URL is written from the commit itself; this saves this Mac's own page.
+    let urlChanged = pane.browserContext?.currentURL != browserContext.currentURL
     let refreshesViewMenu =
       pane.browserContext?.canGoBack != browserContext.canGoBack
       || pane.browserContext?.canGoForward != browserContext.canGoForward
-      || pane.browserContext?.currentURL != browserContext.currentURL
+      || urlChanged
       || pane.browserContext?.isLoading != browserContext.isLoading
     var updatedPane = pane
     updatedPane.browserContext = browserContext
@@ -445,9 +464,9 @@ enum BrowserRuntimeComposition {
     if refreshesViewMenu {
       surfaceRegistry.refreshViewMenuAvailability()
     }
-    persistence?.scheduleDebouncedWrite(
-      reason: "browser.metadata"
-    )
+    if urlChanged {
+      persistence?.markViewStateDirty()
+    }
   }
 
   private static func recordRuntimeTraceEvent(

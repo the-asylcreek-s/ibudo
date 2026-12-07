@@ -42,11 +42,34 @@ enum RootSearchRowFixture {
 }
 
 enum StorageTestFixture {
+  private static let directoryPrefix = "ibudo-fixture-databases-"
+
+  // One directory per test process, removed when the process exits. A crashed run
+  // cannot remove its own, so the first use also removes directories of dead processes.
+  private static let databaseDirectory: URL = {
+    let fileManager = FileManager.default
+    let temporary = fileManager.temporaryDirectory
+    for name in (try? fileManager.contentsOfDirectory(atPath: temporary.path)) ?? []
+    where name.hasPrefix(directoryPrefix) {
+      guard let pid = pid_t(name.dropFirst(directoryPrefix.count)), pid > 0,
+        kill(pid, 0) != 0, errno == ESRCH
+      else { continue }
+      try? fileManager.removeItem(at: temporary.appendingPathComponent(name))
+    }
+    atexit { try? FileManager.default.removeItem(at: StorageTestFixture.databaseDirectory) }
+    return temporary.appendingPathComponent("\(directoryPrefix)\(getpid())", isDirectory: true)
+  }()
+
+  /// A path for a new database that is removed with the test process.
+  static func temporaryDatabaseURL() throws -> URL {
+    try FileManager.default.createDirectory(
+      at: databaseDirectory, withIntermediateDirectories: true)
+    let name = UUID().uuidString
+    return databaseDirectory.appendingPathComponent(name).appendingPathExtension("sqlite")
+  }
+
   static func migratedDatabase() throws -> AppDatabase {
-    let databaseURL = FileManager.default.temporaryDirectory
-      .appendingPathComponent(UUID().uuidString)
-      .appendingPathExtension("sqlite")
-    let database = try AppDatabase.open(at: databaseURL)
+    let database = try AppDatabase.open(at: temporaryDatabaseURL())
     _ = try MigrationRunner(migrations: [
       .initialSchema, .commandUsageSchema, .activityEventsSchema, .workspaceSessionSchema,
       .sessionResetCleanup,
@@ -84,8 +107,12 @@ enum SSHProfileActionFixture {
     profiles.first { $0.id == id }.map(SSHProfileReadResult.valid)
   }
 
+  static func profile(address: String = "prod") -> SSHProfile {
+    profiles.first { $0.address == address }!
+  }
+
   static func request(address: String = "prod") -> ActionRequest {
-    let profile = profiles.first { $0.address == address }!
+    let profile = profile(address: address)
     return ActionRequest(
       id: "ssh.connect_profile", payload: ["profile_id": .string(profile.id.uuidString)])
   }

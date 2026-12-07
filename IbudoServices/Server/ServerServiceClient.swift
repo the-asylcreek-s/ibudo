@@ -152,9 +152,6 @@ public struct ServerServiceClient: Sendable {
         guard identity == nil || identity == boundIdentity,
           expectedServerID == nil || expectedServerID == boundIdentity.serverID
         else { throw ServerServiceError.staleIdentity }
-        // Each exchange opens a fresh socket. Probe before sending domain data and
-        // keep the identity in the domain envelope in case the peer changes again.
-        if method != "server.info" { _ = try await handshake() }
       }
       try Task.checkCancellation()
       let response: Response<Result> = try await performCall(

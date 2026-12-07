@@ -103,7 +103,8 @@ public final class BonsplitWorkspaceTabSurfaceRegistry {
   func installRestoredTabs(
     in workspaces: [WorkspaceRecord],
     previousTabStores: [WorkspaceTabID: WorkspaceTabStore],
-    activeTabID: WorkspaceTabID?
+    activeTabID: WorkspaceTabID?,
+    only: Set<WorkspaceTabID>? = nil
   ) {
     let tabs = Dictionary(uniqueKeysWithValues: workspaces.flatMap { workspace in
       workspace.tabStore.tabs.map { ($0.id, (tab: $0, store: workspace.tabStore)) }
@@ -116,6 +117,8 @@ public final class BonsplitWorkspaceTabSurfaceRegistry {
         continue
       }
       surface.setActive(id == activeTabID)
+      // A batch leaves the surfaces of the tabs it did not touch as they are.
+      if let only, !only.contains(id) { continue }
       surface.installRestoredTab(entry.tab)
       refreshNotificationBadges(on: surface)
     }
@@ -348,6 +351,8 @@ public final class WorkspaceTabActionContextProjection {
   }
   /// The local server's installation ID, which scopes copied pane IDs.
   @ObservationIgnored var paneOwnerServerID: String?
+  /// Sends the dividers the user moves; set once the runtime exists.
+  @ObservationIgnored var arrangement: PaneArrangement?
   private let selectedTabStore: @MainActor () -> WorkspaceTabStore
   private let tabStoreForTab: @MainActor (WorkspaceTabID) -> WorkspaceTabStore?
   private let selectedWorkspaceContext: @MainActor () -> WorkspaceActionContext?
@@ -358,12 +363,10 @@ public final class WorkspaceTabActionContextProjection {
   private let bonsplitSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
   private let sshProfileDisplayName: (UUID) -> String?
   private let paneContentRenderer: PaneContentRenderer?
-  private let terminalRuntimeBootstrap: TerminalRuntimeBootstrap?
   private let paneKeyboardOwner: (@MainActor (WorkspaceTabID) -> PaneContentID?)?
   private let confirmAction: ActionConfirmationRequester?
   private let onSessionLayoutChanged: (() -> Void)?
   private let onSessionFocusChanged: ((PaneContentID?) -> Void)?
-  private let onPaneContentClosed: ((PaneContentID) -> Void)?
 
   public init(
     workspaceTabStore: WorkspaceTabStore,
@@ -372,13 +375,11 @@ public final class WorkspaceTabActionContextProjection {
       BonsplitWorkspaceTabSurfaceRegistry(),
     sshProfileDisplayName: @escaping (UUID) -> String? = { _ in nil },
     paneContentRenderer: PaneContentRenderer? = nil,
-    terminalRuntimeBootstrap: TerminalRuntimeBootstrap? = nil,
     paneKeyboardOwner: (@MainActor (WorkspaceTabID) -> PaneContentID?)? = nil,
     confirmAction: ActionConfirmationRequester? = nil,
     onSessionLayoutChanged: (() -> Void)? = nil,
     onSessionFocusChanged: (() -> Void)? = nil,
     onSessionFocusTransition: ((PaneContentID?) -> Void)? = nil,
-    onPaneContentClosed: ((PaneContentID) -> Void)? = nil,
     selectedWorkspaceContext: @escaping @MainActor () -> WorkspaceActionContext? = { nil },
     workspaceContextForTabID:
       @escaping @MainActor (WorkspaceTabID) -> WorkspaceActionContext? = { _ in nil },
@@ -408,12 +409,10 @@ public final class WorkspaceTabActionContextProjection {
     self.bonsplitSurfaceRegistry = bonsplitSurfaceRegistry
     self.sshProfileDisplayName = sshProfileDisplayName
     self.paneContentRenderer = paneContentRenderer
-    self.terminalRuntimeBootstrap = terminalRuntimeBootstrap
     self.paneKeyboardOwner = paneKeyboardOwner
     self.confirmAction = confirmAction
     self.onSessionLayoutChanged = onSessionLayoutChanged
     self.onSessionFocusChanged = onSessionFocusTransition ?? { _ in onSessionFocusChanged?() }
-    self.onPaneContentClosed = onPaneContentClosed
     self.model = workspaceTabStore.workspaceTabStripModel()
     self.selectedComposerProjection = workspaceTabStore.selectedTabComposerProjection
     self.workspaceSwitcherModel = workspaceSwitcherModelProvider()
@@ -431,13 +430,11 @@ public final class WorkspaceTabActionContextProjection {
       BonsplitWorkspaceTabSurfaceRegistry(),
     sshProfileDisplayName: @escaping (UUID) -> String? = { _ in nil },
     paneContentRenderer: PaneContentRenderer? = nil,
-    terminalRuntimeBootstrap: TerminalRuntimeBootstrap? = nil,
     paneKeyboardOwner: (@MainActor (WorkspaceTabID) -> PaneContentID?)? = nil,
     confirmAction: ActionConfirmationRequester? = nil,
     onSessionLayoutChanged: (() -> Void)? = nil,
     onSessionFocusChanged: (() -> Void)? = nil,
     onSessionFocusTransition: ((PaneContentID?) -> Void)? = nil,
-    onPaneContentClosed: ((PaneContentID) -> Void)? = nil,
     selectedWorkspaceContext: @escaping @MainActor () -> WorkspaceActionContext? = { nil },
     workspaceContextForTabID:
       @escaping @MainActor (WorkspaceTabID) -> WorkspaceActionContext? = { _ in nil },
@@ -465,12 +462,10 @@ public final class WorkspaceTabActionContextProjection {
     self.bonsplitSurfaceRegistry = bonsplitSurfaceRegistry
     self.sshProfileDisplayName = sshProfileDisplayName
     self.paneContentRenderer = paneContentRenderer
-    self.terminalRuntimeBootstrap = terminalRuntimeBootstrap
     self.paneKeyboardOwner = paneKeyboardOwner
     self.confirmAction = confirmAction
     self.onSessionLayoutChanged = onSessionLayoutChanged
     self.onSessionFocusChanged = onSessionFocusTransition ?? { _ in onSessionFocusChanged?() }
-    self.onPaneContentClosed = onPaneContentClosed
     let initialTabStore = selectedTabStore()
     self.model = initialTabStore.workspaceTabStripModel()
     self.selectedComposerProjection = initialTabStore.selectedTabComposerProjection
@@ -596,32 +591,18 @@ public final class WorkspaceTabActionContextProjection {
       workspaceTabID: tab.id,
       layoutState: tab.layoutState,
       paneContents: tab.paneContents,
-      reservePane: { [workspaceTabStore] sourcePaneContentID in
-        workspaceTabStore.reservePlaceholderPaneIdentity(
-          for: tab.id,
-          inheritingFrom: sourcePaneContentID,
-          paneID: SessionPersistenceCoordinator.replayID("new_pane_id").map { PaneContentID($0) },
-          slotID: SessionPersistenceCoordinator.replayID("new_slot_id").map { PaneSlotID($0) }
-        )
-      },
       applySnapshot: {
         [
           workspaceTabStore,
-          terminalRuntimeBootstrap,
           onSessionLayoutChanged,
           weak bonsplitSurfaceRegistry,
         ]
-        snapshot,
-        paneContent in
+        snapshot in
         let result = workspaceTabStore.applyBonsplitLayoutSnapshot(
           snapshot,
-          to: tab.id,
-          appendingPaneContent: paneContent
+          to: tab.id
         )
         if case .applied = result {
-          if let paneContent {
-            terminalRuntimeBootstrap?.prepare(paneContent, in: tab.id)
-          }
           bonsplitSurfaceRegistry?.refreshViewMenuAvailability()
           onSessionLayoutChanged?()
         }
@@ -642,21 +623,6 @@ public final class WorkspaceTabActionContextProjection {
           bonsplitSurfaceRegistry?.refreshViewMenuAvailability()
         }
         return result
-      },
-      preflightClosePaneContent: { [workspaceTabStore] paneID in
-        workspaceTabStore.preflightClosePaneContent(paneID, in: tab.id)
-      },
-      closePaneContent: {
-        [workspaceTabStore, onPaneContentClosed, weak bonsplitSurfaceRegistry] paneID in
-        let result = workspaceTabStore.closePaneContent(paneID, in: tab.id)
-        if case .closed = result {
-          bonsplitSurfaceRegistry?.refreshViewMenuAvailability()
-          onPaneContentClosed?(paneID)
-        }
-        return result
-      },
-      recordDirectCloseMutation: { [onSessionLayoutChanged] in
-        onSessionLayoutChanged?()
       },
       recordIgnoredFocusCallback: { [workspaceTabStore] paneID, selectedSlotID in
         workspaceTabStore.recordIgnoredPaneFocusCallback(
@@ -681,6 +647,12 @@ public final class WorkspaceTabActionContextProjection {
       managedSSHCloseState: workspaceTabStore.managedSSHCloseState
     )
     surface.paneOwnerServerID = { [weak self] in self?.paneOwnerServerID }
+    surface.setDividerRatio = { [weak self] branch, ratio in
+      await self?.arrangement?.setRatio(tab: tabID, branch: branch, ratio: ratio) ?? false
+    }
+    surface.currentTabRecord = { [workspaceTabStore] in
+      workspaceTabStore.tabs.first { $0.id == tabID }
+    }
     surface.setActive(tabID == selectedTabStore().selectedTabID)
     bonsplitSurfaceRegistry.register(surface, for: tabID)
     replayPaneKeyboardOwner(on: surface, for: tabID)
@@ -701,13 +673,15 @@ public final class WorkspaceTabActionContextProjection {
   func refreshAfterLayoutInstall(
     in workspaceStore: WorkspaceStore,
     previousTabStores: [WorkspaceTabID: WorkspaceTabStore],
-    isGraphActive: Bool
+    isGraphActive: Bool,
+    only: Set<WorkspaceTabID>? = nil
   ) {
     let tabStore = workspaceStore.selectedTabStore
     bonsplitSurfaceRegistry.installRestoredTabs(
       in: workspaceStore.workspaces,
       previousTabStores: previousTabStores,
-      activeTabID: isGraphActive ? tabStore.selectedTabID : nil
+      activeTabID: isGraphActive ? tabStore.selectedTabID : nil,
+      only: only
     )
     refreshModels(from: tabStore)
     refreshViewMenuAvailability()

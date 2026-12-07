@@ -7,10 +7,13 @@ extension GitActionHandlers {
   static func make(
     store: @escaping @MainActor @Sendable () -> GitFocusedRepoRuntimeStore?,
     openDiffPane: @escaping @MainActor @Sendable (ActionContextSnapshot, GitOpenDiffTarget) -> GitActionResult,
+    openDiffPaneAsync:
+      @escaping @MainActor @Sendable (ActionContextSnapshot, GitOpenDiffTarget) async -> GitActionResult,
     openNativeDiff: @escaping @MainActor @Sendable (ActionContextSnapshot, String, Bool) async -> GitActionResult
   ) -> GitActionHandlers {
     return GitActionHandlers(
       openDiffPane: { _, target, context in openDiffPane(context, target) },
+      openDiffPaneAsync: { _, target, context in await openDiffPaneAsync(context, target) },
       refresh: { _, context in
         guard let runtime = store() else {
           return .unavailable(GitActionHandlers.unavailableRuntime())

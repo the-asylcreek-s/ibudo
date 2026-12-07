@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -16,7 +17,7 @@ import (
 func sessionFixture(t *testing.T) *hostServices {
 	t.Helper()
 	storage, _ := storageFixture(t)
-	h := &hostServices{storage: storage, identity: hostIdentity{"owner", "epoch"}, sessions: newHostExchanges(), changed: make(chan struct{})}
+	h := &hostServices{storage: storage, identity: hostIdentity{"owner", "epoch"}, sessions: newHostExchanges(), changed: make(chan struct{}), sshRowWake: make(chan struct{}, 1)}
 
 	return h
 }
@@ -29,6 +30,116 @@ func sessionSQL(t *testing.T, h *hostServices, query string, args ...any) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func sessionRead(t *testing.T, h *hostServices) sessionReadResult {
+	t.Helper()
+	return sessionReadPayload(t, h, "{}")
+}
+
+func sessionReadPayload(t *testing.T, h *hostServices, payload string) sessionReadResult {
+	t.Helper()
+	var output bytes.Buffer
+	if _, code := h.writeSessionOperation(context.Background(), "read", strings.NewReader(payload), &output, ""); code != "" {
+		t.Fatal(code)
+	}
+	var result sessionReadResult
+	if err := json.Unmarshal(output.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+type failingSessionOutput struct{}
+
+func (failingSessionOutput) Write([]byte) (int, error) { return 0, errors.New("result spool full") }
+
+func seedSession(t *testing.T, h *hostServices, snapshot sessionSnapshot) {
+	t.Helper()
+	ctx := t.Context()
+	_, code := h.writeSession(ctx, false, func(tx *sql.Tx, _ time.Time) (*sessionEffect, error) {
+		previous, err := readSessionSnapshot(ctx, tx)
+		if err != nil {
+			return nil, err
+		}
+		if len(previous.Windows)+len(previous.Workspaces)+len(previous.WorkspaceTabs)+len(previous.PaneTabs)+len(previous.LayoutSnapshots) != 0 {
+			t.Fatal("seedSession requires empty tables")
+		}
+		if err := insertSessionSnapshot(ctx, tx, snapshot); err != nil {
+			return nil, err
+		}
+		stored, err := readSessionSnapshot(ctx, tx)
+		if err != nil {
+			return nil, err
+		}
+		return &sessionEffect{upserts: stored}, nil
+	})
+	if code != "" {
+		t.Fatal(code)
+	}
+}
+
+func insertSessionSnapshot(ctx context.Context, tx *sql.Tx, snapshot sessionSnapshot) error {
+	for _, r := range snapshot.Windows {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO session_windows (id, selected_workspace_id, payload, updated_at) VALUES (?, ?, ?, ?)",
+			r.ID, r.SelectedWorkspaceID, r.Payload, r.UpdatedAt); err != nil {
+			return err
+		}
+	}
+	for _, r := range snapshot.Workspaces {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO session_workspaces (id, window_id, position, payload, updated_at) VALUES (?, ?, ?, ?, ?)",
+			r.ID, r.WindowID, *r.Position, r.Payload, r.UpdatedAt); err != nil {
+			return err
+		}
+	}
+	for _, r := range snapshot.WorkspaceTabs {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO session_workspace_tabs (id, window_id, workspace_id, position, payload, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+			r.ID, r.WindowID, r.WorkspaceID, *r.Position, r.Payload, r.UpdatedAt); err != nil {
+			return err
+		}
+	}
+	for _, r := range snapshot.PaneTabs {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO session_pane_tabs (id, workspace_tab_id, position, kind, payload, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+			r.ID, r.WorkspaceTabID, *r.Position, r.Kind, r.Payload, r.UpdatedAt); err != nil {
+			return err
+		}
+	}
+	for _, r := range snapshot.LayoutSnapshots {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO session_layout_snapshots (workspace_tab_id, layout_version, payload, updated_at) VALUES (?, ?, ?, ?)",
+			r.WorkspaceTabID, r.LayoutVersion, r.Payload, r.UpdatedAt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func resetSession(t *testing.T, h *hostServices, revision string, keys ...string) (sessionResetResult, uint64, string) {
+	t.Helper()
+	if keys == nil {
+		keys = []string{}
+	}
+	input, err := json.Marshal(sessionResetRequest{revision, sessionResetKeys{keys}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	cursor, code := h.writeSessionOperation(t.Context(), "reset", bytes.NewReader(input), &output, "")
+	var result sessionResetResult
+	if code == "" {
+		if err := json.Unmarshal(output.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return result, cursor, code
+}
+
+func bootstrapSession(t *testing.T, h *hostServices, id string) sessionCommandReply {
+	t.Helper()
+	result, code := runCommand(h, id, "session.bootstrap", "{}")
+	if code != "" {
+		t.Fatal(code)
+	}
+	return result
 }
 
 func TestSessionNativeInterop(t *testing.T) {
@@ -53,10 +164,11 @@ func TestSessionNativeInterop(t *testing.T) {
 	if err := os.WriteFile(path+".session.json", output.Bytes(), 0600); err != nil {
 		t.Fatal(err)
 	}
-	reply.Snapshot.PaneTabs[1].Payload = `{"url":"https://changed.invalid"}`
-	result, _, code := sessionReplace(t, h, reply.SessionRevision, reply.Snapshot)
-	if code != "" || result.SessionRevision == reply.SessionRevision {
-		t.Fatal(result, code)
+	if _, code := runCommand(h, "native-rename", "pane.rename", renameArguments(reply.Snapshot.PaneTabs[1].ID, "Go browser title")); code != "" {
+		t.Fatal(code)
+	}
+	if sessionRead(t, h).SessionRevision == reply.SessionRevision {
+		t.Fatal("pane.rename did not write")
 	}
 	data, err := os.ReadFile(h.storage.databasePath)
 	if err != nil {
@@ -142,5 +254,28 @@ func TestSessionLargeReadThroughSharedExchange(t *testing.T) {
 	}
 	if reply.Snapshot.Windows[0].Payload != payload || reply.Snapshot.Windows[0].UpdatedAt != "stored timestamp" {
 		t.Fatal("row changed")
+	}
+}
+
+func TestSessionExchangeRejectsReplace(t *testing.T) {
+	h := sessionFixture(t)
+	digest := sha256.Sum256([]byte("{}"))
+	payload, err := json.Marshal(hostExchangeRequest{Method: "replace", Size: 2, Digest: hex.EncodeToString(digest[:])})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := hostRequest{Version: 1, ID: "replace-exchange", Identity: &h.identity, Method: "session.exchange.begin", Payload: payload}
+	reply := h.execute(t.Context(), req)
+	if reply.Error == nil || reply.Error.Code != "invalid_request" || len(reply.Result) != 0 || len(h.sessions.entries) != 0 {
+		for id := range h.sessions.entries {
+			h.sessions.remove(id)
+		}
+		t.Fatalf("replace exchange should fail before allocating a receipt: %+v", reply)
+	}
+
+	req.Method, req.Payload = "session.replace", json.RawMessage("{}")
+	reply = h.execute(t.Context(), req)
+	if reply.Error == nil || reply.Error.Code != "unsupported_method" {
+		t.Fatalf("direct replace should be unsupported: %+v", reply)
 	}
 }

@@ -20,7 +20,11 @@ struct SSHProfileRootSearchSourceSwiftPMTests {
     #expect(row.actionID == nil)
     #expect(row.primaryAction.title == "Connect")
     #expect(row.primaryAction.actionID == "ssh.connect_profile")
-    #expect(row.primaryAction.payload == ["profile_id": .string(profile.id.uuidString)])
+    #expect(
+      row.primaryAction.payload == [
+        "profile_id": .string(profile.id.uuidString),
+        "expected_revision": .string(String(profile.profileRevision)),
+      ])
     #expect(row.secondaryActions.map(\.actionID) == ["ssh.edit_profile", "ssh.delete_profile"])
     #expect(row.secondaryActions.map(\.enabled) == [true, true])
     #expect(

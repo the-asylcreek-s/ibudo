@@ -6,7 +6,7 @@ import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoDiffRuntime
-@_spi(WorkspaceLifecycle) @_spi(TerminalContextProviderWriters) import IbudoPaneRuntime
+@_spi(TerminalContextProviderWriters) import IbudoPaneRuntime
 import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
@@ -86,17 +86,6 @@ final class PaneKeyboardFocusState {
     }
     return owner?.paneID
   }
-}
-
-enum WorkspaceDeletionRuntimeResult: Equatable {
-  case alreadyClosing
-  case closeInProgress
-  case deleted(WorkspaceID, selectedWorkspaceID: WorkspaceID)
-  case protectedDefault(WorkspaceID)
-  case notFound(WorkspaceID)
-  case stalePlan(WorkspaceID)
-  case requiresConfirmation(ActionConfirmationPrompt)
-  case failed(TerminalRuntimeFailure)
 }
 
 @MainActor
@@ -189,18 +178,6 @@ enum RuntimeLaunchBootstrap {
     sshProfileActionPresentation:
       @escaping @Sendable (SSHProfileActionPresentationRequest) ->
       SSHProfileActionEffectResult = { _ in .unavailable },
-    sshLaunchAttemptClock: @escaping @MainActor @Sendable () -> Date = { Date() },
-    sshLaunchAttemptScheduler:
-      @escaping @Sendable (@escaping @Sendable () -> Void) -> Void = { operation in
-        DispatchQueue.global(qos: .utility).async(execute: operation)
-      },
-    sshRecordLaunchAttempt:
-      (
-        @Sendable (UUID, Date) throws ->
-          SSHProfileMutationOutcome<SSHProfileMutationAcknowledgement>
-      )? = nil,
-    sshLaunchAttemptDiagnosticRecorder:
-      (@Sendable (SSHProfileLaunchAttemptDiagnostic) -> Void)? = nil,
     sshCoordinateProfileDeletion:
       (@Sendable (SSHProfileCredentialDeletionTarget) async -> SSHCredentialCoordinationResult)? =
       nil,
@@ -237,7 +214,6 @@ enum RuntimeLaunchBootstrap {
           )
           : nil
       },
-    terminalMetadataScheduler: TerminalMetadataScheduling = TerminalMetadataDispatchScheduler(),
     terminalMetadataProjectionInvalidationObserver: (@MainActor () -> Void)? = nil,
     workspaceProjectionInvalidationObserver: (@MainActor () -> Void)? = nil,
     terminalMetadataVisiblePaneSync:
@@ -318,20 +294,6 @@ enum RuntimeLaunchBootstrap {
       ?? SSHProfileRuntimeStore(loadProfiles: { try await sshService.profiles().value })
     let currentProfileRead: @Sendable (UUID) async throws -> SSHProfileReadResult? =
       sshCurrentProfileRead ?? { try await sshService.profile(id: $0) }
-    let recordLaunchAttemptDiagnostic =
-      sshLaunchAttemptDiagnosticRecorder ?? { diagnostic in
-        guard let runtimeTraceRecorder else { return }
-        let span = runtimeTraceRecorder.startSpan(
-          name: "ssh.profile_launch_attempt",
-          category: .action,
-          attributes: [
-            "operation": .string(diagnostic.operation),
-            "result": .string(diagnostic.result),
-            "failure.code": .string(diagnostic.failureCode.rawValue),
-          ]
-        )
-        span.finish(status: .failed)
-      }
     let refreshProfileAction: @Sendable () -> SSHProfileActionEffectResult = {
       if Thread.isMainThread {
         MainActor.assumeIsolated { profileSearchRuntime.refresh() }
@@ -383,7 +345,6 @@ enum RuntimeLaunchBootstrap {
         defaultCWD: defaultTerminalCWD,
         adapterFactory: terminalRuntimeAdapterFactory,
         sshRemoteCapabilityRuntimeFactory: sshRemoteCapabilityRuntimeFactory,
-        metadataScheduler: terminalMetadataScheduler,
         metadataProjectionInvalidationObserver:
           terminalMetadataProjectionInvalidationObserver,
         metadataVisiblePaneSync: terminalMetadataVisiblePaneSync
@@ -459,12 +420,6 @@ enum RuntimeLaunchBootstrap {
         connectionService: connectionService,
         resumePendingMutation: { try await sshProfileBackend.resumePendingMutation($0) },
         profileSnapshot: { profileSearchRuntime.validProfiles },
-        resolveProfileIdentity: { profileID in
-          guard case .valid(let profile) = try await currentProfileRead(profileID) else {
-            return nil
-          }
-          return try? SSHPaneLaunchIdentity(profile: profile)
-        },
         readProfile: currentProfileRead,
         readLocalCredentialProfile: readLocalSSHCredentialProfile ?? { _ in nil },
         readRecoveryIntent: { try await sshService.recoveryIntent(id: $0) },
@@ -495,12 +450,6 @@ enum RuntimeLaunchBootstrap {
           profileSearchRuntime.addObserver(for: kinds, observer)
         },
         publishPaneProjection: profileSearchRuntime.publishPaneProjection,
-        launchAttemptClock: sshLaunchAttemptClock,
-        launchAttemptScheduler: sshLaunchAttemptScheduler,
-        recordLaunchAttempt: sshRecordLaunchAttempt ?? { _, _ in
-          .succeeded(SSHProfileMutationAcknowledgement())
-        },
-        recordLaunchAttemptDiagnostic: recordLaunchAttemptDiagnostic,
         retrieveCredential: sshCredentialRetrieve ?? { credentialID in
           Result { try sshCredentialKeychainStore.retrieve(id: credentialID) }
             .mapError { ($0 as? SSHCredentialKeychainError) ?? .failed }
@@ -689,6 +638,7 @@ extension RuntimeLaunchBootstrap {
     source: String,
     confirmation: ActionDispatchConfirmation = .none,
     tracing: ActionDispatchTraceContext = ActionDispatchTraceContext(),
+    reportsRemoteRefusal: Bool = false,
     perform: (() -> ActionDispatchResult)? = nil
   ) -> ActionDispatchResult {
     let isSecretInsertion = SSHSecretInsertionActionID.contains(request.id)
@@ -701,9 +651,14 @@ extension RuntimeLaunchBootstrap {
         attributes: dispatchSpanAttributes(request: request, source: source, context: context)
           .merging(tracing.attributes, uniquingKeysWith: { _, new in new }))
       : nil
-    let result =
-      perform?()
-      ?? runtime.dispatcher.dispatch(request, context: context, confirmation: confirmation)
+    let result = GestureFailurePresenter.$isSuppressed.withValue(
+      GestureFailurePresenter.isSuppressed || source == "command_palette" || source == "local_control"
+    ) {
+      perform?() ?? runtime.dispatcher.dispatch(request, context: context, confirmation: confirmation)
+    }
+    GestureFailurePresenter.reportDispatch(
+      result, action: runtime.dispatcher.registry.canonicalID(for: request.id),
+      source: source, reportsRemoteRefusal: reportsRemoteRefusal)
     let appendFailure =
       recordsGenericDispatchTrace
       ? tracing.appendActivity(result, request, context, span?.context)
@@ -748,16 +703,14 @@ extension RuntimeLaunchBootstrap {
       : nil
 
     do {
-      let result = try await runtime.dispatcher.dispatchAsync(
-        request,
-        context: context,
-        confirmation: confirmation,
-        execute: { operation in
-          runtime.dispatchSuppressingActionMediatedObservations(request) {
-            operation()
-          }
-        }
-      )
+      let result = try await GestureFailurePresenter.$isSuppressed.withValue(
+        GestureFailurePresenter.isSuppressed || source == "command_palette" || source == "local_control"
+      ) {
+        try await runtime.dispatcher.dispatchAsync(
+          request,
+          context: context,
+          confirmation: confirmation)
+      }
       let appendFailure =
         recordsGenericDispatchTrace
         ? tracing.appendActivity(result, request, context, span?.context)
@@ -912,7 +865,7 @@ extension RuntimeLaunchBootstrap {
     return "..." + value.suffix(157)
   }
 
-  private static func traceStatus(for result: ActionDispatchResult) -> RuntimeTraceStatus {
+  static func traceStatus(for result: ActionDispatchResult) -> RuntimeTraceStatus {
     switch result {
     case .succeeded:
       return .succeeded
@@ -921,7 +874,7 @@ extension RuntimeLaunchBootstrap {
     }
   }
 
-  private static func traceAttributes(for result: ActionDispatchResult) -> [String:
+  static func traceAttributes(for result: ActionDispatchResult) -> [String:
     RuntimeTraceAttributeValue]
   {
     switch result {

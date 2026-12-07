@@ -191,6 +191,42 @@ extension PaneActionHandlers {
     store: WorkspaceTabStore,
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
   ) -> ActionAvailability {
+    adjacentTargetAvailability(
+      request: request,
+      context: context,
+      store: store,
+      surfaceForTab: surfaceForTab,
+      hasTarget: { surface, paneID in
+        surface.adjacentSlotID(direction: direction, from: paneID) != nil
+      }
+    )
+  }
+
+  static func focusPaneNavigationAvailability(
+    request: ActionRequest,
+    direction: NavigationDirection,
+    context: ActionContextSnapshot,
+    store: WorkspaceTabStore,
+    surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
+  ) -> ActionAvailability {
+    adjacentTargetAvailability(
+      request: request,
+      context: context,
+      store: store,
+      surfaceForTab: surfaceForTab,
+      hasTarget: { surface, paneID in
+        surface.hasAdjacentPane(direction: direction, from: paneID)
+      }
+    )
+  }
+
+  private static func adjacentTargetAvailability(
+    request: ActionRequest,
+    context: ActionContextSnapshot,
+    store: WorkspaceTabStore,
+    surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?,
+    hasTarget: (BonsplitWorkspaceTabSurface, PaneContentID) -> Bool
+  ) -> ActionAvailability {
     if case .unavailable(let unavailable) = focusedPaneAvailability(
       request: request, context: context, store: store)
     {
@@ -218,7 +254,7 @@ extension PaneActionHandlers {
           reason: "Pane surface is not available.", diagnosticCode: "missing_pane_surface")
       )
     }
-    guard surface.hasAdjacentPane(direction: direction, from: paneID) else {
+    guard hasTarget(surface, paneID) else {
       return .unavailable(
         ActionUnavailable(
           reason: "No adjacent pane is available.",
@@ -226,22 +262,6 @@ extension PaneActionHandlers {
         ))
     }
     return .available
-  }
-
-  static func focusPaneNavigationAvailability(
-    request: ActionRequest,
-    direction: NavigationDirection,
-    context: ActionContextSnapshot,
-    store: WorkspaceTabStore,
-    surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
-  ) -> ActionAvailability {
-    adjacentPaneAvailability(
-      request: request,
-      direction: direction,
-      context: context,
-      store: store,
-      surfaceForTab: surfaceForTab
-    )
   }
 
   static func focusInSlotAvailability(
@@ -410,7 +430,7 @@ extension PaneActionHandlers {
     return store.selectedTab
   }
 
-  private static func targetPaneID(
+  static func targetPaneID(
     request: ActionRequest,
     context: ActionContextSnapshot,
     store: WorkspaceTabStore,

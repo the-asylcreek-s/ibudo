@@ -19,20 +19,11 @@ struct SessionRestorePlanner {
       decoder: decoder, usesReportedCWDForRelaunch: usesReportedCWDForRelaunch)
   }
 
-  func plan(
-    from rows: SessionRowSnapshot,
-    restoreOnStartup: IbudoConfig.RestoreOnStartup
-  ) throws -> SessionRestorePlan {
+  func plan(from rows: SessionRowSnapshot) throws -> SessionRestorePlan {
     let sawSessionRows =
       !rows.windows.isEmpty || !rows.workspaces.isEmpty || !rows.workspaceTabs.isEmpty
       || !rows.paneTabs.isEmpty
       || !rows.layoutSnapshots.isEmpty
-    guard restoreOnStartup == .lastSession else {
-      var plan = SessionRestorePlan.disabledPlan()
-      plan.preservesExistingRowsOnFreshStartup = sawSessionRows
-      return plan
-    }
-
     let decodedRows = rowDecoder.decodeRows(rows)
     var warnings = decodedRows.warnings
     let window = decodedRows.window
@@ -41,26 +32,17 @@ struct SessionRestorePlanner {
     let panes = decodedRows.panes.compactMap(restoredPane)
 
     if !sawSessionRows {
-      return .defaultPlan(
-        defaultTerminalCWD: defaultTerminalCWD, mode: .emptyDefault, warnings: warnings)
+      return .emptyPlan(warnings: warnings)
     }
 
     guard workspaceRowsPresent || !decodedRows.tabs.isEmpty || !rows.windows.isEmpty else {
       if warnings.isEmpty {
-        var plan = SessionRestorePlan.defaultPlan(
-          defaultTerminalCWD: defaultTerminalCWD,
-          mode: .emptyDefault,
-          warnings: warnings
-        )
-        plan.preservesExistingRowsOnFreshStartup = sawSessionRows
-        return plan
+        return .emptyPlan(warnings: warnings)
       }
-      var plan = SessionRestorePlan.recoveredDefaultPlan(
+      return .recoveredDefaultPlan(
         defaultTerminalCWD: defaultTerminalCWD,
         warnings: warnings
       )
-      plan.preservesExistingRowsOnFreshStartup = sawSessionRows
-      return plan
     }
 
     let plannedWorkspaces = buildWorkspaces(
@@ -93,8 +75,7 @@ struct SessionRestorePlanner {
         panes
         .filter { $0.source == RestoredPaneSource.restored && $0.record.kind == .sshTerminal }
         .map { $0.record.id },
-      warnings: warnings,
-      preservesExistingRowsOnFreshStartup: sawSessionRows
+      warnings: warnings
     )
   }
 
@@ -617,6 +598,30 @@ struct SessionRestorePlanner {
     _ warnings: inout [SessionRestoreWarning]
   ) {
     warnings.append(SessionRestoreWarning(code: code, message: message, recordID: recordID))
+  }
+}
+
+struct PlannedSessionTab {
+  let record: WorkspaceTabRecord
+  let warnings: [SessionRestoreWarning]
+  let authoritativePaneIDs: Set<PaneContentID>
+}
+
+extension SessionRestorePlanner {
+  /// Plans one tab from its rows, as `plan` would inside a whole session: view state is stripped
+  /// and panes or layout the rows cannot supply are recovered with a warning. Nil when the tab
+  /// row itself does not decode.
+  func planTab(_ rows: SessionTabRows, displayIndex: Int) throws -> PlannedSessionTab? {
+    let decoded = rowDecoder.decodeRows(try SessionViewStateRows.stripped(rows.snapshot))
+    guard let tab = decoded.tabs.first else { return nil }
+    var warnings = decoded.warnings
+    let record = buildTab(
+      tab, displayIndex: displayIndex,
+      panes: decoded.panes.compactMap(restoredPane).filter { $0.workspaceTabID == tab.id },
+      layouts: decoded.layouts, warnings: &warnings)
+    return PlannedSessionTab(
+      record: record, warnings: warnings,
+      authoritativePaneIDs: Set(rows.panes.map { PaneContentID($0.id) }))
   }
 }
 

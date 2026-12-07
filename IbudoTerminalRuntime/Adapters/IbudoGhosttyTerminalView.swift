@@ -14,6 +14,9 @@ public protocol TerminalPaneHostView: AnyObject {
 @MainActor
 final class IbudoGhosttyTerminalView: TerminalView, TerminalPaneHostView {
   private var connectionStatusView: NSView?
+  /// The status hid this view while it had the keyboard. AppKit takes the keyboard from a hidden
+  /// view and does not give it back when the view is shown again.
+  private var returnsKeyboardWhenShown = false
   private let paneContentID: PaneContentID
   private let isForwarded: Bool
   private let pasteboard: NSPasteboard
@@ -54,10 +57,15 @@ final class IbudoGhosttyTerminalView: TerminalView, TerminalPaneHostView {
   func showConnectionStatus(_ statusView: NSView?) {
     connectionStatusView?.removeFromSuperview()
     connectionStatusView = statusView
+    if statusView != nil, window?.firstResponder === self { returnsKeyboardWhenShown = true }
     // Hide the stale Metal frame, so the status can share the window's theme
     // instead of covering terminal text with a solid background.
     isHidden = statusView != nil
     installConnectionStatusView()
+    guard statusView == nil, returnsKeyboardWhenShown else { return }
+    returnsKeyboardWhenShown = false
+    // Whatever took the keyboard during the outage keeps it.
+    if let window, window.firstResponder === window { window.makeFirstResponder(self) }
   }
 
   override func viewWillMove(toSuperview newSuperview: NSView?) {

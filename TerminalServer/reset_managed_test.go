@@ -79,7 +79,7 @@ func TestManagedResetUsesExactResourceAndAcknowledgesRepeatedClose(t *testing.T)
 	if !closed {
 		t.Fatal("reset left disconnected replay resource open")
 	}
-	stagedID := sshExchangeStage(t, s.host, "ssh.connect", []byte(`{}`))
+	stagedID := sshExchangeStage(t, s.host, "ssh.close", []byte(`{}`))
 	pending.OperationID = stagedID
 	if err := closeResetTerminals(socket, []string{key(pending)}); err != nil {
 		t.Fatal(err)

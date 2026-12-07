@@ -600,11 +600,8 @@ public final class SSHProfileEditorState {
 }
 
 public enum SSHProfilesPanelActionRequests {
-  public static func connect(_ profileID: UUID) -> ActionRequest {
-    ActionRequest(
-      id: "ssh.connect_profile",
-      payload: ["profile_id": .string(profileID.uuidString)]
-    )
+  public static func connect(_ profile: SSHProfile) -> ActionRequest {
+    revisionRequest(id: "ssh.connect_profile", profile: profile)
   }
 
   public static func edit(_ profileID: UUID) -> ActionRequest {

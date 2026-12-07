@@ -1,6 +1,6 @@
 import Foundation
 import IbudoCore
-@_spi(WorkspaceLifecycle) import IbudoPaneRuntime
+import IbudoPaneRuntime
 import IbudoStorage
 import XCTest
 
@@ -67,17 +67,15 @@ final class SessionPaneTitleTests: XCTestCase {
     let store = WorkspaceStore(defaultTerminalCWD: "/repo", now: now)
     let tabs = store.selectedTabStore
     let paneID = try XCTUnwrap(tabs.selectedTab?.paneContents.first?.id)
-    XCTAssertEqual(
-      tabs.renamePaneContent(paneID, in: tabs.selectedTabID, title: "Named Pane"),
-      .renamed(paneID))
+    let named = try settingPaneTitle("Named Pane", paneID: paneID, in: snapshot(store))
+    try install(named, in: store)
 
     let namedRows = try snapshot(store)
     let namedPayload = try panePayload(in: namedRows)
     XCTAssertEqual(namedPayload["titleOverride"] as? String, "Named Pane")
     XCTAssertEqual(try restoredPane(from: namedRows).titleOverride, "Named Pane")
 
-    XCTAssertEqual(
-      tabs.clearPaneContentTitle(paneID, in: tabs.selectedTabID), .cleared(paneID))
+    try install(settingPaneTitle(nil, paneID: paneID, in: namedRows), in: store)
 
     let clearedRows = try snapshot(store)
     let clearedPayload = try panePayload(in: clearedRows)
@@ -116,35 +114,9 @@ final class SessionPaneTitleTests: XCTestCase {
     XCTAssertEqual(
       store.selectedTabStore.selectedTab?.paneContents.first?.titleOverride, "Saved title")
 
-    try install(oldRows, in: store, savedPaneTitles: SessionViewStateRows.paneTitles(in: namedRows))
+    try install(oldRows, in: store)
 
     XCTAssertNil(store.selectedTabStore.selectedTab?.paneContents.first?.titleOverride)
-  }
-
-  func testPassiveInstallKeepsUnsavedLocalRenameAndClear() throws {
-    let store = WorkspaceStore(defaultTerminalCWD: "/repo", now: now)
-    let oldRows = try snapshot(store)
-    let namedRows = try settingPaneTitle("Saved title", in: oldRows)
-    let peerRows = try settingPaneTitle("Peer title", in: oldRows)
-    try install(namedRows, in: store)
-    let savedTitles = SessionViewStateRows.paneTitles(in: namedRows)
-    let tabs = store.selectedTabStore
-    let paneID = try XCTUnwrap(tabs.selectedTab?.paneContents.first?.id)
-    XCTAssertEqual(
-      tabs.renamePaneContent(paneID, in: tabs.selectedTabID, title: "Local title"), .renamed(paneID)
-    )
-
-    try install(peerRows, in: store, savedPaneTitles: savedTitles)
-
-    XCTAssertEqual(tabs.selectedTab?.paneContents.first?.titleOverride, "Local title")
-    XCTAssertEqual(tabs.clearPaneContentTitle(paneID, in: tabs.selectedTabID), .cleared(paneID))
-
-    let peerTitles = SessionViewStateRows.paneTitles(in: peerRows)
-    let baseline = try SessionViewStateRows.sharedContent(snapshot(store), paneTitles: peerTitles)
-    try install(
-      namedRows, in: store, savedPaneTitles: SessionViewStateRows.paneTitles(in: baseline))
-
-    XCTAssertNil(tabs.selectedTab?.paneContents.first?.titleOverride)
   }
 
   func testSharedRowsStripSSHProgramTitleAndKeepUserTitle() throws {
@@ -157,11 +129,9 @@ final class SessionPaneTitleTests: XCTestCase {
       XCTFail("Expected SSH pane creation")
       return
     }
-    XCTAssertEqual(
-      tabs.renamePaneContent(paneID, in: tabs.selectedTabID, title: "Named Pane"),
-      .renamed(paneID))
-    let baseline = try SessionViewStateRows.sharedContent(
-      snapshot(store), stripsProgramMetadata: true)
+    let named = try settingPaneTitle("Named Pane", paneID: paneID, in: snapshot(store))
+    try install(named, in: store)
+    let baseline = try SessionViewStateRows.sharedContent(snapshot(store))
     XCTAssertTrue(tabs.recordSSHTerminalProgramTitle("editor", for: paneID))
     let rows = try snapshot(store)
 
@@ -174,13 +144,15 @@ final class SessionPaneTitleTests: XCTestCase {
     XCTAssertEqual(try payload(in: rows).sshTerminalContext?.titleMetadata.programTitle, "editor")
     XCTAssertEqual(try payload(in: rows).lastProgramTitle, "editor")
 
-    XCTAssertEqual(
-      try SessionViewStateRows.sharedContent(rows, stripsProgramMetadata: true), baseline)
-    let shared = try payload(in: SessionViewStateRows.stripped(rows, stripsProgramMetadata: true))
-    XCTAssertNotNil(shared.sshTerminalContext)
-    XCTAssertNil(shared.sshTerminalContext?.titleMetadata.programTitle)
-    XCTAssertNil(shared.lastProgramTitle)
-    XCTAssertEqual(shared.titleOverride, "Named Pane")
+    XCTAssertEqual(try SessionViewStateRows.sharedContent(rows), baseline)
+    let sharedRow = try XCTUnwrap(
+      SessionViewStateRows.sharedContent(rows).paneTabs.first { $0.id == paneID.rawValue })
+    let shared = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: Data(sharedRow.payload.utf8)) as? [String: Any])
+    let sshContext = try XCTUnwrap(shared["sshTerminalContext"] as? [String: Any])
+    XCTAssertNil(sshContext["titleMetadata"])
+    XCTAssertNil(shared["lastProgramTitle"])
+    XCTAssertEqual(shared["titleOverride"] as? String, "Named Pane")
   }
 
   private func snapshot(_ store: WorkspaceStore) throws -> SessionRowSnapshot {
@@ -193,20 +165,11 @@ final class SessionPaneTitleTests: XCTestCase {
       JSONSerialization.jsonObject(with: Data(row.payload.utf8)) as? [String: Any])
   }
 
-  private func settingPaneTitle(_ title: String, in rows: SessionRowSnapshot) throws
-    -> SessionRowSnapshot
-  {
-    let pane = try XCTUnwrap(rows.paneTabs.first)
-    var payload = try panePayload(in: rows)
-    payload["titleOverride"] = title
-    let data = try JSONSerialization.data(withJSONObject: payload, options: .sortedKeys)
-    var result = rows
-    result.paneTabs = [
-      SessionPaneTabRow(
-        id: pane.id, workspaceTabID: pane.workspaceTabID, position: pane.position,
-        kind: pane.kind, payload: String(decoding: data, as: UTF8.self), updatedAt: pane.updatedAt)
-    ]
-    return result
+  private func settingPaneTitle(
+    _ title: String?, paneID: PaneContentID? = nil, in rows: SessionRowSnapshot
+  ) throws -> SessionRowSnapshot {
+    let target = try paneID ?? PaneContentID(XCTUnwrap(rows.paneTabs.first?.id))
+    return try SessionRestoreFixture.settingPaneTitle(title, paneID: target, in: rows)
   }
 
   private func restoredPane(from rows: SessionRowSnapshot) throws -> PaneContentRecord {
@@ -215,12 +178,11 @@ final class SessionPaneTitleTests: XCTestCase {
 
   private func restorePlan(from rows: SessionRowSnapshot) throws -> SessionRestorePlan {
     try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
-      from: rows, restoreOnStartup: .lastSession)
+      from: rows)
   }
 
   private func install(
     _ rows: SessionRowSnapshot, in store: WorkspaceStore,
-    savedPaneTitles: [PaneContentID: String] = [:],
     savedWorkspaceTabTitles: [WorkspaceTabID: String] = [:]
   ) throws {
     let plan = try restorePlan(from: SessionViewStateRows.stripped(rows))
@@ -231,7 +193,7 @@ final class SessionPaneTitleTests: XCTestCase {
           id: workspace.id, displayIndex: workspace.displayIndex, name: workspace.name,
           isDefault: workspace.isDefault, selectedTabID: try XCTUnwrap(workspace.selectedTabID),
           tabs: workspace.tabs, createdAt: workspace.createdAt, updatedAt: workspace.updatedAt)
-      ], savedPaneTitles: savedPaneTitles, savedWorkspaceTabTitles: savedWorkspaceTabTitles,
+      ], savedWorkspaceTabTitles: savedWorkspaceTabTitles,
       now: now)
   }
 }

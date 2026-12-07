@@ -185,7 +185,7 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
     }
     XCTAssertEqual(profileRuntime.panelProjection?.validRows.first?.processCounts.totalCount, 0)
 
-    runtime.recordObservedSessionLayoutMutation(reason: "pane.layout.geometry")
+    runtime.recordObservedSessionLayoutMutation()
 
     XCTAssertEqual(profileRuntime.panelProjection?.validRows.first?.processCounts.notStarted, 1)
     XCTAssertEqual(panePublications, 1)
@@ -247,42 +247,6 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
     XCTAssertTrue(profileRuntime.panelProjection?.validRows.isEmpty == true)
   }
 
-  func testAcceptedRecencyPersistsAfterLaunchFailureExit() async throws {
-    let database = try StorageTestFixture.migratedDatabase()
-    _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
-    let profile = try Self.profile()
-    let storage = SSHProfileStore(database: database)
-    try storage.insert(profile: profile)
-    let profileRuntime = SSHProfileRuntimeStore(loadProfiles: storage.listProfiles)
-    let adapter = RuntimeLaunchBootstrapHostManagedSSHDebugAdapter()
-    let scheduler = SSHProfilesOperationScheduler()
-    let timestamp = Date(timeIntervalSince1970: 12_345)
-    let runtime = try SSHProfilesRuntimeIntegrationTests.runtime(
-      database: database,
-      profileRuntime: profileRuntime,
-      adapter: adapter,
-      launchAttemptClock: { timestamp },
-      launchAttemptScheduler: scheduler.schedule
-    )
-    await profileRuntime.waitForPendingLoadForTesting()
-
-    try await SSHProfilesRuntimeIntegrationTests.connect(profile, in: runtime)
-    scheduler.runAll()
-    await profileRuntime.waitForPendingLoadForTesting()
-    let request = try XCTUnwrap(adapter.sshPrepareRequests.first)
-    adapter.startHostManagedSSH(for: request.paneContentID)
-    adapter.simulateSSHExit(
-      request.paneContentID,
-      report: .statusOnly(.exited(code: 42))
-    )
-    await Task.yield()
-
-    guard case .valid(let persisted) = try XCTUnwrap(storage.listProfiles().first) else {
-      return XCTFail("Expected persisted profile")
-    }
-    XCTAssertEqual(persisted.lastLaunchAttemptAt, timestamp)
-  }
-
   func testProductionPostDispatchPublishesOnlyDatabaseChangesForNonLayoutActions()
     async throws
   {
@@ -294,7 +258,6 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
     let loader = SSHProfilesCountingStoreLoader(storage.listProfiles)
     let profileRuntime = SSHProfileRuntimeStore(loadProfiles: loader.load)
     let presentations = SSHProfilesPresentationRecorder()
-    let scheduler = SSHProfilesOperationScheduler()
     let traceLines = RuntimeTraceLineSink()
     let cancelImport = SSHImportCoordinator(
       state: SSHImportPreviewState(),
@@ -314,7 +277,6 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
       database: database,
       profileRuntime: profileRuntime,
       presentation: presentations.record,
-      launchAttemptScheduler: scheduler.schedule,
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: traceLines.enqueue),
       importOpenSSHConfig: { _ in cancelImport.beginImport() }
     )
@@ -368,7 +330,6 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
     XCTAssertEqual(loader.callCount, baselineLoads)
     XCTAssertEqual(databasePublications, 0)
     XCTAssertEqual(panePublications, 0)
-    XCTAssertEqual(scheduler.pendingCount, 0)
 
     let draft = try SSHProfileEditableDraft(
       displayName: "Created",
@@ -391,7 +352,6 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
     XCTAssertEqual(loader.callCount, baselineLoads + 1)
     XCTAssertEqual(databasePublications, 1)
     XCTAssertEqual(panePublications, 0)
-    XCTAssertEqual(scheduler.pendingCount, 0)
     XCTAssertEqual(
       try traceLines.records(named: "palette.search").count,
       baselineSearches + 1
@@ -419,13 +379,11 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
     let loader = SSHProfilesCountingStoreLoader(storage.listProfiles)
     let profileRuntime = SSHProfileRuntimeStore(loadProfiles: loader.load)
     let adapter = RuntimeLaunchBootstrapHostManagedSSHDebugAdapter()
-    let scheduler = SSHProfilesOperationScheduler()
     let traceLines = RuntimeTraceLineSink()
     let runtime = try SSHProfilesRuntimeIntegrationTests.runtime(
       database: database,
       profileRuntime: profileRuntime,
       adapter: adapter,
-      launchAttemptScheduler: scheduler.schedule,
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: traceLines.enqueue)
     )
     await profileRuntime.waitForPendingLoadForTesting()
@@ -441,7 +399,6 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
 
     try await SSHProfilesRuntimeIntegrationTests.connect(profile, in: runtime)
     XCTAssertEqual(panePublications, 1)
-    XCTAssertEqual(scheduler.pendingCount, 1)
     let request = try XCTUnwrap(adapter.sshPrepareRequests.first)
     try await waitForPaletteStartup(in: runtime)
     await runtime.waitForPendingCommandUsageWrites()
@@ -462,16 +419,15 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
       request.paneContentID,
       report: .statusOnly(.exited(code: 42))
     )
-    // Closing the pane refreshes the palette context synchronously. The local file
-    // index can refresh it again once the remaining pane's search root is available.
-    XCTAssertEqual(try readySearchCount(), baselineSearches + 1)
+    // The exit only marks the process: the server removes the pane, so the palette context
+    // stays as it is.
+    XCTAssertEqual(try readySearchCount(), baselineSearches)
     // Let any database reload the exit started finish before asserting there was none.
     await profileRuntime.waitForAllPendingLoadsForTesting()
 
-    XCTAssertEqual(panePublications, 4)
+    XCTAssertEqual(panePublications, 3)
     XCTAssertEqual(databasePublications, 0)
     XCTAssertEqual(loader.callCount, baselineLoads)
-    XCTAssertEqual(scheduler.pendingCount, 1)
     withExtendedLifetime([databaseObservation, paneObservation]) {}
   }
 

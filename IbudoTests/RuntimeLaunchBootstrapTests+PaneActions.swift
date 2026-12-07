@@ -27,61 +27,6 @@ extension RuntimeLaunchBootstrapTests {
     )
   }
 
-  func testPaneSplitRightActionDispatchesThroughRuntimeHandler() throws {
-    let database = try Self.migratedDatabase()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
-      configuration: nil,
-      database: database,
-      runtimeTraceRecorder: Self.testTraceRecorder(),
-      copyToPasteboard: { _ in },
-      workspaceTabIDGenerator: .deterministic(prefix: "tab")
-    )
-
-    let projection = WorkspaceTabActionContextProjection(
-      workspaceTabStore: runtime.workspaceTabStore,
-      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
-    )
-    _ = projection.selectedBonsplitSurface()
-
-    let result = runtime.commandRoutingRuntime.dispatcher.dispatch(
-      ActionRequest(id: "pane.split_right"),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
-
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.split_right")))
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.paneContents.count, 2)
-  }
-
-  func testPaneSplitRightKeepsKeyboardOwnershipPendingWithoutAttachedTerminalHost() throws {
-    let database = try Self.migratedDatabase()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
-      configuration: nil,
-      database: database,
-      runtimeTraceRecorder: Self.testTraceRecorder(),
-      copyToPasteboard: { _ in },
-      workspaceTabIDGenerator: .deterministic(prefix: "tab")
-    )
-
-    let projection = WorkspaceTabActionContextProjection(
-      workspaceTabStore: runtime.workspaceTabStore,
-      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
-    )
-    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
-
-    let result = runtime.commandRoutingRuntime.dispatcher.dispatch(
-      ActionRequest(id: "pane.split_right"),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
-
-    let createdPaneID = PaneContentID("pane-2")
-    XCTAssertNotNil(surface.paneID(for: createdPaneID))
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.split_right")))
-    XCTAssertEqual(
-      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, createdPaneID)
-    XCTAssertNil(surface.controller.keyboardFocusedPaneId)
-    XCTAssertNil(runtime.currentActionContext(focusedWindowID: "window-1").keyboardOwnerPane)
-  }
-
   func testPaneCloseLastPaneReturnsUnavailable() throws {
     let database = try Self.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(
@@ -114,7 +59,7 @@ extension RuntimeLaunchBootstrapTests {
   }
 
   func testPaneCloseAvailabilityIsAvailableForSolePaneInNonLastWorkspaceTabWhenPolicyClosesWorkspaceTab()
-    throws
+    async throws
   {
     let adapter = PaneCloseWorkspaceTabTerminalAdapter()
     let runtime = try RuntimeLaunchBootstrap.runtime(
@@ -125,7 +70,7 @@ extension RuntimeLaunchBootstrapTests {
       workspaceTabIDGenerator: .deterministic(prefix: "tab"),
       terminalRuntimeAdapterFactory: { _, _, _ in adapter }
     )
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
@@ -181,109 +126,6 @@ extension RuntimeLaunchBootstrapTests {
     )
     XCTAssertEqual(adapter.closeRequests.map(\.paneContentID), [])
     XCTAssertEqual(adapter.destroyedPaneContentIDs, [])
-  }
-
-  func testPaneCloseLastPaneInNonLastWorkspaceTabClosesWorkspaceTab() throws {
-    let adapter = PaneCloseWorkspaceTabTerminalAdapter()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
-      configuration: Self.configuration(lastPaneExitPolicy: .closeWorkspaceTab),
-      database: Self.migratedDatabase(),
-      runtimeTraceRecorder: Self.testTraceRecorder(),
-      copyToPasteboard: { _ in },
-      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
-      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
-    )
-    _ = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "workspace_tab.create"),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
-
-    let result = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "pane.close"),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
-
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.close")))
-    XCTAssertEqual(runtime.workspaceTabStore.tabs.map(\.id), ["tab-1"])
-    XCTAssertEqual(adapter.closeRequests.map(\.paneContentID), ["pane-2"])
-    XCTAssertEqual(adapter.closeRequests.map(\.reason), [.userRequested])
-    XCTAssertEqual(adapter.destroyedPaneContentIDs, ["pane-2"])
-  }
-
-  func testPaneCloseWorkspaceTabReceiptRefreshesProjectionModel() throws {
-    let adapter = PaneCloseWorkspaceTabTerminalAdapter()
-    var projection: WorkspaceTabActionContextProjection?
-    let runtime = try RuntimeLaunchBootstrap.runtime(
-      configuration: Self.configuration(lastPaneExitPolicy: .closeWorkspaceTab),
-      database: Self.migratedDatabase(),
-      runtimeTraceRecorder: Self.testTraceRecorder(),
-      copyToPasteboard: { _ in },
-      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
-      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
-    )
-    let observer = makeWorkspaceTabDispatchObserver { projection }
-    projection = WorkspaceTabActionContextProjection(
-      workspaceTabStore: runtime.workspaceTabStore,
-      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
-    )
-    _ = projection?.selectedBonsplitSurface()
-    _ = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "workspace_tab.create"),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
-    projection?.refresh()
-
-    let request = ActionRequest(id: "pane.close")
-    let result = runtime.actionDispatcher.dispatch(
-      request,
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
-
-    XCTAssertEqual(projection?.model.tabs.map(\.id), ["tab-1", "tab-2"])
-    observer(request, result)
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.close")))
-    XCTAssertEqual(projection?.model.tabs.map(\.id), ["tab-1"])
-    XCTAssertEqual(projection?.model.selectedTabID, "tab-1")
-  }
-
-  func testPaneCloseLastPaneInNonLastWorkspaceTabRequiresConfirmationBeforeClosingTab() throws {
-    let adapter = PaneCloseWorkspaceTabTerminalAdapter()
-    adapter.closeResults["pane-2"] = .requiresConfirmation(
-      Self.paneClosePrompt(id: "close-pane-2"))
-    let runtime = try RuntimeLaunchBootstrap.runtime(
-      configuration: Self.configuration(lastPaneExitPolicy: .closeWorkspaceTab),
-      database: Self.migratedDatabase(),
-      runtimeTraceRecorder: Self.testTraceRecorder(),
-      copyToPasteboard: { _ in },
-      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
-      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
-    )
-    _ = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "workspace_tab.create"),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
-
-    let firstResult = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "pane.close"),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
-    let retryResult = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "pane.close"),
-      context: runtime.currentActionContext(focusedWindowID: "window-1"),
-      confirmation: .confirmed("close-pane-2")
-    )
-
-    XCTAssertEqual(firstResult, .requiresConfirmation(Self.paneClosePrompt(id: "close-pane-2")))
-    XCTAssertEqual(
-      retryResult,
-      .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.close"))
-    )
-    XCTAssertEqual(runtime.workspaceTabStore.tabs.map(\.id), ["tab-1"])
-    XCTAssertEqual(
-      adapter.closeRequests.map(\.reason),
-      [.userRequested, .userConfirmed("close-pane-2")]
-    )
-    XCTAssertEqual(adapter.destroyedPaneContentIDs, ["pane-2"])
   }
 
   func testPaneFocusLeftIsUnavailableAtBoundaryAndKeepsFocus() throws {
@@ -364,7 +206,7 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertNil(runtime.currentActionContext(focusedWindowID: "window-1").keyboardOwnerPane)
   }
 
-  func testPaneFocusUsesExplicitWorkspaceTabForCoordinatorPresentation() throws {
+  func testPaneFocusUsesExplicitWorkspaceTabForCoordinatorPresentation() async throws {
     let database = try Self.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
@@ -379,7 +221,7 @@ extension RuntimeLaunchBootstrapTests {
     )
     let tabOneSurface = try XCTUnwrap(projection.selectedBonsplitSurface())
     let tabOneBonsplitPaneID = try XCTUnwrap(tabOneSurface.paneID(for: "pane-1"))
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
@@ -400,7 +242,7 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(tabOneSurface.controller.keyboardFocusedPaneId, tabOneBonsplitPaneID)
   }
 
-  func testWorkspaceTabSelectFocusesPaneUsingSelectedTabContext() throws {
+  func testWorkspaceTabSelectFocusesPaneUsingSelectedTabContext() async throws {
     let database = try Self.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
@@ -415,7 +257,7 @@ extension RuntimeLaunchBootstrapTests {
     )
     let tabOneSurface = try XCTUnwrap(projection.selectedBonsplitSurface())
     let tabOneBonsplitPaneID = try XCTUnwrap(tabOneSurface.paneID(for: "pane-1"))
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
@@ -435,55 +277,7 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(tabOneSurface.controller.keyboardFocusedPaneId, tabOneBonsplitPaneID)
   }
 
-  func testPaneMoveRightPreservesPaneContentIDs() throws {
-    let (runtime, surface) = try Self.runtimeWithSplitSurface()
-    let firstPaneID = try XCTUnwrap(surface.controller.focusedPaneId)
-    surface.controller.focusPane(firstPaneID)
-
-    let result = runtime.actionDispatcher.dispatch(
-      ActionRequest(
-        id: "pane.move_right",
-        payload: [
-          "workspace_tab_id": .string("tab-1"),
-          "pane_id": .string("pane-1"),
-        ]
-      ),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
-
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.move_right")))
-    XCTAssertEqual(
-      Set(runtime.workspaceTabStore.selectedTab?.paneContents.map(\.id) ?? []),
-      Set(["pane-1", "pane-2"])
-    )
-  }
-
-  func testPaneMoveRightClaimsMovedPaneKeyboardOwnershipThroughCoordinator() throws {
-    let (runtime, surface) = try Self.runtimeWithSplitSurface()
-    let firstPaneID = try XCTUnwrap(surface.paneID(for: "pane-1"))
-    surface.controller.focusPane(firstPaneID)
-
-    let result = runtime.actionDispatcher.dispatch(
-      ActionRequest(
-        id: "pane.move_right",
-        payload: [
-          "workspace_tab_id": .string("tab-1"),
-          "pane_id": .string("pane-1"),
-        ]
-      ),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
-
-    let movedBonsplitPaneID = try XCTUnwrap(surface.paneID(for: "pane-1"))
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.move_right")))
-    XCTAssertEqual(surface.controller.keyboardFocusedPaneId, movedBonsplitPaneID)
-    XCTAssertEqual(
-      runtime.currentActionContext(focusedWindowID: "window-1").keyboardOwnerPane?.id,
-      "pane-1"
-    )
-  }
-
-  func testPaneToggleMaximizeAvailabilityUsesRequestTargetWhenStoreSelectionDiffers() throws {
+  func testPaneToggleMaximizeAvailabilityUsesRequestTargetWhenStoreSelectionDiffers() async throws {
     let database = try Self.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
@@ -497,9 +291,9 @@ extension RuntimeLaunchBootstrapTests {
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
     )
     let tabOneSurface = try XCTUnwrap(projection.selectedBonsplitSurface())
-    _ = tabOneSurface.performSplitRight(targetPaneContentID: "pane-1")
+    _ = runtime.workspaceTabStore.splitTestPane(from: "pane-1", surface: tabOneSurface)
 
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
@@ -550,7 +344,7 @@ extension RuntimeLaunchBootstrapTests {
     )
   }
 
-  func testPaneCloseAvailabilityUsesRequestTargetWhenStoreSelectionDiffers() throws {
+  func testPaneCloseAvailabilityUsesRequestTargetWhenStoreSelectionDiffers() async throws {
     let database = try Self.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
@@ -564,9 +358,9 @@ extension RuntimeLaunchBootstrapTests {
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
     )
     let tabOneSurface = try XCTUnwrap(projection.selectedBonsplitSurface())
-    _ = tabOneSurface.performSplitRight(targetPaneContentID: "pane-1")
+    _ = runtime.workspaceTabStore.splitTestPane(from: "pane-1", surface: tabOneSurface)
 
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchThroughServer(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
@@ -600,7 +394,7 @@ extension RuntimeLaunchBootstrapTests {
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
     )
     let tabOneSurface = try XCTUnwrap(projection.selectedBonsplitSurface())
-    _ = tabOneSurface.performSplitRight(targetPaneContentID: "pane-1")
+    _ = runtime.workspaceTabStore.splitTestPane(from: "pane-1", surface: tabOneSurface)
 
     let request = ActionRequest(
       id: "pane.close",
@@ -639,7 +433,7 @@ extension RuntimeLaunchBootstrapTests {
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
     )
     let tabOneSurface = try XCTUnwrap(projection.selectedBonsplitSurface())
-    _ = tabOneSurface.performSplitRight(targetPaneContentID: "pane-1")
+    _ = runtime.workspaceTabStore.splitTestPane(from: "pane-1", surface: tabOneSurface)
 
     let request = ActionRequest(
       id: "pane.close",
@@ -664,8 +458,13 @@ extension RuntimeLaunchBootstrapTests {
     )
   }
 
-  func testPaneRenameAndClearUpdateStoreAndPlaceholderTitle() throws {
+  func testPaneRenameAndClearSendCommandsWithoutChangingTheSurface() async throws {
     let (runtime, surface) = try Self.runtimeWithSplitSurface()
+    let channel = recordPaneTitleCommands(on: runtime)
+    let context = runtime.currentActionContext(focusedWindowID: "window-1")
+    let blank = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "pane.rename", payload: ["title": .string("  ")]), context: context)
+    XCTAssertEqual(TitleOrderCase.diagnostic(of: blank), "invalid_pane_title")
 
     let renameResult = runtime.actionDispatcher.dispatch(
       ActionRequest(
@@ -676,17 +475,17 @@ extension RuntimeLaunchBootstrapTests {
           "title": .string("  server  "),
         ]
       ),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
+      context: context
     )
 
     XCTAssertEqual(renameResult, .succeeded(ActionDispatchReceipt(actionID: "pane.rename")))
-    XCTAssertEqual(
-      runtime.workspaceTabStore.selectedTab?.paneContents.first?.titleOverride, "server")
+    try await eventually { channel.sent.count == 1 }
+    XCTAssertNil(runtime.workspaceTabStore.selectedTab?.paneContents.first?.titleOverride)
     let renamedTabID = try XCTUnwrap(
       surface.controller.allTabIds.first {
         surface.placeholderItem(for: $0)?.id == "pane-1"
       })
-    XCTAssertEqual(surface.placeholderItem(for: renamedTabID)?.title, "server")
+    XCTAssertEqual(surface.placeholderItem(for: renamedTabID)?.title, "Terminal 1")
 
     let clearResult = runtime.actionDispatcher.dispatch(
       ActionRequest(
@@ -696,10 +495,15 @@ extension RuntimeLaunchBootstrapTests {
           "pane_id": .string("pane-1"),
         ]
       ),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
+      context: context
     )
 
     XCTAssertEqual(clearResult, .succeeded(ActionDispatchReceipt(actionID: "pane.clear_title")))
+    try await eventually { channel.sent.count == 2 }
+    XCTAssertEqual(channel.sent, [
+      .init(operation: "pane.rename", arguments: ["paneID": "pane-1", "title": "server"]),
+      .init(operation: "pane.clear_title", arguments: ["paneID": "pane-1"]),
+    ])
     XCTAssertNil(runtime.workspaceTabStore.selectedTab?.paneContents.first?.titleOverride)
     XCTAssertEqual(surface.placeholderItem(for: renamedTabID)?.title, "Terminal 1")
   }
@@ -739,7 +543,7 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertTrue(copied.isEmpty)
   }
 
-  func testPaneRenameMutatesSelectedWorkspaceOnly() throws {
+  func testPaneRenameTargetsSelectedWorkspace() async throws {
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: Self.migratedDatabase(),
@@ -751,6 +555,7 @@ extension RuntimeLaunchBootstrapTests {
     let hiddenStore = runtime.selectedWorkspaceTabStore
     _ = runtime.workspaceStore.createWorkspace(name: "Feature")
     let selectedStore = runtime.selectedWorkspaceTabStore
+    let channel = recordPaneTitleCommands(on: runtime)
 
     let result = runtime.actionDispatcher.dispatch(
       ActionRequest(
@@ -766,80 +571,9 @@ extension RuntimeLaunchBootstrapTests {
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.rename")))
     XCTAssertNil(hiddenStore.tabs.first?.paneContents.first?.titleOverride)
-    XCTAssertEqual(selectedStore.tabs.first?.paneContents.first?.titleOverride, "feature terminal")
-  }
-
-  func testPaneRenameAndClearAfterProgramTitleUpdateVisibleTabAndRegistryPresentation() throws {
-    let adapter = RecordingRuntimeMetadataTerminalAdapter()
-    let scheduler = TerminalMetadataTestScheduler()
-    var projection: WorkspaceTabActionContextProjection?
-    let runtime = try RuntimeLaunchBootstrap.runtime(
-      configuration: nil,
-      database: Self.migratedDatabase(),
-      runtimeTraceRecorder: Self.testTraceRecorder(),
-      copyToPasteboard: { _ in },
-      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
-      terminalRuntimeAdapterFactory: { _, _, _ in adapter },
-      terminalMetadataScheduler: scheduler,
-      terminalMetadataVisiblePaneSync: { workspaceTabID, paneContent in
-        projection?.bonsplitSurface(for: workspaceTabID)?.updatePaneContent(paneContent)
-      }
-    )
-    projection = WorkspaceTabActionContextProjection(
-      workspaceTabStore: runtime.workspaceTabStore,
-      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
-    )
-    let surface = try XCTUnwrap(projection?.selectedBonsplitSurface())
-    let tabID = try XCTUnwrap(surface.controller.allTabIds.first)
-    adapter.emitMetadata("pane-1", .title("vim"))
-    scheduler.run()
-
-    let renameResult = runtime.actionDispatcher.dispatch(
-      ActionRequest(
-        id: "pane.rename",
-        payload: [
-          "workspace_tab_id": .string("tab-1"),
-          "pane_id": .string("pane-1"),
-          "title": .string("server"),
-        ]
-      ),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
-
-    XCTAssertEqual(renameResult, .succeeded(ActionDispatchReceipt(actionID: "pane.rename")))
-    XCTAssertEqual(surface.placeholderItem(for: tabID)?.title, "server")
-    XCTAssertEqual(surface.controller.tab(tabID)?.title, "server")
-    XCTAssertEqual(
-      runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-1")?.titleSource,
-      .userOverride
-    )
-    XCTAssertEqual(
-      runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-1")?.hasUserTitleOverride,
-      true
-    )
-
-    let clearResult = runtime.actionDispatcher.dispatch(
-      ActionRequest(
-        id: "pane.clear_title",
-        payload: [
-          "workspace_tab_id": .string("tab-1"),
-          "pane_id": .string("pane-1"),
-        ]
-      ),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
-
-    XCTAssertEqual(clearResult, .succeeded(ActionDispatchReceipt(actionID: "pane.clear_title")))
-    XCTAssertEqual(surface.placeholderItem(for: tabID)?.title, "vim")
-    XCTAssertEqual(surface.controller.tab(tabID)?.title, "vim")
-    XCTAssertEqual(
-      runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-1")?.titleSource,
-      .program
-    )
-    XCTAssertEqual(
-      runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-1")?.hasUserTitleOverride,
-      false
-    )
+    XCTAssertNil(selectedStore.tabs.first?.paneContents.first?.titleOverride)
+    try await eventually { channel.sent.count == 1 }
+    XCTAssertEqual(channel.sent.first?.arguments["paneID"], "pane-2")
   }
 
   private static func paneClosePrompt(

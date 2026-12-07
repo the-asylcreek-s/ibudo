@@ -4,36 +4,52 @@ import Testing
 
 @Suite("SSHTerminalPaneContractSwiftPMTests")
 struct SSHTerminalPaneContractSwiftPMTests {
-  @Test
-  func managedResourceSurvivesCodableWithoutPersistingHelperState() throws {
-    let resource = ServerSSHConnectionResource(
-      owner: ServerIdentity(serverID: "owner", epoch: "epoch"), connectionID: "connection",
-      generation: "generation", terminalID: "terminal", profileID: "profile", profileRevision: 1)
-    let context = SSHTerminalPaneContext(
-      launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "prod-web"),
-      remoteCapabilitySessionID: "live-helper-session", remoteCapabilityState: .unavailable,
-      serverResource: resource, closePending: true)
-    let data = try JSONEncoder().encode(context)
-    let restored = try JSONDecoder().decode(SSHTerminalPaneContext.self, from: data)
-    #expect(restored.serverResource == resource)
-    #expect(restored.closePending)
-    #expect(restored.remoteCapabilitySessionID == nil)
-    #expect(restored.remoteCapabilityState == .notStarted)
-    #expect(!String(decoding: data, as: UTF8.self).contains("live-helper-session"))
+  private static let resource = ServerSSHConnectionResource(
+    owner: ServerIdentity(serverID: "owner", epoch: "epoch"), connectionID: "connection",
+    generation: "generation", terminalID: "terminal", profileID: "profile", profileRevision: 1)
+
+  private static func row(_ context: SSHTerminalPaneContext) throws -> [String: Any] {
+    try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(context)) as? [String: Any])
   }
 
   @Test
-  func pendingCloseSurvivesCodableWithOriginalOperation() throws {
-    let operation = ServerSSHPendingConnection(
-      owner: ServerIdentity(serverID: "owner", epoch: "epoch"), operationID: UUID().uuidString)
-    let context = SSHTerminalPaneContext(
-      launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "prod-web"),
-      pendingServerConnection: operation, closePending: true)
-    let restored = try JSONDecoder().decode(
-      SSHTerminalPaneContext.self, from: JSONEncoder().encode(context))
-    #expect(restored.pendingServerConnection == operation)
-    #expect(restored.closePending)
-    #expect(restored.serverResource == nil)
+  func serverOwnedKeysAreReadFromTheRowAndNeverEncoded() throws {
+    let json = """
+      {
+        "launchIdentity": \(String(decoding: try JSONEncoder().encode(SSHPaneLaunchIdentity.testProfile(address: "prod-web")), as: UTF8.self)),
+        "serverResource": \(String(decoding: try JSONEncoder().encode(Self.resource), as: UTF8.self)),
+        "connection": {"state": "failed", "error": "launch_failed"}
+      }
+      """.data(using: .utf8)!
+    let context = try JSONDecoder().decode(SSHTerminalPaneContext.self, from: json)
+    #expect(context.serverResource == Self.resource)
+    #expect(context.connection == SSHConnectionRowState(state: .failed, error: "launch_failed"))
+    let encoded = try Self.row(context)
+    #expect(encoded["serverResource"] == nil)
+    #expect(encoded["connection"] == nil)
+  }
+
+  @Test
+  func connectionStateMapsToProcessStateAndReconnect() {
+    func context(_ connection: SSHConnectionRowState?, resource: Bool = true) -> SSHTerminalPaneContext {
+      SSHTerminalPaneContext(
+        launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "prod-web"),
+        serverResource: resource ? Self.resource : nil, connection: connection)
+    }
+    let cases: [(SSHConnectionRowState, SSHProcessState, Bool)] = [
+      (.init(state: .accepted), .launching, false),
+      (.init(state: .authenticating), .launching, false),
+      (.init(state: .connected), .running, false),
+      (.init(state: .failed, error: "launch_failed"), .launchFailed, true),
+      (.init(state: .lost, error: "server_restarted"), .exited, true),
+      (.init(state: .disconnected, exitCode: 255), .exited, true),
+      (.init(state: .disconnected, exitCode: 0), .exited, false),
+    ]
+    for (connection, process, reconnect) in cases {
+      #expect(connection.processState == process)
+      #expect(context(connection).canReconnect == reconnect, "\(connection.state)")
+    }
+    #expect(context(nil, resource: false).canReconnect)
   }
 
   @Test
@@ -59,7 +75,6 @@ struct SSHTerminalPaneContractSwiftPMTests {
     #expect(context.remoteCapabilityState == .notStarted)
     #expect(context.processState == .notStarted)
     #expect(context.startupIntent == .sshSession)
-    #expect(!context.closePending)
     #expect(context.titleMetadata.programTitle == "ssh")
   }
 
@@ -95,7 +110,6 @@ struct SSHTerminalPaneContractSwiftPMTests {
     let context = try JSONDecoder().decode(SSHTerminalPaneContext.self, from: data)
 
     #expect(context.launchIdentity == SSHPaneLaunchIdentity.testProfile(address: "prod-web"))
-    #expect(!context.closePending)
     #expect(context.requestedRemoteCWD == nil)
     #expect(context.reportedRemoteCWD == nil)
     #expect(context.remoteCapabilitySessionID == nil)

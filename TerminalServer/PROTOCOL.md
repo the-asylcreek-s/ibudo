@@ -58,9 +58,9 @@ detaches the viewer; it does not terminate the shell.
   and `hostDefaults`. The last accepted owner cwd takes precedence over an
   attach request's cwd. Concurrent retries share one new process for the pane ID.
   Attaching a recorded exited ID returns `exited` with its `exitCode` and spawns
-  nothing. For ordinary shells with host services, `exitContext` carries the
-  owner policy and latest accepted cwd at exit. These inputs are retained with
-  the tombstone. Its pane ID identifies the exit until committed layout removal. An invalid managed SSH record is reduced to a lost ID that cannot be
+  nothing. The server applies the exit policy itself (see Terminal exit policy
+  under `session.command`). Its pane ID
+  identifies the exit until committed layout removal. An invalid managed SSH record is reduced to a lost ID that cannot be
   recreated. Terminating a lost or exited ID forgets it.
 - `input`: base64 `data`, delivered to the attached PTY. Input leaves size ownership unchanged.
   `server.info` and the attach snapshot advertise `inputAcknowledgements: true`.
@@ -142,6 +142,35 @@ detaches the viewer; it does not terminate the shell.
   `serverID`, random per server process, and `build`, the fingerprint of the sources
   the server was built from (absent in development builds and servers older than it),
   and `replaced: true` once the executable it started from has been replaced on disk.
+
+- `relay`: stream op on a fresh connection, after `hello`; advertised as
+  `relay.open` in `server.info` methods on an owning server. Requests:
+  `{"op":"relay","target":{"kind":"loopback","host":"localhost","port":3000}}`
+  or
+  `{"op":"relay","target":{"kind":"ssh","paneID":"<id>","host":"localhost","port":3000}}`.
+  For `loopback`, the server dials the target on its own machine (`localhost`
+  tries `127.0.0.1`, then `::1`). For `ssh`, the server resolves `paneID` to
+  the pane's live `sshConnected` connection, opens `ssh -W host:port` over its
+  ControlMaster (at most 64 concurrent relays per connection), and waits a 1
+  second grace period on the first open to a port (subsequent opens to that
+  port skip the grace) because `ssh -W` is silent on success and exits on
+  refusal; `AllowTcpForwarding no` and a closed port are not distinguishable.
+  If a relay skips the grace period and ends without sending any bytes, the
+  next open waits again.
+  On success the server replies `{"type":"relay"}`; from then on both
+  directions carry raw bytes with no framing, and the client sends nothing
+  until it has read that line. Failure replies
+  `{"type":"error","code":...,"message":...}` and closes. Codes:
+  `relay_invalid` (unknown `kind`, missing target, empty `paneID` for `ssh`,
+  port outside 1-65535), `relay_refused` (host is not `localhost` or a loopback
+  IP literal; names are never resolved), `relay_unreachable` (loopback dial
+  failed or timed out after 5 seconds), `relay_no_connection` (no live
+  `sshConnected` connection or socket directory for `paneID`),
+  `relay_forward_failed` (`ssh -W` failed to start or exited within the grace
+  period; carries no stderr text), `relay_busy` (64 live relays on that SSH
+  connection). When one side ends cleanly the other side's write end is
+  half-closed and the stream finishes once both directions have; any other error
+  closes both. No authorization beyond socket access.
 
 Protocol 3 requires the host services used by panels. Protocol 2 supported terminals only.
 
@@ -295,7 +324,7 @@ the exchange does not allow names that method. Exchange receipts store only the
 `error` code, never this detail.
 
 Some advertised names only run as operations staged through an exchange:
-`ssh.connect`, `ssh.close`, and the other `ssh.exchange` operations through
+`ssh.close` and the other `ssh.exchange` operations through
 `ssh.exchange.begin` with that `method`. Calling one directly returns
 `unsupported_method` with a message naming its exchange. Clients also use these
 names as capability markers.
@@ -313,6 +342,12 @@ reply must fit the response limit; a mutation whose reply would not fit fails
 with `too_large` and is not committed, and a large `read` or `list` fails with
 `too_large`. Use the exchange for large records, or when a lost reply must be
 resolved through `status`.
+
+`ssh.profiles.update` also updates the linked SSH panes' display labels and
+remote file previews' source names when the profile's display name changes.
+The server publishes the pane updates in one session batch after the profile
+commit. Pane titles and stored launch identities are preserved. An update
+with the same name creates no session batch.
 
 `changes.wait` accepts `{"after": revision}` and an optional `domains` array,
 for example `{"after": revision, "domains": ["session"]}`. With `domains` omitted
@@ -422,6 +457,8 @@ An unconfirmed operation keeps its original receipt and epoch.
 are base64-encoded with a 32 KiB raw limit. The receipt carries
 `{id,state,received,size,revision,error?}`. Recover from a lost submit reply
 with status on the same ID. Release completed operations after reading them.
+The staged methods are `read`, `reset` and `acknowledgeReset`. An unknown
+method returns `invalid_request` on begin, before the server allocates a receipt.
 
 The staged `read` command accepts `{}` and returns
 `{sessionRevision,snapshot,resetTerminals}`. The snapshot contains ordered
@@ -441,53 +478,591 @@ add `lineage: {databaseGeneration,resetCounter}` to its result.
 `databaseGeneration` is the string persisted in the database. `resetCounter`
 is an unsigned 64-bit integer that starts at zero each server epoch and
 advances only on a committed layout reset. Compare the generation and reset
-counter with the server identity to detect a reset even if a later replace
-repopulated the layout before the next read. A read with `{}` omits lineage.
-
-The staged `replace` command accepts `{expectedSessionRevision,snapshot}` and
-returns `{sessionRevision,removedTabs:[{workspaceID,tabID}]}`. It validates
-row structure and compares the revision inside the SQLite write transaction.
-A stale revision returns `session_conflict` without changing rows or publishing
-an invalidation. A successful commit advances both the session revision and
-the host cursor. Reset intents and other tables stay outside the replacement.
-
-Include `removedTerminalIDs` in the staged replace payload to opt in to owner
-cleanup. Send an array of unique terminal ID strings, or `[]` to assert that
-the edit removes no ordinary terminals. Order has no effect. IDs must be
-nonempty, at most 256 bytes, and contain no NUL, CR, or LF. A malformed array
-(including `null`) returns `invalid_request`. The server compares the supplied
-set to ordinary terminal pane IDs (`kind: "terminal"`) in the previous
-committed rows that are absent from the new pane rows, or that keep their ID
-under a different kind. Managed SSH terminals
-are excluded and keep their existing close path. A set mismatch returns
-`session_removal_mismatch`. A stale revision still returns `session_conflict`.
-
-After committing, the server fences those IDs against attach for the current
-epoch, clears any exit tombstone, and requests termination through the existing terminal close path before
-publishing the layout change. The shell may still be exiting when the waiter wakes.
-A refused write leaves terminal state alone. Recovering or resubmitting the same
-exchange receipt does not repeat cleanup. Omit `removedTerminalIDs` for legacy
-replace behavior. Both modes return the same result and receipt shapes.
+counter with the server identity to detect a reset even if `session.bootstrap`
+repopulates the layout before the next read. A read with `{}` omits lineage.
 
 Session reads may include a `terminalMetadata` object keyed by pane ID. For ordinary
 terminals it contains optional `cwd` and `title` fields. For managed SSH terminals
 it contains only `title`. The last SSH title survives reconnects until a new one
 arrives and is cleared when the pane is removed. Accepted PTY reports live in the
 terminal ledger and are independent of the layout snapshot and revision.
-A changed report wakes `changes.wait` for the session domain. Clients apply these
-fields locally and omit live reported metadata from layout replacements. Requested
-cwd and explicit title overrides remain layout fields.
+A changed report wakes `changes.wait` for the session domain. Clients apply
+these reports locally. Requested cwd and explicit title overrides remain
+layout fields.
 
 The staged `reset` command accepts `{expectedSessionRevision,resetTerminals}`
-and returns the same result shape as `replace`. It clears the layout and queues
-the supplied keys in one revision-checked transaction. Duplicate keys are ignored.
+and returns `{sessionRevision,removedTabs:[{workspaceID,tabID}]}`. It clears
+the layout and queues the supplied keys in one revision-checked transaction.
+A stale revision returns `session_conflict` and changes nothing. Duplicate
+keys are ignored. On commit, the server advances the reset counter and
+publishes one session change.
+
 `acknowledgeReset` accepts `{resetTerminals}` and returns `{}`. It deletes the
 supplied keys idempotently without advancing the layout revision or host cursor.
 
 The app derives keys and excludes re-adopted local terminals and managed or
 pending SSH resources. It closes resources through the existing helper before
 acknowledging successfully cleaned or obsolete keys. The server treats keys
-as opaque text and leaves terminal closing to the app.
+as opaque text and retires live SSH bindings for the removed panes.
+
+### Session stream
+
+`session.subscribe` opens a long-lived view of the session on a fresh Unix
+socket connection. It is advertised in `server.info` `methods` as a capability
+marker and is not callable through the one-shot `service` op. Frames are NDJSON,
+as for attach. A client may send `hello` first; the connection must have no
+terminal attached. Once the stream starts, its writer is the only one on the
+connection, and replies to earlier requests that the client has not read yet
+are dropped. The client sends its frames in the host service envelope
+inside `{"op":"session","service":<hostRequest>}`. Replies use
+`{"type":"service","service":<hostResponse>}` and match a request by
+`service.id`. Everything else the server sends is a flat `type`-tagged line.
+
+Subscribe with `{"version":1,"id","identity","method":"session.subscribe",
+"payload":{"afterSequence"?}}`. `payload` must be an object with an optional
+unsigned `afterSequence`; unknown fields are rejected. The first server frame
+is always the reply: `result:{"mode":"snapshot"|"resume"}`, or an error and the
+server closes the connection. Errors: `stale_identity` (nil or different
+identity; phase `before_execution`; the reply carries the current identity),
+`incompatible` (version other than 1), `invalid_request` (bad payload, or the
+first frame is not `session.subscribe`), storage failure codes or
+`storage_unavailable` (storage is not ready, in both modes), `unavailable`
+(no host services) and `snapshot_too_large`.
+
+`mode` is `resume` when `afterSequence` was given and the server still keeps
+every batch after it; the missed batches follow. Otherwise it is `snapshot` and
+a `session.snapshot` frame follows. Sequences are the session counter and
+restart with the server process, so a cursor is only meaningful with the
+identity epoch it came from.
+
+| Frame | Fields |
+| --- | --- |
+| `session.snapshot` | `cause` (`subscribe`, `behind`, `reset`), `sequence`, `sessionRevision`, `lineage`, `snapshot`, `resetTerminals` (`[]` when empty), `terminalMetadata` (omitted when empty) |
+| `session.batch` | `sequence`, `sessionRevision`, `upserts` (the five row arrays, never null), `deletes` (`[{table,id}]`, never null), `reveal` (`{paneID,sourcePaneID}`, omitted when absent) |
+| `session.metadata` | `terminalMetadata` |
+
+- `session.snapshot` replaces the client's whole mirror and can arrive at any
+  time. Its rows, revision, sequence, lineage and reset keys come from one
+  consistent read, as in a staged `read`.
+- `session.batch` lists the rows one session write changed. Batches arrive in
+  sequence order. A write that changes nothing records no batch and takes no
+  sequence; a batch without rows is sent only when it carries a `reveal`.
+- `reveal` asks every Mac that follows the stream to bring `paneID` forward: a
+  Mac whose keyboard focus is on `sourcePaneID` selects and focuses `paneID`,
+  and a Mac whose keyboard is anywhere else does nothing. Only a write the
+  server starts for a tool sets it (`tools.open`); `link.open`, `diff.open`,
+  `pane.create` and the terminal exit policy never do. A reveal can ride a batch with no
+  rows, as when `tools.open` reuses a preview, so the sequence stays
+  consecutive and the mirror and revision move as for any batch. The server
+  omits `reveal` from batches it replays on a resume, so a reconnecting client
+  never refocuses for an old open. A batch that follows a `session.snapshot`
+  is live.
+- A batch recorded by `reset` is never sent as a batch. The server sends a
+  `session.snapshot` with `cause:"reset"` instead, also on resume, so batches
+  never cross a reset and the last snapshot's lineage stays true.
+- A subscriber the server kept no batches for (it fell too far behind) gets a
+  `session.snapshot` with `cause:"behind"`. So does one whose batch would
+  exceed the frame budget.
+- `session.metadata` carries the whole pane-keyed map (local terminals by
+  terminal ID, managed SSH panes by pane ID) as a replacement, unfiltered by
+  rows. It is sent only when the map differs from the last one sent on the
+  connection, and never on a server without an owner. A resume has no last
+  map, so it is always followed by one `session.metadata`, empty or not. A
+  managed SSH connection closing also sends it. It has no `sequence`:
+  metadata is independent of the layout revision. A snapshot's
+  `terminalMetadata` is the same map.
+- Server frames stay under the snapshot frame budget. A snapshot over it is
+  answered with a `service` error `snapshot_too_large` (empty `id` once
+  streaming) and the server closes the connection.
+- Client frames are capped by the per-method request size limit. An
+  undecodable or oversize line closes the connection.
+- A write that stalls for 5 seconds closes the connection. Reconnect with the
+  last `sequence` as `afterSequence`.
+
+After subscribing the client may send more frames on the same connection.
+Handlers run in order. `session.subscribe` again returns `invalid_request`
+(`Already subscribed.`), and an unknown method returns `unsupported_method`
+with the `id` echoed; neither closes the connection. Every frame's envelope is
+checked as for one-shot calls, so a wrong identity returns `stale_identity`.
+
+Ordering: before the server writes any reply it first writes every
+`session.batch` that is due, so a client that receives a reply has already
+received every batch up to that reply's `result.sequence`.
+
+#### `session.command`
+
+Commands share the connection. The client sends an intent and the server
+decides under the session lock, writes only the rows the operation names, and
+records one batch.
+
+```json
+{"op":"session","service":{"version":1,"id":"c-18","identity":{…},"method":"session.command","payload":{"commandId":"uuid","operation":"pane.rename","arguments":{"paneID":"…","title":"…"}}}}
+{"type":"service","service":{"version":1,"id":"c-18","identity":{…},"revision":58,"result":{"commandId":"uuid","sequence":14}}}
+```
+
+- The reply matches its request by `service.id`; `revision` is the host
+  cursor. `result.sequence` is the sequence of the batch the command recorded
+  (the current sequence if it changed nothing), and that batch is on the wire
+  before the reply. `result.created` (string map) appears only when an
+  operation creates something.
+- The payload and `arguments` reject unknown fields. `commandId` is 1 to 128
+  bytes. Any peer on the stream may send commands.
+- Receipts: the server keeps the reply of the last 1024 successful commands by
+  `commandId`, in memory only. The same `commandId` with the same operation
+  and arguments returns the stored reply (original `sequence`) and writes
+  nothing. With other arguments it fails with `command_id_reused`. A command
+  that changes nothing is a success and gets a receipt. A failed command has
+  none and may be retried under the same id. After a server restart the
+  identity epoch changes, so a retry gets `stale_identity`.
+- A failed command returns `error:{code,message}` with the same `id`; the
+  connection stays open.
+
+A client that issues a command while the stream is detached waits up to five
+seconds for an attachment before sending. If the stream drops after a send,
+the client can resend once before the original deadline, using the same
+`commandId` and requiring the same server identity.
+
+| Operation | Arguments | Effect |
+| --- | --- | --- |
+| `session.bootstrap` | `{}` | Creates the first session when all session row tables are empty. |
+| `pane.rename` | `{paneID,title}` | Sets the pane's `titleOverride` to the trimmed title. |
+| `pane.clear_title` | `{paneID}` | Removes the pane's `titleOverride`. |
+| `pane.create` | `{workspaceTabID,sourcePaneID,placement,kind,location?,browser?}` | Adds a `terminal`, `filePreview` or `browser` pane next to the source pane. See below. |
+| `browser.set_url` | `{paneID,url}` | Sets the browser pane's shared `currentURL`. See below. |
+| `link.open` | `{workspaceTabID,sourcePaneID,text,cwd?}` | Opens a clicked path as a file preview in the source pane's slot. See below. |
+| `diff.open` | `{workspaceTabID,sourcePaneID?,diff}` | Opens a Diff pane for a repository state in the sender's slot, or reuses the pane that shows it. See below. |
+| `ssh.connect_profile` | `{workspaceTabID,sourcePaneID,placement,profileID,expectedRevision?}` | Adds an SSH pane for a saved profile and starts its connection. See below. |
+| `ssh.reconnect` | `{paneID,expectedGeneration}` | Replaces a pane's down connection with a new attempt. See below. |
+| `tab.rename` | `{workspaceTabID,title}` | Sets the tab's `titleOverride` to the trimmed title. |
+| `tab.clear_title` | `{workspaceTabID}` | Removes the tab's `titleOverride`. |
+| `tab.reorder` | `{workspaceTabID,beforeWorkspaceTabID?}` | Moves the tab before the named tab of the same workspace, or to the end when omitted. |
+| `workspace.rename` | `{workspaceID,name}` | Sets the workspace's `name` to the trimmed name. |
+| `pane.close` | `{paneID,acknowledged?}` | Closes the pane. See below. |
+| `tab.close` | `{workspaceTabID,acknowledged?}` | Closes the tab and its panes. See below. |
+| `pane.move_to_slot` | `{paneID,targetSlotID,targetIndex?}` | Moves the pane into a slot of its tab. See "Layout commands". |
+| `pane.reorder_in_slot` | `{paneID,targetIndex}` | Moves the pane within its slot. See "Layout commands". |
+| `pane.split_with_pane` | `{paneID,targetSlotID,edge}` | Moves the pane into a new slot on one edge of a slot. See "Layout commands". |
+| `layout.set_ratio` | `{workspaceTabID,branchID,ratio}` | Sets a divider's ratio. See "Layout commands". |
+| `tab.create` | `{sourcePaneID}` | Adds a tab with one terminal at the end of the source pane's workspace. See below. |
+| `workspace.create` | `{name?}` | Adds a workspace with one tab and one terminal. See below. |
+| `workspace.delete` | `{workspaceID,acknowledged?}` | Deletes the workspace with its tabs and panes. See below. |
+| `file_preview.set_metadata` | `{paneID,metadata}` | Sets the preview metadata. |
+| `file_preview.set_location` | `{paneID,expectedSSHPaneID,location:{path,rootPath,sshPaneID,sourceName?}}` | Recovers a preview through a reconnected SSH pane. |
+| `diff.set_source` | `{paneID,source:{kind,objectID?,ref?,base?,against?}}` | Sets the captured diff source. |
+
+`session.bootstrap` is also available through a one-shot `session.command`
+service request from either Mac, with the same identity check and receipt
+table as the stream. The one-shot method accepts only this operation. It
+creates the window, base workspace, tab, terminal pane and layout in one batch.
+On creation the receipt's `created` contains `windowID`, `workspaceID`, `tabID`,
+`paneID` and `slotID`. Existing rows return the current sequence without a
+write. Refusals are `invalid_request`, `owner_reset_pending` and
+`cwd_unavailable`. One-shot callers read the committed snapshot after the
+receipt.
+
+Codes: `invalid_request` (malformed payload or arguments, empty or over-long
+`commandId`), `unsupported_operation`, `pane_not_found`, `invalid_pane_title`
+(blank after trimming), `command_id_reused`, `internal_error` (the stored pane,
+tab or workspace payload is not a JSON object), and storage failure codes or
+`storage_unavailable`. The tab and workspace operations add `tab_not_found`
+(the tab is missing, or `beforeWorkspaceTabID` is missing or in another
+workspace), `invalid_tab_title` (blank after trimming), `workspace_not_found`,
+`invalid_workspace_name` (blank after trimming) and
+`protected_default_workspace` (the workspace's payload has `isDefault: true`).
+
+The preview and diff field commands also use `invalid_pane_kind` for an
+incompatible pane or missing context, `invalid_preview_metadata` for invalid
+metadata, `invalid_diff_source` for an invalid captured source, and
+`invalid_location` for invalid recovery locations. Metadata needs non-empty
+`displayName` and `detectedType`, with optional `byteCount` and
+`contentTypeIdentifier`. Diff sources follow the `diff.open` shape rules.
+
+Equal JSON values produce a receipt without a row write or batch, regardless
+of key order, spacing or escaping. Recovery requires the same path and a
+remote location. The server reads the launch identity from the new SSH pane
+and returns `stale_context` if `expectedSSHPaneID` differs from the stored
+preview source pane.
+
+The rename and clear operations write only the one row's `payload` and
+`updated_at`; every other payload key keeps its bytes. `tab.reorder` renumbers
+the workspace's tab positions 0..n-1 and writes only the tab rows whose
+position changes, no pane or layout row. A command that would change nothing
+(same title, no title to clear, a tab already in the target slot) succeeds,
+writes nothing and records no batch. None of them moves selection.
+
+##### `pane.create`
+
+`placement` is `sameSlot` (append to the source pane's slot), `splitRight` or
+`splitBelow` (a new slot after the source slot, split horizontally or
+vertically). `kind` is `terminal`, `filePreview` or `browser`. `location` is required for
+`filePreview` and refused for the other kinds:
+`{path,rootPath?,sshPaneID?,sourceName?}`. Without `sshPaneID` the file is
+local: `path` is absolute and clean, and `rootPath`, if given, is a clean
+parent of it. With `sshPaneID` the file is on that SSH pane's host: `rootPath`
+is required, both paths follow the remote file rules (absolute, at most 4096
+bytes, no control characters, no empty, `.` or `..` component) and `path` lies
+under `rootPath`. The pane must exist and be an `sshTerminal` pane.
+`sourceName` is allowed only with `sshPaneID`.
+
+`browser` is `{url?,profileID?,sshPaneID?}` and is allowed only for `kind:"browser"`
+(`invalid_request` otherwise). Without `url` the pane is empty. `url` is an
+absolute `http` or `https` URL with a host, at most 2048 bytes, with no
+whitespace or control characters and a port of 1 to 65535 when given (no empty
+port), else `invalid_url`. `profileID` defaults to `default`; trimmed it must be 1 to 128
+characters, else `invalid_profile`. `sshPaneID`, when non-empty, must name an
+`sshTerminal` pane in the same workspace as `workspaceTabID`, else `invalid_request`.
+A browser pane is never reused: `outcome`
+is always `created`, and the title is `Browser N`. The row's `browserContext` is
+`{currentURL?,profileID,sshPaneID?}`. The page's title, history and last committed URL are
+not shared: every Mac keeps its own.
+
+The server mints the pane, slot and branch ids. The reply's `result.created` is
+`{paneID,slotID,outcome}`; `outcome` is `created`, or `reused` when the tab
+already shows the same file: the same local `path` (root ignored), or the same
+remote `sshPaneID` and `path`. A reuse returns the existing pane and its slot,
+writes nothing, records no batch and leaves the sequence unchanged.
+
+A creation writes the new pane row, every pane row of the tab whose `position`
+changed (positions follow the layout's leaf order, then each slot's order), and
+the tab's layout row, as one batch. It does not write selection. The server
+writes rows only: the terminal process starts when an app first attaches to the
+pane, and the terminal id is the pane id. A terminal starts in the first
+non-empty of: the source pane's reported cwd, its requested cwd, the same two
+for the tab's first terminal pane (an SSH source pane has none), then the
+home directory.
+
+Codes: `invalid_request`, `unsupported_kind` (`sshTerminal`, `diff`,
+`capturedPanel` or any other kind), `invalid_url`, `invalid_profile`, `tab_not_found`, `source_pane_not_found`,
+`source_pane_not_in_tab` (the pane exists in another tab), `invalid_layout`
+(the tab has no layout row, it does not decode or validate, or it does not
+hold the source pane), `invalid_location`, `cwd_unavailable`. Each refusal
+writes nothing.
+
+##### `browser.set_url`
+
+Arguments `{paneID,url}`. Records the page a browser pane was last pointed at,
+so a Mac that opens the pane later starts there. A Mac that already shows the
+pane keeps its own page; the row never moves it. Writes only that pane row's
+`browserContext.currentURL` and removes `droppedCurrentURL`; every other key
+keeps its bytes. Nothing is written, and no batch recorded, when the stored URL
+already decodes to `url` (Swift escapes `/`; Go does not) and `droppedCurrentURL`
+is not true. Codes:
+`invalid_request`, `pane_not_found`, `not_a_browser_pane`, `invalid_url` (the
+`pane.create` rule; an empty `url` is refused). Each refusal writes nothing.
+
+##### `link.open`
+
+Opens the text a user clicked in a terminal pane as a file preview, so the owner
+app and a viewer take the same path. Arguments:
+`{workspaceTabID,sourcePaneID,text,cwd?}`.
+
+- `text` is the clicked text, 1 to 4096 bytes. The server reads it as a path
+  with an optional `:line[:column]` suffix, a `file:` URL, or something else.
+  The column is parsed and dropped.
+- `cwd` is the directory the app resolved for the pane (the owner app also
+  knows the tmux or Neovim directory; the server knows only the one the shell
+  reported). When present it overrides the server's own lookup. The server
+  cleans it (a trailing slash, `.` and `..`); it must then be absolute (for an
+  SSH pane, valid under the remote file rules), else `invalid_request`. When absent the server uses the pane's own directory: the
+  one its shell reported, else the one it was started in. With neither, a
+  relative path is `link_unresolved`; no other pane's directory and no home
+  directory stands in.
+- The path is resolved as the Swift app did: `~` and `~/…` expand to the
+  server's home directory, `~user` and `$VAR…` are unresolved, a relative path
+  joins the directory. The preview's root is the directory when it contains the
+  file, otherwise the file's folder.
+- The file must be a regular file once links are followed. A link inside the
+  root keeps the clicked name. A link leaving the root opens its target, rooted
+  at the target's folder.
+- For an `sshTerminal` source the file is on the pane's host, checked through
+  the connection's filesystem helper. `~` is unresolved, and `cwd` defaults to
+  the directory the helper reports. The helper's reads refuse links, so a link
+  inside the root is rewritten to its target (in the same root) and a link
+  leaving the root opens its target rooted at the target's folder. The check is
+  a `fs.stat` plus two `fs.resolve` requests (the path and the root) when the
+  root is the pane's directory, otherwise two `fs.resolve` requests. A pane with
+  no known directory is checked against root `/`. The preview is an SSH
+  preview of the source pane: a reuse also compares the launch identity.
+- The preview goes in the source pane's slot (`sameSlot`). An existing preview
+  of the same file is reused, by the `pane.create` rule.
+- The reply's `result.created` is `{paneID,slotID,outcome,line?}` as for
+  `pane.create`. `line` is a decimal string, present when the text carried one.
+
+Prepare phase: `link.open` checks the file before it takes the session lock. A
+retried `commandId` is looked up first and returns its receipt without checking
+again. The check runs with no lock and no transaction, so other commands on any
+connection proceed. It has a 10 second budget (`link_timeout`). The command then
+runs under the lock like any other and re-validates the source pane (still
+present, still in the tab, same kind; for an SSH pane also the same connection,
+connected, with a ready helper of the same session as the check used); a change
+since the check is `stale_context`. The receipt fingerprint is of the client's
+arguments.
+
+Because the check can take time, the server runs a command with a prepare phase
+on its own goroutine: its reply may arrive after the replies of commands sent
+later on the same connection. Match replies by `service.id`. As for every
+command, every batch up to `result.sequence` is on the wire before the reply.
+
+Codes: `invalid_request`, `tab_not_found`, `source_pane_not_found`,
+`source_pane_not_in_tab`, `link_not_a_file` (an external scheme, a `file:` URL without an absolute path,
+or text that is not a path), `link_unresolved` (`~user`, `$VAR`, or a relative
+path with no directory, or an SSH path the helper cannot be asked about),
+`link_not_found` (nothing there, a dangling link or a path through a file),
+`link_is_directory`, `link_not_regular` (a FIFO, socket or device), `link_loop`,
+`link_unresolvable` (the system could not look it up, for example permission
+denied, or the helper could not resolve a link, as an old helper cannot),
+`link_timeout`, `helper_unavailable` (an SSH source whose connection has no
+ready helper, or the helper went away while it resolved a link),
+`stale_context`, and the `pane.create` codes for the preview. Each refusal writes nothing. A source pane
+that is neither a terminal nor an SSH terminal is `invalid_request`.
+
+##### `diff.open`
+
+Opens a Diff pane for one repository state, so the owner app and a viewer take
+the same path. Arguments: `{workspaceTabID,sourcePaneID?,diff}`.
+
+- `diff` is the app's `DiffPaneContext` as it encodes it: `repoRoot`,
+  `repositoryID{root,endpoint}`, `sourceWorkspaceID`, `sourceWorkspaceTabID`,
+  `sourcePaneContentID`, `openedFromPanelMode`, `selectedFile?`, `displayMode`,
+  `fileRailState`, `rendererRestoreState` and `capturedSource`
+  (`{kind: uncommitted|commit|stash|branch, objectID?, ref?, base?, against?}`).
+  The server stores the object as given in the pane's `diffContext`, with
+  unknown keys, and reads only the fields below.
+- It must be a JSON object with `sourceWorkspaceTabID` equal to
+  `workspaceTabID`, `sourceWorkspaceID` equal to the tab's workspace, a
+  `repositoryID` object, an absolute `repoRoot` and a `capturedSource` of one of
+  the four kinds. A commit or stash needs a lower case `objectID` of 40 or 64
+  hex digits, and a stash a `ref` of the form `stash@{n}` with no leading zero.
+  A stash in a repository with an `ssh` endpoint needs `sourcePaneContentID` to
+  name an `sshTerminal` pane of the tab, whose connection resolves the stash.
+  Anything else is `invalid_diff`.
+- `sourcePaneID` is the pane the sender has selected; a new pane goes in its
+  slot, as `pane.create` places `sameSlot`. When absent the server uses
+  `diff.sourcePaneContentID`.
+- Reuse: the first Diff pane of the tab that a slot holds and that has the same
+  `repositoryID` (by value, not spelling), `sourceWorkspaceID`,
+  `sourceWorkspaceTabID` and captured source is reused, as the app's
+  `hasSameStableIdentity` defines it: a commit or stash by `objectID` (a stash
+  whose `ref` moved is the same stash), a branch by `base` and `against`. The
+  server updates only the row's `selectedFile` (the incoming one, else its
+  own) and `capturedSource`. When neither changes it writes nothing and records
+  no batch. A reuse never moves selection; the sender does that.
+- A new pane is titled `Diff N` and added as for `pane.create`; its row's
+  `diffContext` is `diff`. It does not write selection.
+- The reply's `result.created` is `{paneID,slotID,outcome}` as for
+  `pane.create`; `outcome` is `created` or `reused`.
+
+Prepare phase: a stash is resolved before the session lock is taken. The server
+runs `git rev-parse --verify <ref>^{commit}` in `repoRoot` (for an SSH
+repository, through the connection of `sourcePaneContentID`) and refuses
+`stash_not_found` when it does not give `objectID`: a stash that is gone and one
+that moved to another object are the same refusal. The other kinds make no git
+call. A retried `commandId` returns its receipt without resolving again; the
+run phase does not resolve again, as an object id never changes. The prepare
+phase has a 10 second budget and answers `git_timeout`. As with `link.open`, a
+command with a prepare phase runs on its own goroutine: its reply may arrive
+after the replies of commands sent later on the same connection, so match
+replies by `service.id`.
+
+Codes: `invalid_request`, `invalid_diff`, `tab_not_found`,
+`source_pane_not_found`, `source_pane_not_in_tab`, `invalid_layout`,
+`stash_not_found`, `git_timeout`, `git_unavailable` (the repository could not be
+found or git could not run), `helper_unavailable` and `stale_context` (an SSH
+stash whose connection has no ready helper, or whose pane is bound to another
+connection generation). Each refusal writes nothing.
+
+##### `ssh.connect_profile`
+
+Adds an `sshTerminal` pane for a saved SSH profile and starts its connection on
+the owner, so the owner app and a viewer take the same path. `placement` is as
+for `pane.create`. `expectedRevision`, when present and not 0, is the profile
+revision the user saw; omitted or 0 means the current revision.
+
+- The profile is read in the creating transaction. Its row holds the
+  `launchIdentity` (`kind`, `profileID`, `profileRevision` and a `snapshot` of
+  the profile without credential links, tags or usage metadata),
+  `resolvedDisplayLabel` (the display name, or `SSH`), `startupIntent`
+  `ssh_session`, empty `titleMetadata`, and a pre-minted `serverResource`
+  (`owner`, `connectionID`, `generation`, `terminalID` `ssh-<connectionID>`,
+  `profileID`, `profileRevision`) and `connection` `{state: "accepted"}`. The
+  title is `ssh <label>`. No secret is in the row, the receipt or the batch.
+- The transaction also stamps the profile's `last_launch_attempt_at`. It does
+  not change the profile revision.
+- The reply's `result.created` is `{paneID,slotID,outcome}` with outcome
+  `created`. The pane and layout rows are written as for `pane.create`.
+- The connection is registered, and its process started, after the commit and
+  before the batch is on the wire: no Mac sees the row without it. The
+  connection starts at 80 columns by 24 rows and the first attach resizes it.
+  Starting is not part of the reply. If the connection cannot be registered
+  (`state_persistence_failed` in the server log), the reply is still a success
+  and the row soon shows `failed` with `state_persistence_failed`; the app's
+  reconnect applies. A retried `commandId` returns its receipt and starts
+  nothing.
+- Passwords are not sent: OpenSSH prompts in the pane, or the user inserts a
+  saved password from the Mac that holds it.
+
+Codes: the `pane.create` codes for the tab, source and placement
+(`invalid_request`, `tab_not_found`, `source_pane_not_found`,
+`source_pane_not_in_tab`, `invalid_layout`), `profile_not_found`,
+`invalid_profile` (the profile does not decode, or its address is empty, has
+boundary whitespace, starts with `-` or holds a NUL), `stale_revision`,
+`ssh_unavailable` (the server has no owner). Each refusal writes nothing.
+
+##### `ssh.reconnect`
+
+Replaces a pane's down connection with a new attempt in the same pane.
+Arguments are `{paneID,expectedGeneration}`: `expectedGeneration` is the
+`serverResource.generation` the app saw down, or `null` for a pane whose row has
+no `serverResource`. The profile is the saved profile named by the row's
+`launchIdentity` at its current revision. The reply is the standard command
+reply with no `created`.
+
+- The decision is made from the row alone. It applies when the row's generation
+  equals `expectedGeneration` and `connection.state` is `failed`, `lost`, or
+  `disconnected` with an exit code other than 0 (or the row has no
+  `connection`), or when the row has no `serverResource` and `expectedGeneration`
+  is `null`. Anything else is a successful no-op that writes nothing: a live
+  attempt, a clean exit, a newer generation, or a uuid for a pane with no
+  resource.
+- When it applies, one transaction writes the row with a new `serverResource`
+  and `connection` `{state: "accepted"}` and stamps the profile's
+  `last_launch_attempt_at`. After the commit and before the batch is on the
+  wire the server registers the new connection, which closes the pane's old one,
+  as `ssh.connect_profile` does. A retried `commandId` returns its receipt and
+  registers nothing.
+
+Codes: `invalid_request` (also a pane that is not an `sshTerminal`),
+`pane_not_found`, `profile_not_found`, `invalid_profile` (as for
+`ssh.connect_profile`), `ssh_unavailable`. Each refusal writes nothing.
+
+##### `pane.close` and `tab.close`
+
+The app asks; the server decides, edits the rows and layout, and ends the work.
+The reply is `{commandId,sequence}` with no `created`. Selection and focus are
+device state and are never written. These two never delete a workspace or leave
+one without tabs.
+
+- `pane.close` deletes the pane row, closes its slot in the tab's layout and
+  renumbers the sibling positions. A tab's last pane closes the tab instead, but
+  only when the terminal policy `whenLastPaneExits` is `close_workspace_tab`
+  and the workspace has another tab. Otherwise it is `last_pane_rejected`.
+- `tab.close` deletes the tab, its pane rows and its layout row and renumbers
+  the workspace's tab positions. A workspace's only tab is `last_workspace_tab`.
+- After the commit, the server fences the removed local terminal IDs against
+  attach for the current epoch, clears their exit tombstones, and requests
+  hangup. It also retires bindings and closes managed SSH connections for
+  removed SSH panes. The reply may wait on `ssh.close`. The exit that follows
+  does not apply the exit policy.
+- Unless `acknowledged` is true, the server answers `requires_confirmation` when
+  a target terminal pane has a foreground job (not exited), or a target SSH pane
+  has a live managed connection (not disconnected, failed or lost). Other pane
+  kinds never ask. A refused command has no receipt: the app asks the user and
+  resends with a fresh `commandId` and `acknowledged: true`, which skips the
+  check even if a job started meanwhile.
+
+Codes: `invalid_request`, `pane_not_found`, `tab_not_found`,
+`last_pane_rejected`, `last_workspace_tab`, `requires_confirmation`,
+`invalid_layout`. Each refusal writes nothing. Structural refusals come before
+`requires_confirmation`.
+
+##### Layout commands
+
+`pane.move_to_slot`, `pane.reorder_in_slot`, `pane.split_with_pane` and
+`layout.set_ratio` edit one tab's layout. The reply is `{commandId,sequence}`
+with no `created`. Each writes the tab's layout row and the pane rows whose
+`position` changed (positions are renumbered in layout order), and nothing else.
+Selection and focus are device state and are never written.
+
+- The pane operations take the tab from the pane's row. A slot of another tab is
+  `slot_not_found`; the server never moves a pane between tabs.
+- `pane.move_to_slot` puts the pane in the slot at `targetIndex`, clamped to the
+  slot's length; omitted appends. A source slot the move empties is removed and
+  its sibling takes the parent split's place. Moving within the pane's own slot
+  is a reorder.
+- `pane.reorder_in_slot` needs `targetIndex`, the drop position (clamped): the
+  pane ends up before the pane now at that index. `targetIndex` is the pane's own
+  index or the one after it changes nothing.
+- `pane.split_with_pane` splits `targetSlotID` and puts the pane alone in the
+  new slot. `edge` is `left`, `right`, `up` or `down`; `left` and `up` put the new
+  slot first; `left` and `right` split horizontally. A source slot the move
+  empties is removed. A pane alone in its own target is `invalid_layout`.
+- `layout.set_ratio` sets the divider `branchID` to `ratio` (strictly between 0
+  and 1; values outside `(0, 1)` are refused as `invalid_layout`). A branch id
+  survives every change except the one that removes its split (a move that
+  empties a slot, a close); a command that names a removed branch is
+  `branch_not_found`.
+- A command that would change nothing (a pane onto its own position, the ratio
+  already stored) succeeds, writes nothing, records no batch and gets a receipt.
+
+Codes: `invalid_request` (a missing id, a missing `targetIndex` or `ratio`, an
+unknown `edge`), `pane_not_found`, `tab_not_found`, `slot_not_found`,
+`branch_not_found`, `invalid_layout` (including a layout that fails validation
+after the edit). Each refusal writes nothing.
+
+##### `tab.create`, `workspace.create` and `workspace.delete`
+
+The server mints the ids and writes rows only: a new terminal process starts when
+an app first attaches to its pane. Selection and focus are device state and are
+never written: the app that asked selects what was created, once the rows have
+arrived. No command deletes the default workspace or leaves a workspace without
+tabs.
+
+- `tab.create` adds a tab at the end of the source pane's workspace, titled
+  `Tab N` (N = tabs in the workspace + 1), with one terminal `Terminal 1` in a
+  one-slot layout. The terminal starts in the source pane's reported directory,
+  else its requested one, else the source tab's first terminal's, else the home
+  directory. `result.created` is `{tabID,paneID,slotID}`.
+- `workspace.create` adds a workspace after the last one in the window of the
+  first workspace by position. A blank `name` (after trimming) becomes
+  `Workspace N` (N = workspaces in that window + 1). It is never the default
+  workspace. It gets one tab `Tab 1` with one terminal in the home directory.
+  `result.created` is `{workspaceID,tabID,paneID,slotID}`. The window row is not
+  written.
+- `workspace.delete` deletes every pane, layout and tab row of the workspace and
+  then its row, in one batch, and ends the removed panes' terminals and managed
+  SSH connections as `pane.close` does. Remaining workspace positions are not
+  renumbered. A window selection that names the deleted workspace is repaired
+  in both the column and payload, with a window upsert in the same batch. It
+  selects the surviving base workspace, or the first survivor by position and
+  ID if base is absent. Each Mac keeps its own selection while it stays valid.
+  The reply has no `created`. Unless `acknowledged` is true, the server
+  answers `requires_confirmation` under the same rule as `pane.close`, over all
+  the workspace's panes.
+
+Codes: `invalid_request`; `source_pane_not_found`, `cwd_unavailable` (no home
+directory) and `invalid_layout` for `tab.create`; `window_not_found` (no
+workspace rows) and `cwd_unavailable` for `workspace.create`;
+`workspace_not_found`, `protected_default_workspace` and `requires_confirmation`
+for `workspace.delete`. Each refusal writes nothing.
+
+#### Terminal exit policy
+
+The server applies the exit policy once, when a pane's shell exits on its own.
+There is no command: the server starts the write itself, under the session lock,
+with no `commandId` and no receipt, and records one batch that every stream
+client receives. Apps only mark the process as exited and draw the rows that
+arrive.
+
+- It applies to a shell that exits without the app closing its pane. For a
+  managed SSH terminal it applies only on exit code 0; any other code leaves the
+  pane with its exited terminal.
+- The pane's tab has more than one pane row (any kind, a file preview counts):
+  the pane is removed from the layout, its row is deleted and the remaining
+  positions are renumbered. The policy does not matter.
+- Otherwise, under `close_workspace_tab`, when the tab's workspace has more than
+  one tab, the tab, its pane rows and its layout row are deleted and the
+  remaining tabs' positions are renumbered.
+- Otherwise the pane becomes a fresh `terminal` pane with a new id in the same
+  slot and at the same position, keeping the old pane's generated title and
+  title override. It starts in the directory the shell reported at exit, else
+  the pane's requested directory, else the home directory. A replaced SSH pane
+  becomes a local terminal in home.
+- A workspace is never left without tabs, and no workspace row changes. A
+  missing pane row is a no-op. Any other failure is logged and nothing is
+  written; the pane keeps its exited terminal and the user can close it.
+- After committing the removal, the server retires the binding of a removed
+  `sshTerminal` pane and closes and forgets a removed local terminal, fencing
+  its ID against attach for the current epoch.
 
 ### Managed SSH helper retry
 
@@ -738,23 +1313,44 @@ is `{connectionID,generation}`. Its generation identifies one SSH attempt.
 
 | Method | Payload | Result |
 | --- | --- | --- |
-| `ssh.connect` via `ssh.exchange.begin` | `{paneID,profileID,expectedRevision,cols?,rows?}` | Create the binding for a committed SSH pane or return its current snapshot. |
-| `ssh.reconnect` | `{paneID,expectedGeneration,profileID,expectedRevision?,cols?,rows?}` | Replace an observed failed, lost, or non-clean disconnected attempt in the same pane. Pass `null` for an unbound pane. A newer, still-live, or cleanly exited binding is returned as-is. If `expectedRevision` is omitted, the owner uses the current saved profile revision. |
 | `ssh.connections.list` | `{}` | `{connections: [snapshot]}` for every unclosed connection, ordered by `connectionID`. |
 | `ssh.connections.read` | `{connectionID,generation}` | Current snapshot for the exact attempt. |
-| `ssh.connections.operation` | `{operationID}` | Snapshot started by that `ssh.connect` exchange. |
+| `ssh.connections.operation` | `{operationID}` | Snapshot of the connection started under that operation. |
 
 A snapshot is `{paneID,closed,resource:{operationID?,owner,connectionID,generation,terminalID,profileID,profileRevision},state,helper?,startupMilestones?,error?,exitCode?,startedAt?,endedAt?}`.
 Read the list and use its response cursor with `changes.wait` on
-`sshConnections`. Reconcile connections by pane ID and attach to
+`sshConnections`. Look a connection up by the `connectionID` and `generation`
+of the pane row's `serverResource`, not by pane ID, and attach to
 `resource.terminalID` with the exact managed connection reference.
 `startupMilestones` records the ordered stages reached by the attempt:
 `connecting`, `authenticating`, `helperStarting`, `helperReady`, and
 `connected`. The SSH transport can be connected while the helper is starting
 or degraded. Use the current `state` and `helper` for the live presentation.
 
-The owner records the binding before launching the process. A successful
-`session.replace` or `session.reset` retires bindings for removed SSH panes.
+The server writes the connection's resource and state on the pane row, in the
+`sshTerminalContext` of every `sshTerminal` row bound to a connection:
+`serverResource` (the connection resource) and `connection`
+`{state,exitCode?,error?}`. Apps read both keys through the session stream.
+
+- `state` is `accepted` (also while the process is starting), `authenticating`,
+  `connected`, `disconnected`, `failed` or `lost`. A disconnect in progress is
+  not written; the row keeps its state until the process ends.
+- `error` is one of `launch_failed`, `process_exited`, `server_restarted`,
+  `state_persistence_failed`; never free text. `exitCode` is the process's.
+- A change of state, exit code, error or generation is one write to the row and
+  one batch (a pass covers every connection that changed). Startup milestones,
+  helper state and timestamps stay on the connection snapshot and write nothing.
+- At startup, before the server listens, the rows of connections the restart
+  lost show `lost` with `server_restarted`, and a bound row with no
+  `serverResource` gets one. Any `sshTerminal` row whose `serverResource` names
+  a connection the server does not know and whose `connection` is missing or not
+  down is also marked `lost` with `server_restarted` in that first pass. A row
+  bound to another connection than the one that changed, and a removed row, are
+  left alone.
+
+The owner records the binding before launching the process. Pane and tab
+close, workspace deletion, the exit policy and staged reset retire bindings
+for removed SSH panes.
 Viewer detach and application termination leave those bindings running.
 `ssh.close` and `ssh.disconnect` reject bound connections with
 `session_removal_required`. Closed records are omitted from the list.
@@ -956,3 +1552,34 @@ registration lifetime, live foreground process or tmux client ownership,
 and action target. Neovim paths must be clean, absolute, and free of
 control characters. Helper paths, IPC sockets, and channel secrets stay
 server-side.
+
+#### `tools.open`
+
+`tools.open` is `:IbudoOpen` from the Neovim plugin. It is not a host service
+method: the plugin reaches the server through the host tools helper, locally or
+over a managed SSH connection, and the server answers it directly. No app claims
+it, so it needs no app to be showing the tab.
+
+1. The server checks that the request still comes from the live terminal (or
+   the managed SSH pane's ready helper) and reads the source pane's tab. The
+   root is Neovim's working directory when it contains the file, else the
+   file's folder.
+2. With no lock held, it checks the path by the `link.open` rules: a link that
+   leaves the root opens its target, rooted at the target's folder, and a
+   folder or a path that is not a regular file is refused. A path that does not
+   exist still opens, so an unsaved buffer gets its missing preview.
+3. One session write creates the preview in the source pane's slot, as
+   `pane.create` does, or reuses a preview that already shows the file. The
+   write first re-reads the source pane: one that moved to another tab, exited,
+   or is no longer bound to the same connection is refused at once.
+4. The batch carries `reveal:{paneID,sourcePaneID}` with the preview's pane ID.
+   A reused preview records a batch with no rows and the same `reveal`.
+
+The plugin gets the outcome immediately: success, or a refusal code
+(`link.open`'s refusals except `link_not_found`: `link_is_directory`,
+`link_loop`, `link_not_regular`, `link_unresolvable`, `link_timeout`;
+`invalid_request`, `helper_unavailable`, `stale_tool_identity`,
+`stale_tool_context`, `invalid_location`, `internal_error`, or a storage
+code). The whole open has 4 seconds, less than the plugin waits for its helper:
+an open that runs out of time, in the check or waiting for the write, answers
+`link_timeout` and writes nothing.

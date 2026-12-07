@@ -15,7 +15,10 @@ extension TerminalRuntimeClosePolicyTests {
         let runtime = try Self.runtime(adapter: adapter, lastPaneExitPolicy: policy)
         let surface = try Self.selectedSurface(runtime)
         if split {
-          XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+          XCTAssertNotNil(
+            runtime.workspaceTabStore.splitTestPane(
+              from: "pane-1", surface: surface,
+              prepare: { runtime.terminalRuntimeBootstrap.prepare($0, in: $1) }))
         }
         try Self.prepareSavedSSHPane(in: runtime)
         adapter.emitSSHExecSucceeded("pane-1")
@@ -26,9 +29,9 @@ extension TerminalRuntimeClosePolicyTests {
         let report = TerminalProcessExitReport.ghosttyChildExited(
           code: 255, runtimeMilliseconds: 79000)
 
-        runtime.terminalProcessDidExit("pane-1", report: report)
-        runtime.terminalProcessDidExit("pane-1", report: report)
-        runtime.terminalProcessDidExit(
+        adapter.emitProcessExit("pane-1", report: report)
+        adapter.emitProcessExit("pane-1", report: report)
+        adapter.emitProcessExit(
           "pane-1", report: .unknown(source: .ghosttyCloseWithoutExitMetadata))
 
         XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.paneContents.map(\.id), paneIDs)
@@ -41,39 +44,6 @@ extension TerminalRuntimeClosePolicyTests {
         XCTAssertNil(pane.sshTerminalContext?.reportedRemoteCWD)
         try Self.assertRenderable("pane-1", in: surface)
       }
-    }
-  }
-
-  func testExplicitCloseDestroysRetainedSavedSSHRenderer() throws {
-    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
-    let runtime = try Self.runtime(adapter: adapter)
-    let surface = try Self.selectedSurface(runtime)
-    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
-    try Self.prepareSavedSSHPane(in: runtime)
-    adapter.emitSSHExecSucceeded("pane-1")
-    let destroyedBeforeExit = adapter.destroyedPaneContentIDs
-
-    runtime.terminalProcessDidExit("pane-1", status: .exited(code: 255))
-    XCTAssertEqual(adapter.destroyedPaneContentIDs, destroyedBeforeExit)
-    _ = surface.requestCloseFromBonsplitTabChrome(paneContentID: "pane-1")
-
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.paneContents.map(\.id), ["pane-2"])
-    XCTAssertEqual(adapter.destroyedPaneContentIDs, destroyedBeforeExit + ["pane-1"])
-  }
-
-  func testSavedSSHOrdinaryExitsStillClose() throws {
-    for code: Int32 in [0, 42] {
-      let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
-      let runtime = try Self.runtime(adapter: adapter)
-      let surface = try Self.selectedSurface(runtime)
-      XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
-      try Self.prepareSavedSSHPane(in: runtime)
-      let destroyedBeforeExit = adapter.destroyedPaneContentIDs
-
-      runtime.terminalProcessDidExit("pane-1", status: .exited(code: code))
-
-      XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.paneContents.map(\.id), ["pane-2"])
-      XCTAssertEqual(adapter.destroyedPaneContentIDs, destroyedBeforeExit + ["pane-1"])
     }
   }
 

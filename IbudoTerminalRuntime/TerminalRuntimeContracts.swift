@@ -470,30 +470,18 @@ public enum TerminalProcessExitReportSource: String, Equatable, Sendable {
 }
 
 public struct TerminalProcessExitReport: Equatable, Sendable {
-  public struct OwnerContext: Equatable, Sendable {
-    public let cwd: String?
-    public let policy: TerminalLastPaneExitPolicy
-
-    public init(cwd: String?, policy: TerminalLastPaneExitPolicy) {
-      self.cwd = cwd
-      self.policy = policy
-    }
-  }
-
   public var status: TerminalProcessExitStatus
   public var runtimeDurationNanos: UInt64?
   public var source: TerminalProcessExitReportSource
-  public var ownerContext: OwnerContext?
 
   public init(
     status: TerminalProcessExitStatus,
     runtimeDurationNanos: UInt64? = nil,
-    source: TerminalProcessExitReportSource, ownerContext: OwnerContext? = nil
+    source: TerminalProcessExitReportSource
   ) {
     self.status = status
     self.runtimeDurationNanos = runtimeDurationNanos
     self.source = source
-    self.ownerContext = ownerContext
   }
 
   public static func statusOnly(_ status: TerminalProcessExitStatus) -> Self {

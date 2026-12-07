@@ -59,8 +59,10 @@ extension LocalControlEndpointTests {
       owner: ServerIdentity(serverID: "server", epoch: "epoch"), connectionID: "conn-1",
       generation: "gen-1", terminalID: "ssh-conn-1", profileID: profile.id.uuidString,
       profileRevision: profile.profileRevision)
-    XCTAssertTrue(
-      tabStore.updateSSHServerConnection(resource: resource, pending: nil, for: connectedID))
+    var withResource = try XCTUnwrap(
+      tabStore.selectedTab?.paneContents.first { $0.id == connectedID })
+    withResource.sshTerminalContext?.serverResource = resource
+    tabStore.replacePaneContent(connectedID, with: withResource, in: tabStore.selectedTabID)
 
     let response = try fixture.response(
       from: fixture.endpoint(),
@@ -148,7 +150,7 @@ extension LocalControlEndpointTests {
     XCTAssertEqual(profiles.last?.objectValue?["usable"], .bool(false))
   }
 
-  func testCreateReturnsAddressableTabAndPreservesStaleGenerationError() throws {
+  func testCreateReturnsAddressableTabWhenAPeerAddsATabAndPreservesStaleGenerationError() throws {
     let fixture = LocalControlEndpointFixture()
     let endpoint = fixture.endpoint(
       dispatcher: ActionDispatcher(
@@ -157,11 +159,21 @@ extension LocalControlEndpointTests {
           LocalControlEndpointFixture.descriptor(id: "workspace_tab.select", fields: [:]),
         ])),
       runAction: { request, _, _ in
-        if request.id == "workspace_tab.create" {
-          _ = fixture.workspaceStore.selectedTabStore.createTab()
-          fixture.identity.advanceContextGeneration()
+        guard request.id == "workspace_tab.create" else {
+          return .succeeded(ActionDispatchReceipt(actionID: request.id))
         }
-        return .succeeded(ActionDispatchReceipt(actionID: request.id))
+        let tabs = fixture.workspaceStore.selectedTabStore
+        _ = tabs.createTab()
+        _ = tabs.createTab(select: false)
+        fixture.identity.advanceContextGeneration()
+        guard let tab = tabs.selectedTab, let pane = tab.paneContents.first?.id else {
+          XCTFail("Expected a tab and pane for the create receipt")
+          return .succeeded(ActionDispatchReceipt(actionID: request.id))
+        }
+        return .succeeded(
+          ActionDispatchReceipt(
+            actionID: request.id,
+            details: ["workspace_tab_id": .string(tab.id.rawValue), "pane_id": .string(pane.rawValue)]))
       })
     var address = fixture.validTabAddress()
     let created = try fixture.response(
@@ -170,8 +182,10 @@ extension LocalControlEndpointTests {
         address: address, intent: ["kind": "action.run", "action_id": "workspace_tab.create"]))
     XCTAssertEqual(created.target?["workspace_tab"], "tab:tab-one-a")
     let handles = try XCTUnwrap(created.data?["created_handles"]?.objectValue)
-    let tab = fixture.workspaceStore.selectedTabStore.selectedTabID
-    XCTAssertEqual(handles["workspace_tab"], .string(LocalControlHandle.tab(tab.rawValue).rawValue))
+    let tab = try XCTUnwrap(fixture.workspaceStore.selectedTabStore.selectedTab)
+    let pane = try XCTUnwrap(tab.paneContents.first?.id)
+    XCTAssertEqual(handles["workspace_tab"], .string(LocalControlHandle.tab(tab.id.rawValue).rawValue))
+    XCTAssertEqual(handles["pane"], .string(LocalControlHandle.pane(pane.rawValue).rawValue))
     guard case .string(let returnedTab) = handles["workspace_tab"] else {
       return XCTFail("Expected a returned tab handle")
     }
@@ -204,17 +218,36 @@ extension LocalControlEndpointTests {
         id: reserved.slotID, contentIDs: [reserved.paneContent.id],
         selectedContentID: reserved.paneContent.id, createdAt: fixture.now, updatedAt: fixture.now))
     layout.selectedSlotID = reserved.slotID
+    // Another caller's pane lands in the tab while the split is answered.
+    let other = store.reservePlaceholderPaneIdentity(for: tab.id)
+    var crowded = layout
+    crowded.slotRecords[crowded.slotRecords.count - 1].contentIDs.append(other.paneContent.id)
     let registry = try ActionRegistry(descriptors: [
       LocalControlEndpointFixture.descriptor(id: "pane.split_right", fields: [:])
     ])
     let endpoint = fixture.endpoint(
       dispatcher: ActionDispatcher(registry: registry),
       runAction: { request, _, _ in
-        XCTAssertEqual(
-          store.applyBonsplitLayoutSnapshot(
-            layout, to: tab.id, appendingPaneContent: reserved.paneContent),
-          .applied(tab.id))
-        return .succeeded(ActionDispatchReceipt(actionID: request.id))
+        guard case .created(let createdID) = store.createLocalTerminalPane(
+          in: tab.id, paneID: reserved.paneContent.id)
+        else {
+          XCTFail("Expected split pane")
+          return .succeeded(ActionDispatchReceipt(actionID: request.id))
+        }
+        XCTAssertEqual(createdID, reserved.paneContent.id)
+        XCTAssertEqual(store.applyBonsplitLayoutSnapshot(layout, to: tab.id), .applied(tab.id))
+        guard case .created(let otherID) = store.createLocalTerminalPane(
+          in: tab.id, paneID: other.paneContent.id)
+        else {
+          XCTFail("Expected concurrent pane")
+          return .succeeded(ActionDispatchReceipt(actionID: request.id))
+        }
+        XCTAssertEqual(otherID, other.paneContent.id)
+        XCTAssertEqual(store.applyBonsplitLayoutSnapshot(crowded, to: tab.id), .applied(tab.id))
+        return .succeeded(
+          ActionDispatchReceipt(
+            actionID: request.id,
+            details: ["pane_id": .string(reserved.paneContent.id.rawValue)]))
       })
     let split = try fixture.response(
       from: endpoint,
@@ -235,6 +268,44 @@ extension LocalControlEndpointTests {
     XCTAssertEqual(tree?["kind"], .string("split"))
     XCTAssertEqual(tree?["second"]?.objectValue?["slot"], handles["slot"])
     XCTAssertEqual(window?["focused_pane"], handles["pane"])
+  }
+
+  func testNewTerminalReturnsCreatedPaneAndItsSlot() throws {
+    let fixture = LocalControlEndpointFixture()
+    let store = fixture.workspaceStore.selectedTabStore
+    let tab = try XCTUnwrap(store.selectedTab)
+    let created = store.reservePlaceholderPaneIdentity(for: tab.id).paneContent
+    var layout = tab.layoutState
+    let slot = try XCTUnwrap(layout.slotRecords.first).id
+    layout.slotRecords[0].contentIDs.append(created.id)
+    let registry = try ActionRegistry(descriptors: [
+      LocalControlEndpointFixture.descriptor(id: "terminal.new_pane", fields: [:])
+    ])
+    let endpoint = fixture.endpoint(
+      dispatcher: ActionDispatcher(registry: registry),
+      runAction: { request, _, _ in
+        guard case .created(let createdID) = store.createLocalTerminalPane(
+          in: tab.id, paneID: created.id)
+        else {
+          XCTFail("Expected created pane")
+          return .succeeded(ActionDispatchReceipt(actionID: request.id))
+        }
+        XCTAssertEqual(createdID, created.id)
+        XCTAssertEqual(store.applyBonsplitLayoutSnapshot(layout, to: tab.id), .applied(tab.id))
+        return .succeeded(
+          ActionDispatchReceipt(
+            actionID: request.id, details: ["pane_id": .string(created.id.rawValue)]))
+      })
+
+    let response = try fixture.response(
+      from: endpoint,
+      request: Self.request(
+        address: fixture.validTabAddress(),
+        intent: ["kind": "action.run", "action_id": "terminal.new_pane"]))
+
+    let handles = try XCTUnwrap(response.data?["created_handles"]?.objectValue)
+    XCTAssertEqual(handles["pane"], .string(LocalControlHandle.pane(created.id.rawValue).rawValue))
+    XCTAssertEqual(handles["slot"], .string(LocalControlHandle.slot(slot.rawValue).rawValue))
   }
 }
 
@@ -301,6 +372,8 @@ extension LocalControlEndpointTests {
       localControlDiscoveryStore: store
     )
     defer { runtime.sessionLifecycleRuntimeCoordinator.applicationWillTerminate() }
+    // The split is made by the server: this stands in for it and for the rows it sends back.
+    _ = runtime.paneCreateServer
     let record = try XCTUnwrap(store.readDiscoveryRecord())
     guard record.pid == getpid(),
       record.instanceID == runtime.localControlRuntimeIdentity.instanceID
@@ -375,6 +448,7 @@ extension LocalControlEndpointTests {
     XCTAssertNotEqual(paneHandle, address["pane"] as? String)
     XCTAssertEqual(paneHandles["workspace_tab"], .string(tabHandle))
 
+    let channel = recordPaneTitleCommands(on: runtime)
     address["pane"] = paneHandle
     let afterSplit = try await call(["kind": "layout.get"], address: ["workspace_tab": tabHandle])
     address["context_generation"] = try Self.wireGeneration(afterSplit)
@@ -383,9 +457,13 @@ extension LocalControlEndpointTests {
       address: address
     )
     XCTAssertEqual(rename.target?["pane"], paneHandle)
+    XCTAssertEqual(channel.sent, [
+      .init(operation: "pane.rename", arguments: [
+        "paneID": String(paneHandle.dropFirst("pane:".count)), "title": "Split target",
+      ]),
+    ])
     let tab = try XCTUnwrap(hidden.tabStore.tabs.first { $0.id == tabID })
-    let renamed = try XCTUnwrap(tab.paneContents.first { $0.titleOverride == "Split target" })
-    XCTAssertEqual(LocalControlHandle.pane(renamed.id.rawValue).rawValue, paneHandle)
+    XCTAssertFalse(tab.paneContents.contains { $0.titleOverride == "Split target" })
   }
 
   private static func wireString(_ value: LocalControlJSONValue?) throws -> String {

@@ -54,12 +54,13 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
     terminal.emitMetadata(
       context.sourcePaneContentID, .workingDirectory("file://third-host/repo/ignored"))
     XCTAssertEqual(graph.actionContext().lastTerminalLikePane?.localCWD, "/repo")
-    terminal.emitMetadata(
-      context.sourcePaneContentID, .workingDirectory("kitty-shell-cwd://mini/repo/c#?100%41"))
-    XCTAssertEqual(graph.actionContext().lastTerminalLikePane?.localCWD, "/repo/c#?100%41")
-    terminal.emitMetadata(
-      context.sourcePaneContentID, .workingDirectory("file://mini/repo/owner-subdir"))
-    XCTAssertEqual(graph.actionContext().lastTerminalLikePane?.localCWD, "/repo/owner-subdir")
+    let paneKey = context.sourcePaneContentID.rawValue
+    for path in ["/repo/c#?100%41", "/repo/owner-subdir"] {
+      let meta = try JSONDecoder().decode(
+        ServerSessionService.TerminalMetadata.self, from: Data("{\"cwd\":\"\(path)\"}".utf8))
+      graph.terminalMetadata.applyServerMetadata([paneKey: meta])
+      XCTAssertEqual(graph.actionContext().lastTerminalLikePane?.localCWD, path)
+    }
     try await waitUntil {
       git.store.model(for: tabID)?.state.resolvedContext?.localCWD == "/repo/owner-subdir"
     }
@@ -70,8 +71,7 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
     assertSuccess(dispatcher.dispatch(
       ActionRequest(id: "git.open_diff_pane", payload: ["path": .string("owner.txt")]),
       context: graph.actionContext()))
-    let pane = try XCTUnwrap(graph.workspaceStore.selectedTabStore.selectedTab?.paneContents
-      .first { $0.kind == .diff })
+    let pane = try await awaitDiffPane(in: graph.workspaceStore.selectedTabStore)
     _ = git.renderDiff(PaneContentRenderRequest(
       workspaceTabID: tabID, paneContentID: pane.id, displayIndex: 0, title: "Changes",
       kind: .diff, paneContent: pane, isKeyboardFocused: true))
@@ -143,9 +143,7 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
       }
       XCTAssertFalse(palette.isOpen)
     }
-    XCTAssertTrue(
-      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.contains { $0.kind == .diff }
-        == true)
+    _ = try await awaitDiffPane(in: graph.workspaceStore.selectedTabStore)
   }
 
   func testRemotePaletteRemotesScopeListsTheOwnersRemotes() async throws {
@@ -412,7 +410,7 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
     let viewerCallsBeforeReveal = await fixture.local.gitRequests
     let ownerCallsBeforeReveal = await fixture.remote.gitRequests
     XCTAssertEqual(graph.openComposerSourceComment(comment.id, tabID: tabID), .updated)
-    let changes = try XCTUnwrap(store.selectedTab?.paneContents.first { $0.kind == .diff })
+    let changes = try await awaitDiffPane(in: store)
     XCTAssertEqual(changes.diffContext?.selectedFile, "owner.txt")
     _ = git.renderDiff(.init(
       workspaceTabID: tabID, paneContentID: changes.id, displayIndex: 0, title: "Changes",
@@ -438,6 +436,7 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
     let local = fixture.runtime
     let graph = try fixture.activateRemote()
     assertSuccess(graph.dispatch(ActionRequest(id: "workspace_tab.toggle_git_sidebar")))
+    let paneServer = graph.standInPaneCreateServer()
     let git = try XCTUnwrap(graph.git)
     let tabID: WorkspaceTabID = "tab-a"
     try await waitUntil {
@@ -447,8 +446,7 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
 
     assertSuccess(graph.dispatch(
       ActionRequest(id: "git.open_diff_pane", payload: ["path": .string("owner.txt")])))
-    let changes = try XCTUnwrap(
-      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .diff })
+    let changes = try await awaitDiffPane(in: graph.workspaceStore.selectedTabStore)
     _ = git.renderDiff(PaneContentRenderRequest(
       workspaceTabID: tabID, paneContentID: changes.id, displayIndex: 0, title: "Changes",
       kind: .diff, paneContent: changes, isKeyboardFocused: true))
@@ -463,9 +461,9 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
     XCTAssertFalse(support.provider.allowsViewerFiles)
     XCTAssertNil(support.provider.performFileAction(support.context, "owner.txt", .openPreview))
 
-    let preview = try XCTUnwrap(
-      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview })
+    let preview = try await openedPreview(in: graph.workspaceStore.selectedTabStore)
     XCTAssertEqual(preview.filePreviewContext?.location.local?.rootPath, "/repo")
+    XCTAssertEqual(paneServer.received.count, 1)
     try await waitUntil {
       guard case .text(let contents) = graph.files.previews.model(for: preview.id)?.content else {
         return false
@@ -478,7 +476,10 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
     XCTAssertTrue(sidebar.allowsOwnerFilePreview)
     XCTAssertFalse(sidebar.allowsViewerFiles)
     XCTAssertNil(sidebar.performFileAction(repo, "owner.txt", .openPreview))
-    XCTAssertEqual(graph.workspaceStore.selectedTabStore.selectedTab?.focusState.selectedPaneContentID, preview.id)
+    try await waitUntil {
+      paneServer.received.count == 2
+        && graph.workspaceStore.selectedTabStore.selectedTab?.focusState.selectedPaneContentID == preview.id
+    }
     let viewerReads = await fixture.local.fileRequests
     XCTAssertTrue(viewerReads.isEmpty)
     XCTAssertFalse(local.workspaceTabStore.selectedTab?.paneContents.contains { $0.kind == .filePreview } == true)
@@ -907,7 +908,9 @@ class ForwardedGitWorkspaceTestCase: XCTestCase {
         .select(ServerResourceReference(serverID: owner.serverID, resourceID: "base")),
         confirmation: .none)
       guard case .succeeded = result else { throw ServerServiceError.unsupported }
-      return try XCTUnwrap(servers.activeGraph)
+      let graph = try XCTUnwrap(servers.activeGraph)
+      graph.serveDiffOpens()
+      return graph
     }
   }
 
@@ -922,7 +925,7 @@ class ForwardedGitWorkspaceTestCase: XCTestCase {
     let session = SessionPersistenceTransport(
       replies: [.layout("remote", ServerSessionSnapshot(rows: rows)), .mutation("git")]
         + (ownerReportsDirectory ? [.mutation("directory")] : [])
-        + (ownerPreviewText == nil ? [] : [.mutation("preview")]),
+        + (ownerPreviewText == nil ? [] : [.mutation("preview-metadata")]),
       identity: owner)
     let remote = GitOwnerFixture(
       identity: owner, file: "owner.txt", session: session, advertisesGit: ownerAdvertisesGit,
@@ -936,7 +939,7 @@ class ForwardedGitWorkspaceTestCase: XCTestCase {
       database: database, runtimeTraceRecorder: runtimeTrace,
       sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
       restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
-        from: rows, restoreOnStartup: .lastSession),
+        from: rows),
       defaultTerminalCWD: "/repo",
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
     let servers = RemoteServersRuntime(client: client) { _, epoch in

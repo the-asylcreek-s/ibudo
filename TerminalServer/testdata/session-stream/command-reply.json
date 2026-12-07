@@ -1,0 +1,1 @@
+{"type":"service","service":{"version":1,"id":"c-1","identity":{"serverID":"owner","epoch":"epoch"},"revision":2,"result":{"commandId":"cmd-c-1","sequence":2,"created":{"line":"12","outcome":"created","paneID":"C4798DA6-B9BE-4B7D-AFAB-578BEB513E19","slotID":"s1"}}}}

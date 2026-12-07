@@ -17,8 +17,9 @@ extension SSHProfilesRuntimeIntegrationTests {
     )
     await profileRuntime.waitForPendingLoadForTesting()
     let state = SSHProfilesPanelState()
-    let request = SSHProfilesPanelActionRequests.connect(profile.id)
+    let request = SSHProfilesPanelActionRequests.connect(profile)
     let context = runtime.currentActionContext(focusedWindowID: "window-1")
+    runtime.standInSSHServer(profile: profile)
 
     try await state.dispatchAsync(request, context: context) { request, context, confirmation in
       try await runtime.actionDispatcher.dispatchAsync(
@@ -89,10 +90,13 @@ extension SSHProfilesRuntimeIntegrationTests {
     let profile = try Self.profile(name: "Production")
 
     XCTAssertEqual(
-      SSHProfilesPanelActionRequests.connect(profile.id),
+      SSHProfilesPanelActionRequests.connect(profile),
       ActionRequest(
         id: "ssh.connect_profile",
-        payload: ["profile_id": .string(profile.id.uuidString)]
+        payload: [
+          "profile_id": .string(profile.id.uuidString),
+          "expected_revision": .string(String(profile.profileRevision)),
+        ]
       )
     )
     XCTAssertEqual(
@@ -667,7 +671,6 @@ extension SSHProfilesRuntimeIntegrationTests {
     let descriptor = try XCTUnwrap(registry.descriptor(for: "workspace_tab.toggle_ssh_sidebar"))
     XCTAssertEqual(descriptor.context, .workspaceTab)
     XCTAssertTrue(descriptor.sideEffects.contains(.mutatesSession))
-    XCTAssertTrue(DurableSessionActionPolicy().contains("workspace_tab.toggle_ssh_sidebar"))
     XCTAssertTrue(
       RuntimePersistenceReconciliationPolicy.contains("workspace_tab.toggle_ssh_sidebar")
     )

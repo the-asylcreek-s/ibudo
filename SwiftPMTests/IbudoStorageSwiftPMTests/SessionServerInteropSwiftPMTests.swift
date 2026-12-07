@@ -53,7 +53,7 @@ struct SessionServerInteropSwiftPMTests {
   }
 
   @Test(.enabled(if: ProcessInfo.processInfo.environment["IBUDO_SESSION_INTEROP_DATABASE"] != nil))
-  func verifyServerReplace() throws {
+  func verifyServerWrite() throws {
     let path = try #require(ProcessInfo.processInfo.environment["IBUDO_SESSION_INTEROP_DATABASE"])
     let database = try AppDatabase.open(at: URL(fileURLWithPath: path))
     defer { try? database.close() }
@@ -61,7 +61,16 @@ struct SessionServerInteropSwiftPMTests {
     #expect(rows.windows.first?.selectedWorkspaceID == "other")
     #expect(rows.workspaces.map(\.id) == ["base", "other"])
     #expect(rows.paneTabs.map(\.kind) == ["terminal", "browser"])
-    #expect(rows.paneTabs.last?.payload == #"{"url":"https://changed.invalid"}"#)
-    #expect(rows.updatedAt == Date(timeIntervalSince1970: 1_800_000_000))
+    let pane = try #require(rows.paneTabs.last)
+    struct BrowserPayload: Decodable, Equatable {
+      let url: String
+      let titleOverride: String
+    }
+    let payload = try JSONDecoder().decode(BrowserPayload.self, from: Data(pane.payload.utf8))
+    #expect(
+      payload == BrowserPayload(url: "https://example.invalid", titleOverride: "Go browser title"))
+    let seededDate = Date(timeIntervalSince1970: 1_800_000_000)
+    #expect(pane.updatedAt != seededDate)
+    #expect(rows.updatedAt == max(seededDate, pane.updatedAt))
   }
 }

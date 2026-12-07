@@ -30,6 +30,7 @@ extension BuiltInActions {
         payloadSchema: workspaceCreatePayloadSchema,
         sideEffects: [.mutatesSession],
         availability: actions.createAvailability,
+        asyncHandler: actions.createAsync,
         handler: actions.create
       ),
       descriptor(
@@ -50,6 +51,7 @@ extension BuiltInActions {
         payloadSchema: workspaceRenamePayloadSchema,
         sideEffects: [.mutatesSession],
         availability: actions.renameAvailability,
+        asyncHandler: actions.renameAsync,
         handler: actions.rename
       ),
       descriptor(

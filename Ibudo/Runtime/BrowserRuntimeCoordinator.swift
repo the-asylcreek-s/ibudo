@@ -3,7 +3,7 @@ import IbudoAppShell
 import IbudoBrowserRuntime
 import IbudoCommands
 import IbudoCore
-@_spi(WorkspaceLifecycle) import IbudoPaneRuntime
+import IbudoPaneRuntime
 import SwiftUI
 
 @MainActor
@@ -49,7 +49,6 @@ final class BrowserRuntimeCoordinator {
   private let browserRuntimeStore: BrowserRuntimeStore
   private let pendingWebViewFocusRequests: PendingBrowserWebViewFocusRequests
   private let addressFocusRegistry: BrowserAddressFieldFocusRegistry
-  private let sessionPersistenceCoordinator: SessionPersistenceCoordinator?
   private let canRecordRuntimeFailure: @MainActor () -> Bool
 
   init(
@@ -58,7 +57,6 @@ final class BrowserRuntimeCoordinator {
     browserRuntimeStore: BrowserRuntimeStore,
     pendingWebViewFocusRequests: PendingBrowserWebViewFocusRequests,
     addressFocusRegistry: BrowserAddressFieldFocusRegistry,
-    sessionPersistenceCoordinator: SessionPersistenceCoordinator?,
     canRecordRuntimeFailure: @escaping @MainActor () -> Bool = { true }
   ) {
     self.workspaceStore = workspaceStore
@@ -66,7 +64,6 @@ final class BrowserRuntimeCoordinator {
     self.browserRuntimeStore = browserRuntimeStore
     self.pendingWebViewFocusRequests = pendingWebViewFocusRequests
     self.addressFocusRegistry = addressFocusRegistry
-    self.sessionPersistenceCoordinator = sessionPersistenceCoordinator
     self.canRecordRuntimeFailure = canRecordRuntimeFailure
   }
 
@@ -203,7 +200,6 @@ final class BrowserRuntimeCoordinator {
       return
     }
     bonsplitWorkspaceTabSurfaceRegistry.surface(for: tabID)?.updatePaneContent(updatedPane)
-    sessionPersistenceCoordinator?.scheduleDebouncedWrite(reason: "browser.runtime_failure")
   }
 }
 

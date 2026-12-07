@@ -12,8 +12,9 @@ extension AppShellBonsplitLayoutAdapterTests {
   ) {
     let harness = BonsplitSurfaceHarness()
     let surface = harness.makeSurface()
-    surface.splitRight(from: surface.controller.focusedPaneId!)
-    _ = try XCTUnwrap(harness.appendPaneContent(to: surface, slotID: "slot-2"))
+    harness.installSplit(
+      on: surface, axis: .horizontal, selectedSlotID: "slot-2",
+      firstSlotContentIDs: ["pane-1"], secondSlotContentIDs: ["pane-2", "pane-3"])
     return (harness, surface)
   }
 
@@ -67,8 +68,9 @@ extension AppShellBonsplitLayoutAdapterTests {
   func testFocusUpDownStaySlotToSlotAndIgnoreTabOrder() throws {
     let harness = BonsplitSurfaceHarness()
     let surface = harness.makeSurface()
-    _ = try XCTUnwrap(harness.appendPaneContent(to: surface, slotID: "slot-1"))
-    surface.splitDown(from: try XCTUnwrap(surface.paneID(for: "pane-1")))
+    harness.installSplit(
+      on: surface, axis: .vertical, selectedSlotID: "slot-2",
+      firstSlotContentIDs: ["pane-1", "pane-2"], secondSlotContentIDs: ["pane-3"])
     surface.controller.selectTab(try XCTUnwrap(surface.tabID(for: "pane-1")))
 
     XCTAssertEqual(
@@ -81,4 +83,15 @@ extension AppShellBonsplitLayoutAdapterTests {
       surface.focusAdjacentTarget(direction: .up, from: "pane-2"),
       .unavailable("pane_adjacent_target_missing"))
   }
+
+  func testAdjacentSlotFollowsTheGeometryInEveryDirection() {
+    let harness = BonsplitSurfaceHarness()
+    let surface = harness.makeSurface()
+    harness.installSplit(on: surface, axis: .vertical)
+    XCTAssertEqual(surface.adjacentSlotID(direction: .down, from: "pane-1"), "slot-2")
+    XCTAssertEqual(surface.adjacentSlotID(direction: .up, from: "pane-2"), "slot-1")
+    XCTAssertNil(surface.adjacentSlotID(direction: .up, from: "pane-1"))
+    XCTAssertNil(surface.adjacentSlotID(direction: .left, from: "pane-2"))
+  }
 }
+

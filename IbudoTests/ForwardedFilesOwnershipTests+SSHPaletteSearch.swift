@@ -47,8 +47,7 @@ extension ForwardedFilesOwnershipTests {
     assertSSHDiffAction(viewer.actionDispatcher.dispatch(
       .init(id: "git.open_diff_pane", payload: ["path": .string("a.txt")]),
       context: graph.actionContext()))
-    let diff = try XCTUnwrap(
-      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .diff })
+    let diff = try await awaitDiffPane(in: graph.workspaceStore.selectedTabStore)
     await ssh.allowCapturedFileReads(root: "/repo")
     await ssh.reportFileSearchCWD("/srv/next")
     try await waitForFiles {
@@ -73,7 +72,7 @@ extension ForwardedFilesOwnershipTests {
       sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
       sshService: ServerSSHService(client: client),
       restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
-        from: snapshot.snapshot.storageRows, restoreOnStartup: .lastSession),
+        from: snapshot.snapshot.storageRows),
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
     addTeardownBlock { @MainActor in
       runtime.terminalRuntimeBootstrap.managedSSHRuntime?.cancelPreparations()
@@ -94,14 +93,16 @@ extension ForwardedFilesOwnershipTests {
       runtime.workspaceGitStore?.model(for: tabID)?.state.resolvedContext?.snapshot?
         .workingTree.changedFiles.map(\.path) == ["a.txt"]
     }
+    runtime.serveDiffOpens()
     dispatch("git.open_diff_pane", ["path": .string("a.txt")])
-    let diff = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff })
+    let diff = try await awaitDiffPane(in: runtime)
     await ssh.allowCapturedFileReads(root: "/repo")
     await ssh.reportFileSearchCWD("/srv/next")
     try await waitForFiles {
       runtime.refreshedTerminalLikeContext(paneID: "nested-pane", tabID: tabID)?.remoteCWD == "/srv/next"
     }
     XCTAssertEqual(runtime.currentActionContextSnapshot().selectedPane?.id, diff.id)
+    _ = runtime.paneCreateServer
     return (ssh, runtime)
   }
 
@@ -128,8 +129,7 @@ extension ForwardedFilesOwnershipTests {
     // Open Preview from the diff's row; the preview pane is then the focused remote folder.
     palette.runSelected()
     await palette.waitForPendingDispatchForTesting()
-    let preview = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview })
+    let preview = try await openedPreview(in: runtime.workspaceTabStore)
     XCTAssertEqual(preview.filePreviewContext?.location.remote?.rootPath, "/repo")
     XCTAssertEqual(runtime.currentActionContextSnapshot().selectedPane?.id, preview.id)
 
@@ -263,8 +263,7 @@ extension ForwardedFilesOwnershipTests {
     await searchFiles("notes", in: palette, context: runtime.currentActionContextSnapshot())
     palette.runSelected()
     await palette.waitForPendingDispatchForTesting()
-    let previewID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview }?.id)
+    let previewID = try await openedPreview(in: runtime.workspaceTabStore).id
     let searchesBefore = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }.count
 
     await ssh.simulateClosedConnection()
@@ -375,7 +374,7 @@ extension ForwardedFilesOwnershipTests {
       sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
       sshService: ServerSSHService(client: client),
       restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
-        from: snapshot.snapshot.storageRows, restoreOnStartup: .lastSession),
+        from: snapshot.snapshot.storageRows),
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
     addTeardownBlock { @MainActor in
       runtime.terminalRuntimeBootstrap.managedSSHRuntime?.cancelPreparations()
@@ -423,5 +422,82 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertTrue(helperRequests.contains("fs.read:/repo/notes.txt"))
     let ownerRequests = await owner.fileRequests
     XCTAssertFalse(ownerRequests.contains("files.search"), "never the owner's disk")
+  }
+
+  // MARK: The preview of a picked result holds the keyboard on the Mac that picked it
+
+  /// Settles after the pane arrived: the palette's own focus restore and the opener's focus both
+  /// run on the main actor right after it.
+  private func settle() async throws { try await Task.sleep(for: .milliseconds(250)) }
+
+  /// The palette restores the focus it captured when its dispatch ends. The preview must hold the
+  /// keyboard by then, so the restore is superseded: the dispatch has to wait for the open.
+  func testOwnerPaletteSSHResultPreviewHoldsTheKeyboardWhenThePaletteFinishes() async throws {
+    let (_, runtime) = try await ownerWithFocusedSSHDiff()
+    let palette = runtime.commandPaletteController
+    await searchFiles("notes", in: palette, context: runtime.currentActionContextSnapshot())
+
+    palette.runSelected()
+    await palette.waitForPendingDispatchForTesting()
+
+    let preview = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview })
+    XCTAssertEqual(runtime.currentActionContextSnapshot().selectedPane?.id, preview.id)
+  }
+
+  func testViewerPaletteSSHResultPreviewHoldsTheKeyboardWhenThePaletteFinishes() async throws {
+    let (_, _, viewer, graph) = try await viewerWithFocusedSSHDiff()
+    let palette = viewer.commandPaletteController
+    await searchFiles("notes", in: palette, context: graph.actionContext())
+
+    palette.runSelected()
+    await palette.waitForPendingDispatchForTesting()
+
+    let preview = try XCTUnwrap(
+      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first {
+        $0.kind == .filePreview
+      })
+    XCTAssertEqual(graph.actionContext().selectedPane?.id, preview.id)
+  }
+
+  func testOwnerPaletteSSHResultPreviewDoesNotStealAKeyboardMovedDuringTheWait() async throws {
+    let (_, runtime) = try await ownerWithFocusedSSHDiff()
+    let palette = runtime.commandPaletteController
+    let tabID = runtime.workspaceTabStore.selectedTabID
+    let server = runtime.paneCreateServer
+    await searchFiles("notes", in: palette, context: runtime.currentActionContextSnapshot())
+    server.holdsReplies = true
+    palette.runSelected()
+    try await waitForPaneArrival { server.received.count == 1 }
+
+    assertSSHDiffAction(runtime.actionDispatcher.dispatch(
+      .init(id: "pane.focus", payload: [
+        "workspace_tab_id": .string(tabID.rawValue), "pane_id": .string("nested-pane"),
+      ]), context: runtime.currentActionContextSnapshot()))
+    server.releaseReplies()
+    await palette.waitForPendingDispatchForTesting()
+    _ = try await openedPreview(in: runtime.workspaceTabStore)
+    try await settle()
+
+    XCTAssertEqual(runtime.paneKeyboardOwner(in: tabID), "nested-pane")
+  }
+
+  func testViewerPaletteSSHResultPreviewDoesNotStealAKeyboardMovedDuringTheWait() async throws {
+    let (_, _, viewer, graph) = try await viewerWithFocusedSSHDiff()
+    let palette = viewer.commandPaletteController
+    let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
+    let server = try XCTUnwrap(paneServer)
+    await searchFiles("notes", in: palette, context: graph.actionContext())
+    server.holdsReplies = true
+    palette.runSelected()
+    try await waitForPaneArrival { server.received.count == 1 }
+
+    _ = graph.claimFocus("nested-pane", in: tabID)
+    server.releaseReplies()
+    await palette.waitForPendingDispatchForTesting()
+    _ = try await openedPreview(in: graph.workspaceStore.selectedTabStore)
+    try await settle()
+
+    XCTAssertEqual(graph.actionContext().selectedPane?.id, "nested-pane")
   }
 }

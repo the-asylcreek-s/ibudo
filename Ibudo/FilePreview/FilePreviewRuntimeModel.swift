@@ -88,6 +88,8 @@ final class FilePreviewRuntimeModel {
   @discardableResult
   func load() async -> Bool {
     let request = beginLoad()
+    let timingPath = context.location.local?.path ?? context.location.remote?.path
+    let loadStarted = LinkTiming.previewLoadStarted(path: timingPath)
     let result = await loader(request)
     if result.interrupted || (Task.isCancelled && request.identity.location.local != nil) {
       if accepts(request) {
@@ -97,7 +99,12 @@ final class FilePreviewRuntimeModel {
       }
       return false
     }
-    return apply(result)
+    let applied = apply(result)
+    if applied, let loadStarted {
+      LinkTiming.previewLoaded(
+        path: timingPath, since: loadStarted, state: String(describing: result.resolution))
+    }
+    return applied
   }
 
   @discardableResult
@@ -125,7 +132,7 @@ final class FilePreviewRuntimeModel {
       replaceContext(context)
       return
     }
-    let metadata = self.context.metadata ?? context.metadata
+    let metadata = context.metadata ?? self.context.metadata
     self.context = context
     self.context.metadata = metadata
     selectedText = selectedText(from: content, selection: context.selection)

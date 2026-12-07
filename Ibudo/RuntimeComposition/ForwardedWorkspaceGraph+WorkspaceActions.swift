@@ -3,11 +3,10 @@ import IbudoCore
 import IbudoPaneRuntime
 
 extension ForwardedWorkspaceGraph {
+  /// The navigation actions, which change only what this Mac shows.
   func performWorkspaceAction(
-    _ request: ActionRequest, context: ActionContextSnapshot,
-    confirmation: ActionDispatchConfirmation
+    _ request: ActionRequest, context: ActionContextSnapshot
   ) -> ActionDispatchResult {
-    let success = ActionDispatchResult.succeeded(ActionDispatchReceipt(actionID: request.id))
     let missing = ActionDispatchResult.unavailable(
       ActionUnavailable(
         reason: "The workspace is no longer available.", diagnosticCode: "workspace_not_found"))
@@ -15,10 +14,7 @@ extension ForwardedWorkspaceGraph {
       if case .string(let id)? = request.payload["workspace_id"] {
         WorkspaceID(id)
       } else { context.workspace?.id }
-    let name: String? = if case .string(let name)? = request.payload["name"] { name } else { nil }
     switch request.id {
-    case "workspace.create":
-      _ = workspaceActions.createWorkspace(name: name, didActivateSelectedWorkspace: {})
     case "workspace.select":
       guard let workspaceID else { return missing }
       if workspaceStore.selectedWorkspaceID != workspaceID,
@@ -34,36 +30,41 @@ extension ForwardedWorkspaceGraph {
       case .success(let id): workspaceStore.selectWorkspace(id)
       case .failure(let unavailable): return .unavailable(unavailable)
       }
-    case "workspace.rename":
-      guard let workspaceID, let name,
-        case .renamed = workspaceActions.renameWorkspace(workspaceID, name: name)
-      else { return missing }
-    case "workspace.delete":
-      guard let workspaceID else { return missing }
-      switch workspaceActions.deleteWorkspace(
-        workspaceID, confirmation: confirmation, removeTerminalContextProviders: { _ in },
-        didActivateSelectedWorkspace: {}, didDeleteWorkspace: {}
-      ) {
-      case .deleted: break
-      case .requiresConfirmation(let prompt): return .requiresConfirmation(prompt)
-      case .protectedDefault:
-        return .unavailable(
-          ActionUnavailable(
-            reason: "The default workspace cannot be deleted.",
-            diagnosticCode: "protected_workspace"))
-      default: return missing
-      }
     default: return .unavailable(Self.unsupportedAction)
     }
-    return success
+    return .succeeded(ActionDispatchReceipt(actionID: request.id))
   }
 
-  func workspaceRequiresAcknowledgedDeletion(_ workspaceID: WorkspaceID) -> Bool {
-    !workspaceActions.managedSSHPaneIDs(in: workspaceID).isEmpty
+  /// A new workspace is made by the owner's server. It is shown once its rows arrive.
+  func createWorkspace(_ request: ActionRequest, creator: SessionCreator) async -> ActionDispatchResult {
+    await creator.createWorkspace(
+      name: Self.workspaceName(request), actionID: request.id, select: showCreatedWorkspace)
   }
 
-  func performWorkspaceDeletionAcknowledged(
-    _ request: ActionRequest, context: ActionContextSnapshot, confirmation: ActionDispatchConfirmation
+  func startCreateWorkspace(_ request: ActionRequest, creator: SessionCreator) -> ActionDispatchResult {
+    creator.startCreateWorkspace(
+      name: Self.workspaceName(request), actionID: request.id, select: showCreatedWorkspace)
+  }
+
+  private static func workspaceName(_ request: ActionRequest) -> String {
+    if case .string(let name)? = request.payload["name"] { name } else { "" }
+  }
+
+  private var showCreatedWorkspace: SessionCreator.Select {
+    { [weak self] created in
+      guard let self, case .selected = workspaceStore.selectWorkspace(created.workspaceID) else {
+        return
+      }
+      refreshManagedSSHViewers()
+      _ = claimFocus(created.paneID, in: created.tabID)
+      refreshProjection()
+    }
+  }
+
+  /// The owner's server deletes the workspace and asks first when something would end.
+  func deleteWorkspace(
+    _ request: ActionRequest, context: ActionContextSnapshot,
+    confirmation: ActionDispatchConfirmation, closer: PaneCloser
   ) async -> ActionDispatchResult {
     let id: WorkspaceID? =
       if case .string(let rawID)? = request.payload["workspace_id"] { WorkspaceID(rawID) }
@@ -72,9 +73,37 @@ extension ForwardedWorkspaceGraph {
       return .unavailable(ActionUnavailable(
         reason: "The workspace is no longer available.", diagnosticCode: "workspace_not_found"))
     }
-    let result = await workspaceActions.deleteWorkspaceAcknowledged(
-      id, confirmation: confirmation, removeTerminalContextProviders: { _ in },
-      didActivateSelectedWorkspace: {}, didDeleteWorkspace: {}, canCommit: { servicesAvailable })
-    return WorkspaceActionHandlers.deletionDispatchResult(result)
+    return await closer.deleteWorkspace(id, confirmation: confirmation)
   }
+
+  /// A rename goes to the owner's server. The renamed row comes back on the session stream.
+  func prepareWorkspaceRename(
+    _ request: ActionRequest, context: ActionContextSnapshot
+  ) -> TitleOrderPreparation {
+    let workspaceID: WorkspaceID? =
+      if case .string(let id)? = request.payload["workspace_id"] { WorkspaceID(id) } else { context.workspace?.id }
+    guard let workspaceID, case .string(let name)? = request.payload["name"] else {
+      return .refused(.unavailable(Self.workspaceNotFound))
+    }
+    guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+      return .refused(
+        .unavailable(
+          ActionUnavailable(
+            reason: "Workspace name cannot be empty.", diagnosticCode: "invalid_workspace_name")))
+    }
+    guard let workspace = workspaceStore.workspaces.first(where: { $0.id == workspaceID }) else {
+      return .refused(.unavailable(Self.workspaceNotFound))
+    }
+    guard !workspace.isDefault else {
+      return .refused(
+        .unavailable(
+          ActionUnavailable(
+            reason: "The default workspace cannot be changed.",
+            diagnosticCode: "protected_default_workspace")))
+    }
+    return .send(.renameWorkspace(workspaceID, name: name))
+  }
+
+  private static let workspaceNotFound = ActionUnavailable(
+    reason: "The workspace is no longer available.", diagnosticCode: "workspace_not_found")
 }

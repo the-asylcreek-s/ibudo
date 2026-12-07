@@ -475,15 +475,14 @@ extension CommandRoutingLaunchBootstrap {
       }
     }
     return RemoteServersRuntime.$actionTarget.withValue(target) {
-      let result = runtime.dispatchSuppressingActionMediatedObservations(request) {
-        RuntimeLaunchBootstrap.dispatchWithTrace(
-          request,
-          context: context,
-          runtime: runtime,
-          source: source,
-          tracing: tracing
-        )
-      }
+      let result = RuntimeLaunchBootstrap.dispatchWithTrace(
+        request,
+        context: context,
+        runtime: runtime,
+        source: source,
+        tracing: tracing,
+        reportsRemoteRefusal: reportsRemoteRefusal && target?.isLocal == false
+      )
       if !SSHSecretInsertionActionID.contains(request.id) {
         postDispatchObserver?(request, result)
       }
@@ -497,16 +496,15 @@ extension CommandRoutingLaunchBootstrap {
         return result
       }
 
-      let confirmedResult = runtime.dispatchSuppressingActionMediatedObservations(request) {
-        RuntimeLaunchBootstrap.dispatchWithTrace(
-          request,
-          context: context,
-          runtime: runtime,
-          source: source,
-          confirmation: .confirmed(prompt.id),
-          tracing: tracing
-        )
-      }
+      let confirmedResult = RuntimeLaunchBootstrap.dispatchWithTrace(
+        request,
+        context: context,
+        runtime: runtime,
+        source: source,
+        confirmation: .confirmed(prompt.id),
+        tracing: tracing,
+        reportsRemoteRefusal: reportsRemoteRefusal && target?.isLocal == false
+      )
       if !SSHSecretInsertionActionID.contains(request.id) {
         postDispatchObserver?(request, confirmedResult)
       }

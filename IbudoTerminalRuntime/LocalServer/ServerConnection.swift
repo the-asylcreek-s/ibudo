@@ -35,6 +35,61 @@ public enum ServerConnection: Sendable {
     }
   }
 
+  /// Opens a raw byte stream to `target`. Nothing may be sent on it before this returns.
+  public func openRelay(_ target: RelayTarget) async throws -> RelayStream {
+    switch self {
+    case .local(let server):
+      let stream = try LocalServerConnection(path: server.socketPath)
+      return try await Self.openRelayStream(stream, target: target)
+    case .forwarded(let forwarded):
+      return try await forwarded.openRelay(target)
+    }
+  }
+
+  fileprivate static func openRelayStream(
+    _ stream: LocalServerConnection, target: RelayTarget
+  ) async throws -> RelayStream {
+    try await withTaskCancellationHandler {
+      do {
+        let reply = try await stream.readRelayReply(to: target.relayRequest)
+        let decoded = try? JSONDecoder().decode(RelayReply.self, from: reply)
+        switch decoded?.type {
+        case "relay":
+          return RelayStream(descriptor: stream.rawDescriptorForRelay(), owner: stream)
+        case "error":
+          throw ServerServiceError.remote(
+            code: decoded?.code ?? "relay_error", message: "relay refused")
+        default:
+          throw ServerServiceError.invalidResponse
+        }
+      } catch {
+        stream.stop()
+        throw error
+      }
+    } onCancel: {
+      stream.stop()
+    }
+  }
+
+  private struct RelayReply: Decodable {
+    let type: String
+    let code: String?
+  }
+
+  /// A local server may restart under the stream, which then starts over from a snapshot.
+  /// A forwarded stream is bound to `identity`.
+  public func sessionStream(identity: ServerIdentity) -> ServerSessionStream {
+    switch self {
+    case .local(let server):
+      let path = server.socketPath
+      return ServerSessionStream(
+        identity: identity, followsEpochChange: true,
+        connect: { SessionConnection(try LocalServerConnection(path: path)) })
+    case .forwarded(let endpoint):
+      return endpoint.sessionStream(identity: identity)
+    }
+  }
+
   public func terminateDetached(_ terminalID: String, identity: ServerIdentity) async throws {
     let endpoint: Forwarded
     switch self {
@@ -93,10 +148,30 @@ public enum ServerConnection: Sendable {
       client = ServerServiceClient(transport: UnixServerServiceTransport(socketPath: socketPath))
     }
 
+    func sessionStream(identity: ServerIdentity) -> ServerSessionStream {
+      let path = socketPath
+      return ServerSessionStream(
+        identity: identity, followsEpochChange: false,
+        connect: {
+          SessionConnection(try LocalServerConnection(path: path, nonblockingConnect: true))
+        })
+    }
+
     public func probe() async throws -> ServerHandshake {
       let verified = try await openVerifiedStream()
       verified.stream.stop()
       return verified.handshake
+    }
+
+    /// Opens a raw byte stream to `target` on the owner. Nothing may be sent on it before this returns.
+    public func openRelay(_ target: RelayTarget) async throws -> RelayStream {
+      let verified = try await openVerifiedStream()
+      let stream = verified.stream
+      guard verified.handshake.info.methods.contains("relay.open") else {
+        stream.stop()
+        throw ServerServiceError.unsupported
+      }
+      return try await ServerConnection.openRelayStream(stream, target: target)
     }
 
     func matches(_ identity: ServerIdentity) -> Bool {
@@ -116,7 +191,7 @@ public enum ServerConnection: Sendable {
       return (handshake, loaded.service, loaded.layout)
     }
 
-    fileprivate func openVerifiedStream() async throws
+    func openVerifiedStream() async throws
       -> (stream: LocalServerConnection, handshake: ServerHandshake)
     {
       let hostCheck: Result<ServerHandshake, ServerServiceError>

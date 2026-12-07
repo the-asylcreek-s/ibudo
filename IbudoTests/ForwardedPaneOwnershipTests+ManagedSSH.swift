@@ -11,48 +11,6 @@ import XCTest
 
 @MainActor
 extension ForwardedPaneOwnershipTests {
-  func testManagedSSHCreationReplaysAcrossConcurrentLayoutWrite() async throws {
-    let rows = try SessionRestoreFixture.validTwoTabRows()
-    let owner = OwnerPaneService(rows: rows, liveLayout: true, listsProfiles: true)
-    let loaded = try await load(owner)
-    let graph = try makeGraph(loaded)
-    graph.observeLayout(loaded: loaded.layout, isCurrent: { true }, reload: { XCTFail("\($0)") })
-    graph.sessionPersistenceCoordinator.onLayoutRetryRefused = { XCTFail($0) }
-    defer { graph.retire() }
-    graph.isDisplayed = true
-    _ = graph.selectedSurface()
-
-    let peer = try makeLocal(rows)
-    guard case .created(let peerTab) = peer.workspaceTabStore.createTab(paneID: "peer-terminal") else {
-      return XCTFail("Peer could not create a tab")
-    }
-    let peerRows = try SessionSnapshotProjection().snapshot(
-      from: peer.workspaceStore, selectedWindowID: "main-window", now: rows.updatedAt)
-    await owner.layout.shareLayout(loaded.layout.value.snapshot, revision: loaded.layout.value.sessionRevision)
-    await owner.layout.pauseNextSubmit(for: "replace")
-    XCTAssertSuccess(try await graph.dispatchAsync(ActionRequest(
-      id: "ssh.connect_profile", payload: ["profile_id": .string(OwnerPaneService.profileID.uuidString)])))
-    await owner.layout.waitForFirstSubmit()
-    let peerService = ServerSessionService(
-      client: ServerServiceClient(transport: owner), identity: owner.identity, supportsLiveLayout: true)
-    do {
-      _ = try await peerService.replace(
-        .init(rows: peerRows), expectedRevision: loaded.layout.value.sessionRevision)
-    } catch {
-      await owner.layout.resumeFirstSubmit()
-      throw error
-    }
-    await owner.layout.resumeFirstSubmit()
-    try await wait("replayed SSH pane connects") { await owner.connected == 1 }
-    let submissions = await owner.layout.submissions
-    let proposed = try XCTUnwrap(submissions.compactMap(\.snapshot).lazy.compactMap { $0.paneTabs.first { $0.kind == "sshTerminal" } }.first)
-    let committed = try XCTUnwrap(submissions.last(where: { $0.snapshot != nil })?.snapshot)
-    XCTAssertTrue(committed.paneTabs.contains { $0.id == proposed.id && $0.kind == "sshTerminal" })
-    XCTAssertTrue(committed.workspaceTabs.contains { $0.id == peerTab.rawValue })
-    let count = await owner.connected
-    XCTAssertEqual(count, 1)
-  }
-
   func testManagedSSHPaneReportsOwnerProgressCountsAndReconnects() async throws {
     let owner = OwnerPaneService(
       rows: try SessionRestoreFixture.validTwoTabRows(), listsProfiles: true, reportsCWD: true)
@@ -67,6 +25,7 @@ extension ForwardedPaneOwnershipTests {
     defer { graph.retire() }
     graph.isDisplayed = true
     _ = graph.selectedSurface()
+    graph.standInSSHServer(owner)
     XCTAssertSuccess(
       try await graph.dispatchAsync(
         ActionRequest(
@@ -124,32 +83,85 @@ extension ForwardedPaneOwnershipTests {
     try await verifySyncedManagedSSH(ownerActs: true, earlyExit: 255)
   }
 
-  func testManagedSSHCleanExitCommitsOneRemoval() async throws {
-    try await verifySyncedManagedSSH(ownerActs: true, earlyExit: 0)
-  }
-
-  func testManagedSSHCleanExitReplaysOverConcurrentRename() async throws {
-    try await verifySyncedManagedSSH(ownerActs: true, earlyExit: 0, conflictOnExit: true)
-  }
-
-  func testManagedSSHCleanExitRecordsOnlyTheCommittedActivity() async throws {
-    for forwardedWins in [true, false] {
-      try await verifySyncedManagedSSH(ownerActs: true, earlyExit: 0, forwardedWinsExit: forwardedWins)
-    }
-  }
-
-  func testSyncedSSHRowAwaitsBindingWithoutReconnectFlash() async throws {
-    try await verifySyncedManagedSSH(ownerActs: true, waitForBinding: true)
-  }
-
   func testCoalescedSSHProgressKeepsFullOwnerHistory() async throws {
     try await verifySyncedManagedSSH(ownerActs: true, checkReconnect: true, coalesced: true)
   }
 
+  private func fixtureSSHIdentity() throws -> SSHPaneLaunchIdentity {
+    try SSHPaneLaunchIdentity(profile: SSHProfile(
+      id: OwnerPaneService.profileID, profileRevision: 1, displayName: "Fixture owner",
+      address: "fixture.invalid", createdAt: Date(), updatedAt: Date()))
+  }
+
+  /// A row names a new attempt after the owner's listing already shows it: only the row change
+  /// can reattach the viewer.
+  func testForwardedViewerReattachesWhenTheRowNamesANewAttempt() async throws {
+    let stream = try await startViewerStream()
+    defer { stream.graph.retire() }
+    guard case .created = stream.peer.selectedTabStore.createSSHTerminalPane(
+      launchIdentity: try fixtureSSHIdentity(), in: "tab-a", paneID: "ssh-1")
+    else { return XCTFail("Could not add the peer's SSH pane") }
+    let registry = stream.graph.terminalRuntimeRegistry
+    let first = try await stream.owner.connectFromServer(paneID: "ssh-1")
+    try await stream.sendPeerChange { rows in
+      try SessionRestoreFixture.settingConnection(
+        rows, paneID: "ssh-1", resource: first, state: .init(state: .connected))
+    }
+    try await eventually { registry.managedSSHResource(for: "ssh-1") == first }
+
+    await stream.owner.publishSSH(state: "failed", milestones: [])
+    let reconnected = try await stream.owner.reconnectFromServer(
+      paneID: "ssh-1", expectedGeneration: first.generation)
+    let second = try XCTUnwrap(reconnected)
+    try await Task.sleep(for: .milliseconds(300))
+    try await stream.sendPeerChange { rows in
+      try SessionRestoreFixture.settingConnection(
+        rows, paneID: "ssh-1", resource: second, state: .init(state: .connected))
+    }
+    try await eventually { registry.managedSSHResource(for: "ssh-1") == second }
+  }
+
+  /// The same on the owner Mac, whose rows arrive through the local stream.
+  func testOwnerReattachesWhenTheRowNamesANewAttempt() async throws {
+    let identity = ServerIdentity(serverID: "owner", epoch: "epoch")
+    let connectionID = UUID().uuidString
+    let first = ServerSSHConnectionResource(
+      owner: identity, connectionID: connectionID, generation: UUID().uuidString,
+      terminalID: "ssh-\(connectionID)", profileID: OwnerPaneService.profileID.uuidString,
+      profileRevision: 1)
+    let transport = ManagedSSHObservationTransport(resource: first, state: "connected")
+    let harness = try await StreamHarness(
+      sshService: ServerSSHService(client: ServerServiceClient(transport: transport)))
+    defer { harness.viewer.terminalRuntimeBootstrap.managedSSHRuntime?.cancelPreparations() }
+    try await harness.start()
+    let peer = try StreamFixtures.peerStore(from: harness.rows)
+    guard case .created = peer.selectedTabStore.createSSHTerminalPane(
+      launchIdentity: try fixtureSSHIdentity(), in: "tab-a", paneID: "ssh-1")
+    else { return XCTFail("Could not add the peer's SSH pane") }
+    let registry = harness.viewer.terminalRuntimeRegistry
+    var sent = harness.rows
+    var sequence: UInt64 = 1
+    func send(_ resource: ServerSSHConnectionResource) async throws {
+      sequence += 1
+      let next = try SessionRestoreFixture.settingConnection(
+        StreamFixtures.rows(of: peer, now: harness.rows.updatedAt), paneID: "ssh-1",
+        resource: resource, state: .init(state: .connected))
+      harness.send(.batch(StreamFixtures.batch(sequence, "ssh\(sequence)", from: sent, to: next)))
+      sent = next
+      try await harness.waitForSequence(sequence)
+    }
+
+    try await send(first)
+    try await eventually { registry.managedSSHResource(for: "ssh-1") == first }
+    let second = await transport.replaceConnection()
+    try await Task.sleep(for: .milliseconds(300))
+    try await send(second)
+    try await eventually { registry.managedSSHResource(for: "ssh-1") == second }
+  }
+
   private func verifySyncedManagedSSH(
     ownerActs: Bool, checkReconnect: Bool = false, earlyExit: Int32? = nil,
-    waitForBinding: Bool = false, coalesced: Bool = false,
-    conflictOnExit: Bool = false, forwardedWinsExit: Bool? = nil
+    coalesced: Bool = false
   ) async throws {
     let rows = try SessionRestoreFixture.validTwoTabRows()
     let owner = OwnerPaneService(rows: rows, liveLayout: true, listsProfiles: true, reportsCWD: true)
@@ -157,36 +169,24 @@ extension ForwardedPaneOwnershipTests {
     let forwardedAdapter = RecordingClosePolicyTerminalRuntimeAdapter()
     let localAdapter = RecordingClosePolicyTerminalRuntimeAdapter()
     let database = try StorageTestFixture.migratedDatabase()
-    let exitActivity = ActivityEventStore(database: database)
-    let forwardedApp: LiveSessionLayoutTests.Fixture?
-    let graph: ForwardedWorkspaceGraph
-    if forwardedWinsExit != nil {
-      let fixture = try await LiveSessionLayoutTests.Fixture(
-        forwarded: true, adapter: forwardedAdapter, initialRows: rows, sharedTransport: owner.layout,
-        loadLayout: { _, _ in loaded })
-      forwardedApp = fixture
-      graph = try XCTUnwrap(fixture.remote?.graph(for: owner.identity.serverID))
-    } else {
-      forwardedApp = nil
-      graph = try makeGraph(loaded, adapter: forwardedAdapter)
-    }
+    let graph = try makeGraph(loaded, adapter: forwardedAdapter)
     defer { graph.retire() }
     graph.isDisplayed = true
     _ = graph.selectedSurface()
     graph.observeLayout(loaded: loaded.layout, isCurrent: { true }, reload: { XCTFail("\($0)") })
 
     let client = ServerServiceClient(transport: owner)
-    let session = ServerSessionService(client: client, identity: owner.identity, supportsLiveLayout: true)
+    let session = ServerSessionService(client: client, identity: owner.identity)
     let writer = ServerSessionPersistence(service: session, revision: loaded.layout.value.sessionRevision,
                                           owner: .local(clientDatabase: nil))
     let local = try RuntimeLaunchBootstrap.runtime(
       localServer: LocalServerService(socketPath: "/fixture/managed-ssh.sock", client: client),
-      filesServices: .localFixture, configuration: nil, database: database, activityEventStore: exitActivity,
+      filesServices: .localFixture, configuration: nil, database: database,
       sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
       sshService: ServerSSHService(client: client),
       sshCurrentProfileRead: { try await ServerSSHService(client: client).profile(id: $0) },
       restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/owner").plan(
-        from: rows, restoreOnStartup: .lastSession),
+        from: rows),
       serverSessionPersistence: writer,
       terminalRuntimeAdapterFactory: { _, _, _ in localAdapter })
     defer { local.terminalRuntimeBootstrap.managedSSHRuntime?.cancelPreparations() }
@@ -199,7 +199,31 @@ extension ForwardedPaneOwnershipTests {
     let action = ActionRequest(id: "ssh.connect_profile", payload: [
       "profile_id": .string(OwnerPaneService.profileID.uuidString),
     ])
-    if waitForBinding { await owner.holdConnect() }
+    // The owner's layout reaches the other Mac as a pane in its own store.
+    let server = ownerActs ? local.standInSSHServer(owner) : graph.standInSSHServer(owner)
+    if ownerActs {
+      graph.mirrorSSHRows(from: owner)
+      graph.sessionWriter.sessionCommands = server.commands
+    } else {
+      local.mirrorSSHRows(from: owner)
+      local.sessionCommandsForTesting = server.commands
+    }
+    let mirror = ownerActs ? graph.workspaceStore.selectedTabStore : local.workspaceTabStore
+    let connect = server.onSSHConnect
+    server.onSSHConnect = { pane in
+      let identity = try? SSHPaneLaunchIdentity(profile: XCTUnwrap(server.sshProfile))
+      if let identity, case .created = mirror.createSSHTerminalPane(
+        launchIdentity: identity, in: mirror.selectedTabID, paneID: pane),
+        let record = mirror.selectedTab?.paneContents.first(where: { $0.id == pane })
+      {
+        if ownerActs {
+          graph.terminalBootstrap.prepare(record, in: mirror.selectedTabID)
+        } else {
+          local.terminalRuntimeBootstrap.prepare(record, in: mirror.selectedTabID)
+        }
+      }
+      return await connect?(pane)
+    }
     if ownerActs {
       XCTAssertSuccess(try await local.actionDispatcher.dispatchAsync(action, context: local.currentActionContext()))
     } else {
@@ -210,17 +234,6 @@ extension ForwardedPaneOwnershipTests {
       [local.workspaceTabStore, graph.workspaceStore.selectedTabStore].compactMap {
         $0.tabs.flatMap(\.paneContents).first { $0.kind == .sshTerminal }?.sshTerminalContext
       }
-    }
-    if waitForBinding {
-      try await wait("peer reads empty binding list for the committed pane") {
-        let reads = await owner.connectionReads
-        return reads >= 2 && contexts().count == 2
-      }
-      let observed = contexts()
-      await owner.resumeConnect()
-      XCTAssertTrue(observed.allSatisfy {
-        $0.managedBindingState == .awaiting && $0.startupProgress?.canReconnect != true
-      })
     }
     try await wait("both views attach to one generation") {
       let contexts = contexts()
@@ -246,34 +259,17 @@ extension ForwardedPaneOwnershipTests {
       forwardedAdapter.emitProcessExit(pane.id, status: .exited(code: earlyExit))
       localAdapter.emitProcessExit(pane.id, status: .exited(code: earlyExit))
       XCTAssertEqual(contexts().count, 2)
-      if earlyExit == 0 {
-        if let forwardedWinsExit, let forwardedApp {
-          try await verifyManagedSSHExitActivity(
-            pane: pane, owner: owner, local: local, writer: writer, viewer: forwardedApp,
-            forwardedWins: forwardedWinsExit)
-        } else {
-          try await verifyCleanManagedSSHExit(
-            pane: pane.id, owner: owner, session: session, local: local, writer: writer, graph: graph,
-            conflict: conflictOnExit)
-        }
-        forwardedAdapter.emitProcessExit(pane.id, status: .exited(code: 0))
-        localAdapter.emitProcessExit(pane.id, status: .exited(code: 0))
-        let saved = await owner.layout.sharedCommitCount
-        XCTAssertEqual(saved, 2, "One creation and one clean exit")
-      } else {
-        await owner.publishSSH(state: "failed", milestones: [], exitCode: Int(earlyExit))
-        try await expect(.stopped(.connectionFailed), true)
-      }
+      await owner.publishSSH(state: "failed", milestones: [], exitCode: Int(earlyExit))
+      try await expect(.stopped(.connectionFailed), true)
       return
     }
     await owner.driveReconnectProgress()
     await owner.publishSSH(state: "failed", milestones: [])
     try await expect(.stopped(.connectionFailed), true)
-    let before = await owner.methods.filter { $0.hasPrefix("ssh.reconnect") || $0 == "ssh.profiles.read" }
+    let before = server.sshReconnects.count
     let reconnected = await graph.terminalBootstrap.reconnectSSHPane(pane.id)
     XCTAssertTrue(reconnected)
-    let after = await owner.methods.filter { $0.hasPrefix("ssh.reconnect") || $0 == "ssh.profiles.read" }
-    XCTAssertEqual(after, before + ["ssh.reconnect"])
+    XCTAssertEqual(server.sshReconnects.count, before + 1)
     try await expect(.running(.connecting), false)
     var localUpdates: [SSHStartupProgress] = []
     var forwardedUpdates: [SSHStartupProgress] = []
@@ -334,81 +330,5 @@ extension ForwardedPaneOwnershipTests {
     }
     let attempts = await owner.connected
     XCTAssertEqual(attempts, 2)
-  }
-
-  private func verifyCleanManagedSSHExit(
-    pane: PaneContentID, owner: OwnerPaneService, session: ServerSessionService, local: IbudoRuntime,
-    writer: ServerSessionPersistence, graph: ForwardedWorkspaceGraph, conflict: Bool
-  ) async throws {
-    if conflict {
-      await owner.layout.holdSharedReplaces()
-    }
-    await owner.publishSSH(state: "disconnected", milestones: [], exitCode: 0)
-    if conflict {
-      do {
-        try await wait("both apps submit their exit drafts") {
-          await owner.layout.submissions.filter { $0.method == "replace" }.count == 3
-        }
-        let shared = try await session.read().value.snapshot.storageRows
-        let peer = try makeLocal(shared)
-        XCTAssertEqual(peer.workspaceTabStore.renameTab("tab-b", title: "Concurrent rename"), .renamed("tab-b"))
-        let windowID = try XCTUnwrap(shared.windows.first?.id)
-        let rows = try SessionSnapshotProjection().snapshot(
-          from: peer.workspaceStore, selectedWindowID: windowID, now: shared.updatedAt)
-        await owner.layout.publishLayout(.layout("peer-rename", .init(rows: rows), resetCounter: 0))
-      } catch {
-        await owner.layout.releaseSharedReplaces()
-        throw error
-      }
-      await owner.layout.releaseSharedReplaces()
-    }
-    let stores = [local.workspaceTabStore, graph.workspaceStore.selectedTabStore]
-    try await wait("one clean exit commits and both apps converge") {
-      let commits = await owner.layout.sharedCommitCount
-      return commits == 2 && writer.revision == graph.sessionWriter.revision
-        && stores.allSatisfy { !$0.tabs.flatMap(\.paneContents).contains { $0.id == pane } }
-    }
-    let final = try await session.read()
-    XCTAssertFalse(final.value.snapshot.paneTabs.contains { $0.id == pane.rawValue })
-    if conflict {
-      XCTAssertTrue(stores.allSatisfy { $0.tabs.first { $0.id == "tab-b" }?.effectiveTitle == "Concurrent rename" })
-      let revisions = await owner.layout.submissions.filter { $0.method == "replace" }.compactMap(\.revision)
-      XCTAssertTrue(revisions.contains("peer-rename"), "The exit must replay on the winning revision")
-    }
-  }
-
-  private func verifyManagedSSHExitActivity(
-    pane: PaneContentRecord, owner: OwnerPaneService, local: IbudoRuntime, writer: ServerSessionPersistence,
-    viewer: LiveSessionLayoutTests.Fixture, forwardedWins: Bool
-  ) async throws {
-    let graph = try XCTUnwrap(viewer.remote?.graph(for: owner.identity.serverID))
-    let winner = forwardedWins ? graph.terminalBootstrap : local.terminalRuntimeBootstrap
-    let tabs = forwardedWins ? viewer.store.selectedTabStore : local.workspaceTabStore
-    let tabID = try XCTUnwrap(tabs.tabs.first { $0.paneContents.contains { $0.id == pane.id } }?.id)
-    winner.managedSSHRuntime?.cancelPreparations()
-    await owner.layout.pauseNextSubmit(for: "replace")
-    await owner.publishSSH(state: "disconnected", milestones: [], exitCode: 0)
-    await owner.layout.waitForFirstSubmit()
-    winner.prepareSyncedPane(pane, in: tabID)
-    do {
-      try await wait("the second exit draft wins") { await owner.layout.sharedCommitCount == 2 }
-    } catch {
-      await owner.layout.resumeFirstSubmit()
-      throw error
-    }
-    await owner.layout.resumeFirstSubmit()
-    func outcomes(_ runtime: IbudoRuntime) throws -> [String] {
-      try runtime.activityEventStore.recent(limit: 30).filter { $0.draft.context.paneID == pane.id }
-        .map(\.draft.eventType).filter { $0.hasPrefix("terminal.process_exit.") }
-    }
-    try await wait("both apps observe the committed exit") { writer.revision == viewer.writer.revision }
-    // finishSaving stops layout recovery, so the loser's exit must settle before it.
-    try await wait("the exit activity is recorded") {
-      (try? outcomes(local)) == ["terminal.process_exit.closed_pane"]
-    }
-    try await writer.finishSaving()
-    try await viewer.stop()
-    XCTAssertEqual(try outcomes(local), ["terminal.process_exit.closed_pane"], "Forwarded wins: \(forwardedWins)")
-    XCTAssertTrue(try outcomes(viewer.viewer).isEmpty)
   }
 }

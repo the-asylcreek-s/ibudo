@@ -503,7 +503,7 @@ extension ForwardedFilesOwnershipTests {
 
   private func composerStore(_ rows: SessionRowSnapshot) throws -> WorkspaceStore {
     let plan = try SessionRestorePlanner(defaultTerminalCWD: "/remote-home")
-      .plan(from: rows, restoreOnStartup: .lastSession)
+      .plan(from: rows)
     return WorkspaceStore(
       restoredWorkspaces: try XCTUnwrap(AppShellRestorer.restoredWorkspaceRecords(from: plan)),
       selectedWorkspaceID: WorkspaceStore.defaultWorkspaceID)

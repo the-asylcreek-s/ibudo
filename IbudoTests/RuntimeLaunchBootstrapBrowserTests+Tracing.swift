@@ -5,12 +5,12 @@ import XCTest
 
 @MainActor
 extension RuntimeLaunchBootstrapBrowserTests {
-  func testBrowserDispatchTraceUsesValidatedExplicitTargetInsteadOfAmbientTarget() throws {
+  func testBrowserDispatchTraceUsesValidatedExplicitTargetInsteadOfAmbientTarget() async throws {
     let lines = RuntimeLaunchBootstrapTests.InMemoryTraceLineSink()
     let traceRecorder = RuntimeTraceRecorder(lineSink: lines.enqueue)
     let runtime = try Self.runtime(runtimeTraceRecorder: traceRecorder)
     let target = try prepareBrowserPane(in: runtime)
-    _ = runtime.actionDispatcher.dispatch(
+    _ = try await runtime.dispatchBrowserOpen(
       ActionRequest(id: "browser.open_url", payload: ["url": .string("second.example")]),
       context: runtime.currentActionContext())
     let ambient = try XCTUnwrap(runtime.browserPanes().first { $0.id != target.id })

@@ -14,7 +14,7 @@ struct RuntimePersistenceObserverAssembly {
 @MainActor
 private struct PersistenceMutationInputs {
   let registry: ActionRegistry
-  let isDurableSessionAction: (ActionID) -> Bool
+  let isLocalViewAction: (ActionID) -> Bool
   let identity: LocalControlRuntimeIdentity
   let workspaceStore: WorkspaceStore
 }
@@ -195,7 +195,6 @@ extension RuntimePersistenceComposition {
           )
         },
         activityEventStore: activityEventStore,
-        scheduler: launchInputs.terminal.metadataScheduler,
         paneOwnerProvider: { paneContentID in
           resolvedWorkspaceStore().workspace(containingPaneContentID: paneContentID)
         },
@@ -203,24 +202,16 @@ extension RuntimePersistenceComposition {
           resolvedWorkspaceStore().selectedTabStore
         },
         onSessionMetadataChanged: {
-          persistenceSchedulingReference.coordinator?.scheduleDebouncedWrite(
-            reason: "terminal.metadata"
-          )
+          // The server owns the shared metadata. The last program title is this Mac's own hint.
+          persistenceSchedulingReference.coordinator?.markViewStateDirty()
         },
         onProjectionInvalidated: {
           metadataProjectionInvalidationObserver?()
         },
-        onTerminalWorkingDirectoryReported: { paneID, reportedCWD, didMutateStore in
-          if let runtime = runtimeReference.runtime,
-            didMutateStore
-              || runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).activePaneCWD
-                != reportedCWD
-          {
-            runtime.terminalToolRuntimeCoordinator.scheduleTmuxContextRefreshIfNeeded(
-              for: paneID, refreshEvenIfAvailable: true
-            )
-          }
-          guard didMutateStore else { return }
+        onTerminalWorkingDirectoryReported: { paneID, _ in
+          runtimeReference.runtime?.terminalToolRuntimeCoordinator.scheduleTmuxContextRefreshIfNeeded(
+            for: paneID, refreshEvenIfAvailable: true
+          )
           workspaceProjectionInvalidationObserver?()
           runtimeReference.runtime?.scheduleFileTreeRuntimeReconcile()
           runtimeReference.runtime?.scheduleGitFocusedRepoRuntimeReconcile()
@@ -241,7 +232,6 @@ extension RuntimePersistenceComposition {
         }
       )
     )
-    assembly.coordinator.serverOwnsOrdinaryMetadata = dependencies.coordinator.usesServerTerminalMetadata
     return assembly.coordinator
   }
 
@@ -256,7 +246,7 @@ extension RuntimePersistenceComposition {
       dependencies.inputs.presentation.workspaceTabMutationObserver
     let mutationInputs = PersistenceMutationInputs(
       registry: dependencies.actions.registryAssembly.registry,
-      isDurableSessionAction: coordinator.isDurableSessionAction,
+      isLocalViewAction: coordinator.isLocalViewAction,
       identity: dependencies.terminal.localControlRuntimeIdentity,
       workspaceStore: inputs.activeWorkspaceStore
     )
@@ -279,11 +269,7 @@ extension RuntimePersistenceComposition {
           } else {
             dependencies.inputs.ssh.publishPaneProjection(in: inputs.activeWorkspaceStore)
           }
-          if request.id == "file_tree.open_preview" {
-            runtimeReference.runtime?.scheduleFilePreviewRuntimeReconcile(
-              previewWatchOnly: true
-            )
-          } else if RuntimePersistenceReconciliationPolicy.contains(request.id) {
+          if RuntimePersistenceReconciliationPolicy.contains(request.id) {
             runtimeReference.runtime?.scheduleFilePreviewRuntimeReconcile()
             runtimeReference.runtime?.scheduleFileTreeRuntimeReconcile()
             runtimeReference.runtime?.scheduleGitFocusedRepoRuntimeReconcile()
@@ -320,54 +306,10 @@ extension RuntimePersistenceComposition {
     )
   }
 
-  static func makeTerminalExitRouter(
-    _ inputs: PersistenceBindingInputs,
-    workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver?
-  ) -> TerminalExitRouter {
-    let dependencies = inputs.dependencies
-    let foundation = dependencies.foundation
-    let terminal = dependencies.terminal
-    let resolvedWorkspaceStore = foundation.workspaceStore
-    let terminalRuntimeRegistry = terminal.registryAssembly.registry
-    let terminalRuntimeBootstrap = terminal.bootstrap
-    let bonsplitWorkspaceTabSurfaceRegistry = foundation.surfaceRegistry
-    let runtimeTraceRecorder = foundation.traceRecorder
-    let activityEventStore = foundation.activityEventStore
-    let runtimeReference = foundation.runtimeReference
-    let lastPaneExitPolicy =
-      dependencies.inputs.core.configuration?.config.terminal
-      .whenLastPaneExits ?? .default
-    let assembly = TerminalRuntimeBootstrap.bindExitRouting(
-      inputs: TerminalRuntimeExitInputs(
-        store: inputs.workspaceTabStore,
-        registry: terminalRuntimeRegistry,
-        bootstrap: terminalRuntimeBootstrap,
-        surfaceRegistry: bonsplitWorkspaceTabSurfaceRegistry,
-        lastPaneExitPolicy: lastPaneExitPolicy,
-        runtimeTraceRecorder: runtimeTraceRecorder,
-        activityEventStore: activityEventStore,
-        paneOwnerProvider: { paneContentID in
-          resolvedWorkspaceStore().workspace(containingPaneContentID: paneContentID)
-        },
-        selectedWorkspaceTabStoreProvider: {
-          resolvedWorkspaceStore().selectedTabStore
-        },
-        workspaceTabMutationObserver: workspaceTabMutationObserver,
-        focusPane: { paneID, tabID in
-          guard let runtime = runtimeReference.runtime else {
-            return
-          }
-          _ = runtime.focusPaneKeyboardOwner(
-            paneID,
-            tabID: tabID,
-            context: runtime.currentActionContext(focusedWindowID: nil),
-            reason: .paneFocusAction
-          )
-        }
-      )
-    )
-    assembly.router.sessionPersistence = dependencies.coordinator
-    return assembly.router
+  static func bindTerminalProcessExit(_ inputs: PersistenceBindingInputs) {
+    let terminal = inputs.dependencies.terminal
+    TerminalRuntimeBootstrap.bindProcessExit(
+      registry: terminal.registryAssembly.registry, bootstrap: terminal.bootstrap)
   }
 
   private static func recordContextMutationIfNeeded(
@@ -379,7 +321,7 @@ extension RuntimePersistenceComposition {
       return
     }
     guard
-      inputs.isDurableSessionAction(receipt.actionID)
+      inputs.isLocalViewAction(receipt.actionID)
         || actionMutatesSession(receipt.actionID, registry: inputs.registry)
     else {
       return
@@ -396,7 +338,7 @@ extension RuntimePersistenceComposition {
     }
     guard
       notification.persistsSession
-        || inputs.isDurableSessionAction(receipt.actionID)
+        || inputs.isLocalViewAction(receipt.actionID)
         || actionMutatesSession(receipt.actionID, registry: inputs.registry)
     else {
       return

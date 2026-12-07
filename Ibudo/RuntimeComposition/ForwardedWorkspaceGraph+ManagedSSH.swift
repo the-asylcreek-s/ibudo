@@ -1,43 +1,12 @@
 import IbudoAppShell
 import IbudoCommands
 import IbudoCore
-@_spi(WorkspaceLifecycle) import IbudoPaneRuntime
+import IbudoPaneRuntime
 import IbudoServices
 import IbudoTerminalRuntime
 
-/// Owner-held SSH connections shown in a forwarded workspace: creation, status projection and
-/// reconnect. The owning server runs the SSH process; this viewer reads and closes it.
+/// Owner-held SSH connections shown in a forwarded workspace: status projection and reconnect. The owning server runs the SSH process; this viewer reads and closes it.
 extension ForwardedWorkspaceGraph {
-  func createManagedSSHPane(
-    _ identity: SSHPaneLaunchIdentity, context: ActionContextSnapshot
-  ) -> SSHPaneCreationResult {
-    if let refusal = actionRefusal("ssh.connect_profile") { return .unavailable(refusal) }
-    guard isDisplayed, let tabID = context.workspaceTab?.id,
-      let owner = workspaceStore.workspace(containingTabID: tabID),
-      owner.workspaceID == workspaceStore.selectedWorkspaceID
-    else { return .unavailable(Self.offlineAction) }
-    let store = owner.tabStore
-    let pane: PaneContentRecord
-    if let surface = surfaceRegistry.surface(for: tabID) {
-      guard let reserved = store.reserveSSHTerminalPaneContent(
-        launchIdentity: identity, in: tabID),
-        case .succeeded = surface.performAppendPaneContent(reserved)
-      else { return .unavailable(Self.unsupportedAction) }
-      pane = reserved
-    } else {
-      guard case .created(let paneID) = store.createSSHTerminalPane(
-        launchIdentity: identity, in: tabID),
-        let created = store.tabs.first(where: { $0.id == tabID })?
-          .paneContents.first(where: { $0.id == paneID })
-      else { return .unavailable(Self.unsupportedAction) }
-      pane = created
-    }
-    terminalBootstrap.prepare(pane, in: tabID)
-    sessionPersistenceCoordinator.connectCreatedSSHPane(pane, tabID: tabID)
-    _ = claimFocus(pane.id, in: tabID)
-    return .created(pane.id)
-  }
-
   func remoteHelperRetryTarget(_ context: ActionContextSnapshot) -> PaneContentID? {
     guard isDisplayed, servicesAvailable,
       let pane = context.selectedPane, pane.kind == .sshTerminal,
@@ -97,11 +66,8 @@ extension ForwardedWorkspaceGraph {
           terminalRuntimeRegistry.focus(paneID)
         }
       }, didConnect: { [weak self] in self?.panels.refreshProfiles() },
+      sessionCommands: { [weak self] in self?.sessionWriter.sessionCommands },
       supportsClose: handshake.info.methods.contains("ssh.close"))
-    sessionPersistenceCoordinator.didCommitSSHPaneCreation = { [weak self] pane, tabID in
-      guard let self, servicesAvailable, !retired else { return }
-      terminalBootstrap.connectCommittedSSHPane(pane, in: tabID)
-    }
     terminalRuntimeRegistry.bindSSHStartupProgressHandler { [weak self] paneID, progress in
       self?.updateSSHPane(paneID) { $0.updateSSHStartupProgress(progress, for: paneID) }
     }
@@ -109,30 +75,40 @@ extension ForwardedWorkspaceGraph {
       self?.updateSSHPane(paneID) { $0.updateSSHTerminalProcessState(snapshot.state, for: paneID) }
     }
     terminalBootstrap.reconnectSSHPane = { [weak self] paneID in
-      guard let self, isDisplayed, servicesAvailable, !retired,
-        handshake.info.methods.contains("ssh.reconnect")
-      else { return false }
+      guard let self, isDisplayed, servicesAvailable, !retired else { return false }
       return await terminalBootstrap.managedSSHRuntime?.reconnect(paneID) ?? false
     }
     terminalBootstrap.canReconnectSSHPane = { [weak self] paneID in
-      guard let self, isDisplayed, servicesAvailable, !retired,
-        handshake.info.methods.contains("ssh.reconnect")
-      else { return false }
+      guard let self, isDisplayed, servicesAvailable, !retired else { return false }
       return terminalBootstrap.managedSSHRuntime?.canReconnect(paneID) ?? false
     }
   }
 
+  /// A close is a server command, so the surface callback returns at once and the result, a
+  /// confirmation or a refusal, is handled when the command answers.
   func dispatchSurfaceAction(
     _ request: ActionRequest, confirmation: ActionDispatchConfirmation
   ) -> ActionDispatchResult {
-    guard request.id == "pane.close", case .string(let rawID)? = request.payload["pane_id"],
-      !terminalBootstrap.managedSSHPaneIDs(in: [PaneContentID(rawID)]).isEmpty
-    else { return dispatch(request, confirmation: confirmation) }
-    if let refusal = actionRefusal(request.id) { return .unavailable(refusal) }
+    guard request.id == "pane.close" else {
+      let result = dispatch(request, confirmation: confirmation)
+      GestureFailurePresenter.reportDispatch(
+        result, action: actionRegistry.canonicalID(for: request.id), source: "pane_surface",
+        reportsRemoteRefusal: false)
+      return result
+    }
+    let isStillShown: @MainActor () -> Bool = { [weak self] in
+      self.map { $0.isDisplayed && !$0.retired } ?? false
+    }
+    if let refusal = actionRefusal(request.id) {
+      Task { @MainActor [weak self] in
+        guard isStillShown() else { return }
+        await self?.showCloseFailure(refusal.reason, isStillShown)
+      }
+      return .unavailable(refusal)
+    }
     let context = actionContext()
     Task { @MainActor [weak self] in
       guard let self else { return }
-      let isStillShown: @MainActor () -> Bool = { self.isDisplayed && !self.retired }
       let message: String
       do {
         var result = try await dispatchAsync(request, context: context, confirmation: confirmation)
@@ -151,7 +127,7 @@ extension ForwardedWorkspaceGraph {
         message = "The close could not be confirmed. Try again."
       }
       guard isStillShown() else { return }
-      await ImagePasteNotificationService.shared.notifyCloseFailure(message: message, isStillShown: isStillShown)
+      await showCloseFailure(message, isStillShown)
     }
     return .succeeded(ActionDispatchReceipt(actionID: request.id))
   }

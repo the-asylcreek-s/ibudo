@@ -46,13 +46,6 @@ extension RuntimeLaunchBootstrapTests {
       runtime.workspaceTabLifecycleRecorder as? PaneLayoutLifecycleRecording
     )
 
-    recorder.recordSplitRight(
-      tabID: "tab-1",
-      sourceSlotID: "slot-1",
-      createdSlotID: "slot-2",
-      createdPaneContentID: "pane-2",
-      splitID: "split-1"
-    )
     recorder.recordReconcile(tabID: "tab-1", selectedSlotID: "slot-2", slotCount: 2)
     recorder.recordValidationFailed(
       tabID: "tab-1",
@@ -61,23 +54,14 @@ extension RuntimeLaunchBootstrapTests {
       reason: "invalid_layout"
     )
 
-    let split = try Self.parseTraceObject(from: lines.lines, named: "pane_layout.split_right")
     let reconcile = try Self.parseTraceObject(from: lines.lines, named: "pane_layout.reconcile")
     let failure = try Self.parseTraceObject(
       from: lines.lines,
       named: "pane_layout.validation_failed"
     )
 
-    XCTAssertEqual(split["status"] as? String, "succeeded")
     XCTAssertEqual(reconcile["status"] as? String, "succeeded")
     XCTAssertEqual(failure["status"] as? String, "failed")
-
-    let splitAttributes = try XCTUnwrap(split["attributes"] as? [String: Any])
-    XCTAssertEqual(splitAttributes["workspace_tab.id"] as? String, "tab-1")
-    XCTAssertEqual(splitAttributes["pane_layout.source_slot_id"] as? String, "slot-1")
-    XCTAssertEqual(splitAttributes["pane_layout.created_slot_id"] as? String, "slot-2")
-    XCTAssertEqual(splitAttributes["pane_layout.created_pane_content_id"] as? String, "pane-2")
-    XCTAssertEqual(splitAttributes["pane_layout.split_id"] as? String, "split-1")
 
     let reconcileAttributes = try XCTUnwrap(reconcile["attributes"] as? [String: Any])
     XCTAssertEqual(reconcileAttributes["pane_layout.selected_slot_id"] as? String, "slot-2")
@@ -99,8 +83,8 @@ extension RuntimeLaunchBootstrapTests {
 
     let result = RuntimeLaunchBootstrap.dispatchWithTrace(
       ActionRequest(
-        id: "workspace_tab.close",
-        payload: ["workspace_tab_id": .string("tab-1")]
+        id: "workspace_tab.clear_title",
+        payload: ["workspace_tab_id": .string("tab-9")]
       ),
       context: runtime.currentActionContext(focusedWindowID: "window-1"),
       runtime: runtime.commandRoutingRuntime,
@@ -123,18 +107,18 @@ extension RuntimeLaunchBootstrapTests {
     guard
       let event = events.first(where: { draft in
         draft.draft.eventType == "command.dispatch.unavailable"
-          && draft.draft.diagnosticCode == "last_workspace_tab"
+          && draft.draft.diagnosticCode == "workspace_tab_not_found"
       })?.draft
     else {
-      return XCTFail("Expected unavailable workspace tab close event to be recorded")
+      return XCTFail("Expected unavailable workspace tab event to be recorded")
     }
 
     XCTAssertEqual(
       result,
       .unavailable(
         ActionUnavailable(
-          reason: "Cannot close the last workspace tab.",
-          diagnosticCode: "last_workspace_tab"
+          reason: "Workspace tab was not found.",
+          diagnosticCode: "workspace_tab_not_found"
         )
       )
     )

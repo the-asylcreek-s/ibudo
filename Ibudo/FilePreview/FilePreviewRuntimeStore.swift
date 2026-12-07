@@ -29,12 +29,14 @@ final class FilePreviewRuntimeStore {
   @ObservationIgnored let textContainers = FilePreviewTextContainerCache()
   @ObservationIgnored var openCapturedComment:
     (@MainActor @Sendable (FilePreviewLocation, ActionContextSnapshot) -> FilePreviewActionResult)?
+  @ObservationIgnored var openCapturedCommentAsync:
+    (@MainActor @Sendable (FilePreviewLocation, ActionContextSnapshot) async -> FilePreviewActionResult)?
   @ObservationIgnored var remoteRuntime: RemoteFilePreviewRuntime?
   @ObservationIgnored var recoveryContextUpdateHandler:
     @MainActor (FilePreviewRuntimeContextUpdate, FilePreviewLocation) -> Bool = { _, _ in false }
   @ObservationIgnored private let loader: FilePreviewRuntimeLoader
   @ObservationIgnored private let traceRecorder: RuntimeTraceRecorder?
-  @ObservationIgnored private let contextUpdateHandler:
+  @ObservationIgnored var contextUpdateHandler:
     @MainActor (FilePreviewRuntimeContextUpdate) -> Void
 
   init(
@@ -91,6 +93,7 @@ final class FilePreviewRuntimeStore {
     workspaces: [FilePreviewRuntimeWorkspaceSnapshot], reloadInterrupted: Bool = false,
     canLoadRemotePreview: (PaneContentID) -> Bool = { _ in true }
   ) async {
+    LinkTiming.log("preview_task_start")
     var livePaneIDs = Set<PaneContentID>()
     let remoteLocations = Set(
       workspaces.flatMap { $0.tabs }.flatMap { $0.paneContents }
@@ -183,11 +186,9 @@ final class FilePreviewRuntimeStore {
           let update = FilePreviewRuntimeContextUpdate(
             workspaceID: model.workspaceID, tabID: model.tabID, paneID: model.paneID,
             context: context)
-          guard recoveryContextUpdateHandler(update, .remote(location)) else {
-            traceRecovery("stale_context")
-            return false
-          }
-          model.replaceContext(context)
+          let submitted = recoveryContextUpdateHandler(update, .remote(location))
+          traceRecovery(submitted ? "matched" : "stale_context")
+          return submitted
         }
         traceRecovery("matched")
       case .unavailable:
@@ -259,6 +260,13 @@ final class FilePreviewRuntimeStore {
   }
 
   private func emitContextUpdate(for model: FilePreviewRuntimeModel) {
+    // An unavailable connection supplies a local placeholder for the preview.
+    switch model.state {
+    case .failed(.remoteUnavailable, _), .failed(.remoteError, _):
+      return
+    default:
+      break
+    }
     contextUpdateHandler(
       FilePreviewRuntimeContextUpdate(
         workspaceID: model.workspaceID,

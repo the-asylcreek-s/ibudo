@@ -124,7 +124,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     }
     XCTAssertTrue(startupSnapshotPublished)
     let initialWatchCatchUpCount = await harness.acquisitionCount()
-    try realizeVisibleDiff(path: "", in: runtime)
+    try await realizeVisibleDiff(path: "", in: runtime)
     let diffPaneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }?.id
     )
@@ -262,7 +262,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     dispatch("workspace_tab.toggle_git_sidebar", in: runtime)
     let sidebarReady = await harness.waitForAcquisitionCount(1)
     XCTAssertTrue(sidebarReady)
-    try realizeVisibleDiff(path: "", in: runtime)
+    try await realizeVisibleDiff(path: "", in: runtime)
     let changesReady = await harness.waitForDiffReceiptCount(1)
     XCTAssertTrue(changesReady)
     let diffPaneID = try XCTUnwrap(
@@ -338,7 +338,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     dispatch("workspace_tab.toggle_git_sidebar", in: runtime)
     let sidebarReady = await harness.waitForAcquisitionCount(1)
     XCTAssertTrue(sidebarReady)
-    try realizeVisibleDiff(path: "", in: runtime)
+    try await realizeVisibleDiff(path: "", in: runtime)
     let changesReady = await harness.waitForDiffReceiptCount(1)
     XCTAssertTrue(changesReady)
     let diffPaneID = try XCTUnwrap(

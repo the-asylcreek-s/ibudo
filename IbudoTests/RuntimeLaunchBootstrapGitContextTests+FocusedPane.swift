@@ -17,8 +17,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let terminal = try resolvedContext(in: runtime)
 
     dispatch("git.open_diff_pane", in: runtime)
-    let diffID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }?.id)
+    let diffID = try await awaitDiffPane(in: runtime).id
     await runtime.reconcileGitFocusedRepoRuntime()
     XCTAssertEqual(runtime.currentActionContext().selectedPane?.id, diffID)
 
@@ -61,8 +60,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     dispatch("git.open_diff_pane", in: runtime)
     // Reconciling waits for the held refresh, so it runs beside the release below.
     let reconcile = Task { await runtime.reconcileGitFocusedRepoRuntime() }
-    let diffID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }?.id)
+    let diffID = try await awaitDiffPane(in: runtime).id
     let retargeted = await waitUntilGitContext {
       (try? resolvedContext(in: runtime).sourcePaneContentID) == diffID
     }
@@ -103,8 +101,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let terminalID = terminal.sourcePaneContentID
 
     dispatch("git.open_diff_pane", in: runtime)
-    let diffID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }?.id)
+    let diffID = try await awaitDiffPane(in: runtime).id
     await runtime.reconcileGitFocusedRepoRuntime()
     // The diff shows the repository root, a different folder than the terminal's.
     XCTAssertNotEqual(model.target?.localCWD, subfolder.path)
@@ -186,8 +183,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
-      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
-      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap)
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer())
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
     func focus(_ paneID: PaneContentID) {
       dispatch(
@@ -200,8 +196,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
 
     await resolver.holdNext()
     dispatch("git.open_diff_pane", in: runtime)
-    let diffID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }?.id)
+    let diffID = try await awaitDiffPane(in: runtime).id
     let adoption = Task { await runtime.reconcileGitFocusedRepoRuntime() }
     try await resolver.waitUntilHeld()
     // A pane without a folder empties the panel while the diff's folder is still being resolved.
@@ -224,9 +219,8 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let runtime = try makeRuntime(defaultTerminalCWD: repo.path)
     await runtime.reconcileGitFocusedRepoRuntime()
     dispatch("git.open_diff_pane", in: runtime)
+    let diffID = try await awaitDiffPane(in: runtime).id
     await runtime.reconcileGitFocusedRepoRuntime()
-    let diffID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }?.id)
     let context = try resolvedContext(in: runtime)
     XCTAssertEqual(context.sourcePaneContentID, diffID)
 
@@ -273,8 +267,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
-      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
-      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer()
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
 

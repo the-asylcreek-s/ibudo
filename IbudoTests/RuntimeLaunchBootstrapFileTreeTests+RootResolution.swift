@@ -31,11 +31,12 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
-      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
-      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer()
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
-    _ = surface.performSplitRight(targetPaneContentID: "pane-1")
+    _ = runtime.workspaceTabStore.splitTestPane(
+      from: "pane-1", surface: surface,
+      prepare: { runtime.terminalRuntimeBootstrap.prepare($0, in: $1) })
     let secondPaneID = PaneContentID("pane-2")
     runtime.recordNvimTerminalContextProvider(
       localProvider(workingDirectory: secondDirectory.path),
@@ -148,7 +149,9 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       firstDirectory.path
     )
 
-    adapter.emitMetadata("pane-1", .workingDirectory(secondDirectory.path))
+    runtime.terminalMetadataCoordinator.applyServerMetadata([
+      "pane-1": .init(cwd: secondDirectory.path),
+    ])
 
     let retargeted = await fileTreeWaitUntil {
       runtime.fileTreeRuntimeStore.model(for: runtime.workspaceTabStore.selectedTabID)?.state
@@ -322,7 +325,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     XCTAssertEqual(rootPaths, [directory.path])
   }
 
-  func testCommandRoutedPaneCloseRetargetsFilesRuntimeWhenSourceTerminalCloses() async throws {
+  func testRemovedSourceTerminalRetargetsFilesRuntime() async throws {
     let firstDirectory = try runtimeTemporaryDirectory()
     let secondDirectory = try runtimeTemporaryDirectory()
     defer {
@@ -343,11 +346,13 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
-      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
-      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer()
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
-    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+    XCTAssertNotNil(
+      runtime.workspaceTabStore.splitTestPane(
+        from: "pane-1", surface: surface,
+        prepare: { runtime.terminalRuntimeBootstrap.prepare($0, in: $1) }))
     let sourcePaneID = PaneContentID("pane-2")
     runtime.recordNvimTerminalContextProvider(
       localProvider(workingDirectory: secondDirectory.path), for: sourcePaneID)
@@ -356,19 +361,12 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       runtime.fileTreeRuntimeStore.model(for: "tab-1")?.state.rootContext?.rootPath,
       secondDirectory.path)
 
-    XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
-        ActionRequest(
-          id: "pane.close",
-          payload: [
-            "workspace_tab_id": .string("tab-1"),
-            "pane_id": .string(sourcePaneID.rawValue),
-          ]
-        ),
-        context: runtime.currentActionContext()
-      ),
-      .succeeded(ActionDispatchReceipt(actionID: "pane.close"))
-    )
+    // The server's batch removes the source terminal; the runtime then reconciles the file tree.
+    guard case .closed = runtime.workspaceTabStore.closePaneContent(sourcePaneID, in: "tab-1") else {
+      return XCTFail("Could not remove the source terminal")
+    }
+    runtime.removeTerminalContextProviders(for: sourcePaneID)
+    runtime.scheduleFileTreeRuntimeReconcile()
     let retargeted = await fileTreeWaitUntil {
       runtime.fileTreeRuntimeStore.model(for: "tab-1")?.state.rootContext?.rootPath
         == firstDirectory.path
@@ -397,7 +395,11 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       return paneID
     }
     let previousPaneIDs = Set(selectedTab.paneContents.map(\.id))
-    guard surface.performSplitRight(targetPaneContentID: "pane-1") == .succeeded else {
+    guard
+      runtime.workspaceTabStore.splitTestPane(
+        from: "pane-1", surface: surface,
+        prepare: { runtime.terminalRuntimeBootstrap.prepare($0, in: $1) }) != nil
+    else {
       XCTFail("Expected split to apply for \(kind)")
       return paneID
     }

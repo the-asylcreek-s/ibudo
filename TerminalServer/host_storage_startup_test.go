@@ -204,7 +204,7 @@ func TestHostStorageRecoversCorruptDatabaseAtOpen(t *testing.T) {
 		t.Fatal("replacement retained the old generation or revision")
 	}
 	if replacement.Lineage != nil && old.Lineage != nil {
-		if _, _, code := sessionReplace(t, h, old.SessionRevision, replacement.Snapshot); code != "session_conflict" {
+		if _, _, code := resetSession(t, h, old.SessionRevision); code != "session_conflict" {
 			t.Fatalf("pre-recovery revision was not fenced: %s", code)
 		}
 	}

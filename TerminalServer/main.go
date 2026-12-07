@@ -42,6 +42,7 @@ type workspacePaneIdentity struct {
 type request struct {
 	Managed              *managedTerminalReference `json:"managed,omitempty"`
 	Service              *hostRequest              `json:"service,omitempty"`
+	Target               *relayTarget              `json:"target,omitempty"`
 	Op                   string                    `json:"op"`
 	Backend              string                    `json:"backend"`
 	TerminalID           string                    `json:"terminalID"`
@@ -73,29 +74,28 @@ type request struct {
 	InputID string `json:"inputID,omitempty"`
 }
 type event struct {
-	ProtocolVersion    int                  `json:"protocolVersion,omitempty"`
-	Type               string               `json:"type"`
-	Data               []byte               `json:"data,omitempty"`
-	TerminalID         string               `json:"terminalID,omitempty"`
-	Backend            string               `json:"backend,omitempty"`
-	PID                int                  `json:"pid,omitempty"`
-	ServerPID          int                  `json:"serverPID,omitempty"`
-	ServerID           string               `json:"serverID,omitempty"`
-	Build              string               `json:"build,omitempty"`
-	ServerOwnedStorage bool                 `json:"serverOwnedStorage,omitempty"`
-	Replaced           bool                 `json:"replaced,omitempty"`
-	Sequence           uint64               `json:"sequence"`
-	Cols               int                  `json:"cols,omitempty"`
-	Rows               int                  `json:"rows,omitempty"`
-	SizeOwner          *bool                `json:"sizeOwner,omitempty"`
-	Code               string               `json:"code,omitempty"`
-	Message            string               `json:"message,omitempty"`
-	Busy               bool                 `json:"busy"`
-	Exited             bool                 `json:"exited"`
-	ExitCode           *int                 `json:"exitCode,omitempty"`
-	ExitContext        *terminalExitContext `json:"exitContext,omitempty"`
-	Terminals          []event              `json:"terminals,omitempty"`
-	Context            *terminalContext     `json:"context,omitempty"`
+	ProtocolVersion    int              `json:"protocolVersion,omitempty"`
+	Type               string           `json:"type"`
+	Data               []byte           `json:"data,omitempty"`
+	TerminalID         string           `json:"terminalID,omitempty"`
+	Backend            string           `json:"backend,omitempty"`
+	PID                int              `json:"pid,omitempty"`
+	ServerPID          int              `json:"serverPID,omitempty"`
+	ServerID           string           `json:"serverID,omitempty"`
+	Build              string           `json:"build,omitempty"`
+	ServerOwnedStorage bool             `json:"serverOwnedStorage,omitempty"`
+	Replaced           bool             `json:"replaced,omitempty"`
+	Sequence           uint64           `json:"sequence"`
+	Cols               int              `json:"cols,omitempty"`
+	Rows               int              `json:"rows,omitempty"`
+	SizeOwner          *bool            `json:"sizeOwner,omitempty"`
+	Code               string           `json:"code,omitempty"`
+	Message            string           `json:"message,omitempty"`
+	Busy               bool             `json:"busy"`
+	Exited             bool             `json:"exited"`
+	ExitCode           *int             `json:"exitCode,omitempty"`
+	Terminals          []event          `json:"terminals,omitempty"`
+	Context            *terminalContext `json:"context,omitempty"`
 	snapshotCause      string
 
 	ResizeSnapshotID      string `json:"resizeSnapshotID,omitempty"`
@@ -228,7 +228,6 @@ type terminal struct {
 	mu                      sync.Mutex
 	id                      string
 	exitCode                *int
-	exitContext             *terminalExitContext
 	pid, cols, rows         int
 	sequence                uint64
 	master                  *os.File
@@ -258,7 +257,7 @@ func (t *terminal) release() {
 }
 
 func (t *terminal) event(kind string, data []byte) event {
-	return event{Type: kind, Data: data, TerminalID: t.id, Busy: t.busy(), Exited: t.exited, ExitCode: t.exitCode, ExitContext: t.exitContext, Backend: "ghostty", PID: t.pid, ServerPID: os.Getpid(), Sequence: t.sequence, Cols: t.cols, Rows: t.rows}
+	return event{Type: kind, Data: data, TerminalID: t.id, Busy: t.busy(), Exited: t.exited, ExitCode: t.exitCode, Backend: "ghostty", PID: t.pid, ServerPID: os.Getpid(), Sequence: t.sequence, Cols: t.cols, Rows: t.rows}
 }
 
 // Requires t.mu. Size ownership is relative to the receiving viewer.
@@ -294,7 +293,6 @@ type server struct {
 	// lost sessions instead of spawning new shells.
 	ledger           map[string]*int
 	terminalMetadata map[string]terminalMetadata
-	exitContexts     map[string]*terminalExitContext
 	managedLedger    map[string]*sshConnectionSnapshot
 	sshConnections   map[string]*sshConnection
 	lost             map[string]bool
@@ -400,7 +398,7 @@ func (s *server) existingTerminalLocked(r request) (*terminal, error) {
 		return nil, fmt.Errorf("terminal closed")
 	}
 	if code := s.ledger[id]; code != nil {
-		return nil, exitedError{code: *code, context: s.exitContexts[id]}
+		return nil, exitedError{code: *code}
 	}
 	if s.lost[id] && !r.Recreate {
 		return nil, errLost
@@ -541,11 +539,9 @@ func (s *server) read(t *terminal) {
 		code = -int(status.Signal())
 	}
 	s.mu.Lock()
-	exitContext := s.recordTerminalExitContext(t)
 	s.recordExit(t.id, code)
 	t.mu.Lock()
 	t.master.Close()
-	t.exitContext = exitContext
 	t.exitCode = &code
 	t.exited = true
 	for v := range t.viewers {
@@ -563,7 +559,12 @@ func (s *server) read(t *terminal) {
 	}
 	s.recordTerminalOwnerEvent(t.id, "exited", &code, intentional, t.activityContext)
 	s.sshTerminalExitedLocked(t, code)
+	exitedPane := s.policyExitLocked(t, code, intentional)
 	s.mu.Unlock()
+	// The policy write takes sessionMu, which comes before s.mu.
+	if exitedPane != "" {
+		s.host.applyTerminalExit(context.Background(), exitedPane)
+	}
 }
 
 // close forgets the ledger entry and fences late attaches for this epoch.
@@ -764,6 +765,15 @@ func (t *terminal) scheduleResize(pending *pendingResize) {
 // Tests keep panics fatal so they are not hidden.
 var recoverHandlerPanics = !testing.Testing()
 
+// logHandlerPanic takes a value recovered on a goroutine a handler started,
+// which the handler's own guard cannot see.
+func logHandlerPanic(what string, p any) {
+	if !recoverHandlerPanics {
+		panic(p)
+	}
+	log.Printf("%s panic: %v\n%s", what, p, debug.Stack())
+}
+
 const maxOutputFrameBytes = 64 << 10
 
 // Drain only output already queued. Return the first event that cannot join
@@ -799,7 +809,12 @@ func coalesceOutput(e event, out <-chan event) (event, *event) {
 
 func (v *viewer) writeEvents(done <-chan struct{}) {
 	conn := v.conn
-	defer conn.Close()
+	closeConn := true
+	defer func() {
+		if closeConn {
+			conn.Close()
+		}
+	}()
 	var pending *event
 	for {
 		var e event
@@ -813,6 +828,8 @@ func (v *viewer) writeEvents(done <-chan struct{}) {
 				}
 				e = next
 			case <-done:
+				// The handler stopped the writer and owns the connection from here.
+				closeConn = false
 				return
 			}
 		}
@@ -853,10 +870,7 @@ func (v *viewer) writeEvents(done <-chan struct{}) {
 func (s *server) handle(conn net.Conn) {
 	defer func() {
 		if p := recover(); p != nil {
-			if !recoverHandlerPanics {
-				panic(p)
-			}
-			log.Printf("connection handler panic: %v\n%s", p, debug.Stack())
+			logHandlerPanic("connection handler", p)
 		}
 	}()
 	s.mu.Lock()
@@ -872,7 +886,12 @@ func (s *server) handle(conn net.Conn) {
 	}()
 	v := &viewer{conn: conn, out: make(chan event, viewerQueueCapacity)}
 	done := make(chan struct{})
-	go v.writeEvents(done)
+	stopWriter := sync.OnceFunc(func() { close(done) })
+	writerStopped := make(chan struct{})
+	go func() {
+		defer close(writerStopped)
+		v.writeEvents(done)
+	}()
 	var t *terminal
 	defer func() {
 		if t != nil {
@@ -900,7 +919,7 @@ func (s *server) handle(conn net.Conn) {
 			}
 			t.mu.Unlock()
 		}
-		close(done)
+		stopWriter()
 		conn.Close()
 	}()
 	scan := bufio.NewScanner(conn)
@@ -920,6 +939,29 @@ func (s *server) handle(conn net.Conn) {
 				continue
 			}
 			s.serveHost(conn, scan, r.Service, len(scan.Bytes()))
+			return
+		}
+		if r.Op == "relay" {
+			if t != nil {
+				v.send(event{Type: "error", Message: "relay requires a fresh connection"})
+				continue
+			}
+			// Nothing else may write once the stream turns raw. Replies still queued for a
+			// client that did not wait for them are dropped.
+			stopWriter()
+			<-writerStopped
+			s.serveRelay(conn, r)
+			return
+		}
+		if r.Op == "session" {
+			if t != nil {
+				v.send(event{Type: "error", Message: "session requires an unattached connection"})
+				continue
+			}
+			// The stream's own writer owns the connection from here.
+			stopWriter()
+			<-writerStopped
+			s.serveSessionStream(conn, scan, r.Service, len(scan.Bytes()))
 			return
 		}
 		if r.Op == "list" {
@@ -974,7 +1016,7 @@ func (s *server) handle(conn net.Conn) {
 			}
 			var exited exitedError
 			if errors.As(err, &exited) {
-				v.send(event{Type: "exited", TerminalID: r.TerminalID, Exited: true, ExitCode: &exited.code, ExitContext: exited.context})
+				v.send(event{Type: "exited", TerminalID: r.TerminalID, Exited: true, ExitCode: &exited.code})
 				continue
 			}
 			if err != nil {
@@ -1221,7 +1263,9 @@ func main() {
 		if err := s.host.drainSessionResetAtStartup(context.Background()); err != nil {
 			log.Printf("session reset startup cleanup: %v", err)
 		}
+		s.host.writeSSHRowsAtStartup(context.Background())
 	}
+	go s.host.runSSHRowWriter(context.Background())
 	listener, err := net.Listen("unix", *socket)
 	if err != nil {
 		log.Fatal(err)

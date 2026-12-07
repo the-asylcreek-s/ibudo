@@ -75,19 +75,16 @@ final class DiffPaneHostedAppTests: XCTestCase {
           "captured \(index)", details: { "state=\(String(describing: state())) files=\(String(describing: files()))" },
           { state() == .ready && files() == 1 })
         XCTAssertNotEqual(coordinator.dispatchDiffPaneAction(.stageSelectedFile, for: capturedID), .succeeded)
-        _ = coordinator.dispatchDiffPaneAction(.showUncommitted, for: capturedID)
-        guard case .commit = source else {
-          // Stash panes keep their source.
-          XCTAssertEqual(coordinator.diffContext(for: capturedID)?.capturedSource, source)
-          continue
-        }
-        // The scope menu switches the same pane between a commit and Uncommitted.
+        // A row that changes the scope should replace the captured document in the same pane.
+        guard case .commit = source else { continue }
         let renderedSource: @MainActor () -> CapturedDiffSource? = {
           sessions.latest(capturedID)?.state.document?.diffPane?.capturedSource
         }
+        _ = render(Self.request(paneID: capturedID, repoRoot: repo.root.path, selectedFile: "Value.swift"))
         XCTAssertEqual(coordinator.diffContext(for: capturedID)?.capturedSource, .uncommitted)
         try await waitUntil("scope uncommitted") { state() == .ready && renderedSource() == .uncommitted }
-        XCTAssertTrue(coordinator.selectDiffScope(source, for: capturedID))
+        _ = render(Self.request(
+          paneID: capturedID, repoRoot: repo.root.path, selectedFile: "Value.swift", capturedSource: source))
         try await waitUntil("scope commit") { state() == .ready && renderedSource() == source && files() == 1 }
         XCTAssertNotEqual(coordinator.dispatchDiffPaneAction(.stageSelectedFile, for: capturedID), .succeeded)
       }

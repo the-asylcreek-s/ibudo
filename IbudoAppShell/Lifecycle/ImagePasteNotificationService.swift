@@ -147,10 +147,9 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
     preparePermission(eventID: nil, record: { _, _ in })
     _ = await permission?.value
     await notifyWorkspaceActionFailure(
-      title: "Workspace layout isn't being saved",
+      title: "Workspace layout stopped updating",
       category: Self.sessionLayoutUnsavedCategory,
-      message: "Tab and split changes from now on will be lost when Ibudo quits. "
-        + "Relaunch Ibudo to resume saving.",
+      message: "Ibudo lost its link to the terminal server. Relaunch Ibudo to continue.",
       isStillShown: { true })
   }
 
@@ -160,6 +159,12 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
     await notifyWorkspaceActionFailure(
       title: "Action unavailable", category: "remote-action-unavailable", message: message,
       isStillShown: isStillShown)
+  }
+
+  public func notifyGestureFailure(message: String) async {
+    await notifyWorkspaceActionFailure(
+      title: "Action failed", category: "gesture-action-failure", message: message,
+      isStillShown: { true })
   }
 
   private func notifyWorkspaceActionFailure(

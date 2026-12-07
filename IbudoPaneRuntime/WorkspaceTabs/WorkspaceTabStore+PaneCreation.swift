@@ -4,20 +4,13 @@ import IbudoCore
 extension WorkspaceTabStore {
   public func reservePlaceholderPaneIdentity(
     for tabID: WorkspaceTabID? = nil,
-    inheritingFrom sourcePaneContentID: PaneContentID? = nil,
-    paneID: PaneContentID? = nil, slotID reservedSlotID: PaneSlotID? = nil
+    inheritingFrom sourcePaneContentID: PaneContentID? = nil
   ) -> ReservedPanePlaceholder {
     let targetTabID = tabID ?? selectedTabID
-    let availableSlotID = reservedSlotID.flatMap { slotID in
-      let tab = tabs.first { $0.id == targetTabID }
-      return tab?.layoutState.slotRecords.contains { $0.id == slotID } == true ? nil : slotID
-    }
-    let slotID = availableSlotID ?? PaneSlotID("slot-\(nextPaneSlotIndex)")
+    let slotID = PaneSlotID("slot-\(nextPaneSlotIndex)")
     nextPaneSlotIndex += 1
     let paneContent = makeLocalTerminalPaneContent(
-      inheritingFrom: sourcePaneContentID,
-      in: targetTabID, paneID: paneID
-    )
+      inheritingFrom: sourcePaneContentID, in: targetTabID)
 
     return ReservedPanePlaceholder(
       slotID: slotID,
@@ -44,9 +37,7 @@ extension WorkspaceTabStore {
     var snapshot = tab.layoutState
     snapshot.appendContent(pane.id, now: now)
 
-    switch applyBonsplitLayoutSnapshot(
-      snapshot, to: targetTabID, appendingPaneContent: pane, now: now)
-    {
+    switch appendPaneContent(pane, applying: snapshot, to: targetTabID, now: now) {
     case .applied:
       return .created(pane.id)
     case .rejected(let reason):
@@ -71,9 +62,7 @@ extension WorkspaceTabStore {
     var snapshot = tab.layoutState
     snapshot.appendContent(pane.id, now: now)
 
-    switch applyBonsplitLayoutSnapshot(
-      snapshot, to: targetTabID, appendingPaneContent: pane, now: now)
-    {
+    switch appendPaneContent(pane, applying: snapshot, to: targetTabID, now: now) {
     case .applied:
       return .created(pane.id)
     case .rejected(let reason):
@@ -138,9 +127,7 @@ extension WorkspaceTabStore {
     let pane = makeLocalFilePreviewPaneContent(context: context, in: targetTabID)
     snapshot.appendContent(pane.id, now: now)
 
-    switch applyBonsplitLayoutSnapshot(
-      snapshot, to: targetTabID, appendingPaneContent: pane, now: now)
-    {
+    switch appendPaneContent(pane, applying: snapshot, to: targetTabID, now: now) {
     case .applied:
       return .created(pane.id)
     case .rejected(let reason):
@@ -151,12 +138,61 @@ extension WorkspaceTabStore {
   }
 
   @discardableResult
+  public func focusExistingBrowserPane(
+    _ paneContentID: PaneContentID,
+    updatingContext context: BrowserPaneContext,
+    in tabID: WorkspaceTabID? = nil,
+    now: Date = Date()
+  ) -> WorkspaceTabBrowserCreateResult {
+    let targetTabID = tabID ?? selectedTabID
+    guard let tabIndex = tabs.firstIndex(where: { $0.id == targetTabID }) else {
+      return .tabNotFound(targetTabID)
+    }
+
+    guard isValidBrowserContext(context) else {
+      return .invalidContext
+    }
+
+    guard let existingPane = tabs[tabIndex].paneContents.first(where: { $0.id == paneContentID })
+    else {
+      return .layoutRejected("browser_target_missing")
+    }
+    guard existingPane.kind == .browser else {
+      return .invalidContext
+    }
+
+    let contextIsUnchanged = existingPane.browserContext == context
+    let previousFocusState = tabs[tabIndex].focusState
+    switch selectPaneContent(paneContentID, in: targetTabID, now: now) {
+    case .focused, .unchanged:
+      if contextIsUnchanged {
+        return .focusedExisting(paneContentID)
+      }
+      guard updateBrowserPaneContext(context, for: paneContentID) else {
+        tabs[tabIndex].focusState = previousFocusState
+        return .invalidContext
+      }
+      return .focusedExisting(paneContentID)
+    case .tabNotFound(let tabID):
+      return .tabNotFound(tabID)
+    case .notFound:
+      return .layoutRejected("browser_target_missing")
+    case .restored, .cleared:
+      return .layoutRejected("browser_focus_rejected")
+    }
+  }
+
+  @discardableResult
   public func createBrowserPane(
     context: BrowserPaneContext,
     targeting paneContentID: PaneContentID? = nil,
     in tabID: WorkspaceTabID? = nil,
     now: Date = Date()
   ) -> WorkspaceTabBrowserCreateResult {
+    if let paneContentID {
+      return focusExistingBrowserPane(paneContentID, updatingContext: context, in: tabID, now: now)
+    }
+
     let targetTabID = tabID ?? selectedTabID
     guard let tab = tabs.first(where: { $0.id == targetTabID }) else {
       return .tabNotFound(targetTabID)
@@ -166,45 +202,11 @@ extension WorkspaceTabStore {
       return .invalidContext
     }
 
-    if let paneContentID {
-      guard let tabIndex = tabs.firstIndex(where: { $0.id == targetTabID }) else {
-        return .tabNotFound(targetTabID)
-      }
-      guard let existingPane = tab.paneContents.first(where: { $0.id == paneContentID }) else {
-        return .layoutRejected("browser_target_missing")
-      }
-      guard existingPane.kind == .browser else {
-        return .invalidContext
-      }
-
-      let contextIsUnchanged = existingPane.browserContext == context
-      let previousFocusState = tabs[tabIndex].focusState
-      switch selectPaneContent(paneContentID, in: targetTabID, now: now) {
-      case .focused, .unchanged:
-        if contextIsUnchanged {
-          return .focusedExisting(paneContentID)
-        }
-        guard updateBrowserPaneContext(context, for: paneContentID) else {
-          tabs[tabIndex].focusState = previousFocusState
-          return .invalidContext
-        }
-        return .focusedExisting(paneContentID)
-      case .tabNotFound(let tabID):
-        return .tabNotFound(tabID)
-      case .notFound:
-        return .layoutRejected("browser_target_missing")
-      case .restored, .cleared:
-        return .layoutRejected("browser_focus_rejected")
-      }
-    }
-
     let pane = makeBrowserPaneContent(context: context, in: targetTabID)
     var snapshot = tab.layoutState
     snapshot.appendContent(pane.id, now: now)
 
-    switch applyBonsplitLayoutSnapshot(
-      snapshot, to: targetTabID, appendingPaneContent: pane, now: now)
-    {
+    switch appendPaneContent(pane, applying: snapshot, to: targetTabID, now: now) {
     case .applied:
       return .created(pane.id)
     case .rejected(let reason):
@@ -252,9 +254,7 @@ extension WorkspaceTabStore {
     var snapshot = tab.layoutState
     snapshot.appendContent(pane.id, now: now)
 
-    switch applyBonsplitLayoutSnapshot(
-      snapshot, to: targetTabID, appendingPaneContent: pane, now: now)
-    {
+    switch appendPaneContent(pane, applying: snapshot, to: targetTabID, now: now) {
     case .applied:
       return .created(pane.id)
     case .rejected(let reason):
@@ -301,64 +301,6 @@ extension WorkspaceTabStore {
       if let recent = matches.first(where: { $0.id == paneID }) { return recent }
     }
     return matches.first
-  }
-
-  public func reserveSSHTerminalPaneContent(
-    launchIdentity: SSHPaneLaunchIdentity,
-    in tabID: WorkspaceTabID? = nil, paneID: PaneContentID? = nil
-  ) -> PaneContentRecord? {
-    let targetTabID = tabID ?? selectedTabID
-    guard tabs.contains(where: { $0.id == targetTabID }) else {
-      return nil
-    }
-    return makeSSHTerminalPaneContent(launchIdentity: launchIdentity, in: targetTabID, paneID: paneID)
-  }
-
-  public func reserveLocalTerminalPaneContent(
-    inheritingFrom sourcePaneContentID: PaneContentID? = nil,
-    in tabID: WorkspaceTabID? = nil, paneID: PaneContentID? = nil
-  ) -> PaneContentRecord? {
-    let targetTabID = tabID ?? selectedTabID
-    guard tabs.contains(where: { $0.id == targetTabID }) else {
-      return nil
-    }
-    return makeLocalTerminalPaneContent(
-      inheritingFrom: sourcePaneContentID,
-      in: targetTabID, paneID: paneID
-    )
-  }
-
-  public func reserveLocalFilePreviewPaneContent(
-    context: FilePreviewPaneContext,
-    in tabID: WorkspaceTabID? = nil
-  ) -> PaneContentRecord? {
-    let targetTabID = tabID ?? selectedTabID
-    guard tabs.contains(where: { $0.id == targetTabID }) else {
-      return nil
-    }
-    return makeLocalFilePreviewPaneContent(context: context, in: targetTabID)
-  }
-
-  public func reserveBrowserPaneContent(
-    context: BrowserPaneContext,
-    in tabID: WorkspaceTabID? = nil
-  ) -> PaneContentRecord? {
-    let targetTabID = tabID ?? selectedTabID
-    guard tabs.contains(where: { $0.id == targetTabID }), isValidBrowserContext(context) else {
-      return nil
-    }
-    return makeBrowserPaneContent(context: context, in: targetTabID)
-  }
-
-  public func reserveDiffPaneContent(
-    context: DiffPaneContext,
-    in tabID: WorkspaceTabID? = nil
-  ) -> PaneContentRecord? {
-    let targetTabID = tabID ?? selectedTabID
-    guard tabs.contains(where: { $0.id == targetTabID }) else {
-      return nil
-    }
-    return makeDiffPaneContent(context: context, in: targetTabID)
   }
 
   private func makeSSHTerminalPaneContent(

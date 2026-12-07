@@ -43,6 +43,7 @@ final class IbudoAppLaunch {
   private let diagnosticsRuntime: AppDiagnosticsBootstrap.AppDiagnosticsRuntime
   private let configurationBootstrap: AppDiagnosticsBootstrap.TracedConfigurationBootstrap
   private let localOwner: ManagedSSHServerBootstrap
+  private var didResetAtStartup = false
 
   init(localServer suppliedServer: LocalServerService? = nil) {
     launchStartedAt = Date()
@@ -144,14 +145,25 @@ final class IbudoAppLaunch {
       } catch {
         lifecycleRecorder.record(.warning("server.terminal_policy.publish_failed"))
       }
-      let loaded = try await LocalTerminalServer.readSession(
-        afterCleaningUp: service, on: localServer)
       let viewState = SessionViewStateStore(root: storageRoot, serverID: service.serverID)
+      let localServer = self.localServer
+      let startingFresh = !didResetAtStartup
+        && configurationBootstrap.result?.config.session.restoreOnStartup == .empty
+      let (loaded, _) = try await LocalTerminalServer.readSession(
+        afterCleaningUp: service, on: localServer, startingFresh: startingFresh,
+        onReset: {
+          // A startup retry should resume cleanup even if the reset receipt already arrived.
+          didResetAtStartup = true
+          viewState.clearAfterReset()
+        })
       let committedRows = loaded.value.snapshot.storageRows
       let sessionPersistence = ServerSessionPersistence(
         service: service, revision: loaded.value.sessionRevision,
         owner: .local(clientDatabase: clientDatabase), viewState: viewState,
-        committedRows: committedRows)
+        committedRows: committedRows,
+        readAfterReset: {
+          try await LocalTerminalServer.readSession(afterCleaningUp: service, on: localServer).layout
+        })
       sessionPersistence.onLocalFailure = {
         Task { await ImagePasteNotificationService.shared.notifySessionLayoutUnsaved() }
       }
@@ -297,7 +309,6 @@ final class IbudoAppLaunch {
     let defaultTerminalCWD = terminalDefaultCWDResolver.defaultLocalCWD()
     let restorePlan = try AppSessionRestoreBootstrap.plan(
       rows: rows,
-      configuration: configuration,
       defaultTerminalCWD: defaultTerminalCWD,
       runtimeTraceRecorder: runtimeTraceRecorder,
       activityEventStore: activityStore,
@@ -434,34 +445,19 @@ final class IbudoAppLaunch {
           workspaceTabActionContextProjection?.refresh()
         }
       ),
-      terminalRuntimeBootstrap: initializedRuntime.terminalRuntimeBootstrap,
       paneKeyboardOwner: initializedRuntime.paneKeyboardOwner(in:),
       confirmAction: { prompt, _ in
         RuntimeLaunchBootstrap.confirmAction(prompt)
       },
       onSessionLayoutChanged: {
-        initializedRuntime.recordObservedSessionLayoutMutation(reason: "pane.layout.geometry")
+        initializedRuntime.recordObservedSessionLayoutMutation()
       },
       onSessionFocusChanged: {
-        initializedRuntime.recordObservedSessionFocusMutation(reason: "pane.focus")
+        initializedRuntime.recordObservedSessionFocusMutation()
       },
       onSessionFocusTransition: { previouslyFocusedPaneID in
         initializedRuntime.recordObservedSessionFocusMutation(
-          reason: "pane.focus",
-          previouslyFocusedPaneID: previouslyFocusedPaneID
-        )
-      },
-      onPaneContentClosed: { paneID in
-        serverSessionPersistence?.recordOrdinaryRemoval(paneID)
-        initializedRuntime.removeTerminalContextProviders(for: paneID)
-        initializedRuntime.releaseBrowserRuntime(for: paneID)
-        initializedRuntime.releaseDiffRuntime(for: paneID)
-        Task { @MainActor in
-          await initializedRuntime.reconcileFilePreviewRuntimes()
-          await initializedRuntime.reconcileFileTreeRuntimes()
-          initializedRuntime.reconcileBrowserRuntimes()
-          initializedRuntime.scheduleDiffRuntimeReconcile()
-        }
+          previouslyFocusedPaneID: previouslyFocusedPaneID)
       },
       selectedWorkspaceContext: {
         initializedRuntime.workspaceStore.selectedWorkspaceActionContext()
@@ -484,6 +480,9 @@ final class IbudoAppLaunch {
       initializedRuntime.composerCommentSourceIsAvailable(comment, tabID: tabID)
     }
     workspaceTabActionContextProjection?.paneOwnerServerID = ownerService?.serverID
+    workspaceTabActionContextProjection?.arrangement = PaneArrangement.owner { [weak initializedRuntime] in
+      initializedRuntime
+    }
     initializedRuntime.remoteServers.localServerID = ownerService?.serverID
     workspaceTabActionContextProjection?.refresh()
     initializedRuntime.installImagePaste(
@@ -592,9 +591,9 @@ final class IbudoAppLaunch {
     }
     appDelegate.onMainWindowMetadataChanged = { window in
       windowMetadataCache.recordObservedWindow(window)
-      guard remoteServers.activeGraph == nil else { return }
-      initializedRuntime.sessionPersistenceCoordinator?
-        .scheduleDebouncedWrite(reason: "window.metadata")
+      // The window belongs to this Mac whichever workspace it shows, and launch restores it
+      // from the local graph's view state.
+      initializedRuntime.sessionPersistenceCoordinator?.markViewStateDirty()
     }
     self.workspaceTabActionContextProjection = workspaceTabActionContextProjection
   }

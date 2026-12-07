@@ -54,8 +54,7 @@ extension ForwardedFilesOwnershipTests {
     guard case .succeeded = graph.dispatch(.init(id: "file_preview.open", payload: [
       "path": .string("/other/b.txt"), "root_path": .string("/other"),
     ])) else { return XCTFail("Could not open the owner preview") }
-    let preview = try XCTUnwrap(
-      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview })
+    let preview = try await openedPreview(in: graph.workspaceStore.selectedTabStore)
     try await waitForFiles { graph.files.tree.presentation().state.rootContext?.rootPath == "/other" }
     let previewRoot = try XCTUnwrap(graph.files.tree.presentation().state.rootContext)
     XCTAssertFalse(previewRoot.isRemote)
@@ -93,8 +92,7 @@ extension ForwardedFilesOwnershipTests {
     guard case .succeeded = graph.dispatch(.init(id: "file_preview.open", payload: [
       "path": .string("/repo/other.txt"), "root_path": .string("/repo"),
     ])) else { return XCTFail("Could not open the owner preview") }
-    let preview = try XCTUnwrap(
-      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview })
+    let preview = try await openedPreview(in: graph.workspaceStore.selectedTabStore)
     XCTAssertEqual(graph.actionContext().lastTerminalLikePane?.id, "nested-pane")
 
     try await waitForFiles { graph.files.tree.presentation().state.rootContext?.rootPath == "/repo" }
@@ -135,8 +133,7 @@ extension ForwardedFilesOwnershipTests {
       "path": .string("/repo/a.txt")
     ])) else { return XCTFail("Could not open the owner preview") }
 
-    let preview = try XCTUnwrap(
-      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview })
+    let preview = try await openedPreview(in: graph.workspaceStore.selectedTabStore)
     XCTAssertEqual(preview.filePreviewContext?.location.local?.rootPath, "/repo")
   }
 }

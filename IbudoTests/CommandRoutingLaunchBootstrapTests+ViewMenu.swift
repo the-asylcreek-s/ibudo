@@ -72,12 +72,13 @@ extension CommandRoutingLaunchBootstrapTests {
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
       copyToPasteboard: { _ in })
-    _ = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "browser.open_url", payload: ["url": .string("first.example")]),
-      context: runtime.currentActionContext())
+    let tabID = runtime.workspaceTabStore.selectedTabID
+    guard
+      case .created = runtime.workspaceTabStore.createBrowserPane(
+        context: BrowserPaneContext(currentURL: URL(string: "https://first.example")), in: tabID)
+    else { return XCTFail("Failed to seed browser pane") }
     let pane = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .browser })
-    let tabID = runtime.workspaceTabStore.selectedTabID
     let item = try XCTUnwrap(
       AppShellViewMenuDescriptor.paneOperations.first { $0.actionID == "browser.copy_url" })
     let browserContext = ActionContextSnapshot(
@@ -110,9 +111,11 @@ extension CommandRoutingLaunchBootstrapTests {
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
       copyToPasteboard: { _ in })
-    _ = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "browser.open_url", payload: ["url": .string("first.example")]),
-      context: runtime.currentActionContext())
+    let tabID = runtime.workspaceTabStore.selectedTabID
+    guard
+      case .created = runtime.workspaceTabStore.createBrowserPane(
+        context: BrowserPaneContext(currentURL: URL(string: "https://first.example")), in: tabID)
+    else { return XCTFail("Failed to seed browser pane") }
     var context = runtime.currentActionContext()
     context.keyboardOwnerPane = nil
     XCTAssertEqual(context.selectedOrCurrentPane?.kind, PaneKind.browser)
@@ -165,19 +168,21 @@ extension CommandRoutingLaunchBootstrapTests {
         copied.append(value)
         return true
       })
-    _ = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "browser.open_url", payload: ["url": .string("first.example")]),
-      context: runtime.currentActionContext())
+    let tabID = runtime.workspaceTabStore.selectedTabID
+    guard
+      case .created = runtime.workspaceTabStore.createBrowserPane(
+        context: BrowserPaneContext(currentURL: URL(string: "https://first.example")), in: tabID)
+    else { return XCTFail("Failed to seed first browser pane") }
     let first = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .browser })
-    _ = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "browser.open_url", payload: ["url": .string("second.example")]),
-      context: runtime.currentActionContext())
+    guard
+      case .created = runtime.workspaceTabStore.createBrowserPane(
+        context: BrowserPaneContext(currentURL: URL(string: "https://second.example")), in: tabID)
+    else { return XCTFail("Failed to seed second browser pane") }
     let second = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first {
         $0.kind == .browser && $0.id != first.id
       })
-    let tabID = runtime.workspaceTabStore.selectedTabID
     let context = ActionContextSnapshot(
       workspaceTab: WorkspaceTabContext(id: tabID, index: 0, title: "Main"),
       keyboardOwnerPane: PaneActionContext(
@@ -316,8 +321,12 @@ extension CommandRoutingLaunchBootstrapTests {
     let observer = makeWorkspaceTabDispatchObserver(
       projectionProvider: { projection }
     )
+    // The server's batch adds the workspace; selecting it is the action under test.
+    runtime.workspaceStore.createWorkspace(name: "Feature")
+    runtime.workspaceStore.selectWorkspace(WorkspaceStore.defaultWorkspaceID)
     let initialRevision = projection.viewMenuAvailabilityRevision
-    let request = ActionRequest(id: "workspace.create", payload: ["name": .string("Feature")])
+    let request = ActionRequest(
+      id: "workspace.select", payload: ["workspace_id": .string("workspace-1")])
     let result = runtime.actionDispatcher.dispatch(
       request,
       context: runtime.currentActionContext(focusedWindowID: "window-1")
@@ -325,7 +334,7 @@ extension CommandRoutingLaunchBootstrapTests {
 
     observer(request, result)
 
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace.create")))
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace.select")))
     XCTAssertEqual(projection.actionContext().workspace?.id, "workspace-1")
     XCTAssertGreaterThan(projection.viewMenuAvailabilityRevision, initialRevision)
   }

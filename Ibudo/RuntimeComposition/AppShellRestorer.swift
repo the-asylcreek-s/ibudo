@@ -20,7 +20,6 @@ private struct SessionRestoreApplyFailure: LocalizedError {
 
 struct StartupRestoreApplicationState {
   let appliesRestore: Bool
-  let preservesSavedRows: Bool
 }
 
 @MainActor
@@ -36,10 +35,7 @@ struct RuntimeLaunchWorkspaceStoreInputs {
 }
 
 struct InstalledSessionLayout {
-  struct Pane {
-    let tabID: WorkspaceTabID
-    let content: PaneContentRecord
-  }
+  typealias Pane = SessionPane
 
   let removedPanes: [Pane]
   let insertedPanes: [Pane]
@@ -58,12 +54,11 @@ enum AppShellRestorer {
     defaultTerminalCWD: String,
     isGraphActive: Bool,
     savedTerminalDirectories: [PaneContentID: String] = [:],
-    savedPaneTitles: [PaneContentID: String] = [:],
     savedWorkspaceTabTitles: [WorkspaceTabID: String] = [:]
   ) throws -> InstalledSessionLayout {
     let plan = try SessionRestorePlanner(
       defaultTerminalCWD: defaultTerminalCWD, usesReportedCWDForRelaunch: false
-    ).plan(from: rows, restoreOnStartup: .lastSession)
+    ).plan(from: rows)
     let records: [RestoredWorkspaceRecord]
     switch plan.mode {
     case .emptyDefault where rows.windows.isEmpty && rows.workspaces.isEmpty
@@ -81,11 +76,11 @@ enum AppShellRestorer {
     let previousTabStores = Dictionary(uniqueKeysWithValues: workspaceStore.workspaces.flatMap {
       workspace in workspace.tabStore.tabs.map { ($0.id, workspace.tabStore) }
     })
-    let before = layoutPanes(in: workspaceStore)
+    let before = workspaceStore.sessionPanes()
     workspaceStore.installRestoredWorkspaces(
-      records, savedTerminalDirectories: savedTerminalDirectories, savedPaneTitles: savedPaneTitles,
+      records, savedTerminalDirectories: savedTerminalDirectories,
       savedWorkspaceTabTitles: savedWorkspaceTabTitles, now: rows.updatedAt)
-    let after = layoutPanes(in: workspaceStore)
+    let after = workspaceStore.sessionPanes()
     let oldKinds = Dictionary(uniqueKeysWithValues: before.map { ($0.content.id, $0.content.kind) })
     let newKinds = Dictionary(uniqueKeysWithValues: after.map { ($0.content.id, $0.content.kind) })
     let removed = before.filter { newKinds[$0.content.id] != $0.content.kind }
@@ -101,27 +96,33 @@ enum AppShellRestorer {
       terminalRegistry.discardDestroyedEntry(pane.content.id)
     }
 
+    refreshPaneTitlePresentation(before: before, after: after, in: terminalRegistry)
     projection.refreshAfterLayoutInstall(
       in: workspaceStore, previousTabStores: previousTabStores, isGraphActive: isGraphActive
     )
     return InstalledSessionLayout(removedPanes: removed, insertedPanes: inserted)
   }
 
-  private static func layoutPanes(in workspaceStore: WorkspaceStore) -> [InstalledSessionLayout.Pane] {
-    workspaceStore.workspaces.flatMap { workspace in
-      workspace.tabStore.tabs.flatMap { tab in
-        tab.paneContents.map { InstalledSessionLayout.Pane(tabID: tab.id, content: $0) }
-      }
+  static func refreshPaneTitlePresentation(
+    before: [SessionPane], after: [SessionPane], in registry: TerminalRuntimeRegistry
+  ) {
+    let previous = Dictionary(
+      before.map { ($0.content.id, $0.content) }, uniquingKeysWith: { first, _ in first })
+    for pane in after.map(\.content) where pane.kind.isTerminalLike {
+      guard let old = previous[pane.id], old.kind == pane.kind,
+        old.titleOverride != pane.titleOverride
+      else { continue }
+      registry.updatePanePresentation(
+        for: pane.id, titleSource: pane.terminalTitleSource,
+        hasUserTitleOverride: pane.titleOverride != nil)
     }
   }
 
   static func startupApplicationState(
     for restorePlan: SessionRestorePlan?
   ) -> StartupRestoreApplicationState {
-    let preservesSavedRows = restorePlan?.preservesExistingRowsOnFreshStartup == true
-    return StartupRestoreApplicationState(
-      appliesRestore: restorePlan?.containsRestorableStructure == true && preservesSavedRows,
-      preservesSavedRows: preservesSavedRows
+    StartupRestoreApplicationState(
+      appliesRestore: restorePlan?.containsRestorableStructure == true
     )
   }
 
@@ -182,16 +183,6 @@ enum AppShellRestorer {
       return
     }
     coordinator.finishApplyingRestore()
-  }
-
-  static func finishStartupPreservation(
-    ifRestored workspaceLaunchState: WorkspaceStoreLaunchState,
-    coordinator: SessionPersistenceCoordinator
-  ) {
-    guard workspaceLaunchState.didApplyRestoredState else {
-      return
-    }
-    coordinator.finishStartupPreservation()
   }
 
   private static func restoredWorkspaceStoreLaunchState(
@@ -392,8 +383,6 @@ enum AppShellRestorer {
       return "restored"
     case .emptyDefault:
       return "emptyDefault"
-    case .disabled:
-      return "disabled"
     case .recoveredDefault:
       return "recoveredDefault"
     }

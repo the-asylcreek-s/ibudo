@@ -9,31 +9,26 @@ import IbudoStorage
 enum AppSessionRestoreBootstrap {
   static func plan(
     sessionStore: SessionStore,
-    configuration: ConfigurationBootstrapResult?,
     defaultTerminalCWD: String,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
     activityEventStore: (any ActivityEventSink)? = nil,
     recorder: AppLifecycleRecording = AppLifecycleLogger.shared
   ) throws -> SessionRestorePlan {
     try plan(
-      rows: sessionStore.currentSessionRows(), configuration: configuration,
-      defaultTerminalCWD: defaultTerminalCWD, runtimeTraceRecorder: runtimeTraceRecorder,
-      activityEventStore: activityEventStore, recorder: recorder)
+      rows: sessionStore.currentSessionRows(), defaultTerminalCWD: defaultTerminalCWD,
+      runtimeTraceRecorder: runtimeTraceRecorder, activityEventStore: activityEventStore,
+      recorder: recorder)
   }
 
   static func plan(
     rows: SessionRowSnapshot,
-    configuration: ConfigurationBootstrapResult?,
     defaultTerminalCWD: String,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
     activityEventStore: (any ActivityEventSink)? = nil,
     recorder: AppLifecycleRecording = AppLifecycleLogger.shared
   ) throws -> SessionRestorePlan {
     let restorePlan = try SessionRestorePlanner(defaultTerminalCWD: defaultTerminalCWD).plan(
-      from: rows,
-      restoreOnStartup: configuration?.config.session.restoreOnStartup
-        ?? IbudoConfig.defaults.session.restoreOnStartup
-    )
+      from: rows)
 
     let traceContext = recordRestorePlanTrace(
       rows: rows,
@@ -212,8 +207,6 @@ enum AppSessionRestoreBootstrap {
       "restored"
     case .emptyDefault:
       "empty_default"
-    case .disabled:
-      "disabled"
     case .recoveredDefault:
       "recovered_default"
     }

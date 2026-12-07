@@ -31,7 +31,7 @@ final class SSHRemoteCWDCompositionBindingTests: XCTestCase {
     }
     defer { observation.cancel() }
     let first = try replaceSelectedPaneWithSSH(in: runtime, host: "first.example")
-    XCTAssertEqual(runtime.createWorkspace(name: "Second"), .created("workspace-1"))
+    XCTAssertEqual(runtime.workspaceStore.createWorkspace(name: "Second"), .created("workspace-1"))
     let second = try replaceSelectedPaneWithSSH(in: runtime, host: "second.example")
     runtime.refreshSSHProfilePaneProjection()
     profileRuntime.publishPaneProjection([])
@@ -243,11 +243,12 @@ final class SSHRemoteCWDCompositionBindingTests: XCTestCase {
       XCTAssertEqual(action.payload?["open_mode"], .string(mode.rawValue))
     }
     var openedPreview: RemoteFileLocation?
-    runtime.openToolSSHPreview = { location, _, _ in
+    runtime.openToolSSHPreviewAsync = { location, _, _ in
       openedPreview = location
       return .succeeded
     }
     palette.runSelected()
+    await palette.waitForPendingDispatchForTesting()
     XCTAssertEqual(openedPreview?.path, path)
     XCTAssertEqual(openedPreview?.rootPath, "/nvim/second")
     XCTAssertEqual(openedPreview?.sourcePaneContentID, pane.id)

@@ -83,9 +83,6 @@ extension TerminalRuntimeBootstrap {
     launchAssembly.bootstrap.workspaceIDProvider = { [workspaceReference] tabID in
       workspaceReference.resolved().workspace(containingTabID: tabID)?.workspaceID
     }
-    inputs.persistence.serverSessionPersistence?.bindTerminalLifecycle(
-      bootstrap: launchAssembly.bootstrap, registry: launchAssembly.registryAssembly.registry,
-      connection: workspaceStoreReference.connection)
     // This Mac's SSH service must not serve another server's panes.
     // Without it the registry refuses them.
     if let service = inputs.ssh.connectionService,
@@ -112,7 +109,8 @@ extension TerminalRuntimeBootstrap {
         },
         didPrepare: { [weak bootstrap = launchAssembly.bootstrap] paneID in
           bootstrap?.repairPreparedTerminalHost(paneID)
-        })
+        },
+        sessionCommands: { foundation.runtimeReference.runtime?.sessionCommands })
     }
     let registryAssembly = launchAssembly.registryAssembly
     let configurationOwner = inputs.core.configuration.map {

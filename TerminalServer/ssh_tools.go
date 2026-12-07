@@ -65,7 +65,7 @@ func (b *sshToolBridge) replyToEditorRequest(frame sshclient.Frame, perform func
 		return reply(frame.RequestID, "stale_tool_context")
 	}
 	if request.Method == sshclient.ToolOpenInIbudoMethod {
-		// The preview can read from this connection before replying to the claim.
+		// The file check reads over this connection, so it cannot run on the read loop.
 		go func() { _ = reply(frame.RequestID, perform(request)) }()
 		return nil
 	}

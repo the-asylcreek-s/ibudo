@@ -55,16 +55,15 @@ final class ForwardedGitRuntime {
   lazy var coordinator = GitRuntimeCoordinator(
     workspaceStore: workspaceStore, gitFocusedRepoRuntimeStore: store,
     refreshCoordinator: assembly.refreshCoordinator,
-    bonsplitWorkspaceTabSurfaceRegistry: surfaces,
     runtimeTraceRecorder: trace, activityEventStore: nil,
     remoteSyncWorkflowCoordinator: assembly.remoteSyncWorkflowCoordinator,
-    acquireRemoteSyncAuthority: assembly.remoteSyncAuthority,
-    resolveStashObjectID: { [runner = assembly.commandRunner] root, selector, requestID in
-      try await GitCapturedDiffService(commandRunner: runner).resolveStashObjectID(
-        repoRoot: root, selector: selector, requestID: requestID)
-    })
+    acquireRemoteSyncAuthority: assembly.remoteSyncAuthority)
 
   private var diffCreated = false
+
+  func commitDiffRestoreHints() async {
+    if diffCreated { await diff.commitRestoreHints() }
+  }
 
   /// Reading `diff` would create the coordinator just to cancel nothing.
   func cancelPendingDiffFocus() {
@@ -73,6 +72,10 @@ final class ForwardedGitRuntime {
 
   func releaseDiffRuntime(for paneID: PaneContentID) {
     if diffCreated { diff.releaseRuntime(for: paneID) }
+  }
+
+  func reconcileDiffPanes() {
+    if diffCreated { diff.scheduleReconcile() }
   }
 
   lazy var diff: DiffRuntimeCoordinator = {
@@ -100,6 +103,7 @@ final class ForwardedGitRuntime {
       sessionPersistenceCoordinator: persistence,
       bonsplitWorkspaceTabSurfaceRegistry: surfaces,
       refreshWorkspaceProjection: { [weak graph] in graph?.refreshGitProjection() })
+    coordinator.sharedFields = SharedPaneFieldSender { [weak graph] in graph?.sessionWriter.sessionCommands }
     coordinator.sharedComments = { [weak graph] tabID in graph?.sharedComposerComments(for: tabID) }
     coordinator.nativeConflictStore = store
     if graph?.files.supports(ForwardedFilesRuntime.previewMethods) == true {
@@ -279,16 +283,37 @@ final class ForwardedGitRuntime {
     }(request)
   }
 
+  /// Opens through this graph's session stream; focus follows `claimFocus`.
+  var openingDiffPanes: DiffPaneOpener {
+    if let override = graph?.diffPaneOpenerOverride { return override }
+    let lookup = TerminalLinkOpener.store(workspaceStore)
+    return DiffPaneOpener(
+      sender: { [weak graph] in DiffPaneOpener.sender(for: graph?.sessionWriter.sessionCommands) },
+      isPresent: { paneID, tabID in lookup.record(paneID, tabID) != nil },
+      focusGuard: { [weak graph] tabID in graph?.terminalLinkFocusGuard(in: tabID) ?? { false } },
+      focus: { [weak graph] paneID, tabID in _ = graph?.claimFocus(paneID, in: tabID) },
+      registerUserReadIntent: { [weak self] paneID, intent in
+        self?.diff.registerCapturedUserReadIntent(intent, for: paneID)
+      },
+      activateFile: { [weak self] paneID, path in self?.diff.activateDiffFile(path, for: paneID) })
+  }
+
   func openDiffPane(_ context: ActionContextSnapshot, target: GitOpenDiffTarget)
     -> GitActionResult
   {
     guard let graph, isCurrent else { return .unavailable(ForwardedWorkspaceGraph.gitUnavailable) }
     _ = graph.selectedSurface()
     return coordinator.openDiffPaneFromFocusedContext(
-      actionContext: context, selectedFile: target.path,
-      tabStore: graph.tabStoreForGit,
-      focusPane: { paneID, tabID, _ in _ = graph.claimFocus(paneID, in: tabID) },
-      activateFile: { paneID, path in diff.activateDiffFile(path, for: paneID) })
+      actionContext: context, selectedFile: target.path, opener: openingDiffPanes)
+  }
+
+  func openDiffPaneAsync(_ context: ActionContextSnapshot, target: GitOpenDiffTarget) async
+    -> GitActionResult
+  {
+    guard let graph, isCurrent else { return .unavailable(ForwardedWorkspaceGraph.gitUnavailable) }
+    _ = graph.selectedSurface()
+    return await coordinator.openDiffPaneFromFocusedContextAsync(
+      actionContext: context, selectedFile: target.path, opener: openingDiffPanes)
   }
 
   private func openPreview(
@@ -330,21 +355,12 @@ final class ForwardedGitRuntime {
   {
     guard let graph, isCurrent else { return .unavailable(ForwardedWorkspaceGraph.gitUnavailable) }
     _ = graph.selectedSurface()
-    let current = { @MainActor in self.isCurrent ? graph.actionContext() : ActionContextSnapshot() }
-    let focus = { @MainActor (paneID: PaneContentID, tabID: WorkspaceTabID, _: ActionContextSnapshot) in
-      _ = graph.claimFocus(paneID, in: tabID)
-    }
-    let register = { @MainActor (paneID: PaneContentID, intent: CapturedDiffUserReadIntent) in
-      self.diff.registerCapturedUserReadIntent(intent, for: paneID)
-    }
     if stash {
       return await coordinator.openNativeStashDiff(
-        actionContext: context, targetID: targetID, currentActionContext: current,
-        tabStore: graph.tabStoreForGit, focusPane: focus, registerUserReadIntent: register)
+        actionContext: context, targetID: targetID, opener: openingDiffPanes)
     }
     return await coordinator.openNativeCommitDiff(
-      actionContext: context, targetID: targetID, currentActionContext: current,
-      tabStore: graph.tabStoreForGit, focusPane: focus, registerUserReadIntent: register)
+      actionContext: context, targetID: targetID, opener: openingDiffPanes)
   }
 
   private struct IntentConsumer: DiffRendererIntentConsuming {

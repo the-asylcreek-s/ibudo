@@ -1,0 +1,32 @@
+{
+  "windows": [],
+  "workspaces": [],
+  "workspaceTabs": [
+    {
+      "id": "7B5C1E2A-0000-4000-8000-0000000000C1",
+      "windowID": "w",
+      "workspaceID": "ws",
+      "position": 3,
+      "payload": "{\"createdAt\":\"2027-01-15T09:00:00Z\",\"focusHistory\":[\"7B5C1E2A-0000-4000-8000-0000000000C2\"],\"generatedTitle\":\"Tab 4\",\"lastFocusedTerminalLikePaneContentID\":\"7B5C1E2A-0000-4000-8000-0000000000C2\",\"selectedPaneContentID\":\"7B5C1E2A-0000-4000-8000-0000000000C2\",\"sidebarState\":{\"activeMode\":\"files\",\"isVisible\":false,\"modeWidths\":{}},\"updatedAt\":\"2027-01-15T09:00:00Z\",\"version\":2,\"workspaceID\":\"ws\",\"workspaceTabID\":\"7B5C1E2A-0000-4000-8000-0000000000C1\"}",
+      "updatedAt": "2027-01-15T09:00:00.000Z"
+    }
+  ],
+  "paneTabs": [
+    {
+      "id": "7B5C1E2A-0000-4000-8000-0000000000C2",
+      "workspaceTabID": "7B5C1E2A-0000-4000-8000-0000000000C1",
+      "position": 0,
+      "kind": "terminal",
+      "payload": "{\"createdAt\":\"2027-01-15T09:00:00Z\",\"generatedTitle\":\"Terminal 1\",\"kind\":\"terminal\",\"paneContentID\":\"7B5C1E2A-0000-4000-8000-0000000000C2\",\"sanitizedEnvironmentOverrides\":{},\"terminalContext\":{\"environmentOverrides\":{},\"requestedCWD\":\"/work/p1\",\"shellIntegrationStatus\":\"requested\",\"startupIntent\":\"local_shell\",\"titleMetadata\":{}},\"updatedAt\":\"2027-01-15T09:00:00Z\",\"version\":1,\"workspaceTabID\":\"7B5C1E2A-0000-4000-8000-0000000000C1\"}",
+      "updatedAt": "2027-01-15T09:00:00.000Z"
+    }
+  ],
+  "layoutSnapshots": [
+    {
+      "workspaceTabID": "7B5C1E2A-0000-4000-8000-0000000000C1",
+      "layoutVersion": 1,
+      "payload": "{\"layoutState\":{\"root\":{\"kind\":\"leaf\",\"slotID\":\"7B5C1E2A-0000-4000-8000-0000000000C3\"},\"slotRecords\":[{\"contentIDs\":[\"7B5C1E2A-0000-4000-8000-0000000000C2\"],\"createdAt\":\"2027-01-15T09:00:00Z\",\"id\":\"7B5C1E2A-0000-4000-8000-0000000000C3\",\"updatedAt\":\"2027-01-15T09:00:00Z\"}],\"version\":1},\"version\":1,\"workspaceTabID\":\"7B5C1E2A-0000-4000-8000-0000000000C1\"}",
+      "updatedAt": "2027-01-15T09:00:00.000Z"
+    }
+  ]
+}

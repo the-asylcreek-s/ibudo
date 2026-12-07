@@ -1,4 +1,3 @@
-import Bonsplit
 import Foundation
 import IbudoAppShell
 import IbudoCommands
@@ -10,70 +9,33 @@ import IbudoStorage
 
 @MainActor
 final class GitRuntimeCoordinator {
-  typealias StashObjectIDResolver =
-    @Sendable (String, String, GitRequestID) async throws -> GitObjectID
-
   private var latestFocusedContext: ActionContextSnapshot?
   private var repositoryRecheck: (tabID: WorkspaceTabID, task: Task<Void, Never>)?
   private var paletteRefreshInFlight = false
   private let workspaceStore: WorkspaceStore
   let gitFocusedRepoRuntimeStore: GitFocusedRepoRuntimeStore
   private let refreshCoordinator: GitRefreshCoordinator
-  private let bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
   private let runtimeTraceRecorder: RuntimeTraceRecorder
   private let activityEventStore: (any ActivityEventSink)?
-  private let resolveStashObjectID: StashObjectIDResolver
   let remoteSyncWorkflowCoordinator: GitRemoteSyncWorkflowCoordinator?
   let acquireRemoteSyncAuthority: GitRemoteSyncAuthorityAcquiring?
-
-  private struct CapturedDiffActivationReceipt: Equatable {
-    let workspaceID: WorkspaceID
-    let workspaceTabID: WorkspaceTabID
-    let sourcePaneContentID: PaneContentID
-    let terminalProviderGeneration: UInt64?
-    let repositoryID: GitRepositoryID
-    let repoRoot: String
-    let requestID: GitRequestID
-    let contextGeneration: Int
-
-    init(context: GitFocusedRepoContext) {
-      workspaceID = context.workspaceID
-      workspaceTabID = context.workspaceTabID
-      sourcePaneContentID = context.sourcePaneContentID
-      terminalProviderGeneration = context.terminalProviderGeneration
-      repositoryID = context.repositoryID
-      repoRoot = context.repoRoot
-      requestID = context.requestID
-      contextGeneration = context.contextGeneration
-    }
-  }
 
   init(
     workspaceStore: WorkspaceStore,
     gitFocusedRepoRuntimeStore: GitFocusedRepoRuntimeStore,
     refreshCoordinator: GitRefreshCoordinator,
-    bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry,
     runtimeTraceRecorder: RuntimeTraceRecorder,
     activityEventStore: (any ActivityEventSink)?,
     remoteSyncWorkflowCoordinator: GitRemoteSyncWorkflowCoordinator? = nil,
-    acquireRemoteSyncAuthority: GitRemoteSyncAuthorityAcquiring? = nil,
-    resolveStashObjectID: @escaping StashObjectIDResolver = { repoRoot, selector, requestID in
-      try await GitCapturedDiffService().resolveStashObjectID(
-        repoRoot: repoRoot,
-        selector: selector,
-        requestID: requestID
-      )
-    }
+    acquireRemoteSyncAuthority: GitRemoteSyncAuthorityAcquiring? = nil
   ) {
     self.workspaceStore = workspaceStore
     self.gitFocusedRepoRuntimeStore = gitFocusedRepoRuntimeStore
     self.refreshCoordinator = refreshCoordinator
-    self.bonsplitWorkspaceTabSurfaceRegistry = bonsplitWorkspaceTabSurfaceRegistry
     self.runtimeTraceRecorder = runtimeTraceRecorder
     self.activityEventStore = activityEventStore
     self.remoteSyncWorkflowCoordinator = remoteSyncWorkflowCoordinator
     self.acquireRemoteSyncAuthority = acquireRemoteSyncAuthority
-    self.resolveStashObjectID = resolveStashObjectID
   }
 
   func actionContextWithRepoContext(
@@ -263,20 +225,56 @@ final class GitRuntimeCoordinator {
     }
   #endif
 
+  /// Starts the open and returns once it is sent: the callers that use this have no use for the
+  /// answer, and the keyboard does not move from them. Reports a late refusal.
   func openDiffPaneFromFocusedContext(
     actionContext: ActionContextSnapshot,
     selectedFile: String?,
-    tabStore: @MainActor (WorkspaceTabID) -> WorkspaceTabStore?,
-    focusPane: @MainActor (PaneContentID, WorkspaceTabID, ActionContextSnapshot) -> Void,
-    activateFile: @MainActor (PaneContentID, String) -> Void = { _, _ in }
+    opener: DiffPaneOpener
   ) -> GitActionResult {
+    guard let open = uncommittedDiffOpen(actionContext: actionContext, selectedFile: selectedFile)
+    else { return .unavailable(GitActionHandlers.missingResolvedRepo()) }
+    let mayFocus = opener.focusGuard(open.tabID)
+    Task { @MainActor [self] in
+      let outcome = await opener.open(
+        open.context, in: open.tabID, sourcePaneID: actionContext.selectedPane?.id,
+        mayFocus: mayFocus)
+      guard case .refused(let code) = outcome else { return }
+      GestureFailurePresenter.report(code)
+      recordDiffPaneCaptureUnavailable(
+        actionContext: actionContext, resolvedContext: open.resolvedContext,
+        unavailable: DiffPaneOpener.unavailable(code: code))
+    }
+    return .succeeded
+  }
+
+  /// Returns once the pane is in the store and focused, for the palette, which restores the
+  /// keyboard to the pane it came from as soon as the handler returns.
+  func openDiffPaneFromFocusedContextAsync(
+    actionContext: ActionContextSnapshot,
+    selectedFile: String?,
+    opener: DiffPaneOpener
+  ) async -> GitActionResult {
+    guard let open = uncommittedDiffOpen(actionContext: actionContext, selectedFile: selectedFile)
+    else { return .unavailable(GitActionHandlers.missingResolvedRepo()) }
+    let outcome = await opener.open(
+      open.context, in: open.tabID, sourcePaneID: actionContext.selectedPane?.id)
+    guard case .refused(let code) = outcome else { return .succeeded }
+    let unavailable = DiffPaneOpener.unavailable(code: code)
+    recordDiffPaneCaptureUnavailable(
+      actionContext: actionContext, resolvedContext: open.resolvedContext, unavailable: unavailable)
+    return .unavailable(unavailable)
+  }
+
+  private func uncommittedDiffOpen(
+    actionContext: ActionContextSnapshot, selectedFile: String?
+  ) -> (tabID: WorkspaceTabID, resolvedContext: GitFocusedRepoContext, context: DiffPaneContext)? {
     guard
       let workspaceTabID = actionContext.workspaceTab?.id,
-      let resolvedContext = resolvedContext(for: workspaceTabID, matching: actionContext),
-      let workspaceTabStore = tabStore(workspaceTabID)
+      let resolvedContext = resolvedContext(for: workspaceTabID, matching: actionContext)
     else {
       recordDiffPaneCaptureUnavailable(actionContext: actionContext)
-      return .unavailable(GitActionHandlers.missingResolvedRepo())
+      return nil
     }
     let fileCount = resolvedContext.snapshot?.workingTree.changedFiles.filter(\.isInUncommittedScope).count ?? 0
     let diffContext = DiffPaneContext(
@@ -288,49 +286,7 @@ final class GitRuntimeCoordinator {
       selectedFile: selectedFile,
       fileRailState: .initial(fileCount: fileCount)
     )
-    switch createOrFocusDiffPane(
-      context: diffContext,
-      in: workspaceTabID,
-      tabStore: workspaceTabStore
-    ) {
-    case .created(let paneID), .focusedExisting(let paneID):
-      focusPane(paneID, workspaceTabID, actionContext)
-      if let selectedFile { activateFile(paneID, selectedFile) }
-      recordDiffPaneCaptureSucceeded(resolvedContext: resolvedContext)
-      return .succeeded
-    case .invalidContext:
-      recordDiffPaneCaptureUnavailable(actionContext: actionContext)
-      return .unavailable(GitActionHandlers.missingResolvedRepo())
-    case .tabNotFound:
-      let unavailable = ActionUnavailable(
-        reason: "The Git workspace tab is no longer available.",
-        diagnosticCode: "git_workspace_tab_missing"
-      )
-      recordDiffPaneCaptureUnavailable(
-        actionContext: actionContext,
-        resolvedContext: resolvedContext,
-        unavailable: unavailable
-      )
-      return .unavailable(unavailable)
-    case .layoutRejected(let reason):
-      let failure = ActionDispatchFailure(
-        message: "Diff pane could not be opened.",
-        diagnostic: ActionDispatchDiagnostic(
-          actionID: "git.open_diff_pane",
-          domain: .git,
-          severity: .error,
-          recovery: .needsUserAction,
-          message: "Diff pane could not be opened.",
-          diagnosticCode: reason
-        )
-      )
-      recordDiffPaneCaptureFailed(
-        failure,
-        actionContext: actionContext,
-        resolvedContext: resolvedContext
-      )
-      return .failed(failure)
-    }
+    return (workspaceTabID, resolvedContext, diffContext)
   }
 
   func openCapturedDiffPaneFromFocusedContext(
@@ -338,147 +294,50 @@ final class GitRuntimeCoordinator {
     source: CapturedDiffSource,
     selectedFile: String? = nil,
     userReadIntent: CapturedDiffUserReadIntent? = nil,
-    currentActionContext: @MainActor () -> ActionContextSnapshot,
-    stashObjectIDResolver: StashObjectIDResolver? = nil,
-    tabStore: @MainActor (WorkspaceTabID) -> WorkspaceTabStore?,
-    focusPane: @MainActor (PaneContentID, WorkspaceTabID, ActionContextSnapshot) -> Void,
-    registerUserReadIntent:
-      @MainActor (PaneContentID, CapturedDiffUserReadIntent) -> Void = { _, _ in },
-    activateFile: @MainActor (PaneContentID, String) -> Void = { _, _ in }
+    opener: DiffPaneOpener
   ) async -> GitActionResult {
     guard isCapturedSource(source),
       let workspaceTabID = actionContext.workspaceTab?.id,
-      let initialContext = resolvedContext(for: workspaceTabID, matching: actionContext),
-      let snapshot = initialContext.snapshot,
-      snapshot.repositoryID == initialContext.repositoryID,
+      let context = resolvedContext(for: workspaceTabID, matching: actionContext),
+      let snapshot = context.snapshot,
+      snapshot.repositoryID == context.repositoryID,
       snapshot.availability.state == .available
     else {
       return .unavailable(GitActionHandlers.missingResolvedRepo())
     }
     guard capturedSourceIsCurrent(source, in: snapshot) else {
       if case .stash = source {
-        await requestCapturedSliceRefresh(.stash, repositoryID: initialContext.repositoryID)
-      }
-      return capturedSourceStale()
-    }
-    let receipt = CapturedDiffActivationReceipt(context: initialContext)
-    let resolvedStashObjectID: GitObjectID?
-    do {
-      switch source {
-      case .uncommitted, .branch:
-        return .unavailable(GitActionHandlers.missingResolvedRepo())
-      case .commit:
-        resolvedStashObjectID = nil
-      case .stash(let ref, _):
-        if stashObjectIDResolver == nil,
-          let bundle = gitFocusedRepoRuntimeStore.model(for: workspaceTabID)?.executionBundle
-        {
-          resolvedStashObjectID = try await bundle.capturedDiff.resolveStashObjectID(
-            repoRoot: initialContext.repoRoot, selector: ref,
-            requestID: GitRequestID(UUID().uuidString))
-        } else {
-          resolvedStashObjectID = try await (stashObjectIDResolver ?? resolveStashObjectID)(
-            initialContext.repoRoot, ref, GitRequestID(UUID().uuidString))
-        }
-      }
-    } catch {
-      await requestCapturedSliceRefresh(.stash, repositoryID: initialContext.repositoryID)
-      return capturedSourceStale()
-    }
-    let liveActionContext = currentActionContext()
-    guard
-      let liveContext = resolvedContext(for: workspaceTabID, matching: liveActionContext),
-      CapturedDiffActivationReceipt(context: liveContext) == receipt,
-      let liveSnapshot = liveContext.snapshot,
-      liveSnapshot.availability.state == .available
-    else {
-      return capturedSourceStale()
-    }
-    guard capturedSourceIsCurrent(source, in: liveSnapshot),
-      stashResolution(resolvedStashObjectID, matches: source)
-    else {
-      if case .stash = source {
-        await requestCapturedSliceRefresh(.stash, repositoryID: liveContext.repositoryID)
-      }
-      return capturedSourceStale()
-    }
-    guard let workspaceTabStore = tabStore(workspaceTabID) else {
-      return .unavailable(GitActionHandlers.missingResolvedRepo())
-    }
-    let finalActionContext = currentActionContext()
-    guard
-      let finalContext = resolvedContext(for: workspaceTabID, matching: finalActionContext),
-      CapturedDiffActivationReceipt(context: finalContext) == receipt,
-      let finalSnapshot = finalContext.snapshot,
-      finalSnapshot.availability.state == .available
-    else {
-      return capturedSourceStale()
-    }
-    guard capturedSourceIsCurrent(source, in: finalSnapshot) else {
-      if case .stash = source {
-        await requestCapturedSliceRefresh(.stash, repositoryID: finalContext.repositoryID)
+        await requestCapturedSliceRefresh(.stash, repositoryID: context.repositoryID)
       }
       return capturedSourceStale()
     }
     let diffContext = DiffPaneContext(
-      repoRoot: finalContext.repoRoot,
-      repositoryID: finalContext.repositoryID,
-      sourceWorkspaceID: finalContext.workspaceID,
-      sourceWorkspaceTabID: finalContext.workspaceTabID,
-      sourcePaneContentID: finalContext.sourcePaneContentID,
+      repoRoot: context.repoRoot,
+      repositoryID: context.repositoryID,
+      sourceWorkspaceID: context.workspaceID,
+      sourceWorkspaceTabID: context.workspaceTabID,
+      sourcePaneContentID: context.sourcePaneContentID,
       selectedFile: selectedFile,
       capturedSource: source
     )
-    switch createOrFocusDiffPane(
-      context: diffContext,
-      in: workspaceTabID,
-      tabStore: workspaceTabStore
-    ) {
-    case .created(let paneID):
-      if let userReadIntent {
-        registerUserReadIntent(paneID, userReadIntent)
-      }
-      focusPane(paneID, workspaceTabID, actionContext)
-      if let selectedFile { activateFile(paneID, selectedFile) }
+    let outcome = await opener.open(
+      diffContext, in: workspaceTabID, sourcePaneID: actionContext.selectedPane?.id,
+      userReadIntent: userReadIntent)
+    switch outcome {
+    case .opened:
       return .succeeded
-    case .focusedExisting(let paneID):
-      focusPane(paneID, workspaceTabID, actionContext)
-      if let selectedFile { activateFile(paneID, selectedFile) }
-      return .succeeded
-    case .invalidContext:
-      return .unavailable(GitActionHandlers.missingResolvedRepo())
-    case .tabNotFound:
-      return .unavailable(
-        ActionUnavailable(
-          reason: "The Git workspace tab is no longer available.",
-          diagnosticCode: "git_workspace_tab_missing"
-        )
-      )
-    case .layoutRejected(let reason):
-      return .failed(
-        ActionDispatchFailure(
-          message: "Diff pane could not be opened.",
-          diagnostic: ActionDispatchDiagnostic(
-            actionID: "git.open_captured_diff_pane",
-            domain: .git,
-            severity: .error,
-            recovery: .needsUserAction,
-            message: "Diff pane could not be opened.",
-            diagnosticCode: reason
-          )
-        )
-      )
+    case .refused("stash_not_found"):
+      await requestCapturedSliceRefresh(.stash, repositoryID: context.repositoryID)
+      return capturedSourceStale(code: "stash_not_found")
+    case .refused(let code):
+      return .unavailable(DiffPaneOpener.unavailable(code: code))
     }
   }
 
   func openNativeCommitDiff(
     actionContext: ActionContextSnapshot,
     targetID: String,
-    currentActionContext: @MainActor () -> ActionContextSnapshot,
-    tabStore: @MainActor (WorkspaceTabID) -> WorkspaceTabStore?,
-    focusPane: @MainActor (PaneContentID, WorkspaceTabID, ActionContextSnapshot) -> Void,
-    registerUserReadIntent:
-      @MainActor (PaneContentID, CapturedDiffUserReadIntent) -> Void = { _, _ in }
+    opener: DiffPaneOpener
   ) async -> GitActionResult {
     guard
       let source = await gitFocusedRepoRuntimeStore.nativeHistorySource(
@@ -497,21 +356,14 @@ final class GitRuntimeCoordinator {
         targetID: targetID,
         context: actionContext
       ),
-      currentActionContext: currentActionContext,
-      tabStore: tabStore,
-      focusPane: focusPane,
-      registerUserReadIntent: registerUserReadIntent
+      opener: opener
     )
   }
 
   func openNativeStashDiff(
     actionContext: ActionContextSnapshot,
     targetID: String,
-    currentActionContext: @MainActor () -> ActionContextSnapshot,
-    tabStore: @MainActor (WorkspaceTabID) -> WorkspaceTabStore?,
-    focusPane: @MainActor (PaneContentID, WorkspaceTabID, ActionContextSnapshot) -> Void,
-    registerUserReadIntent:
-      @MainActor (PaneContentID, CapturedDiffUserReadIntent) -> Void = { _, _ in }
+    opener: DiffPaneOpener
   ) async -> GitActionResult {
     guard
       let target = await gitFocusedRepoRuntimeStore.nativeStashTarget(
@@ -530,10 +382,7 @@ final class GitRuntimeCoordinator {
         targetID: targetID,
         context: actionContext
       ),
-      currentActionContext: currentActionContext,
-      tabStore: tabStore,
-      focusPane: focusPane,
-      registerUserReadIntent: registerUserReadIntent
+      opener: opener
     )
   }
 
@@ -580,25 +429,11 @@ final class GitRuntimeCoordinator {
     }
   }
 
-  private func stashResolution(
-    _ resolvedObjectID: GitObjectID?,
-    matches source: CapturedDiffSource
-  ) -> Bool {
-    switch source {
-    case .uncommitted, .branch:
-      false
-    case .commit:
-      resolvedObjectID == nil
-    case .stash(_, let objectID):
-      resolvedObjectID == objectID
-    }
-  }
-
-  private func capturedSourceStale() -> GitActionResult {
+  private func capturedSourceStale(code: String = "git_captured_source_stale") -> GitActionResult {
     .unavailable(
       ActionUnavailable(
         reason: "The selected Git item is no longer current. Refresh and use the current row.",
-        diagnosticCode: "git_captured_source_stale"
+        diagnosticCode: code
       )
     )
   }
@@ -615,116 +450,6 @@ final class GitRuntimeCoordinator {
         requestCount: 1
       )
     )
-  }
-
-  func createOrFocusDiffPane(
-    context diffContext: DiffPaneContext,
-    in workspaceTabID: WorkspaceTabID,
-    tabStore: WorkspaceTabStore
-  ) -> WorkspaceTabDiffPaneCreateResult {
-    guard let surface = bonsplitWorkspaceTabSurfaceRegistry.surface(for: workspaceTabID) else {
-      return tabStore.createOrFocusDiffPane(context: diffContext, in: workspaceTabID)
-    }
-    guard tabStore.tabs.contains(where: { $0.id == workspaceTabID }) else {
-      return .tabNotFound(workspaceTabID)
-    }
-    if var existingPane = tabStore.preferredDiffPane(
-      matching: diffContext,
-      in: workspaceTabID
-    ) {
-      if let existingContext = existingPane.diffContext {
-        existingPane.diffContext = mergedDiffContext(
-          existingContext,
-          activating: diffContext
-        )
-        switch tabStore.replacePaneContent(
-          existingPane.id,
-          with: existingPane,
-          in: workspaceTabID
-        ) {
-        case .replaced:
-          guard
-            let updatedPane = tabStore.tabs.first(where: { $0.id == workspaceTabID })?
-              .paneContents.first(where: { $0.id == existingPane.id })
-          else {
-            return .layoutRejected("diff_context_update_missing")
-          }
-          existingPane = updatedPane
-          surface.updatePaneContent(updatedPane)
-        case .tabNotFound(let tabID):
-          return .tabNotFound(tabID)
-        case .paneNotFound:
-          return .layoutRejected("diff_context_update_missing")
-        case .duplicatePaneContentID:
-          return .layoutRejected("diff_context_update_duplicate")
-        }
-      }
-      switch surface.performFocus(paneContentID: existingPane.id) {
-      case .succeeded:
-        return .focusedExisting(existingPane.id)
-      case .unavailable("pane_not_found"):
-        return appendExistingDiffPane(existingPane, through: surface)
-      case .unavailable(let reason), .rejected(let reason):
-        return .layoutRejected(reason)
-      }
-    }
-    guard
-      let paneContent = tabStore.reserveDiffPaneContent(
-        context: diffContext,
-        in: workspaceTabID
-      )
-    else {
-      return .tabNotFound(workspaceTabID)
-    }
-    switch surface.performAppendPaneContent(paneContent) {
-    case .succeeded:
-      return .created(paneContent.id)
-    case .unavailable(let reason), .rejected(let reason):
-      return .layoutRejected(reason)
-    }
-  }
-
-  private func mergedDiffContext(
-    _ existing: DiffPaneContext,
-    activating incoming: DiffPaneContext
-  ) -> DiffPaneContext {
-    DiffPaneContext(
-      repoRoot: existing.repoRoot,
-      repositoryID: existing.repositoryID,
-      sourceWorkspaceID: existing.sourceWorkspaceID,
-      sourceWorkspaceTabID: existing.sourceWorkspaceTabID,
-      sourcePaneContentID: existing.sourcePaneContentID,
-      openedFromPanelMode: existing.openedFromPanelMode,
-      selectedFile: incoming.selectedFile ?? existing.selectedFile,
-      displayMode: existing.displayMode,
-      fileRailState: existing.fileRailState,
-      rendererRestoreState: existing.rendererRestoreState,
-      capturedSource: incoming.capturedSource
-    )
-  }
-
-  private func appendExistingDiffPane(
-    _ paneContent: PaneContentRecord,
-    through surface: BonsplitWorkspaceTabSurface
-  ) -> WorkspaceTabDiffPaneCreateResult {
-    switch surface.performAppendPaneContent(paneContent) {
-    case .succeeded:
-      return .focusedExisting(paneContent.id)
-    case .unavailable(let reason), .rejected(let reason):
-      return .layoutRejected(reason)
-    }
-  }
-
-  private func recordDiffPaneCaptureSucceeded(resolvedContext: GitFocusedRepoContext) {
-    runtimeTraceRecorder.startSpan(
-      name: "git.diff_pane.capture_succeeded",
-      category: .action,
-      attributes: diffPaneTraceAttributes(
-        actionContext: nil,
-        resolvedContext: resolvedContext,
-        diagnosticCode: nil
-      )
-    ).finish(status: .succeeded)
   }
 
   func recordDiffPaneCaptureUnavailable(
@@ -758,47 +483,6 @@ final class GitRuntimeCoordinator {
           resolvedContext: resolvedContext
         ),
         metadata: diffPaneActivityMetadata(resolvedContext: resolvedContext)
-      ))
-  }
-
-  private func recordDiffPaneCaptureFailed(
-    _ failure: ActionDispatchFailure,
-    actionContext: ActionContextSnapshot,
-    resolvedContext: GitFocusedRepoContext
-  ) {
-    runtimeTraceRecorder.startSpan(
-      name: "git.diff_pane.capture_failed",
-      category: .action,
-      attributes: diffPaneTraceAttributes(
-        actionContext: actionContext,
-        resolvedContext: resolvedContext,
-        diagnosticCode: failure.diagnostic.diagnosticCode
-      )
-    ).finish(status: .failed)
-    try? activityEventStore?.submit(
-      ActivityEventDraft(
-        category: .git,
-        eventType: "git.diff_pane.open.failed",
-        severity: .error,
-        status: .failed,
-        summary: failure.message,
-        message: failure.diagnostic.message,
-        actionID: "git.open_diff_pane",
-        diagnosticCode: failure.diagnostic.diagnosticCode,
-        recovery: failure.diagnostic.recovery,
-        attentionState: .unread,
-        context: ActivityEventContext(
-          workspaceID: resolvedContext.workspaceID,
-          workspaceTabID: resolvedContext.workspaceTabID,
-          paneID: resolvedContext.sourcePaneContentID,
-          scopeType: .panel,
-          scopeID: PanelModeID.git.rawValue
-        ),
-        metadata: [
-          "repository_identity": .string(diffRepositoryIdentity(resolvedContext.repoRoot)),
-          "request_id": .string(resolvedContext.requestID.rawValue),
-          "context_generation": .number(Double(resolvedContext.contextGeneration)),
-        ]
       ))
   }
 

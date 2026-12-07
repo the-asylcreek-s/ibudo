@@ -117,22 +117,18 @@ extension CommandRoutingLaunchBootstrap {
 
     private func makeWorkspaceActions() -> WorkspaceActionHandlers {
       let runtimeReference = foundation.runtimeReference
-      return .runtimeBacked {
-        runtimeReference.runtime
-      }
+      return .runtimeBacked(
+        runtimeProvider: { runtimeReference.runtime }, creator: makeSessionCreator(),
+        closer: makePaneCloser())
     }
 
     private func makeWorkspaceTabActions() -> WorkspaceTabActionHandlers {
       let resolvedWorkspaceStore = foundation.workspaceStore
       let workspaceTabStoreForContext = dependencies.earlyHandlers.workspaceTabStore
-      let terminalRuntimeBootstrap = terminal.bootstrap
-      let terminalRuntimeRegistry = terminal.registryAssembly.registry
       let runtimeReference = foundation.runtimeReference
       return .storeBacked(
         storeProvider: { resolvedWorkspaceStore().selectedTabStore },
         storeProviderForContext: workspaceTabStoreForContext,
-        terminalRuntimeBootstrap: terminalRuntimeBootstrap,
-        terminalRuntimeRegistry: terminalRuntimeRegistry,
         focusPaneKeyboardOwner: { tabID, paneID, context in
           guard let runtime = runtimeReference.runtime else {
             return .unavailable(
@@ -141,6 +137,7 @@ extension CommandRoutingLaunchBootstrap {
                 diagnosticCode: "missing_focus_transition_coordinator"
               ))
           }
+          defer { runtime.workspaceProjectionInvalidationObserver?() }
           return runtime.focusPaneKeyboardOwner(
             paneID,
             tabID: tabID,
@@ -155,18 +152,45 @@ extension CommandRoutingLaunchBootstrap {
         onSidebarChanged: { _, _ in
           runtimeReference.runtime?.scheduleGitFocusedRepoRuntimeReconcile()
         },
-        onTabClosed: { _, terminalPaneIDs in
-          runtimeReference.runtime?.removeTerminalContextProviders(for: terminalPaneIDs)
-          runtimeReference.runtime?.refreshSSHProfilePaneProjection()
-          runtimeReference.runtime?.scheduleFilePreviewRuntimeReconcile()
-          runtimeReference.runtime?.scheduleFileTreeRuntimeReconcile()
-          runtimeReference.runtime?.scheduleGitFocusedRepoRuntimeReconcile()
-          runtimeReference.runtime?.scheduleBrowserRuntimeReconcile()
-          runtimeReference.runtime?.scheduleDiffRuntimeReconcile()
-        },
+        closer: makePaneCloser(),
+        creator: makeSessionCreator(),
         reorderReporter: WorkspaceTabReorderReporter(
-          traceRecorder: foundation.traceRecorder, activityStore: foundation.activityEventStore)
+          traceRecorder: foundation.traceRecorder, activityStore: foundation.activityEventStore),
+        titleOrderSender: {
+          TitleOrderCommand.sender(
+            for: runtimeReference.runtime?.sessionPersistenceCoordinator?.serverSessionPersistence?
+              .sessionCommands)
+        }
       )
+    }
+
+    /// The owner sends a close to its own server, as a viewer sends it to the one it forwards to.
+    private func makePaneCloser() -> PaneCloser {
+      let resolvedWorkspaceStore = foundation.workspaceStore
+      let runtimeReference = foundation.runtimeReference
+      return PaneCloser(
+        sender: {
+          let runtime = runtimeReference.runtime
+          return PaneCloser.sender(
+            for: runtime?.sessionCommandsForTesting
+              ?? runtime?.sessionPersistenceCoordinator?.serverSessionPersistence?.sessionCommands)
+        },
+        isPresent: { PaneCloser.isPresent($0, in: resolvedWorkspaceStore()) },
+        sshScope: { PaneCloser.sshScope($0, in: resolvedWorkspaceStore()) })
+    }
+
+    /// The owner sends a create to its own server, as a viewer sends it to the one it forwards to.
+    private func makeSessionCreator() -> SessionCreator {
+      let resolvedWorkspaceStore = foundation.workspaceStore
+      let runtimeReference = foundation.runtimeReference
+      return SessionCreator(
+        sender: {
+          let runtime = runtimeReference.runtime
+          return SessionCreator.sender(
+            for: runtime?.sessionCommandsForTesting
+              ?? runtime?.sessionPersistenceCoordinator?.serverSessionPersistence?.sessionCommands)
+        },
+        store: { resolvedWorkspaceStore() })
     }
 
     private func makePaneActions() -> PaneActionHandlers {
@@ -175,7 +199,6 @@ extension CommandRoutingLaunchBootstrap {
       let terminalRuntimeBootstrap = terminal.bootstrap
       let terminalRuntimeRegistry = terminal.registryAssembly.registry
       let runtimeTraceRecorder = foundation.traceRecorder
-      let activityEventStore = foundation.activityEventStore
       let runtimeReference = foundation.runtimeReference
       let bonsplitWorkspaceTabSurfaceRegistry = foundation.surfaceRegistry
       let lastPaneExitPolicy =
@@ -187,28 +210,7 @@ extension CommandRoutingLaunchBootstrap {
         terminalRuntimeBootstrap: terminalRuntimeBootstrap,
         terminalRuntimeRegistry: terminalRuntimeRegistry,
         runtimeTraceRecorder: runtimeTraceRecorder,
-        activityEventStore: activityEventStore,
         lastPaneExitPolicy: lastPaneExitPolicy,
-        onPaneClosed: { paneID in
-          runtimeReference.runtime?.removeTerminalContextProviders(for: paneID)
-          runtimeReference.runtime?.refreshSSHProfilePaneProjection()
-          runtimeReference.runtime?.scheduleFilePreviewRuntimeReconcile()
-          runtimeReference.runtime?.scheduleFileTreeRuntimeReconcile()
-          runtimeReference.runtime?.scheduleGitFocusedRepoRuntimeReconcile()
-          runtimeReference.runtime?.releaseBrowserRuntime(for: paneID)
-          runtimeReference.runtime?.releaseDiffRuntime(for: paneID)
-          runtimeReference.runtime?.scheduleBrowserRuntimeReconcile()
-          runtimeReference.runtime?.scheduleDiffRuntimeReconcile()
-        },
-        onTabClosed: { _, terminalPaneIDs in
-          runtimeReference.runtime?.removeTerminalContextProviders(for: terminalPaneIDs)
-          runtimeReference.runtime?.refreshSSHProfilePaneProjection()
-          runtimeReference.runtime?.scheduleFilePreviewRuntimeReconcile()
-          runtimeReference.runtime?.scheduleFileTreeRuntimeReconcile()
-          runtimeReference.runtime?.scheduleGitFocusedRepoRuntimeReconcile()
-          runtimeReference.runtime?.scheduleBrowserRuntimeReconcile()
-          runtimeReference.runtime?.scheduleDiffRuntimeReconcile()
-        },
         claimPaneKeyboardFocus: { tabID, paneID, context, reason in
           guard let runtime = runtimeReference.runtime else {
             return .unavailable(
@@ -225,12 +227,23 @@ extension CommandRoutingLaunchBootstrap {
             scheduleFileWatchReconcile: false
           )
         },
-        isPaneKeyboardFocused: { tabID, paneID, context in
-          runtimeReference.runtime?.paneHasKeyboardFocus(
-            paneID,
-            tabID: tabID,
-            context: context
-          ) == true
+        closer: makePaneCloser(),
+        creation: PaneCreation(
+          sender: {
+            let runtime = runtimeReference.runtime
+            return PaneCreation.sender(
+              for: runtime?.sessionCommandsForTesting
+                ?? runtime?.sessionPersistenceCoordinator?.serverSessionPersistence?.sessionCommands)
+          },
+          focusGuard: { tabID in
+            runtimeReference.runtime?.terminalLinkFocusGuard(in: tabID) ?? { false }
+          }),
+        arrangement: PaneArrangement.owner { runtimeReference.runtime },
+        titleOrderSender: {
+          let runtime = runtimeReference.runtime
+          return TitleOrderCommand.sender(
+            for: runtime?.sessionCommandsForTesting
+              ?? runtime?.sessionPersistenceCoordinator?.serverSessionPersistence?.sessionCommands)
         },
         surfaceForTab: bonsplitWorkspaceTabSurfaceRegistry.surface(for:)
       )
@@ -389,6 +402,11 @@ extension CommandRoutingLaunchBootstrap {
             actionContext: context, selectedFile: target.path)
             ?? .unavailable(GitActionHandlers.unavailableRuntime())
         },
+        openDiffPaneAsync: { context, target in
+          await reference.runtime?.openDiffPaneFromFocusedGitContextAsync(
+            actionContext: context, selectedFile: target.path)
+            ?? .unavailable(GitActionHandlers.unavailableRuntime())
+        },
         openNativeDiff: { context, targetID, stash in
           await reference.runtime?.openNativeGitDiff(
             actionContext: context, targetID: targetID, stash: stash)
@@ -434,45 +452,21 @@ extension CommandRoutingLaunchBootstrap {
       -> SessionRestoreDiagnosticActionHandlers
     {
       let persistenceDiagnosticReference = foundation.persistenceDiagnosticReference
-      if dependencies.inputs.persistence.serverSessionPersistence != nil {
-        return SessionRestoreDiagnosticActionHandlers(
-          resetSessionRestore: { request, _, _ in
-            sessionRestoreResetFailure(
-              actionID: request.id, message: "Run reset through the async action dispatcher.",
-              diagnosticCode: "session_restore_reset_requires_async_dispatch")
-          },
-          resetAsync: { request, _, confirmation, _ in
-            guard let coordinator = persistenceDiagnosticReference.coordinator else {
-              return sessionRestoreResetFailure(
-                actionID: request.id, message: "Session restore diagnostics are not available yet.",
-                diagnosticCode: "missing_session_restore_diagnostics")
-            }
-            return await SessionRestoreDiagnosticActionHandlers.resetServer(
-              request, confirmation: confirmation, coordinator: coordinator)
-          })
-      }
       return SessionRestoreDiagnosticActionHandlers(
-        resetSessionRestore: { request, context, confirmation in
-          guard Thread.isMainThread else {
+        resetSessionRestore: { request, _, _ in
+          sessionRestoreResetFailure(
+            actionID: request.id, message: "Run reset through the async action dispatcher.",
+            diagnosticCode: "session_restore_reset_requires_async_dispatch")
+        },
+        resetAsync: { request, _, confirmation, _ in
+          guard let coordinator = persistenceDiagnosticReference.coordinator else {
             return sessionRestoreResetFailure(
-              actionID: request.id,
-              message: "Session restore reset must run on the main thread.",
-              diagnosticCode: "session_restore_reset_off_main_thread"
-            )
+              actionID: request.id, message: "Session restore diagnostics are not available yet.",
+              diagnosticCode: "missing_session_restore_diagnostics")
           }
-          return MainActor.assumeIsolated {
-            guard let coordinator = persistenceDiagnosticReference.coordinator else {
-              return sessionRestoreResetFailure(
-                actionID: request.id,
-                message: "Session restore diagnostics are not available yet.",
-                diagnosticCode: "missing_session_restore_diagnostics"
-              )
-            }
-            return SessionRestoreDiagnosticActionHandlers.coordinatorBacked(coordinator)
-              .resetSessionRestore(request, context, confirmation)
-          }
-        }
-      )
+          return await SessionRestoreDiagnosticActionHandlers.resetServer(
+            request, confirmation: confirmation, coordinator: coordinator)
+        })
     }
   }
 }
@@ -559,7 +553,7 @@ extension CommandRoutingLaunchBootstrap {
     ])
 
   static func forwardedPaneMethods(for actionID: ActionID) -> Set<String> {
-    if actionID == "ssh.connect_profile" { return forwardedManagedSSHMethods.union(["ssh.connect"]) }
+    if actionID == "ssh.connect_profile" { return forwardedManagedSSHMethods }
     if actionID.rawValue.hasPrefix("browser.") { return forwardedBrowserMethods }
     if actionID.rawValue.hasPrefix("composer.") { return ServerComposerService.methods }
     return []
@@ -656,10 +650,16 @@ extension CommandRoutingLaunchBootstrap {
   ) throws -> ActionRegistry {
     let workspaceHandler: ActionHandler = { [weak graph] request, context, confirmation in
       MainActor.assumeIsolated {
-        graph?.performWorkspaceAction(request, context: context, confirmation: confirmation)
+        graph?.performWorkspaceAction(request, context: context)
           ?? .unavailable(ForwardedWorkspaceGraph.offlineAction)
       }
     }
+    let workspaceRename = TitleOrderCommand.handlers(
+      prepare: { [weak graph] request, context in
+        graph?.prepareWorkspaceRename(request, context: context)
+          ?? .refused(.unavailable(ForwardedWorkspaceGraph.offlineAction))
+      },
+      sender: { [weak graph] in TitleOrderCommand.sender(for: graph?.sessionWriter.sessionCommands) })
     let store = graph.workspaceStore
     let selectedStore: @MainActor () -> WorkspaceTabStore = { store.selectedTabStore }
     let targetStore: WorkspaceTabStoreForActionContextProvider = { context in
@@ -675,12 +675,7 @@ extension CommandRoutingLaunchBootstrap {
       sendKey: { request, context in
         MainActor.assumeIsolated { keys.sendKey(request, context: context) }
       })
-    let ssh = ServerSSHService(client: graph.serviceClient)
     let sshActions = SSHActionHandlers(
-      resolveProfileIdentity: { profileID in
-        guard case .valid(let profile) = try await ssh.profile(id: profileID) else { return nil }
-        return try SSHPaneLaunchIdentity(profile: profile)
-      },
       retryRemoteHelperAvailability: { [weak graph] _, context in
         MainActor.assumeIsolated {
           graph?.remoteHelperRetryTarget(context) == nil
@@ -710,9 +705,10 @@ extension CommandRoutingLaunchBootstrap {
         }
       },
       profileActions: graph.panels.profileActions(),
-      createPaneIdentity: { [weak graph] identity, context in
-        graph?.createManagedSSHPane(identity, context: context)
-          ?? .unavailable(ForwardedWorkspaceGraph.offlineAction)
+      connectProfileAsync: { [weak graph] profileID, revision, context in
+        guard let graph else { return .unavailable(ForwardedWorkspaceGraph.offlineAction) }
+        return await graph.sshProfileConnector()
+          .connect(profileID: profileID, expectedRevision: revision, context: context)
       })
     let browserActions = makeBrowserActions(
       browser: graph.browser, workspaceStore: { store }, surfaceRegistry: graph.surfaceRegistry,
@@ -720,34 +716,66 @@ extension CommandRoutingLaunchBootstrap {
         graph?.claimFocus(paneID, in: tabID) ?? .unavailable(ForwardedWorkspaceGraph.offlineAction)
       },
       scheduleReconcile: { [weak graph] in graph?.browserCoordinator.scheduleRuntimeReconcile() },
-      schedulePersistence: { [weak graph] in
-        graph?.sessionPersistenceCoordinator.scheduleDebouncedWrite(reason: $0)
+      paneOpener: { [weak graph] in graph?.browserPaneOpener() })
+    let closer = PaneCloser(
+      sender: { [weak graph] in PaneCloser.sender(for: graph?.sessionWriter.sessionCommands) },
+      isPresent: { [weak graph] target in
+        graph.map { PaneCloser.isPresent(target, in: $0.workspaceStore) } ?? false
+      },
+      sshScope: { [weak graph] target in
+        graph.flatMap { PaneCloser.sshScope(target, in: $0.workspaceStore) }
       })
+    let creator = SessionCreator(
+      sender: { [weak graph] in SessionCreator.sender(for: graph?.sessionWriter.sessionCommands) },
+      store: { [weak graph] in graph?.workspaceStore })
     let tabActions = WorkspaceTabActionHandlers.storeBacked(
       storeProvider: selectedStore, storeProviderForContext: targetStore,
-      terminalRuntimeBootstrap: bootstrap, terminalRuntimeRegistry: registry,
       focusPaneKeyboardOwner: { [weak graph] tabID, paneID, _ in
-        graph?.claimFocus(paneID, in: tabID) ?? .unavailable(ForwardedWorkspaceGraph.offlineAction)
-      })
+        // The tab strip follows the selection that just changed (a created tab is shown this way).
+        defer { graph?.refreshProjection() }
+        return graph?.claimFocus(paneID, in: tabID) ?? .unavailable(ForwardedWorkspaceGraph.offlineAction)
+      },
+      closer: closer, creator: creator,
+      titleOrderSender: { [weak graph] in TitleOrderCommand.sender(for: graph?.sessionWriter.sessionCommands) })
     let paneActions = PaneActionHandlers.storeBacked(
       storeProvider: selectedStore, storeProviderForContext: targetStore,
       terminalRuntimeBootstrap: bootstrap, terminalRuntimeRegistry: registry,
       claimPaneKeyboardFocus: { [weak graph] tabID, paneID, _, _ in
         graph?.claimFocus(paneID, in: tabID) ?? .unavailable(ForwardedWorkspaceGraph.offlineAction)
       },
-      isPaneKeyboardFocused: { [weak graph] tabID, paneID, _ in
-        graph?.paneHasKeyboardFocus(paneID, in: tabID) == true
-      },
+      closer: closer,
+      creation: PaneCreation(
+        sender: { [weak graph] in PaneCreation.sender(for: graph?.sessionWriter.sessionCommands) },
+        focusGuard: { [weak graph] tabID in graph?.terminalLinkFocusGuard(in: tabID) ?? { false } }),
+      arrangement: PaneArrangement(
+        commands: { [weak graph] in graph?.sessionWriter.sessionCommands },
+        focusGuard: { [weak graph] tabID in graph?.terminalLinkFocusGuard(in: tabID) ?? { false } }),
+      titleOrderSender: { [weak graph] in TitleOrderCommand.sender(for: graph?.sessionWriter.sessionCommands) },
       surfaceForTab: graph.surfaceRegistry.surface(for:))
     let descriptors = BuiltInActions.descriptors(
       shellActions: .unavailable,
       workspaceActions: WorkspaceActionHandlers(
-        create: workspaceHandler, select: workspaceHandler, rename: workspaceHandler,
-        delete: workspaceHandler,
-        deleteAsync: { [weak graph] request, context, confirmation, _ in
-          await graph?.performWorkspaceDeletionAcknowledged(
-            request, context: context, confirmation: confirmation)
+        create: { [weak graph] request, _, _ in
+          MainActor.assumeIsolated {
+            graph?.startCreateWorkspace(request, creator: creator)
+              ?? .unavailable(ForwardedWorkspaceGraph.offlineAction)
+          }
+        },
+        createAsync: { [weak graph] request, _, _, _ in
+          await graph?.createWorkspace(request, creator: creator)
             ?? .unavailable(ForwardedWorkspaceGraph.offlineAction)
+        },
+        select: workspaceHandler, rename: workspaceRename.sync,
+        renameAsync: workspaceRename.async,
+        delete: { _, _, _ in
+          .unavailable(
+            ActionUnavailable(
+              reason: "Delete needs the async dispatch.", diagnosticCode: "delete_requires_async"))
+        },
+        deleteAsync: { [weak graph] request, context, confirmation, _ in
+          guard let graph else { return .unavailable(ForwardedWorkspaceGraph.offlineAction) }
+          return await graph.deleteWorkspace(
+            request, context: context, confirmation: confirmation, closer: closer)
         },
         next: workspaceHandler, previous: workspaceHandler),
       workspaceTabActions: tabActions, paneActions: paneActions,
@@ -760,6 +788,10 @@ extension CommandRoutingLaunchBootstrap {
         store: { [weak graph] in graph?.git?.store },
         openDiffPane: { [weak graph] context, target in
           graph?.git?.openDiffPane(context, target: target)
+            ?? .unavailable(ForwardedWorkspaceGraph.gitUnavailable)
+        },
+        openDiffPaneAsync: { [weak graph] context, target in
+          await graph?.git?.openDiffPaneAsync(context, target: target)
             ?? .unavailable(ForwardedWorkspaceGraph.gitUnavailable)
         },
         openNativeDiff: { [weak graph] context, targetID, stash in

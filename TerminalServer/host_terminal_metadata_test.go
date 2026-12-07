@@ -11,7 +11,8 @@ import (
 )
 
 func TestSessionTerminalMetadataIsSharedOutsideLayoutRevision(t *testing.T) {
-	s, before, _ := sessionCleanupFixture(t)
+	s := sessionCleanupFixture(t)
+	before := sessionRead(t, s.host)
 	viewer, peer := connectTest(t, s), connectTest(t, s)
 	attach := request{Op: "attach", Backend: "ghostty", TerminalID: "kept", CWD: "/tmp", Command: &launchCommand{
 		Kind: "direct", Arguments: []string{"/bin/sh", "-c", `
@@ -58,18 +59,17 @@ done
 	}
 	viewer.send(t, request{Op: "input", Data: []byte("check\n")})
 	viewer.output(t, "unchanged")
-	before.Snapshot.PaneTabs[0].Payload = `{"titleOverride":"user title"}`
-	if _, _, code := sessionReplace(t, s.host, before.SessionRevision, before.Snapshot); code != "" {
+	if _, code := runCommand(s.host, "rename-kept", "pane.rename", renameArguments("kept", "user title")); code != "" {
 		t.Fatal(code)
 	}
 	_, metadata := readMetadata()
 	if metadata["kept"]["cwd"] != "/tmp" || metadata["kept"]["title"] != "editor" {
-		t.Fatalf("rejected reports or layout replacement overwrote metadata: %v", metadata)
+		t.Fatalf("rejected reports or pane rename overwrote metadata: %v", metadata)
 	}
 }
 
 func TestSessionSSHTitleSurvivesReconnectUntilPaneRemoval(t *testing.T) {
-	s, _, next := sessionCleanupFixture(t)
+	s := sessionCleanupFixture(t)
 	h := s.host
 	created, code := h.executeSSHProfiles(context.Background(), "ssh.profiles.create",
 		json.RawMessage(`{"draft":{"displayName":"test","address":"example.invalid","proxyCommand":"exec /bin/sleep 60"}}`))
@@ -86,8 +86,11 @@ func TestSessionSSHTitleSurvivesReconnectUntilPaneRemoval(t *testing.T) {
 	ref := managedTerminalReference{resource.ConnectionID, resource.Generation}
 	s.sshConnections = map[string]*sshConnection{ref.ConnectionID: {snapshot: snapshot, profile: *profile}}
 	s.managedLedger = map[string]*sshConnectionSnapshot{resource.TerminalID: snapshot}
-	sessionSQL(t, h, "UPDATE session_pane_tabs SET payload = ? WHERE id = ?",
-		`{"sshTerminalContext":{"launchIdentity":{"profileID":"`+profile.ID+`"}}}`, snapshot.PaneID)
+	seeded, err := setSSHConnection(`{"sshTerminalContext":{"launchIdentity":{"profileID":"`+profile.ID+`"}}}`, resource, sshRowConnection{State: sshFailed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionSQL(t, h, "UPDATE session_pane_tabs SET payload = ? WHERE id = ?", seeded, snapshot.PaneID)
 	before := sessionRead(t, h)
 	cursor := h.currentRevision()
 
@@ -111,14 +114,10 @@ func TestSessionSSHTitleSurvivesReconnectUntilPaneRemoval(t *testing.T) {
 		t.Error("SSH title did not wake session waiters")
 	}
 
-	data, _ := json.Marshal(map[string]string{
-		"paneID": snapshot.PaneID, "profileID": profile.ID, "expectedGeneration": resource.Generation,
-	})
-	value, code := h.executeSSHConnections(context.Background(), "ssh.reconnect", data)
-	if code != "" {
+	if _, code := runCommand(h, "reconnect", "ssh.reconnect", sshReconnectArgumentsJSON(snapshot.PaneID, &resource.Generation)); code != "" {
 		t.Fatal(code)
 	}
-	reconnected := value.(sshConnectionSnapshot).Resource
+	reconnected := *sshPaneResource(paneRowByID(t, h, snapshot.PaneID).Payload)
 	if reconnected.TerminalID == resource.TerminalID {
 		t.Fatal("reconnect did not replace the terminal ID")
 	}
@@ -127,7 +126,7 @@ func TestSessionSSHTitleSurvivesReconnectUntilPaneRemoval(t *testing.T) {
 		t.Errorf("reconnect lost the SSH title: %v", got)
 	}
 
-	if _, _, code := sessionReplace(t, h, before.SessionRevision, next); code != "" {
+	if _, code := runCommand(h, "close-ssh", "pane.close", closePaneArguments(snapshot.PaneID, true)); code != "" {
 		t.Fatal(code)
 	}
 	if _, ok := sessionRead(t, h).TerminalMetadata[snapshot.PaneID]; ok {
@@ -142,7 +141,7 @@ func TestSessionSSHTitleSurvivesReconnectUntilPaneRemoval(t *testing.T) {
 }
 
 func TestSessionSSHTitleRestoresAndPrunesFromLedger(t *testing.T) {
-	s, _, _ := sessionCleanupFixture(t)
+	s := sessionCleanupFixture(t)
 	owner := hostIdentity{s.host.identity.ServerID, "retired"}
 
 	kept := testSSHConnectionSnapshot()

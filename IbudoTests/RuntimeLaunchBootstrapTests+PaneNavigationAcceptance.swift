@@ -82,13 +82,10 @@ extension RuntimeLaunchBootstrapTests {
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
-    XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
-        ActionRequest(id: "pane.split_right"),
-        context: runtime.currentActionContext(focusedWindowID: "window-1")
-      ),
-      .succeeded(ActionDispatchReceipt(actionID: "pane.split_right"))
-    )
+    XCTAssertNotNil(
+      runtime.workspaceTabStore.splitTestPane(
+        from: "pane-1", surface: surface,
+        prepare: { runtime.terminalRuntimeBootstrap.prepare($0, in: $1) }))
     XCTAssertEqual(
       runtime.actionDispatcher.dispatch(
         ActionRequest(
@@ -102,13 +99,10 @@ extension RuntimeLaunchBootstrapTests {
       ),
       .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
     )
-    XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
-        ActionRequest(id: "pane.split_down"),
-        context: runtime.currentActionContext(focusedWindowID: "window-1")
-      ),
-      .succeeded(ActionDispatchReceipt(actionID: "pane.split_down"))
-    )
+    XCTAssertNotNil(
+      runtime.workspaceTabStore.splitTestPane(
+        from: "pane-1", axis: .vertical, surface: surface,
+        prepare: { runtime.terminalRuntimeBootstrap.prepare($0, in: $1) }))
     let paneIDs: [PaneContentID] = ["pane-1", "pane-2", "pane-3"]
     for (index, paneID) in paneIDs.enumerated() {
       registerNavigationProviders(runtime, paneID: paneID, index: index)

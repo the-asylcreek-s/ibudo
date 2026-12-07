@@ -1,0 +1,105 @@
+import IbudoAppShell
+import IbudoCommands
+import IbudoCore
+import IbudoServices
+
+/// Routes actions through the forwarded workspace: the owner's capability and connection gates,
+/// followed by post-dispatch reconciliation.
+extension ForwardedWorkspaceGraph {
+  func dispatch(
+    _ request: ActionRequest, context: ActionContextSnapshot? = nil,
+    confirmation: ActionDispatchConfirmation = .none
+  ) -> ActionDispatchResult {
+    guard actionRegistry.contains(id: request.id) else {
+      return .unavailable(Self.unsupportedAction)
+    }
+    let result = ActionDispatcher(registry: actionRegistry).dispatch(
+      request, context: context ?? actionContext(), confirmation: confirmation)
+    didDispatch(request, result: result)
+    return result
+  }
+
+  func dispatchAsync(
+    _ request: ActionRequest, context: ActionContextSnapshot? = nil,
+    confirmation: ActionDispatchConfirmation = .none
+  ) async throws -> ActionDispatchResult {
+    guard actionRegistry.contains(id: request.id) else {
+      return .unavailable(Self.unsupportedAction)
+    }
+    let context = context ?? actionContext()
+    let gitAtDispatch = git
+    let result = try await ActionDispatcher(registry: actionRegistry).dispatchAsync(
+      request, context: context, confirmation: confirmation
+    ) { [self] operation in
+      if let refusal = actionRefusal(request.id) { return .unavailable(refusal) }
+      return operation()
+    }
+    if (request.id.rawValue.hasPrefix("git.") || request.id.rawValue.hasPrefix("github.")),
+      gitAtDispatch !== git
+    {
+      return .unavailable(Self.gitUnavailable)
+    }
+    if let refusal = actionRefusal(request.id) { return .unavailable(refusal) }
+    didDispatch(request, result: result)
+    return result
+  }
+
+  func didDispatch(_ request: ActionRequest, result: ActionDispatchResult) {
+    guard !retired, case .succeeded = result else { return }
+    sessionPersistenceCoordinator.recordDispatch(request: request, result: result)
+    refreshProjection()
+    files.reconcile()
+    tools.reconcile()
+    git?.scheduleReconcile()
+    git?.diff.scheduleReconcile()
+    if isDisplayed { projection.refreshViewMenuAvailability() }
+    switch request.id {
+    case "workspace.select", "workspace.next", "workspace.previous",
+      "workspace.delete", "workspace_tab.select", "workspace_tab.next", "workspace_tab.previous",
+      "workspace_tab.goto":
+      if isDisplayed {
+        refreshManagedSSHViewers()
+        focusSelectedPane()
+      }
+    default: break
+    }
+    if request.id == "workspace.delete" { browserCoordinator.reconcileRuntimes() }
+  }
+
+  func actionRefusal(_ id: ActionID) -> ActionUnavailable? {
+    if id.rawValue.hasPrefix("git.") || id == "workspace_tab.toggle_git_sidebar",
+      git == nil || !ownsDisplayedGit()
+    {
+      return Self.gitUnavailable
+    }
+    guard servicesAvailable || allowsOfflineNavigation(id) else { return Self.offlineAction }
+    if id.rawValue.hasPrefix("composer."), !isDisplayed { return Self.offlineAction }
+    if id.rawValue.hasPrefix("github."), let github = git?.github, !github.supports(id) {
+      return ActionUnavailable(
+        reason: "Not supported by the remote server.",
+        diagnosticCode: "remote_workspace_update_required")
+    }
+    let methods = CommandRoutingLaunchBootstrap.forwardedPaneMethods(for: id)
+    guard methods.isSubset(of: handshake.info.methods) else {
+      return ActionUnavailable(
+        reason: "Update Ibudo on the remote server.",
+        diagnosticCode: "remote_workspace_update_required")
+    }
+    return files.actionRefusal(id) ?? panels.actionRefusal(id)
+  }
+
+  // These actions act on the retained view and make no host service request.
+  func allowsOfflineNavigation(_ id: ActionID) -> Bool {
+    guard !retired else { return false }
+    if ForwardedWorkspacePanels.sidebarMethods[id] != nil || id == ForwardedFilesRuntime.sidebarAction { return true }
+    switch id {
+    case "workspace.select", "workspace.next", "workspace.previous",
+      "workspace_tab.select", "workspace_tab.next", "workspace_tab.previous", "workspace_tab.goto",
+      "pane.focus", "pane.focus_left", "pane.focus_right", "pane.focus_up", "pane.focus_down",
+      "pane.focus_in_slot", "pane.copy_id", "workspace_tab.toggle_git_sidebar":
+      return true
+    default:
+      return false
+    }
+  }
+}

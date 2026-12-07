@@ -39,15 +39,17 @@ func (w *sshHelperStderr) Write(data []byte) (int, error) {
 }
 func (w *sshHelperStderr) empty() bool { w.mu.Lock(); defer w.mu.Unlock(); return w.count == 0 }
 
-func startSSHHelper(ctx context.Context, profile sshProfile, directory, remoteCommand string) (*sshHelperProcess, error) {
+func sshMuxCommand(executable string, profile sshProfile, directory string, prefix, tail []string) (*exec.Cmd, error) {
 	base, err := sshProfileArguments(profile)
 	if err != nil {
 		return nil, err
 	}
-	args := sshSlaveArguments(base, filepath.Join(directory, "s"), false)
-	args = append([]string{"-T", "-o", "BatchMode=yes"}, args...)
-	args = append(args, remoteCommand)
-	cmd := exec.Command("/usr/bin/ssh", args...)
+	slave := sshSlaveArguments(base, filepath.Join(directory, "s"), false)
+	args := make([]string, 0, len(prefix)+len(slave)+len(tail))
+	args = append(args, prefix...)
+	args = append(args, slave...)
+	args = append(args, tail...)
+	cmd := exec.Command(executable, args...)
 	cmd.Env, cmd.Dir, err = sshOwnerEnvironment()
 	if err != nil {
 		return nil, err
@@ -61,6 +63,14 @@ func startSSHHelper(ctx context.Context, profile sshProfile, directory, remoteCo
 		}
 	}
 	cmd.Env = filtered
+	return cmd, nil
+}
+
+func startSSHHelper(ctx context.Context, profile sshProfile, directory, remoteCommand string) (*sshHelperProcess, error) {
+	cmd, err := sshMuxCommand("/usr/bin/ssh", profile, directory, []string{"-T", "-o", "BatchMode=yes"}, []string{remoteCommand})
+	if err != nil {
+		return nil, err
+	}
 	return startSSHHelperCommand(ctx, cmd)
 }
 
