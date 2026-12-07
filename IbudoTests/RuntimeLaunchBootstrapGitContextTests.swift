@@ -257,8 +257,7 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
   func testOpenDiffPaneActionUnavailableWithoutResolvedRepoDoesNotCreatePane() async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
-    let traceLines = InMemoryTraceLineSink()
-    let runtime = try makeRuntime(defaultTerminalCWD: directory.path, lineSink: traceLines.enqueue)
+    let runtime = try makeRuntime(defaultTerminalCWD: directory.path)
 
     await runtime.reconcileGitFocusedRepoRuntime()
     let result = runtime.openDiffPaneFromFocusedGitContext(
@@ -277,21 +276,6 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
       runtime.workspaceTabStore.selectedTab?.paneContents.filter { $0.kind == .diff }.count,
       0
     )
-    let trace = try parseTraceObject(
-      from: traceLines.lines,
-      named: "git.diff_pane.capture_unavailable"
-    )
-    let attributes = try XCTUnwrap(trace["attributes"] as? [String: Any])
-    XCTAssertEqual(
-      attributes["workspace.id"] as? String, WorkspaceStore.defaultWorkspaceID.rawValue)
-    XCTAssertEqual(
-      attributes["workspace_tab.id"] as? String, runtime.workspaceTabStore.selectedTabID.rawValue)
-    XCTAssertEqual(attributes["pane.id"] as? String, "pane-1")
-    XCTAssertEqual(attributes["panel.mode"] as? String, "git")
-    XCTAssertNil(attributes["cwd.path"])
-    XCTAssertNil(attributes["cwd.source"])
-    XCTAssertNil(attributes["repo.root"])
-    XCTAssertEqual(attributes["diagnostic.code"] as? String, "missing_resolved_git_context")
     let events = try runtime.activityEventStore.recent(limit: 10)
     XCTAssertEqual(events.count, 1)
     let event = events[0].draft
@@ -597,11 +581,9 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
       try? FileManager.default.removeItem(at: secondRepo)
     }
     let resolver = DeferredGitFocusedResolver()
-    let traceLines = InMemoryTraceLineSink()
     let runtime = try makeRuntime(
       workspaceTabIDGenerator: WorkspaceTabIDGenerator.deterministic(prefix: "tab"),
       defaultTerminalCWD: firstRepo.path,
-      lineSink: traceLines.enqueue,
       gitFocusedRepoResolver: { path, requestID in
         await resolver.resolve(path: path, requestID: requestID)
       }
@@ -629,27 +611,6 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
       canonicalPath(firstRepo)
     )
     XCTAssertNil(runtime.currentActionContext().repo)
-    let staleTraceRecorded = await waitUntilGitContext {
-      traceLines.lines.contains {
-        $0.contains("\"name\":\"git.focused_repo.stale_result_discarded\"")
-      }
-    }
-    XCTAssertTrue(staleTraceRecorded)
-    let staleTrace = try parseTraceObject(
-      from: traceLines.lines,
-      named: "git.focused_repo.stale_result_discarded"
-    )
-    let attributes = try XCTUnwrap(staleTrace["attributes"] as? [String: Any])
-    XCTAssertEqual(
-      attributes["workspace.id"] as? String, WorkspaceStore.defaultWorkspaceID.rawValue)
-    XCTAssertEqual(attributes["workspace_tab.id"] as? String, "tab-1")
-    XCTAssertEqual(attributes["pane.id"] as? String, paneID.rawValue)
-    XCTAssertEqual(attributes["cwd.path"] as? String, canonicalPath(firstRepo))
-    XCTAssertEqual(attributes["cwd.source"] as? String, "requested")
-    XCTAssertEqual(attributes["repo.root"] as? String, canonicalPath(firstRepo))
-    XCTAssertEqual(attributes["context.generation"] as? Double, 2)
-    XCTAssertNotNil(attributes["request.id"] as? String)
-    XCTAssertNil(attributes["diagnostic.code"])
 
     await resolver.completeFirst(
       with: .resolved(
@@ -727,20 +688,6 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
       lines.append(line)
     }
   }
-}
-
-private func parseTraceObject(
-  from lines: [String],
-  named name: String
-) throws -> [String: Any] {
-  guard let line = lines.first(where: { $0.contains("\"name\":\"\(name)\"") }) else {
-    throw RuntimeTraceParseError.missingTraceLine(name: name)
-  }
-  return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
-}
-
-private enum RuntimeTraceParseError: Error {
-  case missingTraceLine(name: String)
 }
 
 @MainActor

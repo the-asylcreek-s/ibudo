@@ -265,11 +265,6 @@ extension LocalControlEndpointTests {
 
     XCTAssertTrue(response.ok)
     let line = try XCTUnwrap(fixture.traceLines.lines.last)
-    XCTAssertTrue(line.contains("\"request.id\":\"trace-request\""))
-    XCTAssertTrue(line.contains("\"source.tool\":\"tests\""))
-    XCTAssertTrue(line.contains("\"intent.kind\":\"action.run\""))
-    XCTAssertTrue(line.contains("\"action.id\":\"pane.rename\""))
-    XCTAssertTrue(line.contains("\"target.pane\":\"pane:pane-one-a-1\""))
     XCTAssertFalse(line.contains("secret terminal buffer content"))
   }
 

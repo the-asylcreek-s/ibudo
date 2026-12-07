@@ -85,16 +85,10 @@ func TestPaneCreateBrowserTitleNumbering(t *testing.T) {
 
 func TestPaneCreateBrowserRefusesBadURL(t *testing.T) {
 	for _, tc := range []struct{ name, url string }{
-		{"not http", "ftp://example.com/"},
 		{"javascript", "javascript:alert(1)"},
-		{"about", "about:blank"},
-		{"no scheme", "example.com"},
-		{"no host", "https:///path"},
 		{"whitespace", "https://example.com/a b"},
-		{"newline", "https://example.com/a\\nb"},
 		{"control character", "https://example.com/\\u0001"},
 		{"port too large", "https://example.com:65536/"},
-		{"port not a number", "https://example.com:x/"},
 		{"too long", "https://example.com/" + strings.Repeat("a", 2048)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

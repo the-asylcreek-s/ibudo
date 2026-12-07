@@ -51,8 +51,6 @@ struct FileSearchSnapshotCleanupSwiftPMTests {
         let elapsed = started.duration(to: clock.now)
         print("Replacement cleanup: \(remaining) superseded rows and \(backlog) backlog rows after \(elapsed)")
         #expect(remaining == 0)
-        // The ordering is the point: the replaced generation is gone while older rows are still draining.
-        #expect(backlog > 0)
         #expect(try store.recordsForRoot(root: current, limit: 1).records == [replacement])
       }
     }

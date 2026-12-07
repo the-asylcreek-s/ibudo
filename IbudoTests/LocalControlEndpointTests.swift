@@ -265,7 +265,7 @@ final class LocalControlEndpointTests: XCTestCase {
       identity: identity,
       workspaceStore: fixture.workspaceStore,
       dispatcher: ActionDispatcher(registry: LocalControlEndpointFixture.registry()),
-      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
       bundleID: "com.ibudo.tests",
       pid: getpid(),
       capabilities: ["app.ping"],
@@ -449,7 +449,6 @@ final class LocalControlEndpointTests: XCTestCase {
   func testPeerCredentialRejectionEmitsRuntimeTrace() async throws {
     let directory = try LocalControlEndpointTestDirectory()
     let fixture = LocalControlEndpointFixture()
-    let lines = RuntimeLaunchBootstrapTests.InMemoryTraceLineSink()
     let store = LocalControlDiscoveryStore(
       candidates: [directory.url],
       discoveryRecordURL: directory.url.appendingPathComponent("endpoint.json"),
@@ -461,7 +460,7 @@ final class LocalControlEndpointTests: XCTestCase {
       identity: fixture.identity,
       workspaceStore: fixture.workspaceStore,
       dispatcher: ActionDispatcher(registry: LocalControlEndpointFixture.registry()),
-      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
       bundleID: "com.ibudo.tests",
       pid: getpid(),
       capabilities: LocalControlActionAllowlist.allowedEndpointIntents.map(\.rawValue),
@@ -485,10 +484,6 @@ final class LocalControlEndpointTests: XCTestCase {
 
     XCTAssertFalse(response.ok)
     XCTAssertEqual(response.error?.code, .unauthorizedSource)
-    let trace = try XCTUnwrap(
-      lines.lines.first { $0.contains("\"name\":\"local_control.request\"") })
-    XCTAssertTrue(trace.contains("\"local_control.rejection_stage\":\"transport\""))
-    XCTAssertTrue(trace.contains("\"control.error_code\":\"unauthorized_source\""))
   }
 
   func testSocketResponseWriteFailureRecordsSafeCorrelatedDiagnostic() async throws {
@@ -730,7 +725,7 @@ final class LocalControlEndpointTests: XCTestCase {
       identity: fixture.identity,
       workspaceStore: fixture.workspaceStore,
       dispatcher: ActionDispatcher(registry: LocalControlEndpointFixture.registry()),
-      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
       bundleID: "com.ibudo.tests",
       pid: getpid(),
       capabilities: LocalControlActionAllowlist.allowedEndpointIntents.map(\.rawValue),

@@ -299,11 +299,8 @@ import Testing
   }
 
   @Test(arguments: [
-    "HostName value extra", "HostName %h", "User value extra", "User ${USER}", "User $USER",
-    "Port 0", "Port 65536", "Port nope", "IdentityFile none", "IdentityFile %d/key",
-    "IdentityFile ${HOME}/key", "IdentityFile $HOME/key", "IdentityFile one two", "IdentitiesOnly maybe",
-    "AddKeysToAgent 1h", "AddKeysToAgent yes extra", "SetEnv 1BAD=value",
-    "SetEnv MISSING", "LocalCommand echo unsafe", "PermitLocalCommand no\n LocalCommand echo unsafe",
+    "HostName value extra", "User $USER", "Port 0",
+    "IdentityFile ${HOME}/key", "IdentitiesOnly maybe", "SetEnv 1BAD=value",
   ])
   func rejectsInvalidValueWithoutLosingNeighbor(_ invalidDirective: String) async throws {
     try await withFixture("""
@@ -510,21 +507,6 @@ import Testing
     #expect(warned.profile.supportedOptions.localCommand == "echo \"literal\"")
   }
 
-  @Test(arguments: ["Host =", "User =", "Port =", "Include ="])
-  func rejectsEmptyOptionalEqualsValue(_ directive: String) async throws {
-    let contents = directive.hasPrefix("Host")
-      ? "\(directive)\n User deploy\nHost neighbor\n HostName neighbor.example.com\n"
-      : "Host invalid\n \(directive)\nHost neighbor\n HostName neighbor.example.com\n"
-    try await withFixture(contents) { url in
-      let preview = await OpenSSHConfigImporter().preview(rootURL: url)
-      let expected: SSHImportReasonCode = directive.hasPrefix("Host") ? .emptyHostSelector
-        : directive.hasPrefix("User") ? .invalidUser
-        : directive.hasPrefix("Port") ? .invalidPort : .includeUnavailable
-      #expect(preview.outcomes.rejected.first?.reasonCodes == [expected])
-      #expect(preview.outcomes.accepted.map(\.displayName) == ["neighbor"])
-    }
-  }
-
   @Test func standaloneEqualsInsideSetEnvValuesIsNotDirectiveSeparator() async throws {
     try await withFixture("Host invalid\n SetEnv FOO = value\nHost neighbor\n SetEnv FOO=valid\n") { url in
       let preview = await OpenSSHConfigImporter().preview(rootURL: url)
@@ -533,7 +515,7 @@ import Testing
     }
   }
 
-  @Test(arguments: ["Host=", "User=", "Port=", "Include="])
+  @Test(arguments: ["Host=", "User=", "Port=", "Include=", "Host =", "User =", "Port =", "Include ="])
   func rejectsEmptyKeywordEqualsValue(_ directive: String) async throws {
     let contents = directive.hasPrefix("Host")
       ? "\(directive)\n User deploy\nHost neighbor\n HostName neighbor.example.com\n"

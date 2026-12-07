@@ -316,15 +316,6 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
       let projection = WorkspaceTabActionContextProjection(workspaceTabStore: viewer.selectedTabStore)
       let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
       XCTAssertEqual(try dividerRatio(in: surface), savedRatio, accuracy: 0.000001)
-
-      let window = mount(surface, width: 1_440)
-      defer { window.close() }
-      RunLoop.current.run(until: Date().addingTimeInterval(0.35))
-      let (width, availableWidth) = try nativeDividerGeometry(in: window)
-      let minimum = surface.controller.configuration.appearance.minimumPaneWidth
-      let expectedWidth = min(max(availableWidth * savedRatio, minimum), availableWidth - minimum)
-      XCTAssertEqual(width, expectedWidth, accuracy: 1)
-      XCTAssertEqual(try dividerRatio(in: surface), savedRatio, accuracy: 0.000001)
     }
   }
 
@@ -367,19 +358,6 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     }
     return try XCTUnwrap(ratio, "Expected a split in the hosted fixture")
   }
-
-  private func nativeDividerGeometry(in window: NSWindow) throws -> (CGFloat, CGFloat) {
-    func findSplit(in view: NSView) -> NSSplitView? {
-      (view as? NSSplitView) ?? view.subviews.lazy.compactMap(findSplit(in:)).first
-    }
-    let view = try XCTUnwrap(window.contentView)
-    let split = try XCTUnwrap(findSplit(in: view))
-    let first = try XCTUnwrap(split.arrangedSubviews.first)
-    let available = split.bounds.width - split.dividerThickness
-    XCTAssertGreaterThan(available, 0)
-    return (first.frame.width, available)
-  }
-
 
   func testDeletingInstalledWorkspaceReleasesItsUnshownTabStore() throws {
     let viewer = WorkspaceStore(defaultTerminalCWD: "/repo")

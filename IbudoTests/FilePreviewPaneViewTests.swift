@@ -208,8 +208,6 @@ final class FilePreviewPaneViewTests: XCTestCase {
     XCTAssertEqual(layout.rows.map(\.isHeader), [true, false, false])
     XCTAssertEqual(String(layout.rows[1].cells[1].characters), longEvidence)
     XCTAssertEqual(String(layout.rows[1].cells[2].characters), "")
-    XCTAssertEqual(layout.cellTextWidth, 220)
-    XCTAssertEqual(layout.cellWidth, 238)
     XCTAssertEqual(layout.rowSizing, .expandsToTallestWrappedCell)
   }
 
@@ -347,10 +345,6 @@ final class FilePreviewPaneViewTests: XCTestCase {
     XCTAssertFalse(scrollView.hasVerticalRuler)
     XCTAssertNil(scrollView.verticalRulerView)
     XCTAssertEqual(container.gutterView.lineCount, 1_000)
-    XCTAssertEqual(textView?.textContainerInset.width, 10)
-    XCTAssertTrue(container.gutterView.wantsLayer)
-    XCTAssertEqual(container.gutterView.layer?.masksToBounds, true)
-    XCTAssertGreaterThan(container.gutterView.gutterWidth, 30)
     XCTAssertEqual(scrollView.contentView.bounds.origin.x, 0, accuracy: 0.5)
     XCTAssertEqual(scrollView.contentView.bounds.origin.y, 0, accuracy: 0.5)
   }

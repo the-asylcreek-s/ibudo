@@ -136,8 +136,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
   func testCreateBranchUsesCapturedRepositoryAndRefreshesAcceptedHeader() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }
-    let traceLines = InMemoryTraceLineSink()
-    let runtime = try makeRuntime(defaultTerminalCWD: repo.path, lineSink: traceLines.enqueue)
+    let runtime = try makeRuntime(defaultTerminalCWD: repo.path)
 
     await runtime.reconcileGitFocusedRepoRuntime()
     _ = runtime.actionDispatcher.dispatch(
@@ -169,13 +168,6 @@ extension RuntimeLaunchBootstrapGitContextTests {
     )
     XCTAssertNil(try focusedGitModel(in: runtime).branchSubmission)
     XCTAssertNil(try focusedGitModel(in: runtime).branchPresentation)
-    XCTAssertTrue(
-      traceLines.lines.contains {
-        $0.contains("\"name\":\"git.branch.operation\"")
-          && $0.contains("\"result\":\"succeeded\"")
-          && $0.contains("\"refresh.slices\":\"branch,history,working_tree\"")
-      }
-    )
   }
 
   func testCreateBranchRejectsCapturedContextAfterSameRepositoryReturns() async throws {

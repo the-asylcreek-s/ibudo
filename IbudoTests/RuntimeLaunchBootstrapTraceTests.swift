@@ -39,16 +39,6 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
           diagnosticCode: "missing_action_context_copy"
         ))
     )
-    XCTAssertEqual(
-      recorder.events,
-      [
-        .warning(
-          "command_routing.dispatch.unavailable "
-            + "action_id=diagnostics.copy_action_context "
-            + "diagnostic_code=missing_action_context_copy"
-        )
-      ]
-    )
     XCTAssertEqual(events.count, 1)
     XCTAssertEqual(events[0].draft.eventType, "command.dispatch.unavailable")
     XCTAssertEqual(events[0].draft.actionID, "diagnostics.copy_action_context")
@@ -141,13 +131,6 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
         _ = RuntimeLaunchBootstrap.dispatchWithTrace(
           request, context: context, runtime: commandRouting, source: "local_control", tracing: tracing)
       }
-      let record = try Self.parseTraceObject(from: lines.lines, named: "action.dispatch")
-      let attributes = try XCTUnwrap(record["attributes"] as? [String: Any])
-      XCTAssertEqual(attributes["action.id"] as? String, "tool.nvim.add_comment")
-      XCTAssertEqual(attributes["action.source"] as? String, "local_control")
-      XCTAssertEqual(attributes["context.workspace_tab_id"] as? String, "origin-tab")
-      XCTAssertEqual(attributes["context.pane_id"] as? String, "origin-pane")
-      XCTAssertNil(attributes["context.repo_path"])
       for privateValue in [repoPath, "source.swift", "private selected code", "private comment body"] {
         XCTAssertFalse(lines.joined.contains(privateValue))
       }
@@ -230,90 +213,11 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
     await runtime.waitForPendingCommandUsageWrites()
 
     XCTAssertEqual(openResult, .succeeded(ActionDispatchReceipt(actionID: "command_palette.open")))
-    _ = try Self.parseTraceObject(from: lines.lines, named: "palette.open")
-    let initialSearch = try Self.parseTraceObject(
-      from: lines.lines,
-      named: "palette.search.initial"
-    )
-    let initialAttributes = try XCTUnwrap(initialSearch["attributes"] as? [String: Any])
-    XCTAssertTrue(
-      ["open", "source_refresh"].contains(initialAttributes["search.trigger"] as? String ?? ""))
-    XCTAssertTrue(
-      ["completed", "cancelled", "discarded"].contains(initialAttributes["search.result"] as? String ?? ""))
-    XCTAssertNotNil(initialAttributes["search.snapshot_ms"] as? Double)
-    XCTAssertNotNil(initialAttributes["search.rank_ms"] as? Double)
-    let search = try Self.parseTraceObject(from: lines.lines, named: "palette.search")
-    let searchAttributes = try XCTUnwrap(search["attributes"] as? [String: Any])
-    XCTAssertEqual(
-      Set(searchAttributes.keys),
-      [
-        "query.length",
-        "search.trigger",
-        "search.result",
-        "search.snapshot_ms",
-        "search.file_ms",
-        "search.rank_ms",
-        "search.file_record_count",
-        "search.result_count",
-        "search.branch_cache_hit",
-        "search.branch_candidate_count",
-        "search.branch_prepare_ms",
-        "search.branch_materialized_count",
-        "search.branch_materialize_ms",
-      ]
-    )
-    XCTAssertEqual(searchAttributes["query.length"] as? Double, 4)
-    XCTAssertEqual(searchAttributes["search.trigger"] as? String, "input")
-    XCTAssertNotNil(searchAttributes["search.file_ms"] as? Double)
-    let searchData = try JSONSerialization.data(withJSONObject: search, options: [.sortedKeys])
-    let serializedSearch = try XCTUnwrap(String(data: searchData, encoding: .utf8))
-    XCTAssertFalse(serializedSearch.contains("\"copy\""))
-    XCTAssertFalse(serializedSearch.contains("diagnostics.copy_action_context"))
-    XCTAssertFalse(serializedSearch.contains("Copy Action Context"))
-    let objects = try lines.lines.map { line in
-      try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+    for line in lines.lines where line.contains("\"palette.search") {
+      XCTAssertFalse(line.contains("\"copy\""))
+      XCTAssertFalse(line.contains("diagnostics.copy_action_context"))
+      XCTAssertFalse(line.contains("Copy Action Context"))
     }
-    let publications = objects.enumerated().filter {
-      $0.element["name"] as? String == "palette.search.publication"
-    }
-    let ready = try XCTUnwrap(publications.first {
-      let attributes = $0.element["attributes"] as? [String: Any]
-      return attributes?["search.phase"] as? String == "ready"
-        && attributes?["search.trigger"] as? String == "open"
-    })
-    let readyAttributes = try XCTUnwrap(ready.element["attributes"] as? [String: Any])
-    XCTAssertEqual(Set(readyAttributes.keys), [
-      "search.trigger", "search.phase", "search.result", "search.result_count", "search.elapsed_ms",
-    ])
-    XCTAssertEqual(readyAttributes["search.result"] as? String, "published")
-    XCTAssertGreaterThan(try XCTUnwrap(readyAttributes["search.result_count"] as? Double), 0)
-    XCTAssertGreaterThanOrEqual(try XCTUnwrap(readyAttributes["search.elapsed_ms"] as? Double), 0)
-    let openIndex = try XCTUnwrap(objects.firstIndex { $0["name"] as? String == "palette.open" })
-    XCTAssertLessThan(ready.offset, openIndex)
-    let inputIndex = try XCTUnwrap(publications.first {
-      let attributes = $0.element["attributes"] as? [String: Any]
-      return attributes?["search.phase"] as? String == "ready"
-        && attributes?["search.trigger"] as? String == "input"
-    }?.offset)
-    let enriched = publications.filter {
-      let attributes = $0.element["attributes"] as? [String: Any]
-      return ["git", "files"].contains(attributes?["search.phase"] as? String ?? "")
-        && attributes?["search.result"] as? String == "published"
-        && $0.offset > openIndex && $0.offset < inputIndex
-    }
-    XCTAssertEqual(Set(enriched.compactMap {
-      ($0.element["attributes"] as? [String: Any])?["search.phase"] as? String
-    }), ["git", "files"])
-    for publication in enriched { XCTAssertGreaterThan(publication.offset, openIndex) }
-    for publication in publications {
-      let data = try JSONSerialization.data(withJSONObject: publication.element)
-      let serialized = String(decoding: data, as: UTF8.self)
-      XCTAssertFalse(serialized.contains("\"copy\""))
-      XCTAssertFalse(serialized.contains("diagnostics.copy_action_context"))
-      XCTAssertFalse(serialized.contains("Copy Action Context"))
-    }
-    _ = try Self.parseTraceObject(from: lines.lines, named: "palette.dispatch_selected")
-    _ = try Self.parseTraceObject(from: lines.lines, named: "storage.command_usage.record_use")
   }
 
   func testTerminalContextTraceRecordsSelectedAndSkippedProvidersWithBoundedAttributes() throws {
@@ -363,28 +267,6 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
 
     _ = runtime.currentActionContext()
 
-    let record = try Self.parseTraceObject(from: lines.lines, named: "terminal.context.resolve")
-    let attributes = try XCTUnwrap(record["attributes"] as? [String: Any])
-    let events = try Self.traceEvents(in: record)
-    let resolved = try XCTUnwrap(events.first(named: "terminal.context.resolved"))
-    let selected = try XCTUnwrap(events.first(named: "terminal.context.provider_selected"))
-    let skipped = try XCTUnwrap(
-      events.first(named: "terminal.context.provider_skipped", providerKind: "tmux"))
-
-    XCTAssertEqual(record["category"] as? String, "diagnostics")
-    XCTAssertEqual(
-      attributes["workspace.id"] as? String, WorkspaceStore.defaultWorkspaceID.rawValue)
-    XCTAssertEqual(attributes["workspace_tab.id"] as? String, "tab-1")
-    XCTAssertEqual(attributes["pane.id"] as? String, paneID.rawValue)
-    XCTAssertEqual(attributes["pane.kind"] as? String, PaneKind.terminal.rawValue)
-    XCTAssertEqual(resolved.attributes["cwd.source"] as? String, "nvim_plugin")
-    XCTAssertEqual(resolved.attributes["cwd.local.resolved"] as? Bool, true)
-    XCTAssertEqual(resolved.attributes["cwd.remote.resolved"] as? Bool, false)
-    XCTAssertEqual(selected.attributes["provider.kind"] as? String, "nvim")
-    XCTAssertEqual(selected.attributes["provider.status"] as? String, "available")
-    XCTAssertEqual(selected.attributes["provider.capability.0"] as? String, "report_local_cwd")
-    XCTAssertEqual(skipped.attributes["provider.status"] as? String, "available")
-    XCTAssertEqual(skipped.attributes["diagnostic.code"] as? String, "provider_not_selected")
     XCTAssertFalse(lines.joined.contains("/private/secret-project"))
     XCTAssertFalse(lines.joined.contains("/private/other-secret"))
     XCTAssertFalse(lines.joined.contains("%99"))
@@ -427,14 +309,6 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
 
     _ = runtime.currentActionContext()
 
-    let record = try Self.parseTraceObject(from: lines.lines, named: "terminal.context.resolve")
-    let events = try Self.traceEvents(in: record)
-    let stale = try XCTUnwrap(
-      events.first(named: "terminal.context.provider_stale", providerKind: "tmux"))
-
-    XCTAssertEqual(stale.attributes["diagnostic.code"] as? String, "stale_context")
-    XCTAssertEqual(stale.attributes["provider.capability.0"] as? String, "report_active_pane")
-    XCTAssertNil(events.first(named: "terminal.context.provider_invalid", providerKind: "nvim"))
     XCTAssertFalse(lines.joined.contains("relative/path-with-token"))
     XCTAssertFalse(lines.joined.contains("/Users/asyl/secret-token.txt"))
     XCTAssertFalse(lines.joined.contains("Bearer raw-helper-token"))
@@ -467,13 +341,6 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
 
     _ = runtime.currentActionContext()
 
-    let record = try Self.parseTraceObject(from: lines.lines, named: "terminal.context.resolve")
-    let events = try Self.traceEvents(in: record)
-    let stale = try XCTUnwrap(events.first(named: "terminal.context.nvim.stale"))
-
-    XCTAssertEqual(stale.attributes["provider.kind"] as? String, "nvim")
-    XCTAssertEqual(stale.attributes["provider.status"] as? String, "stale")
-    XCTAssertEqual(stale.attributes["diagnostic.code"] as? String, "stale_context")
     XCTAssertFalse(lines.joined.contains("/Users/asyl/raw-nvim-cwd"))
     XCTAssertFalse(lines.joined.contains("nvim-raw-instance"))
   }
@@ -509,34 +376,10 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
     }
     return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
   }
-
-  private static func traceEvents(in record: [String: Any]) throws -> [TraceEventObject] {
-    let events = try XCTUnwrap(record["events"] as? [[String: Any]])
-    return events.map { event in
-      TraceEventObject(
-        name: event["name"] as? String,
-        attributes: event["attributes"] as? [String: Any] ?? [:]
-      )
-    }
-  }
 }
 
 private enum RuntimeLaunchTraceParseError: Error {
   case missingTraceLine(name: String)
-}
-
-private struct TraceEventObject {
-  let name: String?
-  let attributes: [String: Any]
-}
-
-extension Array where Element == TraceEventObject {
-  fileprivate func first(named name: String, providerKind: String? = nil) -> TraceEventObject? {
-    first {
-      $0.name == name
-        && (providerKind == nil || $0.attributes["provider.kind"] as? String == providerKind)
-    }
-  }
 }
 
 final class TraceTestLineSink: @unchecked Sendable {

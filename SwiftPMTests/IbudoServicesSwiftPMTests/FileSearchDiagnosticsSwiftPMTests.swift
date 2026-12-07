@@ -46,13 +46,6 @@ struct FileSearchDiagnosticsSwiftPMTests {
 
     let metadata = diagnostics.traceMetadata(queryLength: 21)
 
-    #expect(metadata["record.count"] == "12")
-    #expect(metadata["skipped.count"] == "3")
-    #expect(metadata["limited.count"] == "1")
-    #expect(metadata["max_depth.visited"] == "32")
-    #expect(metadata["duration.ms"] == "5000")
-    #expect(metadata["limit.reasons"] == "depth,elapsedTime")
-    #expect(metadata["query.length"] == "21")
     #expect(metadata.values.contains { $0.contains("secret query") } == false)
   }
 

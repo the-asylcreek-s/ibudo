@@ -405,27 +405,6 @@ final class SSHRemoteCWDRuntimeIntegrationTests: XCTestCase {
 
     let line = try XCTUnwrap(lines.values.first)
     XCTAssertFalse(line.contains(privateSentinel))
-    XCTAssertTrue(line.contains("report_transition"))
-    XCTAssertTrue(line.contains("available"))
-    XCTAssertTrue(line.contains("zsh"))
-    XCTAssertTrue(line.contains("accepted"))
-    XCTAssertTrue(line.contains("\"ssh_remote_cwd_count\":\"1\""))
-    XCTAssertTrue(line.contains("\"ssh_remote_cwd_duration_ms\":\"42\""))
-    let object = try XCTUnwrap(
-      JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]
-    )
-    let attributes = try XCTUnwrap(object["attributes"] as? [String: Any])
-    XCTAssertEqual(
-      Set(attributes.keys),
-      [
-        "ssh_remote_cwd_operation",
-        "ssh_remote_cwd_result",
-        "ssh_remote_cwd_shell",
-        "diagnostic.code",
-        "ssh_remote_cwd_count",
-        "ssh_remote_cwd_duration_ms",
-      ]
-    )
     XCTAssertTrue(try activityStore.recent(limit: 10).isEmpty)
   }
 

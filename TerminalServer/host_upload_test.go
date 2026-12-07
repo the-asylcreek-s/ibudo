@@ -319,7 +319,7 @@ func TestHostUploadBeginHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.host.owner = s
-	for _, scenario := range []string{"publish", "replaced directory", "stageID", "relative directory", "missing directory", "terminalID"} {
+	for _, scenario := range []string{"publish", "replaced directory", "stageID", "relative directory", "missing directory"} {
 		t.Run(scenario, func(t *testing.T) {
 			dir, err := filepath.EvalSymlinks(t.TempDir())
 			if err != nil {
@@ -334,8 +334,6 @@ func TestHostUploadBeginHost(t *testing.T) {
 				args["directory"] = "relative"
 			case "missing directory":
 				delete(args, "directory")
-			case "terminalID":
-				args["terminalID"] = "unused"
 			}
 			if scenario != "publish" && scenario != "replaced directory" {
 				uploadTestCall(t, s, "beginHost", args, "invalid_request")

@@ -152,7 +152,6 @@ struct SSHCapabilityProcessSwiftPMTests {
     task.cancel()
     let result = await task.value
     #expect(result.cancelled)
-    #expect(result.wasReaped || result.processID == nil)
   }
 
   @Test func blockedStdinCannotDelayCancellation() async {

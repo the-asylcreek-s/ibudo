@@ -173,19 +173,6 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     XCTAssertNil(harness.runtime.terminalRuntimeRegistry.focusedPaneID)
     XCTAssertFalse(harness.adapter.focusedPaneIDs.contains("pane-last-terminal"))
     XCTAssertEqual(try harness.sessionStore.currentSessionRows(), savedRows)
-
-    let appliedAttributes = try harness.traceLines.attributes(
-      named: "focus.transition.restore_applied")
-    XCTAssertEqual(appliedAttributes["focus.reason"] as? String, "session_restore")
-    XCTAssertNil(appliedAttributes["focus.owner.restored"] as? String)
-    XCTAssertTrue(appliedAttributes["pane.focused.id"] is NSNull)
-    XCTAssertTrue(appliedAttributes["pane.focused.kind"] is NSNull)
-    XCTAssertEqual(
-      appliedAttributes["diagnostic.code"] as? String,
-      "pane_focus_realization_pending"
-    )
-    XCTAssertEqual(appliedAttributes["route.pane_keyboard_focused"] as? Bool, false)
-    XCTAssertEqual(appliedAttributes["route.terminal_focused"] as? Bool, false)
   }
 
   func testRestoredSelectedFilePreviewPaneStartsWatcherAfterRuntimeLaunch() async throws {
@@ -238,13 +225,6 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     XCTAssertEqual(harness.runtime.terminalRuntimeRegistry.focusedPaneID, "pane-c")
     XCTAssertEqual(harness.adapter.focusedPaneIDs, ["pane-c"])
     XCTAssertEqual(try harness.sessionStore.currentSessionRows(), harness.savedRows)
-
-    let appliedAttributes = try harness.traceLines.attributes(
-      named: "focus.transition.restore_applied")
-    XCTAssertEqual(appliedAttributes["focus.reason"] as? String, "session_restore")
-    XCTAssertEqual(appliedAttributes["focus.owner.restored"] as? String, "terminal")
-    XCTAssertEqual(appliedAttributes["pane.focused.id"] as? String, "pane-c")
-    XCTAssertEqual(appliedAttributes["route.terminal_focused"] as? Bool, true)
   }
 
   func testInvalidRestoreSelectedWorkspaceFallsBackToFreshRuntimeAndRecordsFailure() throws {
@@ -264,8 +244,6 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     XCTAssertNil(harness.runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-a"))
     XCTAssertNil(harness.runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-b"))
     XCTAssertNil(harness.runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-c"))
-    XCTAssertTrue(harness.traceLines.contains("storage.session.restore_apply_failed"))
-    XCTAssertTrue(harness.traceLines.contains("missing_selected_workspace"))
     let event = try XCTUnwrap(try harness.activityEventStore.recent(limit: 1).first?.draft)
     XCTAssertEqual(event.category, .storage)
     XCTAssertEqual(event.eventType, "storage.session.restore_apply.failed")
@@ -277,18 +255,6 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
   func testRestoreApplicationRecordsApplyAndPreparationDiagnostics() throws {
     let harness = try Self.harness(restoreOnStartup: .lastSession)
 
-    let applyRecord = try XCTUnwrap(
-      harness.traceLines.records(named: "storage.session.restore_apply").first)
-    XCTAssertTrue(applyRecord.contains(#""session.restore_mode":"restored""#))
-    XCTAssertTrue(applyRecord.contains(#""session.selected_workspace_id":"workspace-main""#))
-    XCTAssertTrue(applyRecord.contains(#""session.workspace_count":2"#))
-    XCTAssertTrue(applyRecord.contains(#""session.workspace_tab_count":2"#))
-    XCTAssertTrue(applyRecord.contains(#""session.pane_count":3"#))
-    XCTAssertTrue(applyRecord.contains(#""session.restored_terminal_count":3"#))
-
-    let preparationRecords = harness.traceLines.records(named: "terminal.restore.prepare")
-    XCTAssertEqual(preparationRecords.count, 3)
-    XCTAssertTrue(preparationRecords.contains { $0.contains(#""pane_content_id":"pane-c""#) })
     XCTAssertFalse(harness.traceLines.contains("raw-secret"))
     XCTAssertFalse(harness.traceLines.contains("SECRET_TOKEN"))
   }

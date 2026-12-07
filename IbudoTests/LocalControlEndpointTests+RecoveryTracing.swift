@@ -71,18 +71,6 @@ extension LocalControlEndpointTests {
     )
 
     XCTAssertTrue(accepted.ok)
-    let acceptedLines = fixture.traceLines.lines
-    XCTAssertTrue(
-      acceptedLines.contains { $0.contains(#""name":"terminal.context.nvim.rebind_started""#) }
-    )
-    XCTAssertTrue(
-      acceptedLines.contains {
-        $0.contains(#""name":"terminal.context.nvim.rebind_waiting_for_binding""#)
-      }
-    )
-    XCTAssertTrue(
-      acceptedLines.contains { $0.contains(#""name":"terminal.context.nvim.rebound""#) }
-    )
 
     let rejected = try await fixture.responseAsync(
       from: endpoint,
@@ -100,18 +88,6 @@ extension LocalControlEndpointTests {
     )
 
     XCTAssertFalse(rejected.ok)
-    XCTAssertTrue(
-      fixture.traceLines.lines.contains {
-        $0.contains(#""name":"terminal.context.nvim.rebind_rejected""#)
-          && $0.contains(#""source.instance_id":"same-process""#)
-      }
-    )
-    XCTAssertFalse(
-      fixture.traceLines.lines.contains {
-        $0.contains(#""name":"terminal.context.nvim.rebound""#)
-          && $0.contains(#""request.id":"nvim-recovery-rejected""#)
-      }
-    )
     let failed = try await fixture.responseAsync(
       from: endpoint,
       request: Self.nvimRequest(
@@ -127,18 +103,6 @@ extension LocalControlEndpointTests {
       )
     )
     XCTAssertFalse(failed.ok)
-    XCTAssertTrue(
-      fixture.traceLines.lines.contains {
-        $0.contains(#""name":"terminal.context.nvim.rebind_failed""#)
-          && $0.contains(#""request.id":"nvim-recovery-failed""#)
-      }
-    )
-    XCTAssertFalse(
-      fixture.traceLines.lines.contains {
-        $0.contains(#""name":"terminal.context.nvim.rebound""#)
-          && $0.contains(#""request.id":"nvim-recovery-failed""#)
-      }
-    )
     XCTAssertFalse(fixture.traceLines.lines.joined().contains("/private/tmp/tmux-501/default"))
   }
 }

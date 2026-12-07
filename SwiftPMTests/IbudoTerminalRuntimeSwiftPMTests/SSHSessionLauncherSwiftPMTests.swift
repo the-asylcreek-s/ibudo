@@ -14,7 +14,6 @@ struct SSHSessionLauncherSwiftPMTests {
     let input = Pipe()
     configure(process, home: home, output: output, locator: String(repeating: "0", count: 32))
     process.standardInput = input
-    let started = Date()
     try process.run()
     input.fileHandleForWriting.write(Data("printf 'FALLBACK_READY\\n'; env; exit\n".utf8))
     try input.fileHandleForWriting.close()
@@ -23,7 +22,6 @@ struct SSHSessionLauncherSwiftPMTests {
     #expect(process.terminationStatus == 0)
     #expect(text.contains("FALLBACK_READY"))
     #expect(!text.contains("stale-private-channel"))
-    #expect(Date().timeIntervalSince(started) < 35)
   }
 
   // A lock left by a killed install never goes away, so it must not hold

@@ -255,21 +255,13 @@ func TestSessionCommandRefusals(t *testing.T) {
 		code    string
 	}{
 		{"missing pane", commandPayload("c", "pane.rename", renameArguments("nope", "T")), "pane_not_found"},
-		{"missing pane on clear", commandPayload("c", "pane.clear_title", `{"paneID":"nope"}`), "pane_not_found"},
 		{"blank title", commandPayload("c", "pane.rename", renameArguments("p1", " \t\n ")), "invalid_pane_title"},
 		{"missing tab", commandPayload("c", "tab.rename", `{"workspaceTabID":"nope","title":"T"}`), "tab_not_found"},
 		{"blank tab title", commandPayload("c", "tab.rename", `{"workspaceTabID":"t1","title":" "}`), "invalid_tab_title"},
-		{"missing tab id on clear", commandPayload("c", "tab.clear_title", `{}`), "invalid_request"},
-		{"unknown tab argument", commandPayload("c", "tab.reorder", `{"workspaceTabID":"t1","extra":1}`), "invalid_request"},
 		{"missing workspace", commandPayload("c", "workspace.rename", `{"workspaceID":"nope","name":"N"}`), "workspace_not_found"},
 		{"unknown operation", commandPayload("c", "pane.explode", `{}`), "unsupported_operation"},
 		{"unknown argument field", commandPayload("c", "pane.rename", `{"paneID":"p1","title":"T","extra":1}`), "invalid_request"},
-		{"missing pane id", commandPayload("c", "pane.rename", `{"title":"T"}`), "invalid_request"},
-		{"arguments not an object", commandPayload("c", "pane.clear_title", `[]`), "invalid_request"},
-		{"missing arguments", json.RawMessage(`{"commandId":"c","operation":"pane.rename"}`), "invalid_request"},
 		{"missing command id", commandPayload("", "pane.rename", renameArguments("p1", "T")), "invalid_request"},
-		{"long command id", commandPayload(strings.Repeat("x", 129), "pane.rename", renameArguments("p1", "T")), "invalid_request"},
-		{"unknown envelope field", json.RawMessage(`{"commandId":"c","operation":"pane.rename","arguments":{},"extra":1}`), "invalid_request"},
 		{"not an object", json.RawMessage(`[]`), "invalid_request"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

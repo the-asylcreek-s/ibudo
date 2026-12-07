@@ -75,10 +75,8 @@ extension GitRefreshCoordinatorTests {
   }
 
   func testUnexpectedWatchSourceFinishRecordsFailureWhileDemandRemains() async throws {
-    let trace = GitRefreshCoordinatorWatchTraceSink()
     let activities = GitRefreshCoordinatorWatchActivityRecorder()
     let diagnostics = GitRefreshDiagnostics(
-      traceRecorder: RuntimeTraceRecorder(lineSink: trace.enqueue),
       recordActivity: { await activities.append($0) }
     )
     let watch = GitRefreshCoordinatorLifecycleWatch(
@@ -99,16 +97,6 @@ extension GitRefreshCoordinatorTests {
 
     let activityCount = await activities.count
     XCTAssertEqual(activityCount, 1)
-    XCTAssertTrue(
-      trace.lines.contains {
-        $0.contains("\"name\":\"git.watch.subscription_failed\"")
-          && $0.contains("git_watch_stream_finished")
-      })
-    let stopped = try XCTUnwrap(
-      trace.records().first { $0["name"] as? String == "git.watch.subscription_stopped" }
-    )
-    let attributes = try XCTUnwrap(stopped["attributes"] as? [String: Any])
-    XCTAssertGreaterThan(try XCTUnwrap(attributes["duration.ms"] as? Double), 1_000)
   }
 
   func testProductionFailureFinishSequenceRecordsOneFailureAfterRestartReset() async throws {

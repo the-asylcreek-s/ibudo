@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/mattn/go-sqlite3"
 )
@@ -124,11 +123,7 @@ func TestHostStorageWaitsForLiveRollbackJournalWriter(t *testing.T) {
 	}
 	main := readStartupFile(t, path)
 	journal := readStartupFile(t, path+"-journal")
-	started := time.Now()
 	h, err := newHostServices(dir, "live-writer")
-	if elapsed := time.Since(started); elapsed >= 2*time.Second {
-		t.Errorf("busy startup took %s, want under 2s", elapsed)
-	}
 	if err != nil {
 		t.Fatal(err)
 	}

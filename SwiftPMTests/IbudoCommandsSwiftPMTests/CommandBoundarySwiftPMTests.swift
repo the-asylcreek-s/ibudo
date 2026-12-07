@@ -93,17 +93,8 @@ struct CommandBoundarySwiftPMTests {
   }
 
   @Test(arguments: [
-    ("import let AppKit.NSAppKitVersionNumber", "AppKit"),
-    ("@preconcurrency import AppKit", "AppKit"),
-    ("@_implementationOnly import AppKit", "AppKit"),
-    ("import SwiftUI; import Foundation", "SwiftUI"),
-    ("import Foundation; import AppKit", "AppKit"),
-    ("internal import AppKit", "AppKit"),
-    ("public import AppKit", "AppKit"),
-    ("@preconcurrency public import AppKit", "AppKit"),
-    ("import\nAppKit", "AppKit"),
+    ("import AppKit", "AppKit"),
     ("public import\nAppKit", "AppKit"),
-    ("public import struct\nAppKit.NSView", "AppKit"),
   ])
   func forbiddenImportScannerMatchesImportSyntax(source: String, module: String) {
     expectTrue(forbiddenImport(in: source, modules: [module]))

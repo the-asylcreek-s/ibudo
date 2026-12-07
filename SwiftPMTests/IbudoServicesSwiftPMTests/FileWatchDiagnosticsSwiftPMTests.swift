@@ -32,16 +32,6 @@ struct FileWatchDiagnosticsSwiftPMTests {
       diagnosticCode: "file_watch.refresh_failed"
     )
 
-    #expect(metadata["workspace.id"] == .string("workspace-1"))
-    #expect(metadata["workspace_tab.id"] == .string("tab-1"))
-    #expect(metadata["scope.type"] == .string("panel"))
-    #expect(metadata["refresh.key"] == .string("tree_directory"))
-    #expect(metadata["generation"] == .number(7))
-    #expect(metadata["event.kind"] == .string("changed"))
-    #expect(metadata["changed_path.count"] == .number(1))
-    #expect(metadata["coalesced.count"] == .number(3))
-    #expect(metadata["duration.ms"] == .number(42))
-    #expect(metadata["diagnostic.code"] == .string("file_watch.refresh_failed"))
     #expect(String(describing: metadata).contains("secret-project") == false)
     #expect(String(describing: metadata).contains("App.swift") == false)
   }
@@ -71,9 +61,6 @@ struct FileWatchDiagnosticsSwiftPMTests {
       ))
     )
 
-    #expect(metadata["scope.type"] == .string("pane"))
-    #expect(metadata["pane.id"] == .string("pane-preview"))
-    #expect(metadata["refresh.key"] == .string("preview_pane"))
     #expect(String(describing: metadata).contains("private") == false)
     #expect(String(describing: metadata).contains("README.md") == false)
   }

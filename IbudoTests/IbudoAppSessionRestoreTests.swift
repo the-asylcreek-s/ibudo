@@ -28,7 +28,7 @@ final class IbudoAppSessionRestoreTests: XCTestCase {
     let plan = try AppSessionRestoreBootstrap.plan(
       sessionStore: harness.sessionStore,
       defaultTerminalCWD: "/Users/example",
-      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: harness.traceLines.enqueue),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
       activityEventStore: activityStore
     )
 
@@ -38,20 +38,6 @@ final class IbudoAppSessionRestoreTests: XCTestCase {
     XCTAssertEqual(workspace.tabs.map(\.id.rawValue), ["tab-a", "tab-b"])
     XCTAssertEqual(workspace.tabs[0].paneContents.map(\.id.rawValue), ["pane-a"])
     XCTAssertTrue(plan.warnings.contains { $0.code == "invalid_json" && $0.recordID == "pane-b" })
-
-    let planRecord = try XCTUnwrap(
-      harness.traceLines.attributes(named: "storage.session.restore_plan"))
-    XCTAssertEqual(planRecord["session.row_count"] as? Double, 9)
-    XCTAssertEqual(planRecord["session.workspace_row_count"] as? Double, 1)
-    XCTAssertEqual(planRecord["session.selected_workspace_id"] as? String, "base")
-    XCTAssertEqual(planRecord["session.workspace_count"] as? Double, 1)
-    XCTAssertEqual(planRecord["session.workspace_tab_count"] as? Double, 2)
-    XCTAssertEqual(planRecord["session.tab_count"] as? Double, 2)
-    XCTAssertEqual(planRecord["session.pane_count"] as? Double, 2)
-    XCTAssertEqual(planRecord["session.layout_count"] as? Double, 2)
-    XCTAssertEqual(planRecord["session.restore_mode"] as? String, "restored")
-    XCTAssertEqual(planRecord["session.warning_count"] as? Double, 2)
-    XCTAssertNotNil(harness.traceLines.record(named: "storage.session.restore_pruned"))
 
     let events = try activityStore.recent(limit: 10)
     XCTAssertEqual(
@@ -73,7 +59,7 @@ final class IbudoAppSessionRestoreTests: XCTestCase {
     let plan = try AppSessionRestoreBootstrap.plan(
       sessionStore: harness.sessionStore,
       defaultTerminalCWD: "/Users/example",
-      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: harness.traceLines.enqueue),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
       activityEventStore: activityStore
     )
 
@@ -82,16 +68,6 @@ final class IbudoAppSessionRestoreTests: XCTestCase {
     XCTAssertEqual(plan.workspaces.map(\.id.rawValue), ["base", "workspace-main"])
     XCTAssertEqual(plan.tabs.map(\.id.rawValue), ["tab-b"])
     XCTAssertTrue(plan.warnings.contains { $0.code == "missing_layout" && $0.recordID == "tab-a" })
-
-    let planRecord = try XCTUnwrap(
-      harness.traceLines.attributes(named: "storage.session.restore_plan"))
-    XCTAssertEqual(planRecord["session.workspace_count"] as? Double, 2)
-    XCTAssertEqual(planRecord["session.workspace_tab_count"] as? Double, 2)
-    XCTAssertEqual(planRecord["session.tab_count"] as? Double, 2)
-    XCTAssertEqual(planRecord["session.pane_count"] as? Double, 3)
-    XCTAssertEqual(planRecord["session.layout_count"] as? Double, 2)
-    XCTAssertEqual(planRecord["session.restore_mode"] as? String, "restored")
-    XCTAssertNotNil(harness.traceLines.record(named: "storage.session.restore_recovered_default"))
     XCTAssertTrue(
       try activityStore.recent(limit: 10).contains { event in
         event.draft.eventType == "storage.session.restore.warning"
@@ -162,7 +138,7 @@ final class IbudoAppSessionRestoreTests: XCTestCase {
     let plan = try AppSessionRestoreBootstrap.plan(
       sessionStore: harness.sessionStore,
       defaultTerminalCWD: "/Users/example",
-      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: harness.traceLines.enqueue),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
       activityEventStore: activityStore
     )
 
@@ -170,12 +146,6 @@ final class IbudoAppSessionRestoreTests: XCTestCase {
       plan.warnings.contains {
         $0.code == "workspace_id_mismatch" && $0.recordID == "workspace-mismatch"
       })
-    let prunedRecord = try XCTUnwrap(
-      harness.traceLines.attributes(named: "storage.session.restore_pruned"))
-    XCTAssertTrue(
-      (prunedRecord["diagnostic.code"] as? String ?? "")
-        .split(separator: ",")
-        .contains("workspace_id_mismatch"))
     let eventLimit = max(10, plan.warnings.count + 1)
     XCTAssertTrue(
       try activityStore.recent(limit: eventLimit).contains { event in
@@ -203,18 +173,16 @@ final class IbudoAppSessionRestoreTests: XCTestCase {
       updatedAt: SessionRestoreFixture.now
     )
     try sessionStore.replaceCurrentSession(rows, updatedAt: rows.updatedAt)
-    let traceLines = AppSessionRestoreTraceLineSink()
     let activityStore = ActivityEventStore(database: database)
 
     let plan = try AppSessionRestoreBootstrap.plan(
       sessionStore: sessionStore,
       defaultTerminalCWD: "/Users/example",
-      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: traceLines.enqueue),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
       activityEventStore: activityStore
     )
 
     XCTAssertEqual(plan.mode, .recoveredDefault)
-    XCTAssertNotNil(traceLines.record(named: "storage.session.restore_recovered_default"))
     let diagnosticCodes = try activityStore.recent(limit: 10).compactMap(\.draft.diagnosticCode)
     XCTAssertTrue(diagnosticCodes.contains("invalid_json"))
     XCTAssertTrue(diagnosticCodes.contains("session_restore_recovered_default"))
@@ -230,14 +198,13 @@ final class IbudoAppSessionRestoreTests: XCTestCase {
     let plan = try AppSessionRestoreBootstrap.plan(
       sessionStore: harness.sessionStore,
       defaultTerminalCWD: "/Users/example",
-      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: harness.traceLines.enqueue),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
       activityEventStore: activityStore
     )
 
     XCTAssertEqual(plan.mode, .restored)
     XCTAssertEqual(try restoredWorkspace(plan).tabs.map(\.id.rawValue), ["tab-a", "tab-b"])
     XCTAssertTrue(plan.warnings.contains { $0.code == "missing_layout" && $0.recordID == "tab-a" })
-    XCTAssertNotNil(harness.traceLines.record(named: "storage.session.restore_recovered_default"))
     XCTAssertTrue(
       try activityStore.recent(limit: 10).contains { event in
         event.draft.eventType == "storage.session.restore.warning"
@@ -255,7 +222,7 @@ final class IbudoAppSessionRestoreTests: XCTestCase {
     let plan = try AppSessionRestoreBootstrap.plan(
       sessionStore: harness.sessionStore,
       defaultTerminalCWD: "/Users/example",
-      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: harness.traceLines.enqueue),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
       activityEventStore: activityStore
     )
 
@@ -275,7 +242,7 @@ final class IbudoAppSessionRestoreTests: XCTestCase {
     let harness = try Self.harness(savedRows: try Self.multiWorkspaceRows())
     let adapter = RecordingAppSessionRestoreTerminalAdapter()
     let scheduler = TestSessionPersistenceScheduler()
-    let runtimeTraceRecorder = RuntimeTraceRecorder(lineSink: harness.traceLines.enqueue)
+    let runtimeTraceRecorder = RuntimeTraceRecorder(lineSink: { _ in })
     let activityStore = ActivityEventStore(database: harness.database)
     let plan = try AppSessionRestoreBootstrap.plan(
       sessionStore: harness.sessionStore,
@@ -327,8 +294,7 @@ final class IbudoAppSessionRestoreTests: XCTestCase {
     return AppSessionRestoreHarness(
       database: database,
       sessionStore: sessionStore,
-      savedRows: rows,
-      traceLines: AppSessionRestoreTraceLineSink()
+      savedRows: rows
     )
   }
 
@@ -485,7 +451,6 @@ private struct AppSessionRestoreHarness {
   let database: AppDatabase
   let sessionStore: SessionStore
   let savedRows: SessionRowSnapshot
-  let traceLines: AppSessionRestoreTraceLineSink
 }
 
 @MainActor
@@ -526,45 +491,5 @@ private final class RecordingAppSessionRestoreTerminalAdapter: TerminalRuntimeAd
       return nil
     }
     return TerminalRuntimeDebugSnapshot(paneContentID: paneContentID, state: .running)
-  }
-}
-
-private final class AppSessionRestoreTraceLineSink: @unchecked Sendable {
-  private let lock = NSLock()
-  private var storedLines: [String] = []
-
-  var lines: [String] {
-    lock.lock()
-    defer { lock.unlock() }
-    return storedLines
-  }
-
-  func enqueue(_ line: String) {
-    lock.lock()
-    storedLines.append(line)
-    lock.unlock()
-  }
-
-  func contains(_ pattern: String) -> Bool {
-    lines.contains { $0.contains(pattern) }
-  }
-
-  func record(named name: String) -> [String: Any]? {
-    records(named: name).first
-  }
-
-  func attributes(named name: String) -> [String: Any]? {
-    record(named: name)?["attributes"] as? [String: Any]
-  }
-
-  func records(named name: String) -> [[String: Any]] {
-    lines.compactMap { line in
-      guard line.contains(#""name":"\#(name)""#),
-        let data = line.data(using: .utf8)
-      else {
-        return nil
-      }
-      return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-    }
   }
 }

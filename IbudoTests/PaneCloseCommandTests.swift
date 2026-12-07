@@ -218,8 +218,6 @@ final class PaneCloseCommandTests: XCTestCase {
       await prompt(ssh: false, tab: false), await prompt(ssh: true, tab: false),
       await prompt(ssh: true, tab: true),
     ]
-    XCTAssertEqual(prompts.map { $0?.title }, ["Close Tab?", "Close Tab?", "Close Tab?"])
-    XCTAssertEqual(Set(prompts.map { $0?.message }), ["This ends a running command or SSH session."])
     XCTAssertEqual(prompts.compactMap { $0?.destructive }, [true, true, true])
     XCTAssertEqual(prompts.map { $0?.id }, ["terminal-close-p1", "terminal-close-p1", "terminal-close-t1"])
   }

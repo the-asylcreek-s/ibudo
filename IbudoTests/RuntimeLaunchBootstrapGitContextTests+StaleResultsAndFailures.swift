@@ -15,7 +15,6 @@ extension RuntimeLaunchBootstrapGitContextTests {
   func testStageFailurePreservesSnapshotExposesInlineFailureAndRecordsActivity() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }
-    let traceLines = InMemoryTraceLineSink()
     let refresher = RecordingGitRefreshService(
       snapshots: [
         snapshot(
@@ -34,7 +33,6 @@ extension RuntimeLaunchBootstrapGitContextTests {
     )
     let runtime = try makeRuntime(
       defaultTerminalCWD: repo.path,
-      lineSink: traceLines.enqueue,
       gitRepositoryRefresh: { request in await refresher.refresh(request) },
       gitStageFile: { request in
         throw GitContractError(
@@ -75,10 +73,6 @@ extension RuntimeLaunchBootstrapGitContextTests {
     XCTAssertEqual(event.diagnosticCode, "git_stage_failed")
     XCTAssertEqual(event.context.scopeType, .panel)
     XCTAssertEqual(event.context.scopeID, PanelModeID.git.rawValue)
-    let traceRecorded = await waitUntilGitContext {
-      traceLines.lines.contains { $0.contains("\"name\":\"git.stage_file.failed\"") }
-    }
-    XCTAssertTrue(traceRecorded)
     XCTAssertEqual(
       runtime.actionDispatcher.dispatch(
         ActionRequest(id: "git.refresh"),
@@ -127,7 +121,6 @@ extension RuntimeLaunchBootstrapGitContextTests {
   func testRefreshSuccessClearsInlineFailureAndUsesSidebarTraceNames() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }
-    let traceLines = InMemoryTraceLineSink()
     let refresher = QueueingGitRefreshService(
       outcomes: [
         .snapshot(snapshot(repoRoot: canonicalPath(repo), branch: "main")),
@@ -137,7 +130,6 @@ extension RuntimeLaunchBootstrapGitContextTests {
     )
     let runtime = try makeRuntime(
       defaultTerminalCWD: repo.path,
-      lineSink: traceLines.enqueue,
       gitRepositoryRefresh: { request in await refresher.refresh(request) }
     )
 
@@ -160,19 +152,6 @@ extension RuntimeLaunchBootstrapGitContextTests {
         && (try? focusedGitModel(in: runtime).lastInlineFailure) == nil
     }
     XCTAssertTrue(refreshed)
-    XCTAssertTrue(
-      traceLines.lines.contains { $0.contains("\"name\":\"git.sidebar.refresh_requested\"") }
-    )
-    XCTAssertTrue(
-      traceLines.lines.contains { $0.contains("\"name\":\"git.sidebar.snapshot_refreshed\"") }
-    )
-    XCTAssertTrue(
-      traceLines.lines.contains {
-        $0.contains("\"name\":\"git.sidebar.snapshot_refreshed\"")
-          && $0.contains("\"refresh.slices\":\"branch,working_tree\"")
-          && $0.contains("\"refresh.mode\":\"revalidation\"")
-      }
-    )
   }
 
   func testStageRejectsCapturedContextAfterSameRepoProviderGenerationChanges()

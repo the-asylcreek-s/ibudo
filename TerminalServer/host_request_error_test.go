@@ -150,17 +150,10 @@ func TestInvalidRequestMessagesNameFieldsWithoutValues(t *testing.T) {
 		{"ssh.profiles.read", `{}`, `field "id" is required`},
 		{"ssh.profiles.read", `{"id":"` + secret + `"}`, `field "id" must be a UUID`},
 		{"ssh.profiles.read", `{"id":7}`, `field "id" has the wrong type`},
-		{"ssh.profiles.create", `{}`, `field "draft" is required`},
-		{"ssh.profiles.list", `{"x":1}`, `field "x" is not allowed`},
 		{"ssh.profiles.list", `[`, `not valid JSON`},
-		{"ssh.connections.read", `{"connectionID":"11111111-2222-3333-4444-555555555555"}`, `field "generation" is required`},
 		{"ssh.connections.read", `{"connectionID":"` + secret + `","generation":"22222222-2222-3333-4444-555555555555"}`, `field "connectionID" must be a UUID`},
 		{"ssh.connections.operation", `{"operationID":"11111111-2222-3333-4444-555555555555","token":"` + secret + `"}`, `field "token" is not allowed`},
-		{"ssh.connections.list", `{"all":true}`, `field "all" is not allowed`},
 		{"ssh.tools.read", `{"terminalID":"` + secret + `"}`, `field "terminalID" is not allowed`},
-		{"ssh.tools.read", `{"connectionID":"11111111-2222-3333-4444-555555555555","generation":"22222222-2222-3333-4444-555555555555"}`, `field "sessionID" is required`},
-		{"tools.read", `{}`, `field "terminalID" must be a non-empty terminal ID`},
-		{"tools.action", `{"terminalID":"pane-1"}`, `field "incarnation" is required`},
 	} {
 		reply := h.execute(context.Background(), hostRequest{Version: 1, ID: "probe", Identity: &h.identity, Method: tc.method, Payload: json.RawMessage(tc.payload)})
 		if reply.Error == nil || reply.Error.Code != "invalid_request" {

@@ -387,9 +387,6 @@ final class ComposerSourceCommentRuntimeTests: XCTestCase {
       notifySendFailure: { harness.sendFailureMessages.append($0) }
     )
 
-    XCTAssertTrue(harness.traceText.contains(#""comment.count":1"#))
-    XCTAssertTrue(harness.traceText.contains(#""result":"unavailable""#))
-    XCTAssertTrue(harness.traceText.contains(#""diagnostic.code":"no_terminal_like_target""#))
     XCTAssertEqual(harness.sendFailureMessages.count, 1)
     XCTAssertFalse(harness.currentPresentation.isVisible)
     harness.assertPrivateValuesAbsentFromTraces(draft: draft)

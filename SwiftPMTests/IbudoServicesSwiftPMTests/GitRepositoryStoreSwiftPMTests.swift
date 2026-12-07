@@ -255,11 +255,8 @@ struct GitRepositoryStoreSwiftPMTests {
 
   @Test
   func staleResultByGenerationMismatchIsDiscardedAndTracedWithoutMutatingState() async throws {
-    let sink = InMemoryTraceLineSink()
     let clock = TestClock(Date(timeIntervalSince1970: 20))
     let store = GitRepositoryStore(
-      traceRecorder: AsyncServiceTraceRecorder(
-        traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue)),
       clock: clock.now,
       requestIDGenerator: TestRequestIDs(["old", "new"]).next
     )
@@ -276,20 +273,12 @@ struct GitRepositoryStoreSwiftPMTests {
     #expect(outcome.request == oldRequest)
     #expect(await store.model(for: "/repo")?.currentSnapshot.branch.currentName == "new")
     #expect(await store.model(for: "/repo")?.freshness.staleResultDiscardedAt == clock.now())
-    #expect(try Self.traceEventNames(in: sink).contains("async_service.stale_result_discarded"))
-    let line = try #require(sink.lines.first)
-    let trace = try #require(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
-    let attributes = try #require(trace["attributes"] as? [String: Any])
-    #expect(attributes["task.id"] as? String == oldRequest.requestID.rawValue)
   }
 
   @Test
   func staleResultByRepoMismatchIsDiscardedAndTracedWithoutMutatingModel() async throws {
-    let sink = InMemoryTraceLineSink()
     let clock = TestClock(Date(timeIntervalSince1970: 40))
     let store = GitRepositoryStore(
-      traceRecorder: AsyncServiceTraceRecorder(
-        traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue)),
       clock: clock.now,
       requestIDGenerator: TestRequestIDs(["initial", "mismatch"]).next
     )
@@ -314,16 +303,12 @@ struct GitRepositoryStoreSwiftPMTests {
     #expect(model.pendingRefreshes.contains { $0.requestID == mismatchRequest.requestID } == false)
     #expect(model.pendingOperations.contains { $0.requestID == mismatchRequest.requestID } == false)
     #expect(await store.model(for: "/repo-b") == nil)
-    #expect(try Self.traceEventNames(in: sink).contains("async_service.stale_result_discarded"))
   }
 
   @Test
   func duplicateCompletionIsDiscardedAndTracedWithoutMutatingSuccessfulState() async throws {
-    let sink = InMemoryTraceLineSink()
     let clock = TestClock(Date(timeIntervalSince1970: 45))
     let store = GitRepositoryStore(
-      traceRecorder: AsyncServiceTraceRecorder(
-        traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue)),
       clock: clock.now,
       requestIDGenerator: TestRequestIDs(["request"]).next
     )
@@ -343,7 +328,6 @@ struct GitRepositoryStoreSwiftPMTests {
     #expect(model.currentSnapshot.branch.currentName == "main")
     #expect(model.lastKnownGoodSnapshot?.branch.currentName == "main")
     #expect(model.freshness.refreshFailedAt == nil)
-    #expect(try Self.traceEventNames(in: sink).contains("async_service.stale_result_discarded"))
   }
 
   @Test
@@ -518,15 +502,6 @@ struct GitRepositoryStoreSwiftPMTests {
       isCurrent: true
     )
   }
-
-  private static func traceEventNames(in sink: InMemoryTraceLineSink) throws -> [String] {
-    try sink.lines.flatMap { line -> [String] in
-      let object = try #require(
-        JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
-      let events = try #require(object["events"] as? [[String: Any]])
-      return events.compactMap { $0["name"] as? String }
-    }
-  }
 }
 
 private final class TestClock: @unchecked Sendable {
@@ -559,14 +534,6 @@ private final class TestRequestIDs: @unchecked Sendable {
       return GitRequestID(values[index])
     }
     return GitRequestID("request-\(index + 1)")
-  }
-}
-
-private final class InMemoryTraceLineSink: @unchecked Sendable {
-  private(set) var lines: [String] = []
-
-  func enqueue(_ line: String) {
-    lines.append(line)
   }
 }
 

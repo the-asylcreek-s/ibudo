@@ -172,9 +172,8 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
       outcome: nil, failure: .persistenceFailed, terminationBlocked: true,
       formDisposition: .retain)
     let store = ActivityEventStore(database: try StorageTestFixture.migratedDatabase())
-    let traces = GitHubActivityTraceSink()
     let recorder = GitHubWorkflowActivityRecorder(
-      store: store, traceRecorder: RuntimeTraceRecorder(lineSink: traces.enqueue))
+      store: store, traceRecorder: RuntimeTraceRecorder(lineSink: { _ in }))
     let actionID: ActionID = "github.create_pull_request"
     let operationID = recorder.begin(actionID: actionID,
       context: ActivityEventContext(workspaceTabID: WorkspaceTabID("original-tab"), repoPath: "/repo"),
@@ -193,11 +192,6 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
     XCTAssertEqual(activity.draft.context.workspaceTabID, WorkspaceTabID("original-tab"))
     XCTAssertEqual(activity.draft.metadata["display_name"], .string("Pull request #7"))
     XCTAssertEqual(activity.draft.metadata["result"], .string("unresolved"))
-    XCTAssertTrue(
-      traces.lines.contains {
-        $0.contains(#""name":"github.action.unresolved""#)
-          && $0.contains(#""diagnostic.code":"github_create_unresolved""#)
-      })
   }
 
   func testStartupConsumesPersistenceRestoresExclusionAndMakesNoGitHubRead() async throws {
@@ -618,17 +612,6 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
         await state.recordNetworkRead()
         return []
       })
-  }
-}
-
-private final class GitHubActivityTraceSink: @unchecked Sendable {
-  private let lock = NSLock()
-  private var storage: [String] = []
-
-  var lines: [String] { lock.withLock { storage } }
-
-  func enqueue(_ line: String) {
-    lock.withLock { storage.append(line) }
   }
 }
 

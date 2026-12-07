@@ -199,17 +199,11 @@ extension RuntimeLaunchBootstrapGitContextTests {
     }
     XCTAssertEqual(events.map(\.draft.status), [.failed])
     XCTAssertEqual(events.first?.draft.diagnosticCode, "git_stash_selector_stale")
-    let terminalTrace = try XCTUnwrap(
-      traceLines.lines.last {
-        $0.contains("\"name\":\"git.stash.mutation\"")
-          && $0.contains("\"diagnostic.code\":\"git_stash_selector_stale\"")
-      }
-    )
-    XCTAssertTrue(terminalTrace.contains("\"status\":\"failed\""))
+    let traceOutput = traceLines.lines.joined(separator: "\n")
     XCTAssertEqual(events.first?.draft.context.repoPath, setup.repo.path)
     XCTAssertNotNil(events.first?.draft.metadata["display_name"])
     for forbidden in [setup.repo.path, target.entry.ref, target.entry.objectID.rawValue, target.entry.subject] {
-      XCTAssertFalse(terminalTrace.contains(forbidden))
+      XCTAssertFalse(traceOutput.contains(forbidden))
     }
     for forbidden in [target.entry.objectID.rawValue, target.entry.subject] {
       XCTAssertFalse(String(describing: events).contains(forbidden))
@@ -221,7 +215,6 @@ extension RuntimeLaunchBootstrapGitContextTests {
   func testInitialGenericStashPreflightFailurePublishesGenericEvidenceAndDoesNotStartGit()
     async throws
   {
-    let traceLines = InMemoryTraceLineSink()
     let runner = RecordingStashCommandRunner()
     let service = GitStashMutationService(
       commandRunner: runner,
@@ -232,8 +225,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       )
     )
     let setup = try await makeCapturedStashRuntime(
-      stashMutationService: service,
-      lineSink: traceLines.enqueue
+      stashMutationService: service
     )
     defer { try? FileManager.default.removeItem(at: setup.repo) }
     let context = setup.runtime.currentActionContext()
@@ -263,13 +255,6 @@ extension RuntimeLaunchBootstrapGitContextTests {
     }
     XCTAssertEqual(events.map(\.draft.status), [.failed])
     XCTAssertEqual(events.first?.draft.diagnosticCode, "git_stash_preflight_failed")
-    XCTAssertTrue(
-      traceLines.lines.contains {
-        $0.contains("\"name\":\"git.stash.mutation\"")
-          && $0.contains("\"diagnostic.code\":\"git_stash_preflight_failed\"")
-          && $0.contains("\"status\":\"failed\"")
-      }
-    )
     let commandCount = await runner.count
     XCTAssertEqual(commandCount, 0)
   }

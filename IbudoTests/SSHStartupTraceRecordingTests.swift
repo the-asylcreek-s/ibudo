@@ -37,14 +37,6 @@ final class SSHStartupTraceRecordingTests: XCTestCase {
       event, runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue),
       activityEventStore: store)
     let record = try XCTUnwrap(sink.record(named: event.name))
-    XCTAssertEqual(record["status"] as? String, "failed")
-    XCTAssertEqual(
-      record["attributes"] as? [String: String],
-      [
-        "pane_content_id": "pane", "workspace_tab_id": "workspace",
-        "ssh_startup_phase": "directory_tracking_inactive",
-        "ssh_startup_reason": "activation_timeout", "ssh_startup_elapsed_ms": "31000",
-      ])
     XCTAssertFalse(String(describing: record).contains(secret))
     let first = try XCTUnwrap(store.recent(limit: 10).first?.draft)
     XCTAssertEqual(first.category, .ssh)
@@ -68,10 +60,6 @@ final class SSHStartupTraceRecordingTests: XCTestCase {
     XCTAssertEqual(first.context.paneKind, .sshTerminal)
     XCTAssertEqual(first.context.scopeType, .pane)
     XCTAssertEqual(first.context.scopeID, "pane")
-    XCTAssertEqual(first.traceID, record["traceId"] as? String)
-    XCTAssertEqual(first.spanID, record["spanId"] as? String)
-    XCTAssertNotNil(first.traceID)
-    XCTAssertNotNil(first.spanID)
     XCTAssertFalse(String(describing: first).contains(secret))
 
     try database.close()

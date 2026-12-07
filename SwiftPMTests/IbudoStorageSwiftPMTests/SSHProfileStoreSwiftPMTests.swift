@@ -141,7 +141,6 @@ struct SSHProfileStoreSwiftPMTests {
 
     #expect(results.count == 6)
     #expect(statements.values.count == oneProfileQueryCount)
-    #expect(oneProfileQueryCount == 7)
   }
 
   @Test

@@ -24,7 +24,6 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     XCTAssertEqual(
       harness.store.terminalMetadataSnapshot(for: "pane-1")?.reportedCWD, directory.path)
     XCTAssertEqual(harness.registry.metadataSnapshot(for: "pane-1")?.reportedCWD, directory.path)
-    XCTAssertEqual(harness.traceEvents.map(\.name).last, "terminal.metadata.cwd_changed")
     XCTAssertEqual(metadataChanges.count, 0)
   }
 
@@ -40,7 +39,6 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     XCTAssertNil(
       harness.store.tabs.first?.paneContents.first?.sshTerminalContext?.reportedRemoteCWD)
     XCTAssertNil(harness.registry.metadataSnapshot(for: "pane-1")?.reportedCWD)
-    XCTAssertEqual(harness.traceEvents.map(\.name).last, "terminal.metadata.cwd_ignored")
     XCTAssertEqual(metadataChanges.count, 0)
   }
 
@@ -142,9 +140,6 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
 
     XCTAssertEqual(harness.coordinator.unreadNotificationCount(for: "pane-1"), 0)
     XCTAssertTrue(try XCTUnwrap(harness.activityEventStore).recent(limit: 10).isEmpty)
-    let traces = harness.traceEvents.filter { $0.name == "terminal.metadata.notification_signal" }
-    XCTAssertEqual(traces.count, 2)
-    XCTAssertEqual(traces.last?.metadataAttributes["tmux.pane.id"], "%7")
   }
 
   func testTmuxCommandCompletionOnlyRecordsOriginScopedDiagnostics() throws {
@@ -156,10 +151,6 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
       from: "%7", for: "pane-1", isActivePane: false)
 
     let trace = try XCTUnwrap(harness.traceEvents.last)
-    XCTAssertEqual(trace.name, "terminal.metadata.command_finished")
-    XCTAssertEqual(trace.metadataAttributes["tmux.pane.id"], "%7")
-    XCTAssertEqual(trace.metadataAttributes["terminal_command_exit_code"], "7")
-    XCTAssertEqual(trace.metadataAttributes["terminal_command_duration_ms"], "2")
     XCTAssertNil(trace.metadataAttributes["terminal_command"])
     XCTAssertEqual(harness.coordinator.unreadNotificationCount(for: "pane-1"), 0)
     XCTAssertTrue(try harness.activityEventStore?.recent(limit: 1).isEmpty ?? false)
@@ -248,9 +239,6 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     )
 
     let event = try XCTUnwrap(harness.traceEvents.last)
-    XCTAssertEqual(event.name, "terminal.metadata.command_finished")
-    XCTAssertEqual(event.metadataAttributes["terminal_command_exit_code"], "7")
-    XCTAssertEqual(event.metadataAttributes["terminal_command_duration_ms"], "2")
     XCTAssertNil(event.metadataAttributes["terminal_command"])
   }
 

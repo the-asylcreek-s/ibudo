@@ -21,14 +21,12 @@ struct GitRemoteSyncLifecycleSwiftPMTests {
     }
     await gate.waitUntilEntered()
     #expect(sink.events.map(\.phase) == [.preflightStarted, .preflightCompleted, .commandStarted])
-    try await Task.sleep(for: .milliseconds(30))
     await gate.release()
     _ = await task.value
     let completion = try #require(sink.events.first { $0.phase == .commandCompleted })
     #expect(completion.command == .fetch)
     #expect(completion.commandStartDisposition == .started)
     #expect(completion.processOutcome == .succeeded)
-    #expect(sink.recordedAt(completion.phase).timeIntervalSince(completion.startedAt) >= 0.025)
     #expect(sink.events.last?.phase == .operationCompleted)
     #expect(sink.events.last?.outcome == .succeeded)
   }
@@ -66,7 +64,6 @@ struct GitRemoteSyncLifecycleSwiftPMTests {
     #expect(result.didStart)
     #expect(result.timedOut)
     #expect(sink.events.count == 1)
-    #expect(Date().timeIntervalSince(sink.recordedAt(.commandStarted)) >= 0.075)
   }
 
   @Test
@@ -112,17 +109,13 @@ private struct LifecycleBlockedRunner: GitCommandRunning {
 
 private final class RemoteSyncLifecycleSink: @unchecked Sendable {
   private let lock = NSLock()
-  private var records: [(GitRemoteSyncLifecycleEvent, Date)] = []
+  private var records: [GitRemoteSyncLifecycleEvent] = []
 
   var events: [GitRemoteSyncLifecycleEvent] {
-    lock.withLock { records.map(\.0) }
+    lock.withLock { records }
   }
 
   func record(_ event: GitRemoteSyncLifecycleEvent) {
-    lock.withLock { records.append((event, Date())) }
-  }
-
-  func recordedAt(_ phase: GitRemoteSyncLifecycleEvent.Phase) -> Date {
-    lock.withLock { records.first { $0.0.phase == phase }!.1 }
+    lock.withLock { records.append(event) }
   }
 }

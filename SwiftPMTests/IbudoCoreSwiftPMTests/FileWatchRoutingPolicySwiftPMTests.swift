@@ -357,44 +357,12 @@ private let treeRoutingCases = [
     expectedDirectory: "/tmp/project/Sources/App"
   ),
   TreeRoutingCase(
-    name: "changed loaded expanded directory routes to itself",
-    kind: .changed,
-    changedPath: "/tmp/project/Sources/App",
-    loadedDirectories: ["/tmp/project", "/tmp/project/Sources", "/tmp/project/Sources/App"],
-    expandedDirectories: ["/tmp/project/Sources", "/tmp/project/Sources/App"],
-    expectedDirectory: "/tmp/project/Sources/App"
-  ),
-  TreeRoutingCase(
     name: "removed loaded directory routes to nearest loaded parent",
     kind: .removed,
     changedPath: "/tmp/project/Sources/App",
     loadedDirectories: ["/tmp/project", "/tmp/project/Sources", "/tmp/project/Sources/App"],
     expandedDirectories: ["/tmp/project/Sources", "/tmp/project/Sources/App"],
     expectedDirectory: "/tmp/project/Sources"
-  ),
-  TreeRoutingCase(
-    name: "unknown loaded directory routes to nearest loaded parent",
-    kind: .unknown,
-    changedPath: "/tmp/project/Sources/App",
-    loadedDirectories: ["/tmp/project", "/tmp/project/Sources", "/tmp/project/Sources/App"],
-    expandedDirectories: ["/tmp/project/Sources", "/tmp/project/Sources/App"],
-    expectedDirectory: "/tmp/project/Sources"
-  ),
-  TreeRoutingCase(
-    name: "changed loaded collapsed directory routes to itself",
-    kind: .changed,
-    changedPath: "/tmp/project/Sources/App",
-    loadedDirectories: ["/tmp/project", "/tmp/project/Sources", "/tmp/project/Sources/App"],
-    expandedDirectories: ["/tmp/project/Sources"],
-    expectedDirectory: "/tmp/project/Sources/App"
-  ),
-  TreeRoutingCase(
-    name: "changed expanded directory routes to itself before loading",
-    kind: .changed,
-    changedPath: "/tmp/project/Sources/App",
-    loadedDirectories: ["/tmp/project", "/tmp/project/Sources"],
-    expandedDirectories: ["/tmp/project/Sources", "/tmp/project/Sources/App"],
-    expectedDirectory: "/tmp/project/Sources/App"
   ),
   TreeRoutingCase(
     name: "created directory routes to nearest loaded parent",

@@ -132,14 +132,9 @@ extension RuntimeLaunchBootstrapGitContextTests {
     XCTAssertEqual(events.map(\.status), [.failed])
     XCTAssertEqual(events.first?.diagnosticCode, "git_captured_diff_command_failed")
 
-    let capturedReadTraceLines = traceLines.lines.filter {
-      $0.contains("\"name\":\"git.captured_read.")
-    }
     let evidence =
       String(describing: events)
-      + capturedReadTraceLines.joined(separator: "\n")
-    XCTAssertEqual(capturedReadTraceLines.count, 1)
-    XCTAssertTrue(capturedReadTraceLines[0].contains("\"name\":\"git.captured_read.failed\""))
+      + traceLines.lines.joined(separator: "\n")
     for forbidden in [
       setup.repo.path,
       target.entry.ref,
@@ -207,12 +202,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     XCTAssertEqual(
       events.map { $0.metadata["source_kind"] }, [.string("commit"), .string("commit")])
     XCTAssertNotEqual(events.first?.metadata["request_id"], events.last?.metadata["request_id"])
-    let traces = traceLines.lines.filter {
-      $0.contains("\"name\":\"git.captured_read.succeeded\"")
-    }
-    XCTAssertEqual(traces.count, 2)
-    XCTAssertTrue(traces.allSatisfy { $0.contains("\"source.kind\":\"commit\"") })
-    let evidence = String(describing: events) + traces.joined(separator: "\n")
+    let evidence = String(describing: events) + traceLines.lines.joined(separator: "\n")
     for forbidden in [
       setup.repo.path,
       objectID.rawValue,

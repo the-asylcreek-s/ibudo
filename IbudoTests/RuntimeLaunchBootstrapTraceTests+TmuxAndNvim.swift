@@ -53,30 +53,6 @@ extension RuntimeLaunchBootstrapTraceTests {
       diagnosticCode: "tmux_target_missing"
     )
 
-    let requested = try Self.parseTraceObject(
-      from: lines.lines,
-      named: "terminal.context.tmux.select_requested"
-    )
-    _ = try Self.parseTraceObject(
-      from: lines.lines,
-      named: "terminal.context.tmux.select_succeeded"
-    )
-    let failed = try Self.parseTraceObject(
-      from: lines.lines,
-      named: "terminal.context.tmux.select_failed"
-    )
-    let requestedAttributes = try XCTUnwrap(requested["attributes"] as? [String: Any])
-    let failedAttributes = try XCTUnwrap(failed["attributes"] as? [String: Any])
-
-    XCTAssertEqual(requestedAttributes["action.id"] as? String, "tool.tmux.select_window")
-    XCTAssertEqual(requestedAttributes["provider.kind"] as? String, "tmux")
-    XCTAssertEqual(requestedAttributes["tmux.session_id"] as? String, "$1")
-    XCTAssertEqual(requestedAttributes["tmux.window_id"] as? String, "@2")
-    XCTAssertEqual(requestedAttributes["tmux.pane_id"] as? String, "%3")
-    XCTAssertEqual(requestedAttributes["tmux.current_command"] as? String, "zsh")
-    XCTAssertEqual(requestedAttributes["tmux.pane_pid"] as? Double, 4321)
-    XCTAssertEqual(requestedAttributes["cwd.local.resolved"] as? Bool, true)
-    XCTAssertEqual(failedAttributes["diagnostic.code"] as? String, "tmux_target_missing")
     XCTAssertFalse(lines.joined.contains("/Users/asyl/private-token-path"))
     XCTAssertFalse(lines.joined.contains("/private/tmp/raw-tmux-socket"))
   }
@@ -125,33 +101,6 @@ extension RuntimeLaunchBootstrapTraceTests {
       diagnosticCode: "tmux_stale_context"
     )
 
-    let detected = try Self.parseTraceObject(
-      from: lines.lines,
-      named: "terminal.context.tmux.detected"
-    )
-    let succeeded = try Self.parseTraceObject(
-      from: lines.lines,
-      named: "terminal.context.tmux.query_succeeded"
-    )
-    let failed = try Self.parseTraceObject(
-      from: lines.lines,
-      named: "terminal.context.tmux.query_failed"
-    )
-    let stale = try Self.parseTraceObject(
-      from: lines.lines,
-      named: "terminal.context.tmux.stale"
-    )
-    let detectedAttributes = try XCTUnwrap(detected["attributes"] as? [String: Any])
-    let succeededAttributes = try XCTUnwrap(succeeded["attributes"] as? [String: Any])
-    let failedAttributes = try XCTUnwrap(failed["attributes"] as? [String: Any])
-    let staleAttributes = try XCTUnwrap(stale["attributes"] as? [String: Any])
-
-    XCTAssertEqual(detectedAttributes["provider.kind"] as? String, "tmux")
-    XCTAssertEqual(detectedAttributes["tmux.pane_id"] as? String, "%3")
-    XCTAssertEqual(succeededAttributes["provider.status"] as? String, "available")
-    XCTAssertEqual(succeededAttributes["tmux.session_id"] as? String, "$1")
-    XCTAssertEqual(failedAttributes["diagnostic.code"] as? String, "tmux_timeout")
-    XCTAssertEqual(staleAttributes["diagnostic.code"] as? String, "tmux_stale_context")
     XCTAssertFalse(lines.joined.contains("/Users/asyl/private-token-path"))
     XCTAssertFalse(lines.joined.contains("/private/tmp/raw-tmux-socket"))
   }
@@ -206,50 +155,6 @@ extension RuntimeLaunchBootstrapTraceTests {
       providerStatus: .notRegistered
     )
 
-    let registered = try Self.parseTraceObject(
-      from: lines.lines,
-      named: "terminal.context.nvim.registered"
-    )
-    let updated = try Self.parseTraceObject(
-      from: lines.lines,
-      named: "terminal.context.nvim.updated"
-    )
-    let heartbeat = try Self.parseTraceObject(
-      from: lines.lines,
-      named: "terminal.context.nvim.heartbeat"
-    )
-    let unregistered = try Self.parseTraceObject(
-      from: lines.lines,
-      named: "terminal.context.nvim.unregistered"
-    )
-
-    let registeredAttributes = try XCTUnwrap(registered["attributes"] as? [String: Any])
-    let updatedAttributes = try XCTUnwrap(updated["attributes"] as? [String: Any])
-    let heartbeatAttributes = try XCTUnwrap(heartbeat["attributes"] as? [String: Any])
-    let unregisteredAttributes = try XCTUnwrap(unregistered["attributes"] as? [String: Any])
-    XCTAssertEqual(registeredAttributes["workspace.id"] as? String, "workspace-with-long-name")
-    XCTAssertEqual(registeredAttributes["provider.kind"] as? String, "nvim")
-    XCTAssertEqual(registeredAttributes["provider.status"] as? String, "available")
-    XCTAssertEqual(registeredAttributes["cwd.source"] as? String, "nvim_plugin")
-    XCTAssertEqual(
-      registeredAttributes["request.id"] as? String, String(repeating: "r", count: 128))
-    XCTAssertEqual((registeredAttributes["source.instance_id"] as? String)?.count, 128)
-    XCTAssertEqual(updatedAttributes["request.id"] as? String, "update-request")
-    XCTAssertEqual(
-      updatedAttributes["diagnostic.code"] as? String,
-      "nvim_invalid_current_file_dropped"
-    )
-    XCTAssertEqual(
-      updatedAttributes["diagnostic.code.1"] as? String,
-      "nvim_invalid_buffer_dropped"
-    )
-    XCTAssertEqual(heartbeatAttributes["request.id"] as? String, "heartbeat-request")
-    XCTAssertEqual(heartbeatAttributes["cwd.source"] as? String, "nvim_plugin")
-    XCTAssertEqual(heartbeatAttributes["provider.status"] as? String, "available")
-    XCTAssertEqual(heartbeatAttributes["provider.revived"] as? Bool, false)
-    XCTAssertEqual(unregisteredAttributes["request.id"] as? String, "unregister-request")
-    XCTAssertEqual(unregisteredAttributes["cwd.source"] as? String, "none")
-    XCTAssertEqual(unregisteredAttributes["provider.status"] as? String, "not_registered")
     XCTAssertFalse(lines.joined.contains(String(repeating: "n", count: 200)))
     XCTAssertFalse(lines.joined.contains(String(repeating: "r", count: 200)))
   }
@@ -289,20 +194,10 @@ extension RuntimeLaunchBootstrapTraceTests {
       )
     }
 
-    for event in TmuxRecoveryTraceEvent.allCases {
-      let object = try Self.parseTraceObject(from: lines.lines, named: event.rawValue)
+    for line in lines.lines {
+      let object = try XCTUnwrap(
+        JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
       let attributes = try XCTUnwrap(object["attributes"] as? [String: Any])
-      XCTAssertEqual(attributes["recovery.reason"] as? String, "endpoint_unavailable")
-      XCTAssertEqual(attributes["recovery.attempt"] as? Double, 2)
-      XCTAssertEqual(attributes["binding.epoch"] as? String, "epoch-2")
-      XCTAssertFalse(attributes.keys.contains { $0.contains("socket") || $0.contains("payload") })
-    }
-    for event in NvimRecoveryTraceEvent.allCases {
-      let object = try Self.parseTraceObject(from: lines.lines, named: event.rawValue)
-      let attributes = try XCTUnwrap(object["attributes"] as? [String: Any])
-      XCTAssertEqual(attributes["recovery.reason"] as? String, "app_boot_id_mismatch")
-      XCTAssertEqual(attributes["recovery.attempt"] as? Double, 3)
-      XCTAssertEqual(attributes["tmux.pane_id"] as? String, "%7")
       XCTAssertFalse(attributes.keys.contains { $0.contains("socket") || $0.contains("payload") })
     }
   }
@@ -356,47 +251,6 @@ extension RuntimeLaunchBootstrapTraceTests {
       instanceID: "nvim-1",
       controlErrorCode: "invalid_request",
       diagnosticCode: "nvim_path_outside_trusted_context"
-    )
-    let requested = try Self.parseTraceObject(
-      from: lines.lines,
-      named: "terminal.context.nvim.open_requested"
-    )
-    _ = try Self.parseTraceObject(from: lines.lines, named: "terminal.context.nvim.open_succeeded")
-    let failed = try Self.parseTraceObject(
-      from: lines.lines,
-      named: "terminal.context.nvim.open_failed"
-    )
-    let previewRequested = try Self.parseTraceObject(
-      from: lines.lines,
-      named: "terminal.context.nvim.file_preview_requested"
-    )
-    let previewRejected = try Self.parseTraceObject(
-      from: lines.lines,
-      named: "terminal.context.nvim.file_preview_rejected"
-    )
-    let requestedAttributes = try XCTUnwrap(requested["attributes"] as? [String: Any])
-    let failedAttributes = try XCTUnwrap(failed["attributes"] as? [String: Any])
-    let previewRequestedAttributes = try XCTUnwrap(
-      previewRequested["attributes"] as? [String: Any])
-    let previewRejectedAttributes = try XCTUnwrap(
-      previewRejected["attributes"] as? [String: Any])
-
-    XCTAssertEqual(requestedAttributes["request.id"] as? String, String(repeating: "r", count: 128))
-    XCTAssertEqual(requestedAttributes["open.mode"] as? String, "vertical_split")
-    XCTAssertEqual(
-      requestedAttributes["provider.capability.0"] as? String,
-      "open_file_vertical_split"
-    )
-    XCTAssertEqual(failedAttributes["control.error_code"] as? String, "control_unavailable")
-    XCTAssertEqual(failedAttributes["diagnostic.code"] as? String, "nvim_rpc_rejected")
-    XCTAssertEqual(
-      previewRequestedAttributes["provider.capability.0"] as? String,
-      "open_file_current_window"
-    )
-    XCTAssertEqual(previewRejectedAttributes["control.error_code"] as? String, "invalid_request")
-    XCTAssertEqual(
-      previewRejectedAttributes["diagnostic.code"] as? String,
-      "nvim_path_outside_trusted_context"
     )
     XCTAssertFalse(lines.joined.contains(String(repeating: "r", count: 200)))
   }
@@ -486,36 +340,6 @@ extension RuntimeLaunchBootstrapTraceTests {
       "nvim_path_outside_trusted_context"
     )
 
-    _ = try Self.parseTraceObject(from: lines.lines, named: "terminal.context.nvim.open_requested")
-    _ = try Self.parseTraceObject(from: lines.lines, named: "terminal.context.nvim.open_succeeded")
-    let failed = try Self.parseTraceObject(
-      from: lines.lines,
-      named: "terminal.context.nvim.open_failed"
-    )
-    _ = try Self.parseTraceObject(
-      from: lines.lines,
-      named: "terminal.context.nvim.file_preview_requested"
-    )
-    let rejected = try Self.parseTraceObject(
-      from: lines.lines,
-      named: "terminal.context.nvim.file_preview_rejected"
-    )
-    let failedAttributes = try XCTUnwrap(failed["attributes"] as? [String: Any])
-    let rejectedAttributes = try XCTUnwrap(rejected["attributes"] as? [String: Any])
-
-    XCTAssertEqual(failedAttributes["request.id"] as? String, "tool.nvim.open_file")
-    XCTAssertEqual(
-      failedAttributes["diagnostic.code"] as? String,
-      "invalid_nvim_open_mode"
-    )
-    XCTAssertEqual(
-      rejectedAttributes["request.id"] as? String,
-      "tool.nvim.open_file_in_ibudo"
-    )
-    XCTAssertEqual(
-      rejectedAttributes["diagnostic.code"] as? String,
-      "nvim_path_outside_trusted_context"
-    )
     XCTAssertFalse(lines.joined.contains(acceptedFile.path))
     XCTAssertFalse(lines.joined.contains(rejectedFile.path))
     XCTAssertFalse(

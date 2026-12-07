@@ -10,8 +10,6 @@ import XCTest
 @MainActor
 final class FilePreviewRuntimeModelTests: XCTestCase {
   func testDiscardsStaleResultAndRecordsTrace() async throws {
-    let lines = InMemoryTraceLineSink()
-    let recorder = RuntimeTraceRecorder(lineSink: lines.enqueue)
     let firstLocation = try LocalFileLocation(path: "/workspace/first.txt")
     let secondLocation = try LocalFileLocation(path: "/workspace/second.txt")
     let model = FilePreviewRuntimeModel(
@@ -27,7 +25,7 @@ final class FilePreviewRuntimeModelTests: XCTestCase {
           content: .text(LocalFilePreviewTextContent(text: "old", totalByteCount: 3))
         )
       },
-      traceRecorder: recorder
+      traceRecorder: nil
     )
     let staleRequest = model.beginLoad()
     model.replaceContext(FilePreviewPaneContext(location: secondLocation))
@@ -42,10 +40,6 @@ final class FilePreviewRuntimeModelTests: XCTestCase {
 
     XCTAssertFalse(applied)
     XCTAssertEqual(model.state, .idle)
-    _ = try parseTraceObject(
-      from: lines.lines,
-      named: "file.preview.stale_result_discarded"
-    )
   }
 
   func testRefreshReloadsCapturedPathWithoutChangingLocation() async throws {
@@ -335,28 +329,6 @@ final class FilePreviewRuntimeModelTests: XCTestCase {
     }
     XCTAssertEqual(pathFailure.diagnostic.diagnosticCode, "file_preview_copy_failed")
     XCTAssertEqual(selectionFailure.diagnostic.diagnosticCode, "file_preview_copy_failed")
-  }
-
-  private func parseTraceObject(
-    from lines: [String],
-    named name: String
-  ) throws -> [String: Any] {
-    guard let line = lines.first(where: { $0.contains("\"name\":\"\(name)\"") }) else {
-      throw RuntimeTraceParseError.missingTraceLine(name: name)
-    }
-    return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
-  }
-
-  private enum RuntimeTraceParseError: Error {
-    case missingTraceLine(name: String)
-  }
-
-  private final class InMemoryTraceLineSink: @unchecked Sendable {
-    private(set) var lines: [String] = []
-
-    func enqueue(_ line: String) {
-      lines.append(line)
-    }
   }
 
   private actor LoadRecorder {

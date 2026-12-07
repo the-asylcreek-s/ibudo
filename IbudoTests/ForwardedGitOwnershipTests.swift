@@ -787,10 +787,8 @@ final class ForwardedPaletteActionsTests: ForwardedGitWorkspaceTestCase {
   }
 
   func testForwardedGitHubPaletteAndTypedCloseUseThePinnedOwner() async throws {
-    let lines = OSAllocatedUnfairLock(initialState: [String]())
     let fixture = try await makeLocalGitFixture(
-      githubMethods: ServerGitHubService.listMethods.union(ServerGitHubService.journalMethods),
-      runtimeTrace: RuntimeTraceRecorder(lineSink: { line in lines.withLock { $0.append(line) } }))
+      githubMethods: ServerGitHubService.listMethods.union(ServerGitHubService.journalMethods))
     let graph = try fixture.activateRemote()
     assertSuccess(graph.dispatch(ActionRequest(id: "workspace_tab.toggle_git_sidebar")))
     let store = try XCTUnwrap(graph.git?.store)
@@ -807,12 +805,6 @@ final class ForwardedPaletteActionsTests: ForwardedGitWorkspaceTestCase {
     palette.updateQuery("Owner pull request")
     XCTAssertEqual(palette.selectedRow?.actionID, "github.open_pull_request")
     await palette.waitForPendingSearchForTesting()
-    XCTAssertTrue(lines.withLock { values in
-      values.contains {
-        $0.contains("\"search.phase\":\"github\"")
-          && $0.contains("\"search.result\":\"published\"")
-      }
-    })
     let row = try XCTUnwrap(palette.selectedRow)
     XCTAssertEqual(row.actionID, "github.open_pull_request")
     palette.runSelected()

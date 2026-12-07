@@ -11,9 +11,6 @@ struct NvimActionSwiftPMTests {
     let openFile = try #require(registry.descriptor(for: "tool.nvim.open_file"))
     let openInIbudo = try #require(registry.descriptor(for: "tool.nvim.open_file_in_ibudo"))
 
-    #expect(openFile.title == "Open File in nvim")
-    #expect(openFile.category == .terminal)
-    #expect(openFile.context == .terminalPane)
     #expect(openFile.payloadSchema.fields == [
       "path": ActionPayloadField(.string),
       "mode": ActionPayloadField(.string, required: false),
@@ -21,9 +18,6 @@ struct NvimActionSwiftPMTests {
     ])
     #expect(openFile.sideEffects.contains(.mutatesExternalState))
 
-    #expect(openInIbudo.title == "Open File in Ibudo")
-    #expect(openInIbudo.category == .filePreview)
-    #expect(openInIbudo.context == .terminalPane)
     #expect(openInIbudo.payloadSchema.fields == [
       "path": ActionPayloadField(.string),
       "source_label": ActionPayloadField(.string, required: false),

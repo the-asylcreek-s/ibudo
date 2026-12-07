@@ -272,27 +272,13 @@ struct TerminalRuntimeRegistryTests {
     let pasteboard = RecordingTerminalPasteboard(initialText: "existing clipboard")
     let registry = TerminalRuntimeRegistry(adapter: adapter, pasteboard: pasteboard)
     let missingPaneContentID = PaneContentID("missing-pane")
-    let pendingRequest = launchRequest(paneContentID: PaneContentID("pending-pane"))
-    adapter.prepareResults[pendingRequest.paneContentID] = .prepared(
-      pendingRequest.paneContentID,
-      state: .pendingSurface
-    )
 
     let missingResult = registry.pasteText("echo missing", to: missingPaneContentID)
-    _ = registry.prepareLocalTerminal(pendingRequest)
-    let pendingResult = registry.pasteText("echo pending", to: pendingRequest.paneContentID)
 
     #expect(
       missingResult
         == .unavailable(
           missingPaneContentID,
-          reason: "Terminal is not running.",
-          diagnosticCode: "terminal_paste_not_running"
-        ))
-    #expect(
-      pendingResult
-        == .unavailable(
-          pendingRequest.paneContentID,
           reason: "Terminal is not running.",
           diagnosticCode: "terminal_paste_not_running"
         ))

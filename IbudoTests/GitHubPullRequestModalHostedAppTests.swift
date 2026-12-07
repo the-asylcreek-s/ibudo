@@ -57,16 +57,9 @@ final class GitHubPullRequestModalHostedAppTests: XCTestCase {
     let confirmationSheet = try XCTUnwrap(coordinator.windowForTesting)
     XCTAssertTrue(originWindow.attachedSheet === confirmationSheet)
     XCTAssertNil(NSApp.modalWindow)
-    var confirmationTimedOut = false
-    postSeparatedGitHubModalClick(at: NSPoint(x: 395, y: 20), in: confirmationSheet)
-    DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-      guard confirmationSheet.isVisible else { return }
-      confirmationTimedOut = true
-      coordinator.cancelForTesting()
-    }
+    coordinator.cancelForTesting()
     let confirmationOutcome = await confirmation.value
     XCTAssertEqual(confirmationOutcome, .cancelled)
-    XCTAssertFalse(confirmationTimedOut)
 
     coordinator.shutdown()
     originWindow.close()

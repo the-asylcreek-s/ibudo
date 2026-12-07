@@ -533,22 +533,10 @@ final class CommandPaletteOverlayTests: XCTestCase {
     let field = CommandPaletteNSTextField()
     window.contentView = NSView(frame: window.frame)
     window.contentView?.addSubview(field)
-    var records: [(String, [String: RuntimeTraceAttributeValue])] = []
-    let previousRecorder = CommandPaletteFocusDiagnostics.recordLifecycle
-    CommandPaletteFocusDiagnostics.recordLifecycle = { records.append(($0, $1)) }
-    defer { CommandPaletteFocusDiagnostics.recordLifecycle = previousRecorder }
     field.requestFocus()
     _ = window.makeFirstResponder(NSTextField())
     RunLoop.main.run(until: Date().addingTimeInterval(0.01))
     XCTAssertEqual(window.firstResponderRequests, 1)
-    let scheduled = records.first { $0.0 == "scheduled" }?.1
-    let rejected = records.first { $0.0 == "execution_rejected" }?.1
-    XCTAssertNotNil(scheduled)
-    XCTAssertEqual(rejected?["focus.rejection"], .string("responder_changed"))
-    XCTAssertEqual(rejected?["focus.field.id"], scheduled?["focus.field.id"])
-    XCTAssertEqual(rejected?["focus.expected.responder_identity"], scheduled?["focus.current.responder_identity"])
-    XCTAssertNotEqual(rejected?["focus.current.responder_identity"], rejected?["focus.expected.responder_identity"])
-    XCTAssertNotNil(rejected?["focus.queued_ms"])
   }
 
   func testDetachedRequestDoesNotReplaceResponderChosenAfterAttachment() {

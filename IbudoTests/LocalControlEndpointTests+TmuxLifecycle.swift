@@ -155,10 +155,6 @@ extension LocalControlEndpointTests {
 
     XCTAssertTrue(accepted.ok)
     let joined = fixture.traceLines.lines.joined(separator: "\n")
-    XCTAssertTrue(joined.contains(#""name":"terminal.context.tmux.recovery_started""#))
-    XCTAssertTrue(joined.contains(#""name":"terminal.context.tmux.recovery_suspended""#))
-    XCTAssertTrue(joined.contains(#""name":"terminal.context.tmux.rebound""#))
-    XCTAssertTrue(joined.contains(#""binding.epoch":"\#(epoch)""#))
     XCTAssertFalse(joined.contains("/private/tmp/tmux-501/default"))
 
     var staleAddress = fixture.validPaneAddress()
@@ -175,12 +171,6 @@ extension LocalControlEndpointTests {
     )
 
     XCTAssertFalse(stale.ok)
-    XCTAssertFalse(
-      fixture.traceLines.lines.contains {
-        $0.contains(#""name":"terminal.context.tmux.rebound""#)
-          && $0.contains(#""request.id":"tmux-recovery-old-boot""#)
-      }
-    )
     let failed = try fixture.response(
       from: endpoint,
       request: Self.tmuxRequest(
@@ -192,18 +182,6 @@ extension LocalControlEndpointTests {
       )
     )
     XCTAssertFalse(failed.ok)
-    XCTAssertTrue(
-      fixture.traceLines.lines.contains {
-        $0.contains(#""name":"terminal.context.tmux.recovery_failed""#)
-          && $0.contains(#""request.id":"tmux-recovery-failed""#)
-      }
-    )
-    XCTAssertFalse(
-      fixture.traceLines.lines.contains {
-        $0.contains(#""name":"terminal.context.tmux.rebound""#)
-          && $0.contains(#""request.id":"tmux-recovery-failed""#)
-      }
-    )
   }
 
   func testTmuxLifecycleAcceptsRepeatedSameInstanceRegisterAndUpdate() throws {
@@ -291,13 +269,6 @@ extension LocalControlEndpointTests {
     XCTAssertTrue(register.ok)
     XCTAssertFalse(wrongRegister.ok)
     XCTAssertEqual(wrongRegister.error?.diagnosticCode, "tmux_instance_mismatch")
-    XCTAssertTrue(
-      fixture.traceLines.lines.contains {
-        $0.contains(#""name":"terminal.context.tmux.registered""#)
-          && $0.contains(#""request.id":"tmux-register-wrong-instance""#)
-          && $0.contains(#""diagnostic.code":"tmux_instance_mismatch""#)
-      }
-    )
     let identity = try XCTUnwrap(fixture.tmuxIdentityHint(for: paneID))
     XCTAssertEqual(identity.socketPath, "/private/tmp/tmux-501/default")
     XCTAssertEqual(identity.tmuxPaneID, "%3")
@@ -359,13 +330,6 @@ extension LocalControlEndpointTests {
     )
     XCTAssertFalse(staleHeartbeat.ok)
     XCTAssertEqual(staleHeartbeat.error?.diagnosticCode, "tmux_instance_mismatch")
-    XCTAssertTrue(
-      fixture.traceLines.lines.contains {
-        $0.contains(#""name":"terminal.context.tmux.heartbeat""#)
-          && $0.contains(#""request.id":"tmux-stale-heartbeat-after-changed-instance-update""#)
-          && $0.contains(#""diagnostic.code":"tmux_instance_mismatch""#)
-      }
-    )
 
     let staleUnregister = try fixture.response(
       from: endpoint,
@@ -378,13 +342,6 @@ extension LocalControlEndpointTests {
     )
     XCTAssertFalse(staleUnregister.ok)
     XCTAssertEqual(staleUnregister.error?.diagnosticCode, "tmux_instance_mismatch")
-    XCTAssertTrue(
-      fixture.traceLines.lines.contains {
-        $0.contains(#""name":"terminal.context.tmux.unregistered""#)
-          && $0.contains(#""request.id":"tmux-stale-unregister-after-changed-instance-update""#)
-          && $0.contains(#""diagnostic.code":"tmux_instance_mismatch""#)
-      }
-    )
     XCTAssertNotNil(fixture.tmuxIdentityHint(for: paneID))
 
     let freshHeartbeat = try fixture.response(
@@ -533,13 +490,6 @@ extension LocalControlEndpointTests {
 
     XCTAssertFalse(malformed.ok)
     XCTAssertEqual(malformed.error?.diagnosticCode, "tmux_identity_malformed")
-    XCTAssertTrue(
-      fixture.traceLines.lines.contains {
-        $0.contains(#""name":"terminal.context.tmux.registered""#)
-          && $0.contains(#""request.id":"tmux-malformed-extra-field""#)
-          && $0.contains(#""diagnostic.code":"tmux_identity_malformed""#)
-      }
-    )
     XCTAssertNil(fixture.tmuxIdentityHint(for: paneID))
 
     let malformedSession = try fixture.response(

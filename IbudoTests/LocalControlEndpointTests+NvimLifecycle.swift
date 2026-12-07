@@ -765,16 +765,9 @@ extension LocalControlEndpointTests {
     var provider = fixture.nvimProvider(for: "pane-one-a-1")
     XCTAssertNil(provider.currentFilePath)
     XCTAssertEqual(provider.bufferFilePaths, ["/workspace/project/valid.swift"])
-    let registeredTrace = try XCTUnwrap(
-      fixture.traceLines.lines.first {
-        $0.contains("\"name\":\"terminal.context.nvim.registered\"")
-      }
-    )
-    XCTAssertTrue(
-      registeredTrace.contains("\"diagnostic.code\":\"nvim_invalid_current_file_dropped\""))
-    XCTAssertTrue(registeredTrace.contains("\"diagnostic.code.1\":\"nvim_invalid_buffer_dropped\""))
-    XCTAssertFalse(registeredTrace.contains("relative-file.swift"))
-    XCTAssertFalse(registeredTrace.contains("secret-buffer.swift"))
+    let registeredTraces = fixture.traceLines.lines.joined(separator: "\n")
+    XCTAssertFalse(registeredTraces.contains("relative-file.swift"))
+    XCTAssertFalse(registeredTraces.contains("secret-buffer.swift"))
 
     let update = try await fixture.responseAsync(
       from: endpoint,
@@ -794,16 +787,9 @@ extension LocalControlEndpointTests {
     provider = fixture.nvimProvider(for: "pane-one-a-1")
     XCTAssertNil(provider.currentFilePath)
     XCTAssertEqual(provider.bufferFilePaths, ["/workspace/project/updated.swift"])
-    let updatedTrace = try XCTUnwrap(
-      fixture.traceLines.lines.first {
-        $0.contains("\"name\":\"terminal.context.nvim.updated\"")
-      }
-    )
-    XCTAssertTrue(
-      updatedTrace.contains("\"diagnostic.code\":\"nvim_invalid_current_file_dropped\""))
-    XCTAssertTrue(updatedTrace.contains("\"diagnostic.code.1\":\"nvim_invalid_buffer_dropped\""))
-    XCTAssertFalse(updatedTrace.contains("still-relative.swift"))
-    XCTAssertFalse(updatedTrace.contains("secret-update.swift"))
+    let updatedTraces = fixture.traceLines.lines.joined(separator: "\n")
+    XCTAssertFalse(updatedTraces.contains("still-relative.swift"))
+    XCTAssertFalse(updatedTraces.contains("secret-update.swift"))
   }
 
   func testNvimRegistrationRequiresCurrentContextGenerationButUnregisterDoesNot() async throws {

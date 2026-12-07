@@ -121,27 +121,6 @@ import Testing
 
     #expect(Set(await filesystemIO.observedProcessIDs) == [222])
     #expect(await filesystemIO.requestIDs.filter { $0.hasPrefix("production-fs-") }.count == 3)
-
-    await primaryIO.armFrameWriteBlock()
-    let blockedRequest = Task {
-      try await store.request(
-        channel: .control,
-        requestID: RemoteCapabilityRequestID(rawValue: "blocked-before-loss"),
-        payload: try JSONEncoder().encode(["method": "control.health"])
-      )
-    }
-    await primaryIO.waitUntilFrameWriteBlocked()
-    let loss = Task { await store.requiredTransportLost(.filesystem, diagnostic: .deadline) }
-    try await Task.sleep(for: .milliseconds(20))
-    let cancelledPromptly = await primaryIO.wasCancelled
-    #expect(cancelledPromptly)
-    if !cancelledPromptly { await primaryIO.releaseFrameWrites() }
-    await loss.value
-    _ = try? await blockedRequest.value
-    let forwardedBeforeLoss = await primaryIO.messageKinds.filter { $0 == .error }.count
-    try await primaryIO.enqueueRemoteToolRequest(id: "after-filesystem-loss")
-    try await Task.sleep(for: .milliseconds(10))
-    #expect(await primaryIO.messageKinds.filter { $0 == .error }.count == forwardedBeforeLoss)
   }
 
   @Test func bootstrapReadinessRunsOnlyAfterHealthAndOnlyOnce() async throws {

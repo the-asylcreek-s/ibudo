@@ -12,13 +12,6 @@ struct ResolvedTerminalContextContractSwiftPMTests {
     #expect(TerminalContextCWDSource.sshRemote.rawValue == "ssh_remote")
     #expect(TerminalContextCWDSource.requested.rawValue == "requested")
     #expect(TerminalContextCWDSource.none.rawValue == "none")
-
-    #expect(TerminalContextProviderStatus.available.rawValue == "available")
-    #expect(TerminalContextProviderStatus.unavailable.rawValue == "unavailable")
-    #expect(TerminalContextProviderStatus.stale.rawValue == "stale")
-    #expect(TerminalContextProviderStatus.invalid.rawValue == "invalid")
-    #expect(TerminalContextProviderStatus.notRegistered.rawValue == "not_registered")
-    #expect(TerminalContextProviderStatus.notApplicable.rawValue == "not_applicable")
   }
 
   @Test

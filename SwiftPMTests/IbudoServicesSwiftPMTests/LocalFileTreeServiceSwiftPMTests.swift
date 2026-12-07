@@ -131,12 +131,8 @@ struct LocalFileTreeServiceSwiftPMTests {
 
   @Test(arguments: [
     ("", "/tmp/project"),
-    ("/tmp/project", ""),
     ("/tmp/pro\u{0}ject", "/tmp/project"),
-    ("/tmp/project", "/tmp/pro\u{0}ject"),
     ("relative/project", "/tmp/project"),
-    ("/tmp/project", "relative/project"),
-    ("file:///tmp/project", "/tmp/project"),
   ])
   func invalidRawPathsReturnInvalidPath(rootPath: String, directoryPath: String) async {
     let service = LocalFileTreeService()

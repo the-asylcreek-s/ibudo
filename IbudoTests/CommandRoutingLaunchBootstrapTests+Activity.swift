@@ -168,7 +168,6 @@ extension CommandRoutingLaunchBootstrapTests {
       registry: registry,
       leaderTimeoutScheduler: scheduler
     )
-    let lines = InMemoryTraceLineSink()
     let activityStore = ActivityEventStore(database: database)
     let context = ShortcutRouteContext(
       activeContexts: [.workspace],
@@ -181,7 +180,6 @@ extension CommandRoutingLaunchBootstrapTests {
         keyEvent: ShortcutKeyEvent(shortcut: Shortcut(shortcut), isTextInput: shortcut.count == 1),
         runtime: runtime,
         routeContext: context,
-        runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
         recorder: InMemoryLifecycleRecorder(),
         appendActivity: { result, request, context, traceContext in
           ActivityLaunchRecorder.record(
@@ -201,16 +199,10 @@ extension CommandRoutingLaunchBootstrapTests {
     scheduler.fireTimeout(at: 1)
     press("return", "\r", [], 36, at: 102)
 
-    let dispatchRecord = try Self.parseTraceObject(from: lines.lines, named: "action.dispatch")
-    let attributes = try XCTUnwrap(dispatchRecord["attributes"] as? [String: Any])
     let event = try XCTUnwrap(
       try activityStore.recent(limit: 10)
         .first(where: { $0.draft.eventType == "command.dispatch.unavailable" })
     )
-
-    XCTAssertEqual(attributes["action.source"] as? String, "shortcut")
-    XCTAssertEqual(attributes["action.id"] as? String, "command_palette.open")
-    XCTAssertEqual(event.draft.traceID, dispatchRecord["traceId"] as? String)
-    XCTAssertEqual(event.draft.spanID, dispatchRecord["spanId"] as? String)
+    XCTAssertEqual(event.draft.actionID, "command_palette.open")
   }
 }

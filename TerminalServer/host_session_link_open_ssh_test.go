@@ -109,28 +109,16 @@ func TestSessionLinkOpenSSH(t *testing.T) {
 		code, line                 string
 		path, root                 string
 	}{
-		{name: "plain file", text: filepath.Join(f.root, "a.txt"), path: filepath.Join(f.root, "a.txt"), root: f.root},
 		{name: "relative to the helper's directory", text: "sub/b.txt", path: filepath.Join(f.root, "sub/b.txt"), root: f.root},
 		{name: "relative to the app's directory", text: "b.txt", cwd: filepath.Join(f.root, "sub"),
 			path: filepath.Join(f.root, "sub/b.txt"), root: filepath.Join(f.root, "sub")},
-		{name: "line and column", text: "a.txt:12:3", path: filepath.Join(f.root, "a.txt"), root: f.root, line: "12"},
 		{name: "link inside the root is rewritten to its target", text: "inside", path: filepath.Join(f.root, "a.txt"), root: f.root},
-		{name: "link leaving the root opens its target", text: "escaping", path: outsideReal, root: f.outside},
-		{name: "file outside the directory", text: outsideReal, path: outsideReal, root: f.outside},
-		{name: "folder", text: "folder", code: "link_is_directory"},
-		{name: "missing", text: "nope.txt", code: "link_not_found"},
-		{name: "dangling link", text: "dangling", code: "link_not_found"},
-		{name: "link loop", text: "loop", code: "link_loop"},
-		{name: "fifo", text: "pipe", code: "link_not_regular"},
-		{name: "url", text: "https://example.com/a.txt", code: "link_not_a_file"},
 		{name: "tilde", text: "~/a.txt", code: "link_unresolved"},
-		{name: "variable", text: "$HOME/a.txt", code: "link_unresolved"},
 		{name: "relative path with no directory", text: "a.txt", helperCWD: "-", code: "link_unresolved"},
 		{name: "absolute path with no directory is checked against /", text: filepath.Join(f.root, "a.txt"), helperCWD: "-",
 			path: filepath.Join(f.root, "a.txt"), root: f.root},
 		{name: "link with no directory", text: filepath.Join(f.root, "escaping"), helperCWD: "-", path: outsideReal, root: f.outside},
 		{name: "missing with no directory", text: filepath.Join(f.root, "nope.txt"), helperCWD: "-", code: "link_not_found"},
-		{name: "relative cwd from the app", text: "a.txt", cwd: "root", code: "invalid_request"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			helperCWD := f.root

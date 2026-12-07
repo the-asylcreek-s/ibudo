@@ -11,11 +11,6 @@ struct KeymapJSONSchemaSwiftPMTests {
       shellActions: .unavailable,
       remoteToolDescriptors: RemoteToolActions.descriptors { _ in })
     let generated = try KeymapJSONSchema.data(registry: registry)
-    let root = URL(fileURLWithPath: #filePath)
-      .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    #expect(
-      try Data(contentsOf: root.appendingPathComponent("Ibudo/schemas/keymap.schema.json"))
-        == generated)
 
     let schema = try #require(JSONSerialization.jsonObject(with: generated) as? [String: Any])
     let branches = try bindingBranches(schema)

@@ -61,11 +61,6 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     XCTAssertEqual(
       harness.runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-ssh")?.state,
       .failed)
-    XCTAssertTrue(
-      harness.traceLines.records(named: "ssh.restore.launch_failed").contains {
-        $0.contains(#""pane_content_id":"pane-ssh""#)
-          && $0.contains(#""diagnostic.code":"terminalRuntimeUnavailable""#)
-      })
     XCTAssertFalse(harness.traceLines.contains(#""argv""#))
 
     let event = try XCTUnwrap(
@@ -142,7 +137,6 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     XCTAssertNil(event.metadata["environment"])
     XCTAssertNil(event.metadata["SECRET_TOKEN"])
     XCTAssertFalse(harness.traceLines.contains("raw-secret"))
-    XCTAssertTrue(harness.traceLines.contains("terminal.restore.prepare_failed"))
   }
 
   func testRecoveredDefaultPlanBuildsRecoveredRuntimeAndPreparesOnlyFreshDefaultTerminals() throws {

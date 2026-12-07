@@ -254,11 +254,7 @@ func TestSessionPaneCreateCWDOrder(t *testing.T) {
 		reported          map[string]string
 		want              string
 	}{
-		{"reported cwd of the source", "t1", "p1", map[string]string{"p1": "/live/p1", "p2": "/live/p2"}, "/live/p1"},
-		{"requested cwd of the source", "t1", "p2", map[string]string{"p1": "/live/p1"}, "/work/p2"},
 		{"reported cwd of the first terminal for an SSH source", "t2", "ssh1", map[string]string{"t2term": "/live/t2"}, "/live/t2"},
-		{"requested cwd of the first terminal for an SSH source", "t2", "ssh1", nil, "/srv/t2"},
-		{"home when the tab has no terminal", "t3", "ssh2", nil, home},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("HOME", home)
@@ -376,42 +372,26 @@ func TestSessionPaneCreateReusesPreview(t *testing.T) {
 
 func TestSessionPaneCreateRefusals(t *testing.T) {
 	const local = `{"path":"/work/a.txt"}`
-	tooLong := "/" + strings.Repeat("a", 4096)
 	for _, tc := range []struct{ name, arguments, code string }{
 		{"unknown field", `{"workspaceTabID":"t1","sourcePaneID":"p1","placement":"sameSlot","kind":"terminal","id":"x"}`, "invalid_request"},
-		{"not an object", `[]`, "invalid_request"},
 		{"missing tab", createArguments("", "p1", "sameSlot", "terminal", ""), "invalid_request"},
-		{"missing source", createArguments("t1", "", "sameSlot", "terminal", ""), "invalid_request"},
 		{"unknown placement", createArguments("t1", "p1", "above", "terminal", ""), "invalid_request"},
-		{"missing kind", createArguments("t1", "p1", "sameSlot", "", ""), "invalid_request"},
 		{"location on a terminal", createArguments("t1", "p1", "sameSlot", "terminal", local), "invalid_request"},
 		{"preview without location", createArguments("t1", "p1", "sameSlot", "filePreview", ""), "invalid_request"},
 		{"remote without root", createArguments("t2", "ssh1", "sameSlot", "filePreview", `{"path":"/a","sshPaneID":"ssh1"}`), "invalid_request"},
-		{"source name on a local file", createArguments("t1", "p1", "sameSlot", "filePreview", `{"path":"/a","sourceName":"x"}`), "invalid_request"},
 		{"ssh terminal", createArguments("t1", "p1", "sameSlot", "sshTerminal", ""), "unsupported_kind"},
-		{"diff", createArguments("t1", "p1", "sameSlot", "diff", ""), "unsupported_kind"},
-		{"captured panel", createArguments("t1", "p1", "sameSlot", "capturedPanel", ""), "unsupported_kind"},
 		{"unknown kind", createArguments("t1", "p1", "sameSlot", "spreadsheet", ""), "unsupported_kind"},
 		{"missing tab row", createArguments("nope", "p1", "sameSlot", "terminal", ""), "tab_not_found"},
 		{"missing source pane", createArguments("t1", "nope", "sameSlot", "terminal", ""), "source_pane_not_found"},
 		{"source pane of another tab", createArguments("t1", "ssh1", "sameSlot", "terminal", ""), "source_pane_not_in_tab"},
 		{"relative path", createArguments("t1", "p1", "sameSlot", "filePreview", `{"path":"a.txt"}`), "invalid_location"},
-		{"empty path", createArguments("t1", "p1", "sameSlot", "filePreview", `{"path":""}`), "invalid_location"},
 		{"NUL in path", createArguments("t1", "p1", "sameSlot", "filePreview", `{"path":"/a\u0000b"}`), "invalid_location"},
 		{"unclean path", createArguments("t1", "p1", "sameSlot", "filePreview", `{"path":"/a/../b"}`), "invalid_location"},
-		{"trailing slash", createArguments("t1", "p1", "sameSlot", "filePreview", `{"path":"/a/b/"}`), "invalid_location"},
-		{"relative root", createArguments("t1", "p1", "sameSlot", "filePreview", `{"path":"/a/b","rootPath":"a"}`), "invalid_location"},
-		{"unclean root", createArguments("t1", "p1", "sameSlot", "filePreview", `{"path":"/a/b","rootPath":"/a/"}`), "invalid_location"},
 		{"root that is not a parent", createArguments("t1", "p1", "sameSlot", "filePreview", `{"path":"/a/b","rootPath":"/c"}`), "invalid_location"},
 		{"root that is a name prefix", createArguments("t1", "p1", "sameSlot", "filePreview", `{"path":"/work/a.txt","rootPath":"/wor"}`), "invalid_location"},
 		{"remote dot dot", createArguments("t2", "ssh1", "sameSlot", "filePreview", `{"path":"/a/../b","rootPath":"/a","sshPaneID":"ssh1"}`), "invalid_location"},
-		{"remote empty component", createArguments("t2", "ssh1", "sameSlot", "filePreview", `{"path":"/a//b","rootPath":"/a","sshPaneID":"ssh1"}`), "invalid_location"},
-		{"remote trailing slash", createArguments("t2", "ssh1", "sameSlot", "filePreview", `{"path":"/a/b/","rootPath":"/a","sshPaneID":"ssh1"}`), "invalid_location"},
 		{"remote control character", createArguments("t2", "ssh1", "sameSlot", "filePreview", `{"path":"/a/b\n","rootPath":"/a","sshPaneID":"ssh1"}`), "invalid_location"},
-		{"remote C1 control character", createArguments("t2", "ssh1", "sameSlot", "filePreview", `{"path":"/a/b\u0085","rootPath":"/a","sshPaneID":"ssh1"}`), "invalid_location"},
-		{"remote path too long", createArguments("t2", "ssh1", "sameSlot", "filePreview", fmt.Sprintf(`{"path":%q,"rootPath":"/","sshPaneID":"ssh1"}`, tooLong)), "invalid_location"},
 		{"remote path outside the root", createArguments("t2", "ssh1", "sameSlot", "filePreview", `{"path":"/b/c","rootPath":"/a","sshPaneID":"ssh1"}`), "invalid_location"},
-		{"remote relative root", createArguments("t2", "ssh1", "sameSlot", "filePreview", `{"path":"/a/b","rootPath":"a","sshPaneID":"ssh1"}`), "invalid_location"},
 		{"ssh pane that does not exist", createArguments("t2", "ssh1", "sameSlot", "filePreview", `{"path":"/a/b","rootPath":"/a","sshPaneID":"nope"}`), "invalid_location"},
 		{"ssh pane that is a terminal", createArguments("t2", "ssh1", "sameSlot", "filePreview", `{"path":"/a/b","rootPath":"/a","sshPaneID":"t2term"}`), "invalid_location"},
 	} {

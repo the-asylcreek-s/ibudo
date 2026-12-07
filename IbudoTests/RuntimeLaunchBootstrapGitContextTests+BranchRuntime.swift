@@ -773,16 +773,9 @@ extension RuntimeLaunchBootstrapGitContextTests {
     XCTAssertEqual(activity.draft.status, .succeeded)
     XCTAssertEqual(activity.draft.metadata["display_name"], .string("private-topic"))
     XCTAssertNil(activity.draft.diagnosticCode)
-    let operationTrace = try XCTUnwrap(
-      traceLines.lines.last { $0.contains("\"name\":\"git.branch.operation\"") }
-    )
-    XCTAssertTrue(operationTrace.contains("\"action.id\":\"git.create_branch\""))
-    XCTAssertTrue(operationTrace.contains("\"operation.id\":"))
-    XCTAssertTrue(operationTrace.contains("\"result\":\"succeeded\""))
-    XCTAssertTrue(operationTrace.contains("\"diagnostic.code\":\"git_refresh_not_accepted\""))
-    XCTAssertTrue(operationTrace.contains("\"refresh.slices\":\"branch,history,working_tree\""))
-    XCTAssertFalse(operationTrace.contains(repoRoot))
-    XCTAssertFalse(operationTrace.contains("private-topic"))
+    let traceOutput = traceLines.lines.joined(separator: "\n")
+    XCTAssertFalse(traceOutput.contains(repoRoot))
+    XCTAssertFalse(traceOutput.contains("private-topic"))
   }
 
   func testBranchAvailabilityDistinguishesCurrentOtherWorktreePendingAndDetached() async throws {

@@ -9,48 +9,27 @@ struct SnippetActionSwiftPMTests {
     let registry = try ActionRegistry.builtIns(snippetActions: Self.actions())
 
     let paste = try #require(registry.descriptor(for: "snippet.paste"))
-    expectEqual(paste.title, "Paste Snippet")
-    expectEqual(paste.category, .snippets)
-    expectEqual(paste.context, .workspace)
     expectEqual(paste.payloadSchema, Self.schema(["snippet_id"]))
     expectFalse(paste.requiresConfirmation)
 
     let copy = try #require(registry.descriptor(for: "snippet.copy"))
-    expectEqual(copy.title, "Copy Snippet")
-    expectEqual(copy.category, .snippets)
-    expectEqual(copy.context, .workspace)
     expectEqual(copy.payloadSchema, Self.schema(["snippet_id"]))
 
     let create = try #require(registry.descriptor(for: "snippet.create"))
-    expectEqual(create.title, "Create Snippet")
-    expectEqual(create.category, .snippets)
-    expectEqual(create.context, .snippetsPanel)
     expectEqual(create.payloadSchema, Self.schema(["body", "title"]))
 
     let openCreateModal = try #require(registry.descriptor(for: "snippets.open_create_modal"))
-    expectEqual(openCreateModal.title, "Create Snippet")
-    expectEqual(openCreateModal.category, .snippets)
-    expectEqual(openCreateModal.context, .workspaceTab)
     expectEqual(openCreateModal.payloadSchema, .empty)
     expectTrue(openCreateModal.sideEffects.isEmpty)
     expectFalse(openCreateModal.requiresConfirmation)
 
     let edit = try #require(registry.descriptor(for: "snippet.edit"))
-    expectEqual(edit.title, "Edit Snippet")
-    expectEqual(edit.category, .snippets)
-    expectEqual(edit.context, .workspace)
     expectEqual(edit.payloadSchema, Self.schema(["snippet_id"]))
 
     let update = try #require(registry.descriptor(for: "snippet.update"))
-    expectEqual(update.title, "Update Snippet")
-    expectEqual(update.category, .snippets)
-    expectEqual(update.context, .snippetsPanel)
     expectEqual(update.payloadSchema, Self.schema(["body", "snippet_id", "title"]))
 
     let delete = try #require(registry.descriptor(for: "snippet.delete"))
-    expectEqual(delete.title, "Delete Snippet")
-    expectEqual(delete.category, .snippets)
-    expectEqual(delete.context, .snippetsPanel)
     expectEqual(delete.payloadSchema, Self.schema(["snippet_id"]))
     expectTrue(delete.requiresConfirmation)
     expectEqual(

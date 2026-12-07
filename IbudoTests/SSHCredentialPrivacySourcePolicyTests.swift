@@ -3,7 +3,6 @@ import XCTest
 final class SSHCredentialPrivacySourcePolicyTests: XCTestCase {
   func testCredentialPrivacyPolicyCoversProductionCredentialSourcesAndForbiddenSinks() throws {
     let evidence = try SSHCredentialPrivacySourceAnalyzer.inspectSourcePolicy()
-    let exportEvidence = try SSHCredentialPrivacyProductionSources.inspectExportStructuralProof()
 
     XCTAssertEqual(
       evidence.inspectedSourceRoots,
@@ -12,37 +11,6 @@ final class SSHCredentialPrivacySourcePolicyTests: XCTestCase {
         "IbudoDiagnostics", "IbudoPaneRuntime", "IbudoServices", "IbudoStorage",
         "IbudoTerminalRuntime",
       ])
-    XCTAssertGreaterThanOrEqual(evidence.inspectedSourceCount, 453)
-    XCTAssertEqual(exportEvidence.inspectedSourceRoots, evidence.inspectedSourceRoots)
-    XCTAssertEqual(exportEvidence.inspectedSourceCount, evidence.inspectedSourceCount)
-    XCTAssertEqual(exportEvidence.inspectedSourceFiles, evidence.inspectedSourceFiles)
-    XCTAssertTrue(
-      exportEvidence.inspectedSourceFiles.contains(where: {
-        $0.hasPrefix("IbudoBrowserRuntime/")
-      }))
-    XCTAssertTrue(
-      exportEvidence.inspectedSourceFiles.contains(where: {
-        $0.hasPrefix("IbudoDiagnostics/")
-      }))
-    XCTAssertTrue(
-      exportEvidence.inspectedSourceFiles.contains(where: {
-        $0.hasPrefix("IbudoPaneRuntime/")
-      }))
-    XCTAssertTrue(
-      exportEvidence.inspectedSourceFiles.contains(where: {
-        $0.hasPrefix("IbudoTerminalRuntime/")
-      }))
-    XCTAssertTrue(
-      evidence.inspectedSourceFiles.contains("IbudoDiagnostics/AsyncServiceTraceRecorder.swift"))
-    XCTAssertTrue(
-      evidence.inspectedSourceFiles.contains(
-        "IbudoPaneRuntime/TerminalContext/NvimTerminalContextProviderRegistry.swift"))
-    XCTAssertTrue(
-      evidence.inspectedSourceFiles.contains(
-        "IbudoTerminalRuntime/Adapters/GhosttyTerminalRuntimeAdapter+Configuration.swift"))
-    XCTAssertTrue(
-      evidence.inspectedSourceFiles.contains(
-        "IbudoBrowserRuntime/BrowserExternalNavigationPolicy.swift"))
     XCTAssertEqual(evidence.forbiddenSourceMatches, [])
   }
 

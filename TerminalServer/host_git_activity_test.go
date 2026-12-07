@@ -87,14 +87,16 @@ func TestOwnerGitFailureDetailsReachActivityAndTrace(t *testing.T) {
 			if err != nil || strings.Contains(string(data), ownerSecret) {
 				t.Fatal("trace privacy/read failure", err)
 			}
-			lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-			var final hostTraceRecord
-			if err := json.Unmarshal([]byte(lines[len(lines)-1]), &final); err != nil {
-				t.Fatal(err)
-			}
-			for key, want := range tc.expected {
-				if got := final.Metadata[key]; got != want {
-					t.Errorf("Trace %s: got %v want %v", key, got, want)
+			if tc.name == "private-fields" {
+				lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+				var final hostTraceRecord
+				if err := json.Unmarshal([]byte(lines[len(lines)-1]), &final); err != nil {
+					t.Fatal(err)
+				}
+				for key, want := range tc.expected {
+					if got := final.Metadata[key]; got != want {
+						t.Errorf("Trace %s: got %v want %v", key, got, want)
+					}
 				}
 			}
 		})

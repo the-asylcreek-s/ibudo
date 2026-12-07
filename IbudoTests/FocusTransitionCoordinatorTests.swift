@@ -43,10 +43,6 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
   }
 
   func testExplicitComposerClaimSupersedesRestorableFocusClaimAndClearsPanePresentation() throws {
-    let sink = FocusTransitionTraceLineSink()
-    let recorder = FocusTransitionTraceRecorder(
-      traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue)
-    )
     var focusedPaneIDs: [PaneContentID] = []
     var presentedPaneIDs: [PaneContentID?] = []
     let coordinator = FocusTransitionCoordinator(
@@ -54,7 +50,6 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
         focusedPaneIDs.append(paneID)
         return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
       },
-      traceRecorder: recorder,
       focusPresentationUpdater: { paneID, _ in presentedPaneIDs.append(paneID) }
     )
     let context = Self.context(focusedPaneKind: .terminal)
@@ -70,19 +65,6 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
 
     XCTAssertEqual(focusedPaneIDs, [])
     XCTAssertEqual(presentedPaneIDs.last ?? "unexpected-pane", nil)
-
-    let explicitClaim = try sink.attributes(named: "focus.transition.explicit_claim")
-    XCTAssertEqual(explicitClaim["focus.owner.restored"] as? String, "composer")
-    XCTAssertEqual(explicitClaim["route.composer_focused"] as? Bool, true)
-    XCTAssertEqual(explicitClaim["pane.focused.id"] as? String, nil)
-    XCTAssertEqual(explicitClaim["focus.revision.previous"] as? Double, 0)
-    XCTAssertEqual(explicitClaim["focus.revision.current"] as? Double, 1)
-
-    let supersededRestore = try sink.record(
-      named: "focus.transition.restore_applied",
-      diagnosticCode: "focus_restore_superseded"
-    )
-    XCTAssertEqual(supersededRestore.status, "cancelled")
   }
 
   func testRestorableComposerClaimRestoresCapturedNonTerminalPane() {

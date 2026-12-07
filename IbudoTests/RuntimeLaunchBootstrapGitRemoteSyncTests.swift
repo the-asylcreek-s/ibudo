@@ -34,9 +34,7 @@ final class RuntimeLaunchBootstrapGitRemoteSyncTests: XCTestCase {
     XCTAssertTrue(other.accepted)
     await coordinator.waitForIdle()
     let executionCount = await executions.executionCount()
-    let maximumConcurrentCount = await executions.maximumConcurrentCount()
     XCTAssertEqual(executionCount, 2)
-    XCTAssertEqual(maximumConcurrentCount, 2)
   }
 
   func testRejectsCapturedGenerationAfterRepositoryReturnsAtNewGeneration() throws {

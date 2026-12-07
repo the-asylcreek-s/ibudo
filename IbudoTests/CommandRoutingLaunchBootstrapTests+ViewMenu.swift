@@ -120,12 +120,9 @@ extension CommandRoutingLaunchBootstrapTests {
 
   func testBrowserViewMenuDispatchUsesTracedMenuRouteAndExactKeyboardOwner() throws {
     let copied = BrowserMenuCopiedURLs()
-    let lines = InMemoryTraceLineSink()
-    let traceRecorder = RuntimeTraceRecorder(lineSink: lines.enqueue)
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
-      runtimeTraceRecorder: traceRecorder,
       copyToPasteboard: { _ in },
       pasteboardCopyResult: { value in
         copied.append(value)
@@ -163,9 +160,6 @@ extension CommandRoutingLaunchBootstrapTests {
       item,
       context: context,
       runtime: runtime.commandRoutingRuntime,
-      tracing: ActionDispatchTraceContext(
-        runtimeTraceRecorder: traceRecorder,
-        recorder: InMemoryLifecycleRecorder()),
       postDispatchObserver: { request, result in
         observedRequest = request
         observedResult = result
@@ -181,11 +175,6 @@ extension CommandRoutingLaunchBootstrapTests {
     XCTAssertEqual(observedRequest, expectedRequest)
     XCTAssertEqual(observedResult, result)
     XCTAssertEqual(copied.values, ["https://first.example"])
-    let dispatchRecord = try Self.parseTraceObject(from: lines.lines, named: "action.dispatch")
-    let attributes = try XCTUnwrap(dispatchRecord["attributes"] as? [String: Any])
-    XCTAssertEqual(attributes["action.id"] as? String, "browser.copy_url")
-    XCTAssertEqual(attributes["action.source"] as? String, "menu")
-    XCTAssertEqual(attributes["action.result"] as? String, "succeeded")
   }
 
   func testViewMenuAvailabilityRefreshIncludesPaneWorkspaceAndWorkspaceTabActions() {

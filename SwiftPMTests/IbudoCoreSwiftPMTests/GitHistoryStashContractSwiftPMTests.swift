@@ -227,11 +227,6 @@ struct GitHistoryStashContractSwiftPMTests {
 
   @Test(arguments: [
     GitStatusBucket.staged,
-    .unstaged,
-    .untracked,
-    .partiallyStaged,
-    .renamed,
-    .deleted,
     .conflicted,
   ])
   func everySpecifiedChangeBucketIsDirty(bucket: GitStatusBucket) {

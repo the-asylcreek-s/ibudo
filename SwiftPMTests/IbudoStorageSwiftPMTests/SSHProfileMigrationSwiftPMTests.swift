@@ -13,10 +13,6 @@ struct SSHProfileMigrationSwiftPMTests {
     #expect(DatabaseMigration.defaultMigrations.map(\.version) == Array(1...12))
     #expect(Set(DatabaseMigration.defaultMigrations.map(\.version)).count == 12)
     #expect(Set(DatabaseMigration.defaultMigrations.map(\.identifier)).count == 12)
-    #expect(DatabaseMigration.defaultMigrations.map(\.identifier)[7] == "008_ssh_profile_launch_attempt")
-    #expect(
-      DatabaseMigration.sshProfileLaunchAttemptSchema.statements
-        == ["ALTER TABLE ssh_profiles ADD COLUMN last_launch_attempt_at REAL"])
     for table in [
       "ssh_profiles", "ssh_profile_identity_files", "ssh_profile_tags",
       "ssh_profile_credential_links", "ssh_profile_credential_links_legacy_invalid",

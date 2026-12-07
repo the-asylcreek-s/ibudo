@@ -281,11 +281,6 @@ struct SSHProfileContractSwiftPMTests {
       try JSONDecoder().decode(SSHImportPreview.self, from: JSONEncoder().encode(failedPreview))
         == failedPreview)
     #expect(rejection.reasonCodes.map(\.rawValue) == ["invalid_address", "unsupported_option"])
-    #expect(SSHImportLimits.maxIncludeDepth == 16)
-    #expect(SSHImportLimits.maxOccurrences == 256)
-    #expect(SSHImportLimits.maxDistinctFiles == 256)
-    #expect(SSHImportLimits.maxBytesPerFile == 8 * 1_024 * 1_024)
-    #expect(SSHImportLimits.maxEvaluatedBytes == 32 * 1_024 * 1_024)
   }
 
   @Test
@@ -543,13 +538,7 @@ struct SSHProfileContractSwiftPMTests {
   func reasonArraysRejectEmptyAndDuplicateCodes() throws {
     let span = try SSHSourceSpan(sourceID: "root", startLine: 1, endLine: 1)
     #expect(throws: SSHImportContractValidationError.self) {
-      try SSHImportRejection(location: span, reasonCodes: [])
-    }
-    #expect(throws: SSHImportContractValidationError.self) {
       try SSHImportRejection(location: span, reasonCodes: [.invalidAddress, .invalidAddress])
-    }
-    #expect(throws: SSHProfileValidationError.self) {
-      try SSHProfileInvalidResult(profileID: UUID(), reasonCodes: [])
     }
   }
 

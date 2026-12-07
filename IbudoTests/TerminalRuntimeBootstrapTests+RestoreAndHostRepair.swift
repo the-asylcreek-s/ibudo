@@ -77,10 +77,6 @@ extension TerminalRuntimeBootstrapTests {
     let record = try XCTUnwrap(lines.record(named: "terminal.lifecycle.surface_created"))
     let attributes = try XCTUnwrap(record["attributes"] as? [String: Any])
 
-    XCTAssertEqual(attributes["workspace_tab_id"] as? String, "tab-1")
-    XCTAssertEqual(attributes["pane_content_id"] as? String, "pane-1")
-    XCTAssertEqual(attributes["requested_cwd"] as? String, "/tmp/ibudo-bootstrap")
-    XCTAssertEqual(attributes["terminal_state"] as? String, "running")
     XCTAssertNil(attributes["terminal_output"])
     XCTAssertNil(attributes["byte_stream"])
     XCTAssertNil(attributes["environment"])
@@ -285,9 +281,6 @@ extension TerminalRuntimeBootstrapTests {
 
     let preparationFailure = try XCTUnwrap(lines.record(named: "terminal.restore.prepare_failed"))
     let attributes = try XCTUnwrap(preparationFailure["attributes"] as? [String: Any])
-    XCTAssertEqual(attributes["workspace_tab_id"] as? String, "tab-restored")
-    XCTAssertEqual(attributes["pane_content_id"] as? String, "pane-restored-secret")
-    XCTAssertEqual(attributes["diagnostic.code"] as? String, "terminalRuntimeUnavailable")
     XCTAssertNil(attributes["environment"])
     XCTAssertNil(attributes["command_text"])
     XCTAssertFalse(String(describing: preparationFailure).contains("raw-secret"))

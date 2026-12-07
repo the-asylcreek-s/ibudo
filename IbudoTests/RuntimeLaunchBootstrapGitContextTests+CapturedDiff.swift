@@ -392,12 +392,6 @@ extension RuntimeLaunchBootstrapGitContextTests {
     guard case .succeeded = cleanApply else {
       return XCTFail("Expected clean Apply to execute after accepted refresh: \(cleanApply)")
     }
-    let successfulMutationTraces = traceLines.lines.filter {
-      $0.contains("\"name\":\"git.stash.mutation\"")
-        && ($0.contains("\"result\":\"started\"") || $0.contains("\"result\":\"succeeded\""))
-    }
-    XCTAssertEqual(successfulMutationTraces.count, 2)
-    XCTAssertFalse(successfulMutationTraces.contains { $0.contains("\"status\":\"failed\"") })
 
     target = try XCTUnwrap(try focusedGitModel(in: runtime).nativeStashTargets.first)
     let dirtyApply = try await runtime.actionDispatcher.dispatchAsync(

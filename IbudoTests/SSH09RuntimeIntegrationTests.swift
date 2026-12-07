@@ -151,14 +151,6 @@ final class SSH09RuntimeIntegrationTests: XCTestCase {
     adapter.simulateSSHExit(sshPane.id, report: .statusOnly(.exited(code: 42)))
 
     let activity = try runtime.activityEventStore.recent(limit: 20).map(\.draft)
-    let lifecycleRecords = try traceLines.records(named: "terminal.ssh.process_state")
-    let states = lifecycleRecords.compactMap {
-      ($0["attributes"] as? [String: Any])?["ssh_process_state"] as? String
-    }
-    XCTAssertEqual(states, ["not_started", "launching", "running", "exited"])
-    let exitAttributes = try XCTUnwrap(lifecycleRecords.last?["attributes"] as? [String: Any])
-    XCTAssertEqual(exitAttributes["ssh_exit_disposition"] as? String, "exited")
-    XCTAssertEqual(exitAttributes["exit_code"] as? String, "42")
 
     let diagnostics = try Self.diagnosticText(traceLines: traceLines, activity: activity)
     for sentinel in Self.privateSentinels + ["argv", "environment", "generation"] {

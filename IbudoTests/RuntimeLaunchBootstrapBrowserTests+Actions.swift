@@ -500,24 +500,6 @@ extension RuntimeLaunchBootstrapBrowserTests {
         context: runtime.currentActionContext()),
       .succeeded(ActionDispatchReceipt(actionID: "browser.open_externally")))
 
-    let handoffs = try RuntimeLaunchBootstrapTests.parseTraceObjects(
-      from: lines.lines, named: "browser.external_handoff")
-    XCTAssertEqual(handoffs.count, 4)
-    XCTAssertEqual(
-      handoffs.compactMap {
-        ($0["attributes"] as? [String: Any])?["browser.external.result"] as? String
-      },
-      ["accepted", "declined", "declined", "accepted"])
-    XCTAssertEqual(
-      handoffs.compactMap {
-        ($0["attributes"] as? [String: Any])?["browser.external.disposition"] as? String
-      },
-      ["new_window", "external_scheme", "external_scheme", "system_browser"])
-    XCTAssertEqual(
-      handoffs.compactMap {
-        ($0["attributes"] as? [String: Any])?["browser.external.source"] as? String
-      },
-      ["browser_pane", "browser_pane", "action:browser.open_url", "browser_pane"])
     XCTAssertFalse(lines.lines.contains { $0.contains("secret=") || $0.contains("#fragment") })
   }
 

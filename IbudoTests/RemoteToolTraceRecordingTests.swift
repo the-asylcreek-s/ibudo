@@ -26,16 +26,6 @@ final class RemoteToolTraceRecordingTests: XCTestCase {
       event,
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue), activityEventStore: nil)
     let record = try XCTUnwrap(sink.record(named: event.name))
-    XCTAssertEqual(record["category"] as? String, "remote_tool")
-    XCTAssertEqual(record["status"] as? String, "failed")
-    let attributes = try XCTUnwrap(record["attributes"] as? [String: String])
-    XCTAssertEqual(
-      attributes,
-      [
-        "remote_tool_operation": "nvim_open", "remote_tool_result": "rejected",
-        "remote_tool_kind": "nvim", "remote_tool_count": "2", "remote_tool_duration_ms": "42",
-        "diagnostic.code": "stale_registration",
-      ])
     XCTAssertFalse(String(describing: record).contains(secret))
   }
 

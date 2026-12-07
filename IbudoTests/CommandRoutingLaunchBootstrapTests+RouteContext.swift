@@ -45,7 +45,6 @@ extension CommandRoutingLaunchBootstrapTests {
   }
 
   func testRouteContextDiagnosticsRecordNativeInputOwnershipFacts() throws {
-    var recordedAttributes: [String: RuntimeTraceAttributeValue]?
     let firstResponder = MarkedNativeInputResponder()
     firstResponder.setMarkedText(
       "",
@@ -75,14 +74,10 @@ extension CommandRoutingLaunchBootstrapTests {
     AppShellRouteContextProvider.isComposerFocused = { false }
     let previousFocusTransitionCoordinator = AppShellRouteContextProvider.focusTransitionCoordinator
     AppShellRouteContextProvider.focusTransitionCoordinator = nil
-    AppShellRouteContextProvider.recordRouteContextDiagnostics = { attributes in
-      recordedAttributes = attributes
-    }
     defer {
       AppShellRouteContextProvider.isCommandPaletteOpen = { false }
       AppShellRouteContextProvider.isComposerFocused = { false }
       AppShellRouteContextProvider.focusTransitionCoordinator = previousFocusTransitionCoordinator
-      AppShellRouteContextProvider.recordRouteContextDiagnostics = { _ in }
     }
 
     let context = AppShellRouteContextProvider.routeContext(
@@ -98,26 +93,6 @@ extension CommandRoutingLaunchBootstrapTests {
     XCTAssertFalse(context.terminalFocused)
     XCTAssertFalse(context.nativeTextInputFocused)
     XCTAssertTrue(context.firstResponderHasMarkedText)
-
-    let attributes = try XCTUnwrap(recordedAttributes)
-    XCTAssertEqual(attributes["route.command_palette_open"], .bool(true))
-    XCTAssertEqual(attributes["route.composer_focused"], .bool(false))
-    XCTAssertEqual(attributes["route.native_text_input_focused"], .bool(false))
-    XCTAssertEqual(attributes["route.pane_keyboard_focused"], .bool(false))
-    XCTAssertEqual(attributes["route.terminal_focused"], .bool(false))
-    XCTAssertEqual(attributes["route.modal_active"], .bool(true))
-    XCTAssertEqual(attributes["appkit.first_responder.has_marked_text"], .bool(true))
-    XCTAssertEqual(attributes["appkit.first_responder.is_text_input"], .bool(true))
-    XCTAssertEqual(
-      attributes["appkit.first_responder.class"], .string("MarkedNativeInputResponder"))
-    XCTAssertEqual(attributes["pane.focused.id"], .null)
-    XCTAssertEqual(attributes["pane.focused.kind"], .null)
-    XCTAssertEqual(attributes["pane.selected.id"], .string("pane-1"))
-    XCTAssertEqual(attributes["pane.selected.kind"], .string(PaneKind.filePreview.rawValue))
-    XCTAssertEqual(attributes["pane.delivery_target.id"], .string("pane-1"))
-    XCTAssertEqual(attributes["pane.delivery_target.kind"], .string(PaneKind.filePreview.rawValue))
-    XCTAssertEqual(attributes["pane.last_terminal_like.id"], .string("pane-2"))
-    XCTAssertEqual(attributes["window.id"], .string("window-1"))
   }
 
   func testRouteContextUsesNativeInputOwnerWhilePreservingSelectedTerminalContext() throws {
@@ -135,13 +110,6 @@ extension CommandRoutingLaunchBootstrapTests {
       deliveryTargetPane: pane,
       lastTerminalLikePane: TerminalLikeActionContext(id: "pane-1")
     )
-    var recordedAttributes: [String: RuntimeTraceAttributeValue]?
-    AppShellRouteContextProvider.recordRouteContextDiagnostics = { attributes in
-      recordedAttributes = attributes
-    }
-    defer {
-      AppShellRouteContextProvider.recordRouteContextDiagnostics = { _ in }
-    }
 
     let context = AppShellRouteContextProvider.routeContext(
       for: keyEvent(characters: "x", modifierFlags: [], keyCode: 7, timestamp: 89.5),
@@ -158,16 +126,6 @@ extension CommandRoutingLaunchBootstrapTests {
     XCTAssertEqual(context.actionContext.selectedPane?.id, "pane-1")
     XCTAssertEqual(context.actionContext.deliveryTargetPane?.id, "pane-1")
     XCTAssertEqual(context.actionContext.lastTerminalLikePane?.id, "pane-1")
-
-    let attributes = try XCTUnwrap(recordedAttributes)
-    XCTAssertEqual(attributes["appkit.first_responder.is_text_input"], .bool(true))
-    XCTAssertEqual(attributes["appkit.first_responder.is_native_text_input"], .bool(true))
-    XCTAssertEqual(attributes["route.terminal_focused"], .bool(false))
-    XCTAssertEqual(attributes["route.pane_keyboard_focused"], .bool(false))
-    XCTAssertEqual(attributes["route.native_text_input_focused"], .bool(true))
-    XCTAssertEqual(attributes["pane.focused.id"], .null)
-    XCTAssertEqual(attributes["pane.focused.kind"], .null)
-    XCTAssertEqual(attributes["diagnostic.code"], .null)
   }
 
   func testLifecycleCancellationInvalidatesStaleTimeoutCallbackSynchronously() throws {

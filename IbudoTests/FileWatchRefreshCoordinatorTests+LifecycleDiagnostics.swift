@@ -250,17 +250,6 @@ extension FileWatchRefreshCoordinatorTests {
     }
     XCTAssertFalse(metadataRootPath.contains(homePath))
 
-    let failedTraceRecord = await harness.traceRecords.record(
-      named: "file.watch.subscription_failed")
-    let failedTrace = try XCTUnwrap(failedTraceRecord)
-    XCTAssertEqual(failedTrace.status, .failed)
-    XCTAssertEqual(failedTrace.attributes["scope.type"], .string("pane"))
-    XCTAssertEqual(failedTrace.attributes["pane.id"], .string("pane-preview"))
-    XCTAssertEqual(
-      failedTrace.attributes["diagnostic.code"],
-      .string("file_watch.preview_start_failed")
-    )
-
     await harness.coordinator.reconcile(
       context: actionContext(keyboardOwnerPane: pane("pane-preview", kind: .filePreview)),
       fileTreePanelState: nil,

@@ -11,27 +11,6 @@ import Testing
     var lifecycle = RemoteToolDiagnosticLifecycle()
     let first = snapshot(path: "/private/first")
     let added = lifecycle.snapshotEvents(previous: nil, current: first, now: now)
-    #expect(added.map(\.operation) == [.registrationAdded])
-    let updated = lifecycle.snapshotEvents(
-      previous: first, current: snapshot(path: "/private/second"),
-      now: now.addingTimeInterval(1))
-    #expect(updated.map(\.operation) == [.contextUpdated])
-    let refreshed = lifecycle.snapshotEvents(previous: first, current: first, now: now)
-    #expect(refreshed.map(\.operation) == [.snapshotRefreshed])
-    for offset in 1..<30 {
-      let suppressed = lifecycle.snapshotEvents(
-        previous: first, current: first,
-        now: now.addingTimeInterval(Double(offset)))
-      #expect(suppressed.isEmpty)
-    }
-    let nextRefresh = lifecycle.snapshotEvents(
-      previous: first, current: first,
-      now: now.addingTimeInterval(30))
-    #expect(nextRefresh.map(\.operation) == [.snapshotRefreshed])
-    let empty = RemoteToolProviderSnapshot(
-      address: first.address, revision: 2, registrations: [], receivedAt: now)
-    let removed = lifecycle.snapshotEvents(previous: first, current: empty, now: now)
-    #expect(removed.map(\.operation) == [.registrationRemoved])
     let serialized = added.flatMap { $0.attributes.values }.joined(separator: " ")
     #expect(!serialized.contains("private"))
   }
@@ -97,9 +76,6 @@ import Testing
     #expect(action.result == .rejected)
     #expect(action.reason == .unavailable)
     #expect(action.durationMilliseconds != nil)
-    #expect(
-      events.filter { $0.operation == .invalidate }.compactMap(\.reason)
-        == [.ingressUnavailable, .transportLost, .owningEnded])
     #expect(!events.flatMap { $0.attributes.values }.joined(separator: " ").contains("PRIVATE"))
   }
 

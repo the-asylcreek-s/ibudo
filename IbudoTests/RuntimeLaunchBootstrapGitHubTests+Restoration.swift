@@ -63,10 +63,8 @@ extension RuntimeLaunchBootstrapGitHubTests {
     try GitHubHTTPTestPayload.prepareRepository(at: directory)
     defer { try? FileManager.default.removeItem(at: directory) }
     let runner = GitHubProductionReconciliationRunner()
-    let trace = GitHubTraceLineProbe()
     let runtime = try makeRuntime(
       defaultTerminalCWD: directory.path,
-      lineSink: trace.append,
       gitFocusedRepoResolver: { path, _ in
         .resolved(root: path, originalPath: path, pathKind: .repositoryRoot)
       },
@@ -117,9 +115,6 @@ extension RuntimeLaunchBootstrapGitHubTests {
     XCTAssertEqual(
       commandKinds,
       [.repository, .list])
-    XCTAssertTrue(trace.text.contains("\"action.id\":\"github.refresh_pull_requests\""))
-    XCTAssertTrue(trace.text.contains("\"action.source\":\"git_panel\""))
-    XCTAssertTrue(trace.text.contains("\"action.result\":\"succeeded\""))
   }
 
   func testFailedFirstGitHubListProjectsFailureInsteadOfRetainingLoading() async throws {

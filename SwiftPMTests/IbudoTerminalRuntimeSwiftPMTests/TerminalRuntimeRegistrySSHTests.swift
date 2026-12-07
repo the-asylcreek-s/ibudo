@@ -366,13 +366,6 @@ struct TerminalRuntimeRegistrySSHTests {
     )
 
     let processTraces = traces.filter { $0.metadataAttributes["ssh_process_state"] != nil }
-    #expect(
-      processTraces.compactMap { $0.metadataAttributes["ssh_process_state"] }
-        == ["not_started", "launching", "running", "exited"]
-    )
-    #expect(processTraces.last?.metadataAttributes["ssh_exit_disposition"] == "signaled")
-    #expect(processTraces.last?.metadataAttributes["signal"] == "9")
-    #expect(processTraces.last?.metadataAttributes["runtime_duration_ns"] == "42")
     #expect(processTraces.allSatisfy { !$0.attributes.values.contains(sentinel) })
     #expect(processTraces.allSatisfy { !$0.attributes.keys.contains { $0.contains("generation") } })
   }

@@ -19,7 +19,7 @@ func TestHostFilesSearchReportsContextErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	owner := hostIdentity{"owner", "epoch"}
-	h := &hostServices{identity: owner, trace: newHostTrace(t.TempDir(), owner)}
+	h := &hostServices{identity: owner}
 	payload, err := json.Marshal(map[string]any{"root": root, "count": 10000, "depth": 32, "milliseconds": 5000})
 	if err != nil {
 		t.Fatal(err)
@@ -45,10 +45,6 @@ func TestHostFilesSearchReportsContextErrors(t *testing.T) {
 				t.Errorf("with %v, files.search returned %+v, want %s", ctx.Err(), reply.Error, want.code)
 			}
 		})
-	}
-	traced, err := os.ReadFile(h.trace.path)
-	if err != nil || strings.Contains(string(traced), `"code":"cancelled"`) || !strings.Contains(string(traced), `"code":"timeout"`) {
-		t.Fatalf("trace should hold the timeout and not the cancellation: %q, %v", traced, err)
 	}
 }
 

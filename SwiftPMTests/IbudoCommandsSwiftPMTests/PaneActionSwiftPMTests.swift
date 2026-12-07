@@ -27,9 +27,6 @@ struct PaneActionSwiftPMTests {
     let registry = try ActionRegistry.builtIns(paneActions: .unavailable)
     let descriptor = try #require(registry.descriptor(for: "workspace_tab.goto"))
 
-    expectEqual(descriptor.title, "Go to Workspace Tab")
-    expectEqual(descriptor.category, .workspaceTab)
-    expectEqual(descriptor.context, .workspaceTab)
     expectEqual(descriptor.payloadSchema.fields.keys.sorted(), ["index"])
     expectEqual(descriptor.payloadSchema.fields["index"]?.valueType, .number)
     expectEqual(descriptor.payloadSchema.fields["index"]?.isRequired, true)

@@ -690,15 +690,6 @@ final class GitRefreshCoordinatorTests: XCTestCase {
     XCTAssertEqual(secondActivityCount, 2)
 
     let lines = trace.lines
-    for name in [
-      "git.watch.subscription_started",
-      "git.watch.subscription_stopped",
-      "git.watch.subscription_failed",
-      "git.watch.event_received",
-      "git.watch.rescan_requested",
-    ] {
-      XCTAssertTrue(lines.contains { $0.contains("\"name\":\"\(name)\"") }, name)
-    }
     XCTAssertFalse(lines.joined().contains("/private/secret"))
     XCTAssertFalse(lines.joined().contains("watcher payload"))
   }

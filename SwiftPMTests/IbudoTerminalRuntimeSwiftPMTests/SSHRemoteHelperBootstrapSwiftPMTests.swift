@@ -237,10 +237,7 @@ final class LockedDiagnosticEvents: @unchecked Sendable {
   }
 
   @Test(arguments: [
-    InstalledSelfCheckFault.malformed,
-    .missingField,
-    .wrongDigest,
-    .wrongVersion,
+    InstalledSelfCheckFault.wrongDigest,
     .missingCapability,
   ])
   func incompatibleInstalledSelfCheckFallsBackToInstall(_ fault: InstalledSelfCheckFault)

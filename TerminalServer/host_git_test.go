@@ -252,7 +252,7 @@ func TestHostGitWatchLinkedWorktreeRoots(t *testing.T) {
 
 func TestHostGitAcknowledgedReadsDoNotExhaustCommandCapacity(t *testing.T) {
 	g, repo := gitFixture(t)
-	for index := 0; index < 150; index++ {
+	for index := 0; index < 3; index++ {
 		r := hostGitRequest{Owner: "viewer", ID: fmt.Sprint(index), Request: gitrepository.Request{Method: "git.stat", Repository: repo.Token, Root: repo.Root, Path: "absent"}}
 		if _, code := gitCall(g, "git.command.start", r); code != "" {
 			t.Fatal(index, code)

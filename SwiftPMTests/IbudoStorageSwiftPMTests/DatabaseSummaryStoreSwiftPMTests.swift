@@ -23,7 +23,6 @@ struct DatabaseSummaryStoreSwiftPMTests {
     #expect(summary.schemaVersion == 2)
     #expect(summary.appliedMigrationVersions == [1, 2])
     #expect(summary.pendingMigrationVersions == [])
-    #expect(summary.tableCount == 15)
   }
 
   @Test

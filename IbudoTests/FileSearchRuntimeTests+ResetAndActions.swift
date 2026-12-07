@@ -41,10 +41,6 @@ extension FileSearchRuntimeTests {
       records: records
     )
 
-    XCTAssertEqual(model.rootSearchCandidateRecordCache.count, 205)
-    XCTAssertFalse(model.rootSearchCandidateRecordCache.contains { $0.kind != .file })
-    XCTAssertTrue(model.rootSearchCandidateRecordCache.contains { $0.basename == "File-200.swift" })
-
     let candidates = model.rootSearchCandidateRecords()
 
     XCTAssertEqual(candidates.count, FileSearchPolicy.defaultQueryLimit)

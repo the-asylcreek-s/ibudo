@@ -615,7 +615,6 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     defer { try? FileManager.default.removeItem(at: directory) }
     let database = try StorageTestFixture.migratedDatabase()
     let activityStore = ActivityEventStore(database: database)
-    let traceLines = TraceLineSink()
     let loader = SucceedTwiceThenFailFileTreeLoader()
     let order = RuntimeFileWatchOrderRecorder()
     let watcher = RuntimeFileWatchStarter(order: order)
@@ -623,7 +622,6 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       filesServices: .localFixture,
       configuration: nil,
       database: database,
-      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: traceLines.enqueue),
       activityEventStore: activityStore,
       copyToPasteboard: { _ in },
       workspaceTabIDGenerator: .deterministic(prefix: "tab"),
@@ -647,7 +645,6 @@ extension RuntimeLaunchBootstrapFileTreeTests {
 
     let events = try activityStore.recent(limit: 10)
     XCTAssertTrue(events.contains { $0.draft.eventType == "file_tree.watcher.refresh_failed" })
-    XCTAssertTrue(traceLines.contains(#""name":"file.watch.refresh_failed""#))
   }
 
   func testFilesWatchersStartAfterVisibleSelectedRootRefreshAndStopWhenHiddenOrBackgrounded()
