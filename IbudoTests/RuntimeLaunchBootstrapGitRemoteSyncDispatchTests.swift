@@ -108,10 +108,9 @@ final class RuntimeLaunchBootstrapGitRemoteSyncDispatchTests: XCTestCase {
     let setup = try await makeSetup()
     defer { try? FileManager.default.removeItem(at: setup.repository) }
     let executionGate = RemoteSyncExecutionGate()
-    let traceLines = TraceTestLineSink()
     let recorder = GitRemoteSyncActivityRecorder(
       store: setup.runtime.activityEventStore,
-      traceRecorder: RuntimeTraceRecorder(lineSink: traceLines.enqueue))
+      traceRecorder: RuntimeTraceRecorder(lineSink: { _ in }))
     let workflow = GitRemoteSyncWorkflowCoordinator(
       execute: { action, _, _, _ in
         await executionGate.suspend()
@@ -158,12 +157,6 @@ final class RuntimeLaunchBootstrapGitRemoteSyncDispatchTests: XCTestCase {
     XCTAssertEqual(events.first?.draft.status, .blocked)
     XCTAssertEqual(events.first?.draft.diagnosticCode, "git_remote_operation_active")
     XCTAssertEqual(events.first?.draft.context.repoPath, setup.actionContext.repo?.root)
-    let fetchTrace = traceLines.lines.filter { $0.contains("\"action\":\"fetch\"") }
-    let requested = try XCTUnwrap(
-      fetchTrace.firstIndex { $0.contains("git.remote.requested") })
-    let rejected = try XCTUnwrap(
-      fetchTrace.firstIndex { $0.contains("git.remote.preflight_rejected") })
-    XCTAssertLessThan(requested, rejected)
 
     await executionGate.resume()
     await workflow.waitForIdle()

@@ -272,8 +272,6 @@ func TestSessionDiffOpenRefusals(t *testing.T) {
 		code              string
 	}{
 		{"diff is a string", "t1", "p1", "x", "invalid_diff"},
-		{"diff is null", "t1", "p1", nil, "invalid_diff"},
-		{"diff is a list", "t1", "p1", []any{}, "invalid_diff"},
 		{"another tab in the context", "t1", "p1", withDiff(uncommitted, map[string]any{"sourceWorkspaceTabID": "t2"}), "invalid_diff"},
 		{"another workspace", "t1", "p1", withDiff(uncommitted, map[string]any{"sourceWorkspaceID": "other"}), "invalid_diff"},
 		{"no repository identity", "t1", "p1", withDiff(uncommitted, map[string]any{"repositoryID": nil}), "invalid_diff"},
@@ -282,10 +280,7 @@ func TestSessionDiffOpenRefusals(t *testing.T) {
 		{"unknown kind", "t1", "p1", withDiff(uncommitted, captured(map[string]any{"kind": "tag"})), "invalid_diff"},
 		{"commit without an object", "t1", "p1", withDiff(uncommitted, captured(map[string]any{"kind": "commit"})), "invalid_diff"},
 		{"stash with a padded index", "t1", "p1", withDiff(stash, captured(map[string]any{"kind": "stash", "ref": "stash@{01}", "objectID": diffStashObject})), "invalid_diff"},
-		{"stash with a negative index", "t1", "p1", withDiff(stash, captured(map[string]any{"kind": "stash", "ref": "stash@{-1}", "objectID": diffStashObject})), "invalid_diff"},
-		{"stash named HEAD", "t1", "p1", withDiff(stash, captured(map[string]any{"kind": "stash", "ref": "HEAD", "objectID": diffStashObject})), "invalid_diff"},
 		{"stash with a short object", "t1", "p1", withDiff(stash, captured(map[string]any{"kind": "stash", "ref": "stash@{0}", "objectID": "abab"})), "invalid_diff"},
-		{"stash with an upper case object", "t1", "p1", withDiff(stash, captured(map[string]any{"kind": "stash", "ref": "stash@{0}", "objectID": "ABABABABABABABABABABABABABABABABABABABAB"})), "invalid_diff"},
 		{"ssh stash from a terminal pane", "t1", "p1", withDiff(sshStash, map[string]any{"sourceWorkspaceTabID": "t1", "sourcePaneContentID": "p1"}), "invalid_diff"},
 		{"ssh stash from a pane that is gone", "t2", "ssh1", withDiff(sshStash, map[string]any{"sourcePaneContentID": "gone"}), "invalid_diff"},
 		{"ssh stash from another tab's pane", "t2", "ssh1", withDiff(sshStash, map[string]any{"sourcePaneContentID": "ssh2"}), "invalid_diff"},

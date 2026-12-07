@@ -88,6 +88,10 @@ final class SSHCredentialOwnerFixture {
     let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
       .deletingLastPathComponent().deletingLastPathComponent()
     let output = repo.appendingPathComponent(".build/terminal-server/credential-owner-fixture")
+    if isFixtureExecutableFresh(at: output, repo: repo) {
+      executable = output
+      return output
+    }
     let build = Process()
     build.currentDirectoryURL = repo
     build.executableURL = repo.appendingPathComponent("scripts/build-terminal-server.sh")
@@ -100,6 +104,32 @@ final class SSHCredentialOwnerFixture {
     guard build.terminationStatus == 0 else { throw ServerServiceError.disconnected }
     executable = output
     return output
+  }
+
+  private static func isFixtureExecutableFresh(at output: URL, repo: URL) -> Bool {
+    let fm = FileManager.default
+    guard fm.isExecutableFile(atPath: output.path),
+      let outputDate = try? output.resourceValues(forKeys: [.contentModificationDateKey])
+        .contentModificationDate
+    else { return false }
+    let serverDir = repo.appendingPathComponent("TerminalServer", isDirectory: true)
+    guard let enumerator = fm.enumerator(
+      at: serverDir, includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey])
+    else { return false }
+    for case let url as URL in enumerator {
+      let name = url.lastPathComponent
+      guard name.hasSuffix(".go") || name == "go.mod" || name == "go.sum" else { continue }
+      guard let mtime = try? url.resourceValues(forKeys: [.contentModificationDateKey])
+        .contentModificationDate, mtime <= outputDate
+      else { return false }
+    }
+    let buildScript = repo.appendingPathComponent("scripts/build-terminal-server.sh")
+    if let mtime = try? buildScript.resourceValues(forKeys: [.contentModificationDateKey])
+      .contentModificationDate, mtime > outputDate
+    {
+      return false
+    }
+    return true
   }
 
 }

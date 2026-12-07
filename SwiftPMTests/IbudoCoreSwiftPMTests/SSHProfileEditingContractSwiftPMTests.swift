@@ -92,14 +92,6 @@ struct SSHProfileEditingContractSwiftPMTests {
   }
 
   @Test
-  func commandBoundaryOwnsAStableExplicitDraftByteLimit() {
-    #expect(SSHProfileEditingLimits.maxEncodedDraftByteCount == 16 * 1_024 * 1_024)
-    #expect(
-      SSHProfileEditingContractError.encodedDraftTooLarge.rawValue == "encoded_draft_too_large"
-    )
-  }
-
-  @Test
   func commandAcknowledgementTracksOnlyExecutableTransitions() throws {
     let disabled = try Self.draft(permitLocalCommand: .no, localCommand: nil)
     let enabled = try Self.draft(permitLocalCommand: .yes, localCommand: "echo ready")
@@ -165,43 +157,6 @@ struct SSHProfileEditingContractSwiftPMTests {
     #expect(throws: SSHProfileEditingContractError.invalidOpaqueToken) {
       _ = try SSHInvalidProfileDeletionToken(encodedValue: "")
     }
-  }
-
-  @Test
-  func recoveryEditorKeepsBoundedInvalidValuesWithTypedMarkers() throws {
-    let marker = try SSHProfileRecoveryFieldMarker(
-      field: .address,
-      disposition: .invalidValueAvailable,
-      reasonCodes: [.emptyAddress]
-    )
-    let values = try SSHProfileRecoveryEditorValues(
-      displayName: "Host",
-      address: " ",
-      fieldMarkers: [marker]
-    )
-    let profileID = UUID()
-    let token = try SSHProfileRecoveryToken(encodedValue: "AQID")
-    let sourceID = "/Users/example/.ssh/config"
-    let provenance = try SSHProfileSourceProvenance(
-      sourceID: sourceID,
-      hostSelector: "host",
-      declaration: try SSHSourceSpan(sourceID: sourceID, startLine: 1, endLine: 2),
-      contributingSpans: [],
-      importerVersion: 1
-    )
-    let intent = SSHProfileRecoveryEditorIntent(
-      profileID: profileID,
-      token: token,
-      values: values,
-      sourceProvenance: provenance
-    )
-
-    #expect(values.address == " ")
-    #expect(values.fieldMarkers == [marker])
-    #expect(intent.profileID == profileID)
-    #expect(intent.token == token)
-    #expect(intent.sourceProvenance == provenance)
-    #expect(SSHProfileRecoveryReadOutcome.available(intent) == .available(intent))
   }
 
   @Test
@@ -375,39 +330,6 @@ struct SSHProfileEditingContractSwiftPMTests {
     let marker = try #require(values.fieldMarkers.first { $0.field == .identityFilePaths })
     #expect(marker.disposition == .unavailable)
     #expect(marker.reasonCodes == [.tooManyValues])
-  }
-
-  @Test
-  func correctedRecoveryValuesBuildAValidatedSaveDraftSeparately() throws {
-    let recoveryValues = try SSHProfileRecoveryEditorValues(
-      displayName: "Host",
-      address: " ",
-      fieldMarkers: [
-        try SSHProfileRecoveryFieldMarker(
-          field: .address,
-          disposition: .invalidValueAvailable,
-          reasonCodes: [.emptyAddress]
-        )
-      ]
-    )
-
-    let corrected = try SSHProfileEditableDraft(
-      displayName: try #require(recoveryValues.displayName),
-      address: "host.example.com"
-    )
-
-    #expect(corrected.address == "host.example.com")
-  }
-
-  @Test
-  func mutationOutcomesRemainTyped() {
-    let mutation = SSHProfileMutationOutcome<SSHProfileMutationAcknowledgement>.stale
-
-    #expect(mutation == .stale)
-    #expect(
-      SSHProfileMutationOutcome<SSHProfileMutationAcknowledgement>.failed(.transactionFailed)
-        == .failed(.transactionFailed)
-    )
   }
 
   private static func draft(

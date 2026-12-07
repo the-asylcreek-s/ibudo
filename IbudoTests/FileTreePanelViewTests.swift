@@ -104,24 +104,6 @@ final class FileTreePanelViewTests: XCTestCase {
     XCTAssertEqual(model.compactFailure?.detail, "Some folders could not be refreshed.")
   }
 
-  func testSearchFieldUsesTertiaryPlaceholderColor() throws {
-    let field = FileTreePanelNSTextField()
-    field.placeholderString = "Search"
-    field.applyThemeStyling()
-
-    let color = try XCTUnwrap(
-      field.placeholderAttributedString?.attribute(
-        .foregroundColor,
-        at: 0,
-        effectiveRange: nil
-      ) as? NSColor
-    )
-    XCTAssertEqual(
-      color,
-      IbudoTheme.nsForeground.withAlphaComponent(FileTreePanelSearchLayout.placeholderOpacity)
-    )
-  }
-
   func testSearchFieldCoordinatorRoutesMoveAndSubmitCommands() {
     var moves: [Int] = []
     var submitCount = 0

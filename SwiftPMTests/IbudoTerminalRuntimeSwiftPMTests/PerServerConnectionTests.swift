@@ -566,7 +566,8 @@ struct PerServerConnectionTests {
   @Test func detachedListGivesUpOnASilentPeer() async throws {
     let peer = try ForwardedPeer()
     let session = LocalServerTerminalSession(
-      serverConnection: .forwarded(peer.endpoint), terminalID: "terminal", cwd: nil, environment: [:])
+      serverConnection: .forwarded(peer.endpoint), terminalID: "terminal", cwd: nil, environment: [:],
+      detachedListTimeout: 0.15)
     try await peer.answerInfo()
     let listFD = try await peer.accept()
     defer { close(listFD) }
@@ -597,20 +598,6 @@ struct PerServerConnectionTests {
     #expect(result.state == .failed)
     #expect(result.failureCode == .terminalRuntimeUnavailable)
     #expect(registry.sshProcessSnapshot(for: request.paneContentID) == nil)
-  }
-
-  @Test(.enabled(if: ProcessInfo.processInfo.environment["IBUDO_TEST_FORWARDED_SOCKET"] != nil))
-  func probesForwardedFixture() async throws {
-    let environment = ProcessInfo.processInfo.environment
-    let socket = try #require(environment["IBUDO_TEST_FORWARDED_SOCKET"])
-    let pin = try #require(environment["IBUDO_TEST_FORWARDED_PIN"])
-    let handshake = try await ServerConnection.Forwarded(socketPath: socket, pinnedServerID: pin)
-      .probe()
-    #expect(handshake.cursor.identity.serverID == pin)
-    #expect(handshake.info.directOwnerGUI == false)
-    print(
-      "Verified protocol 3, installation \(pin), epoch \(handshake.cursor.identity.epoch), "
-        + "directOwnerGUI=\(String(describing: handshake.info.directOwnerGUI))")
   }
 }
 

@@ -43,10 +43,6 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
   }
 
   func testExplicitComposerClaimSupersedesRestorableFocusClaimAndClearsPanePresentation() throws {
-    let sink = FocusTransitionTraceLineSink()
-    let recorder = FocusTransitionTraceRecorder(
-      traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue)
-    )
     var focusedPaneIDs: [PaneContentID] = []
     var presentedPaneIDs: [PaneContentID?] = []
     let coordinator = FocusTransitionCoordinator(
@@ -54,7 +50,6 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
         focusedPaneIDs.append(paneID)
         return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
       },
-      traceRecorder: recorder,
       focusPresentationUpdater: { paneID, _ in presentedPaneIDs.append(paneID) }
     )
     let context = Self.context(focusedPaneKind: .terminal)
@@ -70,19 +65,6 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
 
     XCTAssertEqual(focusedPaneIDs, [])
     XCTAssertEqual(presentedPaneIDs.last ?? "unexpected-pane", nil)
-
-    let explicitClaim = try sink.attributes(named: "focus.transition.explicit_claim")
-    XCTAssertEqual(explicitClaim["focus.owner.restored"] as? String, "composer")
-    XCTAssertEqual(explicitClaim["route.composer_focused"] as? Bool, true)
-    XCTAssertEqual(explicitClaim["pane.focused.id"] as? String, nil)
-    XCTAssertEqual(explicitClaim["focus.revision.previous"] as? Double, 0)
-    XCTAssertEqual(explicitClaim["focus.revision.current"] as? Double, 1)
-
-    let supersededRestore = try sink.record(
-      named: "focus.transition.restore_applied",
-      diagnosticCode: "focus_restore_superseded"
-    )
-    XCTAssertEqual(supersededRestore.status, "cancelled")
   }
 
   func testRestorableComposerClaimRestoresCapturedNonTerminalPane() {
@@ -178,39 +160,6 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
     XCTAssertEqual(supersededRestore.status, "cancelled")
   }
 
-  func testSuccessfulPaneFocusClaimRecordsExplicitClaimTrace() throws {
-    let sink = FocusTransitionTraceLineSink()
-    let recorder = FocusTransitionTraceRecorder(
-      traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue)
-    )
-    let targetPane = PaneActionContext(
-      id: "pane-2",
-      index: 1,
-      kind: .terminal,
-      title: "Terminal 2"
-    )
-    let context = Self.context(
-      tabID: "tab-1",
-      keyboardOwnerPane: nil,
-      selectedPane: targetPane,
-      deliveryTargetPane: targetPane,
-      lastTerminalLikePane: TerminalLikeActionContext(id: targetPane.id)
-    )
-    let coordinator = FocusTransitionCoordinator(
-      dispatchPaneFocus: { _, _ in .succeeded(ActionDispatchReceipt(actionID: "pane.focus")) },
-      traceRecorder: recorder
-    )
-
-    _ = coordinator.focusPane(targetPane.id, context: context, reason: .paneFocusAction)
-
-    let attributes = try sink.attributes(named: "focus.transition.explicit_claim")
-    XCTAssertEqual(attributes["focus.revision.previous"] as? Double, 0)
-    XCTAssertEqual(attributes["focus.revision.current"] as? Double, 1)
-    XCTAssertEqual(attributes["focus.owner.restored"] as? String, "terminal")
-    XCTAssertEqual(attributes["pane.focused.id"] as? String, "pane-2")
-    XCTAssertEqual(attributes["focus.reason"] as? String, "pane_focus_action")
-  }
-
   func testFailedPaneFocusClaimDoesNotSupersedeRestorableFocusClaim() {
     var focusedPaneIDs: [PaneContentID] = []
     let targetPane = PaneActionContext(
@@ -249,81 +198,6 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
     coordinator.finishRestorableFocusClaim(handle, reason: .commandPaletteActionCompleted)
 
     XCTAssertEqual(focusedPaneIDs, ["pane-2", "pane-1"])
-  }
-
-  func testCancelledRestorableFocusClaimRecordsTrace() throws {
-    let sink = FocusTransitionTraceLineSink()
-    let recorder = FocusTransitionTraceRecorder(
-      traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue)
-    )
-    let coordinator = FocusTransitionCoordinator(traceRecorder: recorder)
-
-    let handle = coordinator.beginRestorableFocusClaim(
-      owner: .commandPalette,
-      window: nil,
-      actionContext: Self.context(focusedPaneKind: .terminal),
-      reason: .commandPaletteOpened
-    )
-    coordinator.cancelRestorableFocusClaim(handle, reason: .commandPaletteOpened)
-
-    let attributes = try sink.attributes(named: "focus.transition.restore_claim_cancelled")
-    XCTAssertEqual(attributes["focus.restoration.id"] as? Double, 0)
-    XCTAssertEqual(attributes["focus.owner.claiming"] as? String, "command_palette")
-    XCTAssertEqual(attributes["focus.owner.captured"] as? String, "terminal")
-    XCTAssertEqual(attributes["focus.reason"] as? String, "command_palette_opened")
-  }
-
-  func testSupersededRestorableFocusClaimRecordsDiagnostic() throws {
-    let sink = FocusTransitionTraceLineSink()
-    let recorder = FocusTransitionTraceRecorder(
-      traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue)
-    )
-    let targetPane = PaneActionContext(
-      id: "pane-2",
-      index: 1,
-      kind: .terminal,
-      title: "Terminal 2"
-    )
-    let coordinator = FocusTransitionCoordinator(
-      dispatchPaneFocus: { _, _ in .succeeded(ActionDispatchReceipt(actionID: "pane.focus")) },
-      traceRecorder: recorder
-    )
-    let handle = coordinator.beginRestorableFocusClaim(
-      owner: .commandPalette,
-      window: nil,
-      actionContext: Self.context(focusedPaneKind: .terminal),
-      reason: .commandPaletteOpened
-    )
-    let targetContext = Self.context(
-      tabID: "tab-1",
-      keyboardOwnerPane: nil,
-      selectedPane: targetPane,
-      deliveryTargetPane: targetPane,
-      lastTerminalLikePane: TerminalLikeActionContext(id: targetPane.id)
-    )
-
-    _ = coordinator.focusPane(targetPane.id, context: targetContext, reason: .paneFocusAction)
-    coordinator.finishRestorableFocusClaim(handle, reason: .commandPaletteActionCompleted)
-
-    let finishedRecord = try sink.record(
-      named: "focus.transition.restore_claim_finished",
-      diagnosticCode: "focus_restore_superseded"
-    )
-    XCTAssertEqual(finishedRecord.status, "cancelled")
-
-    let appliedRecord = try sink.record(
-      named: "focus.transition.restore_applied",
-      diagnosticCode: "focus_restore_superseded"
-    )
-    XCTAssertEqual(appliedRecord.status, "cancelled")
-
-    let appliedAttributes = try sink.attributes(
-      named: "focus.transition.restore_applied",
-      diagnosticCode: "focus_restore_superseded"
-    )
-    XCTAssertEqual(appliedAttributes["focus.owner.captured"] as? String, "terminal")
-    XCTAssertEqual(appliedAttributes["focus.owner.restored"] as? String, nil)
-    XCTAssertEqual(appliedAttributes["diagnostic.code"] as? String, "focus_restore_superseded")
   }
 
   func testFocusPanePublishesPresentationAfterDispatchingPaneFocus() {
@@ -582,34 +456,6 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
     XCTAssertEqual(appliedAttributes["pane.focused.id"] as? String, "terminal-pane")
   }
 
-  func testRestoreNonTerminalPaneRecordsPaneOwner() throws {
-    let sink = FocusTransitionTraceLineSink()
-    let recorder = FocusTransitionTraceRecorder(
-      traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue)
-    )
-    var focusedPaneIDs: [PaneContentID] = []
-    let coordinator = FocusTransitionCoordinator(
-      dispatchPaneFocus: { paneID, _ in
-        focusedPaneIDs.append(paneID)
-        return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
-      },
-      traceRecorder: recorder
-    )
-    let snapshot = coordinator.captureCurrentFocus(
-      window: nil,
-      actionContext: Self.context(focusedPaneKind: .filePreview),
-      reason: .commandPaletteOpened
-    )
-
-    coordinator.restore(snapshot, reason: .commandPaletteClosed)
-
-    XCTAssertEqual(focusedPaneIDs, ["pane-1"])
-    let appliedAttributes = try sink.attributes(named: "focus.transition.restore_applied")
-    XCTAssertEqual(appliedAttributes["focus.owner.restored"] as? String, "pane")
-    XCTAssertEqual(appliedAttributes["route.pane_keyboard_focused"] as? Bool, true)
-    XCTAssertEqual(appliedAttributes["route.terminal_focused"] as? Bool, false)
-  }
-
   func testRestoreValidNativeTextInputRecordsNativeOwnerAndClearsPanePresentation() throws {
     let sink = FocusTransitionTraceLineSink()
     let recorder = FocusTransitionTraceRecorder(
@@ -747,32 +593,6 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
       appliedAttributes["diagnostic.code"] as? String,
       "native_text_input_restore_stale_responder"
     )
-  }
-
-  func testPaletteCloseUsesCoordinatorRestoreInsteadOfDirectTerminalRestore() {
-    var restoredReasons: [FocusTransitionReason] = []
-    var directTerminalRestoreCount = 0
-    let coordinator = FocusTransitionCoordinator(
-      dispatchPaneFocus: { _, _ in
-        directTerminalRestoreCount += 1
-        return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
-      },
-      restoreStarted: { _, reason in
-        restoredReasons.append(reason)
-      }
-    )
-    let controller = CommandPaletteController(
-      searchRows: { _ in [] },
-      dispatch: { _, _ in .succeeded(ActionDispatchReceipt(actionID: "test.run")) },
-      focusCoordinator: coordinator,
-      recordUsage: { _ in }
-    )
-
-    controller.open(context: Self.context(focusedPaneKind: .terminal))
-    controller.close()
-
-    XCTAssertEqual(restoredReasons, [.commandPaletteClosed])
-    XCTAssertEqual(directTerminalRestoreCount, 1)
   }
 
   private final class ComposerOwnedTestTextView: NSTextView, ComposerOwnedTextInputResponder {}

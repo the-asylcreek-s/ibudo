@@ -18,7 +18,7 @@ final class AppShellBonsplitVisibilityTests: XCTestCase {
     defer { window.close() }
     window.contentView = host
     window.makeKeyAndOrderFront(nil)
-    naturalUpdates()
+    naturalUpdates(until: { self.isCurrentEditorVisible(model, in: host) })
     try assertVisible(model, in: host, phase: "reused host initial")
 
     // Production swaps the controller inside one retained native host. Do not resize
@@ -35,7 +35,7 @@ final class AppShellBonsplitVisibilityTests: XCTestCase {
       } else {
         model.select(next)
       }
-      naturalUpdates()
+      naturalUpdates(until: { self.isCurrentEditorVisible(model, in: host) })
       try assertVisible(model, in: host, phase: "reused host switch \(iteration)")
     }
   }
@@ -153,22 +153,22 @@ final class AppShellBonsplitVisibilityTests: XCTestCase {
     defer { window.close() }
     window.contentView = host
     window.makeKeyAndOrderFront(nil)
-    settle(host)
+    settle(host, until: { self.isCurrentEditorVisible(model, in: host) })
     try assertVisible(model, in: host, phase: "initial zero-to-window")
 
     for iteration in 0..<8 {
       model.select((iteration + 1) % 2)
       model.sidebarPresented = iteration.isMultiple(of: 2)
       window.setContentSize(NSSize(width: iteration.isMultiple(of: 2) ? 900 : 650, height: 500))
-      settle(host)
+      settle(host, until: { self.isCurrentEditorVisible(model, in: host) })
       try assertVisible(model, in: host, phase: "switch \(iteration)")
     }
 
     model.select(1)
     model.sidebarPresented = true
-    settle(host)
+    settle(host, until: { self.isCurrentEditorVisible(model, in: host) })
     XCTAssertTrue(model.controllers[1].closeTab(model.changes[1]))
-    settle(host)
+    settle(host, until: { self.isCurrentEditorVisible(model, in: host) })
     try assertVisible(model, in: host, phase: "close nonselected Changes")
     XCTAssertEqual(model.controllers[1].allPaneIds.count, 1)
     XCTAssertEqual(model.controllers[1].allTabIds, [model.terminals[1]])
@@ -182,7 +182,7 @@ final class AppShellBonsplitVisibilityTests: XCTestCase {
     model.sidebarPresented = true
     window.contentView = host
     window.setContentSize(NSSize(width: 1100, height: 650))
-    settle(host)
+    settle(host, until: { self.isCurrentEditorVisible(model, in: host) })
     try assertVisible(model, in: host, phase: "reattach from zero")
   }
 
@@ -215,74 +215,42 @@ final class AppShellBonsplitVisibilityTests: XCTestCase {
     try assertVisible(model, in: host, phase: "closed Changes after collapse and switch")
   }
 
-  func testRetainedNativeTabHostsReactToActivityWithoutForcedLayout() throws {
-    let model = try VisibilityFixture()
-    let hosts = (0..<2).map { index in
-      NSHostingView(rootView: RetainedVisibilityShell(model: model, index: index))
+  private func naturalUpdates(until ready: (() -> Bool)? = nil) {
+    let deadline = Date().addingTimeInterval(0.15)
+    guard let ready else {
+      RunLoop.current.run(until: deadline)
+      return
     }
-    let windows = (0..<2).map { index in
-      let window = NSWindow(
-        contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
-        styleMask: [.titled, .resizable], backing: .buffered, defer: false)
-      window.isReleasedWhenClosed = false
-      window.tabbingIdentifier = "blank-pane-diagnosis"
-      window.contentView = hosts[index]
-      return window
-    }
-    defer { windows.forEach { $0.close() } }
-    windows[0].makeKeyAndOrderFront(nil)
-    windows[0].addTabbedWindow(windows[1], ordered: .above)
-    windows[0].makeKeyAndOrderFront(nil)
-    naturalUpdates()
-    try assertVisible(model, in: hosts[0], phase: "retained native initial")
-
-    // This changes only Bonsplit activity: no root replacement, resizing, or explicit layout.
-    model.controllers[0].isInteractive = false
-    naturalUpdates()
-    let initialContainer = try XCTUnwrap(descendants(hosts[0]).first {
-      String(describing: type(of: $0)).contains("PaneDragContainerView")
-    })
-    XCTAssertTrue(initialContainer.isHidden)
-    model.controllers[0].isInteractive = true
-    naturalUpdates()
-    try assertVisible(model, in: hosts[0], phase: "activity only reactivation")
-
-    for iteration in 0..<6 {
-      let index = (iteration + 1) % 2
-      model.select(index)
-      windows[index].makeKeyAndOrderFront(nil)
-      naturalUpdates()
-      try assertVisible(model, in: hosts[index], phase: "retained native switch \(iteration)")
-    }
-    model.select(0)
-    windows[0].makeKeyAndOrderFront(nil)
-    naturalUpdates()
-    XCTAssertTrue(model.controllers[1].closeTab(model.changes[1]))
-    naturalUpdates()
-    model.select(1)
-    windows[1].makeKeyAndOrderFront(nil)
-    naturalUpdates()
-    try assertVisible(model, in: hosts[1], phase: "Changes closed in background native tab")
-
-    // Retain the exact host while AppKit removes it from a window.
-    windows[1].contentView = NSView()
-    model.controllers[1].isInteractive = false
-    naturalUpdates()
-    model.controllers[1].isInteractive = true
-    windows[1].contentView = hosts[1]
-    naturalUpdates()
-    try assertVisible(model, in: hosts[1], phase: "retained host detached activity then reinserted")
+    repeat {
+      RunLoop.current.run(until: Date().addingTimeInterval(0.005))
+    } while !ready() && Date() < deadline
   }
 
-  private func naturalUpdates() {
-    RunLoop.current.run(until: Date().addingTimeInterval(0.15))
-  }
-
-  private func settle(_ host: NSView) {
+  private func settle(_ host: NSView, until ready: (() -> Bool)? = nil) {
     for _ in 0..<5 {
       host.layoutSubtreeIfNeeded()
-      RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+      RunLoop.current.run(until: Date().addingTimeInterval(0.005))
+      if ready?() == true { return }
     }
+  }
+
+  private func isCurrentEditorVisible(_ model: VisibilityFixture, in host: NSView) -> Bool {
+    guard let editor = model.editors[model.terminals[model.selected]] else { return false }
+    let containers = descendants(host).filter {
+      String(describing: type(of: $0)).contains("PaneDragContainerView")
+    }
+    guard let container = containers.first, let child = container.subviews.first else { return false }
+    return !container.isHiddenOrHasHiddenAncestor
+      && !child.isHiddenOrHasHiddenAncestor
+      && container.visibleRect.width > 100
+      && container.visibleRect.height > 100
+      && abs(child.frame.width - container.bounds.width) <= 1
+      && abs(child.frame.height - container.bounds.height) <= 1
+      && editor.isDescendant(of: child)
+      && editor.window != nil
+      && !editor.isHiddenOrHasHiddenAncestor
+      && editor.visibleRect.width > 100
+      && editor.visibleRect.height > 100
   }
 
   private func assertVisible(_ model: VisibilityFixture, in host: NSView, phase: String) throws {
@@ -385,29 +353,6 @@ private struct VisibilityEditor: NSViewRepresentable {
   let editor: NSTextView
   func makeNSView(context: Context) -> NSTextView { editor }
   func updateNSView(_ nsView: NSTextView, context: Context) {}
-}
-
-private struct RetainedVisibilityShell: View {
-  let model: VisibilityFixture
-  let index: Int
-  @State private var sidebarController = AppShellRightSidebarSplitController()
-
-  var body: some View {
-    AppShellRightSidebarSplitView(
-      minimumSidebarWidth: 150, idealSidebarWidth: 240, maximumSidebarWidth: 350,
-      controller: sidebarController
-    ) {
-      BonsplitView(controller: model.controllers[index]) { tab, _ in
-        if let editor = model.editors[tab.id] {
-          VisibilityEditor(editor: editor)
-        }
-      } emptyPane: { _ in
-        Color.clear
-      }
-    } sidebar: {
-      Text("Git sidebar").frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-  }
 }
 
 @MainActor

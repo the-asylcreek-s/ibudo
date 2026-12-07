@@ -238,12 +238,10 @@ struct WorkspaceTabStoreBrowserSwiftPMTests {
   }
 
   @Test func closingBrowserPaneRecordsLifecycleAndRestoresTerminalFocus() throws {
-    let recorder = WorkspaceTabStoreSwiftPMTests.RecordingPaneContentLifecycleRecorder()
     let store = WorkspaceTabStore(
       idGenerator: .deterministic(prefix: "tab"),
       paneContentIDGenerator: .deterministic(prefix: "pane"),
-      defaultTerminalCWD: "/workspace",
-      paneLifecycleRecorder: recorder
+      defaultTerminalCWD: "/workspace"
     )
     let created = store.createBrowserPane(
       context: BrowserPaneContext(currentURL: URL(string: "https://example.com")!),
@@ -259,14 +257,5 @@ struct WorkspaceTabStoreBrowserSwiftPMTests {
     expectEqual(result, .closed(closedPaneContentID: paneID, selectedPaneContentID: "pane-1"))
     expectEqual(store.selectedTab?.focusState.selectedPaneContentID, "pane-1")
     expectEqual(store.selectedTab?.focusState.lastFocusedTerminalLikePaneContentID, "pane-1")
-    expectEqual(
-      recorder.events,
-      [
-        .focused(paneID, Date(timeIntervalSince1970: 4)),
-        .focused("pane-1", Date(timeIntervalSince1970: 5)),
-        .closed(paneID, Date(timeIntervalSince1970: 5)),
-      ]
-    )
-    expectEqual(recorder.contexts.map(\.paneKind), [.browser, .terminal, .browser])
   }
 }

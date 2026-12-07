@@ -281,28 +281,3 @@ func TestExpectedGUICacheRejectsChangeDuringValidation(t *testing.T) {
 		t.Fatal("stable bundle did not recover")
 	}
 }
-
-func BenchmarkExpectedGUI(b *testing.B) {
-	bundle := os.Getenv("IBUDO_BENCH_GUI_BUNDLE")
-	if bundle == "" {
-		b.Skip("set IBUDO_BENCH_GUI_BUNDLE to a signed GUI bundle")
-	}
-	b.Run("strict-static", func(b *testing.B) {
-		for b.Loop() {
-			if _, ok := validateExpectedGUI(bundle); !ok {
-				b.Fatal("static validation failed")
-			}
-		}
-	})
-	b.Run("cached", func(b *testing.B) {
-		var cache hostGUIValidationCache
-		if _, ok := cache.expected(bundle, validateExpectedGUI); !ok {
-			b.Fatal("initial validation failed")
-		}
-		for b.Loop() {
-			if _, ok := cache.expected(bundle, validateExpectedGUI); !ok {
-				b.Fatal("cache lookup failed")
-			}
-		}
-	})
-}

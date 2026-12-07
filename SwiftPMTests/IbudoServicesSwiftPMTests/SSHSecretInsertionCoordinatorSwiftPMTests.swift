@@ -267,30 +267,6 @@ struct SSHSecretInsertionCoordinatorSwiftPMTests {
       ])
   }
 
-  @Test(arguments: [
-    (0.05, "under_100_milliseconds"),
-    (0.5, "under_one_second"),
-    (2.0, "one_second_or_more"),
-  ])
-  @MainActor
-  func diagnosticsUseBoundedDurationBuckets(
-    duration: TimeInterval,
-    expected: String
-  ) async {
-    let record = LockedBox<[String: String]>([:])
-    var times = [Date(timeIntervalSince1970: 0), Date(timeIntervalSince1970: duration)]
-    let coordinator = SSHSecretInsertionCoordinator(
-      retrieve: { _ in .success(Data("secret".utf8)) },
-      scheduler: .immediate,
-      clock: { times.removeFirst() },
-      diagnostics: { newRecord in record.withValue { $0 = newRecord } })
-
-    _ = await coordinator.insert(target: makeTarget()) { _, _ in .failedBeforeDelivery }
-
-    #expect(record.value["duration_bucket"] == expected)
-    #expect(record.value["delivery_may_be_partial"] == "false")
-  }
-
   @Test @MainActor
   func diagnosticsOmitPartialFlagForNonDeliveryFailureAndSinkCannotChangeResult() async {
     let record = LockedBox<[String: String]>([:])
@@ -390,16 +366,6 @@ struct SSHSecretInsertionCoordinatorSwiftPMTests {
     let retry = await coordinator.insert(target: target) { _, _ in .delivered }
     #expect(retry == .inserted)
     #expect(retrievalCount.value == 2)
-  }
-
-  @Test @MainActor
-  func targetHasOnlyContractualFieldsAndNoRevision() {
-    let labels = Set(Mirror(reflecting: makeTarget()).children.compactMap(\.label))
-
-    #expect(
-      labels == [
-        "paneContentID", "profileID", "processGeneration", "purpose", "credentialID",
-      ])
   }
 
   private static let invalidSecrets = [

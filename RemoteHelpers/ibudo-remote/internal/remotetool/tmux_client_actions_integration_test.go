@@ -39,7 +39,7 @@ func TestTmuxActionsNavigateOwningClientAcrossHiddenWindows(t *testing.T) {
 			window, pane := parts[0], parts[1]
 			clients := map[string]bool{}
 			attach := func(clientFlags string) string {
-				args := []string{"-c", "import pty,sys; pty.spawn(sys.argv[1:])", "tmux", "-S", socket, "attach-session", "-t", "source"}
+				args := []string{"-c", ptySpawn, "tmux", "-S", socket, "attach-session", "-t", "source"}
 				if clientFlags != "" {
 					args = append(args, "-f", clientFlags)
 				}

@@ -26,8 +26,10 @@ func (f *githubWorkflowFixture) fixtureBranch(oid string) string {
 }
 
 func TestGitHubCreatePublishesAndPreservesPartialResults(t *testing.T) {
+	t.Parallel()
 	for _, reject := range []bool{false, true} {
 		t.Run(fmt.Sprintf("reject=%t", reject), func(t *testing.T) {
+			t.Parallel()
 			f := newGitHubWorkflowFixture(t)
 			var creates, issues, reviews atomic.Int32
 			formBody := "secret-form-body"
@@ -115,8 +117,10 @@ func TestGitHubCreatePublishesAndPreservesPartialResults(t *testing.T) {
 }
 
 func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"immediate", "missing_merge_confirmation", "mismatched_merge_confirmation", "deferred", "already_queued", "dirty_worktree", "moved_remote_head", "unconfirmed_remote_delete", "default_remote_head", "already_deleted_remote_head", "resume_matching_remote_head", "resume_moved_remote_head", "resume_remote_head_read_failed", "cleanup_checkpoint_failed", "cleanup_advance_failed"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			f := newGitHubWorkflowFixture(t)
 			resume := mode == "already_deleted_remote_head" || strings.HasPrefix(mode, "resume_")
 			f.git("push", "--", f.remoteDir, "topic:main")
@@ -450,6 +454,7 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 }
 
 func TestGitHubMergeWorkerAuthorization(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, field, replacement, rules, failure string
 	}{
@@ -474,6 +479,7 @@ func TestGitHubMergeWorkerAuthorization(t *testing.T) {
 		{name: "rules_require_queue", rules: `[{"type":"merge_queue","parameters":{"merge_method":"SQUASH"}}]`, failure: "mergeQueueAuthorityUnavailable"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			f := newGitHubWorkflowFixture(t)
 			var reads, rules, writes atomic.Int32
 			f.transport = func(r *http.Request) (*http.Response, error) {
@@ -567,6 +573,7 @@ func TestGitHubMergeWorkerAuthorization(t *testing.T) {
 }
 
 func TestGitHubMutationRejectsUnboundSpoofedStaleAndDenied(t *testing.T) {
+	t.Parallel()
 	f := newGitHubWorkflowFixture(t)
 	var reads, writes atomic.Int32
 	f.transport = func(r *http.Request) (*http.Response, error) {
@@ -645,8 +652,10 @@ func fixtureBeginViaExchange(t *testing.T, h *hostServices, scope githubMutation
 }
 
 func TestGitHubCreateRecoveryDoesNotReplayEffects(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []githubMutationPhase{githubMutationPublishDispatch, githubMutationDispatch, githubMutationMetadataDispatch} {
 		t.Run(fmt.Sprintf("phase=%d", phase), func(t *testing.T) {
+			t.Parallel()
 			f := newGitHubWorkflowFixture(t)
 			var reads, writes atomic.Int32
 			f.transport = func(r *http.Request) (*http.Response, error) {
@@ -698,6 +707,7 @@ func TestGitHubCreateRecoveryDoesNotReplayEffects(t *testing.T) {
 }
 
 func TestGitHubCreateUsesSelectedBranchWithoutCheckingItOut(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []struct {
 		name, source string
 		deleted      bool
@@ -709,6 +719,7 @@ func TestGitHubCreateUsesSelectedBranchWithoutCheckingItOut(t *testing.T) {
 		{name: "stale base", source: "refs/heads/topic", staleBase: true},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
+			t.Parallel()
 			f := newGitHubWorkflowFixture(t)
 			liveBase := f.baseOID
 			if scenario.staleBase {

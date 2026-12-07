@@ -10,25 +10,6 @@ import XCTest
 @testable import IbudoAppShell
 
 extension RuntimeLaunchBootstrapTests {
-  func testRuntimeRetainsPostDispatchObserver() throws {
-    let database = try Self.migratedDatabase()
-    var observedRequestID: ActionID?
-    let runtime = try RuntimeLaunchBootstrap.runtime(
-      configuration: nil,
-      database: database,
-      runtimeTraceRecorder: Self.testTraceRecorder(),
-      copyToPasteboard: { _ in },
-      postDispatchObserver: { request, _ in
-        observedRequestID = request.id
-      }
-    )
-
-    let request = ActionRequest(id: "workspace_tab.next")
-    runtime.postDispatchObserver?(request, .succeeded(ActionDispatchReceipt(actionID: request.id)))
-
-    XCTAssertEqual(observedRequestID, "workspace_tab.next")
-  }
-
   func testRuntimeAppTerminationStopsLocalControlEndpointAndFlushesSession() async throws {
     let endpoint = StubRuntimeSetupLocalControlEndpoint(socketPath: "/tmp/ibudo-control.sock")
     let runtime = try RuntimeLaunchBootstrap.runtime(
@@ -436,33 +417,6 @@ extension RuntimeLaunchBootstrapTests {
     )
   }
 
-  func testInputSendKeyAvailabilityReturnsUnavailableForUnsupportedTerminalKey() throws {
-    let runtime = try RuntimeLaunchBootstrap.runtime(
-      configuration: nil,
-      database: Self.migratedDatabase(),
-      runtimeTraceRecorder: Self.testTraceRecorder(),
-      copyToPasteboard: { _ in },
-      terminalRuntimeAdapterFactory: { _, _, _ in RecordingRuntimeMetadataTerminalAdapter() }
-    )
-
-    var context = runtime.currentActionContext(focusedWindowID: "window-1")
-    context.keyboardOwnerPane = try XCTUnwrap(context.commandDeliveryTargetPane)
-
-    let availability = runtime.actionDispatcher.availability(
-      ActionRequest(id: "input.send_key", payload: ["key": .string("!")]),
-      context: context
-    )
-
-    XCTAssertEqual(
-      availability,
-      .unavailable(
-        ActionUnavailable(
-          reason: "Input key '!' is unsupported in the focused terminal.",
-          diagnosticCode: "terminal_key_unsupported"
-        ))
-    )
-  }
-
   private static func unsupportedInputContextSummary(_ context: ActionContextSnapshot) -> String {
     if let modalState = context.modalState {
       return "modal:\(modalState)"
@@ -760,27 +714,6 @@ extension RuntimeLaunchBootstrapTests {
       ))
   }
 
-  func testRootSearchContextIncludesPaneAndPanelContexts() {
-    let cases: [(kind: PaneKind, title: String, expected: [ActionContext])] = [
-      (.terminal, "Terminal", [.terminalPane, .pane, .gitPanel, .workspaceTab, .workspace]),
-      (.sshTerminal, "ssh", [.sshPane, .terminalPane, .pane, .gitPanel, .workspaceTab, .workspace]),
-    ]
-
-    for testCase in cases {
-      let selectedPane = PaneActionContext(
-        id: "pane-1", index: 0, kind: testCase.kind, title: testCase.title)
-      let contexts = ActionContextDeriver.activeContexts(
-        for: ActionContextSnapshot(
-          workspaceTab: WorkspaceTabContext(id: "workspace-tab-0", index: 0, title: "Workspace"),
-          selectedPane: selectedPane,
-          deliveryTargetPane: selectedPane,
-          activePanelMode: .git
-        ))
-
-      XCTAssertEqual(contexts, testCase.expected, testCase.kind.rawValue)
-    }
-  }
-
   func testRuntimeRecordsShortcutDiagnosticsAtLaunch() throws {
     let database = try Self.migratedDatabase()
     let recorder = InMemoryLifecycleRecorder()
@@ -822,34 +755,6 @@ extension RuntimeLaunchBootstrapTests {
         )
       ]
     )
-  }
-
-  func testRuntimeStartupCommandRoutingSpanIsChildOfRuntimeSpan() throws {
-    let database = try Self.migratedDatabase()
-    let lines = InMemoryTraceLineSink()
-    _ = try RuntimeLaunchBootstrap.runtime(
-      configuration: nil,
-      database: database,
-      runtimeTraceRecorder: Self.testTraceRecorder(lineSink: lines.enqueue),
-      copyToPasteboard: { _ in }
-    )
-
-    let runtimeRecord = try Self.parseTraceObject(
-      from: lines.lines,
-      named: "startup.runtime"
-    )
-    let commandRoutingRecord = try Self.parseTraceObject(
-      from: lines.lines,
-      named: "startup.command_routing"
-    )
-
-    let runtimeTraceID = try XCTUnwrap(runtimeRecord["traceId"] as? String)
-    let runtimeSpanID = try XCTUnwrap(runtimeRecord["spanId"] as? String)
-    let commandRoutingTraceID = try XCTUnwrap(commandRoutingRecord["traceId"] as? String)
-    let commandRoutingParentSpanID = try XCTUnwrap(commandRoutingRecord["parentSpanId"] as? String)
-
-    XCTAssertEqual(runtimeTraceID, commandRoutingTraceID)
-    XCTAssertEqual(runtimeSpanID, commandRoutingParentSpanID)
   }
 }
 

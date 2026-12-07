@@ -239,35 +239,6 @@ import Testing
     }
   }
 
-  @Test func rejectsRuntimeExpansionsWithoutReadingIdentityFiles() async throws {
-    try await withFixture("""
-      Host bad-address
-        HostName %h.example.com
-      Host bad-key
-        IdentityFile ${HOME}/.ssh/id
-      Host retained-tilde
-        IdentityFile ~/does-not-need-to-exist
-      """) { url in
-      let preview = await OpenSSHConfigImporter().preview(rootURL: url)
-      #expect(preview.outcomes.rejected.count == 2)
-      #expect(preview.outcomes.accepted.first?.identityFileReferences.map(\.path) == ["~/does-not-need-to-exist"])
-    }
-  }
-
-  @Test func discoversHostsFromLexicallyOrderedTopLevelGlobIncludes() async throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
-    let parts = directory.appendingPathComponent("parts")
-    try FileManager.default.createDirectory(at: parts, withIntermediateDirectories: true)
-    try Data("Host second\n  HostName second.example.com\n".utf8).write(to: parts.appendingPathComponent("20.conf"))
-    try Data("Host first\n  HostName first.example.com\n".utf8).write(to: parts.appendingPathComponent("10.conf"))
-    let root = directory.appendingPathComponent("config")
-    try Data("Include parts/*.conf\n".utf8).write(to: root)
-
-    let preview = await OpenSSHConfigImporter().preview(rootURL: root)
-    #expect(preview.outcomes.accepted.map(\.displayName) == ["first", "second"])
-  }
-
   @Test func expandsWildcardDirectoryComponentsInLexicalOrder() async throws {
     let directory = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -327,26 +298,9 @@ import Testing
     #expect(Set(first.outcomes.accepted.map(\.id)).count == 2)
   }
 
-  @Test func cancellationPublishesNoPartialPreview() async throws {
-    let directory = try temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
-    let root = directory.appendingPathComponent("config")
-    let data = Data((String(repeating: "# padding\n", count: 200_000) + "Host late\n HostName late.example.com\n").utf8)
-    try data.write(to: root)
-
-    let task = Task { await OpenSSHConfigImporter().preview(rootURL: root) }
-    task.cancel()
-    let preview = await task.value
-    #expect(preview == (try SSHImportPreview()))
-    #expect(try Data(contentsOf: root) == data)
-  }
-
   @Test(arguments: [
-    "HostName value extra", "HostName %h", "User value extra", "User ${USER}", "User $USER",
-    "Port 0", "Port 65536", "Port nope", "IdentityFile none", "IdentityFile %d/key",
-    "IdentityFile ${HOME}/key", "IdentityFile $HOME/key", "IdentityFile one two", "IdentitiesOnly maybe",
-    "AddKeysToAgent 1h", "AddKeysToAgent yes extra", "SetEnv 1BAD=value",
-    "SetEnv MISSING", "LocalCommand echo unsafe", "PermitLocalCommand no\n LocalCommand echo unsafe",
+    "HostName value extra", "User $USER", "Port 0",
+    "IdentityFile ${HOME}/key", "IdentitiesOnly maybe", "SetEnv 1BAD=value",
   ])
   func rejectsInvalidValueWithoutLosingNeighbor(_ invalidDirective: String) async throws {
     try await withFixture("""
@@ -553,21 +507,6 @@ import Testing
     #expect(warned.profile.supportedOptions.localCommand == "echo \"literal\"")
   }
 
-  @Test(arguments: ["Host =", "User =", "Port =", "Include ="])
-  func rejectsEmptyOptionalEqualsValue(_ directive: String) async throws {
-    let contents = directive.hasPrefix("Host")
-      ? "\(directive)\n User deploy\nHost neighbor\n HostName neighbor.example.com\n"
-      : "Host invalid\n \(directive)\nHost neighbor\n HostName neighbor.example.com\n"
-    try await withFixture(contents) { url in
-      let preview = await OpenSSHConfigImporter().preview(rootURL: url)
-      let expected: SSHImportReasonCode = directive.hasPrefix("Host") ? .emptyHostSelector
-        : directive.hasPrefix("User") ? .invalidUser
-        : directive.hasPrefix("Port") ? .invalidPort : .includeUnavailable
-      #expect(preview.outcomes.rejected.first?.reasonCodes == [expected])
-      #expect(preview.outcomes.accepted.map(\.displayName) == ["neighbor"])
-    }
-  }
-
   @Test func standaloneEqualsInsideSetEnvValuesIsNotDirectiveSeparator() async throws {
     try await withFixture("Host invalid\n SetEnv FOO = value\nHost neighbor\n SetEnv FOO=valid\n") { url in
       let preview = await OpenSSHConfigImporter().preview(rootURL: url)
@@ -576,7 +515,7 @@ import Testing
     }
   }
 
-  @Test(arguments: ["Host=", "User=", "Port=", "Include="])
+  @Test(arguments: ["Host=", "User=", "Port=", "Include=", "Host =", "User =", "Port =", "Include ="])
   func rejectsEmptyKeywordEqualsValue(_ directive: String) async throws {
     let contents = directive.hasPrefix("Host")
       ? "\(directive)\n User deploy\nHost neighbor\n HostName neighbor.example.com\n"

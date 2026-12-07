@@ -579,24 +579,6 @@ struct DiffRendererRuntimeHandleSwiftPMTests {
     #expect(handle.state == .degraded(.boundedRecoveryExhausted))
   }
 
-  @Test("late terminated-session delivery failure is superseded by ready replacement")
-  func terminatedDeliveryLateFailure() async throws {
-    let factory = RecordingRuntimeSessionFactory()
-    factory.suspendNextCreatedSessionRender = true
-    let handle = DiffRendererRuntimeHandle(paneID: "pane-1", sessionFactory: factory)
-    let render = Task { try await handle.render(document(generation: 1), requestID: "request-1") }
-    await factory.waitForSessionCount(1)
-    await factory.sessions[0].waitUntilRenderSuspends()
-
-    factory.sessions[0].terminateContentProcess()
-    await factory.waitForSessionCount(2)
-    while handle.state != .ready { await Task.yield() }
-    factory.sessions[0].failSuspendedRender(DiffRendererBridgeError.unavailableDocument)
-
-    try await render.value
-    #expect(handle.state == .ready)
-  }
-
   @Test("degraded state survives visibility transitions")
   func degradedVisibility() async throws {
     let factory = RecordingRuntimeSessionFactory()

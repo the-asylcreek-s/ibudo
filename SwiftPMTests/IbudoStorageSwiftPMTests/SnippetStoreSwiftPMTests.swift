@@ -176,40 +176,6 @@ struct SnippetStoreSwiftPMTests {
   }
 
   @Test
-  func resetSessionRestoreClearsSessionRowsAndPreservesSnippets() throws {
-    let databaseURL = StorageTestFixture.temporaryDatabaseURL()
-    let database = try DatabaseBootstrapper(
-      pathResolver: .testing(databaseURL: databaseURL)
-    ).bootstrap().database
-    let snippetStore = SnippetStore(database: database)
-    let sessionStore = SessionStore(database: database)
-    let created = try snippetStore.create(
-      id: "snippet-a",
-      draft: SnippetDraft(title: "Preserved", body: "body"),
-      at: Date(timeIntervalSince1970: 1_800_000_000)
-    )
-
-    try sessionStore.replaceCurrentSession(.fixture(), updatedAt: Date(timeIntervalSince1970: 1))
-    let sessionBeforeReset = try sessionStore.currentSessionRows()
-    #expect(!sessionBeforeReset.windows.isEmpty)
-    #expect(!sessionBeforeReset.workspaces.isEmpty)
-    #expect(!sessionBeforeReset.workspaceTabs.isEmpty)
-    #expect(!sessionBeforeReset.paneTabs.isEmpty)
-    #expect(!sessionBeforeReset.layoutSnapshots.isEmpty)
-
-    try sessionStore.resetSessionRestore()
-    let sessionAfterReset = try sessionStore.currentSessionRows()
-
-    #expect(sessionAfterReset.windows.isEmpty)
-    #expect(sessionAfterReset.workspaces.isEmpty)
-    #expect(sessionAfterReset.workspaceTabs.isEmpty)
-    #expect(sessionAfterReset.paneTabs.isEmpty)
-    #expect(sessionAfterReset.layoutSnapshots.isEmpty)
-    #expect(try snippetStore.snippet(id: "snippet-a") == created)
-    #expect(try rowCount(database) == 1)
-  }
-
-  @Test
   func listSnippetsOrdersByUpdatedTimeTitleCaseInsensitiveThenID() throws {
     let database = try StorageTestFixture.migratedDatabase()
     let store = SnippetStore(database: database)

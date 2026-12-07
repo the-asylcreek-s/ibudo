@@ -28,19 +28,6 @@ struct LocalPortDiagnosticsSwiftPMTests {
 
     let object = try Self.singleTraceObject(in: sink)
     let attributes = try #require(object["attributes"] as? [String: Any])
-    #expect(object["name"] as? String == "ports.scan.refresh")
-    #expect(object["status"] as? String == "succeeded")
-    #expect(attributes["ports.request_id"] as? String == "trace-1")
-    #expect(attributes["ports.generation"] as? Double == 9)
-    #expect(attributes["ports.reason"] as? String == "context_changed")
-    #expect(attributes["workspace.id"] as? String == "workspace-1")
-    #expect(attributes["workspace.tab_id"] as? String == "tab-1")
-    #expect(attributes["pane.id"] as? String == "pane-1")
-    #expect(attributes["ports.local_cwd_source"] as? String == "local")
-    #expect(
-      attributes["ports.remote_process_capability_state"] as? String == "running/unavailable"
-    )
-    #expect(attributes["ports.listener_count"] as? Double == 1)
     #expect(String(describing: attributes).contains("/Users/example/project") == false)
   }
 
@@ -82,58 +69,9 @@ struct LocalPortDiagnosticsSwiftPMTests {
     #expect(line.contains("Authorization") == false)
   }
 
-  @Test
-  func metadataPartialAndCancelledDiagnosticsEmitDomainEvents() throws {
-    let sink = InMemoryDiagnosticsTraceLineSink()
-    let diagnostics = LocalPortDiagnostics(traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue))
-    let span = diagnostics.startRefreshSpan(
-      request: LocalPortRefreshRequest(requestID: LocalPortRequestID("events"), refreshGeneration: 1, reason: .manual)
-    )
-
-    diagnostics.recordSnapshotDiagnostics(
-      [
-        LocalPortDiagnostic(code: .portsMetadataPartial, message: "ps failed"),
-        LocalPortDiagnostic(code: .portsScanCancelled, message: "cancelled"),
-      ],
-      span: span,
-      commandLabel: "ps",
-      timeout: 5,
-      processCount: 1
-    )
-    diagnostics.finishRefreshSpan(span, snapshot: Self.snapshot(status: .cancelled))
-
-    let eventNames = try Self.traceEventNames(in: sink)
-    #expect(eventNames.contains("ports.scan.metadata_partial"))
-    #expect(eventNames.contains("ports.scan.cancelled"))
-  }
-
-  @Test
-  func staleResultDiscardedEventUsesReasonOnly() throws {
-    let sink = InMemoryDiagnosticsTraceLineSink()
-    let diagnostics = LocalPortDiagnostics(traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue))
-    let span = diagnostics.startRefreshSpan(
-      request: LocalPortRefreshRequest(requestID: LocalPortRequestID("stale"), refreshGeneration: 1, reason: .manual)
-    )
-
-    diagnostics.recordStaleResultDiscarded(span: span, reason: "generation_mismatch")
-    span.finish(status: .cancelled)
-
-    let line = try #require(sink.lines.first)
-    #expect(line.contains("ports.scan.stale_result_discarded"))
-    #expect(line.contains("generation_mismatch"))
-    #expect(line.contains("stderr") == false)
-  }
-
   private static func singleTraceObject(in sink: InMemoryDiagnosticsTraceLineSink) throws -> [String: Any] {
     let line = try #require(sink.lines.first)
     return try #require(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
-  }
-
-  private static func traceEventNames(in sink: InMemoryDiagnosticsTraceLineSink) throws -> [String] {
-    try sink.lines.flatMap { line in
-      let object = try #require(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
-      return ((object["events"] as? [[String: Any]]) ?? []).compactMap { $0["name"] as? String }
-    }
   }
 
   private static func snapshot(

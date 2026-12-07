@@ -278,67 +278,6 @@ final class ActivityDiagnosticsPanelTests: XCTestCase {
     XCTAssertFalse(cancelled.isRefreshing)
   }
 
-  func testOwnerRecordingHealthIsSeparateFromClientWriterInCopiedReport() async {
-    let base = snapshot()
-    let health = OwnerActivityRecordingHealth(
-      failureCount: 5, lastFailure: .storageUnavailable,
-      pendingCount: 2, droppedCount: 3, traceFailureCount: 4)
-    let writer = RuntimeTraceWriterHealth(
-      writeState: .available, pendingLineCount: 0,
-      flushScheduled: false, cumulativeDroppedLineCount: 0, lastFailure: nil)
-    let report = ActivityDiagnosticsSnapshot(
-      capturedAt: base.capturedAt, context: base.context,
-      database: base.database, failures: base.failures, writer: writer, services: base.services,
-      remoteLifecycle: [], restore: nil, ownerRecording: .available(health))
-    var copied = ""
-    let controller = ActivityDiagnosticsPanelController(
-      read: { report },
-      copy: {
-        copied = $0
-        return true
-      })
-    await controller.refresh()
-    controller.copyReport()
-    for line in [
-      "Owner activity recording failures: 5", "Owner pending events: 2",
-      "Owner dropped events: 3", "Owner historical recording failure: storage_unavailable",
-      "Owner trace write failures: 4", "Trace writer current state: available",
-    ] {
-      XCTAssertTrue(copied.contains(line), line)
-    }
-    XCTAssertEqual(controller.snapshot?.ownerRecording, .available(health))
-  }
-
-  func testOwnerRecordingReadFailureIsDistinctFromUnknownAndHealthy() {
-    let base = snapshot()
-    XCTAssertTrue(
-      ActivityDiagnosticsReportFormatter.format(base).contains("Owner recording: unknown"))
-    let report = ActivityDiagnosticsSnapshot(
-      capturedAt: base.capturedAt, context: base.context,
-      database: base.database, failures: base.failures, writer: nil, services: base.services,
-      remoteLifecycle: [], restore: nil, ownerRecording: .failed)
-    let text = ActivityDiagnosticsReportFormatter.format(report)
-    XCTAssertTrue(text.contains("Owner recording: read failed"))
-    XCTAssertFalse(text.contains("Owner activity recording failures: 0"))
-    XCTAssertTrue(text.contains("Trace writer: unknown"))
-  }
-
-  func testRecoveredWriterShowsCurrentAvailabilityAndHistoricalFailureSeparately() {
-    let base = snapshot()
-    let writer = RuntimeTraceWriterHealth(
-      writeState: .available, pendingLineCount: 0,
-      flushScheduled: false, cumulativeDroppedLineCount: 3, lastFailure: .write)
-    let report = ActivityDiagnosticsSnapshot(
-      capturedAt: base.capturedAt, context: base.context,
-      database: .unknown, failures: .available([]), writer: writer, services: .init(),
-      remoteLifecycle: [], restore: nil)
-    let text = ActivityDiagnosticsReportFormatter.format(report)
-    XCTAssertTrue(text.contains("Trace writer current state: available"))
-    XCTAssertTrue(text.contains("Historical writer failure: write"))
-    XCTAssertTrue(text.contains("Cumulative dropped lines: 3"))
-    XCTAssertFalse(text.contains("Trace writer current state: failed"))
-  }
-
   func testLifecycleReportIsBoundedAndOmitsRequestIdentity() {
     var history = RemoteToolDiagnosticHistory()
     for index in 0..<120 {

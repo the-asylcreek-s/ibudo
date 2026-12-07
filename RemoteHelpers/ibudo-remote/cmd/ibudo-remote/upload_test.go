@@ -13,11 +13,8 @@ import (
 )
 
 func TestUploadCommandsAndSignalCleanup(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "ibudo-remote")
-	build := exec.Command("go", "build", "-o", binary, ".")
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatal(err, string(output))
-	}
+	t.Parallel()
+	binary := testRemoteBinary(t)
 	home := exec.Command(binary, "internal-upload-home")
 	output, err := home.Output()
 	if err != nil {

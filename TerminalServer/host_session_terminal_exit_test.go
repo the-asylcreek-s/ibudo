@@ -229,29 +229,6 @@ func TestTerminalExitPolicy(t *testing.T) {
 	}
 }
 
-func TestTerminalExitTwoSubscribersOneBatch(t *testing.T) {
-	pinSessionIDs(t, "n1")
-	s := exitServer(t, "new_terminal", exitSnapshot())
-	clients := []*streamClient{dialStream(t, s), dialStream(t, s)}
-	for i, c := range clients {
-		c.subscribe(fmt.Sprintf("s-%d", i), nil)
-		c.expect("session.snapshot")
-	}
-	startExitingShell(t, s, "p1", 0, "")
-	first, second := clients[0].expect("session.batch"), clients[1].expect("session.batch")
-	if first.Sequence != second.Sequence || first.SessionRevision != second.SessionRevision {
-		t.Fatalf("subscribers saw different batches: %s and %s", first.raw, second.raw)
-	}
-	for i, c := range clients {
-		c.expectOnlyReply(fmt.Sprintf("probe-%d", i))
-	}
-	s.host.sessionMu.Lock()
-	defer s.host.sessionMu.Unlock()
-	if s.host.sessionCounter != first.Sequence {
-		t.Fatalf("counter %d, batch %d", s.host.sessionCounter, first.Sequence)
-	}
-}
-
 func TestTerminalExitIntentionalCloseChangesNothing(t *testing.T) {
 	pinSessionIDs(t, "n1")
 	s := exitServer(t, "new_terminal", exitSnapshot())

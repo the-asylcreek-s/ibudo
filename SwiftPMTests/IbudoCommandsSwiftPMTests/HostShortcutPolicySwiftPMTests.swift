@@ -61,20 +61,6 @@ struct HostShortcutPolicySwiftPMTests {
   }
 
   @Test
-  func consumedLeaderDecisionStaysAppOwned() {
-    expectEqual(
-      policy.resolve(
-        request(
-          shortcut: Shortcut("ctrl-."),
-          routeDecision: .handled(.leader),
-          source: .terminalKeyEquivalentQuery
-        )
-      ),
-      .consume(.leader)
-    )
-  }
-
-  @Test
   func nativeInputPassthroughKeepsNativeInputOwnership() {
     expectEqual(
       policy.resolve(

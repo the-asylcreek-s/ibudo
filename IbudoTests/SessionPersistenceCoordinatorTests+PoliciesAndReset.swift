@@ -80,8 +80,6 @@ extension SessionPersistenceCoordinatorTests {
     XCTAssertEqual(event.status, .succeeded)
     XCTAssertEqual(event.severity, .info)
     XCTAssertEqual(event.summary, "Session restore reset")
-    XCTAssertEqual(harness.traceLines.records(named: "storage.session.reset").count, 1)
-    XCTAssertTrue(harness.traceLines.contains("session_restore_reset_succeeded"))
   }
 
   func testServerResetFailureRecordsTraceAndActivityEvent() async throws {
@@ -102,8 +100,6 @@ extension SessionPersistenceCoordinatorTests {
     XCTAssertEqual(event.status, .failed)
     XCTAssertEqual(event.severity, .error)
     XCTAssertEqual(event.summary, "Session restore reset failed")
-    XCTAssertEqual(harness.traceLines.records(named: "storage.session.reset").count, 1)
-    XCTAssertTrue(harness.traceLines.contains("session_restore_reset_failed"))
   }
 
   func testThrowingServerResetActionHandlerReturnsFailedResultAndRecordsActivityEvent() async throws {

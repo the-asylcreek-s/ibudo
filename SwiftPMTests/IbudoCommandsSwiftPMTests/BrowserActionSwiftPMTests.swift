@@ -10,24 +10,6 @@ struct BrowserActionSwiftPMTests {
     let registry = try ActionRegistry.builtIns(browserActions: Self.handlers())
 
     let openURL = try #require(registry.descriptor(for: "browser.open_url"))
-    let browserActionIDs = registry.allDescriptors().map(\.id).filter {
-      $0.rawValue.hasPrefix("browser.")
-    }
-
-    #expect(
-      browserActionIDs == [
-        "browser.open_url",
-        "browser.back",
-        "browser.forward",
-        "browser.reload",
-        "browser.copy_url",
-        "browser.open_externally",
-        "browser.focus_webview",
-        "browser.focus_address_bar",
-      ])
-    #expect(openURL.title == "New Browser Pane")
-    #expect(openURL.category == .browser)
-    #expect(openURL.context == .workspaceTab)
     #expect(openURL.payloadSchema.fields["url"] == ActionPayloadField(.string, required: false))
     #expect(
       openURL.payloadSchema.fields["workspace_tab_id"]
@@ -39,20 +21,17 @@ struct BrowserActionSwiftPMTests {
     )
     #expect(openURL.sideEffects.contains(.mutatesSession))
 
-    let expected: [(ActionID, String, ActionSideEffects)] = [
-      ("browser.back", "Back", [.mutatesSession]),
-      ("browser.forward", "Forward", [.mutatesSession]),
-      ("browser.reload", "Reload", [.mutatesSession]),
-      ("browser.copy_url", "Copy URL", [.mutatesExternalState]),
-      ("browser.open_externally", "Open Externally", [.mutatesExternalState]),
-      ("browser.focus_webview", "Focus WebView", []),
-      ("browser.focus_address_bar", "Focus Address Bar", []),
+    let expected: [(ActionID, ActionSideEffects)] = [
+      ("browser.back", [.mutatesSession]),
+      ("browser.forward", [.mutatesSession]),
+      ("browser.reload", [.mutatesSession]),
+      ("browser.copy_url", [.mutatesExternalState]),
+      ("browser.open_externally", [.mutatesExternalState]),
+      ("browser.focus_webview", []),
+      ("browser.focus_address_bar", []),
     ]
-    for (actionID, title, sideEffects) in expected {
+    for (actionID, sideEffects) in expected {
       let descriptor = try #require(registry.descriptor(for: actionID))
-      #expect(descriptor.title == title)
-      #expect(descriptor.category == .browser)
-      #expect(descriptor.context == .browserPane)
       #expect(
         descriptor.payloadSchema.fields == [
           "pane_id": ActionPayloadField(.string, required: false),

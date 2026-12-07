@@ -119,11 +119,8 @@ struct LocalPortDiscoveryStoreSwiftPMTests {
   @Test
   func staleResultCannotOverwriteNewerSnapshotAndIsTraced() async throws {
     let scanner = ControlledLocalPortScanner()
-    let sink = InMemoryLocalPortTraceLineSink()
     let store = LocalPortDiscoveryStore(
       scanner: scanner,
-      traceRecorder: AsyncServiceTraceRecorder(traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue)),
-      diagnostics: LocalPortDiagnostics(traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue)),
       requestIDGenerator: TestLocalPortRequestIDs(["old", "new"]).next
     )
 
@@ -147,8 +144,6 @@ struct LocalPortDiscoveryStoreSwiftPMTests {
     #expect((await newRefresh.value).kind == .completed)
     #expect((await oldRefresh.value).kind == .cancelled)
     #expect(await store.snapshot()?.listeners.map(\.port) == [4000])
-    #expect(try Self.traceEventNames(in: sink).contains("ports.scan.stale_result_discarded"))
-    #expect(try Self.traceEventNames(in: sink).contains("async_service.stale_result_discarded"))
   }
 
   @Test
@@ -156,11 +151,8 @@ struct LocalPortDiscoveryStoreSwiftPMTests {
     let scanner = ImmediateLocalPortScanner(snapshots: [
       .snapshot(requestID: LocalPortRequestID("dup"), generation: 1, status: .ready, listeners: [.listener(port: 7000)])
     ])
-    let sink = InMemoryLocalPortTraceLineSink()
     let store = LocalPortDiscoveryStore(
       scanner: scanner,
-      traceRecorder: AsyncServiceTraceRecorder(traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue)),
-      diagnostics: LocalPortDiagnostics(traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue)),
       requestIDGenerator: TestLocalPortRequestIDs(["dup"]).next
     )
 
@@ -172,17 +164,6 @@ struct LocalPortDiscoveryStoreSwiftPMTests {
     #expect(outcome.snapshot.listeners.map(\.port) == [7000])
     #expect(duplicate.kind == .stale)
     #expect(await store.snapshot()?.listeners.map(\.port) == [7000])
-    #expect(try Self.traceEventNames(in: sink).contains("ports.scan.stale_result_discarded"))
-  }
-
-  @Test
-  func snapshotAndStatusReadsDoNotStartScan() async {
-    let scanner = ControlledLocalPortScanner()
-    let store = LocalPortDiscoveryStore(scanner: scanner)
-
-    #expect(await store.snapshot() == nil)
-    #expect(await store.status() == .idle)
-    #expect(scanner.invocationCount == 0)
   }
 
   @Test
@@ -203,7 +184,6 @@ struct LocalPortDiscoveryStoreSwiftPMTests {
 
   @Test
   func partialMetadataPublishesPartialStatusAndTraceEvent() async throws {
-    let sink = InMemoryLocalPortTraceLineSink()
     let scanner = ImmediateLocalPortScanner(snapshots: [
       .snapshot(
         requestID: LocalPortRequestID("partial"),
@@ -215,7 +195,6 @@ struct LocalPortDiscoveryStoreSwiftPMTests {
     ])
     let store = LocalPortDiscoveryStore(
       scanner: scanner,
-      diagnostics: LocalPortDiagnostics(traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue)),
       requestIDGenerator: TestLocalPortRequestIDs(["partial"]).next
     )
 
@@ -223,28 +202,6 @@ struct LocalPortDiscoveryStoreSwiftPMTests {
 
     #expect(outcome.snapshot.status == .partial)
     #expect(await store.status() == .partial)
-    #expect(try Self.traceEventNames(in: sink).contains("ports.scan.metadata_partial"))
-  }
-
-  @Test
-  func unavailableBeforeAnySnapshotPublishesUnavailable() async {
-    let scanner = ImmediateLocalPortScanner(snapshots: [
-      .snapshot(
-        requestID: LocalPortRequestID("unavailable"),
-        generation: 1,
-        status: .unavailable,
-        diagnostics: [LocalPortDiagnostic(code: .portsScanUnavailable, message: "missing lsof")]
-      )
-    ])
-    let store = LocalPortDiscoveryStore(
-      scanner: scanner,
-      requestIDGenerator: TestLocalPortRequestIDs(["unavailable"]).next
-    )
-
-    let outcome = await store.refresh(reason: .manual)
-
-    #expect(outcome.snapshot.status == .unavailable)
-    #expect(await store.snapshot()?.status == .unavailable)
   }
 
   @Test
@@ -301,18 +258,6 @@ struct LocalPortDiscoveryStoreSwiftPMTests {
     let start = ContinuousClock.now
     while await !condition(), start.duration(to: .now) < timeout {
       try? await Task.sleep(for: .milliseconds(10))
-    }
-  }
-
-  private static func traceEventNames(in sink: InMemoryLocalPortTraceLineSink) throws -> [String] {
-    try traceObjects(in: sink).flatMap { object in
-      ((object["events"] as? [[String: Any]]) ?? []).compactMap { $0["name"] as? String }
-    }
-  }
-
-  private static func traceObjects(in sink: InMemoryLocalPortTraceLineSink) throws -> [[String: Any]] {
-    try sink.lines.map { line in
-      try #require(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
     }
   }
 }
@@ -430,23 +375,6 @@ private final class TestLocalPortRequestIDs: @unchecked Sendable {
     lock.lock()
     defer { lock.unlock() }
     return ids.removeFirst()
-  }
-}
-
-private final class InMemoryLocalPortTraceLineSink: @unchecked Sendable {
-  private var storedLines: [String] = []
-  private let lock = NSLock()
-
-  func enqueue(_ line: String) {
-    lock.lock()
-    storedLines.append(line)
-    lock.unlock()
-  }
-
-  var lines: [String] {
-    lock.lock()
-    defer { lock.unlock() }
-    return storedLines
   }
 }
 

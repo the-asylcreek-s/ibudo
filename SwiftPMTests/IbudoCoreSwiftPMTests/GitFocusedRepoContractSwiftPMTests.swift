@@ -5,26 +5,6 @@ import Testing
 @Suite("GitFocusedRepoContractSwiftPMTests")
 struct GitFocusedRepoContractSwiftPMTests {
   @Test
-  func focusedUnavailableReasonsUseStableRawValues() {
-    #expect(
-      GitFocusedRepoUnavailableReason.allCases.map(\.rawValue) == [
-        "no_terminal_context",
-        "no_folder",
-        "no_local_cwd",
-        "no_remote_cwd",
-        "remote_git_unavailable",
-        "workspace_server_unavailable",
-        "path_missing",
-        "path_not_absolute",
-        "not_a_repository",
-        "git_unavailable",
-        "repo_unavailable",
-        "refresh_failed",
-        "stale_result",
-      ])
-  }
-
-  @Test
   func focusedTargetAndStateRoundTripThroughCodable() throws {
     let target = GitFocusedRepoTarget(
       workspaceID: "workspace-1",

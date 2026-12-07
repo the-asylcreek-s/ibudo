@@ -90,26 +90,6 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     XCTAssertEqual(surface.controller.allTabIds, tabs)
   }
 
-  func testKeymapSendKeyReachesTheForwardedTerminal() async throws {
-    let owner = OwnerPaneService(rows: try SessionRestoreFixture.validTwoTabRows())
-    let graph = try makeGraph(await load(owner))
-    defer { graph.retire() }
-    let pane = try XCTUnwrap(
-      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .terminal })
-    let target = PaneActionContext(id: pane.id, index: 0, kind: .terminal, title: "Terminal")
-    let context = ActionContextSnapshot(
-      keyboardOwnerPane: target, selectedPane: target, deliveryTargetPane: target)
-
-    // A user keymap binding such as `"cmd-k": ["input.send_key", { "key": "alt-z" }]`.
-    let result = graph.dispatch(
-      ActionRequest(id: "input.send_key", payload: ["key": .string("alt-z")]), context: context)
-
-    guard case .unavailable(let unavailable) = result else { return }
-    XCTAssertNotEqual(
-      unavailable.diagnosticCode, ForwardedWorkspaceGraph.unsupportedAction.diagnosticCode)
-    XCTAssertTrue(unavailable.diagnosticCode.hasPrefix("terminal_key_"), unavailable.diagnosticCode)
-  }
-
   func testForwardedClipboardAndDropDeliverTextButNeverViewerFiles() async throws {
     let owner = OwnerPaneService(rows: try SessionRestoreFixture.validTwoTabRows())
     let socket = try TerminalAttachFixture(owner: owner.identity, capturesInput: true)

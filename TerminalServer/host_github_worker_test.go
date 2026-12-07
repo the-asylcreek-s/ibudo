@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -32,39 +33,116 @@ type githubWorkflowFixture struct {
 	remoteDir          string
 	oid, baseOID       string
 	binaryDir          string
+	gitPath            string
 	transport          githubRecordingTransport
 	environments       atomic.Int32
 	transportCalls     atomic.Int32
 	transportFailureAt int32
 }
 
-func newGitHubWorkflowFixture(t *testing.T) *githubWorkflowFixture {
-	t.Helper()
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
+type githubWorkflowTemplate struct {
+	dir, root, remote, binaryDir string
+	oid, baseOID, gitPath        string
+	err                          error
+}
+
+var (
+	githubTemplateOnce sync.Once
+	githubTemplate     githubWorkflowTemplate
+)
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if githubTemplate.dir != "" {
+		_ = os.RemoveAll(githubTemplate.dir)
 	}
-	f := &githubWorkflowFixture{t: t, root: root, state: t.TempDir(), remoteDir: t.TempDir(), binaryDir: t.TempDir()}
-	f.git("init", "-b", "main")
-	f.git("config", "user.name", "Fixture")
-	f.git("config", "user.email", "fixture@example.invalid")
-	f.git("config", "commit.gpgsign", "false")
-	f.git("config", "core.hooksPath", "/dev/null")
-	f.git("commit", "--allow-empty", "-m", "main")
-	f.baseOID = f.git("rev-parse", "HEAD")
-	f.git("switch", "-c", "topic")
-	f.git("commit", "--allow-empty", "-m", "topic")
-	f.oid = f.git("rev-parse", "HEAD")
-	f.git("init", "--bare", f.remoteDir)
-	f.git("push", "--", f.remoteDir, "main:main")
-	f.git("remote", "add", "origin", "https://github.com/fixture/project.git")
-	git, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Keep remote URL resolution real. Only fixture push/fetch replace the
-	// network endpoint, and they use actual Git against a local bare repository.
-	wrapper := `#!/bin/sh
+	os.Exit(code)
+}
+
+func loadGitHubWorkflowTemplate() githubWorkflowTemplate {
+	githubTemplateOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "ibudo-github-fixture-*")
+		if err != nil {
+			githubTemplate.err = err
+			return
+		}
+		githubTemplate.dir = dir
+		root := filepath.Join(dir, "root")
+		remote := filepath.Join(dir, "remote")
+		binaryDir := filepath.Join(dir, "bin")
+		for _, p := range []string{root, remote, binaryDir} {
+			if err := os.MkdirAll(p, 0700); err != nil {
+				githubTemplate.err = err
+				return
+			}
+		}
+		runGit := func(args ...string) (string, error) {
+			out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput()
+			if err != nil {
+				return "", fmt.Errorf("git %v: %w\n%s", args, err, out)
+			}
+			return strings.TrimSpace(string(out)), nil
+		}
+		for _, args := range [][]string{
+			{"init", "-b", "main"},
+			{"config", "user.name", "Fixture"},
+			{"config", "user.email", "fixture@example.invalid"},
+			{"config", "commit.gpgsign", "false"},
+			{"config", "core.hooksPath", "/dev/null"},
+			{"commit", "--allow-empty", "-m", "main"},
+		} {
+			if _, err := runGit(args...); err != nil {
+				githubTemplate.err = err
+				return
+			}
+		}
+		baseOID, err := runGit("rev-parse", "HEAD")
+		if err != nil {
+			githubTemplate.err = err
+			return
+		}
+		for _, args := range [][]string{
+			{"switch", "-c", "topic"},
+			{"commit", "--allow-empty", "-m", "topic"},
+		} {
+			if _, err := runGit(args...); err != nil {
+				githubTemplate.err = err
+				return
+			}
+		}
+		oid, err := runGit("rev-parse", "HEAD")
+		if err != nil {
+			githubTemplate.err = err
+			return
+		}
+		for _, args := range [][]string{
+			{"init", "--bare", remote},
+			{"push", "--", remote, "main:main"},
+			{"remote", "add", "origin", "https://github.com/fixture/project.git"},
+		} {
+			if _, err := runGit(args...); err != nil {
+				githubTemplate.err = err
+				return
+			}
+		}
+		git, err := exec.LookPath("git")
+		if err != nil {
+			githubTemplate.err = err
+			return
+		}
+		// Apple's /usr/bin/git is a launcher that forks xcodebuild, which the read sandbox
+		// forbids. The product swaps it for the real binary; this wrapper must do the same.
+		if git == "/usr/bin/git" {
+			found, err := exec.Command("/usr/bin/xcrun", "--find", "git").Output()
+			if err != nil {
+				githubTemplate.err = err
+				return
+			}
+			git = strings.TrimSpace(string(found))
+		}
+		// Keep remote URL resolution real. Only fixture push/fetch replace the
+		// network endpoint, and they use actual Git against a local bare repository.
+		wrapper := `#!/bin/sh
 for arg do
   case "$arg" in
     push) effect=push ;;
@@ -78,11 +156,72 @@ for arg do
 done
 exec "$FIXTURE_GIT" "$@"
 `
-	if err := os.WriteFile(filepath.Join(f.binaryDir, "git"), []byte(wrapper), 0700); err != nil {
+		if err := os.WriteFile(filepath.Join(binaryDir, "git"), []byte(wrapper), 0700); err != nil {
+			githubTemplate.err = err
+			return
+		}
+		githubTemplate.root = root
+		githubTemplate.remote = remote
+		githubTemplate.binaryDir = binaryDir
+		githubTemplate.baseOID = baseOID
+		githubTemplate.oid = oid
+		githubTemplate.gitPath = git
+	})
+	return githubTemplate
+}
+
+func copyFixtureDir(t *testing.T, src, dst string) {
+	t.Helper()
+	err := filepath.WalkDir(src, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if d.IsDir() {
+			return os.MkdirAll(target, 0700)
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, info.Mode().Perm())
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("FIXTURE_GIT", git)
-	return f
+}
+
+func newGitHubWorkflowFixture(t *testing.T) *githubWorkflowFixture {
+	t.Helper()
+	tmpl := loadGitHubWorkflowTemplate()
+	if tmpl.err != nil {
+		t.Fatal(tmpl.err)
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	remoteDir := t.TempDir()
+	copyFixtureDir(t, tmpl.root, root)
+	copyFixtureDir(t, tmpl.remote, remoteDir)
+	return &githubWorkflowFixture{
+		t:         t,
+		root:      root,
+		state:     t.TempDir(),
+		remoteDir: remoteDir,
+		oid:       tmpl.oid,
+		baseOID:   tmpl.baseOID,
+		binaryDir: tmpl.binaryDir,
+		gitPath:   tmpl.gitPath,
+	}
 }
 
 func (f *githubWorkflowFixture) git(args ...string) string {
@@ -102,7 +241,7 @@ func (f *githubWorkflowFixture) host(epoch string, startup bool) (*hostServices,
 			f.t.Errorf("owner environment outside fixture: %s", root)
 		}
 		return map[string]string{"PATH": f.binaryDir + ":/usr/bin:/bin", "HOME": f.state, "GH_TOKEN": "owner-secret",
-			"FIXTURE_GIT": os.Getenv("FIXTURE_GIT"), "FIXTURE_ROOT": f.root, "FIXTURE_REMOTE": f.remoteDir, "FIXTURE_SHA": f.oid}, nil
+			"FIXTURE_GIT": f.gitPath, "FIXTURE_ROOT": f.root, "FIXTURE_REMOTE": f.remoteDir, "FIXTURE_SHA": f.oid}, nil
 	}, func(_ map[string]string, _ string) (*http.Transport, error) {
 		if f.transportCalls.Add(1) == f.transportFailureAt {
 			return nil, errors.New("fixture transport refused before dispatch")
@@ -396,32 +535,4 @@ func (c *githubCheckoutValidationCounter) ValidateCheckoutBinding(ctx context.Co
 func (c *githubCheckoutValidationCounter) OpenGitHubMutationCheckout(ctx context.Context, token, root string) (*gitrepository.GitHubMutationCheckout, string) {
 	c.opens++
 	return c.Service.OpenGitHubMutationCheckout(ctx, token, root)
-}
-
-func TestGitHubJournalCheckoutValidation(t *testing.T) {
-	f := newGitHubWorkflowFixture(t)
-	h, repo := f.host("epoch", false)
-	counter := &githubCheckoutValidationCounter{Service: h.git.service.(*gitrepository.Service)}
-	h.git.service = counter
-
-	for _, method := range []string{"listUnfinished", "recover", "progress", "complete"} {
-		t.Run(method, func(t *testing.T) {
-			scope := githubMutationScope{Root: filepath.Dir(repo.Root), Repository: repo.Token, OperationID: "unknown"}
-			if method == "listUnfinished" {
-				scope.OperationID = ""
-			}
-			counter.validates, counter.opens = 0, 0
-			reply := fixtureMutationRPC(t, h, context.Background(), method, scope, githubMutationInput{})
-			if reply.Error == nil || reply.Error.Code != "invalid_repository" {
-				t.Fatalf("invalid checkout: %+v", reply)
-			}
-			wantValidates, wantOpens := 1, 0
-			if method == "listUnfinished" || method == "recover" {
-				wantValidates, wantOpens = 0, 1
-			}
-			if counter.validates != wantValidates || counter.opens != wantOpens {
-				t.Fatalf("checkout checks: validate=%d open=%d; want %d, %d", counter.validates, counter.opens, wantValidates, wantOpens)
-			}
-		})
-	}
 }

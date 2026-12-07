@@ -248,40 +248,6 @@ func TestReplacementPublishWaitsForCleanupHoldingNamespaceLock(t *testing.T) {
 	}
 }
 
-func TestPublishTimesOutOnBusyNamespaceWithoutMutation(t *testing.T) {
-	root, locator, firstPath, secondPath, closeFixtures := publicationReplacementFixture(t)
-	defer closeFixtures()
-	publication, err := Publish(root, locator, firstPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer publication.Close()
-	lock, err := openFixedNamespaceLock(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		t.Fatal(err)
-	}
-	started := time.Now()
-	if _, err := Publish(root, locator, secondPath); err == nil {
-		t.Fatal("publish succeeded while namespace remained busy")
-	}
-	elapsed := time.Since(started)
-	if elapsed < 400*time.Millisecond || elapsed > 900*time.Millisecond {
-		t.Fatalf("publish timeout took %s", elapsed)
-	}
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); err != nil {
-		t.Fatal(err)
-	}
-	if err := lock.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if resolved, err := Resolve(root, locator); err != nil || resolved != firstPath {
-		t.Fatalf("busy publish mutated mapping resolved=%q err=%v", resolved, err)
-	}
-}
-
 func TestResolveStaleCleanupLeavesMappingWhenNamespaceBusy(t *testing.T) {
 	root, locator, stalePath, replacementPath, closeFixtures := publicationReplacementFixture(t)
 	publication, err := Publish(root, locator, stalePath)

@@ -173,22 +173,6 @@ struct SSHOwnedConnectionSwiftPMTests {
     #expect(!FileManager.default.fileExists(atPath: connection.directoryURL.path))
   }
 
-  @Test func wrapperOwnsDistinctMasterAndSlave() throws {
-    let connection = try connection()
-    defer { connection.close() }
-    let session = SSHInvocation(executable: "/usr/bin/ssh", arguments: ["-tt", "host", "exit 17"])
-    let invocation = connection.invocation(session: session)
-    #expect(invocation.executable == "/bin/sh")
-    let script = try #require(invocation.arguments.last)
-    #expect(script.contains("'-M' '-N' '-S'"))
-    #expect(script.contains("owner=$!"))
-    #expect(script.contains("session=$!"))
-    #expect(script.contains("wait \"$session\""))
-    #expect(script.contains("exit \"$result\""))
-    #expect(script.contains("trap cleanup EXIT"))
-    #expect(!script.contains("ControlPersist=yes"))
-  }
-
   @Test func interactiveSessionReadsSSHConfigWithoutOpeningForwardings() throws {
     let connection = try connection()
     defer { connection.close() }

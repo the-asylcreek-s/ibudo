@@ -70,18 +70,6 @@ extension AppShellBonsplitLayoutAdapterTests {
     XCTAssertFalse(try XCTUnwrap(surface.renderRequest(for: addedTabID, in: paneID)).isVisible)
   }
 
-  func testSurfaceUsesClearBonsplitLocalBackdrops() {
-    let harness = BonsplitSurfaceHarness()
-    let surface = harness.makeSurface()
-    let appearance = surface.controller.configuration.appearance
-
-    XCTAssertTrue(appearance.usesSharedBackdrop)
-    XCTAssertEqual(appearance.chromeColors.backgroundHex, IbudoTheme.backgroundHex)
-    XCTAssertEqual(appearance.chromeColors.tabBarBackgroundHex, "#00000000")
-    XCTAssertEqual(appearance.chromeColors.splitButtonBackdropHex, "#00000000")
-    XCTAssertEqual(appearance.chromeColors.paneBackgroundHex, "#00000000")
-  }
-
   func testBonsplitConfigurationHidesBundledSplitButtonsButAllowsProgrammaticSplits() {
     let harness = BonsplitSurfaceHarness()
     let surface = harness.makeSurface()

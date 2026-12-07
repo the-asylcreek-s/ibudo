@@ -504,19 +504,6 @@ final class SessionRestorePlannerTests: XCTestCase {
     XCTAssertNil(workspace.tabs[0].paneContents[0].titleOverride)
   }
 
-  func testLayoutPayloadJSONFixtureDecodesIntoRuntimeLayoutState() throws {
-    let payload = SessionRestoreFixture.layoutPayload(
-      tabID: "tab-a",
-      paneIDs: ["pane-a", "pane-b"],
-      slotIDs: ["slot-a", "slot-b"]
-    )
-    let json = try SessionRestoreFixture.json(payload)
-
-    let decoded = try JSONDecoder().decode(SessionLayoutPayloadV1.self, from: Data(json.utf8))
-
-    XCTAssertEqual(decoded.layoutState.validationResult(contentIDs: ["pane-a", "pane-b"]), .valid)
-  }
-
   func testPlanStructureFlagsMatchModes() throws {
     let planner = SessionRestorePlanner(defaultTerminalCWD: "/Users/example")
     let empty = try planner.plan(

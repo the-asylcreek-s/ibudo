@@ -13,6 +13,7 @@ extension ForwardedFilesOwnershipTests {
     let server = try hostToolOwner()
     let (_, graph) = try await makeRuntime(
       owner: server, methods: ["tools.read", "tools.action"])
+    graph.tools.pollInterval = .milliseconds(50)
     await server.publishTools(hostToolSnapshot())
     try await waitForFiles {
       graph.actionContext().lastTerminalLikePane?.resolvedTerminalContext?.remoteTools != nil
@@ -31,6 +32,7 @@ extension ForwardedFilesOwnershipTests {
       serverSessionPersistence: ServerSessionPersistence(
         service: service, revision: "remote", owner: .local(clientDatabase: nil)),
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
+    owner.ordinaryTerminalTools?.pollInterval = .milliseconds(50)
     let palette = owner.commandPaletteController
     palette.open(context: owner.currentActionContextSnapshot())
     palette.updateQuery("tool-buffer")
@@ -78,7 +80,7 @@ extension ForwardedFilesOwnershipTests {
   }
 
   func testToolReadDisconnectKeepsRegistrationUntilExpiry() async throws {
-    let (server, graph) = try await showToolsBeforeDisconnect(ttl: 2_500)
+    let (server, graph) = try await showToolsBeforeDisconnect(ttl: 250)
     XCTAssertNotNil(graph.actionContext().lastTerminalLikePane?.resolvedTerminalContext?.remoteTools)
     try await waitForFiles {
       graph.actionContext().lastTerminalLikePane?.resolvedTerminalContext?.remoteTools == nil
@@ -103,6 +105,7 @@ extension ForwardedFilesOwnershipTests {
     await server.publishTools(hostToolSnapshot())
     let (viewer, graph) = try await makeRuntime(
       owner: server, methods: ["tools.read", "tools.action"])
+    graph.tools.pollInterval = .milliseconds(50)
     try await waitForHostToolRow("tool-buffer", local: viewer, graph: graph)
     await server.setToolReadsDisconnected(true)
     for _ in 0..<150 {
@@ -134,11 +137,12 @@ extension ForwardedFilesOwnershipTests {
     await owner.addFile("/repo/needle-shell.txt")
     let (local, graph) = try await makeRuntime(
       owner: owner, methods: Self.fileMethods.union(["tools.read", "tools.action"]))
+    graph.tools.pollInterval = .milliseconds(50)
     guard case .succeeded = graph.dispatch(.init(id: "workspace_tab.toggle_files_sidebar")) else {
       return XCTFail("Could not open Files")
     }
     try await waitForFiles { graph.files.tree.presentation().state.rootContext?.rootPath == "/repo" }
-    await owner.setToolExpiryFixture(ttl: 1_500, unixMillis: .max)
+    await owner.setToolExpiryFixture(ttl: 250, unixMillis: .max)
     await owner.publishTools(hostToolSnapshot(cwd: "/nvim-root"))
     try await waitForFiles { graph.files.tree.presentation().state.rootContext?.rootPath == "/nvim-root" }
 

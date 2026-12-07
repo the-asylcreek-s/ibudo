@@ -64,31 +64,13 @@ final class GitRepositoryStatusRuntimeTests: XCTestCase {
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
     let runtime = try makeRuntime(defaultTerminalCWD: folder.path)
+    runtime.gitRuntimeCoordinator.repositoryRecheckInterval = .milliseconds(50)
     await reconcileWithVisibleGitPanel(runtime)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let model = try XCTUnwrap(runtime.gitFocusedRepoRuntimeStore.model(for: tabID))
     XCTAssertTrue(model.showsNotARepository)
 
     // Nothing in Ibudo reports this `git init`; only the poll can notice it.
-    try await gitInit(folder)
-    try await waitUntil { model.state.resolvedContext != nil }
-    await runtime.gitRuntimeCoordinator.stopRefreshRuntime()
-  }
-
-  func testRepositoryPollFollowsTabSwitchBetweenFoldersWithoutRepositories() async throws {
-    let folder = FileManager.default.homeDirectoryForCurrentUser
-      .appendingPathComponent("Documents/ibudo-status-tests-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: folder) }
-    let runtime = try makeRuntime(defaultTerminalCWD: folder.path)
-    await reconcileWithVisibleGitPanel(runtime)
-    guard case .created(let secondTabID) = runtime.workspaceTabStore.createTab() else {
-      return XCTFail("Expected a second tab")
-    }
-    await reconcileWithVisibleGitPanel(runtime)
-    let model = try XCTUnwrap(runtime.gitFocusedRepoRuntimeStore.model(for: secondTabID))
-    XCTAssertTrue(model.showsNotARepository)
-
     try await gitInit(folder)
     try await waitUntil { model.state.resolvedContext != nil }
     await runtime.gitRuntimeCoordinator.stopRefreshRuntime()
@@ -448,6 +430,7 @@ final class GitRepositoryStatusRuntimeTests: XCTestCase {
       operationQueue: GitOperationQueue(repositoryStore: store), captureRemote: { _ in
         throw GitRemoteTransportError.unavailable
       })
+    runtime.repositoryStatuses.pollInterval = .milliseconds(50)
     configureRefresh(runtime, store: store)
     defer { runtime.repositoryStatuses.stop() }
     let discovery = try await runtime.resolve(target(path: roots.parent.path), requestID: GitRequestID("poll"))

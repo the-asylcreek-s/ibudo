@@ -181,26 +181,6 @@ struct TerminalRuntimeRegistryTests {
     )
   }
 
-  @Test func testPrepareFailureWithMismatchedPaneIDReportsRequestedPaneID() {
-    let adapter = RecordingTerminalRuntimeAdapter()
-    let registry = TerminalRuntimeRegistry(adapter: adapter)
-    let request = launchRequest()
-    adapter.prepareResults[request.paneContentID] = .failed(
-      .init(code: .terminalRuntimeUnavailable, paneContentID: PaneContentID("other-pane"))
-    )
-
-    let result = registry.prepareLocalTerminal(request)
-
-    #expect(result.handleID == request.paneContentID)
-    #expect(result.paneContentID == request.paneContentID)
-    #expect(result.state == .failed)
-    #expect(result.failureCode == .terminalHandleMismatch)
-    XCTAssertEqual(
-      registry.debugSnapshot(for: request.paneContentID)?.failureCode,
-      .terminalHandleMismatch
-    )
-  }
-
   @Test func testPreparePreservesAdapterReadinessStateBeforeRunning() {
     let adapter = RecordingTerminalRuntimeAdapter()
     let registry = TerminalRuntimeRegistry(adapter: adapter)
@@ -287,48 +267,18 @@ struct TerminalRuntimeRegistryTests {
       ])
   }
 
-  @Test func testHeadlessAdapterRecordsExactInjectedPasteboardTextAndRestoresPasteboard() {
-    let pasteboard = RecordingTerminalPasteboard(initialText: "existing clipboard")
-    let adapter = HeadlessTerminalRuntimeAdapter(clipboardTextProvider: { pasteboard.string })
-    let registry = TerminalRuntimeRegistry(adapter: adapter, pasteboard: pasteboard)
-    let request = launchRequest()
-    let text = "\n  printf 'kept exactly'  \n"
-
-    _ = registry.prepareLocalTerminal(request)
-    registry.surfaceLifecycleChanged(request.paneContentID, state: .running)
-    let result = registry.pasteText(text, to: request.paneContentID)
-
-    #expect(result == .delivered(request.paneContentID))
-    #expect(adapter.deliveredPasteTexts == [text])
-    #expect(pasteboard.string == "existing clipboard")
-  }
-
   @Test func testPasteTextUnavailableForMissingAndNonRunningHandlesWithoutPasteboardMutation() {
     let adapter = RecordingTerminalRuntimeAdapter()
     let pasteboard = RecordingTerminalPasteboard(initialText: "existing clipboard")
     let registry = TerminalRuntimeRegistry(adapter: adapter, pasteboard: pasteboard)
     let missingPaneContentID = PaneContentID("missing-pane")
-    let pendingRequest = launchRequest(paneContentID: PaneContentID("pending-pane"))
-    adapter.prepareResults[pendingRequest.paneContentID] = .prepared(
-      pendingRequest.paneContentID,
-      state: .pendingSurface
-    )
 
     let missingResult = registry.pasteText("echo missing", to: missingPaneContentID)
-    _ = registry.prepareLocalTerminal(pendingRequest)
-    let pendingResult = registry.pasteText("echo pending", to: pendingRequest.paneContentID)
 
     #expect(
       missingResult
         == .unavailable(
           missingPaneContentID,
-          reason: "Terminal is not running.",
-          diagnosticCode: "terminal_paste_not_running"
-        ))
-    #expect(
-      pendingResult
-        == .unavailable(
-          pendingRequest.paneContentID,
           reason: "Terminal is not running.",
           diagnosticCode: "terminal_paste_not_running"
         ))

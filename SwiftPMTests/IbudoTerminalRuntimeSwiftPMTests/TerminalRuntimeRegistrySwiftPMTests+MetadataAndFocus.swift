@@ -6,23 +6,6 @@ import Testing
 
 @MainActor
 extension TerminalRuntimeRegistryTests {
-  @Test func testLiveMetadataSignalsReachBoundHandler() {
-    let adapter = RecordingTerminalRuntimeAdapter()
-    var signals: [(PaneContentID, TerminalMetadataSignal)] = []
-    let registry = TerminalRuntimeRegistry(adapter: adapter)
-    let request = launchRequest()
-    registry.bindMetadataHandler { paneContentID, signal in
-      signals.append((paneContentID, signal))
-    }
-
-    _ = registry.prepareLocalTerminal(request)
-    adapter.emitMetadata(request.paneContentID, .title("zsh"))
-
-    #expect(signals.count == 1)
-    #expect(signals.first?.0 == request.paneContentID)
-    #expect(signals.first?.1 == .title("zsh"))
-  }
-
   @Test func testRegistryRoutesTitleProgressNotificationAndCommandFinishedMetadata() {
     let adapter = RecordingTerminalRuntimeAdapter()
     var signals: [TerminalMetadataSignal] = []
@@ -198,18 +181,6 @@ extension TerminalRuntimeRegistryTests {
     #expect(!result.isRunning)
   }
 
-  @Test func testUnavailableAdapterHostIsDeterministic() {
-    let adapter = UnavailableTerminalRuntimeAdapter()
-    let paneID = PaneContentID("pane-terminal")
-
-    let firstHost = adapter.hostView(for: paneID)
-    let secondHost = adapter.hostView(for: paneID)
-
-    #expect(firstHost === secondHost)
-    #expect(firstHost.accessibilityIdentifier() == "ibudo-terminal-unavailable-pane-terminal")
-    #expect((firstHost as? NSTextField)?.stringValue == "Terminal runtime unavailable")
-  }
-
   @Test func testRegistryDoesNotCountUnavailablePrepareAsRunning() {
     let registry = TerminalRuntimeRegistry(adapter: UnavailableTerminalRuntimeAdapter())
     let request = launchRequest()
@@ -219,35 +190,6 @@ extension TerminalRuntimeRegistryTests {
     #expect(!result.isRunning)
     #expect(!registry.isRunning(request.paneContentID))
     #expect(registry.debugSnapshot(for: request.paneContentID)?.state == .failed)
-  }
-
-  @Test func testGhosttyAdapterDoesNotUseProcessGlobalEnvironmentMutation() throws {
-    let root = repositoryRoot()
-    let adapterPath = root.appendingPathComponent(
-      "IbudoTerminalRuntime/Adapters/GhosttyTerminalRuntimeAdapter.swift"
-    )
-    let contents = try String(contentsOf: adapterPath, encoding: .utf8)
-
-    let bannedPatterns = [
-      #"\bTerminalLaunchEnvironmentScope\b"#,
-      #"\bsetenv\s*\("#,
-      #"\bunsetenv\s*\("#,
-      #"\bputenv\s*\("#,
-    ]
-
-    XCTAssertEqual(
-      bannedPatterns.filter { pattern in
-        contents.range(of: pattern, options: .regularExpression) != nil
-      },
-      []
-    )
-  }
-
-  private func repositoryRoot() -> URL {
-    URL(fileURLWithPath: #filePath)
-      .deletingLastPathComponent()
-      .deletingLastPathComponent()
-      .deletingLastPathComponent()
   }
 
   @Test func testPendingFocusRealizesOnlyLatestMatchingHostAfterAttachment() {

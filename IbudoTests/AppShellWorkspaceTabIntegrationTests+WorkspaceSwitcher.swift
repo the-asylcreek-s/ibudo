@@ -161,7 +161,6 @@ extension AppShellWorkspaceTabIntegrationTests {
   }
 
   func testWorkspaceSwitcherLocalStateKeepsPopoverOpenWhenSelectFailsOrIsUnavailable() {
-    let model = workspaceSwitcherModel()
     let failure = workspaceSwitcherFailure(actionID: "workspace.select")
     let unavailable = ActionUnavailable(
       reason: "Workspace not found",
@@ -175,7 +174,6 @@ extension AppShellWorkspaceTabIntegrationTests {
 
     XCTAssertTrue(failedState.isPopoverPresented)
     XCTAssertTrue(unavailableState.isPopoverPresented)
-    XCTAssertEqual(model, workspaceSwitcherModel())
   }
 
   func testWorkspaceSwitcherLocalStateKeepsRenameSheetOpenWhenRenameFailsOrIsUnavailable() {

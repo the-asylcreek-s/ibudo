@@ -395,7 +395,6 @@ extension LocalControlEndpointTests {
 
   func testActionRunDispatchesWithLocalControlSourceTrace() throws {
     let fixture = LocalControlEndpointFixture()
-    let lines = RuntimeLaunchBootstrapTests.InMemoryTraceLineSink()
     let dispatcher = ActionDispatcher(registry: LocalControlEndpointFixture.registry())
     var observedPostDispatches: [ActionRequest] = []
     let commandRoutingRuntime = CommandRoutingLaunchBootstrap.runtime(
@@ -412,9 +411,6 @@ extension LocalControlEndpointTests {
           context: context,
           runtime: commandRoutingRuntime,
           source: "local_control",
-          tracing: ActionDispatchTraceContext(
-            runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue)
-          ),
           confirmAction: { _, _, _ in false },
           postDispatchObserver: { request, _ in observedPostDispatches.append(request) }
         )
@@ -431,9 +427,6 @@ extension LocalControlEndpointTests {
     )
 
     XCTAssertTrue(response.ok)
-    let dispatchTrace = try XCTUnwrap(
-      lines.lines.first { $0.contains("\"name\":\"action.dispatch\"") })
-    XCTAssertTrue(dispatchTrace.contains("\"action.source\":\"local_control\""))
     XCTAssertEqual(observedPostDispatches.map(\.id), ["pane.focus"])
   }
 

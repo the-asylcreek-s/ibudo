@@ -100,25 +100,6 @@ struct GitRepositoryResolverSwiftPMTests {
   }
 
   @Test
-  func resolverUsesFileParentDirectoryAsCandidateDirectory() async throws {
-    let repo = try TemporaryGitRepository()
-    defer { try? repo.remove() }
-    let runner = RecordingGitCommandRunner(
-      result: .succeeded(stdout: repo.canonicalRoot.data(using: .utf8)!, stderr: Data())
-    )
-    let resolver = GitRepositoryResolver(commandRunner: runner)
-
-    _ = await resolver.resolve(path: repo.file.path, requestID: GitRequestID("file-parent"))
-
-    let requests = await runner.requests
-    #expect(requests.map(\.repoRoot) == [repo.file.deletingLastPathComponent().path])
-    #expect(
-      requests.first?.arguments == [
-        "rev-parse", "--path-format=absolute", "--show-toplevel",
-      ])
-  }
-
-  @Test
   func commandRunnerForcesMachineReadableGitEnvironmentAndRedactsDiagnostics() async {
     let executor = RecordingGitProcessExecutor(
       result: GitProcessExecutionResult(

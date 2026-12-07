@@ -108,6 +108,7 @@ trap 'printf "USER_EXIT:%s\n" "$?" >> "$HOME/startup"' EXIT
 }
 
 func TestManagedBashRetainsLegacyRouteForOldOrIntentionalPOSIX(t *testing.T) {
+	t.Parallel()
 	modern, err := exec.LookPath("bash")
 	if err != nil {
 		t.Skip(err)
@@ -121,6 +122,7 @@ func TestManagedBashRetainsLegacyRouteForOldOrIntentionalPOSIX(t *testing.T) {
 		{"posix-shell-option", modern, []string{"SHELLOPTS=posix"}},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
 			if _, err := os.Stat(testCase.shell); err != nil {
 				t.Skip(err)
 			}
@@ -129,6 +131,10 @@ func TestManagedBashRetainsLegacyRouteForOldOrIntentionalPOSIX(t *testing.T) {
 				if !strings.Contains(string(version), "version 3.2.") {
 					t.Skip("requires Apple Bash3.2")
 				}
+			} else if exec.Command(testCase.shell, "-c",
+				"((BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4)))").Run() != nil {
+				// Stock macOS only has Bash 3.2, which apple-bash32 already covers.
+				t.Skip("requires Bash 4.4 or newer")
 			}
 			home := t.TempDir()
 			if err := os.MkdirAll(filepath.Join(home, ".ibudo", "shell-integration"), 0700); err != nil {

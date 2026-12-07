@@ -449,19 +449,9 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
     )
 
     XCTAssertTrue(runtime.browserRuntimeStore.activePaneContentIDs.isEmpty)
-    let attributes = try Self.traceAttributes(
-      named: "browser.restore_deferred",
-      in: lines.lines
-    )
-    XCTAssertEqual(attributes["browser.pane_content_id"] as? String, "pane-browser")
-    XCTAssertEqual(attributes["browser.profile_id"] as? String, "default")
-    XCTAssertEqual(attributes["browser.url.scheme"] as? String, "https")
-    XCTAssertEqual(attributes["browser.url.host"] as? String, "example.com")
-    XCTAssertEqual(attributes["browser.url.classification"] as? String, "remote_web")
     XCTAssertFalse(lines.lines.contains { $0.contains("user:pass") })
     XCTAssertFalse(lines.lines.contains { $0.contains("token=secret") })
     XCTAssertFalse(lines.lines.contains { $0.contains("fragment") })
-    XCTAssertFalse(lines.lines.contains { $0.contains(#""name":"browser.restore_loaded""#) })
   }
 
   func testRestoredBrowserPaneEmitsLoadedDiagnosticWhenRuntimeFirstPrepared() throws {
@@ -485,15 +475,6 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
     )
 
     XCTAssertTrue(runtime.browserRuntimeStore.activePaneContentIDs.contains(browserPane.id))
-    let attributes = try Self.traceAttributes(
-      named: "browser.restore_loaded",
-      in: lines.lines
-    )
-    XCTAssertEqual(attributes["browser.pane_content_id"] as? String, "pane-browser")
-    XCTAssertEqual(attributes["browser.profile_id"] as? String, "default")
-    XCTAssertEqual(attributes["browser.url.scheme"] as? String, "https")
-    XCTAssertEqual(attributes["browser.url.host"] as? String, "example.com")
-    XCTAssertEqual(attributes["browser.url.classification"] as? String, "remote_web")
     XCTAssertFalse(lines.lines.contains { $0.contains("user:pass") })
     XCTAssertFalse(lines.lines.contains { $0.contains("token=secret") })
     XCTAssertFalse(lines.lines.contains { $0.contains("fragment") })

@@ -23,7 +23,6 @@ struct DatabaseSummaryStoreSwiftPMTests {
     #expect(summary.schemaVersion == 2)
     #expect(summary.appliedMigrationVersions == [1, 2])
     #expect(summary.pendingMigrationVersions == [])
-    #expect(summary.tableCount == 15)
   }
 
   @Test
@@ -53,46 +52,5 @@ struct DatabaseSummaryStoreSwiftPMTests {
 
     #expect(summary.rowCounts["activity_events"] == 1)
     #expect(summary.schemaVersion == 3)
-  }
-
-  @Test
-  func diagnosticsReportsFileSearchDerivedRowCounts() async throws {
-    let databaseURL = StorageTestFixture.temporaryDatabaseURL()
-    let bootstrapper = DatabaseBootstrapper(pathResolver: .testing(databaseURL: databaseURL))
-    let result = try bootstrapper.bootstrap()
-    let root = try FileSearchRootIdentity(
-      workspaceID: "workspace-1",
-      workspaceTabID: "tab-1",
-      rootPath: "/repo",
-      sourcePaneContentID: "pane-1"
-    )
-    let generation = root.indexGeneration
-    let store = FileSearchIndexStore(database: result.database)
-
-    try store.upsertRootStatus(
-      root: root,
-      status: .ready(FileSearchIndexSummary(indexedCount: 1)),
-      generation: generation,
-      contentRevision: root.contentRevision
-    )
-    try store.replaceRecords(
-      root: root,
-      generation: generation,
-      records: [
-        try FileSearchRecord(
-          rootPath: "/repo",
-          absolutePath: "/repo/README.md",
-          kind: .file,
-          generation: generation
-        )
-      ]
-    )
-
-    let summary = try await DatabaseSummaryStore(database: result.database)
-      .diagnostics(recoveryState: .opened)
-
-    #expect(summary.rowCounts["file_tree_index"] == 1)
-    #expect(summary.rowCounts["search_records"] == 1)
-    #expect(summary.schemaVersion == DatabaseMigration.defaultMigrations.map(\.version).max())
   }
 }

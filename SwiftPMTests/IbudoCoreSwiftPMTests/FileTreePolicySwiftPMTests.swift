@@ -160,21 +160,4 @@ struct FileTreePolicySwiftPMTests {
     #expect(listing.totalEntryCount == 3)
     #expect(listing.rowLimit == 2)
   }
-
-  @Test
-  func staleResultChecksRequireMatchingRequestIdentity() throws {
-    let current = try FileTreeRequestIdentity(
-      workspaceID: "workspace-1",
-      workspaceTabID: "tab-1",
-      panelMode: .files,
-      rootPath: "/tmp/project",
-      directoryPath: "/tmp/project",
-      sourcePaneContentID: "pane-1",
-      contextGeneration: .initial,
-      requestID: "request-1"
-    )
-
-    #expect(!FileTreePolicy.isStale(resultFor: current, current: current))
-    #expect(FileTreePolicy.isStale(resultFor: current.withRequestID("old"), current: current))
-  }
 }

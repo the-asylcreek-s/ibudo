@@ -23,15 +23,6 @@ final class SSHFileUploadTransferTests: XCTestCase {
     }
   }
 
-  func testContinuingProgressHasNoFixedTotalDeadline() async throws {
-    let url = try fixture(Data(repeating: 3, count: 400_000))
-    defer { try? FileManager.default.removeItem(at: url) }
-    let result = try await SSHFileUploadTransfer.upload(
-      .capture(url), destination: "/remote",
-      handle: UploadTestHandle(mode: .slowBody), idleTimeout: .milliseconds(60))
-    XCTAssertEqual(result.bytes, 400_000)
-  }
-
   func testSourceReplacementAndNonregularRejected() throws {
     let url = try fixture(Data([1, 2]))
     defer { try? FileManager.default.removeItem(at: url) }

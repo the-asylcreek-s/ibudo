@@ -1,7 +1,9 @@
 import Foundation
+import GRDB
 import IbudoCommands
 import IbudoCore
-import IbudoStorage
+@testable import IbudoStorage
+import os
 import XCTest
 
 enum RootSearchRowFixture {
@@ -68,13 +70,36 @@ enum StorageTestFixture {
     return databaseDirectory.appendingPathComponent(name).appendingPathExtension("sqlite")
   }
 
+  private static let templateDatabaseURL = OSAllocatedUnfairLock<URL?>(initialState: nil)
+
+  private static func migratedTemplateURL() throws -> URL {
+    try templateDatabaseURL.withLock { cached in
+      if let existing = cached, FileManager.default.fileExists(atPath: existing.path) {
+        return existing
+      }
+      let url = try temporaryDatabaseURL()
+      let database = try AppDatabase.open(at: url)
+      _ = try MigrationRunner(migrations: [
+        .initialSchema, .commandUsageSchema, .activityEventsSchema, .workspaceSessionSchema,
+        .sessionResetCleanup,
+      ]).migrate(database)
+      try database.queue.writeWithoutTransaction { db in
+        try db.execute(sql: "PRAGMA wal_checkpoint(TRUNCATE)")
+      }
+      try database.close()
+      for suffix in ["-wal", "-shm"] {
+        try? FileManager.default.removeItem(atPath: url.path + suffix)
+      }
+      cached = url
+      return url
+    }
+  }
+
   static func migratedDatabase() throws -> AppDatabase {
-    let database = try AppDatabase.open(at: temporaryDatabaseURL())
-    _ = try MigrationRunner(migrations: [
-      .initialSchema, .commandUsageSchema, .activityEventsSchema, .workspaceSessionSchema,
-      .sessionResetCleanup,
-    ]).migrate(database)
-    return database
+    let template = try migratedTemplateURL()
+    let destination = try temporaryDatabaseURL()
+    try FileManager.default.copyItem(at: template, to: destination)
+    return try AppDatabase.open(at: destination)
   }
 }
 

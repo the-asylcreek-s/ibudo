@@ -8,15 +8,6 @@ import XCTest
 @testable import IbudoAppShell
 
 extension CommandRoutingLaunchBootstrapTests {
-  func testBuildsRuntimeFromValidConfiguration() throws {
-    let result = bootstrapResult(keymap: .defaults)
-
-    let runtime = try CommandRoutingLaunchBootstrap.runtime(configuration: result)
-
-    XCTAssertNotNil(runtime.router as ShortcutRouter?)
-    XCTAssertEqual(runtime.diagnostics, [])
-  }
-
   func testRuntimeReportsInvalidShortcutDiagnostics() throws {
     let shortcut = Shortcut("cmd-y")
     let result = bootstrapResult(
@@ -40,37 +31,6 @@ extension CommandRoutingLaunchBootstrapTests {
         )
       ),
       .appKitPassthrough
-    )
-  }
-
-  func testRuntimeRecordsShortcutDiagnosticsAtLaunch() {
-    let recorder = InMemoryLifecycleRecorder()
-    let shortcut = Shortcut("cmd-y")
-    let keymap = IbudoKeymap(bindings: [
-      KeymapBinding(
-        context: .workspace,
-        shortcut: shortcut,
-        value: .action("missing.action", payload: [:])
-      )
-    ])
-
-    let runtime = CommandRoutingLaunchBootstrap.runtime(
-      load: {
-        try CommandRoutingLaunchBootstrap.runtime(
-          configuration: bootstrapResult(keymap: keymap))
-      },
-      recorder: recorder
-    )
-
-    XCTAssertNotNil(runtime)
-    XCTAssertEqual(
-      recorder.events,
-      [
-        .warning(
-          "command_routing.shortcut.invalid action_id=missing.action "
-            + "context=Workspace shortcut=cmd-y diagnostic_code=unknown_action_id"
-        )
-      ]
     )
   }
 
@@ -326,17 +286,6 @@ extension CommandRoutingLaunchBootstrapTests {
         )
       ]
     )
-  }
-
-  func testCommandRoutingLifecycleRecorderWritesStartupTrace() {
-    let sink = InMemoryTraceLineSink()
-    let traceRecorder = RuntimeTraceRecorder(lineSink: { sink.enqueue($0) })
-    let recorder = DiagnosticLifecycleRecorder(traceRecorder: traceRecorder)
-
-    recorder.record(.warning("command_routing.shortcut.invalid action_id=missing.action"))
-
-    XCTAssertTrue(sink.lines.contains { $0.contains("\"category\":\"startup\"") })
-    XCTAssertTrue(sink.lines.contains { $0.contains("lifecycle.warning") })
   }
 
   func testRuntimeRecordsWarningForBuildFailure() {

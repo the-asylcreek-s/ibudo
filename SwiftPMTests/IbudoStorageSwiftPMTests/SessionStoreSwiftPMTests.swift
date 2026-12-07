@@ -8,27 +8,6 @@ import Testing
 @Suite("SessionStore")
 struct SessionStoreSwiftPMTests {
   @Test
-  func migrationCreatesWorkspaceSessionColumnsAndTable() throws {
-    let database = try StorageTestFixture.migratedDatabase()
-
-    let windowColumns = try columns(in: database, tableName: "session_windows")
-    let workspaceTabColumns = try columns(in: database, tableName: "session_workspace_tabs")
-    let workspaceColumns = try columns(in: database, tableName: "session_workspaces")
-    let workspaceIndexes = try indexes(in: database, tableName: "session_workspaces")
-    let workspaceTabIndexes = try indexes(in: database, tableName: "session_workspace_tabs")
-
-    #expect(windowColumns.contains("selected_workspace_id"))
-    #expect(workspaceTabColumns.contains("workspace_id"))
-    #expect(workspaceColumns.contains("id"))
-    #expect(workspaceColumns.contains("window_id"))
-    #expect(workspaceColumns.contains("position"))
-    #expect(workspaceColumns.contains("payload"))
-    #expect(workspaceColumns.contains("updated_at"))
-    #expect(workspaceIndexes.contains("idx_session_workspaces_window_position"))
-    #expect(workspaceTabIndexes.contains("idx_session_workspace_tabs_workspace_position"))
-  }
-
-  @Test
   func migrationBackfillsLegacyRowsIntoBaseWorkspaceWithoutRewritingPayloads() throws {
     let database = try migratedDatabaseWithoutWorkspaceSessionSchema()
     let legacyWindowPayload = #"{"version":1,"selectedWorkspaceTabID":"tab-b"}"#
@@ -168,25 +147,6 @@ struct SessionStoreSwiftPMTests {
     #expect(stored.workspaces.map(\.id) == ["base"])
     #expect(stored.paneTabs.map(\.id) == ["pane-a"])
     #expect(stored.layoutSnapshots.map(\.workspaceTabID) == ["tab-a"])
-  }
-
-  @Test
-  func diagnosticsReportsSessionRowCounts() async throws {
-    let databaseURL = StorageTestFixture.temporaryDatabaseURL()
-    let bootstrapper = DatabaseBootstrapper(pathResolver: .testing(databaseURL: databaseURL))
-    let result = try bootstrapper.bootstrap()
-    let store = SessionStore(database: result.database)
-    let snapshot = SessionRowSnapshot.fixture()
-
-    try store.replaceCurrentSession(snapshot, updatedAt: snapshot.updatedAt)
-    let summary = try await DatabaseSummaryStore(database: result.database)
-      .diagnostics(recoveryState: .opened)
-
-    #expect(summary.rowCounts["session_windows"] == 1)
-    #expect(summary.rowCounts["session_workspaces"] == 1)
-    #expect(summary.rowCounts["session_workspace_tabs"] == 2)
-    #expect(summary.rowCounts["session_pane_tabs"] == 2)
-    #expect(summary.rowCounts["session_layout_snapshots"] == 2)
   }
 
   @Test

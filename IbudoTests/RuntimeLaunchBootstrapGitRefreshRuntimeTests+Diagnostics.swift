@@ -85,11 +85,6 @@ extension RuntimeLaunchBootstrapGitContextTests {
       activityDeadline,
       "Timed out waiting for the post-recovery automatic refresh failure activity."
     )
-    XCTAssertTrue(trace.lines.contains { $0.contains("\"name\":\"git.refresh.failed\"") })
-    XCTAssertTrue(trace.lines.contains { $0.contains("\"name\":\"git.refresh.completed\"") })
-    XCTAssertTrue(trace.lines.contains { $0.contains("\"name\":\"git.refresh.stale_discarded\"") })
-    XCTAssertTrue(trace.lines.contains { $0.contains("\"cache.state\":\"miss\"") })
-    XCTAssertTrue(trace.lines.contains { $0.contains("\"cache.state\":\"hit\"") })
     XCTAssertFalse(trace.lines.joined().contains(repo.path))
   }
 

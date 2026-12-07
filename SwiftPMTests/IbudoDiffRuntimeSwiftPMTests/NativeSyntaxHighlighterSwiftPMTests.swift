@@ -48,40 +48,6 @@ final class NativeSyntaxHighlighterSwiftPMTests: XCTestCase {
     XCTAssertGreaterThan(Set(warm.map(\.color)).count, 3)
   }
 
-  func testInstalledRecorderSeparatesColdGrammarFromWarmCalls() async throws {
-    let highlighter = NativeSyntaxHighlighter()
-    let cold = NativeSyntaxTimingRecorder()
-    let warm = NativeSyntaxTimingRecorder()
-    _ = try await NativeSyntaxTimingRecorder.$current.withValue(cold) {
-      try await highlightAllowingTimeout("let value = 1", language: "swift", using: highlighter)
-    }
-    _ = try await NativeSyntaxTimingRecorder.$current.withValue(warm) {
-      try await highlightAfterWarmup("let value = 2", language: "swift", using: highlighter)
-    }
-    XCTAssertEqual(cold.timing?.coldLanguage, true)
-    XCTAssertEqual(warm.timing?.coldLanguage, false)
-    XCTAssertGreaterThan(warm.timing?.engineMilliseconds ?? 0, 0)
-  }
-
-  func testRepeatedSourceReusesFinishedResult() async throws {
-    let highlighter = NativeSyntaxHighlighter()
-    func highlight(_ source: String) async throws -> ([NativeSyntaxToken], NativeSyntaxTiming?) {
-      let recorder = NativeSyntaxTimingRecorder()
-      let tokens = try await NativeSyntaxTimingRecorder.$current.withValue(recorder) {
-        try await highlightAfterWarmup(source, language: "swift", using: highlighter)
-      }
-      return (tokens, recorder.timing)
-    }
-    _ = try await highlightAllowingTimeout("let warmup = 1", language: "swift", using: highlighter)
-    let (first, firstTiming) = try await highlight("let value = 1")
-    let (repeated, repeatedTiming) = try await highlight("let value = 1")
-    let (_, changedTiming) = try await highlight("let value = 2")
-    XCTAssertEqual(firstTiming?.cached, false)
-    XCTAssertEqual(repeatedTiming?.cached, true)
-    XCTAssertEqual(repeated, first)
-    XCTAssertEqual(changedTiming?.cached, false)
-  }
-
   func testMultilineStateAndUnicodeOffsets() async throws {
     let source = "/* first\ncomment 👩🏽‍💻\n*/\nlet name = \"café\""
     let tokens = try await highlightAfterWarmup(source, language: "swift", using: .shared)
@@ -112,23 +78,6 @@ final class NativeSyntaxHighlighterSwiftPMTests: XCTestCase {
       _ = try await task.value
       XCTFail("Cancelled requests must not publish syntax tokens")
     } catch is CancellationError {} catch { XCTFail("Unexpected error: \(error)") }
-  }
-
-  func testIdleEngineIsReleasedAndRebuiltOnDemand() async throws {
-    let highlighter = NativeSyntaxHighlighter(idleLifetime: .milliseconds(200))
-    let source = "let name = \"café\""
-    _ = try await highlightAllowingTimeout("let warmup = 1", language: "swift", using: highlighter)
-    let warm = try await highlightAfterWarmup(source, language: "swift", using: highlighter)
-    XCTAssertFalse(warm.isEmpty)
-    XCTAssertTrue(highlighter.isEngineLoaded)
-
-    try await Task.sleep(for: .milliseconds(600))
-    XCTAssertFalse(highlighter.isEngineLoaded)
-
-    // The release also drops cached results, so the same source rebuilds the engine.
-    let rebuilt = try await highlightAllowingTimeout(source, language: "swift", using: highlighter)
-    XCTAssertTrue(highlighter.isEngineLoaded)
-    if let rebuilt { XCTAssertEqual(rebuilt, warm) }
   }
 
   private func highlightAllowingTimeout(

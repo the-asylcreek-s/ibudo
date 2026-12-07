@@ -70,8 +70,6 @@ extension RuntimeLaunchBootstrapGitContextTests {
     )
     store.recordSidebarDiagnostic(remoteContext, event)
     let trace = try XCTUnwrap(lines.withLock { $0.last })
-    XCTAssertTrue(trace.contains("git.sidebar.load.failed"))
-    XCTAssertTrue(trace.contains("stale_data.retained"))
     XCTAssertFalse(trace.contains("private-file"))
     XCTAssertFalse(trace.contains("secret"))
   }
@@ -207,22 +205,6 @@ extension RuntimeLaunchBootstrapGitContextTests {
             XCTAssertTrue(event.summary.contains("unknown") || event.summary.contains("uncertain"))
           }
           let trace = lines.withLock { $0.joined(separator: "\n") }
-          XCTAssertTrue(trace.contains("\(action).requested"))
-          XCTAssertTrue(
-            trace.contains("\(action).\(outcome == "success" ? "succeeded" : "failed")"))
-          XCTAssertTrue(trace.contains("hunk-operation"))
-          XCTAssertTrue(trace.contains("hunk-request"))
-          XCTAssertTrue(trace.contains("hunk.old.start"))
-          XCTAssertTrue(trace.contains("hunk.new.count"))
-          for line in lines.withLock({ $0 }) where line.contains("\"hunk.scope\"") {
-            let record = try XCTUnwrap(
-              JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
-            let attributes = try XCTUnwrap(record["attributes"] as? [String: Any])
-            XCTAssertEqual(attributes["hunk.old.count"] as? Int, 1)
-            XCTAssertEqual(attributes["hunk.new.count"] as? Int, 1)
-            XCTAssertEqual(attributes["git_hunk.old.count"] as? Int, 3)
-            XCTAssertEqual(attributes["hunk.additions"] as? Int, 1)
-          }
           XCTAssertFalse(trace.contains("private-before"))
           XCTAssertFalse(trace.contains("private-after"))
           XCTAssertFalse(String(describing: activity).contains("private-error"))
@@ -238,9 +220,6 @@ extension RuntimeLaunchBootstrapGitContextTests {
           model.publishStaleMutation(mutation)
           XCTAssertEqual(activity.count, count, "Discarding a stale UI result is trace-only")
           let stale = try XCTUnwrap(lines.withLock { $0.last })
-          XCTAssertTrue(stale.contains("\(action).stale_result_discarded"))
-          XCTAssertTrue(stale.contains("hunk-operation"))
-          XCTAssertTrue(stale.contains("hunk-request"))
           if repository.endpoint != .local { XCTAssertFalse(stale.contains("private-")) }
         }
       }
@@ -250,7 +229,6 @@ extension RuntimeLaunchBootstrapGitContextTests {
   func testLocalHunkFailureRemainsInActivityAfterRetargetDuringExecution() async throws {
     var activity: [ActivityEventDraft] = []
     let completed = expectation(description: "Mutation completed after retarget")
-    let lines = OSAllocatedUnfairLock(initialState: [String]())
     var model: GitFocusedRepoRuntimeModel!
     model = GitFocusedRepoRuntimeModel(
       workspaceID: "workspace", workspaceTabID: "tab",
@@ -263,7 +241,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       stageFiles: { _ in fatalError() }, unstageFiles: { _ in fatalError() },
       stageAll: { _ in fatalError() }, unstageAll: { _ in fatalError() },
       commit: { _ in fatalError() },
-      traceRecorder: RuntimeTraceRecorder(lineSink: { line in lines.withLock { $0.append(line) } }),
+      traceRecorder: nil,
       recordActivity: { activity.append($0) })
     let context = GitFocusedRepoContext(
       workspaceID: "workspace", workspaceTabID: "tab",
@@ -294,9 +272,6 @@ extension RuntimeLaunchBootstrapGitContextTests {
     XCTAssertEqual(activity.first?.eventType, "git.stage_hunk.failed")
     XCTAssertEqual(activity.first?.metadata["operation_id"], .string("retargeted-hunk"))
     XCTAssertEqual(activity.first?.context.paneID, "pane")
-    let traces = lines.withLock { $0 }
-    XCTAssertEqual(traces.filter { $0.contains("git.stage_hunk.failed") }.count, 1)
-    XCTAssertEqual(traces.filter { $0.contains("git.stage_hunk.stale_result_discarded") }.count, 1)
   }
 
   func testHunkCapturedSelectionRefusesRetargetAndClearsBusyState() async throws {

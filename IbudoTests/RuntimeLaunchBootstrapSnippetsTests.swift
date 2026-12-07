@@ -8,7 +8,6 @@ import IbudoTerminalRuntime
 import XCTest
 
 @testable import IbudoAppShell
-@testable import IbudoDebug
 @testable import IbudoStorage
 
 @MainActor

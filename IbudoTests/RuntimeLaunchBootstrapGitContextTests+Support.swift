@@ -120,9 +120,29 @@ func refreshFailedError() -> GitContractError {
   )
 }
 
+private final class GitRepositoryTemplateCache: @unchecked Sendable {
+  static let shared = GitRepositoryTemplateCache()
+  private let lock = NSLock()
+  private var emptyRepository: URL?
+
+  func copyEmptyRepository(to destination: URL) throws {
+    let template: URL = try lock.withLock {
+      if let existing = emptyRepository, FileManager.default.fileExists(atPath: existing.path) {
+        return existing
+      }
+      let directory = try runtimeTemporaryDirectory()
+      try runGit(["init"], in: directory)
+      emptyRepository = directory
+      return directory
+    }
+    try FileManager.default.copyItem(at: template, to: destination)
+  }
+}
+
 func makeGitRepository() throws -> URL {
-  let directory = try runtimeTemporaryDirectory()
-  try runGit(["init"], in: directory)
+  let directory = FileManager.default.temporaryDirectory
+    .appendingPathComponent("ibudo-git-repo-\(UUID().uuidString)", isDirectory: true)
+  try GitRepositoryTemplateCache.shared.copyEmptyRepository(to: directory)
   return directory
 }
 

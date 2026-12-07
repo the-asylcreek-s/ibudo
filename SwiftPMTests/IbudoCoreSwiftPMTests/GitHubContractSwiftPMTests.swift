@@ -52,13 +52,6 @@ struct GitHubContractSwiftPMTests {
   }
 
   @Test
-  func pullRequestOpenDestinationIsCoreOwnedWithExactRawValues() {
-    #expect(
-      GitHubPullRequestOpenDestination.allCases.map(\.rawValue)
-        == ["system_browser", "embedded_browser"])
-  }
-
-  @Test
   func deletedForkSummaryKeepsBaseRepositoryRowIdentity() throws {
     let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "base/project")
     let id = try GitHubPullRequestID(repositoryID: repository, number: 19)

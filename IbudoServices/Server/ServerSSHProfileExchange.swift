@@ -20,6 +20,8 @@ public struct ServerSSHProfileOperationReceipt: Decodable, Sendable {
 struct SSHProfileExchange: Sendable {
   let client: ServerServiceClient
   let identity: ServerIdentity
+  var busyRetryTimeout: Duration = .seconds(2)
+  var busyRetryDelay: Duration = .milliseconds(50)
   private static let chunkSize = 32 * 1_024
   private static let requestLimit = SSHProfileEditingLimits.maxEncodedDraftByteCount + 8_192
   private static let resultLimit = 256 * 1_024 * 1_024
@@ -202,7 +204,7 @@ struct SSHProfileExchange: Sendable {
   }
 
   private func begin(_ request: Begin) async throws -> Receipt {
-    let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+    let deadline = ContinuousClock.now.advanced(by: busyRetryTimeout)
     while true {
       try Task.checkCancellation()
       do {
@@ -217,7 +219,7 @@ struct SSHProfileExchange: Sendable {
         guard ContinuousClock.now < deadline else {
           throw ServerServiceError.remote(code: code, message: message)
         }
-        try await Task.sleep(for: .milliseconds(50))
+        try await Task.sleep(for: busyRetryDelay)
       }
     }
   }

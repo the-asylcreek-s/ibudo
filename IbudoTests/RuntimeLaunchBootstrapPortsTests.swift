@@ -24,18 +24,13 @@ final class RuntimeLaunchBootstrapPortsTests: XCTestCase {
 
   func testExplicitRefreshInvokesScannerAndUsesRuntimeTraceRecorder() async throws {
     let scanner = RecordingLocalPortScanner()
-    let lines = RuntimeLaunchBootstrapTests.InMemoryTraceLineSink()
-    let runtime = try Self.runtime(
-      localPortScanner: scanner,
-      runtimeTraceRecorder: RuntimeLaunchBootstrapTests.testTraceRecorder(lineSink: lines.enqueue)
-    )
+    let runtime = try Self.runtime(localPortScanner: scanner)
 
     let outcome = await runtime.refreshLocalPorts(reason: LocalPortRefreshReason.manual)
     let callCount = await scanner.callCount()
 
     XCTAssertEqual(outcome.kind, LocalPortRefreshOutcomeKind.completed)
     XCTAssertEqual(callCount, 1)
-    XCTAssertTrue(lines.lines.contains { $0.contains("\"name\":\"ports.scan.refresh\"") })
   }
 
   func testExplicitRefreshAnnotatesLocalTerminalContext() async throws {

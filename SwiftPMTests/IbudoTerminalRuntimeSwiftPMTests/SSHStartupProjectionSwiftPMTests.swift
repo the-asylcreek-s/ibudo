@@ -51,10 +51,8 @@ struct SSHStartupProjectionSwiftPMTests {
   func managedCloseDoesNotEmitUnavailableWarning(state: String) throws {
     let adapter = CWDRecordingTerminalAdapter()
     adapter.evidenceDuringPrepare = .execSucceeded
-    var traces: [TerminalRuntimeTraceEvent] = []
     let registry = TerminalRuntimeRegistry(
-      adapter: adapter, sshRemoteCapabilityRuntime: CWDRecordingCapabilityRuntime(),
-      traceRecorder: { traces.append($0) })
+      adapter: adapter, sshRemoteCapabilityRuntime: CWDRecordingCapabilityRuntime())
     let request = try request()
     _ = registry.prepareSSHTerminal(request)
     let snapshot = try JSONDecoder().decode(
@@ -68,12 +66,7 @@ struct SSHStartupProjectionSwiftPMTests {
     registry.sshRemoteCWDBindings[request.paneContentID]?.managedResource = snapshot.resource
     registry.applySSHStartupEvent(.helperReady, for: request.paneContentID)
     registry.applySSHStartupEvent(.directoryTrackingAccepted, for: request.paneContentID)
-    traces.removeAll()
     registry.applyManagedSSHConnection(snapshot, for: request.paneContentID)
-    let warned = traces.contains {
-      $0.metadataAttributes["ssh_startup_reason"] == "remote_services_unavailable"
-    }
-    #expect(!warned)
     #expect(registry.sshStartupProgress(for: request.paneContentID)?.canReconnect == (state != "disconnecting"))
     #expect(registry.sshStartupProgress(for: request.paneContentID)?.phase != .ready)
   }

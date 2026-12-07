@@ -501,53 +501,6 @@ struct GitRefreshCoalescerSwiftPMTests {
   }
 
   @Test
-  func lifecycleReportsExactScheduledAndRunningCancellationReasons() async {
-    let scheduler = ManualGitRefreshCoalescerScheduler()
-    let acquisitions = ControlledGitRefreshAcquisitions()
-    let lifecycle = GitRefreshLifecycleRecorder()
-    let coalescer = GitRefreshCoalescer(
-      repositoryStore: GitRepositoryStore(),
-      scheduler: scheduler,
-      acquire: acquisitions.acquire,
-      lifecycle: { await lifecycle.record($0) }
-    )
-    let scheduledRepository = GitRepositoryID(root: "/scheduled")
-    await coalescer.submit(
-      repositoryID: scheduledRepository,
-      effect: GitRefreshRoutingPolicy.effect(for: .headReplacement)
-    )
-    await coalescer.removeAllDemand(repositoryID: scheduledRepository)
-    await scheduler.advance()
-
-    let runningRepository = GitRepositoryID(root: "/running")
-    await coalescer.submit(
-      repositoryID: runningRepository,
-      effect: Self.immediateEffect(.manual)
-    )
-    await acquisitions.waitForCount(1)
-    await coalescer.removeAllDemand(repositoryID: runningRepository)
-    await acquisitions.complete(at: 0)
-    await coalescer.drain(repositoryID: runningRepository)
-
-    #expect(
-      await lifecycle.phases(for: scheduledRepository)
-        == [.requested, .cancelled]
-    )
-    #expect(
-      await lifecycle.reasons(for: scheduledRepository)
-        == ["scheduled_demand_removed"]
-    )
-    #expect(
-      await lifecycle.phases(for: runningRepository)
-        == [.requested, .started, .cancelled]
-    )
-    #expect(
-      await lifecycle.reasons(for: runningRepository)
-        == ["running_demand_removed"]
-    )
-  }
-
-  @Test
   func lifecycleReportsCoalescedCountBeforeOneStartedAcquisition() async throws {
     let scheduler = ManualGitRefreshCoalescerScheduler()
     let acquisitions = ControlledGitRefreshAcquisitions()

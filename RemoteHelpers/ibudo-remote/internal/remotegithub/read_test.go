@@ -38,31 +38,24 @@ func TestTypedGitHubUsesBoundCheckoutAndOwnerDirectoryHook(t *testing.T) {
 	if err != nil {
 		t.Skip("zsh unavailable")
 	}
-	direnv, err := exec.LookPath("direnv")
-	if err != nil {
-		t.Skip("direnv unavailable")
-	}
 	home := t.TempDir()
+	// A stand-in for direnv: its zsh hook exports the directory's .env.auth from precmd,
+	// the way the owner's direnv setup does, without requiring direnv on the machine.
+	direnv := filepath.Join(home, "direnv")
 	for path, source := range map[string]string{
+		direnv: "#!/bin/sh\ncat <<'HOOK'\n" +
+			"_fixture_direnv() { [ -f \"$PWD/.env.auth\" ] && export \"$(cat \"$PWD/.env.auth\")\"; }\n" +
+			"typeset -ag precmd_functions; precmd_functions+=(_fixture_direnv)\nHOOK\n",
 		filepath.Join(home, ".zshrc"):    "eval \"$(\"$IBUDO_FIXTURE_DIRENV\" hook zsh)\"\n",
-		filepath.Join(root, ".envrc"):    "dotenv .env.auth\n",
 		filepath.Join(root, ".env.auth"): "GH_TOKEN=owner-directory-token\n",
 	} {
-		if err := os.WriteFile(path, []byte(source), 0600); err != nil {
+		if err := os.WriteFile(path, []byte(source), 0700); err != nil {
 			t.Fatal(err)
 		}
 	}
 	baseline := map[string]string{
 		"HOME": home, "ZDOTDIR": home, "PATH": "/usr/bin:/bin", "IBUDO_FIXTURE_DIRENV": direnv,
-		"XDG_DATA_HOME": home, "DIRENV_CONFIG": home, "GITHUB_TOKEN": "wrong-token",
-	}
-	allow := exec.Command(direnv, "allow")
-	allow.Dir = root
-	for key, value := range baseline {
-		allow.Env = append(allow.Env, key+"="+value)
-	}
-	if output, err := allow.CombinedOutput(); err != nil {
-		t.Fatalf("allow fixture .envrc: %v: %s", err, output)
+		"GITHUB_TOKEN": "wrong-token",
 	}
 	s.resolve = func(ctx context.Context, cwd string, _ map[string]string) (map[string]string, error) {
 		return captureEnvironment(ctx, cwd, zsh, home, baseline)

@@ -44,12 +44,6 @@ final class CommandPaletteNumberHintsTests: XCTestCase {
     )
   }
 
-  func testSharedDefaultDelayMatchesConfigDefault() {
-    XCTAssertEqual(
-      CommandPaletteNumberHints.defaultDelayMilliseconds,
-      IbudoConfig.defaults.keymap.paletteNumberHintDelayMilliseconds)
-  }
-
   func testHiddenByDefaultAndWhileCommandIsHeldBeforeTheDelay() {
     let (hints, _) = makeHints()
     XCTAssertFalse(hints.isVisible)

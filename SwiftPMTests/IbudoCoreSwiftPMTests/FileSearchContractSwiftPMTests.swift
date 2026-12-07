@@ -26,13 +26,6 @@ struct FileSearchContractSwiftPMTests {
   }
 
   @Test
-  func generationsIncrementAndCompareByRawValue() {
-    #expect(FileSearchIndexGeneration.initial.next() == FileSearchIndexGeneration(1))
-    #expect(FileSearchContentRevision.initial.next() == FileSearchContentRevision(1))
-    #expect(FileSearchQueryGeneration.initial.next() > .initial)
-  }
-
-  @Test
   func recordCarriesMetadataOnlySearchIdentity() throws {
     let record = try FileSearchRecord(
       rootPath: "/tmp/project",

@@ -354,9 +354,14 @@ extension GhosttyTerminalRuntimeSPMTests {
     #expect(adapter.debugSnapshot(for: paneID)?.configFingerprint == "config-17")
   }
 
-  @Test func testGhosttySPMAdapterDoesNotAppendDefaultThemeOverGeneratedConfig() {
+  @Test func testGhosttySPMAdapterDoesNotAppendDefaultThemeOverGeneratedConfig() throws {
     let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath)
     let paneID = PaneContentID("pane-theme")
+    // An absolute theme path keeps the test independent of themes installed on the machine.
+    let theme = FileManager.default.temporaryDirectory.appendingPathComponent(
+      "ibudo-theme-\(UUID().uuidString)")
+    try Data("palette = 0=#1d2021\n".utf8).write(to: theme)
+    defer { try? FileManager.default.removeItem(at: theme) }
 
     _ = adapter.prepare(
       LocalTerminalLaunchRequest(
@@ -365,15 +370,15 @@ extension GhosttyTerminalRuntimeSPMTests {
         paneIndex: 1,
         requestedCWD: "/tmp",
         effectiveConfiguration: EffectiveTerminalConfiguration(
-          contents: "theme = gruvbox\n",
-          fingerprint: "theme-gruvbox",
+          contents: "theme = \(theme.path)\n",
+          fingerprint: "theme-file",
           layerNames: ["imported_ghostty"]
         )
       )
     )
 
     let renderedConfig = adapter.debugRenderedConfiguration(for: paneID)
-    #expect(renderedConfig?.contains("theme = gruvbox") == true)
+    #expect(renderedConfig?.contains("theme = \(theme.path)") == true)
     #expect(renderedConfig?.contains("background = 212121") != true)
     #expect(renderedConfig?.contains("foreground = D0D0D0") != true)
     #expect(renderedConfig?.contains("background = F7F7F7") != true)

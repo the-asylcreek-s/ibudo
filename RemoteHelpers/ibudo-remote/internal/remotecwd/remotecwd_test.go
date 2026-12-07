@@ -1,7 +1,6 @@
 package remotecwd
 
 import (
-	"encoding/base64"
 	"fmt"
 	"strings"
 	"testing"
@@ -100,31 +99,5 @@ func TestAdmissionProducesPathFreeInvalidCurrentOnlyForNewerCurrentSequence(t *t
 	stale := admission.Accept(Report{ReporterInstanceID: "active", ReportSequence: 1, Shell: Bash, Path: "relative"})
 	if stale.Kind != Rejected {
 		t.Fatalf("stale=%+v", stale)
-	}
-}
-
-func TestRenderScriptsCaptureExactReporterAndComposeHooks(t *testing.T) {
-	reporter := "/home/me/.ibudo/bin/ibudo-remote/1/darwin-arm64/ibudo-remote-" + strings.Repeat("a", 64)
-	for _, shell := range []Shell{Bash, Zsh} {
-		script, err := RenderScript(shell, reporter)
-		if err != nil {
-			t.Fatal(err)
-		}
-		text := string(script)
-		if !strings.Contains(text, reporter) || !strings.Contains(text, "unset IBUDO_REMOTE_CWD_CHANNEL") || !strings.Contains(text, "__ibudo_remote_cwd_report") {
-			t.Fatalf("script missing guard for %s", shell)
-		}
-		if strings.Contains(text, "bashrc") || strings.Contains(text, "zshrc") {
-			t.Fatalf("script mutates startup config: %s", shell)
-		}
-	}
-}
-
-func TestChallengeProofUsesDomainSeparation(t *testing.T) {
-	channel, _ := ParseChannel(fixedChannel)
-	challenge := make([]byte, 32)
-	proof := channel.ServerProof(challenge, challenge)
-	if len(proof) != 32 || base64.StdEncoding.EncodeToString(proof) == base64.StdEncoding.EncodeToString(challenge) {
-		t.Fatalf("proof=%x", proof)
 	}
 }

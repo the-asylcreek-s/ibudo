@@ -3,7 +3,6 @@ import IbudoCore
 import IbudoPaneRuntime
 import XCTest
 
-@testable import IbudoDebug
 
 @MainActor
 final class WorkspaceTabActionTests: XCTestCase {

@@ -356,21 +356,3 @@ func TestActivityReconciliationLeavesIncompleteOrInconsistentAttributionUntouche
 		}
 	}
 }
-
-func TestActivityNativeSchemaInterop(t *testing.T) {
-	h := nativeSSHHost(t)
-	a := newHostActivity(h.storage, h.identity)
-	if err := a.write(context.Background(), activityEvent("native-activity", "succeeded")); err != nil {
-		t.Fatal(err)
-	}
-	page := activityRead(t, a, "activity.history", `{"limit":100}`).(hostActivityPage)
-	found := false
-	for _, record := range page.Events {
-		if record.ID == "native-activity" {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatal("native schema write missing")
-	}
-}

@@ -583,6 +583,10 @@ public final class GitFoundationProcessExecutor: GitProcessExecuting, @unchecked
       stderrCollector: stderrCollector
     )
 
+    process.terminationHandler = { _ in
+      processBox.markExited()
+    }
+
     do {
       try process.run()
       processBox.set(process)
@@ -591,6 +595,7 @@ public final class GitFoundationProcessExecutor: GitProcessExecuting, @unchecked
       inputWriter?.start()
       if inputWriter == nil { inputPipe?.fileHandleForWriting.closeFile() }
     } catch {
+      process.terminationHandler = nil
       return GitProcessExecutionResult(
         stdout: Data(),
         stderr: Data("\(invocation.executableDisplayName) process failed to start".utf8),
@@ -601,12 +606,16 @@ public final class GitFoundationProcessExecutor: GitProcessExecuting, @unchecked
     }
 
     let deadline = Date().addingTimeInterval(invocation.timeout)
-    while process.isRunning && Date() < deadline && processBox.cancelled == false {
-      Thread.sleep(forTimeInterval: 0.01)
+    while !processBox.exited && process.isRunning && processBox.cancelled == false {
+      if deadline.timeIntervalSinceNow <= 0 { break }
+      processBox.waitForWake(until: deadline)
     }
 
-    if process.isRunning {
-      terminate(process, graceInterval: invocation.terminationGraceInterval)
+    if !processBox.exited && process.isRunning {
+      terminate(process, graceInterval: invocation.terminationGraceInterval, processBox: processBox)
+      if processBox.exited || !process.isRunning {
+        process.waitUntilExit()
+      }
       inputWriter?.finish()
       let output = outputDrains.finish()
       return GitProcessExecutionResult(
@@ -620,6 +629,7 @@ public final class GitFoundationProcessExecutor: GitProcessExecuting, @unchecked
       )
     }
 
+    process.waitUntilExit()
     inputWriter?.finish()
     let output = outputDrains.finish()
     return GitProcessExecutionResult(
@@ -633,18 +643,23 @@ public final class GitFoundationProcessExecutor: GitProcessExecuting, @unchecked
     )
   }
 
-  private static func terminate(_ process: Process, graceInterval: TimeInterval) {
+  private static func terminate(
+    _ process: Process, graceInterval: TimeInterval, processBox: GitProcessBox
+  ) {
     process.terminate()
-    waitForExit(process, until: Date().addingTimeInterval(graceInterval))
-    if process.isRunning {
+    waitForExit(process, until: Date().addingTimeInterval(graceInterval), processBox: processBox)
+    if !processBox.exited && process.isRunning {
       kill(process.processIdentifier, SIGKILL)
-      waitForExit(process, until: Date().addingTimeInterval(1))
+      waitForExit(process, until: Date().addingTimeInterval(1), processBox: processBox)
     }
   }
 
-  private static func waitForExit(_ process: Process, until deadline: Date) {
-    while process.isRunning && Date() < deadline {
-      Thread.sleep(forTimeInterval: 0.01)
+  private static func waitForExit(
+    _ process: Process, until deadline: Date, processBox: GitProcessBox
+  ) {
+    while !processBox.exited && process.isRunning {
+      if deadline.timeIntervalSinceNow <= 0 { break }
+      processBox.waitForExit(until: deadline)
     }
   }
 }
@@ -677,13 +692,30 @@ private final class GitInputWriter: @unchecked Sendable {
 
 private final class GitProcessBox: @unchecked Sendable {
   private let lock = NSLock()
+  private let wakeSemaphore = DispatchSemaphore(value: 0)
+  private let exitSemaphore = DispatchSemaphore(value: 0)
   private var process: Process?
   private var wasCancelled = false
+  private var didExit = false
 
   var cancelled: Bool {
     lock.lock()
     defer { lock.unlock() }
     return wasCancelled
+  }
+
+  var exited: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return didExit
+  }
+
+  func markExited() {
+    lock.lock()
+    didExit = true
+    lock.unlock()
+    exitSemaphore.signal()
+    wakeSemaphore.signal()
   }
 
   func set(_ process: Process) {
@@ -693,6 +725,7 @@ private final class GitProcessBox: @unchecked Sendable {
     lock.unlock()
     if shouldTerminate {
       process.terminate()
+      wakeSemaphore.signal()
     }
   }
 
@@ -702,6 +735,19 @@ private final class GitProcessBox: @unchecked Sendable {
     let process = process
     lock.unlock()
     process?.terminate()
+    wakeSemaphore.signal()
+  }
+
+  func waitForWake(until deadline: Date) {
+    let remaining = deadline.timeIntervalSinceNow
+    guard remaining > 0 else { return }
+    _ = wakeSemaphore.wait(timeout: .now() + remaining)
+  }
+
+  func waitForExit(until deadline: Date) {
+    let remaining = deadline.timeIntervalSinceNow
+    guard remaining > 0 else { return }
+    _ = exitSemaphore.wait(timeout: .now() + remaining)
   }
 }
 

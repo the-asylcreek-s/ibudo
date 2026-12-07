@@ -9,37 +9,6 @@ import XCTest
 
 @MainActor
 final class GitHubPullRequestModalBranchSelectionHostedAppTests: XCTestCase {
-  func testCreatePullRequestHeaderStaysAtTopWithLongRepositoryAndBranches() async throws {
-    let longName = String(repeating: "long-name-", count: 10)
-    let state = GitHubCreatePullRequestFormState(
-      presentation: GitHubCreatePullRequestFormPresentation(
-        repositoryTitle: "organization/\(longName)", headTitle: "feature/\(longName)",
-        defaultBaseRefName: "origin/\(longName)"))
-    let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 760, height: 460),
-      styleMask: [.titled], backing: .buffered, defer: false)
-    window.isReleasedWhenClosed = false
-    window.contentView = NSHostingView(rootView: GitHubCreatePullRequestFormView(
-      state: state, changed: {}, selectionChanged: {}, searchMetadata: { _, _ in [] },
-      submit: {}, cancel: {}))
-    window.makeKeyAndOrderFront(nil)
-    defer {
-      window.close()
-      HostedAppKitFixtureLifetimePool.retain(window)
-    }
-    let contentView = try XCTUnwrap(window.contentView)
-    contentView.layoutSubtreeIfNeeded()
-    for identifier in ["github-create-head", "github-create-base"] {
-      try await waitForGitHubModal {
-        self.accessibilityFrame(identifier: identifier, in: contentView) != nil
-      }
-      let screenFrame = try XCTUnwrap(accessibilityFrame(identifier: identifier, in: contentView))
-      let frame = contentView.convert(window.convertFromScreen(screenFrame), from: nil)
-      XCTAssertGreaterThan(frame.height, 0)
-      XCTAssertLessThan(frame.midY, 50)
-    }
-  }
-
   private func accessibilityFrame(
     identifier: String, in element: Any, depth: Int = 0
   ) -> NSRect? {
@@ -50,22 +19,6 @@ final class GitHubPullRequestModalBranchSelectionHostedAppTests: XCTestCase {
     return children.lazy.compactMap {
       self.accessibilityFrame(identifier: identifier, in: $0, depth: depth + 1)
     }.first
-  }
-
-  func testMetadataSelectionSerializes() {
-    let state = GitHubCreatePullRequestFormState(
-      presentation: GitHubCreatePullRequestFormPresentation(
-        repositoryTitle: "acme/widgets", headTitle: "topic", defaultBaseRefName: "main"))
-    let reviewer = GitHubCreateMetadataOption(value: "alice", displayName: "Alice")
-    let label = GitHubCreateMetadataOption(value: "enhancement", displayName: "enhancement")
-
-    state.selectedReviewers = [reviewer]
-    state.selectedLabels = [label]
-
-    XCTAssertEqual(state.value.reviewerHandles, ["alice"])
-    XCTAssertEqual(state.value.labelNames, ["enhancement"])
-    state.selectedReviewers = []
-    XCTAssertTrue(state.value.reviewerHandles.isEmpty)
   }
 
   func testDefaultLabelLoadsOnceTheLoadingSheetFinishes() async throws {

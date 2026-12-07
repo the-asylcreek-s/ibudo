@@ -4,35 +4,20 @@ import IbudoBrowserRuntime
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
-import IbudoServices
+@testable import IbudoServices
 import IbudoStorage
 import XCTest
 
 @MainActor
 final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
-  func testRuntimeRegistersOnlyStableGitHubActions() throws {
-    let runtime = try RuntimeLaunchBootstrap.runtime(
-      configuration: nil, database: try StorageTestFixture.migratedDatabase(),
-      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
-      copyToPasteboard: { _ in })
+  override func setUp() {
+    super.setUp()
+    GitHubEnvironmentScope.defaultEnvironmentResolver = NoOpGitHubTestEnvironment()
+  }
 
-    XCTAssertEqual(
-      runtime.actionDispatcher.registry.allDescriptors().map(\.id).filter {
-        $0.rawValue.hasPrefix("github.")
-      },
-      [
-        "github.refresh_pull_requests",
-        "github.select_pull_request_list",
-        "github.open_create_pull_request_modal",
-        "github.create_pull_request",
-        "github.open_pull_request",
-        "github.copy_pull_request_url",
-        "github.checkout_pull_request",
-        "github.cancel_checkout",
-        "github.close_pull_request",
-        "github.open_merge_pull_request_modal",
-        "github.merge_pull_request",
-      ])
+  override func tearDown() {
+    GitHubEnvironmentScope.defaultEnvironmentResolver = nil
+    super.tearDown()
   }
 
   func testRuntimePublishesWithBoundProductionGitHubWorkflowExecutor() throws {
@@ -58,28 +43,6 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
 
     XCTAssertThrowsError(try reference.bind(executor)) { error in
       XCTAssertEqual(error as? GitHubWorkflowExecutorBindingError, .alreadyBound)
-    }
-  }
-
-  func testRemoteContextWithoutCapabilityRejectsEveryGitHubActionBeforeRuntimeDispatch() throws {
-    let remotePane = PaneActionContext(
-      id: "ssh-pane", index: 0, kind: .sshTerminal, title: "SSH",
-      remoteCWD: "/private/repo")
-    let context = ActionContextSnapshot(
-      selectedPane: remotePane,
-      lastTerminalLikePane: TerminalLikeActionContext(
-        id: remotePane.id, sourcePaneIndex: 0, remoteCWD: "/private/repo"))
-    let registry = try ActionRegistry.builtIns(
-      gitHubActions: GitHubActionHandlers(availability: { _, _ in
-        .unavailable(GitHubActionHandlers.remoteUnavailable())
-      }))
-
-    for descriptor in registry.allDescriptors().filter({ $0.id.rawValue.hasPrefix("github.") }) {
-      let request = ActionRequest(
-        id: descriptor.id, payload: Self.payload(for: descriptor))
-      XCTAssertEqual(
-        descriptor.availability(request, context),
-        .unavailable(GitHubActionHandlers.remoteUnavailable()))
     }
   }
 

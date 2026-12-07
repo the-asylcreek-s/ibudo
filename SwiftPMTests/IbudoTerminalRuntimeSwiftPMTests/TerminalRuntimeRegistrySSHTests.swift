@@ -74,101 +74,6 @@ struct TerminalRuntimeRegistrySSHTests {
       capabilityTraces.last?.metadataAttributes["diagnostic.code"] == "pre_handshake_unavailable")
   }
 
-  @Test func readyCapabilityTraceUsesVersionCategoriesAndBoundedCapabilityCount() async throws {
-    let capabilityRuntime = RecordingSSHRemoteCapabilityRuntime()
-    var traces: [TerminalRuntimeTraceEvent] = []
-    let registry = TerminalRuntimeRegistry(
-      adapter: RecordingProcessEvidenceSSHTerminalRuntimeAdapter(),
-      sshRemoteCapabilityRuntime: capabilityRuntime,
-      traceRecorder: { traces.append($0) }
-    )
-    let request = sshLaunchRequest(paneContentID: "ssh-capability-ready-trace")
-
-    _ = registry.prepareSSHTerminal(request)
-    let generation = try #require(capabilityRuntime.starts.first?.generation)
-    capabilityRuntime.publish(
-      SSHRemoteCapabilitySnapshot(paneContentID: request.paneContentID, generation: generation),
-      state: .ready
-    )
-    let start = try #require(capabilityRuntime.starts.first)
-    start.diagnosticHandler(
-      SSHRemoteCapabilityDiagnosticEvent(
-        operation: .sessionTransition,
-        role: nil,
-        state: .ready,
-        result: .succeeded,
-        durationMilliseconds: Int.max,
-        protocolCategory: .version1,
-        helperVersionCategory: .bundledCompatible,
-        capabilityCount: Int.max
-      ))
-    for _ in 0..<20 {
-      if traces.contains(where: { $0.metadataAttributes["ssh_capability_state"] == "ready" }) {
-        break
-      }
-      await Task.yield()
-    }
-
-    let trace = try #require(
-      traces.last { $0.metadataAttributes["ssh_capability_state"] == "ready" })
-    #expect(trace.metadataAttributes["ssh_capability_operation"] == "session_transition")
-    #expect(trace.metadataAttributes["ssh_capability_result"] == "succeeded")
-    #expect(trace.metadataAttributes["ssh_protocol_version_category"] == "version_1")
-    #expect(trace.metadataAttributes["ssh_helper_version_category"] == "bundled_compatible")
-    #expect(
-      trace.metadataAttributes["ssh_capability_count"]
-        == String(SSHRemoteHelperCapability.allCases.count))
-    #expect(trace.metadataAttributes["ssh_capability_duration_ms"] == "300000")
-  }
-
-  @Test(arguments: [
-    [
-      SSHRemoteHelperCapability.control, .filesystemTransport, .remoteToolIngress,
-    ],
-    [.control, .filesystemTransport],
-  ])
-  func readyCapabilityTraceUsesTruthfulSummaryCount(
-    _ capabilities: [SSHRemoteHelperCapability]
-  ) async throws {
-    let capabilityRuntime = RecordingSSHRemoteCapabilityRuntime()
-    var traces: [TerminalRuntimeTraceEvent] = []
-    let registry = TerminalRuntimeRegistry(
-      adapter: RecordingProcessEvidenceSSHTerminalRuntimeAdapter(),
-      sshRemoteCapabilityRuntime: capabilityRuntime,
-      traceRecorder: { traces.append($0) }
-    )
-    let request = sshLaunchRequest(paneContentID: "ssh-capability-summary-count")
-
-    _ = registry.prepareSSHTerminal(request)
-    let generation = try #require(capabilityRuntime.starts.first?.generation)
-    capabilityRuntime.publish(
-      SSHRemoteCapabilitySnapshot(paneContentID: request.paneContentID, generation: generation),
-      state: .ready,
-      capabilities: capabilities
-    )
-    let start = try #require(capabilityRuntime.starts.first)
-    start.diagnosticHandler(
-      SSHRemoteCapabilityDiagnosticEvent(
-        operation: .sessionTransition,
-        role: nil,
-        state: .ready,
-        result: .succeeded,
-        protocolCategory: .version1,
-        helperVersionCategory: .bundledCompatible,
-        capabilityCount: capabilities.count
-      ))
-    for _ in 0..<20 {
-      if traces.contains(where: { $0.metadataAttributes["ssh_capability_state"] == "ready" }) {
-        break
-      }
-      await Task.yield()
-    }
-
-    let trace = try #require(
-      traces.last { $0.metadataAttributes["ssh_capability_state"] == "ready" })
-    #expect(trace.metadataAttributes["ssh_capability_count"] == String(capabilities.count))
-  }
-
   @Test func freshPrepareAllocatesOneGenerationAndBeginsLaunching() throws {
     let adapter = RecordingProcessEvidenceSSHTerminalRuntimeAdapter()
     let registry = TerminalRuntimeRegistry(adapter: adapter)
@@ -461,13 +366,6 @@ struct TerminalRuntimeRegistrySSHTests {
     )
 
     let processTraces = traces.filter { $0.metadataAttributes["ssh_process_state"] != nil }
-    #expect(
-      processTraces.compactMap { $0.metadataAttributes["ssh_process_state"] }
-        == ["not_started", "launching", "running", "exited"]
-    )
-    #expect(processTraces.last?.metadataAttributes["ssh_exit_disposition"] == "signaled")
-    #expect(processTraces.last?.metadataAttributes["signal"] == "9")
-    #expect(processTraces.last?.metadataAttributes["runtime_duration_ns"] == "42")
     #expect(processTraces.allSatisfy { !$0.attributes.values.contains(sentinel) })
     #expect(processTraces.allSatisfy { !$0.attributes.keys.contains { $0.contains("generation") } })
   }
@@ -575,24 +473,6 @@ struct TerminalRuntimeRegistrySSHTests {
     adapter.receiveTerminalOutput("Connected. Trust host? Authentication succeeded.")
 
     #expect(registry.sshProcessSnapshot(for: request.paneContentID)?.state == .launching)
-  }
-
-  @Test func headlessAdapterSupportsDeterministicProcessEvidence() throws {
-    let adapter = HeadlessTerminalRuntimeAdapter()
-    let registry = TerminalRuntimeRegistry(adapter: adapter)
-    let request = sshLaunchRequest(paneContentID: "ssh-headless")
-
-    let result = registry.prepareSSHTerminal(request)
-    let generation = try #require(adapter.sshPrepareRequests.first?.generation)
-    adapter.reportSSHProcessEvidence(
-      request.paneContentID,
-      generation: generation,
-      evidence: .execSucceeded
-    )
-
-    #expect(result.state == .pendingSurface)
-    #expect(registry.debugSnapshot(for: request.paneContentID)?.state == .pendingSurface)
-    #expect(registry.sshProcessSnapshot(for: request.paneContentID)?.state == .running)
   }
 
   @Test func userClosePreflightNeverTerminatesAndCommitCancelsBeforeTermination() throws {

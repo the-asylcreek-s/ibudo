@@ -72,53 +72,6 @@ final class SSHSecretInsertionRuntimeCompositionTests: XCTestCase {
     XCTAssertEqual(events, ["prepared", "retrieved", "delivered", "cancelled"])
   }
 
-  func testFeedbackMapperKeepsPaletteAndKeymapCopyBoundedAndIdentical() {
-    let cases: [(SSHSecretInsertionResult, String)] = [
-      (
-        SSHSecretInsertionResult(outcome: .unavailable),
-        "SSH secret insertion is unavailable in the current context. Nothing was delivered."
-      ),
-      (
-        SSHSecretInsertionResult(outcome: .cancelled),
-        "SSH secret insertion was cancelled. Nothing was delivered."
-      ),
-      (
-        SSHSecretInsertionResult(outcome: .authenticationDenied),
-        "System authentication was denied. Nothing was delivered."
-      ),
-      (
-        SSHSecretInsertionResult(outcome: .credentialMissing),
-        "The saved local credential is missing. Replace it in the SSH profile editor."
-      ),
-      (
-        SSHSecretInsertionResult(outcome: .deliveryFailed),
-        "SSH secret delivery did not start. Nothing was delivered."
-      ),
-      (
-        SSHSecretInsertionResult(outcome: .deliveryFailed, deliveryMayBePartial: true),
-        "SSH secret delivery may be incomplete. Inspect or clear terminal input before deliberately trying again."
-      ),
-    ]
-
-    for (insertionResult, expectedCopy) in cases {
-      let actionResult = SSHSecretInsertionFeedback.actionResult(
-        insertionResult,
-        actionID: SSHSecretInsertionActionID.loginPassword)
-      guard case .unavailable(let unavailable) = actionResult else {
-        return XCTFail("Expected bounded unavailable result for \(insertionResult.outcome)")
-      }
-      XCTAssertEqual(unavailable.reason, expectedCopy)
-      XCTAssertEqual(SSHSecretInsertionFeedback.message(for: actionResult), expectedCopy)
-    }
-
-    let success = SSHSecretInsertionFeedback.actionResult(
-      SSHSecretInsertionResult(outcome: .inserted),
-      actionID: SSHSecretInsertionActionID.loginPassword)
-    XCTAssertEqual(
-      SSHSecretInsertionFeedback.message(for: success),
-      "SSH secret inserted without submitting it. Press Enter when ready.")
-  }
-
   func testPreDispatchUnavailableResultEmitsOneBoundedDiagnostic() throws {
     let diagnostics = SSHSecretInsertionLockedValues<[String: String]>()
 

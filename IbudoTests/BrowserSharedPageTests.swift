@@ -238,33 +238,4 @@ extension ForwardedPaneOwnershipTests {
     let persisted = try JSONDecoder().decode(SessionViewState.self, from: Data(contentsOf: fileURL))
     XCTAssertEqual(persisted.browsers[pane.rawValue]?.url.absoluteString, BrowserSharedPageTests.mine)
   }
-
-  func testStartupWithSavedPageDifferentFromSharedSendsNoReplaceAndPreservesSharedURL() async throws {
-    let sharedRows = try BrowserSharedPageTests.rows(url: BrowserSharedPageTests.shared)
-    let viewStateRoot = URL.temporaryDirectory.appendingPathComponent(
-      UUID().uuidString, isDirectory: true)
-    addTeardownBlock { try? FileManager.default.removeItem(at: viewStateRoot) }
-
-    // Seed this Mac's saved view state with a different page than the server's shared page.
-    let owner = OwnerPaneService(rows: sharedRows, liveLayout: true, advertisesSessionStream: true)
-    let seed = SessionViewStateStore(root: viewStateRoot, serverID: owner.identity.serverID)
-    _ = seed.load(try BrowserSharedPageTests.rows(url: BrowserSharedPageTests.mine))
-
-    // Consequence 1: once observation starts, an unrelated save sends no replace.
-    let loaded = try await load(owner)
-    let graph = try makeGraph(loaded, viewStateRoot: viewStateRoot)
-    defer { graph.retire() }
-    let sources = StreamSources()
-    graph.observeLayout(
-      loaded: loaded.layout, isCurrent: { true }, reload: { XCTFail("\($0)") },
-      streamSource: { sources.make() })
-    try await eventually { sources.count == 1 }
-    sources.continuations[0].yield(
-      StreamFixtures.snapshot(
-        identity: owner.identity, rows: sharedRows, sequence: 1, revision: "initial"))
-    try await eventually { graph.sessionWriter.streamBinding?.applier.mirror.sequence == 1 }
-
-    graph.sessionPersistenceCoordinator.markViewStateDirty()
-    graph.sessionWriter.viewState?.flush()
-  }
 }

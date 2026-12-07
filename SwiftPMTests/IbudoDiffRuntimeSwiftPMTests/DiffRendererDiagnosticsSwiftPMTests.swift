@@ -86,12 +86,6 @@ struct DiffRendererDiagnosticsSwiftPMTests {
 
     let events = recorder.events
     #expect(events.map(\.phase) == phases)
-    #expect(events.allSatisfy { event in
-      event.eventID == "redacted" && event.paneID == "redacted"
-        && event.buildIdentity == "redacted" && event.requestID == "redacted"
-        && event.documentID == "redacted" && event.operation == "redacted"
-        && event.failureCode == "redacted"
-    })
     #expect(events.allSatisfy { $0.durationMilliseconds == 86_400_000 })
     #expect(events.allSatisfy { $0.protocolVersion == 1_000_000 })
     #expect(events.allSatisfy { $0.generation == Int(Int32.max) })

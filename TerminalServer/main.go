@@ -241,7 +241,8 @@ type terminal struct {
 	ownerResizeRaced bool
 	exited           bool
 	// closed means the app closed this terminal's pane, so nothing reattaches.
-	closed bool
+	closed      bool
+	hangupGrace time.Duration
 }
 
 // release frees the emulator once the shell has exited and its pane is closed.
@@ -297,6 +298,7 @@ type server struct {
 	sshConnections   map[string]*sshConnection
 	lost             map[string]bool
 	invalidManaged   map[string]bool
+	hangupGrace      time.Duration
 }
 
 func (s *server) command(name string, args ...string) *exec.Cmd {
@@ -410,7 +412,7 @@ func (s *server) existingTerminalLocked(r request) (*terminal, error) {
 // is never briefly visible as an ordinary, recreatable local terminal.
 func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, managed *managedTerminalReference, tools *hosttools.Session) (*terminal, error) {
 	id := r.TerminalID
-	t := &terminal{activityContext: hostActivityContext{CWD: activityText(cmd.Dir)}, id: id, cols: cols, rows: rows, cmd: cmd, managed: managed, viewers: make(map[*viewer]bool)}
+	t := &terminal{activityContext: hostActivityContext{CWD: activityText(cmd.Dir)}, id: id, cols: cols, rows: rows, cmd: cmd, managed: managed, viewers: make(map[*viewer]bool), hangupGrace: s.effectiveHangupGrace()}
 	if managed != nil {
 		if connection := s.sshConnections[managed.ConnectionID]; connection != nil {
 			t.activityContext = sshActivityContext(connection)
@@ -1307,7 +1309,7 @@ func main() {
 		// Stop accepting clients, then outlive the hangup grace so nothing survives the server.
 		// s.mu stays held: these exits are not recorded, so the next server reports the terminals lost.
 		os.Remove(*socket)
-		for deadline := time.Now().Add(hangupGrace + time.Second); s.running() && time.Now().Before(deadline); {
+		for deadline := time.Now().Add(s.effectiveHangupGrace() + time.Second); s.running() && time.Now().Before(deadline); {
 			time.Sleep(20 * time.Millisecond)
 		}
 		os.Exit(0)

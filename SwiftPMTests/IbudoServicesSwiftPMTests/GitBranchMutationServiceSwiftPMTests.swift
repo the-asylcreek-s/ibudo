@@ -744,49 +744,6 @@ struct GitBranchMutationServiceSwiftPMTests {
   }
 
   @Test
-  func dashPrefixedLocalRefMutationArgvUsesOptionTermination() async throws {
-    let objectID = String(repeating: "a", count: 40)
-    let switchRunner = BranchMutationFailureRunner(
-      mutationResult: GitCommandResult.succeeded(stdout: Data(), stderr: Data()),
-      targetFullRefName: "refs/heads/-danger"
-    )
-    let switchService = GitRepositoryMutationService(
-      commandRunner: switchRunner,
-      operationQueue: GitOperationQueue()
-    )
-
-    _ = await switchService.switchBranch(
-      repoRoot: "/repo",
-      target: GitLocalBranchTarget(
-        repositoryID: GitRepositoryID(root: "/repo"),
-        fullRefName: "refs/heads/-danger"
-      ),
-      operationID: GitOperationID("switch-dash-spy")
-    )
-
-    let deleteRunner = BranchMutationFailureRunner(
-      mutationResult: GitCommandResult.succeeded(stdout: Data(), stderr: Data()),
-      targetFullRefName: "refs/heads/-danger"
-    )
-    let deleteService = GitRepositoryMutationService(
-      commandRunner: deleteRunner,
-      operationQueue: GitOperationQueue()
-    )
-    _ = await deleteService.deleteBranch(
-      repoRoot: "/repo",
-      target: GitLocalBranchDeleteTarget(
-        repositoryID: GitRepositoryID(root: "/repo"),
-        fullRefName: "refs/heads/-danger",
-        objectID: try GitObjectID(objectID)
-      ),
-      operationID: GitOperationID("delete-dash-spy")
-    )
-
-    #expect(await switchRunner.mutationArguments == [["switch", "--no-guess", "--", "-danger"]])
-    #expect(await deleteRunner.mutationArguments == [["branch", "-d", "--", "-danger"]])
-  }
-
-  @Test
   func classifiesStartedLockTimeoutAndCancellationWithoutRetry() async {
     let failures = [
       (

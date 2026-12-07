@@ -9,13 +9,25 @@ import (
 	"testing"
 )
 
+// ptySpawn runs its arguments on a pseudo-terminal. Ending the copy loop at end-of-file keeps
+// Xcode's Python 3.9, the stock python3 on macOS, from blocking forever in select([]).
+const ptySpawn = `import os, pty, sys
+def read(fd):
+    data = os.read(fd, 1024)
+    if not data:
+        raise OSError
+    return data
+pty.spawn(sys.argv[1:], read)`
+
 func TestBashHookMarksPromptAndCommandWhilePreservingUserHooks(t *testing.T) {
+	t.Parallel()
 	requirePromptMarkBash(t)
 	for name, userHook := range map[string]string{
 		"string": `PROMPT_COMMAND='printf USER_HOOK; PS1="rebuilt\$ "'`,
 		"array":  `PROMPT_COMMAND=('printf USER_HOOK' 'PS1="rebuilt\$ "')`,
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			directory := t.TempDir()
 			reporter, _ := reporterFixture(t, directory)
 			script, err := RenderScript(Bash, reporter)
@@ -50,6 +62,7 @@ func TestBashHookMarksPromptAndCommandWhilePreservingUserHooks(t *testing.T) {
 }
 
 func TestBashHookInstallsUnderNounsetWithoutPromptCommand(t *testing.T) {
+	t.Parallel()
 	requirePromptMarkBash(t)
 	directory := t.TempDir()
 	reporter, _ := reporterFixture(t, directory)
@@ -81,6 +94,7 @@ func TestBashHookInstallsUnderNounsetWithoutPromptCommand(t *testing.T) {
 
 // bash-preexec only runs under a terminal, so these sessions get a pty.
 func TestBashHookKeepsBashPreexecFiringForTheNextCommand(t *testing.T) {
+	t.Parallel()
 	requirePromptMarkBash(t)
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 unavailable")
@@ -99,6 +113,7 @@ func TestBashHookKeepsBashPreexecFiringForTheNextCommand(t *testing.T) {
 		"installed": "true",
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			directory := t.TempDir()
 			reporter, _ := reporterFixture(t, directory)
 			script, err := RenderScript(Bash, reporter)
@@ -120,7 +135,7 @@ func TestBashHookKeepsBashPreexecFiringForTheNextCommand(t *testing.T) {
 			if err := os.WriteFile(rcfile, []byte(rc), 0600); err != nil {
 				t.Fatal(err)
 			}
-			command := exec.Command("python3", "-c", "import pty,sys; pty.spawn(sys.argv[1:])", "bash", "--noprofile", "--rcfile", rcfile, "-i")
+			command := exec.Command("python3", "-c", ptySpawn, "bash", "--noprofile", "--rcfile", rcfile, "-i")
 			command.Env = []string{"HOME=" + directory, "PATH=" + os.Getenv("PATH"), "TERM=dumb"}
 			command.Stdin = strings.NewReader(input)
 			output, err := command.CombinedOutput()
@@ -152,6 +167,7 @@ func requirePromptMarkBash(t *testing.T) {
 // zle only runs on a terminal, so these sessions get a pty. The user hook
 // rebuilds a two-line PROMPT on every precmd, like oh-my-zsh or kali themes.
 func TestZshHookMarksPromptAndCommandWhilePreservingUserHooks(t *testing.T) {
+	t.Parallel()
 	requirePromptMarkZsh(t)
 	wrapped := "USER_HOOK\x1b]133;A;cl=line;redraw=1\atop\n\x1b]133;P;k=s\arebuilt> \x1b]133;B\a"
 	for name, test := range map[string]struct {
@@ -164,6 +180,7 @@ func TestZshHookMarksPromptAndCommandWhilePreservingUserHooks(t *testing.T) {
 		"registered after": {false, "USER_HOOKtop\nrebuilt> \x1b]133;P;k=i\a\x1b]133;B\a"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			userHook := "user_precmd() { print -n USER_HOOK; PROMPT=$'top\\nrebuilt> '; }\nprecmd_functions+=(user_precmd)\n"
 			// Sourced twice under allexport and nounset to prove the marks are not
 			// stacked, exported, or changing the user's options.
@@ -184,6 +201,7 @@ func TestZshHookMarksPromptAndCommandWhilePreservingUserHooks(t *testing.T) {
 // powerlevel10k moves its precmd to the end of precmd_functions on every
 // prompt; the marks must still wrap the PROMPT it rebuilds from then on.
 func TestZshHookStaysLastBehindThemesThatReorderEveryPrompt(t *testing.T) {
+	t.Parallel()
 	requirePromptMarkZsh(t)
 	theme := "theme_precmd() { precmd_functions=(${precmd_functions:#theme_precmd} theme_precmd); print -n USER_HOOK; PROMPT=$'top\\nrebuilt> '; }\nprecmd_functions+=(theme_precmd)\n"
 	// Ctrl-L on prompt 3 makes zle redraw it from PS1.
@@ -226,7 +244,7 @@ func runZshPromptSession(t *testing.T, rcBefore, rcAfter, input string) string {
 	if err := os.WriteFile(filepath.Join(directory, ".zshrc"), []byte(rc), 0600); err != nil {
 		t.Fatal(err)
 	}
-	command := exec.Command("python3", "-c", "import pty,sys; pty.spawn(sys.argv[1:])", "zsh", "--no-globalrcs", "-i")
+	command := exec.Command("python3", "-c", ptySpawn, "zsh", "--no-globalrcs", "-i")
 	command.Env = []string{"HOME=" + directory, "ZDOTDIR=" + directory, "PATH=" + os.Getenv("PATH"), "TERM=dumb"}
 	command.Stdin = strings.NewReader(input)
 	output, err := command.CombinedOutput()
@@ -238,6 +256,7 @@ func runZshPromptSession(t *testing.T, rcBefore, rcAfter, input string) string {
 
 // Nested shells inherit an exported PROMPT_COMMAND but not the hook functions.
 func TestBashHookKeepsNestedShellsWorkingWithExportedPromptCommand(t *testing.T) {
+	t.Parallel()
 	requirePromptMarkBash(t)
 	directory := t.TempDir()
 	reporter, _ := reporterFixture(t, directory)
@@ -270,6 +289,7 @@ func TestBashHookKeepsNestedShellsWorkingWithExportedPromptCommand(t *testing.T)
 // bash-preexec and prompt themes read the command status from later
 // PROMPT_COMMAND entries, so ours must hand $? on unchanged.
 func TestBashHooksPreserveCommandStatusForLaterPromptCommands(t *testing.T) {
+	t.Parallel()
 	requirePromptMarkBash(t)
 	for name, hooks := range map[string]struct{ before, after string }{
 		// In a string, the user's own entry must hand the status on too.
@@ -277,6 +297,7 @@ func TestBashHooksPreserveCommandStatusForLaterPromptCommands(t *testing.T) {
 		"array":  {`PROMPT_COMMAND=('printf "MIDDLE=%s\n" $?')`, `PROMPT_COMMAND+=('printf "LAST=%s\n" $?')`},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			directory := t.TempDir()
 			reporter, _ := reporterFixture(t, directory)
 			script, err := RenderScript(Bash, reporter)
@@ -311,12 +332,14 @@ func TestBashHooksPreserveCommandStatusForLaterPromptCommands(t *testing.T) {
 // The handed-on status must not count as a new failure: errexit would end the
 // shell and an ERR trap would fire again for every injected entry.
 func TestBashHooksKeepErrexitAndErrTrapQuiet(t *testing.T) {
+	t.Parallel()
 	requirePromptMarkBash(t)
 	for name, hook := range map[string]string{
 		"string": `PROMPT_COMMAND+=$'\nprintf "LAST=%s\n" $?'`,
 		"array":  `PROMPT_COMMAND+=('printf "LAST=%s\n" $?')`,
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			directory := t.TempDir()
 			reporter, _ := reporterFixture(t, directory)
 			script, err := RenderScript(Bash, reporter)
@@ -347,6 +370,7 @@ func TestBashHooksKeepErrexitAndErrTrapQuiet(t *testing.T) {
 // zsh hands every precmd function the command status, so the cwd reporter
 // (first) and the marks must not change what later hooks or %? see.
 func TestZshHooksPreserveCommandStatusForLaterPrecmdHooks(t *testing.T) {
+	t.Parallel()
 	requirePromptMarkZsh(t)
 	status := "status_precmd() { print -n \"STATUS=$? \"; }\nprecmd_functions+=(status_precmd)\nPROMPT='%?> '\n"
 	got := runZshPromptSession(t, status, "", "(exit 3)\nexit 0\n")

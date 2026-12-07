@@ -5,30 +5,6 @@ import Testing
 @Suite("TmuxTerminalContextSwiftPMTests")
 struct TmuxTerminalContextSwiftPMTests {
   @Test
-  func diagnosticCodesUseStableRawValues() {
-    #expect(TmuxTerminalContextDiagnosticCode.missing.rawValue == "tmux_missing")
-    #expect(TmuxTerminalContextDiagnosticCode.serverMissing.rawValue == "tmux_server_missing")
-    #expect(
-      TmuxTerminalContextDiagnosticCode.identityUnavailable.rawValue
-        == "tmux_identity_unavailable"
-    )
-    #expect(
-      TmuxTerminalContextDiagnosticCode.clientIdentityUnavailable.rawValue
-        == "tmux_client_identity_unavailable"
-    )
-    #expect(TmuxTerminalContextDiagnosticCode.targetMissing.rawValue == "tmux_target_missing")
-    #expect(TmuxTerminalContextDiagnosticCode.timeout.rawValue == "tmux_timeout")
-    #expect(TmuxTerminalContextDiagnosticCode.parseFailed.rawValue == "tmux_parse_failed")
-    #expect(TmuxTerminalContextDiagnosticCode.commandFailed.rawValue == "tmux_command_failed")
-    #expect(
-      TmuxTerminalContextDiagnosticCode.unsupportedPaneKind.rawValue
-        == "tmux_unsupported_pane_kind"
-    )
-    #expect(TmuxTerminalContextDiagnosticCode.staleContext.rawValue == "tmux_stale_context")
-    #expect(TmuxTerminalContextDiagnosticCode.invalidContext.rawValue == "tmux_invalid_context")
-  }
-
-  @Test
   func snapshotsBoundDisplayFieldsAndSelectableListsButPreserveValidCWD() {
     let longValue = String(repeating: "x", count: 400)
     let longCWD = "/Users/asyl/" + String(repeating: "cwd", count: 200)

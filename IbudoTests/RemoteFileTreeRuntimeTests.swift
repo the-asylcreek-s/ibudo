@@ -387,19 +387,6 @@ final class RemoteFileTreeRuntimeTests: XCTestCase {
     }
   }
 
-  func testARemoteLinkRowWhoseResolveWentStaleOrCancelledOpensNothing() async throws {
-    for error in [SSHRemoteFilesError.staleContext, .cancelled] {
-      let probe = LinkTreeProbe()
-      let (store, context) = await makeLinkTree(probe) { _ in throw error }
-      openRow("link.txt", in: store, context: context, probe: probe)
-      for _ in 0..<200 where probe.resolveRequests.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
-      try await Task.sleep(for: .milliseconds(200))
-      // The user has moved on: the old row is not opened as listed from a stale snapshot.
-      XCTAssertFalse(probe.resolveRequests.isEmpty)
-      XCTAssertTrue(probe.opened.isEmpty)
-    }
-  }
-
   func testListingAndExpandingNeverResolveALink() async throws {
     let probe = LinkTreeProbe()
     let (store, context) = await makeLinkTree(probe) { _ in

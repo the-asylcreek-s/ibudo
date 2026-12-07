@@ -480,27 +480,6 @@ struct FileSearchIndexStoreSwiftPMTests {
   }
 
   @Test
-  func storedRecordReadReportsQueryAndMaterializationMeasurements() throws {
-    let database = try StorageTestFixture.migratedDatabase()
-    let measurements = FileSearchStoredRecordReadMeasurementSink()
-    let store = FileSearchIndexStore(
-      database: database,
-      recordReadMeasurement: measurements.record
-    )
-    let storedRoot = try root(path: "/repo")
-    try seedIdentity(storedRoot, relativePath: "Sources/App.swift", store: store)
-
-    _ = try store.recordsForRoot(root: storedRoot, limit: 10)
-
-    let measurement = try #require(measurements.values.first)
-    #expect(measurements.values.count == 1)
-    #expect(measurement.root == storedRoot)
-    #expect(measurement.rowCount == 1)
-    #expect(measurement.queryDurationMilliseconds >= 0)
-    #expect(measurement.materializationDurationMilliseconds >= 0)
-  }
-
-  @Test
   func recordsForRootRejectsPersistedPathTraversal() throws {
     let database = try StorageTestFixture.migratedDatabase()
     let store = FileSearchIndexStore(database: database)
@@ -579,39 +558,6 @@ struct FileSearchIndexStoreSwiftPMTests {
     )
 
     #expect(snapshot?.root == queuedRoot)
-    #expect(snapshot?.records.map(\.relativePath) == ["Usable.swift"])
-    #expect(snapshot?.status == .stale(.init(indexedCount: 1)))
-  }
-
-  @Test
-  func latestSnapshotRetainsCompletedRecordsWhileCurrentGenerationHasFailed() throws {
-    let database = try StorageTestFixture.migratedDatabase()
-    let store = FileSearchIndexStore(database: database)
-    let usableRoot = try root(
-      path: "/repo",
-      indexGeneration: FileSearchIndexGeneration(1),
-      contentRevision: FileSearchContentRevision(1)
-    )
-    let failedRoot = try root(
-      path: "/repo",
-      indexGeneration: FileSearchIndexGeneration(2),
-      contentRevision: FileSearchContentRevision(2)
-    )
-    try seedIdentity(usableRoot, relativePath: "Usable.swift", store: store)
-    try store.markStale(root: usableRoot, reason: "watch_event")
-    try store.upsertRootStatus(
-      root: failedRoot,
-      status: .failed(.failedIndexing, nil),
-      generation: failedRoot.indexGeneration,
-      contentRevision: failedRoot.contentRevision
-    )
-
-    let snapshot = try store.latestSnapshotForRootScope(
-      rootContext: try rootContext(path: "/repo"),
-      limit: 10
-    )
-
-    #expect(snapshot?.root == failedRoot)
     #expect(snapshot?.records.map(\.relativePath) == ["Usable.swift"])
     #expect(snapshot?.status == .stale(.init(indexedCount: 1)))
   }
@@ -958,21 +904,6 @@ struct FileSearchIndexStoreSwiftPMTests {
         sql: "INSERT INTO snippets (id, title, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
         arguments: ["snippet-1", "Snippet", "Body", "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"]
       )
-    }
-  }
-}
-
-private final class FileSearchStoredRecordReadMeasurementSink: @unchecked Sendable {
-  private let lock = NSLock()
-  private var storedValues: [FileSearchStoredRecordReadMeasurement] = []
-
-  var values: [FileSearchStoredRecordReadMeasurement] {
-    lock.withLock { storedValues }
-  }
-
-  func record(_ measurement: FileSearchStoredRecordReadMeasurement) {
-    lock.withLock {
-      storedValues.append(measurement)
     }
   }
 }

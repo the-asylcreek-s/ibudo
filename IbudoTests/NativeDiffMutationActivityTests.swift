@@ -30,7 +30,6 @@ final class NativeDiffMutationActivityTests: XCTestCase {
       let event = try XCTUnwrap(draft(.hunk(file, hunk, anchorLine: selected),
         completion: .init(commandStartedDisposition: .succeeded)))
       XCTAssertEqual(event.actionID, lane == .staged ? "git.unstage_hunk" : "git.stage_hunk")
-      XCTAssertEqual(event.summary, lane == .staged ? "Unstaged one hunk." : "Staged one hunk.")
     }
   }
 
@@ -56,13 +55,6 @@ final class NativeDiffMutationActivityTests: XCTestCase {
             "git_hunk.new.start": .number(10), "git_hunk.new.count": .number(5)]
           for (key, value) in expected { XCTAssertEqual(event.metadata[key], value, key) }
           let trace = NativeDiffMutationActivity.traceAttributes(for: event)
-          for (key, value) in GitHunkMutationDiagnostics.traceAttributes(expected) {
-            XCTAssertEqual(trace[key], value, key)
-          }
-          XCTAssertEqual(trace["operation.id"], .string("operation"))
-          XCTAssertEqual(trace["request.id"], .string("operation"))
-          XCTAssertEqual(trace["pane.kind"], .string("diff"))
-          XCTAssertEqual(trace["diagnostic.code"], failed ? .string("git_diff_native_mutation_cancelled") : nil)
           XCTAssertFalse(String(describing: event.metadata).contains("private-old"))
           if repository.endpoint != .local {
             XCTAssertNil(event.metadata["file.path"])

@@ -3,7 +3,6 @@ import IbudoCore
 @_spi(TerminalContextProviderWriters) import IbudoPaneRuntime
 import XCTest
 
-@testable import IbudoDebug
 
 @MainActor
 final class WorkspaceTabActionContextTests: XCTestCase {
@@ -77,17 +76,6 @@ final class WorkspaceTabActionContextTests: XCTestCase {
     let context = store.actionContext(focusedWindowID: "window-1")
 
     XCTAssertNil(context.activePanelMode)
-    XCTAssertNil(context.selectedPanelItemID)
-  }
-
-  func testActionContextIncludesSnippetsPanelModeWhenSidebarIsVisible() {
-    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
-
-    store.showSidebarMode(.snippets, for: "tab-1")
-
-    let context = store.actionContext(focusedWindowID: "window-1")
-
-    XCTAssertEqual(context.activePanelMode, .snippets)
     XCTAssertNil(context.selectedPanelItemID)
   }
 

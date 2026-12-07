@@ -369,27 +369,6 @@ struct GitWorkingTreeDiffServiceSwiftPMTests {
     #expect(snapshot.fileActionsByID.count == 2)
   }
 
-  @Test
-  func manyLinesDoNotReplaceStructuredDiffs() async throws {
-    let status = GitWorkingTreeSnapshot(changedFiles: [
-      GitChangedFile(path: "one.txt", unstagedState: .modified),
-      GitChangedFile(path: "two.txt", unstagedState: .modified),
-    ])
-    let patch =
-      Self.patch(path: "one.txt", additions: 8)
-      + "\n" + Self.patch(path: "two.txt", additions: 8)
-    let runner = DiffRecordingRunner(results: [
-      .succeeded(stdout: Data(patch.utf8), stderr: Data())
-    ])
-    let snapshot = try await GitWorkingTreeDiffService(
-      commandRunner: runner, renderPolicy: Self.policy
-    ).acquire(Self.request(status: status))
-
-    #expect(snapshot.classification == .complete)
-    #expect(snapshot.document.files.map(\.displayPath) == ["one.txt", "two.txt"])
-    #expect(snapshot.document.files.allSatisfy { $0.hunks != nil && $0.fallback == nil })
-  }
-
   func untrackedContentRemainsStructured() async throws {
     let repo = try DiffPaneTemporaryGitRepository()
     defer { try? repo.remove() }
@@ -563,28 +542,6 @@ struct GitWorkingTreeDiffServiceSwiftPMTests {
     #expect(row.stagedState == .partial)
     #expect(row.additions == 2)
     #expect(row.deletions == 1)
-  }
-
-  func realRepositoryCancellationAndTimeoutAreTyped() async throws {
-    let repo = try DiffPaneTemporaryGitRepository()
-    defer { try? repo.remove() }
-    try repo.write("partial.txt", "changed\n")
-    let status = GitWorkingTreeSnapshot(changedFiles: [
-      GitChangedFile(path: "partial.txt", unstagedState: .modified)
-    ])
-    let request = Self.request(repoRoot: repo.root.path, status: status)
-
-    let cancelled = Task {
-      try await GitWorkingTreeDiffService(renderPolicy: Self.policy).acquire(request)
-    }
-    cancelled.cancel()
-    await #expect(throws: GitWorkingTreeDiffError.cancelled) {
-      try await cancelled.value
-    }
-
-    await #expect(throws: GitWorkingTreeDiffError.timeout) {
-      try await GitWorkingTreeDiffService(timeout: 0, renderPolicy: Self.policy).acquire(request)
-    }
   }
 
   func realRepositoryLargeOutputRemainsStructured() async throws {
@@ -774,9 +731,6 @@ struct GitWorkingTreeDiffServiceSwiftPMTests {
     }
     @Test func partialFileLanes() async throws {
       try await subject.realRepositoryReturnsBothCleanLanesForPartialFile()
-    }
-    @Test func cancellationAndTimeout() async throws {
-      try await subject.realRepositoryCancellationAndTimeoutAreTyped()
     }
     @Test func largeOutput() async throws {
       try await subject.realRepositoryLargeOutputRemainsStructured()

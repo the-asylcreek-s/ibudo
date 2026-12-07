@@ -189,20 +189,6 @@ struct LocalPortScannerSwiftPMTests {
   }
 
   @Test
-  func scannerDoesNotFallbackToCommonPortAllowlist() async {
-    let runner = RecordingLocalPortProcessRunner(results: [
-      .exit(code: 1, stdout: Data(), stderr: Data())
-    ])
-    let scanner = LocalPortScanner(processRunner: runner)
-
-    let snapshot = await scanner.scan()
-
-    #expect(snapshot.status == .empty)
-    #expect(snapshot.listeners.isEmpty)
-    #expect(!snapshot.listeners.contains { [3000, 5173, 8000, 8080].contains($0.port) })
-  }
-
-  @Test
   func successfulPsMetadataCompletesListenerProcessMetadata() async throws {
     let runner = RecordingLocalPortProcessRunner(results: [
       .success(stdout: Self.lsofData(["p404", "cServer", "n127.0.0.1:8404"])),

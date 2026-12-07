@@ -272,35 +272,6 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
     )
   }
 
-  func testPostDispatchObserverRefreshesProjectionAfterWorkspaceAction() async throws {
-    var projection: WorkspaceTabActionContextProjection?
-    let runtime = try RuntimeLaunchBootstrap.runtime(
-      configuration: nil,
-      database: try StorageTestFixture.migratedDatabase(),
-      copyToPasteboard: { _ in },
-      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
-      workspaceIDGenerator: .deterministic(prefix: "workspace")
-    )
-    projection = WorkspaceTabActionContextProjection(
-      selectedTabStore: { runtime.selectedWorkspaceTabStore },
-      selectedWorkspaceContext: {
-        runtime.workspaceStore.selectedWorkspaceActionContext()
-      }
-    )
-    let observer = makeWorkspaceTabDispatchObserver(projectionProvider: { projection })
-    let request = ActionRequest(id: "workspace.create", payload: ["name": .string("Feature")])
-    let result = try await runtime.dispatchThroughServer(
-      request,
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
-
-    observer(request, result)
-
-    assertSucceeded(result)
-    XCTAssertEqual(projection?.model.selectedTabID, "tab-2")
-    XCTAssertEqual(projection?.actionContext().workspace?.id, "workspace-1")
-  }
-
   func testBonsplitAppliedLayoutSnapshotInvokesSessionLayoutCallback() throws {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
     var layoutChangeCount = 0

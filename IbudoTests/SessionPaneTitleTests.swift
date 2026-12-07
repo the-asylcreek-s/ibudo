@@ -95,17 +95,6 @@ final class SessionPaneTitleTests: XCTestCase {
     XCTAssertEqual(try restoredPane(from: namedRows).effectiveTitle, "Named Pane")
   }
 
-  func testPassiveInstallUsesPeerTitle() throws {
-    let store = WorkspaceStore(defaultTerminalCWD: "/repo", now: now)
-    let oldRows = try snapshot(store)
-    let namedRows = try settingPaneTitle("Peer title", in: oldRows)
-
-    try install(namedRows, in: store)
-
-    XCTAssertEqual(
-      store.selectedTabStore.selectedTab?.paneContents.first?.titleOverride, "Peer title")
-  }
-
   func testPassiveInstallClearsPeerTitle() throws {
     let store = WorkspaceStore(defaultTerminalCWD: "/repo", now: now)
     let oldRows = try snapshot(store)

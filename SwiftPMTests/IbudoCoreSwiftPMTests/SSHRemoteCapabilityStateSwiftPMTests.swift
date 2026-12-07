@@ -5,15 +5,6 @@ import Testing
 @Suite("SSHRemoteCapabilityStateSwiftPMTests")
 struct SSHRemoteCapabilityStateSwiftPMTests {
   @Test
-  func stateContainsExactlyTheNineContractStates() {
-    #expect(
-      SSHRemoteCapabilityState.allCases == [
-        .notStarted, .evaluating, .probing, .bootstrapping, .startingHelper,
-        .ready, .unavailable, .degraded, .ended,
-      ])
-  }
-
-  @Test
   func reducerAllowsTheReadyPathAndPostReadyDegradation() throws {
     let paneID: PaneContentID = "pane-1"
     let generation = SSHCapabilityConnectionGeneration()

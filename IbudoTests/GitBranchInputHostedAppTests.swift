@@ -592,41 +592,6 @@ final class GitBranchInputHostedAppTests: XCTestCase {
     XCTAssertNil(releasedContext, "mounted Git panel retained its route context")
   }
 
-  func testMountedGitPanelBranchButtonKeepsControlHeightAndIntrinsicWidth() async throws {
-    _ = NSApplication.shared
-    let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 360, height: 480),
-      styleMask: [.titled, .closable],
-      backing: .buffered,
-      defer: false
-    )
-    window.contentView = NSHostingView(
-      rootView: GitPanelView(
-        model: GitPanelModel(state: .resolved(hostedFocusedRepoContext())),
-        dispatch: { request in
-          .succeeded(ActionDispatchReceipt(actionID: request.id))
-        }
-      )
-    )
-    window.contentView?.layoutSubtreeIfNeeded()
-
-    let branchButton = try await waitForBranchButton(in: window)
-    window.contentView?.layoutSubtreeIfNeeded()
-
-    XCTAssertEqual(
-      branchButton.frame.height,
-      AppChromeStyle.controlHeight,
-      accuracy: 1
-    )
-    XCTAssertEqual(
-      branchButton.frame.width,
-      branchButton.intrinsicContentSize.width,
-      accuracy: 1
-    )
-    HostedAppKitFixtureLifetimePool.retain(window)
-    window.close()
-  }
-
   private func waitUntil(
     _ predicate: @escaping @MainActor () -> Bool
   ) async throws {
@@ -648,12 +613,6 @@ final class GitBranchInputHostedAppTests: XCTestCase {
       }
     }
   }
-}
-
-@MainActor
-private final class HostedGitBranchPickerVisibility: ObservableObject {
-  @Published var isVisible = true
-  var didAppear = false
 }
 
 @MainActor
@@ -690,21 +649,6 @@ private struct WeakWindow {
 
   init(_ value: NSWindow) {
     self.value = value
-  }
-}
-
-@MainActor
-private struct HostedGitBranchPicker: View {
-  @ObservedObject var visibility: HostedGitBranchPickerVisibility
-  let picker: GitBranchPicker
-
-  var body: some View {
-    if visibility.isVisible {
-      picker
-        .onAppear {
-          visibility.didAppear = true
-        }
-    }
   }
 }
 
@@ -820,18 +764,6 @@ private func containsBranchButton(_ view: NSView?) -> Bool {
 }
 
 @MainActor
-private func waitForBranchButton(in window: NSWindow) async throws -> GitBranchButtonView {
-  let deadline = ContinuousClock.now.advanced(by: .seconds(3))
-  while ContinuousClock.now < deadline {
-    if let button = findBranchButton(window.contentView) {
-      return button
-    }
-    try await Task.sleep(for: .milliseconds(10))
-  }
-  throw XCTSkip("Branch button did not render")
-}
-
-@MainActor
 private func findBranchButton(_ view: NSView?) -> GitBranchButtonView? {
   guard let view else { return nil }
   if let button = view as? GitBranchButtonView { return button }
@@ -843,13 +775,6 @@ private func findButton(in view: NSView?) -> NSButton? {
   guard let view else { return nil }
   if let button = view as? NSButton { return button }
   return view.subviews.lazy.compactMap(findButton).first
-}
-
-@MainActor
-private func findNewVisibleWindow(excluding windowNumbers: Set<Int>) -> NSWindow? {
-  NSApp.windows
-    .filter { $0.isVisible && !windowNumbers.contains($0.windowNumber) }
-    .first
 }
 
 @MainActor

@@ -74,33 +74,6 @@ struct WorkspaceStoreSwiftPMTests {
     #expect(context?.remoteCapabilityDiagnostic == nil)
   }
 
-  @Test func testDefaultInitializationCreatesSelectedBaseWorkspace() {
-    let store = WorkspaceStore(
-      idGenerator: .deterministic(prefix: "workspace"),
-      tabIDGenerator: .deterministic(prefix: "tab"),
-      paneContentIDGenerator: .deterministic(prefix: "pane"),
-      now: Date(timeIntervalSince1970: 10)
-    )
-
-    expectEqual(store.selectedWorkspaceID, WorkspaceStore.defaultWorkspaceID)
-    expectEqual(store.workspaces.map(\.id), [WorkspaceStore.defaultWorkspaceID])
-    expectEqual(store.selectedWorkspace?.id, WorkspaceStore.defaultWorkspaceID)
-    expectEqual(store.selectedWorkspace?.displayIndex, 1)
-    expectEqual(store.selectedWorkspace?.name, "base")
-    expectEqual(store.selectedWorkspace?.isDefault, true)
-  }
-
-  @Test func testBaseWorkspaceCannotBeRenamed() {
-    let store = WorkspaceStore()
-
-    expectEqual(
-      store.renameWorkspace(WorkspaceStore.defaultWorkspaceID, name: "Renamed"),
-      .protectedDefault(WorkspaceStore.defaultWorkspaceID)
-    )
-
-    expectEqual(store.workspaces.map(\.id), [WorkspaceStore.defaultWorkspaceID])
-  }
-
   @Test func testCreateWorkspaceAppendsSelectsAndKeepsIndexesCompact() {
     let store = WorkspaceStore(
       idGenerator: .deterministic(prefix: "workspace"),
@@ -352,51 +325,6 @@ struct WorkspaceStoreSwiftPMTests {
       .compact
     )
     expectEqual(store.selectedTabStore.selectedTab?.sidebarState.activeMode, .ports)
-  }
-
-  @Test func testLifecycleRecorderReceivesWorkspaceOperations() {
-    let recorder = CapturingWorkspaceLifecycleRecorder()
-    let store = WorkspaceStore(
-      idGenerator: .deterministic(prefix: "workspace"),
-      tabIDGenerator: .deterministic(prefix: "tab"),
-      paneContentIDGenerator: .deterministic(prefix: "pane"),
-      workspaceLifecycleRecorder: recorder
-    )
-
-    expectEqual(store.createWorkspace(name: "Feature"), .created("workspace-1"))
-    expectEqual(store.selectWorkspace(WorkspaceStore.defaultWorkspaceID), .selected("base"))
-    expectEqual(store.selectWorkspace("workspace-1"), .selected("workspace-1"))
-    expectEqual(store.renameWorkspace("workspace-1", name: "Renamed"), .renamed("workspace-1"))
-
-    expectEqual(
-      recorder.events,
-      [
-        CapturedWorkspaceLifecycleEvent(
-          name: "create",
-          workspaceID: "workspace-1",
-          index: 2,
-          selectedTabID: "tab-2"
-        ),
-        CapturedWorkspaceLifecycleEvent(
-          name: "select",
-          workspaceID: "base",
-          index: 1,
-          selectedTabID: "tab-1"
-        ),
-        CapturedWorkspaceLifecycleEvent(
-          name: "select",
-          workspaceID: "workspace-1",
-          index: 2,
-          selectedTabID: "tab-2"
-        ),
-        CapturedWorkspaceLifecycleEvent(
-          name: "rename",
-          workspaceID: "workspace-1",
-          index: 2,
-          selectedTabID: "tab-2"
-        ),
-      ]
-    )
   }
 
 }

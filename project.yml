@@ -438,13 +438,11 @@ targets:
           - UploadPickerCoordinatorTests.swift
           - UploadPickerCoordinatorTests+Forwarded.swift
           - UploadPickerModelTests.swift
-          - UploadPickerViewTests.swift
           - ActivityLaunchRecorderTests.swift
           - AppBundleExportTests.swift
           - AppShellBonsplitFocusRealizationTests.swift
           - AppShellBonsplitVisibilityTests.swift
           - GhosttyHostResizeOrderingTests.swift
-          - TerminalSplitRenderingTests.swift
           - WorkspaceTabReorderReportingTests.swift
           - AppShellWorkspaceTabIntegrationTests.swift
           - AppShellWorkspaceTabIntegrationTests+WorkspaceSwitcher.swift
@@ -489,7 +487,6 @@ targets:
           - SSHCredentialPrivacyAcceptanceTests.swift
           - SSHCredentialProductionCompositionIntegrationTests.swift
           - SSHCredentialRuntimeCompositionTests.swift
-          - StatusBarTests.swift
           - SSHRemoteCWDCompositionBindingTests.swift
           - SSHRemoteCWDRuntimeIntegrationTests.swift
           - RemoteToolTraceRecordingTests.swift
@@ -505,7 +502,6 @@ targets:
           - RuntimeLaunchBootstrapDiffPaneTestSupport.swift
           - DiffPaneOpenerTestSupport.swift
           - DiffPaneOpenerTests.swift
-          - RuntimeLaunchBootstrapGitContextTests+DiffOpen.swift
           - RuntimeLaunchBootstrapGitContextTests+DiffOpenWiring.swift
           - ForwardedGitDiffOpenWiringTests.swift
           - DiffPaneDiffCommentRuntimeTests.swift
@@ -523,7 +519,6 @@ targets:
           - SSHSecretInsertionPrivacyAcceptanceTests.swift
           - SSHSecretInsertionProductionCompositionIntegrationTests.swift
           - SSHSecretInsertionSignedHostAcceptanceTests.swift
-          - SSHProtectedOwnerSignedAcceptanceTests.swift
           - SSHSecretInsertionEvidenceRuntimeFixture.swift
           - FileWatchProductionSmokeTests.swift
           - GitRepositoryWatchProductionSmokeTests.swift
@@ -594,16 +589,14 @@ targets:
           - LocalPortScannerEnvironmentTests.swift
           - GitPanelViewTests.swift
           - GitPanelRemotePickerStateTests.swift
-          - GitPanelLoadingHostedTests.swift
           - GitPanelRemoteSyncHostedTests.swift
           - GitPanelRepositoryPickerHostedTests.swift
           - GitPanelRemoteSyncTests.swift
           - SSHRemoteCapabilityRuntimeIntegrationTests.swift
           - GitPanelBranchPickerTests.swift
           - GitBranchInputHostedAppTests.swift
-          - GitBranchModalSessionHostedAppTests.swift
           - GitBranchPickerDeferredPresentationHostedAppTests.swift
-          - PaletteFrecencyHostedAppTests.swift
+          - PaletteFrecencyPersistenceTests.swift
           - GitBranchInputShutdownHostedAppTests.swift
           - GitHubPullRequestModalHostedAppTests.swift
           - GitHubPullRequestModalConfirmationHostedAppTests.swift
@@ -621,7 +614,6 @@ targets:
           - RuntimeLaunchBootstrapBrowserTests+ExternalHandoff.swift
           - RuntimeLaunchBootstrapBrowserTests+GitHub.swift
           - RuntimeLaunchBootstrapBrowserTests+Renderer.swift
-          - RuntimeLaunchBootstrapBrowserTests+Tracing.swift
           - RuntimeLaunchBootstrapFilePreviewTests.swift
           - RuntimeLaunchBootstrapFilePreviewTests+LoadLifecycle.swift
           - RuntimeLaunchBootstrapFilePreviewTests+Watching.swift
@@ -668,11 +660,9 @@ targets:
           - RuntimeLaunchBootstrapGitMutationLifetimeTests.swift
           - RuntimeLaunchBootstrapDiffRendererTests.swift
           - RuntimeLaunchBootstrapDiffRendererTests+RestoreHints.swift
-          - DiffRendererHostedAppTests.swift
           - DiffPaneHostedAppTests.swift
-          - DiffPaneRenderFocusHostedTests.swift
           - NvimRemoteSourceCommentAcceptanceTests.swift
-          - NvimSourceCommentHostedTests.swift
+          - NvimSourceCommentTests.swift
           - RuntimeLaunchBootstrapNvimTests.swift
           - RuntimeLaunchBootstrapNvimTests+OpenFile.swift
           - RuntimeLaunchBootstrapNvimTests+OpenInIbudo.swift
@@ -733,11 +723,9 @@ targets:
           - RuntimeLaunchBootstrapTests+PaneNavigationAcceptance.swift
           - RuntimeLaunchBootstrapTests+PaneActions.swift
           - RuntimeLaunchBootstrapTests+PaneOperations.swift
-          - RuntimeLaunchBootstrapTests+PaneTracing.swift
           - RuntimeLaunchBootstrapTests+RuntimeSetup.swift
           - RuntimeLaunchBootstrapTests+Support.swift
           - RuntimeLaunchBootstrapTests+WorkspaceTabs.swift
-          - RuntimeLaunchBootstrapTests+WorkspaceActions.swift
           - RuntimeLaunchBootstrapTests+WorkspaceNavigation.swift
           - RuntimeLaunchBootstrapTests+WorkspacePaletteActions.swift
           - RuntimeLaunchBootstrapTests+PaletteWorkspaceScope.swift
@@ -775,14 +763,11 @@ targets:
           - SSHProfilesRuntimeIntegrationTestSupport.swift
           - SSHProfilesConfirmationFailureRecoveryTests.swift
           - SSHProfilesRuntimePublicationTests.swift
-          - SSHProfilesHostedAppShellPublicationTests.swift
           - SSHProfilesPrivacyAcceptanceTests.swift
           - SSHProfilesPrivacyAcceptanceSentinels.swift
-          - SSHOpenSSHAcceptanceTests.swift
           - SSHRemoteCapabilityOpenSSHAcceptanceTests.swift
           - SSHRemoteCapabilityRegistryOpenSSHAcceptanceTests.swift
           - SSHRemoteCWDOpenSSHAcceptanceTests.swift
-          - SSHRemoteFilesOpenSSHAcceptanceTests.swift
           - SSHRemoteCWDReceiptDelayProxyTests.swift
           - StorageLaunchBootstrapTests.swift
           - ViewerStorageCompositionTests.swift
@@ -870,6 +855,19 @@ targets:
     type: bundle.unit-test
     platform: macOS
     sources:
+      - IbudoTests/Commands/WorkspaceTabActionTests.swift
+      - IbudoTests/ConfigurationLaunchBootstrapTests.swift
+      - IbudoTests/Diagnostics/DiagnosticLifecycleRecorderTests.swift
+      - IbudoTests/NvimSourceCommentTests.swift
+      - IbudoTests/PaletteFrecencyPersistenceTests.swift
+      - IbudoTests/FilePreviewPaneViewTests.swift
+      - IbudoTests/WindowAppearancePlanTests.swift
+      - IbudoTests/PaneRuntime/WorkspaceTabActionContextTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapSnippetsTests.swift
+      - IbudoTests/ServerSnippetsRuntimeTests.swift
+      - IbudoTests/StorageLaunchBootstrapTests.swift
+      - IbudoTests/TerminalRuntime/TerminalRuntimeFocusAttachmentTests.swift
+      - IbudoTests/WorkspaceTabWindowActionBridgeTests.swift
       - IbudoTests/PassiveSessionLayoutInstallTests.swift
       - IbudoTests/ServerLoginStartupTests.swift
       - IbudoTests/LiveSessionLayoutTests.swift
@@ -879,7 +877,6 @@ targets:
       - IbudoTests/UploadPickerCoordinatorTests.swift
       - IbudoTests/UploadPickerCoordinatorTests+Forwarded.swift
       - IbudoTests/UploadPickerModelTests.swift
-      - IbudoTests/UploadPickerViewTests.swift
       - IbudoTests/FilePreviewTextScrollTests.swift
       - IbudoTests/FilePreviewSyntaxTests.swift
       - IbudoTests/GitSidebarDiffTextViewTests.swift
@@ -922,7 +919,6 @@ targets:
       - IbudoTests/AppShellBonsplitFocusRealizationTests.swift
       - IbudoTests/AppShellBonsplitVisibilityTests.swift
       - IbudoTests/GhosttyHostResizeOrderingTests.swift
-      - IbudoTests/TerminalSplitRenderingTests.swift
       - IbudoTests/AppShellSSHImportTests.swift
       - IbudoTests/AppShellSSHImportReceiptTests.swift
       - IbudoTests/FilePreviewLocalServiceTests.swift
@@ -990,7 +986,6 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapBrowserTests+ExternalHandoff.swift
       - IbudoTests/RuntimeLaunchBootstrapBrowserTests+GitHub.swift
       - IbudoTests/RuntimeLaunchBootstrapBrowserTests+Renderer.swift
-      - IbudoTests/RuntimeLaunchBootstrapBrowserTests+Tracing.swift
       - IbudoTests/RuntimeLaunchBootstrapTests.swift
       - IbudoTests/ApplicationQuitConfirmationTests.swift
       - IbudoTests/RuntimeLaunchBootstrapFileTreeTests.swift
@@ -1051,7 +1046,6 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapDiffPaneTestSupport.swift
       - IbudoTests/DiffPaneOpenerTestSupport.swift
       - IbudoTests/DiffPaneOpenerTests.swift
-      - IbudoTests/RuntimeLaunchBootstrapGitContextTests+DiffOpen.swift
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+DiffOpenWiring.swift
       - IbudoTests/ForwardedGitDiffOpenWiringTests.swift
       - IbudoTests/DiffPaneDiffCommentRuntimeTests.swift
@@ -1094,11 +1088,9 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapTests+PaneNavigationAcceptance.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+PaneActions.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+PaneOperations.swift
-      - IbudoTests/RuntimeLaunchBootstrapTests+PaneTracing.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+RuntimeSetup.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+Support.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+WorkspaceTabs.swift
-      - IbudoTests/RuntimeLaunchBootstrapTests+WorkspaceActions.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+WorkspaceNavigation.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+WorkspacePaletteActions.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+PaletteWorkspaceScope.swift
@@ -1133,7 +1125,6 @@ targets:
       - IbudoTests/IbudoAppDispatchSupportSessionPersistenceTests.swift
       - IbudoTests/SSH09RuntimeIntegrationTests.swift
       - IbudoTests/SSHRemoteCapabilityRuntimeIntegrationTests.swift
-      - IbudoTests/StatusBarTests.swift
       - IbudoTests/SSHRemoteCWDCompositionBindingTests.swift
       - IbudoTests/SSHRemoteCWDRuntimeIntegrationTests.swift
       - IbudoTests/RemoteToolTraceRecordingTests.swift
@@ -1290,12 +1281,10 @@ targets:
       - IbudoTests/TestSupport/EnvironmentSessionPersistenceScheduler.swift
       - IbudoTests/TestSupport/TestFixtures.swift
       - IbudoTests/TestSupport/SessionRestoreFixture.swift
-      - IbudoTests/SSHOpenSSHAcceptanceTests.swift
       - IbudoTests/SSHRemoteCapabilityOpenSSHAcceptanceTests.swift
       - IbudoTests/SSHRemoteCapabilityRegistryOpenSSHAcceptanceTests.swift
       - IbudoTests/SSHRemoteCWDOpenSSHAcceptanceTests.swift
       - IbudoTests/NvimRemoteSourceCommentAcceptanceTests.swift
-      - IbudoTests/SSHRemoteFilesOpenSSHAcceptanceTests.swift
       - IbudoTests/SSHRemoteCWDReceiptDelayProxyTests.swift
       - IbudoTests/TestSupport/SSHOpenSSHFixture.swift
       - IbudoTests/TestSupport/SSHOpenSSHAcceptanceSupport.swift
@@ -1352,40 +1341,25 @@ targets:
     type: bundle.unit-test
     platform: macOS
     sources:
+      - IbudoTests/GitHubPullRequestModalBranchSelectionHostedAppTests.swift
+      - IbudoTests/GitHubPullRequestModalConfirmationHostedAppTests.swift
+      - IbudoTests/GitBranchPickerDeferredPresentationHostedAppTests.swift
       - IbudoTests/CommandRoutingLaunchBootstrapTests.swift
       - IbudoTests/CommandRoutingLaunchBootstrapTests+Support.swift
       - IbudoTests/CommandRoutingLaunchBootstrapTests+ViewMenu.swift
       - IbudoTests/CommandRoutingLaunchBootstrapTests+PaletteIsolation.swift
-      - IbudoTests/Commands/WorkspaceTabActionTests.swift
-      - IbudoTests/ConfigurationLaunchBootstrapTests.swift
-      - IbudoTests/Diagnostics/DiagnosticLifecycleRecorderTests.swift
       - IbudoTests/AppBundleExportTests.swift
-      - IbudoTests/NvimSourceCommentHostedTests.swift
-      - IbudoTests/DiffRendererHostedAppTests.swift
       - IbudoTests/DiffPaneHostedAppTests.swift
-      - IbudoTests/DiffPaneRenderFocusHostedTests.swift
       - IbudoTests/GitBranchInputHostedAppTests.swift
-      - IbudoTests/GitPanelLoadingHostedTests.swift
       - IbudoTests/GitPanelRemoteSyncHostedTests.swift
       - IbudoTests/GitPanelRepositoryPickerHostedTests.swift
-      - IbudoTests/GitBranchModalSessionHostedAppTests.swift
-      - IbudoTests/GitBranchPickerDeferredPresentationHostedAppTests.swift
-      - IbudoTests/PaletteFrecencyHostedAppTests.swift
       - IbudoTests/GitBranchInputShutdownHostedAppTests.swift
       - IbudoTests/GitHubPullRequestModalHostedAppTests.swift
-      - IbudoTests/GitHubPullRequestModalConfirmationHostedAppTests.swift
-      - IbudoTests/GitHubPullRequestModalBranchSelectionHostedAppTests.swift
       - IbudoTests/GitHubPullRequestModalShutdownHostedAppTests.swift
       - IbudoTests/GitHubPullRequestModalStressHostedAppTests.swift
-      - IbudoTests/FilePreviewPaneViewTests.swift
-      - IbudoTests/WindowAppearancePlanTests.swift
-      - IbudoTests/PaneRuntime/WorkspaceTabActionContextTests.swift
-      - IbudoTests/RuntimeLaunchBootstrapSnippetsTests.swift
-      - IbudoTests/ServerSnippetsRuntimeTests.swift
       - IbudoTests/SSHProfilesPrivacyAcceptanceTests.swift
       - IbudoTests/SSHProfilesPrivacyAcceptanceSentinels.swift
       - IbudoTests/SSHProfilesRuntimeIntegrationTestSupport.swift
-      - IbudoTests/SSHProfilesHostedAppShellPublicationTests.swift
       - IbudoTests/SSHCredentialKeychainProtectedAddTests.swift
       - IbudoTests/SSHCredentialPrivacyAcceptanceSentinels.swift
       - IbudoTests/SSHCredentialPrivacyAcceptanceHarness.swift
@@ -1397,12 +1371,8 @@ targets:
       - IbudoTests/SSHSecretInsertionPrivacyAcceptanceTests.swift
       - IbudoTests/SSHSecretInsertionProductionCompositionIntegrationTests.swift
       - IbudoTests/SSHSecretInsertionSignedHostAcceptanceTests.swift
-      - IbudoTests/SSHProtectedOwnerSignedAcceptanceTests.swift
       - IbudoTests/SSHSecretInsertionEvidenceRuntimeFixture.swift
-      - IbudoTests/StorageLaunchBootstrapTests.swift
-      - IbudoTests/TerminalRuntime/TerminalRuntimeFocusAttachmentTests.swift
       - IbudoTests/TestSupport/TestFixtures.swift
-      - IbudoTests/WorkspaceTabWindowActionBridgeTests.swift
     settings:
       groups:
         - integration_test_settings

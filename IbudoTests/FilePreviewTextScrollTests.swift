@@ -131,7 +131,8 @@ final class FilePreviewTextScrollTests: XCTestCase {
 
     let lineTop = try lineTop(100, in: container)
     let origin = container.scrollView.contentView.bounds.origin
-    XCTAssertEqual(lineTop - origin.y, 200 / 3, accuracy: 1)
+    let height = container.scrollView.contentView.bounds.height
+    XCTAssertEqual(lineTop - origin.y, height / 3, accuracy: 1)
     XCTAssertEqual(origin.x, 0, accuracy: 0.5)
   }
 
@@ -145,7 +146,8 @@ final class FilePreviewTextScrollTests: XCTestCase {
     container.layoutSubtreeIfNeeded()
 
     let lineTop = try lineTop(100, in: container)
-    XCTAssertEqual(lineTop - container.scrollView.contentView.bounds.origin.y, 200 / 3, accuracy: 1)
+    let clip = container.scrollView.contentView.bounds
+    XCTAssertEqual(lineTop - clip.origin.y, clip.height / 3, accuracy: 1)
   }
 
   func testRevealAppliesOncePerRequestAndAgainForANewOne() throws {
@@ -170,11 +172,12 @@ final class FilePreviewTextScrollTests: XCTestCase {
 
     // A click on another line, or the same line again, is a new request.
     update(FilePreviewRevealRequest(line: 200, nonce: 2))
-    XCTAssertEqual(
-      try lineTop(200, in: container) - scroll.contentView.bounds.origin.y, 200 / 3, accuracy: 1)
+    let clip = scroll.contentView.bounds
+    XCTAssertEqual(try lineTop(200, in: container) - clip.origin.y, clip.height / 3, accuracy: 1)
     update(FilePreviewRevealRequest(line: 200, nonce: 3))
     XCTAssertEqual(
-      try lineTop(200, in: container) - scroll.contentView.bounds.origin.y, 200 / 3, accuracy: 1)
+      try lineTop(200, in: container) - scroll.contentView.bounds.origin.y,
+      scroll.contentView.bounds.height / 3, accuracy: 1)
   }
 
   func testRevealPastTheEndLandsOnTheLastLine() throws {

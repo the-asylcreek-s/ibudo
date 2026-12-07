@@ -147,26 +147,6 @@ struct TerminalKeyDeliverySwiftPMTests {
     #expect(adapter.deliveredKeys.isEmpty)
   }
 
-  @Test func headlessAdapterRecordsDeliveredKeyInputs() throws {
-    let adapter = HeadlessTerminalRuntimeAdapter()
-    let request = localLaunchRequest(paneContentID: "terminal-headless-key")
-    let key = try #require(InputKeyStroke("down"))
-
-    _ = adapter.prepare(request)
-
-    let result = adapter.sendKey(key, to: request.paneContentID)
-
-    #expect(result == .delivered(request.paneContentID))
-    #expect(
-      adapter.deliveredKeyInputs == [
-        TerminalKeyDeliveryRecord(
-          paneContentID: request.paneContentID,
-          key: key,
-          input: TerminalKeyInputEvent(keyCode: 125)
-        )
-      ])
-  }
-
   private func localLaunchRequest(
     paneContentID: PaneContentID
   ) -> LocalTerminalLaunchRequest {

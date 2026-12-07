@@ -1,13 +1,12 @@
 import Foundation
 import IbudoCommands
 import IbudoCore
-@testable import IbudoDebug
 import IbudoDiagnostics
 import IbudoStorage
 import XCTest
 
 @MainActor
-final class NvimSourceCommentHostedTests: XCTestCase {
+final class NvimSourceCommentTests: XCTestCase {
   func testLocalEndpointRejectsLegacyCommentWithoutMutatingComposer() throws {
     let runtime = try makeRuntime()
     let paneID = try XCTUnwrap(

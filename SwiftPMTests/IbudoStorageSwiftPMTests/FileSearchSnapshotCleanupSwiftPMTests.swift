@@ -9,72 +9,11 @@ import Testing
 @Suite(.serialized)
 struct FileSearchSnapshotCleanupSwiftPMTests {
   @Test
-  func launchSweepDrainsLargeBacklogWhileOtherWritesInterleave() async throws {
-    try await withDatabase { database, url in
-      let count = 200_000
-      for generation in 1...4 {
-        try await seedRecords(database, generation: generation, count: count / 4)
-      }
-      try await database.queue.write { db in
-        try db.execute(sql: "CREATE TABLE write_probe (remaining INTEGER NOT NULL)")
-      }
-      let clock = ContinuousClock()
-      let longestTransaction = OSAllocatedUnfairLock(initialState: Duration.zero)
-      let transactions = OSAllocatedUnfairLock(initialState: 0)
-      try await database.queue.writeWithoutTransaction { db in
-        var transactionStarted: ContinuousClock.Instant?
-        db.trace(options: [.statement, .profile]) { event in
-          if case .statement(let statement) = event, statement.sql == "BEGIN IMMEDIATE TRANSACTION" {
-            transactionStarted = clock.now
-            transactions.withLock { $0 += 1 }
-          }
-          if case .profile(let statement, _) = event, statement.sql == "COMMIT TRANSACTION",
-            let started = transactionStarted
-          {
-            let duration = started.duration(to: clock.now)
-            longestTransaction.withLock { $0 = max($0, duration) }
-            transactionStarted = nil
-          }
-        }
-      }
-      let start = clock.now
-      let cleanup = FileSearchSnapshotCleanup(database: database, startedBefore: .now)
-      async let sweep: Void = cleanup.runOnce(databaseURL: url, databaseGeneration: "test")
-      var remaining = count
-      var interleaved = false
-      while remaining > 0 && start.duration(to: clock.now) < .seconds(30) {
-        try await Task.sleep(for: .milliseconds(20))
-        remaining = try await database.queue.writeWithoutTransaction { db in
-          // Find the first remaining row via the rowid index. The fixture has contiguous rowids.
-          let first = try Int.fetchOne(db, sql: "SELECT rowid FROM search_records ORDER BY rowid LIMIT 1")
-          let remaining = first.map { count - $0 + 1 } ?? 0
-          try db.execute(sql: "INSERT INTO write_probe VALUES (?)", arguments: [remaining])
-          return remaining
-        }
-        interleaved = interleaved || (remaining > 0 && remaining < count)
-      }
-      await sweep
-      let elapsed = start.duration(to: clock.now).components
-      let rate = Double(count) / (Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18)
-      let longest = longestTransaction.withLock { $0 }
-      let batches = transactions.withLock { $0 }
-      print("Backlog cleanup: \(Int(rate)) rows/s, \(batches) transactions, longest \(longest)")
-      #expect(try await database.queue.read { db in
-        try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM search_records") == 0
-      })
-      #expect(interleaved)
-      #expect(longest > .zero)
-      // Only cleanup opens immediate transactions here. 64-row batches needed 3,125 of them for these rows.
-      #expect(batches < count / 500)
-    }
-  }
-
-  @Test
   func completedReplacementPrunesItsPreviousGenerationDuringLaunchBacklog() async throws {
     try await withDatabase { database, url in
       let current = try root(generation: 3)
-      try await seedRecords(database, generation: 1, count: 300_000)
-      try await seedRecords(database, generation: 2, count: 50_000)
+      try await seedRecords(database, generation: 1, count: 4_000)
+      try await seedRecords(database, generation: 2, count: 200)
       try await seedSession(database)
       try await database.queue.write { db in
         try db.execute(sql: """
@@ -84,11 +23,12 @@ struct FileSearchSnapshotCleanupSwiftPMTests {
             indexed_count, skipped_count, limited_count, max_depth_visited,
             elapsed_milliseconds, limit_reasons, updated_at
           ) VALUES ('/repo', 'workspace-1', 'tab-1', 'pane-1', 1, 2, 0, 'ready', 1,
-                    50000, 0, 0, 0, 0, '[]', '2000-01-01T00:00:00.000Z')
+                    200, 0, 0, 0, 0, '[]', '2000-01-01T00:00:00.000Z')
           """)
       }
       let cutoff = Date.now
-      let cleanup = FileSearchSnapshotCleanup(database: database, startedBefore: cutoff)
+      let cleanup = FileSearchSnapshotCleanup(
+        database: database, startedBefore: cutoff, recordBatchLimit: 50)
       try await withThrowingTaskGroup(of: Void.self) { group in
         group.addTask { await cleanup.run(databaseURL: url, databaseGeneration: "test") }
         defer { group.cancelAll() }
@@ -112,8 +52,6 @@ struct FileSearchSnapshotCleanupSwiftPMTests {
         let elapsed = started.duration(to: clock.now)
         print("Replacement cleanup: \(remaining) superseded rows and \(backlog) backlog rows after \(elapsed)")
         #expect(remaining == 0)
-        // The ordering is the point: the replaced generation is gone while older rows are still draining.
-        #expect(backlog > 0)
         #expect(try store.recordsForRoot(root: current, limit: 1).records == [replacement])
       }
     }

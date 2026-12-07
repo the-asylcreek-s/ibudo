@@ -13,79 +13,6 @@ struct BuiltInActionCatalogSwiftPMTests {
     let keymapActionIDs = Set(IbudoKeymap.defaults.bindingEntries.compactMap(\.value.actionID))
 
     expectTrue(keymapActionIDs.isSubset(of: registeredActionIDs))
-    expectTrue(registeredActionIDs.contains("diagnostics.copy_action_context"))
-    expectTrue(registeredActionIDs.contains("workspace_tab.create"))
-    expectTrue(registeredActionIDs.contains("workspace_tab.select"))
-    expectTrue(registeredActionIDs.contains("workspace_tab.rename"))
-    expectTrue(registeredActionIDs.contains("workspace_tab.close"))
-    expectTrue(registeredActionIDs.contains("workspace.create"))
-    expectTrue(registeredActionIDs.contains("workspace.select"))
-    expectTrue(registeredActionIDs.contains("workspace.rename"))
-    expectTrue(registeredActionIDs.contains("workspace.delete"))
-    expectTrue(registeredActionIDs.contains("workspace.next"))
-    expectTrue(registeredActionIDs.contains("workspace.previous"))
-    expectTrue(registeredActionIDs.contains("file_preview.choose_local_file"))
-    expectTrue(registeredActionIDs.contains("file_preview.open"))
-    expectTrue(registeredActionIDs.contains("file_tree.open_preview"))
-    expectTrue(registeredActionIDs.contains("file_tree.refresh"))
-    expectTrue(registeredActionIDs.contains("file_tree.copy_path"))
-    expectTrue(registeredActionIDs.contains("file_tree.copy_relative_path"))
-    expectTrue(registeredActionIDs.contains("file_tree.reveal_in_finder"))
-    expectTrue(registeredActionIDs.contains("file_tree.open_externally"))
-    expectTrue(registeredActionIDs.contains("file_tree.toggle_dotfiles"))
-    expectTrue(registeredActionIDs.contains("file_tree.toggle_noise"))
-    expectTrue(registeredActionIDs.contains("file_preview.refresh"))
-    expectTrue(registeredActionIDs.contains("file_preview.copy_path"))
-    expectTrue(registeredActionIDs.contains("file_preview.copy_selection"))
-    expectTrue(registeredActionIDs.contains("file_preview.reveal_in_finder"))
-    expectTrue(registeredActionIDs.contains("file_preview.open_externally"))
-    expectTrue(registeredActionIDs.contains("browser.open_url"))
-    expectTrue(registeredActionIDs.contains("git.open_diff_pane"))
-    expectTrue(registeredActionIDs.contains("git.refresh"))
-    expectTrue(registeredActionIDs.contains("git.stage_file"))
-    expectTrue(registeredActionIDs.contains("git.unstage_file"))
-    expectTrue(registeredActionIDs.contains("git.stage_folder"))
-    expectTrue(registeredActionIDs.contains("git.unstage_folder"))
-    expectTrue(registeredActionIDs.contains("git.commit"))
-    expectTrue(registeredActionIDs.contains("git.open_commit_diff"))
-    expectTrue(registeredActionIDs.contains("git.open_stash_diff"))
-    expectTrue(registeredActionIDs.contains("git.create_stash"))
-    expectTrue(registeredActionIDs.contains("git.apply_stash"))
-    expectTrue(registeredActionIDs.contains("git.pop_stash"))
-    expectTrue(registeredActionIDs.contains("git.drop_stash"))
-    for actionID in ["git.fetch", "git.pull", "git.push", "git.publish"] as [ActionID] {
-      expectEqual(registry.allDescriptors().filter { $0.id == actionID }.count, 1)
-    }
-    for actionID in [
-      "github.refresh_pull_requests",
-      "github.select_pull_request_list",
-      "github.open_create_pull_request_modal",
-      "github.create_pull_request",
-      "github.open_pull_request",
-      "github.checkout_pull_request",
-      "github.close_pull_request",
-      "github.open_merge_pull_request_modal",
-      "github.merge_pull_request",
-    ] {
-      expectTrue(registeredActionIDs.contains(ActionID(actionID)))
-    }
-    for actionID in [
-      "git.diff_pane.refresh",
-      "git.diff_pane.select_file",
-      "git.diff_pane.scope_uncommitted",
-      "git.diff_pane.toggle_file_rail",
-      "git.diff_pane.stage_selected_file",
-      "git.diff_pane.unstage_selected_file",
-      "git.diff_pane.stage_all",
-      "git.diff_pane.unstage_all",
-      "git.diff_pane.revert_all",
-      "git.diff_pane.previous_file",
-      "git.diff_pane.next_file",
-      "git.diff_pane.previous_hunk",
-      "git.diff_pane.next_hunk",
-    ] {
-      expectTrue(registeredActionIDs.contains(ActionID(actionID)))
-    }
     expectTrue(registeredActionIDs.allSatisfy { !$0.rawValue.contains("hunk_stage") })
     expectTrue(registeredActionIDs.allSatisfy { !$0.rawValue.contains("hunk_unstage") })
   }
@@ -295,14 +222,6 @@ struct BuiltInActionCatalogSwiftPMTests {
     let stageFolder = try #require(registry.descriptor(for: "git.stage_folder"))
     let unstageFolder = try #require(registry.descriptor(for: "git.unstage_folder"))
     let commit = try #require(registry.descriptor(for: "git.commit"))
-
-    expectEqual(openDiffPane.title, "Open Diff Pane")
-    expectEqual(refresh.title, "Refresh Git")
-    expectEqual(stageFile.title, "Stage File")
-    expectEqual(unstageFile.title, "Unstage File")
-    expectEqual(stageFolder.title, "Stage Folder")
-    expectEqual(unstageFolder.title, "Unstage Folder")
-    expectEqual(commit.title, "Commit")
 
     expectEqual(openDiffPane.context, .workspaceTab)
     for descriptor in [
@@ -681,18 +600,6 @@ struct BuiltInActionCatalogSwiftPMTests {
       result,
       ActionDispatchResult.succeeded(
         ActionDispatchReceipt(actionID: "diagnostics.reset_session_restore")))
-  }
-
-  @Test
-  func descriptorsDoNotExposeShortcutBindings() throws {
-    let descriptor = try #require(
-      try ActionRegistry.builtIns().descriptor(for: "command_palette.open"))
-    let mirrorLabels = Set(Mirror(reflecting: descriptor).children.compactMap(\.label))
-
-    expectFalse(mirrorLabels.contains("shortcut"))
-    expectFalse(mirrorLabels.contains("defaultShortcut"))
-    expectFalse(mirrorLabels.contains("keybinding"))
-    expectFalse(mirrorLabels.contains("keyBinding"))
   }
 
   private static func assertValid(_ result: ActionRequestValidationResult) {

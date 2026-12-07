@@ -12,6 +12,7 @@ import (
 )
 
 func TestBashHookReportsInitiallyAndComposesExistingPromptCommand(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash unavailable")
 	}
@@ -52,6 +53,7 @@ eval "$PROMPT_COMMAND"
 }
 
 func TestZshHookReportsInitiallyAndPreservesHookArrayOrder(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("zsh"); err != nil {
 		t.Skip("zsh unavailable")
 	}
@@ -92,6 +94,7 @@ for hook in $precmd_functions; do $hook "$1"; done
 }
 
 func TestStartupRetryReportsWithoutAnotherPrompt(t *testing.T) {
+	t.Parallel()
 	testCases := []struct {
 		name       string
 		shell      Shell
@@ -113,6 +116,7 @@ func TestStartupRetryReportsWithoutAnotherPrompt(t *testing.T) {
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
 			if _, err := exec.LookPath(testCase.executable); err != nil {
 				t.Skip(testCase.executable + " unavailable")
 			}
@@ -154,6 +158,7 @@ done
 }
 
 func TestBashArrayPromptCommandPreservesOrderAfterReporter(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash unavailable")
 	}
@@ -194,6 +199,7 @@ for prompt in "${PROMPT_COMMAND[@]}"; do eval "$prompt"; done
 }
 
 func TestBashPromptSequenceRetriesAndAdvancesAfterInvalidCurrent(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash unavailable")
 	}
@@ -238,6 +244,7 @@ __ibudo_remote_cwd_report
 }
 
 func TestBashRepeatedGenericFailuresPreserveReporterAndSequence(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash unavailable")
 	}
@@ -289,6 +296,7 @@ __ibudo_remote_cwd_report
 }
 
 func TestBashReporterReplacementRequiredRotatesReporter(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash unavailable")
 	}
@@ -335,8 +343,10 @@ __ibudo_remote_cwd_report
 }
 
 func TestHooksKeepPrivateStateOutOfChildEnvironmentWithAllexport(t *testing.T) {
+	t.Parallel()
 	for _, shell := range []Shell{Bash, Zsh} {
 		t.Run(string(shell), func(t *testing.T) {
+			t.Parallel()
 			binary, err := exec.LookPath(string(shell))
 			if err != nil {
 				t.Skipf("%s unavailable", shell)
@@ -386,9 +396,11 @@ env > "$2"
 }
 
 func TestHooksRestoreAllexportWhenReporterIsUnavailable(t *testing.T) {
+	t.Parallel()
 	for _, shell := range []Shell{Bash, Zsh} {
 		for _, reporterState := range []string{"missing", "nonexecutable"} {
 			t.Run(string(shell)+"/"+reporterState, func(t *testing.T) {
+				t.Parallel()
 				binary, err := exec.LookPath(string(shell))
 				if err != nil {
 					t.Skipf("%s unavailable", shell)
@@ -441,8 +453,10 @@ env > "$2"
 }
 
 func TestHooksPreservePromptHookExportStatusWithAllexport(t *testing.T) {
+	t.Parallel()
 	for _, shell := range []Shell{Bash, Zsh} {
 		t.Run(string(shell), func(t *testing.T) {
+			t.Parallel()
 			binary, err := exec.LookPath(string(shell))
 			if err != nil {
 				t.Skipf("%s unavailable", shell)
@@ -495,8 +509,10 @@ env > "$2"
 }
 
 func TestHooksUseNextSequenceWhenReturningToPathAfterInvalidCurrent(t *testing.T) {
+	t.Parallel()
 	for _, shell := range []Shell{Bash, Zsh} {
 		t.Run(string(shell), func(t *testing.T) {
+			t.Parallel()
 			binary, err := exec.LookPath(string(shell))
 			if err != nil {
 				t.Skipf("%s unavailable", shell)
@@ -546,6 +562,7 @@ __ibudo_remote_cwd_report
 }
 
 func TestReporterLaunchKeepsPrivateFieldsOnStdin(t *testing.T) {
+	t.Parallel()
 	channel := "secret-sentinel.locator-sentinel"
 	reporterID := "reporter-sentinel"
 	sequence := "987654321"

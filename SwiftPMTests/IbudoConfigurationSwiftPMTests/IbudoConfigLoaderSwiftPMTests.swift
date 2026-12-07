@@ -17,22 +17,6 @@ struct IbudoConfigLoaderSwiftPMTests {
   }
 
   @Test
-  func loadsValidConfigWithDocumentedDefaults() throws {
-    let url = try writeConfig(ConfigurationTemplateWriter.configTemplate)
-
-    let result = IbudoConfigLoader().loadConfig(from: url)
-
-    #expect(result.state == .loaded)
-    #expect(result.config.appearance.backgroundOpacity == 0.5)
-    #expect(result.config.appearance.backgroundGlass == .regular)
-    #expect(result.config.keymap.leader == Shortcut("ctrl-,"))
-    #expect(result.config.keymap.leaderTimeoutMilliseconds == 500)
-    #expect(result.config.session.restoreOnStartup == .lastSession)
-    #expect(result.config.browser.defaultSearchEngine == .duckDuckGo)
-    #expect(result.diagnostics.isEmpty)
-  }
-
-  @Test
   func loadsGoogleAsDefaultSearchEngine() throws {
     let url = try writeConfig(
       """

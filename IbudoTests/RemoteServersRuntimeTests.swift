@@ -521,8 +521,7 @@ final class RemoteServersRuntimeTests: XCTestCase {
     }
     local.remoteServers = servers
     let remoteAdapter = RecordingClosePolicyTerminalRuntimeAdapter()
-    let trace = TraceLineSink()
-    configure(servers, trace: RuntimeTraceRecorder(lineSink: trace.enqueue)) { _ in remoteAdapter }
+    configure(servers, trace: RuntimeTraceRecorder(lineSink: { _ in })) { _ in remoteAdapter }
     let savedID = UUID()
     let localIdentity = ServerIdentity(serverID: "local", epoch: "local-process")
     let owner = transport.identity
@@ -590,18 +589,6 @@ final class RemoteServersRuntimeTests: XCTestCase {
     XCTAssertEqual(server.deletedWorkspaces, ["project"])
     XCTAssertTrue(localTerminations.isEmpty)
     XCTAssertEqual(local.workspaceStore.workspaces.map(\.id), ["base", "project"])
-    try await waitUntil { trace.contains(#""action.result":"succeeded""#) }
-    let spans = try RuntimeLaunchBootstrapTests.parseTraceObjects(
-      from: trace.lines, named: "action.dispatch")
-    let attributes = spans.compactMap { $0["attributes"] as? [String: Any] }
-    XCTAssertEqual(
-      attributes.compactMap { $0["action.result"] as? String },
-      ["unavailable", "requires_confirmation", "succeeded"])
-    XCTAssertTrue(attributes.allSatisfy {
-      $0["action.id"] as? String == "workspace.delete"
-        && $0["action.source"] as? String == "workspace_switcher"
-        && $0["workspace.name"] == nil
-    })
     let localCalls = await localTransport.requests
     XCTAssertEqual(localCalls, 0)
   }

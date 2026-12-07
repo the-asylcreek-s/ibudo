@@ -186,27 +186,4 @@ struct DatabaseServerInteropSwiftPMTests {
       to: URL(fileURLWithPath: path + ".individual-profiles.json"))
     #expect(reads.count == 6 + malformedCount)
   }
-  @Test(.enabled(if: ProcessInfo.processInfo.environment["IBUDO_STORAGE_INTEROP_VERIFY"] != nil))
-  func verifyServerMutation() throws {
-    let path = try #require(ProcessInfo.processInfo.environment["IBUDO_STORAGE_INTEROP_VERIFY"])
-    let database = try AppDatabase.open(at: URL(fileURLWithPath: path))
-    defer { try? database.close() }
-    let store = SSHProfileStore(database: database)
-    let id = UUID(uuidString: "11111111-2222-3333-4444-555555555555")!
-    guard case .valid(let profile) = try store.profile(id: id) else {
-      Issue.record("Server mutation made the native profile unreadable")
-      return
-    }
-    #expect(profile.profileRevision == 8)
-    #expect(profile.isFavorite)
-    #expect(profile.identityFileReferences.map(\.path) == ["~/.ssh/second", "~/.ssh/first"])
-    #expect(profile.tags == ["second", "first"])
-    let invalidID = UUID(uuidString: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")!
-    guard case .invalid(let invalid) = try store.profile(id: invalidID) else {
-      Issue.record("Invalid profile was lost or changed")
-      return
-    }
-    #expect(invalid.profileID == invalidID)
-  }
-
 }

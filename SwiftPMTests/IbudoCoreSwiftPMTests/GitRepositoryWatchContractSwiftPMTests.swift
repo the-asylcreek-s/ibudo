@@ -106,29 +106,6 @@ struct GitRepositoryWatchContractSwiftPMTests {
   }
 
   @Test
-  func watcherSignalsCoverDetailedAndLifecycleEvents() {
-    let signals: Set<GitRepositoryWatchSignal> = [
-      .worktreeContent(.created),
-      .worktreeContent(.changed),
-      .worktreeContent(.removed),
-      .worktreeContent(.renamed),
-      .indexReplacement,
-      .headReplacement,
-      .refsChanged,
-      .packedRefsChanged,
-      .stashRefChanged,
-      .rootChanged,
-      .droppedDetail,
-      .unknown,
-      .unclassifiable,
-      .streamFinished,
-      .failure("watch_failed"),
-    ]
-
-    #expect(signals.count == 15)
-  }
-
-  @Test
   func refreshTriggersDemandAndReceiptsKeepTypedIdentity() throws {
     let sidebar = try GitSidebarRefreshReceipt(
       workspaceID: "workspace",

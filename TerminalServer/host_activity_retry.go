@@ -21,7 +21,11 @@ func (a *hostActivity) scheduleRetry() {
 	if len(a.pending) == 0 || a.retryTimer != nil || a.retryAttempt >= hostActivityRetryLimit {
 		return
 	}
-	delay := 250 * time.Millisecond * time.Duration(1<<a.retryAttempt)
+	base := a.retryBaseDelay
+	if base <= 0 {
+		base = 250 * time.Millisecond
+	}
+	delay := base * time.Duration(1<<a.retryAttempt)
 	a.retryTimer = time.AfterFunc(delay, func() {
 		a.mu.Lock()
 		defer a.mu.Unlock()

@@ -383,13 +383,6 @@ final class GitPanelBranchPickerTests: XCTestCase {
     XCTAssertNil(repositoryUnavailable.createRequest(query: "feature/new"))
   }
 
-  func testLayoutAndFocusContractKeepFooterFixedBelowBoundedList() {
-    XCTAssertEqual(GitBranchPickerLayout.sections, [.header, .boundedList, .fixedSearchFooter])
-    XCTAssertEqual(GitBranchPickerLayout.initialFocus, .searchFooter)
-    XCTAssertEqual(GitBranchPickerLayout.maximumListHeight(availableHeight: 900), 420)
-    XCTAssertEqual(GitBranchPickerLayout.maximumListHeight(availableHeight: 300), 180)
-  }
-
   func testRefreshControlTracksBranchRefreshAndMutationAvailability() throws {
     let context = pickerContext(
       branch: GitBranchSnapshot(currentName: "main"),

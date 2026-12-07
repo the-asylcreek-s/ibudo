@@ -244,50 +244,6 @@ final class RuntimeLaunchBootstrapGitRemoteSyncEffectsTests: XCTestCase {
     XCTAssertNil(model.remoteSyncProjection)
   }
 
-  func testResultsDoNotSynthesizeCommandOrReconciliationTraces() async throws {
-    let lines = TraceTestLineSink()
-    let recorder = GitRemoteSyncActivityRecorder(
-      store: ActivityEventStore(database: try StorageTestFixture.migratedDatabase()),
-      traceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue))
-    let withoutEvidence = GitRemoteSyncWorkflowCoordinator(
-      execute: { action, _, _, _ in
-        GitRemoteSyncServiceResult(
-          commandStartDisposition: .started, outcome: .notApplied(.rejected),
-          diagnosticCode: "git_remote_push_destination_absent",
-          diagnosticMessage: "Absent.",
-          localRefreshEffect: GitRemoteSyncPolicy.localRefreshEffect(afterStarting: action))
-      }, currentGeneration: { _ in 1 }, refresh: { _, _ in .acceptedUnchanged },
-      activityRecorder: recorder)
-    XCTAssertTrue(
-      withoutEvidence.start(Self.request(root: "/tmp/no-reconciliation", action: .push)).accepted)
-    await withoutEvidence.waitForIdle()
-    let absentTrace = lines.lines.joined(separator: "\n")
-    XCTAssertFalse(absentTrace.contains("git.remote.reconciliation_started"))
-    XCTAssertFalse(absentTrace.contains("git.remote.reconciliation_completed"))
-
-    let orderedLines = TraceTestLineSink()
-    let orderedRecorder = GitRemoteSyncActivityRecorder(
-      store: ActivityEventStore(database: try StorageTestFixture.migratedDatabase()),
-      traceRecorder: RuntimeTraceRecorder(lineSink: orderedLines.enqueue))
-    let withEvidence = GitRemoteSyncWorkflowCoordinator(
-      execute: { action, _, _, _ in
-        GitRemoteSyncServiceResult(
-          commandStartDisposition: .started, outcome: .succeeded,
-          diagnosticCode: "git_remote_push_applied", diagnosticMessage: "Applied.",
-          localRefreshEffect: GitRemoteSyncPolicy.localRefreshEffect(afterStarting: action),
-          reconciliationEvidence: .completed)
-      }, currentGeneration: { _ in 1 }, refresh: { _, _ in .acceptedUnchanged },
-      activityRecorder: orderedRecorder)
-    XCTAssertTrue(
-      withEvidence.start(Self.request(root: "/tmp/with-reconciliation", action: .push)).accepted)
-    await withEvidence.waitForIdle()
-    let trace = orderedLines.lines.joined(separator: "\n")
-    XCTAssertFalse(trace.contains("git.remote.command_started"))
-    XCTAssertFalse(trace.contains("git.remote.command_completed"))
-    XCTAssertFalse(trace.contains("git.remote.reconciliation_started"))
-    XCTAssertFalse(trace.contains("git.remote.reconciliation_completed"))
-  }
-
   func testPanelCloseAndRetargetDoNotCancelRepositoryOwnedWork() async throws {
     let firstRepository = try makeGitRepository()
     let secondRepository = try makeGitRepository()

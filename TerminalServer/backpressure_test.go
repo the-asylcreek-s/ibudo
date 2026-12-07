@@ -179,3 +179,13 @@ func TestViewerWritesHeldEventBeforeResyncAndDeferredEvents(t *testing.T) {
 		t.Fatalf("expected queued output and context, then a snapshot and ordered deferred events, got %+v", events)
 	}
 }
+
+func measurementEmulator(t *testing.T, limit uint64) *emulator {
+	t.Helper()
+	emu, err := newEmulatorWithScrollback(100, 30, -1, limit, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(emu.close)
+	return emu
+}

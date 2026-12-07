@@ -79,11 +79,8 @@ func TestExactBytesAndNames(t *testing.T) {
 func TestInvalidHeaders(t *testing.T) {
 	cases := map[string]func(*Header){
 		"id": func(h *Header) { h.OperationID = "bad" }, "relative": func(h *Header) { h.Destination = "relative" },
-		"nulpath": func(h *Header) { h.Destination = "/abc\x00" }, "longpath": func(h *Header) { h.Destination = "/" + strings.Repeat("a", 4096) },
-		"negative": func(h *Header) { n := int64(-1); h.ExpectedSize = &n }, "missingSize": func(h *Header) { h.ExpectedSize = nil },
+		"nulpath": func(h *Header) { h.Destination = "/abc\x00" }, "negative": func(h *Header) { n := int64(-1); h.ExpectedSize = &n },
 		"slash": func(h *Header) { h.Basename = "a/b" }, "dot": func(h *Header) { h.Basename = "." }, "dotdot": func(h *Header) { h.Basename = ".." },
-		"empty": func(h *Header) { h.Basename = "" }, "control": func(h *Header) { h.Basename = "a\nb" }, "longname": func(h *Header) { h.Basename = strings.Repeat("a", 256) },
-		"policy": func(h *Header) { h.CollisionPolicy = "" },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {

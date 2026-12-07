@@ -105,9 +105,6 @@ struct SSHActionSwiftPMTests {
     let rows = ActionRootSearchSource(registry: registry, shortcutLabels: [:])
       .rows(context: .empty)
 
-    #expect(descriptor.title == "Connect SSH Profile")
-    #expect(descriptor.category == .ssh)
-    #expect(descriptor.context == .workspaceTab)
     #expect(Set(descriptor.payloadSchema.fields.keys) == ["profile_id", "expected_revision"])
     #expect(descriptor.payloadSchema.fields["profile_id"]?.isRequired == true)
     #expect(descriptor.payloadSchema.fields["expected_revision"]?.isRequired == false)

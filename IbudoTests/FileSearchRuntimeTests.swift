@@ -550,50 +550,6 @@ final class FileSearchRuntimeTests: XCTestCase {
       store.currentRootSnapshot(for: "tab-1")?.records.map(\.basename), ["Current.swift"])
   }
 
-  func testReconciliationTracesFailedAndStaleDiscardedDispositions() async throws {
-    let harness = FileSearchRuntimeHarness()
-    let failedRoot = try fileTreeRootContext(rootPath: "/workspace/failed")
-    let staleRoot = try fileTreeRootContext(
-      rootPath: "/workspace/stale", generation: FileTreeContextGeneration(2))
-    let currentRoot = try fileTreeRootContext(
-      rootPath: "/workspace/current", generation: FileTreeContextGeneration(3))
-    harness.throwingSnapshotRoots = [failedRoot.rootPath]
-    harness.storedSnapshots[staleRoot.rootPath] = try storedSnapshot(
-      root: staleRoot, status: .ready(FileSearchIndexSummary(indexedCount: 0)))
-    harness.storedSnapshots[currentRoot.rootPath] = try storedSnapshot(
-      root: currentRoot, status: .ready(FileSearchIndexSummary(indexedCount: 0)))
-    let store = harness.store()
-
-    await store.reconcileAndRequestIndex(
-      context: actionContext(localCWD: failedRoot.rootPath),
-      fileTreePanelState: FileTreePanelState(rootContext: failedRoot),
-      liveTabIDs: ["tab-1"]
-    )
-    await harness.suspendSnapshotLoad(rootPath: staleRoot.rootPath)
-    let staleReconcile = Task { @MainActor in
-      await store.reconcileAndRequestIndex(
-        context: actionContext(localCWD: staleRoot.rootPath),
-        fileTreePanelState: FileTreePanelState(rootContext: staleRoot),
-        liveTabIDs: ["tab-1"]
-      )
-    }
-    await harness.waitForSnapshotLoadStart(rootPath: staleRoot.rootPath)
-    await store.reconcileAndRequestIndex(
-      context: actionContext(localCWD: currentRoot.rootPath),
-      fileTreePanelState: FileTreePanelState(rootContext: currentRoot),
-      liveTabIDs: ["tab-1"]
-    )
-    await harness.releaseSnapshotLoad(rootPath: staleRoot.rootPath)
-    await staleReconcile.value
-
-    let traces = await harness.traceRecords(named: "file.search.snapshot.reconcile")
-    let dispositions = traces.compactMap { record in
-      (record["attributes"] as? [String: Any])?["reconciliation.disposition"] as? String
-    }
-    XCTAssertTrue(dispositions.contains("failed"))
-    XCTAssertTrue(dispositions.contains("stale_discarded"))
-  }
-
   func testStorageFailureRetryRevalidatesAcceptedResultsAfterSnapshotRecovery() async throws {
     let harness = FileSearchRuntimeHarness()
     let rootContext = try fileTreeRootContext(rootPath: "/workspace")

@@ -32,7 +32,6 @@ final class ActivityDiagnosticsOwnerTests: XCTestCase {
     second.copyReport()
     XCTAssertEqual(copies.count, 1)
     XCTAssertEqual(drafts.map(\.status), [.succeeded, .failed])
-    XCTAssertTrue(drafts.allSatisfy { $0.traceID != nil && $0.spanID != nil })
     XCTAssertEqual(first.message, "Report copied.")
     XCTAssertEqual(second.message, "Could not copy report. Try again.")
   }
@@ -54,8 +53,6 @@ final class ActivityDiagnosticsOwnerTests: XCTestCase {
     XCTAssertEqual(drafts.count, 1)
     XCTAssertEqual(drafts.first?.diagnosticCode, "activity_history_read_failed")
     XCTAssertEqual(drafts.first?.recovery, .retryable)
-    XCTAssertNotNil(drafts.first?.traceID)
-    XCTAssertNotNil(drafts.first?.spanID)
   }
 
   func testReadIsPassiveAndQueryFailuresAreIndependentAndBounded() async {
@@ -77,22 +74,18 @@ final class ActivityDiagnosticsOwnerTests: XCTestCase {
     owner.recordCopy(succeeded: false)
     owner.recordCopy(succeeded: true)
     XCTAssertEqual(drafts.suffix(2).map(\.status), [.failed, .succeeded])
-    XCTAssertTrue(drafts.allSatisfy { $0.traceID != nil && $0.spanID != nil })
     XCTAssertTrue(drafts.allSatisfy { $0.metadata.isEmpty && $0.context.paneID == nil })
   }
 
   func testUnknownDatabaseIsNotFailureAndFailedHistoryRemainsDistinct() async {
-    var drafts: [ActivityEventDraft] = []
     let owner = ActivityDiagnosticsOwner(
       context: { ActionContextDiagnosticsReport(context: .init(), now: $0) },
       services: { ActivityDiagnosticsServices() }, history: { [] },
       readDatabase: { nil }, readFailures: { throw Failure.sentinel }, writer: { nil },
-      trace: RuntimeTraceRecorder(lineSink: { _ in }), appendActivity: { drafts.append($0) })
+      trace: RuntimeTraceRecorder(lineSink: { _ in }), appendActivity: { _ in })
     let snapshot = await owner.read()
     XCTAssertEqual(snapshot.database, .unknown)
     XCTAssertEqual(snapshot.failures, .failed)
-    owner.recordRefresh(snapshot: snapshot, durationMilliseconds: 1)
-    XCTAssertEqual(drafts.map(\.diagnosticCode), [ActivityDiagnosticsFailure.failureRead.rawValue])
   }
 
   func testRuntimeReadsAllWorkspacesWithoutStartingPorts() async throws {

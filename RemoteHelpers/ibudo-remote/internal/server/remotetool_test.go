@@ -19,6 +19,16 @@ import (
 	"time"
 )
 
+// ptySpawn runs its arguments on a pseudo-terminal. Ending the copy loop at end-of-file keeps
+// Xcode's Python 3.9, the stock python3 on macOS, from blocking forever in select([]).
+const ptySpawn = `import os, pty, sys
+def read(fd):
+    data = os.read(fd, 1024)
+    if not data:
+        raise OSError
+    return data
+pty.spawn(sys.argv[1:], read)`
+
 func TestToolIngressAuthenticatesPublishesAndRejectsRawRelay(t *testing.T) {
 	base, err := os.MkdirTemp("/tmp", "ibudo-tool-test-")
 	if err != nil {
@@ -229,7 +239,7 @@ func testCanonicalNvimPlugin(t *testing.T, terminalUI bool) {
 		if _, err := exec.LookPath("python3"); err != nil {
 			t.Skip("python3 unavailable")
 		}
-		nvim = exec.Command("python3", "-c", "import pty,sys; pty.spawn(sys.argv[1:])", "nvim", "--clean", "--cmd", "lua vim.opt.rtp:append(vim.env.IBUDO_TEST_PLUGIN)")
+		nvim = exec.Command("python3", "-c", ptySpawn, "nvim", "--clean", "--cmd", "lua vim.opt.rtp:append(vim.env.IBUDO_TEST_PLUGIN)")
 	}
 
 	nvim.Env = append(os.Environ(), "HOME="+home, "IBUDO_REMOTE_TOOL_HELPER="+binary, "IBUDO_REMOTE_TOOL_CHANNEL=", "IBUDO_REMOTE_TOOL_CHANNEL_FILE="+channelFile, "IBUDO_TEST_PLUGIN="+plugin, "TERM=xterm-256color", "IBUDO_SOCKET_PATH=/invalid-local-socket", "TMUX_PANE=")

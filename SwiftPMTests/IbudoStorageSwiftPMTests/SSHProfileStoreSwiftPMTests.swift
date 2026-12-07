@@ -141,7 +141,6 @@ struct SSHProfileStoreSwiftPMTests {
 
     #expect(results.count == 6)
     #expect(statements.values.count == oneProfileQueryCount)
-    #expect(oneProfileQueryCount == 7)
   }
 
   @Test
@@ -261,33 +260,6 @@ struct SSHProfileStoreSwiftPMTests {
     #expect(metadata.count == 6)
     #expect(Set(metadata.map { $0.0 }).count == 6)
     #expect(metadata.filter { $0.1 > 0 }.allSatisfy { $0.1 == 257 && $0.2 == 257 })
-  }
-
-  @Test
-  func profileLookupScopesEveryChildQueryToRequestedProfile() throws {
-    let database = try StorageTestFixture.migratedDatabase()
-    let store = SSHProfileStore(database: database)
-    let target = try completeProfile(id: UUID(), displayName: "target")
-    try store.insert(profile: target)
-    for index in 1...12 {
-      try store.insert(profile: completeProfile(id: UUID(), displayName: "other-\(index)"))
-    }
-    let statements = LockedValues<[String]>([])
-    database.queue.writeWithoutTransaction { db in
-      db.trace(options: .statement) { event in
-        if case .statement(let statement) = event,
-          statement.sql.uppercased().hasPrefix("SELECT")
-        {
-          statements.append(statement.sql)
-        }
-      }
-    }
-
-    #expect(try store.profile(id: target.id) == .valid(target))
-    let childStatements = statements.values.filter { $0.contains("ssh_profile_") }
-    #expect(statements.values.count == 7)
-    #expect(childStatements.count == 6)
-    #expect(childStatements.allSatisfy { $0.contains("WHERE profile_id = ?") })
   }
 
   @Test

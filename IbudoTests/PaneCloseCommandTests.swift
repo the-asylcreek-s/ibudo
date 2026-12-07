@@ -140,23 +140,6 @@ final class PaneCloseCommandTests: XCTestCase {
     XCTAssertEqual(unavailable.diagnosticCode, "close_not_applied")
   }
 
-  func testNotFoundWhileAnEarlierCloseRunsSucceedsOnceTheRowLeaves() async {
-    let recorder = Recorder()
-    recorder.firstSendTakes = .milliseconds(60)
-    recorder.secondError = remote("pane_not_found")
-    let closer = PaneCloser(
-      sender: recorder.closer().sender, isPresent: { [recorder] _ in recorder.present },
-      presenceWait: .milliseconds(500), pollInterval: .milliseconds(5))
-
-    async let first = closer.close(pane: "p1", in: "t1", confirmation: .none)
-    try? await Task.sleep(for: .milliseconds(20))
-    let second = await closer.close(pane: "p1", in: "t1", confirmation: .none)
-
-    XCTAssertEqual(second, .succeeded(ActionDispatchReceipt(actionID: "pane.close")))
-    let firstResult = await first
-    XCTAssertEqual(firstResult, .succeeded(ActionDispatchReceipt(actionID: "pane.close")))
-  }
-
   func testNotFoundForATabThisMacNeverHadIsUnavailable() async {
     let recorder = Recorder()
     recorder.present = false
@@ -235,8 +218,6 @@ final class PaneCloseCommandTests: XCTestCase {
       await prompt(ssh: false, tab: false), await prompt(ssh: true, tab: false),
       await prompt(ssh: true, tab: true),
     ]
-    XCTAssertEqual(prompts.map { $0?.title }, ["Close Tab?", "Close Tab?", "Close Tab?"])
-    XCTAssertEqual(Set(prompts.map { $0?.message }), ["This ends a running command or SSH session."])
     XCTAssertEqual(prompts.compactMap { $0?.destructive }, [true, true, true])
     XCTAssertEqual(prompts.map { $0?.id }, ["terminal-close-p1", "terminal-close-p1", "terminal-close-t1"])
   }

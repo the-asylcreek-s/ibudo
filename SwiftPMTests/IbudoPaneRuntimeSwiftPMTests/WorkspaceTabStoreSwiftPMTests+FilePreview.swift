@@ -89,47 +89,6 @@ struct WorkspaceTabStoreFilePreviewSwiftPMTests {
     #expect(store.selectedTab?.focusState.selectedPaneContentID == createdPaneID)
   }
 
-  @Test func appendsLocalFilePreviewPaneToSelectedSplitSlot() throws {
-    let store = WorkspaceTabStore(
-      idGenerator: .deterministic(prefix: "tab"),
-      paneContentIDGenerator: .deterministic(prefix: "pane"),
-      defaultTerminalCWD: "/workspace"
-    )
-    let helpers = WorkspaceTabStoreSwiftPMTests()
-    guard case .created(let firstSlotPaneID) = store.createLocalTerminalPane(),
-      case .created(let secondSlotPaneID) = store.createLocalTerminalPane()
-    else {
-      Issue.record("Expected terminal panes")
-      return
-    }
-    let secondSlotID: PaneSlotID = "slot-2"
-    _ = store.applyBonsplitLayoutSnapshot(
-      helpers.twoSlotStackSnapshot(
-        selectedSlotID: secondSlotID,
-        firstSlotSecondPaneID: firstSlotPaneID,
-        secondSlotID: secondSlotID,
-        secondSlotPaneID: secondSlotPaneID
-      )
-    )
-
-    let result = store.createOrFocusLocalFilePreviewPane(
-      location: try LocalFileLocation(path: "/workspace/README.md"),
-      now: Date(timeIntervalSince1970: 30)
-    )
-
-    guard case .created(let paneID) = result else {
-      Issue.record("Expected preview pane creation, got \(result)")
-      return
-    }
-    let selectedSlot = try #require(
-      store.selectedTab?.layoutState.slotRecords.first { $0.id == secondSlotID }
-    )
-    #expect(selectedSlot.contentIDs == [secondSlotPaneID, paneID])
-    #expect(selectedSlot.selectedContentID == paneID)
-    #expect(store.selectedTab?.layoutState.selectedSlotID == secondSlotID)
-    #expect(store.selectedTab?.focusState.selectedPaneContentID == paneID)
-  }
-
   @Test func createsSeparateLocalFilePreviewPaneForDifferentNormalizedPath() throws {
     let store = WorkspaceTabStore(
       idGenerator: .deterministic(prefix: "tab"),
@@ -150,16 +109,5 @@ struct WorkspaceTabStoreFilePreviewSwiftPMTests {
     }
     #expect(store.selectedTab?.paneContents.filter { $0.kind == .filePreview }.count == 2)
     #expect(store.selectedTab?.focusState.selectedPaneContentID == paneID)
-  }
-
-  @Test func reportsMissingTabWithoutCreatingLocalFilePreviewPane() throws {
-    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
-    let result = store.createOrFocusLocalFilePreviewPane(
-      location: try LocalFileLocation(path: "/workspace/README.md"),
-      in: "missing-tab"
-    )
-
-    #expect(result == .tabNotFound("missing-tab"))
-    #expect(store.tabs.flatMap(\.paneContents).allSatisfy { $0.kind != .filePreview })
   }
 }

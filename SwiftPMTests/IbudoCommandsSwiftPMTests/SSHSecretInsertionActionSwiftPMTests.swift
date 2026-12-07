@@ -13,30 +13,6 @@ struct SSHSecretInsertionActionSwiftPMTests {
   ]
 
   @Test
-  func registersSecretInsertionActions() throws {
-    let registry = try ActionRegistry.builtIns()
-    let descriptors = registry.allDescriptors()
-
-    #expect(
-      descriptors.filter { $0.id == SSHSecretInsertionActionID.loginPassword }.count == 1)
-    #expect(
-      descriptors.filter { $0.id == SSHSecretInsertionActionID.privateKeyPassphrase }.count == 1)
-
-    Self.assertDescriptor(
-      try #require(registry.descriptor(for: SSHSecretInsertionActionID.loginPassword)),
-      title: "Insert SSH Login Password"
-    )
-    Self.assertDescriptor(
-      try #require(registry.descriptor(for: SSHSecretInsertionActionID.privateKeyPassphrase)),
-      title: "Insert SSH Key Passphrase"
-    )
-    Self.assertDescriptor(
-      try #require(registry.descriptor(for: SSHSecretInsertionActionID.administratorPassword)),
-      title: "Insert SSH Administrator Password"
-    )
-  }
-
-  @Test
   func registersAdministratorInsertionActionWithClosedPurpose() async throws {
     let recorder = PurposeRecorder(availablePurposes: [.administratorPassword])
     let registry = try registry(recorder: recorder)

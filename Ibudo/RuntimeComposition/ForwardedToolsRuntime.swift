@@ -87,6 +87,13 @@ final class ForwardedToolsRuntime {
   /// Views that offer Neovim actions read this, so a registration that arrives later redraws them.
   private let revision = ObservedRevision()
   var onChange: (@MainActor () -> Void)?
+  var pollInterval: Duration = .seconds(1) {
+    didSet {
+      guard pollInterval != oldValue, let binding, binding.target.kind == .terminal, readTask != nil
+      else { return }
+      startReadTask(for: binding)
+    }
+  }
 
   private func changed() {
     revision.bump()
@@ -323,14 +330,20 @@ final class ForwardedToolsRuntime {
     }
     binding = target.map { Binding(target: $0) }
     if let binding, binding.target.kind == .terminal {
-      readTask = Task { [weak self] in
-        while !Task.isCancelled {
-          guard await self?.update(binding) == true else { return }
-          try? await Task.sleep(for: .seconds(1))
-        }
-      }
+      startReadTask(for: binding)
     }
     if local == nil { changed() }
+  }
+
+  private func startReadTask(for binding: Binding) {
+    readTask?.cancel()
+    readTask = Task { [weak self] in
+      while !Task.isCancelled {
+        guard await self?.update(binding) == true else { return }
+        let interval = self?.pollInterval ?? .seconds(1)
+        try? await Task.sleep(for: interval)
+      }
+    }
   }
 
   private func update(_ binding: Binding) async -> Bool {

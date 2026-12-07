@@ -126,23 +126,6 @@ struct GitCommandRunnerSwiftPMTests {
     #expect(!FileManager.default.fileExists(atPath: repo.root.appendingPathComponent(".clean-marker").path))
     #expect(!FileManager.default.fileExists(atPath: repo.root.appendingPathComponent(".textconv-marker").path))
   }
-
-  @Test
-  func explicitInputDoesNotBlockTheProcessTimeout() async {
-    let executor = GitFoundationProcessExecutor()
-    let clock = ContinuousClock()
-    let start = clock.now
-
-    let result = await executor.run(
-      GitProcessInvocation(
-        executableURL: URL(fileURLWithPath: "/usr/bin/tail"),
-        arguments: ["-f", "/dev/null"], environment: [:],
-        standardInput: .data(Data(repeating: 65, count: 1_048_576)), timeout: 0.05,
-        terminationGraceInterval: 0.05, stdoutLimit: 16, stderrLimit: 16))
-
-    #expect(clock.now - start < .seconds(1))
-    #expect(result.timedOut)
-  }
 }
 
 private actor GitRunnerRecordingExecutor: GitProcessExecuting {

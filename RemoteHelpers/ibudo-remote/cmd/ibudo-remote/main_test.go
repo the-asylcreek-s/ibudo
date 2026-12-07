@@ -8,18 +8,54 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"ibudo-remote/internal/server"
 )
 
-func TestExecutableSelfCheckIdentityDigestAndExactCLI(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "ibudo-remote")
-	command := exec.Command("go", "build", "-trimpath", "-buildvcs=false", "-ldflags=-buildid=", "-o", binary, ".")
-	command.Dir = "."
-	if output, err := command.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v: %s", err, output)
+var (
+	cachedBinaryOnce sync.Once
+	cachedBinaryDir  string
+	cachedBinaryPath string
+	cachedBinaryErr  error
+)
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if cachedBinaryDir != "" {
+		_ = os.RemoveAll(cachedBinaryDir)
 	}
+	os.Exit(code)
+}
+
+func testRemoteBinary(t *testing.T) string {
+	t.Helper()
+	cachedBinaryOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "ibudo-remote-cmd-test-*")
+		if err != nil {
+			cachedBinaryErr = err
+			return
+		}
+		cachedBinaryDir = dir
+		binary := filepath.Join(dir, "ibudo-remote")
+		command := exec.Command("go", "build", "-trimpath", "-buildvcs=false", "-ldflags=-buildid=", "-o", binary, ".")
+		command.Dir = "."
+		if output, err := command.CombinedOutput(); err != nil {
+			cachedBinaryErr = &os.PathError{Op: "build", Path: string(output), Err: err}
+			return
+		}
+		cachedBinaryPath = binary
+	})
+	if cachedBinaryErr != nil {
+		t.Fatalf("build: %v", cachedBinaryErr)
+	}
+	return cachedBinaryPath
+}
+
+func TestExecutableSelfCheckIdentityDigestAndExactCLI(t *testing.T) {
+	t.Parallel()
+	binary := testRemoteBinary(t)
 	data, err := os.ReadFile(binary)
 	if err != nil {
 		t.Fatal(err)
@@ -44,12 +80,8 @@ func TestExecutableSelfCheckIdentityDigestAndExactCLI(t *testing.T) {
 }
 
 func TestInternalRenderReadsShellAndReporterOnlyFromStdin(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "ibudo-remote")
-	command := exec.Command("go", "build", "-trimpath", "-buildvcs=false", "-ldflags=-buildid=", "-o", binary, ".")
-	command.Dir = "."
-	if output, err := command.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v: %s", err, output)
-	}
+	t.Parallel()
+	binary := testRemoteBinary(t)
 	reporter := "/home/private/ibudo-remote-" + string(bytes.Repeat([]byte{'a'}, 64))
 	render := exec.Command(binary, "internal-render-shell-integration")
 	render.Stdin = bytes.NewBuffer(append(append([]byte("bash\x00"), []byte(reporter)...), 0))
@@ -66,12 +98,8 @@ func TestInternalRenderReadsShellAndReporterOnlyFromStdin(t *testing.T) {
 }
 
 func TestReporterFailureDoesNotEchoStdinValues(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "ibudo-remote")
-	command := exec.Command("go", "build", "-trimpath", "-buildvcs=false", "-ldflags=-buildid=", "-o", binary, ".")
-	command.Dir = "."
-	if output, err := command.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v: %s", err, output)
-	}
+	t.Parallel()
+	binary := testRemoteBinary(t)
 	sentinel := "UNIQUE_PRIVATE_SENTINEL"
 	report := exec.Command(binary, "internal-cwd-report")
 	report.Stdin = bytes.NewBufferString(sentinel + "\x00bash\x00reporter\x000\x00/private/path\x00")

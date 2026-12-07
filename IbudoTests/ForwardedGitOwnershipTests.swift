@@ -166,36 +166,6 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
     XCTAssertEqual(palette.flatRows.first?.primaryAction.payload, ["remote": .string("origin")])
   }
 
-  func testRemotePaletteEmptyStashScopeLeavesLoadingWhenTheOwnerRepliesEmpty() async throws {
-    let fixture = try await makeLocalGitFixture()
-    let graph = try fixture.activateRemote()
-    assertSuccess(graph.dispatch(ActionRequest(id: "workspace_tab.toggle_git_sidebar")))
-    try await waitUntil { graph.actionContext().repo?.root == "/repo" }
-    let viewer = fixture.runtime
-    let palette = viewer.commandPaletteController
-    defer { if palette.isOpen { palette.close() } }
-
-    assertSuccess(viewer.actionDispatcher.dispatch(
-      ActionRequest(id: "palette.scope.stash"),
-      context: viewer.activeActionContext(focusedWindowID: "main-window")))
-    XCTAssertEqual(palette.activeScope?.id, "stash")
-    try await waitUntil { palette.renderModel.emptyResultsMessage == "No stashes" }
-
-    // The owner's model, not the viewer's local one, decides when the scope stops loading.
-    let model = try XCTUnwrap(
-      graph.git?.store.currentActionModel(context: graph.actionContext(focusedWindowID: "main-window")))
-    for (isLoading, message) in [(true, "Loading…"), (false, "No stashes")] {
-      // The forwarded snippets refresh re-searches the palette about once a second. Flip the flag
-      // just after one of those, then look before the next, so only the flag's own change can update it.
-      let generation = palette.searchState.generation
-      try await waitUntil { palette.searchState.generation != generation }
-      try await Task.sleep(nanoseconds: 150_000_000)
-      model.scopeData.isLoading = isLoading
-      try await Task.sleep(nanoseconds: 300_000_000)
-      XCTAssertEqual(palette.renderModel.emptyResultsMessage, message)
-    }
-  }
-
   func testRemotePaletteCancellingAConfirmationReleasesItOnTheOwnerStore() async throws {
     let fixture = try await makeLocalGitFixture()
     let graph = try fixture.activateRemote()
@@ -817,10 +787,8 @@ final class ForwardedPaletteActionsTests: ForwardedGitWorkspaceTestCase {
   }
 
   func testForwardedGitHubPaletteAndTypedCloseUseThePinnedOwner() async throws {
-    let lines = OSAllocatedUnfairLock(initialState: [String]())
     let fixture = try await makeLocalGitFixture(
-      githubMethods: ServerGitHubService.listMethods.union(ServerGitHubService.journalMethods),
-      runtimeTrace: RuntimeTraceRecorder(lineSink: { line in lines.withLock { $0.append(line) } }))
+      githubMethods: ServerGitHubService.listMethods.union(ServerGitHubService.journalMethods))
     let graph = try fixture.activateRemote()
     assertSuccess(graph.dispatch(ActionRequest(id: "workspace_tab.toggle_git_sidebar")))
     let store = try XCTUnwrap(graph.git?.store)
@@ -837,12 +805,6 @@ final class ForwardedPaletteActionsTests: ForwardedGitWorkspaceTestCase {
     palette.updateQuery("Owner pull request")
     XCTAssertEqual(palette.selectedRow?.actionID, "github.open_pull_request")
     await palette.waitForPendingSearchForTesting()
-    XCTAssertTrue(lines.withLock { values in
-      values.contains {
-        $0.contains("\"search.phase\":\"github\"")
-          && $0.contains("\"search.result\":\"published\"")
-      }
-    })
     let row = try XCTUnwrap(palette.selectedRow)
     XCTAssertEqual(row.actionID, "github.open_pull_request")
     palette.runSelected()

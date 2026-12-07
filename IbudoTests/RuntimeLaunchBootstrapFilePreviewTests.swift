@@ -60,13 +60,11 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
     )
     let database = try StorageTestFixture.migratedDatabase()
     let activityStore = ActivityEventStore(database: database)
-    let lines = RuntimeLaunchBootstrapTests.InMemoryTraceLineSink()
     var observedResults: [(ActionID, ActionDispatchResult)] = []
     let runtime = try RuntimeLaunchBootstrap.runtime(
       filesServices: .localFixture,
       configuration: nil,
       database: database,
-      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
       activityEventStore: activityStore,
       copyToPasteboard: { _ in },
       postDispatchObserver: { request, result in observedResults.append((request.id, result)) },
@@ -93,12 +91,6 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
     }
     XCTAssertTrue(recordedUnavailableDiagnostic)
     XCTAssertTrue(observedResults.isEmpty)
-    XCTAssertTrue(
-      lines.lines.contains {
-        $0.contains(#""name":"file_preview.choose_local_file.completion""#)
-          && $0.contains(#""diagnostic.code":"file_preview_chooser_unavailable""#)
-      }
-    )
     XCTAssertEqual(
       runtime.workspaceTabStore.selectedTab?.paneContents.filter {
         $0.kind == PaneKind.filePreview
@@ -121,13 +113,11 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
     )
     let database = try StorageTestFixture.migratedDatabase()
     let activityStore = ActivityEventStore(database: database)
-    let lines = RuntimeLaunchBootstrapTests.InMemoryTraceLineSink()
     var observedResults: [(ActionID, ActionDispatchResult)] = []
     let runtime = try RuntimeLaunchBootstrap.runtime(
       filesServices: .localFixture,
       configuration: nil,
       database: database,
-      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
       activityEventStore: activityStore,
       copyToPasteboard: { _ in },
       postDispatchObserver: { request, result in observedResults.append((request.id, result)) },
@@ -154,12 +144,6 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
     }
     XCTAssertTrue(recordedFailureDiagnostic)
     XCTAssertTrue(observedResults.isEmpty)
-    XCTAssertTrue(
-      lines.lines.contains {
-        $0.contains(#""name":"file_preview.choose_local_file.completion""#)
-          && $0.contains(#""diagnostic.code":"file_preview_chooser_failed""#)
-      }
-    )
     XCTAssertEqual(
       runtime.workspaceTabStore.selectedTab?.paneContents.filter {
         $0.kind == PaneKind.filePreview

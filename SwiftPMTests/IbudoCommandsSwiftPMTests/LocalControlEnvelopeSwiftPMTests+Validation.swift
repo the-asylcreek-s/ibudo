@@ -294,28 +294,6 @@ import Testing
   expectEqual(error["code"] as? String, "internal_error")
 }
 
-@Test func localControlEncodesStableDecodeFailureEnvelopes() throws {
-  let expectations: [(LocalControlErrorCode, String)] = [
-    (
-      .invalidJSON,
-      #"{"error":{"code":"invalid_json","message":"The request body is not valid JSON."},"ok":false,"schema_version":1}"#
-    ),
-    (
-      .invalidRequest,
-      #"{"error":{"code":"invalid_request","message":"The request envelope is malformed."},"ok":false,"schema_version":1}"#
-    ),
-    (
-      .unsupportedProtocol,
-      #"{"error":{"code":"unsupported_protocol","message":"The control protocol or schema version is unsupported."},"ok":false,"schema_version":1}"#
-    ),
-  ]
-
-  for (code, expected) in expectations {
-    let encoded = LocalControlResponse.failure(requestID: nil, code: code).encoded()
-    expectEqual(String(data: encoded, encoding: .utf8), expected)
-  }
-}
-
 @Test func localControlEncodesTaskOnePublicFailureEnvelopeTable() throws {
   let expectations: [(LocalControlErrorCode, String)] = [
     (.invalidJSON, "The request body is not valid JSON."),

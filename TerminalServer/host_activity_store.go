@@ -49,6 +49,7 @@ type hostActivity struct {
 	dropped               uint64
 	retryTimer            *time.Timer
 	retryAttempt          int
+	retryBaseDelay        time.Duration
 	notificationCommitted func()
 }
 

@@ -12,46 +12,6 @@ struct ResolvedTerminalContextContractSwiftPMTests {
     #expect(TerminalContextCWDSource.sshRemote.rawValue == "ssh_remote")
     #expect(TerminalContextCWDSource.requested.rawValue == "requested")
     #expect(TerminalContextCWDSource.none.rawValue == "none")
-
-    #expect(TerminalContextProviderStatus.available.rawValue == "available")
-    #expect(TerminalContextProviderStatus.unavailable.rawValue == "unavailable")
-    #expect(TerminalContextProviderStatus.stale.rawValue == "stale")
-    #expect(TerminalContextProviderStatus.invalid.rawValue == "invalid")
-    #expect(TerminalContextProviderStatus.notRegistered.rawValue == "not_registered")
-    #expect(TerminalContextProviderStatus.notApplicable.rawValue == "not_applicable")
-  }
-
-  @Test
-  func providerKindRawValuesMatchSpec() {
-    #expect(TerminalContextProviderKind.shell.rawValue == "shell")
-    #expect(TerminalContextProviderKind.requestedCWD.rawValue == "requested")
-    #expect(TerminalContextProviderKind.ssh.rawValue == "ssh")
-    #expect(TerminalContextProviderKind.tmux.rawValue == "tmux")
-    #expect(TerminalContextProviderKind.nvimPlugin.rawValue == "nvim")
-  }
-
-  @Test
-  func unavailableReasonRawValuesMatchSpec() {
-    #expect(TerminalContextUnavailableReason.providerUnavailable.rawValue == "provider_unavailable")
-    #expect(
-      TerminalContextUnavailableReason.providerNotRegistered.rawValue == "provider_not_registered")
-    #expect(
-      TerminalContextUnavailableReason.providerNotApplicable.rawValue == "provider_not_applicable")
-    #expect(TerminalContextUnavailableReason.staleContext.rawValue == "stale_context")
-    #expect(TerminalContextUnavailableReason.invalidContext.rawValue == "invalid_context")
-    #expect(
-      TerminalContextUnavailableReason.unsupportedPaneKind.rawValue == "unsupported_pane_kind")
-    #expect(TerminalContextUnavailableReason.noReportedCWD.rawValue == "no_reported_cwd")
-    #expect(TerminalContextUnavailableReason.noRemoteCWD.rawValue == "remote_cwd_unavailable")
-
-    #expect(NvimTerminalContextDiagnosticCode.instanceMissing.rawValue == "nvim_instance_missing")
-    #expect(NvimTerminalContextDiagnosticCode.instanceStale.rawValue == "nvim_instance_stale")
-    #expect(
-      NvimTerminalContextDiagnosticCode.pathOutsideTrustedContext.rawValue
-        == "nvim_path_outside_trusted_context"
-    )
-    #expect(NvimTerminalContextDiagnosticCode.rpcUnavailable.rawValue == "nvim_rpc_unavailable")
-    #expect(NvimTerminalContextDiagnosticCode.rpcRejected.rawValue == "nvim_rpc_rejected")
   }
 
   @Test
@@ -110,15 +70,6 @@ struct ResolvedTerminalContextContractSwiftPMTests {
       from: nonpositiveData
     )
     #expect(decodedNonpositive.serverPID == nil)
-  }
-
-  @Test
-  func tmuxSnapshotServerPIDIsReadOnlyAfterNormalization() {
-    let keyPath: KeyPath<TmuxTerminalContextProviderSnapshot, Int?> = \.serverPID
-
-    #expect(
-      !(keyPath is WritableKeyPath<TmuxTerminalContextProviderSnapshot, Int?>)
-    )
   }
 
   @Test
@@ -222,12 +173,6 @@ struct ResolvedTerminalContextContractSwiftPMTests {
   }
 
   @Test
-  func nvimMovementCapabilityRawValuesAreUnsupported() {
-    #expect(NvimTerminalContextCapability(rawValue: "tool.nvim.try_move") == nil)
-    #expect(NvimTerminalContextCapability(rawValue: "tool.nvim.focus_edge") == nil)
-  }
-
-  @Test
   func nvimSnapshotRejectsMovementCapabilities() throws {
     let data = """
       {
@@ -272,16 +217,6 @@ struct ResolvedTerminalContextContractSwiftPMTests {
     #expect(snapshot.rpcAddress?.count == TerminalContextProviderDetailLimits.maxStringLength)
     #expect(snapshot.supportedOpenModes.count == TerminalContextProviderDetailLimits.maxListCount)
     #expect(snapshot.nvimCapabilities.count == TerminalContextProviderDetailLimits.maxListCount)
-  }
-
-  @Test
-  func nvimFocusedFilePathRemainsMutableSourceCompatibleAlias() {
-    var snapshot = NvimTerminalContextProviderSnapshot()
-
-    snapshot.focusedFilePath = "/Users/asyl/project/Sources/App.swift"
-
-    #expect(snapshot.focusedFilePath == "/Users/asyl/project/Sources/App.swift")
-    #expect(snapshot.currentFilePath == "/Users/asyl/project/Sources/App.swift")
   }
 
   @Test

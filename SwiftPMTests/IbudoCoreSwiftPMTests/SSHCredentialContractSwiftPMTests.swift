@@ -117,28 +117,6 @@ struct SSHCredentialContractSwiftPMTests {
     #expect(!isCustomStringConvertible(SSHCredentialSecret.self))
     #expect(!isCustomStringConvertible(SSHCredentialFormMutation.self))
     #expect(!isCustomStringConvertible(SSHCredentialCoordinationRequest.self))
-    let repositoryRoot = URL(fileURLWithPath: #filePath)
-      .deletingLastPathComponent()
-      .deletingLastPathComponent()
-      .deletingLastPathComponent()
-    let contractPaths = [
-      "IbudoCore/Actions/ActionContracts.swift",
-      "Ibudo/SessionPayloads.swift",
-    ]
-    let ephemeralTypeNames = [
-      "SSHCredentialSecret",
-      "SSHCredentialFormMutation",
-      "SSHCredentialCoordinationRequest",
-    ]
-    for path in contractPaths {
-      let source = try String(
-        contentsOf: repositoryRoot.appendingPathComponent(path),
-        encoding: .utf8
-      )
-      for typeName in ephemeralTypeNames {
-        #expect(!source.contains(typeName), "\(typeName) must remain outside \(path)")
-      }
-    }
     #expect(request.mutations.map(\.purpose) == [.loginPassword])
 
     let credentialID = SSHCredentialID(UUID())

@@ -17,7 +17,7 @@ final class GitRepositoryStatusRuntime {
   @ObservationIgnored private var leases: [GitRefreshOwnershipLease] = []
   @ObservationIgnored private var generation = 0
   @ObservationIgnored private var polls = false
-  @ObservationIgnored private let pollInterval: Duration
+  @ObservationIgnored var pollInterval: Duration
 
   init(pollInterval: Duration = .seconds(5)) { self.pollInterval = pollInterval }
 

@@ -9,21 +9,6 @@ import XCTest
 
 @MainActor
 final class RemoteFilePreviewRuntimeTests: XCTestCase {
-  func testRemoteFailuresNameCapturedSourceAndGiveCauseSpecificGuidance() throws {
-    let adapter = FilePreviewRuntimePaneStateAdapter(
-      runtimeStore: FilePreviewRuntimeStore(traceRecorder: nil))
-    let location = try request().identity.location
-    XCTAssertEqual(
-      adapter.failureMessage(for: .remoteUnavailable, location: location),
-      "This file was opened from book. Reconnect its SSH pane, then retry the preview.")
-    XCTAssertEqual(
-      adapter.failureMessage(for: .missing, location: location),
-      "This file could not be found on book. Check whether it was moved or deleted.")
-    XCTAssertEqual(
-      adapter.failureMessage(for: .unreadable, location: location),
-      "This file could not be read on book. Check its access permissions.")
-  }
-
   func testRemoteReadUsesCapturedLocationAndBoundedBytes() async throws {
     let request = try request()
     var paths: [String] = []

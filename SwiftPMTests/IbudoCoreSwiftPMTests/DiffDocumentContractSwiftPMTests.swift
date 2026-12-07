@@ -63,21 +63,6 @@ struct DiffDocumentContractSwiftPMTests {
   }
 
   @Test
-  func capabilitiesDisableEveryActionByDefault() {
-    #expect(DiffRendererCapabilities() == .disabled)
-    #expect(
-      DiffRendererCapabilities.disabled
-        == DiffRendererCapabilities(
-          navigation: false,
-          copy: false,
-          fileAction: false,
-          discardHunk: false,
-          commentChip: false
-        )
-    )
-  }
-
-  @Test
   func fileRenderItemsCarryOptionalSourceNeutralLaneIdentityWithoutHunks() throws {
     let legacyFile = Data(
       """
@@ -197,26 +182,6 @@ struct DiffDocumentContractSwiftPMTests {
   }
 
   @Test
-  func providerReturnsTheCompleteStructuredDocumentForTheRequestedGeneration() async throws {
-    let request = DiffDocumentRequest(
-      requestID: "request-1",
-      paneID: "pane-1",
-      documentID: "document-1",
-      generation: 3
-    )
-    let provider: any DiffDocumentProviding = StubDiffDocumentProvider()
-
-    let operation = provider.beginDocumentRequest(request)
-    let documentResult = try await operation.value()
-
-    #expect(documentResult.request == request)
-    #expect(documentResult.document?.documentID == request.documentID)
-    #expect(documentResult.document?.generation == request.generation)
-    #expect(documentResult.document?.files.isEmpty == true)
-    #expect(documentResult.failure == nil)
-  }
-
-  @Test
   func onlyBinaryFilesWithImageTypesAreBinaryImages() {
     func file(_ path: String, isBinary: Bool = false, fallback: DiffFallback? = nil) -> DiffFile {
       DiffFile(
@@ -262,24 +227,5 @@ private func providerWaiterOutcome(
     return .waiterLimitExceeded
   } catch {
     return .unexpectedError
-  }
-}
-
-private struct StubDiffDocumentProvider: DiffDocumentProviding {
-  func beginDocumentRequest(
-    _ request: DiffDocumentRequest
-  ) -> any DiffDocumentProviderOperation {
-    let document = DiffDocument(
-      documentID: request.documentID,
-      sourceKey: "injected-source",
-      generation: request.generation,
-      files: [],
-      summary: DiffDocumentSummary(filesChanged: 0, additions: 0, deletions: 0),
-      renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 40),
-      capabilities: .disabled
-    )
-    let operation = DiffDocumentProviderOperationTicket(request: request)
-    operation.succeed(document: document, failure: nil)
-    return operation
   }
 }

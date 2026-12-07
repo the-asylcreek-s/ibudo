@@ -330,10 +330,6 @@ final class NativeDiffPaneSupportTests: XCTestCase {
     XCTAssertTrue(final.canStage)
   }
 
-  func testIndependentFileStageQueuesThroughConflictWriteAndRefresh() async throws {
-    try await verifyIndependentFileStage()
-  }
-
   func testConflictQueuesBehindIndependentFileStage() async throws {
     try await verifyIndependentFileStage(stageFirst: true)
   }
@@ -649,37 +645,59 @@ final class NativeDiffPaneSupportTests: XCTestCase {
     let nativeHarness: NativeSessionHarness?
     let sharedRuntime: DiffPaneSharedRefreshRuntimeProbe?
 
-    init(gate: ExecutionGate? = nil, useNativeSession: Bool = false, initialUntracked: Bool = false, useProductionBinding: Bool = false, revalidationGate: RevalidationGate? = nil, submitGate: ExecutionGate? = nil, initialConflict: Bool = false, twoConflictRegions: Bool = false, conflictWriteGate: RevalidationGate? = nil, manualRefreshGate: RevalidationGate? = nil, useSharedManualRefresh: Bool = false, mutationStatusFailure: Bool = false, mutationStatusError: GitErrorCode? = nil) async throws {
-      root = FileManager.default.temporaryDirectory.appendingPathComponent("ibudo-native-support-\(UUID().uuidString)")
-      try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-      try Self.git(root, ["init", "-q"])
-      try Self.git(root, ["config", "user.name", "Tests"])
-      try Self.git(root, ["config", "user.email", "tests@example.invalid"])
-      let path = root.appendingPathComponent("Value.txt")
+    private struct TemplateKey: Hashable {
+      let initialConflict: Bool
+      let twoConflictRegions: Bool
+      let initialUntracked: Bool
+    }
+    private static var templateRepositories: [TemplateKey: URL] = [:]
+
+    private static func templateRepository(for key: TemplateKey) throws -> URL {
+      if let existing = templateRepositories[key], FileManager.default.fileExists(atPath: existing.path) {
+        return existing
+      }
+      let template = FileManager.default.temporaryDirectory
+        .appendingPathComponent("ibudo-native-support-template-\(UUID().uuidString)")
+      try FileManager.default.createDirectory(at: template, withIntermediateDirectories: true)
+      try Self.git(template, ["init", "-q"])
+      try Self.git(template, ["config", "user.name", "Tests"])
+      try Self.git(template, ["config", "user.email", "tests@example.invalid"])
+      let path = template.appendingPathComponent("Value.txt")
       var lines = (1...45).map { "line \($0)" }
       try (lines.joined(separator: "\n") + "\n").write(to: path, atomically: true, encoding: .utf8)
-      try Self.git(root, ["add", "Value.txt"])
-      try Self.git(root, ["commit", "-qm", "fixture"])
-      if initialConflict {
-        try Self.git(root, ["checkout", "-qb", "incoming"])
+      try Self.git(template, ["add", "Value.txt"])
+      try Self.git(template, ["commit", "-qm", "fixture"])
+      if key.initialConflict {
+        try Self.git(template, ["checkout", "-qb", "incoming"])
         lines[9] = "incoming ten"
-        if twoConflictRegions { lines[29] = "incoming thirty" }
+        if key.twoConflictRegions { lines[29] = "incoming thirty" }
         try (lines.joined(separator: "\n") + "\n").write(to: path, atomically: true, encoding: .utf8)
-        try Self.git(root, ["commit", "-qam", "incoming"])
-        try Self.git(root, ["checkout", "-qb", "current", "HEAD~1"])
+        try Self.git(template, ["commit", "-qam", "incoming"])
+        try Self.git(template, ["checkout", "-qb", "current", "HEAD~1"])
         lines[9] = "current ten"
-        if twoConflictRegions { lines[29] = "current thirty" }
+        if key.twoConflictRegions { lines[29] = "current thirty" }
         try (lines.joined(separator: "\n") + "\n").write(to: path, atomically: true, encoding: .utf8)
-        try Self.git(root, ["commit", "-qam", "current"])
-        _ = try? Self.git(root, ["merge", "incoming"])
+        try Self.git(template, ["commit", "-qam", "current"])
+        _ = try? Self.git(template, ["merge", "incoming"])
       } else {
         lines[9] = "changed ten"
         lines[29] = "changed thirty"
         try (lines.joined(separator: "\n") + "\n").write(to: path, atomically: true, encoding: .utf8)
       }
-      if initialUntracked {
-        try "original\n".write(to: root.appendingPathComponent("Old.txt"), atomically: true, encoding: .utf8)
+      if key.initialUntracked {
+        try "original\n".write(to: template.appendingPathComponent("Old.txt"), atomically: true, encoding: .utf8)
       }
+      templateRepositories[key] = template
+      return template
+    }
+
+    init(gate: ExecutionGate? = nil, useNativeSession: Bool = false, initialUntracked: Bool = false, useProductionBinding: Bool = false, revalidationGate: RevalidationGate? = nil, submitGate: ExecutionGate? = nil, initialConflict: Bool = false, twoConflictRegions: Bool = false, conflictWriteGate: RevalidationGate? = nil, manualRefreshGate: RevalidationGate? = nil, useSharedManualRefresh: Bool = false, mutationStatusFailure: Bool = false, mutationStatusError: GitErrorCode? = nil) async throws {
+      let template = try Self.templateRepository(
+        for: TemplateKey(
+          initialConflict: initialConflict, twoConflictRegions: twoConflictRegions,
+          initialUntracked: initialUntracked))
+      root = FileManager.default.temporaryDirectory.appendingPathComponent("ibudo-native-support-\(UUID().uuidString)")
+      try FileManager.default.copyItem(at: template, to: root)
       let repositoryID = GitRepositoryID(root: root.path)
       let store = GitRepositoryStore()
       let queue = GitOperationQueue(repositoryStore: store, beforeStartGateOpen: { await conflictWriteGate?.suspendIfArmed() })

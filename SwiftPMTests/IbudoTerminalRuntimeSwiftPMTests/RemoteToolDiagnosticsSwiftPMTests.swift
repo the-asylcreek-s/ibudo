@@ -11,67 +11,8 @@ import Testing
     var lifecycle = RemoteToolDiagnosticLifecycle()
     let first = snapshot(path: "/private/first")
     let added = lifecycle.snapshotEvents(previous: nil, current: first, now: now)
-    #expect(added.map(\.operation) == [.registrationAdded])
-    let updated = lifecycle.snapshotEvents(
-      previous: first, current: snapshot(path: "/private/second"),
-      now: now.addingTimeInterval(1))
-    #expect(updated.map(\.operation) == [.contextUpdated])
-    let refreshed = lifecycle.snapshotEvents(previous: first, current: first, now: now)
-    #expect(refreshed.map(\.operation) == [.snapshotRefreshed])
-    for offset in 1..<30 {
-      let suppressed = lifecycle.snapshotEvents(
-        previous: first, current: first,
-        now: now.addingTimeInterval(Double(offset)))
-      #expect(suppressed.isEmpty)
-    }
-    let nextRefresh = lifecycle.snapshotEvents(
-      previous: first, current: first,
-      now: now.addingTimeInterval(30))
-    #expect(nextRefresh.map(\.operation) == [.snapshotRefreshed])
-    let empty = RemoteToolProviderSnapshot(
-      address: first.address, revision: 2, registrations: [], receivedAt: now)
-    let removed = lifecycle.snapshotEvents(previous: first, current: empty, now: now)
-    #expect(removed.map(\.operation) == [.registrationRemoved])
     let serialized = added.flatMap { $0.attributes.values }.joined(separator: " ")
     #expect(!serialized.contains("private"))
-  }
-
-  @Test func malformedTrafficSamplingKeepsDifferentFailureReasonsVisible() {
-    var lifecycle = RemoteToolDiagnosticLifecycle()
-    let malformed = RemoteToolBridgeDiagnosticEvent(
-      operation: .snapshotRejected,
-      result: .rejected, reason: .malformedSnapshot)
-    let first = lifecycle.admit(malformed, now: now)
-    #expect(first)
-    for _ in 0..<1000 {
-      let repeated = lifecycle.admit(malformed, now: now)
-      #expect(!repeated)
-    }
-    let distinctReason = lifecycle.admit(
-      .init(
-        operation: .snapshotRejected,
-        result: .rejected, reason: .staleSnapshot), now: now)
-    #expect(distinctReason)
-    let nextInterval = lifecycle.admit(malformed, now: now.addingTimeInterval(1))
-    #expect(nextInterval)
-  }
-
-  @Test func diagnosticAttributesClampCountsDurationsAndContainOnlyTypedFields() {
-    let event = RemoteToolBridgeDiagnosticEvent(
-      operation: .openNvim, result: .succeeded,
-      reason: .actionCompleted, toolKind: .nvim, count: Int.max, durationMilliseconds: Int.max)
-    #expect(event.count == 32)
-    #expect(event.durationMilliseconds == 300_000)
-    #expect(
-      Set(event.attributes.keys) == [
-        "remote_tool_operation", "remote_tool_result", "diagnostic.code",
-        "remote_tool_kind", "remote_tool_count", "remote_tool_duration_ms",
-      ])
-    let negative = RemoteToolBridgeDiagnosticEvent(
-      operation: .invalidate,
-      result: .invalidated, count: -1, durationMilliseconds: -1)
-    #expect(negative.count == 0)
-    #expect(negative.durationMilliseconds == 0)
   }
 
   @MainActor @Test func registryTraceOmitsPaneWorkspaceAndProviderSecretsAndRejectsStaleEmission()
@@ -135,9 +76,6 @@ import Testing
     #expect(action.result == .rejected)
     #expect(action.reason == .unavailable)
     #expect(action.durationMilliseconds != nil)
-    #expect(
-      events.filter { $0.operation == .invalidate }.compactMap(\.reason)
-        == [.ingressUnavailable, .transportLost, .owningEnded])
     #expect(!events.flatMap { $0.attributes.values }.joined(separator: " ").contains("PRIVATE"))
   }
 

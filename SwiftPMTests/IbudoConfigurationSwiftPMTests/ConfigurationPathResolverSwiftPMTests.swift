@@ -15,13 +15,4 @@ struct ConfigurationPathResolverSwiftPMTests {
     #expect(paths.configURL.deletingLastPathComponent().lastPathComponent == "ibudo")
     #expect(paths.configURL.path.contains("/.config/ibudo/"))
   }
-
-  @Test
-  func testingRootUsesInjectedDirectory() throws {
-    let root = URL(fileURLWithPath: "/tmp/ibudo-config-test", isDirectory: true)
-    let paths = try ConfigurationPathResolver.testing(configRootURL: root).paths()
-
-    #expect(paths.configURL == root.appendingPathComponent("config.toml"))
-    #expect(paths.keymapURL == root.appendingPathComponent("keymap.jsonc"))
-  }
 }

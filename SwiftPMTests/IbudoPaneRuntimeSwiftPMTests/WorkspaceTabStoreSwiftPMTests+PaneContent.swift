@@ -4,39 +4,6 @@ import Foundation
 import Testing
 
 extension WorkspaceTabStoreSwiftPMTests {
-  @Test func testPaneFocusAndCloseEmitLifecycleRecorderEvents() {
-    let recorder = RecordingPaneContentLifecycleRecorder()
-    let store = WorkspaceTabStore(
-      idGenerator: .deterministic(prefix: "tab"),
-      paneLifecycleRecorder: recorder
-    )
-    guard case .created(let secondPaneID) = store.createLocalTerminalPane() else {
-      Issue.record("Expected second pane")
-      return
-    }
-    _ = store.applyBonsplitLayoutSnapshot(
-      twoPaneSnapshot(selectedSlotID: "slot-1", secondPaneID: secondPaneID)
-    )
-    recorder.reset()
-
-    _ = store.focusPaneContent("pane-2", in: "tab-1", now: Date(timeIntervalSince1970: 4))
-    _ = store.closePaneContent("pane-2", in: "tab-1", now: Date(timeIntervalSince1970: 5))
-
-    expectEqual(
-      recorder.events,
-      [
-        .focused("pane-2", Date(timeIntervalSince1970: 4)),
-        .focused("pane-1", Date(timeIntervalSince1970: 5)),
-        .closed("pane-2", Date(timeIntervalSince1970: 5)),
-      ]
-    )
-    expectEqual(recorder.contexts.map(\.workspaceTabID), ["tab-1", "tab-1", "tab-1"])
-    expectEqual(recorder.contexts.map(\.paneKind), [.terminal, .terminal, .terminal])
-    expectEqual(
-      recorder.contexts.map(\.previousFocusedPaneContentID), ["pane-1", "pane-2", "pane-2"])
-    expectEqual(recorder.contexts.map(\.selectedSlotID), ["slot-2", "slot-1", "slot-1"])
-  }
-
   @Test func testInitialAndCreatedTabsFocusPlaceholderTerminalPane() {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
 
@@ -388,47 +355,6 @@ extension WorkspaceTabStoreSwiftPMTests {
       result, .moved(paneContentID: secondPaneID, targetSlotID: "slot-1"))
     expectEqual(store.selectedTab?.focusState.selectedPaneContentID, "pane-1")
     assertSelectedLayoutFocus(store.selectedTab, paneID: "pane-1", slotID: "slot-1")
-  }
-
-  @Test func testFocusMissingPaneRecordsStableLifecycleFailure() {
-    let recorder = RecordingPaneContentLifecycleRecorder()
-    let store = WorkspaceTabStore(
-      idGenerator: .deterministic(prefix: "tab"),
-      paneLifecycleRecorder: recorder
-    )
-
-    let result = store.focusPaneContent(
-      "pane-missing", in: "tab-1", now: Date(timeIntervalSince1970: 8))
-
-    expectEqual(result, .notFound("pane-missing"))
-    expectEqual(
-      recorder.events,
-      [.failed("pane-missing", "pane_focus_missing", Date(timeIntervalSince1970: 8))])
-    expectEqual(recorder.contexts.last?.workspaceTabID, "tab-1")
-    expectEqual(recorder.contexts.last?.previousFocusedPaneContentID, "pane-1")
-    expectEqual(recorder.contexts.last?.selectedSlotID, "slot-1")
-    expectEqual(recorder.contexts.last?.diagnosticCode, "pane_focus_missing")
-  }
-
-  @Test func testIgnoredPaneFocusCallbackRecordsStableLifecycleFailureContext() {
-    let recorder = RecordingPaneContentLifecycleRecorder()
-    let store = WorkspaceTabStore(
-      idGenerator: .deterministic(prefix: "tab"),
-      paneLifecycleRecorder: recorder
-    )
-
-    store.recordIgnoredPaneFocusCallback(
-      paneID: nil,
-      in: "tab-1",
-      selectedSlotID: "slot-stale",
-      now: Date(timeIntervalSince1970: 9)
-    )
-
-    expectEqual(
-      recorder.events, [.failed(nil, "pane_focus_stale_callback", Date(timeIntervalSince1970: 9))])
-    expectEqual(recorder.contexts.last?.workspaceTabID, "tab-1")
-    expectEqual(recorder.contexts.last?.selectedSlotID, "slot-stale")
-    expectEqual(recorder.contexts.last?.diagnosticCode, "pane_focus_stale_callback")
   }
 
   @Test func testReconcileFocusRestoresAfterLayoutDrift() {

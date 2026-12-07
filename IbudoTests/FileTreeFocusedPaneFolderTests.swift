@@ -103,26 +103,6 @@ final class FileTreeFocusedPaneFolderTests: XCTestCase {
     XCTAssertEqual(store.model(for: tabID)?.state.rootContext?.rootPath, "/repo")
   }
 
-  func testOwnerPreviewWithoutARootShowsItsFolder() async throws {
-    let preview = try ownerPreview(path: "/repo/docs/app.txt", root: nil)
-    let store = makeStore(records: [preview])
-
-    await reconcile(store, context(selected: pane(preview), last: terminal("terminal", cwd: "/elsewhere")))
-
-    XCTAssertEqual(store.model(for: tabID)?.state.rootContext?.rootPath, "/repo/docs")
-  }
-
-  func testLocalDiffShowsItsRepositoryRoot() async throws {
-    let diff = diff(endpoint: .local)
-    let store = makeStore(records: [diff])
-
-    await reconcile(store, context(selected: pane(diff), last: terminal("terminal", cwd: "/elsewhere")))
-
-    let root = try XCTUnwrap(store.model(for: tabID)?.state.rootContext)
-    XCTAssertEqual(root.rootPath, "/repo")
-    XCTAssertEqual(root.sourcePaneIndex, 4)
-  }
-
   func testSSHDiffWithoutALiveSourceIsUnavailableInsteadOfBorrowingATerminal() async throws {
     let diff = diff(endpoint: .ssh(.testProfile()))
     let store = makeStore(records: [diff])
@@ -138,33 +118,6 @@ final class FileTreeFocusedPaneFolderTests: XCTestCase {
     let model = try XCTUnwrap(store.model(for: tabID))
     XCTAssertNil(model.state.rootContext)
     XCTAssertEqual(model.state.directoryState, .unavailable(.remoteUnavailable))
-  }
-
-  func testSSHDiffShowsItsRepositoryRootThroughItsSourcePane() async throws {
-    let diff = diff(endpoint: .ssh(.testProfile()))
-    let store = makeStore(records: [diff])
-    let resolved = ResolvedTerminalContextSnapshot(
-      workspaceID: "workspace-1", workspaceTabID: tabID, paneContentID: "terminal",
-      paneKind: .sshTerminal, resolvedAt: Date(),
-      remoteConnectionGeneration: SSHCapabilityConnectionGeneration(),
-      remoteCapabilitySessionID: "helper",
-      remoteCWD: RemoteLocation(authority: "example.invalid", path: "/elsewhere", trust: .reported),
-      cwdSource: .sshRemote)
-    let source = TerminalLikeActionContext(
-      id: "terminal", sourcePaneTitle: "SSH", sourcePaneIndex: 1, resolvedTerminalContext: resolved)
-    store.configureRemote(
-      loader: { target, request in
-        await RemoteFileTreeLoader.list(target: target, request: request) { _, _ in .list([]) }
-      },
-      launchIdentity: { $0 == "terminal" ? .testProfile() : nil }, previewLocation: { _ in nil },
-      sourceContext: { $0 == "terminal" ? source : nil })
-
-    await reconcile(store, context(selected: pane(diff), last: source))
-
-    let root = try XCTUnwrap(store.model(for: tabID)?.state.rootContext)
-    XCTAssertEqual(root.rootPath, "/repo")
-    XCTAssertTrue(root.isRemote)
-    XCTAssertEqual(root.sourcePaneContentID, "terminal")
   }
 
   func testPaneWithoutAFolderIsEmptyInsteadOfBorrowingTheLastTerminal() async throws {

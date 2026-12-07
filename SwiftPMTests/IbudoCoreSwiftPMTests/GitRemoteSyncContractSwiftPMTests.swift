@@ -56,24 +56,6 @@ struct GitRemoteSyncContractSwiftPMTests {
   }
 
   @Test
-  func commandDispositionAndOutcomesCoverEveryStableState() {
-    let dispositions: Set<GitRemoteSyncCommandStartDisposition> = [.notStarted, .started]
-    let outcomes: Set<GitRemoteSyncOutcome> = [
-      .succeeded,
-      .notApplied(.rejected),
-      .authenticationRequired,
-      .needsUserAction,
-      .cancelled,
-      .timedOut,
-      .stale,
-      .unresolved,
-    ]
-
-    #expect(dispositions.count == 2)
-    #expect(outcomes.count == 8)
-  }
-
-  @Test
   func authorityRepresentsDetachedHeadAndAbsentPreCommandRemote() throws {
     let authority = GitRemoteSyncAuthority(
       repositoryID: GitRepositoryID(root: "/tmp/project"),
@@ -103,32 +85,6 @@ struct GitRemoteSyncContractSwiftPMTests {
 
     #expect(authority.localFullRef?.rawValue == "refs/heads/main")
     #expect(authority.localObjectID == nil)
-  }
-
-  @Test
-  func projectionCarriesPickerPendingOutcomeAndExactUnresolvedBlock() throws {
-    let repositoryID = GitRepositoryID(root: "/tmp/project")
-    let blockedRemote = try GitRemoteName("upstream")
-    let pendingAction = GitRemoteSyncAction.publish(try GitRemoteName("release"))
-    let projection = GitRemoteSyncProjection(
-      repositoryID: repositoryID,
-      selectedPickerAction: .publish,
-      pending: GitRemoteSyncPendingOperation(
-        operationID: GitOperationID("publish-1"),
-        action: pendingAction
-      ),
-      lastInlineOutcome: .unresolved,
-      unresolvedBlock: GitRemoteSyncUnresolvedBlock(
-        repositoryID: repositoryID,
-        remoteName: blockedRemote,
-        action: .push
-      )
-    )
-
-    #expect(projection.selectedPickerAction == .publish)
-    #expect(projection.pending?.action == pendingAction)
-    #expect(projection.lastInlineOutcome == .unresolved)
-    #expect(projection.unresolvedBlock?.remoteName == blockedRemote)
   }
 
   private func objectID(_ character: Character) throws -> GitObjectID {

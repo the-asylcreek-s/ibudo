@@ -11,22 +11,6 @@ import XCTest
 @testable import IbudoAppShell
 
 extension RuntimeLaunchBootstrapTests {
-  func testPaneCloseAvailabilityIsUnavailableOnLastPane() throws {
-    let runtime = try Self.runtime()
-    let request = ActionRequest(id: "pane.close")
-    let context = runtime.currentActionContext(focusedWindowID: "window-1")
-    let availability = runtime.actionDispatcher.availability(request, context: context)
-
-    XCTAssertEqual(
-      availability,
-      .unavailable(
-        ActionUnavailable(
-          reason: "Cannot close the last pane.",
-          diagnosticCode: "last_pane_rejected"
-        ))
-    )
-  }
-
   func testPaneCloseLastPaneReturnsUnavailable() throws {
     let database = try Self.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(
@@ -574,17 +558,6 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertNil(selectedStore.tabs.first?.paneContents.first?.titleOverride)
     try await eventually { channel.sent.count == 1 }
     XCTAssertEqual(channel.sent.first?.arguments["paneID"], "pane-2")
-  }
-
-  private static func paneClosePrompt(
-    id: ActionConfirmationID
-  ) -> ActionConfirmationPrompt {
-    ActionConfirmationPrompt(
-      id: id,
-      title: "Close Terminal?",
-      message: "The terminal is still running.",
-      destructive: true
-    )
   }
 
   private static func configuration(

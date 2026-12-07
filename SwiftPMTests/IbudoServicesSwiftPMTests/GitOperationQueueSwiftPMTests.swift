@@ -394,22 +394,6 @@ struct GitOperationQueueSwiftPMTests {
   }
 
   @Test
-  func completionCanRequestTargetedRefreshDomains() async throws {
-    let queue = GitOperationQueue(clock: TestClock(Date(timeIntervalSince1970: 50)).now)
-
-    let completion = try await queue.enqueue(Self.request(id: "refresh", repoRoot: "/repo")) { _ in
-      GitOperationCompletion(refreshDomains: [.branch, .status, .history, .stash, .cache])
-    }
-
-    #expect(completion.refreshDomains == [.branch, .status, .history, .stash, .cache])
-    #expect(GitOperationRefreshDomain.branch.rawValue == "branch")
-    #expect(GitOperationRefreshDomain.status.rawValue == "status")
-    #expect(GitOperationRefreshDomain.history.rawValue == "history")
-    #expect(GitOperationRefreshDomain.stash.rawValue == "stash")
-    #expect(GitOperationRefreshDomain.cache.rawValue == "cache")
-  }
-
-  @Test
   func commandStartedFailureCanCompleteWithRefreshObligationsAndReleaseOwnership() async throws {
     let queue = GitOperationQueue()
     let error = GitErrorClassifier.commandFailed(

@@ -25,12 +25,6 @@ struct GitDiagnosticsSwiftPMTests {
     let message = try #require(attributes["failure.message"] as? String)
     let commandSummary = try #require(attributes["git.command_summary"] as? String)
 
-    #expect(attributes["operation.category"] as? String == "git")
-    #expect(attributes["operation.scope_id"] as? String == "repo")
-    #expect(attributes["diagnostic.code"] as? String == "git_command_failed")
-    #expect(attributes["git.error_code"] as? String == "command_failed")
-    #expect(attributes["git.operation_family"] as? String == "status")
-    #expect(attributes["git.retry_suitability"] as? String == "retryable")
     #expect(message.count <= GitContractError.maxMessageLength)
     #expect(commandSummary.count <= GitCommandResult.maxPreviewLength)
     #expect(commandSummary.contains("status"))

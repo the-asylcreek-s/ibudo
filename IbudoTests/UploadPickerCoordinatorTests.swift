@@ -110,22 +110,6 @@ final class UploadPickerCoordinatorTests: XCTestCase {
     XCTAssertEqual(sizes, [3, 16])
   }
 
-  func testFolderUploadTraceIdentifiesRepresentedTargetSeparatelyFromFocus() {
-    let profile = UUID().uuidString
-    let attributes = RuntimeLaunchBootstrap.dispatchSpanAttributes(
-      request: ActionRequest(
-        id: "ssh.upload_files",
-        payload: [
-          "pane_id": .string("represented"), "profile_id": .string(profile),
-        ]), source: "file_tree",
-      context: ActionContextSnapshot(
-        deliveryTargetPane: PaneActionContext(
-          id: PaneContentID("focused"), index: 0, kind: .terminal, title: "Focused")))
-    XCTAssertEqual(attributes["context.pane_id"], .string("focused"))
-    XCTAssertEqual(attributes["target.pane_id"], .string("represented"))
-    XCTAssertEqual(attributes["target.ssh_profile_id"], .string(profile))
-  }
-
   func testUnavailableExplicitTargetDoesNotFallBackToFocusedPane() async throws {
     _ = NSApplication.shared
     let parent = NSWindow(

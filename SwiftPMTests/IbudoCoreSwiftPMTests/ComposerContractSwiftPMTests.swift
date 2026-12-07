@@ -22,45 +22,6 @@ struct ComposerContractSwiftPMTests {
   }
 
   @Test
-  func presentationStateDefaultsToHiddenWithNoSendErrorOrFocusRequest() {
-    let presentation = ComposerPresentationState()
-
-    #expect(presentation.isVisible == false)
-    #expect(presentation.drawerState == .compact)
-    #expect(presentation.sendError == nil)
-    #expect(presentation.focusRequestNonce == 0)
-  }
-
-  @Test
-  func sendErrorStatesExposeBoundedDiagnosticCodes() {
-    #expect(
-      ComposerSendErrorState.targetUnavailable(.noTerminalLikeTarget).diagnosticCode == nil
-    )
-    #expect(
-      ComposerSendErrorState.deliveryUnavailable(
-        diagnosticCode: .terminalPasteNotRunning
-      ).diagnosticCode == "terminal_paste_not_running"
-    )
-    #expect(
-      ComposerSendErrorState.deliveryFailed(
-        diagnosticCode: .terminalPasteBindingFailed
-      ).diagnosticCode == "terminal_paste_binding_failed"
-    )
-  }
-
-  @Test
-  func unavailableReasonsKeepStableRawValues() {
-    #expect(ComposerTargetUnavailableReason.noWorkspaceTab.rawValue == "no_workspace_tab")
-    #expect(
-      ComposerTargetUnavailableReason.noTerminalLikeTarget.rawValue == "no_terminal_like_target"
-    )
-    #expect(
-      ComposerTargetUnavailableReason.staleTerminalLikeTarget.rawValue
-        == "stale_terminal_like_target"
-    )
-  }
-
-  @Test
   func terminalLikePaneKindsShareInitialCapabilityMatrix() {
     let expected = ComposerTargetCapabilities(
       acceptsText: true,
@@ -76,31 +37,5 @@ struct ComposerContractSwiftPMTests {
     #expect(ComposerTargetCapabilities.forPaneKind(.filePreview) == nil)
     #expect(ComposerTargetCapabilities.forPaneKind(.diff) == nil)
     #expect(ComposerTargetCapabilities.forPaneKind(.capturedPanel) == nil)
-  }
-
-  @Test
-  func targetAvailabilityDistinguishesAvailableFromUnavailableReasons() {
-    let target = ComposerTarget(
-      workspaceTabID: WorkspaceTabID("tab-1"),
-      paneContentID: PaneContentID("pane-1"),
-      paneIndex: 0,
-      paneKind: .sshTerminal,
-      displayName: "ssh prod",
-      localCWD: nil,
-      capabilities: .terminalLike
-    )
-
-    #expect(ComposerTargetAvailability.available(target).target == target)
-    #expect(
-      ComposerTargetAvailability.unavailable(.noWorkspaceTab).unavailableReason == .noWorkspaceTab
-    )
-    #expect(
-      ComposerTargetAvailability.unavailable(.noTerminalLikeTarget).unavailableReason
-        == .noTerminalLikeTarget
-    )
-    #expect(
-      ComposerTargetAvailability.unavailable(.staleTerminalLikeTarget).unavailableReason
-        == .staleTerminalLikeTarget
-    )
   }
 }

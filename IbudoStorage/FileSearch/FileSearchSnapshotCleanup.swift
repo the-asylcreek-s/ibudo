@@ -33,10 +33,16 @@ struct FileSearchMembership: Equatable, Sendable {
 public struct FileSearchSnapshotCleanup: Sendable {
   private let database: AppDatabase
   private let cutoff: String
+  private let recordBatchLimit: Int
 
   public init(database: AppDatabase, startedBefore: Date) {
+    self.init(database: database, startedBefore: startedBefore, recordBatchLimit: 2_048)
+  }
+
+  init(database: AppDatabase, startedBefore: Date, recordBatchLimit: Int) {
     self.database = database
     self.cutoff = ISO8601Timestamp.string(from: startedBefore)
+    self.recordBatchLimit = recordBatchLimit
   }
 
   public func run(databaseURL: URL, databaseGeneration: String) async {
@@ -45,7 +51,8 @@ public struct FileSearchSnapshotCleanup: Sendable {
     for await scope in database.fileSearchCleanupRequests.stream {
       guard !Task.isCancelled else { return }
       do {
-        let cleanup = Self(database: database, startedBefore: Date())
+        let cleanup = Self(
+          database: database, startedBefore: Date(), recordBatchLimit: recordBatchLimit)
         try await cleanup.sweep(scope: scope)
       } catch is CancellationError {
         return
@@ -73,7 +80,7 @@ public struct FileSearchSnapshotCleanup: Sendable {
     for table in Table.allCases {
       // Amortize record-deletion commits while releasing the queue between bounded batches.
       // Measured on an idle Mac: 2,048 rows hold the shared queue about 50 ms per batch; 4,096 held it 380-570 ms.
-      let limit = table == .records ? 2_048 : 64
+      let limit = table == .records ? recordBatchLimit : 64
       var cursor: [DatabaseValue]?
       while true {
         try Task.checkCancellation()

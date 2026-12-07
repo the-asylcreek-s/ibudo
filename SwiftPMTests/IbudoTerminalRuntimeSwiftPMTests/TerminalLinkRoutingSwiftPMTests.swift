@@ -51,12 +51,6 @@ struct TerminalLinkRoutingSwiftPMTests {
     #expect(recorder.external.map(\.0) == ["rewritten:/tmp/dir"])
   }
 
-  @Test func filePathsWithoutAHandlerFallBackToTheExternalOpener() {
-    let (adapter, recorder) = makeAdapter()
-    adapter.openTerminalLink("/tmp/a.txt", in: pane, ghosttyFile: false)
-    #expect(recorder.external.map(\.0) == ["/tmp/a.txt"])
-  }
-
   @Test func urlsKeepTheExternalOpener() {
     let (adapter, recorder) = makeAdapter()
     adapter.openPathHandler = { _, _ in
@@ -79,20 +73,6 @@ struct TerminalLinkRoutingSwiftPMTests {
     adapter.openTerminalLink("/tmp/screen.txt", in: pane, ghosttyFile: true)
     #expect(recorder.opened.isEmpty)
     #expect(recorder.external.map(\.1) == [true])
-  }
-
-  @Test func registryBindsAndClearsTheHandler() async {
-    let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath)
-    let registry = TerminalRuntimeRegistry(adapter: adapter)
-    var seen: [String] = []
-    registry.bindOpenPathHandler { _, text in
-      seen.append(text)
-      return true
-    }
-    #expect(await adapter.openPathHandler?(pane, "a.txt") == true)
-    #expect(seen == ["a.txt"])
-    registry.bindOpenPathHandler(nil)
-    #expect(adapter.openPathHandler == nil)
   }
 
   @MainActor

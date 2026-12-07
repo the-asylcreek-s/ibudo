@@ -11,6 +11,16 @@ import (
 	"time"
 )
 
+// ptySpawn runs its arguments on a pseudo-terminal. Ending the copy loop at end-of-file keeps
+// Xcode's Python 3.9, the stock python3 on macOS, from blocking forever in select([]).
+const ptySpawn = `import os, pty, sys
+def read(fd):
+    data = os.read(fd, 1024)
+    if not data:
+        raise OSError
+    return data
+pty.spawn(sys.argv[1:], read)`
+
 func socketTemp(t *testing.T) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("/tmp", "ibudo-tool-live-")
@@ -149,7 +159,7 @@ func TestNvimDetachedCoreUsesAttachedForegroundTUI(t *testing.T) {
 	dir := socketTemp(t)
 	report := filepath.Join(dir, "process.json")
 	lua := `vim.defer_fn(function() local ui=vim.api.nvim_list_uis()[1]; local info=ui and vim.api.nvim_get_chan_info(ui.chan); vim.fn.writefile({vim.json.encode({core=vim.fn.getpid(),tui=info and info.client and info.client.attributes.pid or 0})},vim.env.IBUDO_TEST_REPORT) end,100)`
-	cmd := exec.Command("python3", "-c", "import pty,sys; pty.spawn(sys.argv[1:])", "nvim", "--clean", "--cmd", "lua "+lua)
+	cmd := exec.Command("python3", "-c", ptySpawn, "nvim", "--clean", "--cmd", "lua "+lua)
 	cmd.Env = append(os.Environ(), "TERM=xterm-256color", "IBUDO_TEST_REPORT="+report)
 	stdin, _ := cmd.StdinPipe()
 	if err := cmd.Start(); err != nil {

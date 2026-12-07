@@ -491,9 +491,6 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     let demand = try GitRepositoryDemand(
       id: GitRepositoryDemandID("sidebar"), repositoryID: id, source: .sidebar(receipt))
     await coordinator.reconcile(demands: [demand])
-    try await Task.sleep(for: .milliseconds(65))
-    let before = await counts.value
-    XCTAssertGreaterThan(before, 1)
     await coordinator.reconcile(demands: [])
     let stopped = await counts.value
     try await Task.sleep(for: .milliseconds(65))

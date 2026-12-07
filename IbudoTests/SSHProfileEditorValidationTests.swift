@@ -7,10 +7,6 @@ import XCTest
 
 @MainActor
 final class SSHProfileEditorValidationTests: XCTestCase {
-  func testFormLeavesPortUnset() {
-    XCTAssertEqual(SSHProfileEditorForm().port, "")
-  }
-
   func testEditorAllowsMissingUsernameAndPort() throws {
     var form = SSHProfileEditorForm()
     form.displayName = "Production"
@@ -195,42 +191,6 @@ final class SSHProfileEditorValidationTests: XCTestCase {
       authorization.bridge.confirm(
         snapshot: authorization.request.authorizationSnapshot,
         confirmationID: authorization.prompt.id))
-  }
-
-  func testArrayEditorsDoNotBindFieldsToTransientIndices() throws {
-    let repositoryRoot = URL(fileURLWithPath: #filePath)
-      .deletingLastPathComponent()
-      .deletingLastPathComponent()
-    let source = try String(
-      contentsOf: repositoryRoot.appendingPathComponent(
-        "IbudoAppShell/SSH/SSHProfileEditorView.swift"
-      ),
-      encoding: .utf8
-    )
-
-    for unsafePattern in [
-      "ForEach(editor.form.setEnv.indices",
-      "ForEach(values.wrappedValue.indices",
-      "editor.form.setEnv[index]",
-      "values.wrappedValue[index]",
-    ] {
-      XCTAssertFalse(source.contains(unsafePattern), unsafePattern)
-    }
-  }
-
-  func testArrayEditorRemovalDoesNotReadElementBindingsDuringMutation() throws {
-    let repositoryRoot = URL(fileURLWithPath: #filePath)
-      .deletingLastPathComponent()
-      .deletingLastPathComponent()
-    let source = try String(
-      contentsOf: repositoryRoot.appendingPathComponent(
-        "IbudoAppShell/SSH/SSHProfileEditorView.swift"
-      ),
-      encoding: .utf8
-    )
-
-    XCTAssertFalse(source.contains("removeAll { $0.id == environment.id }"))
-    XCTAssertFalse(source.contains("removeAll { $0.id == value.id }"))
   }
 
   private func makePendingCredentialAuthorization() throws -> (

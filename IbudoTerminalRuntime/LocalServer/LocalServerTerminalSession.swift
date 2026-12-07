@@ -78,6 +78,8 @@ final class LocalServerTerminalSession {
   private var forwardedDeadlineTask: Task<Void, Never>?
   private var awaitingStatus = false
   private var detachedProbe: Task<Void, Never>?
+  private let detachedListTimeout: TimeInterval
+  var pasteAcknowledgementTimeout: Duration = .seconds(5)
   private var retryTask: Task<Void, Never>?
   private var queryFilter = LocalServerQueryFilter()
   private var receivedSnapshot = false
@@ -179,8 +181,8 @@ final class LocalServerTerminalSession {
     nextPasteID += 1
     let id = nextPasteID
     guard start(id), connection === stream, acceptsInput else { return false }
-    let timeout = Task { @MainActor in
-      try? await Task.sleep(for: .seconds(5))
+    let timeout = Task { @MainActor [pasteAcknowledgementTimeout] in
+      try? await Task.sleep(for: pasteAcknowledgementTimeout)
       guard !Task.isCancelled else { return }
       // The owner can still acknowledge this write on the current stream.
       onTimeout()
@@ -201,7 +203,8 @@ final class LocalServerTerminalSession {
     environment: [String: String],
     managedResource: ManagedResource? = nil,
     paneIdentity: PaneIdentity? = nil,
-    environmentOverrides: [String: String] = [:]
+    environmentOverrides: [String: String] = [:],
+    detachedListTimeout: TimeInterval = 2
   ) {
     self.paneIdentity = paneIdentity
     self.environmentOverrides = environmentOverrides
@@ -210,6 +213,7 @@ final class LocalServerTerminalSession {
     self.terminalID = terminalID
     self.cwd = cwd
     self.environment = environment
+    self.detachedListTimeout = detachedListTimeout
     probeStatus()
   }
 
@@ -253,7 +257,7 @@ final class LocalServerTerminalSession {
     // A forwarded peer that accepts `list` and never answers must not keep the socket and its
     // reader. The local server may answer late under load, and its reply still counts.
     if !serverConnection.isLocal {
-      DispatchQueue.global().asyncAfter(deadline: .now() + 2) { probe.stop() }
+      DispatchQueue.global().asyncAfter(deadline: .now() + detachedListTimeout) { probe.stop() }
     }
   }
 

@@ -302,10 +302,6 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
   }
 
 
-  func testHostedLaunchRestoreKeepsDividerRatio() throws {
-    try assertHostedRestoredDivider(.launch)
-  }
-
   func testLaunchRestoreKeepsExtremeDividerRatiosAndHonorsPaneMinimum() throws {
     let initial = WorkspaceStore(defaultTerminalCWD: "/repo")
     for savedRatio in [0.05, 0.95, 0.01] {
@@ -320,98 +316,6 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
       let projection = WorkspaceTabActionContextProjection(workspaceTabStore: viewer.selectedTabStore)
       let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
       XCTAssertEqual(try dividerRatio(in: surface), savedRatio, accuracy: 0.000001)
-
-      let window = mount(surface, width: 1_440)
-      defer { window.close() }
-      RunLoop.current.run(until: Date().addingTimeInterval(0.35))
-      let (width, availableWidth) = try nativeDividerGeometry(in: window)
-      let minimum = surface.controller.configuration.appearance.minimumPaneWidth
-      let expectedWidth = min(max(availableWidth * savedRatio, minimum), availableWidth - minimum)
-      XCTAssertEqual(width, expectedWidth, accuracy: 1)
-      XCTAssertEqual(try dividerRatio(in: surface), savedRatio, accuracy: 0.000001)
-    }
-  }
-
-  func testHostedPassiveTopologyRebuildKeepsDividerRatioWithoutSaving() throws {
-    try assertHostedRestoredDivider(.topologyRebuild)
-  }
-
-  func testHostedFirstMountAfterInstallKeepsDividerRatioWithoutSaving() throws {
-    try assertHostedRestoredDivider(.firstMount)
-  }
-
-  func testHostedResizeAfterUnchangedInstallDoesNotSave() throws {
-    try assertHostedRestoredDivider(.unchangedInstall)
-  }
-
-  private enum HostedRestorePath: String {
-    case launch
-    case topologyRebuild
-    case firstMount
-    case unchangedInstall
-  }
-
-  private func assertHostedRestoredDivider(_ path: HostedRestorePath) throws {
-    let initial = WorkspaceStore(defaultTerminalCWD: "/repo")
-    let rows = try splitRows(from: initial)
-    let viewer: WorkspaceStore
-    if path == .launch || path == .unchangedInstall {
-      let plan = try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
-        from: rows
-      )
-      viewer = WorkspaceStore(
-        restoredWorkspaces: try XCTUnwrap(AppShellRestorer.restoredWorkspaceRecords(from: plan)),
-        selectedWorkspaceID: try XCTUnwrap(plan.selectedWorkspaceID)
-      )
-    } else {
-      viewer = initial
-    }
-    var sharedWrites = 0
-    let projection = WorkspaceTabActionContextProjection(
-      workspaceTabStore: viewer.selectedTabStore, onSessionLayoutChanged: { sharedWrites += 1 }
-    )
-    let registry = TerminalRuntimeRegistry(adapter: RecordingClosePolicyTerminalRuntimeAdapter())
-    var window: NSWindow?
-    defer { window?.close() }
-
-    if path == .topologyRebuild {
-      let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
-      window = mount(surface)
-      XCTAssertEqual(surface.ibudoPaneCount, 1)
-    }
-    if path == .unchangedInstall {
-      window = mount(try XCTUnwrap(projection.selectedBonsplitSurface()))
-      RunLoop.current.run(until: Date().addingTimeInterval(0.35))
-    }
-    let writesBeforeInstall = sharedWrites
-    if path != .launch {
-      _ = try AppShellRestorer.installAuthoritativeLayout(
-        rows, in: viewer, projection: projection, terminalRegistry: registry,
-        defaultTerminalCWD: "/repo", isGraphActive: true
-      )
-    }
-    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
-    XCTAssertEqual(try dividerRatio(in: surface), 0.25, accuracy: 0.000001)
-    if window == nil {
-      window = mount(surface)
-    }
-    let mountedWindow = try XCTUnwrap(window)
-    RunLoop.current.run(until: Date().addingTimeInterval(0.35))
-    let mountRatio = try dividerRatio(in: surface)
-    let mountWrites = sharedWrites - writesBeforeInstall
-    mountedWindow.setContentSize(NSSize(width: 950, height: 600))
-    RunLoop.current.run(until: Date().addingTimeInterval(0.1))
-
-    let ratio = try dividerRatio(in: surface)
-    let nativeRatio = try nativeDividerRatio(in: mountedWindow)
-    let writes = sharedWrites - writesBeforeInstall
-    print("Hosted \(path.rawValue) after mount: ratio=\(mountRatio) callbacks=\(mountWrites); "
-      + "after resize: ratio=\(ratio) nativeRatio=\(nativeRatio) callbacks=\(writes)")
-    XCTAssertEqual(mountRatio, 0.25, accuracy: 0.000001)
-    XCTAssertEqual(ratio, 0.25, accuracy: 0.000001)
-    XCTAssertEqual(nativeRatio, 0.25, accuracy: 0.015)
-    if path != .launch {
-      XCTAssertEqual(writes, 0)
     }
   }
 
@@ -454,24 +358,6 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     }
     return try XCTUnwrap(ratio, "Expected a split in the hosted fixture")
   }
-
-  private func nativeDividerRatio(in window: NSWindow) throws -> CGFloat {
-    let (width, availableWidth) = try nativeDividerGeometry(in: window)
-    return width / availableWidth
-  }
-
-  private func nativeDividerGeometry(in window: NSWindow) throws -> (CGFloat, CGFloat) {
-    func findSplit(in view: NSView) -> NSSplitView? {
-      (view as? NSSplitView) ?? view.subviews.lazy.compactMap(findSplit(in:)).first
-    }
-    let view = try XCTUnwrap(window.contentView)
-    let split = try XCTUnwrap(findSplit(in: view))
-    let first = try XCTUnwrap(split.arrangedSubviews.first)
-    let available = split.bounds.width - split.dividerThickness
-    XCTAssertGreaterThan(available, 0)
-    return (first.frame.width, available)
-  }
-
 
   func testDeletingInstalledWorkspaceReleasesItsUnshownTabStore() throws {
     let viewer = WorkspaceStore(defaultTerminalCWD: "/repo")

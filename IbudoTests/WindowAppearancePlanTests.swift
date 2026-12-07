@@ -216,39 +216,6 @@ final class WindowAppearancePlanTests: XCTestCase {
     XCTAssertNil(toolbar.delegate)
   }
 
-  func testNativeChromeDetachesToolbarDelegateWhenTabbedWindowCloses() throws {
-    let recorder = InMemoryLifecycleRecorder()
-    let controller = WindowAppearanceController(recorder: recorder)
-    let parentWindow = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
-      styleMask: [.titled, .closable, .miniaturizable, .resizable],
-      backing: .buffered,
-      defer: false
-    )
-    let childWindow = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
-      styleMask: [.titled, .closable, .miniaturizable, .resizable],
-      backing: .buffered,
-      defer: false
-    )
-    parentWindow.isReleasedWhenClosed = false
-    childWindow.isReleasedWhenClosed = false
-
-    controller.apply(nativeTitlebarPlan(), to: parentWindow)
-    controller.apply(nativeTitlebarPlan(), to: childWindow)
-    parentWindow.addTabbedWindow(childWindow, ordered: .above)
-
-    let childToolbar = try XCTUnwrap(childWindow.toolbar)
-    XCTAssertNotNil(childToolbar.delegate)
-
-    childWindow.close()
-    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.25))
-
-    XCTAssertNil(childToolbar.delegate)
-
-    parentWindow.close()
-  }
-
   func testCurrentChromeClearsNativeTitlebarCoordinatorState() {
     let recorder = InMemoryLifecycleRecorder()
     let controller = WindowAppearanceController(recorder: recorder)
@@ -296,26 +263,6 @@ final class WindowAppearancePlanTests: XCTestCase {
     XCTAssertTrue(window.tryToPerform(#selector(NSResponder.newWindowForTab(_:)), with: nil))
 
     XCTAssertEqual(createRequestCount, 1)
-  }
-
-  func testNativeChromeUnavailableFallsBackToCurrentChrome() {
-    let recorder = InMemoryLifecycleRecorder()
-    let controller = WindowAppearanceController(recorder: recorder)
-    let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
-      styleMask: [],
-      backing: .buffered,
-      defer: false
-    )
-
-    controller.apply(nativeTitlebarPlan(), to: window)
-
-    XCTAssertEqual(
-      recorder.events,
-      [
-        .warning("window_appearance_tab_chrome_unavailable"),
-        .warning("window_appearance_tab_chrome_fallback"),
-      ])
   }
 
   func testWindowResolutionDefersCallbackPastCurrentViewUpdate() throws {

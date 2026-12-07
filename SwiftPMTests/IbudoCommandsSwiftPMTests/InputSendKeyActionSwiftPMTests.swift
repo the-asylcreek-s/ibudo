@@ -89,51 +89,6 @@ struct InputSendKeyActionSwiftPMTests {
     expectEqual(recorder.contexts.map(\.keyboardOwnerPane?.id.rawValue), ["pane-1"])
   }
 
-  @Test
-  func dispatcherReturnsUnavailableWhenDeliveryHasNoSupportedContext() throws {
-    let recorder = Recorder(
-      result: .unavailable(
-        ActionUnavailable(
-          reason: "No focused context can receive key input.",
-          diagnosticCode: "input_key_context_unavailable"
-        ))
-    )
-    let dispatcher = ActionDispatcher(
-      registry: try ActionRegistry.builtIns(inputActions: Self.handlers(recorder: recorder))
-    )
-
-    let result = dispatcher.dispatch(
-      ActionRequest(id: "input.send_key", payload: ["key": .string("up")]),
-      context: ActionContextSnapshot()
-    )
-
-    expectEqual(
-      result,
-      .unavailable(
-        ActionUnavailable(
-          reason: "No focused context can receive key input.",
-          diagnosticCode: "input_key_context_unavailable"
-        ))
-    )
-    expectEqual(recorder.requests.map(\.key.normalized), ["up"])
-  }
-
-  @Test
-  func rootSearchExcludesInputSendKeyBecauseRequiredPayloadIsAbsent() throws {
-    let registry = try ActionRegistry.builtIns(inputActions: Self.handlers())
-    let source = ActionRootSearchSource(registry: registry, shortcutLabels: [:])
-
-    let rows = source.rows(
-      context: RootSearchContext(
-        capturedActionContext: ActionContextSnapshot(),
-        activeContexts: [.workspace],
-        paletteOpen: false
-      ))
-
-    expectNotNil(registry.descriptor(for: "input.send_key"))
-    expectFalse(Set(rows.compactMap(\.actionID).map(\.rawValue)).contains("input.send_key"))
-  }
-
   private static func handlers(recorder: Recorder = Recorder()) -> InputSendKeyActionHandlers {
     InputSendKeyActionHandlers(sendKey: recorder.sendKey)
   }

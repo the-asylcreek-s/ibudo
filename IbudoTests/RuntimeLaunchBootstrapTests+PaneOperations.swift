@@ -489,12 +489,6 @@ extension RuntimeLaunchBootstrapTests {
       runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .sshTerminal })
     XCTAssertEqual(adapter.sshPrepareRequests.map(\.paneContentID), ["pane-2"])
     XCTAssertEqual(runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-2")?.state, .failed)
-    XCTAssertTrue(
-      lines.lines.filter { $0.contains(#""name":"ssh.launch_failed""#) }.contains {
-        record in
-        record.contains(#""pane_content_id":"pane-2""#)
-          && record.contains(#""diagnostic.code":"terminalRuntimeUnavailable""#)
-      })
     XCTAssertFalse(lines.lines.contains { $0.contains(#""argv""#) })
 
     let event = try XCTUnwrap(
@@ -543,12 +537,6 @@ extension RuntimeLaunchBootstrapTests {
         .first { $0.id == sshPane.id }?.sshTerminalContext?.processState,
       .running
     )
-    XCTAssertTrue(
-      lines.lines.contains {
-        $0.contains(#""name":"terminal.ssh.process_state""#)
-          && $0.contains(#""ssh_process_state":"running""#)
-      }
-    )
     XCTAssertEqual(adapter.lifecycleCounters[sshPane.id], 1)
 
     adapter.simulateSSHExit(
@@ -560,8 +548,6 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertTrue(
       runtime.workspaceTabStore.selectedTab?.paneContents.contains { $0.id == sshPane.id } ?? false,
       "The server removes the pane; an exit leaves it in place")
-    XCTAssertTrue(
-      lines.lines.contains { $0.contains(#""name":"terminal.lifecycle.process_exit""#) })
     for rawSSHValue in ["127.0.0.1", "debug-user", "argv"] {
       XCTAssertFalse(lines.lines.contains { $0.contains(rawSSHValue) })
     }

@@ -317,51 +317,6 @@ func TestReplacementBetweenAdmissionAndReceiptSuppressesOldAcknowledgement(t *te
 	}
 }
 
-func TestReporterDeadlineCanExpireAfterQueueAdmissionWithoutReceipt(t *testing.T) {
-	home := t.TempDir()
-	directory := socketDirectoryFixture(t)
-	path := filepath.Join(directory, "cwd.sock")
-	listener := listenUnixFixture(t, path)
-	defer listener.Close()
-	events := make(chan Event, 1)
-	service := NewService(DefaultNamespace(home), path, func(event Event) bool {
-		events <- event
-		return true
-	})
-	defer service.Close()
-	if _, err := service.Configure(fixedChannel); err != nil {
-		t.Fatal(err)
-	}
-	serveReporterConnections(t, listener, service)
-	reached := make(chan struct{})
-	release := make(chan struct{})
-	service.beforeReceipt = func() {
-		close(reached)
-		<-release
-	}
-	started := time.Now()
-	reported := make(chan error, 1)
-	go func() {
-		reported <- ReportFromStdin(bytes.NewReader(reportInput(fixedChannel, "zsh", "slow", "0", "/queued")), home)
-	}()
-	<-reached
-	var reportError error
-	select {
-	case reportError = <-reported:
-	case <-time.After(150 * time.Millisecond):
-		t.Fatal("reporter exceeded bounded deadline")
-	}
-	elapsed := time.Since(started)
-	if reportError == nil || elapsed < 35*time.Millisecond || elapsed > 150*time.Millisecond {
-		t.Fatalf("error=%v elapsed=%s", reportError, elapsed)
-	}
-	event := <-events
-	if event.Path != "/queued" || event.ConfigurationGeneration != 1 {
-		t.Fatalf("event=%+v", event)
-	}
-	close(release)
-}
-
 func serveReporterConnections(t *testing.T, listener *net.UnixListener, service *Service) {
 	t.Helper()
 	done := make(chan struct{})

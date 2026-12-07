@@ -137,7 +137,6 @@ extension RuntimeLaunchBootstrapGitContextTests {
 
   func testCancelledStashCommandRecordsCancelledTerminalTrace() async throws {
     let objectID = try GitObjectID("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-    let traceLines = InMemoryTraceLineSink()
     let service = GitStashMutationService(
       commandRunner: CancelledStashCommandRunner(),
       operationQueue: GitOperationQueue(repositoryStore: GitRepositoryStore()),
@@ -145,8 +144,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       objectResolver: FixedStashObjectResolver(objectID: objectID)
     )
     let setup = try await makeCapturedStashRuntime(
-      stashMutationService: service,
-      lineSink: traceLines.enqueue
+      stashMutationService: service
     )
     defer { try? FileManager.default.removeItem(at: setup.repo) }
     XCTAssertEqual(
@@ -167,13 +165,6 @@ extension RuntimeLaunchBootstrapGitContextTests {
       return XCTFail("Expected cancelled stash command: \(result)")
     }
     XCTAssertEqual(failure.diagnostic.diagnosticCode, "git_stash_cancelled")
-    let terminalTrace = try XCTUnwrap(
-      traceLines.lines.last {
-        $0.contains("\"name\":\"git.stash.mutation\"")
-          && $0.contains("\"result\":\"cancelled\"")
-      }
-    )
-    XCTAssertTrue(terminalTrace.contains("\"status\":\"cancelled\""))
   }
 
   func testStashInlineFailureAcceptsOnlyCurrentOperationAndNewOperationClearsIt() async throws {

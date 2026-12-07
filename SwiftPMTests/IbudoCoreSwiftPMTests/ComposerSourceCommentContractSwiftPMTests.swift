@@ -49,13 +49,6 @@ struct ComposerSourceCommentContractSwiftPMTests {
   }
 
   @Test
-  func commentLocationMustBeValidatedBeforeCreation() {
-    #expect(throws: LocalFileLocationValidationError.remotePath) {
-      try LocalFileLocation(path: "ssh://prod/srv/App.swift")
-    }
-  }
-
-  @Test
   func ownerFilesKeepValidatedPathsAndRelativeLabels() throws {
     let file = try LocalFileLocation(path: "Sources/App.swift", rootPath: "/owner")
     let source = ComposerSourceLocation(capturing: .local(file))

@@ -89,16 +89,6 @@ final class SSHRemoteCWDOpenSSHAcceptanceTests: XCTestCase {
     try await acceptance.assertReconnectIdentityEndAndCloseRotateAuthority()
   }
 
-  func testReporterAdmissionStaysUnder50MillisecondsWhileAppProjectionIsDelayed()
-    async throws
-  {
-    let fixture = try SSHOpenSSHFixture.make()
-    addTeardownBlock { try fixture.cleanup() }
-    let acceptance = try fixture.makeRemoteCWDAcceptanceFixture()
-
-    try await acceptance.assertReporterAdmissionIsIndependentOfAppProjectionLatency()
-  }
-
   func testActivationWaitsForIngressBeforeFirstPrompt() async throws {
     let fixture = try SSHOpenSSHFixture.make()
     addTeardownBlock { try fixture.cleanup() }

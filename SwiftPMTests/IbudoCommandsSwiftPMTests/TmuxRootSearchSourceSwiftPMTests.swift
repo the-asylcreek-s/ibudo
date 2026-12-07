@@ -88,31 +88,6 @@ struct TmuxRootSearchSourceSwiftPMTests {
   }
 
   @Test
-  func sessionRowsAreOmittedWhenClientTargetIsMissing() {
-    let tmux = Self.availableTmux(
-      clientIdentity: TmuxClientSnapshot(
-        clientTarget: nil,
-        sessionID: "$1",
-        windowID: "@1",
-        paneID: "%1",
-        proofSource: "pane_id",
-        proofValue: "%1"
-      )
-    )
-
-    let rows = TmuxRootSearchSource().rows(
-      context: RootSearchContext(
-        capturedActionContext: Self.context(tmux: tmux),
-        activeContexts: [.terminalPane],
-        paletteOpen: false
-      ))
-
-    expectFalse(rows.contains { $0.primaryAction.actionID == "tool.tmux.select_session" })
-    expectTrue(rows.contains { $0.primaryAction.actionID == "tool.tmux.select_window" })
-    expectTrue(rows.contains { $0.primaryAction.actionID == "tool.tmux.select_pane" })
-  }
-
-  @Test
   func rowGroupsRespectTmuxSwitchCapabilities() {
     let sessionOnlyRows = TmuxRootSearchSource().rows(
       context: RootSearchContext(

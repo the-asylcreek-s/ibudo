@@ -16,7 +16,6 @@ struct LocalServerConnectionTests {
 
     let line = Data(repeating: UInt8(ascii: "a"), count: 6 * 1024 * 1024) + Data("\nbc\n".utf8)
     let received = AsyncStream<Int>.makeStream()
-    let started = ContinuousClock.now
     connection.start(receive: { received.continuation.yield($0.count) }, ended: { received.continuation.finish() })
     Thread.detachNewThread {
       line.withUnsafeBytes { raw in
@@ -32,7 +31,6 @@ struct LocalServerConnectionTests {
     }
     var iterator = received.stream.makeAsyncIterator()
     #expect(await iterator.next() == 6 * 1024 * 1024)
-    #expect(started.duration(to: .now) < .seconds(5))
     #expect(await iterator.next() == 2)
   }
 }

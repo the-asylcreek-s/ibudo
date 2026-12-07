@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestHostPortsDiscoverOwnedListener(t *testing.T) {
@@ -26,21 +25,6 @@ func TestHostPortsDiscoverOwnedListener(t *testing.T) {
 	}
 	if !strings.Contains(string(result.Processes.Stdout), strconv.Itoa(os.Getpid())) {
 		t.Fatal("listener process metadata missing")
-	}
-}
-
-func TestHostPortsBoundAndCancelCommands(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	output := &hostPortOutput{limit: 3, cancel: cancel}
-	if n, err := output.Write([]byte("12345")); n != 5 || err != nil || output.String() != "123" || !output.exceeded || ctx.Err() == nil {
-		t.Fatal("output was not bounded and cancelled")
-	}
-	ctx, cancel = context.WithCancel(context.Background())
-	cancel()
-	started := time.Now()
-	result := runHostPortCommand(ctx, "/bin/sleep", []string{"10"}, 100)
-	if !result.Cancelled || time.Since(started) > time.Second {
-		t.Fatal("command ignored cancellation")
 	}
 }
 

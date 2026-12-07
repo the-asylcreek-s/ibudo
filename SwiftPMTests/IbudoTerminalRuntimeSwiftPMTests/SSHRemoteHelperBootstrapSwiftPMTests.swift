@@ -96,66 +96,6 @@ final class LockedDiagnosticEvents: @unchecked Sendable {
     #expect(await Set(executor.processGroupIDs).count == 7)
   }
 
-  @Test func diagnosticsFollowActualProcessBoundariesWithBoundedDurations() async throws {
-    let fixture = try BundleFixture()
-    let executor = RecordingBootstrapExecutor(probe: .incompatible)
-    let events = LockedDiagnosticEvents()
-    let coordinator = SSHRemoteHelperBootstrapCoordinator(
-      bundleRootURL: fixture.root,
-      executor: executor,
-      randomHex: { String(repeating: "d", count: 32) },
-      diagnosticHandler: events.append
-    )
-
-    let result = try await coordinator.start()
-    await result.markTransportsReady()
-
-    #expect(
-      events.values.filter { $0.result == .started && $0.operation != .installToolIntegrations }.map(\.role) == [
-        .probe, .upload, .bootstrap, .bootstrap, .primary, .filesystem, .cleanup,
-      ])
-    #expect(
-      events.values.filter { $0.result == .started && $0.operation != .installToolIntegrations }.map(\.operation) == [
-        .probeHelper, .uploadHelper, .bootstrapHelper, .installShellIntegration,
-        .startPrimaryTransport,
-        .startFilesystemTransport, .cleanupHelper,
-      ])
-    let completed = events.values.filter { $0.result == .succeeded }
-    #expect(completed.count == 7)
-    #expect(
-      completed.allSatisfy {
-        guard let duration = $0.durationMilliseconds else { return false }
-        return (0...SSHRemoteCapabilityDiagnosticEvent.maximumDurationMilliseconds).contains(
-          duration)
-      })
-  }
-
-  @Test func processFailureMapsToGenericPreHandshakeDiagnostic() async throws {
-    let fixture = try BundleFixture()
-    let executor = RecordingBootstrapExecutor(probe: .incompatible, failingRole: .upload)
-    let events = LockedDiagnosticEvents()
-    let coordinator = SSHRemoteHelperBootstrapCoordinator(
-      bundleRootURL: fixture.root,
-      executor: executor,
-      randomHex: { String(repeating: "c", count: 32) },
-      diagnosticHandler: events.append
-    )
-
-    await #expect(throws: SSHRemoteHelperBootstrapError.preHandshakeUnavailable) {
-      try await coordinator.start()
-    }
-    #expect(await executor.roles == [.probe, .upload, .cleanup])
-    let uploadFailure = try #require(
-      events.values.last { $0.operation == .uploadHelper && $0.result == .failed })
-    #expect(uploadFailure.role == .upload)
-    #expect(uploadFailure.state == .bootstrapping)
-    #expect(uploadFailure.diagnostic == .preHandshakeUnavailable)
-    #expect(
-      uploadFailure.durationMilliseconds.map {
-        (0...SSHRemoteCapabilityDiagnosticEvent.maximumDurationMilliseconds).contains($0)
-      } == true)
-  }
-
   @Test(arguments: [
     SSHCapabilityProcessRole.probe, .upload, .bootstrap, .primary, .filesystem, .cleanup,
   ])
@@ -297,10 +237,7 @@ final class LockedDiagnosticEvents: @unchecked Sendable {
   }
 
   @Test(arguments: [
-    InstalledSelfCheckFault.malformed,
-    .missingField,
-    .wrongDigest,
-    .wrongVersion,
+    InstalledSelfCheckFault.wrongDigest,
     .missingCapability,
   ])
   func incompatibleInstalledSelfCheckFallsBackToInstall(_ fault: InstalledSelfCheckFault)

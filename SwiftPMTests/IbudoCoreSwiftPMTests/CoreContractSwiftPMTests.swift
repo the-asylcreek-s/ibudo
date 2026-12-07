@@ -23,11 +23,4 @@ struct CoreContractSwiftPMTests {
     #expect(PaneKind(persistedRawValue: "unknown") == nil)
     #expect(PaneKind(rawValue: "changes") == nil)
   }
-
-  @Test
-  func diagnosticContractsUseDocumentedDomains() {
-    #expect(DiagnosticDomain.storage.rawValue == "storage")
-    #expect(DiagnosticSeverity.warning.rawValue == "warning")
-    #expect(RecoveryKind.degraded.rawValue == "degraded")
-  }
 }

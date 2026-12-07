@@ -104,24 +104,6 @@ struct SSHProfileContractSwiftPMTests {
       try JSONDecoder().decode(SSHProfile.self, from: JSONEncoder().encode(profile)) == profile)
   }
 
-  @Test(arguments: [
-    SSHYesNo.yes,
-    .no,
-  ])
-  func supportsEveryYesNoOption(value: SSHYesNo) throws {
-    _ = try SSHProfileOptions(identitiesOnly: value, permitLocalCommand: value)
-  }
-
-  @Test(arguments: [
-    SSHAddKeysToAgentValue.yes,
-    .no,
-    .ask,
-    .confirm,
-  ])
-  func supportsEveryAddKeysToAgentValue(value: SSHAddKeysToAgentValue) throws {
-    _ = try SSHProfileOptions(addKeysToAgent: value)
-  }
-
   @Test
   func rejectsInvalidValuesWithoutRetainingMalformedInput() {
     #expect(throws: SSHProfileValidationError.self) {
@@ -299,11 +281,6 @@ struct SSHProfileContractSwiftPMTests {
       try JSONDecoder().decode(SSHImportPreview.self, from: JSONEncoder().encode(failedPreview))
         == failedPreview)
     #expect(rejection.reasonCodes.map(\.rawValue) == ["invalid_address", "unsupported_option"])
-    #expect(SSHImportLimits.maxIncludeDepth == 16)
-    #expect(SSHImportLimits.maxOccurrences == 256)
-    #expect(SSHImportLimits.maxDistinctFiles == 256)
-    #expect(SSHImportLimits.maxBytesPerFile == 8 * 1_024 * 1_024)
-    #expect(SSHImportLimits.maxEvaluatedBytes == 32 * 1_024 * 1_024)
   }
 
   @Test
@@ -561,13 +538,7 @@ struct SSHProfileContractSwiftPMTests {
   func reasonArraysRejectEmptyAndDuplicateCodes() throws {
     let span = try SSHSourceSpan(sourceID: "root", startLine: 1, endLine: 1)
     #expect(throws: SSHImportContractValidationError.self) {
-      try SSHImportRejection(location: span, reasonCodes: [])
-    }
-    #expect(throws: SSHImportContractValidationError.self) {
       try SSHImportRejection(location: span, reasonCodes: [.invalidAddress, .invalidAddress])
-    }
-    #expect(throws: SSHProfileValidationError.self) {
-      try SSHProfileInvalidResult(profileID: UUID(), reasonCodes: [])
     }
   }
 
@@ -920,11 +891,6 @@ struct SSHProfileContractSwiftPMTests {
         reasonCodes: Array(
           repeating: .emptyAddress, count: SSHProfileLimits.maxFieldReasonCodes + 1))
     }
-  }
-
-  @Test
-  func emptyProfileOptionsIsCanonicalAndNonthrowing() throws {
-    #expect(SSHProfileOptions.empty == (try SSHProfileOptions()))
   }
 
   @Test

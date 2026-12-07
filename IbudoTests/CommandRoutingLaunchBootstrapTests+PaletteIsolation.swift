@@ -158,31 +158,6 @@ extension CommandRoutingLaunchBootstrapTests {
     }
   }
 
-  func testInstalledMonitorDeliversTabToTheRootFieldTabHandler() throws {
-    let runtime = try CommandRoutingLaunchBootstrap.runtime(configuration: bootstrapResult(keymap: .defaults))
-    let window = NSWindow()
-    let host = CommandPaletteKeyboardHostView(frame: NSRect(x: 0, y: 0, width: 300, height: 100))
-    host.isOpen = { true }
-    window.contentView = host
-    var tabs = 0
-    let field = CommandPaletteNSTextField()
-    let coordinator = CommandPaletteSearchField(text: .constant(""), onTextChange: { _ in },
-      onSubmit: {}, onEscape: {}, onTab: { tabs += 1 }, onNavigation: { _ in }, onActions: {}).makeCoordinator()
-    field.delegate = coordinator
-    field.frame = NSRect(x: 0, y: 0, width: 200, height: 24)
-    host.addSubview(field)
-    XCTAssertTrue(window.makeFirstResponder(field))
-    let monitor = AppShortcutMonitor { event, keyEvent in
-      CommandRoutingLaunchBootstrap.dispatchShortcutEvent(event: event, keyEvent: keyEvent,
-        runtime: runtime, routeContext: AppShellRouteContextProvider.routeContext(for: event))
-    }
-    monitor.install()
-    defer { monitor.uninstall(); CommandRoutingLaunchBootstrap.resetForTesting() }
-    NSApplication.shared.sendEvent(try paletteKey("\t", code: 48, modifiers: [], window: window))
-    XCTAssertEqual(tabs, 1)
-    withExtendedLifetime(coordinator) {}
-  }
-
   func testInstalledPaletteEditorReceivesControlAndCompositionEvents() throws {
     let counter = DispatchCounter()
     let runtime = try runtimeWithCountingAction(actionID: "test.background",

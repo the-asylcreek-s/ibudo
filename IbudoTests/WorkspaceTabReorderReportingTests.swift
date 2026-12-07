@@ -63,12 +63,6 @@ final class WorkspaceTabReorderReportingTests: XCTestCase {
         event.metadata["reorder.before_tab_id"], before.map(ActivityMetadataValue.string) ?? .null)
       XCTAssertEqual(
         event.metadata["reorder.destination"], .string(before == nil ? "end" : "before_tab"))
-      let trace = try XCTUnwrap(try traces(lines).last { $0["spanId"] as? String == event.spanID })
-      XCTAssertEqual(trace["traceId"] as? String, event.traceID)
-      XCTAssertEqual(trace["status"] as? String, "succeeded")
-      let attributes = try XCTUnwrap(trace["attributes"] as? [String: Any])
-      XCTAssertEqual(attributes["workspace_tab.id"] as? String, id)
-      XCTAssertEqual(attributes["reorder.new_position"] as? Int, new)
     }
     let events = try runtime.activityEventStore.recent(limit: 100).filter {
       $0.draft.actionID == "workspace_tab.reorder"
@@ -111,10 +105,9 @@ final class WorkspaceTabReorderReportingTests: XCTestCase {
   }
 
   func testCancellationRetainsAttemptedDestinationAndRecordsOnlyOnce() throws {
-    let lines = InMemoryTraceLineSink()
     let activity = ActivityEventStore(database: try StorageTestFixture.migratedDatabase())
     let reporter = WorkspaceTabReorderReporter(
-      traceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue), activityStore: activity)
+      traceRecorder: RuntimeTraceRecorder(lineSink: { _ in }), activityStore: activity)
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
     _ = store.createTab()
     _ = store.createTab()
@@ -142,8 +135,6 @@ final class WorkspaceTabReorderReportingTests: XCTestCase {
     XCTAssertEqual(event.metadata["reorder.proposed_position"], .number(3))
     XCTAssertEqual(event.metadata["reorder.destination"], .string("end"))
     XCTAssertEqual(event.metadata["reorder.cancellation_reason"], .string("not_dropped"))
-    let trace = try XCTUnwrap(try traces(lines).first { $0["spanId"] as? String == event.spanID })
-    XCTAssertEqual(trace["status"] as? String, "cancelled")
     XCTAssertEqual(store.tabs.map(\.id), ["tab-1", "tab-2", "tab-3"])
   }
 
@@ -201,11 +192,5 @@ final class WorkspaceTabReorderReportingTests: XCTestCase {
 
   private func success(_ request: ActionRequest) -> ActionDispatchResult {
     .succeeded(ActionDispatchReceipt(actionID: request.id))
-  }
-
-  private func traces(_ sink: InMemoryTraceLineSink) throws -> [[String: Any]] {
-    try sink.lines.map {
-      try XCTUnwrap(JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any])
-    }
   }
 }

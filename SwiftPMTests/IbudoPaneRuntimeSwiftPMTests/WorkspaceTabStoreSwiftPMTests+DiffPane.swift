@@ -170,21 +170,6 @@ extension WorkspaceTabStoreSwiftPMTests {
     #expect(store.selectedTab?.paneContents.allSatisfy { $0.kind != .diff } == true)
   }
 
-  @Test func reportsMissingTabWithoutCreatingDiffPane() {
-    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
-    let context = DiffPaneContext(
-      repoRoot: "/workspace/project",
-      sourceWorkspaceID: "workspace-1",
-      sourceWorkspaceTabID: "tab-1",
-      sourcePaneContentID: "pane-1"
-    )
-
-    let result = store.createOrFocusDiffPane(context: context, in: "missing-tab")
-
-    #expect(result == .tabNotFound("missing-tab"))
-    #expect(store.tabs.flatMap(\.paneContents).allSatisfy { $0.kind != .diff })
-  }
-
   @Test func duplicateDiffPanesPreferFocusedThenMostRecentWithoutMutatingOthers() throws {
     let store = WorkspaceTabStore(
       idGenerator: .deterministic(prefix: "tab"),

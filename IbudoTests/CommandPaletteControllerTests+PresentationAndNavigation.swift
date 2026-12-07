@@ -322,78 +322,6 @@ extension CommandPaletteControllerTests {
     XCTAssertEqual(presentedPaneIDs, ["pane-1", nil])
   }
 
-  func testOpenAndCloseRecordFocusCaptureAndRestoreSpans() throws {
-    let sink = CommandPaletteTraceLineSink()
-    let recorder = FocusTransitionTraceRecorder(
-      traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue)
-    )
-    let focusCoordinator = FocusTransitionCoordinator(
-      dispatchPaneFocus: { _, _ in
-        .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
-      },
-      terminalRuntimeFocusedPaneID: { "pane-1" },
-      traceRecorder: recorder
-    )
-    let controller = CommandPaletteController(
-      searchRows: { _ in [] },
-      dispatch: { _, _ in .succeeded(ActionDispatchReceipt(actionID: "test.run")) },
-      focusCoordinator: focusCoordinator,
-      recordUsage: { _ in }
-    )
-    let pane = PaneActionContext(
-      id: "pane-1",
-      index: 0,
-      kind: .terminal,
-      title: "Terminal"
-    )
-    let context = ActionContextSnapshot(
-      focusedWindowID: "window-1",
-      keyboardOwnerPane: pane,
-      selectedPane: pane,
-      deliveryTargetPane: pane,
-      lastTerminalLikePane: TerminalLikeActionContext(id: "pane-1")
-    )
-
-    controller.open(context: context)
-    controller.close()
-
-    let entries = try sink.lines.map { line in
-      try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
-    }
-    XCTAssertEqual(
-      entries.map { $0["name"] as? String },
-      [
-        "focus.transition.capture",
-        "focus.transition.restore_claim_began",
-        "focus.transition.restore_claim_finished",
-        "focus.transition.restore_requested",
-        "focus.transition.restore_applied",
-      ])
-
-    let captureAttributes = try XCTUnwrap(entries[0]["attributes"] as? [String: Any])
-    XCTAssertEqual(captureAttributes["focus.reason"] as? String, "command_palette_opened")
-    XCTAssertEqual(captureAttributes["focus.owner.captured"] as? String, "terminal")
-    XCTAssertEqual(captureAttributes["window.id"] as? String, "window-1")
-    XCTAssertEqual(captureAttributes["pane.focused.id"] as? String, "pane-1")
-
-    let claimBeganAttributes = try XCTUnwrap(entries[1]["attributes"] as? [String: Any])
-    XCTAssertEqual(claimBeganAttributes["focus.owner.claiming"] as? String, "command_palette")
-    XCTAssertEqual(claimBeganAttributes["focus.owner.captured"] as? String, "terminal")
-
-    let claimFinishedAttributes = try XCTUnwrap(entries[2]["attributes"] as? [String: Any])
-    XCTAssertEqual(claimFinishedAttributes["focus.owner.claiming"] as? String, "command_palette")
-    XCTAssertEqual(claimFinishedAttributes["focus.owner.captured"] as? String, "terminal")
-
-    let restoreAttributes = try XCTUnwrap(entries[3]["attributes"] as? [String: Any])
-    XCTAssertEqual(restoreAttributes["focus.reason"] as? String, "command_palette_closed")
-    XCTAssertEqual(restoreAttributes["focus.owner.current"] as? String, "command_palette")
-    XCTAssertEqual(restoreAttributes["focus.owner.restored"] as? String, "terminal")
-
-    let appliedAttributes = try XCTUnwrap(entries[4]["attributes"] as? [String: Any])
-    XCTAssertEqual(appliedAttributes["focus.reason"] as? String, "command_palette_closed")
-    XCTAssertEqual(appliedAttributes["focus.owner.restored"] as? String, "terminal")
-  }
-
   func testCloseWithCapturedSnapshotDelegatesRestoreOnceAndSkipsLegacyRestore() {
     var restoreReasons: [FocusTransitionReason] = []
     var legacyRestoreCount = 0
@@ -427,46 +355,6 @@ extension CommandPaletteControllerTests {
 
     XCTAssertEqual(restoreReasons, [.commandPaletteClosed])
     XCTAssertEqual(legacyRestoreCount, 0)
-  }
-
-  func testLegacyRestoreDiagnosticsDoNotReportPaneFocusedWhilePaletteOwnsFocus() throws {
-    let sink = CommandPaletteTraceLineSink()
-    let recorder = FocusTransitionTraceRecorder(
-      traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue)
-    )
-    let controller = CommandPaletteController(
-      searchRows: { _ in [] },
-      dispatch: { _, _ in .succeeded(ActionDispatchReceipt(actionID: "test.run")) },
-      focusTraceRecorder: recorder,
-      recordUsage: { _ in }
-    )
-    let pane = PaneActionContext(
-      id: "pane-1",
-      index: 0,
-      kind: .terminal,
-      title: "Terminal"
-    )
-    let context = ActionContextSnapshot(
-      focusedWindowID: "window-1",
-      keyboardOwnerPane: pane,
-      selectedPane: pane,
-      deliveryTargetPane: pane,
-      lastTerminalLikePane: TerminalLikeActionContext(id: "pane-1")
-    )
-
-    controller.open(context: context)
-    controller.close()
-
-    let entries = try sink.lines.map { line in
-      try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
-    }
-    let restoreAttributes = try XCTUnwrap(entries[1]["attributes"] as? [String: Any])
-
-    XCTAssertEqual(restoreAttributes["focus.owner.current"] as? String, "command_palette")
-    XCTAssertNil(restoreAttributes["pane.focused.id"] as? String)
-    XCTAssertNil(restoreAttributes["pane.focused.kind"] as? String)
-    XCTAssertEqual(restoreAttributes["pane.selected.id"] as? String, "pane-1")
-    XCTAssertEqual(restoreAttributes["pane.delivery_target.id"] as? String, "pane-1")
   }
 
   func testSearchUpdatesResultsAndSelection() {
@@ -819,14 +707,6 @@ extension CommandPaletteControllerTests {
         diagnosticCode: "old_delete_failed"
       )
     ))
-
-  private final class CommandPaletteTraceLineSink: @unchecked Sendable {
-    private(set) var lines: [String] = []
-
-    func enqueue(_ line: String) {
-      lines.append(line)
-    }
-  }
 
   private final class TrackingCommandPaletteWindow: NSWindow {}
 

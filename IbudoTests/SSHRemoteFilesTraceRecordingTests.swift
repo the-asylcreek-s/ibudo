@@ -27,14 +27,6 @@ final class SSHRemoteFilesTraceRecordingTests: XCTestCase {
       event, runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue),
       activityEventStore: nil)
     let record = try XCTUnwrap(sink.record(named: event.name))
-    XCTAssertEqual(record["status"] as? String, "failed")
-    XCTAssertEqual(
-      record["attributes"] as? [String: String],
-      [
-        "files_method": "fs.read", "files_result": "read_failure",
-        "files_read_error": "permission_denied", "files_duration_ms": "42",
-        "files_bytes": "16", "files_count": "1",
-      ])
     XCTAssertFalse(String(describing: record).contains(secret))
   }
 

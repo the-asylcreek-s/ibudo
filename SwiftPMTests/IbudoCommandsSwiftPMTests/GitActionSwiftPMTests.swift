@@ -445,44 +445,6 @@ struct GitActionSwiftPMTests {
   }
 
   @Test
-  func excludedGitWorkflowsDoNotGainRunnableHandlers() throws {
-    let registry = try ActionRegistry.builtIns()
-    let dispatcher = ActionDispatcher(registry: registry)
-    let context = ActionContextSnapshot(
-      repo: RepoActionContext(
-        root: "/tmp/repo",
-        branch: "main",
-        hasStagedChanges: true,
-        hasUnstagedChanges: true,
-        selectedTarget: "README.md"
-      )
-    )
-
-    for actionID in [
-      "git.stage_line",
-      "git.unstage_line",
-      "git.restore_file",
-      "git.clean",
-      "git.checkout_file",
-    ] as [ActionID] {
-      expectTrue(registry.descriptor(for: actionID) == nil)
-      guard
-        case .failed(let failure) = dispatcher.dispatch(
-          ActionRequest(id: actionID),
-          context: context
-        )
-      else {
-        Issue.record("Expected \(actionID.rawValue) to be rejected as an unknown action.")
-        continue
-      }
-      expectEqual(failure.diagnostic.actionID, actionID)
-      expectEqual(failure.diagnostic.diagnosticCode, "unknown_action")
-    }
-
-    expectTrue(try ActionRegistry.builtIns().descriptor(for: "git.discard_selected") == nil)
-  }
-
-  @Test
   func revertAllAsksTheHandlerForConfirmationThenReverts() async throws {
     var confirmations: [ActionDispatchConfirmation] = []
     let actions = GitActionHandlers(

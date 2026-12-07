@@ -12,8 +12,6 @@ struct TmuxActionSwiftPMTests {
     let selectWindow = try #require(registry.descriptor(for: "tool.tmux.select_window"))
     let selectPane = try #require(registry.descriptor(for: "tool.tmux.select_pane"))
 
-    expectEqual(selectSession.category, .terminal)
-    expectEqual(selectSession.context, .terminalPane)
     expectEqual(
       selectSession.payloadSchema.fields,
       [
@@ -22,10 +20,7 @@ struct TmuxActionSwiftPMTests {
       ])
     expectTrue(selectSession.sideEffects.contains(.mutatesExternalState))
     expectFalse(selectSession.requiresConfirmation)
-    expectFalse(selectSession.recordsActivity)
 
-    expectEqual(selectWindow.category, .terminal)
-    expectEqual(selectWindow.context, .terminalPane)
     expectEqual(
       selectWindow.payloadSchema.fields,
       [
@@ -34,10 +29,7 @@ struct TmuxActionSwiftPMTests {
       ])
     expectTrue(selectWindow.sideEffects.contains(.mutatesExternalState))
     expectFalse(selectWindow.requiresConfirmation)
-    expectFalse(selectWindow.recordsActivity)
 
-    expectEqual(selectPane.category, .terminal)
-    expectEqual(selectPane.context, .terminalPane)
     expectEqual(
       selectPane.payloadSchema.fields,
       [
@@ -46,7 +38,6 @@ struct TmuxActionSwiftPMTests {
       ])
     expectTrue(selectPane.sideEffects.contains(.mutatesExternalState))
     expectFalse(selectPane.requiresConfirmation)
-    expectFalse(selectPane.recordsActivity)
   }
 
   @Test

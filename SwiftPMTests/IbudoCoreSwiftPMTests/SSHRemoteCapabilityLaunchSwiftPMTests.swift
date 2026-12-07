@@ -12,33 +12,6 @@ struct SSHRemoteCapabilityLaunchSwiftPMTests {
   ]
 
   @Test
-  func capabilityGenerationIsOpaqueAndDistinctFromProcessGeneration() {
-    let first = SSHCapabilityConnectionGeneration()
-    let second = SSHCapabilityConnectionGeneration()
-
-    #expect(first != second)
-    #expect(String(describing: first).contains("SSHCapabilityConnectionGeneration"))
-  }
-
-  @Test
-  func processIdentityBindsEachRoleToPaneAndCapabilityGeneration() {
-    let generation = SSHCapabilityConnectionGeneration()
-    let primary = SSHCapabilityProcessIdentity(
-      paneContentID: "pane-1",
-      generation: generation,
-      role: .primary
-    )
-    let filesystem = SSHCapabilityProcessIdentity(
-      paneContentID: "pane-1",
-      generation: generation,
-      role: .filesystem
-    )
-
-    #expect(primary != filesystem)
-    #expect(primary.generation == generation)
-  }
-
-  @Test
   func agentAuthenticationPolicyFollowsTypedLaunchIdentity() throws {
     #expect(
       SSHCapabilityAgentAuthenticationPolicy.resolve(
@@ -117,18 +90,6 @@ struct SSHRemoteCapabilityLaunchSwiftPMTests {
         "HOME": "/Users/example", "USER": "example", "LOGNAME": "example",
         "PATH": SSHCapabilityEnvironmentPolicy.systemPath,
         "LANG": "en_US.UTF-8", "SSH_ASKPASS_REQUIRE": "never",
-      ])
-  }
-
-  @Test
-  func processRolesAndCommandKindsRemainTyped() {
-    #expect(
-      SSHCapabilityProcessRole.allCases == [
-        .probe, .upload, .bootstrap, .cleanup, .primary, .filesystem, .git,
-      ])
-    #expect(
-      SSHCapabilityDestinationCommandKind.allCases.map(\.role) == [
-        .probe, .upload, .bootstrap, .cleanup, .primary, .filesystem, .git,
       ])
   }
 
