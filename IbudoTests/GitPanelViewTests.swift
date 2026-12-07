@@ -4,6 +4,10 @@ import XCTest
 
 @testable import IbudoAppShell
 
+// The panel abbreviates paths under the current home, so the fixture repo must live there.
+private let fixtureRepoRoot = FileManager.default.homeDirectoryForCurrentUser
+  .appendingPathComponent("Documents/ibudo").path
+
 @MainActor
 final class GitPanelViewTests: XCTestCase {
   func testWorkingTreeUsesStableTrackedUntrackedAndConflictBuckets() throws {
@@ -698,7 +702,7 @@ final class GitPanelViewTests: XCTestCase {
         )
       ),
       transient: GitPanelTransientState(
-        repositoryKey: "/Users/asyl/Documents/ibudo",
+        repositoryKey: fixtureRepoRoot,
         selectedTab: .history,
         selectedPath: "Sources/App.swift",
         expandedNodeIDs: ["section:tracked"],
@@ -758,7 +762,7 @@ final class GitPanelViewTests: XCTestCase {
 
   func testAllowedStatesExposeExpectedBaseContent() throws {
     let resolving = GitPanelModel(
-      state: .resolving(target: target(localCWD: "/Users/asyl/Documents/ibudo/Sources"))
+      state: .resolving(target: target(localCWD: fixtureRepoRoot + "/Sources"))
     )
     XCTAssertEqual(resolving.title, "Git")
     XCTAssertEqual(resolving.statusTitle, "Resolving repository")
@@ -827,7 +831,7 @@ final class GitPanelViewTests: XCTestCase {
 
   func testResolvingStateKeepsControlsWithoutASnapshot() throws {
     let model = GitPanelModel(
-      state: .resolving(target: target(localCWD: "/Users/asyl/Documents/ibudo/Sources"))
+      state: .resolving(target: target(localCWD: fixtureRepoRoot + "/Sources"))
     )
 
     XCTAssertTrue(model.showsCommitControls)
@@ -937,11 +941,11 @@ final class GitPanelViewTests: XCTestCase {
       sourcePaneContentID: "pane-1",
       sourcePaneTitle: "Terminal",
       sourcePaneIndex: 2,
-      localCWD: "/Users/asyl/Documents/ibudo/Sources",
+      localCWD: fixtureRepoRoot + "/Sources",
       cwdSource: .shellReported,
       terminalProviderGeneration: 4,
-      repositoryID: GitRepositoryID(root: "/Users/asyl/Documents/ibudo"),
-      repoRoot: "/Users/asyl/Documents/ibudo",
+      repositoryID: GitRepositoryID(root: fixtureRepoRoot),
+      repoRoot: fixtureRepoRoot,
       pathKind: .directory,
       snapshot: snapshot,
       resolvedAt: Date(timeIntervalSince1970: 1),
@@ -957,7 +961,7 @@ final class GitPanelViewTests: XCTestCase {
     stashes: [GitStashEntry] = []
   ) -> GitRepositorySnapshot {
     GitRepositorySnapshot(
-      repositoryID: GitRepositoryID(root: "/Users/asyl/Documents/ibudo"),
+      repositoryID: GitRepositoryID(root: fixtureRepoRoot),
       displayName: "ibudo",
       branch: branch,
       workingTree: GitWorkingTreeSnapshot(
