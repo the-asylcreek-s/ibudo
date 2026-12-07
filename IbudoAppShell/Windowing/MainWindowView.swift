@@ -338,7 +338,8 @@ public struct MainWindowView: View {
                 workspaceGraphID: workspaceGraphID,
                 dispatchRemoteWorkspaceAction: $0.dispatchRemoteWorkspaceAction,
                 onDragCancelled: $0.onTabDragCancelled,
-                renameIntent: $0.renameIntent)
+                renameIntent: $0.renameIntent,
+                onSwitcherClosed: $0.onSwitcherClosed)
             }
           },
           leaderKey: {

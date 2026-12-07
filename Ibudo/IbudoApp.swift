@@ -592,6 +592,11 @@ struct IbudoApp: App {
               return result
             },
             renameIntent: runtime?.workspaceRenameIntent,
+            // Closing the list leaves the keyboard on nothing in a forwarded workspace.
+            onSwitcherClosed: {
+              guard let runtime, runtime.remoteServers.activeGraph != nil else { return }
+              runtime.focusActiveWorkspace(in: launch.workspaceWindow)
+            },
             onTabDragCancelled: { workspaceID, event in
               guard let runtime else { return }
               WorkspaceTabReorderReporter(
