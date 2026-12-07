@@ -18,7 +18,7 @@ final class AppShellBonsplitVisibilityTests: XCTestCase {
     defer { window.close() }
     window.contentView = host
     window.makeKeyAndOrderFront(nil)
-    naturalUpdates()
+    naturalUpdates(until: { self.isCurrentEditorVisible(model, in: host) })
     try assertVisible(model, in: host, phase: "reused host initial")
 
     // Production swaps the controller inside one retained native host. Do not resize
@@ -35,7 +35,7 @@ final class AppShellBonsplitVisibilityTests: XCTestCase {
       } else {
         model.select(next)
       }
-      naturalUpdates()
+      naturalUpdates(until: { self.isCurrentEditorVisible(model, in: host) })
       try assertVisible(model, in: host, phase: "reused host switch \(iteration)")
     }
   }
@@ -153,22 +153,22 @@ final class AppShellBonsplitVisibilityTests: XCTestCase {
     defer { window.close() }
     window.contentView = host
     window.makeKeyAndOrderFront(nil)
-    settle(host)
+    settle(host, until: { self.isCurrentEditorVisible(model, in: host) })
     try assertVisible(model, in: host, phase: "initial zero-to-window")
 
     for iteration in 0..<8 {
       model.select((iteration + 1) % 2)
       model.sidebarPresented = iteration.isMultiple(of: 2)
       window.setContentSize(NSSize(width: iteration.isMultiple(of: 2) ? 900 : 650, height: 500))
-      settle(host)
+      settle(host, until: { self.isCurrentEditorVisible(model, in: host) })
       try assertVisible(model, in: host, phase: "switch \(iteration)")
     }
 
     model.select(1)
     model.sidebarPresented = true
-    settle(host)
+    settle(host, until: { self.isCurrentEditorVisible(model, in: host) })
     XCTAssertTrue(model.controllers[1].closeTab(model.changes[1]))
-    settle(host)
+    settle(host, until: { self.isCurrentEditorVisible(model, in: host) })
     try assertVisible(model, in: host, phase: "close nonselected Changes")
     XCTAssertEqual(model.controllers[1].allPaneIds.count, 1)
     XCTAssertEqual(model.controllers[1].allTabIds, [model.terminals[1]])
@@ -182,7 +182,7 @@ final class AppShellBonsplitVisibilityTests: XCTestCase {
     model.sidebarPresented = true
     window.contentView = host
     window.setContentSize(NSSize(width: 1100, height: 650))
-    settle(host)
+    settle(host, until: { self.isCurrentEditorVisible(model, in: host) })
     try assertVisible(model, in: host, phase: "reattach from zero")
   }
 
@@ -215,15 +215,42 @@ final class AppShellBonsplitVisibilityTests: XCTestCase {
     try assertVisible(model, in: host, phase: "closed Changes after collapse and switch")
   }
 
-  private func naturalUpdates() {
-    RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+  private func naturalUpdates(until ready: (() -> Bool)? = nil) {
+    let deadline = Date().addingTimeInterval(0.15)
+    guard let ready else {
+      RunLoop.current.run(until: deadline)
+      return
+    }
+    repeat {
+      RunLoop.current.run(until: Date().addingTimeInterval(0.005))
+    } while !ready() && Date() < deadline
   }
 
-  private func settle(_ host: NSView) {
+  private func settle(_ host: NSView, until ready: (() -> Bool)? = nil) {
     for _ in 0..<5 {
       host.layoutSubtreeIfNeeded()
-      RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+      RunLoop.current.run(until: Date().addingTimeInterval(0.005))
+      if ready?() == true { return }
     }
+  }
+
+  private func isCurrentEditorVisible(_ model: VisibilityFixture, in host: NSView) -> Bool {
+    guard let editor = model.editors[model.terminals[model.selected]] else { return false }
+    let containers = descendants(host).filter {
+      String(describing: type(of: $0)).contains("PaneDragContainerView")
+    }
+    guard let container = containers.first, let child = container.subviews.first else { return false }
+    return !container.isHiddenOrHasHiddenAncestor
+      && !child.isHiddenOrHasHiddenAncestor
+      && container.visibleRect.width > 100
+      && container.visibleRect.height > 100
+      && abs(child.frame.width - container.bounds.width) <= 1
+      && abs(child.frame.height - container.bounds.height) <= 1
+      && editor.isDescendant(of: child)
+      && editor.window != nil
+      && !editor.isHiddenOrHasHiddenAncestor
+      && editor.visibleRect.width > 100
+      && editor.visibleRect.height > 100
   }
 
   private func assertVisible(_ model: VisibilityFixture, in host: NSView, phase: String) throws {

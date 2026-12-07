@@ -64,6 +64,7 @@ final class GitRepositoryStatusRuntimeTests: XCTestCase {
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
     let runtime = try makeRuntime(defaultTerminalCWD: folder.path)
+    runtime.gitRuntimeCoordinator.repositoryRecheckInterval = .milliseconds(50)
     await reconcileWithVisibleGitPanel(runtime)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let model = try XCTUnwrap(runtime.gitFocusedRepoRuntimeStore.model(for: tabID))
@@ -429,6 +430,7 @@ final class GitRepositoryStatusRuntimeTests: XCTestCase {
       operationQueue: GitOperationQueue(repositoryStore: store), captureRemote: { _ in
         throw GitRemoteTransportError.unavailable
       })
+    runtime.repositoryStatuses.pollInterval = .milliseconds(50)
     configureRefresh(runtime, store: store)
     defer { runtime.repositoryStatuses.stop() }
     let discovery = try await runtime.resolve(target(path: roots.parent.path), requestID: GitRequestID("poll"))

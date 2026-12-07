@@ -12,8 +12,8 @@ struct FileSearchSnapshotCleanupSwiftPMTests {
   func completedReplacementPrunesItsPreviousGenerationDuringLaunchBacklog() async throws {
     try await withDatabase { database, url in
       let current = try root(generation: 3)
-      try await seedRecords(database, generation: 1, count: 300_000)
-      try await seedRecords(database, generation: 2, count: 50_000)
+      try await seedRecords(database, generation: 1, count: 4_000)
+      try await seedRecords(database, generation: 2, count: 200)
       try await seedSession(database)
       try await database.queue.write { db in
         try db.execute(sql: """
@@ -23,11 +23,12 @@ struct FileSearchSnapshotCleanupSwiftPMTests {
             indexed_count, skipped_count, limited_count, max_depth_visited,
             elapsed_milliseconds, limit_reasons, updated_at
           ) VALUES ('/repo', 'workspace-1', 'tab-1', 'pane-1', 1, 2, 0, 'ready', 1,
-                    50000, 0, 0, 0, 0, '[]', '2000-01-01T00:00:00.000Z')
+                    200, 0, 0, 0, 0, '[]', '2000-01-01T00:00:00.000Z')
           """)
       }
       let cutoff = Date.now
-      let cleanup = FileSearchSnapshotCleanup(database: database, startedBefore: cutoff)
+      let cleanup = FileSearchSnapshotCleanup(
+        database: database, startedBefore: cutoff, recordBatchLimit: 50)
       try await withThrowingTaskGroup(of: Void.self) { group in
         group.addTask { await cleanup.run(databaseURL: url, databaseGeneration: "test") }
         defer { group.cancelAll() }

@@ -38,7 +38,7 @@ final class GitFoundationProcessExecutorEnvironmentTests: XCTestCase {
             "-c", marker.script(setup: "trap '' TERM", startedThen: "while true; do sleep 1; done"),
           ],
           environment: ProcessInfo.processInfo.environment,
-          timeout: 5,
+          timeout: 0.4,
           terminationGraceInterval: 0.1,
           stdoutLimit: 128,
           stderrLimit: 128

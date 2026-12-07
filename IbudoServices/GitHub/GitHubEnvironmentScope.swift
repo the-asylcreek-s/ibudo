@@ -1,5 +1,6 @@
 import Foundation
 import IbudoCore
+import os
 
 /// An execution context lasts only as long as its workflow. Child reads share its snapshot.
 public enum GitHubEnvironmentScope {
@@ -11,6 +12,16 @@ public enum GitHubEnvironmentScope {
   @TaskLocal public static var current: Snapshot?
 
   @TaskLocal public static var allowedFetchRepositories: [GitHubRepositoryID] = []
+
+  @TaskLocal static var environmentResolver: (any RepositoryEnvironmentResolving)?
+
+  private static let defaultEnvironmentResolverLock =
+    OSAllocatedUnfairLock<(any RepositoryEnvironmentResolving)?>(initialState: nil)
+
+  static var defaultEnvironmentResolver: (any RepositoryEnvironmentResolving)? {
+    get { defaultEnvironmentResolverLock.withLock { $0 } }
+    set { defaultEnvironmentResolverLock.withLock { $0 = newValue } }
+  }
 
   public static func contains(_ repository: GitRepositoryID) -> Bool {
     current?.repositoryID == repository
@@ -154,7 +165,11 @@ public enum GitHubEnvironmentScope {
       if let resolution {
         task = resolution
       } else {
-        task = Task { try await resolver.resolve(root: root) }
+        let effectiveResolver =
+          GitHubEnvironmentScope.environmentResolver
+          ?? GitHubEnvironmentScope.defaultEnvironmentResolver
+          ?? resolver
+        task = Task { try await effectiveResolver.resolve(root: root) }
         resolution = task
       }
       return try await withTaskCancellationHandler {

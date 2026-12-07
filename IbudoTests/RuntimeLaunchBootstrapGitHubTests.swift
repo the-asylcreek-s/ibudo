@@ -4,12 +4,22 @@ import IbudoBrowserRuntime
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
-import IbudoServices
+@testable import IbudoServices
 import IbudoStorage
 import XCTest
 
 @MainActor
 final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
+  override func setUp() {
+    super.setUp()
+    GitHubEnvironmentScope.defaultEnvironmentResolver = NoOpGitHubTestEnvironment()
+  }
+
+  override func tearDown() {
+    GitHubEnvironmentScope.defaultEnvironmentResolver = nil
+    super.tearDown()
+  }
+
   func testRuntimePublishesWithBoundProductionGitHubWorkflowExecutor() throws {
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil, database: try StorageTestFixture.migratedDatabase(),

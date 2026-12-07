@@ -159,7 +159,9 @@ extension ForwardedFilesOwnershipTests {
   }
 
   func testLateComposerAcknowledgementClearsWarningAndOnlySubmittedContent() async throws {
-    try await withAcknowledgedComposer { graph, socket, terminalID, tabID, owner in
+    try await withAcknowledgedComposer(
+      pasteAcknowledgementTimeout: .milliseconds(50)
+    ) { graph, socket, terminalID, tabID, owner in
       let send = ActionRequest(id: "composer.send")
       let sent = try composerComment(id: "sent", text: "Sent note")
       let new = try composerComment(id: "new", text: "New note")
@@ -180,7 +182,6 @@ extension ForwardedFilesOwnershipTests {
           graph.workspaceStore.selectedTabStore.updateComposerDraftBody(editedBody, for: tabID)
           try await comments.add(new, tabID: tabID)
         }
-        try await Task.sleep(for: .seconds(5))
         try await waitForFiles {
           graph.composerProjection(for: tabID)?.presentation.sendError
             == .deliveryFailed(diagnosticCode: .terminalPasteOutcomeUnknown)
@@ -247,6 +248,7 @@ extension ForwardedFilesOwnershipTests {
   }
 
   private func withAcknowledgedComposer(
+    pasteAcknowledgementTimeout: Duration = .seconds(5),
     _ run: (
       ForwardedWorkspaceGraph, TerminalAttachFixture, PaneContentID, WorkspaceTabID, FilesOwnerFixture
     ) async throws -> Void
@@ -279,6 +281,7 @@ extension ForwardedFilesOwnershipTests {
     handle.view.frame = try XCTUnwrap(window.contentView?.bounds)
     defer { handle.view.removeFromSuperview() }
     try await waitForFiles { handle.localServerSession?.canTrackPaste == true }
+    handle.localServerSession?.pasteAcknowledgementTimeout = pasteAcknowledgementTimeout
     let clipboard = AppKitTerminalPasteboard()
     let original = try XCTUnwrap(clipboard.snapshot())
     defer { XCTAssertTrue(clipboard.restore(original)) }

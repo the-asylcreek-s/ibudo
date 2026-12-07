@@ -249,6 +249,26 @@ struct GitConflictResolutionServiceSwiftPMTests {
   }
 }
 
+private final class ConflictRepositoryTemplates: @unchecked Sendable {
+  static let shared = ConflictRepositoryTemplates()
+  private let lock = NSLock()
+  private var templates: [Bool: URL] = [:]
+
+  func template(bothAdded: Bool) throws -> URL {
+    lock.lock()
+    defer { lock.unlock() }
+    if let existing = templates[bothAdded], FileManager.default.fileExists(atPath: existing.path) {
+      return existing
+    }
+    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+      .appendingPathComponent("ibudo-conflict-template-\(bothAdded ? "both" : "modify")-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    try ConflictRepository.populate(at: root, bothAdded: bothAdded)
+    templates[bothAdded] = root
+    return root
+  }
+}
+
 private struct ConflictRepository: Sendable {
   let root: URL
   let path = "sample.txt"
@@ -259,31 +279,41 @@ private struct ConflictRepository: Sendable {
   }
 
   init(bothAdded: Bool = false) throws {
+    let template = try ConflictRepositoryTemplates.shared.template(bothAdded: bothAdded)
     root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("ibudo-conflict-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    try git(["init", "-b", "main"])
-    try git(["config", "user.name", "Ibudo Test"])
-    try git(["config", "user.email", "test@example.invalid"])
-    try git(["config", "commit.gpgsign", "false"])
+    try FileManager.default.copyItem(at: template, to: root)
+  }
+
+  static func populate(at root: URL, bothAdded: Bool) throws {
+    try git(at: root, ["init", "-b", "main"])
+    try git(at: root, ["config", "user.name", "Ibudo Test"])
+    try git(at: root, ["config", "user.email", "test@example.invalid"])
+    try git(at: root, ["config", "commit.gpgsign", "false"])
     if bothAdded { try Data("fixture".utf8).write(to: root.appendingPathComponent("seed")) }
-    else { try write("base\n") }
-    try git(["add", "."])
-    try git(["commit", "-m", "base fixture"])
-    try git(["checkout", "-b", "topic"])
-    try write("theirs\n")
-    try git(["add", "."])
-    try git(["commit", "-am", "incoming fixture"])
-    try git(["checkout", "main"])
-    try write("ours\n")
-    try git(["add", "."])
-    try git(["commit", "-am", "current fixture"])
-    _ = try git(["merge", "topic"], allowedFailure: true)
+    else { try Data("base\n".utf8).write(to: root.appendingPathComponent("sample.txt")) }
+    try git(at: root, ["add", "."])
+    try git(at: root, ["commit", "-m", "base fixture"])
+    try git(at: root, ["checkout", "-b", "topic"])
+    try Data("theirs\n".utf8).write(to: root.appendingPathComponent("sample.txt"))
+    try git(at: root, ["add", "."])
+    try git(at: root, ["commit", "-am", "incoming fixture"])
+    try git(at: root, ["checkout", "main"])
+    try Data("ours\n".utf8).write(to: root.appendingPathComponent("sample.txt"))
+    try git(at: root, ["add", "."])
+    try git(at: root, ["commit", "-am", "current fixture"])
+    _ = try git(at: root, ["merge", "topic"], allowedFailure: true)
   }
 
   func remove() { try? FileManager.default.removeItem(at: root) }
   func write(_ text: String) throws { try Data(text.utf8).write(to: file) }
   @discardableResult func git(_ arguments: [String], allowedFailure: Bool = false) throws -> String {
+    try Self.git(at: root, arguments, allowedFailure: allowedFailure)
+  }
+
+  @discardableResult static func git(
+    at root: URL, _ arguments: [String], allowedFailure: Bool = false
+  ) throws -> String {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
     process.arguments = ["-C", root.path] + arguments

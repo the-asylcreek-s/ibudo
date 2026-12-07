@@ -76,12 +76,13 @@ struct GitRepositoryMutationServiceSwiftPMTests {
     defer { try? repo.remove() }
     try repo.write("tracked.txt", "commit with hook\n")
     try repo.git(["add", "tracked.txt"])
-    try repo.write(".git/hooks/pre-commit", "#!/bin/sh\nsleep 6\n")
+    try repo.write(".git/hooks/pre-commit", "#!/bin/sh\nsleep 0.5\n")
     try FileManager.default.setAttributes(
       [.posixPermissions: 0o700],
       ofItemAtPath: repo.root.appendingPathComponent(".git/hooks/pre-commit").path
     )
-    let service = GitRepositoryMutationService(operationQueue: GitOperationQueue())
+    let service = GitRepositoryMutationService(
+      operationQueue: GitOperationQueue(), timeout: 0.25, commitTimeout: 5)
 
     _ = try await service.commit(
       repoRoot: repo.root.path,

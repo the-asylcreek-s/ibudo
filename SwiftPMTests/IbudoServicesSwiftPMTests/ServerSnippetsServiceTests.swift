@@ -8,7 +8,7 @@ import Testing
 struct ServerSnippetsServiceTests {
   @Test
   func largeRecordsUseBoundedEnvelopesAndCommittedCursor() async throws {
-    let body = String(repeating: "line\r\n\0", count: 400_000)
+    let body = String(repeating: "line\r\n\0", count: 20_000)
     let transport = ExchangeTransport(body: body)
     let service = ServerSnippetsService(client: ServerServiceClient(transport: transport))
     let created = try await service.create(
@@ -24,6 +24,7 @@ struct ServerSnippetsServiceTests {
     #expect(await transport.largestRequest <= 64 * 1_024)
     #expect(await transport.largestResponse <= 2 * 1_024 * 1_024)
     #expect(await transport.appendCount > 1)
+    #expect(await transport.pageCount > 1)
   }
 
   @Test
@@ -187,6 +188,7 @@ actor ExchangeTransport: ServerServiceTransport {
   private(set) var largestRequest = 0
   private(set) var largestResponse = 0
   private(set) var appendCount = 0
+  private(set) var pageCount = 0
   private(set) var submitCount = 0
   private(set) var statusCount = 0
   private(set) var releaseCount = 0
@@ -302,6 +304,7 @@ actor ExchangeTransport: ServerServiceTransport {
       releaseWaiters.removeAll()
       reply = receipt()
     case "\(namespace).exchange.page":
+      pageCount += 1
       if failPages || loseFirstPage {
         loseFirstPage = false
         throw ServerServiceError.disconnected

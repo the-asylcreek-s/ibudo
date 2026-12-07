@@ -566,7 +566,8 @@ struct PerServerConnectionTests {
   @Test func detachedListGivesUpOnASilentPeer() async throws {
     let peer = try ForwardedPeer()
     let session = LocalServerTerminalSession(
-      serverConnection: .forwarded(peer.endpoint), terminalID: "terminal", cwd: nil, environment: [:])
+      serverConnection: .forwarded(peer.endpoint), terminalID: "terminal", cwd: nil, environment: [:],
+      detachedListTimeout: 0.15)
     try await peer.answerInfo()
     let listFD = try await peer.accept()
     defer { close(listFD) }

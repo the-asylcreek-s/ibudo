@@ -167,6 +167,8 @@ final class GitRuntimeCoordinator {
     return true
   }
 
+  var repositoryRecheckInterval: Duration = .seconds(5)
+
   /// Nothing reports a folder becoming a repository (`git init` from any app, or in a parent),
   /// so poll while the visible Git panel shows "No repository".
   func scheduleRepositoryRecheck(
@@ -182,8 +184,9 @@ final class GitRuntimeCoordinator {
     }
     guard repositoryRecheck?.tabID != tabID else { return }
     repositoryRecheck?.task.cancel()
+    let recheckInterval = repositoryRecheckInterval
     repositoryRecheck = (tabID, Task { @MainActor [weak self] in
-      try? await Task.sleep(for: .seconds(5))
+      try? await Task.sleep(for: recheckInterval)
       guard let self, !Task.isCancelled else { return }
       repositoryRecheck = nil
       guard gitFocusedRepoRuntimeStore.model(for: tabID)?.requestRepositoryRecheck() == true

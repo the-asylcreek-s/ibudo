@@ -1,6 +1,6 @@
 import Foundation
 import IbudoCore
-import IbudoServices
+@testable import IbudoServices
 import Testing
 
 @Suite struct GitAuthorAvatarSwiftPMTests {
@@ -62,89 +62,95 @@ import Testing
   }
 
   @Test func authorEmailsAreSharedAcrossRepositoriesButNotProviderHosts() async throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let repository = GitRepositoryID(root: root.path)
-    let other = root.appendingPathComponent("other")
-    let enterprise = root.appendingPathComponent("enterprise")
-    for directory in [other, enterprise] {
-      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    try await GitHubEnvironmentScope.$environmentResolver.withValue(NoOpAvatarEnvironment()) {
+      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+      defer { try? FileManager.default.removeItem(at: root) }
+      let repository = GitRepositoryID(root: root.path)
+      let other = root.appendingPathComponent("other")
+      let enterprise = root.appendingPathComponent("enterprise")
+      for directory in [other, enterprise] {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+      }
+      let executor = AuthorFallbackExecutor()
+      let service = GitAuthorAvatarService(
+        executor: executor,
+        gitRunner: AvatarRepository(remotes: [
+          other.path: "https://github.com/o/other.git",
+          enterprise.path: "https://example.ghe.com/o/r.git",
+        ]))
+      let known = GitAuthorAvatarSource.commit(
+        String(repeating: "a", count: 40), email: "author@example.test")
+      let missing = GitAuthorAvatarSource.commit(
+        String(repeating: "b", count: 40), email: "author@example.test")
+      let unrelated = GitAuthorAvatarSource.commit(
+        String(repeating: "c", count: 40), email: "other@example.test")
+      let unknown = GitAuthorAvatarSource.commit(String(repeating: "d", count: 40))
+      let first = await service.images(
+        repository: repository, sources: [missing, known, unrelated, unknown])
+      #expect(first[known] == Data([1, 2, 3]))
+      #expect(first[missing] == first[known])
+      #expect(first[unrelated] == nil)
+      #expect(first[unknown] == nil)
+      let cached = await service.images(repository: repository, sources: [missing])
+      #expect(cached[missing] == first[known])
+      let anotherRepository = await service.images(
+        repository: GitRepositoryID(root: other.path), sources: [missing])
+      #expect(anotherRepository[missing] == first[known])
+      #expect(await executor.commitQueries == 1)
+      #expect(await executor.imageDownloads == 1)
+      let anotherHost = await service.images(
+        repository: GitRepositoryID(root: enterprise.path), sources: [missing])
+      #expect(anotherHost[missing] == nil)
+      #expect(await executor.commitQueries == 2)
+      let pr = GitAuthorAvatarSource.image(
+        host: "github.com", url: URL(string: "https://avatars.githubusercontent.com/u/1")!)
+      let prImages = await service.images(repository: repository, sources: [pr])
+      #expect(prImages[pr] == first[known])
+      #expect(await executor.imageDownloads == 1)
     }
-    let executor = AuthorFallbackExecutor()
-    let service = GitAuthorAvatarService(
-      executor: executor,
-      gitRunner: AvatarRepository(remotes: [
-        other.path: "https://github.com/o/other.git",
-        enterprise.path: "https://example.ghe.com/o/r.git",
-      ]))
-    let known = GitAuthorAvatarSource.commit(
-      String(repeating: "a", count: 40), email: "author@example.test")
-    let missing = GitAuthorAvatarSource.commit(
-      String(repeating: "b", count: 40), email: "author@example.test")
-    let unrelated = GitAuthorAvatarSource.commit(
-      String(repeating: "c", count: 40), email: "other@example.test")
-    let unknown = GitAuthorAvatarSource.commit(String(repeating: "d", count: 40))
-    let first = await service.images(
-      repository: repository, sources: [missing, known, unrelated, unknown])
-    #expect(first[known] == Data([1, 2, 3]))
-    #expect(first[missing] == first[known])
-    #expect(first[unrelated] == nil)
-    #expect(first[unknown] == nil)
-    let cached = await service.images(repository: repository, sources: [missing])
-    #expect(cached[missing] == first[known])
-    let anotherRepository = await service.images(
-      repository: GitRepositoryID(root: other.path), sources: [missing])
-    #expect(anotherRepository[missing] == first[known])
-    #expect(await executor.commitQueries == 1)
-    #expect(await executor.imageDownloads == 1)
-    let anotherHost = await service.images(
-      repository: GitRepositoryID(root: enterprise.path), sources: [missing])
-    #expect(anotherHost[missing] == nil)
-    #expect(await executor.commitQueries == 2)
-    let pr = GitAuthorAvatarSource.image(
-      host: "github.com", url: URL(string: "https://avatars.githubusercontent.com/u/1")!)
-    let prImages = await service.images(repository: repository, sources: [pr])
-    #expect(prImages[pr] == first[known])
-    #expect(await executor.imageDownloads == 1)
   }
 
   @Test func commitURLsAreScopedToHostedRepositoryAndIndependentOfEmail() async throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let other = root.appendingPathComponent("other")
-    try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
-    let executor = AuthorFallbackExecutor()
-    let service = GitAuthorAvatarService(
-      executor: executor,
-      gitRunner: AvatarRepository(remotes: [other.path: "https://github.com/o/other.git"]))
-    let oid = String(repeating: "a", count: 40)
-    let source = GitAuthorAvatarSource.commit(oid)
-    let repository = GitRepositoryID(root: root.path)
-    _ = await service.images(repository: repository, sources: [source])
-    let named = GitAuthorAvatarSource.commit(oid, email: "new@example.test")
-    let repeated = await service.images(repository: repository, sources: [named])
-    #expect(repeated[named] == Data([1, 2, 3]))
-    #expect(await executor.commitQueries == 1)
-    _ = await service.images(repository: GitRepositoryID(root: other.path), sources: [source])
-    #expect(await executor.commitQueries == 2)
-    #expect(await executor.imageDownloads == 1)
+    try await GitHubEnvironmentScope.$environmentResolver.withValue(NoOpAvatarEnvironment()) {
+      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+      defer { try? FileManager.default.removeItem(at: root) }
+      let other = root.appendingPathComponent("other")
+      try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+      let executor = AuthorFallbackExecutor()
+      let service = GitAuthorAvatarService(
+        executor: executor,
+        gitRunner: AvatarRepository(remotes: [other.path: "https://github.com/o/other.git"]))
+      let oid = String(repeating: "a", count: 40)
+      let source = GitAuthorAvatarSource.commit(oid)
+      let repository = GitRepositoryID(root: root.path)
+      _ = await service.images(repository: repository, sources: [source])
+      let named = GitAuthorAvatarSource.commit(oid, email: "new@example.test")
+      let repeated = await service.images(repository: repository, sources: [named])
+      #expect(repeated[named] == Data([1, 2, 3]))
+      #expect(await executor.commitQueries == 1)
+      _ = await service.images(repository: GitRepositoryID(root: other.path), sources: [source])
+      #expect(await executor.commitQueries == 2)
+      #expect(await executor.imageDownloads == 1)
+    }
   }
 
   @Test func fullHistoryDoesNotStarvePullRequestAvatars() async {
-    let executor = AvatarExecutor(body: Data([1]))
-    let service = GitAuthorAvatarService(executor: executor, gitRunner: NoAvatarRepository())
-    let commits = (0..<50).map { GitAuthorAvatarSource.commit(String(format: "%040x", $0)) }
-    let authors = (1...30).map {
-      GitAuthorAvatarSource.image(
-        host: "github.com",
-        url: URL(string: "https://avatars.githubusercontent.com/u/\($0)")!)
+    await GitHubEnvironmentScope.$environmentResolver.withValue(NoOpAvatarEnvironment()) {
+      let executor = AvatarExecutor(body: Data([1]))
+      let service = GitAuthorAvatarService(executor: executor, gitRunner: NoAvatarRepository())
+      let commits = (0..<50).map { GitAuthorAvatarSource.commit(String(format: "%040x", $0)) }
+      let authors = (1...30).map {
+        GitAuthorAvatarSource.image(
+          host: "github.com",
+          url: URL(string: "https://avatars.githubusercontent.com/u/\($0)")!)
+      }
+      let result = await service.images(
+        repository: GitRepositoryID(root: "/fixture"), sources: commits + authors)
+      #expect(authors.allSatisfy { result[$0] != nil })
+      #expect(await executor.requests.count == 30)
     }
-    let result = await service.images(
-      repository: GitRepositoryID(root: "/fixture"), sources: commits + authors)
-    #expect(authors.allSatisfy { result[$0] != nil })
-    #expect(await executor.requests.count == 30)
   }
 
   @Test func closingOneViewDoesNotCancelAnotherViewOrPoisonRetry() async {
@@ -185,6 +191,10 @@ import Testing
       GitHubPullRequestSummary.self, from: JSONSerialization.data(withJSONObject: old))
     #expect(decoded.author == nil)
   }
+}
+
+private struct NoOpAvatarEnvironment: RepositoryEnvironmentResolving {
+  func resolve(root: String) async throws -> [String: String] { [:] }
 }
 
 private actor AvatarExecutor: GitHubHTTPExecuting {

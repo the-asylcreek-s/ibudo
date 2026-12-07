@@ -120,7 +120,7 @@ struct RepositoryEnvironmentResolverSwiftPMTests {
       wait
       """.write(to: directory.appendingPathComponent(".zshrc"), atomically: true, encoding: .utf8)
     await #expect(throws: RepositoryEnvironmentError.timedOut) {
-      try await resolver(home: directory, session: ["ZDOTDIR": directory.path], timeout: .seconds(2))
+      try await resolver(home: directory, session: ["ZDOTDIR": directory.path], timeout: .milliseconds(300))
         .resolve(root: directory.path)
     }
     let pidText = try String(contentsOf: directory.appendingPathComponent("child-pid"), encoding: .utf8)
@@ -143,7 +143,9 @@ struct RepositoryEnvironmentResolverSwiftPMTests {
       echo $! > "$HOME/child-pid"
       \(hook)
       """.write(to: directory.appendingPathComponent(".bash_profile"), atomically: true, encoding: .utf8)
-    let service = resolver(home: directory, shell: "/bin/bash", timeout: .seconds(2))
+    let service = resolver(
+      home: directory, shell: "/bin/bash",
+      timeout: outcome == "timeout" ? .milliseconds(300) : .seconds(2))
     let task = Task { try await service.resolve(root: directory.path) }
     if outcome == "cancel" {
       for _ in 0..<100 {

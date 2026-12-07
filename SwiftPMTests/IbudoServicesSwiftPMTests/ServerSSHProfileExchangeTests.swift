@@ -20,8 +20,11 @@ struct ServerSSHProfileExchangeTests {
   @Test
   func persistentBusyBeginStopsWithoutSubmitting() async throws {
     let transport = ProfileExchangeStub(result: "", busyBegins: 10_000)
+    var exchange = makeExchange(transport)
+    exchange.busyRetryTimeout = .milliseconds(40)
+    exchange.busyRetryDelay = .milliseconds(2)
     do {
-      _ = try await makeExchange(transport).submit(
+      _ = try await exchange.submit(
         method: "ssh.profiles.create", payload: ExchangeValue(value: "request"))
       Issue.record("Expected busy error")
     } catch let ServerServiceError.remote(code, _) {

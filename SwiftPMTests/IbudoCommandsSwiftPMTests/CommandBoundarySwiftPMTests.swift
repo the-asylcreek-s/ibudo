@@ -58,6 +58,9 @@ struct CommandBoundarySwiftPMTests {
       }
 
       let source = try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
+      guard source.contains("GhosttyKit") || source.contains("GhosttyTerminal") else {
+        return false
+      }
       let modules = importedModules(in: source)
       return modules.contains("GhosttyKit") || modules.contains("GhosttyTerminal")
     }
@@ -225,7 +228,7 @@ struct CommandBoundarySwiftPMTests {
 
   private func skipsGhosttyImportScan(_ path: String) -> Bool {
     switch path.split(separator: "/", maxSplits: 1).first {
-    case "vendor", ".build", ".swiftpm":
+    case "vendor", ".build", ".swiftpm", ".git":
       true
     default:
       false
