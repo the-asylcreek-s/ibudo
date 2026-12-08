@@ -4,11 +4,14 @@
   import SwiftUI
 
   /// Debug-only menu that swaps the active theme, to check live recolouring before theme sources exist.
+  /// ⌃⌥⌘1–3 reach the items without the menu, which GUI test agents cannot open.
   struct DebugThemeCommands: Commands {
     var body: some Commands {
       CommandMenu("Debug Theme") {
-        ForEach(Self.themes) { theme in
+        ForEach(Array(Self.themes.enumerated()), id: \.element.id) { index, theme in
           Button(theme.name) { ThemeState.shared.apply(theme) }
+            .keyboardShortcut(
+              KeyEquivalent(Character(String(index + 1))), modifiers: [.command, .option, .control])
         }
       }
     }
