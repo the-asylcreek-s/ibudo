@@ -1237,6 +1237,8 @@ func Main() {
 	if *socket == "" || *dir == "" {
 		log.Fatal("--socket and --state-dir required")
 	}
+	// Read the signature now, while the files are the ones the launcher verified.
+	selfSignature()
 	abs, err := filepath.Abs(*dir)
 	if err != nil {
 		log.Fatal(err)

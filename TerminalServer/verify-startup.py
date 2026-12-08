@@ -17,7 +17,9 @@ root = Path.home() / 'Library/Caches/ibudo-terminal-server-verification'
 root.mkdir(parents=True, exist_ok=True)
 checks = {}
 with tempfile.TemporaryDirectory(prefix='start-', dir=root) as temp:
-    state = Path(temp)
+    # The helper installs beside the state directory, so keep that beside it inside temp.
+    state = Path(temp) / 'state'
+    state.mkdir()
     endpoint = str(state / 's')
     command = [helper, '--ensure', '--socket', endpoint, '--state-dir', str(state)]
     def ensure():

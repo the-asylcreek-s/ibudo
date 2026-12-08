@@ -200,6 +200,37 @@ The helper starts and updates the server:
   disconnects clients before ending shells, so panes do not receive ordinary
   `exited` events that would close them.
 
+A helper with a build ID that is signed with a Team ID does not run the server from
+the app. Replacing the app would replace the running server's files. Other helpers
+(ad hoc, unsigned, development) run the embedded bundle as described above.
+
+- Install location: `<state dir>-versions/<hash>/<name>.app`. `<hash>` is the code
+  directory hash of the helper's own signature. For the usual state directory this is
+  `~/Library/Application Support/<namespace>/server-versions`. The folder is mode 0700.
+  A Team ID without a readable hash is an error.
+- Install: under the startup lock, the helper copies its own bundle with `ditto` to a
+  `.staging-` folder, verifies the copy, and renames it into place. Verification checks
+  the strict signature of the whole bundle for all architectures and nested code, and
+  that its hash is `<hash>`. It refuses symbolic links in the path. A helper that already
+  runs from the install path verifies and uses it.
+- Reuse: an install that verifies is used as it is. Nothing is copied.
+- A copy that fails verification is renamed to `.rejected-<random>`, is never run, and is
+  replaced by a fresh install.
+- Cold start launches the installed bundle. `--ensure` does no install work when a
+  healthy, current server answers.
+- `--restart` installs, verifies, and runs `--self-check` with the installed executable.
+  Only then does it stop the old owner. A failure at any step leaves the owner running.
+- Outdated rule: a server whose socket peer PID is its `serverPID`, and whose executable
+  is not the installed executable, is outdated. `--ensure` prints `outdated` and
+  `--restart` replaces it. If the executable cannot be read, the rule does not apply.
+  The server-from-another-app-bundle rule still applies to the other helpers.
+- Cleanup: once a server launched from the install has answered, the helper removes
+  every other entry in the versions folder whose name is all hex digits or starts with
+  `.staging-` or `.rejected-`. Other entries stay. Failures are logged and never fail
+  startup.
+- The installed server finds `remote-helpers`, `shell-integration`, and
+  `tool-integrations` in its own `Contents/Resources`.
+
 Events `snapshot`, `output`, `status`, and `exited` include `terminalID`, `backend`,
 `pid`, `serverPID`, `sequence`, `cols`, `rows`, `busy`, and `exited`. An `exited`
 event includes `exitCode` (negative signal number for signal exit, e.g. -9 for SIGKILL). An exited ID remains a

@@ -106,8 +106,12 @@ remote-helper-verify-app-bundles: build build-debug-app
       test -n "$full_product_name"
       printf '%s/%s\n' "$target_build_dir" "$full_product_name"
     }
-    ./scripts/verify-ibudo-remote-bundle.sh --compare-shipping "$(product_path "{{scheme}}")/Contents/Resources/remote-helpers"
-    ./scripts/verify-ibudo-remote-bundle.sh --compare-shipping "$(product_path "{{debug_scheme}}")/Contents/Resources/remote-helpers"
+    app="$(product_path "{{scheme}}")"
+    debug_app="$(product_path "{{debug_scheme}}")"
+    ./scripts/verify-ibudo-remote-bundle.sh --compare-shipping "$app/Contents/Resources/remote-helpers"
+    ./scripts/verify-ibudo-remote-bundle.sh --compare-shipping "$debug_app/Contents/Resources/remote-helpers"
+    ./scripts/verify-ibudo-remote-bundle.sh --compare-shipping "$app/Contents/Helpers/$(basename "$app" .app)Server.app/Contents/Resources/remote-helpers"
+    ./scripts/verify-ibudo-remote-bundle.sh --compare-shipping "$debug_app/Contents/Helpers/$(basename "$debug_app" .app)Server.app/Contents/Resources/remote-helpers"
 
 keymap-schema-generate:
     swift run ibudo-keymap-schema --write Ibudo/schemas/keymap.schema.json
