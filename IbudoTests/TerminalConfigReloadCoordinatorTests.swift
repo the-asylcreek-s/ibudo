@@ -177,7 +177,7 @@ final class TerminalConfigReloadCoordinatorTests: XCTestCase {
     let paths = try ConfigurationPathResolver.testing(configRootURL: root).paths()
     try """
     [terminal.profile.global]
-    font_size = 14
+    shell_integration = true
     """.write(to: paths.configURL, atomically: true, encoding: .utf8)
     let configuration = try ConfigurationBootstrapper(pathResolver: .testing(configRootURL: root))
       .bootstrap()
@@ -189,13 +189,13 @@ final class TerminalConfigReloadCoordinatorTests: XCTestCase {
 
     try """
     [terminal.profile.global]
-    font_size = 21
+    shell_integration = false
     """.write(to: paths.configURL, atomically: true, encoding: .utf8)
     let result = actions.reloadConfig(ActionContextSnapshot())
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "terminal.reload_config")))
-    XCTAssertTrue(harness.adapter.lastAcceptedContents?.contains("font-size = 21") == true)
-    XCTAssertFalse(harness.adapter.lastAcceptedContents?.contains("font-size = 14") == true)
+    XCTAssertTrue(harness.adapter.lastAcceptedContents?.contains("shell-integration = none") == true)
+    XCTAssertFalse(harness.adapter.lastAcceptedContents?.contains("shell-integration = detect") == true)
   }
 
   func testReloadActionKeepsPreviousValidConfigurationAfterInvalidEdit() throws {
@@ -204,7 +204,7 @@ final class TerminalConfigReloadCoordinatorTests: XCTestCase {
     let paths = try ConfigurationPathResolver.testing(configRootURL: root).paths()
     try """
     [terminal.profile.global]
-    font_size = 14
+    shell_integration = true
     """.write(to: paths.configURL, atomically: true, encoding: .utf8)
     let configuration = try ConfigurationBootstrapper(pathResolver: .testing(configRootURL: root))
       .bootstrap()
@@ -216,23 +216,23 @@ final class TerminalConfigReloadCoordinatorTests: XCTestCase {
 
     try """
     [terminal.profile.global]
-    font_size =
+    shell_integration =
     """.write(to: paths.configURL, atomically: true, encoding: .utf8)
     guard case .failed(let failure) = actions.reloadConfig(ActionContextSnapshot()) else {
       return XCTFail("Expected invalid configuration to fail reload")
     }
     XCTAssertEqual(failure.diagnostic.diagnosticCode, "terminal_config_reload_failed")
 
-    XCTAssertTrue(harness.adapter.lastAcceptedContents?.contains("font-size = 14") == true)
+    XCTAssertTrue(harness.adapter.lastAcceptedContents?.contains("shell-integration = detect") == true)
 
     try """
     [terminal.profile.global]
-    font_size = 21
+    shell_integration = false
     """.write(to: paths.configURL, atomically: true, encoding: .utf8)
     _ = actions.reloadConfig(ActionContextSnapshot())
 
-    XCTAssertTrue(harness.adapter.lastAcceptedContents?.contains("font-size = 21") == true)
-    XCTAssertFalse(harness.adapter.lastAcceptedContents?.contains("font-size = 14") == true)
+    XCTAssertTrue(harness.adapter.lastAcceptedContents?.contains("shell-integration = none") == true)
+    XCTAssertFalse(harness.adapter.lastAcceptedContents?.contains("shell-integration = detect") == true)
   }
 
   func testReloadDoesNotReplaceLiveConfigWhenImportedGhosttyConfigBecomesUnreadable() throws {

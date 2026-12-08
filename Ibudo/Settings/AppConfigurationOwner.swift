@@ -21,12 +21,20 @@ final class AppConfigurationOwner {
   private let bootstrapper: ConfigurationBootstrapper
   private let editor: ConfigurationSourceEditor
   private let activityEventStore: (any ActivityEventSink)?
+  private let ghosttyFonts: @MainActor (ConfigurationBootstrapResult) -> GhosttyFontDefaults?
+  private var ghosttyFontDefaults: GhosttyFontDefaults?
+  private var ghosttyFontsRead = false
 
+  /// `ghosttyFonts` reads the font Ghostty would use from the user's own config only.
   init(
     configuration: ConfigurationBootstrapResult,
     activityEventStore: (any ActivityEventSink)? = nil,
-    editor: ConfigurationSourceEditor = ConfigurationSourceEditor()
+    editor: ConfigurationSourceEditor = ConfigurationSourceEditor(),
+    ghosttyFonts: @escaping @MainActor (ConfigurationBootstrapResult) -> GhosttyFontDefaults? = {
+      _ in nil
+    }
   ) {
+    self.ghosttyFonts = ghosttyFonts
     current = configuration
     startup = configuration
     self.editor = editor
@@ -35,6 +43,7 @@ final class AppConfigurationOwner {
       pathResolver: .testing(
         configRootURL: configuration.paths.configURL.deletingLastPathComponent()))
     applyAppearance()
+    applyFonts(rereadGhostty: false)
   }
 
   func source() throws -> ConfigurationSourceSnapshot {
@@ -170,6 +179,8 @@ final class AppConfigurationOwner {
       revision += 1
       operationError = nil
       applyAppearance()
+      applyFonts(
+        rereadGhostty: forceTerminalReload || previous.config.ghostty != current.config.ghostty)
       let terminalChanged = ConfigurationSetting.allCases.filter {
         $0.applyTiming == .terminalReload
       }
@@ -223,6 +234,22 @@ final class AppConfigurationOwner {
     AppAppearanceState.shared.apply(
       opacity: current.config.appearance.backgroundOpacity,
       glass: current.config.appearance.backgroundGlass.rawValue)
+  }
+
+  /// Ghostty is re-read only at launch, on a forced reload, or when `ghostty.*` changed.
+  private func applyFonts(rereadGhostty: Bool) {
+    if rereadGhostty || !ghosttyFontsRead {
+      ghosttyFontDefaults = ghosttyFonts(current)
+      ghosttyFontsRead = true
+    }
+    let appearance = current.config.appearance
+    FontState.shared.apply(
+      FontResolver.resolve(
+        FontPreferences(
+          uiFamily: appearance.uiFont, uiSize: appearance.uiFontSize,
+          monoFamily: appearance.monoFont, monoSize: appearance.monoFontSize,
+          monoWeight: appearance.monoFontWeight),
+        ghostty: ghosttyFontDefaults))
   }
 
   private func fail(_ message: String, code: String) {

@@ -47,8 +47,8 @@ final class AppBundleExportTests: XCTestCase {
         }
       )
       XCTAssertTrue(
-        families.contains(IbudoTheme.uiFontName),
-        "Expected \(IbudoTheme.uiFontName) in \(fontFilename), found \(families)"
+        families.contains("Maple Mono"),
+        "Expected Maple Mono in \(fontFilename), found \(families)"
       )
     }
   }

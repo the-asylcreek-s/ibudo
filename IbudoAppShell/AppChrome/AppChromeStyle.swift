@@ -60,15 +60,15 @@ enum AppChromeStyle {
   @MainActor static var tertiaryText: Color { IbudoTheme.tertiaryText }
   @MainActor static var chipFill: Color { IbudoTheme.foreground.opacity(0.10) }
 
-  static func labelFont(size: CGFloat = 12, weight: Font.Weight = .medium) -> Font {
+  @MainActor static func labelFont(size: CGFloat = 12, weight: Font.Weight = .medium) -> Font {
     IbudoTheme.swiftUIFont(size: size, weight: weight)
   }
 
-  static func bodyFont(size: CGFloat = 13, weight: Font.Weight = .regular) -> Font {
+  @MainActor static func bodyFont(size: CGFloat = 13, weight: Font.Weight = .regular) -> Font {
     IbudoTheme.swiftUIFont(size: size, weight: weight)
   }
 
-  static func titleFont(size: CGFloat = 14, weight: Font.Weight = .semibold) -> Font {
+  @MainActor static func titleFont(size: CGFloat = 14, weight: Font.Weight = .semibold) -> Font {
     IbudoTheme.swiftUIFont(size: size, weight: weight)
   }
 
@@ -89,14 +89,14 @@ enum AppChromeStyle {
   }
 
   /// Status-bar names fit their text up to a cap; longer names end in "…".
-  static func statusBarTitleWidth(_ title: String) -> CGFloat {
+  @MainActor static func statusBarTitleWidth(_ title: String) -> CGFloat {
     let font = IbudoTheme.uiFont(size: workspaceTabTitleFontSize, weight: .medium)
     return ceil(min((title as NSString).size(withAttributes: [.font: font]).width,
       workspaceTabTitleMaxWidth))
   }
 
   /// A status-bar window item, `<index> <title>`.
-  static func workspaceTabButtonWidth(index: Int, title: String) -> CGFloat {
+  @MainActor static func workspaceTabButtonWidth(index: Int, title: String) -> CGFloat {
     let font = IbudoTheme.uiFont(size: workspaceTabTitleFontSize, weight: .medium)
     let textWidth = ("\(index)" as NSString).size(withAttributes: [.font: font]).width
       + statusBarTitleWidth(title)
@@ -107,7 +107,7 @@ enum AppChromeStyle {
   static let workspaceTabItemSpacing: CGFloat = 5
   static let workspaceTabItemPadding: CGFloat = 10
 
-  static func workspaceTabStripWidth(_ model: WorkspaceTabStripModel) -> CGFloat {
+  @MainActor static func workspaceTabStripWidth(_ model: WorkspaceTabStripModel) -> CGFloat {
     model.tabs.reduce(0) { $0 + workspaceTabButtonWidth(index: $1.index, title: $1.title) }
   }
 

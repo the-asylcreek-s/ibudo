@@ -14,12 +14,17 @@ public struct TerminalConfigSandwichRenderer: Sendable {
       preRecursiveSections.append(("imported_ghostty", [#"config-file = "\#(escape(path))""#]))
     }
 
-    let ibudoLines = request.explicitIbudoOverrides.map(render)
+    let ibudoLines = request.explicitIbudoOverrides.flatMap(renderLines)
     if !ibudoLines.isEmpty {
       postRecursiveSections.append(("ibudo_toml", ibudoLines))
     }
 
-    let paneLines = request.paneOverrides.map(render)
+    let appearanceLines = request.appearanceOverrides.flatMap(renderLines)
+    if !appearanceLines.isEmpty {
+      postRecursiveSections.append(("ibudo_appearance", appearanceLines))
+    }
+
+    let paneLines = request.paneOverrides.flatMap(renderLines)
     if !paneLines.isEmpty {
       postRecursiveSections.append(("pane_overrides", paneLines))
     }
@@ -82,12 +87,20 @@ public struct TerminalConfigSandwichRenderer: Sendable {
     )
   }
 
+  private func renderLines(_ override: TerminalConfigOverride) -> [String] {
+    // Ghostty appends repeated font-family lines; an empty value resets the inherited list.
+    if case .fontFamily = override { return [#"font-family = """#, render(override)] }
+    return [render(override)]
+  }
+
   private func render(_ override: TerminalConfigOverride) -> String {
     switch override {
     case .fontFamily(let value):
       #"font-family = "\#(escape(value))""#
     case .fontSize(let value):
       "font-size = \(format(value))"
+    case .fontWeight(let value):
+      "font-variation = wght=\(value)"
     case .shellIntegration(let enabled):
       "shell-integration = \(enabled ? "detect" : "none")"
     case .custom(let key, let value):

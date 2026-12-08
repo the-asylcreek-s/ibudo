@@ -59,7 +59,7 @@ struct SettingsFieldView: View {
         if setting.allowsRemoval && setting.controlKind != .folder {
           Text(
             configuration.current.configSourcePresence.contains(setting.rawValue)
-              ? "Explicit override" : "Ghostty/default; shown value is the Ibudo fallback"
+              ? "Explicit override" : unsetCaption
           )
           .font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(IbudoTheme.secondaryText)
         }
@@ -86,6 +86,14 @@ struct SettingsFieldView: View {
     .onExitCommand {
       reset()
       configuration.cancelPreview()
+    }
+  }
+
+  private var unsetCaption: String {
+    switch setting {
+    case .uiFont, .uiFontSize, .monoFont, .monoFontSize, .monoFontWeight:
+      "Not set; follows Ghostty or the system font"
+    default: "Ghostty/default; shown value is the Ibudo fallback"
     }
   }
 

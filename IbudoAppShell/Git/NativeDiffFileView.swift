@@ -93,7 +93,7 @@ struct NativeDiffFileView: View {
     case .boundedRawPatch(let content, let available, let total, let truncated):
       VStack(alignment: .leading, spacing: 8) {
         if truncated { Text("Showing \(available) of \(total) bytes").foregroundStyle(IbudoTheme.secondaryText) }
-        Text(content).font(Font(IbudoTheme.codeFont(size: 11))).textSelection(.enabled)
+        Text(content).font(Font(IbudoTheme.codeFont(offset: -2))).textSelection(.enabled)
       }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
     }
   }

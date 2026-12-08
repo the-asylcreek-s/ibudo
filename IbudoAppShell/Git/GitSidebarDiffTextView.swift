@@ -174,7 +174,7 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder, The
     paragraph.paragraphSpacing = 4
     paragraph.lineBreakMode = .byWordWrapping
     let codeAttributes: [NSAttributedString.Key: Any] = [
-      .font: IbudoTheme.codeFont(size: 11),
+      .font: IbudoTheme.codeFont(offset: -2),
       .foregroundColor: color, .paragraphStyle: paragraph
     ]
     func append(_ value: String, number: Int?, kind: DiffLineKind?, line: DiffLine? = nil, startsHunk: Bool) {
@@ -679,7 +679,7 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder, The
     drawCommentGutter(in: rect)
     // NSTextView can tile text without calling draw(_:); draw the gutter in the same pass.
     let attributes: [NSAttributedString.Key: Any] = [
-      .font: IbudoTheme.codeFont(size: 11),
+      .font: IbudoTheme.codeFont(offset: -2),
       .foregroundColor: NSColor(AppChromeStyle.tertiaryText)
     ]
     enumerateRows(in: rect) { row, fragment, firstFragment in

@@ -528,7 +528,7 @@ public final class FilePreviewLineNumberGutterView: NSView {
 
   private func drawLineNumbers(in visibleRect: NSRect, textInset: NSSize) {
     let attributes: [NSAttributedString.Key: Any] = [
-      .font: IbudoTheme.codeFont(size: 12),
+      .font: IbudoTheme.codeFont(offset: -1),
       .foregroundColor: IbudoTheme.nsForeground.withAlphaComponent(0.62),
     ]
     for row in lineNumberRows(in: visibleRect, textInset: textInset) {
@@ -681,7 +681,7 @@ public final class FilePreviewLineNumberGutterView: NSView {
 
   private func width(for lineCount: Int) -> CGFloat {
     let label = String(max(1, lineCount)) as NSString
-    let attributes: [NSAttributedString.Key: Any] = [.font: IbudoTheme.codeFont(size: 12)]
+    let attributes: [NSAttributedString.Key: Any] = [.font: IbudoTheme.codeFont(offset: -1)]
     return 30 + max(24, ceil(label.size(withAttributes: attributes).width + 8))
   }
 

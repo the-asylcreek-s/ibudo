@@ -1,5 +1,6 @@
 import AppKit
 import Bonsplit
+import IbudoCore
 
 extension BonsplitWorkspaceTabSurface {
   @MainActor
@@ -27,7 +28,7 @@ extension BonsplitWorkspaceTabSurface {
     var appearance = BonsplitConfiguration.Appearance(
       tabBarHeight: 33,
       tabTitleFontSize: 11,
-      tabTitleFontName: IbudoTheme.uiFontName,
+      tabTitleFontName: uiFontName,
       animationDuration: 0.15,
       enableAnimations: false,
       chromeColors: chromeColors(),
@@ -37,6 +38,12 @@ extension BonsplitWorkspaceTabSurface {
     // The top-left pane's tab bar shares the titlebar row with the window controls.
     appearance.tabBarLeadingInset = AppChromeStyle.windowControlsReservedWidth
     return appearance
+  }
+
+  /// Bonsplit still falls back to a monospaced face for the system font; slice D fixes that.
+  @MainActor
+  private static var uiFontName: String? {
+    if case .named(let name) = FontState.shared.fonts.ui { name } else { nil }
   }
 
   @MainActor

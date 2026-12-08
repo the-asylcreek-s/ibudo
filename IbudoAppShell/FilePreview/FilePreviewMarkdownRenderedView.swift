@@ -375,10 +375,10 @@ private struct FilePreviewMarkdownDetailsView: View {
   }
 }
 
-private var markdownBodyFont: Font {
+@MainActor private var markdownBodyFont: Font {
   IbudoTheme.swiftUIFont(size: 13)
 }
 
-private var markdownCodeFont: Font {
-  IbudoTheme.swiftUIFont(size: 12)
+@MainActor private var markdownCodeFont: Font {
+  IbudoTheme.swiftUICodeFont(offset: -1)
 }

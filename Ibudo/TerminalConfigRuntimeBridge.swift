@@ -81,12 +81,6 @@ struct TerminalConfigRuntimeBridge {
     let presence = configuration.configSourcePresence
     var overrides: [TerminalConfigOverride] = []
     var diagnostics: [TerminalConfigDiagnostic] = []
-    if presence.contains("appearance.mono_font"), let family = config.appearance.monoFont {
-      overrides.append(.fontFamily(family))
-    }
-    if presence.contains("appearance.mono_font_size"), let size = config.appearance.monoFontSize {
-      overrides.append(.fontSize(size))
-    }
     if presence.contains("terminal.profile.global.shell_integration") {
       overrides.append(.shellIntegration(config.terminal.global.shellIntegration))
     }
@@ -110,13 +104,14 @@ struct TerminalConfigRuntimeBridge {
         importedGhosttyConfigPath: importedPath,
         shouldReadImportedGhosttyConfig: importedPath != nil,
         explicitIbudoOverrides: overrides,
+        appearanceOverrides: appearanceOverrides(),
         paneOverrides: [],
         runtimeEnvironment: environment,
         diagnostics: diagnostics
       ))
   }
 
-  private func importedGhosttyConfigPath(
+  func importedGhosttyConfigPath(
     for config: IbudoConfig,
     diagnostics: inout [TerminalConfigDiagnostic]
   ) -> String? {

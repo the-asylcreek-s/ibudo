@@ -205,7 +205,7 @@ struct GitSidebarCapturedDiffList: View {
     } else if file.hasBinaryContent {
       message(GitSidebarDiffFallback.binaryMessage)
     } else if case .boundedRawPatch(let content, _, _, _) = file.fallback {
-      Text(content).font(Font(IbudoTheme.codeFont(size: 11))).textSelection(.enabled)
+      Text(content).font(Font(IbudoTheme.codeFont(offset: -2))).textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading).padding(12)
     } else if let fallback = file.fallback {
       message(GitSidebarDiffFallback.message(fallback))

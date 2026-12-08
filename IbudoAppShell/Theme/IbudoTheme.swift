@@ -2,7 +2,7 @@ import AppKit
 import IbudoCore
 import SwiftUI
 
-/// Colour tokens read the active theme from `ThemeState`; fonts are still fixed.
+/// Colour tokens read the active theme from `ThemeState`; font tokens live in `IbudoTheme+Fonts`.
 public enum IbudoTheme {
   @MainActor private static var chrome: ThemeDefinition.Chrome { ThemeState.shared.theme.chrome }
 
@@ -10,8 +10,6 @@ public enum IbudoTheme {
   @MainActor static var foregroundHex: String { chrome.foreground.hex }
   @MainActor static var accentHex: String { chrome.accent.hex }
   @MainActor static var selectedTextHex: String { chrome.selectedText.hex }
-  public static let uiFontName = "Maple Mono"
-  public static let codeFontName = "Maple Mono"
   static let translucentSidebarEnabled = true
   static let contrastReference = 60
   @MainActor static var backgroundOpacity: Double { AppAppearanceState.shared.opacity }
@@ -45,37 +43,11 @@ public enum IbudoTheme {
     background.opacity(backgroundOpacity)
   }
 
-  public static func uiFont(size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
-    font(named: uiFontName, size: size, weight: weight)
-  }
-
-  public static func codeFont(size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
-    font(named: codeFontName, size: size, weight: weight)
-  }
-
-  public static func swiftUIFont(size: CGFloat, weight: Font.Weight = .regular) -> Font {
-    if NSFont(name: uiFontName, size: size) != nil {
-      return .custom(uiFontName, size: size).weight(weight)
-    }
-    return .system(size: size, weight: weight, design: .monospaced)
-  }
-
   @MainActor static func paletteHex(at index: Int) -> String {
     let color =
       ThemeState.shared.theme.terminal.palette[index]
       ?? ThemeDefinition.gruvboxDark.terminal.palette[index]
     return color?.hex ?? ThemeDefinition.gruvboxDark.chrome.foreground.hex
-  }
-
-  private static func font(named family: String, size: CGFloat, weight: NSFont.Weight) -> NSFont {
-    let descriptor = NSFontDescriptor(fontAttributes: [
-      .family: family, .traits: [NSFontDescriptor.TraitKey.weight: weight],
-    ])
-    if let font = NSFont(descriptor: descriptor, size: size) {
-      return font
-    }
-
-    return NSFont.monospacedSystemFont(ofSize: size, weight: weight)
   }
 }
 
