@@ -39,16 +39,16 @@ type Service struct {
 	runners    sync.Map
 }
 
-func NewService(s *storage.Store, g *git.Service, t *trace.Trace, invalidate func()) *Service {
-	return &Service{storage: s, git: g, trace: t, invalidate: invalidate}
+func NewService(store *storage.Store, g *git.Service, t *trace.Trace, invalidate func()) *Service {
+	return &Service{storage: store, git: g, trace: t, invalidate: invalidate}
 }
 
 // Mutator is nil when Git or storage is missing.
-func (h *Service) Mutator() Mutator {
-	if h.git == nil || h.storage == nil {
+func (s *Service) Mutator() Mutator {
+	if s.git == nil || s.storage == nil {
 		return nil
 	}
-	service, _ := h.git.Executor.(Mutator)
+	service, _ := s.git.Executor.(Mutator)
 	return service
 }
 
@@ -212,14 +212,14 @@ type Status struct {
 	Result           *githubMutationResult      `json:"result,omitempty"`
 }
 
-func (h *Service) githubStatus(record githubMutationRecord) Status {
+func (s *Service) githubStatus(record githubMutationRecord) Status {
 	phases := [...]string{"admitted", "publish_dispatch", "publish_confirmed", "dispatch",
 		"confirmed", "metadata_dispatch", "cleanup_pending", "finished"}
 	phase := "unknown"
 	if record.Phase >= 0 && int(record.Phase) < len(phases) {
 		phase = phases[record.Phase]
 	}
-	_, running := h.runners.Load(record.OperationID)
+	_, running := s.runners.Load(record.OperationID)
 	return Status{record.OperationID, record.Kind, phase, record.Revision,
 		running && record.Result == nil, record.Published, record.CleanupCompleted, record.Result}
 }
@@ -239,12 +239,12 @@ func githubMutationError(err error) string {
 	}
 }
 
-func (h *Service) Execute(ctx context.Context, method string, payload json.RawMessage) (any, string) {
-	service := h.Mutator()
+func (s *Service) Execute(ctx context.Context, method string, payload json.RawMessage) (any, string) {
+	service := s.Mutator()
 	if service == nil {
 		return nil, "unavailable"
 	}
-	if err := h.storage.StartupFailure(); err != nil {
+	if err := s.storage.StartupFailure(); err != nil {
 		return nil, githubMutationError(err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -272,22 +272,22 @@ func (h *Service) Execute(ctx context.Context, method string, payload json.RawMe
 	}
 	switch method {
 	case "github.mutation.begin":
-		return h.beginGitHubMutation(ctx, service, scope, input)
+		return s.beginGitHubMutation(ctx, service, scope, input)
 	case "github.mutation.progress", "github.mutation.complete":
 		if !service.ValidateCheckoutBinding(ctx, scope.Repository, scope.Root) {
 			return nil, "invalid_repository"
 		}
 		// The runner commits its receipt before it exits. Sampling it before the
 		// row read means a stopped runner can't hide a receipt it just wrote.
-		_, running := h.runners.Load(scope.OperationID)
-		record, err := Receipt(ctx, h.storage, scope.OperationID)
+		_, running := s.runners.Load(scope.OperationID)
+		record, err := Receipt(ctx, s.storage, scope.OperationID)
 		if err != nil {
 			return nil, githubMutationError(err)
 		}
 		if record.CheckoutRoot != scope.Root {
 			return nil, "unknown_operation"
 		}
-		status := h.githubStatus(record)
+		status := s.githubStatus(record)
 		status.Running = running && record.Result == nil
 		return status, ""
 	case "github.mutation.listUnfinished", "github.mutation.recover":
@@ -296,23 +296,23 @@ func (h *Service) Execute(ctx context.Context, method string, payload json.RawMe
 			return nil, code
 		}
 		if method == "github.mutation.recover" {
-			record, err := Receipt(ctx, h.storage, scope.OperationID)
+			record, err := Receipt(ctx, s.storage, scope.OperationID)
 			if err != nil {
 				return nil, githubMutationError(err)
 			}
 			if record.Host != checkout.Base.Host || record.Repository != checkout.Base.NameWithOwner {
 				return nil, "unknown_operation"
 			}
-			h.scheduleGitHubRecovery(record, checkout, scope.Root)
-			return h.githubStatus(record), ""
+			s.scheduleGitHubRecovery(record, checkout, scope.Root)
+			return s.githubStatus(record), ""
 		}
-		records, err := Unfinished(ctx, h.storage, checkout.Base.Host, checkout.Base.NameWithOwner)
+		records, err := Unfinished(ctx, s.storage, checkout.Base.Host, checkout.Base.NameWithOwner)
 		if err != nil {
 			return nil, githubMutationError(err)
 		}
 		statuses := make([]Status, 0, len(records))
 		for _, record := range records {
-			statuses = append(statuses, h.githubStatus(record))
+			statuses = append(statuses, s.githubStatus(record))
 		}
 		return struct {
 			Operations []Status `json:"operations"`
@@ -321,16 +321,16 @@ func (h *Service) Execute(ctx context.Context, method string, payload json.RawMe
 	return nil, "unsupported_method"
 }
 
-func (h *Service) beginGitHubMutation(ctx context.Context, service Mutator, scope Scope, input Input) (_ any, replyCode string) {
+func (s *Service) beginGitHubMutation(ctx context.Context, service Mutator, scope Scope, input Input) (_ any, replyCode string) {
 	var stepsMS map[string]int64
-	if h.trace != nil && input.Kind == "merge" && hostapi.ValidUUID(scope.OperationID) {
+	if s.trace != nil && input.Kind == "merge" && hostapi.ValidUUID(scope.OperationID) {
 		stepsMS = make(map[string]int64, 6)
 		defer func() {
 			status := "succeeded"
 			if replyCode != "" {
 				status = "failed"
 			}
-			h.trace.Append(trace.Record{Name: "github.merge.begin_timing", Operation: scope.OperationID,
+			s.trace.Append(trace.Record{Name: "github.merge.begin_timing", Operation: scope.OperationID,
 				Method: "github.mutation.begin", Status: status, Code: replyCode,
 				Metadata: map[string]any{"stepsMS": stepsMS}})
 		}()
@@ -351,9 +351,9 @@ func (h *Service) beginGitHubMutation(ctx context.Context, service Mutator, scop
 	}
 	fingerprint := request.fingerprint()
 	receipt := func() (any, string, bool) {
-		_, running := h.runners.Load(scope.OperationID) // Before the row read; see complete.
+		_, running := s.runners.Load(scope.OperationID) // Before the row read; see complete.
 		done := startStep("receipt_read")
-		record, err := Receipt(ctx, h.storage, scope.OperationID)
+		record, err := Receipt(ctx, s.storage, scope.OperationID)
 		done()
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
@@ -363,7 +363,7 @@ func (h *Service) beginGitHubMutation(ctx context.Context, service Mutator, scop
 		case !bytes.Equal(record.fingerprint, fingerprint[:]):
 			return nil, "operation_exists", true
 		default:
-			status := h.githubStatus(record)
+			status := s.githubStatus(record)
 			status.Running = running && record.Result == nil
 			return status, "", true
 		}
@@ -379,7 +379,7 @@ func (h *Service) beginGitHubMutation(ctx context.Context, service Mutator, scop
 		return result, code
 	}
 	done = startStep("acquire_workflow_lease")
-	release, ok := h.git.AcquireWorkflowLease(scope.Root)
+	release, ok := s.git.AcquireWorkflowLease(scope.Root)
 	done()
 	if !ok {
 		if result, code, found := receipt(); found {
@@ -411,33 +411,33 @@ func (h *Service) beginGitHubMutation(ctx context.Context, service Mutator, scop
 	request.Intent = intent
 	// Claim the runner before committing the visible row so recovery cannot
 	// take over an admitted operation before its owner starts it.
-	if _, loaded := h.runners.LoadOrStore(scope.OperationID, struct{}{}); loaded {
+	if _, loaded := s.runners.LoadOrStore(scope.OperationID, struct{}{}); loaded {
 		if result, code, found := receipt(); found {
 			return result, code
 		}
 		return nil, "busy"
 	}
 	done = startStep("journal_begin")
-	record, admitted, err := Begin(ctx, h.storage, request)
+	record, admitted, err := Begin(ctx, s.storage, request)
 	done()
 	if !admitted {
-		h.runners.Delete(scope.OperationID)
+		s.runners.Delete(scope.OperationID)
 		if err != nil {
 			return nil, githubMutationError(err)
 		}
-		return h.githubStatus(record), ""
+		return s.githubStatus(record), ""
 	}
 	started = true
 	if input.Kind == "merge" && hostapi.ValidUUID(record.OperationID) {
-		h.trace.Append(trace.Record{Name: "github.merge.journal_admitted", Operation: record.OperationID,
+		s.trace.Append(trace.Record{Name: "github.merge.journal_admitted", Operation: record.OperationID,
 			Method: "github.mutation.begin", Status: "succeeded"})
 	}
-	h.invalidate()
+	s.invalidate()
 	// Build the admission status while this call still holds the runner slot.
-	status := h.githubStatus(record)
-	go h.runGitHubWorker(record.OperationID, func(workerCtx context.Context) {
+	status := s.githubStatus(record)
+	go s.runGitHubWorker(record.OperationID, func(workerCtx context.Context) {
 		defer release()
-		h.applyGitHubMutation(workerCtx, checkout, record, input)
+		s.applyGitHubMutation(workerCtx, checkout, record, input)
 	})
 	return status, ""
 }

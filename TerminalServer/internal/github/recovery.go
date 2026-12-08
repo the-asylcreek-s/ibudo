@@ -9,36 +9,36 @@ import (
 	"ibudo-remote/gitrepository"
 )
 
-func (h *Service) RecoverAtStartup() {
-	if h.Mutator() == nil || h.storage.StartupFailure() != nil {
+func (s *Service) RecoverAtStartup() {
+	if s.Mutator() == nil || s.storage.StartupFailure() != nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	records, err := allUnfinishedGitHubMutations(ctx, h.storage)
+	records, err := allUnfinishedGitHubMutations(ctx, s.storage)
 	if err != nil {
 		return
 	}
 	for _, record := range records {
-		h.scheduleGitHubRecovery(record, nil, "")
+		s.scheduleGitHubRecovery(record, nil, "")
 	}
 }
 
-func (h *Service) scheduleGitHubRecovery(record githubMutationRecord, requestingCheckout *gitrepository.GitHubMutationCheckout, requestingRoot string) {
+func (s *Service) scheduleGitHubRecovery(record githubMutationRecord, requestingCheckout *gitrepository.GitHubMutationCheckout, requestingRoot string) {
 	if record.Result != nil {
 		return
 	}
 	id := record.OperationID
-	if _, loaded := h.runners.LoadOrStore(id, struct{}{}); loaded {
+	if _, loaded := s.runners.LoadOrStore(id, struct{}{}); loaded {
 		return
 	}
-	go h.runGitHubWorker(id, func(ctx context.Context) {
+	go s.runGitHubWorker(id, func(ctx context.Context) {
 		// The current receipt can have changed before this runner acquired the slot.
-		current, err := Receipt(ctx, h.storage, id)
+		current, err := Receipt(ctx, s.storage, id)
 		if err != nil || current.Result != nil || current.Intent == nil {
 			return
 		}
-		w := githubMutationWorker{service: h, record: current, checkout: requestingCheckout, recovering: true,
+		w := githubMutationWorker{service: s, record: current, checkout: requestingCheckout, recovering: true,
 			alternateCheckout: requestingCheckout != nil && requestingRoot != current.CheckoutRoot}
 		if current.Phase == Admitted || current.Phase == githubMutationPublishConfirmed ||
 			current.Phase == MetadataDispatch && current.Intent.CreatedPullRequestNumber > 0 {
@@ -46,14 +46,14 @@ func (h *Service) scheduleGitHubRecovery(record githubMutationRecord, requesting
 			return
 		}
 		if !w.alternateCheckout {
-			release, ok := h.git.AcquireWorkflowLease(current.CheckoutRoot)
+			release, ok := s.git.AcquireWorkflowLease(current.CheckoutRoot)
 			if !ok {
 				return
 			}
 			defer release()
 		}
 		if w.checkout == nil {
-			w.checkout = h.openOriginalGitHubCheckout(ctx, current)
+			w.checkout = s.openOriginalGitHubCheckout(ctx, current)
 		}
 		if w.checkout != nil {
 			w.reconcile(ctx)
@@ -61,14 +61,14 @@ func (h *Service) scheduleGitHubRecovery(record githubMutationRecord, requesting
 	})
 }
 
-func (h *Service) openOriginalGitHubCheckout(ctx context.Context, record githubMutationRecord) *gitrepository.GitHubMutationCheckout {
-	result := h.git.Executor.Execute(ctx, gitrepository.Request{Method: "git.discover", CWD: record.CheckoutRoot},
+func (s *Service) openOriginalGitHubCheckout(ctx context.Context, record githubMutationRecord) *gitrepository.GitHubMutationCheckout {
+	result := s.git.Executor.Execute(ctx, gitrepository.Request{Method: "git.discover", CWD: record.CheckoutRoot},
 		nil, func(gitrepository.Event) error { return nil })
 	for _, binding := range result.Repositories {
 		if binding.Root != record.CheckoutRoot {
 			continue
 		}
-		checkout, code := h.Mutator().OpenGitHubMutationCheckout(ctx, binding.Token, binding.Root)
+		checkout, code := s.Mutator().OpenGitHubMutationCheckout(ctx, binding.Token, binding.Root)
 		if code == "" && checkout.Base.Host == record.Host && checkout.Base.NameWithOwner == record.Repository {
 			return checkout
 		}

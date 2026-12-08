@@ -68,11 +68,11 @@ func matchesGitHubHead(pr gitrepository.GitHubMutationPR, intent Intent) bool {
 		strings.EqualFold(pr.HeadRepository.NameWithOwner, intent.HeadRepository)
 }
 
-func (h *Service) runGitHubWorker(id string, run func(context.Context)) {
+func (s *Service) runGitHubWorker(id string, run func(context.Context)) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	defer h.invalidate()
-	defer h.runners.Delete(id)
+	defer s.invalidate()
+	defer s.runners.Delete(id)
 	run(ctx)
 }
 
@@ -123,8 +123,8 @@ func (w *githubMutationWorker) refuse(ctx context.Context, code string) {
 	w.finish(ctx, githubMutationResult{Outcome: "not_applied", Failure: code})
 }
 
-func (h *Service) applyGitHubMutation(ctx context.Context, checkout *gitrepository.GitHubMutationCheckout, record githubMutationRecord, input Input) {
-	w := githubMutationWorker{service: h, checkout: checkout, record: record}
+func (s *Service) applyGitHubMutation(ctx context.Context, checkout *gitrepository.GitHubMutationCheckout, record githubMutationRecord, input Input) {
+	w := githubMutationWorker{service: s, checkout: checkout, record: record}
 	switch input.Kind {
 	case "create":
 		w.create(ctx, *input.Create)
