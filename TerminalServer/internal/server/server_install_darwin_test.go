@@ -81,6 +81,12 @@ func TestVerifyBundleSignature(t *testing.T) {
 			tamper(t, bundle, "Contents/Info.plist")
 			return bundle, hash
 		}, false},
+		{"added file", func(t *testing.T, bundle, hash string) (string, string) {
+			if err := os.WriteFile(filepath.Join(bundle, "Contents/Resources/extra.txt"), []byte("extra"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			return bundle, hash
+		}, false},
 		{"wrong hash", func(t *testing.T, bundle, hash string) (string, string) {
 			return bundle, strings.Repeat("0", len(hash))
 		}, false},
@@ -202,24 +208,31 @@ func TestServerInstallRemovesStagingOnFailure(t *testing.T) {
 	}
 }
 
-func TestServerInstallUsesItselfWhenAlreadyInstalled(t *testing.T) {
+func TestVerifyOwnBundle(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	source, hash := signedBundle(t, filepath.Join(dir, "app"))
-	first := teamInstall(filepath.Join(dir, "server"), source, hash, verifyBundleSignature)
-	installed, err := first.install(soon())
-	if err != nil {
-		t.Fatal(err)
+	executable := "/x/IbudoServer.app/Contents/MacOS/IbudoServer"
+	sign := func(team string) func() (string, string, string) {
+		return func() (string, string, string) { return "id", team, "abc" }
 	}
-	second := teamInstall(filepath.Join(dir, "server"), installed, hash, verifyBundleSignature)
-	if got, err := second.install(soon()); err != nil || got != installed {
-		t.Fatalf("got %q, %v", got, err)
+	pass := func(bundle, hash string) error {
+		if bundle != "/x/IbudoServer.app" || hash != "abc" {
+			t.Errorf("verified %s %s", bundle, hash)
+		}
+		return nil
 	}
-	if err := os.WriteFile(filepath.Join(installed, "Contents/Resources/data.txt"), []byte("changed"), 0644); err != nil {
-		t.Fatal(err)
+	fail := func(string, string) error { return errors.New("changed") }
+	never := func(string, string) error { t.Error("verified without a Team ID"); return nil }
+	if err := verifyOwnBundle("/x/terminal-server", sign(""), never); err != nil {
+		t.Fatalf("no team: %v", err)
 	}
-	if _, err := second.install(soon()); err == nil {
-		t.Fatal("ran an installed copy that fails verification")
+	if err := verifyOwnBundle(executable, sign("TEAM"), pass); err != nil {
+		t.Fatalf("passing: %v", err)
+	}
+	if err := verifyOwnBundle(executable, sign("TEAM"), fail); err == nil || !strings.Contains(err.Error(), "changed") {
+		t.Fatalf("failing: %v", err)
+	}
+	if err := verifyOwnBundle("/x/terminal-server", sign("TEAM"), pass); err == nil {
+		t.Fatal("executable outside a bundle")
 	}
 }
 
@@ -387,15 +400,20 @@ func TestRestartInstallFailureLeavesOwnerRunning(t *testing.T) {
 	}
 }
 
-// installedCopy puts a copy of the test binary where install expects its server.
+// installedCopy puts a clone (or copy) of the test binary where install expects its server.
 func installedCopy(t *testing.T, install *serverInstall) string {
 	t.Helper()
 	path := install.executablePath()
-	data, err := os.ReadFile(os.Args[0])
-	if err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	// A hard link would not do: the kernel may report either name for the running process.
+	// An APFS clone costs no data and is its own file.
+	if exec.Command("/bin/cp", "-c", os.Args[0], path).Run() == nil {
+		return path
+	}
+	data, err := os.ReadFile(os.Args[0])
+	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(path, data, 0700); err != nil {

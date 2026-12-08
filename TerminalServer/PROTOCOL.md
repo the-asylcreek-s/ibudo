@@ -211,11 +211,13 @@ the app. Replacing the app would replace the running server's files. Other helpe
 - Install: under the startup lock, the helper copies its own bundle with `ditto` to a
   `.staging-` folder, verifies the copy, and renames it into place. Verification checks
   the strict signature of the whole bundle for all architectures and nested code, and
-  that its hash is `<hash>`. It refuses symbolic links in the path. A helper that already
-  runs from the install path verifies and uses it.
+  that its hash is `<hash>`. It refuses symbolic links in the path.
 - Reuse: an install that verifies is used as it is. Nothing is copied.
 - A copy that fails verification is renamed to `.rejected-<random>`, is never run, and is
   replaced by a fresh install.
+- When the installed server starts, it checks its own installed files again with the same
+  verification and refuses to start if they were changed. The files are not checked again
+  while the server runs, so a process of the same user can still change them afterwards.
 - Cold start launches the installed bundle. `--ensure` does no install work when a
   healthy, current server answers.
 - `--restart` installs, verifies, and runs `--self-check` with the installed executable.

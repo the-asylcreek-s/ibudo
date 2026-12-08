@@ -1239,6 +1239,12 @@ func Main() {
 	}
 	// Read the signature now, while the files are the ones the launcher verified.
 	selfSignature()
+	// A team-signed server checks its own bundle once more; the copy it runs from is user-writable.
+	if executable, err := os.Executable(); err != nil {
+		log.Fatal(err)
+	} else if err := verifyOwnBundle(executable, selfSignature, verifyBundleSignature); err != nil {
+		log.Fatal(err)
+	}
 	abs, err := filepath.Abs(*dir)
 	if err != nil {
 		log.Fatal(err)

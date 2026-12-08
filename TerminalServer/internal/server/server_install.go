@@ -99,12 +99,6 @@ func (i *serverInstall) install(deadline time.Time) (string, error) {
 		return "", err
 	}
 	destination := i.bundlePath()
-	if filepath.Clean(i.source) == destination {
-		if err := i.check(destination); err != nil {
-			return "", fmt.Errorf("local server failed verification: %w", err)
-		}
-		return destination, nil
-	}
 	if _, err := os.Lstat(filepath.Dir(destination)); err == nil {
 		if i.check(destination) == nil {
 			return destination, nil
@@ -148,6 +142,24 @@ func (i *serverInstall) copyIn(destination string, deadline time.Time) (err erro
 		return err
 	}
 	return os.Rename(staging, filepath.Dir(destination))
+}
+
+// verifyOwnBundle is the server's check of its own files when it starts. The installed copy is in a
+// folder its user can write to, and nothing else looks at it after the launcher verified it. A
+// server without a Team ID (ad hoc, unsigned, development) is not checked.
+func verifyOwnBundle(executable string, signature func() (string, string, string), verify func(bundle, hash string) error) error {
+	_, team, hash := signature()
+	if team == "" {
+		return nil
+	}
+	bundle, err := serverBundle(executable)
+	if err != nil {
+		return err
+	}
+	if err := verify(bundle, hash); err != nil {
+		return fmt.Errorf("the installed server failed verification: %w", err)
+	}
+	return nil
 }
 
 func isHexName(name string) bool {
