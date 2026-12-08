@@ -13,6 +13,7 @@ import (
 
 	"ibudo-remote/sshclient"
 
+	"ibudo-terminal-server/internal/git"
 	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/sshprofile"
 )
@@ -348,16 +349,16 @@ func (s *server) runSSHHelperSession(c *sshConnection, h *sshHelperSession, snap
 	}
 	if c.git != nil {
 		if c.retiredGit == nil {
-			c.retiredGit = make(map[string]*hostGit)
+			c.retiredGit = make(map[string]*git.Service)
 		}
 		c.retiredGit[c.gitSessionID] = c.git
 	}
-	c.git = &hostGit{leaseIdle: gitLeaseIdle, retainActiveLeases: true, service: remoteGit, leases: map[string]*hostGitLease{}, jobs: map[string]*hostGitJob{}, inputs: map[string]*hostGitInput{}}
+	c.git = git.NewRemote(remoteGit)
 	if s.host != nil {
-		c.git.recordOwnerEvent = s.host.recordOwnerEvent
+		c.git.RecordOwnerEvent = s.host.recordOwnerEvent
 	}
-	c.git.activityContext = sshActivityContext(c)
-	c.git.activityScope = resource.ConnectionID + "/" + resource.Generation + "/" + sessionID
+	c.git.ActivityContext = sshActivityContext(c)
+	c.git.ActivityScope = resource.ConnectionID + "/" + resource.Generation + "/" + sessionID
 	c.gitSessionID = sessionID
 	snapshot.State = "ready"
 	snapshot.Capabilities = append(primary.Capabilities(), filesystem.Capabilities()...)

@@ -4,8 +4,6 @@ import (
 	"context"
 	"time"
 
-	"ibudo-remote/gitrepository"
-
 	"ibudo-terminal-server/internal/activity"
 )
 
@@ -127,13 +125,6 @@ func (s *server) recordSSHHelperOwnerEvent(c *sshConnection, snapshot sshHelperS
 		event.DiagnosticCode = "helper_unavailable"
 	}
 	s.host.recordOwnerEvent(event)
-}
-
-func gitOwnerMutation(request gitrepository.Request) bool {
-	// A remote GitHub context also accompanies reads; lease ownership alone does
-	// not turn discovery, inspection or status traffic into a mutation.
-	request.GitHubContext = ""
-	return gitRequiresLease(request)
 }
 
 func (j *sshUploadJob) recordOwnerOutcomeLocked() {

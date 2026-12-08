@@ -7,6 +7,7 @@ import (
 
 	"ibudo-remote/sshclient"
 
+	"ibudo-terminal-server/internal/git"
 	"ibudo-terminal-server/internal/hostapi"
 )
 
@@ -16,10 +17,10 @@ type sshGitCapabilities struct {
 
 func (h *hostServices) executeSSHGit(ctx context.Context, method string, payload json.RawMessage) (any, string) {
 	var request struct {
-		ConnectionID string         `json:"connectionID"`
-		Generation   string         `json:"generation"`
-		SessionID    string         `json:"sessionID"`
-		Operation    hostGitRequest `json:"operation"`
+		ConnectionID string      `json:"connectionID"`
+		Generation   string      `json:"generation"`
+		SessionID    string      `json:"sessionID"`
+		Operation    git.Request `json:"operation"`
 	}
 	if hostapi.Decode(payload, &request) != nil || request.SessionID == "" {
 		return nil, "invalid_request"
@@ -55,7 +56,7 @@ func (h *hostServices) executeSSHGit(ctx context.Context, method string, payload
 	}
 	s.mu.Unlock()
 	if method == "ssh.git.capabilities" {
-		remote, ok := git.service.(*sshRemoteGit)
+		remote, ok := git.Executor.(*sshRemoteGit)
 		if !ok {
 			return nil, "helper_unavailable"
 		}
@@ -76,5 +77,5 @@ func (h *hostServices) executeSSHGit(ctx context.Context, method string, payload
 		return sshGitCapabilities{Capabilities: client.Capabilities()}, ""
 	}
 	operation, _ := json.Marshal(request.Operation)
-	return git.execute(ctx, strings.TrimPrefix(method, "ssh."), operation, false)
+	return git.Execute(ctx, strings.TrimPrefix(method, "ssh."), operation, false)
 }

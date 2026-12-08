@@ -1,4 +1,4 @@
-package main
+package files
 
 import (
 	"testing"
@@ -10,7 +10,7 @@ import (
 
 func TestAbandonedFilePagesExpireWithoutAnotherRequest(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		token, count, code := storeFilePages([]string{"abandoned search result"}, "/fixture", hostapi.Identity{ServerID: "owner", Epoch: "epoch"})
+		token, count, code := StorePages([]string{"abandoned search result"}, "/fixture", hostapi.Identity{ServerID: "owner", Epoch: "epoch"})
 		if code != "" || count != 1 {
 			t.Fatalf("store: %s, %d", code, count)
 		}

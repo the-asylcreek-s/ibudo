@@ -33,7 +33,7 @@ func (h *hostServices) githubMutator() hostGitHubMutator {
 	if h.git == nil || h.storage == nil {
 		return nil
 	}
-	service, _ := h.git.service.(hostGitHubMutator)
+	service, _ := h.git.Executor.(hostGitHubMutator)
 	return service
 }
 
@@ -364,7 +364,7 @@ func (h *hostServices) beginGitHubMutation(ctx context.Context, service hostGitH
 		return result, code
 	}
 	done = startStep("acquire_workflow_lease")
-	release, ok := h.git.acquireGitHubWorkflowLease(scope.Root)
+	release, ok := h.git.AcquireWorkflowLease(scope.Root)
 	done()
 	if !ok {
 		if result, code, found := receipt(); found {
@@ -425,21 +425,4 @@ func (h *hostServices) beginGitHubMutation(ctx context.Context, service hostGitH
 		h.applyGitHubMutation(workerCtx, checkout, record, input)
 	})
 	return status, ""
-}
-
-// Held until the owner worker exits, including when the viewer disconnects.
-func (g *hostGit) acquireGitHubWorkflowLease(root string) (func(), bool) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.cleanLocked()
-	if g.leases[root] != nil {
-		return nil, false
-	}
-	lease := &hostGitLease{ownerWorkflow: true}
-	g.leases[root] = lease
-	return func() {
-		g.mu.Lock()
-		defer g.mu.Unlock()
-		g.revokeLocked(root, lease)
-	}, true
 }

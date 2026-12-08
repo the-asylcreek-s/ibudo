@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"ibudo-terminal-server/internal/activity"
+	"ibudo-terminal-server/internal/git"
 )
 
 // diff.open shows a repository state in a Diff pane in the sender's slot, or
@@ -126,13 +127,13 @@ func diffOpenPrepare(ctx context.Context, h *hostServices, arguments json.RawMes
 	if source.Kind != "stash" {
 		return arguments, nil
 	}
-	var git hostGitExecutor
+	var git git.Executor
 	if diff.isSSHRepository() {
 		if git, err = h.diffSSHGit(ctx, args.WorkspaceTabID, diff.SourcePaneContentID); err != nil {
 			return nil, err
 		}
 	} else {
-		git = h.git.service
+		git = h.git.Executor
 	}
 	resolved, err := resolveStashObject(ctx, git, diff.RepoRoot, source.Ref)
 	if err != nil {
@@ -147,7 +148,7 @@ func diffOpenPrepare(ctx context.Context, h *hostServices, arguments json.RawMes
 
 // diffSSHGit is the git service of the connection the SSH pane is bound to. The
 // pane is read under the session locks, which are released before any git call.
-func (h *hostServices) diffSSHGit(ctx context.Context, tabID, paneID string) (hostGitExecutor, error) {
+func (h *hostServices) diffSSHGit(ctx context.Context, tabID, paneID string) (git.Executor, error) {
 	source, err := h.readLinkSource(ctx, &linkOpenArguments{WorkspaceTabID: tabID, SourcePaneID: paneID})
 	if errors.Is(err, sessionRefusal("source_pane_not_found")) || errors.Is(err, sessionRefusal("source_pane_not_in_tab")) ||
 		(err == nil && source.kind != "sshTerminal") {
@@ -170,12 +171,12 @@ func (h *hostServices) diffSSHGit(ctx context.Context, tabID, paneID string) (ho
 	if s.Closed || s.State != sshConnected || s.Helper == nil || s.Helper.State != "ready" || c.git == nil {
 		return nil, sessionRefusal("helper_unavailable")
 	}
-	return c.git.service, nil
+	return c.git.Executor, nil
 }
 
 // resolveStashObject returns the commit id the stash ref names in the repository
 // rooted at root.
-func resolveStashObject(ctx context.Context, git hostGitExecutor, root, ref string) (string, error) {
+func resolveStashObject(ctx context.Context, git git.Executor, root, ref string) (string, error) {
 	discovery := git.Execute(ctx, gitrepository.Request{Method: "git.discover", CWD: root}, nil, func(gitrepository.Event) error { return nil })
 	token := ""
 	for _, repository := range discovery.Repositories {

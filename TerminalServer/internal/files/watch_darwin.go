@@ -1,4 +1,4 @@
-package main
+package files
 
 /*
 #cgo LDFLAGS: -framework CoreServices -framework CoreFoundation
@@ -159,11 +159,11 @@ import (
 	"unsafe"
 )
 
-func waitHostFiles(ctx context.Context, path string, after uint64) (any, string) {
-	return waitHostFilesTarget(ctx, path, "", "", after, nil, false)
+func Wait(ctx context.Context, path string, after uint64) (any, string) {
+	return WaitTarget(ctx, path, "", "", after, nil, false)
 }
 
-func waitHostFilesTarget(ctx context.Context, path, target, alias string, after uint64, exclusions []string, collectDirectories bool) (any, string) {
+func WaitTarget(ctx context.Context, path, target, alias string, after uint64, exclusions []string, collectDirectories bool) (any, string) {
 	cpath := C.CString(path)
 	defer C.free(unsafe.Pointer(cpath))
 	ctarget := C.CString(filesWatchDiskPath(target))

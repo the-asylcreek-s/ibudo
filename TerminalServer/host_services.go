@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"ibudo-terminal-server/internal/activity"
+	"ibudo-terminal-server/internal/git"
 	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/ports"
 	"ibudo-terminal-server/internal/storage"
@@ -28,7 +29,7 @@ type hostServices struct {
 	owner              *server
 	uploads            hostUploads
 	identity           hostapi.Identity
-	git                *hostGit
+	git                *git.Service
 	githubRunners      sync.Map
 	storage            *storage.Store
 	storageRetry       sync.Mutex
@@ -59,13 +60,13 @@ func newHostServices(dir, epoch string, macStorage ...bool) (*hostServices, erro
 	if err != nil {
 		return nil, err
 	}
-	h := &hostServices{identity: hostapi.Identity{ServerID: id, Epoch: epoch}, changed: make(chan struct{}), sshRowWake: make(chan struct{}, 1), git: newHostGit(), sshExchanges: newSSHExchanges(), snippets: newHostExchanges(), sessions: newHostExchanges(), storage: storage.New(dir, len(macStorage) > 0 && macStorage[0])}
+	h := &hostServices{identity: hostapi.Identity{ServerID: id, Epoch: epoch}, changed: make(chan struct{}), sshRowWake: make(chan struct{}, 1), git: git.New(), sshExchanges: newSSHExchanges(), snippets: newHostExchanges(), sessions: newHostExchanges(), storage: storage.New(dir, len(macStorage) > 0 && macStorage[0])}
 	h.deviceKind = hostDeviceKind()
 	h.terminalPolicyPath = filepath.Join(dir, "terminal-policy.json")
 	h.activity = activity.New(h.storage, h.identity)
 	h.activity.NotificationCommitted = func() { h.invalidate(hostapi.DomainActivity) }
 	h.trace = trace.New(dir, h.identity)
-	h.git.recordOwnerEvent = h.recordOwnerEvent
+	h.git.RecordOwnerEvent = h.recordOwnerEvent
 	if h.storage.StartupFailure() == nil {
 		if err := h.activity.StorageReady(context.Background()); err != nil {
 			h.storage.SetStartupError(storage.ErrUnavailable)
@@ -225,7 +226,7 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 		}
 	case "git.command.start", "git.command.status", "git.command.input", "git.command.page", "git.command.cancel", "git.command.ack", "git.lease.acquire", "git.lease.renew", "git.lease.release", "git.watch":
 		var code string
-		result, code = h.git.execute(ctx, req.Method, req.Payload, !directOwnerGUI(ctx))
+		result, code = h.git.Execute(ctx, req.Method, req.Payload, !directOwnerGUI(ctx))
 		if code != "" {
 			return fail(code, "Git service: "+code)
 		}

@@ -1,4 +1,4 @@
-package main
+package git
 
 import (
 	"fmt"
@@ -9,10 +9,10 @@ import (
 
 func TestAcknowledgedGitReceiptsDoNotStarveNewCommands(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		g := newHostGit()
-		g.service.Close()
-		g.service = capacityExecutor{}
-		request := hostGitRequest{Owner: "viewer", Request: gitrepository.Request{
+		g := New()
+		g.Executor.Close()
+		g.Executor = capacityExecutor{}
+		request := Request{Owner: "viewer", Request: gitrepository.Request{
 			Method: "git.run", Repository: "repo", Root: "/fixture", Arguments: []string{"status"},
 		}}
 		for i := 0; i < 4100; i++ {
@@ -23,7 +23,7 @@ func TestAcknowledgedGitReceiptsDoNotStarveNewCommands(t *testing.T) {
 				t.Fatalf("command %d rejected after consumed receipts: %s", i, code)
 			}
 			synctest.Wait()
-			ref := hostGitRequest{Owner: request.Owner, ID: request.ID, Repository: "repo", Root: request.Request.Root}
+			ref := Request{Owner: request.Owner, ID: request.ID, Repository: "repo", Root: request.Request.Root}
 			if _, code := gitCall(g, "git.command.ack", ref); code != "" {
 				t.Fatal(code)
 			}
@@ -31,7 +31,7 @@ func TestAcknowledgedGitReceiptsDoNotStarveNewCommands(t *testing.T) {
 		// Retaining the receipt must still prevent an acknowledged mutation from replaying.
 		request.ID, request.Owner, request.Request.Root = "0", "viewer-0", "/fixture-0"
 		value, code := gitCall(g, "git.command.start", request)
-		if code != "" || value.(hostGitStatus).State != "completed" {
+		if code != "" || value.(Status).State != "completed" {
 			t.Fatalf("lost receipt: %v %s", value, code)
 		}
 		request.Request.Arguments = []string{"diff"}
@@ -43,10 +43,10 @@ func TestAcknowledgedGitReceiptsDoNotStarveNewCommands(t *testing.T) {
 
 func TestUnconsumedGitReceiptsStillBoundAdmission(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		g := newHostGit()
-		g.service.Close()
-		g.service = capacityExecutor{}
-		request := hostGitRequest{Owner: "viewer", Request: gitrepository.Request{
+		g := New()
+		g.Executor.Close()
+		g.Executor = capacityExecutor{}
+		request := Request{Owner: "viewer", Request: gitrepository.Request{
 			Method: "git.run", Repository: "repo", Root: "/fixture", Arguments: []string{"status"},
 		}}
 		for i := 0; i < 128; i++ {
@@ -60,7 +60,7 @@ func TestUnconsumedGitReceiptsStillBoundAdmission(t *testing.T) {
 		if _, code := gitCall(g, "git.command.start", request); code != "busy" {
 			t.Fatal(code)
 		}
-		if _, code := gitCall(g, "git.command.ack", hostGitRequest{Owner: "viewer", ID: "0", Repository: "repo", Root: "/fixture"}); code != "" {
+		if _, code := gitCall(g, "git.command.ack", Request{Owner: "viewer", ID: "0", Repository: "repo", Root: "/fixture"}); code != "" {
 			t.Fatal(code)
 		}
 		if _, code := gitCall(g, "git.command.start", request); code != "" {

@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"ibudo-remote/gitrepository"
+
+	"ibudo-terminal-server/internal/git"
 )
 
 func TestSSHGitBudgetRolloverDrainsAcceptedCommitWithoutReplay(t *testing.T) {
@@ -37,7 +39,7 @@ func TestSSHGitBudgetRolloverDrainsAcceptedCommitWithoutReplay(t *testing.T) {
 		}
 	}
 	lease := gitLease(t, g, repo, "viewer")
-	request := hostGitRequest{Owner: "viewer", ID: "commit-across-rollover", Lease: lease, Request: gitrepository.Request{Method: "git.run", Repository: repo.Token, Root: repo.Root, Arguments: []string{"commit", "-m", "one"}, TimeoutMS: 10000, StdoutLimit: 4096, StderrLimit: 4096}}
+	request := git.Request{Owner: "viewer", ID: "commit-across-rollover", Lease: lease, Request: gitrepository.Request{Method: "git.run", Repository: repo.Token, Root: repo.Root, Arguments: []string{"commit", "-m", "one"}, TimeoutMS: 10000, StdoutLimit: 4096, StderrLimit: 4096}}
 	if _, code := gitCall(g, "git.command.start", request); code != "" {
 		t.Fatal(code)
 	}

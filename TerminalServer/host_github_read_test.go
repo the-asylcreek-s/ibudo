@@ -9,6 +9,7 @@ import (
 
 	"ibudo-remote/gitrepository"
 
+	"ibudo-terminal-server/internal/git"
 	"ibudo-terminal-server/internal/hostapi"
 )
 
@@ -16,12 +17,12 @@ func TestHostGitHubForwardedRawFence(t *testing.T) {
 	g, repo := gitFixture(t)
 	h := &hostServices{git: g}
 	body := []byte(`{"query":"mutation { closePullRequest }"}`)
-	input := hostGitRequest{ID: "raw", Owner: "viewer", Root: repo.Root, Repository: repo.Token, Data: body}
+	input := git.Request{ID: "raw", Owner: "viewer", Root: repo.Root, Repository: repo.Token, Data: body}
 	if _, code := gitCall(g, "git.command.input", input); code != "" {
 		t.Fatal(code)
 	}
 	for _, method := range []string{"github.begin", "github.inspect", "github.avatar", "github.end", "github.http", "git.run"} {
-		request := hostGitRequest{ID: "other", Owner: "viewer", Request: gitrepository.Request{
+		request := git.Request{ID: "other", Owner: "viewer", Request: gitrepository.Request{
 			Method: method, Repository: repo.Token, Root: repo.Root,
 			HTTPMethod: "POST", Path: "graphql", Semantics: "read", InputBytes: int64(len(body)),
 		}}
@@ -39,12 +40,12 @@ func TestHostGitHubForwardedRawFence(t *testing.T) {
 		if reply := h.execute(context.Background(), req); reply.Error == nil || reply.Error.Code != "local_owner_required" {
 			t.Fatalf("forwarded %s: %+v", method, reply.Error)
 		}
-		if len(g.jobs) != 0 {
+		if jobs, _, _ := g.Counts(); jobs != 0 {
 			t.Fatalf("forwarded %s admitted a job", method)
 		}
 	}
 	ctx := context.WithValue(context.Background(), hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: true})
-	request := hostGitRequest{ID: input.ID, Owner: input.Owner, Request: gitrepository.Request{
+	request := git.Request{ID: input.ID, Owner: input.Owner, Request: gitrepository.Request{
 		Method: "github.http", Repository: repo.Token, Root: repo.Root,
 		HTTPMethod: "POST", Path: "graphql", Semantics: "read", InputBytes: int64(len(body)),
 	}}

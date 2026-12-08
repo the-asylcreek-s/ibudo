@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"ibudo-remote/gitrepository"
+
+	"ibudo-terminal-server/internal/git"
 )
 
 // The contexts in testdata/diff are what the app encodes; DiffPaneContextWireSwiftPMTests
@@ -139,7 +141,7 @@ func diffHost(t *testing.T, stashes map[string]string) (*hostServices, *diffFake
 	t.Helper()
 	h := paneCreateHost(t, false)
 	fake := &diffFakeGit{h: h, root: "/work", stashes: stashes}
-	h.git = &hostGit{service: fake}
+	h.git = &git.Service{Executor: fake}
 	return h, fake
 }
 
@@ -154,7 +156,7 @@ func diffSSHHost(t *testing.T, stashes map[string]string) (*hostServices, *diffF
 	fake := &diffFakeGit{h: h, root: "/srv/app", stashes: stashes}
 	connection := &sshConnection{
 		snapshot: &sshConnectionSnapshot{Resource: resource, State: sshConnected, PaneID: "ssh1", Helper: &sshHelperSnapshot{State: "ready", SessionID: "session-1"}},
-		git:      &hostGit{service: fake},
+		git:      &git.Service{Executor: fake},
 	}
 	h.owner.mu.Lock()
 	if h.owner.sshConnections == nil {
@@ -163,7 +165,7 @@ func diffSSHHost(t *testing.T, stashes map[string]string) (*hostServices, *diffF
 	h.owner.sshConnections[linkSSHConnectionID] = connection
 	h.owner.mu.Unlock()
 	// The owner's own git must not answer for an SSH repository.
-	h.git = &hostGit{service: &diffFakeGit{h: h, root: "/work"}}
+	h.git = &git.Service{Executor: &diffFakeGit{h: h, root: "/work"}}
 	return h, fake, connection
 }
 

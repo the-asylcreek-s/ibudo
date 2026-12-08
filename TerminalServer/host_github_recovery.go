@@ -46,7 +46,7 @@ func (h *hostServices) scheduleGitHubRecovery(record githubMutationRecord, reque
 			return
 		}
 		if !w.alternateCheckout {
-			release, ok := h.git.acquireGitHubWorkflowLease(current.CheckoutRoot)
+			release, ok := h.git.AcquireWorkflowLease(current.CheckoutRoot)
 			if !ok {
 				return
 			}
@@ -62,7 +62,7 @@ func (h *hostServices) scheduleGitHubRecovery(record githubMutationRecord, reque
 }
 
 func (h *hostServices) openOriginalGitHubCheckout(ctx context.Context, record githubMutationRecord) *gitrepository.GitHubMutationCheckout {
-	result := h.git.service.Execute(ctx, gitrepository.Request{Method: "git.discover", CWD: record.CheckoutRoot},
+	result := h.git.Executor.Execute(ctx, gitrepository.Request{Method: "git.discover", CWD: record.CheckoutRoot},
 		nil, func(gitrepository.Event) error { return nil })
 	for _, binding := range result.Repositories {
 		if binding.Root != record.CheckoutRoot {

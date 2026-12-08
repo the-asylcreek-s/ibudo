@@ -20,6 +20,7 @@ import (
 
 	"ibudo-remote/gitrepository"
 
+	"ibudo-terminal-server/internal/git"
 	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/storage"
 )
@@ -262,9 +263,9 @@ func (f *githubWorkflowFixture) host(epoch string, startup bool) (*hostServices,
 	f.t.Cleanup(service.Close)
 	h := &hostServices{
 		storage: storage.New(f.state, false), identity: hostapi.Identity{ServerID: "installation", Epoch: epoch},
-		git: newHostGit(), changed: make(chan struct{}), sshExchanges: newSSHExchanges(),
+		git: git.New(), changed: make(chan struct{}), sshExchanges: newSSHExchanges(),
 	}
-	h.git.service = service
+	h.git.Executor = service
 	rs := service.Execute(context.Background(), gitrepository.Request{Method: "git.discover", CWD: f.root}, nil, func(gitrepository.Event) error { return nil })
 	if len(rs.Repositories) != 1 || h.storage.StartupFailure() != nil {
 		f.t.Fatalf("host fixture: %+v %v", rs, h.storage.StartupFailure())
@@ -371,7 +372,7 @@ func TestGitHubMutationBeginRefusesHeldViewerGitLease(t *testing.T) {
 	if f.environments.Load() != 0 {
 		t.Fatal("busy admission opened an owner GitHub environment")
 	}
-	_, code := gitCall(h.git, "git.lease.release", hostGitRequest{
+	_, code := gitCall(h.git, "git.lease.release", git.Request{
 		Owner: "viewer", Repository: repo.Token, Root: repo.Root, Lease: lease,
 	})
 	if code != "" {

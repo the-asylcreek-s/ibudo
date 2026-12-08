@@ -8,6 +8,7 @@ import (
 
 	"ibudo-remote/sshclient"
 
+	"ibudo-terminal-server/internal/git"
 	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/sshprofile"
 )
@@ -78,9 +79,9 @@ type sshConnection struct {
 	cwdChannel                                    *sshclient.CWDChannel
 	startHelpers                                  func()
 	helper                                        *sshHelperSession
-	git                                           *hostGit
+	git                                           *git.Service
 	gitSessionID                                  string
-	retiredGit                                    map[string]*hostGit
+	retiredGit                                    map[string]*git.Service
 	uploads                                       map[string]*sshUploadJob
 	pastes                                        map[string]*sshPasteDirectory
 	pasteCleanupDone                              chan struct{}

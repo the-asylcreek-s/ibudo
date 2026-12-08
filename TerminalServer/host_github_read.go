@@ -20,6 +20,6 @@ func (h *hostServices) githubReader() hostGitHubReader {
 	if h.git == nil {
 		return nil
 	}
-	reader, _ := h.git.service.(hostGitHubReader)
+	reader, _ := h.git.Executor.(hostGitHubReader)
 	return reader
 }

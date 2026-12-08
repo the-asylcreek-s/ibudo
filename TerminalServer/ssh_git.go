@@ -13,6 +13,7 @@ import (
 	"ibudo-remote/gitrepository"
 	"ibudo-remote/sshclient"
 
+	"ibudo-terminal-server/internal/git"
 	"ibudo-terminal-server/internal/hostapi"
 )
 
@@ -228,7 +229,7 @@ func (g *sshRemoteGit) execute(ctx context.Context, request gitrepository.Reques
 		for i, binding := range result.Repositories {
 			alias := aliases[binding.Root]
 			if alias == "" {
-				alias = gitOpaqueToken()
+				alias = git.OpaqueToken()
 				aliases[binding.Root] = alias
 			}
 			if alias == "" {

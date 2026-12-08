@@ -14,6 +14,8 @@ import (
 
 	"ibudo-remote/gitrepository"
 	"ibudo-remote/sshclient"
+
+	"ibudo-terminal-server/internal/git"
 )
 
 func TestSSHGitCloseReleasesTransportState(t *testing.T) {
@@ -89,7 +91,7 @@ func TestSSHGitCloseDuringConnectionStart(t *testing.T) {
 	}
 }
 
-func sshGitFixture(t *testing.T) (*hostGit, *sshRemoteGit, gitrepository.Repository) {
+func sshGitFixture(t *testing.T) (*git.Service, *sshRemoteGit, gitrepository.Repository) {
 	t.Helper()
 	catalogRoot := "../Ibudo/remote-helpers"
 	catalog, err := sshclient.LoadCatalog(catalogRoot)
@@ -127,7 +129,7 @@ func sshGitFixture(t *testing.T) (*hostGit, *sshRemoteGit, gitrepository.Reposit
 	if result.ExitCode != 0 || len(result.Repositories) != 1 {
 		t.Fatalf("discovery failed: %+v", result)
 	}
-	g := &hostGit{leaseIdle: gitLeaseIdle, retainActiveLeases: true, service: remote, leases: map[string]*hostGitLease{}, jobs: map[string]*hostGitJob{}, inputs: map[string]*hostGitInput{}}
+	g := git.NewRemote(remote)
 	return g, remote, result.Repositories[0]
 }
 
@@ -137,7 +139,7 @@ func TestSSHGitJobsRetainMutationReceiptAndRenewRepositoryBinding(t *testing.T) 
 		t.Fatal(err)
 	}
 	lease := gitLease(t, g, repo, "viewer")
-	request := hostGitRequest{Owner: "viewer", ID: "accepted-stage", Lease: lease, Request: gitrepository.Request{Method: "git.run", Repository: repo.Token, Root: repo.Root, Arguments: []string{"add", "--", "file"}, TimeoutMS: 5000, StderrLimit: 1024}}
+	request := git.Request{Owner: "viewer", ID: "accepted-stage", Lease: lease, Request: gitrepository.Request{Method: "git.run", Repository: repo.Token, Root: repo.Root, Arguments: []string{"add", "--", "file"}, TimeoutMS: 5000, StderrLimit: 1024}}
 	// Losing a start acknowledgement does not lose or replay the accepted job.
 	if _, code := gitCall(g, "git.command.start", request); code != "" {
 		t.Fatal(code)
@@ -149,9 +151,7 @@ func TestSSHGitJobsRetainMutationReceiptAndRenewRepositoryBinding(t *testing.T) 
 	if _, code := gitCall(g, "git.command.start", request); code != "" {
 		t.Fatal(code)
 	}
-	g.mu.Lock()
-	count := len(g.jobs)
-	g.mu.Unlock()
+	count, _, _ := g.Counts()
 	if count != 1 {
 		t.Fatal("replayed mutation")
 	}
@@ -174,7 +174,7 @@ func TestSSHGitJobsRetainMutationReceiptAndRenewRepositoryBinding(t *testing.T) 
 
 func TestSSHGitActiveJobOutlivesViewerLeaseIdle(t *testing.T) {
 	g, _, repo := sshGitFixture(t)
-	g.leaseIdle = 40 * time.Millisecond
+	g.LeaseIdle = 40 * time.Millisecond
 	if err := os.WriteFile(filepath.Join(repo.Root, "file"), []byte("content"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +188,7 @@ func TestSSHGitActiveJobOutlivesViewerLeaseIdle(t *testing.T) {
 		}
 	}
 	lease := gitLease(t, g, repo, "gone-viewer")
-	request := hostGitRequest{Owner: "gone-viewer", ID: "commit", Lease: lease, Request: gitrepository.Request{Method: "git.run", Repository: repo.Token, Root: repo.Root, Arguments: []string{"commit", "-m", "test"}, TimeoutMS: 5000, StdoutLimit: 4096, StderrLimit: 4096}}
+	request := git.Request{Owner: "gone-viewer", ID: "commit", Lease: lease, Request: gitrepository.Request{Method: "git.run", Repository: repo.Token, Root: repo.Root, Arguments: []string{"commit", "-m", "test"}, TimeoutMS: 5000, StdoutLimit: 4096, StderrLimit: 4096}}
 	if _, code := gitCall(g, "git.command.start", request); code != "" {
 		t.Fatal(code)
 	}
@@ -201,10 +201,10 @@ func TestSSHGitActiveJobOutlivesViewerLeaseIdle(t *testing.T) {
 func TestSSHGitRejectsWrongHelperSession(t *testing.T) {
 	snapshot := testSSHConnectionSnapshot()
 	snapshot.State = sshConnected
-	c := &sshConnection{snapshot: snapshot, gitSessionID: "current", git: newHostGit()}
-	defer c.git.service.Close()
+	c := &sshConnection{snapshot: snapshot, gitSessionID: "current", git: git.New()}
+	defer c.git.Executor.Close()
 	h := &hostServices{owner: &server{sshConnections: map[string]*sshConnection{snapshot.Resource.ConnectionID: c}}}
-	payload, _ := json.Marshal(map[string]any{"connectionID": snapshot.Resource.ConnectionID, "generation": snapshot.Resource.Generation, "sessionID": "old", "operation": hostGitRequest{Owner: "viewer", ID: "job"}})
+	payload, _ := json.Marshal(map[string]any{"connectionID": snapshot.Resource.ConnectionID, "generation": snapshot.Resource.Generation, "sessionID": "old", "operation": git.Request{Owner: "viewer", ID: "job"}})
 	if _, code := h.executeSSHGit(context.Background(), "ssh.git.command.status", payload); code != "stale_generation" {
 		t.Fatal(code)
 	}
@@ -247,9 +247,7 @@ func TestSSHGitCapabilitiesUseLazyGitChannel(t *testing.T) {
 	if !found {
 		t.Fatalf("Git channel did not expose GitHub support: %v", capabilities)
 	}
-	git.mu.Lock()
-	jobs, leases := len(git.jobs), len(git.leases)
-	git.mu.Unlock()
+	jobs, leases, _ := git.Counts()
 	if jobs != 0 || leases != 0 {
 		t.Fatal("capability query dispatched work")
 	}

@@ -1,4 +1,4 @@
-package main
+package git
 
 import (
 	"context"
@@ -6,6 +6,8 @@ import (
 	"ibudo-remote/gitrepository"
 	"path/filepath"
 	"strings"
+
+	"ibudo-terminal-server/internal/files"
 )
 
 type hostGitWatchResult struct {
@@ -14,14 +16,14 @@ type hostGitWatchResult struct {
 	DroppedDetail bool     `json:"droppedDetail"`
 }
 
-func (g *hostGit) watchRoots(ctx context.Context, repository, root string) ([]string, string) {
-	if !g.service.ValidateBinding(repository, root) {
+func (g *Service) watchRoots(ctx context.Context, repository, root string) ([]string, string) {
+	if !g.Executor.ValidateBinding(repository, root) {
 		return nil, "invalid_repository"
 	}
 	roots := []string{root}
 	for _, argument := range []string{"--absolute-git-dir", "--git-common-dir"} {
 		var output strings.Builder
-		result := g.service.Execute(ctx, gitrepository.Request{Method: "git.run", Repository: repository, Root: root, Arguments: []string{"rev-parse", "--path-format=absolute", argument}, TimeoutMS: 5000, StdoutLimit: 16384}, nil, func(e gitrepository.Event) error {
+		result := g.Executor.Execute(ctx, gitrepository.Request{Method: "git.run", Repository: repository, Root: root, Arguments: []string{"rev-parse", "--path-format=absolute", argument}, TimeoutMS: 5000, StdoutLimit: 16384}, nil, func(e gitrepository.Event) error {
 			if e.Kind == "stdout" {
 				output.Write(e.Data)
 			}
@@ -39,7 +41,7 @@ func (g *hostGit) watchRoots(ctx context.Context, repository, root string) ([]st
 	}
 	return roots, ""
 }
-func (g *hostGit) watch(ctx context.Context, r hostGitRequest) (any, string) {
+func (g *Service) watch(ctx context.Context, r Request) (any, string) {
 	roots, code := g.watchRoots(ctx, r.Repository, r.Root)
 	if code != "" {
 		return nil, code
@@ -60,7 +62,7 @@ func (g *hostGit) watch(ctx context.Context, r hostGitRequest) (any, string) {
 	defer cancel()
 	for index, root := range roots {
 		go func() {
-			value, code := waitHostFiles(waitCtx, root, cursors[index])
+			value, code := files.Wait(waitCtx, root, cursors[index])
 			responses <- response{index, value, code}
 		}()
 	}

@@ -1,4 +1,4 @@
-package main
+package git
 
 import (
 	"bytes"
@@ -32,7 +32,7 @@ type hostGitJob struct {
 	cancel               context.CancelFunc
 	completed            time.Time
 }
-type hostGitStatus struct {
+type Status struct {
 	Dispatched  bool                  `json:"dispatched"`
 	State       string                `json:"state"`
 	DidStart    bool                  `json:"didStart"`
@@ -42,15 +42,15 @@ type hostGitStatus struct {
 	DataBytes   int                   `json:"dataBytes"`
 }
 
-func (job *hostGitJob) snapshot() hostGitStatus {
-	return hostGitStatus{job.dispatched, job.state, job.didStart, job.result, job.sizes[0], job.sizes[1], job.sizes[2]}
+func (job *hostGitJob) snapshot() Status {
+	return Status{job.dispatched, job.state, job.didStart, job.result, job.sizes[0], job.sizes[1], job.sizes[2]}
 }
-func (g *hostGit) startLocked(r hostGitRequest) (any, string) {
+func (g *Service) startLocked(r Request) (any, string) {
 	request := r.Request
 	if r.ID == "" || len(r.ID) > 128 || request.InputBytes < 0 || request.InputBytes > gitrepository.MaximumInputBytes || request.StdoutLimit > 64*1024*1024 || request.StderrLimit > 64*1024*1024 || request.ResponseLimit > 64*1024*1024 || request.ResponseLimit < 0 {
 		return nil, "invalid_request"
 	}
-	if request.Method != "git.discover" && !g.service.ValidateBinding(request.Repository, request.Root) {
+	if request.Method != "git.discover" && !g.Executor.ValidateBinding(request.Repository, request.Root) {
 		return nil, "invalid_repository"
 	}
 	fingerprint, _ := json.Marshal(struct {
@@ -96,22 +96,22 @@ func (g *hostGit) startLocked(r hostGitRequest) (any, string) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
 	job := &hostGitJob{id: r.ID, done: make(chan struct{}), owner: r.Owner, request: request, fingerprint: fingerprint, lease: lease, state: "queued", reserved: reserve + int(request.InputBytes), cancel: cancel}
 	g.jobs[r.ID] = job
-	if g.recordOwnerEvent != nil && gitOwnerMutation(request) {
+	if g.RecordOwnerEvent != nil && gitOwnerMutation(request) {
 		operationID := r.OperationID
 		if operationID == "" {
 			operationID = r.ID
 		}
-		event := activity.OwnerEvent(activity.OwnerEventID("git", g.activityScope, r.Owner, r.ID), operationID, "git", "git.operation", "started", map[string]any{"operation": activity.GitOperation(request), "transport": "local"})
-		if g.activityScope != "" {
+		event := activity.OwnerEvent(activity.OwnerEventID("git", g.ActivityScope, r.Owner, r.ID), operationID, "git", "git.operation", "started", map[string]any{"operation": activity.GitOperation(request), "transport": "local"})
+		if g.ActivityScope != "" {
 			event.Metadata["transport"] = "ssh"
 		}
-		event.Context = g.activityContext
+		event.Context = g.ActivityContext
 		event.Context.RepoPath = activity.Text(request.Root)
 		event.Context.ScopeType = activity.Text("repo")
 		event.Context.ScopeID = activity.Text(request.Root)
 		event.Context.CWD = activity.Text(request.CWD)
 		job.activity, job.started = &event, time.Now()
-		g.recordOwnerEvent(event)
+		g.RecordOwnerEvent(event)
 	}
 	delete(g.inputs, r.ID)
 	if lease != nil {
@@ -121,7 +121,7 @@ func (g *hostGit) startLocked(r hostGitRequest) (any, string) {
 	go g.run(ctx, job, input, dataLimit)
 	return job.snapshot(), ""
 }
-func (g *hostGit) run(ctx context.Context, job *hostGitJob, input *hostGitInput, dataLimit int) {
+func (g *Service) run(ctx context.Context, job *hostGitJob, input *hostGitInput, dataLimit int) {
 	defer job.cancel()
 	var file *os.File
 	var result gitrepository.Result
@@ -149,7 +149,7 @@ func (g *hostGit) run(ctx context.Context, job *hostGitJob, input *hostGitInput,
 	if ctx.Err() != nil {
 		result = gitrepository.Result{ExitCode: 1, Cancelled: true}
 	} else {
-		result = g.service.Execute(ctx, job.request, file, func(event gitrepository.Event) error {
+		result = g.Executor.Execute(ctx, job.request, file, func(event gitrepository.Event) error {
 			g.mu.Lock()
 			defer g.mu.Unlock()
 			switch event.Kind {
@@ -178,7 +178,7 @@ func (g *hostGit) run(ctx context.Context, job *hostGitJob, input *hostGitInput,
 	}
 	g.complete(job, result, dataLimit)
 }
-func (g *hostGit) complete(job *hostGitJob, result gitrepository.Result, dataLimit int) {
+func (g *Service) complete(job *hostGitJob, result gitrepository.Result, dataLimit int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if len(result.Data) > dataLimit {
@@ -201,7 +201,7 @@ func (g *hostGit) complete(job *hostGitJob, result gitrepository.Result, dataLim
 			delete(g.jobs, id)
 		}
 	})
-	if job.activity != nil && g.recordOwnerEvent != nil {
+	if job.activity != nil && g.RecordOwnerEvent != nil {
 		event := *job.activity
 		event.Status = "succeeded"
 		if result.ExitCode != 0 || result.Code != "" || result.Cancelled || result.TimedOut || result.Failure != "" {
@@ -234,7 +234,7 @@ func (g *hostGit) complete(job *hostGitJob, result gitrepository.Result, dataLim
 		if uncertain {
 			event.Metadata["outcome"] = "unconfirmed"
 		}
-		g.recordOwnerEvent(event)
+		g.RecordOwnerEvent(event)
 	}
 	job.sizes = [3]int{len(job.stdout), len(job.stderr), len(job.data)}
 	job.reserved = len(job.stdout) + len(job.stderr) + len(job.data)
@@ -244,4 +244,11 @@ func (g *hostGit) complete(job *hostGitJob, result gitrepository.Result, dataLim
 			delete(g.leases, job.request.Root)
 		}
 	}
+}
+
+func gitOwnerMutation(request gitrepository.Request) bool {
+	// A remote GitHub context also accompanies reads; lease ownership alone does
+	// not turn discovery, inspection or status traffic into a mutation.
+	request.GitHubContext = ""
+	return gitRequiresLease(request)
 }

@@ -1,4 +1,4 @@
-package main
+package git
 
 import (
 	"context"
@@ -19,7 +19,7 @@ const gitAggregateBytes = 256 * 1024 * 1024
 const gitReceiptTTL = 5 * time.Minute
 const gitLeaseIdle = 45 * time.Second
 
-type hostGitRequest struct {
+type Request struct {
 	Owner       string                `json:"owner"`
 	ID          string                `json:"id"`
 	OperationID string                `json:"operationID"`
@@ -33,21 +33,21 @@ type hostGitRequest struct {
 	Page        int                   `json:"page"`
 	After       []uint64              `json:"after"`
 }
-type hostGitExecutor interface {
+type Executor interface {
 	ValidateBinding(string, string) bool
 	Execute(context.Context, gitrepository.Request, *os.File, func(gitrepository.Event) error) gitrepository.Result
 	Close()
 }
 
-type hostGit struct {
-	recordOwnerEvent   func(activity.Event)
-	activityScope      string
-	activityContext    activity.Context
+type Service struct {
+	RecordOwnerEvent   func(activity.Event)
+	ActivityScope      string
+	ActivityContext    activity.Context
 	retainActiveLeases bool
-	leaseIdle          time.Duration
-	receiptTTL         time.Duration
+	LeaseIdle          time.Duration
+	ReceiptTTL         time.Duration
 	mu                 sync.Mutex
-	service            hostGitExecutor
+	Executor           Executor
 	leases             map[string]*hostGitLease
 	jobs               map[string]*hostGitJob
 	inputs             map[string]*hostGitInput
@@ -66,23 +66,36 @@ type hostGitLease struct {
 	active                    int
 }
 
-func newHostGit() *hostGit {
-	return &hostGit{leaseIdle: gitLeaseIdle, service: gitrepository.New(), leases: map[string]*hostGitLease{}, jobs: map[string]*hostGitJob{}, inputs: map[string]*hostGitInput{}}
+func New() *Service {
+	return &Service{LeaseIdle: gitLeaseIdle, Executor: gitrepository.New(), leases: map[string]*hostGitLease{}, jobs: map[string]*hostGitJob{}, inputs: map[string]*hostGitInput{}}
 }
-func gitOpaqueToken() string {
+
+// NewRemote serves git over a remote executor. Leases of running jobs outlive the idle timeout.
+func NewRemote(e Executor) *Service {
+	return &Service{LeaseIdle: gitLeaseIdle, retainActiveLeases: true, Executor: e, leases: map[string]*hostGitLease{}, jobs: map[string]*hostGitJob{}, inputs: map[string]*hostGitInput{}}
+}
+
+// Counts reports retained jobs, leases and job bytes. For tests.
+func (g *Service) Counts() (jobs, leases, bytes int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return len(g.jobs), len(g.leases), g.bytesLocked()
+}
+
+func OpaqueToken() string {
 	var value [32]byte
 	if _, err := rand.Read(value[:]); err != nil {
 		return ""
 	}
 	return hex.EncodeToString(value[:])
 }
-func (g *hostGit) receiptLifetime() time.Duration {
-	if g.receiptTTL > 0 {
-		return g.receiptTTL
+func (g *Service) receiptLifetime() time.Duration {
+	if g.ReceiptTTL > 0 {
+		return g.ReceiptTTL
 	}
 	return gitReceiptTTL
 }
-func (g *hostGit) cleanLocked() {
+func (g *Service) cleanLocked() {
 	now := time.Now()
 	for key, input := range g.inputs {
 		if now.Sub(input.touched) > time.Minute {
@@ -95,12 +108,12 @@ func (g *hostGit) cleanLocked() {
 		}
 	}
 	for root, lease := range g.leases {
-		if !lease.ownerWorkflow && now.Sub(lease.touched) > g.leaseIdle && !(g.retainActiveLeases && lease.active > 0) {
+		if !lease.ownerWorkflow && now.Sub(lease.touched) > g.LeaseIdle && !(g.retainActiveLeases && lease.active > 0) {
 			g.revokeLocked(root, lease)
 		}
 	}
 }
-func (g *hostGit) revokeLocked(root string, lease *hostGitLease) {
+func (g *Service) revokeLocked(root string, lease *hostGitLease) {
 	lease.revoked = true
 	if lease.timer != nil {
 		lease.timer.Stop()
@@ -115,7 +128,7 @@ func (g *hostGit) revokeLocked(root string, lease *hostGitLease) {
 		delete(g.leases, root)
 	}
 }
-func (g *hostGit) bytesLocked() int {
+func (g *Service) bytesLocked() int {
 	total := 0
 	for _, input := range g.inputs {
 		total += len(input.data)
@@ -128,8 +141,8 @@ func (g *hostGit) bytesLocked() int {
 	}
 	return total
 }
-func (g *hostGit) execute(ctx context.Context, method string, payload json.RawMessage, forwardedHost bool) (any, string) {
-	var request hostGitRequest
+func (g *Service) Execute(ctx context.Context, method string, payload json.RawMessage, forwardedHost bool) (any, string) {
+	var request Request
 	if json.Unmarshal(payload, &request) != nil {
 		return nil, "invalid_request"
 	}
@@ -214,8 +227,8 @@ func (g *hostGit) execute(ctx context.Context, method string, payload json.RawMe
 	}
 	return nil, "unsupported_method"
 }
-func (g *hostGit) leaseLocked(method string, r hostGitRequest) (any, string) {
-	if !g.service.ValidateBinding(r.Repository, r.Root) {
+func (g *Service) leaseLocked(method string, r Request) (any, string) {
+	if !g.Executor.ValidateBinding(r.Repository, r.Root) {
 		return nil, "invalid_repository"
 	}
 	lease := g.leases[r.Root]
@@ -231,7 +244,7 @@ func (g *hostGit) leaseLocked(method string, r hostGitRequest) (any, string) {
 			return nil, "busy"
 		}
 		if lease == nil {
-			token := gitOpaqueToken()
+			token := OpaqueToken()
 			if token == "" {
 				return nil, "unavailable"
 			}
@@ -253,8 +266,8 @@ func (g *hostGit) leaseLocked(method string, r hostGitRequest) (any, string) {
 		Lease string `json:"lease"`
 	}{lease.token}, ""
 }
-func (g *hostGit) inputLocked(r hostGitRequest) (any, string) {
-	if r.ID == "" || len(r.ID) > 128 || len(r.Data) == 0 || len(r.Data) > gitrepository.ChunkBytes || !g.service.ValidateBinding(r.Repository, r.Root) {
+func (g *Service) inputLocked(r Request) (any, string) {
+	if r.ID == "" || len(r.ID) > 128 || len(r.Data) == 0 || len(r.Data) > gitrepository.ChunkBytes || !g.Executor.ValidateBinding(r.Repository, r.Root) {
 		return nil, "invalid_request"
 	}
 	if g.jobs[r.ID] != nil {
@@ -283,7 +296,7 @@ func (g *hostGit) inputLocked(r hostGitRequest) (any, string) {
 	}{len(input.data)}, ""
 }
 
-func (g *hostGit) expireInput(id string) {
+func (g *Service) expireInput(id string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	input := g.inputs[id]
@@ -345,13 +358,13 @@ func gitRequiresLease(r gitrepository.Request) bool {
 	return true
 }
 
-func (g *hostGit) touchLeaseLocked(root string, lease *hostGitLease) {
+func (g *Service) touchLeaseLocked(root string, lease *hostGitLease) {
 	lease.touched = time.Now()
 	if lease.timer != nil {
-		lease.timer.Reset(g.leaseIdle)
+		lease.timer.Reset(g.LeaseIdle)
 		return
 	}
-	lease.timer = time.AfterFunc(g.leaseIdle, func() {
+	lease.timer = time.AfterFunc(g.LeaseIdle, func() {
 		g.mu.Lock()
 		defer g.mu.Unlock()
 		if g.leases[root] != lease || lease.revoked {
@@ -360,11 +373,28 @@ func (g *hostGit) touchLeaseLocked(root string, lease *hostGitLease) {
 		if g.retainActiveLeases && lease.active > 0 {
 			lease.touched = time.Now()
 		}
-		remaining := g.leaseIdle - time.Since(lease.touched)
+		remaining := g.LeaseIdle - time.Since(lease.touched)
 		if remaining > 0 {
 			lease.timer.Reset(remaining)
 			return
 		}
 		g.revokeLocked(root, lease)
 	})
+}
+
+// Held until the owner worker exits, including when the viewer disconnects.
+func (g *Service) AcquireWorkflowLease(root string) (func(), bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.cleanLocked()
+	if g.leases[root] != nil {
+		return nil, false
+	}
+	lease := &hostGitLease{ownerWorkflow: true}
+	g.leases[root] = lease
+	return func() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		g.revokeLocked(root, lease)
+	}, true
 }

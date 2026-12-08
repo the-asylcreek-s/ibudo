@@ -50,7 +50,7 @@ func (w *githubMutationWorker) finishMerge(ctx context.Context, number int) {
 	local := w.checkout
 	if w.alternateCheckout && (switchPending || localDeletePending) {
 		local = nil
-		if release, ok := w.host.git.acquireGitHubWorkflowLease(w.record.CheckoutRoot); ok {
+		if release, ok := w.host.git.AcquireWorkflowLease(w.record.CheckoutRoot); ok {
 			defer release()
 			local = w.host.openOriginalGitHubCheckout(ctx, w.record)
 		}

@@ -1,4 +1,4 @@
-package main
+package git
 
 import (
 	"context"
@@ -12,7 +12,7 @@ import (
 func TestAbandonedGitInputExpiresAfterLastChunk(t *testing.T) {
 	g, repo := gitFixture(t)
 	synctest.Test(t, func(t *testing.T) {
-		input := hostGitRequest{Owner: "viewer", ID: "abandoned", Repository: repo.Token, Root: repo.Root, Data: []byte("first")}
+		input := Request{Owner: "viewer", ID: "abandoned", Repository: repo.Token, Root: repo.Root, Data: []byte("first")}
 		if _, code := gitCall(g, "git.command.input", input); code != "" {
 			t.Fatal(code)
 		}
@@ -52,20 +52,20 @@ func (expiryInputExecutor) Close() {}
 
 func TestGitInputReplacementSurvivesConsumedInputTimer(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		g := newHostGit()
-		g.service.Close()
-		g.service = expiryInputExecutor{}
-		g.receiptTTL = time.Second
-		input := hostGitRequest{Owner: "viewer", ID: "reused", Repository: "repo", Root: "/fixture", Data: []byte("x")}
+		g := New()
+		g.Executor.Close()
+		g.Executor = expiryInputExecutor{}
+		g.ReceiptTTL = time.Second
+		input := Request{Owner: "viewer", ID: "reused", Repository: "repo", Root: "/fixture", Data: []byte("x")}
 		if _, code := gitCall(g, "git.command.input", input); code != "" {
 			t.Fatal(code)
 		}
-		command := hostGitRequest{Owner: input.Owner, ID: input.ID, Request: gitrepository.Request{Method: "git.run", Repository: input.Repository, Root: input.Root, Arguments: []string{"cat-file", "--batch"}, InputBytes: 1}}
+		command := Request{Owner: input.Owner, ID: input.ID, Request: gitrepository.Request{Method: "git.run", Repository: input.Repository, Root: input.Root, Arguments: []string{"cat-file", "--batch"}, InputBytes: 1}}
 		if _, code := gitCall(g, "git.command.start", command); code != "" {
 			t.Fatal(code)
 		}
 		synctest.Wait()
-		if _, code := gitCall(g, "git.command.ack", hostGitRequest{Owner: input.Owner, ID: input.ID, Repository: input.Repository, Root: input.Root}); code != "" {
+		if _, code := gitCall(g, "git.command.ack", Request{Owner: input.Owner, ID: input.ID, Repository: input.Repository, Root: input.Root}); code != "" {
 			t.Fatal(code)
 		}
 		time.Sleep(2 * time.Second)
