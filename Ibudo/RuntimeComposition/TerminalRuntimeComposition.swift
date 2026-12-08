@@ -114,7 +114,9 @@ extension TerminalRuntimeBootstrap {
     }
     let registryAssembly = launchAssembly.registryAssembly
     let configurationOwner = inputs.core.configuration.map {
-      AppConfigurationOwner(configuration: $0, activityEventStore: activityEventStore)
+      AppConfigurationOwner(
+        configuration: $0, activityEventStore: activityEventStore,
+        ghosttyFonts: { TerminalConfigRuntimeBridge().ghosttyFontDefaults(configuration: $0) })
     }
     let reloadCoordinator = TerminalConfigReloadCoordinator(
       storeProvider: { workspaceStoreReference.resolved().selectedTabStore },

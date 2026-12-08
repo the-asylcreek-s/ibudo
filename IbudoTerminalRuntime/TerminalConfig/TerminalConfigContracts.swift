@@ -3,6 +3,8 @@ import Foundation
 public enum TerminalConfigOverride: Equatable, Sendable {
   case fontFamily(String)
   case fontSize(Double)
+  /// Variable-font weight axis, 100...900.
+  case fontWeight(Int)
   case shellIntegration(Bool)
   case custom(String, String)
 }
@@ -21,6 +23,8 @@ public struct TerminalConfigSandwichRequest: Equatable, Sendable {
   public var importedGhosttyConfigPath: String?
   public var shouldReadImportedGhosttyConfig: Bool
   public var explicitIbudoOverrides: [TerminalConfigOverride]
+  /// Theme-derived overrides (fonts, colours), rendered after the user's TOML overrides.
+  public var appearanceOverrides: [TerminalConfigOverride]
   public var paneOverrides: [TerminalConfigOverride]
   public var runtimeEnvironment: [String: String]
   public var diagnostics: [TerminalConfigDiagnostic]
@@ -29,6 +33,7 @@ public struct TerminalConfigSandwichRequest: Equatable, Sendable {
     importedGhosttyConfigPath: String?,
     shouldReadImportedGhosttyConfig: Bool,
     explicitIbudoOverrides: [TerminalConfigOverride] = [],
+    appearanceOverrides: [TerminalConfigOverride] = [],
     paneOverrides: [TerminalConfigOverride] = [],
     runtimeEnvironment: [String: String] = [:],
     diagnostics: [TerminalConfigDiagnostic] = []
@@ -36,6 +41,7 @@ public struct TerminalConfigSandwichRequest: Equatable, Sendable {
     self.importedGhosttyConfigPath = importedGhosttyConfigPath
     self.shouldReadImportedGhosttyConfig = shouldReadImportedGhosttyConfig
     self.explicitIbudoOverrides = explicitIbudoOverrides
+    self.appearanceOverrides = appearanceOverrides
     self.paneOverrides = paneOverrides
     self.runtimeEnvironment = runtimeEnvironment
     self.diagnostics = diagnostics

@@ -36,7 +36,9 @@ struct ChipSearchNativeField: NSViewRepresentable {
     context: Context
   ) -> CGSize? {
     guard let width = proposal.width, width.isFinite else { return nil }
-    return CGSize(width: width, height: 24)
+    // Rounded-bezel height follows the font, so it matches SwiftUI's rounded text fields.
+    let height = nsView.intrinsicContentSize.height
+    return CGSize(width: width, height: height > 0 ? height : AppChromeStyle.controlHeight)
   }
 
   func updateNSView(_ field: ChipSearchTextField, context: Context) {

@@ -1,0 +1,75 @@
+import AppKit
+import IbudoCore
+import SwiftUI
+
+/// Font tokens read `FontState`. UI sizes are literals at the default 13 pt and scale with
+/// `appearance.ui_font_size`; code sizes are `appearance.mono_font_size` plus an offset.
+extension IbudoTheme {
+  @MainActor private static var fonts: ResolvedFonts { FontState.shared.fonts }
+
+  @MainActor public static func uiFont(size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
+    let size = fonts.scaledUI(size)
+    switch fonts.ui {
+    case .system: return NSFont.systemFont(ofSize: size, weight: weight)
+    case .named(let name):
+      return namedFont(name, size: size, weight: weight)
+        ?? NSFont.systemFont(ofSize: size, weight: weight)
+    }
+  }
+
+  @MainActor public static func swiftUIFont(size: CGFloat, weight: Font.Weight = .regular) -> Font {
+    let size = fonts.scaledUI(size)
+    if case .named(let name) = fonts.ui, NSFont(name: name, size: size) != nil {
+      return .custom(name, size: size).weight(weight)
+    }
+    return .system(size: size, weight: weight)
+  }
+
+  /// SF Symbols keep the system family and only follow the UI size.
+  @MainActor public static func iconFont(size: CGFloat, weight: Font.Weight = .regular) -> Font {
+    .system(size: fonts.scaledUI(size), weight: weight)
+  }
+
+  /// `weight` defaults to `appearance.mono_font_weight`.
+  @MainActor public static func codeFont(offset: CGFloat = 0, weight: NSFont.Weight? = nil)
+    -> NSFont
+  {
+    let size = fonts.monoSize + offset
+    let weight = weight ?? nsWeight(fonts.monoWeight)
+    if case .named(let name) = fonts.mono, let font = namedFont(name, size: size, weight: weight) {
+      return font
+    }
+    return NSFont.monospacedSystemFont(ofSize: size, weight: weight)
+  }
+
+  @MainActor public static func swiftUICodeFont(offset: CGFloat = 0, weight: Font.Weight? = nil)
+    -> Font
+  {
+    let size = fonts.monoSize + offset
+    let weight = weight ?? swiftUIWeight(fonts.monoWeight)
+    if case .named(let name) = fonts.mono, NSFont(name: name, size: size) != nil {
+      return .custom(name, size: size).weight(weight)
+    }
+    return .system(size: size, weight: weight, design: .monospaced)
+  }
+
+  private static func namedFont(_ family: String, size: CGFloat, weight: NSFont.Weight) -> NSFont? {
+    NSFont(
+      descriptor: NSFontDescriptor(fontAttributes: [
+        .family: family, .traits: [NSFontDescriptor.TraitKey.weight: weight],
+      ]), size: size)
+  }
+
+  /// Nearest named weight for a CSS-style 100...900 value.
+  private static func weightIndex(_ wght: Int) -> Int { min(max((wght + 50) / 100 - 1, 0), 8) }
+
+  private static func nsWeight(_ wght: Int) -> NSFont.Weight {
+    [.ultraLight, .thin, .light, .regular, .medium, .semibold, .bold, .heavy, .black][
+      weightIndex(wght)]
+  }
+
+  private static func swiftUIWeight(_ wght: Int) -> Font.Weight {
+    [.ultraLight, .thin, .light, .regular, .medium, .semibold, .bold, .heavy, .black][
+      weightIndex(wght)]
+  }
+}

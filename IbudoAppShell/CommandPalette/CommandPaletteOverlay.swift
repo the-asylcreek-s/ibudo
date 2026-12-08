@@ -481,7 +481,7 @@ private struct CommandPalettePanel: View {
 
         if let scope = controller.activeScope {
           Text("\(scope.title) ›")
-            .font(.system(size: 12, weight: .medium))
+            .font(AppChromeStyle.labelFont(size: 12))
             .foregroundStyle(AppChromeStyle.secondaryText)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)

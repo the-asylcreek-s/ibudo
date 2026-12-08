@@ -537,11 +537,11 @@ enum BrowserPaneChrome {
     IbudoTheme.nsForeground.withAlphaComponent(0.40)
   }
 
-  static func font(size: CGFloat, weight: Font.Weight = .regular) -> Font {
+  @MainActor static func font(size: CGFloat, weight: Font.Weight = .regular) -> Font {
     IbudoTheme.swiftUIFont(size: size, weight: weight)
   }
 
-  static func nsFont(size: CGFloat) -> NSFont {
+  @MainActor static func nsFont(size: CGFloat) -> NSFont {
     IbudoTheme.uiFont(size: size)
   }
 }

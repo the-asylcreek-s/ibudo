@@ -519,8 +519,6 @@ public struct FilePreviewTextHost: NSViewRepresentable {
   }
 
   private static func configure(_ textView: FilePreviewTextContentView) {
-    let font = IbudoTheme.codeFont(size: 12)
-    textView.font = font
     textView.refreshTheme()
     textView.drawsBackground = false
     textView.backgroundColor = .clear
@@ -627,6 +625,12 @@ private final class FilePreviewTextContentView: NSTextView, PaneOwnedTextInputRe
   func refreshTheme() {
     textColor = IbudoTheme.nsForeground.withAlphaComponent(0.90)
     insertionPointColor = IbudoTheme.nsForeground
+    let font = IbudoTheme.codeFont(offset: -1)
+    if self.font != font {
+      self.font = font
+      // The container sizes the text from the font's metrics.
+      enclosingScrollView?.superview?.needsLayout = true
+    }
   }
 }
 
