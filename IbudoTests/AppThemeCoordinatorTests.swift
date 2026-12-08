@@ -39,15 +39,13 @@ final class AppThemeCoordinatorTests: XCTestCase {
     super.tearDown()
   }
 
-  private func configuration(_ toml: String? = nil) throws -> ConfigurationBootstrapResult {
+  private let ghosttyDefaults = ResolvedTerminalColors(
+    background: ThemeColor(hex: "#000000")!, foreground: ThemeColor(hex: "#ffffff")!)
+
+  private func configuration() throws -> ConfigurationBootstrapResult {
     let root = FileManager.default.temporaryDirectory
       .appendingPathComponent("theme-coordinator-\(UUID().uuidString)", isDirectory: true)
     roots.append(root)
-    if let toml {
-      try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-      try toml.write(
-        to: root.appendingPathComponent("config.toml"), atomically: true, encoding: .utf8)
-    }
     return try ConfigurationBootstrapper(pathResolver: .testing(configRootURL: root)).bootstrap()
   }
 
@@ -67,34 +65,86 @@ final class AppThemeCoordinatorTests: XCTestCase {
     XCTAssertFalse(bridge.appearanceOverrides().contains(.background("#123456")))
   }
 
-  func testResolveAppliesThePickedThemeAndReloadsTerminalsOnlyWhenItChanges() async throws {
+  func testResolveAppliesTheThemeAndReloadsTerminalsOnlyWhenItChanges() async throws {
+    var custom: ResolvedTerminalColors?
     var reloads = 0
-    let coordinator = AppThemeCoordinator(catalog: { _ in StubBundledThemes.catalog })
+    let coordinator = AppThemeCoordinator(
+      catalog: { _ in StubBundledThemes.catalog },
+      ghosttyColors: { _ in custom }, ghosttyDefaults: { self.ghosttyDefaults },
+      systemAppearance: { .dark })
     coordinator.reloadTerminals = { reloads += 1 }
-    let picked = try configuration(
-      "[appearance]\ntheme_source = \"vscode\"\ntheme = \"gruvbox-light-hard\"\n")
+    let configuration = try configuration()
 
-    let diagnostic = await coordinator.resolveAndApply(picked)
-    XCTAssertNil(diagnostic)
-    XCTAssertEqual(ThemeState.shared.theme.id, "bundled:gruvbox-light-hard")
+    await coordinator.resolveAndApply(configuration)
+    XCTAssertEqual(ThemeState.shared.theme.id, "bundled:gruvbox-dark-hard")
     XCTAssertTrue(ThemeState.shared.writesTerminalOverrides)
     XCTAssertEqual(reloads, 1)
 
-    await coordinator.resolveAndApply(picked)
+    await coordinator.resolveAndApply(configuration)
     XCTAssertEqual(reloads, 1)
 
-    // Nothing picked: the terminal keeps the colours its own config gives it.
-    await coordinator.resolveAndApply(try configuration())
+    custom = ResolvedTerminalColors(
+      background: ThemeColor(hex: "#123456")!, foreground: ThemeColor(hex: "#ffffff")!)
+    await coordinator.resolveAndApply(configuration)
     XCTAssertFalse(ThemeState.shared.writesTerminalOverrides)
+    XCTAssertEqual(ThemeState.shared.theme.terminal.background, ThemeColor(hex: "#123456"))
     XCTAssertEqual(reloads, 2)
   }
 
-  func testAPickThatCannotBeLoadedKeepsTheDefaultAndReportsWhy() async throws {
-    let coordinator = AppThemeCoordinator(catalog: { _ in ThemeCatalog(sources: []) })
-    let diagnostic = await coordinator.resolveAndApply(
-      try configuration("[appearance]\ntheme_source = \"ghostty\"\ntheme = \"nope\"\n"))
-    XCTAssertEqual(diagnostic?.contains("ghostty:nope"), true)
-    XCTAssertFalse(ThemeState.shared.writesTerminalOverrides)
+  func testSystemAppearanceChangeReresolvesOnlyWhileTheBundledDefaultIsActive() async throws {
+    var system = ThemeDefinition.Appearance.dark
+    var resolves = 0
+    let systemCenter = NotificationCenter()
+    let coordinator = AppThemeCoordinator(
+      catalog: { _ in
+        resolves += 1
+        return StubBundledThemes.catalog
+      },
+      ghosttyColors: { _ in nil }, ghosttyDefaults: { self.ghosttyDefaults },
+      systemAppearance: { system })
+    await coordinator.resolveAndApply(try configuration())
+    coordinator.followSystemAppearance(systemCenter: systemCenter, appCenter: NotificationCenter())
+    XCTAssertEqual(ThemeState.shared.theme.id, "bundled:gruvbox-dark-hard")
+
+    system = .light
+    systemCenter.post(name: SystemAppearanceObserver.notificationName, object: nil)
+    await waitUntil { ThemeState.shared.theme.id == "bundled:gruvbox-light-hard" }
+    XCTAssertEqual(ThemeState.shared.theme.id, "bundled:gruvbox-light-hard")
+
+    // A picked theme stays put when the system flips back.
+    coordinator.apply(
+      ThemeResolution(
+        theme: .gruvboxDark, qualifiedID: "debug", origin: .picked, writesTerminalOverrides: true))
+    let before = resolves
+    system = .dark
+    systemCenter.post(name: SystemAppearanceObserver.notificationName, object: nil)
+    for _ in 0..<50 { await Task.yield() }
+    XCTAssertEqual(resolves, before)
+    XCTAssertEqual(ThemeState.shared.theme.id, ThemeDefinition.gruvboxDark.id)
+  }
+
+  func testObserverReportsAChangeOnceAndAlsoWhenTheAppBecomesActive() async {
+    var system = ThemeDefinition.Appearance.dark
+    var changes: [ThemeDefinition.Appearance] = []
+    let systemCenter = NotificationCenter()
+    let appCenter = NotificationCenter()
+    let observer = SystemAppearanceObserver(
+      systemCenter: systemCenter, appCenter: appCenter, read: { system },
+      onChange: { changes.append($0) })
+    defer { observer.stop() }
+
+    systemCenter.post(name: SystemAppearanceObserver.notificationName, object: nil)
+    system = .light
+    systemCenter.post(name: SystemAppearanceObserver.notificationName, object: nil)
+    systemCenter.post(name: SystemAppearanceObserver.notificationName, object: nil)
+    await waitUntil { !changes.isEmpty }
+    XCTAssertEqual(changes, [.light])
+
+    // A missed system notification is caught when the app comes forward.
+    system = .dark
+    appCenter.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+    await waitUntil { changes.count == 2 }
+    XCTAssertEqual(changes, [.light, .dark])
   }
 
   func testReloadShowsTheThemeDiagnosticAndClearsItOnceThePickResolves() async throws {

@@ -113,6 +113,23 @@ extension GhosttyTerminalRuntimeAdapter {
       .resolvedHostConfiguration
   }
 
+  /// The colours Ghostty finalizes for `configuration`, imports included.
+  public static func resolveColors(
+    for configuration: EffectiveTerminalConfiguration
+  ) -> ResolvedTerminalColors? {
+    colors(of: TerminalController(configSource: configSource(for: configuration), theme: TerminalTheme()))
+  }
+
+  /// Ghostty's built-in colours: an empty config. libghostty-spm never reads the user's own files.
+  public static let defaultColors: ResolvedTerminalColors? = colors(
+    of: TerminalController(configSource: .none, theme: TerminalTheme()))
+
+  private static func colors(of controller: TerminalController) -> ResolvedTerminalColors? {
+    controller.resolvedAppearance.flatMap {
+      ResolvedTerminalColors(colors: $0.colors, palette: $0.palette)
+    }
+  }
+
   internal static func configSource(
     for configuration: EffectiveTerminalConfiguration
   ) -> TerminalController.ConfigSource {

@@ -16,36 +16,47 @@ final class AppThemeCoordinator {
 
   private(set) var resolution: ThemeResolution?
   private let catalog: @MainActor (ConfigurationBootstrapResult) -> ThemeCatalog
+  private let ghosttyColors: @MainActor (ConfigurationBootstrapResult) -> ResolvedTerminalColors?
+  private let ghosttyDefaults: @MainActor () -> ResolvedTerminalColors?
+  private let systemAppearance: @MainActor () -> ThemeDefinition.Appearance
   private var configuration: ConfigurationBootstrapResult?
   private var generation = 0
+  private var observer: SystemAppearanceObserver?
 
   init(
     catalog: @escaping @MainActor (ConfigurationBootstrapResult) -> ThemeCatalog =
-      AppThemeCoordinator.productionCatalog
+      AppThemeCoordinator.productionCatalog,
+    ghosttyColors: @escaping @MainActor (ConfigurationBootstrapResult) -> ResolvedTerminalColors? = {
+      TerminalConfigRuntimeBridge().ghosttyColors(configuration: $0)
+    },
+    ghosttyDefaults: @escaping @MainActor () -> ResolvedTerminalColors? = {
+      GhosttyTerminalRuntimeAdapter.defaultColors
+    },
+    systemAppearance: @escaping @MainActor () -> ThemeDefinition.Appearance = {
+      SystemAppearanceObserver.readSystemAppearance()
+    }
   ) {
     self.catalog = catalog
+    self.ghosttyColors = ghosttyColors
+    self.ghosttyDefaults = ghosttyDefaults
+    self.systemAppearance = systemAppearance
   }
 
-  /// Resolves the theme `configuration` picks and applies it. Returns why the pick was not used, if
-  /// it was not. A newer call supersedes this one while it is resolving.
+  /// Resolves the theme `configuration` asks for and applies it. Returns why the pick was not used,
+  /// if it was not. A newer call supersedes this one while it is resolving.
   @discardableResult
   func resolveAndApply(_ configuration: ConfigurationBootstrapResult) async -> String? {
     self.configuration = configuration
     generation += 1
     let mine = generation
-    var resolved = ThemeResolution(
-      theme: .gruvboxDark, qualifiedID: "gruvbox-dark", origin: .bundledDefault,
-      writesTerminalOverrides: false)
-    if let picked = configuration.config.appearance.pickedThemeID {
-      do {
-        resolved = ThemeResolution(
-          theme: try await catalog(configuration).load(qualified: picked), qualifiedID: picked,
-          origin: .picked, writesTerminalOverrides: true)
-      } catch {
-        resolved.diagnostic =
-          "Theme '\(picked)' could not be loaded (\((error as? ThemeError) == .notFound ? "not found" : "unreadable or invalid")); using the default."
-      }
-    }
+    let catalog = catalog(configuration)
+    let ghosttyColors = ghosttyColors
+    let ghosttyDefaults = ghosttyDefaults
+    let resolved = await DefaultThemeResolver.resolve(
+      picked: configuration.config.appearance.pickedThemeID, catalog: catalog,
+      ghostty: { await ghosttyColors(configuration) },
+      ghosttyDefaults: { await ghosttyDefaults() },
+      system: systemAppearance())
     if mine == generation { apply(resolved) }
     return resolved.diagnostic
   }
@@ -70,6 +81,22 @@ final class AppThemeCoordinator {
     apply(
       ThemeResolution(
         theme: theme, qualifiedID: qualifiedID, origin: .picked, writesTerminalOverrides: true))
+  }
+
+  /// Re-resolves when macOS switches between light and dark, while the bundled default is in use.
+  /// A picked theme or the user's Ghostty colours do not follow the system.
+  func followSystemAppearance(
+    systemCenter: NotificationCenter = DistributedNotificationCenter.default(),
+    appCenter: NotificationCenter = .default,
+    read: (@MainActor () -> ThemeDefinition.Appearance)? = nil
+  ) {
+    observer?.stop()
+    observer = SystemAppearanceObserver(
+      systemCenter: systemCenter, appCenter: appCenter, read: read ?? systemAppearance
+    ) { [weak self] _ in
+      guard let self, resolution?.origin == .bundledDefault, let configuration else { return }
+      Task { await self.resolveAndApply(configuration) }
+    }
   }
 
   /// Themes the user installed, then Ghostty theme files, then the ones shipped in the app.

@@ -178,6 +178,7 @@ final class IbudoAppLaunch {
         activityStore: activityStore, appDelegate: appDelegate, clientDatabase: clientDatabase,
         ownerService: service, status: status, loadedLayout: loaded,
         credentialService: credentialService)
+      AppThemeCoordinator.shared.followSystemAppearance()
       runtime?.settingsConfiguration?.setThemeDiagnostic(themeDiagnostic)
       if themeDiagnostic != nil { lifecycleRecorder.record(.warning("theme.pick_unavailable")) }
       let controlSocketPath = runtime?.localControlSocketPath

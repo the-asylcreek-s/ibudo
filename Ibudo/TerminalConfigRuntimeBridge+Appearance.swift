@@ -33,4 +33,19 @@ extension TerminalConfigRuntimeBridge {
     else { return nil }
     return GhosttyFontDefaults(families: families, size: size)
   }
+
+  /// The colours of the user's own Ghostty config alone, before theme overrides. Nil when no Ghostty
+  /// config is imported, so the probe costs nothing for users without one.
+  func ghosttyColors(configuration: ConfigurationBootstrapResult) -> ResolvedTerminalColors? {
+    var diagnostics: [TerminalConfigDiagnostic] = []
+    guard let importedPath = importedGhosttyConfigPath(for: configuration.config, diagnostics: &diagnostics)
+    else { return nil }
+    let layer = renderer.render(
+      TerminalConfigSandwichRequest(
+        importedGhosttyConfigPath: importedPath, shouldReadImportedGhosttyConfig: true)
+    ).preRecursiveContents
+    return GhosttyTerminalRuntimeAdapter.resolveColors(
+      for: EffectiveTerminalConfiguration(
+        contents: layer, fingerprint: "ghostty-colors", layerNames: ["ibudo_defaults"]))
+  }
 }
