@@ -2,7 +2,7 @@ import Foundation
 
 /// Uses exactly the loader's section/key and comment rules; never serializes unrelated values.
 enum ConfigurationSourceMutation {
-  static func replace(setting: ConfigurationSetting, replacement: String?, source: String) throws -> String {
+  static func replace(settingKey: String, replacement: String?, source: String) throws -> String {
     // The loader ignores unknown values. Refuse multiline constructs whose contents
     // could otherwise look like a known assignment to this line-oriented editor.
     guard !source.contains("\"\"\""), !source.contains("'''"),
@@ -11,7 +11,7 @@ enum ConfigurationSourceMutation {
     var lines = source.components(separatedBy: "\n")
     var section = ""
     var matches: [(Int, Range<String.Index>)] = []
-    let parent = setting.rawValue.split(separator: ".").dropLast().joined(separator: ".")
+    let parent = settingKey.split(separator: ".").dropLast().joined(separator: ".")
     var insertionSection: (name: String, end: Int)?
     var rootSibling = false
     let parser = SimpleTomlParser()
@@ -33,10 +33,10 @@ enum ConfigurationSourceMutation {
       let fullKey = section.isEmpty ? key : section + "." + key
       if section.isEmpty, key.hasPrefix(parent + ".") { rootSibling = true }
       // Inline tables and scalar ancestors cannot be extended by a later assignment.
-      guard !setting.rawValue.hasPrefix(fullKey + ".") else {
+      guard !settingKey.hasPrefix(fullKey + ".") else {
         throw ConfigurationSourceEditError.ambiguousAssignment
       }
-      guard fullKey == setting.rawValue else { continue }
+      guard fullKey == settingKey else { continue }
       let tail = content[content.index(after: equals)...]
       let value = tail.trimmingCharacters(in: .whitespacesAndNewlines)
       guard !value.isEmpty, let range = raw.range(of: value, range: raw.index(after: equals)..<raw.endIndex) else {
@@ -68,7 +68,7 @@ enum ConfigurationSourceMutation {
     guard let replacement else { return source }
     let ending = source.contains("\r\n") ? "\r\n" : "\n"
     if let insertionSection {
-      let key = String(setting.rawValue.dropFirst(insertionSection.name.count + 1))
+      let key = String(settingKey.dropFirst(insertionSection.name.count + 1))
       let assignment = "\(key) = \(replacement)"
       if insertionSection.end < lines.count {
         lines.insert(assignment + (ending == "\r\n" ? "\r" : ""), at: insertionSection.end)
@@ -77,9 +77,9 @@ enum ConfigurationSourceMutation {
       return source + (source.hasSuffix("\n") ? "" : ending) + assignment + ending
     }
     if rootSibling {
-      return "\(setting.rawValue) = \(replacement)\(ending)" + source
+      return "\(settingKey) = \(replacement)\(ending)" + source
     }
-    let key = setting.rawValue.split(separator: ".").last!
+    let key = settingKey.split(separator: ".").last!
     let prefix = source.isEmpty || source.hasSuffix("\n") ? "" : ending
     return source + prefix + "[\(parent)]\(ending)\(key) = \(replacement)\(ending)"
   }

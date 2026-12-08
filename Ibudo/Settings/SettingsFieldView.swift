@@ -91,8 +91,8 @@ struct SettingsFieldView: View {
 
   private var rowHelp: String {
     switch setting {
-    case .fontFamily: "Override the font supplied by Ghostty."
-    case .fontSize: "Override the terminal font size in points."
+    case .monoFont: "Override the font supplied by Ghostty."
+    case .monoFontSize: "Override the font size in points for terminals and code."
     case .shellIntegration: "Existing shells keep their startup behavior."
     default: setting.help
     }

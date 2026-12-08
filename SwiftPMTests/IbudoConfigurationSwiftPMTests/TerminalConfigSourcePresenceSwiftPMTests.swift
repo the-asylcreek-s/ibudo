@@ -17,6 +17,8 @@ struct TerminalConfigSourcePresenceSwiftPMTests {
 
     #expect(!result.sourcePresence.contains("terminal.profile.global.font_family"))
     #expect(!result.sourcePresence.contains("terminal.profile.global.font_size"))
+    #expect(!result.sourcePresence.contains("appearance.mono_font"))
+    #expect(!result.sourcePresence.contains("appearance.mono_font_size"))
     #expect(!result.sourcePresence.contains("terminal.profile.global.shell_integration"))
   }
 
@@ -34,6 +36,8 @@ struct TerminalConfigSourcePresenceSwiftPMTests {
 
     #expect(result.sourcePresence.contains("terminal.profile.global.font_family"))
     #expect(result.sourcePresence.contains("terminal.profile.global.font_size"))
+    #expect(result.sourcePresence.contains("appearance.mono_font"))
+    #expect(result.sourcePresence.contains("appearance.mono_font_size"))
     #expect(result.sourcePresence.contains("terminal.profile.global.shell_integration"))
   }
 

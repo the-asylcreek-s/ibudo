@@ -203,7 +203,7 @@ struct IbudoConfigLoaderSwiftPMTests {
     let result = IbudoConfigLoader().loadConfig(from: url)
 
     #expect(result.state == .loaded)
-    #expect(result.config.terminal.global.fontFamily == "Maple \"Mono\"")
+    #expect(result.config.appearance.monoFont == "Maple \"Mono\"")
     #expect(result.sourcePresence.contains("terminal.profile.global.font_family"))
     #expect(result.diagnostics.isEmpty)
   }
