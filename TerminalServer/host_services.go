@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"ibudo-terminal-server/internal/activity"
+	"ibudo-terminal-server/internal/exchange"
 	"ibudo-terminal-server/internal/git"
 	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/ports"
@@ -34,8 +35,8 @@ type hostServices struct {
 	storage            *storage.Store
 	storageRetry       sync.Mutex
 	sshExchanges       *sshExchanges
-	snippets           *hostExchanges
-	sessions           *hostExchanges
+	snippets           *exchange.Exchanges
+	sessions           *exchange.Exchanges
 	sessionMu          sync.Mutex
 	composerTabs       map[string]*composerTab // Guarded by sessionMu.
 	sessionCounter     uint64
@@ -60,7 +61,7 @@ func newHostServices(dir, epoch string, macStorage ...bool) (*hostServices, erro
 	if err != nil {
 		return nil, err
 	}
-	h := &hostServices{identity: hostapi.Identity{ServerID: id, Epoch: epoch}, changed: make(chan struct{}), sshRowWake: make(chan struct{}, 1), git: git.New(), sshExchanges: newSSHExchanges(), snippets: newHostExchanges(), sessions: newHostExchanges(), storage: storage.New(dir, len(macStorage) > 0 && macStorage[0])}
+	h := &hostServices{identity: hostapi.Identity{ServerID: id, Epoch: epoch}, changed: make(chan struct{}), sshRowWake: make(chan struct{}, 1), git: git.New(), sshExchanges: newSSHExchanges(), snippets: exchange.New(), sessions: exchange.New(), storage: storage.New(dir, len(macStorage) > 0 && macStorage[0])}
 	h.deviceKind = hostDeviceKind()
 	h.terminalPolicyPath = filepath.Join(dir, "terminal-policy.json")
 	h.activity = activity.New(h.storage, h.identity)
@@ -309,7 +310,7 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 		}
 	case "session.exchange.begin", "session.exchange.append", "session.exchange.submit", "session.exchange.status", "session.exchange.page", "session.exchange.release":
 		var code, detail string
-		result, code, detail = h.sessions.execute(strings.TrimPrefix(req.Method, "session.exchange."), req.Payload, directOwnerGUI(ctx),
+		result, code, detail = h.sessions.Execute(strings.TrimPrefix(req.Method, "session.exchange."), req.Payload, directOwnerGUI(ctx),
 			[]string{"read", "reset", "acknowledgeReset"}, h.writeSessionOperation)
 		if code != "" {
 			return fail(code, hostapi.InvalidRequestMessage("Session exchange: ", code, detail))

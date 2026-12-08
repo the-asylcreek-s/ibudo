@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"ibudo-terminal-server/internal/exchange"
 	"ibudo-terminal-server/internal/hostapi"
 )
 
@@ -20,7 +21,7 @@ func snippetFixture(t *testing.T) *hostServices {
 	t.Helper()
 	storage, _ := storageFixture(t)
 
-	return &hostServices{storage: storage, snippets: newHostExchanges(), changed: make(chan struct{})}
+	return &hostServices{storage: storage, snippets: exchange.New(), changed: make(chan struct{})}
 }
 func snippetRun(t *testing.T, h *hostServices, method string, request snippetRequest) (snippetReply, uint64, string) {
 	t.Helper()
@@ -141,7 +142,7 @@ func TestSnippetsRollbackBeforeInvalidation(t *testing.T) {
 		t.Fatal(revision, code)
 	}
 }
-func snippetExchangeCall(t *testing.T, h *hostServices, method string, request hostExchangeRequest) any {
+func snippetExchangeCall(t *testing.T, h *hostServices, method string, request exchange.Request) any {
 	t.Helper()
 	payload, _ := json.Marshal(request)
 	value, code, _ := h.executeSnippetExchange("snippets.exchange."+method, payload)
@@ -156,16 +157,16 @@ func TestSnippetsLargeExchangeAndNoReplay(t *testing.T) {
 	body := strings.Repeat("long body\r\n\x00", 1500000)
 	input, _ := json.Marshal(snippetRequest{ID: "large", Title: "Large", Body: body})
 	digest := sha256.Sum256(input)
-	receipt := snippetExchangeCall(t, h, "begin", hostExchangeRequest{Method: "create", Size: int64(len(input)), Digest: hex.EncodeToString(digest[:])}).(hostExchangeReceipt)
+	receipt := snippetExchangeCall(t, h, "begin", exchange.Request{Method: "create", Size: int64(len(input)), Digest: hex.EncodeToString(digest[:])}).(exchange.Receipt)
 	id := receipt.ID
-	t.Cleanup(func() { h.snippets.mu.Lock(); defer h.snippets.mu.Unlock(); h.snippets.remove(id) })
-	for offset := 0; offset < len(input); offset += hostExchangeChunkSize {
-		snippetExchangeCall(t, h, "append", hostExchangeRequest{ID: id, Offset: int64(offset), Data: input[offset:min(offset+hostExchangeChunkSize, len(input))]})
+	t.Cleanup(h.snippets.Clear)
+	for offset := 0; offset < len(input); offset += exchange.ChunkSize {
+		snippetExchangeCall(t, h, "append", exchange.Request{ID: id, Offset: int64(offset), Data: input[offset:min(offset+exchange.ChunkSize, len(input))]})
 	}
-	snippetExchangeCall(t, h, "submit", hostExchangeRequest{ID: id})
+	snippetExchangeCall(t, h, "submit", exchange.Request{ID: id})
 	deadline := time.Now().Add(20 * time.Second)
 	for {
-		receipt = snippetExchangeCall(t, h, "status", hostExchangeRequest{ID: id}).(hostExchangeReceipt)
+		receipt = snippetExchangeCall(t, h, "status", exchange.Request{ID: id}).(exchange.Receipt)
 		if receipt.State == "completed" {
 			break
 		}
@@ -179,7 +180,7 @@ func TestSnippetsLargeExchangeAndNoReplay(t *testing.T) {
 	}
 	var output bytes.Buffer
 	for offset := int64(0); offset < receipt.Size; {
-		value := snippetExchangeCall(t, h, "page", hostExchangeRequest{ID: id, Offset: offset})
+		value := snippetExchangeCall(t, h, "page", exchange.Request{ID: id, Offset: offset})
 		encoded, _ := json.Marshal(value)
 		if len(encoded) > 64*1024 {
 			t.Fatal("page exceeds bounded envelope")
@@ -188,7 +189,7 @@ func TestSnippetsLargeExchangeAndNoReplay(t *testing.T) {
 		if err := json.Unmarshal(encoded, &page); err != nil {
 			t.Fatal(err)
 		}
-		if len(page.Data) == 0 || len(page.Data) > hostExchangeChunkSize {
+		if len(page.Data) == 0 || len(page.Data) > exchange.ChunkSize {
 			t.Fatal("bad chunk")
 		}
 		output.Write(page.Data)
@@ -198,12 +199,12 @@ func TestSnippetsLargeExchangeAndNoReplay(t *testing.T) {
 	if err := json.Unmarshal(output.Bytes(), &reply); err != nil || reply.Snippet.Body != body {
 		t.Fatal("body changed", err)
 	}
-	again := snippetExchangeCall(t, h, "submit", hostExchangeRequest{ID: id}).(hostExchangeReceipt)
+	again := snippetExchangeCall(t, h, "submit", exchange.Request{ID: id}).(exchange.Receipt)
 	if again.Revision != 1 || h.currentRevision() != 1 {
 		t.Fatal("replayed mutation")
 	}
-	snippetExchangeCall(t, h, "release", hostExchangeRequest{ID: id})
-	payload, _ := json.Marshal(hostExchangeRequest{ID: id})
+	snippetExchangeCall(t, h, "release", exchange.Request{ID: id})
+	payload, _ := json.Marshal(exchange.Request{ID: id})
 	if _, code, _ := h.executeSnippetExchange("snippets.exchange.submit", payload); code != "missing_operation" {
 		t.Fatal(code)
 	}

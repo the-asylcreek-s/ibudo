@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"ibudo-terminal-server/internal/exchange"
 	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/storage"
 )
@@ -20,7 +21,7 @@ import (
 func sessionFixture(t *testing.T) *hostServices {
 	t.Helper()
 	storage, _ := storageFixture(t)
-	h := &hostServices{storage: storage, identity: hostapi.Identity{ServerID: "owner", Epoch: "epoch"}, sessions: newHostExchanges(), changed: make(chan struct{}), sshRowWake: make(chan struct{}, 1)}
+	h := &hostServices{storage: storage, identity: hostapi.Identity{ServerID: "owner", Epoch: "epoch"}, sessions: exchange.New(), changed: make(chan struct{}), sshRowWake: make(chan struct{}, 1)}
 
 	return h
 }
@@ -200,12 +201,12 @@ func TestSessionLargeReadThroughSharedExchange(t *testing.T) {
 	h := sessionFixture(t)
 	payload := strings.Repeat("x", hostapi.PayloadLimit+1)
 	sessionSQL(t, h, "INSERT INTO session_windows (id,selected_workspace_id,payload,updated_at) VALUES ('window','base',?,'stored timestamp')", payload)
-	call := func(operation string, request hostExchangeRequest, owner bool) (any, string) {
+	call := func(operation string, request exchange.Request, owner bool) (any, string) {
 		data, _ := json.Marshal(request)
-		result, code, _ := h.sessions.execute(operation, data, owner, []string{"read"}, h.writeSessionOperation)
+		result, code, _ := h.sessions.Execute(operation, data, owner, []string{"read"}, h.writeSessionOperation)
 		return result, code
 	}
-	mustCall := func(operation string, request hostExchangeRequest) any {
+	mustCall := func(operation string, request exchange.Request) any {
 		value, code := call(operation, request, false)
 		if code != "" {
 			t.Fatal(operation, code)
@@ -213,8 +214,8 @@ func TestSessionLargeReadThroughSharedExchange(t *testing.T) {
 		return value
 	}
 	digest := sha256.Sum256([]byte("{}"))
-	receipt := mustCall("begin", hostExchangeRequest{Method: "read", Size: 2, Digest: hex.EncodeToString(digest[:])}).(hostExchangeReceipt)
-	request := hostExchangeRequest{ID: receipt.ID}
+	receipt := mustCall("begin", exchange.Request{Method: "read", Size: 2, Digest: hex.EncodeToString(digest[:])}).(exchange.Receipt)
+	request := exchange.Request{ID: receipt.ID}
 	defer mustCall("release", request)
 	if _, code := call("status", request, true); code != "missing_operation" {
 		t.Fatal(code)
@@ -222,11 +223,11 @@ func TestSessionLargeReadThroughSharedExchange(t *testing.T) {
 	if _, code := call("submit", request, false); code != "invalid_request" {
 		t.Fatal(code)
 	}
-	mustCall("append", hostExchangeRequest{ID: receipt.ID, Data: []byte("{}")})
+	mustCall("append", exchange.Request{ID: receipt.ID, Data: []byte("{}")})
 	mustCall("submit", request)
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		receipt = mustCall("status", request).(hostExchangeReceipt)
+		receipt = mustCall("status", request).(exchange.Receipt)
 		if receipt.State == "completed" {
 			break
 		}
@@ -240,7 +241,7 @@ func TestSessionLargeReadThroughSharedExchange(t *testing.T) {
 	}
 	var result bytes.Buffer
 	for offset := int64(0); offset < receipt.Size; {
-		page := mustCall("page", hostExchangeRequest{ID: receipt.ID, Offset: offset})
+		page := mustCall("page", exchange.Request{ID: receipt.ID, Offset: offset})
 		data, _ := json.Marshal(page)
 		var decoded struct {
 			Data   []byte
@@ -264,16 +265,14 @@ func TestSessionLargeReadThroughSharedExchange(t *testing.T) {
 func TestSessionExchangeRejectsReplace(t *testing.T) {
 	h := sessionFixture(t)
 	digest := sha256.Sum256([]byte("{}"))
-	payload, err := json.Marshal(hostExchangeRequest{Method: "replace", Size: 2, Digest: hex.EncodeToString(digest[:])})
+	payload, err := json.Marshal(exchange.Request{Method: "replace", Size: 2, Digest: hex.EncodeToString(digest[:])})
 	if err != nil {
 		t.Fatal(err)
 	}
 	req := hostapi.Request{Version: 1, ID: "replace-exchange", Identity: &h.identity, Method: "session.exchange.begin", Payload: payload}
 	reply := h.execute(t.Context(), req)
-	if reply.Error == nil || reply.Error.Code != "invalid_request" || len(reply.Result) != 0 || len(h.sessions.entries) != 0 {
-		for id := range h.sessions.entries {
-			h.sessions.remove(id)
-		}
+	if reply.Error == nil || reply.Error.Code != "invalid_request" || len(reply.Result) != 0 || h.sessions.Len() != 0 {
+		h.sessions.Clear()
 		t.Fatalf("replace exchange should fail before allocating a receipt: %+v", reply)
 	}
 

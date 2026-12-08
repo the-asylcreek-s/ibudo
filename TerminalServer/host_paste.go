@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"ibudo-terminal-server/internal/exchange"
 	"ibudo-terminal-server/internal/hostapi"
 )
 
@@ -279,7 +280,7 @@ func (x *hostUploads) sweepPaste(root *os.Root) {
 			continue
 		}
 		info, err := entry.Info()
-		if err != nil || now.Sub(info.ModTime()) <= hostExchangeLifetime {
+		if err != nil || now.Sub(info.ModTime()) <= exchange.Lifetime {
 			continue
 		}
 		marker, err := root.Lstat(filepath.Join(id, hostPasteMarker))

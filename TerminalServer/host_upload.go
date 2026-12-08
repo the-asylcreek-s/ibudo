@@ -17,6 +17,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"ibudo-terminal-server/internal/exchange"
 	"ibudo-terminal-server/internal/hostapi"
 )
 
@@ -135,7 +136,7 @@ func (h *hostServices) executeUpload(ctx context.Context, op string, payload jso
 		return nil, "missing_operation"
 	}
 	u.touched = time.Now()
-	u.timer.Reset(hostExchangeLifetime)
+	u.timer.Reset(exchange.Lifetime)
 	switch op {
 	case "status":
 	case "append":
@@ -285,13 +286,13 @@ func (h *hostServices) beginUpload(req uploadBegin, directOwner bool) (any, stri
 		x.active = make(map[string]*hostUpload)
 	}
 	x.active[id] = u
-	u.timer = time.AfterFunc(hostExchangeLifetime, func() {
+	u.timer = time.AfterFunc(exchange.Lifetime, func() {
 		x.mu.Lock()
 		defer x.mu.Unlock()
 		if x.active[id] != u && x.receipts[id] != u {
 			return
 		}
-		if remaining := hostExchangeLifetime - time.Since(u.touched); remaining > 0 {
+		if remaining := exchange.Lifetime - time.Since(u.touched); remaining > 0 {
 			u.timer.Reset(remaining)
 			return
 		}

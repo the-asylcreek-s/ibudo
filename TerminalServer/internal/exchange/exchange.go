@@ -1,4 +1,4 @@
-package main
+package exchange
 
 import (
 	"context"
@@ -16,24 +16,24 @@ import (
 	"ibudo-terminal-server/internal/hostapi"
 )
 
-const hostExchangeChunkSize = 32 * 1024
-const hostExchangeLifetime = 10 * time.Minute
+const ChunkSize = 32 * 1024
+const Lifetime = 10 * time.Minute
 
-type hostExchanges struct {
+type Exchanges struct {
 	mu      sync.Mutex
-	entries map[string]*stagedHostExchange
+	entries map[string]*staged
 }
-type hostExchangeOperation func(context.Context, string, io.Reader, io.Writer, string) (uint64, string)
+type runner func(context.Context, string, io.Reader, io.Writer, string) (uint64, string)
 
-type stagedHostExchange struct {
+type staged struct {
 	directOwner    bool
 	method, digest string
 	size           int64
 	input, output  *os.File
-	receipt        hostExchangeReceipt
+	receipt        Receipt
 	timer          *time.Timer
 }
-type hostExchangeReceipt struct {
+type Receipt struct {
 	ID       string `json:"id"`
 	State    string `json:"state"`
 	Received int64  `json:"received"`
@@ -41,7 +41,7 @@ type hostExchangeReceipt struct {
 	Revision uint64 `json:"revision"`
 	Error    string `json:"error,omitempty"`
 }
-type hostExchangeRequest struct {
+type Request struct {
 	ID     string `json:"id,omitempty"`
 	Method string `json:"method,omitempty"`
 	Size   int64  `json:"size,omitempty"`
@@ -50,10 +50,10 @@ type hostExchangeRequest struct {
 	Data   []byte `json:"data,omitempty"`
 }
 
-func newHostExchanges() *hostExchanges {
-	return &hostExchanges{entries: make(map[string]*stagedHostExchange)}
+func New() *Exchanges {
+	return &Exchanges{entries: make(map[string]*staged)}
 }
-func hostExchangeSpool() (*os.File, error) {
+func spool() (*os.File, error) {
 	file, err := os.CreateTemp("", "ibudo-exchange-*")
 	if err != nil {
 		return nil, err
@@ -64,7 +64,7 @@ func hostExchangeSpool() (*os.File, error) {
 	}
 	return file, nil
 }
-func (x *hostExchanges) remove(id string) {
+func (x *Exchanges) remove(id string) {
 	entry := x.entries[id]
 	if entry == nil {
 		return
@@ -78,12 +78,12 @@ func (x *hostExchanges) remove(id string) {
 	entry.timer.Stop()
 	delete(x.entries, id)
 }
-func (x *hostExchanges) expire(id string) {
+func (x *Exchanges) expire(id string) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	if entry := x.entries[id]; entry != nil {
 		if entry.receipt.State == "running" {
-			entry.timer.Reset(hostExchangeLifetime)
+			entry.timer.Reset(Lifetime)
 		} else {
 			x.remove(id)
 		}
@@ -92,9 +92,9 @@ func (x *hostExchanges) expire(id string) {
 
 // detail explains an invalid_request by field or inner method name only. It is
 // returned to the caller and never stored in a receipt.
-func (x *hostExchanges) execute(operation string, payload json.RawMessage, directOwner bool, methods []string, run hostExchangeOperation) (result any, code, detail string) {
+func (x *Exchanges) Execute(operation string, payload json.RawMessage, directOwner bool, methods []string, run runner) (result any, code, detail string) {
 	invalid := func(err error) (any, string, string) { return nil, "invalid_request", hostapi.RequestErrorDetail(err) }
-	var request hostExchangeRequest
+	var request Request
 	if err := hostapi.Decode(payload, &request); err != nil {
 		return invalid(err)
 	}
@@ -124,12 +124,12 @@ func (x *hostExchanges) execute(operation string, payload json.RawMessage, direc
 		if err != nil {
 			return nil, "unavailable", ""
 		}
-		file, err := hostExchangeSpool()
+		file, err := spool()
 		if err != nil {
 			return nil, "unavailable", ""
 		}
-		entry := &stagedHostExchange{directOwner: directOwner, method: request.Method, digest: hex.EncodeToString(digest), size: request.Size, input: file, receipt: hostExchangeReceipt{ID: id, State: "staging"}}
-		entry.timer = time.AfterFunc(hostExchangeLifetime, func() { x.expire(id) })
+		entry := &staged{directOwner: directOwner, method: request.Method, digest: hex.EncodeToString(digest), size: request.Size, input: file, receipt: Receipt{ID: id, State: "staging"}}
+		entry.timer = time.AfterFunc(Lifetime, func() { x.expire(id) })
 		x.entries[id] = entry
 		return entry.receipt, "", ""
 	}
@@ -140,7 +140,7 @@ func (x *hostExchanges) execute(operation string, payload json.RawMessage, direc
 	if entry == nil || entry.directOwner != directOwner {
 		return nil, "missing_operation", ""
 	}
-	entry.timer.Reset(hostExchangeLifetime)
+	entry.timer.Reset(Lifetime)
 	switch operation {
 	case "append":
 		if entry.receipt.State != "staging" {
@@ -149,7 +149,7 @@ func (x *hostExchanges) execute(operation string, payload json.RawMessage, direc
 		if request.Offset != entry.receipt.Received {
 			return invalid(hostapi.FieldProblem("offset", fmt.Sprintf("must equal the received byte count %d", entry.receipt.Received)))
 		}
-		if err := hostapi.ExchangeChunkProblem(len(request.Data), hostExchangeChunkSize, entry.size-request.Offset); err != nil {
+		if err := hostapi.ExchangeChunkProblem(len(request.Data), ChunkSize, entry.size-request.Offset); err != nil {
 			return invalid(err)
 		}
 		n, err := entry.input.Write(request.Data)
@@ -189,7 +189,7 @@ func (x *hostExchanges) execute(operation string, payload json.RawMessage, direc
 		if err := hostapi.ExchangePageProblem(len(request.Data), entry.receipt.State, entry.receipt.Error, request.Offset, entry.receipt.Size); err != nil {
 			return invalid(err)
 		}
-		data := make([]byte, min(int64(hostExchangeChunkSize), entry.receipt.Size-request.Offset))
+		data := make([]byte, min(int64(ChunkSize), entry.receipt.Size-request.Offset))
 		if _, err := entry.output.ReadAt(data, request.Offset); err != nil && err != io.EOF {
 			return nil, "unavailable", ""
 		}
@@ -214,10 +214,10 @@ func (x *hostExchanges) execute(operation string, payload json.RawMessage, direc
 	}
 	return entry.receipt, "", ""
 }
-func (x *hostExchanges) run(entry *stagedHostExchange, operation hostExchangeOperation) {
+func (x *Exchanges) run(entry *staged, operation runner) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	output, err := hostExchangeSpool()
+	output, err := spool()
 	revision, code := uint64(0), "unavailable"
 	size := int64(0)
 	if err == nil {
@@ -234,5 +234,19 @@ func (x *hostExchanges) run(entry *stagedHostExchange, operation hostExchangeOpe
 	entry.input = nil
 	entry.output = output
 	entry.receipt.State, entry.receipt.Error, entry.receipt.Size, entry.receipt.Revision = "completed", code, size, revision
-	entry.timer.Reset(hostExchangeLifetime)
+	entry.timer.Reset(Lifetime)
+}
+
+// Len and Clear are for tests.
+func (x *Exchanges) Len() int {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return len(x.entries)
+}
+func (x *Exchanges) Clear() {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	for id := range x.entries {
+		x.remove(id)
+	}
 }

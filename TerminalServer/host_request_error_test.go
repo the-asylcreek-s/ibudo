@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"ibudo-terminal-server/internal/exchange"
 	"ibudo-terminal-server/internal/hostapi"
 )
 
@@ -121,7 +122,7 @@ func TestSnippetExchangeReceiptStoresOnlyTheCode(t *testing.T) {
 		}
 		return reply
 	}
-	var receipt hostExchangeReceipt
+	var receipt exchange.Receipt
 	json.Unmarshal(call("begin", map[string]any{"method": "create", "size": len(body), "digest": hex.EncodeToString(digest[:])}).Result, &receipt)
 	call("append", map[string]any{"id": receipt.ID, "offset": 0, "data": body})
 	call("submit", map[string]any{"id": receipt.ID})
