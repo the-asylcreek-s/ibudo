@@ -142,6 +142,7 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder, The
   func refreshTheme() {
     backgroundColor = IbudoTheme.nsBackground
     if let hunkButton {
+      hunkButton.font = IbudoTheme.uiFont(size: 10, weight: .medium)
       hunkButton.contentTintColor = NSColor(hex: IbudoTheme.accentHex)
       hunkButton.layer?.backgroundColor = IbudoTheme.nsBackground.cgColor
     }

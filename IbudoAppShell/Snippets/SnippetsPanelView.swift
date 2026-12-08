@@ -58,7 +58,7 @@ private struct SnippetsPanelToolbar: View {
     VStack(spacing: 8) {
       HStack(spacing: 8) {
         Image(systemName: "ellipsis.curlybraces")
-          .font(.system(size: AppChromeStyle.toolbarIconSize, weight: .medium))
+          .font(IbudoTheme.iconFont(size: AppChromeStyle.toolbarIconSize, weight: .medium))
           .foregroundStyle(AppChromeStyle.secondaryText)
 
         Text("Snippets")
@@ -408,7 +408,7 @@ private struct SnippetsPanelIconButton: View {
   var body: some View {
     Button(action: action) {
       Image(systemName: symbolName)
-        .font(.system(size: 11, weight: .medium))
+        .font(IbudoTheme.iconFont(size: 11, weight: .medium))
         .frame(width: 22, height: 20)
     }
     .buttonStyle(.plain)

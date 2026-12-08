@@ -1,5 +1,8 @@
 import AppKit
+import Foundation
+import IbudoCommands
 import IbudoCore
+import IbudoPaneRuntime
 import XCTest
 
 @testable import IbudoAppShell
@@ -51,5 +54,49 @@ final class IbudoFontTokenTests: XCTestCase {
 
     XCTAssertEqual(IbudoTheme.codeFont().pointSize, 16, accuracy: 0.01)
     XCTAssertTrue(IbudoTheme.codeFont().isFixedPitch)
+  }
+
+  func testLiveBonsplitSurfaceFollowsInterfaceFont() {
+    let surface = BonsplitWorkspaceTabSurface(
+      workspaceTabID: "tab-1",
+      layoutState: WorkspaceTabLayoutState.initial(
+        slotID: "slot-1", paneContentID: "pane-1", now: Date(timeIntervalSince1970: 1)),
+      paneContents: [
+        PaneContentRecord(
+          id: "pane-1", displayIndex: 1, kind: .terminal, fallbackTitle: "Terminal 1")
+      ],
+      applySnapshot: { _ in .applied("tab-1") })
+    let appearance = { surface.controller.configuration.appearance }
+    XCTAssertNil(appearance().tabTitleFontName)
+
+    apply(FontPreferences(uiFamily: "Menlo", uiSize: 20))
+
+    XCTAssertEqual(appearance().tabTitleFontName, "Menlo")
+    XCTAssertEqual(appearance().tabTitleFontSize, 11 * 20 / 13, accuracy: 0.01)
+    XCTAssertEqual(appearance().iconScale, 20 / 13, accuracy: 0.01)
+
+    apply(FontPreferences())
+
+    XCTAssertNil(appearance().tabTitleFontName)
+    XCTAssertEqual(appearance().tabTitleFontSize, 11, accuracy: 0.01)
+    XCTAssertEqual(appearance().iconScale, 1, accuracy: 0.01)
+  }
+
+  func testNativeFieldsRereadTheirTokenFontOnFontChange() {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled],
+      backing: .buffered, defer: true)
+    window.isReleasedWhenClosed = false
+    let container = NSView()
+    let field = ThemeTextField(labelWithString: "")
+    field.tokenFont = { IbudoTheme.uiFont(size: 11) }
+    container.addSubview(field)
+    window.contentView = container
+    defer { window.close() }
+    XCTAssertEqual(field.font?.pointSize ?? 0, 11, accuracy: 0.01)
+
+    apply(FontPreferences(uiSize: 20))
+
+    XCTAssertEqual(field.font?.pointSize ?? 0, 11 * 20 / 13, accuracy: 0.01)
   }
 }

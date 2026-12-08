@@ -45,7 +45,7 @@ struct WorkspaceSwitcherView: View {
           .frame(width: AppChromeStyle.statusBarTitleWidth(name), alignment: .leading)
 
         Image(systemName: "chevron.down")
-          .font(.system(size: 8, weight: .semibold))
+          .font(IbudoTheme.iconFont(size: 8, weight: .semibold))
           .foregroundStyle(AppChromeStyle.tertiaryText)
       }
       .font(AppChromeStyle.labelFont(size: AppChromeStyle.workspaceTabTitleFontSize))
@@ -270,7 +270,7 @@ private struct WorkspaceSwitcherRow: View {
           Spacer(minLength: 0)
           if item.isSelected {
             Image(systemName: "checkmark")
-              .font(.system(size: 10, weight: .semibold))
+              .font(IbudoTheme.iconFont(size: 10, weight: .semibold))
           }
         }
         .padding(.leading, indexLeadingPadding)

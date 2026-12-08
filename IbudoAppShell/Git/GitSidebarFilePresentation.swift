@@ -57,7 +57,7 @@ struct GitSidebarFileHeader: View {
       Button(action: expand) {
         HStack(spacing: 6) {
           Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-            .font(.system(size: 9)).frame(width: 10)
+            .font(IbudoTheme.iconFont(size: 9)).frame(width: 10)
           GitSidebarStatusBadge(row: row)
           if row.title == row.path, let slash = row.path.lastIndex(of: "/") {
             // Keep the filename readable; the folder truncates from its root end.
@@ -200,7 +200,7 @@ struct GitSidebarDiffToolbar: View {
           Text(scope.title)
           .font(AppChromeStyle.bodyFont(size: 11))
           Image(systemName: "chevron.up.chevron.down")
-            .font(.system(size: 9, weight: .medium))
+            .font(IbudoTheme.iconFont(size: 9, weight: .medium))
             .foregroundStyle(AppChromeStyle.secondaryText)
         }
       }
@@ -256,7 +256,7 @@ struct GitSidebarDiffToolbar: View {
     enabled: Bool = true, action: @escaping () -> Void) -> some View {
     Button(action: action) {
       Image(systemName: symbol)
-        .font(.system(size: 12))
+        .font(IbudoTheme.iconFont(size: 12))
         .foregroundStyle(active ? IbudoTheme.accent : AppChromeStyle.secondaryText)
         .frame(width: 26, height: 26)
         .background(active ? IbudoTheme.accent.opacity(0.12) : Color.clear,

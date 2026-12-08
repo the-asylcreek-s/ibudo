@@ -136,7 +136,7 @@ private struct GitPanelVisibleSectionView: View {
     } label: {
       HStack(spacing: 6) {
         Image(systemName: row.isExpanded ? "chevron.down" : "chevron.right")
-          .font(.system(size: 9, weight: .semibold))
+          .font(IbudoTheme.iconFont(size: 9, weight: .semibold))
           .frame(width: 10)
         Text(row.title)
         Text("\(row.count)")
@@ -165,7 +165,7 @@ private struct GitPanelVisibleFolderView: View {
       } label: {
         HStack(spacing: 7) {
           Image(systemName: row.isExpanded ? "chevron.down" : "chevron.right")
-            .font(.system(size: 9, weight: .semibold))
+            .font(IbudoTheme.iconFont(size: 9, weight: .semibold))
             .frame(width: 10)
           Image(systemName: "folder")
             .foregroundStyle(AppChromeStyle.tertiaryText)

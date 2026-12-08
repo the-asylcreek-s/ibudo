@@ -27,6 +27,11 @@ final class AppConfigurationOwner {
   private var ghosttyFontDefaults: GhosttyFontDefaults?
   private var ghosttyFontsRead = false
 
+  /// What each Typography pop-up resolves to when unset.
+  var defaultFonts: ResolvedFonts {
+    FontResolver.resolve(FontPreferences(), ghostty: ghosttyFontDefaults)
+  }
+
   /// `ghosttyFonts` reads the font Ghostty would use from the user's own config only.
   init(
     configuration: ConfigurationBootstrapResult,

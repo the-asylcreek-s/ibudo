@@ -117,7 +117,7 @@ struct LeaderKeyOverlay: View {
         .frame(minWidth: 14, alignment: .trailing)
       Text("→").foregroundStyle(AppChromeStyle.tertiaryText)
       Image(systemName: hint.icon ?? "circle")
-        .font(.system(size: 11))
+        .font(IbudoTheme.iconFont(size: 11))
         .foregroundStyle(hint.isGroup ? IbudoTheme.accent : AppChromeStyle.secondaryText)
         .frame(width: 16)
       Text(hint.title)

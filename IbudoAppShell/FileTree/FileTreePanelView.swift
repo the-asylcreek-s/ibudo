@@ -241,7 +241,7 @@ private struct FileTreePanelToolbar: View {
     VStack(spacing: 7) {
       HStack(spacing: 8) {
         Image(systemName: "folder")
-          .font(.system(size: AppChromeStyle.toolbarIconSize, weight: .medium))
+          .font(IbudoTheme.iconFont(size: AppChromeStyle.toolbarIconSize, weight: .medium))
           .foregroundStyle(AppChromeStyle.secondaryText)
 
         VStack(alignment: .leading, spacing: 1) {
@@ -303,7 +303,7 @@ private struct FileTreePanelToolbar: View {
         if model.allowsSearch && !model.isRemote {
           HStack(spacing: 5) {
             Image(systemName: "magnifyingglass")
-              .font(.system(size: 10, weight: .medium))
+              .font(IbudoTheme.iconFont(size: 10, weight: .medium))
               .foregroundStyle(AppChromeStyle.tertiaryText)
               .frame(width: 12)
 
@@ -455,7 +455,7 @@ private struct FileTreePanelSearchRowView: View {
   var body: some View {
     HStack(spacing: 6) {
       Image(systemName: row.symbolName)
-        .font(.system(size: 12, weight: .medium))
+        .font(IbudoTheme.iconFont(size: 12, weight: .medium))
         .foregroundStyle(row.isContainer ? IbudoTheme.accent : AppChromeStyle.secondaryText)
         .frame(width: 16)
 
@@ -629,7 +629,7 @@ private struct FileTreePanelRowView: View {
     HStack(spacing: 6) {
       Button(action: toggleExpansion) {
         Image(systemName: disclosureSymbol)
-          .font(.system(size: 9, weight: .semibold))
+          .font(IbudoTheme.iconFont(size: 9, weight: .semibold))
           .foregroundStyle(row.isContainer ? AppChromeStyle.tertiaryText : Color.clear)
           .frame(width: 12, height: 18)
       }
@@ -637,7 +637,7 @@ private struct FileTreePanelRowView: View {
       .disabled(!row.isContainer)
 
       Image(systemName: row.symbolName)
-        .font(.system(size: 12, weight: .medium))
+        .font(IbudoTheme.iconFont(size: 12, weight: .medium))
         .foregroundStyle(row.isContainer ? IbudoTheme.accent : AppChromeStyle.secondaryText)
         .frame(width: 16)
 

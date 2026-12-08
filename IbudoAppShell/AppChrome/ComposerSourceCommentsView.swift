@@ -123,6 +123,9 @@ struct ComposerSourceCommentsView: View {
     rows.count == 1 ? "1 comment" : "\(rows.count) comments"
   }
 
+  /// A row plus its divider; the text inside grows with the interface font size.
+  @MainActor private var rowHeight: CGFloat { 59 * FontState.shared.fonts.uiScale }
+
   private var summary: some View {
     VStack(alignment: .leading, spacing: 0) {
       ScrollView {
@@ -136,14 +139,14 @@ struct ComposerSourceCommentsView: View {
               },
               remove: { remove(workspaceTabID, row.id) }
             )
-            .frame(maxWidth: .infinity, minHeight: 58)
+            .frame(maxWidth: .infinity, minHeight: rowHeight - 1)
             if row.id != rows.last?.id {
               Divider()
             }
           }
         }
       }
-      .frame(height: min(CGFloat(rows.count) * 59, Self.summaryMaximumHeight - 13))
+      .frame(height: min(CGFloat(rows.count) * rowHeight, Self.summaryMaximumHeight - 13))
       .clipped()
       .accessibilityIdentifier(Self.scrollAccessibilityIdentifier)
 
@@ -228,15 +231,15 @@ final class ComposerSourceCommentSummaryNSView: NSView {
     setAccessibilityRole(.button)
     setAccessibilityHelp("Open comment file")
 
-    pathField.font = IbudoTheme.uiFont(size: 11, weight: .medium)
+    pathField.tokenFont = { IbudoTheme.uiFont(size: 11, weight: .medium) }
     pathField.role = .primary
     pathField.lineBreakMode = .byTruncatingMiddle
     pathField.maximumNumberOfLines = 1
     pathField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-    rangeField.font = IbudoTheme.uiFont(size: 11, weight: .medium)
+    rangeField.tokenFont = { IbudoTheme.uiFont(size: 11, weight: .medium) }
     rangeField.role = .tertiary
     rangeField.setContentCompressionResistancePriority(.required, for: .horizontal)
-    commentField.font = IbudoTheme.uiFont(size: 11)
+    commentField.tokenFont = { IbudoTheme.uiFont(size: 11) }
     commentField.role = .secondary
     commentField.lineBreakMode = .byTruncatingTail
     commentField.maximumNumberOfLines = 2
@@ -312,7 +315,7 @@ struct ComposerSourceCommentsButton: NSViewRepresentable {
     )
     button.bezelStyle = .roundRect
     button.controlSize = .small
-    button.font = IbudoTheme.uiFont(size: 11, weight: .medium)
+    button.tokenFont = { IbudoTheme.uiFont(size: 11, weight: .medium) }
     button.imagePosition = .imageLeading
     button.image = imageSystemName.flatMap {
       NSImage(systemSymbolName: $0, accessibilityDescription: nil)

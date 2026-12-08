@@ -6,7 +6,7 @@ import IbudoAppShell
 final class SettingsSidebarController: NSViewController, NSTableViewDataSource,
   NSTableViewDelegate, NSSearchFieldDelegate
 {
-  let searchField = NSSearchField()
+  let searchField = SettingsSearchField()
   let tableView = SettingsSidebarTableView()
   private let navigation: SettingsNavigationModel
   private let symbols = [
@@ -29,7 +29,7 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource,
     view = background
 
     searchField.placeholderString = "Search Settings"
-    searchField.font = IbudoTheme.uiFont(size: 12)
+    searchField.refreshTheme()
     searchField.sendsSearchStringImmediately = true
     searchField.delegate = self
     searchField.setAccessibilityIdentifier("settings.search")
@@ -128,6 +128,10 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource,
   func controlTextDidChange(_ notification: Notification) {
     navigation.search = searchField.stringValue
   }
+}
+
+final class SettingsSearchField: NSSearchField, ThemeRefreshing {
+  func refreshTheme() { font = IbudoTheme.uiFont(size: 12) }
 }
 
 /// Cells bake the accent into their icons, so a theme change rebuilds them. `reloadData()` would

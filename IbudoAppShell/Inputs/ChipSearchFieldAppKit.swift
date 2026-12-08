@@ -20,7 +20,7 @@ struct ChipSearchNativeField: NSViewRepresentable {
 
   func makeNSView(context: Context) -> ChipSearchTextField {
     let field = ChipSearchTextField()
-    field.font = IbudoTheme.uiFont(size: 12)
+    field.refreshTheme()
     field.delegate = context.coordinator
     field.onFocus = context.coordinator.focusBegan
     field.placeholderString = prompt
@@ -135,8 +135,10 @@ struct ChipSearchNativeField: NSViewRepresentable {
 }
 
 @MainActor
-final class ChipSearchTextField: NSTextField {
+final class ChipSearchTextField: NSTextField, ThemeRefreshing {
   var onFocus: (() -> Void)?
+
+  func refreshTheme() { font = IbudoTheme.uiFont(size: 12) }
 
   override func becomeFirstResponder() -> Bool {
     let becameFirstResponder = super.becomeFirstResponder()

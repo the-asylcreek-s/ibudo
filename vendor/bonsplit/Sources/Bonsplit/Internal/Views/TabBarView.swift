@@ -458,7 +458,7 @@ struct TabBarView: View {
         controller.requestNewTab(kind: "terminal", inPane: pane.id)
       } label: {
         Image(systemName: "terminal")
-          .font(.system(size: 12))
+          .font(.system(size: 12 * appearance.iconScale))
       }
       .buttonStyle(SplitActionButtonStyle(appearance: appearance))
       .safeHelp(tooltips.newTerminal)
@@ -467,7 +467,7 @@ struct TabBarView: View {
         controller.requestNewTab(kind: "browser", inPane: pane.id)
       } label: {
         Image(systemName: "globe")
-          .font(.system(size: 12))
+          .font(.system(size: 12 * appearance.iconScale))
       }
       .buttonStyle(SplitActionButtonStyle(appearance: appearance))
       .safeHelp(tooltips.newBrowser)
@@ -477,7 +477,7 @@ struct TabBarView: View {
         controller.splitPane(pane.id, orientation: .horizontal)
       } label: {
         Image(systemName: "square.split.2x1")
-          .font(.system(size: 12))
+          .font(.system(size: 12 * appearance.iconScale))
       }
       .buttonStyle(SplitActionButtonStyle(appearance: appearance))
       .safeHelp(tooltips.splitRight)
@@ -487,7 +487,7 @@ struct TabBarView: View {
         controller.splitPane(pane.id, orientation: .vertical)
       } label: {
         Image(systemName: "square.split.1x2")
-          .font(.system(size: 12))
+          .font(.system(size: 12 * appearance.iconScale))
       }
       .buttonStyle(SplitActionButtonStyle(appearance: appearance))
       .safeHelp(tooltips.splitDown)

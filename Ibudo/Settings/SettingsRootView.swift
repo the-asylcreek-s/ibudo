@@ -221,7 +221,7 @@ struct SettingsSourceFileView: View {
               + [.separator, .action(title: "Choose Application…", action: chooseApplication)]
           }) {
             Image(systemName: "chevron.down")
-              .font(.system(size: 10, weight: .semibold))
+              .font(IbudoTheme.iconFont(size: 10, weight: .semibold))
               .frame(width: 22, height: 22)
           }
           .accessibilityLabel("Open with another application")

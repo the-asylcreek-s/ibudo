@@ -103,11 +103,7 @@ public struct DefaultEmptyPaneView: View {
                 .foregroundStyle(TabBarColors.inactiveText(for: appearance).opacity(0.6))
 
             Text("No Open Tabs")
-                .font(
-                    appearance.tabTitleFontName != nil
-                        ? appearance.tabFont(size: 13, weight: .semibold)
-                        : .headline
-                )
+                .font(appearance.tabFont(size: 13 * appearance.iconScale, weight: .semibold))
                 .foregroundStyle(TabBarColors.inactiveText(for: appearance))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

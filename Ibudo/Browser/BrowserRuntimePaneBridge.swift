@@ -267,8 +267,7 @@ struct BrowserAddressField: NSViewRepresentable {
     textField.isSelectable = true
     textField.usesSingleLineMode = true
     textField.lineBreakMode = .byTruncatingMiddle
-    textField.font = BrowserPaneChrome.nsFont(size: 12)
-    textField.textColor = BrowserPaneChrome.nsPrimaryText
+    textField.refreshTheme()
     textField.onWindowAttached = { [weak coordinator = context.coordinator, weak textField] in
       guard let coordinator, let textField else {
         return
@@ -425,6 +424,7 @@ final class BrowserAddressTextField: NSTextField, BrowserOwnedTextInputResponder
   }
 
   func refreshTheme() {
+    font = BrowserPaneChrome.nsFont(size: 12)
     textColor = BrowserPaneChrome.nsPrimaryText
     if let placeholder = placeholderAttributedString?.string { setPlaceholder(placeholder) }
   }

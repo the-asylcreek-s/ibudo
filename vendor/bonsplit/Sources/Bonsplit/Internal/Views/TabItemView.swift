@@ -75,7 +75,7 @@ struct TabItemView: View {
     HStack(spacing: 0) {
       // Icon + title block uses the standard spacing, but keep the close affordance tight.
       HStack(spacing: TabBarMetrics.contentSpacing) {
-        let iconSlotSize = TabBarMetrics.iconSize
+        let iconSlotSize = TabBarMetrics.iconSize * appearance.iconScale
         let iconTint =
           isSelected
           ? TabBarColors.activeText(for: appearance)
@@ -99,7 +99,7 @@ struct TabItemView: View {
                 .stroke(iconTint.opacity(0.25), lineWidth: 1)
             } else {
               Image(systemName: iconName)
-                .font(.system(size: glyphSize(for: iconName)))
+                .font(.system(size: glyphSize(for: iconName) * appearance.iconScale))
                 .foregroundStyle(iconTint)
             }
           }
@@ -394,9 +394,7 @@ struct TabItemView: View {
   private func buildContextMenu() -> NSMenu {
     let menu = NSMenu()
     menu.autoenablesItems = false
-    if let fontName = appearance.tabTitleFontName, let font = NSFont(name: fontName, size: 13) {
-      menu.font = font
-    }
+    menu.font = appearance.tabNSFont(size: 13 * appearance.iconScale)
     let target = BonsplitMenuActionTarget(onAction: onContextAction)
     objc_setAssociatedObject(
       menu, &BonsplitMenuActionTarget.associatedKey, target, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
@@ -490,7 +488,7 @@ struct TabItemView: View {
       if tab.isPinned {
         if isSelected || isHovered || isCloseHovered || !tab.isDirty {
           Image(systemName: "pin.fill")
-            .font(.system(size: TabBarMetrics.closeIconSize, weight: .semibold))
+            .font(.system(size: TabBarMetrics.closeIconSize * appearance.iconScale, weight: .semibold))
             .foregroundStyle(TabBarColors.inactiveText(for: appearance))
             .frame(width: accessorySlotSize, height: accessorySlotSize)
             .saturation(saturation)
@@ -501,7 +499,7 @@ struct TabItemView: View {
           onClose()
         } label: {
           Image(systemName: "xmark")
-            .font(.system(size: TabBarMetrics.closeIconSize, weight: .semibold))
+            .font(.system(size: TabBarMetrics.closeIconSize * appearance.iconScale, weight: .semibold))
             .foregroundStyle(
               isCloseHovered
                 ? TabBarColors.activeText(for: appearance)

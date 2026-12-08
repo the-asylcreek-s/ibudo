@@ -44,7 +44,7 @@ struct AppearanceFontConfigSwiftPMTests {
   }
 
   @Test(arguments: [
-    "ui_font_size = 8", "ui_font_size = 25", "mono_font_size = 5", "mono_font_size = 49",
+    "ui_font_size = 11", "ui_font_size = 21", "mono_font_size = 9", "mono_font_size = 19",
     "mono_font_weight = 99", "mono_font_weight = 901", "mono_font_weight = 400.5",
     "ui_font = \"\"", "mono_font = \"\"",
   ])
@@ -58,12 +58,16 @@ struct AppearanceFontConfigSwiftPMTests {
 
   @Test func rangeEdgesAreAccepted() {
     let result = load(
-      "[appearance]\nui_font_size = 9\nmono_font_size = 48\nmono_font_weight = 100\n")
+      "[appearance]\nui_font_size = 12\nmono_font_size = 18\nmono_font_weight = 100\n")
+    let lower = load("[appearance]\nui_font_size = 20\nmono_font_size = 10\n")
 
     #expect(result.state == .loaded)
-    #expect(result.config.appearance.uiFontSize == 9)
-    #expect(result.config.appearance.monoFontSize == 48)
+    #expect(result.config.appearance.uiFontSize == 12)
+    #expect(result.config.appearance.monoFontSize == 18)
     #expect(result.config.appearance.monoFontWeight == 100)
+    #expect(lower.state == .loaded)
+    #expect(lower.config.appearance.uiFontSize == 20)
+    #expect(lower.config.appearance.monoFontSize == 10)
   }
 
   @Test func legacyOnlyKeysFillTheNewFieldsAndPresence() {
@@ -100,7 +104,7 @@ struct AppearanceFontConfigSwiftPMTests {
       """
       [terminal.profile.global]
       font_family = "Legacy Mono"
-      font_size = 20
+      font_size = 17
 
       [appearance]
       mono_font = "New Mono"
@@ -111,7 +115,7 @@ struct AppearanceFontConfigSwiftPMTests {
     #expect(result.config.appearance.monoFontSize == 11)
   }
 
-  @Test(arguments: ["font_size = 49", "font_size = 5", "font_family = \"\""])
+  @Test(arguments: ["font_size = 19", "font_size = 9", "font_family = \"\""])
   func invalidLegacyValuesStillRaiseADiagnostic(line: String) {
     let result = load("[terminal.profile.global]\n\(line)\n")
 

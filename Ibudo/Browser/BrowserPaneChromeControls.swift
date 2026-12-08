@@ -90,7 +90,7 @@ struct BrowserPaneChromeControls: View {
       _ = dispatch(action)
     } label: {
       Image(systemName: model.systemImage ?? "")
-        .font(.system(size: 10, weight: .medium))
+        .font(IbudoTheme.iconFont(size: 10, weight: .medium))
         .frame(width: 18, height: 18)
     }
     .buttonStyle(.plain)
@@ -123,7 +123,7 @@ struct BrowserPaneTrailingMenu: View {
       }
     }) {
       Image(systemName: "ellipsis")
-        .font(.system(size: 10, weight: .medium))
+        .font(IbudoTheme.iconFont(size: 10, weight: .medium))
         .frame(width: 18, height: 18)
     }
     .frame(width: 20)

@@ -53,7 +53,7 @@ struct GitBranchScopeBar: View {
         accessibilityLabel: "Base", side: .base, selected: refs.base, defaultDetail: current ?? "HEAD",
         refList: control.refList
       ) { control.select(GitBranchScopeRefs(base: $0, against: refs.against)) }
-      Image(systemName: "arrow.right").font(.system(size: 9)).foregroundStyle(AppChromeStyle.secondaryText)
+      Image(systemName: "arrow.right").font(IbudoTheme.iconFont(size: 9)).foregroundStyle(AppChromeStyle.secondaryText)
       GitBranchRefButton(
         title: refs.againstTitle(resolvedAutomatic: control.resolution?.against),
         accessibilityLabel: "Compare against", side: .against, selected: refs.against,
@@ -91,7 +91,7 @@ private struct GitBranchRefButton: View {
     Button { isPresented = true } label: {
       HStack(spacing: 4) {
         Text(title).lineLimit(1).truncationMode(.middle)
-        Image(systemName: "chevron.down").font(.system(size: 8, weight: .medium))
+        Image(systemName: "chevron.down").font(IbudoTheme.iconFont(size: 8, weight: .medium))
           .foregroundStyle(AppChromeStyle.secondaryText)
       }
       .padding(.horizontal, 8).frame(height: 22)

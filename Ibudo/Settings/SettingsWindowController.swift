@@ -38,7 +38,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
     window.minSize = NSSize(width: 680, height: 450)
     window.isReleasedWhenClosed = false
     super.init(window: window)
-    titleField.font = IbudoTheme.uiFont(size: 14, weight: .semibold)
+    applyTitleFont()
+    // The toolbar title sits outside the window content that native refreshes walk.
+    NotificationCenter.default.addObserver(
+      forName: AppAppearanceState.didChange, object: nil, queue: .main
+    ) { [weak self] _ in MainActor.assumeIsolated { self?.applyTitleFont() } }
     titleField.textColor = .labelColor
     titleField.lineBreakMode = .byTruncatingTail
     titleField.setAccessibilityIdentifier("settings.title")
@@ -103,6 +107,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
     toolbar.allowsUserCustomization = false
     window.toolbar = toolbar
     synchronizeNavigation()
+  }
+
+  private func applyTitleFont() {
+    titleField.font = IbudoTheme.uiFont(size: 14, weight: .semibold)
+    titleField.sizeToFit()
   }
 
   private func synchronizeNavigation() {

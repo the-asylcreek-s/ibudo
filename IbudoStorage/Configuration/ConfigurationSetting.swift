@@ -144,6 +144,14 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     }
   }
 
+  /// Typography rows are pop-ups whose first item is the unset default.
+  public var isTypography: Bool {
+    switch self {
+    case .uiFont, .uiFontSize, .monoFont, .monoFontSize, .monoFontWeight: true
+    default: false
+    }
+  }
+
   public var controlKind: ConfigurationSettingControlKind {
     switch self {
     case .backgroundOpacity: .opacity

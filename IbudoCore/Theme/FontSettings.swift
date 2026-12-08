@@ -83,6 +83,10 @@ public struct ResolvedFonts: Equatable, Sendable {
 public enum FontResolver {
   public static let baseUISize = 13.0
   public static let defaultMonoWeight = 400
+  /// Whole points offered in Settings and accepted in the config file.
+  public static let uiSizeRange: ClosedRange<Double> = 12...20
+  public static let monoSizeRange: ClosedRange<Double> = 10...18
+  public static let weightRange: ClosedRange<Int> = 100...900
   public static let systemMonospacedFamily = ".AppleSystemUIFontMonospaced"
 
   /// `ghostty` is nil when Ghostty's own font could not be read.
@@ -127,4 +131,33 @@ public enum FontResolver {
     guard let value, !value.isEmpty else { return nil }
     return value
   }
+}
+
+/// Choices and labels for the Typography pop-ups in Settings.
+public enum FontMenu {
+  public static let uiSizes = Array(Int(FontResolver.uiSizeRange.lowerBound)...Int(FontResolver.uiSizeRange.upperBound))
+  public static let monoSizes = Array(Int(FontResolver.monoSizeRange.lowerBound)...Int(FontResolver.monoSizeRange.upperBound))
+  public static let weights: [(value: Int, name: String)] = [
+    (100, "Thin"), (200, "Extra Light"), (300, "Light"), (400, "Regular"), (500, "Medium"),
+    (600, "Semibold"), (700, "Bold"), (800, "Extra Bold"), (900, "Black"),
+  ]
+
+  /// "13" for whole points, "13.5" otherwise.
+  public static func sizeText(_ size: Double) -> String {
+    size == size.rounded() ? String(Int(size)) : String(size)
+  }
+
+  public static func weightName(_ weight: Int) -> String {
+    weights.first { $0.value == weight }?.name ?? String(weight)
+  }
+
+  /// What the unset item of the monospace font pop-up resolves to.
+  public static func defaultMonoFontLabel(_ defaults: ResolvedFonts) -> String {
+    switch defaults.mono {
+    case .system: "System monospace"
+    case .named(let name): "From Ghostty (\(name))"
+    }
+  }
+
+  public static func defaultSizeLabel(_ size: Double) -> String { "Default (\(sizeText(size)))" }
 }
