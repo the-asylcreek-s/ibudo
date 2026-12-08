@@ -295,6 +295,13 @@ final class IbudoAppLaunch {
       runtimeTraceRecorder: runtimeTraceRecorder,
       recorder: lifecycleRecorder
     )
+    if let importWarning = TerminalConfigRuntimeBridge().importWarningActivity(
+      configuration: configuration)
+    {
+      _ = ActivityLaunchRecorder.append(
+        importWarning, store: activityStore, runtimeTraceRecorder: runtimeTraceRecorder,
+        recorder: lifecycleRecorder)
+    }
     AppDiagnosticsBootstrap.pruneRuntimeTraceStorage(
       for: configuration,
       using: diagnosticsRuntime.writer

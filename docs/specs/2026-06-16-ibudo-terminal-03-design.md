@@ -68,8 +68,9 @@ Rules:
 
 - Missing or unreadable imported Ghostty config is non-fatal.
 - If the path is missing, continue with Ibudo defaults and emit a warning diagnostic.
-- If the path exists but libghostty rejects it at initial launch, continue with Ibudo defaults and emit an error diagnostic.
-- If the path exists but libghostty rejects it on reload, keep the previous live terminal config and emit an error diagnostic.
+- If libghostty reports diagnostics for the imported file or anything it includes (unknown key, invalid value, missing theme, failed include), apply the parsed config: the imported lines libghostty accepted, plus Ibudo TOML, pane and runtime overrides. Record one warning Activity Event, `terminal_config_import_warning`, with libghostty's messages. Launch and reload behave the same; this matches Ghostty, which skips only the bad lines.
+- Diagnostics from Ibudo's generated layers are application bugs. At launch, follow Runtime Flow step 8. On reload, keep the previous live config and report `terminal_config_runtime_rejected`.
+- Attribution: when the full load reports diagnostics, the adapter loads the generated slices alone, without recursive `config-file` loading. Diagnostics there are generated-layer failures; all others belong to the import.
 - `~` expansion is supported; environment expansion is not added in this task.
 - The imported file remains user-owned and is never rewritten by Ibudo.
 - Ghostty `config-file` includes must be interpreted by libghostty, preserving optional include, relative path, recursive include, cycle, and diagnostic behavior.
@@ -150,7 +151,7 @@ Launch:
 4. `TerminalRuntimeBootstrap.prepare` passes pane ID, cwd, environment, and profile ID as it does today.
 5. The adapter resolves the effective config for that pane before creating `TerminalViewState`.
 6. If validation succeeds, the terminal starts with the effective config.
-7. If imported Ghostty config validation fails at initial launch, the pane starts from Ibudo defaults plus runtime overrides and records a config diagnostic.
+7. If libghostty reports diagnostics for the imported Ghostty config at initial launch, the pane starts with the parsed config, runtime overrides included, and the diagnostics are recorded as a warning.
 8. If Ibudo-generated runtime overrides fail validation, the pane remains visible in a failed terminal state because that indicates an application bug or unsupported runtime.
 
 Explicit reload:
@@ -159,7 +160,7 @@ Explicit reload:
 2. `TerminalConfigReloadCoordinator` computes new effective configs for live terminal panes.
 3. The registry asks the adapter to apply the new config to each live handle.
 4. Handles that accept the config update in place.
-5. Handles that reject the config keep their previous rendered config and report diagnostics.
+5. Handles that reject the config (a generated-layer failure) keep their previous rendered config and report diagnostics. Import diagnostics never cause a rejection.
 6. Reload result reports counts for applied, unchanged, failed, and skipped panes.
 
 No file watcher is added in this task. The reload path should be command/API-ready so later settings work can call it from hot reload, settings UI, or command palette work.
@@ -175,7 +176,7 @@ terminal_config_reload_succeeded
 terminal_config_reload_unchanged
 terminal_config_import_missing
 terminal_config_import_unreadable
-terminal_config_import_invalid
+terminal_config_import_warning
 terminal_config_generated_write_failed
 terminal_config_runtime_rejected
 terminal_config_unknown_profile
@@ -185,7 +186,7 @@ Rules:
 
 - Config validation errors are configuration diagnostics, not terminal lifecycle failures.
 - Surface creation failures keep using terminal lifecycle diagnostics from `terminal.02`.
-- Activity Events are low-volume: failed initial config, failed reload, and successful explicit reload with changed live panes.
+- Activity Events are low-volume: failed initial config, failed reload, and successful explicit reload with changed live panes, and imported Ghostty config warnings (one per launch or reload).
 - Runtime traces include pane ID, workspace tab ID, config fingerprint, layer names, diagnostic code, and reload source.
 - Do not record full config text, full environment, terminal output, or secrets.
 
@@ -260,7 +261,7 @@ Focused tests should cover:
 - Explicit Ibudo TOML font, font size, and shell integration override imported Ghostty config.
 - Runtime overrides always win for background opacity, blur, and Ibudo identity environment.
 - Missing Ghostty config path produces a warning and keeps terminal launch usable.
-- Unreadable or invalid Ghostty config reports diagnostics and preserves previous live config on reload.
+- Unreadable Ghostty config reports diagnostics and preserves the previous live config on reload. A Ghostty config with a typo, an unknown key or a missing theme applies its remaining settings and runtime overrides at launch and on reload, and reports a warning.
 - Unknown pane profile ID falls back to global config and reports a warning.
 - Config reload updates existing handles without changing `PaneContentID`, requested cwd, focus state, or lifecycle state.
 - Failed reload keeps the previous rendered config.
@@ -271,7 +272,7 @@ Runtime acceptance should cover:
 
 - App launches with an interactive terminal using the effective config.
 - Changing Ghostty font/theme/cursor config and triggering explicit reload updates live terminal surfaces where libghostty supports it.
-- Invalid Ghostty config reports diagnostics and leaves the visible terminal usable with the previous config.
+- A Ghostty config with a bad line reports a warning, and the terminal uses the rest of the config.
 - Pane split/focus/close behavior from `terminal.02` remains unchanged after config reload.
 
 Verification command shape:

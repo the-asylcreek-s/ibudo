@@ -35,6 +35,16 @@ extension TerminalController {
         return isShellIntegrationDisabled(in: prepared.rawValue)
     }
 
+    /// Diagnostics the imported config of `source` would raise, without applying it.
+    /// Returns nil when the requested configuration cannot be loaded.
+    public static func configurationWarnings(for source: ConfigSource) -> [String]? {
+        initializeRuntimeIfNeeded()
+        guard case let .success(prepared) = prepareConfig(source: source) else { return nil }
+        ghostty_config_free(prepared.rawValue)
+        removeManagedConfigURLs(prepared.managedConfigURLs)
+        return prepared.warnings
+    }
+
     private static func isShellIntegrationDisabled(in config: ghostty_config_t) -> Bool {
         let key = "shell-integration"
         var value: UnsafePointer<CChar>?
@@ -255,12 +265,21 @@ extension TerminalController {
         ghostty_config_finalize(rawValue)
 
         let diagnostics = configDiagnostics(from: rawValue)
-        guard diagnostics.isEmpty else {
-            ghostty_config_free(rawValue)
-            removeManagedConfigURLs(managedConfigURLs)
-            return .failure(
-                ConfigurationIssue("ghostty config diagnostics: \(diagnostics.joined(separator: " | "))"),
+        // Like Ghostty, keep what parsed. Only diagnostics from the generated
+        // layers reject the config, so the slices are checked on their own.
+        if !diagnostics.isEmpty {
+            let ownDiagnostics = ownDiagnostics(
+                configPath: configPath,
+                postRecursiveConfigPath: postRecursiveConfigPath
             )
+            guard let ownDiagnostics, ownDiagnostics.isEmpty else {
+                ghostty_config_free(rawValue)
+                removeManagedConfigURLs(managedConfigURLs)
+                let reported = ownDiagnostics ?? diagnostics
+                return .failure(
+                    ConfigurationIssue("ghostty config diagnostics: \(reported.joined(separator: " | "))"),
+                )
+            }
         }
 
         return .success(
@@ -268,8 +287,28 @@ extension TerminalController {
                 rawValue: rawValue,
                 managedConfigURLs: managedConfigURLs,
                 renderedContents: resolvedContents,
+                warnings: diagnostics,
             ),
         )
+    }
+
+    /// Diagnostics from the config files alone. A `config-file` line only records
+    /// its path until `ghostty_config_load_recursive_files` opens it, so skipping
+    /// that step leaves out everything the imported files raise.
+    /// Returns nil when the config cannot be created.
+    private static func ownDiagnostics(
+        configPath: String,
+        postRecursiveConfigPath: String?
+    ) -> [String]? {
+        guard let rawValue = ghostty_config_new() else { return nil }
+        defer { ghostty_config_free(rawValue) }
+
+        ghostty_config_load_file(rawValue, configPath)
+        if let postRecursiveConfigPath {
+            ghostty_config_load_file(rawValue, postRecursiveConfigPath)
+        }
+        ghostty_config_finalize(rawValue)
+        return configDiagnostics(from: rawValue)
     }
 
     private static func writeManagedConfig(contents: String) -> Result<URL, ConfigurationIssue> {
@@ -314,6 +353,7 @@ extension TerminalController {
         managedConfigURLs = prepared.managedConfigURLs
         renderedConfigContents = prepared.renderedContents
         configSource = source
+        configurationWarnings = prepared.warnings
         lastConfigurationIssue = nil
 
         let key = "background"
