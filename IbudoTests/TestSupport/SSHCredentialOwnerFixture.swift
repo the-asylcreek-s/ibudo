@@ -95,7 +95,7 @@ final class SSHCredentialOwnerFixture {
     let build = Process()
     build.currentDirectoryURL = repo
     build.executableURL = repo.appendingPathComponent("scripts/build-terminal-server.sh")
-    build.arguments = ["go", "test", "-c", "-o", output.path, "."]
+    build.arguments = ["go", "test", "-c", "-o", output.path, "./internal/server"]
     var env = ProcessInfo.processInfo.environment
     env["PATH"] = (env["PATH"] ?? "") + ":/opt/homebrew/bin:/usr/local/bin"
     build.environment = env

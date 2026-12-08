@@ -4,7 +4,7 @@ import XCTest
 
 @testable import IbudoServices
 
-// These are the same JSON fixtures as TerminalServer/host_composer_test.go.
+// These are the same JSON fixtures as TerminalServer/internal/server/host_composer_test.go.
 private let ownerFixture =
   #"{"id":"note-1","location":{"kind":"ownerFile","path":"/repo/a.txt","rootPath":"/repo"},"lineRange":{"startLine":2,"endLine":3},"selectedText":"one\ntwo","selectedTextWasTruncated":true,"commentText":"Explain this.","diffSide":"new","diffProvenance":{"sourceKey":"changes","anchor":{"start":{"fileID":"a","lineID":"2","side":"new","offset":0},"end":{"fileID":"a","lineID":"3","side":"new","offset":3}},"selectedTextDigest":"digest","lane":"unstaged","contextLines":3}}"#
 private let sshFixture =
@@ -72,7 +72,7 @@ final class ServerComposerServiceTests: XCTestCase {
     let encoded = try JSONEncoder().encode(ServerComposerComment(comment))
     let wire = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
     let wireProvenance = try XCTUnwrap(wire["diffProvenance"] as? [String: Any])
-    // TerminalServer/host_composer.go keeps the context only under this name.
+    // TerminalServer/internal/server/host_composer.go keeps the context only under this name.
     XCTAssertNotNil(wireProvenance["diffContext"])
     let decoded = try JSONDecoder().decode(ServerComposerComment.self, from: encoded)
     XCTAssertEqual(try decoded.sourceComment(), comment)

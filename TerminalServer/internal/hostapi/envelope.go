@@ -1,0 +1,82 @@
+package hostapi
+
+import "encoding/json"
+
+const Version = 1
+
+const PayloadLimit = 2 * 1024 * 1024
+
+type Domain string
+
+const (
+	DomainSession        Domain = "session"
+	DomainComposer       Domain = "composer"
+	DomainSnippets       Domain = "snippets"
+	DomainSSHProfiles    Domain = "sshProfiles"
+	DomainSSHConnections Domain = "sshConnections"
+	DomainServers        Domain = "servers"
+	DomainActivity       Domain = "activity"
+	DomainGitHub         Domain = "github"
+	DomainStorage        Domain = "storage"
+)
+
+type Request struct {
+	Version  int             `json:"version"`
+	ID       string          `json:"id"`
+	Identity *Identity       `json:"identity,omitempty"`
+	Method   string          `json:"method"`
+	Payload  json.RawMessage `json:"payload"`
+}
+
+type Error struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	Phase   string `json:"phase,omitempty"`
+}
+
+type Response struct {
+	Version  int             `json:"version"`
+	ID       string          `json:"id"`
+	Identity Identity        `json:"identity"`
+	Revision uint64          `json:"revision"`
+	Result   json.RawMessage `json:"result,omitempty"`
+	Error    *Error          `json:"error,omitempty"`
+}
+
+type Info struct {
+	DeviceKind         string            `json:"deviceKind,omitempty"`
+	Hostname           string            `json:"hostname"`
+	Home               string            `json:"home"`
+	OS                 string            `json:"os"`
+	Methods            []string          `json:"methods"`
+	Tools              map[string]string `json:"tools,omitempty"`
+	ServerOwnedStorage bool              `json:"serverOwnedStorage"`
+	DirectOwnerGUI     bool              `json:"directOwnerGUI"`
+	HostDefaults       bool              `json:"hostDefaults"`
+	SessionCleanup     bool              `json:"sessionLayoutCleanup,omitempty"`
+	LargeFileChunks    bool              `json:"largeFileChunks"`
+	WhenLastPaneExits  string            `json:"whenLastPaneExits"`
+
+	InputAcknowledgements bool `json:"inputAcknowledgements"`
+}
+
+const EnvelopeLimit = 2*1024*1024 + 4096
+
+const RequestLimit = 64 * 1024
+
+const hostUploadRequestLimit = 2 * 1024 * 1024
+
+func RequestSizeLimit(method string) int {
+	switch method {
+	case "files.upload.append":
+		return hostUploadRequestLimit
+	case "composer.add":
+		return 1 << 20
+	default:
+		return RequestLimit
+	}
+}
+
+// Version 3 added the services every panel reads. A version 2 server runs terminals only,
+// so it must read as incompatible, not as an outdated build the user may keep.
+const TerminalProtocolVersion = 3

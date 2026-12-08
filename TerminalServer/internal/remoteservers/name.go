@@ -1,0 +1,36 @@
+package remoteservers
+
+import "strings"
+
+const NameLimit = 255
+
+func (r *Registry) Rename(id, name string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.unavailable || r.ctx.Err() != nil {
+		return "registry_unavailable"
+	}
+	id = strings.ToUpper(id)
+	for _, entry := range r.entries {
+		if entry.row.ID != id {
+			continue
+		}
+		if entry.row.DisplayName == name {
+			return ""
+		}
+		rows := r.savedRows("")
+		for i := range rows {
+			if rows[i].ID == id {
+				rows[i].DisplayName = name
+				break
+			}
+		}
+		if err := Save(r.path, rows); err != nil {
+			return "registry_unavailable"
+		}
+		entry.row.DisplayName = name
+		r.invalidate()
+		return ""
+	}
+	return "registry_unavailable"
+}

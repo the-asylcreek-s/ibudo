@@ -5,7 +5,7 @@ import Testing
 @testable import IbudoServices
 
 /// Decodes the frames the Go server really writes. `TestSessionStreamExportFixtures` in
-/// `TerminalServer/host_session_stream_fixture_test.go` regenerates them.
+/// `TerminalServer/internal/server/host_session_stream_fixture_test.go` regenerates them.
 struct ServerSessionStreamFixtureTests {
   private let identity = ServerIdentity(serverID: "owner", epoch: "epoch")
 

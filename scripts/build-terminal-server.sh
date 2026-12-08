@@ -38,7 +38,9 @@ server_fingerprint() {
   { (cd "$ROOT/RemoteHelpers/ibudo-remote" && find . -type f \( -name '*.go' ! -name '*_test.go' -o -name '*.sh' -o -name go.mod -o -name go.sum \) | LC_ALL=C sort | xargs shasum -a 256)
     vt_fingerprint
     cd "$SERVER"
-    find . -maxdepth 1 \( -name '*.go' ! -name '*_test.go' -o -name go.mod -o -name go.sum -o -name Info.plist \) | LC_ALL=C sort |
+    # Every package in the module. testdata and dot-directories are not built; '.?*' leaves '.' itself.
+    find . \( -name testdata -o -name '.?*' \) -prune -o -type f \
+      \( -name '*.go' ! -name '*_test.go' -o -name go.mod -o -name go.sum -o -name Info.plist \) -print | LC_ALL=C sort |
       while read -r file; do printf '%s\n' "$file"; cat "$file"; done
   } | shasum -a 256 | cut -d' ' -f1
 }
@@ -93,9 +95,9 @@ toolchain="$(awk '$1 == "toolchain" { print $2 }' "$SERVER/go.mod")"
 SERVER_FINGERPRINT="$(server_fingerprint)"
 # The fingerprint is the server's build identity: the app offers a restart when a running server reports another.
 (cd "$SERVER" && go_env GOTOOLCHAIN="$toolchain" go build -trimpath -buildvcs=false \
-  -ldflags "-X main.buildID=$SERVER_FINGERPRINT" -o "$BUILD/terminal-server.new" .)
+  -ldflags "-X ibudo-terminal-server/internal/server.buildID=$SERVER_FINGERPRINT" -o "$BUILD/terminal-server.new" ./cmd/terminal-server)
 (cd "$SERVER" && go_env GOTOOLCHAIN="$toolchain" go build -trimpath -buildvcs=false -tags ibudo_debug \
-  -ldflags "-X main.buildID=$SERVER_FINGERPRINT" -o "$BUILD/terminal-server-debug.new" .)
+  -ldflags "-X ibudo-terminal-server/internal/server.buildID=$SERVER_FINGERPRINT" -o "$BUILD/terminal-server-debug.new" ./cmd/terminal-server)
 mkdir -p "$APP/Contents/MacOS"
 cp "$SERVER/Info.plist" "$APP/Contents/Info.plist"
 mkdir -p "$APP/Contents/Resources"
