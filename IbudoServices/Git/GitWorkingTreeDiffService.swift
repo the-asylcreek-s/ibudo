@@ -614,14 +614,17 @@ public final class GitWorkingTreeDiffService: @unchecked Sendable {
   private func loadUntrackedFiles(_ request: GitWorkingTreeDiffRequest) async throws -> [DiffFile] {
     let untracked = request.workingTree.changedFiles.enumerated().filter { Self.isUntracked($0.element) }
     let loader = untrackedLoader
-    return try await boundedConcurrentMap(untracked, limit: 4) { _, entry in
-      guard !Task.isCancelled else { throw GitWorkingTreeDiffError.cancelled }
-      return try await loader.load(
-        repositoryID: request.repositoryID,
-        path: entry.element.path,
-        generation: request.generation,
-        fileIndex: entry.offset,
-        byteLimit: 2 * 1_024 * 1_024, lineLimit: 10_000)
+    do {
+      return try await boundedOrderedMap(untracked, limit: 4) { entry in
+        try await loader.load(
+          repositoryID: request.repositoryID,
+          path: entry.element.path,
+          generation: request.generation,
+          fileIndex: entry.offset,
+          byteLimit: 2 * 1_024 * 1_024, lineLimit: 10_000)
+      }
+    } catch is CancellationError {
+      throw GitWorkingTreeDiffError.cancelled
     }
   }
 

@@ -109,7 +109,7 @@ struct GitBranchDiffReader: Sendable {
     let paths = result.stdout.split(separator: 0).compactMap { String(data: Data($0), encoding: .utf8) }
     let loader = GitUntrackedDiffLoader(files: files)
     do {
-      return try await boundedConcurrentMap(paths, limit: 4) { index, path in
+      return try await boundedOrderedMap(Array(paths.enumerated()), limit: 4) { index, path in
         // The uncommitted sidebar's preview bounds: a large untracked file is never read in full.
         try await loader.load(
           repositoryID: repositoryID, path: path, generation: generation, fileIndex: index,
