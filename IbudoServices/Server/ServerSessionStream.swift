@@ -15,7 +15,7 @@ public protocol ServerSessionConnection: Sendable {
 /// its cursor and owns that cursor. A consumer that needs a fresh snapshot makes a new stream.
 public final class ServerSessionStream: Sendable {
   public static let method = "session.subscribe"
-  private static let protocolVersion = 1
+  private static let protocolVersion = ServerProtocol.envelopeVersion
 
   public static func isAvailable(in info: ServerInfo) -> Bool {
     info.methods.contains(method)

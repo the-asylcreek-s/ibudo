@@ -115,6 +115,41 @@ struct PerServerConnectionTests {
     #expect(try await readFrame(fd) == nil)
   }
 
+  /// Each row is the remote's advertised (minimum, current) and whether our range [3, 3] accepts it.
+  @Test(arguments: [
+    (nil, 3, nil), (3, 3, nil), (3, 4, nil), (1, 3, nil), (nil, 4, ServerWireVersionMismatch.viewerLower),
+    (4, 5, .viewerLower), (nil, 2, .remoteLower), (1, 2, .remoteLower),
+  ] as [(Int?, Int, ServerWireVersionMismatch?)])
+  func terminalProtocolRangeDecidesCompatibility(
+    minimum: Int?, current: Int, mismatch: ServerWireVersionMismatch?
+  ) async throws {
+    let peer = try ForwardedPeer()
+    let attempt = Task { try await ServerConnection.forwarded(peer.endpoint).openTerminalStream() }
+    try await peer.answerInfo()
+    let fd = try await peer.accept()
+    defer { close(fd) }
+    try await peer.answerHello(fd, version: current, minimum: minimum)
+    if let mismatch {
+      await #expect(throws: ServerServiceError.versionMismatch(mismatch)) { try await attempt.value }
+      #expect(try await readFrame(fd) == nil)
+    } else {
+      let (stream, _) = try await attempt.value
+      stream.stop()
+    }
+  }
+
+  @Test(arguments: [4, 0, -1])
+  func malformedTerminalProtocolRangeIsRefused(minimum: Int) async throws {
+    let peer = try ForwardedPeer()
+    let attempt = Task { try await ServerConnection.forwarded(peer.endpoint).openTerminalStream() }
+    try await peer.answerInfo()
+    let fd = try await peer.accept()
+    defer { close(fd) }
+    try await peer.answerHello(fd, version: 3, minimum: minimum)
+    await #expect(throws: ServerServiceError.invalidResponse) { try await attempt.value }
+    #expect(try await readFrame(fd) == nil)
+  }
+
   @Test(arguments: [true, false], [true, false])
   func versionMismatchClosesStreamsBeforeAttachOrLayoutRead(
     terminalMismatch: Bool, viewerLower: Bool
@@ -663,9 +698,15 @@ struct ForwardedPeer {
       ], to: fd)
   }
 
-  func answerHello(_ fd: Int32, epoch override: String? = nil, version: Int = 3) async throws {
+  func answerHello(
+    _ fd: Int32, epoch override: String? = nil, version: Int = 3, minimum: Int? = nil
+  ) async throws {
     #expect(try await readFrame(fd)?.op == "hello")
-    try send(["type": "hello", "protocolVersion": version, "serverID": override ?? epoch], to: fd)
+    var hello: [String: Any] = [
+      "type": "hello", "protocolVersion": version, "serverID": override ?? epoch,
+    ]
+    hello["minimumProtocolVersion"] = minimum
+    try send(hello, to: fd)
   }
 }
 

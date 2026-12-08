@@ -20,7 +20,7 @@ public enum ServerChangeDomain: String, Encodable, Sendable {
 
 /// Every call opens one independent connection. No terminal attachment or local fallback.
 public struct ServerServiceClient: Sendable {
-  private static let protocolVersion = 1
+  private static let protocolVersion = ServerProtocol.envelopeVersion
   private let transport: any ServerServiceTransport
   private var localOwner: LocalOwnerEpoch?
   public private(set) var pinnedLocalOwnerMethods: Set<String> = []
