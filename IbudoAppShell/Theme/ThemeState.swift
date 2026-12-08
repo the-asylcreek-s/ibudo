@@ -10,7 +10,7 @@ public final class ThemeState {
   public static let shared = ThemeState()
 
   public private(set) var theme: ThemeDefinition = .gruvboxDark
-  /// Bumped when the theme's syntax or id changes. Syntax results captured under an older
+  /// Bumped when the highlighter's colours change. Syntax results captured under an older
   /// revision are stale and must be discarded.
   public private(set) var syntaxRevision = 0
 
@@ -18,7 +18,8 @@ public final class ThemeState {
 
   public func apply(_ theme: ThemeDefinition) {
     guard self.theme != theme else { return }
-    let syntaxChanged = self.theme.id != theme.id || self.theme.syntax != theme.syntax
+    // The encoded theme also depends on the palette, background and appearance, not just `syntax`.
+    let syntaxChanged = (try? self.theme.textMateThemeJSON()) != (try? theme.textMateThemeJSON())
     self.theme = theme
     if syntaxChanged {
       syntaxRevision += 1

@@ -68,6 +68,17 @@ final class IbudoThemeStoreTests: XCTestCase {
     XCTAssertEqual(parseCount, 2)
   }
 
+  /// An edited theme file keeps its id and may have no syntax rules; its palette still colours code.
+  func testPaletteChangeUnderSameIDBumpsSyntaxRevision() {
+    let before = ThemeState.shared.syntaxRevision
+    var theme = ThemeDefinition.gruvboxDark
+    theme.terminal.palette[9] = ThemeColor(hex: "#123456")!
+
+    ThemeState.shared.apply(theme)
+
+    XCTAssertEqual(ThemeState.shared.syntaxRevision, before + 1)
+  }
+
   func testApplicationAppearanceFollowsTheme() {
     ThemeState.shared.apply(Self.light)
     XCTAssertEqual(NSApp.appearance?.name, .aqua)

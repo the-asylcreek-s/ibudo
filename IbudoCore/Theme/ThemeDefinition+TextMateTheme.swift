@@ -3,7 +3,8 @@ import Foundation
 extension ThemeDefinition {
   /// This theme as the VS Code / TextMate theme JSON Shiki loads. Colours are `#rrggbb`: any alpha is
   /// composited over the editor background. A theme without syntax rules falls back to rules derived
-  /// from its terminal palette.
+  /// from its terminal palette. The name is fixed: Shiki looks themes up by name, and a third-party
+  /// name such as `none` would select Shiki's colourless built-in theme.
   public func textMateThemeJSON() throws -> String {
     func hex(_ color: ThemeColor) -> String {
       let opaque = color.composited(over: chrome.background)
@@ -23,7 +24,7 @@ extension ThemeDefinition {
       return entry
     }
     let theme: [String: Any] = [
-      "name": name,
+      "name": "ibudo",
       "type": appearance.rawValue,
       "colors": [
         "editor.foreground": hex(chrome.foreground),

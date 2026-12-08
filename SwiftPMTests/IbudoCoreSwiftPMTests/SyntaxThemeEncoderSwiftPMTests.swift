@@ -16,9 +16,10 @@ final class SyntaxThemeEncoderSwiftPMTests: XCTestCase {
 
   func testEncodesNameTypeAndEditorColours() throws {
     var theme = ThemeDefinition.gruvboxDark
+    theme.name = "none"
     theme.syntax = [Rule(scopes: ["keyword"], foreground: ThemeColor(hex: "#fb4934")!)]
     let object = try encoded(theme)
-    XCTAssertEqual(object["name"] as? String, "Gruvbox Dark")
+    XCTAssertEqual(object["name"] as? String, "ibudo")
     XCTAssertEqual(object["type"] as? String, "dark")
     let colors = try XCTUnwrap(object["colors"] as? [String: String])
     XCTAssertEqual(colors["editor.foreground"], "#ebdbb2")
