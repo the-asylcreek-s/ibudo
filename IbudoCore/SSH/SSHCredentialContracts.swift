@@ -6,6 +6,17 @@ public enum SSHCredentialPurpose: String, CaseIterable, Sendable, Codable, Equat
   case administratorPassword = "administrator_password"
 }
 
+extension SSHCredentialPurpose {
+  /// The only managed connection state in which the owner accepts this secret.
+  /// Mirrors TerminalServer `sshProtectedPurposeAllowed` (ssh_protected.go).
+  public var managedConnectionState: ServerSSHConnectionSnapshot.State {
+    switch self {
+    case .loginPassword, .privateKeyPassphrase: .authenticating
+    case .administratorPassword: .connected
+    }
+  }
+}
+
 public enum SSHCredentialLimits {
   public static let maxPurposeRawUTF8ByteCount = 64
 }

@@ -14,7 +14,7 @@ struct SSHSecretInsertionPreparedDelivery {
   ) async -> Self? {
     guard
       let resource = registry.managedSSHSecretResource(
-        to: paneID, expectedGeneration: generation),
+        to: paneID, expectedGeneration: generation, purpose: purpose),
       resource.owner == binding.localOwnerIdentity,
       let resourceData = try? JSONEncoder().encode(resource),
       var header = try? JSONSerialization.jsonObject(with: resourceData) as? [String: Any]
@@ -31,7 +31,8 @@ struct SSHSecretInsertionPreparedDelivery {
     guard let connection else { return nil }
     guard !Task.isCancelled,
       resource.owner == binding.localOwnerIdentity,
-      registry.managedSSHSecretResource(to: paneID, expectedGeneration: generation) == resource
+      registry.managedSSHSecretResource(
+        to: paneID, expectedGeneration: generation, purpose: purpose) == resource
     else {
       connection.cancel()
       return nil
@@ -41,7 +42,7 @@ struct SSHSecretInsertionPreparedDelivery {
         guard
           resource.owner == binding.localOwnerIdentity,
           registry.managedSSHSecretResource(
-            to: paneID, expectedGeneration: generation) == resource
+            to: paneID, expectedGeneration: generation, purpose: purpose) == resource
         else { return .unavailable }
         return connection.deliver(bytes)
       },
