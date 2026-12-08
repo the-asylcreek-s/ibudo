@@ -151,4 +151,33 @@ final class ServerFilesPagesTests: XCTestCase {
       XCTFail("Accepted a stale listing")
     } catch { XCTAssertEqual(error as? ServerServiceError, .staleIdentity) }
   }
+
+  func testSearchPagesAllArriveInOrder() async throws {
+    let transport = Transport(pages: 20, reverseDelay: true)
+    let result = await ServerFilesService(client: ServerServiceClient(transport: transport))
+      .rebuild(searchRequest())
+    XCTAssertEqual(result.records.count, 20)
+    XCTAssertEqual(result.records.map(\.absolutePath), (0..<20).map { "/root/p\($0)" })
+    guard case .ready = result.status else { return XCTFail("Not ready") }
+  }
+
+  func testCancelledSearchStopsIssuingPages() async throws {
+    let transport = Transport(pages: 20, hangPages: true)
+    let service = ServerFilesService(client: ServerServiceClient(transport: transport))
+    let request = searchRequest()
+    let task = Task { await service.rebuild(request) }
+    while await transport.requested.count < 4 { try await Task.sleep(nanoseconds: 2_000_000) }
+    task.cancel()
+    let result = await task.value
+    guard case .failed = result.status else { return XCTFail("Cancelled search reported a result") }
+    XCTAssertTrue(result.records.isEmpty)
+    let requested = await transport.requested
+    XCTAssertEqual(requested.count, 4)
+  }
+
+  private func searchRequest() -> LocalFileSearchIndexRequest {
+    LocalFileSearchIndexRequest(
+      workspaceID: WorkspaceID("w"), workspaceTabID: WorkspaceTabID("t"), rootPath: "/root",
+      sourcePaneContentID: PaneContentID("p"))
+  }
 }
