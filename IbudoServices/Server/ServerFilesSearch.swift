@@ -21,11 +21,6 @@ extension ServerFilesService {
       let pages: Int
       let summary: Summary
     }
-    struct Page: Encodable, Sendable {
-      let token: String
-      let page: Int
-      let root: String
-    }
     struct Record: Decodable, Sendable {
       let path: String
       let kind: String
@@ -53,13 +48,10 @@ extension ServerFilesService {
         timeout: 15, returning: Index.self
       ).value
       guard index.pages >= 0, index.pages <= 196 else { throw ServerServiceError.invalidResponse }
-      for page in 0..<index.pages {
-        try Task.checkCancellation()
-        let values = try await client.execute(
-          method: "files.page",
-          payload: Page(token: index.token, page: page, root: request.rootPath), identity: owner,
-          returning: [Record].self
-        ).value
+      let pages: [[Record]] = try await fetchPages(
+        token: index.token, pages: index.pages, root: request.rootPath, owner: owner
+      ) { try Task.checkCancellation() }
+      for values in pages {
         records += try values.map {
           try FileSearchRecord(
             rootPath: request.rootPath, absolutePath: $0.path,
