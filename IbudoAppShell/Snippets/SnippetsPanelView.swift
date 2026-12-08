@@ -319,7 +319,7 @@ private struct SnippetsPanelEditorFooterButtonStyle: ButtonStyle {
   private var foreground: Color {
     switch intent {
     case .primary:
-      AppChromeStyle.primaryText
+      IbudoTheme.background
     case .secondary:
       AppChromeStyle.secondaryText
     }

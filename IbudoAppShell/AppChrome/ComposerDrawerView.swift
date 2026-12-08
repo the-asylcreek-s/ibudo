@@ -108,7 +108,7 @@ struct ComposerDrawerView: View {
             if let inlineErrorText = model.inlineErrorText {
               Text(inlineErrorText)
                 .font(AppChromeStyle.bodyFont(size: 11))
-                .foregroundStyle(.red)
+                .foregroundStyle(IbudoTheme.error)
                 .lineLimit(2)
             }
           }

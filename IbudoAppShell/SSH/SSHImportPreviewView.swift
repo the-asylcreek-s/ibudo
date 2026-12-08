@@ -30,7 +30,7 @@ public struct SSHImportPreviewView: View {
         count("Rejected", state.rejectedCount)
         Spacer()
         Text("\(state.selectedCount) selected")
-          .foregroundStyle(.secondary)
+          .foregroundStyle(IbudoTheme.secondaryText)
       }
 
       if let rootFailureMessage = state.rootFailureMessage {
@@ -56,7 +56,7 @@ public struct SSHImportPreviewView: View {
 
       if let failure = state.confirmationFailureMessage {
         Text(failure)
-          .foregroundStyle(.red)
+          .foregroundStyle(IbudoTheme.error)
           .lineLimit(3)
       }
 
@@ -76,6 +76,7 @@ public struct SSHImportPreviewView: View {
     .font(AppChromeStyle.bodyFont(size: 12))
     .padding(20)
     .frame(width: 620, height: 520)
+    .foregroundStyle(IbudoTheme.foreground).tint(IbudoTheme.accent)
   }
 
   private func count(_ title: String, _ value: Int) -> some View {
@@ -119,17 +120,17 @@ public struct SSHImportPreviewView: View {
         .font(AppChromeStyle.bodyFont(size: 11))
         Text(reasonSummary(candidate.reasonCodes))
           .font(AppChromeStyle.bodyFont(size: 11))
-          .foregroundStyle(.orange)
+          .foregroundStyle(IbudoTheme.warning)
       }
     case .rejected(let rejection):
       VStack(alignment: .leading, spacing: 4) {
         Label("Rejected", systemImage: "xmark.circle")
         Text(locationSummary(rejection.location))
           .font(AppChromeStyle.bodyFont(size: 11))
-          .foregroundStyle(.secondary)
+          .foregroundStyle(IbudoTheme.secondaryText)
         Text(reasonSummary(rejection.reasonCodes))
           .font(AppChromeStyle.bodyFont(size: 11))
-          .foregroundStyle(.red)
+          .foregroundStyle(IbudoTheme.error)
       }
     }
   }
@@ -140,20 +141,20 @@ public struct SSHImportPreviewView: View {
       Text(profile.displayName)
       Text(summary.destination)
         .font(AppChromeStyle.bodyFont(size: 11))
-        .foregroundStyle(.secondary)
+        .foregroundStyle(IbudoTheme.secondaryText)
         .lineLimit(1)
       Text(summary.supportedOptions)
         .font(AppChromeStyle.bodyFont(size: 11))
-        .foregroundStyle(.secondary)
+        .foregroundStyle(IbudoTheme.secondaryText)
         .lineLimit(2)
       if let provenance = profile.sourceProvenance {
         Text("Declared: \(locationSummary(provenance.declaration))")
           .font(AppChromeStyle.bodyFont(size: 10))
-          .foregroundStyle(.secondary)
+          .foregroundStyle(IbudoTheme.secondaryText)
         ForEach(Array(provenance.contributingSpans.enumerated()), id: \.offset) { _, span in
           Text("Contributes: \(locationSummary(span))")
             .font(AppChromeStyle.bodyFont(size: 10))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(IbudoTheme.secondaryText)
         }
       }
     }

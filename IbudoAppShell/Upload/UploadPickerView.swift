@@ -12,7 +12,7 @@ public struct UploadPickerView: View {
       HStack {
         Text("Copy files").font(IbudoTheme.swiftUIFont(size: 18, weight: .semibold))
         Spacer()
-        Text(model.direction).foregroundStyle(.secondary)
+        Text(model.direction).foregroundStyle(IbudoTheme.secondaryText)
       }
       HStack(alignment: .top, spacing: 0) {
         sourcePane.frame(maxWidth: .infinity)
@@ -39,7 +39,7 @@ public struct UploadPickerView: View {
       }
       HStack {
         Text(destinationSummary)
-          .lineLimit(2).textSelection(.enabled).foregroundStyle(.secondary)
+          .lineLimit(2).textSelection(.enabled).foregroundStyle(IbudoTheme.secondaryText)
         Spacer()
         if model.running {
           Button(action: model.cancel) { Text("Cancel").font(IbudoTheme.swiftUIFont(size: 12)) }
@@ -93,7 +93,7 @@ public struct UploadPickerView: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 1) {
           if let error = model.source.error {
-            Text(error).foregroundStyle(.orange)
+            Text(error).foregroundStyle(IbudoTheme.warning)
             if !model.source.isLoadingHome {
               Button { model.chooseSource(model.source.endpoint) } label: {
                 Text("Retry").font(IbudoTheme.swiftUIFont(size: 12))
@@ -117,7 +117,7 @@ public struct UploadPickerView: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 1) {
           if let error = model.target.error {
-            Text(error).foregroundStyle(.orange)
+            Text(error).foregroundStyle(IbudoTheme.warning)
             if !model.target.isLoadingHome {
               Button { model.chooseDestination(model.target.endpoint) } label: {
                 Text("Retry").font(IbudoTheme.swiftUIFont(size: 12))
@@ -149,7 +149,7 @@ public struct UploadPickerView: View {
     @Bindable var browser = browser
     return VStack(alignment: .leading, spacing: 8) {
       HStack {
-        Text(isSource ? "SOURCE:" : "DESTINATION:").foregroundStyle(.secondary).fixedSize()
+        Text(isSource ? "SOURCE:" : "DESTINATION:").foregroundStyle(IbudoTheme.secondaryText).fixedSize()
         IbudoPopUpButton(
           selection: browser.endpoint,
           options: model.endpoints.groups.flatMap { group in
@@ -205,7 +205,7 @@ public struct UploadPickerView: View {
         ScrollView {
           VStack(alignment: .leading) {
             if model.selected.isEmpty {
-              Text("No files selected").foregroundStyle(.secondary)
+              Text("No files selected").foregroundStyle(IbudoTheme.secondaryText)
             }
             ForEach(model.selected.values.sorted { $0.path < $1.path }) { file in
               HStack {
@@ -227,7 +227,7 @@ public struct UploadPickerView: View {
     AnyView(
       VStack(alignment: .leading, spacing: 1) {
         if let error = model.source.errors[path] {
-          Text(error).foregroundStyle(.orange)
+          Text(error).foregroundStyle(IbudoTheme.warning)
           Button { model.source.load(path) } label: {
             Text("Retry folder").font(IbudoTheme.swiftUIFont(size: 12))
           }
@@ -253,7 +253,7 @@ public struct UploadPickerView: View {
                 .frame(width: 14)
                 Text(entry.name).lineLimit(1)
                 Spacer(minLength: 4)
-                if !entry.isDirectory { Text(size(entry.size)).foregroundStyle(.secondary) }
+                if !entry.isDirectory { Text(size(entry.size)).foregroundStyle(IbudoTheme.secondaryText) }
               }
               .padding(.leading, CGFloat(depth * 14 + 6)).padding(.trailing, 6).frame(height: 26)
               .background(
@@ -268,7 +268,7 @@ public struct UploadPickerView: View {
           }
           if entries.isEmpty {
             Text(children.isEmpty ? "Empty folder" : "No files match these filters")
-              .foregroundStyle(.secondary).padding(6)
+              .foregroundStyle(IbudoTheme.secondaryText).padding(6)
           }
         } else {
           ProgressView().controlSize(.small)
@@ -280,7 +280,7 @@ public struct UploadPickerView: View {
     AnyView(
       VStack(alignment: .leading, spacing: 1) {
         if let error = model.target.errors[path] {
-          Text(error).foregroundStyle(.orange)
+          Text(error).foregroundStyle(IbudoTheme.warning)
           Button { model.target.navigate(path) } label: {
             Text("Retry folder").font(IbudoTheme.swiftUIFont(size: 12))
           }
@@ -311,14 +311,14 @@ public struct UploadPickerView: View {
                 Image(systemName: "doc").frame(width: 14)
                 Text(entry.name).lineLimit(1)
                 Spacer(minLength: 4)
-                Text(size(entry.size)).foregroundStyle(.secondary)
+                Text(size(entry.size)).foregroundStyle(IbudoTheme.secondaryText)
               }.padding(.leading, CGFloat(depth * 14 + 6)).padding(.trailing, 6)
-                .frame(height: 26).foregroundStyle(.secondary)
+                .frame(height: 26).foregroundStyle(IbudoTheme.secondaryText)
             }
           }
           if entries.isEmpty {
             Text(children.isEmpty ? "Empty folder" : "No files match these filters")
-              .foregroundStyle(.secondary).padding(6)
+              .foregroundStyle(IbudoTheme.secondaryText).padding(6)
           }
         } else if !path.isEmpty {
           ProgressView().controlSize(.small)
@@ -335,7 +335,7 @@ public struct UploadPickerView: View {
       Text(
         "\(uploaded) copied · \(skipped) skipped · \(failures.count - cancelled) failed · \(cancelled) cancelled"
       )
-      .foregroundStyle(.secondary)
+      .foregroundStyle(IbudoTheme.secondaryText)
       if !failures.isEmpty {
         ScrollViewReader { proxy in
           ScrollView {
@@ -344,7 +344,7 @@ public struct UploadPickerView: View {
                 HStack(alignment: .top) {
                   Text(result.source.name).lineLimit(1).frame(maxWidth: 220, alignment: .leading)
                   Text(result.error?.uploadPickerMessage ?? "Copy failed")
-                    .foregroundStyle(.orange).textSelection(.enabled)
+                    .foregroundStyle(IbudoTheme.warning).textSelection(.enabled)
                   Spacer(minLength: 0)
                 }.id(result.attemptID).padding(3)
                   .background(

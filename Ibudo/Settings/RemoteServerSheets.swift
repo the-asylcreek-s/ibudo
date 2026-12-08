@@ -17,7 +17,7 @@ struct AddRemoteServerSheet: View {
       Text("Add Server…").font(IbudoTheme.swiftUIFont(size: 14, weight: .semibold))
       if let profiles {
         if profiles.isEmpty {
-          Text("Create an SSH profile for the other Mac first.").foregroundStyle(.secondary)
+          Text("Create an SSH profile for the other Mac first.").foregroundStyle(IbudoTheme.secondaryText)
         } else {
           LabeledContent("SSH profile") {
             IbudoPopUpButton(
@@ -35,7 +35,7 @@ struct AddRemoteServerSheet: View {
             .disabled(attempt != nil)
         }
       } else if profilesFailed {
-        Text("Could not load SSH profiles.").foregroundStyle(.secondary)
+        Text("Could not load SSH profiles.").foregroundStyle(IbudoTheme.secondaryText)
       } else {
         ProgressView("Loading SSH profiles…")
       }
@@ -82,6 +82,7 @@ struct AddRemoteServerSheet: View {
     .font(IbudoTheme.swiftUIFont(size: 13))
     .padding(20)
     .frame(width: 440)
+    .foregroundStyle(IbudoTheme.foreground).tint(IbudoTheme.accent)
     .task { await loadProfiles() }
     .task(id: attempt) {
       guard attempt != nil, let selection else { return }
@@ -110,13 +111,13 @@ struct AddRemoteServerSheet: View {
         let failedIndex = failure?.phase.flatMap { RemoteServerPhase.allCases.firstIndex(of: $0) }
         if failedIndex == index {
           Label(phase.title, systemImage: "exclamationmark.circle.fill")
-            .foregroundStyle(.red)
+            .foregroundStyle(IbudoTheme.error)
             .accessibilityValue("Failed")
         } else if let failedIndex, index < failedIndex {
           Label(phase.title, systemImage: "checkmark.circle.fill")
             .accessibilityValue("Complete")
         } else {
-          Label(phase.title, systemImage: "circle").foregroundStyle(.secondary)
+          Label(phase.title, systemImage: "circle").foregroundStyle(IbudoTheme.secondaryText)
         }
       }
     }
@@ -173,6 +174,7 @@ struct RenameRemoteServerSheet: View {
     .font(IbudoTheme.swiftUIFont(size: 13))
     .padding(20)
     .frame(width: 340)
+    .foregroundStyle(IbudoTheme.foreground).tint(IbudoTheme.accent)
   }
 }
 
@@ -198,7 +200,7 @@ struct RemoteServerDetailsSheet: View {
         }
       } else {
         Text(runtime.loadFailed ? "Could not load servers. Reconnecting…" : "Server unavailable.")
-          .foregroundStyle(.secondary)
+          .foregroundStyle(IbudoTheme.secondaryText)
       }
       if let failure { RemoteServerExplanationView(explanation: failure) }
       HStack {
@@ -228,6 +230,7 @@ struct RemoteServerDetailsSheet: View {
     .font(IbudoTheme.swiftUIFont(size: 13))
     .padding(20)
     .frame(width: 440)
+    .foregroundStyle(IbudoTheme.foreground).tint(IbudoTheme.accent)
   }
 }
 
@@ -237,7 +240,7 @@ private struct RemoteServerExplanationView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 4) {
       Text(explanation.message)
-      Text(explanation.fix).foregroundStyle(.secondary)
+      Text(explanation.fix).foregroundStyle(IbudoTheme.secondaryText)
     }
     .fixedSize(horizontal: false, vertical: true)
   }

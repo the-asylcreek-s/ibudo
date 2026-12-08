@@ -26,7 +26,7 @@ public struct SSHStartupProgressView: View {
           ProgressView().controlSize(.mini).frame(width: 12, height: 12)
         } else {
           Image(systemName: progress?.phase == .ready ? "checkmark.circle" : "info.circle")
-            .foregroundStyle(.secondary)
+            .foregroundStyle(IbudoTheme.secondaryText)
         }
         Text(title).lineLimit(1).help(title)
         Spacer(minLength: 4)
@@ -46,20 +46,20 @@ public struct SSHStartupProgressView: View {
       if detailsExpanded {
         VStack(alignment: .leading, spacing: 6) {
           ForEach(progress?.completedStages ?? [], id: \.rawValue) { stage in
-            Label(stage.completedTitle, systemImage: "checkmark").foregroundStyle(.secondary)
+            Label(stage.completedTitle, systemImage: "checkmark").foregroundStyle(IbudoTheme.secondaryText)
           }
           if let status = progress?.toolIntegrationStatus {
-            Label(status.title, systemImage: status.symbol).foregroundStyle(.secondary)
+            Label(status.title, systemImage: status.symbol).foregroundStyle(IbudoTheme.secondaryText)
           }
           Text(guidance).fixedSize(horizontal: false, vertical: true)
           if let error = progress?.serverError {
-            Text(error).foregroundStyle(.secondary)
+            Text(error).foregroundStyle(IbudoTheme.secondaryText)
           }
           if let progress, !progress.isManaged, !connectionIsOver {
             HStack(spacing: 8) {
               reconnectButton
               Text("Replaces this terminal with a fresh connection.")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(IbudoTheme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             }
           }
@@ -138,7 +138,7 @@ public struct SSHStartupProgressView: View {
 
   private func elapsed(_ progress: SSHStartupProgress, at date: Date) -> some View {
     Text("\(Int(progress.elapsed(at: date)))s")
-      .monospacedDigit().foregroundStyle(.secondary)
+      .monospacedDigit().foregroundStyle(IbudoTheme.secondaryText)
       .accessibilityLabel("Connection startup time")
       .accessibilityValue("\(Int(progress.elapsed(at: date))) seconds")
   }

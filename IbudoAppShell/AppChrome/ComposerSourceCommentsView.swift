@@ -218,9 +218,9 @@ final class ComposerSourceCommentSummaryNSView: NSView {
 
   @objc private func deleteComment() { remove() }
 
-  let pathField = NSTextField(labelWithString: "")
-  let rangeField = NSTextField(labelWithString: "")
-  let commentField = NSTextField(wrappingLabelWithString: "")
+  let pathField = ThemeTextField(labelWithString: "")
+  let rangeField = ThemeTextField(labelWithString: "")
+  let commentField = ThemeTextField(wrappingLabelWithString: "")
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -229,14 +229,15 @@ final class ComposerSourceCommentSummaryNSView: NSView {
     setAccessibilityHelp("Open comment file")
 
     pathField.font = IbudoTheme.uiFont(size: 11, weight: .medium)
+    pathField.role = .primary
     pathField.lineBreakMode = .byTruncatingMiddle
     pathField.maximumNumberOfLines = 1
     pathField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     rangeField.font = IbudoTheme.uiFont(size: 11, weight: .medium)
-    rangeField.textColor = .tertiaryLabelColor
+    rangeField.role = .tertiary
     rangeField.setContentCompressionResistancePriority(.required, for: .horizontal)
     commentField.font = IbudoTheme.uiFont(size: 11)
-    commentField.textColor = .secondaryLabelColor
+    commentField.role = .secondary
     commentField.lineBreakMode = .byTruncatingTail
     commentField.maximumNumberOfLines = 2
 
@@ -245,7 +246,7 @@ final class ComposerSourceCommentSummaryNSView: NSView {
     deleteButton.bezelStyle = .roundRect
     deleteButton.isBordered = false
     deleteButton.image = NSImage(systemSymbolName: "trash", accessibilityDescription: nil)
-    deleteButton.contentTintColor = .secondaryLabelColor
+    deleteButton.role = .secondary
     deleteButton.setAccessibilityHelp("Remove this comment from the draft")
     deleteButton.translatesAutoresizingMaskIntoConstraints = false
     addSubview(deleteButton)
@@ -319,7 +320,7 @@ struct ComposerSourceCommentsButton: NSViewRepresentable {
     button.setAccessibilityIdentifier(accessibilityIdentifier)
     button.setAccessibilityLabel(title)
     button.setAccessibilityHelp(accessibilityHelp)
-    button.contentTintColor = isDestructive ? .systemRed : .labelColor
+    button.role = isDestructive ? .error : .primary
     return button
   }
 
@@ -330,7 +331,7 @@ struct ComposerSourceCommentsButton: NSViewRepresentable {
     button.image = imageSystemName.flatMap {
       NSImage(systemSymbolName: $0, accessibilityDescription: nil)
     }
-    button.contentTintColor = isDestructive ? .systemRed : .labelColor
+    button.role = isDestructive ? .error : .primary
   }
 
   final class Coordinator: NSObject {
@@ -346,7 +347,7 @@ struct ComposerSourceCommentsButton: NSViewRepresentable {
   }
 }
 
-final class ComposerSourceCommentsNSButton: NSButton {
+final class ComposerSourceCommentsNSButton: ThemeTintedButton {
   override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
 
   override func keyDown(with event: NSEvent) {

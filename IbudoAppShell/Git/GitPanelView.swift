@@ -355,7 +355,7 @@ struct GitPanelInlineFailureView: View {
     VStack(alignment: .leading, spacing: 4) {
       Text(failure.message)
         .font(AppChromeStyle.labelFont(size: 11, weight: .semibold))
-        .foregroundStyle(.red)
+        .foregroundStyle(IbudoTheme.error)
         .fixedSize(horizontal: false, vertical: true)
 
       Text(failure.recovery)

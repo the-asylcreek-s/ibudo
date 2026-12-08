@@ -50,7 +50,7 @@ public struct GitHubPullRequestConfirmationFormView: View {
         if let feedback = state.feedback {
           Text(feedback)
             .font(AppChromeStyle.bodyFont(size: 11))
-            .foregroundStyle(.red)
+            .foregroundStyle(IbudoTheme.error)
             .accessibilityIdentifier("github-confirmation-feedback")
         }
 

@@ -21,10 +21,10 @@ struct SettingsRootView: View {
         if configuration.operationError != nil || configuration.terminalApplicationError != nil {
           Section("Needs attention") {
             if let error = configuration.operationError {
-              Text(error).foregroundStyle(.red).textSelection(.enabled)
+              Text(error).foregroundStyle(IbudoTheme.error).textSelection(.enabled)
             }
             if let error = configuration.terminalApplicationError {
-              Text(error).foregroundStyle(.red).textSelection(.enabled)
+              Text(error).foregroundStyle(IbudoTheme.error).textSelection(.enabled)
             }
           }
         }
@@ -42,6 +42,7 @@ struct SettingsRootView: View {
       }
       .formStyle(.grouped)
       .font(IbudoTheme.swiftUIFont(size: 13))
+      .foregroundStyle(IbudoTheme.foreground).tint(IbudoTheme.accent)
       .sheet(isPresented: $navigation.showsAddServer) {
         if let remoteServers { AddRemoteServerSheet(runtime: remoteServers) }
       }
@@ -53,7 +54,7 @@ struct SettingsRootView: View {
 
   @ViewBuilder private var searchResults: some View {
     if matches.isEmpty {
-      Section { Text("No settings match your search.").foregroundStyle(.secondary) }
+      Section { Text("No settings match your search.").foregroundStyle(IbudoTheme.secondaryText) }
     }
     ForEach(ConfigurationSettingCategory.allCases, id: \.rawValue) { category in
       let settings = matches.filter { $0.category == category }
@@ -64,12 +65,12 @@ struct SettingsRootView: View {
               navigation.reveal(setting)
             } label: {
               LabeledContent {
-                Image(systemName: "chevron.forward").foregroundStyle(.tertiary)
+                Image(systemName: "chevron.forward").foregroundStyle(IbudoTheme.tertiaryText)
               } label: {
                 VStack(alignment: .leading, spacing: 3) {
                   Text(setting.label)
                   Text(setting.rawValue).font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(
-                    .secondary)
+                    IbudoTheme.secondaryText)
                 }
               }.contentShape(Rectangle())
             }.buttonStyle(.plain)
@@ -100,7 +101,7 @@ struct SettingsRootView: View {
       settingsSection("Command palette", settings: [.paletteNumberHintDelay])
       SettingsSourceFileView(configuration: configuration, file: .keymap)
       if configuration.keymapPendingRestart {
-        Section { Text("Keymap changes pending restart").foregroundStyle(.orange) }
+        Section { Text("Keymap changes pending restart").foregroundStyle(IbudoTheme.warning) }
       }
     case ConfigurationSettingCategory.startupAndStorage.rawValue:
       settingsSection("Startup", settings: [.restoreOnStartup])
@@ -142,7 +143,7 @@ private struct SettingsFilesView: View {
         LabeledContent("Config", value: configuration.current.configState.rawValue)
         LabeledContent("Keymap", value: configuration.current.keymapState.rawValue)
         if configuration.keymapPendingRestart {
-          Text("Keymap changes pending restart").foregroundStyle(.orange)
+          Text("Keymap changes pending restart").foregroundStyle(IbudoTheme.warning)
         }
       } header: {
         Text("Current load status")
@@ -153,7 +154,7 @@ private struct SettingsFilesView: View {
       }
       Section("Diagnostics") {
         if configuration.current.diagnostics.isEmpty {
-          Text("No current source diagnostics.").foregroundStyle(.secondary)
+          Text("No current source diagnostics.").foregroundStyle(IbudoTheme.secondaryText)
         }
         ForEach(Array(configuration.current.diagnostics.prefix(100).enumerated()), id: \.offset) {
           _, diagnostic in
@@ -167,7 +168,7 @@ private struct SettingsFilesView: View {
             Text(
               "Recovery: \(diagnostic.recovery.rawValue). Open the source, correct it, then Reload Files."
             )
-            .font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(.secondary)
+            .font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(IbudoTheme.secondaryText)
           }.textSelection(.enabled)
         }
       }

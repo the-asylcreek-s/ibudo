@@ -485,7 +485,7 @@ private struct CommandPalettePanel: View {
             .foregroundStyle(AppChromeStyle.secondaryText)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
+            .background(AppChromeStyle.chipFill, in: RoundedRectangle(cornerRadius: 4))
         }
 
         CommandPaletteSearchField(

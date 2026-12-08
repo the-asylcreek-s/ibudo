@@ -723,7 +723,7 @@ struct GitBranchPicker: View {
           if let feedback {
             Text(feedback)
               .font(AppChromeStyle.bodyFont(size: 11))
-              .foregroundStyle(.red)
+              .foregroundStyle(IbudoTheme.error)
               .frame(maxWidth: .infinity, alignment: .leading)
               .padding(8)
           }

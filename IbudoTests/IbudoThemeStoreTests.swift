@@ -95,6 +95,35 @@ final class IbudoThemeStoreTests: XCTestCase {
     XCTAssertEqual(colors().backgroundHex, "#2a0030")
     XCTAssertEqual(colors().borderHex, "#ffffff1a")
     XCTAssertEqual(colors().accentHex, "#ffea00")
+    XCTAssertEqual(colors().foregroundHex, "#ffffff")
+    XCTAssertEqual(colors().highlightHex, IbudoTheme.accentHex)
+  }
+
+  func testThemeTintedControlsAreRefreshedOnThemeChange() {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled],
+      backing: .buffered, defer: true)
+    window.isReleasedWhenClosed = false
+    let container = NSView()
+    let field = ThemeTextField(labelWithString: "")
+    field.role = .secondary
+    let button = ThemeTintedButton(title: "", target: nil, action: nil)
+    button.role = .error
+    container.addSubview(field)
+    container.addSubview(button)
+    window.contentView = container
+    defer { window.close() }
+    let fieldBefore = field.textColor
+    let buttonBefore = button.contentTintColor
+
+    var theme = Self.loud
+    theme.chrome.error = ThemeColor(hex: "#00ff00")!
+    ThemeState.shared.apply(theme)
+
+    XCTAssertNotEqual(field.textColor, fieldBefore)
+    XCTAssertEqual(field.textColor, NSColor(IbudoTheme.secondaryText))
+    XCTAssertEqual(button.contentTintColor, IbudoTheme.nsError)
+    XCTAssertNotEqual(button.contentTintColor, buttonBefore)
   }
 
   func testThemeRefreshingViewIsRefreshedInEveryWindow() {

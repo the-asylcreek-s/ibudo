@@ -106,7 +106,7 @@ where Item.ID: Sendable {
       .padding(.leading, 8)
       .padding(.trailing, 6)
       .padding(.vertical, 4)
-      .background(.quaternary.opacity(0.55), in: Capsule())
+      .background(AppChromeStyle.chipFill, in: Capsule())
       .contentShape(Capsule())
     }
     .buttonStyle(.plain)
@@ -140,7 +140,7 @@ where Item.ID: Sendable {
                 }
                 .buttonStyle(.plain)
                 .background(
-                  selectedSuggestionID == item.id ? Color.accentColor.opacity(0.2) : Color.clear
+                  selectedSuggestionID == item.id ? AppChromeStyle.selectedFill : Color.clear
                 )
                 .accessibilityAddTraits(selectedSuggestionID == item.id ? .isSelected : [])
                 .id(item.id)

@@ -32,6 +32,11 @@ public enum IbudoTheme {
   @MainActor public static var success: Color { Color(chrome.success) }
   @MainActor public static var nsBackground: NSColor { NSColor(chrome.background) }
   @MainActor public static var nsForeground: NSColor { NSColor(chrome.foreground) }
+  @MainActor public static var nsAccent: NSColor { NSColor(chrome.accent) }
+  @MainActor public static var nsError: NSColor { NSColor(chrome.error) }
+  @MainActor public static var primaryText: Color { foreground.opacity(0.90) }
+  @MainActor public static var secondaryText: Color { foreground.opacity(0.62) }
+  @MainActor public static var tertiaryText: Color { foreground.opacity(0.40) }
   @MainActor static var nsBackgroundSurface: NSColor {
     nsBackground.withAlphaComponent(backgroundOpacity)
   }

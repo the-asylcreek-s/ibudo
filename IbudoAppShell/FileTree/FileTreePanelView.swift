@@ -267,7 +267,7 @@ private struct FileTreePanelToolbar: View {
               .frame(width: 20, height: 20)
           }
           .buttonStyle(.plain)
-          .foregroundStyle(.orange)
+          .foregroundStyle(IbudoTheme.warning)
           .accessibilityLabel(failure.title)
           .help("\(failure.detail) Retry")
           .pointingHandCursor()

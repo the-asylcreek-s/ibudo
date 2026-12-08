@@ -293,7 +293,7 @@ public struct GitHubMergePullRequestFormView: View {
       if let feedback = state.feedback {
         Text(feedback)
           .font(AppChromeStyle.bodyFont(size: 11))
-          .foregroundStyle(.red)
+          .foregroundStyle(IbudoTheme.error)
           .lineLimit(2)
           .accessibilityIdentifier("github-merge-feedback")
       }

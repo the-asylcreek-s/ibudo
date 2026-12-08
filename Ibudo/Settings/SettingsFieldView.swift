@@ -54,14 +54,14 @@ struct SettingsFieldView: View {
     } label: {
       VStack(alignment: .leading, spacing: 3) {
         Text(setting.label)
-        Text(rowHelp).font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(.secondary)
+        Text(rowHelp).font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(IbudoTheme.secondaryText)
         // The folder row's value already reads "Ask every time" when unset.
         if setting.allowsRemoval && setting.controlKind != .folder {
           Text(
             configuration.current.configSourcePresence.contains(setting.rawValue)
               ? "Explicit override" : "Ghostty/default; shown value is the Ibudo fallback"
           )
-          .font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(.secondary)
+          .font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(IbudoTheme.secondaryText)
         }
         if setting.applyTiming == .restart || setting.applyTiming == .nextLaunch {
           Text(
@@ -69,10 +69,10 @@ struct SettingsFieldView: View {
               ? "Pending restart" : setting.applyTiming.rawValue
           )
           .font(IbudoTheme.swiftUIFont(size: 11))
-          .foregroundStyle(configuration.isPendingRestart(setting) ? Color.orange : Color.secondary)
+          .foregroundStyle(configuration.isPendingRestart(setting) ? IbudoTheme.warning : IbudoTheme.secondaryText)
         }
         if let error = field.error {
-          Text(error).font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(.red).textSelection(
+          Text(error).font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(IbudoTheme.error).textSelection(
             .enabled)
         }
       }

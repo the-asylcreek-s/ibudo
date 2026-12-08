@@ -164,10 +164,10 @@ struct BrowserRuntimePaneBridge: View {
       VStack(alignment: .leading, spacing: 6) {
         Text("Browser unavailable")
           .font(BrowserPaneChrome.font(size: 13, weight: .medium))
-          .foregroundStyle(.primary)
+          .foregroundStyle(BrowserPaneChrome.primaryText)
         Text("The browser runtime is not available for this pane.")
           .font(BrowserPaneChrome.font(size: 12))
-          .foregroundStyle(.secondary)
+          .foregroundStyle(BrowserPaneChrome.secondaryText)
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
     }

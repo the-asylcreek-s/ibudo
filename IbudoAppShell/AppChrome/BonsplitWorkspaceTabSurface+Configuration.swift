@@ -49,7 +49,9 @@ extension BonsplitWorkspaceTabSurface {
       splitButtonBackdropHex: "#00000000",
       paneBackgroundHex: "#00000000",
       borderHex: border.hex,
-      accentHex: IbudoTheme.selectedTextHex
+      accentHex: IbudoTheme.selectedTextHex,
+      foregroundHex: IbudoTheme.foregroundHex,
+      highlightHex: IbudoTheme.accentHex
     )
   }
 }

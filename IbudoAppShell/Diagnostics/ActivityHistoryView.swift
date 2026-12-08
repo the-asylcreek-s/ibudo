@@ -16,7 +16,7 @@ struct ActivityHistoryView: View {
       }
       if let error = controller.eventsError {
         VStack(alignment: .leading, spacing: 4) {
-          Text(error).font(AppChromeStyle.bodyFont(size: 11)).foregroundStyle(.secondary)
+          Text(error).font(AppChromeStyle.bodyFont(size: 11)).foregroundStyle(IbudoTheme.secondaryText)
           Button { controller.refreshEvents() } label: { Text("Retry").font(AppChromeStyle.bodyFont(size: 12)) }
         }.accessibilityIdentifier("activity.error")
       }
@@ -122,7 +122,7 @@ private struct ActivityHistoryRow: View {
           Text(event.summary.isEmpty ? "Activity recorded" : event.summary)
             .font(AppChromeStyle.bodyFont(size: 12)).fixedSize(horizontal: false, vertical: true)
           if let target = event.context.summary, !event.summary.contains(target) {
-            Text(target).font(AppChromeStyle.bodyFont(size: 11)).foregroundStyle(.secondary)
+            Text(target).font(AppChromeStyle.bodyFont(size: 11)).foregroundStyle(IbudoTheme.secondaryText)
               .lineLimit(2).help(target)
           }
           HStack(spacing: 5) {
@@ -131,7 +131,7 @@ private struct ActivityHistoryRow: View {
             Text(category)
             Spacer(minLength: 4)
             Text(event.occurredAt, format: .relative(presentation: .named, unitsStyle: .wide))
-          }.font(AppChromeStyle.bodyFont(size: 10)).foregroundStyle(.secondary)
+          }.font(AppChromeStyle.bodyFont(size: 10)).foregroundStyle(IbudoTheme.secondaryText)
         }
       }
     }
@@ -141,18 +141,18 @@ private struct ActivityHistoryRow: View {
 
   private func detail(_ label: String, _ value: String) -> some View {
     VStack(alignment: .leading, spacing: 2) {
-      Text(label).foregroundStyle(.secondary)
+      Text(label).foregroundStyle(IbudoTheme.secondaryText)
       Text(value).fixedSize(horizontal: false, vertical: true)
     }
   }
 
   private var outcome: (label: String, symbol: String, color: Color) {
     switch event.status {
-    case .started: ("Started", "circle.dotted", .secondary)
-    case .succeeded: ("Succeeded", "checkmark.circle", .green)
-    case .failed: ("Failed", "xmark.circle", .red)
-    case .blocked: ("Blocked", "pause.circle", .orange)
-    case .recovered: ("Recovered", "arrow.trianglehead.clockwise", .green)
+    case .started: ("Started", "circle.dotted", IbudoTheme.secondaryText)
+    case .succeeded: ("Succeeded", "checkmark.circle", IbudoTheme.success)
+    case .failed: ("Failed", "xmark.circle", IbudoTheme.error)
+    case .blocked: ("Blocked", "pause.circle", IbudoTheme.warning)
+    case .recovered: ("Recovered", "arrow.trianglehead.clockwise", IbudoTheme.success)
     }
   }
 

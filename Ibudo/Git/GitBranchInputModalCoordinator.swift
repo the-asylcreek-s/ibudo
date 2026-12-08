@@ -332,7 +332,7 @@ final class GitBranchInputModalCoordinator: NSObject {
 
     let feedback = label("", frame: NSRect(x: 24, y: 67, width: 372, height: 30))
     feedback.font = IbudoTheme.uiFont(size: 11)
-    feedback.textColor = .systemRed
+    feedback.textColor = IbudoTheme.nsError
     feedback.maximumNumberOfLines = 2
     feedback.isHidden = true
     content.addSubview(feedback)

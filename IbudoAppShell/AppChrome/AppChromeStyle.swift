@@ -55,9 +55,10 @@ enum AppChromeStyle {
   @MainActor static var selectedText: Color { IbudoTheme.selectedText }
   @MainActor static var unavailableFill: Color { IbudoTheme.foreground.opacity(0.055) }
   @MainActor static var disabledControlFill: Color { IbudoTheme.foreground.opacity(0.035) }
-  @MainActor static var primaryText: Color { IbudoTheme.foreground.opacity(0.90) }
-  @MainActor static var secondaryText: Color { IbudoTheme.foreground.opacity(0.62) }
-  @MainActor static var tertiaryText: Color { IbudoTheme.foreground.opacity(0.40) }
+  @MainActor static var primaryText: Color { IbudoTheme.primaryText }
+  @MainActor static var secondaryText: Color { IbudoTheme.secondaryText }
+  @MainActor static var tertiaryText: Color { IbudoTheme.tertiaryText }
+  @MainActor static var chipFill: Color { IbudoTheme.foreground.opacity(0.10) }
 
   static func labelFont(size: CGFloat = 12, weight: Font.Weight = .medium) -> Font {
     IbudoTheme.swiftUIFont(size: size, weight: weight)

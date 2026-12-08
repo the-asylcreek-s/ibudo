@@ -7,7 +7,7 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource,
   NSTableViewDelegate, NSSearchFieldDelegate
 {
   let searchField = NSSearchField()
-  let tableView = NSTableView()
+  let tableView = SettingsSidebarTableView()
   private let navigation: SettingsNavigationModel
   private let symbols = [
     "paintbrush", "terminal", "globe", "keyboard", "externaldrive", "server.rack",
@@ -92,7 +92,6 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource,
     label.font = IbudoTheme.uiFont(size: 13)
     image.translatesAutoresizingMaskIntoConstraints = false
     label.translatesAutoresizingMaskIntoConstraints = false
-    image.contentTintColor = .controlAccentColor
     cell.addSubview(image)
     cell.addSubview(label)
     cell.imageView = image
@@ -115,6 +114,7 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource,
     cell.textField?.font = IbudoTheme.uiFont(size: 13)
     cell.textField?.stringValue = title
     cell.imageView?.image = NSImage(systemSymbolName: symbols[row], accessibilityDescription: title)
+    cell.imageView?.contentTintColor = IbudoTheme.nsAccent
   }
 
   func tableViewSelectionDidChange(_ notification: Notification) {
@@ -128,4 +128,9 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource,
   func controlTextDidChange(_ notification: Notification) {
     navigation.search = searchField.stringValue
   }
+}
+
+/// Cells bake the accent into their icons, so a theme change rebuilds them.
+final class SettingsSidebarTableView: NSTableView, ThemeRefreshing {
+  func refreshTheme() { reloadData() }
 }

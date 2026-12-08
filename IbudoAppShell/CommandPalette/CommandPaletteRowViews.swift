@@ -69,7 +69,7 @@ struct CommandPaletteRowTrailing: View {
   var body: some View {
     if showsNumberHints {
       if let numberHint {
-        CommandPaletteKeyCap(text: String(numberHint), tint: .numberHint)
+        CommandPaletteKeyCap(text: String(numberHint), tint: AppChromeStyle.selectedText)
       }
     } else if let shortcut = row.shortcut {
       CommandPaletteShortcutKeys(display: shortcut)
@@ -129,9 +129,4 @@ struct CommandPaletteKeyCap: View {
           lineWidth: 1)
       }
   }
-}
-
-extension Color {
-  /// #fabd2f
-  static let numberHint = Color(red: 0xfa / 255, green: 0xbd / 255, blue: 0x2f / 255)
 }

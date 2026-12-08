@@ -44,7 +44,7 @@ struct LeaderKeyOverlay: View {
   private let titleHeight: CGFloat = 22
 
   private var hints: [LeaderKeyPresentation.Hint] { presentation.hints }
-  private var tint: Color { presentation.isRejected ? .red : IbudoTheme.accent }
+  private var tint: Color { presentation.isRejected ? IbudoTheme.error : IbudoTheme.accent }
 
   var body: some View {
     GeometryReader { proxy in
