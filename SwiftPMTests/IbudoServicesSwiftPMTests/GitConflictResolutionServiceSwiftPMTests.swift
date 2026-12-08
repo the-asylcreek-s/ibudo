@@ -315,7 +315,7 @@ private struct ConflictRepository: Sendable {
     at root: URL, _ arguments: [String], allowedFailure: Bool = false
   ) throws -> String {
     let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+    process.executableURL = SwiftPMTestGitBinary.url
     process.arguments = ["-C", root.path] + arguments
     let output = Pipe()
     process.standardOutput = output

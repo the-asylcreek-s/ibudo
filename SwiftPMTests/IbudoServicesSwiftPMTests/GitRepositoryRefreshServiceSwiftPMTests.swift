@@ -762,8 +762,8 @@ struct RefreshTemporaryGitRepository {
 
   func git(_ arguments: [String]) throws {
     let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-    process.arguments = ["git", "-C", root.path] + arguments
+    process.executableURL = SwiftPMTestGitBinary.url
+    process.arguments = ["-C", root.path] + arguments
     let stdout = Pipe()
     let stderr = Pipe()
     process.standardOutput = stdout
@@ -908,8 +908,8 @@ private actor RefreshAcceptanceGate {
 struct SynchronousGitCommandRunner: GitCommandRunning {
   func run(_ request: GitCommandRequest) async -> GitCommandResult {
     let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-    process.arguments = ["git", "-C", request.repoRoot] + request.arguments
+    process.executableURL = SwiftPMTestGitBinary.url
+    process.arguments = ["-C", request.repoRoot] + request.arguments
     process.environment = Self.environment(overrides: request.environmentOverrides)
     let stdout = Pipe()
     let stderr = Pipe()

@@ -1,6 +1,63 @@
+import Darwin
 import Foundation
 import IbudoCore
 import IbudoServices
+import os
+
+private let swiftPMTestTemplateRootPath: String = {
+  let root = FileManager.default.temporaryDirectory
+    .appendingPathComponent("ibudo-swiftpm-templates-\(ProcessInfo.processInfo.processIdentifier)-\(UUID().uuidString)")
+  try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+  atexit {
+    try? FileManager.default.removeItem(atPath: swiftPMTestTemplateRootPath)
+  }
+  return root.path
+}()
+
+enum SwiftPMTestGitBinary {
+  static let url: URL = {
+    let process = Process()
+    let output = Pipe()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+    process.arguments = ["--find", "git"]
+    process.standardOutput = output
+    process.standardError = Pipe()
+    if (try? process.run()) != nil {
+      let data = output.fileHandleForReading.readDataToEndOfFile()
+      process.waitUntilExit()
+      if process.terminationStatus == 0,
+        let path = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+        !path.isEmpty
+      {
+        return URL(fileURLWithPath: path)
+      }
+    }
+    return URL(fileURLWithPath: "/usr/bin/git")
+  }()
+
+  private static let templateLock = OSAllocatedUnfairLock<[String: URL]>(initialState: [:])
+
+  static func cachedTemplate(key: String, build: (URL) throws -> Void) throws -> URL {
+    if let existing = templateLock.withLock({ $0[key] }) { return existing }
+    let root = URL(fileURLWithPath: swiftPMTestTemplateRootPath)
+    let template = root.appendingPathComponent("\(key)-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: template, withIntermediateDirectories: true)
+    do {
+      try build(template)
+    } catch {
+      try? FileManager.default.removeItem(at: template)
+      throw error
+    }
+    return templateLock.withLock { store in
+      if let existing = store[key] {
+        try? FileManager.default.removeItem(at: template)
+        return existing
+      }
+      store[key] = template
+      return template
+    }
+  }
+}
 
 extension GitBranchMutationResult {
   var succeeded: Bool {
@@ -36,18 +93,27 @@ struct BranchMutationRepository {
       commandRunner: commandRunner,
       operationQueue: operationQueue
     )
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    do {
-      try git(["init", "--initial-branch=main"])
-      try git(["config", "user.name", "Ibudo Test"])
-      try git(["config", "user.email", "ibudo@example.com"])
-      try write("tracked.txt", "main\n")
-      try git(["add", "tracked.txt"])
-      try git(["commit", "-m", "initial"])
-    } catch {
-      remove()
-      throw error
+    let template = try SwiftPMTestGitBinary.cachedTemplate(key: "branch-mutation") { dir in
+      func run(_ args: [String]) throws {
+        let p = Process()
+        p.executableURL = SwiftPMTestGitBinary.url
+        p.arguments = ["-C", dir.path] + args
+        p.standardOutput = Pipe()
+        p.standardError = Pipe()
+        try p.run()
+        p.waitUntilExit()
+        guard p.terminationStatus == 0 else {
+          throw BranchMutationTestFailure(message: "git \(args.joined(separator: " ")) failed")
+        }
+      }
+      try run(["init", "--initial-branch=main"])
+      try run(["config", "user.name", "Ibudo Test"])
+      try run(["config", "user.email", "ibudo@example.com"])
+      try Data("main\n".utf8).write(to: dir.appendingPathComponent("tracked.txt"))
+      try run(["add", "tracked.txt"])
+      try run(["commit", "-m", "initial"])
     }
+    try FileManager.default.copyItem(at: template, to: root)
   }
 
   func branch(_ name: String) throws {
@@ -120,8 +186,8 @@ struct BranchMutationRepository {
 
   func gitResult(_ arguments: [String]) -> (status: Int32, stdout: String, stderr: String) {
     let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-    process.arguments = ["git", "-C", root.path] + arguments
+    process.executableURL = SwiftPMTestGitBinary.url
+    process.arguments = ["-C", root.path] + arguments
     let stdout = Pipe()
     let stderr = Pipe()
     process.standardOutput = stdout

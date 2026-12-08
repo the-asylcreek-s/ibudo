@@ -1,5 +1,6 @@
 import Foundation
 import IbudoCore
+import os
 
 public final class GitRefreshOwnershipLease: @unchecked Sendable, Equatable {
   private let lock = NSLock()
@@ -194,10 +195,15 @@ public actor GitRefreshCoalescer {
   private let lifecycle: Lifecycle
   private let classifyTerminal: ClassifyTerminal
   private var states: [GitRepositoryID: RepositoryState] = [:]
+  private static let watcherDelayForTestingLock = OSAllocatedUnfairLock<Duration?>(initialState: nil)
+  public static var defaultWatcherDelayForTesting: Duration? {
+    get { watcherDelayForTestingLock.withLock { $0 } }
+    set { watcherDelayForTestingLock.withLock { $0 = newValue } }
+  }
 
   public init(
     repositoryStore: GitRepositoryStore,
-    watcherDelay: Duration = .milliseconds(275),
+    watcherDelay: Duration? = nil,
     scheduler: any GitRefreshCoalescerScheduler = TaskGitRefreshCoalescerScheduler(),
     materializedSlices: MaterializedSlices? = nil,
     invalidate: Invalidate? = nil,
@@ -214,7 +220,7 @@ public actor GitRefreshCoalescer {
     }
   ) {
     self.repositoryStore = repositoryStore
-    self.watcherDelay = watcherDelay
+    self.watcherDelay = watcherDelay ?? Self.defaultWatcherDelayForTesting ?? .milliseconds(275)
     self.scheduler = scheduler
     self.materializedSlices =
       materializedSlices ?? { repositoryID in

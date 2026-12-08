@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import IbudoCore
+import os
 import Testing
 
 @testable import IbudoServices
@@ -9,7 +10,11 @@ struct ServerSSHProfileExchangeTests {
   @Test(arguments: ["ssh.files.request", "ssh.profiles.create"])
   func rejectedBusyBeginWaitsForCapacityWithoutReplayingSubmit(_ method: String) async throws {
     let transport = ProfileExchangeStub(result: "accepted", busyBegins: 2)
-    let result = try await makeExchange(transport).execute(
+    var exchange = makeExchange(transport)
+    let clock = OSAllocatedUnfairLock<ContinuousClock.Instant>(initialState: ContinuousClock.now)
+    exchange.now = { clock.withLock { $0 } }
+    exchange.sleep = { duration in clock.withLock { $0 = $0.advanced(by: duration) } }
+    let result = try await exchange.execute(
       method: method, payload: ExchangeValue(value: "request"), returning: ExchangeValue.self)
     #expect(result.value.value == "accepted")
     #expect(await transport.requestCounts["ssh.exchange.begin"] == 3)
@@ -21,8 +26,11 @@ struct ServerSSHProfileExchangeTests {
   func persistentBusyBeginStopsWithoutSubmitting() async throws {
     let transport = ProfileExchangeStub(result: "", busyBegins: 10_000)
     var exchange = makeExchange(transport)
+    let clock = OSAllocatedUnfairLock<ContinuousClock.Instant>(initialState: ContinuousClock.now)
     exchange.busyRetryTimeout = .milliseconds(40)
-    exchange.busyRetryDelay = .milliseconds(2)
+    exchange.busyRetryDelay = .milliseconds(10)
+    exchange.now = { clock.withLock { $0 } }
+    exchange.sleep = { duration in clock.withLock { $0 = $0.advanced(by: duration) } }
     do {
       _ = try await exchange.submit(
         method: "ssh.profiles.create", payload: ExchangeValue(value: "request"))

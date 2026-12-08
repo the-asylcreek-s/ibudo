@@ -600,7 +600,7 @@ struct GitRemoteSyncReconciliationSwiftPMTests {
   }
 }
 
-@Suite("GitRemoteSyncLocalRepositorySwiftPMTests", .serialized)
+@Suite("GitRemoteSyncLocalRepositorySwiftPMTests")
 struct GitRemoteSyncLocalRepositorySwiftPMTests {
   @Test
   func exactPushDeletedDestinationRefusalAndSameNamePublish() async throws {
@@ -884,18 +884,37 @@ final class DisposableRemoteSyncRepository {
     local = "\(root)/local"
     bare = "\(root)/remote.git"
     self.remoteName = remoteName
-    try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
-    _ = try Self.run(["init", "--bare", bare])
-    _ = try Self.run(["init", "-b", "topic", local])
-    try git(["config", "user.name", "Ibudo Test"])
-    try git(["config", "user.email", "ibudo@example.invalid"])
-    try git(["remote", "add", "--", remoteName, bare])
-    if createInitialCommit {
-      try write("base\n", to: "shared.txt")
-      try write("local\n", to: "local.txt")
-      try git(["add", "shared.txt", "local.txt"])
-      try git(["commit", "-m", "initial"])
-      try git(["push", "-u", "--", remoteName, "refs/heads/topic:refs/heads/review"])
+    if remoteName == "upstream" && createInitialCommit {
+      let template = try SwiftPMTestGitBinary.cachedTemplate(key: "remote-sync") { dir in
+        let tBare = dir.appendingPathComponent("remote.git").path
+        let tLocal = dir.appendingPathComponent("local").path
+        _ = try Self.run(["init", "--bare", tBare])
+        _ = try Self.run(["init", "-b", "topic", tLocal])
+        _ = try Self.run(["-C", tLocal, "config", "user.name", "Ibudo Test"])
+        _ = try Self.run(["-C", tLocal, "config", "user.email", "ibudo@example.invalid"])
+        _ = try Self.run(["-C", tLocal, "remote", "add", "--", "upstream", tBare])
+        try Data("base\n".utf8).write(to: URL(fileURLWithPath: "\(tLocal)/shared.txt"))
+        try Data("local\n".utf8).write(to: URL(fileURLWithPath: "\(tLocal)/local.txt"))
+        _ = try Self.run(["-C", tLocal, "add", "shared.txt", "local.txt"])
+        _ = try Self.run(["-C", tLocal, "commit", "-m", "initial"])
+        _ = try Self.run(["-C", tLocal, "push", "-u", "--", "upstream", "refs/heads/topic:refs/heads/review"])
+      }
+      try FileManager.default.copyItem(at: template, to: URL(fileURLWithPath: root))
+      try git(["remote", "set-url", "upstream", bare])
+    } else {
+      try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
+      _ = try Self.run(["init", "--bare", bare])
+      _ = try Self.run(["init", "-b", "topic", local])
+      try git(["config", "user.name", "Ibudo Test"])
+      try git(["config", "user.email", "ibudo@example.invalid"])
+      try git(["remote", "add", "--", remoteName, bare])
+      if createInitialCommit {
+        try write("base\n", to: "shared.txt")
+        try write("local\n", to: "local.txt")
+        try git(["add", "shared.txt", "local.txt"])
+        try git(["commit", "-m", "initial"])
+        try git(["push", "-u", "--", remoteName, "refs/heads/topic:refs/heads/review"])
+      }
     }
   }
 
@@ -944,7 +963,7 @@ final class DisposableRemoteSyncRepository {
     let process = Process()
     let stdout = Pipe()
     let stderr = Pipe()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+    process.executableURL = SwiftPMTestGitBinary.url
     process.arguments = arguments
     process.standardInput = FileHandle.nullDevice
     process.standardOutput = stdout

@@ -22,6 +22,8 @@ struct SSHProfileExchange: Sendable {
   let identity: ServerIdentity
   var busyRetryTimeout: Duration = .seconds(2)
   var busyRetryDelay: Duration = .milliseconds(50)
+  var now: @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
+  var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
   private static let chunkSize = 32 * 1_024
   private static let requestLimit = SSHProfileEditingLimits.maxEncodedDraftByteCount + 8_192
   private static let resultLimit = 256 * 1_024 * 1_024
@@ -204,7 +206,7 @@ struct SSHProfileExchange: Sendable {
   }
 
   private func begin(_ request: Begin) async throws -> Receipt {
-    let deadline = ContinuousClock.now.advanced(by: busyRetryTimeout)
+    let deadline = now().advanced(by: busyRetryTimeout)
     while true {
       try Task.checkCancellation()
       do {
@@ -216,10 +218,10 @@ struct SSHProfileExchange: Sendable {
         }.value
       } catch let ServerServiceError.remote(code, message) where code == "busy" {
         try Task.checkCancellation()
-        guard ContinuousClock.now < deadline else {
+        guard now() < deadline else {
           throw ServerServiceError.remote(code: code, message: message)
         }
-        try await Task.sleep(for: busyRetryDelay)
+        try await sleep(busyRetryDelay)
       }
     }
   }

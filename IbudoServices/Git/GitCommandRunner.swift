@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import IbudoCore
+import os
 
 public struct GitCommandRequest: Sendable, Equatable {
   public let repositoryID: GitRepositoryID
@@ -277,7 +278,16 @@ public final class GitProcessCommandRunner: GitCommandRunning, @unchecked Sendab
     var environment = Self.machineReadableEnvironment(
       overrides: request.environmentOverrides, snapshot: request.environmentSnapshot)
     var commandArguments = request.arguments
+    var resolvedLauncherGitURL: URL?? = nil
     if readOnly {
+      if let foundationExecutor = processExecutor as? GitFoundationProcessExecutor {
+        let resolution = await foundationExecutor.resolveLauncherGitURL(
+          for: gitExecutableURL, environment: environment, currentDirectoryURL: nil)
+        if resolution.cancelled {
+          return cancelledResult(request: request)
+        }
+        resolvedLauncherGitURL = .some(resolution.url)
+      }
       environment["GIT_NO_LAZY_FETCH"] = "1"
       arguments += [
         "--no-pager", "-c", "log.showSignature=false", "-c", "core.hooksPath=/dev/null",
@@ -289,8 +299,13 @@ public final class GitProcessCommandRunner: GitCommandRunning, @unchecked Sendab
       }
       switch commandArguments.first {
       case "status", "diff":
-        environment = await environmentWithoutFilters(
-          arguments: arguments, environment: environment, timeout: request.timeout)
+        let filtered = await environmentWithoutFilters(
+          repoRoot: request.repoRoot, arguments: arguments, environment: environment,
+          timeout: request.timeout, resolvedLauncherGitURL: resolvedLauncherGitURL)
+        if filtered.cancelled {
+          return cancelledResult(request: request)
+        }
+        environment = filtered.environment
         // Git uses a child status process to inspect a submodule's working tree.
         commandArguments.insert("--ignore-submodules=dirty", at: 1)
       case "stash":
@@ -319,7 +334,15 @@ public final class GitProcessCommandRunner: GitCommandRunning, @unchecked Sendab
       stdoutLimit: request.stdoutLimit,
       stderrLimit: request.stderrLimit
     )
-    let processResult = await processExecutor.run(invocation, onStart: onStart)
+    let processResult: GitProcessExecutionResult
+    if let foundationExecutor = processExecutor as? GitFoundationProcessExecutor,
+      resolvedLauncherGitURL != nil
+    {
+      processResult = await foundationExecutor.run(
+        invocation, resolvedLauncherGitURL: resolvedLauncherGitURL, onStart: onStart)
+    } else {
+      processResult = await processExecutor.run(invocation, onStart: onStart)
+    }
     let boundedStdout = Self.bound(processResult.stdout, limit: request.stdoutLimit)
     let boundedStderr = Self.bound(processResult.stderr, limit: request.stderrLimit)
     let secrets =
@@ -373,35 +396,88 @@ public final class GitProcessCommandRunner: GitCommandRunning, @unchecked Sendab
       || (args.count == 4 && args[2] == "--" && !args[3].isEmpty)
   }
 
+  private func cancelledResult(request: GitCommandRequest) -> GitCommandResult {
+    let secrets =
+      Array(request.environmentOverrides.values)
+      + Array(request.environmentSnapshot?.values ?? [:].values)
+    return GitCommandResult(
+      stdout: Data(), stderr: Data(), exitCode: -1,
+      commandSummary: Self.commandSummary(request: request, secrets: secrets),
+      cancelled: true, didStart: false)
+  }
+
   private func environmentWithoutFilters(
-    arguments: [String], environment: [String: String], timeout: TimeInterval
-  ) async -> [String: String] {
-    let result = await processExecutor.run(GitProcessInvocation(
-      executableURL: gitExecutableURL,
-      arguments: arguments + [
-        "config", "--null", "--name-only", "--get-regexp", "^filter\\..*\\.(clean|smudge|process|required)$",
-      ],
-      environment: environment, standardInput: .closed, timeout: timeout,
-      allowsChildProcesses: false, stdoutLimit: 65_536, stderrLimit: 4_096))
-    guard result.exitCode == 0, !result.stdoutTruncated, !result.timedOut, !result.cancelled
-    else { return environment }
-    let drivers = Set(result.stdout.split(separator: 0).compactMap { key -> String? in
-      guard let name = String(data: key, encoding: .utf8), name.hasPrefix("filter."),
-            let separator = name.lastIndex(of: ".")
-      else { return nil }
-      return String(name[..<separator])
-    })
+    repoRoot: String, arguments: [String], environment: [String: String], timeout: TimeInterval,
+    resolvedLauncherGitURL: URL??
+  ) async -> (environment: [String: String], cancelled: Bool) {
+    // `git config` reads GIT_CONFIG while `git status`/`git diff` ignore it; strip it from the probe.
+    var probeEnvironment = environment
+    probeEnvironment.removeValue(forKey: "GIT_CONFIG")
+    let resolvedGitURL = resolvedLauncherGitURL ?? nil
+    let cacheSignature =
+      (processExecutor is GitFoundationProcessExecutor)
+      ? GitFilterDriverCache.signature(
+        repoRoot: repoRoot, environment: probeEnvironment, resolvedGitURL: resolvedGitURL)
+      : nil
+    let sortedDrivers: [String]
+    if let cacheSignature,
+      let cached = GitFilterDriverCache.lookup(repoRoot: repoRoot, signature: cacheSignature)
+    {
+      sortedDrivers = cached
+    } else {
+      let probeInvocation = GitProcessInvocation(
+        executableURL: gitExecutableURL,
+        arguments: arguments + [
+          "config", "--null", "--name-only", "--get-regexp", "^filter\\..*\\.(clean|smudge|process|required)$",
+        ],
+        environment: probeEnvironment, standardInput: .closed, timeout: timeout,
+        allowsChildProcesses: false, stdoutLimit: 65_536, stderrLimit: 4_096)
+      let result: GitProcessExecutionResult
+      if let foundationExecutor = processExecutor as? GitFoundationProcessExecutor,
+        resolvedLauncherGitURL != nil
+      {
+        result = await foundationExecutor.run(
+          probeInvocation, resolvedLauncherGitURL: resolvedLauncherGitURL, onStart: {})
+      } else {
+        result = await processExecutor.run(probeInvocation)
+      }
+      if result.cancelled {
+        return (environment, true)
+      }
+      let storeIfUnchanged: ([String]) -> Void = { drivers in
+        guard let cacheSignature,
+          GitFilterDriverCache.signature(
+            repoRoot: repoRoot, environment: probeEnvironment, resolvedGitURL: resolvedGitURL
+          ) == cacheSignature
+        else { return }
+        GitFilterDriverCache.store(repoRoot: repoRoot, signature: cacheSignature, drivers: drivers)
+      }
+      if result.exitCode == 1, !result.stdoutTruncated, !result.timedOut {
+        storeIfUnchanged([])
+        return (environment, false)
+      }
+      guard result.exitCode == 0, !result.stdoutTruncated, !result.timedOut
+      else { return (environment, false) }
+      let drivers = Set(result.stdout.split(separator: 0).compactMap { key -> String? in
+        guard let name = String(data: key, encoding: .utf8), name.hasPrefix("filter."),
+              let separator = name.lastIndex(of: ".")
+        else { return nil }
+        return String(name[..<separator])
+      })
+      sortedDrivers = drivers.sorted()
+      storeIfUnchanged(sortedDrivers)
+    }
     let overrides = [("clean", ""), ("smudge", ""), ("process", ""), ("required", "false")]
     let configuredCount = environment["GIT_CONFIG_COUNT"] ?? ""
-    guard !drivers.isEmpty,
+    guard !sortedDrivers.isEmpty,
           let count = Int(configuredCount.isEmpty ? "0" : configuredCount),
-          count >= 0, count <= Int.max - drivers.count * overrides.count
-    else { return environment }
+          count >= 0, count <= Int.max - sortedDrivers.count * overrides.count
+    else { return (environment, false) }
 
     // Key/value pairs also accept driver names containing "=".
     var environment = environment
     var index = count
-    for driver in drivers.sorted() {
+    for driver in sortedDrivers {
       for (setting, value) in overrides {
         environment["GIT_CONFIG_KEY_\(index)"] = "\(driver).\(setting)"
         environment["GIT_CONFIG_VALUE_\(index)"] = value
@@ -409,7 +485,7 @@ public final class GitProcessCommandRunner: GitCommandRunning, @unchecked Sendab
       }
     }
     environment["GIT_CONFIG_COUNT"] = String(index)
-    return environment
+    return (environment, false)
   }
 
   private static func machineReadableArguments(repoRoot: String) -> [String] {
@@ -465,66 +541,196 @@ public final class GitProcessCommandRunner: GitCommandRunning, @unchecked Sendab
 }
 
 public final class GitFoundationProcessExecutor: GitProcessExecuting, @unchecked Sendable {
+  private static let readConcurrencyLimiter = GitReadConcurrencyLimiter(
+    limit: max(6, min(12, ProcessInfo.processInfo.activeProcessorCount))
+  )
+  private static let cachedToolchainGitURL = OSAllocatedUnfairLock<URL??>(initialState: nil)
+  private static let developerDirGitCache = OSAllocatedUnfairLock<[String: URL]>(initialState: [:])
+
   public init() {}
 
   public func run(_ invocation: GitProcessInvocation) async -> GitProcessExecutionResult {
-    await run(invocation, onStart: {})
+    await run(invocation, resolvedLauncherGitURL: nil, onStart: {})
   }
 
   public func run(
     _ invocation: GitProcessInvocation, onStart: @escaping @Sendable () -> Void
   ) async -> GitProcessExecutionResult {
+    await run(invocation, resolvedLauncherGitURL: nil, onStart: onStart)
+  }
+
+  func run(
+    _ invocation: GitProcessInvocation,
+    resolvedLauncherGitURL: URL??,
+    onStart: @escaping @Sendable () -> Void
+  ) async -> GitProcessExecutionResult {
+    let limitedRead = !invocation.allowsChildProcesses
+    if limitedRead {
+      guard await Self.readConcurrencyLimiter.acquire() else {
+        return GitProcessExecutionResult(
+          stdout: Data(), stderr: Data(), exitCode: -1, timedOut: false, cancelled: true,
+          didStart: false)
+      }
+    }
     let processBox = GitProcessBox()
-    return await withTaskCancellationHandler {
+    let result = await withTaskCancellationHandler {
       await withCheckedContinuation { continuation in
         // Process polling and pipe drains must not occupy Swift's cooperative workers.
-        DispatchQueue.global(qos: .utility).async {
+        DispatchQueue.global(qos: .userInitiated).async {
           continuation.resume(
-            returning: Self.runProcess(invocation, processBox: processBox, onStart: onStart))
+            returning: Self.runProcess(
+              invocation, resolvedLauncherGitURL: resolvedLauncherGitURL,
+              processBox: processBox, onStart: onStart))
         }
       }
     } onCancel: {
       processBox.terminate()
     }
+    if limitedRead {
+      await Self.readConcurrencyLimiter.release()
+    }
+    return result
   }
 
-  private static let toolchainGitURL: URL? = {
+  func resolveLauncherGitURL(
+    for executableURL: URL, environment: [String: String], currentDirectoryURL: URL?
+  ) async -> (url: URL?, cancelled: Bool) {
+    guard executableURL.path == "/usr/bin/git" else { return (executableURL, false) }
+    if let cached = Self.cachedLauncherGitURL(environment: environment) {
+      return (cached, false)
+    }
+    guard await Self.readConcurrencyLimiter.acquire() else { return (nil, true) }
+    let processBox = GitProcessBox()
+    let resolved: (url: URL?, cancelled: Bool) = await withTaskCancellationHandler {
+      await withCheckedContinuation { continuation in
+        DispatchQueue.global(qos: .userInitiated).async {
+          let url = Self.launcherGitURL(
+            environment: environment, currentDirectoryURL: currentDirectoryURL,
+            processBox: processBox)
+          continuation.resume(returning: (url, processBox.cancelled))
+        }
+      }
+    } onCancel: {
+      processBox.terminate()
+    }
+    await Self.readConcurrencyLimiter.release()
+    return resolved
+  }
+
+  private static func cachedLauncherGitURL(environment: [String: String]) -> URL?? {
+    if environment["DEVELOPER_DIR"] == nil {
+      guard let cached = cachedToolchainGitURL.withLock({ $0 }) else { return nil }
+      if let url = cached, !FileManager.default.isExecutableFile(atPath: url.path) {
+        return nil
+      }
+      return .some(cached)
+    }
+    guard let canonical = canonicalCacheableDeveloperDir(from: environment),
+      let cached = developerDirGitCache.withLock({ $0[canonical] }),
+      FileManager.default.isExecutableFile(atPath: cached.path)
+    else { return nil }
+    return .some(cached)
+  }
+
+  private static func canonicalCacheableDeveloperDir(from environment: [String: String]) -> String? {
+    guard let developerDir = environment["DEVELOPER_DIR"],
+      developerDir.hasPrefix("/"),
+      environment["TOOLCHAINS"] == nil,
+      environment["SDKROOT"] == nil,
+      let resolvedPtr = realpath(developerDir, nil)
+    else { return nil }
+    defer { free(resolvedPtr) }
+    let canonical = String(cString: resolvedPtr)
+    guard canonical.hasPrefix("/"),
+      !canonical.hasPrefix("/var/folders/"),
+      !canonical.hasPrefix("/tmp/"),
+      !canonical.hasPrefix("/private/tmp/")
+    else { return nil }
+    var st = stat()
+    guard stat(canonical, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR else { return nil }
+    return canonical
+  }
+
+  private static func resolveToolchainGitURL(processBox: GitProcessBox) -> URL? {
+    if let cached = cachedToolchainGitURL.withLock({ $0 }) {
+      if let url = cached, FileManager.default.isExecutableFile(atPath: url.path) {
+        return url
+      }
+      if cached == nil { return nil }
+    }
+    if processBox.cancelled { return nil }
     // /usr/bin/git may fork xcodebuild to locate Git. Resolve the active toolchain first.
+    let subBox = GitProcessBox()
+    processBox.attachChild(subBox)
+    defer { processBox.detachChild(subBox) }
     let selection = runProcess(
       GitProcessInvocation(
         executableURL: URL(fileURLWithPath: "/usr/bin/xcode-select"),
         executableDisplayName: "xcode-select", arguments: ["-p"],
         environment: ProcessInfo.processInfo.environment, currentDirectoryURL: URL(fileURLWithPath: "/"),
         standardInput: .closed, timeout: 3, stdoutLimit: 4_096, stderrLimit: 1_024),
-      processBox: GitProcessBox(), onStart: {})
-    guard selection.exitCode == 0, !selection.stdoutTruncated,
+      resolvedLauncherGitURL: nil, processBox: subBox, onStart: {})
+    guard !selection.cancelled else { return nil }
+    let resolved: URL?
+    if selection.exitCode == 0, !selection.stdoutTruncated,
       let directory = String(data: selection.stdout, encoding: .utf8)?
         .trimmingCharacters(in: .newlines), directory.hasPrefix("/")
-    else { return nil }
-    let git = URL(fileURLWithPath: directory).appendingPathComponent("usr/bin/git")
-    return FileManager.default.isExecutableFile(atPath: git.path) ? git : nil
-  }()
+    {
+      let git = URL(fileURLWithPath: directory).appendingPathComponent("usr/bin/git")
+      resolved = FileManager.default.isExecutableFile(atPath: git.path) ? git : nil
+    } else {
+      resolved = nil
+    }
+    cachedToolchainGitURL.withLock { $0 = .some(resolved) }
+    return resolved
+  }
 
   /// Asks xcrun which Git /usr/bin/git would run for this request's DEVELOPER_DIR.
   /// Returns nil when xcrun rejects it, so the read fails the way a mutation would.
   static func launcherGitURL(for invocation: GitProcessInvocation) -> URL? {
-    guard invocation.environment["DEVELOPER_DIR"] != nil else { return toolchainGitURL }
+    launcherGitURL(
+      environment: invocation.environment,
+      currentDirectoryURL: invocation.currentDirectoryURL,
+      processBox: GitProcessBox())
+  }
+
+  private static func launcherGitURL(
+    environment: [String: String], currentDirectoryURL: URL?, processBox: GitProcessBox
+  ) -> URL? {
+    if environment["DEVELOPER_DIR"] == nil {
+      return resolveToolchainGitURL(processBox: processBox)
+    }
+    let canonical = canonicalCacheableDeveloperDir(from: environment)
+    if let canonical, let cached = developerDirGitCache.withLock({ $0[canonical] }),
+      FileManager.default.isExecutableFile(atPath: cached.path)
+    {
+      return cached
+    }
+    if processBox.cancelled { return nil }
+    let subBox = GitProcessBox()
+    processBox.attachChild(subBox)
+    defer { processBox.detachChild(subBox) }
     let lookup = runProcess(
       GitProcessInvocation(
         executableURL: URL(fileURLWithPath: "/usr/bin/xcrun"),
         executableDisplayName: "xcrun", arguments: ["--find", "git"],
-        environment: invocation.environment, currentDirectoryURL: invocation.currentDirectoryURL,
-        standardInput: .closed, timeout: 3, stdoutLimit: 4_096, stderrLimit: 1_024),
-      processBox: GitProcessBox(), onStart: {})
-    guard lookup.exitCode == 0, !lookup.stdoutTruncated,
+        environment: environment, currentDirectoryURL: currentDirectoryURL,
+        standardInput: .closed, timeout: 10, stdoutLimit: 4_096, stderrLimit: 1_024),
+      resolvedLauncherGitURL: nil, processBox: subBox, onStart: {})
+    guard lookup.exitCode == 0, !lookup.stdoutTruncated, !lookup.cancelled,
       let path = String(data: lookup.stdout, encoding: .utf8)?.trimmingCharacters(in: .newlines),
       path.hasPrefix("/")
     else { return nil }
-    return URL(fileURLWithPath: path)
+    let resolved = URL(fileURLWithPath: path)
+    if let canonical, FileManager.default.isExecutableFile(atPath: resolved.path) {
+      developerDirGitCache.withLock { $0[canonical] = resolved }
+    }
+    return resolved
   }
 
   private static func runProcess(
     _ invocation: GitProcessInvocation,
+    resolvedLauncherGitURL: URL??,
     processBox: GitProcessBox,
     onStart: @escaping @Sendable () -> Void
   ) -> GitProcessExecutionResult {
@@ -545,9 +751,24 @@ public final class GitFoundationProcessExecutor: GitProcessExecuting, @unchecked
     } else {
       // Enforce this at execution time even if repository config changed after inspection.
       // Git's run-command implementation uses fork for external commands.
-      let executable = invocation.executableURL.path == "/usr/bin/git"
-        ? (Self.launcherGitURL(for: invocation) ?? invocation.executableURL)
-        : invocation.executableURL
+      let executable: URL
+      if invocation.executableURL.path == "/usr/bin/git" {
+        if let preResolved = resolvedLauncherGitURL {
+          executable = preResolved ?? invocation.executableURL
+        } else {
+          executable = Self.launcherGitURL(
+            environment: invocation.environment,
+            currentDirectoryURL: invocation.currentDirectoryURL,
+            processBox: processBox) ?? invocation.executableURL
+          if processBox.cancelled {
+            return GitProcessExecutionResult(
+              stdout: Data(), stderr: Data(), exitCode: -1, timedOut: false, cancelled: true,
+              didStart: false)
+          }
+        }
+      } else {
+        executable = invocation.executableURL
+      }
       process.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
       process.arguments = [
         "-p", "(version 1) (allow default) (deny process-fork)", executable.path,
@@ -660,172 +881,6 @@ public final class GitFoundationProcessExecutor: GitProcessExecuting, @unchecked
     while !processBox.exited && process.isRunning {
       if deadline.timeIntervalSinceNow <= 0 { break }
       processBox.waitForExit(until: deadline)
-    }
-  }
-}
-
-private final class GitInputWriter: @unchecked Sendable {
-  private let data: Data
-  private let handle: FileHandle
-  private let group = DispatchGroup()
-  private let queue = DispatchQueue(label: "ibudo.git.input-writer")
-
-  init(data: Data, handle: FileHandle) {
-    self.data = data
-    self.handle = handle
-    _ = fcntl(handle.fileDescriptor, F_SETNOSIGPIPE, 1)
-  }
-
-  func start() {
-    group.enter()
-    queue.async {
-      try? self.handle.write(contentsOf: self.data)
-      try? self.handle.close()
-      self.group.leave()
-    }
-  }
-
-  func finish() {
-    _ = group.wait(timeout: .now() + 1)
-  }
-}
-
-private final class GitProcessBox: @unchecked Sendable {
-  private let lock = NSLock()
-  private let wakeSemaphore = DispatchSemaphore(value: 0)
-  private let exitSemaphore = DispatchSemaphore(value: 0)
-  private var process: Process?
-  private var wasCancelled = false
-  private var didExit = false
-
-  var cancelled: Bool {
-    lock.lock()
-    defer { lock.unlock() }
-    return wasCancelled
-  }
-
-  var exited: Bool {
-    lock.lock()
-    defer { lock.unlock() }
-    return didExit
-  }
-
-  func markExited() {
-    lock.lock()
-    didExit = true
-    lock.unlock()
-    exitSemaphore.signal()
-    wakeSemaphore.signal()
-  }
-
-  func set(_ process: Process) {
-    lock.lock()
-    let shouldTerminate = wasCancelled
-    self.process = process
-    lock.unlock()
-    if shouldTerminate {
-      process.terminate()
-      wakeSemaphore.signal()
-    }
-  }
-
-  func terminate() {
-    lock.lock()
-    wasCancelled = true
-    let process = process
-    lock.unlock()
-    process?.terminate()
-    wakeSemaphore.signal()
-  }
-
-  func waitForWake(until deadline: Date) {
-    let remaining = deadline.timeIntervalSinceNow
-    guard remaining > 0 else { return }
-    _ = wakeSemaphore.wait(timeout: .now() + remaining)
-  }
-
-  func waitForExit(until deadline: Date) {
-    let remaining = deadline.timeIntervalSinceNow
-    guard remaining > 0 else { return }
-    _ = exitSemaphore.wait(timeout: .now() + remaining)
-  }
-}
-
-private final class GitBoundedOutputCollector: @unchecked Sendable {
-  private let limit: Int
-  private let lock = NSLock()
-  private var data = Data()
-  private var isTruncated = false
-
-  init(limit: Int) {
-    self.limit = max(0, limit)
-  }
-
-  func append(_ chunk: Data) {
-    guard chunk.isEmpty == false else {
-      return
-    }
-
-    lock.lock()
-    defer { lock.unlock() }
-
-    let remaining = limit - data.count
-    if remaining > 0 {
-      data.append(chunk.prefix(remaining))
-    }
-    if chunk.count > max(remaining, 0) {
-      isTruncated = true
-    }
-  }
-
-  func snapshot() -> (data: Data, truncated: Bool) {
-    lock.lock()
-    defer { lock.unlock() }
-    return (data, isTruncated)
-  }
-}
-
-private final class GitOutputDrains: @unchecked Sendable {
-  private let stdout: FileHandle
-  private let stderr: FileHandle
-  private let stdoutCollector: GitBoundedOutputCollector
-  private let stderrCollector: GitBoundedOutputCollector
-  private let group = DispatchGroup()
-  private let queue = DispatchQueue(label: "ibudo.git.output-drain", attributes: .concurrent)
-
-  init(
-    stdout: FileHandle,
-    stderr: FileHandle,
-    stdoutCollector: GitBoundedOutputCollector,
-    stderrCollector: GitBoundedOutputCollector
-  ) {
-    self.stdout = stdout
-    self.stderr = stderr
-    self.stdoutCollector = stdoutCollector
-    self.stderrCollector = stderrCollector
-  }
-
-  func start() {
-    drain(stdout, into: stdoutCollector)
-    drain(stderr, into: stderrCollector)
-  }
-
-  func finish() -> (stdout: (data: Data, truncated: Bool), stderr: (data: Data, truncated: Bool)) {
-    _ = group.wait(timeout: .now() + 1)
-    return (stdoutCollector.snapshot(), stderrCollector.snapshot())
-  }
-
-  private func drain(_ handle: FileHandle, into collector: GitBoundedOutputCollector) {
-    group.enter()
-    queue.async {
-      while true {
-        let chunk = handle.readData(ofLength: 8_192)
-        if chunk.isEmpty {
-          break
-        }
-        collector.append(chunk)
-      }
-      self.group.leave()
     }
   }
 }

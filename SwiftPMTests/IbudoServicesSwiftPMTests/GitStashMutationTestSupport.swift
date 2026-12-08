@@ -77,8 +77,8 @@ struct StashTemporaryGitRepository {
 
   func gitOutput(_ arguments: [String]) throws -> Data {
     let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-    process.arguments = ["git", "-C", root.path] + arguments
+    process.executableURL = SwiftPMTestGitBinary.url
+    process.arguments = ["-C", root.path] + arguments
     let stdout = Pipe()
     let stderr = Pipe()
     process.standardOutput = stdout
@@ -103,8 +103,8 @@ struct StashSynchronousGitCommandRunner: GitCommandRunning {
   func run(_ request: GitCommandRequest) async -> GitCommandResult {
     if case .data = request.standardInput { return await GitProcessCommandRunner().run(request) }
     let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-    process.arguments = ["git", "-C", request.repoRoot] + request.arguments
+    process.executableURL = SwiftPMTestGitBinary.url
+    process.arguments = ["-C", request.repoRoot] + request.arguments
     let stdout = Pipe()
     let stderr = Pipe()
     process.standardOutput = stdout

@@ -845,7 +845,7 @@ private struct DiffPaneTemporaryGitRepository {
 
   func gitAllowingFailure(_ arguments: [String]) throws -> Int32 {
     let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+    process.executableURL = SwiftPMTestGitBinary.url
     process.arguments = ["-C", root.path] + arguments
     process.standardOutput = FileHandle.nullDevice
     let stderr = Pipe()

@@ -205,7 +205,7 @@ private struct DisposableCreateRepository {
 
   private func gitOutput(at directory: URL, _ arguments: [String]) throws -> String {
     let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+    process.executableURL = SwiftPMTestGitBinary.url
     process.arguments = arguments
     process.currentDirectoryURL = directory
     let output = Pipe()

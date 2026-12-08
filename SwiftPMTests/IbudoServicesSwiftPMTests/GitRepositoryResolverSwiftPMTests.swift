@@ -325,8 +325,8 @@ private struct TemporaryGitRepository {
 
   private static func git(_ arguments: [String], at directory: URL) throws {
     let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-    process.arguments = ["git", "-C", directory.path] + arguments
+    process.executableURL = SwiftPMTestGitBinary.url
+    process.arguments = ["-C", directory.path] + arguments
     let stdout = Pipe()
     let stderr = Pipe()
     process.standardOutput = stdout
