@@ -73,12 +73,13 @@ enum GitRuntimeComposition {
       else { return nil }
       return currentTerminalContext(paneID, tabID)
     }
+    // A caller-supplied lookup is authoritative: the viewer's owner check must not fall back.
+    let resolveSSHResource = managedSSHResource ?? { terminalRegistry.managedSSHResource(for: $0) }
     executions.remoteRootContext = { location in
       let paneID = location.sourcePaneContentID
       guard let owner = workspaceStore().workspace(containingPaneContentID: paneID),
         let tabID = owner.workspaceTabID,
-        let resource = managedSSHResource?(paneID)
-          ?? terminalRegistry.managedSSHResource(for: paneID)
+        let resource = resolveSSHResource(paneID)
       else { return nil }
       return terminalRegistry.managedSSHPreviewContext(
         location, resource: resource, workspaceID: owner.workspaceID, tabID: tabID)
