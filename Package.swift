@@ -126,7 +126,7 @@ let package = Package(
       ]),
     .testTarget(
       name: "IbudoCoreSwiftPMTests",
-      dependencies: ["IbudoCore"],
+      dependencies: ["IbudoCore", "IbudoWebAssets"],
       path: "SwiftPMTests/IbudoCoreSwiftPMTests"),
     .testTarget(
       name: "IbudoDiagnosticsSwiftPMTests",
