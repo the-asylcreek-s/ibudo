@@ -624,12 +624,12 @@ extension ForwardedFilesOwnershipTests {
   func nestedToolOwner(
     reportsCWD: Bool = false, otherSplit: Bool = false, git: GitOwnerFixture? = nil,
     snippetTitle: String? = nil, previewRoot: String? = nil, initialOtherTab: Bool = false,
-    extraMutations: Int = 0, laterMutations: [String] = []
+    extraMutations: Int = 0, laterMutations: [String] = [], resourceOwner: ServerIdentity? = nil
   ) throws -> (
     FilesOwnerFixture, OwnerPaneService, ServerSSHConnectionResource
   ) {
     let identity = ServerIdentity(serverID: "remote-owner", epoch: "remote-epoch")
-    let resource = OwnerPaneService.persistedResource(owner: identity)
+    let resource = OwnerPaneService.persistedResource(owner: resourceOwner ?? identity)
     let tab: WorkspaceTabID = "files-tab"
     let pane: PaneContentID = "nested-pane"
     let profile = try SSHProfile(

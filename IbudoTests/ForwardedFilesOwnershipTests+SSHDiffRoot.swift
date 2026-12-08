@@ -93,6 +93,49 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(resolved()?.sourcePaneContentID, "nested-pane")
   }
 
+  func testForwardedGitFollowsAnSSHPreviewThroughTheOwnersSession() async throws {
+    let resolved = try await forwardedGitContextForSSHPreview(resourceOwner: nil)
+    XCTAssertEqual(resolved?.repoRoot, "/repo")
+  }
+
+  /// The preview's source pane names a session from the owner's previous epoch: the viewer must not
+  /// run Git through whatever session its registry holds for that pane.
+  func testForwardedGitRefusesAnSSHPreviewWhoseSourceSessionIsNotTheOwners() async throws {
+    let stale = ServerIdentity(serverID: "remote-owner", epoch: "previous-epoch")
+    let resolved = try await forwardedGitContextForSSHPreview(resourceOwner: stale)
+    XCTAssertNil(resolved)
+  }
+
+  private func forwardedGitContextForSSHPreview(
+    resourceOwner: ServerIdentity?
+  ) async throws -> GitFocusedRepoContext? {
+    let identity = ServerIdentity(serverID: "remote-owner", epoch: "remote-epoch")
+    let connection = ServerSSHGitConnection(
+      resource: OwnerPaneService.persistedResource(owner: identity), sessionID: OwnerPaneService.helperID)
+    let sshGit = GitOwnerFixture(identity: identity, file: "a.txt", ssh: connection)
+    let (owner, ssh, _) = try nestedToolOwner(
+      reportsCWD: true, git: sshGit, previewRoot: "/repo", resourceOwner: resourceOwner)
+    // The terminal is elsewhere, so only the preview names `/repo`.
+    await ssh.reportFileSearchCWD("/srv/next")
+    await ssh.allowCapturedFileReads(root: "/repo")
+    let (_, graph) = try await makeRuntime(
+      owner: owner,
+      methods: ForwardedGitRuntime.requiredMethods.union(["ssh.git.capabilities"])
+        .union(CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods).union(Self.fileMethods))
+    let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
+    let git = try XCTUnwrap(graph.git)
+    // The viewer's registry holds a ready session for the source pane in both cases.
+    try await waitForFiles {
+      graph.terminalRuntimeRegistry.managedSSHResource(for: "nested-pane") != nil
+        && graph.terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: "nested-pane")?.state == .ready
+    }
+    assertSSHDiffAction(graph.dispatch(.init(id: "workspace_tab.toggle_git_sidebar")))
+    _ = graph.claimFocus("ssh-preview", in: tabID)
+    XCTAssertEqual(graph.actionContext().selectedPane?.id, "ssh-preview")
+    _ = await git.store.reconcileSelectedTab(context: graph.actionContext(), liveTabIDs: [tabID])
+    return git.store.model(for: tabID)?.state.resolvedContext
+  }
+
   func testOwnerFilesShowTheSelectedSSHDiffRootAndRefuseItOnceAnotherPaneIsSelected() async throws {
     let identity = ServerIdentity(serverID: "remote-owner", epoch: "remote-epoch")
     let connection = ServerSSHGitConnection(
