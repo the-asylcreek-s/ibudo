@@ -93,6 +93,13 @@ fi
 toolchain="$(awk '$1 == "toolchain" { print $2 }' "$SERVER/go.mod")"
 [[ -n "$toolchain" ]]
 SERVER_FINGERPRINT="$(server_fingerprint)"
+if [[ -x "$BINARY" && -x "$DEBUG_BINARY" && -x "$HOST_HELPER" && -f "$APP/Contents/Info.plist" &&
+      "$(cat "$BUILD/terminal-server.fingerprint" 2>/dev/null)" == "$SERVER_FINGERPRINT" ]]; then
+  mkdir -p "$APP/Contents/Resources"
+  rsync -a --delete "$ROOT/Ibudo/tool-integrations/" "$APP/Contents/Resources/tool-integrations/"
+  printf '%s\n' "$BINARY"
+  exit 0
+fi
 # The fingerprint is the server's build identity: the app offers a restart when a running server reports another.
 (cd "$SERVER" && go_env GOTOOLCHAIN="$toolchain" go build -trimpath -buildvcs=false \
   -ldflags "-X ibudo-terminal-server/internal/server.buildID=$SERVER_FINGERPRINT" -o "$BUILD/terminal-server.new" ./cmd/terminal-server)

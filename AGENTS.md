@@ -1,7 +1,8 @@
 - Do not overengineer, the simplest path to the goal first and improve on it as needed
 - No premature optimisations
 - Do not write useless tests
-- Tests tend to take at least 2 minutes to run
+- Keep Swift test runs fast and isolated:
+  - Prefer parallel execution where isolated, and never introduce unsynchronized mutable globals, fixed `/tmp` paths, or long wall-clock sleeps in tests. Any static `*ForTesting` seam must default to `nil` and be restored in `tearDown`/`defer`.
 - When spawning subagents, never set `service_tier`; leave it unset.
 - Run all Swift/Xcode commands with outside of your sandbox. This includes direct `swift`, `swift-format`, `swiftlint`, `xcodebuild`, and `xcodegen` invocations, plus any `just` recipe in `justfile` that wraps them.
 - Keep SwiftLint `file_length` error-free:
@@ -14,14 +15,18 @@
 - Use the shared DerivedData path from `justfile` for Xcode workflows. Do not put reusable build state in `/private/tmp`.
 - Pure module tests live in SwiftPM:
   - Add pure unit tests under `SwiftPMTests/<TargetName>SwiftPMTests/`.
-  - Run them with `just swiftpm-test` or `swift test --filter <TargetName>SwiftPMTests`.
+  - Run them with `just swiftpm-test` (which builds once and runs 2 parallel lanes via `scripts/run-swiftpm-tests.sh` so SwiftPM's `.build` lock is avoided while the two heavy process-spawning bundles run sequentially without `posix_spawn` starvation) or `swift test --filter <TargetName>SwiftPMTests`.
   - `Package.swift` owns SwiftPM test target membership.
 - Keep XCTest/Xcode for tests that need Xcode target behavior, AppKit/runtime hosting, or the app host.
 - Keep the Xcode test split intact:
-  - `just unit-test` runs remaining Xcode-only unhosted unit tests.
-  - `just component-test` runs app-support/runtime tests that must not require the app host.
-  - `just integration-test` runs behavior that requires `IbudoDebug.app`.
-  - Keep these recipes serial with `-parallel-testing-enabled NO`; parallel test workers have been unreliable for this project.
+  - `just unit-test` runs remaining Xcode-only unhosted unit tests serially (`-parallel-testing-enabled NO`).
+  - `just component-test` runs unhosted app-support/runtime tests in parallel (`-parallel-testing-enabled YES -parallel-testing-worker-count 8`). Keep large component suites split into cohesive `XCTestCase` classes (sharing a base class without test methods) rather than one giant class with many extension files, so Xcode parallel workers stay load-balanced.
+  - `just integration-test` runs hosted behavior against `IbudoDebug.app` serially (`-parallel-testing-enabled NO`) because hosted GUI tests share WindowServer focus.
+- Keep tests fast and prevent timing regressions:
+  - Use the default-`nil` test-only seams (`beginSheetForTesting`/`endSheetForTesting` for modal sheets, `*ForTesting` delay/debounce/throttle/retry overrides) in `setUp`/`tearDown` instead of waiting on real 600ms AppKit sheet animations or multi-second retry/watcher timers. Reserve real AppKit sheets strictly for tests that assert `attachedSheet`, `sheetParent`, or responder focus.
+  - Use short condition polling (2–5ms) rather than unconditional `Task.sleep`/`time.Sleep` waits, and pass `filesServices: .localFixture` in runtime tests that do not test disk scanning.
+  - In Swift and Go test fixtures, resolve real `git` once via `xcrun --find git` (never `/usr/bin/git` or `/usr/bin/env git` in loops), and template-cache repeated git repositories or compiled helper binaries instead of recreating them per test.
+  - In Go tests (`TerminalServer` and `RemoteHelpers/ibudo-remote`), add `t.Parallel()` to isolated tests, put test overrides on per-instance structs (e.g. `server` fields) instead of mutating package globals, and keep `just terminal-server-test` bounded (`-p 4 -parallel 8 ./internal/server ./...`) so real-process `nvim`/`tmux`/`ps` checks do not starve under `-race`.
 - Only put a test in `IbudoIntegrationTests` when it needs the app host. Everything else goes to SwiftPM, unit or component coverage.
 - Tests must pass on a stock Mac that has only Xcode, Go and the repo:
   - Never depend on the owner's tools or settings: window managers (AeroSpace), direnv, Homebrew/Nix Bash, tmux or nvim, Ghostty themes, `~/.config`, mouse or scroll-bar preferences, or anything else in `$HOME`.

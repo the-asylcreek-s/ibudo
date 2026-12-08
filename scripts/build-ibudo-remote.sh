@@ -14,7 +14,17 @@ destination="$repo_root/Ibudo/remote-helpers"
 app_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$repo_root/Ibudo/Info.plist")"
 stage_root="$(mktemp -d "$repo_root/Ibudo/.remote-helpers-stage.XXXXXX")"
 repeat_root="$(mktemp -d "$repo_root/Ibudo/.remote-helpers-repeat.XXXXXX")"
-trap 'rm -rf "$stage_root" "$repeat_root"' EXIT HUP INT TERM
+pids=""
+cleanup() {
+  for pid in $pids; do
+    kill "$pid" 2>/dev/null || true
+  done
+  for pid in $pids; do
+    wait "$pid" 2>/dev/null || true
+  done
+  rm -rf "$stage_root" "$repeat_root"
+}
+trap cleanup EXIT HUP INT TERM
 
 atomic_swap() {
   old="$1"
@@ -63,13 +73,25 @@ build_platform() {
   chmod 0755 "$output"
 }
 
+pids=""
 for platform in linux-amd64 linux-arm64 darwin-arm64; do
-  build_platform "$stage_root" "$platform"
-  if [ "$mode" != "--check" ]; then
-    build_platform "$repeat_root" "$platform"
-    cmp "$stage_root/bin/ibudo-remote/$platform/ibudo-remote" "$repeat_root/bin/ibudo-remote/$platform/ibudo-remote"
-  fi
+  (
+    build_platform "$stage_root" "$platform"
+    if [ "$mode" != "--check" ]; then
+      build_platform "$repeat_root" "$platform"
+      cmp "$stage_root/bin/ibudo-remote/$platform/ibudo-remote" "$repeat_root/bin/ibudo-remote/$platform/ibudo-remote"
+    fi
+  ) &
+  pids="$pids $!"
 done
+build_rc=0
+for pid in $pids; do
+  wait "$pid" || build_rc=1
+done
+pids=""
+if [ "$build_rc" -ne 0 ]; then
+  exit "$build_rc"
+fi
 find "$stage_root" "$repeat_root" -type d -exec chmod 0755 {} +
 
 # The install folder on SSH hosts is named after appVersion, so it must change with
