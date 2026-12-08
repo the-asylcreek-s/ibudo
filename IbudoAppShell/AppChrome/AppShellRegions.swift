@@ -119,6 +119,7 @@ struct StatusBarWorkspaceNavigationView: View {
   var onDragCancelled: (WorkspaceID, WorkspaceTabDragCancellation) -> Void = { _, _ in }
   var renameIntent: WorkspaceRenameIntentState?
   var onSwitcherClosed: (() -> Void)?
+  var isCommandPaletteOpen = false
 
   var body: some View {
     HStack(spacing: 4) {
@@ -127,6 +128,7 @@ struct StatusBarWorkspaceNavigationView: View {
         dispatchRemoteAction: dispatchRemoteWorkspaceAction,
         renameIntent: renameIntent,
         onMenuClosed: onSwitcherClosed,
+        isCommandPaletteOpen: isCommandPaletteOpen,
         dispatchAction: dispatchWorkspaceAction
       )
 
