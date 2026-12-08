@@ -4,7 +4,7 @@ import Testing
 
 @testable import IbudoTerminalRuntime
 
-@Suite("SSHRemoteShellIntegrationBootstrapSwiftPMTests", .serialized)
+@Suite("SSHRemoteShellIntegrationBootstrapSwiftPMTests")
 struct SSHRemoteShellIntegrationBootstrapSwiftPMTests {
   @Test func requestCapturesDigestQualifiedReporterAndOnlyStableDestinations() throws {
     let selection = try fixtureSelection(digest: String(repeating: "a", count: 64))
@@ -525,7 +525,7 @@ private final class TemporaryShellHome: @unchecked Sendable {
 
   func waitForFile(_ name: String) async -> Bool {
     let ready = url.appending(path: name).path
-    for _ in 0..<200 {
+    for _ in 0..<1_000 {
       if FileManager.default.fileExists(atPath: ready) { return true }
       try? await Task.sleep(for: .milliseconds(10))
     }

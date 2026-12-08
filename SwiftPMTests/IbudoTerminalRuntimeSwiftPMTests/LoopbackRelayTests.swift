@@ -8,6 +8,7 @@ import Testing
 
 /// Uses OS-chosen loopback ports only, so nothing here collides with a real service, a parallel
 /// test, or another checkout's run.
+@Suite(.serialized)
 struct LoopbackRelayTests {
   private final class DescriptorOwner {
     let descriptor: Int32

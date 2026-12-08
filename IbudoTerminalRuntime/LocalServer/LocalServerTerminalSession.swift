@@ -72,7 +72,8 @@ final class LocalServerTerminalSession {
   private var lost = false
   private var snapshotTooLarge = false
   private var recreate = false
-  private static let forwardedReplyTimeout: Duration = .seconds(20)
+  var forwardedReplyTimeout: Duration = .seconds(20)
+  var retryDelayUnit: Duration = .seconds(1)
   private var statusTask: Task<Void, Never>?
   private var forwardedDeadline: ContinuousClock.Instant?
   private var forwardedDeadlineTask: Task<Void, Never>?
@@ -590,7 +591,7 @@ final class LocalServerTerminalSession {
 
   private func watchForwardedReplies(generation expectedGeneration: Int) {
     let clock = ContinuousClock()
-    forwardedDeadline = clock.now + Self.forwardedReplyTimeout
+    forwardedDeadline = clock.now + forwardedReplyTimeout
     forwardedDeadlineTask = Task { @MainActor [weak self] in
       while let deadline = self?.forwardedDeadline {
         try? await clock.sleep(until: deadline)
@@ -617,7 +618,7 @@ final class LocalServerTerminalSession {
     retryCount = min(retryCount + 1, 5)
     let delay = retryCount
     retryTask = Task { @MainActor [weak self] in
-      try? await Task.sleep(for: .seconds(delay))
+      try? await Task.sleep(for: (self?.retryDelayUnit ?? .seconds(1)) * delay)
       guard !Task.isCancelled, let self else { return }
       retryTask = nil
       connectWhenReady()
@@ -714,7 +715,7 @@ final class LocalServerTerminalSession {
     if type == "status", receivedSnapshot, !serverConnection.isLocal {
       // The server also pushes status after grid changes.
       awaitingStatus = false
-      forwardedDeadline = ContinuousClock.now + Self.forwardedReplyTimeout
+      forwardedDeadline = ContinuousClock.now + forwardedReplyTimeout
     }
     if (event["pid"] as? Int ?? 0) > 0 { hasStarted = true }
     busy = event["busy"] as? Bool ?? busy
@@ -865,7 +866,7 @@ final class LocalServerTerminalSession {
     lastOutputSequence = event["sequence"] as? UInt64
     if type == "snapshot" {
       if !receivedSnapshot, !serverConnection.isLocal {
-        forwardedDeadline = ContinuousClock.now + Self.forwardedReplyTimeout
+        forwardedDeadline = ContinuousClock.now + forwardedReplyTimeout
       }
       if !receivedSnapshot {
         supportsInputAcknowledgements =

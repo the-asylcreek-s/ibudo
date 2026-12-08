@@ -86,33 +86,33 @@ import Testing
   }
 }
 
-@Suite(.serialized) struct SSHRemoteIntegrationProbeProcessSwiftPMTests {
+@Suite struct SSHRemoteIntegrationProbeProcessSwiftPMTests {
   @Test(arguments: ["ibudo.bash", "ibudo.zsh", "ibudo.session"])
-  func missingAndAlteredHooksAreRepaired(_ name: String) throws {
+  func missingAndAlteredHooksAreRepaired(_ name: String) async throws {
     let fixture = try IntegrationProbeFixture()
-    #expect(try fixture.ready() == false)
-    try fixture.install()
-    #expect(try fixture.ready())
+    #expect(try await fixture.ready() == false)
+    try await fixture.install()
+    #expect(try await fixture.ready())
     let target = fixture.integration.appending(path: name)
     let original = try Data(contentsOf: target)
     try Data(original.dropLast()).write(to: target)
-    #expect(try fixture.ready() == false)
-    try fixture.install()
-    #expect(try fixture.ready())
+    #expect(try await fixture.ready() == false)
+    try await fixture.install()
+    #expect(try await fixture.ready())
     try FileManager.default.removeItem(at: target)
-    #expect(try fixture.ready() == false)
-    try fixture.install()
-    #expect(try fixture.ready())
+    #expect(try await fixture.ready() == false)
+    try await fixture.install()
+    #expect(try await fixture.ready())
   }
 
   @Test(arguments: [
     "mode", "owner", "symlink", "directory", "lock", "reporter", "renderFailure", "nul", "ancestor",
     "reporterMode", "reporterCheck",
   ])
-  func unsafeOrUnverifiableInstallationNeverClaimsReady(_ damage: String) throws {
+  func unsafeOrUnverifiableInstallationNeverClaimsReady(_ damage: String) async throws {
     let fixture = try IntegrationProbeFixture()
-    try fixture.install()
-    #expect(try fixture.ready())
+    try await fixture.install()
+    #expect(try await fixture.ready())
     let target = fixture.integration.appending(path: "ibudo.session")
     switch damage {
     case "nul":
@@ -153,11 +153,11 @@ import Testing
     default:
       try fixture.writeHelper(at: fixture.reporter, renderExit: 1)
     }
-    #expect(try fixture.ready() == false)
+    #expect(try await fixture.ready() == false)
   }
 }
 
-private final class IntegrationProbeFixture {
+private final class IntegrationProbeFixture: @unchecked Sendable {
   let bundle: BundleFixture
   let catalog: SSHRemoteHelperVerifiedCatalog
   let selection: SSHRemoteHelperSelection
@@ -209,31 +209,39 @@ private final class IntegrationProbeFixture {
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path.path)
   }
 
-  func install() throws {
+  func install() async throws {
     let request = try SSHRemoteShellIntegrationBootstrap.request(
       selection: selection, canonicalSelfCheck: expected.canonicalSelfCheck,
       nonce: UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased())
-    #expect(try run(request.remoteCommand).status == 0)
+    #expect(try await run(request.remoteCommand).status == 0)
   }
 
-  func ready() throws -> Bool {
+  func ready() async throws -> Bool {
     let command = try SSHRemoteHelperProbe.command(catalog: catalog, checkIntegration: true)
-    let result = try run(command.text)
+    let result = try await run(command.text)
     #expect(result.status == 0)
     return try SSHRemoteHelperProbe.decode(result.output).integrationReady
   }
 
-  func run(_ command: String) throws -> (status: Int32, output: Data) {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/bin/sh")
-    process.arguments = ["-c", command]
-    process.environment = ["HOME": home.path, "PATH": "\(tools.path):/usr/bin:/bin"]
-    let output = Pipe()
-    process.standardOutput = output
-    process.standardError = FileHandle.nullDevice
-    try process.run()
-    let data = output.fileHandleForReading.readDataToEndOfFile()
-    process.waitUntilExit()
-    return (process.terminationStatus, data)
+  func run(_ command: String) async throws -> (status: Int32, output: Data) {
+    try await withCheckedThrowingContinuation { continuation in
+      DispatchQueue.global(qos: .utility).async {
+        do {
+          let process = Process()
+          process.executableURL = URL(fileURLWithPath: "/bin/sh")
+          process.arguments = ["-c", command]
+          process.environment = ["HOME": self.home.path, "PATH": "\(self.tools.path):/usr/bin:/bin"]
+          let output = Pipe()
+          process.standardOutput = output
+          process.standardError = FileHandle.nullDevice
+          try process.run()
+          let data = output.fileHandleForReading.readDataToEndOfFile()
+          process.waitUntilExit()
+          continuation.resume(returning: (process.terminationStatus, data))
+        } catch {
+          continuation.resume(throwing: error)
+        }
+      }
+    }
   }
 }

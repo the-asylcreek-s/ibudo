@@ -5,7 +5,7 @@ import Testing
 
 @testable import IbudoTerminalRuntime
 
-@Suite("SSHCapabilityProcessSwiftPMTests")
+@Suite("SSHCapabilityProcessSwiftPMTests", .serialized)
 struct SSHCapabilityProcessSwiftPMTests {
   @Test func drainsFullStdoutAndStderrWithoutDeadlock() async throws {
     let adapter = SSHCapabilityProcessAdapter()

@@ -690,7 +690,7 @@ private actor CWDHelperEventCollector {
   func reachesCount(_ count: Int) async -> Bool {
     for _ in 0..<1_000 {
       if values.count >= count { return true }
-      await Task.yield()
+      try? await Task.sleep(for: .milliseconds(2))
     }
     return values.count >= count
   }

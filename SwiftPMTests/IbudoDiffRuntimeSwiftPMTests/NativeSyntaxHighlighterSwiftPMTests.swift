@@ -27,16 +27,34 @@ final class NativeSyntaxHighlighterSwiftPMTests: XCTestCase {
     let root = try XCTUnwrap(IbudoWebAssets.bundle.url(forResource: "NativeSyntax", withExtension: nil))
     let entries = try JSONDecoder().decode(
       [String: Entry].self, from: Data(contentsOf: root.appendingPathComponent("languages.json")))
-    let highlighter = NativeSyntaxHighlighter()
-    for language in Set(entries.values.map(\.canonical)).sorted() {
-      do {
-        _ = try await highlighter.highlight("hello 123 \"text\" // note", language: language)
-      } catch NativeSyntaxHighlighter.Failure.tokenizationTimedOut {
-        // The grammar loaded successfully. This test exercises grammar compilation.
-      } catch {
-        XCTFail("\(language): \(error)")
+    let languages = Set(entries.values.map(\.canonical)).sorted()
+    XCTAssertFalse(languages.isEmpty, "Bundled NativeSyntax languages.json must not be empty")
+    guard !languages.isEmpty else { return }
+    let workerCount = max(1, min(8, ProcessInfo.processInfo.activeProcessorCount, languages.count))
+    let chunkSize = (languages.count + workerCount - 1) / workerCount
+    let failures: [String] = await withTaskGroup(of: [String].self) { group in
+      for start in stride(from: 0, to: languages.count, by: chunkSize) {
+        let slice = Array(languages[start..<min(start + chunkSize, languages.count)])
+        group.addTask {
+          let highlighter = NativeSyntaxHighlighter()
+          var workerFailures: [String] = []
+          for language in slice {
+            do {
+              _ = try await highlighter.highlight("hello 123 \"text\" // note", language: language)
+            } catch NativeSyntaxHighlighter.Failure.tokenizationTimedOut {
+              // The grammar loaded successfully. This test exercises grammar compilation.
+            } catch {
+              workerFailures.append("\(language): \(error)")
+            }
+          }
+          return workerFailures
+        }
       }
+      var all: [String] = []
+      for await batch in group { all.append(contentsOf: batch) }
+      return all
     }
+    for failure in failures { XCTFail(failure) }
   }
 
   func testColdGrammarHighlightingMatchesWarmResultOrRetriesAfterTimeout() async throws {

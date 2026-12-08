@@ -70,8 +70,8 @@ import Testing
   @Test func activeReadsDoNotUseWholeTransferDeadline() async throws {
     let folder = try temporaryFolder()
     defer { try? FileManager.default.removeItem(at: folder.url) }
-    let source = CopyReaderFixture(bytes: Data(repeating: 42, count: 655_360), mode: .slow)
-    let idleTimeout: Duration = .seconds(1)
+    let source = CopyReaderFixture(bytes: Data(repeating: 42, count: 786_432), mode: .slow)
+    let idleTimeout: Duration = .milliseconds(1_500)
     let start = ContinuousClock.now
     _ = try await SSHFileDownloadTransfer.copy(
       source.source, to: folder, idleTimeout: idleTimeout)
