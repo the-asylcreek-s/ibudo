@@ -2,7 +2,7 @@ import Foundation
 import IbudoCore
 
 /// Git output that is the same for every file in one pass; Stage All reads it once per pass.
-struct GitConflictRepositoryState: Sendable {
+struct GitConflictRepositoryState: Sendable, Equatable {
   let absoluteGitDirectory: Data
   let commonGitDirectory: Data
   let head: Data

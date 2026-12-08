@@ -264,8 +264,23 @@ struct GitConflictResolutionServiceSwiftPMTests {
     let conflicts = 2
     let repositoryWide = commands.filter { $0.first == "rev-parse" }.count
     let perFile = commands.filter { ["status", "ls-files", "check-attr"].contains($0.first) && $0.contains("--") }.count
-    #expect(repositoryWide == 2 * 3, "three repo-wide reads per pass, two passes")
+    #expect(repositoryWide == 3 * 3, "three repo-wide reads per pass, two passes, and once more after the second")
     #expect(perFile == 2 * 3 * conflicts, "status, ls-files and check-attr per file, per pass")
+  }
+
+  @Test func stageAllRefusesWhenHeadMovesDuringTheSecondPass() async throws {
+    let repo = try ConflictRepository()
+    defer { repo.remove() }
+    try repo.addSecondConflict()
+    try repo.write("resolved\n")
+    try Data("resolved\n".utf8).write(to: repo.root.appendingPathComponent(ConflictRepository.secondPath))
+    let mover = HeadMover(repo: repo)
+    let service = GitConflictResolutionService(repositoryID: GitRepositoryID(root: repo.root.path),
+      commandRunner: CountingGitRunner(beforeRun: mover.observe), files: GitLocalRepositoryFiles(),
+      operationQueue: GitOperationQueue())
+
+    await #expect(throws: GitConflictServiceError.staleSnapshot) { try await service.validateStageAll() }
+    #expect(mover.moved)
   }
 
   @Test func singleFileLoadKeepsItsRepositoryWideReads() async throws {
@@ -284,19 +299,48 @@ struct GitConflictResolutionServiceSwiftPMTests {
 
 private final class CountingGitRunner: GitCommandRunning, @unchecked Sendable {
   private let inner = GitProcessCommandRunner()
+  private let beforeRun: @Sendable ([String]) -> Void
   private let lock = NSLock()
   private var recorded: [[String]] = []
+  init(beforeRun: @escaping @Sendable ([String]) -> Void = { _ in }) { self.beforeRun = beforeRun }
   var commands: [[String]] { lock.withLock { recorded } }
   var boundRepositoryID: GitRepositoryID? { inner.boundRepositoryID }
   var usesServerRepositoryPaths: Bool { inner.usesServerRepositoryPaths }
   func repositoryID(forRoot root: String) -> GitRepositoryID { inner.repositoryID(forRoot: root) }
   func run(_ request: GitCommandRequest) async -> GitCommandResult {
     lock.withLock { recorded.append(request.arguments) }
+    beforeRun(request.arguments)
     return await inner.run(request)
   }
   func run(_ request: GitCommandRequest, onStart: @escaping @Sendable () -> Void) async -> GitCommandResult {
     lock.withLock { recorded.append(request.arguments) }
+    beforeRun(request.arguments)
     return await inner.run(request, onStart: onStart)
+  }
+}
+
+/// Moves HEAD to a new commit when Stage All's second pass starts capturing files, which only the
+/// repository-wide reads can notice: the unmerged files' status and index entries stay the same.
+private final class HeadMover: @unchecked Sendable {
+  private let repo: ConflictRepository
+  private let lock = NSLock()
+  private var unmergedListings = 0
+  private var didMove = false
+  init(repo: ConflictRepository) { self.repo = repo }
+  var moved: Bool { lock.withLock { didMove } }
+
+  func observe(_ arguments: [String]) {
+    let move = lock.withLock {
+      if arguments.first == "diff" { unmergedListings += 1 }
+      guard arguments.first == "status", unmergedListings == 2, !didMove else { return false }
+      didMove = true
+      return true
+    }
+    guard move else { return }
+    let tree = (try? repo.git(["rev-parse", "HEAD^{tree}"]))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let commit = (try? repo.git(["commit-tree", tree, "-p", "HEAD", "-m", "moved"]))?
+      .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    _ = try? repo.git(["update-ref", "HEAD", commit])
   }
 }
 

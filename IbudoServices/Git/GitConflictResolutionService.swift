@@ -81,6 +81,10 @@ public struct GitConflictResolutionService: Sendable {
         throw GitConflictServiceError.staleSnapshot
       }
     }
+    // The captures above reused `fresh`, so read it again to catch HEAD or git-dir moves during them.
+    if !captures.isEmpty, try await access.repositoryState(repositoryID: repositoryID) != fresh {
+      throw GitConflictServiceError.staleSnapshot
+    }
   }
 
   private func unmergedPaths() async throws -> [String] {
