@@ -459,10 +459,19 @@ public final class GitWorkingTreeDiffService: @unchecked Sendable {
       statsByLane[lane] = parseNumstat(result.stdout)
     }
 
-    for status in includedStatuses where Self.isUntracked(status) {
-      statsByLane[.unstaged, default: [:]][status.path] = try await untrackedLoader.statistics(
-        repositoryID: request.repositoryID,
-        path: status.path)
+    // Counting an untracked file's lines reads it in full, so read several at once.
+    let untrackedPaths = includedStatuses.filter(Self.isUntracked).map(\.path)
+    let loader = untrackedLoader
+    let untrackedStats: [DiffStats]
+    do {
+      untrackedStats = try await boundedOrderedMap(untrackedPaths, limit: 4) { path in
+        try await loader.statistics(repositoryID: request.repositoryID, path: path)
+      }
+    } catch is CancellationError {
+      throw GitWorkingTreeDiffError.cancelled
+    }
+    for (path, stats) in zip(untrackedPaths, untrackedStats) {
+      statsByLane[.unstaged, default: [:]][path] = stats
     }
     return statsByLane
   }
@@ -612,19 +621,18 @@ public final class GitWorkingTreeDiffService: @unchecked Sendable {
   }
 
   private func loadUntrackedFiles(_ request: GitWorkingTreeDiffRequest) async throws -> [DiffFile] {
-    let untracked = request.workingTree.changedFiles.enumerated().filter { Self.isUntracked($0.element) }
-    let loader = untrackedLoader
-    do {
-      return try await boundedOrderedMap(untracked, limit: 4) { entry in
-        try await loader.load(
+    var files: [DiffFile] = []
+    for (index, status) in request.workingTree.changedFiles.enumerated() {
+      guard Self.isUntracked(status) else { continue }
+      guard !Task.isCancelled else { throw GitWorkingTreeDiffError.cancelled }
+      files.append(
+        try await untrackedLoader.load(
           repositoryID: request.repositoryID,
-          path: entry.element.path,
+          path: status.path,
           generation: request.generation,
-          fileIndex: entry.offset)
-      }
-    } catch is CancellationError {
-      throw GitWorkingTreeDiffError.cancelled
+          fileIndex: index))
     }
+    return files
   }
 
   private func addStatusFallbacks(
