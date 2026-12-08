@@ -108,16 +108,14 @@ struct GitBranchDiffReader: Sendable {
     guard result.succeeded else { throw GitCapturedDiffError.commandFailure }
     let paths = result.stdout.split(separator: 0).compactMap { String(data: Data($0), encoding: .utf8) }
     let loader = GitUntrackedDiffLoader(files: files)
-    var loaded: [DiffFile] = []
-    for (index, path) in paths.enumerated() {
-      do {
+    do {
+      return try await boundedOrderedMap(Array(paths.enumerated()), limit: 4) { index, path in
         // The uncommitted sidebar's preview bounds: a large untracked file is never read in full.
-        loaded.append(try await loader.load(
+        try await loader.load(
           repositoryID: repositoryID, path: path, generation: generation, fileIndex: index,
-          byteLimit: 2 * 1_024 * 1_024, lineLimit: 10_000))
-      } catch { throw GitCapturedDiffError.cancelled }
-    }
-    return loaded
+          byteLimit: 2 * 1_024 * 1_024, lineLimit: 10_000)
+      }
+    } catch { throw GitCapturedDiffError.cancelled }
   }
 
   private func run(

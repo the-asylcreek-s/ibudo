@@ -33,15 +33,20 @@ extension GitRepositoryMutationService {
         // A staged rename must restore only its current index path; its old path is unrelated to unstaged edits.
         let latest = try await executor.status(noRenames: true).files
         // Restore can remove directory obstructions, including ignored contents that status omits.
+        // Selected files share parents, so each distinct parent is checked once, shallowest first.
+        var parents: Set<String> = []
         for path in paths {
           let components = path.split(separator: "/")
-          for count in 1..<components.count {
-            let parent = components.prefix(count).joined(separator: "/")
-            let info = try await repositoryFiles.stat(repositoryID: repositoryID, path: parent)
-            guard info.kind == .directory || info.kind == .missing else {
-              throw executor.failure("A selected file has a symlink or obstructed parent directory. Restore that directory before reverting.")
-            }
+          for count in 1..<components.count { parents.insert(components.prefix(count).joined(separator: "/")) }
+        }
+        let orderedParents = parents.sorted { ($0.count(where: { $0 == "/" }), $0) < ($1.count(where: { $0 == "/" }), $1) }
+        for parent in orderedParents {
+          let info = try await repositoryFiles.stat(repositoryID: repositoryID, path: parent)
+          guard info.kind == .directory || info.kind == .missing else {
+            throw executor.failure("A selected file has a symlink or obstructed parent directory. Restore that directory before reverting.")
           }
+        }
+        for path in paths.sorted() {
           let info = try await repositoryFiles.stat(repositoryID: repositoryID, path: path)
           guard info.kind == .regular || info.kind == .symlink || info.kind == .missing else {
             throw executor.failure("A selected file is now a directory or cannot be inspected. Move its contents before reverting it.")

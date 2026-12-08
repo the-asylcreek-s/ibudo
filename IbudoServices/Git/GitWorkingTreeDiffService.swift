@@ -612,18 +612,20 @@ public final class GitWorkingTreeDiffService: @unchecked Sendable {
   }
 
   private func loadUntrackedFiles(_ request: GitWorkingTreeDiffRequest) async throws -> [DiffFile] {
-    var files: [DiffFile] = []
-    for (index, status) in request.workingTree.changedFiles.enumerated() {
-      guard Self.isUntracked(status) else { continue }
-      guard !Task.isCancelled else { throw GitWorkingTreeDiffError.cancelled }
-      files.append(
-        try await untrackedLoader.load(
+    let untracked = request.workingTree.changedFiles.enumerated().filter { Self.isUntracked($0.element) }
+    let loader = untrackedLoader
+    do {
+      return try await boundedOrderedMap(untracked, limit: 4) { entry in
+        try await loader.load(
           repositoryID: request.repositoryID,
-          path: status.path,
+          path: entry.element.path,
           generation: request.generation,
-          fileIndex: index))
+          fileIndex: entry.offset,
+          byteLimit: 2 * 1_024 * 1_024, lineLimit: 10_000)
+      }
+    } catch is CancellationError {
+      throw GitWorkingTreeDiffError.cancelled
     }
-    return files
   }
 
   private func addStatusFallbacks(

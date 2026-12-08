@@ -113,12 +113,76 @@ struct GitRepositoryDiscardServiceSwiftPMTests {
     #expect(try repo.read("target/file") == "keep\n")
   }
 
+  @Test func sharedParentsAreStattedOnceBeforeTheSelectedPaths() async throws {
+    let repo = try DiscardRepository()
+    defer { try? FileManager.default.removeItem(at: repo.root) }
+    try FileManager.default.createDirectory(
+      at: repo.root.appendingPathComponent("a/b"), withIntermediateDirectories: true)
+    for path in ["a/one", "a/two", "a/b/three"] { try repo.write(path, "base\n") }
+    try repo.git(["add", "--all"])
+    try repo.git(["commit", "-m", "nested"])
+    for path in ["a/one", "a/two", "a/b/three"] { try repo.write(path, "edit\n") }
+    let recorder = StatRecorder()
+
+    _ = try await repo.discard(try repo.files().filter { $0.path.hasPrefix("a/") }, repositoryFiles: recorder)
+
+    #expect(await recorder.paths == ["a", "a/b", "a/b/three", "a/one", "a/two"])
+  }
+
+  @Test func obstructedParentAndDirectoryAtPathKeepTheirMessages() async throws {
+    let repo = try DiscardRepository()
+    defer { try? FileManager.default.removeItem(at: repo.root) }
+    try FileManager.default.createDirectory(
+      at: repo.root.appendingPathComponent("dir"), withIntermediateDirectories: true)
+    try repo.write("dir/file", "base\n")
+    try repo.git(["add", "--all"])
+    try repo.git(["commit", "-m", "nested"])
+    try repo.write("dir/file", "edit\n")
+    try repo.write("tracked.txt", "edit\n")
+    let selected = try repo.files()
+
+    let parent = StatRecorder(kinds: ["dir": .symlink])
+    await #expect {
+      try await repo.discard(selected.filter { $0.path == "dir/file" }, repositoryFiles: parent)
+    } throws: {
+      ($0 as? GitContractError)?.message
+        == "A selected file has a symlink or obstructed parent directory. Restore that directory before reverting."
+    }
+
+    let directory = StatRecorder(kinds: ["tracked.txt": .directory])
+    await #expect {
+      try await repo.discard(selected.filter { $0.path == "tracked.txt" }, repositoryFiles: directory)
+    } throws: {
+      ($0 as? GitContractError)?.message
+        == "A selected file is now a directory or cannot be inspected. Move its contents before reverting it."
+    }
+  }
+
   @Test func conflictsAndUnsafePathsCannotBeDiscarded() {
     #expect(!GitChangedFile(path: "..").canDiscardChanges)
     #expect(!GitChangedFile(path: "folder/").canDiscardChanges)
     #expect(!GitChangedFile(path: "conflict", status: .conflicted).canDiscardChanges)
     #expect(!GitChangedFile(path: "ignored", status: .ignored).canDiscardChanges)
   }
+}
+
+/// Records every stat in call order; paths not in `kinds` report as missing, which every check accepts.
+private actor StatRecorder: GitRepositoryFiles {
+  private let kinds: [String: GitRepositoryFileInfo.Kind]
+  private(set) var paths: [String] = []
+
+  init(kinds: [String: GitRepositoryFileInfo.Kind] = [:]) { self.kinds = kinds }
+
+  func stat(repositoryID: GitRepositoryID, path: String) async throws -> GitRepositoryFileInfo {
+    paths.append(path)
+    return GitRepositoryFileInfo(kind: kinds[path] ?? .missing)
+  }
+
+  func read(repositoryID: GitRepositoryID, path: String, offset: Int64, maxBytes: Int) async throws -> Data { Data() }
+
+  func markerExists(
+    repositoryID: GitRepositoryID, marker: GitRemoteAdministrativeMarker, requestID: GitRequestID
+  ) async throws -> Bool { false }
 }
 
 private struct DiscardRepository: Sendable {
@@ -147,9 +211,12 @@ private struct DiscardRepository: Sendable {
     try GitStatusParser.parseStatus(Data(git(["status", "--porcelain=v2", "-z", "--untracked-files=all"]).utf8),
       repoRoot: root.path).get().workingTree.changedFiles
   }
-  func discard(_ files: [GitChangedFile]) async throws -> GitOperationCompletion {
+  func discard(
+    _ files: [GitChangedFile], repositoryFiles: (any GitRepositoryFiles)? = nil
+  ) async throws -> GitOperationCompletion {
     try await GitRepositoryMutationService(operationQueue: GitOperationQueue()).discardFiles(
-      repoRoot: root.path, files: files, operationID: GitOperationID(UUID().uuidString))
+      repoRoot: root.path, files: files, operationID: GitOperationID(UUID().uuidString),
+      repositoryFiles: repositoryFiles)
   }
   @discardableResult func git(_ arguments: [String]) throws -> String {
     let process = Process()
