@@ -112,12 +112,15 @@ public enum VSCodeThemeMapper {
 
   /// `scope` is a comma-separated string or an array; no scope means the theme's default.
   /// Any other shape is malformed and drops the rule rather than turning it into a default.
+  /// VS Code would make a numeric or null scope global; dropping malformed rules is deliberate.
   private static func scopes(of value: Any?) -> [String]? {
     let parts: [String]
     switch value {
     case nil: return []
     case let string as String: parts = [string]
-    case let array as [Any]: parts = array.compactMap { $0 as? String }
+    case let array as [Any]:
+      parts = array.compactMap { $0 as? String }
+      if parts.isEmpty { return nil }
     default: return nil
     }
     return parts.flatMap { $0.split(separator: ",") }

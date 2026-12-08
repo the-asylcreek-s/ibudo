@@ -115,6 +115,7 @@ struct VSCodeThemeMapperSwiftPMTests {
          {"scope": "c", "settings": {"fontStyle": "italic"}},
          {"scope": "d", "settings": {"fontStyle": ""}},
          {"scope": ["e", 1], "settings": {"foreground": "#0000ff"}},
+         {"scope": [1], "settings": {"foreground": "#0000ff"}},
          {"scope": 7, "settings": {"foreground": "#0000ff"}}
        ]}
       """##
