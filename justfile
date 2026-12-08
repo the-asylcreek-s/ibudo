@@ -38,6 +38,10 @@ terminal-server-lint: terminal-server-build
 terminal-server-test: terminal-server-build
     ./scripts/build-terminal-server.sh go test -race -count=1 -p 4 -parallel 8 ./internal/server ./...
 
+# Signs with the developer identity and needs network for the revocation check.
+terminal-server-test-signed-owner:
+    IBUDO_SIGNED_OWNER_ACCEPTANCE=1 ./scripts/build-terminal-server.sh go test -race -count=1 -v ./internal/server -run 'TestHostPeerSignedOwner$'
+
 # Swift exports the native fixtures; the Go server must read them identically.
 terminal-server-interop-test: terminal-server-build
     #!/usr/bin/env sh
