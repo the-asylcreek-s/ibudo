@@ -40,6 +40,15 @@ final class ForwardedGitRuntime {
       let terminal = graph.actionContext().lastTerminalLikePane
       return terminal?.id == paneID ? terminal?.resolvedTerminalContext : nil
     },
+    managedSSHResource: { [weak self] paneID in
+      guard let graph = self?.graph,
+        let owner = graph.workspaceStore.workspace(containingPaneContentID: paneID),
+        let resource = owner.tabStore.tabs.lazy.flatMap(\.paneContents)
+          .first(where: { $0.id == paneID })?.sshTerminalContext?.serverResource,
+        resource.owner == graph.handshake.cursor.identity
+      else { return nil }
+      return resource
+    },
     isCurrent: { [weak self] in self?.isCurrent == true },
     allowsViewerFiles: false,
     copyText: { text in
