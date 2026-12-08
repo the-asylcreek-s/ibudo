@@ -36,7 +36,7 @@ public enum GitPanelRepositoryStatus: Sendable, Equatable {
     }
   }
 
-  var color: Color {
+  @MainActor var color: Color {
     switch self {
     case .unknown, .clean: AppChromeStyle.tertiaryText
     case .conflicted, .deleted, .modified, .added: IbudoTheme.selectedText

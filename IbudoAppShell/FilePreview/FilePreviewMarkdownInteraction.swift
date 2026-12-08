@@ -266,6 +266,7 @@ enum FilePreviewMarkdownLinkActivation {
   }
 }
 
+@MainActor
 enum FilePreviewMarkdownInlineRenderer {
   static func attributedString(
     from inlines: [InlineMarkup],

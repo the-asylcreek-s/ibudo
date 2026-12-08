@@ -51,6 +51,12 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     ((PaneContentID, String) -> Void)?
   weak var layoutLifecycleRecorder: PaneLayoutLifecycleRecording?
 
+  @ObservationIgnored private nonisolated(unsafe) var themeObserver: NSObjectProtocol?
+
+  deinit {
+    if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) }
+  }
+
   var isRetiredFromLayout = false
   /// Each divider's ratio, by the slots on its two sides, as Bonsplit reported it right after the
   /// last install. A later ratio that differs is the user moving the divider.
@@ -221,8 +227,13 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     self.paneContentRenderer =
       paneContentRenderer
       ?? PaneContentRenderer.placeholder(splitRight: { _ in }, splitDown: { _ in })
-    self.controller = BonsplitController(configuration: Self.configuration)
+    self.controller = BonsplitController(configuration: Self.makeConfiguration())
     super.init()
+    themeObserver = NotificationCenter.default.addObserver(
+      forName: AppAppearanceState.didChange, object: nil, queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated { self?.applyTheme() }
+    }
     self.controller.onPaneInteractionFocusRealized = { [weak self] paneID, windowID in
       guard let self, let paneContentID = self.selectedPaneContentID(for: paneID) else {
         return

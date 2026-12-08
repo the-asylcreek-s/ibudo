@@ -85,7 +85,7 @@ struct GitSidebarConflictSection: Identifiable {
 
 
 extension GitSidebarConflictPresentation {
-  static func backgroundColor(line: Int, region: GitConflictRegion) -> NSColor? {
+  @MainActor static func backgroundColor(line: Int, region: GitConflictRegion) -> NSColor? {
     let opening = region.lineRange.lowerBound
     let closing = region.lineRange.upperBound - 1
     if line == opening || region.currentLineRange.contains(line) {

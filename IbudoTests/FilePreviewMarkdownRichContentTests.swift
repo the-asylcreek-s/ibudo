@@ -3,6 +3,7 @@ import XCTest
 @testable import IbudoAppShell
 import IbudoCore
 
+@MainActor
 final class FilePreviewMarkdownRichContentTests: XCTestCase {
   func testTableKeepsColumnAlignments() throws {
     let content = try XCTUnwrap(

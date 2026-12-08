@@ -68,7 +68,7 @@ public struct UploadPickerView: View {
     .padding(18).frame(minWidth: 860, minHeight: 560)
     .font(IbudoTheme.swiftUIFont(size: 12))
     .foregroundStyle(IbudoTheme.foreground).tint(IbudoTheme.accent)
-    .background(IbudoTheme.background).preferredColorScheme(.dark)
+    .background(IbudoTheme.background)
     .task {
       model.source.load(model.source.root)
       if model.target.endpoint == .local, !model.target.root.isEmpty {

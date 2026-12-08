@@ -23,7 +23,7 @@ struct WorkspaceTabDragStrip: NSViewRepresentable {
 }
 
 @MainActor
-final class WorkspaceTabDragScrollView: NSScrollView, NSDraggingSource {
+final class WorkspaceTabDragScrollView: NSScrollView, NSDraggingSource, ThemeRefreshing {
   static let pasteboardType = NSPasteboard.PasteboardType("com.ibudo.workspace-tab-reorder")
   private var model = WorkspaceTabStripModel.placeholder
   private var dispatch: (ActionRequest) -> ActionDispatchResult = { _ in
@@ -59,6 +59,10 @@ final class WorkspaceTabDragScrollView: NSScrollView, NSDraggingSource {
   }
 
   required init?(coder: NSCoder) { nil }
+
+  func refreshTheme() {
+    indicator.backgroundColor = IbudoTheme.nsForeground.cgColor
+  }
 
   func update(
     model: WorkspaceTabStripModel,

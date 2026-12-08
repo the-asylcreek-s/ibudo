@@ -287,7 +287,9 @@ public struct CommandPaletteActionListSearchField: NSViewRepresentable {
   }
 }
 
-class CommandPaletteFocusableNSTextField: NSTextField {
+class CommandPaletteFocusableNSTextField: NSTextField, ThemeRefreshing {
+  func refreshTheme() { applyThemeStyling() }
+
   var onNavigation: (CommandPaletteNavigationIntent) -> Void = { _ in }
   private var requestedInitialFocus = false
   private var focusRequestPending = false

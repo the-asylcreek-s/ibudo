@@ -516,11 +516,10 @@ public struct FilePreviewTextHost: NSViewRepresentable {
     container.requestReveal(revealRequest)
   }
 
-  private static func configure(_ textView: NSTextView) {
+  private static func configure(_ textView: FilePreviewTextContentView) {
     let font = IbudoTheme.codeFont(size: 12)
     textView.font = font
-    textView.textColor = IbudoTheme.nsForeground.withAlphaComponent(0.90)
-    textView.insertionPointColor = IbudoTheme.nsForeground
+    textView.refreshTheme()
     textView.drawsBackground = false
     textView.backgroundColor = .clear
     textView.isEditable = false
@@ -620,7 +619,14 @@ public struct FilePreviewTextHost: NSViewRepresentable {
   }
 }
 
-private final class FilePreviewTextContentView: NSTextView, PaneOwnedTextInputResponder {}
+private final class FilePreviewTextContentView: NSTextView, PaneOwnedTextInputResponder,
+  ThemeRefreshing
+{
+  func refreshTheme() {
+    textColor = IbudoTheme.nsForeground.withAlphaComponent(0.90)
+    insertionPointColor = IbudoTheme.nsForeground
+  }
+}
 
 public final class FilePreviewTextContainerView: NSView {
   public let gutterView: FilePreviewLineNumberGutterView

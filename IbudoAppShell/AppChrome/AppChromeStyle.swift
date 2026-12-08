@@ -35,8 +35,8 @@ enum AppChromeStyle {
   static let rightSidebarIdealWidth: CGFloat = 400
   static let rightSidebarMaximumWidthWindowRatio: CGFloat = 0.60
 
-  static let windowOverlay = IbudoTheme.foreground.opacity(0.13)
-  static let separator = IbudoTheme.foreground.opacity(0.10)
+  @MainActor static var windowOverlay: Color { IbudoTheme.foreground.opacity(0.13) }
+  @MainActor static var separator: Color { IbudoTheme.foreground.opacity(0.10) }
   static let resizeHandleFill = Color.clear
   @MainActor static var regionFill: Color { IbudoTheme.backgroundSurface }
   @MainActor static var regionRaisedFill: Color { backgroundFill(0.66) }
@@ -48,16 +48,16 @@ enum AppChromeStyle {
   @MainActor private static func backgroundFill(_ strength: Double) -> Color {
     IbudoTheme.background.opacity(strength * IbudoTheme.backgroundOpacity)
   }
-  static let selectedFill = IbudoTheme.accent.opacity(0.20)
-  static let selectedStroke = IbudoTheme.accent.opacity(0.34)
-  static let selectedTabFill = IbudoTheme.foreground.opacity(0.075)
-  static let selectedTabStroke = IbudoTheme.foreground.opacity(0.22)
-  static let selectedText = IbudoTheme.selectedText
-  static let unavailableFill = IbudoTheme.foreground.opacity(0.055)
-  static let disabledControlFill = IbudoTheme.foreground.opacity(0.035)
-  static let primaryText = IbudoTheme.foreground.opacity(0.90)
-  static let secondaryText = IbudoTheme.foreground.opacity(0.62)
-  static let tertiaryText = IbudoTheme.foreground.opacity(0.40)
+  @MainActor static var selectedFill: Color { IbudoTheme.accent.opacity(0.20) }
+  @MainActor static var selectedStroke: Color { IbudoTheme.accent.opacity(0.34) }
+  @MainActor static var selectedTabFill: Color { IbudoTheme.foreground.opacity(0.075) }
+  @MainActor static var selectedTabStroke: Color { IbudoTheme.foreground.opacity(0.22) }
+  @MainActor static var selectedText: Color { IbudoTheme.selectedText }
+  @MainActor static var unavailableFill: Color { IbudoTheme.foreground.opacity(0.055) }
+  @MainActor static var disabledControlFill: Color { IbudoTheme.foreground.opacity(0.035) }
+  @MainActor static var primaryText: Color { IbudoTheme.foreground.opacity(0.90) }
+  @MainActor static var secondaryText: Color { IbudoTheme.foreground.opacity(0.62) }
+  @MainActor static var tertiaryText: Color { IbudoTheme.foreground.opacity(0.40) }
 
   static func labelFont(size: CGFloat = 12, weight: Font.Weight = .medium) -> Font {
     IbudoTheme.swiftUIFont(size: size, weight: weight)

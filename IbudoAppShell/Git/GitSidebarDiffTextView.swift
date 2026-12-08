@@ -61,7 +61,7 @@ struct GitSidebarDiffText: NSViewRepresentable {
   }
 }
 
-final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
+final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder, ThemeRefreshing {
   private struct Row {
     let range: NSRange
     let number: Int?
@@ -138,6 +138,17 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
   override var textContainerOrigin: NSPoint { NSPoint(x: gutterWidth, y: 2) }
+
+  func refreshTheme() {
+    backgroundColor = IbudoTheme.nsBackground
+    if let hunkButton {
+      hunkButton.contentTintColor = NSColor(hex: IbudoTheme.accentHex)
+      hunkButton.layer?.backgroundColor = IbudoTheme.nsBackground.cgColor
+    }
+    // The text and word highlights bake theme colours in, so force a rebuild.
+    foreground = nil
+    update(hunks: hunks)
+  }
 
   func update(hunks next: [DiffHunk]) {
     let color = NSColor(AppChromeStyle.primaryText)

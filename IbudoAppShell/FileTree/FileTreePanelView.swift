@@ -109,7 +109,9 @@ enum FileTreePanelSearchActivation {
   }
 }
 
-final class FileTreePanelNSTextField: NSTextField {
+final class FileTreePanelNSTextField: NSTextField, ThemeRefreshing {
+  func refreshTheme() { applyThemeStyling() }
+
   func applyThemeStyling() {
     font = IbudoTheme.uiFont(size: 11, weight: .regular)
     textColor = IbudoTheme.nsForeground.withAlphaComponent(0.90)

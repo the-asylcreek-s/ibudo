@@ -468,6 +468,7 @@ struct IbudoApp: App {
         #endif
         window.title = WindowAppearancePlan.default.title
         windowAppearanceController.apply(to: window)
+        ThemeState.shared.syncApplicationAppearance()
         appDelegate.observeMainWindow(window)
         runtime?.registerImagePasteWindow(window)
         let commandPaletteController = runtime?.commandPaletteController
@@ -904,6 +905,9 @@ struct IbudoApp: App {
         viewMenuCommands
       }
       InspectorCommands()
+      #if DEBUG
+        DebugThemeCommands()
+      #endif
     }
   }
 }
