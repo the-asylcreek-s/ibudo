@@ -117,7 +117,8 @@ struct PerServerConnectionTests {
 
   /// Each row is the remote's advertised (minimum, current) and whether our range [3, 3] accepts it.
   @Test(arguments: [
-    (nil, 3, nil), (3, 3, nil), (3, 4, nil), (1, 3, nil), (nil, 4, ServerWireVersionMismatch.viewerLower),
+    (nil, 3, nil), (0, 3, nil), (3, 3, nil), (3, 4, nil), (1, 3, nil),
+    (nil, 4, ServerWireVersionMismatch.viewerLower),
     (4, 5, .viewerLower), (nil, 2, .remoteLower), (1, 2, .remoteLower),
   ] as [(Int?, Int, ServerWireVersionMismatch?)])
   func terminalProtocolRangeDecidesCompatibility(
@@ -138,7 +139,7 @@ struct PerServerConnectionTests {
     }
   }
 
-  @Test(arguments: [4, 0, -1])
+  @Test(arguments: [4, -1])
   func malformedTerminalProtocolRangeIsRefused(minimum: Int) async throws {
     let peer = try ForwardedPeer()
     let attempt = Task { try await ServerConnection.forwarded(peer.endpoint).openTerminalStream() }
