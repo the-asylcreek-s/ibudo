@@ -278,6 +278,45 @@ final class GitSidebarDiffTextViewTests: XCTestCase {
     XCTAssertNotEqual(readOnly, noComments, "The retained marker must actually be drawn")
   }
 
+  func testSingleLineCommentDotSitsOnTheFirstFragmentOfAWrappedRow() throws {
+    let content = Array(repeating: "wrapped", count: 40).joined(separator: " ")
+    let view = GitSidebarDiffTextView()
+    view.update(hunks: [hunk([content])])
+    view.frame.size = view.size(for: 220)
+    view.configureComments(fileID: "file", comments: [DiffCommentProjection(commentID: "comment", fileID: "file",
+      side: .new, startLine: 1, endLine: 1, commentText: "Pinned")], allowsComments: true, onComment: { _ in })
+    let layoutManager = try XCTUnwrap(view.layoutManager)
+    let contentRange = (view.string as NSString).range(of: content)
+    XCTAssertNotEqual(contentRange.location, NSNotFound)
+    let glyphs = layoutManager.glyphRange(forCharacterRange: contentRange, actualCharacterRange: nil)
+    var fragments = 0
+    layoutManager.enumerateLineFragments(forGlyphRange: glyphs) { _, _, _, _, _ in fragments += 1 }
+    XCTAssertGreaterThanOrEqual(fragments, 3, "The row must wrap so the first fragment differs from the row middle")
+    let first = layoutManager.lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil)
+      .offsetBy(dx: view.textContainerOrigin.x, dy: view.textContainerOrigin.y)
+
+    let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+    view.cacheDisplay(in: view.bounds, to: bitmap)
+    let accent = try XCTUnwrap(NSColor(hex: IbudoTheme.accentHex).usingColorSpace(.deviceRGB))
+    let scale = CGFloat(bitmap.pixelsHigh) / view.bounds.height
+    var rows: [Int] = []
+    for y in 0..<bitmap.pixelsHigh {
+      let isAccent = (Int(3 * scale)...Int(9 * scale)).contains { x in
+        guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { return false }
+        return abs(color.redComponent - accent.redComponent) < 0.05
+          && abs(color.greenComponent - accent.greenComponent) < 0.05
+          && abs(color.blueComponent - accent.blueComponent) < 0.05 && color.alphaComponent > 0.95
+      }
+      if isAccent { rows.append(y) }
+    }
+    XCTAssertFalse(rows.isEmpty, "The comment dot must be drawn")
+    for y in rows {
+      let viewY = CGFloat(y) / scale
+      XCTAssertTrue(viewY >= first.minY && viewY <= first.maxY,
+        "Dot pixel row \(viewY) lies outside the first fragment \(first.minY)...\(first.maxY)")
+    }
+  }
+
   func testSyntaxDelegateBoundsColorsAndPreservesBackgroundAcrossGaps() {
     let drawing = NativeSyntaxDrawing()
     let layout = NSLayoutManager()

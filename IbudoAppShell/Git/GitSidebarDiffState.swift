@@ -513,6 +513,7 @@ final class GitSidebarDiffState {
       guard let row = rows.first(where: { $0.path == path }) else { continue }
       let isConflicted = row.status == .conflicted || row.conflict != nil
       let stale: Bool
+      var keepsPreview = false
       if conflicts[path] != nil {
         stale = !isConflicted
       } else if isConflicted && canReadConflicts {
@@ -520,8 +521,10 @@ final class GitSidebarDiffState {
       } else {
         let lanes = row.uncommittedLanes
         stale = cached.count != lanes.count || zip(cached, lanes).contains { $0.lane != nil && $0.lane != $1 }
+        // An expanded row keeps its old lanes on screen until the new read replaces them.
+        keepsPreview = expanded.contains(path)
       }
-      guard stale else { continue }
+      guard stale, !keepsPreview else { continue }
       files.removeValue(forKey: path)
       recentPaths.removeAll { $0 == path }
       conflicts.removeValue(forKey: path)
