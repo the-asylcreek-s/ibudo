@@ -67,12 +67,13 @@ struct SettingsRootView: View {
               LabeledContent {
                 Image(systemName: "chevron.forward").foregroundStyle(IbudoTheme.tertiaryText)
               } label: {
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: IbudoTheme.scaled(3)) {
                   Text(setting.label)
                   Text(setting.rawValue).font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(
                     IbudoTheme.secondaryText)
                 }
               }.contentShape(Rectangle())
+                .padding(.vertical, IbudoTheme.scaledExtra(4))
             }.buttonStyle(.plain)
           }
         }
@@ -130,7 +131,7 @@ struct SettingsRootView: View {
         .id(setting)
       }
     } header: {
-      Text(title)
+      Text(title).padding(.top, IbudoTheme.scaledExtra(6))
     } footer: {
       if let footer { Text(footer) }
     }

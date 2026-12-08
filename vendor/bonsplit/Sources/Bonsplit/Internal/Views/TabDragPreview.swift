@@ -6,7 +6,7 @@ struct TabDragPreview: View {
     let appearance: BonsplitConfiguration.Appearance
 
     var body: some View {
-        HStack(spacing: TabBarMetrics.contentSpacing) {
+        HStack(spacing: appearance.scaled(TabBarMetrics.contentSpacing)) {
             if let iconName = tab.icon {
                 Image(systemName: iconName)
                     .font(.system(size: TabBarMetrics.iconSize * appearance.iconScale))
@@ -18,8 +18,8 @@ struct TabDragPreview: View {
                 .lineLimit(1)
                 .foregroundStyle(TabBarColors.activeText(for: appearance))
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
+        .padding(.horizontal, appearance.scaled(12))
+        .padding(.vertical, appearance.scaled(6))
         .background(
             RoundedRectangle(cornerRadius: TabBarMetrics.tabCornerRadius, style: .continuous)
                 .fill(TabBarColors.activeTabBackground(for: appearance))

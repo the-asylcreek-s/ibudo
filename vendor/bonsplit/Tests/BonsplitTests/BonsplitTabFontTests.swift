@@ -22,4 +22,14 @@ final class BonsplitTabFontTests: XCTestCase {
 
         XCTAssertEqual(appearance.tabNSFont(size: 11).familyName, "Menlo")
     }
+
+    func testTabBarMetricsAreUnchangedAtScaleOneAndFollowIconScale() {
+        var appearance = BonsplitConfiguration.Appearance()
+        XCTAssertEqual(appearance.scaled(TabBarMetrics.tabHeight), 30)
+        XCTAssertEqual(appearance.scaled(TabBarMetrics.tabMaxWidth), 220)
+
+        appearance.iconScale = 20.0 / 13.0
+        XCTAssertEqual(appearance.scaled(TabBarMetrics.tabHeight), 46, accuracy: 0.01)
+        XCTAssertEqual(appearance.scaled(TabBarMetrics.tabMaxWidth), 338.5, accuracy: 0.01)
+    }
 }

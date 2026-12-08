@@ -3,32 +3,34 @@ import IbudoCore
 import SwiftUI
 
 enum AppChromeStyle {
-  static let tabStripHeight: CGFloat = statusBarHeight
+  @MainActor static var tabStripHeight: CGFloat { statusBarHeight }
   static let composerHeight: CGFloat = 132
   static let composerCompactHeight: CGFloat = composerHeight
   static let composerExpandedHeight: CGFloat = 240
-  static let statusBarHeight: CGFloat = 28
+  @MainActor static var statusBarHeight: CGFloat { IbudoTheme.scaled(28) }
   static let inspectorWidth: CGFloat = 292
   static let resizeHandleWidth: CGFloat = 1
   static let resizeHandleHeight: CGFloat = 1
   static let regionCornerRadius: CGFloat = 5
   static let controlCornerRadius: CGFloat = 4
   static let regionSpacing: CGFloat = 1
-  static let controlHeight: CGFloat = 24
-  static let smallControlHeight: CGFloat = 20
+  @MainActor static var controlHeight: CGFloat { IbudoTheme.scaled(24) }
+  @MainActor static var smallControlHeight: CGFloat { IbudoTheme.scaled(20) }
+  /// The glyph size; `iconFont` scales it. Use `toolbarIconSlot` for the frame around it.
   static let toolbarIconSize: CGFloat = 14
+  @MainActor static var toolbarIconSlot: CGFloat { IbudoTheme.scaled(toolbarIconSize) }
   static let outerPadding: CGFloat = 0
-  static let innerPadding: CGFloat = 10
+  @MainActor static var innerPadding: CGFloat { IbudoTheme.scaled(10) }
   static let windowControlsReservedWidth: CGFloat = 78
   static let workspaceTabStripHorizontalPadding: CGFloat = 0
   static let workspaceTabStripVerticalPadding: CGFloat = 0
-  static let workspaceTabAddButtonWidth: CGFloat = 28
+  @MainActor static var workspaceTabAddButtonWidth: CGFloat { IbudoTheme.scaled(28) }
   static let workspaceTabTitleFontSize: CGFloat = 11
-  static let workspaceSwitcherIndexWidth: CGFloat = 18
-  static let workspaceSwitcherItemSpacing: CGFloat = 7
-  static let workspaceSwitcherHorizontalPadding: CGFloat = 8
-  static let workspaceSwitcherPopoverWidth: CGFloat = 240
-  static let workspaceSwitcherRowHeight: CGFloat = 28
+  @MainActor static var workspaceSwitcherIndexWidth: CGFloat { IbudoTheme.scaled(18) }
+  @MainActor static var workspaceSwitcherItemSpacing: CGFloat { IbudoTheme.scaled(7) }
+  @MainActor static var workspaceSwitcherHorizontalPadding: CGFloat { IbudoTheme.scaled(8) }
+  @MainActor static var workspaceSwitcherPopoverWidth: CGFloat { IbudoTheme.scaled(240) }
+  @MainActor static var workspaceSwitcherRowHeight: CGFloat { IbudoTheme.scaled(28) }
   static let workspaceTabActiveHairlineHeight: CGFloat = 2
   static let interactiveControlsUsePointingHandCursor = true
   static let rightSidebarMinimumWidth: CGFloat = 400
@@ -103,9 +105,9 @@ enum AppChromeStyle {
     return ceil(textWidth + workspaceTabItemSpacing + workspaceTabItemPadding * 2)
   }
 
-  static let workspaceTabTitleMaxWidth: CGFloat = 140
-  static let workspaceTabItemSpacing: CGFloat = 5
-  static let workspaceTabItemPadding: CGFloat = 10
+  @MainActor static var workspaceTabTitleMaxWidth: CGFloat { IbudoTheme.scaled(140) }
+  @MainActor static var workspaceTabItemSpacing: CGFloat { IbudoTheme.scaled(5) }
+  @MainActor static var workspaceTabItemPadding: CGFloat { IbudoTheme.scaled(10) }
 
   @MainActor static func workspaceTabStripWidth(_ model: WorkspaceTabStripModel) -> CGFloat {
     model.tabs.reduce(0) { $0 + workspaceTabButtonWidth(index: $1.index, title: $1.title) }

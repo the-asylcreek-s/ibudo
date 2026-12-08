@@ -138,7 +138,7 @@ struct StatusBarWorkspaceNavigationView: View {
       )
       .id(workspaceGraphID)
       .overlay(alignment: .leading) {
-        SeparatorLine(axis: .vertical).padding(.vertical, 7)
+        SeparatorLine(axis: .vertical).padding(.vertical, IbudoTheme.scaled(7))
       }
     }
     .frame(height: AppChromeStyle.tabStripHeight)
@@ -400,7 +400,7 @@ struct StatusBarView: View {
             }
           }
           .foregroundStyle(isComposerVisible ? IbudoTheme.accent : AppChromeStyle.secondaryText)
-          .frame(minWidth: 22, minHeight: AppChromeStyle.smallControlHeight)
+          .frame(minWidth: IbudoTheme.scaled(22), minHeight: AppChromeStyle.smallControlHeight)
           .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -420,7 +420,7 @@ struct StatusBarView: View {
             .foregroundStyle(
               isActive(mode) ? IbudoTheme.accent : AppChromeStyle.secondaryText
             )
-            .frame(width: 22, height: AppChromeStyle.smallControlHeight)
+            .frame(width: IbudoTheme.scaled(22), height: AppChromeStyle.smallControlHeight)
         }
         .buttonStyle(.plain)
         .help(mode.label)

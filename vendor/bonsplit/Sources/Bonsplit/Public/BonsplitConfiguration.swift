@@ -178,7 +178,8 @@ extension BonsplitConfiguration {
     /// Optional font family name for tab titles and tab chrome text. Nil means the system font.
     public var tabTitleFontName: String?
 
-    /// Multiplies the tab icon glyphs and their slot, so icons follow a larger tab title font.
+    /// Multiplies the tab bar's fixed sizes (icon glyphs and slots, tab and bar height, tab widths,
+    /// padding), so the chrome follows a larger tab title font. 1 keeps the designed sizes.
     public var iconScale: CGFloat = 1
 
     /// Spacing between tabs
@@ -277,6 +278,11 @@ extension BonsplitConfiguration {
       self.enableAnimations = enableAnimations
       self.chromeColors = chromeColors
       self.usesSharedBackdrop = usesSharedBackdrop
+    }
+
+    /// A tab bar metric at `iconScale`, rounded to half points; the metric itself at 1.
+    func scaled(_ metric: CGFloat) -> CGFloat {
+      iconScale == 1 ? metric : (metric * iconScale * 2).rounded() / 2
     }
 
     func tabFont(

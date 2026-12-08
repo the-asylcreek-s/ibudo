@@ -116,7 +116,7 @@ struct TabBarView: View {
       GeometryReader { containerGeo in
         ScrollViewReader { proxy in
           ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: TabBarMetrics.tabSpacing) {
+            HStack(spacing: appearance.scaled(TabBarMetrics.tabSpacing)) {
               ForEach(Array(pane.tabs.enumerated()), id: \.element.id) { index, tab in
                 tabItem(for: tab, at: index)
                   .id(tab.id)
@@ -125,8 +125,8 @@ struct TabBarView: View {
               // Unified drop zone after the last tab.
               dropZoneAfterTabs
             }
-            .padding(.horizontal, TabBarMetrics.barPadding)
-            .padding(.trailing, showSplitButtons ? 114 : 0)
+            .padding(.horizontal, appearance.scaled(TabBarMetrics.barPadding))
+            .padding(.trailing, showSplitButtons ? appearance.scaled(114) : 0)
             .animation(nil, value: pane.tabs.map(\.id))
             .background(
               GeometryReader { contentGeo in
@@ -153,7 +153,7 @@ struct TabBarView: View {
                 controller.requestNewTab(kind: "terminal", inPane: pane.id)
                 return true
               }
-              .frame(width: trailing, height: TabBarMetrics.tabHeight)
+              .frame(width: trailing, height: appearance.scaled(TabBarMetrics.tabHeight))
               .onDrop(
                 of: [.tabTransfer],
                 delegate: TabDropDelegate(
@@ -184,7 +184,7 @@ struct TabBarView: View {
             }
           }
         }
-        .frame(height: TabBarMetrics.barHeight)
+        .frame(height: appearance.scaled(TabBarMetrics.barHeight))
         .mask(combinedMask)
         // Buttons float on top. No backdrop color needed because
         // the mask hides scroll content and the tab bar's own
@@ -202,7 +202,7 @@ struct TabBarView: View {
         }
       }
     }
-    .frame(height: TabBarMetrics.barHeight)
+    .frame(height: appearance.scaled(TabBarMetrics.barHeight))
     .coordinateSpace(name: "tabBar")
     .background(tabBarBackground)
     .background(
@@ -418,7 +418,7 @@ struct TabBarView: View {
       controller.requestNewTab(kind: "terminal", inPane: pane.id)
       return true
     }
-    .frame(width: 30, height: TabBarMetrics.tabHeight)
+    .frame(width: appearance.scaled(30), height: appearance.scaled(TabBarMetrics.tabHeight))
     .onDrop(
       of: [.tabTransfer],
       delegate: TabDropDelegate(
@@ -444,7 +444,9 @@ struct TabBarView: View {
   private var dropIndicator: some View {
     Capsule()
       .fill(TabBarColors.dropIndicator(for: appearance))
-      .frame(width: TabBarMetrics.dropIndicatorWidth, height: TabBarMetrics.dropIndicatorHeight)
+      .frame(
+        width: TabBarMetrics.dropIndicatorWidth,
+        height: appearance.scaled(TabBarMetrics.dropIndicatorHeight))
       .offset(x: -1)
   }
 

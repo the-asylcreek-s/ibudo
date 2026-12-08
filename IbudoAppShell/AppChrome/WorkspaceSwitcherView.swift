@@ -407,8 +407,9 @@ private struct WorkspaceSwitcherMenu: View {
   }
 
   // One inset for every machine keeps the workspace columns aligned across groups.
-  private static let rowInset =
-    headerHorizontalPadding + AppChromeStyle.toolbarIconSize + headerItemSpacing
+  @MainActor private static var rowInset: CGFloat {
+    headerHorizontalPadding + AppChromeStyle.toolbarIconSlot + headerItemSpacing
+  }
 
   private func sectionHeader(
     _ section: WorkspaceSwitcherSection,
@@ -421,7 +422,7 @@ private struct WorkspaceSwitcherMenu: View {
       HStack(spacing: Self.headerItemSpacing) {
         Image(systemName: section.deviceKind.symbolName)
           .foregroundStyle(serverColor ?? AppChromeStyle.secondaryText)
-          .frame(width: AppChromeStyle.toolbarIconSize)
+          .frame(width: AppChromeStyle.toolbarIconSlot)
           .accessibilityHidden(true)
         Text(section.name)
           .font(AppChromeStyle.labelFont(size: 12, weight: .semibold))
@@ -502,7 +503,7 @@ private struct WorkspaceSwitcherMenu: View {
     } label: {
       HStack(spacing: 8) {
         Image(systemName: icon)
-          .frame(width: AppChromeStyle.toolbarIconSize, alignment: .leading)
+          .frame(width: AppChromeStyle.toolbarIconSlot, alignment: .leading)
           .accessibilityHidden(true)
         Text(title)
       }

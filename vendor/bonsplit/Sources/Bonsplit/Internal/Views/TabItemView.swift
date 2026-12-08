@@ -74,7 +74,7 @@ struct TabItemView: View {
   var body: some View {
     HStack(spacing: 0) {
       // Icon + title block uses the standard spacing, but keep the close affordance tight.
-      HStack(spacing: TabBarMetrics.contentSpacing) {
+      HStack(spacing: appearance.scaled(TabBarMetrics.contentSpacing)) {
         let iconSlotSize = TabBarMetrics.iconSize * appearance.iconScale
         let iconTint =
           isSelected
@@ -143,8 +143,8 @@ struct TabItemView: View {
           Circle()
             .fill(TabBarColors.notificationBadge(for: appearance))
             .frame(
-              width: TabBarMetrics.notificationBadgeSize,
-              height: TabBarMetrics.notificationBadgeSize)
+              width: appearance.scaled(TabBarMetrics.notificationBadgeSize),
+              height: appearance.scaled(TabBarMetrics.notificationBadgeSize))
             .accessibilityHidden(true)
         }
 
@@ -153,12 +153,12 @@ struct TabItemView: View {
             .font(appearance.tabFont(size: appearance.tabTitleFontSize, weight: .semibold))
             .lineLimit(1)
             .foregroundStyle(TabBarColors.accent(for: appearance))
-            .padding(.horizontal, 5)
-            .padding(.vertical, 2)
+            .padding(.horizontal, appearance.scaled(5))
+            .padding(.vertical, appearance.scaled(2))
             .background(
               TabBarColors.activeText(for: appearance).opacity(0.08),
               in: RoundedRectangle(cornerRadius: 4))
-            .frame(maxWidth: 96).fixedSize(horizontal: true, vertical: false)
+            .frame(maxWidth: appearance.scaled(96)).fixedSize(horizontal: true, vertical: false)
             .layoutPriority(1)
             .safeHelp(tab.tooltip == nil ? badge : nil)
         }
@@ -199,13 +199,13 @@ struct TabItemView: View {
       // Close button / dirty indicator / shortcut hint share the same trailing slot.
       trailingAccessory
     }
-    .padding(.horizontal, TabBarMetrics.tabHorizontalPadding)
+    .padding(.horizontal, appearance.scaled(TabBarMetrics.tabHorizontalPadding))
     .offset(y: isSelected ? 0.5 : 0)
     .frame(
-      minWidth: TabBarMetrics.tabMinWidth,
-      maxWidth: TabBarMetrics.tabMaxWidth,
-      minHeight: TabBarMetrics.tabHeight,
-      maxHeight: TabBarMetrics.tabHeight
+      minWidth: appearance.scaled(TabBarMetrics.tabMinWidth),
+      maxWidth: appearance.scaled(TabBarMetrics.tabMaxWidth),
+      minHeight: appearance.scaled(TabBarMetrics.tabHeight),
+      maxHeight: appearance.scaled(TabBarMetrics.tabHeight)
     )
     .padding(.bottom, isSelected ? 1 : 0)
     .background(tabBackground.saturation(saturation))
@@ -283,7 +283,9 @@ struct TabItemView: View {
 
   private var accessorySlotSize: CGFloat {
     // Keep accessory affordances readable when the tab title font is increased.
-    min(TabBarMetrics.tabHeight, max(TabBarMetrics.closeButtonSize, ceil(accessoryFontSize + 4)))
+    min(
+      appearance.scaled(TabBarMetrics.tabHeight),
+      max(appearance.scaled(TabBarMetrics.closeButtonSize), ceil(accessoryFontSize + 4)))
   }
 
   private func shortcutHintWidth(for label: String) -> CGFloat {
@@ -480,7 +482,8 @@ struct TabItemView: View {
         Circle()
           .fill(TabBarColors.dirtyIndicator(for: appearance))
           .frame(
-            width: TabBarMetrics.dirtyIndicatorSize, height: TabBarMetrics.dirtyIndicatorSize
+            width: appearance.scaled(TabBarMetrics.dirtyIndicatorSize),
+            height: appearance.scaled(TabBarMetrics.dirtyIndicatorSize)
           )
           .saturation(saturation)
       }

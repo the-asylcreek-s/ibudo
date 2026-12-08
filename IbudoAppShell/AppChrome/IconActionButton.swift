@@ -39,6 +39,6 @@ private struct IconActionImage: View {
   var body: some View {
     Image(systemName: systemName)
       .font(IbudoTheme.iconFont(size: 12, weight: .medium))
-      .frame(width: 14, height: 14)
+      .frame(width: IbudoTheme.scaled(14), height: IbudoTheme.scaled(14))
   }
 }
