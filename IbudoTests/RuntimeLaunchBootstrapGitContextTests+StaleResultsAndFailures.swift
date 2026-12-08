@@ -11,7 +11,7 @@ import XCTest
 @testable import IbudoAppShell
 
 @MainActor
-extension RuntimeLaunchBootstrapGitContextTests {
+final class RuntimeLaunchBootstrapGitStaleResultsTests: RuntimeLaunchBootstrapGitContextTestCase {
   func testStageFailurePreservesSnapshotExposesInlineFailureAndRecordsActivity() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }

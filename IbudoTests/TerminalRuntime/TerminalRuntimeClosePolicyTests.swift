@@ -11,6 +11,16 @@ import XCTest
 
 @MainActor
 final class TerminalRuntimeClosePolicyTests: XCTestCase {
+  override func setUp() {
+    super.setUp()
+    ManagedSSHConnectionRuntime.retryDelayForTesting = .milliseconds(10)
+  }
+
+  override func tearDown() {
+    ManagedSSHConnectionRuntime.retryDelayForTesting = nil
+    super.tearDown()
+  }
+
   static func runtime(
     adapter: RecordingClosePolicyTerminalRuntimeAdapter,
     lastPaneExitPolicy: TerminalLastPaneExitPolicy = .newTerminal,

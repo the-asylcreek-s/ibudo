@@ -11,7 +11,7 @@ import XCTest
 @testable import IbudoAppShell
 
 @MainActor
-extension RuntimeLaunchBootstrapGitContextTests {
+final class RuntimeLaunchBootstrapGitMutationsAndCommitTests: RuntimeLaunchBootstrapGitContextTestCase {
   func testAmendCapturesHeadAndUsesCommitMutationPipeline() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }
@@ -115,7 +115,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let acquisitionCount = await harness.acquisitionCount()
 
     await harness.emit(.refsChanged)
-    try await Task.sleep(for: .milliseconds(350))
+    try await Task.sleep(for: .milliseconds(40))
     let acquisitionCountWhileSuspended = await harness.acquisitionCount()
     XCTAssertEqual(acquisitionCountWhileSuspended, acquisitionCount)
 

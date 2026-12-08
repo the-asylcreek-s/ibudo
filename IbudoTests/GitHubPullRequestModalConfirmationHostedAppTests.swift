@@ -8,6 +8,18 @@ import XCTest
 
 @MainActor
 final class GitHubPullRequestModalConfirmationHostedAppTests: XCTestCase {
+  override func setUp() {
+    super.setUp()
+    GitHubModalCoordinator.beginSheetForTesting = { _, panel in panel.orderFront(nil) }
+    GitHubModalCoordinator.endSheetForTesting = { _, panel in panel.orderOut(nil) }
+  }
+
+  override func tearDown() {
+    GitHubModalCoordinator.beginSheetForTesting = nil
+    GitHubModalCoordinator.endSheetForTesting = nil
+    super.tearDown()
+  }
+
   func testCloseNotAppliedRetainsConfirmationAndShowsFeedback() async throws {
     var dispatchCount = 0
     let coordinator = GitHubModalCoordinator(dispatch: { _, _, _ in
@@ -84,6 +96,8 @@ final class GitHubPullRequestModalConfirmationHostedAppTests: XCTestCase {
   }
 
   func testConfirmationDispatchesOneUseBindingAndRestoresValidOriginFocus() async throws {
+    GitHubModalCoordinator.beginSheetForTesting = nil
+    GitHubModalCoordinator.endSheetForTesting = nil
     let originWindow = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 300, height: 200),
       styleMask: [.titled], backing: .buffered, defer: false)

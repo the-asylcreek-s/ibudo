@@ -46,9 +46,23 @@ enum SSHCredentialPrivacySourceAnalyzer {
   static func inspectSourcePolicy(
     fixtures: [String: String]
   ) -> [SSHCredentialPrivacySourceMatch] {
-    fixtures.flatMap { file, source in
-      matches(file: file, source: source)
-    }.sorted { ($0.file, $0.line) < ($1.file, $1.line) }
+    let entries = Array(fixtures)
+    if entries.count <= 4 {
+      return entries.flatMap { file, source in
+        matches(file: file, source: source)
+      }.sorted { ($0.file, $0.line) < ($1.file, $1.line) }
+    }
+    let lock = NSLock()
+    var collected: [SSHCredentialPrivacySourceMatch] = []
+    DispatchQueue.concurrentPerform(iterations: entries.count) { index in
+      let (file, source) = entries[index]
+      let found = matches(file: file, source: source)
+      guard !found.isEmpty else { return }
+      lock.lock()
+      collected.append(contentsOf: found)
+      lock.unlock()
+    }
+    return collected.sorted { ($0.file, $0.line) < ($1.file, $1.line) }
   }
 
   private static func matches(file: String, source: String) -> [SSHCredentialPrivacySourceMatch] {
@@ -65,7 +79,9 @@ enum SSHCredentialPrivacySourceAnalyzer {
         isForbiddenSink(statement.text)
         && !tainted.isDisjoint(with: statementIdentifiers)
       let reachesWrapper = callables.contains { callable in
-        guard let sinkParameters = summaries[callable.name], !sinkParameters.isEmpty else {
+        guard let sinkParameters = summaries[callable.name], !sinkParameters.isEmpty,
+          statement.text.contains(callable.name)
+        else {
           return false
         }
         return calls(named: callable.name, in: statement.text).contains { arguments in

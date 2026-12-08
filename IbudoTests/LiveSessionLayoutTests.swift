@@ -9,6 +9,16 @@ import XCTest
 
 @MainActor
 final class LiveSessionLayoutTests: XCTestCase {
+  override func setUp() {
+    super.setUp()
+    RemoteServersRuntime.retryDelayForTesting = .milliseconds(10)
+  }
+
+  override func tearDown() {
+    RemoteServersRuntime.retryDelayForTesting = nil
+    super.tearDown()
+  }
+
   func testConcurrentHostWaitsCancelIndependentlyAndWakeTogether() async throws {
     let transport = SessionPersistenceTransport(replies: [])
     let client = ServerServiceClient(transport: transport)

@@ -87,7 +87,8 @@ final class ForwardedToolsRuntime {
   /// Views that offer Neovim actions read this, so a registration that arrives later redraws them.
   private let revision = ObservedRevision()
   var onChange: (@MainActor () -> Void)?
-  var pollInterval: Duration = .seconds(1) {
+  static var defaultPollIntervalForTesting: Duration?
+  var pollInterval: Duration = ForwardedToolsRuntime.defaultPollIntervalForTesting ?? .seconds(1) {
     didSet {
       guard pollInterval != oldValue, let binding, binding.target.kind == .terminal, readTask != nil
       else { return }

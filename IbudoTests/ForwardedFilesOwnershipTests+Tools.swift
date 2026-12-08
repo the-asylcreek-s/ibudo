@@ -57,7 +57,8 @@ extension ForwardedFilesOwnershipTests {
     await owner.fileSearchRuntimeStore.reconcileSelectedTab(
       context: context, fileTreePanelState: FileTreePanelState(rootContext: searchRoot),
       liveTabIDs: [tabID])
-    let index = await waitForCommandPaletteFileSearchSnapshot(runtime: owner, tabID: tabID)
+    let index = await waitForCommandPaletteFileSearchSnapshot(
+      runtime: owner, tabID: tabID, expectedBasename: "LocalNeedle.swift")
     XCTAssertNotNil(index)
     palette.open(context: context, scope: PaletteScopes.scope(id: "files"))
     palette.updateQuery("LocalNeedle")

@@ -219,7 +219,7 @@ final class FileSearchRuntimeHarness: @unchecked Sendable {
   func store(
     searchRecords: FileSearchRuntimeCachedSearcher? = nil
   ) -> FileSearchRuntimeStore {
-    FileSearchRuntimeStore(
+    let store = FileSearchRuntimeStore(
       loadSnapshot: { [self] rootContext, _ in
         lock.withLock {
           snapshotLoadStarts.append(rootContext.rootPath)
@@ -430,6 +430,8 @@ final class FileSearchRuntimeHarness: @unchecked Sendable {
         }
       })
     )
+    store.watchRebuildMinimumCooldown = .milliseconds(10)
+    return store
   }
 
   func suspendStatusWrite(rootPath: String, status: FileSearchIndexStatus) {
@@ -592,7 +594,11 @@ final class FileSearchRuntimeHarness: @unchecked Sendable {
   }
 
   func drain() async {
-    try? await Task.sleep(nanoseconds: 80_000_000)
+    let configuredDelay =
+      scanDelayNanoseconds + searchDelayNanoseconds + statusWriteDelayNanoseconds
+      + replaceDelayNanoseconds + staleMarkDelayNanoseconds
+    let nanoseconds = configuredDelay > 0 ? configuredDelay + 20_000_000 : 12_000_000
+    try? await Task.sleep(nanoseconds: nanoseconds)
   }
 
   func scanRootPaths() async -> [String] {

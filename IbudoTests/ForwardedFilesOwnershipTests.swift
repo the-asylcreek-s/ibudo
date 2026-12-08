@@ -15,6 +15,22 @@ import XCTest
 
 @MainActor
 final class ForwardedFilesOwnershipTests: XCTestCase {
+  override func setUp() {
+    super.setUp()
+    ComposerCommentObserver.retryDelayForTesting = .milliseconds(10)
+    FileSearchRuntimeStore.defaultWatchRebuildMinimumCooldownForTesting = .milliseconds(10)
+    FileWatchRefreshCoordinator.defaultThrottleForTesting = .milliseconds(15)
+    ForwardedToolsRuntime.defaultPollIntervalForTesting = .milliseconds(10)
+  }
+
+  override func tearDown() {
+    ComposerCommentObserver.retryDelayForTesting = nil
+    FileSearchRuntimeStore.defaultWatchRebuildMinimumCooldownForTesting = nil
+    FileWatchRefreshCoordinator.defaultThrottleForTesting = nil
+    ForwardedToolsRuntime.defaultPollIntervalForTesting = nil
+    super.tearDown()
+  }
+
   /// Answers the `pane.create` of the graph `makeRuntime` made last.
   var paneServer: PaneCreateServer?
   static var fileMethods: Set<String> {
@@ -844,6 +860,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     runtime.apply(listing, identity: viewer.identity)
     try await waitForFiles { runtime.connectedGraph(for: owner.identity.serverID) != nil }
     let graph = try XCTUnwrap(runtime.connectedGraph(for: owner.identity.serverID))
+    graph.tools.pollInterval = .milliseconds(10)
     paneServer = graph.standInPaneCreateServer()
     let selection = runtime.dispatchSwitcherAction(
       .select(

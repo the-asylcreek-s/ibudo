@@ -7,7 +7,7 @@ import XCTest
 @testable import IbudoAppShell
 
 @MainActor
-extension RuntimeLaunchBootstrapGitContextTests {
+final class RuntimeLaunchBootstrapGitFocusedPaneTests: RuntimeLaunchBootstrapGitContextTestCase {
   func testFocusingADiffOfTheSameFolderKeepsTheGitTarget() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }

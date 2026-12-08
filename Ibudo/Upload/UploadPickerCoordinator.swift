@@ -20,7 +20,12 @@ final class UploadPickerCoordinator: NSObject, NSWindowDelegate {
   private var closing = false
   private var finishFocus: (@MainActor () -> Void)?
   var observation: (@MainActor (UploadPickerObservation) -> Void)?
-  var isVisible: Bool { panel?.isVisible == true && panel?.sheetParent != nil }
+  var beginSheetForTesting: (@MainActor (NSWindow, NSPanel, @escaping @MainActor () -> Void) -> Void)?
+  var endSheetForTesting: (@MainActor (NSWindow, NSPanel) -> Void)?
+  var isVisible: Bool {
+    if beginSheetForTesting != nil { return panel != nil }
+    return panel?.isVisible == true && panel?.sheetParent != nil
+  }
 
   init(registry: TerminalRuntimeRegistry) { self.registry = registry }
 
@@ -82,8 +87,12 @@ final class UploadPickerCoordinator: NSObject, NSWindowDelegate {
     ) { [weak self] _ in
       Task { @MainActor in await self?.shutdown() }
     }
-    parent.beginSheet(panel) { [weak self] _ in
-      MainActor.assumeIsolated { self?.didClose() }
+    if let beginSheetForTesting {
+      beginSheetForTesting(parent, panel) { [weak self] in self?.didClose() }
+    } else {
+      parent.beginSheet(panel) { [weak self] _ in
+        MainActor.assumeIsolated { self?.didClose() }
+      }
     }
   }
 
@@ -220,7 +229,13 @@ final class UploadPickerCoordinator: NSObject, NSWindowDelegate {
   }
   func close() {
     guard model?.running != true, let panel else { return }
-    if let parent, parent.attachedSheet === panel { parent.endSheet(panel) } else { didClose() }
+    if let parent, let endSheetForTesting {
+      endSheetForTesting(parent, panel)
+    } else if let parent, parent.attachedSheet === panel {
+      parent.endSheet(panel)
+    } else {
+      didClose()
+    }
   }
   func shutdown() async {
     await headlessTransfer?.shutdown()

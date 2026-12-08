@@ -737,10 +737,12 @@ final class FilePreviewSourceCommentTests: XCTestCase {
   }
 
   func drain(_ view: NSView) {
-    for _ in 0..<4 {
-      RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    for _ in 0..<2 {
+      RunLoop.main.run(mode: .default, before: .distantPast)
       view.layoutSubtreeIfNeeded()
     }
+    RunLoop.main.run(until: Date().addingTimeInterval(0.001))
+    view.layoutSubtreeIfNeeded()
   }
 
   func drainMutation(_ view: NSView, until submitted: @escaping () -> Bool) async throws {

@@ -11,7 +11,7 @@ import XCTest
 @testable import IbudoAppShell
 
 @MainActor
-final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
+final class RuntimeLaunchBootstrapGitContextTests: RuntimeLaunchBootstrapGitContextTestCase {
   func testGitSidebarEntrypointPersistsVisibleGitPanelForActionContext() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }
@@ -679,14 +679,6 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
       runtime.openDiffPaneFromFocusedGitContext(actionContext: runtime.currentActionContext()),
       .unavailable(GitActionHandlers.missingResolvedRepo())
     )
-  }
-
-  final class InMemoryTraceLineSink: @unchecked Sendable {
-    private(set) var lines: [String] = []
-
-    func enqueue(_ line: String) {
-      lines.append(line)
-    }
   }
 }
 

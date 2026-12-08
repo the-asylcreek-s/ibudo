@@ -65,6 +65,7 @@ extension ForwardedFilesOwnershipTests {
     handle.view.frame = try XCTUnwrap(window.contentView?.bounds)
     defer { handle.view.removeFromSuperview() }
     try await waitForFiles { handle.localServerSession?.acceptsInput == true }
+    handle.localServerSession?.retryDelayUnit = .milliseconds(20)
 
     let clipboard = AppKitTerminalPasteboard()
     let original = try XCTUnwrap(clipboard.snapshot())

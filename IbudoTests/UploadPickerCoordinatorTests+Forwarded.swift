@@ -600,6 +600,8 @@ extension UploadPickerCoordinatorTests {
     defer { x.retire() }
     let parent = makeParent()
     let coordinator = makeCoordinator()
+    coordinator.beginSheetForTesting = nil
+    coordinator.endSheetForTesting = nil
     let origin = UploadPickerOrigin(owner: .local, pane: nil)
     let server = x.copyPickerServer(origin: origin, isCurrent: { x.servicesAvailable })
     await fixture.holdInventory()
@@ -745,21 +747,6 @@ extension UploadPickerCoordinatorTests {
       try await Task.sleep(for: .milliseconds(5))
     }
     XCTAssertTrue(predicate(), "Timed out waiting for picker state")
-  }
-
-  private func makeParent() -> NSWindow {
-    _ = NSApplication.shared
-    let parent = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
-      styleMask: [.titled], backing: .buffered, defer: false)
-    parent.isReleasedWhenClosed = false
-    parent.makeKeyAndOrderFront(nil)
-    return parent
-  }
-
-  private func makeCoordinator() -> UploadPickerCoordinator {
-    UploadPickerCoordinator(
-      registry: TerminalRuntimeRegistry(adapter: HeadlessTerminalRuntimeAdapter()))
   }
 
   private func makeServer(_ id: String) async throws

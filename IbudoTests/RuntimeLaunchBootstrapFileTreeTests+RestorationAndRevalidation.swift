@@ -336,17 +336,11 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       restoredRootRequest,
       state: loadedState(for: restoredRootRequest, entries: [parentEntry])
     )
-    let unexpectedHiddenChildRequest = await loader.waitForRequest(
+    let unexpectedHiddenChildRequest = await loader.awaitTaskCompletingWithoutRequest(
+      restoredRootRevalidation,
       directoryPath: childPath,
       excluding: failedChildRequest.requestID
-    )
-    if let unexpectedHiddenChildRequest {
-      await loader.finish(
-        unexpectedHiddenChildRequest,
-        state: loadedState(for: unexpectedHiddenChildRequest, childName: "Unexpected.swift")
-      )
-    }
-    _ = await restoredRootRevalidation.value
+    ) { loadedState(for: $0, childName: "Unexpected.swift") }
     XCTAssertNil(unexpectedHiddenChildRequest)
 
     model.toggleExpansion("Parent")
@@ -687,17 +681,11 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       state: loadedState(for: firstRevalidationRequest, childName: "Late.swift")
     )
 
-    let unexpectedSecondRequest = await loader.waitForRequest(
+    let unexpectedSecondRequest = await loader.awaitTaskCompletingWithoutRequest(
+      obsoleteRevalidation,
       directoryPath: secondChildPath,
       excluding: initialSecondRequest.requestID
-    )
-    if let unexpectedSecondRequest {
-      await loader.finish(
-        unexpectedSecondRequest,
-        state: loadedState(for: unexpectedSecondRequest, childName: "Unexpected.swift")
-      )
-    }
-    _ = await obsoleteRevalidation.value
+    ) { loadedState(for: $0, childName: "Unexpected.swift") }
 
     XCTAssertNil(unexpectedSecondRequest)
   }

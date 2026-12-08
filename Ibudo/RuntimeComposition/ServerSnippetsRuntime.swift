@@ -8,6 +8,7 @@ import Observation
 /// Owns the presentation snapshot and the original receipt of any uncertain write.
 @MainActor @Observable
 final class ServerSnippetsRuntime {
+  static var retryDelayForTesting: Duration?
   let service: any ServerSnippetsServing
   private let recover: @Sendable (ServerSnippetOperation) async throws -> Bool
   private var pending: (operation: ServerSnippetOperation, request: ActionRequest)?
@@ -72,7 +73,7 @@ final class ServerSnippetsRuntime {
             self.loadState = .failed("Could not load snippets. Reconnecting to the server…")
             self.didChange?()
           }
-          do { try await Task.sleep(for: .seconds(1)) } catch { return }
+          do { try await Task.sleep(for: Self.retryDelayForTesting ?? .seconds(1)) } catch { return }
         }
       }
     }

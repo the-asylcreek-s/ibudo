@@ -822,10 +822,30 @@ struct GitHubCheckoutObservationGitRunner: GitCommandRunning {
 }
 
 enum GitHubHTTPTestPayload {
+  private static let templateLock = NSLock()
+  nonisolated(unsafe) private static var templateRepositoryURL: URL?
+
   static func prepareRepository(at directory: URL) throws {
+    let template = try cachedTemplateRepository()
+    let fm = FileManager.default
+    if fm.fileExists(atPath: directory.path) {
+      try fm.removeItem(at: directory)
+    }
+    try fm.copyItem(at: template, to: directory)
+  }
+
+  private static func cachedTemplateRepository() throws -> URL {
+    templateLock.lock()
+    defer { templateLock.unlock() }
+    if let existing = templateRepositoryURL, FileManager.default.fileExists(atPath: existing.path) {
+      return existing
+    }
+    let template = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ibudo-github-repo-template-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: template, withIntermediateDirectories: true)
     for arguments in [
-      ["-c", "init.defaultBranch=main", "init", "--quiet", directory.path],
-      ["-C", directory.path, "remote", "add", "origin", "https://github.com/owner/repository.git"],
+      ["-c", "init.defaultBranch=main", "init", "--quiet", template.path],
+      ["-C", template.path, "remote", "add", "origin", "https://github.com/owner/repository.git"],
     ] {
       let process = Process()
       process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
@@ -836,6 +856,8 @@ enum GitHubHTTPTestPayload {
       process.waitUntilExit()
       guard process.terminationStatus == 0 else { throw NSError(domain: "GitHubFixture", code: 1) }
     }
+    templateRepositoryURL = template
+    return template
   }
   static let emptyChecks =
     "{\"data\":{\"repository\":{\"pullRequest\":{\"commits\":{\"nodes\":[{\"commit\":{\"oid\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"statusCheckRollup\":null}}]}}}}}"

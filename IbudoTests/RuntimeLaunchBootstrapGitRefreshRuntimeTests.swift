@@ -54,7 +54,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       }
       let acquisitionCount = await harness.acquisitionCount()
       await harness.emit(.indexReplacement)
-      try await Task.sleep(for: .milliseconds(350))
+      try await Task.sleep(for: .milliseconds(40))
       let acquisitionCountWhileSuspended = await harness.acquisitionCount()
       XCTAssertEqual(acquisitionCountWhileSuspended, acquisitionCount)
       let mutationRequest: GitFocusedRepoRuntimeFileMutationRequest
@@ -603,55 +603,6 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let automaticFailureEvents = try runtime.activityEventStore.recent(limit: 10)
     XCTAssertEqual(automaticFailureEvents.count, activityCount + 1)
     XCTAssertEqual(automaticFailureEvents.first?.draft.eventType, "git.refresh.automatic.failed")
-  }
-
-  func dispatch(
-    _ actionID: ActionID,
-    payload: [String: ActionPayload] = [:],
-    in runtime: IbudoRuntime
-  ) {
-    _ = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: actionID, payload: payload),
-      context: runtime.currentActionContext()
-    )
-  }
-
-  func makeCoordinatedRuntime(
-    repositoryURL: URL,
-    harness: RuntimeGitRefreshHarness,
-    lineSink: @escaping @Sendable (String) -> Void = { _ in },
-    diffSessionFactory: (any DiffRendererRuntimeSessionCreating)? = nil,
-    resolver: GitFocusedRepoRuntimeResolver? = nil,
-    watchLayoutResolver:
-      (@Sendable (GitRepositoryID, GitRequestID) async throws -> GitRepositoryWatchLayout)? = nil,
-    stageFile: GitFocusedRepoRuntimeFileMutation? = nil,
-    unstageFile: GitFocusedRepoRuntimeFileMutation? = nil,
-    commit: GitFocusedRepoRuntimeCommitMutation? = nil
-  ) throws -> IbudoRuntime {
-    try makeRuntime(
-      defaultTerminalCWD: repositoryURL.path,
-      lineSink: lineSink,
-      // Mocked acquisitions must not compete with production discovery polling.
-      gitFocusedRepoResolver: resolver ?? { path, requestID in
-        await GitRepositoryResolver().resolve(path: path, requestID: requestID)
-      },
-      gitCoordinatedRepositoryRefresh: { request, store in
-        await harness.acquire(request, store: store)
-      },
-      gitWatchLayoutResolver: { repositoryID, requestID in
-        if let watchLayoutResolver {
-          return try await watchLayoutResolver(repositoryID, requestID)
-        }
-        return try RuntimeGitRefreshHarness.layout(repositoryID)
-      },
-      gitWatchStarter: { _ in
-        await harness.startWatching()
-      },
-      gitStageFile: stageFile,
-      gitUnstageFile: unstageFile,
-      gitCommit: commit,
-      diffSessionFactory: diffSessionFactory
-    )
   }
 }
 

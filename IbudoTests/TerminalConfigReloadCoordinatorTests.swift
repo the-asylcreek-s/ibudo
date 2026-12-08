@@ -57,7 +57,7 @@ final class TerminalConfigReloadCoordinatorTests: XCTestCase {
     server.environment = ["HOME": root.path, "SHELL": "/bin/zsh", "PATH": "/usr/bin:/bin", "LANG": "C"]
     try server.run()
     defer {
-      if server.isRunning { server.terminate() }
+      if server.isRunning { kill(server.processIdentifier, SIGKILL) }
       server.waitUntilExit()
     }
     let local = LocalServerService(socketPath: socket, start: { ("fixture", false) })

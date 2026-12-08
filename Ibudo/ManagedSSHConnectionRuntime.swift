@@ -8,6 +8,7 @@ import IbudoTerminalRuntime
 /// runtime attaches viewers to the connection a row names and starts a reconnect on request.
 @MainActor
 final class ManagedSSHConnectionRuntime {
+  static var retryDelayForTesting: Duration?
   private struct Attempt: Hashable {
     let connectionID: String
     let generation: String
@@ -117,7 +118,7 @@ final class ManagedSSHConnectionRuntime {
         } catch {
           if Task.isCancelled { return }
           // A transport failure is not a process transition. Re-establish the observation.
-          try? await Task.sleep(for: .seconds(1))
+          try? await Task.sleep(for: Self.retryDelayForTesting ?? .seconds(1))
         }
       }
     }

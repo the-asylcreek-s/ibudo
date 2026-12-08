@@ -10,6 +10,17 @@ import XCTest
 
 @MainActor
 final class GitRepositoryExecutionRuntimeTests: XCTestCase {
+  override func setUp() {
+    super.setUp()
+    GitHubOwnerPollingTiming.intervalForTesting = .milliseconds(10)
+    GitHubOwnerMutationWorkflow.pollIntervalForTesting = .milliseconds(10)
+  }
+
+  override func tearDown() {
+    GitHubOwnerPollingTiming.intervalForTesting = nil
+    GitHubOwnerMutationWorkflow.pollIntervalForTesting = nil
+    super.tearDown()
+  }
 
   func testSameDirectoryProviderChangeDoesNotDisablePanelOrRediscoverRepository() async throws {
     let remote = try remoteContext(host: "same-directory.invalid", pane: "one")

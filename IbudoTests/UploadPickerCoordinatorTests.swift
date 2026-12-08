@@ -203,4 +203,29 @@ final class UploadPickerCoordinatorTests: XCTestCase {
     for _ in 0..<100 where coordinator.panel != nil { await Task.yield() }
     parent.orderOut(nil)
   }
+
+  func makeParent() -> NSWindow {
+    _ = NSApplication.shared
+    let parent = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
+      styleMask: [.titled], backing: .buffered, defer: false)
+    parent.isReleasedWhenClosed = false
+    parent.makeKeyAndOrderFront(nil)
+    return parent
+  }
+
+  func makeCoordinator() -> UploadPickerCoordinator {
+    let coordinator = UploadPickerCoordinator(
+      registry: TerminalRuntimeRegistry(adapter: HeadlessTerminalRuntimeAdapter()))
+    var pendingCompletion: (@MainActor () -> Void)?
+    coordinator.beginSheetForTesting = { _, _, completion in
+      pendingCompletion = completion
+    }
+    coordinator.endSheetForTesting = { _, _ in
+      let completion = pendingCompletion
+      pendingCompletion = nil
+      completion?()
+    }
+    return coordinator
+  }
 }

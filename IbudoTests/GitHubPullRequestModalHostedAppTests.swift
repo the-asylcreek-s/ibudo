@@ -68,6 +68,12 @@ final class GitHubPullRequestModalHostedAppTests: XCTestCase {
   }
 
   func testCreateRequiresExplicitRemoteSelectionAndRevalidatesLabel() async throws {
+    GitHubModalCoordinator.beginSheetForTesting = { _, panel in panel.orderFront(nil) }
+    GitHubModalCoordinator.endSheetForTesting = { _, panel in panel.orderOut(nil) }
+    defer {
+      GitHubModalCoordinator.beginSheetForTesting = nil
+      GitHubModalCoordinator.endSheetForTesting = nil
+    }
     let coordinator = GitHubModalCoordinator(dispatch: { request, _, _ in
       .succeeded(ActionDispatchReceipt(actionID: request.id))
     })
@@ -168,6 +174,17 @@ final class GitHubPullRequestModalHostedAppTests: XCTestCase {
 
 @MainActor
 final class GitHubPullRequestModalRetentionHostedAppTests: XCTestCase {
+  override func setUp() {
+    super.setUp()
+    GitHubModalCoordinator.beginSheetForTesting = { _, panel in panel.orderFront(nil) }
+    GitHubModalCoordinator.endSheetForTesting = { _, panel in panel.orderOut(nil) }
+  }
+
+  override func tearDown() {
+    GitHubModalCoordinator.beginSheetForTesting = nil
+    GitHubModalCoordinator.endSheetForTesting = nil
+    super.tearDown()
+  }
   func testCreateDispatchSucceedsOnlyForAppliedClearOutcome() {
     XCTAssertEqual(
       GitHubProductionWorkflowCoordinator.createDispatchResult(
@@ -539,6 +556,18 @@ final class GitHubPullRequestModalRetentionHostedAppTests: XCTestCase {
 
 @MainActor
 final class GitHubPullRequestModalMergeHostedAppTests: XCTestCase {
+  override func setUp() {
+    super.setUp()
+    GitHubModalCoordinator.beginSheetForTesting = { _, panel in panel.orderFront(nil) }
+    GitHubModalCoordinator.endSheetForTesting = { _, panel in panel.orderOut(nil) }
+  }
+
+  override func tearDown() {
+    GitHubModalCoordinator.beginSheetForTesting = nil
+    GitHubModalCoordinator.endSheetForTesting = nil
+    super.tearDown()
+  }
+
   func testBaseSwitchResolvesExactRepositoryRemoteWithoutConfiguredUpstream() throws {
     let base = try GitHubRepositoryID(host: "github.com", nameWithOwner: "acme/widgets")
     let fork = try GitHubRepositoryID(host: "github.com", nameWithOwner: "fork/widgets")

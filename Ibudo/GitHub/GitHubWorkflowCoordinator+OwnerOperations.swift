@@ -2,6 +2,10 @@ import IbudoCommands
 import IbudoCore
 import IbudoServices
 
+enum GitHubOwnerPollingTiming {
+  @MainActor static var intervalForTesting: Duration?
+}
+
 extension GitHubWorkflowCoordinator {
   func isOwnerFormRetry(_ request: ActionRequest, targetID: String) -> Bool {
     guard request.id == "github.create_pull_request" || request.id == "github.merge_pull_request",
@@ -123,7 +127,7 @@ extension GitHubWorkflowCoordinator {
       localTargets.values.contains(where: { targets[$0]?.localRepositoryID == checkout })
     {
       do {
-        try await Task.sleep(for: .seconds(1))
+        try await Task.sleep(for: GitHubOwnerPollingTiming.intervalForTesting ?? .seconds(1))
         let binding = await repositoryStore.model(for: checkout)?.binding
         let operations = try await owner.listUnfinished(checkout: checkout)
         guard !Task.isCancelled, !isTerminating else { return }

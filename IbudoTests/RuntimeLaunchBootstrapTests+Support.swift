@@ -520,25 +520,31 @@ actor PendingFileSnapshotPaletteSearch {
 @MainActor
 func settleCommandPaletteFileSearchSnapshot(
   runtime: IbudoRuntime,
-  tabID: WorkspaceTabID
+  tabID: WorkspaceTabID,
+  expectedBasename: String = "NeedleFile.swift"
 ) async -> FileSearchRuntimeSnapshot? {
   await runtime.reconcileFileTreeRuntimes()
-  return await waitForCommandPaletteFileSearchSnapshot(runtime: runtime, tabID: tabID)
+  return await waitForCommandPaletteFileSearchSnapshot(
+    runtime: runtime,
+    tabID: tabID,
+    expectedBasename: expectedBasename
+  )
 }
 
 @MainActor
 func waitForCommandPaletteFileSearchSnapshot(
   runtime: IbudoRuntime,
-  tabID: WorkspaceTabID
+  tabID: WorkspaceTabID,
+  expectedBasename: String = "NeedleFile.swift"
 ) async -> FileSearchRuntimeSnapshot? {
   runtime.fileSearchRuntimeStore.requestIndex(tabID: tabID)  // the app indexes only searched roots
-  for _ in 0..<100 {
+  for _ in 0..<1_000 {
     if let snapshot = runtime.fileSearchRuntimeStore.currentRootSnapshot(for: tabID),
-      snapshot.records.contains(where: { $0.basename == "NeedleFile.swift" })
+      snapshot.records.contains(where: { $0.basename == expectedBasename })
     {
       return snapshot
     }
-    try? await Task.sleep(nanoseconds: 20_000_000)
+    try? await Task.sleep(nanoseconds: 2_000_000)
   }
   return runtime.fileSearchRuntimeStore.currentRootSnapshot(for: tabID)
 }

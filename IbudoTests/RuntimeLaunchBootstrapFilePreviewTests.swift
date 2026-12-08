@@ -13,6 +13,16 @@ import XCTest
 
 @MainActor
 final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
+  override func setUp() {
+    super.setUp()
+    FileWatchRefreshCoordinator.defaultThrottleForTesting = .milliseconds(15)
+  }
+
+  override func tearDown() {
+    FileWatchRefreshCoordinator.defaultThrottleForTesting = nil
+    super.tearDown()
+  }
+
   func testChooseLocalFileCancellationDoesNotOpenPaneOrDispatchOpen() async throws {
     var observedActions: [ActionID] = []
     var chooserWasPresented = false

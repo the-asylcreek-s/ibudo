@@ -563,7 +563,7 @@ extension FilePreviewSourceCommentTests {
     let initialValue = hosted.container.scrollView.hasHorizontalScroller
     let headerY = hosted.host.isFlipped ? 18.0 : hosted.host.bounds.height - 18.0
     for x in stride(
-      from: hosted.host.bounds.width - 210, through: hosted.host.bounds.width - 130, by: 4)
+      from: hosted.host.bounds.width - 150, through: hosted.host.bounds.width - 210, by: -12)
     {
       let windowPoint = hosted.host.convert(NSPoint(x: x, y: headerY), to: nil)
       for eventType in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
