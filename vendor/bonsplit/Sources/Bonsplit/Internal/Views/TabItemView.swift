@@ -152,7 +152,7 @@ struct TabItemView: View {
           Text(badge)
             .font(appearance.tabFont(size: appearance.tabTitleFontSize, weight: .semibold))
             .lineLimit(1)
-            .foregroundStyle(Color(red: 0.92, green: 0.84, blue: 0.65))
+            .foregroundStyle(TabBarColors.accent(for: appearance))
             .padding(.horizontal, 5)
             .padding(.vertical, 2)
             .background(
@@ -315,7 +315,7 @@ struct TabItemView: View {
               .fill(.regularMaterial)
               .overlay(
                 Capsule(style: .continuous)
-                  .stroke(Color.white.opacity(0.30), lineWidth: 0.8)
+                  .stroke(TabBarColors.separator(for: appearance), lineWidth: 0.8)
               )
               .shadow(color: Color.black.opacity(0.22), radius: 2, x: 0, y: 1)
           )

@@ -133,6 +133,10 @@ extension BonsplitConfiguration {
       public var borderHex: String?
       /// Accent for selection marks. Falls back to the system accent.
       public var accentHex: String?
+      /// Base colour for tab text. Falls back to black or white by background luminance.
+      public var foregroundHex: String?
+      /// Drop zones and the notification badge. Falls back to the system accent.
+      public var highlightHex: String?
 
       public init(
         backgroundHex: String? = nil,
@@ -140,8 +144,12 @@ extension BonsplitConfiguration {
         splitButtonBackdropHex: String? = nil,
         paneBackgroundHex: String? = nil,
         borderHex: String? = nil,
-        accentHex: String? = nil
+        accentHex: String? = nil,
+        foregroundHex: String? = nil,
+        highlightHex: String? = nil
       ) {
+        self.foregroundHex = foregroundHex
+        self.highlightHex = highlightHex
         self.backgroundHex = backgroundHex
         self.tabBarBackgroundHex = tabBarBackgroundHex
         self.splitButtonBackdropHex = splitButtonBackdropHex

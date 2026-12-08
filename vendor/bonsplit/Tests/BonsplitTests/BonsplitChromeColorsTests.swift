@@ -58,6 +58,34 @@ final class BonsplitChromeColorsTests: XCTestCase {
         )
     }
 
+    func testForegroundHexSetsTextColorRegardlessOfBackgroundLuminance() {
+        for background in ["#FFFFFF", "#000000"] {
+            let appearance = BonsplitConfiguration.Appearance(
+                chromeColors: .init(backgroundHex: background, foregroundHex: "#336699")
+            )
+            let active = TabBarColors.nsColorActiveText(for: appearance).hexString(includeAlpha: false)
+            let inactive = TabBarColors.nsColorInactiveText(for: appearance).hexString(includeAlpha: false)
+
+            XCTAssertEqual(active, "#336699")
+            XCTAssertEqual(inactive, "#336699")
+        }
+    }
+
+    func testHighlightHexSetsDropIndicatorAndNotificationBadge() {
+        let appearance = BonsplitConfiguration.Appearance(
+            chromeColors: .init(highlightHex: "#FF8800")
+        )
+
+        XCTAssertEqual(
+            NSColor(TabBarColors.dropIndicator(for: appearance)).hexString(includeAlpha: false),
+            "#FF8800"
+        )
+        XCTAssertEqual(
+            NSColor(TabBarColors.notificationBadge(for: appearance)).hexString(includeAlpha: false),
+            "#FF8800"
+        )
+    }
+
     func testAppearanceStoresSharedBackdropFlag() {
         let appearance = BonsplitConfiguration.Appearance(usesSharedBackdrop: true)
 

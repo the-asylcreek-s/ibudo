@@ -100,7 +100,7 @@ public struct DefaultEmptyPaneView: View {
         VStack(spacing: 16) {
             Image(systemName: "doc.text")
                 .font(.system(size: 48))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(TabBarColors.inactiveText(for: appearance).opacity(0.6))
 
             Text("No Open Tabs")
                 .font(
@@ -108,7 +108,7 @@ public struct DefaultEmptyPaneView: View {
                         ? appearance.tabFont(size: 13, weight: .semibold)
                         : .headline
                 )
-                .foregroundStyle(.secondary)
+                .foregroundStyle(TabBarColors.inactiveText(for: appearance))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
