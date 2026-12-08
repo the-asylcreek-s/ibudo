@@ -1,10 +1,10 @@
 import AppKit
 
 /// Theme text colour for AppKit controls that cache the colour they were given.
-enum ThemeTextRole {
+public enum ThemeTextRole {
   case primary, secondary, tertiary, error
 
-  @MainActor var nsColor: NSColor {
+  @MainActor public var nsColor: NSColor {
     switch self {
     case .primary: NSColor(IbudoTheme.primaryText)
     case .secondary: NSColor(IbudoTheme.secondaryText)
@@ -14,10 +14,10 @@ enum ThemeTextRole {
   }
 }
 
-final class ThemeTextField: NSTextField, ThemeRefreshing {
-  var role: ThemeTextRole = .primary { didSet { refreshTheme() } }
+public final class ThemeTextField: NSTextField, ThemeRefreshing {
+  public var role: ThemeTextRole = .primary { didSet { refreshTheme() } }
 
-  func refreshTheme() { textColor = role.nsColor }
+  public func refreshTheme() { textColor = role.nsColor }
 }
 
 /// A button with no role keeps the system tint.
