@@ -14,7 +14,7 @@ public struct SessionCommandReply: Sendable {
 public final class ServerSessionCommands: Sendable {
   static let idPrefix = "c-"
   private static let method = "session.command"
-  private static let protocolVersion = 1
+  private static let protocolVersion = ServerProtocol.envelopeVersion
   /// Time left for a reconnect and a resend after the reply wait.
   private static let reconnectGrace: Duration = .seconds(5)
   private static let attachmentPoll: Duration = .milliseconds(25)

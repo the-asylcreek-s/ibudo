@@ -63,11 +63,19 @@ fi
 
 IDENTITY="${EXPANDED_CODE_SIGN_IDENTITY:--}"
 [[ -n "$IDENTITY" ]] || IDENTITY=-
-ICON="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/AppIcon.icns"
+APP_RESOURCES="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
+ICON="$APP_RESOURCES/AppIcon.icns"
+# A server installed outside the app reads these from its own bundle. The app's resources
+# phase has already copied them.
+RESOURCE_FOLDERS=(remote-helpers shell-integration tool-integrations)
+RESOURCE_PATHS=("${RESOURCE_FOLDERS[@]/#/$APP_RESOURCES/}")
+# Read by the signed server to decide whether its owner must run with the hardened runtime.
+HARDENED=false
+[[ "${ENABLE_HARDENED_RUNTIME:-}" != YES ]] || HARDENED=true
 # Recopying replaces the file a running server was launched from, so that server then reads
 # as outdated and must be restarted. Keep the helper while nothing it is made from changed.
 STAMP="$TARGET_TEMP_DIR/embedded-terminal-server.stamp"
-INPUTS="$IDENTITY $PRODUCT_BUNDLE_IDENTIFIER $NAME $(find -L "$SOURCE/IbudoTerminalServer.app/Contents/MacOS" "$SOURCE/IbudoTerminalServer.app/Contents/Info.plist" "$SOURCE/IbudoTerminalServer.app/Contents/Resources/host-tool-helper" "$SOURCE/vt/lib" "$ICON" "$0" -type f -print0 | sort -z | xargs -0 shasum | shasum)"
+INPUTS="$IDENTITY $PRODUCT_BUNDLE_IDENTIFIER $NAME $HARDENED $(find -L "$SOURCE/IbudoTerminalServer.app/Contents/MacOS" "$SOURCE/IbudoTerminalServer.app/Contents/Info.plist" "$SOURCE/IbudoTerminalServer.app/Contents/Resources/host-tool-helper" "$SOURCE/vt/lib" "$ICON" "${RESOURCE_PATHS[@]}" "$0" -type f -print0 | sort -z | xargs -0 shasum | shasum)"
 if [[ -f "$STAMP" && "$(cat "$STAMP")" == "$INPUTS" ]] && /usr/bin/codesign --verify --strict "$SERVER" 2>/dev/null; then
   exit 0
 fi
@@ -78,7 +86,9 @@ cp "$SOURCE/IbudoTerminalServer.app/Contents/MacOS/$SERVER_BINARY" "$SERVER/Cont
 cp "$SOURCE/IbudoTerminalServer.app/Contents/Info.plist" "$SERVER/Contents/Info.plist"
 cp -L "$SOURCE/vt/lib/"*.dylib "$SERVER/Contents/Frameworks/"
 cp "$ICON" "$SOURCE/IbudoTerminalServer.app/Contents/Resources/host-tool-helper" "$SERVER/Contents/Resources/"
+cp -R "${RESOURCE_PATHS[@]}" "$SERVER/Contents/Resources/"
 PLIST="$SERVER/Contents/Info.plist"
+/usr/bin/plutil -replace IbudoOwnerRequiresHardenedRuntime -bool "$HARDENED" "$PLIST"
 /usr/bin/plutil -replace CFBundleIdentifier -string "$PRODUCT_BUNDLE_IDENTIFIER.terminal-server" "$PLIST"
 /usr/bin/plutil -replace CFBundleExecutable -string "$NAME" "$PLIST"
 /usr/bin/plutil -replace CFBundleName -string "$NAME" "$PLIST"

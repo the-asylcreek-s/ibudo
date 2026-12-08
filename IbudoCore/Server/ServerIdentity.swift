@@ -57,6 +57,23 @@ public struct ServerHandshake: Sendable {
   }
 }
 
+/// The wire versions this build speaks. Terminal versions are an inclusive range; the service
+/// envelope version must match exactly.
+public enum ServerProtocol {
+  public static let minimumTerminalVersion = 3
+  public static let terminalVersion = 3
+  public static let envelopeVersion = 1
+  public static let terminalRange = minimumTerminalVersion...terminalVersion
+
+  /// A peer that sends no minimum (or 0, as the Go server does) speaks only its current version.
+  /// A malformed range is nil.
+  public static func peerTerminalRange(minimum: Int?, current: Int) -> ClosedRange<Int>? {
+    let low = minimum.flatMap { $0 == 0 ? nil : $0 } ?? current
+    guard low >= 1, low <= current else { return nil }
+    return low...current
+  }
+}
+
 public enum ServerWireVersionMismatch: String, Equatable, Sendable {
   case viewerLower = "viewer_version_lower"
   case remoteLower = "remote_version_lower"
@@ -64,6 +81,17 @@ public enum ServerWireVersionMismatch: String, Equatable, Sendable {
   public init?(viewer: Int, remote: Int) {
     guard viewer != remote else { return nil }
     self = viewer < remote ? .viewerLower : .remoteLower
+  }
+
+  /// Nil when the ranges overlap; otherwise names the side whose highest version is too low.
+  public init?(viewer: ClosedRange<Int>, remote: ClosedRange<Int>) {
+    if viewer.upperBound < remote.lowerBound {
+      self = .viewerLower
+    } else if remote.upperBound < viewer.lowerBound {
+      self = .remoteLower
+    } else {
+      return nil
+    }
   }
 }
 
