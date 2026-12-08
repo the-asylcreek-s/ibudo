@@ -128,6 +128,21 @@ final class GitSidebarDiffStateTests: XCTestCase {
     XCTAssertTrue(state.expanded.isEmpty)
   }
 
+  func testPresentationChangeRestoresStoredExpansionWithinChangedPaths() async {
+    let state = GitSidebarDiffState()
+    let rows = [GitChangedFile(path: "a"), GitChangedFile(path: "b")]
+    await state.reload(context: context(rows), provider: .unavailable)
+    await state.reload(context: context(rows, root: "/other"), provider: .unavailable)
+    XCTAssertTrue(state.expanded.isEmpty)
+    await state.reload(context: context(rows), provider: .unavailable, restoredExpansion: ["a", "gone"])
+    XCTAssertEqual(state.expanded, ["a"])
+
+    let many = (1...35).map { GitChangedFile(path: "file-\($0)") } + [GitChangedFile(path: "sel")]
+    await state.reload(context: context(many, root: "/many"), provider: .unavailable,
+      selectedPath: "sel", restoredExpansion: ["file-1"])
+    XCTAssertEqual(state.expanded, ["sel"])
+  }
+
   func testLateResultCannotReplaceReopenedFile() async {
     let state = GitSidebarDiffState()
     let started = expectation(description: "both requests started")
