@@ -3,6 +3,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"os"
@@ -33,8 +34,10 @@ func testGitHubAcceptancePause(t *testing.T, release bool) {
 		"IBUDO_DEBUG_PAUSE_AFTER_GITHUB_CLOSE="+blocker,
 		"IBUDO_FIXTURE_ACCEPTED_CLOSE="+marker,
 		"FIXTURE_ROOT="+f.root, "FIXTURE_SHA="+f.oid,
-		"FIXTURE_STATE="+f.state, "FIXTURE_BIN="+f.binaryDir,
+		"FIXTURE_STATE="+f.state, "FIXTURE_BIN="+f.binaryDir, "FIXTURE_GIT="+f.gitPath,
 	)
+	var childOutput bytes.Buffer
+	child.Stdout, child.Stderr = &childOutput, &childOutput
 	if err := child.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +54,10 @@ func testGitHubAcceptancePause(t *testing.T, release bool) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("fixture GitHub did not accept the close")
+			_ = child.Process.Kill()
+			_ = child.Wait()
+			waited = true
+			t.Fatalf("fixture GitHub did not accept the close; child output:\n%s", childOutput.String())
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -106,7 +112,7 @@ func TestGitHubDebugCloseProcess(t *testing.T) {
 		return
 	}
 	f := &githubWorkflowFixture{t: t, root: os.Getenv("FIXTURE_ROOT"), oid: os.Getenv("FIXTURE_SHA"),
-		state: os.Getenv("FIXTURE_STATE"), binaryDir: os.Getenv("FIXTURE_BIN")}
+		state: os.Getenv("FIXTURE_STATE"), binaryDir: os.Getenv("FIXTURE_BIN"), gitPath: os.Getenv("FIXTURE_GIT")}
 	f.transport = func(r *http.Request) (*http.Response, error) {
 		if r.Method == "PATCH" && r.URL.Path == "/repos/fixture/project/pulls/7" {
 			if err := os.WriteFile(marker, nil, 0600); err != nil {

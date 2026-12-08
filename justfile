@@ -37,6 +37,7 @@ terminal-server-lint: terminal-server-build
 
 terminal-server-test: terminal-server-build
     ./scripts/build-terminal-server.sh go test -race -count=1 -p 4 -parallel 8 ./internal/server ./...
+    ./scripts/build-terminal-server.sh go test -race -count=1 -tags ibudo_debug -run 'Pause' ./internal/server ./internal/github
 
 # Swift exports the native fixtures; the Go server must read them identically.
 terminal-server-interop-test: terminal-server-build
