@@ -287,6 +287,38 @@ final class GitSidebarDiffStateTests: XCTestCase {
     XCTAssertEqual(state.files["same"]?.map(\.lane), [.staged])
   }
 
+  func testExpandedFileKeepsItsPreviewWhileStagingChangesLanes() async {
+    let state = GitSidebarDiffState()
+    func laneFile(_ lane: DiffLaneIdentity) -> DiffFile {
+      DiffFile(fileID: lane.rawValue, displayPath: "same", oldDisplayPath: nil, status: .modified,
+        stats: DiffStats(additions: 1, deletions: 0), language: nil, isBinary: false, isGenerated: false,
+        sizeClass: .renderable, sizeReasons: [], hunks: [], fallback: nil, lane: lane)
+    }
+    let immediate = GitSidebarDiffProvider(statistics: { _ in [:] }, file: { _, _, lane in laneFile(lane) })
+    await state.reload(context: context([GitChangedFile(path: "same")]), provider: immediate)
+    state.select("same", provider: immediate)
+    for _ in 0..<100 where state.files["same"] == nil { await Task.yield() }
+    XCTAssertEqual(state.files["same"]?.map(\.lane), [.unstaged])
+    XCTAssertTrue(state.expanded.contains("same"))
+
+    let started = expectation(description: "staged read requested")
+    var pending: CheckedContinuation<DiffFile, Never>?
+    let deferred = GitSidebarDiffProvider(statistics: { _ in [:] }, file: { _, _, lane in
+      await withCheckedContinuation { continuation in
+        pending = continuation
+        started.fulfill()
+      }
+    })
+    let staged = context([GitChangedFile(path: "same", stagedState: .modified, unstagedState: .none)], generation: 2)
+    await state.reload(context: staged, provider: deferred)
+    await fulfillment(of: [started], timeout: 2)
+    XCTAssertEqual(state.files["same"]?.map(\.lane), [.unstaged],
+      "An expanded diff must stay on screen while the staged read is pending")
+    pending?.resume(returning: laneFile(.staged))
+    for _ in 0..<100 where state.files["same"]?.map(\.lane) != [.staged] { await Task.yield() }
+    XCTAssertEqual(state.files["same"]?.map(\.lane), [.staged])
+  }
+
   func testCancelledStatisticsDoNotReportFailure() async {
     let state = GitSidebarDiffState()
     var diagnostics: [GitSidebarDiagnostic] = []
