@@ -130,7 +130,12 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource,
   }
 }
 
-/// Cells bake the accent into their icons, so a theme change rebuilds them.
+/// Cells bake the accent into their icons, so a theme change rebuilds them. `reloadData()` would
+/// reset the selection to the first row and navigate away from the open category.
 final class SettingsSidebarTableView: NSTableView, ThemeRefreshing {
-  func refreshTheme() { reloadData() }
+  func refreshTheme() {
+    reloadData(
+      forRowIndexes: IndexSet(integersIn: 0..<numberOfRows),
+      columnIndexes: IndexSet(integersIn: 0..<numberOfColumns))
+  }
 }

@@ -309,6 +309,24 @@ final class SettingsConfigurationTests: XCTestCase {
     controller.close()
   }
 
+  func testThemeRefreshKeepsSelectedCategory() throws {
+    let controller = SettingsWindowController(configuration: owner)
+    defer { controller.close() }
+    let window = try XCTUnwrap(controller.window)
+    let split = try XCTUnwrap(window.contentViewController as? NSSplitViewController)
+    let sidebar = try XCTUnwrap(
+      split.splitViewItems[0].viewController as? SettingsSidebarController)
+    let servers = try XCTUnwrap(
+      SettingsNavigationModel.categories.firstIndex(of: SettingsNavigationModel.serversCategory))
+    sidebar.tableView.selectRowIndexes(IndexSet(integer: servers), byExtendingSelection: false)
+    XCTAssertEqual(window.title, "Servers")
+
+    sidebar.tableView.refreshTheme()
+
+    XCTAssertEqual(window.title, "Servers")
+    XCTAssertEqual(sidebar.tableView.selectedRow, servers)
+  }
+
   func testSettingsWindowOwnershipIsIndependentOfFirstResponder() {
     let controller = SettingsWindowController(configuration: owner)
     XCTAssertTrue(SettingsWindowController.owns(controller.window))
