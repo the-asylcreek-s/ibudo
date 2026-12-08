@@ -11,7 +11,7 @@ just native-syntax-build
 
 Commit the lockfile and generated `IbudoWebAssets/NativeSyntax` resources. App builds consume those resources without running a JavaScript package manager. SwiftPM copies the same directory into its resource bundle; Xcode copies it into the app.
 
-The build includes Shiki core, Gruvbox Dark Hard, and all 235 language registrations. Canonical names, aliases, and grammar file extensions resolve through `languages.json`; each entry lists its transitive grammar dependencies. Registrations are deduplicated on disk and loaded on demand. Grammar definitions are shipped as data, not evaluated as JavaScript.
+The build includes Shiki core and all 235 language registrations. The theme is supplied at runtime. Canonical names, aliases, and grammar file extensions resolve through `languages.json`; each entry lists its transitive grammar dependencies. Registrations are deduplicated on disk and loaded on demand. Grammar definitions are shipped as data, not evaluated as JavaScript.
 
 Shiki's regular expressions run on native Oniguruma 6.9.10 (`vendor/oniguruma`), which the Swift runtime installs into the JavaScriptCore context before loading `engine.js`; `native-engine.mjs` adapts it to Shiki's engine interface. JavaScriptCore ran the equivalent `onig.wasm` about 11× slower warm and 15–30× slower on a cold grammar, with identical tokens.
 

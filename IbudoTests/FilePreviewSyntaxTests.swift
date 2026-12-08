@@ -128,6 +128,29 @@ final class FilePreviewSyntaxTests: XCTestCase {
     XCTAssertEqual(color(in: textView, at: 0), NSColor(hex: "#fb4934"))
   }
 
+  func testSyntaxThemeChangeRehighlightsOnRefresh() async throws {
+    let gate = TokenGate()
+    await gate.resolve([NativeSyntaxToken(offset: 0, length: 3, color: "#fb4934")])
+    let container = FilePreviewTextHost.makeContainer(
+      content: FilePreviewTextContent(text: "let value = 1"), filePath: "/workspace/file.swift",
+      syntaxHighlight: { _, _ in await gate.wait() })
+    await container.syntax.task?.value
+    container.refreshTheme()
+    await container.syntax.task?.value
+    var calls = await gate.calls
+    XCTAssertEqual(calls, 1, "Refreshing without a syntax change keeps the colours")
+
+    var themed = ThemeDefinition.gruvboxDark
+    themed.id = "syntax-revision-test"
+    themed.syntax = [.init(scopes: ["comment"], foreground: ThemeColor(hex: "#112233"))]
+    ThemeState.shared.apply(themed)
+    defer { ThemeState.shared.apply(.gruvboxDark) }
+    container.refreshTheme()
+    await container.syntax.task?.value
+    calls = await gate.calls
+    XCTAssertEqual(calls, 2)
+  }
+
   private func color(in textView: NSTextView, at index: Int) -> NSColor? {
     guard let layout = textView.layoutManager, let drawing = layout.delegate as? NativeSyntaxDrawing
     else {

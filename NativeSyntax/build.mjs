@@ -1,6 +1,5 @@
 import { rolldown } from 'rolldown';
 import { bundledLanguagesInfo } from 'shiki/langs';
-import theme from 'shiki/themes/gruvbox-dark-hard.mjs';
 import { mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
@@ -28,7 +27,6 @@ for (const info of bundledLanguagesInfo) {
 }
 for (const [name, content] of registrations) await writeFile(`${out}/languages/${name}.json`, content);
 await writeFile(`${out}/languages.json`, JSON.stringify(entries));
-await writeFile(`${out}/theme.json`, JSON.stringify(theme));
 const licenses = [];
 const pnpm = resolve(import.meta.dirname, 'node_modules/.pnpm');
 for (const entry of (await readdir(pnpm)).sort()) {

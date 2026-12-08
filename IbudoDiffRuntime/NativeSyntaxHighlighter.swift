@@ -11,6 +11,8 @@ public final class NativeSyntaxHighlighter: @unchecked Sendable {
 
   private let queue = DispatchQueue(label: "com.ibudo.native-syntax", qos: .utility)
   private var engine: Engine?
+  /// Shiki theme JSON for the next engine. `nil` means the bundled Gruvbox Dark Hard.
+  private var themeJSON: String?
   /// A refresh can cancel a request mid-tokenization; keeping finished results lets the retry reuse that work.
   private var recent = RecentResults(capacity: 4)
   private var idleRelease: DispatchWorkItem?
@@ -32,6 +34,16 @@ public final class NativeSyntaxHighlighter: @unchecked Sendable {
   }
 
   var isEngineLoaded: Bool { queue.sync { engine != nil } }
+
+  /// Switches the colours for later requests. Callers must discard results they requested earlier.
+  public func setTheme(_ theme: ThemeDefinition) {
+    guard let json = try? theme.textMateThemeJSON() else { return }
+    queue.async { [self] in
+      themeJSON = json
+      engine = nil
+      recent.removeAll()
+    }
+  }
 
   public func highlight(_ source: String, language: String) async throws -> [NativeSyntaxToken] {
     try Task.checkCancellation()
@@ -61,7 +73,7 @@ public final class NativeSyntaxHighlighter: @unchecked Sendable {
               "Tokenize", "language=\(language, privacy: .public) bytes=\(source.utf8.count)")
             var tokenCount = 0
             defer { signposter.endInterval("Tokenize", interval, "tokens=\(tokenCount)") }
-            if engine == nil { engine = try Engine() }
+            if engine == nil { engine = try Engine(themeJSON: themeJSON ?? Self.defaultThemeJSON()) }
             guard !cancelled.value else { throw CancellationError() }
             coldLanguage = engine!.isCold(language)
             let tokens = try engine!.highlight(source, language: language)
@@ -85,6 +97,14 @@ public final class NativeSyntaxHighlighter: @unchecked Sendable {
 }
 
 private extension NativeSyntaxHighlighter {
+  /// The bundled VS Code Gruvbox Dark Hard, which the highlighter used before themes were switchable.
+  static func defaultThemeJSON() throws -> String {
+    guard let directory = IbudoWebAssets.bundledThemesDirectory else { throw Failure.missingResources }
+    let file = directory.appendingPathComponent("gruvbox-dark-hard.json")
+    return try VSCodeThemeMapper.definition(id: "bundled:gruvbox-dark-hard", fileURL: file)
+      .textMateThemeJSON()
+  }
+
   static func milliseconds(_ start: ContinuousClock.Instant, _ end: ContinuousClock.Instant) -> Double {
     let duration = start.duration(to: end).components
     return Double(duration.seconds) * 1_000 + Double(duration.attoseconds) / 1e15
@@ -145,7 +165,7 @@ private extension NativeSyntaxHighlighter {
     let languages: [String: Language]
     var loaded = Set<String>()
 
-    init() throws {
+    init(themeJSON: String) throws {
       guard let root = IbudoWebAssets.bundle.url(forResource: "NativeSyntax", withExtension: nil),
         let context = JSContext()
       else { throw Failure.missingResources }
@@ -155,8 +175,7 @@ private extension NativeSyntaxHighlighter {
         [String: Language].self, from: Data(contentsOf: root.appendingPathComponent("languages.json")))
       ibudo_oniguruma_install(context.jsGlobalContextRef)
       context.evaluateScript(try String(contentsOf: root.appendingPathComponent("engine.js"), encoding: .utf8))
-      let theme = try String(contentsOf: root.appendingPathComponent("theme.json"), encoding: .utf8)
-      context.evaluateScript("IbudoSyntax.initialize(\(theme))")
+      context.evaluateScript("IbudoSyntax.initialize(\(themeJSON))")
       guard context.exception == nil else { throw Failure.engineInitialization }
     }
 

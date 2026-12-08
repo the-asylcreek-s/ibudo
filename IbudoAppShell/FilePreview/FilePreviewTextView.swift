@@ -630,7 +630,7 @@ private final class FilePreviewTextContentView: NSTextView, PaneOwnedTextInputRe
   }
 }
 
-public final class FilePreviewTextContainerView: NSView {
+public final class FilePreviewTextContainerView: NSView, ThemeRefreshing {
   public let gutterView: FilePreviewLineNumberGutterView
   public let scrollView: FilePreviewTextScrollView
   let syntax = FilePreviewSyntaxController()
@@ -658,6 +658,10 @@ public final class FilePreviewTextContainerView: NSView {
 
   public override var isFlipped: Bool {
     true
+  }
+
+  public func refreshTheme() {
+    syntax.refresh()
   }
 
   public override func layout() {
