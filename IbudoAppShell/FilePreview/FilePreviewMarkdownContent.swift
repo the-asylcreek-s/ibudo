@@ -220,6 +220,8 @@ final class FilePreviewRenderedMarkdownContentCache: ObservableObject {
   private struct Key: Hashable {
     let markdown: String
     let source: FilePreviewMarkdownSource?
+    // Parsing bakes token colours into the attributed runs.
+    let theme: ThemeDefinition
   }
 
   private struct Entry {
@@ -246,7 +248,7 @@ final class FilePreviewRenderedMarkdownContentCache: ObservableObject {
     for markdown: String,
     source: FilePreviewMarkdownSource? = nil
   ) -> FilePreviewRenderedMarkdownContent? {
-    let key = Key(markdown: markdown, source: source)
+    let key = Key(markdown: markdown, source: source, theme: ThemeState.shared.theme)
     if let entry = entries[key] {
       markRecent(key)
       return entry.content

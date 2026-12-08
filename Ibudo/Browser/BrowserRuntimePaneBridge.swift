@@ -338,7 +338,7 @@ struct BrowserAddressField: NSViewRepresentable {
     }
 
     func configure(_ textField: BrowserAddressTextField) {
-  textField.setPlaceholder(placeholder)
+      textField.setPlaceholder(placeholder)
     }
 
     func applyFocusRequest(_ request: Int, to textField: BrowserAddressTextField) {

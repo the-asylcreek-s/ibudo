@@ -115,11 +115,11 @@ final class FileTreePanelNSTextField: NSTextField, ThemeRefreshing {
   func applyThemeStyling() {
     font = IbudoTheme.uiFont(size: 11, weight: .regular)
     textColor = IbudoTheme.nsForeground.withAlphaComponent(0.90)
-    guard let placeholderString, let font else {
+    guard let placeholder = placeholderString ?? placeholderAttributedString?.string, let font else {
       return
     }
     placeholderAttributedString = NSAttributedString(
-      string: placeholderString,
+      string: placeholder,
       attributes: [
         .font: font,
         .foregroundColor: IbudoTheme.nsForeground.withAlphaComponent(

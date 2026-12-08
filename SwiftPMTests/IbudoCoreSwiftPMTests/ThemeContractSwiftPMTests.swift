@@ -73,12 +73,13 @@ struct ThemeContractSwiftPMTests {
     }
   }
 
-  @Test
-  func paletteIndexOutsideAnsiRangeThrows() throws {
+  /// `"01"` would otherwise collide with `"1"` and trap in `Dictionary(uniqueKeysWithValues:)`.
+  @Test(arguments: [["16": "#000000"], ["1": "#ffffff", "01": "#000000"]])
+  func invalidPaletteIndexThrows(palette: [String: String]) throws {
     let data = try JSONEncoder().encode(ThemeDefinition.gruvboxDark)
     var json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
     var terminal = try #require(json["terminal"] as? [String: Any])
-    terminal["palette"] = ["16": "#000000"]
+    terminal["palette"] = palette
     json["terminal"] = terminal
     let bad = try JSONSerialization.data(withJSONObject: json)
     #expect(throws: DecodingError.self) { try JSONDecoder().decode(ThemeDefinition.self, from: bad) }

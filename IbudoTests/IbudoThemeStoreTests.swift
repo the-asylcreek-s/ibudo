@@ -54,6 +54,20 @@ final class IbudoThemeStoreTests: XCTestCase {
       accuracy: 0.001)
   }
 
+  func testRenderedMarkdownCacheReparsesAfterThemeChange() {
+    var parseCount = 0
+    let cache = FilePreviewRenderedMarkdownContentCache { markdown, _ in
+      parseCount += 1
+      return FilePreviewRenderedMarkdownContent(markdown: markdown)
+    }
+
+    _ = cache.content(for: "# Title")
+    ThemeState.shared.apply(Self.loud)
+    _ = cache.content(for: "# Title")
+
+    XCTAssertEqual(parseCount, 2)
+  }
+
   func testApplicationAppearanceFollowsTheme() {
     ThemeState.shared.apply(Self.light)
     XCTAssertEqual(NSApp.appearance?.name, .aqua)

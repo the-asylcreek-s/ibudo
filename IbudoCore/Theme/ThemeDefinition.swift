@@ -75,7 +75,7 @@ public struct ThemeDefinition: Codable, Hashable, Sendable, Identifiable {
         try container.decodeIfPresent([String: ThemeColor].self, forKey: .palette) ?? [:]
       palette = try Dictionary(
         uniqueKeysWithValues: raw.map { key, color in
-          guard let index = Int(key), (0...15).contains(index) else {
+          guard let index = Int(key), String(index) == key, (0...15).contains(index) else {
             throw DecodingError.dataCorruptedError(
               forKey: .palette, in: container,
               debugDescription: "Palette index must be 0...15, got \(key)")

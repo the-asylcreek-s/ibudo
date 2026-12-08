@@ -564,9 +564,9 @@ final class CommandPaletteActionListNSTextField: CommandPaletteFocusableNSTextFi
       weight: .regular
     )
     textColor = IbudoTheme.nsForeground
-    if let placeholderString, let font {
+    if let placeholder = placeholderString ?? placeholderAttributedString?.string, let font {
       placeholderAttributedString = NSAttributedString(
-        string: placeholderString,
+        string: placeholder,
         attributes: [
           .font: font,
           .foregroundColor: IbudoTheme.nsForeground.withAlphaComponent(0.50),

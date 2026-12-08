@@ -347,6 +347,8 @@ public struct FilePreviewTextHost: NSViewRepresentable {
     if let reuse, let container = reuse.cache.detachedContainer(for: reuse.paneID) {
       container.isMounted = true
       container.resetSourceFocusRequests(to: sourceFocusRequestNonce)
+      // Detached views miss the window walk in refreshNativeAppearance.
+      (container.scrollView.documentView as? FilePreviewTextContentView)?.refreshTheme()
       updateNSView(container, context: context)
       return container
     }
