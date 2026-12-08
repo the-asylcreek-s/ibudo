@@ -25,6 +25,10 @@ public struct TerminalResolvedHostConfiguration: Codable, Sendable {
     public var scrollbackLimit: UInt
     /// Ghostty's `scrollback-limit-lines`; nil when unlimited.
     public var scrollbackLimitLines: UInt?
+    /// Ghostty's `font-family` list; empty means unset. Nil when the framework predates the field.
+    public var fontFamily: [String]?
+    /// Ghostty's `font-size`. Nil when the framework predates the field.
+    public var fontSize: Double?
 }
 
 extension TerminalController {

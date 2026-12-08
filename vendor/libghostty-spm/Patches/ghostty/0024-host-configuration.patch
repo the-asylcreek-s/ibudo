@@ -34,7 +34,7 @@ new file mode 100644
 index 0000000..f3a7c67
 --- /dev/null
 +++ b/src/config/HostConfiguration.zig
-@@ -0,0 +1,53 @@
+@@ -0,0 +1,57 @@
 +const std = @import("std");
 +const Config = @import("Config.zig");
 +
@@ -75,6 +75,10 @@ index 0000000..f3a7c67
 +    try stream.write(self.config.@"scrollback-limit-bytes".value);
 +    try stream.objectField("scrollbackLimitLines");
 +    try stream.write(self.config.@"scrollback-limit-lines".optional());
++    try stream.objectField("fontFamily");
++    try stream.write(self.config.@"font-family".list.items);
++    try stream.objectField("fontSize");
++    try stream.write(self.config.@"font-size");
 +    try stream.endObject();
 +}
 +
