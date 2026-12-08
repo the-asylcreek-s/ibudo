@@ -164,4 +164,29 @@ final class AppThemeCoordinatorTests: XCTestCase {
     await waitUntil { owner.current.diagnostics.isEmpty }
     XCTAssertTrue(owner.current.diagnostics.isEmpty)
   }
+
+  /// The loader reports an invalid `theme` at the same location; resolving the kept theme must
+  /// not clear that error.
+  func testResolvedThemeKeepsTheLoadersInvalidThemeError() async throws {
+    let configuration = try configuration()
+    let owner = AppConfigurationOwner(configuration: configuration)
+    var resolved = false
+    owner.resolveTheme = { _ in
+      resolved = true
+      return nil
+    }
+    let file = configuration.paths.configURL
+    let text = try String(contentsOf: file, encoding: .utf8)
+    try text.replacingOccurrences(of: "[appearance]", with: "[appearance]\ntheme = \"\"")
+      .write(to: file, atomically: true, encoding: .utf8)
+
+    owner.reloadFiles()
+    await waitUntil { resolved }
+    await Task.yield()
+
+    XCTAssertTrue(
+      owner.current.diagnostics.contains {
+        $0.location == "appearance.theme" && $0.severity == .error
+      }, "\(owner.current.diagnostics)")
+  }
 }

@@ -276,7 +276,10 @@ final class AppConfigurationOwner {
   /// Shows why the configured theme is not in use next to the other config diagnostics.
   func setThemeDiagnostic(_ summary: String?) {
     let location = "appearance.theme"
-    var diagnostics = current.diagnostics.filter { $0.location != location }
+    // The loader reports an invalid `theme` at the same location as an error; keep that one.
+    var diagnostics = current.diagnostics.filter {
+      !($0.location == location && $0.severity == .warning)
+    }
     if let summary {
       diagnostics.append(
         ConfigurationDiagnostic(
