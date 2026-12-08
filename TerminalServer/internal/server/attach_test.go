@@ -12,6 +12,7 @@ import (
 )
 
 func TestAttachReplaysLastReportedWorkingDirectory(t *testing.T) {
+	t.Parallel()
 	s := testServer(t)
 	attach := request{
 		Op: "attach", Backend: "ghostty", TerminalID: "reporting", Cols: 80, Rows: 24,
@@ -75,6 +76,7 @@ read stop
 }
 
 func TestFailedAttachLeavesConnectionUnattached(t *testing.T) {
+	t.Parallel()
 	s := testServer(t)
 	first, retry := connectTest(t, s), connectTest(t, s)
 	attach := request{Op: "attach", Backend: "ghostty", TerminalID: "retry", Cols: 80, Rows: 24}
@@ -115,6 +117,7 @@ func TestFailedAttachLeavesConnectionUnattached(t *testing.T) {
 }
 
 func TestSharedTerminalBroadcastsGridChanges(t *testing.T) {
+	t.Parallel()
 	s := testServer(t)
 	first, second := connectTest(t, s), connectTest(t, s)
 	attach := request{Op: "attach", Backend: "ghostty", TerminalID: "shared-grid", Cols: 80, Rows: 24}
@@ -222,6 +225,7 @@ func TestOversizedSnapshotsKeepServerUsable(t *testing.T) {
 }
 
 func TestConcurrentLostShellRecoveryAttachesBothViewersToOnePTY(t *testing.T) {
+	t.Parallel()
 	s := testServer(t)
 	policyPath := filepath.Join(s.dir, "terminal-policy.json")
 	if err := saveTerminalPolicy(policyPath, []byte(`{"version":1,"command":{"kind":"direct","arguments":["/bin/sleep","60"]}}`)); err != nil {
@@ -259,6 +263,7 @@ func TestConcurrentLostShellRecoveryAttachesBothViewersToOnePTY(t *testing.T) {
 }
 
 func TestFailedRecreatePreservesLostTerminalAndSavedDirectory(t *testing.T) {
+	t.Parallel()
 	s := testServer(t)
 	policyPath := filepath.Join(s.dir, "terminal-policy.json")
 	if err := saveTerminalPolicy(policyPath, []byte(`{"version":1,"command":{"kind":"direct","arguments":["/bin/sleep","60"]}}`)); err != nil {

@@ -119,6 +119,8 @@ final class GitHubModalCoordinator: NSObject {
   private var confirmationRequest: GitHubConfirmationModalRequest?
 
   var windowForTesting: NSPanel?
+  static var beginSheetForTesting: (@MainActor (NSWindow, NSPanel) -> Void)?
+  static var endSheetForTesting: (@MainActor (NSWindow, NSPanel) -> Void)?
   var createStateForTesting: GitHubCreatePullRequestFormState?
   var mergeStateForTesting: GitHubMergePullRequestFormState?
   var confirmationStateForTesting: GitHubPullRequestConfirmationFormState?
@@ -315,7 +317,11 @@ final class GitHubModalCoordinator: NSObject {
     }
     return await withCheckedContinuation { continuation in
       self.continuation = continuation
-      parentWindow.beginSheet(panel)
+      if let beginSheet = Self.beginSheetForTesting {
+        beginSheet(parentWindow, panel)
+      } else {
+        parentWindow.beginSheet(panel)
+      }
       if let didPresent {
         Task { @MainActor in didPresent() }
       }
@@ -444,7 +450,11 @@ final class GitHubModalCoordinator: NSObject {
     }
     if let sheetParentWindow, let windowForTesting {
       lifecycleEventsForTesting.append("end")
-      sheetParentWindow.endSheet(windowForTesting)
+      if let endSheet = Self.endSheetForTesting {
+        endSheet(sheetParentWindow, windowForTesting)
+      } else {
+        sheetParentWindow.endSheet(windowForTesting)
+      }
       self.sheetParentWindow = nil
     }
     if let windowForTesting {

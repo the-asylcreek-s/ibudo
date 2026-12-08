@@ -146,10 +146,30 @@ func makeGitRepository() throws -> URL {
   return directory
 }
 
+private let resolvedTestGitURL: URL = {
+  let process = Process()
+  let pipe = Pipe()
+  process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+  process.arguments = ["--find", "git"]
+  process.standardOutput = pipe
+  process.standardError = FileHandle.nullDevice
+  if (try? process.run()) != nil {
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    if process.terminationStatus == 0,
+      let path = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !path.isEmpty, FileManager.default.isExecutableFile(atPath: path)
+    {
+      return URL(fileURLWithPath: path)
+    }
+  }
+  return URL(fileURLWithPath: "/usr/bin/git")
+}()
+
 func runGit(_ arguments: [String], in directory: URL) throws {
   let process = Process()
-  process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-  process.arguments = ["git"] + arguments
+  process.executableURL = resolvedTestGitURL
+  process.arguments = arguments
   process.currentDirectoryURL = directory
   let pipe = Pipe()
   process.standardOutput = pipe
@@ -199,7 +219,7 @@ func waitUntilGitContext(
     if condition() {
       return true
     }
-    try? await Task.sleep(nanoseconds: 10_000_000)
+    try? await Task.sleep(nanoseconds: 2_000_000)
   }
   return condition()
 }
@@ -224,7 +244,7 @@ func waitForGitTest(
       XCTFail("Timed out waiting for \(what)", file: file, line: line)
       throw GitTestWaitTimeout(description: "Timed out waiting for \(what)")
     }
-    try await Task.sleep(for: .milliseconds(10))
+    try await Task.sleep(for: .milliseconds(2))
   }
 }
 
@@ -357,7 +377,7 @@ actor RecordingGitMutationService {
       if stages.count >= count {
         return true
       }
-      try? await Task.sleep(nanoseconds: 10_000_000)
+      try? await Task.sleep(nanoseconds: 2_000_000)
     }
     return stages.count >= count
   }
@@ -376,7 +396,7 @@ actor RecordingGitMutationService {
       if stagedFileBatches.count >= count {
         return true
       }
-      try? await Task.sleep(nanoseconds: 10_000_000)
+      try? await Task.sleep(nanoseconds: 2_000_000)
     }
     return stagedFileBatches.count >= count
   }
@@ -496,7 +516,91 @@ actor DeferredGitMutationService {
 }
 
 @MainActor
-extension RuntimeLaunchBootstrapGitContextTests {
+class RuntimeLaunchBootstrapGitContextTestCase: XCTestCase {
+  private static var pendingBranchSheetEnd: (@MainActor () -> Void)?
+
+  override func setUp() {
+    super.setUp()
+    FileWatchRefreshCoordinator.defaultThrottleForTesting = .milliseconds(15)
+    GitRefreshCoalescer.defaultWatcherDelayForTesting = .milliseconds(10)
+    GitBranchInputModalCoordinator.beginSheetForTesting = { _, panel, completion in
+      Self.pendingBranchSheetEnd = completion
+      panel.orderFront(nil)
+    }
+    GitBranchInputModalCoordinator.endSheetForTesting = { _, panel in
+      panel.orderOut(nil)
+      let completion = Self.pendingBranchSheetEnd
+      Self.pendingBranchSheetEnd = nil
+      completion?()
+    }
+  }
+
+  override func tearDown() {
+    GitBranchInputModalCoordinator.beginSheetForTesting = nil
+    GitBranchInputModalCoordinator.endSheetForTesting = nil
+    Self.pendingBranchSheetEnd = nil
+    GitRefreshCoalescer.defaultWatcherDelayForTesting = nil
+    FileWatchRefreshCoordinator.defaultThrottleForTesting = nil
+    super.tearDown()
+  }
+
+  final class InMemoryTraceLineSink: @unchecked Sendable {
+    private(set) var lines: [String] = []
+
+    func enqueue(_ line: String) {
+      lines.append(line)
+    }
+  }
+
+  func dispatch(
+    _ actionID: ActionID,
+    payload: [String: ActionPayload] = [:],
+    in runtime: IbudoRuntime
+  ) {
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: actionID, payload: payload),
+      context: runtime.currentActionContext()
+    )
+  }
+
+  func makeCoordinatedRuntime(
+    repositoryURL: URL,
+    harness: RuntimeGitRefreshHarness,
+    lineSink: @escaping @Sendable (String) -> Void = { _ in },
+    diffSessionFactory: (any DiffRendererRuntimeSessionCreating)? = nil,
+    resolver: GitFocusedRepoRuntimeResolver? = nil,
+    watchLayoutResolver:
+      (@Sendable (GitRepositoryID, GitRequestID) async throws -> GitRepositoryWatchLayout)? = nil,
+    stageFile: GitFocusedRepoRuntimeFileMutation? = nil,
+    unstageFile: GitFocusedRepoRuntimeFileMutation? = nil,
+    commit: GitFocusedRepoRuntimeCommitMutation? = nil
+  ) throws -> IbudoRuntime {
+    try makeRuntime(
+      defaultTerminalCWD: repositoryURL.path,
+      lineSink: lineSink,
+      // Mocked acquisitions must not compete with production discovery polling.
+      gitFocusedRepoResolver: resolver ?? { path, requestID in
+        await GitRepositoryResolver().resolve(path: path, requestID: requestID)
+      },
+      gitCoordinatedRepositoryRefresh: { request, store in
+        await harness.acquire(request, store: store)
+      },
+      gitWatchLayoutResolver: { repositoryID, requestID in
+        if let watchLayoutResolver {
+          return try await watchLayoutResolver(repositoryID, requestID)
+        }
+        return try RuntimeGitRefreshHarness.layout(repositoryID)
+      },
+      gitWatchStarter: { _ in
+        await harness.startWatching()
+      },
+      gitStageFile: stageFile,
+      gitUnstageFile: unstageFile,
+      gitCommit: commit,
+      diffSessionFactory: diffSessionFactory
+    )
+  }
+
   func realizeVisibleDiff(path: String, in runtime: IbudoRuntime) async throws {
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,

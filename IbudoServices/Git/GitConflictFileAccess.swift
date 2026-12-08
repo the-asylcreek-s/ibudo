@@ -62,11 +62,18 @@ struct GitLocalConflictFileAccess: GitConflictFileAccess {
 
   private func state(repositoryID: GitRepositoryID, path: String) async throws
     -> (index: Data, operation: Data, width: Int) {
-    let status = try await command(repositoryID, ["status", "--porcelain=v1", "-z", "--", ":(literal)" + path])
+    async let statusTask = command(repositoryID, ["status", "--porcelain=v1", "-z", "--", ":(literal)" + path])
+    async let indexTask = command(repositoryID, ["ls-files", "--stage", "-z", "--", ":(literal)" + path])
+    async let attributeTask = command(repositoryID, ["check-attr", "-z", "conflict-marker-size", "--", path])
+    async let absGitDirTask = command(repositoryID, ["rev-parse", "--absolute-git-dir"])
+    async let commonGitDirTask = command(repositoryID, ["rev-parse", "--git-common-dir"])
+    async let headTask = command(repositoryID, ["rev-parse", "--verify", "HEAD"])
+
+    let status = try await statusTask
     guard status.starts(with: Data("UU ".utf8)) || status.starts(with: Data("AA ".utf8)) else {
       throw GitConflictServiceError.unsupported("Only both-modified and both-added text conflicts are supported. Resolve this conflict with Git or an editor.")
     }
-    let index = try await command(repositoryID, ["ls-files", "--stage", "-z", "--", ":(literal)" + path])
+    let index = try await indexTask
     let entries = index.split(separator: 0)
     guard entries.count == 2 || entries.count == 3,
       entries.allSatisfy({ $0.starts(with: Data("100644 ".utf8)) || $0.starts(with: Data("100755 ".utf8)) }),
@@ -74,7 +81,7 @@ struct GitLocalConflictFileAccess: GitConflictFileAccess {
       entries.contains(where: { String(decoding: $0, as: UTF8.self).contains(" 3\t") }) else {
       throw GitConflictServiceError.unsupported("Symlink, submodule, rename, and delete conflicts must be resolved with Git or an editor.")
     }
-    let attribute = try await command(repositoryID, ["check-attr", "-z", "conflict-marker-size", "--", path])
+    let attribute = try await attributeTask
     let fields = attribute.split(separator: 0)
     guard fields.count == 3 else { throw GitConflictServiceError.unavailable("Cannot read the conflict marker size.") }
     let value = String(decoding: fields[2], as: UTF8.self)
@@ -82,9 +89,10 @@ struct GitLocalConflictFileAccess: GitConflictFileAccess {
     if ["unspecified", "unset", "set"].contains(value) { width = 7 }
     else if let parsed = Int(value), (1...1024).contains(parsed) { width = parsed }
     else { throw GitConflictServiceError.unsupported("This conflict marker size is unsupported. Use a size between 1 and 1024.") }
+    let absGitDir = try await absGitDirTask
+    let commonGitDir = try await commonGitDirTask
     var operation = Data()
-    for argument in ["--absolute-git-dir", "--git-common-dir"] {
-      let output = try await command(repositoryID, ["rev-parse", argument])
+    for output in [absGitDir, commonGitDir] {
       let raw = String(decoding: output, as: UTF8.self).trimmingCharacters(in: .newlines)
       let url = URL(fileURLWithPath: raw, relativeTo: URL(fileURLWithPath: repositoryID.root, isDirectory: true)).standardizedFileURL
       operation.append(Data(try GitConflictLocalFile.directoryIdentity(url.path).utf8))
@@ -106,7 +114,7 @@ struct GitLocalConflictFileAccess: GitConflictFileAccess {
         operation.append(0)
       }
     }
-    operation.append(try await command(repositoryID, ["rev-parse", "--verify", "HEAD"]))
+    operation.append(try await headTask)
     return (index, operation, width)
   }
 

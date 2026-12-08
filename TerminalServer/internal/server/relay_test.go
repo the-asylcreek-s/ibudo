@@ -58,6 +58,7 @@ func expectClosed(t *testing.T, c *wireClient) {
 }
 
 func TestRelayEcho(t *testing.T) {
+	t.Parallel()
 	port := echoBackend(t)
 	for _, host := range []string{"localhost", "127.0.0.1"} {
 		c := connectTest(t, testServer(t))
@@ -79,6 +80,7 @@ func TestRelayEcho(t *testing.T) {
 // A relay asked for while earlier replies are still being written starts with a
 // clean raw stream: the event writer is stopped first, mid-write or not.
 func TestRelayStartsCleanWithRepliesStillQueued(t *testing.T) {
+	t.Parallel()
 	port := echoBackend(t)
 	c := connectTest(t, testServer(t))
 	for range 3 {
@@ -98,6 +100,7 @@ func TestRelayStartsCleanWithRepliesStillQueued(t *testing.T) {
 
 // Many dev servers bind only ::1, which is why localhost falls back to it.
 func TestRelayLocalhostReachesIPv6OnlyBackend(t *testing.T) {
+	t.Parallel()
 	l, err := net.Listen("tcp", "[::1]:0")
 	if err != nil {
 		t.Skip("no IPv6 loopback:", err)
@@ -127,6 +130,7 @@ func TestRelayLocalhostReachesIPv6OnlyBackend(t *testing.T) {
 
 // A client that goes away ends the backend connection too.
 func TestRelayClientCloseReachesBackend(t *testing.T) {
+	t.Parallel()
 	l, port := loopbackListener(t)
 	ended := make(chan error, 1)
 	go func() {
@@ -150,6 +154,7 @@ func TestRelayClientCloseReachesBackend(t *testing.T) {
 }
 
 func TestRelayBackendCloseReachesClientAsEOF(t *testing.T) {
+	t.Parallel()
 	l, port := loopbackListener(t)
 	go func() {
 		if c, err := l.Accept(); err == nil {
@@ -163,6 +168,7 @@ func TestRelayBackendCloseReachesClientAsEOF(t *testing.T) {
 }
 
 func TestRelayRefusesWithoutDialling(t *testing.T) {
+	t.Parallel()
 	l, port := loopbackListener(t)
 	for _, tc := range []struct {
 		name string
@@ -201,6 +207,7 @@ func TestRelayRefusesWithoutDialling(t *testing.T) {
 }
 
 func TestRelayUnreachable(t *testing.T) {
+	t.Parallel()
 	l, port := loopbackListener(t)
 	l.Close()
 	c := connectTest(t, testServer(t))
@@ -217,6 +224,7 @@ func TestRelayUnreachable(t *testing.T) {
 }
 
 func TestRelayAdvertisedByOwner(t *testing.T) {
+	t.Parallel()
 	methods := func(owned bool) []string {
 		s := testServer(t)
 		var err error
@@ -242,6 +250,7 @@ func TestRelayAdvertisedByOwner(t *testing.T) {
 
 // net.Pipe cannot half-close, so this one runs over a real Unix socket.
 func TestRelayHalfClose(t *testing.T) {
+	t.Parallel()
 	dir, err := os.MkdirTemp("/tmp", "relay")
 	if err != nil {
 		t.Fatal(err)

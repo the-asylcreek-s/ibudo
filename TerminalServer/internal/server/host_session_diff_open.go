@@ -257,7 +257,7 @@ func diffOpen(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json.R
 	if slot == nil {
 		return nil, sessionRefusal("invalid_layout")
 	}
-	paneID, err := newSessionID()
+	paneID, err := h.mintSessionID()
 	if err != nil {
 		return nil, sessionRefusal("internal_error")
 	}

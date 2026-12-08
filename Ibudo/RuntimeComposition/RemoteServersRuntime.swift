@@ -12,6 +12,7 @@ import os
 
 @MainActor @Observable
 final class RemoteServersRuntime {
+  static var retryDelayForTesting: Duration?
   enum WorkspaceServices: Sendable {
     case local
     case forwarded(ForwardedWorkspaceGraph)
@@ -617,7 +618,7 @@ final class RemoteServersRuntime {
         guard !Task.isCancelled else { return }
         identity = nil
         loadFailed = true
-        do { try await Task.sleep(for: .seconds(1)) } catch { return }
+        do { try await Task.sleep(for: Self.retryDelayForTesting ?? .seconds(1)) } catch { return }
       }
     }
   }
@@ -768,14 +769,14 @@ final class RemoteServersRuntime {
         guard !Task.isCancelled, entries[row.id]?.generation == generation else { return }
         if recoveringWriteFailure, Self.isLayoutTransportFailure(error) {
           // A transient layout failure can outlast the write's timeout without changing the endpoint.
-          do { try await Task.sleep(for: .seconds(1)) } catch { return }
+          do { try await Task.sleep(for: Self.retryDelayForTesting ?? .seconds(1)) } catch { return }
           guard !Task.isCancelled, entries[row.id]?.generation == generation else { return }
           load(row, at: endpoint, recoveringWriteFailure: true)
           return
         }
         if resetWaits > 0, case ServerSessionService.ForwardedLayoutError.ownerResetPending = error {
           // A running owner finishes its reset within moments. One that is not running never does.
-          do { try await Task.sleep(for: .seconds(1)) } catch { return }
+          do { try await Task.sleep(for: Self.retryDelayForTesting ?? .seconds(1)) } catch { return }
           guard !Task.isCancelled, entries[row.id]?.generation == generation else { return }
           load(
             row, at: endpoint, recoveringWriteFailure: recoveringWriteFailure,

@@ -19,6 +19,7 @@ import (
 )
 
 func TestSessionResetAndAcknowledgeKeepOpaqueKeys(t *testing.T) {
+	t.Parallel()
 	h := sessionFixture(t)
 	sessionSQL(t, h, `INSERT INTO session_windows (id,selected_workspace_id,payload,updated_at) VALUES ('window','base','not JSON','now');
  INSERT INTO session_workspaces VALUES ('base','window',1,'{}','now');
@@ -91,6 +92,7 @@ func TestSessionResetAndAcknowledgeKeepOpaqueKeys(t *testing.T) {
 }
 
 func TestSessionResetRollsBackWhenResultCannotBeStaged(t *testing.T) {
+	t.Parallel()
 	h := sessionFixture(t)
 	sessionSQL(t, h, "INSERT INTO session_windows (id,selected_workspace_id,payload,updated_at) VALUES ('window','base','payload','now')")
 	const lineageRead = `{"includeLineage":true}`
@@ -110,6 +112,7 @@ func TestSessionResetRollsBackWhenResultCannotBeStaged(t *testing.T) {
 }
 
 func TestServerStartupDrainsSessionReset(t *testing.T) {
+	t.Parallel()
 	dir := serverProcessTestDir(t)
 	h, err := newHostServices(dir, "previous")
 	if err != nil {
@@ -198,6 +201,7 @@ func (c sessionWaitContext) Done() <-chan struct{} {
 }
 
 func TestSessionConcurrentResetsPublishOnlyOneChange(t *testing.T) {
+	t.Parallel()
 	h := sessionFixture(t)
 	initial := sessionRead(t, h)
 	h.invalidate(hostapi.DomainActivity) // Other services publish on the same host cursor.
@@ -257,6 +261,7 @@ func TestSessionConcurrentResetsPublishOnlyOneChange(t *testing.T) {
 }
 
 func TestSessionResetRollbackAndRemovedTabs(t *testing.T) {
+	t.Parallel()
 	h := sessionFixture(t)
 	sessionSQL(t, h, `INSERT INTO session_windows (id,selected_workspace_id,payload,updated_at) VALUES ('window','base','legacy','now');
  INSERT INTO session_workspaces VALUES ('base','window',1,'{}','now');
@@ -290,6 +295,7 @@ func TestSessionResetRollbackAndRemovedTabs(t *testing.T) {
 }
 
 func TestSessionRevisionExpiresWithEpochAndDatabaseGeneration(t *testing.T) {
+	t.Parallel()
 	h := sessionFixture(t)
 	const lineageRead = `{"includeLineage":true}`
 	initial := sessionReadPayload(t, h, lineageRead)

@@ -10,8 +10,33 @@ import XCTest
 
 @MainActor
 final class GitBranchInputHostedAppTests: XCTestCase {
+  private static var pendingSheetEnd: (@MainActor () -> Void)?
+
+  override func setUp() {
+    super.setUp()
+    GitBranchInputModalCoordinator.beginSheetForTesting = { _, panel, completion in
+      Self.pendingSheetEnd = completion
+      panel.orderFront(nil)
+    }
+    GitBranchInputModalCoordinator.endSheetForTesting = { _, panel in
+      panel.orderOut(nil)
+      let completion = Self.pendingSheetEnd
+      Self.pendingSheetEnd = nil
+      completion?()
+    }
+  }
+
+  override func tearDown() {
+    GitBranchInputModalCoordinator.beginSheetForTesting = nil
+    GitBranchInputModalCoordinator.endSheetForTesting = nil
+    Self.pendingSheetEnd = nil
+    super.tearDown()
+  }
+
   func testRenameSheetOwnsFocusPrefillAndExactSubmission() async throws {
     _ = NSApplication.shared
+    GitBranchInputModalCoordinator.beginSheetForTesting = nil
+    GitBranchInputModalCoordinator.endSheetForTesting = nil
     var requests: [(ActionRequest, ActionContextSnapshot)] = []
     var restored: [ActionContextSnapshot] = []
     let context = ActionContextSnapshot(focusedWindowID: "window-1")
@@ -177,6 +202,8 @@ final class GitBranchInputHostedAppTests: XCTestCase {
   }
 
   func testAsyncSubmissionDisablesControlsAndRestoresPanelOriginFocus() async throws {
+    GitBranchInputModalCoordinator.beginSheetForTesting = nil
+    GitBranchInputModalCoordinator.endSheetForTesting = nil
     _ = NSApplication.shared
     let originWindow = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 320, height: 200),

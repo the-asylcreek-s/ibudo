@@ -79,18 +79,22 @@ struct GhosttyTerminalRuntimeRealChildRaceTests {
     registry.bindSSHProcessTransitionHandler { _, snapshot in
       states.append(snapshot.state)
     }
+    let sleeperScript = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ibudo-real-child-sleep-\(UUID().uuidString).sh")
+    try Data("#!/bin/sh\nexec /bin/sleep 10\n".utf8).write(to: sleeperScript)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sleeperScript.path)
     defer {
       registry.destroy(paneID)
       childProcesses.terminateRemainingChildren()
       waitResults.continuation.finish()
       processEvidence.continuation.finish()
+      try? FileManager.default.removeItem(at: sleeperScript)
     }
 
     _ = registry.prepareSSHTerminal(
       realChildPreparationRequest(
         paneContentID: paneID,
-        executable: "/bin/sleep",
-        arguments: ["10"]
+        executable: sleeperScript.path
       )
     )
     adapter.terminalDidAttachSurface(paneID)
@@ -109,7 +113,13 @@ struct GhosttyTerminalRuntimeRealChildRaceTests {
     registry.destroy(paneID)
 
     let waitStatus = try await waitForValue(in: waitResults.stream) { _ in true }
-    #expect(waitStatus == .signaled(signal: SIGTERM))
+    // Termination sends SIGTERM and closes the PTY (SIGHUP): /bin/sh dies from either signal
+    // before line 138's `trap 'exit 130' HUP INT TERM` installs, or exits 130 once trapped.
+    #expect(
+      waitStatus == .signaled(signal: SIGTERM)
+        || waitStatus == .signaled(signal: SIGHUP)
+        || waitStatus == .exited(code: 130)
+    )
     let exitEvidence = try await waitForValue(in: processEvidence.stream) {
       if case .exited = $0.evidence {
         return true

@@ -39,6 +39,7 @@ func git(t *testing.T, root string, args ...string) {
 }
 
 func TestReadCommandForms(t *testing.T) {
+	t.Parallel()
 	reads := [][]string{
 		{"remote"}, {"remote", "-v"}, {"remote", "get-url", "origin"},
 		{"remote", "get-url", "--", "origin"}, {"ls-remote", "--get-url", "--", "origin"},
@@ -68,6 +69,7 @@ func TestReadCommandForms(t *testing.T) {
 }
 
 func TestRestrictedReadKeepsSnapshotExecutable(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "darwin" {
 		t.Skip("macOS Git read sandbox")
 	}
@@ -95,6 +97,7 @@ func TestRestrictedReadKeepsSnapshotExecutable(t *testing.T) {
 }
 
 func TestDiscoveryEnclosingChildrenAndWorktree(t *testing.T) {
+	t.Parallel()
 	root := fixture(t)
 	git(t, root, "init", "zulu")
 	git(t, root, "init", "alpha")
@@ -142,6 +145,7 @@ func TestDiscoveryEnclosingChildrenAndWorktree(t *testing.T) {
 }
 
 func TestBinaryInputOutputAndBounds(t *testing.T) {
+	t.Parallel()
 	root := fixture(t)
 	git(t, root, "init", ".")
 	service := New()
@@ -201,6 +205,7 @@ func TestBinaryInputOutputAndBounds(t *testing.T) {
 }
 
 func TestCancellationTimeoutMissingGitAndWriteFailure(t *testing.T) {
+	t.Parallel()
 	root := fixture(t)
 	script := filepath.Join(root, "fakegit")
 	if err := os.WriteFile(script, []byte("#!/bin/sh\ntrap '' TERM\nsleep 30 &\nwait\n"), 0700); err != nil {
@@ -236,6 +241,7 @@ func TestCancellationTimeoutMissingGitAndWriteFailure(t *testing.T) {
 }
 
 func TestRepositoryFilesAndLinkedAdministrativeMarker(t *testing.T) {
+	t.Parallel()
 	root := fixture(t)
 	git(t, root, "init", "main")
 	main := filepath.Join(root, "main")
@@ -278,6 +284,7 @@ func TestRepositoryFilesAndLinkedAdministrativeMarker(t *testing.T) {
 }
 
 func TestRequestedOutputLimitAbove64MiB(t *testing.T) {
+	t.Parallel()
 	count := uint64(0)
 	sink := boundedOutput{limit: 70 * 1024 * 1024, kind: "stdout", emit: func(event Event) error { count += uint64(len(event.Data)); return nil }}
 	chunk := make([]byte, ChunkBytes)
@@ -292,6 +299,7 @@ func TestRequestedOutputLimitAbove64MiB(t *testing.T) {
 }
 
 func TestStartedPrecedesFastCommandOutput(t *testing.T) {
+	t.Parallel()
 	root := fixture(t)
 	git(t, root, "init", ".")
 	service := New()
@@ -312,6 +320,7 @@ func TestStartedPrecedesFastCommandOutput(t *testing.T) {
 }
 
 func TestDiscoveryReusesBindingsAcrossRefreshes(t *testing.T) {
+	t.Parallel()
 	root := fixture(t)
 	git(t, root, "init", ".")
 	service := New()
@@ -335,6 +344,7 @@ func TestDiscoveryReusesBindingsAcrossRefreshes(t *testing.T) {
 }
 
 func TestReadMissingFileAndDisappearanceAfterStat(t *testing.T) {
+	t.Parallel()
 	root := fixture(t)
 	git(t, root, "init", ".")
 	service := New()
@@ -376,6 +386,7 @@ func TestReadMissingFileAndDisappearanceAfterStat(t *testing.T) {
 }
 
 func TestGitHubCheckoutCommandForms(t *testing.T) {
+	t.Parallel()
 	root := fixture(t)
 	git(t, root, "init", "-b", "main")
 	git(t, root, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "fixture")
@@ -402,12 +413,14 @@ func TestGitHubCheckoutCommandForms(t *testing.T) {
 }
 
 func TestMergeBaseIsAllowed(t *testing.T) {
+	t.Parallel()
 	if !validArguments([]string{"merge-base", "refs/heads/main", "HEAD"}) {
 		t.Fatal("merge-base rejected")
 	}
 }
 
 func TestRejectDiffOutputFileArguments(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{{"diff", "--output", "victim"}, {"diff", "--output=victim"}, {"diff", "--outp=victim"}, {"fetch", "--upload-pa=touch pwned", "origin"}, {"push", "--rec", "cmd", "origin"}, {"pull", "--ex=cmd"}} {
 		if validArguments(args) {
 			t.Fatalf("write option allowed: %v", args)

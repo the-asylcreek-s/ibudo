@@ -16,6 +16,7 @@ import (
 )
 
 func TestSSHHelperRecordsLiveTmuxNotificationsAcrossReconnect(t *testing.T) {
+	t.Parallel()
 	tmux := findHostTool("tmux")
 	if tmux == "" {
 		t.Skip("tmux is required")
@@ -196,6 +197,7 @@ func TestSSHHelperRecordsLiveTmuxNotificationsAcrossReconnect(t *testing.T) {
 }
 
 func TestSSHNotificationAdmissionRejectsStaleGenerationAndDeduplicatesOccurrence(t *testing.T) {
+	t.Parallel()
 	activity, _, _ := activityFixture(t)
 	address := sshclient.ToolSessionAddress{RemoteCapabilitySessionID: "helper", PaneContentID: "terminal", ConnectionGeneration: "live"}
 	h := &sshHelperSession{}

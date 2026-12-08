@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"os"
 	"path"
 	"reflect"
 	"regexp"
@@ -17,7 +16,6 @@ import (
 	"unicode/utf8"
 
 	"ibudo-terminal-server/internal/activity"
-	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/layout"
 	"ibudo-terminal-server/internal/linktarget"
 )
@@ -25,9 +23,6 @@ import (
 // pane.create adds a terminal or file preview pane next to a source pane. It
 // writes rows only: the terminal process starts when the app first attaches,
 // with the pane id as its terminal id.
-
-// newSessionID mints pane, slot and branch ids. Tests pin it.
-var newSessionID = hostapi.NewUUID
 
 const (
 	paneCreateEpoch          = "1970-01-01T00:00:00Z" // Swift writes epoch dates in pane payloads.
@@ -134,7 +129,7 @@ func createPane(ctx context.Context, h *hostServices, tx *sql.Tx, args *paneCrea
 		contextKey, paneContext = "sshTerminalContext", args.ssh.context
 	}
 
-	paneID, err := newSessionID()
+	paneID, err := h.mintSessionID()
 	if err != nil {
 		return nil, sessionRefusal("internal_error")
 	}
@@ -144,8 +139,8 @@ func createPane(ctx context.Context, h *hostServices, tx *sql.Tx, args *paneCrea
 		err = state.AppendPane(slotID, paneID, now)
 	default:
 		var branchID string
-		if slotID, err = newSessionID(); err == nil {
-			branchID, err = newSessionID()
+		if slotID, err = h.mintSessionID(); err == nil {
+			branchID, err = h.mintSessionID()
 		}
 		if err != nil {
 			return nil, sessionRefusal("internal_error")
@@ -339,7 +334,7 @@ func terminalCWD(h *hostServices, panes []sessionPaneTab, source sessionPaneTab)
 			return cwd, true
 		}
 	}
-	home, err := os.UserHomeDir()
+	home, err := h.userHomeDir()
 	return home, err == nil && home != ""
 }
 

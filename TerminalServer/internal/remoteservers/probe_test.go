@@ -43,6 +43,7 @@ var remoteVersionFixtures = []struct {
 }
 
 func TestRemoteServerProbe(t *testing.T) {
+	t.Parallel()
 	good := goodRemoteProbeFrames()
 	fixtures := []remoteProbeFixture{
 		{"compatible", "", good},

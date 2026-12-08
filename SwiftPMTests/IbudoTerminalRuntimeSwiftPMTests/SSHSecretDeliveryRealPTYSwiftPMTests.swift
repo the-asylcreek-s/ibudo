@@ -6,6 +6,7 @@ import Testing
 
 @testable import IbudoTerminalRuntime
 
+@Suite(.serialized)
 @MainActor
 struct SSHSecretDeliveryRealPTYSwiftPMTests {
   @Test func realPTYDeliversExactBytesWithoutAppendedData() async throws {
@@ -81,20 +82,20 @@ struct SSHSecretDeliveryRealPTYSwiftPMTests {
       session.close()
     }
 
-    let secretTask = Task.detached {
+    let secretTask = runOffCooperativePool {
       session.writeSecret(Data("secret".utf8), expectedGeneration: generation)
     }
-    #expect(await Task.detached { waitBounded(writerEntered) }.value)
-    let ordinaryTask = Task.detached {
+    #expect(await waitAsync(writerEntered))
+    let ordinaryTask = runOffCooperativePool {
       session.write(Data("ordinary".utf8))
     }
-    #expect(await Task.detached { waitBounded(ordinaryAttempted) }.value)
+    #expect(await waitAsync(ordinaryAttempted))
     #expect(!completedSynchronously(ordinaryCompleted))
 
     allowWriter.signal()
     #expect(await secretTask.value == .delivered)
     await ordinaryTask.value
-    #expect(await Task.detached { waitBounded(ordinaryCompleted) }.value)
+    #expect(await waitAsync(ordinaryCompleted))
     #expect(written.data == Data("secretordinary".utf8))
   }
 
@@ -117,15 +118,15 @@ struct SSHSecretDeliveryRealPTYSwiftPMTests {
       session.close()
     }
 
-    let secretTask = Task.detached {
+    let secretTask = runOffCooperativePool {
       session.writeSecret(Data("secret".utf8), expectedGeneration: generation)
     }
-    #expect(await Task.detached { waitBounded(writerEntered) }.value)
-    let closeTask = Task.detached {
+    #expect(await waitAsync(writerEntered))
+    let closeTask = runOffCooperativePool {
       session.close()
       closeCompleted.signal()
     }
-    #expect(await Task.detached { waitBounded(closeAttempted) }.value)
+    #expect(await waitAsync(closeAttempted))
     #expect(!completedSynchronously(closeCompleted))
 
     allowWriter.signal()
@@ -163,7 +164,27 @@ struct SSHSecretDeliveryRealPTYSwiftPMTests {
 }
 
 private func waitBounded(_ semaphore: DispatchSemaphore) -> Bool {
-  semaphore.wait(timeout: .now() + .seconds(2)) == .success
+  semaphore.wait(timeout: .now() + .seconds(5)) == .success
+}
+
+private func waitAsync(_ semaphore: DispatchSemaphore) async -> Bool {
+  await withCheckedContinuation { continuation in
+    DispatchQueue.global(qos: .userInitiated).async {
+      continuation.resume(returning: waitBounded(semaphore))
+    }
+  }
+}
+
+private func runOffCooperativePool<T: Sendable>(
+  _ body: @escaping @Sendable () -> T
+) -> Task<T, Never> {
+  Task {
+    await withCheckedContinuation { continuation in
+      DispatchQueue.global(qos: .userInitiated).async {
+        continuation.resume(returning: body())
+      }
+    }
+  }
 }
 
 private func completedSynchronously(_ semaphore: DispatchSemaphore) -> Bool {

@@ -21,6 +21,7 @@ import (
 )
 
 func TestDestinationValidationAndEnterpriseMapping(t *testing.T) {
+	t.Parallel()
 	for host, want := range map[string]string{"github.com": "https://api.github.com/graphql", "company.ghe.com": "https://api.company.ghe.com/graphql", "git.example.com": "https://git.example.com/api/graphql"} {
 		result, err := destination(host, "graphql")
 		if err != nil || result.String() != want {
@@ -58,6 +59,7 @@ func httpFixture(t *testing.T, handler http.HandlerFunc) (*Service, remotegit.Re
 	return service, request
 }
 func TestHTTPAuthenticationBoundsHeadersAndNoFallback(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	service, request := httpFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
@@ -87,6 +89,7 @@ func TestHTTPAuthenticationBoundsHeadersAndNoFallback(t *testing.T) {
 	}
 }
 func TestHTTPRedirectRefusesMutationReplay(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	service, request := httpFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
@@ -101,6 +104,7 @@ func TestHTTPRedirectRefusesMutationReplay(t *testing.T) {
 	}
 }
 func TestHTTPMutationDisconnectIsUncertainAndNeverRetried(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	service, request := httpFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
@@ -115,6 +119,7 @@ func TestHTTPMutationDisconnectIsUncertainAndNeverRetried(t *testing.T) {
 	}
 }
 func TestHTTPRejectsUntrustedTLSBeforeAuthorization(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	service, request := httpFixture(t, func(w http.ResponseWriter, r *http.Request) { calls.Add(1) })
 	original := service.transport
@@ -129,6 +134,7 @@ func TestHTTPRejectsUntrustedTLSBeforeAuthorization(t *testing.T) {
 	}
 }
 func TestHTTPTimeoutInvalidatesContext(t *testing.T) {
+	t.Parallel()
 	service, request := httpFixture(t, func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
 	request.TimeoutMS = 40
 	result := execute(service, request)
@@ -164,6 +170,7 @@ func TestProxyConfigurationIsPrivateAndHonorsBypass(t *testing.T) {
 	}
 }
 func TestPrecancelledHTTPDoesNotDispatch(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	service, request := httpFixture(t, func(w http.ResponseWriter, r *http.Request) { calls.Add(1) })
 	ctx, cancel := context.WithCancel(context.Background())
@@ -175,6 +182,7 @@ func TestPrecancelledHTTPDoesNotDispatch(t *testing.T) {
 }
 
 func TestReadRetriesRateLimitWithoutMutationReplay(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	service, request := httpFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		n := calls.Add(1)
@@ -198,6 +206,7 @@ func TestReadRetriesRateLimitWithoutMutationReplay(t *testing.T) {
 	}
 }
 func TestRateLimitBeyondDeadlineReturnsWithoutSleeping(t *testing.T) {
+	t.Parallel()
 	service, request := httpFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Retry-After", "3600")
 		w.WriteHeader(429)
@@ -210,6 +219,7 @@ func TestRateLimitBeyondDeadlineReturnsWithoutSleeping(t *testing.T) {
 }
 
 func TestRelativeCertificatePathsUseWorkflowRoot(t *testing.T) {
+	t.Parallel()
 	server := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer server.Close()
 	root := t.TempDir()

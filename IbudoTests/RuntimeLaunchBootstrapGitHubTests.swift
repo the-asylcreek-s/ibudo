@@ -13,9 +13,19 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
   override func setUp() {
     super.setUp()
     GitHubEnvironmentScope.defaultEnvironmentResolver = NoOpGitHubTestEnvironment()
+    ChipSearchFieldTiming.debounceForTesting = .milliseconds(10)
+    GitHubOwnerPollingTiming.intervalForTesting = .milliseconds(10)
+    GitHubOwnerMutationWorkflow.pollIntervalForTesting = .milliseconds(10)
+    GitHubModalCoordinator.beginSheetForTesting = { _, panel in panel.orderFront(nil) }
+    GitHubModalCoordinator.endSheetForTesting = { _, panel in panel.orderOut(nil) }
   }
 
   override func tearDown() {
+    GitHubModalCoordinator.beginSheetForTesting = nil
+    GitHubModalCoordinator.endSheetForTesting = nil
+    GitHubOwnerMutationWorkflow.pollIntervalForTesting = nil
+    GitHubOwnerPollingTiming.intervalForTesting = nil
+    ChipSearchFieldTiming.debounceForTesting = nil
     GitHubEnvironmentScope.defaultEnvironmentResolver = nil
     super.tearDown()
   }

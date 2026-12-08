@@ -18,6 +18,7 @@ import (
 )
 
 func TestClientAuthenticatesExistingHelperAndReceivesCWD(t *testing.T) {
+	t.Parallel()
 	base, err := os.MkdirTemp("/tmp", "ibudo-owner-client-")
 	if err != nil {
 		t.Fatal(err)
@@ -77,6 +78,7 @@ func TestClientAuthenticatesExistingHelperAndReceivesCWD(t *testing.T) {
 }
 
 func TestClientStrictFramesRejectMissingDuplicateNullAndWrongTransport(t *testing.T) {
+	t.Parallel()
 	for _, data := range []string{
 		`{"protocolVersion":1,"channel":"control","requestID":"r","messageKind":"response","payload":""}`,
 		`{"protocolVersion":1,"channel":"control","requestID":"r","sequence":1,"sequence":1,"messageKind":"response","payload":""}`,
@@ -90,6 +92,7 @@ func TestClientStrictFramesRejectMissingDuplicateNullAndWrongTransport(t *testin
 }
 
 func TestClientCancellationAllowsOnlyOneQueuedTerminalResponse(t *testing.T) {
+	t.Parallel()
 	c := &Client{transport: Primary, pending: map[string]*Request{}, ignored: map[string]ignoredRequest{"r": {channel: ControlChannel, keepHistory: true}}, seen: map[string]bool{"r": true}, events: newFrameQueue()}
 	frame := Frame{ProtocolVersion: 1, Channel: ControlChannel, RequestID: "r", Sequence: 1, MessageKind: protocol.ResponseKind, Payload: []byte{}}
 	if err := c.acceptLocked(frame); err != nil {
@@ -101,6 +104,7 @@ func TestClientCancellationAllowsOnlyOneQueuedTerminalResponse(t *testing.T) {
 }
 
 func TestCWDGenerationAndReporterHistory(t *testing.T) {
+	t.Parallel()
 	s := CWDState{Generation: 2}
 	e := CWDEvent{ConfigurationGeneration: 1, ReporterID: "reporter-one", Path: "/one", Shell: "bash"}
 	if s.Accept(e) {
@@ -126,6 +130,7 @@ func TestCWDGenerationAndReporterHistory(t *testing.T) {
 }
 
 func TestClientChannelQueueCountsWireBytesAcrossRequests(t *testing.T) {
+	t.Parallel()
 	c := &Client{pending: map[string]*Request{}, ignored: map[string]ignoredRequest{}}
 	for i := 0; i < 4; i++ {
 		q := newFrameQueue()
@@ -139,6 +144,7 @@ func TestClientChannelQueueCountsWireBytesAcrossRequests(t *testing.T) {
 }
 
 func TestClientRejectsForgedHelperAuthentication(t *testing.T) {
+	t.Parallel()
 	clientSide, serverSide := net.Pipe()
 	defer serverSide.Close()
 	a := &Artifact{Platform: "darwin-arm64", SHA256: strings.Repeat("a", 64), Capabilities: []Capability{protocol.Control, protocol.RemoteToolIngress, protocol.TmuxNotifications}}
@@ -167,6 +173,7 @@ func TestClientRejectsForgedHelperAuthentication(t *testing.T) {
 }
 
 func TestOversizedRequestsDoNotExhaustLiveHelper(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	clientSide, serverSide := net.Pipe()

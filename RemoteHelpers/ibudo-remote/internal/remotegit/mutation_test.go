@@ -12,6 +12,7 @@ import (
 )
 
 func TestExecuteStagesAndUnstagesLiteralFileAndFolderPaths(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name  string
 		paths []string
@@ -89,6 +90,7 @@ func TestExecuteStagesAndUnstagesLiteralFileAndFolderPaths(t *testing.T) {
 }
 
 func TestLiteralPathspecOptionPreservesCommandRestrictions(t *testing.T) {
+	t.Parallel()
 	for _, arguments := range [][]string{
 		{}, {"--literal-pathspecs"}, {"--literal-pathspecs", "--literal-pathspecs", "add"},
 		{"--no-optional-locks", "add"}, {"--literal-pathspecs", "config", "user.name", "Changed"},
@@ -103,6 +105,7 @@ func TestLiteralPathspecOptionPreservesCommandRestrictions(t *testing.T) {
 }
 
 func TestExecuteRevertsOnlySelectedUnstagedPaths(t *testing.T) {
+	t.Parallel()
 	root := fixture(t)
 	git(t, root, "init", ".")
 	write := func(path, content string) {

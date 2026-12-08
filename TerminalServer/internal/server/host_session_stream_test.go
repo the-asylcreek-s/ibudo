@@ -147,6 +147,7 @@ func renameStreamPane(t *testing.T, h *hostServices, title string) string {
 }
 
 func TestSessionStreamSubscribeWithoutCursorSendsSnapshot(t *testing.T) {
+	t.Parallel()
 	s := streamServer(t)
 	h := s.host
 	seedSession(t, h, batchTestSnapshot())
@@ -175,6 +176,7 @@ func TestSessionStreamSubscribeWithoutCursorSendsSnapshot(t *testing.T) {
 }
 
 func TestSessionStreamResumeReplaysMissedBatches(t *testing.T) {
+	t.Parallel()
 	s := streamServer(t)
 	h := s.host
 	seedSession(t, h, batchTestSnapshot())
@@ -205,6 +207,7 @@ func TestSessionStreamResumeReplaysMissedBatches(t *testing.T) {
 }
 
 func TestSessionStreamResumePastKeptBatchesSendsSnapshot(t *testing.T) {
+	t.Parallel()
 	s := streamServer(t)
 	recordBatches(s.host, 300)
 	for _, cursor := range []uint64{10, 100000} {
@@ -219,6 +222,7 @@ func TestSessionStreamResumePastKeptBatchesSendsSnapshot(t *testing.T) {
 }
 
 func TestSessionStreamTwoSubscribersReceiveSameBatches(t *testing.T) {
+	t.Parallel()
 	s := streamServer(t)
 	h := s.host
 	seedSession(t, h, batchTestSnapshot())
@@ -239,6 +243,7 @@ func TestSessionStreamTwoSubscribersReceiveSameBatches(t *testing.T) {
 }
 
 func TestSessionStreamStalledSubscriberIsResynced(t *testing.T) {
+	t.Parallel()
 	s := streamServer(t)
 	h := s.host
 	stalled, healthy := dialStream(t, s), dialStream(t, s)
@@ -274,6 +279,7 @@ func TestSessionStreamStalledSubscriberIsResynced(t *testing.T) {
 }
 
 func TestSessionStreamResetSendsSnapshot(t *testing.T) {
+	t.Parallel()
 	s := streamServer(t)
 	h := s.host
 	seedSession(t, h, batchTestSnapshot())
@@ -311,6 +317,7 @@ func TestSessionStreamResetSendsSnapshot(t *testing.T) {
 }
 
 func TestSessionStreamRejectsBadSubscribe(t *testing.T) {
+	t.Parallel()
 	good := func(s *server) hostapi.Request {
 		return hostapi.Request{Version: 1, ID: "b-1", Identity: &s.host.identity, Method: "session.subscribe", Payload: json.RawMessage(`{}`)}
 	}
@@ -355,6 +362,7 @@ func TestSessionStreamRejectsBadSubscribe(t *testing.T) {
 }
 
 func TestSessionStreamMetadataFrame(t *testing.T) {
+	t.Parallel()
 	s := streamServer(t)
 	c := dialStream(t, s)
 	c.subscribe("m-1", nil)
@@ -395,6 +403,7 @@ func TestSessionStreamMetadataFrame(t *testing.T) {
 // A resumed client may hold metadata from its earlier connection, so the first
 // drain sends the current map even when it is empty.
 func TestSessionStreamResumeSendsMetadataEvenWhenEmpty(t *testing.T) {
+	t.Parallel()
 	s := streamServer(t)
 	after := uint64(0)
 	c := dialStream(t, s)
@@ -432,6 +441,7 @@ func TestSessionStreamResumeReportsOversizeSnapshot(t *testing.T) {
 }
 
 func TestSessionStreamUnknownMethodKeepsConnection(t *testing.T) {
+	t.Parallel()
 	s := streamServer(t)
 	h := s.host
 	seedSession(t, h, batchTestSnapshot())

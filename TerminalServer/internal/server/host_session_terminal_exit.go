@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
-	"os"
 	"slices"
 	"time"
 
@@ -190,7 +189,7 @@ func deleteTabEffect(ctx context.Context, tx *sql.Tx, tabID string, tabs []sessi
 // replaceExitedPane puts a fresh local terminal in the exited pane's slot and position.
 func replaceExitedPane(ctx context.Context, h *hostServices, tx *sql.Tx, pane sessionPaneTab,
 	layout *layout.Payload, version int, now time.Time) (*sessionEffect, error) {
-	paneID, err := newSessionID()
+	paneID, err := h.mintSessionID()
 	if err != nil {
 		return nil, sessionRefusal("internal_error")
 	}
@@ -239,7 +238,7 @@ func replacementCWD(h *hostServices, pane sessionPaneTab) string {
 			return cwd
 		}
 	}
-	home, _ := os.UserHomeDir()
+	home, _ := h.userHomeDir()
 	return home
 }
 

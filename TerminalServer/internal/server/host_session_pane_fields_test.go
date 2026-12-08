@@ -19,6 +19,7 @@ func seedPaneFields(t *testing.T, h *hostServices) {
 }
 
 func TestPreviewSetMetadataWritesOnlyThatKey(t *testing.T) {
+	t.Parallel()
 	h := sessionFixture(t)
 	seedPaneFields(t, h)
 	reply, code := runCommand(h, "metadata", "file_preview.set_metadata", `{"paneID":"p1","metadata":{"detectedType":"binary","displayName":"a","byteCount":5}}`)
@@ -32,6 +33,7 @@ func TestPreviewSetMetadataWritesOnlyThatKey(t *testing.T) {
 }
 
 func TestPreviewSetMetadataUnchangedWritesNothing(t *testing.T) {
+	t.Parallel()
 	h := sessionFixture(t)
 	seedPaneFields(t, h)
 	before := paneRowByID(t, h, "p1")
@@ -51,6 +53,7 @@ func TestPreviewSetMetadataUnchangedWritesNothing(t *testing.T) {
 }
 
 func TestPreviewSetLocationRecovers(t *testing.T) {
+	t.Parallel()
 	h := sessionFixture(t)
 	seedPaneFields(t, h)
 	args := func(path, ssh string) string {
@@ -73,6 +76,7 @@ func TestPreviewSetLocationRecovers(t *testing.T) {
 }
 
 func TestDiffSetSourceWritesOnlyCapturedSource(t *testing.T) {
+	t.Parallel()
 	h := sessionFixture(t)
 	seedPaneFields(t, h)
 	for _, source := range []string{
@@ -96,6 +100,7 @@ func TestDiffSetSourceWritesOnlyCapturedSource(t *testing.T) {
 }
 
 func TestPaneFieldRefusals(t *testing.T) {
+	t.Parallel()
 	h := sessionFixture(t)
 	seedPaneFields(t, h)
 	sessionSQL(t, h, `UPDATE session_pane_tabs SET payload = '{"changesContext":{}}' WHERE id = 'p3'`)

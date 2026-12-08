@@ -171,9 +171,10 @@ actor SuspendedFileTreeLoader {
 
   func waitForRequest(
     directoryPath: String,
-    excluding requestID: FileTreeRequestID? = nil
+    excluding requestID: FileTreeRequestID? = nil,
+    attempts: Int = 100
   ) async -> LocalFileTreeListRequest? {
-    for _ in 0..<100 {
+    for _ in 0..<attempts {
       if let request = pending.first(where: {
         $0.request.directoryPath == directoryPath && $0.request.requestID != requestID
       })?.request {
@@ -205,6 +206,31 @@ actor SuspendedFileTreeLoader {
         diagnostics: diagnostics(for: request, state: .loaded)
       )
     )
+  }
+
+  func awaitTaskCompletingWithoutRequest<T: Sendable>(
+    _ task: Task<T, Never>,
+    directoryPath: String,
+    excluding requestID: FileTreeRequestID? = nil,
+    stateForUnexpected: @escaping @Sendable (LocalFileTreeListRequest) -> FileTreeDirectoryState
+  ) async -> LocalFileTreeListRequest? {
+    let monitor = Task<LocalFileTreeListRequest?, Never> {
+      var firstUnexpected: LocalFileTreeListRequest?
+      while !Task.isCancelled {
+        if let unexpected = await self.pendingRequest(
+          directoryPath: directoryPath, excluding: requestID)
+        {
+          if firstUnexpected == nil { firstUnexpected = unexpected }
+          await self.finish(unexpected, state: stateForUnexpected(unexpected))
+          continue
+        }
+        try? await Task.sleep(nanoseconds: 5_000_000)
+      }
+      return firstUnexpected
+    }
+    _ = await task.value
+    monitor.cancel()
+    return await monitor.value
   }
 }
 

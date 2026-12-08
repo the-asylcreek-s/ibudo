@@ -34,7 +34,7 @@ func checkLayoutEdit(t *testing.T, tc layoutEditCase) {
 	t.Helper()
 	h := layoutEditHost(t)
 	before := sessionRead(t, h)
-	pinSessionIDs(t, tc.ids...)
+	pinSessionIDs(t, h, tc.ids...)
 	reply, code := runCommand(h, "c1", tc.operation, tc.arguments)
 	if code != "" {
 		t.Fatal(code)
@@ -114,6 +114,7 @@ func fixtureRoot(first, second layout.Node) layout.Node {
 }
 
 func TestSessionMoveToSlot(t *testing.T) {
+	t.Parallel()
 	at := func(i int) *int { return &i }
 	for _, tc := range []layoutEditCase{
 		{
@@ -149,6 +150,7 @@ func TestSessionMoveToSlot(t *testing.T) {
 }
 
 func TestSessionReorderInSlot(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []layoutEditCase{
 		{
 			name: "to the end", operation: "pane.reorder_in_slot", arguments: reorderArguments("p2", 2),
@@ -184,6 +186,7 @@ func TestSessionReorderInSlot(t *testing.T) {
 }
 
 func TestSessionSplitWithPane(t *testing.T) {
+	t.Parallel()
 	split := func(axis string, first, second layout.Node) layout.Node {
 		return layoutTestSplitNode("B1", axis, 0.5, first, second)
 	}
@@ -226,6 +229,7 @@ func TestSessionSplitWithPane(t *testing.T) {
 }
 
 func TestSessionSetRatio(t *testing.T) {
+	t.Parallel()
 	ratioRoot := func(ratio float64) layout.Node {
 		return layoutTestSplitNode("b0", layout.AxisHorizontal, ratio, layoutTestLeaf("s1"), layoutTestLeaf("s2"))
 	}
@@ -256,6 +260,7 @@ func TestSessionSetRatio(t *testing.T) {
 }
 
 func TestSessionLayoutEditRefusals(t *testing.T) {
+	t.Parallel()
 	h := sessionFixture(t)
 	// Give t2 a slot id t1 does not have.
 	snapshot := paneCreateSnapshot()

@@ -349,10 +349,13 @@ actor GitOwnerFixture: ServerServiceTransport {
       result["context"] = "github-context"
     case "github.http":
       if requireConcurrentHTTP {
-        do { try await wait { githubRequests.filter { $0 == "github.http" }.count >= 2 } }
-        catch {
-          XCTFail("Both merge sheet reads must reach the server concurrently")
-          throw error
+        do {
+          try await wait { githubRequests.filter { $0 == "github.http" }.count >= 2 }
+        } catch {
+          if githubRequests.filter({ $0 == "github.http" }).count < 2 {
+            XCTFail("Both merge sheet reads must reach the server concurrently")
+            throw error
+          }
         }
       }
       XCTAssertEqual(request["context"] as? String, "github-context")

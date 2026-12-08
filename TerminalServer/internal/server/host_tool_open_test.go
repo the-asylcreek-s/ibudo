@@ -49,9 +49,10 @@ func lastBatch(t *testing.T, h *hostServices, after uint64) sessionBatch {
 }
 
 func TestToolOpenLocalCreatesOnePreviewAndOneBatch(t *testing.T) {
+	t.Parallel()
 	f := newLinkFixture(t)
 	h, session := toolOpenHost(t, f)
-	pinSessionIDs(t, "N1")
+	pinSessionIDs(t, h, "N1")
 	counter := h.sessionCounter
 
 	if code := openLocal(h, session, filepath.Join(f.root, "a.txt"), f.root); code != "" {
@@ -70,6 +71,7 @@ func TestToolOpenLocalCreatesOnePreviewAndOneBatch(t *testing.T) {
 }
 
 func TestToolOpenLocalRules(t *testing.T) {
+	t.Parallel()
 	f := newLinkFixture(t)
 	outsideReal := filepath.Join(f.outside, "real.txt")
 	for _, tc := range []struct {
@@ -87,7 +89,7 @@ func TestToolOpenLocalRules(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, session := toolOpenHost(t, f)
-			pinSessionIDs(t, "N1")
+			pinSessionIDs(t, h, "N1")
 			before, counter := sessionRead(t, h), h.sessionCounter
 			code := openLocal(h, session, tc.file, f.root)
 			if code != tc.code {
@@ -107,6 +109,7 @@ func TestToolOpenLocalRules(t *testing.T) {
 }
 
 func TestToolOpenLocalRefusesASourceThatChangedDuringTheCheck(t *testing.T) {
+	t.Parallel()
 	f := newLinkFixture(t)
 	for _, tc := range []struct {
 		name   string
@@ -126,10 +129,10 @@ func TestToolOpenLocalRefusesASourceThatChangedDuringTheCheck(t *testing.T) {
 		}, "stale_tool_identity"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			h, session := toolOpenHost(t, f)
 			counter := h.sessionCounter
-			toolOpenChecked = func() { tc.change(h) }
-			t.Cleanup(func() { toolOpenChecked = func() {} })
+			h.owner.toolOpenChecked = func() { tc.change(h) }
 			if code := openLocal(h, session, filepath.Join(f.root, "a.txt"), f.root); code != tc.code {
 				t.Fatalf("got %q, want %q", code, tc.code)
 			}
@@ -143,11 +146,10 @@ func TestToolOpenLocalRefusesASourceThatChangedDuringTheCheck(t *testing.T) {
 // The plugin stops waiting for its helper after a few seconds. An open that is
 // still waiting behind another session write by then must not land afterwards.
 func TestToolOpenThatOutlivesItsBudgetWritesNothing(t *testing.T) {
+	t.Parallel()
 	f := newLinkFixture(t)
-	budget := toolOpenBudget
-	toolOpenBudget = 100 * time.Millisecond
-	t.Cleanup(func() { toolOpenBudget = budget })
-	late := 5 * toolOpenBudget
+	budget := 100 * time.Millisecond
+	late := 5 * budget
 	open := func(h *hostServices, session *hosttools.Session) string {
 		return openLocal(h, session, filepath.Join(f.root, "a.txt"), f.root)
 	}
@@ -164,13 +166,14 @@ func TestToolOpenThatOutlivesItsBudgetWritesNothing(t *testing.T) {
 			return <-done
 		}},
 		{"between the check and the write", func(h *hostServices, session *hosttools.Session) string {
-			toolOpenChecked = func() { time.Sleep(late) }
-			t.Cleanup(func() { toolOpenChecked = func() {} })
+			h.owner.toolOpenChecked = func() { time.Sleep(late) }
 			return open(h, session)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			h, session := toolOpenHost(t, f)
+			h.owner.toolOpenBudget = budget
 			counter := h.sessionCounter
 			if code := tc.open(h, session); code != "link_timeout" {
 				t.Fatalf("got %q, want link_timeout", code)
@@ -183,9 +186,10 @@ func TestToolOpenThatOutlivesItsBudgetWritesNothing(t *testing.T) {
 }
 
 func TestToolOpenStreamsOneBatchToEverySubscriberAndReusesWithAReveal(t *testing.T) {
+	t.Parallel()
 	f := newLinkFixture(t)
 	h, session := toolOpenHost(t, f)
-	pinSessionIDs(t, "N1")
+	pinSessionIDs(t, h, "N1")
 	first, second := dialStream(t, h.owner), dialStream(t, h.owner)
 	for _, c := range []*streamClient{first, second} {
 		c.subscribe("t-1", nil)
@@ -239,6 +243,7 @@ func TestToolOpenStreamsOneBatchToEverySubscriberAndReusesWithAReveal(t *testing
 }
 
 func TestToolOpenSSH(t *testing.T) {
+	t.Parallel()
 	f := newLinkFixture(t)
 	outsideReal := filepath.Join(f.outside, "real.txt")
 	for _, tc := range []struct {
@@ -256,7 +261,7 @@ func TestToolOpenSSH(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, connection := sshLinkHost(t, f.root)
-			pinSessionIDs(t, "N1")
+			pinSessionIDs(t, h, "N1")
 			before, counter := sessionRead(t, h), h.sessionCounter
 			code := openSSH(h, connection, tc.file, f.root)
 			if code != tc.code {
@@ -279,9 +284,10 @@ func TestToolOpenSSH(t *testing.T) {
 }
 
 func TestToolOpenSSHReusesAPreviewWithAReveal(t *testing.T) {
+	t.Parallel()
 	f := newLinkFixture(t)
 	h, connection := sshLinkHost(t, f.root)
-	pinSessionIDs(t, "N1")
+	pinSessionIDs(t, h, "N1")
 	file := filepath.Join(f.root, "a.txt")
 	if code := openSSH(h, connection, file, f.root); code != "" {
 		t.Fatal(code)
@@ -297,6 +303,7 @@ func TestToolOpenSSHReusesAPreviewWithAReveal(t *testing.T) {
 }
 
 func TestToolOpenSSHRefusesASourceThatChangedDuringTheCheck(t *testing.T) {
+	t.Parallel()
 	f := newLinkFixture(t)
 	for _, tc := range []struct {
 		name   string
@@ -315,10 +322,10 @@ func TestToolOpenSSHRefusesASourceThatChangedDuringTheCheck(t *testing.T) {
 		}, "stale_tool_identity"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			h, connection := sshLinkHost(t, f.root)
 			counter := h.sessionCounter
-			toolOpenChecked = func() { tc.change(h, connection) }
-			t.Cleanup(func() { toolOpenChecked = func() {} })
+			h.owner.toolOpenChecked = func() { tc.change(h, connection) }
 			if code := openSSH(h, connection, filepath.Join(f.root, "a.txt"), f.root); code != tc.code {
 				t.Fatalf("got %q, want %q", code, tc.code)
 			}

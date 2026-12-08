@@ -85,6 +85,13 @@ final class SSHCredentialOwnerFixture {
 
   private static func fixtureExecutable() throws -> URL {
     if let executable { return executable }
+    if let bundled = Bundle(for: SSHCredentialOwnerFixture.self)
+      .url(forResource: "credential-owner-fixture", withExtension: nil),
+      FileManager.default.isExecutableFile(atPath: bundled.path)
+    {
+      executable = bundled
+      return bundled
+    }
     let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
       .deletingLastPathComponent().deletingLastPathComponent()
     let output = repo.appendingPathComponent(".build/terminal-server/credential-owner-fixture")

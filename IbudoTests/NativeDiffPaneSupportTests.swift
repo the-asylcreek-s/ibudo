@@ -844,11 +844,31 @@ final class NativeDiffPaneSupportTests: XCTestCase {
     }
     func git(_ arguments: [String]) throws -> String { try Self.git(root, arguments) }
 
+    private static let resolvedGitURL: URL = {
+      let process = Process()
+      let output = Pipe()
+      process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+      process.arguments = ["--find", "git"]
+      process.standardOutput = output
+      process.standardError = Pipe()
+      if (try? process.run()) != nil {
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        if process.terminationStatus == 0,
+          let path = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !path.isEmpty
+        {
+          return URL(fileURLWithPath: path)
+        }
+      }
+      return URL(fileURLWithPath: "/usr/bin/git")
+    }()
+
     @discardableResult
     static func git(_ root: URL, _ arguments: [String]) throws -> String {
       let process = Process()
       let output = Pipe()
-      process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+      process.executableURL = resolvedGitURL
       process.arguments = ["-C", root.path] + arguments
       process.standardOutput = output
       process.standardError = Pipe()

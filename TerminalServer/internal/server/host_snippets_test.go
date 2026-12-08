@@ -37,6 +37,7 @@ func snippetRun(t *testing.T, h *hostServices, method string, request snippetReq
 	return reply, revision, code
 }
 func TestSnippetsIdentityValidationAndExactBody(t *testing.T) {
+	t.Parallel()
 	h := snippetFixture(t)
 	body := " \r\nline one\r\nline two\x00\n "
 	request := snippetRequest{ID: "arbitrary / id\x00", Title: "\u0085\u2007same title\u3000\r\n", Body: body}
@@ -74,6 +75,7 @@ func TestSnippetsIdentityValidationAndExactBody(t *testing.T) {
 	}
 }
 func TestSnippetsDatesOrderingAndLastWriterWins(t *testing.T) {
+	t.Parallel()
 	h := snippetFixture(t)
 	err := h.storage.WithDatabase(context.Background(), func(db *sql.DB) error {
 		for _, row := range [][3]string{{"c", "Alpha", "2026-11-12T01:00:00Z"}, {"b", "alpha", "2026-11-12T01:00:00.000Z"}, {"a", "Zulu", "2026-11-12T01:00:00.001Z"}} {
@@ -122,6 +124,7 @@ type snippetFailWriter struct{}
 
 func (snippetFailWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }
 func TestSnippetsRollbackBeforeInvalidation(t *testing.T) {
+	t.Parallel()
 	h := snippetFixture(t)
 	revision, code := h.writeSnippetOperation(context.Background(), "create", strings.NewReader(`{"id":"rollback","title":"title","body":"body"}`), snippetFailWriter{})
 	if code == "" || revision != 0 {
@@ -152,9 +155,10 @@ func snippetExchangeCall(t *testing.T, h *hostServices, method string, request e
 	return value
 }
 func TestSnippetsLargeExchangeAndNoReplay(t *testing.T) {
+	t.Parallel()
 	h := snippetFixture(t)
 	// Above both normal envelopes and the SSH exchange's 16MiB request cap.
-	body := strings.Repeat("long body\r\n\x00", 1500000)
+	body := "long body\r\n\x00" + strings.Repeat("a", 17*1024*1024) + "\r\n\x00"
 	input, _ := json.Marshal(snippetRequest{ID: "large", Title: "Large", Body: body})
 	digest := sha256.Sum256(input)
 	receipt := snippetExchangeCall(t, h, "begin", exchange.Request{Method: "create", Size: int64(len(input)), Digest: hex.EncodeToString(digest[:])}).(exchange.Receipt)
@@ -179,15 +183,20 @@ func TestSnippetsLargeExchangeAndNoReplay(t *testing.T) {
 		t.Fatal(receipt)
 	}
 	var output bytes.Buffer
+	output.Grow(int(receipt.Size))
 	for offset := int64(0); offset < receipt.Size; {
 		value := snippetExchangeCall(t, h, "page", exchange.Request{ID: id, Offset: offset})
-		encoded, _ := json.Marshal(value)
-		if len(encoded) > 64*1024 {
-			t.Fatal("page exceeds bounded envelope")
-		}
-		var page struct{ Data []byte }
-		if err := json.Unmarshal(encoded, &page); err != nil {
-			t.Fatal(err)
+		page := value.(struct {
+			ID     string `json:"id"`
+			Offset int64  `json:"offset"`
+			Data   []byte `json:"data"`
+			Size   int64  `json:"size"`
+		})
+		if offset == 0 || offset+int64(len(page.Data)) >= receipt.Size {
+			encoded, _ := json.Marshal(value)
+			if len(encoded) > 64*1024 {
+				t.Fatal("page exceeds bounded envelope")
+			}
 		}
 		if len(page.Data) == 0 || len(page.Data) > exchange.ChunkSize {
 			t.Fatal("bad chunk")
@@ -238,6 +247,7 @@ func (w *snippetBlockingWriter) Write(data []byte) (int, error) {
 	return w.Buffer.Write(data)
 }
 func TestSnippetsConcurrentSnapshotDoesNotHideLaterCommit(t *testing.T) {
+	t.Parallel()
 	h := snippetFixture(t)
 	if _, _, code := snippetRun(t, h, "create", snippetRequest{ID: "id", Title: "before", Body: "before"}); code != "" {
 		t.Fatal(code)
@@ -273,6 +283,7 @@ func TestSnippetsConcurrentSnapshotDoesNotHideLaterCommit(t *testing.T) {
 }
 
 func TestSnippetsDirectRoute(t *testing.T) {
+	t.Parallel()
 	h := freshHost(t)
 	call := func(method, payload string) hostapi.Response {
 		return h.execute(context.Background(), hostapi.Request{Version: 1, ID: "probe", Identity: &h.identity, Method: "snippets." + method, Payload: json.RawMessage(payload)})

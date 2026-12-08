@@ -11,6 +11,7 @@ import (
 )
 
 func TestHostGitHubMutationRPCs(t *testing.T) {
+	t.Parallel()
 	g, _ := gitFixture(t)
 	h, err := newHostServices(t.TempDir(), "epoch")
 	if err != nil {

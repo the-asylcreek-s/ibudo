@@ -102,6 +102,7 @@ func remotePreviewOf(t *testing.T, h *hostServices, paneID string) (path, root, 
 }
 
 func TestSessionLinkOpenSSH(t *testing.T) {
+	t.Parallel()
 	f := newLinkFixture(t)
 	outsideReal := filepath.Join(f.outside, "real.txt")
 	for _, tc := range []struct {
@@ -127,7 +128,7 @@ func TestSessionLinkOpenSSH(t *testing.T) {
 			}
 			h, _ := sshLinkHost(t, helperCWD)
 			before, counter := sessionRead(t, h), h.sessionCounter
-			pinSessionIDs(t, "N1")
+			pinSessionIDs(t, h, "N1")
 			reply, code := runCommand(h, "c1", "link.open", linkArguments("t2", "ssh1", tc.text, tc.cwd))
 			if code != tc.code {
 				t.Fatalf("got %q, want %q", code, tc.code)
@@ -153,6 +154,7 @@ func TestSessionLinkOpenSSH(t *testing.T) {
 }
 
 func TestSessionLinkOpenSSHReusesAnExistingPreview(t *testing.T) {
+	t.Parallel()
 	f := newLinkFixture(t)
 	h, _ := sshLinkHost(t, f.root)
 	first, code := runCommand(h, "c1", "link.open", linkArguments("t2", "ssh1", "a.txt", ""))

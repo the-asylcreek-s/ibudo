@@ -19,6 +19,7 @@ import (
 )
 
 func TestHostToolEnvelopeAndUnavailableTerminal(t *testing.T) {
+	t.Parallel()
 	s := testServer(t)
 	s.id = "tools-epoch"
 	h, err := newHostServices(s.dir, s.id)
@@ -57,12 +58,10 @@ func hostToolFixture(t *testing.T) (*server, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("HOME", home)
-	t.Setenv("ZDOTDIR", home)
-	t.Setenv("SHELL", "/bin/zsh")
-	t.Setenv("ENV", "")
 	s := testServer(t)
 	s.id = "tool-fixture-epoch"
+	s.hostHome = home
+	s.hostEnv = map[string]string{"ZDOTDIR": home, "SHELL": "/bin/zsh", "ENV": ""}
 	s.resourcesRoot = bundledHostToolFixture(t)
 	h, err := newHostServices(s.dir, s.id)
 	if err != nil {
@@ -149,6 +148,7 @@ func drainToolTerminal(t *testing.T, c *wireClient) {
 }
 
 func TestHostToolsReadAndOpenNeovim(t *testing.T) {
+	t.Parallel()
 	nvim, err := exec.LookPath("nvim")
 	if err != nil {
 		t.Skip("nvim is required")
@@ -260,6 +260,7 @@ func TestHostToolsReadAndOpenNeovim(t *testing.T) {
 }
 
 func TestHostToolsSelectOnlyOwningTmuxClient(t *testing.T) {
+	t.Parallel()
 	tmux, err := exec.LookPath("tmux")
 	if err != nil {
 		t.Skip("tmux is required")
@@ -287,7 +288,7 @@ func TestHostToolsSelectOnlyOwningTmuxClient(t *testing.T) {
 			t.Fatal("tmux client did not attach")
 		}
 		helper := exec.Command(filepath.Join(home, ".ibudo", "tool-helper"), "internal-tmux-monitor", socket, tty)
-		helper.Env = os.Environ()
+		helper.Env = append(os.Environ(), "HOME="+home)
 		if err := helper.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -406,7 +407,7 @@ func TestHostToolContextUpdateDoesNotAdvanceHostRevision(t *testing.T) {
 			t.Fatal(err)
 		}
 		helper := exec.Command(filepath.Join(home, ".ibudo", "tool-helper"), "internal-tool-report")
-		helper.Env = append(os.Environ(), tools.Environment()...)
+		helper.Env = append(append(os.Environ(), "HOME="+home), tools.Environment()...)
 		helper.Stdin = bytes.NewReader(input)
 		output, err := helper.CombinedOutput()
 		if err != nil {

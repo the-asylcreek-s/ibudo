@@ -289,8 +289,8 @@ private func Task2TemporaryRepository() throws -> URL {
 
 private func task2Git(_ arguments: [String], at root: URL) throws {
   let process = Process()
-  process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-  process.arguments = ["git", "-C", root.path] + arguments
+  process.executableURL = SwiftPMTestGitBinary.url
+  process.arguments = ["-C", root.path] + arguments
   process.standardOutput = FileHandle.nullDevice
   process.standardError = FileHandle.nullDevice
   try process.run()
@@ -300,8 +300,8 @@ private func task2Git(_ arguments: [String], at root: URL) throws {
 
 private func task2GitOutput(_ arguments: [String], at root: URL) throws -> String {
   let process = Process()
-  process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-  process.arguments = ["git", "-C", root.path] + arguments
+  process.executableURL = SwiftPMTestGitBinary.url
+  process.arguments = ["-C", root.path] + arguments
   let output = Pipe()
   process.standardOutput = output
   process.standardError = FileHandle.nullDevice

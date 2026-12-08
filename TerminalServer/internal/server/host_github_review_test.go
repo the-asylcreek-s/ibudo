@@ -15,6 +15,7 @@ import (
 )
 
 func TestGitHubDefinitiveHTTPFailureReleasesRepository(t *testing.T) {
+	t.Parallel()
 	f := newGitHubWorkflowFixture(t)
 	f.transportFailureAt = 2
 	var reads atomic.Int32
@@ -35,6 +36,7 @@ func TestGitHubDefinitiveHTTPFailureReleasesRepository(t *testing.T) {
 }
 
 func TestGitHubCreatePublishRefusal(t *testing.T) {
+	t.Parallel()
 	for _, wrongHead := range []bool{false, true} {
 		name := "push rejected"
 		if wrongHead {
@@ -93,6 +95,7 @@ func TestGitHubCreatePublishRefusal(t *testing.T) {
 }
 
 func TestGitHubCloseRequiresMatchingBinding(t *testing.T) {
+	t.Parallel()
 	f := newGitHubWorkflowFixture(t)
 	f.transport = func(r *http.Request) (*http.Response, error) {
 		if r.Method != "POST" || r.URL.Path != "/graphql" {
@@ -119,6 +122,7 @@ func TestGitHubCloseRequiresMatchingBinding(t *testing.T) {
 }
 
 func TestGitHubCleanupRefMustBePRHead(t *testing.T) {
+	t.Parallel()
 	f := newGitHubWorkflowFixture(t)
 	f.git("branch", "alias", f.oid)
 	f.transport = func(r *http.Request) (*http.Response, error) {
@@ -149,6 +153,7 @@ func TestGitHubCleanupRefMustBePRHead(t *testing.T) {
 }
 
 func TestGitHubRecoverFromAlternateCheckout(t *testing.T) {
+	t.Parallel()
 	t.Run("local and remote pending", func(t *testing.T) { testGitHubRecoverFromAlternateCheckout(t, true) })
 	t.Run("remote pending", func(t *testing.T) { testGitHubRecoverFromAlternateCheckout(t, false) })
 }

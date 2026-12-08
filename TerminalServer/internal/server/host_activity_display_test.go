@@ -17,6 +17,7 @@ import (
 )
 
 func TestActivityDisplaySanitizesBoundsAndNeverEntersTrace(t *testing.T) {
+	t.Parallel()
 	h := ownerActivityHost(t)
 	h.trace = trace.New(t.TempDir(), h.identity)
 	event := activityEvent("display", "started")
@@ -82,6 +83,7 @@ func TestActivityDisplaySanitizesBoundsAndNeverEntersTrace(t *testing.T) {
 }
 
 func TestOwnerSSHProfileFailuresHaveSafeReceipts(t *testing.T) {
+	t.Parallel()
 	h := ownerActivityHost(t)
 	// Simulate a write failure after the database has started.
 	if err := h.storage.WithDatabase(context.Background(), func(db *sql.DB) error {
@@ -123,6 +125,7 @@ func TestOwnerSSHProfileFailuresHaveSafeReceipts(t *testing.T) {
 }
 
 func TestOwnerSnippetDeleteLabelDoesNotValidateUnrelatedLegacyDates(t *testing.T) {
+	t.Parallel()
 	h := ownerActivityHost(t)
 	err := h.storage.WithDatabase(context.Background(), func(db *sql.DB) error {
 		_, err := db.Exec(`INSERT INTO snippets VALUES('legacy','Old snippet','PRIVATE_BODY','legacy-date','legacy-date')`)

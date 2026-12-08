@@ -14,6 +14,7 @@ import (
 )
 
 func TestSessionTerminalMetadataIsSharedOutsideLayoutRevision(t *testing.T) {
+	t.Parallel()
 	s := sessionCleanupFixture(t)
 	before := sessionRead(t, s.host)
 	viewer, peer := connectTest(t, s), connectTest(t, s)
@@ -72,6 +73,7 @@ done
 }
 
 func TestSessionSSHTitleSurvivesReconnectUntilPaneRemoval(t *testing.T) {
+	t.Parallel()
 	s := sessionCleanupFixture(t)
 	h := s.host
 	created, code := h.executeSSHProfiles(context.Background(), "ssh.profiles.create",
@@ -144,6 +146,7 @@ func TestSessionSSHTitleSurvivesReconnectUntilPaneRemoval(t *testing.T) {
 }
 
 func TestSessionSSHTitleRestoresAndPrunesFromLedger(t *testing.T) {
+	t.Parallel()
 	s := sessionCleanupFixture(t)
 	owner := hostapi.Identity{ServerID: s.host.identity.ServerID, Epoch: "retired"}
 

@@ -6,6 +6,7 @@ import (
 )
 
 func TestMissingManagedAttachNeverCreatesShell(t *testing.T) {
+	t.Parallel()
 	s := &server{terminals: map[string]*terminal{}, lost: map[string]bool{"lost": true}}
 	for _, id := range []string{"missing", "lost"} {
 		for _, recreate := range []bool{false, true} {
@@ -21,6 +22,7 @@ func TestMissingManagedAttachNeverCreatesShell(t *testing.T) {
 }
 
 func TestManagedAttachmentRequiresExactGenerationAndOmitsLaunchOptions(t *testing.T) {
+	t.Parallel()
 	ref := managedTerminalReference{"connection", "generation"}
 	term := &terminal{id: "terminal", managed: &ref}
 	s := &server{terminals: map[string]*terminal{"terminal": term}}

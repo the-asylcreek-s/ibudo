@@ -121,7 +121,7 @@ struct RepositoryEnvironmentResolverSwiftPMTests {
       wait
       """.write(to: directory.appendingPathComponent(".zshrc"), atomically: true, encoding: .utf8)
     await #expect(throws: RepositoryEnvironmentError.timedOut) {
-      try await resolver(home: directory, session: ["ZDOTDIR": directory.path], timeout: .milliseconds(300))
+      try await resolver(home: directory, session: ["ZDOTDIR": directory.path], timeout: .seconds(2))
         .resolve(root: directory.path)
     }
     let pidText = try String(contentsOf: directory.appendingPathComponent("child-pid"), encoding: .utf8)

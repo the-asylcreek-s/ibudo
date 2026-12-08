@@ -196,6 +196,8 @@ struct PerServerConnectionTests {
         requestedCWD: "/", environment: ["IBUDO_SOCKET_PATH": "/viewer.sock"],
         remoteCWD: remoteCWD))
     let session = try #require(adapter.handles[paneID]?.localServerSession)
+    session.forwardedReplyTimeout = .milliseconds(500)
+    session.retryDelayUnit = .milliseconds(50)
     defer {
       session.retire()
       localSession.retire()

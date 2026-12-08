@@ -16,7 +16,7 @@ func sshReconnectArgumentsJSON(paneID string, generation *string) string {
 // reconnectPane connects a pane of the SSH host and returns its connection.
 func reconnectPane(t *testing.T, h *hostServices, profile sshprofile.Profile) (paneID string, c *sshConnection) {
 	t.Helper()
-	pinSessionIDs(t, "N1")
+	pinSessionIDs(t, h, "N1")
 	if _, code := runCommand(h, "connect", "ssh.connect_profile", sshConnectArguments(profile.ID, profile.Revision)); code != "" {
 		t.Fatal(code)
 	}
@@ -35,6 +35,7 @@ func sshPaneConnections(h *hostServices, paneID string) (open *sshConnection, to
 }
 
 func TestSSHReconnectCommandRewritesRowAndRegisters(t *testing.T) {
+	t.Parallel()
 	h, profile := sshConnectHost(t)
 	paneID, old := reconnectPane(t, h, profile)
 	generation := old.snapshot.Resource.Generation
@@ -72,6 +73,7 @@ func TestSSHReconnectCommandRewritesRowAndRegisters(t *testing.T) {
 }
 
 func TestSSHReconnectCommandIsANoOpWhenItDoesNotApply(t *testing.T) {
+	t.Parallel()
 	zero, one := 0, 1
 	for _, tc := range []struct {
 		name  string
@@ -105,6 +107,7 @@ func TestSSHReconnectCommandIsANoOpWhenItDoesNotApply(t *testing.T) {
 }
 
 func TestSSHReconnectCommandUnboundPane(t *testing.T) {
+	t.Parallel()
 	h, profile := sshConnectHost(t)
 	// ssh1 holds a launch identity of the saved profile and no resource.
 	sessionSQL(t, h, `UPDATE session_pane_tabs SET payload = replace(payload, '9AE01BE0-9527-4A9C-A1B1-EA9895319DE3', ?) WHERE id = 'ssh1'`, profile.ID)
@@ -127,6 +130,7 @@ func TestSSHReconnectCommandUnboundPane(t *testing.T) {
 }
 
 func TestSSHReconnectCommandRetryRegistersOnce(t *testing.T) {
+	t.Parallel()
 	h, profile := sshConnectHost(t)
 	paneID, old := reconnectPane(t, h, profile)
 	generation := old.snapshot.Resource.Generation
@@ -150,6 +154,7 @@ func TestSSHReconnectCommandRetryRegistersOnce(t *testing.T) {
 }
 
 func TestSSHReconnectCommandRefusals(t *testing.T) {
+	t.Parallel()
 	h, profile := sshConnectHost(t)
 	paneID, c := reconnectPane(t, h, profile)
 	changeSSHConnection(h, c, func(s *sshConnectionSnapshot) { s.State, s.Error = sshFailed, "process_exited" })
@@ -190,6 +195,7 @@ func TestSSHReconnectCommandRefusals(t *testing.T) {
 }
 
 func TestSSHReconnectAfterProfileUpdateWritesNewRevisionAndKeepsLaunchIdentity(t *testing.T) {
+	t.Parallel()
 	h, profile := sshConnectHost(t)
 	paneID, old := reconnectPane(t, h, profile)
 	generation := old.snapshot.Resource.Generation

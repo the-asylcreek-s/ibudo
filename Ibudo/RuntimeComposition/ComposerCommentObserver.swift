@@ -6,6 +6,7 @@ import IbudoServices
 /// One observer per app-side owner graph, with a fresh cursor whenever its visible tabs change.
 @MainActor
 final class ComposerCommentObserver {
+  static var retryDelayForTesting: Duration?
   private struct Target: Equatable {
     let workspaceID: WorkspaceID
     let tabID: WorkspaceTabID
@@ -94,11 +95,11 @@ final class ComposerCommentObserver {
             return
           } catch {
             // A local restart can also interrupt the handshake. Retry from the list.
-            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            do { try await Task.sleep(for: Self.retryDelayForTesting ?? .seconds(1)) } catch { return }
           }
         } catch {
           // Reconnect by listing again. The old cursor belongs to the previous connection.
-          do { try await Task.sleep(for: .seconds(1)) } catch { return }
+          do { try await Task.sleep(for: Self.retryDelayForTesting ?? .seconds(1)) } catch { return }
         }
       }
     }
@@ -236,7 +237,7 @@ final class ComposerCommentRemovalQueue {
                 : "Could not remove the composer comments. Retrying.")
             reported = true
           }
-          do { try await Task.sleep(for: .seconds(1)) } catch {
+          do { try await Task.sleep(for: ComposerCommentObserver.retryDelayForTesting ?? .seconds(1)) } catch {
             self?.finish(tabID)
             return
           }

@@ -50,7 +50,7 @@ func assertRowState(t *testing.T, h *hostServices, paneID string, state sshConne
 // waitConnectionState waits for the pane's open connection to reach state.
 func waitConnectionState(t *testing.T, h *hostServices, paneID string, state sshConnectionState) *sshConnection {
 	t.Helper()
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		h.owner.mu.Lock()
 		c := h.owner.sshConnectionForPaneLocked(paneID)
 		reached := c != nil && c.snapshot.State == state
@@ -99,7 +99,7 @@ func changeSSHConnection(h *hostServices, c *sshConnection, mutate func(*sshConn
 
 func TestSSHRowWriterWritesLifecycleStates(t *testing.T) {
 	h, profile := sshConnectHost(t)
-	pinSessionIDs(t, "N1")
+	pinSessionIDs(t, h, "N1")
 	if _, code := runCommand(h, "c1", "ssh.connect_profile", sshConnectArguments(profile.ID, profile.Revision)); code != "" {
 		t.Fatal(code)
 	}
@@ -147,6 +147,7 @@ func TestSSHRowWriterWritesLifecycleStates(t *testing.T) {
 }
 
 func TestSSHRowWriterIgnoresMilestonesAndHelper(t *testing.T) {
+	t.Parallel()
 	h := paneCreateHost(t, true)
 	c := bindSSHConnection(t, h, "ssh1", sshAccepted)
 	sshRowPass(t, h)
@@ -184,6 +185,7 @@ func TestSSHRowWriterIgnoresMilestonesAndHelper(t *testing.T) {
 }
 
 func TestSSHRowWriterCoalescesOneBatch(t *testing.T) {
+	t.Parallel()
 	h := paneCreateHost(t, true)
 	first, second := bindSSHConnection(t, h, "ssh1", sshAccepted), bindSSHConnection(t, h, "ssh2", sshAccepted)
 	sshRowPass(t, h)
@@ -218,6 +220,7 @@ func (c *beforeStorageContext) Err() error {
 }
 
 func TestSSHRowWriterKeepsAChangeBetweenCopyAndCommitDirty(t *testing.T) {
+	t.Parallel()
 	h := paneCreateHost(t, true)
 	c := bindSSHConnection(t, h, "ssh1", sshAccepted)
 	changeSSHConnection(h, c, func(s *sshConnectionSnapshot) { s.State = sshAuthenticating })
@@ -237,6 +240,7 @@ func TestSSHRowWriterKeepsAChangeBetweenCopyAndCommitDirty(t *testing.T) {
 }
 
 func TestSSHRowWriterSkipsRemovedPane(t *testing.T) {
+	t.Parallel()
 	closeArguments := func(paneID string) string {
 		data, _ := json.Marshal(paneCloseArguments{PaneID: paneID, Acknowledged: true})
 		return string(data)
@@ -281,6 +285,7 @@ func TestSSHRowWriterSkipsRemovedPane(t *testing.T) {
 }
 
 func TestSSHRowWriterSkipsReplacedGeneration(t *testing.T) {
+	t.Parallel()
 	h := paneCreateHost(t, true)
 	old, current := bindSSHConnection(t, h, "ssh1", sshAccepted), bindSSHConnection(t, h, "ssh1", sshAccepted)
 	// The row already belongs to the newer connection.
@@ -305,6 +310,7 @@ func TestSSHRowWriterSkipsReplacedGeneration(t *testing.T) {
 }
 
 func TestSSHRowStartupMarksLostAndMigratesResource(t *testing.T) {
+	t.Parallel()
 	h := paneCreateHost(t, true)
 	s := h.owner
 	// ssh1's row has no resource (an existing install); ssh2's shows a live
@@ -344,6 +350,7 @@ func TestSSHRowStartupMarksLostAndMigratesResource(t *testing.T) {
 }
 
 func TestSSHRowStartupSweepMarksOrphanRowsLostOnce(t *testing.T) {
+	t.Parallel()
 	// (a) A row with a resource and accepted, with no connection in the owner,
 	// becomes lost/server_restarted after the startup pass and ssh.reconnect applies.
 	t.Run("orphan row becomes lost and reconnect applies", func(t *testing.T) {
@@ -442,9 +449,10 @@ func TestSSHRowStartupSweepMarksOrphanRowsLostOnce(t *testing.T) {
 
 // Tool comments and tools.open find the SSH pane by the terminal id in its row.
 func TestSSHToolPaneIsFoundAfterPaneRename(t *testing.T) {
+	t.Parallel()
 	f := newLinkFixture(t)
 	h, connection := sshLinkHost(t, f.root)
-	pinSessionIDs(t, "N1")
+	pinSessionIDs(t, h, "N1")
 	terminalID := connection.snapshot.Resource.TerminalID
 	if _, code := runCommand(h, "rename", "pane.rename", renameArguments("ssh1", "SSH title")); code != "" {
 		t.Fatal(code)
@@ -462,10 +470,11 @@ func TestSSHToolPaneIsFoundAfterPaneRename(t *testing.T) {
 }
 
 func TestSSHLinkOpenWorksAfterPaneRename(t *testing.T) {
+	t.Parallel()
 	f := newLinkFixture(t)
 	helper, session := sshLinkHelper(t, f.root)
 	h, profile := sshConnectHost(t)
-	pinSessionIDs(t, "N1", "N2")
+	pinSessionIDs(t, h, "N1", "N2")
 	if _, code := runCommand(h, "connect", "ssh.connect_profile", sshConnectArguments(profile.ID, profile.Revision)); code != "" {
 		t.Fatal(code)
 	}
@@ -485,6 +494,7 @@ func TestSSHLinkOpenWorksAfterPaneRename(t *testing.T) {
 }
 
 func TestSSHRowWriterUnderConcurrentTransitionsAndCommands(t *testing.T) {
+	t.Parallel()
 	h, profile := sshConnectHost(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	stopped := make(chan struct{})
@@ -493,7 +503,7 @@ func TestSSHRowWriterUnderConcurrentTransitionsAndCommands(t *testing.T) {
 
 	first, second := bindSSHConnection(t, h, "ssh1", sshAccepted), bindSSHConnection(t, h, "ssh2", sshAccepted)
 	h.wakeSSHRows()
-	pinSessionIDs(t, "N1", "N2")
+	pinSessionIDs(t, h, "N1", "N2")
 	failure := 1
 	transitions := []func(*sshConnectionSnapshot){
 		func(s *sshConnectionSnapshot) { s.State = sshStarting },
@@ -563,6 +573,7 @@ func TestSSHRowWriterUnderConcurrentTransitionsAndCommands(t *testing.T) {
 // state for the Swift decoder test in IbudoTests/SessionPaneCreateFixtureTests.swift.
 // Run with IBUDO_PANE_FIXTURE_DIR=$PWD/testdata/panes.
 func TestSSHConnectionRowExportFixtures(t *testing.T) {
+	t.Parallel()
 	dir := os.Getenv("IBUDO_PANE_FIXTURE_DIR")
 	if dir == "" {
 		t.Skip("set IBUDO_PANE_FIXTURE_DIR to export the SSH pane rows")
@@ -581,7 +592,7 @@ func TestSSHConnectionRowExportFixtures(t *testing.T) {
 	} {
 		h, profile := sshConnectHost(t)
 		paneID := "7B5C1E2A-0000-4000-8000-00000000010" + string(rune('1'+i))
-		pinSessionIDs(t, paneID)
+		pinSessionIDs(t, h, paneID)
 		if _, code := runCommand(h, tc.name, "ssh.connect_profile", sshConnectArguments(profile.ID, profile.Revision)); code != "" {
 			t.Fatal(code)
 		}
@@ -593,7 +604,7 @@ func TestSSHConnectionRowExportFixtures(t *testing.T) {
 	// A reconnect puts a new attempt, accepted, in the failed one's place.
 	h, profile := sshConnectHost(t)
 	const paneID = "7B5C1E2A-0000-4000-8000-000000000104"
-	pinSessionIDs(t, paneID)
+	pinSessionIDs(t, h, paneID)
 	if _, code := runCommand(h, "connect", "ssh.connect_profile", sshConnectArguments(profile.ID, profile.Revision)); code != "" {
 		t.Fatal(code)
 	}

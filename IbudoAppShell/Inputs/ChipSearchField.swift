@@ -1,5 +1,9 @@
 import SwiftUI
 
+enum ChipSearchFieldTiming {
+  @MainActor static var debounceForTesting: Duration?
+}
+
 @MainActor
 public struct ChipSearchField<Item: Identifiable & Hashable & Sendable>: View
 where Item.ID: Sendable {
@@ -200,7 +204,7 @@ where Item.ID: Sendable {
 
     searchTask = Task { @MainActor in
       if delay {
-        try? await Task.sleep(for: .milliseconds(250))
+        try? await Task.sleep(for: ChipSearchFieldTiming.debounceForTesting ?? .milliseconds(250))
       }
       guard !Task.isCancelled else { return }
       do {

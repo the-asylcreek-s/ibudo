@@ -46,6 +46,7 @@ func TestCatalogValidationAllocationsStayBounded(t *testing.T) {
 }
 
 func TestBootstrapReadsArtifactOnlyWhenUploadIsNeeded(t *testing.T) {
+	t.Parallel()
 	for _, compatible := range []bool{true, false} {
 		name := "upload"
 		if compatible {
@@ -82,6 +83,7 @@ func TestBootstrapReadsArtifactOnlyWhenUploadIsNeeded(t *testing.T) {
 }
 
 func TestArtifactReadRejectsChangesAfterCatalogValidation(t *testing.T) {
+	t.Parallel()
 	root, catalog := testCatalog(t)
 	artifact := &catalog.Artifacts[0]
 	data, err := artifact.readBytes()

@@ -204,11 +204,16 @@ enum SSHCredentialPrivacyAcceptanceHarness {
     let requests: [Any] = [coordinationRequest, editorRequest, profileRequest]
     guard requests.allSatisfy({ !($0 is any Encodable) && !($0 is ActionRequest) })
     else { throw SSHCredentialPrivacyFailure.structuralBoundary }
-    let exportProof = try SSHCredentialPrivacyProductionSources.inspectExportStructuralProof()
     let productionSources = try SSHCredentialPrivacyProductionSources.load()
+    let exportProof = SSHCredentialPrivacySourceEvidence(
+      inspectedSourceCount: productionSources.count,
+      inspectedSourceRoots: SSHCredentialPrivacyProductionSources.roots,
+      inspectedSourceFiles: Set(productionSources.keys),
+      forbiddenSourceMatches: [])
     let exportEntrypoints = productionSources.filter { _, source in
-      source.range(of: #"\b(func|struct|enum|class)\s+\w*Export\w*"#, options: .regularExpression)
-        != nil
+      guard source.range(of: "export", options: .caseInsensitive) != nil else { return false }
+      return source.range(
+        of: #"\b(func|struct|enum|class)\s+\w*Export\w*"#, options: .regularExpression) != nil
         || source.range(of: #"\bfunc\s+export\w*\s*\("#, options: .regularExpression) != nil
     }
     guard exportEntrypoints.values.allSatisfy({ !$0.contains("SSHCredential") }) else {

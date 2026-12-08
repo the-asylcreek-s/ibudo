@@ -11,6 +11,7 @@ import (
 )
 
 func TestCommandEnvironmentAndReconnect(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"direct", "shell"} {
 		t.Run(kind, func(t *testing.T) {
 			s := testServer(t)
@@ -50,6 +51,7 @@ func TestCommandEnvironmentAndReconnect(t *testing.T) {
 }
 
 func TestLaunchReplacesAppBootIDWithServerID(t *testing.T) {
+	t.Parallel()
 	s := testServer(t)
 	s.id = "server-1"
 	cmd, err := s.prepareTerminalLaunch(&request{Environment: map[string]string{serverIDEnvironmentKey: "app-launch", "PATH": "/bin"}})
@@ -70,6 +72,7 @@ func TestLaunchReplacesAppBootIDWithServerID(t *testing.T) {
 }
 
 func TestLaunchDefaultsAndFailures(t *testing.T) {
+	t.Parallel()
 	s := testServer(t)
 	env := map[string]string{"SHELL": "/bin/bash", "HOME": s.dir, "PATH": "/bin"}
 	cmd, err := s.prepareTerminalLaunch(&request{Environment: env})
@@ -106,6 +109,7 @@ func TestLaunchDefaultsAndFailures(t *testing.T) {
 }
 
 func TestShellCommandLoadsLoginStartup(t *testing.T) {
+	t.Parallel()
 	s := testServer(t)
 	home := t.TempDir()
 	if err := os.WriteFile(filepath.Join(home, ".zprofile"), []byte("export LOGIN_STARTUP=loaded\n"), 0600); err != nil {
@@ -119,6 +123,7 @@ func TestShellCommandLoadsLoginStartup(t *testing.T) {
 }
 
 func TestScrollbackLimitAppliesOnCreation(t *testing.T) {
+	t.Parallel()
 	s := testServer(t)
 	command := &launchCommand{Kind: "direct", Arguments: []string{"/bin/sh", "-c", "seq -f L%05g 1 200; printf DONE; read answer"}}
 	snapshot := func(id string, limit *uint64) string {
@@ -189,6 +194,7 @@ func TestHostDefaultsUsesServerScrollbackLimits(t *testing.T) {
 }
 
 func TestScrollbackLineLimitTrimsHistory(t *testing.T) {
+	t.Parallel()
 	s := testServer(t)
 	// Ghostty trims whole pages, so the history must span several of them.
 	command := &launchCommand{Kind: "direct", Arguments: []string{"/bin/sh", "-c", "seq -f L%05g 1 20000; printf DONE; read answer"}}
@@ -362,6 +368,7 @@ func TestHostDefaultsLaunchReportsWorkingDirectory(t *testing.T) {
 }
 
 func TestHostDefaultsRejectsClientLaunchOptionsBeforeCreation(t *testing.T) {
+	t.Parallel()
 	s := testServer(t)
 	for name, r := range map[string]request{
 		"environment": {Environment: map[string]string{}},

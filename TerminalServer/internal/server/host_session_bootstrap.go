@@ -5,14 +5,13 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"os"
 	"time"
 
 	"ibudo-terminal-server/internal/activity"
 	"ibudo-terminal-server/internal/layout"
 )
 
-func sessionBootstrap(ctx context.Context, _ *hostServices, tx *sql.Tx, arguments json.RawMessage, now time.Time) (*sessionEffect, error) {
+func sessionBootstrap(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json.RawMessage, now time.Time) (*sessionEffect, error) {
 	if decodeSessionRequest[struct{}](bytes.NewReader(arguments)) == nil {
 		return nil, sessionRefusal("invalid_request")
 	}
@@ -32,11 +31,11 @@ func sessionBootstrap(ctx context.Context, _ *hostServices, tx *sql.Tx, argument
 	if len(keys) != 0 {
 		return nil, sessionRefusal("owner_reset_pending")
 	}
-	home, err := os.UserHomeDir()
+	home, err := h.userHomeDir()
 	if err != nil || home == "" {
 		return nil, sessionRefusal("cwd_unavailable")
 	}
-	ids, err := newSessionIDs(3)
+	ids, err := h.mintSessionIDs(3)
 	if err != nil {
 		return nil, err
 	}

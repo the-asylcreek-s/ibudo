@@ -8,6 +8,7 @@ import (
 )
 
 func TestAcknowledgedGitReceiptsDoNotStarveNewCommands(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		g := New()
 		g.Executor.Close()
@@ -42,6 +43,7 @@ func TestAcknowledgedGitReceiptsDoNotStarveNewCommands(t *testing.T) {
 }
 
 func TestUnconsumedGitReceiptsStillBoundAdmission(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		g := New()
 		g.Executor.Close()

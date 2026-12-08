@@ -14,6 +14,7 @@ import (
 )
 
 func TestSSHPastePrivateDirectoryOpaqueCleanupAndRelease(t *testing.T) {
+	t.Parallel()
 	snapshot := testSSHConnectionSnapshot()
 	snapshot.State = sshConnected
 	snapshot.Helper = &sshHelperSnapshot{State: "ready", SessionID: "helper"}
@@ -114,6 +115,7 @@ func TestSSHPastePrivateDirectoryOpaqueCleanupAndRelease(t *testing.T) {
 }
 
 func TestSSHPasteCloseRemovesStagedDirectory(t *testing.T) {
+	t.Parallel()
 	snapshot := testSSHConnectionSnapshot()
 	snapshot.State = sshConnected
 	snapshot.Helper = &sshHelperSnapshot{State: "ready", SessionID: "helper"}
@@ -223,6 +225,7 @@ func TestSSHPasteCloseRemovesStagedDirectory(t *testing.T) {
 }
 
 func TestSSHPasteConcurrentCloseWaitsForCleanup(t *testing.T) {
+	t.Parallel()
 	snapshot := testSSHConnectionSnapshot()
 	snapshot.State = sshConnected
 	ref := managedTerminalReference{snapshot.Resource.ConnectionID, snapshot.Resource.Generation}
@@ -288,6 +291,7 @@ func TestSSHPasteConcurrentCloseWaitsForCleanup(t *testing.T) {
 }
 
 func TestSSHPastePathCannotEscapeOwnedDirectory(t *testing.T) {
+	t.Parallel()
 	id := "11111111-2222-3333-4444-555555555555"
 	valid := "/tmp/ibudo-paste-" + id + "-AbCd123456"
 	if !validSSHPastePath(valid, id) {

@@ -62,10 +62,11 @@ final class FileWatchRefreshCoordinator {
   private var pendingTreeEventRefreshCounts: [LocalFileWatchEvent: Int] = [:]
   private var consumedTreeEvents: Set<LocalFileWatchEvent> = []
   private var failureActivityKeys: Set<FailureActivityKey> = []
+  static var defaultThrottleForTesting: Duration?
 
   init(
     startWatching: @escaping StartWatching,
-    throttle: Duration = .milliseconds(275),
+    throttle: Duration? = nil,
     scheduler: any FileWatchCoalescerScheduler = TaskFileWatchScheduler(),
     treeRefresh: @escaping TreeRefresh,
     previewRefresh: @escaping PreviewRefresh,
@@ -83,7 +84,8 @@ final class FileWatchRefreshCoordinator {
     self.watchStarted = watchStarted
     self.trace = trace
     self.recordActivity = recordActivity
-    self.coalescer = FileWatchCoalescer(throttle: throttle, scheduler: scheduler) {
+    let resolvedThrottle = throttle ?? Self.defaultThrottleForTesting ?? .milliseconds(275)
+    self.coalescer = FileWatchCoalescer(throttle: resolvedThrottle, scheduler: scheduler) {
       [weak self]
       key, event in
       await self?.refresh(key, event: event)

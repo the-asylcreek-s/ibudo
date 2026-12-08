@@ -19,6 +19,7 @@ const testRemoteInstallation = "11111111111111111111111111111111"
 const testRemoteEpoch = "22222222222222222222222222222222"
 
 func TestRemoteServersFileRoundTrip(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "remote-servers.json")
 	want := SavedServer{
 		ID: "1E21EFD0-BB80-49F4-998A-C24B4CCE2179", ProfileID: testRemoteProfileID,

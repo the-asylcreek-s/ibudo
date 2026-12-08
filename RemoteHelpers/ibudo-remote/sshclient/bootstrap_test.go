@@ -44,6 +44,7 @@ func testCatalog(t *testing.T) (string, *Catalog) {
 }
 
 func TestCatalogVerifiesActualArtifactAndRejectsTamper(t *testing.T) {
+	t.Parallel()
 	root, c := testCatalog(t)
 	path := filepath.Join(root, c.Artifacts[0].Path)
 	if err := os.WriteFile(path, bytes.Repeat([]byte("x"), int(c.Artifacts[0].Size)), 0755); err != nil {
@@ -64,6 +65,7 @@ func TestCatalogVerifiesActualArtifactAndRejectsTamper(t *testing.T) {
 }
 
 func TestBootstrapInstallsVerifiedCandidateAndReusesExactSelfCheck(t *testing.T) {
+	t.Parallel()
 	_, catalog := testCatalog(t)
 	home := t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -101,6 +103,7 @@ func TestBootstrapInstallsVerifiedCandidateAndReusesExactSelfCheck(t *testing.T)
 }
 
 func TestBootstrapRejectsSymlinkedInstallationDirectory(t *testing.T) {
+	t.Parallel()
 	_, catalog := testCatalog(t)
 	home := t.TempDir()
 	outside := t.TempDir()

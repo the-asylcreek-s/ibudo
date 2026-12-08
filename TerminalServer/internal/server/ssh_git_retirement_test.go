@@ -15,6 +15,7 @@ import (
 )
 
 func TestSSHGitBudgetRolloverDrainsAcceptedCommitWithoutReplay(t *testing.T) {
+	t.Parallel()
 	g, remote, repo := sshGitFixture(t)
 	for _, args := range [][]string{{"config", "user.email", "test@example.invalid"}, {"config", "user.name", "Test"}} {
 		if output, err := exec.Command("git", append([]string{"-C", repo.Root}, args...)...).CombinedOutput(); err != nil {

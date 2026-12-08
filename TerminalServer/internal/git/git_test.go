@@ -30,6 +30,7 @@ func gitFixture(t *testing.T) (*Service, gitrepository.Repository) {
 	return g, result.Repositories[0]
 }
 func TestLocalGitReadsSkipRepositoryCommands(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "darwin" {
 		t.Skip("macOS Git read sandbox")
 	}
@@ -119,6 +120,7 @@ func gitWait(t *testing.T, g *Service, r Request) Status {
 	return Status{}
 }
 func TestHostGitLeaseAndLostReply(t *testing.T) {
+	t.Parallel()
 	g, repo := gitFixture(t)
 	_ = os.WriteFile(filepath.Join(repo.Root, "file"), []byte("content"), 0600)
 	request := Request{Owner: "viewer-a", ID: "stage", Request: gitrepository.Request{Method: "git.run", Repository: repo.Token, Root: repo.Root, Arguments: []string{"add", "--", "file"}, TimeoutMS: 5000, StderrLimit: 1024}}
@@ -156,6 +158,7 @@ func TestHostGitLeaseAndLostReply(t *testing.T) {
 	}
 }
 func TestHostGitInputCompletenessAndPages(t *testing.T) {
+	t.Parallel()
 	g, repo := gitFixture(t)
 	lease := gitLease(t, g, repo, "viewer")
 	r := Request{Owner: "viewer", ID: "hash", Lease: lease, Request: gitrepository.Request{Method: "git.run", Repository: repo.Token, Root: repo.Root, Arguments: []string{"hash-object", "--stdin"}, InputBytes: 3, TimeoutMS: 5000, StdoutLimit: 1024}}
@@ -198,6 +201,7 @@ func TestHostGitInputCompletenessAndPages(t *testing.T) {
 	}
 }
 func TestHostGitRevokedLeaseRetainsActiveExclusion(t *testing.T) {
+	t.Parallel()
 	g, repo := gitFixture(t)
 	token := gitLease(t, g, repo, "viewer")
 	g.mu.Lock()
@@ -219,6 +223,7 @@ func TestHostGitRevokedLeaseRetainsActiveExclusion(t *testing.T) {
 	_ = gitLease(t, g, repo, "other")
 }
 func TestHostGitWatchLinkedWorktreeRoots(t *testing.T) {
+	t.Parallel()
 	g, repo := gitFixture(t)
 	cmd := exec.Command("git", "-C", repo.Root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "initial")
 	if output, err := cmd.CombinedOutput(); err != nil {
@@ -251,6 +256,7 @@ func TestHostGitWatchLinkedWorktreeRoots(t *testing.T) {
 }
 
 func TestHostGitAcknowledgedReadsDoNotExhaustCommandCapacity(t *testing.T) {
+	t.Parallel()
 	g, repo := gitFixture(t)
 	for index := 0; index < 3; index++ {
 		r := Request{Owner: "viewer", ID: fmt.Sprint(index), Request: gitrepository.Request{Method: "git.stat", Repository: repo.Token, Root: repo.Root, Path: "absent"}}
@@ -284,6 +290,7 @@ func TestHostGitAcknowledgedReadsDoNotExhaustCommandCapacity(t *testing.T) {
 }
 
 func TestHostGitReadShapesAndMutationLeaseBoundary(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{{"stash", "list", "-z"}, {"stash", "show", "-p"}, {"symbolic-ref", "--quiet", "--short", "HEAD"}, {"symbolic-ref", "-q", "refs/remotes/origin/HEAD"}, {"merge-base", "refs/heads/main", "HEAD"}, {"hash-object", "-t", "tree", "/dev/null"}} {
 		if gitRequiresLease(gitrepository.Request{Method: "git.run", Arguments: args}) {
 			t.Fatalf("read needs lease: %v", args)
@@ -296,6 +303,7 @@ func TestHostGitReadShapesAndMutationLeaseBoundary(t *testing.T) {
 	}
 }
 func TestHostGitIdleLeaseCancelsRunningChild(t *testing.T) {
+	t.Parallel()
 	g, repo := gitFixture(t)
 	g.LeaseIdle = 150 * time.Millisecond
 	for _, setting := range [][2]string{{"user.name", "Test"}, {"user.email", "test@example.com"}} {
@@ -319,6 +327,7 @@ func TestHostGitIdleLeaseCancelsRunningChild(t *testing.T) {
 }
 
 func TestHostGitStashUntrackedFingerprintNeedsNoMutationLease(t *testing.T) {
+	t.Parallel()
 	g, repo := gitFixture(t)
 	if err := os.WriteFile(filepath.Join(repo.Root, "untracked.txt"), []byte("untracked\n"), 0600); err != nil {
 		t.Fatal(err)

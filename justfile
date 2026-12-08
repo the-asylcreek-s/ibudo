@@ -36,7 +36,7 @@ terminal-server-lint: terminal-server-build
     ./scripts/build-terminal-server.sh go vet ./...
 
 terminal-server-test: terminal-server-build
-    ./scripts/build-terminal-server.sh go test -race -count=1 ./...
+    ./scripts/build-terminal-server.sh go test -race -count=1 -p 4 -parallel 8 ./internal/server ./...
 
 # Swift exports the native fixtures; the Go server must read them identically.
 terminal-server-interop-test: terminal-server-build
@@ -45,14 +45,33 @@ terminal-server-interop-test: terminal-server-build
     dir="$(pwd)/.build/storage-interop"
     rm -rf "$dir"
     mkdir -p "$dir"
-    IBUDO_STORAGE_INTEROP_FIXTURE="$dir/server.sqlite" swift test --no-parallel --filter 'DatabaseServerInteropSwiftPMTests/exportNativeFixture'
-    IBUDO_SSH_IMPORT_FIXTURE="$dir/ssh-import" swift test --no-parallel --filter 'OpenSSHServerInteropSwiftPMTests/exportNativePreviews'
-    IBUDO_STORAGE_INTEROP_FIXTURE="$dir/server.sqlite" IBUDO_SSH_IMPORT_FIXTURE="$dir/ssh-import" ./scripts/build-terminal-server.sh go test -count=1 -v -p 1 -run '^(TestSSH|TestSessionNativeInterop$|TestHostStorage|TestStorageNativeSchemaInterop$)' ./... > "$dir/go-test.log" 2>&1 || { cat "$dir/go-test.log"; exit 1; }
+    swift build --build-tests
+    dev="${DEVELOPER_DIR:-$(xcode-select -p)}"
+    helper="$dev/Toolchains/XcodeDefault.xctoolchain/usr/libexec/swift/pm/swiftpm-testing-helper"
+    fw="$dev/Platforms/MacOSX.platform/Developer/Library/Frameworks"
+    lib="$dev/Platforms/MacOSX.platform/Developer/usr/lib"
+    bin="$(swift build --show-bin-path)"
+    if [ -x "$helper" ] && [ -d "$bin/IbudoStorageSwiftPMTests.xctest" ] && [ -d "$bin/IbudoServicesSwiftPMTests.xctest" ]; then
+      IBUDO_STORAGE_INTEROP_FIXTURE="$dir/server.sqlite" DYLD_FRAMEWORK_PATH="$fw" DYLD_LIBRARY_PATH="$lib" \
+        "$helper" --test-bundle-path "$bin/IbudoStorageSwiftPMTests.xctest/Contents/MacOS/IbudoStorageSwiftPMTests" --testing-library swift-testing --filter 'DatabaseServerInteropSwiftPMTests/exportNativeFixture' &
+      p1=$!
+      IBUDO_SSH_IMPORT_FIXTURE="$dir/ssh-import" DYLD_FRAMEWORK_PATH="$fw" DYLD_LIBRARY_PATH="$lib" \
+        "$helper" --test-bundle-path "$bin/IbudoServicesSwiftPMTests.xctest/Contents/MacOS/IbudoServicesSwiftPMTests" --testing-library swift-testing --filter 'OpenSSHServerInteropSwiftPMTests/exportNativePreviews' &
+      p2=$!
+      wait "$p1"
+      wait "$p2"
+    else
+      IBUDO_STORAGE_INTEROP_FIXTURE="$dir/server.sqlite" IBUDO_SSH_IMPORT_FIXTURE="$dir/ssh-import" swift test --skip-build --filter 'DatabaseServerInteropSwiftPMTests/exportNativeFixture|OpenSSHServerInteropSwiftPMTests/exportNativePreviews'
+    fi
+    IBUDO_STORAGE_INTEROP_FIXTURE="$dir/server.sqlite" IBUDO_SSH_IMPORT_FIXTURE="$dir/ssh-import" ./scripts/build-terminal-server.sh go test -count=1 -v -run '^(TestSSH(Exchange|Import|Profile|Credential|Arguments|Favorite|Recovery|InvalidProfile|UUID|Individual|Slave)|TestSessionNativeInterop$|TestHostStorage(AdoptsNative|Refuses|FreshSchema)|TestStorageNativeSchemaInterop$)' ./internal/server ./internal/sshprofile > "$dir/go-test.log" 2>&1 || { cat "$dir/go-test.log"; exit 1; }
     if grep -E 'requires native|not exported' "$dir/go-test.log"; then exit 1; fi
     grep -cE '^--- PASS' "$dir/go-test.log"
-    ./scripts/build-terminal-server.sh go test -c -o "$dir/owner-fixture" ./internal/server
-    IBUDO_RESTART_TEST_HELPER="$dir/owner-fixture" swift test --no-parallel --filter LocalOwnerProcessReplacementTests
-    IBUDO_SESSION_INTEROP_RESULT="$dir/server.sqlite.session.json" IBUDO_SESSION_INTEROP_DATABASE="$dir/server.sqlite.session.sqlite" swift test --no-parallel --filter 'SessionServerInteropSwiftPMTests'
+    if [ -x "$helper" ] && [ -d "$bin/IbudoStorageSwiftPMTests.xctest" ]; then
+      IBUDO_SESSION_INTEROP_RESULT="$dir/server.sqlite.session.json" IBUDO_SESSION_INTEROP_DATABASE="$dir/server.sqlite.session.sqlite" DYLD_FRAMEWORK_PATH="$fw" DYLD_LIBRARY_PATH="$lib" \
+        "$helper" --test-bundle-path "$bin/IbudoStorageSwiftPMTests.xctest/Contents/MacOS/IbudoStorageSwiftPMTests" --testing-library swift-testing --filter 'SessionServerInteropSwiftPMTests'
+    else
+      IBUDO_SESSION_INTEROP_RESULT="$dir/server.sqlite.session.json" IBUDO_SESSION_INTEROP_DATABASE="$dir/server.sqlite.session.sqlite" swift test --skip-build --filter 'SessionServerInteropSwiftPMTests'
+    fi
 
 # Standalone public-API checks; binary snapshots are not the native client's wire format.
 terminal-server-vt1-probe: terminal-server-build
@@ -98,7 +117,10 @@ keymap-schema-test: keymap-schema-check
 
 # Every app build embeds the terminal server and links the patched GhosttyKit, so build both first.
 generate: keymap-schema-check ghosttykit-build terminal-server-build
-    xcodegen generate --spec project.yml
+    #!/usr/bin/env sh
+    set -eu
+    test -d "{{project}}" || rm -f .build/xcodegen.cache
+    xcodegen generate --spec project.yml --use-cache --cache-path .build/xcodegen.cache
 
 format:
     swift-format format --recursive --in-place {{swift_sources}}
@@ -162,16 +184,16 @@ test: generate
     xcodebuild test -project {{project}} -scheme {{scheme}} -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}}
 
 unit-test: generate
-    xcodebuild test -project {{project}} -scheme IbudoUnitTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}}
+    xcodebuild test -project {{project}} -scheme IbudoUnitTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}}
 
 swiftpm-test:
-    swift test --no-parallel
+    ./scripts/run-swiftpm-tests.sh
 
 bonsplit-test:
     swift test --package-path vendor/bonsplit
 
 component-test: generate
-    xcodebuild test -project {{project}} -scheme IbudoComponentTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}}
+    xcodebuild test -project {{project}} -scheme IbudoComponentTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO -enableCodeCoverage NO -parallel-testing-enabled YES -parallel-testing-worker-count 8 -derivedDataPath {{derived_data}}
 
 environment-test: generate
     xcodebuild test -project {{project}} -scheme IbudoEnvironmentTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}}
@@ -186,7 +208,7 @@ file-watch-smoke-test: generate
     IBUDO_REAL_FILE_WATCHER_SMOKE=1 xcodebuild test -project {{project}} -scheme IbudoEnvironmentTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}} -only-testing:IbudoEnvironmentTests/FileWatchProductionSmokeTests
 
 integration-test: generate
-    xcodebuild test -project {{project}} -scheme IbudoIntegrationTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}}
+    xcodebuild test -project {{project}} -scheme IbudoIntegrationTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}}
 
 ssh-credential-keychain-protected-add: generate
     #!/usr/bin/env sh
@@ -301,13 +323,17 @@ fresh-mac-test schemes="IbudoUnitTests IbudoComponentTests": generate
     # Foundation resolves the home directory from the account, not HOME; CFFIXED_USER_HOME overrides it.
     clean=(env -i HOME="$home" CFFIXED_USER_HOME="$home" TMPDIR="$tmp" PATH="$clean_path" DEVELOPER_DIR="$(xcode-select -p)" GOCACHE="$(go env GOCACHE)" GOMODCACHE="$(go env GOMODCACHE)" USER="$USER" LOGNAME="$LOGNAME" TERM=dumb LANG=en_US.UTF-8)
     swift build --build-tests
-    "${clean[@]}" swift test --skip-build --no-parallel
-    "${clean[@]}" ./scripts/build-terminal-server.sh go test -race -count=1 ./...
+    "${clean[@]}" ./scripts/run-swiftpm-tests.sh --skip-build
+    "${clean[@]}" ./scripts/build-terminal-server.sh go test -race -count=1 -p 4 -parallel 8 ./internal/server ./...
     (cd RemoteHelpers/ibudo-remote && "${clean[@]}" go test -count=1 ./...)
     for scheme in {{schemes}}; do
-      xcodebuild build-for-testing -project {{project}} -scheme "$scheme" -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}}
+      parallel_flags="-parallel-testing-enabled NO"
+      if [ "$scheme" = "IbudoComponentTests" ]; then
+        parallel_flags="-parallel-testing-enabled YES -parallel-testing-worker-count 8"
+      fi
+      xcodebuild build-for-testing -project {{project}} -scheme "$scheme" -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO -enableCodeCoverage NO $parallel_flags -derivedDataPath {{derived_data}}
       TEST_RUNNER_HOME="$home" TEST_RUNNER_CFFIXED_USER_HOME="$home" TEST_RUNNER_TMPDIR="$tmp" TEST_RUNNER_PATH="$clean_path" TEST_RUNNER_GOCACHE="$(go env GOCACHE)" TEST_RUNNER_GOMODCACHE="$(go env GOMODCACHE)" \
-        xcodebuild test-without-building -project {{project}} -scheme "$scheme" -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}} -test-timeouts-enabled YES
+        xcodebuild test-without-building -project {{project}} -scheme "$scheme" -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO -enableCodeCoverage NO $parallel_flags -derivedDataPath {{derived_data}} -test-timeouts-enabled YES
     done
 
 slow-test-audit test_scheme="IbudoIntegrationTests" result_bundle="$HOME/Desktop/ibudo-tests.xcresult": generate

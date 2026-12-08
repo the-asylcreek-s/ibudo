@@ -207,7 +207,10 @@ public struct LocalToolIntegrationInstaller: Sendable {
       throw LocalToolIntegrationInstallationError.unsafeDestination
     }
     let lock = try acquireInstallLock(in: destination.deletingLastPathComponent())
-    defer { close(lock) }
+    defer {
+      _ = flock(lock, LOCK_UN)
+      close(lock)
+    }
     if try itemTypeIfPresent(at: destination) != nil {
       let destinationSnapshot: LocalToolIntegrationTreeSnapshot
       do {
@@ -245,7 +248,7 @@ public struct LocalToolIntegrationInstaller: Sendable {
 
   private func acquireInstallLock(in directory: URL) throws -> Int32 {
     let url = directory.appending(path: ".install.lock")
-    let fd = open(url.path, O_CREAT | O_RDWR | O_NOFOLLOW | O_NONBLOCK, mode_t(0o600))
+    let fd = open(url.path, O_CREAT | O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, mode_t(0o600))
     guard fd >= 0 else { throw LocalToolIntegrationInstallationError.unsafeDestination }
     var info = stat()
     guard fstat(fd, &info) == 0,

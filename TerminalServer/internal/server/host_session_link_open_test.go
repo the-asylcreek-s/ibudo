@@ -83,6 +83,7 @@ func previewLocationOf(t *testing.T, h *hostServices, paneID string) (path, root
 }
 
 func TestSessionLinkOpenLocal(t *testing.T) {
+	t.Parallel()
 	f := newLinkFixture(t)
 	outsideReal := filepath.Join(f.outside, "real.txt")
 	for _, tc := range []struct {
@@ -122,7 +123,7 @@ func TestSessionLinkOpenLocal(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h := linkHost(t, f)
 			before, counter := sessionRead(t, h), h.sessionCounter
-			pinSessionIDs(t, "N1")
+			pinSessionIDs(t, h, "N1")
 			reply, code := runCommand(h, "c1", "link.open", linkArguments("t1", "p1", tc.text, tc.cwd))
 			if code != tc.code {
 				t.Fatalf("got %q, want %q", code, tc.code)
@@ -157,7 +158,7 @@ func TestSessionLinkOpenTilde(t *testing.T) {
 	f := newLinkFixture(t)
 	t.Setenv("HOME", f.root)
 	h := linkHost(t, f)
-	pinSessionIDs(t, "N1")
+	pinSessionIDs(t, h, "N1")
 	// The pane's own directory is elsewhere: ~ is the home directory.
 	reply, code := runCommand(h, "c1", "link.open", linkArguments("t1", "p1", "~/sub/b.txt", filepath.Join(f.outside)))
 	if code != "" {
@@ -200,6 +201,7 @@ func assertLinkRefused(t *testing.T, h *hostServices, arguments, want string) {
 }
 
 func TestSessionLinkOpenRefusals(t *testing.T) {
+	t.Parallel()
 	f := newLinkFixture(t)
 	for _, tc := range []struct{ name, arguments, code string }{
 		{"unknown field", `{"workspaceTabID":"t1","sourcePaneID":"p1","text":"a.txt","line":3}`, "invalid_request"},
@@ -228,6 +230,7 @@ func TestSessionLinkOpenRefusals(t *testing.T) {
 }
 
 func TestSessionLinkOpenReusesAnExistingPreview(t *testing.T) {
+	t.Parallel()
 	f := newLinkFixture(t)
 	h := linkHost(t, f)
 	first, code := runCommand(h, "c1", "link.open", linkArguments("t1", "p1", "a.txt:5", ""))

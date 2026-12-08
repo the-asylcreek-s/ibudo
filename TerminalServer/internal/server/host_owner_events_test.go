@@ -70,6 +70,7 @@ func (e *ownerGitExecutor) Execute(ctx context.Context, r gitrepository.Request,
 }
 
 func TestOwnerTransferCancellationAndUnconfirmedCommit(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{"receiving", "finalizing"} {
 		t.Run(state, func(t *testing.T) {
 			h := ownerActivityHost(t)
@@ -96,6 +97,7 @@ func TestOwnerTransferCancellationAndUnconfirmedCommit(t *testing.T) {
 }
 
 func TestOwnerSSHTransitionsExcludeRepeatedHelperCWD(t *testing.T) {
+	t.Parallel()
 	h := ownerActivityHost(t)
 	s := &server{host: h}
 	c := &sshConnection{profile: sshprofile.Profile{DisplayName: "Production"}, snapshot: &sshConnectionSnapshot{State: sshAccepted, Resource: sshConnectionResource{ConnectionID: "connection", Generation: "generation", OperationID: "workflow"}}}
@@ -127,6 +129,7 @@ func TestOwnerSSHTransitionsExcludeRepeatedHelperCWD(t *testing.T) {
 }
 
 func TestOwnerTerminalLossRecordedOnceAcrossRepeatedStartup(t *testing.T) {
+	t.Parallel()
 	h := ownerActivityHost(t)
 	previous := &server{id: "prior-epoch", host: h}
 	previous.recordTerminalOwnerEvent(ownerSecret, "created", nil, false, activity.Context{CWD: activity.Text("/Users/test/work")})
@@ -180,6 +183,7 @@ func TestOwnerTerminalLossRecordedOnceAcrossRepeatedStartup(t *testing.T) {
 }
 
 func TestOwnerSnippetRecordsCommittedMutationAndFailedAttempt(t *testing.T) {
+	t.Parallel()
 	h := ownerActivityHost(t)
 	input := `{"id":"id","title":"Deploy preview","body":"` + ownerSecret + `"}`
 	if _, code := h.writeSnippetOperation(context.Background(), "create", strings.NewReader(input), io.Discard, "exchange"); code != "" {
@@ -209,6 +213,7 @@ func TestOwnerSnippetRecordsCommittedMutationAndFailedAttempt(t *testing.T) {
 }
 
 func TestOwnerSSHNeverAuthenticatedAttemptCannotSucceed(t *testing.T) {
+	t.Parallel()
 	for _, initial := range []sshConnectionState{sshAccepted, sshAuthenticating} {
 		for _, code := range []int{0, 1} {
 			t.Run(fmt.Sprintf("%s-exit-%d", initial, code), func(t *testing.T) {
@@ -247,6 +252,7 @@ func TestOwnerSSHNeverAuthenticatedAttemptCannotSucceed(t *testing.T) {
 }
 
 func TestManagedCloseHelperActivityPreservesUnexpectedLoss(t *testing.T) {
+	t.Parallel()
 	for _, requested := range []bool{false, true} {
 		t.Run(fmt.Sprint(requested), func(t *testing.T) {
 			h := ownerActivityHost(t)
@@ -291,6 +297,7 @@ func TestManagedCloseHelperActivityPreservesUnexpectedLoss(t *testing.T) {
 }
 
 func TestOwnerTerminalExitClassifiesAppCloseAsSucceeded(t *testing.T) {
+	t.Parallel()
 	for _, closedByApp := range []bool{true, false} {
 		t.Run(fmt.Sprint(closedByApp), func(t *testing.T) {
 			s := testServer(t)

@@ -81,7 +81,7 @@ func (c *wireClient) send(t *testing.T, r request) {
 }
 func (c *wireClient) until(t *testing.T, match func(event) bool) event {
 	t.Helper()
-	c.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	c.conn.SetReadDeadline(time.Now().Add(15 * time.Second))
 	for {
 		var e event
 		if err := c.decoder.Decode(&e); err != nil {
@@ -112,6 +112,7 @@ func (c *wireClient) kind(t *testing.T, kind string) event {
 var jobPattern = regexp.MustCompile(`JOB:(\d+):`)
 
 func TestIndependentPTYReconnectAndTermination(t *testing.T) {
+	t.Parallel()
 	s := testServer(t)
 	s.hangupGrace = hangupGrace
 	first, second := connectTest(t, s), connectTest(t, s)
@@ -192,6 +193,7 @@ func TestIndependentPTYReconnectAndTermination(t *testing.T) {
 }
 
 func TestAttachRequiresExplicitIDAndGhosttyBackend(t *testing.T) {
+	t.Parallel()
 	s := testServer(t)
 	for _, r := range []request{
 		{Backend: "ghostty"},
@@ -226,6 +228,7 @@ func TestAttachRequiresExplicitIDAndGhosttyBackend(t *testing.T) {
 }
 
 func TestNaturalExitPreservesCodeAndTombstone(t *testing.T) {
+	t.Parallel()
 	s := testServer(t)
 	client := connectTest(t, s)
 	client.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: "exit-pane", Cols: 80, Rows: 24})
@@ -253,6 +256,7 @@ func TestNaturalExitPreservesCodeAndTombstone(t *testing.T) {
 }
 
 func TestUnattachedTerminateNeverCreatesAndSurvivesViewerDetach(t *testing.T) {
+	t.Parallel()
 	s := testServer(t)
 	viewer := connectTest(t, s)
 	viewer.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: "detached", Cols: 80, Rows: 24})
@@ -283,6 +287,7 @@ func TestUnattachedTerminateNeverCreatesAndSurvivesViewerDetach(t *testing.T) {
 }
 
 func TestTerminateBeforeFirstAttachCancelsDelayedCreation(t *testing.T) {
+	t.Parallel()
 	s := testServer(t)
 	control := connectTest(t, s)
 	control.send(t, request{Op: "terminate", TerminalID: "late-pane"})
@@ -296,6 +301,7 @@ func TestTerminateBeforeFirstAttachCancelsDelayedCreation(t *testing.T) {
 }
 
 func TestReconnectRefreshesAppearancePreservingTUICursor(t *testing.T) {
+	t.Parallel()
 	s := testServer(t)
 	initial, err := loadAppearance("../../testdata/appearance/appearance.json")
 	if err != nil {

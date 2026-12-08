@@ -19,6 +19,7 @@ import (
 )
 
 func TestRequiredSSHHelperLossClearsCapabilitiesWithoutDisconnecting(t *testing.T) {
+	t.Parallel()
 	s := &server{}
 	h := &sshHelperSession{}
 	ready := sshHelperSnapshot{
@@ -71,6 +72,7 @@ func (c *testSSHHealthClient) Health(ctx context.Context) error {
 }
 
 func TestSSHHelperHealth(t *testing.T) {
+	t.Parallel()
 	for _, respond := range []bool{false, true} {
 		t.Run(fmt.Sprintf("respond=%t", respond), func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
@@ -109,6 +111,7 @@ func TestSSHHelperHealth(t *testing.T) {
 // A timed-out probe returns just after its window closes. Each window must still
 // send its own probe, so a stalled helper fails at idle + misses*deadline.
 func TestSSHHelperHealthDetectionBound(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		client := &lateSSHHealthClient{inbound: time.Now(), done: make(chan struct{})}
 		started := time.Now()
@@ -140,6 +143,7 @@ func (c *lateSSHHealthClient) Health(ctx context.Context) error {
 }
 
 func TestSSHHelperFailureTraceAllowlist(t *testing.T) {
+	t.Parallel()
 	tr := trace.New(t.TempDir(), hostapi.Identity{})
 	s := &server{host: &hostServices{trace: tr}}
 	generation, err := hostapi.NewUUID()

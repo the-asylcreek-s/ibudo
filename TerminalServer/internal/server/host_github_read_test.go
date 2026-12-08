@@ -14,6 +14,7 @@ import (
 )
 
 func TestHostGitHubForwardedRawFence(t *testing.T) {
+	t.Parallel()
 	g, repo := gitFixture(t)
 	h := &hostServices{git: g}
 	body := []byte(`{"query":"mutation { closePullRequest }"}`)
@@ -63,6 +64,7 @@ func TestHostGitHubForwardedRawFence(t *testing.T) {
 }
 
 func TestHostGitHubReadCapabilitiesAndPayloadValidation(t *testing.T) {
+	t.Parallel()
 	g, repo := gitFixture(t)
 	h := &hostServices{git: g, terminalPolicyPath: t.TempDir() + "/policy.json"}
 	for _, direct := range []bool{false, true} {

@@ -9,6 +9,16 @@ import XCTest
 final class ChipSearchFieldTests: XCTestCase {
   private static var retainedWindows: [NSWindow] = []
 
+  override func setUp() {
+    super.setUp()
+    ChipSearchFieldTiming.debounceForTesting = .milliseconds(10)
+  }
+
+  override func tearDown() {
+    ChipSearchFieldTiming.debounceForTesting = nil
+    super.tearDown()
+  }
+
   func testFreshCreateFormDefaultsToRemovableMeAssignee() {
     let state = createPullRequestState()
 

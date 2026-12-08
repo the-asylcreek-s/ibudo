@@ -3,6 +3,7 @@ package remotegit
 import "testing"
 
 func TestConflictReplacementPreservesAttributes(t *testing.T) {
+	t.Parallel()
 	source := map[string][]byte{"user.attribute": []byte("original")}
 	cases := []struct {
 		name                string

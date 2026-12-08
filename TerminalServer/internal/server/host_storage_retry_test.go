@@ -16,6 +16,7 @@ import (
 )
 
 func TestHostStorageRetryKeepsServerAndTerminal(t *testing.T) {
+	t.Parallel()
 	s := testServer(t)
 	s.id = "storage-retry"
 	path := filepath.Join(s.dir, "server.sqlite")

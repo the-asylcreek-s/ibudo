@@ -47,10 +47,12 @@ final class TabDragHandleTests: XCTestCase {
   }
 
   private func settle(_ view: NSView) {
-    for _ in 0..<3 {
+    for _ in 0..<2 {
       view.layoutSubtreeIfNeeded()
-      RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+      RunLoop.current.run(mode: .default, before: .distantPast)
     }
+    RunLoop.current.run(until: Date().addingTimeInterval(0.002))
+    view.layoutSubtreeIfNeeded()
   }
 
   private func handles(in view: NSView) -> [HandleView] {

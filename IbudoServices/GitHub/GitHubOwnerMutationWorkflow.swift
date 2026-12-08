@@ -1,7 +1,13 @@
 import Foundation
 import IbudoCore
+import os
 
 public actor GitHubOwnerMutationWorkflow {
+  private static let pollIntervalForTestingLock = OSAllocatedUnfairLock<Duration?>(initialState: nil)
+  public static var pollIntervalForTesting: Duration? {
+    get { pollIntervalForTestingLock.withLock { $0 } }
+    set { pollIntervalForTestingLock.withLock { $0 = newValue } }
+  }
   public enum Failure: Error, Equatable, Sendable {
     case legacyExcluded
     case pendingReceipt
@@ -182,13 +188,13 @@ public actor GitHubOwnerMutationWorkflow {
     var fresh = false
     while status.result == nil, !fresh || status.running, !Task.isCancelled {
       do {
-        if fresh { try await Task.sleep(for: .milliseconds(250)) }
+        if fresh { try await Task.sleep(for: Self.pollIntervalForTesting ?? .milliseconds(250)) }
         status = try await read()
         fresh = true
       } catch ServerServiceError.timeout, ServerServiceError.disconnected,
         ServerServiceError.transport
       {
-        try? await Task.sleep(for: .seconds(1))
+        try? await Task.sleep(for: Self.pollIntervalForTesting ?? .seconds(1))
       } catch {
         return status
       }
@@ -204,7 +210,7 @@ public actor GitHubOwnerMutationWorkflow {
     while status.running && status.result == nil && !(stopAtCleanup && status.isMergeCleanupPending)
     {
       do {
-        try await Task.sleep(for: .milliseconds(250))
+        try await Task.sleep(for: Self.pollIntervalForTesting ?? .milliseconds(250))
         status = try await read()
       } catch {
         return status

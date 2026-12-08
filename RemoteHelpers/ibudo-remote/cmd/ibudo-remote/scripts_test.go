@@ -12,6 +12,7 @@ import (
 )
 
 func TestHelperFreshnessRejectsChangedSourceWithoutReplacingBundle(t *testing.T) {
+	t.Parallel()
 	repo := repositoryRoot(t)
 	root := t.TempDir()
 	files := []string{
@@ -83,6 +84,7 @@ func TestHelperFreshnessRejectsChangedSourceWithoutReplacingBundle(t *testing.T)
 }
 
 func TestPackagedHelperComparisonRejectsInternallyValidOlderBundle(t *testing.T) {
+	t.Parallel()
 	repo := repositoryRoot(t)
 	root := filepath.Join(t.TempDir(), "remote-helpers")
 	if err := copyTree(filepath.Join(repo, "Ibudo/remote-helpers"), root); err != nil {
@@ -119,6 +121,7 @@ manifest_path.write_text(json.dumps(manifest))
 }
 
 func TestAtomicSwapFailurePreservesOldTreeAndSuccessExchanges(t *testing.T) {
+	t.Parallel()
 	repo := repositoryRoot(t)
 	script := filepath.Join(repo, "scripts", "build-ibudo-remote.sh")
 	root := t.TempDir()
@@ -143,6 +146,7 @@ func TestAtomicSwapFailurePreservesOldTreeAndSuccessExchanges(t *testing.T) {
 }
 
 func TestVerifierRejectsExtraNodesAndIncorrectModes(t *testing.T) {
+	t.Parallel()
 	repo := repositoryRoot(t)
 	source := filepath.Join(repo, "Ibudo", "remote-helpers")
 	verifier := filepath.Join(repo, "scripts", "verify-ibudo-remote-bundle.sh")

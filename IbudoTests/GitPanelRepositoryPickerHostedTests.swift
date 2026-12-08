@@ -31,7 +31,7 @@ final class GitPanelRepositoryPickerHostedTests: XCTestCase {
       dispatch: { .succeeded(ActionDispatchReceipt(actionID: $0.id)) }))
     let window = makeWindow(host: host, width: 400, height: 700)
     defer { window.close() }
-    try await settle()
+    try await settle(milliseconds: 100)
     XCTAssertNil(branchButton(in: host))
     let nodes = accessibilityNodes(in: host)
     XCTAssertFalse(nodes.contains { $0.identifier == "git.repository.choose" })
@@ -273,20 +273,19 @@ final class GitPanelRepositoryPickerHostedTests: XCTestCase {
       charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!
   }
 
-  private func settle() async throws {
-    for _ in 0..<10 {
-      await Task.yield()
-      try await Task.sleep(for: .milliseconds(10))
-    }
+  private func settle(milliseconds: Int = 5) async throws {
+    await Task.yield()
+    try await Task.sleep(for: .milliseconds(milliseconds))
+    await Task.yield()
   }
 
   private func waitUntil(
     file: StaticString = #filePath, line: UInt = #line, _ predicate: () -> Bool
   ) async throws {
-    for _ in 0..<100 {
+    for _ in 0..<500 {
       if predicate() { return }
       await Task.yield()
-      try await Task.sleep(for: .milliseconds(10))
+      try await Task.sleep(for: .milliseconds(2))
     }
     XCTFail("Timed out waiting for repository picker", file: file, line: line)
     throw CancellationError()

@@ -7,6 +7,7 @@ import (
 )
 
 func TestResolveHostUTF8Locale(t *testing.T) {
+	t.Parallel()
 	localeDir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(localeDir, "en_GB.UTF-8"), 0700); err != nil {
 		t.Fatal(err)

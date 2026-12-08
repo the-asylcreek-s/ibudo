@@ -198,6 +198,10 @@ func ensureServer(socketPath, stateDir, namespace string, restart, macStorage bo
 }
 
 func ensureServerWith(socketPath, stateDir, executable string, restart bool, check func(string, time.Time) error, launch func(string, string, time.Time) (string, bool, error), requireOwnedStorage ...bool) (string, bool, error) {
+	return ensureServerForBuild(socketPath, stateDir, executable, buildID, restart, check, launch, requireOwnedStorage...)
+}
+
+func ensureServerForBuild(socketPath, stateDir, executable, expectedBuild string, restart bool, check func(string, time.Time) error, launch func(string, string, time.Time) (string, bool, error), requireOwnedStorage ...bool) (string, bool, error) {
 	if !filepath.IsAbs(socketPath) || !filepath.IsAbs(stateDir) {
 		return "", false, fmt.Errorf("absolute --socket and --state-dir required")
 	}
@@ -221,7 +225,7 @@ func ensureServerWith(socketPath, stateDir, executable string, restart bool, che
 		time.Sleep(50 * time.Millisecond)
 	}
 	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
-	outdated := func(hello event) bool { return serverOutdated(hello, buildID) }
+	outdated := func(hello event) bool { return serverOutdated(hello, expectedBuild) }
 	hello, conn, err := connectServer(socketPath)
 	if err == nil {
 		defer conn.Close()

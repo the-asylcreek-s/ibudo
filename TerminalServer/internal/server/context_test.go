@@ -6,6 +6,7 @@ import (
 )
 
 func TestContextObservesCanonicalStateThroughSocket(t *testing.T) {
+	t.Parallel()
 	s := testServer(t)
 	client := connectTest(t, s)
 	client.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: "context", Cols: 80, Rows: 24})

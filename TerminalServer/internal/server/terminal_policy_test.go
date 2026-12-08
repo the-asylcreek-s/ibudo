@@ -13,6 +13,7 @@ import (
 )
 
 func TestTerminalPolicyOwnerPublication(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	h, err := newHostServices(dir, "first")
 	if err != nil {

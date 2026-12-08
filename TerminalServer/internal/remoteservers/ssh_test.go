@@ -14,6 +14,7 @@ import (
 )
 
 func TestRemoteSSHArguments(t *testing.T) {
+	t.Parallel()
 	user, port, identities, proxy, keys, strict, timeout, yes, local := "owner", uint16(2222), "yes", "proxy %h %p", "/one/known hosts", "yes", uint32(30), "yes", "touch /tmp/never"
 	profile := sshprofile.Profile{
 		Address: "mini-alias", Username: &user, Port: &port, IdentityFiles: []sshprofile.IdentityFile{"one", "two"},
@@ -61,6 +62,7 @@ func TestRemoteSSHArguments(t *testing.T) {
 }
 
 func TestRemoteServerSocketMirrorsNamespace(t *testing.T) {
+	t.Parallel()
 	const home = "/Users/owner"
 	const debug = "Library/Application Support/IbudoDebug/server/server.sock"
 	if got := SocketRelative(filepath.Join(home, debug), home); got != debug {
@@ -72,6 +74,7 @@ func TestRemoteServerSocketMirrorsNamespace(t *testing.T) {
 }
 
 func TestRemoteDiscovery(t *testing.T) {
+	t.Parallel()
 	relative := "Library/Application Support/IbudoDebug/server/server.sock"
 	for _, fixture := range []struct{ name, output, path, code string }{
 		{"found", "found\n/Users/é space\n", "/Users/é space/" + relative, ""},
@@ -124,6 +127,7 @@ exec ` + sshprofile.ShellQuote(executable) + ` -test.run='^TestRemoteSSHListener
 }
 
 func TestRemoteSSHForwardLifecycle(t *testing.T) {
+	t.Parallel()
 	fake, inactive, versions := fakeRemoteSSH(t, "")
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -166,6 +170,7 @@ func TestRemoteSSHForwardLifecycle(t *testing.T) {
 }
 
 func TestRemoteSSHConnectsWithForwardDiagnosticFromRunningProcess(t *testing.T) {
+	t.Parallel()
 	fake, _, _ := fakeRemoteSSH(t, "channel_setup_fwd_listener_tcpip: cannot listen to port: 18080\r\n")
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -180,6 +185,7 @@ func TestRemoteSSHConnectsWithForwardDiagnosticFromRunningProcess(t *testing.T) 
 }
 
 func TestRemoteSSHListenerFixture(t *testing.T) {
+	t.Parallel()
 	socket := os.Getenv("IBUDO_FAKE_SSH_SOCKET")
 	if socket == "" {
 		t.Skip("subprocess fixture only")
@@ -200,6 +206,7 @@ func TestRemoteSSHListenerFixture(t *testing.T) {
 }
 
 func TestRemoteSSHReportsSafeDiscoveryFailures(t *testing.T) {
+	t.Parallel()
 	for _, fixture := range []struct{ name, stdout, stderr, code, phase string }{
 		{"host key", "", "Host key verification failed.", "host_key", "connect"},
 		{"key login", "", "fake: Permission denied (publickey,password).", "key_login_required", "connect"},
@@ -221,6 +228,7 @@ func TestRemoteSSHReportsSafeDiscoveryFailures(t *testing.T) {
 }
 
 func TestRemoteSSHReportsConfigForwardFailure(t *testing.T) {
+	t.Parallel()
 	for _, fixture := range []struct{ name, stderr, code string }{
 		{"busy local port", "bind [127.0.0.1]:18080: Address already in use\r\n" +
 			"channel_setup_fwd_listener_tcpip: cannot listen to port: 18080\r\n" +

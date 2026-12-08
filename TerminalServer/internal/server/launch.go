@@ -80,10 +80,11 @@ func (s *server) launch(r request, policy terminalPolicy) (*exec.Cmd, error) {
 	}
 	shell := env["SHELL"]
 	if r.HostDefaults {
-		home, err := os.UserHomeDir()
+		home, err := s.userHomeDir()
 		if err != nil || !isAbsoluteDirectory(home) {
 			return nil, fmt.Errorf("cannot resolve a usable server home directory")
 		}
+		maps.Copy(env, s.hostEnv)
 		env["HOME"] = home
 		env["TERM"] = "xterm-256color"
 		env["COLORTERM"] = "truecolor"

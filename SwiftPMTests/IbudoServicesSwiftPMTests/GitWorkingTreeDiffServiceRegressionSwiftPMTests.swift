@@ -494,8 +494,8 @@ private struct RegressionGitRepository {
 
   func git(_ arguments: [String]) throws {
     let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-    process.arguments = ["git", "-C", root.path] + arguments
+    process.executableURL = SwiftPMTestGitBinary.url
+    process.arguments = ["-C", root.path] + arguments
     process.standardOutput = Pipe()
     process.standardError = Pipe()
     try process.run()

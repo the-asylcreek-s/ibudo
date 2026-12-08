@@ -147,6 +147,7 @@ func bootstrapSession(t *testing.T, h *hostServices, id string) sessionCommandRe
 }
 
 func TestSessionNativeInterop(t *testing.T) {
+	t.Parallel()
 	path := os.Getenv("IBUDO_STORAGE_INTEROP_FIXTURE")
 	if path == "" {
 		t.Skip("requires native session fixture")
@@ -184,6 +185,7 @@ func TestSessionNativeInterop(t *testing.T) {
 }
 
 func TestSessionReadWithFailedStorageAndLegacyImportRejected(t *testing.T) {
+	t.Parallel()
 	h := &hostServices{storage: &storage.Store{}}
 	h.storage.SetStartupError(storage.ErrUnavailable)
 	for input, expected := range map[string]string{
@@ -198,6 +200,7 @@ func TestSessionReadWithFailedStorageAndLegacyImportRejected(t *testing.T) {
 }
 
 func TestSessionLargeReadThroughSharedExchange(t *testing.T) {
+	t.Parallel()
 	h := sessionFixture(t)
 	payload := strings.Repeat("x", hostapi.PayloadLimit+1)
 	sessionSQL(t, h, "INSERT INTO session_windows (id,selected_workspace_id,payload,updated_at) VALUES ('window','base',?,'stored timestamp')", payload)
@@ -263,6 +266,7 @@ func TestSessionLargeReadThroughSharedExchange(t *testing.T) {
 }
 
 func TestSessionExchangeRejectsReplace(t *testing.T) {
+	t.Parallel()
 	h := sessionFixture(t)
 	digest := sha256.Sum256([]byte("{}"))
 	payload, err := json.Marshal(exchange.Request{Method: "replace", Size: 2, Digest: hex.EncodeToString(digest[:])})

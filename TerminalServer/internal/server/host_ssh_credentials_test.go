@@ -40,6 +40,7 @@ func callCredential(t *testing.T, h *hostServices, identity hostapi.Identity, ow
 }
 
 func TestSSHCredentialOwnerAuthorization(t *testing.T) {
+	t.Parallel()
 	identity := hostapi.Identity{ServerID: "owner", Epoch: "test"}
 	h := &hostServices{identity: identity, changed: make(chan struct{})}
 	for _, method := range []string{"profile", "references", "preflight", "create", "update", "unlink", "delete", "deleteInvalid",
@@ -54,6 +55,7 @@ func TestSSHCredentialOwnerAuthorization(t *testing.T) {
 }
 
 func TestSSHCredentialProfileTransactions(t *testing.T) {
+	t.Parallel()
 	h := nativeSSHHost(t)
 	call := func(method string, request any) hostapi.Response {
 		return callCredential(t, h, h.identity, true, method, request, "")
@@ -139,6 +141,7 @@ func TestSSHCredentialProfileTransactions(t *testing.T) {
 }
 
 func TestSSHCredentialPendingRepairAfterKeychainDeletion(t *testing.T) {
+	t.Parallel()
 	h := nativeSSHHost(t)
 	request := map[string]any{"credentialID": sshprofile.CredentialID{RawValue: credentialA}}
 	callCredential(t, h, h.identity, true, "pending.record", request, "")
@@ -241,6 +244,7 @@ func TestSSHCredentialFixtureProcess(t *testing.T) {
 }
 
 func TestSSHCredentialStagingRequiresOwnerForLargeProfile(t *testing.T) {
+	t.Parallel()
 	h := nativeSSHHost(t)
 	payload, err := json.Marshal(map[string]any{"draft": map[string]any{
 		"displayName": "Large credential profile", "address": "example.invalid",

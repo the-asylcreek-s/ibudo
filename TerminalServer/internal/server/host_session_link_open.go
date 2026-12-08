@@ -144,7 +144,7 @@ func linkOpenPrepare(ctx context.Context, h *hostServices, arguments json.RawMes
 	}}
 	location := prepared.Create.Location
 	if source.kind == "terminal" {
-		location.Path, location.RootPath, err = prepareLocalLink(args, source.cwd, text)
+		location.Path, location.RootPath, err = prepareLocalLink(h, args, source.cwd, text)
 	} else {
 		location.SSHPaneID = args.SourcePaneID
 		location.Path, location.RootPath, prepared.SSH, err = prepareSSHLink(ctx, h, args, source.resource, text)
@@ -160,14 +160,14 @@ func linkOpenPrepare(ctx context.Context, h *hostServices, arguments json.RawMes
 
 // prepareLocalLink returns the path and root to preview. cwd is the server's
 // own lookup unless the app sent one.
-func prepareLocalLink(args *linkOpenArguments, cwd, text string) (file, root string, err error) {
+func prepareLocalLink(h *hostServices, args *linkOpenArguments, cwd, text string) (file, root string, err error) {
 	if args.CWD != nil {
 		// Cleaned, not refused: a shell may report its directory with a trailing slash.
 		if cwd = path.Clean(*args.CWD); !validLocalPath(cwd) {
 			return "", "", sessionRefusal("invalid_request")
 		}
 	}
-	home, _ := os.UserHomeDir()
+	home, _ := h.userHomeDir()
 	file, ok := linktarget.ResolvePath(text, cwd, home)
 	if !ok {
 		return "", "", sessionRefusal("link_unresolved")

@@ -7,6 +7,29 @@ import XCTest
 
 @MainActor
 final class GitBranchInputShutdownHostedAppTests: XCTestCase {
+  private static var pendingSheetEnd: (@MainActor () -> Void)?
+
+  override func setUp() async throws {
+    try await super.setUp()
+    GitBranchInputModalCoordinator.beginSheetForTesting = { _, panel, completion in
+      Self.pendingSheetEnd = completion
+      panel.orderFront(nil)
+    }
+    GitBranchInputModalCoordinator.endSheetForTesting = { _, panel in
+      panel.orderOut(nil)
+      let completion = Self.pendingSheetEnd
+      Self.pendingSheetEnd = nil
+      completion?()
+    }
+  }
+
+  override func tearDown() async throws {
+    GitBranchInputModalCoordinator.beginSheetForTesting = nil
+    GitBranchInputModalCoordinator.endSheetForTesting = nil
+    Self.pendingSheetEnd = nil
+    try await super.tearDown()
+  }
+
   func testShutdownInvalidatesModalAndCompletesCapturedFocusExactlyOnce() async throws {
     _ = NSApplication.shared
     let context = ActionContextSnapshot(focusedWindowID: "shutdown-window")

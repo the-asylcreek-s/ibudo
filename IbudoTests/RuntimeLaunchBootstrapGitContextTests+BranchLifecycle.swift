@@ -6,7 +6,7 @@ import IbudoServices
 import XCTest
 
 @MainActor
-extension RuntimeLaunchBootstrapGitContextTests {
+final class RuntimeLaunchBootstrapGitBranchLifecycleTests: RuntimeLaunchBootstrapGitContextTestCase {
   func testBranchSheetSurvivesReportedDirectoryBecomingRequestedAtSamePath() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }
@@ -48,6 +48,8 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let presentation = try XCTUnwrap(model.branchPresentation)
 
     _ = NSApplication.shared
+    GitBranchInputModalCoordinator.beginSheetForTesting = nil
+    GitBranchInputModalCoordinator.endSheetForTesting = nil
     let parent = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 500, height: 300),
       styleMask: [.titled], backing: .buffered, defer: false

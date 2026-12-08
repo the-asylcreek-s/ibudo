@@ -272,11 +272,14 @@ final class ComposerSourceCommentsViewTests: XCTestCase {
   }
 
   private func drain(_ view: NSView) {
-    for _ in 0..<8 {
-      RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    for _ in 0..<3 {
+      RunLoop.main.run(mode: .default, before: .distantPast)
       view.layoutSubtreeIfNeeded()
       for window in NSApp.windows { window.contentView?.layoutSubtreeIfNeeded() }
     }
+    RunLoop.main.run(until: Date().addingTimeInterval(0.002))
+    view.layoutSubtreeIfNeeded()
+    for window in NSApp.windows { window.contentView?.layoutSubtreeIfNeeded() }
   }
 
   private func keyEvent(keyCode: UInt16, characters: String, in window: NSWindow) throws -> NSEvent

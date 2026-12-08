@@ -28,14 +28,14 @@ func bundledHostToolFixture(t *testing.T) string {
 }
 
 func TestHostDefaultsInstallsToolIntegrations(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("SHELL", "/bin/sh")
-	t.Setenv("ENV", "")
 	source := bundledHostToolFixture(t)
 	attach := func(resources string) *wireClient {
 		s := testServer(t)
 		s.id = "test-owner-epoch"
+		s.hostHome = home
+		s.hostEnv = map[string]string{"SHELL": "/bin/sh", "ENV": ""}
 		s.resourcesRoot = resources
 		c := connectTest(t, s)
 		c.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: "owner-tools", HostDefaults: true})
@@ -71,6 +71,7 @@ func TestHostDefaultsInstallsToolIntegrations(t *testing.T) {
 }
 
 func TestHostDefaultsNeovimRoutes(t *testing.T) {
+	t.Parallel()
 	nvim, err := exec.LookPath("nvim")
 	if err != nil {
 		t.Skip("nvim is required")
@@ -82,6 +83,7 @@ func TestHostDefaultsNeovimRoutes(t *testing.T) {
 	for _, insideTmux := range []bool{false, true} {
 		for _, debug := range []bool{false, true} {
 			t.Run(fmt.Sprintf("tmux=%t/debug=%t", insideTmux, debug), func(t *testing.T) {
+				t.Parallel()
 				s := testServer(t)
 				s.id, s.debugTools = "test-owner-epoch", debug
 				s.resourcesRoot = bundledHostToolFixture(t)
@@ -89,9 +91,8 @@ func TestHostDefaultsNeovimRoutes(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				t.Setenv("HOME", home)
-				t.Setenv("SHELL", "/bin/sh")
-				t.Setenv("ENV", "")
+				s.hostHome = home
+				s.hostEnv = map[string]string{"SHELL": "/bin/sh", "ENV": ""}
 				base := filepath.Join(home, ".ibudo")
 				install := filepath.Join(base, "integrations")
 				route := base

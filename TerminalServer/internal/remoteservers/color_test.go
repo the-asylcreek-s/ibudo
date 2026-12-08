@@ -11,6 +11,7 @@ import (
 )
 
 func TestRemoteServerColorsAllocateAndBackfill(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "remote-servers.json")
 	legacy := SavedServer{

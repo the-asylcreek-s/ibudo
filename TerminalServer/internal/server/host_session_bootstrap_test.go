@@ -11,6 +11,7 @@ import (
 )
 
 func TestSessionBootstrapCreatesOnce(t *testing.T) {
+	t.Parallel()
 	h := sessionFixture(t)
 	req := hostapi.Request{Version: hostapi.Version, ID: "r", Identity: &h.identity, Method: "session.command"}
 	req.Payload = commandPayload("bootstrap", "session.bootstrap", "{}")

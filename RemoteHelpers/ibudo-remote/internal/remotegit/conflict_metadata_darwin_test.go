@@ -7,6 +7,7 @@ import (
 )
 
 func TestConflictRejectsDarwinACL(t *testing.T) {
+	t.Parallel()
 	s, b := conflictFixture(t)
 	path := filepath.Join(b.Root, "file")
 	if output, err := exec.Command("chmod", "+a", "everyone deny delete", path).CombinedOutput(); err != nil {

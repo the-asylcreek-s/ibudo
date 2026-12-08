@@ -20,6 +20,9 @@ final class FileSearchRuntimeStore {
   @ObservationIgnored private var staleMarkerTasks: [WorkspaceTabID: Task<Void, Never>] = [:]
   @ObservationIgnored private var watchRebuildTasks: [WorkspaceTabID: Task<Void, Never>] = [:]
   @ObservationIgnored private var nextWatchRebuildAt: [WorkspaceTabID: ContinuousClock.Instant] = [:]
+  static var defaultWatchRebuildMinimumCooldownForTesting: Duration?
+  @ObservationIgnored var watchRebuildMinimumCooldown: Duration =
+    FileSearchRuntimeStore.defaultWatchRebuildMinimumCooldownForTesting ?? .seconds(1)
   @ObservationIgnored private var isLocalWorkspaceDisplayed = true
   @ObservationIgnored private var deferredWatchChange: (scope: LocalFileWatchScope, reason: String)?
   @ObservationIgnored private var activeSearches: [WorkspaceTabID: FileSearchRequestIdentity] = [:]
@@ -775,7 +778,7 @@ final class FileSearchRuntimeStore {
           return
         }
         let completedAt = ContinuousClock.now
-        nextWatchRebuildAt[tabID] = completedAt + max(.seconds(1), (completedAt - startedAt) * 10)
+        nextWatchRebuildAt[tabID] = completedAt + max(watchRebuildMinimumCooldown, (completedAt - startedAt) * 10)
       }
     )
     snapshotReconciler.startRebuild(activeRebuild, state: state)

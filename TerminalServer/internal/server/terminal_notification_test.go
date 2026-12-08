@@ -14,6 +14,7 @@ import (
 )
 
 func TestTerminalNotificationParserSplitAndBounded(t *testing.T) {
+	t.Parallel()
 	var parser terminalnotification.Parser
 	var events [][2]string
 	emit := func(title, body string) { events = append(events, [2]string{title, body}) }
@@ -30,6 +31,7 @@ func TestTerminalNotificationParserSplitAndBounded(t *testing.T) {
 }
 
 func TestTerminalNotificationActivityWithoutViewer(t *testing.T) {
+	t.Parallel()
 	s := testServer(t)
 	s.id = "notification-epoch"
 	h, err := newHostServices(s.dir, s.id)
@@ -92,6 +94,7 @@ func TestTerminalNotificationActivityWithoutViewer(t *testing.T) {
 }
 
 func TestTerminalNotificationAcknowledgement(t *testing.T) {
+	t.Parallel()
 	s := testServer(t)
 	h, err := newHostServices(s.dir, "notification-epoch")
 	if err != nil {

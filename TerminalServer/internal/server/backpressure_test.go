@@ -17,6 +17,7 @@ import (
 // A viewer that stops reading during a burst must stay attached and converge on
 // canonical state instead of being disconnected by the bounded output queue.
 func TestSlowViewerResynchronizesInsteadOfDisconnecting(t *testing.T) {
+	t.Parallel()
 	s := testServer(t)
 	c := connectTest(t, s)
 	env := map[string]string{"HOME": s.dir + "/shell-home", "PATH": "/usr/bin:/bin", "TERM": "xterm-256color", "PS1": "ready> "}
@@ -67,6 +68,7 @@ func TestSlowViewerResynchronizesInsteadOfDisconnecting(t *testing.T) {
 }
 
 func TestResyncWaitsForQueuedOutput(t *testing.T) {
+	t.Parallel()
 	v := &viewer{out: make(chan event, 1), stale: true}
 	v.out <- event{Type: "output"}
 	events, err := v.resync()
@@ -76,6 +78,7 @@ func TestResyncWaitsForQueuedOutput(t *testing.T) {
 }
 
 func TestSlowViewerBoundsDeferredEvents(t *testing.T) {
+	t.Parallel()
 	conn, peer := net.Pipe()
 	defer conn.Close()
 	defer peer.Close()
@@ -133,6 +136,7 @@ func writtenViewerEvents(t *testing.T, v *viewer) []event {
 }
 
 func TestViewerCoalescesOnlyConsecutiveOutputFromSameTerminal(t *testing.T) {
+	t.Parallel()
 	v := &viewer{out: make(chan event, 8)}
 	v.send(event{Type: "output", TerminalID: "a", Sequence: 1, Data: []byte("a")})
 	v.send(event{Type: "output", TerminalID: "a", Sequence: 2, Data: []byte("b")})
@@ -150,6 +154,7 @@ func TestViewerCoalescesOnlyConsecutiveOutputFromSameTerminal(t *testing.T) {
 }
 
 func TestViewerCapsCoalescedOutputFrames(t *testing.T) {
+	t.Parallel()
 	for _, size := range []int{32 << 10, (32 << 10) - 1} {
 		v := &viewer{out: make(chan event, 3)}
 		for i, n := range []int{32 << 10, size, 2} {
@@ -164,6 +169,7 @@ func TestViewerCapsCoalescedOutputFrames(t *testing.T) {
 }
 
 func TestViewerWritesHeldEventBeforeResyncAndDeferredEvents(t *testing.T) {
+	t.Parallel()
 	term := &terminal{id: "a", sequence: 3, cols: 100, rows: 30, emu: measurementEmulator(t, vt.DefaultScrollbackLimit)}
 	v := &viewer{out: make(chan event, 3), term: term}
 	v.send(event{Type: "output", TerminalID: "a", Sequence: 1, Data: []byte("a")})

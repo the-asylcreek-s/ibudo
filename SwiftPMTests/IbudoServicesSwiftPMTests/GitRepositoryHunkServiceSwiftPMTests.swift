@@ -364,7 +364,7 @@ private struct HunkRepository: Sendable {
   }
   @discardableResult func git(_ arguments: [String]) throws -> String {
     let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+    process.executableURL = SwiftPMTestGitBinary.url
     process.arguments = ["-C", root.path] + arguments
     let pipe = Pipe()
     process.standardOutput = pipe

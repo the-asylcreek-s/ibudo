@@ -45,8 +45,9 @@ func sshConnectionCount(h *hostServices) int {
 }
 
 func TestSSHConnectProfileCreatesRowAndConnection(t *testing.T) {
+	t.Parallel()
 	h, profile := sshConnectHost(t)
-	pinSessionIDs(t, "N1")
+	pinSessionIDs(t, h, "N1")
 	counter := h.sessionCounter
 
 	reply, code := runCommand(h, "c1", "ssh.connect_profile", sshConnectArguments(profile.ID, profile.Revision))
@@ -103,6 +104,7 @@ func TestSSHConnectProfileCreatesRowAndConnection(t *testing.T) {
 }
 
 func TestSSHConnectProfileRefusesStaleRevision(t *testing.T) {
+	t.Parallel()
 	h, profile := sshConnectHost(t)
 	counter, panes := h.sessionCounter, len(sessionRead(t, h).Snapshot.PaneTabs)
 
@@ -113,6 +115,7 @@ func TestSSHConnectProfileRefusesStaleRevision(t *testing.T) {
 }
 
 func TestSSHConnectProfileRefusesMissingAndInvalidProfile(t *testing.T) {
+	t.Parallel()
 	h, profile := sshConnectHost(t)
 	counter, panes := h.sessionCounter, len(sessionRead(t, h).Snapshot.PaneTabs)
 
@@ -140,8 +143,9 @@ func assertSSHConnectWroteNothing(t *testing.T, h *hostServices, counter uint64,
 }
 
 func TestSSHConnectProfileConnectionStartFailureKeepsPane(t *testing.T) {
+	t.Parallel()
 	h, profile := sshConnectHost(t)
-	pinSessionIDs(t, "N1")
+	pinSessionIDs(t, h, "N1")
 	// remember writes the ledger into a directory that does not exist.
 	h.owner.mu.Lock()
 	h.owner.dir = filepath.Join(t.TempDir(), "missing")
@@ -159,8 +163,9 @@ func TestSSHConnectProfileConnectionStartFailureKeepsPane(t *testing.T) {
 }
 
 func TestSSHConnectProfileRetryStartsOnce(t *testing.T) {
+	t.Parallel()
 	h, profile := sshConnectHost(t)
-	pinSessionIDs(t, "N1")
+	pinSessionIDs(t, h, "N1")
 	arguments := sshConnectArguments(profile.ID, profile.Revision)
 
 	first, code := runCommand(h, "c1", "ssh.connect_profile", arguments)
@@ -182,7 +187,7 @@ func TestSSHConnectProfileRetryStartsOnce(t *testing.T) {
 
 func TestSSHConnectProfileRowHoldsNoSecret(t *testing.T) {
 	h, profile := sshConnectHost(t)
-	pinSessionIDs(t, "N1")
+	pinSessionIDs(t, h, "N1")
 	const credential = "AAAAAAAA-1111-2222-3333-444444444444"
 	counter := h.sessionCounter
 	sessionSQL(t, h, "INSERT INTO ssh_credentials (id, created_at, updated_at) VALUES (?, 1, 1)", credential)

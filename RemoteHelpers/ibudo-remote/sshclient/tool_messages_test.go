@@ -11,6 +11,7 @@ import (
 )
 
 func TestToolReplyCompletesOnlyOwnedRequest(t *testing.T) {
+	t.Parallel()
 	local, remote := net.Pipe()
 	defer remote.Close()
 	c := &Client{stream: local, transport: Primary, events: newFrameQueue(), seen: map[string]bool{}, done: make(chan struct{})}
@@ -46,6 +47,7 @@ func TestToolReplyCompletesOnlyOwnedRequest(t *testing.T) {
 }
 
 func TestToolCancellationRetiresPendingRequest(t *testing.T) {
+	t.Parallel()
 	c := &Client{transport: Primary, events: newFrameQueue(), seen: map[string]bool{}}
 	request := Frame{ProtocolVersion: 1, Channel: RemoteToolChannel, RequestID: "tool-comment-two", MessageKind: protocol.RequestKind, Payload: []byte(`{}`)}
 	if err := c.acceptLocked(request); err != nil {

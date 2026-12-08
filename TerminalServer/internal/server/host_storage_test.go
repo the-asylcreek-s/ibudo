@@ -19,6 +19,7 @@ func storageFixture(t *testing.T) (*storage.Store, string) {
 }
 
 func TestStorageNativeSchemaInterop(t *testing.T) {
+	t.Parallel()
 	s := nativeSSHHost(t).storage
 	err := s.WithDatabase(context.Background(), func(db *sql.DB) error {
 		const id = "11111111-2222-3333-4444-555555555555"

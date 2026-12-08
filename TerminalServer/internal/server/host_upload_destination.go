@@ -40,7 +40,7 @@ func (s *server) uploadDestination(id string) (any, string) {
 	report, dir := term.emu.PWDReport(), term.cmd.Dir
 	unlock()
 
-	home, err := os.UserHomeDir()
+	home, err := s.userHomeDir()
 	if err != nil {
 		return nil, "unavailable"
 	}

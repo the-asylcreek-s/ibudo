@@ -20,6 +20,7 @@ import (
 )
 
 func TestSelfCheckIsBoundedAndNormalized(t *testing.T) {
+	t.Parallel()
 	value, err := SelfCheck("linux", "amd64", strings.Repeat("a", 64))
 	if err != nil {
 		t.Fatal(err)
@@ -34,6 +35,7 @@ func TestSelfCheckIsBoundedAndNormalized(t *testing.T) {
 }
 
 func TestAuthenticatedCWDReporterGetsAdmissionReceiptBeforeOneWayForward(t *testing.T) {
+	t.Parallel()
 	base, err := os.MkdirTemp("/tmp", "ibudo-cwd-server-")
 	if err != nil {
 		t.Fatal(err)
@@ -86,6 +88,7 @@ func TestAuthenticatedCWDReporterGetsAdmissionReceiptBeforeOneWayForward(t *test
 }
 
 func TestPrimaryHandshakeKeepsStaticCapabilitiesWhenIngressCreationFails(t *testing.T) {
+	t.Parallel()
 	client := protocol.ClientHello{MinimumProtocolVersion: 1, MaximumProtocolVersion: 1, RequestedCapabilities: []protocol.Capability{protocol.Control, protocol.RemoteToolIngress}, Challenge: bytes.Repeat([]byte{1}, 32), SessionSecret: bytes.Repeat([]byte{2}, 32)}
 	clientLine, _ := json.Marshal(client)
 	var output bytes.Buffer
@@ -103,6 +106,7 @@ func TestPrimaryHandshakeKeepsStaticCapabilitiesWhenIngressCreationFails(t *test
 }
 
 func TestControlHealthReportsIngressFailureAndShutdownIsGraceful(t *testing.T) {
+	t.Parallel()
 	client := protocol.ClientHello{MinimumProtocolVersion: 1, MaximumProtocolVersion: 1, RequestedCapabilities: []protocol.Capability{protocol.Control, protocol.RemoteToolIngress}, Challenge: bytes.Repeat([]byte{1}, 32), SessionSecret: bytes.Repeat([]byte{2}, 32)}
 	clientLine, _ := json.Marshal(client)
 	health := protocol.Frame{ProtocolVersion: 1, Channel: protocol.ControlChannel, RequestID: "health", Sequence: 0, MessageKind: protocol.RequestKind, Payload: []byte(`{"method":"control.health"}`)}
@@ -153,6 +157,7 @@ func TestPrimaryDefaultIngressIgnoresLongTMPDIR(t *testing.T) {
 }
 
 func TestRemoteCWDConfigurationErrorsAreTypedAndPathFree(t *testing.T) {
+	t.Parallel()
 	channel := "v1.AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8.ICEiIyQlJicoKSorLC0uLw"
 	ingressBase, err := os.MkdirTemp("/tmp", "ibudo-cwd-errors-")
 	if err != nil {
@@ -212,6 +217,7 @@ func TestRemoteCWDConfigurationErrorsAreTypedAndPathFree(t *testing.T) {
 }
 
 func TestClientCancellationKeepsTransportAvailableForNextRequest(t *testing.T) {
+	t.Parallel()
 	client := protocol.ClientHello{MinimumProtocolVersion: 1, MaximumProtocolVersion: 1, RequestedCapabilities: []protocol.Capability{protocol.FilesystemTransport}, Challenge: bytes.Repeat([]byte{1}, 32), SessionSecret: bytes.Repeat([]byte{2}, 32)}
 	clientLine, _ := json.Marshal(client)
 	request := protocol.Frame{ProtocolVersion: 1, Channel: protocol.FilesystemChannel, RequestID: "cancel-me", Sequence: 0, MessageKind: protocol.RequestKind, Payload: []byte(`{"method":"fs.unknown"}`)}
@@ -236,6 +242,7 @@ func TestClientCancellationKeepsTransportAvailableForNextRequest(t *testing.T) {
 }
 
 func TestFilesystemNeverCreatesIngress(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	called := false
 	client := protocol.ClientHello{MinimumProtocolVersion: 1, MaximumProtocolVersion: 1, RequestedCapabilities: []protocol.Capability{protocol.FilesystemTransport}, Challenge: bytes.Repeat([]byte{1}, 32), SessionSecret: bytes.Repeat([]byte{2}, 32)}
@@ -254,6 +261,7 @@ func TestFilesystemNeverCreatesIngress(t *testing.T) {
 }
 
 func TestBoundedLineRejectsOversizedAndUnterminatedInput(t *testing.T) {
+	t.Parallel()
 	oversized := append(bytes.Repeat([]byte{'x'}, protocol.MaximumFrameBytes), '\n')
 	if _, err := readBoundedLine(bufio.NewReaderSize(bytes.NewReader(oversized), 64*1024)); err == nil {
 		t.Fatal("newline oversized input accepted")
@@ -265,6 +273,7 @@ func TestBoundedLineRejectsOversizedAndUnterminatedInput(t *testing.T) {
 }
 
 func TestHandshakeBuffersAreWipedAndPipelinedFirstFrameIsPreserved(t *testing.T) {
+	t.Parallel()
 	client := protocol.ClientHello{MinimumProtocolVersion: 1, MaximumProtocolVersion: 1, RequestedCapabilities: []protocol.Capability{protocol.FilesystemTransport}, Challenge: bytes.Repeat([]byte{1}, 32), SessionSecret: bytes.Repeat([]byte{2}, 32)}
 	hello, _ := json.Marshal(client)
 	request := protocol.Frame{ProtocolVersion: 1, Channel: protocol.FilesystemChannel, RequestID: "pipelined", Sequence: 0, MessageKind: protocol.RequestKind, Payload: []byte(`{"method":"fs.unknown"}`)}
@@ -285,6 +294,7 @@ func TestHandshakeBuffersAreWipedAndPipelinedFirstFrameIsPreserved(t *testing.T)
 }
 
 func TestHandshakeRejectsTrailingJSONAndWipesDecodedBuffers(t *testing.T) {
+	t.Parallel()
 	client := protocol.ClientHello{MinimumProtocolVersion: 1, MaximumProtocolVersion: 1, RequestedCapabilities: []protocol.Capability{protocol.FilesystemTransport}, Challenge: bytes.Repeat([]byte{1}, 32), SessionSecret: bytes.Repeat([]byte{2}, 32)}
 	hello, _ := json.Marshal(client)
 	input := append(append(hello, []byte(` {}`)...), '\n')
@@ -307,6 +317,7 @@ func TestHandshakeRejectsTrailingJSONAndWipesDecodedBuffers(t *testing.T) {
 }
 
 func TestLargeHandshakeUsesOneFixedBackingBufferAndWipesIt(t *testing.T) {
+	t.Parallel()
 	client := protocol.ClientHello{MinimumProtocolVersion: 1, MaximumProtocolVersion: 1, RequestedCapabilities: []protocol.Capability{protocol.FilesystemTransport}, Challenge: bytes.Repeat([]byte{1}, 32), SessionSecret: bytes.Repeat([]byte{2}, 32)}
 	hello, _ := json.Marshal(client)
 	input := append(append(hello, bytes.Repeat([]byte{' '}, 512*1024)...), '\n')
@@ -328,6 +339,7 @@ func TestLargeHandshakeUsesOneFixedBackingBufferAndWipesIt(t *testing.T) {
 }
 
 func TestOversizedHandshakeWipesFixedBackingBuffer(t *testing.T) {
+	t.Parallel()
 	input := bytes.Repeat([]byte{'x'}, protocol.MaximumFrameBytes+1)
 	var observation HandshakeBufferObservation
 	err := Serve(io.Discard, bytes.NewReader(input), Options{Transport: protocol.Filesystem, Platform: "linux-amd64", BuildDigest: strings.Repeat("a", 64), HandshakeBufferWiped: func(value HandshakeBufferObservation) { observation = value }})
@@ -373,6 +385,7 @@ func TestPrimaryStartupCleansConfirmedStaleIngress(t *testing.T) {
 }
 
 func TestTrueUnknownRemoteResponseFailsClosed(t *testing.T) {
+	t.Parallel()
 	client := protocol.ClientHello{MinimumProtocolVersion: 1, MaximumProtocolVersion: 1, RequestedCapabilities: []protocol.Capability{protocol.Control, protocol.RemoteToolIngress}, Challenge: bytes.Repeat([]byte{1}, 32), SessionSecret: bytes.Repeat([]byte{2}, 32)}
 	hello, _ := json.Marshal(client)
 	unknown := protocol.Frame{ProtocolVersion: 1, Channel: protocol.RemoteToolChannel, RequestID: "never-owned", Sequence: 1, MessageKind: protocol.ErrorKind, Payload: []byte(`{}`)}
@@ -385,6 +398,7 @@ func TestTrueUnknownRemoteResponseFailsClosed(t *testing.T) {
 }
 
 func TestUnsupportedStdoutDeadlineFailsServeAndCleansIngress(t *testing.T) {
+	t.Parallel()
 	base, err := os.MkdirTemp("/tmp", "ibudo-timeout-")
 	if err != nil {
 		t.Fatal(err)
@@ -572,6 +586,7 @@ func shutdownPrimary(t *testing.T, writer io.Writer, reader *bufio.Reader) {
 }
 
 func TestFilesystemTranscriptReturnsTypedUnsupportedMethod(t *testing.T) {
+	t.Parallel()
 	client := protocol.ClientHello{MinimumProtocolVersion: 1, MaximumProtocolVersion: 1, RequestedCapabilities: []protocol.Capability{protocol.FilesystemTransport}, Challenge: bytes.Repeat([]byte{1}, 32), SessionSecret: bytes.Repeat([]byte{2}, 32)}
 	clientLine, _ := json.Marshal(client)
 	frame := protocol.Frame{ProtocolVersion: 1, Channel: protocol.FilesystemChannel, RequestID: "request-1", Sequence: 0, MessageKind: protocol.RequestKind, Payload: []byte(`{"method":"fs.unknown"}`)}

@@ -27,6 +27,7 @@ func nativeSSHHost(t *testing.T) *hostServices {
 }
 
 func TestSSHProfileAPIRejectsCredentialInjection(t *testing.T) {
+	t.Parallel()
 	h := nativeSSHHost(t)
 	request := hostapi.Request{Version: 1, ID: "request", Identity: &h.identity, Method: "ssh.profiles.create"}
 	for _, payload := range []string{
@@ -43,6 +44,7 @@ func TestSSHProfileAPIRejectsCredentialInjection(t *testing.T) {
 }
 
 func TestSSHProfileAPIInvalidatesAfterCommittedMutation(t *testing.T) {
+	t.Parallel()
 	h := nativeSSHHost(t)
 	request := hostapi.Request{Version: 1, ID: "request", Identity: &h.identity, Method: "ssh.profiles.create", Payload: json.RawMessage(`{"draft":{"displayName":"new","address":"example.invalid","identityFilePaths":[],"tags":[],"setEnv":[]}}`)}
 	reply := h.execute(context.Background(), request)
@@ -88,6 +90,7 @@ func (c *sshStorageWaitContext) Done() <-chan struct{} {
 }
 
 func TestSSHProfileReadRetainsEntryInvalidationCursor(t *testing.T) {
+	t.Parallel()
 	h := nativeSSHHost(t)
 	db, err := storage.OpenDatabase(h.storage.Path(), "rw")
 	if err != nil {

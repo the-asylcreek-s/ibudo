@@ -8,6 +8,7 @@ import (
 )
 
 func TestSSHProtectedListenerPreservesExistingPathsAndUsesPrivateSocket(t *testing.T) {
+	t.Parallel()
 	directory, err := os.MkdirTemp("", "ibudo-protected-")
 	if err != nil {
 		t.Fatal(err)

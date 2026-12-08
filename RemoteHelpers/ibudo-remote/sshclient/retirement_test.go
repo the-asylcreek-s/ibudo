@@ -24,6 +24,7 @@ func (s *retirementStream) Write(data []byte) (int, error) {
 func (s *retirementStream) Close() error { return nil }
 
 func TestRequestBudgetRejectsBeforeWriteAndRetirementDrainsAcceptedRequest(t *testing.T) {
+	t.Parallel()
 	stream := &retirementStream{}
 	c := &Client{stream: stream, transport: Filesystem, pending: map[string]*Request{}, seen: map[string]bool{}, ignored: map[string]ignoredRequest{}, events: newFrameQueue(), done: make(chan struct{}), requestCount: 4095}
 	request, err := c.StartRequest(FilesystemChannel, []byte(`{"method":"fs.stat"}`))
@@ -72,6 +73,7 @@ func (c retirementReplyContext) Done() <-chan struct{} {
 }
 
 func TestRetirementPreservesReplyQueuedWhileNextStartsWaiting(t *testing.T) {
+	t.Parallel()
 	for attempt := 0; attempt < 128; attempt++ {
 		c := &Client{stream: &retirementStream{}, transport: Filesystem, pending: map[string]*Request{}, seen: map[string]bool{}, ignored: map[string]ignoredRequest{}, events: newFrameQueue(), done: make(chan struct{})}
 		request, err := c.StartRequest(FilesystemChannel, []byte(`{"method":"fs.stat"}`))

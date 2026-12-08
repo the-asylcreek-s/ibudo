@@ -50,6 +50,7 @@ func waitSSHState(t *testing.T, h *hostServices, ref managedTerminalReference, s
 }
 
 func TestSSHOwnedPTYSurvivesZeroViewersAndDisconnectsExactGeneration(t *testing.T) {
+	t.Parallel()
 	s := testServer(t)
 	s.host = &hostServices{owner: s, identity: hostapi.Identity{ServerID: "installation", Epoch: "epoch"}, changed: make(chan struct{})}
 	directory, err := os.MkdirTemp("/tmp", "ibudo-ssh-test-")
@@ -165,6 +166,7 @@ else:
 }
 
 func TestSSHManagedLedgerNeverRecreatesAfterRestart(t *testing.T) {
+	t.Parallel()
 	s := testServer(t)
 	snapshot := testSSHConnectionSnapshot()
 	s.managedLedger = map[string]*sshConnectionSnapshot{snapshot.Resource.TerminalID: snapshot}
@@ -193,6 +195,7 @@ func TestSSHManagedLedgerNeverRecreatesAfterRestart(t *testing.T) {
 }
 
 func TestSSHManagedLedgerDropsClosedRecordsAtRestart(t *testing.T) {
+	t.Parallel()
 	s := testServer(t)
 	open, closed := testSSHConnectionSnapshot(), testSSHConnectionSnapshot()
 	closed.Resource.ConnectionID, closed.Resource.TerminalID = "99999999-2222-3333-4444-555555555555", "ssh-closed"
@@ -223,6 +226,7 @@ func TestSSHManagedLedgerDropsClosedRecordsAtRestart(t *testing.T) {
 // The helper bootstrap runs beside the session, so the remote launcher must
 // know which ibudo.session builds are current.
 func TestSSHOwnerCommandCarriesBundledHelperDigests(t *testing.T) {
+	t.Parallel()
 	digests := sshHelperDigests("../../../Ibudo/remote-helpers")
 	if len(digests) == 0 {
 		t.Fatal("bundled helper catalog has no digests")

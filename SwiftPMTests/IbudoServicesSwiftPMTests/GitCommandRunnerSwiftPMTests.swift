@@ -161,4 +161,87 @@ private actor GitRunnerRecordingExecutor: GitProcessExecuting {
     #expect(GitFoundationProcessExecutor.launcherGitURL(for: invocation("/var/empty")) == nil)
   }
 
+  @Test
+  func filterDriverCacheRespectsWorktreeConfigAndIncludedFiles() async throws {
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ibudo-filter-cache-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let home = root.appendingPathComponent("home")
+    try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+    let repo = root.appendingPathComponent("repo")
+    try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+    func runGit(_ args: [String]) throws {
+      let p = Process()
+      p.executableURL = SwiftPMTestGitBinary.url
+      p.arguments = ["-C", repo.path] + args
+      p.environment = ["HOME": home.path, "GIT_CONFIG_NOSYSTEM": "1"]
+      p.standardOutput = Pipe()
+      p.standardError = Pipe()
+      try p.run()
+      p.waitUntilExit()
+      #expect(p.terminationStatus == 0, "git \(args.joined(separator: " ")) failed")
+    }
+    try runGit(["init", "--initial-branch=main"])
+    try runGit(["config", "user.name", "Ibudo Test"])
+    try runGit(["config", "user.email", "ibudo@example.invalid"])
+    try Data("a.txt filter=lfsish\n".utf8).write(to: repo.appendingPathComponent(".gitattributes"))
+    try Data("one\n".utf8).write(to: repo.appendingPathComponent("a.txt"))
+    try runGit(["add", ".gitattributes", "a.txt"])
+    try runGit(["commit", "-m", "initial"])
+    try Data("two\n".utf8).write(to: repo.appendingPathComponent("a.txt"))
+
+    let runner = GitProcessCommandRunner()
+    let env = ["HOME": home.path]
+
+    // First diff warms cache when no filter is configured.
+    let cleanFirst = await runner.run(GitCommandRequest(
+      repoRoot: repo.path, arguments: ["diff"], environmentSnapshot: env, timeout: 10,
+      requestID: GitRequestID("diff-clean")))
+    #expect(cleanFirst.exitCode == 0)
+
+    // Enable worktreeConfig with a required failing filter; cache must invalidate and disable it.
+    try runGit(["config", "extensions.worktreeConfig", "true"])
+    try Data("[filter \"lfsish\"]\n\tclean = /usr/bin/false\n\trequired = true\n".utf8)
+      .write(to: repo.appendingPathComponent(".git/config.worktree"))
+    let withWorktreeFilter = await runner.run(GitCommandRequest(
+      repoRoot: repo.path, arguments: ["diff"], environmentSnapshot: env, timeout: 10,
+      requestID: GitRequestID("diff-worktree")))
+    #expect(withWorktreeFilter.exitCode == 0)
+
+    // Replace worktree filter with an included config containing an inline comment; must bypass cache.
+    try FileManager.default.removeItem(at: repo.appendingPathComponent(".git/config.worktree"))
+    try Data("[filter \"lfsish\"]\n\tclean = /usr/bin/false\n\trequired = true\n".utf8)
+      .write(to: repo.appendingPathComponent(".git/lfs.inc"))
+    let configURL = repo.appendingPathComponent(".git/config")
+    let existingConfig = try String(contentsOf: configURL, encoding: .utf8)
+    try (existingConfig + "\n[include]\n\tpath = lfs.inc ; comment\n")
+      .write(to: configURL, atomically: true, encoding: .utf8)
+    let withIncludedFilter = await runner.run(GitCommandRequest(
+      repoRoot: repo.path, arguments: ["diff"], environmentSnapshot: env, timeout: 10,
+      requestID: GitRequestID("diff-include")))
+    #expect(withIncludedFilter.exitCode == 0)
+
+    // Restore clean repo config, then verify GIT_CONFIG=/dev/null cannot poison cache and
+    // XDG_CONFIG_HOME is tracked even when HOME is unset.
+    try existingConfig.write(to: configURL, atomically: true, encoding: .utf8)
+    let xdgDir = root.appendingPathComponent("xdg")
+    try FileManager.default.createDirectory(
+      at: xdgDir.appendingPathComponent("git"), withIntermediateDirectories: true)
+    try Data("[filter \"lfsish\"]\n\tclean = /usr/bin/false\n\trequired = true\n".utf8)
+      .write(to: xdgDir.appendingPathComponent("git/config"))
+
+    let poisonedProbe = await runner.run(GitCommandRequest(
+      repoRoot: repo.path, arguments: ["diff"],
+      environmentSnapshot: ["XDG_CONFIG_HOME": xdgDir.path, "GIT_CONFIG": "/dev/null"],
+      timeout: 10, requestID: GitRequestID("diff-git-config-env")))
+    #expect(poisonedProbe.exitCode == 0)
+
+    let xdgWithoutHome = await runner.run(GitCommandRequest(
+      repoRoot: repo.path, arguments: ["diff"],
+      environmentSnapshot: ["XDG_CONFIG_HOME": xdgDir.path],
+      timeout: 10, requestID: GitRequestID("diff-xdg-no-home")))
+    #expect(xdgWithoutHome.exitCode == 0)
+  }
+
 }

@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -58,7 +57,7 @@ func tabCreate(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json.
 		sourceTab.WorkspaceID).Scan(&count, &next); err != nil {
 		return nil, err
 	}
-	ids, err := newSessionIDs(3)
+	ids, err := h.mintSessionIDs(3)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +74,7 @@ func tabCreate(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json.
 }
 
 // workspaceCreate appends a workspace to the first workspace's window.
-func workspaceCreate(ctx context.Context, _ *hostServices, tx *sql.Tx, arguments json.RawMessage, now time.Time) (*sessionEffect, error) {
+func workspaceCreate(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json.RawMessage, now time.Time) (*sessionEffect, error) {
 	args := decodeSessionRequest[workspaceCreateArguments](bytes.NewReader(arguments))
 	if args == nil {
 		return nil, sessionRefusal("invalid_request")
@@ -96,11 +95,11 @@ func workspaceCreate(ctx context.Context, _ *hostServices, tx *sql.Tx, arguments
 	if name == "" {
 		name = fmt.Sprintf("Workspace %d", count+1)
 	}
-	home, err := os.UserHomeDir()
+	home, err := h.userHomeDir()
 	if err != nil || home == "" {
 		return nil, sessionRefusal("cwd_unavailable")
 	}
-	ids, err := newSessionIDs(4)
+	ids, err := h.mintSessionIDs(4)
 	if err != nil {
 		return nil, err
 	}
@@ -200,16 +199,4 @@ func (n newTab) write(ctx context.Context, tx *sql.Tx, title string, now time.Ti
 	upserts.PaneTabs = append(upserts.PaneTabs, pane)
 	upserts.LayoutSnapshots = append(upserts.LayoutSnapshots, row)
 	return nil
-}
-
-func newSessionIDs(count int) ([]string, error) {
-	ids := make([]string, count)
-	for i := range ids {
-		id, err := newSessionID()
-		if err != nil {
-			return nil, sessionRefusal("internal_error")
-		}
-		ids[i] = id
-	}
-	return ids, nil
 }

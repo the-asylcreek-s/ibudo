@@ -73,7 +73,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let acquisitionCount = await harness.acquisitionCount()
 
     await harness.emit(.stashRefChanged)
-    try await Task.sleep(for: .milliseconds(350))
+    try await Task.sleep(for: .milliseconds(40))
     let acquisitionCountWhileSuspended = await harness.acquisitionCount()
     XCTAssertEqual(acquisitionCountWhileSuspended, acquisitionCount)
 

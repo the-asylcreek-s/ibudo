@@ -14,6 +14,7 @@ import (
 )
 
 func TestHostGitAbandonedOutputExpiresWithoutAnotherRequest(t *testing.T) {
+	t.Parallel()
 	for _, transport := range []string{"local", "disconnected-ssh"} {
 		t.Run(transport, func(t *testing.T) {
 			var g *git.Service

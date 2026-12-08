@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -52,6 +53,7 @@ func attachNotificationTmux(t *testing.T, s *server, home, socket, binary, id, s
 		return false
 	})
 	helper := exec.Command(filepath.Join(home, ".ibudo", "tool-helper"), "internal-tmux-monitor", socket, tty)
+	helper.Env = append(os.Environ(), "HOME="+home)
 	if err := helper.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -65,6 +67,7 @@ func attachNotificationTmux(t *testing.T, s *server, home, socket, binary, id, s
 }
 
 func TestTmuxNotificationLinkedWindowsAndOwnerFocus(t *testing.T) {
+	t.Parallel()
 	binary := findHostTool("tmux")
 	if binary == "" {
 		t.Skip("tmux is required")
@@ -110,6 +113,7 @@ func TestTmuxNotificationLinkedWindowsAndOwnerFocus(t *testing.T) {
 }
 
 func TestTmuxNotificationPassthrough(t *testing.T) {
+	t.Parallel()
 	binary := findHostTool("tmux")
 	if binary == "" {
 		t.Skip("tmux is required")
@@ -187,6 +191,7 @@ func TestTmuxNotificationPassthrough(t *testing.T) {
 }
 
 func TestTmuxNotificationObserverStops(t *testing.T) {
+	t.Parallel()
 	binary := findHostTool("tmux")
 	if binary == "" {
 		t.Skip("tmux is required")
@@ -229,6 +234,7 @@ func TestTmuxNotificationObserverStops(t *testing.T) {
 }
 
 func TestTmuxNotificationDecodeSplitOutput(t *testing.T) {
+	t.Parallel()
 	parser := terminalnotification.NewTmuxParser()
 	var events [][2]string
 	emit := func(title, body string) { events = append(events, [2]string{title, body}) }

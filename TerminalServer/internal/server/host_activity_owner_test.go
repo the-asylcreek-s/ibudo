@@ -14,6 +14,7 @@ import (
 )
 
 func TestActivityOwnerRPC(t *testing.T) {
+	t.Parallel()
 	a, store, identity := activityFixture(t)
 	h := &hostServices{identity: identity, activity: a, storage: store, changed: make(chan struct{})}
 	peer := context.Background()
@@ -107,6 +108,7 @@ func TestActivityOwnerRPC(t *testing.T) {
 }
 
 func TestStorageStatusRPC(t *testing.T) {
+	t.Parallel()
 	a, store, identity := activityFixture(t)
 	h := &hostServices{identity: identity, storage: store, changed: make(chan struct{})}
 	peer := context.Background()

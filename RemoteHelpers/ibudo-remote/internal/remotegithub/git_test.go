@@ -12,6 +12,7 @@ import (
 )
 
 func TestFetchValidatesEffectiveURLAndScopesCredentials(t *testing.T) {
+	t.Parallel()
 	service, request := fixture(t)
 	configure := func(args ...string) {
 		t.Helper()
@@ -48,6 +49,7 @@ func TestFetchValidatesEffectiveURLAndScopesCredentials(t *testing.T) {
 	}
 }
 func TestContextGitSharesSnapshotAndRejectsDifferentBinding(t *testing.T) {
+	t.Parallel()
 	service, request := fixture(t)
 	request.GitHubContext = execute(service, request).Context
 	request.Method = "git.run"
@@ -71,6 +73,7 @@ func TestContextGitSharesSnapshotAndRejectsDifferentBinding(t *testing.T) {
 }
 
 func TestCleanupFetchShapeUsesVerifiedRepositoryAllowlist(t *testing.T) {
+	t.Parallel()
 	service, request := fixture(t)
 	// The cleanup coordinator refreshes the verified remote branch before deleting
 	// a local branch. Exercise its exact command shape through the helper adapter.

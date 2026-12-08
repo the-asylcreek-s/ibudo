@@ -12,6 +12,7 @@ import (
 )
 
 func TestEventWriterRoundTrip(t *testing.T) {
+	t.Parallel()
 	for _, size := range []int{0, 65535, 65536, 65537, 65538, 65539, 1 << 20} {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
 			payload := make([]byte, size)
@@ -51,6 +52,7 @@ func (w boundedEventWriter) Write(data []byte) (int, error) {
 }
 
 func TestLargeEventWriterBoundsEncodingBuffer(t *testing.T) {
+	t.Parallel()
 	if err := writeEvent(boundedEventWriter{maximum: 32 << 10}, event{Type: "snapshot", Data: make([]byte, 4<<20)}); err != nil {
 		t.Fatal(err)
 	}
@@ -71,6 +73,7 @@ func (w *failingEventWriter) Write(data []byte) (int, error) {
 }
 
 func TestEventWriterPropagatesWriteFailures(t *testing.T) {
+	t.Parallel()
 	payload := make([]byte, 65537)
 	e := event{Type: "snapshot", Data: payload}
 	var expected bytes.Buffer
@@ -90,6 +93,7 @@ func TestEventWriterPropagatesWriteFailures(t *testing.T) {
 }
 
 func TestLargeEventWriterHonorsConnectionDeadline(t *testing.T) {
+	t.Parallel()
 	writer, reader := net.Pipe()
 	defer writer.Close()
 	defer reader.Close()

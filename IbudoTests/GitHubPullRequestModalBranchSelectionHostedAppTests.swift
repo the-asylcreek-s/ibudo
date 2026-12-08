@@ -9,6 +9,18 @@ import XCTest
 
 @MainActor
 final class GitHubPullRequestModalBranchSelectionHostedAppTests: XCTestCase {
+  override func setUp() {
+    super.setUp()
+    GitHubModalCoordinator.beginSheetForTesting = { _, panel in panel.orderFront(nil) }
+    GitHubModalCoordinator.endSheetForTesting = { _, panel in panel.orderOut(nil) }
+  }
+
+  override func tearDown() {
+    GitHubModalCoordinator.beginSheetForTesting = nil
+    GitHubModalCoordinator.endSheetForTesting = nil
+    super.tearDown()
+  }
+
   private func accessibilityFrame(
     identifier: String, in element: Any, depth: Int = 0
   ) -> NSRect? {

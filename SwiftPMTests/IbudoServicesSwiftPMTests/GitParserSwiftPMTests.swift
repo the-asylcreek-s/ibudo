@@ -572,8 +572,8 @@ private struct ParserTemporaryGitRepository {
 
   func gitOutput(_ arguments: [String]) throws -> Data {
     let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-    process.arguments = ["git", "-C", root.path] + arguments
+    process.executableURL = SwiftPMTestGitBinary.url
+    process.arguments = ["-C", root.path] + arguments
     let stdout = Pipe()
     let stderr = Pipe()
     process.standardOutput = stdout

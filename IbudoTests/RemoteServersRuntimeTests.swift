@@ -12,6 +12,18 @@ import XCTest
 
 @MainActor
 final class RemoteServersRuntimeTests: XCTestCase {
+  override func setUp() {
+    super.setUp()
+    RemoteServersRuntime.retryDelayForTesting = .milliseconds(10)
+    ServerSnippetsRuntime.retryDelayForTesting = .milliseconds(10)
+  }
+
+  override func tearDown() {
+    RemoteServersRuntime.retryDelayForTesting = nil
+    ServerSnippetsRuntime.retryDelayForTesting = nil
+    super.tearDown()
+  }
+
   /// Stand in for the owners' session commands; a graph keeps no reference of its own.
   var standIns: [PaneCreateServer] = []
 

@@ -111,6 +111,8 @@ final class GitBranchInputModalCoordinator: NSObject {
   private var applicationUpdateObserver: NSObjectProtocol?
   private(set) var requestForTesting: GitBranchInputModalRequest?
   private(set) var windowForTesting: NSPanel?
+  static var beginSheetForTesting: (@MainActor (NSWindow, NSPanel, @escaping @MainActor () -> Void) -> Void)?
+  static var endSheetForTesting: (@MainActor (NSWindow, NSPanel) -> Void)?
   private(set) var inputForTesting: NSTextField?
   private(set) var detailForTesting: NSTextField?
   private(set) var feedbackForTesting: NSTextField?
@@ -164,9 +166,15 @@ final class GitBranchInputModalCoordinator: NSObject {
     }
     return await withCheckedContinuation { continuation in
       self.continuation = continuation
-      parentWindow.beginSheet(panel) { [weak self] _ in
-        MainActor.assumeIsolated {
+      if let beginSheet = Self.beginSheetForTesting {
+        beginSheet(parentWindow, panel) { [weak self] in
           self?.sheetDidEnd()
+        }
+      } else {
+        parentWindow.beginSheet(panel) { [weak self] _ in
+          MainActor.assumeIsolated {
+            self?.sheetDidEnd()
+          }
         }
       }
       panel.makeFirstResponder(inputForTesting)
@@ -233,7 +241,11 @@ final class GitBranchInputModalCoordinator: NSObject {
     guard continuation != nil, request != nil, pendingOutcome == nil else { return }
     pendingOutcome = outcome
     if let sheetParentWindow, let windowForTesting {
-      sheetParentWindow.endSheet(windowForTesting)
+      if let endSheet = Self.endSheetForTesting {
+        endSheet(sheetParentWindow, windowForTesting)
+      } else {
+        sheetParentWindow.endSheet(windowForTesting)
+      }
     } else {
       windowForTesting?.orderOut(nil)
       complete(outcome)

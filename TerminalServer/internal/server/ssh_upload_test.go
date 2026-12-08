@@ -16,6 +16,7 @@ import (
 )
 
 func TestSSHUploadChunksAndCommitRetainOnePublication(t *testing.T) {
+	t.Parallel()
 	catalogRoot := "../../../Ibudo/remote-helpers"
 	catalog, err := sshclient.LoadCatalog(catalogRoot)
 	if err != nil {

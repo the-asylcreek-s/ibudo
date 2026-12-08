@@ -87,6 +87,7 @@ func TestOwnerResizeRepairNeedsRacingOutput(t *testing.T) {
 }
 
 func TestOwnerResizeRepairIsSkippedWithoutFollowers(t *testing.T) {
+	t.Parallel()
 	emu, err := vt.New(52, 12, -1)
 	if err != nil {
 		t.Fatal(err)

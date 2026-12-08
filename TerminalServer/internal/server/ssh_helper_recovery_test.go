@@ -19,12 +19,10 @@ import (
 )
 
 func TestSSHHelperRecovery(t *testing.T) {
-	oldDelays := sshHelperRetryDelays
-	sshHelperRetryDelays = [3]time.Duration{10 * time.Millisecond, 20 * time.Millisecond, 40 * time.Millisecond}
-	t.Cleanup(func() { sshHelperRetryDelays = oldDelays })
-
+	t.Parallel()
 	for _, mode := range []string{"primary", "filesystem", "exhausted", "incompatible", "master_exit", "hung"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			root, err := filepath.Abs("../../../Ibudo/remote-helpers")
 			if err != nil {
 				t.Fatal(err)
@@ -38,6 +36,10 @@ func TestSSHHelperRecovery(t *testing.T) {
 				t.Skip(err)
 			}
 			s := testServer(t)
+			s.sshHelperRetryDelays = []time.Duration{10 * time.Millisecond, 20 * time.Millisecond, 40 * time.Millisecond}
+			if mode == "hung" {
+				s.sshHelperHealthIdle, s.sshHelperHealthDeadline = 15*time.Millisecond, 25*time.Millisecond
+			}
 			s.host = &hostServices{owner: s, changed: make(chan struct{}), trace: trace.New(t.TempDir(), hostapi.Identity{})}
 			snapshot := testSSHConnectionSnapshot()
 			snapshot.State = sshConnected
@@ -87,7 +89,7 @@ func TestSSHHelperRecovery(t *testing.T) {
 				}
 				cmd := exec.Command(filepath.Join(root, artifact.Path), "serve", "--stdio", "--transport", string(transport))
 				if mode == "incompatible" && starts > 1 {
-					cmd = exec.Command("/bin/sh", "-c", `printf 'private stderr\n' >&2; printf '{}\n'`)
+					cmd = exec.Command("/bin/sh", "-c", `IFS= read -r _ || true; printf 'private stderr\n' >&2; printf '{}\n'`)
 				}
 				cmd.Env = append(os.Environ(), "HOME="+home)
 				process, err := startSSHHelperCommand(ctx, cmd)
@@ -100,10 +102,6 @@ func TestSSHHelperRecovery(t *testing.T) {
 				}
 				return process, err
 			}
-			oldIdle, oldDeadline := sshHelperHealthIdle, sshHelperHealthDeadline
-			if mode == "hung" {
-				sshHelperHealthIdle, sshHelperHealthDeadline = 15*time.Millisecond, 25*time.Millisecond
-			}
 			stopped := make(chan struct{})
 			go func() {
 				defer close(stopped)
@@ -112,7 +110,6 @@ func TestSSHHelperRecovery(t *testing.T) {
 			defer func() {
 				cancel()
 				<-stopped
-				sshHelperHealthIdle, sshHelperHealthDeadline = oldIdle, oldDeadline
 			}()
 			ready := waitSSHHelper(t, s, c, "ready", "")
 			if mode == "primary" {

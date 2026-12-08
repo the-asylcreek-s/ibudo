@@ -185,6 +185,7 @@ func storedDiffOf(t *testing.T, h *hostServices, paneID string) map[string]any {
 }
 
 func TestSessionDiffOpenCreatesTheRowForEachSource(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, fixture, source string
 		slotID                string
@@ -200,7 +201,7 @@ func TestSessionDiffOpenCreatesTheRowForEachSource(t *testing.T) {
 			h, _ := diffHost(t, map[string]string{"stash@{0}": diffStashObject})
 			before := sessionRead(t, h)
 			counter := h.sessionCounter
-			pinSessionIDs(t, "N1")
+			pinSessionIDs(t, h, "N1")
 			diff := diffFixture(t, tc.fixture)
 			reply, code := openDiff(h, "c1", diffArguments(t, "t1", tc.source, diff))
 			if code != "" {
@@ -238,13 +239,14 @@ func TestSessionDiffOpenCreatesTheRowForEachSource(t *testing.T) {
 }
 
 func TestSessionDiffOpenStoresTheContextAsGiven(t *testing.T) {
+	t.Parallel()
 	h, _ := diffHost(t, nil)
 	diff := withDiff(diffFixture(t, "uncommitted"), map[string]any{
 		"futureKey":            map[string]any{"list": []any{"one", "two"}},
 		"fileRailState":        map[string]any{"isVisible": true, "filterText": "go"},
 		"rendererRestoreState": map[string]any{"values": map[string]any{"scroll": "40"}},
 	})
-	pinSessionIDs(t, "N1")
+	pinSessionIDs(t, h, "N1")
 	if _, code := openDiff(h, "c1", diffArguments(t, "t1", "p1", diff)); code != "" {
 		t.Fatal(code)
 	}
@@ -254,8 +256,9 @@ func TestSessionDiffOpenStoresTheContextAsGiven(t *testing.T) {
 }
 
 func TestSessionDiffOpenWithoutASenderPaneUsesTheContextSource(t *testing.T) {
+	t.Parallel()
 	h, _ := diffHost(t, nil)
-	pinSessionIDs(t, "N1")
+	pinSessionIDs(t, h, "N1")
 	// The context names p1, which sits in s1.
 	reply, code := openDiff(h, "c1", diffArguments(t, "t1", "", diffFixture(t, "uncommitted")))
 	if code != "" || reply.Created["slotID"] != "s1" {
@@ -264,6 +267,7 @@ func TestSessionDiffOpenWithoutASenderPaneUsesTheContextSource(t *testing.T) {
 }
 
 func TestSessionDiffOpenRefusals(t *testing.T) {
+	t.Parallel()
 	uncommitted := diffFixture(t, "uncommitted")
 	stash := diffFixture(t, "stash")
 	sshStash := diffFixture(t, "stash-ssh")
@@ -311,6 +315,7 @@ func TestSessionDiffOpenRefusals(t *testing.T) {
 }
 
 func TestSessionDiffOpenRefusesBadArguments(t *testing.T) {
+	t.Parallel()
 	h, _ := diffHost(t, nil)
 	diff := string(mustJSON(t, diffFixture(t, "uncommitted")))
 	for name, tc := range map[string]struct{ arguments, code string }{
@@ -326,12 +331,13 @@ func TestSessionDiffOpenRefusesBadArguments(t *testing.T) {
 }
 
 func TestSessionDiffOpenReusesByKey(t *testing.T) {
+	t.Parallel()
 	h, _ := diffHost(t, map[string]string{"stash@{0}": diffStashObject, "stash@{2}": diffStashObject})
 	first := withDiff(diffFixture(t, "stash"), map[string]any{
 		"selectedFile":  "a.go",
 		"fileRailState": map[string]any{"isVisible": true, "filterText": "go"},
 	})
-	pinSessionIDs(t, "N1")
+	pinSessionIDs(t, h, "N1")
 	created, code := openDiff(h, "c1", diffArguments(t, "t1", "p1", first))
 	if code != "" || created.Created["outcome"] != "created" {
 		t.Fatal(created, code)
@@ -377,9 +383,10 @@ func TestSessionDiffOpenReusesByKey(t *testing.T) {
 }
 
 func TestSessionDiffOpenUnchangedReuseWritesNothing(t *testing.T) {
+	t.Parallel()
 	h, _ := diffHost(t, nil)
 	diff := diffFixture(t, "uncommitted")
-	pinSessionIDs(t, "N1")
+	pinSessionIDs(t, h, "N1")
 	if _, code := openDiff(h, "c1", diffArguments(t, "t1", "p1", diff)); code != "" {
 		t.Fatal(code)
 	}
@@ -398,9 +405,10 @@ func TestSessionDiffOpenUnchangedReuseWritesNothing(t *testing.T) {
 
 // A pane saved before IBD-357 calls the uncommitted diff "working_tree" and carries a mode.
 func TestSessionDiffOpenReusesALegacyUncommittedPane(t *testing.T) {
+	t.Parallel()
 	h, _ := diffHost(t, nil)
 	diff := diffFixture(t, "uncommitted")
-	pinSessionIDs(t, "N1")
+	pinSessionIDs(t, h, "N1")
 	if _, code := openDiff(h, "c1", diffArguments(t, "t1", "p1", diff)); code != "" {
 		t.Fatal(code)
 	}
@@ -415,6 +423,7 @@ func TestSessionDiffOpenReusesALegacyUncommittedPane(t *testing.T) {
 }
 
 func TestSessionDiffOpenDoesNotReuseAnotherPane(t *testing.T) {
+	t.Parallel()
 	uncommitted := diffFixture(t, "uncommitted")
 	for _, tc := range []struct {
 		name, existing, tab, source string
@@ -441,7 +450,7 @@ func TestSessionDiffOpenDoesNotReuseAnotherPane(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, _ := diffHost(t, map[string]string{"stash@{0}": diffStashObject, "stash@{1}": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"})
-			pinSessionIDs(t, "N1", "N2")
+			pinSessionIDs(t, h, "N1", "N2")
 			if _, code := openDiff(h, "c1", diffArguments(t, "t1", "p1", diffFixture(t, tc.existing))); code != "" {
 				t.Fatal(code)
 			}
@@ -454,6 +463,7 @@ func TestSessionDiffOpenDoesNotReuseAnotherPane(t *testing.T) {
 }
 
 func TestSessionDiffOpenResolvesAStash(t *testing.T) {
+	t.Parallel()
 	stash := diffFixture(t, "stash")
 	for _, tc := range []struct {
 		name    string
@@ -467,7 +477,7 @@ func TestSessionDiffOpenResolvesAStash(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h, fake := diffHost(t, tc.stashes)
 			counter := h.sessionCounter
-			pinSessionIDs(t, "N1")
+			pinSessionIDs(t, h, "N1")
 			_, code := openDiff(h, "c1", diffArguments(t, "t1", "p1", stash))
 			if code != tc.code {
 				t.Fatalf("got %q, want %q", code, tc.code)
@@ -489,6 +499,7 @@ func TestSessionDiffOpenResolvesAStash(t *testing.T) {
 }
 
 func TestSessionDiffOpenOtherSourcesDoNotReachGit(t *testing.T) {
+	t.Parallel()
 	h, fake := diffHost(t, nil)
 	for i, name := range []string{"uncommitted", "commit", "branch"} {
 		if _, code := openDiff(h, fmt.Sprint("c", i), diffArguments(t, "t1", "p1", diffFixture(t, name))); code != "" {
@@ -501,9 +512,10 @@ func TestSessionDiffOpenOtherSourcesDoNotReachGit(t *testing.T) {
 }
 
 func TestSessionDiffOpenStashRetryReturnsTheReceipt(t *testing.T) {
+	t.Parallel()
 	h, fake := diffHost(t, map[string]string{"stash@{0}": diffStashObject})
 	arguments := diffArguments(t, "t1", "p1", diffFixture(t, "stash"))
-	pinSessionIDs(t, "N1")
+	pinSessionIDs(t, h, "N1")
 	first, code := openDiff(h, "c1", arguments)
 	if code != "" {
 		t.Fatal(code)
@@ -532,10 +544,11 @@ func TestSessionDiffOpenStashTimesOut(t *testing.T) {
 }
 
 func TestSessionDiffOpenResolvesAnSSHStashThroughTheConnection(t *testing.T) {
+	t.Parallel()
 	sshStash := diffFixture(t, "stash-ssh")
 	t.Run("match", func(t *testing.T) {
 		h, fake, _ := diffSSHHost(t, map[string]string{"stash@{1}": diffStashObject})
-		pinSessionIDs(t, "N1")
+		pinSessionIDs(t, h, "N1")
 		reply, code := openDiff(h, "c1", diffArguments(t, "t2", "ssh1", sshStash))
 		if code != "" || reply.Created["slotID"] != "s1" {
 			t.Fatal(reply, code)
@@ -575,6 +588,7 @@ func TestSessionDiffOpenResolvesAnSSHStashThroughTheConnection(t *testing.T) {
 // decoder test in IbudoTests/SessionPaneCreateFixtureTests.swift. Run with
 // IBUDO_PANE_FIXTURE_DIR=$PWD/testdata/panes.
 func TestSessionDiffOpenExportFixtures(t *testing.T) {
+	t.Parallel()
 	dir := os.Getenv("IBUDO_PANE_FIXTURE_DIR")
 	if dir == "" {
 		t.Skip("set IBUDO_PANE_FIXTURE_DIR to export the created pane rows")
@@ -587,7 +601,7 @@ func TestSessionDiffOpenExportFixtures(t *testing.T) {
 		{"diff-uncommitted", "7B5C1E2A-0000-4000-8000-000000000004", "uncommitted"},
 		{"diff-stash", "7B5C1E2A-0000-4000-8000-000000000005", "stash"},
 	} {
-		pinSessionIDs(t, tc.id)
+		pinSessionIDs(t, h, tc.id)
 		if _, code := openDiff(h, tc.name, diffArguments(t, "t1", "p1", diffFixture(t, tc.fixture))); code != "" {
 			t.Fatal(tc.name, code)
 		}

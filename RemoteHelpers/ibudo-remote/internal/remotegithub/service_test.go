@@ -38,6 +38,7 @@ func execute(service *Service, request remotegit.Request) remotegit.Result {
 	return service.Execute(context.Background(), request, nil, func(remotegit.Event) error { return nil })
 }
 func TestContextBindingFreshnessEndAndCapacity(t *testing.T) {
+	t.Parallel()
 	service, request := fixture(t)
 	result := execute(service, request)
 	if result.Context == "" {
@@ -81,6 +82,7 @@ func TestContextBindingFreshnessEndAndCapacity(t *testing.T) {
 	}
 }
 func TestCredentialPrecedenceIsolationAndStoredLogin(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	log := filepath.Join(root, "calls")
 	script := "#!/bin/sh\nprintf called >> '" + log + "'\n[ -z \"$GH_TOKEN$GITHUB_TOKEN$GH_ENTERPRISE_TOKEN$GITHUB_ENTERPRISE_TOKEN$GH_DEBUG\" ] || exit 1\n[ \"$GH_CONFIG_DIR\" = custom ] || exit 2\nprintf stored-secret\\n"
@@ -115,6 +117,7 @@ func TestCredentialPrecedenceIsolationAndStoredLogin(t *testing.T) {
 	}
 }
 func TestProtocolCannotSupplyPrivateSnapshot(t *testing.T) {
+	t.Parallel()
 	var request remotegit.Request
 	if err := remotegit.Decode([]byte(`{"method":"github.begin","Snapshot":{"GH_TOKEN":"secret"}}`), &request); err == nil {
 		t.Fatal("accepted private snapshot")
@@ -126,6 +129,7 @@ func TestProtocolCannotSupplyPrivateSnapshot(t *testing.T) {
 	}
 }
 func TestEnvironmentCaptureRunsRootHooksWithoutStartupOutput(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	root := t.TempDir()
 	shell, err := exec.LookPath("bash")
@@ -154,6 +158,7 @@ func TestEnvironmentCaptureRunsRootHooksWithoutStartupOutput(t *testing.T) {
 	}
 }
 func TestPrivateProcessCancellationBoundedAndRedacted(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	before := time.Now()
@@ -168,6 +173,7 @@ func TestPrivateProcessCancellationBoundedAndRedacted(t *testing.T) {
 }
 
 func TestSharedHTTPWireFixture(t *testing.T) {
+	t.Parallel()
 	data, err := os.ReadFile("../../testdata/protocol-v1/github-http.json")
 	if err != nil {
 		t.Fatal(err)
@@ -194,6 +200,7 @@ func TestSharedHTTPWireFixture(t *testing.T) {
 	}
 }
 func TestInspectWireResolvesSSHWithoutRequiringStoredLogin(t *testing.T) {
+	t.Parallel()
 	service, request := fixture(t)
 	tools := t.TempDir()
 	ssh := "#!/bin/sh\nprintf 'hostname github.com\\n'\n"
@@ -234,6 +241,7 @@ func TestInspectWireResolvesSSHWithoutRequiringStoredLogin(t *testing.T) {
 	}
 }
 func TestRelativeAndEmptyToolPathsUseRepositoryRoot(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "gh"), []byte("#!/bin/sh\nexit 0"), 0700); err != nil {
 		t.Fatal(err)
@@ -246,6 +254,7 @@ func TestRelativeAndEmptyToolPathsUseRepositoryRoot(t *testing.T) {
 }
 
 func TestSupportedDirectoryHooksCaptureIndependentRoots(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"zsh", "fish"} {
 		t.Run(name, func(t *testing.T) {
 			shell, err := exec.LookPath(name)
@@ -319,6 +328,7 @@ func TestAuthenticatedSessionPreservesCustomKeyringBus(t *testing.T) {
 }
 
 func TestTokenInspectionSkipsSlowStoredLoginForKnownHosts(t *testing.T) {
+	t.Parallel()
 	service, request := fixture(t)
 	tools := t.TempDir()
 	marker := filepath.Join(tools, "gh-called")
@@ -358,6 +368,7 @@ func TestTokenInspectionSkipsSlowStoredLoginForKnownHosts(t *testing.T) {
 }
 
 func TestUnknownEnterpriseInspectionUsesStoredLogin(t *testing.T) {
+	t.Parallel()
 	service, request := fixture(t)
 	tools := t.TempDir()
 	if err := os.WriteFile(filepath.Join(tools, "gh"), []byte("#!/bin/sh\n[ \"$4\" = git.enterprise.example ] || exit 1\nprintf 'stored-secret\\n'\n"), 0700); err != nil {

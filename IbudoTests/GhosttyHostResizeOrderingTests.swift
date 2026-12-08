@@ -95,7 +95,7 @@ final class GhosttyHostResizeOrderingTests: XCTestCase {
       window.close()
     }
     _ = try XCTUnwrap(coordinator.surface)
-    settle()
+    settle(for: probe)
     XCTAssertFalse(probe.viewports.isEmpty, "Initial attachment must publish a viewport")
     XCTAssertEqual(delegate.sizes.last?.columns, coordinator.surface?.size()?.columns)
     assertReplies(probe, phase: "initial attachment")
@@ -104,7 +104,7 @@ final class GhosttyHostResizeOrderingTests: XCTestCase {
       probe.reset()
       view.setFrameSize(NSSize(width: width, height: 600))
       coordinator.synchronizeMetrics()
-      settle()
+      settle(for: probe)
       assertReplies(probe, phase: "width \(width)")
       XCTAssertEqual(delegate.sizes.last?.columns, probe.viewports.last?.columns)
       XCTAssertEqual(delegate.sizes.last?.rows, probe.viewports.last?.rows)
@@ -115,7 +115,7 @@ final class GhosttyHostResizeOrderingTests: XCTestCase {
       view.setFrameSize(NSSize(width: width, height: 600))
       coordinator.synchronizeMetrics()
     }
-    settle()
+    settle(for: probe)
     assertReplies(probe, phase: "resize burst")
     let finalGrid = try XCTUnwrap(coordinator.surface?.size())
     XCTAssertEqual(probe.viewports.last?.columns, finalGrid.columns)
@@ -124,12 +124,12 @@ final class GhosttyHostResizeOrderingTests: XCTestCase {
     probe.reset()
     scale = 2
     coordinator.synchronizeMetrics()
-    settle()
+    settle(for: probe)
     assertReplies(probe, phase: "backing scale change")
 
     probe.reset()
     XCTAssertTrue(coordinator.surface?.performBindingAction("increase_font_size:2") == true)
-    settle()
+    settle(for: probe)
     assertReplies(probe, phase: "font size change")
     XCTAssertEqual(delegate.sizes.last?.columns, probe.viewports.last?.columns)
     XCTAssertEqual(delegate.sizes.last?.cellWidthPixels, probe.viewports.last?.cellWidthPixels)
@@ -140,6 +140,18 @@ final class GhosttyHostResizeOrderingTests: XCTestCase {
     coordinator.synchronizeMetrics()
     settle()
     XCTAssertTrue(probe.viewports.isEmpty, "Zero-sized views must not resize the remote terminal")
+  }
+
+  private func settle(for probe: HostResizeQueryProbe) {
+    let deadline = Date().addingTimeInterval(0.3)
+    while Date() < deadline {
+      RunLoop.current.run(until: Date().addingTimeInterval(0.002))
+      let state = probe.snapshot()
+      if state.replyCount > 0 && state.pendingCount == 0 {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        return
+      }
+    }
   }
 
   private func settle() {

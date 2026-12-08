@@ -1221,6 +1221,9 @@ targets:
           - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/SSHSourceContracts/SSHProfileEditorView.swift
           - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/SSHSourceContracts/SSHProfilesPanelModels.swift
           - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/SSHSourceContracts/SSHProfileEditorModels.swift
+      - name: Embed credential owner test fixture
+        script: '"$SRCROOT/scripts/build-credential-owner-fixture.sh" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/credential-owner-fixture"'
+        basedOnDependencyAnalysis: false
     settings:
       groups:
         - unit_test_settings
@@ -1373,6 +1376,10 @@ targets:
       - IbudoTests/SSHSecretInsertionSignedHostAcceptanceTests.swift
       - IbudoTests/SSHSecretInsertionEvidenceRuntimeFixture.swift
       - IbudoTests/TestSupport/TestFixtures.swift
+    postBuildScripts:
+      - name: Embed credential owner test fixture
+        script: '"$SRCROOT/scripts/build-credential-owner-fixture.sh" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/credential-owner-fixture"'
+        basedOnDependencyAnalysis: false
     settings:
       groups:
         - integration_test_settings
@@ -1488,7 +1495,7 @@ schemes:
         IBUDO_REAL_FILE_WATCHER_SMOKE: "$(IBUDO_REAL_FILE_WATCHER_SMOKE)"
       targets:
         - name: IbudoComponentTests
-          parallelizable: false
+          parallelizable: true
     analyze:
       config: Debug
   IbudoEnvironmentTests:

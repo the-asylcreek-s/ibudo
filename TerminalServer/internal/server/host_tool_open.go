@@ -41,9 +41,16 @@ type sshToolSource struct {
 	sessionID string
 }
 
+func (s *server) openToolBudget() time.Duration {
+	if s.toolOpenBudget > 0 {
+		return s.toolOpenBudget
+	}
+	return toolOpenBudget
+}
+
 // openHostToolFile validates under the session locks, then opens with none held.
 func (s *server) openHostToolFile(id string, session *hosttools.Session, request hosttools.Request) string {
-	ctx, cancel := context.WithTimeout(context.Background(), toolOpenBudget)
+	ctx, cancel := context.WithTimeout(context.Background(), s.openToolBudget())
 	defer cancel()
 	var open toolOpen
 	code := s.withHostToolPane(id, session, func(pane committedToolPane) string {
@@ -64,7 +71,7 @@ func (s *server) openHostToolFile(id string, session *hosttools.Session, request
 }
 
 func (s *server) openSSHToolFile(connection *sshConnection, helper *sshHelperSession, request sshclient.ToolRequest) string {
-	ctx, cancel := context.WithTimeout(context.Background(), toolOpenBudget)
+	ctx, cancel := context.WithTimeout(context.Background(), s.openToolBudget())
 	defer cancel()
 	var open toolOpen
 	code := s.withSSHToolPane(connection, helper, request, func(pane committedToolPane, resource sshConnectionResource, session string) string {
@@ -129,7 +136,11 @@ func (s *server) performToolOpen(ctx context.Context, open toolOpen, cwd *string
 	if err != nil {
 		return sessionCommandFailureCode(err)
 	}
-	toolOpenChecked()
+	if s.toolOpenChecked != nil {
+		s.toolOpenChecked()
+	} else {
+		toolOpenChecked()
+	}
 	args := &paneCreateArguments{
 		WorkspaceTabID: open.tabID, SourcePaneID: open.paneID, Placement: paneCreatePlacementSame,
 		Kind: "filePreview", Location: &paneCreateLocation{},
