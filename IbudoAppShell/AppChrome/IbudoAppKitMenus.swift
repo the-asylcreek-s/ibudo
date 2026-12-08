@@ -7,6 +7,9 @@ import SwiftUI
 public enum IbudoPopUpOption<Selection: Hashable> {
   case option(Selection, title: String, isEnabled: Bool = true)
   case sectionHeader(String)
+  case separator
+  /// Runs `perform` when chosen; the pop-up keeps showing the current selection.
+  case action(title: String, perform: () -> Void)
 }
 
 public struct IbudoPopUpButton<Selection: Hashable>: NSViewRepresentable {
@@ -111,18 +114,24 @@ public struct IbudoPopUpButton<Selection: Hashable>: NSViewRepresentable {
         case .sectionHeader(let title):
           let item = NSMenuItem.sectionHeader(title: title)
           button.menu?.addItem(item)
+        case .separator:
+          button.menu?.addItem(.separator())
+        case .action(let title, _):
+          button.menu?.addItem(NSMenuItem(title: title, action: nil, keyEquivalent: ""))
         }
       }
       button.font = font
       button.menu?.font = font
     }
+    coordinator.actionsByIndex = [:]
+    for (index, entry) in options.enumerated() {
+      if case .action(_, let perform) = entry { coordinator.actionsByIndex[index] = perform }
+    }
 
-    if let selectedIndex = coordinator.valuesByIndex.first(where: { $0.value == selection })?.key {
-      if button.indexOfSelectedItem != selectedIndex {
-        button.selectItem(at: selectedIndex)
-      }
-    } else if button.indexOfSelectedItem != -1 {
-      button.selectItem(at: -1)
+    let selectedIndex = coordinator.valuesByIndex.first(where: { $0.value == selection })?.key ?? -1
+    coordinator.selectedIndex = selectedIndex
+    if button.indexOfSelectedItem != selectedIndex {
+      button.selectItem(at: selectedIndex)
     }
 
     button.isEnabled = isEnabled
@@ -136,11 +145,15 @@ public struct IbudoPopUpButton<Selection: Hashable>: NSViewRepresentable {
   fileprivate enum OptionSignature: Equatable {
     case option(Selection, String, Bool)
     case sectionHeader(String)
+    case separator
+    case action(String)
 
     init(_ option: IbudoPopUpOption<Selection>) {
       switch option {
       case .option(let value, let title, let isEnabled): self = .option(value, title, isEnabled)
       case .sectionHeader(let title): self = .sectionHeader(title)
+      case .separator: self = .separator
+      case .action(let title, _): self = .action(title)
       }
     }
   }
@@ -150,12 +163,19 @@ public struct IbudoPopUpButton<Selection: Hashable>: NSViewRepresentable {
     var onSelect: (Selection) -> Void
     fileprivate var signature: [OptionSignature] = []
     var valuesByIndex: [Int: Selection] = [:]
+    var actionsByIndex: [Int: () -> Void] = [:]
+    var selectedIndex = -1
 
     init(onSelect: @escaping (Selection) -> Void) {
       self.onSelect = onSelect
     }
 
     @objc func selectionChanged(_ sender: NSPopUpButton) {
+      if let action = actionsByIndex[sender.indexOfSelectedItem] {
+        sender.selectItem(at: selectedIndex)
+        action()
+        return
+      }
       guard let value = valuesByIndex[sender.indexOfSelectedItem] else { return }
       onSelect(value)
     }
