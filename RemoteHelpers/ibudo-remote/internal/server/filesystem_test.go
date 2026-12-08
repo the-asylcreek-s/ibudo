@@ -14,6 +14,7 @@ import (
 )
 
 func TestAuthenticatedFilesystemRead(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	if err := os.WriteFile(root+"/file", []byte("preview"), 0600); err != nil {
 		t.Fatal(err)
@@ -37,6 +38,7 @@ func TestAuthenticatedFilesystemRead(t *testing.T) {
 }
 
 func TestFilesystemCancellationDiscardsBlockedResult(t *testing.T) {
+	t.Parallel()
 	reader := &frameReaderTask{results: make(chan frameReadResult, 4)}
 	var output bytes.Buffer
 	writer := newOutboundScheduler(&output)
@@ -94,6 +96,7 @@ func TestFilesystemCancellationDiscardsBlockedResult(t *testing.T) {
 }
 
 func TestAuthenticatedFilesystemByteRead(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	content := bytes.Repeat([]byte{0, 0xff, 0x80, 0x01}, 16384)
 	if err := os.WriteFile(root+"/file", content, 0600); err != nil {

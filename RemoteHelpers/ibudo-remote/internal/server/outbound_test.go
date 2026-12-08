@@ -13,6 +13,7 @@ import (
 )
 
 func TestOutboundSchedulerReservesControlAndSelectsItBeforeRemoteBacklog(t *testing.T) {
+	t.Parallel()
 	output := newGatedWriter()
 	scheduler := newOutboundScheduler(output)
 	defer scheduler.close()
@@ -58,6 +59,7 @@ func TestOutboundSchedulerReservesControlAndSelectsItBeforeRemoteBacklog(t *test
 }
 
 func TestOutboundSchedulerPreservesControlCapacityByBytes(t *testing.T) {
+	t.Parallel()
 	output := newGatedWriter()
 	scheduler := newOutboundScheduler(output)
 	defer scheduler.close()
@@ -86,6 +88,7 @@ func TestOutboundSchedulerPreservesControlCapacityByBytes(t *testing.T) {
 }
 
 func TestOutboundSchedulerBoundsControlBurst(t *testing.T) {
+	t.Parallel()
 	output := newGatedWriter()
 	scheduler := newOutboundScheduler(output)
 	defer scheduler.close()
@@ -119,6 +122,7 @@ func TestOutboundSchedulerBoundsControlBurst(t *testing.T) {
 }
 
 func TestOutboundSchedulerCloseCancelsBlockedWrite(t *testing.T) {
+	t.Parallel()
 	output := newCloseReleasingWriter()
 	scheduler := newOutboundScheduler(output)
 	receipt, err := scheduler.enqueue(testOutboundFrame("blocked", protocol.RemoteToolChannel))
@@ -142,6 +146,7 @@ func TestOutboundSchedulerCloseCancelsBlockedWrite(t *testing.T) {
 }
 
 func TestOutboundSchedulerTimeoutClosesUnsupportedDeadlineWriter(t *testing.T) {
+	t.Parallel()
 	output := newNoDeadlineBlockingWriter(0)
 	scheduler := newOutboundSchedulerWithTimeout(output, 25*time.Millisecond)
 	remoteReceipt, err := scheduler.enqueue(testOutboundFrame("blocked-remote", protocol.RemoteToolChannel))
@@ -175,6 +180,7 @@ func TestOutboundSchedulerTimeoutClosesUnsupportedDeadlineWriter(t *testing.T) {
 }
 
 func TestCWDReplacementDropsOnlyQueuedOldGenerationBeforeControl(t *testing.T) {
+	t.Parallel()
 	output := newGatedWriter()
 	scheduler := newOutboundScheduler(output)
 	defer scheduler.close()
@@ -210,6 +216,7 @@ func TestCWDReplacementDropsOnlyQueuedOldGenerationBeforeControl(t *testing.T) {
 }
 
 func TestSelectedOldCWDCompletesBeforeReplacementControlCanEnqueue(t *testing.T) {
+	t.Parallel()
 	output := newGatedWriter()
 	scheduler := newOutboundScheduler(output)
 	defer scheduler.close()

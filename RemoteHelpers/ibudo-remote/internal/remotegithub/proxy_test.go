@@ -11,6 +11,7 @@ import (
 )
 
 func TestMalformedProxyFailsClosedAndRedactsSettings(t *testing.T) {
+	t.Parallel()
 	for _, value := range []string{"http://%", "http://", "http://proxy:bad", "http://proxy:0", "http://proxy:65536", "ftp://proxy", "http://proxy/path", "http://proxy?private", "http://proxy#private", "http://user:private%ZZ@proxy"} {
 		t.Run(value, func(t *testing.T) {
 			transport, err := networkTransport(map[string]string{"HTTPS_PROXY": value, "https_proxy": "http://fallback.example:8080"}, t.TempDir())
@@ -27,6 +28,7 @@ func TestMalformedProxyFailsClosedAndRedactsSettings(t *testing.T) {
 }
 
 func TestMalformedProxyPreservesDestinationBypass(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		host, rule string
 		bypass     bool
@@ -53,6 +55,7 @@ func TestMalformedProxyPreservesDestinationBypass(t *testing.T) {
 }
 
 func TestProxySchemesCredentialsAndEnvironmentPrecedence(t *testing.T) {
+	t.Parallel()
 	target, _ := url.Parse("https://api.github.com/user")
 	for _, scheme := range []string{"http", "https", "socks5", "socks5h"} {
 		transport, _ := networkTransport(map[string]string{"https_proxy": scheme + "://user%40name:p%3Ass@proxy.example:8080"}, t.TempDir())
@@ -82,6 +85,7 @@ func TestProxySchemesCredentialsAndEnvironmentPrecedence(t *testing.T) {
 }
 
 func TestInvalidProxyPreflightPreventsDialAndPreservesExplicitBypass(t *testing.T) {
+	t.Parallel()
 	var calls, dials atomic.Int32
 	service, request := httpFixture(t, func(w http.ResponseWriter, r *http.Request) { calls.Add(1); w.WriteHeader(200) })
 	w, _ := service.get(request)

@@ -30,6 +30,7 @@ func readGit(t *testing.T, root string, args ...string) {
 }
 
 func TestTypedGitHubUsesBoundCheckoutAndOwnerDirectoryHook(t *testing.T) {
+	t.Parallel()
 	s, binding := fixture(t)
 	root := binding.Root
 	readGit(t, root, "remote", "add", "origin", "https://github.com/test/fork.git")
@@ -110,6 +111,7 @@ func TestTypedGitHubUsesBoundCheckoutAndOwnerDirectoryHook(t *testing.T) {
 }
 
 func TestReadPRQueriesUseOwnerRemotesAndRedactFailures(t *testing.T) {
+	t.Parallel()
 	s, binding := fixture(t)
 	root := binding.Root
 	readGit(t, root, "remote", "add", "origin", "https://git.example.test/team/fork.git")
@@ -270,6 +272,7 @@ func TestReadPRQueriesUseOwnerRemotesAndRedactFailures(t *testing.T) {
 }
 
 func TestReadRejectsStaleNestedCheckoutBinding(t *testing.T) {
+	t.Parallel()
 	s, parent := fixture(t)
 	readGit(t, parent.Root, "remote", "add", "origin", "https://github.com/test/parent.git")
 	nested := filepath.Join(parent.Root, "nested")

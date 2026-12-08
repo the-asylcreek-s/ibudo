@@ -16,6 +16,7 @@ import (
 )
 
 func TestUploadClientUsesExistingCommitAndCollisionProtocol(t *testing.T) {
+	t.Parallel()
 	destination := t.TempDir()
 	data := []byte("verified file contents")
 	size := int64(len(data))
@@ -58,6 +59,7 @@ func (w lostUploadResult) Write(data []byte) (int, error) {
 	return w.writer.Write(data)
 }
 func TestUploadLostCommitAcknowledgementIsUnconfirmed(t *testing.T) {
+	t.Parallel()
 	destination := t.TempDir()
 	data := []byte("published")
 	size := int64(len(data))

@@ -50,6 +50,7 @@ func deadPID(t *testing.T) int {
 
 // A SIGKILL, reboot or OOM kill during an install leaves the lock behind.
 func TestIntegrationRecoversOnlyAbandonedInstallLocks(t *testing.T) {
+	t.Parallel()
 	for name, test := range map[string]struct {
 		owner     func(t *testing.T) string
 		age       time.Duration
@@ -106,6 +107,7 @@ func TestIntegrationRecoversOnlyAbandonedInstallLocks(t *testing.T) {
 // Recoverers serialize on a short-lived mutex, so one cannot move aside a fresh
 // lock another recoverer just took. A mutex left by a killed recoverer ages out.
 func TestIntegrationRecoveryRespectsTheRecoveryMutex(t *testing.T) {
+	t.Parallel()
 	for name, test := range map[string]struct {
 		age       time.Duration
 		recovered bool
@@ -152,6 +154,7 @@ func TestIntegrationRecoveryRespectsTheRecoveryMutex(t *testing.T) {
 
 // An upload killed mid-transfer leaves its candidate in the active version directory.
 func TestUploadRemovesAbandonedCandidatesOnly(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	directory := filepath.Join(home, ".ibudo", "bin", "ibudo-remote", "test", "linux-amd64")
 	if err := os.MkdirAll(directory, 0700); err != nil {

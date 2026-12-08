@@ -18,6 +18,7 @@ import (
 )
 
 func TestGitStreamDiscoveryInputAndCancellation(t *testing.T) {
+	t.Parallel()
 	home, err := os.UserHomeDir()
 	if err != nil {
 		t.Fatal(err)

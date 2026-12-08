@@ -16,7 +16,7 @@ import (
 )
 
 // Reattach registration took up to 3.2 s with eight concurrent test processes.
-const registrationPolls = 500 // 10 s at 20 ms
+const registrationPolls = 2000 // 10 s at 5 ms
 
 func TestNativeTmuxHooksRegisterDeduplicateDetachAndReattach(t *testing.T) {
 	for _, name := range []string{"tmux", "python3", "bash"} {
@@ -89,7 +89,7 @@ func TestNativeTmuxHooksRegisterDeduplicateDetachAndReattach(t *testing.T) {
 			if clients != "" {
 				return clients
 			}
-			time.Sleep(20 * time.Millisecond)
+			time.Sleep(5 * time.Millisecond)
 		}
 		t.Fatal("client missing")
 		return ""
@@ -98,7 +98,7 @@ func TestNativeTmuxHooksRegisterDeduplicateDetachAndReattach(t *testing.T) {
 	native("run-shell", plugin)
 	tty := attach()
 	for i := 0; i < registrationPolls && len(s.Current().Registrations) == 0; i++ {
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond)
 	}
 	if count := len(s.Current().Registrations); count != 1 {
 		pid, e := tmuxClientPID(socket, tty)
@@ -125,7 +125,7 @@ func TestNativeTmuxHooksRegisterDeduplicateDetachAndReattach(t *testing.T) {
 	}
 	native("detach-client", "-t", tty)
 	for i := 0; i < registrationPolls && len(s.Current().Registrations) != 0; i++ {
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond)
 	}
 	if len(s.Current().Registrations) != 0 {
 		t.Fatal("detached registration retained")
@@ -134,7 +134,7 @@ func TestNativeTmuxHooksRegisterDeduplicateDetachAndReattach(t *testing.T) {
 		t.Fatalf("tty changed %s %s", tty, next)
 	}
 	for i := 0; i < registrationPolls && len(s.Current().Registrations) == 0; i++ {
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond)
 	}
 	current := s.Current().Registrations
 	if len(current) != 1 || current[0].RegistrationID == initialID {
@@ -164,8 +164,8 @@ func TestNativeTmuxHooksRegisterDeduplicateDetachAndReattach(t *testing.T) {
 	if got, err := ChannelFromEnvironment(home); err != nil || got != derived {
 		t.Fatalf("live owner did not replace inherited channel: %v", err)
 	}
-	for i := 0; i < 350 && len(s.Current().Registrations) < 2; i++ {
-		time.Sleep(20 * time.Millisecond)
+	for i := 0; i < 1400 && len(s.Current().Registrations) < 2; i++ {
+		time.Sleep(5 * time.Millisecond)
 	}
 	if len(s.Current().Registrations) != 2 {
 		t.Fatalf("native nvim did not register: %s", native("capture-pane", "-p", "-t", "editor"))
@@ -177,7 +177,7 @@ func TestNativeTmuxHooksRegisterDeduplicateDetachAndReattach(t *testing.T) {
 		}
 	}
 	native("send-keys", "-t", "editor", ":lua require('ibudo').unload(); require('ibudo').setup()", "Enter")
-	for i := 0; i < 250; i++ {
+	for i := 0; i < 1000; i++ {
 		nvimReloaded := false
 		tmuxOnEditor := false
 		for _, entry := range s.Current().Registrations {
@@ -191,7 +191,7 @@ func TestNativeTmuxHooksRegisterDeduplicateDetachAndReattach(t *testing.T) {
 		if nvimReloaded && tmuxOnEditor {
 			break
 		}
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond)
 	}
 	time.Sleep(150 * time.Millisecond)
 	count := 0
@@ -224,11 +224,11 @@ func TestNativeTmuxHooksRegisterDeduplicateDetachAndReattach(t *testing.T) {
 	}
 	defer func() { secondInput.Close(); second.Process.Kill(); second.Wait() }()
 	secondInput.Write([]byte(helper + " internal-publish-tool-route \"$(tty)\" $$; tmux -S " + socket + " attach-session -t editor\r"))
-	for i := 0; i < 100; i++ {
+	for i := 0; i < 400; i++ {
 		if len(strings.Fields(native("list-clients", "-F", "#{client_tty}"))) == 2 {
 			break
 		}
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond)
 	}
 	if _, err := ChannelFromEnvironment(home); err == nil {
 		t.Fatal("ambiguous clients obtained inherited channel")
@@ -246,11 +246,11 @@ func TestNativeTmuxHooksRegisterDeduplicateDetachAndReattach(t *testing.T) {
 	}
 
 	native("detach-client", "-t", tty)
-	for i := 0; i < 100; i++ {
+	for i := 0; i < 400; i++ {
 		if len(strings.Fields(native("list-clients", "-F", "#{client_tty}"))) == 1 {
 			break
 		}
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond)
 	}
 	if got, err := ChannelFromEnvironment(home); err != nil || got != derived {
 		t.Fatalf("remaining client did not own pane: %v", err)

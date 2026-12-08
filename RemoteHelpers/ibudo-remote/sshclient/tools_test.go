@@ -10,6 +10,7 @@ import (
 )
 
 func TestToolIntegrationPayloadInstallsBundledPlugins(t *testing.T) {
+	t.Parallel()
 	payload, err := ToolIntegrationPayload("../../../Ibudo/tool-integrations")
 	if err != nil {
 		t.Fatal(err)
@@ -24,6 +25,7 @@ func TestToolIntegrationPayloadInstallsBundledPlugins(t *testing.T) {
 }
 
 func TestToolIntegrationPayloadRejectsSymlinksAndOversizedContents(t *testing.T) {
+	t.Parallel()
 	for _, symlink := range []bool{true, false} {
 		root := t.TempDir()
 		for _, name := range []string{"ibudo.nvim", "ibudo-tmux"} {

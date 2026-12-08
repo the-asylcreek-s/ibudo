@@ -9,6 +9,7 @@ import (
 )
 
 func TestAvatarDestinations(t *testing.T) {
+	t.Parallel()
 	for _, raw := range []string{"http://avatars.githubusercontent.com/u/1", "https://evil.test/u/1", "https://avatars.githubusercontent.com:444/u/1", "https://token@avatars.githubusercontent.com/u/1", "https://avatars.githubusercontent.com/u/../1"} {
 		if _, err := avatarDestination("github.com", raw); err == nil {
 			t.Fatal("accepted", raw)
@@ -22,6 +23,7 @@ func TestAvatarDestinations(t *testing.T) {
 	}
 }
 func TestAvatarHasNoAuthorizationAndUsesBoundTransport(t *testing.T) {
+	t.Parallel()
 	service, request := httpFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "" {
 			t.Error("avatar leaked API credentials")

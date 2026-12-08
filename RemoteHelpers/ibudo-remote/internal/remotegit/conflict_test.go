@@ -93,6 +93,7 @@ func conflictCall(t *testing.T, s *Service, b Repository, method string, write *
 	return result, capture, chunks
 }
 func TestConflictReplaceStageAndRecovery(t *testing.T) {
+	t.Parallel()
 	s, b := conflictFixture(t)
 	result, capture, _ := conflictCall(t, s, b, "git.conflictRead", nil)
 	if result.ExitCode != 0 {
@@ -136,6 +137,7 @@ func TestConflictReplaceStageAndRecovery(t *testing.T) {
 	}
 }
 func TestConflictLargePayloadAndStaleFile(t *testing.T) {
+	t.Parallel()
 	s, b := conflictFixture(t)
 	_, capture, _ := conflictCall(t, s, b, "git.conflictRead", nil)
 	replacement := bytes.Repeat([]byte("x"), 2*1024*1024)
@@ -150,6 +152,7 @@ func TestConflictLargePayloadAndStaleFile(t *testing.T) {
 	}
 }
 func TestConflictUnsafeFiles(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"symlink", "hardlink", "readonly", "binary"} {
 		t.Run(kind, func(t *testing.T) {
 			s, b := conflictFixture(t)
@@ -181,6 +184,7 @@ func TestConflictUnsafeFiles(t *testing.T) {
 }
 
 func TestConflictExternalSaveAfterPublicationIsUncertain(t *testing.T) {
+	t.Parallel()
 	s, b := conflictFixture(t)
 	_, capture, _ := conflictCall(t, s, b, "git.conflictRead", nil)
 	s.conflictAfterReplace = func() {
@@ -195,6 +199,7 @@ func TestConflictExternalSaveAfterPublicationIsUncertain(t *testing.T) {
 	}
 }
 func TestConflictMetadataChangeAfterPublicationIsUncertain(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"same-bytes", "chmod", "xattr"} {
 		t.Run(kind, func(t *testing.T) {
 			s, b := conflictFixture(t)
@@ -232,6 +237,7 @@ func TestConflictMetadataChangeAfterPublicationIsUncertain(t *testing.T) {
 }
 
 func TestConflictXattrsPreservedAndChangesStale(t *testing.T) {
+	t.Parallel()
 	s, b := conflictFixture(t)
 	path := filepath.Join(b.Root, "file")
 	f, err := os.Open(path)
@@ -265,6 +271,7 @@ func TestConflictXattrsPreservedAndChangesStale(t *testing.T) {
 	}
 }
 func TestConflictOperationChangesStale(t *testing.T) {
+	t.Parallel()
 	s, b := conflictFixture(t)
 	_, capture, _ := conflictCall(t, s, b, "git.conflictRead", nil)
 	os.WriteFile(filepath.Join(b.Root, ".git", "ORIG_HEAD"), []byte("changed\n"), 0600)
@@ -275,6 +282,7 @@ func TestConflictOperationChangesStale(t *testing.T) {
 	}
 }
 func TestConflictMarkerValidation(t *testing.T) {
+	t.Parallel()
 	for _, data := range []string{"<<<<<<< ours\na\n=======\nb\n>>>>>>> theirs\n", "<<<<<<< ours\na\n||||||| base\nc\n=======\nb\n>>>>>>> theirs"} {
 		if !validConflictMarkers([]byte(data), 7, false) || validConflictMarkers([]byte(data), 7, true) {
 			t.Fatal(data)
@@ -288,6 +296,7 @@ func TestConflictMarkerValidation(t *testing.T) {
 }
 
 func TestConflictMarkerAttributeWidth(t *testing.T) {
+	t.Parallel()
 	if validConflictMarkers([]byte("<<<<<<< ours\n=======\n>>>>>>> theirs"), 9, true) {
 		t.Fatal("wrong-width markers staged")
 	}
@@ -300,6 +309,7 @@ func TestConflictMarkerAttributeWidth(t *testing.T) {
 }
 
 func TestConflictDiscoveryRootReplacementStale(t *testing.T) {
+	t.Parallel()
 	s, b := conflictFixture(t)
 	old := b.Root + "-original"
 	if err := os.Rename(b.Root, old); err != nil {

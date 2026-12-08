@@ -41,6 +41,7 @@ func waitSocket(t *testing.T, path string) {
 	t.Fatal("socket unavailable")
 }
 func TestNvimOpenUsesRealRPCAndTypedSplit(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("nvim"); err != nil {
 		t.Skip("nvim unavailable")
 	}
@@ -81,6 +82,7 @@ func TestNvimOpenUsesRealRPCAndTypedSplit(t *testing.T) {
 	}
 }
 func TestTmuxActionRejectsMissingClientAndUnregisteredTarget(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("tmux unavailable")
 	}
@@ -151,6 +153,7 @@ func TestSnapshotWireFixture(t *testing.T) {
 }
 
 func TestNvimDetachedCoreUsesAttachedForegroundTUI(t *testing.T) {
+	t.Parallel()
 	for _, binary := range []string{"nvim", "python3"} {
 		if _, err := exec.LookPath(binary); err != nil {
 			t.Skip(binary + " unavailable")

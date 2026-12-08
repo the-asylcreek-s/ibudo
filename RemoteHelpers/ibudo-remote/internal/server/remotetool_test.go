@@ -30,6 +30,7 @@ def read(fd):
 pty.spawn(sys.argv[1:], read)`
 
 func TestToolIngressAuthenticatesPublishesAndRejectsRawRelay(t *testing.T) {
+	t.Parallel()
 	base, err := os.MkdirTemp("/tmp", "ibudo-tool-test-")
 	if err != nil {
 		t.Fatal(err)
@@ -116,6 +117,7 @@ func TestToolIngressAuthenticatesPublishesAndRejectsRawRelay(t *testing.T) {
 	}
 }
 func TestToolSnapshotFloodLeavesCWDAdmission(t *testing.T) {
+	t.Parallel()
 	scheduler := &outboundScheduler{queues: map[protocol.Channel][]outboundItem{}, frames: map[protocol.Channel]int{}, bytes: map[protocol.Channel]int{}, wake: make(chan struct{}, 1)}
 	for i := 0; i < 1000; i++ {
 		_, err := scheduler.enqueueToolSnapshot(protocol.Frame{ProtocolVersion: 1, Channel: protocol.RemoteToolChannel, RequestID: "snapshot", MessageKind: protocol.EventKind, Payload: []byte(`{}`)})
@@ -133,6 +135,7 @@ func TestToolSnapshotFloodLeavesCWDAdmission(t *testing.T) {
 }
 
 func TestSilentIngressFloodReleasesCapacity(t *testing.T) {
+	t.Parallel()
 	base, err := os.MkdirTemp("/tmp", "ibudo-tool-deadline-")
 	if err != nil {
 		t.Fatal(err)
@@ -183,25 +186,24 @@ func TestSilentIngressFloodReleasesCapacity(t *testing.T) {
 }
 
 func TestCanonicalNvimPluginRegistersThroughRemoteAdapter(t *testing.T) {
-	t.Run("headless", func(t *testing.T) { testCanonicalNvimPlugin(t, false) })
-	t.Run("terminal_ui", func(t *testing.T) { testCanonicalNvimPlugin(t, true) })
-}
-func testCanonicalNvimPlugin(t *testing.T, terminalUI bool) {
-
 	if _, err := exec.LookPath("nvim"); err != nil {
 		t.Skip("nvim unavailable")
 	}
+	binary := filepath.Join(t.TempDir(), "helper")
+	build := exec.Command("go", "build", "-o", binary, "../../cmd/ibudo-remote")
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %s %v", output, err)
+	}
+	t.Run("headless", func(t *testing.T) { testCanonicalNvimPlugin(t, binary, false) })
+	t.Run("terminal_ui", func(t *testing.T) { testCanonicalNvimPlugin(t, binary, true) })
+}
+func testCanonicalNvimPlugin(t *testing.T, binary string, terminalUI bool) {
 	base, err := os.MkdirTemp("/tmp", "ibudo-adapter-live-")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer os.RemoveAll(base)
 	home := t.TempDir()
-	binary := filepath.Join(home, "helper")
-	build := exec.Command("go", "build", "-o", binary, "../../cmd/ibudo-remote")
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build: %s %v", output, err)
-	}
 	input, writer := io.Pipe()
 	output, reader := io.Pipe()
 	defer writer.Close()

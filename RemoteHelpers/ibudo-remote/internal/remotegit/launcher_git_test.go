@@ -9,6 +9,7 @@ import (
 )
 
 func TestLauncherGitFollowsDeveloperDir(t *testing.T) {
+	t.Parallel()
 	output, err := exec.Command("/usr/bin/xcode-select", "-p").Output()
 	if err != nil {
 		t.Skip("no developer directory selected")

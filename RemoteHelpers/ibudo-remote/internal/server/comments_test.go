@@ -42,6 +42,7 @@ func nextComment(t *testing.T, reader *bufio.Reader) protocol.Frame {
 	return frame
 }
 func TestCommentsWaitForIndividualAppAcknowledgements(t *testing.T) {
+	t.Parallel()
 	bridge, reader := commentBridge(t)
 	results := make(chan error, 2)
 	for i := 0; i < 2; i++ {
@@ -79,6 +80,7 @@ func TestCommentsWaitForIndividualAppAcknowledgements(t *testing.T) {
 	}
 }
 func TestCommentTimeoutIgnoresLateAckAndDisconnectReleasesWaiter(t *testing.T) {
+	t.Parallel()
 	bridge, reader := commentBridge(t)
 	bridge.commentTimeout = 50 * time.Millisecond
 	result := make(chan error, 1)

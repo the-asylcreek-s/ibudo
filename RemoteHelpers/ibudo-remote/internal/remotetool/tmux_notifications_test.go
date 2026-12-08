@@ -9,6 +9,7 @@ import (
 )
 
 func TestTmuxNotificationControlStreamEmitsEachOccurrence(t *testing.T) {
+	t.Parallel()
 	stream := `%output %0 \033]9;before attachment\007
 %begin 0 1 0
 %output %0 \033]9;command response\007
@@ -37,6 +38,7 @@ func TestTmuxNotificationControlStreamEmitsEachOccurrence(t *testing.T) {
 }
 
 func TestTmuxNotificationElectionAcrossLinkedSessions(t *testing.T) {
+	t.Parallel()
 	directory := t.TempDir()
 	const socket = "/tmux"
 	hold := func(tty string) *os.File {
