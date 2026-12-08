@@ -50,6 +50,9 @@ static int host_self_signature(host_self_info *out) {
  memset(out, 0, sizeof(*out));
  out->hardening = 1;
  if (SecCodeCopySelf(kSecCSDefaultFlags, &self) != errSecSuccess) goto done;
+ // SecCodeCopySigningInformation reads the bundle on disk. If it was swapped after launch,
+ // the values would describe other code than the one running, so require a match first.
+ if (SecCodeCheckValidity(self, kSecCSDefaultFlags, NULL) != errSecSuccess) goto done;
  if (SecCodeCopySigningInformation((SecStaticCodeRef)self, kSecCSSigningInformation, &info) != errSecSuccess) goto done;
  if (!host_copy_string(info, kSecCodeInfoIdentifier, out->identifier, sizeof(out->identifier))) goto done;
  if (!host_copy_string(info, kSecCodeInfoTeamIdentifier, out->team, sizeof(out->team))) goto done;
@@ -166,7 +169,8 @@ var processSelfInfo = sync.OnceValue(readSelfInfo)
 
 // selfSignature reports this process's own code signature. team is "" for ad hoc or
 // unsigned code. hash is the code directory hash (kSecCodeInfoUnique), hex encoded,
-// and "" when it cannot be read.
+// and "" when it cannot be read. All three are empty when the running code does not
+// match the files on disk.
 func selfSignature() (identifier, team, hash string) {
 	info := processSelfInfo()
 	return info.identifier, info.team, info.hash
@@ -215,14 +219,25 @@ func ownerRequirementText(appID, team string) string {
 	return `identifier "` + appID + `" and anchor apple generic and certificate leaf[subject.OU] = "` + team + `"`
 }
 
+// compileRequirement returns 0 when text is not a valid requirement.
+func compileRequirement(text string) C.SecRequirementRef {
+	cText := C.CString(text)
+	defer C.free(unsafe.Pointer(cText))
+	return C.host_compile_requirement(cText)
+}
+
+func releaseRequirement(requirement C.SecRequirementRef) {
+	if requirement != 0 {
+		C.CFRelease(C.CFTypeRef(requirement))
+	}
+}
+
 func compileOwnerRequirement(appID, team string) C.SecRequirementRef {
 	text := ownerRequirementText(appID, team)
 	if text == "" {
 		return 0
 	}
-	cText := C.CString(text)
-	defer C.free(unsafe.Pointer(cText))
-	return C.host_compile_requirement(cText)
+	return compileRequirement(text)
 }
 
 func buildOwnerPolicy(self selfInfo) ownerPolicy {

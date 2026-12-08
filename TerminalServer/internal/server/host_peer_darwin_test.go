@@ -12,7 +12,6 @@ import (
 	"regexp"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -312,6 +311,7 @@ func TestOwnerPolicy(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			policy := buildOwnerPolicy(test.self)
+			t.Cleanup(func() { releaseRequirement(policy.requirement) })
 			if policy.mode != test.mode || policy.hardened != test.hardened {
 				t.Fatalf("mode=%v hardened=%v want %v %v", policy.mode, policy.hardened, test.mode, test.hardened)
 			}
@@ -361,12 +361,10 @@ func TestSelfSignature(t *testing.T) {
 	}
 }
 
-var peerSocketCounter atomic.Int64
-
 // servePeer runs client against a fresh socket and returns check's verdict on its connection.
-func servePeer(t *testing.T, directory, client string, check func(net.Conn) bool) bool {
+func servePeer(t *testing.T, client string, check func(net.Conn) bool) bool {
 	t.Helper()
-	socket := filepath.Join(directory, fmt.Sprintf("s%d", peerSocketCounter.Add(1)))
+	socket := filepath.Join(shortTempDir(t), "s")
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
 	if err != nil {
 		t.Fatal(err)
@@ -408,17 +406,41 @@ func shortTempDir(t *testing.T) string {
 	return directory
 }
 
-func buildPeerClient(t *testing.T, directory string) string {
+// The C peer client is compiled once and shared while any test uses it. The last user removes it.
+var peerClient struct {
+	sync.Mutex
+	users     int
+	directory string
+}
+
+func buildPeerClient(t *testing.T) string {
 	t.Helper()
-	clang, err := exec.LookPath("clang")
-	if err != nil {
-		t.Skip("clang is not available")
+	peerClient.Lock()
+	defer peerClient.Unlock()
+	if peerClient.users == 0 {
+		clang, err := exec.LookPath("clang")
+		if err != nil {
+			t.Skip("clang is not available")
+		}
+		directory, err := os.MkdirTemp("", "ip-client-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if output, err := exec.Command(clang, "-o", filepath.Join(directory, "client"), filepath.Join("testdata", "peer_client.c")).CombinedOutput(); err != nil {
+			os.RemoveAll(directory)
+			t.Fatalf("build peer client: %v %s", err, output)
+		}
+		peerClient.directory = directory
 	}
-	client := filepath.Join(directory, "client")
-	if output, err := exec.Command(clang, "-o", client, filepath.Join("testdata", "peer_client.c")).CombinedOutput(); err != nil {
-		t.Fatalf("build peer client: %v %s", err, output)
-	}
-	return client
+	peerClient.users++
+	t.Cleanup(func() {
+		peerClient.Lock()
+		defer peerClient.Unlock()
+		if peerClient.users--; peerClient.users == 0 {
+			os.RemoveAll(peerClient.directory)
+		}
+	})
+	return filepath.Join(peerClient.directory, "client")
 }
 
 func runTool(timeout time.Duration, name string, args ...string) (string, error) {
@@ -551,18 +573,52 @@ func usableIdentity(t *testing.T, client string) (string, string) {
 func TestHostPeerSignedOwnerAdHocCallerRefused(t *testing.T) {
 	t.Parallel()
 	directory := shortTempDir(t)
-	client := buildPeerClient(t, directory)
-	if output, err := runTool(15*time.Second, "/usr/bin/codesign", "--force", "--sign", "-", "--identifier", "com.test.owner", client); err != nil {
-		t.Fatalf("ad hoc sign: %v %s", err, output)
-	}
+	caller := signPeerCopy(t, directory, "caller", buildPeerClient(t), "-", "com.test.owner", false, "")
 	requirement := compileOwnerRequirement("com.test.owner", "ABCDE12345")
 	if requirement == 0 {
 		t.Fatal("requirement did not compile")
 	}
+	t.Cleanup(func() { releaseRequirement(requirement) })
 	for _, hardened := range []bool{true, false} {
-		if servePeer(t, directory, client, func(conn net.Conn) bool { return verifySignedPeer(conn, requirement, hardened) }) {
+		if servePeer(t, caller, func(conn net.Conn) bool { return verifySignedPeer(conn, requirement, hardened) }) {
 			t.Errorf("ad hoc caller accepted with hardened=%v", hardened)
 		}
+	}
+}
+
+// Ad hoc callers satisfy an identifier-only requirement, so the hardening rules run without a real identity.
+func TestHostPeerHardeningRules(t *testing.T) {
+	t.Parallel()
+	directory := shortTempDir(t)
+	client := buildPeerClient(t)
+	const appID = "com.test.owner"
+	requirement := compileRequirement(`identifier "` + appID + `"`)
+	if requirement == 0 {
+		t.Fatal("requirement did not compile")
+	}
+	t.Cleanup(func() { releaseRequirement(requirement) })
+	for _, test := range []struct {
+		name        string
+		identifier  string
+		runtime     bool
+		entitlement string
+		hardened    bool
+		allowed     bool
+	}{
+		{"runtime when required", appID, true, "", true, true},
+		{"no runtime when required", appID, false, "", true, false},
+		{"get-task-allow when required", appID, true, "com.apple.security.get-task-allow", true, false},
+		{"no runtime when not required", appID, false, "", false, true},
+		{"other identifier", "com.test.other", true, "", true, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			caller := signPeerCopy(t, directory, strings.ReplaceAll(test.name, " ", "-"), client, "-", test.identifier, test.runtime, test.entitlement)
+			allowed := servePeer(t, caller, func(conn net.Conn) bool { return verifySignedPeer(conn, requirement, test.hardened) })
+			if allowed != test.allowed {
+				t.Errorf("accepted=%v want %v", allowed, test.allowed)
+			}
+		})
 	}
 }
 
@@ -570,7 +626,7 @@ func TestHostPeerSignedOwner(t *testing.T) {
 	requireSignedOwnerOptIn(t)
 	t.Parallel()
 	directory := shortTempDir(t)
-	client := buildPeerClient(t, directory)
+	client := buildPeerClient(t)
 	identity, team := usableIdentity(t, client)
 	const appID = "com.test.owner"
 	for _, test := range []struct {
@@ -597,7 +653,8 @@ func TestHostPeerSignedOwner(t *testing.T) {
 			if requirement == 0 {
 				t.Fatal("requirement did not compile")
 			}
-			allowed := servePeer(t, directory, caller, func(conn net.Conn) bool { return verifySignedPeer(conn, requirement, test.hardened) })
+			t.Cleanup(func() { releaseRequirement(requirement) })
+			allowed := servePeer(t, caller, func(conn net.Conn) bool { return verifySignedPeer(conn, requirement, test.hardened) })
 			if allowed != test.allowed {
 				t.Errorf("accepted=%v want %v", allowed, test.allowed)
 			}
