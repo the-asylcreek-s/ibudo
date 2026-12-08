@@ -332,16 +332,8 @@ final class DiffRuntimeCoordinator: DiffPaneSharedRefreshRuntime {
   func diffContext(for paneID: PaneContentID) -> DiffPaneContext? {
     diffPaneModels[paneID]?.context
   }
-  func nativeDiffConnection(paneID: String) -> (label: String, tooltip: String)? {
-    guard let context = diffPaneModels[PaneContentID(paneID)]?.context,
-      let label = BonsplitWorkspaceTabSurface.diffConnectionLabel(for: context, profileDisplayName: sshProfileDisplayName)
-    else { return nil }
-    return (label, label + "\n" + context.repositoryID.root)
-  }
-
   func nativeDiffSupport(identity: DiffRendererIdentity) -> NativeDiffPaneSupport? {
     diffPaneModels[PaneContentID(identity.paneID)]?.nativeSupport(identity: identity,
-      connectionLabel: nativeDiffConnection(paneID: identity.paneID)?.label,
       conflictStore: nativeConflictStore, allowsOwnerFilePreview: openNativeFilePreview != nil
     ) { [weak self] context, sourcePaneID, path in
       guard let open = self?.openNativeFilePreview else { return "File preview is unavailable." }

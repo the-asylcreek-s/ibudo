@@ -79,9 +79,7 @@ struct NativeDiffPaneView: View {
       stagesAll: state.stagesAll, canStageOrUnstageAll: state.canStageOrUnstageAll,
       stageOrUnstageAll: {
         actionFailure = state.perform(state.stagesAll ? "git.diff_pane.stage_all" : "git.diff_pane.unstage_all")
-      },
-      connectionLabel: state.connectionMetadata?.label ?? state.presentationSupport?.connectionLabel,
-      connectionTooltip: state.connectionMetadata?.tooltip ?? state.presentationSupport?.connectionTooltip)
+      })
   }
 
   private var supportsWorkingTree: Bool { state.capabilities.mutatesWorkingTree }

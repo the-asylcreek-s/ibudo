@@ -98,7 +98,6 @@ final class ForwardedGitRuntime {
         guard let self, isCurrent else { return nil }
         return diff.nativeDiffSupport(identity: identity)
       },
-      connectionProvider: { [weak self] paneID in self?.diff.nativeDiffConnection(paneID: paneID) },
       scopeProvider: { [weak self] paneID in
         guard let self, isCurrent else { return nil }
         return diff.nativeDiffScope(paneID: paneID)
