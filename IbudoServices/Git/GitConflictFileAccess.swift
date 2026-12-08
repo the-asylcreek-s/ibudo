@@ -1,11 +1,31 @@
 import Foundation
 import IbudoCore
 
+/// Git output that is the same for every file in one pass; Stage All reads it once per pass.
+struct GitConflictRepositoryState: Sendable {
+  let absoluteGitDirectory: Data
+  let commonGitDirectory: Data
+  let head: Data
+}
+
 protocol GitConflictFileAccess: Sendable {
   func capture(repositoryID: GitRepositoryID, path: String) async throws -> GitConflictFileCapture
+  /// `nil` when the access cannot share repository-wide reads (remote captures run on the server).
+  func repositoryState(repositoryID: GitRepositoryID) async throws -> GitConflictRepositoryState?
+  func capture(repositoryID: GitRepositoryID, path: String, sharing: GitConflictRepositoryState?) async throws
+    -> GitConflictFileCapture
   func replace(repositoryID: GitRepositoryID, path: String, expected: GitConflictFileCapture,
     data: Data, contextMatches: @escaping @Sendable () async -> Bool) async throws -> GitConflictFileCapture
   func stage(repositoryID: GitRepositoryID, path: String, expected: GitConflictFileCapture, contextMatches: @escaping @Sendable () async -> Bool) async throws
+}
+
+extension GitConflictFileAccess {
+  func repositoryState(repositoryID: GitRepositoryID) async throws -> GitConflictRepositoryState? { nil }
+
+  func capture(repositoryID: GitRepositoryID, path: String, sharing: GitConflictRepositoryState?) async throws
+    -> GitConflictFileCapture {
+    try await capture(repositoryID: repositoryID, path: path)
+  }
 }
 
 struct GitLocalConflictFileAccess: GitConflictFileAccess {
@@ -13,8 +33,26 @@ struct GitLocalConflictFileAccess: GitConflictFileAccess {
   var afterPublication: @Sendable () async throws -> Void = {}
 
   func capture(repositoryID: GitRepositoryID, path: String) async throws -> GitConflictFileCapture {
+    try await capture(repositoryID: repositoryID, path: path, sharing: nil)
+  }
+
+  func repositoryState(repositoryID: GitRepositoryID) async throws -> GitConflictRepositoryState? {
+    try await readRepositoryState(repositoryID)
+  }
+
+  private func readRepositoryState(_ repositoryID: GitRepositoryID) async throws -> GitConflictRepositoryState {
+    async let absGitDirTask = command(repositoryID, ["rev-parse", "--absolute-git-dir"])
+    async let commonGitDirTask = command(repositoryID, ["rev-parse", "--git-common-dir"])
+    async let headTask = command(repositoryID, ["rev-parse", "--verify", "HEAD"])
+    return GitConflictRepositoryState(
+      absoluteGitDirectory: try await absGitDirTask, commonGitDirectory: try await commonGitDirTask,
+      head: try await headTask)
+  }
+
+  func capture(repositoryID: GitRepositoryID, path: String, sharing: GitConflictRepositoryState?) async throws
+    -> GitConflictFileCapture {
     let file = try GitConflictLocalFile(root: repositoryID.root, path: path)
-    let state = try await state(repositoryID: repositoryID, path: path)
+    let state = try await state(repositoryID: repositoryID, path: path, sharing: sharing)
     try file.validate()
     return GitConflictFileCapture(data: file.data, fileIdentity: file.identity,
       indexState: state.index, operationIdentity: state.operation, markerWidth: state.width)
@@ -60,14 +98,12 @@ struct GitLocalConflictFileAccess: GitConflictFileAccess {
     guard result.succeeded else { throw GitConflictServiceError.unavailable("Git could not stage this file. Refresh and try again.") }
   }
 
-  private func state(repositoryID: GitRepositoryID, path: String) async throws
+  private func state(repositoryID: GitRepositoryID, path: String, sharing: GitConflictRepositoryState?) async throws
     -> (index: Data, operation: Data, width: Int) {
     async let statusTask = command(repositoryID, ["status", "--porcelain=v1", "-z", "--", ":(literal)" + path])
     async let indexTask = command(repositoryID, ["ls-files", "--stage", "-z", "--", ":(literal)" + path])
     async let attributeTask = command(repositoryID, ["check-attr", "-z", "conflict-marker-size", "--", path])
-    async let absGitDirTask = command(repositoryID, ["rev-parse", "--absolute-git-dir"])
-    async let commonGitDirTask = command(repositoryID, ["rev-parse", "--git-common-dir"])
-    async let headTask = command(repositoryID, ["rev-parse", "--verify", "HEAD"])
+    async let repositoryTask = repositoryStateOrShared(repositoryID, sharing)
 
     let status = try await statusTask
     guard status.starts(with: Data("UU ".utf8)) || status.starts(with: Data("AA ".utf8)) else {
@@ -89,10 +125,9 @@ struct GitLocalConflictFileAccess: GitConflictFileAccess {
     if ["unspecified", "unset", "set"].contains(value) { width = 7 }
     else if let parsed = Int(value), (1...1024).contains(parsed) { width = parsed }
     else { throw GitConflictServiceError.unsupported("This conflict marker size is unsupported. Use a size between 1 and 1024.") }
-    let absGitDir = try await absGitDirTask
-    let commonGitDir = try await commonGitDirTask
+    let repository = try await repositoryTask
     var operation = Data()
-    for output in [absGitDir, commonGitDir] {
+    for output in [repository.absoluteGitDirectory, repository.commonGitDirectory] {
       let raw = String(decoding: output, as: UTF8.self).trimmingCharacters(in: .newlines)
       let url = URL(fileURLWithPath: raw, relativeTo: URL(fileURLWithPath: repositoryID.root, isDirectory: true)).standardizedFileURL
       operation.append(Data(try GitConflictLocalFile.directoryIdentity(url.path).utf8))
@@ -114,8 +149,14 @@ struct GitLocalConflictFileAccess: GitConflictFileAccess {
         operation.append(0)
       }
     }
-    operation.append(try await headTask)
+    operation.append(repository.head)
     return (index, operation, width)
+  }
+
+  private func repositoryStateOrShared(_ repositoryID: GitRepositoryID, _ shared: GitConflictRepositoryState?) async throws
+    -> GitConflictRepositoryState {
+    if let shared { return shared }
+    return try await readRepositoryState(repositoryID)
   }
 
   private func command(_ repository: GitRepositoryID, _ arguments: [String]) async throws -> Data {
