@@ -588,32 +588,35 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
 
   private func drawCommentGutter(in rect: NSRect) {
     guard let layoutManager, let textContainer else { return }
-    var geometries: [Int: NSRect] = [:]
+    var geometries: [Int: (row: NSRect, firstLine: NSRect)] = [:]
     enumerateRows(in: rect) { row, _, _ in
       guard row.line != nil, row.kind != .noNewline,
         let index = self.rowIndex(at: row.range.location), geometries[index] == nil else { return }
       // Use the whole wrapped row so the marker does not move between drawing tiles.
       let glyphs = layoutManager.glyphRange(forCharacterRange: row.range, actualCharacterRange: nil)
-      geometries[index] = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
-        .offsetBy(dx: self.textContainerOrigin.x, dy: self.textContainerOrigin.y)
+      let origin = self.textContainerOrigin
+      geometries[index] = (
+        layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer).offsetBy(dx: origin.x, dy: origin.y),
+        layoutManager.lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil)
+          .offsetBy(dx: origin.x, dy: origin.y))
     }
     NSColor(hex: IbudoTheme.accentHex).setFill()
-    func drawMarker(_ covered: [NSRect], singleLine: Bool) {
+    func drawMarker(_ covered: [(row: NSRect, firstLine: NSRect)], singleLine: Bool) {
       guard let first = covered.first else { return }
-      let rect = covered.dropFirst().reduce(first) { $0.union($1) }
+      let rect = covered.dropFirst().reduce(first.row) { $0.union($1.row) }
       if singleLine {
-        NSBezierPath(ovalIn: NSRect(x: 3, y: rect.midY - 3, width: 6, height: 6)).fill()
+        NSBezierPath(ovalIn: NSRect(x: 3, y: first.firstLine.midY - 3, width: 6, height: 6)).fill()
       } else {
         NSBezierPath(roundedRect: NSRect(x: 4.5, y: rect.minY, width: 3, height: rect.height),
           xRadius: 1.5, yRadius: 1.5).fill()
       }
     }
     for comment in comments {
-      let covered = geometries.compactMap { index, rect -> NSRect? in
+      let covered = geometries.compactMap { index, geometry -> (row: NSRect, firstLine: NSRect)? in
         guard let line = rows[index].line,
           let number = comment.side == .old ? line.oldLineNumber : line.newLineNumber,
           comment.startLine <= number, number <= comment.endLine else { return nil }
-        return rect
+        return geometry
       }
       drawMarker(covered, singleLine: comment.startLine == comment.endLine)
     }
@@ -627,9 +630,9 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
       pendingRows = min(start, end)...max(start, end)
     } else { pendingRows = nil }
     if let groupSelection {
-      drawMarker(geometries.compactMap { index, rect in
+      drawMarker(geometries.compactMap { index, geometry in
         guard let line = rows[index].line, groupSelection.contains(line.lineID) else { return nil }
-        return rect
+        return geometry
       }, singleLine: groupSelection.count == 1)
     } else if let pendingRows {
       drawMarker(geometries.compactMap { pendingRows.contains($0.key) ? $0.value : nil },
