@@ -960,14 +960,22 @@ final class BonsplitTests: XCTestCase {
         let nativeInput = NSTextView(frame: NSRect(x: 0, y: 0, width: 1, height: 1))
         contentView.addSubview(nativeInput)
         window.makeKeyAndOrderFront(nil)
-        let previewLaidOut = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        let deadline = Date().addingTimeInterval(3)
+        while Date() < deadline {
             contentView.layoutSubtreeIfNeeded()
             hostingView.layoutSubtreeIfNeeded()
-            return scrollProbe.window === window
+            if scrollProbe.window === window
                 && scrollProbe.bounds.width > 0
                 && scrollProbe.bounds.height > 0
-        }, object: nil)
-        guard XCTWaiter.wait(for: [previewLaidOut], timeout: 3) == .completed else {
+            {
+                break
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.002))
+        }
+        guard scrollProbe.window === window
+            && scrollProbe.bounds.width > 0
+            && scrollProbe.bounds.height > 0
+        else {
             XCTFail("Preview content did not lay out in its window")
             return
         }
