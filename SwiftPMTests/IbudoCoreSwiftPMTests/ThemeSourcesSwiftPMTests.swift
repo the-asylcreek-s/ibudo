@@ -20,7 +20,8 @@ struct ThemeSourcesSwiftPMTests {
       let directory = root.appendingPathComponent(name, isDirectory: true)
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
       for (fileName, text) in files {
-        try text.write(to: directory.appendingPathComponent(fileName), atomically: true, encoding: .utf8)
+        try text.write(
+          to: directory.appendingPathComponent(fileName), atomically: true, encoding: .utf8)
       }
       return directory
     }
@@ -54,19 +55,42 @@ struct ThemeSourcesSwiftPMTests {
   func ghosttySourceEarlierDirectoryShadowsLater() async throws {
     let fixture = try Fixture()
     let user = try fixture.directory(
-      "user", files: ["Shared": ghosttyFile(background: "#111111"), "Only User": ghosttyFile(background: "#222222")])
+      "user",
+      files: [
+        "Shared": ghosttyFile(background: "#111111"),
+        "Only User": ghosttyFile(background: "#222222"),
+      ])
     let builtIn = try fixture.directory(
-      "builtin", files: ["Shared": ghosttyFile(background: "#ffffff"), "Only Built-in": ghosttyFile(background: "#333333")])
+      "builtin",
+      files: [
+        "Shared": ghosttyFile(background: "#ffffff"),
+        "Only Built-in": ghosttyFile(background: "#333333"),
+      ])
     let source = GhosttyFilesThemeSource(directories: [user, builtIn])
 
     let summaries = try await source.list()
-    #expect(Set(summaries.map(\.id)) == ["ghostty:Shared", "ghostty:Only User", "ghostty:Only Built-in"])
+    #expect(
+      Set(summaries.map(\.id)) == ["ghostty:Shared", "ghostty:Only User", "ghostty:Only Built-in"])
     #expect(summaries.count == 3)
     let shared = try await source.load(id: "Shared")
     #expect(shared.id == "ghostty:Shared")
     #expect(shared.chrome.background.hex == "#111111")
     #expect(try await source.load(id: "Only Built-in").chrome.background.hex == "#333333")
     await #expect(throws: ThemeError.notFound) { try await source.load(id: "Nope") }
+  }
+
+  @Test
+  func ghosttySourceLoadSkipsADirectoryNamedLikeALaterTheme() async throws {
+    let fixture = try Fixture()
+    let user = try fixture.directory("user", files: [:])
+    try FileManager.default.createDirectory(
+      at: user.appendingPathComponent("Shared", isDirectory: true),
+      withIntermediateDirectories: true)
+    let builtIn = try fixture.directory(
+      "builtin", files: ["Shared": ghosttyFile(background: "#333333")])
+    let source = GhosttyFilesThemeSource(directories: [user, builtIn])
+
+    #expect(try await source.load(id: "Shared").chrome.background.hex == "#333333")
   }
 
   @Test
@@ -105,8 +129,10 @@ struct ThemeSourcesSwiftPMTests {
   @Test
   func catalogLoadsQualifiedIDs() async throws {
     let fixture = try Fixture()
-    let ghostty = try fixture.directory("ghostty", files: ["Same": ghosttyFile(background: "#111111")])
-    let installed = try fixture.directory("installed", files: ["Same.json": try installedJSON(name: "Installed Same")])
+    let ghostty = try fixture.directory(
+      "ghostty", files: ["Same": ghosttyFile(background: "#111111")])
+    let installed = try fixture.directory(
+      "installed", files: ["Same.json": try installedJSON(name: "Installed Same")])
     let catalog = ThemeCatalog(sources: [
       GhosttyFilesThemeSource(directories: [ghostty]),
       InstalledThemeSource(directory: installed),
@@ -114,7 +140,9 @@ struct ThemeSourcesSwiftPMTests {
     #expect(try await catalog.load(qualified: "ghostty:Same").id == "ghostty:Same")
     #expect(try await catalog.load(qualified: "installed:Same").name == "Installed Same")
     await #expect(throws: ThemeError.notFound) { try await catalog.load(qualified: "bundled:Same") }
-    await #expect(throws: ThemeError.notFound) { try await catalog.load(qualified: "ghostty:Missing") }
+    await #expect(throws: ThemeError.notFound) {
+      try await catalog.load(qualified: "ghostty:Missing")
+    }
   }
 
   @Test
@@ -122,9 +150,13 @@ struct ThemeSourcesSwiftPMTests {
     let fixture = try Fixture()
     let ghostty = try fixture.directory(
       "ghostty",
-      files: ["Same": ghosttyFile(background: "#111111"), "gruvbox-dark-hard": ghosttyFile(background: "#222222"),
-        "Ghostty Only": ghosttyFile(background: "#333333")])
-    let installed = try fixture.directory("installed", files: ["Same.json": try installedJSON(name: "Installed Same")])
+      files: [
+        "Same": ghosttyFile(background: "#111111"),
+        "gruvbox-dark-hard": ghosttyFile(background: "#222222"),
+        "Ghostty Only": ghosttyFile(background: "#333333"),
+      ])
+    let installed = try fixture.directory(
+      "installed", files: ["Same.json": try installedJSON(name: "Installed Same")])
     let bundled = try #require(IbudoWebAssets.bundledThemesDirectory)
     // Deliberately not in lookup order: the catalog's own order must win.
     let catalog = ThemeCatalog(sources: [
@@ -134,8 +166,10 @@ struct ThemeSourcesSwiftPMTests {
     ])
     #expect(try await catalog.load(qualified: "Same").id == "installed:Same")
     #expect(try await catalog.load(qualified: "Ghostty Only").id == "ghostty:Ghostty Only")
-    #expect(try await catalog.load(qualified: "gruvbox-dark-hard").id == "ghostty:gruvbox-dark-hard")
-    #expect(try await catalog.load(qualified: "gruvbox-light-hard").id == "bundled:gruvbox-light-hard")
+    #expect(
+      try await catalog.load(qualified: "gruvbox-dark-hard").id == "ghostty:gruvbox-dark-hard")
+    #expect(
+      try await catalog.load(qualified: "gruvbox-light-hard").id == "bundled:gruvbox-light-hard")
     await #expect(throws: ThemeError.notFound) { try await catalog.load(qualified: "nothing") }
   }
 

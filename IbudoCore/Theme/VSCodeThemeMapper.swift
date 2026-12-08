@@ -101,20 +101,24 @@ public enum VSCodeThemeMapper {
       guard let settings = rule["settings"] as? [String: Any] else { return nil }
       let foreground = (settings["foreground"] as? String)
         .flatMap(ThemeColor.init(hex:))?.composited(over: background)
-      let fontStyle = (settings["fontStyle"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+      // An empty fontStyle is meaningful: it clears bold or italic inherited from a parent scope.
+      let fontStyle = settings["fontStyle"] as? String
       guard foreground != nil || fontStyle != nil else { return nil }
+      guard let scopes = scopes(of: rule["scope"]) else { return nil }
       return ThemeDefinition.SyntaxRule(
-        scopes: scopes(of: rule["scope"]), foreground: foreground, fontStyle: fontStyle)
+        scopes: scopes, foreground: foreground, fontStyle: fontStyle)
     }
   }
 
   /// `scope` is a comma-separated string or an array; no scope means the theme's default.
-  private static func scopes(of value: Any?) -> [String] {
+  /// Any other shape is malformed and drops the rule rather than turning it into a default.
+  private static func scopes(of value: Any?) -> [String]? {
     let parts: [String]
     switch value {
+    case nil: return []
     case let string as String: parts = [string]
-    case let array as [String]: parts = array
-    default: return []
+    case let array as [Any]: parts = array.compactMap { $0 as? String }
+    default: return nil
     }
     return parts.flatMap { $0.split(separator: ",") }
       .map { $0.trimmingCharacters(in: .whitespaces) }

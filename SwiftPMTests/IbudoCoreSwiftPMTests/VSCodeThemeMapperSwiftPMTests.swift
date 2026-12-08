@@ -105,6 +105,25 @@ struct VSCodeThemeMapperSwiftPMTests {
   }
 
   @Test
+  func mapsTokenColorScopeShapesAndFontStyles() throws {
+    let theme = try map([
+      "/themes/root.json": ##"""
+      {"colors": {"editor.background": "#000000", "editor.foreground": "#ffffff"},
+       "tokenColors": [
+         {"scope": "a, b", "settings": {"foreground": "#ff0000"}},
+         {"settings": {"foreground": "#00ff00"}},
+         {"scope": "c", "settings": {"fontStyle": "italic"}},
+         {"scope": "d", "settings": {"fontStyle": ""}},
+         {"scope": ["e", 1], "settings": {"foreground": "#0000ff"}},
+         {"scope": 7, "settings": {"foreground": "#0000ff"}}
+       ]}
+      """##
+    ])
+    #expect(theme.syntax.map(\.scopes) == [["a", "b"], [], ["c"], ["d"], ["e"]])
+    #expect(theme.syntax.map(\.fontStyle) == [nil, nil, "italic", "", nil])
+  }
+
+  @Test
   func acceptsCommentsAndTrailingCommas() throws {
     let theme = try map([
       "/themes/root.json": """

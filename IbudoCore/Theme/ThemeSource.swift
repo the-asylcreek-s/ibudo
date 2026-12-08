@@ -86,7 +86,10 @@ enum ThemeFiles {
       .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
   }
 
+  /// Directories are not theme files, matching what `list` skips.
   static func exists(_ url: URL) -> Bool {
-    FileManager.default.fileExists(atPath: url.path)
+    var isDirectory: ObjCBool = false
+    return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory)
+      && !isDirectory.boolValue
   }
 }
