@@ -141,7 +141,7 @@ final class GitSidebarDiffState {
   @ObservationIgnored private var syntaxStates: [SyntaxKey: GitSidebarSyntaxState] = [:]
 
   func reload(context next: GitFocusedRepoContext?, provider: GitSidebarDiffProvider,
-    selectedPath: String? = nil, loadStatistics: Bool = true,
+    selectedPath: String? = nil, restoredExpansion: Set<String>? = nil, loadStatistics: Bool = true,
     preservePresentationAcrossGenerations: Bool = false) async {
     let sameOwner = context?.repositoryID == next?.repositoryID
       && context.map { GitSidebarDiffRevision($0).source } == next.map { GitSidebarDiffRevision($0).source }
@@ -181,7 +181,7 @@ final class GitSidebarDiffState {
     let previouslyFailed = statisticsFailed
     statisticsFailed = false
     context = next
-    if !samePresentation { expanded.removeAll(); mostRecentPath = nil }
+    if !samePresentation { expanded = restoredExpansion ?? []; mostRecentPath = nil }
     guard let next else { expanded.removeAll(); return }
     provider.reconcileConflictHistory(next)
     let paths = Set(next.snapshot?.workingTree.changedFiles.filter(Self.includes).map(\.path) ?? [])

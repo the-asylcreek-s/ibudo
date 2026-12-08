@@ -555,6 +555,7 @@ targets:
           - NativeDiffPaneSupportTests.swift
           - NativeDiffMutationActivityTests.swift
           - GitSidebarDiffStateTests.swift
+          - GitPanelNativeDiffListExpansionTests.swift
           - GitSidebarCommentTests.swift
           - GitSidebarSyntaxStateTests.swift
           - RemoteFileTreeRuntimeTests.swift
@@ -886,6 +887,7 @@ targets:
       - IbudoTests/NativeDiffPaneSupportTests.swift
       - IbudoTests/NativeDiffMutationActivityTests.swift
       - IbudoTests/GitSidebarDiffStateTests.swift
+      - IbudoTests/GitPanelNativeDiffListExpansionTests.swift
       - IbudoTests/GitSidebarCommentTests.swift
       - IbudoTests/GitSidebarSyntaxStateTests.swift
       - path: Ibudo
