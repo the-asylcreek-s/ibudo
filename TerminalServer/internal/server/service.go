@@ -76,7 +76,8 @@ func probeServer(path string) (event, error) {
 }
 
 func serverCompatible(hello event) bool {
-	return hello.ProtocolVersion == hostapi.TerminalProtocolVersion && hello.ServerID != ""
+	remote, ok := hostapi.PeerTerminalProtocol(hello.MinimumProtocolVersion, hello.ProtocolVersion)
+	return ok && hostapi.TerminalProtocolMismatch(hostapi.LocalTerminalProtocol, remote) == "" && hello.ServerID != ""
 }
 
 // stopServer ends a running server, and with it every shell it owns.

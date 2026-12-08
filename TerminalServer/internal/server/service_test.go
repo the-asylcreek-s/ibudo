@@ -485,3 +485,95 @@ func TestServerWithReplacedExecutableIsOutdated(t *testing.T) {
 		}
 	}
 }
+
+func TestServerCompatibleUsesRangeOverlap(t *testing.T) {
+	t.Parallel()
+	top := hostapi.TerminalProtocolVersion
+	for _, c := range []struct {
+		name             string
+		minimum, current int
+		serverID         string
+		want             bool
+	}{
+		{"same version", 0, top, "id", true},
+		{"newer server, we are in its range", top, top + 1, "id", true},
+		{"older minimum", 1, top, "id", true},
+		{"all newer", top + 1, top + 2, "id", false},
+		{"all older", 1, top - 1, "id", false},
+		{"minimum above current", top + 1, top, "id", false},
+		{"negative minimum", -1, top, "id", false},
+		{"no version", 0, 0, "id", false},
+		{"no server ID", 0, top, "", false},
+	} {
+		if got := serverCompatible(event{ProtocolVersion: c.current, MinimumProtocolVersion: c.minimum, ServerID: c.serverID}); got != c.want {
+			t.Errorf("%s: compatible = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestEnsureServerReusesOverlappingServer(t *testing.T) {
+	t.Parallel()
+	dir := serverProcessTestDir(t)
+	socket := filepath.Join(dir, "s")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		listener.Close()
+		var r request
+		if json.NewDecoder(conn).Decode(&r) == nil {
+			_ = json.NewEncoder(conn).Encode(event{
+				Type: "hello", ProtocolVersion: hostapi.TerminalProtocolVersion + 1,
+				MinimumProtocolVersion: hostapi.TerminalProtocolVersion, ServerPID: os.Getpid(),
+				ServerID: "newer", Build: buildID,
+			})
+		}
+	}()
+	id, outdated, err := ensureServerWith(socket, dir, "", true, func(string, time.Time) error {
+		t.Fatal("replaced an overlapping server")
+		return nil
+	}, func(string, string, time.Time) (string, bool, error) {
+		t.Fatal("launched over an overlapping server")
+		return "", false, nil
+	})
+	if id != "newer" || outdated || err != nil {
+		t.Fatalf("ensure returned id=%q, outdated=%v, err=%v", id, outdated, err)
+	}
+}
+
+func TestProbeServerRefusalReturnsNoEndpoint(t *testing.T) {
+	t.Parallel()
+	dir, err := os.MkdirTemp("", "ib-svc-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "s")
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		var r request
+		json.NewDecoder(conn).Decode(&r)
+		json.NewEncoder(conn).Encode(event{Type: "hello", ProtocolVersion: hostapi.TerminalProtocolVersion + 2,
+			MinimumProtocolVersion: hostapi.TerminalProtocolVersion + 1, ServerPID: 42, ServerID: "server-1"})
+	}()
+	hello, err := probeServer(path)
+	if !errors.Is(err, errIncompatible) || hello.ServerID != "" || hello.ServerPID != 0 {
+		t.Fatalf("hello=%+v err=%v", hello, err)
+	}
+}

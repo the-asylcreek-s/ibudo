@@ -38,7 +38,7 @@ func TestRemoteServersHostService(t *testing.T) {
 			installation = "33333333333333333333333333333333"
 		}
 		return &remoteservers.Link{
-			Info:       remoteservers.Probe{Version: remoteservers.Version{Hostname: "mini", ProtocolVersion: hostapi.TerminalProtocolVersion, Build: "build", DeviceKind: "mini"}, InstallationID: installation, Epoch: testRemoteEpoch},
+			Info:       remoteservers.Probe{Version: remoteservers.Version{Hostname: "mini", ProtocolVersion: hostapi.TerminalProtocolVersion, MinimumProtocolVersion: hostapi.MinimumTerminalProtocolVersion, Build: "build", DeviceKind: "mini"}, InstallationID: installation, Epoch: testRemoteEpoch},
 			SocketPath: "/tmp/fake/forward",
 			Exited:     a.exited,
 			Close:      func() { close(a.closed) },
@@ -68,6 +68,14 @@ func TestRemoteServersHostService(t *testing.T) {
 		}
 		if result.Local.DeviceKind == "" || len(result.ColorPalette) != len(remoteservers.Palette) {
 			t.Fatalf("list omitted local device kind or palette: %s", resp.Result)
+		}
+		if result.Local.MinimumProtocolVersion != hostapi.MinimumTerminalProtocolVersion {
+			t.Fatalf("list omitted the local minimum protocol version: %s", resp.Result)
+		}
+		for _, row := range result.Servers {
+			if row.ProtocolVersion != 0 && row.MinimumProtocolVersion != hostapi.MinimumTerminalProtocolVersion {
+				t.Fatalf("row omitted the minimum protocol version: %+v", row)
+			}
 		}
 		return resp, result.Servers
 	}

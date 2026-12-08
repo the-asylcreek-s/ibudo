@@ -48,7 +48,8 @@ func closeResetTerminals(path string, ids []string) error {
 	if err := decoder.Decode(&hello); err != nil {
 		return err
 	}
-	if hello.Type != "hello" || hello.ProtocolVersion != hostapi.TerminalProtocolVersion {
+	remote, ok := hostapi.PeerTerminalProtocol(hello.MinimumProtocolVersion, hello.ProtocolVersion)
+	if hello.Type != "hello" || !ok || hostapi.TerminalProtocolMismatch(hostapi.LocalTerminalProtocol, remote) != "" {
 		return errIncompatible
 	}
 	for _, id := range local {
