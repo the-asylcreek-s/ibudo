@@ -1,0 +1,215 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"ibudo-terminal-server/internal/activity"
+	"ibudo-terminal-server/internal/layout"
+)
+
+// tab.create and workspace.create add a tab or workspace with one terminal. The
+// server mints the ids and writes rows only: the terminal process starts when an
+// app first attaches. Selection is per Mac and never written here.
+
+type tabCreateArguments struct {
+	SourcePaneID string `json:"sourcePaneID"`
+}
+
+type workspaceCreateArguments struct {
+	Name string `json:"name"`
+}
+
+// tabCreate puts a new tab at the end of the source pane's workspace. Its
+// terminal starts in the source pane's working folder.
+func tabCreate(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json.RawMessage, now time.Time) (*sessionEffect, error) {
+	args := decodeSessionRequest[tabCreateArguments](bytes.NewReader(arguments))
+	if args == nil || args.SourcePaneID == "" {
+		return nil, sessionRefusal("invalid_request")
+	}
+	source, err := readSessionPane(ctx, tx, args.SourcePaneID)
+	if errors.Is(err, sessionRefusal("pane_not_found")) {
+		return nil, sessionRefusal("source_pane_not_found")
+	}
+	if err != nil {
+		return nil, err
+	}
+	sourceTab, err := readSessionTab(ctx, tx, source.WorkspaceTabID)
+	if err != nil {
+		return nil, err
+	}
+	panes, err := readTabPanes(ctx, tx, source.WorkspaceTabID)
+	if err != nil {
+		return nil, err
+	}
+	cwd, ok := terminalCWD(h, panes, source)
+	if !ok {
+		return nil, sessionRefusal("cwd_unavailable")
+	}
+	var count, next int
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*), COALESCE(MAX(position), -1) + 1 FROM session_workspace_tabs WHERE workspace_id = ?",
+		sourceTab.WorkspaceID).Scan(&count, &next); err != nil {
+		return nil, err
+	}
+	ids, err := newSessionIDs(3)
+	if err != nil {
+		return nil, err
+	}
+	created := newTab{
+		windowID: sourceTab.WindowID, workspaceID: sourceTab.WorkspaceID, position: next,
+		tabID: ids[0], paneID: ids[1], slotID: ids[2], cwd: cwd,
+	}
+	effect := &sessionEffect{}
+	if err := created.write(ctx, tx, fmt.Sprintf("Tab %d", count+1), now, &effect.upserts); err != nil {
+		return nil, err
+	}
+	effect.created = map[string]string{"tabID": created.tabID, "paneID": created.paneID, "slotID": created.slotID}
+	return effect, nil
+}
+
+// workspaceCreate appends a workspace to the first workspace's window.
+func workspaceCreate(ctx context.Context, _ *hostServices, tx *sql.Tx, arguments json.RawMessage, now time.Time) (*sessionEffect, error) {
+	args := decodeSessionRequest[workspaceCreateArguments](bytes.NewReader(arguments))
+	if args == nil {
+		return nil, sessionRefusal("invalid_request")
+	}
+	var windowID string
+	err := tx.QueryRowContext(ctx, "SELECT window_id FROM session_workspaces ORDER BY position, id LIMIT 1").Scan(&windowID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, sessionRefusal("window_not_found")
+	}
+	if err != nil {
+		return nil, err
+	}
+	var count, position int
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*), COALESCE(MAX(position), -1) + 1 FROM session_workspaces WHERE window_id = ?", windowID).Scan(&count, &position); err != nil {
+		return nil, err
+	}
+	name := strings.TrimSpace(args.Name)
+	if name == "" {
+		name = fmt.Sprintf("Workspace %d", count+1)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return nil, sessionRefusal("cwd_unavailable")
+	}
+	ids, err := newSessionIDs(4)
+	if err != nil {
+		return nil, err
+	}
+	effect := &sessionEffect{}
+	if err := insertSessionWorkspace(ctx, tx, windowID, ids[0], ids[1], name, position, false, now, &effect.upserts); err != nil {
+		return nil, err
+	}
+	created := newTab{windowID: windowID, workspaceID: ids[0], tabID: ids[1], paneID: ids[2], slotID: ids[3], cwd: home}
+	if err := created.write(ctx, tx, "Tab 1", now, &effect.upserts); err != nil {
+		return nil, err
+	}
+	effect.created = map[string]string{"workspaceID": ids[0], "tabID": created.tabID, "paneID": created.paneID, "slotID": created.slotID}
+	return effect, nil
+}
+
+func insertSessionWorkspace(ctx context.Context, tx *sql.Tx, windowID, workspaceID, tabID, name string, position int, isDefault bool, now time.Time, upserts *sessionSnapshot) error {
+	stamp := layout.Timestamp(now)
+	payload, err := encodeJSON(map[string]any{
+		"version": 1, "workspaceID": workspaceID, "name": name, "isDefault": isDefault,
+		"selectedWorkspaceTabID": tabID, "createdAt": stamp, "updatedAt": stamp,
+	})
+	if err != nil {
+		return sessionRefusal("internal_error")
+	}
+	workspace := sessionWorkspace{ID: workspaceID, WindowID: windowID, Position: &position,
+		sessionRow: sessionRow{Payload: string(payload), UpdatedAt: activity.Timestamp(now)}}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO session_workspaces (id, window_id, position, payload, updated_at) VALUES (?, ?, ?, ?, ?)",
+		workspace.ID, workspace.WindowID, position, workspace.Payload, workspace.UpdatedAt); err != nil {
+		return err
+	}
+	upserts.Workspaces = append(upserts.Workspaces, workspace)
+	return nil
+}
+
+// newTab is a tab with one terminal pane in one slot.
+type newTab struct {
+	windowID, workspaceID, tabID, paneID, slotID, cwd string
+	position                                          int
+	selectSlot                                        bool
+}
+
+// write inserts the tab, pane and layout rows and appends them to upserts.
+func (n newTab) write(ctx context.Context, tx *sql.Tx, title string, now time.Time, upserts *sessionSnapshot) error {
+	stamp, layoutStamp := activity.Timestamp(now), layout.Timestamp(now)
+	// Swift decodes these dates as ISO 8601 without fractions.
+	tabPayload, err := encodeJSON(map[string]any{
+		"version": 2, "workspaceID": n.workspaceID, "workspaceTabID": n.tabID, "generatedTitle": title,
+		"selectedPaneContentID": n.paneID, "lastFocusedTerminalLikePaneContentID": n.paneID, "focusHistory": []string{n.paneID},
+		"sidebarState": map[string]any{"activeMode": "files", "isVisible": false, "modeWidths": map[string]float64{}},
+		"createdAt":    layoutStamp, "updatedAt": layoutStamp,
+	})
+	if err != nil {
+		return sessionRefusal("internal_error")
+	}
+	panePayload, err := encodePanePayload(&paneCreateArguments{WorkspaceTabID: n.tabID, Kind: "terminal"}, n.paneID, "Terminal 1",
+		"terminalContext", terminalPaneContext(n.cwd))
+	if err != nil {
+		return sessionRefusal("internal_error")
+	}
+	layout := layout.Payload{Version: layout.Version, WorkspaceTabID: n.tabID, LayoutState: layout.State{
+		Version: layout.Version, Root: layout.Node{Kind: layout.KindLeaf, SlotID: n.slotID},
+		SlotRecords: []layout.Slot{{ContentIDs: []string{n.paneID}, CreatedAt: layoutStamp, ID: n.slotID, UpdatedAt: layoutStamp}},
+	}}
+	if n.selectSlot {
+		layout.LayoutState.SelectedSlotID = &n.slotID
+		layout.LayoutState.SlotRecords[0].SelectedContentID = &n.paneID
+	}
+	if layout.LayoutState.Validate([]string{n.paneID}) != nil {
+		return sessionRefusal("invalid_layout")
+	}
+	layoutJSON, err := layout.Encode()
+	if err != nil {
+		return sessionRefusal("internal_error")
+	}
+	paneRow := 0
+	tab := sessionWorkspaceTab{ID: n.tabID, WindowID: n.windowID, WorkspaceID: n.workspaceID, Position: &n.position,
+		sessionRow: sessionRow{Payload: string(tabPayload), UpdatedAt: stamp}}
+	pane := sessionPaneTab{ID: n.paneID, WorkspaceTabID: n.tabID, Position: &paneRow, Kind: "terminal",
+		sessionRow: sessionRow{Payload: panePayload, UpdatedAt: stamp}}
+	row := sessionLayout{WorkspaceTabID: n.tabID, LayoutVersion: layout.Version, sessionRow: sessionRow{Payload: layoutJSON, UpdatedAt: stamp}}
+	for _, statement := range []struct {
+		query string
+		args  []any
+	}{
+		{"INSERT INTO session_workspace_tabs (id, window_id, workspace_id, position, payload, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+			[]any{tab.ID, tab.WindowID, tab.WorkspaceID, n.position, tab.Payload, tab.UpdatedAt}},
+		{"INSERT INTO session_pane_tabs (id, workspace_tab_id, position, kind, payload, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+			[]any{pane.ID, pane.WorkspaceTabID, paneRow, pane.Kind, pane.Payload, pane.UpdatedAt}},
+		{"INSERT INTO session_layout_snapshots (workspace_tab_id, layout_version, payload, updated_at) VALUES (?, ?, ?, ?)",
+			[]any{row.WorkspaceTabID, row.LayoutVersion, row.Payload, row.UpdatedAt}},
+	} {
+		if _, err := tx.ExecContext(ctx, statement.query, statement.args...); err != nil {
+			return err
+		}
+	}
+	upserts.WorkspaceTabs = append(upserts.WorkspaceTabs, tab)
+	upserts.PaneTabs = append(upserts.PaneTabs, pane)
+	upserts.LayoutSnapshots = append(upserts.LayoutSnapshots, row)
+	return nil
+}
+
+func newSessionIDs(count int) ([]string, error) {
+	ids := make([]string, count)
+	for i := range ids {
+		id, err := newSessionID()
+		if err != nil {
+			return nil, sessionRefusal("internal_error")
+		}
+		ids[i] = id
+	}
+	return ids, nil
+}

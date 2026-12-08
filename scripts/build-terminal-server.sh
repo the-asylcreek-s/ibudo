@@ -95,9 +95,9 @@ toolchain="$(awk '$1 == "toolchain" { print $2 }' "$SERVER/go.mod")"
 SERVER_FINGERPRINT="$(server_fingerprint)"
 # The fingerprint is the server's build identity: the app offers a restart when a running server reports another.
 (cd "$SERVER" && go_env GOTOOLCHAIN="$toolchain" go build -trimpath -buildvcs=false \
-  -ldflags "-X main.buildID=$SERVER_FINGERPRINT" -o "$BUILD/terminal-server.new" .)
+  -ldflags "-X ibudo-terminal-server/internal/server.buildID=$SERVER_FINGERPRINT" -o "$BUILD/terminal-server.new" ./cmd/terminal-server)
 (cd "$SERVER" && go_env GOTOOLCHAIN="$toolchain" go build -trimpath -buildvcs=false -tags ibudo_debug \
-  -ldflags "-X main.buildID=$SERVER_FINGERPRINT" -o "$BUILD/terminal-server-debug.new" .)
+  -ldflags "-X ibudo-terminal-server/internal/server.buildID=$SERVER_FINGERPRINT" -o "$BUILD/terminal-server-debug.new" ./cmd/terminal-server)
 mkdir -p "$APP/Contents/MacOS"
 cp "$SERVER/Info.plist" "$APP/Contents/Info.plist"
 mkdir -p "$APP/Contents/Resources"

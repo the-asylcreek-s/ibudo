@@ -1,0 +1,103 @@
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+const terminalPolicyLimit = 64 * 1024
+const defaultLastPaneExit = "new_terminal"
+
+var errInvalidTerminalPolicy = errors.New("invalid terminal policy")
+
+type terminalPolicy struct {
+	Version              int               `json:"version"`
+	ControlSocketPath    string            `json:"controlSocketPath,omitempty"`
+	Shell                string            `json:"shell,omitempty"`
+	Arguments            []string          `json:"arguments,omitempty"`
+	Command              *launchCommand    `json:"command,omitempty"`
+	Environment          map[string]string `json:"environment,omitempty"`
+	Locale               string            `json:"locale,omitempty"`
+	ShellIntegration     *bool             `json:"shellIntegration,omitempty"`
+	WhenLastPaneExits    string            `json:"whenLastPaneExits,omitempty"`
+	ScrollbackLimit      *uint64           `json:"scrollbackLimit,omitempty"`
+	ScrollbackLimitLines *uint64           `json:"scrollbackLimitLines,omitempty"`
+}
+
+func decodeTerminalPolicy(data []byte) (terminalPolicy, error) {
+	var policy terminalPolicy
+	if len(data) > terminalPolicyLimit || json.Unmarshal(data, &policy) != nil || policy.Version != 1 {
+		return terminalPolicy{}, errInvalidTerminalPolicy
+	}
+	for key, value := range policy.Environment {
+		if key == "" || strings.ContainsAny(key, "=\x00") || strings.ContainsRune(value, 0) {
+			return terminalPolicy{}, errInvalidTerminalPolicy
+		}
+	}
+	if policy.ControlSocketPath != "" &&
+		(!filepath.IsAbs(policy.ControlSocketPath) || strings.ContainsRune(policy.ControlSocketPath, 0)) {
+		return terminalPolicy{}, errInvalidTerminalPolicy
+	}
+	if strings.ContainsRune(policy.Shell, 0) || strings.ContainsRune(policy.Locale, 0) ||
+		(policy.WhenLastPaneExits != "" && policy.WhenLastPaneExits != defaultLastPaneExit &&
+			policy.WhenLastPaneExits != "close_workspace_tab") {
+		return terminalPolicy{}, errInvalidTerminalPolicy
+	}
+	if policy.Command != nil {
+		if _, err := policy.Command.argv(); err != nil {
+			return terminalPolicy{}, errInvalidTerminalPolicy
+		}
+	}
+	for _, arg := range policy.Arguments {
+		if strings.ContainsRune(arg, 0) {
+			return terminalPolicy{}, errInvalidTerminalPolicy
+		}
+	}
+	return policy, nil
+}
+
+func loadTerminalPolicy(path string) (terminalPolicy, error) {
+	if path == "" {
+		return terminalPolicy{}, nil
+	}
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return terminalPolicy{}, nil
+	}
+	if err != nil || !info.Mode().IsRegular() || info.Size() > terminalPolicyLimit {
+		return terminalPolicy{}, errInvalidTerminalPolicy
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return terminalPolicy{}, errInvalidTerminalPolicy
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, terminalPolicyLimit+1))
+	if err != nil {
+		return terminalPolicy{}, errInvalidTerminalPolicy
+	}
+	return decodeTerminalPolicy(data)
+}
+
+func saveTerminalPolicy(path string, data []byte) error {
+	file, err := os.CreateTemp(filepath.Dir(path), ".terminal-policy-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	if _, err = file.Write(data); err == nil {
+		err = file.Sync()
+	}
+	closeErr := file.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(file.Name(), path)
+}

@@ -3,7 +3,7 @@ import IbudoCore
 import IbudoPaneRuntime
 import Testing
 
-/// Writes the layout payloads the Go server model (`TerminalServer/layout_model.go`) must read and
+/// Writes the layout payloads the Go server model (`TerminalServer/internal/layout/model.go`) must read and
 /// write byte for byte. Run with `IBUDO_LAYOUT_FIXTURE_DIR=$PWD/TerminalServer/testdata/layout`.
 ///
 /// `SessionLayoutPayloadV1` and `SessionViewStateRows` live in the app target, which SwiftPM cannot
