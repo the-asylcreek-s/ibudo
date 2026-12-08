@@ -12,44 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"ibudo-terminal-server/internal/activity"
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/remoteservers"
 	"ibudo-terminal-server/internal/sshprofile"
 )
-
-const testRemoteProfileID = "D644173E-436D-4202-AC5B-12314CBD29E4"
-const testRemoteInstallation = "11111111111111111111111111111111"
-const testRemoteEpoch = "22222222222222222222222222222222"
-
-func TestRemoteServersFileRoundTrip(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "remote-servers.json")
-	want := savedRemoteServer{
-		ID: "1E21EFD0-BB80-49F4-998A-C24B4CCE2179", ProfileID: testRemoteProfileID,
-		DisplayName: "mini", InstallationID: testRemoteInstallation, Color: "#2288AA",
-	}
-	if err := saveRemoteServers(path, []savedRemoteServer{want}); err != nil {
-		t.Fatal(err)
-	}
-	info, err := os.Stat(path)
-	if err != nil || info.Mode().Perm() != 0600 {
-		t.Fatalf("registry file permissions: %v, %v", info, err)
-	}
-	rows, err := loadRemoteServers(path, "local")
-	if err != nil || len(rows) != 1 || rows[0] != want {
-		t.Fatalf("load: %+v, %v", rows, err)
-	}
-	want.Disabled = true
-	if err := saveRemoteServers(path, []savedRemoteServer{want}); err != nil {
-		t.Fatal(err)
-	}
-	rows, err = loadRemoteServers(path, "local")
-	if err != nil || len(rows) != 1 || rows[0] != want || !rows[0].Disabled {
-		t.Fatalf("load disabled: %+v, %v", rows, err)
-	}
-	if _, err := loadRemoteServers(path, testRemoteInstallation); err == nil {
-		t.Fatal("accepted a saved pin matching the local installation")
-	}
-}
 
 func TestRemoteServersHostService(t *testing.T) {
 	dir := t.TempDir()
@@ -63,43 +29,43 @@ func TestRemoteServersHostService(t *testing.T) {
 	}
 	attempts := make(chan attempt, 5)
 	var differentInstallation atomic.Bool
-	connect := func(_ context.Context, _ sshprofile.Profile) (*remoteServerLink, remoteServerFailure) {
+	connect := func(_ context.Context, _ sshprofile.Profile) (*remoteservers.Link, remoteservers.Failure) {
 		a := attempt{make(chan struct{}), make(chan struct{})}
 		attempts <- a
 		installation := testRemoteInstallation
 		if differentInstallation.Load() {
 			installation = "33333333333333333333333333333333"
 		}
-		return &remoteServerLink{
-			info:       remoteServerProbe{remoteServerVersion{"mini", hostapi.TerminalProtocolVersion, "build", "mini"}, installation, testRemoteEpoch},
-			socketPath: "/tmp/fake/forward",
-			exited:     a.exited,
-			close:      func() { close(a.closed) },
-		}, remoteServerFailure{}
+		return &remoteservers.Link{
+			Info:       remoteservers.Probe{Version: remoteservers.Version{Hostname: "mini", ProtocolVersion: hostapi.TerminalProtocolVersion, Build: "build", DeviceKind: "mini"}, InstallationID: installation, Epoch: testRemoteEpoch},
+			SocketPath: "/tmp/fake/forward",
+			Exited:     a.exited,
+			Close:      func() { close(a.closed) },
+		}, remoteservers.Failure{}
 	}
 	profileReader := func(_ context.Context, id string) (sshprofile.Profile, string) {
 		return sshprofile.Profile{ID: id, DisplayName: "Mini", Address: "mini.test"}, ""
 	}
-	registry := newRemoteServers(dir, h.identity.ServerID, h.invalidateRemoteServers, nil, profileReader, connect)
+	registry := remoteservers.New(dir, h.identity.ServerID, h.invalidateRemoteServers, nil, profileReader, connect)
 	h.remoteServers = registry
-	t.Cleanup(registry.close)
+	t.Cleanup(registry.Close)
 	peer := context.Background()
 	owner := context.WithValue(peer, hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: true})
 	call := func(ctx context.Context, method, payload string) hostapi.Response {
 		return h.execute(ctx, hostapi.Request{Version: 1, ID: "fixture", Identity: &h.identity, Method: method, Payload: json.RawMessage(payload)})
 	}
-	list := func() (hostapi.Response, []remoteServerRow) {
+	list := func() (hostapi.Response, []remoteservers.Row) {
 		t.Helper()
 		resp := call(owner, "servers.list", "{}")
 		var result struct {
-			Local        remoteServerVersion
+			Local        remoteservers.Version
 			ColorPalette []string
-			Servers      []remoteServerRow
+			Servers      []remoteservers.Row
 		}
 		if resp.Error != nil || json.Unmarshal(resp.Result, &result) != nil || result.Servers == nil {
 			t.Fatalf("list: %+v", resp)
 		}
-		if result.Local.DeviceKind == "" || len(result.ColorPalette) != len(remoteServerPalette) {
+		if result.Local.DeviceKind == "" || len(result.ColorPalette) != len(remoteservers.Palette) {
 			t.Fatalf("list omitted local device kind or palette: %s", resp.Result)
 		}
 		return resp, result.Servers
@@ -120,7 +86,7 @@ func TestRemoteServersHostService(t *testing.T) {
 			return attempt{}
 		}
 	}
-	waitStatus := func(status string) remoteServerRow {
+	waitStatus := func(status string) remoteservers.Row {
 		t.Helper()
 		timeout, cancel := context.WithTimeout(peer, 5*time.Second)
 		defer cancel()
@@ -161,9 +127,9 @@ func TestRemoteServersHostService(t *testing.T) {
 
 	added := call(owner, "servers.add", addPayload)
 	wantOK(added)
-	var row remoteServerRow
+	var row remoteservers.Row
 	if json.Unmarshal(added.Result, &row) != nil || row.Endpoint == nil || row.InstallationID != testRemoteInstallation ||
-		row.Status != "connected" || row.DeviceKind != "mini" || row.Color != remoteServerPalette[0] || added.Revision <= before.Revision ||
+		row.Status != "connected" || row.DeviceKind != "mini" || row.Color != remoteservers.Palette[0] || added.Revision <= before.Revision ||
 		row.DisplayName != "mini" {
 		t.Fatalf("add: %s", added.Result)
 	}
@@ -208,7 +174,7 @@ func TestRemoteServersHostService(t *testing.T) {
 	peerListing := call(peer, "servers.list", "{}")
 	wantOK(peerListing)
 	var peerResult struct {
-		Servers      []remoteServerRow
+		Servers      []remoteservers.Row
 		ColorPalette []string
 	}
 	if json.Unmarshal(peerListing.Result, &peerResult) != nil || len(peerResult.Servers) != 1 ||
@@ -227,11 +193,11 @@ func TestRemoteServersHostService(t *testing.T) {
 		t.Fatalf("server preferences lost on reconnect: %+v", reconnected)
 	}
 
-	registry.close()
+	registry.Close()
 	<-second.closed
-	registry = newRemoteServers(dir, h.identity.ServerID, h.invalidateRemoteServers, nil, profileReader, connect)
+	registry = remoteservers.New(dir, h.identity.ServerID, h.invalidateRemoteServers, nil, profileReader, connect)
 	h.remoteServers = registry
-	t.Cleanup(registry.close)
+	t.Cleanup(registry.Close)
 	third := nextAttempt()
 	if restarted := waitStatus("connected"); restarted.ID != row.ID || restarted.InstallationID != row.InstallationID ||
 		restarted.Color != "#FFFFFF" || restarted.DisplayName != "Studio Mac" {
@@ -259,7 +225,7 @@ func TestRemoteServersHostService(t *testing.T) {
 	if len(rows) != 0 {
 		t.Fatal(rows)
 	}
-	saved, err := loadRemoteServers(registry.path, h.identity.ServerID)
+	saved, err := remoteservers.Load(registry.Path(), h.identity.ServerID)
 	if err != nil || len(saved) != 0 {
 		t.Fatalf("remove was not persisted: %+v, %v", saved, err)
 	}
@@ -273,7 +239,7 @@ func TestRemoteServersHostService(t *testing.T) {
 	for _, test := range []struct{ input, want string }{{"  Desk Mac  ", "Desk Mac"}, {"  ", "mini"}} {
 		added := call(owner, "servers.add", fmt.Sprintf(`{"profileID":%q,"displayName":%q}`, testRemoteProfileID, test.input))
 		wantOK(added)
-		var row remoteServerRow
+		var row remoteservers.Row
 		if json.Unmarshal(added.Result, &row) != nil || row.DisplayName != test.want {
 			t.Fatalf("add with name %q: %s", test.input, added.Result)
 		}
@@ -305,23 +271,23 @@ func TestRemoteServersVersionMismatchDoesNotPublishEndpoint(t *testing.T) {
 			proceed := make(chan struct{})
 			var holdRetry atomic.Bool
 			registryPath := filepath.Join(dir, "remote-servers.json")
-			start := func() *remoteServers {
-				registry := newRemoteServers(dir, h.identity.ServerID, h.invalidateRemoteServers, nil,
+			start := func() *remoteservers.Registry {
+				registry := remoteservers.New(dir, h.identity.ServerID, h.invalidateRemoteServers, nil,
 					func(_ context.Context, id string) (sshprofile.Profile, string) {
 						return sshprofile.Profile{ID: id, DisplayName: "Mini", Address: "mini.test"}, ""
 					},
-					func(ctx context.Context, profile sshprofile.Profile) (*remoteServerLink, remoteServerFailure) {
+					func(ctx context.Context, profile sshprofile.Profile) (*remoteservers.Link, remoteservers.Failure) {
 						if holdRetry.Load() {
 							close(attemptStarted)
 							select {
 							case <-proceed:
 							case <-ctx.Done():
-								return nil, remoteServerFailure{"connection_lost", "connect"}
+								return nil, remoteservers.Failure{Code: "connection_lost", Phase: "connect"}
 							}
 						}
-						return connectRemoteSSH(ctx, fake, defaultRemoteServerSocket, profile)
+						return remoteservers.Connect(ctx, fake, remoteservers.DefaultSocket, profile)
 					})
-				t.Cleanup(registry.close)
+				t.Cleanup(registry.Close)
 				h.remoteServers = registry
 				return registry
 			}
@@ -339,27 +305,27 @@ func TestRemoteServersVersionMismatchDoesNotPublishEndpoint(t *testing.T) {
 			if add.Error == nil || add.Error.Code != fixture.code || add.Error.Phase != "checkVersion" || add.Result != nil {
 				t.Fatalf("Add mismatch returned %+v", add)
 			}
-			if rows, code := registry.list(); code != "" || len(rows) != 0 {
+			if rows, code := registry.List(); code != "" || len(rows) != 0 {
 				t.Fatalf("Add exposed rows: %+v, %q", rows, code)
 			}
 			if _, err := os.Stat(registryPath); !os.IsNotExist(err) {
 				t.Fatalf("Add created registry state: %v", err)
 			}
-			registry.close()
+			registry.Close()
 
-			pin := savedRemoteServer{
+			pin := remoteservers.SavedServer{
 				ID: "1E21EFD0-BB80-49F4-998A-C24B4CCE2179", ProfileID: testRemoteProfileID,
 				DisplayName: "Mini", InstallationID: testRemoteInstallation,
 			}
-			if err := saveRemoteServers(registryPath, []savedRemoteServer{pin}); err != nil {
+			if err := remoteservers.Save(registryPath, []remoteservers.SavedServer{pin}); err != nil {
 				t.Fatal(err)
 			}
 			registry = start()
-			wait := func(status string) remoteServerRow {
+			wait := func(status string) remoteservers.Row {
 				t.Helper()
 				for {
 					listing := call("servers.list", "{}")
-					var result struct{ Servers []remoteServerRow }
+					var result struct{ Servers []remoteservers.Row }
 					if listing.Error != nil || json.Unmarshal(listing.Result, &result) != nil || len(result.Servers) != 1 {
 						t.Fatalf("unexpected listing: %+v", listing)
 					}
@@ -371,9 +337,9 @@ func TestRemoteServersVersionMismatchDoesNotPublishEndpoint(t *testing.T) {
 					}
 				}
 			}
-			assertMismatch := func(row remoteServerRow) {
+			assertMismatch := func(row remoteservers.Row) {
 				t.Helper()
-				if row.Endpoint != nil || row.Reason == nil || row.Reason.Code != fixture.code || row.savedRemoteServer != pin {
+				if row.Endpoint != nil || row.Reason == nil || row.Reason.Code != fixture.code || row.SavedServer != pin {
 					t.Fatalf("unexpected mismatch row: %+v", row)
 				}
 			}
@@ -395,9 +361,9 @@ func TestRemoteServersVersionMismatchDoesNotPublishEndpoint(t *testing.T) {
 				t.Fatal(result.Error)
 			}
 			reconnected := wait("connected")
-			pin.Color = remoteServerPalette[0]
+			pin.Color = remoteservers.Palette[0]
 			if reconnected.Endpoint == nil || reconnected.Endpoint.Epoch != testRemoteEpoch ||
-				reconnected.Reason != nil || reconnected.savedRemoteServer != pin {
+				reconnected.Reason != nil || reconnected.SavedServer != pin {
 				t.Fatalf("Retry did not reconnect to the matching pin: %+v", reconnected)
 			}
 		})
@@ -416,38 +382,38 @@ func TestRemoteServersToggleEnabled(t *testing.T) {
 	}
 	attempts := make(chan attempt, 5)
 	var connectCalls atomic.Int32
-	connect := func(_ context.Context, _ sshprofile.Profile) (*remoteServerLink, remoteServerFailure) {
+	connect := func(_ context.Context, _ sshprofile.Profile) (*remoteservers.Link, remoteservers.Failure) {
 		connectCalls.Add(1)
 		a := attempt{make(chan struct{}), make(chan struct{})}
 		attempts <- a
-		return &remoteServerLink{
-			info:       remoteServerProbe{remoteServerVersion{"book", hostapi.TerminalProtocolVersion, "build", "laptop"}, testRemoteInstallation, testRemoteEpoch},
-			socketPath: "/tmp/fake/book",
-			exited:     a.exited,
-			close:      func() { close(a.closed) },
-		}, remoteServerFailure{}
+		return &remoteservers.Link{
+			Info:       remoteservers.Probe{Version: remoteservers.Version{Hostname: "book", ProtocolVersion: hostapi.TerminalProtocolVersion, Build: "build", DeviceKind: "laptop"}, InstallationID: testRemoteInstallation, Epoch: testRemoteEpoch},
+			SocketPath: "/tmp/fake/book",
+			Exited:     a.exited,
+			Close:      func() { close(a.closed) },
+		}, remoteservers.Failure{}
 	}
 	profileReader := func(_ context.Context, id string) (sshprofile.Profile, string) {
 		return sshprofile.Profile{ID: id, DisplayName: "Book", Address: "book.test"}, ""
 	}
-	startRegistry := func() *remoteServers {
-		registry := newRemoteServers(dir, h.identity.ServerID, h.invalidateRemoteServers, nil, profileReader, connect)
+	startRegistry := func() *remoteservers.Registry {
+		registry := remoteservers.New(dir, h.identity.ServerID, h.invalidateRemoteServers, nil, profileReader, connect)
 		h.remoteServers = registry
 		return registry
 	}
 	registry := startRegistry()
-	defer func() { registry.close() }()
+	defer func() { registry.Close() }()
 
 	peer := context.Background()
 	owner := context.WithValue(peer, hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: true})
 	call := func(ctx context.Context, method, payload string) hostapi.Response {
 		return h.execute(ctx, hostapi.Request{Version: 1, ID: "toggle", Identity: &h.identity, Method: method, Payload: json.RawMessage(payload)})
 	}
-	list := func() (hostapi.Response, []remoteServerRow) {
+	list := func() (hostapi.Response, []remoteservers.Row) {
 		t.Helper()
 		resp := call(owner, "servers.list", "{}")
 		var result struct {
-			Servers []remoteServerRow
+			Servers []remoteservers.Row
 		}
 		if resp.Error != nil || json.Unmarshal(resp.Result, &result) != nil {
 			t.Fatalf("list: %+v", resp)
@@ -470,7 +436,7 @@ func TestRemoteServersToggleEnabled(t *testing.T) {
 			return attempt{}
 		}
 	}
-	waitStatus := func(status string) remoteServerRow {
+	waitStatus := func(status string) remoteservers.Row {
 		t.Helper()
 		timeout, cancel := context.WithTimeout(peer, 5*time.Second)
 		defer cancel()
@@ -496,7 +462,7 @@ func TestRemoteServersToggleEnabled(t *testing.T) {
 
 	added := call(owner, "servers.add", fmt.Sprintf(`{"profileID":%q}`, testRemoteProfileID))
 	wantOK(added)
-	var row remoteServerRow
+	var row remoteservers.Row
 	if json.Unmarshal(added.Result, &row) != nil || row.Status != "connected" || row.Disabled {
 		t.Fatalf("add: %s", added.Result)
 	}
@@ -546,7 +512,7 @@ func TestRemoteServersToggleEnabled(t *testing.T) {
 	callsAfterOff := connectCalls.Load()
 
 	// Reload from disk: must stay off and make zero connection attempts.
-	registry.close()
+	registry.Close()
 	registry = startRegistry()
 	time.Sleep(50 * time.Millisecond)
 	if connectCalls.Load() != callsAfterOff {
@@ -578,7 +544,7 @@ func TestRemoteServersToggleEnabled(t *testing.T) {
 	// Turn off again, reload, and remove while off (never started supervisor).
 	wantOK(call(owner, "servers.setEnabled", fmt.Sprintf(`{"id":%q,"enabled":false}`, row.ID)))
 	<-second.closed
-	registry.close()
+	registry.Close()
 	registry = startRegistry()
 	wantOK(call(owner, "servers.remove", fmt.Sprintf(`{"id":%q}`, row.ID)))
 	_, empty := list()
@@ -597,27 +563,27 @@ func TestRemoteServersRapidToggleWaitsForPreviousForwardToClose(t *testing.T) {
 	firstClosing := make(chan struct{})
 	secondStarted := make(chan struct{})
 	var connectCalls atomic.Int32
-	connect := func(_ context.Context, _ sshprofile.Profile) (*remoteServerLink, remoteServerFailure) {
+	connect := func(_ context.Context, _ sshprofile.Profile) (*remoteservers.Link, remoteservers.Failure) {
 		n := connectCalls.Add(1)
 		if n == 2 {
 			close(secondStarted)
 		}
-		return &remoteServerLink{
-			info:       remoteServerProbe{remoteServerVersion{"book", hostapi.TerminalProtocolVersion, "build", "laptop"}, testRemoteInstallation, testRemoteEpoch},
-			socketPath: "/tmp/fake/book",
-			exited:     make(chan struct{}),
-			close: func() {
+		return &remoteservers.Link{
+			Info:       remoteservers.Probe{Version: remoteservers.Version{Hostname: "book", ProtocolVersion: hostapi.TerminalProtocolVersion, Build: "build", DeviceKind: "laptop"}, InstallationID: testRemoteInstallation, Epoch: testRemoteEpoch},
+			SocketPath: "/tmp/fake/book",
+			Exited:     make(chan struct{}),
+			Close: func() {
 				if n == 1 {
 					close(firstClosing)
 					<-releaseFirstClose
 				}
 			},
-		}, remoteServerFailure{}
+		}, remoteservers.Failure{}
 	}
 	profileReader := func(_ context.Context, id string) (sshprofile.Profile, string) {
 		return sshprofile.Profile{ID: id, DisplayName: "Book", Address: "book.test"}, ""
 	}
-	registry := newRemoteServers(dir, h.identity.ServerID, h.invalidateRemoteServers, nil, profileReader, connect)
+	registry := remoteservers.New(dir, h.identity.ServerID, h.invalidateRemoteServers, nil, profileReader, connect)
 	h.remoteServers = registry
 	defer func() {
 		select {
@@ -625,7 +591,7 @@ func TestRemoteServersRapidToggleWaitsForPreviousForwardToClose(t *testing.T) {
 		default:
 			close(releaseFirstClose)
 		}
-		registry.close()
+		registry.Close()
 	}()
 
 	owner := context.WithValue(context.Background(), hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: true})
@@ -636,7 +602,7 @@ func TestRemoteServersRapidToggleWaitsForPreviousForwardToClose(t *testing.T) {
 	if added.Error != nil {
 		t.Fatal(added.Error)
 	}
-	var row remoteServerRow
+	var row remoteservers.Row
 	if err := json.Unmarshal(added.Result, &row); err != nil {
 		t.Fatal(err)
 	}
@@ -673,7 +639,7 @@ func TestRemoteServersRapidToggleWaitsForPreviousForwardToClose(t *testing.T) {
 	// Wait until the intermediate Off has persisted Disabled=true before issuing the final On.
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		rows, code := registry.list()
+		rows, code := registry.List()
 		if code == "" && len(rows) == 1 && rows[0].Disabled {
 			break
 		}
@@ -709,67 +675,5 @@ func TestRemoteServersRapidToggleWaitsForPreviousForwardToClose(t *testing.T) {
 	case <-secondStarted:
 	case <-time.After(5 * time.Second):
 		t.Fatal("final On did not connect after original forward finished closing")
-	}
-}
-
-func TestRemoteServersTurnOffAfterReconnectBudget(t *testing.T) {
-	oldBudget := remoteReconnectBudget
-	remoteReconnectBudget = 500 * time.Millisecond
-	t.Cleanup(func() { remoteReconnectBudget = oldBudget })
-
-	dir := t.TempDir()
-	path := filepath.Join(dir, "remote-servers.json")
-	pin := savedRemoteServer{
-		ID: "1E21EFD0-BB80-49F4-998A-C24B4CCE2179", ProfileID: testRemoteProfileID,
-		DisplayName: "Mini", InstallationID: testRemoteInstallation,
-	}
-	if err := saveRemoteServers(path, []savedRemoteServer{pin}); err != nil {
-		t.Fatal(err)
-	}
-	var connectCalls atomic.Int32
-	connect := func(context.Context, sshprofile.Profile) (*remoteServerLink, remoteServerFailure) {
-		connectCalls.Add(1)
-		return nil, remoteServerFailure{"connection_lost", "connect"}
-	}
-	events := make(chan activity.Event, 1)
-	registry := newRemoteServers(dir, "local", func() uint64 { return 0 },
-		func(event activity.Event) { events <- event },
-		func(_ context.Context, id string) (sshprofile.Profile, string) {
-			return sshprofile.Profile{ID: id, DisplayName: "Mini", Address: "mini.test"}, ""
-		}, connect)
-	t.Cleanup(registry.close)
-
-	var event activity.Event
-	select {
-	case event = <-events:
-	case <-time.After(5 * time.Second):
-		t.Fatal("server did not give up")
-	}
-	if event.EventType != "remote_server.reconnect_gave_up" || event.Category != "ssh" || event.Status != "failed" ||
-		event.DiagnosticCode != "reconnect_gave_up" || event.Context.ScopeID == nil || *event.Context.ScopeID != pin.ID ||
-		event.Metadata["code"] != "connection_lost" {
-		t.Fatalf("unexpected event: %+v", event)
-	}
-	// Backoff starts at one second, so the second failure exhausts the budget.
-	if calls := connectCalls.Load(); calls != 2 {
-		t.Fatalf("connect calls = %d, want 2", calls)
-	}
-	rows, code := registry.list()
-	if code != "" || len(rows) != 1 || rows[0].Status != "off" || !rows[0].Disabled || rows[0].Reason != nil {
-		t.Fatalf("row after giving up: %+v, %q", rows, code)
-	}
-	if saved, err := loadRemoteServers(path, "local"); err != nil || len(saved) != 1 || !saved[0].Disabled {
-		t.Fatalf("saved after giving up: %+v, %v", saved, err)
-	}
-
-	if code := registry.setEnabled(pin.ID, true); code != "" {
-		t.Fatal(code)
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	for connectCalls.Load() < 3 {
-		if time.Now().After(deadline) {
-			t.Fatal("turning the server on did not reconnect")
-		}
-		time.Sleep(10 * time.Millisecond)
 	}
 }

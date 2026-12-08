@@ -1282,10 +1282,10 @@ func main() {
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	s.host.startRemoteServers(*dir, *socket)
-	defer s.host.remoteServers.close()
+	defer s.host.remoteServers.Close()
 	go func() {
 		<-sig
-		s.host.remoteServers.close()
+		s.host.remoteServers.Close()
 		if protectedListener != nil {
 			protectedListener.Close()
 		}

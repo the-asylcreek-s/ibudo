@@ -1,4 +1,4 @@
-package main
+package remoteservers
 
 import (
 	"context"
@@ -63,10 +63,10 @@ func TestRemoteSSHArguments(t *testing.T) {
 func TestRemoteServerSocketMirrorsNamespace(t *testing.T) {
 	const home = "/Users/owner"
 	const debug = "Library/Application Support/IbudoDebug/server/server.sock"
-	if got := remoteServerSocketRelative(filepath.Join(home, debug), home); got != debug {
+	if got := SocketRelative(filepath.Join(home, debug), home); got != debug {
 		t.Fatalf("debug path: %q", got)
 	}
-	if got := remoteServerSocketRelative("/Users/owner-test/server.sock", home); got != defaultRemoteServerSocket {
+	if got := SocketRelative("/Users/owner-test/server.sock", home); got != DefaultSocket {
 		t.Fatalf("disposable path: %q", got)
 	}
 }
@@ -127,13 +127,13 @@ func TestRemoteSSHForwardLifecycle(t *testing.T) {
 	fake, inactive, versions := fakeRemoteSSH(t, "")
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	link, failure := connectRemoteSSH(ctx, fake, defaultRemoteServerSocket, sshprofile.Profile{Address: "fake"})
-	if failure.code != "" {
+	link, failure := Connect(ctx, fake, DefaultSocket, sshprofile.Profile{Address: "fake"})
+	if failure.Code != "" {
 		t.Fatal(failure)
 	}
-	t.Cleanup(link.close)
-	if link.info.InstallationID != testRemoteInstallation {
-		t.Fatalf("unexpected pin: %+v", link.info)
+	t.Cleanup(link.Close)
+	if link.Info.InstallationID != testRemoteInstallation {
+		t.Fatalf("unexpected pin: %+v", link.Info)
 	}
 	for _, fixture := range remoteVersionFixtures {
 		if err := os.WriteFile(versions, fmt.Appendf(nil, "%d %d", fixture.terminal, fixture.host), 0600); err != nil {
@@ -150,17 +150,17 @@ func TestRemoteSSHForwardLifecycle(t *testing.T) {
 		t.Fatalf("failed app socket mapped to %q", code)
 	}
 	select {
-	case <-link.exited:
+	case <-link.Exited:
 		t.Fatal("fake SSH exited before cleanup")
 	default:
 	}
-	link.close()
+	link.Close()
 	select {
-	case <-link.exited:
+	case <-link.Exited:
 	default:
 		t.Fatal("cleanup returned before SSH was reaped")
 	}
-	if _, err := os.Stat(filepath.Dir(link.socketPath)); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Dir(link.SocketPath)); !os.IsNotExist(err) {
 		t.Fatalf("forward directory still exists: %v", err)
 	}
 }
@@ -169,13 +169,13 @@ func TestRemoteSSHConnectsWithForwardDiagnosticFromRunningProcess(t *testing.T) 
 	fake, _, _ := fakeRemoteSSH(t, "channel_setup_fwd_listener_tcpip: cannot listen to port: 18080\r\n")
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	link, failure := connectRemoteSSH(ctx, fake, defaultRemoteServerSocket, sshprofile.Profile{Address: "fake"})
-	if failure.code != "" {
+	link, failure := Connect(ctx, fake, DefaultSocket, sshprofile.Profile{Address: "fake"})
+	if failure.Code != "" {
 		t.Fatal(failure)
 	}
-	t.Cleanup(link.close)
-	if link.info.InstallationID != testRemoteInstallation {
-		t.Fatalf("unexpected pin: %+v", link.info)
+	t.Cleanup(link.Close)
+	if link.Info.InstallationID != testRemoteInstallation {
+		t.Fatalf("unexpected pin: %+v", link.Info)
 	}
 }
 
@@ -212,8 +212,8 @@ func TestRemoteSSHReportsSafeDiscoveryFailures(t *testing.T) {
 			if err := os.WriteFile(executable, []byte(script), 0700); err != nil {
 				t.Fatal(err)
 			}
-			link, failure := connectRemoteSSH(t.Context(), executable, defaultRemoteServerSocket, sshprofile.Profile{Address: "fake"})
-			if link != nil || failure != (remoteServerFailure{fixture.code, fixture.phase}) {
+			link, failure := Connect(t.Context(), executable, DefaultSocket, sshprofile.Profile{Address: "fake"})
+			if link != nil || failure != (Failure{fixture.code, fixture.phase}) {
 				t.Fatalf("unexpected failure: %+v", failure)
 			}
 		})
@@ -246,7 +246,7 @@ func TestRemoteSSHReportsConfigForwardFailure(t *testing.T) {
 			}
 			t.Cleanup(process.stop)
 			_, failure := waitForRemoteSSH(ctx, socket, process)
-			if want := (remoteServerFailure{fixture.code, "connect"}); failure != want {
+			if want := (Failure{fixture.code, "connect"}); failure != want {
 				t.Fatalf("got %+v, want %+v", failure, want)
 			}
 		})

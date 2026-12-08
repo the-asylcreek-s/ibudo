@@ -1,4 +1,4 @@
-package main
+package remoteservers
 
 import (
 	"bufio"
@@ -36,7 +36,7 @@ func remoteVersionMismatch(viewer, remote int) string {
 	}
 }
 
-func probeRemoteServer(ctx context.Context, socket string) (remoteServerProbe, string) {
+func probeRemoteServer(ctx context.Context, socket string) (Probe, string) {
 	ctx, cancel := context.WithTimeout(ctx, remoteProbeDeadline)
 	defer cancel()
 
@@ -48,14 +48,14 @@ func probeRemoteServer(ctx context.Context, socket string) (remoteServerProbe, s
 	}
 	code := remoteServerExchange(ctx, socket, "{\"op\":\"hello\"}\n", &hello)
 	if code != "" {
-		return remoteServerProbe{}, code
+		return Probe{}, code
 	}
 	if hello.Type != "hello" || !validRemoteServerIdentity(hello.ServerID) || hello.ProtocolVersion == nil ||
 		!validRemoteText(hello.Build, 128) {
-		return remoteServerProbe{}, "ssh_failed"
+		return Probe{}, "ssh_failed"
 	}
 	if code := remoteVersionMismatch(hostapi.TerminalProtocolVersion, *hello.ProtocolVersion); code != "" {
-		return remoteServerProbe{}, code
+		return Probe{}, code
 	}
 
 	const requestID = "remote-probe"
@@ -68,7 +68,7 @@ func probeRemoteServer(ctx context.Context, socket string) (remoteServerProbe, s
 		hostapi.Version, requestID)
 	code = remoteServerExchange(ctx, socket, request, &reply)
 	if code != "" {
-		return remoteServerProbe{}, code
+		return Probe{}, code
 	}
 	var header struct {
 		Version *int
@@ -76,15 +76,15 @@ func probeRemoteServer(ctx context.Context, socket string) (remoteServerProbe, s
 	}
 	if reply.Type != "service" || json.Unmarshal(reply.Service, &header) != nil ||
 		header.ID != requestID || header.Version == nil {
-		return remoteServerProbe{}, "ssh_failed"
+		return Probe{}, "ssh_failed"
 	}
 	if code := remoteVersionMismatch(hostapi.Version, *header.Version); code != "" {
-		return remoteServerProbe{}, code
+		return Probe{}, code
 	}
 	var response hostapi.Response
 	if json.Unmarshal(reply.Service, &response) != nil || response.Error != nil ||
 		!validRemoteServerIdentity(response.Identity.ServerID) || !validRemoteServerIdentity(response.Identity.Epoch) {
-		return remoteServerProbe{}, "ssh_failed"
+		return Probe{}, "ssh_failed"
 	}
 	var info struct {
 		Hostname       string
@@ -96,13 +96,13 @@ func probeRemoteServer(ctx context.Context, socket string) (remoteServerProbe, s
 	if json.Unmarshal(response.Result, &info) != nil || info.OS != "darwin" || info.Hostname == "" ||
 		!validRemoteText(info.Hostname, 255) || !slices.Contains(info.Methods, "server.info") ||
 		info.DirectOwnerGUI == nil || *info.DirectOwnerGUI {
-		return remoteServerProbe{}, "ssh_failed"
+		return Probe{}, "ssh_failed"
 	}
 	if response.Identity.Epoch != hello.ServerID {
-		return remoteServerProbe{}, remoteProbeEpochChanged
+		return Probe{}, remoteProbeEpochChanged
 	}
-	return remoteServerProbe{
-		remoteServerVersion{info.Hostname, *hello.ProtocolVersion, hello.Build, info.DeviceKind},
+	return Probe{
+		Version{info.Hostname, *hello.ProtocolVersion, hello.Build, info.DeviceKind},
 		response.Identity.ServerID,
 		response.Identity.Epoch,
 	}, ""

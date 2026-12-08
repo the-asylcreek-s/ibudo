@@ -1,4 +1,4 @@
-package main
+package remoteservers
 
 import (
 	"context"
@@ -12,11 +12,11 @@ import (
 )
 
 const (
-	defaultRemoteServerSocket = "Library/Application Support/Ibudo/server/server.sock"
-	remoteUnixPathLimit       = 103
-	remoteDiscoveryLimit      = 4096
-	remoteDiscoveryMarker     = "ibudo-remote-server-v1"
-	remoteSSHReadyPoll        = 50 * time.Millisecond
+	DefaultSocket         = "Library/Application Support/Ibudo/server/server.sock"
+	remoteUnixPathLimit   = 103
+	remoteDiscoveryLimit  = 4096
+	remoteDiscoveryMarker = "ibudo-remote-server-v1"
+	remoteSSHReadyPoll    = 50 * time.Millisecond
 )
 
 const remoteDiscoveryScript = `set -eu
@@ -35,17 +35,17 @@ fi
 printf '%s\n%s\n' "$status" "$HOME"
 `
 
-func remoteServerSocketRelative(localSocket, home string) string {
+func SocketRelative(localSocket, home string) string {
 	if !filepath.IsAbs(home) {
-		return defaultRemoteServerSocket
+		return DefaultSocket
 	}
 	absolute, err := filepath.Abs(localSocket)
 	if err != nil {
-		return defaultRemoteServerSocket
+		return DefaultSocket
 	}
 	rel, err := filepath.Rel(home, absolute)
 	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
-		return defaultRemoteServerSocket
+		return DefaultSocket
 	}
 	return rel
 }
@@ -143,17 +143,17 @@ func remoteSSHExitFailure(process *remoteSSHProcess) string {
 	return code
 }
 
-func connectRemoteSSH(ctx context.Context, executable, relativeSocket string, profile sshprofile.Profile) (*remoteServerLink, remoteServerFailure) {
+func Connect(ctx context.Context, executable, relativeSocket string, profile sshprofile.Profile) (*Link, Failure) {
 	args, err := remoteSSHArguments(profile, "", "", relativeSocket)
 	if err != nil {
-		return nil, remoteServerFailure{"profile_missing", "connect"}
+		return nil, Failure{"profile_missing", "connect"}
 	}
 	if !forwardableSocketPath(relativeSocket) {
-		return nil, remoteServerFailure{"ssh_failed", "findServer"}
+		return nil, Failure{"ssh_failed", "findServer"}
 	}
 	discovery, err := startRemoteSSH(ctx, executable, args, true)
 	if err != nil {
-		return nil, remoteServerFailure{"ssh_failed", "connect"}
+		return nil, Failure{"ssh_failed", "connect"}
 	}
 	select {
 	case <-ctx.Done():
@@ -166,43 +166,43 @@ func connectRemoteSSH(ctx context.Context, executable, relativeSocket string, pr
 		if strings.HasPrefix(output, remoteDiscoveryMarker+"\n") {
 			phase = "findServer"
 		}
-		return nil, remoteServerFailure{remoteSSHFailure(discovery.stderr.text(), "ssh_failed"), phase}
+		return nil, Failure{remoteSSHFailure(discovery.stderr.text(), "ssh_failed"), phase}
 	}
 	remoteSocket, code := parseRemoteDiscovery(output, relativeSocket)
 	if code != "" {
-		return nil, remoteServerFailure{code, "findServer"}
+		return nil, Failure{code, "findServer"}
 	}
 	return forwardRemoteSSH(ctx, executable, profile, remoteSocket)
 }
 
-func forwardRemoteSSH(ctx context.Context, executable string, profile sshprofile.Profile, remoteSocket string) (*remoteServerLink, remoteServerFailure) {
+func forwardRemoteSSH(ctx context.Context, executable string, profile sshprofile.Profile, remoteSocket string) (*Link, Failure) {
 	directory, err := os.MkdirTemp("/tmp", "ibudo-forward-")
 	if err != nil {
-		return nil, remoteServerFailure{"ssh_failed", "connect"}
+		return nil, Failure{"ssh_failed", "connect"}
 	}
 	socket := filepath.Join(directory, "s")
 	args, err := remoteSSHArguments(profile, socket, remoteSocket, "")
 	if err != nil || len(socket) > remoteUnixPathLimit {
 		_ = os.RemoveAll(directory)
-		return nil, remoteServerFailure{"ssh_failed", "connect"}
+		return nil, Failure{"ssh_failed", "connect"}
 	}
 	process, err := startRemoteSSH(ctx, executable, args, false)
 	if err != nil {
 		_ = os.RemoveAll(directory)
-		return nil, remoteServerFailure{"ssh_failed", "connect"}
+		return nil, Failure{"ssh_failed", "connect"}
 	}
 	closeLink := func() {
 		process.stop()
 		_ = os.RemoveAll(directory)
 	}
 	info, failure := waitForRemoteSSH(ctx, socket, process)
-	if failure.code != "" {
+	if failure.Code != "" {
 		closeLink()
 		return nil, failure
 	}
-	return &remoteServerLink{
-		info: info, socketPath: socket, exited: process.done, close: closeLink,
-		probe: func(ctx context.Context) (remoteServerProbe, string) {
+	return &Link{
+		Info: info, SocketPath: socket, Exited: process.done, Close: closeLink,
+		probe: func(ctx context.Context) (Probe, string) {
 			process.stderr.reset()
 			info, code := probeRemoteServer(ctx, socket)
 			switch code {
@@ -214,18 +214,18 @@ func forwardRemoteSSH(ctx context.Context, executable string, profile sshprofile
 			}
 			return info, code
 		},
-	}, remoteServerFailure{}
+	}, Failure{}
 }
 
-func waitForRemoteSSH(ctx context.Context, socket string, process *remoteSSHProcess) (remoteServerProbe, remoteServerFailure) {
+func waitForRemoteSSH(ctx context.Context, socket string, process *remoteSSHProcess) (Probe, Failure) {
 	ticker := time.NewTicker(remoteSSHReadyPoll)
 	defer ticker.Stop()
 	phase := "connect"
-	fail := func(code string) (remoteServerProbe, remoteServerFailure) {
+	fail := func(code string) (Probe, Failure) {
 		if code == "server_not_running" {
-			return remoteServerProbe{}, remoteServerFailure{code, "findServer"}
+			return Probe{}, Failure{code, "findServer"}
 		}
-		return remoteServerProbe{}, remoteServerFailure{code, phase}
+		return Probe{}, Failure{code, phase}
 	}
 	for {
 		if code := remoteSSHFailure(process.stderr.text(), ""); code != "" {
@@ -243,7 +243,7 @@ func waitForRemoteSSH(ctx context.Context, socket string, process *remoteSSHProc
 				case <-process.done:
 					return fail(remoteSSHExitFailure(process))
 				default:
-					return info, remoteServerFailure{}
+					return info, Failure{}
 				}
 			case remoteProbeUnavailable, remoteProbeEpochChanged:
 			default:

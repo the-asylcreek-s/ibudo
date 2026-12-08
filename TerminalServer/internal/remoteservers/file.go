@@ -1,4 +1,4 @@
-package main
+package remoteservers
 
 import (
 	"encoding/json"
@@ -14,11 +14,11 @@ import (
 const remoteServersFileLimit = 256 * 1024
 
 type remoteServersFile struct {
-	Version int                 `json:"version"`
-	Servers []savedRemoteServer `json:"servers"`
+	Version int           `json:"version"`
+	Servers []SavedServer `json:"servers"`
 }
 
-func loadRemoteServers(path, localInstallation string) ([]savedRemoteServer, error) {
+func Load(path, localInstallation string) ([]SavedServer, error) {
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -48,8 +48,8 @@ func loadRemoteServers(path, localInstallation string) ([]savedRemoteServer, err
 	for i, row := range saved.Servers {
 		row.ID, row.ProfileID = strings.ToUpper(row.ID), strings.ToUpper(row.ProfileID)
 		if !hostapi.ValidUUID(row.ID) || !hostapi.ValidUUID(row.ProfileID) || !validRemoteServerIdentity(row.InstallationID) ||
-			row.DisplayName == "" || len(row.DisplayName) > remoteServerNameLimit ||
-			(row.Color != "" && !validRemoteServerColor(row.Color)) ||
+			row.DisplayName == "" || len(row.DisplayName) > NameLimit ||
+			(row.Color != "" && !ValidColor(row.Color)) ||
 			ids[row.ID] || profiles[row.ProfileID] || installations[row.InstallationID] {
 			return nil, errors.New("invalid remote server entry")
 		}
@@ -60,7 +60,7 @@ func loadRemoteServers(path, localInstallation string) ([]savedRemoteServer, err
 	return saved.Servers, nil
 }
 
-func saveRemoteServers(path string, rows []savedRemoteServer) error {
+func Save(path string, rows []SavedServer) error {
 	data, err := json.Marshal(remoteServersFile{1, rows})
 	if err != nil {
 		return err

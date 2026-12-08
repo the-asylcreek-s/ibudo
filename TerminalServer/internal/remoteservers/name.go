@@ -1,10 +1,10 @@
-package main
+package remoteservers
 
 import "strings"
 
-const remoteServerNameLimit = 255
+const NameLimit = 255
 
-func (r *remoteServers) rename(id, name string) string {
+func (r *Registry) Rename(id, name string) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.unavailable || r.ctx.Err() != nil {
@@ -25,7 +25,7 @@ func (r *remoteServers) rename(id, name string) string {
 				break
 			}
 		}
-		if err := saveRemoteServers(r.path, rows); err != nil {
+		if err := Save(r.path, rows); err != nil {
 			return "registry_unavailable"
 		}
 		entry.row.DisplayName = name

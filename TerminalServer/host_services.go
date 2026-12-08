@@ -19,6 +19,7 @@ import (
 	"ibudo-terminal-server/internal/github"
 	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/ports"
+	"ibudo-terminal-server/internal/remoteservers"
 	"ibudo-terminal-server/internal/storage"
 	"ibudo-terminal-server/internal/trace"
 )
@@ -54,7 +55,7 @@ type hostServices struct {
 	sshRowWake                chan struct{} // cap 1: a pending pass of the SSH row writer
 	sshRowStartupSweepDone    bool          // guarded by sessionMu
 	sshLedgerReconcilePending bool          // guarded by sessionMu after startup
-	remoteServers             *remoteServers
+	remoteServers             *remoteservers.Registry
 }
 
 func newHostServices(dir, epoch string, macStorage ...bool) (*hostServices, error) {
@@ -208,11 +209,11 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 		}
 		result = struct{}{}
 	case "servers.list", "servers.add", "servers.retry", "servers.remove", "servers.setColor", "servers.rename", "servers.setEnabled":
-		var failure remoteServerFailure
+		var failure remoteservers.Failure
 		result, failure = h.executeRemoteServers(ctx, req.Method, req.Payload)
-		if failure.code != "" {
-			response = fail(failure.code, "Remote servers: "+failure.code)
-			response.Error.Phase = failure.phase
+		if failure.Code != "" {
+			response = fail(failure.Code, "Remote servers: "+failure.Code)
+			response.Error.Phase = failure.Phase
 			return response
 		}
 		if req.Method != "servers.list" {
