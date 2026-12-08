@@ -766,6 +766,12 @@ public final class CommandPaletteController {
     closeActionListRequestingParentSearchFocus()
   }
 
+  /// Hands the keyboard back to the search field after a closing popover took it from the field.
+  public func requestSearchFocus() {
+    guard isOpen, !isActionListOpen else { return }
+    parentSearchFocusRequestToken += 1
+  }
+
   public func closeActionListRequestingParentSearchFocus() {
     let shouldRequestFocus = isOpen && isActionListOpen
     closeActionList()
