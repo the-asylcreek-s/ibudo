@@ -61,6 +61,38 @@ extension ForwardedFilesOwnershipTests {
     }
   }
 
+  func testForwardedGitShowsTheSSHDiffRepositoryAfterTheSourceTerminalMoved() async throws {
+    let identity = ServerIdentity(serverID: "remote-owner", epoch: "remote-epoch")
+    let connection = ServerSSHGitConnection(
+      resource: OwnerPaneService.persistedResource(owner: identity), sessionID: OwnerPaneService.helperID)
+    let sshGit = GitOwnerFixture(identity: identity, file: "a.txt", ssh: connection)
+    let (owner, ssh, _) = try nestedToolOwner(reportsCWD: true, git: sshGit)
+    await ssh.reportFileSearchCWD("/repo")
+    let (viewer, graph) = try await makeRuntime(
+      owner: owner,
+      methods: ForwardedGitRuntime.requiredMethods.union(["ssh.git.capabilities"])
+        .union(CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods).union(Self.fileMethods))
+    let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
+    let git = try XCTUnwrap(graph.git)
+    func resolved() -> GitFocusedRepoContext? { git.store.model(for: tabID)?.state.resolvedContext }
+    assertSSHDiffAction(graph.dispatch(.init(id: "workspace_tab.toggle_git_sidebar")))
+    try await waitForFiles { resolved()?.snapshot?.workingTree.changedFiles.first?.path == "a.txt" }
+    assertSSHDiffAction(viewer.actionDispatcher.dispatch(
+      .init(id: "git.open_diff_pane", payload: ["path": .string("a.txt")]),
+      context: graph.actionContext()))
+    let diff = try await awaitDiffPane(in: graph.workspaceStore.selectedTabStore)
+    await ssh.reportFileSearchCWD("/srv/next")
+    try await waitForFiles {
+      graph.liveSSHContext(paneID: "nested-pane", tabID: tabID)?.remoteCWD?.path == "/srv/next"
+    }
+    _ = graph.claimFocus(diff.id, in: tabID)
+    XCTAssertEqual(graph.actionContext().selectedPane?.id, diff.id)
+
+    _ = await git.store.reconcileSelectedTab(context: graph.actionContext(), liveTabIDs: [tabID])
+    XCTAssertEqual(resolved()?.repoRoot, "/repo", "\(String(describing: git.store.model(for: tabID)))")
+    XCTAssertEqual(resolved()?.sourcePaneContentID, "nested-pane")
+  }
+
   func testOwnerFilesShowTheSelectedSSHDiffRootAndRefuseItOnceAnotherPaneIsSelected() async throws {
     let identity = ServerIdentity(serverID: "remote-owner", epoch: "remote-epoch")
     let connection = ServerSSHGitConnection(

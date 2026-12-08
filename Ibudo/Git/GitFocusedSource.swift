@@ -76,12 +76,13 @@ extension GitFocusedRepoRuntimeStore {
         providerGeneration: resolved.resourceGeneration, remote: isSSH ? resolved : nil))
   }
 
-  /// A preview or diff of a file tree on an SSH host runs Git through its live source SSH pane.
+  /// A preview or diff of a file tree on an SSH host runs Git through its live source SSH pane,
+  /// at the pane's own root: a `cd` in the source terminal does not move it.
   private func remoteSource(_ location: RemoteFileLocation) -> GitFocusedSourceResolution {
     let sourceID = location.sourcePaneContentID
     guard let source = paneRecord(sourceID),
       source.sshTerminalContext?.launchIdentity == location.launchIdentity,
-      let live = executionRuntime?.currentRemoteContext(sourceID), live.paneKind == .sshTerminal
+      let live = executionRuntime?.remoteRootContext(location), live.paneKind == .sshTerminal
     else { return .unavailable(.remoteGitUnavailable) }
     return .source(
       GitFocusedSource(
