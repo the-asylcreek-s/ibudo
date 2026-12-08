@@ -15,6 +15,7 @@ import (
 	"ibudo-remote/sshclient"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/trace"
 )
 
 func TestSSHHelperRecovery(t *testing.T) {
@@ -37,7 +38,7 @@ func TestSSHHelperRecovery(t *testing.T) {
 				t.Skip(err)
 			}
 			s := testServer(t)
-			s.host = &hostServices{owner: s, changed: make(chan struct{}), trace: newHostTrace(t.TempDir(), hostapi.Identity{})}
+			s.host = &hostServices{owner: s, changed: make(chan struct{}), trace: trace.New(t.TempDir(), hostapi.Identity{})}
 			snapshot := testSSHConnectionSnapshot()
 			snapshot.State = sshConnected
 			ref := managedTerminalReference{snapshot.Resource.ConnectionID, snapshot.Resource.Generation}
@@ -166,7 +167,7 @@ func TestSSHHelperRecovery(t *testing.T) {
 			if unavailable.Diagnostic != "helper_unavailable" || len(unavailable.Capabilities) != 0 || starts != wantStarts {
 				t.Fatalf("terminal helper state %+v, starts=%d, want %d", unavailable, starts, wantStarts)
 			}
-			data, err := os.ReadFile(s.host.trace.path)
+			data, err := os.ReadFile(s.host.trace.Path())
 			if err != nil {
 				t.Fatal(err)
 			}

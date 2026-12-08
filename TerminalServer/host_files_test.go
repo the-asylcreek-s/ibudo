@@ -161,7 +161,7 @@ func testTreeWatchIgnoresIbudoWrites(t *testing.T, spell func(string) string) {
 	cursor = expectNoWake("a "+reply.Error.Code+" search", cursor)
 
 	for _, path := range []string{
-		h.trace.path,
+		h.trace.Path(),
 		filepath.Join(filepath.Dir(state), "server.sqlite-wal"),
 		filepath.Join(logs, "runtime.trace.ndjson"),
 	} {

@@ -293,7 +293,7 @@ func (h *hostServices) runSSHExchange(parent context.Context, entry *sshExchange
 		}
 	}
 	if code != "" && (entry.method == "ssh.files.request" || entry.method == "ssh.tools.action") {
-		h.trace.serviceFailure(hostapi.Request{ID: entry.id, Method: entry.method}, code, time.Since(started))
+		h.trace.ServiceFailure(hostapi.Request{ID: entry.id, Method: entry.method}, code, time.Since(started))
 	}
 	revision := entry.receipt.Revision
 	if (sshCredentialExchangeMethod(entry.method) && entry.method != "ssh.credentials.profile") || sshProfileMethodMutates(entry.method) || entry.method == "ssh.import.commit" || entry.method == "ssh.disconnect" || entry.method == "ssh.close" {

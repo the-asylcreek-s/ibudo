@@ -15,6 +15,7 @@ import (
 	"ibudo-remote/sshclient"
 
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/trace"
 )
 
 func TestRequiredSSHHelperLossClearsCapabilitiesWithoutDisconnecting(t *testing.T) {
@@ -139,8 +140,8 @@ func (c *lateSSHHealthClient) Health(ctx context.Context) error {
 }
 
 func TestSSHHelperFailureTraceAllowlist(t *testing.T) {
-	trace := newHostTrace(t.TempDir(), hostapi.Identity{})
-	s := &server{host: &hostServices{trace: trace}}
+	tr := trace.New(t.TempDir(), hostapi.Identity{})
+	s := &server{host: &hostServices{trace: tr}}
 	generation, err := hostapi.NewUUID()
 	if err != nil {
 		t.Fatal(err)
@@ -151,7 +152,7 @@ func TestSSHHelperFailureTraceAllowlist(t *testing.T) {
 	private := "remote stderr from private.example:/private/path"
 	s.traceSSHHelperFailure(generation, sshHelperFailure{"handshake", private, 0})
 	s.traceSSHHelperFailure(generation, sshHelperFailure{private, "command_failed", 0})
-	data, err := os.ReadFile(trace.path)
+	data, err := os.ReadFile(tr.Path())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +162,7 @@ func TestSSHHelperFailureTraceAllowlist(t *testing.T) {
 		t.Fatalf("unexpected trace: %s", data)
 	}
 	for i, line := range lines {
-		var record hostTraceRecord
+		var record trace.Record
 		if err := json.Unmarshal([]byte(line), &record); err != nil {
 			t.Fatal(err)
 		}

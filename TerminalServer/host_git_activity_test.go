@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"ibudo-remote/gitrepository"
+
+	"ibudo-terminal-server/internal/trace"
 )
 
 func TestOwnerGitHubReadPostDoesNotLeaseOrRecordMutation(t *testing.T) {
@@ -55,7 +57,7 @@ func TestOwnerGitFailureDetailsReachActivityAndTrace(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := ownerActivityHost(t)
-			h.trace = newHostTrace(t.TempDir(), h.identity)
+			h.trace = trace.New(t.TempDir(), h.identity)
 			g := newHostGit()
 			g.service.Close()
 			executor := &ownerGitExecutor{finish: make(chan struct{}), skipStart: true, result: &tc.result}
@@ -83,13 +85,13 @@ func TestOwnerGitFailureDetailsReachActivityAndTrace(t *testing.T) {
 					t.Errorf("Activity %s: got %v want %v", key, got, want)
 				}
 			}
-			data, err := os.ReadFile(h.trace.path)
+			data, err := os.ReadFile(h.trace.Path())
 			if err != nil || strings.Contains(string(data), ownerSecret) {
 				t.Fatal("trace privacy/read failure", err)
 			}
 			if tc.name == "private-fields" {
 				lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-				var final hostTraceRecord
+				var final trace.Record
 				if err := json.Unmarshal([]byte(lines[len(lines)-1]), &final); err != nil {
 					t.Fatal(err)
 				}

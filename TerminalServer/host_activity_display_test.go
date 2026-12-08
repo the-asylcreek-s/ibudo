@@ -13,11 +13,12 @@ import (
 	"ibudo-terminal-server/internal/activity"
 	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/sshprofile"
+	"ibudo-terminal-server/internal/trace"
 )
 
 func TestActivityDisplaySanitizesBoundsAndNeverEntersTrace(t *testing.T) {
 	h := ownerActivityHost(t)
-	h.trace = newHostTrace(t.TempDir(), h.identity)
+	h.trace = trace.New(t.TempDir(), h.identity)
 	event := activityEvent("display", "started")
 	path := "/Users/test/" + strings.Repeat("long/", 80) + "project"
 	event.Context = activity.Context{RepoPath: activity.Text(path), HostAlias: activity.Text("ssh://user:PRIVATE_PASSWORD@host?token=PRIVATE_TOKEN"), PaneTitle: activity.Text("Title\n\x1b[31m password=PRIVATE_TITLE"), ScopeType: activity.Text("repo"), ScopeID: activity.Text(path)}
@@ -40,7 +41,7 @@ func TestActivityDisplaySanitizesBoundsAndNeverEntersTrace(t *testing.T) {
 	if row.Context.RepoPath == nil || *row.Context.RepoPath != path {
 		t.Fatal("lost full repository path")
 	}
-	trace, err := os.ReadFile(h.trace.path)
+	trace, err := os.ReadFile(h.trace.Path())
 	if err != nil || strings.Contains(string(trace), "PRIVATE_") || strings.Contains(string(trace), "/Users/test") || strings.Contains(string(trace), "display_name") {
 		t.Fatalf("display context leaked into trace: %s %v", trace, err)
 	}

@@ -1,4 +1,4 @@
-package main
+package trace
 
 import (
 	"crypto/sha256"
@@ -16,14 +16,14 @@ import (
 const hostTraceLimit = 4 * 1024 * 1024
 
 // The server has its own sink; it never shares the GUI's trace file writer.
-type hostTrace struct {
+type Trace struct {
 	mu       sync.Mutex
 	path     string
 	identity hostapi.Identity
 	failures uint64
 }
 
-type hostTraceRecord struct {
+type Record struct {
 	Time       string           `json:"time"`
 	Owner      hostapi.Identity `json:"owner"`
 	Name       string           `json:"name"`
@@ -37,7 +37,7 @@ type hostTraceRecord struct {
 	Metadata   map[string]any   `json:"metadata,omitempty"`
 }
 
-func (t *hostTrace) append(record hostTraceRecord) {
+func (t *Trace) Append(record Record) {
 	if t == nil {
 		return
 	}
@@ -78,11 +78,14 @@ func (t *hostTrace) append(record hostTraceRecord) {
 	}
 }
 
-func newHostTrace(dir string, identity hostapi.Identity) *hostTrace {
-	return &hostTrace{path: filepath.Join(dir, "services.trace.ndjson"), identity: identity}
+func New(dir string, identity hostapi.Identity) *Trace {
+	return &Trace{path: filepath.Join(dir, "services.trace.ndjson"), identity: identity}
 }
 
-func (t *hostTrace) failureCount() uint64 {
+// Path is the trace file; it never changes after New.
+func (t *Trace) Path() string { return t.path }
+
+func (t *Trace) FailureCount() uint64 {
 	if t == nil {
 		return 0
 	}
@@ -91,10 +94,10 @@ func (t *hostTrace) failureCount() uint64 {
 	return t.failures
 }
 
-func (t *hostTrace) ownerEvent(event activity.Event, recordingFailed bool) {
+func (t *Trace) OwnerEvent(event activity.Event, recordingFailed bool) {
 	event, err := activity.Sanitize(event)
 	if err != nil {
-		t.append(hostTraceRecord{Name: "activity.record_failed", Status: "failed", Code: "invalid_event"})
+		t.Append(Record{Name: "activity.record_failed", Status: "failed", Code: "invalid_event"})
 		return
 	}
 	var duration int64
@@ -104,15 +107,15 @@ func (t *hostTrace) ownerEvent(event activity.Event, recordingFailed bool) {
 	for _, key := range []string{"display_name", "source_name", "destination_name"} {
 		delete(event.Metadata, key)
 	}
-	t.append(hostTraceRecord{Name: event.EventType, Operation: event.OperationID, EventID: event.ID,
+	t.Append(Record{Name: event.EventType, Operation: event.OperationID, EventID: event.ID,
 		Status: event.Status, Code: event.DiagnosticCode, DurationMS: duration, Metadata: event.Metadata})
 	if recordingFailed {
-		t.append(hostTraceRecord{Name: "activity.record_failed", Operation: event.OperationID,
+		t.Append(Record{Name: "activity.record_failed", Operation: event.OperationID,
 			EventID: event.ID, Status: "failed", Code: "storage_unavailable"})
 	}
 }
 
-func (t *hostTrace) serviceFailure(request hostapi.Request, code string, elapsed time.Duration) {
+func (t *Trace) ServiceFailure(request hostapi.Request, code string, elapsed time.Duration) {
 	method, requestID := request.Method, request.ID
 	// Method and error text can originate in an untrusted request or helper.
 	// Unknown values are categorized, never copied into diagnostic output.
@@ -145,7 +148,7 @@ func (t *hostTrace) serviceFailure(request hostapi.Request, code string, elapsed
 	if hostapi.ValidUUID(requestID) {
 		correlation = requestID
 	}
-	record := hostTraceRecord{Name: "service.failed", Method: method, RequestID: correlation,
+	record := Record{Name: "service.failed", Method: method, RequestID: correlation,
 		Code: code, Status: "failed", DurationMS: max(0, elapsed.Milliseconds())}
 	if method == "git.lease.acquire" {
 		var lease struct {
@@ -167,5 +170,5 @@ func (t *hostTrace) serviceFailure(request hostapi.Request, code string, elapsed
 		}
 		record.Metadata = map[string]any{"purpose": purpose}
 	}
-	t.append(record)
+	t.Append(record)
 }

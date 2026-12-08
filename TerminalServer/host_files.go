@@ -170,7 +170,7 @@ func (h *hostServices) executeFiles(ctx context.Context, method string, payload 
 		}
 		var exclusions []string
 		if req.Path == "" && h.trace != nil {
-			exclusions = fileTreeWatchExclusions(path, filepath.Dir(h.trace.path))
+			exclusions = fileTreeWatchExclusions(path, filepath.Dir(h.trace.Path()))
 		}
 		return waitHostFilesTarget(ctx, path, target, alias, *req.After, exclusions, req.Path == "")
 	}

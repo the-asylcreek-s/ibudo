@@ -18,7 +18,7 @@ func (h *hostServices) recordOwnerEvent(event activity.Event) {
 	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
 	defer cancel()
 	err := h.activity.Write(ctx, event)
-	h.trace.ownerEvent(event, err != nil)
+	h.trace.OwnerEvent(event, err != nil)
 }
 
 func (s *server) recordTerminalOwnerEvent(id, kind string, code *int, intentional bool, contexts ...activity.Context) {

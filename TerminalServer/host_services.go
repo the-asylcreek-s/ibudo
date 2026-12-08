@@ -17,6 +17,7 @@ import (
 	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/ports"
 	"ibudo-terminal-server/internal/storage"
+	"ibudo-terminal-server/internal/trace"
 )
 
 var changesWaitTimeout = 25 * time.Second
@@ -41,7 +42,7 @@ type hostServices struct {
 	sessionReceipts    sessionReceipts // Guarded by sessionMu.
 	sessionResets      uint64
 	activity           *activity.Log
-	trace              *hostTrace
+	trace              *trace.Trace
 	mu                 sync.Mutex
 	revision           uint64
 	domainRevisions    map[hostapi.Domain]uint64
@@ -63,7 +64,7 @@ func newHostServices(dir, epoch string, macStorage ...bool) (*hostServices, erro
 	h.terminalPolicyPath = filepath.Join(dir, "terminal-policy.json")
 	h.activity = activity.New(h.storage, h.identity)
 	h.activity.NotificationCommitted = func() { h.invalidate(hostapi.DomainActivity) }
-	h.trace = newHostTrace(dir, h.identity)
+	h.trace = trace.New(dir, h.identity)
 	h.git.recordOwnerEvent = h.recordOwnerEvent
 	if h.storage.StartupFailure() == nil {
 		if err := h.activity.StorageReady(context.Background()); err != nil {
@@ -138,7 +139,7 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 	response := hostapi.Response{Version: hostapi.Version, ID: req.ID}
 	fail := func(code, message string) hostapi.Response {
 		if h != nil {
-			h.trace.serviceFailure(req, code, time.Since(started))
+			h.trace.ServiceFailure(req, code, time.Since(started))
 		}
 		switch code {
 		case string(storage.ErrBusy):
@@ -354,7 +355,7 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 			result = struct {
 				activity.Health
 				TraceFailures uint64 `json:"traceFailures"`
-			}{h.activity.Health(), h.trace.failureCount()}
+			}{h.activity.Health(), h.trace.FailureCount()}
 		}
 	case "ports.scan":
 		result = ports.Scan(ctx)

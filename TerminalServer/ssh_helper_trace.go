@@ -2,6 +2,7 @@ package main
 
 import (
 	"ibudo-terminal-server/internal/hostapi"
+	"ibudo-terminal-server/internal/trace"
 	"time"
 )
 
@@ -40,7 +41,7 @@ func (s *server) traceSSHHelperFailure(generation string, failure sshHelperFailu
 	if failure.code == "retry_started" {
 		status = "started"
 	}
-	s.host.trace.append(hostTraceRecord{
+	s.host.trace.Append(trace.Record{
 		Name: "ssh.helper." + status, Status: status, Code: failure.code,
 		DurationMS: max(1, failure.duration.Milliseconds()),
 		Metadata:   map[string]any{"stage": failure.stage, "connection_generation": generation},

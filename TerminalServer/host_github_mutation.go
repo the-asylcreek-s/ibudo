@@ -16,6 +16,7 @@ import (
 
 	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/storage"
+	"ibudo-terminal-server/internal/trace"
 )
 
 var hostGitHubMutationMethods = []string{
@@ -314,7 +315,7 @@ func (h *hostServices) beginGitHubMutation(ctx context.Context, service hostGitH
 			if replyCode != "" {
 				status = "failed"
 			}
-			h.trace.append(hostTraceRecord{Name: "github.merge.begin_timing", Operation: scope.OperationID,
+			h.trace.Append(trace.Record{Name: "github.merge.begin_timing", Operation: scope.OperationID,
 				Method: "github.mutation.begin", Status: status, Code: replyCode,
 				Metadata: map[string]any{"stepsMS": stepsMS}})
 		}()
@@ -413,7 +414,7 @@ func (h *hostServices) beginGitHubMutation(ctx context.Context, service hostGitH
 	}
 	started = true
 	if input.Kind == "merge" && hostapi.ValidUUID(record.OperationID) {
-		h.trace.append(hostTraceRecord{Name: "github.merge.journal_admitted", Operation: record.OperationID,
+		h.trace.Append(trace.Record{Name: "github.merge.journal_admitted", Operation: record.OperationID,
 			Method: "github.mutation.begin", Status: "succeeded"})
 	}
 	h.invalidate(hostapi.DomainGitHub)
