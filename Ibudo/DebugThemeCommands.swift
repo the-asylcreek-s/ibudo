@@ -3,20 +3,37 @@
   import IbudoCore
   import SwiftUI
 
-  /// Debug-only menu that swaps the active theme, to check live recolouring before theme sources exist.
-  /// ⌃⌥⌘1–3 reach the items without the menu, which GUI test agents cannot open.
+  /// Debug-only menu that swaps the active theme through the same path as the config, to check live
+  /// recolouring of the chrome, syntax and terminals. ⌃⌥⌘1–5 reach the items without the menu, which
+  /// GUI test agents cannot open.
   struct DebugThemeCommands: Commands {
     var body: some Commands {
       CommandMenu("Debug Theme") {
         ForEach(Array(Self.themes.enumerated()), id: \.element.id) { index, theme in
-          Button(theme.name) { ThemeState.shared.apply(theme) }
-            .keyboardShortcut(
-              KeyEquivalent(Character(String(index + 1))), modifiers: [.command, .option, .control])
+          Button(theme.name) {
+            AppThemeCoordinator.shared.apply(
+              ThemeResolution(
+                theme: theme, qualifiedID: theme.id, origin: .picked, writesTerminalOverrides: true))
+          }
+          .keyboardShortcut(Self.shortcut(index))
+        }
+        ForEach(Array(Self.bundled.enumerated()), id: \.element.id) { index, entry in
+          Button(entry.name) { Task { await AppThemeCoordinator.shared.pick(entry.id) } }
+            .keyboardShortcut(Self.shortcut(Self.themes.count + index))
         }
       }
     }
 
+    private static func shortcut(_ index: Int) -> KeyboardShortcut {
+      KeyboardShortcut(
+        KeyEquivalent(Character(String(index + 1))), modifiers: [.command, .option, .control])
+    }
+
     private static let themes: [ThemeDefinition] = [.gruvboxDark, .gruvboxLight, .loudTest]
+    private static let bundled = [
+      (id: "bundled:gruvbox-dark-hard", name: "Bundled Gruvbox Dark Hard"),
+      (id: "bundled:gruvbox-light-hard", name: "Bundled Gruvbox Light Hard"),
+    ]
   }
 
   extension ThemeDefinition {
@@ -43,7 +60,7 @@
       appearance: .dark,
       chrome: Chrome(
         background: debugColor("#2a0030"), foreground: debugColor("#ffffff"),
-        accent: debugColor("#00e5ff"), selectedText: debugColor("#ffea00"),
+        accent: debugColor("#00e5ff"), selectedText: debugColor("#ff00ff"),
         error: debugColor("#ff1744"), warning: debugColor("#ff9100"),
         success: debugColor("#00e676")),
       terminal: Terminal(

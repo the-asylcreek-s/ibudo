@@ -4,9 +4,15 @@ import IbudoStorage
 import IbudoTerminalRuntime
 
 extension TerminalConfigRuntimeBridge {
-  /// Post-recursive overrides derived from the app's effective appearance. IBD-505 appends colours.
+  /// Post-recursive overrides derived from the app's effective appearance: fonts, then theme colours.
+  /// The user's own Ghostty colours write nothing, so Ghostty's values stay.
   func appearanceOverrides() -> [TerminalConfigOverride] {
-    TerminalConfigOverride.fontOverrides(FontState.shared.fonts.terminal)
+    var overrides = TerminalConfigOverride.fontOverrides(FontState.shared.fonts.terminal)
+    let theme = ThemeState.shared
+    if theme.writesTerminalOverrides {
+      overrides += TerminalConfigOverride.themeOverrides(theme.theme.terminal)
+    }
+    return overrides
   }
 
   /// Ghostty's own font from the imported config only. The final config is never read: after
