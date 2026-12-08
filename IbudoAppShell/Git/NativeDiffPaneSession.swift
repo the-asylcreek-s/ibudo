@@ -10,26 +10,22 @@ public struct NativeDiffPaneSessionFactory: DiffRendererRuntimeSessionCreating {
   private let intentConsumer: any DiffRendererIntentConsuming
   private let dispatch: @MainActor (ActionRequest) -> ActionDispatchResult
   private let supportProvider: @MainActor (DiffRendererIdentity) -> NativeDiffPaneSupport?
-  private let connectionProvider: @MainActor (String) -> (label: String, tooltip: String)?
   private let scopeProvider: @MainActor (String) -> GitDiffScopeMenu?
 
   /// `dispatch` runs the toolbar's actions, so buttons and palette rows share one path.
   public init(intentConsumer: any DiffRendererIntentConsuming,
     dispatch: @escaping @MainActor (ActionRequest) -> ActionDispatchResult,
     supportProvider: @escaping @MainActor (DiffRendererIdentity) -> NativeDiffPaneSupport? = { _ in nil },
-    connectionProvider: @escaping @MainActor (String) -> (label: String, tooltip: String)? = { _ in nil },
     scopeProvider: @escaping @MainActor (String) -> GitDiffScopeMenu? = { _ in nil }) {
     self.intentConsumer = intentConsumer
     self.dispatch = dispatch
     self.supportProvider = supportProvider
-    self.connectionProvider = connectionProvider
     self.scopeProvider = scopeProvider
   }
 
   public func makeSession(paneID: String) -> any DiffRendererRuntimeSession {
     NativeDiffPaneSession(paneID: paneID, intentConsumer: intentConsumer, dispatch: dispatch,
-      supportProvider: supportProvider,
-      connectionProvider: connectionProvider, scopeProvider: scopeProvider)
+      supportProvider: supportProvider, scopeProvider: scopeProvider)
   }
 }
 
@@ -43,11 +39,9 @@ final class NativeDiffPaneSession: DiffRendererRuntimeSession {
   init(paneID: String, intentConsumer: any DiffRendererIntentConsuming,
     dispatch: @escaping @MainActor (ActionRequest) -> ActionDispatchResult,
     supportProvider: @escaping @MainActor (DiffRendererIdentity) -> NativeDiffPaneSupport? = { _ in nil },
-    connectionProvider: @escaping @MainActor (String) -> (label: String, tooltip: String)? = { _ in nil },
     scopeProvider: @escaping @MainActor (String) -> GitDiffScopeMenu? = { _ in nil }) {
     state = NativeDiffPaneState(paneID: paneID, intentConsumer: intentConsumer, dispatch: dispatch,
-      supportProvider: supportProvider,
-      connectionProvider: connectionProvider, scopeProvider: scopeProvider)
+      supportProvider: supportProvider, scopeProvider: scopeProvider)
     hosting = NativeDiffHostingView(rootView: NativeDiffPaneView(state: state))
     hosting.identifier = NSUserInterfaceItemIdentifier("native-diff-pane")
     hosting.setAccessibilityIdentifier("native-diff-pane")
@@ -124,7 +118,6 @@ final class NativeDiffPaneState: ObservableObject {
   private let intentConsumer: any DiffRendererIntentConsuming
   let dispatch: @MainActor (ActionRequest) -> ActionDispatchResult
   private let supportProvider: @MainActor (DiffRendererIdentity) -> NativeDiffPaneSupport?
-  private let connectionProvider: @MainActor (String) -> (label: String, tooltip: String)?
   private let scopeProvider: @MainActor (String) -> GitDiffScopeMenu?
   @Published private(set) var support: NativeDiffPaneSupport?
   private var retainedPresentationSupport: NativeDiffPaneSupport?
@@ -167,17 +160,13 @@ final class NativeDiffPaneState: ObservableObject {
   init(paneID: String, intentConsumer: any DiffRendererIntentConsuming,
     dispatch: @escaping @MainActor (ActionRequest) -> ActionDispatchResult,
     supportProvider: @escaping @MainActor (DiffRendererIdentity) -> NativeDiffPaneSupport? = { _ in nil },
-    connectionProvider: @escaping @MainActor (String) -> (label: String, tooltip: String)? = { _ in nil },
     scopeProvider: @escaping @MainActor (String) -> GitDiffScopeMenu? = { _ in nil }) {
     self.paneID = paneID
     self.intentConsumer = intentConsumer
     self.dispatch = dispatch
     self.supportProvider = supportProvider
-    self.connectionProvider = connectionProvider
     self.scopeProvider = scopeProvider
   }
-
-  var connectionMetadata: (label: String, tooltip: String)? { connectionProvider(paneID) }
 
   /// The scope menu; without a runtime provider it only labels the current source.
   var scope: GitDiffScopeMenu {
@@ -356,7 +345,6 @@ final class NativeDiffPaneState: ObservableObject {
       }
       retainedPresentationSupport = NativeDiffPaneSupport(context: support.context, provider: provider,
         sourceComments: support.sourceComments, canMutate: false,
-        connectionLabel: support.connectionLabel, connectionTooltip: support.connectionTooltip,
         stageOrUnstageAll: { "The diff is refreshing." })
     }
   }
