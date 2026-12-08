@@ -15,6 +15,7 @@ import (
 )
 
 func TestSSHProtectedFramingAndSecretValidation(t *testing.T) {
+	t.Parallel()
 	for _, secret := range [][]byte{nil, []byte("\n"), []byte("a\rb"), {0xff}, {0}, make([]byte, 4097)} {
 		if validSSHProtectedSecret(secret) {
 			t.Fatal("accepted invalid secret")
@@ -37,6 +38,7 @@ func TestSSHProtectedFramingAndSecretValidation(t *testing.T) {
 }
 
 func TestSSHProtectedExactResourceAndPendingOrdinaryInput(t *testing.T) {
+	t.Parallel()
 	reader, writer, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -70,6 +72,7 @@ func TestSSHProtectedExactResourceAndPendingOrdinaryInput(t *testing.T) {
 }
 
 func TestSSHProtectedPTYRemainsPollable(t *testing.T) {
+	t.Parallel()
 	reader, writer, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -103,6 +106,7 @@ func TestSSHProtectedPTYRemainsPollable(t *testing.T) {
 }
 
 func TestSSHProtectedPeerEvaluatedAfterCompleteRequest(t *testing.T) {
+	t.Parallel()
 	client, peer := net.Pipe()
 	defer client.Close()
 	resource := sshConnectionResource{ConnectionID: "connection", Generation: "generation", TerminalID: "terminal"}
@@ -140,6 +144,7 @@ func TestSSHProtectedPeerEvaluatedAfterCompleteRequest(t *testing.T) {
 }
 
 func TestSSHProtectedBackpressureDoesNotBlock(t *testing.T) {
+	t.Parallel()
 	reader, writer, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -169,6 +174,7 @@ func TestSSHProtectedBackpressureDoesNotBlock(t *testing.T) {
 }
 
 func TestSSHProtectedSingleWriteOutcomes(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		count int
 		err   error
@@ -181,6 +187,7 @@ func TestSSHProtectedSingleWriteOutcomes(t *testing.T) {
 }
 
 func TestSSHProtectedRealPTYOrdinaryInputAndOutput(t *testing.T) {
+	t.Parallel()
 	master, slave, err := pty.Open()
 	if err != nil {
 		t.Fatal(err)
@@ -214,6 +221,7 @@ func TestSSHProtectedRealPTYOrdinaryInputAndOutput(t *testing.T) {
 }
 
 func TestSSHProtectedReauthenticatesAfterSecretRead(t *testing.T) {
+	t.Parallel()
 	reader, writer, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -270,6 +278,7 @@ func TestSSHProtectedReauthenticatesAfterSecretRead(t *testing.T) {
 }
 
 func TestSSHProtectedPurposeAndState(t *testing.T) {
+	t.Parallel()
 	resource := sshConnectionResource{ConnectionID: "connection", Generation: "generation", TerminalID: "terminal"}
 	term := &terminal{managed: &managedTerminalReference{resource.ConnectionID, resource.Generation}}
 	snapshot := &sshConnectionSnapshot{Resource: resource}

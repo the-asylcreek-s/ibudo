@@ -17,6 +17,7 @@ import (
 )
 
 func TestHostFilesSearchReportsContextErrors(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "file.txt"), nil, 0600); err != nil {
 		t.Fatal(err)
@@ -200,6 +201,7 @@ func filesCall(t *testing.T, method string, payload any) (json.RawMessage, strin
 	return encoded, code
 }
 func TestHostFilesReadContainedSymlinkAndRevision(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	file := filepath.Join(root, "hello.txt")
 	if err := os.WriteFile(file, []byte("hello"), 0600); err != nil {
@@ -247,6 +249,7 @@ func TestHostFilesReadContainedSymlinkAndRevision(t *testing.T) {
 	}
 }
 func TestHostFilesListingAndSearchBounds(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	for i := 0; i < 2100; i++ {
 		if err := os.WriteFile(filepath.Join(root, fmt.Sprintf("file-%04d", i)), nil, 0600); err != nil {
@@ -300,6 +303,7 @@ func TestHostFilesListingAndSearchBounds(t *testing.T) {
 }
 
 func TestHostFilesWatchReportsChangedParentDirectories(t *testing.T) {
+	t.Parallel()
 	type change struct {
 		After                  uint64
 		Changed                bool
@@ -459,6 +463,7 @@ func TestHostFilesWatchReportsChangedParentDirectories(t *testing.T) {
 }
 
 func TestHostFilesPreviewWatchWithDifferentRootCase(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	root := filepath.Join(parent, "Home")
 	if err := os.Mkdir(root, 0700); err != nil {
@@ -517,6 +522,7 @@ func TestHostFilesPreviewWatchWithDifferentRootCase(t *testing.T) {
 }
 
 func TestHostFilesPreviewWatchFollowsContainedSymlink(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	target := filepath.Join(root, "target.txt")
 	link := filepath.Join(root, "link.txt")
@@ -552,6 +558,7 @@ func TestHostFilesPreviewWatchFollowsContainedSymlink(t *testing.T) {
 }
 
 func TestHostFilesListRejectsFIFOWithoutBlocking(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	fifo := filepath.Join(root, "pipe")
 	if err := syscall.Mkfifo(fifo, 0600); err != nil {
@@ -573,6 +580,7 @@ func TestHostFilesListRejectsFIFOWithoutBlocking(t *testing.T) {
 }
 
 func TestHostFilesResolveFollowsLinksOutsideAnyRoot(t *testing.T) {
+	t.Parallel()
 	root, outside := t.TempDir(), t.TempDir()
 	// t.TempDir can sit behind a symlink (/var on macOS); resolve compares real paths.
 	realOutside, err := filepath.EvalSymlinks(outside)

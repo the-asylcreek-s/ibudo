@@ -93,12 +93,14 @@ func existingToolTmux(t *testing.T, home, tmux string) (string, func(...string) 
 }
 
 func TestOwnerAppNeovimPublishesBothRoutes(t *testing.T) {
+	t.Parallel()
 	nvim, err := exec.LookPath("nvim")
 	if err != nil {
 		t.Skip("nvim is required")
 	}
 	for _, name := range []string{"direct", "preexisting-tmux", "app-unavailable", "helper-unavailable", "legacy-direct"} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			testOwnerAppNeovimRoutes(t, nvim, name)
 		})
 	}
@@ -109,10 +111,10 @@ func testOwnerAppNeovimRoutes(t *testing.T, nvim, scenario string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("HOME", home)
 	appSocket, appRequests, closeApp := recordingToolApp(t)
 	s := testServer(t)
 	s.id = "owner-server-epoch"
+	s.hostHome = home
 	s.resourcesRoot = bundledHostToolFixture(t)
 	plugin := filepath.Join(s.resourcesRoot, "tool-integrations", "ibudo.nvim")
 	initial := filepath.Join(home, "first.txt")
@@ -179,18 +181,19 @@ func testOwnerAppNeovimRoutes(t *testing.T, nvim, scenario string) {
 		pane := tmuxRun("display-message", "-p", "-t", "old", "#{pane_id}")
 		plugin := filepath.Join(home, ".ibudo", "integrations", "ibudo-tmux", "ibudo.tmux")
 		install := exec.Command(plugin)
-		install.Env = append(os.Environ(), "TMUX="+seed, "TMUX_PANE="+pane)
+		install.Env = append(os.Environ(), "HOME="+home, "TMUX="+seed, "TMUX_PANE="+pane)
 		if output, err := install.CombinedOutput(); err != nil {
 			t.Fatalf("load tmux plugin: %v: %s", err, output)
 		}
 		if tmuxRun("show-options", "-gqv", "@ibudo-tmux-diagnostic") != "supported" {
 			t.Fatalf("tmux plugin did not load: %s", tmuxRun("show-options", "-gqv", "@ibudo-tmux-diagnostic"))
 		}
+		tmuxRun("set-option", "-sg", "escape-time", "0")
 		if _, err := os.Stat(filepath.Join(home, ".ibudo", "tool-routes")); !os.IsNotExist(err) {
 			t.Fatalf("dual route leaked into the legacy discovery directory: %v", err)
 		}
 		probe := exec.Command(filepath.Join(home, ".ibudo", "tool-helper"), "internal-tool-route")
-		probe.Env = append(os.Environ(), "TMUX="+seed, "TMUX_PANE="+pane)
+		probe.Env = append(os.Environ(), "HOME="+home, "TMUX="+seed, "TMUX_PANE="+pane)
 		if err, ok := probe.Run().(*exec.ExitError); !ok || err.ExitCode() != 4 {
 			t.Fatalf("legacy plugin probe should choose local mode: %v", err)
 		}
@@ -202,7 +205,7 @@ func testOwnerAppNeovimRoutes(t *testing.T, nvim, scenario string) {
 	}
 	waitApp := func(kind, action, file string) {
 		t.Helper()
-		timeout := time.After(8 * time.Second)
+		timeout := time.After(15 * time.Second)
 		for {
 			select {
 			case r := <-appRequests:
@@ -226,7 +229,7 @@ func testOwnerAppNeovimRoutes(t *testing.T, nvim, scenario string) {
 	}
 	waitTool := func(file string) {
 		t.Helper()
-		deadline := time.Now().Add(8 * time.Second)
+		deadline := time.Now().Add(15 * time.Second)
 		for time.Now().Before(deadline) {
 			if slices.ContainsFunc(terminal.tools.Snapshot().Registrations, func(reg hosttools.Registration) bool {
 				return reg.Address.ToolKind == "nvim" && reg.CurrentFile != nil && *reg.CurrentFile == file
@@ -245,12 +248,20 @@ func testOwnerAppNeovimRoutes(t *testing.T, nvim, scenario string) {
 	if helperAvailable {
 		waitTool(initial)
 	}
-	if insideTmux && !slices.ContainsFunc(terminal.tools.Snapshot().Registrations, func(reg hosttools.Registration) bool {
-		return reg.Address.ToolKind == "tmux" && reg.IsCurrent
-	}) {
-		t.Fatal("tmux monitor did not register alongside the editor")
+	if insideTmux {
+		deadline := time.Now().Add(8 * time.Second)
+		for !slices.ContainsFunc(terminal.tools.Snapshot().Registrations, func(reg hosttools.Registration) bool {
+			return reg.Address.ToolKind == "tmux" && reg.IsCurrent
+		}) {
+			if time.Now().After(deadline) {
+				t.Fatal("tmux monitor did not register alongside the editor")
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
 	}
-	c.send(t, request{Op: "input", Data: []byte("\x1b:edit " + update + "\r")})
+	c.send(t, request{Op: "input", Data: []byte("\x1b")})
+	time.Sleep(60 * time.Millisecond)
+	c.send(t, request{Op: "input", Data: []byte(":edit " + update + "\r")})
 	if appAvailable {
 		waitApp("tool_context.nvim.update", "", update)
 	}
@@ -284,10 +295,11 @@ func testOwnerAppNeovimRoutes(t *testing.T, nvim, scenario string) {
 }
 
 func TestOwnerAppReattachDoesNotAddToolRoute(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
-	t.Setenv("HOME", home)
 	s := testServer(t)
 	s.id = "owner-server-epoch"
+	s.hostHome = home
 	s.resourcesRoot = home
 	r := request{
 		Op: "attach", Backend: "ghostty", TerminalID: "pre-upgrade-owner",

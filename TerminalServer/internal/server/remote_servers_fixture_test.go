@@ -58,6 +58,7 @@ exec ` + sshprofile.ShellQuote(executable) + ` -test.run='^TestRemoteSSHListener
 }
 
 func TestRemoteSSHListenerFixture(t *testing.T) {
+	t.Parallel()
 	socket := os.Getenv("IBUDO_FAKE_SSH_SOCKET")
 	if socket == "" {
 		t.Skip("subprocess fixture only")

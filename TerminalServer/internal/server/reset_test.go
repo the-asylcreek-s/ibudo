@@ -11,6 +11,7 @@ import (
 )
 
 func TestResetCleanupClosesOnlyRequestedSessionsAndRetries(t *testing.T) {
+	t.Parallel()
 	s := testServer(t)
 	first, kept := connectTest(t, s), connectTest(t, s)
 	for id, c := range map[string]*wireClient{"reset-pane": first, "saved-pane": kept} {
@@ -70,6 +71,7 @@ func TestResetCleanupClosesOnlyRequestedSessionsAndRetries(t *testing.T) {
 }
 
 func TestResetCleanupWithNoServerDoesNotLaunchOne(t *testing.T) {
+	t.Parallel()
 	dir, err := os.MkdirTemp("", "ib-reset-")
 	if err != nil {
 		t.Fatal(err)

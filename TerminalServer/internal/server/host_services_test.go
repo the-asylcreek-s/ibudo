@@ -15,6 +15,7 @@ import (
 )
 
 func TestHostInstallationIdentity(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	a, err := newHostServices(dir, "one")
 	if err != nil {
@@ -68,6 +69,7 @@ func hostExchange(t *testing.T, s *server, req hostapi.Request) hostapi.Response
 }
 
 func TestHostUnattachedAndSuccessiveWaits(t *testing.T) {
+	t.Parallel()
 	h, err := newHostServices(t.TempDir(), "epoch")
 	if err != nil {
 		t.Fatal(err)
@@ -148,6 +150,7 @@ func requireHostWaitRevision(t *testing.T, reply hostapi.Response, revision uint
 }
 
 func TestHostWaitFiltersUnrelatedWrites(t *testing.T) {
+	t.Parallel()
 	h, err := newHostServices(t.TempDir(), "epoch")
 	if err != nil {
 		t.Fatal(err)
@@ -197,6 +200,7 @@ func TestHostWaitFilteredTimeoutPreservesCursor(t *testing.T) {
 }
 
 func TestHostWaitFilteredStorageReady(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "server.sqlite")
 	if err := os.Mkdir(path, 0700); err != nil {
@@ -225,6 +229,7 @@ func TestHostWaitFilteredStorageReady(t *testing.T) {
 }
 
 func TestHostWaitWithoutDomainsWakesForAnyChange(t *testing.T) {
+	t.Parallel()
 	for _, payload := range []string{`{"after":0}`, `{"after":0,"domains":[]}`} {
 		t.Run(payload, func(t *testing.T) {
 			h, err := newHostServices(t.TempDir(), "epoch")
@@ -240,6 +245,7 @@ func TestHostWaitWithoutDomainsWakesForAnyChange(t *testing.T) {
 }
 
 func TestHostWaitFilteredChecksPriorChangeAndFutureCursor(t *testing.T) {
+	t.Parallel()
 	h, err := newHostServices(t.TempDir(), "epoch")
 	if err != nil {
 		t.Fatal(err)
@@ -260,6 +266,7 @@ func TestHostWaitFilteredChecksPriorChangeAndFutureCursor(t *testing.T) {
 }
 
 func TestHostCancellationAndBounds(t *testing.T) {
+	t.Parallel()
 	h, err := newHostServices(t.TempDir(), "epoch")
 	if err != nil {
 		t.Fatal(err)
@@ -287,6 +294,7 @@ func TestHostCancellationAndBounds(t *testing.T) {
 }
 
 func TestHostRejectsOversizedEnvelope(t *testing.T) {
+	t.Parallel()
 	h, err := newHostServices(t.TempDir(), "epoch")
 	if err != nil {
 		t.Fatal(err)
@@ -315,6 +323,7 @@ func TestHostRejectsOversizedEnvelope(t *testing.T) {
 }
 
 func TestHostEnvelopeValidation(t *testing.T) {
+	t.Parallel()
 	h, err := newHostServices(t.TempDir(), "epoch")
 	if err != nil {
 		t.Fatal(err)
@@ -339,6 +348,7 @@ func TestHostEnvelopeValidation(t *testing.T) {
 }
 
 func TestHostCannotSwitchExistingTerminalProtocolConnection(t *testing.T) {
+	t.Parallel()
 	client, peer := net.Pipe()
 	defer client.Close()
 	s := &server{id: "terminal-epoch"}

@@ -75,7 +75,7 @@ func TestTabCreateRows(t *testing.T) {
 			for id, cwd := range tc.reported {
 				setReportedCWD(h, id, cwd)
 			}
-			pinSessionIDs(t, "NT", "NP", "NS")
+			pinSessionIDs(t, h, "NT", "NP", "NS")
 			after := h.sessionCounter
 			reply, code := runCommand(h, "c1", "tab.create", tabCreateArgs(tc.source))
 			if code != "" {
@@ -143,7 +143,7 @@ func TestWorkspaceCreateRows(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("HOME", home)
 			s := exitServer(t, "", exitSnapshot())
-			pinSessionIDs(t, "NW", "NT", "NP", "NS")
+			pinSessionIDs(t, s.host, "NW", "NT", "NP", "NS")
 			before := sessionRead(t, s.host)
 			counter := s.host.sessionCounter
 			reply, code := runCommand(s.host, "c1", "workspace.create", workspaceCreateArgs(tc.argument))
@@ -245,7 +245,7 @@ func TestSessionCreateExportFixtures(t *testing.T) {
 		{"workspace-create", "7B5C1E2A-0000-4000-8000-000000000012", "workspace.create", workspaceCreateArgs(""),
 			[]string{"7B5C1E2A-0000-4000-8000-0000000000D1", "7B5C1E2A-0000-4000-8000-0000000000D2", "7B5C1E2A-0000-4000-8000-0000000000D3", "7B5C1E2A-0000-4000-8000-0000000000D4"}},
 	} {
-		pinSessionIDs(t, tc.ids...)
+		pinSessionIDs(t, h, tc.ids...)
 		counter := h.sessionCounter
 		if _, code := runCommand(h, tc.id, tc.operation, tc.arguments); code != "" {
 			t.Fatal(tc.name, code)

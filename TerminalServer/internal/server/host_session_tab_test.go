@@ -77,6 +77,7 @@ func tabRow(t *testing.T, snapshot sessionSnapshot, id string) sessionWorkspaceT
 }
 
 func TestTabRenameAndClearWriteOneRow(t *testing.T) {
+	t.Parallel()
 	h := seededTabHost(t)
 	before := sessionRead(t, h).Snapshot
 	if _, code := runCommand(h, "c1", "tab.rename", `{"workspaceTabID":"t2","title":"  Build  "}`); code != "" {
@@ -106,6 +107,7 @@ func TestTabRenameAndClearWriteOneRow(t *testing.T) {
 }
 
 func TestPayloadFieldKeepsUnknownFields(t *testing.T) {
+	t.Parallel()
 	h := seededTabHost(t)
 	for _, tc := range []struct {
 		operation, arguments, key, before string
@@ -134,6 +136,7 @@ func TestPayloadFieldKeepsUnknownFields(t *testing.T) {
 }
 
 func TestTabTitleUnchangedWritesNothing(t *testing.T) {
+	t.Parallel()
 	h := seededTabHost(t)
 	if _, code := runCommand(h, "set", "tab.rename", `{"workspaceTabID":"t2","title":"A"}`); code != "" {
 		t.Fatal(code)
@@ -151,6 +154,7 @@ func TestTabTitleUnchangedWritesNothing(t *testing.T) {
 }
 
 func TestTabReorderWritesOnlyMovedRows(t *testing.T) {
+	t.Parallel()
 	h := seededTabHost(t)
 	before := sessionRead(t, h).Snapshot
 
@@ -197,6 +201,7 @@ func TestTabReorderWritesOnlyMovedRows(t *testing.T) {
 }
 
 func TestTabReorderRenumbersPositionGaps(t *testing.T) {
+	t.Parallel()
 	h := seededTabHost(t)
 	for tab, position := range map[string]int{"t1": 0, "t2": 5, "t3": 9, "t4": 20} {
 		sessionSQL(t, h, "UPDATE session_workspace_tabs SET position = ? WHERE id = ?", position, tab)
@@ -214,6 +219,7 @@ func TestTabReorderRenumbersPositionGaps(t *testing.T) {
 }
 
 func TestTabReorderNoOp(t *testing.T) {
+	t.Parallel()
 	h := seededTabHost(t)
 	counter, batches := h.sessionCounter, batchCount(t, h)
 	for _, tc := range []struct{ id, arguments string }{
@@ -229,6 +235,7 @@ func TestTabReorderNoOp(t *testing.T) {
 }
 
 func TestTabReorderRefusals(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, arguments, code string }{
 		{"unknown tab", `{"workspaceTabID":"nope"}`, "tab_not_found"},
 		{"unknown before", `{"workspaceTabID":"t1","beforeWorkspaceTabID":"nope"}`, "tab_not_found"},
@@ -246,6 +253,7 @@ func TestTabReorderRefusals(t *testing.T) {
 }
 
 func TestWorkspaceRenameOneRowAndRefusals(t *testing.T) {
+	t.Parallel()
 	h := seededTabHost(t)
 	before := sessionRead(t, h).Snapshot
 	if _, code := runCommand(h, "c1", "workspace.rename", `{"workspaceID":"ws","name":"  Dev  "}`); code != "" {

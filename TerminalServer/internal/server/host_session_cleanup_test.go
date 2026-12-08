@@ -50,6 +50,7 @@ func startSessionCleanupTerminal(t *testing.T, s *server, id string) *terminal {
 }
 
 func TestSessionCleanupRefusalLeavesTerminalRunning(t *testing.T) {
+	t.Parallel()
 	s := sessionCleanupFixture(t)
 	startBusyShell(t, s, "removed")
 	term := startSessionCleanupTerminal(t, s, "removed")
@@ -65,6 +66,7 @@ func TestSessionCleanupRefusalLeavesTerminalRunning(t *testing.T) {
 }
 
 func TestSessionCleanupLostReplyRecoversCommittedRemoval(t *testing.T) {
+	t.Parallel()
 	s := sessionCleanupFixture(t)
 	removed := startSessionCleanupTerminal(t, s, "removed")
 	kept := startSessionCleanupTerminal(t, s, "kept")
@@ -176,6 +178,7 @@ func TestSessionCleanupFencesFirstAttachDuringCommit(t *testing.T) {
 }
 
 func TestSSHSessionRemovalRetiresBinding(t *testing.T) {
+	t.Parallel()
 	s := sessionCleanupFixture(t)
 	before := sessionRead(t, s.host)
 	snapshot := testSSHConnectionSnapshot()
@@ -193,6 +196,7 @@ func TestSSHSessionRemovalRetiresBinding(t *testing.T) {
 }
 
 func TestSSHCommittedRemovalFencesPendingLaunchDuringCleanup(t *testing.T) {
+	t.Parallel()
 	s := sessionCleanupFixture(t)
 
 	active := testSSHConnectionSnapshot()
@@ -243,6 +247,7 @@ func TestSSHCommittedRemovalFencesPendingLaunchDuringCleanup(t *testing.T) {
 }
 
 func TestSlowSSHTeardownDoesNotHoldTheSessionLock(t *testing.T) {
+	t.Parallel()
 	s := sessionCleanupFixture(t)
 	active := testSSHConnectionSnapshot()
 	active.PaneID, active.State = "ssh-pane", sshConnected
@@ -291,6 +296,7 @@ func TestSlowSSHTeardownDoesNotHoldTheSessionLock(t *testing.T) {
 }
 
 func TestCommittedOrdinaryRemovalClearsExitTombstone(t *testing.T) {
+	t.Parallel()
 	// Start with a process ledger from before session services were attached.
 	s := testServer(t)
 	attach := request{Op: "attach", Backend: "ghostty", TerminalID: "removed", Command: &launchCommand{

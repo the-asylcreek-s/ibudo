@@ -12,6 +12,7 @@ func workspaceDeleteArgs(workspace string, acknowledged bool) string {
 }
 
 func TestWorkspaceDeleteRemovesEveryRow(t *testing.T) {
+	t.Parallel()
 	initial := exitSnapshot()
 	initial.Windows[0].Payload = `{"selectedWorkspaceID":"ws","unknown":1.50,"version":2}`
 	s := exitServer(t, "new_terminal", initial)
@@ -62,6 +63,7 @@ func TestWorkspaceDeleteRemovesEveryRow(t *testing.T) {
 }
 
 func TestWorkspaceDeleteLegacyWindowSelection(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, selected, want string }{
 		{"prefer base", "ws", "base"},
 		{"keep surviving selection", "ws2", "ws2"},
@@ -95,6 +97,7 @@ func TestWorkspaceDeleteLegacyWindowSelection(t *testing.T) {
 }
 
 func TestWorkspaceDeleteConfirmation(t *testing.T) {
+	t.Parallel()
 	s := exitServer(t, "new_terminal", exitSnapshot())
 	startBusyShell(t, s, "a")
 	counter := s.host.sessionCounter
@@ -114,6 +117,7 @@ func TestWorkspaceDeleteConfirmation(t *testing.T) {
 }
 
 func TestWorkspaceDeleteSSHRetiresBinding(t *testing.T) {
+	t.Parallel()
 	snapshot := exitSnapshot()
 	snapshot.PaneTabs[4] = pcSSHRow("only", "u1", 0)
 	s := exitServer(t, "new_terminal", snapshot)
@@ -137,6 +141,7 @@ func TestWorkspaceDeleteSSHRetiresBinding(t *testing.T) {
 }
 
 func TestWorkspaceDeleteRefusals(t *testing.T) {
+	t.Parallel()
 	snapshot := exitSnapshot()
 	snapshot.Workspaces[1].Payload = baseFixturePayload
 	s := exitServer(t, "new_terminal", snapshot)

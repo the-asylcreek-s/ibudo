@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -41,7 +40,7 @@ func (h *hostServices) executeSSHImport(ctx context.Context, method string, payl
 		if hostapi.Decode(payload, &request) != nil {
 			return nil, "invalid_request"
 		}
-		home, err := os.UserHomeDir()
+		home, err := h.userHomeDir()
 		if err != nil {
 			return nil, "unavailable"
 		}

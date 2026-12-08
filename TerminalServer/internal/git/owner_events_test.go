@@ -20,6 +20,7 @@ import (
 )
 
 func TestOwnerGitHubReadPostDoesNotLeaseOrRecordMutation(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []string{"", "authenticationRequired"} {
 		t.Run("failure-"+failure, func(t *testing.T) {
 			h := ownerActivityHost(t)
@@ -52,6 +53,7 @@ func TestOwnerGitHubReadPostDoesNotLeaseOrRecordMutation(t *testing.T) {
 }
 
 func TestOwnerGitFailureDetailsReachActivityAndTrace(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, method string
 		result       gitrepository.Result
@@ -114,6 +116,7 @@ func TestOwnerGitFailureDetailsReachActivityAndTrace(t *testing.T) {
 }
 
 func TestOwnerGitAcceptedAndFinalIgnoreViewersAndReceiptRetries(t *testing.T) {
+	t.Parallel()
 	for _, scope := range []string{"", "connection/generation/session"} {
 		t.Run(fmt.Sprintf("scope-%s", scope), func(t *testing.T) {
 			h := ownerActivityHost(t)
@@ -178,6 +181,7 @@ func TestOwnerGitAcceptedAndFinalIgnoreViewersAndReceiptRetries(t *testing.T) {
 }
 
 func TestOwnerSSHGitDispatchedInterruptedOutcomeRemainsUnconfirmed(t *testing.T) {
+	t.Parallel()
 	for _, didStart := range []bool{false, true} {
 		t.Run(fmt.Sprintf("started-%t", didStart), func(t *testing.T) {
 			h := ownerActivityHost(t)
@@ -208,6 +212,7 @@ func TestOwnerSSHGitDispatchedInterruptedOutcomeRemainsUnconfirmed(t *testing.T)
 }
 
 func TestOwnerGitHubHTTPStatusAndUncertainOutcome(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		result     gitrepository.Result
 		status     string

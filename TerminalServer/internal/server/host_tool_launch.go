@@ -50,7 +50,7 @@ func (s *server) prepareHostTools(r request, cmd *exec.Cmd) *hosttools.Session {
 	if resources == "" {
 		return nil
 	}
-	home, err := os.UserHomeDir()
+	home, err := s.userHomeDir()
 	if err != nil {
 		return nil
 	}

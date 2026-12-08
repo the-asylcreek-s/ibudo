@@ -12,6 +12,7 @@ import (
 )
 
 func TestLoginServerPaths(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	for _, namespace := range []string{"Ibudo", "IbudoDebug", "IbudoIBD141Check"} {
 		t.Run(namespace, func(t *testing.T) {
@@ -30,6 +31,7 @@ func TestLoginServerPaths(t *testing.T) {
 }
 
 func TestLoginLeavesOlderLiveHelperRunning(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	socket := filepath.Join(dir, "s")
 	listener, err := net.Listen("unix", socket)

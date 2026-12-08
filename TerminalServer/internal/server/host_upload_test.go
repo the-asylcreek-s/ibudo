@@ -87,6 +87,7 @@ func uploadTestCall(t *testing.T, s *server, method string, args map[string]any,
 }
 
 func TestHostUploadChunkLimit(t *testing.T) {
+	t.Parallel()
 	s := testServer(t)
 	h, err := newHostServices(s.dir, "upload")
 	if err != nil {
@@ -121,6 +122,7 @@ func TestHostUploadChunkLimit(t *testing.T) {
 }
 
 func TestHostUploadDestination(t *testing.T) {
+	t.Parallel()
 	s, shell := uploadTestServer(t)
 	target := map[string]any{"terminalID": "upload"}
 	launch := uploadTestCall(t, s, "destination", target, "")
@@ -161,6 +163,7 @@ func TestHostUploadDestination(t *testing.T) {
 }
 
 func TestHostUploadPublishesAndRecoversReceipts(t *testing.T) {
+	t.Parallel()
 	s, _ := uploadTestServer(t)
 	dir := t.TempDir()
 	dir, err := filepath.EvalSymlinks(dir)
@@ -243,6 +246,7 @@ func TestHostUploadPublishesAndRecoversReceipts(t *testing.T) {
 }
 
 func TestHostUploadRejectsReplacedDirectory(t *testing.T) {
+	t.Parallel()
 	s, _ := uploadTestServer(t)
 	dir := filepath.Join(t.TempDir(), "destination")
 	if err := os.Mkdir(dir, 0700); err != nil {
@@ -267,6 +271,7 @@ func TestHostUploadRejectsReplacedDirectory(t *testing.T) {
 }
 
 func TestHostUploadBeginRejectsReplacedBatchDirectory(t *testing.T) {
+	t.Parallel()
 	s, _ := uploadTestServer(t)
 	dir := filepath.Join(t.TempDir(), "destination")
 	if err := os.Mkdir(dir, 0700); err != nil {
@@ -314,6 +319,7 @@ func TestHostUploadBeginRejectsReplacedBatchDirectory(t *testing.T) {
 }
 
 func TestHostUploadBeginHost(t *testing.T) {
+	t.Parallel()
 	s := testServer(t)
 	var err error
 	s.host, err = newHostServices(s.dir, "upload")

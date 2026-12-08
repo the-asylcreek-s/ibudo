@@ -22,6 +22,7 @@ import (
 )
 
 func TestHostStorageHotJournal(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, committedLedger, uncommittedLedger, failure string
 	}{
@@ -32,6 +33,7 @@ func TestHostStorageHotJournal(t *testing.T) {
 			uncommittedLedger: "INSERT INTO schema_migrations VALUES (12,'012_session_reset_cleanup','2026-01-01')", failure: "storage_schema_too_old"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			path := filepath.Join(dir, "server.sqlite")
 			store := storage.New(dir, false)
@@ -93,6 +95,7 @@ func TestHostStorageHotJournal(t *testing.T) {
 }
 
 func TestHostStorageWaitsForLiveRollbackJournalWriter(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "server.sqlite")
 	if store := storage.New(dir, false); store.StartupFailure() != nil {

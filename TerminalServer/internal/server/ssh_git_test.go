@@ -19,6 +19,7 @@ import (
 )
 
 func TestSSHGitCloseReleasesTransportState(t *testing.T) {
+	t.Parallel()
 	_, remote, repo := sshGitFixture(t)
 	remote.Close()
 	remote.Close()
@@ -38,6 +39,7 @@ func TestSSHGitCloseReleasesTransportState(t *testing.T) {
 }
 
 func TestSSHGitAliasesSurviveTransportRollAndCapNewRoots(t *testing.T) {
+	t.Parallel()
 	_, remote, repo := sshGitFixture(t)
 	remote.mu.Lock()
 	for i := len(remote.bindings); i < gitrepository.MaximumBindings; i++ {
@@ -72,6 +74,7 @@ func TestSSHGitAliasesSurviveTransportRollAndCapNewRoots(t *testing.T) {
 }
 
 func TestSSHGitCloseDuringConnectionStart(t *testing.T) {
+	t.Parallel()
 	entered, finish := make(chan struct{}), make(chan struct{})
 	remote := &sshRemoteGit{start: func() (*sshclient.Client, error) {
 		close(entered)
@@ -134,6 +137,7 @@ func sshGitFixture(t *testing.T) (*git.Service, *sshRemoteGit, gitrepository.Rep
 }
 
 func TestSSHGitJobsRetainMutationReceiptAndRenewRepositoryBinding(t *testing.T) {
+	t.Parallel()
 	g, remote, repo := sshGitFixture(t)
 	if err := os.WriteFile(filepath.Join(repo.Root, "file"), []byte("content"), 0600); err != nil {
 		t.Fatal(err)
@@ -173,6 +177,7 @@ func TestSSHGitJobsRetainMutationReceiptAndRenewRepositoryBinding(t *testing.T) 
 }
 
 func TestSSHGitActiveJobOutlivesViewerLeaseIdle(t *testing.T) {
+	t.Parallel()
 	g, _, repo := sshGitFixture(t)
 	g.LeaseIdle = 40 * time.Millisecond
 	if err := os.WriteFile(filepath.Join(repo.Root, "file"), []byte("content"), 0600); err != nil {
@@ -199,6 +204,7 @@ func TestSSHGitActiveJobOutlivesViewerLeaseIdle(t *testing.T) {
 }
 
 func TestSSHGitRejectsWrongHelperSession(t *testing.T) {
+	t.Parallel()
 	snapshot := testSSHConnectionSnapshot()
 	snapshot.State = sshConnected
 	c := &sshConnection{snapshot: snapshot, gitSessionID: "current", git: git.New()}
@@ -211,6 +217,7 @@ func TestSSHGitRejectsWrongHelperSession(t *testing.T) {
 }
 
 func TestSSHGitCapabilitiesUseLazyGitChannel(t *testing.T) {
+	t.Parallel()
 	git, remote, _ := sshGitFixture(t)
 	snapshot := testSSHConnectionSnapshot()
 	snapshot.State = sshConnected

@@ -17,6 +17,7 @@ import (
 )
 
 func TestSSHCopyStreamsExistingHelperAndRejectsChangedSource(t *testing.T) {
+	t.Parallel()
 	catalogRoot := "../../../Ibudo/remote-helpers"
 	catalog, err := sshclient.LoadCatalog(catalogRoot)
 	if err != nil {
@@ -32,7 +33,8 @@ func TestSSHCopyStreamsExistingHelperAndRejectsChangedSource(t *testing.T) {
 	}
 	for _, mode := range []string{"publish", "midstream", "final_probe"} {
 		t.Run(mode, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			process, err := startSSHHelperCommand(ctx, exec.Command(executable, "serve", "--stdio", "--transport", "filesystem"))
 			if err != nil {
@@ -91,7 +93,7 @@ func TestSSHCopyStreamsExistingHelperAndRejectsChangedSource(t *testing.T) {
 				t.Fatal(err)
 			}
 			j := &sshUploadJob{copy: true, status: sshUploadStatus{State: "receiving", ExpectedSize: size}, upload: upload, cancel: cancel}
-			j.idle = time.AfterFunc(10*time.Second, cancel)
+			j.idle = time.AfterFunc(30*time.Second, cancel)
 			defer j.idle.Stop()
 			j.runCopy(ctx, files, source, initial.Revision, size, func(ctx context.Context) error {
 				if mode == "final_probe" {
@@ -134,6 +136,7 @@ func (f sshCopyTestReader) Request(ctx context.Context, channel sshclient.Channe
 }
 
 func TestSSHCopyDistinguishesReadFailuresFromSourceChanges(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, helperCode, want string
 		err                    error
@@ -170,6 +173,7 @@ func TestSSHCopyDistinguishesReadFailuresFromSourceChanges(t *testing.T) {
 }
 
 func TestSSHCopyRejectsSameFileThroughDifferentProfiles(t *testing.T) {
+	t.Parallel()
 	catalog, err := sshclient.LoadCatalog("../../../Ibudo/remote-helpers")
 	if err != nil {
 		t.Fatal(err)

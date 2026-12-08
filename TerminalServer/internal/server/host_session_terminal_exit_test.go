@@ -3,7 +3,6 @@ package server
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -128,6 +127,7 @@ func exitTerminalForgotten(s *server, id string) bool {
 }
 
 func TestTerminalExitPolicy(t *testing.T) {
+	t.Parallel()
 	replaced := func(newID string, tab, cwd string, title string) func(*testing.T, *server, sessionSnapshot) {
 		return func(t *testing.T, s *server, snapshot sessionSnapshot) {
 			row := exitPane(snapshot, newID)
@@ -219,8 +219,9 @@ func TestTerminalExitPolicy(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			pinSessionIDs(t, "n1")
+			t.Parallel()
 			s := exitServer(t, tc.policy, exitSnapshot())
+			pinSessionIDs(t, s.host, "n1")
 			startExitingShell(t, s, tc.pane, 3, tc.cwd)
 			snapshot := waitForSession(t, s.host, "the exit policy", tc.gone)
 			tc.check(t, s, snapshot)
@@ -232,8 +233,9 @@ func TestTerminalExitPolicy(t *testing.T) {
 }
 
 func TestTerminalExitIntentionalCloseChangesNothing(t *testing.T) {
-	pinSessionIDs(t, "n1")
+	t.Parallel()
 	s := exitServer(t, "new_terminal", exitSnapshot())
+	pinSessionIDs(t, s.host, "n1")
 	sleeper := request{Backend: "ghostty", TerminalID: "a", Command: &launchCommand{Kind: "direct", Arguments: []string{"/bin/sleep", "60"}}}
 	if _, err := s.get(sleeper, 80, 24); err != nil {
 		t.Fatal(err)
@@ -284,6 +286,7 @@ func exitCounter(s *server) uint64 {
 // The app closes a pane by terminating its shell first; the row goes in a later
 // write. Only the exit being intentional keeps the policy away from that row.
 func TestTerminalExitAfterTerminateLeavesTheRow(t *testing.T) {
+	t.Parallel()
 	s := exitServer(t, "new_terminal", exitSnapshot())
 	sleeper := request{Backend: "ghostty", TerminalID: "c", Command: &launchCommand{Kind: "direct", Arguments: []string{"/bin/sleep", "60"}}}
 	if _, err := s.get(sleeper, 80, 24); err != nil {
@@ -301,10 +304,14 @@ func TestTerminalExitAfterTerminateLeavesTheRow(t *testing.T) {
 }
 
 func TestTerminalExitManagedSSH(t *testing.T) {
-	start := func(t *testing.T, code int) (*server, *sshConnectionSnapshot, managedTerminalReference) {
+	t.Parallel()
+	start := func(t *testing.T, code int, ids ...string) (*server, *sshConnectionSnapshot, managedTerminalReference) {
 		snapshot := exitSnapshot()
 		snapshot.PaneTabs[3] = pcSSHRow("c", "t3", 0)
 		s := exitServer(t, "new_terminal", snapshot)
+		if len(ids) > 0 {
+			pinSessionIDs(t, s.host, ids...)
+		}
 		connection := testSSHConnectionSnapshot()
 		connection.PaneID = "c"
 		connection.Resource.Owner = s.host.identity
@@ -323,10 +330,9 @@ func TestTerminalExitManagedSSH(t *testing.T) {
 	}
 
 	t.Run("exit 0 applies the policy and retires the binding", func(t *testing.T) {
-		pinSessionIDs(t, "n1")
-		s, connection, _ := start(t, 0)
+		s, connection, _ := start(t, 0, "n1")
 		snapshot := waitForSession(t, s.host, "the SSH pane to be replaced", func(s sessionSnapshot) bool { return exitPane(s, "c") == nil })
-		home, _ := os.UserHomeDir()
+		home, _ := s.userHomeDir()
 		row := exitPane(snapshot, "n1")
 		if row == nil || row.Kind != "terminal" || row.WorkspaceTabID != "t3" || *row.Position != 0 {
 			t.Fatalf("replacement row = %+v", row)

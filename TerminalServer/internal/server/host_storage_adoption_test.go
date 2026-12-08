@@ -14,8 +14,10 @@ import (
 )
 
 func TestHostStorageAdoptsLegacyFilename(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"original", "wal_already_moved", "main_already_moved"} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			legacy := filepath.Join(dir, "ibudo.sqlite")
 			current := filepath.Join(dir, "server.sqlite")
@@ -100,6 +102,7 @@ func TestHostStorageAdoptsLegacyFilename(t *testing.T) {
 }
 
 func TestHostStorageRefusesBothDatabaseFilenames(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	for _, name := range []string{"ibudo.sqlite", "server.sqlite"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(name), 0600); err != nil {

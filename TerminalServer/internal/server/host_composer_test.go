@@ -53,6 +53,7 @@ func requireComposerChange(t *testing.T, reply hostapi.Response, changed bool, r
 }
 
 func TestComposerFramedPeersAndRetries(t *testing.T) {
+	t.Parallel()
 	s := composerServer(t)
 	info := hostExchange(t, s, hostapi.Request{Version: 1, ID: "info", Method: "server.info"})
 	var advertised hostapi.Info
@@ -138,6 +139,7 @@ func TestComposerFramedPeersAndRetries(t *testing.T) {
 }
 
 func TestComposerRemovedIDRetention(t *testing.T) {
+	t.Parallel()
 	s := composerServer(t)
 	h := s.host
 	var base composerComment
@@ -152,22 +154,31 @@ func TestComposerRemovedIDRetention(t *testing.T) {
 			t.Fatalf("append %q: changed=%t code=%q, want changed=%t", id, changed, code, wantChanged)
 		}
 	}
-	removeID := func(id string) {
+	removeIDs := func(ids ...string) {
 		t.Helper()
 		revision := h.currentRevision()
-		reply := composerRPC(t, s, "composer.remove", fmt.Sprintf(`{"workspaceTabID":"tab","commentIDs":[%q]}`, id))
+		encodedIDs, err := json.Marshal(ids)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply := composerRPC(t, s, "composer.remove", fmt.Sprintf(`{"workspaceTabID":"tab","commentIDs":%s}`, encodedIDs))
 		requireComposerChange(t, reply, true, revision+1)
 	}
 
 	// Added first, removed last. Eviction follows removal order.
 	appendID("recent", true)
-	for i := range 1024 {
-		id := fmt.Sprintf("removed-%d", i)
-		appendID(id, true)
-		removeID(id)
+	const batchSize = 32
+	for baseIdx := 0; baseIdx < 1024; baseIdx += batchSize {
+		batch := make([]string, 0, batchSize)
+		for offset := range batchSize {
+			id := fmt.Sprintf("removed-%d", baseIdx+offset)
+			appendID(id, true)
+			batch = append(batch, id)
+		}
+		removeIDs(batch...)
 	}
 	appendID("removed-0", false)
-	removeID("recent")
+	removeIDs("recent")
 	revision := h.currentRevision()
 	appendID("recent", false)
 	appendID("removed-1", false)
@@ -179,6 +190,7 @@ func TestComposerRemovedIDRetention(t *testing.T) {
 }
 
 func TestComposerLocationWireFixtures(t *testing.T) {
+	t.Parallel()
 	data, err := os.ReadFile("../../testdata/composer-location-wire.json")
 	if err != nil {
 		t.Fatal(err)
@@ -216,6 +228,7 @@ func TestComposerLocationWireFixtures(t *testing.T) {
 
 // The app sends the Diff pane context as diffContext (IBD-361); listing must return it unchanged.
 func TestComposerKeepsDiffContext(t *testing.T) {
+	t.Parallel()
 	s := composerServer(t)
 	comment := strings.Replace(composerOwnerFixture, `"contextLines":3`, `"diffContext":{"repoRoot":"/repo"},"contextLines":3`, 1)
 	requireComposerChange(t, composerRPC(t, s, "composer.add", `{"workspaceTabID":"tab","comment":`+comment+`}`), true, 1)
@@ -226,6 +239,7 @@ func TestComposerKeepsDiffContext(t *testing.T) {
 }
 
 func TestComposerPrunesOnlyCommittedSessionChanges(t *testing.T) {
+	t.Parallel()
 	s := composerServer(t)
 	h := s.host
 	initial := sessionRead(t, h)
@@ -289,6 +303,7 @@ func TestComposerPrunesOnlyCommittedSessionChanges(t *testing.T) {
 }
 
 func TestComposerLimitsAndFrameAllowance(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		method string
 		limit  int
@@ -372,6 +387,7 @@ func TestComposerLimitsAndFrameAllowance(t *testing.T) {
 }
 
 func TestComposerUpdate(t *testing.T) {
+	t.Parallel()
 	s := composerServer(t)
 	const list = `{"workspaceTabID":"tab"}`
 	update := func(tab, id, text string) hostapi.Response {
@@ -448,6 +464,7 @@ func TestComposerUpdate(t *testing.T) {
 }
 
 func TestComposerUpdateRespectsTabByteLimit(t *testing.T) {
+	t.Parallel()
 	s := composerServer(t)
 	base := composerComment{
 		ID: "large", Location: composerLocation{Kind: "ownerFile", Path: "/a"},

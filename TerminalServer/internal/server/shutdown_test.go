@@ -53,12 +53,19 @@ func TestSelfCheckServerProcess(t *testing.T) {
 	}
 }
 
-func shutdownServerCommand(ctx context.Context, socket string) *exec.Cmd {
+func shutdownServerCommand(ctx context.Context, socket string, extraEnv ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestShutdownServerProcess$")
 	env := append(os.Environ(), "IBUDO_SHUTDOWN_TEST_SOCKET="+socket)
-	if os.Getenv("IBUDO_TEST_HANGUP_GRACE") == "" {
+	hasGrace := os.Getenv("IBUDO_TEST_HANGUP_GRACE") != ""
+	for _, entry := range extraEnv {
+		if len(entry) >= len("IBUDO_TEST_HANGUP_GRACE=") && entry[:len("IBUDO_TEST_HANGUP_GRACE=")] == "IBUDO_TEST_HANGUP_GRACE=" {
+			hasGrace = true
+		}
+	}
+	if !hasGrace {
 		env = append(env, "IBUDO_TEST_HANGUP_GRACE=50ms")
 	}
+	env = append(env, extraEnv...)
 	cmd.Env = env
 	return cmd
 }
@@ -75,10 +82,10 @@ func serverProcessTestDir(t *testing.T) string {
 }
 
 func TestServerLaunchUsesExplicitNamespaceDespiteStateDirectory(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(serverProcessTestDir(t), "Ibudo", "server")
 	socket := filepath.Join(dir, "s")
-	t.Setenv("IBUDO_TEST_STORAGE_NAMESPACE", "IbudoDebug")
-	startShutdownServer(t, socket)
+	startShutdownServerWithEnv(t, socket, "IBUDO_TEST_STORAGE_NAMESPACE=IbudoDebug")
 	client := shutdownClient(t, socket)
 	client.send(t, request{
 		Op: "attach", Backend: "ghostty", TerminalID: "namespace",
@@ -92,6 +99,7 @@ func TestServerLaunchUsesExplicitNamespaceDespiteStateDirectory(t *testing.T) {
 }
 
 func TestSecondServerOwnerLeavesLedgerAndSocketUntouched(t *testing.T) {
+	t.Parallel()
 	dir := serverProcessTestDir(t)
 	socket := filepath.Join(dir, "s")
 	owner := startShutdownServer(t, socket)
@@ -122,6 +130,7 @@ func TestSecondServerOwnerLeavesLedgerAndSocketUntouched(t *testing.T) {
 }
 
 func TestInvalidManagedLedgerRecordDoesNotBlockStartup(t *testing.T) {
+	t.Parallel()
 	dir := serverProcessTestDir(t)
 	socket := filepath.Join(dir, "s")
 	installation, err := hostapi.LoadIdentity(dir)
@@ -202,9 +211,14 @@ func startShutdownServer(t *testing.T, socket string) *exec.Cmd {
 	return startShutdownServerWithExecutable(t, socket, os.Args[0])
 }
 
-func startShutdownServerWithExecutable(t *testing.T, socket, executable string) *exec.Cmd {
+func startShutdownServerWithEnv(t *testing.T, socket string, extraEnv ...string) *exec.Cmd {
 	t.Helper()
-	cmd := shutdownServerCommand(context.Background(), socket)
+	return startShutdownServerWithExecutable(t, socket, os.Args[0], extraEnv...)
+}
+
+func startShutdownServerWithExecutable(t *testing.T, socket, executable string, extraEnv ...string) *exec.Cmd {
+	t.Helper()
+	cmd := shutdownServerCommand(context.Background(), socket, extraEnv...)
 	cmd.Path = executable
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output
@@ -250,11 +264,11 @@ func shutdownClient(t *testing.T, socket string) *wireClient {
 }
 
 func TestServerShutdownReapsClosedTerminal(t *testing.T) {
-	t.Setenv("IBUDO_TEST_HANGUP_GRACE", "500ms")
+	t.Parallel()
 	dir := serverProcessTestDir(t)
 	socket := filepath.Join(dir, "s")
 	ready := filepath.Join(dir, "ready")
-	server := startShutdownServer(t, socket)
+	server := startShutdownServerWithEnv(t, socket, "IBUDO_TEST_HANGUP_GRACE=500ms")
 	pane, control := shutdownClient(t, socket), shutdownClient(t, socket)
 	pane.send(t, request{
 		Op: "attach", Backend: "ghostty", TerminalID: "closing",
@@ -296,6 +310,7 @@ func TestServerShutdownReapsClosedTerminal(t *testing.T) {
 }
 
 func TestServerShutdownPreservesAttachedPanes(t *testing.T) {
+	t.Parallel()
 	for _, signal := range []syscall.Signal{syscall.SIGTERM, syscall.SIGINT} {
 		t.Run(signal.String(), func(t *testing.T) {
 			t.Parallel()

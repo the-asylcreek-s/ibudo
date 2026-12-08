@@ -32,6 +32,7 @@ func listToolComments(t *testing.T, s *server, tab string) []composerComment {
 }
 
 func TestHostToolCommentsUseLiveTerminalAndCommittedTab(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"helper-only", "dual"} {
 		t.Run(mode, func(t *testing.T) {
 			s, home := hostToolFixture(t)
@@ -58,7 +59,7 @@ func TestHostToolCommentsUseLiveTerminalAndCommittedTab(t *testing.T) {
 					t.Fatal(err)
 				}
 				helper := exec.Command(filepath.Join(home, ".ibudo", "tool-helper"), "internal-tool-report")
-				helper.Env = append(os.Environ(), terminal.tools.Environment()...)
+				helper.Env = append(append(os.Environ(), "HOME="+home), terminal.tools.Environment()...)
 				helper.Stdin = bytes.NewReader(input)
 				output, err := helper.CombinedOutput()
 				return string(output), err

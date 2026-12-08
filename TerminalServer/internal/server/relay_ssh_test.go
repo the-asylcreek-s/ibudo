@@ -21,15 +21,10 @@ func writeRelaySSHShim(t *testing.T, script string) string {
 	return path
 }
 
-func pinRelaySSH(t *testing.T, script string, grace time.Duration) {
+func pinRelaySSH(t *testing.T, s *server, script string, grace time.Duration) {
 	t.Helper()
-	prevExec, prevGrace := relaySSHExecutable, relaySSHGrace
-	t.Cleanup(func() {
-		relaySSHExecutable = prevExec
-		relaySSHGrace = prevGrace
-	})
-	relaySSHExecutable = writeRelaySSHShim(t, script)
-	relaySSHGrace = grace
+	s.relaySSHExecutable = writeRelaySSHShim(t, script)
+	s.relaySSHGrace = grace
 }
 
 func addConnectedSSHPane(t *testing.T, s *server, paneID string) (*sshConnection, string) {
@@ -64,11 +59,10 @@ func TestRelaySSHArgv(t *testing.T) {
 	capture := filepath.Join(t.TempDir(), "argv")
 	envCapture := filepath.Join(t.TempDir(), "env")
 	t.Setenv("SSH_AUTH_SOCK", "/tmp/must-not-leak.sock")
-	pinRelaySSH(t, `printf '%s\n' "$@" > `+sshprofile.ShellQuote(capture)+`
+	s := testServer(t)
+	pinRelaySSH(t, s, `printf '%s\n' "$@" > `+sshprofile.ShellQuote(capture)+`
 printf '%s' "${SSH_AUTH_SOCK:-}" > `+sshprofile.ShellQuote(envCapture)+`
 exec cat`, 50*time.Millisecond)
-
-	s := testServer(t)
 	_, dir := addConnectedSSHPane(t, s, "ssh-pane-1")
 
 	c := connectTest(t, s)
@@ -120,8 +114,9 @@ exec cat`, 50*time.Millisecond)
 }
 
 func TestRelaySSHRefused(t *testing.T) {
-	pinRelaySSH(t, `echo "Master refused stdio forwarding request: secret-stderr" >&2; exit 255`, 2*time.Second)
+	t.Parallel()
 	s := testServer(t)
+	pinRelaySSH(t, s, `echo "Master refused stdio forwarding request: secret-stderr" >&2; exit 255`, 2*time.Second)
 	addConnectedSSHPane(t, s, "ssh-pane-1")
 
 	c := connectTest(t, s)
@@ -141,8 +136,9 @@ func TestRelaySSHRefused(t *testing.T) {
 }
 
 func TestRelaySSHClosesWhenSSHEnds(t *testing.T) {
-	pinRelaySSH(t, `sleep 0.15`, 50*time.Millisecond)
+	t.Parallel()
 	s := testServer(t)
+	pinRelaySSH(t, s, `sleep 0.15`, 50*time.Millisecond)
 	addConnectedSSHPane(t, s, "ssh-pane-1")
 
 	c := connectTest(t, s)
@@ -152,8 +148,9 @@ func TestRelaySSHClosesWhenSSHEnds(t *testing.T) {
 }
 
 func TestRelaySSHRefusesStaleTargets(t *testing.T) {
-	pinRelaySSH(t, `exec cat`, 50*time.Millisecond)
+	t.Parallel()
 	s := testServer(t)
+	pinRelaySSH(t, s, `exec cat`, 50*time.Millisecond)
 	addConnectedSSHPane(t, s, "connected")
 
 	disconnected, _ := addConnectedSSHPane(t, s, "disconnected")
@@ -196,8 +193,9 @@ func TestRelaySSHRefusesStaleTargets(t *testing.T) {
 }
 
 func TestRelaySSHBusy(t *testing.T) {
-	pinRelaySSH(t, `exec cat`, 50*time.Millisecond)
+	t.Parallel()
 	s := testServer(t)
+	pinRelaySSH(t, s, `exec cat`, 50*time.Millisecond)
 	conn, _ := addConnectedSSHPane(t, s, "busy-pane")
 	s.mu.Lock()
 	conn.relays = relaySSHMaxPerConnection
@@ -217,15 +215,16 @@ func TestRelaySSHBusy(t *testing.T) {
 }
 
 func TestRelaySSHEmptyCachedOpenRestoresGrace(t *testing.T) {
+	t.Parallel()
 	refused := sshprofile.ShellQuote(filepath.Join(t.TempDir(), "refused"))
-	pinRelaySSH(t, `[ ! -f `+refused+` ] || exit 255
+	s := testServer(t)
+	pinRelaySSH(t, s, `[ ! -f `+refused+` ] || exit 255
 read -r input || exit 0
 if [ "$input" = refuse ]; then
 	: > `+refused+`
 	exit 255
 fi
 printf 'ok'`, 300*time.Millisecond)
-	s := testServer(t)
 	pane, _ := addConnectedSSHPane(t, s, "ssh-pane-1")
 	const port = 3000
 

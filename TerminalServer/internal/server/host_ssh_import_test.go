@@ -15,6 +15,7 @@ import (
 )
 
 func TestSSHImportCommitUsesRetainedOwnerPreviewAndRiskSelection(t *testing.T) {
+	t.Parallel()
 	h := nativeSSHHost(t)
 	path := filepath.Join(t.TempDir(), "config")
 	if err := os.WriteFile(path, []byte("Host accepted\n User owner\nHost warned\n ProxyCommand nc %h %p\n"), 0600); err != nil {
@@ -127,6 +128,7 @@ func TestSSHImportCommitUsesRetainedOwnerPreviewAndRiskSelection(t *testing.T) {
 
 }
 func TestSSHImportCommitRollsBackAllCandidatesAndRejectsCredentialInjection(t *testing.T) {
+	t.Parallel()
 	db := nativeSSHDatabase(t)
 	var before, after int
 	if err := db.QueryRow("SELECT count(*) FROM ssh_profiles").Scan(&before); err != nil {
@@ -160,6 +162,7 @@ func TestSSHImportCommitRollsBackAllCandidatesAndRejectsCredentialInjection(t *t
 }
 
 func TestSSHImportConcurrentConfirmationsKeepOneReceiptEvenAfterItExpires(t *testing.T) {
+	t.Parallel()
 	h := nativeSSHHost(t)
 	path := filepath.Join(t.TempDir(), "config")
 	if err := os.WriteFile(path, []byte("Host once\n"), 0600); err != nil {

@@ -16,6 +16,7 @@ import (
 )
 
 func TestServerInfoAdvertisesOnlyRoutedMethods(t *testing.T) {
+	t.Parallel()
 	h := freshHost(t)
 	s := testServer(t)
 	s.host, h.owner = h, s
@@ -43,6 +44,7 @@ func TestServerInfoAdvertisesOnlyRoutedMethods(t *testing.T) {
 }
 
 func TestExchangeOnlyMethodNamesItsRoute(t *testing.T) {
+	t.Parallel()
 	h := freshHost(t)
 	for method, route := range map[string]string{"ssh.disconnect": "ssh.exchange.begin", "ssh.close": "ssh.exchange.begin"} {
 		reply := h.execute(context.Background(), hostapi.Request{Version: 1, ID: "probe", Identity: &h.identity, Method: method, Payload: json.RawMessage(`{}`)})
@@ -56,6 +58,7 @@ func TestExchangeOnlyMethodNamesItsRoute(t *testing.T) {
 }
 
 func TestExchangeInvalidRequestsNameTheProblem(t *testing.T) {
+	t.Parallel()
 	h := freshHost(t)
 	call := func(method string, payload any) *hostapi.Error {
 		data, _ := json.Marshal(payload)
@@ -114,6 +117,7 @@ func TestExchangeInvalidRequestsNameTheProblem(t *testing.T) {
 
 // The receipt keeps only the wire code; diagnostics stay in the live reply.
 func TestSnippetExchangeReceiptStoresOnlyTheCode(t *testing.T) {
+	t.Parallel()
 	h := freshHost(t)
 	body := []byte(`{"id":"x","secret":"hunter2"}`)
 	digest := sha256.Sum256(body)
@@ -146,6 +150,7 @@ func mustJSON(t *testing.T, value any) json.RawMessage {
 }
 
 func TestInvalidRequestMessagesNameFieldsWithoutValues(t *testing.T) {
+	t.Parallel()
 	h := freshHost(t)
 	s := testServer(t)
 	s.host, h.owner = h, s

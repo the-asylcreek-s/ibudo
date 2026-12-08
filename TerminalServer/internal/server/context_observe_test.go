@@ -45,6 +45,7 @@ func nextEvent(t *testing.T, client *wireClient) event {
 }
 
 func TestUnattachedContextPreservesSizeAndOwnership(t *testing.T) {
+	t.Parallel()
 	s := testServer(t)
 	term := startDetachedTerminal(t, s, "observed")
 	observer := connectTest(t, s)
@@ -72,6 +73,7 @@ func TestUnattachedContextPreservesSizeAndOwnership(t *testing.T) {
 }
 
 func TestUnattachedContextNeverCreatesTerminals(t *testing.T) {
+	t.Parallel()
 	code := 3
 	s := testServer(t)
 	s.lost = map[string]bool{"lost": true}
@@ -104,6 +106,7 @@ func TestUnattachedContextNeverCreatesTerminals(t *testing.T) {
 }
 
 func TestUnattachedContextValidatesManagedReference(t *testing.T) {
+	t.Parallel()
 	s := testServer(t)
 	term := startDetachedTerminal(t, s, "managed-observed")
 	ref := managedTerminalReference{"connection", "generation"}

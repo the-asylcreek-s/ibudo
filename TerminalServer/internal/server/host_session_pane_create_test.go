@@ -17,11 +17,11 @@ import (
 const paneCreateLaunchIdentity = `{"kind":"profile","profileID":"9AE01BE0-9527-4A9C-A1B1-EA9895319DE3","profileRevision":1,` +
 	`"snapshot":{"address":"owner.example","authenticationMode":"agent_or_default","identityFileReferences":[],"supportedOptions":{"setEnv":[]}}}`
 
-func pinSessionIDs(t *testing.T, ids ...string) {
+func pinSessionIDs(t *testing.T, h *hostServices, ids ...string) {
 	t.Helper()
-	previous := newSessionID
-	t.Cleanup(func() { newSessionID = previous })
-	newSessionID = func() (string, error) {
+	previous := h.newSessionID
+	t.Cleanup(func() { h.newSessionID = previous })
+	h.newSessionID = func() (string, error) {
 		if len(ids) == 0 {
 			t.Error("more ids minted than pinned")
 			return "UNPINNED", nil
@@ -170,6 +170,7 @@ func previewPayload(id, tab, title, location string) string {
 }
 
 func TestSessionPaneCreatePlacements(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, source, placement string
 		root                    layout.Node
@@ -202,7 +203,7 @@ func TestSessionPaneCreatePlacements(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h := paneCreateHost(t, false)
 			before := sessionRead(t, h)
-			pinSessionIDs(t, "N1", "S1", "B1")
+			pinSessionIDs(t, h, "N1", "S1", "B1")
 			reply, code := runCommand(h, "c1", "pane.create", createArguments("t1", tc.source, tc.placement, "terminal", ""))
 			if code != "" {
 				t.Fatal(code)
@@ -266,7 +267,7 @@ func TestSessionPaneCreateCWDOrder(t *testing.T) {
 			for id, cwd := range tc.reported {
 				setReportedCWD(h, id, cwd)
 			}
-			pinSessionIDs(t, "N1")
+			pinSessionIDs(t, h, "N1")
 			reply, code := runCommand(h, "c1", "pane.create", createArguments(tc.tab, tc.source, "sameSlot", "terminal", ""))
 			if code != "" {
 				t.Fatal(code)
@@ -289,6 +290,7 @@ func TestSessionPaneCreateCWDOrder(t *testing.T) {
 }
 
 func TestSessionPaneCreatePreviewPayloads(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, tab, source, location, stored, title string
 	}{
@@ -301,7 +303,7 @@ func TestSessionPaneCreatePreviewPayloads(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := paneCreateHost(t, false)
-			pinSessionIDs(t, "N1")
+			pinSessionIDs(t, h, "N1")
 			reply, code := runCommand(h, "c1", "pane.create", createArguments(tc.tab, tc.source, "sameSlot", "filePreview", tc.location))
 			if code != "" || reply.Created["outcome"] != "created" {
 				t.Fatal(code, reply)
@@ -315,6 +317,7 @@ func TestSessionPaneCreatePreviewPayloads(t *testing.T) {
 }
 
 func TestSessionPaneCreateReusesPreview(t *testing.T) {
+	t.Parallel()
 	h := paneCreateHost(t, false)
 	local := createArguments("t1", "p1", "splitRight", "filePreview", `{"path":"/work/a.txt","rootPath":"/work"}`)
 	remote := createArguments("t2", "ssh1", "sameSlot", "filePreview", `{"path":"/srv/a/b.txt","rootPath":"/srv/a","sshPaneID":"ssh1"}`)
@@ -375,6 +378,7 @@ func TestSessionPaneCreateReusesPreview(t *testing.T) {
 }
 
 func TestSessionPaneCreateRefusals(t *testing.T) {
+	t.Parallel()
 	const local = `{"path":"/work/a.txt"}`
 	for _, tc := range []struct{ name, arguments, code string }{
 		{"unknown field", `{"workspaceTabID":"t1","sourcePaneID":"p1","placement":"sameSlot","kind":"terminal","id":"x"}`, "invalid_request"},
@@ -437,11 +441,12 @@ func assertCreateRefused(t *testing.T, h *hostServices, arguments, want string) 
 }
 
 func TestSessionPaneCreateTitleNumberFollowsTheLargestDefaultTitle(t *testing.T) {
+	t.Parallel()
 	h := paneCreateHost(t, false)
 	for id, title := range map[string]string{"p2": "Terminal 7", "p3": "Preview 12", "p1": "zsh 99"} {
 		sessionSQL(t, h, "UPDATE session_pane_tabs SET payload = replace(payload, '\"Terminal 1\"', ?) WHERE id = ?", fmt.Sprintf("%q", title), id)
 	}
-	pinSessionIDs(t, "N1", "N2")
+	pinSessionIDs(t, h, "N1", "N2")
 	for _, id := range []string{"N1", "N2"} {
 		if _, code := runCommand(h, id, "pane.create", createArguments("t1", "p1", "sameSlot", "terminal", "")); code != "" {
 			t.Fatal(code)
@@ -457,6 +462,7 @@ func TestSessionPaneCreateTitleNumberFollowsTheLargestDefaultTitle(t *testing.T)
 }
 
 func TestSessionPaneCreateConcurrentCreates(t *testing.T) {
+	t.Parallel()
 	h := paneCreateHost(t, true)
 	const creates = 12
 	replies := make([]sessionCommandReply, creates)
@@ -499,6 +505,7 @@ func TestSessionPaneCreateConcurrentCreates(t *testing.T) {
 // decoder test in IbudoTests/SessionPaneCreateFixtureTests.swift. Run with
 // IBUDO_PANE_FIXTURE_DIR=$PWD/testdata/panes.
 func TestSessionPaneCreateExportFixtures(t *testing.T) {
+	t.Parallel()
 	dir := os.Getenv("IBUDO_PANE_FIXTURE_DIR")
 	if dir == "" {
 		t.Skip("set IBUDO_PANE_FIXTURE_DIR to export the created pane rows")
@@ -513,7 +520,7 @@ func TestSessionPaneCreateExportFixtures(t *testing.T) {
 		{"preview-remote", "7B5C1E2A-0000-4000-8000-000000000003", createArguments("t2", "ssh1", "sameSlot", "filePreview", `{"path":"/srv/app/main.go","rootPath":"/srv/app","sshPaneID":"ssh1","sourceName":"Owner"}`)},
 		{"browser", "7B5C1E2A-0000-4000-8000-000000000005", browserCreateArguments("t1", `{"url":"https://example.com/a?x=1","profileID":"default"}`)},
 	} {
-		pinSessionIDs(t, tc.id, "7B5C1E2A-0000-4000-8000-0000000000A1", "7B5C1E2A-0000-4000-8000-0000000000B1")
+		pinSessionIDs(t, h, tc.id, "7B5C1E2A-0000-4000-8000-0000000000A1", "7B5C1E2A-0000-4000-8000-0000000000B1")
 		if _, code := runCommand(h, tc.name, "pane.create", tc.arguments); code != "" {
 			t.Fatal(tc.name, code)
 		}
@@ -530,7 +537,7 @@ func TestSessionPaneCreateExportFixtures(t *testing.T) {
 
 	// The SSH row carries ids minted at random; pin them so the file is stable.
 	sshHost, profile := sshConnectHost(t)
-	pinSessionIDs(t, "7B5C1E2A-0000-4000-8000-000000000004")
+	pinSessionIDs(t, sshHost, "7B5C1E2A-0000-4000-8000-000000000004")
 	if _, code := runCommand(sshHost, "ssh-profile", "ssh.connect_profile", sshConnectArguments(profile.ID, profile.Revision)); code != "" {
 		t.Fatal(code)
 	}

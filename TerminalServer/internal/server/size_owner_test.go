@@ -126,6 +126,7 @@ func assertSizeOwnerPrompt(t *testing.T, client *wireClient, cols, redraws int) 
 }
 
 func TestSizeOwnerLayoutResizeReplay(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{"solo", "A-first", "B-first"} {
 		t.Run(scenario, func(t *testing.T) {
 			a, snapshot, status, attach := sizeOwnerFixture(t)
@@ -173,6 +174,7 @@ func TestSizeOwnerLayoutResizeReplay(t *testing.T) {
 }
 
 func TestSizeOwnerClaim(t *testing.T) {
+	t.Parallel()
 	a, _, _, attach := sizeOwnerFixture(t)
 	b, _, _ := attach(100)
 	// B's input must not take ownership. Even its pixel-only resize is ignored.
@@ -196,6 +198,7 @@ func TestSizeOwnerClaim(t *testing.T) {
 }
 
 func TestSizeOwnerLeaves(t *testing.T) {
+	t.Parallel()
 	t.Run("disconnect promotes sole viewer", func(t *testing.T) {
 		a, _, _, attach := sizeOwnerFixture(t)
 		b, _, _ := attach(100)

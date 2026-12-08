@@ -26,6 +26,7 @@ func titledPanePayload(title string) string {
 }
 
 func TestSessionPanePayloadKeysAreByteSorted(t *testing.T) {
+	t.Parallel()
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(titledPanePayload(`"T"`)), &fields); err != nil {
 		t.Fatal(err)
@@ -47,6 +48,7 @@ func TestSessionPanePayloadKeysAreByteSorted(t *testing.T) {
 }
 
 func TestSessionPaneTitleOverrideEditsOnlyThatKey(t *testing.T) {
+	t.Parallel()
 	str := func(s string) *string { return &s }
 	titled := titledPanePayload(`"Old <b> & \"q\""`)
 	for _, tc := range []struct {
@@ -136,6 +138,7 @@ func batchCount(t *testing.T, h *hostServices) int {
 }
 
 func TestSessionCommandRenameWritesOneRow(t *testing.T) {
+	t.Parallel()
 	h, before := seededSessionHost(t)
 	reply, code := runCommand(h, "c1", "pane.rename", renameArguments("p1", "  Build  "))
 	if code != "" {
@@ -169,6 +172,7 @@ func TestSessionCommandRenameWritesOneRow(t *testing.T) {
 }
 
 func TestSessionCommandRetryReturnsOriginalReceipt(t *testing.T) {
+	t.Parallel()
 	h, _ := seededSessionHost(t)
 	first, code := runCommand(h, "id1", "pane.rename", renameArguments("p1", "A"))
 	if code != "" {
@@ -189,6 +193,7 @@ func TestSessionCommandRetryReturnsOriginalReceipt(t *testing.T) {
 }
 
 func TestSessionCommandReusedIDWithOtherArgumentsIsRefused(t *testing.T) {
+	t.Parallel()
 	h, _ := seededSessionHost(t)
 	if _, code := runCommand(h, "id1", "pane.rename", renameArguments("p1", "A")); code != "" {
 		t.Fatal(code)
@@ -208,6 +213,7 @@ func TestSessionCommandReusedIDWithOtherArgumentsIsRefused(t *testing.T) {
 }
 
 func TestSessionCommandConcurrentRetriesRecordOneBatch(t *testing.T) {
+	t.Parallel()
 	h, _ := seededSessionHost(t)
 	replies := make([]sessionCommandReply, 8)
 	codes := make([]string, 8)
@@ -231,6 +237,7 @@ func TestSessionCommandConcurrentRetriesRecordOneBatch(t *testing.T) {
 }
 
 func TestSessionCommandNoChangeWritesNothingButIsRemembered(t *testing.T) {
+	t.Parallel()
 	h, _ := seededSessionHost(t)
 	runCommand(h, "set", "pane.rename", renameArguments("p1", "A"))
 	counter := h.sessionCounter
@@ -251,6 +258,7 @@ func TestSessionCommandNoChangeWritesNothingButIsRemembered(t *testing.T) {
 }
 
 func TestSessionCommandRefusals(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		payload json.RawMessage
@@ -289,6 +297,7 @@ func TestSessionCommandRefusals(t *testing.T) {
 }
 
 func TestSessionCommandRefusesPayloadThatIsNotAnObject(t *testing.T) {
+	t.Parallel()
 	h, _ := seededSessionHost(t)
 	sessionSQL(t, h, "UPDATE session_pane_tabs SET payload = '[]' WHERE id = 'p2'")
 	counter := h.sessionCounter
@@ -301,6 +310,7 @@ func TestSessionCommandRefusesPayloadThatIsNotAnObject(t *testing.T) {
 }
 
 func TestSessionResetBesideCommands(t *testing.T) {
+	t.Parallel()
 	h, _ := seededSessionHost(t)
 	stale := sessionRead(t, h).SessionRevision
 	if _, code := runCommand(h, "c1", "pane.rename", renameArguments("p1", "Mine")); code != "" {
@@ -352,6 +362,7 @@ func commandResult(t *testing.T, frame streamFrame) sessionCommandReply {
 }
 
 func TestSessionStreamCommandBatchPrecedesReply(t *testing.T) {
+	t.Parallel()
 	s := streamServer(t)
 	h, _ := seedSessionHost(t, s.host)
 	caller, other := dialStream(t, s), dialStream(t, s)
@@ -384,6 +395,7 @@ func TestSessionStreamCommandBatchPrecedesReply(t *testing.T) {
 }
 
 func TestSessionStreamCommandErrorKeepsConnection(t *testing.T) {
+	t.Parallel()
 	s := streamServer(t)
 	seedSessionHost(t, s.host)
 	c := dialStream(t, s)

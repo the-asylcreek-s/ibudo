@@ -16,6 +16,7 @@ import (
 )
 
 func TestProbeServerRejectsIncompatibleEndpoint(t *testing.T) {
+	t.Parallel()
 	for _, version := range []int{0, hostapi.TerminalProtocolVersion, hostapi.TerminalProtocolVersion + 1} {
 		t.Run(string(rune('0'+version)), func(t *testing.T) {
 			dir, err := os.MkdirTemp("", "ib-svc-")
@@ -89,12 +90,14 @@ func TestRestartReusesHelloFromCurrentServer(t *testing.T) {
 }
 
 func TestEnsureServerFromAnotherBundle(t *testing.T) {
+	t.Parallel()
 	for _, restart := range []bool{false, true} {
 		name := "plain start"
 		if restart {
 			name = "explicit restart"
 		}
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			dir := serverProcessTestDir(t)
 			socket := filepath.Join(dir, "s")
 			ownerExecutable := filepath.Join(dir, "A.app/Contents/Helpers/IbudoServer.app/Contents/MacOS/IbudoServer")
@@ -151,8 +154,10 @@ func TestEnsureServerFromAnotherBundle(t *testing.T) {
 }
 
 func TestRestartChecksReplacementBeforeStoppingOwner(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"ledger read failure", "corrupt ledger recovery"} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			dir := serverProcessTestDir(t)
 			socket := filepath.Join(dir, "s")
 			owner := startShutdownServer(t, socket)
@@ -179,15 +184,11 @@ func TestRestartChecksReplacementBeforeStoppingOwner(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Setenv("IBUDO_SELF_CHECK_TEST_EXECUTABLE", testExecutable)
-			script := "#!/bin/sh\nexec \"$IBUDO_SELF_CHECK_TEST_EXECUTABLE\" -test.run=^TestSelfCheckServerProcess$ -- \"$@\"\n"
+			script := "#!/bin/sh\nexec '" + strings.ReplaceAll(testExecutable, "'", "'\\''") + "' -test.run=^TestSelfCheckServerProcess$ -- \"$@\"\n"
 			if err := os.WriteFile(candidate, []byte(script), 0700); err != nil {
 				t.Fatal(err)
 			}
-			savedBuild := buildID
-			buildID = "replacement"
-			t.Cleanup(func() { buildID = savedBuild })
-			id, outdated, err := ensureServerWith(socket, dir, candidate, true, func(dir string, deadline time.Time) error {
+			id, outdated, err := ensureServerForBuild(socket, dir, candidate, "replacement", true, func(dir string, deadline time.Time) error {
 				return runServerSelfCheck(candidate, dir, deadline)
 			}, func(socket, _ string, _ time.Time) (string, bool, error) {
 				if failing {
@@ -222,6 +223,7 @@ func TestRestartChecksReplacementBeforeStoppingOwner(t *testing.T) {
 }
 
 func TestRestartRefusesSpoofedPID(t *testing.T) {
+	t.Parallel()
 	ownerDir := serverProcessTestDir(t)
 	ownerSocket := filepath.Join(ownerDir, "s")
 	owner := startShutdownServer(t, ownerSocket)
@@ -270,6 +272,7 @@ func TestRestartRefusesSpoofedPID(t *testing.T) {
 }
 
 func TestReplacementServerReportsLostTerminals(t *testing.T) {
+	t.Parallel()
 	first := testServer(t)
 	for _, id := range []string{"kept", "closed"} {
 		c := connectTest(t, first)
@@ -308,6 +311,7 @@ func TestReplacementServerReportsLostTerminals(t *testing.T) {
 }
 
 func TestTerminatingLostTerminalForgetsIt(t *testing.T) {
+	t.Parallel()
 	s := testServer(t)
 	if err := os.WriteFile(filepath.Join(s.dir, "terminals.json"), []byte(`["gone"]`), 0600); err != nil {
 		t.Fatal(err)
@@ -325,6 +329,7 @@ func TestTerminatingLostTerminalForgetsIt(t *testing.T) {
 }
 
 func TestUnreadableLedgerIsMovedAsideAndServerStarts(t *testing.T) {
+	t.Parallel()
 	s := testServer(t)
 	if err := os.WriteFile(filepath.Join(s.dir, "terminals.json"), nil, 0600); err != nil {
 		t.Fatal(err)
@@ -341,6 +346,7 @@ func TestUnreadableLedgerIsMovedAsideAndServerStarts(t *testing.T) {
 }
 
 func TestUnrecordableTerminalIsNotCreated(t *testing.T) {
+	t.Parallel()
 	s := testServer(t)
 	// A directory at the temp path makes every ledger write fail.
 	if err := os.Mkdir(filepath.Join(s.dir, "terminals.json.tmp"), 0700); err != nil {
@@ -360,6 +366,7 @@ func TestUnrecordableTerminalIsNotCreated(t *testing.T) {
 }
 
 func TestExitedTerminalReportsExitAfterRestart(t *testing.T) {
+	t.Parallel()
 	first := testServer(t)
 	client := connectTest(t, first)
 	client.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: "done", Cols: 80, Rows: 24})
@@ -407,6 +414,7 @@ func TestExitedTerminalReportsExitAfterRestart(t *testing.T) {
 }
 
 func TestClosingExitedTerminalReleasesIt(t *testing.T) {
+	t.Parallel()
 	s := testServer(t)
 	client := connectTest(t, s)
 	client.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: "closing", Cols: 80, Rows: 24})
@@ -432,6 +440,7 @@ func TestClosingExitedTerminalReleasesIt(t *testing.T) {
 }
 
 func TestOversizedGridIsClamped(t *testing.T) {
+	t.Parallel()
 	if cols, rows := dimensions(maxCols+20, 60); cols != maxCols || rows != 60 {
 		t.Fatalf("got %dx%d", cols, rows)
 	}
@@ -441,6 +450,7 @@ func TestOversizedGridIsClamped(t *testing.T) {
 }
 
 func TestServerWithReplacedExecutableIsOutdated(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "IbudoServer")
 	if err := os.WriteFile(path, []byte("build"), 0700); err != nil {
 		t.Fatal(err)

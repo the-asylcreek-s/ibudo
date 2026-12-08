@@ -9,6 +9,7 @@ import (
 )
 
 func TestSSHDisconnectAcceptedResourcePreventsLaunch(t *testing.T) {
+	t.Parallel()
 	s := testServer(t)
 	h := &hostServices{owner: s, changed: make(chan struct{})}
 	s.host = h
@@ -31,6 +32,7 @@ func TestSSHDisconnectAcceptedResourcePreventsLaunch(t *testing.T) {
 }
 
 func TestSSHConnectionsListReturnsUnclosedReferences(t *testing.T) {
+	t.Parallel()
 	if _, code := (&hostServices{}).executeSSHConnections(context.Background(), "ssh.connections.list", json.RawMessage(`{}`)); code != "unavailable" {
 		t.Fatal(code)
 	}
@@ -59,6 +61,7 @@ func TestSSHConnectionsListReturnsUnclosedReferences(t *testing.T) {
 }
 
 func TestSSHStartupMigratesAndPrunesLedger(t *testing.T) {
+	t.Parallel()
 	s := sessionCleanupFixture(t)
 	bound := testSSHConnectionSnapshot()
 	bound.Resource.Owner = hostapi.Identity{ServerID: s.host.identity.ServerID, Epoch: "retired"}

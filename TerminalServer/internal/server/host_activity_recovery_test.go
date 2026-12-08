@@ -10,6 +10,7 @@ import (
 )
 
 func TestOwnerActivityRecoversAfterSQLiteWriterTimeout(t *testing.T) {
+	t.Parallel()
 	h := ownerActivityHost(t)
 	h.storage.BusyTimeout = 300 * time.Millisecond
 	h.activity.RetryBaseDelay = 10 * time.Millisecond

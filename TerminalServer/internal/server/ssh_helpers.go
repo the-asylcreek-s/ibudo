@@ -161,7 +161,11 @@ func (s *server) superviseSSHHelpers(ctx context.Context, c *sshConnection, root
 			return
 		}
 		s.traceSSHHelperFailure(resource.Generation, failure)
-		if attempt == len(sshHelperRetryDelays) || failure.permanent() {
+		retryDelays := s.sshHelperRetryDelays
+		if len(retryDelays) == 0 {
+			retryDelays = sshHelperRetryDelays[:]
+		}
+		if attempt == len(retryDelays) || failure.permanent() {
 			s.failSSHHelper(c, h, snapshot)
 			return
 		}
@@ -170,7 +174,7 @@ func (s *server) superviseSSHHelpers(ctx context.Context, c *sshConnection, root
 		// session's receipts. The next attempt gets distinct helper identities.
 		s.publishSSHHelper(c, h, snapshot)
 		retryStarted = time.Now()
-		delay := sshHelperRetryDelays[attempt]
+		delay := retryDelays[attempt]
 		timer := time.NewTimer(delay + rand.N(delay/5+1))
 		select {
 		case <-ctx.Done():
@@ -369,7 +373,15 @@ func (s *server) runSSHHelperSession(c *sshConnection, h *sshHelperSession, snap
 	s.mu.Unlock()
 	onReady()
 	started := time.Now()
-	healthFailed := monitorSSHHelperHealth(ctx, primary)
+	healthIdle := s.sshHelperHealthIdle
+	if healthIdle <= 0 {
+		healthIdle = sshHelperHealthIdle
+	}
+	healthDeadline := s.sshHelperHealthDeadline
+	if healthDeadline <= 0 {
+		healthDeadline = sshHelperHealthDeadline
+	}
+	healthFailed := monitorSSHHelperHealthWithTiming(ctx, primary, healthIdle, healthDeadline, sshHelperHealthMisses)
 	state := sshclient.CWDState{Generation: configured.ConfigurationGeneration}
 	events := make(chan sshclient.Frame)
 	go func() {

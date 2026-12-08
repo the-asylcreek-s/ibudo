@@ -14,6 +14,7 @@ import (
 )
 
 func TestIBD215WrappedZshPromptResize(t *testing.T) {
+	t.Parallel()
 	const rows = 12
 	const initialCols = 52
 	const queuedCols = 80
@@ -178,6 +179,7 @@ func TestIBD215WrappedZshPromptResize(t *testing.T) {
 }
 
 func TestIBD215ResizeBurstAppliesLastSize(t *testing.T) {
+	t.Parallel()
 	s := testServer(t)
 	client := connectTest(t, s)
 	client.send(t, request{

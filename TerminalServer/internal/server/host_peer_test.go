@@ -9,6 +9,7 @@ import (
 )
 
 func TestHostStorageStatusRequiresVerifiedOwnerAndBindingIsRemoved(t *testing.T) {
+	t.Parallel()
 	h, err := newHostServices(t.TempDir(), "epoch")
 	if err != nil {
 		t.Fatal(err)

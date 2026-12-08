@@ -18,6 +18,7 @@ import (
 // SwiftPMTests/IbudoServicesSwiftPMTests. Run with
 // IBUDO_SESSION_STREAM_FIXTURE_DIR=$PWD/testdata/session-stream.
 func TestSessionStreamExportFixtures(t *testing.T) {
+	t.Parallel()
 	dir := os.Getenv("IBUDO_SESSION_STREAM_FIXTURE_DIR")
 	if dir == "" {
 		t.Skip("set IBUDO_SESSION_STREAM_FIXTURE_DIR to export the session stream fixtures")
@@ -89,10 +90,10 @@ func TestSessionStreamExportFixtures(t *testing.T) {
 // exportCommandFixtures writes a `link.open` reply with `created` and a refused one.
 func exportCommandFixtures(t *testing.T, write func(string, streamFrame)) {
 	t.Helper()
-	pinSessionIDs(t, "C4798DA6-B9BE-4B7D-AFAB-578BEB513E19")
 	f := newLinkFixture(t)
 	s := streamServer(t)
 	h := linkHost(t, f)
+	pinSessionIDs(t, h, "C4798DA6-B9BE-4B7D-AFAB-578BEB513E19")
 	s.host = h
 	h.owner = s
 	c := dialStream(t, s)

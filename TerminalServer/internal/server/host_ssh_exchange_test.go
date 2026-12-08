@@ -97,6 +97,7 @@ func sshExchangeResult(t *testing.T, h *hostServices, id string) ([]byte, sshExc
 	return data, receipt
 }
 func TestSSHExchangeLargeMutationSurvivesLostSubmitAndCannotReplay(t *testing.T) {
+	t.Parallel()
 	h := nativeSSHHost(t)
 	draft := sshprofile.Draft{DisplayName: "large exchange", Address: "example.invalid", IdentityFilePaths: []string{}, Tags: []string{}}
 	for i := 0; i < 256; i++ {
@@ -148,6 +149,7 @@ func TestSSHExchangeLargeMutationSurvivesLostSubmitAndCannotReplay(t *testing.T)
 	}
 }
 func TestSSHExchangeSnapshotMatchesNativeListAndRemainsImmutable(t *testing.T) {
+	t.Parallel()
 	h := nativeSSHHost(t)
 	id := sshExchangeStage(t, h, "ssh.profiles.list", []byte(`{}`))
 	reply := sshExchangeCall(t, h, "submit", sshExchangeRequest{ID: id})

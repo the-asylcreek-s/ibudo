@@ -15,6 +15,7 @@ import (
 )
 
 func TestGitHubAcceptancePause(t *testing.T) {
+	t.Parallel()
 	t.Run("file removal", func(t *testing.T) { testGitHubAcceptancePause(t, true) })
 	t.Run("restart", func(t *testing.T) { testGitHubAcceptancePause(t, false) })
 }
@@ -99,6 +100,7 @@ func testGitHubAcceptancePause(t *testing.T, release bool) {
 }
 
 func TestGitHubDebugCloseProcess(t *testing.T) {
+	t.Parallel()
 	marker := os.Getenv("IBUDO_FIXTURE_ACCEPTED_CLOSE")
 	if marker == "" {
 		return

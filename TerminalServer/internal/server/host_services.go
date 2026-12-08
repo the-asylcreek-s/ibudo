@@ -56,6 +56,33 @@ type hostServices struct {
 	sshRowStartupSweepDone    bool          // guarded by sessionMu
 	sshLedgerReconcilePending bool          // guarded by sessionMu after startup
 	remoteServers             *remoteservers.Registry
+	newSessionID              func() (string, error)
+}
+
+func (h *hostServices) userHomeDir() (string, error) {
+	if h != nil && h.owner != nil {
+		return h.owner.userHomeDir()
+	}
+	return os.UserHomeDir()
+}
+
+func (h *hostServices) mintSessionID() (string, error) {
+	if h != nil && h.newSessionID != nil {
+		return h.newSessionID()
+	}
+	return hostapi.NewUUID()
+}
+
+func (h *hostServices) mintSessionIDs(count int) ([]string, error) {
+	ids := make([]string, count)
+	for i := range ids {
+		id, err := h.mintSessionID()
+		if err != nil {
+			return nil, sessionRefusal("internal_error")
+		}
+		ids[i] = id
+	}
+	return ids, nil
 }
 
 func newHostServices(dir, epoch string, macStorage ...bool) (*hostServices, error) {
@@ -170,7 +197,7 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 	switch req.Method {
 	case "server.info":
 		hostname, _ := os.Hostname()
-		home, _ := os.UserHomeDir()
+		home, _ := h.userHomeDir()
 		info := hostapi.Info{DeviceKind: h.deviceKind, Hostname: hostname, Home: home, OS: runtime.GOOS, Methods: []string{"server.info", "terminal.policy.set", "changes.wait", "storage.status", "session.exchange.begin", "session.exchange.append", "session.exchange.submit", "session.exchange.status", "session.exchange.page", "session.exchange.release", "activity.history", "activity.get", "activity.health", "activity.acknowledge_terminal_notifications", "activity.append", "activity.reclassify", "snippets.exchange.begin", "snippets.exchange.append", "snippets.exchange.submit", "snippets.exchange.status", "snippets.exchange.page", "snippets.exchange.release", "snippets.list", "snippets.read", "snippets.create", "snippets.update", "snippets.delete", "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit", "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release", "ssh.connections.list", "ssh.connections.read", "ssh.connections.operation", "ssh.retry_remote_helper", "ssh.close", "ssh.tools.read", "ssh.upload.status", "ssh.upload.append", "ssh.upload.commit", "ssh.upload.cancel", "ssh.upload.release", "ssh.git.capabilities", "ssh.git.command.start", "ssh.git.command.status", "ssh.git.command.input", "ssh.git.command.page", "ssh.git.command.cancel", "ssh.git.command.ack", "ssh.git.lease.acquire", "ssh.git.lease.renew", "ssh.git.lease.release", "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.create", "ssh.profiles.update", "ssh.profiles.favorite", "ssh.profiles.duplicate", "ssh.profiles.delete", "ssh.profiles.recovery", "ssh.profiles.invalidDeletionToken", "ssh.profiles.recover", "ssh.profiles.deleteInvalid", "files.list", "files.stat", "files.resolve", "files.read", "files.search", "files.page", "files.watch", "ports.scan", "git.command.start", "git.command.status", "git.command.input", "git.command.page", "git.command.cancel", "git.command.ack", "git.lease.acquire", "git.lease.renew", "git.lease.release", "git.watch", "session.subscribe", "session.command"}, ServerOwnedStorage: true, DirectOwnerGUI: directOwnerGUI(ctx), HostDefaults: true, SessionCleanup: h.owner != nil}
 		info.LargeFileChunks = true
 		info.InputAcknowledgements = h.owner != nil

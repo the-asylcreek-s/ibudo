@@ -66,7 +66,7 @@ func paneReorderInSlot(ctx context.Context, _ *hostServices, tx *sql.Tx, argumen
 }
 
 // paneSplitWithPane moves the pane into a new slot on one edge of the target slot.
-func paneSplitWithPane(ctx context.Context, _ *hostServices, tx *sql.Tx, arguments json.RawMessage, now time.Time) (*sessionEffect, error) {
+func paneSplitWithPane(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json.RawMessage, now time.Time) (*sessionEffect, error) {
 	args := decodeSessionRequest[paneSplitWithPaneArguments](bytes.NewReader(arguments))
 	if args == nil || args.PaneID == "" || args.TargetSlotID == "" {
 		return nil, sessionRefusal("invalid_request")
@@ -84,8 +84,8 @@ func paneSplitWithPane(ctx context.Context, _ *hostServices, tx *sql.Tx, argumen
 		return nil, sessionRefusal("invalid_request")
 	}
 	var err error
-	if split.NewSlotID, err = newSessionID(); err == nil {
-		split.BranchID, err = newSessionID()
+	if split.NewSlotID, err = h.mintSessionID(); err == nil {
+		split.BranchID, err = h.mintSessionID()
 	}
 	if err != nil {
 		return nil, sessionRefusal("internal_error")

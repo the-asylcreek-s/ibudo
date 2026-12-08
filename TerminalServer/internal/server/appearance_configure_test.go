@@ -10,6 +10,7 @@ import (
 )
 
 func TestConfigureUpdatesAttachedCursorWithoutReplacingProcess(t *testing.T) {
+	t.Parallel()
 	s := testServer(t)
 	a, err := loadAppearance("../../testdata/appearance/appearance.json")
 	if err != nil {
@@ -24,7 +25,7 @@ func TestConfigureUpdatesAttachedCursorWithoutReplacingProcess(t *testing.T) {
 	a.Colors["cursor-color"] = "cell-foreground"
 	first.send(t, request{Op: "configure", Appearance: a})
 	for _, c := range []*wireClient{first, second} {
-		update := c.until(t, func(e event) bool { return e.Type == "output" && bytes.Equal(e.Data, []byte("\x1b]112\a")) })
+		update := c.until(t, func(e event) bool { return e.Type == "output" && bytes.Contains(e.Data, []byte("\x1b]112\a")) })
 		if update.PID != before.PID || update.Sequence <= before.Sequence {
 			t.Fatalf("configuration update lost identity/order: %+v", update)
 		}

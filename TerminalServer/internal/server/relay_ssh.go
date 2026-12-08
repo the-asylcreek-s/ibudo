@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"io"
 	"net"
@@ -53,7 +54,12 @@ func (s *server) serveSSHRelay(conn net.Conn, target *relayTarget) {
 	}()
 
 	prefix := []string{"-T", "-o", "BatchMode=yes", "-o", "LogLevel=ERROR", "-W", net.JoinHostPort(host, strconv.Itoa(target.Port))}
-	cmd, err := sshMuxCommand(relaySSHExecutable, profile, directory, prefix, nil)
+	execPath := cmp.Or(s.relaySSHExecutable, relaySSHExecutable)
+	grace := s.relaySSHGrace
+	if grace == 0 {
+		grace = relaySSHGrace
+	}
+	cmd, err := sshMuxCommand(execPath, profile, directory, prefix, nil)
 	if err != nil {
 		writeRelayError(conn, "relay_forward_failed")
 		return
@@ -77,7 +83,7 @@ func (s *server) serveSSHRelay(conn net.Conn, target *relayTarget) {
 
 	// ssh -W is silent on success and exits quickly when the remote refuses the channel.
 	if !skipGrace {
-		timer := time.NewTimer(relaySSHGrace)
+		timer := time.NewTimer(grace)
 		select {
 		case <-p.done:
 			timer.Stop()

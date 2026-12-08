@@ -354,6 +354,7 @@ func (f *githubWorkflowFixture) seed(h *hostServices, id, kind string, intent gi
 }
 
 func TestGitHubMutationBeginRefusesHeldViewerGitLease(t *testing.T) {
+	t.Parallel()
 	f := newGitHubWorkflowFixture(t)
 	f.transport = func(r *http.Request) (*http.Response, error) {
 		t.Errorf("busy admission reached GitHub: %s %s", r.Method, r.URL.Path)
@@ -383,6 +384,7 @@ func TestGitHubMutationBeginRefusesHeldViewerGitLease(t *testing.T) {
 }
 
 func TestGitHubCloseOwnsRunnerAndLostReply(t *testing.T) {
+	t.Parallel()
 	for _, direct := range []bool{false, true} {
 		t.Run(fmt.Sprintf("direct=%t", direct), func(t *testing.T) {
 			f := newGitHubWorkflowFixture(t)
@@ -449,6 +451,7 @@ func TestGitHubCloseOwnsRunnerAndLostReply(t *testing.T) {
 }
 
 func TestGitHubStartupReadRecoveryAndExclusion(t *testing.T) {
+	t.Parallel()
 	f := newGitHubWorkflowFixture(t)
 	var closed atomic.Bool
 	var reads, writes atomic.Int32
@@ -499,6 +502,7 @@ func TestGitHubStartupReadRecoveryAndExclusion(t *testing.T) {
 }
 
 func TestGitHubCloseVerifiesDeletedHeadRepository(t *testing.T) {
+	t.Parallel()
 	for _, deleted := range []bool{true, false} {
 		t.Run(fmt.Sprintf("deleted=%t", deleted), func(t *testing.T) {
 			f := newGitHubWorkflowFixture(t)

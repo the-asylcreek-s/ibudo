@@ -18,6 +18,7 @@ import (
 )
 
 func TestRemoteServersHostService(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	h, err := newHostServices(dir, "local-epoch")
 	if err != nil {
@@ -371,6 +372,7 @@ func TestRemoteServersVersionMismatchDoesNotPublishEndpoint(t *testing.T) {
 }
 
 func TestRemoteServersToggleEnabled(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	h, err := newHostServices(dir, "local-epoch")
 	if err != nil {
@@ -554,6 +556,7 @@ func TestRemoteServersToggleEnabled(t *testing.T) {
 }
 
 func TestRemoteServersRapidToggleWaitsForPreviousForwardToClose(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	h, err := newHostServices(dir, "local-epoch")
 	if err != nil {

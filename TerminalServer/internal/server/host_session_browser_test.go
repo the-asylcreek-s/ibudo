@@ -29,8 +29,9 @@ func browserContextOf(t *testing.T, payload string) map[string]any {
 }
 
 func TestPaneCreateBrowserCreates(t *testing.T) {
+	t.Parallel()
 	h := paneCreateHost(t, false)
-	pinSessionIDs(t, "B1", "unused1", "unused2")
+	pinSessionIDs(t, h, "B1", "unused1", "unused2")
 	counter := h.sessionCounter
 
 	reply, code := runCommand(h, "c1", "pane.create", browserCreateArguments("t1", `{"url":"https://example.com/a?x=1","profileID":" work "}`))
@@ -52,8 +53,9 @@ func TestPaneCreateBrowserCreates(t *testing.T) {
 }
 
 func TestPaneCreateBrowserEmptyPane(t *testing.T) {
+	t.Parallel()
 	h := paneCreateHost(t, false)
-	pinSessionIDs(t, "B1", "B2", "unused")
+	pinSessionIDs(t, h, "B1", "B2", "unused")
 	for id, arguments := range map[string]string{"B1": browserCreateArguments("t1", ""), "B2": browserCreateArguments("t1", `{}`)} {
 		if _, code := runCommand(h, id, "pane.create", arguments); code != "" {
 			t.Fatal(code)
@@ -67,9 +69,10 @@ func TestPaneCreateBrowserEmptyPane(t *testing.T) {
 }
 
 func TestPaneCreateBrowserTitleNumbering(t *testing.T) {
+	t.Parallel()
 	h := paneCreateHost(t, false)
 	sessionSQL(t, h, `UPDATE session_pane_tabs SET payload = replace(payload, '"Terminal 1"', '"Terminal 7"') WHERE id = 'p2'`)
-	pinSessionIDs(t, "B1", "B2")
+	pinSessionIDs(t, h, "B1", "B2")
 	for _, id := range []string{"B1", "B2"} {
 		if _, code := runCommand(h, id, "pane.create", browserCreateArguments("t1", "")); code != "" {
 			t.Fatal(code)
@@ -84,6 +87,7 @@ func TestPaneCreateBrowserTitleNumbering(t *testing.T) {
 }
 
 func TestPaneCreateBrowserRefusesBadURL(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, url string }{
 		{"javascript", "javascript:alert(1)"},
 		{"whitespace", "https://example.com/a b"},
@@ -103,6 +107,7 @@ func TestPaneCreateBrowserRefusesBadURL(t *testing.T) {
 }
 
 func TestPaneCreateBrowserRefusesBadProfile(t *testing.T) {
+	t.Parallel()
 	for name, profile := range map[string]string{"blank": `"   "`, "empty": `""`, "too long": `"` + strings.Repeat("a", 129) + `"`} {
 		t.Run(name, func(t *testing.T) {
 			h := paneCreateHost(t, false)
@@ -112,6 +117,7 @@ func TestPaneCreateBrowserRefusesBadProfile(t *testing.T) {
 }
 
 func TestPaneCreateBrowserRefusesLocationAndMisplacedBrowser(t *testing.T) {
+	t.Parallel()
 	h := paneCreateHost(t, false)
 	assertCreateRefused(t, h, `{"workspaceTabID":"t1","sourcePaneID":"p1","placement":"sameSlot","kind":"browser","location":{"path":"/a"}}`, "invalid_request")
 	assertCreateRefused(t, h, `{"workspaceTabID":"t1","sourcePaneID":"p1","placement":"sameSlot","kind":"terminal","browser":{}}`, "invalid_request")
@@ -133,6 +139,7 @@ func setURLArguments(pane, url string) string {
 }
 
 func TestBrowserSetURLWrites(t *testing.T) {
+	t.Parallel()
 	h := browserSetURLHost(t, browserRowPayload)
 	other := paneRowByID(t, h, "p1")
 	counter := h.sessionCounter
@@ -155,6 +162,7 @@ func TestBrowserSetURLWrites(t *testing.T) {
 }
 
 func TestBrowserSetURLUnchangedWritesNothing(t *testing.T) {
+	t.Parallel()
 	// Swift writes the dropped flag on every row, false unless a URL was dropped.
 	withFlag := strings.Replace(browserRowPayload, `"lastCommittedURL"`, `"droppedCurrentURL":false,"lastCommittedURL"`, 1)
 	for _, payload := range []string{browserRowPayload, withFlag} {
@@ -171,6 +179,7 @@ func TestBrowserSetURLUnchangedWritesNothing(t *testing.T) {
 }
 
 func TestBrowserSetURLFillsAnEmptyPane(t *testing.T) {
+	t.Parallel()
 	h := browserSetURLHost(t, `{"browserContext":{"profileID":"default"},"kind":"browser","paneContentID":"bv","version":1,"workspaceTabID":"t1"}`)
 	if _, code := runCommand(h, "c1", "browser.set_url", setURLArguments("bv", "https://a.example/")); code != "" {
 		t.Fatal(code)
@@ -181,6 +190,7 @@ func TestBrowserSetURLFillsAnEmptyPane(t *testing.T) {
 }
 
 func TestBrowserSetURLClearsDroppedFlag(t *testing.T) {
+	t.Parallel()
 	h := browserSetURLHost(t, `{"browserContext":{"droppedCurrentURL":true,"profileID":"default"},"kind":"browser","paneContentID":"bv","version":1,"workspaceTabID":"t1"}`)
 	if _, code := runCommand(h, "c1", "browser.set_url", setURLArguments("bv", "https://a.example/")); code != "" {
 		t.Fatal(code)
@@ -191,6 +201,7 @@ func TestBrowserSetURLClearsDroppedFlag(t *testing.T) {
 }
 
 func TestBrowserSetURLClearsDroppedFlagWhenURLMatches(t *testing.T) {
+	t.Parallel()
 	h := browserSetURLHost(t, `{"browserContext":{"currentURL":"https://a.example/","droppedCurrentURL":true,"profileID":"default"},"kind":"browser","paneContentID":"bv","version":1,"workspaceTabID":"t1"}`)
 	if _, code := runCommand(h, "c1", "browser.set_url", setURLArguments("bv", "https://a.example/")); code != "" {
 		t.Fatal(code)
@@ -201,6 +212,7 @@ func TestBrowserSetURLClearsDroppedFlagWhenURLMatches(t *testing.T) {
 }
 
 func TestBrowserSetURLRefusals(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, arguments, code string }{
 		{"unknown field", `{"paneID":"bv","url":"https://a.example/","x":1}`, "invalid_request"},
 		{"missing pane id", setURLArguments("", "https://a.example/"), "invalid_request"},
@@ -226,6 +238,7 @@ func TestBrowserSetURLRefusals(t *testing.T) {
 }
 
 func TestBrowserSetURLRefusesPayloadWithoutBrowserContext(t *testing.T) {
+	t.Parallel()
 	h := browserSetURLHost(t, `{"kind":"browser","paneContentID":"bv","version":1,"workspaceTabID":"t1"}`)
 	if _, code := runCommand(h, "c1", "browser.set_url", setURLArguments("bv", "https://a.example/")); code != "internal_error" {
 		t.Fatal(code)
@@ -233,6 +246,7 @@ func TestBrowserSetURLRefusesPayloadWithoutBrowserContext(t *testing.T) {
 }
 
 func TestBrowserSetURLReceiptReplay(t *testing.T) {
+	t.Parallel()
 	h := browserSetURLHost(t, browserRowPayload)
 	counter := h.sessionCounter
 	first, code := runCommand(h, "c1", "browser.set_url", setURLArguments("bv", "https://b.example/"))
@@ -249,8 +263,9 @@ func TestBrowserSetURLReceiptReplay(t *testing.T) {
 }
 
 func TestPaneCreateBrowserSSHPaneIDRoundTripsAndSurvivesSetURL(t *testing.T) {
+	t.Parallel()
 	h := paneCreateHost(t, false)
-	pinSessionIDs(t, "B1")
+	pinSessionIDs(t, h, "B1")
 
 	reply, code := runCommand(h, "c1", "pane.create", browserCreateArguments("t1", `{"url":"http://localhost:3000/","sshPaneID":"ssh1"}`))
 	if code != "" || reply.Created["paneID"] != "B1" {
@@ -268,6 +283,7 @@ func TestPaneCreateBrowserSSHPaneIDRoundTripsAndSurvivesSetURL(t *testing.T) {
 }
 
 func TestPaneCreateBrowserRefusesBadSSHPaneID(t *testing.T) {
+	t.Parallel()
 	h := paneCreateHost(t, false)
 	sessionSQL(t, h, "INSERT INTO session_workspace_tabs (id, window_id, position, payload, updated_at, workspace_id) VALUES ('t-other', 'w1', 1, '{}', 't0', 'ws-other')")
 	otherSSH := pcSSHRow("ssh-other", "t-other", 0)

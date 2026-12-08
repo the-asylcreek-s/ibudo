@@ -49,6 +49,7 @@ func startIdleShell(t *testing.T, s *server, id string) {
 }
 
 func TestPaneCloseIdle(t *testing.T) {
+	t.Parallel()
 	s := exitServer(t, "new_terminal", exitSnapshot())
 	startIdleShell(t, s, "a")
 	before := exitCounter(s)
@@ -76,6 +77,7 @@ func TestPaneCloseIdle(t *testing.T) {
 }
 
 func TestPaneCloseBusyNeedsConfirmation(t *testing.T) {
+	t.Parallel()
 	s := exitServer(t, "new_terminal", exitSnapshot())
 	startBusyShell(t, s, "a")
 	before := exitCounter(s)
@@ -95,6 +97,7 @@ func TestPaneCloseBusyNeedsConfirmation(t *testing.T) {
 }
 
 func TestPaneCloseLastPaneClosesTab(t *testing.T) {
+	t.Parallel()
 	s := exitServer(t, "close_workspace_tab", exitSnapshot())
 	startIdleShell(t, s, "p1")
 	if _, code := runCommand(s.host, "c1", "pane.close", closePaneArguments("p1", false)); code != "" {
@@ -111,6 +114,7 @@ func TestPaneCloseLastPaneClosesTab(t *testing.T) {
 }
 
 func TestPaneCloseLastPaneRules(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, policy, pane string }{
 		{"new_terminal policy", "new_terminal", "p1"},
 		{"no policy file", "", "p1"},
@@ -142,6 +146,7 @@ func TestPaneCloseLastPaneRules(t *testing.T) {
 }
 
 func TestTabCloseRules(t *testing.T) {
+	t.Parallel()
 	s := exitServer(t, "new_terminal", exitSnapshot())
 	if _, code := runCommand(s.host, "c1", "tab.close", closeTabArguments("u1", false)); code != "last_workspace_tab" {
 		t.Fatalf("code = %q", code)
@@ -175,6 +180,7 @@ func TestTabCloseRules(t *testing.T) {
 }
 
 func TestTabCloseBusyNeedsConfirmation(t *testing.T) {
+	t.Parallel()
 	s := exitServer(t, "new_terminal", exitSnapshot())
 	startBusyShell(t, s, "a")
 	if _, code := runCommand(s.host, "c1", "tab.close", closeTabArguments("t2", false)); code != "requires_confirmation" {
@@ -207,6 +213,7 @@ func startManagedSSHTerminal(t *testing.T, s *server, paneID string) *sshConnect
 }
 
 func TestCloseSSHPaneRetiresBinding(t *testing.T) {
+	t.Parallel()
 	snapshot := exitSnapshot()
 	snapshot.PaneTabs[3] = pcSSHRow("c", "t3", 0)
 	s := exitServer(t, "new_terminal", snapshot)
@@ -230,6 +237,7 @@ func TestCloseSSHPaneRetiresBinding(t *testing.T) {
 }
 
 func TestCloseNonTerminalNoConfirmation(t *testing.T) {
+	t.Parallel()
 	snapshot := exitSnapshot()
 	snapshot.PaneTabs = append(snapshot.PaneTabs,
 		pcPaneRow("dv", "t2", 2, "diff", `{"kind":"diff","paneContentID":"dv","version":1,"workspaceTabID":"t2"}`),
@@ -250,6 +258,7 @@ func TestCloseNonTerminalNoConfirmation(t *testing.T) {
 
 // A close the server made must not look like an exit the policy applies to.
 func TestCloseDoesNotTriggerExitPolicy(t *testing.T) {
+	t.Parallel()
 	s := exitServer(t, "new_terminal", exitSnapshot())
 	startIdleShell(t, s, "a")
 	if _, code := runCommand(s.host, "c1", "pane.close", closePaneArguments("a", false)); code != "" {

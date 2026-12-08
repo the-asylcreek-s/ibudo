@@ -135,6 +135,7 @@ func (f *fakeSSHHost) link(path, target, kind string) {
 
 // Each test names the Swift test it ports.
 func TestSSHLinkCheck(t *testing.T) {
+	t.Parallel()
 	type tc struct {
 		name  string
 		setup func(f *fakeSSHHost)
@@ -250,6 +251,7 @@ func TestSSHLinkCheck(t *testing.T) {
 
 // aLinkCostsOneRoundTripBecauseStatAndResolveGoOutTogether
 func TestSSHLinkCheckSendsStatAndResolveTogether(t *testing.T) {
+	t.Parallel()
 	f := newFakeSSHHost()
 	f.statWaitsForResolve = true
 	f.link("/work/link", "/work/real.txt", "file")
@@ -263,6 +265,7 @@ func TestSSHLinkCheckSendsStatAndResolveTogether(t *testing.T) {
 
 // aPathOutsideTheSessionRootIsResolvedWithoutAStat: nothing to stat.
 func TestSSHLinkCheckOutsideTheSessionRootAsksOnlyResolve(t *testing.T) {
+	t.Parallel()
 	f := newFakeSSHHost()
 	f.resolved["/etc/alternatives/editor"] = fakeAnswer{path: "/usr/bin/vim", kind: "file"}
 	f.check("/etc/alternatives/editor", "/etc/alternatives")
@@ -272,6 +275,7 @@ func TestSSHLinkCheckOutsideTheSessionRootAsksOnlyResolve(t *testing.T) {
 }
 
 func TestSSHLinkFollow(t *testing.T) {
+	t.Parallel()
 	// aTreeLinkIsJudgedAgainstTheResolvedTreeRoot
 	f := newFakeSSHHost()
 	f.resolved["/tmp/proj"] = fakeAnswer{path: "/private/tmp/proj", kind: "directory"}
@@ -291,6 +295,7 @@ func TestSSHLinkFollow(t *testing.T) {
 }
 
 func TestRebasedLinkPath(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ path, resolvedRoot, root, want string }{
 		{"/private/tmp/proj/a", "/private/tmp/proj", "/tmp/proj", "/tmp/proj/a"},
 		{"/a/b", "/", "/", "/a/b"},

@@ -19,6 +19,7 @@ import (
 )
 
 func TestFreshServerStartsHostStorageWithoutGUI(t *testing.T) {
+	t.Parallel()
 	h, err := newHostServices(t.TempDir(), "first-epoch")
 	if err != nil {
 		t.Fatal(err)
@@ -41,6 +42,7 @@ func TestFreshServerStartsHostStorageWithoutGUI(t *testing.T) {
 }
 
 func TestHostStorageAdoptsNativeV12WithWALBackup(t *testing.T) {
+	t.Parallel()
 	dir, path := copyV12ForStartup(t)
 	const generation = "11111111-2222-3333-4444-555555555555"
 	if err := os.WriteFile(path+".generation", []byte(generation), 0600); err != nil {
@@ -99,6 +101,7 @@ func checkAdoptedRows(t *testing.T, db *sql.DB, version int) {
 }
 
 func TestHostStorageRefusesIncompatibleNativeSchemaWithoutWrites(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, change, code string }{
 		{"older", "DELETE FROM schema_migrations WHERE version=12", "storage_schema_too_old"},
 		{"newer", "INSERT INTO schema_migrations VALUES (999,'future','2026-01-01')", "storage_schema_too_new"},
@@ -135,6 +138,7 @@ func TestHostStorageRefusesIncompatibleNativeSchemaWithoutWrites(t *testing.T) {
 }
 
 func TestHostStorageRecoversCorruptDatabaseAtOpen(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "server.sqlite")
 	initial, err := newHostServices(dir, "recovery-test")
@@ -222,6 +226,7 @@ func readStartupFile(t *testing.T, path string) []byte {
 }
 
 func TestHostStorageFreshSchemaMatchesNativeV12(t *testing.T) {
+	t.Parallel()
 	_, nativePath := copyV12ForStartup(t)
 	// Existing installs reach the current schema by adopting native v12 and
 	// running the later host migrations, so a fresh database must match that.
@@ -302,6 +307,7 @@ func TestHostStorageRefusesNewerLedgerInWALWithoutCheckpointing(t *testing.T) {
 }
 
 func TestHostStorageRefusesReadOnlyDatabaseWithoutUpgrading(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("root can write a read-only fixture")
 	}

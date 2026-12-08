@@ -83,6 +83,7 @@ func diffSessionSnapshots(previous, next sessionSnapshot) (sessionSnapshot, []se
 }
 
 func TestSessionDiffReportsOnlyChangedRows(t *testing.T) {
+	t.Parallel()
 	previous := batchTestSnapshot()
 
 	next := batchTestSnapshot()
@@ -117,6 +118,7 @@ func TestSessionDiffReportsOnlyChangedRows(t *testing.T) {
 }
 
 func TestSessionCommandsAndResetRecordBatchAndSequence(t *testing.T) {
+	t.Parallel()
 	h := sessionFixture(t)
 	first := bootstrapSession(t, h, "bootstrap")
 	initial := sessionRead(t, h)
@@ -168,6 +170,7 @@ func TestSessionCommandsAndResetRecordBatchAndSequence(t *testing.T) {
 }
 
 func TestSessionBatchesAfterRequiresSnapshotWhenCursorTooOld(t *testing.T) {
+	t.Parallel()
 	h := &hostServices{changed: make(chan struct{})}
 	if batches, err := h.sessionBatchesAfter(0); err != nil || len(batches) != 0 {
 		t.Fatal(batches, err)

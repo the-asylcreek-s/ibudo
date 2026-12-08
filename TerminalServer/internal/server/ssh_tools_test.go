@@ -10,6 +10,7 @@ import (
 )
 
 func TestSSHToolCommentAcknowledgesOnlyAfterCommittedAppend(t *testing.T) {
+	t.Parallel()
 	s := composerServer(t)
 	const paneID = "ssh-pane"
 	var fixture composerComment
@@ -90,6 +91,7 @@ func TestSSHToolCommentAcknowledgesOnlyAfterCommittedAppend(t *testing.T) {
 }
 
 func TestSSHToolReadPreservesOriginalSnapshotFreshness(t *testing.T) {
+	t.Parallel()
 	address := sshclient.ToolSessionAddress{RemoteCapabilitySessionID: "session", PaneContentID: "terminal", ConnectionGeneration: "generation"}
 	bridge := &sshToolBridge{address: address}
 	defer bridge.close()

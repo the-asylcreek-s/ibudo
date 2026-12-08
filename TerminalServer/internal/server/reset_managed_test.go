@@ -42,6 +42,7 @@ func resetTestKey(intent managedResetIntent) string {
 }
 
 func TestManagedResetUsesExactResourceAndAcknowledgesRepeatedClose(t *testing.T) {
+	t.Parallel()
 	s := testServer(t)
 	s.host = &hostServices{owner: s, identity: hostapi.Identity{ServerID: "installation", Epoch: "epoch"}, changed: make(chan struct{}), sshExchanges: newSSHExchanges()}
 	snapshot := testSSHConnectionSnapshot()
@@ -102,6 +103,7 @@ func TestManagedResetUsesExactResourceAndAcknowledgesRepeatedClose(t *testing.T)
 // A reset that can never succeed blocks every later app launch, so cleanup of
 // a resource this owner no longer holds must be acknowledged.
 func TestManagedResetClosesRetiredRecordAndAcknowledgesAbsentResources(t *testing.T) {
+	t.Parallel()
 	s := testServer(t)
 	s.host = &hostServices{owner: s, identity: hostapi.Identity{ServerID: "installation", Epoch: "current"}, changed: make(chan struct{}), sshExchanges: newSSHExchanges()}
 	snapshot := testSSHConnectionSnapshot()
@@ -140,6 +142,7 @@ func TestManagedResetClosesRetiredRecordAndAcknowledgesAbsentResources(t *testin
 }
 
 func TestManagedResetRejectsUnknownOrMalformedTaggedIntentBeforeDial(t *testing.T) {
+	t.Parallel()
 	for _, key := range []string{"\nibudo-reset-v2:{}", managedResetPrefix + `{"kind":"managedSSH"}`} {
 		if err := closeResetTerminals(filepath.Join(t.TempDir(), "missing"), []string{key}); err == nil {
 			t.Fatal("malformed intent acknowledged as absent")

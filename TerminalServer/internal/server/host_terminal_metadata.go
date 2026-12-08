@@ -2,7 +2,6 @@ package server
 
 import (
 	"log"
-	"os"
 	"path/filepath"
 	"strings"
 	"unicode"
@@ -30,7 +29,7 @@ func (s *server) recordTerminalMetadata(t *terminal, report terminalMetadata) {
 			!strings.ContainsFunc(path, unicode.IsControl) && isAbsoluteDirectory(path) {
 			previous.CWD = path
 		}
-		home, _ := os.UserHomeDir()
+		home, _ := s.userHomeDir()
 		report.Title = acceptedProgramTitle(report.Title, home, t.cmd.Dir, previous.CWD)
 	} else {
 		c := s.sshConnections[t.managed.ConnectionID]

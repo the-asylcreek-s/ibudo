@@ -12,6 +12,7 @@ import (
 )
 
 func TestTaggedInputAcknowledgesAfterOrderedPTYWrite(t *testing.T) {
+	t.Parallel()
 	reader, writer, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)

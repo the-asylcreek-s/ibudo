@@ -284,6 +284,15 @@ type server struct {
 	// because hashing the artifacts is too slow for the connection path.
 	helperDigests []string
 	resourcesRoot string
+	hostHome                string
+	hostEnv                 map[string]string
+	relaySSHExecutable      string
+	relaySSHGrace           time.Duration
+	sshHelperRetryDelays    []time.Duration
+	sshHelperHealthIdle     time.Duration
+	sshHelperHealthDeadline time.Duration
+	toolOpenBudget          time.Duration
+	toolOpenChecked         func()
 	// id is random per server process, so shells can tell this server from a replacement.
 	id           string
 	executable   launchedExecutable
@@ -303,6 +312,13 @@ type server struct {
 	lost             map[string]bool
 	invalidManaged   map[string]bool
 	hangupGrace      time.Duration
+}
+
+func (s *server) userHomeDir() (string, error) {
+	if s.hostHome != "" {
+		return s.hostHome, nil
+	}
+	return os.UserHomeDir()
 }
 
 func (s *server) command(name string, args ...string) *exec.Cmd {

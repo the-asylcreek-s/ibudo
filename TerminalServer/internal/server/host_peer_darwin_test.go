@@ -33,14 +33,15 @@ func TestHostPeerFixture(t *testing.T) {
 	}
 }
 func TestHostPeerCode(t *testing.T) {
+	t.Parallel()
 	directory, err := os.MkdirTemp("", "ibudo-peer-")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer os.RemoveAll(directory)
+	t.Cleanup(func() { os.RemoveAll(directory) })
 	expected := makeHostPeerBundle(t, filepath.Join(directory, "Owner.app"))
 	copied := makeHostPeerBundle(t, filepath.Join(directory, "Copy.app"))
-	for _, test := range []struct {
+	for i, test := range []struct {
 		name, executable string
 		allowed          bool
 		forwarded        bool
@@ -50,7 +51,8 @@ func TestHostPeerCode(t *testing.T) {
 		{"signed owner through relay", expected, false, true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			socket := filepath.Join(directory, "s")
+			t.Parallel()
+			socket := filepath.Join(directory, fmt.Sprintf("s-%d", i))
 			listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
 			if err != nil {
 				t.Fatal(err)
@@ -60,7 +62,7 @@ func TestHostPeerCode(t *testing.T) {
 			clientSocket := socket
 			var relayResult chan error
 			if test.forwarded {
-				clientSocket = filepath.Join(directory, "relay")
+				clientSocket = filepath.Join(directory, fmt.Sprintf("r-%d", i))
 				relay, err := net.ListenUnix("unix", &net.UnixAddr{Name: clientSocket, Net: "unix"})
 				if err != nil {
 					t.Fatal(err)
@@ -176,6 +178,7 @@ func forwardHostPeerFixture(listener *net.UnixListener, target, owner string) er
 }
 
 func TestExpectedGUICache(t *testing.T) {
+	t.Parallel()
 	bundle := filepath.Join(t.TempDir(), "Owner.app")
 	executable := makeHostPeerBundle(t, bundle)
 	var cache hostGUIValidationCache
@@ -260,6 +263,7 @@ func TestExpectedGUICache(t *testing.T) {
 }
 
 func TestExpectedGUICacheRejectsChangeDuringValidation(t *testing.T) {
+	t.Parallel()
 	bundle := filepath.Join(t.TempDir(), "Owner.app")
 	executable := makeHostPeerBundle(t, bundle)
 	var cache hostGUIValidationCache

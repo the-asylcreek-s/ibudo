@@ -10,6 +10,7 @@ import (
 )
 
 func TestAbandonedGitInputExpiresAfterLastChunk(t *testing.T) {
+	t.Parallel()
 	g, repo := gitFixture(t)
 	synctest.Test(t, func(t *testing.T) {
 		input := Request{Owner: "viewer", ID: "abandoned", Repository: repo.Token, Root: repo.Root, Data: []byte("first")}
@@ -51,6 +52,7 @@ func (expiryInputExecutor) Execute(context.Context, gitrepository.Request, *os.F
 func (expiryInputExecutor) Close() {}
 
 func TestGitInputReplacementSurvivesConsumedInputTimer(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		g := New()
 		g.Executor.Close()

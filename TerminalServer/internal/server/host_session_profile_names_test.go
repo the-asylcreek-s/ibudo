@@ -13,6 +13,7 @@ import (
 )
 
 func TestProfileRenameUpdatesPaneNames(t *testing.T) {
+	t.Parallel()
 	h := sessionFixture(t)
 	req := hostapi.Request{Version: hostapi.Version, ID: "profile", Identity: &h.identity, Method: "ssh.profiles.create"}
 	req.Payload = json.RawMessage(`{"draft":{"displayName":"Old","address":"example.invalid"}}`)
@@ -68,6 +69,7 @@ func TestProfileRenameUpdatesPaneNames(t *testing.T) {
 
 // The profile editor saves through the credentials route.
 func TestCredentialRouteRenameUpdatesPaneNames(t *testing.T) {
+	t.Parallel()
 	h := sessionFixture(t)
 	req := hostapi.Request{Version: hostapi.Version, ID: "profile", Identity: &h.identity, Method: "ssh.profiles.create"}
 	req.Payload = json.RawMessage(`{"draft":{"displayName":"Old","address":"example.invalid"}}`)

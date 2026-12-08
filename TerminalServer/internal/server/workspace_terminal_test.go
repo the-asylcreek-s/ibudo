@@ -55,6 +55,7 @@ func ownerControlPolicy(t *testing.T) ([]byte, string) {
 }
 
 func TestOwnerAndViewerFirstAttachUseTheSameStoredLaunchEnvironment(t *testing.T) {
+	t.Parallel()
 	s, home := hostToolFixture(t)
 	policy, route := ownerControlPolicy(t)
 	if err := saveTerminalPolicy(s.host.terminalPolicyPath, policy); err != nil {
@@ -79,10 +80,12 @@ func TestOwnerAndViewerFirstAttachUseTheSameStoredLaunchEnvironment(t *testing.T
 }
 
 func TestBothViewsReadAndActOnNeovimInEitherShell(t *testing.T) {
+	t.Parallel()
 	testWorkspaceNeovimViews(t, true)
 }
 
 func TestShellCreatedWithoutOwnerGUIShowsNeovimWhenOwnerOpens(t *testing.T) {
+	t.Parallel()
 	testWorkspaceNeovimViews(t, false)
 }
 
@@ -136,9 +139,9 @@ func testWorkspaceNeovimViews(t *testing.T, ownerPublished bool) {
 			if ownerRead.Incarnation != viewerRead.Incarnation || ownerRegistration.RegistrationID != registration.RegistrationID {
 				t.Fatal("views observed different Neovim instances")
 			}
+			action := toolAction("tool.nvim.open", registration)
+			action.AbsoluteRemotePath = file
 			for _, observation := range []hostToolObservation{viewerRead, ownerRead} {
-				action := toolAction("tool.nvim.open", registration)
-				action.AbsoluteRemotePath = file
 				if reply := toolActionRequest(t, s, observation, action); reply.Error != nil {
 					t.Fatalf("open from view failed: %+v", reply.Error)
 				}
