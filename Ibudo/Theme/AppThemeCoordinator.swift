@@ -1,0 +1,118 @@
+import Foundation
+import IbudoAppShell
+import IbudoCore
+import IbudoStorage
+import IbudoTerminalRuntime
+import IbudoWebAssets
+
+/// Resolves the configured theme and applies it: `ThemeState` (chrome and syntax) first, then the
+/// terminals, which pick the colours up through the config bridge's `appearanceOverrides`.
+@MainActor
+final class AppThemeCoordinator {
+  static let shared = AppThemeCoordinator()
+
+  /// Reloads every running terminal. Set once the terminal runtime exists; nothing to reload before that.
+  var reloadTerminals: () -> Void = {}
+
+  private(set) var resolution: ThemeResolution?
+  private let catalog: @MainActor (ConfigurationBootstrapResult) -> ThemeCatalog
+  private let ghosttyColors: @MainActor (ConfigurationBootstrapResult) -> ResolvedTerminalColors?
+  private let ghosttyDefaults: @MainActor () -> ResolvedTerminalColors?
+  private let systemAppearance: @MainActor () -> ThemeDefinition.Appearance
+  private var configuration: ConfigurationBootstrapResult?
+  private var generation = 0
+  private var observer: SystemAppearanceObserver?
+
+  init(
+    catalog: @escaping @MainActor (ConfigurationBootstrapResult) -> ThemeCatalog =
+      AppThemeCoordinator.productionCatalog,
+    ghosttyColors: @escaping @MainActor (ConfigurationBootstrapResult) -> ResolvedTerminalColors? = {
+      TerminalConfigRuntimeBridge().ghosttyColors(configuration: $0)
+    },
+    ghosttyDefaults: @escaping @MainActor () -> ResolvedTerminalColors? = {
+      GhosttyTerminalRuntimeAdapter.defaultColors
+    },
+    systemAppearance: @escaping @MainActor () -> ThemeDefinition.Appearance = {
+      SystemAppearanceObserver.readSystemAppearance()
+    }
+  ) {
+    self.catalog = catalog
+    self.ghosttyColors = ghosttyColors
+    self.ghosttyDefaults = ghosttyDefaults
+    self.systemAppearance = systemAppearance
+  }
+
+  /// Resolves the theme `configuration` asks for and applies it. Returns why the pick was not used,
+  /// if it was not. A newer call supersedes this one while it is resolving.
+  @discardableResult
+  func resolveAndApply(_ configuration: ConfigurationBootstrapResult) async -> String? {
+    self.configuration = configuration
+    generation += 1
+    let mine = generation
+    let catalog = catalog(configuration)
+    let ghosttyColors = ghosttyColors
+    let ghosttyDefaults = ghosttyDefaults
+    let resolved = await DefaultThemeResolver.resolve(
+      picked: configuration.config.appearance.pickedThemeID, catalog: catalog,
+      ghostty: { await ghosttyColors(configuration) },
+      ghosttyDefaults: { await ghosttyDefaults() },
+      system: systemAppearance())
+    if mine == generation { apply(resolved) }
+    return resolved.diagnostic
+  }
+
+  /// Applies a theme and reloads the terminals when what they would render changed.
+  func apply(_ resolution: ThemeResolution) {
+    let state = ThemeState.shared
+    let changed =
+      state.theme != resolution.theme
+      || state.writesTerminalOverrides != resolution.writesTerminalOverrides
+    self.resolution = resolution
+    state.apply(resolution.theme, writesTerminalOverrides: resolution.writesTerminalOverrides)
+    if changed { reloadTerminals() }
+  }
+
+  /// Applies a theme by its source-qualified id, as the config's `theme` would name it.
+  func pick(_ qualifiedID: String) async {
+    guard let configuration,
+      let theme = try? await catalog(configuration).load(qualified: qualifiedID)
+    else { return }
+    generation += 1
+    apply(
+      ThemeResolution(
+        theme: theme, qualifiedID: qualifiedID, origin: .picked, writesTerminalOverrides: true))
+  }
+
+  /// Re-resolves when macOS switches between light and dark, while the bundled default is in use.
+  /// A picked theme or the user's Ghostty colours do not follow the system.
+  func followSystemAppearance(
+    systemCenter: NotificationCenter = DistributedNotificationCenter.default(),
+    appCenter: NotificationCenter = .default,
+    read: (@MainActor () -> ThemeDefinition.Appearance)? = nil
+  ) {
+    observer?.stop()
+    observer = SystemAppearanceObserver(
+      systemCenter: systemCenter, appCenter: appCenter, read: read ?? systemAppearance
+    ) { [weak self] _ in
+      guard let self, resolution?.origin == .bundledDefault, let configuration else { return }
+      Task { await self.resolveAndApply(configuration) }
+    }
+  }
+
+  /// Themes the user installed, then Ghostty theme files, then the ones shipped in the app.
+  static func productionCatalog(_ configuration: ConfigurationBootstrapResult) -> ThemeCatalog {
+    let configRoot = configuration.paths.configURL.deletingLastPathComponent()
+    let ghosttyConfig = NSString(string: configuration.config.ghostty.configPath)
+      .expandingTildeInPath
+    let ghosttyThemes = URL(fileURLWithPath: ghosttyConfig).deletingLastPathComponent()
+      .appendingPathComponent("themes", isDirectory: true)
+    var sources: [any ThemeSource] = [
+      InstalledThemeSource(directory: configRoot.appendingPathComponent("themes", isDirectory: true)),
+      GhosttyFilesThemeSource(directories: [ghosttyThemes]),
+    ]
+    if let bundled = IbudoWebAssets.bundledThemesDirectory {
+      sources.append(BundledThemeSource(directory: bundled))
+    }
+    return ThemeCatalog(sources: sources)
+  }
+}

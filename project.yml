@@ -772,6 +772,7 @@ targets:
           - StorageLaunchBootstrapTests.swift
           - ViewerStorageCompositionTests.swift
           - TerminalConfigReloadCoordinatorTests.swift
+          - AppThemeCoordinatorTests.swift
           - SettingsConfigurationTests.swift
           - SettingsAppearanceTests.swift
           - TerminalMetadataCoordinatorTests.swift
@@ -1143,6 +1144,7 @@ targets:
       - IbudoTests/TestSupport/TestFixtures.swift
       - IbudoTests/TestSupport/SessionRestoreFixture.swift
       - IbudoTests/TerminalConfigReloadCoordinatorTests.swift
+      - IbudoTests/AppThemeCoordinatorTests.swift
       - IbudoTests/RemoteServersRuntimeTests.swift
       - IbudoTests/RemoteServersRuntimeTests+LocalControlConfirmation.swift
       - IbudoTests/RemoteServersRuntimeTests+DisplayRestore.swift

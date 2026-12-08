@@ -17,6 +17,8 @@ final class AppConfigurationOwner {
   private(set) var revision = 0
   var didReload: ((ConfigurationBootstrapResult) -> Void)?
   var applyTerminals: ((ConfigurationBootstrapResult) -> TerminalConfigReloadSummary)?
+  /// Resolves and applies the configured theme. Returns why the pick was not used, if it was not.
+  var resolveTheme: (@MainActor (ConfigurationBootstrapResult) async -> String?)?
   private var controlRevision: (token: String, source: ConfigurationSourceSnapshot)?
   private let bootstrapper: ConfigurationBootstrapper
   private let editor: ConfigurationSourceEditor
@@ -181,6 +183,7 @@ final class AppConfigurationOwner {
       applyAppearance()
       applyFonts(
         rereadGhostty: forceTerminalReload || previous.config.ghostty != current.config.ghostty)
+      reapplyTheme()
       let terminalChanged = ConfigurationSetting.allCases.filter {
         $0.applyTiming == .terminalReload
       }
@@ -250,6 +253,34 @@ final class AppConfigurationOwner {
           monoFamily: appearance.monoFont, monoSize: appearance.monoFontSize,
           monoWeight: appearance.monoFontWeight),
         ghostty: ghosttyFontDefaults))
+  }
+
+  /// Runs after every reload: the theme depends on the Ghostty config and theme files as well as on
+  /// TOML, and the diagnostic is rebuilt with each reload.
+  private func reapplyTheme() {
+    guard let resolveTheme else { return }
+    let reloaded = revision
+    let snapshot = current
+    Task { [weak self] in
+      let summary = await resolveTheme(snapshot)
+      guard let self, self.revision == reloaded else { return }
+      self.setThemeDiagnostic(summary)
+    }
+  }
+
+  /// Shows why the configured theme is not in use next to the other config diagnostics.
+  func setThemeDiagnostic(_ summary: String?) {
+    let location = "appearance.theme"
+    var diagnostics = current.diagnostics.filter { $0.location != location }
+    if let summary {
+      diagnostics.append(
+        ConfigurationDiagnostic(
+          domain: .config, severity: .warning, recovery: .needsUserAction,
+          sourcePath: current.paths.configURL.path, location: location, summary: summary))
+    }
+    guard diagnostics != current.diagnostics else { return }
+    current = current.replacingDiagnostics(diagnostics)
+    if summary != nil { recordFailure(code: "settings_theme_unavailable") }
   }
 
   private func fail(_ message: String, code: String) {

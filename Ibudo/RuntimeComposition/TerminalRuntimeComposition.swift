@@ -123,6 +123,10 @@ extension TerminalRuntimeBootstrap {
       allStoreProvider: { workspaceStoreReference.resolved().workspaces.map(\.tabStore) },
       registry: registryAssembly.registry, activityEventStore: activityEventStore)
     configurationOwner?.applyTerminals = reloadCoordinator.reload
+    configurationOwner?.resolveTheme = { await AppThemeCoordinator.shared.resolveAndApply($0) }
+    AppThemeCoordinator.shared.reloadTerminals = { [weak configurationOwner] in
+      _ = reloadCoordinator.reload(configuration: configurationOwner?.current)
+    }
     launchAssembly.bootstrap.configurationProvider = { configurationOwner?.current }
     let configurationProvider = TerminalConfigReloadConfigurationProvider(
       configuration: inputs.core.configuration, owner: configurationOwner)

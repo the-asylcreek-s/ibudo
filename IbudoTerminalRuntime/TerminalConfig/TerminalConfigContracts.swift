@@ -6,6 +6,14 @@ public enum TerminalConfigOverride: Equatable, Sendable {
   /// Variable-font weight axis, 100...900.
   case fontWeight(Int)
   case shellIntegration(Bool)
+  // Theme colours, each `#rrggbb`.
+  case background(String)
+  case foreground(String)
+  case cursorColor(String)
+  case cursorText(String)
+  case selectionBackground(String)
+  case selectionForeground(String)
+  case palette(Int, String)
   case custom(String, String)
 }
 

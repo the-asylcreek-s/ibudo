@@ -108,6 +108,13 @@ public struct TerminalConfigSandwichRenderer: Sendable {
       "font-variation = wght=\(value)"
     case .shellIntegration(let enabled):
       "shell-integration = \(enabled ? "detect" : "none")"
+    case .background(let hex): "background = \(hex)"
+    case .foreground(let hex): "foreground = \(hex)"
+    case .cursorColor(let hex): "cursor-color = \(hex)"
+    case .cursorText(let hex): "cursor-text = \(hex)"
+    case .selectionBackground(let hex): "selection-background = \(hex)"
+    case .selectionForeground(let hex): "selection-foreground = \(hex)"
+    case .palette(let index, let hex): "palette = \(index)=\(hex)"
     case .custom(let key, let value):
       "\(key) = \(value)"
     }

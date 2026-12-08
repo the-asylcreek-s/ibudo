@@ -55,8 +55,17 @@ struct ConfigurationTemplateWriterSwiftPMTests {
   }
 
   @Test
+  func defaultTemplatePicksNoTheme() {
+    let template = ConfigurationTemplateWriter.configTemplate(for: .defaults)
+
+    #expect(template.contains("theme_source = \"default\""))
+    #expect(!template.contains("\ntheme = "))
+  }
+
+  @Test
   func configTemplateRendersFromSuppliedDefaults() {
     var config = IbudoConfig.defaults
+    config.appearance.themeSource = .ghostty
     config.appearance.theme = "solarized-dark"
     config.appearance.backgroundOpacity = 0.42
     config.appearance.backgroundGlass = .clear
@@ -69,6 +78,7 @@ struct ConfigurationTemplateWriterSwiftPMTests {
 
     let template = ConfigurationTemplateWriter.configTemplate(for: config)
 
+    #expect(template.contains("theme_source = \"ghostty\""))
     #expect(template.contains("theme = \"solarized-dark\""))
     #expect(template.contains("background_opacity = 0.42"))
     #expect(template.contains("background_glass = \"clear\""))

@@ -108,10 +108,11 @@ public struct ConfigurationTemplateWriter {
   }
 
   static func configTemplate(for config: IbudoConfig) -> String {
-    """
+    // Nothing is picked by default, so a new file carries no theme.
+    let themeLine = config.appearance.theme.map { "\ntheme = \(tomlString($0))" } ?? ""
+    return """
     [appearance]
-    theme_source = \(tomlString(config.appearance.themeSource.rawValue))
-    theme = \(tomlString(config.appearance.theme))
+    theme_source = \(tomlString(config.appearance.themeSource.rawValue))\(themeLine)
     background_opacity = \(number(config.appearance.backgroundOpacity))
     background_glass = \(tomlString(config.appearance.backgroundGlass.rawValue))
 

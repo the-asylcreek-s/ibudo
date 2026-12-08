@@ -30,6 +30,13 @@ public struct ConfigurationBootstrapResult: Equatable, Sendable {
     self.keymapState = keymapState
     self.diagnostics = diagnostics
   }
+
+  public func replacingDiagnostics(_ diagnostics: [ConfigurationDiagnostic]) -> Self {
+    Self(
+      config: config, configSourcePresence: configSourcePresence, keymap: keymap, paths: paths,
+      createdFiles: createdFiles, configState: configState, keymapState: keymapState,
+      diagnostics: diagnostics)
+  }
 }
 
 public struct ConfigurationBootstrapper {
