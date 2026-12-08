@@ -87,6 +87,11 @@ func (service *Service) discover(ctx context.Context, cwd string) Result {
 			if err != nil || !info.IsDir() {
 				continue
 			}
+			// A repository's top level always has a .git entry (a directory, or a file for worktrees and
+			// submodules); skipping the rest keeps a large non-repository folder from spawning git per child.
+			if _, err := os.Lstat(filepath.Join(path, ".git")); err != nil {
+				continue
+			}
 			canonical, err := filepath.EvalSymlinks(path)
 			if err != nil {
 				continue
