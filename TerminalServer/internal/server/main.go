@@ -1240,8 +1240,7 @@ func Main() {
 	if *socket == "" || *dir == "" {
 		log.Fatal("--socket and --state-dir required")
 	}
-	// Read the signature now, while the files are the ones the launcher verified.
-	selfSignature()
+	// The first signature read happens here, while the files are the ones the launcher verified.
 	// A team-signed server checks its own bundle once more; the copy it runs from is user-writable.
 	if executable, err := os.Executable(); err != nil {
 		log.Fatal(err)

@@ -22,12 +22,18 @@ type serverInstall struct {
 	verify func(bundle, hash string) error
 }
 
+var errSignatureUnreadable = errors.New("the code signature of the server could not be read or does not match the files on disk")
+
 // newServerInstall is nil unless the build ID is set and the launcher is signed with a Team ID.
-func newServerInstall(stateDir, build, executable string, signature func() (string, string, string), verify func(bundle, hash string) error) *serverInstall {
+// An unreadable signature is not "no Team ID": the install fails instead of launching the embedded bundle.
+func newServerInstall(stateDir, build, executable string, signature func() (string, string, string, bool), verify func(bundle, hash string) error) *serverInstall {
 	if build == "" {
 		return nil
 	}
-	_, team, hash := signature()
+	_, team, hash, ok := signature()
+	if !ok {
+		return &serverInstall{err: errSignatureUnreadable}
+	}
 	if team == "" {
 		return nil
 	}
@@ -146,9 +152,13 @@ func (i *serverInstall) copyIn(destination string, deadline time.Time) (err erro
 
 // verifyOwnBundle is the server's check of its own files when it starts. The installed copy is in a
 // folder its user can write to, and nothing else looks at it after the launcher verified it. A
-// server without a Team ID (ad hoc, unsigned, development) is not checked.
-func verifyOwnBundle(executable string, signature func() (string, string, string), verify func(bundle, hash string) error) error {
-	_, team, hash := signature()
+// server without a Team ID (ad hoc, unsigned, development) is not checked, but one whose signature
+// cannot be read is refused.
+func verifyOwnBundle(executable string, signature func() (string, string, string, bool), verify func(bundle, hash string) error) error {
+	_, team, hash, ok := signature()
+	if !ok {
+		return errSignatureUnreadable
+	}
 	if team == "" {
 		return nil
 	}

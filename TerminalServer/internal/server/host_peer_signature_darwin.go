@@ -169,11 +169,12 @@ var processSelfInfo = sync.OnceValue(readSelfInfo)
 
 // selfSignature reports this process's own code signature. team is "" for ad hoc or
 // unsigned code. hash is the code directory hash (kSecCodeInfoUnique), hex encoded,
-// and "" when it cannot be read. All three are empty when the running code does not
-// match the files on disk.
-func selfSignature() (identifier, team, hash string) {
+// and "" when it cannot be read. ok is false when the signature could not be read or the
+// running code does not match the files on disk; the other values are then empty, which
+// is different from an ad hoc build (ok, empty team).
+func selfSignature() (identifier, team, hash string, ok bool) {
 	info := processSelfInfo()
-	return info.identifier, info.team, info.hash
+	return info.identifier, info.team, info.hash, info.ok
 }
 
 // hardeningRequiredFromPlist applies the IbudoOwnerRequiresHardenedRuntime marker to

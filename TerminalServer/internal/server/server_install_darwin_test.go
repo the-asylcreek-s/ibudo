@@ -49,7 +49,7 @@ func signedBundle(t *testing.T, parent string) (bundle, hash string) {
 
 func teamInstall(stateDir, bundle, hash string, verify func(string, string) error) *serverInstall {
 	return newServerInstall(stateDir, "build", filepath.Join(bundle, "Contents/MacOS/IbudoServer"),
-		func() (string, string, string) { return "test.install.terminal-server", "TEAM", hash }, verify)
+		func() (string, string, string, bool) { return "test.install.terminal-server", "TEAM", hash, true }, verify)
 }
 
 func soon() time.Time { return time.Now().Add(10 * time.Second) }
@@ -211,9 +211,10 @@ func TestServerInstallRemovesStagingOnFailure(t *testing.T) {
 func TestVerifyOwnBundle(t *testing.T) {
 	t.Parallel()
 	executable := "/x/IbudoServer.app/Contents/MacOS/IbudoServer"
-	sign := func(team string) func() (string, string, string) {
-		return func() (string, string, string) { return "id", team, "abc" }
+	sign := func(team string) func() (string, string, string, bool) {
+		return func() (string, string, string, bool) { return "id", team, "abc", true }
 	}
+	unreadable := func() (string, string, string, bool) { return "", "", "", false }
 	pass := func(bundle, hash string) error {
 		if bundle != "/x/IbudoServer.app" || hash != "abc" {
 			t.Errorf("verified %s %s", bundle, hash)
@@ -224,6 +225,9 @@ func TestVerifyOwnBundle(t *testing.T) {
 	never := func(string, string) error { t.Error("verified without a Team ID"); return nil }
 	if err := verifyOwnBundle("/x/terminal-server", sign(""), never); err != nil {
 		t.Fatalf("no team: %v", err)
+	}
+	if err := verifyOwnBundle(executable, unreadable, never); err == nil || !strings.Contains(err.Error(), "could not be read") {
+		t.Fatalf("unreadable signature: %v", err)
 	}
 	if err := verifyOwnBundle(executable, sign("TEAM"), pass); err != nil {
 		t.Fatalf("passing: %v", err)
@@ -283,7 +287,7 @@ func TestEnsureLaunchesEmbeddedBundleWithoutCopyOut(t *testing.T) {
 			dir := serverProcessTestDir(t)
 			executable := filepath.Join(dir, "IbudoServer.app/Contents/MacOS/IbudoServer")
 			install := newServerInstall(filepath.Join(dir, "state"), c.build, executable,
-				func() (string, string, string) { return "id", c.team, "abc" }, func(string, string) error {
+				func() (string, string, string, bool) { return "id", c.team, "abc", true }, func(string, string) error {
 					t.Error("verified without copy-out")
 					return nil
 				})
@@ -305,12 +309,31 @@ func TestEnsureLaunchesEmbeddedBundleWithoutCopyOut(t *testing.T) {
 	}
 }
 
+func TestServerInstallWithUnreadableSignature(t *testing.T) {
+	t.Parallel()
+	unreadable := func() (string, string, string, bool) { return "", "", "", false }
+	never := func(string, string) error { t.Error("verified"); return nil }
+	if install := newServerInstall("/x/state", "", "/x/IbudoServer.app/Contents/MacOS/IbudoServer", unreadable, never); install != nil {
+		t.Fatal("empty build ID must not look further")
+	}
+	install := newServerInstall("/x/state", "build", "/x/IbudoServer.app/Contents/MacOS/IbudoServer", unreadable, never)
+	if install == nil {
+		t.Fatal("unreadable signature must not fall back to the embedded bundle")
+	}
+	if _, err := install.install(soon()); err == nil || !strings.Contains(err.Error(), "could not be read") {
+		t.Fatalf("install: %v", err)
+	}
+	if path := install.executablePath(); path != "" {
+		t.Fatalf("executablePath=%q", path)
+	}
+}
+
 func TestEnsureFailsForTeamSignatureWithoutHash(t *testing.T) {
 	t.Parallel()
 	dir := serverProcessTestDir(t)
 	executable := filepath.Join(dir, "IbudoServer.app/Contents/MacOS/IbudoServer")
 	install := newServerInstall(filepath.Join(dir, "state"), "build", executable,
-		func() (string, string, string) { return "id", "TEAM", "" }, verifyBundleSignature)
+		func() (string, string, string, bool) { return "id", "TEAM", "", true }, verifyBundleSignature)
 	_, _, err := ensureInstalledServer(filepath.Join(dir, "s"), filepath.Join(dir, "state"), executable, nil, "build", false, false, install,
 		func(string, string, time.Time, string) (string, bool, error) {
 			t.Fatal("launched")

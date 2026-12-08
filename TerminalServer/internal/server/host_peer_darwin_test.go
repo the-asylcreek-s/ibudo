@@ -352,8 +352,8 @@ func TestOwnerHardeningMarker(t *testing.T) {
 
 func TestSelfSignature(t *testing.T) {
 	t.Parallel()
-	identifier, team, hash := selfSignature()
-	if identifier == "" || hash == "" {
+	identifier, team, hash, ok := selfSignature()
+	if !ok || identifier == "" || hash == "" {
 		t.Fatalf("identifier=%q hash=%q", identifier, hash)
 	}
 	if team != "" {
