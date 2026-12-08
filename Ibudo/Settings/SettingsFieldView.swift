@@ -1,5 +1,6 @@
 import AppKit
 import IbudoAppShell
+import IbudoCore
 import IbudoStorage
 import Observation
 import SwiftUI
@@ -33,8 +34,8 @@ struct SettingsFieldView: View {
     LabeledContent {
       VStack(alignment: .trailing, spacing: 6) {
         control
-        // The folder pop-up offers its own "Ask every time" item.
-        if setting.allowsRemoval && setting.controlKind != .folder {
+        // The folder and typography pop-ups offer the unset default as an item.
+        if setting.allowsRemoval && setting.controlKind != .folder && !setting.isTypography {
           Button(action: remove) {
             Text("Use Ghostty/default").font(IbudoTheme.swiftUIFont(size: 11))
           }
@@ -55,8 +56,8 @@ struct SettingsFieldView: View {
       VStack(alignment: .leading, spacing: 3) {
         Text(setting.label)
         Text(rowHelp).font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(IbudoTheme.secondaryText)
-        // The folder row's value already reads "Ask every time" when unset.
-        if setting.allowsRemoval && setting.controlKind != .folder {
+        // The folder and typography rows' values already say when they are unset.
+        if setting.allowsRemoval && setting.controlKind != .folder && !setting.isTypography {
           Text(
             configuration.current.configSourcePresence.contains(setting.rawValue)
               ? "Explicit override" : unsetCaption
@@ -89,13 +90,7 @@ struct SettingsFieldView: View {
     }
   }
 
-  private var unsetCaption: String {
-    switch setting {
-    case .uiFont, .uiFontSize, .monoFont, .monoFontSize, .monoFontWeight:
-      "Not set; follows Ghostty or the system font"
-    default: "Ghostty/default; shown value is the Ibudo fallback"
-    }
-  }
+  private var unsetCaption: String { "Ghostty/default; shown value is the Ibudo fallback" }
 
   private var rowHelp: String {
     switch setting {
@@ -107,6 +102,14 @@ struct SettingsFieldView: View {
   }
 
   @ViewBuilder private var control: some View {
+    if setting.isTypography {
+      typographyMenu
+    } else {
+      standardControl
+    }
+  }
+
+  @ViewBuilder private var standardControl: some View {
     switch setting.controlKind {
     case .text, .number:
       TextField(
@@ -199,6 +202,85 @@ struct SettingsFieldView: View {
           .monospacedDigit().frame(width: 45, alignment: .trailing)
       }.accessibilityElement(children: .contain)
     }
+  }
+
+  /// Like the folder pop-up: the unset default is the first item, and choosing saves at once.
+  private var typographyMenu: some View {
+    let items = typographyItems
+    let selection = typographySelection
+    return Menu {
+      Picker(
+        "",
+        selection: Binding(
+          get: { selection },
+          set: { $0.isEmpty ? remove() : choose($0) })
+      ) {
+        Text(typographyDefaultLabel).tag("")
+        if !selection.isEmpty && !items.contains(where: { $0.value == selection }) {
+          Text(selection).tag(selection)
+        }
+        ForEach(items, id: \.value) { Text($0.label).tag($0.value) }
+      }
+      .pickerStyle(.inline).labelsHidden()
+    } label: {
+      Text(currentLabel(selection, items: items)).lineLimit(1).truncationMode(.tail)
+    }
+    .frame(maxWidth: 200, alignment: .trailing)
+    .accessibilityLabel(setting.label)
+    .accessibilityIdentifier(setting.rawValue)
+  }
+
+  private func currentLabel(_ selection: String, items: [(value: String, label: String)]) -> String {
+    if selection.isEmpty { return typographyDefaultLabel }
+    return items.first { $0.value == selection }?.label ?? selection
+  }
+
+  /// "" when the key is not in the config file. Sizes read as whole points when they are.
+  private var typographySelection: String {
+    guard configuration.current.configSourcePresence.contains(setting.rawValue) else { return "" }
+    switch setting {
+    case .uiFontSize, .monoFontSize: return Double(field.text).map(FontMenu.sizeText) ?? field.text
+    default: return field.text
+    }
+  }
+
+  private var typographyDefaultLabel: String {
+    let defaults = configuration.defaultFonts
+    return switch setting {
+    case .uiFont: "System"
+    case .monoFont: FontMenu.defaultMonoFontLabel(defaults)
+    case .uiFontSize: FontMenu.defaultSizeLabel(defaults.uiSize)
+    case .monoFontSize: FontMenu.defaultSizeLabel(defaults.monoSize)
+    default: "Default (\(FontMenu.weightName(defaults.monoWeight)))"
+    }
+  }
+
+  private var typographyItems: [(value: String, label: String)] {
+    switch setting {
+    case .uiFont: Self.installedFamilies.map { ($0, $0) }
+    case .monoFont: Self.fixedPitchFamilies.map { ($0, $0) }
+    case .uiFontSize: FontMenu.uiSizes.map { (String($0), String($0)) }
+    case .monoFontSize: FontMenu.monoSizes.map { (String($0), String($0)) }
+    default: FontMenu.weights.map { (String($0.value), $0.name) }
+    }
+  }
+
+  private static let installedFamilies = NSFontManager.shared.availableFontFamilies.sorted {
+    $0.localizedCaseInsensitiveCompare($1) == .orderedAscending
+  }
+
+  private static let fixedPitchFamilies: [String] = {
+    let names = NSFontManager.shared.availableFontNames(with: .fixedPitchFontMask) ?? []
+    return Set(names.compactMap { NSFont(name: $0, size: 12)?.familyName })
+      .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+  }()
+
+  private func choose(_ value: String) {
+    beginEditing()
+    field.text = value
+    field.removesOverride = false
+    field.dirty = true
+    commit()
   }
 
   private func beginEditing() {

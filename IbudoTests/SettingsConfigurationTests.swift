@@ -180,9 +180,9 @@ final class SettingsConfigurationTests: XCTestCase {
     let runtime = try TerminalRuntimeBootstrapTests.runtime(
       adapter: adapter, configuration: owner.current)
     let shared = try XCTUnwrap(runtime.settingsConfiguration)
-    XCTAssertFalse(shared.save(.monoFontSize, value: "19", expected: try shared.source()))
+    XCTAssertFalse(shared.save(.monoFontSize, value: "17", expected: try shared.source()))
     XCTAssertTrue(shared.terminalApplicationPending)
-    XCTAssertEqual(shared.current.config.appearance.monoFontSize, 19)
+    XCTAssertEqual(shared.current.config.appearance.monoFontSize, 17)
     try Data("[invalid".utf8).write(to: shared.current.paths.configURL)
     XCTAssertFalse(shared.reloadFiles())
     let projection = WorkspaceTabActionContextProjection(
@@ -196,8 +196,8 @@ final class SettingsConfigurationTests: XCTestCase {
         prepare: { runtime.terminalRuntimeBootstrap.prepare($0, in: $1) }))
     let request = try XCTUnwrap(adapter.prepareRequests.last)
     XCTAssertEqual(request.paneContentID, "pane-2")
-    XCTAssertTrue(request.effectiveConfiguration?.contents.contains("font-size = 19") == true)
-    XCTAssertNotEqual(runtime.configuration?.config.appearance.monoFontSize, 19)
+    XCTAssertTrue(request.effectiveConfiguration?.contents.contains("font-size = 17") == true)
+    XCTAssertNotEqual(runtime.configuration?.config.appearance.monoFontSize, 17)
   }
 
   func testSettingsEventsNeverDispatchWorkspaceBindings() throws {

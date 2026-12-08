@@ -109,8 +109,6 @@ public struct IbudoConfigLoader {
       setting.legacyKey.map { ($0, setting.rawValue) }
     })
 
-  private static let monoFontSizeRange: ClosedRange<Double> = 6...48
-
   private static let knownKeys = Set(appliers.keys)
 
   private static let appliers: [String: ConfigApplier] = [
@@ -134,18 +132,18 @@ public struct IbudoConfigLoader {
     },
     "appearance.ui_font_size": { value, config in
       config.appearance.uiFontSize = try double(
-        value, key: "appearance.ui_font_size", range: 9...24)
+        value, key: "appearance.ui_font_size", range: FontResolver.uiSizeRange)
     },
     "appearance.mono_font": { value, config in
       config.appearance.monoFont = try nonEmptyString(value, key: "appearance.mono_font")
     },
     "appearance.mono_font_size": { value, config in
       config.appearance.monoFontSize = try double(
-        value, key: "appearance.mono_font_size", range: monoFontSizeRange)
+        value, key: "appearance.mono_font_size", range: FontResolver.monoSizeRange)
     },
     "appearance.mono_font_weight": { value, config in
       config.appearance.monoFontWeight = try int(
-        value, key: "appearance.mono_font_weight", range: 100...900)
+        value, key: "appearance.mono_font_weight", range: FontResolver.weightRange)
     },
     "browser.default_search_engine": { value, config in
       config.browser.defaultSearchEngine = try enumValue(
@@ -171,7 +169,7 @@ public struct IbudoConfigLoader {
     },
     "terminal.profile.global.font_size": { value, config in
       config.appearance.monoFontSize = try double(
-        value, key: "terminal.profile.global.font_size", range: monoFontSizeRange)
+        value, key: "terminal.profile.global.font_size", range: FontResolver.monoSizeRange)
     },
     "terminal.profile.global.shell_integration": { value, config in
       config.terminal.global.shellIntegration = try bool(

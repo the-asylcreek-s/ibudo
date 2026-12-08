@@ -43,7 +43,8 @@ theme_source = "ghostty"
 theme = "gruvbox"
 background_opacity = 0.5
 background_glass = "regular"
-# Optional: ui_font, ui_font_size (default 13), mono_font, mono_font_size, mono_font_weight
+# Optional: ui_font, ui_font_size (12-20, default 13), mono_font, mono_font_size (10-18),
+# mono_font_weight (100-900)
 
 [ghostty]
 config_path = "~/.config/ghostty/config"
