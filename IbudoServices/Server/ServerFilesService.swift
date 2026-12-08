@@ -143,7 +143,7 @@ public actor ServerFilesService {
 
   public func list(
     root rawRoot: String, path rawPath: String, filters: FileTreeFilters, owner: ServerIdentity,
-    isCurrent: @Sendable () async -> Bool = { true }
+    isCurrent: @escaping @Sendable () async -> Bool = { true }
   ) async throws -> FileTreeDirectoryListing {
     struct Payload: Encodable, Sendable {
       let root: String
@@ -163,11 +163,6 @@ public actor ServerFilesService {
       let token: String
       let pages: Int
     }
-    struct Page: Encodable, Sendable {
-      let token: String
-      let page: Int
-      let root: String
-    }
     let root = try FileTreePolicy.validateLocalAbsolutePath(rawRoot)
     let path = try FileTreePolicy.validateLocalAbsolutePath(rawPath)
     guard try FileTreePolicy.isLexicallyContained(path: path, root: root)
@@ -182,16 +177,11 @@ public actor ServerFilesService {
       identity: owner, returning: Listing.self
     ).value
     guard reply.pages >= 0, reply.pages <= 124 else { throw ServerServiceError.invalidResponse }
-    var values = reply.entries
-    for page in 0..<reply.pages {
-      guard await isCurrent() else { throw ServerServiceError.staleIdentity }
-      values += try await client.execute(
-        method: "files.page",
-        payload: Page(token: reply.token, page: page, root: root), identity: owner,
-        returning: [Entry].self
-      ).value
-    }
-    let entries = try values.map { entry in
+    let pages: [[Entry]] = try await fetchPages(
+      token: reply.token, pages: reply.pages, root: root, owner: owner
+    ) { guard await isCurrent() else { throw ServerServiceError.staleIdentity } }
+    guard await isCurrent() else { throw ServerServiceError.staleIdentity }
+    let entries = try (reply.entries + pages.joined()).map { entry in
       try FileTreeEntry(
         rootPath: root,
         absolutePath: (path as NSString).appendingPathComponent(entry.name),
