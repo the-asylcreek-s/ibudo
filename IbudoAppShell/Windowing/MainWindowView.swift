@@ -339,7 +339,8 @@ public struct MainWindowView: View {
                 dispatchRemoteWorkspaceAction: $0.dispatchRemoteWorkspaceAction,
                 onDragCancelled: $0.onTabDragCancelled,
                 renameIntent: $0.renameIntent,
-                onSwitcherClosed: $0.onSwitcherClosed)
+                onSwitcherClosed: $0.onSwitcherClosed,
+                isCommandPaletteOpen: commandPaletteController?.isOpen == true)
             }
           },
           leaderKey: {
