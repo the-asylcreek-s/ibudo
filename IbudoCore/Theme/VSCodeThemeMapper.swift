@@ -19,7 +19,9 @@ public enum VSCodeThemeMapper {
     guard let background = raw.color("editor.background") else {
       throw ThemeError.missingRequiredColor("editor.background")
     }
-    guard let foreground = raw.color("editor.foreground", over: background) ?? raw.color("foreground", over: background)
+    guard
+      let foreground = raw.color("editor.foreground", over: background)
+        ?? raw.color("foreground", over: background)
     else {
       throw ThemeError.missingRequiredColor("editor.foreground")
     }
@@ -48,12 +50,20 @@ public enum VSCodeThemeMapper {
     return ThemeDefinition.Chrome(
       background: background, foreground: foreground, accent: accent,
       selectedText: first(
-        ["list.activeSelectionForeground", "list.highlightForeground"], fallback: accent),
-      error: first(["editorError.foreground", "errorForeground"], fallback: ThemeFallback.error),
-      warning: first(["editorWarning.foreground"], fallback: ThemeFallback.warning),
+        [
+          "list.activeSelectionForeground", "list.highlightForeground", "terminal.ansiBrightYellow",
+        ],
+        fallback: accent),
+      error: first(
+        ["editorError.foreground", "errorForeground", "terminal.ansiRed"],
+        fallback: ThemeFallback.error),
+      warning: first(
+        ["editorWarning.foreground", "terminal.ansiYellow"], fallback: ThemeFallback.warning),
       success: first(
-        ["gitDecoration.addedResourceForeground", "testing.iconPassed",
-          "editorGutter.addedBackground"],
+        [
+          "gitDecoration.addedResourceForeground", "testing.iconPassed",
+          "editorGutter.addedBackground", "terminal.ansiGreen",
+        ],
         fallback: ThemeFallback.success))
   }
 
@@ -84,7 +94,9 @@ public enum VSCodeThemeMapper {
 
   // MARK: - Syntax
 
-  private static func syntax(_ raw: RawTheme, background: ThemeColor) -> [ThemeDefinition.SyntaxRule] {
+  private static func syntax(_ raw: RawTheme, background: ThemeColor) -> [ThemeDefinition
+    .SyntaxRule]
+  {
     raw.tokenColors.compactMap { rule in
       guard let settings = rule["settings"] as? [String: Any] else { return nil }
       let foreground = (settings["foreground"] as? String)

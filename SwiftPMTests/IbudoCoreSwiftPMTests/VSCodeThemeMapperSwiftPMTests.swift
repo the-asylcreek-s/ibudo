@@ -62,24 +62,46 @@ struct VSCodeThemeMapperSwiftPMTests {
   @Test
   func accentFallsBackFromLinkToButtonToFocusBorder() throws {
     func accent(_ colors: String) throws -> String {
-      try map(["/themes/root.json": ##"{"colors": {"editor.background": "#000000", "editor.foreground": "#ffffff", \##(colors)}}"##])
-        .chrome.accent.hex
+      try map([
+        "/themes/root.json":
+          ##"{"colors": {"editor.background": "#000000", "editor.foreground": "#ffffff", \##(colors)}}"##
+      ])
+      .chrome.accent.hex
     }
     // 50% blue button over black.
-    #expect(try accent(##""button.background": "#0000ff80", "focusBorder": "#00ff00""##) == "#000080")
+    #expect(
+      try accent(##""button.background": "#0000ff80", "focusBorder": "#00ff00""##) == "#000080")
     #expect(try accent(##""focusBorder": "#00ff00""##) == "#00ff00")
     #expect(
-      try accent(##""textLink.foreground": "#ff0000", "button.background": "#0000ff""##) == "#ff0000")
+      try accent(##""textLink.foreground": "#ff0000", "button.background": "#0000ff""##)
+        == "#ff0000")
   }
 
   @Test
   func themeWithoutAnsiKeysHasEmptyPalette() throws {
     let theme = try map([
-      "/themes/root.json": ##"{"colors": {"editor.background": "#101010", "editor.foreground": "#eeeeee"}}"##
+      "/themes/root.json":
+        ##"{"colors": {"editor.background": "#101010", "editor.foreground": "#eeeeee"}}"##
     ])
     #expect(theme.terminal.palette.isEmpty)
     #expect(theme.terminal.background?.hex == "#101010")
     #expect(theme.chrome.error.hex == "#cc241d")
+  }
+
+  /// Status colours come from the theme's own ANSI colours before the fixed fallbacks.
+  @Test
+  func statusColoursFallBackToTerminalAnsi() throws {
+    let theme = try map([
+      "/themes/root.json": ##"""
+      {"colors": {"editor.background": "#101010", "editor.foreground": "#eeeeee",
+        "terminal.ansiRed": "#aa0000", "terminal.ansiYellow": "#aaaa00",
+        "terminal.ansiGreen": "#00aa00", "terminal.ansiBrightYellow": "#ffff55"}}
+      """##
+    ])
+    #expect(theme.chrome.error.hex == "#aa0000")
+    #expect(theme.chrome.warning.hex == "#aaaa00")
+    #expect(theme.chrome.success.hex == "#00aa00")
+    #expect(theme.chrome.selectedText.hex == "#ffff55")
   }
 
   @Test
@@ -136,7 +158,9 @@ struct VSCodeThemeMapperSwiftPMTests {
   @Test
   func includeChainBeyondDepthLimitThrows() {
     var files = ["/themes/root.json": ##"{"include": "./t1.json"}"##]
-    for index in 1..<12 { files["/themes/t\(index).json"] = ##"{"include": "./t\##(index + 1).json"}"## }
+    for index in 1..<12 {
+      files["/themes/t\(index).json"] = ##"{"include": "./t\##(index + 1).json"}"##
+    }
     #expect(throws: ThemeError.includeDepthExceeded) { try map(files) }
   }
 
@@ -151,7 +175,8 @@ struct VSCodeThemeMapperSwiftPMTests {
   func tokenColorsPathIsUnsupported() {
     #expect(throws: ThemeError.unsupportedTokenColors) {
       try map([
-        "/themes/root.json": ##"{"tokenColors": "./theme.tmTheme", "colors": {"editor.background": "#000000"}}"##
+        "/themes/root.json":
+          ##"{"tokenColors": "./theme.tmTheme", "colors": {"editor.background": "#000000"}}"##
       ])
     }
   }
