@@ -100,9 +100,12 @@ public enum FontResolver {
       mono = .system
     }
 
+    // Ghostty's own family needs no override, which keeps its bold and italic settings.
     let terminalFamily: String?
-    if let monoFamily {
+    if let monoFamily, monoFamily != ghosttyFamily {
       terminalFamily = monoFamily
+    } else if monoFamily != nil {
+      terminalFamily = nil
     } else if ghostty != nil, ghosttyFamily == nil {
       terminalFamily = systemMonospacedFamily
     } else {

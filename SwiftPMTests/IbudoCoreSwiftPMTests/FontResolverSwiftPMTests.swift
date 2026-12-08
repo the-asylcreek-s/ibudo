@@ -56,6 +56,12 @@ struct FontResolverSwiftPMTests {
     #expect(plan == TerminalFontPlan(family: "Commit Mono", size: nil, weight: nil))
   }
 
+  @Test func terminalPlanSkipsAFamilyGhosttyAlreadyUses() {
+    let plan = FontResolver.resolve(.init(monoFamily: "Maple Mono"), ghostty: maple)
+    #expect(plan.terminal.family == nil)
+    #expect(plan.mono == .named("Maple Mono"))
+  }
+
   @Test func terminalPlanInjectsSystemMonoWhenNothingIsSetAnywhere() {
     let unset = GhosttyFontDefaults(families: [], size: 13)
     #expect(

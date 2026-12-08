@@ -88,10 +88,15 @@ public struct TerminalConfigSandwichRenderer: Sendable {
   }
 
   private func renderLines(_ override: TerminalConfigOverride) -> [String] {
-    // Ghostty appends repeated font-family lines; an empty value resets the inherited list.
-    if case .fontFamily = override { return [#"font-family = """#, render(override)] }
+    // Ghostty appends repeated font-family lines; an empty value resets the inherited list. The
+    // imported bold/italic families and named styles belong to the replaced family, so reset them too.
+    if case .fontFamily = override { return Self.fontFamilyResets + [render(override)] }
     return [render(override)]
   }
+
+  private static let fontFamilyResets =
+    ["", "-bold", "-italic", "-bold-italic"].map { #"font-family\#($0) = """# }
+    + ["", "-bold", "-italic", "-bold-italic"].map { "font-style\($0) = default" }
 
   private func render(_ override: TerminalConfigOverride) -> String {
     switch override {

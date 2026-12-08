@@ -170,6 +170,14 @@ struct TerminalConfigSandwichRendererTests {
 }
 
 struct TerminalConfigAppearanceRendererTests {
+  /// A family override replaces Ghostty's whole font setup, including its bold/italic families and
+  /// named styles (the owner's Ghostty config sets all of them for Maple Mono).
+  private static let familyResets = [
+    #"font-family = """#, #"font-family-bold = """#, #"font-family-italic = """#,
+    #"font-family-bold-italic = """#, "font-style = default", "font-style-bold = default",
+    "font-style-italic = default", "font-style-bold-italic = default",
+  ]
+
   private func appearanceSection(_ overrides: [TerminalConfigOverride], imported: String? = nil)
     -> [String]
   {
@@ -187,24 +195,22 @@ struct TerminalConfigAppearanceRendererTests {
     return Array(tail.prefix { !$0.hasPrefix("# ") })
   }
 
-  @Test func legacyConfigRendersMonoFontAtThirteen() {
-    // The owner's legacy keys resolve to mono "Maple Mono" at 13 with no weight.
+  @Test func legacyConfigMatchingGhosttyLeavesItsFamilyAlone() {
+    // The owner's legacy keys resolve to mono "Maple Mono" at 13, which Ghostty already uses with
+    // its own bold/italic setup; overriding the family would drop that setup.
     let fonts = FontResolver.resolve(
       FontPreferences(monoFamily: "Maple Mono", monoSize: 13),
       ghostty: GhosttyFontDefaults(families: ["Maple Mono"], size: 13))
     #expect(
-      appearanceSection(TerminalConfigOverride.fontOverrides(fonts.terminal)) == [
-        #"font-family = """#, #"font-family = "Maple Mono""#, "font-size = 13",
-      ])
+      appearanceSection(TerminalConfigOverride.fontOverrides(fonts.terminal)) == ["font-size = 13"])
   }
 
   @Test func nothingSetRendersOnlyTheSystemMonospacedFamily() {
     let fonts = FontResolver.resolve(
       FontPreferences(), ghostty: GhosttyFontDefaults(families: [], size: 13))
     #expect(
-      appearanceSection(TerminalConfigOverride.fontOverrides(fonts.terminal)) == [
-        #"font-family = """#, #"font-family = ".AppleSystemUIFontMonospaced""#,
-      ])
+      appearanceSection(TerminalConfigOverride.fontOverrides(fonts.terminal))
+        == Self.familyResets + [#"font-family = ".AppleSystemUIFontMonospaced""#])
   }
 
   @Test func ghosttyOwnedFontRendersNoSection() {
@@ -217,10 +223,10 @@ struct TerminalConfigAppearanceRendererTests {
     let fonts = FontResolver.resolve(
       FontPreferences(monoFamily: "Maple Mono", monoSize: 14, monoWeight: 500), ghostty: nil)
     #expect(
-      appearanceSection(TerminalConfigOverride.fontOverrides(fonts.terminal)) == [
-        #"font-family = """#, #"font-family = "Maple Mono""#, "font-size = 14",
-        "font-variation = wght=500",
-      ])
+      appearanceSection(TerminalConfigOverride.fontOverrides(fonts.terminal))
+        == Self.familyResets + [
+          #"font-family = "Maple Mono""#, "font-size = 14", "font-variation = wght=500",
+        ])
   }
 
   @Test func emptyAppearanceOverridesRenderNoSection() {
@@ -247,8 +253,7 @@ struct TerminalConfigAppearanceRendererTests {
     #expect(rendered.postRecursiveContents.contains("# ibudo_appearance\nfont-size = 14\n"))
   }
 
-  @Test func familyOverrideResetsInheritedFamiliesFirst() {
-    #expect(
-      appearanceSection([.fontFamily("A")]) == [#"font-family = """#, #"font-family = "A""#])
+  @Test func familyOverrideResetsInheritedFamiliesAndStylesFirst() {
+    #expect(appearanceSection([.fontFamily("A")]) == Self.familyResets + [#"font-family = "A""#])
   }
 }

@@ -11,8 +11,11 @@ import XCTest
 final class SettingsConfigurationTests: XCTestCase {
   private var root: URL!
   private var owner: AppConfigurationOwner!
+  private var originalFonts: ResolvedFonts!
 
   override func setUpWithError() throws {
+    // The owner applies its fonts to the shared `FontState`; restore them for later tests.
+    originalFonts = FontState.shared.fonts
     root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let configuration = try ConfigurationBootstrapper(pathResolver: .testing(configRootURL: root))
       .bootstrap()
@@ -23,6 +26,7 @@ final class SettingsConfigurationTests: XCTestCase {
     try FileManager.default.removeItem(at: root)
     AppAppearanceState.shared.apply(opacity: 0.5, glass: "regular")
     owner = nil
+    FontState.shared.apply(originalFonts)
   }
 
   func testSettingActionsShareEditorAndRejectStaleSource() async throws {
