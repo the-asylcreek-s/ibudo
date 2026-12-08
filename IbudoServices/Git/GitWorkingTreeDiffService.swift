@@ -620,8 +620,7 @@ public final class GitWorkingTreeDiffService: @unchecked Sendable {
           repositoryID: request.repositoryID,
           path: entry.element.path,
           generation: request.generation,
-          fileIndex: entry.offset,
-          byteLimit: 2 * 1_024 * 1_024, lineLimit: 10_000)
+          fileIndex: entry.offset)
       }
     } catch is CancellationError {
       throw GitWorkingTreeDiffError.cancelled

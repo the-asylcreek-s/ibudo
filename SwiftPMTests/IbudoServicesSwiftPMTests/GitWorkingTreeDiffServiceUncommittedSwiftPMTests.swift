@@ -124,17 +124,17 @@ struct GitWorkingTreeDiffServiceUncommittedSwiftPMTests {
   }
 
   @Test
-  func untrackedFileOverThePreviewCapIsNotReadPastItsHead() async throws {
+  func untrackedFileOverTheSidebarCapStillRendersInFull() async throws {
+    // The sidebar's "Open full diff" sends files over its preview cap here, so this pane must not cap them.
     let repo = try UncommittedRepository()
     defer { repo.remove() }
-    try repo.write("big.txt", String(repeating: "x\n", count: 1_572_864))
-    let files = UntrackedReadRecorder()
+    try repo.write("big.txt", String(repeating: "x\n", count: 12_000))
 
-    let snapshot = try await repo.acquire(files: files)
+    let snapshot = try await repo.acquire()
 
     let big = try #require(snapshot.document.files.first { $0.displayPath == "big.txt" })
-    #expect(big.fallback == .metadataOnly(reason: "sidebar_preview_limit"))
-    #expect(await files.bytesRead(of: "big.txt") <= GitRemoteLimits.chunkBytes)
+    #expect(big.fallback == nil)
+    #expect(big.stats.additions == 12_000)
   }
 
   @Test
@@ -154,12 +154,9 @@ struct GitWorkingTreeDiffServiceUncommittedSwiftPMTests {
 private actor UntrackedReadRecorder: GitRepositoryFiles {
   private let local = GitLocalRepositoryFiles()
   private let heldPath: String?
-  private var bytes: [String: Int] = [:]
   private var statted: Set<String> = []
 
   init(holdFirstStatUntilOthersStarted heldPath: String? = nil) { self.heldPath = heldPath }
-
-  func bytesRead(of path: String) -> Int { bytes[path, default: 0] }
 
   func stat(repositoryID: GitRepositoryID, path: String) async throws -> GitRepositoryFileInfo {
     statted.insert(path)
@@ -171,9 +168,7 @@ private actor UntrackedReadRecorder: GitRepositoryFiles {
   }
 
   func read(repositoryID: GitRepositoryID, path: String, offset: Int64, maxBytes: Int) async throws -> Data {
-    let data = try await local.read(repositoryID: repositoryID, path: path, offset: offset, maxBytes: maxBytes)
-    bytes[path, default: 0] += data.count
-    return data
+    try await local.read(repositoryID: repositoryID, path: path, offset: offset, maxBytes: maxBytes)
   }
 
   func markerExists(
