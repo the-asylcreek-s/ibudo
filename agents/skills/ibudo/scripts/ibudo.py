@@ -1797,7 +1797,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_search)
 
     p = sub.add_parser("settings-get", parents=[common], help="Read one Ibudo setting and revision token")
-    p.add_argument("setting", help="Setting key (e.g. terminal.profile.global.font_size)")
+    p.add_argument("setting", help="Setting key (e.g. appearance.mono_font_size)")
     p.set_defaults(func=cmd_settings_get)
 
     p = sub.add_parser("action", parents=[common], help="Run or check an allowlisted Ibudo.app action")
