@@ -9,16 +9,20 @@ final class FilePreviewSyntaxController {
   private struct Request: Equatable {
     let source: String
     let path: String
+    /// Colours from another syntax theme are stale even for the same source.
+    let syntaxRevision: Int
 
     // Token offsets are UTF-16, so canonically equivalent sources still need a new highlight.
     static func == (lhs: Request, rhs: Request) -> Bool {
-      lhs.path == rhs.path && lhs.source.hasSameUTF8(as: rhs.source)
+      lhs.path == rhs.path && lhs.syntaxRevision == rhs.syntaxRevision
+        && lhs.source.hasSameUTF8(as: rhs.source)
     }
   }
 
   private let drawing = NativeSyntaxDrawing()
   private weak var textView: NSTextView?
   private var request: Request?
+  private var lastInput: (source: String, filePath: String?, highlight: FilePreviewSyntaxHighlighter?)?
   private var generation = UUID()
   private(set) var task: Task<Void, Never>?
 
@@ -34,11 +38,13 @@ final class FilePreviewSyntaxController {
   ) {
     self.textView = textView
     textView.layoutManager?.delegate = drawing
+    lastInput = (source, filePath, highlight)
     guard let highlight, let filePath else {
       stop()
       return
     }
-    let next = Request(source: source, path: filePath)
+    let revision = ThemeState.shared.syntaxRevision
+    let next = Request(source: source, path: filePath, syntaxRevision: revision)
     guard request != next else { return }
     stop()
     request = next
@@ -50,7 +56,9 @@ final class FilePreviewSyntaxController {
       do {
         let tokens = try await highlight(source, language)
         try Task.checkCancellation()
-        guard let self, self.generation == current else { return }
+        guard let self, self.generation == current,
+          ThemeState.shared.syntaxRevision == revision
+        else { return }
         let length = source.utf16.count
         let ranges = tokens.compactMap { token -> (NSRange, String)? in
           guard token.offset >= 0, token.length > 0, token.offset <= length - token.length else {
@@ -64,6 +72,14 @@ final class FilePreviewSyntaxController {
         // Highlighting is optional; the source remains readable after failure or cancellation.
       }
     }
+  }
+
+  /// Re-runs the last update, so a new syntax theme recolours the file.
+  func refresh() {
+    guard let textView, let lastInput else { return }
+    update(
+      textView: textView, source: lastInput.source, filePath: lastInput.filePath,
+      highlight: lastInput.highlight)
   }
 
   func stop() {
