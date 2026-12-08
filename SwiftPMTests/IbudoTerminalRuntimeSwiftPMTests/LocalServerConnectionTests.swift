@@ -1,5 +1,7 @@
 import Darwin
 import Foundation
+import IbudoCore
+import IbudoServices
 import Testing
 
 @testable import IbudoTerminalRuntime
@@ -32,5 +34,51 @@ struct LocalServerConnectionTests {
     var iterator = received.stream.makeAsyncIterator()
     #expect(await iterator.next() == 6 * 1024 * 1024)
     #expect(await iterator.next() == 2)
+  }
+
+  /// With no terminal pane open, the session stream is what brings a stopped server back.
+  @Test(.timeLimit(.minutes(1))) func sessionStreamStartsAStoppedLocalServer() async throws {
+    let directory = try #require(mkdtemp(strdup("/tmp/ibudo-XXXXXX")).map { String(cString: $0) })
+    defer { try? FileManager.default.removeItem(atPath: directory) }
+    let path = directory + "/server.sock"
+    let server = StartedServer()
+    let service = LocalServerService(
+      socketPath: path,
+      start: {
+        server.launch(path: path)
+        return ("fixture", false)
+      })
+    let stream = ServerConnection.local(service).sessionStream(
+      identity: ServerIdentity(serverID: "installation", epoch: "epoch"))
+    defer { stream.stop() }
+
+    var peer = server.peer
+    for _ in 0..<2_500 where peer == nil {
+      try await Task.sleep(for: .milliseconds(2))
+      peer = server.peer
+    }
+    let started = try #require(peer, "the stream never started the stopped server")
+    let fd = await started.acceptConnection()
+    try #require(fd >= 0)
+    defer { Darwin.close(fd) }
+    let request = try await readFrame(fd)
+    #expect(request?.service?.method == ServerSessionStream.method)
+    #expect(server.launches == 1)
+  }
+}
+
+/// Binds its socket only when the service starts it, like a server that was stopped.
+private final class StartedServer: @unchecked Sendable {
+  private let lock = NSLock()
+  private var started: PrivateSocketPeer?
+  private var count = 0
+  var peer: PrivateSocketPeer? { lock.withLock { started } }
+  var launches: Int { lock.withLock { count } }
+
+  func launch(path: String) {
+    lock.withLock {
+      count += 1
+      started = try? PrivateSocketPeer(path: path)
+    }
   }
 }
