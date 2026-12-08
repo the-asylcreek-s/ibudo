@@ -19,15 +19,11 @@ import (
 
 func TestGitStreamDiscoveryInputAndCancellation(t *testing.T) {
 	t.Parallel()
-	home, err := os.UserHomeDir()
+	// The service canonicalises roots, and macOS temp dirs sit behind the /var -> /private/var link.
+	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	root, err := os.MkdirTemp(filepath.Join(home, "Documents"), "ibudo-git-wire-test-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(root)
 	if output, err := exec.Command("git", "-C", root, "init").CombinedOutput(); err != nil {
 		t.Fatalf("%v %s", err, output)
 	}

@@ -16,19 +16,11 @@ import (
 
 func fixture(t *testing.T) string {
 	t.Helper()
-	home, err := os.UserHomeDir()
+	// The service canonicalises roots, and macOS temp dirs sit behind the /var -> /private/var link.
+	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	documents := filepath.Join(home, "Documents")
-	if err := os.MkdirAll(documents, 0700); err != nil {
-		t.Fatal(err)
-	}
-	root, err := os.MkdirTemp(documents, "ibudo-remote-git-test-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(root) })
 	return root
 }
 
