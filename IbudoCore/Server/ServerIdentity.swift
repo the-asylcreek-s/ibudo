@@ -65,9 +65,10 @@ public enum ServerProtocol {
   public static let envelopeVersion = 1
   public static let terminalRange = minimumTerminalVersion...terminalVersion
 
-  /// A peer that sends no minimum speaks only its current version. A malformed range is nil.
+  /// A peer that sends no minimum (or 0, as the Go server does) speaks only its current version.
+  /// A malformed range is nil.
   public static func peerTerminalRange(minimum: Int?, current: Int) -> ClosedRange<Int>? {
-    let low = minimum ?? current
+    let low = minimum.flatMap { $0 == 0 ? nil : $0 } ?? current
     guard low >= 1, low <= current else { return nil }
     return low...current
   }

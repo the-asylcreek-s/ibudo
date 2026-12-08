@@ -180,7 +180,8 @@ Protocol 3 requires the host services used by panels. Protocol 2 supported termi
 Each side speaks an inclusive range of terminal protocol versions, from its minimum to
 its current version. Today the range is 3 to 3. Two sides work together when their ranges
 overlap. A peer that sends no `minimumProtocolVersion` is treated as having
-`minimum = current`; every server built before ranges did this. A range whose minimum is
+`minimum = current`; every server built before ranges did this. A `minimumProtocolVersion`
+of 0 means the same as absent. A range whose minimum is
 below 1 or above its current version is malformed and incompatible.
 
 When the ranges do not overlap, the viewer's highest version below the remote's lowest is
