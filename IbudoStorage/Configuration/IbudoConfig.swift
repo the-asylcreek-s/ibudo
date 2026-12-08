@@ -42,7 +42,7 @@ public struct IbudoConfig: Equatable, Sendable {
       pullRequestOpenDestination: .systemBrowser),
     ghostty: Ghostty(configPath: "~/.config/ghostty/config", readUserConfig: true),
     terminal: Terminal(
-      global: Terminal.Global(fontFamily: "Maple Mono", fontSize: 13, shellIntegration: true),
+      global: Terminal.Global(shellIntegration: true),
       perPane: Terminal.PerPane(enabled: true),
       whenLastPaneExits: .default
     ),
@@ -64,6 +64,12 @@ public struct IbudoConfig: Equatable, Sendable {
     public var theme: String
     public var backgroundOpacity: Double
     public var backgroundGlass: BackgroundGlass
+    public var uiFont: String?
+    public var uiFontSize: Double = FontResolver.baseUISize
+    public var monoFont: String?
+    public var monoFontSize: Double?
+    /// 100...900.
+    public var monoFontWeight: Int?
   }
 
   public enum ThemeSource: String, Sendable {
@@ -92,8 +98,6 @@ public struct IbudoConfig: Equatable, Sendable {
     public var whenLastPaneExits: TerminalLastPaneExitPolicy
 
     public struct Global: Equatable, Sendable {
-      public var fontFamily: String
-      public var fontSize: Double
       public var shellIntegration: Bool
     }
 

@@ -28,7 +28,8 @@ Config ownership:
 | Window opacity | Ibudo | Ibudo TOML |
 | Window glass style | Ibudo | Ibudo TOML |
 | Terminal theme | Ghostty | Ghostty config |
-| Terminal font | Ghostty | Ghostty config |
+| Interface font and size | Ibudo | Ibudo TOML (`appearance.ui_font`, `ui_font_size`) |
+| Monospace font, size and weight | Ghostty, overridable by Ibudo | Ghostty config, or Ibudo TOML (`appearance.mono_font`, `mono_font_size`, `mono_font_weight`) |
 | Terminal palette | Ghostty | Ghostty config |
 | Terminal cursor | Ghostty | Ghostty config |
 | Terminal shell integration | Ghostty/Ibudo integration layer | Ghostty config plus Ibudo overrides where required |
@@ -42,19 +43,20 @@ theme_source = "ghostty"
 theme = "gruvbox"
 background_opacity = 0.5
 background_glass = "regular"
+# Optional: ui_font, ui_font_size (default 13), mono_font, mono_font_size, mono_font_weight
 
 [ghostty]
 config_path = "~/.config/ghostty/config"
 read_user_config = true
 
 [terminal.profile.global]
-font_family = "Maple Mono"
-font_size = 13
 shell_integration = true
 
 [terminal.profile.per_pane]
 enabled = true
 ```
+
+The legacy keys `terminal.profile.global.font_family` and `font_size` are still read as `appearance.mono_font` and `mono_font_size`. A new key wins over its legacy key. The settings editor removes the legacy key whenever it sets or resets the new one. Files are never rewritten otherwise.
 
 Ghostty config pipeline:
 

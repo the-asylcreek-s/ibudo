@@ -63,16 +63,16 @@ final class SettingsConfigurationTests: XCTestCase {
     XCTAssertTrue(owner.save(.backgroundOpacity, value: "0.7", expected: try owner.source()))
     XCTAssertEqual(owner.current.config.appearance.backgroundOpacity, 0.7)
     XCTAssertEqual(reloads, 0)
-    XCTAssertTrue(owner.save(.fontSize, value: "18", expected: try owner.source()))
+    XCTAssertTrue(owner.save(.monoFontSize, value: "18", expected: try owner.source()))
     XCTAssertEqual(reloads, 1)
     let provider = TerminalConfigReloadConfigurationProvider(
       configuration: owner.startup, owner: owner)
-    XCTAssertEqual(try provider.configurationForReload()?.config.terminal.global.fontSize, 18)
+    XCTAssertEqual(try provider.configurationForReload()?.config.appearance.monoFontSize, 18)
     XCTAssertEqual(
-      owner.current.configSourcePresence.contains(ConfigurationSetting.fontSize.rawValue), true)
-    XCTAssertTrue(owner.save(.fontSize, value: nil, expected: try owner.source()))
+      owner.current.configSourcePresence.contains(ConfigurationSetting.monoFontSize.rawValue), true)
+    XCTAssertTrue(owner.save(.monoFontSize, value: nil, expected: try owner.source()))
     XCTAssertFalse(
-      owner.current.configSourcePresence.contains(ConfigurationSetting.fontSize.rawValue))
+      owner.current.configSourcePresence.contains(ConfigurationSetting.monoFontSize.rawValue))
     XCTAssertEqual(reloads, 2)
   }
 
@@ -176,9 +176,9 @@ final class SettingsConfigurationTests: XCTestCase {
     let runtime = try TerminalRuntimeBootstrapTests.runtime(
       adapter: adapter, configuration: owner.current)
     let shared = try XCTUnwrap(runtime.settingsConfiguration)
-    XCTAssertFalse(shared.save(.fontSize, value: "19", expected: try shared.source()))
+    XCTAssertFalse(shared.save(.monoFontSize, value: "19", expected: try shared.source()))
     XCTAssertTrue(shared.terminalApplicationPending)
-    XCTAssertEqual(shared.current.config.terminal.global.fontSize, 19)
+    XCTAssertEqual(shared.current.config.appearance.monoFontSize, 19)
     try Data("[invalid".utf8).write(to: shared.current.paths.configURL)
     XCTAssertFalse(shared.reloadFiles())
     let projection = WorkspaceTabActionContextProjection(
@@ -193,7 +193,7 @@ final class SettingsConfigurationTests: XCTestCase {
     let request = try XCTUnwrap(adapter.prepareRequests.last)
     XCTAssertEqual(request.paneContentID, "pane-2")
     XCTAssertTrue(request.effectiveConfiguration?.contents.contains("font-size = 19") == true)
-    XCTAssertNotEqual(runtime.configuration?.config.terminal.global.fontSize, 19)
+    XCTAssertNotEqual(runtime.configuration?.config.appearance.monoFontSize, 19)
   }
 
   func testSettingsEventsNeverDispatchWorkspaceBindings() throws {
@@ -226,7 +226,7 @@ final class SettingsConfigurationTests: XCTestCase {
       calls += 1
       return TerminalConfigReloadSummary(failedCount: calls == 1 ? 1 : 0)
     }
-    XCTAssertFalse(owner.save(.fontSize, value: "17", expected: try owner.source()))
+    XCTAssertFalse(owner.save(.monoFontSize, value: "17", expected: try owner.source()))
     XCTAssertTrue(owner.terminalApplicationPending)
     XCTAssertTrue(owner.save(.backgroundOpacity, value: "0.6", expected: try owner.source()))
     XCTAssertEqual(calls, 1)
@@ -238,18 +238,18 @@ final class SettingsConfigurationTests: XCTestCase {
   }
 
   func testRemovalRetryKeepsRemovalIntentAfterRevisionConflict() throws {
-    XCTAssertTrue(owner.save(.fontSize, value: "17", expected: try owner.source()))
+    XCTAssertTrue(owner.save(.monoFontSize, value: "17", expected: try owner.source()))
     let draft = SettingsFieldDraft(text: "17")
     draft.expected = try owner.source()
     draft.dirty = true
     draft.removesOverride = true
     XCTAssertTrue(owner.save(.backgroundOpacity, value: "0.6", expected: try owner.source()))
-    XCTAssertFalse(draft.commit(.fontSize, configuration: owner))
+    XCTAssertFalse(draft.commit(.monoFontSize, configuration: owner))
     XCTAssertTrue(draft.removesOverride)
     draft.expected = try owner.source()
-    XCTAssertTrue(draft.commit(.fontSize, configuration: owner))
+    XCTAssertTrue(draft.commit(.monoFontSize, configuration: owner))
     XCTAssertFalse(
-      owner.current.configSourcePresence.contains(ConfigurationSetting.fontSize.rawValue))
+      owner.current.configSourcePresence.contains(ConfigurationSetting.monoFontSize.rawValue))
   }
 
   func testNativeNavigationHistoryAndSearchReveal() {

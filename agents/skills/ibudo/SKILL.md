@@ -93,7 +93,7 @@ scripts/ibudo.py ssh-profiles                  # SSH profiles + active SSH pane 
 scripts/ibudo.py git-status --tab tab:active   # Git status for a local tab
 scripts/ibudo.py search "split"                # command palette search with replayable requests
 scripts/ibudo.py search "readme" --scope files # files of the addressed pane's folder (no files without --scope)
-scripts/ibudo.py settings-get terminal.profile.global.font_size
+scripts/ibudo.py settings-get appearance.mono_font_size
 ```
 
 Run allowlisted actions (`ibudo.py action` fetches fresh `app_boot_id`, `context_generation`, and concrete handles automatically):

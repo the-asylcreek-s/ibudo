@@ -137,8 +137,14 @@ public struct ConfigurationSourceEditor {
   ) throws -> ConfigurationSourceSnapshot {
     try checkRevision(expected)
     guard expected.loadResult.state == .loaded else { throw ConfigurationSourceEditError.invalidSource }
-    let candidate = try ConfigurationSourceMutation.replace(
-      setting: setting, replacement: replacement, source: expected.source)
+    var candidate = expected.source
+    // The legacy alias is read forward, so a leftover would win over a reset or shadow a set.
+    if let legacyKey = setting.legacyKey {
+      candidate = try ConfigurationSourceMutation.replace(
+        settingKey: legacyKey, replacement: nil, source: candidate)
+    }
+    candidate = try ConfigurationSourceMutation.replace(
+      settingKey: setting.rawValue, replacement: replacement, source: candidate)
     guard IbudoConfigLoader().loadConfig(source: candidate, sourceURL: expected.url).state == .loaded else {
       throw ConfigurationSourceEditError.invalidValue
     }

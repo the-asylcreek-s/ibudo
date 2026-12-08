@@ -81,11 +81,11 @@ struct TerminalConfigRuntimeBridge {
     let presence = configuration.configSourcePresence
     var overrides: [TerminalConfigOverride] = []
     var diagnostics: [TerminalConfigDiagnostic] = []
-    if presence.contains("terminal.profile.global.font_family") {
-      overrides.append(.fontFamily(config.terminal.global.fontFamily))
+    if presence.contains("appearance.mono_font"), let family = config.appearance.monoFont {
+      overrides.append(.fontFamily(family))
     }
-    if presence.contains("terminal.profile.global.font_size") {
-      overrides.append(.fontSize(config.terminal.global.fontSize))
+    if presence.contains("appearance.mono_font_size"), let size = config.appearance.monoFontSize {
+      overrides.append(.fontSize(size))
     }
     if presence.contains("terminal.profile.global.shell_integration") {
       overrides.append(.shellIntegration(config.terminal.global.shellIntegration))

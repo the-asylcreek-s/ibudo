@@ -86,10 +86,14 @@ struct SettingsRootView: View {
       settingsSection(
         "Appearance", settings: [.backgroundOpacity, .backgroundGlass],
         footer: "Appearance changes apply immediately.")
+      settingsSection(
+        "Typography",
+        settings: [.uiFont, .uiFontSize, .monoFont, .monoFontSize, .monoFontWeight],
+        footer: "Interface font changes apply immediately. Monospace changes reload supported local terminals.")
     case ConfigurationSettingCategory.terminal.rawValue:
       settingsSection("Ghostty", settings: [.ghosttyConfigPath, .ghosttyReadUserConfig])
       settingsSection(
-        "Terminal overrides", settings: [.fontFamily, .fontSize, .shellIntegration],
+        "Terminal overrides", settings: [.shellIntegration],
         footer:
           "Changes reload supported local terminals. Existing SSH sessions require a restart. Shell integration cannot rerun shell startup scripts."
       )
