@@ -1,4 +1,4 @@
-package main
+package github
 
 import (
 	"context"
@@ -7,12 +7,10 @@ import (
 	"time"
 
 	"ibudo-remote/gitrepository"
-
-	"ibudo-terminal-server/internal/hostapi"
 )
 
-func prepareGitHubMutation(ctx context.Context, checkout *gitrepository.GitHubMutationCheckout, input githubMutationInput) (githubMutationIntent, string) {
-	intent := githubMutationIntent{Version: 1, PullRequestNumber: input.Number}
+func prepareGitHubMutation(ctx context.Context, checkout *gitrepository.GitHubMutationCheckout, input Input) (Intent, string) {
+	intent := Intent{Version: 1, PullRequestNumber: input.Number}
 	switch input.Kind {
 	case "create":
 		c := input.Create
@@ -64,46 +62,46 @@ func prepareGitHubMutation(ctx context.Context, checkout *gitrepository.GitHubMu
 	return intent, ""
 }
 
-func matchesGitHubHead(pr gitrepository.GitHubMutationPR, intent githubMutationIntent) bool {
+func matchesGitHubHead(pr gitrepository.GitHubMutationPR, intent Intent) bool {
 	return "refs/heads/"+pr.HeadRefName == intent.Head.FullRef &&
 		strings.EqualFold(pr.HeadRefOid, intent.Head.ObjectID) &&
 		strings.EqualFold(pr.HeadRepository.NameWithOwner, intent.HeadRepository)
 }
 
-func (h *hostServices) runGitHubWorker(id string, run func(context.Context)) {
+func (h *Service) runGitHubWorker(id string, run func(context.Context)) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	defer h.invalidate(hostapi.DomainGitHub)
-	defer h.githubRunners.Delete(id)
+	defer h.invalidate()
+	defer h.runners.Delete(id)
 	run(ctx)
 }
 
 type githubMutationWorker struct {
-	host              *hostServices
+	service           *Service
 	checkout          *gitrepository.GitHubMutationCheckout
 	record            githubMutationRecord
 	recovering        bool
 	alternateCheckout bool
 }
 
-func (w *githubMutationWorker) checkpoint(ctx context.Context, phase githubMutationPhase, step string) bool {
+func (w *githubMutationWorker) checkpoint(ctx context.Context, phase Phase, step string) bool {
 	w.record.Intent.DispatchStep = step
-	next, err := checkpointGitHubMutation(ctx, w.host.storage, w.record, phase)
+	next, err := checkpointGitHubMutation(ctx, w.service.storage, w.record, phase)
 	if err != nil {
 		return false
 	}
 	w.record = next
-	w.host.invalidate(hostapi.DomainGitHub)
+	w.service.invalidate()
 	return true
 }
 
-func (w *githubMutationWorker) advance(ctx context.Context, phase githubMutationPhase, completed githubMutationCleanupSteps) bool {
-	next, err := advanceGitHubMutation(ctx, w.host.storage, w.record.OperationID, w.record.Revision, phase, completed)
+func (w *githubMutationWorker) advance(ctx context.Context, phase Phase, completed githubMutationCleanupSteps) bool {
+	next, err := Advance(ctx, w.service.storage, w.record.OperationID, w.record.Revision, phase, completed)
 	if err != nil {
 		return false
 	}
 	w.record = next
-	w.host.invalidate(hostapi.DomainGitHub)
+	w.service.invalidate()
 	return true
 }
 
@@ -116,8 +114,8 @@ func (w *githubMutationWorker) finish(ctx context.Context, result githubMutation
 	// Once the result is known, a spent worker deadline must not strand it.
 	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	if _, err := finishGitHubMutation(persistCtx, w.host.storage, w.record.OperationID, w.record.Revision, result); err == nil {
-		w.host.invalidate(hostapi.DomainGitHub)
+	if _, err := finishGitHubMutation(persistCtx, w.service.storage, w.record.OperationID, w.record.Revision, result); err == nil {
+		w.service.invalidate()
 	}
 }
 
@@ -125,8 +123,8 @@ func (w *githubMutationWorker) refuse(ctx context.Context, code string) {
 	w.finish(ctx, githubMutationResult{Outcome: "not_applied", Failure: code})
 }
 
-func (h *hostServices) applyGitHubMutation(ctx context.Context, checkout *gitrepository.GitHubMutationCheckout, record githubMutationRecord, input githubMutationInput) {
-	w := githubMutationWorker{host: h, checkout: checkout, record: record}
+func (h *Service) applyGitHubMutation(ctx context.Context, checkout *gitrepository.GitHubMutationCheckout, record githubMutationRecord, input Input) {
+	w := githubMutationWorker{service: h, checkout: checkout, record: record}
 	switch input.Kind {
 	case "create":
 		w.create(ctx, *input.Create)
@@ -135,7 +133,7 @@ func (h *hostServices) applyGitHubMutation(ctx context.Context, checkout *gitrep
 	}
 }
 
-func (w *githubMutationWorker) mutatePullRequest(ctx context.Context, close *githubCloseInput) {
+func (w *githubMutationWorker) mutatePullRequest(ctx context.Context, close *CloseInput) {
 	i := w.record.Intent
 	var pr gitrepository.GitHubMutationPR
 	var snapshot gitrepository.GitHubMutationMergeSnapshot
@@ -155,7 +153,7 @@ func (w *githubMutationWorker) mutatePullRequest(ctx context.Context, close *git
 		return
 	}
 	if w.record.Kind == "close" && ("refs/heads/"+pr.BaseRefName != close.BaseRef ||
-		!matchesGitHubHead(pr, githubMutationIntent{Head: close.Head, HeadRepository: close.HeadRepository})) {
+		!matchesGitHubHead(pr, Intent{Head: close.Head, HeadRepository: close.HeadRepository})) {
 		w.refuse(ctx, "stale_context")
 		return
 	}
@@ -195,7 +193,7 @@ func (w *githubMutationWorker) mutatePullRequest(ctx context.Context, close *git
 			}
 		}
 	}
-	if !w.checkpoint(ctx, githubMutationDispatch, w.record.Kind) {
+	if !w.checkpoint(ctx, Dispatch, w.record.Kind) {
 		return
 	}
 	if w.record.Kind == "close" {
@@ -241,7 +239,7 @@ func shortGitHubRef(full string) string {
 
 // The selected remote is only a choice among the checkout's configured remotes.
 // An existing upstream pins both the remote and the remote-side ref.
-func createRemote(ctx context.Context, checkout *gitrepository.GitHubMutationCheckout, input *githubCreateInput) (string, string) {
+func createRemote(ctx context.Context, checkout *gitrepository.GitHubMutationCheckout, input *CreateInput) (string, string) {
 	if input.SourceRef != "" {
 		if checkout.Remote(input.HeadRemote).Host != checkout.Base.Host {
 			return "", "repositoryUnresolved"
@@ -291,7 +289,7 @@ func githubReadRef(ctx context.Context, checkout *gitrepository.GitHubMutationCh
 	return oid, worktree, ok && githubJournalObjectID(oid)
 }
 
-func (w *githubMutationWorker) create(ctx context.Context, input githubCreateInput) {
+func (w *githubMutationWorker) create(ctx context.Context, input CreateInput) {
 	i := w.record.Intent
 	c := w.checkout
 	base, code := c.Branch(ctx, w.record.Repository, i.BaseRef)
@@ -375,7 +373,7 @@ func (w *githubMutationWorker) create(ctx context.Context, input githubCreateInp
 				return
 			}
 		}
-		if !w.checkpoint(ctx, githubMutationPublishDispatch, "publish") {
+		if !w.checkpoint(ctx, PublishDispatch, "publish") {
 			return
 		}
 		output, result := c.Git(ctx, "push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no", "--force-with-lease="+i.Head.FullRef+":"+head.OID, "--",
@@ -402,7 +400,7 @@ func (w *githubMutationWorker) create(ctx context.Context, input githubCreateInp
 			return
 		}
 	}
-	if !w.checkpoint(ctx, githubMutationDispatch, "create") {
+	if !w.checkpoint(ctx, Dispatch, "create") {
 		return
 	}
 	number, refusal := c.Create(ctx, shortGitHubRef(i.BaseRef), shortGitHubRef(i.Head.FullRef),
@@ -419,16 +417,16 @@ func (w *githubMutationWorker) create(ctx context.Context, input githubCreateInp
 	metadata := input.Metadata
 	result := githubMutationResult{Outcome: "applied", PullRequestNumber: number}
 	if len(metadata.Assignees)+len(metadata.Labels)+len(metadata.Reviewers) != 0 {
-		if !w.checkpoint(ctx, githubMutationMetadataDispatch, "metadata") {
+		if !w.checkpoint(ctx, MetadataDispatch, "metadata") {
 			return
 		}
 		result.MetadataIncomplete = !c.ApplyMetadata(ctx, number, metadata.Assignees, metadata.Labels, metadata.Reviewers,
-			func(step string) bool { return w.checkpoint(ctx, githubMutationMetadataDispatch, step) })
+			func(step string) bool { return w.checkpoint(ctx, MetadataDispatch, step) })
 	}
 	w.finish(ctx, result)
 }
 
-func (w *githubMutationWorker) createLocalMatches(ctx context.Context, input githubCreateInput) bool {
+func (w *githubMutationWorker) createLocalMatches(ctx context.Context, input CreateInput) bool {
 	ref := input.SourceRef
 	if ref == "" {
 		current, ok := w.checkout.ReadGit(ctx, false, "symbolic-ref", "-q", "HEAD")

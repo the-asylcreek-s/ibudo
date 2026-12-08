@@ -16,6 +16,7 @@ import (
 	"ibudo-terminal-server/internal/activity"
 	"ibudo-terminal-server/internal/exchange"
 	"ibudo-terminal-server/internal/git"
+	"ibudo-terminal-server/internal/github"
 	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/ports"
 	"ibudo-terminal-server/internal/storage"
@@ -31,7 +32,7 @@ type hostServices struct {
 	uploads            hostUploads
 	identity           hostapi.Identity
 	git                *git.Service
-	githubRunners      sync.Map
+	github             *github.Service
 	storage            *storage.Store
 	storageRetry       sync.Mutex
 	sshExchanges       *sshExchanges
@@ -68,12 +69,13 @@ func newHostServices(dir, epoch string, macStorage ...bool) (*hostServices, erro
 	h.activity.NotificationCommitted = func() { h.invalidate(hostapi.DomainActivity) }
 	h.trace = trace.New(dir, h.identity)
 	h.git.RecordOwnerEvent = h.recordOwnerEvent
+	h.github = github.NewService(h.storage, h.git, h.trace, func() { h.invalidate(hostapi.DomainGitHub) })
 	if h.storage.StartupFailure() == nil {
 		if err := h.activity.StorageReady(context.Background()); err != nil {
 			h.storage.SetStartupError(storage.ErrUnavailable)
 		}
 	}
-	h.recoverGitHubMutationsAtStartup()
+	h.github.RecoverAtStartup()
 	return h, nil
 }
 
@@ -173,11 +175,11 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 		info.InputAcknowledgements = h.owner != nil
 		info.Methods = append(info.Methods, "composer.list", "composer.add", "composer.remove", "composer.update")
 		info.Methods = append(info.Methods, sshCredentialOwnerMethods...)
-		if h.githubReader() != nil {
-			info.Methods = append(info.Methods, hostGitHubReadMethods...)
+		if github.ReaderFor(h.git) != nil {
+			info.Methods = append(info.Methods, github.ReadMethods...)
 		}
 		if h.githubMutator() != nil {
-			info.Methods = append(info.Methods, hostGitHubMutationMethods...)
+			info.Methods = append(info.Methods, github.MutationMethods...)
 		}
 		if h.owner != nil {
 			info.Methods = append(info.Methods, hostUploadMethods...)
@@ -233,7 +235,7 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 		}
 	case "github.mutation.begin", "github.mutation.progress", "github.mutation.complete", "github.mutation.listUnfinished", "github.mutation.recover":
 		var code string
-		result, code = h.executeGitHubMutation(ctx, req.Method, req.Payload)
+		result, code = h.githubExecute(ctx, req.Method, req.Payload)
 		if code != "" {
 			return fail(code, "GitHub mutation: "+code)
 		}
@@ -431,8 +433,8 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 		}
 		result = struct{}{}
 	default:
-		reader := h.githubReader()
-		if reader == nil || !slices.Contains(hostGitHubReadMethods, req.Method) {
+		reader := github.ReaderFor(h.git)
+		if reader == nil || !slices.Contains(github.ReadMethods, req.Method) {
 			if exchange := hostExchangeRoute(req.Method); exchange != "" {
 				return fail("unsupported_method", "Call "+req.Method+" through "+exchange+".")
 			}
@@ -465,4 +467,19 @@ func hostExchangeRoute(method string) string {
 		return "ssh.exchange.begin with method " + strconv.Quote(method)
 	}
 	return ""
+}
+
+// githubMutator and githubExecute allow fixtures built without a GitHub service.
+func (h *hostServices) githubMutator() github.Mutator {
+	if h.github == nil {
+		return nil
+	}
+	return h.github.Mutator()
+}
+
+func (h *hostServices) githubExecute(ctx context.Context, method string, payload json.RawMessage) (any, string) {
+	if h.github == nil {
+		return nil, "unavailable"
+	}
+	return h.github.Execute(ctx, method, payload)
 }

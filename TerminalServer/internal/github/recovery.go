@@ -1,4 +1,4 @@
-package main
+package github
 
 import (
 	"context"
@@ -9,8 +9,8 @@ import (
 	"ibudo-remote/gitrepository"
 )
 
-func (h *hostServices) recoverGitHubMutationsAtStartup() {
-	if h.githubMutator() == nil || h.storage.StartupFailure() != nil {
+func (h *Service) RecoverAtStartup() {
+	if h.Mutator() == nil || h.storage.StartupFailure() != nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -24,24 +24,24 @@ func (h *hostServices) recoverGitHubMutationsAtStartup() {
 	}
 }
 
-func (h *hostServices) scheduleGitHubRecovery(record githubMutationRecord, requestingCheckout *gitrepository.GitHubMutationCheckout, requestingRoot string) {
+func (h *Service) scheduleGitHubRecovery(record githubMutationRecord, requestingCheckout *gitrepository.GitHubMutationCheckout, requestingRoot string) {
 	if record.Result != nil {
 		return
 	}
 	id := record.OperationID
-	if _, loaded := h.githubRunners.LoadOrStore(id, struct{}{}); loaded {
+	if _, loaded := h.runners.LoadOrStore(id, struct{}{}); loaded {
 		return
 	}
 	go h.runGitHubWorker(id, func(ctx context.Context) {
 		// The current receipt can have changed before this runner acquired the slot.
-		current, err := gitHubMutationReceipt(ctx, h.storage, id)
+		current, err := Receipt(ctx, h.storage, id)
 		if err != nil || current.Result != nil || current.Intent == nil {
 			return
 		}
-		w := githubMutationWorker{host: h, record: current, checkout: requestingCheckout, recovering: true,
+		w := githubMutationWorker{service: h, record: current, checkout: requestingCheckout, recovering: true,
 			alternateCheckout: requestingCheckout != nil && requestingRoot != current.CheckoutRoot}
-		if current.Phase == githubMutationAdmitted || current.Phase == githubMutationPublishConfirmed ||
-			current.Phase == githubMutationMetadataDispatch && current.Intent.CreatedPullRequestNumber > 0 {
+		if current.Phase == Admitted || current.Phase == githubMutationPublishConfirmed ||
+			current.Phase == MetadataDispatch && current.Intent.CreatedPullRequestNumber > 0 {
 			w.reconcile(ctx)
 			return
 		}
@@ -61,14 +61,14 @@ func (h *hostServices) scheduleGitHubRecovery(record githubMutationRecord, reque
 	})
 }
 
-func (h *hostServices) openOriginalGitHubCheckout(ctx context.Context, record githubMutationRecord) *gitrepository.GitHubMutationCheckout {
+func (h *Service) openOriginalGitHubCheckout(ctx context.Context, record githubMutationRecord) *gitrepository.GitHubMutationCheckout {
 	result := h.git.Executor.Execute(ctx, gitrepository.Request{Method: "git.discover", CWD: record.CheckoutRoot},
 		nil, func(gitrepository.Event) error { return nil })
 	for _, binding := range result.Repositories {
 		if binding.Root != record.CheckoutRoot {
 			continue
 		}
-		checkout, code := h.githubMutator().OpenGitHubMutationCheckout(ctx, binding.Token, binding.Root)
+		checkout, code := h.Mutator().OpenGitHubMutationCheckout(ctx, binding.Token, binding.Root)
 		if code == "" && checkout.Base.Host == record.Host && checkout.Base.NameWithOwner == record.Repository {
 			return checkout
 		}
@@ -80,10 +80,10 @@ func (h *hostServices) openOriginalGitHubCheckout(ctx context.Context, record gi
 func (w *githubMutationWorker) reconcile(ctx context.Context) {
 	i := w.record.Intent
 	switch w.record.Phase {
-	case githubMutationAdmitted, githubMutationPublishConfirmed:
+	case Admitted, githubMutationPublishConfirmed:
 		w.refuse(ctx, "interrupted_before_dispatch")
 		return
-	case githubMutationPublishDispatch:
+	case PublishDispatch:
 		// A matching live ref proves the publish consequence. A negative
 		// observation alone cannot distinguish a pending or lost write.
 		head, code := w.checkout.Branch(ctx, i.HeadRepository, i.Head.FullRef)
@@ -91,7 +91,7 @@ func (w *githubMutationWorker) reconcile(ctx context.Context) {
 			w.refuse(ctx, "interrupted_before_dispatch")
 		}
 		return
-	case githubMutationMetadataDispatch:
+	case MetadataDispatch:
 		if i.CreatedPullRequestNumber > 0 {
 			w.finish(ctx, githubMutationResult{Outcome: "applied", PullRequestNumber: i.CreatedPullRequestNumber, MetadataIncomplete: true})
 			return

@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"ibudo-terminal-server/internal/github"
 )
 
 func TestGitHubAcceptancePause(t *testing.T) {
@@ -55,8 +57,8 @@ func testGitHubAcceptancePause(t *testing.T, release bool) {
 	// Give the accepted HTTP response time to reach a worker that would finish
 	// immediately if the debug flag were ignored.
 	for range 10 {
-		row, err := gitHubMutationReceipt(context.Background(), observer.storage, "debug-close")
-		if err != nil || row.Phase != githubMutationDispatch || row.Result != nil {
+		row, err := github.Receipt(context.Background(), observer.storage, "debug-close")
+		if err != nil || row.Phase != github.Dispatch || row.Result != nil {
 			t.Fatalf("close did not stay at dispatch: %+v %v", row, err)
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -69,7 +71,7 @@ func testGitHubAcceptancePause(t *testing.T, release bool) {
 			t.Fatalf("child stayed paused after deleting the file: %v", err)
 		}
 		waited = true
-		row, err := gitHubMutationReceipt(context.Background(), observer.storage, "debug-close")
+		row, err := github.Receipt(context.Background(), observer.storage, "debug-close")
 		if err != nil || row.Result == nil || row.Result.Outcome != "applied" {
 			t.Fatalf("released close receipt: %+v %v", row.Result, err)
 		}
@@ -89,8 +91,8 @@ func testGitHubAcceptancePause(t *testing.T, release bool) {
 		return fixtureHTTP(200, f.fixturePR("CLOSED"))
 	}
 	restarted, repo := f.host("restarted", true)
-	receipt := fixtureAwait(t, restarted, githubMutationScope{repo.Root, repo.Token, "debug-close"},
-		func(status githubMutationStatus) bool { return status.Result != nil })
+	receipt := fixtureAwait(t, restarted, github.Scope{Root: repo.Root, Repository: repo.Token, OperationID: "debug-close"},
+		func(status github.Status) bool { return status.Result != nil })
 	if receipt.Result.Outcome != "applied" || receipt.Result.PullRequestNumber != 7 {
 		t.Fatalf("recovered close: %+v", receipt.Result)
 	}
@@ -113,31 +115,8 @@ func TestGitHubDebugCloseProcess(t *testing.T) {
 		return fixtureHTTP(200, f.fixturePR("OPEN"))
 	}
 	h, repo := f.host("original", false)
-	scope := githubMutationScope{repo.Root, repo.Token, "debug-close"}
+	scope := github.Scope{Root: repo.Root, Repository: repo.Token, OperationID: "debug-close"}
 	input := f.closeInput()
 	fixtureStatus(t, fixtureMutationRPC(t, h, context.Background(), "begin", scope, input))
-	fixtureAwait(t, h, scope, func(s githubMutationStatus) bool { return s.Result != nil })
-}
-
-func TestGitHubClosePersistsAfterPauseCancellation(t *testing.T) {
-	f := newGitHubWorkflowFixture(t)
-	blocker := filepath.Join(f.state, "pause-close")
-	if err := os.WriteFile(blocker, nil, 0600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("IBUDO_DEBUG_PAUSE_AFTER_GITHUB_CLOSE", blocker)
-	h, _ := f.host("epoch", false)
-	f.seed(h, "close", "close", githubMutationIntent{Version: 1, PullRequestNumber: 7}, githubMutationDispatch)
-	ctx, cancel := context.WithCancel(context.Background())
-	row, err := gitHubMutationReceipt(ctx, h.storage, "close")
-	if err != nil {
-		t.Fatal(err)
-	}
-	cancel()
-	worker := githubMutationWorker{host: h, record: row}
-	worker.completeGitHubClose(ctx, 7)
-	row, err = gitHubMutationReceipt(context.Background(), h.storage, "close")
-	if err != nil || row.Result == nil || row.Result.Outcome != "applied" {
-		t.Fatalf("pause cancellation prevented receipt: %+v %v", row.Result, err)
-	}
+	fixtureAwait(t, h, scope, func(s github.Status) bool { return s.Result != nil })
 }

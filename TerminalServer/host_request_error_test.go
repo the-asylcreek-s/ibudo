@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"ibudo-terminal-server/internal/exchange"
+	"ibudo-terminal-server/internal/github"
 	"ibudo-terminal-server/internal/hostapi"
 )
 
@@ -18,7 +19,7 @@ func TestServerInfoAdvertisesOnlyRoutedMethods(t *testing.T) {
 	s := testServer(t)
 	s.host, h.owner = h, s
 	h.remoteServers = &remoteServers{}
-	if h.githubReader() == nil || h.githubMutator() == nil {
+	if github.ReaderFor(h.git) == nil || h.githubMutator() == nil {
 		t.Fatal("GitHub method groups are not advertised")
 	}
 	reply := h.execute(context.Background(), hostapi.Request{Version: 1, ID: "info", Method: "server.info", Payload: json.RawMessage(`{}`)})

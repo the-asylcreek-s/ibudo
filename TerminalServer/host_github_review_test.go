@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"ibudo-terminal-server/internal/github"
 )
 
 func TestGitHubDefinitiveHTTPFailureReleasesRepository(t *testing.T) {
@@ -24,9 +26,9 @@ func TestGitHubDefinitiveHTTPFailureReleasesRepository(t *testing.T) {
 		return fixtureHTTP(200, f.fixturePR("OPEN"))
 	}
 	h, repo := f.host("epoch", false)
-	scope := githubMutationScope{repo.Root, repo.Token, "failed-close"}
+	scope := github.Scope{Root: repo.Root, Repository: repo.Token, OperationID: "failed-close"}
 	fixtureStatus(t, fixtureMutationRPC(t, h, context.Background(), "begin", scope, f.closeInput()))
-	done := fixtureAwait(t, h, scope, func(s githubMutationStatus) bool { return !s.Running })
+	done := fixtureAwait(t, h, scope, func(s github.Status) bool { return !s.Running })
 	if done.Result == nil || done.Result.Outcome != "not_applied" || reads.Load() != 1 {
 		t.Fatalf("pre-dispatch failure retained exclusion or attempted recovery: %+v, reads=%d", done.Result, reads.Load())
 	}
@@ -61,14 +63,14 @@ func TestGitHubCreatePublishRefusal(t *testing.T) {
 				}
 			}
 			h, repo := f.host("epoch", false)
-			scope := githubMutationScope{repo.Root, repo.Token, "publish-refused"}
+			scope := github.Scope{Root: repo.Root, Repository: repo.Token, OperationID: "publish-refused"}
 			head := "fixture/project"
 			if wrongHead {
 				head = "fixture/other"
 			}
-			input := githubMutationInput{Kind: "create", ExpectedHost: "github.com", ExpectedRepository: "fixture/project",
-				Create: &githubCreateInput{Publish: githubCreatePublish{"publish", new("")}, BaseRef: "refs/heads/main", HeadRemote: "origin", HeadRepository: head,
-					Head: githubMutationRef{"refs/heads/topic", f.oid}, LocalRef: "refs/heads/topic", Title: "Fixture"}}
+			input := github.Input{Kind: "create", ExpectedHost: "github.com", ExpectedRepository: "fixture/project",
+				Create: &github.CreateInput{Publish: github.CreatePublish{Plan: "publish", ExpectedRemoteHead: new("")}, BaseRef: "refs/heads/main", HeadRemote: "origin", HeadRepository: head,
+					Head: github.Ref{FullRef: "refs/heads/topic", ObjectID: f.oid}, LocalRef: "refs/heads/topic", Title: "Fixture"}}
 			reply := fixtureMutationRPC(t, h, context.Background(), "begin", scope, input)
 			if wrongHead {
 				if reply.Error == nil || reply.Error.Code != "stale_context" || calls.Load() != 0 {
@@ -77,7 +79,7 @@ func TestGitHubCreatePublishRefusal(t *testing.T) {
 				return
 			}
 			fixtureStatus(t, reply)
-			done := fixtureAwait(t, h, scope, func(s githubMutationStatus) bool { return !s.Running })
+			done := fixtureAwait(t, h, scope, func(s github.Status) bool { return !s.Running })
 			if done.Result == nil || done.Result.Outcome != "not_applied" || done.Published || calls.Load() != 3 {
 				t.Fatalf("rejected push: %+v published=%t, GitHub calls=%d", done.Result, done.Published, calls.Load())
 			}
@@ -99,7 +101,7 @@ func TestGitHubCloseRequiresMatchingBinding(t *testing.T) {
 		return fixtureHTTP(200, f.fixturePR("OPEN"))
 	}
 	h, repo := f.host("epoch", false)
-	scope := githubMutationScope{repo.Root, repo.Token, "close"}
+	scope := github.Scope{Root: repo.Root, Repository: repo.Token, OperationID: "close"}
 	input := f.closeInput()
 	input.Close = nil
 	ctx := context.Background()
@@ -110,7 +112,7 @@ func TestGitHubCloseRequiresMatchingBinding(t *testing.T) {
 	input = f.closeInput()
 	input.Close.Head.ObjectID = f.baseOID
 	fixtureStatus(t, fixtureMutationRPC(t, h, ctx, "begin", scope, input))
-	done := fixtureAwait(t, h, scope, func(s githubMutationStatus) bool { return s.Result != nil })
+	done := fixtureAwait(t, h, scope, func(s github.Status) bool { return s.Result != nil })
 	if done.Result.Outcome != "not_applied" || done.Result.Failure != "stale_context" {
 		t.Fatalf("stale close binding: %+v", done.Result)
 	}
@@ -123,19 +125,19 @@ func TestGitHubCleanupRefMustBePRHead(t *testing.T) {
 		return fixtureHTTP(200, f.fixturePR("MERGED"))
 	}
 	h, repo := f.host("epoch", false)
-	proposed := githubMutationRef{"refs/heads/alias", f.oid}
-	head := githubMutationRef{"refs/heads/topic", f.oid}
-	scope := githubMutationScope{repo.Root, repo.Token, "cleanup"}
-	input := githubMutationInput{Kind: "merge", Number: 7, ExpectedHost: "github.com", ExpectedRepository: "fixture/project",
-		Merge: &githubMergeInput{BaseRef: "refs/heads/main", Head: head, HeadRepository: "fixture/project",
+	proposed := github.Ref{FullRef: "refs/heads/alias", ObjectID: f.oid}
+	head := github.Ref{FullRef: "refs/heads/topic", ObjectID: f.oid}
+	scope := github.Scope{Root: repo.Root, Repository: repo.Token, OperationID: "cleanup"}
+	input := github.Input{Kind: "merge", Number: 7, ExpectedHost: "github.com", ExpectedRepository: "fixture/project",
+		Merge: &github.MergeInput{BaseRef: "refs/heads/main", Head: head, HeadRepository: "fixture/project",
 			Mode: "immediate", Method: "squash", DeleteLocalHead: proposed}}
 	ctx := context.Background()
 	// Recover an intent written by an older server, regardless of begin validation.
-	f.seed(h, scope.OperationID, "merge", githubMutationIntent{Version: 1, PullRequestNumber: 7, Head: head,
+	f.seed(h, scope.OperationID, "merge", github.Intent{Version: 1, PullRequestNumber: 7, Head: head,
 		HeadRepository: "fixture/project", BaseRef: "refs/heads/main", MergeMode: "immediate", MergeMethod: "squash",
-		Cleanup: githubMutationCleanup{LocalHead: proposed}}, githubMutationCleanupPending)
-	fixtureStatus(t, fixtureMutationRPC(t, h, ctx, "recover", scope, githubMutationInput{}))
-	fixtureAwait(t, h, scope, func(s githubMutationStatus) bool { return !s.Running })
+		Cleanup: github.Cleanup{LocalHead: proposed}}, github.CleanupPending)
+	fixtureStatus(t, fixtureMutationRPC(t, h, ctx, "recover", scope, github.Input{}))
+	fixtureAwait(t, h, scope, func(s github.Status) bool { return !s.Running })
 	if got := f.git("for-each-ref", "--format=%(objectname)", "refs/heads/alias"); got != f.oid {
 		t.Fatal("recovery deleted a local branch other than the PR head")
 	}
@@ -154,14 +156,14 @@ func TestGitHubRecoverFromAlternateCheckout(t *testing.T) {
 func testGitHubRecoverFromAlternateCheckout(t *testing.T, deleteLocal bool) {
 	old := newGitHubWorkflowFixture(t)
 	h, _ := old.host("old", false)
-	head := githubMutationRef{"refs/heads/topic", old.oid}
-	cleanup := githubMutationCleanup{DeleteRemoteHead: true}
+	head := github.Ref{FullRef: "refs/heads/topic", ObjectID: old.oid}
+	cleanup := github.Cleanup{DeleteRemoteHead: true}
 	if deleteLocal {
 		cleanup.LocalHead = head
 	}
-	old.seed(h, "merge", "merge", githubMutationIntent{Version: 1, PullRequestNumber: 7, Head: head,
+	old.seed(h, "merge", "merge", github.Intent{Version: 1, PullRequestNumber: 7, Head: head,
 		HeadRepository: "fixture/project", BaseRef: "refs/heads/main", MergeMode: "immediate", MergeMethod: "squash",
-		Cleanup: cleanup}, githubMutationDispatch)
+		Cleanup: cleanup}, github.Dispatch)
 	if err := os.Rename(old.root, filepath.Join(t.TempDir(), "moved")); err != nil {
 		t.Fatal(err)
 	}
@@ -184,11 +186,11 @@ func testGitHubRecoverFromAlternateCheckout(t *testing.T, deleteLocal bool) {
 		return fixtureHTTP(200, old.fixturePR("MERGED"))
 	}
 	h, repo := f.host("new", false)
-	scope := githubMutationScope{repo.Root, repo.Token, "merge"}
+	scope := github.Scope{Root: repo.Root, Repository: repo.Token, OperationID: "merge"}
 	ctx := context.Background()
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		status := fixtureStatus(t, fixtureMutationRPC(t, h, ctx, "recover", scope, githubMutationInput{}))
+		status := fixtureStatus(t, fixtureMutationRPC(t, h, ctx, "recover", scope, github.Input{}))
 		if status.Result != nil {
 			if status.Result.Outcome != "applied" || status.CleanupCompleted != 0 || !status.Result.CleanupIncomplete || status.Result.Message == "" {
 				t.Fatalf("missing checkout receipt: %+v", status.Result)

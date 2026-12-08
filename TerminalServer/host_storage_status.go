@@ -105,7 +105,9 @@ func (h *hostServices) retryStorage(ctx context.Context) {
 	}
 	h.activity.AdoptStorage(ctx, store, opened)
 	if opened.StartupFailure() == nil {
-		h.recoverGitHubMutationsAtStartup()
+		if h.github != nil {
+			h.github.RecoverAtStartup()
+		}
 		h.wakeSSHRows()
 		h.invalidate(hostapi.DomainStorage)
 	}

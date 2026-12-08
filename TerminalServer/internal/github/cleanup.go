@@ -1,4 +1,4 @@
-package main
+package github
 
 import (
 	"context"
@@ -12,17 +12,17 @@ import (
 
 var errGitHubCleanupCheckpoint = errors.New("could not checkpoint GitHub cleanup")
 
-type githubMutationCleanupIssue struct {
+type CleanupIssue struct {
 	Step    string `json:"step"`
 	Status  string `json:"status"`
 	Code    string `json:"code"`
 	Message string `json:"message"`
 }
 
-func (issue *githubMutationCleanupIssue) Error() string { return issue.Message }
+func (issue *CleanupIssue) Error() string { return issue.Message }
 
-func failedGitHubCleanup(code, message string) *githubMutationCleanupIssue {
-	return &githubMutationCleanupIssue{Status: "failed", Code: code, Message: message}
+func failedGitHubCleanup(code, message string) *CleanupIssue {
+	return &CleanupIssue{Status: "failed", Code: code, Message: message}
 }
 
 func (w *githubMutationWorker) finishMerge(ctx context.Context, number int) {
@@ -31,9 +31,9 @@ func (w *githubMutationWorker) finishMerge(ctx context.Context, number int) {
 	}
 	cleanup := w.record.Intent.Cleanup
 	result := githubMutationResult{Outcome: "applied", PullRequestNumber: number}
-	switchPending := cleanup.SwitchTarget.FullRef != "" && w.record.CleanupCompleted&githubMutationSwitchedBranch == 0
-	localDeletePending := cleanup.LocalHead.FullRef != "" && w.record.CleanupCompleted&githubMutationDeletedLocal == 0
-	remoteDeletePending := cleanup.DeleteRemoteHead && w.record.CleanupCompleted&githubMutationDeletedRemote == 0
+	switchPending := cleanup.SwitchTarget.FullRef != "" && w.record.CleanupCompleted&SwitchedBranch == 0
+	localDeletePending := cleanup.LocalHead.FullRef != "" && w.record.CleanupCompleted&DeletedLocal == 0
+	remoteDeletePending := cleanup.DeleteRemoteHead && w.record.CleanupCompleted&DeletedRemote == 0
 	if !switchPending && !localDeletePending && !remoteDeletePending {
 		w.finish(ctx, result)
 		return
@@ -44,15 +44,15 @@ func (w *githubMutationWorker) finishMerge(ctx context.Context, number int) {
 		w.finish(ctx, result)
 		return
 	}
-	if w.record.Phase < githubMutationCleanupPending && !w.checkpoint(ctx, githubMutationCleanupPending, "") {
+	if w.record.Phase < CleanupPending && !w.checkpoint(ctx, CleanupPending, "") {
 		return
 	}
 	local := w.checkout
 	if w.alternateCheckout && (switchPending || localDeletePending) {
 		local = nil
-		if release, ok := w.host.git.AcquireWorkflowLease(w.record.CheckoutRoot); ok {
+		if release, ok := w.service.git.AcquireWorkflowLease(w.record.CheckoutRoot); ok {
 			defer release()
-			local = w.host.openOriginalGitHubCheckout(ctx, w.record)
+			local = w.service.openOriginalGitHubCheckout(ctx, w.record)
 		}
 	}
 	localUnavailable := func() error {
@@ -64,15 +64,15 @@ func (w *githubMutationWorker) finishMerge(ctx context.Context, number int) {
 		pending bool
 		run     func() error
 	}{
-		{githubMutationSwitchedBranch, "switch_branch", switchPending, func() error {
+		{SwitchedBranch, "switch_branch", switchPending, func() error {
 			if local == nil {
 				return localUnavailable()
 			}
 			return w.switchBranch(ctx, local)
 		}},
-		{githubMutationDeletedLocal, "delete_local_head", localDeletePending, func() error {
-			if cleanup.SwitchTarget.FullRef != "" && w.record.CleanupCompleted&githubMutationSwitchedBranch == 0 {
-				return &githubMutationCleanupIssue{Status: "skipped", Code: "github_cleanup_local_delete_skipped",
+		{DeletedLocal, "delete_local_head", localDeletePending, func() error {
+			if cleanup.SwitchTarget.FullRef != "" && w.record.CleanupCompleted&SwitchedBranch == 0 {
+				return &CleanupIssue{Status: "skipped", Code: "github_cleanup_local_delete_skipped",
 					Message: "Local deletion was skipped because the branch switch failed."}
 			}
 			if local == nil {
@@ -80,7 +80,7 @@ func (w *githubMutationWorker) finishMerge(ctx context.Context, number int) {
 			}
 			return w.deleteLocalBranch(ctx, local)
 		}},
-		{githubMutationDeletedRemote, "delete_remote_head", remoteDeletePending, func() error {
+		{DeletedRemote, "delete_remote_head", remoteDeletePending, func() error {
 			return w.deleteRemoteBranch(ctx)
 		}},
 	}
@@ -96,7 +96,7 @@ func (w *githubMutationWorker) finishMerge(ctx context.Context, number int) {
 			return
 		}
 		if err != nil {
-			issue, ok := err.(*githubMutationCleanupIssue)
+			issue, ok := err.(*CleanupIssue)
 			if !ok {
 				return // Leave the journal pending if the effect could not be checkpointed.
 			}
@@ -104,7 +104,7 @@ func (w *githubMutationWorker) finishMerge(ctx context.Context, number int) {
 			result.CleanupIssues = append(result.CleanupIssues, *issue)
 			continue
 		}
-		if !w.advance(ctx, githubMutationCleanupPending, w.record.CleanupCompleted|step.bit) {
+		if !w.advance(ctx, CleanupPending, w.record.CleanupCompleted|step.bit) {
 			return
 		}
 	}
@@ -152,19 +152,19 @@ func (w *githubMutationWorker) switchBranch(ctx context.Context, c *gitrepositor
 	if !strings.EqualFold(oid, target.ObjectID) {
 		return guardFailed
 	}
-	if current != target.FullRef || binding.SwitchOriginalHead == (githubMutationRef{}) {
+	if current != target.FullRef || binding.SwitchOriginalHead == (Ref{}) {
 		currentOID, _, ok := githubReadRef(ctx, c, current)
 		if !ok || !githubJournalObjectID(currentOID) {
 			return guardFailed
 		}
-		original := githubMutationRef{FullRef: current, ObjectID: currentOID}
-		if binding.SwitchOriginalHead != (githubMutationRef{}) && binding.SwitchOriginalHead != original {
+		original := Ref{FullRef: current, ObjectID: currentOID}
+		if binding.SwitchOriginalHead != (Ref{}) && binding.SwitchOriginalHead != original {
 			return guardFailed
 		}
 		binding.SwitchOriginalHead = original
 	}
 	binding.SwitchRemoteObjectID = live.OID
-	if !w.checkpoint(ctx, githubMutationCleanupPending, "fetch_switch_target") {
+	if !w.checkpoint(ctx, CleanupPending, "fetch_switch_target") {
 		return errGitHubCleanupCheckpoint
 	}
 	_, fetched := c.Git(ctx, "fetch", "--no-tags", "--no-recurse-submodules", "--", binding.SwitchRemote, binding.SwitchRemoteRef)
@@ -185,7 +185,7 @@ func (w *githubMutationWorker) switchBranch(ctx context.Context, c *gitrepositor
 		return guardFailed
 	}
 	if current != target.FullRef {
-		if !w.checkpoint(ctx, githubMutationCleanupPending, "switch_branch") {
+		if !w.checkpoint(ctx, CleanupPending, "switch_branch") {
 			return errGitHubCleanupCheckpoint
 		}
 		_, switched := c.Git(ctx, "switch", "--no-guess", "--", shortGitHubRef(target.FullRef))
@@ -194,7 +194,7 @@ func (w *githubMutationWorker) switchBranch(ctx context.Context, c *gitrepositor
 		}
 	}
 	if !strings.EqualFold(oid, live.OID) {
-		if !w.checkpoint(ctx, githubMutationCleanupPending, "fast_forward") {
+		if !w.checkpoint(ctx, CleanupPending, "fast_forward") {
 			return errGitHubCleanupCheckpoint
 		}
 		_, merged := c.Git(ctx, "merge", "--ff-only", "--", live.OID)
@@ -226,7 +226,7 @@ func (w *githubMutationWorker) deleteLocalBranch(ctx context.Context, c *gitrepo
 	if !strings.EqualFold(oid, target.ObjectID) {
 		return guardFailed
 	}
-	if !w.checkpoint(ctx, githubMutationCleanupPending, "delete_local_head") {
+	if !w.checkpoint(ctx, CleanupPending, "delete_local_head") {
 		return errGitHubCleanupCheckpoint
 	}
 	_, result := c.Git(ctx, "update-ref", "-d", target.FullRef, target.ObjectID)
@@ -270,7 +270,7 @@ func (w *githubMutationWorker) deleteRemoteBranch(ctx context.Context) error {
 	if defaultRef == i.Head.FullRef {
 		return guardFailed
 	}
-	if !w.checkpoint(ctx, githubMutationCleanupPending, "delete_remote_head") {
+	if !w.checkpoint(ctx, CleanupPending, "delete_remote_head") {
 		return errGitHubCleanupCheckpoint
 	}
 	if w.checkout.DeleteRemoteBranch(ctx, repositoryID, i.Head.FullRef, i.Head.ObjectID) {

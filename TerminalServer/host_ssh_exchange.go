@@ -279,7 +279,7 @@ func (h *hostServices) runSSHExchange(parent context.Context, entry *sshExchange
 				} else if entry.method == "ssh.import.preview" || entry.method == "ssh.import.commit" {
 					result, code = h.executeSSHImport(ctx, entry.method, entry.input, entry.id)
 				} else if entry.method == "github.mutation.begin" {
-					result, code = h.executeGitHubMutation(ctx, entry.method, entry.input)
+					result, code = h.githubExecute(ctx, entry.method, entry.input)
 				} else if sshCredentialExchangeMethod(entry.method) {
 					result, code = h.executeSSHCredentials(ctx, entry.method, entry.input)
 				} else {

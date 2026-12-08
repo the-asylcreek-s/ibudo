@@ -1,4 +1,4 @@
-package main
+package github
 
 import (
 	"bytes"
@@ -26,72 +26,72 @@ var (
 	errGitHubMutationProgressConflict = errors.New("GitHub mutation progress no longer matches")
 )
 
-type githubMutationPhase int
+type Phase int
 
 // The journal persists phase numbers and compares them in order.
 const (
-	githubMutationAdmitted githubMutationPhase = iota
-	githubMutationPublishDispatch
+	Admitted Phase = iota
+	PublishDispatch
 	githubMutationPublishConfirmed
-	githubMutationDispatch
+	Dispatch
 	githubMutationConfirmed
-	githubMutationMetadataDispatch
-	githubMutationCleanupPending
+	MetadataDispatch
+	CleanupPending
 	githubMutationFinished
 )
 
 type githubMutationCleanupSteps int
 
 const (
-	githubMutationSwitchedBranch githubMutationCleanupSteps = 1 << iota
-	githubMutationDeletedLocal
-	githubMutationDeletedRemote
-	githubMutationAllCleanup = githubMutationSwitchedBranch | githubMutationDeletedLocal | githubMutationDeletedRemote
+	SwitchedBranch githubMutationCleanupSteps = 1 << iota
+	DeletedLocal
+	DeletedRemote
+	AllCleanup = SwitchedBranch | DeletedLocal | DeletedRemote
 )
 
-type githubMutationRequest struct {
-	OperationID  string               `json:"operationID"`
-	CheckoutRoot string               `json:"checkoutRoot"` // The canonical root from the verified owner binding.
-	Host         string               `json:"host"`
-	Repository   string               `json:"repository"`
-	Kind         string               `json:"kind"`
-	Intent       githubMutationIntent `json:"-"` // Recovery data is marshaled separately.
+type Request struct {
+	OperationID  string `json:"operationID"`
+	CheckoutRoot string `json:"checkoutRoot"` // The canonical root from the verified owner binding.
+	Host         string `json:"host"`
+	Repository   string `json:"repository"`
+	Kind         string `json:"kind"`
+	Intent       Intent `json:"-"` // Recovery data is marshaled separately.
 	// Digest of the caller's complete typed request, including the client-sent
 	// PR number and expected head SHA when present. Exclude credentials.
 	RequestDigest [sha256.Size]byte `json:"requestDigest"`
 }
 
-type githubMutationIntent struct {
-	Version                   int                   `json:"version"`
-	PullRequestNumber         int                   `json:"pullRequestNumber,omitempty"`
-	BaseRef                   string                `json:"baseRef,omitempty"`
-	HeadRepository            string                `json:"headRepository,omitempty"`
-	Head                      githubMutationRef     `json:"head,omitzero"`
-	MergeMode                 string                `json:"mergeMode,omitempty"`
-	MergeMethod               string                `json:"mergeMethod,omitempty"`
-	MetadataRequested         bool                  `json:"metadataRequested,omitempty"`
-	PreviousPullRequestNumber int                   `json:"previousPullRequestNumber,omitempty"`
-	CreatedPullRequestNumber  int                   `json:"createdPullRequestNumber,omitempty"`
-	DispatchStep              string                `json:"dispatchStep,omitempty"`
-	Cleanup                   githubMutationCleanup `json:"cleanup,omitzero"`
+type Intent struct {
+	Version                   int     `json:"version"`
+	PullRequestNumber         int     `json:"pullRequestNumber,omitempty"`
+	BaseRef                   string  `json:"baseRef,omitempty"`
+	HeadRepository            string  `json:"headRepository,omitempty"`
+	Head                      Ref     `json:"head,omitzero"`
+	MergeMode                 string  `json:"mergeMode,omitempty"`
+	MergeMethod               string  `json:"mergeMethod,omitempty"`
+	MetadataRequested         bool    `json:"metadataRequested,omitempty"`
+	PreviousPullRequestNumber int     `json:"previousPullRequestNumber,omitempty"`
+	CreatedPullRequestNumber  int     `json:"createdPullRequestNumber,omitempty"`
+	DispatchStep              string  `json:"dispatchStep,omitempty"`
+	Cleanup                   Cleanup `json:"cleanup,omitzero"`
 }
 
-type githubMutationRef struct {
+type Ref struct {
 	FullRef  string `json:"fullRef"`
 	ObjectID string `json:"objectID"`
 }
 
-type githubMutationCleanup struct {
-	SwitchTarget           githubMutationRef `json:"switchTarget,omitzero"`
-	SwitchRemote           string            `json:"switchRemote,omitempty"`
-	SwitchRemoteRepository string            `json:"switchRemoteRepository,omitempty"`
-	SwitchRemoteRef        string            `json:"switchRemoteRef,omitempty"`
-	SwitchOriginalHead     githubMutationRef `json:"switchOriginalHead,omitzero"`
-	SwitchRemoteObjectID   string            `json:"switchRemoteObjectID,omitempty"`
-	LocalHead              githubMutationRef `json:"localHead,omitzero"`
-	RemoteHeadRepositoryID string            `json:"remoteHeadRepositoryID,omitempty"`
-	RemoteHeadDefaultRef   string            `json:"remoteHeadDefaultRef,omitempty"`
-	DeleteRemoteHead       bool              `json:"deleteRemoteHead,omitempty"` // Uses the intent's verified head.
+type Cleanup struct {
+	SwitchTarget           Ref    `json:"switchTarget,omitzero"`
+	SwitchRemote           string `json:"switchRemote,omitempty"`
+	SwitchRemoteRepository string `json:"switchRemoteRepository,omitempty"`
+	SwitchRemoteRef        string `json:"switchRemoteRef,omitempty"`
+	SwitchOriginalHead     Ref    `json:"switchOriginalHead,omitzero"`
+	SwitchRemoteObjectID   string `json:"switchRemoteObjectID,omitempty"`
+	LocalHead              Ref    `json:"localHead,omitzero"`
+	RemoteHeadRepositoryID string `json:"remoteHeadRepositoryID,omitempty"`
+	RemoteHeadDefaultRef   string `json:"remoteHeadDefaultRef,omitempty"`
+	DeleteRemoteHead       bool   `json:"deleteRemoteHead,omitempty"` // Uses the intent's verified head.
 }
 
 type githubMutationRecord struct {
@@ -100,8 +100,8 @@ type githubMutationRecord struct {
 	Host             string
 	Repository       string
 	Kind             string
-	Intent           *githubMutationIntent
-	Phase            githubMutationPhase
+	Intent           *Intent
+	Phase            Phase
 	Revision         int64
 	Published        bool
 	CleanupCompleted githubMutationCleanupSteps
@@ -113,13 +113,13 @@ type githubMutationRecord struct {
 }
 
 type githubMutationResult struct {
-	Outcome            string                       `json:"outcome"`
-	Failure            string                       `json:"failure,omitempty"`
-	Message            string                       `json:"message,omitempty"`
-	PullRequestNumber  int                          `json:"pullRequestNumber,omitempty"`
-	MetadataIncomplete bool                         `json:"metadataIncomplete,omitempty"`
-	CleanupIncomplete  bool                         `json:"cleanupIncomplete,omitempty"`
-	CleanupIssues      []githubMutationCleanupIssue `json:"cleanupIssues,omitempty"`
+	Outcome            string         `json:"outcome"`
+	Failure            string         `json:"failure,omitempty"`
+	Message            string         `json:"message,omitempty"`
+	PullRequestNumber  int            `json:"pullRequestNumber,omitempty"`
+	MetadataIncomplete bool           `json:"metadataIncomplete,omitempty"`
+	CleanupIncomplete  bool           `json:"cleanupIncomplete,omitempty"`
+	CleanupIssues      []CleanupIssue `json:"cleanupIssues,omitempty"`
 }
 
 var githubJournalHostLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -142,7 +142,7 @@ func normalizeGitHubJournalRepository(host, repo string) (string, string, bool) 
 	return host, repo, true
 }
 
-func (r *githubMutationRequest) normalize() bool {
+func (r *Request) normalize() bool {
 	var ok bool
 	r.Host, r.Repository, ok = normalizeGitHubJournalRepository(r.Host, r.Repository)
 	return ok && githubJournalName(r.OperationID, 128) &&
@@ -151,7 +151,7 @@ func (r *githubMutationRequest) normalize() bool {
 		r.RequestDigest != ([sha256.Size]byte{})
 }
 
-func (i *githubMutationIntent) normalize(host, kind string) bool {
+func (i *Intent) normalize(host, kind string) bool {
 	// The worker fills the remote head target from its own merge snapshot.
 	if i.Cleanup.RemoteHeadRepositoryID != "" || i.Cleanup.RemoteHeadDefaultRef != "" {
 		return false
@@ -172,14 +172,14 @@ func (i *githubMutationIntent) normalize(host, kind string) bool {
 	return i.valid(kind)
 }
 
-func (i githubMutationIntent) valid(kind string) bool {
+func (i Intent) valid(kind string) bool {
 	if i.Version != 1 || i.PullRequestNumber < 0 || i.PullRequestNumber > math.MaxInt32 ||
 		(i.BaseRef != "" && !githubJournalBranch(i.BaseRef)) {
 		return false
 	}
 	hasHead := i.HeadRepository != "" && i.Head.valid()
-	noHead := i.HeadRepository == "" && i.Head == (githubMutationRef{})
-	noMerge := i.MergeMode == "" && i.MergeMethod == "" && i.Cleanup == (githubMutationCleanup{})
+	noHead := i.HeadRepository == "" && i.Head == (Ref{})
+	noMerge := i.MergeMode == "" && i.MergeMethod == "" && i.Cleanup == (Cleanup{})
 	switch kind {
 	case "create":
 		return i.PullRequestNumber == 0 && i.BaseRef != "" && hasHead && noMerge
@@ -189,19 +189,19 @@ func (i githubMutationIntent) valid(kind string) bool {
 		return i.PullRequestNumber > 0 && hasHead &&
 			(i.MergeMethod == "" || i.MergeMethod == "merge" || i.MergeMethod == "squash" || i.MergeMethod == "rebase") &&
 			(i.MergeMode == "immediate" && i.Cleanup.valid() ||
-				i.MergeMode == "deferred" && i.MergeMethod != "" && i.Cleanup == (githubMutationCleanup{}))
+				i.MergeMode == "deferred" && i.MergeMethod != "" && i.Cleanup == (Cleanup{}))
 	default:
 		return false
 	}
 }
 
-func (c githubMutationCleanup) valid() bool {
+func (c Cleanup) valid() bool {
 	if (c.RemoteHeadRepositoryID != "" || c.RemoteHeadDefaultRef != "") &&
 		(!c.DeleteRemoteHead || c.RemoteHeadRepositoryID == "" || !githubJournalBranch(c.RemoteHeadDefaultRef)) {
 		return false
 	}
-	if c.SwitchTarget != (githubMutationRef{}) && !c.SwitchTarget.valid() ||
-		c.LocalHead != (githubMutationRef{}) && (!c.LocalHead.valid() || c.LocalHead.FullRef == c.SwitchTarget.FullRef) {
+	if c.SwitchTarget != (Ref{}) && !c.SwitchTarget.valid() ||
+		c.LocalHead != (Ref{}) && (!c.LocalHead.valid() || c.LocalHead.FullRef == c.SwitchTarget.FullRef) {
 		return false
 	}
 	if c.SwitchRemote == "" {
@@ -211,7 +211,7 @@ func (c githubMutationCleanup) valid() bool {
 		githubJournalBranch("refs/heads/"+c.SwitchRemote) && githubJournalBranch(c.SwitchRemoteRef)
 }
 
-func (r githubMutationRef) valid() bool {
+func (r Ref) valid() bool {
 	return githubJournalBranch(r.FullRef) && githubJournalObjectID(r.ObjectID)
 }
 
@@ -270,14 +270,14 @@ func scanGitHubMutation(row interface{ Scan(...any) error }) (githubMutationReco
 	return record, nil
 }
 
-func (r githubMutationRequest) fingerprint() [sha256.Size]byte {
+func (r Request) fingerprint() [sha256.Size]byte {
 	encoded, _ := json.Marshal(r)
 	return sha256.Sum256(encoded)
 }
 
 // Checkpoints record the next effect and its guards in the same revision as
 // the phase transition. No request content is copied into the intent.
-func checkpointGitHubMutation(ctx context.Context, s *storage.Store, record githubMutationRecord, phase githubMutationPhase) (githubMutationRecord, error) {
+func checkpointGitHubMutation(ctx context.Context, s *storage.Store, record githubMutationRecord, phase Phase) (githubMutationRecord, error) {
 	if record.Intent == nil || phase < record.Phase || phase >= githubMutationFinished {
 		return githubMutationRecord{}, errGitHubMutationInvalid
 	}
@@ -292,7 +292,7 @@ func checkpointGitHubMutation(ctx context.Context, s *storage.Store, record gith
 		phase, string(intent), now, record.OperationID, record.Revision)
 }
 
-func beginGitHubMutation(ctx context.Context, s *storage.Store, request githubMutationRequest) (githubMutationRecord, bool, error) {
+func Begin(ctx context.Context, s *storage.Store, request Request) (githubMutationRecord, bool, error) {
 	if !request.normalize() {
 		return githubMutationRecord{}, false, errGitHubMutationInvalid
 	}
@@ -330,7 +330,7 @@ func beginGitHubMutation(ctx context.Context, s *storage.Store, request githubMu
 			ON CONFLICT(github_host, repository) WHERE finished_at IS NULL DO NOTHING
 			RETURNING `+githubMutationColumns, request.OperationID, request.CheckoutRoot,
 			request.Host, request.Repository, request.Kind, fingerprint[:], string(intent),
-			githubMutationAdmitted, now, now))
+			Admitted, now, now))
 		if errors.Is(err, sql.ErrNoRows) {
 			return errGitHubMutationRepoBusy
 		}
@@ -349,9 +349,9 @@ func beginGitHubMutation(ctx context.Context, s *storage.Store, request githubMu
 	return record, admitted, nil
 }
 
-func advanceGitHubMutation(ctx context.Context, s *storage.Store, id string, revision int64, phase githubMutationPhase, completed githubMutationCleanupSteps) (githubMutationRecord, error) {
-	if phase <= githubMutationAdmitted || phase >= githubMutationFinished ||
-		completed&^githubMutationAllCleanup != 0 || (completed != 0 && phase != githubMutationCleanupPending) {
+func Advance(ctx context.Context, s *storage.Store, id string, revision int64, phase Phase, completed githubMutationCleanupSteps) (githubMutationRecord, error) {
+	if phase <= Admitted || phase >= githubMutationFinished ||
+		completed&^AllCleanup != 0 || (completed != 0 && phase != CleanupPending) {
 		return githubMutationRecord{}, errGitHubMutationInvalid
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
@@ -412,7 +412,7 @@ func updateGitHubMutation(ctx context.Context, s *storage.Store, statement strin
 
 // Step 2 must look up the receipt by ID before resolving mutable checkout facts
 // and check the request fingerprint before returning the receipt.
-func gitHubMutationReceipt(ctx context.Context, s *storage.Store, id string) (githubMutationRecord, error) {
+func Receipt(ctx context.Context, s *storage.Store, id string) (githubMutationRecord, error) {
 	var record githubMutationRecord
 	err := s.WithDatabase(ctx, func(db *sql.DB) error {
 		var err error
@@ -428,7 +428,7 @@ func allUnfinishedGitHubMutations(ctx context.Context, s *storage.Store) ([]gith
 	return queryUnfinishedGitHubMutations(ctx, s, unfinishedGitHubMutationQuery)
 }
 
-func unfinishedGitHubMutations(ctx context.Context, s *storage.Store, host, repo string) ([]githubMutationRecord, error) {
+func Unfinished(ctx context.Context, s *storage.Store, host, repo string) ([]githubMutationRecord, error) {
 	host, repo, ok := normalizeGitHubJournalRepository(host, repo)
 	if !ok {
 		return nil, errGitHubMutationInvalid

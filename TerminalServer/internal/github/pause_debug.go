@@ -1,6 +1,6 @@
 //go:build ibudo_debug
 
-package main
+package github
 
 import (
 	"context"

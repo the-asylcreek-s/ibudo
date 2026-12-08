@@ -21,6 +21,7 @@ import (
 	"ibudo-remote/gitrepository"
 
 	"ibudo-terminal-server/internal/git"
+	"ibudo-terminal-server/internal/github"
 	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/storage"
 )
@@ -266,12 +267,13 @@ func (f *githubWorkflowFixture) host(epoch string, startup bool) (*hostServices,
 		git: git.New(), changed: make(chan struct{}), sshExchanges: newSSHExchanges(),
 	}
 	h.git.Executor = service
+	h.github = github.NewService(h.storage, h.git, nil, func() { h.invalidate(hostapi.DomainGitHub) })
 	rs := service.Execute(context.Background(), gitrepository.Request{Method: "git.discover", CWD: f.root}, nil, func(gitrepository.Event) error { return nil })
 	if len(rs.Repositories) != 1 || h.storage.StartupFailure() != nil {
 		f.t.Fatalf("host fixture: %+v %v", rs, h.storage.StartupFailure())
 	}
 	if startup {
-		h.recoverGitHubMutationsAtStartup()
+		h.github.RecoverAtStartup()
 	}
 	return h, rs.Repositories[0]
 }
@@ -280,9 +282,9 @@ func fixtureHTTP(status int, body string) (*http.Response, error) {
 	return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
 }
 
-func (f *githubWorkflowFixture) closeInput() githubMutationInput {
-	return githubMutationInput{Kind: "close", Number: 7, ExpectedHost: "github.com", ExpectedRepository: "fixture/project",
-		Close: &githubCloseInput{BaseRef: "refs/heads/main", HeadRepository: "fixture/project", Head: githubMutationRef{"refs/heads/topic", f.oid}}}
+func (f *githubWorkflowFixture) closeInput() github.Input {
+	return github.Input{Kind: "close", Number: 7, ExpectedHost: "github.com", ExpectedRepository: "fixture/project",
+		Close: &github.CloseInput{BaseRef: "refs/heads/main", HeadRepository: "fixture/project", Head: github.Ref{FullRef: "refs/heads/topic", ObjectID: f.oid}}}
 }
 
 func (f *githubWorkflowFixture) fixturePR(state string) string {
@@ -297,11 +299,11 @@ func fixtureJSON(request *http.Request) string {
 	return string(data)
 }
 
-func fixtureMutationRPC(t *testing.T, h *hostServices, ctx context.Context, method string, scope githubMutationScope, input githubMutationInput) hostapi.Response {
+func fixtureMutationRPC(t *testing.T, h *hostServices, ctx context.Context, method string, scope github.Scope, input github.Input) hostapi.Response {
 	t.Helper()
 	payload, err := json.Marshal(struct {
-		githubMutationScope
-		githubMutationInput
+		github.Scope
+		github.Input
 	}{scope, input})
 	if input.Kind == "" {
 		payload, err = json.Marshal(scope)
@@ -312,20 +314,20 @@ func fixtureMutationRPC(t *testing.T, h *hostServices, ctx context.Context, meth
 	return h.execute(ctx, hostapi.Request{Version: 1, ID: "request", Identity: &h.identity, Method: "github.mutation." + method, Payload: payload})
 }
 
-func fixtureStatus(t *testing.T, reply hostapi.Response) githubMutationStatus {
+func fixtureStatus(t *testing.T, reply hostapi.Response) github.Status {
 	t.Helper()
-	var status githubMutationStatus
+	var status github.Status
 	if reply.Error != nil || json.Unmarshal(reply.Result, &status) != nil {
 		t.Fatalf("mutation status: %+v %s", reply.Error, reply.Result)
 	}
 	return status
 }
 
-func fixtureAwait(t *testing.T, h *hostServices, scope githubMutationScope, condition func(githubMutationStatus) bool) githubMutationStatus {
+func fixtureAwait(t *testing.T, h *hostServices, scope github.Scope, condition func(github.Status) bool) github.Status {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		status := fixtureStatus(t, fixtureMutationRPC(t, h, context.Background(), "complete", scope, githubMutationInput{}))
+		status := fixtureStatus(t, fixtureMutationRPC(t, h, context.Background(), "complete", scope, github.Input{}))
 		if condition(status) {
 			return status
 		}
@@ -336,16 +338,16 @@ func fixtureAwait(t *testing.T, h *hostServices, scope githubMutationScope, cond
 	}
 }
 
-func (f *githubWorkflowFixture) seed(h *hostServices, id, kind string, intent githubMutationIntent, phase githubMutationPhase) {
+func (f *githubWorkflowFixture) seed(h *hostServices, id, kind string, intent github.Intent, phase github.Phase) {
 	f.t.Helper()
 	ctx := context.Background()
-	r, admitted, err := beginGitHubMutation(ctx, h.storage, githubMutationRequest{OperationID: id, CheckoutRoot: f.root,
+	r, admitted, err := github.Begin(ctx, h.storage, github.Request{OperationID: id, CheckoutRoot: f.root,
 		Host: "github.com", Repository: "fixture/project", Kind: kind, Intent: intent, RequestDigest: sha256.Sum256([]byte(id))})
 	if err != nil || !admitted {
 		f.t.Fatalf("seed: %t %v", admitted, err)
 	}
-	if phase != githubMutationAdmitted {
-		if _, err = advanceGitHubMutation(ctx, h.storage, id, r.Revision, phase, 0); err != nil {
+	if phase != github.Admitted {
+		if _, err = github.Advance(ctx, h.storage, id, r.Revision, phase, 0); err != nil {
 			f.t.Fatal(err)
 		}
 	}
@@ -359,13 +361,13 @@ func TestGitHubMutationBeginRefusesHeldViewerGitLease(t *testing.T) {
 	}
 	h, repo := f.host("original", false)
 	lease := gitLease(t, h.git, repo, "viewer")
-	scope := githubMutationScope{repo.Root, repo.Token, "close"}
+	scope := github.Scope{Root: repo.Root, Repository: repo.Token, OperationID: "close"}
 	ctx := context.Background()
 	reply := fixtureMutationRPC(t, h, ctx, "begin", scope, f.closeInput())
 	if reply.Error == nil || reply.Error.Code != "busy" {
 		t.Fatalf("expected busy while Git lease is held, got %+v", reply)
 	}
-	receipt := fixtureMutationRPC(t, h, ctx, "complete", scope, githubMutationInput{})
+	receipt := fixtureMutationRPC(t, h, ctx, "complete", scope, github.Input{})
 	if receipt.Error == nil || receipt.Error.Code != "unknown_operation" {
 		t.Fatalf("busy admission unexpectedly left a receipt: %+v", receipt)
 	}
@@ -409,7 +411,7 @@ func TestGitHubCloseOwnsRunnerAndLostReply(t *testing.T) {
 				return fixtureHTTP(500, "{}")
 			}
 			h, repo := f.host("original", false)
-			scope := githubMutationScope{repo.Root, repo.Token, "close"}
+			scope := github.Scope{Root: repo.Root, Repository: repo.Token, OperationID: "close"}
 			input := f.closeInput()
 			ctx, disconnect := context.WithCancel(context.WithValue(context.Background(), hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: direct}))
 			_ = fixtureMutationRPC(t, h, ctx, "begin", scope, input) // Drop the response.
@@ -419,7 +421,7 @@ func TestGitHubCloseOwnsRunnerAndLostReply(t *testing.T) {
 			case <-time.After(10 * time.Second):
 				t.Fatal("close did not dispatch")
 			}
-			active := fixtureStatus(t, fixtureMutationRPC(t, h, context.Background(), "recover", scope, githubMutationInput{}))
+			active := fixtureStatus(t, fixtureMutationRPC(t, h, context.Background(), "recover", scope, github.Input{}))
 			if !active.Running || active.Phase != "dispatch" || active.Result != nil {
 				t.Fatalf("recovery overlapped the runner: %+v", active)
 			}
@@ -428,7 +430,7 @@ func TestGitHubCloseOwnsRunnerAndLostReply(t *testing.T) {
 				t.Fatalf("exact retry resolved mutable facts again: %+v, envs=%d", retry, f.environments.Load())
 			}
 			close(unblock)
-			receipt := fixtureAwait(t, h, scope, func(s githubMutationStatus) bool { return s.Result != nil })
+			receipt := fixtureAwait(t, h, scope, func(s github.Status) bool { return s.Result != nil })
 			if receipt.Result.Outcome != "applied" || writes.Load() != 1 {
 				t.Fatalf("close receipt: %+v, writes=%d", receipt.Result, writes.Load())
 			}
@@ -462,14 +464,14 @@ func TestGitHubStartupReadRecoveryAndExclusion(t *testing.T) {
 		return fixtureHTTP(200, f.fixturePR("OPEN"))
 	}
 	previous, _ := f.host("previous", false)
-	f.seed(previous, "uncertain", "close", githubMutationIntent{Version: 1, PullRequestNumber: 7}, githubMutationDispatch)
+	f.seed(previous, "uncertain", "close", github.Intent{Version: 1, PullRequestNumber: 7}, github.Dispatch)
 	h, repo := f.host("restart", true)
-	scope := githubMutationScope{repo.Root, repo.Token, "uncertain"}
-	wait := fixtureAwait(t, h, scope, func(s githubMutationStatus) bool { return !s.Running })
+	scope := github.Scope{Root: repo.Root, Repository: repo.Token, OperationID: "uncertain"}
+	wait := fixtureAwait(t, h, scope, func(s github.Status) bool { return !s.Running })
 	if wait.Result != nil || wait.Phase != "dispatch" || reads.Load() != 1 {
 		t.Fatalf("startup read cleared uncertainty: %+v, reads=%d", wait, reads.Load())
 	}
-	list := fixtureMutationRPC(t, h, context.Background(), "listUnfinished", githubMutationScope{Root: repo.Root, Repository: repo.Token}, githubMutationInput{})
+	list := fixtureMutationRPC(t, h, context.Background(), "listUnfinished", github.Scope{Root: repo.Root, Repository: repo.Token}, github.Input{})
 	if list.Error != nil || !strings.Contains(string(list.Result), "uncertain") {
 		t.Fatalf("unfinished operation missing: %+v %s", list.Error, list.Result)
 	}
@@ -481,16 +483,16 @@ func TestGitHubStartupReadRecoveryAndExclusion(t *testing.T) {
 	}
 	scope.OperationID = "uncertain"
 	closed.Store(true)
-	fixtureStatus(t, fixtureMutationRPC(t, h, context.Background(), "recover", scope, githubMutationInput{}))
-	receipt := fixtureAwait(t, h, scope, func(s githubMutationStatus) bool { return s.Result != nil })
+	fixtureStatus(t, fixtureMutationRPC(t, h, context.Background(), "recover", scope, github.Input{}))
+	receipt := fixtureAwait(t, h, scope, func(s github.Status) bool { return s.Result != nil })
 	if receipt.Result.Outcome != "applied" || reads.Load() != 2 || writes.Load() != 0 {
 		t.Fatalf("recovery: %+v, reads=%d writes=%d", receipt.Result, reads.Load(), writes.Load())
 	}
 
-	f.seed(h, "admitted", "close", githubMutationIntent{Version: 1, PullRequestNumber: 7}, githubMutationAdmitted)
+	f.seed(h, "admitted", "close", github.Intent{Version: 1, PullRequestNumber: 7}, github.Admitted)
 	h, repo = f.host("restart-2", true)
-	scope = githubMutationScope{repo.Root, repo.Token, "admitted"}
-	receipt = fixtureAwait(t, h, scope, func(s githubMutationStatus) bool { return s.Result != nil })
+	scope = github.Scope{Root: repo.Root, Repository: repo.Token, OperationID: "admitted"}
+	receipt = fixtureAwait(t, h, scope, func(s github.Status) bool { return s.Result != nil })
 	if receipt.Result.Outcome != "not_applied" || reads.Load() != 2 || writes.Load() != 0 {
 		t.Fatalf("undispatched recovery called GitHub: %+v", receipt.Result)
 	}
@@ -513,11 +515,11 @@ func TestGitHubCloseVerifiesDeletedHeadRepository(t *testing.T) {
 				return fixtureHTTP(200, `{"number":7,"state":"closed"}`)
 			}
 			h, repo := f.host("epoch", false)
-			scope := githubMutationScope{repo.Root, repo.Token, "close-deleted-head"}
+			scope := github.Scope{Root: repo.Root, Repository: repo.Token, OperationID: "close-deleted-head"}
 			input := f.closeInput()
 			input.Close.HeadRepository = ""
 			fixtureStatus(t, fixtureMutationRPC(t, h, context.Background(), "begin", scope, input))
-			done := fixtureAwait(t, h, scope, func(s githubMutationStatus) bool { return s.Result != nil })
+			done := fixtureAwait(t, h, scope, func(s github.Status) bool { return s.Result != nil })
 			if deleted && (done.Result.Outcome != "applied" || writes.Load() != 1) ||
 				!deleted && (done.Result.Failure != "stale_context" || writes.Load() != 0) {
 				t.Fatalf("wrong close result: %+v, writes=%d", done.Result, writes.Load())

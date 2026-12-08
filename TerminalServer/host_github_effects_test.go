@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"ibudo-terminal-server/internal/github"
 	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/storage"
 )
@@ -81,18 +82,18 @@ func TestGitHubCreatePublishesAndPreservesPartialResults(t *testing.T) {
 				}
 			}
 			h, repo := f.host("epoch", false)
-			scope := githubMutationScope{repo.Root, repo.Token, "create"}
-			input := githubMutationInput{Kind: "create", ExpectedHost: "github.com", ExpectedRepository: "fixture/project",
-				Create: &githubCreateInput{Publish: githubCreatePublish{"publish", new("")}, BaseRef: "refs/heads/main",
-					HeadRemote: "origin", HeadRepository: "fixture/project", Head: githubMutationRef{"refs/heads/topic", f.oid}, LocalRef: "refs/heads/topic",
+			scope := github.Scope{Root: repo.Root, Repository: repo.Token, OperationID: "create"}
+			input := github.Input{Kind: "create", ExpectedHost: "github.com", ExpectedRepository: "fixture/project",
+				Create: &github.CreateInput{Publish: github.CreatePublish{Plan: "publish", ExpectedRemoteHead: new("")}, BaseRef: "refs/heads/main",
+					HeadRemote: "origin", HeadRepository: "fixture/project", Head: github.Ref{FullRef: "refs/heads/topic", ObjectID: f.oid}, LocalRef: "refs/heads/topic",
 					Title: "Fixture PR", Body: formBody, Draft: true,
-					Metadata: githubCreateMetadata{Assignees: []string{"@me"}, Labels: []string{"ready"}, Reviewers: []string{"person", "fixture/team"}}}}
+					Metadata: github.CreateMetadata{Assignees: []string{"@me"}, Labels: []string{"ready"}, Reviewers: []string{"person", "fixture/team"}}}}
 			if reject {
 				fixtureBeginViaExchange(t, h, scope, input)
 			} else {
 				fixtureStatus(t, fixtureMutationRPC(t, h, context.Background(), "begin", scope, input))
 			}
-			done := fixtureAwait(t, h, scope, func(s githubMutationStatus) bool { return s.Result != nil })
+			done := fixtureAwait(t, h, scope, func(s github.Status) bool { return s.Result != nil })
 			if !done.Published || creates.Load() != 1 {
 				t.Fatalf("publish/create result: %+v %+v, creates=%d", done, done.Result, creates.Load())
 			}
@@ -103,7 +104,7 @@ func TestGitHubCreatePublishesAndPreservesPartialResults(t *testing.T) {
 			} else if done.Result.Outcome != "applied" || !done.Result.MetadataIncomplete || issues.Load() != 1 || reviews.Load() != 1 {
 				t.Fatalf("partial success: %+v, issues=%d reviews=%d", done.Result, issues.Load(), reviews.Load())
 			}
-			receipt := fixtureMutationRPC(t, h, context.Background(), "complete", scope, githubMutationInput{})
+			receipt := fixtureMutationRPC(t, h, context.Background(), "complete", scope, github.Input{})
 			for _, secret := range []string{"owner-secret", "secret-form-body", "sensitive-upstream-error"} {
 				if strings.Contains(string(receipt.Result), secret) {
 					t.Fatalf("receipt leaked %s", secret)
@@ -276,16 +277,16 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 				}
 			}
 			h, repo := f.host("epoch", false)
-			scope := githubMutationScope{repo.Root, repo.Token, "merge"}
+			scope := github.Scope{Root: repo.Root, Repository: repo.Token, OperationID: "merge"}
 			if resume {
 				ctx := context.Background()
-				f.seed(h, scope.OperationID, "merge", githubMutationIntent{
+				f.seed(h, scope.OperationID, "merge", github.Intent{
 					Version: 1, PullRequestNumber: 7, BaseRef: "refs/heads/main", MergeMode: "immediate", MergeMethod: "squash",
-					Head: githubMutationRef{"refs/heads/topic", f.oid}, HeadRepository: "fixture/project",
-					Cleanup: githubMutationCleanup{DeleteRemoteHead: true}, DispatchStep: "delete_remote_head",
-				}, githubMutationCleanupPending)
-				fixtureStatus(t, fixtureMutationRPC(t, h, ctx, "recover", scope, githubMutationInput{}))
-				done := fixtureAwait(t, h, scope, func(s githubMutationStatus) bool { return s.Result != nil })
+					Head: github.Ref{FullRef: "refs/heads/topic", ObjectID: f.oid}, HeadRepository: "fixture/project",
+					Cleanup: github.Cleanup{DeleteRemoteHead: true}, DispatchStep: "delete_remote_head",
+				}, github.CleanupPending)
+				fixtureStatus(t, fixtureMutationRPC(t, h, ctx, "recover", scope, github.Input{}))
+				done := fixtureAwait(t, h, scope, func(s github.Status) bool { return s.Result != nil })
 				wantDeletes := int32(0)
 				if mode == "resume_matching_remote_head" {
 					wantDeletes = 1
@@ -300,7 +301,7 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 				}
 				switch mode {
 				case "resume_moved_remote_head", "resume_remote_head_read_failed":
-					want := githubMutationCleanupIssue{Step: "delete_remote_head", Status: "skipped",
+					want := github.CleanupIssue{Step: "delete_remote_head", Status: "skipped",
 						Code: "github_cleanup_remote_head_changed", Message: "The remote branch changed before deletion."}
 					if mode == "resume_remote_head_read_failed" {
 						want.Status = "failed"
@@ -312,25 +313,25 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 						t.Fatalf("remote cleanup receipt: %+v, completed=%d", done.Result, done.CleanupCompleted)
 					}
 				default:
-					if done.Result.CleanupIncomplete || done.CleanupCompleted != githubMutationDeletedRemote {
+					if done.Result.CleanupIncomplete || done.CleanupCompleted != github.DeletedRemote {
 						t.Fatalf("resumed deletion incomplete: %+v, completed=%d", done.Result, done.CleanupCompleted)
 					}
 				}
 				return
 			}
-			m := &githubMergeInput{BaseRef: "refs/heads/main", Mode: "deferred", Method: "squash", HeadRepository: "fixture/project", Head: githubMutationRef{"refs/heads/topic", f.oid}}
+			m := &github.MergeInput{BaseRef: "refs/heads/main", Mode: "deferred", Method: "squash", HeadRepository: "fixture/project", Head: github.Ref{FullRef: "refs/heads/topic", ObjectID: f.oid}}
 			if !deferred {
 				m.Mode = "immediate"
-				m.SwitchTarget = githubMutationRef{"refs/heads/main", f.baseOID}
+				m.SwitchTarget = github.Ref{FullRef: "refs/heads/main", ObjectID: f.baseOID}
 				m.SwitchRemote, m.SwitchRemoteRef = "origin", "refs/heads/main"
 				m.DeleteLocalHead, m.DeleteRemoteHead = m.Head, true
 			}
-			input := githubMutationInput{Kind: "merge", Number: 7, ExpectedHost: "github.com", ExpectedRepository: "fixture/project", Merge: m}
+			input := github.Input{Kind: "merge", Number: 7, ExpectedHost: "github.com", ExpectedRepository: "fixture/project", Merge: m}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			fixtureStatus(t, fixtureMutationRPC(t, h, ctx, "begin", scope, input))
 			if mode == "already_queued" {
-				done := fixtureAwait(t, h, scope, func(s githubMutationStatus) bool { return s.Result != nil })
+				done := fixtureAwait(t, h, scope, func(s github.Status) bool { return s.Result != nil })
 				if done.Result.Outcome != "queued" || merges.Load() != 0 {
 					t.Fatalf("already queued result: %+v, merges=%d", done.Result, merges.Load())
 				}
@@ -365,7 +366,7 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 			}
 			close(release)
 			journalFailure := mode == "cleanup_checkpoint_failed" || mode == "cleanup_advance_failed"
-			done := fixtureAwait(t, h, scope, func(s githubMutationStatus) bool {
+			done := fixtureAwait(t, h, scope, func(s github.Status) bool {
 				return s.Result != nil || journalFailure && !s.Running && s.Phase == "cleanup_pending"
 			})
 			if merges.Load() != 1 {
@@ -381,7 +382,7 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 					t.Errorf("post-write reads=%d, want %d", readbacks.Load(), wantReadbacks)
 				}
 				if done.Result == nil || done.Result.Outcome != "applied" ||
-					done.CleanupCompleted != githubMutationAllCleanup || deletes.Load() != 1 ||
+					done.CleanupCompleted != github.AllCleanup || deletes.Load() != 1 ||
 					f.git("symbolic-ref", "HEAD") != "refs/heads/main" || f.git("rev-parse", "HEAD") != f.oid ||
 					f.git("for-each-ref", "refs/heads/topic") != "" || remoteHead() != "" {
 					t.Fatalf("cleanup after disconnect: %+v %+v, deletes=%d, remote head=%q", done, done.Result, deletes.Load(), remoteHead())
@@ -398,7 +399,7 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 					t.Fatalf("cleanup failure did not finish the merge: %+v %+v", done, done.Result)
 				}
 				if mode == "dirty_worktree" {
-					if done.CleanupCompleted != githubMutationDeletedRemote || deletes.Load() != 1 || f.git("symbolic-ref", "HEAD") != "refs/heads/topic" {
+					if done.CleanupCompleted != github.DeletedRemote || deletes.Load() != 1 || f.git("symbolic-ref", "HEAD") != "refs/heads/topic" {
 						t.Fatalf("dirty switch did not preserve the worktree and continue to remote deletion: %+v, deletes=%d", done, deletes.Load())
 					}
 					issues := done.Result.CleanupIssues
@@ -420,16 +421,16 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 					case "unconfirmed_remote_delete":
 						code, message = "github_cleanup_remote_delete_failed", "Remote branch deletion was not confirmed. Refresh before retrying."
 					}
-					if done.CleanupCompleted != githubMutationSwitchedBranch|githubMutationDeletedLocal || deletes.Load() != wantDeletes || remoteHead() != wantOID {
+					if done.CleanupCompleted != github.SwitchedBranch|github.DeletedLocal || deletes.Load() != wantDeletes || remoteHead() != wantOID {
 						t.Fatalf("remote cleanup effect or prior progress: %+v, deletes=%d, remote head=%q", done, deletes.Load(), remoteHead())
 					}
 					issues := done.Result.CleanupIssues
-					want := githubMutationCleanupIssue{Step: "delete_remote_head", Status: status, Code: code, Message: message}
+					want := github.CleanupIssue{Step: "delete_remote_head", Status: status, Code: code, Message: message}
 					if len(issues) != 1 || issues[0] != want {
 						t.Fatalf("remote cleanup diagnostics: %+v", issues)
 					}
 				}
-				pending, err := unfinishedGitHubMutations(context.Background(), h.storage, "github.com", "fixture/project")
+				pending, err := github.Unfinished(context.Background(), h.storage, "github.com", "fixture/project")
 				if err != nil || len(pending) != 0 {
 					t.Fatalf("finished merge retained exclusion: %+v %v", pending, err)
 				}
@@ -447,8 +448,8 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 				db.Close()
 				h, repo = f.host("cleanup-restart", true)
 				scope.Repository = repo.Token
-				recovered := fixtureAwait(t, h, scope, func(s githubMutationStatus) bool { return s.Result != nil })
-				if recovered.Result == nil || recovered.Result.CleanupIncomplete || recovered.CleanupCompleted != githubMutationAllCleanup || merges.Load() != 1 || deletes.Load() != 1 || deletionTargets.Load() != 1 {
+				recovered := fixtureAwait(t, h, scope, func(s github.Status) bool { return s.Result != nil })
+				if recovered.Result == nil || recovered.Result.CleanupIncomplete || recovered.CleanupCompleted != github.AllCleanup || merges.Load() != 1 || deletes.Load() != 1 || deletionTargets.Load() != 1 {
 					t.Fatalf("recovered cleanup: %+v %+v, merges=%d deletes=%d metadata reads=%d", recovered, recovered.Result, merges.Load(), deletes.Load(), deletionTargets.Load())
 				}
 			}
@@ -556,11 +557,11 @@ func TestGitHubMergeWorkerAuthorization(t *testing.T) {
 				}
 			}
 			h, repo := f.host("epoch", false)
-			scope := githubMutationScope{repo.Root, repo.Token, "authorize"}
-			input := githubMutationInput{Kind: "merge", Number: 7, ExpectedHost: "github.com", ExpectedRepository: "fixture/project",
-				Merge: &githubMergeInput{BaseRef: "refs/heads/main", Mode: "immediate", Method: "squash", HeadRepository: "fixture/project", Head: githubMutationRef{"refs/heads/topic", f.oid}}}
+			scope := github.Scope{Root: repo.Root, Repository: repo.Token, OperationID: "authorize"}
+			input := github.Input{Kind: "merge", Number: 7, ExpectedHost: "github.com", ExpectedRepository: "fixture/project",
+				Merge: &github.MergeInput{BaseRef: "refs/heads/main", Mode: "immediate", Method: "squash", HeadRepository: "fixture/project", Head: github.Ref{FullRef: "refs/heads/topic", ObjectID: f.oid}}}
 			fixtureStatus(t, fixtureMutationRPC(t, h, context.Background(), "begin", scope, input))
-			done := fixtureAwait(t, h, scope, func(s githubMutationStatus) bool { return s.Result != nil })
+			done := fixtureAwait(t, h, scope, func(s github.Status) bool { return s.Result != nil })
 			if test.failure == "" {
 				if done.Result.Outcome != "applied" || writes.Load() != 1 {
 					t.Fatalf("authorized merge: %+v, writes=%d", done.Result, writes.Load())
@@ -588,9 +589,9 @@ func TestGitHubMutationRejectsUnboundSpoofedStaleAndDenied(t *testing.T) {
 		return fixtureHTTP(200, f.fixturePR("OPEN"))
 	}
 	h, repo := f.host("epoch", false)
-	scope := githubMutationScope{repo.Root, repo.Token, "stale"}
-	input := githubMutationInput{Kind: "merge", Number: 7, ExpectedHost: "github.com", ExpectedRepository: "fixture/project",
-		Merge: &githubMergeInput{BaseRef: "refs/heads/main", Mode: "immediate", Method: "squash", HeadRepository: "fixture/project", Head: githubMutationRef{"refs/heads/topic", f.baseOID}}}
+	scope := github.Scope{Root: repo.Root, Repository: repo.Token, OperationID: "stale"}
+	input := github.Input{Kind: "merge", Number: 7, ExpectedHost: "github.com", ExpectedRepository: "fixture/project",
+		Merge: &github.MergeInput{BaseRef: "refs/heads/main", Mode: "immediate", Method: "squash", HeadRepository: "fixture/project", Head: github.Ref{FullRef: "refs/heads/topic", ObjectID: f.baseOID}}}
 	for _, direct := range []bool{false, true} {
 		ctx := context.WithValue(context.Background(), hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: direct})
 		wrong := scope
@@ -606,25 +607,23 @@ func TestGitHubMutationRejectsUnboundSpoofedStaleAndDenied(t *testing.T) {
 		if r := fixtureMutationRPC(t, h, ctx, "begin", scope, input); r.Error == nil || r.Error.Code != "stale_context" {
 			t.Fatalf("stale head: %+v", r.Error)
 		}
-		original := h.storage
-		h.storage = &storage.Store{}
 		h.storage.SetStartupError(storage.ErrUnavailable)
 		if r := fixtureMutationRPC(t, h, ctx, "begin", scope, input); r.Error == nil || r.Error.Code != "storage_unavailable" {
 			t.Fatalf("denied storage: %+v", r.Error)
 		}
-		h.storage = original
+		h.storage.SetStartupError(nil)
 	}
 	if reads.Load() != 2 || writes.Load() != 0 || f.environments.Load() != 4 {
 		t.Fatalf("rejected requests reached unexpected work, reads=%d writes=%d envs=%d", reads.Load(), writes.Load(), f.environments.Load())
 	}
 }
 
-func fixtureBeginViaExchange(t *testing.T, h *hostServices, scope githubMutationScope, input githubMutationInput) {
+func fixtureBeginViaExchange(t *testing.T, h *hostServices, scope github.Scope, input github.Input) {
 	t.Helper()
 	ctx := context.Background()
 	payload, err := json.Marshal(struct {
-		githubMutationScope
-		githubMutationInput
+		github.Scope
+		github.Input
 	}{scope, input})
 	if err != nil || len(payload) <= hostapi.RequestLimit {
 		t.Fatalf("expected oversized typed payload: %d %v", len(payload), err)
@@ -657,7 +656,7 @@ func fixtureBeginViaExchange(t *testing.T, h *hostServices, scope githubMutation
 
 func TestGitHubCreateRecoveryDoesNotReplayEffects(t *testing.T) {
 	t.Parallel()
-	for _, phase := range []githubMutationPhase{githubMutationPublishDispatch, githubMutationDispatch, githubMutationMetadataDispatch} {
+	for _, phase := range []github.Phase{github.PublishDispatch, github.Dispatch, github.MetadataDispatch} {
 		t.Run(fmt.Sprintf("phase=%d", phase), func(t *testing.T) {
 			t.Parallel()
 			f := newGitHubWorkflowFixture(t)
@@ -683,26 +682,26 @@ func TestGitHubCreateRecoveryDoesNotReplayEffects(t *testing.T) {
 					f.oid, f.baseOID, f.oid, f.oid))
 			}
 			previous, _ := f.host("previous", false)
-			intent := githubMutationIntent{Version: 1, BaseRef: "refs/heads/main",
-				Head: githubMutationRef{"refs/heads/topic", f.oid}, HeadRepository: "fixture/project",
+			intent := github.Intent{Version: 1, BaseRef: "refs/heads/main",
+				Head: github.Ref{FullRef: "refs/heads/topic", ObjectID: f.oid}, HeadRepository: "fixture/project",
 				PreviousPullRequestNumber: 8, MetadataRequested: true}
-			if phase == githubMutationMetadataDispatch {
+			if phase == github.MetadataDispatch {
 				intent.CreatedPullRequestNumber = 11
 			}
 			f.seed(previous, "interrupted-create", "create", intent, phase)
 			h, repo := f.host("restart", true)
-			done := fixtureAwait(t, h, githubMutationScope{repo.Root, repo.Token, "interrupted-create"}, func(s githubMutationStatus) bool { return s.Result != nil })
+			done := fixtureAwait(t, h, github.Scope{Root: repo.Root, Repository: repo.Token, OperationID: "interrupted-create"}, func(s github.Status) bool { return s.Result != nil })
 			if writes.Load() != 0 {
 				t.Fatalf("recovery replayed %d effects", writes.Load())
 			}
 			switch phase {
-			case githubMutationPublishDispatch:
+			case github.PublishDispatch:
 				if !done.Published || done.Result.Outcome != "not_applied" || reads.Load() != 1 {
 					t.Fatalf("push-only receipt: %+v %+v reads=%d", done, done.Result, reads.Load())
 				}
-			case githubMutationDispatch, githubMutationMetadataDispatch:
+			case github.Dispatch, github.MetadataDispatch:
 				if done.Result.Outcome != "applied" || done.Result.PullRequestNumber != 11 ||
-					!done.Result.MetadataIncomplete || (phase == githubMutationMetadataDispatch && reads.Load() != 0) {
+					!done.Result.MetadataIncomplete || (phase == github.MetadataDispatch && reads.Load() != 0) {
 					t.Fatalf("reconciled create: %+v, reads=%d", done.Result, reads.Load())
 				}
 			}
@@ -760,9 +759,9 @@ func TestGitHubCreateUsesSelectedBranchWithoutCheckingItOut(t *testing.T) {
 				}
 			}
 			h, repo := f.host("epoch", false)
-			scope := githubMutationScope{repo.Root, repo.Token, "create-selected"}
+			scope := github.Scope{Root: repo.Root, Repository: repo.Token, OperationID: "create-selected"}
 			create := map[string]any{"baseRef": "refs/heads/main", "headRemote": "origin",
-				"headRepository": "fixture/project", "head": githubMutationRef{"refs/heads/topic", f.oid},
+				"headRepository": "fixture/project", "head": github.Ref{FullRef: "refs/heads/topic", ObjectID: f.oid},
 				"localRef": "refs/heads/topic", "sourceRef": scenario.source, "title": "Selected branch",
 				"publish": map[string]string{"plan": "none", "expectedRemoteHead": f.oid}}
 			request := map[string]any{
@@ -787,7 +786,7 @@ func TestGitHubCreateUsesSelectedBranchWithoutCheckingItOut(t *testing.T) {
 				delete(create, "baseObjectID")
 			}
 			fixtureStatus(t, begin())
-			done := fixtureAwait(t, h, scope, func(s githubMutationStatus) bool { return s.Result != nil })
+			done := fixtureAwait(t, h, scope, func(s github.Status) bool { return s.Result != nil })
 			if scenario.deleted {
 				if done.Result.Failure != "stale_context" || done.Published || creates.Load() != 0 ||
 					f.git("ls-remote", "--heads", f.remoteDir, "topic") != "" {
