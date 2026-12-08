@@ -175,8 +175,11 @@ extension BonsplitConfiguration {
     /// Font size for tab titles in the surface tab bar
     public var tabTitleFontSize: CGFloat
 
-    /// Optional font family name for tab titles and tab chrome text
+    /// Optional font family name for tab titles and tab chrome text. Nil means the system font.
     public var tabTitleFontName: String?
+
+    /// Multiplies the tab icon glyphs and their slot, so icons follow a larger tab title font.
+    public var iconScale: CGFloat = 1
 
     /// Spacing between tabs
     public var tabSpacing: CGFloat
@@ -281,26 +284,37 @@ extension BonsplitConfiguration {
       weight: Font.Weight = .regular,
       fallbackDesign: Font.Design = .default
     ) -> Font {
-      if let fontName = tabTitleFontName {
-        if NSFont(name: fontName, size: size) != nil {
-          return .custom(fontName, size: size).weight(weight)
-        }
-        return .system(size: size, weight: weight, design: .monospaced)
+      if let font = namedTabNSFont(size: size, weight: Self.nsWeight(weight)) {
+        return Font(font)
       }
       return .system(size: size, weight: weight, design: fallbackDesign)
     }
 
     func tabNSFont(size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
-      if let fontName = tabTitleFontName {
-        let descriptor = NSFontDescriptor(fontAttributes: [
+      namedTabNSFont(size: size, weight: weight) ?? .systemFont(ofSize: size, weight: weight)
+    }
+
+    /// The configured family, or nil when none is set or it is not installed.
+    private func namedTabNSFont(size: CGFloat, weight: NSFont.Weight) -> NSFont? {
+      guard let fontName = tabTitleFontName else { return nil }
+      return NSFont(
+        descriptor: NSFontDescriptor(fontAttributes: [
           .family: fontName, .traits: [NSFontDescriptor.TraitKey.weight: weight],
-        ])
-        if let font = NSFont(descriptor: descriptor, size: size) {
-          return font
-        }
-        return .monospacedSystemFont(ofSize: size, weight: weight)
+        ]), size: size)
+    }
+
+    private static func nsWeight(_ weight: Font.Weight) -> NSFont.Weight {
+      switch weight {
+      case .ultraLight: .ultraLight
+      case .thin: .thin
+      case .light: .light
+      case .medium: .medium
+      case .semibold: .semibold
+      case .bold: .bold
+      case .heavy: .heavy
+      case .black: .black
+      default: .regular
       }
-      return .systemFont(ofSize: size, weight: weight)
     }
   }
 }

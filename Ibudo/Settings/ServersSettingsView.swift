@@ -308,9 +308,9 @@ private struct RemoteServerSettingsRow: View {
   }
 }
 
-private func serverDeviceTile(reportedKind: String?, color: Color = .gray, glyph: Color = .white) -> some View {
+@MainActor private func serverDeviceTile(reportedKind: String?, color: Color = .gray, glyph: Color = .white) -> some View {
   Image(systemName: ServerDeviceKind(reported: reportedKind).symbolName)
-    .font(.system(size: 16, weight: .medium))
+    .font(IbudoTheme.iconFont(size: 16, weight: .medium))
     .foregroundStyle(glyph)
     .frame(width: 32, height: 32)
     .background(color, in: RoundedRectangle(cornerRadius: 7))

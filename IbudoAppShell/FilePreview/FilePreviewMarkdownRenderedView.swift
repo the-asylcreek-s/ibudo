@@ -211,7 +211,7 @@ private struct FilePreviewMarkdownListView: View {
   private func marker(for item: FilePreviewRenderedMarkdownListItem, index: Int) -> some View {
     if let checkbox = item.checkbox {
       Image(systemName: checkbox == .checked ? "checkmark.square.fill" : "square")
-        .font(.system(size: 13, weight: .medium))
+        .font(IbudoTheme.iconFont(size: 13, weight: .medium))
         .foregroundStyle(checkbox == .checked ? IbudoTheme.accent : AppChromeStyle.secondaryText)
     } else {
       Text(ordered ? "\(startIndex + index)." : "•")
@@ -357,7 +357,7 @@ private struct FilePreviewMarkdownDetailsView: View {
       } label: {
         HStack(spacing: 6) {
           Image(systemName: "chevron.right")
-            .font(.system(size: 10, weight: .semibold))
+            .font(IbudoTheme.iconFont(size: 10, weight: .semibold))
             .rotationEffect(.degrees(isExpanded ? 90 : 0))
             .foregroundStyle(AppChromeStyle.secondaryText)
           Text(summary)

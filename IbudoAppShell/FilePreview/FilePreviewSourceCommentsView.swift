@@ -461,7 +461,7 @@ private struct FilePreviewSourceCommentEditor: NSViewRepresentable {
     scrollView.borderType = .bezelBorder
     let textView = FilePreviewSourceCommentTextView()
     textView.isRichText = false
-    textView.font = IbudoTheme.uiFont(size: 12)
+    textView.refreshTheme()
     textView.allowsUndo = true
     textView.delegate = context.coordinator
     textView.onCommit = onCommit
@@ -543,7 +543,8 @@ private struct FilePreviewSourceCommentButton: NSViewRepresentable {
     let button = FilePreviewSourceCommentFocusableButton(
       title: title, target: context.coordinator, action: #selector(Coordinator.go))
     button.bezelStyle = .rounded
-    button.font = IbudoTheme.uiFont(size: isSelectionRow ? 11 : 12)
+    let size: CGFloat = isSelectionRow ? 11 : 12
+    button.tokenFont = { IbudoTheme.uiFont(size: size) }
     if isSelectionRow {
       button.isBordered = false
       button.alignment = .left
@@ -698,7 +699,7 @@ private struct FilePreviewSourceCommentFeedback: NSViewRepresentable {
   func makeNSView(context: Context) -> NSTextField {
     let field = ThemeTextField(labelWithString: message)
     field.role = .error
-    field.font = IbudoTheme.uiFont(size: 11)
+    field.tokenFont = { IbudoTheme.uiFont(size: 11) }
     field.maximumNumberOfLines = 2
     field.setAccessibilityIdentifier("file-preview-source-comment-validation")
     return field
@@ -716,7 +717,7 @@ private struct FilePreviewSourceCommentNotice: NSViewRepresentable {
   func makeNSView(context: Context) -> NSTextField {
     let field = ThemeTextField(labelWithString: message)
     field.role = .secondary
-    field.font = IbudoTheme.uiFont(size: 11)
+    field.tokenFont = { IbudoTheme.uiFont(size: 11) }
     field.maximumNumberOfLines = 2
     field.setAccessibilityIdentifier(accessibilityIdentifier)
     return field
@@ -727,7 +728,9 @@ private struct FilePreviewSourceCommentNotice: NSViewRepresentable {
   }
 }
 
-final class FilePreviewSourceCommentTextView: NSTextView {
+final class FilePreviewSourceCommentTextView: NSTextView, ThemeRefreshing {
+  func refreshTheme() { font = IbudoTheme.uiFont(size: 12) }
+
   var onCommit: (Bool) -> Void = { _ in }
   var onEscape: () -> Void = {}
   var onMarkedTextChange: (Bool) -> Void = { _ in }

@@ -476,7 +476,7 @@ private struct CommandPalettePanel: View {
     VStack(spacing: 0) {
       HStack(spacing: 10) {
         Image(systemName: "magnifyingglass")
-          .font(.system(size: 13, weight: .regular))
+          .font(IbudoTheme.iconFont(size: 13, weight: .regular))
           .foregroundStyle(AppChromeStyle.secondaryText)
 
         if let scope = controller.activeScope {

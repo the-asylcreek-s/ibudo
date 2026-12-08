@@ -16,13 +16,23 @@ public enum ThemeTextRole {
 
 public final class ThemeTextField: NSTextField, ThemeRefreshing {
   public var role: ThemeTextRole = .primary { didSet { refreshTheme() } }
+  /// Set instead of `font`; it is read again on every font change.
+  public var tokenFont: (@MainActor () -> NSFont)? { didSet { refreshTheme() } }
 
-  public func refreshTheme() { textColor = role.nsColor }
+  public func refreshTheme() {
+    textColor = role.nsColor
+    if let tokenFont { font = tokenFont() }
+  }
 }
 
 /// A button with no role keeps the system tint.
 class ThemeTintedButton: NSButton, ThemeRefreshing {
   var role: ThemeTextRole? { didSet { refreshTheme() } }
+  /// Set instead of `font`; it is read again on every font change.
+  var tokenFont: (@MainActor () -> NSFont)? { didSet { refreshTheme() } }
 
-  func refreshTheme() { contentTintColor = role?.nsColor }
+  func refreshTheme() {
+    contentTintColor = role?.nsColor
+    if let tokenFont { font = tokenFont() }
+  }
 }

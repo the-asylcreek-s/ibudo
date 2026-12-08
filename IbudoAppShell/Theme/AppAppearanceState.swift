@@ -7,7 +7,8 @@ import SwiftUI
 @Observable
 public final class AppAppearanceState {
   public static let shared = AppAppearanceState()
-  static let didChange = Notification.Name("IbudoAppearanceDidChange")
+  /// Posted by every native refresh, for views outside the window content walk (toolbar items).
+  public static let didChange = Notification.Name("IbudoAppearanceDidChange")
 
   public private(set) var opacity = 0.5
   public private(set) var glass = "regular"

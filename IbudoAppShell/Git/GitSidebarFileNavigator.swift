@@ -83,7 +83,7 @@ private struct GitSidebarNavigatorRow: View {
           }
         case .folder(let folder):
           Image(systemName: folder.isExpanded ? "chevron.down" : "chevron.right")
-            .font(.system(size: 9)).frame(width: 12)
+            .font(IbudoTheme.iconFont(size: 9)).frame(width: 12)
           Text(folder.title).lineLimit(1).truncationMode(.middle)
           Spacer(minLength: 0)
         case .section: EmptyView()

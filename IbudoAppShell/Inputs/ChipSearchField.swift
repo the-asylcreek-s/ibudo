@@ -100,7 +100,7 @@ where Item.ID: Sendable {
         Text(title)
           .lineLimit(1)
         Image(systemName: "xmark")
-          .font(.system(size: 8, weight: .bold))
+          .font(IbudoTheme.iconFont(size: 8, weight: .bold))
       }
       .font(AppChromeStyle.bodyFont(size: 10))
       .padding(.leading, 8)

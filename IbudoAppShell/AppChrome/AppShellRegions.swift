@@ -61,7 +61,7 @@ struct WorkspaceTabStripView: View {
         _ = model.createTab(dispatch: dispatchAction)
       } label: {
         Image(systemName: "plus")
-          .font(.system(size: 11, weight: .medium))
+          .font(IbudoTheme.iconFont(size: 11, weight: .medium))
           .foregroundStyle(AppChromeStyle.tertiaryText)
           .frame(
             width: AppChromeStyle.workspaceTabAddButtonWidth,
@@ -230,7 +230,7 @@ struct PaneCanvasView: View {
       } else {
         VStack(spacing: 8) {
           Image(systemName: "square.grid.3x3.fill")
-            .font(.system(size: 17, weight: .medium))
+            .font(IbudoTheme.iconFont(size: 17, weight: .medium))
             .foregroundStyle(IbudoTheme.accent)
 
           Text("main body")
@@ -392,7 +392,7 @@ struct StatusBarView: View {
         Button(action: toggleComposer) {
           HStack(spacing: 3) {
             Image(systemName: "pencil.and.scribble")
-              .font(.system(size: AppChromeStyle.toolbarIconSize, weight: .medium))
+              .font(IbudoTheme.iconFont(size: AppChromeStyle.toolbarIconSize, weight: .medium))
             if sourceCommentCount > 0 {
               Text("\(sourceCommentCount)")
                 .monospacedDigit()
@@ -416,7 +416,7 @@ struct StatusBarView: View {
           selectMode(mode)
         } label: {
           Image(systemName: mode.symbolName)
-            .font(.system(size: AppChromeStyle.toolbarIconSize, weight: .medium))
+            .font(IbudoTheme.iconFont(size: AppChromeStyle.toolbarIconSize, weight: .medium))
             .foregroundStyle(
               isActive(mode) ? IbudoTheme.accent : AppChromeStyle.secondaryText
             )
@@ -462,7 +462,7 @@ struct StatusBarView: View {
 struct BreadcrumbDivider: View {
   var body: some View {
     Image(systemName: "chevron.right")
-      .font(.system(size: 8, weight: .bold))
+      .font(IbudoTheme.iconFont(size: 8, weight: .bold))
       .foregroundStyle(AppChromeStyle.tertiaryText)
   }
 }

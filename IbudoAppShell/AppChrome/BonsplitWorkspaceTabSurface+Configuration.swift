@@ -18,9 +18,21 @@ extension BonsplitWorkspaceTabSurface {
     )
   }
 
-  /// Re-reads the theme tokens into Bonsplit's chrome colours.
+  /// Re-reads the theme and font tokens into Bonsplit's chrome.
   func applyTheme() {
-    controller.configuration.appearance.chromeColors = Self.chromeColors()
+    var appearance = controller.configuration.appearance
+    appearance.chromeColors = Self.chromeColors()
+    Self.applyFonts(to: &appearance)
+    controller.configuration.appearance = appearance
+  }
+
+  /// The tab title font follows the interface font and size. Icons and their slots scale with it.
+  @MainActor
+  private static func applyFonts(to appearance: inout BonsplitConfiguration.Appearance) {
+    let fonts = FontState.shared.fonts
+    appearance.tabTitleFontName = if case .named(let name) = fonts.ui { name } else { nil }
+    appearance.tabTitleFontSize = fonts.scaledUI(11)
+    appearance.iconScale = fonts.uiScale
   }
 
   @MainActor
@@ -28,22 +40,16 @@ extension BonsplitWorkspaceTabSurface {
     var appearance = BonsplitConfiguration.Appearance(
       tabBarHeight: 33,
       tabTitleFontSize: 11,
-      tabTitleFontName: uiFontName,
       animationDuration: 0.15,
       enableAnimations: false,
       chromeColors: chromeColors(),
       usesSharedBackdrop: true
     )
+    applyFonts(to: &appearance)
     appearance.showSplitButtons = false
     // The top-left pane's tab bar shares the titlebar row with the window controls.
     appearance.tabBarLeadingInset = AppChromeStyle.windowControlsReservedWidth
     return appearance
-  }
-
-  /// Bonsplit still falls back to a monospaced face for the system font; slice D fixes that.
-  @MainActor
-  private static var uiFontName: String? {
-    if case .named(let name) = FontState.shared.fonts.ui { name } else { nil }
   }
 
   @MainActor

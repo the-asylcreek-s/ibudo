@@ -340,7 +340,6 @@ struct ComposerDraftTextEditor: NSViewRepresentable {
     textView.textContainer?.widthTracksTextView = true
     textView.textContainerInset = NSSize(width: 8, height: 8)
     textView.drawsBackground = false
-    textView.font = IbudoTheme.uiFont(size: 13)
     textView.refreshTheme()
     textView.isRichText = false
     textView.importsGraphics = false
@@ -375,7 +374,6 @@ struct ComposerDraftTextEditor: NSViewRepresentable {
     context.coordinator.dispatchAction = dispatchAction
     context.coordinator.workspaceTabID = workspaceTabID
     context.coordinator.recordFocusTrace = recordFocusTrace
-    textView.font = IbudoTheme.uiFont(size: 13)
     textView.refreshTheme()
     textView.placeholder = "Return to paste into the focused pane · Shift-Return for a new line"
     textView.dispatchAction = dispatchAction
@@ -542,6 +540,7 @@ struct ComposerDraftTextEditor: NSViewRepresentable {
 
 final class ComposerDraftNSTextView: NSTextView, ComposerOwnedTextInputResponder, ThemeRefreshing {
   func refreshTheme() {
+    font = IbudoTheme.uiFont(size: 13)
     textColor = IbudoTheme.nsForeground.withAlphaComponent(0.90)
     insertionPointColor = IbudoTheme.nsForeground
   }

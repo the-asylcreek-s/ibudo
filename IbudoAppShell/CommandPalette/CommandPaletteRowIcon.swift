@@ -75,7 +75,7 @@ struct CommandPaletteRowIconTile: View {
   var body: some View {
     let tint = CommandPaletteRowIcon.tint(for: row.kind)
     Image(systemName: CommandPaletteRowIcon.symbol(for: row))
-      .font(.system(size: 11, weight: .medium))
+      .font(IbudoTheme.iconFont(size: 11, weight: .medium))
       .foregroundStyle(tint ?? AppChromeStyle.secondaryText)
       .frame(width: 20, height: 20)
       .background(
