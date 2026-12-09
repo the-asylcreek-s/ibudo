@@ -30,8 +30,9 @@ public struct OpenVSXExtension: Identifiable, Sendable, Equatable {
 
 /// One theme an extension contributes. Copies its extension's fields so a row stands alone.
 public struct OpenVSXVariant: Identifiable, Sendable, Equatable {
-  /// `"namespace/name@version#label"`.
-  public var id: String { "\(namespace)/\(extensionName)@\(version)#\(label)" }
+  /// `"namespace/name@version/path#label"`. Labels can repeat within a manifest and one file can be
+  /// listed under two labels, so both are part of the id.
+  public var id: String { "\(namespace)/\(extensionName)@\(version)/\(path)#\(label)" }
   public var namespace: String
   public var extensionName: String
   public var version: String

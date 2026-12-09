@@ -99,6 +99,7 @@ struct OpenVSXLiveFetchSwiftPMTests {
     ("https://open-vsx.org/api/x", true), ("https://OPEN-VSX.org/api/x", true),
     ("https://evil.com/api/x", false), ("http://open-vsx.org/api/x", false),
     ("https://open-vsx.org.evil.com/x", false), ("file:///etc/passwd", false),
+    ("https://open-vsx.org:8443/api/x", false),
   ])
   func redirectsStayOnHttpsOpenVSX(target: String, allowed: Bool) {
     #expect(OpenVSXHTTP.allowsRedirect(to: URL(string: target)) == allowed)

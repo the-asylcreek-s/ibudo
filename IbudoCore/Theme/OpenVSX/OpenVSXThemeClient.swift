@@ -160,6 +160,8 @@ public struct OpenVSXThemeClient: Sendable {
     _ variant: OpenVSXVariant, into source: InstalledThemeSource
   ) async throws -> String {
     let theme = try await fetchTheme(variant)
+    // A cancelled apply must not leave a file behind.
+    try Task.checkCancellation()
     return try source.install(theme, origin: Self.origin(of: variant))
   }
 

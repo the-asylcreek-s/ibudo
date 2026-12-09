@@ -54,6 +54,6 @@ public enum OpenVSXHTTP {
   }
 
   static func allowsRedirect(to url: URL?) -> Bool {
-    url?.scheme == "https" && url?.host?.lowercased() == host
+    url?.scheme == "https" && url?.host?.lowercased() == host && url?.port == nil
   }
 }

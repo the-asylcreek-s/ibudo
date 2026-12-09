@@ -111,7 +111,8 @@ extension InstalledThemeSource {
         slug.append("-")
       }
     }
-    slug = slug.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+    // Keeps the file name well under the 255-byte limit whatever the manifest label.
+    slug = String(slug.prefix(100)).trimmingCharacters(in: CharacterSet(charactersIn: "-"))
     let prefix = origin.extensionID.lowercased().replacingOccurrences(of: "/", with: ".")
     return "\(prefix).\(slug.isEmpty ? "theme" : slug)"
   }
