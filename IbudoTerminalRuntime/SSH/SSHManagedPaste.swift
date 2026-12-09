@@ -39,13 +39,14 @@ extension TerminalRuntimeRegistry {
         byteCount: files.reduce(0) { $0 + Int($1.size) }, fileCount: files.count
       ) { registry, stage, progress in
         let (directory, path) = try await stage()
+        let total = files.reduce(Int64(0)) { $0 + $1.size }
         var completed: Int64 = 0
         return try await SSHFilePasteTransfer.uploadBatch(
           files, directory: path,
           upload: { file in
             let base = completed
             let result = try await registry.uploadFile(
-              file, destination: path, session: session, progress: { await progress(base + $0) })
+              file, destination: path, session: session, progress: { await progress(base + $0, total) })
             completed += file.size
             return result
           },
@@ -69,7 +70,8 @@ extension TerminalRuntimeRegistry {
     do {
       let result = try await managedUpload(
         reader, destination: path, session: session,
-        collisionPolicy: .keepBoth, progress: progress, finalizing: {})
+        collisionPolicy: .keepBoth, progress: { await progress($0, Int64(bytes.count)) },
+        finalizing: {})
       return result.path
     } catch {
       let cleaned = await finishManagedPaste(directory, session: session, cleanup: true)

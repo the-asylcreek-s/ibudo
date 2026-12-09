@@ -86,8 +86,9 @@ public struct SSHImagePasteEvent: Sendable {
 @MainActor
 final class SSHImagePasteCoordinator {
   typealias Upload = @Sendable (Data, SSHImagePasteOrigin, String) async throws -> String
-  /// Cumulative bytes sent so far across everything the operation uploads.
-  typealias Progress = @Sendable (Int64) async -> Void
+  /// Bytes sent so far across everything the operation uploads, and the total it will send. The
+  /// total can differ from `byteCount`, which is measured before an image is converted to PNG.
+  typealias Progress = @Sendable (_ sent: Int64, _ total: Int64) async -> Void
   struct Operation {
     let id = UUID()
     let origin: SSHImagePasteOrigin
@@ -187,7 +188,7 @@ final class SSHImagePasteCoordinator {
         self.emit(operation, .uploading)
         paths = try await operation.upload(
           SSHImagePasteTransfer.timestamp(operation.capturedAt),
-          { [weak self] sent in await self?.reportProgress(sent, of: operation) })
+          { [weak self] sent, total in await self?.reportProgress(sent, of: total, for: operation) })
         let uploadedPath =
           operation.quotePaths || operation.clipboardMetadata?.conversion == .originalFiles
           ? paths.map(SSHImagePasteTransfer.quote).joined(separator: " ") : paths[0]
@@ -228,10 +229,10 @@ final class SSHImagePasteCoordinator {
   }
 
   /// Callbacks arrive off the main actor, so one can land after its operation has ended.
-  private func reportProgress(_ sent: Int64, of operation: Operation) {
+  private func reportProgress(_ sent: Int64, of total: Int64, for operation: Operation) {
     let pane = operation.origin.paneContentID
-    guard active[pane]?.0.id == operation.id, operation.byteCount > 0 else { return }
-    let percent = Int(max(0, min(100, sent * 100 / Int64(operation.byteCount))))
+    guard active[pane]?.0.id == operation.id, total > 0 else { return }
+    let percent = Int(max(0, min(100, sent * 100 / total)))
     guard reportedPercent[pane] != percent else { return }
     reportedPercent[pane] = percent
     progressObserver?(pane, percent)

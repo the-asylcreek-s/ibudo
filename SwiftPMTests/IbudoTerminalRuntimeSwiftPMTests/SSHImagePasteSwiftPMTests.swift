@@ -177,14 +177,14 @@ final class SSHImagePasteCoordinatorTests: XCTestCase {
     XCTAssertEqual(metadata.sourceType, "public.tiff__")
   }
 
-  func testUploadProgressReportsDistinctPercentsThenClearsOnSuccess() async {
+  func testUploadProgressFollowsTheUploadedTotalWithDistinctPercentsThenClears() async {
     let coordinator = SSHImagePasteCoordinator()
     var reported: [Int?] = []
     coordinator.progressObserver = { _, percent in reported.append(percent) }
     coordinator.enqueue(.init(
-      origin: origin("a"), byteCount: 10, fileCount: 1, clipboardMetadata: nil,
+      origin: origin("a"), byteCount: 4, fileCount: 1, clipboardMetadata: nil,
       upload: { _, progress in
-        for sent: Int64 in [0, 1, 1, 5, 99, 10] { await progress(sent) }
+        for sent: Int64 in [0, 1, 1, 5, 99, 10] { await progress(sent, 10) }
         return ["/remote/a"]
       }, cleanup: { _ in true }, isCurrent: { true }, deliver: { _ in true }))
     await settle()
@@ -198,7 +198,7 @@ final class SSHImagePasteCoordinatorTests: XCTestCase {
     coordinator.enqueue(.init(
       origin: origin("a"), byteCount: 10, fileCount: 1, clipboardMetadata: nil,
       upload: { _, progress in
-        await progress(5)
+        await progress(5, 10)
         throw SSHImagePasteError.uploadFailed
       }, cleanup: { _ in true }, isCurrent: { true }, deliver: { _ in true }))
     coordinator.enqueue(.init(
