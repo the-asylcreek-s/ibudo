@@ -26,6 +26,22 @@ func XCTAssertLessThan<T: Comparable>(
   #expect(actual < expected)
 }
 
+/// Polls `condition` until it holds or `timeout` elapses, so real-process waits
+/// last as long as the machine needs instead of a fixed number of iterations.
+@MainActor
+func waitUntil(
+  timeout: Duration = .seconds(5),
+  step: Duration = .milliseconds(5),
+  _ condition: () -> Bool
+) async -> Bool {
+  let deadline = ContinuousClock.now.advanced(by: timeout)
+  while !condition() {
+    if ContinuousClock.now >= deadline { return false }
+    try? await Task.sleep(for: step)
+  }
+  return true
+}
+
 extension Process {
   /// Use this instead of `waitUntilExit()` in async tests. That call sleeps on
   /// the current thread's run loop, but the exit wake-up goes to the thread that
