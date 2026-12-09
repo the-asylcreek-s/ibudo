@@ -134,4 +134,33 @@ struct PaneAttentionSwiftPMTests {
     #expect(summary == WorkspaceAttentionSummary(top: .needsYou, needsYou: 1))
     #expect(WorkspaceAttentionSummary(statuses: [], items: []) == .init())
   }
+
+  // MARK: Row text
+
+  @Test func locationPathNamesEachLevelAndSkipsAPaneNamedLikeItsTab() {
+    let local = PaneAttentionLocation(workspaceName: "api", tabTitle: "zsh", paneTitle: "claude")
+    #expect(local.path == "api › zsh › claude")
+    #expect(
+      PaneAttentionLocation(workspaceName: "api", tabTitle: "zsh", paneTitle: "zsh").path
+        == "api › zsh")
+    let forwarded = PaneAttentionLocation(
+      machine: "book", workspaceName: "api", tabTitle: "zsh", paneTitle: "claude")
+    #expect(forwarded.path == "book › api › zsh › claude")
+  }
+
+  @Test func ageLabelRoundsDownToTheLargestUnit() {
+    let now = Date(timeIntervalSince1970: 100_000)
+    func label(secondsAgo: Int64) -> String {
+      PaneAttentionItem(
+        paneID: "a", level: .working, updatedAt: (100_000 - secondsAgo) * 1000
+      ).ageLabel(now: now)
+    }
+    #expect(label(secondsAgo: 0) == "now")
+    #expect(label(secondsAgo: 59) == "now")
+    #expect(label(secondsAgo: 240) == "4m")
+    #expect(label(secondsAgo: 7_300) == "2h")
+    #expect(label(secondsAgo: 90_000) == "1d")
+    // A clock that is behind the owner's must not print a negative age.
+    #expect(label(secondsAgo: -30) == "now")
+  }
 }

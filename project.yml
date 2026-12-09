@@ -717,6 +717,9 @@ targets:
           - ForwardedPaneOwnershipTests+OwnerService.swift
           - ForwardedPaneOwnershipTests+SessionStream.swift
           - ForwardedPaneOwnershipTests+TitleOrder.swift
+          - ForwardedPaneAttentionTests.swift
+          - PaneAttentionRevealTests.swift
+          - PaneStatusStoreOwnershipTests.swift
           - BrowserPaneOpenTests.swift
           - BrowserSharedPageTests.swift
           - SSHLoopbackRelayTests.swift
@@ -1180,6 +1183,9 @@ targets:
       - IbudoTests/ForwardedPaneOwnershipTests+OwnerService.swift
       - IbudoTests/ForwardedPaneOwnershipTests+SessionStream.swift
       - IbudoTests/ForwardedPaneOwnershipTests+TitleOrder.swift
+      - IbudoTests/ForwardedPaneAttentionTests.swift
+      - IbudoTests/PaneAttentionRevealTests.swift
+      - IbudoTests/PaneStatusStoreOwnershipTests.swift
       - IbudoTests/BrowserPaneOpenTests.swift
       - IbudoTests/BrowserSharedPageTests.swift
       - IbudoTests/SSHLoopbackRelayTests.swift

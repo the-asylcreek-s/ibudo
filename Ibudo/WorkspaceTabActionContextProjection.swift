@@ -243,7 +243,9 @@ extension WorkspaceStore {
   func workspaceSwitcherModel() -> WorkspaceSwitcherModel {
     WorkspaceSwitcherModel(
       localWorkspaces: workspaces.map {
-        WorkspaceSwitcherSection.Workspace(id: $0.id, name: $0.name, isDefault: $0.isDefault)
+        WorkspaceSwitcherSection.Workspace(
+          id: $0.id, name: $0.name, isDefault: $0.isDefault,
+          paneIDs: $0.tabStore.tabs.flatMap(\.paneContents).map(\.id))
       },
       selectedWorkspaceID: selectedWorkspaceID
     )

@@ -250,6 +250,29 @@ private struct WorkspaceSwitcherChip: View {
   }
 }
 
+/// A workspace's most urgent pane glyph, and how many of its panes need the user.
+private struct WorkspaceAttentionMark: View {
+  let summary: WorkspaceAttentionSummary
+
+  var body: some View {
+    HStack(spacing: 4) {
+      if let top = summary.top {
+        PaneStatusGlyph(indicator: top, size: 10)
+          .accessibilityHidden(true)
+      }
+      if summary.needsYou > 0 {
+        Text("\(summary.needsYou)")
+          .font(AppChromeStyle.labelFont(size: 10, weight: .semibold))
+          .monospacedDigit()
+          .foregroundStyle(IbudoTheme.warning)
+          .padding(.horizontal, 5)
+          .background(IbudoTheme.warning.opacity(0.15), in: Capsule())
+          .accessibilityHidden(true)
+      }
+    }
+  }
+}
+
 private struct WorkspaceSwitcherRow: View {
   static let horizontalPadding: CGFloat = 4
 
@@ -261,10 +284,12 @@ private struct WorkspaceSwitcherRow: View {
   let rename: () -> Void
   let delete: () -> Void
   let highlightOnHover: () -> Void
+  var store: PaneStatusStore = .shared
   @State private var isHovered = false
 
   var body: some View {
     let actionOpacity = isHovered || isHighlighted ? 1.0 : 0.0
+    let attention = store.summary(for: item.paneIDs)
     HStack(spacing: 6) {
       Button(action: select) {
         HStack(spacing: 8) {
@@ -275,6 +300,7 @@ private struct WorkspaceSwitcherRow: View {
             .lineLimit(1)
             .truncationMode(.tail)
           Spacer(minLength: 0)
+          WorkspaceAttentionMark(summary: attention)
           if item.isSelected {
             Image(systemName: "checkmark")
               .font(IbudoTheme.iconFont(size: 10, weight: .semibold))
@@ -285,7 +311,10 @@ private struct WorkspaceSwitcherRow: View {
         .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
-      .accessibilityLabel("Select \(item.name), \(serverAccessibilityTitle)")
+      .accessibilityLabel(
+        "Select \(item.name), \(serverAccessibilityTitle)"
+          + (attention.needsYou > 0 ? ", \(attention.needsYou) need you" : "")
+      )
       .pointingHandCursor()
 
       if !item.isDefault {

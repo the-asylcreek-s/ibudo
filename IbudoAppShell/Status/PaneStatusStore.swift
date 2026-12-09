@@ -20,6 +20,11 @@ public final class PaneStatusStore {
   @ObservationIgnored private var observers: [Observer] = []
   @ObservationIgnored private var acknowledgementObservers: [AcknowledgementObserver] = []
 
+  private enum Source: CaseIterable { case progress, records, notification }
+  private struct WeakOwner { weak var object: AnyObject? }
+  /// Who wrote each source last, so a retired owner clears only what it still holds.
+  @ObservationIgnored private var owners: [PaneContentID: [Source: WeakOwner]] = [:]
+
   public init() {}
 
   public func status(for paneID: PaneContentID) -> PaneStatus {
@@ -30,28 +35,45 @@ public final class PaneStatusStore {
     sources[paneID]?.records ?? []
   }
 
-  /// OSC 9;4. Its expiry clears only this source.
-  public func setProgress(_ status: PaneStatus, for paneID: PaneContentID) {
-    update(paneID) { $0.progress = status }
+  /// OSC 9;4. Its expiry clears only this source. `owner` is whoever keeps it current; see `release`.
+  public func setProgress(
+    _ status: PaneStatus, for paneID: PaneContentID, owner: AnyObject? = nil
+  ) {
+    update(paneID, .progress, owner: owner) { $0.progress = status }
   }
 
-  public func setRecords(_ records: [ProgramStatusRecord], for paneID: PaneContentID) {
-    update(paneID) { $0.records = records }
+  public func setRecords(
+    _ records: [ProgramStatusRecord], for paneID: PaneContentID, owner: AnyObject? = nil
+  ) {
+    update(paneID, .records, owner: owner) { $0.records = records }
   }
 
-  public func setNotification(_ notification: PaneNotificationAttention?, for paneID: PaneContentID) {
-    update(paneID) { $0.notification = notification }
+  public func setNotification(
+    _ notification: PaneNotificationAttention?, for paneID: PaneContentID, owner: AnyObject? = nil
+  ) {
+    update(paneID, .notification, owner: owner) { $0.notification = notification }
+  }
+
+  /// Clears every source `owner` wrote last. A replacement that has since written the same pane
+  /// keeps its entry, whichever of the two runs first.
+  public func release(owner: AnyObject) {
+    for (paneID, held) in owners {
+      for source in Source.allCases where held[source]?.object === owner {
+        update(paneID, source, owner: nil) { sources in
+          switch source {
+          case .progress: sources.progress = .none
+          case .records: sources.records = []
+          case .notification: sources.notification = nil
+          }
+        }
+      }
+    }
   }
 
   /// One item per pane that needs the user, has finished, or is working. Newest first.
   public var attentionItems: [PaneAttentionItem] {
     sources.compactMap { PaneAttentionItem(paneID: $0.key, sources: $0.value) }
       .sorted { ($0.updatedAt, $0.paneID.rawValue) > ($1.updatedAt, $1.paneID.rawValue) }
-  }
-
-  /// Panes that need the user or have finished: what the bell counts.
-  public var attentionCount: Int {
-    attentionItems.filter { $0.level != .working }.count
   }
 
   public func summary(for paneIDs: some Sequence<PaneContentID>) -> WorkspaceAttentionSummary {
@@ -85,10 +107,16 @@ public final class PaneStatusStore {
     acknowledgementObservers.append(AcknowledgementObserver(owner: owner, handler: handler))
   }
 
-  private func update(_ paneID: PaneContentID, _ change: (inout PaneStatusSources) -> Void) {
+  private func update(
+    _ paneID: PaneContentID, _ source: Source, owner: AnyObject?,
+    _ change: (inout PaneStatusSources) -> Void
+  ) {
     let old = sources[paneID] ?? PaneStatusSources()
     var new = old
     change(&new)
+    // A write that changes nothing still claims the pane.
+    owners[paneID, default: [:]][source] = owner.map { WeakOwner(object: $0) }
+    if new.isEmpty { owners[paneID] = nil }
     guard new != old else { return }
     let before = status(for: paneID)
     sources[paneID] = new.isEmpty ? nil : new

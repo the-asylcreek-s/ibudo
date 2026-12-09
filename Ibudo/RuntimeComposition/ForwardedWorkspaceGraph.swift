@@ -586,6 +586,7 @@ final class ForwardedWorkspaceGraph {
     suspended = true
     observeComposerSelection()
     terminalMetadata.stopObservingNotifications()
+    terminalMetadata.releasePaneStatus()
     tools.reconcile()
     invalidateGit()
     refreshManagedSSHViewers()
@@ -605,6 +606,7 @@ final class ForwardedWorkspaceGraph {
     sessionWriter.viewState?.retire()
     observeComposerSelection()
     terminalMetadata.stopObservingNotifications()
+    terminalMetadata.releasePaneStatus()
     tools.reconcile()
     invalidateGit()
     refreshManagedSSHViewers()

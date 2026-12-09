@@ -89,6 +89,7 @@ struct AppShellView: View {
   @State private var rightSidebarOpenedContext: ActionContextSnapshot?
   @State private var rightSidebarSplitController = AppShellRightSidebarSplitController()
   private let commandPaletteController: CommandPaletteController?
+  private let paneAttention: PaneAttentionInputs?
 
   init(commandPaletteController: CommandPaletteController? = nil) {
     self.composerProjection = { nil }
@@ -207,6 +208,7 @@ struct AppShellView: View {
     self.rightSidebarMaximumWidthBudget = nil
     self.composerFocusRequests = ComposerFocusRequestTracker()
     self.commandPaletteController = commandPaletteController
+    self.paneAttention = nil
   }
 
   init(
@@ -361,7 +363,8 @@ struct AppShellView: View {
     showsWorkspaceTabStrip: Bool = true,
     rightSidebarMaximumWidthBudget: CGFloat? = nil,
     composerFocusRequests: ComposerFocusRequestTracker = ComposerFocusRequestTracker(),
-    commandPaletteController: CommandPaletteController? = nil
+    commandPaletteController: CommandPaletteController? = nil,
+    paneAttention: PaneAttentionInputs? = nil
   ) {
     self.sidebarActionContext = sidebarActionContext ?? currentActionContext
     self.currentActionContext = currentActionContext
@@ -429,6 +432,7 @@ struct AppShellView: View {
     self.rightSidebarMaximumWidthBudget = rightSidebarMaximumWidthBudget
     self.composerFocusRequests = composerFocusRequests
     self.commandPaletteController = commandPaletteController
+    self.paneAttention = paneAttention
     sshProfilesPanelState.configureCredentialSaveAuthorizationInvalidation(
       cancelSSHCredentialSaveAuthorization)
   }
@@ -590,7 +594,8 @@ struct AppShellView: View {
         isComposerVisible: composerProjection()?.presentation.isVisible ?? false,
         sourceCommentCount: composerProjection()?.composerDraft.sourceComments.count ?? 0,
         toggleComposer: composerProjection() == nil
-          ? nil : { _ = dispatchComposerAction(ActionRequest(id: "composer.toggle")) }
+          ? nil : { _ = dispatchComposerAction(ActionRequest(id: "composer.toggle")) },
+        paneAttention: paneAttention
       )
       .frame(height: AppChromeStyle.statusBarHeight)
       .onChange(of: imagePasteActivityEvent(), initial: true) { _, eventID in
