@@ -157,6 +157,14 @@ public struct ConfigurationSourceEditor {
         candidate = try ConfigurationSourceMutation.replace(
           settingKey: legacyKey, replacement: nil, source: candidate)
       }
+      // A face name belongs to its family, so a different family drops the saved style.
+      let current = setting.value(in: expected.loadResult.config)
+      if let companion = setting.styleCompanion,
+        replacement != (current.isEmpty ? nil : setting.tomlValue(current))
+      {
+        candidate = try ConfigurationSourceMutation.replace(
+          settingKey: companion.rawValue, replacement: nil, source: candidate)
+      }
       return try ConfigurationSourceMutation.replace(
         settingKey: setting.rawValue, replacement: replacement, source: candidate)
     }

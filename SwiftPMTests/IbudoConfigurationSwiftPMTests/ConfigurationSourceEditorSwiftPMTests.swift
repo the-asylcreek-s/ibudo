@@ -74,6 +74,51 @@ struct ConfigurationSourceEditorSwiftPMTests {
     }
   }
 
+  @Test func changingAFamilyClearsItsSavedStyleOnly() throws {
+    let source = """
+      [appearance]
+      mono_font = "Maple Mono"
+      mono_font_style = "Italic"
+      ui_font = "Inter"
+      ui_font_style = "Light"
+      """
+    try withFile(source) { url in
+      let editor = ConfigurationSourceEditor()
+      let mono = try editor.set(.monoFont, value: "Menlo", expected: editor.read(from: url))
+      #expect(mono.loadResult.config.appearance.monoFont == "Menlo")
+      #expect(mono.loadResult.config.appearance.monoFontStyle == nil)
+      #expect(mono.loadResult.config.appearance.uiFontStyle == "Light")
+      let ui = try editor.remove(.uiFont, expected: mono)
+      #expect(ui.loadResult.config.appearance.uiFont == nil)
+      #expect(ui.loadResult.config.appearance.uiFontStyle == nil)
+    }
+  }
+
+  @Test func resettingAFamilyClearsItsStyle() throws {
+    try withFile("[appearance]\nmono_font = \"Maple Mono\"\nmono_font_style = \"Italic\"\n") { url in
+      let editor = ConfigurationSourceEditor()
+      let reset = try editor.remove(.monoFont, expected: editor.read(from: url))
+      #expect(reset.loadResult.config.appearance.monoFontStyle == nil)
+    }
+  }
+
+  @Test func resettingTheSameFamilyKeepsItsStyle() throws {
+    try withFile("[appearance]\nmono_font = \"Maple Mono\"\nmono_font_style = \"Italic\"\n") { url in
+      let editor = ConfigurationSourceEditor()
+      let same = try editor.set(.monoFont, value: "Maple Mono", expected: editor.read(from: url))
+      #expect(same.loadResult.config.appearance.monoFontStyle == "Italic")
+    }
+  }
+
+  @Test func settingOnlyAStyleLeavesTheFamily() throws {
+    try withFile("[appearance]\nmono_font = \"Maple Mono\"\n") { url in
+      let editor = ConfigurationSourceEditor()
+      let styled = try editor.set(.monoFontStyle, value: "Bold", expected: editor.read(from: url))
+      #expect(styled.loadResult.config.appearance.monoFont == "Maple Mono")
+      #expect(styled.loadResult.config.appearance.monoFontStyle == "Bold")
+    }
+  }
+
   @Test func downloadsDirectoryRoundTripsAndClearingRemovesTheKey() throws {
     try withFile("[appearance]\nbackground_glass = \"regular\"\n") { url in
       let editor = ConfigurationSourceEditor()
@@ -289,7 +334,7 @@ struct ConfigurationSourceEditorSwiftPMTests {
   }
 
   @Test func inventoryDefaultsValidateThroughLoader() {
-    #expect(ConfigurationSetting.allCases.count == 20)
+    #expect(ConfigurationSetting.allCases.count == 22)
     // Settings whose default is "absent" have no value to write back.
     for setting in ConfigurationSetting.allCases {
       let value = setting.value(in: .defaults)

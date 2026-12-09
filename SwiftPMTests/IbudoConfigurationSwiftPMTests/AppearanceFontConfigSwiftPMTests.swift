@@ -12,6 +12,8 @@ struct AppearanceFontConfigSwiftPMTests {
   @Test func defaultsLeaveFontsUnsetAndUIFontSizeAtThirteen() {
     let appearance = IbudoConfig.defaults.appearance
     #expect(appearance.uiFont == nil)
+    #expect(appearance.uiFontStyle == nil)
+    #expect(appearance.monoFontStyle == nil)
     #expect(appearance.uiFontSize == 13)
     #expect(appearance.monoFont == nil)
     #expect(appearance.monoFontSize == nil)
@@ -23,11 +25,15 @@ struct AppearanceFontConfigSwiftPMTests {
       """
       [appearance]
       ui_font = "Inter"
+      ui_font_style = "Light"
       ui_font_size = 15
       mono_font = "Maple Mono"
+      mono_font_style = "Italic"
       mono_font_size = 14.5
       mono_font_weight = 500
       """)
+    #expect(result.config.appearance.uiFontStyle == "Light")
+    #expect(result.config.appearance.monoFontStyle == "Italic")
 
     #expect(result.state == .loaded)
     #expect(result.config.appearance.uiFont == "Inter")
@@ -38,6 +44,7 @@ struct AppearanceFontConfigSwiftPMTests {
     for key in [
       "appearance.ui_font", "appearance.ui_font_size", "appearance.mono_font",
       "appearance.mono_font_size", "appearance.mono_font_weight",
+      "appearance.ui_font_style", "appearance.mono_font_style",
     ] {
       #expect(result.sourcePresence.contains(key))
     }
@@ -46,7 +53,7 @@ struct AppearanceFontConfigSwiftPMTests {
   @Test(arguments: [
     "ui_font_size = 11", "ui_font_size = 21", "mono_font_size = 9", "mono_font_size = 19",
     "mono_font_weight = 99", "mono_font_weight = 901", "mono_font_weight = 400.5",
-    "ui_font = \"\"", "mono_font = \"\"",
+    "ui_font = \"\"", "mono_font = \"\"", "ui_font_style = \"\"", "mono_font_style = \"\"",
   ])
   func outOfRangeOrEmptyValuesAreRejected(line: String) {
     let result = load("[appearance]\n\(line)\n")
@@ -128,13 +135,19 @@ struct AppearanceFontConfigSwiftPMTests {
     #expect(ConfigurationSetting.monoFontSize.legacyKey == "terminal.profile.global.font_size")
     #expect(ConfigurationSetting.uiFont.legacyKey == nil)
     let typography: [ConfigurationSetting] = [
-      .uiFont, .uiFontSize, .monoFont, .monoFontSize, .monoFontWeight,
+      .uiFont, .uiFontStyle, .uiFontSize, .monoFont, .monoFontStyle, .monoFontSize,
+      .monoFontWeight,
     ]
     for setting in typography {
       #expect(setting.category == .appearance)
       #expect(setting.allowsRemoval)
     }
     #expect(ConfigurationSetting.uiFont.applyTiming == .live)
+    #expect(ConfigurationSetting.uiFontStyle.applyTiming == .live)
+    #expect(ConfigurationSetting.monoFontStyle.applyTiming == .terminalReload)
+    #expect(ConfigurationSetting.monoFont.styleCompanion == .monoFontStyle)
+    #expect(ConfigurationSetting.uiFont.styleCompanion == .uiFontStyle)
+    #expect(ConfigurationSetting.monoFontSize.styleCompanion == nil)
     #expect(ConfigurationSetting.uiFontSize.applyTiming == .live)
     #expect(ConfigurationSetting.monoFont.applyTiming == .terminalReload)
     #expect(ConfigurationSetting.monoFontSize.applyTiming == .terminalReload)

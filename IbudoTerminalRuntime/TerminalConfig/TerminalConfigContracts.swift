@@ -5,6 +5,8 @@ public enum TerminalConfigOverride: Equatable, Sendable {
   case fontSize(Double)
   /// Variable-font weight axis, 100...900.
   case fontWeight(Int)
+  /// A named face of the font family, like "Italic".
+  case fontStyle(String)
   case shellIntegration(Bool)
   // Theme colours, each `#rrggbb`.
   case background(String)

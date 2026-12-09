@@ -19,15 +19,19 @@ extension IbudoTheme {
 
   @MainActor public static func uiFont(size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
     let size = fonts.scaledUI(size)
+    let plain: NSFont
     switch fonts.ui {
-    case .system: return NSFont.systemFont(ofSize: size, weight: weight)
+    case .system: plain = NSFont.systemFont(ofSize: size, weight: weight)
     case .named(let name):
-      return namedFont(name, size: size, weight: weight)
+      plain = namedFont(name, size: size, weight: weight)
         ?? NSFont.systemFont(ofSize: size, weight: weight)
     }
+    return styled(plain, family: uiFamilyName, style: fonts.uiStyle, weight: weight)
   }
 
   @MainActor public static func swiftUIFont(size: CGFloat, weight: Font.Weight = .regular) -> Font {
+    // A chosen face is an exact font, so weight is baked in rather than applied on top.
+    if fonts.uiStyle != nil { return Font(uiFont(size: size, weight: nsWeight(weight))) }
     let size = fonts.scaledUI(size)
     if case .named(let name) = fonts.ui, NSFont(name: name, size: size) != nil {
       return .custom(name, size: size).weight(weight)
@@ -46,15 +50,17 @@ extension IbudoTheme {
   {
     let size = fonts.monoSize + offset
     let weight = weight ?? nsWeight(fonts.monoWeight)
+    var plain = NSFont.monospacedSystemFont(ofSize: size, weight: weight)
     if case .named(let name) = fonts.mono, let font = namedFont(name, size: size, weight: weight) {
-      return font
+      plain = font
     }
-    return NSFont.monospacedSystemFont(ofSize: size, weight: weight)
+    return styled(plain, family: monoFamilyName, style: fonts.monoStyle, weight: weight)
   }
 
   @MainActor public static func swiftUICodeFont(offset: CGFloat = 0, weight: Font.Weight? = nil)
     -> Font
   {
+    if fonts.monoStyle != nil { return Font(codeFont(offset: offset, weight: weight.map(nsWeight))) }
     let size = fonts.monoSize + offset
     let weight = weight ?? swiftUIWeight(fonts.monoWeight)
     if case .named(let name) = fonts.mono, NSFont(name: name, size: size) != nil {
@@ -70,12 +76,64 @@ extension IbudoTheme {
       ]), size: size)
   }
 
+  @MainActor private static var uiFamilyName: String {
+    if case .named(let name) = fonts.ui { return name }
+    return ".AppleSystemUIFont"
+  }
+
+  @MainActor private static var monoFamilyName: String {
+    if case .named(let name) = fonts.mono { return name }
+    return FontResolver.systemMonospacedFamily
+  }
+
+  /// A chosen face replaces regular text outright. Heavier text keeps the weight its call site asked
+  /// for and only follows the face's italic. A face that is not installed leaves `plain` alone.
+  @MainActor private static func styled(
+    _ plain: NSFont, family: String, style: String?, weight: NSFont.Weight
+  ) -> NSFont {
+    guard let face = face(family: family, style: style, size: plain.pointSize) else { return plain }
+    if weight == .regular { return face }
+    return face.fontDescriptor.symbolicTraits.contains(.italic)
+      ? NSFontManager.shared.convert(plain, toHaveTrait: .italicFontMask) : plain
+  }
+
+  /// Built by PostScript name: looking the weight up by family only lands on the nearest face.
+  @MainActor private static func face(family: String, style: String?, size: CGFloat) -> NSFont? {
+    guard let style else { return nil }
+    let key = "\(family)\n\(style)"
+    let name: String?
+    if let cached = faceNames[key] {
+      name = cached
+    } else {
+      name = NSFontManager.shared.availableMembers(ofFontFamily: family)?
+        .first { $0.count > 1 && $0[1] as? String == style }?.first as? String
+      faceNames[key] = .some(name)
+    }
+    return name.flatMap { NSFont(name: $0, size: size) }
+  }
+
+  @MainActor private static var faceNames: [String: String?] = [:]
+
   /// Nearest named weight for a CSS-style 100...900 value.
   private static func weightIndex(_ wght: Int) -> Int { min(max((wght + 50) / 100 - 1, 0), 8) }
 
   private static func nsWeight(_ wght: Int) -> NSFont.Weight {
     [.ultraLight, .thin, .light, .regular, .medium, .semibold, .bold, .heavy, .black][
       weightIndex(wght)]
+  }
+
+  private static func nsWeight(_ weight: Font.Weight) -> NSFont.Weight {
+    switch weight {
+    case .ultraLight: .ultraLight
+    case .thin: .thin
+    case .light: .light
+    case .medium: .medium
+    case .semibold: .semibold
+    case .bold: .bold
+    case .heavy: .heavy
+    case .black: .black
+    default: .regular
+    }
   }
 
   private static func swiftUIWeight(_ wght: Int) -> Font.Weight {

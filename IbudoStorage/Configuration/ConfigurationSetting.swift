@@ -30,8 +30,10 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
   case backgroundOpacity = "appearance.background_opacity"
   case backgroundGlass = "appearance.background_glass"
   case uiFont = "appearance.ui_font"
+  case uiFontStyle = "appearance.ui_font_style"
   case uiFontSize = "appearance.ui_font_size"
   case monoFont = "appearance.mono_font"
+  case monoFontStyle = "appearance.mono_font_style"
   case monoFontSize = "appearance.mono_font_size"
   case monoFontWeight = "appearance.mono_font_weight"
   case ghosttyConfigPath = "ghostty.config_path"
@@ -52,8 +54,8 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
 
   public var category: ConfigurationSettingCategory {
     switch self {
-    case .backgroundOpacity, .backgroundGlass, .uiFont, .uiFontSize, .monoFont, .monoFontSize,
-      .monoFontWeight: .appearance
+    case .backgroundOpacity, .backgroundGlass, .uiFont, .uiFontStyle, .uiFontSize, .monoFont,
+      .monoFontStyle, .monoFontSize, .monoFontWeight: .appearance
     case .ghosttyConfigPath, .ghosttyReadUserConfig, .shellIntegration, .lastPaneExit: .terminal
     case .searchEngine, .pullRequestDestination: .browser
     case .leader, .leaderTimeout, .paletteNumberHintDelay: .shortcuts
@@ -69,8 +71,10 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .ghosttyConfigPath: "Ghostty config path"
     case .ghosttyReadUserConfig: "Read Ghostty user config"
     case .uiFont: "Interface font"
+    case .uiFontStyle: "Interface font style"
     case .uiFontSize: "Interface font size"
     case .monoFont: "Monospace font"
+    case .monoFontStyle: "Monospace font style"
     case .monoFontSize: "Monospace font size"
     case .monoFontWeight: "Monospace font weight"
     case .shellIntegration: "Shell integration"
@@ -94,9 +98,13 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .ghosttyConfigPath: "The user-authored Ghostty configuration file."
     case .ghosttyReadUserConfig: "Inherit terminal appearance from Ghostty configuration."
     case .uiFont: "Font for the app interface. Unset uses the system font."
+    case .uiFontStyle:
+      "Faces of the interface font. Heavier text, like titles, keeps its weight and only follows italic."
     case .uiFontSize: "Base interface font size in points; the interface scales with it."
     case .monoFont, .monoFontSize:
       "Font for terminals and code. Unset follows Ghostty, then the system monospaced font."
+    case .monoFontStyle:
+      "Faces of the monospace font. On variable fonts the weight setting overrides the weight of the face."
     case .monoFontWeight:
       "Variable fonts only (e.g. Maple Mono); static fonts keep their default weight in the terminal."
     case .shellIntegration:
@@ -118,9 +126,10 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
 
   public var applyTiming: ConfigurationSettingApplyTiming {
     switch self {
-    case .backgroundOpacity, .backgroundGlass, .downloadsDirectory, .uiFont, .uiFontSize: .live
-    case .ghosttyConfigPath, .ghosttyReadUserConfig, .monoFont, .monoFontSize, .monoFontWeight,
-      .shellIntegration:
+    case .backgroundOpacity, .backgroundGlass, .downloadsDirectory, .uiFont, .uiFontStyle,
+      .uiFontSize: .live
+    case .ghosttyConfigPath, .ghosttyReadUserConfig, .monoFont, .monoFontStyle, .monoFontSize,
+      .monoFontWeight, .shellIntegration:
       .terminalReload
     case .restoreOnStartup: .nextLaunch
     default: .restart
@@ -129,8 +138,8 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
 
   public var allowsRemoval: Bool {
     switch self {
-    case .uiFont, .uiFontSize, .monoFont, .monoFontSize, .monoFontWeight, .shellIntegration,
-      .downloadsDirectory: true
+    case .uiFont, .uiFontStyle, .uiFontSize, .monoFont, .monoFontStyle, .monoFontSize,
+      .monoFontWeight, .shellIntegration, .downloadsDirectory: true
     default: false
     }
   }
@@ -144,10 +153,21 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     }
   }
 
+  /// The style that belongs to a family setting; a new family clears it, because a face name of the
+  /// old family would not resolve (Ghostty falls back to its built-in font).
+  public var styleCompanion: ConfigurationSetting? {
+    switch self {
+    case .monoFont: .monoFontStyle
+    case .uiFont: .uiFontStyle
+    default: nil
+    }
+  }
+
   /// Typography rows are pop-ups whose first item is the unset default.
   public var isTypography: Bool {
     switch self {
-    case .uiFont, .uiFontSize, .monoFont, .monoFontSize, .monoFontWeight: true
+    case .uiFont, .uiFontStyle, .uiFontSize, .monoFont, .monoFontStyle, .monoFontSize,
+      .monoFontWeight: true
     default: false
     }
   }
@@ -178,8 +198,10 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .ghosttyConfigPath: config.ghostty.configPath
     case .ghosttyReadUserConfig: String(config.ghostty.readUserConfig)
     case .uiFont: config.appearance.uiFont ?? ""
+    case .uiFontStyle: config.appearance.uiFontStyle ?? ""
     case .uiFontSize: String(config.appearance.uiFontSize)
     case .monoFont: config.appearance.monoFont ?? ""
+    case .monoFontStyle: config.appearance.monoFontStyle ?? ""
     case .monoFontSize: config.appearance.monoFontSize.map { String($0) } ?? ""
     case .monoFontWeight: config.appearance.monoFontWeight.map { String($0) } ?? ""
     case .shellIntegration: String(config.terminal.global.shellIntegration)

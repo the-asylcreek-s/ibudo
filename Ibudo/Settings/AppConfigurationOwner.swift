@@ -266,9 +266,10 @@ final class AppConfigurationOwner {
     FontState.shared.apply(
       FontResolver.resolve(
         FontPreferences(
-          uiFamily: appearance.uiFont, uiSize: appearance.uiFontSize,
+          uiFamily: appearance.uiFont, uiStyle: appearance.uiFontStyle,
+          uiSize: appearance.uiFontSize,
           monoFamily: appearance.monoFont, monoSize: appearance.monoFontSize,
-          monoWeight: appearance.monoFontWeight),
+          monoWeight: appearance.monoFontWeight, monoStyle: appearance.monoFontStyle),
         ghostty: ghosttyFontDefaults))
   }
 

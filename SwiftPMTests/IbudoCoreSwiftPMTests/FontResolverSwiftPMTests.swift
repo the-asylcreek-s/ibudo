@@ -95,6 +95,23 @@ struct FontResolverSwiftPMTests {
     #expect(unset.weight == nil)
   }
 
+  @Test func stylesFlowToThePlanAndBothFonts() {
+    let fonts = FontResolver.resolve(
+      .init(uiStyle: "Light", monoStyle: "Italic"), ghostty: maple)
+    #expect(fonts.uiStyle == "Light")
+    #expect(fonts.monoStyle == "Italic")
+    #expect(fonts.terminal.style == "Italic")
+  }
+
+  @Test func emptyOrMissingStylesAreUnset() {
+    for preferences in [FontPreferences(), .init(uiStyle: "", monoStyle: "")] {
+      let fonts = FontResolver.resolve(preferences, ghostty: maple)
+      #expect(fonts.uiStyle == nil)
+      #expect(fonts.monoStyle == nil)
+      #expect(fonts.terminal.style == nil)
+    }
+  }
+
   @Test func ghosttyFamilyListSkipsEmptyEntries() {
     let reset = GhosttyFontDefaults(families: ["", "Maple Mono"], size: 13)
     #expect(FontResolver.resolve(.init(), ghostty: reset).mono == .named("Maple Mono"))

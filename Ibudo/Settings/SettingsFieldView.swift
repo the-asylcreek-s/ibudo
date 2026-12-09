@@ -56,7 +56,7 @@ struct SettingsFieldView: View {
       VStack(alignment: .leading, spacing: IbudoTheme.scaled(3)) {
         Text(setting.label)
         Text(rowHelp).font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(IbudoTheme.secondaryText)
-        // Drawn with the live fonts, so family, size and weight changes show at once.
+        // Drawn with the live fonts, so family, style, size and weight changes show at once.
         if setting == .uiFont {
           Text("The quick brown fox jumps over the lazy dog 0123456789")
             .font(IbudoTheme.swiftUIFont(size: 13)).lineLimit(1)
@@ -248,7 +248,10 @@ struct SettingsFieldView: View {
     case .monoFont: FontMenu.defaultMonoFontLabel(defaults)
     case .uiFontSize: FontMenu.defaultSizeLabel(defaults.uiSize)
     case .monoFontSize: FontMenu.defaultSizeLabel(defaults.monoSize)
-    default: "Default (\(FontMenu.weightName(defaults.monoWeight)))"
+    case .uiFontStyle: "Default (Regular)"
+    case .monoFontStyle: FontMenu.defaultMonoStyleLabel(defaults)
+    case .monoFontWeight: "Default (\(FontMenu.weightName(defaults.monoWeight)))"
+    default: ""
     }
   }
 
@@ -258,8 +261,27 @@ struct SettingsFieldView: View {
     case .monoFont: systemMonoItems + Self.fixedPitchFamilies.map { ($0, $0) }
     case .uiFontSize: FontMenu.uiSizes.map { (String($0), String($0)) }
     case .monoFontSize: FontMenu.monoSizes.map { (String($0), String($0)) }
-    default: FontMenu.weights.map { (String($0.value), $0.name) }
+    case .uiFontStyle: Self.faceNames(ofFamily: styleFamily, hidingCondensed: true).map { ($0, $0) }
+    case .monoFontStyle: Self.faceNames(ofFamily: styleFamily, hidingCondensed: false).map { ($0, $0) }
+    case .monoFontWeight: FontMenu.weights.map { (String($0.value), $0.name) }
+    default: []
     }
+  }
+
+  /// The family whose faces a style row lists: the one in use, including Ghostty's and the system's.
+  private var styleFamily: String {
+    let fonts = FontState.shared.fonts
+    switch setting == .uiFontStyle ? fonts.ui : fonts.mono {
+    case .named(let name): return name
+    case .system:
+      return setting == .uiFontStyle ? ".AppleSystemUIFont" : FontResolver.systemMonospacedFamily
+    }
+  }
+
+  private static func faceNames(ofFamily family: String, hidingCondensed: Bool) -> [String] {
+    let names = (NSFontManager.shared.availableMembers(ofFontFamily: family) ?? [])
+      .compactMap { $0.count > 1 ? $0[1] as? String : nil }
+    return hidingCondensed ? FontMenu.uiStyleNames(names) : names
   }
 
   /// "System monospace" when Ghostty supplies a family, and kept while chosen so a saved choice

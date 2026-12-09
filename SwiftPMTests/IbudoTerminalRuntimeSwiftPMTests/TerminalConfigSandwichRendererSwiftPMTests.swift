@@ -229,6 +229,32 @@ struct TerminalConfigAppearanceRendererTests {
         ])
   }
 
+  @Test func styleRendersLastAfterFamilySizeAndWeight() {
+    let fonts = FontResolver.resolve(
+      FontPreferences(monoFamily: "Maple Mono", monoSize: 14, monoWeight: 500, monoStyle: "Medium Italic"),
+      ghostty: nil)
+    #expect(
+      appearanceSection(TerminalConfigOverride.fontOverrides(fonts.terminal))
+        == Self.familyResets + [
+          #"font-family = "Maple Mono""#, "font-size = 14", "font-variation = wght=500",
+          #"font-style = "Medium Italic""#,
+        ])
+  }
+
+  @Test func styleAloneLeavesGhosttyFamilyInForce() {
+    let fonts = FontResolver.resolve(
+      FontPreferences(monoStyle: "Regular"),
+      ghostty: GhosttyFontDefaults(families: ["Maple Mono"], size: 13))
+    #expect(
+      appearanceSection(TerminalConfigOverride.fontOverrides(fonts.terminal))
+        == [#"font-style = "Regular""#])
+  }
+
+  @Test func styleQuotesAreEscaped() {
+    #expect(
+      appearanceSection([.fontStyle(#"A "B""#)]) == [#"font-style = "A \"B\"""#])
+  }
+
   @Test func emptyAppearanceOverridesRenderNoSection() {
     let rendered = TerminalConfigSandwichRenderer().render(
       TerminalConfigSandwichRequest(
