@@ -1,6 +1,22 @@
 import Foundation
 import IbudoCore
 
+/// What the owner reports per pane next to the layout: the shell's cwd and title, and the records
+/// programs publish about their work (OSC 7501). `programStatus` always carries every pane that has
+/// records, so a pane missing from it has none.
+public struct ServerSessionMetadata: Equatable, Sendable {
+  public var terminal: [String: ServerSessionService.TerminalMetadata]
+  public var programStatus: [String: [ProgramStatusRecord]]
+
+  public init(
+    terminal: [String: ServerSessionService.TerminalMetadata] = [:],
+    programStatus: [String: [ProgramStatusRecord]] = [:]
+  ) {
+    self.terminal = terminal
+    self.programStatus = programStatus
+  }
+}
+
 /// A loaded layout and all subsequent operations use one installation and process epoch.
 public struct ServerSessionService: Sendable {
   public static let methods = Set(
@@ -154,6 +170,11 @@ public struct ServerSessionService: Sendable {
     public let resetTerminals: [String]
     public let lineage: Lineage?
     public let terminalMetadata: [String: TerminalMetadata]?
+    public let programStatus: [String: [ProgramStatusRecord]]?
+
+    public var metadata: ServerSessionMetadata {
+      ServerSessionMetadata(terminal: terminalMetadata ?? [:], programStatus: programStatus ?? [:])
+    }
   }
 
   public struct Lineage: Decodable, Equatable, Sendable {

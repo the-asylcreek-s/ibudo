@@ -4,7 +4,7 @@ import IbudoCore
 public enum ServerSessionEvent: Sendable {
   case snapshot(Snapshot)
   case batch(Batch)
-  case metadata([String: ServerSessionService.TerminalMetadata])
+  case metadata(ServerSessionMetadata)
 
   public struct Snapshot: Sendable {
     public let identity: ServerIdentity
@@ -15,6 +15,11 @@ public enum ServerSessionEvent: Sendable {
     public let rows: ServerSessionSnapshot
     public let resetTerminals: [String]
     public let terminalMetadata: [String: ServerSessionService.TerminalMetadata]
+    public let programStatus: [String: [ProgramStatusRecord]]
+
+    public var metadata: ServerSessionMetadata {
+      ServerSessionMetadata(terminal: terminalMetadata, programStatus: programStatus)
+    }
   }
 
   public struct Batch: Sendable {
@@ -113,7 +118,8 @@ extension ServerSessionStream {
               identity: identity, cause: frame.cause, sequence: frame.sequence,
               sessionRevision: frame.sessionRevision, lineage: frame.lineage,
               rows: frame.snapshot.rows, resetTerminals: frame.resetTerminals ?? [],
-              terminalMetadata: frame.terminalMetadata ?? [:])))
+              terminalMetadata: frame.terminalMetadata ?? [:],
+              programStatus: frame.programStatus ?? [:])))
       case "session.batch":
         let frame = try decoder.decode(BatchFrame.self, from: line)
         return .event(
@@ -123,7 +129,10 @@ extension ServerSessionStream {
               upserts: frame.upserts.rows, deletes: frame.deletes ?? [], reveal: frame.reveal)))
       case "session.metadata":
         let frame = try decoder.decode(MetadataFrame.self, from: line)
-        return .event(.metadata(frame.terminalMetadata ?? [:]))
+        return .event(
+          .metadata(
+            ServerSessionMetadata(
+              terminal: frame.terminalMetadata ?? [:], programStatus: frame.programStatus ?? [:])))
       default:
         return .ignored
       }
@@ -140,6 +149,7 @@ extension ServerSessionStream {
     let snapshot: Rows
     let resetTerminals: [String]?
     let terminalMetadata: [String: ServerSessionService.TerminalMetadata]?
+    let programStatus: [String: [ProgramStatusRecord]]?
   }
 
   private struct BatchFrame: Decodable {
@@ -152,6 +162,7 @@ extension ServerSessionStream {
 
   private struct MetadataFrame: Decodable {
     let terminalMetadata: [String: ServerSessionService.TerminalMetadata]?
+    let programStatus: [String: [ProgramStatusRecord]]?
   }
 
   /// A table the server left out of a batch's upserts is empty.

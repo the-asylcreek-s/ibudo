@@ -31,6 +31,13 @@ struct ServerSessionStreamFixtureTests {
     #expect(snapshot.resetTerminals.isEmpty)
     #expect(
       snapshot.terminalMetadata == ["p1": .init(cwd: "/tmp", title: "shell")])
+    #expect(
+      snapshot.programStatus == [
+        "p1": [
+          ProgramStatusRecord(
+            state: .working, progress: 40, app: "make", message: "Built", updatedAt: 1000)
+        ]
+      ])
   }
 
   @Test(.timeLimit(.minutes(1)))
@@ -53,7 +60,11 @@ struct ServerSessionStreamFixtureTests {
       Issue.record("expected a metadata event")
       return
     }
-    #expect(metadata == ["p1": .init(cwd: "/var", title: "vim")])
+    #expect(
+      metadata
+        == ServerSessionMetadata(
+          terminal: ["p1": .init(cwd: "/var", title: "vim")],
+          programStatus: ["p1": [ProgramStatusRecord(state: .done, app: "make", message: "Built", updatedAt: 1000)]]))
   }
 
   @Test(.timeLimit(.minutes(1)))

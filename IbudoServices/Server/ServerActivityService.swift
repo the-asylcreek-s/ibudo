@@ -188,6 +188,32 @@ public actor ServerActivityService {
     let throughID: String
   }
 
+  /// Tells the owner the user has seen the done and error records up to each `throughUpdatedAt`.
+  /// An owner that does not advertise the method has nothing to acknowledge.
+  public func acknowledgeProgramStatus(
+    _ panes: [(paneID: PaneContentID, throughUpdatedAt: Int64)]
+  ) async throws {
+    guard !panes.isEmpty else { return }
+    let owner = try await identity()
+    let handshake = try await client.handshake(expectedServerID: owner.serverID)
+    guard handshake.info.methods.contains(Self.acknowledgeProgramStatusMethod) else { return }
+    let _: ServerServiceResult<WriteReply> = try await client.execute(
+      method: Self.acknowledgeProgramStatusMethod,
+      payload: ProgramStatusAcknowledgement(
+        panes: panes.map { .init(paneID: $0.paneID.rawValue, throughUpdatedAt: $0.throughUpdatedAt) }),
+      identity: owner)
+  }
+
+  static let acknowledgeProgramStatusMethod = "terminal.acknowledge_program_status"
+
+  private struct ProgramStatusAcknowledgement: Encodable, Sendable {
+    struct Pane: Encodable, Sendable {
+      let paneID: String
+      let throughUpdatedAt: Int64
+    }
+    let panes: [Pane]
+  }
+
   func write<Payload: Encodable & Sendable>(method: String, payload: Payload) async throws {
     guard let pinnedOwner else { throw ServerServiceError.staleIdentity }
     let _: ServerServiceResult<WriteReply> = try await client.executeForLocalOwner(
