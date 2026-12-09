@@ -9,11 +9,20 @@ struct ThemePickerServices {
   var activeID: () -> String?
   /// Saves the pick; the reload applies it. False when the save did not go through.
   var save: (ThemePick) throws -> Bool
+  var search: (String) async throws -> [OpenVSXExtension]
+  /// Fetches and stores the theme; returns its installed local id.
+  var install: (OpenVSXVariant) async throws -> String
 }
 
 @MainActor @Observable
 final class ThemePickerModel {
-  enum Tab: Hashable { case installed, ghostty }
+  enum Tab: Hashable { case installed, ghostty, openVSX }
+
+  enum SearchState: Equatable {
+    case idle, searching
+    case results([OpenVSXExtension])
+    case failed(String)
+  }
 
   struct Row: Identifiable, Equatable {
     let id: String
@@ -26,16 +35,26 @@ final class ThemePickerModel {
     static let defaultID = "default"
   }
 
-  var tab = Tab.installed
-  var query = ""
+  var tab = Tab.installed { didSet { if tab != oldValue { restartSearch() } } }
+  var query = "" { didSet { if query != oldValue { restartSearch() } } }
   private(set) var listing = ThemeListing()
   private(set) var isLoaded = false
   private(set) var activeID: String?
   private(set) var error: String?
+  private(set) var searchState = SearchState.idle
+  /// Open VSX variant ids being installed.
+  private(set) var fetching: Set<String> = []
+  /// One line per variant whose last install failed, cleared on its next tap.
+  private(set) var variantErrors: [String: String] = [:]
   @ObservationIgnored private let services: ThemePickerServices
+  @ObservationIgnored private let debounce: Duration
+  @ObservationIgnored private var searchTask: Task<Void, Never>?
+  /// Bumped on every restart, so a search that finishes late can tell it was replaced.
+  @ObservationIgnored private var searchGeneration = 0
 
-  init(services: ThemePickerServices) {
+  init(services: ThemePickerServices, debounce: Duration = .milliseconds(350)) {
     self.services = services
+    self.debounce = debounce
   }
 
   func load() async {
@@ -47,10 +66,11 @@ final class ThemePickerModel {
   func refreshActive() { activeID = services.activeID() }
 
   var rows: [Row] {
-    let rows =
+    let rows: [Row] =
       switch tab {
       case .installed: installedRows
       case .ghostty: listing.ghostty.map { Self.row($0, pick: .ghostty($0.name)) }
+      case .openVSX: []
       }
     guard !query.isEmpty else { return rows }
     return rows.filter { $0.title.localizedCaseInsensitiveContains(query) }
@@ -80,6 +100,64 @@ final class ThemePickerModel {
       self.error = error.localizedDescription
     }
   }
+
+  /// A variant is active when its installed copy is the picked theme.
+  func isActive(_ variant: OpenVSXVariant) -> Bool {
+    guard let activeID else { return false }
+    let extensionID = "\(variant.namespace)/\(variant.extensionName)"
+    return listing.installed.contains {
+      $0.summary.id == activeID && $0.origin?.kind == ThemeSourceID.openVSX.rawValue
+        && $0.origin?.extensionID == extensionID && $0.origin?.label == variant.label
+    }
+  }
+
+  private func restartSearch() {
+    searchTask?.cancel()
+    searchGeneration += 1
+    searchTask = nil
+    let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard tab == .openVSX, !text.isEmpty else {
+      searchState = .idle
+      return
+    }
+    searchState = .searching
+    let generation = searchGeneration
+    searchTask = Task { [weak self, debounce] in
+      do {
+        try await Task.sleep(for: debounce)
+        guard let services = self?.services else { return }
+        let results = try await services.search(text)
+        self?.finishSearch(.results(results), generation: generation)
+      } catch {
+        let message = (error as? OpenVSXError)?.errorDescription ?? "Could not search Open VSX."
+        self?.finishSearch(.failed(message), generation: generation)
+      }
+    }
+  }
+
+  /// A cancelled or replaced search sets nothing.
+  private func finishSearch(_ state: SearchState, generation: Int) {
+    guard generation == searchGeneration, !Task.isCancelled else { return }
+    searchState = state
+  }
+
+  /// Installs the theme, picks it, and reloads so it shows under Installed. Taps on a variant that
+  /// is already installing are ignored.
+  func choose(_ variant: OpenVSXVariant) async {
+    guard fetching.insert(variant.id).inserted else { return }
+    defer { fetching.remove(variant.id) }
+    variantErrors[variant.id] = nil
+    do {
+      let id = try await services.install(variant)
+      let saved = try services.save(.qualified(ThemeSourceID.installed.qualify(id)))
+      await load()
+      if !saved { variantErrors[variant.id] = Self.applyFailure }
+    } catch {
+      variantErrors[variant.id] = (error as? OpenVSXError)?.errorDescription ?? Self.applyFailure
+    }
+  }
+
+  private static let applyFailure = "Could not apply this theme."
 
   private static func row(_ summary: ThemeSummary, subtitle: String? = nil, pick: ThemePick) -> Row {
     Row(

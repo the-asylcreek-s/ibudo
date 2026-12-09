@@ -50,7 +50,8 @@ final class ThemePickerModelTests: XCTestCase {
     let model = ThemePickerModel(
       services: ThemePickerServices(
         list: { listing }, activeID: { activeID },
-        save: { owner.saveTheme($0, expected: try owner.source()) }))
+        save: { owner.saveTheme($0, expected: try owner.source()) },
+        search: { _ in [] }, install: { _ in "" }))
     return model
   }
 
@@ -97,4 +98,192 @@ final class ThemePickerModelTests: XCTestCase {
     XCTAssertNil(owner.current.config.appearance.theme)
     XCTAssertNil(model.error)
   }
+
+  // MARK: - Open VSX tab
+
+  private func extensionNamed(_ name: String) -> OpenVSXExtension {
+    OpenVSXExtension(
+      namespace: "ns", name: name, version: "1", displayName: name, downloadCount: 5, license: "MIT",
+      variants: [
+        OpenVSXVariant(
+          namespace: "ns", extensionName: name, version: "1", displayName: name, license: "MIT",
+          downloadCount: 5, label: "Mine", appearance: .dark, path: "./themes/mine.json")
+      ])
+  }
+
+  private func openVSXModel(
+    fake: FakeOpenVSX, installedIn directory: URL? = nil
+  ) -> ThemePickerModel {
+    let owner = owner!
+    let source = InstalledThemeSource(directory: directory ?? root.appendingPathComponent("themes"))
+    let model = ThemePickerModel(
+      services: ThemePickerServices(
+        list: { ThemeListing(installed: (try? source.installed()) ?? []) },
+        activeID: { nil },
+        save: { owner.saveTheme($0, expected: try owner.source()) },
+        search: { try await fake.search($0) },
+        install: { variant in
+          try await fake.install(variant)
+          return try source.install(
+            .gruvboxDark,
+            origin: InstalledThemeOrigin(
+              kind: "openvsx", extensionID: "ns/\(variant.extensionName)", version: "1",
+              label: variant.label, license: "MIT"))
+        }),
+      debounce: .zero)
+    model.tab = .openVSX
+    return model
+  }
+
+  private func waitUntil(_ condition: () async -> Bool) async throws {
+    for _ in 0..<1000 {
+      if await condition() { return }
+      try await Task.sleep(for: .milliseconds(2))
+    }
+    XCTFail("Condition not met")
+  }
+
+  func testSearchShowsSearchingThenResultsAndNoQueryIsIdle() async throws {
+    let fake = FakeOpenVSX()
+    let model = openVSXModel(fake: fake)
+    XCTAssertEqual(model.searchState, .idle)
+
+    model.query = "gruv"
+    XCTAssertEqual(model.searchState, .searching)
+    try await waitUntil { await fake.queries == ["gruv"] }
+    await fake.release("gruv")
+    try await waitUntil { model.searchState != .searching }
+    XCTAssertEqual(model.searchState, .results([extensionNamed("gruv")]))
+
+    model.query = ""
+    XCTAssertEqual(model.searchState, .idle)
+  }
+
+  func testANewerQueryCancelsTheOlderSearchAndItsLateResultIsDropped() async throws {
+    let fake = FakeOpenVSX()
+    let model = openVSXModel(fake: fake)
+    model.query = "a"
+    try await waitUntil { await fake.queries == ["a"] }
+    model.query = "ab"
+    try await waitUntil { await fake.queries == ["a", "ab"] }
+
+    await fake.release("ab")
+    try await waitUntil { model.searchState != .searching }
+    await fake.release("a")
+    await fake.finished("a")
+    for _ in 0..<20 { await Task.yield() }
+    XCTAssertEqual(model.searchState, .results([extensionNamed("ab")]))
+  }
+
+  func testASearchErrorShowsFailedAndTheNextQueryClearsIt() async throws {
+    let fake = FakeOpenVSX()
+    await fake.fail("bad")
+    let model = openVSXModel(fake: fake)
+    model.query = "bad"
+    await fake.release("bad")
+    try await waitUntil { model.searchState != .searching }
+    XCTAssertEqual(model.searchState, .failed(OpenVSXError.network.errorDescription!))
+
+    model.query = "good"
+    XCTAssertEqual(model.searchState, .searching)
+    await fake.release("good")
+    try await waitUntil { model.searchState != .searching }
+    XCTAssertEqual(model.searchState, .results([extensionNamed("good")]))
+  }
+
+  func testChoosingAVariantInstallsSavesRefreshesInstalledAndClearsFetching() async throws {
+    let fake = FakeOpenVSX()
+    let model = openVSXModel(fake: fake)
+    let variant = extensionNamed("ext").variants[0]
+
+    let first = Task { await model.choose(variant) }
+    try await waitUntil { model.fetching == [variant.id] }
+    await model.choose(variant)  // Ignored while the first is running.
+    await fake.releaseInstall()
+    await first.value
+
+    let installs = await fake.installs
+    XCTAssertEqual(installs, 1)
+    XCTAssertTrue(model.fetching.isEmpty)
+    XCTAssertNil(model.variantErrors[variant.id])
+    XCTAssertEqual(owner.current.config.appearance.pickedThemeID, "installed:ns.ext.mine")
+    XCTAssertEqual(model.listing.installed.map(\.summary.id), ["installed:ns.ext.mine"])
+  }
+
+  func testAnInstallFailureLeavesTheConfigAndShowsTheRowError() async throws {
+    let fake = FakeOpenVSX()
+    await fake.failInstall()
+    let model = openVSXModel(fake: fake)
+    let variant = extensionNamed("ext").variants[0]
+    await fake.releaseInstall()
+    await model.choose(variant)
+
+    XCTAssertEqual(model.variantErrors[variant.id], OpenVSXError.badStatus(404).errorDescription)
+    XCTAssertNil(owner.current.config.appearance.pickedThemeID)
+    XCTAssertTrue(model.fetching.isEmpty)
+  }
+}
+
+/// Answers searches and installs only once the test releases them, so ordering is explicit.
+private actor FakeOpenVSX {
+  private(set) var queries: [String] = []
+  private(set) var installs = 0
+  private var released: Set<String> = []
+  private var waiting: [String: CheckedContinuation<Void, Never>] = [:]
+  private var failing: Set<String> = []
+  private var installReleased = false
+  private var installWaiter: CheckedContinuation<Void, Never>?
+  private var installFails = false
+  private var completed: [String: CheckedContinuation<Void, Never>] = [:]
+  private var completedQueries: Set<String> = []
+
+  func search(_ query: String) async throws -> [OpenVSXExtension] {
+    queries.append(query)
+    if !released.contains(query) {
+      await withCheckedContinuation { waiting[query] = $0 }
+    }
+    defer {
+      completedQueries.insert(query)
+      completed.removeValue(forKey: query)?.resume()
+    }
+    if failing.contains(query) { throw OpenVSXError.network }
+    return [
+      OpenVSXExtension(
+        namespace: "ns", name: query, version: "1", displayName: query, downloadCount: 5,
+        license: "MIT",
+        variants: [
+          OpenVSXVariant(
+            namespace: "ns", extensionName: query, version: "1", displayName: query,
+            license: "MIT", downloadCount: 5, label: "Mine", appearance: .dark,
+            path: "./themes/mine.json")
+        ])
+    ]
+  }
+
+  func release(_ query: String) {
+    released.insert(query)
+    waiting.removeValue(forKey: query)?.resume()
+  }
+
+  /// Returns once the search for `query` has returned its result.
+  func finished(_ query: String) async {
+    if completedQueries.contains(query) { return }
+    await withCheckedContinuation { completed[query] = $0 }
+  }
+
+  func fail(_ query: String) { failing.insert(query) }
+
+  func install(_ variant: OpenVSXVariant) async throws {
+    installs += 1
+    if !installReleased { await withCheckedContinuation { installWaiter = $0 } }
+    if installFails { throw OpenVSXError.badStatus(404) }
+  }
+
+  func releaseInstall() {
+    installReleased = true
+    installWaiter?.resume()
+    installWaiter = nil
+  }
+
+  func failInstall() { installFails = true }
 }

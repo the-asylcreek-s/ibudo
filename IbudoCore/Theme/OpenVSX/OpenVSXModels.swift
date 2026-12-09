@@ -26,6 +26,20 @@ public struct OpenVSXExtension: Identifiable, Sendable, Equatable {
     self.license = license
     self.variants = variants
   }
+
+  /// `namespace · displayName · licence · downloads`, with the licence left out when unknown.
+  public var headerText: String {
+    [namespace, displayName, license, Self.compactCount(downloadCount)]
+      .compactMap { $0 }.joined(separator: " · ")
+  }
+
+  /// `999`, `1.2k`, `3.4M`: one decimal, no trailing `.0`, no locale.
+  static func compactCount(_ count: Int) -> String {
+    guard count >= 1000 else { return "\(max(count, 0))" }
+    let (unit, suffix) = count < 999_950 ? (1000, "k") : (1_000_000, "M")
+    let tenths = (count * 10 + unit / 2) / unit
+    return tenths % 10 == 0 ? "\(tenths / 10)\(suffix)" : "\(tenths / 10).\(tenths % 10)\(suffix)"
+  }
 }
 
 /// One theme an extension contributes. Copies its extension's fields so a row stands alone.

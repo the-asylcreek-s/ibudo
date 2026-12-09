@@ -6,10 +6,13 @@ import SwiftUI
 extension ThemePickerServices {
   @MainActor static func production(_ configuration: AppConfigurationOwner) -> Self {
     let coordinator = AppThemeCoordinator.shared
+    let client = OpenVSXThemeClient()
     return Self(
       list: { await coordinator.listThemes() },
       activeID: { coordinator.activeThemeID },
-      save: { configuration.saveTheme($0, expected: try configuration.source()) })
+      save: { configuration.saveTheme($0, expected: try configuration.source()) },
+      search: { try await client.search($0) },
+      install: { try await coordinator.installOpenVSX($0, client: client) })
   }
 }
 
@@ -24,17 +27,21 @@ struct ThemePickerView: View {
       HStack(spacing: IbudoTheme.scaled(8)) {
         IbudoSegmentedControl(
           selection: model.tab,
-          segments: [(.installed, "Installed"), (.ghostty, "Ghostty")],
+          segments: [(.installed, "Installed"), (.ghostty, "Ghostty"), (.openVSX, "Open VSX")],
           fontSize: 12, accessibilityLabel: "Theme source",
           accessibilityIdentifier: "settings.theme.source"
         ) { model.tab = $0 }
-        .frame(width: IbudoTheme.scaled(190))
+        .frame(width: IbudoTheme.scaled(250))
         TextField("Search themes", text: $model.query).textFieldStyle(.roundedBorder)
       }
       if let error = model.error {
         Text(error).font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(IbudoTheme.error)
       }
-      list
+      if model.tab == .openVSX {
+        ThemePickerOpenVSXList(model: model)
+      } else {
+        list
+      }
     }
     .padding(.vertical, IbudoTheme.scaledExtra(4))
     .task { await model.load() }
