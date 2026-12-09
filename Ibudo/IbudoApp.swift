@@ -560,6 +560,11 @@ struct IbudoApp: App {
       ) {
         MainWindowView(
           commandPaletteController: runtime?.commandPaletteController,
+          paneAttention: PaneAttentionInputs(
+            inbox: {
+              runtime?.paneAttentionInbox() ?? PaneAttentionInbox(items: [], locate: { _ in nil })
+            },
+            reveal: { _ = runtime?.revealPane($0) }),
           currentActionContext: currentActionContext,
           sidebarActionContext: {
             if runtime?.workspaceServices.isLocal == false { return currentActionContext() }

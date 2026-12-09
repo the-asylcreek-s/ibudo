@@ -179,7 +179,7 @@ import Testing
       #expect(
         events == [
           "capture", "read:0:1", "ssh.upload.begin",
-          "read:0:32768", "ssh.upload.append", "read:32768:7232", "ssh.upload.append",
+          "read:0:40000", "ssh.upload.append",
           "read:0:1", "read:0:1",
           mode == "changed" ? "ssh.upload.cancel" : "ssh.upload.commit", "ssh.upload.release",
         ])
@@ -384,7 +384,7 @@ private actor ManagedCopyScript {
     let capture = events.isEmpty
     #expect(request.expectedRevision == (capture ? nil : revision))
     events.append(capture ? "capture" : "read:\(offset):\(count)")
-    let changed = changeAtFinalProbe && events.count == 9
+    let changed = changeAtFinalProbe && events.count == 7
     let end = min(Self.bytes.count, Int(offset) + count)
     let payload: [String: Any] = [
       "kind": "file", "size": Self.bytes.count, "offset": offset, "encoding": "base64",

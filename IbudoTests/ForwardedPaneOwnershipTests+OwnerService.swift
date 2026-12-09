@@ -164,6 +164,8 @@ actor OwnerPaneService: ServerServiceTransport {
   }
   private let copyBytes: Data?
   private let changeDuringCopy: Bool
+  /// The copy source changes once its bytes have been read, whatever the chunk size.
+  private var copyBytesServed = false
   private(set) var fileRequests: [String] = []
   private var uploadSize: Int64 = 0
   private var uploadDestination = ""
@@ -251,11 +253,22 @@ actor OwnerPaneService: ServerServiceTransport {
           "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit",
           "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release",
           "ssh.tools.read", "ssh.close", "changes.wait", "relay.open",
+          "terminal.acknowledge_program_status",
         ])),
     ]
   }
 
   func invalidateActivity() { activityRevision += 1 }
+
+  struct ProgramStatusAcknowledgement: Equatable, Sendable {
+    let paneID: String
+    let throughUpdatedAt: Int64
+  }
+  private(set) var programStatusAcknowledgements: [ProgramStatusAcknowledgement] = []
+  private var rejectProgramStatusAcknowledgements = false
+  func refuseProgramStatusAcknowledgements(_ refuse: Bool = true) {
+    rejectProgramStatusAcknowledgements = refuse
+  }
 
   private var rejectNotificationAcknowledgements = false
   func refuseNotificationAcknowledgements() { rejectNotificationAcknowledgements = true }
@@ -297,6 +310,16 @@ actor OwnerPaneService: ServerServiceTransport {
           notifications[i]["attentionState"] = "cleared"
         }
         activityRevision += 1
+      }
+      return try serviceResponse(call, owner: identity, result: [:], revision: activityRevision)
+    }
+    if method == "terminal.acknowledge_program_status" {
+      if rejectProgramStatusAcknowledgements { throw ServerServiceError.disconnected }
+      let panes = try XCTUnwrap(payload["panes"] as? [[String: Any]])
+      programStatusAcknowledgements += try panes.map {
+        ProgramStatusAcknowledgement(
+          paneID: try XCTUnwrap($0["paneID"] as? String),
+          throughUpdatedAt: try XCTUnwrap($0["throughUpdatedAt"] as? Int64))
       }
       return try serviceResponse(call, owner: identity, result: [:], revision: activityRevision)
     }
@@ -676,10 +699,11 @@ actor OwnerPaneService: ServerServiceTransport {
       let limit = try XCTUnwrap(request["max_bytes"] as? Int)
       if let expected = request["expected_revision"] as? String { XCTAssertEqual(expected, revision) }
       let end = min(bytes.count, offset + limit)
-      if changeDuringCopy && offset > 0 {
+      if changeDuringCopy && copyBytesServed {
         kind = .error
         response = ["code": "file_changed"]
       } else {
+        if limit > 1 { copyBytesServed = true }
         response = [
           "kind": "file", "size": bytes.count, "offset": offset, "encoding": "base64",
           "data": bytes.subdata(in: offset..<end).base64EncodedString(),

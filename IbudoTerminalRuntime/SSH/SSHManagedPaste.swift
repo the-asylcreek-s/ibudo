@@ -4,7 +4,10 @@ import IbudoCore
 
 extension TerminalRuntimeRegistry {
   /// Called before the legacy image-paste path attempts to capture a GUI-owned connection.
-  func captureManagedImagePaste(in pane: PaneContentID, pasteboard: NSPasteboard) -> Bool {
+  /// `onFailure` tells a viewer that has no paste activity or notifications that the paste failed.
+  func captureManagedImagePaste(
+    in pane: PaneContentID, pasteboard: NSPasteboard, onFailure: @escaping @MainActor () -> Void = {}
+  ) -> Bool {
     guard sshRemoteCWDBindings[pane]?.managedResource != nil else { return false }
     let session: SSHCapturedUploadSession
     do { session = try captureUploadSession(pane) } catch { return false }
@@ -18,29 +21,42 @@ extension TerminalRuntimeRegistry {
     case .none: return false
     case .unsupported(let metadata):
       imagePasteCoordinator.reject(origin: origin, clipboardMetadata: metadata)
+      onFailure()
     case .invalidImage(let metadata, let error):
       imagePasteCoordinator.reject(origin: origin, clipboardMetadata: metadata, code: error.rawValue)
+      onFailure()
     case .invalidFiles(let metadata, let code):
       imagePasteCoordinator.reject(origin: origin, clipboardMetadata: metadata, code: code)
+      onFailure()
     case .image(let image):
       enqueueManagedPaste(
-        origin: origin, metadata: image.metadata, session: session, byteCount: image.bytes.count, fileCount: 1
-      ) { registry, stage in
+        origin: origin, metadata: image.metadata, session: session, byteCount: image.bytes.count, fileCount: 1,
+        onFailure: onFailure
+      ) { registry, stage, progress in
         let bytes = try await image.pngData {
           (try? registry.validateUploadSession(session)) != nil
         }
         let (directory, path) = try await stage()
-        return [try await registry.uploadManagedImage(bytes, directory: directory, path: path, session: session)]
+        return [try await registry.uploadManagedImage(
+          bytes, directory: directory, path: path, session: session, progress: progress)]
       }
     case .files(let files, let metadata):
       enqueueManagedPaste(
         origin: origin, metadata: metadata, session: session,
-        byteCount: files.reduce(0) { $0 + Int($1.size) }, fileCount: files.count
-      ) { registry, stage in
+        byteCount: files.reduce(0) { $0 + Int($1.size) }, fileCount: files.count, onFailure: onFailure
+      ) { registry, stage, progress in
         let (directory, path) = try await stage()
+        let total = files.reduce(Int64(0)) { $0 + $1.size }
+        var completed: Int64 = 0
         return try await SSHFilePasteTransfer.uploadBatch(
           files, directory: path,
-          upload: { try await registry.uploadFile($0, destination: path, session: session) },
+          upload: { file in
+            let base = completed
+            let result = try await registry.uploadFile(
+              file, destination: path, session: session, progress: { await progress(base + $0, total) })
+            completed += file.size
+            return result
+          },
           validate: { try registry.validateUploadSession(session) },
           cleanup: { await registry.finishManagedPaste(directory, session: session, cleanup: true) })
       }
@@ -49,10 +65,12 @@ extension TerminalRuntimeRegistry {
   }
 
   private func uploadManagedImage(
-    _ bytes: Data, directory: ServerSSHPasteDirectory, path: String, session: SSHCapturedUploadSession
+    _ bytes: Data, directory: ServerSSHPasteDirectory, path: String, session: SSHCapturedUploadSession,
+    progress: @escaping SSHImagePasteCoordinator.Progress
   ) async throws -> String {
     let reader = SSHFileCopyReader(
-      basename: "image.png", size: Int64(bytes.count), validate: {},
+      basename: "image.png", size: Int64(bytes.count), chunkSize: SSHFileCopyReader.maximumChunkSize,
+      validate: {},
       readChunk: { offset, count in
         let start = Int(offset)
         return bytes.subdata(in: start..<min(bytes.count, start + count))
@@ -60,7 +78,8 @@ extension TerminalRuntimeRegistry {
     do {
       let result = try await managedUpload(
         reader, destination: path, session: session,
-        collisionPolicy: .keepBoth, progress: { _ in }, finalizing: {})
+        collisionPolicy: .keepBoth, progress: { await progress($0, Int64(bytes.count)) },
+        finalizing: {})
       return result.path
     } catch {
       let cleaned = await finishManagedPaste(directory, session: session, cleanup: true)
@@ -71,8 +90,10 @@ extension TerminalRuntimeRegistry {
   private func enqueueManagedPaste(
     origin: SSHImagePasteOrigin, metadata: SSHImagePasteClipboardMetadata,
     session: SSHCapturedUploadSession, byteCount: Int, fileCount: Int,
+    onFailure: @escaping @MainActor () -> Void,
     upload: @escaping @MainActor (
-      TerminalRuntimeRegistry, @MainActor () async throws -> (ServerSSHPasteDirectory, String)
+      TerminalRuntimeRegistry, @MainActor () async throws -> (ServerSSHPasteDirectory, String),
+      @escaping SSHImagePasteCoordinator.Progress
     ) async throws -> [String]
   ) {
     var directory: ServerSSHPasteDirectory?
@@ -80,14 +101,14 @@ extension TerminalRuntimeRegistry {
       SSHImagePasteCoordinator.Operation(
         origin: origin, byteCount: byteCount, fileCount: fileCount,
         clipboardMetadata: metadata,
-        upload: { [weak self] _ in
+        upload: { [weak self] _, progress in
           guard let self else { throw SSHFileUploadError.staleSession }
-          return try await upload(self) {
+          return try await upload(self, {
             let created = try await self.createManagedPasteDirectory(session)
             directory = created
             guard let path = created.directory else { throw SSHFileUploadError.protocolFailure }
             return (created, path)
-          }
+          }, progress)
         },
         cleanup: { [weak self] _ in
           guard let self, let directory else { return false }
@@ -103,7 +124,7 @@ extension TerminalRuntimeRegistry {
         complete: { [weak self] in
           guard let self, let directory else { return }
           _ = await self.finishManagedPaste(directory, session: session, cleanup: false)
-        }, stagedBatch: true))
+        }, stagedBatch: true, onFailure: onFailure))
   }
 
   private func createManagedPasteDirectory(_ session: SSHCapturedUploadSession) async throws

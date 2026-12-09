@@ -380,6 +380,7 @@ struct StatusBarView: View {
   var isComposerVisible = false
   var sourceCommentCount = 0
   var toggleComposer: (() -> Void)?
+  var paneAttention: PaneAttentionInputs?
 
   var body: some View {
     HStack(spacing: 10) {
@@ -389,6 +390,10 @@ struct StatusBarView: View {
       }
 
       Spacer(minLength: 0)
+
+      if let paneAttention {
+        PaneAttentionBellButton(inbox: paneAttention.inbox(), reveal: paneAttention.reveal)
+      }
 
       if let toggleComposer {
         Button(action: toggleComposer) {

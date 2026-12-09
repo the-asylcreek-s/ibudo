@@ -515,7 +515,7 @@ final class RemoteServersRuntime {
         WorkspaceSwitcherItem(
           id: ServerResourceReference(serverID: activeServerID, resourceID: item.id.resourceID),
           index: item.index, name: item.name, isSelected: true, isDefault: item.isDefault,
-          graphID: graph.id)
+          graphID: graph.id, paneIDs: item.paneIDs)
       }
     }
     return WorkspaceSwitcherModel(

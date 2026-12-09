@@ -38,6 +38,7 @@ final class IbudoRuntime {
   var readStorageDiagnostics: (@Sendable () async throws -> DatabaseDiagnosticsReport)?
   var diagnosticsWriter: RuntimeTraceFileWriter?
   var settingsConfiguration: AppConfigurationOwner?
+  var paneAlertNotifier: PaneAlertNotifier?
   var settingsWindowController: SettingsWindowController?
   var usageReportSource: UsageReportSource?
   var remoteServers: RemoteServersRuntime {

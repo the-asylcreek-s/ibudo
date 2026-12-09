@@ -64,10 +64,12 @@ final class ServerSessionPersistence {
     return !suspended && !finishing
   }
 
-  private(set) var terminalMetadata: [String: ServerSessionService.TerminalMetadata] = [:]
+  /// The owner's latest per-pane report. A batch that inserts panes applies it again.
+  private(set) var metadata = ServerSessionMetadata()
+  var terminalMetadata: [String: ServerSessionService.TerminalMetadata] { metadata.terminal }
 
-  func recordTerminalMetadata(_ metadata: [String: ServerSessionService.TerminalMetadata]) {
-    terminalMetadata = metadata
+  func recordMetadata(_ metadata: ServerSessionMetadata) {
+    self.metadata = metadata
   }
 
   var canObserveLayout: Bool { !failed && !suspended && !finishing }
@@ -84,15 +86,15 @@ final class ServerSessionPersistence {
     loaded: ServerServiceResult<ServerSessionService.ReadResult>,
     coordinator: SessionPersistenceCoordinator,
     isCurrent: @escaping @MainActor () -> Bool,
-    applyMetadata: @escaping @MainActor ([String: ServerSessionService.TerminalMetadata]) -> Void,
+    applyMetadata: @escaping @MainActor (ServerSessionMetadata) -> Void,
     install: @escaping @MainActor (SessionRowSnapshot) throws -> Void,
     reload: (@MainActor (Error) -> Void)?
   ) {
     guard let streamBinding, let lineage = loaded.value.lineage,
       canObserveLayout, observation == nil
     else { return }
-    terminalMetadata = loaded.value.terminalMetadata ?? [:]
-    applyMetadata(terminalMetadata)
+    metadata = loaded.value.metadata
+    applyMetadata(metadata)
     observedSharedRows = try? SessionViewStateRows.sharedContent(loaded.value.snapshot.storageRows)
     updateFileSearchMembership(loaded.value.snapshot.storageRows)
     restartObservation = { [weak self, weak coordinator] fresh in
@@ -146,7 +148,7 @@ final class ServerSessionPersistence {
   func reconcileStreamedBatch(
     _ batch: ServerSessionEvent.Batch, binding: SessionStreamBinding,
     coordinator: SessionPersistenceCoordinator, isCurrent: () -> Bool,
-    applyMetadata: ([String: ServerSessionService.TerminalMetadata]) -> Void
+    applyMetadata: (ServerSessionMetadata) -> Void
   ) throws -> StreamStep {
     guard canObserveLayout, isCurrent() else { throw CancellationError() }
     guard layoutInstallCount == streamSyncedInstallCount else { return .restart }
@@ -176,7 +178,7 @@ final class ServerSessionPersistence {
       revision = batch.sessionRevision
       observedSharedRows = shared
       updateFileSearchMembership(nextRows)
-      if !result.panes.inserted.isEmpty { applyMetadata(terminalMetadata) }
+      if !result.panes.inserted.isEmpty { applyMetadata(metadata) }
       coordinator.markViewStateDirty()
       return .proceed
     }

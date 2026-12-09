@@ -32,7 +32,7 @@ public struct ImagePasteNotificationClient {
   public static var system: Self {
     let center = UNUserNotificationCenter.current()
     return Self(authorization: { await center.notificationSettings().authorizationStatus },
-      requestAuthorization: { try await center.requestAuthorization(options: [.alert, .sound]) },
+      requestAuthorization: { try await center.requestAuthorization(options: [.alert, .sound, .badge]) },
       add: { try await center.add($0) },
       canPresentBanner: {
         let settings = await center.notificationSettings()
@@ -50,6 +50,8 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
   public var recordUploadOutcome: (String, String?) -> Void = { _, _ in }
   var uploadResponseHandler: ((FileUploadNotificationResponse) -> Void)?
   var pendingUploadResponses: [FileUploadNotificationResponse] = []
+  var paneStatusResponseHandler: ((PaneStatusNotificationResponse) -> Void)?
+  var pendingPaneStatusResponses: [PaneStatusNotificationResponse] = []
   public var recordOutcome: (String, String?) -> Void = { _, _ in }
   private var responseHandler: ((ImagePasteNotificationResponse) -> Void)?
   private var pendingResponses: [ImagePasteNotificationResponse] = []
@@ -60,6 +62,23 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
     UNUserNotificationCenter.current().delegate = self
     UNUserNotificationCenter.current().setNotificationCategories(Self.fileDownloadNotificationCategories)
     Task { await Self.removeStaleSessionLayoutNotifications() }
+    Task { await Self.requestBadgesIfNeverAsked() }
+    NotificationCenter.default.addObserver(
+      forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+    ) { _ in
+      Task { await Self.removeDeliveredPaneStatusNotifications() }
+    }
+  }
+
+  /// Installs authorized before badges were requested have no "Badge application icon" setting, so
+  /// the Dock badge never shows. Asking again with `.badge` adds the setting without a prompt; it
+  /// starts off and the user turns it on in System Settings.
+  private static func requestBadgesIfNeverAsked() async {
+    let center = UNUserNotificationCenter.current()
+    let settings = await center.notificationSettings()
+    guard settings.authorizationStatus == .authorized, settings.badgeSetting == .notSupported
+    else { return }
+    _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
   }
 
   /// A new launch resumes saving, so an earlier "not saved" notice no longer applies.
@@ -255,6 +274,10 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
     if response.actionIdentifier == UNNotificationDefaultActionIdentifier,
        let upload = Self.uploadResponse(response.notification.request.content) {
       Task { @MainActor [weak self] in self?.receiveUpload(upload) }
+    }
+    if response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+       let paneStatus = Self.paneStatusResponse(response.notification.request.content) {
+      Task { @MainActor [weak self] in self?.receivePaneStatus(paneStatus) }
     }
     if let url = Self.downloadRevealURL(
       actionIdentifier: response.actionIdentifier, content: response.notification.request.content)

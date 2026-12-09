@@ -62,11 +62,11 @@ final class ForwardedGitFocusedPaneTests: ForwardedGitWorkspaceTestCase {
     let terminalID = try XCTUnwrap(model()?.state.resolvedContext?.sourcePaneContentID)
     // The terminal works in a subfolder of the repository.
     func report(cwd: String) throws {
-      graph.terminalMetadata.applyServerMetadata([
+      graph.terminalMetadata.applyServerMetadata(.init(terminal: [
         terminalID.rawValue: try JSONDecoder().decode(
           ServerSessionService.TerminalMetadata.self,
           from: JSONSerialization.data(withJSONObject: ["cwd": cwd]))
-      ])
+      ]))
     }
     try report(cwd: "/repo/owner-subdir")
     try await waitUntil { model()?.state.resolvedContext?.localCWD == "/repo/owner-subdir" }

@@ -19,9 +19,9 @@ extension RuntimeLaunchBootstrapTmuxTests {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
-    runtime.terminalMetadataCoordinator.applyServerMetadata([
+    runtime.terminalMetadataCoordinator.applyServerMetadata(.init(terminal: [
       paneID.rawValue: .init(cwd: originalPath),
-    ])
+    ]))
     XCTAssertTrue(runtime.recordTmuxIdentityHint(
       Self.identityHint(tabID: tabID, paneID: paneID, observedAt: Date()), instanceID: "tmux-1"))
     await runtime.refreshFocusedTmuxTerminalContext()
@@ -31,17 +31,17 @@ extension RuntimeLaunchBootstrapTmuxTests {
       socketPath: "/private/tmp/tmux-501/default",
       activePaneCWD: changedPath, listedPaneCWD: changedPath))
     await runner.suspendNextCommand(named: "list-windows")
-    runtime.terminalMetadataCoordinator.applyServerMetadata([
+    runtime.terminalMetadataCoordinator.applyServerMetadata(.init(terminal: [
       paneID.rawValue: .init(cwd: changedPath),
-    ])
+    ]))
     try await runner.waitForCommandEntry(named: "list-windows")
     await runner.setOutputs(.available(
       socketPath: "/private/tmp/tmux-501/default",
       activePaneCWD: originalPath, listedPaneCWD: originalPath))
 
-    runtime.terminalMetadataCoordinator.applyServerMetadata([
+    runtime.terminalMetadataCoordinator.applyServerMetadata(.init(terminal: [
       paneID.rawValue: .init(cwd: originalPath),
-    ])
+    ]))
     await runner.releaseCommand(named: "list-windows")
     await runtime.waitForPendingTmuxWork()
 
@@ -106,9 +106,9 @@ extension RuntimeLaunchBootstrapTmuxTests {
       socketPath: "/private/tmp/tmux-501/default",
       activePaneCWD: changedPath, listedPaneCWD: changedPath))
 
-    runtime.terminalMetadataCoordinator.applyServerMetadata([
+    runtime.terminalMetadataCoordinator.applyServerMetadata(.init(terminal: [
       paneID.rawValue: .init(cwd: changedPath),
-    ])
+    ]))
     await runtime.waitForPendingTmuxWork()
     await runtime.reconcileFileTreeRuntimes()
 
@@ -120,9 +120,9 @@ extension RuntimeLaunchBootstrapTmuxTests {
     XCTAssertEqual(commands.filter { $0.commandName == "list-clients" }.count, 1)
     await runner.resetCommands()
 
-    runtime.terminalMetadataCoordinator.applyServerMetadata([
+    runtime.terminalMetadataCoordinator.applyServerMetadata(.init(terminal: [
       paneID.rawValue: .init(cwd: changedPath),
-    ])
+    ]))
     await runtime.waitForPendingTmuxWork()
 
     let duplicateCommands = await runner.commandSnapshot()

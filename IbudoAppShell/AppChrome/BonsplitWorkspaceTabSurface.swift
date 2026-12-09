@@ -415,7 +415,8 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
 
     if request.kind.isTerminalLike {
       let content = paneContentRenderer.render(request)
-      guard request.kind == .sshTerminal, let managedSSHCloseState else { return content }
+        .overlay(alignment: .top) { PaneProgressBarView(paneID: request.paneContentID) }
+      guard request.kind == .sshTerminal, let managedSSHCloseState else { return AnyView(content) }
       return AnyView(
         content.overlay(alignment: .top) {
           SSHClosingIndicator(state: managedSSHCloseState, paneID: request.paneContentID)
@@ -439,15 +440,29 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     return placeholderContentRenderer().render(request)
   }
 
-  public func refreshNotificationBadges(_ hasUnread: (PaneContentID) -> Bool) {
+  public func setStatusGlyph(_ indicator: PaneStatusIndicator?, for paneID: PaneContentID) {
+    guard let tabID = tabID(for: paneID) else { return }
+    controller.updateTab(tabID, statusGlyph: .some(indicator.map(Self.statusGlyph)))
+  }
+
+  /// Applies the store's current status to tabs that were just created or rebuilt.
+  public func refreshStatusGlyphs(_ indicator: (PaneContentID) -> PaneStatusIndicator?) {
     for (tabID, paneID) in tabIDMap {
-      controller.updateTab(tabID, showsNotificationBadge: hasUnread(paneID))
+      controller.updateTab(tabID, statusGlyph: .some(indicator(paneID).map(Self.statusGlyph)))
     }
   }
 
-  public func setNotificationBadge(_ visible: Bool, for paneID: PaneContentID) {
-    guard let tabID = tabID(for: paneID) else { return }
-    controller.updateTab(tabID, showsNotificationBadge: visible)
+  private static func statusGlyph(_ indicator: PaneStatusIndicator) -> TabStatusGlyph {
+    switch indicator {
+    case .spinner: .spinner
+    // A tab-sized ring cannot show 1% steps, and every glyph change redraws the tab strip, so
+    // fast progress moves it in 5% steps. The pane's bar keeps the exact percent.
+    case .ring(let percent, let tone):
+      .ring(percent: Int((Double(percent) / 5).rounded()) * 5, tone: tone.tabTone)
+    case .failed: .failed
+    case .done: .done
+    case .needsYou: .needsYou
+    }
   }
 
   public func updatePaneContent(_ paneContent: PaneContentRecord) {
@@ -527,6 +542,17 @@ private struct SSHClosingIndicator: View {
       .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
       .padding(8)
       .allowsHitTesting(false)
+    }
+  }
+}
+
+extension PaneStatusTone {
+  fileprivate var tabTone: TabStatusTone {
+    switch self {
+    case .accent: .accent
+    case .warning: .warning
+    case .error: .error
+    case .success: .success
     }
   }
 }

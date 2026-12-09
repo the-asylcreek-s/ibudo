@@ -142,7 +142,6 @@ extension SSHImagePasteClipboardTests {
       frame: .zero, paneContentID: "origin", adapter: adapter, pasteboard: board)
     board.setData(Data([137, 80, 78, 71]), forType: .png)
     view.paste(nil)
-    XCTAssertNil(adapter.forwardedPasteHandler)
     let calls = await fixture.calls
     XCTAssertTrue(calls.isEmpty)
   }

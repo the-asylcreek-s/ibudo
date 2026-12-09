@@ -13,6 +13,10 @@ public struct ServerSSHTransferSession: Codable, Sendable, Equatable {
 
 /// Bounded owner upload commands. Optional fields are omitted from unrelated operations.
 public struct ServerSSHUploadRequest: Codable, Sendable {
+  /// The owner's `ssh.upload.append` limit. Each chunk is one request, so through a forwarded
+  /// server small chunks are bound by the per-request round trip rather than the network.
+  public static let maximumChunkBytes = 1 << 20
+
   public var connectionID: String
   public var generation: String
   public var sessionID: String

@@ -64,9 +64,10 @@ struct ForwardedPaste {
     var stageID: String?
     let operation = SSHImagePasteCoordinator.Operation(
       origin: origin, byteCount: byteCount, fileCount: fileCount, clipboardMetadata: metadata,
-      upload: { _ in
+      upload: { _, progress in
         let readers = try await makeReaders()
-        let staged = try await upload.stagePaste(readers, kind: kind, isCurrent: isCurrent)
+        let staged = try await upload.stagePaste(
+          readers, kind: kind, isCurrent: isCurrent, progress: progress)
         stageID = staged.id
         return staged.paths
       },
@@ -86,13 +87,19 @@ extension TerminalRuntimeRegistry {
     isCurrent: @escaping @MainActor @Sendable (PaneContentID) -> Bool
   ) {
     guard let adapter = adapter as? GhosttyTerminalRuntimeAdapter else { return }
-    guard HostFileUpload.pasteMethods.isSubset(of: methods) else {
-      adapter.forwardedPasteHandler = nil
-      return
-    }
+    let servesShells = HostFileUpload.pasteMethods.isSubset(of: methods)
     adapter.forwardedPasteHandler = { [weak self, weak adapter] pane, board in
-      guard let self, let adapter, isCurrent(pane),
-        let attachment = adapter.forwardedUploadAttachment(pane, requireInput: true)
+      guard let self, let adapter, isCurrent(pane) else { return false }
+      // A managed SSH pane uploads through the owner's SSH session, as on This Mac. The transfer
+      // request is bound only when the owner advertises the methods it needs.
+      if sshRemoteCWDBindings[pane]?.managedResource != nil {
+        return managedSSHTransferRequest != nil
+          && captureManagedImagePaste(in: pane, pasteboard: board) { [weak adapter] in
+            (adapter?.handles[pane]?.view as? IbudoGhosttyTerminalView)?.presentPasteFailure(
+              "Could not paste into this remote terminal.")
+          }
+      }
+      guard servesShells, let attachment = adapter.forwardedUploadAttachment(pane, requireInput: true)
       else { return false }
       let route = ForwardedPaste(
         upload: HostFileUpload(client: client, identity: identity, terminalID: pane.rawValue),

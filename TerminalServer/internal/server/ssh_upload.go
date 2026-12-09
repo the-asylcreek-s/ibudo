@@ -172,6 +172,10 @@ func (h *hostServices) beginSSHUpload(payload json.RawMessage, copySources ...st
 	return accepted, ""
 }
 
+// sshUploadChunkSize matches host uploads: one request per MiB keeps forwarded uploads off the
+// per-request round trip.
+const sshUploadChunkSize = 1 << 20
+
 func (h *hostServices) executeSSHUpload(method string, payload json.RawMessage) (any, string) {
 	var request struct {
 		ConnectionID string `json:"connectionID"`
@@ -182,7 +186,7 @@ func (h *hostServices) executeSSHUpload(method string, payload json.RawMessage) 
 		Data         []byte `json:"data,omitempty"`
 		SHA256       string `json:"sha256,omitempty"`
 	}
-	if hostapi.Decode(payload, &request) != nil || len(request.Data) > 32*1024 {
+	if hostapi.Decode(payload, &request) != nil || len(request.Data) > sshUploadChunkSize {
 		return nil, "invalid_request"
 	}
 	if h.owner == nil {

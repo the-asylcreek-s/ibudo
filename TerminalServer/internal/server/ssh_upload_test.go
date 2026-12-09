@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"ibudo-remote/sshclient"
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func TestSSHUploadChunksAndCommitRetainOnePublication(t *testing.T) {
@@ -38,7 +39,10 @@ func TestSSHUploadChunksAndCommitRetainOnePublication(t *testing.T) {
 	}
 	defer process.Close()
 	destination := t.TempDir()
-	data := []byte("chunk receipt data")
+	data := make([]byte, sshUploadChunkSize)
+	for i := range data {
+		data[i] = byte(i)
+	}
 	size := int64(len(data))
 	id := "11111111-2222-3333-4444-555555555555"
 	upload, err := sshclient.NewUpload(process, sshclient.UploadHeader{OperationID: id, Destination: destination, Basename: "file", ExpectedSize: &size, CollisionPolicy: "keepBoth"})
@@ -64,6 +68,14 @@ func TestSSHUploadChunksAndCommitRetainOnePublication(t *testing.T) {
 			t.Fatal(method, code)
 		}
 		return result.(sshUploadStatus)
+	}
+	oversized, _ := json.Marshal(map[string]any{"connectionID": snapshot.Resource.ConnectionID, "generation": snapshot.Resource.Generation, "sessionID": "session", "id": id, "offset": 0, "data": append(data, 0)})
+	if _, code := h.executeSSHUpload("ssh.upload.append", oversized); code != "invalid_request" {
+		t.Fatal("oversized chunk accepted", code)
+	}
+	// A full chunk must also fit the request envelope once base64-encoded.
+	if full, _ := json.Marshal(map[string]any{"data": data}); len(full) > hostapi.RequestSizeLimit("ssh.upload.append") {
+		t.Fatal("full chunk exceeds the request limit", len(full))
 	}
 	for range 2 {
 		status := call("ssh.upload.append", map[string]any{"offset": 0, "data": data})

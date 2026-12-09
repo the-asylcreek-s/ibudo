@@ -83,7 +83,10 @@ struct TabItemView: View {
         let faviconImage = renderedFaviconImage ?? tab.iconImageData.flatMap { NSImage(data: $0) }
 
         Group {
-          if tab.isLoading {
+          // A status glyph can carry a percent, so it wins over the plain loading spinner.
+          if let glyph = tab.statusGlyph {
+            TabStatusGlyphView(glyph: glyph, size: iconSlotSize * 0.86, appearance: appearance)
+          } else if tab.isLoading {
             // Slightly smaller than the icon slot so it reads cleaner at tab scale.
             TabLoadingSpinner(size: iconSlotSize * 0.86, color: iconTint)
           } else if let image = faviconImage {
@@ -138,15 +141,6 @@ struct TabItemView: View {
               : TabBarColors.inactiveText(for: appearance)
           )
           .saturation(saturation)
-
-        if tab.showsNotificationBadge {
-          Circle()
-            .fill(TabBarColors.notificationBadge(for: appearance))
-            .frame(
-              width: appearance.scaled(TabBarMetrics.notificationBadgeSize),
-              height: appearance.scaled(TabBarMetrics.notificationBadgeSize))
-            .accessibilityHidden(true)
-        }
 
         if let badge = tab.leadingBadge {
           Text(badge)
@@ -385,8 +379,15 @@ struct TabItemView: View {
   private var accessibilityValue: String {
     var parts: [String] = []
     if tab.isLoading { parts.append("Loading") }
+    switch tab.statusGlyph {
+    case .spinner: parts.append("Working")
+    case .ring(let percent, _): parts.append("\(percent) percent")
+    case .failed: parts.append("Failed")
+    case .done: parts.append("Done")
+    case .needsYou: parts.append("Needs you")
+    case nil: break
+    }
     if tab.isPinned { parts.append("Pinned") }
-    if tab.showsNotificationBadge { parts.append("Unread") }
     if tab.isDirty { parts.append("Modified") }
     if showsZoomIndicator { parts.append("Zoomed") }
     return parts.joined(separator: ", ")
@@ -598,30 +599,79 @@ private struct BonsplitContextMenuOverlay: NSViewRepresentable {
   }
 }
 
-private struct TabLoadingSpinner: View {
+struct TabLoadingSpinner: View {
   let size: CGFloat
   let color: Color
+  var isAnimated = true
 
+  /// Core Animation turns the arc in the window server. A SwiftUI animation redraws the tab bar
+  /// every frame, and an agent's spinner can run for hours: that cost about a third of a core.
   var body: some View {
-    TimelineView(.animation) { context in
-      let t = context.date.timeIntervalSinceReferenceDate
-      // 0.9s per revolution feels a bit snappier at tab-icon scale.
-      let angle = (t.truncatingRemainder(dividingBy: 0.9) / 0.9) * 360.0
+    SpinnerLayerView(
+      color: NSColor(color), lineWidth: TabLoadingSpinner.ringWidth(size), isAnimated: isAnimated
+    )
+    .frame(width: size, height: size)
+  }
 
-      ZStack {
-        Circle()
-          .stroke(color.opacity(0.20), lineWidth: ringWidth)
-        Circle()
-          .trim(from: 0.0, to: 0.28)
-          .stroke(color, style: StrokeStyle(lineWidth: ringWidth, lineCap: .round))
-          .rotationEffect(.degrees(angle))
+  static func ringWidth(_ size: CGFloat) -> CGFloat {
+    max(1.6, size * 0.14)
+  }
+}
+
+private struct SpinnerLayerView: NSViewRepresentable {
+  let color: NSColor
+  let lineWidth: CGFloat
+  let isAnimated: Bool
+
+  final class LayerView: NSView {
+    let track = CAShapeLayer()
+    let arc = CAShapeLayer()
+
+    override init(frame: NSRect) {
+      super.init(frame: frame)
+      wantsLayer = true
+      for shape in [track, arc] {
+        shape.fillColor = nil
+        layer?.addSublayer(shape)
       }
-      .frame(width: size, height: size)
+      arc.lineCap = .round
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layout() {
+      super.layout()
+      let inset = arc.lineWidth / 2
+      let path = CGPath(ellipseIn: bounds.insetBy(dx: inset, dy: inset), transform: nil)
+      for shape in [track, arc] {
+        shape.frame = bounds
+        shape.path = path
+      }
     }
   }
 
-  private var ringWidth: CGFloat {
-    max(1.6, size * 0.14)
+  func makeNSView(context: Context) -> LayerView { LayerView(frame: .zero) }
+
+  func updateNSView(_ view: LayerView, context: Context) {
+    view.track.strokeColor = color.withAlphaComponent(0.20).cgColor
+    view.arc.strokeColor = color.cgColor
+    view.track.lineWidth = lineWidth
+    view.arc.lineWidth = lineWidth
+    view.arc.strokeEnd = 0.28
+    view.needsLayout = true
+    let key = "spin"
+    if isAnimated, view.arc.animation(forKey: key) == nil {
+      let spin = CABasicAnimation(keyPath: "transform.rotation.z")
+      spin.fromValue = 0
+      // Clockwise, one turn per 0.9s, which feels a bit snappier at tab-icon scale.
+      spin.toValue = -2 * Double.pi
+      spin.duration = 0.9
+      spin.repeatCount = .infinity
+      spin.isRemovedOnCompletion = false
+      view.arc.add(spin, forKey: key)
+    } else if !isAnimated {
+      view.arc.removeAnimation(forKey: key)
+    }
   }
 }
 

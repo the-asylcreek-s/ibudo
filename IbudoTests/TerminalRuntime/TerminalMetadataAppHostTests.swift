@@ -17,9 +17,9 @@ final class TerminalMetadataAppHostTests: XCTestCase {
       defaultTerminalCWD: "/Users/example"
     )
 
-    runtime.terminalMetadataCoordinator.applyServerMetadata([
+    runtime.terminalMetadataCoordinator.applyServerMetadata(.init(terminal: [
       "pane-1": .init(cwd: directory.path, title: "zsh"),
-    ])
+    ]))
 
     let snapshot = try XCTUnwrap(runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-1"))
     XCTAssertEqual(snapshot.requestedCWD, "/Users/example")

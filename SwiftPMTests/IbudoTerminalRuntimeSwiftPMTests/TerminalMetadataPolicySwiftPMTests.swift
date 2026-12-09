@@ -35,8 +35,10 @@ struct TerminalMetadataPolicySwiftPMTests {
     #expect(policy.normalizeProgress(state: .set, percent: 140).percent == 100)
     #expect(policy.normalizeProgress(state: .set, percent: -5).percent == 0)
     #expect(policy.normalizeProgress(state: .indeterminate, percent: 50).percent == nil)
-    #expect(policy.normalizeProgress(state: .paused, percent: 50).percent == nil)
-    #expect(policy.normalizeProgress(state: .error, percent: 50).percent == nil)
+    #expect(policy.normalizeProgress(state: .none, percent: 50).percent == nil)
+    #expect(policy.normalizeProgress(state: .paused, percent: 50).percent == 50)
+    #expect(policy.normalizeProgress(state: .error, percent: 50).percent == 50)
+    #expect(policy.normalizeProgress(state: .error, percent: nil).percent == nil)
   }
 
   @Test func notificationPolicyRedactsAndBoundsText() {

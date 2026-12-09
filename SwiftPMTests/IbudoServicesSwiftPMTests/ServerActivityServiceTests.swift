@@ -488,3 +488,70 @@ private actor ActivityPollGate {
     continuation = nil
   }
 }
+
+struct ProgramStatusAcknowledgementTests {
+  private struct Body: Decodable {
+    struct Pane: Decodable {
+      let paneID: String
+      let throughUpdatedAt: Int64
+    }
+    let panes: [Pane]
+  }
+
+  @Test
+  func sendsEachPaneWithItsThroughTimestamp() async throws {
+    let transport = AcknowledgementTransport(advertises: true)
+    let service = ServerActivityService(client: ServerServiceClient(transport: transport))
+
+    try await service.acknowledgeProgramStatus([("p1", 100), ("p2", 7)])
+
+    let sent = await transport.acknowledgements
+    #expect(sent.count == 1)
+    let body = try JSONDecoder().decode(Body.self, from: try #require(sent.first))
+    #expect(body.panes.map(\.paneID) == ["p1", "p2"])
+    #expect(body.panes.map(\.throughUpdatedAt) == [100, 7])
+  }
+
+  @Test
+  func staysSilentWhenTheOwnerDoesNotAdvertiseTheMethod() async throws {
+    let transport = AcknowledgementTransport(advertises: false)
+    let service = ServerActivityService(client: ServerServiceClient(transport: transport))
+
+    try await service.acknowledgeProgramStatus([("p1", 100)])
+
+    #expect(await transport.acknowledgements.isEmpty)
+  }
+}
+
+private actor AcknowledgementTransport: ServerServiceTransport {
+  private let advertises: Bool
+  private(set) var acknowledgements: [Data] = []
+
+  init(advertises: Bool) { self.advertises = advertises }
+
+  func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
+    let envelope = try #require(JSONSerialization.jsonObject(with: request) as? [String: Any])
+    let service = try #require(envelope["service"] as? [String: Any])
+    let method = try #require(service["method"] as? String)
+    let result: [String: Any]
+    switch method {
+    case "server.info":
+      result = [
+        "hostname": "host", "home": "/home", "os": "darwin",
+        "methods": advertises ? ["terminal.acknowledge_program_status"] : [],
+      ]
+    case "terminal.acknowledge_program_status":
+      acknowledgements.append(
+        try JSONSerialization.data(withJSONObject: try #require(service["payload"])))
+      result = [:]
+    default: throw ServerServiceError.unsupported
+    }
+    return try JSONSerialization.data(withJSONObject: [
+      "type": "service",
+      "service": [
+        "version": 1, "id": try #require(service["id"] as? String),
+        "identity": ["serverID": "owner", "epoch": "epoch"], "revision": 0, "result": result,
+      ],
+    ])
+  }
+}

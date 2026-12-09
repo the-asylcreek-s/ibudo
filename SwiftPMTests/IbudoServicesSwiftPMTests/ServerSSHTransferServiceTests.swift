@@ -17,9 +17,11 @@ final class ServerSSHTransferServiceTests: XCTestCase {
     var request = ServerSSHUploadRequest(resource: resource, sessionID: "helper")
     request.id = "11111111-2222-3333-4444-555555555555"
     request.offset = 0
-    request.data = Data([7])
     request.sha256 = String(repeating: "a", count: 64)
     for method in ["status", "append", "commit", "cancel", "release"] {
+      // A full chunk must pass every client-side limit on its way to the owner.
+      request.data =
+        method == "append" ? Data(repeating: 7, count: ServerSSHUploadRequest.maximumChunkBytes) : nil
       let result = try await service.transferRequest(
         resource: resource, sessionID: "helper", method: "ssh.upload." + method,
         payload: JSONEncoder().encode(request))
@@ -80,11 +82,15 @@ private final class UploadReceiptPeer: @unchecked Sendable {
         var deadline = timeval(tv_sec: 2, tv_usec: 0)
         _ = setsockopt(
           client, SOL_SOCKET, SO_RCVTIMEO, &deadline, socklen_t(MemoryLayout<timeval>.size))
-        var bytes = [UInt8](repeating: 0, count: 4096)
-        let count = read(client, &bytes, bytes.count)
-        guard count > 0,
-          let envelope = try? JSONSerialization.jsonObject(with: Data(bytes.prefix(count)))
-            as? [String: Any],
+        var line = Data()
+        var bytes = [UInt8](repeating: 0, count: 65_536)
+        while line.last != 10 {
+          let count = read(client, &bytes, bytes.count)
+          guard count > 0 else { return }
+          line.append(contentsOf: bytes.prefix(count))
+        }
+        guard
+          let envelope = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
           let service = envelope["service"] as? [String: Any],
           let payload = service["payload"] as? [String: Any],
           let id = payload["id"] as? String,

@@ -302,7 +302,8 @@ extension HostFileUpload {
   }
 
   func stagePaste(
-    _ readers: [SSHFileCopyReader], kind: String, isCurrent: @MainActor @Sendable () -> Bool
+    _ readers: [SSHFileCopyReader], kind: String, isCurrent: @MainActor @Sendable () -> Bool,
+    progress: @escaping @Sendable (_ sent: Int64, _ total: Int64) async -> Void = { _, _ in }
   ) async throws -> StagedPaste {
     guard let terminalID else { throw ServerServiceError.unsupported }
     try await requireCurrent(isCurrent)
@@ -316,11 +317,15 @@ extension HostFileUpload {
         (directory as NSString).lastPathComponent == stage.id
       else { throw SSHFileUploadError.protocolFailure }
       var paths: [String] = []
+      let total = readers.reduce(Int64(0)) { $0 + $1.size }
+      var completed: Int64 = 0
       for reader in readers {
+        let base = completed
         let uploaded = try await upload(
           reader, directory: directory, stageID: stage.id, policy: .keepBoth, isCurrent: isCurrent,
-          progress: { _ in }, finalizing: {})
+          progress: { await progress(base + $0, total) }, finalizing: {})
         paths.append(uploaded.path)
+        completed += reader.size
       }
       try await requireCurrent(isCurrent)
       let sealed = try await pasteCall("finish", PasteFinish(id: stage.id, disposition: "keep"))
