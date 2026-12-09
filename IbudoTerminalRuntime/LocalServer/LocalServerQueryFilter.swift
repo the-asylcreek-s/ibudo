@@ -90,6 +90,9 @@ final class LocalServerQueryFilter {
                 .replacingOccurrences(of: "\u{07}", with: "")
             let pieces = payload.split(separator: ";", omittingEmptySubsequences: false)
             let colorOperations: Set<String> = ["4", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19"]
+            if pieces.first == "52" { // The server denies clipboard reads with an empty reply.
+                return pieces.count == 3 && pieces[1].utf8.count <= 1 && pieces[2] == "?"
+            }
             return pieces.first.map { colorOperations.contains(String($0)) } == true && pieces.contains("?")
         case 0x50:
             return content.hasPrefix("$q") || content.hasPrefix("+q")

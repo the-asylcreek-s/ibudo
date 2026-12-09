@@ -21,6 +21,23 @@ struct LocalServerQueryFilterTests {
     }
   }
 
+  @Test func dropsClipboardReadsButKeepsClipboardWritesAcrossChunkSplits() {
+    let reads = "\u{1b}]52;c;?\u{07}\u{1b}]52;s;?\u{1b}\\\u{1b}]52;p;?\u{07}\u{1b}]52;;?\u{1b}\\"
+    let writes = "\u{1b}]52;c;aGVsbG8=\u{07}\u{1b}]52;;aGVsbG8=\u{1b}\\\u{1b}]52;c;\u{07}"
+    let output = "a" + reads + writes + "b"
+    let expected = "a" + writes + "b"
+    let bytes = Array(output.utf8)
+    for size in 1...bytes.count {
+      let filter = LocalServerQueryFilter()
+      var result = Data()
+      for start in stride(from: 0, to: bytes.count, by: size) {
+        result += filter.receive(Data(bytes[start..<min(start + size, bytes.count)]))
+      }
+      #expect(String(decoding: result, as: UTF8.self) == expected, "chunk size \(size)")
+      #expect(filter.filteredQueries == 4)
+    }
+  }
+
   @Test func reportsOwnerWorkingDirectoriesAcrossChunkSplits() {
     let first = "file://owner.local/repo/new%20name"
     let second = "file://owner.local/repo/next"
