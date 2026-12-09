@@ -133,8 +133,15 @@ const mutationQueueFields = `
 	mergeQueueEntry { id state } autoMergeRequest { mergeMethod }`
 
 func (c *MutationCheckout) MergeSnapshot(ctx context.Context, number int, base string) (MutationMergeSnapshot, string) {
-	// Read the rules before the PR so the check rollup is fresh at dispatch.
-	rules, _ := c.service.mergeRules(ctx, c.work, c.Base, base)
+	// The rules and the PR are read together, so the check rollup is still
+	// read right before dispatch without waiting for the rules first.
+	var rules json.RawMessage
+	rulesRead := make(chan struct{})
+	go func() {
+		defer close(rulesRead)
+		rules, _ = c.service.mergeRules(ctx, c.work, c.Base, base)
+	}()
+	defer func() { <-rulesRead }()
 	var data struct{ Repository mutationMergeRepository }
 	code := c.service.graphQLRead(ctx, c.work, c.Base, ",$number:Int!", "",
 		remoteBranchDeletionFields+` mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed pullRequest(number:$number) {
@@ -144,6 +151,7 @@ func (c *MutationCheckout) MergeSnapshot(ctx context.Context, number int, base s
 		return MutationMergeSnapshot{}, code
 	}
 	pr, code := decodeMutationPR(data.Repository.PullRequest, number)
+	<-rulesRead
 	return MutationMergeSnapshot{pr, data.Repository, rules}, code
 }
 
