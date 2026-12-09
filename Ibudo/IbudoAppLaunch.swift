@@ -139,6 +139,12 @@ final class IbudoAppLaunch {
     StorageLaunchBootstrap.recordOwnerSummary(
       status: status, clientDatabase: clientDatabase, recorder: lifecycleRecorder)
     do {
+      // The theme must be in place before the policy publish (its colour-query appearance)
+      // and before the first terminal is composed.
+      var themeDiagnostic: String?
+      if let configuration = configurationBootstrap.result {
+        themeDiagnostic = await AppThemeCoordinator.shared.resolveAndApply(configuration)
+      }
       do {
         try await TerminalConfigRuntimeBridge().publishOwnerPolicy(
           configuration: configurationBootstrap.result, to: service)
@@ -166,11 +172,6 @@ final class IbudoAppLaunch {
         })
       sessionPersistence.onLocalFailure = {
         Task { await ImagePasteNotificationService.shared.notifySessionLayoutUnsaved() }
-      }
-      // The theme must be in place before the first terminal is composed.
-      var themeDiagnostic: String?
-      if let configuration = configurationBootstrap.result {
-        themeDiagnostic = await AppThemeCoordinator.shared.resolveAndApply(configuration)
       }
       try compose(
         rows: viewState.load(committedRows),
