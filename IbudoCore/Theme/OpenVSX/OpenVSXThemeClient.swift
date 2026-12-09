@@ -165,6 +165,27 @@ public struct OpenVSXThemeClient: Sendable {
     return try source.install(theme, origin: Self.origin(of: variant))
   }
 
+  /// Re-fetches the latest version of an installed theme's extension and replaces the file. The
+  /// theme is found again by its label. Returns the installed local id. Throws
+  /// `OpenVSXError.themeGone` when the latest version no longer has it; the file is left alone.
+  public func update(
+    _ origin: InstalledThemeOrigin, into source: InstalledThemeSource
+  ) async throws -> String {
+    let parts = origin.extensionID.split(separator: "/").map(String.init)
+    guard parts.count == 2, parts.allSatisfy({ Self.isSafeSegment($0) }),
+      let url = URL(string: "\(Self.apiBase)\(parts[0])/\(parts[1])")
+    else { throw OpenVSXError.unsafePath }
+    let latest: OpenVSXSearchResponse.Item = try await decode(url, maxBytes: Self.fileLimit)
+    guard Self.isSafeSegment(latest.namespace), Self.isSafeSegment(latest.name),
+      Self.isSafeSegment(latest.version, allowingPlus: true)
+    else { throw OpenVSXError.invalidResponse }
+    let expanded = try await expand(latest).get()
+    guard let variant = expanded?.variants.first(where: { $0.label == origin.label }) else {
+      throw OpenVSXError.themeGone
+    }
+    return try await install(variant, into: source)
+  }
+
   private static func origin(of variant: OpenVSXVariant) -> InstalledThemeOrigin {
     InstalledThemeOrigin(
       kind: ThemeSourceID.openVSX.rawValue,

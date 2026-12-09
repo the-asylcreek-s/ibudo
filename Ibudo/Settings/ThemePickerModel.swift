@@ -15,6 +15,10 @@ struct ThemePickerServices {
   var search: (String) async throws -> [OpenVSXExtension]
   /// Fetches and stores the theme; returns its installed local id.
   var install: (OpenVSXVariant) async throws -> String
+  /// Re-fetches an installed theme from its extension's latest version; returns its local id.
+  var update: (InstalledTheme) async throws -> String
+  /// Applies a theme again by its qualified id, so changed colours show without a config change.
+  var reapply: (String) async -> Void
   /// Deletes an installed theme's file by its local id.
   var delete: (String) throws -> Void
 }
@@ -47,7 +51,7 @@ final class ThemePickerModel {
   private(set) var activeID: String?
   private(set) var error: String?
   private(set) var searchState = SearchState.idle
-  /// Open VSX variant ids being installed.
+  /// Open VSX variant ids being installed, and installed row ids being updated.
   private(set) var fetching: Set<String> = []
   /// One line per variant whose last install failed, cleared on its next tap.
   private(set) var variantErrors: [String: String] = [:]
@@ -131,14 +135,19 @@ final class ThemePickerModel {
     await load()
   }
 
+  /// The installed copy of a variant, whatever version it was installed at.
+  private func installedCopy(of variant: OpenVSXVariant) -> InstalledTheme? {
+    let extensionID = "\(variant.namespace)/\(variant.extensionName)"
+    return listing.installed.first {
+      $0.origin?.kind == ThemeSourceID.openVSX.rawValue && $0.origin?.extensionID == extensionID
+        && $0.origin?.label == variant.label
+    }
+  }
+
   /// A variant is active when its installed copy is the picked theme.
   func isActive(_ variant: OpenVSXVariant) -> Bool {
-    guard let activeID else { return false }
-    let extensionID = "\(variant.namespace)/\(variant.extensionName)"
-    return listing.installed.contains {
-      $0.summary.id == activeID && $0.origin?.kind == ThemeSourceID.openVSX.rawValue
-        && $0.origin?.extensionID == extensionID && $0.origin?.label == variant.label
-    }
+    guard let activeID, let installed = installedCopy(of: variant) else { return false }
+    return installed.summary.id == activeID
   }
 
   private func restartSearch() {
@@ -171,13 +180,18 @@ final class ThemePickerModel {
     searchState = state
   }
 
-  /// Installs the theme, picks it, and reloads so it shows under Installed. One install runs at a
-  /// time, so the theme saved last is the one clicked last.
+  /// Picks the variant's installed copy, or installs the theme first, and reloads so it shows under
+  /// Installed. One install or update runs at a time, so the theme saved last is the one clicked
+  /// last.
   func choose(_ variant: OpenVSXVariant) async {
     guard fetching.isEmpty else { return }
+    variantErrors[variant.id] = nil
+    if let installed = installedCopy(of: variant) {
+      save(.qualified(installed.summary.id), errorKey: variant.id)
+      return
+    }
     fetching.insert(variant.id)
     defer { fetching.remove(variant.id) }
-    variantErrors[variant.id] = nil
     let id: String
     do {
       id = try await services.install(variant)
@@ -185,16 +199,38 @@ final class ThemePickerModel {
       variantErrors[variant.id] = (error as? OpenVSXError)?.errorDescription ?? Self.applyFailure
       return
     }
-    do {
-      if try !services.save(.qualified(ThemeSourceID.installed.qualify(id))) {
-        variantErrors[variant.id] = Self.applyFailure
-      }
-    } catch {
-      variantErrors[variant.id] = error.localizedDescription
-    }
+    save(.qualified(ThemeSourceID.installed.qualify(id)), errorKey: variant.id)
     // The file is installed even when the save failed, so it is listed either way.
     await load()
   }
+
+  private func save(_ pick: ThemePick, errorKey: String) {
+    do {
+      if try !services.save(pick) { variantErrors[errorKey] = Self.applyFailure }
+    } catch {
+      variantErrors[errorKey] = error.localizedDescription
+    }
+  }
+
+  /// Re-fetches an installed Open VSX theme from the latest version of its extension, then
+  /// re-applies it if it is the picked theme. The config does not change.
+  func update(_ row: Row) async {
+    guard canDelete(row), fetching.isEmpty,
+      let theme = listing.installed.first(where: { $0.summary.id == row.id })
+    else { return }
+    fetching.insert(row.id)
+    defer { fetching.remove(row.id) }
+    error = nil
+    do {
+      let id = ThemeSourceID.installed.qualify(try await services.update(theme))
+      if services.pickedID() == id { await services.reapply(id) }
+    } catch {
+      self.error = error.localizedDescription
+    }
+    await load()
+  }
+
+  func isUpdating(_ row: Row) -> Bool { fetching.contains(row.id) }
 
   private static let applyFailure = "Could not apply this theme."
 

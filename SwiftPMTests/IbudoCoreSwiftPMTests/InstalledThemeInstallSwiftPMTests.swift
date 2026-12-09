@@ -78,6 +78,58 @@ struct InstalledThemeInstallSwiftPMTests {
     }
   }
 
+  // MARK: - Update
+
+  private static let latestURL = "\(Fixtures.api)acme/tint"
+
+  private func serveLatest(_ fake: FakeOpenVSX, version: String, label: String) async throws {
+    await fake.serve(
+      Self.latestURL, #"{"namespace":"acme","name":"tint","version":"\#(version)","license":"MIT"}"#)
+    await fake.serve(
+      Fixtures.detailURL("acme", "tint", version), #"{"license":"MIT","downloadCount":1}"#)
+    await fake.serve(
+      Fixtures.manifestURL("acme", "tint", version),
+      Fixtures.manifest([(label, "vs", "./themes/gruvbox-light-hard.json")]))
+    await fake.serve(
+      Fixtures.fileURL("acme", "tint", version, "themes/gruvbox-light-hard.json"),
+      data: try Fixtures.gruvboxLightHardTheme())
+  }
+
+  @Test
+  func updateReplacesTheInstalledFileWithTheLatestVersion() async throws {
+    let fake = try await fakeWithLightHard()
+    try await serveLatest(fake, version: "2.0.0", label: "Gruvbox Light Hard")
+    try await withDirectory { directory in
+      let source = InstalledThemeSource(directory: directory)
+      let id = try await fake.client.install(Self.lightHard, into: source)
+      let origin = try #require(try source.installed().first?.origin)
+
+      let updated = try await fake.client.update(origin, into: source)
+
+      #expect(updated == id)
+      let installed = try source.installed()
+      #expect(installed.count == 1)
+      #expect(installed.first?.origin?.version == "2.0.0")
+    }
+  }
+
+  @Test
+  func updateLeavesTheFileAloneWhenTheLatestVersionDroppedTheTheme() async throws {
+    let fake = try await fakeWithLightHard()
+    try await serveLatest(fake, version: "2.0.0", label: "Renamed")
+    try await withDirectory { directory in
+      let source = InstalledThemeSource(directory: directory)
+      _ = try await fake.client.install(Self.lightHard, into: source)
+      let origin = try #require(try source.installed().first?.origin)
+
+      await #expect(throws: OpenVSXError.themeGone) {
+        try await fake.client.update(origin, into: source)
+      }
+
+      #expect(try source.installed().first?.origin?.version == "1.0.0")
+    }
+  }
+
   @Test
   func aHandMadeFileWithTheSameNameIsNeverOverwritten() async throws {
     let fake = try await fakeWithLightHard()

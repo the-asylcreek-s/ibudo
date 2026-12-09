@@ -14,6 +14,8 @@ extension ThemePickerServices {
       save: { configuration.saveTheme($0, expected: try configuration.source()) },
       search: { try await client.search($0) },
       install: { try await coordinator.installOpenVSX($0, client: client) },
+      update: { try await coordinator.updateOpenVSX($0, client: client) },
+      reapply: { _ = await coordinator.pick($0) },
       delete: { try coordinator.deleteInstalled(localID: $0) })
   }
 }
@@ -75,8 +77,13 @@ struct ThemePickerView: View {
     LazyVStack(spacing: 0) {
       ForEach(rows) { row in
         ThemeRowView(
-          row: row, isActive: model.isActive(row), choose: { model.choose(row) },
-          delete: model.canDelete(row) ? { Task { await model.delete(row) } } : nil)
+          row: row, isActive: model.isActive(row), isUpdating: model.isUpdating(row),
+          choose: { model.choose(row) },
+          actions: model.canDelete(row)
+            ? .init(
+              update: { Task { await model.update(row) } },
+              delete: { Task { await model.delete(row) } })
+            : nil)
       }
       if rows.isEmpty {
         Text(model.isLoaded ? "No themes match." : "Loading themes…")
@@ -89,12 +96,20 @@ struct ThemePickerView: View {
 }
 
 private struct ThemeRowView: View {
+  struct Actions {
+    let update: () -> Void
+    let delete: () -> Void
+  }
+
   let row: ThemePickerModel.Row
   let isActive: Bool
+  let isUpdating: Bool
   let choose: () -> Void
-  /// nil for rows that cannot be deleted.
-  let delete: (() -> Void)?
+  /// nil for rows that cannot be updated or deleted.
+  let actions: Actions?
   @State private var isHovered = false
+
+  private var showsActions: Bool { isHovered && !isUpdating && actions != nil }
 
   var body: some View {
     Button(action: choose) {
@@ -111,9 +126,11 @@ private struct ThemeRowView: View {
         }
         Spacer(minLength: IbudoTheme.scaled(8))
         ThemeSwatchStrip(colors: row.swatch)
-        Text(row.appearance?.rawValue ?? "").font(IbudoTheme.swiftUIFont(size: 11))
-          .foregroundStyle(IbudoTheme.secondaryText).frame(width: IbudoTheme.scaled(34), alignment: .leading)
-          .opacity(isHovered && delete != nil ? 0 : 1)
+        Text(isUpdating ? "updating…" : row.appearance?.rawValue ?? "")
+          .font(IbudoTheme.swiftUIFont(size: 11))
+          .foregroundStyle(IbudoTheme.secondaryText)
+          .frame(minWidth: IbudoTheme.scaled(34), alignment: .leading).fixedSize()
+          .opacity(showsActions ? 0 : 1)
       }
       .padding(.horizontal, IbudoTheme.scaled(8)).padding(.vertical, IbudoTheme.scaled(5))
       .background(isActive ? IbudoTheme.accent.opacity(0.12) : .clear, in: .rect(cornerRadius: 6))
@@ -122,16 +139,23 @@ private struct ThemeRowView: View {
     .buttonStyle(.plain)
     // Sits over the appearance label, which hides while it shows.
     .overlay(alignment: .trailing) {
-      if isHovered, let delete {
-        Button(action: delete) { Image(systemName: "trash") }
-          .buttonStyle(.plain).foregroundStyle(IbudoTheme.secondaryText)
-          .padding(.trailing, IbudoTheme.scaled(8))
-          .help("Delete Theme").accessibilityLabel("Delete Theme")
+      if showsActions, let actions {
+        HStack(spacing: IbudoTheme.scaled(6)) {
+          Button(action: actions.update) { Image(systemName: "arrow.clockwise") }
+            .help("Update Theme").accessibilityLabel("Update Theme")
+          Button(action: actions.delete) { Image(systemName: "trash") }
+            .help("Delete Theme").accessibilityLabel("Delete Theme")
+        }
+        .buttonStyle(.plain).foregroundStyle(IbudoTheme.secondaryText)
+        .padding(.trailing, IbudoTheme.scaled(8))
       }
     }
     .onHover { isHovered = $0 }
     .contextMenu {
-      if let delete { Button("Delete Theme", role: .destructive, action: delete) }
+      if let actions, !isUpdating {
+        Button("Update Theme", action: actions.update)
+        Button("Delete Theme", role: .destructive, action: actions.delete)
+      }
     }
     .accessibilityAddTraits(isActive ? .isSelected : [])
   }
