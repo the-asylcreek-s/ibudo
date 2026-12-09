@@ -27,7 +27,7 @@ public enum ConfigurationSourceEditError: Error, LocalizedError, Equatable {
   case ambiguousAssignment
   case revisionChanged
   case removalNotSupported
-  case notWritable
+  case notWritable(URL)
   case fileAlreadyExists
 
   public var errorDescription: String? {
@@ -39,7 +39,9 @@ public enum ConfigurationSourceEditError: Error, LocalizedError, Equatable {
     case .ambiguousAssignment: "The assignment is ambiguous or duplicated. Edit it with Open Config."
     case .revisionChanged: "The source changed since this edit began. Reload and retry your edit."
     case .removalNotSupported: "Only terminal overrides can be removed with this control."
-    case .notWritable: "The source or its directory is read-only. Check its permissions."
+    case .notWritable(let target):
+      "\(target.path) or its folder is read-only. If another tool manages it, such as Home Manager, "
+        + "change the setting there. Otherwise fix its permissions, then Reload and retry."
     case .fileAlreadyExists: "The selected source already exists. Reload to read it."
     }
   }
@@ -185,7 +187,7 @@ public struct ConfigurationSourceEditor {
     guard expected.revision.permissions & 0o222 != 0,
       fileManager.isWritableFile(atPath: target.path),
       fileManager.isWritableFile(atPath: directory.path)
-    else { throw ConfigurationSourceEditError.notWritable }
+    else { throw ConfigurationSourceEditError.notWritable(target) }
     let temporary = directory.appendingPathComponent(".ibudo-\(UUID().uuidString)")
     defer { try? fileManager.removeItem(at: temporary) }
     guard copyfile(target.path, temporary.path, nil, copyfile_flags_t(COPYFILE_ALL | COPYFILE_EXCL)) == 0 else {
@@ -204,7 +206,7 @@ public struct ConfigurationSourceEditor {
     guard metadata.permissions == expected.revision.permissions,
       metadata.owner == expected.revision.owner, metadata.group == expected.revision.group,
       metadata.acl == expected.revision.acl
-    else { throw ConfigurationSourceEditError.notWritable }
+    else { throw ConfigurationSourceEditError.notWritable(target) }
     try beforeCommit(temporary)
     try checkRevision(expected)
     guard rename(temporary.path, target.path) == 0 else {
