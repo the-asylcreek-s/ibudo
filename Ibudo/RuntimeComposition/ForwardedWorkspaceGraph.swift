@@ -606,6 +606,7 @@ final class ForwardedWorkspaceGraph {
     tools.reconcile()
     invalidateGit()
     refreshManagedSSHViewers()
+    terminalBootstrap.managedSSHRuntime?.cancelPreparations()
     browser.pendingWebViewFocusRequests.cancelAll()
     browser.addressFocusRegistry.cancelPendingFocus()
     browser.runtimeStore.reconcile(livePaneContentIDs: [])

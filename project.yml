@@ -700,6 +700,7 @@ targets:
           - ForwardedFilesOwnershipTests+Download.swift
           - ForwardedFilesOwnershipTests+Composer.swift
           - ForwardedFilesOwnershipTests+ManagedSSH.swift
+          - ForwardedFilesOwnershipTests+ManagedSSHShutdown.swift
           - ForwardedFilesOwnershipTests+SSHDiffRoot.swift
           - ForwardedFilesOwnershipTests+SSHPaletteSearch.swift
           - ForwardedFilesOwnershipTests+LocalControlSearch.swift
@@ -1158,6 +1159,7 @@ targets:
       - IbudoTests/ForwardedFilesOwnershipTests+Download.swift
       - IbudoTests/ForwardedFilesOwnershipTests+Composer.swift
       - IbudoTests/ForwardedFilesOwnershipTests+ManagedSSH.swift
+      - IbudoTests/ForwardedFilesOwnershipTests+ManagedSSHShutdown.swift
       - IbudoTests/ForwardedFilesOwnershipTests+SSHDiffRoot.swift
       - IbudoTests/ForwardedFilesOwnershipTests+SSHPaletteSearch.swift
       - IbudoTests/ForwardedFilesOwnershipTests+LocalControlSearch.swift

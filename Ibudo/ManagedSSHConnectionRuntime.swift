@@ -32,6 +32,7 @@ final class ManagedSSHConnectionRuntime {
   private let didConnect: () -> Void
   private let sessionCommands: () -> ServerSessionCommands?
   private let supportsClose: Bool
+  private let isActive: () -> Bool
   private var viewers: [PaneContentID: Viewer] = [:]
   private var connections: [Attempt: ServerSSHConnectionSnapshot] = [:]
   private var owner: ServerIdentity?
@@ -45,8 +46,10 @@ final class ManagedSSHConnectionRuntime {
     didPrepare: @escaping (PaneContentID) -> Void = { _ in },
     didConnect: @escaping () -> Void = {},
     sessionCommands: @escaping () -> ServerSessionCommands? = { nil },
-    supportsClose: Bool = true
+    supportsClose: Bool = true,
+    isActive: @escaping () -> Bool = { true }
   ) {
+    self.isActive = isActive
     self.service = service
     self.registry = registry
     self.workspaceStore = workspaceStore
@@ -61,7 +64,8 @@ final class ManagedSSHConnectionRuntime {
     _ pane: PaneContentRecord,
     configuration: EffectiveTerminalConfiguration?
   ) {
-    guard pane.sshTerminalContext != nil else { return }
+    // A hidden, suspended or retired graph has no viewers; observing for it would poll the server forever.
+    guard pane.sshTerminalContext != nil, isActive() else { return }
     if viewers[pane.id] == nil {
       viewers[pane.id] = Viewer(configuration: configuration)
     } else {
@@ -105,10 +109,12 @@ final class ManagedSSHConnectionRuntime {
   private func observe() {
     guard observation == nil, !viewers.isEmpty else { return }
     observation = Task { [weak self, service] in
+      var backoff = RetryBackoff()
       while !Task.isCancelled {
         do {
           let listing = try await service.connections()
           try Task.checkCancellation()
+          backoff.reset()
           self?.apply(listing)
           let cursor = listing.cursor
           while !Task.isCancelled {
@@ -118,7 +124,11 @@ final class ManagedSSHConnectionRuntime {
         } catch {
           if Task.isCancelled { return }
           // A transport failure is not a process transition. Re-establish the observation.
-          try? await Task.sleep(for: Self.retryDelayForTesting ?? .seconds(1))
+          guard self?.isActive() == true else {
+            self?.observation = nil
+            return
+          }
+          try? await Task.sleep(for: Self.retryDelayForTesting ?? backoff.nextDelay())
         }
       }
     }

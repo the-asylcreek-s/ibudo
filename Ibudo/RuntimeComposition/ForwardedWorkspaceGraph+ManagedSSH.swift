@@ -67,7 +67,8 @@ extension ForwardedWorkspaceGraph {
         }
       }, didConnect: { [weak self] in self?.panels.refreshProfiles() },
       sessionCommands: { [weak self] in self?.sessionWriter.sessionCommands },
-      supportsClose: handshake.info.methods.contains("ssh.close"))
+      supportsClose: handshake.info.methods.contains("ssh.close"),
+      isActive: { [weak self] in self?.isDisplayed == true && self?.servicesAvailable == true })
     terminalRuntimeRegistry.bindSSHStartupProgressHandler { [weak self] paneID, progress in
       self?.updateSSHPane(paneID) { $0.updateSSHStartupProgress(progress, for: paneID) }
     }
