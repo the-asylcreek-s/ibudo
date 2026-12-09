@@ -226,11 +226,14 @@ struct ConfigurationSourceEditorSwiftPMTests {
     try withFile("") { url in
       let editor = ConfigurationSourceEditor()
       try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: url.path)
-      let snapshot = try editor.read(from: url)
-      #expect(throws: ConfigurationSourceEditError.notWritable) {
+      // Home Manager style: the config path is a link to a read-only file; the error names the file.
+      let managed = url.deletingLastPathComponent().appendingPathComponent("managed.toml")
+      try FileManager.default.createSymbolicLink(at: managed, withDestinationURL: url)
+      let snapshot = try editor.read(from: managed)
+      #expect(throws: ConfigurationSourceEditError.notWritable(url.resolvingSymlinksInPath())) {
         try editor.set(.backgroundOpacity, value: "0.2", expected: snapshot)
       }
-      #expect(try editor.read(from: url) == snapshot)
+      #expect(try editor.read(from: managed) == snapshot)
       let link = url.deletingLastPathComponent().appendingPathComponent("broken.toml")
       try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: "absent.toml")
       #expect(throws: ConfigurationSourceEditError.missingFile) { try editor.read(from: link) }
