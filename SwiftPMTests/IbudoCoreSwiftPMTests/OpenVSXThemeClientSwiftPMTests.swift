@@ -93,7 +93,8 @@ struct OpenVSXThemeClientSwiftPMTests {
       ])
     #expect(gruvbox.variants.map(\.appearance) == [.dark, .dark, .dark, .light, .light, .light])
     let lightHard = gruvbox.variants[4]
-    #expect(lightHard.id == "jdinhlife/gruvbox@1.29.2/./themes/gruvbox-light-hard.json#Gruvbox Light Hard")
+    #expect(
+      lightHard.id == "jdinhlife/gruvbox@1.29.2/./themes/gruvbox-light-hard.json#Gruvbox Light Hard")
     #expect(lightHard.path == "./themes/gruvbox-light-hard.json")
     #expect(lightHard.license == "MIT")
     #expect(lightHard.downloadCount == 280_240)
