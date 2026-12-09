@@ -288,32 +288,6 @@ struct IbudoApp: App {
           completion: completion
         )
       }
-      let dispatchGitRemoteSyncAction: GitPanelRemoteSyncDispatch = {
-        request, context, completion in
-        guard gitPresentationIsCurrent?() != false else {
-          completion(.unavailable(ForwardedWorkspaceGraph.gitUnavailable))
-          return
-        }
-        guard let runtime else {
-          completion(
-            .unavailable(
-              ActionUnavailable(
-                reason: "Workspace tab runtime is not available.",
-                diagnosticCode: "missing_workspace_tab_runtime"
-              )
-            )
-          )
-          return
-        }
-        dispatchCapturedGitPanelAction(
-          request,
-          context: context,
-          runtime: runtime,
-          tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder),
-          refresh: { workspaceTabActionContextProjection?.refresh() },
-          completion: completion
-        )
-      }
       let updateComposerDraft: @MainActor @Sendable (String) -> Void = { bodyText in
         guard let tabID = composerTabID, composerIsCurrent(tabID) else { return }
         if let composerGraph {
@@ -799,7 +773,6 @@ struct IbudoApp: App {
             return dispatchWorkspaceTabAction(request)
           },
           dispatchGitBranchAction: dispatchGitBranchAction,
-          dispatchGitRemoteSyncAction: dispatchGitRemoteSyncAction,
           dispatchAsyncSnippetAction: dispatchAsyncSnippetAction,
           dispatchSnippetAction: dispatchSnippetAction,
           dispatchSSHAction: dispatchSSHAction,

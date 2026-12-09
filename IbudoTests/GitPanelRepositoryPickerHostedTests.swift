@@ -61,7 +61,6 @@ final class GitPanelRepositoryPickerHostedTests: XCTestCase {
         let nodes = accessibilityNodes(in: host)
         XCTAssertEqual(nodes.contains { $0.identifier == "git.repository.choose" }, showsRepository)
         XCTAssertEqual(branchButton(in: host)?.title, "main")
-        XCTAssertNotNil(networkButton(in: host))
         XCTAssertTrue(nodes.contains { $0.label == "Commit message" })
         XCTAssertEqual(model.repositoryPicker.isEnabled, showsRepository)
       }
@@ -172,8 +171,7 @@ final class GitPanelRepositoryPickerHostedTests: XCTestCase {
         repositoryDiscoveryPath: cwd, selectedTab: tab,
         remoteSyncAvailability: GitRemoteSyncActionAvailability(
           fetch: .available(.fetch(remote)), pull: .unavailable(.noUpstream),
-          push: .unavailable(.noUpstream), publish: .available(.publish(remote))),
-        remoteSyncHasTrackingAuthority: false))
+          push: .unavailable(.noUpstream), publish: .available(.publish(remote)))))
   }
 
   private struct AccessibilityNode {
@@ -242,11 +240,6 @@ final class GitPanelRepositoryPickerHostedTests: XCTestCase {
   private func branchButton(in view: NSView) -> GitBranchButtonView? {
     if let button = view as? GitBranchButtonView { return button }
     return view.subviews.lazy.compactMap { self.branchButton(in: $0) }.first
-  }
-
-  private func networkButton(in view: NSView) -> NSButton? {
-    if let button = view as? NSButton, button.accessibilityIdentifier() == "git.remote.fetch" { return button }
-    return view.subviews.lazy.compactMap { self.networkButton(in: $0) }.first
   }
 
   private func searchField(in view: NSView) -> NSTextField? {

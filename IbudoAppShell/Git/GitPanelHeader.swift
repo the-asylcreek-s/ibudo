@@ -23,7 +23,6 @@ struct GitPanelHeader: View {
   let model: GitPanelModel
   let currentActionContext: () -> ActionContextSnapshot
   let dispatchBranchAction: GitBranchPickerDispatch
-  let dispatchRemoteSyncAction: GitPanelRemoteSyncDispatch
   let updateInteraction: (GitPanelInteraction) -> Void
   @State private var isBranchPickerPresented = false
   @State private var branchPickerSession: GitBranchPickerSession?
@@ -124,13 +123,6 @@ struct GitPanelHeader: View {
           }
         }
         Spacer(minLength: 0)
-        if let remoteSync = model.remoteSync {
-          GitPanelRemoteSyncRow(
-            model: remoteSync,
-            currentActionContext: currentActionContext,
-            dispatchCaptured: dispatchRemoteSyncAction)
-            .frame(width: 106)
-        }
       }
       .frame(height: AppChromeStyle.controlHeight)
       if let remoteSync = model.remoteSync, let outcome = remoteSync.outcomeTitle {

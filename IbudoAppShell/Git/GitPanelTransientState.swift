@@ -100,7 +100,6 @@ public struct GitPanelTransientState: Sendable, Equatable {
   public let pullRequestsProjection: GitPanelPullRequestsProjection?
   public let remoteSyncProjection: GitPanelRemoteSyncProjection?
   public let remoteSyncAvailability: GitRemoteSyncActionAvailability?
-  public let remoteSyncHasTrackingAuthority: Bool?
   /// The Changes tab's scope; not persisted, and Uncommitted after a repository change.
   public let diffScope: CapturedDiffSource
   public let diffScopeHistory: GitDiffScopeHistory
@@ -137,7 +136,6 @@ public struct GitPanelTransientState: Sendable, Equatable {
     pullRequestsProjection: GitPanelPullRequestsProjection? = nil,
     remoteSyncProjection: GitPanelRemoteSyncProjection? = nil,
     remoteSyncAvailability: GitRemoteSyncActionAvailability? = nil,
-    remoteSyncHasTrackingAuthority: Bool? = nil,
     diffScope: CapturedDiffSource = .uncommitted,
     diffScopeHistory: GitDiffScopeHistory = .loading
   ) {
@@ -171,7 +169,6 @@ public struct GitPanelTransientState: Sendable, Equatable {
     self.pullRequestsProjection = pullRequestsProjection
     self.remoteSyncProjection = remoteSyncProjection
     self.remoteSyncAvailability = remoteSyncAvailability
-    self.remoteSyncHasTrackingAuthority = remoteSyncHasTrackingAuthority
     self.diffScope = diffScope
     self.diffScopeHistory = diffScopeHistory
   }

@@ -589,8 +589,6 @@ targets:
           - LocalControlSearchScopeTests.swift
           - LocalPortScannerEnvironmentTests.swift
           - GitPanelViewTests.swift
-          - GitPanelRemotePickerStateTests.swift
-          - GitPanelRemoteSyncHostedTests.swift
           - GitPanelRepositoryPickerHostedTests.swift
           - GitPanelRemoteSyncTests.swift
           - SSHRemoteCapabilityRuntimeIntegrationTests.swift
@@ -971,7 +969,6 @@ targets:
       - IbudoTests/ComposerSourceCommentsViewTests.swift
       - IbudoTests/GitPanelViewTests.swift
       - IbudoTests/GitPanelRemoteSyncTests.swift
-      - IbudoTests/GitPanelRemotePickerStateTests.swift
       - IbudoTests/GitPanelBranchPickerTests.swift
       - IbudoTests/GitPanelViewTests+HistoryStash.swift
       - IbudoTests/GitPanelViewTests+GitHub.swift
@@ -1376,7 +1373,6 @@ targets:
       - IbudoTests/AppBundleExportTests.swift
       - IbudoTests/DiffPaneHostedAppTests.swift
       - IbudoTests/GitBranchInputHostedAppTests.swift
-      - IbudoTests/GitPanelRemoteSyncHostedTests.swift
       - IbudoTests/GitPanelRepositoryPickerHostedTests.swift
       - IbudoTests/GitBranchInputShutdownHostedAppTests.swift
       - IbudoTests/GitHubPullRequestModalHostedAppTests.swift

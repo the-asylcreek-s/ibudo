@@ -44,7 +44,6 @@ struct AppShellView: View {
   private let sshProfilesPanelState: SSHProfilesPanelState
   private let dispatchWorkspaceTabAction: (ActionRequest) -> ActionDispatchResult
   private let dispatchGitBranchAction: GitBranchPickerDispatch
-  private let dispatchGitRemoteSyncAction: GitPanelRemoteSyncDispatch
   private let dispatchAsyncSnippetAction: SnippetsPanelAsyncActionDispatch?
   private let dispatchSnippetAction:
     (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) -> ActionDispatchResult
@@ -154,13 +153,6 @@ struct AppShellView: View {
           )
         )
       )
-    }
-    self.dispatchGitRemoteSyncAction = { _, _, completion in
-      completion(
-        .unavailable(
-          ActionUnavailable(
-            reason: "Action dispatch unavailable",
-            diagnosticCode: "dispatch_unavailable")))
     }
     self.dispatchAsyncSnippetAction = nil
     self.dispatchSnippetAction = { _, _, _ in
@@ -284,14 +276,6 @@ struct AppShellView: View {
         )
       )
     },
-    dispatchGitRemoteSyncAction: @escaping GitPanelRemoteSyncDispatch = {
-      _, _, completion in
-      completion(
-        .unavailable(
-          ActionUnavailable(
-            reason: "Action dispatch unavailable",
-            diagnosticCode: "dispatch_unavailable")))
-    },
     dispatchAsyncSnippetAction: SnippetsPanelAsyncActionDispatch? = nil,
     dispatchSnippetAction:
       @escaping (
@@ -404,7 +388,6 @@ struct AppShellView: View {
     self.sshProfilesPanelState = sshProfilesPanelState
     self.dispatchWorkspaceTabAction = dispatchWorkspaceTabAction
     self.dispatchGitBranchAction = dispatchGitBranchAction
-    self.dispatchGitRemoteSyncAction = dispatchGitRemoteSyncAction
     self.dispatchAsyncSnippetAction = dispatchAsyncSnippetAction
     self.dispatchSnippetAction = dispatchSnippetAction
     self.dispatchSSHAction = dispatchSSHAction
@@ -637,7 +620,6 @@ struct AppShellView: View {
       dispatchFileTreeAction: dispatchWorkspaceTabAction,
       dispatchGitAction: dispatchWorkspaceTabAction,
       dispatchGitBranchAction: dispatchGitBranchAction,
-      dispatchGitRemoteSyncAction: dispatchGitRemoteSyncAction,
       updateGitCommitDraft: updateGitCommitDraft,
       updateGitPanelInteraction: updateGitPanelInteraction,
       dispatchSnippetAction: dispatchSnippetActionFromPanel,

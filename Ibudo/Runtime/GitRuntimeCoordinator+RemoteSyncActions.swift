@@ -15,14 +15,6 @@ extension GitRuntimeCoordinator {
         model: model, resolved: resolved, snapshot: snapshot))
   }
 
-  func remoteSyncHasTrackingAuthority(
-    for model: GitFocusedRepoRuntimeModel
-  ) -> Bool? {
-    guard let snapshot = model.state.resolvedContext?.snapshot else { return nil }
-    let current = snapshot.branches.first { $0.kind == .local && $0.isCurrent }
-    return current?.upstreamFullRefName != nil
-  }
-
   func resolveRemoteSyncAction(
     _ request: ActionRequest,
     context: ActionContextSnapshot
