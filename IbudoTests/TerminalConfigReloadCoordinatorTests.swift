@@ -421,6 +421,62 @@ final class TerminalConfigReloadCoordinatorTests: XCTestCase {
     XCTAssertEqual(result.appliedCount, 2)
     XCTAssertEqual(adapter.reloadedPaneContentIDs, ["pane-1", "pane-2"])
   }
+
+  func testReloadReachesForwardedTargetsAlongsideLocal() throws {
+    let local = try preparedTarget(prefix: "local")
+    let forwarded = try preparedTarget(prefix: "forwarded")
+    let coordinator = TerminalConfigReloadCoordinator(
+      storeProvider: { local.store }, registry: local.registry,
+      forwardedTargets: {
+        [ForwardedTerminalReloadTarget(stores: [forwarded.store], registry: forwarded.registry)]
+      })
+
+    let result = coordinator.reload(configuration: configurationResult(config: .defaults))
+
+    XCTAssertEqual(result.appliedCount, 2)
+    XCTAssertEqual(local.adapter.reloadCallCount, 1)
+    XCTAssertEqual(forwarded.adapter.reloadCallCount, 1)
+  }
+
+  func testForwardedReloadFailureDoesNotBlockLocalReload() throws {
+    let local = try preparedTarget(prefix: "local")
+    let forwarded = try preparedTarget(
+      prefix: "forwarded",
+      reloadResult: .failed(
+        TerminalConfigReloadFailure(
+          paneContentID: "forwarded-pane", diagnosticCode: "terminal_config_runtime_rejected",
+          message: "rejected")))
+    let coordinator = TerminalConfigReloadCoordinator(
+      storeProvider: { local.store }, registry: local.registry,
+      forwardedTargets: {
+        [ForwardedTerminalReloadTarget(stores: [forwarded.store], registry: forwarded.registry)]
+      })
+
+    let result = coordinator.reload(configuration: configurationResult(config: .defaults))
+
+    XCTAssertEqual(result.appliedCount, 1)
+    XCTAssertEqual(result.failedCount, 1)
+    XCTAssertEqual(local.adapter.reloadCallCount, 1)
+    XCTAssertEqual(forwarded.adapter.reloadCallCount, 1)
+  }
+
+  private func preparedTarget(
+    prefix: String, reloadResult: TerminalConfigReloadResult? = nil
+  ) throws -> (
+    store: WorkspaceTabStore, registry: TerminalRuntimeRegistry,
+    adapter: RecordingReloadingTerminalRuntimeAdapter
+  ) {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "\(prefix)-tab"))
+    let adapter = RecordingReloadingTerminalRuntimeAdapter(reloadResult: reloadResult)
+    let registry = TerminalRuntimeRegistry(adapter: adapter)
+    let tab = try XCTUnwrap(store.tabs.first)
+    let pane = try XCTUnwrap(tab.paneContents.first)
+    _ = registry.prepareLocalTerminal(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: tab.id, paneContentID: pane.id, paneIndex: pane.displayIndex,
+        requestedCWD: "/tmp"))
+    return (store, registry, adapter)
+  }
 }
 
 private func temporaryDirectory() -> URL {

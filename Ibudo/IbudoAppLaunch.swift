@@ -533,6 +533,9 @@ final class IbudoAppLaunch {
         return self?.runtime === initializedRuntime
       }
     }
+    remoteServers.configurationProvider = { [weak initializedRuntime] in
+      initializedRuntime?.settingsConfiguration?.current ?? configuration
+    }
     remoteServers.filePreviewDownloads = { [weak initializedRuntime] in
       initializedRuntime?.filePreviewDownloads
     }
