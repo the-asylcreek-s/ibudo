@@ -220,7 +220,7 @@ the largest diff.
 | `emulator`, `newEmulator`, `newEmulatorWithScrollback`, `defaultScrollbackLimit` | `Emulator`, `New`, `NewWithScrollback`, `DefaultScrollbackLimit` |
 | `appearance` (+ `.validate`) | `Appearance` (+ `.Validate`) |
 | `terminalContext`, `errSnapshotTooLarge` | `Context`, `ErrSnapshotTooLarge` |
-| methods `write`, `resize`, `snapshotWithLimit`, `titleReport`, `pwdReport`, `cursorSequence`, `close`, `configureTerminfo`, `applyAppearance`, `context` | `Write`, `Resize`, `SnapshotWithLimit`, `TitleReport`, `PWDReport`, `CursorSequence`, `Close`, `ConfigureTerminfo`, `ApplyAppearance`, `Context` |
+| methods `write`, `resize`, `snapshotWithLimit`, `titleReport`, `pwdReport`, `close`, `configureTerminfo`, `applyAppearance`, `context` | `Write`, `Resize`, `SnapshotWithLimit`, `TitleReport`, `PWDReport`, `Close`, `ConfigureTerminfo`, `ApplyAppearance`, `Context` |
 | (tests only) `activeText`, `cursorPosition`, `snapshot`, `visibleText` | `ActiveText`, `CursorPosition`, `Snapshot`, `VisibleText` (for `wrapped_zsh_resize`, `multi_terminal`, the tmux tests, `remote_owner_resize`) |
 
 **Verify:** `V(./internal/vt)`. **Size:** 9 files (about 1.4k lines), about 75 reference edits.

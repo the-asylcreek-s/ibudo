@@ -488,8 +488,8 @@ colour queries (OSC 4/10/11/12) and as the emulator defaults. It applies to new
 and live terminals and sends nothing to attached viewers: every viewer renders
 with its own configuration, and `appearance` on attach and the `configure` op
 are not accepted. The server reads it at startup and on each
-`terminal.policy.set`. Removing it does not reset live emulators until the
-server restarts.
+`terminal.policy.set`. A policy without it keeps the current appearance until
+the server restarts.
 
 The owning app may also publish `controlSocketPath`, its local automation
 socket. The server omits the route when the socket is absent.

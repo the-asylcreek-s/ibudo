@@ -171,13 +171,6 @@ final class IbudoAppLaunch {
       var themeDiagnostic: String?
       if let configuration = configurationBootstrap.result {
         themeDiagnostic = await AppThemeCoordinator.shared.resolveAndApply(configuration)
-        // Panes composed next attach right away, so the server needs the theme before them.
-        do {
-          try await TerminalConfigRuntimeBridge().publishOwnerPolicy(
-            configuration: configuration, to: service)
-        } catch {
-          lifecycleRecorder.record(.warning("server.terminal_policy.publish_failed"))
-        }
       }
       try compose(
         rows: viewState.load(committedRows),

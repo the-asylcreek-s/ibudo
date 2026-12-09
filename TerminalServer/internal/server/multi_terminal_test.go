@@ -324,6 +324,7 @@ func TestReconnectPreservesProgramCursorAndModes(t *testing.T) {
 		t.Fatal(err)
 	}
 	current.Colors["foreground"] = "#123456"
+	current.Palette["2"] = "#654321" // Not program-set, so it must stay out of the snapshot.
 	current.CursorStyle = "underline"
 	current.CursorBlink = true
 	if response := publishPolicy(s, true, policyPayload(t, current)); response.Error != nil {

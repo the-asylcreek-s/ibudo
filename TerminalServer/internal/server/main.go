@@ -324,6 +324,10 @@ type server struct {
 // setAppearance stores the owner's appearance and applies it to live emulators.
 // Viewers are not notified: they keep their own colours.
 func (s *server) setAppearance(a *vt.Appearance) {
+	// A policy without one keeps the current appearance, so new and live terminals agree.
+	if a == nil {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.appearance = a

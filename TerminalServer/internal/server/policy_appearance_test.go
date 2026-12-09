@@ -129,6 +129,13 @@ func TestPolicyAppearance(t *testing.T) {
 	if got := viewer.kind(t, "output"); string(got.Data) != "marker" {
 		t.Fatalf("republish sent output to the viewer: %q", got.Data)
 	}
+	// A policy without an appearance keeps the current one.
+	if response := publishPolicy(s, true, policyPayload(t, nil)); response.Error != nil {
+		t.Fatal(response.Error)
+	}
+	if s.appearance == nil || paletteOf(t, term)[1] != [3]byte{0x12, 0x34, 0x56} {
+		t.Fatal("a policy without appearance dropped the current one")
+	}
 }
 
 // Programs ask the owner's emulator for colours; the answer is the owner's theme.
