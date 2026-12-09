@@ -15,9 +15,12 @@ public struct GitRemoteSyncNotice: Sendable, Equatable {
   }
 
   /// Returns nil when the operation was cancelled or superseded, so nothing is worth announcing.
+  /// `commandSucceeded` keeps a landed push or pull from being titled "failed" when only the
+  /// refresh afterwards needs attention.
   public static func make(
     action: GitRemoteSyncAction,
     outcome: GitRemoteSyncOutcome,
+    commandSucceeded: Bool = false,
     diagnosticCode: String?,
     snapshot: GitRepositorySnapshot?
   ) -> Self? {
@@ -32,7 +35,8 @@ public struct GitRemoteSyncNotice: Sendable, Equatable {
         isFailure: false)
     case .notApplied, .authenticationRequired, .needsUserAction, .timedOut, .unresolved:
       return Self(
-        title: failureTitle(action),
+        title: commandSucceeded
+          ? successTitle(action: action, snapshot: snapshot) : failureTitle(action),
         subtitle: outcomeTitle(outcome) ?? "",
         body: outcomeDetail(outcome: outcome, diagnosticCode: diagnosticCode) ?? "",
         isFailure: true)

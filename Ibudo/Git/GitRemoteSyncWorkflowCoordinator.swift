@@ -331,6 +331,7 @@ final class GitRemoteSyncWorkflowCoordinator {
     if let notifier,
       let notice = GitRemoteSyncNotice.make(
         action: request.action, outcome: presentationOutcome,
+        commandSucceeded: outcome == .succeeded,
         diagnosticCode: diagnosticCode, snapshot: refreshAcceptance?.snapshot)
     {
       // Unawaited: a first-run permission prompt must not hold the operation or app quit.

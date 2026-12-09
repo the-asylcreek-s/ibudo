@@ -56,7 +56,9 @@ final class RuntimeLaunchBootstrapGitRemoteSyncNotificationTests: XCTestCase {
     try await waitForGitTest("notification") { !notifier.calls.isEmpty }
 
     let notice = try XCTUnwrap(notifier.calls.first?.notice)
-    XCTAssertEqual(notice.title, "Pull failed")
+    // The pull itself landed; only the refresh afterwards needs attention.
+    XCTAssertEqual(notice.title, "Pulled")
+    XCTAssertEqual(notice.subtitle, "The operation needs your attention.")
     XCTAssertEqual(
       notice.body, "The remote outcome was recorded, but refreshed local truth requires attention.")
   }
