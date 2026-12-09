@@ -37,8 +37,9 @@ func TestTmuxNotificationControlStreamEmitsEachOccurrence(t *testing.T) {
 	}
 }
 
+// Not parallel: a parallel test's fork inherits the lock fd until it execs,
+// so the flock can outlive firstLock.Close() and the election sees it held.
 func TestTmuxNotificationElectionAcrossLinkedSessions(t *testing.T) {
-	t.Parallel()
 	directory := t.TempDir()
 	const socket = "/tmux"
 	hold := func(tty string) *os.File {
