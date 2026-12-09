@@ -312,6 +312,7 @@ extension RuntimeLaunchBootstrapTests {
     runtime.commandPaletteController.open(context: runtime.currentActionContext(), scope: PaletteScopes.scope(id: "files"))
     runtime.commandPaletteController.updateQuery("NeedleFile")
     _ = await settleCommandPaletteFileSearchSnapshot(runtime: runtime, tabID: workspaceTabID)
+    await waitForCommandPaletteRows(runtime)
     await runtime.commandPaletteController.waitForPendingSearchForTesting()
     let nvimRow = try XCTUnwrap(runtime.commandPaletteController.flatRows.first)
 
@@ -331,6 +332,7 @@ extension RuntimeLaunchBootstrapTests {
     runtime.commandPaletteController.open(context: runtime.currentActionContext(), scope: PaletteScopes.scope(id: "files"))
     runtime.commandPaletteController.updateQuery("NeedleFile")
     _ = await settleCommandPaletteFileSearchSnapshot(runtime: runtime, tabID: workspaceTabID)
+    await waitForCommandPaletteRows(runtime)
     await runtime.commandPaletteController.waitForPendingSearchForTesting()
     runtime.commandPaletteController.openActionList()
     let actionTitles = runtime.commandPaletteController.actionListRenderModel?.rows.map(\.title)
@@ -410,6 +412,12 @@ extension RuntimeLaunchBootstrapTests {
   func testFileSnapshotChangeSupersedesPendingPaletteGenerationAndRefreshesResults() async throws {
     let rootURL = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: rootURL) }
+    // The settle helper waits for this basename to be indexed.
+    try "struct NeedleFile {}".write(
+      to: rootURL.appendingPathComponent("NeedleFile.swift"),
+      atomically: true,
+      encoding: .utf8
+    )
     let runtime = try RuntimeLaunchBootstrap.runtime(
       filesServices: .localFixture,
       configuration: nil,
