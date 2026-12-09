@@ -1,5 +1,4 @@
 import Foundation
-import GhosttyTerminal
 import IbudoAppShell
 import IbudoCore
 import IbudoStorage
@@ -116,8 +115,7 @@ final class AppThemeCoordinator {
   static func productionCatalog(_ configuration: ConfigurationBootstrapResult) -> ThemeCatalog {
     productionCatalog(
       configuration,
-      ghosttyBuiltInThemes: GhosttyRuntimeResources.directoryURL?
-        .appendingPathComponent("themes", isDirectory: true))
+      ghosttyBuiltInThemes: GhosttyTerminalRuntimeAdapter.builtInThemesDirectory)
   }
 
   static func productionCatalog(

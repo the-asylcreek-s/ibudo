@@ -120,6 +120,11 @@ extension GhosttyTerminalRuntimeAdapter {
     colors(of: TerminalController(configSource: configSource(for: configuration), theme: TerminalTheme()))
   }
 
+  /// Where Ghostty resolves `theme = <name>` for its built-in themes.
+  public static var builtInThemesDirectory: URL? {
+    GhosttyRuntimeResources.directoryURL?.appendingPathComponent("themes", isDirectory: true)
+  }
+
   /// Ghostty's built-in colours: an empty config. libghostty-spm never reads the user's own files.
   public static let defaultColors: ResolvedTerminalColors? = colors(
     of: TerminalController(configSource: .none, theme: TerminalTheme()))
