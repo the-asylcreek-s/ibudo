@@ -239,11 +239,11 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     XCTAssertNotEqual(local.paletteWorkspaceIdentity, filesOrigin)
     _ = try XCTUnwrap(remote.selectedSurface())
     let paneID = try XCTUnwrap(remote.actionContext().selectedPane?.id)
-    remote.terminalMetadata.applyServerMetadata([
+    remote.terminalMetadata.applyServerMetadata(.init(terminal: [
       paneID.rawValue: try JSONDecoder().decode(
         ServerSessionService.TerminalMetadata.self,
         from: JSONSerialization.data(withJSONObject: ["cwd": root])),
-    ])
+    ]))
     let result = local.actionDispatcher.dispatch(
       ActionRequest(id: "workspace_tab.toggle_files_sidebar"), context: remote.actionContext())
     guard case .succeeded = result else { return XCTFail("Files refused: \(result)") }
@@ -733,11 +733,11 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     await palette.waitForPendingSearchForTesting()
     XCTAssertEqual(palette.flatRows.filter { $0.kind == .file }.map(\.title), ["needle-before.txt"])
 
-    graph.terminalMetadata.applyServerMetadata([
+    graph.terminalMetadata.applyServerMetadata(.init(terminal: [
       "files-terminal": try JSONDecoder().decode(
         ServerSessionService.TerminalMetadata.self,
         from: JSONSerialization.data(withJSONObject: ["cwd": "/moved"])),
-    ])
+    ]))
     try await waitForFiles {
       FileTreePanelModel(presentation: local.fileTreePanelPresentation()).visibleRows
         .map(\.entry.absolutePath) == ["/moved/needle-after.txt"]
@@ -760,11 +760,11 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     XCTAssertTrue(scanStarted)
     palette.runSelected()
 
-    graph.terminalMetadata.applyServerMetadata([
+    graph.terminalMetadata.applyServerMetadata(.init(terminal: [
       "files-terminal": try JSONDecoder().decode(
         ServerSessionService.TerminalMetadata.self,
         from: JSONSerialization.data(withJSONObject: ["cwd": "/moved"])),
-    ])
+    ]))
     await owner.resumeRequests()
     try await waitForFiles {
       palette.flatRows.filter { $0.kind == .file }.map(\.title) == ["needle-after.txt"]

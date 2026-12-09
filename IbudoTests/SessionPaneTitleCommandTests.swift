@@ -22,7 +22,8 @@ extension ForwardedPaneOwnershipTests {
 
     let paneID: PaneContentID = "pane-b"
     let tabID: WorkspaceTabID = "tab-a"
-    let metadata = ServerSessionEvent.metadata([paneID.rawValue: .init(cwd: nil, title: "Editor")])
+    let metadata = ServerSessionEvent.metadata(
+      .init(terminal: [paneID.rawValue: .init(cwd: nil, title: "Editor")]))
     owner.send(metadata)
     viewer.send(metadata)
     try await eventually {

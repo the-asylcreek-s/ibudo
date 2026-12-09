@@ -21,7 +21,7 @@ extension SessionPersistenceCoordinator {
   func observeLayout(
     loaded: ServerServiceResult<ServerSessionService.ReadResult>,
     isCurrent: @escaping @MainActor () -> Bool = { true },
-    applyMetadata: @escaping @MainActor ([String: ServerSessionService.TerminalMetadata]) -> Void = { _ in },
+    applyMetadata: @escaping @MainActor (ServerSessionMetadata) -> Void = { _ in },
     install: @escaping @MainActor (SessionRowSnapshot) throws -> Void,
     reload: (@MainActor (Error) -> Void)? = nil
   ) {

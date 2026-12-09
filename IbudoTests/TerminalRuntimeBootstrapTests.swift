@@ -121,9 +121,9 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
 
-    runtime.terminalMetadataCoordinator.applyServerMetadata([
+    runtime.terminalMetadataCoordinator.applyServerMetadata(.init(terminal: [
       "pane-1": .init(cwd: reportedCWD.path),
-    ])
+    ]))
     XCTAssertNotNil(Self.splitRight(in: runtime, surface: surface))
     XCTAssertEqual(adapter.prepareRequests.map(\.paneContentID), ["pane-1", "pane-2"])
     XCTAssertEqual(adapter.prepareRequests.last?.requestedCWD, reportedCWD.path)

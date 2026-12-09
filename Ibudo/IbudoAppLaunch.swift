@@ -518,7 +518,6 @@ final class IbudoAppLaunch {
       initializedRuntime.terminalMetadataCoordinator.observeNotifications(
         service: ServerActivityService(client: ownerService.client, owner: ownerService.identity),
         ownerID: ownerService.serverID, workspaceStore: initializedRuntime.workspaceStore,
-        surfaces: initializedRuntime.bonsplitWorkspaceTabSurfaceRegistry,
         isDisplayed: { [weak initializedRuntime] in
           guard let initializedRuntime else { return false }
           return initializedRuntime.remoteServers.activeServerID == nil

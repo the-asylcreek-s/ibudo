@@ -31,7 +31,21 @@ final class TerminalMetadataCoordinator {
   private let paneStatusStore: PaneStatusStore
   private let progressExpiry: Duration
   private var progressExpiryTasks: [PaneContentID: Task<Void, Never>] = [:]
+  /// Panes this coordinator has published program status for, with the newest updatedAt seen.
+  /// It decides which panes it may acknowledge and clear.
+  private var programStatusPanes: [PaneContentID: Int64] = [:]
+  /// The updatedAt already sent for acknowledgement, until the server's metadata drops the record.
+  private var acknowledgedProgramStatus: [PaneContentID: Int64] = [:]
+  private var statusAcknowledger: StatusAcknowledger?
+  private var activationObserver: NSObjectProtocol?
+  private let isAppActive: @MainActor () -> Bool
+  private let notificationCenter: NotificationCenter
   private var shellIntegrationUnavailableEventIsOpen: Set<PaneContentID> = []
+
+  private struct StatusAcknowledger {
+    let service: ServerActivityService
+    let isDisplayed: @MainActor () -> Bool
+  }
 
   init(
     workspaceTabStore: WorkspaceTabStore,
@@ -41,6 +55,8 @@ final class TerminalMetadataCoordinator {
     policy: TerminalMetadataPolicy = TerminalMetadataPolicy(),
     paneStatusStore: PaneStatusStore = .shared,
     progressExpiry: Duration = .seconds(15),
+    isAppActive: @escaping @MainActor () -> Bool = { NSApp.isActive },
+    notificationCenter: NotificationCenter = .default,
     paneOwnerProvider: ((PaneContentID) -> WorkspaceRuntimeOwner?)? = nil,
     selectedWorkspaceTabStoreProvider: (() -> WorkspaceTabStore)? = nil,
     onSessionMetadataChanged: @escaping () -> Void = {},
@@ -69,10 +85,15 @@ final class TerminalMetadataCoordinator {
     self.policy = policy
     self.paneStatusStore = paneStatusStore
     self.progressExpiry = progressExpiry
+    self.isAppActive = isAppActive
+    self.notificationCenter = notificationCenter
     self.onSessionMetadataChanged = onSessionMetadataChanged
     self.onProjectionInvalidated = onProjectionInvalidated
     self.onTerminalWorkingDirectoryReported = onTerminalWorkingDirectoryReported
     self.syncVisiblePaneContent = syncVisiblePaneContent
+    paneStatusStore.onAcknowledge(self) { [weak self] paneIDs in
+      self?.acknowledgeProgramStatus(of: paneIDs)
+    }
   }
 
   func handle(_ signal: TerminalMetadataSignal, for paneContentID: PaneContentID) {
@@ -98,7 +119,12 @@ final class TerminalMetadataCoordinator {
     }
   }
 
-  func applyServerMetadata(_ metadata: [String: ServerSessionService.TerminalMetadata]) {
+  func applyServerMetadata(_ metadata: ServerSessionMetadata) {
+    applyTerminalMetadata(metadata.terminal)
+    applyProgramStatus(metadata.programStatus)
+  }
+
+  private func applyTerminalMetadata(_ metadata: [String: ServerSessionService.TerminalMetadata]) {
     for (id, report) in metadata {
       let paneID = PaneContentID(id)
       let ownerStore = store(for: paneID)
@@ -116,6 +142,71 @@ final class TerminalMetadataCoordinator {
         applyTitle(title, for: paneID, in: ownerStore)
       }
     }
+  }
+
+  /// The server's records replace what this coordinator published before: panes that lost all of
+  /// theirs are cleared, and records are never dropped locally.
+  private func applyProgramStatus(_ statuses: [String: [ProgramStatusRecord]]) {
+    var published: [PaneContentID: Int64] = [:]
+    for (id, records) in statuses {
+      let paneID = PaneContentID(id)
+      let ownerStore = store(for: paneID)
+      guard ownerStore.terminalPaneLocation(for: paneID) != nil
+        || sshPaneRecord(for: paneID, in: ownerStore) != nil,
+        let newest = records.map(\.updatedAt).max()
+      else { continue }
+      published[paneID] = newest
+      paneStatusStore.setRecords(records, for: paneID)
+    }
+    for paneID in programStatusPanes.keys where published[paneID] == nil {
+      paneStatusStore.setRecords([], for: paneID)
+      acknowledgedProgramStatus[paneID] = nil
+    }
+    programStatusPanes = published
+    acknowledgeSeenProgramStatus(of: published.keys)
+  }
+
+  /// Done and error records on a pane the user is looking at are acknowledged without a click.
+  private func acknowledgeSeenProgramStatus(
+    of paneIDs: some Sequence<PaneContentID>, requiringVisibleFocus: Bool = true
+  ) {
+    guard let statusAcknowledger, statusAcknowledger.isDisplayed(), isAppActive() else { return }
+    acknowledgeProgramStatus(
+      of: paneIDs.filter { !requiringVisibleFocus || isFocusedAndVisible($0) })
+  }
+
+  /// Acknowledges the finished records of the panes this coordinator owns. It clears nothing: the
+  /// server's next metadata removes them, so a failed acknowledgement leaves the row.
+  private func acknowledgeProgramStatus(of paneIDs: [PaneContentID]) {
+    guard let service = statusAcknowledger?.service else { return }
+    var panes: [(paneID: PaneContentID, throughUpdatedAt: Int64)] = []
+    for paneID in paneIDs {
+      guard let through = programStatusPanes[paneID],
+        paneStatusStore.records(for: paneID).contains(where: \.isFinished),
+        through > (acknowledgedProgramStatus[paneID] ?? .min)
+      else { continue }
+      acknowledgedProgramStatus[paneID] = through
+      panes.append((paneID, through))
+    }
+    guard !panes.isEmpty else { return }
+    Task { [weak self] in
+      do {
+        try await service.acknowledgeProgramStatus(panes)
+      } catch {
+        guard let self else { return }
+        for (paneID, through) in panes where acknowledgedProgramStatus[paneID] == through {
+          acknowledgedProgramStatus[paneID] = nil
+        }
+      }
+    }
+  }
+
+  private func isFocusedAndVisible(_ paneID: PaneContentID) -> Bool {
+    let ownerStore = store(for: paneID)
+    guard terminalRuntimeRegistry.focusedPaneID == paneID, isSelected(ownerStore),
+      let record = terminalPaneRecord(for: paneID, in: ownerStore)
+    else { return false }
+    return ownerStore.selectedTabID == record.tab.id
   }
 
   func unreadNotificationCount(for paneContentID: PaneContentID) -> Int {
@@ -238,13 +329,13 @@ final class TerminalMetadataCoordinator {
   /// so every report restarts a countdown that clears it.
   private func publishStatus(_ status: PaneStatus, for paneContentID: PaneContentID) {
     progressExpiryTasks.removeValue(forKey: paneContentID)?.cancel()
-    paneStatusStore.set(status, for: paneContentID)
+    paneStatusStore.setProgress(status, for: paneContentID)
     guard status != .none else { return }
     progressExpiryTasks[paneContentID] = Task { [weak self, progressExpiry] in
       try? await Task.sleep(for: progressExpiry)
       guard !Task.isCancelled, let self else { return }
       progressExpiryTasks[paneContentID] = nil
-      paneStatusStore.set(.none, for: paneContentID)
+      paneStatusStore.setProgress(.none, for: paneContentID)
     }
   }
 
@@ -257,6 +348,9 @@ final class TerminalMetadataCoordinator {
     notificationObservation?.cancel()
     notificationObservation = nil
     retryNotificationRows = nil
+    statusAcknowledger = nil
+    if let activationObserver { notificationCenter.removeObserver(activationObserver) }
+    activationObserver = nil
     terminalRuntimeRegistry.bindPaneFocusedHandler(nil)
   }
 
@@ -266,24 +360,35 @@ final class TerminalMetadataCoordinator {
 
   func observeNotifications(
     service: ServerActivityService, ownerID: String, workspaceStore: WorkspaceStore,
-    surfaces: BonsplitWorkspaceTabSurfaceRegistry, isDisplayed: @escaping @MainActor () -> Bool,
+    isDisplayed: @escaping @MainActor () -> Bool,
     replacing previous: TerminalMetadataCoordinator? = nil
   ) {
     stopObservingNotifications()
     if let previous {
       previous.stopObservingNotifications()
       notificationRows = previous.notificationRows
+      programStatusPanes = previous.programStatusPanes
+      acknowledgedProgramStatus = previous.acknowledgedProgramStatus
     }
+    statusAcknowledger = StatusAcknowledger(service: service, isDisplayed: isDisplayed)
     terminalRuntimeRegistry.bindPaneFocusedHandler { [weak self] paneID in
-      guard isDisplayed(), let self, let notification = unreadNotifications[paneID] else { return }
-      acknowledge(notification, using: service)
+      guard isDisplayed(), let self else { return }
+      if let notification = unreadNotifications[paneID] { acknowledge(notification, using: service) }
+      acknowledgeSeenProgramStatus(of: [paneID], requiringVisibleFocus: false)
     }
-    surfaces.bindNotificationBadges { [weak self] in self?.unreadNotificationCount(for: $0) ?? 0 }
-    retryNotificationRows = { [weak self, weak workspaceStore, weak surfaces] in
-      guard let self, let workspaceStore, let surfaces else { return }
+    activationObserver = notificationCenter.addObserver(
+      forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        self.acknowledgeSeenProgramStatus(of: self.programStatusPanes.keys)
+      }
+    }
+    retryNotificationRows = { [weak self, weak workspaceStore] in
+      guard let self, let workspaceStore else { return }
       projectNotifications(
-        ownerID: ownerID, workspaceStore: workspaceStore, surfaces: surfaces,
-        service: service, isDisplayed: isDisplayed())
+        ownerID: ownerID, workspaceStore: workspaceStore, service: service,
+        isDisplayed: isDisplayed())
     }
     retryPendingNotifications()
     notificationObservation = Task { [weak self] in
@@ -327,8 +432,8 @@ final class TerminalMetadataCoordinator {
   }
 
   private func projectNotifications(
-    ownerID: String, workspaceStore: WorkspaceStore, surfaces: BonsplitWorkspaceTabSurfaceRegistry,
-    service: ServerActivityService, isDisplayed: Bool
+    ownerID: String, workspaceStore: WorkspaceStore, service: ServerActivityService,
+    isDisplayed: Bool
   ) {
     unreadNotifications.removeAll(keepingCapacity: true)
     let rowsByTerminal = Dictionary(grouping: notificationRows) { $0.context.paneID }
@@ -356,7 +461,14 @@ final class TerminalMetadataCoordinator {
         body: policy.sanitizeNotificationText(latest.message ?? ""),
         deliveredAt: latest.occurredAt, unreadCount: unreadCount)
       if notifications[pane.id] != metadata {
-        updateNotificationMetadata(metadata, for: pane.id, in: pane.tab.id, surfaces: surfaces)
+        updateNotificationMetadata(
+          metadata,
+          attention: unreadCount > 0
+            ? PaneNotificationAttention(
+              id: latest.id, title: metadata.title ?? "", body: metadata.body ?? "",
+              deliveredAt: latest.occurredAt)
+            : nil,
+          for: pane.id)
         var attributes = ["terminal_notification_unread_count": String(unreadCount)]
         if case .string(let tmuxPaneID) = latest.metadata["tmux_pane_id"] {
           attributes["tmux.pane.id"] = tmuxPaneID
@@ -365,22 +477,22 @@ final class TerminalMetadataCoordinator {
       }
     }
     for paneID in Set(notifications.keys).subtracting(projectedPanes) {
-      if let tabID = paneOwnerProvider(paneID)?.workspaceTabID {
-        updateNotificationMetadata(.init(), for: paneID, in: tabID, surfaces: surfaces)
+      if paneOwnerProvider(paneID) != nil {
+        updateNotificationMetadata(.init(), attention: nil, for: paneID)
       }
       notifications[paneID] = nil
     }
   }
 
   private func updateNotificationMetadata(
-    _ metadata: TerminalNotificationMetadata, for paneID: PaneContentID, in tabID: WorkspaceTabID,
-    surfaces: BonsplitWorkspaceTabSurfaceRegistry
+    _ metadata: TerminalNotificationMetadata, attention: PaneNotificationAttention?,
+    for paneID: PaneContentID
   ) {
     notifications[paneID] = metadata
     terminalRuntimeRegistry.updateRuntimeMetadataSnapshot(for: paneID) {
       $0.notificationMetadata = metadata
     }
-    surfaces.surface(for: tabID)?.setNotificationBadge(metadata.unreadCount > 0, for: paneID)
+    paneStatusStore.setNotification(attention, for: paneID)
   }
 
   private func notificationPane(

@@ -21,7 +21,6 @@ public final class BonsplitWorkspaceTabSurfaceRegistry {
     weak var store: WorkspaceTabStore?
   }
 
-  private var unreadNotificationCount: ((PaneContentID) -> Int)?
   private var installedTabStores: [WorkspaceTabID: InstalledTabStore] = [:]
   private var dispatchActionCallback:
     (@MainActor (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult)?
@@ -79,16 +78,9 @@ public final class BonsplitWorkspaceTabSurfaceRegistry {
       )
   }
 
-  func bindNotificationBadges(_ unreadCount: @escaping (PaneContentID) -> Int) {
-    unreadNotificationCount = unreadCount
-    for surface in surfaces.values { refreshTabDecorations(on: surface) }
-  }
-
   private func refreshTabDecorations(on surface: BonsplitWorkspaceTabSurface) {
     // Tabs created or rebuilt for a pane pick up its current status here.
     surface.refreshStatusGlyphs { [statusStore] in statusStore.status(for: $0).indicator }
-    guard let unreadNotificationCount else { return }
-    surface.refreshNotificationBadges { unreadNotificationCount($0) > 0 }
   }
 
   func register(_ surface: BonsplitWorkspaceTabSurface, for tabID: WorkspaceTabID) {

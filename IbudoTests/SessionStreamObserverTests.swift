@@ -87,7 +87,7 @@ enum StreamFixtures {
       ServerSessionEvent.Snapshot(
         identity: identity, cause: cause, sequence: sequence, sessionRevision: revision,
         lineage: lineage, rows: ServerSessionSnapshot(rows: rows),
-        resetTerminals: resetTerminals, terminalMetadata: [:]))
+        resetTerminals: resetTerminals, terminalMetadata: [:], programStatus: [:]))
   }
 
   /// The rows that differ between two snapshots, as one server batch.
@@ -518,13 +518,32 @@ final class SessionStreamObserverTests: XCTestCase {
     let base = try harness.rows(of: peer)
     let pane = try harness.split(peer)
 
-    harness.send(.metadata([pane.rawValue: .init(cwd: "/elsewhere", title: nil)]))
+    harness.send(.metadata(.init(terminal: [pane.rawValue: .init(cwd: "/elsewhere", title: nil)])))
     try await eventually { harness.writer.terminalMetadata[pane.rawValue] != nil }
     harness.send(harness.batch(2, "peer1", from: base, to: try harness.rows(of: peer)))
     try await harness.waitForSequence(2)
 
     let location = harness.store.selectedTabStore.terminalPaneLocation(for: pane)
     XCTAssertEqual(location?.reportedCWD, "/elsewhere")
+    try await harness.stop()
+  }
+
+  func testProgramStatusSentBeforeTheRowsReachesTheNewPane() async throws {
+    let harness = try await StreamHarness()
+    try await harness.start()
+    let peer = try harness.peerStore()
+    let base = try harness.rows(of: peer)
+    let pane = try harness.split(peer)
+    defer { PaneStatusStore.shared.setRecords([], for: pane) }
+
+    let record = ProgramStatusRecord(state: .done, app: "make", updatedAt: 5)
+    harness.send(.metadata(.init(programStatus: [pane.rawValue: [record]])))
+    try await eventually { harness.writer.metadata.programStatus[pane.rawValue] != nil }
+    XCTAssertTrue(PaneStatusStore.shared.records(for: pane).isEmpty)
+    harness.send(harness.batch(2, "peer1", from: base, to: try harness.rows(of: peer)))
+    try await harness.waitForSequence(2)
+
+    XCTAssertEqual(PaneStatusStore.shared.records(for: pane), [record])
     try await harness.stop()
   }
 

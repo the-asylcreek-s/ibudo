@@ -19,7 +19,7 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
   private let ids = PaneContentIDGenerator.deterministic(prefix: "shared")
   private let trace = RuntimeTraceRecorder(lineSink: { _ in })
 
-  func testForwardedNotificationBadgesSurviveOwnerReconnectWithoutReplay() async throws {
+  func testForwardedNotificationAttentionSurvivesOwnerReconnectWithoutReplay() async throws {
     let rows = try SessionRestoreFixture.validTwoTabRows()
     let owner = OwnerPaneService(rows: rows, advertisesActivity: true)
     let graph = try makeGraph(await load(owner))
@@ -30,11 +30,13 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     let pane = try XCTUnwrap(tab.paneContents.first { $0.id != selected }).id
     let surface = try XCTUnwrap(graph.selectedSurface())
     let tabID = try XCTUnwrap(surface.tabID(for: pane))
+    let statuses = PaneStatusStore.shared
+    defer { statuses.setNotification(nil, for: pane) }
     try await wait("activity baseline") { await owner.activityWaits >= 1 }
-    XCTAssertEqual(surface.controller.tab(tabID)?.showsNotificationBadge, false)
+    XCTAssertNil(surface.controller.tab(tabID)?.statusGlyph)
 
     await owner.addNotification("first", terminal: pane.rawValue)
-    try await wait("forwarded pane badge") { surface.controller.tab(tabID)?.showsNotificationBadge == true }
+    try await wait("forwarded pane glyph") { surface.controller.tab(tabID)?.statusGlyph == .needsYou }
     XCTAssertEqual(graph.terminalRuntimeRegistry.debugSnapshot(for: pane)?.notificationMetadata.unreadCount, 1)
     graph.suspend()
     try await wait("suspended activity observer to cancel") { await owner.pendingActivityWaits == 0 }
@@ -49,15 +51,15 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     let replacementSurface = try XCTUnwrap(replacement.selectedSurface())
     let replacementTab = try XCTUnwrap(replacementSurface.tabID(for: pane))
     try await wait("replacement activity refresh") { await replacementOwner.activityWaits >= 1 }
-    XCTAssertEqual(replacementSurface.controller.tab(replacementTab)?.showsNotificationBadge, true)
+    XCTAssertEqual(replacementSurface.controller.tab(replacementTab)?.statusGlyph, .needsYou)
     XCTAssertEqual(
       replacement.terminalRuntimeRegistry.debugSnapshot(for: pane)?.notificationMetadata.unreadCount, 2)
     XCTAssertEqual(graph.terminalRuntimeRegistry.debugSnapshot(for: pane)?.notificationMetadata.unreadCount, 1)
     _ = replacement.claimFocus(pane, in: tab.id)
-    try await wait("owner acknowledgement to refresh the replacement badge") {
-      replacementSurface.controller.tab(replacementTab)?.showsNotificationBadge == false
+    try await wait("owner acknowledgement to clear the replacement glyph") {
+      replacementSurface.controller.tab(replacementTab)?.statusGlyph == nil
     }
-    XCTAssertEqual(replacementSurface.controller.tab(replacementTab)?.showsNotificationBadge, false)
+    XCTAssertNil(replacementSurface.controller.tab(replacementTab)?.statusGlyph)
     XCTAssertEqual(
       replacement.terminalRuntimeRegistry.debugSnapshot(for: pane)?.notificationMetadata.unreadCount, 0)
     XCTAssertEqual(graph.terminalRuntimeRegistry.debugSnapshot(for: pane)?.notificationMetadata.unreadCount, 1)

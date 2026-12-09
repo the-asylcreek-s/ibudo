@@ -440,17 +440,6 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     return placeholderContentRenderer().render(request)
   }
 
-  public func refreshNotificationBadges(_ hasUnread: (PaneContentID) -> Bool) {
-    for (tabID, paneID) in tabIDMap {
-      controller.updateTab(tabID, showsNotificationBadge: hasUnread(paneID))
-    }
-  }
-
-  public func setNotificationBadge(_ visible: Bool, for paneID: PaneContentID) {
-    guard let tabID = tabID(for: paneID) else { return }
-    controller.updateTab(tabID, showsNotificationBadge: visible)
-  }
-
   public func setStatusGlyph(_ indicator: PaneStatusIndicator?, for paneID: PaneContentID) {
     guard let tabID = tabID(for: paneID) else { return }
     controller.updateTab(tabID, statusGlyph: .some(indicator.map(Self.statusGlyph)))
