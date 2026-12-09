@@ -83,11 +83,12 @@ struct TabItemView: View {
         let faviconImage = renderedFaviconImage ?? tab.iconImageData.flatMap { NSImage(data: $0) }
 
         Group {
-          if tab.isLoading {
+          // A status glyph can carry a percent, so it wins over the plain loading spinner.
+          if let glyph = tab.statusGlyph {
+            TabStatusGlyphView(glyph: glyph, size: iconSlotSize * 0.86, appearance: appearance)
+          } else if tab.isLoading {
             // Slightly smaller than the icon slot so it reads cleaner at tab scale.
             TabLoadingSpinner(size: iconSlotSize * 0.86, color: iconTint)
-          } else if let glyph = tab.statusGlyph {
-            TabStatusGlyphView(glyph: glyph, size: iconSlotSize * 0.86, appearance: appearance)
           } else if let image = faviconImage {
             FaviconIconView(image: image)
               .frame(width: iconSlotSize, height: iconSlotSize, alignment: .center)

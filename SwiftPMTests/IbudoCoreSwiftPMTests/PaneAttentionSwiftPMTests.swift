@@ -58,10 +58,13 @@ struct PaneAttentionSwiftPMTests {
         == PaneProgressBar(percent: 30, tone: .accent))
   }
 
-  @Test func uploadFillsTheBarOnlyWhenNothingElseDoes() {
+  @Test func uploadShowsItsRingAndBarOnlyWhenNothingElseDoes() {
     let alone = PaneStatus(sources: .init(upload: 40))
     #expect(alone.bar == PaneProgressBar(percent: 40, tone: .accent))
-    #expect(alone.indicator == nil)
+    #expect(alone.indicator == .ring(percent: 40, tone: .accent))
+    #expect(
+      PaneStatus(sources: .init(progress: osc94, upload: 40)).indicator
+        == .ring(percent: 30, tone: .accent))
     #expect(
       PaneStatus(sources: .init(progress: osc94, upload: 40)).bar
         == PaneProgressBar(percent: 30, tone: .accent))
