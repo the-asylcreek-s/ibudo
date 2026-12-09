@@ -255,13 +255,19 @@ struct SettingsFieldView: View {
   private var typographyItems: [(value: String, label: String)] {
     switch setting {
     case .uiFont: Self.installedFamilies.map { ($0, $0) }
-    case .monoFont:
-      (FontMenu.systemMonoChoice(configuration.defaultFonts).map { [$0] } ?? [])
-        + Self.fixedPitchFamilies.map { ($0, $0) }
+    case .monoFont: systemMonoItems + Self.fixedPitchFamilies.map { ($0, $0) }
     case .uiFontSize: FontMenu.uiSizes.map { (String($0), String($0)) }
     case .monoFontSize: FontMenu.monoSizes.map { (String($0), String($0)) }
     default: FontMenu.weights.map { (String($0.value), $0.name) }
     }
+  }
+
+  /// "System monospace" when Ghostty supplies a family, and kept while chosen so a saved choice
+  /// never shows as the raw family name.
+  private var systemMonoItems: [(value: String, label: String)] {
+    if let choice = FontMenu.systemMonoChoice(configuration.defaultFonts) { return [choice] }
+    guard field.text == FontResolver.systemMonospacedFamily else { return [] }
+    return [(FontResolver.systemMonospacedFamily, "System monospace")]
   }
 
   private static let installedFamilies = NSFontManager.shared.availableFontFamilies.sorted {

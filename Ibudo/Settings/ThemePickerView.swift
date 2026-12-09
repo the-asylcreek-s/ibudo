@@ -45,9 +45,9 @@ struct ThemePickerView: View {
     }
     .padding(.vertical, IbudoTheme.scaledExtra(4))
     .task { await model.load() }
-    // Saving applies the theme a moment later, so the check mark follows the applied theme.
-    .onChange(of: ThemeState.shared.theme.id) { model.refreshActive() }
-    .onChange(of: configuration.revision) { model.refreshActive() }
+    // Saving resolves the theme a moment later, so the check mark follows the resolution itself;
+    // a pick can resolve to the theme already applied.
+    .onChange(of: AppThemeCoordinator.shared.activeThemeID) { model.refreshActive() }
   }
 
   @ViewBuilder private var list: some View {

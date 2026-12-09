@@ -5,10 +5,12 @@ import IbudoCore
 import IbudoStorage
 import IbudoTerminalRuntime
 import IbudoWebAssets
+import Observation
 
 /// Resolves the configured theme and applies it: `ThemeState` (chrome and syntax) first, then the
 /// terminals, which pick the colours up through the config bridge's `appearanceOverrides`.
-@MainActor
+/// Observable so views can follow `resolution`, which can change without the applied theme changing.
+@MainActor @Observable
 final class AppThemeCoordinator {
   static let shared = AppThemeCoordinator()
 
