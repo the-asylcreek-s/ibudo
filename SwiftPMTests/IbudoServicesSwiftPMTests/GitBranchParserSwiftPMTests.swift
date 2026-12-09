@@ -251,7 +251,7 @@ struct GitBranchParserSwiftPMTests {
     #expect(entries.isEmpty)
   }
 
-  /// Records may omit the trailing `upstream:track` field; it then reads as empty.
+  /// Pads 6-field fixture records with an empty `upstream:track` field; the parser itself requires 7.
   private static func output(_ records: [[String]]) -> Data {
     Data(
       records.map { $0.count == 6 ? $0 + [""] : $0 }.flatMap { record in
