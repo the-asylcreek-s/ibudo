@@ -83,7 +83,8 @@ final class TerminalConfigReloadCoordinator {
   ) {
     for (tab, pane) in terminalPanes(in: stores) {
       // Forwarded panes are prepared with an empty environment.
-      let environment = forwarded ? [:] : TerminalRuntimeBootstrap.terminalEnvironment(for: pane, in: tab.id)
+      let environment =
+        forwarded ? [:] : TerminalRuntimeBootstrap.terminalEnvironment(for: pane, in: tab.id)
       let effective = bridge.resolve(
         paneContent: pane,
         environment: environment,

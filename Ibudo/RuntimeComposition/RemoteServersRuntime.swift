@@ -181,7 +181,9 @@ final class RemoteServersRuntime {
   @ObservationIgnored var filePreviewDownloads: (@MainActor () -> FilePreviewDownloadService?)?
   /// The live configuration, so graphs prepare panes with current fonts and theme.
   @ObservationIgnored var configurationProvider: (() -> ConfigurationBootstrapResult?)?
-  var liveGraphs: [ForwardedWorkspaceGraph] { entries.values.compactMap(\.graph).filter { !$0.retired } }
+  var liveGraphs: [ForwardedWorkspaceGraph] {
+    entries.values.compactMap(\.graph).filter { !$0.retired }
+  }
   private var graphConfiguration:
     (
       viewStateRoot: URL, configuration: ConfigurationBootstrapResult?,

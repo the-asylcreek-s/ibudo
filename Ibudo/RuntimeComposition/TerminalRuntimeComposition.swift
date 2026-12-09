@@ -125,7 +125,8 @@ extension TerminalRuntimeBootstrap {
       forwardedTargets: {
         (foundation.runtimeReference.runtime?.remoteServers.liveGraphs ?? []).map {
           ForwardedTerminalReloadTarget(
-            stores: $0.workspaceStore.workspaces.map(\.tabStore), registry: $0.terminalRuntimeRegistry)
+            stores: $0.workspaceStore.workspaces.map(\.tabStore),
+            registry: $0.terminalRuntimeRegistry)
         }
       },
       activityEventStore: activityEventStore)
