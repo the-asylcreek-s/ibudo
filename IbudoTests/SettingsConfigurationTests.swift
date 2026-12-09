@@ -329,6 +329,9 @@ final class SettingsConfigurationTests: XCTestCase {
 
     XCTAssertEqual(window.title, "Servers")
     XCTAssertEqual(sidebar.tableView.selectedRow, servers)
+    let rowView = try XCTUnwrap(sidebar.tableView.rowView(atRow: servers, makeIfNecessary: true))
+    XCTAssertTrue(rowView is SettingsSidebarRowView)
+    XCTAssertFalse(rowView.isEmphasized)
   }
 
   func testScaledSearchFieldKeepsTextCentredBetweenItsGrownIcons() throws {

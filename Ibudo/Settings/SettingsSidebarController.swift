@@ -121,6 +121,16 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource,
     return cell
   }
 
+  func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+    let identifier = NSUserInterfaceItemIdentifier("settings.categoryRow")
+    if let rowView = tableView.makeView(withIdentifier: identifier, owner: self) as? SettingsSidebarRowView {
+      return rowView
+    }
+    let rowView = SettingsSidebarRowView()
+    rowView.identifier = identifier
+    return rowView
+  }
+
   private func configure(_ cell: NSTableCellView, row: Int) {
     let title = SettingsNavigationModel.categories[row]
     cell.textField?.font = IbudoTheme.uiFont(size: 13)
@@ -249,6 +259,23 @@ final class ScalableSearchFieldCell: NSSearchFieldCell {
   }
 }
 
+/// Draws the source-list selection pill in the theme accent. It is never emphasized, so the label
+/// keeps its normal text colour instead of the white AppKit uses on the macOS accent.
+final class SettingsSidebarRowView: NSTableRowView {
+  override var isEmphasized: Bool {
+    get { false }
+    set {}
+  }
+
+  override func drawSelection(in dirtyRect: NSRect) {
+    guard isSelected else { return }
+    let rect = bounds.insetBy(dx: IbudoTheme.scaled(10), dy: IbudoTheme.scaled(1))
+    let radius = IbudoTheme.scaled(6)
+    IbudoTheme.nsAccent.withAlphaComponent(0.25).setFill()
+    NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+  }
+}
+
 /// Cells bake the accent into their icons, so a theme change rebuilds them. `reloadData()` would
 /// reset the selection to the first row and navigate away from the open category.
 final class SettingsSidebarTableView: NSTableView, ThemeRefreshing {
@@ -259,5 +286,7 @@ final class SettingsSidebarTableView: NSTableView, ThemeRefreshing {
     reloadData(
       forRowIndexes: IndexSet(integersIn: 0..<numberOfRows),
       columnIndexes: IndexSet(integersIn: 0..<numberOfColumns))
+    // The selection pill reads the accent when drawn; reloading cells does not redraw row views.
+    for row in 0..<numberOfRows { rowView(atRow: row, makeIfNecessary: false)?.needsDisplay = true }
   }
 }
