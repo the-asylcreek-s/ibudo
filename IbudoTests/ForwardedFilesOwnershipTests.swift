@@ -775,7 +775,9 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
         .compactMap { $0.filePreviewContext?.location.path }, [])
   }
 
-  static func workspaceRows(secondPane: Bool = false) throws -> SessionRowSnapshot {
+  static func workspaceRows(
+    secondPane: Bool = false, reportedCWD: String = "/repo"
+  ) throws -> SessionRowSnapshot {
     let tab: WorkspaceTabID = "files-tab"
     let pane: PaneContentID = "files-terminal"
     return try SessionRestoreFixture.rows(
@@ -785,7 +787,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
         SessionRestoreFixture.panePayload(
           id: pane, tabID: tab,
           terminalContext: SessionRestoreFixture.terminalContext(
-            requestedCWD: "/earlier-directory", reportedCWD: "/repo"))
+            requestedCWD: "/earlier-directory", reportedCWD: reportedCWD))
       ] + (secondPane ? [SessionRestoreFixture.panePayload(id: "other-terminal", tabID: tab)] : []),
       layouts: [
         SessionRestoreFixture.layoutPayload(
