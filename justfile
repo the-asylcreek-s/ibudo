@@ -4,7 +4,8 @@ debug_scheme := "IbudoDebug"
 destination := "platform=macOS,arch=arm64"
 derived_data := "~/Library/Developer/Xcode/DerivedData/ibudo-dev"
 # Fails a hung test instead of blocking the shared test lock; the slowest unit/component test takes about 3 s.
-# Hosted runs (test, integration-test) keep XCTest's default allowance because their durations are unmeasured.
+# Hosted runs (test, integration-test) keep XCTest's default allowance because their durations are unmeasured;
+# focused-test and test-without-building apply test_timeouts even when given the hosted scheme.
 test_timeouts := "-test-timeouts-enabled YES -default-test-execution-time-allowance 60 -maximum-test-execution-time-allowance 120"
 swift_sources := "Package.swift Ibudo IbudoAppShell IbudoBrowserRuntime IbudoCommands IbudoCore IbudoDiagnostics IbudoDiffRuntime IbudoPaneRuntime IbudoServices IbudoStorage IbudoTerminalRuntime IbudoTests IbudoWebAssets SwiftPMTests Tools"
 
