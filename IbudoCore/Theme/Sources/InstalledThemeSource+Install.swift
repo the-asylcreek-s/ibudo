@@ -60,6 +60,14 @@ extension InstalledThemeSource {
     return localID
   }
 
+  /// Deletes `<localID>.json`, the only file `install` writes. Throws `ThemeError.notFound` when
+  /// there is no such theme.
+  public func remove(localID: String) throws {
+    let url = directory.appendingPathComponent("\(localID).json")
+    guard ThemeFiles.isSafeID(localID), ThemeFiles.exists(url) else { throw ThemeError.notFound }
+    try FileManager.default.removeItem(at: url)
+  }
+
   public func installed() throws -> [InstalledTheme] {
     ThemeFiles.fileNames(in: directory).compactMap { fileName in
       guard fileName.hasSuffix(".json") else { return nil }

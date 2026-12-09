@@ -12,6 +12,8 @@ struct ThemePickerServices {
   var search: (String) async throws -> [OpenVSXExtension]
   /// Fetches and stores the theme; returns its installed local id.
   var install: (OpenVSXVariant) async throws -> String
+  /// Deletes an installed theme's file by its local id.
+  var delete: (String) throws -> Void
 }
 
 @MainActor @Observable
@@ -99,6 +101,31 @@ final class ThemePickerModel {
     } catch {
       self.error = error.localizedDescription
     }
+  }
+
+  /// Only themes installed from Open VSX can be deleted; built-in, Ghostty and hand-written ones
+  /// cannot.
+  func canDelete(_ row: Row) -> Bool {
+    listing.installed.contains {
+      $0.summary.id == row.id && $0.origin?.kind == ThemeSourceID.openVSX.rawValue
+    }
+  }
+
+  /// Deletes the theme's file and reloads the listing. The active theme falls back to Default
+  /// first, so the config never points at a missing file.
+  func delete(_ row: Row) async {
+    guard canDelete(row) else { return }
+    error = nil
+    do {
+      if isActive(row), try !services.save(.default) {
+        error = Self.applyFailure
+        return
+      }
+      try services.delete(String(row.id.dropFirst(ThemeSourceID.installed.qualify("").count)))
+    } catch {
+      self.error = error.localizedDescription
+    }
+    await load()
   }
 
   /// A variant is active when its installed copy is the picked theme.

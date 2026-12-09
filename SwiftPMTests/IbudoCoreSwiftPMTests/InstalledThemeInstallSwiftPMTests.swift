@@ -121,6 +121,24 @@ struct InstalledThemeInstallSwiftPMTests {
   }
 
   @Test
+  func removeDeletesOnlyThatThemeAndRejectsUnknownOrUnsafeIDs() async throws {
+    let fake = try await fakeWithLightHard()
+    try await withDirectory { directory in
+      let source = InstalledThemeSource(directory: directory)
+      let id = try await fake.client.install(Self.lightHard, into: source)
+      let other = directory.appendingPathComponent("other.json")
+      try JSONEncoder().encode(ThemeDefinition.gruvboxDark).write(to: other)
+
+      try source.remove(localID: id)
+
+      #expect(try source.installed().map(\.summary.id) == ["installed:other"])
+      #expect(throws: ThemeError.notFound) { try source.remove(localID: id) }
+      #expect(throws: ThemeError.notFound) { try source.remove(localID: "../other") }
+      #expect(FileManager.default.fileExists(atPath: other.path))
+    }
+  }
+
+  @Test
   func installedThemesKeepTheirPlainLoaderBehaviour() async throws {
     try await withDirectory { directory in
       let source = InstalledThemeSource(directory: directory)

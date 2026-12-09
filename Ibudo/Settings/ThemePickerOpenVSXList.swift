@@ -8,31 +8,30 @@ struct ThemePickerOpenVSXList: View {
   let model: ThemePickerModel
 
   var body: some View {
-    ScrollView {
-      LazyVStack(alignment: .leading, spacing: 0) {
-        switch model.searchState {
-        case .idle: note("Type to search Open VSX themes")
-        case .searching: note("Searching…")
-        case .failed(let message): note(message, color: IbudoTheme.error)
-        case .results(let extensions):
-          if extensions.isEmpty { note("No themes found.") }
-          ForEach(extensions) { item in
-            Text(item.headerText).font(IbudoTheme.swiftUIFont(size: 11))
-              .foregroundStyle(IbudoTheme.secondaryText).lineLimit(1)
-              .padding(.horizontal, IbudoTheme.scaled(8))
-              .padding(.top, IbudoTheme.scaled(10)).padding(.bottom, IbudoTheme.scaled(2))
-            ForEach(item.variants) { variant in
-              VariantRow(
-                variant: variant, isActive: model.isActive(variant),
-                isFetching: model.fetching.contains(variant.id),
-                error: model.variantErrors[variant.id]
-              ) { Task { await model.choose(variant) } }
-            }
+    LazyVStack(alignment: .leading, spacing: 0) {
+      switch model.searchState {
+      case .idle: note("Type to search Open VSX themes")
+      case .searching: note("Searching…")
+      case .failed(let message): note(message, color: IbudoTheme.error)
+      case .results(let extensions):
+        if extensions.isEmpty { note("No themes found.") }
+        ForEach(extensions) { item in
+          Text(item.headerText).font(IbudoTheme.swiftUIFont(size: 11))
+            .foregroundStyle(IbudoTheme.secondaryText).lineLimit(1)
+            .padding(.horizontal, IbudoTheme.scaled(8))
+            .padding(.top, IbudoTheme.scaled(10)).padding(.bottom, IbudoTheme.scaled(2))
+          ForEach(item.variants) { variant in
+            VariantRow(
+              variant: variant, isActive: model.isActive(variant),
+              isFetching: model.fetching.contains(variant.id),
+              error: model.variantErrors[variant.id]
+            ) { Task { await model.choose(variant) } }
           }
         }
       }
     }
-    .frame(height: IbudoTheme.scaled(300))
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .themeListScroll()
   }
 
   private func note(_ text: String, color: Color = IbudoTheme.secondaryText) -> some View {
