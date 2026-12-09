@@ -3,12 +3,11 @@ package server
 import (
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	"ibudo-terminal-server/internal/vt"
 )
 
 func TestAttachReplaysLastReportedWorkingDirectory(t *testing.T) {
@@ -84,7 +83,7 @@ func TestFailedAttachLeavesConnectionUnattached(t *testing.T) {
 	original := first.kind(t, "snapshot")
 
 	badAttach := attach
-	badAttach.Appearance = &vt.Appearance{}
+	badAttach.Backend = "bogus"
 	retry.send(t, badAttach)
 	retry.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	var failure event
@@ -281,7 +280,10 @@ func TestFailedRecreatePreservesLostTerminalAndSavedDirectory(t *testing.T) {
 	viewer := connectTest(t, s)
 	failed := attach
 	failed.Recreate = true
-	failed.Appearance = &vt.Appearance{}
+	// An unreadable policy makes the host-default launch fail before any shell starts.
+	if err := os.WriteFile(policyPath, []byte(`{"version":2}`), 0600); err != nil {
+		t.Fatal(err)
+	}
 	viewer.send(t, failed)
 	var reply event
 	if err := viewer.decoder.Decode(&reply); err != nil || reply.Type != "error" {
@@ -291,6 +293,9 @@ func TestFailedRecreatePreservesLostTerminalAndSavedDirectory(t *testing.T) {
 	if err != nil || parseErr != nil || len(entries) != 1 || !entries[0].Lost ||
 		entries[0].Metadata == nil || entries[0].Metadata.CWD != s.dir {
 		t.Fatalf("failed recreate changed the ledger: %+v (%v, %v)", entries, parseErr, err)
+	}
+	if err := saveTerminalPolicy(policyPath, []byte(`{"version":1,"command":{"kind":"direct","arguments":["/bin/sleep","60"]}}`)); err != nil {
+		t.Fatal(err)
 	}
 	viewer.send(t, attach)
 	viewer.kind(t, "lost")

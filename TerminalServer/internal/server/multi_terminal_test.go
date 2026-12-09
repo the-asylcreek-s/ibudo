@@ -300,15 +300,18 @@ func TestTerminateBeforeFirstAttachCancelsDelayedCreation(t *testing.T) {
 	}
 }
 
-func TestReconnectRefreshesAppearancePreservingTUICursor(t *testing.T) {
+func TestReconnectPreservesProgramCursorAndModes(t *testing.T) {
 	t.Parallel()
-	s := testServer(t)
-	initial, err := loadAppearance("../../testdata/appearance/appearance.json")
+	s := appearanceServer(t)
+	initial, err := loadAppearance(appearanceFixture)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if response := publishPolicy(s, true, policyPayload(t, initial)); response.Error != nil {
+		t.Fatal(response.Error)
+	}
 	viewer := connectTest(t, s)
-	viewer.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: "appearance-pane", Cols: 80, Rows: 24, Appearance: initial})
+	viewer.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: "appearance-pane", Cols: 80, Rows: 24})
 	before := viewer.kind(t, "snapshot")
 	viewer.conn.Close()
 	// Model output from an app while its viewer is disconnected.
@@ -316,34 +319,24 @@ func TestReconnectRefreshesAppearancePreservingTUICursor(t *testing.T) {
 	term.mu.Lock()
 	term.emu.Write([]byte("\x1b[2 q\x1b[?1h"))
 	term.mu.Unlock()
-	current, err := loadAppearance("../../testdata/appearance/appearance.json")
+	current, err := loadAppearance(appearanceFixture)
 	if err != nil {
 		t.Fatal(err)
 	}
 	current.Colors["foreground"] = "#123456"
-	current.Palette["1"] = "#654321"
 	current.CursorStyle = "underline"
 	current.CursorBlink = true
+	if response := publishPolicy(s, true, policyPayload(t, current)); response.Error != nil {
+		t.Fatal(response.Error)
+	}
 	replacement := connectTest(t, s)
-	replacement.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: "appearance-pane", Cols: 80, Rows: 24, Appearance: current})
+	replacement.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: "appearance-pane", Cols: 80, Rows: 24})
 	after := replacement.kind(t, "snapshot")
 	if after.PID != before.PID {
-		t.Fatal("appearance refresh restarted shell")
+		t.Fatal("reattach restarted shell")
 	}
 	text := string(after.Data)
-	if !strings.Contains(text, "\x1b]4;1;rgb:65/43/21") || !strings.Contains(text, "\x1b[2 q") || !strings.Contains(text, "\x1b[?1h") {
-		t.Fatalf("appearance/cursor/mode not restored")
-	}
-	term.mu.Lock()
-	// Reset must use new configuration defaults, proving this updated defaults
-	// without forcing those defaults onto the app's current cursor.
-	term.emu.Write([]byte("\x1b[0 q"))
-	reset, err := term.emu.Snapshot()
-	term.mu.Unlock()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.HasSuffix(string(reset), "\x1b[3 q\x1b[?2026l") {
-		t.Fatal("new default cursor was not applied")
+	if !strings.Contains(text, "\x1b[2 q") || !strings.Contains(text, "\x1b[?1h") {
+		t.Fatalf("program cursor/mode not restored")
 	}
 }

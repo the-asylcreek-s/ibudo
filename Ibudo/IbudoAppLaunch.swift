@@ -171,6 +171,13 @@ final class IbudoAppLaunch {
       var themeDiagnostic: String?
       if let configuration = configurationBootstrap.result {
         themeDiagnostic = await AppThemeCoordinator.shared.resolveAndApply(configuration)
+        // Panes composed next attach right away, so the server needs the theme before them.
+        do {
+          try await TerminalConfigRuntimeBridge().publishOwnerPolicy(
+            configuration: configuration, to: service)
+        } catch {
+          lifecycleRecorder.record(.warning("server.terminal_policy.publish_failed"))
+        }
       }
       try compose(
         rows: viewState.load(committedRows),
@@ -196,9 +203,8 @@ final class IbudoAppLaunch {
         // Exit behavior is a restart setting. Publish the same effective value the local router uses.
         let exitPolicy = owner.startup.config.terminal.whenLastPaneExits
         var pendingPublication: Task<Void, Never>?
-        let alsoOnReload = owner.didReload
-        owner.didReload = { [lifecycleRecorder] configuration in
-          alsoOnReload?(configuration)
+        // One serialized chain, so a later publication never lands before an earlier one.
+        let publish: (ConfigurationBootstrapResult) -> Void = { [lifecycleRecorder] configuration in
           let previous = pendingPublication
           pendingPublication = Task {
             await previous?.value
@@ -210,6 +216,17 @@ final class IbudoAppLaunch {
               lifecycleRecorder.record(.warning("server.terminal_policy.publish_failed"))
             }
           }
+        }
+        let alsoOnReload = owner.didReload
+        owner.didReload = { configuration in
+          alsoOnReload?(configuration)
+          publish(configuration)
+        }
+        // A theme change reloads terminals without a configuration reload, so republish here too.
+        let alsoOnThemeReload = AppThemeCoordinator.shared.reloadTerminals
+        AppThemeCoordinator.shared.reloadTerminals = { [weak owner] in
+          alsoOnThemeReload()
+          if let owner { publish(owner.current) }
         }
       }
     } catch {
