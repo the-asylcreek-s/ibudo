@@ -422,6 +422,8 @@ public struct WorkspaceSwitcherItem: Equatable, Identifiable, Sendable {
   public let isSelected: Bool
   public let isDefault: Bool
   public let graphID: UUID?
+  /// The panes in the workspace, for the status mark on its row.
+  public let paneIDs: [PaneContentID]
 
   public var availableControls: [WorkspaceSwitcherControl] {
     isDefault ? [.select] : [.select, .rename, .delete]
@@ -433,7 +435,8 @@ public struct WorkspaceSwitcherItem: Equatable, Identifiable, Sendable {
     name: String,
     isSelected: Bool,
     isDefault: Bool,
-    graphID: UUID? = nil
+    graphID: UUID? = nil,
+    paneIDs: [PaneContentID] = []
   ) {
     self.id = id
     self.index = index
@@ -441,6 +444,7 @@ public struct WorkspaceSwitcherItem: Equatable, Identifiable, Sendable {
     self.isSelected = isSelected
     self.isDefault = isDefault
     self.graphID = graphID
+    self.paneIDs = paneIDs
   }
 }
 
@@ -469,11 +473,13 @@ public struct WorkspaceSwitcherSection: Equatable, Identifiable, Sendable {
     public let id: WorkspaceID
     public let name: String
     public let isDefault: Bool
+    public let paneIDs: [PaneContentID]
 
-    public init(id: WorkspaceID, name: String, isDefault: Bool) {
+    public init(id: WorkspaceID, name: String, isDefault: Bool, paneIDs: [PaneContentID] = []) {
       self.id = id
       self.name = name
       self.isDefault = isDefault
+      self.paneIDs = paneIDs
     }
   }
 
@@ -504,7 +510,8 @@ public struct WorkspaceSwitcherSection: Equatable, Identifiable, Sendable {
       let reference = ServerResourceReference(serverID: id, resourceID: workspace.id.rawValue)
       return WorkspaceSwitcherItem(
         id: reference, index: offset + 1, name: workspace.name,
-        isSelected: reference == selected, isDefault: workspace.isDefault, graphID: graphID
+        isSelected: reference == selected, isDefault: workspace.isDefault, graphID: graphID,
+        paneIDs: workspace.paneIDs
       )
     }
   }

@@ -207,6 +207,39 @@ public struct PaneAttentionLocation: Sendable, Equatable {
   }
 }
 
+extension PaneAttentionLocation {
+  /// `machine › workspace › tab › pane`. A pane named like its tab adds nothing, so it is left out.
+  public var path: String {
+    [machine, workspaceName, tabTitle, paneTitle == tabTitle ? nil : paneTitle]
+      .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " › ")
+  }
+}
+
+extension PaneAttentionLevel {
+  /// The glyph a tab and a row draw for this level.
+  public var indicator: PaneStatusIndicator {
+    switch self {
+    case .needsYou: .needsYou
+    case .finished(.done): .done
+    case .finished(.failed): .failed
+    case .working: .spinner
+    }
+  }
+}
+
+extension PaneAttentionItem {
+  /// "now", "4m", "2h", "3d": how long ago the pane last reported.
+  public func ageLabel(now: Date) -> String {
+    let seconds = Int(now.timeIntervalSince1970) - Int(updatedAt / 1000)
+    switch seconds {
+    case ..<60: return "now"
+    case ..<3600: return "\(seconds / 60)m"
+    case ..<86_400: return "\(seconds / 3600)h"
+    default: return "\(seconds / 86_400)d"
+    }
+  }
+}
+
 /// The attention items grouped for display, newest first within a section.
 public struct PaneAttentionInbox: Sendable, Equatable {
   public struct Row: Sendable, Equatable {
@@ -226,6 +259,8 @@ public struct PaneAttentionInbox: Sendable, Equatable {
   /// What the bell counts: panes that need the user or have finished.
   public var count: Int { needsYou.count + finished.count }
   public var needsYouCount: Int { needsYou.count }
+  /// True when no pane needs the user, has finished or is working.
+  public var isEmpty: Bool { needsYou.isEmpty && finished.isEmpty && working.isEmpty }
 
   /// Items whose pane `locate` cannot find are dropped: the pane is gone.
   public init(items: [PaneAttentionItem], locate: (PaneContentID) -> PaneAttentionLocation?) {

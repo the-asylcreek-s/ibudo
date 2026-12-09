@@ -15,6 +15,7 @@ private final class MainWindowReference {
 
 public struct MainWindowView: View {
   private let commandPaletteController: CommandPaletteController?
+  private let paneAttention: PaneAttentionInputs?
   private let imagePastePresentation: ImagePastePresentation?
   private let leaderKey: (String?) -> LeaderKeyPresentation?
   let sidebarActionContext: () -> ActionContextSnapshot
@@ -96,6 +97,7 @@ public struct MainWindowView: View {
 
   public init(
     commandPaletteController: CommandPaletteController? = nil,
+    paneAttention: PaneAttentionInputs? = nil,
     currentActionContext: @escaping () -> ActionContextSnapshot = { ActionContextSnapshot() },
     sidebarActionContext: (() -> ActionContextSnapshot)? = nil,
     imagePastePresentation: ImagePastePresentation? = nil,
@@ -249,6 +251,7 @@ public struct MainWindowView: View {
     onWindowResolved: @escaping (NSWindow) -> Void
   ) {
     self.commandPaletteController = commandPaletteController
+    self.paneAttention = paneAttention
     self.sidebarActionContext = sidebarActionContext ?? currentActionContext
     self.currentActionContext = currentActionContext
     self.imagePastePresentation = imagePastePresentation
@@ -407,7 +410,8 @@ public struct MainWindowView: View {
             windowWidth: geometry.size.width
           ),
           composerFocusRequests: composerFocusRequests,
-          commandPaletteController: commandPaletteController
+          commandPaletteController: commandPaletteController,
+          paneAttention: paneAttention
         )
       }
     }

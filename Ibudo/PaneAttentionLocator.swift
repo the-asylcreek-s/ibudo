@@ -1,0 +1,107 @@
+import IbudoAppShell
+import IbudoCommands
+import IbudoCore
+import IbudoPaneRuntime
+
+/// Names where a pane lives across this Mac's workspaces and every live forwarded graph.
+@MainActor
+struct PaneAttentionLocator {
+  struct Source {
+    /// Nil for this Mac.
+    var machine: String?
+    var workspaces: WorkspaceStore
+  }
+
+  var sources: [Source]
+
+  /// Nil once no source holds the pane any more, so a closed pane never shows in the inbox.
+  func locate(_ paneID: PaneContentID) -> PaneAttentionLocation? {
+    for source in sources {
+      guard let owner = source.workspaces.workspace(containingPaneContentID: paneID),
+        let tabID = owner.workspaceTabID,
+        let workspace = source.workspaces.workspaces.first(where: { $0.id == owner.workspaceID }),
+        let tab = owner.tabStore.tabs.first(where: { $0.id == tabID }),
+        let pane = tab.paneContents.first(where: { $0.id == paneID })
+      else { continue }
+      return PaneAttentionLocation(
+        machine: source.machine, workspaceName: workspace.name, tabTitle: tab.actionContextTitle,
+        paneTitle: pane.effectiveTitle)
+    }
+    return nil
+  }
+}
+
+extension IbudoRuntime {
+  func paneAttentionLocator() -> PaneAttentionLocator {
+    let machines = Dictionary(
+      (remoteServers.snapshot?.servers ?? []).map { ($0.installationID, $0.displayName) },
+      uniquingKeysWith: { first, _ in first })
+    return PaneAttentionLocator(
+      sources: [.init(machine: nil, workspaces: workspaceStore)]
+        + remoteServers.liveGraphs.map {
+          .init(machine: machines[$0.serverID] ?? $0.serverID, workspaces: $0.workspaceStore)
+        })
+  }
+
+  /// What the bell and the status-bar count show: only panes that are still in a workspace.
+  func paneAttentionInbox(store: PaneStatusStore = .shared) -> PaneAttentionInbox {
+    PaneAttentionInbox(items: store.attentionItems, locate: paneAttentionLocator().locate)
+  }
+
+  /// Shows the pane's workspace and tab, wherever it lives, and gives it the keyboard. Focusing a
+  /// finished pane acknowledges it through the existing focus path.
+  @discardableResult
+  func revealPane(_ paneID: PaneContentID) -> ActionDispatchResult {
+    let missing = ActionDispatchResult.unavailable(
+      ActionUnavailable(
+        reason: "The pane is no longer open.", diagnosticCode: "pane_reveal_target_missing"))
+    if let owner = workspaceStore.workspace(containingPaneContentID: paneID),
+      let tabID = owner.workspaceTabID
+    {
+      return revealLocalPane(paneID, workspaceID: owner.workspaceID, tabID: tabID)
+    }
+    for graph in remoteServers.liveGraphs {
+      if let owner = graph.workspaceStore.workspace(containingPaneContentID: paneID),
+        let tabID = owner.workspaceTabID
+      {
+        return revealForwardedPane(paneID, workspaceID: owner.workspaceID, tabID: tabID, in: graph)
+      }
+    }
+    return missing
+  }
+
+  private func revealLocalPane(
+    _ paneID: PaneContentID, workspaceID: WorkspaceID, tabID: WorkspaceTabID
+  ) -> ActionDispatchResult {
+    let window = "main-window"
+    if remoteServers.activeGraph != nil { remoteServers.activateLocal() }
+    let selectedWorkspace = actionDispatcher.dispatch(
+      ActionRequest(
+        id: "workspace.select", payload: ["workspace_id": .string(workspaceID.rawValue)]),
+      context: currentActionContextSnapshot(focusedWindowID: window))
+    guard case .succeeded = selectedWorkspace else { return selectedWorkspace }
+    let selectedTab = actionDispatcher.dispatch(
+      ActionRequest(
+        id: "workspace_tab.select", payload: ["workspace_tab_id": .string(tabID.rawValue)]),
+      context: currentActionContextSnapshot(focusedWindowID: window))
+    guard case .succeeded = selectedTab else { return selectedTab }
+    return focusPaneKeyboardOwner(
+      paneID, tabID: tabID, context: currentActionContextSnapshot(focusedWindowID: window),
+      reason: .paneFocusAction)
+  }
+
+  private func revealForwardedPane(
+    _ paneID: PaneContentID, workspaceID: WorkspaceID, tabID: WorkspaceTabID,
+    in graph: ForwardedWorkspaceGraph
+  ) -> ActionDispatchResult {
+    let selectedWorkspace = remoteServers.dispatchSwitcherAction(
+      .select(ServerResourceReference(serverID: graph.serverID, resourceID: workspaceID.rawValue)),
+      confirmation: .none)
+    guard case .succeeded = selectedWorkspace else { return selectedWorkspace }
+    let selectedTab = graph.dispatch(
+      ActionRequest(
+        id: "workspace_tab.select", payload: ["workspace_tab_id": .string(tabID.rawValue)]))
+    guard case .succeeded = selectedTab else { return selectedTab }
+    return graph.claimFocus(paneID, in: tabID)
+  }
+}
