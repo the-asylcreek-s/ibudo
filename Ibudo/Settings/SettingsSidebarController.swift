@@ -262,14 +262,26 @@ final class ScalableSearchFieldCell: NSSearchFieldCell {
 }
 
 /// Draws the source-list selection pill in the theme accent. It is never emphasized, so the label
-/// keeps its normal text colour instead of the white AppKit uses on the macOS accent.
+/// keeps its normal text colour instead of the white AppKit uses on the macOS accent. A source-list
+/// row draws its own neutral selection and never calls `drawSelection`, so the row opts out of
+/// selection drawing and paints the pill as its background.
 final class SettingsSidebarRowView: NSTableRowView {
   override var isEmphasized: Bool {
     get { false }
     set {}
   }
 
-  override func drawSelection(in dirtyRect: NSRect) {
+  override var selectionHighlightStyle: NSTableView.SelectionHighlightStyle {
+    get { .none }
+    set {}
+  }
+
+  override var isSelected: Bool {
+    didSet { needsDisplay = true }
+  }
+
+  override func drawBackground(in dirtyRect: NSRect) {
+    super.drawBackground(in: dirtyRect)
     guard isSelected else { return }
     let rect = bounds.insetBy(dx: IbudoTheme.scaled(10), dy: IbudoTheme.scaled(1))
     let radius = IbudoTheme.scaled(6)
