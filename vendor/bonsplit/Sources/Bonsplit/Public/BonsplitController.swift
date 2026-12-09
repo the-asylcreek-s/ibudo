@@ -241,6 +241,7 @@ public final class BonsplitController {
   ///   - showsNotificationBadge: New badge state (pass nil to keep current)
   ///   - isLoading: New loading/busy state (pass nil to keep current)
   ///   - isPinned: New pinned state (pass nil to keep current)
+  ///   - statusGlyph: New status glyph (pass nil to keep current, pass .some(nil) to clear)
   public func updateTab(
     _ tabId: TabID,
     title: String? = nil,
@@ -253,7 +254,8 @@ public final class BonsplitController {
     isDirty: Bool? = nil,
     showsNotificationBadge: Bool? = nil,
     isLoading: Bool? = nil,
-    isPinned: Bool? = nil
+    isPinned: Bool? = nil,
+    statusGlyph: TabStatusGlyph?? = nil
   ) {
     guard let (pane, tabIndex) = findTabInternal(tabId) else { return }
 
@@ -286,6 +288,7 @@ public final class BonsplitController {
     if let isPinned = isPinned {
       pane.tabs[tabIndex].isPinned = isPinned
     }
+    if let statusGlyph { pane.tabs[tabIndex].statusGlyph = statusGlyph }
   }
 
   /// Close a tab by ID
@@ -456,7 +459,8 @@ public final class BonsplitController {
         isDirty: tab.isDirty,
         showsNotificationBadge: tab.showsNotificationBadge,
         isLoading: tab.isLoading,
-        isPinned: tab.isPinned
+        isPinned: tab.isPinned,
+        statusGlyph: tab.statusGlyph
       )
     } else {
       internalTab = nil
@@ -522,7 +526,8 @@ public final class BonsplitController {
       isDirty: tab.isDirty,
       showsNotificationBadge: tab.showsNotificationBadge,
       isLoading: tab.isLoading,
-      isPinned: tab.isPinned
+      isPinned: tab.isPinned,
+      statusGlyph: tab.statusGlyph
     )
 
     // Perform split with insertion side.

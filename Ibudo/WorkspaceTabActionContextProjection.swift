@@ -7,7 +7,14 @@ import Observation
 
 @MainActor
 public final class BonsplitWorkspaceTabSurfaceRegistry {
-  public init() {}
+  private let statusStore: PaneStatusStore
+
+  public init(statusStore: PaneStatusStore = .shared) {
+    self.statusStore = statusStore
+    statusStore.observe(self) { [weak self] paneID, status in
+      self?.surfaces.values.forEach { $0.setStatusGlyph(status.indicator, for: paneID) }
+    }
+  }
 
   private var surfaces: [WorkspaceTabID: BonsplitWorkspaceTabSurface] = [:]
   private struct InstalledTabStore {
@@ -74,10 +81,12 @@ public final class BonsplitWorkspaceTabSurfaceRegistry {
 
   func bindNotificationBadges(_ unreadCount: @escaping (PaneContentID) -> Int) {
     unreadNotificationCount = unreadCount
-    for surface in surfaces.values { refreshNotificationBadges(on: surface) }
+    for surface in surfaces.values { refreshTabDecorations(on: surface) }
   }
 
-  private func refreshNotificationBadges(on surface: BonsplitWorkspaceTabSurface) {
+  private func refreshTabDecorations(on surface: BonsplitWorkspaceTabSurface) {
+    // Tabs created or rebuilt for a pane pick up its current status here.
+    surface.refreshStatusGlyphs { [statusStore] in statusStore.status(for: $0).indicator }
     guard let unreadNotificationCount else { return }
     surface.refreshNotificationBadges { unreadNotificationCount($0) > 0 }
   }
@@ -88,7 +97,7 @@ public final class BonsplitWorkspaceTabSurfaceRegistry {
       surface.installRestoredTab(tab)
       surface.suppressUnchangedGeometryAfterInstall()
     }
-    refreshNotificationBadges(on: surface)
+    refreshTabDecorations(on: surface)
     surface.bindInteractionFocusRealizedHandler(interactionFocusRealizedCallback)
   }
 
@@ -120,7 +129,7 @@ public final class BonsplitWorkspaceTabSurfaceRegistry {
       // A batch leaves the surfaces of the tabs it did not touch as they are.
       if let only, !only.contains(id) { continue }
       surface.installRestoredTab(entry.tab)
-      refreshNotificationBadges(on: surface)
+      refreshTabDecorations(on: surface)
     }
   }
 

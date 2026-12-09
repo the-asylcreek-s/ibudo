@@ -19,6 +19,8 @@ public struct Tab: Identifiable, Hashable, Sendable {
     public let isLoading: Bool
     /// Whether the tab is pinned in its pane.
     public let isPinned: Bool
+    /// Transient status mark shown in place of the icon. Not persisted.
+    public let statusGlyph: TabStatusGlyph?
 
     public init(
         id: TabID = TabID(),
@@ -32,7 +34,8 @@ public struct Tab: Identifiable, Hashable, Sendable {
         isDirty: Bool = false,
         showsNotificationBadge: Bool = false,
         isLoading: Bool = false,
-        isPinned: Bool = false
+        isPinned: Bool = false,
+        statusGlyph: TabStatusGlyph? = nil
     ) {
         self.id = id
         self.title = title
@@ -46,6 +49,7 @@ public struct Tab: Identifiable, Hashable, Sendable {
         self.showsNotificationBadge = showsNotificationBadge
         self.isLoading = isLoading
         self.isPinned = isPinned
+        self.statusGlyph = statusGlyph
     }
 
     internal init(from tabItem: TabItem) {
@@ -61,5 +65,6 @@ public struct Tab: Identifiable, Hashable, Sendable {
         self.showsNotificationBadge = tabItem.showsNotificationBadge
         self.isLoading = tabItem.isLoading
         self.isPinned = tabItem.isPinned
+        self.statusGlyph = tabItem.statusGlyph
     }
 }

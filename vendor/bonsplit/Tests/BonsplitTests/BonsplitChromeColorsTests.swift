@@ -86,6 +86,23 @@ final class BonsplitChromeColorsTests: XCTestCase {
         )
     }
 
+    func testStatusTonesUseChromeColorsAndFallBackToSystemColors() {
+        let themed = BonsplitConfiguration.Appearance(
+            chromeColors: .init(highlightHex: "#112233", warningHex: "#FF8800", errorHex: "#EE1122")
+        )
+        let plain = BonsplitConfiguration.Appearance()
+
+        func hex(_ tone: TabStatusTone, _ appearance: BonsplitConfiguration.Appearance) -> String {
+            NSColor(TabBarColors.statusTone(tone, for: appearance)).hexString(includeAlpha: false)
+        }
+
+        XCTAssertEqual(hex(.accent, themed), "#112233")
+        XCTAssertEqual(hex(.warning, themed), "#FF8800")
+        XCTAssertEqual(hex(.error, themed), "#EE1122")
+        XCTAssertEqual(hex(.warning, plain), NSColor.systemOrange.hexString(includeAlpha: false))
+        XCTAssertEqual(hex(.error, plain), NSColor.systemRed.hexString(includeAlpha: false))
+    }
+
     func testAppearanceStoresSharedBackdropFlag() {
         let appearance = BonsplitConfiguration.Appearance(usesSharedBackdrop: true)
 

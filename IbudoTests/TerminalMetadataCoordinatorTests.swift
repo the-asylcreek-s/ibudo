@@ -184,7 +184,34 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     )
 
     XCTAssertEqual(harness.registry.debugSnapshot(for: "pane-1")?.progressMetadata.state, .paused)
-    XCTAssertNil(harness.registry.debugSnapshot(for: "pane-1")?.progressMetadata.percent)
+    XCTAssertEqual(harness.registry.debugSnapshot(for: "pane-1")?.progressMetadata.percent, 50)
+  }
+
+  func testProgressReachesStatusStoreAndExpiresWithoutFurtherReports() async throws {
+    let harness = try TerminalMetadataCoordinatorHarness.make(progressExpiry: .milliseconds(40))
+
+    harness.coordinator.handle(
+      .progress(TerminalProgressMetadata(state: .set, percent: 42)), for: "pane-1")
+
+    XCTAssertEqual(
+      harness.statusStore.status(for: "pane-1"),
+      PaneStatus(
+        indicator: .ring(percent: 42, tone: .accent), bar: .init(percent: 42, tone: .accent)))
+    for _ in 0..<1000 where harness.statusStore.status(for: "pane-1") != .none {
+      try await Task.sleep(for: .milliseconds(3))
+    }
+    XCTAssertEqual(harness.statusStore.status(for: "pane-1"), .none)
+  }
+
+  func testStateZeroClearsStatusImmediately() throws {
+    let harness = try TerminalMetadataCoordinatorHarness.make(progressExpiry: .seconds(60))
+
+    harness.coordinator.handle(
+      .progress(TerminalProgressMetadata(state: .set, percent: 20)), for: "pane-1")
+    XCTAssertEqual(harness.statusStore.status(for: "pane-1").bar?.percent, 20)
+
+    harness.coordinator.handle(.progress(TerminalProgressMetadata(state: .none)), for: "pane-1")
+    XCTAssertEqual(harness.statusStore.status(for: "pane-1"), .none)
   }
 
   func testUnavailableShellIntegrationRecordsOneActivityEventPerUnavailableRun() throws {
@@ -503,6 +530,7 @@ private final class TerminalMetadataCoordinatorHarness {
   let registry: TerminalRuntimeRegistry
   let coordinator: TerminalMetadataCoordinator
   let activityEventStore: ActivityEventStore?
+  let statusStore = PaneStatusStore()
   private let traceCollector = TerminalMetadataTraceCollector()
   private let invalidationCollector = TerminalMetadataInvalidationCollector()
 
@@ -518,12 +546,14 @@ private final class TerminalMetadataCoordinatorHarness {
     includeActivityStore: Bool = false,
     preparedState: TerminalRuntimeState = .running,
     paneKind: PaneKind = .terminal,
+    progressExpiry: Duration = .seconds(60),
     onSessionMetadataChanged: @escaping () -> Void = {}
   ) throws -> TerminalMetadataCoordinatorHarness {
     try TerminalMetadataCoordinatorHarness(
       includeActivityStore: includeActivityStore,
       preparedState: preparedState,
       paneKind: paneKind,
+      progressExpiry: progressExpiry,
       onSessionMetadataChanged: onSessionMetadataChanged
     )
   }
@@ -532,6 +562,7 @@ private final class TerminalMetadataCoordinatorHarness {
     includeActivityStore: Bool,
     preparedState: TerminalRuntimeState,
     paneKind: PaneKind,
+    progressExpiry: Duration,
     onSessionMetadataChanged: @escaping () -> Void
   ) throws {
     store = Self.makeStore(paneKind: paneKind)
@@ -568,6 +599,8 @@ private final class TerminalMetadataCoordinatorHarness {
       terminalRuntimeRegistry: registry,
       traceRecorder: { [traceCollector] event in traceCollector.append(event) },
       activityEventStore: activityEventStore,
+      paneStatusStore: statusStore,
+      progressExpiry: progressExpiry,
       onSessionMetadataChanged: onSessionMetadataChanged,
       onProjectionInvalidated: { [invalidationCollector] in
         invalidationCollector.append()

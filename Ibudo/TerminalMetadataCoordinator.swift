@@ -28,6 +28,9 @@ final class TerminalMetadataCoordinator {
   private var retryNotificationRows: (() -> Void)?
   private var notificationObservation: Task<Void, Never>?
   private var progressStates: [PaneContentID: TerminalMetadataProgressState] = [:]
+  private let paneStatusStore: PaneStatusStore
+  private let progressExpiry: Duration
+  private var progressExpiryTasks: [PaneContentID: Task<Void, Never>] = [:]
   private var shellIntegrationUnavailableEventIsOpen: Set<PaneContentID> = []
 
   init(
@@ -36,6 +39,8 @@ final class TerminalMetadataCoordinator {
     traceRecorder: TerminalRuntimeTraceRecorder? = nil,
     activityEventStore: (any ActivityEventSink)? = nil,
     policy: TerminalMetadataPolicy = TerminalMetadataPolicy(),
+    paneStatusStore: PaneStatusStore = .shared,
+    progressExpiry: Duration = .seconds(15),
     paneOwnerProvider: ((PaneContentID) -> WorkspaceRuntimeOwner?)? = nil,
     selectedWorkspaceTabStoreProvider: (() -> WorkspaceTabStore)? = nil,
     onSessionMetadataChanged: @escaping () -> Void = {},
@@ -62,6 +67,8 @@ final class TerminalMetadataCoordinator {
     self.traceRecorder = traceRecorder
     self.activityEventStore = activityEventStore
     self.policy = policy
+    self.paneStatusStore = paneStatusStore
+    self.progressExpiry = progressExpiry
     self.onSessionMetadataChanged = onSessionMetadataChanged
     self.onProjectionInvalidated = onProjectionInvalidated
     self.onTerminalWorkingDirectoryReported = onTerminalWorkingDirectoryReported
@@ -210,6 +217,7 @@ final class TerminalMetadataCoordinator {
     terminalRuntimeRegistry.updateRuntimeMetadataSnapshot(for: paneContentID) { snapshot in
       snapshot.progressMetadata = normalized
     }
+    publishStatus(PaneStatus(progress: normalized), for: paneContentID)
 
     guard progressStates[paneContentID] != normalized.state else {
       return
@@ -226,7 +234,24 @@ final class TerminalMetadataCoordinator {
     )
   }
 
-  deinit { notificationObservation?.cancel() }
+  /// A program that stops reporting without sending state 0 would leave the status up forever,
+  /// so every report restarts a countdown that clears it.
+  private func publishStatus(_ status: PaneStatus, for paneContentID: PaneContentID) {
+    progressExpiryTasks.removeValue(forKey: paneContentID)?.cancel()
+    paneStatusStore.set(status, for: paneContentID)
+    guard status != .none else { return }
+    progressExpiryTasks[paneContentID] = Task { [weak self, progressExpiry] in
+      try? await Task.sleep(for: progressExpiry)
+      guard !Task.isCancelled, let self else { return }
+      progressExpiryTasks[paneContentID] = nil
+      paneStatusStore.set(.none, for: paneContentID)
+    }
+  }
+
+  deinit {
+    notificationObservation?.cancel()
+    progressExpiryTasks.values.forEach { $0.cancel() }
+  }
 
   func stopObservingNotifications() {
     notificationObservation?.cancel()

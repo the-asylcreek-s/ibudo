@@ -137,6 +137,10 @@ extension BonsplitConfiguration {
       public var foregroundHex: String?
       /// Drop zones and the notification badge. Falls back to the system accent.
       public var highlightHex: String?
+      /// Paused progress glyph. Falls back to the system orange.
+      public var warningHex: String?
+      /// Failed progress glyph. Falls back to the system red.
+      public var errorHex: String?
 
       public init(
         backgroundHex: String? = nil,
@@ -146,8 +150,12 @@ extension BonsplitConfiguration {
         borderHex: String? = nil,
         accentHex: String? = nil,
         foregroundHex: String? = nil,
-        highlightHex: String? = nil
+        highlightHex: String? = nil,
+        warningHex: String? = nil,
+        errorHex: String? = nil
       ) {
+        self.warningHex = warningHex
+        self.errorHex = errorHex
         self.foregroundHex = foregroundHex
         self.highlightHex = highlightHex
         self.backgroundHex = backgroundHex

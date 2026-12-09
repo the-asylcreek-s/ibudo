@@ -223,6 +223,20 @@ enum TabBarColors {
         chromeColor(appearance.chromeColors.highlightHex).map { Color(nsColor: $0) } ?? notificationBadge
     }
 
+    static func statusTone(
+        _ tone: TabStatusTone, for appearance: BonsplitConfiguration.Appearance
+    ) -> Color {
+        switch tone {
+        case .accent: return notificationBadge(for: appearance)
+        case .warning:
+            return chromeColor(appearance.chromeColors.warningHex).map { Color(nsColor: $0) }
+                ?? Color(nsColor: .systemOrange)
+        case .error:
+            return chromeColor(appearance.chromeColors.errorHex).map { Color(nsColor: $0) }
+                ?? Color(nsColor: .systemRed)
+        }
+    }
+
     // MARK: - Shadows
 
     static var tabShadow: Color {
