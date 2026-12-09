@@ -7,11 +7,13 @@ final class SettingsNavigationModel {
   static let serversCategory = "Servers"
   static let categories = ConfigurationSettingCategory.allCases.map(\.rawValue)
     + [serversCategory, filesCategory]
+  static let themesAnchor = "appearance.theme"
   var showsAddServer = false
-  private(set) var category = ConfigurationSettingCategory.interface.rawValue
+  private(set) var category = ConfigurationSettingCategory.appearance.rawValue
   var search = "" { didSet { changed?() } }
   private(set) var revealedSetting: ConfigurationSetting?
-  private(set) var history = [ConfigurationSettingCategory.interface.rawValue]
+  private(set) var revealsThemes = false
+  private(set) var history = [ConfigurationSettingCategory.appearance.rawValue]
   private var historyIndex = 0
   var drafts: [ConfigurationSetting: SettingsFieldDraft] = [:]
   @ObservationIgnored var changed: (() -> Void)?
@@ -24,6 +26,7 @@ final class SettingsNavigationModel {
     guard Self.categories.contains(category) else { return }
     search = ""
     revealedSetting = nil
+    revealsThemes = false
     if self.category != category {
       history = Array(history.prefix(historyIndex + 1))
       history.append(category)
@@ -36,6 +39,11 @@ final class SettingsNavigationModel {
   func reveal(_ setting: ConfigurationSetting) {
     select(setting.category.rawValue)
     revealedSetting = setting
+  }
+
+  func revealThemes() {
+    select(ConfigurationSettingCategory.appearance.rawValue)
+    revealsThemes = true
   }
 
   func goBack() {
@@ -53,6 +61,7 @@ final class SettingsNavigationModel {
   private func restoreHistoryEntry() {
     search = ""
     revealedSetting = nil
+    revealsThemes = false
     category = history[historyIndex]
     changed?()
   }

@@ -49,17 +49,45 @@ struct SettingsRootView: View {
       .onChange(of: navigation.revealedSetting) { _, setting in
         if let setting { proxy.scrollTo(setting, anchor: .center) }
       }
+      .onChange(of: navigation.revealsThemes) { _, reveals in
+        if reveals { proxy.scrollTo(SettingsNavigationModel.themesAnchor, anchor: .top) }
+      }
     }.frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 
+  /// The theme list is not a `ConfigurationSetting`, so search knows it by these words.
+  private static let themeSearchWords =
+    "theme colour color dark light ghostty open vsx installed palette"
+
+  private var matchesTheme: Bool {
+    Self.themeSearchWords.localizedCaseInsensitiveContains(navigation.search)
+  }
+
   @ViewBuilder private var searchResults: some View {
-    if matches.isEmpty {
+    if matches.isEmpty && !matchesTheme {
       Section { Text("No settings match your search.").foregroundStyle(IbudoTheme.secondaryText) }
     }
     ForEach(ConfigurationSettingCategory.allCases, id: \.rawValue) { category in
       let settings = matches.filter { $0.category == category }
-      if !settings.isEmpty {
+      let showsTheme = category == .appearance && matchesTheme
+      if !settings.isEmpty || showsTheme {
         Section(category.rawValue) {
+          if showsTheme {
+            Button {
+              navigation.revealThemes()
+            } label: {
+              LabeledContent {
+                Image(systemName: "chevron.forward").foregroundStyle(IbudoTheme.tertiaryText)
+              } label: {
+                VStack(alignment: .leading, spacing: IbudoTheme.scaled(3)) {
+                  Text("Theme")
+                  Text(SettingsNavigationModel.themesAnchor).font(IbudoTheme.swiftUIFont(size: 11))
+                    .foregroundStyle(IbudoTheme.secondaryText)
+                }
+              }.contentShape(Rectangle())
+                .padding(.vertical, IbudoTheme.scaledExtra(4))
+            }.buttonStyle(.plain)
+          }
           ForEach(settings) { setting in
             Button {
               navigation.reveal(setting)
@@ -83,14 +111,8 @@ struct SettingsRootView: View {
 
   @ViewBuilder private var settingsControls: some View {
     switch navigation.category {
-    case ConfigurationSettingCategory.interface.rawValue:
-      settingsSection(
-        "Appearance", settings: [.backgroundOpacity, .backgroundGlass],
-        footer: "Appearance changes apply immediately.")
-      settingsSection(
-        "Typography",
-        settings: [.uiFont, .uiFontSize, .monoFont, .monoFontSize, .monoFontWeight],
-        footer: "Interface font changes apply immediately. Monospace changes reload supported local terminals.")
+    case ConfigurationSettingCategory.appearance.rawValue:
+      AppearanceSettingsView(configuration: configuration, navigation: navigation)
     case ConfigurationSettingCategory.terminal.rawValue:
       settingsSection("Ghostty", settings: [.ghosttyConfigPath, .ghosttyReadUserConfig])
       settingsSection(
@@ -122,19 +144,9 @@ struct SettingsRootView: View {
   )
     -> some View
   {
-    Section {
-      ForEach(settings) { setting in
-        SettingsFieldView(
-          setting: setting, configuration: configuration,
-          field: navigation.draft(for: setting, configuration: configuration)
-        )
-        .id(setting)
-      }
-    } header: {
-      Text(title).padding(.top, IbudoTheme.scaledExtra(6))
-    } footer: {
-      if let footer { Text(footer) }
-    }
+    SettingsSection(
+      title: title, settings: settings, footer: footer, configuration: configuration,
+      navigation: navigation)
   }
 }
 
