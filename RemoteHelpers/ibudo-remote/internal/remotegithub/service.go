@@ -35,10 +35,13 @@ type Service struct {
 	mu               sync.Mutex
 	contexts         map[string]*workflow
 	resolve          func(context.Context, string, map[string]string) (map[string]string, error)
+	network          *environmentCache
 }
 
 func New(git *remotegit.Service) *Service {
-	return &Service{git: git, baseline: sessionBaseline(), contexts: map[string]*workflow{}, resolve: resolveEnvironment, transport: networkTransport}
+	s := &Service{git: git, baseline: sessionBaseline(), contexts: map[string]*workflow{}, resolve: resolveEnvironment, transport: networkTransport}
+	s.network = newEnvironmentCache(s.captureNetworkEnvironment, networkEnvironmentTTL)
+	return s
 }
 
 // NewWithBaseline resolves session inputs anew for each workflow. The SSH helper

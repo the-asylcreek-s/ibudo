@@ -1287,6 +1287,11 @@ legacy GitHub workflow context with `local_owner_required` before dispatch.
 The verified direct GUI still has its legacy raw route. Managed SSH Git uses
 its existing helper transport.
 
+Network git commands (`fetch`, `pull`, `push` and `ls-remote` other than
+`--get-url`) run with the owner's captured repository shell environment, so
+credentials that the repository's shell supplies (for example a direnv token)
+reach git. If that capture fails, git runs with the server's own environment.
+
 ### GitHub mutation journal
 
 Direct and forwarded peers use the same five methods advertised in

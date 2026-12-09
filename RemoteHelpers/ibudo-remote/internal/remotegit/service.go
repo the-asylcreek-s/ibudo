@@ -17,9 +17,12 @@ type Service struct {
 	conflictAfterReplace func() // Test seam for external saves between publication and recapture.
 	Executable           string
 	RestrictReadCommands bool
-	mu                   sync.Mutex
-	repositories         map[string]string
-	conflictRoots        map[string]string
+	// NetworkEnvironment supplies the owner's repository shell environment for
+	// fetch, pull, push and ls-remote when the request has no snapshot.
+	NetworkEnvironment func(ctx context.Context, root string) (map[string]string, error)
+	mu                 sync.Mutex
+	repositories       map[string]string
+	conflictRoots      map[string]string
 }
 
 func New() *Service {
