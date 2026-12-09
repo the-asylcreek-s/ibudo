@@ -270,6 +270,7 @@ public struct IbudoSegmentedControl<Selection: Hashable>: NSViewRepresentable {
     {
       control.selectedSegment = index
     }
+    control.selectedSegmentBezelColor = IbudoTheme.nsAccent
     control.isEnabled = isEnabled
     control.setAccessibilityLabel(accessibilityLabel)
     if let accessibilityIdentifier {
