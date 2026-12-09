@@ -32,7 +32,9 @@ struct ThemePickerView: View {
           accessibilityIdentifier: "settings.theme.source"
         ) { model.tab = $0 }
         .frame(width: IbudoTheme.scaled(250))
-        TextField("Search themes", text: $model.query).textFieldStyle(.roundedBorder)
+        // A grouped Form shows a TextField's title as a row label and right-aligns its text.
+        TextField("Search themes", text: $model.query, prompt: Text("Search themes"))
+          .labelsHidden().multilineTextAlignment(.leading).textFieldStyle(.roundedBorder)
       }
       if let error = model.error {
         Text(error).font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(IbudoTheme.error)
