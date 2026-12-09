@@ -57,20 +57,20 @@ final class ThemePickerModelTests: XCTestCase {
         }, activeID: { activeID },
         pickedID: { owner.current.config.appearance.pickedThemeID },
         save: { owner.saveTheme($0, expected: try owner.source()) },
-        search: { _ in [] }, install: { _ in "" },
+        search: { _ in [] }, install: { _ in "" }, update: { _ in "" }, reapply: { _ in },
         delete: { try source.remove(localID: $0) }))
     return model
   }
 
-  func testInstalledListsDefaultThenBuiltInThenInstalledAndGhosttyFiltersByQuery() async throws {
+  func testInstalledListsDefaultThenBuiltInAndInstalledByNameAndGhosttyFiltersByQuery() async throws {
     let model = try model()
     await model.load()
 
     XCTAssertEqual(
-      model.rows.map(\.title), ["Default", "Gruvbox Dark Hard", "Gruvbox Light Hard", "Gruvbox Dark"])
+      model.rows.map(\.title), ["Default", "Gruvbox Dark", "Gruvbox Dark Hard", "Gruvbox Light Hard"])
     XCTAssertEqual(
       model.rows.map(\.subtitle),
-      ["Your Ghostty colours", "Built in", "Built in", "ns/ext · MIT"])
+      ["Your Ghostty colours", "ns/ext · MIT", "Built in", "Built in"])
 
     model.tab = .ghostty
     model.query = "GR"
@@ -169,7 +169,9 @@ final class ThemePickerModelTests: XCTestCase {
 
   private func openVSXModel(
     fake: FakeOpenVSX, installedIn directory: URL? = nil,
-    save: ((ThemePick) throws -> Bool)? = nil
+    save: ((ThemePick) throws -> Bool)? = nil,
+    update: @escaping (InstalledTheme) async throws -> String = { _ in "" },
+    reapply: @escaping (String) async -> Void = { _ in }
   ) -> ThemePickerModel {
     let owner = owner!
     let source = InstalledThemeSource(directory: directory ?? root.appendingPathComponent("themes"))
@@ -188,6 +190,7 @@ final class ThemePickerModelTests: XCTestCase {
               kind: "openvsx", extensionID: "ns/\(variant.extensionName)", version: "1",
               label: variant.label, license: "MIT"))
         },
+        update: update, reapply: reapply,
         delete: { try source.remove(localID: $0) }),
       debounce: .zero)
     model.tab = .openVSX
@@ -267,6 +270,73 @@ final class ThemePickerModelTests: XCTestCase {
     XCTAssertNil(model.variantErrors[variant.id])
     XCTAssertEqual(owner.current.config.appearance.pickedThemeID, "installed:ns.ext.mine")
     XCTAssertEqual(model.listing.installed.map(\.summary.id), ["installed:ns.ext.mine"])
+  }
+
+  private func installMine(version: String) throws -> String {
+    try InstalledThemeSource(directory: root.appendingPathComponent("themes")).install(
+      .gruvboxDark,
+      origin: InstalledThemeOrigin(
+        kind: "openvsx", extensionID: "ns/ext", version: version, label: "Mine", license: "MIT"))
+  }
+
+  func testChoosingAnInstalledVariantPicksItWithoutFetchingAgain() async throws {
+    let fake = FakeOpenVSX()
+    let model = openVSXModel(fake: fake)
+    _ = try installMine(version: "0.1")  // The variant below is version 1.
+    await model.load()
+
+    await model.choose(extensionNamed("ext").variants[0])
+
+    let installs = await fake.installs
+    XCTAssertEqual(installs, 0)
+    XCTAssertTrue(model.fetching.isEmpty)
+    XCTAssertEqual(owner.current.config.appearance.pickedThemeID, "installed:ns.ext.mine")
+  }
+
+  func testUpdatingReinstallsKeepsThePickAndReappliesOnlyAPickedTheme() async throws {
+    let fake = FakeOpenVSX()
+    var updates = 0
+    var reapplied: [String] = []
+    let model = openVSXModel(
+      fake: fake,
+      update: { _ in
+        updates += 1
+        return try self.installMine(version: "\(updates + 1)")
+      },
+      reapply: { reapplied.append($0) })
+    _ = try installMine(version: "1")
+    await model.load()
+    model.tab = .installed
+    let row = try XCTUnwrap(model.rows.first(where: model.canDelete))
+
+    await model.update(row)
+    XCTAssertEqual(model.listing.installed.first?.origin?.version, "2")
+    XCTAssertNil(owner.current.config.appearance.pickedThemeID)
+    XCTAssertEqual(reapplied, [])
+
+    model.choose(row)
+    await model.update(row)
+
+    XCTAssertEqual(updates, 2)
+    XCTAssertEqual(model.listing.installed.map(\.summary.id), ["installed:ns.ext.mine"])
+    XCTAssertEqual(model.listing.installed.first?.origin?.version, "3")
+    XCTAssertEqual(owner.current.config.appearance.pickedThemeID, "installed:ns.ext.mine")
+    XCTAssertEqual(reapplied, ["installed:ns.ext.mine"])
+    XCTAssertNil(model.error)
+    XCTAssertTrue(model.fetching.isEmpty)
+  }
+
+  func testUpdatingAThemeTheExtensionNoLongerHasKeepsTheFileAndShowsTheError() async throws {
+    let model = openVSXModel(fake: FakeOpenVSX(), update: { _ in throw OpenVSXError.themeGone })
+    _ = try installMine(version: "1")
+    await model.load()
+    model.tab = .installed
+
+    await model.update(try XCTUnwrap(model.rows.first(where: model.canDelete)))
+
+    XCTAssertEqual(model.error, "This theme is no longer in the extension.")
+    XCTAssertEqual(model.listing.installed.first?.origin?.version, "1")
+    XCTAssertTrue(model.fetching.isEmpty)
   }
 
   func testAnInstallFailureLeavesTheConfigAndShowsTheRowError() async throws {

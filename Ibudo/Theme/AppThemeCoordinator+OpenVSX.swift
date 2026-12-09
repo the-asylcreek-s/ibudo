@@ -12,6 +12,17 @@ extension AppThemeCoordinator {
     return try await client.install(variant, into: source)
   }
 
+  /// Re-fetches an installed Open VSX theme from its extension's latest version and returns its
+  /// local id. Throws `ThemeError.notFound` when there is no configuration yet or the theme did
+  /// not come from Open VSX.
+  func updateOpenVSX(
+    _ theme: InstalledTheme, client: OpenVSXThemeClient = OpenVSXThemeClient()
+  ) async throws -> String {
+    guard let configuration, let origin = theme.origin else { throw ThemeError.notFound }
+    let source = InstalledThemeSource(directory: Self.installedThemesDirectory(configuration))
+    return try await client.update(origin, into: source)
+  }
+
   /// Deletes an installed theme's file by its local id. Throws `ThemeError.notFound` when there is
   /// no configuration yet or no such theme.
   func deleteInstalled(localID: String) throws {

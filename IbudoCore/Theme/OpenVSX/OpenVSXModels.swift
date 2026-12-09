@@ -82,6 +82,8 @@ public enum OpenVSXError: LocalizedError, Equatable, Sendable {
   case tooLarge
   case invalidResponse
   case unsafePath
+  /// An update found the extension without the installed theme.
+  case themeGone
 
   public var errorDescription: String? {
     switch self {
@@ -90,6 +92,7 @@ public enum OpenVSXError: LocalizedError, Equatable, Sendable {
     case .tooLarge: "Open VSX sent a response that is too large."
     case .invalidResponse: "Open VSX sent a response that could not be read."
     case .unsafePath: "The theme refers to a file outside its extension."
+    case .themeGone: "This theme is no longer in the extension."
     }
   }
 }
