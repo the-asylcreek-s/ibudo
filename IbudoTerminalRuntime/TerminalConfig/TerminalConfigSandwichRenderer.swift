@@ -106,6 +106,8 @@ public struct TerminalConfigSandwichRenderer: Sendable {
       "font-size = \(format(value))"
     case .fontWeight(let value):
       "font-variation = wght=\(value)"
+    case .fontStyle(let value):
+      #"font-style = "\#(escape(value))""#
     case .shellIntegration(let enabled):
       "shell-integration = \(enabled ? "detect" : "none")"
     case .background(let hex): "background = \(hex)"

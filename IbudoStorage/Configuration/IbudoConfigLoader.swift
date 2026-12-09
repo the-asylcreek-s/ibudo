@@ -130,6 +130,9 @@ public struct IbudoConfigLoader {
     "appearance.ui_font": { value, config in
       config.appearance.uiFont = try nonEmptyString(value, key: "appearance.ui_font")
     },
+    "appearance.ui_font_style": { value, config in
+      config.appearance.uiFontStyle = try nonEmptyString(value, key: "appearance.ui_font_style")
+    },
     "appearance.ui_font_size": { value, config in
       config.appearance.uiFontSize = try double(
         value, key: "appearance.ui_font_size", range: FontResolver.uiSizeRange)
@@ -144,6 +147,9 @@ public struct IbudoConfigLoader {
     "appearance.mono_font_weight": { value, config in
       config.appearance.monoFontWeight = try int(
         value, key: "appearance.mono_font_weight", range: FontResolver.weightRange)
+    },
+    "appearance.mono_font_style": { value, config in
+      config.appearance.monoFontStyle = try nonEmptyString(value, key: "appearance.mono_font_style")
     },
     "browser.default_search_engine": { value, config in
       config.browser.defaultSearchEngine = try enumValue(

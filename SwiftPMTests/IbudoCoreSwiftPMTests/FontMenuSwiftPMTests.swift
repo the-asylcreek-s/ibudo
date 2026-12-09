@@ -36,6 +36,24 @@ struct FontMenuSwiftPMTests {
     #expect(FontMenu.systemMonoChoice(FontResolver.resolve(.init(), ghostty: nil)) == nil)
   }
 
+  @Test func monoStyleDefaultSaysWhetherGhosttysStyleStays() {
+    let ghostty = GhosttyFontDefaults(families: ["Maple Mono"], size: 13)
+    func label(_ preferences: FontPreferences, _ ghostty: GhosttyFontDefaults?) -> String {
+      FontMenu.defaultMonoStyleLabel(FontResolver.resolve(preferences, ghostty: ghostty))
+    }
+    #expect(label(.init(), ghostty) == "From Ghostty")
+    #expect(label(.init(monoFamily: "Maple Mono"), ghostty) == "From Ghostty")
+    #expect(label(.init(monoFamily: "Menlo"), ghostty) == "Default")
+    #expect(label(.init(), .init(families: [], size: 13)) == "Default")
+    #expect(label(.init(), nil) == "Default")
+  }
+
+  @Test func interfaceStylesDropOnlyTheCondensedFaces() {
+    let names = ["Regular", "Regular Italic", "Light", "Condensed Bold", "Condensed Black", "Bold"]
+    #expect(FontMenu.uiStyleNames(names) == ["Regular", "Regular Italic", "Light", "Bold"])
+    #expect(FontMenu.uiStyleNames([]) == [])
+  }
+
   @Test func fractionalSizesKeepTheirDecimals() {
     #expect(FontMenu.defaultSizeLabel(14.5) == "Default (14.5)")
     #expect(FontMenu.sizeText(15) == "15")

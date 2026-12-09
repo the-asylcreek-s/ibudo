@@ -8,24 +8,31 @@ public enum FontFamily: Equatable, Sendable {
 /// What the user set in `appearance.*`; nil means "not set".
 public struct FontPreferences: Equatable, Sendable {
   public var uiFamily: String?
+  public var uiStyle: String?
   public var uiSize: Double
   public var monoFamily: String?
   public var monoSize: Double?
   /// 100...900.
   public var monoWeight: Int?
+  /// A face name of `monoFamily`, like "Italic".
+  public var monoStyle: String?
 
   public init(
     uiFamily: String? = nil,
+    uiStyle: String? = nil,
     uiSize: Double = FontResolver.baseUISize,
     monoFamily: String? = nil,
     monoSize: Double? = nil,
-    monoWeight: Int? = nil
+    monoWeight: Int? = nil,
+    monoStyle: String? = nil
   ) {
     self.uiFamily = uiFamily
+    self.uiStyle = uiStyle
     self.uiSize = uiSize
     self.monoFamily = monoFamily
     self.monoSize = monoSize
     self.monoWeight = monoWeight
+    self.monoStyle = monoStyle
   }
 }
 
@@ -41,37 +48,45 @@ public struct GhosttyFontDefaults: Equatable, Sendable {
   }
 }
 
-/// What to inject into the terminal config. Size and weight are only set when the user set them,
-/// so a user's own Ghostty values are never overridden.
+/// What to inject into the terminal config. Size, weight and style are only set when the user set
+/// them, so a user's own Ghostty values are never overridden.
 public struct TerminalFontPlan: Equatable, Sendable {
   public var family: String?
   public var size: Double?
   public var weight: Int?
+  public var style: String?
 
-  public init(family: String? = nil, size: Double? = nil, weight: Int? = nil) {
+  public init(
+    family: String? = nil, size: Double? = nil, weight: Int? = nil, style: String? = nil
+  ) {
     self.family = family
     self.size = size
     self.weight = weight
+    self.style = style
   }
 }
 
 public struct ResolvedFonts: Equatable, Sendable {
   public var ui: FontFamily
   public var uiSize: Double
+  public var uiStyle: String?
   public var mono: FontFamily
   public var monoSize: Double
   public var monoWeight: Int
+  public var monoStyle: String?
   public var terminal: TerminalFontPlan
 
   public init(
     ui: FontFamily, uiSize: Double, mono: FontFamily, monoSize: Double, monoWeight: Int,
-    terminal: TerminalFontPlan
+    terminal: TerminalFontPlan, uiStyle: String? = nil, monoStyle: String? = nil
   ) {
     self.ui = ui
     self.uiSize = uiSize
+    self.uiStyle = uiStyle
     self.mono = mono
     self.monoSize = monoSize
     self.monoWeight = monoWeight
+    self.monoStyle = monoStyle
     self.terminal = terminal
   }
 
@@ -95,6 +110,7 @@ public enum FontResolver {
   {
     let uiFamily = nonEmpty(preferences.uiFamily)
     let monoFamily = nonEmpty(preferences.monoFamily)
+    let monoStyle = nonEmpty(preferences.monoStyle)
     let ghosttyFamily = ghostty?.families.first { !$0.isEmpty }
 
     let mono: FontFamily
@@ -123,7 +139,10 @@ public enum FontResolver {
       monoSize: preferences.monoSize ?? ghostty?.size ?? baseUISize,
       monoWeight: preferences.monoWeight ?? defaultMonoWeight,
       terminal: TerminalFontPlan(
-        family: terminalFamily, size: preferences.monoSize, weight: preferences.monoWeight)
+        family: terminalFamily, size: preferences.monoSize, weight: preferences.monoWeight,
+        style: monoStyle),
+      uiStyle: nonEmpty(preferences.uiStyle),
+      monoStyle: monoStyle
     )
   }
 
@@ -164,6 +183,18 @@ public enum FontMenu {
   public static func systemMonoChoice(_ defaults: ResolvedFonts) -> (value: String, label: String)? {
     guard case .named = defaults.mono else { return nil }
     return (FontResolver.systemMonospacedFamily, "System monospace")
+  }
+
+  /// What the unset item of the monospace style pop-up means: Ghostty's own `font-style` stays in
+  /// force only while Ghostty also supplies the family.
+  public static func defaultMonoStyleLabel(_ defaults: ResolvedFonts) -> String {
+    defaults.terminal.family == nil && defaults.mono != .system ? "From Ghostty" : "Default"
+  }
+
+  /// Face names for the interface font pop-up. The condensed system faces are upright-only and
+  /// heavier call sites would not follow their width.
+  public static func uiStyleNames(_ names: [String]) -> [String] {
+    names.filter { !$0.hasPrefix("Condensed") }
   }
 
   public static func defaultSizeLabel(_ size: Double) -> String { "Default (\(sizeText(size)))" }

@@ -51,7 +51,10 @@ struct AppearanceSettingsView: View {
     }
     SettingsSection(
       title: "Fonts",
-      settings: [.uiFont, .uiFontSize, .monoFont, .monoFontSize, .monoFontWeight],
+      settings: [
+        .uiFont, .uiFontStyle, .uiFontSize, .monoFont, .monoFontStyle, .monoFontSize,
+        .monoFontWeight,
+      ],
       footer:
         "Interface font changes apply immediately. Monospace changes reload supported local terminals.",
       configuration: configuration, navigation: navigation)
