@@ -42,16 +42,18 @@ struct AppearanceSettingsView: View {
   var body: some View {
     Section {
       ThemePickerView(model: themes, configuration: configuration)
-        .id(SettingsNavigationModel.themesAnchor)
     } header: {
+      // On the header, so revealing the themes shows the section title too.
       Text("Theme").padding(.top, IbudoTheme.scaledExtra(6))
+        .id(SettingsNavigationModel.themesAnchor)
     } footer: {
       Text("Theme changes apply immediately to the app and to local terminals.")
     }
     SettingsSection(
       title: "Fonts",
       settings: [.uiFont, .uiFontSize, .monoFont, .monoFontSize, .monoFontWeight],
-      footer: "Interface font changes apply immediately. Monospace changes reload supported local terminals.",
+      footer:
+        "Interface font changes apply immediately. Monospace changes reload supported local terminals.",
       configuration: configuration, navigation: navigation)
     SettingsSection(
       title: "Window", settings: [.backgroundOpacity, .backgroundGlass],
