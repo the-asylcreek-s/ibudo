@@ -34,6 +34,7 @@ struct GitBranchParserSwiftPMTests {
           objectID: try GitObjectID(Self.objectID("a")),
           upstreamFullRefName: "refs/remotes/origin/feature/nested",
           upstreamDisplayName: "origin/feature/nested",
+          upstreamTrack: .upToDate,
           isCurrent: true,
           checkedOutWorktreePath: "/worktrees/nested"
         )
@@ -134,7 +135,7 @@ struct GitBranchParserSwiftPMTests {
       ],
       [
         "refs/heads/gone-upstream", Self.objectID("b"),
-        "refs/remotes/origin/deleted", " ", "", "",
+        "refs/remotes/origin/deleted", " ", "", "", "gone",
       ],
     ])
 
@@ -148,6 +149,44 @@ struct GitBranchParserSwiftPMTests {
     #expect(entries[0].fullRefName == "refs/heads/gone-upstream")
     #expect(entries[0].upstreamFullRefName == "refs/remotes/origin/deleted")
     #expect(entries[0].upstreamDisplayName == "origin/deleted")
+    #expect(entries[0].upstreamTrack == .gone)
+  }
+
+  /// Strings are what `%(upstream:track,nobracket)` printed in a real repository (Git 2.54).
+  @Test(arguments: [
+    ("", GitBranchUpstreamTrack.upToDate),
+    ("ahead 1", .ahead(1)),
+    ("behind 12", .behind(12)),
+    ("ahead 1, behind 2", .diverged(ahead: 1, behind: 2)),
+    ("gone", .gone),
+  ])
+  func parsesUpstreamTrackOfBranchesWithAnUpstream(text: String, expected: GitBranchUpstreamTrack)
+    throws
+  {
+    let output = Self.output([
+      ["refs/heads/main", Self.objectID("a"), "refs/remotes/origin/main", "*", "", "", text]
+    ])
+
+    let entries = try GitBranchParser.parseBranches(
+      output, repoRoot: "/repo", configuredRemoteNames: ["origin"]
+    ).get()
+
+    #expect(entries[0].upstreamTrack == expected)
+  }
+
+  @Test
+  func branchWithoutUpstreamHasNoTrackAndUnknownWordingIsNotTrusted() throws {
+    let output = Self.output([
+      ["refs/heads/plain", Self.objectID("a"), "", " ", "", "", ""],
+      ["refs/heads/odd", Self.objectID("b"), "refs/remotes/origin/odd", " ", "", "", "voraus 1"],
+    ])
+
+    let entries = try GitBranchParser.parseBranches(
+      output, repoRoot: "/repo", configuredRemoteNames: ["origin"]
+    ).get()
+
+    #expect(entries[0].upstreamTrack == nil)
+    #expect(entries[1].upstreamTrack == nil)
   }
 
   @Test
@@ -212,9 +251,10 @@ struct GitBranchParserSwiftPMTests {
     #expect(entries.isEmpty)
   }
 
+  /// Records may omit the trailing `upstream:track` field; it then reads as empty.
   private static func output(_ records: [[String]]) -> Data {
     Data(
-      records.flatMap { record in
+      records.map { $0.count == 6 ? $0 + [""] : $0 }.flatMap { record in
         Array((record.joined(separator: "\0") + "\0\n").utf8)
       })
   }

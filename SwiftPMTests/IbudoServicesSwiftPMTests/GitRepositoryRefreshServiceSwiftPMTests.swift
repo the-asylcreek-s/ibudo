@@ -322,7 +322,7 @@ struct GitRepositoryRefreshServiceSwiftPMTests {
       "/worktrees/control\(GitParseFormat.fieldSeparator)"
       + "\(GitParseFormat.recordSeparator)\nrefs/heads/not-a-record"
     let fields = [
-      "refs/heads/main", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "", "*", "", path,
+      "refs/heads/main", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "", "*", "", path, "",
     ]
     let runner = BranchRefreshFixtureGitCommandRunner(
       branchOutput: Data((fields.joined(separator: "\0") + "\0\n").utf8))

@@ -243,6 +243,27 @@ extension BuiltInActions {
         actions: actions,
         handler: actions.deleteBranch
       ),
+      branchMutationDescriptor(
+        id: .init(GitBranchActionID.fastForwardBranch.rawValue),
+        title: "Fast-Forward Branch",
+        fields: ["repository_id", "full_ref_name"],
+        actions: actions,
+        handler: actions.fastForwardBranch
+      ),
+      branchMutationDescriptor(
+        id: .init(GitBranchActionID.setUpstream.rawValue),
+        title: "Set Upstream",
+        fields: ["repository_id", "full_ref_name", "upstream_full_ref_name"],
+        actions: actions,
+        handler: actions.setUpstream
+      ),
+      branchMutationDescriptor(
+        id: .init(GitBranchActionID.unsetUpstream.rawValue),
+        title: "Unset Upstream",
+        fields: ["repository_id", "full_ref_name"],
+        actions: actions,
+        handler: actions.unsetUpstream
+      ),
     ]
   }
 

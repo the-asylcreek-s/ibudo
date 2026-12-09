@@ -13,6 +13,16 @@ public struct GitBranchID: Sendable, Codable, Equatable, Hashable {
   }
 }
 
+/// How a local branch relates to its configured upstream, from Git's own `upstream:track`.
+public enum GitBranchUpstreamTrack: Sendable, Codable, Equatable {
+  case upToDate
+  case ahead(Int)
+  case behind(Int)
+  case diverged(ahead: Int, behind: Int)
+  /// The upstream is configured but its ref no longer exists.
+  case gone
+}
+
 public struct GitBranchEntry: Sendable, Codable, Equatable {
   public let fullRefName: String
   public let displayName: String
@@ -21,6 +31,8 @@ public struct GitBranchEntry: Sendable, Codable, Equatable {
   public let remoteName: String?
   public let upstreamFullRefName: String?
   public let upstreamDisplayName: String?
+  /// Nil when the branch has no upstream.
+  public let upstreamTrack: GitBranchUpstreamTrack?
   public let isCurrent: Bool
   public let checkedOutWorktreePath: String?
 
@@ -65,6 +77,7 @@ public struct GitBranchEntry: Sendable, Codable, Equatable {
     remoteName: String? = nil,
     upstreamFullRefName: String? = nil,
     upstreamDisplayName: String? = nil,
+    upstreamTrack: GitBranchUpstreamTrack? = nil,
     isCurrent: Bool = false,
     checkedOutWorktreePath: String? = nil
   ) {
@@ -75,6 +88,7 @@ public struct GitBranchEntry: Sendable, Codable, Equatable {
     self.remoteName = remoteName
     self.upstreamFullRefName = upstreamFullRefName
     self.upstreamDisplayName = upstreamDisplayName
+    self.upstreamTrack = upstreamTrack
     self.isCurrent = isCurrent
     self.checkedOutWorktreePath = checkedOutWorktreePath
   }
@@ -182,6 +196,9 @@ public enum GitBranchActionID: String, Sendable, Equatable, Hashable, CaseIterab
   case checkoutRemoteBranch = "git.checkout_remote_branch"
   case switchBranch = "git.switch_branch"
   case deleteBranch = "git.delete_branch"
+  case fastForwardBranch = "git.fast_forward_branch"
+  case setUpstream = "git.set_upstream"
+  case unsetUpstream = "git.unset_upstream"
 }
 
 public struct GitCreateBranchTarget: Sendable, Equatable {
@@ -220,6 +237,18 @@ public struct GitLocalBranchFastForwardTarget: Sendable, Equatable {
     self.objectID = objectID
     self.remoteName = remoteName
     self.remoteFullRefName = remoteFullRefName
+  }
+}
+
+public struct GitSetBranchUpstreamTarget: Sendable, Equatable {
+  public let repositoryID: GitRepositoryID
+  public let fullRefName: String
+  public let upstreamFullRefName: String
+
+  public init(repositoryID: GitRepositoryID, fullRefName: String, upstreamFullRefName: String) {
+    self.repositoryID = repositoryID
+    self.fullRefName = fullRefName
+    self.upstreamFullRefName = upstreamFullRefName
   }
 }
 
@@ -306,15 +335,12 @@ public enum GitBranchPrimaryAction: Sendable, Equatable {
 }
 
 public enum GitBranchSecondaryAction: Sendable, Equatable {
-  case none
   case openRenameCurrentBranchModal(GitCurrentBranchTarget)
   case openCheckoutRemoteBranchModal(GitRemoteBranchTarget)
   case deleteLocal(GitLocalBranchDeleteTarget)
 
-  public var actionID: GitBranchActionID? {
+  public var actionID: GitBranchActionID {
     switch self {
-    case .none:
-      nil
     case .openRenameCurrentBranchModal:
       .openRenameCurrentBranchModal
     case .openCheckoutRemoteBranchModal:
@@ -328,7 +354,7 @@ public enum GitBranchSecondaryAction: Sendable, Equatable {
 public struct GitBranchRowPolicy: Sendable, Equatable {
   public let availability: GitBranchRowAvailability
   public let primary: GitBranchPrimaryAction
-  public let secondary: GitBranchSecondaryAction
+  public let secondaries: [GitBranchSecondaryAction]
 
   public static func policy(
     for branch: GitBranchEntry,
@@ -366,31 +392,35 @@ public struct GitBranchRowPolicy: Sendable, Equatable {
       return Self(
         availability: .current,
         primary: .unavailable,
-        secondary: .openRenameCurrentBranchModal(
-          GitCurrentBranchTarget(
-            repositoryID: repositoryID,
-            fullRefName: branch.fullRefName
+        secondaries: [
+          .openRenameCurrentBranchModal(
+            GitCurrentBranchTarget(
+              repositoryID: repositoryID,
+              fullRefName: branch.fullRefName
+            )
           )
-        )
+        ]
       )
     }
     if let path = branch.checkedOutWorktreePath {
       return Self(
         availability: .checkedOutInOtherWorktree(path: path),
         primary: .unavailable,
-        secondary: .none
+        secondaries: []
       )
     }
     return Self(
       availability: .available,
       primary: .switchLocal(target),
-      secondary: .deleteLocal(
-        GitLocalBranchDeleteTarget(
-          repositoryID: repositoryID,
-          fullRefName: branch.fullRefName,
-          objectID: branch.objectID
+      secondaries: [
+        .deleteLocal(
+          GitLocalBranchDeleteTarget(
+            repositoryID: repositoryID,
+            fullRefName: branch.fullRefName,
+            objectID: branch.objectID
+          )
         )
-      )
+      ]
     )
   }
 
@@ -401,13 +431,15 @@ public struct GitBranchRowPolicy: Sendable, Equatable {
     status: GitBranchSnapshot,
     repositoryID: GitRepositoryID
   ) -> Self {
-    let secondary = GitBranchSecondaryAction.openCheckoutRemoteBranchModal(
-      GitRemoteBranchTarget(
-        repositoryID: repositoryID,
-        fullRefName: branch.fullRefName,
-        proposedLocalName: branch.localName
+    let secondaries = [
+      GitBranchSecondaryAction.openCheckoutRemoteBranchModal(
+        GitRemoteBranchTarget(
+          repositoryID: repositoryID,
+          fullRefName: branch.fullRefName,
+          proposedLocalName: branch.localName
+        )
       )
-    )
+    ]
     switch derivedState {
     case .free:
       return Self(
@@ -419,7 +451,7 @@ public struct GitBranchRowPolicy: Sendable, Equatable {
             localName: branch.localName
           )
         ),
-        secondary: secondary
+        secondaries: secondaries
       )
     case .sameUpstream(let localFullRefName):
       guard
@@ -428,7 +460,7 @@ public struct GitBranchRowPolicy: Sendable, Equatable {
         return Self(
           availability: .unavailable,
           primary: .unavailable,
-          secondary: secondary
+          secondaries: secondaries
         )
       }
       let isCurrent =
@@ -438,14 +470,14 @@ public struct GitBranchRowPolicy: Sendable, Equatable {
         return Self(
           availability: .available,
           primary: .unavailable,
-          secondary: secondary
+          secondaries: secondaries
         )
       }
       if let path = local.checkedOutWorktreePath {
         return Self(
           availability: .checkedOutInOtherWorktree(path: path),
           primary: .unavailable,
-          secondary: secondary
+          secondaries: secondaries
         )
       }
       return Self(
@@ -456,13 +488,13 @@ public struct GitBranchRowPolicy: Sendable, Equatable {
             fullRefName: localFullRefName
           )
         ),
-        secondary: secondary
+        secondaries: secondaries
       )
     case .conflicting:
       return Self(
         availability: .unavailable,
         primary: .unavailable,
-        secondary: secondary
+        secondaries: secondaries
       )
     }
   }

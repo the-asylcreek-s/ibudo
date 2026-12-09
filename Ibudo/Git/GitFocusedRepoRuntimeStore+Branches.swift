@@ -163,6 +163,39 @@ extension GitFocusedRepoRuntimeStore {
     )
   }
 
+  func fastForwardBranch(
+    target: GitLocalBranchTarget,
+    context: ActionContextSnapshot
+  ) async -> GitActionResult {
+    await performBranchMutation(
+      .fastForward(target),
+      actionID: ActionID(GitBranchActionID.fastForwardBranch.rawValue),
+      context: context
+    )
+  }
+
+  func setBranchUpstream(
+    target: GitSetBranchUpstreamTarget,
+    context: ActionContextSnapshot
+  ) async -> GitActionResult {
+    await performBranchMutation(
+      .setUpstream(target),
+      actionID: ActionID(GitBranchActionID.setUpstream.rawValue),
+      context: context
+    )
+  }
+
+  func unsetBranchUpstream(
+    target: GitLocalBranchTarget,
+    context: ActionContextSnapshot
+  ) async -> GitActionResult {
+    await performBranchMutation(
+      .unsetUpstream(target),
+      actionID: ActionID(GitBranchActionID.unsetUpstream.rawValue),
+      context: context
+    )
+  }
+
   func deleteBranch(
     target: GitLocalBranchDeleteTarget,
     context: ActionContextSnapshot,
@@ -614,6 +647,11 @@ extension GitFocusedRepoRuntimeStore {
       }
       return branch.checkedOutWorktreePath == nil
         ? nil : GitBranchActionHandlers.otherWorktree()
+    case GitBranchActionID.fastForwardBranch.rawValue,
+      GitBranchActionID.setUpstream.rawValue,
+      GitBranchActionID.unsetUpstream.rawValue:
+      return Self.upstreamActionUnavailability(
+        request, snapshot: snapshot, currentFullRef: authoritativeCurrentFullRef(in: snapshot))
     default:
       return GitBranchActionHandlers.missingTarget()
     }
@@ -783,6 +821,9 @@ extension GitFocusedRepoRuntimeStore {
     case "git.checkout_remote_branch": "Check out remote branch"
     case "git.switch_branch": "Switch branch"
     case "git.delete_branch": "Delete branch"
+    case "git.fast_forward_branch": "Fast-forward branch"
+    case "git.set_upstream": "Set upstream"
+    case "git.unset_upstream": "Unset upstream"
     default: "Git branch operation"
     }
     recordActivity?(

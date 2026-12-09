@@ -346,3 +346,17 @@ func TestHostGitStashUntrackedFingerprintNeedsNoMutationLease(t *testing.T) {
 		t.Fatalf("object write bypassed lease: %s", code)
 	}
 }
+
+func TestHostGitLocalBranchActionsRequireALease(t *testing.T) {
+	t.Parallel()
+	for _, args := range [][]string{
+		{"merge", "--ff-only", "refs/remotes/origin/topic"},
+		{"fetch", ".", "refs/remotes/origin/topic:refs/heads/topic"},
+		{"branch", "--set-upstream-to=refs/remotes/origin/topic", "--", "topic"},
+		{"branch", "--unset-upstream", "--", "topic"},
+	} {
+		if !gitRequiresLease(gitrepository.Request{Method: "git.run", Arguments: args}) {
+			t.Fatalf("local branch action missing lease: %v", args)
+		}
+	}
+}
