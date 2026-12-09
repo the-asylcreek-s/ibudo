@@ -36,7 +36,7 @@ extension GhosttyTerminalRuntimeSPMTests {
     )
     adapter.terminalDidAttachSurface(paneID)
 
-    _ = await waitUntil { !reports.isEmpty }
+    #expect(await waitUntil { !reports.isEmpty })
 
     #expect(reports.first?.status == .exited(code: 0))
     let renderedConfiguration = try #require(adapter.debugRenderedConfiguration(for: paneID))
