@@ -19,7 +19,7 @@ final class AppThemeCoordinator {
   private let ghosttyColors: @MainActor (ConfigurationBootstrapResult) -> ResolvedTerminalColors?
   private let ghosttyDefaults: @MainActor () -> ResolvedTerminalColors?
   private let systemAppearance: @MainActor () -> ThemeDefinition.Appearance
-  private var configuration: ConfigurationBootstrapResult?
+  private(set) var configuration: ConfigurationBootstrapResult?
   private var generation = 0
   private var observer: SystemAppearanceObserver?
 
@@ -72,15 +72,18 @@ final class AppThemeCoordinator {
     if changed { reloadTerminals() }
   }
 
-  /// Applies a theme by its source-qualified id, as the config's `theme` would name it.
-  func pick(_ qualifiedID: String) async {
+  /// Applies a theme by its source-qualified id, as the config's `theme` would name it. Returns
+  /// whether it was applied.
+  @discardableResult
+  func pick(_ qualifiedID: String) async -> Bool {
     guard let configuration,
       let theme = try? await catalog(configuration).load(qualified: qualifiedID)
-    else { return }
+    else { return false }
     generation += 1
     apply(
       ThemeResolution(
         theme: theme, qualifiedID: qualifiedID, origin: .picked, writesTerminalOverrides: true))
+    return true
   }
 
   /// Re-resolves when macOS switches between light and dark, while the bundled default is in use.
@@ -99,15 +102,20 @@ final class AppThemeCoordinator {
     }
   }
 
+  /// `<config root>/themes`, where installed themes live.
+  static func installedThemesDirectory(_ configuration: ConfigurationBootstrapResult) -> URL {
+    configuration.paths.configURL.deletingLastPathComponent()
+      .appendingPathComponent("themes", isDirectory: true)
+  }
+
   /// Themes the user installed, then Ghostty theme files, then the ones shipped in the app.
   static func productionCatalog(_ configuration: ConfigurationBootstrapResult) -> ThemeCatalog {
-    let configRoot = configuration.paths.configURL.deletingLastPathComponent()
     let ghosttyConfig = NSString(string: configuration.config.ghostty.configPath)
       .expandingTildeInPath
     let ghosttyThemes = URL(fileURLWithPath: ghosttyConfig).deletingLastPathComponent()
       .appendingPathComponent("themes", isDirectory: true)
     var sources: [any ThemeSource] = [
-      InstalledThemeSource(directory: configRoot.appendingPathComponent("themes", isDirectory: true)),
+      InstalledThemeSource(directory: installedThemesDirectory(configuration)),
       GhosttyFilesThemeSource(directories: [ghosttyThemes]),
     ]
     if let bundled = IbudoWebAssets.bundledThemesDirectory {
