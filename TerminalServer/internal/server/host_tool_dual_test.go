@@ -87,8 +87,11 @@ func existingToolTmux(t *testing.T, home, tmux string) (string, func(...string) 
 		}
 		return strings.TrimSpace(string(output))
 	}
+	t.Cleanup(func() {
+		_ = exec.Command(tmux, "-S", path, "kill-server").Run()
+		_ = os.Remove(path) // tmux leaves the socket file behind
+	})
 	run("-f", "/dev/null", "new-session", "-d", "-s", "old", "/bin/sh")
-	t.Cleanup(func() { _ = exec.Command(tmux, "-S", path, "kill-server").Run() })
 	return path, run
 }
 
