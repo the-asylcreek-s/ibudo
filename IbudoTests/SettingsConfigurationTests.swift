@@ -358,6 +358,20 @@ final class SettingsConfigurationTests: XCTestCase {
     XCTAssertEqual(cancel.midY, bounds.midY, accuracy: 1)
   }
 
+  func testRepeatedAppearanceChangesDoNotGrowTheWindowMinimumHeight() throws {
+    let controller = SettingsWindowController(configuration: owner)
+    defer { controller.close() }
+    let window = try XCTUnwrap(controller.window)
+    controller.present()
+    let initial = window.minSize.height
+
+    for step in 0..<60 {
+      AppAppearanceState.shared.apply(opacity: step.isMultiple(of: 2) ? 0.6 : 0.7, glass: "regular")
+    }
+
+    XCTAssertEqual(window.minSize.height, initial)
+  }
+
   func testSettingsWindowOwnershipIsIndependentOfFirstResponder() {
     let controller = SettingsWindowController(configuration: owner)
     XCTAssertTrue(SettingsWindowController.owns(controller.window))
