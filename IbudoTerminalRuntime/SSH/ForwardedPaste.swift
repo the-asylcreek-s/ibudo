@@ -93,7 +93,11 @@ extension TerminalRuntimeRegistry {
       // A managed SSH pane uploads through the owner's SSH session, as on This Mac. The transfer
       // request is bound only when the owner advertises the methods it needs.
       if sshRemoteCWDBindings[pane]?.managedResource != nil {
-        return managedSSHTransferRequest != nil && captureManagedImagePaste(in: pane, pasteboard: board)
+        return managedSSHTransferRequest != nil
+          && captureManagedImagePaste(in: pane, pasteboard: board) { [weak adapter] in
+            (adapter?.handles[pane]?.view as? IbudoGhosttyTerminalView)?.presentPasteFailure(
+              "Could not paste into this remote terminal.")
+          }
       }
       guard servesShells, let attachment = adapter.forwardedUploadAttachment(pane, requireInput: true)
       else { return false }

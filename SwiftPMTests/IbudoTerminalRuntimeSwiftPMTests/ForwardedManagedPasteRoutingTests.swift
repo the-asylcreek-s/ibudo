@@ -76,6 +76,23 @@ struct ForwardedManagedPasteRoutingTests {
     #expect(requests.methods.first == "ssh.paste.create")
   }
 
+  /// A viewer has no paste activity or notifications, so a failed managed paste must say so itself.
+  @Test(arguments: [false, true])
+  func managedPaneFailureReachesTheViewer(rejectedBeforeUpload: Bool) async throws {
+    defer { board.releaseGlobally() }
+    try bind()
+    if rejectedBeforeUpload {
+      board.clearContents()
+      board.writeObjects([FileManager.default.temporaryDirectory as NSURL])
+    } else {
+      board.setData(Data([137, 80, 78, 71]), forType: .png)
+    }
+    var failures = 0
+    #expect(registry.captureManagedImagePaste(in: pane, pasteboard: board) { failures += 1 })
+    for _ in 0..<200 where failures == 0 { try? await Task.sleep(for: .milliseconds(5)) }
+    #expect(failures == 1)
+  }
+
   @Test func managedPaneDoesNotNeedTheShellPasteMethods() async throws {
     defer { board.releaseGlobally() }
     try bind(methods: [])
