@@ -228,7 +228,19 @@ public struct CommandPaletteActionListRow: Equatable, Identifiable {
 
 @MainActor
 enum CommandPaletteActionListLayout {
-  static let paletteWidth: CGFloat = 700
+  static var paletteWidth: CGFloat { IbudoTheme.scaled(700) }
+  /// Minimum gap kept between the palette and the window edges.
+  static let windowMargin: CGFloat = 24
+
+  /// The scaled palette width, never wider than the window minus its margins.
+  static func fittedPaletteWidth(availableWidth: CGFloat) -> CGFloat {
+    min(paletteWidth, max(0, availableWidth - 2 * windowMargin))
+  }
+
+  /// The action panel keeps its scaled width unless the palette is too narrow to hold it.
+  static func fittedPanelWidth(paletteWidth: CGFloat) -> CGFloat {
+    min(panelWidth, max(0, paletteWidth - 2 * trailingInset))
+  }
   static var paletteMaxHeight: CGFloat { CommandPaletteListLayout.paletteHeight }
   static var panelWidth: CGFloat { IbudoTheme.scaled(300) }
   /// Distance from the palette bottom to the top of the floating pills.
@@ -236,7 +248,7 @@ enum CommandPaletteActionListLayout {
     CommandPaletteListLayout.pillBottomInset + CommandPaletteListLayout.pillHeight
   }
   static var pillsGap: CGFloat { IbudoTheme.scaled(8) }
-  static let trailingInset: CGFloat = 14
+  static var trailingInset: CGFloat { IbudoTheme.scaled(14) }
   static let cornerRadius: CGFloat = 14
   static let borderLineWidth: CGFloat = 1
   static var titleBandHeight: CGFloat { CommandPaletteListLayout.sectionHeaderHeight }
@@ -296,6 +308,8 @@ public struct CommandPaletteOverlay: View {
   private var paletteContent: some View {
     if controller.isOpen {
       GeometryReader { geometry in
+        let paletteWidth = CommandPaletteActionListLayout.fittedPaletteWidth(
+          availableWidth: geometry.size.width)
         ZStack {
           Color.clear
             .ignoresSafeArea()
@@ -305,7 +319,7 @@ public struct CommandPaletteOverlay: View {
           GlassEffectContainer {
             ZStack(alignment: .topTrailing) {
               CommandPalettePanel(controller: controller, hints: hints)
-                .frame(width: CommandPaletteActionListLayout.paletteWidth)
+                .frame(width: paletteWidth)
                 // While the action list owns input, the root panel counts as outside it.
                 .background { if !controller.isActionListOpen { CommandPaletteSurface() } }
                 .allowsHitTesting(!controller.isActionListOpen)
@@ -328,7 +342,9 @@ public struct CommandPaletteOverlay: View {
                     controller.runActionListSelected()
                   }
                 )
-                .frame(width: CommandPaletteActionListLayout.panelWidth)
+                .frame(
+                  width: CommandPaletteActionListLayout.fittedPanelWidth(paletteWidth: paletteWidth)
+                )
                 .frame(maxHeight: CommandPaletteActionListLayout.panelMaxHeight)
                 .background(CommandPaletteSurface())
                 .padding(.top, CommandPaletteActionListLayout.topInset)
