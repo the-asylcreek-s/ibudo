@@ -8,6 +8,8 @@ public struct ServerServiceFailure: Sendable {
   public let owner: ServerIdentity?
   public let startedAt: Date
   public let endedAt: Date
+  /// Identical failures withheld since the previous one reported for the same owner, method and code.
+  public internal(set) var suppressedCount = 0
 
   init(method: String, requestID: String, error: Error, owner: ServerIdentity?, startedAt: Date) {
     self.method = Self.methods.contains(method) ? method : "other"
@@ -79,10 +81,28 @@ public struct ServerServiceFailure: Sendable {
 }
 
 /// One process-wide destination keeps all service clients on the GUI's existing writer.
+///
+/// A retry loop against an unreachable server fails the same way every attempt. The first failure
+/// of an (owner, method, code) goes out at once; repeats inside `repeatInterval` are counted, and
+/// the next one after it goes out carrying the count. Failures that differ are never merged.
 public final class ServerServiceDiagnostics: @unchecked Sendable {
   public static let shared = ServerServiceDiagnostics()
+  private struct Key: Hashable {
+    let owner: String?
+    let method: String
+    let code: String
+  }
+
   private let lock = NSLock()
+  private let repeatInterval: TimeInterval
+  private let now: @Sendable () -> Date
   private var recorder: (@Sendable (ServerServiceFailure) -> Void)?
+  private var reported: [Key: (at: Date, suppressed: Int)] = [:]
+
+  public init(repeatInterval: TimeInterval = 60, now: @escaping @Sendable () -> Date = { Date() }) {
+    self.repeatInterval = repeatInterval
+    self.now = now
+  }
 
   public func bind(_ recorder: @escaping @Sendable (ServerServiceFailure) -> Void) {
     lock.lock()
@@ -92,7 +112,17 @@ public final class ServerServiceDiagnostics: @unchecked Sendable {
 
   public func record(_ failure: ServerServiceFailure) {
     if failure.method == "changes.wait", failure.code == "cancelled" { return }
+    var failure = failure
+    let key = Key(owner: failure.owner?.serverID, method: failure.method, code: failure.code)
     lock.lock()
+    let current = now()
+    if let previous = reported[key], current.timeIntervalSince(previous.at) < repeatInterval {
+      reported[key]?.suppressed += 1
+      lock.unlock()
+      return
+    }
+    failure.suppressedCount = reported[key]?.suppressed ?? 0
+    reported[key] = (current, 0)
     let destination = recorder
     lock.unlock()
     destination?(failure)

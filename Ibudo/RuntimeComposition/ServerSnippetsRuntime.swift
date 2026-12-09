@@ -54,9 +54,11 @@ final class ServerSnippetsRuntime {
       didChange?()
     }
     observation = Task { [weak self, service] in
+      var backoff = RetryBackoff()
       while !Task.isCancelled {
         do {
           let result = try await service.listSnippets()
+          backoff.reset()
           guard self?.apply(result, generation: generation) == true else { return }
           var cursor = result.cursor
           while !Task.isCancelled {
@@ -73,7 +75,7 @@ final class ServerSnippetsRuntime {
             self.loadState = .failed("Could not load snippets. Reconnecting to the server…")
             self.didChange?()
           }
-          do { try await Task.sleep(for: Self.retryDelayForTesting ?? .seconds(1)) } catch { return }
+          do { try await Task.sleep(for: Self.retryDelayForTesting ?? backoff.nextDelay()) } catch { return }
         }
       }
     }
