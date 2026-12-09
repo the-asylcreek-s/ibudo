@@ -259,9 +259,12 @@ final class ForwardedWorkspaceGraph {
     terminalRuntimeRegistry.bindForwardedPaste(
       client: serviceClient, identity: handshake.cursor.identity, methods: Set(handshake.info.methods),
       isCurrent: { [weak self] pane in
-        guard let self, isDisplayed, servicesAvailable else { return false }
-        return workspaceStore.workspace(containingPaneContentID: pane)?.tabStore
-          .terminalPaneLocation(for: pane) != nil
+        guard let self, isDisplayed, servicesAvailable,
+          let tabStore = workspaceStore.workspace(containingPaneContentID: pane)?.tabStore
+        else { return false }
+        // Managed SSH panes paste through the owner's SSH session, so they count too.
+        return tabStore.terminalPaneLocation(for: pane) != nil
+          || tabStore.tabs.contains { $0.paneContents.contains { $0.id == pane && $0.kind == .sshTerminal } }
       })
 
     bindTerminalLinkOpening()
