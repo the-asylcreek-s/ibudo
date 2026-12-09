@@ -3,6 +3,7 @@ package remotegit
 import (
 	"context"
 	"log"
+	"strings"
 )
 
 // networkCommand reports whether git talks to a remote and so may need the
@@ -15,7 +16,15 @@ func networkCommand(arguments []string) bool {
 		return false
 	}
 	switch arguments[0] {
-	case "fetch", "pull", "push":
+	case "fetch":
+		// `fetch . <ref>:<ref>` moves a local branch within this repository.
+		for _, argument := range arguments[1:] {
+			if !strings.HasPrefix(argument, "-") {
+				return argument != "."
+			}
+		}
+		return true
+	case "pull", "push":
 		return true
 	case "ls-remote":
 		// --get-url only prints the configured URL.
