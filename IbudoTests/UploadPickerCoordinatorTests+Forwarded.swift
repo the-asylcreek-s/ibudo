@@ -333,10 +333,8 @@ extension UploadPickerCoordinatorTests {
       } else {
         XCTAssertNil(model.results.first?.error)
         XCTAssertEqual(received, [hostBytes])
-        XCTAssertEqual(writes, [
-          "ssh.upload.begin", "ssh.upload.append", "ssh.upload.append",
-          "ssh.upload.commit", "ssh.upload.release",
-        ])
+        XCTAssertEqual(
+          writes, ["ssh.upload.begin", "ssh.upload.append", "ssh.upload.commit", "ssh.upload.release"])
       }
       await coordinator.shutdown()
     }

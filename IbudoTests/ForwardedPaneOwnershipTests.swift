@@ -655,10 +655,7 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     XCTAssertEqual(second.bytes, Int64(data.count))
     let uploaded = await owner.completedUploads
     XCTAssertEqual(uploaded, [data, data])
-    let calls = [
-      "ssh.upload.begin", "ssh.upload.append", "ssh.upload.append", "ssh.upload.append",
-      "ssh.upload.commit", "ssh.upload.release",
-    ]
+    let calls = ["ssh.upload.begin", "ssh.upload.append", "ssh.upload.commit", "ssh.upload.release"]
     let uploads = await owner.uploads
     XCTAssertEqual(uploads, calls + calls)
 

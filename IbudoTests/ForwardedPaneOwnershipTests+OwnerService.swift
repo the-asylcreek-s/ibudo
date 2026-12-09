@@ -164,6 +164,8 @@ actor OwnerPaneService: ServerServiceTransport {
   }
   private let copyBytes: Data?
   private let changeDuringCopy: Bool
+  /// The copy source changes once its bytes have been read, whatever the chunk size.
+  private var copyBytesServed = false
   private(set) var fileRequests: [String] = []
   private var uploadSize: Int64 = 0
   private var uploadDestination = ""
@@ -697,10 +699,11 @@ actor OwnerPaneService: ServerServiceTransport {
       let limit = try XCTUnwrap(request["max_bytes"] as? Int)
       if let expected = request["expected_revision"] as? String { XCTAssertEqual(expected, revision) }
       let end = min(bytes.count, offset + limit)
-      if changeDuringCopy && offset > 0 {
+      if changeDuringCopy && copyBytesServed {
         kind = .error
         response = ["code": "file_changed"]
       } else {
+        if limit > 1 { copyBytesServed = true }
         response = [
           "kind": "file", "size": bytes.count, "offset": offset, "encoding": "base64",
           "data": bytes.subdata(in: offset..<end).base64EncodedString(),
