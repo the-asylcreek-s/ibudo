@@ -19,6 +19,8 @@ public enum ThemeError: Error, Equatable, Sendable {
   case includeCycle
   case includeDepthExceeded
   case unsupportedTokenColors
+  /// An `include` that is not a plain relative path, or that leaves the theme's root directory.
+  case includeOutsideRoot
 }
 
 public struct ThemeSummary: Hashable, Sendable, Identifiable {
@@ -73,6 +75,27 @@ enum ThemeFiles {
   /// An id must name a file directly inside the directory.
   static func isSafeID(_ id: String) -> Bool {
     !id.isEmpty && id != "." && id != ".." && !id.contains("/")
+  }
+
+  /// Whether `url` is `root` or below it. Lexical: `..` is folded, symlinks are not followed.
+  static func isWithin(_ url: URL, root: URL) -> Bool {
+    let path = url.standardizedFileURL.path
+    let rootPath = root.standardizedFileURL.path
+    return path == rootPath || path.hasPrefix(rootPath.hasSuffix("/") ? rootPath : rootPath + "/")
+  }
+
+  /// A theme file's relative reference (an `include` or a manifest `path`) resolved next to `file`.
+  /// nil unless it is a plain relative path that stays inside `root`.
+  static func resolve(_ relative: String, besides file: URL, within root: URL) -> URL? {
+    let isPlainRelative =
+      !relative.isEmpty && !relative.hasPrefix("/") && !relative.hasPrefix("~")
+      && !relative.contains("\\") && !relative.contains("\0")
+      && !(relative.split(separator: "/", omittingEmptySubsequences: false).first ?? "")
+        .contains(":")
+    guard isPlainRelative else { return nil }
+    let url = file.deletingLastPathComponent().appendingPathComponent(relative)
+      .standardizedFileURL
+    return isWithin(url, root: root) ? url : nil
   }
 
   /// Non-hidden, non-directory entries. A missing directory has none.

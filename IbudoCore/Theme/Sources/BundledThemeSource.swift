@@ -26,6 +26,7 @@ public struct BundledThemeSource: ThemeSource {
   private func definition(localID: String) throws -> ThemeDefinition {
     guard ThemeFiles.isSafeID(localID) else { throw ThemeError.notFound }
     return try VSCodeThemeMapper.definition(
-      id: id.qualify(localID), fileURL: directory.appendingPathComponent("\(localID).json"))
+      id: id.qualify(localID), fileURL: directory.appendingPathComponent("\(localID).json"),
+      within: directory)
   }
 }

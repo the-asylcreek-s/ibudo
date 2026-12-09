@@ -8,7 +8,8 @@ struct VSCodeThemeMapperSwiftPMTests {
   private func bundled(_ name: String) throws -> ThemeDefinition {
     let directory = try #require(IbudoWebAssets.bundledThemesDirectory)
     return try VSCodeThemeMapper.definition(
-      id: "bundled:\(name)", fileURL: directory.appendingPathComponent("\(name).json"))
+      id: "bundled:\(name)", fileURL: directory.appendingPathComponent("\(name).json"),
+      within: directory)
   }
 
   /// Maps `files[path]` (an in-memory file system), so no disk is touched.
@@ -17,7 +18,8 @@ struct VSCodeThemeMapperSwiftPMTests {
     uiTheme: ThemeDefinition.Appearance? = nil
   ) throws -> ThemeDefinition {
     try VSCodeThemeMapper.definition(
-      id: "test", fileURL: URL(fileURLWithPath: root), uiTheme: uiTheme,
+      id: "test", fileURL: URL(fileURLWithPath: root), within: URL(fileURLWithPath: "/themes"),
+      uiTheme: uiTheme,
       read: { url in
         guard let text = files[url.path] else { throw CocoaError(.fileReadNoSuchFile) }
         return Data(text.utf8)
@@ -182,6 +184,43 @@ struct VSCodeThemeMapperSwiftPMTests {
       files["/themes/t\(index).json"] = ##"{"include": "./t\##(index + 1).json"}"##
     }
     #expect(throws: ThemeError.includeDepthExceeded) { try map(files) }
+  }
+
+  @Test
+  func includeInsideRootMayUseParentSegments() throws {
+    let theme = try map([
+      "/themes/sub/root.json": ##"{"include": "../shared/base.json"}"##,
+      "/themes/shared/base.json":
+        ##"{"colors": {"editor.background": "#101010", "editor.foreground": "#eeeeee"}}"##,
+    ], root: "/themes/sub/root.json")
+    #expect(theme.chrome.background.hex == "#101010")
+  }
+
+  @Test(arguments: [
+    "../outside.json", "/etc/passwd", "./a/../../b.json", "~/x.json", "a\\b.json",
+    "https://evil.com/x.json", "//evil.com/x.json", "",
+  ])
+  func includeOutsideRootIsRejectedWithoutReading(include: String) {
+    var read: [String] = []
+    #expect(throws: ThemeError.includeOutsideRoot) {
+      try VSCodeThemeMapper.definition(
+        id: "test", fileURL: URL(fileURLWithPath: "/themes/root.json"),
+        within: URL(fileURLWithPath: "/themes"),
+        read: { url in
+          read.append(url.path)
+          return Data(#"{"include": "\#(include.replacingOccurrences(of: "\\", with: "\\\\"))"}"#.utf8)
+        })
+    }
+    #expect(read == ["/themes/root.json"])
+  }
+
+  @Test
+  func rootFileOutsideRootIsRejected() {
+    #expect(throws: ThemeError.includeOutsideRoot) {
+      try VSCodeThemeMapper.definition(
+        id: "test", fileURL: URL(fileURLWithPath: "/elsewhere/root.json"),
+        within: URL(fileURLWithPath: "/themes"), read: { _ in Data() })
+    }
   }
 
   @Test
