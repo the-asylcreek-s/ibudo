@@ -11,17 +11,20 @@ extension BuiltInActions {
         paletteOptions: { fetchOptions(actions.variants($0)) }),
       remoteSyncDescriptor(
         id: "git.fetch_prune", title: "Fetch and Prune", payloadSchema: selectedRemoteSchema,
-        actions: actions, handler: actions.fetchPrune),
+        actions: actions, handler: actions.fetchPrune,
+        listsInPaletteRoot: false),
       remoteSyncDescriptor(
         id: "git.fetch_all", title: "Fetch All Remotes",
-        actions: actions, handler: actions.fetchAll),
+        actions: actions, handler: actions.fetchAll, listsInPaletteRoot: false),
       remoteSyncDescriptor(
         id: "git.pull", title: "Pull", actions: actions, handler: actions.pull,
         paletteOptions: { context in pullOptions(actions.variants(context), context: context) }),
       remoteSyncDescriptor(
-        id: "git.pull_merge", title: "Pull (Merge)", actions: actions, handler: actions.pullMerge),
+        id: "git.pull_merge", title: "Pull (Merge)", actions: actions, handler: actions.pullMerge,
+        listsInPaletteRoot: false),
       remoteSyncDescriptor(
-        id: "git.pull_rebase", title: "Pull (Rebase)", actions: actions, handler: actions.pullRebase),
+        id: "git.pull_rebase", title: "Pull (Rebase)", actions: actions, handler: actions.pullRebase,
+        listsInPaletteRoot: false),
       remoteSyncDescriptor(
         id: "git.push", title: "Push", actions: actions, handler: actions.push),
       remoteSyncDescriptor(
@@ -37,7 +40,8 @@ extension BuiltInActions {
     payloadSchema: ActionPayloadSchema = .empty,
     actions: GitRemoteSyncActionHandlers,
     handler: @escaping AsyncActionHandler,
-    paletteOptions: (@Sendable (ActionContextSnapshot) -> ActionPaletteOptions)? = nil
+    paletteOptions: (@Sendable (ActionContextSnapshot) -> ActionPaletteOptions)? = nil,
+    listsInPaletteRoot: Bool = true
   ) -> ActionDescriptor {
     descriptor(
       id: id,
@@ -50,6 +54,7 @@ extension BuiltInActions {
       handlesUnavailableAsyncDispatch: true,
       availability: actions.availability,
       paletteOptions: paletteOptions,
+      listsInPaletteRoot: listsInPaletteRoot,
       asyncHandler: handler)
   }
 
@@ -90,10 +95,10 @@ extension BuiltInActions {
           return .init(title: "Pull (Merge)", request: ActionRequest(id: "git.pull_merge"))
         case .pullRebase:
           return .init(title: "Pull (Rebase)", request: ActionRequest(id: "git.pull_rebase"))
-        case .fastForwardOnly(let ref):
+        case .fastForwardOnly(let ref, let upstream):
           guard let repository = context.repo?.repositoryID else { return nil }
           return .init(
-            title: "Pull (Fast-forward Only)",
+            title: "Fast-forward to \(upstream)",
             request: ActionRequest(
               id: .init(GitBranchActionID.fastForwardBranch.rawValue),
               payload: [

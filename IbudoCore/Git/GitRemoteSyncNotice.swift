@@ -133,8 +133,12 @@ public struct GitRemoteSyncNotice: Sendable, Equatable {
       "The branch is already gone from the remote. Fetch to refresh remote branches."
     case (.notApplied, "git_remote_delete_oid_changed"):
       "The remote branch moved after you confirmed. Fetch and review it before deleting."
+    case (.notApplied, "git_remote_fetch_all_partial"):
+      "Some remotes could not be fetched."
     case (.notApplied, _):
       "Inspect the remote or hook output before taking another action."
+    case (.authenticationRequired, "git_remote_fetch_all_partial"):
+      "Some remotes could not be fetched. Check the configured Git credential helper or askpass integration."
     case (.authenticationRequired, _):
       "Check the configured Git credential helper or askpass integration."
     case (.needsUserAction, "git_remote_pull_needs_user_action"):

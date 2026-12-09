@@ -83,7 +83,11 @@ extension GitRemoteSyncService {
 
     let pushResult = await runNetwork(
       repoRoot: repoRoot, requestID: requestID,
-      arguments: ["push", "--porcelain", "--delete", "--", operands.remote.rawValue, destination.rawValue],
+      arguments: [
+        "push", "--porcelain", "--delete",
+        "--force-with-lease=\(destination.rawValue):\(confirmedObjectID.rawValue)",
+        "--", operands.remote.rawValue, destination.rawValue,
+      ],
       command: .push, lifecycle: lifecycle)
     let reconciliationStartedAt = Date()
     lifecycle.emit(.reconciliationStarted, since: reconciliationStartedAt)

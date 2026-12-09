@@ -1,6 +1,6 @@
 import Foundation
 import IbudoCore
-import IbudoServices
+@testable import IbudoServices
 import Testing
 
 extension GitRemoteSyncLocalRepositorySwiftPMTests {
@@ -47,9 +47,48 @@ extension GitRemoteSyncLocalRepositorySwiftPMTests {
       operationID: GitOperationID("fetch-all"), requestID: GitRequestID("fetch-all"))
 
     #expect(result.outcome == .notApplied(.rejected))
+    #expect(result.diagnosticCode == "git_remote_fetch_all_partial")
     #expect(result.localRefreshEffect != nil)
     #expect(try repository.gitOutput(["rev-parse", "refs/remotes/upstream/review"]) == remoteHead)
     #expect(await harness.runner.networkArguments() == [["fetch", "--all"]])
+  }
+
+  @Test
+  func fetchAllWithAnAuthenticationFailureKeepsAuthenticationRequiredAndPartialCode() async throws {
+    let repository = try DisposableRemoteSyncRepository()
+    defer { repository.remove() }
+    let harness = RemoteSyncLocalHarness(repository: repository)
+    let authority = try await harness.authority("fetch-all-auth")
+    let service = GitRemoteSyncService(
+      commandRunner: AuthFailingFetchRunner(base: GitProcessCommandRunner()),
+      operationQueue: GitOperationQueue(), authorityAcquirer: harness.authorityService,
+      contextGeneration: { _ in 1 })
+
+    let result = await service.execute(
+      action: .fetchAll, capturedAuthority: authority,
+      operationID: GitOperationID("fetch-all-auth"), requestID: GitRequestID("fetch-all-auth"))
+
+    #expect(result.outcome == .authenticationRequired)
+    #expect(result.diagnosticCode == "git_remote_fetch_all_partial")
+  }
+
+  @Test
+  func detachedHeadRemoteSymrefLinesAreNotTheRemoteDefaultBranch() throws {
+    func parse(_ output: String) -> GitRemoteHeadSymref {
+      GitRemoteSyncParser.remoteHeadSymref(
+        result: GitCommandResult(
+          stdout: Data(output.utf8), stderr: Data(), exitCode: 0, commandSummary: "ls-remote"))
+    }
+    let oid = String(repeating: "a", count: 40)
+
+    #expect(
+      parse("ref: refs/heads/main\tHEAD\n\(oid)\tHEAD\n") == .branch(try GitFullRef("refs/heads/main")))
+    #expect(
+      parse("ref: refs/remotes/origin/main\trefs/remotes/origin/HEAD\n\(oid)\tHEAD\n") == .none)
+    #expect(
+      parse(
+        "ref: refs/remotes/origin/main\trefs/remotes/origin/HEAD\nref: refs/heads/main\tHEAD\n")
+        == .branch(try GitFullRef("refs/heads/main")))
   }
 
   @Test
@@ -129,9 +168,36 @@ extension GitRemoteSyncLocalRepositorySwiftPMTests {
       await fixture.harness.runner.networkArguments() == [
         ["ls-remote", "--symref", "--", "upstream", "HEAD"],
         ["ls-remote", "--", "upstream", "refs/heads/feature"],
-        ["push", "--porcelain", "--delete", "--", "upstream", "refs/heads/feature"],
+        [
+          "push", "--porcelain", "--delete",
+          "--force-with-lease=refs/heads/feature:\(fixture.objectID.rawValue)",
+          "--", "upstream", "refs/heads/feature",
+        ],
         ["ls-remote", "--", "upstream", "refs/heads/feature"],
       ])
+  }
+
+  @Test
+  func deleteRemoteBranchMovedBetweenPreflightAndPushIsRejectedAndKept() async throws {
+    let fixture = try await DeleteFixture.make()
+    defer { fixture.repository.remove() }
+    // Only the runner's single hook touches it, while the service awaits that command.
+    nonisolated(unsafe) let repository = fixture.repository
+    let racing = BeforePushRunner(base: GitProcessCommandRunner()) {
+      try? repository.git(["commit", "--allow-empty", "-m", "moved during delete"])
+      try? repository.git(["push", "upstream", "topic:refs/heads/feature"])
+    }
+    let service = GitRemoteSyncService(
+      commandRunner: racing, operationQueue: GitOperationQueue(),
+      authorityAcquirer: fixture.harness.authorityService, contextGeneration: { _ in 1 })
+
+    let result = await service.execute(
+      action: fixture.action, capturedAuthority: fixture.authority,
+      operationID: GitOperationID("delete-race"), requestID: GitRequestID("delete-race"))
+
+    #expect(result.outcome == .notApplied(.rejected))
+    #expect(try repository.bareRef("refs/heads/feature") != fixture.objectID.rawValue)
+    #expect(try repository.bareRefIfPresent("refs/heads/feature") != nil)
   }
 
   @Test
@@ -209,11 +275,46 @@ private struct DeleteFixture {
       objectID: try GitObjectID(try repository.bareRef("refs/heads/feature")))
   }
 
+  var action: GitRemoteSyncAction {
+    .deleteRemoteBranch(
+      try! GitRemoteName("upstream"), try! GitFullRef("refs/heads/feature"), objectID)
+  }
+
   func run() async -> GitRemoteSyncServiceResult {
     await harness.service.execute(
-      action: .deleteRemoteBranch(
-        try! GitRemoteName("upstream"), try! GitFullRef("refs/heads/feature"), objectID),
+      action: action,
       capturedAuthority: authority,
       operationID: GitOperationID("delete"), requestID: GitRequestID("delete"))
+  }
+}
+
+/// Runs `beforePush` once, just before the first `push` reaches git.
+private actor BeforePushRunner: GitCommandRunning {
+  private let base: GitCommandRunning
+  private var beforePush: (@Sendable () -> Void)?
+
+  init(base: GitCommandRunning, beforePush: @escaping @Sendable () -> Void) {
+    self.base = base
+    self.beforePush = beforePush
+  }
+
+  func run(_ request: GitCommandRequest) async -> GitCommandResult {
+    if request.arguments.first == "push", let hook = beforePush {
+      beforePush = nil
+      hook()
+    }
+    return await base.run(request)
+  }
+}
+
+/// Fails every `fetch` with an authentication error; other commands run for real.
+private struct AuthFailingFetchRunner: GitCommandRunning {
+  let base: GitCommandRunning
+
+  func run(_ request: GitCommandRequest) async -> GitCommandResult {
+    guard request.arguments.first == "fetch" else { return await base.run(request) }
+    return GitCommandResult(
+      stdout: Data(), stderr: Data("fatal: Authentication failed for 'x'\n".utf8),
+      exitCode: 128, commandSummary: "git fetch")
   }
 }

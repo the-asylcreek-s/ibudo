@@ -84,7 +84,8 @@ public enum GitRemoteSyncParser {
     else { return .unreadable }
     let lines = output.split(whereSeparator: \.isNewline)
     guard lines.count <= maximumRecordCount else { return .unreadable }
-    for line in lines where line.hasPrefix("ref: ") {
+    // A non-bare remote with a detached HEAD can also print `ref: …\trefs/remotes/origin/HEAD`.
+    for line in lines where line.hasPrefix("ref: ") && line.hasSuffix("\tHEAD") {
       let fields = line.dropFirst("ref: ".count).split(separator: "\t", omittingEmptySubsequences: false)
       guard fields.count == 2, fields[1] == "HEAD", fields[0].utf8.count <= maximumRefLength,
         let target = try? GitFullRef(String(fields[0]))

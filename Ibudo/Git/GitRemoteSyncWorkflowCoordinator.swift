@@ -299,7 +299,7 @@ final class GitRemoteSyncWorkflowCoordinator {
 
     var unresolvedBlock = projections[repositoryID]?.unresolvedBlock
     if refreshAcceptance?.accepted == true, outcome == .succeeded,
-      let remoteName = Self.fetchedRemote(request.action, block: unresolvedBlock)
+      let remoteName = Self.fetchedRemote(request.action)
     {
       unresolvedBlock = GitRemoteSyncPolicy.unresolvedBlock(
         afterAcceptedFetchOf: remoteName, repositoryID: repositoryID,
@@ -343,13 +343,11 @@ final class GitRemoteSyncWorkflowCoordinator {
     projectionChanged(repositoryID, projection)
   }
 
-  /// The one remote a successful fetch refreshed; `fetch --all` refreshed them all.
-  private static func fetchedRemote(
-    _ action: GitRemoteSyncAction, block: GitRemoteSyncUnresolvedBlock?
-  ) -> GitRemoteName? {
+  /// The one remote a successful fetch refreshed. `fetch --all` skips `skipFetchAll` remotes yet
+  /// exits 0, so it cannot prove any particular remote was refreshed.
+  private static func fetchedRemote(_ action: GitRemoteSyncAction) -> GitRemoteName? {
     switch action {
     case .fetch(let remote), .fetchPrune(let remote): remote
-    case .fetchAll: block?.remoteName
     default: nil
     }
   }

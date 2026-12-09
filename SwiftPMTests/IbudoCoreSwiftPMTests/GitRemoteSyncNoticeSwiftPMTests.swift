@@ -74,6 +74,18 @@ struct GitRemoteSyncNoticeSwiftPMTests {
     #expect(failed?.isFailure == true)
   }
 
+  @Test(arguments: [
+    (GitRemoteSyncOutcome.notApplied(.rejected), "Some remotes could not be fetched."),
+    (.authenticationRequired, "Some remotes could not be fetched. Check the configured Git credential helper or askpass integration."),
+  ])
+  func partialFetchAllSaysSomeRemotesFailed(outcome: GitRemoteSyncOutcome, body: String) {
+    let notice = GitRemoteSyncNotice.make(
+      action: .fetchAll, outcome: outcome, diagnosticCode: "git_remote_fetch_all_partial",
+      snapshot: nil)
+
+    #expect(notice?.body == body)
+  }
+
   @Test
   func deletingARemoteBranchSaysNothingAboutTheCurrentBranch() {
     let action = GitRemoteSyncAction.deleteRemoteBranch(

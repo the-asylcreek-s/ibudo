@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -314,7 +315,7 @@ func TestHostGitNetworkVariantsNeedALeaseExceptReadbacks(t *testing.T) {
 		{"fetch", "--all"},
 		{"pull", "--no-edit", "--no-rebase", "origin", "refs/heads/main"},
 		{"pull", "--rebase", "origin", "refs/heads/main"},
-		{"push", "--porcelain", "--delete", "--", "origin", "refs/heads/feature"},
+		{"push", "--porcelain", "--delete", "--force-with-lease=refs/heads/feature:" + strings.Repeat("a", 40), "--", "origin", "refs/heads/feature"},
 	} {
 		if !gitRequiresLease(gitrepository.Request{Method: "git.run", Arguments: args}) {
 			t.Fatalf("network mutation missing lease: %v", args)

@@ -321,7 +321,10 @@ struct GitRemoteSyncPolicySwiftPMTests {
 
     #expect(variants.fetch == [.fetchPrune(nil), .fetchAll])
     #expect(
-      variants.pull == [.pullMerge, .pullRebase, .fastForwardOnly(try GitFullRef("refs/heads/main"))])
+      variants.pull == [
+        .pullMerge, .pullRebase,
+        .fastForwardOnly(try GitFullRef("refs/heads/main"), upstream: "upstream/main"),
+      ])
     #expect(!variants.publishRequiresRemote)
   }
 

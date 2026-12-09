@@ -463,7 +463,7 @@ func TestNetworkVariantArgumentsAreAccepted(t *testing.T) {
 		{"fetch", "--all"},
 		{"pull", "--no-edit", "--no-rebase", "origin", "refs/heads/main"},
 		{"pull", "--rebase", "origin", "refs/heads/main"},
-		{"push", "--porcelain", "--delete", "--", "origin", "refs/heads/feature"},
+		{"push", "--porcelain", "--delete", "--force-with-lease=refs/heads/feature:" + strings.Repeat("a", 40), "--", "origin", "refs/heads/feature"},
 		{"ls-remote", "--symref", "--", "origin", "HEAD"},
 	} {
 		if !validArguments(args) {

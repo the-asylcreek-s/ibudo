@@ -259,21 +259,19 @@ extension GitRuntimeCoordinator {
     default: plain = action
     }
     let available: GitRemoteSyncAvailability
-    switch plain {
-    case .fetch: available = policy.fetch
+    switch action {
+    case .fetch, .fetchPrune: available = policy.fetch
     case .fetchAll:
       if case .unavailable(let reason) = policy.fetch {
         return GitRemoteSyncActionHandlers.unavailable(reason)
       }
       return nil
-    case .pull: available = policy.pull
+    case .pull, .pullMerge, .pullRebase: available = policy.pull
     case .push: available = policy.push
     case .publish: available = policy.publish
     case .deleteRemoteBranch(let remote, _, _):
       return GitRemoteSyncPolicy.deleteRemoteBranchUnavailableReason(remote: remote, for: input)
         .map(GitRemoteSyncActionHandlers.unavailable)
-    case .fetchPrune, .pullMerge, .pullRebase:
-      return GitRemoteSyncActionHandlers.staleContext()
     }
     switch available {
     case .available(let exact):

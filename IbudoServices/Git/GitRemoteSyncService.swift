@@ -244,7 +244,14 @@ public actor GitRemoteSyncService {
     let result = await runNetwork(
       repoRoot: repoRoot, requestID: requestID, arguments: arguments,
       command: .fetch, lifecycle: lifecycle)
-    return Self.classifySimple(result, action: action, successCode: "git_remote_fetch_succeeded")
+    let classified = Self.classifySimple(result, action: action, successCode: "git_remote_fetch_succeeded")
+    // `fetch --all` exits non-zero when any remote fails; the healthy ones were still fetched.
+    guard case .fetchAll = action, classified.commandStartDisposition == .started,
+      classified.outcome == .notApplied(.rejected) || classified.outcome == .authenticationRequired
+    else { return classified }
+    return Self.started(
+      action: action, outcome: classified.outcome, code: "git_remote_fetch_all_partial",
+      message: "Some remotes could not be fetched.")
   }
 
   private func executePull(

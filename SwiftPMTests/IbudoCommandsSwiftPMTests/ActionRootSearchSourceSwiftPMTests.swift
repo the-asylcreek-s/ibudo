@@ -95,6 +95,17 @@ struct ActionRootSearchSourceSwiftPMTests {
   }
 
   @Test
+  func actionsThatAreNotListedInThePaletteRootAreExcluded() throws {
+    let registry = try ActionRegistry(descriptors: [
+      Self.descriptor(id: "git.fetch", title: "Fetch"),
+      Self.descriptor(id: "git.fetch_all", title: "Fetch All Remotes", listsInPaletteRoot: false),
+    ])
+    let source = ActionRootSearchSource(registry: registry, shortcutLabels: [:])
+
+    expectEqual(source.rows(context: RootSearchContext.empty).map(\.id), ["action:git.fetch"])
+  }
+
+  @Test
   func actionRowsUseSharedAvailability() throws {
     let registry = try ActionRegistry(descriptors: [
       Self.descriptor(
@@ -502,6 +513,7 @@ struct ActionRootSearchSourceSwiftPMTests {
     id: ActionID,
     title: String,
     context: ActionContext = .workspace,
+    listsInPaletteRoot: Bool = true,
     availability: @escaping ActionAvailabilityEvaluator = { _, _ in .available }
   ) -> ActionDescriptor {
     ActionDescriptor(
@@ -514,6 +526,7 @@ struct ActionRootSearchSourceSwiftPMTests {
       requiresConfirmation: false,
       recordsActivity: false,
       availability: availability,
+      listsInPaletteRoot: listsInPaletteRoot,
       handler: { request, _, _ in .succeeded(ActionDispatchReceipt(actionID: request.id)) }
     )
   }

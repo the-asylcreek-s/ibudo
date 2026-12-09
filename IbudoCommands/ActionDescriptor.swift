@@ -199,6 +199,8 @@ public struct ActionDescriptor: Sendable {
   public let availability: ActionAvailabilityEvaluator
   /// Extra ⌘K entries for this action's palette row. Nil for actions with none.
   public let paletteOptions: (@Sendable (ActionContextSnapshot) -> ActionPaletteOptions)?
+  /// False for variants that live only in another row's ⌘K options; shortcuts and dispatch by ID still work.
+  public let listsInPaletteRoot: Bool
   public let asyncHandler: AsyncActionHandler?
   public let handler: ActionHandler
 
@@ -216,6 +218,7 @@ public struct ActionDescriptor: Sendable {
     handlesUnavailableAsyncDispatch: Bool = false,
     availability: @escaping ActionAvailabilityEvaluator,
     paletteOptions: (@Sendable (ActionContextSnapshot) -> ActionPaletteOptions)? = nil,
+    listsInPaletteRoot: Bool = true,
     asyncHandler: AsyncActionHandler? = nil,
     handler: @escaping ActionHandler
   ) {
@@ -232,6 +235,7 @@ public struct ActionDescriptor: Sendable {
     self.handlesUnavailableAsyncDispatch = handlesUnavailableAsyncDispatch
     self.availability = availability
     self.paletteOptions = paletteOptions
+    self.listsInPaletteRoot = listsInPaletteRoot
     self.asyncHandler = asyncHandler
     self.handler = handler
   }

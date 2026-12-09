@@ -9,8 +9,8 @@ public enum GitRemoteSyncVariant: Sendable, Equatable {
   case fetchAll
   case pullMerge
   case pullRebase
-  /// Runs as a local fast-forward of this branch, not as a network pull.
-  case fastForwardOnly(GitFullRef)
+  /// Runs as a local fast-forward of this branch to `upstream` (e.g. `origin/main`); it does not fetch.
+  case fastForwardOnly(GitFullRef, upstream: String)
   case publish(GitRemoteName)
 }
 
@@ -56,7 +56,10 @@ extension GitRemoteSyncPolicy {
     var pull: [GitRemoteSyncVariant] = []
     if case .available = policy.pull {
       pull = [.pullMerge, .pullRebase]
-      if let ref = authority.localFullRef { pull.append(.fastForwardOnly(ref)) }
+      if let ref = authority.localFullRef, let upstream = authority.upstream {
+        let branch = upstream.remoteFullRef.rawValue.replacingOccurrences(of: "refs/heads/", with: "", options: .anchored)
+        pull.append(.fastForwardOnly(ref, upstream: "\(upstream.remoteName.rawValue)/\(branch)"))
+      }
     }
     var publish: [GitRemoteSyncVariant] = []
     var publishRequiresRemote = false
