@@ -58,7 +58,6 @@ type request struct {
 	EnvironmentOverrides map[string]string         `json:"environmentOverrides,omitempty"`
 	PaneIdentity         *workspacePaneIdentity    `json:"paneIdentity,omitempty"`
 	Command              *launchCommand            `json:"command"`
-	Appearance           *vt.Appearance            `json:"appearance"`
 	// ScrollbackLimit is Ghostty's scrollback-limit in bytes, applied on creation.
 	ScrollbackLimit *uint64 `json:"scrollbackLimit"`
 	// ScrollbackLimitLines is Ghostty's scrollback-limit-lines, applied on
@@ -317,6 +316,30 @@ type server struct {
 	lost           map[string]bool
 	invalidManaged map[string]bool
 	hangupGrace    time.Duration
+	// appearance is the owner Mac's theme from the terminal policy. It only answers
+	// program colour queries; each viewer renders with its own configuration.
+	appearance *vt.Appearance
+}
+
+// setAppearance stores the owner's appearance and applies it to live emulators.
+// Viewers are not notified: they keep their own colours.
+func (s *server) setAppearance(a *vt.Appearance) {
+	// A policy without one keeps the current appearance, so new and live terminals agree.
+	if a == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.appearance = a
+	for _, t := range s.terminals {
+		t.mu.Lock()
+		if t.emu != nil && !t.exited {
+			if err := t.emu.ApplyAppearance(a); err != nil {
+				log.Printf("apply appearance to %s: %v", t.id, err)
+			}
+		}
+		t.mu.Unlock()
+	}
 }
 
 func (s *server) userHomeDir() (string, error) {
@@ -451,12 +474,6 @@ func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, m
 		}
 	}()
 	var err error
-	config := r.Appearance
-	if config != nil {
-		if err := config.Validate(); err != nil {
-			return nil, err
-		}
-	}
 	if tools != nil {
 		t.tools = tools
 		t.toolsReady = make(chan struct{})
@@ -491,7 +508,7 @@ func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, m
 		err = t.emu.ConfigureTerminfo(t.cmd.Env)
 	}
 	if err == nil {
-		err = t.emu.ApplyAppearance(config)
+		err = t.emu.ApplyAppearance(s.appearance)
 	}
 	if err != nil {
 		if t.emu != nil {
@@ -1057,18 +1074,6 @@ func (s *server) handle(conn net.Conn) {
 				target.mu.Unlock()
 				continue
 			}
-			if r.Appearance != nil {
-				err = r.Appearance.Validate()
-				if err == nil {
-					err = target.emu.ApplyAppearance(r.Appearance)
-				}
-				// The same request fails the same way, so retrying cannot help.
-				if err != nil {
-					v.send(event{Type: "error", Message: err.Error()})
-					target.mu.Unlock()
-					continue
-				}
-			}
 			firstViewer := len(target.viewers) == 0
 			if firstViewer {
 				target.resize(r, cols, rows)
@@ -1141,24 +1146,6 @@ func (s *server) handle(conn net.Conn) {
 				v.send(t.event("exited", nil))
 			}
 			t.terminateClosedLocked()
-		case "configure":
-			if r.Appearance == nil {
-				v.send(event{Type: "error", Message: "appearance required"})
-			} else if err := r.Appearance.Validate(); err != nil {
-				v.send(event{Type: "error", Message: err.Error()})
-			} else if t.emu != nil {
-				before := t.emu.Palette()
-				if err := t.emu.ApplyAppearance(r.Appearance); err != nil {
-					v.send(event{Type: "error", Message: err.Error()})
-				} else {
-					t.sequence++
-					update := t.event("output", append(t.emu.CursorSequence(), t.emu.PaletteSequence(before)...))
-					for viewer := range t.viewers {
-						viewer.send(update)
-					}
-					v.send(t.status(v))
-				}
-			}
 		case "resize":
 			t.requestResize(v, r)
 		case "status":
@@ -1291,6 +1278,7 @@ func Main() {
 		log.Fatal(err)
 	}
 	s.host.owner = s
+	s.loadAppearanceAtStartup()
 	s.host.uploads.sweepPasteAtStartup()
 	if err := s.loadLedger(); err != nil {
 		log.Fatal(err)

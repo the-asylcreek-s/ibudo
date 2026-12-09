@@ -18,7 +18,7 @@ Uses upstream blank-row handling; keeps cursor shape and replay ordering.
      }
  
      const buf = aw.toOwnedSlice() catch return .out_of_memory;
-@@ -1009,3 +1015,97 @@
+@@ -1009,3 +1015,128 @@
      try testing.expectEqual(Result.unsupported, set(null, unknown, &yes));
      try testing.expectEqual(Result.unsupported, get(null, unknown, null));
  }
@@ -29,8 +29,7 @@ Uses upstream blank-row handling; keeps cursor shape and replay ordering.
 +    var t = original;
 +    t.content = .none;
 +    t.extra = .none;
-+    t.extra.palette = original.extra.palette;
-+    try t.format(writer);
++    try replayColors(original, writer);
 +
 +    var opts = original.opts;
 +    opts.trim = false;
@@ -59,7 +58,8 @@ Uses upstream blank-row handling; keeps cursor shape and replay ordering.
 +        inline for (@typeInfo(modes.Mode).@"enum".field_names, @typeInfo(modes.Mode).@"enum".field_values) |field, field_value| {
 +            const mode: modes.Mode = @fromBackingInt(field_value);
 +            switch (mode) {
-+                .alt_screen_legacy, .alt_screen, .alt_screen_save_cursor_clear_enter, .save_cursor => {},
++                // Blink is replayed with the cursor, so the server's default never leaks as ?12.
++                .alt_screen_legacy, .alt_screen, .alt_screen_save_cursor_clear_enter, .save_cursor, .cursor_blinking => {},
 +                else => {
 +                    const current = original.terminal.modes.get(mode);
 +                    if (current != @field(original.terminal.modes.default, field)) {
@@ -78,16 +78,47 @@ Uses upstream blank-row handling; keeps cursor shape and replay ordering.
 +    const region = original.terminal.scrolling_region;
 +    const origin = original.extra.modes and original.terminal.modes.get(.origin);
 +    try replayCursor(screen, if (origin) region.top else 0, if (origin) region.left else 0, writer);
-+    // RIS in the native renderer discards its configured cursor defaults.
-+    // Replay actual canonical shape/blink, including application overrides.
++    // The viewer's RIS restores its configured cursor defaults, so replay only
++    // what the program changed: an explicit shape, or a blink mode set directly.
 +    if (original.extra.screen.cursor) {
-+        const shape: u8 = switch (original.terminal.screens.active.cursor.cursor_style) {
-+            .bar => 6,
-+            .underline => 4,
-+            .block, .block_hollow => 2,
-+        };
-+        const blink: u8 = if (original.terminal.modes.get(.cursor_blinking)) 1 else 0;
-+        try writer.print("\x1b[{d} q", .{shape - blink});
++        const cursor = original.terminal.cursor;
++        if (!cursor.is_default) {
++            const shape: u8 = switch (original.terminal.screens.active.cursor.cursor_style) {
++                .bar => 6,
++                .underline => 4,
++                .block, .block_hollow => 2,
++            };
++            const blink: u8 = if (original.terminal.modes.get(.cursor_blinking)) 1 else 0;
++            try writer.print("\x1b[{d} q", .{shape - blink});
++        } else {
++            const blinking = original.terminal.modes.get(.cursor_blinking);
++            if (blinking != (cursor.default_blink orelse true)) {
++                try writer.print("\x1b[?12{s}", .{if (blinking) "h" else "l"});
++            }
++        }
++    }
++}
++
++// Theme belongs to the viewer. Replay only colors a program set (the override
++// and the palette mask); anything else resets to the viewer's own default.
++fn replayColors(original: formatterpkg.TerminalFormatter, writer: *std.Io.Writer) std.Io.Writer.Error!void {
++    const colors = &original.terminal.colors;
++    var it = colors.palette.mask.iterator(.{});
++    while (it.next()) |i| {
++        const c = colors.palette.current[i];
++        try writer.print("\x1b]4;{d};rgb:{x:0>2}/{x:0>2}/{x:0>2}\x1b\\", .{ i, c.r, c.g, c.b });
++    }
++    const dynamic = [_]struct { n: u8, color: @TypeOf(colors.foreground) }{
++        .{ .n = 10, .color = colors.foreground },
++        .{ .n = 11, .color = colors.background },
++        .{ .n = 12, .color = colors.cursor },
++    };
++    for (dynamic) |entry| {
++        if (entry.color.override) |c| {
++            try writer.print("\x1b]{d};rgb:{x:0>2}/{x:0>2}/{x:0>2}\x1b\\", .{ entry.n, c.r, c.g, c.b });
++        } else {
++            try writer.print("\x1b]{d}\x1b\\", .{entry.n + 100});
++        }
 +    }
 +}
 +

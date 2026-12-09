@@ -3,7 +3,10 @@ package vt
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
+	"regexp"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -66,16 +69,18 @@ func TestSnapshotRestoresCurrentCursorInsteadOfRendererResetDefault(t *testing.T
 	}
 	a.CursorStyle = "bar"
 	a.CursorBlink = true
+	// An empty want means the viewer keeps its own configured cursor.
 	cases := []struct{ name, input, want string }{
-		{"configured-bar", "", "\x1b[5 q"},
+		{"configured-bar", "", ""},
 		{"TUI-steady-block", "\x1b[2 q", "\x1b[2 q"},
 		{"TUI-blinking-block", "\x1b[1 q", "\x1b[1 q"},
 		{"TUI-steady-underline", "\x1b[4 q", "\x1b[4 q"},
 		{"TUI-blinking-underline", "\x1b[3 q", "\x1b[3 q"},
 		{"TUI-steady-bar", "\x1b[6 q", "\x1b[6 q"},
-		{"mode12-disable", "\x1b[?12l", "\x1b[6 q"},
-		{"reset-to-configured-bar", "\x1b[2 q\x1b[0 q", "\x1b[5 q"},
+		{"mode12-disable", "\x1b[?12l", "\x1b[?12l"},
+		{"reset-to-configured-bar", "\x1b[2 q\x1b[0 q", ""},
 	}
+	decscusr := regexp.MustCompile(`\x1b\[\d+ q`)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			source, err := New(80, 24, -1)
@@ -91,24 +96,35 @@ func TestSnapshotRestoresCurrentCursorInsteadOfRendererResetDefault(t *testing.T
 			if err != nil {
 				t.Fatal(err)
 			}
-			// The cursor shape is the last reconstruction output; only the hold's end follows it.
-			wantSuffix := tc.want + "\x1b[?2026l"
-			if !bytes.HasSuffix(snapshot, []byte(wantSuffix)) {
-				t.Fatalf("missing cursor restoration %q, suffix %q", wantSuffix, snapshot[len(snapshot)-30:])
+			check := func(label string, snapshot []byte) {
+				t.Helper()
+				// The cursor tail is the last reconstruction output; only the hold's end follows it.
+				if !bytes.HasSuffix(snapshot, []byte(tc.want+"\x1b[?2026l")) {
+					t.Fatalf("%s: missing cursor restoration %q, suffix %q", label, tc.want, snapshot[len(snapshot)-30:])
+				}
+				if tc.want == "\x1b[?12l" && decscusr.Match(snapshot) {
+					t.Fatalf("%s: blink-only change replayed a cursor shape: %q", label, snapshot)
+				}
+				if tc.want == "" && decscusr.Match(snapshot) {
+					t.Fatalf("%s: configured cursor replayed a cursor shape: %q", label, snapshot)
+				}
 			}
+			check("snapshot", snapshot)
+			// The target shares the source's blink default, as a viewer with the same configuration does.
 			target, err := New(80, 24, -1)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer target.Close()
+			if err := target.ApplyAppearance(a); err != nil {
+				t.Fatal(err)
+			}
 			target.Write(snapshot)
 			restored, err := target.Snapshot()
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !bytes.HasSuffix(restored, []byte(wantSuffix)) {
-				t.Fatalf("roundtrip cursor suffix %q want %q", restored[len(restored)-30:], wantSuffix)
-			}
+			check("roundtrip", restored)
 		})
 	}
 }
@@ -149,7 +165,7 @@ func TestCursorDefaultReconfigureAndApplicationOverride(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !bytes.Contains(snapshot, []byte("\x1b]112\a")) {
+			if !bytes.Contains(snapshot, []byte("\x1b]112\x1b\\")) {
 				t.Fatal("missing stale cursor reset")
 			}
 			target.Write(snapshot)
@@ -157,7 +173,7 @@ func TestCursorDefaultReconfigureAndApplicationOverride(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !bytes.Contains(replay, []byte("\x1b]112\a")) {
+			if !bytes.Contains(replay, []byte("\x1b]112\x1b\\")) {
 				t.Fatal("replay retained previous cursor RGB")
 			}
 			source.Write([]byte("\x1b]12;#123456\a"))
@@ -173,7 +189,7 @@ func TestCursorDefaultReconfigureAndApplicationOverride(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if bytes.Contains(snapshot, []byte("\x1b]112\a")) || !bytes.Contains(snapshot, []byte("12;rgb:12/34/56")) {
+			if bytes.Contains(snapshot, []byte("\x1b]112\x1b\\")) || !bytes.Contains(snapshot, []byte("12;rgb:12/34/56")) {
 				t.Fatalf("application cursor override lost: %q", snapshot[:180])
 			}
 		})
@@ -233,34 +249,119 @@ func TestDynamicCursorQueriesAndReset(t *testing.T) {
 	query("ebeb/dbdb/b2b2")
 }
 
-func TestPaletteSequenceKeepsProgramColors(t *testing.T) {
+func appliedEmulator(t *testing.T, fd int) *Emulator {
+	t.Helper()
+	return appliedEmulatorWith(t, fd, func(*Appearance) {})
+}
+
+func appliedEmulatorWith(t *testing.T, fd int, mutate func(*Appearance)) *Emulator {
+	t.Helper()
+	e, err := New(80, 24, fd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(e.Close)
+	a, err := loadAppearance("../../testdata/appearance/appearance.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mutate(a)
+	if err := e.ApplyAppearance(a); err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+func mustSnapshot(t *testing.T, e *Emulator) string {
+	t.Helper()
+	snapshot, err := e.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(snapshot)
+}
+
+func TestSnapshotPaletteOnlyProgramSet(t *testing.T) {
+	e := appliedEmulator(t, -1)
+	if got := strings.Count(mustSnapshot(t, e), "\x1b]4;"); got != 0 {
+		t.Fatalf("appearance alone replayed %d palette entries", got)
+	}
+	e.Write([]byte("\x1b]4;5;#010203\a"))
+	snapshot := mustSnapshot(t, e)
+	if strings.Count(snapshot, "\x1b]4;") != 1 || !strings.Contains(snapshot, "\x1b]4;5;rgb:01/02/03\x1b\\") {
+		t.Fatalf("want exactly entry 5: %q", snapshot)
+	}
+	// A program entry equal to the configured colour is still program state.
+	e2 := appliedEmulator(t, -1)
+	def := e2.Palette()[5]
+	e2.Write([]byte(fmt.Sprintf("\x1b]4;5;#%02x%02x%02x\a", def[0], def[1], def[2])))
+	want := fmt.Sprintf("\x1b]4;5;rgb:%02x/%02x/%02x\x1b\\", def[0], def[1], def[2])
+	snapshot = mustSnapshot(t, e2)
+	if strings.Count(snapshot, "\x1b]4;") != 1 || !strings.Contains(snapshot, want) {
+		t.Fatalf("entry set to its default RGB lost: %q", snapshot)
+	}
+	e2.Write([]byte("\x1b]104;5\a"))
+	if got := strings.Count(mustSnapshot(t, e2), "\x1b]4;"); got != 0 {
+		t.Fatalf("reset entry still replayed (%d)", got)
+	}
+}
+
+func TestSnapshotDynamicColors(t *testing.T) {
+	e := appliedEmulator(t, -1)
+	fresh := mustSnapshot(t, e)
+	for _, want := range []string{"\x1b]110\x1b\\", "\x1b]111\x1b\\", "\x1b]112\x1b\\"} {
+		if !strings.Contains(fresh, want) {
+			t.Fatalf("fresh snapshot missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{"\x1b]10;", "\x1b]11;", "\x1b]12;", "rgb:eb/db/b2", "rgb:1d/20/21"} {
+		if strings.Contains(fresh, unwanted) {
+			t.Fatalf("fresh snapshot leaks server appearance %q", unwanted)
+		}
+	}
+	e.Write([]byte("\x1b]10;#010203\a\x1b]11;#040506\a\x1b]12;#070809\a"))
+	set := mustSnapshot(t, e)
+	for _, want := range []string{"\x1b]10;rgb:01/02/03\x1b\\", "\x1b]11;rgb:04/05/06\x1b\\", "\x1b]12;rgb:07/08/09\x1b\\"} {
+		if !strings.Contains(set, want) {
+			t.Fatalf("program colour snapshot missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{"\x1b]110", "\x1b]111", "\x1b]112"} {
+		if strings.Contains(set, unwanted) {
+			t.Fatalf("program colour snapshot still resets: %q", unwanted)
+		}
+	}
+	if strings.Contains(set, "rgb:eb/db/b2") || strings.Contains(set, "rgb:1d/20/21") {
+		t.Fatal("program colour snapshot leaks server appearance")
+	}
+}
+
+func TestSnapshotReplayLeavesViewerDefaults(t *testing.T) {
 	reader, writer, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer reader.Close()
 	defer writer.Close()
-	e, err := New(80, 24, int(writer.Fd()))
+	fd := int(reader.Fd())
+	if err := syscall.SetNonblock(fd, true); err != nil {
+		t.Fatal(err)
+	}
+	// The viewer's own theme differs from the source's.
+	viewer := appliedEmulatorWith(t, int(writer.Fd()), func(a *Appearance) {
+		a.Colors["foreground"] = "#112233"
+	})
+	viewer.Write([]byte("\x1b]10;#ffffff\a"))
+	source := appliedEmulator(t, -1)
+	viewer.Write([]byte(mustSnapshot(t, source)))
+	viewer.Write([]byte("\x1b]10;?\a"))
+	var buffer [128]byte
+	n, err := syscall.Read(fd, buffer[:])
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer e.Close()
-	a, err := loadAppearance("../../testdata/appearance/appearance.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = e.ApplyAppearance(a); err != nil {
-		t.Fatal(err)
-	}
-	e.Write([]byte("\x1b]4;2;#010203\a"))
-	before := e.Palette()
-	a.Palette["1"] = "#123456"
-	a.Palette["2"] = "#654321"
-	if err = e.ApplyAppearance(a); err != nil {
-		t.Fatal(err)
-	}
-	if got, want := string(e.PaletteSequence(before)), "\x1b]4;1;rgb:12/34/56\x1b\\"; got != want {
-		t.Fatalf("palette update = %q, want %q", got, want)
+	if got, want := string(buffer[:n]), "\x1b]10;rgb:1111/2222/3333\a"; got != want {
+		t.Fatalf("viewer foreground after replay = %q, want %q", got, want)
 	}
 }
 
@@ -277,4 +378,25 @@ func loadAppearance(path string) (*Appearance, error) {
 		return nil, err
 	}
 	return &value, nil
+}
+
+func TestReapplyingAppearanceKeepsProgramColorsOutOfDefaults(t *testing.T) {
+	// Entry 200 is outside the appearance, so only the emulator's default covers it.
+	e := appliedEmulator(t, -1)
+	configured := e.Palette()[200]
+	e.Write([]byte("\x1b]4;200;#010203\a"))
+	a, err := loadAppearance("../../testdata/appearance/appearance.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.ApplyAppearance(a); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.Palette()[200]; got != [3]byte{1, 2, 3} {
+		t.Fatalf("reapply replaced the program color: %v", got)
+	}
+	e.Write([]byte("\x1b]104;200\a"))
+	if got := e.Palette()[200]; got != configured {
+		t.Fatalf("reset restored %v, want configured %v", got, configured)
+	}
 }

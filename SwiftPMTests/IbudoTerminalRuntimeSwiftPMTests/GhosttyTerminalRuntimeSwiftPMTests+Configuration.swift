@@ -669,6 +669,22 @@ extension GhosttyTerminalRuntimeSPMTests {
     #expect(payload?["scrollbackLimit"] as? UInt == 123_456)
     #expect(payload?["scrollbackLimitLines"] as? UInt == 2_000)
   }
+
+  @Test func testOwnerPolicyPublishesResolvedAppearance() throws {
+    let configuration = EffectiveTerminalConfiguration(
+      contents: "background = #102030\npalette = 1=#123456\ncursor-style = bar\n",
+      fingerprint: "appearance-policy",
+      layerNames: ["ibudo_toml"])
+    let policy = try #require(GhosttyTerminalRuntimeAdapter.ownerLaunchPolicy(
+      for: configuration, whenLastPaneExits: .default))
+    let payload = try JSONSerialization.jsonObject(with: JSONEncoder().encode(policy)) as? [String: Any]
+    let appearance = try #require(payload?["appearance"] as? [String: Any])
+    let colors = appearance["colors"] as? [String: String]
+    let palette = appearance["palette"] as? [String: String]
+    #expect(colors?["background"] == "#102030")
+    #expect(palette?["1"] == "#123456")
+    #expect(appearance["cursorStyle"] as? String == "bar")
+  }
   #endif
 
   @Test func testGhosttySPMAdapterDoesNotStoreRejectedGeneratedConfiguration() {

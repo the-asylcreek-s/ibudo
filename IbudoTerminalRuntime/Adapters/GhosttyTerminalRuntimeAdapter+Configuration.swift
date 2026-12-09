@@ -265,6 +265,8 @@ public struct TerminalOwnerLaunchPolicy: Encodable, Sendable {
   public let whenLastPaneExits: TerminalLastPaneExitPolicy
   public let scrollbackLimit: UInt
   public let scrollbackLimitLines: UInt?
+  /// The owner's resolved theme; the server answers program colour queries with it.
+  public let appearance: TerminalResolvedAppearance?
 }
 
 extension GhosttyTerminalRuntimeAdapter {
@@ -286,6 +288,7 @@ extension GhosttyTerminalRuntimeAdapter {
       shellIntegration: !isShellIntegrationDisabled(in: configuration, finalizedValue: finalizedValue),
       whenLastPaneExits: whenLastPaneExits,
       scrollbackLimit: resolved.scrollbackLimit,
-      scrollbackLimitLines: resolved.scrollbackLimitLines)
+      scrollbackLimitLines: resolved.scrollbackLimitLines,
+      appearance: controller.resolvedAppearance)
   }
 }

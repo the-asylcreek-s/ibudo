@@ -165,10 +165,10 @@ func (e *Emulator) SnapshotWithLimit(maxBytes int) ([]byte, error) {
 	if r := C.ghostty_formatter_format_buf(formatter, nil, 0, &n); r != C.GHOSTTY_SUCCESS && r != C.GHOSTTY_OUT_OF_SPACE {
 		return nil, fmt.Errorf("Ghostty formatter size: %d", r)
 	}
-	// The formatter omits dynamic cursor color; reset stale replay RGB when absent.
 	// RIS clears the viewer's previous parser state before canonical reconstruction.
+	// The replay carries only what the program set; the viewer keeps its own theme.
 	// Synchronized output keeps the viewer from drawing the reset before the cells arrive.
-	prefix := append([]byte("\x1bc\x1b[?2026h"), e.CursorSequence()...)
+	prefix := []byte("\x1bc\x1b[?2026h")
 	// When the program holds frames itself, the formatter re-emits mode 2026 and the
 	// program's own ?2026l ends the hold.
 	var syncEnd []byte
@@ -240,14 +240,6 @@ func (e *Emulator) PWDReport() string {
 	return C.GoStringN((*C.char)(unsafe.Pointer(pwd.ptr)), C.int(pwd.len))
 }
 
-func (e *Emulator) CursorSequence() []byte {
-	var cursor C.GhosttyColorRgb
-	if C.ghostty_terminal_get(e.terminal, C.GHOSTTY_TERMINAL_DATA_COLOR_CURSOR, unsafe.Pointer(&cursor)) == C.GHOSTTY_SUCCESS {
-		return []byte(fmt.Sprintf("\x1b]12;rgb:%02x/%02x/%02x\a", cursor.r, cursor.g, cursor.b))
-	}
-	return []byte("\x1b]112\a")
-}
-
 // Palette is the terminal's current palette, as r, g, b per entry.
 type Palette [256][3]byte
 
@@ -260,19 +252,6 @@ func (e *Emulator) Palette() Palette {
 		}
 	}
 	return palette
-}
-
-// PaletteSequence is OSC 4 for the entries that differ from before. A viewer's snapshot set every
-// entry with OSC 4, which a later default palette does not override, so a configuration change has
-// to reach it this way. Entries a program set itself are unchanged by the configuration and stay out.
-func (e *Emulator) PaletteSequence(before Palette) []byte {
-	var out []byte
-	for i, c := range e.Palette() {
-		if c != before[i] {
-			out = append(out, fmt.Sprintf("\x1b]4;%d;rgb:%02x/%02x/%02x\x1b\\", i, c[0], c[1], c[2])...)
-		}
-	}
-	return out
 }
 
 func (e *Emulator) Close() {
@@ -334,7 +313,7 @@ func (e *Emulator) ApplyAppearance(a *Appearance) error {
 		return err
 	}
 	var palette [256]C.GhosttyColorRgb
-	if result := C.ghostty_terminal_get(e.terminal, C.GHOSTTY_TERMINAL_DATA_COLOR_PALETTE, unsafe.Pointer(&palette[0])); result != C.GHOSTTY_SUCCESS {
+	if result := C.ghostty_terminal_get(e.terminal, C.GHOSTTY_TERMINAL_DATA_COLOR_PALETTE_DEFAULT, unsafe.Pointer(&palette[0])); result != C.GHOSTTY_SUCCESS {
 		return fmt.Errorf("appearance palette: %d", result)
 	}
 	for key, value := range a.Palette {

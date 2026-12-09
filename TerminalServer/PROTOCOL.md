@@ -8,7 +8,7 @@ detaches the viewer; it does not terminate the shell.
   default to 100×30; larger ones are clamped to 4096×2048), optional `cellWidth` and
   `cellHeight` (the viewer's cell size in pixels, for the PTY's pixel size and pixel
   size reports; both are zero without them), optional
-  `cwd`, `environment` string dictionary, and `appearance`. A new ID creates a
+  `cwd` and `environment` string dictionary. A new ID creates a
   PTY. An existing ID reattaches the same PTY. When a terminal has no attached
   viewers, the next attach takes ownership and applies its requested grid.
   Further attachments use the current grid. A successful attach sends a
@@ -22,8 +22,7 @@ detaches the viewer; it does not terminate the shell.
   forwarded panes normally match the owner's own (Ghostty's default is
   50,000,000 bytes). When no policy is published, or the policy omits a limit,
   the server falls back to 10,000,000 bytes and unlimited lines.
-  Whichever limit is reached first trims history. Appearance defaults refresh before each attachment
-  snapshot, preserving application cursor overrides. Supplying environment launches its `SHELL`
+  Whichever limit is reached first trims history. Supplying environment launches its `SHELL`
   as a login shell with that complete environment, preserving shell-integration variables,
   except that a supplied `IBUDO_APP_BOOT_ID` is replaced with the server ID.
   With `hostDefaults: true`, an existing terminal keeps its process. Creation
@@ -124,8 +123,6 @@ detaches the viewer; it does not terminate the shell.
   and rejects `recreate`, `command`, `environment`, and `cwd`. Other terminals
   ignore launch options, including `recreate`, since context never launches
   anything.
-- `configure`: `appearance` with `colors` (foreground/background/cursor-color
-  RGB hex), `palette` (string indices to RGB hex), `cursorStyle` and `cursorBlink`.
 - `terminate`: attached terminal, or an unattached control connection with an
   existing `terminalID`. The latter never creates a terminal and returns
   `terminated` when termination was requested, or `missing`. Either way the ID
@@ -288,7 +285,7 @@ terminal without an owner is down to one viewer, that viewer becomes owner and
 gets a `status` at the current grid.
 
 Errors use `type: "error"` and `message`. A failed attach leaves the connection
-unattached. An invalid appearance is a plain error. Attach can return
+unattached. Attach can return
 `code: "attach_retry"` for a snapshot failure that may clear with later output.
 
 Attach, explicit `snapshot` requests and viewer resync reject snapshots whose
@@ -462,7 +459,13 @@ renaming it into place. Only `version: 1` is required.
   "shellIntegration": true,
   "scrollbackLimit": 10000000,
   "scrollbackLimitLines": 2000,
-  "whenLastPaneExits": "close_workspace_tab"
+  "whenLastPaneExits": "close_workspace_tab",
+  "appearance": {
+    "colors": {"foreground": "#ebdbb2", "background": "#1d2021", "cursor-color": "#ebdbb2"},
+    "palette": {"1": "#cc241d"},
+    "cursorStyle": "block",
+    "cursorBlink": false
+  }
 }
 ```
 
@@ -475,6 +478,18 @@ for its default zsh login launch if the integration assets are available.
 The optional `scrollbackLimit` and `scrollbackLimitLines` use the same units
 and defaults as their attach counterparts.
 The supported exit values are `new_terminal` and `close_workspace_tab`.
+
+The optional `appearance` is the owner Mac's resolved theme: `colors`
+(foreground/background required, cursor-color optional, RGB hex), `palette`
+(string indices to RGB hex), `cursorStyle` (`bar`, `block` or `underline`) and
+`cursorBlink`. It is owner-only, like the rest of the policy, and an invalid
+appearance rejects the whole policy. The server uses it only to answer program
+colour queries (OSC 4/10/11/12) and as the emulator defaults. It applies to new
+and live terminals and sends nothing to attached viewers: every viewer renders
+with its own configuration, and `appearance` on attach and the `configure` op
+are not accepted. The server reads it at startup and on each
+`terminal.policy.set`. A policy without it keeps the current appearance until
+the server restarts.
 
 The owning app may also publish `controlSocketPath`, its local automation
 socket. The server omits the route when the socket is absent.
