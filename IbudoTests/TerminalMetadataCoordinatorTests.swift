@@ -777,7 +777,7 @@ private final class TerminalMetadataCoordinatorHarness {
 /// A coordinator with its own status store, app-active flag and notification center, observing a
 /// fake owner, over a real runtime whose first pane can be focused.
 @MainActor
-private final class ProgramStatusFixture {
+final class ProgramStatusFixture {
   final class Flag {
     var value: Bool
 
@@ -815,6 +815,24 @@ private final class ProgramStatusFixture {
   }
 
   func stop() { coordinator.stopObservingNotifications() }
+
+  /// A second coordinator over the same panes and store, observing the same owner.
+  func startCoordinator(replacing previous: TerminalMetadataCoordinator? = nil)
+    -> TerminalMetadataCoordinator
+  {
+    let next = TerminalMetadataCoordinator(
+      workspaceTabStore: runtime.selectedWorkspaceTabStore,
+      terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
+      paneStatusStore: statuses, isAppActive: { [isActive] in isActive.value },
+      notificationCenter: center,
+      paneOwnerProvider: { [runtime] in runtime.workspaceStore.workspace(containingPaneContentID: $0) },
+      selectedWorkspaceTabStoreProvider: { [runtime] in runtime.selectedWorkspaceTabStore })
+    next.observeNotifications(
+      service: ServerActivityService(client: .init(transport: owner), owner: owner.identity),
+      ownerID: owner.identity.serverID, workspaceStore: runtime.workspaceStore,
+      isDisplayed: { true }, replacing: previous)
+    return next
+  }
 
   func focusPane() {
     runtime.restoreSelectedSessionFocus()
