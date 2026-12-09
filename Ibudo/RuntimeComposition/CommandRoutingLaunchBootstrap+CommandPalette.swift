@@ -702,13 +702,25 @@ private final class GitBranchPaletteObservation {
         }
         if trackedValue.isOpen,
           currentValue.isOpen,
-          trackedValue.branchInputsDiffer(from: currentValue)
+          trackedValue.branchInputsDiffer(from: currentValue),
+          showsGitRows
         {
           controller?.refreshResultsIfOpen()
         }
         trackChanges()
       }
     }
+  }
+
+  /// Kinds of row built from the focused repo's Git data. A scope with none of them, like Files,
+  /// would only repeat its other searches (a remote file search is a request to the host).
+  private static let gitFedKinds: Set<RootSearchResultKind> = [
+    .action, .scope, .gitBranch, .pullRequest, .gitStash, .gitCommit, .gitRemote,
+  ]
+
+  private var showsGitRows: Bool {
+    guard let kinds = controller?.activeScope?.kinds else { return true }
+    return !kinds.isDisjoint(with: Self.gitFedKinds)
   }
 
   private func currentModel(

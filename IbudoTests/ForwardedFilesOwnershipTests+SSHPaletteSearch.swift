@@ -137,6 +137,34 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(palette.flatRows.map(\.subtitle), ["/repo/other.txt"])
   }
 
+  func testOwnerFilesScopeKeepsItsSSHSearchWhenTheRepoGitDataChanges() async throws {
+    let (ssh, runtime) = try await ownerWithFocusedSSHDiff()
+    let palette = runtime.commandPaletteController
+    let model = try XCTUnwrap(
+      runtime.gitFocusedRepoRuntimeStore.currentActionModel(
+        context: runtime.currentActionContextSnapshot()))
+    await ssh.holdFileSearch(root: "/repo")
+    addTeardownBlock { await ssh.resumeFileSearch() }
+    palette.open(context: runtime.currentActionContextSnapshot(), scope: PaletteScopes.scope(id: "files"))
+    palette.updateQuery("notes")
+    for _ in 0..<200 {
+      if await ssh.isFileSearchPaused { break }
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    let paused = await ssh.isFileSearchPaused
+    XCTAssertTrue(paused)
+
+    // Opening the palette refreshes Git; its data can land while the remote search runs.
+    model.scopeData.revision += 1
+    for _ in 0..<20 { await Task.yield() }
+    await ssh.resumeFileSearch()
+    await palette.waitForPendingSearchForTesting()
+
+    XCTAssertEqual(palette.flatRows.map(\.subtitle), ["/repo/notes.txt"])
+    let searches = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }
+    XCTAssertEqual(searches, ["fs.search:/repo"])
+  }
+
   func testOwnerPaletteDropsTheSSHDiffRootOnceAnotherPaneIsFocused() async throws {
     let (ssh, runtime) = try await ownerWithFocusedSSHDiff()
     let palette = runtime.commandPaletteController
