@@ -132,19 +132,42 @@ public struct ConfigurationSourceEditor {
     }
   }
 
+  /// Writes both theme keys in one commit, so a pick is never half saved.
+  public func setTheme(
+    _ pick: ThemePick, expected: ConfigurationSourceSnapshot
+  ) throws -> ConfigurationSourceSnapshot {
+    let (themeSource, theme) = pick.assignments
+    return try edit(expected: expected) { source in
+      let withSource = try ConfigurationSourceMutation.replace(
+        settingKey: "appearance.theme_source",
+        replacement: ConfigurationSetting.tomlString(themeSource.rawValue), source: source)
+      return try ConfigurationSourceMutation.replace(
+        settingKey: "appearance.theme",
+        replacement: theme.map(ConfigurationSetting.tomlString), source: withSource)
+    }
+  }
+
   private func edit(
     _ setting: ConfigurationSetting, replacement: String?, expected: ConfigurationSourceSnapshot
   ) throws -> ConfigurationSourceSnapshot {
+    try edit(expected: expected) { source in
+      var candidate = source
+      // The legacy alias is read forward, so a leftover would win over a reset or shadow a set.
+      if let legacyKey = setting.legacyKey {
+        candidate = try ConfigurationSourceMutation.replace(
+          settingKey: legacyKey, replacement: nil, source: candidate)
+      }
+      return try ConfigurationSourceMutation.replace(
+        settingKey: setting.rawValue, replacement: replacement, source: candidate)
+    }
+  }
+
+  private func edit(
+    expected: ConfigurationSourceSnapshot, transform: (String) throws -> String
+  ) throws -> ConfigurationSourceSnapshot {
     try checkRevision(expected)
     guard expected.loadResult.state == .loaded else { throw ConfigurationSourceEditError.invalidSource }
-    var candidate = expected.source
-    // The legacy alias is read forward, so a leftover would win over a reset or shadow a set.
-    if let legacyKey = setting.legacyKey {
-      candidate = try ConfigurationSourceMutation.replace(
-        settingKey: legacyKey, replacement: nil, source: candidate)
-    }
-    candidate = try ConfigurationSourceMutation.replace(
-      settingKey: setting.rawValue, replacement: replacement, source: candidate)
+    let candidate = try transform(expected.source)
     guard IbudoConfigLoader().loadConfig(source: candidate, sourceURL: expected.url).state == .loaded else {
       throw ConfigurationSourceEditError.invalidValue
     }

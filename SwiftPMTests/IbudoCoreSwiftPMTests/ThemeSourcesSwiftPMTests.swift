@@ -186,4 +186,26 @@ struct ThemeSourcesSwiftPMTests {
     #expect(result.summaries.count == 2)
     #expect(result.failures == [.openVSX: .unreadable])
   }
+
+  @Test func aSummarysSwatchIsBackgroundForegroundThenAnsiZeroToSeven() async throws {
+    let fixture = try Fixture()
+    let palette = (0..<16).map { "palette = \($0)=#0000\(String(format: "%02x", $0))" }
+      .joined(separator: "\n")
+    let themes = try fixture.directory(
+      "ghostty",
+      files: [
+        "full": "background = #101010\nforeground = #f0f0f0\n\(palette)\n",
+        "partial": "background = #101010\nforeground = #f0f0f0\npalette = 1=#aa0000\npalette = 9=#ff0000\n",
+      ])
+    let summaries = try await GhosttyFilesThemeSource(directories: [themes]).list()
+
+    let full = try #require(summaries.first { $0.name == "full" }?.swatch)
+    #expect(full.count == 10)
+    #expect(full[0] == ThemeColor(hex: "#101010"))
+    #expect(full[1] == ThemeColor(hex: "#f0f0f0"))
+    #expect(full[2...] == (0..<8).map { ThemeColor(hex: "#0000\(String(format: "%02x", $0))")! }[...])
+    // Only the indices the theme defines, and none above 7.
+    let partial = try #require(summaries.first { $0.name == "partial" }?.swatch)
+    #expect(partial == [ThemeColor(hex: "#101010")!, ThemeColor(hex: "#f0f0f0")!, ThemeColor(hex: "#aa0000")!])
+  }
 }

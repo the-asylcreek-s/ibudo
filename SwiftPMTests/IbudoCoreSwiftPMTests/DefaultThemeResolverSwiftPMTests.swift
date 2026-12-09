@@ -100,4 +100,16 @@ struct DefaultThemeResolverSwiftPMTests {
     #expect(colours.palette.keys.sorted() == [0, 15])
     #expect(ResolvedTerminalColors(colors: ["background": "#000000"], palette: [:]) == nil)
   }
+
+  @Test func theListSummaryNamesWhereTheDefaultColoursComeFrom() async throws {
+    var custom = defaults
+    custom.background = color("#123456")
+    #expect(
+      DefaultThemeResolver.summary(for: try await resolve(ghostty: custom)) == "Your Ghostty colours")
+    #expect(
+      DefaultThemeResolver.summary(for: try await resolve(system: .light))
+        == "Gruvbox Light Hard (follows macOS)")
+    #expect(
+      DefaultThemeResolver.summary(for: try await resolve(picked: "ghostty:gruvbox")) == "gruvbox")
+  }
 }

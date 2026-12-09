@@ -300,4 +300,56 @@ struct ConfigurationSourceEditorSwiftPMTests {
       #expect(result.config == .defaults)
     }
   }
+
+  @Test func aThemePickWritesBothKeysIntoAnExistingOrMissingAppearanceSection() throws {
+    try withFile("[appearance]\n# keep\nbackground_glass = \"regular\"\n") { url in
+      let editor = ConfigurationSourceEditor()
+      let saved = try editor.setTheme(.ghostty("Dracula"), expected: editor.read(from: url))
+      #expect(saved.loadResult.config.appearance.themeSource == .ghostty)
+      #expect(saved.loadResult.config.appearance.pickedThemeID == "ghostty:Dracula")
+      #expect(saved.source.contains("# keep\n"))
+      let qualified = try editor.setTheme(.qualified("installed:mine"), expected: saved)
+      #expect(qualified.loadResult.config.appearance.themeSource == .vscode)
+      #expect(qualified.loadResult.config.appearance.pickedThemeID == "installed:mine")
+    }
+    try withFile("[browser]\ndefault_search_engine = \"google\"\n") { url in
+      let editor = ConfigurationSourceEditor()
+      let saved = try editor.setTheme(.ghostty("gruvbox"), expected: editor.read(from: url))
+      #expect(saved.loadResult.config.appearance.pickedThemeID == "ghostty:gruvbox")
+      #expect(saved.loadResult.config.browser.defaultSearchEngine == .google)
+    }
+  }
+
+  @Test func theDefaultPickRemovesTheThemeAndKeepsComments() throws {
+    let original = "[appearance]\n# note\ntheme_source = \"ghostty\"\ntheme = \"gruvbox\" # mine\n"
+    try withFile(original) { url in
+      let editor = ConfigurationSourceEditor()
+      let saved = try editor.setTheme(.default, expected: editor.read(from: url))
+      #expect(saved.source == "[appearance]\n# note\ntheme_source = \"default\"\n# mine\n")
+      #expect(saved.loadResult.config.appearance.pickedThemeID == nil)
+    }
+  }
+
+  @Test func aThemePickWithAnAmbiguousThemeLineLeavesTheFileUnchanged() throws {
+    let original = "[appearance]\ntheme = \"a\"\ntheme = \"b\"\n"
+    try withFile(original) { url in
+      let editor = ConfigurationSourceEditor()
+      let snapshot = try editor.read(from: url)
+      #expect(throws: ConfigurationSourceEditError.ambiguousAssignment) {
+        try editor.setTheme(.ghostty("c"), expected: snapshot)
+      }
+      #expect(try String(contentsOf: url, encoding: .utf8) == original)
+    }
+  }
+
+  @Test func namesWithAColonOrQuoteRoundTripToThePickedID() throws {
+    try withFile("[appearance]\n") { url in
+      let editor = ConfigurationSourceEditor()
+      var snapshot = try editor.read(from: url)
+      for name in ["Analog Heartbeat: Phosphor", "Say \"Hi\" \\ #1"] {
+        snapshot = try editor.setTheme(.ghostty(name), expected: snapshot)
+        #expect(snapshot.loadResult.config.appearance.pickedThemeID == "ghostty:\(name)")
+      }
+    }
+  }
 }

@@ -85,6 +85,15 @@ public enum DefaultThemeResolver {
     }
   }
 
+  /// What the theme list says under "Default": where the colours come from right now.
+  public static func summary(for resolution: ThemeResolution) -> String {
+    switch resolution.origin {
+    case .ghosttyConfig: "Your Ghostty colours"
+    case .bundledDefault: "\(resolution.theme.name) (follows macOS)"
+    case .picked: resolution.theme.name
+    }
+  }
+
   /// Carries the Ghostty palette so the chrome and syntax colours still follow the terminal.
   static func ghosttyConfigTheme(_ colors: ResolvedTerminalColors) -> ThemeDefinition {
     var file = GhosttyThemeFile()
