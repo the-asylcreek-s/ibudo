@@ -26,12 +26,29 @@ WORKSPACE_TAB_ONLY_ACTIONS = {
     "terminal.new_pane",
 }
 EXCHANGE_CHUNK_BYTES = 32 * 1024
-ANSI_RE = re.compile(r"\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\)|\[[0-?]*[ -/]*[@-~]|[@-Z\\-_])")
+# OSC, DCS/APC/PM/SOS strings (Kitty images in snapshots), CSI, charset designations, then
+# single-character escapes such as RIS (ESC c), which every snapshot starts with.
+ANSI_RE = re.compile(
+    r"\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\)|[P_^X][^\x1b]*\x1b\\|\[[0-?]*[ -/]*[@-~]|[ -/]+[0-~]|[0-~])"
+)
+# Snapshots write runs of blank cells (tab gaps, columns) as cursor-forward moves.
+CURSOR_FORWARD_RE = re.compile(r"\x1b\[(\d*)C")
 
 
-def clean_pty_text(raw: bytes | bytearray) -> str:
-    text = ANSI_RE.sub("", bytes(raw).decode("utf-8", errors="replace"))
+def clean_pty_text(raw: bytes | bytearray, snapshot: bool = False) -> str:
+    text = bytes(raw).decode("utf-8", errors="replace")
+    if snapshot:
+        # Only in snapshots: live output also moves the cursor over text already on screen.
+        text = CURSOR_FORWARD_RE.sub(lambda m: " " * max(1, int(m.group(1) or 1)), text)
+    text = ANSI_RE.sub("", text)
     return text.replace("\r\n", "\n").replace("\r", "")
+
+
+def scrollback_tail(text: str, count: int) -> list[str]:
+    lines = [line.rstrip() for line in text.split("\n")]
+    while lines and not lines[-1]:
+        lines.pop()
+    return lines[-count:]
 
 
 class IbudoError(RuntimeError):
@@ -964,8 +981,10 @@ def ts_observe_context(
 
 def cmd_read(args: argparse.Namespace) -> None:
     sock = resolve_daemon_socket(args)
+    if args.lines is not None and args.lines < 1:
+        raise IbudoError("--lines must be at least 1.")
     observed = None
-    if not args.snapshot:
+    if not args.snapshot and not args.lines:
         observed = ts_observe_context(
             sock, args.terminal_id, args.connection_id, args.generation, args.timeout
         )
@@ -982,15 +1001,19 @@ def cmd_read(args: argparse.Namespace) -> None:
                 generation=args.generation,
                 timeout=args.timeout,
             )
-            if args.snapshot:
+            if args.snapshot or args.lines:
                 raw_bytes = base64.b64decode(snap.get("data", ""))
                 conn.send({"op": "detach"})
+                text = raw_bytes.decode("utf-8", errors="replace")
+                if args.lines:
+                    # The snapshot holds scrollback and screen, with soft-wrapped rows joined.
+                    text = "\n".join(scrollback_tail(clean_pty_text(raw_bytes, snapshot=True), args.lines))
                 out = {
                     "terminalID": tid,
                     "cols": status.get("cols"),
                     "rows": status.get("rows"),
                     "busy": status.get("busy"),
-                    "text": raw_bytes.decode("utf-8", errors="replace"),
+                    "text": text,
                 }
                 emit(args, out, lambda d: print(d["text"]))
                 return
@@ -1527,6 +1550,30 @@ def cmd_settings_get(args: argparse.Namespace) -> None:
     emit(args, resp if args.json else resp["data"])
 
 
+def caller_pane_id(args: argparse.Namespace, sock: str) -> str | None:
+    """The pane this command runs in, or None outside Ibudo or when it addresses another app."""
+    env_socket = os.environ.get("IBUDO_SOCKET_PATH")
+    if (sock != env_socket) if env_socket else args.socket:
+        return None
+    pane = os.environ.get("IBUDO_PANE_ID")
+    if os.environ.get("TMUX"):
+        # A shell inside tmux keeps the ID from when it started. ibudo.tmux refreshes the
+        # session's copy on every attach, so prefer it when tmux has one.
+        try:
+            out = subprocess.run(
+                ["tmux", "show-environment", "IBUDO_PANE_ID"], capture_output=True, text=True, timeout=2
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            out = None
+        if out and out.returncode == 0:
+            line = out.stdout.strip()
+            if line.startswith("IBUDO_PANE_ID="):
+                pane = line.split("=", 1)[1]
+            elif line == "-IBUDO_PANE_ID":
+                pane = None
+    return pane or None
+
+
 def cmd_action(args: argparse.Namespace) -> None:
     sock = resolve_lc_socket(args)
     payload = parse_json_arg(args.payload, "payload")
@@ -1534,10 +1581,24 @@ def cmd_action(args: argparse.Namespace) -> None:
     ident = lc_call(sock, {"kind": "app.identify"}, timeout=args.timeout)
     idata = ident["data"]
     itarget = ident.get("target") or {}
-    if args.pane and SCOPED_PANE.match(args.pane):
-        # Resolving the pane first fails before the action runs if another server owns it,
-        # and its own workspace and tab replace the displayed ones.
-        pane_context = lc_call(sock, {"kind": "context.current"}, address={"pane": args.pane}, timeout=args.timeout)
+    pane_arg = normalize_handle(args.pane, "pane") if args.pane else None
+    caller = None if (args.pane or args.workspace or args.tab) else caller_pane_id(args, sock)
+    if caller:
+        # A script running in a pane acts on that pane, not on whichever pane the user focused.
+        pane_arg = f"pane:{caller}"
+    if pane_arg and (SCOPED_PANE.match(pane_arg) or CONCRETE_PANE.match(pane_arg)):
+        # Resolving the pane first fails before the action runs if it is gone or another server
+        # owns it, and its own workspace and tab replace the displayed ones.
+        try:
+            pane_context = lc_call(sock, {"kind": "context.current"}, address={"pane": pane_arg}, timeout=args.timeout)
+        except IbudoError as exc:
+            if not caller:
+                raise
+            raise IbudoError(
+                f"{exc} This command runs in {pane_arg} (IBUDO_PANE_ID); "
+                "pass --pane pane:focused to act on the focused pane.",
+                payload=exc.payload,
+            ) from exc
         itarget = pane_context.get("target") or {}
 
     origin_ws = itarget.get("workspace") or (idata.get("selected_workspace") or {}).get("handle")
@@ -1550,7 +1611,7 @@ def cmd_action(args: argparse.Namespace) -> None:
 
     ws = normalize_handle(args.workspace, "workspace") if args.workspace else origin_ws
     tab = normalize_handle(args.tab, "tab") if args.tab else origin_tab
-    pane = normalize_handle(args.pane, "pane") if args.pane else origin_pane
+    pane = pane_arg or origin_pane
 
     address: dict[str, Any] = {
         "app_boot_id": idata["app_boot_id"],
@@ -1687,6 +1748,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("terminal_id", help="Terminal ID, pane ID (<serverID>/pane:<id>, pane:<id>, <id>), or SSH connectionID")
     p.add_argument("--snapshot", action="store_true", help="Return raw ANSI snapshot instead of plain context")
+    p.add_argument(
+        "--lines",
+        type=int,
+        metavar="N",
+        help="Return the last N lines as plain text, including scrollback (screen context omits scrollback)",
+    )
     p.add_argument("--connection-id", help="Explicit managed SSH connectionID (optional)")
     p.add_argument("--generation", help="Explicit managed SSH generation (optional)")
     p.set_defaults(func=cmd_read)
