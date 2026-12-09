@@ -410,3 +410,24 @@ func loadAppearance(path string) (*Appearance, error) {
 	}
 	return &value, nil
 }
+
+func TestReapplyingAppearanceKeepsProgramColorsOutOfDefaults(t *testing.T) {
+	// Entry 200 is outside the appearance, so only the emulator's default covers it.
+	e := appliedEmulator(t, -1)
+	configured := e.Palette()[200]
+	e.Write([]byte("\x1b]4;200;#010203\a"))
+	a, err := loadAppearance("../../testdata/appearance/appearance.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.ApplyAppearance(a); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.Palette()[200]; got != [3]byte{1, 2, 3} {
+		t.Fatalf("reapply replaced the program color: %v", got)
+	}
+	e.Write([]byte("\x1b]104;200\a"))
+	if got := e.Palette()[200]; got != configured {
+		t.Fatalf("reset restored %v, want configured %v", got, configured)
+	}
+}

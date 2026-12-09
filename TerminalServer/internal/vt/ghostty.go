@@ -334,7 +334,7 @@ func (e *Emulator) ApplyAppearance(a *Appearance) error {
 		return err
 	}
 	var palette [256]C.GhosttyColorRgb
-	if result := C.ghostty_terminal_get(e.terminal, C.GHOSTTY_TERMINAL_DATA_COLOR_PALETTE, unsafe.Pointer(&palette[0])); result != C.GHOSTTY_SUCCESS {
+	if result := C.ghostty_terminal_get(e.terminal, C.GHOSTTY_TERMINAL_DATA_COLOR_PALETTE_DEFAULT, unsafe.Pointer(&palette[0])); result != C.GHOSTTY_SUCCESS {
 		return fmt.Errorf("appearance palette: %d", result)
 	}
 	for key, value := range a.Palette {
