@@ -42,6 +42,11 @@ actor FilesOwnerFixture: ServerServiceTransport {
     toolSnapshots.removeValue(forKey: paneID)
   }
 
+  private var unreachable = false
+
+  /// Every later request fails at the transport, like a server whose host went away.
+  func setUnreachable() { unreachable = true }
+
   private var toolExpiryFixture: (ttl: Int, unixMillis: Int64)?
   private var toolReplyEpoch: String?
   private var refusedToolPath: String?
@@ -147,6 +152,7 @@ actor FilesOwnerFixture: ServerServiceTransport {
     let call = try XCTUnwrap(envelope["service"] as? [String: Any])
     let method = try XCTUnwrap(call["method"] as? String)
     requests.append(method)
+    if unreachable { throw ServerServiceError.transport(ECONNREFUSED) }
     if let sshGit, method == "server.info" || method.hasPrefix("ssh.git.") {
       return try await sshGit.exchange(request, timeout: timeout)
     }

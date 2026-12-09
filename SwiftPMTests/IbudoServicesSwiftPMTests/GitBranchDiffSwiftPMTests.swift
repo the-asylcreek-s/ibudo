@@ -175,6 +175,36 @@ struct GitBranchDiffSwiftPMTests {
     #expect(loaded.fileID == feature.fileID && loaded.hunks?.isEmpty == false)
   }
 
+  @Test
+  func untrackedFilesKeepListingOrderWhenTheFirstLoadFinishesLast() async throws {
+    let repo = try featureRepository()
+    defer { try? repo.remove() }
+    let names = (0..<6).map { "new-\($0).txt" }
+    for name in names { try repo.write(name, "\(name)\n") }
+    let files = StallingRepositoryFiles(stalledPath: "new-0.txt", releaseAfterStats: 3)
+
+    let snapshot = try await GitCapturedDiffService(files: files)
+      .acquire(request(repo, .branch(GitBranchScopeRefs(), direct: false)))
+
+    let untracked = snapshot.document.files.map(\.displayPath).filter { $0.hasPrefix("new-") }
+    #expect(untracked == names)
+  }
+
+  @Test
+  func cancellingWhileUntrackedFilesLoadThrowsCancelled() async throws {
+    let repo = try featureRepository()
+    defer { try? repo.remove() }
+    let files = StallingRepositoryFiles(stalledPath: "untracked.txt", releaseAfterStats: .max)
+    let service = GitCapturedDiffService(files: files)
+    let request = request(repo, .branch(GitBranchScopeRefs(), direct: false))
+
+    let task = Task { try await service.acquire(request) }
+    while !(await files.isStalled) { try await Task.sleep(for: .milliseconds(2)) }
+    task.cancel()
+
+    await #expect(throws: GitCapturedDiffError.cancelled) { try await task.value }
+  }
+
   private func request(
     _ repo: RefreshTemporaryGitRepository, _ source: GitCapturedDiffSource, path: String? = nil,
     contextLines: Int? = nil
@@ -187,6 +217,40 @@ struct GitBranchDiffSwiftPMTests {
 
   private func paths(_ snapshot: GitCapturedDiffSnapshot) -> [String] {
     snapshot.document.files.map(\.displayPath).sorted()
+  }
+}
+
+/// Holds one path's `stat` until `releaseAfterStats` distinct paths have been statted (or the task is cancelled).
+private actor StallingRepositoryFiles: GitRepositoryFiles {
+  private let local = GitLocalRepositoryFiles()
+  private let stalledPath: String
+  private let releaseAfterStats: Int
+  private var statted: Set<String> = []
+  private(set) var isStalled = false
+
+  init(stalledPath: String, releaseAfterStats: Int) {
+    self.stalledPath = stalledPath
+    self.releaseAfterStats = releaseAfterStats
+  }
+
+  func stat(repositoryID: GitRepositoryID, path: String) async throws -> GitRepositoryFileInfo {
+    statted.insert(path)
+    if path == stalledPath {
+      isStalled = true
+      // Bounded so a sequential loader (which never starts the other stats) still finishes.
+      for _ in 0..<500 where statted.count < releaseAfterStats { try await Task.sleep(for: .milliseconds(2)) }
+    }
+    return try await local.stat(repositoryID: repositoryID, path: path)
+  }
+
+  func read(repositoryID: GitRepositoryID, path: String, offset: Int64, maxBytes: Int) async throws -> Data {
+    try await local.read(repositoryID: repositoryID, path: path, offset: offset, maxBytes: maxBytes)
+  }
+
+  func markerExists(
+    repositoryID: GitRepositoryID, marker: GitRemoteAdministrativeMarker, requestID: GitRequestID
+  ) async throws -> Bool {
+    try await local.markerExists(repositoryID: repositoryID, marker: marker, requestID: requestID)
   }
 }
 

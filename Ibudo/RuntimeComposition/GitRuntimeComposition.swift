@@ -31,6 +31,9 @@ enum GitRuntimeComposition {
     terminalRegistry: TerminalRuntimeRegistry,
     currentTerminalContext: @escaping @MainActor (PaneContentID, WorkspaceTabID)
       -> ResolvedTerminalContextSnapshot?,
+    /// The managed SSH session a source pane's previews and diffs read through; the registry's own
+    /// unless the caller must vouch for it.
+    managedSSHResource: (@MainActor (PaneContentID) -> ServerSSHConnectionResource?)? = nil,
     isCurrent: @escaping @MainActor @Sendable () -> Bool = { true },
     allowsViewerFiles: Bool = true,
     copyText: @escaping DiffPaneRuntimeDependencies.CopyText,
@@ -69,6 +72,17 @@ enum GitRuntimeComposition {
         let tabID = owner.workspaceTabID
       else { return nil }
       return currentTerminalContext(paneID, tabID)
+    }
+    // A caller-supplied lookup is authoritative: the viewer's owner check must not fall back.
+    let resolveSSHResource = managedSSHResource ?? { terminalRegistry.managedSSHResource(for: $0) }
+    executions.remoteRootContext = { location in
+      let paneID = location.sourcePaneContentID
+      guard let owner = workspaceStore().workspace(containingPaneContentID: paneID),
+        let tabID = owner.workspaceTabID,
+        let resource = resolveSSHResource(paneID)
+      else { return nil }
+      return terminalRegistry.managedSSHPreviewContext(
+        location, resource: resource, workspaceID: owner.workspaceID, tabID: tabID)
     }
     executions.remoteRecoveryContexts = { endpoint in
       workspaceStore().workspaces.flatMap { workspace in

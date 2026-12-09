@@ -570,16 +570,49 @@ extension GhosttyTerminalRuntimeSPMTests {
     try expectLocalAndPublishedShellIntegrationDisabled(for: configuration)
   }
 
-  @Test func testRejectedGhosttyImportPreservesExplicitShellIntegrationOptOut() throws {
+  // Run with XDG_CONFIG_HOME pointing at an empty directory: a machine with its own
+  // ~/.config/ghostty/themes/Dracula is searched first and would hide a missing built-in theme.
+  @Test func testImportedGhosttyConfigWithBuiltInThemeIsAccepted() throws {
+    let imported = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ibudo-built-in-theme-\(UUID().uuidString).conf")
+    defer { try? FileManager.default.removeItem(at: imported) }
+    try "theme = Dracula\nfont-size = 23\n".write(to: imported, atomically: true, encoding: .utf8)
+    let configuration = TerminalConfigSandwichRenderer().render(
+      TerminalConfigSandwichRequest(
+        importedGhosttyConfigPath: imported.path,
+        shouldReadImportedGhosttyConfig: true
+      ))
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      localServerSocketPath: unreachableLocalServerSocketPath)
+    let paneID = PaneContentID("pane-built-in-theme")
+
+    _ = adapter.prepare(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: "tab-1",
+        paneContentID: paneID,
+        paneIndex: 1,
+        requestedCWD: "/tmp",
+        effectiveConfiguration: configuration
+      )
+    )
+
+    let snapshot = try #require(adapter.debugSnapshot(for: paneID))
+    #expect(snapshot.configDiagnostics.isEmpty)
+    #expect(snapshot.configFingerprint == configuration.fingerprint)
+    // The imported file carries font-size = 23; its config-file layer must survive the launch.
+    #expect(adapter.debugRenderedConfiguration(for: paneID)?.contains(imported.path) == true)
+  }
+
+  @Test func testRejectedGeneratedConfigPreservesExplicitShellIntegrationOptOut() throws {
     let imported = FileManager.default.temporaryDirectory
       .appendingPathComponent("ibudo-invalid-shell-integration-\(UUID().uuidString).conf")
     defer { try? FileManager.default.removeItem(at: imported) }
-    try "not-a-real-ghostty-option = true\n".write(to: imported, atomically: true, encoding: .utf8)
+    try "font-size = 19\n".write(to: imported, atomically: true, encoding: .utf8)
     let configuration = TerminalConfigSandwichRenderer().render(
       TerminalConfigSandwichRequest(
         importedGhosttyConfigPath: imported.path,
         shouldReadImportedGhosttyConfig: true,
-        explicitIbudoOverrides: [.shellIntegration(false)]
+        explicitIbudoOverrides: [.custom("not-a-real-ghostty-option", "true"), .shellIntegration(false)]
       ))
     try expectLocalAndPublishedShellIntegrationDisabled(for: configuration)
   }
@@ -638,7 +671,7 @@ extension GhosttyTerminalRuntimeSPMTests {
   }
   #endif
 
-  @Test func testGhosttySPMAdapterDoesNotStoreRejectedInitialEffectiveConfiguration() {
+  @Test func testGhosttySPMAdapterDoesNotStoreRejectedGeneratedConfiguration() {
     let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath)
     let paneID = PaneContentID("pane-invalid-config")
 
@@ -651,7 +684,7 @@ extension GhosttyTerminalRuntimeSPMTests {
         effectiveConfiguration: EffectiveTerminalConfiguration(
           contents: "not-a-real-ghostty-option = true\n",
           fingerprint: "bad-config",
-          layerNames: ["imported_ghostty"]
+          layerNames: ["ibudo_toml"]
         )
       )
     )
@@ -659,7 +692,7 @@ extension GhosttyTerminalRuntimeSPMTests {
     #expect(adapter.debugSnapshot(for: paneID)?.configFingerprint != "bad-config")
     XCTAssertEqual(
       adapter.debugSnapshot(for: paneID)?.configDiagnostics.map(\.diagnosticCode),
-      ["terminal_config_import_invalid"]
+      ["terminal_config_runtime_rejected"]
     )
   }
 

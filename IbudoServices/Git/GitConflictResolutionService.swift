@@ -62,20 +62,28 @@ public struct GitConflictResolutionService: Sendable {
   // Called inside the mutation queue, immediately before Stage All writes the index.
   func validateStageAll() async throws {
     let paths = try await unmergedPaths()
+    // Repository-wide git reads are the same for every file in a pass, so each pass reads them once
+    // (and not at all when nothing is unmerged, e.g. Stage All in a repository without commits).
+    let shared = paths.isEmpty ? nil : try await access.repositoryState(repositoryID: repositoryID)
     var captures: [(String, GitConflictFileCapture)] = []
     for path in paths {
       try validate(path)
-      let capture = try await access.capture(repositoryID: repositoryID, path: path)
+      let capture = try await access.capture(repositoryID: repositoryID, path: path, sharing: shared)
       guard try parse(capture.data, width: capture.markerWidth).regions.isEmpty else {
         throw GitConflictServiceError.unsupported("Resolve every conflict marker before staging all files.")
       }
       captures.append((path, capture))
     }
     guard try await unmergedPaths() == paths else { throw GitConflictServiceError.staleSnapshot }
+    let fresh = captures.isEmpty ? nil : try await access.repositoryState(repositoryID: repositoryID)
     for (path, capture) in captures {
-      guard try await access.capture(repositoryID: repositoryID, path: path) == capture else {
+      guard try await access.capture(repositoryID: repositoryID, path: path, sharing: fresh) == capture else {
         throw GitConflictServiceError.staleSnapshot
       }
+    }
+    // The captures above reused `fresh`, so read it again to catch HEAD or git-dir moves during them.
+    if !captures.isEmpty, try await access.repositoryState(repositoryID: repositoryID) != fresh {
+      throw GitConflictServiceError.staleSnapshot
     }
   }
 

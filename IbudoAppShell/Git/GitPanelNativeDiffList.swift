@@ -87,9 +87,15 @@ struct GitPanelNativeDiffList: View {
       isActive: isActive)) {
       guard isActive else { return }
       await preview.reload(context: context, provider: provider,
-        selectedPath: rows.count > GitSidebarDiffState.multiFileLimit ? displayedRows.first?.path : nil)
+        selectedPath: rows.count > GitSidebarDiffState.multiFileLimit ? displayedRows.first?.path : nil,
+        restoredExpansion: model.expandedNodeIDs)
       guard !Task.isCancelled else { return }
       await preview.prepare(paths: displayedRows.map(\.path), provider: provider)
+    }
+    .onChange(of: preview.expanded) { _, expanded in
+      // Without a context (resolving, refresh failed) `reload` clears `expanded`; keep the stored set.
+      guard context != nil else { return }
+      updateInteraction(.setExpandedNodeIDs(expanded))
     }
     .onChange(of: displayedRows.map(\.path)) { selectDisplayedFile() }
     .onChange(of: isActive) { _, active in

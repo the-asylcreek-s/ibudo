@@ -66,6 +66,8 @@ public struct SSHStartupProgress: Sendable, Equatable {
   public private(set) var completedStages: [SSHStartupStage] = []
   public private(set) var hasReportedDirectory = false
   public private(set) var isManaged = false
+  /// The owner's raw connection state; only set for managed progress.
+  public private(set) var managedState: ServerSSHConnectionSnapshot.State?
   public private(set) var canReconnect = false
   public private(set) var serverError: String?
   public private(set) var managedMilestones: [ServerSSHConnectionSnapshot.StartupMilestone] = []
@@ -92,6 +94,7 @@ public struct SSHStartupProgress: Sendable, Equatable {
         .map { SSHCapabilityConnectionGeneration(id: $0) },
       startedAt: .distantPast)
     isManaged = true
+    managedState = snapshot.state
     hasReportedDirectory = snapshot.helper?.cwd?.path != nil
     managedMilestones = snapshot.startupMilestones ?? []
     canReconnect = snapshot.isDown && !snapshot.exitedCleanly

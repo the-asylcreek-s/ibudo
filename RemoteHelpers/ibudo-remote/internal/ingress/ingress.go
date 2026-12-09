@@ -17,6 +17,9 @@ const ToolChannelName = "tool-channel"
 
 const socketName = "remote-tool-v1.sock"
 
+// MaxCleanupProbes bounds startup work: each probe is a dial with a 25 ms timeout.
+const MaxCleanupProbes = 64
+
 var recognized = regexp.MustCompile(`^ibudo-ingress-[0-9a-f]{32}$`)
 
 type Entry struct {
@@ -123,7 +126,7 @@ func (entry *Entry) Accept() (*net.UnixConn, error) {
 }
 
 func CleanupStale(base string, limit int) (int, error) {
-	return cleanupStaleWithProbe(base, limit, func(path string) error {
+	return cleanupStaleWithProbe(base, limit, time.Minute, func(path string) error {
 		connection, err := net.DialTimeout("unix", path, 25*time.Millisecond)
 		if err == nil {
 			_ = connection.Close()
@@ -132,8 +135,8 @@ func CleanupStale(base string, limit int) (int, error) {
 	})
 }
 
-func cleanupStaleWithProbe(base string, limit int, probe func(string) error) (int, error) {
-	if limit < 0 || limit > 8 {
+func cleanupStaleWithProbe(base string, limit int, emptyMinAge time.Duration, probe func(string) error) (int, error) {
+	if limit < 0 || limit > MaxCleanupProbes {
 		return 0, errors.New("invalid cleanup limit")
 	}
 	entries, err := os.ReadDir(base)
@@ -141,15 +144,11 @@ func cleanupStaleWithProbe(base string, limit int, probe func(string) error) (in
 		return 0, err
 	}
 	removed := 0
-	inspected := 0
+	probes := 0
 	for _, candidate := range entries {
-		if inspected == limit {
-			break
-		}
 		if !candidate.IsDir() || !recognized.MatchString(candidate.Name()) {
 			continue
 		}
-		inspected++
 		path := filepath.Join(base, candidate.Name())
 		if filepath.Dir(path) != filepath.Clean(base) {
 			return removed, fmt.Errorf("unsafe cleanup path")
@@ -163,7 +162,16 @@ func cleanupStaleWithProbe(base string, limit int, probe func(string) error) (in
 			continue
 		}
 		children, err := os.ReadDir(path)
-		if err != nil || len(children) < 1 || len(children) > 2 {
+		if err != nil || len(children) > 2 {
+			continue
+		}
+		if len(children) == 0 {
+			// Left by a process killed between Mkdir and listen, or after Unlink removed the
+			// socket. The age guard keeps this from racing a Create that has not listened yet.
+			// os.Remove fails on a directory that gained a child in the meantime.
+			if time.Since(directory.ModTime()) >= emptyMinAge && os.Remove(path) == nil {
+				removed++
+			}
 			continue
 		}
 		validChildren := true
@@ -198,6 +206,10 @@ func cleanupStaleWithProbe(base string, limit int, probe func(string) error) (in
 		if !ok || socketStat.Uid != uint32(os.Geteuid()) {
 			continue
 		}
+		if probes == limit {
+			break
+		}
+		probes++
 		probeError := probe(socketPath)
 		if probeError == nil {
 			continue

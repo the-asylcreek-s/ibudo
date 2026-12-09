@@ -50,6 +50,32 @@ struct TerminalConfigRuntimeBridge {
     return policy
   }
 
+  /// One Activity warning for the Ghostty lines libghostty skipped in the imported config.
+  func importWarningActivity(
+    configuration: ConfigurationBootstrapResult?
+  ) -> ActivityEventDraft? {
+    let effective = resolve(profileID: nil, environment: [:], configuration: configuration)
+    guard effective.layerNames.contains("imported_ghostty"), let configuration else { return nil }
+    let warnings = GhosttyTerminalRuntimeAdapter.importWarnings(for: effective)
+    guard !warnings.isEmpty else { return nil }
+
+    // Ghostty's "invalid value" messages repeat the value from the config.
+    let redaction = SensitiveDataRedaction()
+    let message = warnings.map { redaction.sanitizeNotificationText($0.message) }
+    return ActivityEventDraft(
+      category: .config,
+      eventType: "terminal.config.import_warning",
+      severity: .warning,
+      status: .succeeded,
+      summary:
+        "Ghostty config has \(warnings.count) problem\(warnings.count == 1 ? "" : "s"); Ibudo skipped those lines",
+      message: message.joined(separator: "\n"),
+      diagnosticCode: "terminal_config_import_warning",
+      recovery: .degraded,
+      metadata: ["source_path": .string(expandTilde(configuration.config.ghostty.configPath))]
+    )
+  }
+
   func publishOwnerPolicy(
     configuration: ConfigurationBootstrapResult?,
     whenLastPaneExits: TerminalLastPaneExitPolicy? = nil,

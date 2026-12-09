@@ -37,6 +37,7 @@ terminal-server-lint: terminal-server-build
 
 terminal-server-test: terminal-server-build
     ./scripts/build-terminal-server.sh go test -race -count=1 -p 4 -parallel 8 ./internal/server ./...
+    ./scripts/build-terminal-server.sh go test -race -count=1 -tags ibudo_debug -run 'Pause' ./internal/server ./internal/github
 
 # Signs with the developer identity and needs network for the revocation check.
 terminal-server-test-signed-owner:

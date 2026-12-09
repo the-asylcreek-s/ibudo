@@ -161,7 +161,7 @@ func Serve(output io.Writer, input io.Reader, options Options) error {
 		if base == "" {
 			base = "/tmp"
 		}
-		_, _ = ingress.CleanupStale(base, 8)
+		_, _ = ingress.CleanupStale(base, ingress.MaxCleanupProbes)
 		if entry, createError := ingress.Create(base); createError == nil {
 			bridge = newIngressBridge(entry, writer, state, options)
 			if tmuxNotifications {

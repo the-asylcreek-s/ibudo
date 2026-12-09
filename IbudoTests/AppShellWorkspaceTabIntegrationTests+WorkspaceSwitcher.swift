@@ -368,6 +368,63 @@ extension AppShellWorkspaceTabIntegrationTests {
     XCTAssertEqual(projection.workspaceSwitcherModel?.selectedItem?.name, "Feature")
   }
 
+  func testWorkspaceListClosesWhenCommandPaletteOpens() throws {
+    func navigation(paletteOpen: Bool) -> StatusBarWorkspaceNavigationView {
+      StatusBarWorkspaceNavigationView(
+        workspaceSwitcherModel: workspaceSwitcherModel(),
+        workspaceTabStripModel: .placeholder,
+        dispatchWorkspaceAction: { request, _ in
+          .succeeded(ActionDispatchReceipt(actionID: request.id))
+        },
+        dispatchWorkspaceTabAction: { .succeeded(ActionDispatchReceipt(actionID: $0.id)) },
+        isCommandPaletteOpen: paletteOpen)
+    }
+    // SwiftUI builds its accessibility nodes only once enhanced UI is requested.
+    let enhancedUI = NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
+    let app = NSApplication.shared
+    let previousEnhancedUI = app.accessibilityAttributeValue(enhancedUI)
+    app.accessibilitySetValue(true, forAttribute: enhancedUI)
+    defer { app.accessibilitySetValue(previousEnhancedUI ?? false, forAttribute: enhancedUI) }
+
+    let host = NSHostingView(rootView: navigation(paletteOpen: false))
+    let window = NSWindow(
+      contentRect: NSRect(x: -10_000, y: -10_000, width: 480, height: 80), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.orderFront(nil)
+    defer { window.close() }
+    host.layoutSubtreeIfNeeded()
+
+    func waitUntil(_ condition: () -> Bool) -> Bool {
+      for _ in 0..<400 {
+        if condition() { return true }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+      }
+      return condition()
+    }
+    func node(labelled label: String, in element: Any, depth: Int = 0) -> AnyObject? {
+      guard depth < 20 else { return nil }
+      let object = element as AnyObject
+      if object.accessibilityLabel?() == label { return object }
+      let children =
+        (object.accessibilityChildren?() ?? []) + ((element as? NSView)?.subviews ?? [])
+      return children.lazy.compactMap { node(labelled: label, in: $0, depth: depth + 1) }.first
+    }
+
+    let model = workspaceSwitcherModel()
+    let trigger = try XCTUnwrap(node(labelled: model.closedButtonAccessibilityTitle, in: host))
+    XCTAssertEqual(trigger.accessibilityPerformPress?(), true)
+    XCTAssertTrue(
+      waitUntil { window.childWindows?.contains { $0.isVisible } == true },
+      "Pressing the workspace button should open the list")
+
+    host.rootView = navigation(paletteOpen: true)
+
+    XCTAssertTrue(
+      waitUntil { window.childWindows?.contains { $0.isVisible } != true },
+      "The workspace list must close when the command palette opens")
+  }
 }
 private func workspaceSwitcherModel() -> WorkspaceSwitcherModel {
   WorkspaceSwitcherModel(

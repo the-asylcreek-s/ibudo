@@ -247,6 +247,101 @@ struct GitConflictResolutionServiceSwiftPMTests {
     #expect(result.document.regions.isEmpty)
     #expect(result.diff.hunks?.flatMap(\.lines).contains { $0.content == "ours" } == true)
   }
+
+  @Test func stageAllReadsRepositoryWideStateOncePerPass() async throws {
+    let repo = try ConflictRepository()
+    defer { repo.remove() }
+    try repo.addSecondConflict()
+    try repo.write("resolved\n")
+    try Data("resolved\n".utf8).write(to: repo.root.appendingPathComponent(ConflictRepository.secondPath))
+    let runner = CountingGitRunner()
+    let service = GitConflictResolutionService(repositoryID: GitRepositoryID(root: repo.root.path),
+      commandRunner: runner, files: GitLocalRepositoryFiles(), operationQueue: GitOperationQueue())
+
+    try await service.validateStageAll()
+
+    let commands = runner.commands
+    let conflicts = 2
+    let repositoryWide = commands.filter { $0.first == "rev-parse" }.count
+    let perFile = commands.filter { ["status", "ls-files", "check-attr"].contains($0.first) && $0.contains("--") }.count
+    #expect(repositoryWide == 3 * 3, "three repo-wide reads per pass, two passes, and once more after the second")
+    #expect(perFile == 2 * 3 * conflicts, "status, ls-files and check-attr per file, per pass")
+  }
+
+  @Test func stageAllRefusesWhenHeadMovesDuringTheSecondPass() async throws {
+    let repo = try ConflictRepository()
+    defer { repo.remove() }
+    try repo.addSecondConflict()
+    try repo.write("resolved\n")
+    try Data("resolved\n".utf8).write(to: repo.root.appendingPathComponent(ConflictRepository.secondPath))
+    let mover = HeadMover(repo: repo)
+    let service = GitConflictResolutionService(repositoryID: GitRepositoryID(root: repo.root.path),
+      commandRunner: CountingGitRunner(beforeRun: mover.observe), files: GitLocalRepositoryFiles(),
+      operationQueue: GitOperationQueue())
+
+    await #expect(throws: GitConflictServiceError.staleSnapshot) { try await service.validateStageAll() }
+    #expect(mover.moved)
+  }
+
+  @Test func singleFileLoadKeepsItsRepositoryWideReads() async throws {
+    let repo = try ConflictRepository()
+    defer { repo.remove() }
+    let runner = CountingGitRunner()
+    let service = GitConflictResolutionService(repositoryID: GitRepositoryID(root: repo.root.path),
+      commandRunner: runner, files: GitLocalRepositoryFiles(), operationQueue: GitOperationQueue())
+
+    _ = try await service.load(path: repo.path)
+
+    // load captures twice (before and after the diff read), three repo-wide reads each.
+    #expect(runner.commands.filter { $0.first == "rev-parse" }.count == 2 * 3)
+  }
+}
+
+private final class CountingGitRunner: GitCommandRunning, @unchecked Sendable {
+  private let inner = GitProcessCommandRunner()
+  private let beforeRun: @Sendable ([String]) -> Void
+  private let lock = NSLock()
+  private var recorded: [[String]] = []
+  init(beforeRun: @escaping @Sendable ([String]) -> Void = { _ in }) { self.beforeRun = beforeRun }
+  var commands: [[String]] { lock.withLock { recorded } }
+  var boundRepositoryID: GitRepositoryID? { inner.boundRepositoryID }
+  var usesServerRepositoryPaths: Bool { inner.usesServerRepositoryPaths }
+  func repositoryID(forRoot root: String) -> GitRepositoryID { inner.repositoryID(forRoot: root) }
+  func run(_ request: GitCommandRequest) async -> GitCommandResult {
+    lock.withLock { recorded.append(request.arguments) }
+    beforeRun(request.arguments)
+    return await inner.run(request)
+  }
+  func run(_ request: GitCommandRequest, onStart: @escaping @Sendable () -> Void) async -> GitCommandResult {
+    lock.withLock { recorded.append(request.arguments) }
+    beforeRun(request.arguments)
+    return await inner.run(request, onStart: onStart)
+  }
+}
+
+/// Moves HEAD to a new commit when Stage All's second pass starts capturing files, which only the
+/// repository-wide reads can notice: the unmerged files' status and index entries stay the same.
+private final class HeadMover: @unchecked Sendable {
+  private let repo: ConflictRepository
+  private let lock = NSLock()
+  private var unmergedListings = 0
+  private var didMove = false
+  init(repo: ConflictRepository) { self.repo = repo }
+  var moved: Bool { lock.withLock { didMove } }
+
+  func observe(_ arguments: [String]) {
+    let move = lock.withLock {
+      if arguments.first == "diff" { unmergedListings += 1 }
+      guard arguments.first == "status", unmergedListings == 2, !didMove else { return false }
+      didMove = true
+      return true
+    }
+    guard move else { return }
+    let tree = (try? repo.git(["rev-parse", "HEAD^{tree}"]))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let commit = (try? repo.git(["commit-tree", tree, "-p", "HEAD", "-m", "moved"]))?
+      .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    _ = try? repo.git(["update-ref", "HEAD", commit])
+  }
 }
 
 private final class ConflictRepositoryTemplates: @unchecked Sendable {
@@ -303,6 +398,24 @@ private struct ConflictRepository: Sendable {
     try git(at: root, ["add", "."])
     try git(at: root, ["commit", "-am", "current fixture"])
     _ = try git(at: root, ["merge", "topic"], allowedFailure: true)
+  }
+
+  static let secondPath = "second.txt"
+
+  /// Merges `topic` again over a second file so two paths are unmerged.
+  func addSecondConflict() throws {
+    try git(["merge", "--abort"])
+    let second = root.appendingPathComponent(Self.secondPath)
+    try git(["checkout", "-q", "main"])
+    try Data("base\n".utf8).write(to: second)
+    try git(["add", "."]); try git(["commit", "-qm", "second base"])
+    try git(["checkout", "-q", "topic"])
+    try Data("theirs\n".utf8).write(to: second)
+    try git(["add", "."]); try git(["commit", "-qm", "second theirs"])
+    try git(["checkout", "-q", "main"])
+    try Data("ours\n".utf8).write(to: second)
+    try git(["add", "."]); try git(["commit", "-qm", "second ours"])
+    try git(["merge", "topic"], allowedFailure: true)
   }
 
   func remove() { try? FileManager.default.removeItem(at: root) }

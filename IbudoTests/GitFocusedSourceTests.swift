@@ -24,7 +24,8 @@ final class GitFocusedSourceTests: XCTestCase {
 
   /// `liveSSH` lists the SSH panes whose managed session is up.
   private func makeStore(
-    records: [PaneContentRecord], liveSSH: [PaneContentID] = []
+    records: [PaneContentRecord], liveSSH: [PaneContentID] = [], sourceCWD: String = "/home/me",
+    transport: any GitRemoteTransporting = UnusedTransport()
   ) -> GitFocusedRepoRuntimeStore {
     let repositories = GitRepositoryStore()
     let operations = GitOperationQueue(repositoryStore: repositories)
@@ -37,9 +38,15 @@ final class GitFocusedSourceTests: XCTestCase {
       captureRemote: { [launch] context in
         let receipt = try XCTUnwrap(
           GitRemoteExecutionReceipt(endpoint: .ssh(launch), terminalTarget: context.contextTarget))
-        return .init(receipt: receipt, transport: UnusedTransport(), isCurrent: { true })
+        return .init(receipt: receipt, transport: transport, isCurrent: { true })
       })
-    runtime.currentRemoteContext = { [self] id in liveSSH.contains(id) ? sshContext(id) : nil }
+    runtime.currentRemoteContext = { [self] id in
+      liveSSH.contains(id) ? sshContext(id, cwd: sourceCWD) : nil
+    }
+    runtime.remoteRootContext = { [self] location in
+      liveSSH.contains(location.sourcePaneContentID)
+        ? sshContext(location.sourcePaneContentID, cwd: location.rootPath) : nil
+    }
     store.executionRuntime = runtime
     store.paneRecord = { id in records.first { $0.id == id } }
     return store
@@ -211,6 +218,31 @@ final class GitFocusedSourceTests: XCTestCase {
     XCTAssertEqual(target?.sourcePaneContentID, "ssh")
     XCTAssertEqual(target?.endpoint, .ssh(launch))
     XCTAssertNotNil(target?.executionID)
+  }
+
+  /// The source terminal has `cd`-ed away: the panel still resolves the pane's own root.
+  private func assertResolvesRemoteRoot(of record: PaneContentRecord) async throws {
+    let transport = ExecutionDiscoveryTransport()
+    await transport.setRoots(["/srv/repo"])
+    let store = makeStore(
+      records: [record, sshRecord("ssh")], liveSSH: ["ssh"], sourceCWD: "/tmp",
+      transport: transport)
+    let snapshot = context(selected: pane(record), last: localTerminal("terminal", cwd: "/work"))
+
+    XCTAssertEqual(target(store, snapshot)?.localCWD, "/srv/repo")
+    _ = await store.reconcileSelectedTab(context: snapshot, liveTabIDs: [tabID])
+
+    let model = try XCTUnwrap(store.model(for: tabID))
+    XCTAssertEqual(model.state.resolvedContext?.repoRoot, "/srv/repo", "\(model.state)")
+    XCTAssertEqual(model.executionBundle?.receipt?.terminalTarget.path, "/srv/repo")
+  }
+
+  func testSSHDiffResolvesItsRootAfterTheSourceTerminalChangedDirectory() async throws {
+    try await assertResolvesRemoteRoot(of: sshDiff(root: "/srv/repo"))
+  }
+
+  func testSSHPreviewResolvesItsRootAfterTheSourceTerminalChangedDirectory() async throws {
+    try await assertResolvesRemoteRoot(of: try sshPreview(root: "/srv/repo"))
   }
 
   func testSSHDiffWithoutALiveSessionIsRemoteGitUnavailable() async throws {

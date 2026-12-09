@@ -102,9 +102,10 @@ private final class PrivateSocketOutput: @unchecked Sendable {
 }
 
 final class PrivateSocketPeer: Sendable {
-  let path = "/tmp/ibudo-private-" + UUID().uuidString
+  let path: String
   let listener: Int32
-  init() throws {
+  init(path: String = "/tmp/ibudo-private-" + UUID().uuidString) throws {
+    self.path = path
     listener = socket(AF_UNIX, SOCK_STREAM, 0)
     try #require(listener >= 0)
     var address = sockaddr_un()

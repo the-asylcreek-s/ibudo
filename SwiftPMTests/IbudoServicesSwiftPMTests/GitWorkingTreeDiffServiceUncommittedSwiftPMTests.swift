@@ -122,6 +122,50 @@ struct GitWorkingTreeDiffServiceUncommittedSwiftPMTests {
     #expect(snapshot.document.fileRail?.rows.map(\.path.value) == ["renamed.txt"])
     #expect(snapshot.document.fileRail?.rows.first?.stagedState == .partial)
   }
+
+  @Test
+  func metadataCountsUntrackedFilesConcurrentlyAndKeepsEachCount() async throws {
+    let repo = try UncommittedRepository()
+    defer { repo.remove() }
+    let names = (0..<6).map { "new-\($0).txt" }
+    for (index, name) in names.enumerated() { try repo.write(name, String(repeating: "x\n", count: index + 1)) }
+    let files = UntrackedReadRecorder(holdFirstStatUntilOthersStarted: names[0])
+
+    let snapshot = try await repo.acquireMetadata(files: files)
+
+    #expect(await files.heldStatSawOthersStart, "the first file's count must not block the others")
+    let counts = Dictionary(uniqueKeysWithValues: snapshot.document.files.map { ($0.displayPath, $0.stats.additions) })
+    #expect(counts == Dictionary(uniqueKeysWithValues: names.enumerated().map { ($1, $0 + 1) }))
+  }
+}
+
+private actor UntrackedReadRecorder: GitRepositoryFiles {
+  private let local = GitLocalRepositoryFiles()
+  private let heldPath: String?
+  private var statted: Set<String> = []
+  private(set) var heldStatSawOthersStart = false
+
+  init(holdFirstStatUntilOthersStarted heldPath: String? = nil) { self.heldPath = heldPath }
+
+  func stat(repositoryID: GitRepositoryID, path: String) async throws -> GitRepositoryFileInfo {
+    statted.insert(path)
+    if path == heldPath {
+      // Waits up to 1 s for two other files to start; one-at-a-time loading never gets there.
+      for _ in 0..<500 where statted.count < 3 { try await Task.sleep(for: .milliseconds(2)) }
+      heldStatSawOthersStart = statted.count >= 3
+    }
+    return try await local.stat(repositoryID: repositoryID, path: path)
+  }
+
+  func read(repositoryID: GitRepositoryID, path: String, offset: Int64, maxBytes: Int) async throws -> Data {
+    try await local.read(repositoryID: repositoryID, path: path, offset: offset, maxBytes: maxBytes)
+  }
+
+  func markerExists(
+    repositoryID: GitRepositoryID, marker: GitRemoteAdministrativeMarker, requestID: GitRequestID
+  ) async throws -> Bool {
+    try await local.markerExists(repositoryID: repositoryID, marker: marker, requestID: requestID)
+  }
 }
 
 private struct UncommittedRepository {
@@ -157,13 +201,24 @@ private struct UncommittedRepository {
   }
 
   func acquire() async throws -> GitWorkingTreeDiffSnapshot {
-    let workingTree = try status()
-    return try await GitWorkingTreeDiffService(renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 512))
-      .acquire(
-        GitWorkingTreeDiffRequest(
-          repoRoot: root.path, paneContentID: PaneContentID("pane"),
-          requestID: GitRequestID("request"), documentID: "document", generation: 1,
-          workingTree: workingTree, statusIdentity: GitWorkingTreeStatusIdentity(UUID().uuidString)))
+    try await service().acquire(request())
+  }
+
+  func acquireMetadata(files: any GitRepositoryFiles) async throws -> GitWorkingTreeDiffSnapshot {
+    try await service(files: files).acquireMetadata(request())
+  }
+
+  private func service(files: (any GitRepositoryFiles)? = nil) -> GitWorkingTreeDiffService {
+    let loader = files.map { GitUntrackedDiffLoader(files: $0) } ?? GitUntrackedDiffLoader()
+    return GitWorkingTreeDiffService(
+      untrackedLoader: loader, renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 512))
+  }
+
+  private func request() throws -> GitWorkingTreeDiffRequest {
+    GitWorkingTreeDiffRequest(
+      repoRoot: root.path, paneContentID: PaneContentID("pane"),
+      requestID: GitRequestID("request"), documentID: "document", generation: 1,
+      workingTree: try status(), statusIdentity: GitWorkingTreeStatusIdentity(UUID().uuidString))
   }
 
   func apply(_ file: DiffFile, hunk: DiffHunk) async throws {
