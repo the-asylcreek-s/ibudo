@@ -314,7 +314,7 @@ func TestReconnectRefreshesAppearancePreservingTUICursor(t *testing.T) {
 	// Model output from an app while its viewer is disconnected.
 	term := s.terminals["appearance-pane"]
 	term.mu.Lock()
-	term.emu.Write([]byte("\x1b[2 q\x1b[?1h"))
+	term.emu.Write([]byte("\x1b[2 q\x1b[?1h\x1b]4;1;#010203\a"))
 	term.mu.Unlock()
 	current, err := loadAppearance("../../testdata/appearance/appearance.json")
 	if err != nil {
@@ -331,8 +331,9 @@ func TestReconnectRefreshesAppearancePreservingTUICursor(t *testing.T) {
 		t.Fatal("appearance refresh restarted shell")
 	}
 	text := string(after.Data)
-	if !strings.Contains(text, "\x1b]4;1;rgb:65/43/21") || !strings.Contains(text, "\x1b[2 q") || !strings.Contains(text, "\x1b[?1h") {
-		t.Fatalf("appearance/cursor/mode not restored")
+	// The snapshot carries the program's palette entry, never the server's appearance.
+	if !strings.Contains(text, "\x1b]4;1;rgb:01/02/03") || strings.Contains(text, "rgb:65/43/21") || !strings.Contains(text, "\x1b[2 q") || !strings.Contains(text, "\x1b[?1h") {
+		t.Fatalf("program palette/cursor/mode not restored")
 	}
 	term.mu.Lock()
 	// Reset must use new configuration defaults, proving this updated defaults
@@ -343,7 +344,8 @@ func TestReconnectRefreshesAppearancePreservingTUICursor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasSuffix(string(reset), "\x1b[3 q\x1b[?2026l") {
-		t.Fatal("new default cursor was not applied")
+	// Back at the default, the viewer keeps its own configured cursor.
+	if !strings.HasSuffix(string(reset), "\x1b[?2026l") || strings.Contains(string(reset), " q") {
+		t.Fatal("default cursor replayed a shape")
 	}
 }

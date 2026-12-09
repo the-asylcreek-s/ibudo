@@ -165,10 +165,10 @@ func (e *Emulator) SnapshotWithLimit(maxBytes int) ([]byte, error) {
 	if r := C.ghostty_formatter_format_buf(formatter, nil, 0, &n); r != C.GHOSTTY_SUCCESS && r != C.GHOSTTY_OUT_OF_SPACE {
 		return nil, fmt.Errorf("Ghostty formatter size: %d", r)
 	}
-	// The formatter omits dynamic cursor color; reset stale replay RGB when absent.
 	// RIS clears the viewer's previous parser state before canonical reconstruction.
+	// The replay carries only what the program set; the viewer keeps its own theme.
 	// Synchronized output keeps the viewer from drawing the reset before the cells arrive.
-	prefix := append([]byte("\x1bc\x1b[?2026h"), e.CursorSequence()...)
+	prefix := []byte("\x1bc\x1b[?2026h")
 	// When the program holds frames itself, the formatter re-emits mode 2026 and the
 	// program's own ?2026l ends the hold.
 	var syncEnd []byte
