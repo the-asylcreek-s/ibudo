@@ -49,6 +49,16 @@ func TestSessionStreamExportFixtures(t *testing.T) {
 	s.mu.Lock()
 	s.terminalMetadata = map[string]terminalMetadata{"p1": {CWD: "/tmp", Title: "shell"}}
 	s.mu.Unlock()
+	setProgramStatus := func(state string, progress int) {
+		var set programStatusSet
+		event := statusReport(state, "")
+		event.Progress, event.App, event.Message = progress, "make", "Built"
+		set.apply(event, 1000)
+		s.mu.Lock()
+		s.programStatus = map[string]*programStatusSet{"p1": &set}
+		s.mu.Unlock()
+	}
+	setProgramStatus("working", 40)
 
 	c := dialStream(t, s)
 	write("subscribe-ack", c.subscribe("s-1", nil))
@@ -76,6 +86,7 @@ func TestSessionStreamExportFixtures(t *testing.T) {
 	s.mu.Lock()
 	s.terminalMetadata = map[string]terminalMetadata{"p1": {CWD: "/var", Title: "vim"}}
 	s.mu.Unlock()
+	setProgramStatus("done", -1)
 	// The writer sends changed metadata before it answers a request.
 	c.send(hostapi.Request{Version: 1, ID: "probe", Identity: &h.identity, Method: "session.nope", Payload: json.RawMessage(`{}`)})
 	write("metadata", c.expect("session.metadata"))
