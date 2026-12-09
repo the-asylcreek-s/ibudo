@@ -603,34 +603,74 @@ struct TabLoadingSpinner: View {
   let color: Color
   var isAnimated = true
 
+  /// Core Animation turns the arc in the window server. A SwiftUI animation redraws the tab bar
+  /// every frame, and an agent's spinner can run for hours: that cost about a third of a core.
   var body: some View {
-    if isAnimated {
-      TimelineView(.animation) { context in
-        let t = context.date.timeIntervalSinceReferenceDate
-        // 0.9s per revolution feels a bit snappier at tab-icon scale.
-        spinner(angle: (t.truncatingRemainder(dividingBy: 0.9) / 0.9) * 360.0)
-      }
-    } else {
-      spinner(angle: 0)
-    }
-  }
-
-  private func spinner(angle: Double) -> some View {
-    ZStack {
-      Circle()
-        .stroke(color.opacity(0.20), lineWidth: TabLoadingSpinner.ringWidth(size))
-      Circle()
-        .trim(from: 0.0, to: 0.28)
-        .stroke(
-          color, style: StrokeStyle(lineWidth: TabLoadingSpinner.ringWidth(size), lineCap: .round)
-        )
-        .rotationEffect(.degrees(angle))
-    }
+    SpinnerLayerView(
+      color: NSColor(color), lineWidth: TabLoadingSpinner.ringWidth(size), isAnimated: isAnimated
+    )
     .frame(width: size, height: size)
   }
 
   static func ringWidth(_ size: CGFloat) -> CGFloat {
     max(1.6, size * 0.14)
+  }
+}
+
+private struct SpinnerLayerView: NSViewRepresentable {
+  let color: NSColor
+  let lineWidth: CGFloat
+  let isAnimated: Bool
+
+  final class LayerView: NSView {
+    let track = CAShapeLayer()
+    let arc = CAShapeLayer()
+
+    override init(frame: NSRect) {
+      super.init(frame: frame)
+      wantsLayer = true
+      for shape in [track, arc] {
+        shape.fillColor = nil
+        layer?.addSublayer(shape)
+      }
+      arc.lineCap = .round
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layout() {
+      super.layout()
+      let inset = arc.lineWidth / 2
+      let path = CGPath(ellipseIn: bounds.insetBy(dx: inset, dy: inset), transform: nil)
+      for shape in [track, arc] {
+        shape.frame = bounds
+        shape.path = path
+      }
+    }
+  }
+
+  func makeNSView(context: Context) -> LayerView { LayerView(frame: .zero) }
+
+  func updateNSView(_ view: LayerView, context: Context) {
+    view.track.strokeColor = color.withAlphaComponent(0.20).cgColor
+    view.arc.strokeColor = color.cgColor
+    view.track.lineWidth = lineWidth
+    view.arc.lineWidth = lineWidth
+    view.arc.strokeEnd = 0.28
+    view.needsLayout = true
+    let key = "spin"
+    if isAnimated, view.arc.animation(forKey: key) == nil {
+      let spin = CABasicAnimation(keyPath: "transform.rotation.z")
+      spin.fromValue = 0
+      // Clockwise, one turn per 0.9s, which feels a bit snappier at tab-icon scale.
+      spin.toValue = -2 * Double.pi
+      spin.duration = 0.9
+      spin.repeatCount = .infinity
+      spin.isRemovedOnCompletion = false
+      view.arc.add(spin, forKey: key)
+    } else if !isAnimated {
+      view.arc.removeAnimation(forKey: key)
+    }
   }
 }
 

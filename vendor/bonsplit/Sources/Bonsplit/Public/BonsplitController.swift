@@ -288,7 +288,11 @@ public final class BonsplitController {
     if let isPinned = isPinned {
       pane.tabs[tabIndex].isPinned = isPinned
     }
-    if let statusGlyph { pane.tabs[tabIndex].statusGlyph = statusGlyph }
+    // Status reports can arrive many times a second; an unchanged write would still redraw every
+    // view that reads the tabs.
+    if let statusGlyph, pane.tabs[tabIndex].statusGlyph != statusGlyph {
+      pane.tabs[tabIndex].statusGlyph = statusGlyph
+    }
   }
 
   /// Close a tab by ID

@@ -455,7 +455,10 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
   private static func statusGlyph(_ indicator: PaneStatusIndicator) -> TabStatusGlyph {
     switch indicator {
     case .spinner: .spinner
-    case .ring(let percent, let tone): .ring(percent: percent, tone: tone.tabTone)
+    // A tab-sized ring cannot show 1% steps, and every glyph change redraws the tab strip, so
+    // fast progress moves it in 5% steps. The pane's bar keeps the exact percent.
+    case .ring(let percent, let tone):
+      .ring(percent: Int((Double(percent) / 5).rounded()) * 5, tone: tone.tabTone)
     case .failed: .failed
     case .done: .done
     case .needsYou: .needsYou
