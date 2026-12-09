@@ -82,12 +82,24 @@ final class AppConfigurationOwner {
     _ setting: ConfigurationSetting, value: String?,
     expected: ConfigurationSourceSnapshot
   ) -> Bool {
-    do {
+    saveAndReload {
       if let value {
         _ = try editor.set(setting, value: value, expected: expected)
       } else {
         _ = try editor.reset(setting, expected: expected)
       }
+    }
+  }
+
+  /// Saves a theme pick; the reload applies it.
+  @discardableResult
+  func saveTheme(_ pick: ThemePick, expected: ConfigurationSourceSnapshot) -> Bool {
+    saveAndReload { _ = try editor.setTheme(pick, expected: expected) }
+  }
+
+  private func saveAndReload(_ write: () throws -> Void) -> Bool {
+    do {
+      try write()
       let accepted = reloadFiles(retryPendingTerminals: false)
       if !accepted {
         operationError = "Saved, not applied. \(operationError ?? "Review source diagnostics.")"

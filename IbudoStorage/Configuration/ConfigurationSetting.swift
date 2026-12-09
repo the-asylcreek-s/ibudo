@@ -198,13 +198,16 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
 
   public func tomlValue(_ value: String) -> String {
     switch controlKind {
-    case .text, .choice, .folder:
-      return "\"" + value.replacingOccurrences(of: "\\", with: "\\\\")
-        .replacingOccurrences(of: "\"", with: "\\\"")
-        .replacingOccurrences(of: "\n", with: "\\n")
-        .replacingOccurrences(of: "\t", with: "\\t") + "\""
+    case .text, .choice, .folder: return Self.tomlString(value)
     default: return value.trimmingCharacters(in: .whitespaces)
     }
+  }
+
+  static func tomlString(_ value: String) -> String {
+    "\"" + value.replacingOccurrences(of: "\\", with: "\\\\")
+      .replacingOccurrences(of: "\"", with: "\\\"")
+      .replacingOccurrences(of: "\n", with: "\\n")
+      .replacingOccurrences(of: "\t", with: "\\t") + "\""
   }
 
   /// Why `value` can't be saved, or nil. A relative folder would resolve against the process's cwd.

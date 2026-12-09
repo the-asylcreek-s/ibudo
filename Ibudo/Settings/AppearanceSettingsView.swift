@@ -7,8 +7,6 @@ struct SettingsSection: View {
   let title: String
   let settings: [ConfigurationSetting]
   var footer: String?
-  /// Scroll target placed on the header; defaults to the title.
-  var anchor: String?
   let configuration: AppConfigurationOwner
   let navigation: SettingsNavigationModel
 
@@ -22,25 +20,38 @@ struct SettingsSection: View {
         .id(setting)
       }
     } header: {
-      Text(title).padding(.top, IbudoTheme.scaledExtra(6)).id(anchor ?? title)
+      Text(title).padding(.top, IbudoTheme.scaledExtra(6)).id(title)
     } footer: {
       if let footer { Text(footer) }
     }
   }
 }
 
-/// Fonts and window. The Theme section joins above Fonts when the theme list lands; until then
-/// the theme anchor sits on the first section so "Theme" in search scrolls to the top.
+/// Theme, fonts and window.
 struct AppearanceSettingsView: View {
   let configuration: AppConfigurationOwner
   let navigation: SettingsNavigationModel
+  @State private var themes: ThemePickerModel
+
+  init(configuration: AppConfigurationOwner, navigation: SettingsNavigationModel) {
+    self.configuration = configuration
+    self.navigation = navigation
+    _themes = State(initialValue: ThemePickerModel(services: .production(configuration)))
+  }
 
   var body: some View {
+    Section {
+      ThemePickerView(model: themes, configuration: configuration)
+        .id(SettingsNavigationModel.themesAnchor)
+    } header: {
+      Text("Theme").padding(.top, IbudoTheme.scaledExtra(6))
+    } footer: {
+      Text("Theme changes apply immediately to the app and to local terminals.")
+    }
     SettingsSection(
       title: "Fonts",
       settings: [.uiFont, .uiFontSize, .monoFont, .monoFontSize, .monoFontWeight],
       footer: "Interface font changes apply immediately. Monospace changes reload supported local terminals.",
-      anchor: SettingsNavigationModel.themesAnchor,
       configuration: configuration, navigation: navigation)
     SettingsSection(
       title: "Window", settings: [.backgroundOpacity, .backgroundGlass],

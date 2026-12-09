@@ -1,4 +1,5 @@
 import Foundation
+import GhosttyTerminal
 import IbudoAppShell
 import IbudoCore
 import IbudoStorage
@@ -15,10 +16,10 @@ final class AppThemeCoordinator {
   var reloadTerminals: () -> Void = {}
 
   private(set) var resolution: ThemeResolution?
-  private let catalog: @MainActor (ConfigurationBootstrapResult) -> ThemeCatalog
-  private let ghosttyColors: @MainActor (ConfigurationBootstrapResult) -> ResolvedTerminalColors?
-  private let ghosttyDefaults: @MainActor () -> ResolvedTerminalColors?
-  private let systemAppearance: @MainActor () -> ThemeDefinition.Appearance
+  let catalog: @MainActor (ConfigurationBootstrapResult) -> ThemeCatalog
+  let ghosttyColors: @MainActor (ConfigurationBootstrapResult) -> ResolvedTerminalColors?
+  let ghosttyDefaults: @MainActor () -> ResolvedTerminalColors?
+  let systemAppearance: @MainActor () -> ThemeDefinition.Appearance
   private(set) var configuration: ConfigurationBootstrapResult?
   private var generation = 0
   private var observer: SystemAppearanceObserver?
@@ -108,15 +109,25 @@ final class AppThemeCoordinator {
       .appendingPathComponent("themes", isDirectory: true)
   }
 
-  /// Themes the user installed, then Ghostty theme files, then the ones shipped in the app.
+  /// Themes the user installed, then Ghostty theme files (the user's own, then Ghostty's built-in
+  /// ones, as Ghostty resolves them), then the ones shipped in the app.
   static func productionCatalog(_ configuration: ConfigurationBootstrapResult) -> ThemeCatalog {
+    productionCatalog(
+      configuration,
+      ghosttyBuiltInThemes: GhosttyRuntimeResources.directoryURL?
+        .appendingPathComponent("themes", isDirectory: true))
+  }
+
+  static func productionCatalog(
+    _ configuration: ConfigurationBootstrapResult, ghosttyBuiltInThemes: URL?
+  ) -> ThemeCatalog {
     let ghosttyConfig = NSString(string: configuration.config.ghostty.configPath)
       .expandingTildeInPath
     let ghosttyThemes = URL(fileURLWithPath: ghosttyConfig).deletingLastPathComponent()
       .appendingPathComponent("themes", isDirectory: true)
     var sources: [any ThemeSource] = [
       InstalledThemeSource(directory: installedThemesDirectory(configuration)),
-      GhosttyFilesThemeSource(directories: [ghosttyThemes]),
+      GhosttyFilesThemeSource(directories: [ghosttyThemes] + [ghosttyBuiltInThemes].compactMap { $0 }),
     ]
     if let bundled = IbudoWebAssets.bundledThemesDirectory {
       sources.append(BundledThemeSource(directory: bundled))

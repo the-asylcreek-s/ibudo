@@ -47,11 +47,15 @@ public struct ThemeSummary: Hashable, Sendable, Identifiable {
   init(definition: ThemeDefinition, source: ThemeSourceID) {
     self.init(
       id: definition.id, name: definition.name, appearance: definition.appearance,
-      source: source,
-      swatch: [
-        definition.chrome.background, definition.chrome.foreground, definition.chrome.accent,
-        definition.chrome.error, definition.chrome.success,
-      ])
+      source: source, swatch: Self.swatch(of: definition))
+  }
+
+  /// Background, foreground, then ANSI colours 0...7 (the ones the definition has).
+  static func swatch(of definition: ThemeDefinition) -> [ThemeColor] {
+    [
+      definition.terminal.background ?? definition.chrome.background,
+      definition.terminal.foreground ?? definition.chrome.foreground,
+    ] + (0..<8).compactMap { definition.terminal.palette[$0] }
   }
 }
 
