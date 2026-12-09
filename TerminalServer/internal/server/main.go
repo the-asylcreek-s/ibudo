@@ -1137,11 +1137,12 @@ func (s *server) handle(conn net.Conn) {
 			} else if err := r.Appearance.Validate(); err != nil {
 				v.send(event{Type: "error", Message: err.Error()})
 			} else if t.emu != nil {
+				before := t.emu.Palette()
 				if err := t.emu.ApplyAppearance(r.Appearance); err != nil {
 					v.send(event{Type: "error", Message: err.Error()})
 				} else {
 					t.sequence++
-					update := t.event("output", t.emu.CursorSequence())
+					update := t.event("output", append(t.emu.CursorSequence(), t.emu.PaletteSequence(before)...))
 					for viewer := range t.viewers {
 						viewer.send(update)
 					}
