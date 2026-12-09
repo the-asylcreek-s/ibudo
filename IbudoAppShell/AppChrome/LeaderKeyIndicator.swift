@@ -44,7 +44,7 @@ struct LeaderKeyOverlay: View {
   private let titleHeight: CGFloat = 22
 
   private var hints: [LeaderKeyPresentation.Hint] { presentation.hints }
-  private var tint: Color { presentation.isRejected ? .red : IbudoTheme.accent }
+  private var tint: Color { presentation.isRejected ? IbudoTheme.error : IbudoTheme.accent }
 
   var body: some View {
     GeometryReader { proxy in
@@ -117,7 +117,7 @@ struct LeaderKeyOverlay: View {
         .frame(minWidth: 14, alignment: .trailing)
       Text("→").foregroundStyle(AppChromeStyle.tertiaryText)
       Image(systemName: hint.icon ?? "circle")
-        .font(.system(size: 11))
+        .font(IbudoTheme.iconFont(size: 11))
         .foregroundStyle(hint.isGroup ? IbudoTheme.accent : AppChromeStyle.secondaryText)
         .frame(width: 16)
       Text(hint.title)

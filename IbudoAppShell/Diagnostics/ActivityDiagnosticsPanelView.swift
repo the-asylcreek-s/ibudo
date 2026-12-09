@@ -80,7 +80,7 @@ struct ActivityDiagnosticsPanelView: View {
           .help("Copy report")
       }
       Text("App-wide diagnostics").font(AppChromeStyle.bodyFont(size: 11)).foregroundStyle(
-        .secondary)
+        IbudoTheme.secondaryText)
       if controller.isRefreshing { ProgressView("Reading diagnostics…").controlSize(.small) }
       if let message = controller.message {
         Text(message).font(AppChromeStyle.bodyFont(size: 11)).accessibilityIdentifier(
@@ -88,7 +88,7 @@ struct ActivityDiagnosticsPanelView: View {
       }
       if let snapshot = controller.snapshot {
         Text("Captured \(snapshot.capturedAt.formatted(date: .abbreviated, time: .standard))")
-          .font(AppChromeStyle.bodyFont(size: 11)).foregroundStyle(.secondary)
+          .font(AppChromeStyle.bodyFont(size: 11)).foregroundStyle(IbudoTheme.secondaryText)
         ScrollView {
           VStack(alignment: .leading, spacing: 14) {
             ForEach(ActivityDiagnosticsReportFormatter.sections(snapshot), id: \.title) { section in
@@ -97,7 +97,7 @@ struct ActivityDiagnosticsPanelView: View {
           }
         }
       } else if !controller.isRefreshing {
-        Text("No report captured. Refresh to read diagnostics.").foregroundStyle(.secondary)
+        Text("No report captured. Refresh to read diagnostics.").foregroundStyle(IbudoTheme.secondaryText)
       }
       Spacer(minLength: 0)
     }

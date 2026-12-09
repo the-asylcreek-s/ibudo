@@ -57,7 +57,7 @@ struct GitSidebarFileHeader: View {
       Button(action: expand) {
         HStack(spacing: 6) {
           Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-            .font(.system(size: 9)).frame(width: 10)
+            .font(IbudoTheme.iconFont(size: 9)).frame(width: 10)
           GitSidebarStatusBadge(row: row)
           if row.title == row.path, let slash = row.path.lastIndex(of: "/") {
             // Keep the filename readable; the folder truncates from its root end.
@@ -83,7 +83,7 @@ struct GitSidebarFileHeader: View {
       Button(action: toggleReviewed) {
         Image(systemName: isReviewed ? "eye.fill" : "eye.slash")
           .foregroundStyle(isReviewed ? IbudoTheme.accent : AppChromeStyle.secondaryText)
-          .frame(width: 22, height: 22).contentShape(Rectangle())
+          .frame(width: IbudoTheme.scaled(22), height: IbudoTheme.scaled(22)).contentShape(Rectangle())
       }
       .buttonStyle(GitPanelButtonStyle())
       .disabled(!isEnabled || isReviewBusy || (!isReviewed && !canMarkReviewed))
@@ -92,7 +92,7 @@ struct GitSidebarFileHeader: View {
       if showsRevert {
         Button(action: revert) {
           Image(systemName: "arrow.uturn.backward")
-            .frame(width: 22, height: 22).contentShape(Rectangle())
+            .frame(width: IbudoTheme.scaled(22), height: IbudoTheme.scaled(22)).contentShape(Rectangle())
         }
         .buttonStyle(GitPanelButtonStyle()).disabled(!isEnabled || !canRevert)
         .help("Revert unstaged changes…")
@@ -100,7 +100,7 @@ struct GitSidebarFileHeader: View {
       }
       IbudoMenuButton(items: { fileActionItems }) {
         Image(systemName: "ellipsis").rotationEffect(.degrees(90))
-          .frame(width: 22, height: 22)
+          .frame(width: IbudoTheme.scaled(22), height: IbudoTheme.scaled(22))
       }
       .modifier(GitPanelActionCursor())
       .fixedSize()
@@ -111,7 +111,7 @@ struct GitSidebarFileHeader: View {
     .font(AppChromeStyle.bodyFont(size: 11))
     .foregroundStyle(AppChromeStyle.primaryText)
     .padding(.horizontal, 8)
-    .frame(height: 34)
+    .frame(height: IbudoTheme.scaled(34))
     .background(IbudoTheme.backgroundSurface)
     .background(.regularMaterial)
     .ibudoContextMenu { fileActionItems }
@@ -198,13 +198,13 @@ struct GitSidebarDiffToolbar: View {
           Text(scope.title)
           .font(AppChromeStyle.bodyFont(size: 11))
           Image(systemName: "chevron.up.chevron.down")
-            .font(.system(size: 9, weight: .medium))
+            .font(IbudoTheme.iconFont(size: 9, weight: .medium))
             .foregroundStyle(AppChromeStyle.secondaryText)
         }
       }
       .modifier(GitPanelActionCursor())
       .fixedSize()
-      .padding(.horizontal, 10).frame(height: 28)
+      .padding(.horizontal, 10).frame(height: IbudoTheme.scaled(28))
       .background(AppChromeStyle.selectedTabFill,
         in: RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
       .accessibilityLabel("Diff scope")
@@ -246,9 +246,9 @@ struct GitSidebarDiffToolbar: View {
     enabled: Bool = true, action: @escaping () -> Void) -> some View {
     Button(action: action) {
       Image(systemName: symbol)
-        .font(.system(size: 12))
+        .font(IbudoTheme.iconFont(size: 12))
         .foregroundStyle(active ? IbudoTheme.accent : AppChromeStyle.secondaryText)
-        .frame(width: 26, height: 26)
+        .frame(width: IbudoTheme.scaled(26), height: IbudoTheme.scaled(26))
         .background(active ? IbudoTheme.accent.opacity(0.12) : Color.clear,
           in: RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
         .contentShape(Rectangle())
@@ -284,7 +284,7 @@ struct GitSidebarLargeDiffToolbar: View {
         guard index > 0 else { return }
         if let previous { previous() } else { select(files[index - 1].path) }
       } label: {
-        Image(systemName: "chevron.left").frame(width: 26, height: 26)
+        Image(systemName: "chevron.left").frame(width: IbudoTheme.scaled(26), height: IbudoTheme.scaled(26))
           .contentShape(Rectangle())
       }
       .disabled(index == 0)
@@ -293,7 +293,7 @@ struct GitSidebarLargeDiffToolbar: View {
         guard index + 1 < files.count else { return }
         if let next { next() } else { select(files[index + 1].path) }
       } label: {
-        Image(systemName: "chevron.right").frame(width: 26, height: 26)
+        Image(systemName: "chevron.right").frame(width: IbudoTheme.scaled(26), height: IbudoTheme.scaled(26))
           .contentShape(Rectangle())
       }
       .disabled(index + 1 >= files.count)

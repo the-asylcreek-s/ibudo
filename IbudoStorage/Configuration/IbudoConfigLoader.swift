@@ -60,9 +60,10 @@ public struct IbudoConfigLoader {
       let values = try SimpleTomlParser().parse(source, including: Self.knownKeys)
       var config = IbudoConfig.defaults
       try apply(values: values, to: &config)
+      let presence = Set(values.keys).union(values.keys.compactMap { Self.legacyAliases[$0] })
       return IbudoConfigLoadResult(
         config: config, state: .loaded, diagnostics: [],
-        sourcePresence: ConfigurationSourcePresence(Set(values.keys)))
+        sourcePresence: ConfigurationSourcePresence(presence))
     } catch let error as ConfigValidationError {
       return failure(url: url, location: error.location, summary: error.summary)
     } catch {
@@ -89,7 +90,11 @@ public struct IbudoConfigLoader {
   }
 
   private func apply(values: [String: SimpleTomlValue], to config: inout IbudoConfig) throws {
-    for (key, value) in values {
+    // The dictionary is unordered; aliases go first so a new key always wins.
+    let isLegacy = { (key: String) in Self.legacyAliases[key] != nil }
+    let entries = Array(values)
+    let ordered = entries.filter { isLegacy($0.key) } + entries.filter { !isLegacy($0.key) }
+    for (key, value) in ordered {
       guard let apply = Self.appliers[key] else {
         continue
       }
@@ -97,6 +102,12 @@ public struct IbudoConfigLoader {
       try apply(value, &config)
     }
   }
+
+  /// Legacy key to the key that replaced it.
+  private static let legacyAliases: [String: String] = Dictionary(
+    uniqueKeysWithValues: ConfigurationSetting.allCases.compactMap { setting in
+      setting.legacyKey.map { ($0, setting.rawValue) }
+    })
 
   private static let knownKeys = Set(appliers.keys)
 
@@ -116,6 +127,30 @@ public struct IbudoConfigLoader {
       config.appearance.backgroundGlass = try enumValue(
         value, key: "appearance.background_glass", type: IbudoConfig.BackgroundGlass.self)
     },
+    "appearance.ui_font": { value, config in
+      config.appearance.uiFont = try nonEmptyString(value, key: "appearance.ui_font")
+    },
+    "appearance.ui_font_style": { value, config in
+      config.appearance.uiFontStyle = try nonEmptyString(value, key: "appearance.ui_font_style")
+    },
+    "appearance.ui_font_size": { value, config in
+      config.appearance.uiFontSize = try double(
+        value, key: "appearance.ui_font_size", range: FontResolver.uiSizeRange)
+    },
+    "appearance.mono_font": { value, config in
+      config.appearance.monoFont = try nonEmptyString(value, key: "appearance.mono_font")
+    },
+    "appearance.mono_font_size": { value, config in
+      config.appearance.monoFontSize = try double(
+        value, key: "appearance.mono_font_size", range: FontResolver.monoSizeRange)
+    },
+    "appearance.mono_font_weight": { value, config in
+      config.appearance.monoFontWeight = try int(
+        value, key: "appearance.mono_font_weight", range: FontResolver.weightRange)
+    },
+    "appearance.mono_font_style": { value, config in
+      config.appearance.monoFontStyle = try nonEmptyString(value, key: "appearance.mono_font_style")
+    },
     "browser.default_search_engine": { value, config in
       config.browser.defaultSearchEngine = try enumValue(
         value, key: "browser.default_search_engine", type: BrowserSearchEngine.self)
@@ -133,13 +168,14 @@ public struct IbudoConfigLoader {
     "ghostty.read_user_config": { value, config in
       config.ghostty.readUserConfig = try bool(value, key: "ghostty.read_user_config")
     },
+    // Legacy aliases: read forward into the appearance fields; a new key wins (see `apply`).
     "terminal.profile.global.font_family": { value, config in
-      config.terminal.global.fontFamily = try nonEmptyString(
+      config.appearance.monoFont = try nonEmptyString(
         value, key: "terminal.profile.global.font_family")
     },
     "terminal.profile.global.font_size": { value, config in
-      config.terminal.global.fontSize = try double(
-        value, key: "terminal.profile.global.font_size", range: 6...48)
+      config.appearance.monoFontSize = try double(
+        value, key: "terminal.profile.global.font_size", range: FontResolver.monoSizeRange)
     },
     "terminal.profile.global.shell_integration": { value, config in
       config.terminal.global.shellIntegration = try bool(

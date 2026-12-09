@@ -118,6 +118,10 @@ final class GitHubPullRequestModalHostedAppTests: XCTestCase {
 
   func testCreateSheetUsesRealControlsAndDispatchesOpaqueForm() async throws {
     _ = NSApplication.shared
+    // The host app applies the user's interface font size; the sheet's size assumes the default.
+    let originalFonts = FontState.shared.fonts
+    FontState.shared.apply(FontResolver.resolve(FontPreferences(), ghostty: nil))
+    defer { FontState.shared.apply(originalFonts) }
     var requests: [(ActionRequest, ActionDispatchConfirmation)] = []
     let coordinator = GitHubModalCoordinator(dispatch: { request, _, confirmation in
       requests.append((request, confirmation))

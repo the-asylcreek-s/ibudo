@@ -330,9 +330,11 @@ final class GitBranchInputModalCoordinator: NSObject {
     content.addSubview(input)
     inputForTesting = input
 
-    let feedback = label("", frame: NSRect(x: 24, y: 67, width: 372, height: 30))
+    let feedback = ThemeTextField(labelWithString: "")
+    feedback.frame = NSRect(x: 24, y: 67, width: 372, height: 30)
+    feedback.lineBreakMode = .byWordWrapping
     feedback.font = IbudoTheme.uiFont(size: 11)
-    feedback.textColor = .systemRed
+    feedback.role = .error
     feedback.maximumNumberOfLines = 2
     feedback.isHidden = true
     content.addSubview(feedback)

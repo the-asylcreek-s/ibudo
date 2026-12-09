@@ -2,7 +2,7 @@ import Foundation
 import IbudoCore
 
 public enum ConfigurationSettingCategory: String, CaseIterable, Sendable {
-  case interface = "Interface"
+  case appearance = "Appearance"
   case terminal = "Terminal"
   case browser = "Browser"
   case shortcuts = "Shortcuts"
@@ -29,10 +29,15 @@ public enum ConfigurationSettingControlKind: Equatable, Sendable {
 public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
   case backgroundOpacity = "appearance.background_opacity"
   case backgroundGlass = "appearance.background_glass"
+  case uiFont = "appearance.ui_font"
+  case uiFontStyle = "appearance.ui_font_style"
+  case uiFontSize = "appearance.ui_font_size"
+  case monoFont = "appearance.mono_font"
+  case monoFontStyle = "appearance.mono_font_style"
+  case monoFontSize = "appearance.mono_font_size"
+  case monoFontWeight = "appearance.mono_font_weight"
   case ghosttyConfigPath = "ghostty.config_path"
   case ghosttyReadUserConfig = "ghostty.read_user_config"
-  case fontFamily = "terminal.profile.global.font_family"
-  case fontSize = "terminal.profile.global.font_size"
   case shellIntegration = "terminal.profile.global.shell_integration"
   case lastPaneExit = "terminal.when_last_pane_exits"
   case searchEngine = "browser.default_search_engine"
@@ -49,9 +54,9 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
 
   public var category: ConfigurationSettingCategory {
     switch self {
-    case .backgroundOpacity, .backgroundGlass: .interface
-    case .ghosttyConfigPath, .ghosttyReadUserConfig, .fontFamily, .fontSize,
-      .shellIntegration, .lastPaneExit: .terminal
+    case .backgroundOpacity, .backgroundGlass, .uiFont, .uiFontStyle, .uiFontSize, .monoFont,
+      .monoFontStyle, .monoFontSize, .monoFontWeight: .appearance
+    case .ghosttyConfigPath, .ghosttyReadUserConfig, .shellIntegration, .lastPaneExit: .terminal
     case .searchEngine, .pullRequestDestination: .browser
     case .leader, .leaderTimeout, .paletteNumberHintDelay: .shortcuts
     case .restoreOnStartup, .githubCacheTTL, .runtimeLogRetention, .downloadsDirectory:
@@ -65,8 +70,13 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .backgroundGlass: "Background glass"
     case .ghosttyConfigPath: "Ghostty config path"
     case .ghosttyReadUserConfig: "Read Ghostty user config"
-    case .fontFamily: "Font family"
-    case .fontSize: "Font size"
+    case .uiFont: "Interface font"
+    case .uiFontStyle: "Interface font style"
+    case .uiFontSize: "Interface font size"
+    case .monoFont: "Monospace font"
+    case .monoFontStyle: "Monospace font style"
+    case .monoFontSize: "Monospace font size"
+    case .monoFontWeight: "Monospace font weight"
     case .shellIntegration: "Shell integration"
     case .lastPaneExit: "When the last pane exits"
     case .searchEngine: "Default search engine"
@@ -87,8 +97,16 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .backgroundGlass: "Choose the window background glass effect."
     case .ghosttyConfigPath: "The user-authored Ghostty configuration file."
     case .ghosttyReadUserConfig: "Inherit terminal appearance from Ghostty configuration."
-    case .fontFamily, .fontSize:
-      "An explicit terminal override. Use Ghostty/default removes this key and follows Ghostty, then Ibudo fallback defaults."
+    case .uiFont: "Font for the app interface. Unset uses the system font."
+    case .uiFontStyle:
+      "Faces of the interface font. Heavier text, like titles, keeps its weight and only follows italic."
+    case .uiFontSize: "Base interface font size in points; the interface scales with it."
+    case .monoFont, .monoFontSize:
+      "Font for terminals and code. Unset follows Ghostty, then the system monospaced font."
+    case .monoFontStyle:
+      "Faces of the monospace font. On variable fonts the weight setting overrides the weight of the face."
+    case .monoFontWeight:
+      "Variable fonts only (e.g. Maple Mono); static fonts keep their default weight in the terminal."
     case .shellIntegration:
       "Override shell integration. Reload cannot rerun an existing shell's startup scripts."
     case .lastPaneExit: "Choose what happens when a workspace's final terminal exits."
@@ -108,8 +126,10 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
 
   public var applyTiming: ConfigurationSettingApplyTiming {
     switch self {
-    case .backgroundOpacity, .backgroundGlass, .downloadsDirectory: .live
-    case .ghosttyConfigPath, .ghosttyReadUserConfig, .fontFamily, .fontSize, .shellIntegration:
+    case .backgroundOpacity, .backgroundGlass, .downloadsDirectory, .uiFont, .uiFontStyle,
+      .uiFontSize: .live
+    case .ghosttyConfigPath, .ghosttyReadUserConfig, .monoFont, .monoFontStyle, .monoFontSize,
+      .monoFontWeight, .shellIntegration:
       .terminalReload
     case .restoreOnStartup: .nextLaunch
     default: .restart
@@ -117,8 +137,39 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
   }
 
   public var allowsRemoval: Bool {
-    self == .fontFamily || self == .fontSize || self == .shellIntegration
-      || self == .downloadsDirectory
+    switch self {
+    case .uiFont, .uiFontStyle, .uiFontSize, .monoFont, .monoFontStyle, .monoFontSize,
+      .monoFontWeight, .shellIntegration, .downloadsDirectory: true
+    default: false
+    }
+  }
+
+  /// The key this setting replaced. The loader still reads it; the editor strips it on set and reset.
+  public var legacyKey: String? {
+    switch self {
+    case .monoFont: "terminal.profile.global.font_family"
+    case .monoFontSize: "terminal.profile.global.font_size"
+    default: nil
+    }
+  }
+
+  /// The style that belongs to a family setting; a new family clears it, because a face name of the
+  /// old family would not resolve (Ghostty falls back to its built-in font).
+  public var styleCompanion: ConfigurationSetting? {
+    switch self {
+    case .monoFont: .monoFontStyle
+    case .uiFont: .uiFontStyle
+    default: nil
+    }
+  }
+
+  /// Typography rows are pop-ups whose first item is the unset default.
+  public var isTypography: Bool {
+    switch self {
+    case .uiFont, .uiFontStyle, .uiFontSize, .monoFont, .monoFontStyle, .monoFontSize,
+      .monoFontWeight: true
+    default: false
+    }
   }
 
   public var controlKind: ConfigurationSettingControlKind {
@@ -127,7 +178,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .backgroundGlass:
       .choice([IbudoConfig.BackgroundGlass.off, .regular, .clear].map(\.rawValue))
     case .ghosttyReadUserConfig, .shellIntegration: .toggle
-    case .fontSize, .leaderTimeout, .paletteNumberHintDelay, .githubCacheTTL, .runtimeLogRetention: .number
+    case .uiFontSize, .monoFontSize, .monoFontWeight, .leaderTimeout, .paletteNumberHintDelay, .githubCacheTTL, .runtimeLogRetention: .number
     case .lastPaneExit:
       .choice([TerminalLastPaneExitPolicy.newTerminal, .closeWorkspaceTab].map(\.rawValue))
     case .searchEngine: .choice(BrowserSearchEngine.allCases.map(\.rawValue))
@@ -146,8 +197,13 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .backgroundGlass: config.appearance.backgroundGlass.rawValue
     case .ghosttyConfigPath: config.ghostty.configPath
     case .ghosttyReadUserConfig: String(config.ghostty.readUserConfig)
-    case .fontFamily: config.terminal.global.fontFamily
-    case .fontSize: String(config.terminal.global.fontSize)
+    case .uiFont: config.appearance.uiFont ?? ""
+    case .uiFontStyle: config.appearance.uiFontStyle ?? ""
+    case .uiFontSize: String(config.appearance.uiFontSize)
+    case .monoFont: config.appearance.monoFont ?? ""
+    case .monoFontStyle: config.appearance.monoFontStyle ?? ""
+    case .monoFontSize: config.appearance.monoFontSize.map { String($0) } ?? ""
+    case .monoFontWeight: config.appearance.monoFontWeight.map { String($0) } ?? ""
     case .shellIntegration: String(config.terminal.global.shellIntegration)
     case .lastPaneExit: config.terminal.whenLastPaneExits.rawValue
     case .searchEngine: config.browser.defaultSearchEngine.rawValue
@@ -164,13 +220,16 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
 
   public func tomlValue(_ value: String) -> String {
     switch controlKind {
-    case .text, .choice, .folder:
-      return "\"" + value.replacingOccurrences(of: "\\", with: "\\\\")
-        .replacingOccurrences(of: "\"", with: "\\\"")
-        .replacingOccurrences(of: "\n", with: "\\n")
-        .replacingOccurrences(of: "\t", with: "\\t") + "\""
+    case .text, .choice, .folder: return Self.tomlString(value)
     default: return value.trimmingCharacters(in: .whitespaces)
     }
+  }
+
+  static func tomlString(_ value: String) -> String {
+    "\"" + value.replacingOccurrences(of: "\\", with: "\\\\")
+      .replacingOccurrences(of: "\"", with: "\\\"")
+      .replacingOccurrences(of: "\n", with: "\\n")
+      .replacingOccurrences(of: "\t", with: "\\t") + "\""
   }
 
   /// Why `value` can't be saved, or nil. A relative folder would resolve against the process's cwd.

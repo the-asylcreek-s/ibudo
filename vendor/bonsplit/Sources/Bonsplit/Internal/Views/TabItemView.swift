@@ -74,8 +74,8 @@ struct TabItemView: View {
   var body: some View {
     HStack(spacing: 0) {
       // Icon + title block uses the standard spacing, but keep the close affordance tight.
-      HStack(spacing: TabBarMetrics.contentSpacing) {
-        let iconSlotSize = TabBarMetrics.iconSize
+      HStack(spacing: appearance.scaled(TabBarMetrics.contentSpacing)) {
+        let iconSlotSize = TabBarMetrics.iconSize * appearance.iconScale
         let iconTint =
           isSelected
           ? TabBarColors.activeText(for: appearance)
@@ -99,7 +99,7 @@ struct TabItemView: View {
                 .stroke(iconTint.opacity(0.25), lineWidth: 1)
             } else {
               Image(systemName: iconName)
-                .font(.system(size: glyphSize(for: iconName)))
+                .font(.system(size: glyphSize(for: iconName) * appearance.iconScale))
                 .foregroundStyle(iconTint)
             }
           }
@@ -143,8 +143,8 @@ struct TabItemView: View {
           Circle()
             .fill(TabBarColors.notificationBadge(for: appearance))
             .frame(
-              width: TabBarMetrics.notificationBadgeSize,
-              height: TabBarMetrics.notificationBadgeSize)
+              width: appearance.scaled(TabBarMetrics.notificationBadgeSize),
+              height: appearance.scaled(TabBarMetrics.notificationBadgeSize))
             .accessibilityHidden(true)
         }
 
@@ -152,13 +152,13 @@ struct TabItemView: View {
           Text(badge)
             .font(appearance.tabFont(size: appearance.tabTitleFontSize, weight: .semibold))
             .lineLimit(1)
-            .foregroundStyle(Color(red: 0.92, green: 0.84, blue: 0.65))
-            .padding(.horizontal, 5)
-            .padding(.vertical, 2)
+            .foregroundStyle(TabBarColors.accent(for: appearance))
+            .padding(.horizontal, appearance.scaled(5))
+            .padding(.vertical, appearance.scaled(2))
             .background(
               TabBarColors.activeText(for: appearance).opacity(0.08),
               in: RoundedRectangle(cornerRadius: 4))
-            .frame(maxWidth: 96).fixedSize(horizontal: true, vertical: false)
+            .frame(maxWidth: appearance.scaled(96)).fixedSize(horizontal: true, vertical: false)
             .layoutPriority(1)
             .safeHelp(tab.tooltip == nil ? badge : nil)
         }
@@ -199,13 +199,13 @@ struct TabItemView: View {
       // Close button / dirty indicator / shortcut hint share the same trailing slot.
       trailingAccessory
     }
-    .padding(.horizontal, TabBarMetrics.tabHorizontalPadding)
+    .padding(.horizontal, appearance.scaled(TabBarMetrics.tabHorizontalPadding))
     .offset(y: isSelected ? 0.5 : 0)
     .frame(
-      minWidth: TabBarMetrics.tabMinWidth,
-      maxWidth: TabBarMetrics.tabMaxWidth,
-      minHeight: TabBarMetrics.tabHeight,
-      maxHeight: TabBarMetrics.tabHeight
+      minWidth: appearance.scaled(TabBarMetrics.tabMinWidth),
+      maxWidth: appearance.scaled(TabBarMetrics.tabMaxWidth),
+      minHeight: appearance.scaled(TabBarMetrics.tabHeight),
+      maxHeight: appearance.scaled(TabBarMetrics.tabHeight)
     )
     .padding(.bottom, isSelected ? 1 : 0)
     .background(tabBackground.saturation(saturation))
@@ -283,7 +283,9 @@ struct TabItemView: View {
 
   private var accessorySlotSize: CGFloat {
     // Keep accessory affordances readable when the tab title font is increased.
-    min(TabBarMetrics.tabHeight, max(TabBarMetrics.closeButtonSize, ceil(accessoryFontSize + 4)))
+    min(
+      appearance.scaled(TabBarMetrics.tabHeight),
+      max(appearance.scaled(TabBarMetrics.closeButtonSize), ceil(accessoryFontSize + 4)))
   }
 
   private func shortcutHintWidth(for label: String) -> CGFloat {
@@ -315,7 +317,7 @@ struct TabItemView: View {
               .fill(.regularMaterial)
               .overlay(
                 Capsule(style: .continuous)
-                  .stroke(Color.white.opacity(0.30), lineWidth: 0.8)
+                  .stroke(TabBarColors.separator(for: appearance), lineWidth: 0.8)
               )
               .shadow(color: Color.black.opacity(0.22), radius: 2, x: 0, y: 1)
           )
@@ -394,9 +396,7 @@ struct TabItemView: View {
   private func buildContextMenu() -> NSMenu {
     let menu = NSMenu()
     menu.autoenablesItems = false
-    if let fontName = appearance.tabTitleFontName, let font = NSFont(name: fontName, size: 13) {
-      menu.font = font
-    }
+    menu.font = appearance.tabNSFont(size: 13 * appearance.iconScale)
     let target = BonsplitMenuActionTarget(onAction: onContextAction)
     objc_setAssociatedObject(
       menu, &BonsplitMenuActionTarget.associatedKey, target, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
@@ -482,7 +482,8 @@ struct TabItemView: View {
         Circle()
           .fill(TabBarColors.dirtyIndicator(for: appearance))
           .frame(
-            width: TabBarMetrics.dirtyIndicatorSize, height: TabBarMetrics.dirtyIndicatorSize
+            width: appearance.scaled(TabBarMetrics.dirtyIndicatorSize),
+            height: appearance.scaled(TabBarMetrics.dirtyIndicatorSize)
           )
           .saturation(saturation)
       }
@@ -490,7 +491,7 @@ struct TabItemView: View {
       if tab.isPinned {
         if isSelected || isHovered || isCloseHovered || !tab.isDirty {
           Image(systemName: "pin.fill")
-            .font(.system(size: TabBarMetrics.closeIconSize, weight: .semibold))
+            .font(.system(size: TabBarMetrics.closeIconSize * appearance.iconScale, weight: .semibold))
             .foregroundStyle(TabBarColors.inactiveText(for: appearance))
             .frame(width: accessorySlotSize, height: accessorySlotSize)
             .saturation(saturation)
@@ -501,7 +502,7 @@ struct TabItemView: View {
           onClose()
         } label: {
           Image(systemName: "xmark")
-            .font(.system(size: TabBarMetrics.closeIconSize, weight: .semibold))
+            .font(.system(size: TabBarMetrics.closeIconSize * appearance.iconScale, weight: .semibold))
             .foregroundStyle(
               isCloseHovered
                 ? TabBarColors.activeText(for: appearance)

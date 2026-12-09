@@ -167,12 +167,20 @@ final class IbudoAppLaunch {
       sessionPersistence.onLocalFailure = {
         Task { await ImagePasteNotificationService.shared.notifySessionLayoutUnsaved() }
       }
+      // The theme must be in place before the first terminal is composed.
+      var themeDiagnostic: String?
+      if let configuration = configurationBootstrap.result {
+        themeDiagnostic = await AppThemeCoordinator.shared.resolveAndApply(configuration)
+      }
       try compose(
         rows: viewState.load(committedRows),
         serverSessionPersistence: sessionPersistence,
         activityStore: activityStore, appDelegate: appDelegate, clientDatabase: clientDatabase,
         ownerService: service, status: status, loadedLayout: loaded,
         credentialService: credentialService)
+      AppThemeCoordinator.shared.followSystemAppearance()
+      runtime?.settingsConfiguration?.setThemeDiagnostic(themeDiagnostic)
+      if themeDiagnostic != nil { lifecycleRecorder.record(.warning("theme.pick_unavailable")) }
       let controlSocketPath = runtime?.localControlSocketPath
       if let controlSocketPath {
         do {
@@ -531,6 +539,9 @@ final class IbudoAppLaunch {
         guard let initializedRuntime else { return false }
         return self?.runtime === initializedRuntime
       }
+    }
+    remoteServers.configurationProvider = { [weak initializedRuntime] in
+      initializedRuntime?.settingsConfiguration?.current ?? configuration
     }
     remoteServers.filePreviewDownloads = { [weak initializedRuntime] in
       initializedRuntime?.filePreviewDownloads

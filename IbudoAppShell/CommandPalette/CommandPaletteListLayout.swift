@@ -2,30 +2,33 @@ import SwiftUI
 
 /// Geometry of the main palette list. Rows and section headers have fixed heights so that
 /// selection scrolling can be computed instead of measured.
+@MainActor
 enum CommandPaletteListLayout {
-  static let rowHeight: CGFloat = 32
-  static let sectionHeaderHeight: CGFloat = 24
-  static let listTopPadding: CGFloat = 6
+  @MainActor static var rowHeight: CGFloat { IbudoTheme.scaled(32) }
+  @MainActor static var sectionHeaderHeight: CGFloat { IbudoTheme.scaled(24) }
+  @MainActor static var listTopPadding: CGFloat { IbudoTheme.scaled(6) }
   static let visibleRowsAbovePills = 8
   static let visibleSectionHeaders = 2
-  static let pillHeight: CGFloat = 30
-  static let pillBottomInset: CGFloat = 10
+  @MainActor static var pillHeight: CGFloat { IbudoTheme.scaled(30) }
+  @MainActor static var pillBottomInset: CGFloat { IbudoTheme.scaled(10) }
   /// Space at the bottom of the list reserved for the floating pills (pill, its inset and breathing room).
-  static let pillBand: CGFloat = 60
-  static let searchFieldHeight: CGFloat = 50
+  @MainActor static var pillBand: CGFloat { pillHeight + pillBottomInset + IbudoTheme.scaled(20) }
+  @MainActor static var searchFieldHeight: CGFloat { IbudoTheme.scaled(50) }
   static let dividerHeight: CGFloat = 1
-  static let rowHighlightHorizontalInset: CGFloat = 8
+  @MainActor static var rowHighlightHorizontalInset: CGFloat { IbudoTheme.scaled(8) }
   static let rowHighlightCornerRadius: CGFloat = 8
 
-  static let contentAbovePills: CGFloat =
+  @MainActor static var contentAbovePills: CGFloat {
     listTopPadding + sectionHeaderHeight * CGFloat(visibleSectionHeaders)
     + rowHeight * CGFloat(visibleRowsAbovePills)
-  static let resultsViewportHeight: CGFloat = contentAbovePills + pillBand
-  static let paletteHeight: CGFloat = searchFieldHeight + dividerHeight + resultsViewportHeight
-  static let mainPageStep = pageStep(
-    viewportHeight: resultsViewportHeight - pillBand,
-    rowHeight: rowHeight
-  )
+  }
+  @MainActor static var resultsViewportHeight: CGFloat { contentAbovePills + pillBand }
+  @MainActor static var paletteHeight: CGFloat {
+    searchFieldHeight + dividerHeight + resultsViewportHeight
+  }
+  @MainActor static var mainPageStep: Int {
+    pageStep(viewportHeight: resultsViewportHeight - pillBand, rowHeight: rowHeight)
+  }
 
   static func pageStep(viewportHeight: CGFloat, rowHeight: CGFloat) -> Int {
     max(1, Int(floor(viewportHeight / rowHeight)) - 1)

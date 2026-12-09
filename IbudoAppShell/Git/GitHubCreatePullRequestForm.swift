@@ -878,7 +878,7 @@ extension GitHubCreatePullRequestFormFeedbackKind {
     }
   }
 
-  fileprivate var foregroundColor: Color {
+  @MainActor fileprivate var foregroundColor: Color {
     switch self {
     case .info: Color(hex: IbudoTheme.paletteHex(at: 12))
     case .warning: Color(hex: IbudoTheme.paletteHex(at: 11))

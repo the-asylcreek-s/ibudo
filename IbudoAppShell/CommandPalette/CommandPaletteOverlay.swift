@@ -226,22 +226,36 @@ public struct CommandPaletteActionListRow: Equatable, Identifiable {
   public let isEnabled: Bool
 }
 
+@MainActor
 enum CommandPaletteActionListLayout {
-  static let paletteWidth: CGFloat = 700
-  static let paletteMaxHeight: CGFloat = CommandPaletteListLayout.paletteHeight
-  static let panelWidth: CGFloat = 300
+  static var paletteWidth: CGFloat { IbudoTheme.scaled(700) }
+  /// Minimum gap kept between the palette and the window edges.
+  static let windowMargin: CGFloat = 24
+
+  /// The scaled palette width, never wider than the window minus its margins.
+  static func fittedPaletteWidth(availableWidth: CGFloat) -> CGFloat {
+    min(paletteWidth, max(0, availableWidth - 2 * windowMargin))
+  }
+
+  /// The action panel keeps its scaled width unless the palette is too narrow to hold it.
+  static func fittedPanelWidth(paletteWidth: CGFloat) -> CGFloat {
+    min(panelWidth, max(0, paletteWidth - 2 * trailingInset))
+  }
+  static var paletteMaxHeight: CGFloat { CommandPaletteListLayout.paletteHeight }
+  static var panelWidth: CGFloat { IbudoTheme.scaled(300) }
   /// Distance from the palette bottom to the top of the floating pills.
-  static let pillsClearance: CGFloat =
+  static var pillsClearance: CGFloat {
     CommandPaletteListLayout.pillBottomInset + CommandPaletteListLayout.pillHeight
-  static let pillsGap: CGFloat = 8
-  static let trailingInset: CGFloat = 14
+  }
+  static var pillsGap: CGFloat { IbudoTheme.scaled(8) }
+  static var trailingInset: CGFloat { IbudoTheme.scaled(14) }
   static let cornerRadius: CGFloat = 14
   static let borderLineWidth: CGFloat = 1
-  static let titleBandHeight = CommandPaletteListLayout.sectionHeaderHeight
+  static var titleBandHeight: CGFloat { CommandPaletteListLayout.sectionHeaderHeight }
   static let visibleActionRowCount = 3
-  static let actionRowHeight = CommandPaletteListLayout.rowHeight
-  static let actionsVerticalPadding: CGFloat = 6
-  static let searchFieldHeight: CGFloat = 34
+  static var actionRowHeight: CGFloat { CommandPaletteListLayout.rowHeight }
+  static var actionsVerticalPadding: CGFloat { IbudoTheme.scaled(6) }
+  static var searchFieldHeight: CGFloat { IbudoTheme.scaled(34) }
   static let searchFontSize: CGFloat = 13
   static let rowHighlightHorizontalInset: CGFloat = 10
   static let rowHighlightCornerRadius: CGFloat = 8
@@ -256,10 +270,6 @@ enum CommandPaletteActionListLayout {
   /// The panel ends just above the pills.
   static var topInset: CGFloat {
     paletteMaxHeight - pillsClearance - pillsGap - panelMaxHeight
-  }
-
-  static var leadingInset: CGFloat {
-    paletteWidth - panelWidth - trailingInset
   }
 
   static var actionsViewportHeight: CGFloat {
@@ -294,6 +304,8 @@ public struct CommandPaletteOverlay: View {
   private var paletteContent: some View {
     if controller.isOpen {
       GeometryReader { geometry in
+        let paletteWidth = CommandPaletteActionListLayout.fittedPaletteWidth(
+          availableWidth: geometry.size.width)
         ZStack {
           Color.clear
             .ignoresSafeArea()
@@ -303,7 +315,7 @@ public struct CommandPaletteOverlay: View {
           GlassEffectContainer {
             ZStack(alignment: .topTrailing) {
               CommandPalettePanel(controller: controller, hints: hints)
-                .frame(width: CommandPaletteActionListLayout.paletteWidth)
+                .frame(width: paletteWidth)
                 // While the action list owns input, the root panel counts as outside it.
                 .background { if !controller.isActionListOpen { CommandPaletteSurface() } }
                 .allowsHitTesting(!controller.isActionListOpen)
@@ -326,7 +338,9 @@ public struct CommandPaletteOverlay: View {
                     controller.runActionListSelected()
                   }
                 )
-                .frame(width: CommandPaletteActionListLayout.panelWidth)
+                .frame(
+                  width: CommandPaletteActionListLayout.fittedPanelWidth(paletteWidth: paletteWidth)
+                )
                 .frame(maxHeight: CommandPaletteActionListLayout.panelMaxHeight)
                 .background(CommandPaletteSurface())
                 .padding(.top, CommandPaletteActionListLayout.topInset)
@@ -476,16 +490,16 @@ private struct CommandPalettePanel: View {
     VStack(spacing: 0) {
       HStack(spacing: 10) {
         Image(systemName: "magnifyingglass")
-          .font(.system(size: 13, weight: .regular))
+          .font(IbudoTheme.iconFont(size: 13, weight: .regular))
           .foregroundStyle(AppChromeStyle.secondaryText)
 
         if let scope = controller.activeScope {
           Text("\(scope.title) ›")
-            .font(.system(size: 12, weight: .medium))
+            .font(AppChromeStyle.labelFont(size: 12))
             .foregroundStyle(AppChromeStyle.secondaryText)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
+            .background(AppChromeStyle.chipFill, in: RoundedRectangle(cornerRadius: 4))
         }
 
         CommandPaletteSearchField(

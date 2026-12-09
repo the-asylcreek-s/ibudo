@@ -774,7 +774,10 @@ targets:
           - StorageLaunchBootstrapTests.swift
           - ViewerStorageCompositionTests.swift
           - TerminalConfigReloadCoordinatorTests.swift
+          - AppThemeCoordinatorTests.swift
           - SettingsConfigurationTests.swift
+          - SettingsSidebarSelectionTests.swift
+          - ThemePickerModelTests.swift
           - SettingsAppearanceTests.swift
           - TerminalMetadataCoordinatorTests.swift
           - TmuxEventForwarderTests.swift
@@ -1146,6 +1149,7 @@ targets:
       - IbudoTests/TestSupport/TestFixtures.swift
       - IbudoTests/TestSupport/SessionRestoreFixture.swift
       - IbudoTests/TerminalConfigReloadCoordinatorTests.swift
+      - IbudoTests/AppThemeCoordinatorTests.swift
       - IbudoTests/RemoteServersRuntimeTests.swift
       - IbudoTests/RemoteServersRuntimeTests+LocalControlConfirmation.swift
       - IbudoTests/RemoteServersRuntimeTests+DisplayRestore.swift
@@ -1181,6 +1185,8 @@ targets:
       - IbudoTests/SSHLoopbackRelayTests.swift
       - IbudoTests/LocalServerStartupTests.swift
       - IbudoTests/SettingsConfigurationTests.swift
+      - IbudoTests/SettingsSidebarSelectionTests.swift
+      - IbudoTests/ThemePickerModelTests.swift
       - IbudoTests/SettingsAppearanceTests.swift
       - IbudoTests/TerminalMetadataCoordinatorTests.swift
       - IbudoTests/TmuxEventForwarderTests.swift

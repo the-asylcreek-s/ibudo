@@ -114,13 +114,27 @@ extension TerminalRuntimeBootstrap {
     }
     let registryAssembly = launchAssembly.registryAssembly
     let configurationOwner = inputs.core.configuration.map {
-      AppConfigurationOwner(configuration: $0, activityEventStore: activityEventStore)
+      AppConfigurationOwner(
+        configuration: $0, activityEventStore: activityEventStore,
+        ghosttyFonts: { TerminalConfigRuntimeBridge().ghosttyFontDefaults(configuration: $0) })
     }
     let reloadCoordinator = TerminalConfigReloadCoordinator(
       storeProvider: { workspaceStoreReference.resolved().selectedTabStore },
       allStoreProvider: { workspaceStoreReference.resolved().workspaces.map(\.tabStore) },
-      registry: registryAssembly.registry, activityEventStore: activityEventStore)
+      registry: registryAssembly.registry,
+      forwardedTargets: {
+        (foundation.runtimeReference.runtime?.remoteServers.liveGraphs ?? []).map {
+          ForwardedTerminalReloadTarget(
+            stores: $0.workspaceStore.workspaces.map(\.tabStore),
+            registry: $0.terminalRuntimeRegistry)
+        }
+      },
+      activityEventStore: activityEventStore)
     configurationOwner?.applyTerminals = reloadCoordinator.reload
+    configurationOwner?.resolveTheme = { await AppThemeCoordinator.shared.resolveAndApply($0) }
+    AppThemeCoordinator.shared.reloadTerminals = { [weak configurationOwner] in
+      _ = reloadCoordinator.reload(configuration: configurationOwner?.current)
+    }
     launchAssembly.bootstrap.configurationProvider = { configurationOwner?.current }
     let configurationProvider = TerminalConfigReloadConfigurationProvider(
       configuration: inputs.core.configuration, owner: configurationOwner)

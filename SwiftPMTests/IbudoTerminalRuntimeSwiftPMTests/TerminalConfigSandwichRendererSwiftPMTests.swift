@@ -168,3 +168,118 @@ struct TerminalConfigSandwichRendererTests {
     #expect(first.fingerprint == second.fingerprint)
   }
 }
+
+struct TerminalConfigAppearanceRendererTests {
+  /// A family override replaces Ghostty's whole font setup, including its bold/italic families and
+  /// named styles (the owner's Ghostty config sets all of them for Maple Mono).
+  private static let familyResets = [
+    #"font-family = """#, #"font-family-bold = """#, #"font-family-italic = """#,
+    #"font-family-bold-italic = """#, "font-style = default", "font-style-bold = default",
+    "font-style-italic = default", "font-style-bold-italic = default",
+  ]
+
+  private func appearanceSection(_ overrides: [TerminalConfigOverride], imported: String? = nil)
+    -> [String]
+  {
+    let rendered = TerminalConfigSandwichRenderer().render(
+      TerminalConfigSandwichRequest(
+        importedGhosttyConfigPath: imported,
+        shouldReadImportedGhosttyConfig: imported != nil,
+        explicitIbudoOverrides: [.shellIntegration(true)],
+        appearanceOverrides: overrides,
+        paneOverrides: [.custom("cursor-style", "bar")]
+      ))
+    let lines = rendered.postRecursiveContents.split(separator: "\n").map(String.init)
+    guard let start = lines.firstIndex(of: "# ibudo_appearance") else { return [] }
+    let tail = lines[(start + 1)...]
+    return Array(tail.prefix { !$0.hasPrefix("# ") })
+  }
+
+  @Test func legacyConfigMatchingGhosttyLeavesItsFamilyAlone() {
+    // The owner's legacy keys resolve to mono "Maple Mono" at 13, which Ghostty already uses with
+    // its own bold/italic setup; overriding the family would drop that setup.
+    let fonts = FontResolver.resolve(
+      FontPreferences(monoFamily: "Maple Mono", monoSize: 13),
+      ghostty: GhosttyFontDefaults(families: ["Maple Mono"], size: 13))
+    #expect(
+      appearanceSection(TerminalConfigOverride.fontOverrides(fonts.terminal)) == ["font-size = 13"])
+  }
+
+  @Test func nothingSetRendersOnlyTheSystemMonospacedFamily() {
+    let fonts = FontResolver.resolve(
+      FontPreferences(), ghostty: GhosttyFontDefaults(families: [], size: 13))
+    #expect(
+      appearanceSection(TerminalConfigOverride.fontOverrides(fonts.terminal))
+        == Self.familyResets + [#"font-family = ".AppleSystemUIFontMonospaced""#])
+  }
+
+  @Test func ghosttyOwnedFontRendersNoSection() {
+    let fonts = FontResolver.resolve(
+      FontPreferences(), ghostty: GhosttyFontDefaults(families: ["Maple Mono"], size: 13))
+    #expect(TerminalConfigOverride.fontOverrides(fonts.terminal).isEmpty)
+  }
+
+  @Test func weightRendersAsVariationAxisAfterSize() {
+    let fonts = FontResolver.resolve(
+      FontPreferences(monoFamily: "Maple Mono", monoSize: 14, monoWeight: 500), ghostty: nil)
+    #expect(
+      appearanceSection(TerminalConfigOverride.fontOverrides(fonts.terminal))
+        == Self.familyResets + [
+          #"font-family = "Maple Mono""#, "font-size = 14", "font-variation = wght=500",
+        ])
+  }
+
+  @Test func styleRendersLastAfterFamilySizeAndWeight() {
+    let fonts = FontResolver.resolve(
+      FontPreferences(monoFamily: "Maple Mono", monoSize: 14, monoWeight: 500, monoStyle: "Medium Italic"),
+      ghostty: nil)
+    #expect(
+      appearanceSection(TerminalConfigOverride.fontOverrides(fonts.terminal))
+        == Self.familyResets + [
+          #"font-family = "Maple Mono""#, "font-size = 14", "font-variation = wght=500",
+          #"font-style = "Medium Italic""#,
+        ])
+  }
+
+  @Test func styleAloneLeavesGhosttyFamilyInForce() {
+    let fonts = FontResolver.resolve(
+      FontPreferences(monoStyle: "Regular"),
+      ghostty: GhosttyFontDefaults(families: ["Maple Mono"], size: 13))
+    #expect(
+      appearanceSection(TerminalConfigOverride.fontOverrides(fonts.terminal))
+        == [#"font-style = "Regular""#])
+  }
+
+  @Test func styleQuotesAreEscaped() {
+    #expect(
+      appearanceSection([.fontStyle(#"A "B""#)]) == [#"font-style = "A \"B\"""#])
+  }
+
+  @Test func emptyAppearanceOverridesRenderNoSection() {
+    let rendered = TerminalConfigSandwichRenderer().render(
+      TerminalConfigSandwichRequest(
+        importedGhosttyConfigPath: nil, shouldReadImportedGhosttyConfig: false))
+    #expect(!rendered.layerNames.contains("ibudo_appearance"))
+    #expect(!rendered.contents.contains("ibudo_appearance"))
+  }
+
+  @Test func sectionSitsBetweenTomlAndPaneOverridesAfterTheImport() {
+    let rendered = TerminalConfigSandwichRenderer().render(
+      TerminalConfigSandwichRequest(
+        importedGhosttyConfigPath: "/ghostty/config", shouldReadImportedGhosttyConfig: true,
+        explicitIbudoOverrides: [.shellIntegration(true)],
+        appearanceOverrides: [.fontSize(14)],
+        paneOverrides: [.custom("cursor-style", "bar")]))
+    #expect(
+      rendered.layerNames == [
+        "ibudo_defaults", "imported_ghostty", "ibudo_toml", "ibudo_appearance", "pane_overrides",
+        "runtime_overrides",
+      ])
+    #expect(!rendered.preRecursiveContents.contains("font-size"))
+    #expect(rendered.postRecursiveContents.contains("# ibudo_appearance\nfont-size = 14\n"))
+  }
+
+  @Test func familyOverrideResetsInheritedFamiliesAndStylesFirst() {
+    #expect(appearanceSection([.fontFamily("A")]) == Self.familyResets + [#"font-family = "A""#])
+  }
+}

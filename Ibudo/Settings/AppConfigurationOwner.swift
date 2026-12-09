@@ -17,16 +17,31 @@ final class AppConfigurationOwner {
   private(set) var revision = 0
   var didReload: ((ConfigurationBootstrapResult) -> Void)?
   var applyTerminals: ((ConfigurationBootstrapResult) -> TerminalConfigReloadSummary)?
+  /// Resolves and applies the configured theme. Returns why the pick was not used, if it was not.
+  var resolveTheme: (@MainActor (ConfigurationBootstrapResult) async -> String?)?
   private var controlRevision: (token: String, source: ConfigurationSourceSnapshot)?
   private let bootstrapper: ConfigurationBootstrapper
   private let editor: ConfigurationSourceEditor
   private let activityEventStore: (any ActivityEventSink)?
+  private let ghosttyFonts: @MainActor (ConfigurationBootstrapResult) -> GhosttyFontDefaults?
+  private var ghosttyFontDefaults: GhosttyFontDefaults?
+  private var ghosttyFontsRead = false
 
+  /// What each Typography pop-up resolves to when unset.
+  var defaultFonts: ResolvedFonts {
+    FontResolver.resolve(FontPreferences(), ghostty: ghosttyFontDefaults)
+  }
+
+  /// `ghosttyFonts` reads the font Ghostty would use from the user's own config only.
   init(
     configuration: ConfigurationBootstrapResult,
     activityEventStore: (any ActivityEventSink)? = nil,
-    editor: ConfigurationSourceEditor = ConfigurationSourceEditor()
+    editor: ConfigurationSourceEditor = ConfigurationSourceEditor(),
+    ghosttyFonts: @escaping @MainActor (ConfigurationBootstrapResult) -> GhosttyFontDefaults? = {
+      _ in nil
+    }
   ) {
+    self.ghosttyFonts = ghosttyFonts
     current = configuration
     startup = configuration
     self.editor = editor
@@ -35,6 +50,7 @@ final class AppConfigurationOwner {
       pathResolver: .testing(
         configRootURL: configuration.paths.configURL.deletingLastPathComponent()))
     applyAppearance()
+    applyFonts(rereadGhostty: false)
   }
 
   func source() throws -> ConfigurationSourceSnapshot {
@@ -66,12 +82,24 @@ final class AppConfigurationOwner {
     _ setting: ConfigurationSetting, value: String?,
     expected: ConfigurationSourceSnapshot
   ) -> Bool {
-    do {
+    saveAndReload {
       if let value {
         _ = try editor.set(setting, value: value, expected: expected)
       } else {
         _ = try editor.reset(setting, expected: expected)
       }
+    }
+  }
+
+  /// Saves a theme pick; the reload applies it.
+  @discardableResult
+  func saveTheme(_ pick: ThemePick, expected: ConfigurationSourceSnapshot) -> Bool {
+    saveAndReload { _ = try editor.setTheme(pick, expected: expected) }
+  }
+
+  private func saveAndReload(_ write: () throws -> Void) -> Bool {
+    do {
+      try write()
       let accepted = reloadFiles(retryPendingTerminals: false)
       if !accepted {
         operationError = "Saved, not applied. \(operationError ?? "Review source diagnostics.")"
@@ -170,6 +198,9 @@ final class AppConfigurationOwner {
       revision += 1
       operationError = nil
       applyAppearance()
+      applyFonts(
+        rereadGhostty: forceTerminalReload || previous.config.ghostty != current.config.ghostty)
+      reapplyTheme()
       let terminalChanged = ConfigurationSetting.allCases.filter {
         $0.applyTiming == .terminalReload
       }
@@ -223,6 +254,54 @@ final class AppConfigurationOwner {
     AppAppearanceState.shared.apply(
       opacity: current.config.appearance.backgroundOpacity,
       glass: current.config.appearance.backgroundGlass.rawValue)
+  }
+
+  /// Ghostty is re-read only at launch, on a forced reload, or when `ghostty.*` changed.
+  private func applyFonts(rereadGhostty: Bool) {
+    if rereadGhostty || !ghosttyFontsRead {
+      ghosttyFontDefaults = ghosttyFonts(current)
+      ghosttyFontsRead = true
+    }
+    let appearance = current.config.appearance
+    FontState.shared.apply(
+      FontResolver.resolve(
+        FontPreferences(
+          uiFamily: appearance.uiFont, uiStyle: appearance.uiFontStyle,
+          uiSize: appearance.uiFontSize,
+          monoFamily: appearance.monoFont, monoSize: appearance.monoFontSize,
+          monoWeight: appearance.monoFontWeight, monoStyle: appearance.monoFontStyle),
+        ghostty: ghosttyFontDefaults))
+  }
+
+  /// Runs after every reload: the theme depends on the Ghostty config and theme files as well as on
+  /// TOML, and the diagnostic is rebuilt with each reload.
+  private func reapplyTheme() {
+    guard let resolveTheme else { return }
+    let reloaded = revision
+    let snapshot = current
+    Task { [weak self] in
+      let summary = await resolveTheme(snapshot)
+      guard let self, self.revision == reloaded else { return }
+      self.setThemeDiagnostic(summary)
+    }
+  }
+
+  /// Shows why the configured theme is not in use next to the other config diagnostics.
+  func setThemeDiagnostic(_ summary: String?) {
+    let location = "appearance.theme"
+    // The loader reports an invalid `theme` at the same location as an error; keep that one.
+    var diagnostics = current.diagnostics.filter {
+      !($0.location == location && $0.severity == .warning)
+    }
+    if let summary {
+      diagnostics.append(
+        ConfigurationDiagnostic(
+          domain: .config, severity: .warning, recovery: .needsUserAction,
+          sourcePath: current.paths.configURL.path, location: location, summary: summary))
+    }
+    guard diagnostics != current.diagnostics else { return }
+    current = current.replacingDiagnostics(diagnostics)
+    if summary != nil { recordFailure(code: "settings_theme_unavailable") }
   }
 
   private func fail(_ message: String, code: String) {

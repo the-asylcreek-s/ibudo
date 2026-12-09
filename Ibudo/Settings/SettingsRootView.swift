@@ -21,10 +21,10 @@ struct SettingsRootView: View {
         if configuration.operationError != nil || configuration.terminalApplicationError != nil {
           Section("Needs attention") {
             if let error = configuration.operationError {
-              Text(error).foregroundStyle(.red).textSelection(.enabled)
+              Text(error).foregroundStyle(IbudoTheme.error).textSelection(.enabled)
             }
             if let error = configuration.terminalApplicationError {
-              Text(error).foregroundStyle(.red).textSelection(.enabled)
+              Text(error).foregroundStyle(IbudoTheme.error).textSelection(.enabled)
             }
           }
         }
@@ -42,36 +42,66 @@ struct SettingsRootView: View {
       }
       .formStyle(.grouped)
       .font(IbudoTheme.swiftUIFont(size: 13))
+      .foregroundStyle(IbudoTheme.foreground).tint(IbudoTheme.accent)
       .sheet(isPresented: $navigation.showsAddServer) {
         if let remoteServers { AddRemoteServerSheet(runtime: remoteServers) }
       }
       .onChange(of: navigation.revealedSetting) { _, setting in
         if let setting { proxy.scrollTo(setting, anchor: .center) }
       }
+      .onChange(of: navigation.revealsThemes) { _, reveals in
+        if reveals { proxy.scrollTo(SettingsNavigationModel.themesAnchor, anchor: .top) }
+      }
     }.frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 
+  /// The theme list is not a `ConfigurationSetting`, so search knows it by these words.
+  private static let themeSearchWords =
+    "theme colour color dark light ghostty open vsx installed palette"
+
+  private var matchesTheme: Bool {
+    Self.themeSearchWords.localizedCaseInsensitiveContains(navigation.search)
+  }
+
   @ViewBuilder private var searchResults: some View {
-    if matches.isEmpty {
-      Section { Text("No settings match your search.").foregroundStyle(.secondary) }
+    if matches.isEmpty && !matchesTheme {
+      Section { Text("No settings match your search.").foregroundStyle(IbudoTheme.secondaryText) }
     }
     ForEach(ConfigurationSettingCategory.allCases, id: \.rawValue) { category in
       let settings = matches.filter { $0.category == category }
-      if !settings.isEmpty {
+      let showsTheme = category == .appearance && matchesTheme
+      if !settings.isEmpty || showsTheme {
         Section(category.rawValue) {
+          if showsTheme {
+            Button {
+              navigation.revealThemes()
+            } label: {
+              LabeledContent {
+                Image(systemName: "chevron.forward").foregroundStyle(IbudoTheme.tertiaryText)
+              } label: {
+                VStack(alignment: .leading, spacing: IbudoTheme.scaled(3)) {
+                  Text("Theme")
+                  Text(SettingsNavigationModel.themesAnchor).font(IbudoTheme.swiftUIFont(size: 11))
+                    .foregroundStyle(IbudoTheme.secondaryText)
+                }
+              }.contentShape(Rectangle())
+                .padding(.vertical, IbudoTheme.scaledExtra(4))
+            }.buttonStyle(.plain)
+          }
           ForEach(settings) { setting in
             Button {
               navigation.reveal(setting)
             } label: {
               LabeledContent {
-                Image(systemName: "chevron.forward").foregroundStyle(.tertiary)
+                Image(systemName: "chevron.forward").foregroundStyle(IbudoTheme.tertiaryText)
               } label: {
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: IbudoTheme.scaled(3)) {
                   Text(setting.label)
                   Text(setting.rawValue).font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(
-                    .secondary)
+                    IbudoTheme.secondaryText)
                 }
               }.contentShape(Rectangle())
+                .padding(.vertical, IbudoTheme.scaledExtra(4))
             }.buttonStyle(.plain)
           }
         }
@@ -81,14 +111,12 @@ struct SettingsRootView: View {
 
   @ViewBuilder private var settingsControls: some View {
     switch navigation.category {
-    case ConfigurationSettingCategory.interface.rawValue:
-      settingsSection(
-        "Appearance", settings: [.backgroundOpacity, .backgroundGlass],
-        footer: "Appearance changes apply immediately.")
+    case ConfigurationSettingCategory.appearance.rawValue:
+      AppearanceSettingsView(configuration: configuration, navigation: navigation)
     case ConfigurationSettingCategory.terminal.rawValue:
       settingsSection("Ghostty", settings: [.ghosttyConfigPath, .ghosttyReadUserConfig])
       settingsSection(
-        "Terminal overrides", settings: [.fontFamily, .fontSize, .shellIntegration],
+        "Terminal overrides", settings: [.shellIntegration],
         footer:
           "Changes reload supported local terminals. Existing SSH sessions require a restart. Shell integration cannot rerun shell startup scripts."
       )
@@ -100,7 +128,7 @@ struct SettingsRootView: View {
       settingsSection("Command palette", settings: [.paletteNumberHintDelay])
       SettingsSourceFileView(configuration: configuration, file: .keymap)
       if configuration.keymapPendingRestart {
-        Section { Text("Keymap changes pending restart").foregroundStyle(.orange) }
+        Section { Text("Keymap changes pending restart").foregroundStyle(IbudoTheme.warning) }
       }
     case ConfigurationSettingCategory.startupAndStorage.rawValue:
       settingsSection("Startup", settings: [.restoreOnStartup])
@@ -116,19 +144,9 @@ struct SettingsRootView: View {
   )
     -> some View
   {
-    Section {
-      ForEach(settings) { setting in
-        SettingsFieldView(
-          setting: setting, configuration: configuration,
-          field: navigation.draft(for: setting, configuration: configuration)
-        )
-        .id(setting)
-      }
-    } header: {
-      Text(title)
-    } footer: {
-      if let footer { Text(footer) }
-    }
+    SettingsSection(
+      title: title, settings: settings, footer: footer, configuration: configuration,
+      navigation: navigation)
   }
 }
 
@@ -142,7 +160,7 @@ private struct SettingsFilesView: View {
         LabeledContent("Config", value: configuration.current.configState.rawValue)
         LabeledContent("Keymap", value: configuration.current.keymapState.rawValue)
         if configuration.keymapPendingRestart {
-          Text("Keymap changes pending restart").foregroundStyle(.orange)
+          Text("Keymap changes pending restart").foregroundStyle(IbudoTheme.warning)
         }
       } header: {
         Text("Current load status")
@@ -153,7 +171,7 @@ private struct SettingsFilesView: View {
       }
       Section("Diagnostics") {
         if configuration.current.diagnostics.isEmpty {
-          Text("No current source diagnostics.").foregroundStyle(.secondary)
+          Text("No current source diagnostics.").foregroundStyle(IbudoTheme.secondaryText)
         }
         ForEach(Array(configuration.current.diagnostics.prefix(100).enumerated()), id: \.offset) {
           _, diagnostic in
@@ -167,7 +185,7 @@ private struct SettingsFilesView: View {
             Text(
               "Recovery: \(diagnostic.recovery.rawValue). Open the source, correct it, then Reload Files."
             )
-            .font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(.secondary)
+            .font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(IbudoTheme.secondaryText)
           }.textSelection(.enabled)
         }
       }
@@ -216,7 +234,7 @@ struct SettingsSourceFileView: View {
               + [.separator, .action(title: "Choose Application…", action: chooseApplication)]
           }) {
             Image(systemName: "chevron.down")
-              .font(.system(size: 10, weight: .semibold))
+              .font(IbudoTheme.iconFont(size: 10, weight: .semibold))
               .frame(width: 22, height: 22)
           }
           .accessibilityLabel("Open with another application")

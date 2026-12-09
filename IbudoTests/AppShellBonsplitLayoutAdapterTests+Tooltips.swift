@@ -10,7 +10,7 @@ import XCTest
 
 extension AppShellBonsplitLayoutAdapterTests {
   func testHostedTabTooltipUpdatesNativeHelpOwner() throws {
-    let controller = BonsplitController(configuration: BonsplitWorkspaceTabSurface.configuration)
+    let controller = BonsplitController(configuration: BonsplitWorkspaceTabSurface.makeConfiguration())
     let tabID = try XCTUnwrap(controller.createTab(title: "shell", tooltip: "mini\n/home/project"))
     let host = NSHostingView(rootView: BonsplitView(controller: controller) { _, _ in Color.clear })
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 200),

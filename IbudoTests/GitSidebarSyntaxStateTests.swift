@@ -48,6 +48,33 @@ final class GitSidebarSyntaxStateTests: XCTestCase {
     XCTAssertFalse(events.last!.needsAttention)
   }
 
+  func testSyntaxThemeChangeRehighlightsUnchangedSource() async {
+    actor Counter {
+      var calls = 0
+      func record() { calls += 1 }
+    }
+    let counter = Counter()
+    let state = GitSidebarSyntaxState()
+    let original = file()
+    var provider = GitSidebarDiffProvider.unavailable
+    provider.contextFile = { _, _, _, _ in original }
+    provider.syntaxHighlight = { _, _ in
+      await counter.record()
+      return [NativeSyntaxToken(offset: 0, length: 3, color: "#ff0000")]
+    }
+    await state.load(file: original, context: context(), provider: provider)
+    let first = await counter.calls
+    var themed = ThemeDefinition.gruvboxDark
+    themed.id = "syntax-revision-test"
+    themed.syntax = [.init(scopes: ["comment"], foreground: ThemeColor(hex: "#112233"))]
+    ThemeState.shared.apply(themed)
+    defer { ThemeState.shared.apply(.gruvboxDark) }
+    await state.load(file: original, context: context(), provider: provider)
+    let second = await counter.calls
+    XCTAssertEqual(second, first * 2, "A new syntax revision must tokenize the same source again")
+    XCTAssertNotNil(state.highlights)
+  }
+
   func testUnchangedValidatedSourceReusesColorsButChangedSourceRecolors() async {
     actor Counter {
       var calls = 0

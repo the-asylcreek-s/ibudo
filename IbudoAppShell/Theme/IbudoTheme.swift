@@ -1,36 +1,15 @@
 import AppKit
+import IbudoCore
 import SwiftUI
 
+/// Colour tokens read the active theme from `ThemeState`; font tokens live in `IbudoTheme+Fonts`.
 public enum IbudoTheme {
-  static let name = "Gruvbox"
-  static let backgroundHex = "#1d2021"
-  static let foregroundHex = "#ebdbb2"
-  static let selectionBackgroundHex = "#ebdbb2"
-  static let selectionForegroundHex = "#1d2021"
-  static let cursorColorHex = "#ebdbb2"
-  static let cursorTextHex = "#1d2021"
-  static let paletteHexByIndex = [
-    "#1d2021",
-    "#cc241d",
-    "#98971a",
-    "#d79921",
-    "#458588",
-    "#b16286",
-    "#689d6a",
-    "#a89984",
-    "#928374",
-    "#fb4934",
-    "#b8bb26",
-    "#fabd2f",
-    "#83a598",
-    "#d3869b",
-    "#8ec07c",
-    "#ebdbb2",
-  ]
-  static let accentHex = paletteHex(at: 4)
-  static let selectedTextHex = paletteHex(at: 11)
-  public static let uiFontName = "Maple Mono"
-  public static let codeFontName = "Maple Mono"
+  @MainActor private static var chrome: ThemeDefinition.Chrome { ThemeState.shared.theme.chrome }
+
+  @MainActor static var backgroundHex: String { chrome.background.hex }
+  @MainActor static var foregroundHex: String { chrome.foreground.hex }
+  @MainActor static var accentHex: String { chrome.accent.hex }
+  @MainActor static var selectedTextHex: String { chrome.selectedText.hex }
   static let translucentSidebarEnabled = true
   static let contrastReference = 60
   @MainActor static var backgroundOpacity: Double { AppAppearanceState.shared.opacity }
@@ -42,14 +21,20 @@ public enum IbudoTheme {
     }
   }
 
-  static let accent = Color(hex: accentHex)
-  /// Gruvbox bright orange; not part of the 16-colour terminal palette.
-  static let orange = Color(hex: "#fe8019")
-  static let background = Color(hex: backgroundHex)
-  static let foreground = Color(hex: foregroundHex)
-  static let selectedText = Color(hex: selectedTextHex)
-  static let nsBackground = NSColor(hex: backgroundHex)
-  static let nsForeground = NSColor(hex: foregroundHex)
+  @MainActor public static var accent: Color { Color(chrome.accent) }
+  @MainActor public static var background: Color { Color(chrome.background) }
+  @MainActor public static var foreground: Color { Color(chrome.foreground) }
+  @MainActor public static var selectedText: Color { Color(chrome.selectedText) }
+  @MainActor public static var error: Color { Color(chrome.error) }
+  @MainActor public static var warning: Color { Color(chrome.warning) }
+  @MainActor public static var success: Color { Color(chrome.success) }
+  @MainActor public static var nsBackground: NSColor { NSColor(chrome.background) }
+  @MainActor public static var nsForeground: NSColor { NSColor(chrome.foreground) }
+  @MainActor public static var nsAccent: NSColor { NSColor(chrome.accent) }
+  @MainActor public static var nsError: NSColor { NSColor(chrome.error) }
+  @MainActor public static var primaryText: Color { foreground.opacity(0.90) }
+  @MainActor public static var secondaryText: Color { foreground.opacity(0.62) }
+  @MainActor public static var tertiaryText: Color { foreground.opacity(0.40) }
   @MainActor static var nsBackgroundSurface: NSColor {
     nsBackground.withAlphaComponent(backgroundOpacity)
   }
@@ -58,34 +43,11 @@ public enum IbudoTheme {
     background.opacity(backgroundOpacity)
   }
 
-  public static func uiFont(size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
-    font(named: uiFontName, size: size, weight: weight)
-  }
-
-  public static func codeFont(size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
-    font(named: codeFontName, size: size, weight: weight)
-  }
-
-  public static func swiftUIFont(size: CGFloat, weight: Font.Weight = .regular) -> Font {
-    if NSFont(name: uiFontName, size: size) != nil {
-      return .custom(uiFontName, size: size).weight(weight)
-    }
-    return .system(size: size, weight: weight, design: .monospaced)
-  }
-
-  static func paletteHex(at index: Int) -> String {
-    paletteHexByIndex[index]
-  }
-
-  private static func font(named family: String, size: CGFloat, weight: NSFont.Weight) -> NSFont {
-    let descriptor = NSFontDescriptor(fontAttributes: [
-      .family: family, .traits: [NSFontDescriptor.TraitKey.weight: weight],
-    ])
-    if let font = NSFont(descriptor: descriptor, size: size) {
-      return font
-    }
-
-    return NSFont.monospacedSystemFont(ofSize: size, weight: weight)
+  @MainActor static func paletteHex(at index: Int) -> String {
+    let color =
+      ThemeState.shared.theme.terminal.palette[index]
+      ?? ThemeDefinition.gruvboxDark.terminal.palette[index]
+    return color?.hex ?? ThemeDefinition.gruvboxDark.chrome.foreground.hex
   }
 }
 

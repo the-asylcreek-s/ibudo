@@ -67,7 +67,11 @@ struct GitPanelRemoteSyncButton: NSViewRepresentable {
   }
 }
 
-final class GitPanelRemoteSyncButtonView: GitPanelActionButton {
+final class GitPanelRemoteSyncButtonView: GitPanelActionButton, ThemeRefreshing {
+  func refreshTheme() {
+    contentTintColor = IbudoTheme.nsForeground.withAlphaComponent(isEnabled ? 0.90 : 0.40)
+  }
+
   private let iconView = NSImageView()
   private let titleField = NSTextField(labelWithString: "")
   private let contentStack = NSStackView()

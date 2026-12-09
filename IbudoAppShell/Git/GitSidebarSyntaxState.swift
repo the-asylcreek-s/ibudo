@@ -7,11 +7,15 @@ struct GitSidebarSyntaxRequest: Equatable {
   let revision: GitSidebarDiffRevision
   /// Native providers reject reads for any other request, so a load they rejected must rerun under the next one.
   let requestID: GitRequestID
+  /// Colours from another syntax theme are stale even for the same source.
+  let syntaxRevision: Int
 
+  @MainActor
   init(file: DiffFile, context: GitFocusedRepoContext) {
     self.file = file
     revision = GitSidebarDiffRevision(context)
     requestID = context.requestID
+    syntaxRevision = ThemeState.shared.syntaxRevision
   }
 }
 
@@ -22,11 +26,14 @@ final class GitSidebarSyntaxState {
   private var generation = UUID()
   private var highlightedSource: DiffSyntaxSource?
   private var highlightedLanguage: String?
+  private var highlightedSyntaxRevision: Int?
   private var hasReportedFailure = false
 
   func load(file: DiffFile, context: GitFocusedRepoContext, provider: GitSidebarDiffProvider) async {
     let next = GitSidebarSyntaxRequest(file: file, context: context)
-    if request?.file != file || request?.revision.presentation != next.revision.presentation {
+    if request?.file != file || request?.revision.presentation != next.revision.presentation
+      || request?.syntaxRevision != next.syntaxRevision
+    {
       highlights = nil
       highlightedSource = nil
       hasReportedFailure = false
@@ -61,10 +68,15 @@ final class GitSidebarSyntaxState {
       let expanded = try await expand(context, path, file.lane ?? .unstaged, 10_000)
       diagnostic.fetchMilliseconds = GitSidebarDiagnostic.milliseconds(since: fetchStarted)
       try Task.checkCancellation()
-      guard generation == current else { diagnostic.outcome = .stale; return }
+      guard generation == current, ThemeState.shared.syntaxRevision == next.syntaxRevision else {
+        diagnostic.outcome = .stale
+        return
+      }
       let source = try DiffSyntaxSource(visible: file, expanded: expanded)
       let language = file.language ?? (file.displayPath as NSString).lastPathComponent
-      if highlights != nil, highlightedSource == source, highlightedLanguage == language {
+      if highlights != nil, highlightedSource == source, highlightedLanguage == language,
+        highlightedSyntaxRevision == next.syntaxRevision
+      {
         diagnostic.outcome = .reused
         diagnostic.cacheHit = true
         hasReportedFailure = false
@@ -77,10 +89,14 @@ final class GitSidebarSyntaxState {
       try Task.checkCancellation()
       let new = try await measuredHighlight("new", source.newText, language)
       try Task.checkCancellation()
-      guard generation == current else { diagnostic.outcome = .stale; return }
+      guard generation == current, ThemeState.shared.syntaxRevision == next.syntaxRevision else {
+        diagnostic.outcome = .stale
+        return
+      }
       highlights = source.highlights(old: old, new: new)
       highlightedSource = source
       highlightedLanguage = language
+      highlightedSyntaxRevision = next.syntaxRevision
       diagnostic.outcome = .succeeded
       hasReportedFailure = false
       diagnostic.count = old.count + new.count
@@ -112,5 +128,6 @@ final class GitSidebarSyntaxState {
     hasReportedFailure = false
     highlightedSource = nil
     highlightedLanguage = nil
+    highlightedSyntaxRevision = nil
   }
 }

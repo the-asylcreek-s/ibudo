@@ -38,11 +38,11 @@ enum CommandPaletteRowIcon {
   }
 
   /// Tinted tiles mark kinds that are not commands; everything else stays neutral.
-  static func tint(for kind: RootSearchResultKind) -> Color? {
+  @MainActor static func tint(for kind: RootSearchResultKind) -> Color? {
     switch kind {
     case .ssh: Color(hex: IbudoTheme.paletteHex(at: 14))
     case .file: Color(hex: IbudoTheme.paletteHex(at: 12))
-    case .gitBranch, .pullRequest, .gitStash, .gitCommit, .gitRemote: IbudoTheme.orange
+    case .gitBranch, .pullRequest, .gitStash, .gitCommit, .gitRemote: IbudoTheme.warning
     case .comment: Color(hex: IbudoTheme.paletteHex(at: 13))
     case .action, .snippet, .pane, .recentLocation, .diagnostic, .scope: nil
     }
@@ -75,9 +75,9 @@ struct CommandPaletteRowIconTile: View {
   var body: some View {
     let tint = CommandPaletteRowIcon.tint(for: row.kind)
     Image(systemName: CommandPaletteRowIcon.symbol(for: row))
-      .font(.system(size: 11, weight: .medium))
+      .font(IbudoTheme.iconFont(size: 11, weight: .medium))
       .foregroundStyle(tint ?? AppChromeStyle.secondaryText)
-      .frame(width: 20, height: 20)
+      .frame(width: IbudoTheme.scaled(20), height: IbudoTheme.scaled(20))
       .background(
         (tint ?? IbudoTheme.foreground).opacity(tint == nil ? 0.07 : 0.18),
         in: RoundedRectangle(cornerRadius: 5, style: .continuous)

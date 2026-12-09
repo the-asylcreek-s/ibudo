@@ -17,6 +17,7 @@ struct ConfigurationBootstrapperSwiftPMTests {
     #expect(result.keymap == .defaults)
     #expect(result.createdFiles == [.config, .keymap])
     #expect(!result.configSourcePresence.contains("terminal.profile.global.font_family"))
+    #expect(!result.configSourcePresence.contains("appearance.mono_font"))
     #expect(result.diagnostics.isEmpty)
     #expect(FileManager.default.fileExists(atPath: result.paths.configURL.path))
     #expect(FileManager.default.fileExists(atPath: result.paths.keymapURL.path))

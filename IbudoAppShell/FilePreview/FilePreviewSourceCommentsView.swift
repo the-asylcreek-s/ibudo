@@ -254,7 +254,7 @@ public struct FilePreviewSourceCommentsView: View {
               ) { selectComment(at: index) }
               .disabled(!canNavigate)
               .background(
-                selectedID == comment.id ? Color.accentColor.opacity(0.12) : Color.clear,
+                selectedID == comment.id ? IbudoTheme.accent.opacity(0.12) : Color.clear,
                 in: RoundedRectangle(cornerRadius: 4)
               )
             }
@@ -264,7 +264,7 @@ public struct FilePreviewSourceCommentsView: View {
       }
       Text(lineRangeLabel)
         .font(AppChromeStyle.bodyFont(size: 11))
-        .foregroundStyle(.secondary)
+        .foregroundStyle(IbudoTheme.secondaryText)
       if case .entry(_, let entry) = presentation, entry.selectedTextWasTruncated {
         FilePreviewSourceCommentNotice(
           message: "Selected source truncated to 65,536 UTF-8 bytes",
@@ -295,7 +295,7 @@ public struct FilePreviewSourceCommentsView: View {
       if comments.count > 1 && !canNavigate {
         Text("Save or cancel before switching comments.")
           .font(AppChromeStyle.bodyFont(size: 11))
-          .foregroundStyle(.secondary)
+          .foregroundStyle(IbudoTheme.secondaryText)
       }
       HStack(spacing: 8) {
         if let selectedComment, let selectedIndex {
@@ -461,7 +461,7 @@ private struct FilePreviewSourceCommentEditor: NSViewRepresentable {
     scrollView.borderType = .bezelBorder
     let textView = FilePreviewSourceCommentTextView()
     textView.isRichText = false
-    textView.font = IbudoTheme.uiFont(size: 12)
+    textView.refreshTheme()
     textView.allowsUndo = true
     textView.delegate = context.coordinator
     textView.onCommit = onCommit
@@ -543,7 +543,8 @@ private struct FilePreviewSourceCommentButton: NSViewRepresentable {
     let button = FilePreviewSourceCommentFocusableButton(
       title: title, target: context.coordinator, action: #selector(Coordinator.go))
     button.bezelStyle = .rounded
-    button.font = IbudoTheme.uiFont(size: isSelectionRow ? 11 : 12)
+    let size: CGFloat = isSelectionRow ? 11 : 12
+    button.tokenFont = { IbudoTheme.uiFont(size: size) }
     if isSelectionRow {
       button.isBordered = false
       button.alignment = .left
@@ -553,7 +554,7 @@ private struct FilePreviewSourceCommentButton: NSViewRepresentable {
     button.setAccessibilityLabel(accessibilityLabel ?? title)
     button.setAccessibilityValue(accessibilityValue)
     if isDestructive {
-      button.contentTintColor = .systemRed
+      button.role = .error
     }
     return button
   }
@@ -622,7 +623,7 @@ private struct FilePreviewSourceCommentRowAccessibilityView: NSViewRepresentable
   }
 }
 
-private final class FilePreviewSourceCommentFocusableButton: NSButton {
+private final class FilePreviewSourceCommentFocusableButton: ThemeTintedButton {
   override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
 
   private var requestedFocusNonce: UInt64 = 0
@@ -696,9 +697,9 @@ private struct FilePreviewSourceCommentFeedback: NSViewRepresentable {
   let message: String
 
   func makeNSView(context: Context) -> NSTextField {
-    let field = NSTextField(labelWithString: message)
-    field.textColor = .systemRed
-    field.font = IbudoTheme.uiFont(size: 11)
+    let field = ThemeTextField(labelWithString: message)
+    field.role = .error
+    field.tokenFont = { IbudoTheme.uiFont(size: 11) }
     field.maximumNumberOfLines = 2
     field.setAccessibilityIdentifier("file-preview-source-comment-validation")
     return field
@@ -714,9 +715,9 @@ private struct FilePreviewSourceCommentNotice: NSViewRepresentable {
   let accessibilityIdentifier: String
 
   func makeNSView(context: Context) -> NSTextField {
-    let field = NSTextField(labelWithString: message)
-    field.textColor = .secondaryLabelColor
-    field.font = IbudoTheme.uiFont(size: 11)
+    let field = ThemeTextField(labelWithString: message)
+    field.role = .secondary
+    field.tokenFont = { IbudoTheme.uiFont(size: 11) }
     field.maximumNumberOfLines = 2
     field.setAccessibilityIdentifier(accessibilityIdentifier)
     return field
@@ -727,7 +728,9 @@ private struct FilePreviewSourceCommentNotice: NSViewRepresentable {
   }
 }
 
-final class FilePreviewSourceCommentTextView: NSTextView {
+final class FilePreviewSourceCommentTextView: NSTextView, ThemeRefreshing {
+  func refreshTheme() { font = IbudoTheme.uiFont(size: 12) }
+
   var onCommit: (Bool) -> Void = { _ in }
   var onEscape: () -> Void = {}
   var onMarkedTextChange: (Bool) -> Void = { _ in }

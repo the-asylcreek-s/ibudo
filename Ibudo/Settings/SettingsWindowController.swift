@@ -10,7 +10,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
   private weak var previousWindow: NSWindow?
   private var splitController: NSSplitViewController?
   private var sidebarController: SettingsSidebarController?
+  private var sidebarItem: NSSplitViewItem?
   let titleField = NSTextField(labelWithString: "")
+  private static let minimumHeight: CGFloat = 450
   private static let navigationIdentifier = NSToolbarItem.Identifier("settings.navigation")
   private static let titleIdentifier = NSToolbarItem.Identifier("settings.title")
   private static let reloadIdentifier = NSToolbarItem.Identifier("settings.reload")
@@ -35,10 +37,19 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
     window.titlebarSeparatorStyle = .automatic
     window.toolbarStyle = .unified
     window.identifier = NSUserInterfaceItemIdentifier("ibudo.settings")
-    window.minSize = NSSize(width: 680, height: 450)
+    window.minSize = NSSize(width: 680, height: Self.minimumHeight)
     window.isReleasedWhenClosed = false
     super.init(window: window)
-    titleField.font = IbudoTheme.uiFont(size: 14, weight: .semibold)
+    applyTitleFont()
+    // The toolbar title sits outside the window content that native refreshes walk.
+    NotificationCenter.default.addObserver(
+      forName: AppAppearanceState.didChange, object: nil, queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated {
+        self?.applyTitleFont()
+        self?.applySidebarWidth()
+      }
+    }
     titleField.textColor = .labelColor
     titleField.lineBreakMode = .byTruncatingTail
     titleField.setAccessibilityIdentifier("settings.title")
@@ -79,8 +90,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
     let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
     sidebarItem.allowsFullHeightLayout = true
     sidebarItem.canCollapse = false
-    sidebarItem.minimumThickness = 210
-    sidebarItem.maximumThickness = 280
+    self.sidebarItem = sidebarItem
     let detail = NSHostingController(
       rootView: SettingsRootView(
         configuration: configuration, navigation: model, remoteServers: remoteServers)
@@ -95,7 +105,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
     sidebarController = sidebar
     window.contentViewController = split
     window.setContentSize(contentSize)
-    split.splitView.setPosition(230, ofDividerAt: 0)
+    applySidebarWidth()
+    split.splitView.setPosition(IbudoTheme.scaled(230), ofDividerAt: 0)
 
     let toolbar = NSToolbar(identifier: "ibudo.settings.toolbar")
     toolbar.delegate = self
@@ -103,6 +114,30 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
     toolbar.allowsUserCustomization = false
     window.toolbar = toolbar
     synchronizeNavigation()
+  }
+
+  /// The sidebar holds text, so its width follows the interface font size.
+  private func applySidebarWidth() {
+    guard let sidebarItem, let window else { return }
+    sidebarItem.minimumThickness = IbudoTheme.scaled(210)
+    sidebarItem.maximumThickness = IbudoTheme.scaled(280)
+    // The detail pane keeps its 470 pt minimum in proportion, so larger text doesn't stack rows;
+    // at the default size the window's minimum stays 680 pt.
+    // Assign the whole size: `minSize` reads back taller than it was set, so changing only its
+    // width would add to the height on every appearance change.
+    window.minSize = NSSize(
+      width: IbudoTheme.scaled(470) + sidebarItem.minimumThickness, height: Self.minimumHeight)
+    // A larger size raises the minimum; widen an open window rather than squeeze the detail pane.
+    if window.frame.width < window.minSize.width {
+      var frame = window.frame
+      frame.size.width = window.minSize.width
+      window.setFrame(frame, display: true)
+    }
+  }
+
+  private func applyTitleFont() {
+    titleField.font = IbudoTheme.uiFont(size: 14, weight: .semibold)
+    titleField.sizeToFit()
   }
 
   private func synchronizeNavigation() {

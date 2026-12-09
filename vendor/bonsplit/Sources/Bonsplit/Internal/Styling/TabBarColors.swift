@@ -45,13 +45,14 @@ enum TabBarColors {
             return secondary ? .secondaryLabelColor : .labelColor
         }
 
+        let foreground = chromeColor(appearance.chromeColors.foregroundHex)
         if custom.isBonsplitLightColor {
             let alpha = secondary ? Constants.darkSecondaryTextAlpha : Constants.darkTextAlpha
-            return NSColor.black.withAlphaComponent(alpha)
+            return (foreground ?? .black).withAlphaComponent(alpha)
         }
 
         let alpha = secondary ? Constants.lightSecondaryTextAlpha : Constants.lightTextAlpha
-        return NSColor.white.withAlphaComponent(alpha)
+        return (foreground ?? .white).withAlphaComponent(alpha)
     }
 
     static func accent(for appearance: BonsplitConfiguration.Appearance) -> Color {
@@ -202,12 +203,7 @@ enum TabBarColors {
     }
 
     static func dropIndicator(for appearance: BonsplitConfiguration.Appearance) -> Color {
-        _ = appearance
-        return dropIndicator
-    }
-
-    static var focusRing: Color {
-        Color.accentColor.opacity(0.5)
+        chromeColor(appearance.chromeColors.highlightHex).map { Color(nsColor: $0) } ?? dropIndicator
     }
 
     static var dirtyIndicator: Color {
@@ -224,8 +220,7 @@ enum TabBarColors {
     }
 
     static func notificationBadge(for appearance: BonsplitConfiguration.Appearance) -> Color {
-        _ = appearance
-        return notificationBadge
+        chromeColor(appearance.chromeColors.highlightHex).map { Color(nsColor: $0) } ?? notificationBadge
     }
 
     // MARK: - Shadows

@@ -177,7 +177,7 @@ final class TerminalConfigReloadCoordinatorTests: XCTestCase {
     let paths = try ConfigurationPathResolver.testing(configRootURL: root).paths()
     try """
     [terminal.profile.global]
-    font_size = 14
+    shell_integration = true
     """.write(to: paths.configURL, atomically: true, encoding: .utf8)
     let configuration = try ConfigurationBootstrapper(pathResolver: .testing(configRootURL: root))
       .bootstrap()
@@ -189,13 +189,13 @@ final class TerminalConfigReloadCoordinatorTests: XCTestCase {
 
     try """
     [terminal.profile.global]
-    font_size = 21
+    shell_integration = false
     """.write(to: paths.configURL, atomically: true, encoding: .utf8)
     let result = actions.reloadConfig(ActionContextSnapshot())
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "terminal.reload_config")))
-    XCTAssertTrue(harness.adapter.lastAcceptedContents?.contains("font-size = 21") == true)
-    XCTAssertFalse(harness.adapter.lastAcceptedContents?.contains("font-size = 14") == true)
+    XCTAssertTrue(harness.adapter.lastAcceptedContents?.contains("shell-integration = none") == true)
+    XCTAssertFalse(harness.adapter.lastAcceptedContents?.contains("shell-integration = detect") == true)
   }
 
   func testReloadActionKeepsPreviousValidConfigurationAfterInvalidEdit() throws {
@@ -204,7 +204,7 @@ final class TerminalConfigReloadCoordinatorTests: XCTestCase {
     let paths = try ConfigurationPathResolver.testing(configRootURL: root).paths()
     try """
     [terminal.profile.global]
-    font_size = 14
+    shell_integration = true
     """.write(to: paths.configURL, atomically: true, encoding: .utf8)
     let configuration = try ConfigurationBootstrapper(pathResolver: .testing(configRootURL: root))
       .bootstrap()
@@ -216,23 +216,23 @@ final class TerminalConfigReloadCoordinatorTests: XCTestCase {
 
     try """
     [terminal.profile.global]
-    font_size =
+    shell_integration =
     """.write(to: paths.configURL, atomically: true, encoding: .utf8)
     guard case .failed(let failure) = actions.reloadConfig(ActionContextSnapshot()) else {
       return XCTFail("Expected invalid configuration to fail reload")
     }
     XCTAssertEqual(failure.diagnostic.diagnosticCode, "terminal_config_reload_failed")
 
-    XCTAssertTrue(harness.adapter.lastAcceptedContents?.contains("font-size = 14") == true)
+    XCTAssertTrue(harness.adapter.lastAcceptedContents?.contains("shell-integration = detect") == true)
 
     try """
     [terminal.profile.global]
-    font_size = 21
+    shell_integration = false
     """.write(to: paths.configURL, atomically: true, encoding: .utf8)
     _ = actions.reloadConfig(ActionContextSnapshot())
 
-    XCTAssertTrue(harness.adapter.lastAcceptedContents?.contains("font-size = 21") == true)
-    XCTAssertFalse(harness.adapter.lastAcceptedContents?.contains("font-size = 14") == true)
+    XCTAssertTrue(harness.adapter.lastAcceptedContents?.contains("shell-integration = none") == true)
+    XCTAssertFalse(harness.adapter.lastAcceptedContents?.contains("shell-integration = detect") == true)
   }
 
   func testReloadDoesNotReplaceLiveConfigWhenImportedGhosttyConfigBecomesUnreadable() throws {
@@ -457,6 +457,62 @@ final class TerminalConfigReloadCoordinatorTests: XCTestCase {
 
     XCTAssertEqual(result.appliedCount, 2)
     XCTAssertEqual(adapter.reloadedPaneContentIDs, ["pane-1", "pane-2"])
+  }
+
+  func testReloadReachesForwardedTargetsAlongsideLocal() throws {
+    let local = try preparedTarget(prefix: "local")
+    let forwarded = try preparedTarget(prefix: "forwarded")
+    let coordinator = TerminalConfigReloadCoordinator(
+      storeProvider: { local.store }, registry: local.registry,
+      forwardedTargets: {
+        [ForwardedTerminalReloadTarget(stores: [forwarded.store], registry: forwarded.registry)]
+      })
+
+    let result = coordinator.reload(configuration: configurationResult(config: .defaults))
+
+    XCTAssertEqual(result.appliedCount, 2)
+    XCTAssertEqual(local.adapter.reloadCallCount, 1)
+    XCTAssertEqual(forwarded.adapter.reloadCallCount, 1)
+  }
+
+  func testForwardedReloadFailureDoesNotBlockLocalReload() throws {
+    let local = try preparedTarget(prefix: "local")
+    let forwarded = try preparedTarget(
+      prefix: "forwarded",
+      reloadResult: .failed(
+        TerminalConfigReloadFailure(
+          paneContentID: "forwarded-pane", diagnosticCode: "terminal_config_runtime_rejected",
+          message: "rejected")))
+    let coordinator = TerminalConfigReloadCoordinator(
+      storeProvider: { local.store }, registry: local.registry,
+      forwardedTargets: {
+        [ForwardedTerminalReloadTarget(stores: [forwarded.store], registry: forwarded.registry)]
+      })
+
+    let result = coordinator.reload(configuration: configurationResult(config: .defaults))
+
+    XCTAssertEqual(result.appliedCount, 1)
+    XCTAssertEqual(result.failedCount, 1)
+    XCTAssertEqual(local.adapter.reloadCallCount, 1)
+    XCTAssertEqual(forwarded.adapter.reloadCallCount, 1)
+  }
+
+  private func preparedTarget(
+    prefix: String, reloadResult: TerminalConfigReloadResult? = nil
+  ) throws -> (
+    store: WorkspaceTabStore, registry: TerminalRuntimeRegistry,
+    adapter: RecordingReloadingTerminalRuntimeAdapter
+  ) {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "\(prefix)-tab"))
+    let adapter = RecordingReloadingTerminalRuntimeAdapter(reloadResult: reloadResult)
+    let registry = TerminalRuntimeRegistry(adapter: adapter)
+    let tab = try XCTUnwrap(store.tabs.first)
+    let pane = try XCTUnwrap(tab.paneContents.first)
+    _ = registry.prepareLocalTerminal(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: tab.id, paneContentID: pane.id, paneIndex: pane.displayIndex,
+        requestedCWD: "/tmp"))
+    return (store, registry, adapter)
   }
 }
 

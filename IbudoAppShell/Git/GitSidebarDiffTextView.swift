@@ -61,7 +61,7 @@ struct GitSidebarDiffText: NSViewRepresentable {
   }
 }
 
-final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
+final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder, ThemeRefreshing {
   private struct Row {
     let range: NSRange
     let number: Int?
@@ -139,6 +139,18 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
 
   override var textContainerOrigin: NSPoint { NSPoint(x: gutterWidth, y: 2) }
 
+  func refreshTheme() {
+    backgroundColor = IbudoTheme.nsBackground
+    if let hunkButton {
+      hunkButton.font = IbudoTheme.uiFont(size: 10, weight: .medium)
+      hunkButton.contentTintColor = NSColor(hex: IbudoTheme.accentHex)
+      hunkButton.layer?.backgroundColor = IbudoTheme.nsBackground.cgColor
+    }
+    // The text and word highlights bake theme colours in, so force a rebuild.
+    foreground = nil
+    update(hunks: hunks)
+  }
+
   func update(hunks next: [DiffHunk]) {
     let color = NSColor(AppChromeStyle.primaryText)
     guard hunks != next || foreground != color else { return }
@@ -163,7 +175,7 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
     paragraph.paragraphSpacing = 4
     paragraph.lineBreakMode = .byWordWrapping
     let codeAttributes: [NSAttributedString.Key: Any] = [
-      .font: IbudoTheme.codeFont(size: 11),
+      .font: IbudoTheme.codeFont(offset: -2),
       .foregroundColor: color, .paragraphStyle: paragraph
     ]
     func append(_ value: String, number: Int?, kind: DiffLineKind?, line: DiffLine? = nil, startsHunk: Bool) {
@@ -671,7 +683,7 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
     drawCommentGutter(in: rect)
     // NSTextView can tile text without calling draw(_:); draw the gutter in the same pass.
     let attributes: [NSAttributedString.Key: Any] = [
-      .font: IbudoTheme.codeFont(size: 11),
+      .font: IbudoTheme.codeFont(offset: -2),
       .foregroundColor: NSColor(AppChromeStyle.tertiaryText)
     ]
     enumerateRows(in: rect) { row, fragment, firstFragment in

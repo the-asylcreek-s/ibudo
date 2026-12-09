@@ -1,5 +1,6 @@
 import AppKit
 import IbudoAppShell
+import IbudoCore
 import IbudoStorage
 import Observation
 import SwiftUI
@@ -31,10 +32,10 @@ struct SettingsFieldView: View {
 
   var body: some View {
     LabeledContent {
-      VStack(alignment: .trailing, spacing: 6) {
+      VStack(alignment: .trailing, spacing: IbudoTheme.scaled(6)) {
         control
-        // The folder pop-up offers its own "Ask every time" item.
-        if setting.allowsRemoval && setting.controlKind != .folder {
+        // The folder and typography pop-ups offer the unset default as an item.
+        if setting.allowsRemoval && setting.controlKind != .folder && !setting.isTypography {
           Button(action: remove) {
             Text("Use Ghostty/default").font(IbudoTheme.swiftUIFont(size: 11))
           }
@@ -52,16 +53,23 @@ struct SettingsFieldView: View {
         }
       }
     } label: {
-      VStack(alignment: .leading, spacing: 3) {
+      VStack(alignment: .leading, spacing: IbudoTheme.scaled(3)) {
         Text(setting.label)
-        Text(rowHelp).font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(.secondary)
-        // The folder row's value already reads "Ask every time" when unset.
-        if setting.allowsRemoval && setting.controlKind != .folder {
+        Text(rowHelp).font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(IbudoTheme.secondaryText)
+        // Drawn with the live fonts, so family, style, size and weight changes show at once.
+        if setting == .uiFont {
+          Text("The quick brown fox jumps over the lazy dog 0123456789")
+            .font(IbudoTheme.swiftUIFont(size: 13)).lineLimit(1)
+        } else if setting == .monoFont {
+          Text(#"0O 1lI {} => let value = "ibudo""#).font(IbudoTheme.swiftUICodeFont()).lineLimit(1)
+        }
+        // The folder and typography rows' values already say when they are unset.
+        if setting.allowsRemoval && setting.controlKind != .folder && !setting.isTypography {
           Text(
             configuration.current.configSourcePresence.contains(setting.rawValue)
-              ? "Explicit override" : "Ghostty/default; shown value is the Ibudo fallback"
+              ? "Explicit override" : unsetCaption
           )
-          .font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(.secondary)
+          .font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(IbudoTheme.secondaryText)
         }
         if setting.applyTiming == .restart || setting.applyTiming == .nextLaunch {
           Text(
@@ -69,14 +77,16 @@ struct SettingsFieldView: View {
               ? "Pending restart" : setting.applyTiming.rawValue
           )
           .font(IbudoTheme.swiftUIFont(size: 11))
-          .foregroundStyle(configuration.isPendingRestart(setting) ? Color.orange : Color.secondary)
+          .foregroundStyle(configuration.isPendingRestart(setting) ? IbudoTheme.warning : IbudoTheme.secondaryText)
         }
         if let error = field.error {
-          Text(error).font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(.red).textSelection(
+          Text(error).font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(IbudoTheme.error).textSelection(
             .enabled)
         }
       }
     }
+    // The grouped form's row padding is fixed, so larger text gets the difference here.
+    .padding(.vertical, IbudoTheme.scaledExtra(4))
     .help(setting.help)
     .onAppear { if !field.dirty { reset() } }
     .onChange(of: focused) { _, focused in
@@ -89,16 +99,26 @@ struct SettingsFieldView: View {
     }
   }
 
+  private var unsetCaption: String { "Ghostty/default; shown value is the Ibudo fallback" }
+
   private var rowHelp: String {
     switch setting {
-    case .fontFamily: "Override the font supplied by Ghostty."
-    case .fontSize: "Override the terminal font size in points."
+    case .monoFont: "Override the font supplied by Ghostty."
+    case .monoFontSize: "Override the font size in points for terminals and code."
     case .shellIntegration: "Existing shells keep their startup behavior."
     default: setting.help
     }
   }
 
   @ViewBuilder private var control: some View {
+    if setting.isTypography {
+      typographyMenu
+    } else {
+      standardControl
+    }
+  }
+
+  @ViewBuilder private var standardControl: some View {
     switch setting.controlKind {
     case .text, .number:
       TextField(
@@ -113,32 +133,23 @@ struct SettingsFieldView: View {
           })
       )
       .labelsHidden().textFieldStyle(.roundedBorder)
-      .frame(width: setting.controlKind == .number ? 80 : 190)
+      .frame(width: IbudoTheme.scaled(setting.controlKind == .number ? 80 : 190))
       .focused($focused).onSubmit { commit() }
       .accessibilityIdentifier(setting.rawValue)
     case .folder:
       // Like Safari's download location: one pop-up for the folder, "Ask every time" and Other….
-      Menu {
-        Picker("", selection: Binding(get: { field.text }, set: { if $0.isEmpty { remove() } })) {
-          if !field.text.isEmpty {
-            Label(folderName, systemImage: "folder").tag(field.text)
-          }
-          Text("Ask every time").tag("")
-        }
-        .pickerStyle(.inline).labelsHidden()
-        Divider()
-        Button("Other…", action: chooseFolder)
-      } label: {
-        if field.text.isEmpty {
-          Text("Ask every time")
-        } else {
-          Label(folderName, systemImage: "folder").lineLimit(1).truncationMode(.middle)
-        }
+      IbudoPopUpButton(
+        selection: field.text,
+        options: folderOptions,
+        sizesToSelection: true,
+        accessibilityLabel: setting.label,
+        accessibilityIdentifier: setting.rawValue
+      ) { value in
+        if value.isEmpty { remove() } else if value != field.text { choose(value) }
       }
-      // A long folder name truncates instead of pushing the pop-up onto its own line.
-      .frame(maxWidth: 200, alignment: .trailing)
+      // Hugs the folder name like the other pop-ups.
+      .fixedSize()
       .help(field.text)
-      .accessibilityIdentifier(setting.rawValue)
     case .toggle:
       Toggle(
         setting.label,
@@ -183,14 +194,121 @@ struct SettingsFieldView: View {
           onEditingChanged: { editing in
             if editing { beginEditing() } else if field.dirty { commit() }
           }
-        ).frame(minWidth: 100, idealWidth: 150, maxWidth: 180)
+        ).frame(
+          minWidth: IbudoTheme.scaled(100), idealWidth: IbudoTheme.scaled(150),
+          maxWidth: IbudoTheme.scaled(180))
           .accessibilityLabel(setting.label)
           .accessibilityValue("\(Int((Double(field.text) ?? 0.5) * 100)) percent")
           .accessibilityIdentifier(setting.rawValue)
         Text("\(Int((Double(field.text) ?? 0.5) * 100))%")
-          .monospacedDigit().frame(width: 45, alignment: .trailing)
+          .monospacedDigit().frame(width: IbudoTheme.scaled(45), alignment: .trailing)
       }.accessibilityElement(children: .contain)
     }
+  }
+
+  /// The unset default is the first item, and choosing saves at once.
+  private var typographyMenu: some View {
+    let selection = typographySelection
+    let items = typographyItems
+    var options: [IbudoPopUpOption<String>] = [.option("", title: typographyDefaultLabel)]
+    if !selection.isEmpty && !items.contains(where: { $0.value == selection }) {
+      options.append(.option(selection, title: selection))
+    }
+    options += items.map { .option($0.value, title: $0.label) }
+    return IbudoPopUpButton(
+      selection: selection, options: options, sizesToSelection: true,
+      accessibilityLabel: setting.label, accessibilityIdentifier: setting.rawValue
+    ) { $0.isEmpty ? remove() : choose($0) }
+    // Hugs the selected title like the other pop-ups instead of the longest family name.
+    .fixedSize()
+  }
+
+  private var folderOptions: [IbudoPopUpOption<String>] {
+    var options: [IbudoPopUpOption<String>] = []
+    if !field.text.isEmpty { options.append(.option(field.text, title: folderName)) }
+    options.append(.option("", title: "Ask every time"))
+    options.append(.separator)
+    options.append(.action(title: "Other…", perform: chooseFolder))
+    return options
+  }
+
+  /// "" when the key is not in the config file. Sizes read as whole points when they are.
+  private var typographySelection: String {
+    guard configuration.current.configSourcePresence.contains(setting.rawValue) else { return "" }
+    switch setting {
+    case .uiFontSize, .monoFontSize: return Double(field.text).map(FontMenu.sizeText) ?? field.text
+    default: return field.text
+    }
+  }
+
+  private var typographyDefaultLabel: String {
+    let defaults = configuration.defaultFonts
+    return switch setting {
+    case .uiFont: "System"
+    case .monoFont: FontMenu.defaultMonoFontLabel(defaults)
+    case .uiFontSize: FontMenu.defaultSizeLabel(defaults.uiSize)
+    case .monoFontSize: FontMenu.defaultSizeLabel(defaults.monoSize)
+    case .uiFontStyle: "Default (Regular)"
+    // Whether Ghostty's own style applies depends on the family in use, not the unset defaults.
+    case .monoFontStyle: FontMenu.defaultMonoStyleLabel(FontState.shared.fonts)
+    case .monoFontWeight: "Default (\(FontMenu.weightName(defaults.monoWeight)))"
+    default: ""
+    }
+  }
+
+  private var typographyItems: [(value: String, label: String)] {
+    switch setting {
+    case .uiFont: Self.installedFamilies.map { ($0, $0) }
+    case .monoFont: systemMonoItems + Self.fixedPitchFamilies.map { ($0, $0) }
+    case .uiFontSize: FontMenu.uiSizes.map { (String($0), String($0)) }
+    case .monoFontSize: FontMenu.monoSizes.map { (String($0), String($0)) }
+    case .uiFontStyle: Self.faceNames(ofFamily: styleFamily, hidingCondensed: true).map { ($0, $0) }
+    case .monoFontStyle: Self.faceNames(ofFamily: styleFamily, hidingCondensed: false).map { ($0, $0) }
+    case .monoFontWeight: FontMenu.weights.map { (String($0.value), $0.name) }
+    default: []
+    }
+  }
+
+  /// The family whose faces a style row lists: the one in use, including Ghostty's and the system's.
+  private var styleFamily: String {
+    let fonts = FontState.shared.fonts
+    switch setting == .uiFontStyle ? fonts.ui : fonts.mono {
+    case .named(let name): return name
+    case .system:
+      return setting == .uiFontStyle ? ".AppleSystemUIFont" : FontResolver.systemMonospacedFamily
+    }
+  }
+
+  private static func faceNames(ofFamily family: String, hidingCondensed: Bool) -> [String] {
+    let names = (NSFontManager.shared.availableMembers(ofFontFamily: family) ?? [])
+      .compactMap { $0.count > 1 ? $0[1] as? String : nil }
+    return hidingCondensed ? FontMenu.uiStyleNames(names) : names
+  }
+
+  /// "System monospace" when Ghostty supplies a family, and kept while chosen so a saved choice
+  /// never shows as the raw family name.
+  private var systemMonoItems: [(value: String, label: String)] {
+    if let choice = FontMenu.systemMonoChoice(configuration.defaultFonts) { return [choice] }
+    guard field.text == FontResolver.systemMonospacedFamily else { return [] }
+    return [(FontResolver.systemMonospacedFamily, "System monospace")]
+  }
+
+  private static let installedFamilies = NSFontManager.shared.availableFontFamilies.sorted {
+    $0.localizedCaseInsensitiveCompare($1) == .orderedAscending
+  }
+
+  private static let fixedPitchFamilies: [String] = {
+    let names = NSFontManager.shared.availableFontNames(with: .fixedPitchFontMask) ?? []
+    return Set(names.compactMap { NSFont(name: $0, size: 12)?.familyName })
+      .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+  }()
+
+  private func choose(_ value: String) {
+    beginEditing()
+    field.text = value
+    field.removesOverride = false
+    field.dirty = true
+    commit()
   }
 
   private func beginEditing() {

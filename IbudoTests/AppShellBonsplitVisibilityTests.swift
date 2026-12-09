@@ -295,7 +295,7 @@ private final class VisibilityFixture {
   var sidebarPresented = true
 
   init() throws {
-    var configuration = BonsplitWorkspaceTabSurface.configuration
+    var configuration = BonsplitWorkspaceTabSurface.makeConfiguration()
     configuration.allowCloseTabs = true
     controllers = (0..<2).map { _ in BonsplitController(configuration: configuration) }
     var changes: [TabID] = []

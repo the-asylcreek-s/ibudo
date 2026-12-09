@@ -177,10 +177,12 @@ public struct FilePreviewRenderedMarkdownContent {
   /// Lowercased in-document link targets (heading slugs and `fn-<id>`) to top-level block indices.
   let anchorBlockIndices: [String: Int]
 
+  @MainActor
   public init?(markdown: String, sourceLocation: LocalFileLocation? = nil) {
     self.init(markdown: markdown, source: sourceLocation.map(FilePreviewMarkdownSource.init(local:)))
   }
 
+  @MainActor
   public init?(markdown: String, source: FilePreviewMarkdownSource?) {
     let linkResolver = FilePreviewMarkdownLinkResolver(
       source: source,
@@ -200,6 +202,7 @@ public struct FilePreviewRenderedMarkdownContent {
     self.anchorBlockIndices = FilePreviewMarkdownAnchors.blockIndices(for: blocks)
   }
 
+  @MainActor
   public init?(markdown: String, sourceURL: URL?) {
     self.init(
       markdown: markdown, sourceLocation: FilePreviewMarkdownLinkResolver.location(from: sourceURL))
@@ -212,10 +215,13 @@ public struct FilePreviewRenderedMarkdownContent {
   }
 }
 
+@MainActor
 final class FilePreviewRenderedMarkdownContentCache: ObservableObject {
   private struct Key: Hashable {
     let markdown: String
     let source: FilePreviewMarkdownSource?
+    // Parsing bakes token colours into the attributed runs.
+    let theme: ThemeDefinition
   }
 
   private struct Entry {
@@ -242,7 +248,7 @@ final class FilePreviewRenderedMarkdownContentCache: ObservableObject {
     for markdown: String,
     source: FilePreviewMarkdownSource? = nil
   ) -> FilePreviewRenderedMarkdownContent? {
-    let key = Key(markdown: markdown, source: source)
+    let key = Key(markdown: markdown, source: source, theme: ThemeState.shared.theme)
     if let entry = entries[key] {
       markRecent(key)
       return entry.content
@@ -275,6 +281,7 @@ final class FilePreviewRenderedMarkdownContentCache: ObservableObject {
   }
 }
 
+@MainActor
 private enum FilePreviewMarkdownBlockParser {
   static func block(
     from block: BlockMarkup,

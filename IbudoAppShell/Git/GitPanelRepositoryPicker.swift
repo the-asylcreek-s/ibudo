@@ -118,7 +118,7 @@ struct GitPanelRepositoryPicker: View {
                   let status = model.statuses[repository] ?? .unknown
                   if let symbol = status.symbol {
                     Image(systemName: symbol)
-                      .font(.system(size: 9, weight: .semibold))
+                      .font(IbudoTheme.iconFont(size: 9, weight: .semibold))
                       .foregroundStyle(status.color)
                       .frame(width: 14)
                       .help(status.title)

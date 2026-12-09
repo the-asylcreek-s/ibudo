@@ -32,7 +32,7 @@ struct CommandPaletteRow: View {
 
       CommandPaletteRowTrailing(row: row, showsNumberHints: showsNumberHints, numberHint: numberHint)
     }
-    .padding(.horizontal, 10)
+    .padding(.horizontal, IbudoTheme.scaled(10))
     .frame(height: CommandPaletteListLayout.rowHeight)
     .background {
       if isSelected {
@@ -69,7 +69,7 @@ struct CommandPaletteRowTrailing: View {
   var body: some View {
     if showsNumberHints {
       if let numberHint {
-        CommandPaletteKeyCap(text: String(numberHint), tint: .numberHint)
+        CommandPaletteKeyCap(text: String(numberHint), tint: AppChromeStyle.selectedText)
       }
     } else if let shortcut = row.shortcut {
       CommandPaletteShortcutKeys(display: shortcut)
@@ -116,7 +116,9 @@ struct CommandPaletteKeyCap: View {
       )
       .lineLimit(1)
       .padding(.horizontal, 4)
-      .frame(minWidth: 17, minHeight: 17, maxHeight: 17)
+      .frame(
+        minWidth: IbudoTheme.scaled(17), minHeight: IbudoTheme.scaled(17),
+        maxHeight: IbudoTheme.scaled(17))
       .background(
         tint?.opacity(0.12)
           ?? (isLeader ? IbudoTheme.accent.opacity(0.22) : IbudoTheme.foreground.opacity(0.05)),
@@ -129,9 +131,4 @@ struct CommandPaletteKeyCap: View {
           lineWidth: 1)
       }
   }
-}
-
-extension Color {
-  /// #fabd2f
-  static let numberHint = Color(red: 0xfa / 255, green: 0xbd / 255, blue: 0x2f / 255)
 }

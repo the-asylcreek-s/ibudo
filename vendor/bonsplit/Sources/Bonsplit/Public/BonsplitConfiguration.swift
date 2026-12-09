@@ -133,6 +133,10 @@ extension BonsplitConfiguration {
       public var borderHex: String?
       /// Accent for selection marks. Falls back to the system accent.
       public var accentHex: String?
+      /// Base colour for tab text. Falls back to black or white by background luminance.
+      public var foregroundHex: String?
+      /// Drop zones and the notification badge. Falls back to the system accent.
+      public var highlightHex: String?
 
       public init(
         backgroundHex: String? = nil,
@@ -140,8 +144,12 @@ extension BonsplitConfiguration {
         splitButtonBackdropHex: String? = nil,
         paneBackgroundHex: String? = nil,
         borderHex: String? = nil,
-        accentHex: String? = nil
+        accentHex: String? = nil,
+        foregroundHex: String? = nil,
+        highlightHex: String? = nil
       ) {
+        self.foregroundHex = foregroundHex
+        self.highlightHex = highlightHex
         self.backgroundHex = backgroundHex
         self.tabBarBackgroundHex = tabBarBackgroundHex
         self.splitButtonBackdropHex = splitButtonBackdropHex
@@ -167,8 +175,12 @@ extension BonsplitConfiguration {
     /// Font size for tab titles in the surface tab bar
     public var tabTitleFontSize: CGFloat
 
-    /// Optional font family name for tab titles and tab chrome text
+    /// Optional font family name for tab titles and tab chrome text. Nil means the system font.
     public var tabTitleFontName: String?
+
+    /// Multiplies the tab bar's fixed sizes (icon glyphs and slots, tab and bar height, tab widths,
+    /// padding), so the chrome follows a larger tab title font. 1 keeps the designed sizes.
+    public var iconScale: CGFloat = 1
 
     /// Spacing between tabs
     public var tabSpacing: CGFloat
@@ -268,31 +280,47 @@ extension BonsplitConfiguration {
       self.usesSharedBackdrop = usesSharedBackdrop
     }
 
+    /// A tab bar metric at `iconScale`, rounded to half points; the metric itself at 1.
+    func scaled(_ metric: CGFloat) -> CGFloat {
+      iconScale == 1 ? metric : (metric * iconScale * 2).rounded() / 2
+    }
+
     func tabFont(
       size: CGFloat,
       weight: Font.Weight = .regular,
       fallbackDesign: Font.Design = .default
     ) -> Font {
-      if let fontName = tabTitleFontName {
-        if NSFont(name: fontName, size: size) != nil {
-          return .custom(fontName, size: size).weight(weight)
-        }
-        return .system(size: size, weight: weight, design: .monospaced)
+      if let font = namedTabNSFont(size: size, weight: Self.nsWeight(weight)) {
+        return Font(font)
       }
       return .system(size: size, weight: weight, design: fallbackDesign)
     }
 
     func tabNSFont(size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
-      if let fontName = tabTitleFontName {
-        let descriptor = NSFontDescriptor(fontAttributes: [
+      namedTabNSFont(size: size, weight: weight) ?? .systemFont(ofSize: size, weight: weight)
+    }
+
+    /// The configured family, or nil when none is set or it is not installed.
+    private func namedTabNSFont(size: CGFloat, weight: NSFont.Weight) -> NSFont? {
+      guard let fontName = tabTitleFontName else { return nil }
+      return NSFont(
+        descriptor: NSFontDescriptor(fontAttributes: [
           .family: fontName, .traits: [NSFontDescriptor.TraitKey.weight: weight],
-        ])
-        if let font = NSFont(descriptor: descriptor, size: size) {
-          return font
-        }
-        return .monospacedSystemFont(ofSize: size, weight: weight)
+        ]), size: size)
+    }
+
+    private static func nsWeight(_ weight: Font.Weight) -> NSFont.Weight {
+      switch weight {
+      case .ultraLight: .ultraLight
+      case .thin: .thin
+      case .light: .light
+      case .medium: .medium
+      case .semibold: .semibold
+      case .bold: .bold
+      case .heavy: .heavy
+      case .black: .black
+      default: .regular
       }
-      return .systemFont(ofSize: size, weight: weight)
     }
   }
 }

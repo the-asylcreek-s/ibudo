@@ -24,7 +24,7 @@ struct ServersSettingsView: View {
         }
         .padding(.vertical, 6)
       } else if runtime.loadFailed {
-        Text("Could not load servers. Reconnecting…").foregroundStyle(.secondary)
+        Text("Could not load servers. Reconnecting…").foregroundStyle(IbudoTheme.secondaryText)
       } else {
         ProgressView("Loading servers…")
       }
@@ -48,7 +48,7 @@ struct ServersSettingsView: View {
       let servers = runtime.snapshot?.servers ?? []
       let palette = runtime.snapshot?.colorPalette?.compactMap(RemoteServerColor.init(hex:)) ?? []
       if servers.isEmpty {
-        Text("No remote servers yet.").foregroundStyle(.secondary)
+        Text("No remote servers yet.").foregroundStyle(IbudoTheme.secondaryText)
       }
       ForEach(servers) { row in
         RemoteServerSettingsRow(
@@ -119,12 +119,12 @@ struct ServersSettingsView: View {
       VStack(alignment: .leading, spacing: 3) {
         Text("Start Ibudo server at login")
         Text("Other Macs can connect after you log in, even when Ibudo is closed.")
-          .foregroundStyle(.secondary)
+          .foregroundStyle(IbudoTheme.secondaryText)
       }
     }
     .disabled(unavailableReason != nil)
     if let unavailableReason {
-      Text(unavailableReason).foregroundStyle(.secondary)
+      Text(unavailableReason).foregroundStyle(IbudoTheme.secondaryText)
     }
     if case .requiresApproval = startup.status {
       LabeledContent {
@@ -135,17 +135,17 @@ struct ServersSettingsView: View {
         }
       } label: {
         VStack(alignment: .leading, spacing: 3) {
-          Text("Waiting for approval").foregroundStyle(.orange)
+          Text("Waiting for approval").foregroundStyle(IbudoTheme.warning)
           Text(
             "macOS needs your approval before Ibudo can run in the background. "
               + "Turn on Ibudo in System Settings → General → Login Items & Extensions."
           )
-          .foregroundStyle(.secondary)
+          .foregroundStyle(IbudoTheme.secondaryText)
         }
       }
     }
     if let errorMessage = startup.errorMessage {
-      Text(errorMessage).foregroundStyle(.red)
+      Text(errorMessage).foregroundStyle(IbudoTheme.error)
     }
   }
 
@@ -187,10 +187,10 @@ private struct RemoteServerSettingsRow: View {
 
   private var statusColor: Color {
     switch row.status {
-    case .connecting: .orange
-    case .connected: isUnavailable ? .red : .green
-    case .offline: .red
-    case .off: .secondary
+    case .connecting: IbudoTheme.warning
+    case .connected: isUnavailable ? IbudoTheme.error : IbudoTheme.success
+    case .offline: IbudoTheme.error
+    case .off: IbudoTheme.tertiaryText
     }
   }
 
@@ -277,7 +277,7 @@ private struct RemoteServerSettingsRow: View {
               .fill(preset.swiftUIColor)
               .overlay {
                 if preset == draftColor {
-                  Circle().strokeBorder(Color.primary, lineWidth: 2)
+                  Circle().strokeBorder(IbudoTheme.primaryText, lineWidth: 2)
                 }
               }
               .frame(width: 20, height: 20)
@@ -308,15 +308,15 @@ private struct RemoteServerSettingsRow: View {
   }
 }
 
-private func serverDeviceTile(reportedKind: String?, color: Color = .gray, glyph: Color = .white) -> some View {
+@MainActor private func serverDeviceTile(reportedKind: String?, color: Color = .gray, glyph: Color = .white) -> some View {
   Image(systemName: ServerDeviceKind(reported: reportedKind).symbolName)
-    .font(.system(size: 16, weight: .medium))
+    .font(IbudoTheme.iconFont(size: 16, weight: .medium))
     .foregroundStyle(glyph)
     .frame(width: 32, height: 32)
     .background(color, in: RoundedRectangle(cornerRadius: 7))
 }
 
-private func serverSummary(name: String, metadata: String, statusColor: Color? = nil) -> some View {
+@MainActor private func serverSummary(name: String, metadata: String, statusColor: Color? = nil) -> some View {
   VStack(alignment: .leading, spacing: 3) {
     Text(name).font(IbudoTheme.swiftUIFont(size: 13, weight: .semibold)).lineLimit(1).help(name)
     HStack(spacing: 5) {
@@ -326,7 +326,7 @@ private func serverSummary(name: String, metadata: String, statusColor: Color? =
       }
       Text(metadata)
         .font(IbudoTheme.swiftUIFont(size: 12))
-        .foregroundStyle(.secondary)
+        .foregroundStyle(IbudoTheme.secondaryText)
         .lineLimit(1)
     }
     .help(metadata)

@@ -104,7 +104,7 @@ struct BrowserRuntimePaneBridge: View {
             canDispatch: canDispatch
           )
         }
-        .frame(height: 26)
+        .frame(height: IbudoTheme.scaled(26))
         .padding(.horizontal, 9)
         .overlay(
           RoundedRectangle(cornerRadius: 6)
@@ -118,7 +118,7 @@ struct BrowserRuntimePaneBridge: View {
           BrowserLoadingProgressView(progress: viewModel.context.estimatedProgress)
         }
       }
-      .frame(height: 42)
+      .frame(height: IbudoTheme.scaled(42))
 
       if let statusMessage = viewModel.statusMessage {
         Text(statusMessage)
@@ -164,10 +164,10 @@ struct BrowserRuntimePaneBridge: View {
       VStack(alignment: .leading, spacing: 6) {
         Text("Browser unavailable")
           .font(BrowserPaneChrome.font(size: 13, weight: .medium))
-          .foregroundStyle(.primary)
+          .foregroundStyle(BrowserPaneChrome.primaryText)
         Text("The browser runtime is not available for this pane.")
           .font(BrowserPaneChrome.font(size: 12))
-          .foregroundStyle(.secondary)
+          .foregroundStyle(BrowserPaneChrome.secondaryText)
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
     }
@@ -267,8 +267,7 @@ struct BrowserAddressField: NSViewRepresentable {
     textField.isSelectable = true
     textField.usesSingleLineMode = true
     textField.lineBreakMode = .byTruncatingMiddle
-    textField.font = BrowserPaneChrome.nsFont(size: 12)
-    textField.textColor = BrowserPaneChrome.nsPrimaryText
+    textField.refreshTheme()
     textField.onWindowAttached = { [weak coordinator = context.coordinator, weak textField] in
       guard let coordinator, let textField else {
         return
@@ -338,13 +337,7 @@ struct BrowserAddressField: NSViewRepresentable {
     }
 
     func configure(_ textField: BrowserAddressTextField) {
-      textField.placeholderAttributedString = NSAttributedString(
-        string: placeholder,
-        attributes: [
-          .font: BrowserPaneChrome.nsFont(size: 12),
-          .foregroundColor: BrowserPaneChrome.nsTertiaryText,
-        ]
-      )
+      textField.setPlaceholder(placeholder)
     }
 
     func applyFocusRequest(_ request: Int, to textField: BrowserAddressTextField) {
@@ -412,13 +405,29 @@ struct BrowserAddressField: NSViewRepresentable {
 }
 
 final class BrowserAddressTextField: NSTextField, BrowserOwnedTextInputResponder,
-  BrowserAddressTextInputResponder
+  BrowserAddressTextInputResponder, ThemeRefreshing
 {
   var onWindowAttached: () -> Void = {}
   var onWindowChanged: () -> Void = {}
   var focusRegistry: BrowserAddressFieldFocusRegistry?
   var registeredPaneID: PaneContentID?
   var rendererGeneration = 0
+
+  func setPlaceholder(_ placeholder: String) {
+    placeholderAttributedString = NSAttributedString(
+      string: placeholder,
+      attributes: [
+        .font: BrowserPaneChrome.nsFont(size: 12),
+        .foregroundColor: BrowserPaneChrome.nsTertiaryText,
+      ]
+    )
+  }
+
+  func refreshTheme() {
+    font = BrowserPaneChrome.nsFont(size: 12)
+    textColor = BrowserPaneChrome.nsPrimaryText
+    if let placeholder = placeholderAttributedString?.string { setPlaceholder(placeholder) }
+  }
 
   func updateFocusRegistration(
     paneID: PaneContentID,
@@ -509,26 +518,30 @@ private struct BrowserLoadingProgressView: View {
 }
 
 enum BrowserPaneChrome {
-  static let background = Color(red: 0.114, green: 0.125, blue: 0.129)
-  static let foreground = Color(red: 0.922, green: 0.859, blue: 0.698)
-  static let accent = Color(red: 0.271, green: 0.522, blue: 0.533)
-  static let selectedText = Color(red: 0.980, green: 0.741, blue: 0.184)
-  static let error = Color(red: 0.984, green: 0.286, blue: 0.204)
+  @MainActor static var background: Color { IbudoTheme.background }
+  @MainActor static var foreground: Color { IbudoTheme.foreground }
+  @MainActor static var accent: Color { IbudoTheme.accent }
+  @MainActor static var selectedText: Color { IbudoTheme.selectedText }
+  @MainActor static var error: Color { IbudoTheme.error }
 
-  static let headerFill = background.opacity(0.48)
-  static let border = foreground.opacity(0.34)
-  static let primaryText = foreground.opacity(0.90)
-  static let secondaryText = foreground.opacity(0.62)
-  static let tertiaryText = foreground.opacity(0.40)
+  @MainActor static var headerFill: Color { background.opacity(0.48) }
+  @MainActor static var border: Color { foreground.opacity(0.34) }
+  @MainActor static var primaryText: Color { foreground.opacity(0.90) }
+  @MainActor static var secondaryText: Color { foreground.opacity(0.62) }
+  @MainActor static var tertiaryText: Color { foreground.opacity(0.40) }
 
-  static let nsPrimaryText = NSColor(red: 0.922, green: 0.859, blue: 0.698, alpha: 0.90)
-  static let nsTertiaryText = NSColor(red: 0.922, green: 0.859, blue: 0.698, alpha: 0.40)
+  @MainActor static var nsPrimaryText: NSColor {
+    IbudoTheme.nsForeground.withAlphaComponent(0.90)
+  }
+  @MainActor static var nsTertiaryText: NSColor {
+    IbudoTheme.nsForeground.withAlphaComponent(0.40)
+  }
 
-  static func font(size: CGFloat, weight: Font.Weight = .regular) -> Font {
+  @MainActor static func font(size: CGFloat, weight: Font.Weight = .regular) -> Font {
     IbudoTheme.swiftUIFont(size: size, weight: weight)
   }
 
-  static func nsFont(size: CGFloat) -> NSFont {
+  @MainActor static func nsFont(size: CGFloat) -> NSFont {
     IbudoTheme.uiFont(size: size)
   }
 }

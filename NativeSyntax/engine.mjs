@@ -2,7 +2,9 @@ import { createHighlighterCoreSync } from 'shiki/core';
 import { createNativeOnigurumaEngine } from './native-engine.mjs';
 
 let highlighter;
+let themeName;
 export function initialize(theme) {
+  themeName = theme.name;
   highlighter = createHighlighterCoreSync({ engine: createNativeOnigurumaEngine(), themes: [theme], langs: [] });
 }
 
@@ -25,7 +27,7 @@ export function highlight(source, language, grammars) {
     for (let attempt = 0; attempt < (cold ? 2 : 1); attempt++) {
       try {
         result = highlighter.codeToTokens(source, {
-          lang: language, theme: 'gruvbox-dark-hard',
+          lang: language, theme: themeName,
           tokenizeMaxLineLength: 10000, tokenizeTimeLimit: 500,
         });
         break;

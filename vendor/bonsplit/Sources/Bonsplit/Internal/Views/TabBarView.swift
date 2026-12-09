@@ -116,7 +116,7 @@ struct TabBarView: View {
       GeometryReader { containerGeo in
         ScrollViewReader { proxy in
           ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: TabBarMetrics.tabSpacing) {
+            HStack(spacing: appearance.scaled(TabBarMetrics.tabSpacing)) {
               ForEach(Array(pane.tabs.enumerated()), id: \.element.id) { index, tab in
                 tabItem(for: tab, at: index)
                   .id(tab.id)
@@ -125,8 +125,8 @@ struct TabBarView: View {
               // Unified drop zone after the last tab.
               dropZoneAfterTabs
             }
-            .padding(.horizontal, TabBarMetrics.barPadding)
-            .padding(.trailing, showSplitButtons ? 114 : 0)
+            .padding(.horizontal, appearance.scaled(TabBarMetrics.barPadding))
+            .padding(.trailing, showSplitButtons ? appearance.scaled(114) : 0)
             .animation(nil, value: pane.tabs.map(\.id))
             .background(
               GeometryReader { contentGeo in
@@ -153,7 +153,7 @@ struct TabBarView: View {
                 controller.requestNewTab(kind: "terminal", inPane: pane.id)
                 return true
               }
-              .frame(width: trailing, height: TabBarMetrics.tabHeight)
+              .frame(width: trailing, height: appearance.scaled(TabBarMetrics.tabHeight))
               .onDrop(
                 of: [.tabTransfer],
                 delegate: TabDropDelegate(
@@ -184,7 +184,7 @@ struct TabBarView: View {
             }
           }
         }
-        .frame(height: TabBarMetrics.barHeight)
+        .frame(height: appearance.scaled(TabBarMetrics.barHeight))
         .mask(combinedMask)
         // Buttons float on top. No backdrop color needed because
         // the mask hides scroll content and the tab bar's own
@@ -202,7 +202,7 @@ struct TabBarView: View {
         }
       }
     }
-    .frame(height: TabBarMetrics.barHeight)
+    .frame(height: appearance.scaled(TabBarMetrics.barHeight))
     .coordinateSpace(name: "tabBar")
     .background(tabBarBackground)
     .background(
@@ -418,7 +418,7 @@ struct TabBarView: View {
       controller.requestNewTab(kind: "terminal", inPane: pane.id)
       return true
     }
-    .frame(width: 30, height: TabBarMetrics.tabHeight)
+    .frame(width: appearance.scaled(30), height: appearance.scaled(TabBarMetrics.tabHeight))
     .onDrop(
       of: [.tabTransfer],
       delegate: TabDropDelegate(
@@ -444,7 +444,9 @@ struct TabBarView: View {
   private var dropIndicator: some View {
     Capsule()
       .fill(TabBarColors.dropIndicator(for: appearance))
-      .frame(width: TabBarMetrics.dropIndicatorWidth, height: TabBarMetrics.dropIndicatorHeight)
+      .frame(
+        width: TabBarMetrics.dropIndicatorWidth,
+        height: appearance.scaled(TabBarMetrics.dropIndicatorHeight))
       .offset(x: -1)
   }
 
@@ -458,7 +460,7 @@ struct TabBarView: View {
         controller.requestNewTab(kind: "terminal", inPane: pane.id)
       } label: {
         Image(systemName: "terminal")
-          .font(.system(size: 12))
+          .font(.system(size: 12 * appearance.iconScale))
       }
       .buttonStyle(SplitActionButtonStyle(appearance: appearance))
       .safeHelp(tooltips.newTerminal)
@@ -467,7 +469,7 @@ struct TabBarView: View {
         controller.requestNewTab(kind: "browser", inPane: pane.id)
       } label: {
         Image(systemName: "globe")
-          .font(.system(size: 12))
+          .font(.system(size: 12 * appearance.iconScale))
       }
       .buttonStyle(SplitActionButtonStyle(appearance: appearance))
       .safeHelp(tooltips.newBrowser)
@@ -477,7 +479,7 @@ struct TabBarView: View {
         controller.splitPane(pane.id, orientation: .horizontal)
       } label: {
         Image(systemName: "square.split.2x1")
-          .font(.system(size: 12))
+          .font(.system(size: 12 * appearance.iconScale))
       }
       .buttonStyle(SplitActionButtonStyle(appearance: appearance))
       .safeHelp(tooltips.splitRight)
@@ -487,69 +489,13 @@ struct TabBarView: View {
         controller.splitPane(pane.id, orientation: .vertical)
       } label: {
         Image(systemName: "square.split.1x2")
-          .font(.system(size: 12))
+          .font(.system(size: 12 * appearance.iconScale))
       }
       .buttonStyle(SplitActionButtonStyle(appearance: appearance))
       .safeHelp(tooltips.splitDown)
     }
     .padding(.leading, 6)
     .padding(.trailing, 8)
-  }
-
-  private static func buttonBackdropColor(
-    for appearance: BonsplitConfiguration.Appearance,
-    focused: Bool,
-    style: Int
-  ) -> NSColor {
-    switch style {
-    case 1:  // raw paneBackground forced opaque
-      return TabBarColors.nsColorPaneBackground(for: appearance).withAlphaComponent(1.0)
-    case 2:  // barBackground (tab bar chrome)
-      let color = TabBarColors.nsColorBarBackground(for: appearance)
-      return (color.usingColorSpace(.sRGB) ?? color).withAlphaComponent(1.0)
-    case 3:  // windowBackgroundColor
-      return NSColor.windowBackgroundColor.withAlphaComponent(1.0)
-    case 4:  // controlBackgroundColor
-      return NSColor.controlBackgroundColor.withAlphaComponent(1.0)
-    case 5:  // pre-composited barBackground over windowBg
-      let chrome = TabBarColors.nsColorBarBackground(for: appearance)
-      let winBg = NSColor.windowBackgroundColor
-      guard let fg = chrome.usingColorSpace(.sRGB),
-        let bk = winBg.usingColorSpace(.sRGB)
-      else {
-        return chrome.withAlphaComponent(1.0)
-      }
-      let a: CGFloat = focused ? fg.alphaComponent : fg.alphaComponent * 0.95
-      let oneMinusA = 1.0 - a
-      let r = fg.redComponent * a + bk.redComponent * oneMinusA
-      let g = fg.greenComponent * a + bk.greenComponent * oneMinusA
-      let b = fg.blueComponent * a + bk.blueComponent * oneMinusA
-      return NSColor(red: r, green: g, blue: b, alpha: 1.0)
-    default:  // 0: pre-composited paneBackground over windowBg
-      return precompositedPaneBackground(for: appearance, focused: focused)
-    }
-  }
-
-  /// Pre-composite the pane background over the window background to produce
-  /// a flat opaque color that matches what .background(barFill) looks like
-  /// after compositing. Avoids double-compositing mismatch on overlays.
-  private static func precompositedPaneBackground(
-    for appearance: BonsplitConfiguration.Appearance,
-    focused: Bool
-  ) -> NSColor {
-    let chrome = TabBarColors.nsColorPaneBackground(for: appearance)
-    let winBg = NSColor.windowBackgroundColor
-    guard let fg = chrome.usingColorSpace(.sRGB),
-      let bk = winBg.usingColorSpace(.sRGB)
-    else {
-      return chrome.withAlphaComponent(1.0)
-    }
-    let a: CGFloat = focused ? fg.alphaComponent : fg.alphaComponent * 0.95
-    let oneMinusA = 1.0 - a
-    let r = fg.redComponent * a + bk.redComponent * oneMinusA
-    let g = fg.greenComponent * a + bk.greenComponent * oneMinusA
-    let b = fg.blueComponent * a + bk.blueComponent * oneMinusA
-    return NSColor(red: r, green: g, blue: b, alpha: 1.0)
   }
 
   // MARK: - Combined Mask (scroll fades + button area)

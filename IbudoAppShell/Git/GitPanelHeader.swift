@@ -201,8 +201,12 @@ private struct GitBranchButton: NSViewRepresentable {
   }
 }
 
-final class GitBranchButtonView: GitPanelActionButton {
+final class GitBranchButtonView: GitPanelActionButton, ThemeRefreshing {
   var activate: () -> Void = {}
+
+  func refreshTheme() {
+    contentTintColor = IbudoTheme.nsForeground.withAlphaComponent(0.62)
+  }
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)

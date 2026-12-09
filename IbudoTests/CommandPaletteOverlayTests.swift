@@ -218,6 +218,25 @@ final class CommandPaletteOverlayTests: XCTestCase {
     XCTAssertEqual(filtered.rows.map(\.id), ["snippet:deploy-notes/action/1/snippet.copy"])
   }
 
+  func testPaletteWidthFollowsInterfaceSizeAndFitsTheWindow() {
+    let original = FontState.shared.fonts
+    defer { FontState.shared.apply(original) }
+
+    FontState.shared.apply(FontResolver.resolve(FontPreferences(), ghostty: nil))
+    XCTAssertEqual(CommandPaletteActionListLayout.fittedPaletteWidth(availableWidth: 2000), 700)
+
+    FontState.shared.apply(FontResolver.resolve(FontPreferences(uiSize: 20), ghostty: nil))
+    let scaled = CommandPaletteActionListLayout.paletteWidth
+    XCTAssertGreaterThan(scaled, 700)
+    XCTAssertEqual(CommandPaletteActionListLayout.fittedPaletteWidth(availableWidth: 2000), scaled)
+
+    let narrow = CommandPaletteActionListLayout.fittedPaletteWidth(availableWidth: 600)
+    XCTAssertEqual(narrow, 600 - 2 * CommandPaletteActionListLayout.windowMargin)
+    XCTAssertLessThanOrEqual(
+      CommandPaletteActionListLayout.fittedPanelWidth(paletteWidth: narrow)
+        + 2 * CommandPaletteActionListLayout.trailingInset, narrow)
+  }
+
   func testSelectionScrollKeepsRowsAbovePillsAndRevealsHeaders() {
     let counts = [5, 12]
     let visible = CommandPaletteListLayout.resultsViewportHeight - CommandPaletteListLayout.pillBand

@@ -20,7 +20,7 @@ struct ChipSearchNativeField: NSViewRepresentable {
 
   func makeNSView(context: Context) -> ChipSearchTextField {
     let field = ChipSearchTextField()
-    field.font = IbudoTheme.uiFont(size: 12)
+    field.refreshTheme()
     field.delegate = context.coordinator
     field.onFocus = context.coordinator.focusBegan
     field.placeholderString = prompt
@@ -36,7 +36,9 @@ struct ChipSearchNativeField: NSViewRepresentable {
     context: Context
   ) -> CGSize? {
     guard let width = proposal.width, width.isFinite else { return nil }
-    return CGSize(width: width, height: 24)
+    // Rounded-bezel height follows the font, so it matches SwiftUI's rounded text fields.
+    let height = nsView.intrinsicContentSize.height
+    return CGSize(width: width, height: height > 0 ? height : AppChromeStyle.controlHeight)
   }
 
   func updateNSView(_ field: ChipSearchTextField, context: Context) {
@@ -133,8 +135,10 @@ struct ChipSearchNativeField: NSViewRepresentable {
 }
 
 @MainActor
-final class ChipSearchTextField: NSTextField {
+final class ChipSearchTextField: NSTextField, ThemeRefreshing {
   var onFocus: (() -> Void)?
+
+  func refreshTheme() { font = IbudoTheme.uiFont(size: 12) }
 
   override func becomeFirstResponder() -> Bool {
     let becameFirstResponder = super.becomeFirstResponder()

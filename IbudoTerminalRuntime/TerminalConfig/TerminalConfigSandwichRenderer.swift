@@ -14,12 +14,17 @@ public struct TerminalConfigSandwichRenderer: Sendable {
       preRecursiveSections.append(("imported_ghostty", [#"config-file = "\#(escape(path))""#]))
     }
 
-    let ibudoLines = request.explicitIbudoOverrides.map(render)
+    let ibudoLines = request.explicitIbudoOverrides.flatMap(renderLines)
     if !ibudoLines.isEmpty {
       postRecursiveSections.append(("ibudo_toml", ibudoLines))
     }
 
-    let paneLines = request.paneOverrides.map(render)
+    let appearanceLines = request.appearanceOverrides.flatMap(renderLines)
+    if !appearanceLines.isEmpty {
+      postRecursiveSections.append(("ibudo_appearance", appearanceLines))
+    }
+
+    let paneLines = request.paneOverrides.flatMap(renderLines)
     if !paneLines.isEmpty {
       postRecursiveSections.append(("pane_overrides", paneLines))
     }
@@ -82,14 +87,36 @@ public struct TerminalConfigSandwichRenderer: Sendable {
     )
   }
 
+  private func renderLines(_ override: TerminalConfigOverride) -> [String] {
+    // Ghostty appends repeated font-family lines; an empty value resets the inherited list. The
+    // imported bold/italic families and named styles belong to the replaced family, so reset them too.
+    if case .fontFamily = override { return Self.fontFamilyResets + [render(override)] }
+    return [render(override)]
+  }
+
+  private static let fontFamilyResets =
+    ["", "-bold", "-italic", "-bold-italic"].map { #"font-family\#($0) = """# }
+    + ["", "-bold", "-italic", "-bold-italic"].map { "font-style\($0) = default" }
+
   private func render(_ override: TerminalConfigOverride) -> String {
     switch override {
     case .fontFamily(let value):
       #"font-family = "\#(escape(value))""#
     case .fontSize(let value):
       "font-size = \(format(value))"
+    case .fontWeight(let value):
+      "font-variation = wght=\(value)"
+    case .fontStyle(let value):
+      #"font-style = "\#(escape(value))""#
     case .shellIntegration(let enabled):
       "shell-integration = \(enabled ? "detect" : "none")"
+    case .background(let hex): "background = \(hex)"
+    case .foreground(let hex): "foreground = \(hex)"
+    case .cursorColor(let hex): "cursor-color = \(hex)"
+    case .cursorText(let hex): "cursor-text = \(hex)"
+    case .selectionBackground(let hex): "selection-background = \(hex)"
+    case .selectionForeground(let hex): "selection-foreground = \(hex)"
+    case .palette(let index, let hex): "palette = \(index)=\(hex)"
     case .custom(let key, let value):
       "\(key) = \(value)"
     }

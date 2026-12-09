@@ -7,7 +7,8 @@ import SwiftUI
 @Observable
 public final class AppAppearanceState {
   public static let shared = AppAppearanceState()
-  static let didChange = Notification.Name("IbudoAppearanceDidChange")
+  /// Posted by every native refresh, for views outside the window content walk (toolbar items).
+  public static let didChange = Notification.Name("IbudoAppearanceDidChange")
 
   public private(set) var opacity = 0.5
   public private(set) var glass = "regular"
@@ -21,18 +22,30 @@ public final class AppAppearanceState {
     else { return }
     self.opacity = opacity
     self.glass = glass
-    NotificationCenter.default.post(name: Self.didChange, object: self)
+    Self.refreshNativeAppearance()
+  }
+
+  /// Pushes the current appearance into native AppKit surfaces, which do not participate in
+  /// SwiftUI's observation tracking. Shared by every state that feeds native drawing.
+  static func refreshNativeAppearance() {
+    NotificationCenter.default.post(name: didChange, object: shared)
     WindowAppearanceController.refreshEffectiveAppearance()
-    // Native drawing views do not participate in SwiftUI's observation tracking.
     for window in NSApp?.windows ?? [] {
-      if let contentView = window.contentView { invalidateDrawing(in: contentView) }
+      if let contentView = window.contentView { refresh(view: contentView) }
     }
   }
 
-  private func invalidateDrawing(in view: NSView) {
+  private static func refresh(view: NSView) {
+    (view as? ThemeRefreshing)?.refreshTheme()
     view.needsDisplay = true
-    for child in view.subviews { invalidateDrawing(in: child) }
+    for child in view.subviews { refresh(view: child) }
   }
+}
+
+/// A native view that bakes theme colours into its own state and must re-apply them on a theme change.
+@MainActor
+public protocol ThemeRefreshing: AnyObject {
+  func refreshTheme()
 }
 
 /// Gives auxiliary Settings windows the same native background as workspace windows.

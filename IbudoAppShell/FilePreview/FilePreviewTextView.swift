@@ -347,6 +347,8 @@ public struct FilePreviewTextHost: NSViewRepresentable {
     if let reuse, let container = reuse.cache.detachedContainer(for: reuse.paneID) {
       container.isMounted = true
       container.resetSourceFocusRequests(to: sourceFocusRequestNonce)
+      // Detached views miss the window walk in refreshNativeAppearance.
+      (container.scrollView.documentView as? FilePreviewTextContentView)?.refreshTheme()
       updateNSView(container, context: context)
       return container
     }
@@ -516,11 +518,8 @@ public struct FilePreviewTextHost: NSViewRepresentable {
     container.requestReveal(revealRequest)
   }
 
-  private static func configure(_ textView: NSTextView) {
-    let font = IbudoTheme.codeFont(size: 12)
-    textView.font = font
-    textView.textColor = IbudoTheme.nsForeground.withAlphaComponent(0.90)
-    textView.insertionPointColor = IbudoTheme.nsForeground
+  private static func configure(_ textView: FilePreviewTextContentView) {
+    textView.refreshTheme()
     textView.drawsBackground = false
     textView.backgroundColor = .clear
     textView.isEditable = false
@@ -620,9 +619,22 @@ public struct FilePreviewTextHost: NSViewRepresentable {
   }
 }
 
-private final class FilePreviewTextContentView: NSTextView, PaneOwnedTextInputResponder {}
+private final class FilePreviewTextContentView: NSTextView, PaneOwnedTextInputResponder,
+  ThemeRefreshing
+{
+  func refreshTheme() {
+    textColor = IbudoTheme.nsForeground.withAlphaComponent(0.90)
+    insertionPointColor = IbudoTheme.nsForeground
+    let font = IbudoTheme.codeFont(offset: -1)
+    if self.font != font {
+      self.font = font
+      // The container sizes the text from the font's metrics.
+      enclosingScrollView?.superview?.needsLayout = true
+    }
+  }
+}
 
-public final class FilePreviewTextContainerView: NSView {
+public final class FilePreviewTextContainerView: NSView, ThemeRefreshing {
   public let gutterView: FilePreviewLineNumberGutterView
   public let scrollView: FilePreviewTextScrollView
   let syntax = FilePreviewSyntaxController()
@@ -650,6 +662,10 @@ public final class FilePreviewTextContainerView: NSView {
 
   public override var isFlipped: Bool {
     true
+  }
+
+  public func refreshTheme() {
+    syntax.refresh()
   }
 
   public override func layout() {

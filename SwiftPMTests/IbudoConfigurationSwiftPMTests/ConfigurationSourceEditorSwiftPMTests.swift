@@ -22,7 +22,7 @@ struct ConfigurationSourceEditorSwiftPMTests {
       let saved = try editor.set(.backgroundOpacity, value: "0.8", expected: editor.read(from: url))
       #expect(saved.source == original.replacingOccurrences(of: "0.5", with: "0.8"))
       #expect(saved.loadResult.config.appearance.backgroundOpacity == 0.8)
-      #expect(!saved.loadResult.sourcePresence.contains(ConfigurationSetting.fontSize.rawValue))
+      #expect(!saved.loadResult.sourcePresence.contains(ConfigurationSetting.monoFontSize.rawValue))
     }
   }
 
@@ -30,23 +30,92 @@ struct ConfigurationSourceEditorSwiftPMTests {
     try withFile("[appearance]\nbackground_glass = \"regular\"\n") { url in
       let editor = ConfigurationSourceEditor()
       let value = "A \\\" Font\nSecond\tFace #1"
-      let added = try editor.set(.fontFamily, value: value, expected: editor.read(from: url))
-      #expect(added.loadResult.config.terminal.global.fontFamily == value)
-      #expect(added.loadResult.sourcePresence.contains(ConfigurationSetting.fontFamily.rawValue))
-      let removed = try editor.remove(.fontFamily, expected: added)
-      #expect(!removed.loadResult.sourcePresence.contains(ConfigurationSetting.fontFamily.rawValue))
-      #expect(removed.source == "[appearance]\nbackground_glass = \"regular\"\n[terminal.profile.global]\n")
+      let added = try editor.set(.monoFont, value: value, expected: editor.read(from: url))
+      #expect(added.loadResult.config.appearance.monoFont == value)
+      #expect(added.loadResult.sourcePresence.contains(ConfigurationSetting.monoFont.rawValue))
+      let removed = try editor.remove(.monoFont, expected: added)
+      #expect(!removed.loadResult.sourcePresence.contains(ConfigurationSetting.monoFont.rawValue))
+      #expect(removed.source == "[appearance]\nbackground_glass = \"regular\"\n")
     }
   }
 
   @Test func removalKeepsInlineCommentAndDottedAssignmentWorks() throws {
-    try withFile("terminal.profile.global.font_size = 14 # font note\n") { url in
+    try withFile("appearance.mono_font_size = 14 # font note\n") { url in
       let editor = ConfigurationSourceEditor()
-      let changed = try editor.set(.fontSize, value: "16", expected: editor.read(from: url))
-      #expect(changed.source == "terminal.profile.global.font_size = 16 # font note\n")
-      let removed = try editor.remove(.fontSize, expected: changed)
+      let changed = try editor.set(.monoFontSize, value: "16", expected: editor.read(from: url))
+      #expect(changed.source == "appearance.mono_font_size = 16 # font note\n")
+      let removed = try editor.remove(.monoFontSize, expected: changed)
       #expect(removed.source == "# font note\n")
-      #expect(!removed.loadResult.sourcePresence.contains(ConfigurationSetting.fontSize.rawValue))
+      #expect(!removed.loadResult.sourcePresence.contains(ConfigurationSetting.monoFontSize.rawValue))
+    }
+  }
+
+  @Test func settingAndResettingStripTheLegacyKey() throws {
+    let legacy = "[terminal.profile.global]\nfont_family = \"Maple Mono\"\nfont_size = 13\n"
+    try withFile(legacy) { url in
+      let editor = ConfigurationSourceEditor()
+      let set = try editor.set(.monoFont, value: "Commit Mono", expected: editor.read(from: url))
+      #expect(!set.source.contains("font_family"))
+      #expect(set.source.contains("font_size = 13"))
+      #expect(set.loadResult.config.appearance.monoFont == "Commit Mono")
+      #expect(set.loadResult.config.appearance.monoFontSize == 13)
+      let reset = try editor.reset(.monoFont, expected: set)
+      #expect(reset.loadResult.config.appearance.monoFont == nil)
+      #expect(!reset.loadResult.sourcePresence.contains(ConfigurationSetting.monoFont.rawValue))
+    }
+    try withFile(legacy) { url in
+      let editor = ConfigurationSourceEditor()
+      let reset = try editor.remove(.monoFontSize, expected: editor.read(from: url))
+      #expect(!reset.source.contains("font_size"))
+      #expect(reset.source.contains("font_family = \"Maple Mono\""))
+      #expect(reset.loadResult.config.appearance.monoFontSize == nil)
+      #expect(!reset.loadResult.sourcePresence.contains(ConfigurationSetting.monoFontSize.rawValue))
+      #expect(reset.loadResult.sourcePresence.contains(ConfigurationSetting.monoFont.rawValue))
+    }
+  }
+
+  @Test func changingAFamilyClearsItsSavedStyleOnly() throws {
+    let source = """
+      [appearance]
+      mono_font = "Maple Mono"
+      mono_font_style = "Italic"
+      ui_font = "Inter"
+      ui_font_style = "Light"
+      """
+    try withFile(source) { url in
+      let editor = ConfigurationSourceEditor()
+      let mono = try editor.set(.monoFont, value: "Menlo", expected: editor.read(from: url))
+      #expect(mono.loadResult.config.appearance.monoFont == "Menlo")
+      #expect(mono.loadResult.config.appearance.monoFontStyle == nil)
+      #expect(mono.loadResult.config.appearance.uiFontStyle == "Light")
+      let ui = try editor.remove(.uiFont, expected: mono)
+      #expect(ui.loadResult.config.appearance.uiFont == nil)
+      #expect(ui.loadResult.config.appearance.uiFontStyle == nil)
+    }
+  }
+
+  @Test func resettingAFamilyClearsItsStyle() throws {
+    try withFile("[appearance]\nmono_font = \"Maple Mono\"\nmono_font_style = \"Italic\"\n") { url in
+      let editor = ConfigurationSourceEditor()
+      let reset = try editor.remove(.monoFont, expected: editor.read(from: url))
+      #expect(reset.loadResult.config.appearance.monoFontStyle == nil)
+    }
+  }
+
+  @Test func resettingTheSameFamilyKeepsItsStyle() throws {
+    try withFile("[appearance]\nmono_font = \"Maple Mono\"\nmono_font_style = \"Italic\"\n") { url in
+      let editor = ConfigurationSourceEditor()
+      let same = try editor.set(.monoFont, value: "Maple Mono", expected: editor.read(from: url))
+      #expect(same.loadResult.config.appearance.monoFontStyle == "Italic")
+    }
+  }
+
+  @Test func settingOnlyAStyleLeavesTheFamily() throws {
+    try withFile("[appearance]\nmono_font = \"Maple Mono\"\n") { url in
+      let editor = ConfigurationSourceEditor()
+      let styled = try editor.set(.monoFontStyle, value: "Bold", expected: editor.read(from: url))
+      #expect(styled.loadResult.config.appearance.monoFont == "Maple Mono")
+      #expect(styled.loadResult.config.appearance.monoFontStyle == "Bold")
     }
   }
 
@@ -117,10 +186,10 @@ struct ConfigurationSourceEditorSwiftPMTests {
       let editor = ConfigurationSourceEditor()
       let snapshot = try editor.read(from: url)
       #expect(throws: ConfigurationSourceEditError.ambiguousAssignment) {
-        try editor.set(.fontSize, value: "16", expected: snapshot)
+        try editor.set(.monoFontSize, value: "16", expected: snapshot)
       }
       #expect(throws: ConfigurationSourceEditError.ambiguousAssignment) {
-        try editor.remove(.fontSize, expected: snapshot)
+        try editor.remove(.monoFontSize, expected: snapshot)
       }
       #expect(try editor.read(from: url) == snapshot)
     }
@@ -247,17 +316,17 @@ struct ConfigurationSourceEditorSwiftPMTests {
   }
 
   @Test func ancestorAssignmentsRefuseInsertion() throws {
-    let fixtures: [(String, ConfigurationSetting)] = [
-      ("[terminal]\nprofile = { custom = true }\n", .fontFamily),
-      ("appearance = { custom = true }\n", .backgroundOpacity),
-      ("terminal.profile = \"custom\"\n", .fontSize),
+    let fixtures: [(String, ConfigurationSetting, String)] = [
+      ("[terminal]\nprofile = { custom = true }\n", .monoFont, "Maple Mono"),
+      ("appearance = { custom = true }\n", .backgroundOpacity, "0.5"),
+      ("terminal.profile = \"custom\"\n", .monoFontSize, "13"),
     ]
-    for (source, setting) in fixtures {
+    for (source, setting, value) in fixtures {
       try withFile(source) { url in
         let editor = ConfigurationSourceEditor()
         let snapshot = try editor.read(from: url)
         #expect(throws: ConfigurationSourceEditError.ambiguousAssignment) {
-          try editor.set(setting, value: setting.value(in: .defaults), expected: snapshot)
+          try editor.set(setting, value: value, expected: snapshot)
         }
         #expect(try editor.read(from: url) == snapshot)
       }
@@ -265,13 +334,67 @@ struct ConfigurationSourceEditorSwiftPMTests {
   }
 
   @Test func inventoryDefaultsValidateThroughLoader() {
-    #expect(ConfigurationSetting.allCases.count == 17)
+    #expect(ConfigurationSetting.allCases.count == 22)
     // Settings whose default is "absent" have no value to write back.
-    for setting in ConfigurationSetting.allCases where setting != .downloadsDirectory {
-      let source = setting.rawValue + " = " + setting.tomlValue(setting.value(in: .defaults))
+    for setting in ConfigurationSetting.allCases {
+      let value = setting.value(in: .defaults)
+      guard !value.isEmpty else { continue }
+      let source = setting.rawValue + " = " + setting.tomlValue(value)
       let result = IbudoConfigLoader().loadConfig(source: source, sourceURL: URL(fileURLWithPath: "/config.toml"))
       #expect(result.state == .loaded)
       #expect(result.config == .defaults)
+    }
+  }
+
+  @Test func aThemePickWritesBothKeysIntoAnExistingOrMissingAppearanceSection() throws {
+    try withFile("[appearance]\n# keep\nbackground_glass = \"regular\"\n") { url in
+      let editor = ConfigurationSourceEditor()
+      let saved = try editor.setTheme(.ghostty("Dracula"), expected: editor.read(from: url))
+      #expect(saved.loadResult.config.appearance.themeSource == .ghostty)
+      #expect(saved.loadResult.config.appearance.pickedThemeID == "ghostty:Dracula")
+      #expect(saved.source.contains("# keep\n"))
+      let qualified = try editor.setTheme(.qualified("installed:mine"), expected: saved)
+      #expect(qualified.loadResult.config.appearance.themeSource == .vscode)
+      #expect(qualified.loadResult.config.appearance.pickedThemeID == "installed:mine")
+    }
+    try withFile("[browser]\ndefault_search_engine = \"google\"\n") { url in
+      let editor = ConfigurationSourceEditor()
+      let saved = try editor.setTheme(.ghostty("gruvbox"), expected: editor.read(from: url))
+      #expect(saved.loadResult.config.appearance.pickedThemeID == "ghostty:gruvbox")
+      #expect(saved.loadResult.config.browser.defaultSearchEngine == .google)
+    }
+  }
+
+  @Test func theDefaultPickRemovesTheThemeAndKeepsComments() throws {
+    let original = "[appearance]\n# note\ntheme_source = \"ghostty\"\ntheme = \"gruvbox\" # mine\n"
+    try withFile(original) { url in
+      let editor = ConfigurationSourceEditor()
+      let saved = try editor.setTheme(.default, expected: editor.read(from: url))
+      #expect(saved.source == "[appearance]\n# note\ntheme_source = \"default\"\n# mine\n")
+      #expect(saved.loadResult.config.appearance.pickedThemeID == nil)
+    }
+  }
+
+  @Test func aThemePickWithAnAmbiguousThemeLineLeavesTheFileUnchanged() throws {
+    let original = "[appearance]\ntheme = \"a\"\ntheme = \"b\"\n"
+    try withFile(original) { url in
+      let editor = ConfigurationSourceEditor()
+      let snapshot = try editor.read(from: url)
+      #expect(throws: ConfigurationSourceEditError.ambiguousAssignment) {
+        try editor.setTheme(.ghostty("c"), expected: snapshot)
+      }
+      #expect(try String(contentsOf: url, encoding: .utf8) == original)
+    }
+  }
+
+  @Test func namesWithAColonOrQuoteRoundTripToThePickedID() throws {
+    try withFile("[appearance]\n") { url in
+      let editor = ConfigurationSourceEditor()
+      var snapshot = try editor.read(from: url)
+      for name in ["Analog Heartbeat: Phosphor", "Say \"Hi\" \\ #1"] {
+        snapshot = try editor.setTheme(.ghostty(name), expected: snapshot)
+        #expect(snapshot.loadResult.config.appearance.pickedThemeID == "ghostty:\(name)")
+      }
     }
   }
 }

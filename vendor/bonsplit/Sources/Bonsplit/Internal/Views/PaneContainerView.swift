@@ -50,9 +50,10 @@ enum PaneDropLifecycle {
 private struct PaneDropPlaceholderOverlay: View {
   let zone: DropZone?
   let size: CGSize
+  let appearance: BonsplitConfiguration.Appearance
 
-  private let placeholderColor = Color.accentColor.opacity(0.25)
-  private let borderColor = Color.accentColor
+  private var placeholderColor: Color { TabBarColors.dropIndicator(for: appearance).opacity(0.25) }
+  private var borderColor: Color { TabBarColors.dropIndicator(for: appearance) }
   private let padding: CGFloat = 4
 
   var body: some View {
@@ -113,15 +114,18 @@ private struct PaneDropPlaceholderOverlay: View {
 
 struct PaneDropInteractionContainer<Content: View, DropLayer: View>: View {
   let activeDropZone: DropZone?
+  let appearance: BonsplitConfiguration.Appearance
   let content: Content
   let dropLayer: (CGSize) -> DropLayer
 
   init(
     activeDropZone: DropZone?,
+    appearance: BonsplitConfiguration.Appearance = .default,
     @ViewBuilder content: () -> Content,
     @ViewBuilder dropLayer: @escaping (CGSize) -> DropLayer
   ) {
     self.activeDropZone = activeDropZone
+    self.appearance = appearance
     self.content = content()
     self.dropLayer = dropLayer
   }
@@ -136,7 +140,7 @@ struct PaneDropInteractionContainer<Content: View, DropLayer: View>: View {
           dropLayer(size)
         }
         .overlay(alignment: .topLeading) {
-          PaneDropPlaceholderOverlay(zone: activeDropZone, size: size)
+          PaneDropPlaceholderOverlay(zone: activeDropZone, size: size, appearance: appearance)
             .allowsHitTesting(false)
         }
     }
@@ -219,7 +223,10 @@ struct PaneContainerView<Content: View, EmptyContent: View>: View {
 
   @ViewBuilder
   private var contentAreaWithDropZones: some View {
-    PaneDropInteractionContainer(activeDropZone: activeDropZone) {
+    PaneDropInteractionContainer(
+      activeDropZone: activeDropZone,
+      appearance: bonsplitController.configuration.appearance
+    ) {
       contentArea
     } dropLayer: { size in
       dropZonesLayer(size: size)

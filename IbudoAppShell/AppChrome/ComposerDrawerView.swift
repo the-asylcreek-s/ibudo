@@ -108,7 +108,7 @@ struct ComposerDrawerView: View {
             if let inlineErrorText = model.inlineErrorText {
               Text(inlineErrorText)
                 .font(AppChromeStyle.bodyFont(size: 11))
-                .foregroundStyle(.red)
+                .foregroundStyle(IbudoTheme.error)
                 .lineLimit(2)
             }
           }
@@ -340,9 +340,7 @@ struct ComposerDraftTextEditor: NSViewRepresentable {
     textView.textContainer?.widthTracksTextView = true
     textView.textContainerInset = NSSize(width: 8, height: 8)
     textView.drawsBackground = false
-    textView.font = IbudoTheme.uiFont(size: 13)
-    textView.textColor = IbudoTheme.nsForeground.withAlphaComponent(0.90)
-    textView.insertionPointColor = IbudoTheme.nsForeground
+    textView.refreshTheme()
     textView.isRichText = false
     textView.importsGraphics = false
     textView.allowsUndo = true
@@ -376,9 +374,7 @@ struct ComposerDraftTextEditor: NSViewRepresentable {
     context.coordinator.dispatchAction = dispatchAction
     context.coordinator.workspaceTabID = workspaceTabID
     context.coordinator.recordFocusTrace = recordFocusTrace
-    textView.font = IbudoTheme.uiFont(size: 13)
-    textView.textColor = IbudoTheme.nsForeground.withAlphaComponent(0.90)
-    textView.insertionPointColor = IbudoTheme.nsForeground
+    textView.refreshTheme()
     textView.placeholder = "Return to paste into the focused pane · Shift-Return for a new line"
     textView.dispatchAction = dispatchAction
     textView.workspaceTabID = workspaceTabID
@@ -542,7 +538,13 @@ struct ComposerDraftTextEditor: NSViewRepresentable {
   }
 }
 
-final class ComposerDraftNSTextView: NSTextView, ComposerOwnedTextInputResponder {
+final class ComposerDraftNSTextView: NSTextView, ComposerOwnedTextInputResponder, ThemeRefreshing {
+  func refreshTheme() {
+    font = IbudoTheme.uiFont(size: 13)
+    textColor = IbudoTheme.nsForeground.withAlphaComponent(0.90)
+    insertionPointColor = IbudoTheme.nsForeground
+  }
+
   convenience init() {
     let textStorage = NSTextStorage()
     let layoutManager = NSLayoutManager()

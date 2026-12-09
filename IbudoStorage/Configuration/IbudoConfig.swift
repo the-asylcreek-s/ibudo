@@ -36,13 +36,13 @@ public struct IbudoConfig: Equatable, Sendable {
 
   public static let defaults = IbudoConfig(
     appearance: Appearance(
-      themeSource: .ghostty, theme: "gruvbox", backgroundOpacity: 0.5, backgroundGlass: .regular),
+      themeSource: .default, theme: nil, backgroundOpacity: 0.5, backgroundGlass: .regular),
     browser: Browser(
       defaultSearchEngine: .default,
       pullRequestOpenDestination: .systemBrowser),
     ghostty: Ghostty(configPath: "~/.config/ghostty/config", readUserConfig: true),
     terminal: Terminal(
-      global: Terminal.Global(fontFamily: "Maple Mono", fontSize: 13, shellIntegration: true),
+      global: Terminal.Global(shellIntegration: true),
       perPane: Terminal.PerPane(enabled: true),
       whenLastPaneExits: .default
     ),
@@ -61,13 +61,39 @@ public struct IbudoConfig: Equatable, Sendable {
 
   public struct Appearance: Equatable, Sendable {
     public var themeSource: ThemeSource
-    public var theme: String
+    /// Names the picked theme when `themeSource` is not `.default`.
+    public var theme: String?
     public var backgroundOpacity: Double
     public var backgroundGlass: BackgroundGlass
+    public var uiFont: String?
+    /// A face name of `uiFont` (or of the system font), like "Light".
+    public var uiFontStyle: String?
+    public var uiFontSize: Double = FontResolver.baseUISize
+    public var monoFont: String?
+    public var monoFontSize: Double?
+    /// 100...900.
+    public var monoFontWeight: Int?
+    /// A face name of `monoFont`, like "Italic".
+    public var monoFontStyle: String?
+
+    /// The picked theme as a source-qualified id (`ghostty:gruvbox`), or nil when nothing is picked.
+    /// A value that already names a source (`installed:mine`) is used as written.
+    public var pickedThemeID: String? {
+      guard themeSource != .default, let theme, !theme.isEmpty else { return nil }
+      if let colon = theme.firstIndex(of: ":"),
+        ThemeSourceID(rawValue: String(theme[..<colon])) != nil
+      {
+        return theme
+      }
+      return (themeSource == .ghostty ? ThemeSourceID.ghostty : .bundled).qualify(theme)
+    }
   }
 
   public enum ThemeSource: String, Sendable {
+    /// Nothing is picked: the user's Ghostty colours, else a bundled theme following macOS.
+    case `default`
     case ghostty
+    case vscode
   }
 
   public enum BackgroundGlass: String, Sendable {
@@ -92,8 +118,6 @@ public struct IbudoConfig: Equatable, Sendable {
     public var whenLastPaneExits: TerminalLastPaneExitPolicy
 
     public struct Global: Equatable, Sendable {
-      public var fontFamily: String
-      public var fontSize: Double
       public var shellIntegration: Bool
     }
 

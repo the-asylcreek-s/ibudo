@@ -287,7 +287,9 @@ public struct CommandPaletteActionListSearchField: NSViewRepresentable {
   }
 }
 
-class CommandPaletteFocusableNSTextField: NSTextField {
+class CommandPaletteFocusableNSTextField: NSTextField, ThemeRefreshing {
+  func refreshTheme() { applyThemeStyling() }
+
   var onNavigation: (CommandPaletteNavigationIntent) -> Void = { _ in }
   private var requestedInitialFocus = false
   private var focusRequestPending = false
@@ -562,9 +564,9 @@ final class CommandPaletteActionListNSTextField: CommandPaletteFocusableNSTextFi
       weight: .regular
     )
     textColor = IbudoTheme.nsForeground
-    if let placeholderString, let font {
+    if let placeholder = placeholderString ?? placeholderAttributedString?.string, let font {
       placeholderAttributedString = NSAttributedString(
-        string: placeholderString,
+        string: placeholder,
         attributes: [
           .font: font,
           .foregroundColor: IbudoTheme.nsForeground.withAlphaComponent(0.50),

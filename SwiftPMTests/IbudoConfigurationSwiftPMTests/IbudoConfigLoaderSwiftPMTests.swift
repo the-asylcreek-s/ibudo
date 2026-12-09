@@ -180,6 +180,30 @@ struct IbudoConfigLoaderSwiftPMTests {
   }
 
   @Test
+  func missingThemeMeansNothingIsPicked() throws {
+    let result = IbudoConfigLoader().loadConfig(from: try writeConfig("[appearance]\n"))
+
+    #expect(result.config.appearance.themeSource == .default)
+    #expect(result.config.appearance.theme == nil)
+    #expect(result.config.appearance.pickedThemeID == nil)
+  }
+
+  @Test(arguments: [
+    ("ghostty", "gruvbox", "ghostty:gruvbox"),
+    ("vscode", "gruvbox-dark-hard", "bundled:gruvbox-dark-hard"),
+    ("vscode", "installed:mine", "installed:mine"),
+    ("default", "gruvbox", nil),
+  ] as [(String, String, String?)])
+  func pickedThemeIDQualifiesTheName(source: String, theme: String, expected: String?) throws {
+    let url = try writeConfig(
+      "[appearance]\ntheme_source = \"\(source)\"\ntheme = \"\(theme)\"\n")
+    let result = IbudoConfigLoader().loadConfig(from: url)
+
+    #expect(result.state == .loaded)
+    #expect(result.config.appearance.pickedThemeID == expected)
+  }
+
+  @Test
   func escapedStringsRoundTripFromRenderedConfigTemplate() throws {
     var config = IbudoConfig.defaults
     config.ghostty.configPath = #"C:\Users\example\ghostty\config"#
@@ -203,7 +227,7 @@ struct IbudoConfigLoaderSwiftPMTests {
     let result = IbudoConfigLoader().loadConfig(from: url)
 
     #expect(result.state == .loaded)
-    #expect(result.config.terminal.global.fontFamily == "Maple \"Mono\"")
+    #expect(result.config.appearance.monoFont == "Maple \"Mono\"")
     #expect(result.sourcePresence.contains("terminal.profile.global.font_family"))
     #expect(result.diagnostics.isEmpty)
   }

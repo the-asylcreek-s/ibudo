@@ -90,8 +90,8 @@ struct BrowserPaneChromeControls: View {
       _ = dispatch(action)
     } label: {
       Image(systemName: model.systemImage ?? "")
-        .font(.system(size: 10, weight: .medium))
-        .frame(width: 18, height: 18)
+        .font(IbudoTheme.iconFont(size: 10, weight: .medium))
+        .frame(width: IbudoTheme.scaled(18), height: IbudoTheme.scaled(18))
     }
     .buttonStyle(.plain)
     .help(model.title)
@@ -123,8 +123,8 @@ struct BrowserPaneTrailingMenu: View {
       }
     }) {
       Image(systemName: "ellipsis")
-        .font(.system(size: 10, weight: .medium))
-        .frame(width: 18, height: 18)
+        .font(IbudoTheme.iconFont(size: 10, weight: .medium))
+        .frame(width: IbudoTheme.scaled(18), height: IbudoTheme.scaled(18))
     }
     .frame(width: 20)
     .help("Browser Actions")

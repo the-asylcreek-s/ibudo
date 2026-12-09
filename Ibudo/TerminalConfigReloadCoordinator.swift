@@ -15,9 +15,17 @@ struct TerminalConfigReloadSummary: Equatable {
   var failureDiagnosticCode: String?
 }
 
+/// A connected remote server's terminals, reloaded alongside the local ones.
+@MainActor
+struct ForwardedTerminalReloadTarget {
+  let stores: [WorkspaceTabStore]
+  let registry: TerminalRuntimeRegistry
+}
+
 @MainActor
 final class TerminalConfigReloadCoordinator {
   private let allStoreProvider: () -> [WorkspaceTabStore]
+  private let forwardedTargets: () -> [ForwardedTerminalReloadTarget]
   private let registry: TerminalRuntimeRegistry
   private let bridge: TerminalConfigRuntimeBridge
   private let activityEventStore: (any ActivityEventSink)?
@@ -41,10 +49,12 @@ final class TerminalConfigReloadCoordinator {
     storeProvider: @escaping () -> WorkspaceTabStore,
     allStoreProvider: (() -> [WorkspaceTabStore])? = nil,
     registry: TerminalRuntimeRegistry,
+    forwardedTargets: @escaping () -> [ForwardedTerminalReloadTarget] = { [] },
     bridge: TerminalConfigRuntimeBridge = TerminalConfigRuntimeBridge(),
     activityEventStore: (any ActivityEventSink)? = nil
   ) {
     self.allStoreProvider = allStoreProvider ?? { [storeProvider()] }
+    self.forwardedTargets = forwardedTargets
     self.registry = registry
     self.bridge = bridge
     self.activityEventStore = activityEventStore
@@ -52,8 +62,30 @@ final class TerminalConfigReloadCoordinator {
 
   func reload(configuration: ConfigurationBootstrapResult?) -> TerminalConfigReloadSummary {
     var summary = TerminalConfigReloadSummary()
-    for (tab, pane) in terminalPanesForReload() {
-      let environment = TerminalRuntimeBootstrap.terminalEnvironment(for: pane, in: tab.id)
+    reload(
+      stores: allStoreProvider(), registry: registry, forwarded: false,
+      configuration: configuration, summary: &summary)
+    for target in forwardedTargets() {
+      reload(
+        stores: target.stores, registry: target.registry, forwarded: true,
+        configuration: configuration, summary: &summary)
+    }
+    recordActivity(summary)
+    recordImportWarning(configuration: configuration)
+    return summary
+  }
+
+  private func reload(
+    stores: [WorkspaceTabStore],
+    registry: TerminalRuntimeRegistry,
+    forwarded: Bool,
+    configuration: ConfigurationBootstrapResult?,
+    summary: inout TerminalConfigReloadSummary
+  ) {
+    for (tab, pane) in terminalPanes(in: stores) {
+      // Forwarded panes are prepared with an empty environment.
+      let environment =
+        forwarded ? [:] : TerminalRuntimeBootstrap.terminalEnvironment(for: pane, in: tab.id)
       let effective = bridge.resolve(
         paneContent: pane,
         environment: environment,
@@ -74,15 +106,14 @@ final class TerminalConfigReloadCoordinator {
       let result = registry.reloadConfiguration(effective, for: pane.id, source: .explicitAction)
       record(result, summary: &summary)
     }
-    recordActivity(summary)
-    recordImportWarning(configuration: configuration)
-    return summary
   }
 
-  private func terminalPanesForReload() -> [(WorkspaceTabRecord, PaneContentRecord)] {
+  private func terminalPanes(
+    in stores: [WorkspaceTabStore]
+  ) -> [(WorkspaceTabRecord, PaneContentRecord)] {
     var panes: [(WorkspaceTabRecord, PaneContentRecord)] = []
     var seenPaneIDs: Set<PaneContentID> = []
-    for store in allStoreProvider() {
+    for store in stores {
       for tab in store.tabs {
         for pane in tab.paneContents where pane.kind == .terminal {
           guard seenPaneIDs.insert(pane.id).inserted else {

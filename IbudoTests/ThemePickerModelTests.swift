@@ -1,0 +1,431 @@
+import IbudoAppShell
+import IbudoCore
+import IbudoStorage
+import XCTest
+
+@MainActor
+final class ThemePickerModelTests: XCTestCase {
+  private var root: URL!
+  private var owner: AppConfigurationOwner!
+  private var originalFonts: ResolvedFonts!
+
+  override func setUpWithError() throws {
+    originalFonts = FontState.shared.fonts
+    root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    owner = AppConfigurationOwner(
+      configuration: try ConfigurationBootstrapper(pathResolver: .testing(configRootURL: root))
+        .bootstrap())
+  }
+
+  override func tearDownWithError() throws {
+    try FileManager.default.removeItem(at: root)
+    AppAppearanceState.shared.apply(opacity: 0.5, glass: "regular")
+    owner = nil
+    FontState.shared.apply(originalFonts)
+  }
+
+  private func summary(_ source: ThemeSourceID, _ name: String) -> ThemeSummary {
+    ThemeSummary(
+      id: source.qualify(name), name: name, appearance: .dark, source: source,
+      swatch: [ThemeColor(hex: "#000000")!])
+  }
+
+  private func listing() throws -> ThemeListing {
+    let installedDirectory = root.appendingPathComponent("themes", isDirectory: true)
+    let source = InstalledThemeSource(directory: installedDirectory)
+    _ = try source.install(
+      .gruvboxDark,
+      origin: InstalledThemeOrigin(
+        kind: "openvsx", extensionID: "ns/ext", version: "1", label: "Mine", license: "MIT"))
+    return ThemeListing(
+      installed: try source.installed(),
+      bundled: [summary(.bundled, "Gruvbox Dark Hard"), summary(.bundled, "Gruvbox Light Hard")],
+      ghostty: [summary(.ghostty, "Dracula"), summary(.ghostty, "Nord"), summary(.ghostty, "Gruvbox")],
+      defaultSummary: "Your Ghostty colours")
+  }
+
+  private func model(activeID: String? = nil) throws -> ThemePickerModel {
+    let listing = try listing()
+    let owner = owner!
+    let source = InstalledThemeSource(directory: root.appendingPathComponent("themes"))
+    let model = ThemePickerModel(
+      services: ThemePickerServices(
+        list: {
+          var live = listing
+          live.installed = (try? source.installed()) ?? []
+          return live
+        }, activeID: { activeID },
+        pickedID: { owner.current.config.appearance.pickedThemeID },
+        save: { owner.saveTheme($0, expected: try owner.source()) },
+        search: { _ in [] }, install: { _ in "" }, update: { _ in "" }, reapply: { _ in },
+        delete: { try source.remove(localID: $0) }))
+    return model
+  }
+
+  func testInstalledListsDefaultThenBuiltInAndInstalledByNameAndGhosttyFiltersByQuery() async throws {
+    let model = try model()
+    await model.load()
+
+    XCTAssertEqual(
+      model.rows.map(\.title), ["Default", "Gruvbox Dark", "Gruvbox Dark Hard", "Gruvbox Light Hard"])
+    XCTAssertEqual(
+      model.rows.map(\.subtitle),
+      ["Your Ghostty colours", "ns/ext · MIT", "Built in", "Built in"])
+
+    model.tab = .ghostty
+    model.query = "GR"
+    XCTAssertEqual(model.rows.map(\.title), ["Gruvbox"])
+  }
+
+  func testTheCheckMarkIsOnDefaultUnlessAThemeIsActive() async throws {
+    let defaultModel = try model()
+    await defaultModel.load()
+    XCTAssertEqual(defaultModel.rows.filter(defaultModel.isActive).map(\.title), ["Default"])
+
+    let picked = try model(activeID: "bundled:Gruvbox Light Hard")
+    await picked.load()
+    XCTAssertEqual(picked.rows.filter(picked.isActive).map(\.title), ["Gruvbox Light Hard"])
+  }
+
+  func testChoosingRowsSavesThePickAndDefaultClearsTheTheme() async throws {
+    let model = try model()
+    await model.load()
+    model.tab = .ghostty
+    model.choose(try XCTUnwrap(model.rows.first { $0.title == "Dracula" }))
+
+    XCTAssertEqual(owner.current.config.appearance.themeSource, .ghostty)
+    XCTAssertEqual(owner.current.config.appearance.pickedThemeID, "ghostty:Dracula")
+
+    model.tab = .installed
+    model.choose(try XCTUnwrap(model.rows.first { $0.title == "Gruvbox Light Hard" }))
+    XCTAssertEqual(owner.current.config.appearance.pickedThemeID, "bundled:Gruvbox Light Hard")
+
+    model.choose(try XCTUnwrap(model.rows.first))
+    XCTAssertNil(owner.current.config.appearance.pickedThemeID)
+    XCTAssertNil(owner.current.config.appearance.theme)
+    XCTAssertNil(model.error)
+  }
+
+  // MARK: - Delete
+
+  func testOnlyOpenVSXInstalledThemesAreDeletable() async throws {
+    let model = try model()
+    let handWritten = root.appendingPathComponent("themes/hand.json")
+    try JSONEncoder().encode(ThemeDefinition.gruvboxDark).write(to: handWritten)
+    await model.load()
+
+    XCTAssertTrue(model.rows.contains { $0.id == "installed:hand" })
+    XCTAssertEqual(model.rows.filter(model.canDelete).map(\.id), ["installed:ns.ext.mine"])
+    XCTAssertFalse(model.canDelete(try XCTUnwrap(model.rows.first)))  // Default
+    model.tab = .ghostty
+    XCTAssertTrue(model.rows.allSatisfy { !model.canDelete($0) })
+  }
+
+  func testDeletingAnInactiveThemeRemovesItAndKeepsTheConfig() async throws {
+    let model = try model()
+    await model.load()
+    model.choose(try XCTUnwrap(model.rows.first { $0.title == "Gruvbox Light Hard" }))
+    let row = try XCTUnwrap(model.rows.first(where: model.canDelete))
+
+    await model.delete(row)
+
+    XCTAssertTrue(model.listing.installed.isEmpty)
+    XCTAssertFalse(model.rows.contains(row))
+    XCTAssertEqual(owner.current.config.appearance.pickedThemeID, "bundled:Gruvbox Light Hard")
+    XCTAssertNil(model.error)
+  }
+
+  /// The resolved theme can lag the config (or the pick failed to resolve), so deleting goes by
+  /// the config's pick, not the check mark.
+  func testDeletingThePickedThemeResetsTheConfigEvenBeforeItResolves() async throws {
+    let installedID = "installed:ns.ext.mine"
+    let model = try model()
+    await model.load()
+    let row = try XCTUnwrap(model.rows.first(where: model.canDelete))
+    XCTAssertEqual(row.id, installedID)
+    XCTAssertFalse(model.isActive(row))
+    model.choose(row)
+    XCTAssertEqual(owner.current.config.appearance.pickedThemeID, installedID)
+
+    await model.delete(row)
+
+    XCTAssertTrue(model.listing.installed.isEmpty)
+    XCTAssertNil(owner.current.config.appearance.pickedThemeID)
+    XCTAssertNil(owner.current.config.appearance.theme)
+    XCTAssertNil(model.error)
+  }
+
+  // MARK: - Open VSX tab
+
+  private func extensionNamed(_ name: String) -> OpenVSXExtension {
+    OpenVSXExtension(
+      namespace: "ns", name: name, version: "1", displayName: name, downloadCount: 5, license: "MIT",
+      variants: [
+        OpenVSXVariant(
+          namespace: "ns", extensionName: name, version: "1", displayName: name, license: "MIT",
+          downloadCount: 5, label: "Mine", appearance: .dark, path: "./themes/mine.json")
+      ])
+  }
+
+  private func openVSXModel(
+    fake: FakeOpenVSX, installedIn directory: URL? = nil,
+    save: ((ThemePick) throws -> Bool)? = nil,
+    update: @escaping (InstalledTheme) async throws -> String = { _ in "" },
+    reapply: @escaping (String) async -> Void = { _ in }
+  ) -> ThemePickerModel {
+    let owner = owner!
+    let source = InstalledThemeSource(directory: directory ?? root.appendingPathComponent("themes"))
+    let model = ThemePickerModel(
+      services: ThemePickerServices(
+        list: { ThemeListing(installed: (try? source.installed()) ?? []) },
+        activeID: { nil },
+        pickedID: { owner.current.config.appearance.pickedThemeID },
+        save: save ?? { owner.saveTheme($0, expected: try owner.source()) },
+        search: { try await fake.search($0) },
+        install: { variant in
+          try await fake.install(variant)
+          return try source.install(
+            .gruvboxDark,
+            origin: InstalledThemeOrigin(
+              kind: "openvsx", extensionID: "ns/\(variant.extensionName)", version: "1",
+              label: variant.label, license: "MIT"))
+        },
+        update: update, reapply: reapply,
+        delete: { try source.remove(localID: $0) }),
+      debounce: .zero)
+    model.tab = .openVSX
+    return model
+  }
+
+  private func waitUntil(_ condition: () async -> Bool) async throws {
+    for _ in 0..<1000 {
+      if await condition() { return }
+      try await Task.sleep(for: .milliseconds(2))
+    }
+    XCTFail("Condition not met")
+  }
+
+  func testSearchShowsSearchingThenResultsAndNoQueryIsIdle() async throws {
+    let fake = FakeOpenVSX()
+    let model = openVSXModel(fake: fake)
+    XCTAssertEqual(model.searchState, .idle)
+
+    model.query = "gruv"
+    XCTAssertEqual(model.searchState, .searching)
+    try await waitUntil { await fake.queries == ["gruv"] }
+    await fake.release("gruv")
+    try await waitUntil { model.searchState != .searching }
+    XCTAssertEqual(model.searchState, .results([extensionNamed("gruv")]))
+
+    model.query = ""
+    XCTAssertEqual(model.searchState, .idle)
+  }
+
+  func testANewerQueryCancelsTheOlderSearchAndItsLateResultIsDropped() async throws {
+    let fake = FakeOpenVSX()
+    let model = openVSXModel(fake: fake)
+    model.query = "a"
+    try await waitUntil { await fake.queries == ["a"] }
+    model.query = "ab"
+    try await waitUntil { await fake.queries == ["a", "ab"] }
+
+    await fake.release("ab")
+    try await waitUntil { model.searchState != .searching }
+    await fake.release("a")
+    await fake.finished("a")
+    for _ in 0..<20 { await Task.yield() }
+    XCTAssertEqual(model.searchState, .results([extensionNamed("ab")]))
+  }
+
+  func testASearchErrorShowsFailedAndTheNextQueryClearsIt() async throws {
+    let fake = FakeOpenVSX()
+    await fake.fail("bad")
+    let model = openVSXModel(fake: fake)
+    model.query = "bad"
+    await fake.release("bad")
+    try await waitUntil { model.searchState != .searching }
+    XCTAssertEqual(model.searchState, .failed(OpenVSXError.network.errorDescription!))
+
+    model.query = "good"
+    XCTAssertEqual(model.searchState, .searching)
+    await fake.release("good")
+    try await waitUntil { model.searchState != .searching }
+    XCTAssertEqual(model.searchState, .results([extensionNamed("good")]))
+  }
+
+  func testChoosingAVariantInstallsSavesRefreshesInstalledAndClearsFetching() async throws {
+    let fake = FakeOpenVSX()
+    let model = openVSXModel(fake: fake)
+    let variant = extensionNamed("ext").variants[0]
+
+    let first = Task { await model.choose(variant) }
+    try await waitUntil { model.fetching == [variant.id] }
+    await model.choose(variant)  // Ignored while the first is running.
+    await fake.releaseInstall()
+    await first.value
+
+    let installs = await fake.installs
+    XCTAssertEqual(installs, 1)
+    XCTAssertTrue(model.fetching.isEmpty)
+    XCTAssertNil(model.variantErrors[variant.id])
+    XCTAssertEqual(owner.current.config.appearance.pickedThemeID, "installed:ns.ext.mine")
+    XCTAssertEqual(model.listing.installed.map(\.summary.id), ["installed:ns.ext.mine"])
+  }
+
+  private func installMine(version: String) throws -> String {
+    try InstalledThemeSource(directory: root.appendingPathComponent("themes")).install(
+      .gruvboxDark,
+      origin: InstalledThemeOrigin(
+        kind: "openvsx", extensionID: "ns/ext", version: version, label: "Mine", license: "MIT"))
+  }
+
+  func testChoosingAnInstalledVariantPicksItWithoutFetchingAgain() async throws {
+    let fake = FakeOpenVSX()
+    let model = openVSXModel(fake: fake)
+    _ = try installMine(version: "0.1")  // The variant below is version 1.
+    await model.load()
+
+    await model.choose(extensionNamed("ext").variants[0])
+
+    let installs = await fake.installs
+    XCTAssertEqual(installs, 0)
+    XCTAssertTrue(model.fetching.isEmpty)
+    XCTAssertEqual(owner.current.config.appearance.pickedThemeID, "installed:ns.ext.mine")
+  }
+
+  func testUpdatingReinstallsKeepsThePickAndReappliesOnlyAPickedTheme() async throws {
+    let fake = FakeOpenVSX()
+    var updates = 0
+    var reapplied: [String] = []
+    let model = openVSXModel(
+      fake: fake,
+      update: { _ in
+        updates += 1
+        return try self.installMine(version: "\(updates + 1)")
+      },
+      reapply: { reapplied.append($0) })
+    _ = try installMine(version: "1")
+    await model.load()
+    model.tab = .installed
+    let row = try XCTUnwrap(model.rows.first(where: model.canDelete))
+
+    await model.update(row)
+    XCTAssertEqual(model.listing.installed.first?.origin?.version, "2")
+    XCTAssertNil(owner.current.config.appearance.pickedThemeID)
+    XCTAssertEqual(reapplied, [])
+
+    model.choose(row)
+    await model.update(row)
+
+    XCTAssertEqual(updates, 2)
+    XCTAssertEqual(model.listing.installed.map(\.summary.id), ["installed:ns.ext.mine"])
+    XCTAssertEqual(model.listing.installed.first?.origin?.version, "3")
+    XCTAssertEqual(owner.current.config.appearance.pickedThemeID, "installed:ns.ext.mine")
+    XCTAssertEqual(reapplied, ["installed:ns.ext.mine"])
+    XCTAssertNil(model.error)
+    XCTAssertTrue(model.fetching.isEmpty)
+  }
+
+  func testUpdatingAThemeTheExtensionNoLongerHasKeepsTheFileAndShowsTheError() async throws {
+    let model = openVSXModel(fake: FakeOpenVSX(), update: { _ in throw OpenVSXError.themeGone })
+    _ = try installMine(version: "1")
+    await model.load()
+    model.tab = .installed
+
+    await model.update(try XCTUnwrap(model.rows.first(where: model.canDelete)))
+
+    XCTAssertEqual(model.error, "This theme is no longer in the extension.")
+    XCTAssertEqual(model.listing.installed.first?.origin?.version, "1")
+    XCTAssertTrue(model.fetching.isEmpty)
+  }
+
+  func testAnInstallFailureLeavesTheConfigAndShowsTheRowError() async throws {
+    let fake = FakeOpenVSX()
+    await fake.failInstall()
+    let model = openVSXModel(fake: fake)
+    let variant = extensionNamed("ext").variants[0]
+    await fake.releaseInstall()
+    await model.choose(variant)
+
+    XCTAssertEqual(model.variantErrors[variant.id], OpenVSXError.badStatus(404).errorDescription)
+    XCTAssertNil(owner.current.config.appearance.pickedThemeID)
+    XCTAssertTrue(model.fetching.isEmpty)
+  }
+
+  func testAFailedSaveAfterInstallShowsItsErrorAndListsTheTheme() async throws {
+    let fake = FakeOpenVSX()
+    let model = openVSXModel(fake: fake, save: { _ in throw CocoaError(.fileWriteNoPermission) })
+    let variant = extensionNamed("ext").variants[0]
+    await fake.releaseInstall()
+    await model.choose(variant)
+
+    XCTAssertEqual(
+      model.variantErrors[variant.id], CocoaError(.fileWriteNoPermission).localizedDescription)
+    XCTAssertEqual(model.listing.installed.map(\.summary.id), ["installed:ns.ext.mine"])
+    XCTAssertTrue(model.fetching.isEmpty)
+  }
+}
+
+/// Answers searches and installs only once the test releases them, so ordering is explicit.
+private actor FakeOpenVSX {
+  private(set) var queries: [String] = []
+  private(set) var installs = 0
+  private var released: Set<String> = []
+  private var waiting: [String: CheckedContinuation<Void, Never>] = [:]
+  private var failing: Set<String> = []
+  private var installReleased = false
+  private var installWaiter: CheckedContinuation<Void, Never>?
+  private var installFails = false
+  private var completed: [String: CheckedContinuation<Void, Never>] = [:]
+  private var completedQueries: Set<String> = []
+
+  func search(_ query: String) async throws -> [OpenVSXExtension] {
+    queries.append(query)
+    if !released.contains(query) {
+      await withCheckedContinuation { waiting[query] = $0 }
+    }
+    defer {
+      completedQueries.insert(query)
+      completed.removeValue(forKey: query)?.resume()
+    }
+    if failing.contains(query) { throw OpenVSXError.network }
+    return [
+      OpenVSXExtension(
+        namespace: "ns", name: query, version: "1", displayName: query, downloadCount: 5,
+        license: "MIT",
+        variants: [
+          OpenVSXVariant(
+            namespace: "ns", extensionName: query, version: "1", displayName: query,
+            license: "MIT", downloadCount: 5, label: "Mine", appearance: .dark,
+            path: "./themes/mine.json")
+        ])
+    ]
+  }
+
+  func release(_ query: String) {
+    released.insert(query)
+    waiting.removeValue(forKey: query)?.resume()
+  }
+
+  /// Returns once the search for `query` has returned its result.
+  func finished(_ query: String) async {
+    if completedQueries.contains(query) { return }
+    await withCheckedContinuation { completed[query] = $0 }
+  }
+
+  func fail(_ query: String) { failing.insert(query) }
+
+  func install(_ variant: OpenVSXVariant) async throws {
+    installs += 1
+    if !installReleased { await withCheckedContinuation { installWaiter = $0 } }
+    if installFails { throw OpenVSXError.badStatus(404) }
+  }
+
+  func releaseInstall() {
+    installReleased = true
+    installWaiter?.resume()
+    installWaiter = nil
+  }
+
+  func failInstall() { installFails = true }
+}
