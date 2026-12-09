@@ -96,6 +96,8 @@ func TestCanonicalQueries(t *testing.T) {
 	// Clipboard writes are not queries.
 	query("\x1b]52;c;aGVsbG8=\a", "")
 	query("\x1b]52;c;aGVsbG8=\x1b\\", "")
+	// Kitty paste events would need a granted read, so programs must not see them as supported.
+	query("\x1b[?5522$p", "\x1b[?5522;0$y")
 	// The title is never reported: output could set one and have it typed into the shell.
 	query("\x1b]2;echo injected\a\x1b[21t", "")
 }

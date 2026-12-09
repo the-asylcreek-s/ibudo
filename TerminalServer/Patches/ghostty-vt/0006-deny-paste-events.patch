@@ -1,0 +1,17 @@
+Keep Kitty paste events (mode 5522) unrecognized: the server's clipboard read effect only denies.
+
+--- a/src/terminal/stream_terminal.zig
++++ b/src/terminal/stream_terminal.zig
+@@ -1976,9 +1976,9 @@
+ 
+         // Kitty paste events (mode 5522) can't work without a clipboard
+         // read effect, so if that isn't set mark it as unrecognized.
+-        if (mode == .kitty_paste_events and
+-            self.effects.clipboard_read == null)
+-        {
++        // Ibudo's read effect only ever denies, so a paste event's follow-up
++        // read would fail too: keep the mode unrecognized either way.
++        if (mode == .kitty_paste_events) {
+             report.state = .not_recognized;
+         }
+ 
