@@ -145,7 +145,7 @@ private struct GitPanelVisibleSectionView: View {
       }
       .font(AppChromeStyle.labelFont(size: 10, weight: .semibold))
       .foregroundStyle(AppChromeStyle.secondaryText)
-      .frame(height: 28)
+      .frame(height: IbudoTheme.scaled(28))
       .contentShape(Rectangle())
     }
     .buttonStyle(GitPanelButtonStyle())
@@ -189,7 +189,7 @@ private struct GitPanelVisibleFolderView: View {
         )
       }
     }
-    .frame(height: 28)
+    .frame(height: IbudoTheme.scaled(28))
     .padding(.leading, CGFloat(row.depth * 12))
     .gitPanelTreeGuides(depth: row.depth)
   }
@@ -247,7 +247,7 @@ private struct GitPanelVisibleFileView: View {
       }
     }
     .padding(.leading, CGFloat(row.depth * 12))
-    .frame(height: 28)
+    .frame(height: IbudoTheme.scaled(28))
     .gitPanelTreeGuides(depth: row.depth)
   }
 
@@ -290,18 +290,18 @@ struct GitPanelCheckbox: View {
       ZStack {
         RoundedRectangle(cornerRadius: 2)
           .stroke(AppChromeStyle.secondaryText, lineWidth: 1)
-          .frame(width: 14, height: 14)
+          .frame(width: IbudoTheme.scaled(14), height: IbudoTheme.scaled(14))
         if state == .checked {
           RoundedRectangle(cornerRadius: 2)
             .fill(AppChromeStyle.secondaryText)
-            .frame(width: 14, height: 14)
+            .frame(width: IbudoTheme.scaled(14), height: IbudoTheme.scaled(14))
         } else if state == .mixed {
           Rectangle()
             .fill(AppChromeStyle.secondaryText)
-            .frame(width: 8, height: 2)
+            .frame(width: IbudoTheme.scaled(8), height: 2)
         }
       }
-      .frame(width: 22, height: 22)
+      .frame(width: IbudoTheme.scaled(22), height: IbudoTheme.scaled(22))
       .contentShape(Rectangle())
     }
     .buttonStyle(GitPanelButtonStyle())

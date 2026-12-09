@@ -10,6 +10,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
   private weak var previousWindow: NSWindow?
   private var splitController: NSSplitViewController?
   private var sidebarController: SettingsSidebarController?
+  private var sidebarItem: NSSplitViewItem?
   let titleField = NSTextField(labelWithString: "")
   private static let navigationIdentifier = NSToolbarItem.Identifier("settings.navigation")
   private static let titleIdentifier = NSToolbarItem.Identifier("settings.title")
@@ -42,7 +43,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
     // The toolbar title sits outside the window content that native refreshes walk.
     NotificationCenter.default.addObserver(
       forName: AppAppearanceState.didChange, object: nil, queue: .main
-    ) { [weak self] _ in MainActor.assumeIsolated { self?.applyTitleFont() } }
+    ) { [weak self] _ in
+      MainActor.assumeIsolated {
+        self?.applyTitleFont()
+        self?.applySidebarWidth()
+      }
+    }
     titleField.textColor = .labelColor
     titleField.lineBreakMode = .byTruncatingTail
     titleField.setAccessibilityIdentifier("settings.title")
@@ -83,8 +89,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
     let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
     sidebarItem.allowsFullHeightLayout = true
     sidebarItem.canCollapse = false
-    sidebarItem.minimumThickness = 210
-    sidebarItem.maximumThickness = 280
+    self.sidebarItem = sidebarItem
     let detail = NSHostingController(
       rootView: SettingsRootView(
         configuration: configuration, navigation: model, remoteServers: remoteServers)
@@ -99,7 +104,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
     sidebarController = sidebar
     window.contentViewController = split
     window.setContentSize(contentSize)
-    split.splitView.setPosition(230, ofDividerAt: 0)
+    applySidebarWidth()
+    split.splitView.setPosition(IbudoTheme.scaled(230), ofDividerAt: 0)
 
     let toolbar = NSToolbar(identifier: "ibudo.settings.toolbar")
     toolbar.delegate = self
@@ -107,6 +113,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
     toolbar.allowsUserCustomization = false
     window.toolbar = toolbar
     synchronizeNavigation()
+  }
+
+  /// The sidebar holds text, so its width follows the interface font size.
+  private func applySidebarWidth() {
+    guard let sidebarItem, let window else { return }
+    sidebarItem.minimumThickness = IbudoTheme.scaled(210)
+    sidebarItem.maximumThickness = IbudoTheme.scaled(280)
+    // 470 keeps the window's 680 pt minimum at the default size.
+    window.minSize.width = 470 + sidebarItem.minimumThickness
   }
 
   private func applyTitleFont() {

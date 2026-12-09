@@ -77,7 +77,7 @@ struct CommandPaletteRowIconTile: View {
     Image(systemName: CommandPaletteRowIcon.symbol(for: row))
       .font(IbudoTheme.iconFont(size: 11, weight: .medium))
       .foregroundStyle(tint ?? AppChromeStyle.secondaryText)
-      .frame(width: 20, height: 20)
+      .frame(width: IbudoTheme.scaled(20), height: IbudoTheme.scaled(20))
       .background(
         (tint ?? IbudoTheme.foreground).opacity(tint == nil ? 0.07 : 0.18),
         in: RoundedRectangle(cornerRadius: 5, style: .continuous)

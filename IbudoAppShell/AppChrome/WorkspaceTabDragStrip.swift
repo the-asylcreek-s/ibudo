@@ -62,6 +62,8 @@ final class WorkspaceTabDragScrollView: NSScrollView, NSDraggingSource, ThemeRef
 
   func refreshTheme() {
     indicator.backgroundColor = IbudoTheme.nsForeground.cgColor
+    // The strip's height and tab widths follow the interface font size.
+    needsLayout = true
   }
 
   func update(

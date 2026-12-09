@@ -4,7 +4,7 @@ import IbudoCore
 import SwiftUI
 
 enum FileTreePanelSearchLayout {
-  static let rowHeight: CGFloat = 42
+  @MainActor static var rowHeight: CGFloat { IbudoTheme.scaled(42) }
   static let textSpacing: CGFloat = 3
   static let rowSpacing: CGFloat = 4
   static let placeholderOpacity: CGFloat = 0.40
@@ -264,7 +264,7 @@ private struct FileTreePanelToolbar: View {
         if let failure = model.compactFailure {
           Button(action: refresh) {
             Image(systemName: "exclamationmark.triangle")
-              .frame(width: 20, height: 20)
+              .frame(width: IbudoTheme.scaled(20), height: IbudoTheme.scaled(20))
           }
           .buttonStyle(.plain)
           .foregroundStyle(IbudoTheme.warning)
@@ -276,7 +276,7 @@ private struct FileTreePanelToolbar: View {
         if model.uploadRequest != nil {
           Button(action: upload) {
             Image(systemName: "square.and.arrow.up")
-              .frame(width: 20, height: 20)
+              .frame(width: IbudoTheme.scaled(20), height: IbudoTheme.scaled(20))
           }
           .buttonStyle(.plain)
           .accessibilityLabel("Copy files")
@@ -291,7 +291,7 @@ private struct FileTreePanelToolbar: View {
               options: .repeat(.continuous),
               isActive: model.isRefreshing
             )
-            .frame(width: 20, height: 20)
+            .frame(width: IbudoTheme.scaled(20), height: IbudoTheme.scaled(20))
         }
         .buttonStyle(.plain)
         .help("Refresh files")
@@ -305,7 +305,7 @@ private struct FileTreePanelToolbar: View {
             Image(systemName: "magnifyingglass")
               .font(IbudoTheme.iconFont(size: 10, weight: .medium))
               .foregroundStyle(AppChromeStyle.tertiaryText)
-              .frame(width: 12)
+              .frame(width: IbudoTheme.scaled(12))
 
             FileTreePanelSearchField(
               text: $searchQuery,
@@ -316,7 +316,7 @@ private struct FileTreePanelToolbar: View {
             )
             .frame(height: AppChromeStyle.smallControlHeight)
           }
-          .padding(.horizontal, 7)
+          .padding(.horizontal, IbudoTheme.scaled(7))
           .frame(height: AppChromeStyle.smallControlHeight)
           .background(AppChromeStyle.disabledControlFill)
           .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
@@ -338,7 +338,7 @@ private struct FileTreePanelToolbar: View {
       }
     }
     .padding(.horizontal, AppChromeStyle.innerPadding)
-    .padding(.vertical, 8)
+    .padding(.vertical, IbudoTheme.scaled(8))
     .overlay(alignment: .bottom) {
       SeparatorLine(axis: .horizontal)
     }
@@ -457,7 +457,7 @@ private struct FileTreePanelSearchRowView: View {
       Image(systemName: row.symbolName)
         .font(IbudoTheme.iconFont(size: 12, weight: .medium))
         .foregroundStyle(row.isContainer ? IbudoTheme.accent : AppChromeStyle.secondaryText)
-        .frame(width: 16)
+        .frame(width: IbudoTheme.scaled(16))
 
       VStack(alignment: .leading, spacing: FileTreePanelSearchLayout.textSpacing) {
         Text(row.basename)
@@ -506,7 +506,7 @@ struct FileTreePanelFilterButton: View {
       Text(title)
         .font(AppChromeStyle.labelFont(size: 10, weight: .semibold))
         .foregroundStyle(isActive ? AppChromeStyle.selectedText : AppChromeStyle.secondaryText)
-        .padding(.horizontal, 7)
+        .padding(.horizontal, IbudoTheme.scaled(7))
         .frame(height: AppChromeStyle.smallControlHeight)
         .background(isActive ? AppChromeStyle.selectedFill : AppChromeStyle.disabledControlFill)
         .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
@@ -631,7 +631,7 @@ private struct FileTreePanelRowView: View {
         Image(systemName: disclosureSymbol)
           .font(IbudoTheme.iconFont(size: 9, weight: .semibold))
           .foregroundStyle(row.isContainer ? AppChromeStyle.tertiaryText : Color.clear)
-          .frame(width: 12, height: 18)
+          .frame(width: IbudoTheme.scaled(12), height: IbudoTheme.scaled(18))
       }
       .buttonStyle(.plain)
       .disabled(!row.isContainer)
@@ -639,7 +639,7 @@ private struct FileTreePanelRowView: View {
       Image(systemName: row.symbolName)
         .font(IbudoTheme.iconFont(size: 12, weight: .medium))
         .foregroundStyle(row.isContainer ? IbudoTheme.accent : AppChromeStyle.secondaryText)
-        .frame(width: 16)
+        .frame(width: IbudoTheme.scaled(16))
 
       Text(row.entry.name)
         .font(AppChromeStyle.bodyFont(size: 12))
@@ -655,9 +655,9 @@ private struct FileTreePanelRowView: View {
           .lineLimit(1)
       }
     }
-    .padding(.leading, AppChromeStyle.innerPadding + CGFloat(row.depth * 14))
+    .padding(.leading, AppChromeStyle.innerPadding + IbudoTheme.scaled(CGFloat(row.depth * 14)))
     .padding(.trailing, AppChromeStyle.innerPadding)
-    .frame(height: 26)
+    .frame(height: IbudoTheme.scaled(26))
     .background(isSelected ? AppChromeStyle.selectedFill : Color.clear)
     .contentShape(Rectangle())
     .onTapGesture(perform: primaryAction)
@@ -772,7 +772,7 @@ private struct FileTreePanelLimitRow: View {
       .foregroundStyle(AppChromeStyle.tertiaryText)
       .frame(maxWidth: .infinity, alignment: .leading)
       .padding(.horizontal, AppChromeStyle.innerPadding)
-      .frame(height: 26)
+      .frame(height: IbudoTheme.scaled(26))
       .background(AppChromeStyle.disabledControlFill)
   }
 }
@@ -786,7 +786,7 @@ private struct FileTreePanelSearchStatusRow: View {
       .foregroundStyle(AppChromeStyle.tertiaryText)
       .frame(maxWidth: .infinity, alignment: .leading)
       .padding(.horizontal, AppChromeStyle.innerPadding)
-      .frame(height: 24)
+      .frame(height: IbudoTheme.scaled(24))
       .background(AppChromeStyle.disabledControlFill)
   }
 }
@@ -800,7 +800,7 @@ private struct FileTreePanelSearchLimitRow: View {
       .foregroundStyle(AppChromeStyle.tertiaryText)
       .frame(maxWidth: .infinity, alignment: .leading)
       .padding(.horizontal, AppChromeStyle.innerPadding)
-      .frame(height: 24)
+      .frame(height: IbudoTheme.scaled(24))
       .background(AppChromeStyle.disabledControlFill)
   }
 }

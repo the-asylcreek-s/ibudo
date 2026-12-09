@@ -7,6 +7,16 @@ import SwiftUI
 extension IbudoTheme {
   @MainActor private static var fonts: ResolvedFonts { FontState.shared.fonts }
 
+  /// A layout metric written for the default 13 pt interface size, scaled with
+  /// `appearance.ui_font_size`, rounded to half points. It is the metric itself at 13.
+  @MainActor public static func scaled(_ metric: CGFloat) -> CGFloat {
+    guard fonts.uiScale != 1 else { return metric }
+    return (CGFloat(fonts.scaledUI(Double(metric))) * 2).rounded() / 2
+  }
+
+  /// What `scaled` adds to the metric: padding on top of a system-sized control, 0 at 13.
+  @MainActor public static func scaledExtra(_ metric: CGFloat) -> CGFloat { scaled(metric) - metric }
+
   @MainActor public static func uiFont(size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
     let size = fonts.scaledUI(size)
     switch fonts.ui {

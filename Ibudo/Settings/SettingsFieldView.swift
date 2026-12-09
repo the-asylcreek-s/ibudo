@@ -32,7 +32,7 @@ struct SettingsFieldView: View {
 
   var body: some View {
     LabeledContent {
-      VStack(alignment: .trailing, spacing: 6) {
+      VStack(alignment: .trailing, spacing: IbudoTheme.scaled(6)) {
         control
         // The folder and typography pop-ups offer the unset default as an item.
         if setting.allowsRemoval && setting.controlKind != .folder && !setting.isTypography {
@@ -53,7 +53,7 @@ struct SettingsFieldView: View {
         }
       }
     } label: {
-      VStack(alignment: .leading, spacing: 3) {
+      VStack(alignment: .leading, spacing: IbudoTheme.scaled(3)) {
         Text(setting.label)
         Text(rowHelp).font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(IbudoTheme.secondaryText)
         // The folder and typography rows' values already say when they are unset.
@@ -78,6 +78,8 @@ struct SettingsFieldView: View {
         }
       }
     }
+    // The grouped form's row padding is fixed, so larger text gets the difference here.
+    .padding(.vertical, IbudoTheme.scaledExtra(4))
     .help(setting.help)
     .onAppear { if !field.dirty { reset() } }
     .onChange(of: focused) { _, focused in
@@ -124,32 +126,22 @@ struct SettingsFieldView: View {
           })
       )
       .labelsHidden().textFieldStyle(.roundedBorder)
-      .frame(width: setting.controlKind == .number ? 80 : 190)
+      .frame(width: IbudoTheme.scaled(setting.controlKind == .number ? 80 : 190))
       .focused($focused).onSubmit { commit() }
       .accessibilityIdentifier(setting.rawValue)
     case .folder:
       // Like Safari's download location: one pop-up for the folder, "Ask every time" and Other….
-      Menu {
-        Picker("", selection: Binding(get: { field.text }, set: { if $0.isEmpty { remove() } })) {
-          if !field.text.isEmpty {
-            Label(folderName, systemImage: "folder").tag(field.text)
-          }
-          Text("Ask every time").tag("")
-        }
-        .pickerStyle(.inline).labelsHidden()
-        Divider()
-        Button("Other…", action: chooseFolder)
-      } label: {
-        if field.text.isEmpty {
-          Text("Ask every time")
-        } else {
-          Label(folderName, systemImage: "folder").lineLimit(1).truncationMode(.middle)
-        }
+      IbudoPopUpButton(
+        selection: field.text,
+        options: folderOptions,
+        accessibilityLabel: setting.label,
+        accessibilityIdentifier: setting.rawValue
+      ) { value in
+        if value.isEmpty { remove() } else if value != field.text { choose(value) }
       }
       // A long folder name truncates instead of pushing the pop-up onto its own line.
-      .frame(maxWidth: 200, alignment: .trailing)
+      .frame(width: IbudoTheme.scaled(200))
       .help(field.text)
-      .accessibilityIdentifier(setting.rawValue)
     case .toggle:
       Toggle(
         setting.label,
@@ -194,45 +186,42 @@ struct SettingsFieldView: View {
           onEditingChanged: { editing in
             if editing { beginEditing() } else if field.dirty { commit() }
           }
-        ).frame(minWidth: 100, idealWidth: 150, maxWidth: 180)
+        ).frame(
+          minWidth: IbudoTheme.scaled(100), idealWidth: IbudoTheme.scaled(150),
+          maxWidth: IbudoTheme.scaled(180))
           .accessibilityLabel(setting.label)
           .accessibilityValue("\(Int((Double(field.text) ?? 0.5) * 100)) percent")
           .accessibilityIdentifier(setting.rawValue)
         Text("\(Int((Double(field.text) ?? 0.5) * 100))%")
-          .monospacedDigit().frame(width: 45, alignment: .trailing)
+          .monospacedDigit().frame(width: IbudoTheme.scaled(45), alignment: .trailing)
       }.accessibilityElement(children: .contain)
     }
   }
 
-  /// Like the folder pop-up: the unset default is the first item, and choosing saves at once.
+  /// The unset default is the first item, and choosing saves at once.
   private var typographyMenu: some View {
-    let items = typographyItems
     let selection = typographySelection
-    return Menu {
-      Picker(
-        "",
-        selection: Binding(
-          get: { selection },
-          set: { $0.isEmpty ? remove() : choose($0) })
-      ) {
-        Text(typographyDefaultLabel).tag("")
-        if !selection.isEmpty && !items.contains(where: { $0.value == selection }) {
-          Text(selection).tag(selection)
-        }
-        ForEach(items, id: \.value) { Text($0.label).tag($0.value) }
-      }
-      .pickerStyle(.inline).labelsHidden()
-    } label: {
-      Text(currentLabel(selection, items: items)).lineLimit(1).truncationMode(.tail)
+    let items = typographyItems
+    var options: [IbudoPopUpOption<String>] = [.option("", title: typographyDefaultLabel)]
+    if !selection.isEmpty && !items.contains(where: { $0.value == selection }) {
+      options.append(.option(selection, title: selection))
     }
-    .frame(maxWidth: 200, alignment: .trailing)
-    .accessibilityLabel(setting.label)
-    .accessibilityIdentifier(setting.rawValue)
+    options += items.map { .option($0.value, title: $0.label) }
+    return IbudoPopUpButton(
+      selection: selection, options: options,
+      accessibilityLabel: setting.label, accessibilityIdentifier: setting.rawValue
+    ) { $0.isEmpty ? remove() : choose($0) }
+    // The pop-up would otherwise be as wide as its longest family name.
+    .frame(width: IbudoTheme.scaled(200))
   }
 
-  private func currentLabel(_ selection: String, items: [(value: String, label: String)]) -> String {
-    if selection.isEmpty { return typographyDefaultLabel }
-    return items.first { $0.value == selection }?.label ?? selection
+  private var folderOptions: [IbudoPopUpOption<String>] {
+    var options: [IbudoPopUpOption<String>] = []
+    if !field.text.isEmpty { options.append(.option(field.text, title: folderName)) }
+    options.append(.option("", title: "Ask every time"))
+    options.append(.separator)
+    options.append(.action(title: "Other…", perform: chooseFolder))
+    return options
   }
 
   /// "" when the key is not in the config file. Sizes read as whole points when they are.

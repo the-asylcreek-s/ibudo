@@ -33,6 +33,19 @@ final class IbudoFontTokenTests: XCTestCase {
     XCTAssertFalse(font.isFixedPitch)
   }
 
+  func testScaledMetricIsUnchangedAtTheDefaultSizeAndFollowsTheInterfaceSize() {
+    apply(FontPreferences())
+    XCTAssertEqual(IbudoTheme.scaled(28), 28)
+    XCTAssertEqual(IbudoTheme.scaledExtra(28), 0)
+
+    apply(FontPreferences(uiSize: 20))
+    XCTAssertEqual(IbudoTheme.scaled(28), 43, accuracy: 0.01)  // 43.07, to half points
+    XCTAssertEqual(IbudoTheme.scaledExtra(28), 15, accuracy: 0.01)
+
+    apply(FontPreferences(uiSize: 12))
+    XCTAssertEqual(IbudoTheme.scaled(28), 26, accuracy: 0.01)  // 25.85
+  }
+
   func testCodeFontUsesSystemMonoAndConfiguredWeight() {
     apply(FontPreferences(monoWeight: 700))
 

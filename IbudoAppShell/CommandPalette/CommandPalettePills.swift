@@ -44,7 +44,7 @@ struct CommandPalettePills: View {
 
   private func pill<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
     HStack(spacing: 8, content: content)
-      .padding(.horizontal, 12)
+      .padding(.horizontal, IbudoTheme.scaled(12))
       .frame(height: CommandPaletteListLayout.pillHeight)
       .glassEffect(.regular, in: Capsule())
   }

@@ -94,7 +94,7 @@ private struct GitBranchRefButton: View {
         Image(systemName: "chevron.down").font(IbudoTheme.iconFont(size: 8, weight: .medium))
           .foregroundStyle(AppChromeStyle.secondaryText)
       }
-      .padding(.horizontal, 8).frame(height: 22)
+      .padding(.horizontal, 8).frame(height: IbudoTheme.scaled(22))
       .background(AppChromeStyle.selectedTabFill,
         in: RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
       .contentShape(Rectangle())

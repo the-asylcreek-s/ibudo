@@ -104,7 +104,7 @@ struct BrowserRuntimePaneBridge: View {
             canDispatch: canDispatch
           )
         }
-        .frame(height: 26)
+        .frame(height: IbudoTheme.scaled(26))
         .padding(.horizontal, 9)
         .overlay(
           RoundedRectangle(cornerRadius: 6)
@@ -118,7 +118,7 @@ struct BrowserRuntimePaneBridge: View {
           BrowserLoadingProgressView(progress: viewModel.context.estimatedProgress)
         }
       }
-      .frame(height: 42)
+      .frame(height: IbudoTheme.scaled(42))
 
       if let statusMessage = viewModel.statusMessage {
         Text(statusMessage)

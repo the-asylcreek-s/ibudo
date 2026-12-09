@@ -89,6 +89,35 @@ final class IbudoThemeTests: XCTestCase {
     XCTAssertEqual(segmented?.font?.fontName, expected12)
   }
 
+  func testPopUpActionItemRunsAndKeepsTheSelection() throws {
+    var selected: String?
+    var otherChosen = false
+    let host = NSHostingView(
+      rootView: IbudoPopUpButton(
+        selection: "ask",
+        options: [
+          .option("ask", title: "Ask every time"),
+          .separator,
+          .action(title: "Other…", perform: { otherChosen = true }),
+        ],
+        accessibilityLabel: "Downloads",
+        onSelect: { selected = $0 }
+      )
+    )
+    host.frame = NSRect(x: 0, y: 0, width: 180, height: 32)
+    host.layoutSubtreeIfNeeded()
+    let popUp = try XCTUnwrap(firstSubview(of: NSPopUpButton.self, in: host))
+    XCTAssertEqual(popUp.itemArray.count, 3)
+    XCTAssertTrue(popUp.itemArray[1].isSeparatorItem)
+
+    popUp.selectItem(at: 2)
+    _ = popUp.target?.perform(try XCTUnwrap(popUp.action), with: popUp)
+
+    XCTAssertTrue(otherChosen)
+    XCTAssertNil(selected)
+    XCTAssertEqual(popUp.selectedItem?.title, "Ask every time")
+  }
+
   private func firstSubview<T: NSView>(of type: T.Type, in view: NSView) -> T? {
     if let match = view as? T { return match }
     return view.subviews.lazy.compactMap { self.firstSubview(of: type, in: $0) }.first
