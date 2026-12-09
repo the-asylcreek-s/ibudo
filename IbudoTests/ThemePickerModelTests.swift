@@ -62,15 +62,15 @@ final class ThemePickerModelTests: XCTestCase {
     return model
   }
 
-  func testInstalledListsDefaultThenBuiltInThenInstalledAndGhosttyFiltersByQuery() async throws {
+  func testInstalledListsDefaultThenBuiltInAndInstalledByNameAndGhosttyFiltersByQuery() async throws {
     let model = try model()
     await model.load()
 
     XCTAssertEqual(
-      model.rows.map(\.title), ["Default", "Gruvbox Dark Hard", "Gruvbox Light Hard", "Gruvbox Dark"])
+      model.rows.map(\.title), ["Default", "Gruvbox Dark", "Gruvbox Dark Hard", "Gruvbox Light Hard"])
     XCTAssertEqual(
       model.rows.map(\.subtitle),
-      ["Your Ghostty colours", "Built in", "Built in", "ns/ext · MIT"])
+      ["Your Ghostty colours", "ns/ext · MIT", "Built in", "Built in"])
 
     model.tab = .ghostty
     model.query = "GR"

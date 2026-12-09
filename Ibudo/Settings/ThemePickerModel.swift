@@ -85,15 +85,17 @@ final class ThemePickerModel {
     return rows.filter { $0.title.localizedCaseInsensitiveContains(query) }
   }
 
-  /// Default, then the themes shipped in the app, then the ones the user installed.
+  /// Default, then the themes shipped in the app and the ones the user installed as one list by name.
   private var installedRows: [Row] {
-    [Row(id: Row.defaultID, title: "Default", subtitle: listing.defaultSummary, pick: .default)]
-      + listing.bundled.map { Self.row($0, subtitle: "Built in", pick: .qualified($0.id)) }
+    let themes =
+      listing.bundled.map { Self.row($0, subtitle: "Built in", pick: .qualified($0.id)) }
       + listing.installed.map { installed in
         Self.row(
           installed.summary, subtitle: installed.origin.map(Self.subtitle),
           pick: .qualified(installed.summary.id))
       }
+    return [Row(id: Row.defaultID, title: "Default", subtitle: listing.defaultSummary, pick: .default)]
+      + themes.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
   }
 
   func isActive(_ row: Row) -> Bool {
