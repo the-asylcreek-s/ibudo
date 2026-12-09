@@ -55,6 +55,10 @@ final class PaneAlertNotifier {
     self.badgeDelay = badgeDelay
     store.onAlert(self) { [weak self] alert in self?.receive(alert) }
     store.observe(self) { [weak self] paneID, status in self?.statusChanged(paneID, status) }
+    // Status applied before the notifier started must count, or its clearing would never refresh.
+    counted = Set(
+      store.attentionItems.map(\.paneID).filter { Self.asksSomething(store.status(for: $0)) })
+    if !counted.isEmpty { scheduleBadgeRefresh() }
   }
 
   // MARK: Banners
@@ -107,13 +111,16 @@ final class PaneAlertNotifier {
   // MARK: Dock badge
 
   private func statusChanged(_ paneID: PaneContentID, _ status: PaneStatus) {
-    let asksSomething: Bool
-    switch status.indicator {
-    case .needsYou?, .failed?, .done?: asksSomething = true
-    default: asksSomething = false
-    }
-    let changed = asksSomething ? counted.insert(paneID).inserted : counted.remove(paneID) != nil
+    let changed =
+      Self.asksSomething(status) ? counted.insert(paneID).inserted : counted.remove(paneID) != nil
     if changed { scheduleBadgeRefresh() }
+  }
+
+  private static func asksSomething(_ status: PaneStatus) -> Bool {
+    switch status.indicator {
+    case .needsYou?, .failed?, .done?: true
+    default: false
+    }
   }
 
   /// Percent ticks and spinner changes arrive in bursts, so one refresh serves them all.

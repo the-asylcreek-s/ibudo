@@ -19,7 +19,8 @@ private final class NotifierFixture {
   private(set) var badges: [String?] = []
   private(set) var notifier: PaneAlertNotifier!
 
-  init() {
+  init(seed: (PaneStatusStore) -> Void = { _ in }) {
+    seed(store)
     notifier = PaneAlertNotifier(
       store: store, config: { [unowned self] in config }, isAppActive: { [unowned self] in isActive },
       now: { [unowned self] in now }, locate: { [unowned self] in locations[$0] },
@@ -134,6 +135,19 @@ final class PaneAlertNotifierTests: XCTestCase {
     fixture.inboxCount = 0
     fixture.notifier.refreshBadge()
     XCTAssertEqual(fixture.badges, ["2", nil, "2", nil])
+  }
+
+  func testStatusFromBeforeTheNotifierStartedCountsAndClearsTheBadge() async throws {
+    let fixture = NotifierFixture { store in
+      store.setRecords([.init(state: .done, updatedAt: 5)], for: "p1")
+    }
+    fixture.inboxCount = 1
+    try await fixture.waitForBadges(1)
+
+    fixture.inboxCount = 0
+    fixture.store.setRecords([], for: fixture.pane)
+    try await fixture.waitForBadges(2)
+    XCTAssertEqual(fixture.badges, ["1", nil])
   }
 
   func testProgressTicksDoNotRefreshTheBadge() async throws {
