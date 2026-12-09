@@ -47,9 +47,9 @@ public struct TerminalMetadataPolicy {
     updatedAt: Date = Date()
   ) -> TerminalProgressMetadata {
     switch state {
-    case .set:
+    case .set, .paused, .error:
       return TerminalProgressMetadata(state: state, percent: percent, updatedAt: updatedAt)
-    case .none, .indeterminate, .paused, .error:
+    case .none, .indeterminate:
       return TerminalProgressMetadata(state: state, percent: nil, updatedAt: updatedAt)
     }
   }

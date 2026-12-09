@@ -133,6 +133,22 @@ final class BonsplitTests: XCTestCase {
     }
 
     @MainActor
+    func testUpdateTabSetsAndClearsStatusGlyph() {
+        let controller = BonsplitController()
+        let tabId = controller.createTab(title: "Test Tab", icon: "doc")!
+        XCTAssertNil(controller.tab(tabId)?.statusGlyph)
+
+        controller.updateTab(tabId, statusGlyph: .some(.ring(percent: 40, tone: .warning)))
+        XCTAssertEqual(controller.tab(tabId)?.statusGlyph, .ring(percent: 40, tone: .warning))
+
+        controller.updateTab(tabId, title: "Renamed")
+        XCTAssertEqual(controller.tab(tabId)?.statusGlyph, .ring(percent: 40, tone: .warning))
+
+        controller.updateTab(tabId, statusGlyph: .some(nil))
+        XCTAssertNil(controller.tab(tabId)?.statusGlyph)
+    }
+
+    @MainActor
     func testTabClose() {
         let controller = BonsplitController()
         let tabId = controller.createTab(title: "Test Tab", icon: "doc")!

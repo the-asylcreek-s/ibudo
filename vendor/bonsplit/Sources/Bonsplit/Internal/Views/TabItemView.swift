@@ -86,6 +86,8 @@ struct TabItemView: View {
           if tab.isLoading {
             // Slightly smaller than the icon slot so it reads cleaner at tab scale.
             TabLoadingSpinner(size: iconSlotSize * 0.86, color: iconTint)
+          } else if let glyph = tab.statusGlyph {
+            TabStatusGlyphView(glyph: glyph, size: iconSlotSize * 0.86, appearance: appearance)
           } else if let image = faviconImage {
             FaviconIconView(image: image)
               .frame(width: iconSlotSize, height: iconSlotSize, alignment: .center)
@@ -385,6 +387,12 @@ struct TabItemView: View {
   private var accessibilityValue: String {
     var parts: [String] = []
     if tab.isLoading { parts.append("Loading") }
+    switch tab.statusGlyph {
+    case .spinner: parts.append("Working")
+    case .ring(let percent, _): parts.append("\(percent) percent")
+    case .failed: parts.append("Failed")
+    case nil: break
+    }
     if tab.isPinned { parts.append("Pinned") }
     if tab.showsNotificationBadge { parts.append("Unread") }
     if tab.isDirty { parts.append("Modified") }
@@ -598,29 +606,38 @@ private struct BonsplitContextMenuOverlay: NSViewRepresentable {
   }
 }
 
-private struct TabLoadingSpinner: View {
+struct TabLoadingSpinner: View {
   let size: CGFloat
   let color: Color
+  var isAnimated = true
 
   var body: some View {
-    TimelineView(.animation) { context in
-      let t = context.date.timeIntervalSinceReferenceDate
-      // 0.9s per revolution feels a bit snappier at tab-icon scale.
-      let angle = (t.truncatingRemainder(dividingBy: 0.9) / 0.9) * 360.0
-
-      ZStack {
-        Circle()
-          .stroke(color.opacity(0.20), lineWidth: ringWidth)
-        Circle()
-          .trim(from: 0.0, to: 0.28)
-          .stroke(color, style: StrokeStyle(lineWidth: ringWidth, lineCap: .round))
-          .rotationEffect(.degrees(angle))
+    if isAnimated {
+      TimelineView(.animation) { context in
+        let t = context.date.timeIntervalSinceReferenceDate
+        // 0.9s per revolution feels a bit snappier at tab-icon scale.
+        spinner(angle: (t.truncatingRemainder(dividingBy: 0.9) / 0.9) * 360.0)
       }
-      .frame(width: size, height: size)
+    } else {
+      spinner(angle: 0)
     }
   }
 
-  private var ringWidth: CGFloat {
+  private func spinner(angle: Double) -> some View {
+    ZStack {
+      Circle()
+        .stroke(color.opacity(0.20), lineWidth: TabLoadingSpinner.ringWidth(size))
+      Circle()
+        .trim(from: 0.0, to: 0.28)
+        .stroke(
+          color, style: StrokeStyle(lineWidth: TabLoadingSpinner.ringWidth(size), lineCap: .round)
+        )
+        .rotationEffect(.degrees(angle))
+    }
+    .frame(width: size, height: size)
+  }
+
+  static func ringWidth(_ size: CGFloat) -> CGFloat {
     max(1.6, size * 0.14)
   }
 }

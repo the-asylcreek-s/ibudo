@@ -415,7 +415,8 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
 
     if request.kind.isTerminalLike {
       let content = paneContentRenderer.render(request)
-      guard request.kind == .sshTerminal, let managedSSHCloseState else { return content }
+        .overlay(alignment: .top) { PaneProgressBarView(paneID: request.paneContentID) }
+      guard request.kind == .sshTerminal, let managedSSHCloseState else { return AnyView(content) }
       return AnyView(
         content.overlay(alignment: .top) {
           SSHClosingIndicator(state: managedSSHCloseState, paneID: request.paneContentID)
@@ -448,6 +449,26 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
   public func setNotificationBadge(_ visible: Bool, for paneID: PaneContentID) {
     guard let tabID = tabID(for: paneID) else { return }
     controller.updateTab(tabID, showsNotificationBadge: visible)
+  }
+
+  public func setStatusGlyph(_ indicator: PaneStatusIndicator?, for paneID: PaneContentID) {
+    guard let tabID = tabID(for: paneID) else { return }
+    controller.updateTab(tabID, statusGlyph: .some(indicator.map(Self.statusGlyph)))
+  }
+
+  /// Applies the store's current status to tabs that were just created or rebuilt.
+  public func refreshStatusGlyphs(_ indicator: (PaneContentID) -> PaneStatusIndicator?) {
+    for (tabID, paneID) in tabIDMap {
+      controller.updateTab(tabID, statusGlyph: .some(indicator(paneID).map(Self.statusGlyph)))
+    }
+  }
+
+  private static func statusGlyph(_ indicator: PaneStatusIndicator) -> TabStatusGlyph {
+    switch indicator {
+    case .spinner: .spinner
+    case .ring(let percent, let tone): .ring(percent: percent, tone: tone.tabTone)
+    case .failed: .failed
+    }
   }
 
   public func updatePaneContent(_ paneContent: PaneContentRecord) {
@@ -527,6 +548,16 @@ private struct SSHClosingIndicator: View {
       .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
       .padding(8)
       .allowsHitTesting(false)
+    }
+  }
+}
+
+extension PaneStatusTone {
+  fileprivate var tabTone: TabStatusTone {
+    switch self {
+    case .accent: .accent
+    case .warning: .warning
+    case .error: .error
     }
   }
 }
