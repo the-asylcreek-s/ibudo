@@ -111,6 +111,10 @@ extension TerminalRuntimeRegistry {
     imagePasteCoordinator.loadingObserver = observer
   }
 
+  public func bindImagePasteProgressObserver(_ observer: (@MainActor (PaneContentID, Int?) -> Void)?) {
+    imagePasteCoordinator.progressObserver = observer
+  }
+
   public func isImagePasteLoading(for pane: PaneContentID) -> Bool {
     imagePasteCoordinator.isLoading(pane)
   }
@@ -173,7 +177,7 @@ extension TerminalRuntimeRegistry {
     }
     imagePasteCoordinator.enqueue(.init(
       origin: origin, byteCount: image.bytes.count, fileCount: 1, clipboardMetadata: image.metadata,
-      upload: { timestamp in
+      upload: { timestamp, _ in
         let png = try await image.pngData(isCurrent: isCurrent)
         return [try await SSHImagePasteTransfer.upload(
           png, origin: origin, connection: connection,

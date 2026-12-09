@@ -26,6 +26,17 @@ final class PaneStatusStoreOwnershipTests: XCTestCase {
     XCTAssertEqual(store.status(for: "third"), .none)
   }
 
+  func testReleaseClearsUploadBar() {
+    let store = PaneStatusStore()
+    let owner = Owner()
+    store.setUpload(40, for: pane, owner: owner)
+    XCTAssertEqual(store.status(for: pane).bar, PaneProgressBar(percent: 40, tone: .accent))
+
+    store.release(owner: owner)
+
+    XCTAssertEqual(store.status(for: pane), .none)
+  }
+
   func testReleaseKeepsWritesWithoutThatOwner() {
     let store = PaneStatusStore()
     let owner = Owner()

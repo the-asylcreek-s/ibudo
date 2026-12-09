@@ -84,7 +84,7 @@ final class SSHImagePasteCoordinatorTests: XCTestCase {
     coordinator.observer = { if $0.phase == .failed { failure = $0 } }
     coordinator.enqueue(.init(
       origin: origin("a"), byteCount: 1, fileCount: 1, clipboardMetadata: nil,
-      upload: { _ in paths },
+      upload: { _, _ in paths },
       cleanup: { cleanupPaths = $0; return false },
       isCurrent: { true }, deliver: { _ in false }, stagedBatch: true))
 
@@ -175,6 +175,38 @@ final class SSHImagePasteCoordinatorTests: XCTestCase {
     XCTAssertLessThanOrEqual(metadata.offeredTypes.count, 775)
     XCTAssertFalse(metadata.offeredTypes.contains("\n"))
     XCTAssertEqual(metadata.sourceType, "public.tiff__")
+  }
+
+  func testUploadProgressReportsDistinctPercentsThenClearsOnSuccess() async {
+    let coordinator = SSHImagePasteCoordinator()
+    var reported: [Int?] = []
+    coordinator.progressObserver = { _, percent in reported.append(percent) }
+    coordinator.enqueue(.init(
+      origin: origin("a"), byteCount: 10, fileCount: 1, clipboardMetadata: nil,
+      upload: { _, progress in
+        for sent: Int64 in [0, 1, 1, 5, 99, 10] { await progress(sent) }
+        return ["/remote/a"]
+      }, cleanup: { _ in true }, isCurrent: { true }, deliver: { _ in true }))
+    await settle()
+    XCTAssertEqual(reported, [0, 10, 50, 100, nil])
+  }
+
+  func testUploadProgressClearsOnFailureAndStaysSilentWithoutProgress() async {
+    let coordinator = SSHImagePasteCoordinator()
+    var reported: [Int?] = []
+    coordinator.progressObserver = { _, percent in reported.append(percent) }
+    coordinator.enqueue(.init(
+      origin: origin("a"), byteCount: 10, fileCount: 1, clipboardMetadata: nil,
+      upload: { _, progress in
+        await progress(5)
+        throw SSHImagePasteError.uploadFailed
+      }, cleanup: { _ in true }, isCurrent: { true }, deliver: { _ in true }))
+    coordinator.enqueue(.init(
+      origin: origin("a"), byteCount: 10, fileCount: 1, clipboardMetadata: nil,
+      upload: { _, _ in ["/remote/b"] }, cleanup: { _ in true }, isCurrent: { true },
+      deliver: { _ in true }))
+    await settle()
+    XCTAssertEqual(reported, [50, nil])
   }
 
   private func origin(_ pane: PaneContentID) -> SSHImagePasteOrigin {

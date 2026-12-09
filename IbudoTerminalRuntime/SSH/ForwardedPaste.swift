@@ -64,9 +64,10 @@ struct ForwardedPaste {
     var stageID: String?
     let operation = SSHImagePasteCoordinator.Operation(
       origin: origin, byteCount: byteCount, fileCount: fileCount, clipboardMetadata: metadata,
-      upload: { _ in
+      upload: { _, progress in
         let readers = try await makeReaders()
-        let staged = try await upload.stagePaste(readers, kind: kind, isCurrent: isCurrent)
+        let staged = try await upload.stagePaste(
+          readers, kind: kind, isCurrent: isCurrent, progress: progress)
         stageID = staged.id
         return staged.paths
       },

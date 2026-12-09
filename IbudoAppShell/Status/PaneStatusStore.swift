@@ -25,7 +25,7 @@ public final class PaneStatusStore {
   @ObservationIgnored private var acknowledgementObservers: [AcknowledgementObserver] = []
   @ObservationIgnored private var alertObservers: [AlertObserver] = []
 
-  private enum Source: CaseIterable { case progress, records, notification }
+  private enum Source: CaseIterable { case progress, records, notification, upload }
   private struct WeakOwner { weak var object: AnyObject? }
   /// Who wrote each source last, so a retired owner clears only what it still holds.
   @ObservationIgnored private var owners: [PaneContentID: [Source: WeakOwner]] = [:]
@@ -59,6 +59,11 @@ public final class PaneStatusStore {
     update(paneID, .notification, owner: owner) { $0.notification = notification }
   }
 
+  /// Percent of a paste upload in flight, or nil when none is. It only fills the pane's bar.
+  public func setUpload(_ percent: Int?, for paneID: PaneContentID, owner: AnyObject? = nil) {
+    update(paneID, .upload, owner: owner) { $0.upload = percent }
+  }
+
   /// Clears every source `owner` wrote last. A replacement that has since written the same pane
   /// keeps its entry, whichever of the two runs first.
   public func release(owner: AnyObject) {
@@ -69,6 +74,7 @@ public final class PaneStatusStore {
           case .progress: sources.progress = .none
           case .records: sources.records = []
           case .notification: sources.notification = nil
+          case .upload: sources.upload = nil
           }
         }
       }

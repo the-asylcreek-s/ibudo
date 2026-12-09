@@ -49,6 +49,9 @@ extension IbudoRuntime {
     owner.bindNotifications()
     installUploadActivity()
     terminalRuntimeRegistry.bindImagePasteObserver { [weak owner] in owner?.receive($0) }
+    terminalRuntimeRegistry.bindImagePasteProgressObserver { [weak owner] pane, percent in
+      PaneStatusStore.shared.setUpload(percent, for: pane, owner: owner)
+    }
   }
 
   func revealImagePaste(origin: SSHImagePasteOwner.Origin?, eventID: String,
@@ -96,6 +99,11 @@ extension ForwardedWorkspaceGraph {
       guard let self, let tab = workspaceStore.workspace(containingPaneContentID: pane)?.workspaceTabID
       else { return }
       surfaceRegistry.surface(for: tab)?.setPaneContentLoading(pane, isLoading: loading)
+    }
+    // `terminalMetadata` owns the entries, so suspend and retire release them with the other status.
+    terminalRuntimeRegistry.bindImagePasteProgressObserver { [weak self] pane, percent in
+      guard let self else { return }
+      PaneStatusStore.shared.setUpload(percent, for: pane, owner: terminalMetadata)
     }
   }
 

@@ -261,7 +261,7 @@ extension ForwardedFilesOwnershipTests {
     func enqueue(_ id: Int) {
       paste.enqueue(.init(
         origin: origin, byteCount: 1, fileCount: 1, clipboardMetadata: nil,
-        upload: { _ in try await withCheckedThrowingContinuation { release[id] = $0 } },
+        upload: { _, _ in try await withCheckedThrowingContinuation { release[id] = $0 } },
         cleanup: { _ in true }, isCurrent: { true },
         deliver: { delivered.append($0); return true }))
     }

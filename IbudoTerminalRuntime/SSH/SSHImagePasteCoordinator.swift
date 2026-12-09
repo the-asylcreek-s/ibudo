@@ -86,6 +86,8 @@ public struct SSHImagePasteEvent: Sendable {
 @MainActor
 final class SSHImagePasteCoordinator {
   typealias Upload = @Sendable (Data, SSHImagePasteOrigin, String) async throws -> String
+  /// Cumulative bytes sent so far across everything the operation uploads.
+  typealias Progress = @Sendable (Int64) async -> Void
   struct Operation {
     let id = UUID()
     let origin: SSHImagePasteOrigin
@@ -93,7 +95,7 @@ final class SSHImagePasteCoordinator {
     let fileCount: Int
     let clipboardMetadata: SSHImagePasteClipboardMetadata?
     let capturedAt = Date()
-    let upload: @MainActor (String) async throws -> [String]
+    let upload: @MainActor (String, @escaping Progress) async throws -> [String]
     let cleanup: @MainActor ([String]) async -> Bool
     let isCurrent: @MainActor () -> Bool
     let deliver: @MainActor (String) -> Bool
@@ -104,6 +106,9 @@ final class SSHImagePasteCoordinator {
   }
   var observer: (@MainActor (SSHImagePasteEvent) -> Void)?
   var loadingObserver: (@MainActor (PaneContentID, Bool) -> Void)?
+  /// Upload percent (0...100) of the pane's active operation; nil once it ends.
+  var progressObserver: (@MainActor (PaneContentID, Int?) -> Void)?
+  private var reportedPercent: [PaneContentID: Int] = [:]
   private var queues: [PaneContentID: [Operation]] = [:]
   private var active: [PaneContentID: (Operation, Task<Void, Never>)] = [:]
 
@@ -122,7 +127,7 @@ final class SSHImagePasteCoordinator {
   ) {
     let operation = Operation(
       origin: origin, byteCount: bytes.count, fileCount: 1, clipboardMetadata: clipboardMetadata,
-      upload: { timestamp in [try await upload(bytes, origin, timestamp)] }, cleanup: { _ in true },
+      upload: { timestamp, _ in [try await upload(bytes, origin, timestamp)] }, cleanup: { _ in true },
       isCurrent: isCurrent, deliver: deliver)
     enqueue(operation)
   }
@@ -137,8 +142,8 @@ final class SSHImagePasteCoordinator {
     enqueue(
       Operation(
         origin: origin, byteCount: files.reduce(0) { $0 + Int($1.size) },
-        fileCount: files.count, clipboardMetadata: clipboardMetadata, upload: upload,
-        cleanup: cleanup,
+        fileCount: files.count, clipboardMetadata: clipboardMetadata,
+        upload: { timestamp, _ in try await upload(timestamp) }, cleanup: cleanup,
         isCurrent: isCurrent, deliver: deliver))
   }
 
@@ -158,7 +163,7 @@ final class SSHImagePasteCoordinator {
   ) {
     let operation = Operation(
       origin: origin, byteCount: 0, fileCount: 0, clipboardMetadata: clipboardMetadata,
-      upload: { _ in [] }, cleanup: { _ in true }, isCurrent: { true },
+      upload: { _, _ in [] }, cleanup: { _ in true }, isCurrent: { true },
       deliver: { _ in false })
     emit(operation, .captured)
     emit(operation, .failed, code: code)
@@ -180,7 +185,9 @@ final class SSHImagePasteCoordinator {
         try Task.checkCancellation()
         guard operation.isCurrent() else { throw CancellationError() }
         self.emit(operation, .uploading)
-        paths = try await operation.upload(SSHImagePasteTransfer.timestamp(operation.capturedAt))
+        paths = try await operation.upload(
+          SSHImagePasteTransfer.timestamp(operation.capturedAt),
+          { [weak self] sent in await self?.reportProgress(sent, of: operation) })
         let uploadedPath =
           operation.quotePaths || operation.clipboardMetadata?.conversion == .originalFiles
           ? paths.map(SSHImagePasteTransfer.quote).joined(separator: " ") : paths[0]
@@ -212,11 +219,22 @@ final class SSHImagePasteCoordinator {
             : SSHImagePasteTransfer.diagnosticCode(
               cleanupFailed ? SSHFilePasteFailure(cause: error, cleanupFailed: true) : error))
       }
+      if self.reportedPercent.removeValue(forKey: pane) != nil { self.progressObserver?(pane, nil) }
       self.active.removeValue(forKey: pane)
       self.startNext(pane)
       if !self.isLoading(pane) { self.loadingObserver?(pane, false) }
     }
     active[pane] = (operation, task)
+  }
+
+  /// Callbacks arrive off the main actor, so one can land after its operation has ended.
+  private func reportProgress(_ sent: Int64, of operation: Operation) {
+    let pane = operation.origin.paneContentID
+    guard active[pane]?.0.id == operation.id, operation.byteCount > 0 else { return }
+    let percent = Int(max(0, min(100, sent * 100 / Int64(operation.byteCount))))
+    guard reportedPercent[pane] != percent else { return }
+    reportedPercent[pane] = percent
+    progressObserver?(pane, percent)
   }
 
   private func emit(

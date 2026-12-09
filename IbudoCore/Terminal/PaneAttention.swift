@@ -63,17 +63,22 @@ public struct PaneStatusSources: Sendable, Equatable {
   public var progress: PaneStatus = .none
   public var records: [ProgramStatusRecord] = []
   public var notification: PaneNotificationAttention?
+  /// Percent (0...100) of a paste upload in flight. It only fills the bar, below the other bars.
+  public var upload: Int?
 
   public init(
     progress: PaneStatus = .none, records: [ProgramStatusRecord] = [],
-    notification: PaneNotificationAttention? = nil
+    notification: PaneNotificationAttention? = nil, upload: Int? = nil
   ) {
     self.progress = progress
     self.records = records
     self.notification = notification
+    self.upload = upload
   }
 
-  public var isEmpty: Bool { progress == .none && records.isEmpty && notification == nil }
+  public var isEmpty: Bool {
+    progress == .none && records.isEmpty && notification == nil && upload == nil
+  }
 }
 
 extension PaneStatusIndicator {
@@ -116,7 +121,8 @@ extension PaneStatus {
     self.init(
       indicator: PaneStatusIndicator.top(of: indicators),
       bar: working?.progress.map { PaneProgressBar(percent: $0, tone: .accent) }
-        ?? sources.progress.bar)
+        ?? sources.progress.bar
+        ?? sources.upload.map { PaneProgressBar(percent: $0, tone: .accent) })
   }
 }
 
