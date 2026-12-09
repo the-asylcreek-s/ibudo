@@ -40,7 +40,8 @@ final class TerminalMetadataCoordinator {
   private var acknowledgedProgramStatus: [PaneContentID: Int64] = [:]
   private var statusAcknowledger: StatusAcknowledger?
   private var activationObserver: NSObjectProtocol?
-  private let isAppActive: @MainActor () -> Bool
+  /// Settable so runtime-composed tests can stand in for an active app.
+  var isAppActive: @MainActor () -> Bool
   private let notificationCenter: NotificationCenter
   private var shellIntegrationUnavailableEventIsOpen: Set<PaneContentID> = []
 
@@ -395,6 +396,7 @@ final class TerminalMetadataCoordinator {
       MainActor.assumeIsolated {
         guard let self else { return }
         self.acknowledgeSeenProgramStatus(of: self.programStatusPanes.keys)
+        self.retryPendingNotifications()
       }
     }
     retryNotificationRows = { [weak self, weak workspaceStore] in
@@ -477,7 +479,9 @@ final class TerminalMetadataCoordinator {
       let unread = rows.filter { $0.attentionState == .unread }
       unreadNotifications[pane.id] = unread.first
       let unreadCount: Int
-      if isDisplayed, terminalRuntimeRegistry.focusedPaneID == pane.id, isSelected(pane.store),
+      // Only a user looking at the pane has seen it; in the background it waits for activation.
+      if isDisplayed, isAppActive(), terminalRuntimeRegistry.focusedPaneID == pane.id,
+        isSelected(pane.store),
         pane.store.selectedTabID == pane.tab.id,
         let through = unread.firstIndex(where: { $0.metadata["active"] != .bool(false) }),
         !failedNotificationAcknowledgements.contains(unread[through].id)

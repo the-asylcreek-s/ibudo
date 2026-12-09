@@ -430,6 +430,7 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     let pane = try XCTUnwrap(runtime.selectedWorkspaceTabStore.selectedTab?.paneContents.first?.id)
     let owner = OwnerPaneService(rows: try SessionRestoreFixture.validTwoTabRows(), serverID: "local")
     let coordinator = runtime.terminalMetadataCoordinator
+    coordinator.isAppActive = { true }
     let client = ServerServiceClient(transport: owner)
     runtime.restoreSelectedSessionFocus()
     XCTAssertEqual(runtime.terminalRuntimeRegistry.focusedPaneID, pane)
@@ -525,6 +526,7 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     runtime.restoreSelectedSessionFocus()
     XCTAssertEqual(runtime.terminalRuntimeRegistry.focusedPaneID, pane)
     let coordinator = runtime.terminalMetadataCoordinator
+    coordinator.isAppActive = { true }
     coordinator.observeNotifications(
       service: ServerActivityService(client: .init(transport: owner), owner: owner.identity),
       ownerID: owner.identity.serverID, workspaceStore: runtime.workspaceStore,

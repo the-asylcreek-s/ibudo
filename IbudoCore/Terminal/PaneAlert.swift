@@ -131,6 +131,7 @@ public struct PaneAlertScheduler: Sendable {
 
   private struct Pending {
     var alert: PaneAlert
+    var submittedAt: Date
     var readyAt: Date
   }
 
@@ -144,7 +145,10 @@ public struct PaneAlertScheduler: Sendable {
 
   public mutating func submit(_ alert: PaneAlert, now: Date) {
     if var held = pending[alert.paneID] {
-      if alert.outranks(held.alert) {
+      // Within the window both describe one event, so the stronger wins. Later, while the pane
+      // waits out its quiet interval, the newer one is the pane's current state.
+      let sameEvent = now <= held.submittedAt.addingTimeInterval(Self.coalesceWindow)
+      if sameEvent ? alert.outranks(held.alert) : alert.updatedAt > held.alert.updatedAt {
         held.alert = alert
         pending[alert.paneID] = held
       }
@@ -153,7 +157,7 @@ public struct PaneAlertScheduler: Sendable {
     let readyAt = max(
       now.addingTimeInterval(Self.coalesceWindow),
       lastPosted[alert.paneID].map { $0.addingTimeInterval(Self.minimumInterval) } ?? .distantPast)
-    pending[alert.paneID] = Pending(alert: alert, readyAt: readyAt)
+    pending[alert.paneID] = Pending(alert: alert, submittedAt: now, readyAt: readyAt)
   }
 
   /// Removes every alert that is ready. Those `shouldPost` refuses are dropped, and only the

@@ -144,6 +144,17 @@ struct PaneAlertSwiftPMTests {
     #expect(scheduler.nextReadyAt == start.addingTimeInterval(102))
   }
 
+  @Test func aNewerAlertReplacesAStaleStrongerOneWhileThePaneWaitsOutItsQuietInterval() {
+    var scheduler = PaneAlertScheduler()
+    scheduler.submit(alert(.done, at: 1), now: start)
+    #expect(scheduler.flush(now: start.addingTimeInterval(2), shouldPost: { _ in true }).count == 1)
+
+    scheduler.submit(alert(.blocked, at: 2), now: start.addingTimeInterval(10))
+    scheduler.submit(alert(.done, at: 3), now: start.addingTimeInterval(20))
+    let later = scheduler.flush(now: start.addingTimeInterval(32), shouldPost: { _ in true })
+    #expect(later.map(\.kind) == [.done])
+  }
+
   @Test func panesAreIndependent() {
     var scheduler = PaneAlertScheduler()
     scheduler.submit(alert(.done, at: 1, pane: "a"), now: start)

@@ -1,3 +1,4 @@
+import AppKit
 import IbudoCore
 import XCTest
 
@@ -58,6 +59,26 @@ final class PaneAlertCoordinatorTests: XCTestCase {
     successor.applyServerMetadata(
       .init(programStatus: [pane: [.init(state: .error, updatedAt: 8)]]))
     XCTAssertEqual(sink.alerts.map(\.kind), [.failed])
+  }
+
+  func testFocusedPaneNotificationWaitsInTheBackgroundAndIsAcknowledgedOnActivation() async throws {
+    let fixture = try await ProgramStatusFixture(isActive: false)
+    defer { fixture.stop() }
+    let sink = AlertSink(fixture.statuses)
+    fixture.focusPane()
+    try await waitUntil("the first history") { await fixture.owner.activityWaits >= 1 }
+
+    await fixture.owner.addNotification("fresh", terminal: fixture.pane.rawValue)
+    try await waitUntil("the alert") { sink.alerts.count == 1 }
+    XCTAssertEqual(fixture.coordinator.unreadNotificationCount(for: fixture.pane), 1)
+    let acknowledgements = { await fixture.owner.methods.filter {
+      $0 == "activity.acknowledge_terminal_notifications" }.count }
+    let beforeActivation = await acknowledgements()
+    XCTAssertEqual(beforeActivation, 0)
+
+    fixture.isActive.value = true
+    fixture.center.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+    try await waitUntil("the acknowledgement") { await acknowledgements() == 1 }
   }
 
   func testNotificationRowsAlreadyUnreadAtStartAreABaselineAndOnlyNewOnesRaise() async throws {
