@@ -53,7 +53,6 @@ public struct MainWindowView: View {
   private let sshProfilesPanelState: SSHProfilesPanelState
   private let dispatchWorkspaceTabAction: (ActionRequest) -> ActionDispatchResult
   private let dispatchGitBranchAction: GitBranchPickerDispatch
-  private let dispatchGitRemoteSyncAction: GitPanelRemoteSyncDispatch
   private let dispatchAsyncSnippetAction: SnippetsPanelAsyncActionDispatch?
   private let dispatchSnippetAction:
     (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) -> ActionDispatchResult
@@ -169,14 +168,6 @@ public struct MainWindowView: View {
         )
       )
     },
-    dispatchGitRemoteSyncAction: @escaping GitPanelRemoteSyncDispatch = {
-      _, _, completion in
-      completion(
-        .unavailable(
-          ActionUnavailable(
-            reason: "Action dispatch unavailable",
-            diagnosticCode: "dispatch_unavailable")))
-    },
     dispatchAsyncSnippetAction: SnippetsPanelAsyncActionDispatch? = nil,
     dispatchSnippetAction:
       @escaping (
@@ -289,7 +280,6 @@ public struct MainWindowView: View {
     self.sshProfilesPanelState = sshProfilesPanelState
     self.dispatchWorkspaceTabAction = dispatchWorkspaceTabAction
     self.dispatchGitBranchAction = dispatchGitBranchAction
-    self.dispatchGitRemoteSyncAction = dispatchGitRemoteSyncAction
     self.dispatchAsyncSnippetAction = dispatchAsyncSnippetAction
     self.dispatchSnippetAction = dispatchSnippetAction
     self.dispatchSSHAction = dispatchSSHAction
@@ -381,7 +371,6 @@ public struct MainWindowView: View {
           sshProfilesPanelState: sshProfilesPanelState,
           dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
           dispatchGitBranchAction: dispatchGitBranchAction,
-          dispatchGitRemoteSyncAction: dispatchGitRemoteSyncAction,
           dispatchAsyncSnippetAction: dispatchAsyncSnippetAction,
           dispatchSnippetAction: dispatchSnippetAction,
           dispatchSSHAction: dispatchSSHAction,
