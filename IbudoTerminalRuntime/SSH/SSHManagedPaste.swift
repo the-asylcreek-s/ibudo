@@ -25,22 +25,30 @@ extension TerminalRuntimeRegistry {
     case .image(let image):
       enqueueManagedPaste(
         origin: origin, metadata: image.metadata, session: session, byteCount: image.bytes.count, fileCount: 1
-      ) { registry, stage in
+      ) { registry, stage, progress in
         let bytes = try await image.pngData {
           (try? registry.validateUploadSession(session)) != nil
         }
         let (directory, path) = try await stage()
-        return [try await registry.uploadManagedImage(bytes, directory: directory, path: path, session: session)]
+        return [try await registry.uploadManagedImage(
+          bytes, directory: directory, path: path, session: session, progress: progress)]
       }
     case .files(let files, let metadata):
       enqueueManagedPaste(
         origin: origin, metadata: metadata, session: session,
         byteCount: files.reduce(0) { $0 + Int($1.size) }, fileCount: files.count
-      ) { registry, stage in
+      ) { registry, stage, progress in
         let (directory, path) = try await stage()
+        var completed: Int64 = 0
         return try await SSHFilePasteTransfer.uploadBatch(
           files, directory: path,
-          upload: { try await registry.uploadFile($0, destination: path, session: session) },
+          upload: { file in
+            let base = completed
+            let result = try await registry.uploadFile(
+              file, destination: path, session: session, progress: { await progress(base + $0) })
+            completed += file.size
+            return result
+          },
           validate: { try registry.validateUploadSession(session) },
           cleanup: { await registry.finishManagedPaste(directory, session: session, cleanup: true) })
       }
@@ -49,7 +57,8 @@ extension TerminalRuntimeRegistry {
   }
 
   private func uploadManagedImage(
-    _ bytes: Data, directory: ServerSSHPasteDirectory, path: String, session: SSHCapturedUploadSession
+    _ bytes: Data, directory: ServerSSHPasteDirectory, path: String, session: SSHCapturedUploadSession,
+    progress: @escaping SSHImagePasteCoordinator.Progress
   ) async throws -> String {
     let reader = SSHFileCopyReader(
       basename: "image.png", size: Int64(bytes.count), validate: {},
@@ -60,7 +69,7 @@ extension TerminalRuntimeRegistry {
     do {
       let result = try await managedUpload(
         reader, destination: path, session: session,
-        collisionPolicy: .keepBoth, progress: { _ in }, finalizing: {})
+        collisionPolicy: .keepBoth, progress: progress, finalizing: {})
       return result.path
     } catch {
       let cleaned = await finishManagedPaste(directory, session: session, cleanup: true)
@@ -72,7 +81,8 @@ extension TerminalRuntimeRegistry {
     origin: SSHImagePasteOrigin, metadata: SSHImagePasteClipboardMetadata,
     session: SSHCapturedUploadSession, byteCount: Int, fileCount: Int,
     upload: @escaping @MainActor (
-      TerminalRuntimeRegistry, @MainActor () async throws -> (ServerSSHPasteDirectory, String)
+      TerminalRuntimeRegistry, @MainActor () async throws -> (ServerSSHPasteDirectory, String),
+      @escaping SSHImagePasteCoordinator.Progress
     ) async throws -> [String]
   ) {
     var directory: ServerSSHPasteDirectory?
@@ -80,14 +90,14 @@ extension TerminalRuntimeRegistry {
       SSHImagePasteCoordinator.Operation(
         origin: origin, byteCount: byteCount, fileCount: fileCount,
         clipboardMetadata: metadata,
-        upload: { [weak self] _ in
+        upload: { [weak self] _, progress in
           guard let self else { throw SSHFileUploadError.staleSession }
-          return try await upload(self) {
+          return try await upload(self, {
             let created = try await self.createManagedPasteDirectory(session)
             directory = created
             guard let path = created.directory else { throw SSHFileUploadError.protocolFailure }
             return (created, path)
-          }
+          }, progress)
         },
         cleanup: { [weak self] _ in
           guard let self, let directory else { return false }

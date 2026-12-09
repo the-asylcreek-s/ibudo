@@ -58,7 +58,24 @@ struct PaneAttentionSwiftPMTests {
         == PaneProgressBar(percent: 30, tone: .accent))
   }
 
+  @Test func uploadFillsTheBarOnlyWhenNothingElseDoes() {
+    let alone = PaneStatus(sources: .init(upload: 40))
+    #expect(alone.bar == PaneProgressBar(percent: 40, tone: .accent))
+    #expect(alone.indicator == nil)
+    #expect(
+      PaneStatus(sources: .init(progress: osc94, upload: 40)).bar
+        == PaneProgressBar(percent: 30, tone: .accent))
+    #expect(
+      PaneStatus(sources: .init(records: [record(.working, progress: 80)], upload: 40)).bar
+        == PaneProgressBar(percent: 80, tone: .accent))
+    #expect(!PaneStatusSources(upload: 0).isEmpty)
+  }
+
   // MARK: Items
+
+  @Test func uploadContributesNoItem() {
+    #expect(PaneAttentionItem(paneID: "p", sources: .init(upload: 40)) == nil)
+  }
 
   @Test func osc94AloneContributesNoItem() {
     #expect(PaneAttentionItem(paneID: "p", sources: .init(progress: osc94)) == nil)
