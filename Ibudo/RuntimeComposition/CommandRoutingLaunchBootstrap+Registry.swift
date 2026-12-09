@@ -858,6 +858,7 @@ extension CommandRoutingLaunchBootstrap {
             return descriptor.availability(request, context)
           }
         },
+        paletteOptions: descriptor.paletteOptions,
         asyncHandler: graph.panels.scopedHandler(descriptor.asyncHandler, for: descriptor.id),
         handler: descriptor.handler)
     })

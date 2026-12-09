@@ -299,7 +299,7 @@ final class GitRemoteSyncWorkflowCoordinator {
 
     var unresolvedBlock = projections[repositoryID]?.unresolvedBlock
     if refreshAcceptance?.accepted == true, outcome == .succeeded,
-      case .fetch(let remoteName) = request.action
+      let remoteName = Self.fetchedRemote(request.action, block: unresolvedBlock)
     {
       unresolvedBlock = GitRemoteSyncPolicy.unresolvedBlock(
         afterAcceptedFetchOf: remoteName, repositoryID: repositoryID,
@@ -343,10 +343,21 @@ final class GitRemoteSyncWorkflowCoordinator {
     projectionChanged(repositoryID, projection)
   }
 
+  /// The one remote a successful fetch refreshed; `fetch --all` refreshed them all.
+  private static func fetchedRemote(
+    _ action: GitRemoteSyncAction, block: GitRemoteSyncUnresolvedBlock?
+  ) -> GitRemoteName? {
+    switch action {
+    case .fetch(let remote), .fetchPrune(let remote): remote
+    case .fetchAll: block?.remoteName
+    default: nil
+    }
+  }
+
   private static func isBlockedByUnresolvedState(_ action: GitRemoteSyncAction) -> Bool {
     switch action {
-    case .push, .publish: true
-    case .fetch, .pull: false
+    case .push, .publish, .deleteRemoteBranch: true
+    case .fetch, .fetchPrune, .fetchAll, .pull, .pullMerge, .pullRebase: false
     }
   }
 
@@ -356,7 +367,8 @@ final class GitRemoteSyncWorkflowCoordinator {
     switch action {
     case .push: .push
     case .publish: .publish
-    case .fetch, .pull: nil
+    case .deleteRemoteBranch: .deleteRemoteBranch
+    case .fetch, .fetchPrune, .fetchAll, .pull, .pullMerge, .pullRebase: nil
     }
   }
 
@@ -364,8 +376,11 @@ final class GitRemoteSyncWorkflowCoordinator {
     for action: GitRemoteSyncAction, authority: GitRemoteSyncAuthority
   ) -> GitRemoteName? {
     switch action {
-    case .fetch(let remoteName), .publish(let remoteName): remoteName
-    case .push, .pull: authority.upstream?.remoteName
+    case .fetch(let remoteName), .fetchPrune(let remoteName), .publish(let remoteName),
+      .deleteRemoteBranch(let remoteName, _, _):
+      remoteName
+    case .push, .pull, .pullMerge, .pullRebase: authority.upstream?.remoteName
+    case .fetchAll: nil
     }
   }
 }

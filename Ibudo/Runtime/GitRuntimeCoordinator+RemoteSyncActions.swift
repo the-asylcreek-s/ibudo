@@ -27,11 +27,52 @@ extension GitRuntimeCoordinator {
     }
     let policy = GitRemoteSyncPolicy.availability(
       for: cachedRemoteSyncInput(model: model, resolved: resolved, snapshot: snapshot))
-    return resolveRemoteSyncAction(
-      request,
-      availability: availability(for: request.id, in: policy),
+    if request.id == "git.fetch_all" {
+      // Needs no remote of its own; it runs whenever Fetch could run.
+      if case .unavailable(let reason) = policy.fetch {
+        return .rejected(GitRemoteSyncActionHandlers.unavailable(reason))
+      }
+      return .accepted(.fetchAll)
+    }
+    let plainID = Self.plainRemoteSyncActionID(request.id)
+    let resolution = resolveRemoteSyncAction(
+      request, plainID: plainID,
+      availability: availability(for: plainID, in: policy),
       configuredRemotes: snapshot.configuredRemoteNames,
       hasUnresolvedBlock: hasUnresolvedBlock(model, repositoryID: resolved.repositoryID))
+    guard case .accepted(let action) = resolution else { return resolution }
+    return .accepted(Self.variant(of: action, for: request.id))
+  }
+
+  /// The ⌘K variants of Fetch, Pull and Publish for the focused repository.
+  func remoteSyncVariants(
+    for context: ActionContextSnapshot
+  ) -> GitRemoteSyncVariantAvailability {
+    guard let model = remoteSyncModel(matching: context),
+      let resolved = model.state.resolvedContext,
+      let snapshot = resolved.snapshot
+    else { return .none }
+    return GitRemoteSyncPolicy.variants(
+      for: cachedRemoteSyncInput(model: model, resolved: resolved, snapshot: snapshot))
+  }
+
+  private static func plainRemoteSyncActionID(_ id: ActionID) -> ActionID {
+    switch id.rawValue {
+    case "git.fetch_prune": "git.fetch"
+    case "git.pull_merge", "git.pull_rebase": "git.pull"
+    default: id
+    }
+  }
+
+  private static func variant(
+    of action: GitRemoteSyncAction, for id: ActionID
+  ) -> GitRemoteSyncAction {
+    switch (id.rawValue, action) {
+    case ("git.fetch_prune", .fetch(let remote)): .fetchPrune(remote)
+    case ("git.pull_merge", .pull): .pullMerge
+    case ("git.pull_rebase", .pull): .pullRebase
+    default: action
+    }
   }
 
   func dispatchRemoteSyncAction(
@@ -153,6 +194,7 @@ extension GitRuntimeCoordinator {
 
   private func resolveRemoteSyncAction(
     _ request: ActionRequest,
+    plainID: ActionID,
     availability: GitRemoteSyncAvailability,
     configuredRemotes: [GitRemoteName],
     hasUnresolvedBlock: Bool
@@ -169,7 +211,7 @@ extension GitRuntimeCoordinator {
       if action.remoteName == selectedRemote { return .accepted(action) }
       // Policy picked a remote (upstream or the only one). Fetch may still name any configured
       // remote unless an unresolved outcome pins the fetch to another one.
-      guard request.id == "git.fetch", configuredRemotes.contains(selectedRemote),
+      guard plainID == "git.fetch", configuredRemotes.contains(selectedRemote),
         !hasUnresolvedBlock
       else { return .rejected(GitRemoteSyncActionHandlers.remoteNotConfigured()) }
       return .accepted(.fetch(selectedRemote))
@@ -203,23 +245,40 @@ extension GitRuntimeCoordinator {
       upstream: authority.upstream,
       aheadCount: 0,
       behindCount: 0)
-    let policy = GitRemoteSyncPolicy.availability(
-      for: .localRepository(
-        cached,
-        isBusy: model.remoteSyncProjection?.projection.pending != nil,
-        isAuthorityStale: false,
-        unresolvedBlock: model.remoteSyncProjection?.projection.unresolvedBlock))
-    let available: GitRemoteSyncAvailability
+    let input = GitRemoteSyncPolicyInput.localRepository(
+      cached,
+      isBusy: model.remoteSyncProjection?.projection.pending != nil,
+      isAuthorityStale: false,
+      unresolvedBlock: model.remoteSyncProjection?.projection.unresolvedBlock)
+    let policy = GitRemoteSyncPolicy.availability(for: input)
+    // The variants share their plain action's availability.
+    let plain: GitRemoteSyncAction
     switch action {
+    case .fetchPrune(let remote): plain = .fetch(remote)
+    case .pullMerge, .pullRebase: plain = .pull
+    default: plain = action
+    }
+    let available: GitRemoteSyncAvailability
+    switch plain {
     case .fetch: available = policy.fetch
+    case .fetchAll:
+      if case .unavailable(let reason) = policy.fetch {
+        return GitRemoteSyncActionHandlers.unavailable(reason)
+      }
+      return nil
     case .pull: available = policy.pull
     case .push: available = policy.push
     case .publish: available = policy.publish
+    case .deleteRemoteBranch(let remote, _, _):
+      return GitRemoteSyncPolicy.deleteRemoteBranchUnavailableReason(remote: remote, for: input)
+        .map(GitRemoteSyncActionHandlers.unavailable)
+    case .fetchPrune, .pullMerge, .pullRebase:
+      return GitRemoteSyncActionHandlers.staleContext()
     }
     switch available {
     case .available(let exact):
-      if exact == action { return nil }
-      if case .fetch(let remote) = action, authority.configuredRemoteNames.contains(remote),
+      if exact == plain { return nil }
+      if case .fetch(let remote) = plain, authority.configuredRemoteNames.contains(remote),
         !hasUnresolvedBlock(model, repositoryID: authority.repositoryID)
       {
         return nil

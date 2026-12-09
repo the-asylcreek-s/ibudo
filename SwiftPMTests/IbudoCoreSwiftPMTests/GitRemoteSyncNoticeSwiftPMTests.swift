@@ -54,6 +54,34 @@ struct GitRemoteSyncNoticeSwiftPMTests {
     #expect(notice?.isFailure == false)
   }
 
+  @Test(arguments: [
+    (GitRemoteSyncAction.fetchPrune(origin), "Fetched origin (pruned)", "Fetch failed"),
+    (.fetchAll, "Fetched all remotes", "Fetch failed"),
+    (.pullMerge, "Pulled from origin", "Pull failed"),
+    (.pullRebase, "Pulled from origin", "Pull failed"),
+    (
+      .deleteRemoteBranch(origin, try! GitFullRef("refs/heads/topic/x"), objectID),
+      "Deleted origin/topic/x", "Delete origin/topic/x failed"
+    ),
+  ])
+  func networkVariantsAreNamedByWhatTheyDid(
+    action: GitRemoteSyncAction, success: String, failure: String
+  ) {
+    #expect(Self.success(action, Self.snapshot())?.title == success)
+    let failed = GitRemoteSyncNotice.make(
+      action: action, outcome: .notApplied(.rejected), diagnosticCode: nil, snapshot: nil)
+    #expect(failed?.title == failure)
+    #expect(failed?.isFailure == true)
+  }
+
+  @Test
+  func deletingARemoteBranchSaysNothingAboutTheCurrentBranch() {
+    let action = GitRemoteSyncAction.deleteRemoteBranch(
+      Self.origin, try! GitFullRef("refs/heads/topic"), Self.objectID)
+
+    #expect(Self.success(action, Self.snapshot())?.body == "")
+  }
+
   @Test
   func detachedHeadOrMissingSnapshotHasNoRelation() {
     #expect(Self.success(.fetch(Self.origin), Self.snapshot(detached: true))?.body == "")

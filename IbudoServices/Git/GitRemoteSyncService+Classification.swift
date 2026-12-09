@@ -6,10 +6,18 @@ extension GitRemoteSyncService {
     action: GitRemoteSyncAction, authority: GitRemoteSyncAuthority
   ) -> GitRemoteSyncOperands? {
     switch action {
-    case .fetch(let remote):
+    case .fetch(let remote), .fetchPrune(let remote):
       guard authority.configuredRemoteNames.contains(remote) else { return nil }
       return GitRemoteSyncOperands(remote: remote, source: nil, destination: nil)
-    case .pull:
+    case .fetchAll:
+      // Names no single remote; the service runs it without operands.
+      return nil
+    case .deleteRemoteBranch(let remote, let ref, _):
+      guard authority.configuredRemoteNames.contains(remote),
+        ref.rawValue.hasPrefix("refs/heads/"), ref.rawValue.count > "refs/heads/".count
+      else { return nil }
+      return GitRemoteSyncOperands(remote: remote, source: nil, destination: ref)
+    case .pull, .pullMerge, .pullRebase:
       guard let source = authority.localFullRef, let upstream = authority.upstream,
         upstream.hasTrackingAuthority,
         authority.configuredRemoteNames.contains(upstream.remoteName)
@@ -44,10 +52,12 @@ extension GitRemoteSyncService {
       captured.localFullRef == live.localFullRef
     else { return false }
     switch action {
-    case .fetch(let remote):
+    case .fetch(let remote), .fetchPrune(let remote), .deleteRemoteBranch(let remote, _, _):
       return captured.configuredRemoteNames.contains(remote)
         && live.configuredRemoteNames.contains(remote)
-    case .pull:
+    case .fetchAll:
+      return !live.configuredRemoteNames.isEmpty
+    case .pull, .pullMerge, .pullRebase:
       return captured.upstream == live.upstream
     case .push:
       return captured.localObjectID == live.localObjectID
@@ -77,7 +87,9 @@ extension GitRemoteSyncService {
         && live.configuredRemoteNames.contains(remote)
     case .publish:
       return live.upstream == nil && live.configuredRemoteNames.contains(remote)
-    case .fetch, .pull:
+    case .deleteRemoteBranch:
+      return live.configuredRemoteNames.contains(remote)
+    case .fetch, .fetchPrune, .fetchAll, .pull, .pullMerge, .pullRebase:
       return false
     }
   }

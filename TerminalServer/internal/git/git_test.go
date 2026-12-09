@@ -302,6 +302,26 @@ func TestHostGitReadShapesAndMutationLeaseBoundary(t *testing.T) {
 		}
 	}
 }
+func TestHostGitNetworkVariantsNeedALeaseExceptReadbacks(t *testing.T) {
+	t.Parallel()
+	for _, args := range [][]string{{"ls-remote", "--symref", "--", "origin", "HEAD"}, {"ls-remote", "--", "origin", "refs/heads/feature"}} {
+		if gitRequiresLease(gitrepository.Request{Method: "git.run", Arguments: args}) {
+			t.Fatalf("readback needs lease: %v", args)
+		}
+	}
+	for _, args := range [][]string{
+		{"fetch", "--prune", "--", "origin"},
+		{"fetch", "--all"},
+		{"pull", "--no-edit", "--no-rebase", "origin", "refs/heads/main"},
+		{"pull", "--rebase", "origin", "refs/heads/main"},
+		{"push", "--porcelain", "--delete", "--", "origin", "refs/heads/feature"},
+	} {
+		if !gitRequiresLease(gitrepository.Request{Method: "git.run", Arguments: args}) {
+			t.Fatalf("network mutation missing lease: %v", args)
+		}
+	}
+}
+
 func TestHostGitIdleLeaseCancelsRunningChild(t *testing.T) {
 	t.Parallel()
 	g, repo := gitFixture(t)

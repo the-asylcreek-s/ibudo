@@ -7,14 +7,27 @@ extension BuiltInActions {
     [
       remoteSyncDescriptor(
         id: "git.fetch", title: "Fetch", payloadSchema: selectedRemoteSchema,
-        actions: actions, handler: actions.fetch),
+        actions: actions, handler: actions.fetch,
+        paletteOptions: { fetchOptions(actions.variants($0)) }),
       remoteSyncDescriptor(
-        id: "git.pull", title: "Pull", actions: actions, handler: actions.pull),
+        id: "git.fetch_prune", title: "Fetch and Prune", payloadSchema: selectedRemoteSchema,
+        actions: actions, handler: actions.fetchPrune),
+      remoteSyncDescriptor(
+        id: "git.fetch_all", title: "Fetch All Remotes",
+        actions: actions, handler: actions.fetchAll),
+      remoteSyncDescriptor(
+        id: "git.pull", title: "Pull", actions: actions, handler: actions.pull,
+        paletteOptions: { context in pullOptions(actions.variants(context), context: context) }),
+      remoteSyncDescriptor(
+        id: "git.pull_merge", title: "Pull (Merge)", actions: actions, handler: actions.pullMerge),
+      remoteSyncDescriptor(
+        id: "git.pull_rebase", title: "Pull (Rebase)", actions: actions, handler: actions.pullRebase),
       remoteSyncDescriptor(
         id: "git.push", title: "Push", actions: actions, handler: actions.push),
       remoteSyncDescriptor(
         id: "git.publish", title: "Publish", payloadSchema: selectedRemoteSchema,
-        actions: actions, handler: actions.publish),
+        actions: actions, handler: actions.publish,
+        paletteOptions: { publishOptions(actions.variants($0)) }),
     ]
   }
 
@@ -23,7 +36,8 @@ extension BuiltInActions {
     title: String,
     payloadSchema: ActionPayloadSchema = .empty,
     actions: GitRemoteSyncActionHandlers,
-    handler: @escaping AsyncActionHandler
+    handler: @escaping AsyncActionHandler,
+    paletteOptions: (@Sendable (ActionContextSnapshot) -> ActionPaletteOptions)? = nil
   ) -> ActionDescriptor {
     descriptor(
       id: id,
@@ -35,7 +49,77 @@ extension BuiltInActions {
       recordsActivity: true,
       handlesUnavailableAsyncDispatch: true,
       availability: actions.availability,
+      paletteOptions: paletteOptions,
       asyncHandler: handler)
+  }
+
+  private static let chooseRemoteReason = "Choose a remote"
+
+  private static func fetchOptions(
+    _ variants: GitRemoteSyncVariantAvailability
+  ) -> ActionPaletteOptions {
+    ActionPaletteOptions(
+      primaryDisabledReason: variants.fetchRequiresRemote ? chooseRemoteReason : nil,
+      variants: variants.fetch.compactMap { variant in
+        switch variant {
+        case .fetch(let remote):
+          return .init(
+            title: "Fetch \(remote.rawValue)", request: remoteRequest("git.fetch", remote))
+        case .fetchPrune(let remote?):
+          return .init(
+            title: "Fetch \(remote.rawValue) and Prune",
+            request: remoteRequest("git.fetch_prune", remote))
+        case .fetchPrune(nil):
+          return .init(title: "Fetch and Prune", request: ActionRequest(id: "git.fetch_prune"))
+        case .fetchAll:
+          return .init(title: "Fetch All Remotes", request: ActionRequest(id: "git.fetch_all"))
+        default:
+          return nil
+        }
+      })
+  }
+
+  private static func pullOptions(
+    _ variants: GitRemoteSyncVariantAvailability, context: ActionContextSnapshot
+  ) -> ActionPaletteOptions {
+    ActionPaletteOptions(
+      primaryDisabledReason: nil,
+      variants: variants.pull.compactMap { variant in
+        switch variant {
+        case .pullMerge:
+          return .init(title: "Pull (Merge)", request: ActionRequest(id: "git.pull_merge"))
+        case .pullRebase:
+          return .init(title: "Pull (Rebase)", request: ActionRequest(id: "git.pull_rebase"))
+        case .fastForwardOnly(let ref):
+          guard let repository = context.repo?.repositoryID else { return nil }
+          return .init(
+            title: "Pull (Fast-forward Only)",
+            request: ActionRequest(
+              id: .init(GitBranchActionID.fastForwardBranch.rawValue),
+              payload: [
+                "repository_id": .string(repository.root),
+                "full_ref_name": .string(ref.rawValue),
+              ]))
+        default:
+          return nil
+        }
+      })
+  }
+
+  private static func publishOptions(
+    _ variants: GitRemoteSyncVariantAvailability
+  ) -> ActionPaletteOptions {
+    ActionPaletteOptions(
+      primaryDisabledReason: variants.publishRequiresRemote ? chooseRemoteReason : nil,
+      variants: variants.publish.compactMap { variant in
+        guard case .publish(let remote) = variant else { return nil }
+        return .init(
+          title: "Publish to \(remote.rawValue)", request: remoteRequest("git.publish", remote))
+      })
+  }
+
+  private static func remoteRequest(_ id: ActionID, _ remote: GitRemoteName) -> ActionRequest {
+    ActionRequest(id: id, payload: ["remote": .string(remote.rawValue)])
   }
 
   private static let selectedRemoteSchema = ActionPayloadSchema(fields: [

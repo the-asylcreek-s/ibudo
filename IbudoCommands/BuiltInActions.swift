@@ -170,6 +170,7 @@ public enum BuiltInActions {
     recordsActivity: Bool = false,
     handlesUnavailableAsyncDispatch: Bool = false,
     availability: @escaping ActionAvailabilityEvaluator,
+    paletteOptions: (@Sendable (ActionContextSnapshot) -> ActionPaletteOptions)? = nil,
     asyncHandler: AsyncActionHandler? = nil,
     handler: ActionHandler? = nil
   ) -> ActionDescriptor {
@@ -186,6 +187,7 @@ public enum BuiltInActions {
       recordsActivity: recordsActivity,
       handlesUnavailableAsyncDispatch: handlesUnavailableAsyncDispatch,
       availability: availability,
+      paletteOptions: paletteOptions,
       asyncHandler: asyncHandler,
       handler: handler ?? { request, _, _ in
         .unavailable(

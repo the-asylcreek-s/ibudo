@@ -141,7 +141,9 @@ final class RuntimeLaunchBootstrapGitRemoteSyncEffectsTests: XCTestCase {
         switch action {
         case .push: outcome = .unresolved
         case .fetch: outcome = await fetchOutcome.value()
-        case .pull, .publish: outcome = .succeeded
+        case .fetchPrune, .fetchAll, .pull, .pullMerge, .pullRebase, .publish,
+          .deleteRemoteBranch:
+          outcome = .succeeded
         }
         return GitRemoteSyncServiceResult(
           commandStartDisposition: .started, outcome: outcome,
@@ -162,6 +164,12 @@ final class RuntimeLaunchBootstrapGitRemoteSyncEffectsTests: XCTestCase {
     XCTAssertNotNil(coordinator.projection(for: GitRepositoryID(root: root))?.unresolvedBlock)
     XCTAssertFalse(coordinator.start(Self.request(root: root, action: .push)).accepted)
     XCTAssertFalse(coordinator.start(Self.request(root: root, action: .publish(origin))).accepted)
+    let doomed = try GitFullRef("refs/heads/gone")
+    let oid = try GitObjectID(String(repeating: "a", count: 40))
+    XCTAssertFalse(
+      coordinator.start(
+        Self.request(root: root, action: .deleteRemoteBranch(origin, doomed, oid))
+      ).accepted)
 
     await fetchOutcome.set(.authenticationRequired)
     XCTAssertTrue(coordinator.start(Self.request(root: root, action: .fetch(origin))).accepted)

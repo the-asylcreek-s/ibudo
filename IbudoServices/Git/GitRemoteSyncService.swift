@@ -181,13 +181,26 @@ public actor GitRemoteSyncService {
           outcome: .cancelled, code: "git_remote_sync_cancelled",
           message: "The Git network operation was cancelled before it started."))
     }
+    // Fetching every remote names no single remote, so it has no operands.
+    if case .fetchAll = action {
+      guard !live.configuredRemoteNames.isEmpty else {
+        return rejected(
+          Self.notStarted(
+            outcome: .notApplied(.rejected), code: "git_remote_sync_authority_invalid",
+            message: "No configured remote is available to fetch."))
+      }
+      lifecycle.emit(.preflightCompleted, since: preflightStartedAt)
+      return await executeFetch(
+        action: action, arguments: ["fetch", "--all"],
+        repoRoot: repoRoot, requestID: requestID, lifecycle: lifecycle)
+    }
     guard let operands = Self.operands(action: action, authority: live) else {
       return rejected(
         Self.notStarted(
           outcome: .notApplied(.rejected), code: "git_remote_sync_authority_invalid",
           message: "The exact configured remote and branch authority is unavailable."))
     }
-    if case .pull = action, operands.remote.rawValue.hasPrefix("-") {
+    if action.isPull, operands.remote.rawValue.hasPrefix("-") {
       return rejected(
         Self.notStarted(
           outcome: .notApplied(.rejected), code: "git_remote_pull_option_like_remote",
@@ -198,53 +211,71 @@ public actor GitRemoteSyncService {
     switch action {
     case .fetch:
       return await executeFetch(
-        operands: operands, repoRoot: repoRoot, requestID: requestID, lifecycle: lifecycle)
-    case .pull:
+        action: action, arguments: ["fetch", "--", operands.remote.rawValue],
+        repoRoot: repoRoot, requestID: requestID, lifecycle: lifecycle)
+    case .fetchPrune:
+      return await executeFetch(
+        action: action, arguments: ["fetch", "--prune", "--", operands.remote.rawValue],
+        repoRoot: repoRoot, requestID: requestID, lifecycle: lifecycle)
+    case .fetchAll:
+      return Self.started(
+        action: action, outcome: .unresolved, code: "git_remote_sync_action_invalid",
+        message: "The Git network operation could not be classified.")
+    case .pull, .pullMerge, .pullRebase:
       return await executePull(
-        operands: operands, repoRoot: repoRoot, requestID: requestID, lifecycle: lifecycle)
+        action: action, operands: operands, repoRoot: repoRoot, requestID: requestID,
+        lifecycle: lifecycle)
     case .push, .publish:
       return await executePushLike(
         action: action, captured: captured, executionContext: executionContext,
         operands: operands,
         repoRoot: repoRoot, requestID: requestID, lifecycle: lifecycle)
+    case .deleteRemoteBranch:
+      return await executeDeleteRemoteBranch(
+        action: action, captured: captured, executionContext: executionContext,
+        operands: operands, repoRoot: repoRoot, requestID: requestID, lifecycle: lifecycle)
     }
   }
 
   private func executeFetch(
-    operands: GitRemoteSyncOperands, repoRoot: String, requestID: GitRequestID,
+    action: GitRemoteSyncAction, arguments: [String], repoRoot: String, requestID: GitRequestID,
     lifecycle: GitRemoteSyncLifecycle
   ) async -> GitRemoteSyncServiceResult {
     let result = await runNetwork(
-      repoRoot: repoRoot, requestID: requestID,
-      arguments: ["fetch", "--", operands.remote.rawValue],
+      repoRoot: repoRoot, requestID: requestID, arguments: arguments,
       command: .fetch, lifecycle: lifecycle)
-    return Self.classifySimple(
-      result, action: .fetch(operands.remote), successCode: "git_remote_fetch_succeeded")
+    return Self.classifySimple(result, action: action, successCode: "git_remote_fetch_succeeded")
   }
 
   private func executePull(
-    operands: GitRemoteSyncOperands, repoRoot: String, requestID: GitRequestID,
-    lifecycle: GitRemoteSyncLifecycle
+    action: GitRemoteSyncAction, operands: GitRemoteSyncOperands, repoRoot: String,
+    requestID: GitRequestID, lifecycle: GitRemoteSyncLifecycle
   ) async -> GitRemoteSyncServiceResult {
     guard let destination = operands.destination else {
       return Self.notStarted(
         outcome: .notApplied(.rejected), code: "git_remote_sync_authority_invalid",
         message: "The exact upstream ref is unavailable.")
     }
+    let strategy: [String]
+    switch action {
+    case .pullMerge: strategy = ["--no-edit", "--no-rebase"]
+    case .pullRebase: strategy = ["--rebase"]
+    default: strategy = ["--no-edit"]
+    }
     let result = await runNetwork(
       repoRoot: repoRoot, requestID: requestID,
-      arguments: ["pull", "--no-edit", operands.remote.rawValue, destination.rawValue],
+      arguments: ["pull"] + strategy + [operands.remote.rawValue, destination.rawValue],
       command: .pull, lifecycle: lifecycle)
     guard result.didStart || result.outcomeUncertain else {
       return Self.classifySimple(
-        result, action: .pull, successCode: "git_remote_pull_succeeded")
+        result, action: action, successCode: "git_remote_pull_succeeded")
     }
     if result.outcomeUncertain {
-      return Self.startedFromFailure(result, action: .pull, defaultCode: "git_remote_pull_unresolved")
+      return Self.startedFromFailure(result, action: action, defaultCode: "git_remote_pull_unresolved")
     }
     guard let observer = pullContinuationObserver else {
       return Self.started(
-        action: .pull, outcome: .unresolved,
+        action: action, outcome: .unresolved,
         code: "git_remote_pull_evidence_unavailable",
         message: "Pull continuation and local operation evidence is unavailable.")
     }
@@ -254,18 +285,18 @@ public actor GitRemoteSyncService {
         observer: observer, repoRoot: repoRoot, requestID: requestID)
     } catch {
       return Self.started(
-        action: .pull, outcome: .unresolved,
+        action: action, outcome: .unresolved,
         code: "git_remote_pull_evidence_unavailable",
         message: "Pull continuation and local operation evidence could not be read.")
     }
     if continuation.needsUserAction {
       return Self.started(
-        action: .pull, outcome: .needsUserAction,
+        action: action, outcome: .needsUserAction,
         code: "git_remote_pull_needs_user_action",
         message: "Complete or abort the current merge or rebase in Git before continuing.")
     }
     return Self.classifySimple(
-      result, action: .pull, successCode: "git_remote_pull_succeeded")
+      result, action: action, successCode: "git_remote_pull_succeeded")
   }
 
   private func executePushLike(
@@ -337,7 +368,7 @@ public actor GitRemoteSyncService {
         "push", "--porcelain", "--set-upstream", "--", operands.remote.rawValue,
         "\(source.rawValue):\(destination.rawValue)",
       ]
-    case .fetch, .pull:
+    case .fetch, .fetchPrune, .fetchAll, .pull, .pullMerge, .pullRebase, .deleteRemoteBranch:
       return Self.started(
         action: action, outcome: .unresolved, code: "git_remote_sync_action_invalid",
         message: "The Git network operation could not be classified.")
@@ -394,7 +425,7 @@ public actor GitRemoteSyncService {
     return reconciled
   }
 
-  private func liveAuthority(
+  func liveAuthority(
     captured: GitRemoteSyncAuthority,
     executionContext: GitRemoteSyncExecutionContext?,
     repoRoot: String,
@@ -447,7 +478,7 @@ public actor GitRemoteSyncService {
     return await verification.value
   }
 
-  private func runNetwork(
+  func runNetwork(
     repoRoot: String, requestID: GitRequestID, arguments: [String],
     command: GitRemoteSyncLifecycleEvent.Command, lifecycle: GitRemoteSyncLifecycle
   ) async -> GitCommandResult {
@@ -463,7 +494,7 @@ public actor GitRemoteSyncService {
     return result
   }
 
-  private func runCancellationShieldedReadback(
+  func runCancellationShieldedReadback(
     repoRoot: String, requestID: GitRequestID, arguments: [String],
     lifecycle: GitRemoteSyncLifecycle
   ) async -> GitCommandResult {

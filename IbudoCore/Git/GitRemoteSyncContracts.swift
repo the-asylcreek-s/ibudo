@@ -51,16 +51,37 @@ public struct GitFullRef: Sendable, Codable, Equatable, Hashable {
 
 public enum GitRemoteSyncAction: Sendable, Codable, Equatable, Hashable {
   case fetch(GitRemoteName)
+  case fetchPrune(GitRemoteName)
+  case fetchAll
   case pull
+  case pullMerge
+  case pullRebase
   case push
   case publish(GitRemoteName)
+  /// Deletes `refs/heads/<x>` on the remote, only while it still points at the confirmed object.
+  case deleteRemoteBranch(GitRemoteName, GitFullRef, GitObjectID)
 
   public var remoteName: GitRemoteName? {
     switch self {
-    case .fetch(let remoteName), .publish(let remoteName):
+    case .fetch(let remoteName), .fetchPrune(let remoteName), .publish(let remoteName),
+      .deleteRemoteBranch(let remoteName, _, _):
       remoteName
-    case .pull, .push:
+    case .fetchAll, .pull, .pullMerge, .pullRebase, .push:
       nil
+    }
+  }
+
+  public var isFetch: Bool {
+    switch self {
+    case .fetch, .fetchPrune, .fetchAll: true
+    default: false
+    }
+  }
+
+  public var isPull: Bool {
+    switch self {
+    case .pull, .pullMerge, .pullRebase: true
+    default: false
     }
   }
 }
@@ -179,6 +200,7 @@ public struct GitRemoteSyncPendingOperation: Sendable, Codable, Equatable, Hasha
 public enum GitRemoteSyncBlockedAction: String, Sendable, Codable, Equatable, Hashable {
   case push
   case publish
+  case deleteRemoteBranch = "delete_remote_branch"
 }
 
 public struct GitRemoteSyncUnresolvedBlock: Sendable, Codable, Equatable, Hashable {
