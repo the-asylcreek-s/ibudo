@@ -505,9 +505,7 @@ func TestGitHubMergeWorkerAuthorization(t *testing.T) {
 					if writes.Load() != 0 {
 						return fixtureHTTP(200, f.fixturePR("MERGED"))
 					}
-					if reads.Add(1) == 1 {
-						return fixtureHTTP(200, f.fixturePR("OPEN")) // Admission.
-					}
+					reads.Add(1)
 					var snapshot struct {
 						Data struct {
 							Repository map[string]json.RawMessage
@@ -569,8 +567,8 @@ func TestGitHubMergeWorkerAuthorization(t *testing.T) {
 			} else if done.Result.Outcome != "not_applied" || done.Result.Failure != test.failure || writes.Load() != 0 {
 				t.Fatalf("guard result: %+v, writes=%d", done.Result, writes.Load())
 			}
-			if reads.Load() != 2 || rules.Load() != 1 {
-				t.Fatalf("pre-write reads including admission: GraphQL=%d, REST=%d; want 2, 1", reads.Load(), rules.Load())
+			if reads.Load() != 1 || rules.Load() != 1 {
+				t.Fatalf("pre-write reads: GraphQL=%d, REST=%d; want 1, 1", reads.Load(), rules.Load())
 			}
 		})
 	}
@@ -581,6 +579,9 @@ func TestGitHubMutationRejectsUnboundSpoofedStaleAndDenied(t *testing.T) {
 	f := newGitHubWorkflowFixture(t)
 	var reads, writes atomic.Int32
 	f.transport = func(r *http.Request) (*http.Response, error) {
+		if r.Method == "GET" {
+			return fixtureHTTP(200, "[]") // The worker's base rules read.
+		}
 		if r.URL.Path != "/graphql" || !strings.Contains(fixtureJSON(r), "query(") {
 			writes.Add(1)
 			return fixtureHTTP(500, "{}")
@@ -604,8 +605,11 @@ func TestGitHubMutationRejectsUnboundSpoofedStaleAndDenied(t *testing.T) {
 		if r := fixtureMutationRPC(t, h, ctx, "begin", scope, wrongTarget); r.Error == nil || r.Error.Code != "stale_context" {
 			t.Fatalf("spoofed target: %+v", r.Error)
 		}
-		if r := fixtureMutationRPC(t, h, ctx, "begin", scope, input); r.Error == nil || r.Error.Code != "stale_context" {
-			t.Fatalf("stale head: %+v", r.Error)
+		stale := scope
+		stale.OperationID = fmt.Sprintf("stale-%t", direct)
+		fixtureStatus(t, fixtureMutationRPC(t, h, ctx, "begin", stale, input))
+		if done := fixtureAwait(t, h, stale, func(s github.Status) bool { return s.Result != nil }); done.Result.Outcome != "not_applied" || done.Result.Failure != "stale_context" {
+			t.Fatalf("stale head: %+v", done.Result)
 		}
 		h.storage.SetStartupError(storage.ErrUnavailable)
 		if r := fixtureMutationRPC(t, h, ctx, "begin", scope, input); r.Error == nil || r.Error.Code != "storage_unavailable" {
