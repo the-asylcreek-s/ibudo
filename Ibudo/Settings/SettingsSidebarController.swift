@@ -165,7 +165,7 @@ final class SettingsSearchField: NSSearchField, ThemeRefreshing {
     height.constant = IbudoTheme.scaled(24)
     height.isActive = true
     // The native icons keep their size; symbols at the scaled size grow with the text.
-    let icon = NSImage.SymbolConfiguration(pointSize: IbudoTheme.scaled(12), weight: .regular)
+    let icon = NSImage.SymbolConfiguration(pointSize: IbudoTheme.scaled(13), weight: .regular)
     let cell = cell as? NSSearchFieldCell
     // Unscrollable, the editor stops at the native text width and cuts off a long query.
     cell?.isScrollable = true
@@ -180,16 +180,22 @@ final class SettingsSearchField: NSSearchField, ThemeRefreshing {
   }
 }
 
-/// Draws a rounded bezel at any height and centres the icon, text and clear button in it. The
-/// buttons grow with the font from their native size at 12 pt.
+/// Draws a rounded bezel at any height and centres the icon, text and clear button in it. AppKit
+/// lays the buttons out natively in a control-height band; they then grow with the font from their
+/// size at 12 pt, and the text rect grows with the line height.
 final class ScalableSearchFieldCell: NSSearchFieldCell {
+  /// AppKit shifts the button and text when given a band shorter than the regular control height.
+  private static let nativeHeight: CGFloat = 22
+
   override func searchTextRect(forBounds rect: NSRect) -> NSRect {
-    let text = super.searchTextRect(forBounds: centered(rect))
+    let text = super.searchTextRect(forBounds: native(rect))
     let leading = searchButtonRect(forBounds: rect).maxX - nativeSearchButton(rect).maxX
     let trailing = nativeCancelButton(rect).minX - cancelButtonRect(forBounds: rect).minX
+    let lineHeight = font.map { ceil(NSLayoutManager().defaultLineHeight(for: $0)) } ?? 0
+    let height = min(rect.height, max(text.height, lineHeight))
     return NSRect(
-      x: text.minX + leading, y: text.minY,
-      width: text.width - leading - trailing, height: text.height)
+      x: text.minX + leading, y: rect.midY - height / 2,
+      width: text.width - leading - trailing, height: height)
   }
 
   override func searchButtonRect(forBounds rect: NSRect) -> NSRect {
@@ -207,12 +213,17 @@ final class ScalableSearchFieldCell: NSSearchFieldCell {
       width: size.width, height: size.height)
   }
 
+  private func native(_ rect: NSRect) -> NSRect {
+    let height = min(rect.height, Self.nativeHeight)
+    return NSRect(x: rect.minX, y: rect.midY - height / 2, width: rect.width, height: height)
+  }
+
   private func nativeSearchButton(_ rect: NSRect) -> NSRect {
-    super.searchButtonRect(forBounds: centered(rect))
+    super.searchButtonRect(forBounds: native(rect))
   }
 
   private func nativeCancelButton(_ rect: NSRect) -> NSRect {
-    super.cancelButtonRect(forBounds: centered(rect))
+    super.cancelButtonRect(forBounds: native(rect))
   }
 
   private func scaled(_ size: NSSize) -> NSSize {
@@ -235,12 +246,6 @@ final class ScalableSearchFieldCell: NSSearchFieldCell {
 
   private func capsule(_ rect: NSRect) -> NSBezierPath {
     NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2)
-  }
-
-  private func centered(_ rect: NSRect) -> NSRect {
-    let lineHeight = ceil(font?.boundingRectForFont.height ?? rect.height) + 4
-    let height = min(rect.height, lineHeight)
-    return NSRect(x: rect.minX, y: rect.midY - height / 2, width: rect.width, height: height)
   }
 }
 

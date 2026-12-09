@@ -120,8 +120,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
     guard let sidebarItem, let window else { return }
     sidebarItem.minimumThickness = IbudoTheme.scaled(210)
     sidebarItem.maximumThickness = IbudoTheme.scaled(280)
-    // 470 keeps the window's 680 pt minimum at the default size.
-    window.minSize.width = 470 + sidebarItem.minimumThickness
+    // The detail pane keeps its 470 pt minimum in proportion, so larger text doesn't stack rows;
+    // at the default size the window's minimum stays 680 pt.
+    window.minSize.width = IbudoTheme.scaled(470) + sidebarItem.minimumThickness
     // A larger size raises the minimum; widen an open window rather than squeeze the detail pane.
     if window.frame.width < window.minSize.width {
       var frame = window.frame
