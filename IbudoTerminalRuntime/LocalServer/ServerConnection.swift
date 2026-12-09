@@ -76,7 +76,8 @@ public enum ServerConnection: Sendable {
     let code: String?
   }
 
-  /// A local server may restart under the stream, which then starts over from a snapshot.
+  /// A local server may restart under the stream, which then starts over from a snapshot, and a
+  /// stopped one is started again so layout edits work without a visible terminal pane.
   /// A forwarded stream is bound to `identity`.
   public func sessionStream(identity: ServerIdentity) -> ServerSessionStream {
     switch self {
@@ -84,7 +85,16 @@ public enum ServerConnection: Sendable {
       let path = server.socketPath
       return ServerSessionStream(
         identity: identity, followsEpochChange: true,
-        connect: { SessionConnection(try LocalServerConnection(path: path)) })
+        connect: {
+          do {
+            return SessionConnection(try LocalServerConnection(path: path))
+          } catch {
+            // `ensureRunning` ignores cancellation, so quitting must not start a server.
+            try Task.checkCancellation()
+            try await server.ensureRunning()
+            return SessionConnection(try LocalServerConnection(path: path))
+          }
+        })
     case .forwarded(let endpoint):
       return endpoint.sessionStream(identity: identity)
     }
@@ -214,7 +224,13 @@ public enum ServerConnection: Sendable {
           guard let hello = try? JSONDecoder().decode(Hello.self, from: frame),
             hello.type == "hello"
           else { throw ServerServiceError.invalidResponse }
-          if let mismatch = ServerWireVersionMismatch(viewer: 3, remote: hello.protocolVersion) {
+          guard
+            let remoteRange = ServerProtocol.peerTerminalRange(
+              minimum: hello.minimumProtocolVersion, current: hello.protocolVersion)
+          else { throw ServerServiceError.invalidResponse }
+          if let mismatch = ServerWireVersionMismatch(
+            viewer: ServerProtocol.terminalRange, remote: remoteRange)
+          {
             throw ServerServiceError.versionMismatch(mismatch)
           }
           let handshake = try hostCheck.get()
@@ -235,6 +251,7 @@ public enum ServerConnection: Sendable {
     private struct Hello: Decodable {
       let type: String
       let protocolVersion: Int
+      let minimumProtocolVersion: Int?
       let serverID: String
     }
   }

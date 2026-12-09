@@ -542,12 +542,13 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       return .failed(
         TerminalConfigReloadFailure(
           paneContentID: paneContentID,
-          diagnosticCode: rejectionDiagnosticCode(for: reloadConfiguration),
+          diagnosticCode: "terminal_config_runtime_rejected",
           message: "Terminal runtime rejected generated configuration."
         ))
     }
 
-    handle.effectiveConfiguration = reloadConfiguration
+    handle.effectiveConfiguration = withImportWarnings(
+      reloadConfiguration, controller: handle.viewState.controller)
     handle.localServerSession?.reloadConfiguration()
     return .applied(paneContentID, fingerprint: reloadConfiguration.fingerprint)
   }

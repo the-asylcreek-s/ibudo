@@ -179,8 +179,6 @@ struct GitSidebarDiffToolbar: View {
   var stagesAll = true
   let canStageOrUnstageAll: Bool
   let stageOrUnstageAll: () -> Void
-  var connectionLabel: String?
-  var connectionTooltip: String?
 
   var body: some View {
     VStack(spacing: 0) {
@@ -211,14 +209,6 @@ struct GitSidebarDiffToolbar: View {
         in: RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
       .accessibilityLabel("Diff scope")
       .disabled(!isEnabled || !scope.canSelect)
-      if let connectionLabel {
-        Text(connectionLabel)
-          .font(AppChromeStyle.bodyFont(size: 10)).lineLimit(1).truncationMode(.tail)
-          .padding(.horizontal, 5).padding(.vertical, 3)
-          .background(AppChromeStyle.selectedTabFill, in: RoundedRectangle(cornerRadius: 4))
-          .frame(maxWidth: 96).fixedSize(horizontal: true, vertical: false)
-          .help(connectionTooltip ?? connectionLabel)
-      }
       Spacer(minLength: 0)
       HStack(spacing: 2) {
         let capabilities = scope.capabilities

@@ -3,16 +3,17 @@ import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoStorage
-import IbudoTerminalRuntime
 import XCTest
 
 @testable import IbudoDebug
+@testable import IbudoTerminalRuntime
 
 @MainActor
 final class SSHCredentialProductionCompositionIntegrationTests: XCTestCase {
   func testHostedAppInstallsCredentialSaveRepairAndSharedProfileRuntimeComposition() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(
       "icp-\(UUID().uuidString.prefix(8))")
+    defer { try? FileManager.default.removeItem(at: root) }
     let bootstrap = try DatabaseBootstrapper(
       pathResolver: .testing(databaseURL: root.appendingPathComponent("server.sqlite"))
     ).bootstrap()
@@ -26,8 +27,11 @@ final class SSHCredentialProductionCompositionIntegrationTests: XCTestCase {
     try FileManager.default.setAttributes([.posixPermissions: 0o400], ofItemAtPath: source.path)
     let sourceBytes = try Data(contentsOf: source)
     let ownerClient = LocalServerService(socketPath: owner.socketPath).client
+    // Calls go to the owner fixture. A real start would leave a detached server running after the
+    // test, because the session stream keeps starting one while the viewer socket is absent.
     let local = LocalServerService(
-      socketPath: viewerRoot.appendingPathComponent("server/socket").path, client: ownerClient)
+      socketPath: viewerRoot.appendingPathComponent("server/socket").path, client: ownerClient,
+      start: { ("viewer-fixture", false) })
     let launch = IbudoAppLaunch(localServer: local)
     try await launch.loadWorkspace(appDelegate: AppDelegate())
     let clientURL = viewerRoot.appendingPathComponent(ClientDatabase.fileName)

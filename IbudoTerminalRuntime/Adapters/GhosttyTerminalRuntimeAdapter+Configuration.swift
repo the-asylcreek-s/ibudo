@@ -135,6 +135,28 @@ extension GhosttyTerminalRuntimeAdapter {
     }
   }
 
+  /// The diagnostics libghostty raises for the imported Ghostty config of `configuration`.
+  public static func importWarnings(
+    for configuration: EffectiveTerminalConfiguration
+  ) -> [TerminalConfigDiagnostic] {
+    (TerminalController.configurationWarnings(for: configSource(for: configuration)) ?? [])
+      .map(importWarning)
+  }
+
+  private static func importWarning(_ message: String) -> TerminalConfigDiagnostic {
+    TerminalConfigDiagnostic(diagnosticCode: "terminal_config_import_warning", message: message)
+  }
+
+  /// The configuration with the warnings libghostty raised for the imported Ghostty config.
+  internal func withImportWarnings(
+    _ configuration: EffectiveTerminalConfiguration,
+    controller: TerminalController
+  ) -> EffectiveTerminalConfiguration {
+    var configuration = configuration
+    configuration.diagnostics += controller.configurationWarnings.map(Self.importWarning)
+    return configuration
+  }
+
   internal static func configSource(
     for configuration: EffectiveTerminalConfiguration
   ) -> TerminalController.ConfigSource {
@@ -168,22 +190,14 @@ extension GhosttyTerminalRuntimeAdapter {
         layerName: "runtime_fallback",
         diagnostics: [
           TerminalConfigDiagnostic(
-            diagnosticCode: rejectionDiagnosticCode(for: configuration),
+            diagnosticCode: "terminal_config_runtime_rejected",
             message: "Terminal runtime rejected generated configuration during launch."
           )
         ]
       )
     }
 
-    return configuration
-  }
-
-  internal func rejectionDiagnosticCode(
-    for configuration: EffectiveTerminalConfiguration
-  ) -> String {
-    configuration.layerNames.contains("imported_ghostty")
-      ? "terminal_config_import_invalid"
-      : "terminal_config_runtime_rejected"
+    return withImportWarnings(configuration, controller: viewState.controller)
   }
 
   internal static func ghosttyNeedsCloseConfirmation(

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
 	"net"
 	"os"
@@ -8,6 +9,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"ibudo-terminal-server/internal/hostapi"
 )
 
 func TestResetCleanupClosesOnlyRequestedSessionsAndRetries(t *testing.T) {
@@ -79,5 +82,68 @@ func TestResetCleanupWithNoServerDoesNotLaunchOne(t *testing.T) {
 	defer os.RemoveAll(dir)
 	if err := closeResetTerminals(filepath.Join(dir, "missing"), []string{"old"}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestResetCleanupChecksProtocolRange(t *testing.T) {
+	t.Parallel()
+	top := hostapi.TerminalProtocolVersion
+	for _, c := range []struct {
+		name             string
+		minimum, current int
+		wantCompatible   bool
+	}{
+		{"overlapping newer server", top, top + 1, true},
+		{"older minimum", 1, top, true},
+		{"omitted minimum", 0, top, true},
+		{"newer only", top + 1, top + 2, false},
+		{"older only", 1, top - 1, false},
+		{"malformed", top + 1, top, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			dir, err := os.MkdirTemp("", "ib-reset-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer os.RemoveAll(dir)
+			path := filepath.Join(dir, "s")
+			listener, err := net.Listen("unix", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+			terminated := make(chan bool, 1)
+			go func() {
+				conn, err := listener.Accept()
+				if err != nil {
+					return
+				}
+				defer conn.Close()
+				decoder, encoder := json.NewDecoder(conn), json.NewEncoder(conn)
+				var r request
+				_ = decoder.Decode(&r)
+				_ = encoder.Encode(event{Type: "hello", ProtocolVersion: c.current, MinimumProtocolVersion: c.minimum, ServerPID: 42, ServerID: "server-1"})
+				got := decoder.Decode(&r) == nil && r.Op == "terminate"
+				terminated <- got
+				if got {
+					_ = encoder.Encode(event{Type: "terminated", TerminalID: r.TerminalID})
+				}
+			}()
+			err = closeResetTerminals(path, []string{"pane"})
+			if c.wantCompatible {
+				if err != nil || !<-terminated {
+					t.Fatalf("compatible server: err=%v", err)
+				}
+				return
+			}
+			if !errors.Is(err, errIncompatible) {
+				t.Fatalf("err = %v, want errIncompatible", err)
+			}
+			listener.Close()
+			if <-terminated {
+				t.Fatal("sent cleanup commands to an incompatible server")
+			}
+		})
 	}
 }

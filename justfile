@@ -37,6 +37,11 @@ terminal-server-lint: terminal-server-build
 
 terminal-server-test: terminal-server-build
     ./scripts/build-terminal-server.sh go test -race -count=1 -p 4 -parallel 8 ./internal/server ./...
+    ./scripts/build-terminal-server.sh go test -race -count=1 -tags ibudo_debug -run 'Pause' ./internal/server ./internal/github
+
+# Signs with the developer identity and needs network for the revocation check.
+terminal-server-test-signed-owner:
+    IBUDO_SIGNED_OWNER_ACCEPTANCE=1 ./scripts/build-terminal-server.sh go test -race -count=1 -v ./internal/server -run 'TestHostPeerSignedOwner$'
 
 # Swift exports the native fixtures; the Go server must read them identically.
 terminal-server-interop-test: terminal-server-build
@@ -102,8 +107,12 @@ remote-helper-verify-app-bundles: build build-debug-app
       test -n "$full_product_name"
       printf '%s/%s\n' "$target_build_dir" "$full_product_name"
     }
-    ./scripts/verify-ibudo-remote-bundle.sh --compare-shipping "$(product_path "{{scheme}}")/Contents/Resources/remote-helpers"
-    ./scripts/verify-ibudo-remote-bundle.sh --compare-shipping "$(product_path "{{debug_scheme}}")/Contents/Resources/remote-helpers"
+    app="$(product_path "{{scheme}}")"
+    debug_app="$(product_path "{{debug_scheme}}")"
+    ./scripts/verify-ibudo-remote-bundle.sh --compare-shipping "$app/Contents/Resources/remote-helpers"
+    ./scripts/verify-ibudo-remote-bundle.sh --compare-shipping "$debug_app/Contents/Resources/remote-helpers"
+    ./scripts/verify-ibudo-remote-bundle.sh --compare-shipping "$app/Contents/Helpers/$(basename "$app" .app)Server.app/Contents/Resources/remote-helpers"
+    ./scripts/verify-ibudo-remote-bundle.sh --compare-shipping "$debug_app/Contents/Helpers/$(basename "$debug_app" .app)Server.app/Contents/Resources/remote-helpers"
 
 keymap-schema-generate:
     swift run ibudo-keymap-schema --write Ibudo/schemas/keymap.schema.json

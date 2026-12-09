@@ -13,6 +13,7 @@ struct WorkspaceSwitcherView: View {
   @State private var renameText = ""
   let renameIntent: WorkspaceRenameIntentState?
   let onMenuClosed: (() -> Void)?
+  let isCommandPaletteOpen: Bool
 
   init(
     model: WorkspaceSwitcherModel,
@@ -21,6 +22,7 @@ struct WorkspaceSwitcherView: View {
     )? = nil,
     renameIntent: WorkspaceRenameIntentState? = nil,
     onMenuClosed: (() -> Void)? = nil,
+    isCommandPaletteOpen: Bool = false,
     dispatchAction: @escaping (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult
   ) {
     self.model = model
@@ -28,6 +30,7 @@ struct WorkspaceSwitcherView: View {
     self.dispatchRemoteAction = dispatchRemoteAction
     self.renameIntent = renameIntent
     self.onMenuClosed = onMenuClosed
+    self.isCommandPaletteOpen = isCommandPaletteOpen
   }
 
   var body: some View {
@@ -71,6 +74,10 @@ struct WorkspaceSwitcherView: View {
         dismiss: { state.isPopoverPresented = false }
       )
       .onDisappear { onMenuClosed?() }
+    }
+    // Otherwise the list outlives the palette and the keyboard has nowhere to go when it closes.
+    .onChange(of: isCommandPaletteOpen) { _, open in
+      if open { state.isPopoverPresented = false }
     }
     .onChange(of: renameIntent?.requested, initial: true) { _, requested in
       guard let requested else { return }

@@ -459,10 +459,19 @@ public final class GitWorkingTreeDiffService: @unchecked Sendable {
       statsByLane[lane] = parseNumstat(result.stdout)
     }
 
-    for status in includedStatuses where Self.isUntracked(status) {
-      statsByLane[.unstaged, default: [:]][status.path] = try await untrackedLoader.statistics(
-        repositoryID: request.repositoryID,
-        path: status.path)
+    // Counting an untracked file's lines reads it in full, so read several at once.
+    let untrackedPaths = includedStatuses.filter(Self.isUntracked).map(\.path)
+    let loader = untrackedLoader
+    let untrackedStats: [DiffStats]
+    do {
+      untrackedStats = try await boundedOrderedMap(untrackedPaths, limit: 4) { path in
+        try await loader.statistics(repositoryID: request.repositoryID, path: path)
+      }
+    } catch is CancellationError {
+      throw GitWorkingTreeDiffError.cancelled
+    }
+    for (path, stats) in zip(untrackedPaths, untrackedStats) {
+      statsByLane[.unstaged, default: [:]][path] = stats
     }
     return statsByLane
   }

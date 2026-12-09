@@ -74,8 +74,6 @@ enum DiffRuntimeComposition {
         },
         supportProvider: { identity in
           foundation.runtimeReference.runtime?.diffRuntimeCoordinator.nativeDiffSupport(identity: identity)
-        }, connectionProvider: { paneID in
-          foundation.runtimeReference.runtime?.diffRuntimeCoordinator.nativeDiffConnection(paneID: paneID)
         }, scopeProvider: { paneID in
           foundation.runtimeReference.runtime?.diffRuntimeCoordinator.nativeDiffScope(paneID: paneID)
         })

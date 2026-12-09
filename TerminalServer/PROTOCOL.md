@@ -138,7 +138,8 @@ detaches the viewer; it does not terminate the shell.
   get SIGHUP, as when a terminal window closes, then SIGKILL two seconds later.
 - `detach`: close the viewer connection.
 - `list`: no attachment required; returns `terminals`, an array of status objects.
-- `hello`: no attachment required; returns `protocolVersion` (3), `serverPID`,
+- `hello`: no attachment required; returns `protocolVersion` (3), the optional
+  `minimumProtocolVersion` (3, the oldest version the server still speaks), `serverPID`,
   `serverID`, random per server process, and `build`, the fingerprint of the sources
   the server was built from (absent in development builds and servers older than it),
   and `replaced: true` once the executable it started from has been replaced on disk.
@@ -174,6 +175,32 @@ detaches the viewer; it does not terminate the shell.
 
 Protocol 3 requires the host services used by panels. Protocol 2 supported terminals only.
 
+### Terminal protocol range
+
+Each side speaks an inclusive range of terminal protocol versions, from its minimum to
+its current version. Today the range is 3 to 3. Two sides work together when their ranges
+overlap. A peer that sends no `minimumProtocolVersion` is treated as having
+`minimum = current`; every server built before ranges did this. A `minimumProtocolVersion`
+of 0 means the same as absent. A range whose minimum is
+below 1 or above its current version is malformed and incompatible.
+
+When the ranges do not overlap, the viewer's highest version below the remote's lowest is
+`viewer_version_lower`, and the remote's highest below the viewer's lowest is
+`remote_version_lower`. Only the server advertises its range; each caller knows its own.
+The host service envelope version (1) is not a range and must match exactly.
+Build fingerprints still drive the optional "outdated, restart the server" prompt.
+
+Clients built before ranges require equality. They refuse a server whose current version is
+higher than theirs, even when the ranges overlap.
+
+#### How to make a breaking change
+
+1. Keep `hello` readable by old peers: do not rename or retype its fields.
+2. Raise `protocolVersion`.
+3. Keep `minimumProtocolVersion` unchanged while the old dialect is still implemented and tested.
+4. If wire behaviour differs between versions, both sides use the highest version they share.
+5. Raise the minimum only when support for the old version is dropped.
+
 A serving process holds an exclusive lock on `owner.lock` in its state directory
 until it exits. A second serving process targeting that directory logs the
 conflict and exits with status 4 before loading the ledger or binding a socket.
@@ -199,6 +226,39 @@ The helper starts and updates the server:
   replacement reports their IDs as `lost` from the ledger. Graceful shutdown
   disconnects clients before ending shells, so panes do not receive ordinary
   `exited` events that would close them.
+
+A helper with a build ID that is signed with a Team ID does not run the server from
+the app. Replacing the app would replace the running server's files. Other helpers
+(ad hoc, unsigned, development) run the embedded bundle as described above.
+
+- Install location: `<state dir>-versions/<hash>/<name>.app`. `<hash>` is the code
+  directory hash of the helper's own signature. For the usual state directory this is
+  `~/Library/Application Support/<namespace>/server-versions`. The folder is mode 0700.
+  A Team ID without a readable hash is an error.
+- Install: under the startup lock, the helper copies its own bundle with `ditto` to a
+  `.staging-` folder, verifies the copy, and renames it into place. Verification checks
+  the strict signature of the whole bundle for all architectures and nested code, and
+  that its hash is `<hash>`. It refuses symbolic links in the path.
+- Reuse: an install that verifies is used as it is. Nothing is copied.
+- A copy that fails verification is renamed to `.rejected-<random>`, is never run, and is
+  replaced by a fresh install.
+- When the installed server starts, it checks its own installed files again with the same
+  verification and refuses to start if they were changed. The files are not checked again
+  while the server runs, so a process of the same user can still change them afterwards.
+- Cold start launches the installed bundle. `--ensure` does no install work when a
+  healthy, current server answers.
+- `--restart` installs, verifies, and runs `--self-check` with the installed executable.
+  Only then does it stop the old owner. A failure at any step leaves the owner running.
+- Outdated rule: a server whose socket peer PID is its `serverPID`, and whose executable
+  is not the installed executable, is outdated. `--ensure` prints `outdated` and
+  `--restart` replaces it. If the executable cannot be read, the rule does not apply.
+  The server-from-another-app-bundle rule still applies to the other helpers.
+- Cleanup: once a server launched from the install has answered, the helper removes
+  every other entry in the versions folder whose name is all hex digits or starts with
+  `.staging-` or `.rejected-`. Other entries stay. Failures are logged and never fail
+  startup.
+- The installed server finds `remote-helpers`, `shell-integration`, and
+  `tool-integrations` in its own `Contents/Resources`.
 
 Events `snapshot`, `output`, `status`, and `exited` include `terminalID`, `backend`,
 `pid`, `serverPID`, `sequence`, `cols`, `rows`, `busy`, and `exited`. An `exited`
@@ -296,7 +356,8 @@ The server sends one newline-delimited reply, then closes the connection:
 
 `server.info` advertises `hostDefaults: true` when the server supports
 host-owned launches. Forwarded terminal clients require this capability before
-attaching. The terminal protocol version remains 3.
+attaching. The terminal protocol version remains 3. `server.info` does not carry the
+terminal range; use `hello`.
 
 `largeFileChunks: true` advertises 1 MiB host `files.read` chunks for base64
 reads and 1 MiB raw `files.upload.append` chunks. Clients use 64 KiB reads and
@@ -1367,7 +1428,7 @@ Send these requests to the viewing Mac's local server.
 
 | Method | Payload | Result |
 | --- | --- | --- |
-| `servers.list` | `{}` | `{"colorPalette":["#3B82F6",...],"local":{"hostname":"book","protocolVersion":3,"build":"...","deviceKind":"mini"},"servers":[row]}`. Build and device kind are optional. Only the direct signed owner GUI receives `colorPalette` and row colours; other peers get neither. An empty registry returns `"servers":[]`. |
+| `servers.list` | `{}` | `{"colorPalette":["#3B82F6",...],"local":{"hostname":"book","protocolVersion":3,"minimumProtocolVersion":3,"build":"...","deviceKind":"mini"},"servers":[row]}`. Minimum protocol version, build and device kind are optional. Only the direct signed owner GUI receives `colorPalette` and row colours; other peers get neither. An empty registry returns `"servers":[]`. |
 | `servers.add` | `{"profileID":"<UUID>","displayName":"Studio Mac"}` | A saved row. The optional display name defaults to the probed hostname when omitted or blank. A new Add waits up to 25 seconds for SSH discovery, forwarding, and the wire probe, then pins and saves the result. A repeated Add for a saved profile returns its current row. In-flight Adds for the same profile share the first request's attempt. Disconnect cancels that attempt unless the save commits first. |
 | `servers.retry` | `{"id":"<row UUID>"}` | `{}`. Replaces a connected forward or wakes an offline row. Retry during an active connection attempt, on an off row, or for an absent row succeeds without starting another attempt. |
 | `servers.remove` | `{"id":"<row UUID>"}` | `{}`. Saves the removal, withdraws the endpoint, and stops the owned local forward. An absent row succeeds. |
@@ -1383,8 +1444,9 @@ Rows contain `id`, `profileID`, `displayName`, `installationID`, and `status`.
 Optional fields are `color` (`#RRGGBB`, owner GUI only), `disabled` (`true`
 when turned off; omitted when enabled), `profileLabel` and
 `target` from the most recently loaded SSH profile, and `hostname`,
-`protocolVersion`, `build`, and `deviceKind` from the last verified probe in
-this process. A row gets the least-used default colour on its first successful
+`protocolVersion`, `minimumProtocolVersion`, `build`, and `deviceKind` from the last
+verified probe in this process. `local` carries the same optional `minimumProtocolVersion`;
+clients that do not know it ignore it. A row gets the least-used default colour on its first successful
 connection and keeps it across reconnects. Status is `connecting`, `connected`,
 `offline`, or `off`. Offline rows have `reason: {"code":"..."}`. Off rows have
 `disabled: true`, no `reason`, and no `endpoint`. A connecting row can
@@ -1416,9 +1478,10 @@ reason codes can appear in a saved row where applicable.
 | `connection_lost` | An established forward exited, its health probe failed without a specific diagnosis, or its remote epoch changed. |
 | `registry_unavailable` | The registry is invalid or unreadable, could not be saved, is stopping, or has reached its 64-row limit. |
 
-The probe requires exact equality, checking the terminal version in `hello` first
-and then the host envelope version in a framed `server.info` reply with the
-matching request ID. Retry and live monitoring use the same comparison. A
+The probe accepts overlapping terminal ranges (see Terminal protocol range), checking
+`hello` first, and requires the host envelope version to equal 1 in a framed `server.info`
+reply with the matching request ID. A malformed advertised range fails as `ssh_failed`.
+A successful probe carries the remote's normalised range. Retry and live monitoring use the same comparison. A
 saved row retains a known mismatch while a new connection attempt is in progress.
 
 Invalid payloads use `invalid_request`. Mutation requests from other peers

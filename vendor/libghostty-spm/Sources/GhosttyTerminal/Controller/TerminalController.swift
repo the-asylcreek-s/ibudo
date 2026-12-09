@@ -27,6 +27,8 @@ public final class TerminalController {
         let rawValue: ghostty_config_t
         let managedConfigURLs: [URL]
         let renderedContents: String
+        /// Diagnostics from the imported config, which Ghostty skips line by line.
+        let warnings: [String]
     }
 
     struct ConfigurationIssue: Error, CustomStringConvertible {
@@ -63,6 +65,9 @@ public final class TerminalController {
     var renderedConfigContents: String = TerminalController.defaultRenderedConfig
 
     public internal(set) var lastConfigurationIssue: String?
+    /// Diagnostics for the imported config of the applied source. The config
+    /// still applies, minus the lines Ghostty skipped.
+    public internal(set) var configurationWarnings: [String] = []
     /// One surface's interest in a wakeup. Every surface shares this
     /// controller, so a single handler is not enough.
     struct WakeupObserver {

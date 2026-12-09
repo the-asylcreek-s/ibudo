@@ -72,6 +72,10 @@ final class GitRepositoryExecutionRuntime {
   var currentRemoteContext: @MainActor (PaneContentID) -> ResolvedTerminalContextSnapshot? = { _ in
     nil
   }
+  /// The source SSH pane's session at a preview or diff root, whatever its terminal's cwd is now.
+  var remoteRootContext: @MainActor (RemoteFileLocation) -> ResolvedTerminalContextSnapshot? = {
+    _ in nil
+  }
   var remoteRecoveryContexts:
     @MainActor (GitRepositoryEndpoint) -> [ResolvedTerminalContextSnapshot] = { _ in [] }
   var contextGeneration: GitRemoteSyncService.ContextGeneration = { _ in nil }

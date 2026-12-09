@@ -78,6 +78,9 @@ type request struct {
 	InputID string `json:"inputID,omitempty"`
 }
 type event struct {
+	// MinimumProtocolVersion is the oldest terminal protocol the server still speaks.
+	MinimumProtocolVersion int `json:"minimumProtocolVersion,omitempty"`
+
 	ProtocolVersion    int         `json:"protocolVersion,omitempty"`
 	Type               string      `json:"type"`
 	Data               []byte      `json:"data,omitempty"`
@@ -995,7 +998,7 @@ func (s *server) handle(conn net.Conn) {
 			continue
 		}
 		if r.Op == "hello" {
-			v.send(event{Type: "hello", ProtocolVersion: hostapi.TerminalProtocolVersion, ServerPID: os.Getpid(), ServerID: s.id, Build: buildID, ServerOwnedStorage: true, Replaced: s.executable.replaced()})
+			v.send(event{Type: "hello", ProtocolVersion: hostapi.TerminalProtocolVersion, MinimumProtocolVersion: hostapi.MinimumTerminalProtocolVersion, ServerPID: os.Getpid(), ServerID: s.id, Build: buildID, ServerOwnedStorage: true, Replaced: s.executable.replaced()})
 			continue
 		}
 		if r.Op == "terminate" && t == nil {
@@ -1237,6 +1240,13 @@ func Main() {
 	}
 	if *socket == "" || *dir == "" {
 		log.Fatal("--socket and --state-dir required")
+	}
+	// The first signature read happens here, while the files are the ones the launcher verified.
+	// A team-signed server checks its own bundle once more; the copy it runs from is user-writable.
+	if executable, err := os.Executable(); err != nil {
+		log.Fatal(err)
+	} else if err := verifyOwnBundle(executable, selfSignature, verifyBundleSignature); err != nil {
+		log.Fatal(err)
 	}
 	abs, err := filepath.Abs(*dir)
 	if err != nil {

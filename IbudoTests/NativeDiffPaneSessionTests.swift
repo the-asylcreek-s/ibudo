@@ -699,21 +699,6 @@ final class NativeDiffPaneSessionTests: XCTestCase {
     await handle.release()
   }
 
-  func testCapturedConnectionBadgeRemainsAvailableBeforeSupportAndWhenOffline() async throws {
-    let factory = NativeDiffPaneSessionFactory(intentConsumer: NativeDiffIntentRecorder(), dispatch: unavailableDiffDispatch,
-      supportProvider: { _ in nil }, connectionProvider: { paneID in
-        XCTAssertEqual(paneID, "pane")
-        return ("mini", "mini\n/srv/project")
-      })
-    let session = try XCTUnwrap(factory.makeSession(paneID: "pane") as? NativeDiffPaneSession)
-    try await session.render(makeDocument(phase: .loading), identity: identity())
-    XCTAssertNil(session.state.support)
-    XCTAssertEqual(session.state.connectionMetadata?.label, "mini")
-    try await session.updateDiffPane(makeDocument(phase: .unavailable))
-    XCTAssertEqual(session.state.connectionMetadata?.tooltip, "mini\n/srv/project")
-    await session.release()
-  }
-
   func testTextRebuildDoesNotPublishProgrammaticSelection() {
     let view = GitSidebarDiffTextView()
     view.configureComments(fileID: "file", comments: [], allowsComments: false, onComment: { _ in })

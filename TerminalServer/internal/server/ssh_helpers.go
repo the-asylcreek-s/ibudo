@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math/rand/v2"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -189,14 +190,22 @@ func (s *server) superviseSSHHelpers(ctx context.Context, c *sshConnection, root
 	}
 }
 
-// sshHelperRoot is the standalone --helper-root, or else the helpers bundled
-// in the app that contains this server.
+// sshHelperRoot is the standalone --helper-root, else the helpers bundled in the app
+// that contains this server, else those in the server's own bundle.
 func sshHelperRoot(flagRoot string) string {
+	executable, _ := os.Executable()
+	return sshHelperRootFor(flagRoot, executable)
+}
+
+func sshHelperRootFor(flagRoot, executable string) string {
 	if flagRoot != "" {
 		return flagRoot
 	}
 	if gui := containingOwnerGUI(); gui != "" {
 		return filepath.Join(gui, "Contents", "Resources", "remote-helpers")
+	}
+	if resources := bundleResources(executable); resources != "" {
+		return filepath.Join(resources, "remote-helpers")
 	}
 	return ""
 }

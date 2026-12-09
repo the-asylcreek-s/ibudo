@@ -6,7 +6,7 @@ import IbudoDiffRuntime
 import IbudoServices
 
 extension DiffPaneRuntimeModel {
-  func nativeSupport(identity: DiffRendererIdentity, connectionLabel: String? = nil,
+  func nativeSupport(identity: DiffRendererIdentity,
     conflictStore: GitFocusedRepoRuntimeStore? = nil, allowsOwnerFilePreview: Bool = false,
     openPreview: @escaping @MainActor (DiffPaneContext, PaneContentID, String) -> String?) -> NativeDiffPaneSupport? {
     guard ownsNativeIdentity(identity), !isApplyingAutomaticRefresh,
@@ -105,7 +105,6 @@ extension DiffPaneRuntimeModel {
       pendingFilePaths: Set(pendingFileOperations.values.filter {
         $0.family != .resolve && !nativeBulkOperationIDs.contains($0.operationID)
       }.flatMap { $0.paths.map(\.rawValue) }), isBulkOperationPending: !nativeBulkOperationIDs.isEmpty,
-      connectionLabel: connectionLabel, connectionTooltip: connectionLabel.map { $0 + "\n" + capturedRepositoryID.root },
       reviewFile: { [weak self] path in
         guard let self else { throw CancellationError() }
         guard self.isWorkingTreeSource else {

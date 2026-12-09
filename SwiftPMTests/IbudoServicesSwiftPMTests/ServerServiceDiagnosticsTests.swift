@@ -55,6 +55,36 @@ import Testing
     #expect(capture.values.count == 2)
   }
 
+  @Test func repeatedIdenticalFailuresAreCountedAndReportedOncePerInterval() {
+    let clock = TestClock()
+    let diagnostics = ServerServiceDiagnostics(repeatInterval: 60, now: clock.read)
+    let capture = FailureCapture()
+    diagnostics.bind(capture.append)
+    let owner = ServerIdentity(serverID: "owner", epoch: "epoch")
+    func fail(_ method: String = "server.info", error: Error = ServerServiceError.transport(61), owner: ServerIdentity? = owner) {
+      diagnostics.record(
+        ServerServiceFailure(
+          method: method, requestID: UUID().uuidString, error: error, owner: owner, startedAt: Date()))
+    }
+
+    for _ in 0..<5 { fail() }
+    #expect(capture.values.count == 1)
+    #expect(capture.values[0].suppressedCount == 0)
+
+    // Anything that differs is a new failure, not a repeat.
+    fail("files.list")
+    fail(error: ServerServiceError.timeout)
+    fail(owner: ServerIdentity(serverID: "other", epoch: "epoch"))
+    #expect(capture.values.count == 4)
+
+    clock.advance(61)
+    fail()
+    #expect(capture.values.count == 5)
+    #expect(capture.values[4].suppressedCount == 4)
+    fail()
+    #expect(capture.values.count == 5)
+  }
+
   @Test func failureClassificationNeverUsesLocalizedErrorText() {
     let errors: [(Error, String)] = [
       (CancellationError(), "cancelled"), (ServerServiceError.staleIdentity, "stale_identity"),
@@ -75,6 +105,13 @@ import Testing
       #expect(failure.method == "files.read")
     }
   }
+}
+
+private final class TestClock: @unchecked Sendable {
+  private let lock = NSLock()
+  private var current = Date(timeIntervalSince1970: 1_000)
+  var read: @Sendable () -> Date { { [self] in lock.withLock { current } } }
+  func advance(_ seconds: TimeInterval) { lock.withLock { current += seconds } }
 }
 
 private final class FailureCapture: @unchecked Sendable {

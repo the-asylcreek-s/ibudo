@@ -141,7 +141,7 @@ final class SSHSecretInsertionRuntimeCompositionTests: XCTestCase {
       (
         "non_running_lifecycle",
         { fixture in
-          fixture.processState = .init(generation: fixture.generation, isRunning: false)
+          fixture.processState = .init(generation: fixture.generation, acceptsSecret: false)
         }
       ),
       ("unrealized_focus", { $0.focusRealized = false }),
@@ -220,13 +220,13 @@ final class SSHSecretInsertionRuntimeCompositionTests: XCTestCase {
       (
         "process_exited",
         { fixture in
-          fixture.processState = .init(generation: fixture.generation, isRunning: false)
+          fixture.processState = .init(generation: fixture.generation, acceptsSecret: false)
         }
       ),
       (
         "process_reconnected",
         { fixture in
-          fixture.processState = .init(generation: replacementGeneration, isRunning: true)
+          fixture.processState = .init(generation: replacementGeneration, acceptsSecret: true)
         }
       ),
       ("focus_lost", { $0.focusRealized = false }),
@@ -411,6 +411,122 @@ final class SSHSecretInsertionRuntimeCompositionTests: XCTestCase {
 }
 
 @MainActor
+extension SSHSecretInsertionRuntimeCompositionTests {
+  func testManagedPaneOffersLoginSecretsWhileAuthenticatingAndAdministratorWhenConnected()
+    async throws
+  {
+    let pane = try ManagedSecretPane()
+    let composition = pane.makeComposition()
+    let fixture = pane.fixture
+    let notConnected = ActionAvailability.unavailable(
+      ActionUnavailable(
+        reason: "Insert the administrator password after SSH has connected.",
+        diagnosticCode: "ssh_secret_insertion_not_connected"))
+    let notAuthenticating = ActionAvailability.unavailable(
+      ActionUnavailable(
+        reason: "Insert this secret while SSH is asking for it during login.",
+        diagnosticCode: "ssh_secret_insertion_not_authenticating"))
+
+    try pane.apply("authenticating")
+    XCTAssertEqual(composition.availability(.loginPassword), .available)
+    XCTAssertEqual(composition.availability(.privateKeyPassphrase), .available)
+    XCTAssertEqual(composition.availability(.administratorPassword), notConnected)
+    let loginOutcome = await composition.execute(.loginPassword)
+    XCTAssertEqual(loginOutcome, .inserted)
+    XCTAssertEqual(
+      fixture.deliveries,
+      [
+        .init(
+          paneContentID: fixture.paneContentID,
+          generation: SSHProcessGeneration(managed: pane.resource),
+          bytes: fixture.secret)
+      ])
+
+    try pane.apply("connected")
+    XCTAssertEqual(composition.availability(.loginPassword), notAuthenticating)
+    XCTAssertEqual(composition.availability(.privateKeyPassphrase), notAuthenticating)
+    XCTAssertEqual(composition.availability(.administratorPassword), .available)
+    let administratorOutcome = await composition.execute(.administratorPassword)
+    XCTAssertEqual(administratorOutcome, .inserted)
+    XCTAssertEqual(fixture.deliveries.count, 2)
+
+    let retrievals = fixture.retrievedCredentialIDs.values.count
+    let refusedOutcome = await composition.execute(.loginPassword)
+    XCTAssertEqual(refusedOutcome, .unavailable)
+    XCTAssertEqual(fixture.retrievedCredentialIDs.values.count, retrievals)
+    XCTAssertEqual(fixture.deliveries.count, 2)
+  }
+
+  func testManagedPaneConnectingDuringRetrievalRefusesLoginDelivery() async throws {
+    let pane = try ManagedSecretPane()
+    let fixture = pane.fixture
+    try pane.apply("authenticating")
+    fixture.postRetrievalMutation = { try? pane.apply("connected") }
+
+    let outcome = await pane.makeComposition().execute(.loginPassword)
+
+    XCTAssertEqual(outcome, .unavailable)
+    XCTAssertEqual(fixture.retrievedCredentialIDs.values, [fixture.credentialID])
+    XCTAssertTrue(fixture.deliveries.isEmpty)
+  }
+}
+
+/// A managed SSH pane in a real registry, wired to the composition through its live functions.
+@MainActor
+private final class ManagedSecretPane {
+  let fixture = SSHSecretInsertionRuntimeCompositionFixture()
+  let registry = TerminalRuntimeRegistry(adapter: RecordingClosePolicyTerminalRuntimeAdapter())
+  let owner = ServerIdentity(serverID: "owner", epoch: "epoch")
+  let resource: ServerSSHConnectionResource
+
+  init() throws {
+    let resourceJSON = """
+      {"owner":{"serverID":"owner","epoch":"epoch"},"connectionID":"connection",
+      "generation":"generation","terminalID":"terminal","profileID":"profile","profileRevision":1}
+      """
+    resource = try JSONDecoder().decode(
+      ServerSSHConnectionResource.self, from: Data(resourceJSON.utf8))
+    let identity = try SSHPaneLaunchIdentity(
+      profile: SSHProfile(
+        displayName: "Example", address: "example.com", createdAt: Date(), updatedAt: Date()))
+    _ = registry.prepareManagedSSHTerminal(
+      ManagedSSHTerminalPreparationRequest(
+        workspaceTabID: fixture.tabID, paneContentID: fixture.paneContentID, paneIndex: 0,
+        launchIdentity: identity, resource: resource, effectiveConfiguration: nil))
+    fixture.links = [
+      .init(purpose: .loginPassword, credentialID: fixture.credentialID),
+      .init(purpose: .privateKeyPassphrase, credentialID: SSHCredentialID(UUID())),
+      .init(purpose: .administratorPassword, credentialID: SSHCredentialID(UUID())),
+    ]
+  }
+
+  func apply(_ state: String) throws {
+    let snapshot = try JSONDecoder().decode(
+      ServerSSHConnectionSnapshot.self,
+      from: Data(
+        """
+        {"resource":{"owner":{"serverID":"owner","epoch":"epoch"},"connectionID":"connection",
+        "generation":"generation","terminalID":"terminal","profileID":"profile","profileRevision":1},
+        "state":"\(state)","closed":false}
+        """.utf8))
+    registry.applyManagedSSHConnection(snapshot, for: fixture.paneContentID)
+  }
+
+  func makeComposition() -> SSHSecretInsertionRuntimeComposition {
+    fixture.makeComposition(
+      processSnapshot: { [registry] paneID, purpose in
+        SSHSecretInsertionRuntimeComposition.processState(
+          registry: registry, paneID: paneID, purpose: purpose)
+      },
+      supportsDelivery: { [registry, owner] paneID, generation, purpose in
+        SSHSecretInsertionRuntimeComposition.supportsDelivery(
+          registry: registry, localOwner: owner, paneID: paneID, generation: generation,
+          purpose: purpose)
+      })
+  }
+}
+
+@MainActor
 private final class SSHSecretInsertionRuntimeCompositionFixture: @unchecked Sendable {
   struct Delivery: Equatable {
     let paneContentID: PaneContentID
@@ -449,7 +565,7 @@ private final class SSHSecretInsertionRuntimeCompositionFixture: @unchecked Send
     terminalHostWindowIdentity = windowIdentity
     paneIdentity = .profile(profileID)
     links = [.init(purpose: .loginPassword, credentialID: credentialID)]
-    processState = .init(generation: generation, isRunning: true)
+    processState = .init(generation: generation, acceptsSecret: true)
   }
 
   func makeComposition(
@@ -460,6 +576,10 @@ private final class SSHSecretInsertionRuntimeCompositionFixture: @unchecked Send
           SSHSecretInsertionPreparedDelivery?
       )? = nil,
     verifyCredentialLink: (@MainActor (SSHSecretInsertionTarget) async -> Bool)? = nil,
+    processSnapshot:
+      (@MainActor (PaneContentID, SSHCredentialPurpose) -> SSHSecretInsertionProcessState?)? = nil,
+    supportsDelivery:
+      (@MainActor (PaneContentID, SSHProcessGeneration, SSHCredentialPurpose) -> Bool)? = nil,
     awaitPostRetrievalReadiness: @escaping @MainActor () async -> Bool = { true }
   ) -> SSHSecretInsertionRuntimeComposition {
     return SSHSecretInsertionRuntimeComposition(
@@ -491,13 +611,15 @@ private final class SSHSecretInsertionRuntimeCompositionFixture: @unchecked Send
             $0.purpose == target.purpose && $0.credentialID == target.credentialID
           }
         },
-        processSnapshot: { id in id == self.paneContentID ? self.processState : nil },
+        processSnapshot: processSnapshot ?? { id, _ in
+          id == self.paneContentID ? self.processState : nil
+        },
         isFocusRealized: { paneID, windowIdentity in
           self.focusRealized
             && paneID == self.paneContentID
             && windowIdentity === self.terminalHostWindowIdentity
         },
-        supportsDelivery: { paneID, generation in
+        supportsDelivery: supportsDelivery ?? { paneID, generation, _ in
           paneID == self.paneContentID
             && generation == self.processState?.generation
             && self.deliverySupported

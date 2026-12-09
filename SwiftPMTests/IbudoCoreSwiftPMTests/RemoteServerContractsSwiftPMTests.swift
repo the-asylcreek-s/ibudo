@@ -42,6 +42,43 @@ final class RemoteServerContractsSwiftPMTests: XCTestCase {
     XCTAssertEqual(ServerDeviceKind(reported: "future-device").symbolName, "server.rack")
   }
 
+  func testListMetadataDecodesOptionalMinimumProtocolVersion() throws {
+    let row = #"""
+      "id":"1E21EFD0-BB80-49F4-998A-C24B4CCE2179","profileID":"D644173E-436D-4202-AC5B-12314CBD29E4",
+      "displayName":"Mini","installationID":"installation","status":"offline"
+      """#
+    func snapshot(_ local: String, _ extra: String) throws -> RemoteServersSnapshot {
+      try JSONDecoder().decode(
+        RemoteServersSnapshot.self,
+        from: Data(#"{"local":{\#(local)},"servers":[{\#(row)\#(extra)}]}"#.utf8))
+    }
+    let old = try snapshot(#""hostname":"book","protocolVersion":3"#, "")
+    XCTAssertNil(old.local.minimumProtocolVersion)
+    XCTAssertNil(old.servers.first?.minimumProtocolVersion)
+    let new = try snapshot(
+      #""hostname":"book","protocolVersion":4,"minimumProtocolVersion":3"#,
+      #","protocolVersion":4,"minimumProtocolVersion":3"#)
+    XCTAssertEqual(new.local.minimumProtocolVersion, 3)
+    XCTAssertEqual(new.servers.first?.minimumProtocolVersion, 3)
+  }
+
+  func testTerminalRangeRulesMatchTheServer() {
+    XCTAssertEqual(ServerProtocol.terminalRange, 3...3)
+    XCTAssertEqual(ServerProtocol.peerTerminalRange(minimum: nil, current: 3), 3...3)
+    XCTAssertEqual(ServerProtocol.peerTerminalRange(minimum: 1, current: 4), 1...4)
+    XCTAssertEqual(ServerProtocol.peerTerminalRange(minimum: 0, current: 3), 3...3)
+    XCTAssertNil(ServerProtocol.peerTerminalRange(minimum: -1, current: 3))
+    XCTAssertNil(ServerProtocol.peerTerminalRange(minimum: 4, current: 3))
+    XCTAssertNil(ServerWireVersionMismatch(viewer: 3...5, remote: 5...9))
+    XCTAssertNil(ServerWireVersionMismatch(viewer: 3...5, remote: 1...3))
+    XCTAssertEqual(ServerWireVersionMismatch(viewer: 3...5, remote: 6...7), .viewerLower)
+    XCTAssertEqual(ServerWireVersionMismatch(viewer: 3...5, remote: 1...2), .remoteLower)
+    // The envelope version is an exact match.
+    XCTAssertEqual(ServerProtocol.envelopeVersion, 1)
+    XCTAssertEqual(ServerWireVersionMismatch(viewer: 1, remote: 2), .viewerLower)
+    XCTAssertEqual(ServerWireVersionMismatch(viewer: 1, remote: 0), .remoteLower)
+  }
+
   func testTextColorUsesRelativeLuminance() throws {
     for hex in ["#000000", "#0000FF", "#757575"] {
       XCTAssertFalse(try XCTUnwrap(RemoteServerColor(hex: hex)).usesDarkText)

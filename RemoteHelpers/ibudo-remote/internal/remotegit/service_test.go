@@ -3,9 +3,11 @@ package remotegit
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -14,19 +16,11 @@ import (
 
 func fixture(t *testing.T) string {
 	t.Helper()
-	home, err := os.UserHomeDir()
+	// The service canonicalises roots, and macOS temp dirs sit behind the /var -> /private/var link.
+	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	documents := filepath.Join(home, "Documents")
-	if err := os.MkdirAll(documents, 0700); err != nil {
-		t.Fatal(err)
-	}
-	root, err := os.MkdirTemp(documents, "ibudo-remote-git-test-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(root) })
 	return root
 }
 
@@ -93,6 +87,49 @@ func TestRestrictedReadKeepsSnapshotExecutable(t *testing.T) {
 	})
 	if result.ExitCode != 0 || !strings.HasSuffix(stdout.String(), "rev-parse snapshot-executable-marker\n") {
 		t.Fatalf("snapshot executable was not used: %+v stdout=%q", result, stdout.String())
+	}
+}
+
+func TestDiscoveryRunsGitOnlyInChildrenWithGitEntry(t *testing.T) {
+	t.Parallel()
+	root := fixture(t)
+	for index := 0; index < 50; index++ {
+		if err := os.Mkdir(filepath.Join(root, fmt.Sprintf("plain-%02d", index)), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git(t, root, "init", "repo")
+	git(t, filepath.Join(root, "repo"), "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "fixture")
+	git(t, filepath.Join(root, "repo"), "worktree", "add", "../linked", "-b", "linked")
+
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools := t.TempDir()
+	log := filepath.Join(tools, "runs.log")
+	wrapper := filepath.Join(tools, "git")
+	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$2\" >> %q\nexec %q \"$@\"\n", log, realGit)
+	if err := os.WriteFile(wrapper, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	service := New()
+	service.Executable = wrapper
+
+	result := service.discover(context.Background(), root)
+	if len(result.Repositories) != 2 ||
+		result.Repositories[0].Root != filepath.Join(root, "linked") ||
+		result.Repositories[1].Root != filepath.Join(root, "repo") {
+		t.Fatalf("repositories: %+v", result)
+	}
+	data, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The folder itself, then only the children that have a .git entry.
+	want := []string{root, filepath.Join(root, "linked"), filepath.Join(root, "repo")}
+	if got := strings.Fields(string(data)); !reflect.DeepEqual(got, want) {
+		t.Fatalf("git ran in %q, want %q", got, want)
 	}
 }
 

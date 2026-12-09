@@ -32,7 +32,14 @@ func (s *server) ownerResources() string {
 
 func (s *server) serverBundleResources() string {
 	executable, err := os.Executable()
-	if err != nil || filepath.Base(filepath.Dir(executable)) != "MacOS" {
+	if err != nil {
+		return ""
+	}
+	return bundleResources(executable)
+}
+
+func bundleResources(executable string) string {
+	if filepath.Base(filepath.Dir(executable)) != "MacOS" {
 		return ""
 	}
 	return filepath.Join(filepath.Dir(filepath.Dir(executable)), "Resources")

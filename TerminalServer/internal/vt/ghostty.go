@@ -21,6 +21,13 @@ static bool query_size(GhosttyTerminal t, void *ctx, GhosttySizeReportSize *size
     size->cell_height = height / size->rows;
     return true;
 }
+// Programs never read the Mac clipboard, but a program waiting on OSC 52 must not hang:
+// a denied read answers with an empty clipboard (OSC 52) or EPERM (OSC 5522).
+static void deny_clipboard_read(GhosttyTerminal t, void *ctx, const GhosttyClipboardRead *read) {
+    GhosttyClipboardReadReply denied = GHOSTTY_INIT_SIZED(GhosttyClipboardReadReply);
+    denied.result = GHOSTTY_CLIPBOARD_READ_RESULT_DENIED;
+    read->reply(read, &denied);
+}
 static GhosttyTerminal new_terminal(int cols, int rows, int fd, size_t max_scrollback, size_t max_scrollback_lines) {
     GhosttyTerminal t = NULL;
     if (ghostty_terminal_new(NULL, &t, cols, rows) != GHOSTTY_SUCCESS) return NULL;
@@ -35,6 +42,7 @@ static GhosttyTerminal new_terminal(int cols, int rows, int fd, size_t max_scrol
     ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_USERDATA, (void *)(intptr_t)fd);
     ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_WRITE_PTY, reply);
     ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_SIZE, query_size);
+    ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_CLIPBOARD_READ, deny_clipboard_read);
     // Match the native lab renderer's configured defaults in canonical state.
     GhosttyColorRgb foreground = {0xe6, 0xe9, 0xef};
     GhosttyColorRgb background = {0x14, 0x18, 0x20};

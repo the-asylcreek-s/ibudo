@@ -3,6 +3,14 @@ import IbudoCore
 @testable import IbudoTerminalRuntime
 import Testing
 
+extension CWDRecordingTerminalAdapter: ManagedSSHTerminalRuntimeAdapter {
+  func prepareManagedSSH(
+    _ request: ManagedSSHTerminalPreparationRequest, generation: SSHProcessGeneration
+  ) -> TerminalAdapterPrepareResult {
+    .running(request.paneContentID)
+  }
+}
+
 @MainActor
 @Suite("SSHStartupProjectionSwiftPMTests")
 struct SSHStartupProjectionSwiftPMTests {
@@ -44,6 +52,56 @@ struct SSHStartupProjectionSwiftPMTests {
       registry.sshRemoteCWDBindings[request.paneContentID]?.managedResource = snapshot.resource
       registry.applyManagedSSHConnection(snapshot, for: request.paneContentID)
       #expect(registry.sshStartupProgress(for: request.paneContentID)?.phase == expected)
+    }
+  }
+
+  @Test func managedSecretPurposesFollowOwnerConnectionState() throws {
+    let registry = TerminalRuntimeRegistry(adapter: CWDRecordingTerminalAdapter())
+    let resource = try JSONDecoder().decode(
+      ServerSSHConnectionResource.self,
+      from: Data(
+        """
+        {"owner":{"serverID":"owner","epoch":"epoch"},"connectionID":"connection",
+        "generation":"generation","terminalID":"terminal","profileID":"profile","profileRevision":1}
+        """.utf8))
+    let identity = try SSHPaneLaunchIdentity(
+      profile: SSHProfile(
+        displayName: "Example", address: "example.com", createdAt: Date(), updatedAt: Date()))
+    let paneID: PaneContentID = "managed-secret"
+    _ = registry.prepareManagedSSHTerminal(
+      ManagedSSHTerminalPreparationRequest(
+        workspaceTabID: "workspace", paneContentID: paneID, paneIndex: 0,
+        launchIdentity: identity, resource: resource, effectiveConfiguration: nil))
+    let generation = SSHProcessGeneration(managed: resource)
+    let allowed: [(state: String, purposes: Set<SSHCredentialPurpose>)] = [
+      ("accepted", []),
+      ("starting", []),
+      ("authenticating", [.loginPassword, .privateKeyPassphrase]),
+      ("connected", [.administratorPassword]),
+      ("failed", []),
+    ]
+    for (state, purposes) in allowed {
+      let snapshot = try JSONDecoder().decode(
+        ServerSSHConnectionSnapshot.self,
+        from: Data(
+          """
+          {"resource":{"owner":{"serverID":"owner","epoch":"epoch"},"connectionID":"connection",
+          "generation":"generation","terminalID":"terminal","profileID":"profile","profileRevision":1},
+          "state":"\(state)","closed":false}
+          """.utf8))
+      registry.applyManagedSSHConnection(snapshot, for: paneID)
+      for purpose in SSHCredentialPurpose.allCases {
+        #expect(
+          registry.managedSSHSecretResource(
+            to: paneID, expectedGeneration: generation, purpose: purpose)
+            == (purposes.contains(purpose) ? resource : nil),
+          "\(state) \(purpose)")
+      }
+      if state == "authenticating" {
+        #expect(
+          registry.managedSSHSecretResource(
+            to: paneID, expectedGeneration: SSHProcessGeneration(), purpose: .loginPassword) == nil)
+      }
     }
   }
 

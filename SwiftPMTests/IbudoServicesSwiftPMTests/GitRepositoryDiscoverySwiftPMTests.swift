@@ -30,6 +30,30 @@ struct GitRepositoryDiscoverySwiftPMTests {
   }
 
   @Test
+  func localDiscoveryOnlyConsidersChildrenWithAGitEntry() async throws {
+    let fixture = try DiscoveryFixture()
+    defer { fixture.remove() }
+    let files = FileManager.default
+    for index in 0..<20 {
+      try files.createDirectory(
+        at: fixture.root.appendingPathComponent("plain-\(index)"), withIntermediateDirectories: false)
+    }
+    try files.createDirectory(
+      at: fixture.root.appendingPathComponent("with-git-file"), withIntermediateDirectories: false)
+    try "gitdir: elsewhere\n".write(
+      to: fixture.root.appendingPathComponent("with-git-file/.git"), atomically: true, encoding: .utf8)
+    try fixture.git("init", "repo")
+    let context = GitRepositoryDiscoveryContext(path: fixture.root.path)
+
+    let children = try await GitLocalRepositoryDiscoveryBackend().directChildDirectories(in: context)
+    #expect(Set(children.map { URL(fileURLWithPath: $0).lastPathComponent }) == ["repo", "with-git-file"])
+
+    let result = try await GitRepositoryDiscoveryService().discover(
+      in: context, requestID: GitRequestID("git-entry"))
+    #expect(result.repositories == [GitRepositoryID(root: fixture.root.appendingPathComponent("repo").path)])
+  }
+
+  @Test
   func enclosingRepositoryWinsOverNestedRepositories() async throws {
     let fixture = try DiscoveryFixture()
     defer { fixture.remove() }

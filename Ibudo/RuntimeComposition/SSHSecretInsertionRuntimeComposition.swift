@@ -17,6 +17,12 @@ private let sshSecretInsertionNotConfiguredReason = ActionUnavailable(
 private let sshSecretInsertionProfileUnavailableReason = ActionUnavailable(
   reason: "The focused SSH profile is unavailable.",
   diagnosticCode: "ssh_secret_insertion_profile_unavailable")
+private let sshSecretInsertionNotAuthenticatingReason = ActionUnavailable(
+  reason: "Insert this secret while SSH is asking for it during login.",
+  diagnosticCode: "ssh_secret_insertion_not_authenticating")
+private let sshSecretInsertionNotConnectedReason = ActionUnavailable(
+  reason: "Insert the administrator password after SSH has connected.",
+  diagnosticCode: "ssh_secret_insertion_not_connected")
 
 struct SSHSecretInsertionWindowState: Equatable {
   let windowIdentity: AnyObject
@@ -52,7 +58,8 @@ struct SSHSecretInsertionCredentialLink: Equatable {
 
 struct SSHSecretInsertionProcessState: Equatable {
   let generation: SSHProcessGeneration
-  let isRunning: Bool
+  /// Whether the pane's connection is in the state where the owner accepts this purpose.
+  let acceptsSecret: Bool
 }
 
 @MainActor
@@ -66,9 +73,11 @@ final class SSHSecretInsertionRuntimeComposition {
     let readProfile: @MainActor (UUID) -> SSHSecretInsertionProfileState
     let readCredentialLinks: @MainActor (UUID) throws -> [SSHSecretInsertionCredentialLink]
     let verifyCredentialLink: @MainActor (SSHSecretInsertionTarget) async -> Bool
-    let processSnapshot: @MainActor (PaneContentID) -> SSHSecretInsertionProcessState?
+    let processSnapshot:
+      @MainActor (PaneContentID, SSHCredentialPurpose) -> SSHSecretInsertionProcessState?
     let isFocusRealized: @MainActor (PaneContentID, AnyObject) -> Bool
-    let supportsDelivery: @MainActor (PaneContentID, SSHProcessGeneration) -> Bool
+    let supportsDelivery:
+      @MainActor (PaneContentID, SSHProcessGeneration, SSHCredentialPurpose) -> Bool
     let retrieve: SSHSecretInsertionCoordinator.Retrieval
     let scheduler: SSHSecretRetrievalScheduler
     let deliver: @MainActor (Data, PaneContentID, SSHProcessGeneration) -> SSHSecretDeliveryResult
@@ -91,10 +100,11 @@ final class SSHSecretInsertionRuntimeComposition {
         @escaping @MainActor (UUID) throws -> [SSHSecretInsertionCredentialLink],
       verifyCredentialLink: @escaping @MainActor (SSHSecretInsertionTarget) async -> Bool,
       processSnapshot:
-        @escaping @MainActor (PaneContentID) -> SSHSecretInsertionProcessState?,
+        @escaping @MainActor (PaneContentID, SSHCredentialPurpose) ->
+        SSHSecretInsertionProcessState?,
       isFocusRealized: @escaping @MainActor (PaneContentID, AnyObject) -> Bool,
       supportsDelivery:
-        @escaping @MainActor (PaneContentID, SSHProcessGeneration) -> Bool,
+        @escaping @MainActor (PaneContentID, SSHProcessGeneration, SSHCredentialPurpose) -> Bool,
       retrieve: @escaping SSHSecretInsertionCoordinator.Retrieval,
       scheduler: SSHSecretRetrievalScheduler = .live,
       deliver:
@@ -148,12 +158,15 @@ final class SSHSecretInsertionRuntimeComposition {
     case generic
     case profileUnavailable
     case purposeNotConfigured
+    case connectionState(SSHCredentialPurpose)
 
     var unavailable: ActionUnavailable {
       switch self {
       case .generic: sshSecretInsertionUnavailableReason
       case .profileUnavailable: sshSecretInsertionProfileUnavailableReason
       case .purposeNotConfigured: sshSecretInsertionNotConfiguredReason
+      case .connectionState(.administratorPassword): sshSecretInsertionNotConnectedReason
+      case .connectionState: sshSecretInsertionNotAuthenticatingReason
       }
     }
   }
@@ -277,8 +290,11 @@ final class SSHSecretInsertionRuntimeComposition {
     guard let links = try? dependencies.readCredentialLinks(profileID) else {
       return .profileUnavailable
     }
-    return links.contains(where: { $0.purpose == purpose })
-      ? .generic : .purposeNotConfigured
+    guard links.contains(where: { $0.purpose == purpose }) else { return .purposeNotConfigured }
+    if let process = dependencies.processSnapshot(paneID, purpose), !process.acceptsSecret {
+      return .connectionState(purpose)
+    }
+    return .generic
   }
 
   private func resolve(
@@ -293,10 +309,10 @@ final class SSHSecretInsertionRuntimeComposition {
       case .profile(let profileID) = dependencies.resolvePane(
         paneID, window.tabID, window.workspaceID),
       dependencies.readProfile(profileID) == .valid,
-      let process = dependencies.processSnapshot(paneID),
-      process.isRunning,
+      let process = dependencies.processSnapshot(paneID, purpose),
+      process.acceptsSecret,
       !requiresRealizedFocus || dependencies.isFocusRealized(paneID, window.windowIdentity),
-      dependencies.supportsDelivery(paneID, process.generation),
+      dependencies.supportsDelivery(paneID, process.generation, purpose),
       let links = try? dependencies.readCredentialLinks(profileID)
     else {
       return nil
@@ -395,26 +411,17 @@ extension SSHSecretInsertionRuntimeComposition {
             $0.purpose == target.purpose && $0.credentialID == target.credentialID
           }
         },
-        processSnapshot: { paneID in
-          registry.sshProcessSnapshot(for: paneID).map {
-            SSHSecretInsertionProcessState(
-              generation: $0.generation,
-              isRunning: $0.state == .running)
-          }
+        processSnapshot: { paneID, purpose in
+          processState(registry: registry, paneID: paneID, purpose: purpose)
         },
         isFocusRealized: { paneID, windowIdentity in
           guard let window = windowIdentity as? NSWindow else { return false }
           return registry.isFocusRealized(paneID, in: window)
         },
-        supportsDelivery: { paneID, generation in
-          if let resource = registry.managedSSHResource(for: paneID) {
-            return resource.owner == localBinding?.localOwnerIdentity
-              && registry.managedSSHSecretResource(to: paneID, expectedGeneration: generation)
-                == resource
-          }
-          return registry.supportsSSHSecretDelivery(
-            to: paneID,
-            expectedGeneration: generation)
+        supportsDelivery: { paneID, generation, purpose in
+          supportsDelivery(
+            registry: registry, localOwner: localBinding?.localOwnerIdentity,
+            paneID: paneID, generation: generation, purpose: purpose)
         },
         retrieve: inputs.ssh.retrieveCredential,
         deliver: { bytes, paneID, generation in
@@ -437,6 +444,35 @@ extension SSHSecretInsertionRuntimeComposition {
         },
         diagnostics: inputs.ssh.secretInsertionDiagnostics,
         awaitPostRetrievalReadiness: { await awaitApplicationReadiness() }))
+  }
+
+  /// Managed panes accept a secret only in the owner state for that purpose;
+  /// in-app ssh processes accept it while running.
+  static func processState(
+    registry: TerminalRuntimeRegistry, paneID: PaneContentID, purpose: SSHCredentialPurpose
+  ) -> SSHSecretInsertionProcessState? {
+    guard let process = registry.sshProcessSnapshot(for: paneID) else { return nil }
+    let acceptsSecret =
+      if registry.managedSSHResource(for: paneID) != nil {
+        registry.managedSSHSecretResource(
+          to: paneID, expectedGeneration: process.generation, purpose: purpose) != nil
+      } else {
+        process.state == .running
+      }
+    return SSHSecretInsertionProcessState(
+      generation: process.generation, acceptsSecret: acceptsSecret)
+  }
+
+  static func supportsDelivery(
+    registry: TerminalRuntimeRegistry, localOwner: ServerIdentity?, paneID: PaneContentID,
+    generation: SSHProcessGeneration, purpose: SSHCredentialPurpose
+  ) -> Bool {
+    if let resource = registry.managedSSHResource(for: paneID) {
+      return resource.owner == localOwner
+        && registry.managedSSHSecretResource(
+          to: paneID, expectedGeneration: generation, purpose: purpose) == resource
+    }
+    return registry.supportsSSHSecretDelivery(to: paneID, expectedGeneration: generation)
   }
 
   private static func awaitApplicationReadiness() async -> Bool {

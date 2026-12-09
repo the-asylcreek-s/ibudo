@@ -141,8 +141,12 @@ public struct GitLocalRepositoryDiscoveryBackend: GitRepositoryDiscoveryBackend 
     -> [String]
   {
     guard context.endpoint == .local else { return [] }
+    // A repository's top level always has a .git entry (a directory, or a file for worktrees and
+    // submodules); skipping the rest keeps a large non-repository folder from spawning git per child.
     return try FileManager.default.contentsOfDirectory(
       at: URL(fileURLWithPath: context.path), includingPropertiesForKeys: [.isDirectoryKey]
-    ).filter { try $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true }.map(\.path)
+    ).filter { try $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true }
+      .filter { FileManager.default.fileExists(atPath: $0.appendingPathComponent(".git").path) }
+      .map(\.path)
   }
 }

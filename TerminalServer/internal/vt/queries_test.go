@@ -87,6 +87,17 @@ func TestCanonicalQueries(t *testing.T) {
 	terminal.Resize(103, 41, 9, 18)
 	query("\x1b[18t", "\x1b[8;41;103t")
 	query("\x1b[14t\x1b[16t", "\x1b[4;738;927t\x1b[6;18;9t")
+	// Clipboard reads are denied with an empty reply, once each, so nvim does not wait for a timeout.
+	query("\x1b]52;c;?\a", "\x1b]52;c;\a")
+	query("\x1b]52;s;?\x1b\\", "\x1b]52;s;\x1b\\")
+	query("\x1b]52;p;?\a", "\x1b]52;p;\a")
+	query("\x1b]52;;?\a", "\x1b]52;c;\a")
+	query("\x1b]52;c;?\a\x1b]52;c;?\a", "\x1b]52;c;\a\x1b]52;c;\a")
+	// Clipboard writes are not queries.
+	query("\x1b]52;c;aGVsbG8=\a", "")
+	query("\x1b]52;c;aGVsbG8=\x1b\\", "")
+	// Kitty paste events would need a granted read, so programs must not see them as supported.
+	query("\x1b[?5522$p", "\x1b[?5522;0$y")
 	// The title is never reported: output could set one and have it typed into the shell.
 	query("\x1b]2;echo injected\a\x1b[21t", "")
 }

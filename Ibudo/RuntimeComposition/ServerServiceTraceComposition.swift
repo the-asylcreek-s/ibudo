@@ -11,6 +11,9 @@ enum ServerServiceTraceComposition {
         "service.request_id": .string(failure.requestID),
         "service.failure_code": .string(failure.code),
       ]
+      if failure.suppressedCount > 0 {
+        attributes["service.suppressed_count"] = .number(Double(failure.suppressedCount))
+      }
       if let owner = failure.owner {
         attributes["service.owner"] = .string(correlation(owner.serverID))
         attributes["service.epoch"] = .string(correlation(owner.epoch))

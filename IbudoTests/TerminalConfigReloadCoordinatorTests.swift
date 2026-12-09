@@ -266,6 +266,43 @@ final class TerminalConfigReloadCoordinatorTests: XCTestCase {
     XCTAssertEqual(harness.adapter.lastAcceptedContents, initial.contents)
   }
 
+  func testReloadWithImportedConfigTypoAppliesAndRecordsOneWarning() throws {
+    let root = temporaryDirectory()
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let importedConfig = root.appendingPathComponent("ghostty.conf")
+    try "cursor-style = Bearer sekret123\nfont-size = 19\n"
+      .write(to: importedConfig, atomically: true, encoding: .utf8)
+    var config = IbudoConfig.defaults
+    config.ghostty.configPath = importedConfig.path
+    config.ghostty.readUserConfig = true
+    let configuration = configurationResult(config: config)
+    let harness = try TerminalConfigReloadHarness.make(
+      configuration: configuration, includeActivityStore: true)
+
+    let summary = harness.coordinator.reload(configuration: configuration)
+
+    XCTAssertEqual(summary.appliedCount, 1)
+    XCTAssertEqual(summary.failedCount, 0)
+    let events = try XCTUnwrap(harness.activityEventStore?.recent(limit: 10)).map(\.draft)
+    let warnings = events.filter { $0.eventType == "terminal.config.import_warning" }
+    XCTAssertEqual(warnings.count, 1)
+    let warning = try XCTUnwrap(warnings.first)
+    XCTAssertEqual(warning.diagnosticCode, "terminal_config_import_warning")
+    XCTAssertEqual(warning.severity, .warning)
+    XCTAssertEqual(warning.category, .config)
+    XCTAssertTrue(try XCTUnwrap(warning.message).contains("cursor-style"))
+    XCTAssertFalse(try XCTUnwrap(warning.message).contains("sekret123"))
+    XCTAssertEqual(events.first?.diagnosticCode, "terminal_config_import_warning")
+
+    try "font-size = 20\n".write(to: importedConfig, atomically: true, encoding: .utf8)
+    _ = harness.coordinator.reload(configuration: configuration)
+
+    let after = try XCTUnwrap(harness.activityEventStore?.recent(limit: 10)).map(\.draft)
+    XCTAssertEqual(after.filter { $0.eventType == "terminal.config.import_warning" }.count, 1)
+    XCTAssertEqual(after.first?.diagnosticCode, "terminal_config_reload_succeeded")
+  }
+
   func testFailedReloadRecordsTerminalActivityDiagnostic() throws {
     let harness = try TerminalConfigReloadHarness.make(
       reloadResult: .failed(

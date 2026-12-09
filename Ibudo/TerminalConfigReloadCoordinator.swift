@@ -71,6 +71,7 @@ final class TerminalConfigReloadCoordinator {
         configuration: configuration, summary: &summary)
     }
     recordActivity(summary)
+    recordImportWarning(configuration: configuration)
     return summary
   }
 
@@ -134,8 +135,7 @@ final class TerminalConfigReloadCoordinator {
   }
 
   private static let blockingReloadDiagnosticCodes: Set<String> = [
-    "terminal_config_import_unreadable",
-    "terminal_config_import_invalid",
+    "terminal_config_import_unreadable"
   ]
 
   private func record(
@@ -155,6 +155,13 @@ final class TerminalConfigReloadCoordinator {
         summary.failureDiagnosticCode = failure.diagnosticCode
       }
     }
+  }
+
+  private func recordImportWarning(configuration: ConfigurationBootstrapResult?) {
+    guard let activityEventStore,
+      let draft = bridge.importWarningActivity(configuration: configuration)
+    else { return }
+    try? activityEventStore.submit(draft)
   }
 
   private func recordActivity(_ summary: TerminalConfigReloadSummary) {

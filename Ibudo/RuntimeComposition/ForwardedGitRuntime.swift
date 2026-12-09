@@ -40,6 +40,15 @@ final class ForwardedGitRuntime {
       let terminal = graph.actionContext().lastTerminalLikePane
       return terminal?.id == paneID ? terminal?.resolvedTerminalContext : nil
     },
+    managedSSHResource: { [weak self] paneID in
+      guard let graph = self?.graph,
+        let owner = graph.workspaceStore.workspace(containingPaneContentID: paneID),
+        let resource = owner.tabStore.tabs.lazy.flatMap(\.paneContents)
+          .first(where: { $0.id == paneID })?.sshTerminalContext?.serverResource,
+        resource.owner == graph.handshake.cursor.identity
+      else { return nil }
+      return resource
+    },
     isCurrent: { [weak self] in self?.isCurrent == true },
     allowsViewerFiles: false,
     copyText: { text in
@@ -89,7 +98,6 @@ final class ForwardedGitRuntime {
         guard let self, isCurrent else { return nil }
         return diff.nativeDiffSupport(identity: identity)
       },
-      connectionProvider: { [weak self] paneID in self?.diff.nativeDiffConnection(paneID: paneID) },
       scopeProvider: { [weak self] paneID in
         guard let self, isCurrent else { return nil }
         return diff.nativeDiffScope(paneID: paneID)
