@@ -179,6 +179,7 @@ final class IbudoAppLaunch {
         ownerService: service, status: status, loadedLayout: loaded,
         credentialService: credentialService)
       AppThemeCoordinator.shared.followSystemAppearance()
+      runtime?.startPaneAlertNotifier()
       runtime?.settingsConfiguration?.setThemeDiagnostic(themeDiagnostic)
       if themeDiagnostic != nil { lifecycleRecorder.record(.warning("theme.pick_unavailable")) }
       let controlSocketPath = runtime?.localControlSocketPath
@@ -195,7 +196,9 @@ final class IbudoAppLaunch {
         // Exit behavior is a restart setting. Publish the same effective value the local router uses.
         let exitPolicy = owner.startup.config.terminal.whenLastPaneExits
         var pendingPublication: Task<Void, Never>?
+        let alsoOnReload = owner.didReload
         owner.didReload = { [lifecycleRecorder] configuration in
+          alsoOnReload?(configuration)
           let previous = pendingPublication
           pendingPublication = Task {
             await previous?.value

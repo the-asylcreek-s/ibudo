@@ -17,8 +17,13 @@ public final class PaneStatusStore {
     weak var owner: AnyObject?
     let handler: ([PaneContentID]) -> Void
   }
+  private struct AlertObserver {
+    weak var owner: AnyObject?
+    let handler: (PaneAlert) -> Void
+  }
   @ObservationIgnored private var observers: [Observer] = []
   @ObservationIgnored private var acknowledgementObservers: [AcknowledgementObserver] = []
+  @ObservationIgnored private var alertObservers: [AlertObserver] = []
 
   private enum Source: CaseIterable { case progress, records, notification }
   private struct WeakOwner { weak var object: AnyObject? }
@@ -105,6 +110,17 @@ public final class PaneStatusStore {
   public func onAcknowledge(_ owner: AnyObject, _ handler: @escaping ([PaneContentID]) -> Void) {
     acknowledgementObservers.removeAll { $0.owner == nil || $0.owner === owner }
     acknowledgementObservers.append(AcknowledgementObserver(owner: owner, handler: handler))
+  }
+
+  /// Tells the notifier that a pane just started needing the user or just finished.
+  public func raise(_ alert: PaneAlert) {
+    for observer in alertObservers { observer.handler(alert) }
+  }
+
+  /// `handler` receives every raised alert until `owner` goes away. It must not retain `owner`.
+  public func onAlert(_ owner: AnyObject, _ handler: @escaping (PaneAlert) -> Void) {
+    alertObservers.removeAll { $0.owner == nil || $0.owner === owner }
+    alertObservers.append(AlertObserver(owner: owner, handler: handler))
   }
 
   private func update(

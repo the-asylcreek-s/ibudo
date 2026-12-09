@@ -34,6 +34,8 @@ final class TerminalMetadataCoordinator {
   /// Panes this coordinator has published program status for, with the newest updatedAt seen.
   /// It decides which panes it may acknowledge and clear.
   private var programStatusPanes: [PaneContentID: Int64] = [:]
+  /// What is already known about this owner, so only later changes raise a banner.
+  private var alertDetector = PaneAlertDetector()
   /// The updatedAt already sent for acknowledgement, until the server's metadata drops the record.
   private var acknowledgedProgramStatus: [PaneContentID: Int64] = [:]
   private var statusAcknowledger: StatusAcknowledger?
@@ -147,6 +149,8 @@ final class TerminalMetadataCoordinator {
   /// The server's records replace what this coordinator published before: panes that lost all of
   /// theirs are cleared, and records are never dropped locally.
   private func applyProgramStatus(_ statuses: [String: [ProgramStatusRecord]]) {
+    // Judged on the raw snapshot, so a pane that is not located yet cannot look new later.
+    let alerts = alertDetector.ingest(programStatus: statuses)
     var published: [PaneContentID: Int64] = [:]
     for (id, records) in statuses {
       let paneID = PaneContentID(id)
@@ -164,6 +168,7 @@ final class TerminalMetadataCoordinator {
     }
     programStatusPanes = published
     acknowledgeSeenProgramStatus(of: published.keys)
+    alerts.forEach(paneStatusStore.raise)
   }
 
   /// Done and error records on a pane the user is looking at are acknowledged without a click.
@@ -376,6 +381,7 @@ final class TerminalMetadataCoordinator {
       previous.stopObservingNotifications()
       notificationRows = previous.notificationRows
       programStatusPanes = previous.programStatusPanes
+      alertDetector = previous.alertDetector
     }
     statusAcknowledger = StatusAcknowledger(service: service, isDisplayed: isDisplayed)
     terminalRuntimeRegistry.bindPaneFocusedHandler { [weak self] paneID in
@@ -398,7 +404,7 @@ final class TerminalMetadataCoordinator {
         isDisplayed: isDisplayed())
     }
     retryPendingNotifications()
-    notificationObservation = Task { [weak self] in
+    notificationObservation = Task { [weak self, weak workspaceStore] in
       while !Task.isCancelled {
         do {
           try await service.observeHistory(
@@ -412,6 +418,7 @@ final class TerminalMetadataCoordinator {
             if let self {
               failedNotificationAcknowledgements.formIntersection(
                 notificationRows.lazy.filter { $0.attentionState == .unread }.map(\.id))
+              if let workspaceStore { raiseNotificationAlerts(ownerID: ownerID, workspaceStore: workspaceStore) }
               retryPendingNotifications()
             }
           }
@@ -419,6 +426,23 @@ final class TerminalMetadataCoordinator {
           do { try await Task.sleep(for: .seconds(1)) } catch { return }
         }
       }
+    }
+  }
+
+  /// The first history is the baseline. After it, each unread row not seen before raises an alert
+  /// for the pane it belongs to; a row whose pane is not in the workspace is skipped.
+  private func raiseNotificationAlerts(ownerID: String, workspaceStore: WorkspaceStore) {
+    let unread = notificationRows.compactMap { row -> PaneAlertDetector.NotificationRow? in
+      guard row.attentionState == .unread, let terminalID = row.context.paneID else { return nil }
+      return .init(
+        id: row.id, paneID: terminalID, title: row.summary, body: row.message ?? "",
+        deliveredAt: row.occurredAt)
+    }
+    for var alert in alertDetector.ingest(unreadNotifications: unread) {
+      guard let pane = notificationPane(alert.paneID, ownerID: ownerID, workspaceStore: workspaceStore)
+      else { continue }
+      alert.paneID = pane.id
+      paneStatusStore.raise(alert)
     }
   }
 
