@@ -36,6 +36,8 @@ struct GitRemoteSyncWorkflowAdmission: Sendable, Equatable {
 struct GitRemoteSyncRefreshAcceptance: Sendable, Equatable {
   let accepted: Bool
   let localHeadChanged: Bool
+  /// The repository as the refresh left it, for the completion notice.
+  var snapshot: GitRepositorySnapshot? = nil
 
   static let acceptedUnchanged = Self(accepted: true, localHeadChanged: false)
 }
@@ -73,6 +75,7 @@ final class GitRemoteSyncWorkflowCoordinator {
   private let refreshGitHub: GitHubRefresh
   private let projectionChanged: ProjectionChanged
   private let activityRecorder: GitRemoteSyncActivityRecorder?
+  private let notifier: (any GitRemoteSyncNotifying)?
   private let clearProjections: ClearProjections
   private var projections: [GitRepositoryID: GitRemoteSyncProjection] = [:]
   private var tasks: [GitRepositoryID: Task<Void, Never>] = [:]
@@ -85,6 +88,7 @@ final class GitRemoteSyncWorkflowCoordinator {
     refreshGitHub: @escaping GitHubRefresh = { _, _ in },
     projectionChanged: @escaping ProjectionChanged = { _, _ in },
     activityRecorder: GitRemoteSyncActivityRecorder? = nil,
+    notifier: (any GitRemoteSyncNotifying)? = nil,
     clearProjections: @escaping ClearProjections = {}
   ) {
     self.execute = execute
@@ -93,6 +97,7 @@ final class GitRemoteSyncWorkflowCoordinator {
     self.refreshGitHub = refreshGitHub
     self.projectionChanged = projectionChanged
     self.activityRecorder = activityRecorder
+    self.notifier = notifier
     self.clearProjections = clearProjections
   }
 
@@ -103,6 +108,7 @@ final class GitRemoteSyncWorkflowCoordinator {
     refreshGitHub: @escaping GitHubRefresh = { _, _ in },
     projectionChanged: @escaping ProjectionChanged = { _, _ in },
     activityRecorder: GitRemoteSyncActivityRecorder? = nil,
+    notifier: (any GitRemoteSyncNotifying)? = nil,
     clearProjections: @escaping ClearProjections = {}
   ) {
     self.init(
@@ -110,7 +116,8 @@ final class GitRemoteSyncWorkflowCoordinator {
         await execute(action, authority, operationID, requestID)
       }, currentGeneration: currentGeneration, refresh: refresh,
       refreshGitHub: refreshGitHub, projectionChanged: projectionChanged,
-      activityRecorder: activityRecorder, clearProjections: clearProjections)
+      activityRecorder: activityRecorder, notifier: notifier,
+      clearProjections: clearProjections)
   }
 
   convenience init(
@@ -120,6 +127,7 @@ final class GitRemoteSyncWorkflowCoordinator {
     refreshGitHub: @escaping GitHubRefresh = { _, _ in },
     projectionChanged: @escaping ProjectionChanged = { _, _ in },
     activityRecorder: GitRemoteSyncActivityRecorder? = nil,
+    notifier: (any GitRemoteSyncNotifying)? = nil,
     clearProjections: @escaping ClearProjections = {}
   ) {
     self.init(
@@ -132,7 +140,8 @@ final class GitRemoteSyncWorkflowCoordinator {
             operationID: operationID, action: action))
       }, currentGeneration: currentGeneration, refresh: refresh,
       refreshGitHub: refreshGitHub, projectionChanged: projectionChanged,
-      activityRecorder: activityRecorder, clearProjections: clearProjections)
+      activityRecorder: activityRecorder, notifier: notifier,
+      clearProjections: clearProjections)
   }
 
   func start(_ request: GitRemoteSyncWorkflowRequest) -> GitRemoteSyncWorkflowAdmission {
@@ -318,6 +327,15 @@ final class GitRemoteSyncWorkflowCoordinator {
         refreshReconciliationFailed: refreshAcceptance?.accepted == false,
         commandStartDisposition: result.commandStartDisposition,
         startedAt: startedAt)
+    }
+    if let notifier,
+      let notice = GitRemoteSyncNotice.make(
+        action: request.action, outcome: presentationOutcome,
+        commandSucceeded: outcome == .succeeded,
+        diagnosticCode: diagnosticCode, snapshot: refreshAcceptance?.snapshot)
+    {
+      // Unawaited: a first-run permission prompt must not hold the operation or app quit.
+      Task { await notifier.notify(notice, repositoryID: repositoryID, operationID: operationID) }
     }
   }
 

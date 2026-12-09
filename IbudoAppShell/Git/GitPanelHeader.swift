@@ -125,18 +125,6 @@ struct GitPanelHeader: View {
         Spacer(minLength: 0)
       }
       .frame(height: AppChromeStyle.controlHeight)
-      if let remoteSync = model.remoteSync, let outcome = remoteSync.outcomeTitle {
-        VStack(alignment: .leading, spacing: 4) {
-          Text(outcome).accessibilityIdentifier("git.remote.outcome")
-          if let detail = remoteSync.outcomeDetail {
-            Text(detail).accessibilityIdentifier("git.remote.outcome.detail")
-          }
-        }
-        .font(AppChromeStyle.bodyFont(size: 10))
-        .foregroundStyle(AppChromeStyle.secondaryText)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .fixedSize(horizontal: false, vertical: true)
-      }
     }
     .padding(AppChromeStyle.innerPadding)
     .background(

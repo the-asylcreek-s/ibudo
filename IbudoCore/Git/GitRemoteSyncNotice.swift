@@ -1,0 +1,138 @@
+import Foundation
+
+/// What the user is told when a Fetch, Pull, Push or Publish finishes.
+public struct GitRemoteSyncNotice: Sendable, Equatable {
+  public let title: String
+  public let subtitle: String
+  public let body: String
+  public let isFailure: Bool
+
+  public init(title: String, subtitle: String, body: String, isFailure: Bool) {
+    self.title = title
+    self.subtitle = subtitle
+    self.body = body
+    self.isFailure = isFailure
+  }
+
+  /// Returns nil when the operation was cancelled or superseded, so nothing is worth announcing.
+  /// `commandSucceeded` keeps a landed push or pull from being titled "failed" when only the
+  /// refresh afterwards needs attention.
+  public static func make(
+    action: GitRemoteSyncAction,
+    outcome: GitRemoteSyncOutcome,
+    commandSucceeded: Bool = false,
+    diagnosticCode: String?,
+    snapshot: GitRepositorySnapshot?
+  ) -> Self? {
+    switch outcome {
+    case .cancelled, .stale:
+      return nil
+    case .succeeded:
+      return Self(
+        title: successTitle(action: action, snapshot: snapshot),
+        subtitle: snapshot?.displayName ?? "",
+        body: snapshot.flatMap(relation) ?? "",
+        isFailure: false)
+    case .notApplied, .authenticationRequired, .needsUserAction, .timedOut, .unresolved:
+      return Self(
+        title: commandSucceeded
+          ? successTitle(action: action, snapshot: snapshot) : failureTitle(action),
+        subtitle: outcomeTitle(outcome) ?? "",
+        body: outcomeDetail(outcome: outcome, diagnosticCode: diagnosticCode) ?? "",
+        isFailure: true)
+    }
+  }
+
+  private static func successTitle(
+    action: GitRemoteSyncAction, snapshot: GitRepositorySnapshot?
+  ) -> String {
+    let branch = snapshot?.branch
+    switch action {
+    case .fetch(let remote):
+      return "Fetched \(remote.rawValue)"
+    case .pull:
+      return branch?.upstreamRemoteName.map { "Pulled from \($0.rawValue)" } ?? "Pulled"
+    case .push:
+      return branch?.currentName.map { "Pushed \($0)" } ?? "Pushed"
+    case .publish(let remote):
+      return branch?.currentName.map { "Published \($0) to \(remote.rawValue)" }
+        ?? "Published to \(remote.rawValue)"
+    }
+  }
+
+  private static func failureTitle(_ action: GitRemoteSyncAction) -> String {
+    switch action {
+    case .fetch: "Fetch failed"
+    case .pull: "Pull failed"
+    case .push: "Push failed"
+    case .publish: "Publish failed"
+    }
+  }
+
+  /// The current branch against its upstream, as it is after the operation.
+  private static func relation(_ snapshot: GitRepositorySnapshot) -> String? {
+    let branch = snapshot.branch
+    guard !branch.isDetached, let name = branch.currentName else { return nil }
+    let current = snapshot.branches.first { $0.kind == .local && $0.isCurrent }
+    guard let upstreamRef = current?.upstreamFullRefName else { return "\(name) has no upstream" }
+    let upstream = branch.upstreamName ?? current?.upstreamDisplayName ?? upstreamRef
+    // Without a tracking ref name the upstream is not a remote branch (e.g. a local branch).
+    guard branch.upstreamTrackingFullRef != nil else { return nil }
+    guard branch.upstreamTrackingObjectID != nil else {
+      return "\(name)'s upstream \(upstream) no longer exists"
+    }
+    switch (branch.aheadCount, branch.behindCount) {
+    case (0, 0): return "\(name) is up to date with \(upstream)"
+    case (let ahead, 0): return "\(name) is \(ahead) ahead of \(upstream)"
+    case (0, let behind): return "\(name) is \(behind) behind \(upstream)"
+    case (let ahead, let behind): return "\(name) is \(ahead) ahead, \(behind) behind \(upstream)"
+    }
+  }
+
+  static func outcomeTitle(_ outcome: GitRemoteSyncOutcome) -> String? {
+    switch outcome {
+    case .succeeded: nil
+    case .notApplied: "Remote operation was rejected."
+    case .authenticationRequired: "Authentication is required."
+    case .needsUserAction: "The operation needs your attention."
+    case .cancelled: "Remote operation cancelled."
+    case .timedOut: "Remote operation timed out."
+    case .stale: "Repository state changed before the operation could continue."
+    case .unresolved: "The remote result could not be confirmed."
+    }
+  }
+
+  static func outcomeDetail(outcome: GitRemoteSyncOutcome, diagnosticCode: String?) -> String? {
+    switch (outcome, diagnosticCode) {
+    case (.notApplied, "git_remote_push_non_fast_forward"):
+      "Fetch the remote changes and integrate them into the local branch before pushing again."
+    case (.notApplied, "git_remote_push_destination_absent"):
+      "Inspect the intended remote branch and upstream, then restore them explicitly outside this action."
+    case (.notApplied, "git_remote_push_not_applied"),
+      (.notApplied, "git_remote_push_rejected"):
+      "Inspect remote protection or hook output before taking another action."
+    case (.notApplied, _):
+      "Inspect the remote or hook output before taking another action."
+    case (.authenticationRequired, _):
+      "Check the configured Git credential helper or askpass integration."
+    case (.needsUserAction, "git_remote_pull_needs_user_action"):
+      "Complete or abort the current merge or rebase in Git."
+    case (.needsUserAction, "git_remote_refresh_reconciliation_failed"):
+      "The remote outcome was recorded, but refreshed local truth requires attention."
+    case (.needsUserAction, _):
+      "Inspect the Git operation state before taking another action."
+    case (.unresolved, _):
+      "Fetch the affected exact remote to establish remote truth."
+    default:
+      nil
+    }
+  }
+}
+
+/// Delivers a finished remote operation's notice to the user.
+@MainActor
+public protocol GitRemoteSyncNotifying {
+  func notify(
+    _ notice: GitRemoteSyncNotice, repositoryID: GitRepositoryID, operationID: GitOperationID
+  ) async
+}

@@ -21,6 +21,9 @@ struct WorkspaceGitRuntimeAssembly {
 
 @MainActor
 enum GitRuntimeComposition {
+  /// Set by the app at launch. Nil in unhosted tests, where the system notification center aborts.
+  static var remoteSyncNotifier: (any GitRemoteSyncNotifying)?
+
   static func makeWorkspaceAssembly(
     server: ServerGitService?,
     gitCommandRunner: any GitCommandRunning,
@@ -809,6 +812,7 @@ enum GitRuntimeComposition {
       activityRecorder: GitRemoteSyncActivityRecorder(
         store: activityEventStore,
         traceRecorder: traceRecorder),
+      notifier: remoteSyncNotifier,
       clearProjections: {
         runtimeStore.clearRemoteSyncProjections()
       })
@@ -832,7 +836,8 @@ enum GitRuntimeComposition {
         remoteEffect.repositorySlices, before: before, after: after)
       return GitRemoteSyncRefreshAcceptance(
         accepted: remaining.isEmpty,
-        localHeadChanged: currentHeadObjectID(before) != currentHeadObjectID(after))
+        localHeadChanged: currentHeadObjectID(before) != currentHeadObjectID(after),
+        snapshot: after?.currentSnapshot)
     }
 
     return WorkspaceGitRuntimeAssembly(
