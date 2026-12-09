@@ -159,17 +159,12 @@ extension RuntimeLaunchBootstrapTests {
       configuration: nil,
       database: Self.migratedDatabase(),
       runtimeTraceRecorder: Self.testTraceRecorder(),
-      copyToPasteboard: { _ in }
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: rootURL.path
     )
+    await runtime.reconcileFileTreeRuntimes()
     let context = runtime.currentActionContext()
     let tabID = try XCTUnwrap(context.workspaceTab?.id)
-    let root = try FileTreeRootContext(
-      workspaceID: XCTUnwrap(context.workspace?.id), workspaceTabID: tabID,
-      rootPath: rootURL.path,
-      sourcePaneContentID: XCTUnwrap(context.lastTerminalLikePane?.id ?? context.selectedPane?.id))
-    await runtime.fileSearchRuntimeStore.reconcileSelectedTab(
-      context: context, fileTreePanelState: FileTreePanelState(rootContext: root),
-      liveTabIDs: [tabID])
     return (runtime, context, try XCTUnwrap(runtime.fileSearchRuntimeStore.model(for: tabID)))
   }
 

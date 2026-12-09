@@ -247,26 +247,15 @@ extension RuntimeLaunchBootstrapTests {
       configuration: nil,
       database: database,
       runtimeTraceRecorder: Self.testTraceRecorder(),
-      copyToPasteboard: { _ in }
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: rootURL.path
     )
     _ = runtime.paneCreateServer
     let context = runtime.currentActionContext()
-    let workspaceID = try XCTUnwrap(context.workspace?.id)
     let workspaceTabID = try XCTUnwrap(context.workspaceTab?.id)
     let sourcePaneID = try XCTUnwrap(context.lastTerminalLikePane?.id ?? context.selectedPane?.id)
-    let rootContext = try FileTreeRootContext(
-      workspaceID: workspaceID,
-      workspaceTabID: workspaceTabID,
-      rootPath: rootURL.path,
-      sourcePaneContentID: sourcePaneID
-    )
 
-    await runtime.fileSearchRuntimeStore.reconcileSelectedTab(
-      context: context,
-      fileTreePanelState: FileTreePanelState(rootContext: rootContext),
-      liveTabIDs: [workspaceTabID]
-    )
-    let maybeSnapshot = await waitForCommandPaletteFileSearchSnapshot(
+    let maybeSnapshot = await settleCommandPaletteFileSearchSnapshot(
       runtime: runtime,
       tabID: workspaceTabID
     )
@@ -372,25 +361,13 @@ extension RuntimeLaunchBootstrapTests {
       configuration: nil,
       database: Self.migratedDatabase(),
       runtimeTraceRecorder: Self.testTraceRecorder(),
-      copyToPasteboard: { _ in }
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: rootURL.path
     )
     let context = runtime.currentActionContext()
-    let workspaceID = try XCTUnwrap(context.workspace?.id)
     let workspaceTabID = try XCTUnwrap(context.workspaceTab?.id)
-    let sourcePaneID = try XCTUnwrap(context.lastTerminalLikePane?.id ?? context.selectedPane?.id)
-    let rootContext = try FileTreeRootContext(
-      workspaceID: workspaceID,
-      workspaceTabID: workspaceTabID,
-      rootPath: rootURL.path,
-      sourcePaneContentID: sourcePaneID
-    )
 
-    await runtime.fileSearchRuntimeStore.reconcileSelectedTab(
-      context: context,
-      fileTreePanelState: FileTreePanelState(rootContext: rootContext),
-      liveTabIDs: [workspaceTabID]
-    )
-    let maybeSnapshot = await waitForCommandPaletteFileSearchSnapshot(
+    let maybeSnapshot = await settleCommandPaletteFileSearchSnapshot(
       runtime: runtime,
       tabID: workspaceTabID
     )
@@ -438,24 +415,12 @@ extension RuntimeLaunchBootstrapTests {
       configuration: nil,
       database: Self.migratedDatabase(),
       runtimeTraceRecorder: Self.testTraceRecorder(),
-      copyToPasteboard: { _ in }
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: rootURL.path
     )
     let context = runtime.currentActionContext()
-    let workspaceID = try XCTUnwrap(context.workspace?.id)
     let workspaceTabID = try XCTUnwrap(context.workspaceTab?.id)
-    let sourcePaneID = try XCTUnwrap(context.lastTerminalLikePane?.id ?? context.selectedPane?.id)
-    let rootContext = try FileTreeRootContext(
-      workspaceID: workspaceID,
-      workspaceTabID: workspaceTabID,
-      rootPath: rootURL.path,
-      sourcePaneContentID: sourcePaneID
-    )
-    await runtime.fileSearchRuntimeStore.reconcileSelectedTab(
-      context: context,
-      fileTreePanelState: FileTreePanelState(rootContext: rootContext),
-      liveTabIDs: [workspaceTabID]
-    )
-    let maybeSnapshot = await waitForCommandPaletteFileSearchSnapshot(
+    let maybeSnapshot = await settleCommandPaletteFileSearchSnapshot(
       runtime: runtime,
       tabID: workspaceTabID
     )
