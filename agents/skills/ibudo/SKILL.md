@@ -32,6 +32,7 @@ scripts/ibudo.py panes                         # all saved panes joined with liv
 scripts/ibudo.py panes --filter mega-prod      # filter by profile, label, title, workspace, or ID
 scripts/ibudo.py panes --live-only             # only panes with running terminals
 scripts/ibudo.py read <pane-or-terminal-id>    # read-only plain screen text, pwd, title, atPrompt
+scripts/ibudo.py read <id> --lines 200         # last 200 lines as plain text, including scrollback
 scripts/ibudo.py read <id> --snapshot          # raw ANSI screen + scrollback replay
 ```
 
@@ -96,7 +97,7 @@ scripts/ibudo.py search "readme" --scope files # files of the addressed pane's f
 scripts/ibudo.py settings-get appearance.mono_font_size
 ```
 
-Run allowlisted actions (`ibudo.py action` fetches fresh `app_boot_id`, `context_generation`, and concrete handles automatically):
+Run allowlisted actions (`ibudo.py action` fetches fresh `app_boot_id`, `context_generation`, and concrete handles automatically). Without `--pane`, `--tab` or `--workspace`, an action run from inside an Ibudo pane targets that pane (`$IBUDO_PANE_ID`) and its tab, even if the user has focused another pane. Inside tmux it uses the Ibudo pane tmux was last attached from. Outside a pane, with `--socket` pointing at another app, or with `--pane pane:focused`, it targets the focused pane:
 
 ```sh
 scripts/ibudo.py action pane.split_right

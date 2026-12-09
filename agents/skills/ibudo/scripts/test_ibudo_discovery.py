@@ -115,5 +115,132 @@ class ScopedReplyTest(unittest.TestCase):
         self.assertEqual(result["data"]["handle"], "other/pane:A1")
 
 
+class ActionTargetTest(unittest.TestCase):
+    """`action` acts on the pane it runs in, not on the pane the user focused."""
+
+    IDENTIFY = {
+        "data": {
+            "app_boot_id": "boot",
+            "context_generation": 1,
+            "selected_workspace": {"handle": "workspace:W2"},
+            "selected_tab": {"handle": "tab:T2"},
+            "selected_pane": {"handle": "pane:FOCUSED"},
+        }
+    }
+    CALLER = {"target": {"workspace": "workspace:W1", "workspace_tab": "tab:T1", "pane": "pane:CALLER"}}
+
+    def run_action(self, *argv, env=None):
+        calls = []
+
+        def fake_lc_call(sock, intent, address=None, **_):
+            calls.append((intent["kind"], address))
+            if intent["kind"] == "app.identify":
+                return self.IDENTIFY
+            if intent["kind"] == "context.current":
+                return self.CALLER
+            return {"ok": True, "data": {}}
+
+        args = ibudo.build_parser().parse_args(["action", "pane.rename", '{"title":"t"}', *argv])
+        with (
+            patch.dict(os.environ, env or {}, clear=True),
+            patch.object(ibudo, "resolve_lc_socket", return_value="/fixture.sock"),
+            patch.object(ibudo, "lc_call", side_effect=fake_lc_call),
+            patch.object(ibudo, "emit"),
+        ):
+            args.func(args)
+        return calls
+
+    def action_address(self, calls):
+        return next(address for kind, address in calls if kind == "action.run")
+
+    def test_caller_pane_from_environment_wins_over_focus(self):
+        calls = self.run_action(env={"IBUDO_PANE_ID": "CALLER"})
+        self.assertIn(("context.current", {"pane": "pane:CALLER"}), calls)
+        address = self.action_address(calls)
+        self.assertEqual(
+            (address["workspace"], address["workspace_tab"], address["pane"]),
+            ("workspace:W1", "tab:T1", "pane:CALLER"),
+        )
+
+    def test_explicit_pane_wins_over_environment(self):
+        calls = self.run_action("--pane", "OTHER", env={"IBUDO_PANE_ID": "CALLER"})
+        self.assertIn(("context.current", {"pane": "pane:OTHER"}), calls)
+
+    def test_focused_selector_still_targets_focus(self):
+        calls = self.run_action("--pane", "pane:focused", env={"IBUDO_PANE_ID": "CALLER"})
+        self.assertNotIn("context.current", [kind for kind, _ in calls])
+        address = self.action_address(calls)
+        self.assertEqual((address["pane"], address["origin_pane"]), ("pane:focused", "pane:FOCUSED"))
+
+    def test_outside_a_pane_focus_is_used(self):
+        address = self.action_address(self.run_action())
+        self.assertEqual((address["workspace_tab"], address["pane"]), ("tab:T2", "pane:FOCUSED"))
+
+    def test_explicit_tab_without_pane_keeps_that_tabs_focus(self):
+        calls = self.run_action("--tab", "tab:active", env={"IBUDO_PANE_ID": "CALLER"})
+        self.assertNotIn("context.current", [kind for kind, _ in calls])
+
+    def test_another_apps_socket_ignores_this_pane(self):
+        env = {"IBUDO_PANE_ID": "CALLER", "IBUDO_SOCKET_PATH": "/this-app.sock"}
+        calls = self.run_action(env=env)
+        self.assertNotIn("context.current", [kind for kind, _ in calls])
+
+    def tmux_reply(self, stdout, returncode=0):
+        return patch.object(
+            ibudo.subprocess, "run", return_value=MagicMock(returncode=returncode, stdout=stdout)
+        )
+
+    def test_tmux_session_pane_wins_over_the_shells_stale_copy(self):
+        with self.tmux_reply("IBUDO_PANE_ID=FRESH\n"):
+            calls = self.run_action(env={"IBUDO_PANE_ID": "STALE", "TMUX": "/tmp/tmux,1,0"})
+        self.assertIn(("context.current", {"pane": "pane:FRESH"}), calls)
+
+    def test_tmux_attached_outside_ibudo_uses_focus(self):
+        with self.tmux_reply("-IBUDO_PANE_ID\n"):
+            calls = self.run_action(env={"IBUDO_PANE_ID": "STALE", "TMUX": "/tmp/tmux,1,0"})
+        self.assertNotIn("context.current", [kind for kind, _ in calls])
+
+    def test_tmux_without_the_variable_keeps_the_shells_copy(self):
+        with self.tmux_reply("", returncode=1):
+            calls = self.run_action(env={"IBUDO_PANE_ID": "CALLER", "TMUX": "/tmp/tmux,1,0"})
+        self.assertIn(("context.current", {"pane": "pane:CALLER"}), calls)
+
+    def test_gone_caller_pane_says_how_to_target_focus(self):
+        def fail_context(sock, intent, address=None, **_):
+            if intent["kind"] == "context.current":
+                raise ibudo.IbudoError("Local control failed [stale_target:pane_stale]")
+            return self.IDENTIFY
+
+        args = ibudo.build_parser().parse_args(["action", "pane.rename"])
+        with (
+            patch.dict(os.environ, {"IBUDO_PANE_ID": "GONE"}, clear=True),
+            patch.object(ibudo, "resolve_lc_socket", return_value="/fixture.sock"),
+            patch.object(ibudo, "lc_call", side_effect=fail_context),
+        ):
+            with self.assertRaisesRegex(ibudo.IbudoError, "pane_stale.*--pane pane:focused"):
+                args.func(args)
+
+
+class ScrollbackTextTest(unittest.TestCase):
+    def test_snapshot_escapes_are_removed(self):
+        snapshot = (
+            b"\x1bc\x1b[?2026h\x1b]112\x07\x1b]4;0;rgb:1d/1f/21\x1b\\"
+            b"\x1b[31mline 1\x1b[0m\r\n\x1b_Ga=T,f=100;iVBORw0KGgo=\x1b\\line 2\x1b(B\r\n"
+            b"\x1b[3g\x1b[9G\x1bH\x1b]7;kitty-shell-cwd://host/tmp\x1b\\\x1b[24;5H\x1b[2 q\x1b[?2026l"
+        )
+        self.assertEqual(ibudo.clean_pty_text(snapshot), "line 1\nline 2\n")
+
+    def test_blank_cell_runs_become_spaces(self):
+        # Snapshot rows for `printf 'a\tb'`, a background-coloured gap, and a pending wrap.
+        snapshot = b"a\x1b[7Cb\r\nx\x1b[5X\x1b[5Cy\r\nz\x1b[C \x1b7\x1b[X\x1b8\x1b[0Cw"
+        self.assertEqual(ibudo.clean_pty_text(snapshot, snapshot=True), "a       b\nx     y\nz   w")
+        # Live output keeps cursor moves out of the text.
+        self.assertEqual(ibudo.clean_pty_text(b"$ ls\x1b[999C"), "$ ls")
+
+    def test_tail_drops_trailing_blank_rows_and_padding(self):
+        self.assertEqual(ibudo.scrollback_tail("a\nb  \nc\n\n  \n", 2), ["b", "c"])
+        self.assertEqual(ibudo.scrollback_tail("a\nb", 10), ["a", "b"])
+
+
 if __name__ == "__main__":
     unittest.main()
