@@ -234,6 +234,9 @@ enum TabBarColors {
         case .error:
             return chromeColor(appearance.chromeColors.errorHex).map { Color(nsColor: $0) }
                 ?? Color(nsColor: .systemRed)
+        case .success:
+            return chromeColor(appearance.chromeColors.successHex).map { Color(nsColor: $0) }
+                ?? Color(nsColor: .systemGreen)
         }
     }
 

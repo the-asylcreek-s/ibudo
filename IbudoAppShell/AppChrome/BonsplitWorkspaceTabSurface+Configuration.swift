@@ -66,7 +66,8 @@ extension BonsplitWorkspaceTabSurface {
       foregroundHex: IbudoTheme.foregroundHex,
       highlightHex: IbudoTheme.accentHex,
       warningHex: IbudoTheme.warningHex,
-      errorHex: IbudoTheme.errorHex
+      errorHex: IbudoTheme.errorHex,
+      successHex: IbudoTheme.successHex
     )
   }
 }

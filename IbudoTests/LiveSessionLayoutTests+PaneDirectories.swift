@@ -29,7 +29,7 @@ extension LiveSessionLayoutTests {
         from: JSONSerialization.data(withJSONObject: ["cwd": cwd, "title": "Editor"])),
     ]
     for app in [owner, viewer] {
-      app.sources.continuations[0].yield(.metadata(metadata))
+      app.sources.continuations[0].yield(.metadata(.init(terminal: metadata)))
     }
     func context(_ app: Fixture) -> TerminalPaneContext? {
       app.store.workspace(containingPaneContentID: "pane-feature")?.tabStore.tabs
@@ -63,10 +63,10 @@ extension LiveSessionLayoutTests {
     try await eventually { owner.sources.count == 1 }
     scheduler.runScheduled()
 
-    owner.sources.continuations[0].yield(.metadata([
+    owner.sources.continuations[0].yield(.metadata(.init(terminal: [
       "pane-feature": try JSONDecoder().decode(
         ServerSessionService.TerminalMetadata.self, from: Data(#"{"title":"Editor"}"#.utf8))
-    ]))
+    ])))
     try await eventually {
       owner.store.workspace(containingPaneContentID: "pane-feature")?.tabStore.tabs
         .flatMap(\.paneContents).first { $0.id == "pane-feature" }?

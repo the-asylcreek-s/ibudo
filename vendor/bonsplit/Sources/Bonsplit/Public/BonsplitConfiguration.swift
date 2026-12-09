@@ -141,6 +141,8 @@ extension BonsplitConfiguration {
       public var warningHex: String?
       /// Failed progress glyph. Falls back to the system red.
       public var errorHex: String?
+      /// Done glyph. Falls back to the system green.
+      public var successHex: String?
 
       public init(
         backgroundHex: String? = nil,
@@ -152,10 +154,12 @@ extension BonsplitConfiguration {
         foregroundHex: String? = nil,
         highlightHex: String? = nil,
         warningHex: String? = nil,
-        errorHex: String? = nil
+        errorHex: String? = nil,
+        successHex: String? = nil
       ) {
         self.warningHex = warningHex
         self.errorHex = errorHex
+        self.successHex = successHex
         self.foregroundHex = foregroundHex
         self.highlightHex = highlightHex
         self.backgroundHex = backgroundHex

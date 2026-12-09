@@ -58,7 +58,7 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
     for path in ["/repo/c#?100%41", "/repo/owner-subdir"] {
       let meta = try JSONDecoder().decode(
         ServerSessionService.TerminalMetadata.self, from: Data("{\"cwd\":\"\(path)\"}".utf8))
-      graph.terminalMetadata.applyServerMetadata([paneKey: meta])
+      graph.terminalMetadata.applyServerMetadata(.init(terminal: [paneKey: meta]))
       XCTAssertEqual(graph.actionContext().lastTerminalLikePane?.localCWD, path)
     }
     try await waitUntil {

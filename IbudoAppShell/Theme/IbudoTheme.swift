@@ -11,6 +11,7 @@ public enum IbudoTheme {
   @MainActor static var accentHex: String { chrome.accent.hex }
   @MainActor static var warningHex: String { chrome.warning.hex }
   @MainActor static var errorHex: String { chrome.error.hex }
+  @MainActor static var successHex: String { chrome.success.hex }
   @MainActor static var selectedTextHex: String { chrome.selectedText.hex }
   static let translucentSidebarEnabled = true
   static let contrastReference = 60

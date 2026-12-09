@@ -440,17 +440,6 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     return placeholderContentRenderer().render(request)
   }
 
-  public func refreshNotificationBadges(_ hasUnread: (PaneContentID) -> Bool) {
-    for (tabID, paneID) in tabIDMap {
-      controller.updateTab(tabID, showsNotificationBadge: hasUnread(paneID))
-    }
-  }
-
-  public func setNotificationBadge(_ visible: Bool, for paneID: PaneContentID) {
-    guard let tabID = tabID(for: paneID) else { return }
-    controller.updateTab(tabID, showsNotificationBadge: visible)
-  }
-
   public func setStatusGlyph(_ indicator: PaneStatusIndicator?, for paneID: PaneContentID) {
     guard let tabID = tabID(for: paneID) else { return }
     controller.updateTab(tabID, statusGlyph: .some(indicator.map(Self.statusGlyph)))
@@ -468,6 +457,8 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     case .spinner: .spinner
     case .ring(let percent, let tone): .ring(percent: percent, tone: tone.tabTone)
     case .failed: .failed
+    case .done: .done
+    case .needsYou: .needsYou
     }
   }
 
@@ -558,6 +549,7 @@ extension PaneStatusTone {
     case .accent: .accent
     case .warning: .warning
     case .error: .error
+    case .success: .success
     }
   }
 }

@@ -35,7 +35,7 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
     let surface = try XCTUnwrap(projection?.selectedBonsplitSurface())
     let tabID = try XCTUnwrap(surface.controller.allTabIds.first)
 
-    runtime.terminalMetadataCoordinator.applyServerMetadata(["pane-1": .init(title: "vim")])
+    runtime.terminalMetadataCoordinator.applyServerMetadata(.init(terminal: ["pane-1": .init(title: "vim")]))
 
     XCTAssertEqual(projection?.model.tabs.first?.title, "vim", "The window follows its focused pane")
     XCTAssertEqual(surface.placeholderItem(for: tabID)?.title, "vim")

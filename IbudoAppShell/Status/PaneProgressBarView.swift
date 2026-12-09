@@ -7,6 +7,7 @@ extension PaneStatusTone {
     case .accent: IbudoTheme.accent
     case .warning: IbudoTheme.warning
     case .error: IbudoTheme.error
+    case .success: IbudoTheme.success
     }
   }
 }
@@ -42,6 +43,7 @@ struct PaneProgressBarView: View {
     case .error: "Terminal progress - Error"
     case .warning: "Terminal progress - Paused"
     case .accent: "Terminal progress"
+    case .success: "Terminal progress - Done"
     }
   }
 }

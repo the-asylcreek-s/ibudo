@@ -163,9 +163,9 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
     let reportedCWD = try Self.temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: reportedCWD) }
 
-    runtime.terminalMetadataCoordinator.applyServerMetadata([
+    runtime.terminalMetadataCoordinator.applyServerMetadata(.init(terminal: [
       paneContentID.rawValue: .init(cwd: reportedCWD.path),
-    ])
+    ]))
     try trigger(runtime, reportedCWD)
 
     let event = try Self.terminalEvent(

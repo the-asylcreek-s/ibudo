@@ -55,7 +55,7 @@ enum SessionStreamObserver {
     binding: SessionStreamBinding, identity initialIdentity: ServerIdentity,
     lineage initialLineage: ServerSessionService.Lineage,
     isCurrent: @escaping @MainActor () -> Bool,
-    applyMetadata: @escaping @MainActor ([String: ServerSessionService.TerminalMetadata]) -> Void,
+    applyMetadata: @escaping @MainActor (ServerSessionMetadata) -> Void,
     install: @escaping @MainActor (SessionRowSnapshot) throws -> Void,
     reload: (@MainActor (Error) -> Void)?
   ) -> Task<Void, Never> {
@@ -90,7 +90,7 @@ enum SessionStreamObserver {
             do {
               switch event {
               case .metadata(let metadata):
-                persistence.recordTerminalMetadata(metadata)
+                persistence.recordMetadata(metadata)
                 applyMetadata(metadata)
               case .snapshot(let snapshot):
                 guard
@@ -102,13 +102,13 @@ enum SessionStreamObserver {
                 if reload != nil, !snapshot.resetTerminals.isEmpty {
                   throw ServerSessionService.ForwardedLayoutError.ownerResetPending
                 }
-                persistence.recordTerminalMetadata(snapshot.terminalMetadata)
+                persistence.recordMetadata(snapshot.metadata)
                 try persistence.reconcileStreamedSnapshot(
                   snapshot, binding: binding, coordinator: coordinator, isCurrent: isCurrent,
                   install: install)
                 identity = snapshot.identity
                 lineage = snapshot.lineage
-                applyMetadata(snapshot.terminalMetadata)
+                applyMetadata(snapshot.metadata)
               case .batch(let batch):
                 let step = try persistence.reconcileStreamedBatch(
                   batch, binding: binding, coordinator: coordinator, isCurrent: isCurrent,
