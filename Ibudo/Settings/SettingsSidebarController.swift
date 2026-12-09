@@ -124,7 +124,11 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource,
   private func configure(_ cell: NSTableCellView, row: Int) {
     let title = SettingsNavigationModel.categories[row]
     cell.textField?.font = IbudoTheme.uiFont(size: 13)
-    for constraint in cell.imageView?.constraints ?? [] {
+    // Only the size constraints set up in `viewFor`; AppKit adds its own to the image view.
+    for constraint in cell.imageView?.constraints ?? []
+    where type(of: constraint) == NSLayoutConstraint.self && constraint.firstItem === cell.imageView
+      && [.width, .height].contains(constraint.firstAttribute)
+    {
       constraint.constant = IbudoTheme.scaled(20)
     }
     cell.textField?.stringValue = title

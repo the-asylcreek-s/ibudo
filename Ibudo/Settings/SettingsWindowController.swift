@@ -122,6 +122,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
     sidebarItem.maximumThickness = IbudoTheme.scaled(280)
     // 470 keeps the window's 680 pt minimum at the default size.
     window.minSize.width = 470 + sidebarItem.minimumThickness
+    // A larger size raises the minimum; widen an open window rather than squeeze the detail pane.
+    if window.frame.width < window.minSize.width {
+      var frame = window.frame
+      frame.size.width = window.minSize.width
+      window.setFrame(frame, display: true)
+    }
   }
 
   private func applyTitleFont() {

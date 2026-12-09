@@ -125,7 +125,7 @@ final class IbudoThemeTests: XCTestCase {
           selection: selection,
           options: [
             .option("s", title: "System"),
-            .option("l", title: "A Very Long Installed Font Family Name"),
+            .option("l", title: "JetBrains Mono"),
           ],
           sizesToSelection: sizesToSelection, accessibilityLabel: "Font", onSelect: { _ in })
       )
@@ -137,6 +137,18 @@ final class IbudoThemeTests: XCTestCase {
     XCTAssertLessThan(short, long)
     XCTAssertEqual(long, try width(selecting: "l", sizesToSelection: false), accuracy: 1)
     XCTAssertEqual(try width(selecting: "s", sizesToSelection: false), long, accuracy: 1)
+  }
+
+  func testSelectionSizedPopUpCapsALongTitle() throws {
+    let host = NSHostingView(
+      rootView: IbudoPopUpButton(
+        selection: "l",
+        options: [.option("l", title: "A Very Long Installed Font Family Name That Keeps Going")],
+        sizesToSelection: true, accessibilityLabel: "Font", onSelect: { _ in })
+    )
+    host.layoutSubtreeIfNeeded()
+    let popUp = try XCTUnwrap(firstSubview(of: NSPopUpButton.self, in: host))
+    XCTAssertEqual(popUp.intrinsicContentSize.width, IbudoTheme.scaled(220))
   }
 
   private func firstSubview<T: NSView>(of type: T.Type, in view: NSView) -> T? {

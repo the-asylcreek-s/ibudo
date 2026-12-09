@@ -189,7 +189,8 @@ public struct IbudoPopUpButton<Selection: Hashable>: NSViewRepresentable {
   }
 }
 
-/// AppKit sizes a pop-up to its widest item; this one can size to the selected title instead.
+/// AppKit sizes a pop-up to its widest item; this one can size to the selected title instead, up
+/// to a cap past which a long title (a font family, a folder name) is truncated in the middle.
 final class SelectionSizedPopUpButton: NSPopUpButton {
   var sizesToSelection = false
 
@@ -200,7 +201,8 @@ final class SelectionSizedPopUpButton: NSPopUpButton {
       ceil((title as NSString).size(withAttributes: [.font: font]).width)
     }
     let widest = itemArray.map { width($0.title) }.max() ?? 0
-    return NSSize(width: size.width - widest + width(titleOfSelectedItem ?? ""), height: size.height)
+    let fitted = size.width - widest + width(titleOfSelectedItem ?? "")
+    return NSSize(width: min(fitted, IbudoTheme.scaled(220)), height: size.height)
   }
 }
 
