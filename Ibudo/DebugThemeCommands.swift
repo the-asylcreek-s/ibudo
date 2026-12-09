@@ -1,10 +1,11 @@
 #if DEBUG
   import IbudoAppShell
   import IbudoCore
+  import OSLog
   import SwiftUI
 
   /// Debug-only menu that swaps the active theme through the same path as the config, to check live
-  /// recolouring of the chrome, syntax and terminals. ⌃⌥⌘1–5 reach the items without the menu, which
+  /// recolouring of the chrome, syntax and terminals. ⌃⌥⌘1–6 reach the items without the menu, which
   /// GUI test agents cannot open.
   struct DebugThemeCommands: Commands {
     var body: some Commands {
@@ -21,6 +22,29 @@
           Button(entry.name) { Task { await AppThemeCoordinator.shared.pick(entry.id) } }
             .keyboardShortcut(Self.shortcut(Self.themes.count + index))
         }
+        Button("Open VSX: Gruvbox Light Hard") { Task { await Self.applyOpenVSXGruvboxLightHard() } }
+          .keyboardShortcut(Self.shortcut(Self.themes.count + Self.bundled.count))
+      }
+    }
+
+    /// Searches Open VSX, installs jdinhlife's Gruvbox Light Hard into the config's themes directory
+    /// and applies it. Network and disk: only for a deliberate manual check.
+    private static func applyOpenVSXGruvboxLightHard() async {
+      let logger = Logger(subsystem: "com.ibudo.app", category: "OpenVSXDebug")
+      let start = ContinuousClock.now
+      do {
+        let results = try await OpenVSXThemeClient().search("gruvbox")
+        let variants = results.first { $0.id == "jdinhlife/gruvbox" }?.variants ?? []
+        guard let variant = variants.first(where: { $0.label == "Gruvbox Light Hard" }) else {
+          logger.error("Gruvbox Light Hard not found among \(results.count) results")
+          return
+        }
+        try await AppThemeCoordinator.shared.applyOpenVSX(variant)
+        logger.notice(
+          "Applied \(variant.id, privacy: .public); \(variants.count) variants, \(start.duration(to: .now).formatted(), privacy: .public)"
+        )
+      } catch {
+        logger.error("Open VSX theme failed: \(String(describing: error), privacy: .public)")
       }
     }
 

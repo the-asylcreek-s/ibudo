@@ -101,8 +101,9 @@ private extension NativeSyntaxHighlighter {
   static func defaultThemeJSON() throws -> String {
     guard let directory = IbudoWebAssets.bundledThemesDirectory else { throw Failure.missingResources }
     let file = directory.appendingPathComponent("gruvbox-dark-hard.json")
-    return try VSCodeThemeMapper.definition(id: "bundled:gruvbox-dark-hard", fileURL: file)
-      .textMateThemeJSON()
+    return try VSCodeThemeMapper.definition(
+      id: "bundled:gruvbox-dark-hard", fileURL: file, within: directory
+    ).textMateThemeJSON()
   }
 
   static func milliseconds(_ start: ContinuousClock.Instant, _ end: ContinuousClock.Instant) -> Double {

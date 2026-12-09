@@ -7,14 +7,16 @@ public enum VSCodeThemeMapper {
   /// - Parameters:
   ///   - id: stored as `ThemeDefinition.id`; sources pass it source-qualified.
   ///   - name: defaults to the theme's own `name`, then the file name.
+  ///   - root: the directory `fileURL` and every `include` must stay inside.
   ///   - uiTheme: the extension manifest's `uiTheme`, used when the file has no `type`.
   public static func definition(
-    id: String, name: String? = nil, fileURL: URL,
+    id: String, name: String? = nil, fileURL: URL, within root: URL,
     uiTheme: ThemeDefinition.Appearance? = nil,
     read: (URL) throws -> Data = { try Data(contentsOf: $0) }
   ) throws -> ThemeDefinition {
+    guard ThemeFiles.isWithin(fileURL, root: root) else { throw ThemeError.includeOutsideRoot }
     var visited: Set<String> = []
-    let raw = try load(fileURL, depth: 0, visited: &visited, read: read)
+    let raw = try load(fileURL, root: root, depth: 0, visited: &visited, read: read)
 
     guard let background = raw.color("editor.background") else {
       throw ThemeError.missingRequiredColor("editor.background")
@@ -155,7 +157,7 @@ public enum VSCodeThemeMapper {
   }
 
   private static func load(
-    _ url: URL, depth: Int, visited: inout Set<String>, read: (URL) throws -> Data
+    _ url: URL, root: URL, depth: Int, visited: inout Set<String>, read: (URL) throws -> Data
   ) throws -> RawTheme {
     guard depth <= maxIncludeDepth else { throw ThemeError.includeDepthExceeded }
     guard visited.insert(url.standardizedFileURL.path).inserted else {
@@ -178,9 +180,10 @@ public enum VSCodeThemeMapper {
 
     var theme = RawTheme()
     if let include = json["include"] as? String {
-      let parent = url.deletingLastPathComponent().appendingPathComponent(include)
-        .standardizedFileURL
-      theme = try load(parent, depth: depth + 1, visited: &visited, read: read)
+      guard let parent = ThemeFiles.resolve(include, besides: url, within: root) else {
+        throw ThemeError.includeOutsideRoot
+      }
+      theme = try load(parent, root: root, depth: depth + 1, visited: &visited, read: read)
     }
     theme.name = json["name"] as? String ?? theme.name
     theme.type = json["type"] as? String ?? theme.type
