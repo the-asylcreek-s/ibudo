@@ -16,14 +16,18 @@ public struct IbudoPopUpButton<Selection: Hashable>: NSViewRepresentable {
   private let selection: Selection
   private let options: [IbudoPopUpOption<Selection>]
   private let fontSize: CGFloat
+  private let sizesToSelection: Bool
   private let accessibilityLabel: String
   private let accessibilityIdentifier: String?
   private let onSelect: (Selection) -> Void
 
+  /// `sizesToSelection` makes the button as wide as the selected title instead of the widest item,
+  /// for long lists such as font families.
   public init(
     selection: Selection,
     options: [IbudoPopUpOption<Selection>],
     fontSize: CGFloat = 13,
+    sizesToSelection: Bool = false,
     accessibilityLabel: String,
     accessibilityIdentifier: String? = nil,
     onSelect: @escaping (Selection) -> Void
@@ -31,6 +35,7 @@ public struct IbudoPopUpButton<Selection: Hashable>: NSViewRepresentable {
     self.selection = selection
     self.options = options
     self.fontSize = fontSize
+    self.sizesToSelection = sizesToSelection
     self.accessibilityLabel = accessibilityLabel
     self.accessibilityIdentifier = accessibilityIdentifier
     self.onSelect = onSelect
@@ -76,7 +81,8 @@ public struct IbudoPopUpButton<Selection: Hashable>: NSViewRepresentable {
   }
 
   public func makeNSView(context: Context) -> NSPopUpButton {
-    let button = NSPopUpButton(frame: .zero, pullsDown: false)
+    let button = SelectionSizedPopUpButton(frame: .zero, pullsDown: false)
+    button.sizesToSelection = sizesToSelection
     let font = IbudoTheme.uiFont(size: fontSize)
     button.font = font
     button.menu?.font = font
@@ -132,6 +138,7 @@ public struct IbudoPopUpButton<Selection: Hashable>: NSViewRepresentable {
     coordinator.selectedIndex = selectedIndex
     if button.indexOfSelectedItem != selectedIndex {
       button.selectItem(at: selectedIndex)
+      button.invalidateIntrinsicContentSize()
     }
 
     button.isEnabled = isEnabled
@@ -179,6 +186,21 @@ public struct IbudoPopUpButton<Selection: Hashable>: NSViewRepresentable {
       guard let value = valuesByIndex[sender.indexOfSelectedItem] else { return }
       onSelect(value)
     }
+  }
+}
+
+/// AppKit sizes a pop-up to its widest item; this one can size to the selected title instead.
+final class SelectionSizedPopUpButton: NSPopUpButton {
+  var sizesToSelection = false
+
+  override var intrinsicContentSize: NSSize {
+    let size = super.intrinsicContentSize
+    guard sizesToSelection, let font else { return size }
+    func width(_ title: String) -> CGFloat {
+      ceil((title as NSString).size(withAttributes: [.font: font]).width)
+    }
+    let widest = itemArray.map { width($0.title) }.max() ?? 0
+    return NSSize(width: size.width - widest + width(titleOfSelectedItem ?? ""), height: size.height)
   }
 }
 

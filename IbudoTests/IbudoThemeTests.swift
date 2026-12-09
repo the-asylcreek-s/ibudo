@@ -118,6 +118,27 @@ final class IbudoThemeTests: XCTestCase {
     XCTAssertEqual(popUp.selectedItem?.title, "Ask every time")
   }
 
+  func testSelectionSizedPopUpIsAsWideAsTheSelectedTitle() throws {
+    func width(selecting selection: String, sizesToSelection: Bool) throws -> CGFloat {
+      let host = NSHostingView(
+        rootView: IbudoPopUpButton(
+          selection: selection,
+          options: [
+            .option("s", title: "System"),
+            .option("l", title: "A Very Long Installed Font Family Name"),
+          ],
+          sizesToSelection: sizesToSelection, accessibilityLabel: "Font", onSelect: { _ in })
+      )
+      host.layoutSubtreeIfNeeded()
+      return try XCTUnwrap(firstSubview(of: NSPopUpButton.self, in: host)).intrinsicContentSize.width
+    }
+    let short = try width(selecting: "s", sizesToSelection: true)
+    let long = try width(selecting: "l", sizesToSelection: true)
+    XCTAssertLessThan(short, long)
+    XCTAssertEqual(long, try width(selecting: "l", sizesToSelection: false), accuracy: 1)
+    XCTAssertEqual(try width(selecting: "s", sizesToSelection: false), long, accuracy: 1)
+  }
+
   private func firstSubview<T: NSView>(of type: T.Type, in view: NSView) -> T? {
     if let match = view as? T { return match }
     return view.subviews.lazy.compactMap { self.firstSubview(of: type, in: $0) }.first

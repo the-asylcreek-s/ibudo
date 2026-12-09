@@ -134,13 +134,14 @@ struct SettingsFieldView: View {
       IbudoPopUpButton(
         selection: field.text,
         options: folderOptions,
+        sizesToSelection: true,
         accessibilityLabel: setting.label,
         accessibilityIdentifier: setting.rawValue
       ) { value in
         if value.isEmpty { remove() } else if value != field.text { choose(value) }
       }
-      // A long folder name truncates instead of pushing the pop-up onto its own line.
-      .frame(width: IbudoTheme.scaled(200))
+      // Hugs the folder name like the other pop-ups.
+      .fixedSize()
       .help(field.text)
     case .toggle:
       Toggle(
@@ -208,11 +209,11 @@ struct SettingsFieldView: View {
     }
     options += items.map { .option($0.value, title: $0.label) }
     return IbudoPopUpButton(
-      selection: selection, options: options,
+      selection: selection, options: options, sizesToSelection: true,
       accessibilityLabel: setting.label, accessibilityIdentifier: setting.rawValue
     ) { $0.isEmpty ? remove() : choose($0) }
-    // The pop-up would otherwise be as wide as its longest family name.
-    .frame(width: IbudoTheme.scaled(200))
+    // Hugs the selected title like the other pop-ups instead of the longest family name.
+    .fixedSize()
   }
 
   private var folderOptions: [IbudoPopUpOption<String>] {
