@@ -89,13 +89,13 @@ index 3ba5173..eac29a8 100644
          try writer.writeAll("\x1b[?1049h\x1b[H\x1b[0m\x1b(B\x0f");
      }
 @@ -1082,6 +1084,7 @@
-         const blink: u8 = if (original.terminal.modes.get(.cursor_blinking)) 1 else 0;
-         try writer.print("\x1b[{d} q", .{shape - blink});
+             }
+         }
      }
 +    try @import("../image_replay.zig").resumeLoading(&original.terminal.screens.active.kitty_images, writer);
  }
  
- fn replayCursor(original: formatterpkg.ScreenFormatter, top: u16, left: u16, writer: *std.Io.Writer) std.Io.Writer.Error!void {
+ // Theme belongs to the viewer. Replay only colors a program set (the override
 diff --git a/src/terminal/image_replay.zig b/src/terminal/image_replay.zig
 new file mode 100644
 --- /dev/null
