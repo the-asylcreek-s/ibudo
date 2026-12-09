@@ -101,9 +101,10 @@ extension ForwardedWorkspaceGraph {
       surfaceRegistry.surface(for: tab)?.setPaneContentLoading(pane, isLoading: loading)
     }
     // `terminalMetadata` owns the entries, so suspend and retire release them with the other status.
+    // The final clear lands even after the graph is gone, in case a late chunk re-set the bar.
     terminalRuntimeRegistry.bindImagePasteProgressObserver { [weak self] pane, percent in
-      guard let self else { return }
-      PaneStatusStore.shared.setUpload(percent, for: pane, owner: terminalMetadata)
+      guard self != nil || percent == nil else { return }
+      PaneStatusStore.shared.setUpload(percent, for: pane, owner: self?.terminalMetadata)
     }
   }
 
