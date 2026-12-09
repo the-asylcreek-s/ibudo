@@ -203,6 +203,20 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     XCTAssertEqual(harness.statusStore.status(for: "pane-1"), .none)
   }
 
+  func testReleasedCoordinatorsExpiryLeavesTheReplacementsProgress() async throws {
+    let harness = try TerminalMetadataCoordinatorHarness.make(progressExpiry: .milliseconds(20))
+    harness.coordinator.handle(
+      .progress(TerminalProgressMetadata(state: .set, percent: 42)), for: "pane-1")
+    harness.coordinator.releasePaneStatus()
+
+    let replacement = NSObject()
+    let status = PaneStatus(indicator: .spinner)
+    harness.statusStore.setProgress(status, for: "pane-1", owner: replacement)
+    try await Task.sleep(for: .milliseconds(60))
+
+    XCTAssertEqual(harness.statusStore.status(for: "pane-1"), status)
+  }
+
   func testStateZeroClearsStatusImmediately() throws {
     let harness = try TerminalMetadataCoordinatorHarness.make(progressExpiry: .seconds(60))
 

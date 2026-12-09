@@ -361,6 +361,8 @@ final class TerminalMetadataCoordinator {
   /// Drops what this coordinator published once it can no longer keep it current. A replacement
   /// that wrote the same pane keeps its entry.
   func releasePaneStatus() {
+    for task in progressExpiryTasks.values { task.cancel() }
+    progressExpiryTasks.removeAll()
     paneStatusStore.release(owner: self)
   }
 
@@ -374,7 +376,6 @@ final class TerminalMetadataCoordinator {
       previous.stopObservingNotifications()
       notificationRows = previous.notificationRows
       programStatusPanes = previous.programStatusPanes
-      acknowledgedProgramStatus = previous.acknowledgedProgramStatus
     }
     statusAcknowledger = StatusAcknowledger(service: service, isDisplayed: isDisplayed)
     terminalRuntimeRegistry.bindPaneFocusedHandler { [weak self] paneID in
