@@ -98,7 +98,7 @@ public enum FontResolver {
     let ghosttyFamily = ghostty?.families.first { !$0.isEmpty }
 
     let mono: FontFamily
-    if let name = monoFamily ?? ghosttyFamily {
+    if let name = monoFamily ?? ghosttyFamily, name != systemMonospacedFamily {
       mono = .named(name)
     } else {
       mono = .system
@@ -157,6 +157,13 @@ public enum FontMenu {
     case .system: "System monospace"
     case .named(let name): "From Ghostty (\(name))"
     }
+  }
+
+  /// An explicit way to pin the system font when Ghostty supplies a family; nil when the unset item
+  /// already means the system font.
+  public static func systemMonoChoice(_ defaults: ResolvedFonts) -> (value: String, label: String)? {
+    guard case .named = defaults.mono else { return nil }
+    return (FontResolver.systemMonospacedFamily, "System monospace")
   }
 
   public static func defaultSizeLabel(_ size: Double) -> String { "Default (\(sizeText(size)))" }

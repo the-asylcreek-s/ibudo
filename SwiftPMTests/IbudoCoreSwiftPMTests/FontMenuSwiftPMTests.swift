@@ -27,6 +27,15 @@ struct FontMenuSwiftPMTests {
     #expect(FontMenu.defaultMonoFontLabel(FontResolver.resolve(.init(), ghostty: nil)) == "System monospace")
   }
 
+  @Test func systemMonoIsOfferedOnlyWhenGhosttySuppliesAFamily() {
+    let withGhostty = FontResolver.resolve(
+      .init(), ghostty: GhosttyFontDefaults(families: ["Maple Mono"], size: 13))
+    let choice = FontMenu.systemMonoChoice(withGhostty)
+    #expect(choice?.value == FontResolver.systemMonospacedFamily)
+    #expect(choice?.label == "System monospace")
+    #expect(FontMenu.systemMonoChoice(FontResolver.resolve(.init(), ghostty: nil)) == nil)
+  }
+
   @Test func fractionalSizesKeepTheirDecimals() {
     #expect(FontMenu.defaultSizeLabel(14.5) == "Default (14.5)")
     #expect(FontMenu.sizeText(15) == "15")

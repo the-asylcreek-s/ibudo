@@ -131,7 +131,7 @@ struct AppearanceFontConfigSwiftPMTests {
       .uiFont, .uiFontSize, .monoFont, .monoFontSize, .monoFontWeight,
     ]
     for setting in typography {
-      #expect(setting.category == .interface)
+      #expect(setting.category == .appearance)
       #expect(setting.allowsRemoval)
     }
     #expect(ConfigurationSetting.uiFont.applyTiming == .live)

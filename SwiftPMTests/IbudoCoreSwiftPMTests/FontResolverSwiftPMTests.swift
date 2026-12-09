@@ -27,6 +27,13 @@ struct FontResolverSwiftPMTests {
     #expect(FontResolver.resolve(.init(), ghostty: nil).mono == .system)
   }
 
+  @Test func explicitSystemMonospaceBeatsGhosttyFamily() {
+    let family = FontResolver.systemMonospacedFamily
+    let fonts = FontResolver.resolve(.init(monoFamily: family), ghostty: maple)
+    #expect(fonts.mono == .system)
+    #expect(fonts.terminal.family == family)
+  }
+
   @Test func monoSizePrefersUserThenGhosttyThenThirteen() {
     #expect(FontResolver.resolve(.init(monoSize: 18), ghostty: maple).monoSize == 18)
     #expect(FontResolver.resolve(.init(), ghostty: maple).monoSize == 15)

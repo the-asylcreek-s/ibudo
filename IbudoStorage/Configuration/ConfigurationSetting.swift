@@ -2,7 +2,7 @@ import Foundation
 import IbudoCore
 
 public enum ConfigurationSettingCategory: String, CaseIterable, Sendable {
-  case interface = "Interface"
+  case appearance = "Appearance"
   case terminal = "Terminal"
   case browser = "Browser"
   case shortcuts = "Shortcuts"
@@ -53,7 +53,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
   public var category: ConfigurationSettingCategory {
     switch self {
     case .backgroundOpacity, .backgroundGlass, .uiFont, .uiFontSize, .monoFont, .monoFontSize,
-      .monoFontWeight: .interface
+      .monoFontWeight: .appearance
     case .ghosttyConfigPath, .ghosttyReadUserConfig, .shellIntegration, .lastPaneExit: .terminal
     case .searchEngine, .pullRequestDestination: .browser
     case .leader, .leaderTimeout, .paletteNumberHintDelay: .shortcuts

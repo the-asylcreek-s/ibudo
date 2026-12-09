@@ -266,17 +266,23 @@ final class SettingsConfigurationTests: XCTestCase {
     XCTAssertTrue(navigation.canGoForward)
     navigation.search = "opacity"
     navigation.reveal(.backgroundOpacity)
-    XCTAssertEqual(navigation.category, "Interface")
+    XCTAssertEqual(navigation.category, "Appearance")
     XCTAssertEqual(navigation.search, "")
     XCTAssertEqual(navigation.revealedSetting, .backgroundOpacity)
     XCTAssertFalse(navigation.canGoForward)
     navigation.goBack()
     XCTAssertEqual(navigation.category, "Terminal")
     navigation.goForward()
-    XCTAssertEqual(navigation.category, "Interface")
+    XCTAssertEqual(navigation.category, "Appearance")
     navigation.search = "no match"
     navigation.search = ""
-    XCTAssertEqual(navigation.category, "Interface")
+    XCTAssertEqual(navigation.category, "Appearance")
+    navigation.select("Terminal")
+    navigation.revealThemes()
+    XCTAssertEqual(navigation.category, "Appearance")
+    XCTAssertTrue(navigation.revealsThemes)
+    navigation.select("Terminal")
+    XCTAssertFalse(navigation.revealsThemes)
   }
 
   func testNativeSplitSidebarAndTrackingToolbarOwnWindowChrome() throws {
@@ -295,7 +301,7 @@ final class SettingsConfigurationTests: XCTestCase {
     XCTAssertEqual(sidebar.searchField.placeholderString, "Search Settings")
     let separator = window.toolbar?.items.first as? NSTrackingSeparatorToolbarItem
     XCTAssertTrue(separator?.splitView === split.splitView)
-    XCTAssertEqual(window.title, "Interface")
+    XCTAssertEqual(window.title, "Appearance")
     let navigation = try XCTUnwrap(
       window.toolbar?.items.compactMap { $0 as? NSToolbarItemGroup }.first)
     XCTAssertFalse(navigation.subitems[0].isEnabled)
@@ -305,7 +311,7 @@ final class SettingsConfigurationTests: XCTestCase {
     XCTAssertTrue(navigation.subitems[0].isEnabled)
     navigation.selectedIndex = 0
     NSApp.sendAction(try XCTUnwrap(navigation.action), to: navigation.target, from: navigation)
-    XCTAssertEqual(window.title, "Interface")
+    XCTAssertEqual(window.title, "Appearance")
     XCTAssertTrue(navigation.subitems[1].isEnabled)
     navigation.selectedIndex = 1
     NSApp.sendAction(try XCTUnwrap(navigation.action), to: navigation.target, from: navigation)

@@ -56,6 +56,13 @@ struct SettingsFieldView: View {
       VStack(alignment: .leading, spacing: IbudoTheme.scaled(3)) {
         Text(setting.label)
         Text(rowHelp).font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(IbudoTheme.secondaryText)
+        // Drawn with the live fonts, so family, size and weight changes show at once.
+        if setting == .uiFont {
+          Text("The quick brown fox jumps over the lazy dog 0123456789")
+            .font(IbudoTheme.swiftUIFont(size: 13)).lineLimit(1)
+        } else if setting == .monoFont {
+          Text(#"0O 1lI {} => let value = "ibudo""#).font(IbudoTheme.swiftUICodeFont()).lineLimit(1)
+        }
         // The folder and typography rows' values already say when they are unset.
         if setting.allowsRemoval && setting.controlKind != .folder && !setting.isTypography {
           Text(
@@ -248,7 +255,9 @@ struct SettingsFieldView: View {
   private var typographyItems: [(value: String, label: String)] {
     switch setting {
     case .uiFont: Self.installedFamilies.map { ($0, $0) }
-    case .monoFont: Self.fixedPitchFamilies.map { ($0, $0) }
+    case .monoFont:
+      (FontMenu.systemMonoChoice(configuration.defaultFonts).map { [$0] } ?? [])
+        + Self.fixedPitchFamilies.map { ($0, $0) }
     case .uiFontSize: FontMenu.uiSizes.map { (String($0), String($0)) }
     case .monoFontSize: FontMenu.monoSizes.map { (String($0), String($0)) }
     default: FontMenu.weights.map { (String($0.value), $0.name) }
