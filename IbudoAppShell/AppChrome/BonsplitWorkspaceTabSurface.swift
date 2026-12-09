@@ -468,6 +468,8 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     case .spinner: .spinner
     case .ring(let percent, let tone): .ring(percent: percent, tone: tone.tabTone)
     case .failed: .failed
+    case .done: .done
+    case .needsYou: .needsYou
     }
   }
 
@@ -558,6 +560,7 @@ extension PaneStatusTone {
     case .accent: .accent
     case .warning: .warning
     case .error: .error
+    case .success: .success
     }
   }
 }

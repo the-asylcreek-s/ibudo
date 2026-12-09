@@ -141,15 +141,6 @@ struct TabItemView: View {
           )
           .saturation(saturation)
 
-        if tab.showsNotificationBadge {
-          Circle()
-            .fill(TabBarColors.notificationBadge(for: appearance))
-            .frame(
-              width: appearance.scaled(TabBarMetrics.notificationBadgeSize),
-              height: appearance.scaled(TabBarMetrics.notificationBadgeSize))
-            .accessibilityHidden(true)
-        }
-
         if let badge = tab.leadingBadge {
           Text(badge)
             .font(appearance.tabFont(size: appearance.tabTitleFontSize, weight: .semibold))
@@ -391,10 +382,11 @@ struct TabItemView: View {
     case .spinner: parts.append("Working")
     case .ring(let percent, _): parts.append("\(percent) percent")
     case .failed: parts.append("Failed")
+    case .done: parts.append("Done")
+    case .needsYou: parts.append("Needs you")
     case nil: break
     }
     if tab.isPinned { parts.append("Pinned") }
-    if tab.showsNotificationBadge { parts.append("Unread") }
     if tab.isDirty { parts.append("Modified") }
     if showsZoomIndicator { parts.append("Zoomed") }
     return parts.joined(separator: ", ")

@@ -88,7 +88,8 @@ final class BonsplitChromeColorsTests: XCTestCase {
 
     func testStatusTonesUseChromeColorsAndFallBackToSystemColors() {
         let themed = BonsplitConfiguration.Appearance(
-            chromeColors: .init(highlightHex: "#112233", warningHex: "#FF8800", errorHex: "#EE1122")
+            chromeColors: .init(highlightHex: "#112233", warningHex: "#FF8800", errorHex: "#EE1122",
+                successHex: "#22AA44")
         )
         let plain = BonsplitConfiguration.Appearance()
 
@@ -99,6 +100,8 @@ final class BonsplitChromeColorsTests: XCTestCase {
         XCTAssertEqual(hex(.accent, themed), "#112233")
         XCTAssertEqual(hex(.warning, themed), "#FF8800")
         XCTAssertEqual(hex(.error, themed), "#EE1122")
+        XCTAssertEqual(hex(.success, themed), "#22AA44")
+        XCTAssertEqual(hex(.success, plain), NSColor.systemGreen.hexString(includeAlpha: false))
         XCTAssertEqual(hex(.warning, plain), NSColor.systemOrange.hexString(includeAlpha: false))
         XCTAssertEqual(hex(.error, plain), NSColor.systemRed.hexString(includeAlpha: false))
     }

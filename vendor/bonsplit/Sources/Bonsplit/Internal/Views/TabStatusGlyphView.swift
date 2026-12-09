@@ -29,6 +29,15 @@ struct TabStatusGlyphView: View {
       Image(systemName: "xmark")
         .font(.system(size: size * 0.9, weight: .bold))
         .foregroundStyle(TabBarColors.statusTone(.error, for: appearance))
+    case .done:
+      Image(systemName: "checkmark")
+        .font(.system(size: size * 0.9, weight: .bold))
+        .foregroundStyle(TabBarColors.statusTone(.success, for: appearance))
+    case .needsYou:
+      Circle()
+        .fill(TabBarColors.statusTone(.warning, for: appearance))
+        .frame(width: size * 0.62, height: size * 0.62)
+        .frame(width: size, height: size)
     }
   }
 }

@@ -5,6 +5,7 @@ public enum PaneStatusTone: Sendable, Equatable {
   case accent
   case warning
   case error
+  case success
 }
 
 /// What a pane's tab shows in its leading icon slot while a program reports status.
@@ -12,6 +13,10 @@ public enum PaneStatusIndicator: Sendable, Equatable {
   case spinner
   case ring(percent: Int, tone: PaneStatusTone)
   case failed
+  /// A program finished and the user has not seen it yet.
+  case done
+  /// A program or notification is waiting on the user.
+  case needsYou
 }
 
 /// The 2px bar along the top of a pane. Only shown when a percent is known.
