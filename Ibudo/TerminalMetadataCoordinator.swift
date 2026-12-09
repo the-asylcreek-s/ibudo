@@ -156,10 +156,10 @@ final class TerminalMetadataCoordinator {
         let newest = records.map(\.updatedAt).max()
       else { continue }
       published[paneID] = newest
-      paneStatusStore.setRecords(records, for: paneID)
+      paneStatusStore.setRecords(records, for: paneID, owner: self)
     }
     for paneID in programStatusPanes.keys where published[paneID] == nil {
-      paneStatusStore.setRecords([], for: paneID)
+      paneStatusStore.setRecords([], for: paneID, owner: self)
       acknowledgedProgramStatus[paneID] = nil
     }
     programStatusPanes = published
@@ -329,13 +329,13 @@ final class TerminalMetadataCoordinator {
   /// so every report restarts a countdown that clears it.
   private func publishStatus(_ status: PaneStatus, for paneContentID: PaneContentID) {
     progressExpiryTasks.removeValue(forKey: paneContentID)?.cancel()
-    paneStatusStore.setProgress(status, for: paneContentID)
+    paneStatusStore.setProgress(status, for: paneContentID, owner: self)
     guard status != .none else { return }
     progressExpiryTasks[paneContentID] = Task { [weak self, progressExpiry] in
       try? await Task.sleep(for: progressExpiry)
       guard !Task.isCancelled, let self else { return }
       progressExpiryTasks[paneContentID] = nil
-      paneStatusStore.setProgress(.none, for: paneContentID)
+      paneStatusStore.setProgress(.none, for: paneContentID, owner: self)
     }
   }
 
@@ -356,6 +356,12 @@ final class TerminalMetadataCoordinator {
 
   func retryPendingNotifications() {
     retryNotificationRows?()
+  }
+
+  /// Drops what this coordinator published once it can no longer keep it current. A replacement
+  /// that wrote the same pane keeps its entry.
+  func releasePaneStatus() {
+    paneStatusStore.release(owner: self)
   }
 
   func observeNotifications(
@@ -481,7 +487,7 @@ final class TerminalMetadataCoordinator {
         updateNotificationMetadata(.init(), attention: nil, for: paneID)
       } else {
         // A closed pane must not keep counting in the bell.
-        paneStatusStore.setNotification(nil, for: paneID)
+        paneStatusStore.setNotification(nil, for: paneID, owner: self)
       }
       notifications[paneID] = nil
     }
@@ -495,7 +501,7 @@ final class TerminalMetadataCoordinator {
     terminalRuntimeRegistry.updateRuntimeMetadataSnapshot(for: paneID) {
       $0.notificationMetadata = metadata
     }
-    paneStatusStore.setNotification(attention, for: paneID)
+    paneStatusStore.setNotification(attention, for: paneID, owner: self)
   }
 
   private func notificationPane(
