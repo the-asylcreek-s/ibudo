@@ -131,3 +131,48 @@ func serveFakeRemoteProbe(t *testing.T, socket string, reply func() remoteProbeF
 		}
 	}()
 }
+
+func TestRemoteServerProbeProtocolRange(t *testing.T) {
+	t.Parallel()
+	local := hostapi.TerminalProtocolVersion
+	for _, fixture := range []struct {
+		name         string
+		hello        string
+		code         string
+		minimum, top int
+	}{
+		{"newer server keeps our version", fmt.Sprintf(`"protocolVersion":%d,"minimumProtocolVersion":%d`, local+2, local), "", local, local + 2},
+		{"older minimum", fmt.Sprintf(`"protocolVersion":%d,"minimumProtocolVersion":1`, local), "", 1, local},
+		{"omitted minimum is current", fmt.Sprintf(`"protocolVersion":%d`, local), "", local, local},
+		{"viewer lower", fmt.Sprintf(`"protocolVersion":%d,"minimumProtocolVersion":%d`, local+3, local+1), remoteViewerVersionLower, 0, 0},
+		{"remote lower", fmt.Sprintf(`"protocolVersion":%d,"minimumProtocolVersion":1`, local-1), remoteServerVersionLower, 0, 0},
+		{"minimum above current", fmt.Sprintf(`"protocolVersion":%d,"minimumProtocolVersion":%d`, local, local+1), "ssh_failed", 0, 0},
+		{"negative minimum", fmt.Sprintf(`"protocolVersion":%d,"minimumProtocolVersion":-1`, local), "ssh_failed", 0, 0},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			t.Parallel()
+			frames := goodRemoteProbeFrames()
+			frames.hello = fmt.Sprintf(`{"type":"hello",%s,"serverID":"%s","build":"fixture"}`, fixture.hello, testRemoteEpoch) + "\n"
+			dir, err := os.MkdirTemp("/tmp", "ibudo-probe-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.RemoveAll(dir) })
+			socket := filepath.Join(dir, "s")
+			serveFakeRemoteProbe(t, socket, func() remoteProbeFrames { return frames })
+			probe, code := probeRemoteServer(t.Context(), socket)
+			if code != fixture.code {
+				t.Fatalf("probe code = %q, want %q", code, fixture.code)
+			}
+			if code != "" {
+				if probe != (Probe{}) {
+					t.Fatalf("failed probe returned %+v", probe)
+				}
+				return
+			}
+			if probe.MinimumProtocolVersion != fixture.minimum || probe.ProtocolVersion != fixture.top {
+				t.Fatalf("range = [%d, %d], want [%d, %d]", probe.MinimumProtocolVersion, probe.ProtocolVersion, fixture.minimum, fixture.top)
+			}
+		})
+	}
+}

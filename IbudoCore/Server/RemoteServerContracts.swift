@@ -36,6 +36,7 @@ public struct RemoteServerRow: Decodable, Identifiable, Sendable {
   public let target: String?
   public let hostname: String?
   public let protocolVersion: Int?
+  public let minimumProtocolVersion: Int?
   public let build: String?
   public let endpoint: RemoteServerEndpoint?
 
@@ -47,6 +48,7 @@ public struct RemoteServersSnapshot: Decodable, Sendable {
     public let hostname: String
     public let deviceKind: String?
     public let protocolVersion: Int
+    public let minimumProtocolVersion: Int?
     public let build: String?
   }
 

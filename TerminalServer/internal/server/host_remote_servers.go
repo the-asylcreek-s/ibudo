@@ -84,7 +84,7 @@ func (h *hostServices) executeRemoteServers(ctx context.Context, method string, 
 			ColorPalette []string              `json:"colorPalette,omitempty"`
 			Local        remoteservers.Version `json:"local"`
 			Servers      []remoteservers.Row   `json:"servers"`
-		}{palette, remoteservers.Version{Hostname: hostname, ProtocolVersion: hostapi.TerminalProtocolVersion, Build: buildID, DeviceKind: h.deviceKind}, rows}, remoteservers.Failure{Code: code}
+		}{palette, remoteservers.Version{Hostname: hostname, ProtocolVersion: hostapi.TerminalProtocolVersion, MinimumProtocolVersion: hostapi.MinimumTerminalProtocolVersion, Build: buildID, DeviceKind: h.deviceKind}, rows}, remoteservers.Failure{Code: code}
 	case "servers.add":
 		var request struct {
 			ProfileID   string `json:"profileID"`

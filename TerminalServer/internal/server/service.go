@@ -76,7 +76,8 @@ func probeServer(path string) (event, error) {
 }
 
 func serverCompatible(hello event) bool {
-	return hello.ProtocolVersion == hostapi.TerminalProtocolVersion && hello.ServerID != ""
+	remote, ok := hostapi.PeerTerminalProtocol(hello.MinimumProtocolVersion, hello.ProtocolVersion)
+	return ok && hostapi.TerminalProtocolMismatch(hostapi.LocalTerminalProtocol, remote) == "" && hello.ServerID != ""
 }
 
 // stopServer ends a running server, and with it every shell it owns.
@@ -183,25 +184,79 @@ func runServerSelfCheck(executable, stateDir string, deadline time.Time) error {
 // A restart replaces outdated servers, incompatible servers, and servers from another app bundle.
 func ensureServer(socketPath, stateDir, namespace string, restart, macStorage bool) (string, bool, error) {
 	executable, executableErr := os.Executable()
-	return ensureServerWith(socketPath, stateDir, executable, restart, func(dir string, deadline time.Time) error {
+	install := newServerInstall(stateDir, buildID, executable, selfSignature, verifyBundleSignature)
+	return ensureInstalledServer(socketPath, stateDir, executable, executableErr, buildID, restart, macStorage, install,
+		func(socketPath, stateDir string, deadline time.Time, bundle string) (string, bool, error) {
+			return launchServer(socketPath, stateDir, namespace, deadline, macStorage, bundle)
+		})
+}
+
+// ensureInstalledServer launches from install's copy when there is one, else from the embedded bundle.
+func ensureInstalledServer(socketPath, stateDir, executable string, executableErr error, build string, restart, macStorage bool, install *serverInstall, launchBundle func(string, string, time.Time, string) (string, bool, error)) (string, bool, error) {
+	// The installed bundle is found or made once per call, under the startup lock.
+	var installed string
+	prepare := func(deadline time.Time) (bundle, serverExecutable string, err error) {
 		if executableErr != nil {
-			return executableErr
+			return "", "", executableErr
 		}
+		if install == nil {
+			bundle, err = serverBundle(executable)
+			return bundle, executable, err
+		}
+		if installed == "" {
+			if installed, err = install.install(deadline); err != nil {
+				return "", "", err
+			}
+		}
+		return installed, install.executableIn(installed), nil
+	}
+	options := ensureOptions{requireOwnedStorage: macStorage}
+	if install != nil {
+		options.installedExecutable = install.executablePath()
+	}
+	return ensureServerWithOptions(socketPath, stateDir, executable, build, restart, func(dir string, deadline time.Time) error {
 		// A replacement that cannot launch must not stop the running owner.
-		if _, err := serverBundle(executable); err != nil {
+		_, serverExecutable, err := prepare(deadline)
+		if err != nil {
 			return err
 		}
-		return runServerSelfCheck(executable, dir, deadline)
+		return runServerSelfCheck(serverExecutable, dir, deadline)
 	}, func(socketPath, stateDir string, deadline time.Time) (string, bool, error) {
-		return launchServer(socketPath, stateDir, namespace, deadline, macStorage)
-	}, macStorage)
+		bundle, _, err := prepare(deadline)
+		if err != nil {
+			return "", false, err
+		}
+		id, outdated, err := launchBundle(socketPath, stateDir, deadline, bundle)
+		if err == nil && install != nil {
+			install.cleanup()
+		}
+		return id, outdated, err
+	}, options)
 }
 
-func ensureServerWith(socketPath, stateDir, executable string, restart bool, check func(string, time.Time) error, launch func(string, string, time.Time) (string, bool, error), requireOwnedStorage ...bool) (string, bool, error) {
-	return ensureServerForBuild(socketPath, stateDir, executable, buildID, restart, check, launch, requireOwnedStorage...)
+type ensureOptions struct {
+	requireOwnedStorage bool
+	// installedExecutable is where a team-signed server must run from. Empty outside copy-out mode.
+	installedExecutable string
 }
 
-func ensureServerForBuild(socketPath, stateDir, executable, expectedBuild string, restart bool, check func(string, time.Time) error, launch func(string, string, time.Time) (string, bool, error), requireOwnedStorage ...bool) (string, bool, error) {
+// runsFromOtherFile reports whether the server's executable is not the expected one. A server
+// whose executable cannot be read is not reported, but a missing expected file is a mismatch.
+func runsFromOtherFile(running, expected string) bool {
+	if running == "" {
+		return false
+	}
+	want, err := filepath.EvalSymlinks(expected)
+	if err != nil {
+		return true
+	}
+	if resolved, err := filepath.EvalSymlinks(running); err == nil {
+		running = resolved
+	}
+	return running != want
+}
+
+func ensureServerWithOptions(socketPath, stateDir, executable, expectedBuild string, restart bool, check func(string, time.Time) error, launch func(string, string, time.Time) (string, bool, error), options ensureOptions) (string, bool, error) {
 	if !filepath.IsAbs(socketPath) || !filepath.IsAbs(stateDir) {
 		return "", false, fmt.Errorf("absolute --socket and --state-dir required")
 	}
@@ -230,7 +285,11 @@ func ensureServerForBuild(socketPath, stateDir, executable, expectedBuild string
 	if err == nil {
 		defer conn.Close()
 		compatible := serverCompatible(hello)
-		storageUpgradeRequired := len(requireOwnedStorage) > 0 && requireOwnedStorage[0] && !hello.ServerOwnedStorage
+		storageUpgradeRequired := options.requireOwnedStorage && !hello.ServerOwnedStorage
+		peerPID := localPeerPID(conn)
+		// A server that does not run from the installed copy is outdated, as is one built from other sources.
+		wrongFile := options.installedExecutable != "" && peerPID == hello.ServerPID &&
+			runsFromOtherFile(localProcessExecutable(peerPID), options.installedExecutable)
 		if !restart {
 			if storageUpgradeRequired {
 				return "", false, errStorageUpgradeRequired
@@ -238,10 +297,9 @@ func ensureServerForBuild(socketPath, stateDir, executable, expectedBuild string
 			if !compatible {
 				return "", false, errIncompatible
 			}
-			return hello.ServerID, outdated(hello), nil
+			return hello.ServerID, outdated(hello) || wrongFile, nil
 		}
-		peerPID := localPeerPID(conn)
-		replacementNeeded := !compatible || storageUpgradeRequired || outdated(hello)
+		replacementNeeded := !compatible || storageUpgradeRequired || outdated(hello) || wrongFile
 		if !replacementNeeded && peerPID == hello.ServerPID {
 			currentBundle := ownerGUIForExecutable(executable)
 			runningBundle := ownerGUIForExecutable(localProcessExecutable(peerPID))
@@ -283,15 +341,7 @@ func ensureServerForBuild(socketPath, stateDir, executable, expectedBuild string
 	return launch(socketPath, stateDir, deadline)
 }
 
-func launchServer(socketPath, stateDir, namespace string, deadline time.Time, macStorage bool) (string, bool, error) {
-	executable, err := os.Executable()
-	if err != nil {
-		return "", false, err
-	}
-	bundle, err := serverBundle(executable)
-	if err != nil {
-		return "", false, err
-	}
+func launchServer(socketPath, stateDir, namespace string, deadline time.Time, macStorage bool, bundle string) (string, bool, error) {
 	// open appends to the log; creating it here keeps it private.
 	logPath := filepath.Join(stateDir, "server.log")
 	output, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)

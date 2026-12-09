@@ -238,9 +238,20 @@ func localProcessExecutable(pid int) string {
 // LOCAL_PEERTOKEN identifies the socket owner, not each message sender. Evaluate
 // after the complete bounded request; native clients use private, non-inherited
 // sockets. This does not claim to resist code injected into the authorized GUI.
+//
+// A server with a Team ID is recognised by its signature (see ownerPolicy); an ad hoc
+// or unsigned server keeps the rule that the GUI contains the server.
 func authenticateHostPeer(conn net.Conn) hostPeerAuthorization {
-	return verifyHostPeer(conn, containingOwnerGUI())
+	policy := processOwnerPolicy()
+	switch policy.mode {
+	case ownerLegacy:
+		return verifyHostPeer(conn, containingOwnerGUI())
+	case ownerSigned:
+		return hostPeerAuthorization{directOwnerGUI: verifySignedPeer(conn, policy.requirement, policy.hardened)}
+	}
+	return hostPeerAuthorization{}
 }
+
 func verifyHostPeer(conn net.Conn, bundle string) hostPeerAuthorization {
 	if bundle == "" {
 		return hostPeerAuthorization{}

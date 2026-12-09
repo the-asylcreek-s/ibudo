@@ -80,3 +80,43 @@ func RequestSizeLimit(method string) int {
 // Version 3 added the services every panel reads. A version 2 server runs terminals only,
 // so it must read as incompatible, not as an outdated build the user may keep.
 const TerminalProtocolVersion = 3
+
+// MinimumTerminalProtocolVersion is the oldest terminal protocol this build still speaks.
+// Raise it only when the older dialect is dropped.
+const MinimumTerminalProtocolVersion = 3
+
+const (
+	ViewerVersionLower = "viewer_version_lower"
+	RemoteVersionLower = "remote_version_lower"
+)
+
+// ProtocolRange is an inclusive range of terminal protocol versions.
+type ProtocolRange struct{ Minimum, Current int }
+
+// LocalTerminalProtocol is the range this build speaks.
+var LocalTerminalProtocol = ProtocolRange{MinimumTerminalProtocolVersion, TerminalProtocolVersion}
+
+// PeerTerminalProtocol normalises a range a peer advertised. A peer that sent no
+// minimum (zero) predates ranges and speaks only its current version. A malformed range is not ok.
+func PeerTerminalProtocol(minimum, current int) (ProtocolRange, bool) {
+	if minimum == 0 {
+		minimum = current
+	}
+	if minimum < 1 || minimum > current {
+		return ProtocolRange{}, false
+	}
+	return ProtocolRange{minimum, current}, true
+}
+
+// TerminalProtocolMismatch compares the viewer's range with the remote's. It returns "" when
+// they overlap, else the code naming the side whose highest version is too low.
+func TerminalProtocolMismatch(viewer, remote ProtocolRange) string {
+	switch {
+	case viewer.Current < remote.Minimum:
+		return ViewerVersionLower
+	case remote.Current < viewer.Minimum:
+		return RemoteVersionLower
+	default:
+		return ""
+	}
+}

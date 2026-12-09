@@ -21,8 +21,8 @@ const (
 	remoteProbeFrameLimit    = 64 * 1024
 	remoteProbeUnavailable   = "probe_unavailable"
 	remoteProbeEpochChanged  = "probe_epoch_changed"
-	remoteViewerVersionLower = "viewer_version_lower"
-	remoteServerVersionLower = "remote_version_lower"
+	remoteViewerVersionLower = hostapi.ViewerVersionLower
+	remoteServerVersionLower = hostapi.RemoteVersionLower
 )
 
 func remoteVersionMismatch(viewer, remote int) string {
@@ -41,10 +41,11 @@ func probeRemoteServer(ctx context.Context, socket string) (Probe, string) {
 	defer cancel()
 
 	var hello struct {
-		Type            string
-		ServerID        string
-		ProtocolVersion *int
-		Build           string
+		Type                   string
+		ServerID               string
+		ProtocolVersion        *int
+		MinimumProtocolVersion int
+		Build                  string
 	}
 	code := remoteServerExchange(ctx, socket, "{\"op\":\"hello\"}\n", &hello)
 	if code != "" {
@@ -54,7 +55,11 @@ func probeRemoteServer(ctx context.Context, socket string) (Probe, string) {
 		!validRemoteText(hello.Build, 128) {
 		return Probe{}, "ssh_failed"
 	}
-	if code := remoteVersionMismatch(hostapi.TerminalProtocolVersion, *hello.ProtocolVersion); code != "" {
+	remoteRange, ok := hostapi.PeerTerminalProtocol(hello.MinimumProtocolVersion, *hello.ProtocolVersion)
+	if !ok {
+		return Probe{}, "ssh_failed"
+	}
+	if code := hostapi.TerminalProtocolMismatch(hostapi.LocalTerminalProtocol, remoteRange); code != "" {
 		return Probe{}, code
 	}
 
@@ -102,7 +107,7 @@ func probeRemoteServer(ctx context.Context, socket string) (Probe, string) {
 		return Probe{}, remoteProbeEpochChanged
 	}
 	return Probe{
-		Version{info.Hostname, *hello.ProtocolVersion, hello.Build, info.DeviceKind},
+		Version{info.Hostname, remoteRange.Current, remoteRange.Minimum, hello.Build, info.DeviceKind},
 		response.Identity.ServerID,
 		response.Identity.Epoch,
 	}, ""

@@ -39,10 +39,11 @@ type remoteServerEndpoint struct {
 }
 
 type Version struct {
-	Hostname        string `json:"hostname,omitempty"`
-	ProtocolVersion int    `json:"protocolVersion,omitempty"`
-	Build           string `json:"build,omitempty"`
-	DeviceKind      string `json:"deviceKind,omitempty"`
+	Hostname               string `json:"hostname,omitempty"`
+	ProtocolVersion        int    `json:"protocolVersion,omitempty"`
+	MinimumProtocolVersion int    `json:"minimumProtocolVersion,omitempty"`
+	Build                  string `json:"build,omitempty"`
+	DeviceKind             string `json:"deviceKind,omitempty"`
 }
 
 type remoteServerReason struct {

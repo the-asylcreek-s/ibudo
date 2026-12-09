@@ -224,7 +224,13 @@ public enum ServerConnection: Sendable {
           guard let hello = try? JSONDecoder().decode(Hello.self, from: frame),
             hello.type == "hello"
           else { throw ServerServiceError.invalidResponse }
-          if let mismatch = ServerWireVersionMismatch(viewer: 3, remote: hello.protocolVersion) {
+          guard
+            let remoteRange = ServerProtocol.peerTerminalRange(
+              minimum: hello.minimumProtocolVersion, current: hello.protocolVersion)
+          else { throw ServerServiceError.invalidResponse }
+          if let mismatch = ServerWireVersionMismatch(
+            viewer: ServerProtocol.terminalRange, remote: remoteRange)
+          {
             throw ServerServiceError.versionMismatch(mismatch)
           }
           let handshake = try hostCheck.get()
@@ -245,6 +251,7 @@ public enum ServerConnection: Sendable {
     private struct Hello: Decodable {
       let type: String
       let protocolVersion: Int
+      let minimumProtocolVersion: Int?
       let serverID: String
     }
   }
