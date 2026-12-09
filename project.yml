@@ -774,6 +774,7 @@ targets:
           - TerminalConfigReloadCoordinatorTests.swift
           - AppThemeCoordinatorTests.swift
           - SettingsConfigurationTests.swift
+          - SettingsSidebarSelectionTests.swift
           - ThemePickerModelTests.swift
           - SettingsAppearanceTests.swift
           - TerminalMetadataCoordinatorTests.swift
