@@ -176,11 +176,12 @@ struct SSHManagedTransferTests {
   }
 
   @Test func uploadsBoundedChunksAndPublishesOnlyAfterCompleteSourceValidation() async throws {
-    let bytes = Data(repeating: 7, count: 70_001)
+    let chunk = ServerSSHUploadRequest.maximumChunkBytes
+    let bytes = Data(repeating: 7, count: 2 * chunk + 4_465)
     let owner = ManagedUploadStub(size: Int64(bytes.count))
     let transfer = make(owner)
     let source = SSHFileCopyReader(
-      basename: "source.bin", size: Int64(bytes.count), validate: {},
+      basename: "source.bin", size: Int64(bytes.count), chunkSize: chunk, validate: {},
       readChunk: { offset, count in
         bytes.subdata(in: Int(offset)..<min(Int(offset) + count, bytes.count))
       })
@@ -188,7 +189,7 @@ struct SSHManagedTransferTests {
       source, destination: "/dest", collisionPolicy: .replace,
       validate: {}, progress: { _ in }, finalizing: {})
     #expect(result.path == "/dest/source.bin")
-    #expect(await owner.chunks == [32_768, 32_768, 4_465])
+    #expect(await owner.chunks == [chunk, chunk, 4_465])
     #expect(
       await owner.hash == SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined())
     #expect(await owner.methods.filter { $0 == "ssh.upload.begin" }.count == 1)

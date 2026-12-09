@@ -68,7 +68,7 @@ const hostUploadRequestLimit = 2 * 1024 * 1024
 
 func RequestSizeLimit(method string) int {
 	switch method {
-	case "files.upload.append":
+	case "files.upload.append", "ssh.upload.append":
 		return hostUploadRequestLimit
 	case "composer.add":
 		return 1 << 20

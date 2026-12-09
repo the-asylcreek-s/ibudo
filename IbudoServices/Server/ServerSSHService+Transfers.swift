@@ -48,7 +48,7 @@ extension ServerSSHService {
     }
     let request = try JSONDecoder().decode(ServerSSHUploadRequest.self, from: payload)
     guard request.connectionID == resource.connectionID, request.generation == resource.generation,
-      request.sessionID == sessionID, request.data.map({ $0.count <= 32_768 }) ?? true
+      request.sessionID == sessionID, request.data.map({ $0.count <= ServerSSHUploadRequest.maximumChunkBytes }) ?? true
     else { throw ServerServiceError.staleIdentity }
     switch method {
     case "ssh.upload.begin":

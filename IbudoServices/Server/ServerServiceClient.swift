@@ -186,7 +186,7 @@ public struct ServerServiceClient: Sendable {
     let encoded = try encoder.encode(request)
     let limit: Int
     switch method {
-    case "files.upload.append": limit = UnixServerServiceTransport.uploadRequestLimit
+    case "files.upload.append", "ssh.upload.append": limit = UnixServerServiceTransport.uploadRequestLimit
     case "composer.add": limit = 1_024 * 1_024
     default: limit = 64 * 1_024
     }

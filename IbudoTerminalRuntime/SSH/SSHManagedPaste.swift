@@ -69,7 +69,8 @@ extension TerminalRuntimeRegistry {
     progress: @escaping SSHImagePasteCoordinator.Progress
   ) async throws -> String {
     let reader = SSHFileCopyReader(
-      basename: "image.png", size: Int64(bytes.count), validate: {},
+      basename: "image.png", size: Int64(bytes.count), chunkSize: SSHFileCopyReader.maximumChunkSize,
+      validate: {},
       readChunk: { offset, count in
         let start = Int(offset)
         return bytes.subdata(in: start..<min(bytes.count, start + count))
