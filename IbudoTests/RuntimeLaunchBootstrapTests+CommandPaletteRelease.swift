@@ -340,6 +340,8 @@ extension RuntimeLaunchBootstrapTests {
     let tabID = try XCTUnwrap(context.workspaceTab?.id)
     let store = runtime.fileSearchRuntimeStore
     let model = try XCTUnwrap(store.model(for: tabID))
+    // The missing path must be the search root; with no root the store never scans.
+    XCTAssertEqual(model.rootIdentity?.rootPath, missing)
 
     let palette = runtime.commandPaletteController
     palette.open(context: context, scope: PaletteScopes.scope(id: "files"))
