@@ -240,14 +240,6 @@ func (e *Emulator) PWDReport() string {
 	return C.GoStringN((*C.char)(unsafe.Pointer(pwd.ptr)), C.int(pwd.len))
 }
 
-func (e *Emulator) CursorSequence() []byte {
-	var cursor C.GhosttyColorRgb
-	if C.ghostty_terminal_get(e.terminal, C.GHOSTTY_TERMINAL_DATA_COLOR_CURSOR, unsafe.Pointer(&cursor)) == C.GHOSTTY_SUCCESS {
-		return []byte(fmt.Sprintf("\x1b]12;rgb:%02x/%02x/%02x\a", cursor.r, cursor.g, cursor.b))
-	}
-	return []byte("\x1b]112\a")
-}
-
 // Palette is the terminal's current palette, as r, g, b per entry.
 type Palette [256][3]byte
 
@@ -260,19 +252,6 @@ func (e *Emulator) Palette() Palette {
 		}
 	}
 	return palette
-}
-
-// PaletteSequence is OSC 4 for the entries that differ from before. A viewer's snapshot set every
-// entry with OSC 4, which a later default palette does not override, so a configuration change has
-// to reach it this way. Entries a program set itself are unchanged by the configuration and stay out.
-func (e *Emulator) PaletteSequence(before Palette) []byte {
-	var out []byte
-	for i, c := range e.Palette() {
-		if c != before[i] {
-			out = append(out, fmt.Sprintf("\x1b]4;%d;rgb:%02x/%02x/%02x\x1b\\", i, c[0], c[1], c[2])...)
-		}
-	}
-	return out
 }
 
 func (e *Emulator) Close() {
