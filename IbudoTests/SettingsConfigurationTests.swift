@@ -331,6 +331,24 @@ final class SettingsConfigurationTests: XCTestCase {
     XCTAssertEqual(sidebar.tableView.selectedRow, servers)
   }
 
+  func testScaledSearchFieldKeepsTextCentredBetweenItsGrownIcons() throws {
+    let field = SettingsSearchField(frame: NSRect(x: 0, y: 0, width: 240, height: 37))
+    field.font = NSFont.systemFont(ofSize: 18.5)
+    field.stringValue = "a query"
+    let cell = try XCTUnwrap(field.cell as? NSSearchFieldCell)
+    let bounds = field.bounds
+
+    let search = cell.searchButtonRect(forBounds: bounds)
+    let cancel = cell.cancelButtonRect(forBounds: bounds)
+    let text = cell.searchTextRect(forBounds: bounds)
+
+    XCTAssertGreaterThanOrEqual(text.minX, search.maxX)
+    XCTAssertLessThanOrEqual(text.maxX, cancel.minX)
+    XCTAssertEqual(text.midY, bounds.midY, accuracy: 1)
+    XCTAssertEqual(search.midY, bounds.midY, accuracy: 1)
+    XCTAssertEqual(cancel.midY, bounds.midY, accuracy: 1)
+  }
+
   func testSettingsWindowOwnershipIsIndependentOfFirstResponder() {
     let controller = SettingsWindowController(configuration: owner)
     XCTAssertTrue(SettingsWindowController.owns(controller.window))

@@ -145,14 +145,98 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource,
   }
 }
 
+/// The native search bezel is drawn at a fixed height whatever the frame, so the cell draws its own
+/// to grow with the interface size. The field stays bezeled: unbezeled, AppKit puts the field editor
+/// over the whole frame instead of the text rect.
 final class SettingsSearchField: NSSearchField, ThemeRefreshing {
-  private lazy var minimumHeight = heightAnchor.constraint(greaterThanOrEqualToConstant: 0)
+  override class var cellClass: AnyClass? {
+    get { ScalableSearchFieldCell.self }
+    set {}
+  }
 
-  /// The field keeps its native height at the default size and grows with larger text.
+  private lazy var height = heightAnchor.constraint(equalToConstant: 0)
+
   func refreshTheme() {
     font = IbudoTheme.uiFont(size: 12)
-    minimumHeight.constant = IbudoTheme.scaled(28)
-    minimumHeight.isActive = IbudoTheme.scaledExtra(28) > 0
+    height.constant = IbudoTheme.scaled(24)
+    height.isActive = true
+    // The native icons keep their size; symbols at the scaled size grow with the text.
+    let icon = NSImage.SymbolConfiguration(pointSize: IbudoTheme.scaled(12), weight: .regular)
+    let cell = cell as? NSSearchFieldCell
+    // Unscrollable, the editor stops at the native text width and cuts off a long query.
+    cell?.isScrollable = true
+    cell?.searchButtonCell?.image = NSImage(
+      systemSymbolName: "magnifyingglass", accessibilityDescription: "Search"
+    )?.withSymbolConfiguration(icon)
+    cell?.cancelButtonCell?.image = NSImage(
+      systemSymbolName: "xmark.circle.fill", accessibilityDescription: "Clear"
+    )?.withSymbolConfiguration(icon)
+    needsLayout = true
+    needsDisplay = true
+  }
+}
+
+/// Draws a rounded bezel at any height and centres the icon, text and clear button in it. The
+/// buttons grow with the font from their native size at 12 pt.
+final class ScalableSearchFieldCell: NSSearchFieldCell {
+  override func searchTextRect(forBounds rect: NSRect) -> NSRect {
+    let text = super.searchTextRect(forBounds: centered(rect))
+    let leading = searchButtonRect(forBounds: rect).maxX - nativeSearchButton(rect).maxX
+    let trailing = nativeCancelButton(rect).minX - cancelButtonRect(forBounds: rect).minX
+    return NSRect(
+      x: text.minX + leading, y: text.minY,
+      width: text.width - leading - trailing, height: text.height)
+  }
+
+  override func searchButtonRect(forBounds rect: NSRect) -> NSRect {
+    let native = nativeSearchButton(rect)
+    let size = scaled(native.size)
+    return NSRect(
+      x: native.minX, y: rect.midY - size.height / 2, width: size.width, height: size.height)
+  }
+
+  override func cancelButtonRect(forBounds rect: NSRect) -> NSRect {
+    let native = nativeCancelButton(rect)
+    let size = scaled(native.size)
+    return NSRect(
+      x: native.maxX - size.width, y: rect.midY - size.height / 2,
+      width: size.width, height: size.height)
+  }
+
+  private func nativeSearchButton(_ rect: NSRect) -> NSRect {
+    super.searchButtonRect(forBounds: centered(rect))
+  }
+
+  private func nativeCancelButton(_ rect: NSRect) -> NSRect {
+    super.cancelButtonRect(forBounds: centered(rect))
+  }
+
+  private func scaled(_ size: NSSize) -> NSSize {
+    let scale = max(1, (font?.pointSize ?? 12) / 12)
+    return NSSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded())
+  }
+
+  override func draw(withFrame cellFrame: NSRect, in controlView: NSView) {
+    let bezel = capsule(cellFrame.insetBy(dx: 0.5, dy: 0.5))
+    NSColor.quaternaryLabelColor.setFill()
+    bezel.fill()
+    NSColor.separatorColor.setStroke()
+    bezel.stroke()
+    drawInterior(withFrame: cellFrame, in: controlView)
+  }
+
+  override func drawFocusRingMask(withFrame cellFrame: NSRect, in controlView: NSView) {
+    capsule(cellFrame).fill()
+  }
+
+  private func capsule(_ rect: NSRect) -> NSBezierPath {
+    NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2)
+  }
+
+  private func centered(_ rect: NSRect) -> NSRect {
+    let lineHeight = ceil(font?.boundingRectForFont.height ?? rect.height) + 4
+    let height = min(rect.height, lineHeight)
+    return NSRect(x: rect.minX, y: rect.midY - height / 2, width: rect.width, height: height)
   }
 }
 
