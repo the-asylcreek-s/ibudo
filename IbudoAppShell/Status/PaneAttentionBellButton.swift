@@ -29,7 +29,6 @@ struct PaneAttentionBellButton: View {
   @StateObject private var interaction = ComposerSourceCommentsInteraction()
 
   var body: some View {
-    let needsYou = inbox.needsYouCount > 0
     Button {
       if !inbox.isEmpty { interaction.openSummary() }
     } label: {
@@ -42,13 +41,8 @@ struct PaneAttentionBellButton: View {
             .accessibilityIdentifier(Self.countIdentifier)
         }
       }
-      .foregroundStyle(needsYou ? IbudoTheme.warning : AppChromeStyle.secondaryText)
-      .padding(.horizontal, 4)
+      .foregroundStyle(AppChromeStyle.secondaryText)
       .frame(minWidth: IbudoTheme.scaled(22), minHeight: AppChromeStyle.smallControlHeight)
-      .background(
-        needsYou ? IbudoTheme.warning.opacity(0.12) : Color.clear,
-        in: RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius)
-      )
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
