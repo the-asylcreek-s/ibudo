@@ -12,12 +12,29 @@ extension ThemePickerServices {
       activeID: { coordinator.activeThemeID },
       save: { configuration.saveTheme($0, expected: try configuration.source()) },
       search: { try await client.search($0) },
-      install: { try await coordinator.installOpenVSX($0, client: client) })
+      install: { try await coordinator.installOpenVSX($0, client: client) },
+      delete: { try coordinator.deleteInstalled(localID: $0) })
   }
 }
 
-/// One Form row: tabs and search above a fixed-height list. The list is lazy because Ghostty
-/// ships about 900 themes, which a grouped Form would not defer.
+extension View {
+  /// A scroll view as tall as its content, up to the theme list's cap.
+  func themeListScroll() -> some View { modifier(ThemeListScroll()) }
+}
+
+private struct ThemeListScroll: ViewModifier {
+  @State private var contentHeight = CGFloat.infinity
+
+  func body(content: Content) -> some View {
+    ScrollView {
+      content.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+    }
+    .frame(height: min(contentHeight, IbudoTheme.scaled(300)))
+  }
+}
+
+/// One Form row: tabs and search above a list up to a capped height. The list is lazy because
+/// Ghostty ships about 900 themes, which a grouped Form would not defer.
 struct ThemePickerView: View {
   @Bindable var model: ThemePickerModel
   let configuration: AppConfigurationOwner
@@ -54,19 +71,19 @@ struct ThemePickerView: View {
 
   @ViewBuilder private var list: some View {
     let rows = model.rows
-    ScrollView {
-      LazyVStack(spacing: 0) {
-        ForEach(rows) { row in
-          ThemeRowView(row: row, isActive: model.isActive(row)) { model.choose(row) }
-        }
-        if rows.isEmpty {
-          Text(model.isLoaded ? "No themes match." : "Loading themes…")
-            .font(IbudoTheme.swiftUIFont(size: 12)).foregroundStyle(IbudoTheme.secondaryText)
-            .padding(IbudoTheme.scaled(12))
-        }
+    LazyVStack(spacing: 0) {
+      ForEach(rows) { row in
+        ThemeRowView(
+          row: row, isActive: model.isActive(row), choose: { model.choose(row) },
+          delete: model.canDelete(row) ? { Task { await model.delete(row) } } : nil)
+      }
+      if rows.isEmpty {
+        Text(model.isLoaded ? "No themes match." : "Loading themes…")
+          .font(IbudoTheme.swiftUIFont(size: 12)).foregroundStyle(IbudoTheme.secondaryText)
+          .padding(IbudoTheme.scaled(12))
       }
     }
-    .frame(height: IbudoTheme.scaled(300))
+    .themeListScroll()
   }
 }
 
@@ -74,6 +91,9 @@ private struct ThemeRowView: View {
   let row: ThemePickerModel.Row
   let isActive: Bool
   let choose: () -> Void
+  /// nil for rows that cannot be deleted.
+  let delete: (() -> Void)?
+  @State private var isHovered = false
 
   var body: some View {
     Button(action: choose) {
@@ -92,12 +112,26 @@ private struct ThemeRowView: View {
         ThemeSwatchStrip(colors: row.swatch)
         Text(row.appearance?.rawValue ?? "").font(IbudoTheme.swiftUIFont(size: 11))
           .foregroundStyle(IbudoTheme.secondaryText).frame(width: IbudoTheme.scaled(34), alignment: .leading)
+          .opacity(isHovered && delete != nil ? 0 : 1)
       }
       .padding(.horizontal, IbudoTheme.scaled(8)).padding(.vertical, IbudoTheme.scaled(5))
       .background(isActive ? IbudoTheme.accent.opacity(0.12) : .clear, in: .rect(cornerRadius: 6))
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
+    // Sits over the appearance label, which hides while it shows.
+    .overlay(alignment: .trailing) {
+      if isHovered, let delete {
+        Button(action: delete) { Image(systemName: "trash") }
+          .buttonStyle(.plain).foregroundStyle(IbudoTheme.secondaryText)
+          .padding(.trailing, IbudoTheme.scaled(8))
+          .help("Delete Theme").accessibilityLabel("Delete Theme")
+      }
+    }
+    .onHover { isHovered = $0 }
+    .contextMenu {
+      if let delete { Button("Delete Theme", role: .destructive, action: delete) }
+    }
     .accessibilityAddTraits(isActive ? .isSelected : [])
   }
 }

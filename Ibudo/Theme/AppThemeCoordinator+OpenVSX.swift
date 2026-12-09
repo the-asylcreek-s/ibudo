@@ -12,6 +12,14 @@ extension AppThemeCoordinator {
     return try await client.install(variant, into: source)
   }
 
+  /// Deletes an installed theme's file by its local id. Throws `ThemeError.notFound` when there is
+  /// no configuration yet or no such theme.
+  func deleteInstalled(localID: String) throws {
+    guard let configuration else { throw ThemeError.notFound }
+    try InstalledThemeSource(directory: Self.installedThemesDirectory(configuration))
+      .remove(localID: localID)
+  }
+
   /// Installs an Open VSX theme and applies it. Persisting the pick to the config is not done
   /// here. Throws `ThemeError.notFound` when the installed theme could not be applied.
   func applyOpenVSX(

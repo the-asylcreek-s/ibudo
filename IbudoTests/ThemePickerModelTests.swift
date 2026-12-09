@@ -47,11 +47,17 @@ final class ThemePickerModelTests: XCTestCase {
   private func model(activeID: String? = nil) throws -> ThemePickerModel {
     let listing = try listing()
     let owner = owner!
+    let source = InstalledThemeSource(directory: root.appendingPathComponent("themes"))
     let model = ThemePickerModel(
       services: ThemePickerServices(
-        list: { listing }, activeID: { activeID },
+        list: {
+          var live = listing
+          live.installed = (try? source.installed()) ?? []
+          return live
+        }, activeID: { activeID },
         save: { owner.saveTheme($0, expected: try owner.source()) },
-        search: { _ in [] }, install: { _ in "" }))
+        search: { _ in [] }, install: { _ in "" },
+        delete: { try source.remove(localID: $0) }))
     return model
   }
 
@@ -99,6 +105,53 @@ final class ThemePickerModelTests: XCTestCase {
     XCTAssertNil(model.error)
   }
 
+  // MARK: - Delete
+
+  func testOnlyOpenVSXInstalledThemesAreDeletable() async throws {
+    let model = try model()
+    let handWritten = root.appendingPathComponent("themes/hand.json")
+    try JSONEncoder().encode(ThemeDefinition.gruvboxDark).write(to: handWritten)
+    await model.load()
+
+    XCTAssertTrue(model.rows.contains { $0.id == "installed:hand" })
+    XCTAssertEqual(model.rows.filter(model.canDelete).map(\.id), ["installed:ns.ext.mine"])
+    XCTAssertFalse(model.canDelete(try XCTUnwrap(model.rows.first)))  // Default
+    model.tab = .ghostty
+    XCTAssertTrue(model.rows.allSatisfy { !model.canDelete($0) })
+  }
+
+  func testDeletingAnInactiveThemeRemovesItAndKeepsTheConfig() async throws {
+    let model = try model()
+    await model.load()
+    model.choose(try XCTUnwrap(model.rows.first { $0.title == "Gruvbox Light Hard" }))
+    let row = try XCTUnwrap(model.rows.first(where: model.canDelete))
+
+    await model.delete(row)
+
+    XCTAssertTrue(model.listing.installed.isEmpty)
+    XCTAssertFalse(model.rows.contains(row))
+    XCTAssertEqual(owner.current.config.appearance.pickedThemeID, "bundled:Gruvbox Light Hard")
+    XCTAssertNil(model.error)
+  }
+
+  func testDeletingTheActiveThemeResetsTheConfigToDefault() async throws {
+    let installedID = "installed:ns.ext.mine"
+    let model = try model(activeID: installedID)
+    await model.load()
+    let row = try XCTUnwrap(model.rows.first(where: model.canDelete))
+    XCTAssertEqual(row.id, installedID)
+    XCTAssertTrue(model.isActive(row))
+    model.choose(row)
+    XCTAssertEqual(owner.current.config.appearance.pickedThemeID, installedID)
+
+    await model.delete(row)
+
+    XCTAssertTrue(model.listing.installed.isEmpty)
+    XCTAssertNil(owner.current.config.appearance.pickedThemeID)
+    XCTAssertNil(owner.current.config.appearance.theme)
+    XCTAssertNil(model.error)
+  }
+
   // MARK: - Open VSX tab
 
   private func extensionNamed(_ name: String) -> OpenVSXExtension {
@@ -130,7 +183,8 @@ final class ThemePickerModelTests: XCTestCase {
             origin: InstalledThemeOrigin(
               kind: "openvsx", extensionID: "ns/\(variant.extensionName)", version: "1",
               label: variant.label, license: "MIT"))
-        }),
+        },
+        delete: { try source.remove(localID: $0) }),
       debounce: .zero)
     model.tab = .openVSX
     return model
