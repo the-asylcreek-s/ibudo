@@ -123,7 +123,9 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource,
 
   func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
     let identifier = NSUserInterfaceItemIdentifier("settings.categoryRow")
-    if let rowView = tableView.makeView(withIdentifier: identifier, owner: self) as? SettingsSidebarRowView {
+    if let rowView = tableView.makeView(withIdentifier: identifier, owner: self)
+      as? SettingsSidebarRowView
+    {
       return rowView
     }
     let rowView = SettingsSidebarRowView()
