@@ -15,6 +15,10 @@ public struct GitHubMergePullRequestFormPresentation: Equatable, Sendable {
   public let requiresSwitchForLocalDeletion: Bool
   public let switchTargets: [String]
   public let selectedSwitchTarget: String?
+  /// Why the local branch cannot be deleted, shown under the disabled option.
+  public let localDeletionNote: String?
+  public let pullRequestNumber: Int?
+  public let headShortSHA: String?
 
   public init(
     targetTitle: String, baseTitle: String, headTitle: String,
@@ -23,7 +27,9 @@ public struct GitHubMergePullRequestFormPresentation: Equatable, Sendable {
     canDeleteLocalHead: Bool = false,
     canDeleteRemoteHead: Bool = false,
     requiresSwitchForLocalDeletion: Bool = false,
-    switchTargets: [String] = [], selectedSwitchTarget: String? = nil
+    switchTargets: [String] = [], selectedSwitchTarget: String? = nil,
+    localDeletionNote: String? = nil,
+    pullRequestNumber: Int? = nil, headShortSHA: String? = nil
   ) {
     self.targetTitle = targetTitle
     self.baseTitle = baseTitle
@@ -37,6 +43,9 @@ public struct GitHubMergePullRequestFormPresentation: Equatable, Sendable {
     self.requiresSwitchForLocalDeletion = requiresSwitchForLocalDeletion
     self.switchTargets = switchTargets
     self.selectedSwitchTarget = selectedSwitchTarget
+    self.localDeletionNote = localDeletionNote
+    self.pullRequestNumber = pullRequestNumber
+    self.headShortSHA = headShortSHA
   }
 }
 
@@ -57,6 +66,24 @@ public struct GitHubMergePullRequestFormValue: Equatable, Sendable {
   }
 }
 
+public enum GitHubMergeStep: Hashable, Sendable {
+  case merge
+  case cleanup(GitHubCleanupStep)
+  case refresh
+}
+
+public struct GitHubMergeStepRow: Equatable, Sendable {
+  public enum Status: Equatable, Sendable {
+    case pending
+    case done(TimeInterval)
+    case failed
+  }
+
+  public let step: GitHubMergeStep
+  public let title: String
+  public var status: Status
+}
+
 @MainActor
 @Observable
 public final class GitHubMergePullRequestFormState {
@@ -74,6 +101,11 @@ public final class GitHubMergePullRequestFormState {
   public private(set) var isLoading: Bool
   public var locksOptions = false
   public var submitTitle: String
+  /// The work a submitted merge runs, in the order the owner runs it. Empty before submission.
+  public private(set) var steps: [GitHubMergeStepRow] = []
+  /// The merge is on GitHub; the sheet stays open while cleanup and the refresh finish.
+  public private(set) var isMerged = false
+  private var lastStepAt = Date()
 
   public init(
     presentation: GitHubMergePullRequestFormPresentation,
@@ -145,6 +177,57 @@ public final class GitHubMergePullRequestFormState {
     isTerminal = true
   }
 
+  public func beginProgress(at date: Date = Date()) {
+    lastStepAt = date
+    isMerged = false
+    var steps = [GitHubMergeStepRow(step: .merge, title: "Merge on GitHub", status: .pending)]
+    if let target = value.switchTarget {
+      steps.append(
+        .init(
+          step: .cleanup(.switchBranch), title: "Switch to \(target) and pull", status: .pending))
+    }
+    if deleteLocalHead {
+      steps.append(
+        .init(step: .cleanup(.deleteLocalHead), title: "Delete local branch", status: .pending))
+    }
+    if deleteRemoteHead {
+      steps.append(
+        .init(step: .cleanup(.deleteRemoteHead), title: "Delete branch on GitHub", status: .pending)
+      )
+    }
+    steps.append(.init(step: .refresh, title: "Refresh pull request list", status: .pending))
+    self.steps = steps
+  }
+
+  /// Steps finish in order, so each one's time runs from the end of the one before.
+  public func finishStep(_ step: GitHubMergeStep, failed: Bool = false, at date: Date = Date()) {
+    guard let index = steps.firstIndex(where: { $0.step == step }),
+      steps[index].status == .pending
+    else { return }
+    steps[index].status = failed ? .failed : .done(date.timeIntervalSince(lastStepAt))
+    lastStepAt = date
+  }
+
+  public func showMerged() {
+    isMerged = true
+  }
+
+  /// A failed submission returns to the options so the user can retry.
+  public func endProgress() {
+    steps = []
+    isMerged = false
+  }
+
+  public func isFinished(_ step: GitHubMergeStep) -> Bool {
+    steps.contains { $0.step == step && $0.status != .pending }
+  }
+
+  public var hasPendingCleanup: Bool {
+    steps.contains {
+      if case .cleanup = $0.step { $0.status == .pending } else { false }
+    }
+  }
+
   private var validSwitchTarget: String? {
     guard switchesBranch, let switchTarget,
       presentation.switchTargets.contains(switchTarget)
@@ -179,7 +262,8 @@ public struct GitHubMergePullRequestFormView: View {
       SeparatorLine(axis: .horizontal)
       footer
     }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .frame(width: 520)
+    .fixedSize(horizontal: false, vertical: true)
     .background {
       WindowGlassBackground()
         .ignoresSafeArea()
@@ -192,21 +276,77 @@ public struct GitHubMergePullRequestFormView: View {
   }
 
   private var header: some View {
-    HStack {
-      VStack(alignment: .leading, spacing: 4) {
-        Text(state.resultTitle ?? "Merge Pull Request")
-          .font(AppChromeStyle.titleFont(size: 14))
+    VStack(alignment: .leading, spacing: 4) {
+      Text(state.resultTitle ?? mergeTitle)
+        .font(AppChromeStyle.titleFont(size: 14))
+      if !showsProgress {
         Text(state.presentation.targetTitle)
           .font(AppChromeStyle.bodyFont(size: 11))
           .foregroundStyle(AppChromeStyle.secondaryText)
+          .lineLimit(1)
       }
-      Spacer(minLength: 0)
-      Text("\(state.presentation.baseTitle) ← \(state.presentation.headTitle)")
-        .font(AppChromeStyle.bodyFont(size: 11))
-        .foregroundStyle(AppChromeStyle.secondaryText)
+      HStack(spacing: 6) {
+        BranchChip(name: state.presentation.baseTitle)
+        Text("←")
+        BranchChip(name: state.presentation.headTitle)
+        if !showsProgress, let sha = state.presentation.headShortSHA {
+          Text(sha).foregroundStyle(AppChromeStyle.tertiaryText)
+        }
+      }
+      .font(AppChromeStyle.bodyFont(size: 11))
+      .foregroundStyle(AppChromeStyle.secondaryText)
+      .padding(.top, 3)
     }
+    .frame(maxWidth: .infinity, alignment: .leading)
     .padding(AppChromeStyle.innerPadding)
     .accessibilityIdentifier("github-merge-context")
+  }
+
+  private var mergeTitle: String {
+    guard let number = state.presentation.pullRequestNumber else {
+      return showsProgress ? "Merging Pull Request…" : "Merge Pull Request"
+    }
+    return showsProgress ? "Merging #\(number)…" : "Merge #\(number)"
+  }
+
+  private var showsProgress: Bool {
+    !state.steps.isEmpty && state.resultDetails == nil
+  }
+
+  private var stepList: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      ForEach(Array(state.steps.enumerated()), id: \.offset) { index, row in
+        let isCurrent =
+          row.status == .pending
+          && !state.steps[..<index].contains { $0.status == .pending }
+        HStack(spacing: 8) {
+          stepIcon(row.status, isCurrent: isCurrent)
+            .frame(width: 11)
+          Text(row.title)
+            .foregroundStyle(
+              row.status == .pending && !isCurrent
+                ? AppChromeStyle.secondaryText : AppChromeStyle.primaryText)
+          Spacer(minLength: 0)
+          if case .done(let seconds) = row.status {
+            Text(String(format: "%.1fs", seconds))
+              .font(AppChromeStyle.bodyFont(size: 10.5))
+              .foregroundStyle(AppChromeStyle.secondaryText)
+          }
+        }
+        .font(AppChromeStyle.bodyFont(size: 11.5))
+      }
+    }
+    .accessibilityIdentifier("github-merge-steps")
+  }
+
+  @ViewBuilder
+  private func stepIcon(_ status: GitHubMergeStepRow.Status, isCurrent: Bool) -> some View {
+    switch status {
+    case .done: Text("✓").foregroundStyle(IbudoTheme.success)
+    case .failed: Text("✕").foregroundStyle(IbudoTheme.error)
+    case .pending where isCurrent: ProgressView().controlSize(.mini)
+    case .pending: Text("○").foregroundStyle(AppChromeStyle.secondaryText)
+    }
   }
 
   private var form: some View {
@@ -218,7 +358,10 @@ public struct GitHubMergePullRequestFormView: View {
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
+        .frame(maxHeight: 240)
         .accessibilityIdentifier("github-merge-result")
+      } else if showsProgress {
+        stepList
       } else {
         if state.isLoading {
           HStack(spacing: 8) {
@@ -236,7 +379,7 @@ public struct GitHubMergePullRequestFormView: View {
             .accessibilityIdentifier("github-merge-queue-status")
         } else {
           HStack(spacing: 8) {
-            Text("Merge method")
+            Text("Method")
             IbudoPopUpButton(
               selection: $state.selectedMethod,
               options: state.presentation.allowedMethods.map { (Optional($0), $0.displayTitle) },
@@ -247,19 +390,28 @@ public struct GitHubMergePullRequestFormView: View {
           }
         }
 
-        Toggle("Delete local head", isOn: $state.deleteLocalHead)
-          .disabled(state.isPending || state.locksOptions || !state.canDeleteLocalHead)
-          .accessibilityIdentifier("github-merge-delete-local")
-
-        Toggle("Delete remote head", isOn: $state.deleteRemoteHead)
+        Toggle("Delete branch on GitHub", isOn: $state.deleteRemoteHead)
           .disabled(
             state.isPending || state.locksOptions
               || !state.presentation.canDeleteRemoteHead
           )
           .accessibilityIdentifier("github-merge-delete-remote")
 
-        HStack {
-          Toggle("Switch branch and fast-forward", isOn: $state.switchesBranch)
+        VStack(alignment: .leading, spacing: 2) {
+          Toggle("Delete local branch", isOn: $state.deleteLocalHead)
+            .disabled(state.isPending || state.locksOptions || !state.canDeleteLocalHead)
+            .accessibilityIdentifier("github-merge-delete-local")
+          if let note = localDeletionNote {
+            Text(note)
+              .font(AppChromeStyle.bodyFont(size: 11))
+              .foregroundStyle(AppChromeStyle.secondaryText)
+              .padding(.leading, 20)
+              .accessibilityIdentifier("github-merge-delete-local-note")
+          }
+        }
+
+        HStack(spacing: 6) {
+          Toggle("Then switch to", isOn: $state.switchesBranch)
             .disabled(
               state.isPending || state.locksOptions
                 || state.presentation.switchTargets.isEmpty
@@ -269,26 +421,67 @@ public struct GitHubMergePullRequestFormView: View {
           if !state.presentation.switchTargets.isEmpty {
             IbudoPopUpButton(
               selection: $state.switchTarget,
-              options: state.presentation.switchTargets.map { (Optional($0), $0) },
+              options: switchTargetOptions,
               fontSize: 12,
               accessibilityLabel: "Switch target",
               accessibilityIdentifier: "github-merge-switch-target"
             )
-            .frame(width: 220)
+            .fixedSize()
             .disabled(state.isPending || state.locksOptions || !state.switchesBranch)
+            Text("and pull")
+              .foregroundStyle(
+                state.switchesBranch ? AppChromeStyle.primaryText : AppChromeStyle.secondaryText)
           }
         }
       }
-
-      Spacer(minLength: 0)
     }
     .font(AppChromeStyle.bodyFont(size: 12))
     .toggleStyle(.checkbox)
     .padding(AppChromeStyle.innerPadding)
-    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    .frame(maxWidth: .infinity, alignment: .topLeading)
   }
 
+  private var localDeletionNote: String? {
+    if let note = state.presentation.localDeletionNote { return note }
+    if state.presentation.requiresSwitchForLocalDeletion && !state.canDeleteLocalHead {
+      return "Checked out here; switch branches to delete it"
+    }
+    return nil
+  }
+
+  private var switchTargetOptions: [(value: String?, title: String)] {
+    let targets = state.presentation.switchTargets.map { (value: Optional($0), title: $0) }
+    return state.switchTarget == nil ? [(nil, "Choose a branch")] + targets : targets
+  }
+
+  @ViewBuilder
   private var footer: some View {
+    if showsProgress {
+      progressFooter
+    } else {
+      optionsFooter
+    }
+  }
+
+  private var progressFooter: some View {
+    HStack(spacing: 10) {
+      if state.isMerged {
+        Text("Merged. You can close this.")
+          .font(AppChromeStyle.bodyFont(size: 11))
+          .foregroundStyle(AppChromeStyle.secondaryText)
+      }
+      Spacer(minLength: 0)
+      Button(action: cancel) { Text("Close").font(AppChromeStyle.bodyFont(size: 12)) }
+        .buttonStyle(.borderedProminent)
+        .keyboardShortcut(.cancelAction)
+        .disabled(!state.isMerged)
+        .accessibilityIdentifier("github-modal-cancel")
+    }
+    .font(AppChromeStyle.bodyFont(size: 12))
+    .padding(AppChromeStyle.innerPadding)
+  }
+
+  private var optionsFooter: some View {
     HStack(spacing: 10) {
       if let feedback = state.feedback {
         Text(feedback)
@@ -318,6 +511,19 @@ public struct GitHubMergePullRequestFormView: View {
     }
     .font(AppChromeStyle.bodyFont(size: 12))
     .padding(AppChromeStyle.innerPadding)
+  }
+}
+
+private struct BranchChip: View {
+  let name: String
+
+  var body: some View {
+    Text(name)
+      .lineLimit(1)
+      .truncationMode(.middle)
+      .padding(.horizontal, 6)
+      .padding(.vertical, 1)
+      .background(AppChromeStyle.chipFill, in: RoundedRectangle(cornerRadius: 5))
   }
 }
 

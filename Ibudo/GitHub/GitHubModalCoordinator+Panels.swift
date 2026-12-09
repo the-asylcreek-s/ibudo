@@ -28,7 +28,8 @@ extension GitHubModalCoordinator {
       submit: { [weak self] in self?.submitForTesting() },
       cancel: { [weak self] in self?.cancelForTesting() })
     mergeFormDidChange()
-    return panel(title: "Merge Pull Request", width: 520, height: 390, rootView: view)
+    return panel(
+      title: "Merge Pull Request", width: 520, height: 300, rootView: view, fitsContent: true)
   }
 
   func makeConfirmationPanel(_ request: GitHubConfirmationModalRequest) -> NSPanel {
@@ -60,7 +61,8 @@ extension GitHubModalCoordinator {
   }
 
   private func panel<Content: View>(
-    title: String, width: CGFloat, height: CGFloat, rootView: Content
+    title: String, width: CGFloat, height: CGFloat, rootView: Content,
+    fitsContent: Bool = false
   ) -> NSPanel {
     let panel = NSPanel(
       contentRect: NSRect(x: 0, y: 0, width: width, height: height),
@@ -72,11 +74,15 @@ extension GitHubModalCoordinator {
     panel.backgroundColor = .clear
     panel.isReleasedWhenClosed = false
     panel.animationBehavior = .none
-    panel.contentViewController = NSHostingController(
+    let hosting = NSHostingController(
       rootView: rootView.ignoresSafeArea(.container, edges: .top)
     )
+    // The sheet follows its content, for example when loading finishes.
+    if fitsContent { hosting.sizingOptions = [.preferredContentSize] }
+    panel.contentViewController = hosting
+    let fitted = fitsContent ? hosting.view.fittingSize.height : 0
     panel.setFrame(
-      NSRect(x: 0, y: 0, width: width, height: height),
+      NSRect(x: 0, y: 0, width: width, height: fitted > 0 ? fitted : height),
       display: false
     )
     return panel

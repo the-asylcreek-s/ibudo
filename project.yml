@@ -604,6 +604,7 @@ targets:
           - GitHubPullRequestModalBranchSelectionHostedAppTests.swift
           - GitHubPullRequestModalShutdownHostedAppTests.swift
           - GitHubPullRequestModalStressHostedAppTests.swift
+          - GitHubPullRequestModalMergeProgressHostedAppTests.swift
           - GitPanelViewTests+HistoryStash.swift
           - GitPanelViewTests+GitHub.swift
           - NativeShortcutBridgeTests.swift
@@ -1382,6 +1383,7 @@ targets:
       - IbudoTests/GitHubPullRequestModalHostedAppTests.swift
       - IbudoTests/GitHubPullRequestModalShutdownHostedAppTests.swift
       - IbudoTests/GitHubPullRequestModalStressHostedAppTests.swift
+      - IbudoTests/GitHubPullRequestModalMergeProgressHostedAppTests.swift
       - IbudoTests/SSHProfilesPrivacyAcceptanceTests.swift
       - IbudoTests/SSHProfilesPrivacyAcceptanceSentinels.swift
       - IbudoTests/SSHProfilesRuntimeIntegrationTestSupport.swift
