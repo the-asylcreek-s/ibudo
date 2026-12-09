@@ -285,8 +285,8 @@ type server struct {
 	helperRoot           string
 	// helperDigests come from the verified catalog at helperRoot, loaded once
 	// because hashing the artifacts is too slow for the connection path.
-	helperDigests []string
-	resourcesRoot string
+	helperDigests           []string
+	resourcesRoot           string
 	hostHome                string
 	hostEnv                 map[string]string
 	relaySSHExecutable      string
@@ -310,11 +310,13 @@ type server struct {
 	// lost sessions instead of spawning new shells.
 	ledger           map[string]*int
 	terminalMetadata map[string]terminalMetadata
-	managedLedger    map[string]*sshConnectionSnapshot
-	sshConnections   map[string]*sshConnection
-	lost             map[string]bool
-	invalidManaged   map[string]bool
-	hangupGrace      time.Duration
+	// programStatus is each terminal's OSC 7501 records. It is memory only: a restart loses them.
+	programStatus  map[string]*programStatusSet
+	managedLedger  map[string]*sshConnectionSnapshot
+	sshConnections map[string]*sshConnection
+	lost           map[string]bool
+	invalidManaged map[string]bool
+	hangupGrace    time.Duration
 }
 
 func (s *server) userHomeDir() (string, error) {
@@ -537,6 +539,7 @@ func (s *server) read(t *terminal) {
 		}
 		t.mu.Lock()
 		t.emu.Write(b)
+		statusEvents := t.emu.TakeStatusEvents() // always taken, so the buffer stays empty
 		var metadata terminalMetadata
 		if s.host != nil {
 			metadata.Title = t.emu.TitleReport()
@@ -550,6 +553,9 @@ func (s *server) read(t *terminal) {
 			lastMetadata = metadata
 			s.recordTerminalMetadata(t, metadata)
 		}
+		if s.host != nil && len(statusEvents) > 0 {
+			s.recordProgramStatus(t, statusEvents)
+		}
 	})
 	t.cmd.Wait()
 	if t.tools != nil {
@@ -560,6 +566,7 @@ func (s *server) read(t *terminal) {
 		code = -int(status.Signal())
 	}
 	s.mu.Lock()
+	s.dropActiveStatusLocked(t.id)
 	s.recordExit(t.id, code)
 	t.mu.Lock()
 	t.master.Close()

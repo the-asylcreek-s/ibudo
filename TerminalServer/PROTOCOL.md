@@ -547,7 +547,9 @@ terminals it contains optional `cwd` and `title` fields. For managed SSH termina
 it contains only `title`. The last SSH title survives reconnects until a new one
 arrives and is cleared when the pane is removed. Accepted PTY reports live in the
 terminal ledger and are independent of the layout snapshot and revision.
-A changed report wakes `changes.wait` for the session domain. Clients apply
+A changed report wakes `changes.wait` for the session domain. Session reads may
+also include a `programStatus` object keyed by pane ID (omitted when no pane has
+records); see "Program status" below. Clients apply
 these reports locally. Requested cwd and explicit title overrides remain
 layout fields.
 
@@ -598,9 +600,9 @@ identity epoch it came from.
 
 | Frame | Fields |
 | --- | --- |
-| `session.snapshot` | `cause` (`subscribe`, `behind`, `reset`), `sequence`, `sessionRevision`, `lineage`, `snapshot`, `resetTerminals` (`[]` when empty), `terminalMetadata` (omitted when empty) |
+| `session.snapshot` | `cause` (`subscribe`, `behind`, `reset`), `sequence`, `sessionRevision`, `lineage`, `snapshot`, `resetTerminals` (`[]` when empty), `terminalMetadata` (omitted when empty), `programStatus` (omitted when empty) |
 | `session.batch` | `sequence`, `sessionRevision`, `upserts` (the five row arrays, never null), `deletes` (`[{table,id}]`, never null), `reveal` (`{paneID,sourcePaneID}`, omitted when absent) |
-| `session.metadata` | `terminalMetadata` |
+| `session.metadata` | `terminalMetadata`, `programStatus` (both always present, `{}` when empty) |
 
 - `session.snapshot` replaces the client's whole mirror and can arrive at any
   time. Its rows, revision, sequence, lineage and reset keys come from one
@@ -626,12 +628,12 @@ identity epoch it came from.
   exceed the frame budget.
 - `session.metadata` carries the whole pane-keyed map (local terminals by
   terminal ID, managed SSH panes by pane ID) as a replacement, unfiltered by
-  rows. It is sent only when the map differs from the last one sent on the
-  connection, and never on a server without an owner. A resume has no last
+  rows, together with the whole `programStatus` map. It is sent only when
+  either map differs from the last one sent on the connection, and never on a server without an owner. A resume has no last
   map, so it is always followed by one `session.metadata`, empty or not. A
   managed SSH connection closing also sends it. It has no `sequence`:
   metadata is independent of the layout revision. A snapshot's
-  `terminalMetadata` is the same map.
+  `terminalMetadata` and `programStatus` are the same maps.
 - Server frames stay under the snapshot frame budget. A snapshot over it is
   answered with a `service` error `snapshot_too_large` (empty `id` once
   streaming) and the server closes the connection.
@@ -1145,6 +1147,51 @@ safe. Each change advances the activity revision.
 Server-produced terminal notifications start as `unread`. Filtered
 `activity.history` with event type `terminal.notification` returns newest
 insertions first. Clients use `attentionState` to project badges.
+
+### Program status
+
+The server keeps each terminal's program status, reported with OSC 7501 (the Program
+Status Protocol), and answers the support probe `OSC 7501 ; ?` on the PTY. Programs
+that wait for that answer, such as Claude Code, report only on a server that gives it.
+Records live in server memory, never in the ledger, and are lost with the server
+process. Session reads, `session.snapshot` and `session.metadata` carry them as
+`programStatus`, keyed by pane ID (local terminals by terminal ID, managed SSH panes
+by pane ID); a pane without records is absent:
+
+```json
+"programStatus": {
+  "<paneID>": [
+    {"id":"", "state":"working", "kind":"permission", "progress":42,
+     "app":"claude-code", "title":"…", "message":"…", "updatedAt":1733772000123}
+  ]
+}
+```
+
+- `id` is the record's name; `""` is the program itself and `a/b` is a child of `a`.
+  Each pane's array is sorted by `id`.
+- `state` is `idle`, `working`, `done`, `blocked` or `error`. `kind` is `permission`,
+  `question` or `auth` and appears only with `blocked`. `progress` is 0-100 and absent
+  when the work is indeterminate. `app`, `title` and `message` are omitted when
+  empty; an empty `app` is filled in from the nearest ancestor record, then the root
+  record. Invisible formatting characters (Unicode `Cf`) are removed from all three.
+- `updatedAt` is Unix milliseconds, strictly increasing per pane. A report identical
+  to its record keeps the old `updatedAt` and does not wake observers.
+- A report replaces its record completely. A `clear` removes the record and every
+  record beneath it (`a` removes `a/b`, not `ab`); an empty `id`, and a full terminal
+  reset, remove every record.
+- A terminal keeps at most 64 records. A new record over the limit evicts the one
+  reported longest ago; reporting an existing record again protects it.
+- When the shell starts a new prompt (OSC 133 `A`) or the terminal's process exits,
+  `working`, `blocked` and `idle` records are removed; `done` and `error` stay until
+  acknowledged. A reconnecting SSH pane keeps only its `done` and `error` records.
+
+`terminal.acknowledge_program_status` takes
+`{"panes":[{"paneID":"…","throughUpdatedAt":1733772000123}]}` and returns `{}`. It
+removes the pane's `done` and `error` records with `updatedAt <= throughUpdatedAt`, so
+a record that arrived after the client looked stays. Unknown panes and repeats have no
+effect. Like the notification acknowledgement, an authenticated viewer may call it,
+not only the direct owning GUI; a server without an owner answers `unavailable`.
+Only a change wakes `changes.wait` for the session domain.
 
 ### Activity and storage status
 

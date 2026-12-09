@@ -4,8 +4,12 @@ package vt
 #include <ghostty/vt.h>
 #include <stdlib.h>
 #include <unistd.h>
+// terminal_ctx is the terminal's userdata: the reply PTY and the Go handle of its Emulator.
+typedef struct { int fd; uintptr_t handle; } terminal_ctx;
+extern void goProgramStatus(uintptr_t handle, GhosttyTerminalProgramStatus *report);
+extern void goPromptStart(uintptr_t handle);
 static void reply(GhosttyTerminal t, void *ctx, const uint8_t *data, size_t len) {
-    int fd = (int)(intptr_t)ctx;
+    int fd = ((terminal_ctx *)ctx)->fd;
     // The PTY is the sole reply destination, even while no viewer is attached.
     while (len) { ssize_t n = write(fd, data, len); if (n <= 0) break; data += n; len -= n; }
 }
@@ -28,7 +32,13 @@ static void deny_clipboard_read(GhosttyTerminal t, void *ctx, const GhosttyClipb
     denied.result = GHOSTTY_CLIPBOARD_READ_RESULT_DENIED;
     read->reply(read, &denied);
 }
-static GhosttyTerminal new_terminal(int cols, int rows, int fd, size_t max_scrollback, size_t max_scrollback_lines) {
+static void program_status(GhosttyTerminal t, void *ctx, const GhosttyTerminalProgramStatus *report) {
+    goProgramStatus(((terminal_ctx *)ctx)->handle, (GhosttyTerminalProgramStatus *)report);
+}
+static void semantic_prompt(GhosttyTerminal t, void *ctx, const GhosttyTerminalSemanticPrompt *event) {
+    if (event->kind == GHOSTTY_SEMANTIC_PROMPT_PROMPT_START) goPromptStart(((terminal_ctx *)ctx)->handle);
+}
+static GhosttyTerminal new_terminal(int cols, int rows, terminal_ctx *ctx, size_t max_scrollback, size_t max_scrollback_lines) {
     GhosttyTerminal t = NULL;
     if (ghostty_terminal_new(NULL, &t, cols, rows) != GHOSTTY_SUCCESS) return NULL;
     // Bound unfinished escape payloads; never silently emit a corrupt replay.
@@ -39,8 +49,11 @@ static GhosttyTerminal new_terminal(int cols, int rows, int fd, size_t max_scrol
         ghostty_terminal_free(t);
         return NULL;
     }
-    ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_USERDATA, (void *)(intptr_t)fd);
+    ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_USERDATA, ctx);
     ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_WRITE_PTY, reply);
+    // Setting the program status callback makes the terminal answer OSC 7501 support probes.
+    ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_PROGRAM_STATUS, program_status);
+    ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_SEMANTIC_PROMPT, semantic_prompt);
     ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_SIZE, query_size);
     ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_CLIPBOARD_READ, deny_clipboard_read);
     // Match the native lab renderer's configured defaults in canonical state.
@@ -89,12 +102,18 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"runtime/cgo"
 	"strconv"
 	"strings"
 	"unsafe"
 )
 
-type Emulator struct{ terminal C.GhosttyTerminal }
+type Emulator struct {
+	terminal C.GhosttyTerminal
+	ctx      *C.terminal_ctx
+	handle   cgo.Handle
+	events   []StatusEvent
+}
 
 // defaultScrollbackLimit is Ghostty's default scrollback-limit, in bytes.
 const DefaultScrollbackLimit = 10_000_000
@@ -110,11 +129,17 @@ func NewWithScrollback(cols, rows, fd int, scrollbackLimit uint64, scrollbackLim
 	if scrollbackLimitLines != nil {
 		lines = C.size_t(*scrollbackLimitLines)
 	}
-	t := C.new_terminal(C.int(cols), C.int(rows), C.int(fd), C.size_t(scrollbackLimit), lines)
+	ctx := (*C.terminal_ctx)(C.malloc(C.sizeof_terminal_ctx))
+	ctx.fd = C.int(fd)
+	t := C.new_terminal(C.int(cols), C.int(rows), ctx, C.size_t(scrollbackLimit), lines)
 	if t == nil {
+		C.free(unsafe.Pointer(ctx))
 		return nil, fmt.Errorf("Ghostty allocation failed")
 	}
-	return &Emulator{t}, nil
+	e := &Emulator{terminal: t, ctx: ctx}
+	e.handle = cgo.NewHandle(e)
+	ctx.handle = C.uintptr_t(e.handle)
+	return e, nil
 }
 func (e *Emulator) Write(b []byte) {
 	if len(b) > 0 {
@@ -250,7 +275,11 @@ func (e *Emulator) PaletteSequence(before Palette) []byte {
 	return out
 }
 
-func (e *Emulator) Close() { C.ghostty_terminal_free(e.terminal) }
+func (e *Emulator) Close() {
+	C.ghostty_terminal_free(e.terminal)
+	e.handle.Delete()
+	C.free(unsafe.Pointer(e.ctx))
+}
 
 func (e *Emulator) ConfigureTerminfo(environment []string) error {
 	for _, entry := range environment {

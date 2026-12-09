@@ -170,6 +170,7 @@ func (s *server) recordExit(id string, code int) {
 func (s *server) forget(id string) {
 	delete(s.lost, id)
 	delete(s.terminalMetadata, id)
+	delete(s.programStatus, id)
 	delete(s.invalidManaged, id)
 	if _, ok := s.ledger[id]; ok {
 		delete(s.ledger, id)
@@ -277,6 +278,7 @@ func (s *server) reconcileManagedLedger(ctx context.Context) (bool, error) {
 		delete(s.ledger, terminalID)
 		delete(s.lost, terminalID)
 		delete(s.terminalMetadata, terminalID)
+		delete(s.programStatus, terminalID)
 		changed = true
 	}
 	return changed, nil

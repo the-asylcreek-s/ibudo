@@ -10,6 +10,7 @@ import (
 	"log"
 	"maps"
 	"net"
+	"reflect"
 	"slices"
 	"time"
 
@@ -34,14 +35,15 @@ type sessionSubscribeRequest struct {
 }
 
 type sessionStreamSnapshot struct {
-	Type             string                      `json:"type"`
-	Cause            string                      `json:"cause"`
-	Sequence         uint64                      `json:"sequence"`
-	SessionRevision  string                      `json:"sessionRevision"`
-	Lineage          sessionLineage              `json:"lineage"`
-	Snapshot         sessionSnapshot             `json:"snapshot"`
-	ResetTerminals   []string                    `json:"resetTerminals"`
-	TerminalMetadata map[string]terminalMetadata `json:"terminalMetadata,omitempty"`
+	Type             string                           `json:"type"`
+	Cause            string                           `json:"cause"`
+	Sequence         uint64                           `json:"sequence"`
+	SessionRevision  string                           `json:"sessionRevision"`
+	Lineage          sessionLineage                   `json:"lineage"`
+	Snapshot         sessionSnapshot                  `json:"snapshot"`
+	ResetTerminals   []string                         `json:"resetTerminals"`
+	TerminalMetadata map[string]terminalMetadata      `json:"terminalMetadata,omitempty"`
+	ProgramStatus    map[string][]programStatusRecord `json:"programStatus,omitempty"`
 }
 
 type sessionStreamBatch struct {
@@ -50,8 +52,9 @@ type sessionStreamBatch struct {
 }
 
 type sessionStreamMetadata struct {
-	Type             string                      `json:"type"`
-	TerminalMetadata map[string]terminalMetadata `json:"terminalMetadata"`
+	Type             string                           `json:"type"`
+	TerminalMetadata map[string]terminalMetadata      `json:"terminalMetadata"`
+	ProgramStatus    map[string][]programStatusRecord `json:"programStatus"`
 }
 
 type sessionStreamReply struct {
@@ -66,15 +69,19 @@ type sessionStream struct {
 	replies  chan hostapi.Response
 	sent     uint64
 	metadata map[string]terminalMetadata
+	status   map[string][]programStatusRecord
 }
 
-// paneMetadata is local terminals by terminal id and ssh panes by pane id.
-func (h *hostServices) paneMetadata() map[string]terminalMetadata {
+// paneReports is local terminals' reports by terminal id and ssh panes' by pane id.
+func (h *hostServices) paneReports() (map[string]terminalMetadata, map[string][]programStatusRecord) {
 	local, ssh := h.metadataSources()
-	panes := make(map[string]terminalMetadata, len(local)+len(ssh))
-	maps.Copy(panes, local)
-	maps.Copy(panes, ssh)
-	return panes
+	metadata := make(map[string]terminalMetadata, len(local.metadata)+len(ssh.metadata))
+	maps.Copy(metadata, local.metadata)
+	maps.Copy(metadata, ssh.metadata)
+	status := make(map[string][]programStatusRecord, len(local.programStatus)+len(ssh.programStatus))
+	maps.Copy(status, local.programStatus)
+	maps.Copy(status, ssh.programStatus)
+	return metadata, status
 }
 
 // sessionSnapshotFrame reads rows, revision, sequence, lineage and reset keys
@@ -86,7 +93,7 @@ func (h *hostServices) sessionSnapshotFrame(ctx context.Context) (sessionStreamS
 	if err := h.reconcilePendingSSHLedger(ctx); err != nil {
 		return frame, err
 	}
-	frame.TerminalMetadata = h.paneMetadata()
+	frame.TerminalMetadata, frame.ProgramStatus = h.paneReports()
 	err := h.storage.WithDatabase(ctx, func(db *sql.DB) error {
 		generation := h.storage.Generation()
 		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -158,7 +165,7 @@ func (st *sessionStream) sendSnapshot(frame sessionStreamSnapshot, data []byte) 
 	}
 	log.Printf("session snapshot sent: cause=%s sequence=%d bytes=%d", frame.Cause, frame.Sequence, len(data)+1)
 	st.sent = frame.Sequence
-	st.metadata = frame.TerminalMetadata
+	st.metadata, st.status = frame.TerminalMetadata, frame.ProgramStatus
 	return nil
 }
 
@@ -210,16 +217,16 @@ func (st *sessionStream) sendMetadata() error {
 	if st.h.owner == nil {
 		return nil
 	}
-	panes := st.h.paneMetadata()
-	// A resume has no baseline (nil), so its first drain always sends the map,
-	// even an empty one: the client may hold entries that have since gone.
-	if st.metadata != nil && maps.Equal(panes, st.metadata) {
+	metadata, status := st.h.paneReports()
+	// A resume has no baseline (nil), so its first drain always sends the maps,
+	// even empty ones: the client may hold entries that have since gone.
+	if st.metadata != nil && maps.Equal(metadata, st.metadata) && reflect.DeepEqual(status, st.status) {
 		return nil
 	}
-	if err := st.write(sessionStreamMetadata{"session.metadata", panes}); err != nil {
+	if err := st.write(sessionStreamMetadata{"session.metadata", metadata, status}); err != nil {
 		return err
 	}
-	st.metadata = panes
+	st.metadata, st.status = metadata, status
 	return nil
 }
 

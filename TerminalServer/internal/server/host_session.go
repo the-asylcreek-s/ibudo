@@ -130,11 +130,12 @@ func (h *hostServices) sessionRevision(generation string, snapshot sessionSnapsh
 }
 
 type sessionReadResult struct {
-	SessionRevision  string                      `json:"sessionRevision"`
-	Snapshot         sessionSnapshot             `json:"snapshot"`
-	ResetTerminals   []string                    `json:"resetTerminals"`
-	Lineage          *sessionLineage             `json:"lineage,omitempty"`
-	TerminalMetadata map[string]terminalMetadata `json:"terminalMetadata,omitempty"`
+	SessionRevision  string                           `json:"sessionRevision"`
+	Snapshot         sessionSnapshot                  `json:"snapshot"`
+	ResetTerminals   []string                         `json:"resetTerminals"`
+	Lineage          *sessionLineage                  `json:"lineage,omitempty"`
+	TerminalMetadata map[string]terminalMetadata      `json:"terminalMetadata,omitempty"`
+	ProgramStatus    map[string][]programStatusRecord `json:"programStatus,omitempty"`
 }
 
 type sessionLineage struct {
@@ -156,24 +157,37 @@ func decodeSessionRequest[T any](input io.Reader) *T {
 	return request
 }
 
-// metadataSources returns local terminal metadata by terminal id and ssh pane
-// metadata by pane id. Both are nil without an owner. Takes owner.mu.
-func (h *hostServices) metadataSources() (local, ssh map[string]terminalMetadata) {
+// paneReports is what the server knows about panes' terminals, besides their output.
+type paneReports struct {
+	metadata      map[string]terminalMetadata
+	programStatus map[string][]programStatusRecord
+}
+
+// metadataSources returns local terminals' reports by terminal id and ssh panes'
+// by pane id. Both are zero without an owner. Takes owner.mu.
+func (h *hostServices) metadataSources() (local, ssh paneReports) {
 	if h.owner == nil {
-		return nil, nil
+		return paneReports{}, paneReports{}
 	}
 	h.owner.mu.Lock()
 	defer h.owner.mu.Unlock()
-	local = maps.Clone(h.owner.terminalMetadata)
-	ssh = make(map[string]terminalMetadata)
-	for _, c := range h.owner.sshConnections {
+	local.metadata, ssh.metadata = splitSSHPanes(h.owner, maps.Clone(h.owner.terminalMetadata))
+	local.programStatus, ssh.programStatus = splitSSHPanes(h.owner, h.owner.programStatusSnapshotLocked())
+	return local, ssh
+}
+
+// splitSSHPanes moves the entries of ssh terminals out of byTerminal into a map by pane id.
+// Requires s.mu.
+func splitSSHPanes[T any](s *server, byTerminal map[string]T) (local, ssh map[string]T) {
+	ssh = make(map[string]T)
+	for _, c := range s.sshConnections {
 		id := c.snapshot.Resource.TerminalID
-		if report, ok := local[id]; ok && !c.snapshot.Closed {
+		if report, ok := byTerminal[id]; ok && !c.snapshot.Closed {
 			ssh[c.snapshot.PaneID] = report
 		}
-		delete(local, id)
+		delete(byTerminal, id)
 	}
-	return local, ssh
+	return byTerminal, ssh
 }
 
 // Requires sessionMu and owner.mu. Fence accepted launches before releasing owner.mu.
@@ -245,10 +259,9 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 	}
 	// Capture the cursor before the read. Any later invalidation can still wake a waiter.
 	revision := h.currentRevision()
-	var metadata map[string]terminalMetadata
-	var sshMetadata map[string]terminalMetadata
+	var local, ssh paneReports
 	if read != nil {
-		metadata, sshMetadata = h.metadataSources()
+		local, ssh = h.metadataSources()
 	}
 	var removedSSH []managedTerminalReference
 	var staged sessionStagedReset
@@ -286,20 +299,26 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 				return err
 			}
 			result := sessionReadResult{SessionRevision: token, Snapshot: snapshot, ResetTerminals: keys}
-			if len(metadata)+len(sshMetadata) != 0 {
+			if len(local.metadata)+len(ssh.metadata) != 0 {
 				result.TerminalMetadata = make(map[string]terminalMetadata)
-				for _, pane := range snapshot.PaneTabs {
-					var report terminalMetadata
-					var ok bool
-					switch pane.Kind {
-					case "terminal":
-						report, ok = metadata[pane.ID]
-					case "sshTerminal":
-						report, ok = sshMetadata[pane.ID]
-					}
-					if ok {
-						result.TerminalMetadata[pane.ID] = report
-					}
+			}
+			if len(local.programStatus)+len(ssh.programStatus) != 0 {
+				result.ProgramStatus = make(map[string][]programStatusRecord)
+			}
+			for _, pane := range snapshot.PaneTabs {
+				sources := local
+				switch pane.Kind {
+				case "terminal":
+				case "sshTerminal":
+					sources = ssh
+				default:
+					continue
+				}
+				if report, ok := sources.metadata[pane.ID]; ok && result.TerminalMetadata != nil {
+					result.TerminalMetadata[pane.ID] = report
+				}
+				if records, ok := sources.programStatus[pane.ID]; ok && result.ProgramStatus != nil {
+					result.ProgramStatus[pane.ID] = records
 				}
 			}
 			if read.IncludeLineage {
