@@ -189,4 +189,47 @@ final class AppThemeCoordinatorTests: XCTestCase {
         $0.location == "appearance.theme" && $0.severity == .error
       }, "\(owner.current.diagnostics)")
   }
+
+  func testListThemesIncludesGhosttyBuiltInsAndUserFilesShadowThem() async throws {
+    let base = FileManager.default.temporaryDirectory
+      .appendingPathComponent("theme-listing-\(UUID().uuidString)", isDirectory: true)
+    roots.append(base)
+    let user = base.appendingPathComponent("ghostty/themes", isDirectory: true)
+    let builtIn = base.appendingPathComponent("built-in", isDirectory: true)
+    for directory in [user, builtIn] {
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+    func write(_ directory: URL, _ name: String, background: String) throws {
+      try "background = \(background)\nforeground = #ffffff\n"
+        .write(to: directory.appendingPathComponent(name), atomically: true, encoding: .utf8)
+    }
+    try write(user, "Shared", background: "#111111")
+    try write(builtIn, "Shared", background: "#222222")
+    try write(builtIn, "Dracula", background: "#282a36")
+
+    // Point the Ghostty config at the temp directory, never at the real home.
+    let first = try configuration()
+    try """
+      [ghostty]
+      config_path = "\(base.path)/ghostty/config"
+      """.write(to: first.paths.configURL, atomically: true, encoding: .utf8)
+    let configuration = try ConfigurationBootstrapper(
+      pathResolver: .testing(configRootURL: first.paths.configURL.deletingLastPathComponent()))
+      .bootstrap()
+    let coordinator = AppThemeCoordinator(
+      catalog: { AppThemeCoordinator.productionCatalog($0, ghosttyBuiltInThemes: builtIn) },
+      ghosttyColors: { _ in nil }, ghosttyDefaults: { self.ghosttyDefaults },
+      systemAppearance: { .dark })
+    await coordinator.resolveAndApply(configuration)
+
+    let listing = await coordinator.listThemes()
+    XCTAssertEqual(listing.ghostty.map(\.name), ["Dracula", "Shared"])
+    XCTAssertEqual(listing.ghostty.last?.swatch?.first, ThemeColor(hex: "#111111"))
+    XCTAssertFalse(listing.defaultSummary.isEmpty)
+
+    XCTAssertNil(coordinator.activeThemeID)
+    let picked = await coordinator.pick("ghostty:Dracula")
+    XCTAssertTrue(picked)
+    XCTAssertEqual(coordinator.activeThemeID, "ghostty:Dracula")
+  }
 }

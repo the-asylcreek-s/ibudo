@@ -774,6 +774,7 @@ targets:
           - TerminalConfigReloadCoordinatorTests.swift
           - AppThemeCoordinatorTests.swift
           - SettingsConfigurationTests.swift
+          - ThemePickerModelTests.swift
           - SettingsAppearanceTests.swift
           - TerminalMetadataCoordinatorTests.swift
           - TmuxEventForwarderTests.swift
@@ -1179,6 +1180,7 @@ targets:
       - IbudoTests/SSHLoopbackRelayTests.swift
       - IbudoTests/LocalServerStartupTests.swift
       - IbudoTests/SettingsConfigurationTests.swift
+      - IbudoTests/ThemePickerModelTests.swift
       - IbudoTests/SettingsAppearanceTests.swift
       - IbudoTests/TerminalMetadataCoordinatorTests.swift
       - IbudoTests/TmuxEventForwarderTests.swift
