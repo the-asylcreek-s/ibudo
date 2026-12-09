@@ -233,6 +233,37 @@ func TestDynamicCursorQueriesAndReset(t *testing.T) {
 	query("ebeb/dbdb/b2b2")
 }
 
+func TestPaletteSequenceKeepsProgramColors(t *testing.T) {
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	defer writer.Close()
+	e, err := New(80, 24, int(writer.Fd()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	a, err := loadAppearance("../../testdata/appearance/appearance.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = e.ApplyAppearance(a); err != nil {
+		t.Fatal(err)
+	}
+	e.Write([]byte("\x1b]4;2;#010203\a"))
+	before := e.Palette()
+	a.Palette["1"] = "#123456"
+	a.Palette["2"] = "#654321"
+	if err = e.ApplyAppearance(a); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(e.PaletteSequence(before)), "\x1b]4;1;rgb:12/34/56\x1b\\"; got != want {
+		t.Fatalf("palette update = %q, want %q", got, want)
+	}
+}
+
 func loadAppearance(path string) (*Appearance, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
