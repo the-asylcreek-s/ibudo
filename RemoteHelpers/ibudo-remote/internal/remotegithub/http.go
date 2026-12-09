@@ -109,6 +109,29 @@ func linuxCertificatePool(env map[string]string, root string) *x509.CertPool {
 	return pool
 }
 
+// One transport per workflow lets its requests reuse a connection instead of
+// paying a TCP and TLS handshake each, about 0.3 s per GitHub request.
+func (s *Service) workflowTransport(w *workflow) (*http.Transport, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.transport == nil {
+		transport, err := s.transport(w.environment, w.root)
+		if err != nil {
+			return nil, err
+		}
+		w.transport = transport
+	}
+	return w.transport, nil
+}
+
+func (w *workflow) closeConnections() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.transport != nil {
+		w.transport.CloseIdleConnections()
+	}
+}
+
 func (s *Service) http(ctx context.Context, w *workflow, request remotegit.Request, input *os.File, emit func(remotegit.Event) error) remotegit.Result {
 	var body io.ReadSeeker
 	if input != nil {
@@ -140,11 +163,10 @@ func (s *Service) sendHTTP(ctx context.Context, w *workflow, request remotegit.R
 	if request.InputBytes > 0 && input == nil {
 		return failure("invalidRequest")
 	}
-	transport, err := s.transport(w.environment, w.root)
+	transport, err := s.workflowTransport(w)
 	if err != nil {
 		return failure("unsupportedNetworkConfiguration")
 	}
-	defer transport.CloseIdleConnections()
 	if transport.Proxy != nil {
 		if _, err := transport.Proxy(&http.Request{URL: destination}); err != nil {
 			return failure("unsupportedNetworkConfiguration")
