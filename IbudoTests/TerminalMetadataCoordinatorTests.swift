@@ -491,6 +491,10 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     await owner.invalidateActivity()
     try await waitForActivity(owner, 9)
     XCTAssertEqual(coordinator.unreadNotificationCount(for: latePane), 1)
+    XCTAssertNotNil(PaneStatusStore.shared.attentionItems.first { $0.paneID == latePane })
+    _ = store.closePaneContent(latePane, in: store.selectedTabID)
+    runtime.refreshActionContextProjectionWithoutCommandPaletteRefresh()
+    XCTAssertNil(PaneStatusStore.shared.attentionItems.first { $0.paneID == latePane })
 
     let rows = try runtime.activityEventStore.recent(limit: 10)
     XCTAssertFalse(rows.contains { $0.draft.eventType == "terminal.notification" })

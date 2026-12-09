@@ -479,6 +479,9 @@ final class TerminalMetadataCoordinator {
     for paneID in Set(notifications.keys).subtracting(projectedPanes) {
       if paneOwnerProvider(paneID) != nil {
         updateNotificationMetadata(.init(), attention: nil, for: paneID)
+      } else {
+        // A closed pane must not keep counting in the bell.
+        paneStatusStore.setNotification(nil, for: paneID)
       }
       notifications[paneID] = nil
     }
