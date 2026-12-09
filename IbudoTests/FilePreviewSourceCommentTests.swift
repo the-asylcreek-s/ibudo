@@ -819,6 +819,11 @@ final class FilePreviewSourceCommentTests: XCTestCase {
       defer: false
     )
     window.contentView = view
+    if let visibleFrame = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame {
+      // Keep the window (and popovers anchored to it) inside the usable screen area,
+      // wherever the Dock or menu bar sits. Resizes keep the top-left fixed.
+      window.setFrameTopLeftPoint(NSPoint(x: visibleFrame.minX, y: visibleFrame.maxY))
+    }
     window.orderFront(nil)
     view.layoutSubtreeIfNeeded()
     return window
