@@ -480,6 +480,7 @@ targets:
           - RuntimeLaunchBootstrapGitRemoteSyncTests.swift
           - RuntimeLaunchBootstrapGitRemoteSyncEffectsTests.swift
           - RuntimeLaunchBootstrapGitRemoteSyncProductionTests.swift
+          - RuntimeLaunchBootstrapGitRemoteSyncNotificationTests.swift
           - SSHCredentialKeychainProtectedAddTests.swift
           - SSHCredentialPrivacyAcceptanceSentinels.swift
           - SSHCredentialPrivacyAcceptanceHarness.swift
@@ -590,7 +591,6 @@ targets:
           - LocalPortScannerEnvironmentTests.swift
           - GitPanelViewTests.swift
           - GitPanelRepositoryPickerHostedTests.swift
-          - GitPanelRemoteSyncTests.swift
           - SSHRemoteCapabilityRuntimeIntegrationTests.swift
           - GitPanelBranchPickerTests.swift
           - GitBranchInputHostedAppTests.swift
@@ -720,6 +720,7 @@ targets:
           - PaneAlertCoordinatorTests.swift
           - PaneAlertNotifierTests.swift
           - PaneStatusNotificationTests.swift
+          - GitRemoteSyncNotificationServiceTests.swift
           - PaneStatusStoreOwnershipTests.swift
           - BrowserPaneOpenTests.swift
           - BrowserSharedPageTests.swift
@@ -968,7 +969,6 @@ targets:
       - IbudoTests/ComposerSourceCommentProjectionTests.swift
       - IbudoTests/ComposerSourceCommentsViewTests.swift
       - IbudoTests/GitPanelViewTests.swift
-      - IbudoTests/GitPanelRemoteSyncTests.swift
       - IbudoTests/GitPanelBranchPickerTests.swift
       - IbudoTests/GitPanelViewTests+HistoryStash.swift
       - IbudoTests/GitPanelViewTests+GitHub.swift
@@ -1015,6 +1015,7 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapGitRemoteSyncTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitRemoteSyncEffectsTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitRemoteSyncProductionTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitRemoteSyncNotificationTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitSSHPrivacyTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitHubTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitHubTests+CreatePresentation.swift
@@ -1188,6 +1189,7 @@ targets:
       - IbudoTests/PaneAlertCoordinatorTests.swift
       - IbudoTests/PaneAlertNotifierTests.swift
       - IbudoTests/PaneStatusNotificationTests.swift
+      - IbudoTests/GitRemoteSyncNotificationServiceTests.swift
       - IbudoTests/PaneStatusStoreOwnershipTests.swift
       - IbudoTests/BrowserPaneOpenTests.swift
       - IbudoTests/BrowserSharedPageTests.swift

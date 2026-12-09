@@ -27,6 +27,7 @@ final class ForwardedWorkspaceGraph {
     diagnosticCode: "remote_workspace_git_unavailable")
 
   var ownsDisplayedGit: @MainActor () -> Bool = { false }
+  var activityEventStore: (any ActivityEventSink)?
   private(set) var git: ForwardedGitRuntime?
 
   let id = UUID()

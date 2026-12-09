@@ -164,7 +164,6 @@ func nativeWorkspaceTabGitPanelTransientState(
       )
     },
     pullRequestsProjection: pullRequestsProjection,
-    remoteSyncProjection: model.remoteSyncProjection,
     remoteSyncAvailability: coordinator.remoteSyncAvailability(for: model),
     diffScope: store.sidebarDiffScope(for: tabID),
     diffScopeHistory: model.diffScopeHistory

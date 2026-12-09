@@ -290,18 +290,12 @@ final class RuntimeLaunchBootstrapGitRemoteSyncEffectsTests: XCTestCase {
       in: runtime, withKind: .terminal,
       terminalContext: TerminalPaneContext(requestedCWD: secondRepository.path))
     await runtime.reconcileGitFocusedRepoRuntime()
-    let secondContext = try resolvedContext(in: runtime)
-    XCTAssertNil(
-      nativeWorkspaceTabGitPanelTransientState(
-        tabID: secondContext.workspaceTabID, runtime: runtime
-      ).remoteSyncProjection)
+    _ = try resolvedContext(in: runtime)
+    XCTAssertNil(try focusedGitModel(in: runtime).remoteSyncProjection)
 
     await gate.resume()
     await coordinator.waitForIdle()
-    XCTAssertNil(
-      nativeWorkspaceTabGitPanelTransientState(
-        tabID: secondContext.workspaceTabID, runtime: runtime
-      ).remoteSyncProjection)
+    XCTAssertNil(try focusedGitModel(in: runtime).remoteSyncProjection)
     XCTAssertEqual(
       runtime.gitFocusedRepoRuntimeStore.currentRemoteSyncProjection(
         repositoryID: firstContext.repositoryID)?.lastInlineOutcome,
@@ -312,9 +306,7 @@ final class RuntimeLaunchBootstrapGitRemoteSyncEffectsTests: XCTestCase {
       terminalContext: TerminalPaneContext(requestedCWD: firstRepository.path))
     await runtime.reconcileGitFocusedRepoRuntime()
     let returnedContext = try resolvedContext(in: runtime)
-    let returned = nativeWorkspaceTabGitPanelTransientState(
-      tabID: returnedContext.workspaceTabID, runtime: runtime
-    ).remoteSyncProjection
+    let returned = try focusedGitModel(in: runtime).remoteSyncProjection
     XCTAssertEqual(returnedContext.contextGeneration, 3)
     XCTAssertEqual(returned?.contextGeneration, 3)
     XCTAssertEqual(returned?.projection.lastInlineOutcome, .succeeded)

@@ -1,4 +1,5 @@
 import Foundation
+import IbudoAppShell
 import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
@@ -809,6 +810,7 @@ enum GitRuntimeComposition {
       activityRecorder: GitRemoteSyncActivityRecorder(
         store: activityEventStore,
         traceRecorder: traceRecorder),
+      notifier: ImagePasteNotificationService.shared,
       clearProjections: {
         runtimeStore.clearRemoteSyncProjections()
       })
@@ -832,7 +834,8 @@ enum GitRuntimeComposition {
         remoteEffect.repositorySlices, before: before, after: after)
       return GitRemoteSyncRefreshAcceptance(
         accepted: remaining.isEmpty,
-        localHeadChanged: currentHeadObjectID(before) != currentHeadObjectID(after))
+        localHeadChanged: currentHeadObjectID(before) != currentHeadObjectID(after),
+        snapshot: after?.currentSnapshot)
     }
 
     return WorkspaceGitRuntimeAssembly(

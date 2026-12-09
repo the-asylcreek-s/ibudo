@@ -33,7 +33,8 @@ final class ForwardedGitRuntime {
   private lazy var assembly = GitRuntimeComposition.makeWorkspaceAssembly(
     server: server, gitCommandRunner: ServerGitCommandRunner(server: server),
     workspaceStore: { [workspaceStore] in workspaceStore },
-    traceRecorder: trace, terminalRegistry: terminalRegistry,
+    traceRecorder: trace, activityEventStore: graph?.activityEventStore,
+    terminalRegistry: terminalRegistry,
     currentTerminalContext: { [weak self] paneID, tabID in
       guard let graph = self?.graph else { return nil }
       if let ssh = graph.liveSSHContext(paneID: paneID, tabID: tabID) { return ssh }
@@ -64,7 +65,7 @@ final class ForwardedGitRuntime {
   lazy var coordinator = GitRuntimeCoordinator(
     workspaceStore: workspaceStore, gitFocusedRepoRuntimeStore: store,
     refreshCoordinator: assembly.refreshCoordinator,
-    runtimeTraceRecorder: trace, activityEventStore: nil,
+    runtimeTraceRecorder: trace, activityEventStore: graph?.activityEventStore,
     remoteSyncWorkflowCoordinator: assembly.remoteSyncWorkflowCoordinator,
     acquireRemoteSyncAuthority: assembly.remoteSyncAuthority)
 

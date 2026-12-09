@@ -30,7 +30,8 @@ public struct ImagePasteNotificationClient {
   }
 
   public static var system: Self {
-    let center = UNUserNotificationCenter.current()
+    // Resolved on use: touching the center at construction crashes processes without an app bundle (xctest).
+    var center: UNUserNotificationCenter { .current() }
     return Self(authorization: { await center.notificationSettings().authorizationStatus },
       requestAuthorization: { try await center.requestAuthorization(options: [.alert, .sound, .badge]) },
       add: { try await center.add($0) },
@@ -256,9 +257,11 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
       notification.request.content.categoryIdentifier == Self.sessionLayoutUnsavedCategory
     let isDownload = [Self.fileDownloadCategory, Self.fileDownloadFailureCategory]
       .contains(notification.request.content.categoryIdentifier)
+    let isGitRemoteSync =
+      notification.request.content.categoryIdentifier == Self.gitRemoteSyncCategory
     completionHandler(
       isImagePaste || isUpload || isComposerFailure || isCloseFailure || isRemoteRefusal
-        || isLayoutUnsaved || isDownload
+        || isLayoutUnsaved || isDownload || isGitRemoteSync
         ? [.banner, .list] : [])
   }
 

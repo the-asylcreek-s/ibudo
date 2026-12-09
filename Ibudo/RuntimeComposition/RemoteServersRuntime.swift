@@ -179,6 +179,8 @@ final class RemoteServersRuntime {
 
   private let loadLayout: LayoutLoader
   @ObservationIgnored var filePreviewDownloads: (@MainActor () -> FilePreviewDownloadService?)?
+  /// Where forwarded workspaces record Git activity; they have no store of their own.
+  @ObservationIgnored var activityEventStore: (any ActivityEventSink)?
   /// The live configuration, so graphs prepare panes with current fonts and theme.
   @ObservationIgnored var configurationProvider: (() -> ConfigurationBootstrapResult?)?
   var liveGraphs: [ForwardedWorkspaceGraph] {
@@ -749,6 +751,7 @@ final class RemoteServersRuntime {
           previous.retire()
         }
         graph.files.downloads = filePreviewDownloads
+        graph.activityEventStore = activityEventStore
         graph.prepareUploadPicker = { [weak self, weak graph] request, context in
           guard let graph else { return nil }
           return self?.prepareUploadPicker(graph, request, context)
