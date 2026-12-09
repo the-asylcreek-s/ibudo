@@ -135,9 +135,9 @@ public enum GitRemoteSyncPolicy {
     remoteName: GitRemoteName
   ) -> Bool {
     switch action {
-    case .pull:
+    case .pull, .pullMerge, .pullRebase:
       !remoteName.rawValue.hasPrefix("-")
-    case .fetch, .push, .publish:
+    case .fetch, .fetchPrune, .fetchAll, .push, .publish, .deleteRemoteBranch:
       true
     }
   }
@@ -168,12 +168,12 @@ public enum GitRemoteSyncPolicy {
     afterStarting action: GitRemoteSyncAction
   ) -> GitRemoteSyncLocalRefreshEffect {
     switch action {
-    case .fetch, .push, .publish:
+    case .fetch, .fetchPrune, .fetchAll, .push, .publish, .deleteRemoteBranch:
       GitRemoteSyncLocalRefreshEffect(
         repositorySlices: [.branch],
         invalidatesActiveWorkingTreeDiffs: false
       )
-    case .pull:
+    case .pull, .pullMerge, .pullRebase:
       GitRemoteSyncLocalRefreshEffect(
         repositorySlices: [.branch, .workingTree, .history],
         invalidatesActiveWorkingTreeDiffs: true
@@ -190,11 +190,11 @@ public enum GitRemoteSyncPolicy {
       return .none
     }
     switch action {
-    case .fetch:
+    case .fetch, .fetchPrune, .fetchAll:
       return .currentBranchPullRequest
-    case .pull:
+    case .pull, .pullMerge, .pullRebase:
       return localHeadChanged ? .currentBranchAndLists : .none
-    case .push, .publish:
+    case .push, .publish, .deleteRemoteBranch:
       return .currentBranchAndLists
     }
   }

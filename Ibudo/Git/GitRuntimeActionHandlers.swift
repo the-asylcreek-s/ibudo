@@ -283,6 +283,12 @@ extension GitRemoteSyncActionHandlers {
         }
         return await runtime.dispatchRemoteSyncAction(
           action, context: context)
+      },
+      variants: { context in
+        guard Thread.isMainThread else { return .none }
+        return MainActor.assumeIsolated {
+          coordinator()?.remoteSyncVariants(for: context) ?? .none
+        }
       })
   }
 }

@@ -28,10 +28,13 @@ public struct GitRemoteSyncNotice: Sendable, Equatable {
     case .cancelled, .stale:
       return nil
     case .succeeded:
+      var body = snapshot.flatMap(relation) ?? ""
+      // The current branch's relation says nothing about a branch deleted elsewhere.
+      if case .deleteRemoteBranch = action { body = "" }
       return Self(
         title: successTitle(action: action, snapshot: snapshot),
         subtitle: snapshot?.displayName ?? "",
-        body: snapshot.flatMap(relation) ?? "",
+        body: body,
         isFailure: false)
     case .notApplied, .authenticationRequired, .needsUserAction, .timedOut, .unresolved:
       return Self(
@@ -50,23 +53,36 @@ public struct GitRemoteSyncNotice: Sendable, Equatable {
     switch action {
     case .fetch(let remote):
       return "Fetched \(remote.rawValue)"
-    case .pull:
+    case .fetchPrune(let remote):
+      return "Fetched \(remote.rawValue) (pruned)"
+    case .fetchAll:
+      return "Fetched all remotes"
+    case .pull, .pullMerge, .pullRebase:
       return branch?.upstreamRemoteName.map { "Pulled from \($0.rawValue)" } ?? "Pulled"
     case .push:
       return branch?.currentName.map { "Pushed \($0)" } ?? "Pushed"
     case .publish(let remote):
       return branch?.currentName.map { "Published \($0) to \(remote.rawValue)" }
         ?? "Published to \(remote.rawValue)"
+    case .deleteRemoteBranch(let remote, let ref, _):
+      return "Deleted \(branchLabel(remote, ref))"
     }
   }
 
   private static func failureTitle(_ action: GitRemoteSyncAction) -> String {
     switch action {
-    case .fetch: "Fetch failed"
-    case .pull: "Pull failed"
+    case .fetch, .fetchPrune, .fetchAll: "Fetch failed"
+    case .pull, .pullMerge, .pullRebase: "Pull failed"
     case .push: "Push failed"
     case .publish: "Publish failed"
+    case .deleteRemoteBranch(let remote, let ref, _): "Delete \(branchLabel(remote, ref)) failed"
     }
+  }
+
+  private static func branchLabel(_ remote: GitRemoteName, _ ref: GitFullRef) -> String {
+    let prefix = "refs/heads/"
+    let name = ref.rawValue.hasPrefix(prefix) ? String(ref.rawValue.dropFirst(prefix.count)) : ref.rawValue
+    return "\(remote.rawValue)/\(name)"
   }
 
   /// The current branch against its upstream, as it is after the operation.
@@ -111,8 +127,18 @@ public struct GitRemoteSyncNotice: Sendable, Equatable {
     case (.notApplied, "git_remote_push_not_applied"),
       (.notApplied, "git_remote_push_rejected"):
       "Inspect remote protection or hook output before taking another action."
+    case (.notApplied, "git_remote_delete_default_branch"):
+      "The remote's default branch cannot be deleted from here."
+    case (.notApplied, "git_remote_delete_absent"):
+      "The branch is already gone from the remote. Fetch to refresh remote branches."
+    case (.notApplied, "git_remote_delete_oid_changed"):
+      "The remote branch moved after you confirmed. Fetch and review it before deleting."
+    case (.notApplied, "git_remote_fetch_all_partial"):
+      "Some remotes could not be fetched."
     case (.notApplied, _):
       "Inspect the remote or hook output before taking another action."
+    case (.authenticationRequired, "git_remote_fetch_all_partial"):
+      "Some remotes could not be fetched. Check the configured Git credential helper or askpass integration."
     case (.authenticationRequired, _):
       "Check the configured Git credential helper or askpass integration."
     case (.needsUserAction, "git_remote_pull_needs_user_action"):

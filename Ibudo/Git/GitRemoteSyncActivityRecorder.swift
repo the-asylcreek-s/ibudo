@@ -98,18 +98,28 @@ struct GitRemoteSyncActivityRecorder: Sendable {
   static func actionID(_ action: GitRemoteSyncAction) -> ActionID {
     switch action {
     case .fetch: "git.fetch"
+    case .fetchPrune: "git.fetch_prune"
+    case .fetchAll: "git.fetch_all"
     case .pull: "git.pull"
+    case .pullMerge: "git.pull_merge"
+    case .pullRebase: "git.pull_rebase"
     case .push: "git.push"
     case .publish: "git.publish"
+    case .deleteRemoteBranch: "git.delete_remote_branch"
     }
   }
 
   static func actionName(_ action: GitRemoteSyncAction) -> String {
     switch action {
     case .fetch: "fetch"
+    case .fetchPrune: "fetch_prune"
+    case .fetchAll: "fetch_all"
     case .pull: "pull"
+    case .pullMerge: "pull_merge"
+    case .pullRebase: "pull_rebase"
     case .push: "push"
     case .publish: "publish"
+    case .deleteRemoteBranch: "delete_remote_branch"
     }
   }
 

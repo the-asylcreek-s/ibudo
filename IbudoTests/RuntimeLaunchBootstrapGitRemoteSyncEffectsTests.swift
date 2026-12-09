@@ -141,7 +141,9 @@ final class RuntimeLaunchBootstrapGitRemoteSyncEffectsTests: XCTestCase {
         switch action {
         case .push: outcome = .unresolved
         case .fetch: outcome = await fetchOutcome.value()
-        case .pull, .publish: outcome = .succeeded
+        case .fetchPrune, .fetchAll, .pull, .pullMerge, .pullRebase, .publish,
+          .deleteRemoteBranch:
+          outcome = .succeeded
         }
         return GitRemoteSyncServiceResult(
           commandStartDisposition: .started, outcome: outcome,
@@ -162,6 +164,12 @@ final class RuntimeLaunchBootstrapGitRemoteSyncEffectsTests: XCTestCase {
     XCTAssertNotNil(coordinator.projection(for: GitRepositoryID(root: root))?.unresolvedBlock)
     XCTAssertFalse(coordinator.start(Self.request(root: root, action: .push)).accepted)
     XCTAssertFalse(coordinator.start(Self.request(root: root, action: .publish(origin))).accepted)
+    let doomed = try GitFullRef("refs/heads/gone")
+    let oid = try GitObjectID(String(repeating: "a", count: 40))
+    XCTAssertFalse(
+      coordinator.start(
+        Self.request(root: root, action: .deleteRemoteBranch(origin, doomed, oid))
+      ).accepted)
 
     await fetchOutcome.set(.authenticationRequired)
     XCTAssertTrue(coordinator.start(Self.request(root: root, action: .fetch(origin))).accepted)
@@ -175,6 +183,29 @@ final class RuntimeLaunchBootstrapGitRemoteSyncEffectsTests: XCTestCase {
     XCTAssertTrue(coordinator.start(Self.request(root: root, action: .fetch(origin))).accepted)
     await coordinator.waitForIdle()
     XCTAssertNil(coordinator.projection(for: GitRepositoryID(root: root))?.unresolvedBlock)
+  }
+
+  func testFetchAllDoesNotClearAnUnresolvedBlock() async throws {
+    // `fetch --all` skips `skipFetchAll` remotes yet exits 0, so it cannot prove the blocked remote refreshed.
+    let coordinator = GitRemoteSyncWorkflowCoordinator(
+      execute: { action, _, _, _ in
+        GitRemoteSyncServiceResult(
+          commandStartDisposition: .started, outcome: action == .push ? .unresolved : .succeeded,
+          diagnosticCode: "block", diagnosticMessage: "Block.",
+          localRefreshEffect: GitRemoteSyncPolicy.localRefreshEffect(afterStarting: action))
+      }, currentGeneration: { _ in 1 },
+      refresh: { _, _ in GitRemoteSyncRefreshAcceptance(accepted: true, localHeadChanged: false) })
+    let root = "/tmp/fetch-all-keeps-block"
+    let repositoryID = GitRepositoryID(root: root)
+
+    XCTAssertTrue(coordinator.start(Self.request(root: root, action: .push)).accepted)
+    await coordinator.waitForIdle()
+    XCTAssertNotNil(coordinator.projection(for: repositoryID)?.unresolvedBlock)
+
+    XCTAssertTrue(coordinator.start(Self.request(root: root, action: .fetchAll)).accepted)
+    await coordinator.waitForIdle()
+    XCTAssertEqual(coordinator.projection(for: repositoryID)?.lastInlineOutcome, .succeeded)
+    XCTAssertNotNil(coordinator.projection(for: repositoryID)?.unresolvedBlock)
   }
 
   func testPanelLifecycleWithoutUserOperationDoesNotEmitGitHubCallback() async throws {
