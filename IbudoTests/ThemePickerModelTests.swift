@@ -112,7 +112,8 @@ final class ThemePickerModelTests: XCTestCase {
   }
 
   private func openVSXModel(
-    fake: FakeOpenVSX, installedIn directory: URL? = nil
+    fake: FakeOpenVSX, installedIn directory: URL? = nil,
+    save: ((ThemePick) throws -> Bool)? = nil
   ) -> ThemePickerModel {
     let owner = owner!
     let source = InstalledThemeSource(directory: directory ?? root.appendingPathComponent("themes"))
@@ -120,7 +121,7 @@ final class ThemePickerModelTests: XCTestCase {
       services: ThemePickerServices(
         list: { ThemeListing(installed: (try? source.installed()) ?? []) },
         activeID: { nil },
-        save: { owner.saveTheme($0, expected: try owner.source()) },
+        save: save ?? { owner.saveTheme($0, expected: try owner.source()) },
         search: { try await fake.search($0) },
         install: { variant in
           try await fake.install(variant)
@@ -220,6 +221,19 @@ final class ThemePickerModelTests: XCTestCase {
 
     XCTAssertEqual(model.variantErrors[variant.id], OpenVSXError.badStatus(404).errorDescription)
     XCTAssertNil(owner.current.config.appearance.pickedThemeID)
+    XCTAssertTrue(model.fetching.isEmpty)
+  }
+
+  func testAFailedSaveAfterInstallShowsItsErrorAndListsTheTheme() async throws {
+    let fake = FakeOpenVSX()
+    let model = openVSXModel(fake: fake, save: { _ in throw CocoaError(.fileWriteNoPermission) })
+    let variant = extensionNamed("ext").variants[0]
+    await fake.releaseInstall()
+    await model.choose(variant)
+
+    XCTAssertEqual(
+      model.variantErrors[variant.id], CocoaError(.fileWriteNoPermission).localizedDescription)
+    XCTAssertEqual(model.listing.installed.map(\.summary.id), ["installed:ns.ext.mine"])
     XCTAssertTrue(model.fetching.isEmpty)
   }
 }

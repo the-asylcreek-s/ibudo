@@ -137,24 +137,33 @@ final class ThemePickerModel {
 
   /// A cancelled or replaced search sets nothing.
   private func finishSearch(_ state: SearchState, generation: Int) {
-    guard generation == searchGeneration, !Task.isCancelled else { return }
+    guard generation == searchGeneration else { return }
     searchState = state
   }
 
-  /// Installs the theme, picks it, and reloads so it shows under Installed. Taps on a variant that
-  /// is already installing are ignored.
+  /// Installs the theme, picks it, and reloads so it shows under Installed. One install runs at a
+  /// time, so the theme saved last is the one clicked last.
   func choose(_ variant: OpenVSXVariant) async {
-    guard fetching.insert(variant.id).inserted else { return }
+    guard fetching.isEmpty else { return }
+    fetching.insert(variant.id)
     defer { fetching.remove(variant.id) }
     variantErrors[variant.id] = nil
+    let id: String
     do {
-      let id = try await services.install(variant)
-      let saved = try services.save(.qualified(ThemeSourceID.installed.qualify(id)))
-      await load()
-      if !saved { variantErrors[variant.id] = Self.applyFailure }
+      id = try await services.install(variant)
     } catch {
       variantErrors[variant.id] = (error as? OpenVSXError)?.errorDescription ?? Self.applyFailure
+      return
     }
+    do {
+      if try !services.save(.qualified(ThemeSourceID.installed.qualify(id))) {
+        variantErrors[variant.id] = Self.applyFailure
+      }
+    } catch {
+      variantErrors[variant.id] = error.localizedDescription
+    }
+    // The file is installed even when the save failed, so it is listed either way.
+    await load()
   }
 
   private static let applyFailure = "Could not apply this theme."
