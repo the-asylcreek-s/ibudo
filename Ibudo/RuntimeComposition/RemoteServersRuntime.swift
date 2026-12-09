@@ -179,6 +179,9 @@ final class RemoteServersRuntime {
 
   private let loadLayout: LayoutLoader
   @ObservationIgnored var filePreviewDownloads: (@MainActor () -> FilePreviewDownloadService?)?
+  /// The live configuration, so graphs prepare panes with current fonts and theme.
+  @ObservationIgnored var configurationProvider: (() -> ConfigurationBootstrapResult?)?
+  var liveGraphs: [ForwardedWorkspaceGraph] { entries.values.compactMap(\.graph).filter { !$0.retired } }
   private var graphConfiguration:
     (
       viewStateRoot: URL, configuration: ConfigurationBootstrapResult?,
@@ -737,7 +740,8 @@ final class RemoteServersRuntime {
           onReconnect: { [weak self] in
             Task { try? await self?.retry(serverID: row.installationID) }
           }, serverConnection: .forwarded(forwarded), clientDatabase: config.clientDatabase,
-          composerRemovalQueue: composerRemovals, replacing: previous)
+          composerRemovalQueue: composerRemovals, replacing: previous,
+          configurationProvider: configurationProvider)
         if let previous {
           graph.inheritComposerDrafts(from: previous)
           previous.retire()

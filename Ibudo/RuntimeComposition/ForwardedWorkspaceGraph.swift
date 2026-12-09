@@ -201,7 +201,8 @@ final class ForwardedWorkspaceGraph {
     paneContentIDGenerator: PaneContentIDGenerator = .uuid(), serverConnection: ServerConnection? = nil,
     clientDatabase: AppDatabase? = nil, composerRemovalQueue: ComposerCommentRemovalQueue? = nil,
     relay: LoopbackRelay? = nil, replacing previous: ForwardedWorkspaceGraph? = nil,
-    sessionPersistenceScheduler: SessionPersistenceScheduling = SessionPersistenceDispatchScheduler()
+    sessionPersistenceScheduler: SessionPersistenceScheduling = SessionPersistenceDispatchScheduler(),
+    configurationProvider: (() -> ConfigurationBootstrapResult?)? = nil
   ) throws {
     self.composerRemovalQueue = composerRemovalQueue
     self.sessionPersistenceScheduler = sessionPersistenceScheduler
@@ -232,6 +233,7 @@ final class ForwardedWorkspaceGraph {
       registry: terminalRuntimeRegistry, defaultTerminalCWD: home,
       runtimeTraceRecorder: trace, configuration: configuration,
       configResolver: TerminalConfigRuntimeBridge().resolve, isForwarded: true)
+    terminalBootstrap.configurationProvider = configurationProvider
     let viewState = SessionViewStateStore(root: viewStateRoot, serverID: service.serverID)
     sessionWriter = ServerSessionPersistence(
       service: service, revision: layout.sessionRevision,

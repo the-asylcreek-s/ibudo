@@ -121,7 +121,14 @@ extension TerminalRuntimeBootstrap {
     let reloadCoordinator = TerminalConfigReloadCoordinator(
       storeProvider: { workspaceStoreReference.resolved().selectedTabStore },
       allStoreProvider: { workspaceStoreReference.resolved().workspaces.map(\.tabStore) },
-      registry: registryAssembly.registry, activityEventStore: activityEventStore)
+      registry: registryAssembly.registry,
+      forwardedTargets: {
+        (foundation.runtimeReference.runtime?.remoteServers.liveGraphs ?? []).map {
+          ForwardedTerminalReloadTarget(
+            stores: $0.workspaceStore.workspaces.map(\.tabStore), registry: $0.terminalRuntimeRegistry)
+        }
+      },
+      activityEventStore: activityEventStore)
     configurationOwner?.applyTerminals = reloadCoordinator.reload
     configurationOwner?.resolveTheme = { await AppThemeCoordinator.shared.resolveAndApply($0) }
     AppThemeCoordinator.shared.reloadTerminals = { [weak configurationOwner] in
