@@ -1180,6 +1180,7 @@ targets:
       - IbudoTests/SSHLoopbackRelayTests.swift
       - IbudoTests/LocalServerStartupTests.swift
       - IbudoTests/SettingsConfigurationTests.swift
+      - IbudoTests/SettingsSidebarSelectionTests.swift
       - IbudoTests/ThemePickerModelTests.swift
       - IbudoTests/SettingsAppearanceTests.swift
       - IbudoTests/TerminalMetadataCoordinatorTests.swift

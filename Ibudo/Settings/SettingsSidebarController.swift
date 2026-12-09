@@ -264,7 +264,7 @@ final class ScalableSearchFieldCell: NSSearchFieldCell {
 /// Draws the source-list selection pill in the theme accent. It is never emphasized, so the label
 /// keeps its normal text colour instead of the white AppKit uses on the macOS accent. A source-list
 /// row draws its own neutral selection and never calls `drawSelection`, so the row opts out of
-/// selection drawing and paints the pill as its background.
+/// selection drawing, hides the system selection view and paints the pill as its background.
 final class SettingsSidebarRowView: NSTableRowView {
   override var isEmphasized: Bool {
     get { false }
@@ -278,6 +278,13 @@ final class SettingsSidebarRowView: NSTableRowView {
 
   override var isSelected: Bool {
     didSet { needsDisplay = true }
+  }
+
+  /// Whatever the highlight style, AppKit adds a `.selection` material view to a selected
+  /// source-list row. It would draw a second, system-grey pill behind ours.
+  override func didAddSubview(_ subview: NSView) {
+    super.didAddSubview(subview)
+    if subview is NSVisualEffectView { subview.isHidden = true }
   }
 
   override func drawBackground(in dirtyRect: NSRect) {
