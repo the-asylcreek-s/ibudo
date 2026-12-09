@@ -249,7 +249,8 @@ struct SettingsFieldView: View {
     case .uiFontSize: FontMenu.defaultSizeLabel(defaults.uiSize)
     case .monoFontSize: FontMenu.defaultSizeLabel(defaults.monoSize)
     case .uiFontStyle: "Default (Regular)"
-    case .monoFontStyle: FontMenu.defaultMonoStyleLabel(defaults)
+    // Whether Ghostty's own style applies depends on the family in use, not the unset defaults.
+    case .monoFontStyle: FontMenu.defaultMonoStyleLabel(FontState.shared.fonts)
     case .monoFontWeight: "Default (\(FontMenu.weightName(defaults.monoWeight)))"
     default: ""
     }
