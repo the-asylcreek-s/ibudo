@@ -272,10 +272,6 @@ enum CommandPaletteActionListLayout {
     paletteMaxHeight - pillsClearance - pillsGap - panelMaxHeight
   }
 
-  static var leadingInset: CGFloat {
-    paletteWidth - panelWidth - trailingInset
-  }
-
   static var actionsViewportHeight: CGFloat {
     actionRowHeight * CGFloat(visibleActionRowCount) + actionsVerticalPadding
   }

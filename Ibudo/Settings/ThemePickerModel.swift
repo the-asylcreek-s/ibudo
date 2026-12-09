@@ -7,6 +7,9 @@ struct ThemePickerServices {
   var list: () async -> ThemeListing
   /// The picked theme's qualified id, or nil while the default chain is in use.
   var activeID: () -> String?
+  /// The config's saved pick. It can differ from `activeID` until a reload resolves, or when the
+  /// pick failed to resolve.
+  var pickedID: () -> String?
   /// Saves the pick; the reload applies it. False when the save did not go through.
   var save: (ThemePick) throws -> Bool
   var search: (String) async throws -> [OpenVSXExtension]
@@ -111,13 +114,13 @@ final class ThemePickerModel {
     }
   }
 
-  /// Deletes the theme's file and reloads the listing. The active theme falls back to Default
-  /// first, so the config never points at a missing file.
+  /// Deletes the theme's file and reloads the listing. A picked theme falls back to Default first,
+  /// so the config never points at a missing file.
   func delete(_ row: Row) async {
     guard canDelete(row) else { return }
     error = nil
     do {
-      if isActive(row), try !services.save(.default) {
+      if services.pickedID() == row.id, try !services.save(.default) {
         error = Self.applyFailure
         return
       }

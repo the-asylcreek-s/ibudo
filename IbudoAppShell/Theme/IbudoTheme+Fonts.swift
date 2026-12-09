@@ -98,21 +98,20 @@ extension IbudoTheme {
   }
 
   /// Built by PostScript name: looking the weight up by family only lands on the nearest face.
+  /// Only found faces are cached, so a font installed while the app runs is picked up.
   @MainActor private static func face(family: String, style: String?, size: CGFloat) -> NSFont? {
     guard let style else { return nil }
     let key = "\(family)\n\(style)"
-    let name: String?
-    if let cached = faceNames[key] {
-      name = cached
-    } else {
-      name = NSFontManager.shared.availableMembers(ofFontFamily: family)?
-        .first { $0.count > 1 && $0[1] as? String == style }?.first as? String
-      faceNames[key] = .some(name)
-    }
-    return name.flatMap { NSFont(name: $0, size: size) }
+    if let name = faceNames[key] { return NSFont(name: name, size: size) }
+    guard
+      let name = NSFontManager.shared.availableMembers(ofFontFamily: family)?
+        .first(where: { $0.count > 1 && $0[1] as? String == style })?.first as? String
+    else { return nil }
+    faceNames[key] = name
+    return NSFont(name: name, size: size)
   }
 
-  @MainActor private static var faceNames: [String: String?] = [:]
+  @MainActor private static var faceNames: [String: String] = [:]
 
   /// Nearest named weight for a CSS-style 100...900 value.
   private static func weightIndex(_ wght: Int) -> Int { min(max((wght + 50) / 100 - 1, 0), 8) }

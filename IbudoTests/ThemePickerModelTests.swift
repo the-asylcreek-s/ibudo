@@ -55,6 +55,7 @@ final class ThemePickerModelTests: XCTestCase {
           live.installed = (try? source.installed()) ?? []
           return live
         }, activeID: { activeID },
+        pickedID: { owner.current.config.appearance.pickedThemeID },
         save: { owner.saveTheme($0, expected: try owner.source()) },
         search: { _ in [] }, install: { _ in "" },
         delete: { try source.remove(localID: $0) }))
@@ -134,13 +135,15 @@ final class ThemePickerModelTests: XCTestCase {
     XCTAssertNil(model.error)
   }
 
-  func testDeletingTheActiveThemeResetsTheConfigToDefault() async throws {
+  /// The resolved theme can lag the config (or the pick failed to resolve), so deleting goes by
+  /// the config's pick, not the check mark.
+  func testDeletingThePickedThemeResetsTheConfigEvenBeforeItResolves() async throws {
     let installedID = "installed:ns.ext.mine"
-    let model = try model(activeID: installedID)
+    let model = try model()
     await model.load()
     let row = try XCTUnwrap(model.rows.first(where: model.canDelete))
     XCTAssertEqual(row.id, installedID)
-    XCTAssertTrue(model.isActive(row))
+    XCTAssertFalse(model.isActive(row))
     model.choose(row)
     XCTAssertEqual(owner.current.config.appearance.pickedThemeID, installedID)
 
@@ -174,6 +177,7 @@ final class ThemePickerModelTests: XCTestCase {
       services: ThemePickerServices(
         list: { ThemeListing(installed: (try? source.installed()) ?? []) },
         activeID: { nil },
+        pickedID: { owner.current.config.appearance.pickedThemeID },
         save: save ?? { owner.saveTheme($0, expected: try owner.source()) },
         search: { try await fake.search($0) },
         install: { variant in

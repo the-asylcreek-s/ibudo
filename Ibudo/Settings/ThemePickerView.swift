@@ -10,6 +10,7 @@ extension ThemePickerServices {
     return Self(
       list: { await coordinator.listThemes() },
       activeID: { coordinator.activeThemeID },
+      pickedID: { configuration.current.config.appearance.pickedThemeID },
       save: { configuration.saveTheme($0, expected: try configuration.source()) },
       search: { try await client.search($0) },
       install: { try await coordinator.installOpenVSX($0, client: client) },
