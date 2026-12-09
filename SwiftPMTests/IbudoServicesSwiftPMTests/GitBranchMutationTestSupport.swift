@@ -304,7 +304,7 @@ actor BranchMutationFailureRunner: GitCommandRunning {
       return success(request, stdout: Data("refs/heads/main\n".utf8))
     case "for-each-ref":
       let objectID = String(repeating: "a", count: 40)
-      let record = "\(targetFullRefName)\0\(objectID)\0\0 \0\0\0\n"
+      let record = "\(targetFullRefName)\0\(objectID)\0\0 \0\0\0\0\n"
       return success(request, stdout: Data(record.utf8))
     case "switch":
       mutationArguments.append(request.arguments)

@@ -210,7 +210,7 @@ extension GitBranchWorkflowTarget {
       target.newName
     case .checkoutRemote(let target):
       target.localName
-    case .switchLocal, .delete:
+    case .switchLocal, .delete, .fastForward, .setUpstream, .unsetUpstream:
       nil
     }
   }

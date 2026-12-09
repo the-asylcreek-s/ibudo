@@ -7,8 +7,10 @@ public enum GitParseFormat {
   public static let historyPrettyFormat = "%H%x00%P%x00%an%x00%ae%x00%aI%x00%s"
   public static let latestCommitPrettyFormat = historyPrettyFormat + "%x00%b"
   public static let stashPrettyFormat = "%gd%x00%H%x00%gs%x00%aI"
+  /// Callers must run this with `LC_ALL=C`: `upstream:track` is translated by Git.
   public static let branchForEachRefFormat =
     "%(refname)%00%(objectname)%00%(upstream)%00%(HEAD)%00%(symref)%00%(worktreepath)%00"
+    + "%(upstream:track,nobracket)%00"
 }
 
 public enum GitStatusParser {
@@ -246,6 +248,7 @@ public enum GitBranchParser {
           remoteName: identity.remoteName,
           upstreamFullRefName: record[2].nilIfEmpty,
           upstreamDisplayName: displayName(for: record[2]),
+          upstreamTrack: record[2].isEmpty ? nil : upstreamTrack(record[6]),
           isCurrent: record[3] == "*",
           checkedOutWorktreePath: record[5].nilIfEmpty
         )
@@ -254,12 +257,45 @@ public enum GitBranchParser {
     return .success(entries)
   }
 
+  /// Parses `%(upstream:track,nobracket)`: empty, `gone`, `ahead N`, `behind N` or `ahead N, behind M`.
+  /// Unrecognised text yields nil so a future Git wording cannot fail the whole branch list.
+  static func upstreamTrack(_ text: String) -> GitBranchUpstreamTrack? {
+    switch text {
+    case "":
+      return .upToDate
+    case "gone":
+      return .gone
+    default:
+      break
+    }
+    var ahead: Int?
+    var behind: Int?
+    for part in text.split(separator: ",", omittingEmptySubsequences: false) {
+      let words = part.split(separator: " ")
+      guard words.count == 2, let count = Int(words[1]), count > 0 else { return nil }
+      switch words[0] {
+      case "ahead" where ahead == nil:
+        ahead = count
+      case "behind" where behind == nil:
+        behind = count
+      default:
+        return nil
+      }
+    }
+    switch (ahead, behind) {
+    case (let ahead?, let behind?): return .diverged(ahead: ahead, behind: behind)
+    case (let ahead?, nil): return .ahead(ahead)
+    case (nil, let behind?): return .behind(behind)
+    case (nil, nil): return nil
+    }
+  }
+
   private static func records(from data: Data) -> [[String]]? {
     var records: [[String]] = []
     var cursor = data.startIndex
     while cursor < data.endIndex {
       var fields: [String] = []
-      for _ in 0..<6 {
+      for _ in 0..<7 {
         guard let separator = data[cursor...].firstIndex(of: 0),
           let field = String(data: data[cursor..<separator], encoding: .utf8)
         else {

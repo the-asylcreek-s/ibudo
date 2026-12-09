@@ -301,7 +301,8 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
         "--format=\(GitParseFormat.branchForEachRefFormat)",
         "refs/heads",
         "refs/remotes",
-      ]
+      ],
+      environmentOverrides: ["LC_ALL": "C"]
     )
     switch result {
     case .success(let output):
@@ -681,22 +682,27 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
     repoRoot: String,
     requestID: GitRequestID,
     family: GitOperationFamily,
-    arguments: [String]
+    arguments: [String],
+    environmentOverrides: [String: String] = [:]
   ) async -> Result<Data, GitContractError> {
-    await runBoundedRead(repoRoot: repoRoot, requestID: requestID, family: family, arguments: arguments)
-      .map { $0.data }
+    await runBoundedRead(
+      repoRoot: repoRoot, requestID: requestID, family: family, arguments: arguments,
+      environmentOverrides: environmentOverrides
+    ).map { $0.data }
   }
 
   private func runBoundedRead(
     repoRoot: String,
     requestID: GitRequestID,
     family: GitOperationFamily,
-    arguments: [String]
+    arguments: [String],
+    environmentOverrides: [String: String] = [:]
   ) async -> Result<(data: Data, truncated: Bool), GitContractError> {
     let result = await commandRunner.run(
       GitCommandRequest(
         repoRoot: repoRoot, repositoryID: commandRunner.repositoryID(forRoot: repoRoot),
         arguments: arguments,
+        environmentOverrides: environmentOverrides,
         timeout: timeout,
         requestID: requestID
       )

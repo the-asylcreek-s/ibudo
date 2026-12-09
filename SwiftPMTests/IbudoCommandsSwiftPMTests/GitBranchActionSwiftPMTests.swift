@@ -35,6 +35,15 @@ struct GitBranchActionSwiftPMTests {
       "git.delete_branch": (
         ["full_ref_name", "object_id", "repository_id"], [.mutatesExternalState], true
       ),
+      "git.fast_forward_branch": (
+        ["full_ref_name", "repository_id"], [.mutatesExternalState], true
+      ),
+      "git.set_upstream": (
+        ["full_ref_name", "repository_id", "upstream_full_ref_name"], [.mutatesExternalState], true
+      ),
+      "git.unset_upstream": (
+        ["full_ref_name", "repository_id"], [.mutatesExternalState], true
+      ),
     ]
 
     for (actionID, contract) in expected {
@@ -107,6 +116,23 @@ struct GitBranchActionSwiftPMTests {
           "delete:\(target.fullRefName):\(target.objectID.rawValue):\(context.repo?.contextGeneration ?? -1):\(confirmation)"
         )
         return .succeeded(ActionDispatchReceipt(actionID: "git.delete_branch"))
+      },
+      fastForwardBranch: { target, context in
+        #expect(target.repositoryID == repositoryID)
+        calls.append("ff:\(target.fullRefName):\(context.repo?.contextGeneration ?? -1)")
+        return .succeeded
+      },
+      setUpstream: { target, context in
+        #expect(target.repositoryID == repositoryID)
+        calls.append(
+          "set-upstream:\(target.fullRefName):\(target.upstreamFullRefName):\(context.repo?.contextGeneration ?? -1)"
+        )
+        return .succeeded
+      },
+      unsetUpstream: { target, context in
+        #expect(target.repositoryID == repositoryID)
+        calls.append("unset-upstream:\(target.fullRefName):\(context.repo?.contextGeneration ?? -1)")
+        return .succeeded
       }
     )
     let dispatcher = ActionDispatcher(
@@ -161,6 +187,19 @@ struct GitBranchActionSwiftPMTests {
           "full_ref_name": .string("refs/heads/old"),
           "object_id": .string("deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"),
         ]),
+      ActionRequest(
+        id: "git.fast_forward_branch",
+        payload: ["repository_id": .string("/repo"), "full_ref_name": .string("refs/heads/topic")]),
+      ActionRequest(
+        id: "git.set_upstream",
+        payload: [
+          "repository_id": .string("/repo"),
+          "full_ref_name": .string("refs/heads/topic"),
+          "upstream_full_ref_name": .string("refs/remotes/origin/topic"),
+        ]),
+      ActionRequest(
+        id: "git.unset_upstream",
+        payload: ["repository_id": .string("/repo"), "full_ref_name": .string("refs/heads/topic")]),
     ]
 
     for request in requests {
@@ -177,6 +216,9 @@ struct GitBranchActionSwiftPMTests {
         "checkout:refs/remotes/origin/topic:topic:41",
         "switch:refs/heads/topic:41",
         "delete:refs/heads/old:deadbeefdeadbeefdeadbeefdeadbeefdeadbeef:41:none",
+        "ff:refs/heads/topic:41",
+        "set-upstream:refs/heads/topic:refs/remotes/origin/topic:41",
+        "unset-upstream:refs/heads/topic:41",
       ])
   }
 
@@ -252,6 +294,26 @@ struct GitBranchActionSwiftPMTests {
         )
       ) == .unavailable(GitBranchActionHandlers.wrongRefKind())
     )
+
+    let setUpstream = try #require(registry.descriptor(for: "git.set_upstream"))
+    for (branch, upstream) in [
+      ("refs/remotes/origin/topic", "refs/remotes/origin/topic"),
+      ("refs/heads/topic", "refs/heads/other"),
+    ] {
+      #expect(
+        setUpstream.availability(
+          ActionRequest(
+            id: setUpstream.id,
+            payload: [
+              "repository_id": .string("/repo"),
+              "full_ref_name": .string(branch),
+              "upstream_full_ref_name": .string(upstream),
+            ]),
+          ActionContextSnapshot(
+            repo: RepoActionContext(root: "/repo", branch: "main", contextGeneration: 2))
+        ) == .unavailable(GitBranchActionHandlers.wrongRefKind())
+      )
+    }
 
     let create = try #require(registry.descriptor(for: "git.create_branch"))
     let localContext = ActionContextSnapshot(

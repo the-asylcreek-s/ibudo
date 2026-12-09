@@ -71,7 +71,7 @@ public struct GitBranchRootSearchSource: Sendable {
       context: .gitPanel,
       primaryAction: policy.map { primaryAction($0.primary, reason: reason, context: context) }
         ?? unavailablePrimaryAction(title: "Unavailable"),
-      secondaryActions: policy.map { secondaryActions($0.secondary, context: context) } ?? [],
+      secondaryActions: policy.map { $0.secondaries.flatMap { secondaryActions($0, context: context) } } ?? [],
       searchableText: [
         branch.displayName,
         branch.remoteQualifiedDisplayName,
@@ -211,8 +211,6 @@ public struct GitBranchRootSearchSource: Sendable {
     context: ActionContextSnapshot
   ) -> [RootSearchAction] {
     switch action {
-    case .none:
-      []
     case .openRenameCurrentBranchModal(let target):
       [
         secondaryAction(

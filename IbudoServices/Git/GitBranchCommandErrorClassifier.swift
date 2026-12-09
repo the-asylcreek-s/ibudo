@@ -26,6 +26,20 @@ enum GitBranchCommandErrorClassifier {
         "git_branch_switch_dirty",
         "Local changes prevent switching to the selected branch."
       )
+    } else if case .fastForward = intent, stderr.contains("would be overwritten by merge") {
+      classification = (
+        .commandFailed,
+        "git_branch_fast_forward_dirty",
+        "Local changes prevent fast-forwarding the selected branch."
+      )
+    } else if case .fastForward = intent,
+      stderr.contains("non-fast-forward") || stderr.contains("not possible to fast-forward")
+    {
+      classification = (
+        .commandFailed,
+        "git_branch_fast_forward_diverged",
+        "The selected branch has diverged from its upstream and cannot be fast-forwarded."
+      )
     } else if stderr.contains("not fully merged") {
       classification = (
         .commandFailed,
@@ -51,6 +65,12 @@ enum GitBranchCommandErrorClassifier {
         .repoUnavailable,
         "git_branch_repository_unavailable",
         "The selected repository is no longer available."
+      )
+    } else if case .fastForward = intent {
+      classification = (
+        .commandFailed,
+        "git_branch_fast_forward_failed",
+        "The selected branch could not be fast-forwarded to its upstream."
       )
     } else if arguments.first == "fetch" {
       classification = (

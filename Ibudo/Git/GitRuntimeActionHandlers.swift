@@ -238,6 +238,24 @@ extension GitBranchActionHandlers {
           context: context,
           confirmation: confirmation
         )
+      },
+      fastForwardBranch: { target, context in
+        guard let runtime = store() else {
+          return .unavailable(GitBranchActionHandlers.unavailableRuntime())
+        }
+        return await runtime.fastForwardBranch(target: target, context: context)
+      },
+      setUpstream: { target, context in
+        guard let runtime = store() else {
+          return .unavailable(GitBranchActionHandlers.unavailableRuntime())
+        }
+        return await runtime.setBranchUpstream(target: target, context: context)
+      },
+      unsetUpstream: { target, context in
+        guard let runtime = store() else {
+          return .unavailable(GitBranchActionHandlers.unavailableRuntime())
+        }
+        return await runtime.unsetBranchUpstream(target: target, context: context)
       }
     )
   }
