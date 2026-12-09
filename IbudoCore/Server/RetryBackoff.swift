@@ -4,7 +4,7 @@ public struct RetryBackoff: Sendable {
   public let maximum: Duration
   private var upcoming: Duration
 
-  public init(initial: Duration = .seconds(1), maximum: Duration = .seconds(30)) {
+  public init(initial: Duration = .seconds(1), maximum: Duration = .seconds(10)) {
     self.initial = initial
     self.maximum = maximum
     upcoming = initial

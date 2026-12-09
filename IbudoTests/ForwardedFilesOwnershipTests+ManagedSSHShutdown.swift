@@ -17,6 +17,33 @@ extension ForwardedFilesOwnershipTests {
     try await assertTurnOffStopsManagedSSHObservation(displayedWhenObserving: true)
   }
 
+  func testSSHPanePublishedWhileHiddenIsObservedOnceTheGraphIsDisplayed() async throws {
+    ManagedSSHConnectionRuntime.retryDelayForTesting = .milliseconds(5)
+    defer { ManagedSSHConnectionRuntime.retryDelayForTesting = nil }
+    let (owner, _, _) = try nestedToolOwner()
+    let (_, graph) = try await makeRuntime(
+      owner: owner, methods: CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods)
+    let tabStore = graph.workspaceStore.selectedTabStore
+    let pane = try XCTUnwrap(tabStore.tabs.flatMap(\.paneContents).first { $0.kind == .sshTerminal })
+    func listings() async -> Int { await owner.requests.filter { $0 == "ssh.connections.list" }.count }
+
+    graph.isDisplayed = false
+    graph.terminalBootstrap.prepareSyncedPane(pane, in: tabStore.selectedTabID)
+    try await Task.sleep(for: .milliseconds(50))
+    let hidden = await listings()
+    try await Task.sleep(for: .milliseconds(50))
+    let stillHidden = await listings()
+    XCTAssertEqual(stillHidden, hidden, "a hidden graph observed its SSH panes")
+
+    graph.isDisplayed = true
+    for _ in 0..<200 {
+      if await listings() > hidden { break }
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    let shown = await listings()
+    XCTAssertGreaterThan(shown, hidden, "the SSH pane refused while hidden was never observed")
+  }
+
   private func assertTurnOffStopsManagedSSHObservation(displayedWhenObserving: Bool) async throws {
     ManagedSSHConnectionRuntime.retryDelayForTesting = .milliseconds(5)
     defer { ManagedSSHConnectionRuntime.retryDelayForTesting = nil }
