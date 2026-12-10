@@ -1727,6 +1727,35 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "git.copy_remote_url"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "remote" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+                              "remote"
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "git.create_branch"
                           }
                         ],
@@ -1793,6 +1822,43 @@
                         "items" : [
                           {
                             "const" : "git.delete_branch"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "full_ref_name" : {
+                                "type" : "string"
+                              },
+                              "object_id" : {
+                                "type" : "string"
+                              },
+                              "repository_id" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+                              "full_ref_name",
+                              "object_id",
+                              "repository_id"
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "git.delete_remote_branch"
                           }
                         ],
                         "minItems" : 1
@@ -6587,6 +6653,10 @@
                           "description" : "Commit"
                         },
                         {
+                          "const" : "git.copy_remote_url",
+                          "description" : "Copy Remote URL"
+                        },
+                        {
                           "const" : "git.create_branch",
                           "description" : "Create Branch"
                         },
@@ -6597,6 +6667,10 @@
                         {
                           "const" : "git.delete_branch",
                           "description" : "Delete Branch"
+                        },
+                        {
+                          "const" : "git.delete_remote_branch",
+                          "description" : "Delete Branch on Remote"
                         },
                         {
                           "const" : "git.diff_pane.next_file",

@@ -383,6 +383,19 @@ struct GitRemoteSyncPolicySwiftPMTests {
         remote: try GitRemoteName("gone"), for: try input(remotes: ["origin"])) == .noRemotes)
   }
 
+  @Test
+  func pushVariantsOfferChoosingAndUnsettingTheUpstreamOnlyWhenPushCanRun() throws {
+    let upstream = try makeUpstream(remoteName: "origin")
+    let variants = GitRemoteSyncPolicy.variants(for: try input(remotes: ["origin"], upstream: upstream))
+
+    #expect(variants.push == [.chooseUpstream, .unsetUpstream(try GitFullRef("refs/heads/main"))])
+    #expect(GitRemoteSyncPolicy.variants(for: try input(remotes: ["origin"])).push.isEmpty)
+    #expect(
+      GitRemoteSyncPolicy.variants(
+        for: try input(remotes: ["origin"], upstream: upstream, isBusy: true)
+      ).push.isEmpty)
+  }
+
   private func input(
     repositoryID: GitRepositoryID = GitRepositoryID(root: "/tmp/project"),
     localFullRef: String? = "refs/heads/main",

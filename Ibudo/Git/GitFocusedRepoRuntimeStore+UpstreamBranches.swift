@@ -48,4 +48,22 @@ extension GitFocusedRepoRuntimeStore {
       return branch.upstreamFullRefName == nil ? GitBranchActionHandlers.noUpstream() : nil
     }
   }
+
+  /// Availability for Delete on Remote, judged from the last branch snapshot.
+  /// The remote-sync service re-reads the remote's default branch and the ref's oid before it pushes.
+  static func remoteBranchDeleteUnavailability(
+    _ request: ActionRequest,
+    snapshot: GitRepositorySnapshot
+  ) -> ActionUnavailable? {
+    guard case .string(let fullRefName) = request.payload["full_ref_name"],
+      case .string(let rawObjectID) = request.payload["object_id"],
+      let objectID = try? GitObjectID(rawObjectID),
+      let branch = snapshot.branches.first(where: {
+        $0.kind == .remoteTracking && $0.fullRefName == fullRefName && $0.objectID == objectID
+      })
+    else {
+      return GitBranchActionHandlers.missingTarget()
+    }
+    return branch.isRemoteDefault ? GitBranchActionHandlers.remoteDefaultBranch() : nil
+  }
 }

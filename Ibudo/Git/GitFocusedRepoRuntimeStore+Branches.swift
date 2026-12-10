@@ -511,7 +511,7 @@ extension GitFocusedRepoRuntimeStore {
     }
   }
 
-  private func validatedBranchModel(
+  func validatedBranchModel(
     _ repositoryID: GitRepositoryID,
     context: ActionContextSnapshot
   ) -> GitFocusedRepoRuntimeModel? {
@@ -652,6 +652,8 @@ extension GitFocusedRepoRuntimeStore {
       GitBranchActionID.unsetUpstream.rawValue:
       return Self.upstreamActionUnavailability(
         request, snapshot: snapshot, currentFullRef: authoritativeCurrentFullRef(in: snapshot))
+    case GitBranchActionID.deleteRemoteBranch.rawValue:
+      return Self.remoteBranchDeleteUnavailability(request, snapshot: snapshot)
     default:
       return GitBranchActionHandlers.missingTarget()
     }
@@ -723,7 +725,7 @@ extension GitFocusedRepoRuntimeStore {
       ? GitBranchActionHandlers.nameCollision() : nil
   }
 
-  private func authoritativeCurrentFullRef(in snapshot: GitRepositorySnapshot) -> String? {
+  func authoritativeCurrentFullRef(in snapshot: GitRepositorySnapshot) -> String? {
     guard !snapshot.branch.isDetached, let currentName = snapshot.branch.currentName else {
       return nil
     }
@@ -734,21 +736,21 @@ extension GitFocusedRepoRuntimeStore {
     GitBranchActionHandlers.mutationPending()
   }
 
-  private func branchTargetStale() -> ActionUnavailable {
+  func branchTargetStale() -> ActionUnavailable {
     ActionUnavailable(
       reason: "The selected branch is no longer current.",
       diagnosticCode: "git_branch_target_stale"
     )
   }
 
-  private func branchConfirmationInvalid() -> ActionUnavailable {
+  func branchConfirmationInvalid() -> ActionUnavailable {
     ActionUnavailable(
       reason: "The branch deletion confirmation is invalid or already used.",
       diagnosticCode: "git_branch_confirmation_invalid"
     )
   }
 
-  private func branchDispatchResult(
+  func branchDispatchResult(
     _ result: GitActionResult,
     actionID: ActionID
   ) -> ActionDispatchResult {

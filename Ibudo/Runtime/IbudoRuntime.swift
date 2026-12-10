@@ -472,7 +472,8 @@ final class IbudoRuntime {
       refreshCoordinator: gitRefreshCoordinator,
       runtimeTraceRecorder: runtimeTraceRecorder, activityEventStore: activityEventStore,
       remoteSyncWorkflowCoordinator: gitRemoteSyncWorkflowCoordinator,
-      acquireRemoteSyncAuthority: gitRemoteSyncAuthority
+      acquireRemoteSyncAuthority: gitRemoteSyncAuthority,
+      copyText: browserPasteboardCopyResult
     )
     self.browserRuntimeCoordinator = BrowserRuntimeCoordinator(
       workspaceStore: workspaceStore,

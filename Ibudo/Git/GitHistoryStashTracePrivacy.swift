@@ -18,6 +18,8 @@ enum GitHistoryStashTracePrivacy {
     "git.fast_forward_branch",
     "git.set_upstream",
     "git.unset_upstream",
+    "git.delete_remote_branch",
+    "git.copy_remote_url",
     "git.fetch",
     "git.fetch_prune",
     "git.fetch_all",

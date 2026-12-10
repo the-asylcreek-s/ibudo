@@ -58,7 +58,8 @@ struct GitBranchSearchSnapshotSwiftPMTests {
       calls.append(request.id)
       return .unavailable(GitBranchActionHandlers.mutationPending())
     }
-    #expect(calls.values == ["git.switch_branch", "git.delete_branch"])
+    // Only the selected row is checked: switch and delete, then its upstream option (topic has a same-named remote).
+    #expect(calls.values == ["git.switch_branch", "git.delete_branch", "git.set_upstream"])
     #expect(materialized?.primaryAction.enabled == false)
     #expect(materialized?.secondaryActions.first?.enabled == false)
     #expect(snapshot.materialize(selected, context: ActionContextSnapshot()) { _, _ in

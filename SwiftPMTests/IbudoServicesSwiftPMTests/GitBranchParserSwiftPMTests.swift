@@ -101,6 +101,23 @@ struct GitBranchParserSwiftPMTests {
   }
 
   @Test
+  func marksTheBranchTheRemoteHeadSymrefPointsAt() throws {
+    // HEAD sorts before the branch it points at, so the mark cannot depend on record order.
+    let output = Self.output([
+      ["refs/remotes/origin/HEAD", Self.objectID("a"), "", " ", "refs/remotes/origin/main", ""],
+      ["refs/remotes/origin/dev", Self.objectID("b"), "", " ", "", ""],
+      ["refs/remotes/origin/main", Self.objectID("a"), "", " ", "", ""],
+    ])
+
+    let entries = try GitBranchParser.parseBranches(
+      output, repoRoot: "/repo", configuredRemoteNames: ["origin"]
+    ).get()
+
+    #expect(entries.map(\.fullRefName) == ["refs/remotes/origin/dev", "refs/remotes/origin/main"])
+    #expect(entries.map(\.isRemoteDefault) == [false, true])
+  }
+
+  @Test
   func preservesDuplicateRemoteLeavesAndUnusualValidNames() throws {
     let output = Self.output([
       ["refs/remotes/origin/team/release-v1.2", Self.objectID("a"), "", " ", "", ""],

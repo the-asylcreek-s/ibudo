@@ -19,6 +19,8 @@ final class GitRuntimeCoordinator {
   private let activityEventStore: (any ActivityEventSink)?
   let remoteSyncWorkflowCoordinator: GitRemoteSyncWorkflowCoordinator?
   let acquireRemoteSyncAuthority: GitRemoteSyncAuthorityAcquiring?
+  /// Copies to the pasteboard of the app the user is looking at; nil leaves Copy URL unavailable.
+  let copyText: (@Sendable (String) -> Bool)?
 
   init(
     workspaceStore: WorkspaceStore,
@@ -27,7 +29,8 @@ final class GitRuntimeCoordinator {
     runtimeTraceRecorder: RuntimeTraceRecorder,
     activityEventStore: (any ActivityEventSink)?,
     remoteSyncWorkflowCoordinator: GitRemoteSyncWorkflowCoordinator? = nil,
-    acquireRemoteSyncAuthority: GitRemoteSyncAuthorityAcquiring? = nil
+    acquireRemoteSyncAuthority: GitRemoteSyncAuthorityAcquiring? = nil,
+    copyText: (@Sendable (String) -> Bool)? = nil
   ) {
     self.workspaceStore = workspaceStore
     self.gitFocusedRepoRuntimeStore = gitFocusedRepoRuntimeStore
@@ -36,6 +39,7 @@ final class GitRuntimeCoordinator {
     self.activityEventStore = activityEventStore
     self.remoteSyncWorkflowCoordinator = remoteSyncWorkflowCoordinator
     self.acquireRemoteSyncAuthority = acquireRemoteSyncAuthority
+    self.copyText = copyText
   }
 
   func actionContextWithRepoContext(
