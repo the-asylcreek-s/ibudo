@@ -179,9 +179,9 @@ func TestNativeTmuxHooksRegisterDeduplicateDetachAndReattach(t *testing.T) {
 	native("send-keys", "-t", "editor", ":lua require('ibudo').unload(); require('ibudo').setup()", "Enter")
 	// The fresh registration can land before the unloaded one is removed, so wait for both.
 	count := 0
+	nvimReloaded, tmuxOnEditor := false, false
 	for i := 0; i < 1000; i++ {
-		nvimReloaded := false
-		tmuxOnEditor := false
+		nvimReloaded, tmuxOnEditor = false, false
 		count = 0
 		for _, entry := range s.Current().Registrations {
 			if entry.Address.ToolKind == "nvim" {
@@ -199,8 +199,8 @@ func TestNativeTmuxHooksRegisterDeduplicateDetachAndReattach(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	if count != 1 {
-		t.Fatalf("reload editor registrations=%d", count)
+	if !nvimReloaded || !tmuxOnEditor || count != 1 {
+		t.Fatalf("reload editor reloaded=%t tmux=%t registrations=%d", nvimReloaded, tmuxOnEditor, count)
 	}
 	originalPath := os.Getenv("PATH")
 	t.Setenv("PATH", "/usr/bin:/bin")
