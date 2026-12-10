@@ -205,6 +205,41 @@ struct GitRepositoryWatchServiceSwiftPMTests {
   }
 
   @Test
+  func watcherStaysAliveUntilItsStreamIsReleased() async throws {
+    let fixture = try GitWatchDirectoryLayoutFixture()
+    defer { fixture.remove() }
+    let lifecycle = HoldingGitRepositoryFSEventStreamLifecycle()
+    let events = AsyncStream<GitRepositoryRawWatchItem>.makeStream()
+    weak var weakWatcher: GitRepositoryFSEventsWatcher?
+    do {
+      let watcher = try GitRepositoryFSEventsWatcher(
+        layout: fixture.layout,
+        continuation: events.continuation,
+        lifecycle: lifecycle
+      )
+      weakWatcher = watcher
+      guard case .started = watcher.start() else {
+        Issue.record("watcher did not start")
+        return
+      }
+      watcher.stop()
+      watcher.deliver(path: "/late", flags: [.itemModified])
+    }
+
+    // Callbacks queued on the stream's dispatch queue can still fire here.
+    #expect(weakWatcher != nil)
+    #expect(await events.stream.reduce(into: []) { $0.append($1) } == [])
+
+    lifecycle.releaseHeldStream()
+    // FSEvents deallocates the stream, and releases its context, asynchronously.
+    let deadline = ContinuousClock.now + .seconds(2)
+    while weakWatcher != nil, ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(2))
+    }
+    #expect(weakWatcher == nil)
+  }
+
+  @Test
   func rejectedValidationOpensNoSourceAndReturnsTerminalSignals() async throws {
     let source = FakeGitRepositoryWatchSource()
     let service = GitRepositoryWatchService(
@@ -285,6 +320,36 @@ private final class FailingStartGitRepositoryFSEventStreamLifecycle:
     lock.lock()
     defer { lock.unlock() }
     return body()
+  }
+}
+
+/// Never starts the stream and keeps it alive on `release` so a test decides when it dies.
+private final class HoldingGitRepositoryFSEventStreamLifecycle:
+  GitRepositoryFSEventStreamLifecycle, @unchecked Sendable
+{
+  private let lock = NSLock()
+  private var heldStream: FSEventStreamRef?
+
+  func start(_ stream: FSEventStreamRef) -> Bool { true }
+
+  func stop(_ stream: FSEventStreamRef) {}
+
+  func invalidate(_ stream: FSEventStreamRef) {
+    FSEventStreamInvalidate(stream)
+  }
+
+  func release(_ stream: FSEventStreamRef) {
+    lock.lock()
+    heldStream = stream
+    lock.unlock()
+  }
+
+  func releaseHeldStream() {
+    lock.lock()
+    let stream = heldStream
+    heldStream = nil
+    lock.unlock()
+    if let stream { FSEventStreamRelease(stream) }
   }
 }
 

@@ -209,10 +209,19 @@ extension RuntimeLaunchBootstrapTests {
   }
 
   final class InMemoryTraceLineSink: @unchecked Sendable {
-    private(set) var lines: [String] = []
+    private let lock = NSLock()
+    private var storage: [String] = []
+
+    var lines: [String] {
+      lock.lock()
+      defer { lock.unlock() }
+      return storage
+    }
 
     func enqueue(_ line: String) {
-      lines.append(line)
+      lock.lock()
+      defer { lock.unlock() }
+      storage.append(line)
     }
   }
 
