@@ -176,7 +176,10 @@ public final class GitHubMergePullRequestFormState {
   public func refresh(_ presentation: GitHubMergePullRequestFormPresentation) {
     let method = selectedMethod
     let target = switchTarget
+    // New blockers explain a refused merge better than its message does.
+    if presentation.blockers != self.presentation.blockers { feedback = nil }
     self.presentation = presentation
+    submitTitle = presentation.queueStatusTitle == nil ? "Merge" : "Queue Merge"
     selectedMethod =
       method.map(presentation.allowedMethods.contains) == true ? method : presentation.selectedMethod
     switchTarget =
