@@ -815,6 +815,20 @@ actor RuntimeGitRefreshHarness {
     return false
   }
 
+  func waitForRequestedSlice(
+    _ slice: GitRepositoryRefreshSlice,
+    timeout: Duration = .seconds(2)
+  ) async -> Bool {
+    let clock = ContinuousClock()
+    let deadline = clock.now.advanced(by: timeout)
+    while requests.contains(where: { $0.requestedSlices.contains(slice) }) == false,
+      clock.now < deadline
+    {
+      try? await Task.sleep(for: .milliseconds(5))
+    }
+    return requests.contains { $0.requestedSlices.contains(slice) }
+  }
+
   func waitForAcquisitionCount(_ count: Int, timeout: Duration = .seconds(2)) async -> Bool {
     let clock = ContinuousClock()
     let deadline = clock.now.advanced(by: timeout)
