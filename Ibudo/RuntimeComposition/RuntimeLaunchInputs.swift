@@ -1,3 +1,4 @@
+import AppKit
 import Dispatch
 import Foundation
 import IbudoAppShell
@@ -44,6 +45,7 @@ struct RuntimeLaunchInputs {
   }
 
   struct Presentation {
+    let pasteboard: NSPasteboard
     let copyToPasteboard: @Sendable (String) -> Void
     let pasteboardCopyResult: @Sendable (String) -> Bool
     let openSnippetEditor: @MainActor @Sendable (Snippet) -> Void

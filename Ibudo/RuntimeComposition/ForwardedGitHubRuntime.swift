@@ -65,10 +65,7 @@ final class ForwardedGitHubRuntime {
           externalOpen: { graph?.openGitHubURL($0.url) == true ? .accepted : .declined },
           embeddedOpen: { _, _ in false })
       },
-      copyToPasteboard: { text in
-        NSPasteboard.general.clearContents()
-        return NSPasteboard.general.setString(text, forType: .string)
-      })
+      copyToPasteboard: graph.pasteboard.textWriter())
     self.workflow = workflow
     let production = GitHubProductionWorkflowCoordinator(
       executor: GitHubRoutingHTTPExecutor(), gitRunner: GitHubRoutingGitRunner(local: runner),

@@ -19,6 +19,7 @@ final class ForwardedGitRuntime {
 
   private weak var graph: ForwardedWorkspaceGraph?
   private let workspaceStore: WorkspaceStore
+  private let pasteboard: NSPasteboard
   private let terminalRegistry: TerminalRuntimeRegistry
   private let surfaces: BonsplitWorkspaceTabSurfaceRegistry
   private let persistence: SessionPersistenceCoordinator
@@ -51,10 +52,7 @@ final class ForwardedGitRuntime {
     },
     isCurrent: { [weak self] in self?.isCurrent == true },
     allowsViewerFiles: false,
-    copyText: { text in
-      NSPasteboard.general.clearContents()
-      return NSPasteboard.general.setString(text, forType: .string)
-    },
+    copyText: pasteboard.textWriter(),
     refreshGitHub: { [weak self] repositoryID, effect in
       await self?.github?.refreshAfterGitRemoteSync(repositoryID, effect: effect)
     })
@@ -164,6 +162,7 @@ final class ForwardedGitRuntime {
 
   init(graph: ForwardedWorkspaceGraph, trace: RuntimeTraceRecorder) {
     self.graph = graph
+    pasteboard = graph.pasteboard
     workspaceStore = graph.workspaceStore
     terminalRegistry = graph.terminalRuntimeRegistry
     surfaces = graph.surfaceRegistry

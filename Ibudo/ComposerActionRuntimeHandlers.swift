@@ -54,7 +54,10 @@ extension ComposerActionHandlers {
         PaneContentID,
         ActionContextSnapshot,
         FocusTransitionReason
-      ) -> ActionDispatchResult
+      ) -> ActionDispatchResult,
+    copyToPasteboard: @escaping @Sendable (String) -> Bool = { text in
+      NSPasteboard.general.replaceContents(withText: text)
+    }
   ) -> ComposerActionHandlers {
     let focusRestorations = ComposerFocusRestorations()
     let clearDeliveredDraft: @Sendable (WorkspaceTabID, ComposerDraft, Bool) -> ComposerActionUpdateResult = {
@@ -176,10 +179,7 @@ extension ComposerActionHandlers {
         }
       },
       copyToPasteboard: { text in
-        mainActorResult(fallback: false) {
-          NSPasteboard.general.clearContents()
-          return NSPasteboard.general.setString(text, forType: .string)
-        }
+        mainActorResult(fallback: false) { copyToPasteboard(text) }
       },
       onSendFailure: { context, result in
         mainActorResult(fallback: ()) {
