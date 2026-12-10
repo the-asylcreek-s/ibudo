@@ -76,6 +76,13 @@ public struct IbudoConfig: Equatable, Sendable {
     /// A face name of `monoFont`, like "Italic".
     public var monoFontStyle: String?
 
+    public var fontPreferences: FontPreferences {
+      FontPreferences(
+        uiFamily: uiFont, uiStyle: uiFontStyle, uiSize: uiFontSize,
+        monoFamily: monoFont, monoSize: monoFontSize,
+        monoWeight: monoFontWeight, monoStyle: monoFontStyle)
+    }
+
     /// The picked theme as a source-qualified id (`ghostty:gruvbox`), or nil when nothing is picked.
     /// A value that already names a source (`installed:mine`) is used as written.
     public var pickedThemeID: String? {

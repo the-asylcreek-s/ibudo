@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 
+@testable import IbudoCore
 @testable import IbudoStorage
 
 @Suite("Appearance font config")
@@ -48,6 +49,26 @@ struct AppearanceFontConfigSwiftPMTests {
     ] {
       #expect(result.sourcePresence.contains(key))
     }
+  }
+
+  @Test func fontPreferencesCarryEveryAppearanceFontKey() {
+    let result = load(
+      """
+      [appearance]
+      ui_font = "Inter"
+      ui_font_style = "Light"
+      ui_font_size = 15
+      mono_font = "Maple Mono"
+      mono_font_style = "Italic"
+      mono_font_size = 14.5
+      mono_font_weight = 500
+      """)
+    #expect(
+      result.config.appearance.fontPreferences
+        == FontPreferences(
+          uiFamily: "Inter", uiStyle: "Light", uiSize: 15, monoFamily: "Maple Mono",
+          monoSize: 14.5, monoWeight: 500, monoStyle: "Italic"))
+    #expect(IbudoConfig.defaults.appearance.fontPreferences == FontPreferences())
   }
 
   @Test(arguments: [

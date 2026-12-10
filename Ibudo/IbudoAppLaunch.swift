@@ -76,6 +76,13 @@ final class IbudoAppLaunch {
       recorder: lifecycleRecorder,
       runtimeTraceRecorder: runtimeTraceRecorder
     )
+    // The startup screen shows before the settings owner exists; it must already use the user's
+    // UI font and glass. The owner re-applies both (and the Ghostty mono defaults) when composed.
+    if !isRunningUnderXCTest, let appearance = configurationBootstrap.result?.config.appearance {
+      AppAppearanceState.shared.apply(
+        opacity: appearance.backgroundOpacity, glass: appearance.backgroundGlass.rawValue)
+      FontState.shared.apply(FontResolver.resolve(appearance.fontPreferences, ghostty: nil))
+    }
     let localServer = suppliedServer ?? LocalTerminalServer.makeLocalService()
     self.localServer = localServer
     let localOwner = ManagedSSHServerBootstrap(localServer: localServer)
