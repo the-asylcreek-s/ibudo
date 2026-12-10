@@ -200,6 +200,7 @@ final class FileSearchRuntimeHarness: @unchecked Sendable {
   private var clearedRoots: [String] = []
   private var activityDrafts: [ActivityEventDraft] = []
   private var traceLines: [String] = []
+  private var activity = 0
 
   init(
     scanDelayNanoseconds: UInt64 = 0,
@@ -221,6 +222,8 @@ final class FileSearchRuntimeHarness: @unchecked Sendable {
   ) -> FileSearchRuntimeStore {
     let store = FileSearchRuntimeStore(
       loadSnapshot: { [self] rootContext, _ in
+        noteActivity()
+        defer { noteActivity() }
         lock.withLock {
           snapshotLoadStarts.append(rootContext.rootPath)
         }
@@ -253,6 +256,8 @@ final class FileSearchRuntimeHarness: @unchecked Sendable {
           ?? FileSearchStoredSnapshot(root: root, status: .idle, records: [])
       },
       writeStatus: { [self] root, status in
+        noteActivity()
+        defer { noteActivity() }
         lock.withLock {
           statusWrites.append((root.rootPath, status))
           storedSnapshotsByIdentity[root] = FileSearchStoredSnapshot(
@@ -263,6 +268,8 @@ final class FileSearchRuntimeHarness: @unchecked Sendable {
         }
       },
       replaceRecords: { [self] root, records in
+        noteActivity()
+        defer { noteActivity() }
         lock.withLock {
           replaceStarts.append(root.rootPath)
         }
@@ -302,6 +309,8 @@ final class FileSearchRuntimeHarness: @unchecked Sendable {
         replaceCompletionSignal.signal()
       },
       statusWriteWillEnterGate: { [self] root, status in
+        noteActivity()
+        defer { noteActivity() }
         lock.withLock {
           statusWriteStarts.append(root.rootPath)
         }
@@ -317,22 +326,21 @@ final class FileSearchRuntimeHarness: @unchecked Sendable {
         }
       },
       recordReplaceWillEnterGate: { [self] root, _ in
+        noteActivity()
+        defer { noteActivity() }
         lock.withLock {
           replacePreGateStarts.append(root.rootPath)
         }
         if suspendReplaceBeforeGate {
-          for _ in 0..<100 {
-            if lock.withLock({ releaseSuspendedReplace }) {
-              break
-            }
-            try? await Task.sleep(nanoseconds: 5_000_000)
-          }
+          await pollUntil { lock.withLock { releaseSuspendedReplace } }
         }
       },
       rootInvalidationWillEnterGate: { [self] _ in
         rootInvalidationStartSignal.signal()
       },
       clearRoot: { [self] root in
+        noteActivity()
+        defer { noteActivity() }
         if throwingClearRoots.contains(root.rootPath) {
           throw FileSearchRuntimeHarnessError.clearFailed
         }
@@ -345,6 +353,8 @@ final class FileSearchRuntimeHarness: @unchecked Sendable {
         }
       },
       markStoredStale: { [self] root, _ in
+        noteActivity()
+        defer { noteActivity() }
         if staleMarkDelayNanoseconds > 0 {
           do {
             try await Task.sleep(nanoseconds: staleMarkDelayNanoseconds)
@@ -357,6 +367,8 @@ final class FileSearchRuntimeHarness: @unchecked Sendable {
         }
       },
       rebuildIndex: { [self] request in
+        noteActivity()
+        defer { noteActivity() }
         let rootPath = request.rootPath
         lock.withLock {
           scanStarts.append(rootPath)
@@ -392,6 +404,8 @@ final class FileSearchRuntimeHarness: @unchecked Sendable {
         )
       },
       searchRecords: searchRecords ?? { [self] records, root, query, limit in
+        noteActivity()
+        defer { noteActivity() }
         lock.withLock {
           searchStarts.append(root.rootPath)
           searchRoots.append(root)
@@ -485,12 +499,7 @@ final class FileSearchRuntimeHarness: @unchecked Sendable {
   }
 
   func waitForSnapshotLoadStartCount(_ count: Int, rootPath: String) async {
-    for _ in 0..<100 {
-      if await snapshotLoadStartCount(rootPath: rootPath) >= count {
-        return
-      }
-      try? await Task.sleep(nanoseconds: 5_000_000)
-    }
+    await pollUntil { await snapshotLoadStartCount(rootPath: rootPath) >= count }
   }
 
   func releaseSnapshotLoad(rootPath: String) async {
@@ -518,40 +527,19 @@ final class FileSearchRuntimeHarness: @unchecked Sendable {
   }
 
   func waitForStatusWriteStartCount(_ count: Int) async {
-    for _ in 0..<100 {
-      if await statusWriteStartRootPaths().count >= count {
-        return
-      }
-      try? await Task.sleep(nanoseconds: 5_000_000)
-    }
+    await pollUntil { await statusWriteStartRootPaths().count >= count }
   }
 
-  func waitForScanStartCount(_ count: Int, timeout: Duration = .milliseconds(500)) async {
-    let deadline = ContinuousClock.now + timeout
-    while ContinuousClock.now < deadline {
-      if await scanStartRootPaths().count >= count {
-        return
-      }
-      try? await Task.sleep(nanoseconds: 5_000_000)
-    }
+  func waitForScanStartCount(_ count: Int) async {
+    await pollUntil { await scanStartRootPaths().count >= count }
   }
 
   func waitForReplaceStartCount(_ count: Int) async {
-    for _ in 0..<100 {
-      if await replaceStartRootPaths().count >= count {
-        return
-      }
-      try? await Task.sleep(nanoseconds: 5_000_000)
-    }
+    await pollUntil { await replaceStartRootPaths().count >= count }
   }
 
   func waitForReplacePreGateStartCount(_ count: Int) async {
-    for _ in 0..<100 {
-      if await replacePreGateRootPaths().count >= count {
-        return
-      }
-      try? await Task.sleep(nanoseconds: 5_000_000)
-    }
+    await pollUntil { await replacePreGateRootPaths().count >= count }
   }
 
   func releaseReplaceAfterCancellationCheck() {
@@ -566,39 +554,78 @@ final class FileSearchRuntimeHarness: @unchecked Sendable {
   }
 
   func waitForSearchStartCount(_ count: Int) async {
-    for _ in 0..<100 {
-      if await searchStartRootPaths().count >= count {
-        return
-      }
-      try? await Task.sleep(nanoseconds: 5_000_000)
-    }
+    await pollUntil { await searchStartRootPaths().count >= count }
   }
 
   func waitForTraceName(_ name: String) async {
-    for _ in 0..<100 {
-      if await traceNames().contains(name) {
-        return
-      }
-      try? await Task.sleep(nanoseconds: 5_000_000)
-    }
+    await pollUntil { await traceNames().contains(name) }
   }
 
-  func waitForScanCount(_ count: Int, timeout: Duration = .milliseconds(500)) async {
-    let deadline = ContinuousClock.now + timeout
+  func waitForScanCount(_ count: Int) async {
+    await pollUntil { await scanRootPaths().count >= count }
+  }
+
+  /// Waits until the store has no search, snapshot load or rebuild in flight for `tabs` and
+  /// `condition` holds, then until the harness has seen no activity for a quiet window. The quiet
+  /// window keeps the "did not happen" assertions after it meaningful.
+  @MainActor
+  func settle(
+    _ store: FileSearchRuntimeStore,
+    tabs: [WorkspaceTabID] = ["tab-1"],
+    until condition: @MainActor () async -> Bool = { true }
+  ) async {
+    let deadline = ContinuousClock.now + Self.waitTimeout
     while ContinuousClock.now < deadline {
-      if await scanRootPaths().count >= count {
-        return
+      let idle = tabs.allSatisfy { !store.hasActivePresentationWork(for: $0) }
+      if idle, await condition() {
+        break
       }
-      try? await Task.sleep(nanoseconds: 5_000_000)
+      try? await Task.sleep(nanoseconds: Self.pollNanoseconds)
     }
+    await settleQuiet()
   }
 
-  func drain() async {
+  /// Waits until the harness has seen no activity for a quiet window. For tests that leave work
+  /// suspended on purpose, where the store never goes idle.
+  func settleQuiet() async {
     let configuredDelay =
       scanDelayNanoseconds + searchDelayNanoseconds + statusWriteDelayNanoseconds
       + replaceDelayNanoseconds + staleMarkDelayNanoseconds
-    let nanoseconds = configuredDelay > 0 ? configuredDelay + 20_000_000 : 12_000_000
-    try? await Task.sleep(nanoseconds: nanoseconds)
+    let quietNanoseconds = configuredDelay > 0 ? configuredDelay + 20_000_000 : 12_000_000
+    let deadline = ContinuousClock.now + Self.waitTimeout
+    var seenActivity = currentActivity()
+    var quietSince = ContinuousClock.now
+    while ContinuousClock.now < deadline {
+      try? await Task.sleep(nanoseconds: Self.pollNanoseconds)
+      let activity = currentActivity()
+      if activity != seenActivity {
+        seenActivity = activity
+        quietSince = ContinuousClock.now
+      } else if ContinuousClock.now - quietSince >= .nanoseconds(quietNanoseconds) {
+        return
+      }
+    }
+  }
+
+  private static let waitTimeout = Duration.seconds(5)
+  private static let pollNanoseconds: UInt64 = 2_000_000
+
+  private func pollUntil(_ condition: () async -> Bool) async {
+    let deadline = ContinuousClock.now + Self.waitTimeout
+    while ContinuousClock.now < deadline {
+      if await condition() {
+        return
+      }
+      try? await Task.sleep(nanoseconds: Self.pollNanoseconds)
+    }
+  }
+
+  private func noteActivity() {
+    lock.withLock { activity += 1 }
+  }
+
+  private func currentActivity() -> Int {
+    lock.withLock { activity }
   }
 
   func scanRootPaths() async -> [String] {

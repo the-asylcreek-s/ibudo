@@ -78,7 +78,7 @@ extension FileSearchRuntimeTests {
       liveTabIDs: ["tab-1"]
     )
     await harness.waitForScanCount(1)
-    await harness.drain()
+    await harness.settle(store)
 
     let scanRootPaths = await harness.scanRootPaths()
     XCTAssertEqual(scanRootPaths, ["/workspace"])
@@ -105,8 +105,7 @@ extension FileSearchRuntimeTests {
       fileTreePanelState: FileTreePanelState(rootContext: rootContext),
       liveTabIDs: ["tab-1"]
     )
-    await harness.drain()
-    await harness.drain()
+    await harness.settle(store)
 
     let scanStartRootPaths = await harness.scanStartRootPaths()
     let writtenStatuses = await harness.writtenStatuses(for: "/workspace")
@@ -142,7 +141,7 @@ extension FileSearchRuntimeTests {
         )
       }
     }
-    await harness.drain()
+    await harness.settleQuiet()
     let loadCountWhileSuspended = await harness.snapshotLoadStartCount(
       rootPath: rootContext.rootPath)
     XCTAssertEqual(loadCountWhileSuspended, 1)
@@ -206,7 +205,7 @@ extension FileSearchRuntimeTests {
       liveTabIDs: ["tab-1"]
     )
     await harness.waitForScanStartCount(1)
-    await harness.drain()
+    await harness.settle(store)
 
     let scanStartRootPaths = await harness.scanStartRootPaths()
     XCTAssertEqual(scanStartRootPaths, ["/workspace"])
@@ -231,7 +230,7 @@ extension FileSearchRuntimeTests {
         fileTreePanelState: FileTreePanelState(rootContext: rootContext),
         liveTabIDs: ["tab-1"]
       )
-      await harness.drain()
+      await harness.settle(store)
 
       let snapshot = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1"))
       let scanStartRootPaths = await harness.scanStartRootPaths()
@@ -250,7 +249,7 @@ extension FileSearchRuntimeTests {
       fileTreePanelState: nil,
       liveTabIDs: ["tab-1"]
     )
-    await harness.drain()
+    await harness.settle(store)
 
     let scanRootPaths = await harness.scanRootPaths()
     XCTAssertEqual(scanRootPaths, [])
@@ -308,7 +307,7 @@ extension FileSearchRuntimeTests {
       liveTabIDs: ["tab-1"]
     )
     await harness.waitForScanCount(2)
-    await harness.drain()
+    await harness.settle(store)
 
     let snapshot = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1"))
     XCTAssertEqual(snapshot.root.rootPath, "/workspace/two")
@@ -359,7 +358,7 @@ extension FileSearchRuntimeTests {
     )
     await harness.releaseSnapshotLoad(rootPath: "/workspace/one")
     await firstReconcile.value
-    await harness.drain()
+    await harness.settle(store)
 
     let snapshot = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1"))
     XCTAssertEqual(snapshot.root, secondSearchRoot)
@@ -430,7 +429,7 @@ extension FileSearchRuntimeTests {
       liveTabIDs: ["tab-1", "tab-2"]
     )
     await harness.waitForScanStartCount(2)
-    await harness.drain()
+    await harness.settle(store)
 
     let oldSnapshot = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1"))
     XCTAssertEqual(oldSnapshot.root.rootPath, "/workspace/one")
@@ -468,7 +467,7 @@ extension FileSearchRuntimeTests {
       fileTreePanelState: FileTreePanelState(rootContext: secondRoot),
       liveTabIDs: ["tab-1", "tab-2"]
     )
-    await harness.drain()
+    await harness.settle(store, tabs: ["tab-1", "tab-2"])
 
     XCTAssertNotEqual(
       store.currentRootSnapshot(for: "tab-1")?.status, .failed(.failedIndexing, nil))
@@ -507,7 +506,7 @@ extension FileSearchRuntimeTests {
       fileTreePanelState: FileTreePanelState(rootContext: secondRoot),
       liveTabIDs: ["tab-1"]
     )
-    await harness.drain()
+    await harness.settle(store)
 
     let snapshot = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1"))
     XCTAssertEqual(snapshot.root.rootPath, "/workspace/two")
@@ -543,7 +542,7 @@ extension FileSearchRuntimeTests {
       fileTreePanelState: FileTreePanelState(rootContext: secondRoot),
       liveTabIDs: ["tab-1"]
     )
-    await harness.drain()
+    await harness.settle(store)
 
     let scanStartRootPaths = await harness.scanStartRootPaths()
     XCTAssertEqual(scanStartRootPaths, [])
@@ -583,7 +582,7 @@ extension FileSearchRuntimeTests {
       fileTreePanelState: FileTreePanelState(rootContext: secondRoot),
       liveTabIDs: ["tab-1", "tab-2"]
     )
-    await harness.drain()
+    await harness.settle(store, tabs: ["tab-1", "tab-2"])
 
     XCTAssertNotEqual(store.currentRootSnapshot(for: "tab-1")?.status, .failed(.failedQuery, nil))
     XCTAssertEqual(store.currentRootSnapshot(for: "tab-2")?.root.rootPath, "/workspace/two")

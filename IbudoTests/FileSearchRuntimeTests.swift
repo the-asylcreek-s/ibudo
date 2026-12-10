@@ -84,7 +84,7 @@ final class FileSearchRuntimeTests: XCTestCase {
     await gate.waitUntilStarted("Beta")
     await gate.release("Alpha")
     await gate.release("Beta")
-    await harness.drain()
+    await harness.settle(store)
 
     let snapshot = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1"))
     XCTAssertEqual(snapshot.query.rawText, "Beta")
@@ -112,7 +112,7 @@ final class FileSearchRuntimeTests: XCTestCase {
       liveTabIDs: ["tab-1"]
     )
     store.searchCurrentRoot(tabID: "tab-1", query: FileSearchQuery(rawText: ""))
-    await harness.drain()
+    await harness.settle(store)
 
     XCTAssertEqual(invocationCount.value, 0)
     XCTAssertEqual(store.currentRootSnapshot(for: "tab-1")?.results, [])
@@ -216,7 +216,7 @@ final class FileSearchRuntimeTests: XCTestCase {
 
     await harness.releaseRebuild(rootPath: rootContext.rootPath)
     await harness.waitForScanCount(1)
-    await harness.drain()
+    await harness.settle(store)
     let settledAfterReuse = store.currentRootSnapshot(for: "tab-1")
     let snapshotLoadCount = await harness.snapshotLoadStartCount(rootPath: rootContext.rootPath)
 
@@ -254,7 +254,7 @@ final class FileSearchRuntimeTests: XCTestCase {
         liveTabIDs: ["tab-1"]
       )
     }
-    await harness.drain()
+    await harness.settleQuiet()
 
     let loadCountWhileSuspended = await harness.snapshotLoadStartCount(
       rootPath: rootContext.rootPath)
@@ -333,7 +333,7 @@ final class FileSearchRuntimeTests: XCTestCase {
     await harness.releaseSnapshotLoad(rootPath: activeRoot.rootPath)
     await first.value
     await harness.waitForSearchStartCount(3)
-    await harness.drain()
+    await harness.settle(store)
 
     let searchStarts = await harness.searchStartRootPaths()
     XCTAssertEqual(searchStarts, [activeRoot.rootPath, inactiveRoot.rootPath, activeRoot.rootPath])
@@ -482,7 +482,7 @@ final class FileSearchRuntimeTests: XCTestCase {
       reason: "changed"
     )
     await harness.waitForScanCount(1)
-    await harness.drain()
+    await harness.settle(store)
     let rebuilt = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1"))
 
     await harness.releaseSnapshotLoad(rootPath: rootContext.rootPath)
@@ -594,7 +594,7 @@ final class FileSearchRuntimeTests: XCTestCase {
     )
     store.searchCurrentRoot(tabID: "tab-1", query: query)
     await harness.waitForSearchStartCount(1)
-    await harness.drain()
+    await harness.settle(store)
     XCTAssertEqual(
       store.currentRootSnapshot(for: "tab-1")?.results.map(\.record.basename),
       ["Cached.swift"]
@@ -606,7 +606,7 @@ final class FileSearchRuntimeTests: XCTestCase {
       liveTabIDs: ["tab-1"]
     )
     await harness.waitForSearchStartCount(2)
-    await harness.drain()
+    await harness.settle(store)
 
     harness.throwingSnapshotRoots = [rootContext.rootPath]
     await store.reconcileSelectedTab(
@@ -642,7 +642,7 @@ final class FileSearchRuntimeTests: XCTestCase {
       liveTabIDs: ["tab-1"]
     )
     await harness.waitForSearchStartCount(3)
-    await harness.drain()
+    await harness.settle(store)
 
     let searchStartCount = await harness.searchStartRootPaths().count
     XCTAssertEqual(searchStartCount, 3)
@@ -690,7 +690,7 @@ final class FileSearchRuntimeTests: XCTestCase {
     )
     store.searchCurrentRoot(tabID: "tab-1", query: query)
     await harness.waitForSearchStartCount(1)
-    await harness.drain()
+    await harness.settle(store)
 
     await store.reconcileAndRequestIndex(
       context: actionContext(localCWD: inactiveRootContext.rootPath),
@@ -698,7 +698,7 @@ final class FileSearchRuntimeTests: XCTestCase {
       liveTabIDs: ["tab-1"]
     )
     await harness.waitForSearchStartCount(2)
-    await harness.drain()
+    await harness.settle(store)
 
     harness.throwingSnapshotRoots = [rootContext.rootPath]
     await store.reconcileSelectedTab(
@@ -728,14 +728,14 @@ final class FileSearchRuntimeTests: XCTestCase {
     }
 
     await harness.waitForSnapshotLoadStart(rootPath: rootContext.rootPath)
-    await harness.drain()
+    await harness.settleQuiet()
     let loadCountAfterRetry = await harness.snapshotLoadStartCount(rootPath: rootContext.rootPath)
     XCTAssertEqual(loadCountAfterRetry, loadCountBeforeRetry + 1)
     XCTAssertTrue(store.hasActivePresentationWork(for: "tab-1"))
 
     await harness.releaseSnapshotLoad(rootPath: rootContext.rootPath)
     await harness.waitForSearchStartCount(3)
-    await harness.drain()
+    await harness.settle(store)
 
     let recovered = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1"))
     XCTAssertEqual(recovered.status, .ready(FileSearchIndexSummary(indexedCount: 0)))
