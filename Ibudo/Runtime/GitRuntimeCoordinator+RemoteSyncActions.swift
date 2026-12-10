@@ -116,7 +116,8 @@ extension GitRuntimeCoordinator {
         workspaceTabID: live.workspaceTabID,
         sourcePaneContentID: live.sourcePaneContentID,
         authority: authority,
-        action: action, bundle: bundle, executionRuntime: gitFocusedRepoRuntimeStore.executionRuntime))
+        action: action, bundle: bundle, refreshBundle: model.executionBundle,
+        executionRuntime: gitFocusedRepoRuntimeStore.executionRuntime))
     guard admission.accepted else {
       return .unavailable(unavailableAdmission(admission.outcome))
     }

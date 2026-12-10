@@ -9,6 +9,9 @@ struct GitRemoteSyncWorkflowRequest: Sendable {
   let authority: GitRemoteSyncAuthority
   let action: GitRemoteSyncAction
   var bundle: GitRepositoryServiceBundle? = nil
+  /// What the post-command refresh reads through. A local repository has no `bundle` (its commands
+  /// run through the app's runner) yet its refresh still needs the server binding.
+  var refreshBundle: GitRepositoryServiceBundle? = nil
   var executionRuntime: GitRepositoryExecutionRuntime? = nil
 
   var executionContext: GitRemoteSyncExecutionContext {
@@ -192,7 +195,8 @@ final class GitRemoteSyncWorkflowCoordinator {
     projections[repositoryID] = projection
     notify(repositoryID, projection)
     let requestID = GitRequestID(UUID().uuidString)
-    request.executionRuntime?.bindOperation(operationID, bundle: request.bundle)
+    request.executionRuntime?.bindOperation(
+      operationID, bundle: request.refreshBundle ?? request.bundle)
     tasks[repositoryID] = Task { [weak self] in
       defer { request.executionRuntime?.bindOperation(operationID, bundle: nil) }
       guard let self else { return }
