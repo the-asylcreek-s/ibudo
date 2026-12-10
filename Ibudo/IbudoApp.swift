@@ -101,12 +101,15 @@ struct IbudoApp: App {
       let composerOwner = runtime?.workspaceServicesIdentity
       let composerSelection = runtime?.remoteServers.workspaceSelectionRevision
       let composerGraph = runtime?.remoteServers.activeGraph
+      let remoteWorkspaceUnavailable: @MainActor @Sendable () -> Bool = {
+        if let composerGraph { return composerGraph.actionRefusal("composer.toggle") != nil }
+        return runtime?.workspaceServices.isLocal == false
+      }
       let composerProjection: @MainActor @Sendable () -> WorkspaceTabComposerProjection? = {
+        guard !remoteWorkspaceUnavailable() else { return nil }
         if let composerGraph {
-          guard composerGraph.actionRefusal("composer.toggle") == nil else { return nil }
           return composerGraph.composerProjection(for: composerGraph.tabStripModel.selectedTabID)
         }
-        guard runtime?.workspaceServices.isLocal != false else { return nil }
         guard let projection = workspaceTabActionContextProjection?.selectedComposerProjection
           ?? runtime?.selectedWorkspaceTabStore.selectedTabComposerProjection
         else { return nil }
@@ -534,11 +537,13 @@ struct IbudoApp: App {
       ) {
         MainWindowView(
           commandPaletteController: runtime?.commandPaletteController,
-          paneAttention: PaneAttentionInputs(
-            inbox: {
-              runtime?.paneAttentionInbox() ?? PaneAttentionInbox(items: [], locate: { _ in nil })
-            },
-            reveal: { _ = runtime?.revealPane($0) }),
+          paneAttention: remoteWorkspaceUnavailable()
+            ? nil
+            : PaneAttentionInputs(
+              inbox: {
+                runtime?.paneAttentionInbox() ?? PaneAttentionInbox(items: [], locate: { _ in nil })
+              },
+              reveal: { _ = runtime?.revealPane($0) }),
           currentActionContext: currentActionContext,
           sidebarActionContext: {
             if runtime?.workspaceServices.isLocal == false { return currentActionContext() }
