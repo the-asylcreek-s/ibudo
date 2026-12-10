@@ -28,14 +28,19 @@ public struct GitRemoteURLReader: Sendable {
     return Self.redactingUserinfo(text)
   }
 
-  /// Drops `user:password@` and `token@` from http(s) URLs. scp-style `git@host:path` and other schemes stay as they are.
+  /// Removes secrets from a `scheme://` URL's userinfo. http(s) loses all of it (`token@` is a
+  /// credential); other schemes keep the user, which is part of the address (`ssh://git@host`), and
+  /// lose only `:password`. scp-style `git@host:path` stays as it is.
   public static func redactingUserinfo(_ url: String) -> String {
-    let lowered = url.lowercased()
-    guard let scheme = ["https://", "http://"].first(where: lowered.hasPrefix) else { return url }
-    let authorityStart = url.index(url.startIndex, offsetBy: scheme.count)
+    guard let separator = url.range(of: "://") else { return url }
+    let authorityStart = separator.upperBound
     let rest = url[authorityStart...]
     let authorityEnd = rest.firstIndex(where: { "/?#".contains($0) }) ?? rest.endIndex
     guard let at = rest[..<authorityEnd].lastIndex(of: "@") else { return url }
-    return String(url[..<authorityStart]) + String(rest[rest.index(after: at)...])
+    let scheme = url[..<separator.lowerBound].lowercased()
+    let host = String(rest[rest.index(after: at)...])
+    if scheme == "http" || scheme == "https" { return String(url[..<authorityStart]) + host }
+    let user = rest[..<at].prefix { $0 != ":" }
+    return String(url[..<authorityStart]) + user + "@" + host
   }
 }

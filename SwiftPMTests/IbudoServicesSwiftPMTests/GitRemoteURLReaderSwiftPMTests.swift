@@ -5,7 +5,7 @@ import Testing
 
 struct GitRemoteURLReaderSwiftPMTests {
   @Test
-  func redactionRemovesHTTPUserinfoOnly() {
+  func redactionRemovesURLCredentials() {
     let cases: [(String, String)] = [
       ("https://user:secret@github.com/o/r.git", "https://github.com/o/r.git"),
       ("https://ghp_token@github.com/o/r.git", "https://github.com/o/r.git"),
@@ -16,9 +16,11 @@ struct GitRemoteURLReaderSwiftPMTests {
       ("https://host/o/r@v1", "https://host/o/r@v1"),
       ("https://host/o/r?next=a@b", "https://host/o/r?next=a@b"),
       ("https://github.com/o/r.git", "https://github.com/o/r.git"),
-      // scp-style and other schemes stay as they are.
+      // scp-style stays as it is; other schemes keep the user and lose only the password.
       ("git@github.com:o/r.git", "git@github.com:o/r.git"),
       ("ssh://git@github.com/o/r.git", "ssh://git@github.com/o/r.git"),
+      ("ssh://user:token@host/o/r.git", "ssh://user@host/o/r.git"),
+      ("git+ssh://user:p@ss@host/o/r", "git+ssh://user@host/o/r"),
       ("/srv/repos/r.git", "/srv/repos/r.git"),
     ]
     for (url, expected) in cases {
