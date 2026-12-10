@@ -502,9 +502,10 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
         return true
       case .git(let branches, let duration):
         guard
-          branchInput
-            == CommandPaletteGitBranchInput.capture(
-              store: inputs.runtimeReference.runtime?.gitFocusedRepoRuntimeStore, context: captured)
+          CommandPaletteGitBranchInput.searchIsCurrent(
+            branchInput,
+            CommandPaletteGitBranchInput.capture(
+              store: inputs.runtimeReference.runtime?.gitFocusedRepoRuntimeStore, context: captured))
         else {
           discard()
           return true
@@ -533,10 +534,10 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       rankMilliseconds += milliseconds(from: rankStart, to: clock.now)
       let sourceIsCurrent: Bool
       if completion.phase == "git" {
-        sourceIsCurrent =
-          branchInput
-          == CommandPaletteGitBranchInput.capture(
-            store: inputs.runtimeReference.runtime?.gitFocusedRepoRuntimeStore, context: captured)
+        sourceIsCurrent = CommandPaletteGitBranchInput.searchIsCurrent(
+          branchInput,
+          CommandPaletteGitBranchInput.capture(
+            store: inputs.runtimeReference.runtime?.gitFocusedRepoRuntimeStore, context: captured))
       } else {
         sourceIsCurrent =
           fileTabID.flatMap {
