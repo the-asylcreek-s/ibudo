@@ -298,7 +298,7 @@ struct RightSidebarView: View {
   var body: some View {
     VStack(spacing: 0) {
       if unavailable && activeMode.id != .activity {
-        ContentUnavailableView(
+        ThemedUnavailableView(
           "\(activeMode.label) unavailable", systemImage: activeMode.symbolName)
       } else if sidebarPresentation.rendersFilesPanel(activeMode: activeMode.id) {
         FileTreePanelView(

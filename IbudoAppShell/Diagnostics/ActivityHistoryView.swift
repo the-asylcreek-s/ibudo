@@ -28,9 +28,9 @@ struct ActivityHistoryView: View {
         ProgressView("Reading activity…").controlSize(.small)
       }
       if controller.events.isEmpty && !controller.isReadingEvents && controller.eventsError == nil {
-        ContentUnavailableView(
+        ThemedUnavailableView(
           "No activity yet", systemImage: "clock",
-          description: Text("App activity will appear here as it happens."))
+          description: "App activity will appear here as it happens.")
       } else {
         ScrollViewReader { proxy in
           ScrollView {
