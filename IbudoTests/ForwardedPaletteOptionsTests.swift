@@ -39,6 +39,20 @@ final class ForwardedPaletteOptionsTests: ForwardedGitWorkspaceTestCase {
     XCTAssertTrue(delete.enabled, delete.unavailableReason ?? "")
     let local = try XCTUnwrap(palette.flatRows.first { $0.id == "git-branch:refs/heads/\(try currentBranch(graph))" })
     XCTAssertTrue(local.secondaryActions.contains { $0.actionID == "git.unset_upstream" })
+    palette.close()
+
+    // Root rows: the owner's Fetch and Pull carry their variants on ⌘K.
+    assertSuccess(
+      viewer.actionDispatcher.dispatch(
+        ActionRequest(id: "command_palette.open"),
+        context: viewer.activeActionContext(focusedWindowID: "main-window")))
+    try await waitUntil { palette.flatRows.contains { $0.id == "action:git.pull" } }
+    let fetch = try XCTUnwrap(palette.flatRows.first { $0.id == "action:git.fetch" })
+    XCTAssertTrue(fetch.secondaryActions.contains { $0.actionID == "git.fetch_prune" && $0.enabled })
+    let pull = try XCTUnwrap(palette.flatRows.first { $0.id == "action:git.pull" })
+    // The branch is up to date, so there is nothing to fast-forward.
+    XCTAssertEqual(
+      Set(pull.secondaryActions.compactMap(\.actionID)), ["git.pull_merge", "git.pull_rebase"])
   }
 
   private func currentBranch(_ graph: ForwardedWorkspaceGraph) throws -> String {
