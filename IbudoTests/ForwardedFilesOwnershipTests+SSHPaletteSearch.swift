@@ -165,6 +165,27 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(searches, ["fs.search:/repo"])
   }
 
+  /// Snippets, SSH profiles and GitHub data load in the background and can land while the palette
+  /// is open; none of them feeds a Files row, so none may repeat the remote search.
+  func testFilesScopeKeepsItsSSHSearchWhenUnrelatedSourcesRefresh() async throws {
+    let (owner, ssh, viewer, graph) = try await viewerWithFocusedSSHDiff()
+    let palette = viewer.commandPaletteController
+    await searchFiles("notes", in: palette, context: graph.actionContext())
+    let before = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }
+    XCTAssertEqual(before, ["fs.search:/repo"])
+
+    viewer.refreshSnippets()
+    graph.githubDidChange()
+    palette.refreshResultsIfOpen(whenShowing: [.ssh, .action])
+    await palette.waitForPendingSearchForTesting()
+
+    XCTAssertEqual(palette.flatRows.map(\.subtitle), ["/repo/notes.txt"])
+    let after = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }
+    XCTAssertEqual(after, before)
+    let ownerRequests = await owner.fileRequests
+    XCTAssertFalse(ownerRequests.contains("files.search"))
+  }
+
   func testOwnerPaletteDropsTheSSHDiffRootOnceAnotherPaneIsFocused() async throws {
     let (ssh, runtime) = try await ownerWithFocusedSSHDiff()
     let palette = runtime.commandPaletteController

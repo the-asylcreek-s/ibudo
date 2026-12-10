@@ -22,7 +22,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       controller?.refreshResultsIfOpen()
     }
     graph.githubDidChange = { [weak controller = inputs.controllerReference.controller] in
-      controller?.refreshResultsIfOpen()
+      controller?.refreshResultsIfOpen(whenShowing: [.pullRequest, .action, .scope])
     }
     let captured = graph.actionContext(focusedWindowID: "main-window")
     let context = rootSearchContext(captured)
