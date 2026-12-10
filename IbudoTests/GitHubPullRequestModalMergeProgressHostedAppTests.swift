@@ -82,6 +82,35 @@ final class GitHubPullRequestModalMergeProgressHostedAppTests: XCTestCase {
     HostedAppKitFixtureLifetimePool.retain(coordinator)
   }
 
+  func testRefusedMergeRedrawsTheSheetWithoutItsSteps() async throws {
+    let sheet = SheetBox()
+    let coordinator = GitHubModalCoordinator(dispatch: { _, _, _ in
+      // Draw the step list before the refusal clears it, as a real merge does.
+      await MainActor.run { sheet.draw() }
+      return .unavailable(
+        ActionUnavailable(
+          reason: "The pull request merge was not applied.",
+          diagnosticCode: "github_merge_not_applied"))
+    })
+    sheet.coordinator = coordinator
+    let task = Task { await coordinator.presentMerge(mergeRequest()) }
+    try await waitForGitHubModal { coordinator.windowForTesting?.isVisible == true }
+    let state = try XCTUnwrap(coordinator.mergeStateForTesting)
+    state.deleteRemoteHead = true
+    state.switchesBranch = true
+    coordinator.mergeFormDidChange()
+    coordinator.submitForTesting()
+
+    try await waitForGitHubModal { state.feedback != nil }
+    sheet.draw()
+    XCTAssertTrue(state.steps.isEmpty)
+    XCTAssertTrue(coordinator.windowForTesting?.isVisible == true)
+    coordinator.cancelForTesting()
+    _ = await task.value
+    coordinator.shutdown()
+    HostedAppKitFixtureLifetimePool.retain(coordinator)
+  }
+
   private func mergeRequest() -> GitHubMergeModalRequest {
     GitHubMergeModalRequest(
       targetID: "merge-target", formID: "merge-form",
@@ -91,5 +120,16 @@ final class GitHubPullRequestModalMergeProgressHostedAppTests: XCTestCase {
         allowedMethods: [.squash], selectedMethod: .squash,
         canDeleteRemoteHead: true, switchTargets: ["main"], selectedSwitchTarget: "main",
         pullRequestNumber: 7))
+  }
+}
+
+@MainActor
+private final class SheetBox {
+  weak var coordinator: GitHubModalCoordinator?
+
+  func draw() {
+    guard let view = coordinator?.windowForTesting?.contentView else { return }
+    view.layoutSubtreeIfNeeded()
+    view.displayIfNeeded()
   }
 }

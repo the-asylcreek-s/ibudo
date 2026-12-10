@@ -314,11 +314,12 @@ public struct GitHubMergePullRequestFormView: View {
   }
 
   private var stepList: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      ForEach(Array(state.steps.enumerated()), id: \.offset) { index, row in
-        let isCurrent =
-          row.status == .pending
-          && !state.steps[..<index].contains { $0.status == .pending }
+    // Rows may still update after a refusal empties `steps`, so they must not index into it.
+    let steps = state.steps
+    let current = steps.firstIndex { $0.status == .pending }
+    return VStack(alignment: .leading, spacing: 10) {
+      ForEach(Array(steps.enumerated()), id: \.offset) { index, row in
+        let isCurrent = index == current
         HStack(spacing: 8) {
           stepIcon(row.status, isCurrent: isCurrent)
             .frame(width: 11)
