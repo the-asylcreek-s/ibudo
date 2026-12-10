@@ -202,7 +202,8 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       separatelyRankedFiles: remoteSection?.rows ?? [], scope: scope)
     guard let result = try? await CommandPaletteRootSearchEvaluator().evaluate(snapshot),
       isCurrent(),
-      CommandPaletteGitBranchInput.capture(store: graph.git?.store, context: captured) == branchInput
+      CommandPaletteGitBranchInput.searchIsCurrent(
+        branchInput, CommandPaletteGitBranchInput.capture(store: graph.git?.store, context: captured))
     else { return .stale }
     let materialized = CommandPaletteGitBranchCache.materialize(
       result.sections, snapshot: branches, context: captured,

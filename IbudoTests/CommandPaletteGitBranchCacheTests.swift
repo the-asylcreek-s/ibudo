@@ -63,6 +63,24 @@ final class CommandPaletteGitBranchCacheTests: XCTestCase {
     XCTAssertEqual(cache.preparationCount, 5)
   }
 
+  /// A branch refresh landing mid-search that re-accepts the same branches must not stale the search.
+  func testSearchStaysCurrentWhenOnlyTheAcceptanceTimeMoves() throws {
+    let searched = try input()
+    let reaccepted = CommandPaletteGitBranchInput(
+      repositoryID: searched.repositoryID, branches: searched.branches, status: searched.status,
+      acceptedAt: Date(timeIntervalSince1970: 2))
+    XCTAssertNotEqual(searched, reaccepted)
+    XCTAssertTrue(CommandPaletteGitBranchInput.searchIsCurrent(searched, reaccepted))
+    XCTAssertTrue(CommandPaletteGitBranchInput.searchIsCurrent(nil, nil))
+    XCTAssertFalse(CommandPaletteGitBranchInput.searchIsCurrent(searched, nil))
+    XCTAssertFalse(CommandPaletteGitBranchInput.searchIsCurrent(nil, searched))
+    XCTAssertFalse(CommandPaletteGitBranchInput.searchIsCurrent(searched, try input(count: 2)))
+    let switchedBranch = CommandPaletteGitBranchInput(
+      repositoryID: searched.repositoryID, branches: searched.branches,
+      status: GitBranchSnapshot(currentName: "topic0"), acceptedAt: searched.acceptedAt)
+    XCTAssertFalse(CommandPaletteGitBranchInput.searchIsCurrent(searched, switchedBranch))
+  }
+
   func testCancelledQueryDoesNotPoisonSharedPreparation() async throws {
     let cache = CommandPaletteGitBranchCache()
     let input = try input(count: 10_000)

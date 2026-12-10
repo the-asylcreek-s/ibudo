@@ -13,6 +13,16 @@ struct CommandPaletteGitBranchInput: Equatable, Sendable {
     repositoryID == other.repositoryID && branches == other.branches && status == other.status
   }
 
+  /// Whether a search built from `searched` still matches `current`. A refresh that re-accepts the
+  /// same branches only moves `acceptedAt`, which no search reads.
+  static func searchIsCurrent(_ searched: Self?, _ current: Self?) -> Bool {
+    switch (searched, current) {
+    case (nil, nil): true
+    case (let searched?, let current?): searched.hasSameCandidates(as: current)
+    default: false
+    }
+  }
+
   @MainActor
   static func capture(runtime: IbudoRuntime?, context: ActionContextSnapshot) -> Self? {
     capture(store: runtime?.gitFocusedRepoRuntimeStore, context: context)
