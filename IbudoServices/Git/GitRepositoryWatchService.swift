@@ -390,7 +390,7 @@ public final class FSEventsGitRepositoryWatchSource:
   }
 }
 
-private final class GitRepositoryFSEventsWatcher: @unchecked Sendable {
+final class GitRepositoryFSEventsWatcher: @unchecked Sendable {
   private let continuation: AsyncStream<GitRepositoryRawWatchItem>.Continuation
   private let lifecycle: any GitRepositoryFSEventStreamLifecycle
   private let paths: [String]
@@ -414,8 +414,17 @@ private final class GitRepositoryFSEventsWatcher: @unchecked Sendable {
     var context = FSEventStreamContext(
       version: 0,
       info: Unmanaged.passUnretained(self).toOpaque(),
-      retain: nil,
-      release: nil,
+      // The stream owns a retain on the watcher so callbacks already queued
+      // when `stop()` runs never reach a freed watcher.
+      retain: { info in
+        guard let info else { return nil }
+        _ = Unmanaged<GitRepositoryFSEventsWatcher>.fromOpaque(info).retain()
+        return info
+      },
+      release: { info in
+        guard let info else { return }
+        Unmanaged<GitRepositoryFSEventsWatcher>.fromOpaque(info).release()
+      },
       copyDescription: nil
     )
     let createFlags = FSEventStreamCreateFlags(
@@ -486,8 +495,15 @@ private final class GitRepositoryFSEventsWatcher: @unchecked Sendable {
     let changedPaths = Unmanaged<CFArray>.fromOpaque(paths).takeUnretainedValue() as NSArray
     for index in 0..<count {
       guard let path = changedPaths[index] as? String else { continue }
-      continuation.yield(.event(path: path, flags: Self.flags(from: flags[index])))
+      deliver(path: path, flags: Self.flags(from: flags[index]))
     }
+  }
+
+  func deliver(path: String, flags: GitRepositoryRawWatchFlags) {
+    lock.lock()
+    defer { lock.unlock() }
+    guard stopped == false else { return }
+    continuation.yield(.event(path: path, flags: flags))
   }
 
   fileprivate static func physicalPaths(for layout: GitRepositoryWatchLayout) throws -> [String] {
