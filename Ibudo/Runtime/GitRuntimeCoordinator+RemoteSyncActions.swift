@@ -123,7 +123,7 @@ extension GitRuntimeCoordinator {
     return .succeeded
   }
 
-  private func remoteSyncModel(
+  func remoteSyncModel(
     matching context: ActionContextSnapshot
   ) -> GitFocusedRepoRuntimeModel? {
     guard let tabID = context.workspaceTab?.id,
@@ -133,7 +133,7 @@ extension GitRuntimeCoordinator {
     return model
   }
 
-  private func cachedRemoteSyncInput(
+  func cachedRemoteSyncInput(
     model: GitFocusedRepoRuntimeModel,
     resolved: GitFocusedRepoContext,
     snapshot: GitRepositorySnapshot

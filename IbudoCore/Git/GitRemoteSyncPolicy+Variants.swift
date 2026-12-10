@@ -12,12 +12,17 @@ public enum GitRemoteSyncVariant: Sendable, Equatable {
   /// Runs as a local fast-forward of this branch to `upstream` (e.g. `origin/main`); it does not fetch.
   case fastForwardOnly(GitFullRef, upstream: String)
   case publish(GitRemoteName)
+  /// Pick a new upstream in the Branches scope.
+  case chooseUpstream
+  /// Unsets the upstream of this branch; it does not go through the remote-sync policy.
+  case unsetUpstream(GitFullRef)
 }
 
 public struct GitRemoteSyncVariantAvailability: Sendable, Equatable {
   public let fetch: [GitRemoteSyncVariant]
   public let pull: [GitRemoteSyncVariant]
   public let publish: [GitRemoteSyncVariant]
+  public let push: [GitRemoteSyncVariant]
   /// The plain action cannot run until the user names a remote.
   public let fetchRequiresRemote: Bool
   public let publishRequiresRemote: Bool
@@ -27,11 +32,13 @@ public struct GitRemoteSyncVariantAvailability: Sendable, Equatable {
 
   public init(
     fetch: [GitRemoteSyncVariant], pull: [GitRemoteSyncVariant], publish: [GitRemoteSyncVariant],
+    push: [GitRemoteSyncVariant] = [],
     fetchRequiresRemote: Bool, publishRequiresRemote: Bool
   ) {
     self.fetch = fetch
     self.pull = pull
     self.publish = publish
+    self.push = push
     self.fetchRequiresRemote = fetchRequiresRemote
     self.publishRequiresRemote = publishRequiresRemote
   }
@@ -67,8 +74,15 @@ extension GitRemoteSyncPolicy {
       publishRequiresRemote = true
       publish = remotes.map { .publish($0) }
     }
+    var push: [GitRemoteSyncVariant] = []
+    if case .available = policy.push {
+      push = [.chooseUpstream]
+      if let ref = authority.localFullRef, authority.upstream != nil {
+        push.append(.unsetUpstream(ref))
+      }
+    }
     return GitRemoteSyncVariantAvailability(
-      fetch: fetch, pull: pull, publish: publish,
+      fetch: fetch, pull: pull, publish: publish, push: push,
       fetchRequiresRemote: fetchRequiresRemote, publishRequiresRemote: publishRequiresRemote)
   }
 

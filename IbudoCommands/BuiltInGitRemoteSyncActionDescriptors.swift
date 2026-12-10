@@ -26,11 +26,19 @@ extension BuiltInActions {
         id: "git.pull_rebase", title: "Pull (Rebase)", actions: actions, handler: actions.pullRebase,
         listsInPaletteRoot: false),
       remoteSyncDescriptor(
-        id: "git.push", title: "Push", actions: actions, handler: actions.push),
+        id: "git.push", title: "Push", actions: actions, handler: actions.push,
+        paletteOptions: { context in pushOptions(actions.variants(context), context: context) }),
       remoteSyncDescriptor(
         id: "git.publish", title: "Publish", payloadSchema: selectedRemoteSchema,
         actions: actions, handler: actions.publish,
         paletteOptions: { publishOptions(actions.variants($0)) }),
+      descriptor(
+        id: "git.copy_remote_url", title: "Copy Remote URL", category: .git, context: .gitPanel,
+        payloadSchema: ActionPayloadSchema(fields: ["remote": ActionPayloadField(.string)]),
+        sideEffects: [.mutatesExternalState], recordsActivity: false,
+        handlesUnavailableAsyncDispatch: true,
+        availability: GitRemoteSyncActionHandlers.copyRemoteURLAvailability,
+        listsInPaletteRoot: false, asyncHandler: actions.copyRemoteURL),
     ]
   }
 
@@ -101,6 +109,31 @@ extension BuiltInActions {
             title: "Fast-forward to \(upstream)",
             request: ActionRequest(
               id: .init(GitBranchActionID.fastForwardBranch.rawValue),
+              payload: [
+                "repository_id": .string(repository.root),
+                "full_ref_name": .string(ref.rawValue),
+              ]))
+        default:
+          return nil
+        }
+      })
+  }
+
+  private static func pushOptions(
+    _ variants: GitRemoteSyncVariantAvailability, context: ActionContextSnapshot
+  ) -> ActionPaletteOptions {
+    ActionPaletteOptions(
+      primaryDisabledReason: nil,
+      variants: variants.push.compactMap { variant in
+        switch variant {
+        case .chooseUpstream:
+          return .init(title: "Set Upstream…", request: ActionRequest(id: "palette.scope.branches"))
+        case .unsetUpstream(let ref):
+          guard let repository = context.repo?.repositoryID else { return nil }
+          return .init(
+            title: "Unset Upstream",
+            request: ActionRequest(
+              id: .init(GitBranchActionID.unsetUpstream.rawValue),
               payload: [
                 "repository_id": .string(repository.root),
                 "full_ref_name": .string(ref.rawValue),

@@ -477,6 +477,7 @@ targets:
           - Diagnostics/ServerActivityQuitTests.swift
           - Diagnostics/DiagnosticLifecycleRecorderTests.swift
           - RuntimeLaunchBootstrapGitRemoteSyncDispatchTests.swift
+          - RuntimeLaunchBootstrapGitRemoteBranchDeleteTests.swift
           - RuntimeLaunchBootstrapGitRemoteSyncTests.swift
           - RuntimeLaunchBootstrapGitRemoteSyncEffectsTests.swift
           - RuntimeLaunchBootstrapGitRemoteSyncProductionTests.swift
@@ -708,6 +709,7 @@ targets:
           - ForwardedPaletteActionsTests.swift
           - GitOwnerFixture.swift
           - ForwardedGitOwnershipTests.swift
+          - ForwardedPaletteOptionsTests.swift
           - GestureFailurePresenterTests.swift
           - ForwardedGitFocusedPaneTests.swift
           - ForwardedPaneOwnershipTests.swift
@@ -1014,6 +1016,7 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests.swift
       - IbudoTests/TerminalContextInvalidationRuntimeTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitRemoteSyncDispatchTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitRemoteBranchDeleteTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitRemoteSyncTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitRemoteSyncEffectsTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitRemoteSyncProductionTests.swift
@@ -1178,6 +1181,7 @@ targets:
       - IbudoTests/ForwardedPaletteActionsTests.swift
       - IbudoTests/GitOwnerFixture.swift
       - IbudoTests/ForwardedGitOwnershipTests.swift
+      - IbudoTests/ForwardedPaletteOptionsTests.swift
       - IbudoTests/GestureFailurePresenterTests.swift
       - IbudoTests/ForwardedGitFocusedPaneTests.swift
       - IbudoTests/ForwardedPaneOwnershipTests.swift

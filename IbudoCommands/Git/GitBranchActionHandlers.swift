@@ -13,6 +13,7 @@ public struct GitBranchActionHandlers: Sendable {
   public let fastForwardBranch: AsyncActionHandler
   public let setUpstream: AsyncActionHandler
   public let unsetUpstream: AsyncActionHandler
+  public let deleteRemoteBranch: AsyncActionHandler
 
   public init(
     availability: @escaping ActionAvailabilityEvaluator = Self.baseAvailability,
@@ -53,7 +54,11 @@ public struct GitBranchActionHandlers: Sendable {
       GitActionResult = { _, _ in .unavailable(unavailableRuntime()) },
     unsetUpstream:
       @escaping @MainActor @Sendable (GitLocalBranchTarget, ActionContextSnapshot) async ->
-      GitActionResult = { _, _ in .unavailable(unavailableRuntime()) }
+      GitActionResult = { _, _ in .unavailable(unavailableRuntime()) },
+    deleteRemoteBranch:
+      @escaping @MainActor @Sendable (
+        GitRemoteBranchDeleteTarget, ActionContextSnapshot, ActionDispatchConfirmation
+      ) async -> ActionDispatchResult = { _, _, _ in .unavailable(unavailableRuntime()) }
   ) {
     let resolvedAvailability = Self.combinedAvailability(availability)
     self.availability = resolvedAvailability
@@ -123,6 +128,21 @@ public struct GitBranchActionHandlers: Sendable {
         return .unavailable(Self.missingTarget())
       }
       return await deleteBranch(target, context, confirmation)
+    }
+    self.deleteRemoteBranch = { request, context, confirmation, _ in
+      if case .none = confirmation {
+        switch resolvedAvailability(request, context) {
+        case .available:
+          break
+        case .unavailable(let unavailable), .hidden(let unavailable):
+          mutationUnavailable(request, context, unavailable)
+          return .unavailable(unavailable)
+        }
+      }
+      guard let target = Self.deleteRemoteTarget(request, context) else {
+        return .unavailable(Self.missingTarget())
+      }
+      return await deleteRemoteBranch(target, context, confirmation)
     }
   }
 
@@ -252,6 +272,13 @@ public struct GitBranchActionHandlers: Sendable {
     ActionUnavailable(
       reason: "The selected branch has diverged from its upstream and cannot be fast-forwarded.",
       diagnosticCode: "git_branch_fast_forward_diverged"
+    )
+  }
+
+  public static func remoteDefaultBranch() -> ActionUnavailable {
+    ActionUnavailable(
+      reason: "The remote's default branch cannot be deleted from here.",
+      diagnosticCode: "git_branch_remote_default"
     )
   }
 
@@ -444,6 +471,20 @@ public struct GitBranchActionHandlers: Sendable {
     )
   }
 
+  private static func deleteRemoteTarget(
+    _ request: ActionRequest, _ context: ActionContextSnapshot
+  ) -> GitRemoteBranchDeleteTarget? {
+    guard let repositoryID = repositoryID(request, context),
+      let fullRefName = remoteRefPayload("full_ref_name", request),
+      let rawObjectID = stringPayload("object_id", request),
+      let objectID = try? GitObjectID(rawObjectID)
+    else {
+      return nil
+    }
+    return GitRemoteBranchDeleteTarget(
+      repositoryID: repositoryID, fullRefName: fullRefName, objectID: objectID)
+  }
+
   private static func validTarget(_ request: ActionRequest, _ context: ActionContextSnapshot) -> Bool {
     switch request.id.rawValue {
     case GitBranchActionID.createBranch.rawValue:
@@ -464,6 +505,8 @@ public struct GitBranchActionHandlers: Sendable {
       setUpstreamTarget(request, context) != nil
     case GitBranchActionID.deleteBranch.rawValue:
       deleteTarget(request, context) != nil
+    case GitBranchActionID.deleteRemoteBranch.rawValue:
+      deleteRemoteTarget(request, context) != nil
     default:
       false
     }
@@ -531,6 +574,9 @@ public struct GitBranchActionHandlers: Sendable {
       GitBranchActionID.unsetUpstream.rawValue:
       key = "full_ref_name"
       prefix = "refs/heads/"
+    case GitBranchActionID.deleteRemoteBranch.rawValue:
+      key = "full_ref_name"
+      prefix = "refs/remotes/"
     case GitBranchActionID.setUpstream.rawValue:
       return refIsInvalid("full_ref_name", prefix: "refs/heads/", request)
         || refIsInvalid("upstream_full_ref_name", prefix: "refs/remotes/", request)

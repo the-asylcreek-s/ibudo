@@ -35,6 +35,14 @@ public struct GitBranchEntry: Sendable, Codable, Equatable {
   public let upstreamTrack: GitBranchUpstreamTrack?
   public let isCurrent: Bool
   public let checkedOutWorktreePath: String?
+  /// True for the remote-tracking branch that `refs/remotes/<remote>/HEAD` points at.
+  /// Read from the local ref, so it is as fresh as the last fetch.
+  public private(set) var isRemoteDefault: Bool = false
+
+  private enum CodingKeys: String, CodingKey {
+    case fullRefName, displayName, kind, objectID, remoteName, upstreamFullRefName
+    case upstreamDisplayName, upstreamTrack, isCurrent, checkedOutWorktreePath
+  }
 
   public var id: GitBranchID {
     GitBranchID(fullRefName: fullRefName)
@@ -79,7 +87,8 @@ public struct GitBranchEntry: Sendable, Codable, Equatable {
     upstreamDisplayName: String? = nil,
     upstreamTrack: GitBranchUpstreamTrack? = nil,
     isCurrent: Bool = false,
-    checkedOutWorktreePath: String? = nil
+    checkedOutWorktreePath: String? = nil,
+    isRemoteDefault: Bool = false
   ) {
     self.fullRefName = fullRefName
     self.displayName = displayName
@@ -91,6 +100,7 @@ public struct GitBranchEntry: Sendable, Codable, Equatable {
     self.upstreamTrack = upstreamTrack
     self.isCurrent = isCurrent
     self.checkedOutWorktreePath = checkedOutWorktreePath
+    self.isRemoteDefault = isRemoteDefault
   }
 }
 
@@ -199,6 +209,7 @@ public enum GitBranchActionID: String, Sendable, Equatable, Hashable, CaseIterab
   case fastForwardBranch = "git.fast_forward_branch"
   case setUpstream = "git.set_upstream"
   case unsetUpstream = "git.unset_upstream"
+  case deleteRemoteBranch = "git.delete_remote_branch"
 }
 
 public struct GitCreateBranchTarget: Sendable, Equatable {
@@ -237,6 +248,19 @@ public struct GitLocalBranchFastForwardTarget: Sendable, Equatable {
     self.objectID = objectID
     self.remoteName = remoteName
     self.remoteFullRefName = remoteFullRefName
+  }
+}
+
+/// A remote-tracking branch to delete on its remote, bound to the oid the user saw.
+public struct GitRemoteBranchDeleteTarget: Sendable, Equatable {
+  public let repositoryID: GitRepositoryID
+  public let fullRefName: String
+  public let objectID: GitObjectID
+
+  public init(repositoryID: GitRepositoryID, fullRefName: String, objectID: GitObjectID) {
+    self.repositoryID = repositoryID
+    self.fullRefName = fullRefName
+    self.objectID = objectID
   }
 }
 

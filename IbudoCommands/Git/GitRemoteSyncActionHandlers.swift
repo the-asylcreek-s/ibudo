@@ -13,6 +13,8 @@ public struct GitRemoteSyncActionHandlers: Sendable {
     @MainActor @Sendable (GitRemoteSyncAction, ActionContextSnapshot) async -> GitActionResult
 
   public typealias Variants = @Sendable (ActionContextSnapshot) -> GitRemoteSyncVariantAvailability
+  public typealias CopyRemoteURL =
+    @MainActor @Sendable (GitRemoteName, ActionContextSnapshot) async -> GitActionResult
 
   public let availability: ActionAvailabilityEvaluator
   public let variants: Variants
@@ -24,11 +26,13 @@ public struct GitRemoteSyncActionHandlers: Sendable {
   public let pullRebase: AsyncActionHandler
   public let push: AsyncActionHandler
   public let publish: AsyncActionHandler
+  public let copyRemoteURL: AsyncActionHandler
 
   public init(
     resolve: @escaping Resolve,
     dispatch: @escaping Dispatch = { _, _ in .unavailable(unavailableRuntime()) },
-    variants: @escaping Variants = { _ in .none }
+    variants: @escaping Variants = { _ in .none },
+    copyRemoteURL: @escaping CopyRemoteURL = { _, _ in .unavailable(unavailableRuntime()) }
   ) {
     let evaluate = Self.evaluator(resolve: resolve)
     availability = evaluate
@@ -41,6 +45,28 @@ public struct GitRemoteSyncActionHandlers: Sendable {
     pullRebase = Self.handler(resolve: resolve, dispatch: dispatch)
     push = Self.handler(resolve: resolve, dispatch: dispatch)
     publish = Self.handler(resolve: resolve, dispatch: dispatch)
+    self.copyRemoteURL = { request, context, _, _ in
+      if let unavailable = Self.copyRemoteURLUnavailable(request, context) {
+        return .unavailable(unavailable)
+      }
+      guard case .string(let name) = request.payload["remote"], let remote = try? GitRemoteName(name)
+      else { return .unavailable(Self.remoteSelectionRequired()) }
+      return Self.actionDispatchResult(request.id, await copyRemoteURL(remote, context))
+    }
+  }
+
+  /// Copying a remote's URL changes nothing in Git, so it skips the remote-sync policy.
+  public static let copyRemoteURLAvailability: ActionAvailabilityEvaluator = { request, context in
+    copyRemoteURLUnavailable(request, context).map { .unavailable($0) } ?? .available
+  }
+
+  private static func copyRemoteURLUnavailable(
+    _ request: ActionRequest, _ context: ActionContextSnapshot
+  ) -> ActionUnavailable? {
+    if let unavailable = baseUnavailable(context) { return unavailable }
+    guard case .string(let name) = request.payload["remote"], (try? GitRemoteName(name)) != nil
+    else { return remoteSelectionRequired() }
+    return nil
   }
 
   public static let unavailable = GitRemoteSyncActionHandlers(

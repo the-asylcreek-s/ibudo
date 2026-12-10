@@ -264,6 +264,13 @@ extension BuiltInActions {
         actions: actions,
         handler: actions.unsetUpstream
       ),
+      branchMutationDescriptor(
+        id: .init(GitBranchActionID.deleteRemoteBranch.rawValue),
+        title: "Delete Branch on Remote",
+        fields: ["repository_id", "full_ref_name", "object_id"],
+        actions: actions,
+        handler: actions.deleteRemoteBranch
+      ),
     ]
   }
 

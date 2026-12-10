@@ -150,7 +150,8 @@ extension GitActionHandlers {
 @MainActor
 extension GitBranchActionHandlers {
   static func make(
-    store: @escaping @MainActor @Sendable () -> GitFocusedRepoRuntimeStore?
+    store: @escaping @MainActor @Sendable () -> GitFocusedRepoRuntimeStore?,
+    coordinator: @escaping @MainActor @Sendable () -> GitRuntimeCoordinator?
   ) -> GitBranchActionHandlers {
     return GitBranchActionHandlers(
       availability: { request, context in
@@ -256,6 +257,13 @@ extension GitBranchActionHandlers {
           return .unavailable(GitBranchActionHandlers.unavailableRuntime())
         }
         return await runtime.unsetBranchUpstream(target: target, context: context)
+      },
+      deleteRemoteBranch: { target, context, confirmation in
+        guard let runtime = coordinator() else {
+          return .unavailable(GitBranchActionHandlers.unavailableRuntime())
+        }
+        return await runtime.deleteRemoteBranch(
+          target: target, context: context, confirmation: confirmation)
       }
     )
   }
@@ -289,6 +297,12 @@ extension GitRemoteSyncActionHandlers {
         return MainActor.assumeIsolated {
           coordinator()?.remoteSyncVariants(for: context) ?? .none
         }
+      },
+      copyRemoteURL: { remote, context in
+        guard let runtime = coordinator() else {
+          return .unavailable(GitRemoteSyncActionHandlers.unavailableRuntime())
+        }
+        return await runtime.copyRemoteURL(remote, context: context)
       })
   }
 }

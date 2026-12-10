@@ -216,6 +216,12 @@ public enum GitBranchParser {
       return .failure(parseFailure(repoRoot: repoRoot, message: "Branch output exceeds its bound."))
     }
 
+    // `refs/remotes/<remote>/HEAD` is a symref to the remote's default branch.
+    let remoteDefaults = Set(
+      records.compactMap { record in
+        record[0].hasPrefix("refs/remotes/") && record[4].hasPrefix("refs/remotes/")
+          ? record[4] : nil
+      })
     var entries: [GitBranchEntry] = []
     for record in records {
       guard let objectID = try? GitObjectID(record[1]), record[3] == "*" || record[3] == " " else {
@@ -250,7 +256,8 @@ public enum GitBranchParser {
           upstreamDisplayName: displayName(for: record[2]),
           upstreamTrack: record[2].isEmpty ? nil : upstreamTrack(record[6]),
           isCurrent: record[3] == "*",
-          checkedOutWorktreePath: record[5].nilIfEmpty
+          checkedOutWorktreePath: record[5].nilIfEmpty,
+          isRemoteDefault: remoteDefaults.contains(record[0])
         )
       )
     }
