@@ -804,7 +804,8 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     postDispatchObserver: ActionPostDispatchObserver? = nil,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
     confirmPaletteAction: @escaping @MainActor (ActionConfirmationPrompt) -> Bool = { _ in false },
-    localControlEndpointFactory: LocalControlEndpointFactory? = nil
+    localControlEndpointFactory: LocalControlEndpointFactory? = nil,
+    sshProfiles: SSHProfileRuntimeStore = SSHProfileRuntimeStore(loadProfiles: { [] })
   ) async throws -> (IbudoRuntime, ForwardedWorkspaceGraph) {
     let processState = FilesFixtureProcessState()
     let testName = name
@@ -817,7 +818,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
       configuration: nil, database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: runtimeTraceRecorder,
       confirmPaletteAction: confirmPaletteAction,
-      sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
+      sshProfileSearchRuntime: sshProfiles,
       sshService: ServerSSHService(client: localClient),
       postDispatchObserver: postDispatchObserver,
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() },

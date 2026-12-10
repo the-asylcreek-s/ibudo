@@ -89,7 +89,7 @@ extension ForwardedFilesOwnershipTests {
     while graph.actionContext().lastTerminalLikePane?.resolvedTerminalContext?.remoteTools != nil,
       ContinuousClock.now < deadline
     {
-      try await Task.sleep(for: .milliseconds(10))
+      try await Task.sleep(for: .milliseconds(5))
     }
     XCTAssertNil(graph.actionContext().lastTerminalLikePane?.resolvedTerminalContext?.remoteTools)
     let failures = await server.failedToolReads
