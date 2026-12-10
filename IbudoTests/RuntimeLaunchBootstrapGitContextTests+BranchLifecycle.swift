@@ -218,8 +218,12 @@ final class RuntimeLaunchBootstrapGitBranchLifecycleTests: RuntimeLaunchBootstra
 
     await runtime.reconcileGitFocusedRepoRuntime()
     dispatch("workspace_tab.toggle_git_sidebar", in: runtime)
-    let sidebarDemandReady = await harness.waitForAcquisitionCount(1)
-    XCTAssertTrue(sidebarDemandReady)
+    // The refresh before the toggle already made count 1. The sidebar demand's own catch-up is the
+    // first acquisition that asks for history, and an armed failure must not reach it first.
+    let sidebarDemandRequested = await harness.waitForRequestedSlice(.history)
+    XCTAssertTrue(sidebarDemandRequested)
+    let sidebarDemandSettled = await harness.waitForIdle()
+    XCTAssertTrue(sidebarDemandSettled)
     let model = try focusedGitModel(in: runtime)
     let initialAcceptance = await model.requestCoordinatedRefresh(
       effect: GitRepositoryRefreshEffect(
