@@ -378,7 +378,7 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
     XCTAssertTrue(viewerUpdates.isEmpty)
     XCTAssertEqual(store.selectedTabComposerState?.composerDraft.sourceComments.first?.commentText, "Review owner diff")
     try await forceBackgroundRefresh(on: fixture.local)
-    let viewerDiffsBeforeReveal = await fixture.local.gitCommandCount(verb: "diff")
+    let viewerDiffsBeforeReveal = await fixture.local.patchDiffCount
     let ownerCallsBeforeReveal = await fixture.remote.gitRequests
     XCTAssertEqual(graph.openComposerSourceComment(comment.id, tabID: tabID), .updated)
     let changes = try await awaitDiffPane(in: store)
@@ -387,7 +387,7 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
       workspaceTabID: tabID, paneContentID: changes.id, displayIndex: 0, title: "Changes",
       kind: .diff, paneContent: changes, isKeyboardFocused: true))
     try await waitUntil { await fixture.remote.gitRequests > ownerCallsBeforeReveal }
-    let viewerDiffsAfterReveal = await fixture.local.gitCommandCount(verb: "diff")
+    let viewerDiffsAfterReveal = await fixture.local.patchDiffCount
     let viewerComments = await fixture.local.composerAdds
     XCTAssertEqual(viewerDiffsAfterReveal, viewerDiffsBeforeReveal)
     XCTAssertTrue(viewerComments.isEmpty)

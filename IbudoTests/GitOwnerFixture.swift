@@ -45,7 +45,7 @@ actor GitOwnerFixture: ServerServiceTransport {
   private var acknowledgedStatus = false
   private(set) var gitRequests = 0
   /// Arguments of every repository Git command, in arrival order. Background refreshes also land
-  /// here, so assert on `mutatingGitCommands` or one verb rather than on `gitRequests`.
+  /// here, so assert on `mutatingGitCommands` or `patchDiffCount` rather than on `gitRequests`.
   private(set) var gitCommands: [[String]] = []
   private(set) var stagedPaths: [String] = []
   private(set) var renamedBranches: [String] = []
@@ -87,8 +87,9 @@ actor GitOwnerFixture: ServerServiceTransport {
     }
   }
 
-  func gitCommandCount(verb: String) -> Int {
-    gitCommands.filter { $0.first == verb }.count
+  /// Rendered patch diffs only; background refreshes read `diff --numstat`, never `--unified`.
+  var patchDiffCount: Int {
+    gitCommands.filter { $0.first == "diff" && $0.contains { $0.hasPrefix("--unified=") } }.count
   }
 
   func changeFile(to file: String) {
