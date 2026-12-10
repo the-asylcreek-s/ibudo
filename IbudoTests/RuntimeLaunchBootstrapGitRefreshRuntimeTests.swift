@@ -114,6 +114,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
   {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }
+    let repoRoot = canonicalPath(repo)
     let file = GitChangedFile(
       path: "App.swift",
       status: .modified,
@@ -135,6 +136,11 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let sidebarReady = await harness.waitForAcquisitionCount(1)
     XCTAssertTrue(sidebarReady)
     runtime.selectGitPanelTab(.history, context: runtime.currentActionContext())
+    // A commit refreshes history only once the store holds a successful history slice.
+    let historyMaterialized = await harness.waitForStoreModel(repoRoot: repoRoot) {
+      $0.refreshState(for: .history).hasSuccessfulValue
+    }
+    XCTAssertTrue(historyMaterialized)
     try await realizeVisibleDiff(path: file.path, in: runtime)
     let changesReady = await harness.waitForDiffReceiptCount(1)
     XCTAssertTrue(changesReady)
@@ -182,6 +188,11 @@ extension RuntimeLaunchBootstrapGitContextTests {
     defer { try? FileManager.default.removeItem(at: repo) }
     let repoRoot = canonicalPath(repo)
     let harness = RuntimeGitRefreshHarness()
+    // The coalescing window only closes when the test advances it, so both signals of a pair
+    // are queued before the refresh fires, however slowly they are delivered.
+    let scheduler = ManualGitRefreshCoalescerScheduler()
+    GitRefreshCoalescer.defaultSchedulerForTesting = scheduler
+    defer { GitRefreshCoalescer.defaultSchedulerForTesting = nil }
     let runtime = try makeCoordinatedRuntime(
       repositoryURL: repo,
       harness: harness
@@ -209,18 +220,33 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let historySelectionCount = await harness.acquisitionCount()
     XCTAssertEqual(historySelectionCount, catchUpCount + 1)
 
+    let selectionRefreshSettled = await harness.waitForIdle()
+    XCTAssertTrue(selectionRefreshSettled)
     await harness.emit(.headReplacement)
     await harness.emit(.stashRefChanged)
+    let presentedEventsQueued = await harness.waitForStoreModel(repoRoot: repoRoot) {
+      $0.invalidatedSlices.isSuperset(of: [.history, .stash])
+    }
+    XCTAssertTrue(presentedEventsQueued)
+    await scheduler.advance()
     let completedPresentedEvent = await harness.waitForAcquisitionCount(
       historySelectionCount + 1)
     let presentedEventSlices = await harness.requestedSlices().last
     XCTAssertTrue(completedPresentedEvent)
     XCTAssertEqual(presentedEventSlices, Set(GitRepositoryRefreshSlice.allCases))
 
+    let presentedRefreshSettled = await harness.waitForIdle()
+    XCTAssertTrue(presentedRefreshSettled)
     runtime.selectGitPanelTab(.diff, context: runtime.currentActionContext())
+    await runtime.reconcileGitFocusedRepoRuntime()
     let diffSelectionCount = await harness.acquisitionCount()
     await harness.emit(.headReplacement)
     await harness.emit(.stashRefChanged)
+    let hiddenEventsQueued = await harness.waitForStoreModel(repoRoot: repoRoot) {
+      $0.invalidatedSlices.isSuperset(of: [.history, .stash])
+    }
+    XCTAssertTrue(hiddenEventsQueued)
+    await scheduler.advance()
     let completedHiddenEvent = await harness.waitForAcquisitionCount(diffSelectionCount + 1)
     let hiddenEventSlices = await harness.requestedSlices().last
     let hiddenInvalidations = await harness.storeModel(repoRoot: repoRoot)?.invalidatedSlices
@@ -554,6 +580,11 @@ extension RuntimeLaunchBootstrapGitContextTests {
     dispatch("workspace_tab.toggle_git_sidebar", in: runtime)
     let initialRefreshCompleted = await harness.waitForAcquisitionCount(2)
     XCTAssertTrue(initialRefreshCompleted)
+    // The harness names the branch after the acquisition that published it.
+    let initialRefreshPublished = await waitUntilGitContext {
+      (try? resolvedContext(in: runtime).snapshot?.branch.currentName) == "refresh-2"
+    }
+    XCTAssertTrue(initialRefreshPublished)
     let safeBranch = try resolvedContext(in: runtime).snapshot?.branch.currentName
     let acquisitionCount = await harness.acquisitionCount()
 
@@ -615,6 +646,7 @@ actor RuntimeGitRefreshHarness {
   private var failNext = false
   private var staleNext = false
   private var emittedSignals = 0
+  private var inFlightAcquisitions = 0
   private var heldContinuation: CheckedContinuation<Void, Never>?
   private let files: [GitChangedFile]
 
@@ -630,6 +662,8 @@ actor RuntimeGitRefreshHarness {
     _ request: GitCoalescedRefreshRequest,
     store: GitRepositoryStore
   ) async -> GitRepositoryRefreshOutcome? {
+    inFlightAcquisitions += 1
+    defer { inFlightAcquisitions -= 1 }
     requests.append(request)
     repositoryStores[request.acquisition.repositoryID.root] = store
     let shouldFail = failNext
@@ -756,6 +790,29 @@ actor RuntimeGitRefreshHarness {
 
   func storeModel(repoRoot: String) async -> GitRepositoryStoreModel? {
     await repositoryStores[repoRoot]?.model(for: repoRoot)
+  }
+
+  func waitForIdle(timeout: Duration = .seconds(2)) async -> Bool {
+    let clock = ContinuousClock()
+    let deadline = clock.now.advanced(by: timeout)
+    while inFlightAcquisitions > 0, clock.now < deadline {
+      try? await Task.sleep(for: .milliseconds(5))
+    }
+    return inFlightAcquisitions == 0
+  }
+
+  func waitForStoreModel(
+    repoRoot: String,
+    timeout: Duration = .seconds(2),
+    where predicate: @Sendable (GitRepositoryStoreModel) -> Bool
+  ) async -> Bool {
+    let clock = ContinuousClock()
+    let deadline = clock.now.advanced(by: timeout)
+    while clock.now < deadline {
+      if let model = await storeModel(repoRoot: repoRoot), predicate(model) { return true }
+      try? await Task.sleep(for: .milliseconds(5))
+    }
+    return false
   }
 
   func waitForAcquisitionCount(_ count: Int, timeout: Duration = .seconds(2)) async -> Bool {

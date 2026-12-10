@@ -201,10 +201,17 @@ public actor GitRefreshCoalescer {
     set { watcherDelayForTestingLock.withLock { $0 = newValue } }
   }
 
+  private static let schedulerForTestingLock =
+    OSAllocatedUnfairLock<(any GitRefreshCoalescerScheduler)?>(initialState: nil)
+  public static var defaultSchedulerForTesting: (any GitRefreshCoalescerScheduler)? {
+    get { schedulerForTestingLock.withLock { $0 } }
+    set { schedulerForTestingLock.withLock { $0 = newValue } }
+  }
+
   public init(
     repositoryStore: GitRepositoryStore,
     watcherDelay: Duration? = nil,
-    scheduler: any GitRefreshCoalescerScheduler = TaskGitRefreshCoalescerScheduler(),
+    scheduler: (any GitRefreshCoalescerScheduler)? = nil,
     materializedSlices: MaterializedSlices? = nil,
     invalidate: Invalidate? = nil,
     beforeAcquisition: @escaping BeforeAcquisition = { _ in },
@@ -221,7 +228,8 @@ public actor GitRefreshCoalescer {
   ) {
     self.repositoryStore = repositoryStore
     self.watcherDelay = watcherDelay ?? Self.defaultWatcherDelayForTesting ?? .milliseconds(275)
-    self.scheduler = scheduler
+    self.scheduler =
+      scheduler ?? Self.defaultSchedulerForTesting ?? TaskGitRefreshCoalescerScheduler()
     self.materializedSlices =
       materializedSlices ?? { repositoryID in
         await repositoryStore.materializedSlices(for: repositoryID)
