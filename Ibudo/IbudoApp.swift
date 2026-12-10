@@ -102,10 +102,8 @@ struct IbudoApp: App {
       let composerSelection = runtime?.remoteServers.workspaceSelectionRevision
       let composerGraph = runtime?.remoteServers.activeGraph
       // Offline or still loading. An online server that only lacks newer methods keeps the bell.
-      let remoteWorkspaceUnavailable: @MainActor @Sendable () -> Bool = {
-        if let composerGraph { return !composerGraph.servicesAvailable }
-        return runtime?.workspaceServices.isLocal == false
-      }
+      let remoteWorkspaceUnavailable =
+        composerGraph.map { !$0.servicesAvailable } ?? (runtime?.workspaceServices.isLocal == false)
       let composerProjection: @MainActor @Sendable () -> WorkspaceTabComposerProjection? = {
         if let composerGraph {
           guard composerGraph.actionRefusal("composer.toggle") == nil else { return nil }
@@ -539,7 +537,7 @@ struct IbudoApp: App {
       ) {
         MainWindowView(
           commandPaletteController: runtime?.commandPaletteController,
-          paneAttention: remoteWorkspaceUnavailable()
+          paneAttention: remoteWorkspaceUnavailable
             ? nil
             : PaneAttentionInputs(
               inbox: {
