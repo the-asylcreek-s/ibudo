@@ -9,10 +9,7 @@ struct GitPanelRemoteSyncButton: NSViewRepresentable {
   let accessibilityIdentifier: String
   let accessibilityLabel: String
   let isEnabled: Bool
-  var isCancelAction = false
   var focusesOnPresentation = false
-  var pickerKeyboard: GitPanelRemotePickerKeyboard?
-  var pickerIndex = 0
   var cancelPicker: (() -> Void)?
   let action: () -> Void
 
@@ -42,16 +39,12 @@ struct GitPanelRemoteSyncButton: NSViewRepresentable {
     button.toolTip = help
     button.isEnabled = isEnabled && environmentIsEnabled
     button.focusesOnPresentation = focusesOnPresentation
-    button.pickerKeyboard = pickerKeyboard
     button.cancelPicker = cancelPicker
-    pickerKeyboard?.register(button, at: pickerIndex)
     button.contentTintColor = IbudoTheme.nsForeground.withAlphaComponent(
       button.isEnabled ? 0.90 : 0.40)
     button.setAccessibilityLabel(accessibilityLabel)
     button.setAccessibilityHelp(help)
     button.setAccessibilityIdentifier(accessibilityIdentifier)
-    button.keyEquivalent = isCancelAction ? "\u{1b}" : ""
-    button.keyEquivalentModifierMask = []
   }
 
   final class Coordinator: NSObject {
@@ -76,7 +69,6 @@ final class GitPanelRemoteSyncButtonView: GitPanelActionButton, ThemeRefreshing 
   private let titleField = NSTextField(labelWithString: "")
   private let contentStack = NSStackView()
   var focusesOnPresentation = false
-  var pickerKeyboard: GitPanelRemotePickerKeyboard?
   var cancelPicker: (() -> Void)?
 
   override var acceptsFirstResponder: Bool { isEnabled }
@@ -164,12 +156,6 @@ final class GitPanelRemoteSyncButtonView: GitPanelActionButton, ThemeRefreshing 
   }
 
   override func keyDown(with event: NSEvent) {
-    if [48, 125, 126].contains(event.keyCode), let pickerKeyboard {
-      pickerKeyboard.move(
-        from: self,
-        backwards: event.keyCode == 126 || (event.keyCode == 48 && event.modifierFlags.contains(.shift)))
-      return
-    }
     if event.keyCode == 53, let cancelPicker {
       cancelPicker()
       return

@@ -10,7 +10,7 @@ Status: agreed.
 - When the focused local terminal cwd is inside a repo subdirectory, the Git panel resolves to the repo root and operates on the whole repository.
 - Diff panes capture the repo root they were created for and do not retarget when focus changes.
 - Diff panes, including captured commit and stash diffs, use native AppKit text and SwiftUI controls through `DiffRendererRuntimeSession`.
-- The pane shares the Git sidebar Diff view's toolbars, file headers, tree, context expansion, hunk actions and comment popover. History, branch/network controls and the commit box stay outside the pane.
+- The pane shares the Git sidebar Diff view's toolbars, file headers, tree, context expansion, hunk actions and comment popover. History, branch controls and the commit box stay outside the pane.
 - Pane actions bind to the captured repository and managed execution target, not the sidebar's currently focused terminal. Captured comparisons are read-only; Finder and external application actions require a local repository.
 - PR review panes are not part of the agreed Ibudo shape.
 - GitHub PR list/create/open actions belong in the Git sidebar/panel model, not a PR review pane.
@@ -47,8 +47,8 @@ Git sidebar panel structure:
 
 | Section | Contents |
 | --- | --- |
-| Header | repo name/root, current branch, refresh/fetch, overflow menu |
-| Sync | ahead/behind, fetch, pull, push, publish branch |
+| Header | repo name/root, current branch, refresh, overflow menu |
+| Sync | ahead/behind counts; fetch, pull, push and publish run from the command palette |
 | Diff tab | staged, unstaged, untracked, counts, stage all/unstage all, open Diff pane |
 | Commit | message box, commit staged, commit all tracked |
 | History | recent commits preview, open commit diff |

@@ -142,7 +142,11 @@ public enum GitHubEnvironmentScope {
       if let existing = credentials[host] {
         task = existing
       } else {
-        task = Task { try await resolver.token(host: host, root: root, environment: environment) }
+        task = Task {
+          try await GitHubMergeTiming.read("token") {
+            try await resolver.token(host: host, root: root, environment: environment)
+          }
+        }
         credentials[host] = task
       }
       return try await withTaskCancellationHandler {
@@ -169,7 +173,11 @@ public enum GitHubEnvironmentScope {
           GitHubEnvironmentScope.environmentResolver
           ?? GitHubEnvironmentScope.defaultEnvironmentResolver
           ?? resolver
-        task = Task { try await effectiveResolver.resolve(root: root) }
+        task = Task {
+          try await GitHubMergeTiming.read("environment") {
+            try await effectiveResolver.resolve(root: root)
+          }
+        }
         resolution = task
       }
       return try await withTaskCancellationHandler {

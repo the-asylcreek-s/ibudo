@@ -33,7 +33,6 @@ struct GitPanelView: View {
   let dispatch: (ActionRequest) -> ActionDispatchResult
   let currentActionContext: () -> ActionContextSnapshot
   let dispatchBranchAction: GitBranchPickerDispatch
-  let dispatchRemoteSyncAction: GitPanelRemoteSyncDispatch
   let updateCommitDraft: (String) -> Void
   let updateInteraction: (GitPanelInteraction) -> Void
 
@@ -54,13 +53,6 @@ struct GitPanelView: View {
         )
       )
     },
-    dispatchRemoteSyncAction: @escaping GitPanelRemoteSyncDispatch = { _, _, completion in
-      completion(
-        .unavailable(
-          ActionUnavailable(
-            reason: "Action dispatch unavailable",
-            diagnosticCode: "dispatch_unavailable")))
-    },
     updateCommitDraft: @escaping (String) -> Void = { _ in },
     updateInteraction: @escaping (GitPanelInteraction) -> Void = { _ in }
   ) {
@@ -71,7 +63,6 @@ struct GitPanelView: View {
     self.dispatch = dispatch
     self.currentActionContext = currentActionContext
     self.dispatchBranchAction = dispatchBranchAction
-    self.dispatchRemoteSyncAction = dispatchRemoteSyncAction
     self.updateCommitDraft = updateCommitDraft
     self.updateInteraction = updateInteraction
   }
@@ -197,7 +188,6 @@ struct GitPanelView: View {
             model: model,
             currentActionContext: currentActionContext,
             dispatchBranchAction: dispatchBranchAction,
-            dispatchRemoteSyncAction: dispatchRemoteSyncAction,
             updateInteraction: updateInteraction
           )
           GitPanelCommitBox(

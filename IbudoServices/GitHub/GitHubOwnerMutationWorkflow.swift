@@ -3,7 +3,8 @@ import IbudoCore
 import os
 
 public actor GitHubOwnerMutationWorkflow {
-  private static let pollIntervalForTestingLock = OSAllocatedUnfairLock<Duration?>(initialState: nil)
+  private static let pollIntervalForTestingLock = OSAllocatedUnfairLock<Duration?>(
+    initialState: nil)
   public static var pollIntervalForTesting: Duration? {
     get { pollIntervalForTestingLock.withLock { $0 } }
     set { pollIntervalForTestingLock.withLock { $0 = newValue } }
@@ -119,6 +120,7 @@ public actor GitHubOwnerMutationWorkflow {
         let final = await followCleanup(receipt) {
           try await attempt.owner.complete(attempt.operationID)
         }
+        GitHubMergeTiming.current?.markOwnerPhase(final)
         cleanupWaits[attempt.operationID] = nil
         if final.result != nil { pending[repository] = nil }
         if !Task.isCancelled { await onCleanup(final) }
@@ -191,6 +193,7 @@ public actor GitHubOwnerMutationWorkflow {
         if fresh { try await Task.sleep(for: Self.pollIntervalForTesting ?? .milliseconds(250)) }
         status = try await read()
         fresh = true
+        await GitHubMergeTiming.reportProgress(status)
       } catch ServerServiceError.timeout, ServerServiceError.disconnected,
         ServerServiceError.transport
       {
@@ -207,11 +210,18 @@ public actor GitHubOwnerMutationWorkflow {
     read: () async throws -> ServerGitHubMutationStatus
   ) async -> ServerGitHubMutationStatus {
     var status = initial
+    GitHubMergeTiming.current?.markOwnerPhase(status)
+    await GitHubMergeTiming.reportProgress(status)
     while status.running && status.result == nil && !(stopAtCleanup && status.isMergeCleanupPending)
     {
       do {
         try await Task.sleep(for: Self.pollIntervalForTesting ?? .milliseconds(250))
+        let previous = status.phase
         status = try await read()
+        if status.phase != previous {
+          GitHubMergeTiming.current?.markOwnerPhase(status)
+          await GitHubMergeTiming.reportProgress(status)
+        }
       } catch {
         return status
       }

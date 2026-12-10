@@ -102,7 +102,7 @@ final class GitHubModalCoordinator: NSObject {
   private var targetID: String?
   private var context: ActionContextSnapshot?
   private var continuation: CheckedContinuation<GitHubModalOutcome, Never>?
-  private weak var sheetParentWindow: NSWindow?
+  private(set) weak var sheetParentWindow: NSWindow?
   private var clearsPresentationReferencesOnCompletion = false
   private var origin: GitPanelFocusOrigin?
   private var applicationUpdateObserver: NSObjectProtocol?
@@ -110,11 +110,11 @@ final class GitHubModalCoordinator: NSObject {
   private var createValidationGeneration = 0
   private var createSelectionIsValid = false
   private var createCanSubmit = false
-  private var submissionIsTerminal = false
+  var submissionIsTerminal = false
   private var retainsCreateValueOnTerminalCancel = false
   private var createLoadFailed = false
   private var createRequest: GitHubCreateModalRequest?
-  private var mergeDidDismiss: (() -> Void)?
+  var mergeDidDismiss: (() -> Void)?
   var mergeRequest: GitHubMergeModalRequest?
   private var confirmationRequest: GitHubConfirmationModalRequest?
 
@@ -243,25 +243,6 @@ final class GitHubModalCoordinator: NSObject {
     mergeStateForTesting?.failLoading(message)
   }
 
-  func afterMergeDismissal(formID: String, _ operation: @escaping () -> Void) {
-    if mergeRequest?.formID == formID, continuation != nil {
-      mergeDidDismiss = operation
-    } else {
-      operation()
-    }
-  }
-
-  func showMergeCleanupIssues(_ details: String) {
-    let alert = NSAlert()
-    alert.messageText = "Merge completed with cleanup issues"
-    alert.informativeText = details
-    if let window = sheetParentWindow ?? presentationWindow(origin: nil) {
-      alert.beginSheetModal(for: window)
-    } else {
-      alert.runModal()
-    }
-  }
-
   func invalidateIfNeeded() {
     guard let targetID, let context, continuation != nil,
       !isValid(targetID, context)
@@ -296,7 +277,7 @@ final class GitHubModalCoordinator: NSObject {
     return true
   }
 
-  private func presentationWindow(origin: GitPanelFocusOrigin?) -> NSWindow? {
+  func presentationWindow(origin: GitPanelFocusOrigin?) -> NSWindow? {
     origin?.windowForPresentation ?? NSApp.keyWindow ?? NSApp.mainWindow
       ?? NSApp.windows.first(where: \.isVisible)
   }
@@ -372,10 +353,13 @@ final class GitHubModalCoordinator: NSObject {
     if mode == .create { createStateForTesting?.feedback = nil }
     let mergeClick = request.id == "github.merge_pull_request" ? Date() : nil
     setPending(true)
+    let progress = mergeClick.flatMap(beginMergeProgress)
     scheduleSubmission { [weak self] in
       guard let self else { return }
       let result = await GitHubMergeTiming.$clickAcceptedAt.withValue(mergeClick) {
-        await self.dispatch(request, context, confirmation)
+        await GitHubMergeTiming.$progress.withValue(progress) {
+          await self.dispatch(request, context, confirmation)
+        }
       }
       guard let targetID = self.targetID, self.isValid(targetID, context) else {
         self.clearCreateForm()
@@ -386,10 +370,7 @@ final class GitHubModalCoordinator: NSObject {
       case .succeeded:
         self.clearRetainedCreateValue()
         self.clearCreateForm()
-        if let formID = self.mergeRequest?.formID {
-          self.mergeFormValues.removeValue(forKey: formID)
-        }
-        self.finish(.succeeded)
+        self.finishSucceededSubmission()
       case .unavailable(let unavailable):
         if self.mode == .merge,
           unavailable.diagnosticCode == "github_merge_cleanup_incomplete"
@@ -433,10 +414,12 @@ final class GitHubModalCoordinator: NSObject {
     }
     clearCreateForm()
     if let formID = mergeRequest?.formID { mergeFormValues.removeValue(forKey: formID) }
-    finish(.cancelled)
+    finish(mergeStateForTesting?.isMerged == true ? .succeeded : .cancelled)
   }
 
-  private func finish(_ outcome: GitHubModalOutcome) {
+  var isPresenting: Bool { continuation != nil }
+
+  func finish(_ outcome: GitHubModalOutcome) {
     guard continuation != nil else { return }
     complete(outcome)
   }
@@ -567,7 +550,9 @@ final class GitHubModalCoordinator: NSObject {
     case .create:
       createStateForTesting?.feedback = message
       createStateForTesting?.feedbackKind = .error
-    case .merge: mergeStateForTesting?.feedback = message
+    case .merge:
+      mergeStateForTesting?.endProgress()
+      mergeStateForTesting?.feedback = message
     case .confirmation: confirmationStateForTesting?.feedback = message
     case nil: break
     }
@@ -609,7 +594,7 @@ final class GitHubModalCoordinator: NSObject {
     }
   }
 
-  private func setPending(_ pending: Bool) {
+  func setPending(_ pending: Bool) {
     createStateForTesting?.isPending = pending
     mergeStateForTesting?.isPending = pending
     confirmationStateForTesting?.isPending = pending

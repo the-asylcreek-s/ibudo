@@ -58,6 +58,34 @@ func httpFixture(t *testing.T, handler http.HandlerFunc) (*Service, remotegit.Re
 	}
 	return service, request
 }
+func TestWorkflowRequestsReuseOneConnection(t *testing.T) {
+	t.Parallel()
+	service, request := httpFixture(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) })
+	var transports, dials atomic.Int32
+	fixtureTransport := service.transport
+	service.transport = func(env map[string]string, root string) (*http.Transport, error) {
+		transports.Add(1)
+		transport, err := fixtureTransport(env, root)
+		if err != nil {
+			return nil, err
+		}
+		dial := transport.DialContext
+		transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+			dials.Add(1)
+			return dial(ctx, network, address)
+		}
+		return transport, nil
+	}
+	for range 3 {
+		if result := execute(service, request); result.StatusCode != 200 {
+			t.Fatal(result)
+		}
+	}
+	if transports.Load() != 1 || dials.Load() != 1 {
+		t.Fatal(transports.Load(), dials.Load())
+	}
+}
+
 func TestHTTPAuthenticationBoundsHeadersAndNoFallback(t *testing.T) {
 	t.Parallel()
 	var calls atomic.Int32

@@ -164,7 +164,6 @@ final class RuntimeLaunchBootstrapGitRemoteSyncTests: XCTestCase {
     }
     let firstPanel = GitPanelModel(
       state: .resolved(firstContext), transient: firstTransient)
-    XCTAssertEqual(firstPanel.remoteSync?.pendingTitle, "Pushing…")
     XCTAssertEqual(
       firstPanel.remoteSync?.outcomeTitle,
       "The remote result could not be confirmed.")
@@ -198,7 +197,6 @@ final class RuntimeLaunchBootstrapGitRemoteSyncTests: XCTestCase {
     XCTAssertEqual(returnedTransient.remoteSyncProjection?.projection, projection)
     let returnedPanel = GitPanelModel(
       state: .resolved(returnedContext), transient: returnedTransient)
-    XCTAssertEqual(returnedPanel.remoteSync?.pendingTitle, "Pushing…")
     XCTAssertEqual(
       returnedPanel.remoteSync?.outcomeTitle,
       "The remote result could not be confirmed.")
@@ -244,7 +242,7 @@ final class RuntimeLaunchBootstrapGitRemoteSyncTests: XCTestCase {
       .accepted(.publish(all)))
   }
 
-  func testFactoryKeepsAttachedPushIdentityAcrossTemporaryAvailability() async throws {
+  func testFactoryProjectsPushAvailabilityAcrossTemporaryStates() async throws {
     let repository = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repository) }
     let runtime = try makeRuntime(defaultTerminalCWD: repository.path)
@@ -285,14 +283,9 @@ final class RuntimeLaunchBootstrapGitRemoteSyncTests: XCTestCase {
           operationID: GitOperationID("busy"), action: .push)))
     var transient = nativeWorkspaceTabGitPanelTransientState(
       tabID: context.workspaceTabID, runtime: runtime)
-    XCTAssertEqual(transient.remoteSyncHasTrackingAuthority, true)
     guard case .unavailable(.busy) = transient.remoteSyncAvailability?.push else {
       return XCTFail("Expected busy Push availability")
     }
-    XCTAssertEqual(
-      GitPanelModel(state: .resolved(context), transient: transient)
-        .remoteSync?.pushOrPublish.title,
-      "Push")
 
     runtime.gitFocusedRepoRuntimeStore.clearRemoteSyncProjections()
     runtime.gitFocusedRepoRuntimeStore.publishRemoteSync(
@@ -306,10 +299,6 @@ final class RuntimeLaunchBootstrapGitRemoteSyncTests: XCTestCase {
     guard case .unavailable(.unresolvedOutcome) = transient.remoteSyncAvailability?.push else {
       return XCTFail("Expected unresolved Push availability")
     }
-    XCTAssertEqual(
-      GitPanelModel(state: .resolved(context), transient: transient)
-        .remoteSync?.pushOrPublish.title,
-      "Push")
 
     runtime.gitFocusedRepoRuntimeStore.clearRemoteSyncProjections()
     let staleContext = Self.context(context, snapshot: snapshot(.stale))
@@ -319,11 +308,6 @@ final class RuntimeLaunchBootstrapGitRemoteSyncTests: XCTestCase {
     guard case .unavailable(.staleAuthority) = transient.remoteSyncAvailability?.push else {
       return XCTFail("Expected stale Push availability")
     }
-    XCTAssertEqual(transient.remoteSyncHasTrackingAuthority, true)
-    XCTAssertEqual(
-      GitPanelModel(state: .resolved(staleContext), transient: transient)
-        .remoteSync?.pushOrPublish.title,
-      "Push")
   }
 
   func testRuntimeActionResolutionRefusesOnlyOptionLikePull() async throws {

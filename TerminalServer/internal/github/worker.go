@@ -30,14 +30,10 @@ func prepareGitHubMutation(ctx context.Context, checkout *gitrepository.GitHubMu
 		}
 	case "merge":
 		m := input.Merge
-		pr, code := checkout.PullRequest(ctx, input.Number)
-		if code != "" {
-			return intent, code
-		}
+		// The worker reads the pull request and checks the same facts right
+		// before dispatch, so admission does not read it a second time.
+		var code string
 		intent.Head, intent.HeadRepository = m.Head, strings.ToLower(m.HeadRepository)
-		if !matchesGitHubHead(pr, intent) || "refs/heads/"+pr.BaseRefName != m.BaseRef || pr.State != "OPEN" || pr.IsDraft {
-			return intent, "stale_context"
-		}
 		intent.BaseRef = m.BaseRef
 		intent.MergeMode, intent.MergeMethod = m.Mode, m.Method
 		intent.Cleanup = m.cleanup()
