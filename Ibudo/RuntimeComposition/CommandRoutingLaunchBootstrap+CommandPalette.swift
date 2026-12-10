@@ -84,7 +84,7 @@ extension CommandRoutingLaunchBootstrap {
     }
     dependencies.foundation.controllerReference.sshProfileObservation =
       dependencies.inputs.ssh.observeProfileChanges([.databaseSnapshot]) { [weak controller] in
-        controller?.refreshResultsIfOpen()
+        controller?.refreshResultsIfOpen(whenShowing: [.ssh, .action])
         runtimeReference.runtime?.refreshSSHProfilePaneProjection()
       }
     ControllerBuilder.observeWorkspaceSwitcher(
