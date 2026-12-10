@@ -24,4 +24,42 @@ public enum GitHubPullRequestMergePolicy {
     return try? GitHubMergeAuthorizationBinding(
       authority: authority, selectedMethod: selectedMethod)
   }
+
+  /// Why an ordinary merge would be refused. Empty exactly when `authorize` would pass on
+  /// these facts; without checks, only GitHub's merge state speaks for them.
+  public static func blockers(
+    summary: GitHubPullRequestSummary, checks: GitHubCheckSummary?
+  ) -> [GitHubMergeBlocker] {
+    var blockers: [GitHubMergeBlocker] = []
+    if summary.isDraft || summary.mergeState == .draft { blockers.append(.draft) }
+    if summary.mergeability == .conflicting || summary.mergeState == .dirty {
+      blockers.append(.conflicts)
+    } else if summary.mergeability == .unknown || summary.mergeState == .unknown {
+      blockers.append(.checkingMergeability)
+    }
+    // A review decision blocks only when GitHub's merge state says something does.
+    switch summary.mergeState == .clean ? nil : summary.reviewDecision {
+    case .reviewRequired: blockers.append(.reviewRequired)
+    case .changesRequested: blockers.append(.changesRequested)
+    case .approved, nil: break
+    }
+    if let checks {
+      let counts = checks.counts
+      let total =
+        counts.pass + counts.fail + counts.pending + counts.skipping + counts.cancelled
+        + counts.unknown
+      switch checks.overallStatus {
+      case .passing, .noChecks: break
+      case .pending, .unknown:
+        blockers.append(.checksRunning(done: total - counts.pending - counts.unknown, total: total))
+      case .failing, .cancelled, .skipping:
+        blockers.append(.checksFailing(failed: counts.fail + counts.cancelled, total: total))
+      }
+    }
+    if summary.mergeState == .behind { blockers.append(.behind) }
+    if blockers.isEmpty, summary.state != .open || summary.mergeState != .clean {
+      blockers.append(.blockedByRules)
+    }
+    return blockers
+  }
 }
