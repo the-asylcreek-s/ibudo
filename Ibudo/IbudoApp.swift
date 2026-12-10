@@ -101,15 +101,17 @@ struct IbudoApp: App {
       let composerOwner = runtime?.workspaceServicesIdentity
       let composerSelection = runtime?.remoteServers.workspaceSelectionRevision
       let composerGraph = runtime?.remoteServers.activeGraph
+      // Offline or still loading. An online server that only lacks newer methods keeps the bell.
       let remoteWorkspaceUnavailable: @MainActor @Sendable () -> Bool = {
-        if let composerGraph { return composerGraph.actionRefusal("composer.toggle") != nil }
+        if let composerGraph { return !composerGraph.servicesAvailable }
         return runtime?.workspaceServices.isLocal == false
       }
       let composerProjection: @MainActor @Sendable () -> WorkspaceTabComposerProjection? = {
-        guard !remoteWorkspaceUnavailable() else { return nil }
         if let composerGraph {
+          guard composerGraph.actionRefusal("composer.toggle") == nil else { return nil }
           return composerGraph.composerProjection(for: composerGraph.tabStripModel.selectedTabID)
         }
+        guard runtime?.workspaceServices.isLocal != false else { return nil }
         guard let projection = workspaceTabActionContextProjection?.selectedComposerProjection
           ?? runtime?.selectedWorkspaceTabStore.selectedTabComposerProjection
         else { return nil }
