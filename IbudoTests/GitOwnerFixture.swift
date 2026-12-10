@@ -44,6 +44,9 @@ actor GitOwnerFixture: ServerServiceTransport {
   private var delayedStatusID: String?
   private var acknowledgedStatus = false
   private(set) var gitRequests = 0
+  /// Arguments of every repository Git command, in arrival order. Background refreshes also land
+  /// here, so assert on `mutatingGitCommands` or one verb rather than on `gitRequests`.
+  private(set) var gitCommands: [[String]] = []
   private(set) var stagedPaths: [String] = []
   private(set) var renamedBranches: [String] = []
   private(set) var stashAttempts = 0
@@ -68,6 +71,24 @@ actor GitOwnerFixture: ServerServiceTransport {
     self.previewText = previewText
     self.githubMethods = githubMethods
     self.ssh = ssh
+  }
+
+  private static let mutatingVerbs: Set<String> = [
+    "add", "restore", "reset", "commit", "checkout", "switch", "push", "pull", "merge", "rebase",
+    "cherry-pick", "rm", "clean", "apply",
+  ]
+
+  var mutatingGitCommands: [[String]] {
+    gitCommands.filter { command in
+      guard let verb = command.first else { return false }
+      return Self.mutatingVerbs.contains(verb)
+        || (verb == "stash" && command.contains("push"))
+        || (verb == "branch" && command.contains("--move"))
+    }
+  }
+
+  func gitCommandCount(verb: String) -> Int {
+    gitCommands.filter { $0.first == verb }.count
   }
 
   func changeFile(to file: String) {
@@ -377,6 +398,7 @@ actor GitOwnerFixture: ServerServiceTransport {
     default:
       XCTAssertEqual(request["root"] as? String, root)
       XCTAssertEqual(request["repository"] as? String, identity.serverID + "-repo")
+      gitCommands.append(args.filter { $0 != "--literal-pathspecs" })
       switch verb {
       case "status":
         let xy = staged ? "M." : ".M"

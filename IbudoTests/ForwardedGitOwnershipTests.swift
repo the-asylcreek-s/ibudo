@@ -34,7 +34,7 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
     assertSuccess(await lateLocalRefresh.value)
     try await local.waitForPausedStatus()
     addTeardownBlock { await local.resumeStatus() }
-    let localRequestsBeforeRemoteActions = await local.gitRequests
+    try await forceBackgroundRefresh(on: local)
 
     let graph = try fixture.activateRemote()
     assertSuccess(graph.dispatch(ActionRequest(id: "workspace_tab.toggle_git_sidebar")))
@@ -87,11 +87,11 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
       context: graph.actionContext()))
     try await remote.waitForStageAndLeaseRelease()
     let remoteStages = await remote.stagedPaths
-    let localRequests = await local.gitRequests
+    let localMutations = await local.mutatingGitCommands
     let remoteReleases = await remote.leaseReleases
     XCTAssertEqual(remoteStages, ["owner.txt"])
     XCTAssertEqual(remoteReleases, 1)
-    XCTAssertEqual(localRequests, localRequestsBeforeRemoteActions)
+    XCTAssertEqual(localMutations, [])
 
     await local.resumeStatus()
     try await local.waitForStatusAcknowledgement()
@@ -377,7 +377,8 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
     let viewerUpdates = await fixture.local.composerUpdates
     XCTAssertTrue(viewerUpdates.isEmpty)
     XCTAssertEqual(store.selectedTabComposerState?.composerDraft.sourceComments.first?.commentText, "Review owner diff")
-    let viewerCallsBeforeReveal = await fixture.local.gitRequests
+    try await forceBackgroundRefresh(on: fixture.local)
+    let viewerDiffsBeforeReveal = await fixture.local.gitCommandCount(verb: "diff")
     let ownerCallsBeforeReveal = await fixture.remote.gitRequests
     XCTAssertEqual(graph.openComposerSourceComment(comment.id, tabID: tabID), .updated)
     let changes = try await awaitDiffPane(in: store)
@@ -386,9 +387,9 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
       workspaceTabID: tabID, paneContentID: changes.id, displayIndex: 0, title: "Changes",
       kind: .diff, paneContent: changes, isKeyboardFocused: true))
     try await waitUntil { await fixture.remote.gitRequests > ownerCallsBeforeReveal }
-    let viewerCallsAfterReveal = await fixture.local.gitRequests
+    let viewerDiffsAfterReveal = await fixture.local.gitCommandCount(verb: "diff")
     let viewerComments = await fixture.local.composerAdds
-    XCTAssertEqual(viewerCallsAfterReveal, viewerCallsBeforeReveal)
+    XCTAssertEqual(viewerDiffsAfterReveal, viewerDiffsBeforeReveal)
     XCTAssertTrue(viewerComments.isEmpty)
 
     fixture.servers.activateLocal()
@@ -558,14 +559,16 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
   func testOlderOwnerWithoutGitRejectsStageAll() async throws {
     let fixture = try await makeLocalGitFixture(ownerAdvertisesGit: false)
     let graph = try fixture.activateRemote()
-    let localBefore = await fixture.local.gitRequests
+    try await forceBackgroundRefresh(on: fixture.local)
     XCTAssertEqual(
       fixture.runtime.actionDispatcher.dispatch(
         ActionRequest(id: "git.stage_all"), context: graph.actionContext()),
       .unavailable(ForwardedWorkspaceGraph.gitUnavailable))
-    let localAfter = await fixture.local.gitRequests
+    let localMutations = await fixture.local.mutatingGitCommands
+    let remoteMutations = await fixture.remote.mutatingGitCommands
     let remoteRequests = await fixture.remote.gitRequests
-    XCTAssertEqual(localAfter, localBefore)
+    XCTAssertEqual(localMutations, [])
+    XCTAssertEqual(remoteMutations, [])
     XCTAssertEqual(remoteRequests, 0)
   }
 
@@ -953,6 +956,15 @@ class ForwardedGitWorkspaceTestCase: XCTestCase {
     }
     throw ServerServiceError.timeout
   }
+
+  /// Wakes the viewer's Git watch and returns once the refresh it triggers has reached the fixture,
+  /// so a test can prove its assertion holds while background refreshes are in flight.
+  func forceBackgroundRefresh(on fixture: GitOwnerFixture) async throws {
+    let before = await fixture.gitRequests
+    await fixture.changeFile(to: "background-refresh.txt")
+    try await waitUntil { await fixture.gitRequests > before }
+  }
+
   func assertSuccess(_ result: ActionDispatchResult) {
     guard case .succeeded = result else { return XCTFail("Action failed: \(result)") }
   }
