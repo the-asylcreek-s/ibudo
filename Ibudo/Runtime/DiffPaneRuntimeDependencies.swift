@@ -201,8 +201,7 @@ struct DiffPaneRuntimeDependencies: Sendable {
     reconcileSharedDemands: ReconcileSharedDemands? = nil,
     submitSharedRefresh: SubmitSharedRefresh? = nil,
     copyText: @escaping CopyText = { text in
-      NSPasteboard.general.clearContents()
-      return NSPasteboard.general.setString(text, forType: .string)
+      NSPasteboard.general.replaceContents(withText: text)
     },
     recordFileActionFailure: @escaping RecordFileActionFailure = {},
     recordAcquisitionFailure: @escaping RecordAcquisitionFailure = {},

@@ -581,7 +581,8 @@ final class ForwardedFilesRuntime {
 
   func previewActions() -> FilePreviewActionHandlers {
     let external = FilePreviewExternalActions(
-      modelLookup: previews.model(for:), allowsViewerPaths: false)
+      modelLookup: previews.model(for:), allowsViewerPaths: false,
+      copyToPasteboard: (graph?.pasteboard ?? .general).textWriter())
     return FilePreviewActionHandlers(
       openChooser: { _ in .unavailable(Self.unavailable) },
       createOrFocusPreview: { [weak self] location, line, context in

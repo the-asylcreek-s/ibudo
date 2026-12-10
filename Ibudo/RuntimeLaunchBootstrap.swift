@@ -150,14 +150,9 @@ enum RuntimeLaunchBootstrap {
     clientDatabase: AppDatabase? = nil,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
     activityEventStore: (any ActivityEventSink)? = nil,
-    copyToPasteboard: @escaping @Sendable (String) -> Void = { text in
-      NSPasteboard.general.clearContents()
-      NSPasteboard.general.setString(text, forType: .string)
-    },
-    pasteboardCopyResult: @escaping @Sendable (String) -> Bool = { text in
-      NSPasteboard.general.clearContents()
-      return NSPasteboard.general.setString(text, forType: .string)
-    },
+    pasteboard: NSPasteboard = .general,
+    copyToPasteboard: (@Sendable (String) -> Void)? = nil,
+    pasteboardCopyResult: (@Sendable (String) -> Bool)? = nil,
     openSnippetEditor: @escaping @MainActor @Sendable (Snippet) -> Void = { _ in },
     openSnippetCreateEditor: @escaping @MainActor @Sendable () -> Void = {},
     importOpenSSHConfig:
@@ -303,6 +298,8 @@ enum RuntimeLaunchBootstrap {
       return .succeeded
     }
     let clientDatabase = clientDatabase ?? database
+    let pasteboardCopyResult = pasteboardCopyResult ?? pasteboard.textWriter()
+    let copyToPasteboard = copyToPasteboard ?? { _ = pasteboardCopyResult($0) }
     let inputs = RuntimeLaunchInputs(
       core: RuntimeLaunchInputs.Core(
         localServer: localServer,
@@ -319,6 +316,7 @@ enum RuntimeLaunchBootstrap {
           ?? ServerPortScanner(client: localServer.client, isLocal: true)
       ),
       presentation: RuntimeLaunchInputs.Presentation(
+        pasteboard: pasteboard,
         copyToPasteboard: copyToPasteboard,
         pasteboardCopyResult: pasteboardCopyResult,
         openSnippetEditor: openSnippetEditor,

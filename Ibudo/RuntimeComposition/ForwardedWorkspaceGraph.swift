@@ -43,6 +43,8 @@ final class ForwardedWorkspaceGraph {
   var notifyComposerFailure: @MainActor (String) -> Void = ComposerActionHandlers.presentSendFailure
   var composerFocus: (tabID: WorkspaceTabID, paneID: PaneContentID)?
   private let composerRemovalQueue: ComposerCommentRemovalQueue?
+  /// Where copy actions and terminal paste read and write; tests pass a private board.
+  let pasteboard: NSPasteboard
   private(set) lazy var composerCommentObserver: ComposerCommentObserver? =
     ServerComposerService.methods.isSubset(of: handshake.info.methods)
       ? ComposerCommentObserver(
@@ -102,10 +104,7 @@ final class ForwardedWorkspaceGraph {
     inputs: .init(
       webViewFactory: browserWebViewFactory, profileDataStoreProvider: .init(),
       searchEngine: browserSearchEngine, addressFocusRegistry: .init(),
-      pasteboardCopyResult: { text in
-        NSPasteboard.general.clearContents()
-        return NSPasteboard.general.setString(text, forType: .string)
-      },
+      pasteboardCopyResult: pasteboard.textWriter(),
       externalOpenURL: { NSWorkspace.shared.open($0) }, runtimeFocusSuppressionOverride: nil,
       focusRetryScheduler: BrowserFocusDispatchRetryScheduler()),
     trace: trace,
@@ -202,8 +201,10 @@ final class ForwardedWorkspaceGraph {
     clientDatabase: AppDatabase? = nil, composerRemovalQueue: ComposerCommentRemovalQueue? = nil,
     relay: LoopbackRelay? = nil, replacing previous: ForwardedWorkspaceGraph? = nil,
     sessionPersistenceScheduler: SessionPersistenceScheduling = SessionPersistenceDispatchScheduler(),
-    configurationProvider: (() -> ConfigurationBootstrapResult?)? = nil
+    configurationProvider: (() -> ConfigurationBootstrapResult?)? = nil,
+    pasteboard: NSPasteboard = .general
   ) throws {
+    self.pasteboard = pasteboard
     self.composerRemovalQueue = composerRemovalQueue
     self.sessionPersistenceScheduler = sessionPersistenceScheduler
     serverID = service.serverID
@@ -228,7 +229,7 @@ final class ForwardedWorkspaceGraph {
     self.browserWebViewFactory = browserWebViewFactory
     browserSearchEngine = configuration?.config.browser.defaultSearchEngine ?? .default
     lifecycle = WorkspaceTabTraceRecorder(runtimeTraceRecorder: trace)
-    terminalRuntimeRegistry = TerminalRuntimeRegistry(adapter: adapter)
+    terminalRuntimeRegistry = TerminalRuntimeRegistry(adapter: adapter, pasteboard: pasteboard)
     terminalBootstrap = TerminalRuntimeBootstrap(
       registry: terminalRuntimeRegistry, defaultTerminalCWD: home,
       runtimeTraceRecorder: trace, configuration: configuration,

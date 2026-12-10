@@ -289,9 +289,10 @@ final class FilePreviewSourceCommentTests: XCTestCase {
     let textView = try XCTUnwrap(container.scrollView.documentView as? NSTextView)
     textView.setSelectedRange(NSRange(location: 0, length: 7))
 
-    let pasteboard = NSPasteboard.general
+    // `copy(_:)` writes to the system pasteboard; this is the same write to a private one.
+    let pasteboard = makeTestPasteboard()
     pasteboard.clearContents()
-    textView.copy(nil)
+    XCTAssertTrue(textView.writeSelection(to: pasteboard, types: textView.writablePasteboardTypes))
 
     XCTAssertEqual(pasteboard.string(forType: .string), "copy me")
     XCTAssertTrue(textView.usesFindPanel)

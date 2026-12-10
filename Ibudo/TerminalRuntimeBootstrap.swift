@@ -64,6 +64,7 @@ struct TerminalRuntimeRegistryInputs {
   let activityEventStore: any ActivityEventSink
   let adapterFactory: TerminalRuntimeAdapterFactory
   let sshRemoteCapabilityRuntime: (any SSHRemoteCapabilityRuntimeManaging)?
+  var pasteboard: NSPasteboard = .general
 }
 
 @MainActor
@@ -216,7 +217,8 @@ public final class TerminalRuntimeBootstrap {
       runtimeTraceRecorder: inputs.runtimeTraceRecorder,
       activityEventStore: inputs.activityEventStore,
       adapterFactory: inputs.adapterFactory,
-      sshRemoteCapabilityRuntime: inputs.sshRemoteCapabilityRuntime
+      sshRemoteCapabilityRuntime: inputs.sshRemoteCapabilityRuntime,
+      pasteboard: inputs.pasteboard
     )
     return TerminalRuntimeRegistryAssembly(
       registry: registry,
@@ -556,12 +558,14 @@ public final class TerminalRuntimeBootstrap {
     runtimeTraceRecorder: RuntimeTraceRecorder,
     activityEventStore: any ActivityEventSink,
     adapterFactory: TerminalRuntimeAdapterFactory,
-    sshRemoteCapabilityRuntime: (any SSHRemoteCapabilityRuntimeManaging)?
+    sshRemoteCapabilityRuntime: (any SSHRemoteCapabilityRuntimeManaging)?,
+    pasteboard: NSPasteboard = .general
   ) -> TerminalRuntimeRegistry {
     let adapter = adapterFactory(configuration, runtimeTraceRecorder, activityEventStore)
     return TerminalRuntimeRegistry(
       adapter: adapter,
-      sshRemoteCapabilityRuntime: sshRemoteCapabilityRuntime
+      sshRemoteCapabilityRuntime: sshRemoteCapabilityRuntime,
+      pasteboard: pasteboard
     ) { event in
       recordTraceEvent(
         event,

@@ -68,7 +68,8 @@ extension ForwardedWorkspaceGraph {
       focusPaneKeyboardOwner: { [weak self] tabID, paneID, _, _ in
         guard let self, observesComposerTab(tabID) else { return .unavailable(Self.offlineAction) }
         return claimFocus(paneID, in: tabID)
-      })
+      },
+      copyToPasteboard: pasteboard.textWriter())
     actions.comments = .forwarded(graph: self)
     return actions
   }

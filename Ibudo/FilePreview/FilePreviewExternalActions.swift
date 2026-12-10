@@ -22,8 +22,7 @@ struct FilePreviewExternalActions {
     serverFiles: ServerFilesService? = nil,
     allowsViewerPaths: Bool = true,
     copyToPasteboard: @escaping (String) -> Bool = { value in
-      NSPasteboard.general.clearContents()
-      return NSPasteboard.general.setString(value, forType: .string)
+      NSPasteboard.general.replaceContents(withText: value)
     },
     revealInFinder: @escaping (URL) -> Bool = { url in
       NSWorkspace.shared.activateFileViewerSelecting([url])

@@ -91,11 +91,12 @@ public final class TerminalRuntimeRegistry {
   public init(
     adapter: TerminalRuntimeAdapter,
     sshRemoteCapabilityRuntime: (any SSHRemoteCapabilityRuntimeManaging)? = nil,
+    pasteboard: NSPasteboard = .general,
     traceRecorder: TerminalRuntimeTraceRecorder? = nil
   ) {
     self.adapter = adapter
     self.sshRemoteCapabilityRuntime = sshRemoteCapabilityRuntime
-    pasteboard = AppKitTerminalPasteboard()
+    self.pasteboard = AppKitTerminalPasteboard(pasteboard: pasteboard)
     self.traceRecorder = traceRecorder
     bindSSHProcessLifecycleStore()
     bindProcessExitHandler { [weak self] paneContentID, report in

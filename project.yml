@@ -1152,6 +1152,7 @@ targets:
       - IbudoTests/TestSupport/SSHCredentialOwnerFixture.swift
       - IbudoTests/TestSupport/TestFixtures.swift
       - IbudoTests/TestSupport/SessionRestoreFixture.swift
+      - IbudoTests/TestSupport/TestPasteboard.swift
       - IbudoTests/TerminalConfigReloadCoordinatorTests.swift
       - IbudoTests/AppThemeCoordinatorTests.swift
       - IbudoTests/RemoteServersRuntimeTests.swift

@@ -266,8 +266,9 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
       draft: SnippetDraft(title: "Paste", body: "echo hello\n"),
       at: Date(timeIntervalSince1970: 1)
     )
-    let adapter = RecordingPasteTerminalAdapter()
-    let runtime = try Self.runtime(database: database, terminalAdapter: adapter)
+    let board = makeTestPasteboard()
+    let adapter = RecordingPasteTerminalAdapter(pasteboard: board)
+    let runtime = try Self.runtime(database: database, terminalAdapter: adapter, pasteboard: board)
 
     XCTAssertSucceeded(
       runtime.actionDispatcher.dispatch(
@@ -288,8 +289,9 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
       draft: SnippetDraft(title: "Paste", body: "kubectl apply"),
       at: Date(timeIntervalSince1970: 1)
     )
-    let adapter = RecordingPasteTerminalAdapter()
-    let runtime = try Self.runtime(database: database, terminalAdapter: adapter)
+    let board = makeTestPasteboard()
+    let adapter = RecordingPasteTerminalAdapter(pasteboard: board)
+    let runtime = try Self.runtime(database: database, terminalAdapter: adapter, pasteboard: board)
     let tabID = try XCTUnwrap(runtime.selectedWorkspaceTabStore.selectedTabID)
     let sourceComment = try ComposerSourceComment(
       id: ComposerSourceCommentID("source-comment"),
@@ -386,7 +388,8 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
       draft: SnippetDraft(title: "Deploy", body: "kubectl apply\n"),
       at: Date(timeIntervalSince1970: 1)
     )
-    let terminalAdapter = RecordingPasteTerminalAdapter()
+    let board = makeTestPasteboard()
+    let terminalAdapter = RecordingPasteTerminalAdapter(pasteboard: board)
     let pasteboard = CopiedTextRecorder()
     let editorIntent = SnippetEditorIntentRecorder()
     var dispatchedRequests: [ActionRequest] = []
@@ -394,6 +397,7 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
       database: database,
       copyToPasteboard: pasteboard.copy,
       terminalAdapter: terminalAdapter,
+      pasteboard: board,
       postDispatchObserver: { request, _ in dispatchedRequests.append(request) },
       openSnippetEditor: editorIntent.open
     )
@@ -520,6 +524,7 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
     database: AppDatabase,
     copyToPasteboard: @escaping @Sendable (String) -> Void = { _ in },
     terminalAdapter: TerminalRuntimeAdapter? = nil,
+    pasteboard: NSPasteboard = .general,
     postDispatchObserver: ActionPostDispatchObserver? = nil,
     workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver? = nil,
     openSnippetEditor: @escaping @MainActor @Sendable (Snippet) -> Void = { _ in },
@@ -533,6 +538,7 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
       configuration: nil,
       database: database,
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      pasteboard: pasteboard,
       copyToPasteboard: copyToPasteboard,
       openSnippetEditor: openSnippetEditor,
       postDispatchObserver: postDispatchObserver,
@@ -693,6 +699,9 @@ final class RecordingPasteTerminalAdapter: TerminalRuntimeAdapter,
   private var hostViews: [PaneContentID: NSView] = [:]
   private(set) var pasteTargets: [PaneContentID] = []
   private(set) var deliveredPasteTexts: [String] = []
+  private let pasteboard: NSPasteboard
+
+  init(pasteboard: NSPasteboard = .general) { self.pasteboard = pasteboard }
 
   func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
     handles.insert(request.paneContentID)
@@ -735,7 +744,7 @@ final class RecordingPasteTerminalAdapter: TerminalRuntimeAdapter,
 
   func pasteFromClipboard(to paneContentID: PaneContentID) -> Bool {
     guard handles.contains(paneContentID),
-      let text = NSPasteboard.general.string(forType: .string)
+      let text = pasteboard.string(forType: .string)
     else {
       return false
     }

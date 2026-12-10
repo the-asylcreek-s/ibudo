@@ -33,6 +33,8 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
 
   /// Answers the `pane.create` of the graph `makeRuntime` made last.
   var paneServer: PaneCreateServer?
+  /// Where the runtime `makeRuntime` builds copies to, unless the test needs the system one.
+  lazy var pasteboard = makeTestPasteboard()
   static var fileMethods: Set<String> {
     ["files.list", "files.page", "files.search", "files.watch", "files.stat", "files.read"]
   }
@@ -351,9 +353,6 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
   }
 
   func testRemotePaletteCopiesOwnerPaths() async throws {
-    let clipboard = AppKitTerminalPasteboard()
-    let original = try XCTUnwrap(clipboard.snapshot())
-    defer { XCTAssertTrue(clipboard.restore(original)) }
     let owner = FilesOwnerFixture(
       replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))],
       files: ["/repo/nested/owner-needle.txt": "owner bytes"])
@@ -374,7 +373,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
         continue
       }
       XCTAssertFalse(palette.isOpen)
-      XCTAssertEqual(NSPasteboard.general.string(forType: .string), path)
+      XCTAssertEqual(pasteboard.string(forType: .string), path)
     }
   }
 
@@ -807,8 +806,11 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
     confirmPaletteAction: @escaping @MainActor (ActionConfirmationPrompt) -> Bool = { _ in false },
     localControlEndpointFactory: LocalControlEndpointFactory? = nil,
-    sshProfiles: SSHProfileRuntimeStore = SSHProfileRuntimeStore(loadProfiles: { [] })
+    sshProfiles: SSHProfileRuntimeStore = SSHProfileRuntimeStore(loadProfiles: { [] }),
+    usesSystemPasteboard: Bool = false
   ) async throws -> (IbudoRuntime, ForwardedWorkspaceGraph) {
+    // Ghostty reads `.general` itself, so a test pasting through a real terminal needs it.
+    let board = usesSystemPasteboard ? NSPasteboard.general : pasteboard
     let processState = FilesFixtureProcessState()
     let testName = name
     addTeardownBlock { @MainActor in processState.restore() }
@@ -819,13 +821,14 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
       filesServices: .server(ServerFilesService(client: localClient)),
       configuration: nil, database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: runtimeTraceRecorder,
+      pasteboard: board,
       confirmPaletteAction: confirmPaletteAction,
       sshProfileSearchRuntime: sshProfiles,
       sshService: ServerSSHService(client: localClient),
       postDispatchObserver: postDispatchObserver,
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() },
       localControlEndpointFactory: localControlEndpointFactory)
-    let runtime = RemoteServersRuntime(client: localClient) { _, epoch in
+    let runtime = RemoteServersRuntime(client: localClient, pasteboard: board) { _, epoch in
       let (owner, methods) = reconnect.flatMap {
         $0.owner.identity.epoch == epoch ? $0 : nil
       } ?? (owner, methods)
