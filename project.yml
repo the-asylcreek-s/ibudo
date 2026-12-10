@@ -481,6 +481,7 @@ targets:
           - RuntimeLaunchBootstrapGitRemoteSyncTests.swift
           - RuntimeLaunchBootstrapGitRemoteSyncEffectsTests.swift
           - RuntimeLaunchBootstrapGitRemoteSyncProductionTests.swift
+          - RuntimeLaunchBootstrapGitRemoteSyncServerTests.swift
           - RuntimeLaunchBootstrapGitRemoteSyncNotificationTests.swift
           - SSHCredentialKeychainProtectedAddTests.swift
           - SSHCredentialPrivacyAcceptanceSentinels.swift
@@ -1020,6 +1021,7 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapGitRemoteSyncTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitRemoteSyncEffectsTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitRemoteSyncProductionTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitRemoteSyncServerTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitRemoteSyncNotificationTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitSSHPrivacyTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitHubTests.swift
