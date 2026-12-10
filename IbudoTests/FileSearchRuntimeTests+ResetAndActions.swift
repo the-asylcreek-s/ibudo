@@ -170,7 +170,7 @@ extension FileSearchRuntimeTests {
       ),
       context: actionContext()
     )
-    await harness.drain()
+    await harness.settle(store)
 
     XCTAssertEqual(result, .succeeded)
     let snapshot = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1"))
@@ -262,7 +262,7 @@ extension FileSearchRuntimeTests {
       liveTabIDs: ["tab-1", "tab-2"]
     )
     harness.releaseReplaceAfterCancellationCheck()
-    await harness.drain()
+    await harness.settle(store)
 
     let replacedRootPaths = await harness.replacedRootPaths()
     XCTAssertFalse(replacedRootPaths.contains("/workspace/one"))
@@ -303,7 +303,7 @@ extension FileSearchRuntimeTests {
       ),
       context: actionContext()
     )
-    await harness.drain()
+    await harness.settle(store)
 
     let eventTypes = await harness.activityEventTypes()
     XCTAssertTrue(eventTypes.contains("file_search.rebuild.started"))
@@ -433,7 +433,7 @@ extension FileSearchRuntimeTests {
       context: actionContext()
     )
     await harness.waitForScanCount(1)
-    await harness.drain()
+    await harness.settle(store)
 
     XCTAssertEqual(result, .succeeded)
     let userActivityEventTypes = await harness.activityEventTypes()
@@ -453,8 +453,8 @@ extension FileSearchRuntimeTests {
       ),
       reason: "changed"
     )
-    await harness.waitForScanCount(2, timeout: .seconds(2))
-    await harness.drain()
+    await harness.waitForScanCount(2)
+    await harness.settle(store)
 
     let scans = await harness.scanRootPaths()
     XCTAssertEqual(scans.count, 2)

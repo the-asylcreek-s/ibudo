@@ -19,7 +19,7 @@ extension FileSearchRuntimeTests {
       context: actionContext(),
       fileTreePanelState: FileTreePanelState(rootContext: rootContext),
       liveTabIDs: ["tab-1"])
-    await harness.drain()
+    await harness.settle(store)
 
     let loads = await harness.snapshotLoadRootPaths()
     let scans = await harness.scanStartRootPaths()
@@ -41,9 +41,9 @@ extension FileSearchRuntimeTests {
     store.requestIndex(tabID: "tab-1")
     store.requestIndex(tabID: "tab-1")
     await harness.waitForScanCount(1)
-    await harness.drain()
+    await harness.settle(store)
     store.requestIndex(tabID: "tab-1")
-    await harness.drain()
+    await harness.settle(store)
 
     let scans = await harness.scanStartRootPaths()
     XCTAssertEqual(scans, ["/workspace"])
@@ -67,7 +67,7 @@ extension FileSearchRuntimeTests {
     await harness.waitForSnapshotLoadStart(rootPath: "/workspace")
 
     store.requestIndex(tabID: "tab-1")
-    await harness.drain()
+    await harness.settleQuiet()
     let scansDuringLoad = await harness.scanStartRootPaths()
     XCTAssertEqual(scansDuringLoad, [])
 
@@ -95,11 +95,11 @@ extension FileSearchRuntimeTests {
     await reconcile(first)
     store.requestIndex(tabID: "tab-1")
     await harness.waitForScanCount(1)
-    await harness.drain()
+    await harness.settle(store)
 
     // A new root in the same tab does not inherit the request.
     await reconcile(second)
-    await harness.drain()
+    await harness.settle(store)
     var scans = await harness.scanStartRootPaths()
     XCTAssertEqual(scans, ["/workspace/one"])
 
@@ -130,7 +130,7 @@ extension FileSearchRuntimeTests {
       sourcePaneContentID: "pane-1")
 
     store.markActiveRootStaleAndRebuild(scope: scope, reason: "changed")
-    await harness.drain()
+    await harness.settle(store, until: { await harness.staleRootPaths().count >= 1 })
 
     let scansAfterChange = await harness.scanStartRootPaths()
     let staleRoots = await harness.staleRootPaths()
@@ -142,7 +142,7 @@ extension FileSearchRuntimeTests {
 
     // Further changes do not write the marker again, and the first request rebuilds.
     store.markActiveRootStaleAndRebuild(scope: scope, reason: "changed")
-    await harness.drain()
+    await harness.settle(store)
     let staleRootsAfterSecondChange = await harness.staleRootPaths()
     XCTAssertEqual(staleRootsAfterSecondChange, ["/workspace"])
     store.requestIndex(tabID: "tab-1")
@@ -173,7 +173,7 @@ extension FileSearchRuntimeTests {
       context: actionContext(),
       fileTreePanelState: FileTreePanelState(rootContext: rootContext),
       liveTabIDs: ["tab-1", "tab-2"])
-    await harness.drain()
+    await harness.settle(store, until: { await harness.staleRootPaths().count >= 1 })
 
     let scans = await harness.scanStartRootPaths()
     let staleRoots = await harness.staleRootPaths()
@@ -198,7 +198,7 @@ extension FileSearchRuntimeTests {
         workspaceID: "workspace-1", workspaceTabID: "tab-1", rootPath: "/workspace",
         sourcePaneContentID: "pane-1"),
       reason: "changed")
-    await harness.drain()
+    await harness.settle(store)
 
     let scans = await harness.scanStartRootPaths()
     let staleRoots = await harness.staleRootPaths()
@@ -221,11 +221,11 @@ extension FileSearchRuntimeTests {
 
     store.requestIndex(tabID: "tab-1")
     await harness.waitForScanCount(1)
-    await harness.drain()
+    await harness.settle(store)
     XCTAssertEqual(store.currentRootSnapshot(for: "tab-1")?.status, .unavailable(.missing))
     for _ in 0..<3 {
       store.requestIndex(tabID: "tab-1")
-      await harness.drain()
+      await harness.settle(store)
     }
 
     let scans = await harness.scanStartRootPaths()
