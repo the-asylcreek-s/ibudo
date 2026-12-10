@@ -307,6 +307,7 @@ public enum GitHubParsers {
         headObjectID: GitObjectID(wire.headRefOid), headRepositoryID: headRepository,
         crossRepository: crossRepository(wire.isCrossRepository),
         mergeability: mergeability(wire.mergeable), mergeState: mergeState(wire.mergeStateStatus),
+        reviewDecision: wire.reviewDecision.flatMap(reviewDecision),
         url: url, updatedAt: date,
         author: wire.author.map {
           GitHubAuthor(login: $0.login, avatarURL: includesAvatars ? $0.avatarUrl.flatMap(URL.init(string:)) : nil)
@@ -366,6 +367,10 @@ public enum GitHubParsers {
 
   private static func mergeState(_ value: String) -> GitHubPullRequestMergeState {
     GitHubPullRequestMergeState(rawValue: value.lowercased()) ?? .unknown
+  }
+
+  private static func reviewDecision(_ value: String) -> GitHubReviewDecision? {
+    GitHubReviewDecision(rawValue: value.lowercased())
   }
 
   private static func mergeMethod(_ value: String?) -> GitHubMergeMethod? {
@@ -428,6 +433,7 @@ private struct PullRequestWire: Decodable {
   let isCrossRepository: Bool?
   let mergeable: String
   let mergeStateStatus: String
+  let reviewDecision: String?
   let url: String
   let updatedAt: String
 }

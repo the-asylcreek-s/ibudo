@@ -15,10 +15,16 @@ extension GitHubWorkflowCoordinator {
     return executorReference.executor.openMerge(
       WorkflowMergePresentationInvocation(
         targetID: targetID, authority: authority, context: context,
+        // Each load, including the open sheet's refreshes, starts from the target's current
+        // pull request, which an earlier load may have refreshed.
         prepare: { [weak self] in
-          await self?.prepareMergePresentation(
-            targetID: targetID, target: target,
-            authority: authority, summary: summary)
+          guard let self, let target = self.targets[targetID],
+            let authority = self.validatedAuthority(
+              for: "github.open_merge_pull_request_modal", target: target),
+            let summary = authority.pullRequest
+          else { return nil }
+          return await self.prepareMergePresentation(
+            targetID: targetID, target: target, authority: authority, summary: summary)
         }))
   }
 

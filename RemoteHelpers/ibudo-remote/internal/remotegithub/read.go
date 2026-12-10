@@ -34,7 +34,7 @@ type ReadResult struct {
 
 const pullRequestFields = `
 	number title state isDraft baseRefName headRefName headRefOid author { login avatarUrl(size:64) }
-	headRepository { nameWithOwner url } isCrossRepository mergeable mergeStateStatus url updatedAt
+	headRepository { nameWithOwner url } isCrossRepository mergeable mergeStateStatus reviewDecision url updatedAt
 `
 
 const repositoryFields = `

@@ -67,6 +67,54 @@ struct GitHubMergePullRequestSwiftPMTests {
         selectedMethod: .squash, consequence: .immediate) == nil)
   }
 
+  @Test
+  func blockersNameWhatStopsTheMerge() throws {
+    let fixture = try GitHubMutationFixture()
+    func blockers(_ detail: GitHubPullRequestDetail) -> [GitHubMergeBlocker] {
+      GitHubPullRequestMergePolicy.blockers(summary: detail.summary, checks: detail.checks)
+    }
+    #expect(blockers(try fixture.detail()) == [])
+    #expect(
+      blockers(try fixture.detail(mergeState: .blocked, reviewDecision: .reviewRequired))
+        == [.reviewRequired])
+    #expect(
+      blockers(
+        try fixture.detail(
+          mergeState: .blocked, reviewDecision: .changesRequested, checkStatus: .pending))
+        == [.changesRequested, .checksRunning(done: 0, total: 1)])
+    #expect(blockers(try fixture.detail(mergeability: .conflicting)) == [.conflicts])
+    #expect(blockers(try fixture.detail(mergeState: .behind)) == [.behind])
+    #expect(blockers(try fixture.detail(mergeState: .blocked)) == [.blockedByRules])
+    #expect(
+      blockers(try fixture.detail(checkStatus: .failing)) == [.checksFailing(failed: 1, total: 1)])
+    // GitHub reports clean, so a stale review decision does not block.
+    #expect(blockers(try fixture.detail(reviewDecision: .reviewRequired)) == [])
+  }
+
+  @Test
+  func noBlockersExactlyWhenTheClickWouldBeAuthorized() throws {
+    let fixture = try GitHubMutationFixture()
+    let authority = try fixture.ordinaryAuthority()
+    for mergeState in [GitHubPullRequestMergeState.clean, .blocked, .behind, .unstable, .unknown] {
+      for mergeability in [GitHubPullRequestMergeability.mergeable, .conflicting, .unknown] {
+        for checkStatus in GitHubCheckOverallStatus.allCases {
+          for draft in [false, true] {
+            let detail = try fixture.detail(
+              draft: draft, mergeability: mergeability, mergeState: mergeState,
+              reviewDecision: .reviewRequired, checkStatus: checkStatus)
+            let authorized =
+              GitHubPullRequestMergePolicy.authorize(
+                detail: detail, authority: authority, selectedMethod: .squash,
+                consequence: .immediate) != nil
+            let blockers = GitHubPullRequestMergePolicy.blockers(
+              summary: detail.summary, checks: detail.checks)
+            #expect(blockers.isEmpty == authorized, "\(mergeState) \(mergeability) \(checkStatus)")
+          }
+        }
+      }
+    }
+  }
+
   @Test(arguments: [
     GitHubHTTPResult.success(),
     .failure(exitCode: 1),
@@ -150,6 +198,7 @@ struct GitHubMutationFixture {
     state: GitHubPullRequestState = .open, draft: Bool = false,
     mergeability: GitHubPullRequestMergeability = .mergeable,
     mergeState: GitHubPullRequestMergeState = .clean,
+    reviewDecision: GitHubReviewDecision? = nil,
     checkStatus: GitHubCheckOverallStatus = .passing
   ) throws -> GitHubPullRequestDetail {
     let counts: GitHubCheckCounts
@@ -168,7 +217,8 @@ struct GitHubMutationFixture {
       baseRefName: value.baseRefName, headRefName: value.headRefName,
       headObjectID: value.headObjectID, headRepositoryID: value.headRepositoryID,
       crossRepository: value.crossRepository, mergeability: mergeability,
-      mergeState: mergeState, url: value.url, updatedAt: value.updatedAt)
+      mergeState: mergeState, reviewDecision: reviewDecision, url: value.url,
+      updatedAt: value.updatedAt)
     return GitHubPullRequestDetail(
       summary: adjusted, checks: GitHubCheckSummary(counts: counts))
   }

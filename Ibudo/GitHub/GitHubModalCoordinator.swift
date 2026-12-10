@@ -238,6 +238,21 @@ final class GitHubModalCoordinator: NSObject {
     return true
   }
 
+  /// The open merge sheet's state for `formID`, or nil once that sheet is gone.
+  func openMergeState(formID: String) -> GitHubMergePullRequestFormState? {
+    guard mergeRequest?.formID == formID, continuation != nil else { return nil }
+    return mergeStateForTesting
+  }
+
+  func refreshMerge(
+    formID: String, presentation: GitHubMergePullRequestFormPresentation
+  ) -> Bool {
+    guard let state = openMergeState(formID: formID) else { return false }
+    state.refresh(presentation)
+    mergeFormDidChange()
+    return true
+  }
+
   func failMergeLoading(formID: String, message: String) {
     guard mergeRequest?.formID == formID, continuation != nil else { return }
     mergeStateForTesting?.failLoading(message)
@@ -553,6 +568,8 @@ final class GitHubModalCoordinator: NSObject {
     case .merge:
       mergeStateForTesting?.endProgress()
       mergeStateForTesting?.feedback = message
+      // Re-read GitHub once so the sheet shows what blocked the merge.
+      mergeStateForTesting?.refreshRequested = true
     case .confirmation: confirmationStateForTesting?.feedback = message
     case nil: break
     }
