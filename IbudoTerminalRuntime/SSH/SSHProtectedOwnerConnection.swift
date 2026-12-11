@@ -45,7 +45,9 @@ public final class SSHProtectedOwnerConnection: @unchecked Sendable {
       setsockopt(
         descriptor, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
       guard
-        SSHProtectedOwnerPeer.verify(descriptor: descriptor, expectedBundle: expectedServerBundle),
+        SSHProtectedOwnerPeer.verify(
+          descriptor: descriptor, expectedBundle: expectedServerBundle,
+          stateDirectory: URL(fileURLWithPath: socketPath).deletingLastPathComponent()),
         Self.writeFrame(resource, descriptor: descriptor), Self.readResult(descriptor) == 1
       else { throw POSIXError(.EPERM) }
     } catch {
