@@ -3,9 +3,12 @@ import Foundation
 import Security
 
 /// Uses the full kernel audit token, the installed helper's designated requirement,
-/// and its canonical executable path. A forwarded socket identifies the forwarder.
+/// and one of its canonical executable paths (see `verify`). A forwarded socket identifies the forwarder.
 enum SSHProtectedOwnerPeer {
-  static func verify(descriptor: Int32, expectedBundle: URL) -> Bool {
+  /// `stateDirectory` is the server's `--state-dir`. A team-signed server runs from its per-user
+  /// install, `<state dir>-versions/<code directory hash>/<bundle>` (TerminalServer server_install.go),
+  /// so that location is canonical too.
+  static func verify(descriptor: Int32, expectedBundle: URL, stateDirectory: URL) -> Bool {
     var token = [UInt32](repeating: 0, count: 8)
     var size = socklen_t(token.count * MemoryLayout<UInt32>.size)
     let status = token.withUnsafeMutableBytes {
@@ -39,11 +42,36 @@ enum SSHProtectedOwnerPeer {
         actualStatic, SecCSFlags(rawValue: kSecCSSigningInformation), &actualInfo) == errSecSuccess,
       SecCodeCopySigningInformation(
         expected, SecCSFlags(rawValue: kSecCSSigningInformation), &expectedInfo) == errSecSuccess,
-      let actualURL = (actualInfo as? [String: Any])?[kSecCodeInfoMainExecutable as String] as? URL,
+      let actualInfo = actualInfo as? [String: Any],
+      let actualURL = actualInfo[kSecCodeInfoMainExecutable as String] as? URL,
       let expectedURL = (expectedInfo as? [String: Any])?[kSecCodeInfoMainExecutable as String]
         as? URL
     else { return false }
-    return actualURL.resolvingSymlinksInPath().standardizedFileURL
-      == expectedURL.resolvingSymlinksInPath().standardizedFileURL
+    let actualPath = canonicalPath(actualURL)
+    if actualPath == canonicalPath(expectedURL) { return true }
+    guard let hash = actualInfo[kSecCodeInfoUnique as String] as? Data else { return false }
+    return actualPath
+      == canonicalPath(
+        installedExecutable(
+          expectedBundle: expectedBundle, expectedExecutable: expectedURL,
+          stateDirectory: stateDirectory, codeDirectoryHash: hash))
+  }
+
+  static func installedExecutable(
+    expectedBundle: URL, expectedExecutable: URL, stateDirectory: URL, codeDirectoryHash: Data
+  ) -> URL {
+    let stateDirectory = stateDirectory.standardizedFileURL
+    return stateDirectory.deletingLastPathComponent()
+      .appendingPathComponent(stateDirectory.lastPathComponent + "-versions", isDirectory: true)
+      .appendingPathComponent(
+        codeDirectoryHash.map { String(format: "%02x", $0) }.joined(), isDirectory: true
+      )
+      .appendingPathComponent(expectedBundle.lastPathComponent, isDirectory: true)
+      .appendingPathComponent("Contents/MacOS", isDirectory: true)
+      .appendingPathComponent(expectedExecutable.lastPathComponent)
+  }
+
+  private static func canonicalPath(_ url: URL) -> URL {
+    url.resolvingSymlinksInPath().standardizedFileURL
   }
 }
