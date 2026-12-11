@@ -64,6 +64,9 @@ extension GhosttyTerminalRuntimeAdapter {
     }
 
     let generation = pendingSSHLaunch.request.generation
+    // The handle owns the session, so capturing the handle here would keep it,
+    // its controller, and the controller's managed config file alive.
+    let paneContentID = handle.paneContentID
 
     do {
       let sshSession = try sshSessionFactory.startSession(
@@ -71,10 +74,10 @@ extension GhosttyTerminalRuntimeAdapter {
         terminalSession: pendingSSHLaunch.terminalSession,
         outputBridge: pendingSSHLaunch.outputBridge,
         onExec: { [weak self] in
-          self?.sshProcessEvidenceHandler?(handle.paneContentID, generation, .execSucceeded)
+          self?.sshProcessEvidenceHandler?(paneContentID, generation, .execSucceeded)
         },
         onExit: { [weak self] report in
-          self?.sshSessionExited(handle.paneContentID, generation: generation, report: report)
+          self?.sshSessionExited(paneContentID, generation: generation, report: report)
         }
       )
       pendingSSHLaunch.sessionBox.setSession(sshSession)

@@ -83,11 +83,17 @@ extension ForwardedFilesOwnershipTests {
   }
 
   func testToolReadDisconnectKeepsRegistrationUntilExpiry() async throws {
-    let (server, graph) = try await showToolsBeforeDisconnect(ttl: 250)
+    // The expiry runs on the real monotonic clock with no seam, so the TTL has to outlast a loaded
+    // worker between the last good read and the "still registered" check.
+    let (server, graph) = try await showToolsBeforeDisconnect(ttl: 2_000)
     XCTAssertNotNil(graph.actionContext().lastTerminalLikePane?.resolvedTerminalContext?.remoteTools)
-    try await waitForFiles {
-      graph.actionContext().lastTerminalLikePane?.resolvedTerminalContext?.remoteTools == nil
+    let deadline = ContinuousClock.now + .seconds(8)
+    while graph.actionContext().lastTerminalLikePane?.resolvedTerminalContext?.remoteTools != nil,
+      ContinuousClock.now < deadline
+    {
+      try await Task.sleep(for: .milliseconds(5))
     }
+    XCTAssertNil(graph.actionContext().lastTerminalLikePane?.resolvedTerminalContext?.remoteTools)
     let failures = await server.failedToolReads
     XCTAssertGreaterThanOrEqual(failures, 1)
   }

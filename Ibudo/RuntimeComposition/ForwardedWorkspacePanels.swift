@@ -50,6 +50,7 @@ final class ForwardedWorkspacePanels {
   ]
 
   private weak var graph: ForwardedWorkspaceGraph?
+  private let pasteboard: NSPasteboard
   let ports: PortsPanelController
   let activity: ActivityDiagnosticsPanelController
   let snippets: ServerSnippetsRuntime
@@ -67,8 +68,12 @@ final class ForwardedWorkspacePanels {
   init(graph: ForwardedWorkspaceGraph) {
     self.graph = graph
     let client = graph.serviceClient
-    ports = Self.makePorts(client: client, route: { [weak graph] in graph?.relayedURL($0) })
-    activity = makeForwardedActivityPanel(client: client, copy: Self.copyPanelText)
+    let pasteboard = graph.pasteboard
+    self.pasteboard = pasteboard
+    let copy = pasteboard.textWriter()
+    ports = Self.makePorts(
+      client: client, copy: copy, route: { [weak graph] in graph?.relayedURL($0) })
+    activity = makeForwardedActivityPanel(client: client, copy: copy)
     let snippetsService = ServerSnippetsService(client: client)
     snippets = ServerSnippetsRuntime(service: snippetsService) { operation in
       let result = try await snippetsService.mutationResult(operation: operation)
@@ -147,17 +152,13 @@ final class ForwardedWorkspacePanels {
     diagnosticCode: "workspace_panel_unavailable")
 
   private static func makePorts(
-    client: ServerServiceClient, route: @escaping @MainActor (URL) -> URL?
+    client: ServerServiceClient, copy: @escaping @Sendable (String) -> Bool,
+    route: @escaping @MainActor (URL) -> URL?
   ) -> PortsPanelController {
     let scanner = ServerPortScanner(client: client)
     return PortsPanelController(
       scan: { _ in await scanner.scan(requestID: nil, generation: 0) },
-      copyURL: copyPanelText, openURL: { NSWorkspace.shared.open($0) }, routeURL: route)
-  }
-
-  private static func copyPanelText(_ text: String) -> Bool {
-    NSPasteboard.general.clearContents()
-    return NSPasteboard.general.setString(text, forType: .string)
+      copyURL: copy, openURL: { NSWorkspace.shared.open($0) }, routeURL: route)
   }
 
   func snippetActions() -> SnippetActionHandlers {
@@ -215,7 +216,7 @@ final class ForwardedWorkspacePanels {
           },
           update: { _, _ in nil }, delete: { _ in false },
           copyBody: { body in
-            MainActor.assumeIsolated { _ = Self.copyPanelText(body) }
+            MainActor.assumeIsolated { _ = self.pasteboard.replaceContents(withText: body) }
           },
           pasteSnippet: { [weak self] id, body in
             MainActor.assumeIsolated {

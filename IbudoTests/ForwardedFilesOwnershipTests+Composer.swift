@@ -25,7 +25,8 @@ extension ForwardedFilesOwnershipTests {
           expectedEpoch: owner.identity.epoch)),
       makeServerStatusView: { _, _, _ in NSView() })
     let (viewer, graph) = try await makeRuntime(
-      owner: owner, methods: ServerComposerService.methods, remoteAdapter: adapter)
+      owner: owner, methods: ServerComposerService.methods, remoteAdapter: adapter,
+      usesSystemPasteboard: true)
 
     var notices: [String] = []
     graph.notifyComposerFailure = { notices.append($0) }
@@ -266,7 +267,8 @@ extension ForwardedFilesOwnershipTests {
           expectedEpoch: owner.identity.epoch)),
       makeServerStatusView: { _, _, _ in NSView() })
     let (_, graph) = try await makeRuntime(
-      owner: owner, methods: ServerComposerService.methods, remoteAdapter: adapter)
+      owner: owner, methods: ServerComposerService.methods, remoteAdapter: adapter,
+      usesSystemPasteboard: true)
     graph.notifyComposerFailure = { _ in }
     adapter.confirmProgrammaticPaste = { _ in true }
     let store = graph.workspaceStore.selectedTabStore

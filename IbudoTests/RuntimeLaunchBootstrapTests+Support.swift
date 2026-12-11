@@ -209,10 +209,19 @@ extension RuntimeLaunchBootstrapTests {
   }
 
   final class InMemoryTraceLineSink: @unchecked Sendable {
-    private(set) var lines: [String] = []
+    private let lock = NSLock()
+    private var storage: [String] = []
+
+    var lines: [String] {
+      lock.lock()
+      defer { lock.unlock() }
+      return storage
+    }
 
     func enqueue(_ line: String) {
-      lines.append(line)
+      lock.lock()
+      defer { lock.unlock() }
+      storage.append(line)
     }
   }
 
@@ -547,4 +556,15 @@ func waitForCommandPaletteFileSearchSnapshot(
     try? await Task.sleep(nanoseconds: 2_000_000)
   }
   return runtime.fileSearchRuntimeStore.currentRootSnapshot(for: tabID)
+}
+
+/// Waits until the palette shows rows. The file-search observer refreshes results one main-actor
+/// hop after the index records change, and a reconcile can clear and reload them, so an idle search
+/// task does not mean the rows are current.
+@MainActor
+func waitForCommandPaletteRows(_ runtime: IbudoRuntime) async {
+  for _ in 0..<1_000 {
+    if !runtime.commandPaletteController.flatRows.isEmpty { return }
+    try? await Task.sleep(nanoseconds: 2_000_000)
+  }
 }

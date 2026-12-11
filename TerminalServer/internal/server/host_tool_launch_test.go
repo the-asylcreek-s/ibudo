@@ -119,7 +119,10 @@ func TestHostDefaultsNeovimRoutes(t *testing.T) {
 					socketFile.Close()
 					socket := socketFile.Name()
 					os.Remove(socket)
-					t.Cleanup(func() { _ = exec.Command(tmux, "-S", socket, "kill-server").Run() })
+					t.Cleanup(func() {
+						_ = exec.Command(tmux, "-S", socket, "kill-server").Run()
+						_ = os.Remove(socket) // tmux leaves the socket file behind
+					})
 					command = sshprofile.ShellQuote(tmux) + " -S " + sshprofile.ShellQuote(socket) + " -f /dev/null new-session " + sshprofile.ShellQuote(command)
 				}
 				c.send(t, request{Op: "input", Data: []byte("exec " + command + "\r")})

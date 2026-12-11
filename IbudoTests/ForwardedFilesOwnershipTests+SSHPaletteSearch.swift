@@ -27,7 +27,8 @@ extension ForwardedFilesOwnershipTests {
   /// A viewer showing the owner's SSH workspace with the SSH diff pane focused. The terminal
   /// has moved to `/srv/next`, so only the diff pane names `/repo`.
   func viewerWithFocusedSSHDiff(
-    localControlEndpointFactory: LocalControlEndpointFactory? = nil
+    localControlEndpointFactory: LocalControlEndpointFactory? = nil,
+    sshProfiles: SSHProfileRuntimeStore = SSHProfileRuntimeStore(loadProfiles: { [] })
   ) async throws -> (
     FilesOwnerFixture, OwnerPaneService, IbudoRuntime, ForwardedWorkspaceGraph
   ) {
@@ -37,7 +38,8 @@ extension ForwardedFilesOwnershipTests {
       owner: owner,
       methods: ForwardedGitRuntime.requiredMethods.union(["ssh.git.capabilities"])
         .union(CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods).union(Self.fileMethods),
-      localControlEndpointFactory: localControlEndpointFactory)
+      localControlEndpointFactory: localControlEndpointFactory,
+      sshProfiles: sshProfiles)
     let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
     let git = try XCTUnwrap(graph.git)
     assertSSHDiffAction(graph.dispatch(.init(id: "workspace_tab.toggle_git_sidebar")))
@@ -78,6 +80,8 @@ extension ForwardedFilesOwnershipTests {
       runtime.terminalRuntimeBootstrap.managedSSHRuntime?.cancelPreparations()
       await runtime.gitRuntimeCoordinator.stopRefreshRuntime()
     }
+    // A late usage-score load legitimately refreshes and re-ranks Files, so settle it before counting searches.
+    await runtime.waitForPendingCommandUsageLoad()
     let tabID = runtime.workspaceTabStore.selectedTabID
     runtime.terminalRuntimeBootstrap.prepareRestoredManagedSSH(in: runtime.workspaceTabStore)
     try await waitForFiles {
@@ -163,6 +167,29 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(palette.flatRows.map(\.subtitle), ["/repo/notes.txt"])
     let searches = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }
     XCTAssertEqual(searches, ["fs.search:/repo"])
+  }
+
+  /// Snippets, SSH profiles and GitHub data load in the background and can land while the palette
+  /// is open; none of them feeds a Files row, so none may repeat the remote search.
+  func testFilesScopeKeepsItsSSHSearchWhenUnrelatedSourcesRefresh() async throws {
+    let profiles = SSHProfileRuntimeStore(loadProfiles: { [] })
+    let (owner, ssh, viewer, graph) = try await viewerWithFocusedSSHDiff(sshProfiles: profiles)
+    let palette = viewer.commandPaletteController
+    await searchFiles("notes", in: palette, context: graph.actionContext())
+    let before = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }
+    XCTAssertEqual(before, ["fs.search:/repo"])
+
+    viewer.refreshSnippets()
+    graph.githubDidChange()
+    profiles.refresh()
+    await profiles.waitForPendingLoadForTesting()
+    await palette.waitForPendingSearchForTesting()
+
+    XCTAssertEqual(palette.flatRows.map(\.subtitle), ["/repo/notes.txt"])
+    let after = await ssh.fileRequests.filter { $0.hasPrefix("fs.search:") }
+    XCTAssertEqual(after, before)
+    let ownerRequests = await owner.fileRequests
+    XCTAssertFalse(ownerRequests.contains("files.search"))
   }
 
   func testOwnerPaletteDropsTheSSHDiffRootOnceAnotherPaneIsFocused() async throws {

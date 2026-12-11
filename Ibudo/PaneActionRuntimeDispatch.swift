@@ -215,8 +215,7 @@ extension PaneActionHandlers {
   }
 
   static func copyToGeneralPasteboard(_ text: String) -> Bool {
-    NSPasteboard.general.clearContents()
-    return NSPasteboard.general.setString(text, forType: .string)
+    NSPasteboard.general.replaceContents(withText: text)
   }
 
   /// Copies the ID the pane tab menu shows, which names the owning server for forwarded panes.

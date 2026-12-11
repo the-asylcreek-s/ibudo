@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import IbudoAppShell
 import IbudoCommands
@@ -178,6 +179,7 @@ final class RemoteServersRuntime {
   }
 
   private let loadLayout: LayoutLoader
+  private let pasteboard: NSPasteboard
   @ObservationIgnored var filePreviewDownloads: (@MainActor () -> FilePreviewDownloadService?)?
   /// The live configuration, so graphs prepare panes with current fonts and theme.
   @ObservationIgnored var configurationProvider: (() -> ConfigurationBootstrapResult?)?
@@ -525,8 +527,10 @@ final class RemoteServersRuntime {
 
   init(
     client: ServerServiceClient, displayedFlag: OSAllocatedUnfairLock<Bool>? = nil,
+    pasteboard: NSPasteboard = .general,
     loadLayout: @escaping LayoutLoader = { try await $0.loadSession(expectedEpoch: $1) }
   ) {
+    self.pasteboard = pasteboard
     self.displayedFlag = displayedFlag
     self.loadLayout = loadLayout
     service = RemoteServersService(client: client)
@@ -743,7 +747,7 @@ final class RemoteServersRuntime {
             Task { try? await self?.retry(serverID: row.installationID) }
           }, serverConnection: .forwarded(forwarded), clientDatabase: config.clientDatabase,
           composerRemovalQueue: composerRemovals, replacing: previous,
-          configurationProvider: configurationProvider)
+          configurationProvider: configurationProvider, pasteboard: pasteboard)
         if let previous {
           graph.inheritComposerDrafts(from: previous)
           previous.retire()

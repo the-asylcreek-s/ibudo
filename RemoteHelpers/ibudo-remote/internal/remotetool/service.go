@@ -357,8 +357,12 @@ func validateContext(r Request) error {
 	return nil
 }
 
+// psTimeout only bounds a hung ps; spawning it can exceed 100 ms on a loaded host,
+// which made a foreground registration read as not current.
+const psTimeout = 2 * time.Second
+
 func processState(pid int) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), psTimeout)
 	defer cancel()
 	var output boundedOutput
 	cmd := exec.CommandContext(ctx, "ps", "-p", strconv.Itoa(pid), "-o", "stat=")
@@ -393,7 +397,7 @@ func foregroundProcessPID(corePID, uiPID int) int {
 	if uiPID > 0 && uiPID != corePID {
 		ids += "," + strconv.Itoa(uiPID)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), psTimeout)
 	defer cancel()
 	var output boundedOutput
 	cmd := exec.CommandContext(ctx, "ps", "-p", ids, "-o", "pid=,ppid=,uid=,stat=")

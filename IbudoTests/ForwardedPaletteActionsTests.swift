@@ -76,7 +76,7 @@ extension ForwardedFilesOwnershipTests {
     let owner = FilesOwnerFixture(
       replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))],
       snippetTitle: "Owner snippet")
-    let adapter = PalettePasteAdapter()
+    let adapter = PalettePasteAdapter(pasteboard: pasteboard)
     let (viewer, graph) = try await makeRuntime(
       owner: owner,
       methods: ForwardedWorkspacePanels.snippetsMethods.union(
@@ -109,9 +109,6 @@ extension ForwardedFilesOwnershipTests {
         .union(["snippets.update"]))
     try await waitForFiles { viewer.snippets.map(\.title) == ["Owner snippet"] }
 
-    let clipboard = AppKitTerminalPasteboard()
-    let original = try XCTUnwrap(clipboard.snapshot())
-    defer { XCTAssertTrue(clipboard.restore(original)) }
     for (title, id) in [("Copy", ActionID("snippet.copy")), ("Edit", "snippet.edit")] {
       let palette = await openForwardedPalette(viewer, query: "Owner snippet")
       XCTAssertTrue(
@@ -123,7 +120,7 @@ extension ForwardedFilesOwnershipTests {
       if let feedback = palette.feedback { return XCTFail(feedback) }
       XCTAssertFalse(palette.isOpen)
     }
-    XCTAssertEqual(NSPasteboard.general.string(forType: .string), "body")
+    XCTAssertEqual(pasteboard.string(forType: .string), "body")
     XCTAssertEqual(
       graph.panels.snippetEditor.editor,
       .editing("same-snippet", title: "Owner snippet", body: "body"))
@@ -151,9 +148,6 @@ extension ForwardedFilesOwnershipTests {
     let model = try XCTUnwrap(graph.files.previews.model(for: pane.id))
     model.updateSelection(FilePreviewSelection(range: 0..<5))
 
-    let clipboard = AppKitTerminalPasteboard()
-    let original = try XCTUnwrap(clipboard.snapshot())
-    defer { XCTAssertTrue(clipboard.restore(original)) }
     for (id, copied) in [
       (ActionID("file_preview.copy_path"), path),
       ("file_preview.copy_selection", "owner"),
@@ -173,7 +167,7 @@ extension ForwardedFilesOwnershipTests {
       }
       XCTAssertFalse(palette.isOpen)
       if let copied {
-        XCTAssertEqual(NSPasteboard.general.string(forType: .string), copied)
+        XCTAssertEqual(pasteboard.string(forType: .string), copied)
       } else {
         try await waitForFiles {
           guard case .text(let content) = model.content else { return false }
@@ -381,7 +375,7 @@ extension ForwardedFilesOwnershipTests {
         .mutation("tab"),
       ],
       snippetTitle: "Owner snippet")
-    let adapter = PalettePasteAdapter()
+    let adapter = PalettePasteAdapter(pasteboard: pasteboard)
     let (viewer, graph) = try await makeRuntime(
       owner: owner,
       methods: ForwardedWorkspacePanels.snippetsMethods.union(
@@ -476,15 +470,12 @@ extension ForwardedFilesOwnershipTests {
       graph.claimFocus(pane, in: store.selectedTabID, realizeFocus: false),
       .succeeded(ActionDispatchReceipt(actionID: "pane.focus")))
 
-    let clipboard = AppKitTerminalPasteboard()
-    let original = try XCTUnwrap(clipboard.snapshot())
-    defer { XCTAssertTrue(clipboard.restore(original)) }
     let palette = await openForwardedPalette(viewer, query: "")
     let index = try XCTUnwrap(palette.flatRows.firstIndex { $0.actionID == "browser.copy_url" })
     palette.runRow(at: index, renderedRowID: palette.flatRows[index].id)
     if let feedback = palette.feedback { return XCTFail(feedback) }
     XCTAssertFalse(palette.isOpen)
-    XCTAssertEqual(NSPasteboard.general.string(forType: .string), url.absoluteString)
+    XCTAssertEqual(pasteboard.string(forType: .string), url.absoluteString)
   }
 
   func testRemotePaletteKeepsViewerSettingsDispatchWindowOnly() async throws {
@@ -639,7 +630,10 @@ private final class PalettePasteAdapter: TerminalRuntimeAdapter,
   TerminalClipboardPasteDeliveringAdapter
 {
   private let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+  private let pasteboard: NSPasteboard
   private(set) var pastes: [(pane: PaneContentID, text: String)] = []
+
+  init(pasteboard: NSPasteboard) { self.pasteboard = pasteboard }
 
   func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
     adapter.prepare(request)
@@ -654,7 +648,7 @@ private final class PalettePasteAdapter: TerminalRuntimeAdapter,
   func destroy(_ pane: PaneContentID) {}
   func debugSnapshot(for pane: PaneContentID) -> TerminalRuntimeDebugSnapshot? { nil }
   func pasteFromClipboard(to pane: PaneContentID) -> Bool {
-    guard let text = NSPasteboard.general.string(forType: .string) else { return false }
+    guard let text = pasteboard.string(forType: .string) else { return false }
     pastes.append((pane, text))
     return true
   }

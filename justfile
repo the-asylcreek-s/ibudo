@@ -3,6 +3,10 @@ scheme := "Ibudo"
 debug_scheme := "IbudoDebug"
 destination := "platform=macOS,arch=arm64"
 derived_data := "~/Library/Developer/Xcode/DerivedData/ibudo-dev"
+# Fails a hung test instead of blocking the shared test lock; the slowest unit/component test takes about 3 s.
+# Hosted runs (test, integration-test) keep XCTest's default allowance because their durations are unmeasured;
+# focused-test and test-without-building apply test_timeouts even when given the hosted scheme.
+test_timeouts := "-test-timeouts-enabled YES -default-test-execution-time-allowance 60 -maximum-test-execution-time-allowance 120"
 swift_sources := "Package.swift Ibudo IbudoAppShell IbudoBrowserRuntime IbudoCommands IbudoCore IbudoDiagnostics IbudoDiffRuntime IbudoPaneRuntime IbudoServices IbudoStorage IbudoTerminalRuntime IbudoTests IbudoWebAssets SwiftPMTests Tools"
 
 default:
@@ -190,10 +194,10 @@ copy-app: build-release-app remote-helper-verify-fresh
     python3 scripts/install-app.py "$app_path" "$destination"
 
 test: generate
-    xcodebuild test -project {{project}} -scheme {{scheme}} -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}}
+    xcodebuild test -project {{project}} -scheme {{scheme}} -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}} -test-timeouts-enabled YES
 
 unit-test: generate
-    xcodebuild test -project {{project}} -scheme IbudoUnitTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}}
+    xcodebuild test -project {{project}} -scheme IbudoUnitTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}} {{test_timeouts}}
 
 swiftpm-test:
     ./scripts/run-swiftpm-tests.sh
@@ -202,7 +206,7 @@ bonsplit-test:
     swift test --package-path vendor/bonsplit
 
 component-test: generate
-    xcodebuild test -project {{project}} -scheme IbudoComponentTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO -enableCodeCoverage NO -parallel-testing-enabled YES -parallel-testing-worker-count 8 -derivedDataPath {{derived_data}}
+    xcodebuild test -project {{project}} -scheme IbudoComponentTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO -enableCodeCoverage NO -parallel-testing-enabled YES -parallel-testing-worker-count 8 -derivedDataPath {{derived_data}} {{test_timeouts}}
 
 environment-test: generate
     xcodebuild test -project {{project}} -scheme IbudoEnvironmentTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}}
@@ -217,7 +221,7 @@ file-watch-smoke-test: generate
     IBUDO_REAL_FILE_WATCHER_SMOKE=1 xcodebuild test -project {{project}} -scheme IbudoEnvironmentTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}} -only-testing:IbudoEnvironmentTests/FileWatchProductionSmokeTests
 
 integration-test: generate
-    xcodebuild test -project {{project}} -scheme IbudoIntegrationTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}}
+    xcodebuild test -project {{project}} -scheme IbudoIntegrationTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}} -test-timeouts-enabled YES
 
 ssh-credential-keychain-protected-add: generate
     #!/usr/bin/env sh
@@ -309,10 +313,10 @@ build-for-testing test_scheme="IbudoUnitTests": generate
     xcodebuild build-for-testing -project {{project}} -scheme {{test_scheme}} -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}}
 
 test-without-building test_scheme="IbudoUnitTests":
-    xcodebuild test-without-building -project {{project}} -scheme {{test_scheme}} -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}}
+    xcodebuild test-without-building -project {{project}} -scheme {{test_scheme}} -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}} {{test_timeouts}}
 
 focused-test test_scheme test_selector: generate
-    xcodebuild test -project {{project}} -scheme {{test_scheme}} -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}} -only-testing:{{test_selector}}
+    xcodebuild test -project {{project}} -scheme {{test_scheme}} -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}} -only-testing:{{test_selector}} {{test_timeouts}}
 
 # Runs the suites as a stock Mac would: empty HOME, system PATH plus Go, no user tools or dotfiles.
 # Builds use the normal environment; only the test runs are clean. Integration tests need the app host,
@@ -342,7 +346,7 @@ fresh-mac-test schemes="IbudoUnitTests IbudoComponentTests": generate
       fi
       xcodebuild build-for-testing -project {{project}} -scheme "$scheme" -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO -enableCodeCoverage NO $parallel_flags -derivedDataPath {{derived_data}}
       TEST_RUNNER_HOME="$home" TEST_RUNNER_CFFIXED_USER_HOME="$home" TEST_RUNNER_TMPDIR="$tmp" TEST_RUNNER_PATH="$clean_path" TEST_RUNNER_GOCACHE="$(go env GOCACHE)" TEST_RUNNER_GOMODCACHE="$(go env GOMODCACHE)" \
-        xcodebuild test-without-building -project {{project}} -scheme "$scheme" -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO -enableCodeCoverage NO $parallel_flags -derivedDataPath {{derived_data}} -test-timeouts-enabled YES
+        xcodebuild test-without-building -project {{project}} -scheme "$scheme" -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO -enableCodeCoverage NO $parallel_flags -derivedDataPath {{derived_data}} {{test_timeouts}}
     done
 
 slow-test-audit test_scheme="IbudoIntegrationTests" result_bundle="$HOME/Desktop/ibudo-tests.xcresult": generate

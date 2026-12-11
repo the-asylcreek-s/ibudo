@@ -42,14 +42,14 @@ extension FileSearchRuntimeTests {
     )
     store.searchCurrentRoot(tabID: "tab-1", query: query)
     await harness.waitForSearchStartCount(1)
-    await harness.drain()
+    await harness.settle(store)
     await store.reconcileAndRequestIndex(
       context: actionContext(localCWD: secondRoot.rootPath),
       fileTreePanelState: FileTreePanelState(rootContext: secondRoot),
       liveTabIDs: ["tab-1"]
     )
     await harness.waitForSearchStartCount(2)
-    await harness.drain()
+    await harness.settle(store)
 
     XCTAssertEqual(
       store.currentRootSnapshot(for: "tab-1")?.results.map(\.record.relativePath),
@@ -78,7 +78,7 @@ extension FileSearchRuntimeTests {
     await returnToFirst.value
     await harness.waitForScanCount(1)
     await harness.waitForSearchStartCount(4)
-    await harness.drain()
+    await harness.settle(store)
 
     var searchStartRootPaths = await harness.searchStartRootPaths()
     XCTAssertEqual(
@@ -91,7 +91,7 @@ extension FileSearchRuntimeTests {
       fileTreePanelState: FileTreePanelState(rootContext: firstRoot),
       liveTabIDs: ["tab-1"]
     )
-    await harness.drain()
+    await harness.settle(store)
 
     searchStartRootPaths = await harness.searchStartRootPaths()
     let snapshotLoadRootPaths = await harness.snapshotLoadRootPaths()
@@ -146,7 +146,7 @@ extension FileSearchRuntimeTests {
     )
     store.searchCurrentRoot(tabID: "tab-1", query: query)
     await harness.waitForSearchStartCount(1)
-    await harness.drain()
+    await harness.settle(store)
 
     await harness.suspendSnapshotLoad(rootPath: "/workspace")
     let retarget = Task { @MainActor in
@@ -171,7 +171,7 @@ extension FileSearchRuntimeTests {
     await retarget.value
     await harness.waitForScanCount(1)
     await harness.waitForSearchStartCount(3)
-    await harness.drain()
+    await harness.settle(store)
 
     let revalidationRoots = await harness.searchRootIdentities().dropFirst()
     XCTAssertEqual(revalidationRoots.count, 2)
@@ -205,7 +205,7 @@ extension FileSearchRuntimeTests {
     )
     store.searchCurrentRoot(tabID: "tab-1", query: firstQuery)
     await harness.waitForSearchStartCount(1)
-    await harness.drain()
+    await harness.settle(store)
     await store.reconcileAndRequestIndex(
       context: actionContext(localCWD: secondRoot.rootPath),
       fileTreePanelState: FileTreePanelState(rootContext: secondRoot),
@@ -213,7 +213,7 @@ extension FileSearchRuntimeTests {
     )
     store.searchCurrentRoot(tabID: "tab-1", query: secondQuery)
     await harness.waitForSearchStartCount(3)
-    await harness.drain()
+    await harness.settle(store)
 
     await harness.suspendSnapshotLoad(rootPath: firstRoot.rootPath)
     let returnToFirst = Task { @MainActor in
@@ -267,13 +267,13 @@ extension FileSearchRuntimeTests {
     )
     store.searchCurrentRoot(tabID: "tab-1", query: query)
     await harness.waitForSearchStartCount(1)
-    await harness.drain()
+    await harness.settle(store)
     await store.reconcileAndRequestIndex(
       context: actionContext(localCWD: secondRoot.rootPath),
       fileTreePanelState: FileTreePanelState(rootContext: secondRoot),
       liveTabIDs: ["tab-1"]
     )
-    await harness.drain()
+    await harness.settle(store)
     await store.reconcileAndRequestIndex(
       context: actionContext(localCWD: firstRoot.rootPath),
       fileTreePanelState: FileTreePanelState(rootContext: firstRoot),
@@ -290,7 +290,7 @@ extension FileSearchRuntimeTests {
       [.queued, .indexing(FileSearchIndexSummary())].contains(rebuildingStatus))
 
     await harness.waitForScanCount(1)
-    await harness.drain()
+    await harness.settle(store)
     let failed = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1"))
     let completedScanRootPaths = await harness.scanRootPaths()
     XCTAssertEqual(failed.results.map(\.record.basename), ["Cached.swift"])
@@ -330,14 +330,14 @@ extension FileSearchRuntimeTests {
     )
     store.searchCurrentRoot(tabID: "tab-1", query: query)
     await harness.waitForSearchStartCount(1)
-    await harness.drain()
+    await harness.settle(store)
     await store.reconcileAndRequestIndex(
       context: actionContext(localCWD: secondRoot.rootPath),
       fileTreePanelState: FileTreePanelState(rootContext: secondRoot),
       liveTabIDs: ["tab-1"]
     )
     await harness.waitForSearchStartCount(2)
-    await harness.drain()
+    await harness.settle(store)
 
     harness.throwingSearchRoots.insert(firstRoot.rootPath)
     await harness.suspendSearch(rootPath: firstRoot.rootPath)
@@ -360,7 +360,7 @@ extension FileSearchRuntimeTests {
     await harness.releaseRebuild(rootPath: firstRoot.rootPath)
     await harness.waitForScanCount(1)
     await harness.waitForSearchStartCount(4)
-    await harness.drain()
+    await harness.settle(store)
   }
 
   func testQueryFailurePreservesCompatibleRowsButFirstLoadFailureHasNone() async throws {
@@ -381,11 +381,11 @@ extension FileSearchRuntimeTests {
     )
     store.searchCurrentRoot(tabID: "tab-1", query: query)
     await harness.waitForSearchStartCount(1)
-    await harness.drain()
+    await harness.settle(store)
     harness.throwingSearchRoots.insert(root.rootPath)
     store.searchCurrentRoot(tabID: "tab-1", query: query)
     await harness.waitForSearchStartCount(2)
-    await harness.drain()
+    await harness.settle(store)
 
     XCTAssertEqual(
       store.currentRootSnapshot(for: "tab-1")?.results.map(\.record.basename),
@@ -407,7 +407,7 @@ extension FileSearchRuntimeTests {
     )
     emptyStore.searchCurrentRoot(tabID: "tab-1", query: query)
     await emptyHarness.waitForSearchStartCount(1)
-    await emptyHarness.drain()
+    await emptyHarness.settle(emptyStore)
 
     XCTAssertEqual(emptyStore.currentRootSnapshot(for: "tab-1")?.results, [])
     XCTAssertEqual(
@@ -488,7 +488,7 @@ extension FileSearchRuntimeTests {
     )
     store.searchCurrentRoot(tabID: "tab-1", query: query)
     await harness.waitForSearchStartCount(1)
-    await harness.drain()
+    await harness.settle(store)
     await store.reconcileAndRequestIndex(
       context: actionContext(
         workspaceTabID: "tab-2", paneContentID: "pane-2", localCWD: secondRoot.rootPath),

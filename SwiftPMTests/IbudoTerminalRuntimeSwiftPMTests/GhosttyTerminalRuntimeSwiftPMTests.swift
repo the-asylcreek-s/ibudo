@@ -25,9 +25,7 @@ struct GhosttyTerminalRuntimeSPMTests {
     adapter.terminalDidAttachSurface(paneID)
 
     #expect(states.prefix(3) == [.notStarted, .launching, .running])
-    for _ in 0..<100 where registry.sshProcessSnapshot(for: paneID)?.state != .exited {
-      try await Task.sleep(for: .milliseconds(10))
-    }
+    #expect(await waitUntil { registry.sshProcessSnapshot(for: paneID)?.state == .exited })
     let snapshot = try #require(registry.sshProcessSnapshot(for: paneID))
     #expect(snapshot.state == .exited)
     #expect(snapshot.exitDisposition == .exitStatus(0))
@@ -50,9 +48,7 @@ struct GhosttyTerminalRuntimeSPMTests {
     _ = registry.prepareSSHTerminal(request)
     adapter.terminalDidAttachSurface(paneID)
 
-    for _ in 0..<100 where registry.sshProcessSnapshot(for: paneID)?.state != .exited {
-      try await Task.sleep(for: .milliseconds(10))
-    }
+    #expect(await waitUntil { registry.sshProcessSnapshot(for: paneID)?.state == .exited })
     let snapshot = try #require(registry.sshProcessSnapshot(for: paneID))
     #expect(snapshot.state == .exited)
     #expect(snapshot.exitDisposition == .exitStatus(127))

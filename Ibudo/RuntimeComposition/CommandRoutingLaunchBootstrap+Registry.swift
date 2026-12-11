@@ -245,7 +245,8 @@ extension CommandRoutingLaunchBootstrap {
             for: runtime?.sessionCommandsForTesting
               ?? runtime?.sessionPersistenceCoordinator?.serverSessionPersistence?.sessionCommands)
         },
-        surfaceForTab: bonsplitWorkspaceTabSurfaceRegistry.surface(for:)
+        surfaceForTab: bonsplitWorkspaceTabSurfaceRegistry.surface(for:),
+        copyToPasteboard: dependencies.inputs.presentation.pasteboardCopyResult
       )
     }
 
@@ -300,7 +301,8 @@ extension CommandRoutingLaunchBootstrap {
             context: context,
             reason: reason
           )
-        }
+        },
+        copyToPasteboard: dependencies.inputs.presentation.pasteboardCopyResult
       )
       actions.comments = .runtimeBacked(runtimeReference: runtimeReference)
       return actions
@@ -753,7 +755,8 @@ extension CommandRoutingLaunchBootstrap {
         commands: { [weak graph] in graph?.sessionWriter.sessionCommands },
         focusGuard: { [weak graph] tabID in graph?.terminalLinkFocusGuard(in: tabID) ?? { false } }),
       titleOrderSender: { [weak graph] in TitleOrderCommand.sender(for: graph?.sessionWriter.sessionCommands) },
-      surfaceForTab: graph.surfaceRegistry.surface(for:))
+      surfaceForTab: graph.surfaceRegistry.surface(for:),
+      copyToPasteboard: graph.pasteboard.textWriter())
     let descriptors = BuiltInActions.descriptors(
       shellActions: .unavailable,
       workspaceActions: WorkspaceActionHandlers(

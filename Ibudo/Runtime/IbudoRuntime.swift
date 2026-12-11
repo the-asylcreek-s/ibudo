@@ -897,7 +897,7 @@ extension IbudoRuntime {
         guard let self, let serverSnippets else { return }
         self.snippets = serverSnippets.snippets
         self.snippetsLoadState = serverSnippets.loadState
-        self.commandPaletteController.refreshResultsIfOpen()
+        self.commandPaletteController.refreshResultsIfOpen(whenShowing: [.snippet])
         self.workspaceProjectionInvalidationObserver?()
       }
       serverSnippets.refresh()
@@ -911,7 +911,7 @@ extension IbudoRuntime {
       snippets = []
       snippetsLoadState = .failed("Could not load snippets.")
     }
-    commandPaletteController.refreshResultsIfOpen()
+    commandPaletteController.refreshResultsIfOpen(whenShowing: [.snippet])
   }
 
   func scheduleInitialSnippetsLoad() {

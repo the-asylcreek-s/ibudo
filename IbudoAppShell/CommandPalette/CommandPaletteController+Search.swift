@@ -70,6 +70,13 @@ extension CommandPaletteController {
     refresh(trigger: .sourceRefresh)
   }
 
+  /// Refreshes for a source that feeds only rows of `kinds`. A scope that shows none of them,
+  /// like Files, would only repeat its own searches (a remote file search is a request to the host).
+  public func refreshResultsIfOpen(whenShowing kinds: Set<RootSearchResultKind>) {
+    if let shown = activeScope?.kinds, shown.isDisjoint(with: kinds) { return }
+    refreshResultsIfOpen()
+  }
+
   public func refreshResultsIfOpen(replacingContext context: ActionContextSnapshot) {
     guard isOpen else {
       return

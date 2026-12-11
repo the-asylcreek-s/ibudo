@@ -16,17 +16,12 @@ extension RuntimeLaunchBootstrapTests {
       configuration: nil,
       database: Self.migratedDatabase(),
       runtimeTraceRecorder: Self.testTraceRecorder(),
-      copyToPasteboard: { _ in })
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: rootURL.path)
     let context = runtime.currentActionContext()
     let tabID = try XCTUnwrap(context.workspaceTab?.id)
     let paneID = try XCTUnwrap(context.lastTerminalLikePane?.id ?? context.selectedPane?.id)
-    let root = try FileTreeRootContext(
-      workspaceID: XCTUnwrap(context.workspace?.id), workspaceTabID: tabID,
-      rootPath: rootURL.path, sourcePaneContentID: paneID)
-    await runtime.fileSearchRuntimeStore.reconcileSelectedTab(
-      context: context, fileTreePanelState: FileTreePanelState(rootContext: root),
-      liveTabIDs: [tabID])
-    let snapshot = await waitForCommandPaletteFileSearchSnapshot(runtime: runtime, tabID: tabID)
+    let snapshot = await settleCommandPaletteFileSearchSnapshot(runtime: runtime, tabID: tabID)
     XCTAssertNotNil(snapshot)
 
     let palette = runtime.commandPaletteController
@@ -56,17 +51,12 @@ extension RuntimeLaunchBootstrapTests {
       configuration: nil,
       database: Self.migratedDatabase(),
       runtimeTraceRecorder: Self.testTraceRecorder(),
-      copyToPasteboard: { _ in })
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: rootURL.path)
     let context = runtime.currentActionContext()
     let tabID = try XCTUnwrap(context.workspaceTab?.id)
     let paneID = try XCTUnwrap(context.lastTerminalLikePane?.id ?? context.selectedPane?.id)
-    let root = try FileTreeRootContext(
-      workspaceID: XCTUnwrap(context.workspace?.id), workspaceTabID: tabID,
-      rootPath: rootURL.path, sourcePaneContentID: paneID)
-    await runtime.fileSearchRuntimeStore.reconcileSelectedTab(
-      context: context, fileTreePanelState: FileTreePanelState(rootContext: root),
-      liveTabIDs: [tabID])
-    let snapshot = await waitForCommandPaletteFileSearchSnapshot(runtime: runtime, tabID: tabID)
+    let snapshot = await settleCommandPaletteFileSearchSnapshot(runtime: runtime, tabID: tabID)
     XCTAssertNotNil(snapshot)
 
     // The SSH pane is still the last terminal, but a local diff is focused.
@@ -159,17 +149,12 @@ extension RuntimeLaunchBootstrapTests {
       configuration: nil,
       database: Self.migratedDatabase(),
       runtimeTraceRecorder: Self.testTraceRecorder(),
-      copyToPasteboard: { _ in }
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: rootURL.path
     )
+    await runtime.reconcileFileTreeRuntimes()
     let context = runtime.currentActionContext()
     let tabID = try XCTUnwrap(context.workspaceTab?.id)
-    let root = try FileTreeRootContext(
-      workspaceID: XCTUnwrap(context.workspace?.id), workspaceTabID: tabID,
-      rootPath: rootURL.path,
-      sourcePaneContentID: XCTUnwrap(context.lastTerminalLikePane?.id ?? context.selectedPane?.id))
-    await runtime.fileSearchRuntimeStore.reconcileSelectedTab(
-      context: context, fileTreePanelState: FileTreePanelState(rootContext: root),
-      liveTabIDs: [tabID])
     return (runtime, context, try XCTUnwrap(runtime.fileSearchRuntimeStore.model(for: tabID)))
   }
 
@@ -183,19 +168,13 @@ extension RuntimeLaunchBootstrapTests {
       configuration: nil,
       database: Self.migratedDatabase(),
       runtimeTraceRecorder: Self.testTraceRecorder(),
-      copyToPasteboard: { _ in }
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: rootURL.path
     )
     let context = runtime.currentActionContext()
     let tabID = try XCTUnwrap(context.workspaceTab?.id)
-    let root = try FileTreeRootContext(
-      workspaceID: XCTUnwrap(context.workspace?.id), workspaceTabID: tabID,
-      rootPath: rootURL.path,
-      sourcePaneContentID: XCTUnwrap(context.lastTerminalLikePane?.id ?? context.selectedPane?.id))
     let store = runtime.fileSearchRuntimeStore
-    await store.reconcileSelectedTab(
-      context: context, fileTreePanelState: FileTreePanelState(rootContext: root),
-      liveTabIDs: [tabID])
-    let settled = await waitForCommandPaletteFileSearchSnapshot(runtime: runtime, tabID: tabID)
+    let settled = await settleCommandPaletteFileSearchSnapshot(runtime: runtime, tabID: tabID)
     let snapshot = try XCTUnwrap(settled)
     let model = try XCTUnwrap(store.model(for: tabID))
     let records = model.rootSearchCandidateRecordSnapshot()
@@ -313,17 +292,12 @@ extension RuntimeLaunchBootstrapTests {
       configuration: nil,
       database: Self.migratedDatabase(),
       runtimeTraceRecorder: Self.testTraceRecorder(),
-      copyToPasteboard: { _ in })
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: rootURL.path)
     let context = runtime.currentActionContext()
     let tabID = try XCTUnwrap(context.workspaceTab?.id)
-    let root = try FileTreeRootContext(
-      workspaceID: XCTUnwrap(context.workspace?.id), workspaceTabID: tabID,
-      rootPath: rootURL.path,
-      sourcePaneContentID: XCTUnwrap(context.lastTerminalLikePane?.id ?? context.selectedPane?.id))
     let store = runtime.fileSearchRuntimeStore
-    await store.reconcileSelectedTab(
-      context: context, fileTreePanelState: FileTreePanelState(rootContext: root),
-      liveTabIDs: [tabID])
+    await runtime.reconcileFileTreeRuntimes()
     store.requestIndex(tabID: tabID)
     let model = try XCTUnwrap(store.model(for: tabID))
     for _ in 0..<100 {
@@ -351,6 +325,7 @@ extension RuntimeLaunchBootstrapTests {
 
   func testPaletteQueryOnAMissingRootSettlesInsteadOfLoopingScans() async throws {
     let searches = LockedCounter()
+    let missing = "/ibudo-missing-root-\(UUID().uuidString)"
     let runtime = try RuntimeLaunchBootstrap.runtime(
       filesServices: .localFixture,
       configuration: nil,
@@ -358,18 +333,15 @@ extension RuntimeLaunchBootstrapTests {
       runtimeTraceRecorder: Self.testTraceRecorder(lineSink: { line in
         if line.contains("\"name\":\"palette.search\"") { searches.increment() }
       }),
-      copyToPasteboard: { _ in })
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: missing)
+    await runtime.reconcileFileTreeRuntimes()
     let context = runtime.currentActionContext()
     let tabID = try XCTUnwrap(context.workspaceTab?.id)
-    let missing = "/ibudo-missing-root-\(UUID().uuidString)"
-    let root = try FileTreeRootContext(
-      workspaceID: XCTUnwrap(context.workspace?.id), workspaceTabID: tabID, rootPath: missing,
-      sourcePaneContentID: XCTUnwrap(context.lastTerminalLikePane?.id ?? context.selectedPane?.id))
     let store = runtime.fileSearchRuntimeStore
-    await store.reconcileSelectedTab(
-      context: context, fileTreePanelState: FileTreePanelState(rootContext: root),
-      liveTabIDs: [tabID])
     let model = try XCTUnwrap(store.model(for: tabID))
+    // The missing path must be the search root; with no root the store never scans.
+    XCTAssertEqual(model.rootIdentity?.rootPath, missing)
 
     let palette = runtime.commandPaletteController
     palette.open(context: context, scope: PaletteScopes.scope(id: "files"))

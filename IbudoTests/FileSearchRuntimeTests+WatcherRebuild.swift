@@ -169,7 +169,7 @@ extension FileSearchRuntimeTests {
       reason: "changed"
     )
     await harness.waitForScanCount(1)
-    await harness.drain()
+    await harness.settle(firstStore)
 
     let freshStore = harness.store()
     await freshStore.reconcileAndRequestIndex(
@@ -212,8 +212,8 @@ extension FileSearchRuntimeTests {
     let scansAtPublication = await harness.scanStartRootPaths()
     XCTAssertEqual(scansAtPublication.count, 1)
 
-    await harness.waitForScanCount(2, timeout: .seconds(3))
-    await harness.drain()
+    await harness.waitForScanCount(2)
+    await harness.settle(store)
     let finalScans = await harness.scanStartRootPaths()
     XCTAssertEqual(finalScans.count, 2)
     XCTAssertEqual(
@@ -243,7 +243,7 @@ extension FileSearchRuntimeTests {
     await harness.suspendSearch(rootPath: "/workspace")
     store.searchCurrentRoot(tabID: "tab-1", query: FileSearchQuery(rawText: "rebuilt"))
     await harness.waitForSearchStartCount(1)
-    await harness.waitForScanStartCount(2, timeout: .seconds(3))
+    await harness.waitForScanStartCount(2)
     let starts = await harness.scanStartRootPaths()
     XCTAssertEqual(starts.count, 2)
     XCTAssertEqual(store.currentRootSnapshot(for: "tab-1")?.status, first.status)
@@ -261,7 +261,7 @@ extension FileSearchRuntimeTests {
     XCTAssertEqual(store.currentRootSnapshot(for: "tab-1")?.results, refreshing?.results)
     XCTAssertEqual(store.currentRootSnapshot(for: "tab-1")?.hasAcceptedQueryPresentation, true)
     await harness.releaseSearch(rootPath: "/workspace")
-    await harness.drain()
+    await harness.settle(store)
     let refreshed = store.currentRootSnapshot(for: "tab-1")
     XCTAssertEqual(refreshed?.root.indexGeneration, first.root.indexGeneration.next())
     XCTAssertEqual(refreshed?.results.map(\.record.relativePath), ["rebuilt.swift"])
@@ -283,7 +283,7 @@ extension FileSearchRuntimeTests {
       sourcePaneContentID: "pane-1")
     store.setLocalWorkspaceDisplayed(false)
     for _ in 0..<3 { store.markActiveRootStaleAndRebuild(scope: scope, reason: "changed") }
-    await harness.drain()
+    await harness.settle(store)
     let offscreenScans = await harness.scanStartRootPaths()
     XCTAssertEqual(offscreenScans, [])
 
@@ -359,7 +359,7 @@ extension FileSearchRuntimeTests {
       ),
       reason: "changed"
     )
-    await harness.drain()
+    await harness.settle(store)
 
     let scanRootPaths = await harness.scanRootPaths()
     let staleRootPaths = await harness.staleRootPaths()
@@ -392,7 +392,7 @@ extension FileSearchRuntimeTests {
       reason: "changed"
     )
     store.stop()
-    await harness.drain()
+    await harness.settle(store)
 
     let staleRootPaths = await harness.staleRootPaths()
     XCTAssertEqual(staleRootPaths, [])
@@ -420,7 +420,7 @@ extension FileSearchRuntimeTests {
       liveTabIDs: ["tab-1"]
     )
     await harness.waitForScanCount(1)
-    await harness.drain()
+    await harness.settle(store)
 
     let snapshot = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1"))
     XCTAssertEqual(snapshot.records.map(\.relativePath), ["README.md"])
@@ -454,7 +454,7 @@ extension FileSearchRuntimeTests {
     store.searchCurrentRoot(tabID: "tab-1", query: query)
     await harness.waitForSearchStartCount(1)
     await harness.waitForScanCount(1)
-    await harness.drain()
+    await harness.settle(store)
 
     let searchStartRootPaths = await harness.searchStartRootPaths()
     XCTAssertEqual(searchStartRootPaths, ["/workspace", "/workspace"])

@@ -461,7 +461,8 @@ final class ForwardedFilesTree {
   }
 
   func actions() -> FileTreeActionHandlers {
-    let external = FileTreeExternalActions()
+    let external = FileTreeExternalActions(
+      copyToPasteboard: (graph?.pasteboard ?? .general).textWriter())
     let rootAvailability: ActionAvailabilityEvaluator = { [weak self] _, _ in
       MainActor.assumeIsolated {
         self?.rootPath == nil

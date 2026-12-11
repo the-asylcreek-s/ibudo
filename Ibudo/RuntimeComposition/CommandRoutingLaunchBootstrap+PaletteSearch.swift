@@ -22,7 +22,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       controller?.refreshResultsIfOpen()
     }
     graph.githubDidChange = { [weak controller = inputs.controllerReference.controller] in
-      controller?.refreshResultsIfOpen()
+      controller?.refreshResultsIfOpen(whenShowing: [.pullRequest, .action, .scope])
     }
     let captured = graph.actionContext(focusedWindowID: "main-window")
     let context = rootSearchContext(captured)
@@ -202,7 +202,8 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       separatelyRankedFiles: remoteSection?.rows ?? [], scope: scope)
     guard let result = try? await CommandPaletteRootSearchEvaluator().evaluate(snapshot),
       isCurrent(),
-      CommandPaletteGitBranchInput.capture(store: graph.git?.store, context: captured) == branchInput
+      CommandPaletteGitBranchInput.searchIsCurrent(
+        branchInput, CommandPaletteGitBranchInput.capture(store: graph.git?.store, context: captured))
     else { return .stale }
     let materialized = CommandPaletteGitBranchCache.materialize(
       result.sections, snapshot: branches, context: captured,
@@ -503,9 +504,10 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
         return true
       case .git(let branches, let duration):
         guard
-          branchInput
-            == CommandPaletteGitBranchInput.capture(
-              store: inputs.runtimeReference.runtime?.gitFocusedRepoRuntimeStore, context: captured)
+          CommandPaletteGitBranchInput.searchIsCurrent(
+            branchInput,
+            CommandPaletteGitBranchInput.capture(
+              store: inputs.runtimeReference.runtime?.gitFocusedRepoRuntimeStore, context: captured))
         else {
           discard()
           return true
@@ -534,10 +536,10 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       rankMilliseconds += milliseconds(from: rankStart, to: clock.now)
       let sourceIsCurrent: Bool
       if completion.phase == "git" {
-        sourceIsCurrent =
-          branchInput
-          == CommandPaletteGitBranchInput.capture(
-            store: inputs.runtimeReference.runtime?.gitFocusedRepoRuntimeStore, context: captured)
+        sourceIsCurrent = CommandPaletteGitBranchInput.searchIsCurrent(
+          branchInput,
+          CommandPaletteGitBranchInput.capture(
+            store: inputs.runtimeReference.runtime?.gitFocusedRepoRuntimeStore, context: captured))
       } else {
         sourceIsCurrent =
           fileTabID.flatMap {
