@@ -181,6 +181,7 @@ extension GitHubProductionWorkflowCoordinator {
             self?.schedule { [weak self] in
               await self?.refreshMergePresentation(
                 invocation, formID: formID, context: context)
+              await self?.keepMergeSheetFresh(invocation, formID: formID, context: context)
             }
           }),
         origin: origin)
@@ -191,9 +192,11 @@ extension GitHubProductionWorkflowCoordinator {
     return .succeeded
   }
 
+  /// Loads the sheet's GitHub facts. A refresh of an open sheet keeps its last good facts
+  /// and the user's choices when the read fails.
   func refreshMergePresentation(
     _ invocation: GitHubWorkflowCoordinator.WorkflowMergePresentationInvocation,
-    formID: String, context: ActionContextSnapshot
+    formID: String, context: ActionContextSnapshot, isRefresh: Bool = false
   ) async {
     let repositoryID = invocation.authority.binding.localRepositoryID
     // The loads share one scope and one checkout lease. Merge is enabled only after
@@ -201,25 +204,29 @@ extension GitHubProductionWorkflowCoordinator {
     let loaded = await GitHubEnvironmentScope.withRepository(
       repositoryID, backend: await backendProvider(repositoryID)
     ) {
-      await loadMergePresentation(invocation, formID: formID, context: context)
+      await loadMergePresentation(
+        invocation, formID: formID, context: context, reportsFailure: !isRefresh)
     }
     guard let loaded, !Task.isCancelled, contextIsCurrent(context) else { return }
-    mergeSessions[formID] = loaded.session
-    guard modalCoordinator.updateMerge(formID: formID, presentation: loaded.presentation) else {
-      mergeSessions.removeValue(forKey: formID)
-      return
-    }
+    var session = loaded.session
+    session.ownerRetry = mergeSessions[formID]?.ownerRetry
+    mergeSessions[formID] = session
+    let applied =
+      isRefresh
+      ? modalCoordinator.refreshMerge(formID: formID, presentation: loaded.presentation)
+      : modalCoordinator.updateMerge(formID: formID, presentation: loaded.presentation)
+    if !applied { mergeSessions.removeValue(forKey: formID) }
   }
 
   private func loadMergePresentation(
     _ invocation: GitHubWorkflowCoordinator.WorkflowMergePresentationInvocation,
-    formID: String, context: ActionContextSnapshot
+    formID: String, context: ActionContextSnapshot, reportsFailure: Bool
   ) async -> (session: MergeSession, presentation: GitHubMergePullRequestFormPresentation)? {
     let repositoryID = invocation.authority.binding.localRepositoryID
     let usesOwner = ownerMutation != nil && repositoryID.endpoint == .local
     async let liveChecks = usesOwner ? mergeSheetChecks(invocation.authority) : nil
     guard let authority = await invocation.prepare() else {
-      guard !Task.isCancelled, contextIsCurrent(context) else { return nil }
+      guard reportsFailure, !Task.isCancelled, contextIsCurrent(context) else { return nil }
       modalCoordinator.failMergeLoading(
         formID: formID,
         message:
@@ -238,9 +245,11 @@ extension GitHubProductionWorkflowCoordinator {
     let sheetDetail: GitHubPullRequestDetail?
     if usesOwner {
       guard let checks = await liveChecks else {
-        guard !Task.isCancelled, contextIsCurrent(context) else { return nil }
+        guard reportsFailure, !Task.isCancelled, contextIsCurrent(context) else { return nil }
         modalCoordinator.failMergeLoading(
-          formID: formID, message: "GitHub checks could not be loaded. Close this dialog and Sync before trying again.")
+          formID: formID,
+          message:
+            "GitHub checks could not be loaded. Close this dialog and Sync before trying again.")
         return nil
       }
       sheetDetail = GitHubPullRequestDetail(summary: summary, checks: checks)
@@ -256,7 +265,8 @@ extension GitHubProductionWorkflowCoordinator {
         service: mutation, presentation: presentation,
         authority: mergeAuthority, cleanup: cleanup, sheetDetail: sheetDetail),
       presentation: Self.mergePresentation(
-        summary: summary, authority: mergeAuthority, cleanup: cleanup)
+        summary: summary, authority: mergeAuthority, cleanup: cleanup,
+        checks: sheetDetail?.checks)
     )
   }
 
@@ -310,7 +320,8 @@ extension GitHubProductionWorkflowCoordinator {
       async let resolved = service.resolveRepository(summary.id.repositoryID)
       let (liveDetail, repository) = try await (detail, resolved)
       let liveAuthority = try await service.mergeAuthority(
-        repository: repository, number: summary.id.number)
+        repository: repository, number: summary.id.number,
+        expectedBaseRefName: summary.baseRefName)
       guard liveDetail.summary == summary,
         let binding = mergeBinding(
           formID: invocation.formID, authority: invocation.authority,
@@ -389,10 +400,11 @@ extension GitHubProductionWorkflowCoordinator {
     guard !Task.isCancelled, !discarded, workflowProvider()?.isTerminating != true else { return }
     modalCoordinator.afterMergeDismissal(formID: formID) { [weak self] in
       self?.schedule { [weak self] in
-        guard let self, !Task.isCancelled, !discarded,
-          workflowProvider()?.isTerminating != true
+        guard let self else { return }
+        defer { modalCoordinator.mergeCleanupDidFinish(formID: formID) }
+        guard !Task.isCancelled, !discarded, workflowProvider()?.isTerminating != true
         else { return }
-        // The sheet only dismissed after the owner confirmed the merge.
+        // The sheet only reaches here after the owner confirmed the merge.
         await refreshAfterMerge(invocation, binding: binding, result: result, mergeConfirmed: true)
         guard !Task.isCancelled else { return }
         if result.outcome == .unresolved {
@@ -558,10 +570,12 @@ extension GitHubProductionWorkflowCoordinator {
       readAuthority: { [service] id in
         let repository = try await service.resolveRepository(id.repositoryID)
         return try await service.mergeAuthority(
-          repository: repository, number: id.number)
+          repository: repository, number: id.number,
+          expectedBaseRefName: presentation.baseRefName)
       },
       refresh: { [weak self] _ in
-        guard let self, ownerMutation == nil || authority.binding.localRepositoryID.endpoint != .local
+        guard let self,
+          ownerMutation == nil || authority.binding.localRepositoryID.endpoint != .local
         else { return }
         await workflowProvider()?.refreshMutationProjections(authority)
       }, runCleanup: runCleanup, ownerMutation: ownerMutation,
@@ -571,18 +585,21 @@ extension GitHubProductionWorkflowCoordinator {
   static func mergePresentation(
     summary: GitHubPullRequestSummary,
     authority: GitHubPullRequestMergeAuthority,
-    cleanup: MergeCleanupContext
+    cleanup: MergeCleanupContext,
+    checks: GitHubCheckSummary? = nil
   ) -> GitHubMergePullRequestFormPresentation {
     let methods: [GitHubMergeMethod]
     let selected: GitHubMergeMethod?
     let queueTitle: String?
     let isSubmissionEnabled: Bool
+    var blockers: [GitHubMergeBlocker] = []
     switch authority.mode {
     case .ordinary(let allowed, let defaultMethod):
       methods = GitHubMergeMethod.allCases.filter(allowed.contains)
       selected = defaultMethod ?? methods.first
       queueTitle = nil
-      isSubmissionEnabled = selected != nil
+      blockers = GitHubPullRequestMergePolicy.blockers(summary: summary, checks: checks)
+      isSubmissionEnabled = selected != nil && blockers.isEmpty
     case .queueRequired(let method, let capability, let entry, _):
       methods = []
       selected = nil
@@ -590,38 +607,60 @@ extension GitHubProductionWorkflowCoordinator {
         "\(mergeMethodTitle(method)) · \(mergeQueueTitle(capability: capability, entry: entry))"
       isSubmissionEnabled = authority.authorization(selectedMethod: nil) != nil
     }
-    let headRepository = summary.headRepositoryID?.nameWithOwner ?? "deleted fork"
     let cleanupAllowed: Bool
     if case .ordinary = authority.mode { cleanupAllowed = true } else { cleanupAllowed = false }
     let switchTargets = cleanupAllowed ? cleanup.switchTargets.keys.sorted() : []
+    // Never preselect an unrelated branch; without the base, the user picks one.
     let selectedSwitchTarget =
-      switchTargets.contains(summary.baseRefName)
-      ? summary.baseRefName : switchTargets.first
+      switchTargets.contains(summary.baseRefName) ? summary.baseRefName : nil
+    let localDeletionNote: String? =
+      if !cleanupAllowed {
+        "Not available for merge queue"
+      } else if cleanup.pullRequestLocalHead == nil {
+        "No local branch at the pull request head"
+      } else if cleanup.pullRequestLocalHeadIsCurrent && cleanup.switchTargets.isEmpty {
+        "Checked out here, with no branch to switch to"
+      } else {
+        nil
+      }
     return GitHubMergePullRequestFormPresentation(
-      targetTitle: "#\(summary.id.number) \(summary.title)",
+      targetTitle: summary.title,
       baseTitle: summary.baseRefName,
-      headTitle: "\(headRepository):\(summary.headRefName) @ \(summary.headObjectID.rawValue)",
+      headTitle: mergeHeadTitle(summary),
       allowedMethods: methods, selectedMethod: selected,
       queueStatusTitle: queueTitle, isSubmissionEnabled: isSubmissionEnabled,
-      canDeleteLocalHead: cleanupAllowed && cleanup.pullRequestLocalHead != nil
-        && (!cleanup.pullRequestLocalHeadIsCurrent || !cleanup.switchTargets.isEmpty),
+      canDeleteLocalHead: localDeletionNote == nil,
       canDeleteRemoteHead: cleanupAllowed && cleanup.remoteHead != nil,
       requiresSwitchForLocalDeletion: cleanupAllowed
         && cleanup.pullRequestLocalHead != nil
         && cleanup.pullRequestLocalHeadIsCurrent,
-      switchTargets: switchTargets, selectedSwitchTarget: selectedSwitchTarget)
+      switchTargets: switchTargets, selectedSwitchTarget: selectedSwitchTarget,
+      localDeletionNote: localDeletionNote,
+      pullRequestNumber: summary.id.number,
+      headShortSHA: String(summary.headObjectID.rawValue.prefix(7)),
+      blockers: blockers)
+  }
+
+  /// The head branch, with the owner only when it lives in another repository.
+  static func mergeHeadTitle(_ summary: GitHubPullRequestSummary) -> String {
+    switch summary.headRepositoryID {
+    case summary.id.repositoryID: summary.headRefName
+    case let fork?: "\(fork.nameWithOwner):\(summary.headRefName)"
+    case nil: "deleted fork:\(summary.headRefName)"
+    }
   }
 
   private static func loadingMergePresentation(
     summary: GitHubPullRequestSummary
   ) -> GitHubMergePullRequestFormPresentation {
-    let headRepository = summary.headRepositoryID?.nameWithOwner ?? "deleted fork"
-    return GitHubMergePullRequestFormPresentation(
-      targetTitle: "#\(summary.id.number) \(summary.title)",
+    GitHubMergePullRequestFormPresentation(
+      targetTitle: summary.title,
       baseTitle: summary.baseRefName,
-      headTitle: "\(headRepository):\(summary.headRefName) @ \(summary.headObjectID.rawValue)",
+      headTitle: mergeHeadTitle(summary),
       allowedMethods: [], selectedMethod: nil,
-      isSubmissionEnabled: false)
+      isSubmissionEnabled: false,
+      pullRequestNumber: summary.id.number,
+      headShortSHA: String(summary.headObjectID.rawValue.prefix(7)))
   }
 
   private static func mergeMethodTitle(_ method: GitHubMergeMethod) -> String {
@@ -817,6 +856,15 @@ extension GitHubProductionWorkflowCoordinator {
   ) -> GitHubWorkflowCoordinator.WorkflowMutationResult {
     if result.failure == .ownerUpgradeRequired { return Self.ownerUpgradeRequired() }
     if result.failure == .ownerOperationExcluded { return Self.mutationExcluded() }
+    if action == "merge", result.failure == .stalePresentation {
+      let code = "github_merge_stale"
+      return .init(
+        dispatchResult: .unavailable(
+          ActionUnavailable(
+            reason: "The pull request changed on GitHub after this dialog opened.",
+            diagnosticCode: code)),
+        outcome: .notApplied, diagnosticCode: code)
+    }
     return Self.mutationDispatchResult(
       outcome: result.outcome, failurePresent: result.failure != nil,
       cleanup: result.cleanup, cleanupSteps: result.cleanupSteps, action: action,

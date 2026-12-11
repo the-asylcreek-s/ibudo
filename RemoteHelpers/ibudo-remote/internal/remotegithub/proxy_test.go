@@ -114,11 +114,15 @@ func TestInvalidProxyPreflightPreventsDialAndPreservesExplicitBypass(t *testing.
 			t.Fatal(result, calls.Load(), dials.Load())
 		}
 	}
+	// A workflow's environment is fixed in production, so its transport is built once.
+	// Each environment change here starts a new transport.
 	w.environment["NO_PROXY"] = "api.github.com:443"
+	w.transport = nil
 	if result := execute(service, request); result.StatusCode != 200 || result.Failure != "" || calls.Load() != 1 {
 		t.Fatal(result, calls.Load())
 	}
 	delete(w.environment, "NO_PROXY")
+	w.transport = nil
 	for key := range w.environment {
 		if strings.Contains(key, "TOKEN") {
 			delete(w.environment, key)

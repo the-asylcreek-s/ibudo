@@ -19,7 +19,11 @@ extension ForwardedFilesOwnershipTests {
       graph.actionContext().lastTerminalLikePane?.resolvedTerminalContext?.remoteTools != nil
     }
 
-    let rows = try Self.workspaceRows()
+    // The owner's terminal starts in the searched folder, so the runtime's own file search root
+    // is that folder and cannot replace the one this test sets.
+    let root = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let rows = try Self.workspaceRows(reportedCWD: root.path)
     let info = try JSONDecoder().decode(ServerInfo.self, from: Data(
       #"{"hostname":"owner","home":"/repo","os":"darwin","methods":["tools.read","tools.action"],"directOwnerGUI":true,"serverOwnedStorage":true}"#.utf8))
     let handshake = ServerHandshake(info: info, cursor: .init(identity: server.identity, revision: 1))
@@ -27,7 +31,7 @@ extension ForwardedFilesOwnershipTests {
     let service = ServerSessionService(client: client, identity: server.identity)
     let owner = try RuntimeLaunchBootstrap.runtime(
       filesServices: .localFixture, configuration: nil, database: StorageTestFixture.migratedDatabase(),
-      restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/repo")
+      restorePlan: SessionRestorePlanner(defaultTerminalCWD: root.path)
         .plan(from: rows),
       serverSessionPersistence: ServerSessionPersistence(
         service: service, revision: "remote", owner: .local(clientDatabase: nil)),
@@ -45,8 +49,6 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(local.registrations, remote.registrations)
     palette.close()
 
-    let root = try runtimeTemporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: root) }
     let file = root.appendingPathComponent("LocalNeedle.swift")
     try "test".write(to: file, atomically: true, encoding: .utf8)
     let context = owner.currentActionContextSnapshot()
@@ -737,7 +739,11 @@ extension ForwardedFilesOwnershipTests {
   }
 
   func testForwardedFileTreeActionsRequireARootEvenWithFilesPanelActive() async throws {
-    let rows = try Self.workspaceRows()
+    // The owner's terminal starts in the searched folder, so the runtime's own file search root
+    // is that folder and cannot replace the one this test sets.
+    let root = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let rows = try Self.workspaceRows(reportedCWD: root.path)
     let owner = FilesOwnerFixture(replies: [.layout("remote", ServerSessionSnapshot(rows: rows))])
     // Without owner file methods the tree has no root to target.
     let (_, graph) = try await makeRuntime(owner: owner, methods: [])

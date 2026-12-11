@@ -203,6 +203,28 @@ struct GitHubServiceSwiftPMTests {
   }
 
   @Test
+  func mergeAuthorityUsesTheReportedBaseWhenTheExpectedBaseIsStale() async throws {
+    let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "o/r")
+    let runner = PathGitHubRunner([
+      "graphql": """
+        {"data":{"repository":{"pullRequest":{"baseRefName":"release","viewerCanEnableAutoMerge":true,
+        "mergeQueue":null,"mergeQueueEntry":null,"autoMergeRequest":null}}}}
+        """,
+      "rules/branches/main": #"[{"type":"pull_request","parameters":{"allowed_merge_methods":["rebase"]}}]"#,
+      "rules/branches/release": #"[{"type":"pull_request","parameters":{"allowed_merge_methods":["squash"]}}]"#,
+    ])
+    let info = try GitHubResolvedRepository(
+      id: repository, url: URL(string: "https://github.com/o/r")!,
+      defaultBranch: "main", allowedMergeMethods: [.mergeCommit, .squash, .rebase],
+      defaultMergeMethod: .mergeCommit)
+
+    let authority = try await GitHubService(executor: runner).mergeAuthority(
+      repository: info, number: 4, expectedBaseRefName: "main")
+
+    #expect(authority.mode == .ordinary(allowedMethods: [.squash], defaultMethod: nil))
+  }
+
+  @Test
   func mergeAuthorityPreservesUnavailableQueueEntryAuthority() async throws {
     let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "o/r")
     let runner = ReadGitHubHTTPExecutor([
@@ -262,5 +284,22 @@ private actor ChecksFailureExecutor: GitHubHTTPExecuting {
       summaryCancelled = true
       return .init(failure: .cancelled)
     }
+  }
+}
+
+/// Answers by request path, so reads that run in parallel get the right response.
+private actor PathGitHubRunner: GitHubHTTPExecuting {
+  private let responses: [String: String]
+
+  init(_ responses: [String: String]) {
+    self.responses = responses
+  }
+
+  func execute(_ request: GitHubHTTPRequest) async -> GitHubHTTPResult {
+    let path = request.path.split(separator: "?")[0]
+    guard let key = responses.keys.first(where: { path.hasSuffix($0) }) else {
+      return .failure(exitCode: 1)
+    }
+    return .success(responses[key]!)
   }
 }

@@ -314,6 +314,8 @@ extension GitHubWorkflowCoordinator {
   typealias ResolveMergeAuthority =
     @Sendable (GitHubResolvedRepository, Int) async throws ->
     GitHubPullRequestMergeAuthority
+  typealias ReadPullRequest =
+    @Sendable (GitHubPullRequestID) async throws -> GitHubPullRequestSummary
 
   static func checkoutContext(
     targetID: String, target: Target, authority: WorkflowAuthority

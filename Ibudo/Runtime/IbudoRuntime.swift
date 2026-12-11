@@ -221,6 +221,9 @@ final class IbudoRuntime {
       try await GitHubService(executor: gitHubHTTPExecutor).mergeAuthority(
         repository: repository, number: number)
     },
+    readPullRequest: { [gitHubHTTPExecutor] id in
+      try await GitHubService(executor: gitHubHTTPExecutor).pullRequest(id)
+    },
     reconcileUnresolved: gitHubReconcileUnresolved,
     ownerMutation: gitHubOwnerMutation,
     executorReference: gitHubWorkflowExecutorReference,

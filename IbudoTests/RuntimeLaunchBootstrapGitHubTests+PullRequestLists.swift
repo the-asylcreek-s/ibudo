@@ -1,5 +1,6 @@
 import Foundation
 import IbudoBrowserRuntime
+import IbudoCommands
 import IbudoCore
 import IbudoServices
 import XCTest
@@ -375,4 +376,125 @@ extension RuntimeLaunchBootstrapGitHubTests {
     XCTAssertEqual(model?.checks[summary.id]?.value?.overallStatus, .passing)
     XCTAssertNil(model?.checks[merged.id])
   }
+
+  func testMergeSheetRefreshesAListOlderThanGitHub() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let runtime = try makeRuntime(
+      defaultTerminalCWD: directory.path,
+      gitFocusedRepoResolver: { path, _ in
+        .resolved(root: path, originalPath: path, pathKind: .repositoryRoot)
+      })
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let context = try resolvedContext(in: runtime)
+    let repositoryID = try GitHubRepositoryID(
+      host: "github.com", nameWithOwner: "owner/repository")
+    let approved = try Self.pullRequest(repositoryID: repositoryID)
+    // The list was read before the approval landed on GitHub.
+    let stale = try GitHubPullRequestSummary(
+      id: approved.id, title: approved.title, state: .open, isDraft: false,
+      baseRefName: approved.baseRefName, headRefName: approved.headRefName,
+      headObjectID: approved.headObjectID, headRepositoryID: approved.headRepositoryID,
+      crossRepository: approved.crossRepository, mergeability: .mergeable,
+      mergeState: .blocked, url: approved.url, updatedAt: approved.updatedAt)
+    let list = GitHubMergeListBox(stale)
+    let persistence = GitHubPersistenceAdapter(
+      cacheTTL: 300,
+      loadRepository: { _, _ in nil }, saveRepository: { _, _ in },
+      loadCurrent: { _, _ in nil }, saveCurrent: { _, _, _ in },
+      loadList: { _, _ in nil }, saveList: { _, _, _ in },
+      loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in },
+      loadBinding: { _ in repositoryID }, saveBinding: { _, _ in })
+    let store = GitHubRepositoryStore(
+      readers: GitHubRepositoryReaders(
+        metadata: { binding in
+          try GitHubRepositoryMetadata(
+            repositoryID: binding.repositoryID,
+            url: URL(string: "https://github.com/owner/repository")!,
+            defaultBranch: "main")
+        }, current: { _ in nil }, list: { _ in [await list.value] }),
+      persistence: persistence)
+    let operations = GitHubOperationCoordinator(
+      loadUnresolved: persistence.loadUnresolved,
+      saveUnresolved: persistence.saveUnresolved,
+      deleteUnresolved: persistence.deleteUnresolved)
+    let executor = GitHubMergePresentationCapture()
+    let coordinator = GitHubWorkflowCoordinator(
+      repositoryStore: store, focusedRepoStore: runtime.gitFocusedRepoRuntimeStore,
+      operationCoordinator: operations,
+      restoration: Task { try await operations.restoreUnresolved() },
+      activityEventStore: runtime.activityEventStore,
+      traceRecorder: runtime.runtimeTraceRecorder,
+      resolveRepository: { _ in
+        try GitHubResolvedRepository(
+          id: repositoryID, url: URL(string: "https://github.com/owner/repository")!,
+          defaultBranch: "main", allowedMergeMethods: [.mergeCommit],
+          defaultMergeMethod: .mergeCommit)
+      },
+      resolveMergeAuthority: { _, number in
+        try GitHubPullRequestMergeAuthority(
+          repositoryID: repositoryID, pullRequestNumber: number, baseRefName: "main",
+          mode: .ordinary(allowedMethods: [.mergeCommit], defaultMethod: .mergeCommit))
+      },
+      readPullRequest: { _ in approved },
+      executorReference: try boundGitHubExecutorReference(executor),
+      browserHandoff: {
+        GitHubBrowserHandoff(
+          destination: .systemBrowser, externalOpen: { _ in .accepted },
+          embeddedOpen: { _, _ in true })
+      })
+    let restored = await coordinator.waitUntilRestored()
+    XCTAssertTrue(restored)
+    let repositoryTargetID = coordinator.captureLocalContext(
+      Self.gitContext(
+        localRepositoryID: context.repositoryID, tabID: context.workspaceTabID,
+        generation: context.contextGeneration))
+    let ready = await coordinator.waitUntilTargetReady(repositoryTargetID)
+    XCTAssertTrue(ready)
+    let binding = try GitHubRepositoryBinding(
+      localRepositoryID: context.repositoryID, repositoryID: repositoryID,
+      contextGeneration: context.contextGeneration)
+    await store.bind(binding)
+    let capturedToken = await store.beginListRead(
+      binding: binding,
+      query: try GitHubPullRequestListQuery(
+        repositoryID: repositoryID, selection: .initial,
+        generation: context.contextGeneration))
+    let accepted = await store.acceptList(
+      [stale], for: try XCTUnwrap(capturedToken), source: .runtime)
+    XCTAssertTrue(accepted)
+    await coordinator.reproject(targetID: repositoryTargetID)
+    let targetID = try XCTUnwrap(
+      runtime.gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID)?
+        .gitHubProjection.pullRequestTargetIDs[stale.id])
+    await list.set(approved)
+
+    let opened = await coordinator.openMergePullRequest(targetID: targetID)
+    XCTAssertEqual(opened, .succeeded)
+    let invocation = try XCTUnwrap(executor.invocation)
+    XCTAssertEqual(invocation.authority.pullRequest, stale)
+    let prepared = await invocation.prepare()
+
+    XCTAssertEqual(prepared?.pullRequest, approved)
+  }
+}
+
+@MainActor
+final class GitHubMergePresentationCapture: GitHubWorkflowExecutorTestDouble {
+  private(set) var invocation: GitHubWorkflowCoordinator.WorkflowMergePresentationInvocation?
+
+  override func openMerge(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowMergePresentationInvocation
+  ) -> GitActionResult {
+    self.invocation = invocation
+    return .succeeded
+  }
+}
+
+actor GitHubMergeListBox {
+  private(set) var value: GitHubPullRequestSummary
+
+  init(_ value: GitHubPullRequestSummary) { self.value = value }
+
+  func set(_ value: GitHubPullRequestSummary) { self.value = value }
 }

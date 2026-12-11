@@ -659,8 +659,23 @@ final class GitHubPullRequestModalMergeHostedAppTests: XCTestCase {
     let unavailableCleanup = GitHubProductionWorkflowCoordinator.mergePresentation(
       summary: deletedFork, authority: ordinary, cleanup: noSwitch)
     XCTAssertFalse(unavailableCleanup.canDeleteLocalHead)
+    XCTAssertEqual(
+      unavailableCleanup.localDeletionNote, "Checked out here, with no branch to switch to")
     XCTAssertFalse(unavailableCleanup.canDeleteRemoteHead)
     XCTAssertEqual(unavailableCleanup.switchTargets, [])
+
+    let baseNotATarget = GitHubProductionWorkflowCoordinator.mergePresentation(
+      summary: summary, authority: ordinary,
+      cleanup: .init(
+        localRepositoryID: GitRepositoryID(root: "/repo"),
+        bindingLocalHead: nil, pullRequestLocalHead: nil,
+        pullRequestLocalHeadIsCurrent: false,
+        switchTargets: ["aaa": alphabeticTarget], remoteHead: remoteHead))
+    XCTAssertNil(baseNotATarget.selectedSwitchTarget)
+    XCTAssertEqual(baseNotATarget.localDeletionNote, "No local branch at the pull request head")
+    XCTAssertEqual(baseNotATarget.headTitle, "fork/widgets:topic")
+    XCTAssertEqual(baseNotATarget.headShortSHA, "aaaaaaa")
+    XCTAssertEqual(baseNotATarget.pullRequestNumber, 7)
   }
 
   func testRemoteCleanupUsesExactSameRepositoryOrForkHeadAuthority() throws {

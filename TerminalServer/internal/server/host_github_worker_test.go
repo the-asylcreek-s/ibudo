@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -248,10 +249,15 @@ func (f *githubWorkflowFixture) host(epoch string, startup bool) (*hostServices,
 		return map[string]string{"PATH": f.binaryDir + ":/usr/bin:/bin", "HOME": f.state, "GH_TOKEN": "owner-secret",
 			"FIXTURE_GIT": f.gitPath, "FIXTURE_ROOT": f.root, "FIXTURE_REMOTE": f.remoteDir, "FIXTURE_SHA": f.oid}, nil
 	}, func(_ map[string]string, _ string) (*http.Transport, error) {
-		if f.transportCalls.Add(1) == f.transportFailureAt {
-			return nil, errors.New("fixture transport refused before dispatch")
-		}
 		transport := &http.Transport{}
+		// The owner checks the proxy before each request, so a refusal here
+		// fails that request before dispatch.
+		transport.Proxy = func(*http.Request) (*url.URL, error) {
+			if f.transportCalls.Add(1) == f.transportFailureAt {
+				return nil, errors.New("fixture transport refused before dispatch")
+			}
+			return nil, nil
+		}
 		transport.RegisterProtocol("https", githubRecordingTransport(func(request *http.Request) (*http.Response, error) {
 			if request.URL.Host != "api.github.com" || request.Header.Get("Authorization") != "Bearer owner-secret" {
 				f.t.Errorf("unexpected fixture URL or owner authentication: %s", request.URL)

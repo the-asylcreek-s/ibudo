@@ -20,6 +20,8 @@ final class GitHubWorkflowCoordinator {
   let resolvePublishedHead: ResolvePublishedHead
   let observeCreateHead: ObserveCreateHead
   let resolveMergeAuthority: ResolveMergeAuthority
+  /// Reads one pull request from GitHub. `nil` skips the merge sheet's freshness check.
+  let readPullRequest: ReadPullRequest?
   private let reconcileUnresolved: ReconcileUnresolved?
   let ownerMutation: GitHubOwnerMutationWorkflow?
   var projectionDidChange: @MainActor () -> Void = {}
@@ -86,6 +88,7 @@ final class GitHubWorkflowCoordinator {
     resolveMergeAuthority: @escaping ResolveMergeAuthority = { _, _ in
       throw GitHubServiceError.mergeQueueAuthorityUnavailable
     },
+    readPullRequest: ReadPullRequest? = nil,
     reconcileUnresolved: ReconcileUnresolved? = nil,
     ownerMutation: GitHubOwnerMutationWorkflow? = nil,
     forwardedMethods: Set<String>? = nil, executorReference: GitHubWorkflowExecutorReference,
@@ -103,6 +106,7 @@ final class GitHubWorkflowCoordinator {
     self.resolvePublishedHead = resolvePublishedHead
     self.observeCreateHead = observeCreateHead
     self.resolveMergeAuthority = resolveMergeAuthority
+    self.readPullRequest = readPullRequest
     self.reconcileUnresolved = reconcileUnresolved
     self.ownerMutation = ownerMutation
     self.forwardedMethods = forwardedMethods
@@ -352,67 +356,6 @@ final class GitHubWorkflowCoordinator {
     return Self.dispatch("github.close_pull_request", result.dispatchResult)
   }
 
-  func openMergePullRequest(
-    targetID: String, context: ActionContextSnapshot? = nil
-  ) async -> GitActionResult {
-    guard !isTerminating else { return .unavailable(Self.terminationUnavailable()) }
-    guard let target = targets[targetID],
-      let authority = validatedAuthority(
-        for: "github.open_merge_pull_request_modal", target: target),
-      let summary = authority.pullRequest
-    else { return .unavailable(GitHubActionHandlers.missingTarget()) }
-    return executorReference.executor.openMerge(
-      WorkflowMergePresentationInvocation(
-        targetID: targetID, authority: authority, context: context,
-        prepare: { [weak self] in
-          await self?.prepareMergePresentation(
-            targetID: targetID, target: target,
-            authority: authority, summary: summary)
-        }))
-  }
-
-  private func prepareMergePresentation(
-    targetID: String, target: Target, authority: WorkflowAuthority,
-    summary: GitHubPullRequestSummary
-  ) async -> WorkflowAuthority? {
-    if !GitHubEnvironmentScope.contains(target.localRepositoryID) {
-      return await GitHubEnvironmentScope.withRepository(
-        target.localRepositoryID, backend: await self.backendProvider(target.localRepositoryID)
-      ) {
-        await self.prepareMergePresentation(
-          targetID: targetID, target: target, authority: authority, summary: summary)
-      }
-    }
-    do {
-      let repository = try await trackedRead {
-        try await self.resolveRepository(target.localRepositoryID.root)
-      }
-      guard repository.id == authority.binding.repositoryID else { return nil }
-      let mergeAuthority = try await trackedRead {
-        try await self.resolveMergeAuthority(repository, summary.id.number)
-      }
-      guard !isTerminating else { return nil }
-      guard mergeAuthority.repositoryID == summary.id.repositoryID,
-        mergeAuthority.pullRequestNumber == summary.id.number,
-        mergeAuthority.baseRefName == summary.baseRefName,
-        let currentTarget = targets[targetID],
-        let currentAuthority = validatedAuthority(
-          for: "github.open_merge_pull_request_modal", target: currentTarget),
-        currentAuthority.binding == authority.binding,
-        currentAuthority.pullRequest == summary
-      else { return nil }
-      mergeAuthorities[target.localRepositoryID, default: [:]][summary.id] = mergeAuthority
-      guard
-        let presentationAuthority = validatedAuthority(
-          for: "github.open_merge_pull_request_modal", target: currentTarget),
-        presentationAuthority.mergeAuthority == mergeAuthority
-      else { return nil }
-      return presentationAuthority
-    } catch {
-      return nil
-    }
-  }
-
   func mergePullRequest(
     targetID: String, formID: String, confirmation: ActionDispatchConfirmation,
     context: ActionContextSnapshot? = nil
@@ -457,6 +400,13 @@ final class GitHubWorkflowCoordinator {
         confirmationID: nil, authorization: authorization,
         authority: authority,
         hook: { [executorReference] in await executorReference.executor.merge($0) })
+      // The sheet closes or shows its failure as soon as this returns.
+      timing.mark(
+        "github.merge.sheet_result",
+        attributes: [
+          "outcome": .string("\(result.outcome)"),
+          "diagnostic.code": .string(result.diagnosticCode ?? "none"),
+        ])
       await reprojectMatchingTargets(for: targetID)
       return Self.dispatch("github.merge_pull_request", result.dispatchResult)
     }

@@ -22,6 +22,7 @@ type workflow struct {
 	repository, root string
 	environment      map[string]string
 	tokens           map[string]string
+	transport        *http.Transport
 	mu               sync.Mutex
 	touched          time.Time
 	context          context.Context
@@ -185,6 +186,7 @@ func (s *Service) begin(ctx context.Context, request remotegit.Request) remotegi
 		return failure(contextFailure(ctx))
 	}
 	w := &workflow{repository: request.Repository, root: request.Root, environment: env, tokens: map[string]string{}, touched: time.Now(), context: life, cancel: closeContext}
+	context.AfterFunc(life, w.closeConnections)
 	w.timer = time.AfterFunc(contextIdle, func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()

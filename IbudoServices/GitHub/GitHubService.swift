@@ -39,7 +39,7 @@ public struct GitHubResolvedRepository: Equatable, Sendable {
 public struct GitHubService: Sendable {
   static let pullRequestSelection = """
     number title state isDraft baseRefName headRefName headRefOid author { login avatarUrl(size:64) }
-    headRepository { nameWithOwner url } isCrossRepository mergeable mergeStateStatus url updatedAt
+    headRepository { nameWithOwner url } isCrossRepository mergeable mergeStateStatus reviewDecision url updatedAt
     """
 
   let executor: any GitHubHTTPExecuting
@@ -347,9 +347,11 @@ public struct GitHubService: Sendable {
     }
   }
 
-  public func mergeAuthority(repository: GitHubResolvedRepository, number: Int) async throws
-    -> GitHubPullRequestMergeAuthority
-  {
+  /// With `expectedBaseRefName`, the base branch rules are read alongside the authority and
+  /// used only if the authority reports that base.
+  public func mergeAuthority(
+    repository: GitHubResolvedRepository, number: Int, expectedBaseRefName: String? = nil
+  ) async throws -> GitHubPullRequestMergeAuthority {
     if forwardedOwner != nil {
       let result = try await readForwarded(.mergeAuthority(number: number), repository: repository.id)
       guard let rules = result.rules else { throw GitHubServiceError.mergeQueueAuthorityUnavailable }
@@ -362,6 +364,7 @@ public struct GitHubService: Sendable {
         throw GitHubServiceError.mergeQueueAuthorityUnavailable
       }
     }
+    async let earlyRules = earlyBaseRules(repository.id, baseRefName: expectedBaseRefName)
     let body: Data
     do {
       body = try await GitHubMergeTiming.read("authority") {
@@ -376,12 +379,11 @@ public struct GitHubService: Sendable {
         body, repository: repository.id, number: number,
         allowedMethods: repository.allowedMergeMethods, defaultMethod: repository.defaultMergeMethod
       )
-      let path =
-        endpoint(repository: repository.id, prefix: "rules/branches", ref: preliminary.baseRefName)
-        + "?per_page=100"
-      let result = await GitHubMergeTiming.read("exact_base_rules") {
-        await executor.execute(
-          GitHubHTTPRequest(host: repository.id.host, path: path, timeout: timeout))
+      let result: GitHubHTTPResult
+      if let early = await earlyRules, preliminary.baseRefName == expectedBaseRefName {
+        result = early
+      } else {
+        result = await exactBaseRules(repository.id, baseRefName: preliminary.baseRefName)
       }
       let rulesBody = try result.requireBody(host: repository.id.host)
       guard !(result.headers["link"] ?? "").contains("rel=\"next\"") else {
@@ -396,6 +398,24 @@ public struct GitHubService: Sendable {
       throw GitHubServiceError.mergeQueueAuthorityUnavailable
     } catch let error as GitHubServiceError { throw error } catch {
       throw GitHubServiceError.malformedOutput
+    }
+  }
+
+  private func earlyBaseRules(
+    _ repository: GitHubRepositoryID, baseRefName: String?
+  ) async -> GitHubHTTPResult? {
+    guard let baseRefName else { return nil }
+    return await exactBaseRules(repository, baseRefName: baseRefName)
+  }
+
+  private func exactBaseRules(
+    _ repository: GitHubRepositoryID, baseRefName: String
+  ) async -> GitHubHTTPResult {
+    let path =
+      endpoint(repository: repository, prefix: "rules/branches", ref: baseRefName)
+      + "?per_page=100"
+    return await GitHubMergeTiming.read("exact_base_rules") {
+      await executor.execute(GitHubHTTPRequest(host: repository.host, path: path, timeout: timeout))
     }
   }
 
@@ -500,7 +520,7 @@ public struct GitHubService: Sendable {
   private func currentPullRequestInput(_ head: GitHubHeadRefIdentity) throws -> Data {
     let names = head.repositoryID.nameWithOwner.split(separator: "/")
     let query = """
-      query($owner:String!,$name:String!,$qualifiedName:String!){repository(owner:$owner,name:$name){ref(qualifiedName:$qualifiedName){target{oid} associatedPullRequests(first:30,states:OPEN){nodes{author{login avatarUrl(size:64)} number title state isDraft baseRefName headRefName headRefOid repository{nameWithOwner url} headRepository{nameWithOwner url} isCrossRepository mergeable mergeStateStatus url updatedAt}}}}}
+      query($owner:String!,$name:String!,$qualifiedName:String!){repository(owner:$owner,name:$name){ref(qualifiedName:$qualifiedName){target{oid} associatedPullRequests(first:30,states:OPEN){nodes{author{login avatarUrl(size:64)} number title state isDraft baseRefName headRefName headRefOid repository{nameWithOwner url} headRepository{nameWithOwner url} isCrossRepository mergeable mergeStateStatus reviewDecision url updatedAt}}}}}
       """
     return try JSONSerialization.data(withJSONObject: [
       "query": query,
