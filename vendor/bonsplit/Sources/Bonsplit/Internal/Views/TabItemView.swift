@@ -53,7 +53,10 @@ struct TabItemView: View {
   let dragTransfer: TabTransferData
   let onDragBegan: () -> Void
   let onDragEnded: () -> Void
+  var badgePopover: () -> AnyView? = { nil }
 
+  @State private var isBadgePopoverPresented = false
+  @State private var badgeHoverExit: Task<Void, Never>?
   @State private var handlePassthrough: [CGRect] = []
   @State private var isHovered = false
   @State private var isCloseHovered = false
@@ -70,6 +73,35 @@ struct TabItemView: View {
     TabControlShortcutHintDebugSettings.defaultY
   @AppStorage(TabControlShortcutHintDebugSettings.alwaysShowKey) private
     var alwaysShowShortcutHints = TabControlShortcutHintDebugSettings.defaultAlwaysShow
+
+  /// The popover stays open while the pointer is on the dot or on the popover itself.
+  private func badgeHover(_ inside: Bool) {
+    badgeHoverExit?.cancel()
+    if inside {
+      isBadgePopoverPresented = true
+      return
+    }
+    badgeHoverExit = Task { @MainActor in
+      try? await Task.sleep(for: .milliseconds(320))
+      if !Task.isCancelled { isBadgePopoverPresented = false }
+    }
+  }
+
+  /// Only the dot opens the details card and lets the pointer past the drag handle, so a click on
+  /// the rest of the badge still selects or drags the tab.
+  private func statusDot(_ tone: TabStatusTone) -> some View {
+    Circle()
+      .fill(TabBarColors.statusTone(tone, for: appearance))
+      .frame(width: appearance.scaled(6), height: appearance.scaled(6))
+      .frame(width: appearance.scaled(12), height: appearance.scaled(12))
+      .contentShape(Rectangle())
+      .tabDragHandlePassthrough()
+      .onHover(perform: badgeHover)
+      .popover(isPresented: $isBadgePopoverPresented, arrowEdge: .bottom) {
+        badgePopover()?.onHover(perform: badgeHover)
+      }
+      .onDisappear { isBadgePopoverPresented = false }
+  }
 
   var body: some View {
     HStack(spacing: 0) {
@@ -143,18 +175,24 @@ struct TabItemView: View {
           .saturation(saturation)
 
         if let badge = tab.leadingBadge {
-          Text(badge)
-            .font(appearance.tabFont(size: appearance.tabTitleFontSize, weight: .semibold))
-            .lineLimit(1)
-            .foregroundStyle(TabBarColors.accent(for: appearance))
-            .padding(.horizontal, appearance.scaled(5))
-            .padding(.vertical, appearance.scaled(2))
-            .background(
-              TabBarColors.activeText(for: appearance).opacity(0.08),
-              in: RoundedRectangle(cornerRadius: 4))
-            .frame(maxWidth: appearance.scaled(96)).fixedSize(horizontal: true, vertical: false)
-            .layoutPriority(1)
-            .safeHelp(tab.tooltip == nil ? badge : nil)
+          HStack(spacing: appearance.scaled(1)) {
+            if let tone = tab.leadingBadgeTone {
+              statusDot(tone)
+            }
+            Text(badge)
+              .font(appearance.tabFont(size: appearance.tabTitleFontSize, weight: .semibold))
+              .lineLimit(1)
+              .foregroundStyle(TabBarColors.accent(for: appearance))
+          }
+          .padding(.leading, appearance.scaled(tab.leadingBadgeTone == nil ? 5 : 2))
+          .padding(.trailing, appearance.scaled(5))
+          .padding(.vertical, appearance.scaled(2))
+          .background(
+            TabBarColors.activeText(for: appearance).opacity(0.08),
+            in: RoundedRectangle(cornerRadius: 4))
+          .frame(maxWidth: appearance.scaled(96)).fixedSize(horizontal: true, vertical: false)
+          .layoutPriority(1)
+          .safeHelp(tab.tooltip == nil ? badge : nil)
         }
 
         if showsZoomIndicator {

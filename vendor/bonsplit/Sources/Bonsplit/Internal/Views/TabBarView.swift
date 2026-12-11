@@ -296,7 +296,8 @@ struct TabBarView: View {
       },
       dragTransfer: TabTransferData(tab: tab, sourcePaneId: pane.id.id),
       onDragBegan: { beginTabDrag(tab) },
-      onDragEnded: { endTabDrag() }
+      onDragEnded: { endTabDrag() },
+      badgePopover: { controller.leadingBadgePopover?(TabID(id: tab.id)) }
     )
     .background(
       GeometryReader { geometry in

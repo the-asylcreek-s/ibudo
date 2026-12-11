@@ -44,6 +44,7 @@ extension BonsplitWorkspaceTabSurface {
   }
 
   func installActionMediatedBonsplitRequests() {
+    installSSHBadgePopover()
     controller.onTabSelectRequest = { [weak self] tabID, _ in
       guard let self, let paneContentID = self.tabIDMap[tabID] else {
         return false

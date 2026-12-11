@@ -21,6 +21,8 @@ public struct Tab: Identifiable, Hashable, Sendable {
     public let isPinned: Bool
     /// Transient status mark shown in place of the icon. Not persisted.
     public let statusGlyph: TabStatusGlyph?
+    /// Transient coloured dot inside the leading badge. Not persisted.
+    public let leadingBadgeTone: TabStatusTone?
 
     public init(
         id: TabID = TabID(),
@@ -35,7 +37,8 @@ public struct Tab: Identifiable, Hashable, Sendable {
         showsNotificationBadge: Bool = false,
         isLoading: Bool = false,
         isPinned: Bool = false,
-        statusGlyph: TabStatusGlyph? = nil
+        statusGlyph: TabStatusGlyph? = nil,
+        leadingBadgeTone: TabStatusTone? = nil
     ) {
         self.id = id
         self.title = title
@@ -50,6 +53,7 @@ public struct Tab: Identifiable, Hashable, Sendable {
         self.isLoading = isLoading
         self.isPinned = isPinned
         self.statusGlyph = statusGlyph
+        self.leadingBadgeTone = leadingBadgeTone
     }
 
     internal init(from tabItem: TabItem) {
@@ -66,5 +70,6 @@ public struct Tab: Identifiable, Hashable, Sendable {
         self.isLoading = tabItem.isLoading
         self.isPinned = tabItem.isPinned
         self.statusGlyph = tabItem.statusGlyph
+        self.leadingBadgeTone = tabItem.leadingBadgeTone
     }
 }

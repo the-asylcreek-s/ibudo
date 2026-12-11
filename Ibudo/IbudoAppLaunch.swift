@@ -82,6 +82,9 @@ final class IbudoAppLaunch {
     if !isRunningUnderXCTest, let appearance = configurationBootstrap.result?.config.appearance {
       AppAppearanceState.shared.apply(
         opacity: appearance.backgroundOpacity, glass: appearance.backgroundGlass.rawValue)
+      BottomBarPreferences.shared.apply(
+        floating: appearance.bottomBar == .floating,
+        pinnedSidebar: appearance.bottomBarPinnedSidebar)
       FontState.shared.apply(
         FontResolver.resolve(
           FontPreferences(
@@ -103,7 +106,8 @@ final class IbudoAppLaunch {
   }
 
   private var storageRoot: URL {
-    URL(fileURLWithPath: localServer.socketPath).deletingLastPathComponent().deletingLastPathComponent()
+    URL(fileURLWithPath: localServer.socketPath).deletingLastPathComponent()
+      .deletingLastPathComponent()
   }
 
   private var hostDatabaseURL: URL {
@@ -136,7 +140,8 @@ final class IbudoAppLaunch {
     let clientDatabase = try StorageLaunchBootstrap.openClient(
       beside: hostDatabaseURL,
       hostGeneration: status.databaseGeneration, recorder: lifecycleRecorder)
-    let credentialService = ServerSSHCredentialService(client: service.client, owner: service.identity)
+    let credentialService = ServerSSHCredentialService(
+      client: service.client, owner: service.identity)
     #if DEBUG
       try await SSHSecretInsertionUIEvidenceHarness.prepareStorage(service: credentialService)
     #endif
@@ -166,7 +171,8 @@ final class IbudoAppLaunch {
       }
       let viewState = SessionViewStateStore(root: storageRoot, serverID: service.serverID)
       let localServer = self.localServer
-      let startingFresh = !didResetAtStartup
+      let startingFresh =
+        !didResetAtStartup
         && configurationBootstrap.result?.config.session.restoreOnStartup == .empty
       let (loaded, _) = try await LocalTerminalServer.readSession(
         afterCleaningUp: service, on: localServer, startingFresh: startingFresh,
@@ -181,7 +187,8 @@ final class IbudoAppLaunch {
         owner: .local(clientDatabase: clientDatabase), viewState: viewState,
         committedRows: committedRows,
         readAfterReset: {
-          try await LocalTerminalServer.readSession(afterCleaningUp: service, on: localServer).layout
+          try await LocalTerminalServer.readSession(afterCleaningUp: service, on: localServer)
+            .layout
         })
       sessionPersistence.onLocalFailure = {
         Task { await ImagePasteNotificationService.shared.notifySessionLayoutUnsaved() }
@@ -243,7 +250,8 @@ final class IbudoAppLaunch {
   }
 
   private func recordLaunchFailure(_ error: Error) {
-    lifecycleRecorder.record(.warning("runtime.bootstrap.failed \(LaunchFailureDetail.format(error))"))
+    lifecycleRecorder.record(
+      .warning("runtime.bootstrap.failed \(LaunchFailureDetail.format(error))"))
   }
 
   private func compose(
@@ -265,7 +273,8 @@ final class IbudoAppLaunch {
     let sshService = ServerSSHService(client: ownerClient)
     let snippetsService = ServerSnippetsService(client: ownerClient)
     let sshProfileBackend = ServerSSHProfileActionBackend(service: sshService)
-    let sshCredentialService = credentialService
+    let sshCredentialService =
+      credentialService
       ?? ServerSSHCredentialService(client: localServer.client, owner: nil)
     let sshCredentialKeychainStore = SSHCredentialKeychainStore()
     #if DEBUG
@@ -523,7 +532,8 @@ final class IbudoAppLaunch {
       initializedRuntime.composerCommentSourceIsAvailable(comment, tabID: tabID)
     }
     workspaceTabActionContextProjection?.paneOwnerServerID = ownerService?.serverID
-    workspaceTabActionContextProjection?.arrangement = PaneArrangement.owner { [weak initializedRuntime] in
+    workspaceTabActionContextProjection?.arrangement = PaneArrangement.owner {
+      [weak initializedRuntime] in
       initializedRuntime
     }
     initializedRuntime.remoteServers.localServerID = ownerService?.serverID

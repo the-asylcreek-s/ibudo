@@ -135,6 +135,33 @@ struct SSHStartupProgressSwiftPMTests {
     #expect(progress.elapsed(at: Date(timeIntervalSince1970: 40)) == 3)
   }
 
+  @Test(arguments: [
+    (SSHStartupFailure.connectionFailed, SSHConnectionAttention.lost, true),
+    (.connectionLost, .lost, true), (.connectionEnded, .lost, true),
+    (.connectionCancelled, .lost, true),
+    (.remoteServicesUnavailable(nil), .helperDown, false),
+    (.remoteServicesDegraded(.deadline), .helperDown, false), (.remoteServicesEnded, .helperDown, false),
+  ])
+  func stopsSeparateADeadHelperFromADeadConnection(
+    reason: SSHStartupFailure, attention: SSHConnectionAttention, isOver: Bool
+  ) {
+    var progress = fixture()
+    apply(.stopped(reason), to: &progress, at: 5)
+    #expect(progress.attention == attention)
+    #expect(progress.connectionIsOver == isOver)
+  }
+
+  @Test func onlyAStartingConnectionAsksForAttentionBeforeItStops() {
+    var progress = fixture()
+    #expect(progress.attention == .connecting)
+    apply(.helperReady, to: &progress, at: 1)
+    apply(.directoryTrackingAccepted, to: &progress, at: 2)
+    #expect(progress.attention == nil)
+    apply(.directoryTrackingCleared, to: &progress, at: 3)
+    #expect(progress.phase == .directoryTrackingInactive)
+    #expect(progress.attention == nil)
+  }
+
   private func fixture() -> SSHStartupProgress {
     SSHStartupProgress(
       paneContentID: "pane", processGeneration: SSHProcessGeneration(),

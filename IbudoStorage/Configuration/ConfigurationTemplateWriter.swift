@@ -115,6 +115,8 @@ public struct ConfigurationTemplateWriter {
     theme_source = \(tomlString(config.appearance.themeSource.rawValue))\(themeLine)
     background_opacity = \(number(config.appearance.backgroundOpacity))
     background_glass = \(tomlString(config.appearance.backgroundGlass.rawValue))
+    bottom_bar = \(tomlString(config.appearance.bottomBar.rawValue))
+    bottom_bar_pinned_sidebar = \(tomlString(config.appearance.bottomBarPinnedSidebar?.rawValue ?? IbudoConfig.bottomBarPinnedSidebarNone))
 
     [browser]
     default_search_engine = \(tomlString(config.browser.defaultSearchEngine.rawValue))

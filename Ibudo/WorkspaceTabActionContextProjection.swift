@@ -14,6 +14,9 @@ public final class BonsplitWorkspaceTabSurfaceRegistry {
     statusStore.observe(self) { [weak self] paneID, status in
       self?.surfaces.values.forEach { $0.setStatusGlyph(status.indicator, for: paneID) }
     }
+    SSHPaneConnectionStatusCenter.shared.observe(self) { [weak self] paneID, attention in
+      self?.surfaces.values.forEach { $0.setSSHAttention(attention, for: paneID) }
+    }
   }
 
   private var surfaces: [WorkspaceTabID: BonsplitWorkspaceTabSurface] = [:]
@@ -81,6 +84,7 @@ public final class BonsplitWorkspaceTabSurfaceRegistry {
   private func refreshTabDecorations(on surface: BonsplitWorkspaceTabSurface) {
     // Tabs created or rebuilt for a pane pick up its current status here.
     surface.refreshStatusGlyphs { [statusStore] in statusStore.status(for: $0).indicator }
+    surface.refreshSSHAttention()
   }
 
   func register(_ surface: BonsplitWorkspaceTabSurface, for tabID: WorkspaceTabID) {

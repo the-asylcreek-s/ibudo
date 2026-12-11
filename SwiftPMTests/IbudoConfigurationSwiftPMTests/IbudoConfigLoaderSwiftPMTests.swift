@@ -128,6 +128,22 @@ struct IbudoConfigLoaderSwiftPMTests {
     #expect(result.diagnostics.isEmpty)
   }
 
+  @Test(arguments: [("git", PanelModeID.git), ("ssh", .ssh), ("none", nil)])
+  func loadsFloatingBottomBarAndItsPinnedSidebar(value: String, sidebar: PanelModeID?) throws {
+    let url = try writeConfig(
+      """
+      [appearance]
+      bottom_bar = "floating"
+      bottom_bar_pinned_sidebar = "\(value)"
+      """)
+
+    let result = IbudoConfigLoader().loadConfig(from: url)
+
+    #expect(result.diagnostics.isEmpty)
+    #expect(result.config.appearance.bottomBar == .floating)
+    #expect(result.config.appearance.bottomBarPinnedSidebar == sidebar)
+  }
+
   @Test
   func loadsPaletteNumberHintDelay() throws {
     let url = try writeConfig(
@@ -188,12 +204,13 @@ struct IbudoConfigLoaderSwiftPMTests {
     #expect(result.config.appearance.pickedThemeID == nil)
   }
 
-  @Test(arguments: [
-    ("ghostty", "gruvbox", "ghostty:gruvbox"),
-    ("vscode", "gruvbox-dark-hard", "bundled:gruvbox-dark-hard"),
-    ("vscode", "installed:mine", "installed:mine"),
-    ("default", "gruvbox", nil),
-  ] as [(String, String, String?)])
+  @Test(
+    arguments: [
+      ("ghostty", "gruvbox", "ghostty:gruvbox"),
+      ("vscode", "gruvbox-dark-hard", "bundled:gruvbox-dark-hard"),
+      ("vscode", "installed:mine", "installed:mine"),
+      ("default", "gruvbox", nil),
+    ] as [(String, String, String?)])
   func pickedThemeIDQualifiesTheName(source: String, theme: String, expected: String?) throws {
     let url = try writeConfig(
       "[appearance]\ntheme_source = \"\(source)\"\ntheme = \"\(theme)\"\n")
@@ -330,6 +347,17 @@ private let invalidConfigCases = [
     expectedLocation: "keymap.palette_number_hint_delay_ms",
     expectedSeverity: nil,
     preservesSource: true
+  ),
+  InvalidConfigCase(
+    name: "unknown pinned sidebar",
+    source: """
+      [appearance]
+      bottom_bar_pinned_sidebar = "terminal"
+      """,
+    expectedDomain: .config,
+    expectedLocation: "appearance.bottom_bar_pinned_sidebar",
+    expectedSeverity: nil,
+    preservesSource: false
   ),
   InvalidConfigCase(
     name: "unsupported background glass",

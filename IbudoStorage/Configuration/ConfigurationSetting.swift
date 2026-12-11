@@ -29,6 +29,8 @@ public enum ConfigurationSettingControlKind: Equatable, Sendable {
 public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
   case backgroundOpacity = "appearance.background_opacity"
   case backgroundGlass = "appearance.background_glass"
+  case bottomBar = "appearance.bottom_bar"
+  case bottomBarPinnedSidebar = "appearance.bottom_bar_pinned_sidebar"
   case uiFont = "appearance.ui_font"
   case uiFontStyle = "appearance.ui_font_style"
   case uiFontSize = "appearance.ui_font_size"
@@ -54,8 +56,10 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
 
   public var category: ConfigurationSettingCategory {
     switch self {
-    case .backgroundOpacity, .backgroundGlass, .uiFont, .uiFontStyle, .uiFontSize, .monoFont,
-      .monoFontStyle, .monoFontSize, .monoFontWeight: .appearance
+    case .backgroundOpacity, .backgroundGlass, .bottomBar, .bottomBarPinnedSidebar, .uiFont,
+      .uiFontStyle,
+      .uiFontSize, .monoFont, .monoFontStyle, .monoFontSize, .monoFontWeight:
+      .appearance
     case .ghosttyConfigPath, .ghosttyReadUserConfig, .shellIntegration, .lastPaneExit: .terminal
     case .searchEngine, .pullRequestDestination: .browser
     case .leader, .leaderTimeout, .paletteNumberHintDelay: .shortcuts
@@ -68,6 +72,8 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     switch self {
     case .backgroundOpacity: "Background opacity"
     case .backgroundGlass: "Background glass"
+    case .bottomBar: "Bottom bar"
+    case .bottomBarPinnedSidebar: "Pinned sidebar"
     case .ghosttyConfigPath: "Ghostty config path"
     case .ghosttyReadUserConfig: "Read Ghostty user config"
     case .uiFont: "Interface font"
@@ -95,6 +101,9 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     switch self {
     case .backgroundOpacity: "Adjust window background opacity."
     case .backgroundGlass: "Choose the window background glass effect."
+    case .bottomBar: "Docked keeps the bar below the panes. Floating puts glass controls over them."
+    case .bottomBarPinnedSidebar:
+      "The sidebar button that stays beside the floating button when it is collapsed."
     case .ghosttyConfigPath: "The user-authored Ghostty configuration file."
     case .ghosttyReadUserConfig: "Inherit terminal appearance from Ghostty configuration."
     case .uiFont: "Font for the app interface. Unset uses the system font."
@@ -113,7 +122,8 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .searchEngine: "Search provider used for browser search input."
     case .pullRequestDestination: "Choose the browser used to open GitHub pull requests."
     case .leader: "A shortcut prefix for leader bindings in keymap.jsonc."
-    case .leaderTimeout: "Pause after the leader before next-key hints appear. The sequence waits for a key or Esc."
+    case .leaderTimeout:
+      "Pause after the leader before next-key hints appear. The sequence waits for a key or Esc."
     case .paletteNumberHintDelay:
       "How long to hold ⌘ in the command palette before row numbers appear. 0 shows them immediately."
     case .restoreOnStartup: "Choose whether the next launch restores the last session."
@@ -126,8 +136,10 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
 
   public var applyTiming: ConfigurationSettingApplyTiming {
     switch self {
-    case .backgroundOpacity, .backgroundGlass, .downloadsDirectory, .uiFont, .uiFontStyle,
-      .uiFontSize: .live
+    case .backgroundOpacity, .backgroundGlass, .bottomBar, .bottomBarPinnedSidebar,
+      .downloadsDirectory,
+      .uiFont, .uiFontStyle, .uiFontSize:
+      .live
     case .ghosttyConfigPath, .ghosttyReadUserConfig, .monoFont, .monoFontStyle, .monoFontSize,
       .monoFontWeight, .shellIntegration:
       .terminalReload
@@ -139,7 +151,8 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
   public var allowsRemoval: Bool {
     switch self {
     case .uiFont, .uiFontStyle, .uiFontSize, .monoFont, .monoFontStyle, .monoFontSize,
-      .monoFontWeight, .shellIntegration, .downloadsDirectory: true
+      .monoFontWeight, .shellIntegration, .downloadsDirectory:
+      true
     default: false
     }
   }
@@ -167,7 +180,8 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
   public var isTypography: Bool {
     switch self {
     case .uiFont, .uiFontStyle, .uiFontSize, .monoFont, .monoFontStyle, .monoFontSize,
-      .monoFontWeight: true
+      .monoFontWeight:
+      true
     default: false
     }
   }
@@ -177,8 +191,13 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .backgroundOpacity: .opacity
     case .backgroundGlass:
       .choice([IbudoConfig.BackgroundGlass.off, .regular, .clear].map(\.rawValue))
+    case .bottomBar: .choice([IbudoConfig.BottomBar.docked, .floating].map(\.rawValue))
+    case .bottomBarPinnedSidebar:
+      .choice(PanelModeID.allCases.map(\.rawValue) + [IbudoConfig.bottomBarPinnedSidebarNone])
     case .ghosttyReadUserConfig, .shellIntegration: .toggle
-    case .uiFontSize, .monoFontSize, .monoFontWeight, .leaderTimeout, .paletteNumberHintDelay, .githubCacheTTL, .runtimeLogRetention: .number
+    case .uiFontSize, .monoFontSize, .monoFontWeight, .leaderTimeout, .paletteNumberHintDelay,
+      .githubCacheTTL, .runtimeLogRetention:
+      .number
     case .lastPaneExit:
       .choice([TerminalLastPaneExitPolicy.newTerminal, .closeWorkspaceTab].map(\.rawValue))
     case .searchEngine: .choice(BrowserSearchEngine.allCases.map(\.rawValue))
@@ -195,6 +214,9 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     switch self {
     case .backgroundOpacity: String(config.appearance.backgroundOpacity)
     case .backgroundGlass: config.appearance.backgroundGlass.rawValue
+    case .bottomBar: config.appearance.bottomBar.rawValue
+    case .bottomBarPinnedSidebar:
+      config.appearance.bottomBarPinnedSidebar?.rawValue ?? IbudoConfig.bottomBarPinnedSidebarNone
     case .ghosttyConfigPath: config.ghostty.configPath
     case .ghosttyReadUserConfig: String(config.ghostty.readUserConfig)
     case .uiFont: config.appearance.uiFont ?? ""
@@ -226,7 +248,8 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
   }
 
   static func tomlString(_ value: String) -> String {
-    "\"" + value.replacingOccurrences(of: "\\", with: "\\\\")
+    "\""
+      + value.replacingOccurrences(of: "\\", with: "\\\\")
       .replacingOccurrences(of: "\"", with: "\\\"")
       .replacingOccurrences(of: "\n", with: "\\n")
       .replacingOccurrences(of: "\t", with: "\\t") + "\""
