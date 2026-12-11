@@ -6,6 +6,8 @@ public enum TabStatusTone: Sendable, Hashable {
     case warning
     case error
     case success
+    /// Between warning and error: something is broken, but not the main thing.
+    case caution
 }
 
 /// Transient status mark shown in a tab's leading icon slot, in place of its icon.

@@ -59,7 +59,10 @@ struct AppearanceSettingsView: View {
         "Interface font changes apply immediately. Monospace changes reload supported local terminals.",
       configuration: configuration, navigation: navigation)
     SettingsSection(
-      title: "Window", settings: [.backgroundOpacity, .backgroundGlass],
+      title: "Window",
+      settings: [
+        .backgroundOpacity, .backgroundGlass, .bottomBar, .bottomBarPinnedSidebar, .paneTabs,
+      ],
       footer: "Window changes apply immediately.",
       configuration: configuration, navigation: navigation)
   }

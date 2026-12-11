@@ -216,6 +216,16 @@ extension BonsplitConfiguration {
     /// Extra leading inset for the tab bar (e.g. for traffic light buttons when sidebar is collapsed)
     public var tabBarLeadingInset: CGFloat
 
+    public enum TabStyle: Sendable {
+      /// Tabs size to their titles, with a line on the selected tab and a hairline under the bar.
+      case classic
+      /// Tabs share the bar's width; the focused pane's selected tab is a glass pill, the close
+      /// button sits at the leading edge on hover, and tabs part to make room for a drag.
+      case grouped
+    }
+
+    public var tabStyle: TabStyle = .classic
+
     /// Tooltip text for the tab bar's right-side action buttons
     public var splitButtonTooltips: SplitButtonTooltips
 

@@ -151,6 +151,8 @@ struct WorkspaceTabButton: View {
   let tab: WorkspaceTabStripItem
   let selectTab: () -> Void
   weak var dragOwner: WorkspaceTabDragScrollView?
+  /// Set in the floating bar: capsule fills, with the selection sliding between tabs.
+  var floatingHighlight: Namespace.ID?
   @State private var isHovered = false
 
   var body: some View {
@@ -178,9 +180,22 @@ struct WorkspaceTabButton: View {
     }
     .frame(width: AppChromeStyle.workspaceTabButtonWidth(index: tab.index, title: tab.title))
     .frame(height: AppChromeStyle.tabStripHeight)
-    .background(isHovered ? AppChromeStyle.selectedTabFill : Color.clear)
+    .background {
+      if let floatingHighlight {
+        ZStack {
+          if isHovered { Capsule().fill(AppChromeStyle.selectedTabFill) }
+          if tab.isSelected {
+            Capsule().fill(AppChromeStyle.selectedText.opacity(0.14))
+              .matchedGeometryEffect(id: "selected", in: floatingHighlight)
+          }
+        }
+        .padding(.vertical, IbudoTheme.scaled(2))
+      } else if isHovered {
+        AppChromeStyle.selectedTabFill
+      }
+    }
     .overlay(alignment: .bottom) {
-      if tab.isSelected {
+      if tab.isSelected && floatingHighlight == nil {
         Rectangle()
           .fill(AppChromeStyle.selectedText)
           .frame(height: AppChromeStyle.workspaceTabActiveHairlineHeight)
@@ -370,7 +385,8 @@ struct RightSidebarView: View {
   }
 }
 
-struct StatusBarView: View {
+/// What both bottom bars show: workspace navigation, the inbox, the composer and the sidebars.
+struct BottomBarContent {
   var workspaceNavigation: StatusBarWorkspaceNavigationView?
   let modes: [RightSidebarModeDescriptor]
   let activeMode: RightSidebarModeDescriptor?
@@ -379,6 +395,18 @@ struct StatusBarView: View {
   var sourceCommentCount = 0
   var toggleComposer: (() -> Void)?
   var paneAttention: PaneAttentionInputs?
+}
+
+struct StatusBarView: View {
+  let content: BottomBarContent
+
+  private var workspaceNavigation: StatusBarWorkspaceNavigationView? { content.workspaceNavigation }
+  private var modes: [RightSidebarModeDescriptor] { content.modes }
+  private var activeMode: RightSidebarModeDescriptor? { content.activeMode }
+  private var isComposerVisible: Bool { content.isComposerVisible }
+  private var sourceCommentCount: Int { content.sourceCommentCount }
+  private var toggleComposer: (() -> Void)? { content.toggleComposer }
+  private var paneAttention: PaneAttentionInputs? { content.paneAttention }
 
   var body: some View {
     HStack(spacing: 10) {
@@ -418,7 +446,7 @@ struct StatusBarView: View {
 
       ForEach(modes) { mode in
         Button {
-          selectMode(mode)
+          content.selectMode(mode)
         } label: {
           Image(systemName: mode.symbolName)
             .font(IbudoTheme.iconFont(size: AppChromeStyle.toolbarIconSize, weight: .medium))

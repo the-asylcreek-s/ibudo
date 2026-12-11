@@ -92,6 +92,8 @@ public final class BonsplitController {
 
   @ObservationIgnored public var onLocalTabDrop: ((LocalTabDropRequest) -> Bool)?
 
+  /// Content shown when the pointer rests on a tab's leading badge while it carries a tone.
+  @ObservationIgnored public var leadingBadgePopover: ((_ tabId: TabID) -> AnyView?)?
   @ObservationIgnored public var onTabSelectRequest: ((_ tabId: TabID, _ paneId: PaneID) -> Bool)?
 
   /// Called when the user explicitly requests to close a tab from the tab strip UI.
@@ -255,7 +257,8 @@ public final class BonsplitController {
     showsNotificationBadge: Bool? = nil,
     isLoading: Bool? = nil,
     isPinned: Bool? = nil,
-    statusGlyph: TabStatusGlyph?? = nil
+    statusGlyph: TabStatusGlyph?? = nil,
+    leadingBadgeTone: TabStatusTone?? = nil
   ) {
     guard let (pane, tabIndex) = findTabInternal(tabId) else { return }
 
@@ -292,6 +295,9 @@ public final class BonsplitController {
     // view that reads the tabs.
     if let statusGlyph, pane.tabs[tabIndex].statusGlyph != statusGlyph {
       pane.tabs[tabIndex].statusGlyph = statusGlyph
+    }
+    if let leadingBadgeTone, pane.tabs[tabIndex].leadingBadgeTone != leadingBadgeTone {
+      pane.tabs[tabIndex].leadingBadgeTone = leadingBadgeTone
     }
   }
 
@@ -464,7 +470,8 @@ public final class BonsplitController {
         showsNotificationBadge: tab.showsNotificationBadge,
         isLoading: tab.isLoading,
         isPinned: tab.isPinned,
-        statusGlyph: tab.statusGlyph
+        statusGlyph: tab.statusGlyph,
+        leadingBadgeTone: tab.leadingBadgeTone
       )
     } else {
       internalTab = nil
@@ -531,7 +538,8 @@ public final class BonsplitController {
       showsNotificationBadge: tab.showsNotificationBadge,
       isLoading: tab.isLoading,
       isPinned: tab.isPinned,
-      statusGlyph: tab.statusGlyph
+      statusGlyph: tab.statusGlyph,
+      leadingBadgeTone: tab.leadingBadgeTone
     )
 
     // Perform split with insertion side.

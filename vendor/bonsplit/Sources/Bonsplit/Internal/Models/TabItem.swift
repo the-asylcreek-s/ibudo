@@ -29,6 +29,8 @@ struct TabItem: Identifiable, Hashable, Codable {
     var isPinned: Bool
     /// Transient: not part of CodingKeys, so it never survives encoding or drag transfer.
     var statusGlyph: TabStatusGlyph?
+    /// Transient coloured dot inside the leading badge.
+    var leadingBadgeTone: TabStatusTone?
 
     init(
         id: UUID = UUID(),
@@ -43,7 +45,8 @@ struct TabItem: Identifiable, Hashable, Codable {
         showsNotificationBadge: Bool = false,
         isLoading: Bool = false,
         isPinned: Bool = false,
-        statusGlyph: TabStatusGlyph? = nil
+        statusGlyph: TabStatusGlyph? = nil,
+        leadingBadgeTone: TabStatusTone? = nil
     ) {
         self.id = id
         self.title = title
@@ -58,6 +61,7 @@ struct TabItem: Identifiable, Hashable, Codable {
         self.isLoading = isLoading
         self.isPinned = isPinned
         self.statusGlyph = statusGlyph
+        self.leadingBadgeTone = leadingBadgeTone
     }
 
     func hash(into hasher: inout Hasher) {

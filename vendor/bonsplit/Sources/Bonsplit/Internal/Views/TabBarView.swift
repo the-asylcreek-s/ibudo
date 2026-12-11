@@ -13,6 +13,14 @@ private struct SelectedTabFramePreferenceKey: PreferenceKey {
 }
 
 enum TabBarStyling {
+  /// How far tab `index` slides while the tab at `source` is held over the gap before `target`,
+  /// so the row shows the order a drop would produce.
+  static func partingOffset(index: Int, source: Int, target: Int, width: CGFloat) -> CGFloat {
+    if index > source && index < target { return -width }
+    if index >= target && index < source { return width }
+    return 0
+  }
+
   static func separatorSegments(
     totalWidth: CGFloat,
     gap: ClosedRange<CGFloat>?
@@ -76,13 +84,49 @@ struct TabBarView: View {
   @State private var selectedTabFrameInBar: CGRect?
   @StateObject private var controlKeyMonitor = TabControlShortcutKeyMonitor()
 
+  private var isGrouped: Bool { appearance.tabStyle == .grouped }
+
+  private var tabRowHeight: CGFloat {
+    appearance.scaled(isGrouped ? TabBarMetrics.groupedTabHeight : TabBarMetrics.tabHeight)
+  }
+
+  /// Room kept after the last classic tab. Grouped tabs fill the row and take end drops on the
+  /// last tab's trailing edge instead (`groupedEndDropTarget`).
+  private var endDropWidth: CGFloat {
+    isGrouped ? 0 : appearance.scaled(30)
+  }
+
+  /// Grouped tabs share the row equally, down to a minimum, then the row scrolls. Classic tabs
+  /// size to their titles.
+  private func tabWidth(in width: CGFloat) -> CGFloat? {
+    guard isGrouped else { return nil }
+    let share = (width - endDropWidth) / CGFloat(max(1, pane.tabs.count))
+    return max(appearance.scaled(TabBarMetrics.groupedTabMinWidth), floor(share))
+  }
+
+  /// Where the tab being reordered within this grouped bar came from; nil for other drags.
+  private var reorderSource: Int? {
+    guard isGrouped, let dragged = splitViewController.draggingTab else { return nil }
+    return pane.tabs.firstIndex { $0.id == dragged.id }
+  }
+
+  private func partingOffset(at index: Int, width: CGFloat?) -> CGFloat {
+    guard let width, let source = reorderSource, let target = dropTargetIndex else { return 0 }
+    return TabBarStyling.partingOffset(index: index, source: source, target: target, width: width)
+  }
+
+  private func isDraggedOutOfPlace(_ tab: TabItem) -> Bool {
+    reorderSource != nil && dropTargetIndex != nil
+      && splitViewController.draggingTab?.id == tab.id
+  }
+
   private var canScrollLeft: Bool {
     scrollOffset > 1
   }
 
   private var canScrollRight: Bool {
-    // contentWidth includes the 30pt drop zone after tabs.
-    let tabsWidth = contentWidth - 30
+    // contentWidth includes the drop zone after tabs.
+    let tabsWidth = contentWidth - endDropWidth
     guard tabsWidth > containerWidth + 4 else { return false }
     return scrollOffset < tabsWidth - containerWidth
   }
@@ -114,20 +158,34 @@ struct TabBarView: View {
       }
       // Scrollable tabs with fade overlays
       GeometryReader { containerGeo in
+        // The grouped insets are applied inside this reader, so take them off its width.
+        let rowWidth =
+          containerGeo.size.width
+          - (isGrouped ? 2 * appearance.scaled(TabBarMetrics.groupInset) : 0)
+        let tabWidth = tabWidth(in: rowWidth)
         ScrollViewReader { proxy in
           ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: appearance.scaled(TabBarMetrics.tabSpacing)) {
               ForEach(Array(pane.tabs.enumerated()), id: \.element.id) { index, tab in
-                tabItem(for: tab, at: index)
+                tabItem(for: tab, at: index, width: tabWidth)
                   .id(tab.id)
               }
 
               // Unified drop zone after the last tab.
-              dropZoneAfterTabs
+              if !isGrouped { dropZoneAfterTabs }
             }
+            .overlay(alignment: .trailing) {
+              if isGrouped && splitViewController.draggingTab != nil { groupedEndDropTarget }
+            }
+            .animation(
+              isGrouped ? .spring(response: 0.3, dampingFraction: 0.8) : nil, value: dropTargetIndex
+            )
             .padding(.horizontal, appearance.scaled(TabBarMetrics.barPadding))
             .padding(.trailing, showSplitButtons ? appearance.scaled(114) : 0)
             .animation(nil, value: pane.tabs.map(\.id))
+            // Grouped tabs fill the row; never narrower than it, so a row that fits can't be
+            // scrolled off its start.
+            .frame(minWidth: isGrouped ? rowWidth : nil, alignment: .leading)
             .background(
               GeometryReader { contentGeo in
                 Color.clear
@@ -146,14 +204,14 @@ struct TabBarView: View {
           // When the tab strip is shorter than the visible area, allow dropping in the
           // empty trailing space without forcing tabs to stretch.
           .overlay(alignment: .trailing) {
-            let trailing = max(0, containerGeo.size.width - contentWidth)
+            let trailing = max(0, rowWidth - contentWidth)
             if trailing >= 1 {
               TabBarDragZoneView {
                 guard splitViewController.isInteractive else { return false }
                 controller.requestNewTab(kind: "terminal", inPane: pane.id)
                 return true
               }
-              .frame(width: trailing, height: appearance.scaled(TabBarMetrics.tabHeight))
+              .frame(width: trailing, height: tabRowHeight)
               .onDrop(
                 of: [.tabTransfer],
                 delegate: TabDropDelegate(
@@ -168,12 +226,12 @@ struct TabBarView: View {
           }
           .coordinateSpace(name: "tabScroll")
           .onAppear {
-            containerWidth = containerGeo.size.width
+            containerWidth = rowWidth
             if let tabId = pane.selectedTabId {
               proxy.scrollTo(tabId, anchor: .center)
             }
           }
-          .onChange(of: containerGeo.size.width) { _, newWidth in
+          .onChange(of: rowWidth) { _, newWidth in
             containerWidth = newWidth
           }
           .onChange(of: pane.selectedTabId) { _, newTabId in
@@ -184,8 +242,10 @@ struct TabBarView: View {
             }
           }
         }
-        .frame(height: appearance.scaled(TabBarMetrics.barHeight))
+        .frame(height: isGrouped ? tabRowHeight : appearance.scaled(TabBarMetrics.barHeight))
         .mask(combinedMask)
+        .padding(.vertical, isGrouped ? appearance.scaled(TabBarMetrics.groupPadding) : 0)
+        .padding(.horizontal, isGrouped ? appearance.scaled(TabBarMetrics.groupInset) : 0)
         // Buttons float on top. No backdrop color needed because
         // the mask hides scroll content and the tab bar's own
         // background shows through naturally.
@@ -245,7 +305,7 @@ struct TabBarView: View {
   // MARK: - Tab Item
 
   @ViewBuilder
-  private func tabItem(for tab: TabItem, at index: Int) -> some View {
+  private func tabItem(for tab: TabItem, at index: Int, width: CGFloat?) -> some View {
     let contextMenuState = contextMenuState(for: tab, at: index)
     let showsZoomIndicator =
       splitViewController.zoomedPaneId == pane.id && pane.selectedTabId == tab.id
@@ -296,8 +356,13 @@ struct TabBarView: View {
       },
       dragTransfer: TabTransferData(tab: tab, sourcePaneId: pane.id.id),
       onDragBegan: { beginTabDrag(tab) },
-      onDragEnded: { endTabDrag() }
+      onDragEnded: { endTabDrag() },
+      badgePopover: { controller.leadingBadgePopover?(TabID(id: tab.id)) },
+      width: width,
+      isPaneFocused: isFocused
     )
+    .offset(x: partingOffset(at: index, width: width))
+    .opacity(isDraggedOutOfPlace(tab) ? 0 : 1)
     .background(
       GeometryReader { geometry in
         Color.clear.preference(
@@ -320,7 +385,8 @@ struct TabBarView: View {
       )
     )
     .overlay(alignment: .leading) {
-      if dropTargetIndex == index {
+      // A reorder within a grouped bar parts the tabs instead.
+      if dropTargetIndex == index && reorderSource == nil {
         dropIndicator
           .saturation(tabBarSaturation)
       }
@@ -418,24 +484,40 @@ struct TabBarView: View {
       controller.requestNewTab(kind: "terminal", inPane: pane.id)
       return true
     }
-    .frame(width: appearance.scaled(30), height: appearance.scaled(TabBarMetrics.tabHeight))
-    .onDrop(
-      of: [.tabTransfer],
-      delegate: TabDropDelegate(
-        targetIndex: pane.tabs.count,
-        pane: pane,
-        bonsplitController: controller,
-        controller: splitViewController,
-        dropTargetIndex: $dropTargetIndex,
-        dropLifecycle: $dropLifecycle
-      )
-    )
+    .frame(width: endDropWidth, height: tabRowHeight)
+    .onDrop(of: [.tabTransfer], delegate: endDropDelegate)
     .overlay(alignment: .leading) {
       if dropTargetIndex == pane.tabs.count {
         dropIndicator
           .saturation(tabBarSaturation)
       }
     }
+  }
+
+  /// Exists only during a drag, so the grouped row keeps its full width the rest of the time.
+  private var groupedEndDropTarget: some View {
+    Color.clear
+      .contentShape(Rectangle())
+      .frame(width: appearance.scaled(TabBarMetrics.groupEndDropWidth), height: tabRowHeight)
+      .onDrop(of: [.tabTransfer], delegate: endDropDelegate)
+      .overlay(alignment: .trailing) {
+        // A reorder within the bar parts the tabs instead.
+        if dropTargetIndex == pane.tabs.count && reorderSource == nil {
+          dropIndicator
+            .saturation(tabBarSaturation)
+        }
+      }
+  }
+
+  private var endDropDelegate: TabDropDelegate {
+    TabDropDelegate(
+      targetIndex: pane.tabs.count,
+      pane: pane,
+      bonsplitController: controller,
+      controller: splitViewController,
+      dropTargetIndex: $dropTargetIndex,
+      dropLifecycle: $dropLifecycle
+    )
   }
 
   // MARK: - Drop Indicator
@@ -446,7 +528,8 @@ struct TabBarView: View {
       .fill(TabBarColors.dropIndicator(for: appearance))
       .frame(
         width: TabBarMetrics.dropIndicatorWidth,
-        height: appearance.scaled(TabBarMetrics.dropIndicatorHeight))
+        height: appearance.scaled(TabBarMetrics.dropIndicatorHeight)
+      )
       .offset(x: -1)
   }
 
@@ -557,27 +640,29 @@ struct TabBarView: View {
     Rectangle()
       .fill(barFill)
       .overlay(alignment: .bottom) {
-        GeometryReader { geometry in
-          let separator = TabBarColors.separator(for: appearance)
-          let gapRange: ClosedRange<CGFloat>? = selectedTabFrameInBar.map { frame in
-            frame.minX...frame.maxX
-          }
-          let segments = TabBarStyling.separatorSegments(
-            totalWidth: geometry.size.width,
-            gap: gapRange
-          )
+        if !isGrouped {
+          GeometryReader { geometry in
+            let separator = TabBarColors.separator(for: appearance)
+            let gapRange: ClosedRange<CGFloat>? = selectedTabFrameInBar.map { frame in
+              frame.minX...frame.maxX
+            }
+            let segments = TabBarStyling.separatorSegments(
+              totalWidth: geometry.size.width,
+              gap: gapRange
+            )
 
-          HStack(spacing: 0) {
-            Rectangle()
-              .fill(separator)
-              .frame(width: segments.left, height: 1)
-            Spacer(minLength: 0)
-            Rectangle()
-              .fill(separator)
-              .frame(width: segments.right, height: 1)
+            HStack(spacing: 0) {
+              Rectangle()
+                .fill(separator)
+                .frame(width: segments.left, height: 1)
+              Spacer(minLength: 0)
+              Rectangle()
+                .fill(separator)
+                .frame(width: segments.right, height: 1)
+            }
           }
+          .frame(height: 1)
         }
-        .frame(height: 1)
       }
   }
 }

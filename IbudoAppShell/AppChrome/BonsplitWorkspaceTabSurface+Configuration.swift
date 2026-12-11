@@ -2,6 +2,23 @@ import AppKit
 import Bonsplit
 import IbudoCore
 
+/// `appearance.pane_tabs`, read by every workspace tab surface when it applies its theme.
+@MainActor
+public final class PaneTabsPreference {
+  public static let shared = PaneTabsPreference()
+  public private(set) var isGlass = true
+
+  private init() {}
+
+  public func apply(glass: Bool) {
+    guard isGlass != glass else { return }
+    isGlass = glass
+    AppAppearanceState.refreshNativeAppearance()
+  }
+
+  var tabStyle: BonsplitConfiguration.Appearance.TabStyle { isGlass ? .grouped : .classic }
+}
+
 extension BonsplitWorkspaceTabSurface {
   @MainActor
   static func makeConfiguration() -> BonsplitConfiguration {
@@ -22,6 +39,7 @@ extension BonsplitWorkspaceTabSurface {
   func applyTheme() {
     var appearance = controller.configuration.appearance
     appearance.chromeColors = Self.chromeColors()
+    appearance.tabStyle = PaneTabsPreference.shared.tabStyle
     Self.applyFonts(to: &appearance)
     controller.configuration.appearance = appearance
   }
@@ -47,6 +65,7 @@ extension BonsplitWorkspaceTabSurface {
     )
     applyFonts(to: &appearance)
     appearance.showSplitButtons = false
+    appearance.tabStyle = PaneTabsPreference.shared.tabStyle
     // The top-left pane's tab bar shares the titlebar row with the window controls.
     appearance.tabBarLeadingInset = AppChromeStyle.windowControlsReservedWidth
     return appearance
