@@ -159,6 +159,30 @@ public typealias AsyncActionHandler =
     ActionDispatchExecutor
   ) async throws -> ActionDispatchResult
 
+/// One extra way to run an action, offered in the palette's ⌘K menu on the action's row.
+public struct ActionPaletteVariant: Sendable, Equatable {
+  public let title: String
+  public let request: ActionRequest
+
+  public init(title: String, request: ActionRequest) {
+    self.title = title
+    self.request = request
+  }
+}
+
+public struct ActionPaletteOptions: Sendable, Equatable {
+  /// Set when the plain action cannot run until a variant is chosen; the row shows it instead.
+  public let primaryDisabledReason: String?
+  public let variants: [ActionPaletteVariant]
+
+  public static let none = ActionPaletteOptions(primaryDisabledReason: nil, variants: [])
+
+  public init(primaryDisabledReason: String?, variants: [ActionPaletteVariant]) {
+    self.primaryDisabledReason = primaryDisabledReason
+    self.variants = variants
+  }
+}
+
 public struct ActionDescriptor: Sendable {
   public let id: ActionID
   public let title: String
@@ -173,6 +197,10 @@ public struct ActionDescriptor: Sendable {
   public let recordsActivity: Bool
   public let handlesUnavailableAsyncDispatch: Bool
   public let availability: ActionAvailabilityEvaluator
+  /// Extra ⌘K entries for this action's palette row. Nil for actions with none.
+  public let paletteOptions: (@Sendable (ActionContextSnapshot) -> ActionPaletteOptions)?
+  /// False for variants that live only in another row's ⌘K options; shortcuts and dispatch by ID still work.
+  public let listsInPaletteRoot: Bool
   public let asyncHandler: AsyncActionHandler?
   public let handler: ActionHandler
 
@@ -189,6 +217,8 @@ public struct ActionDescriptor: Sendable {
     recordsActivity: Bool,
     handlesUnavailableAsyncDispatch: Bool = false,
     availability: @escaping ActionAvailabilityEvaluator,
+    paletteOptions: (@Sendable (ActionContextSnapshot) -> ActionPaletteOptions)? = nil,
+    listsInPaletteRoot: Bool = true,
     asyncHandler: AsyncActionHandler? = nil,
     handler: @escaping ActionHandler
   ) {
@@ -204,6 +234,8 @@ public struct ActionDescriptor: Sendable {
     self.recordsActivity = recordsActivity
     self.handlesUnavailableAsyncDispatch = handlesUnavailableAsyncDispatch
     self.availability = availability
+    self.paletteOptions = paletteOptions
+    self.listsInPaletteRoot = listsInPaletteRoot
     self.asyncHandler = asyncHandler
     self.handler = handler
   }

@@ -303,6 +303,99 @@ struct GitRemoteSyncPolicySwiftPMTests {
     )
   }
 
+  @Test
+  func variantsOfASingleRemoteOfferPruneOnly() throws {
+    let variants = GitRemoteSyncPolicy.variants(for: try input(remotes: ["origin"]))
+
+    #expect(variants.fetch == [.fetchPrune(nil)])
+    #expect(!variants.fetchRequiresRemote)
+    #expect(variants.pull.isEmpty)
+    #expect(variants.publish.isEmpty)
+  }
+
+  @Test
+  func variantsWithUpstreamAndSeveralRemotesAddFetchAllAndPullChoices() throws {
+    let upstream = try makeUpstream(remoteName: "upstream")
+    let variants = GitRemoteSyncPolicy.variants(
+      for: try input(remotes: ["origin", "upstream"], upstream: upstream))
+
+    #expect(variants.fetch == [.fetchPrune(nil), .fetchAll])
+    #expect(
+      variants.pull == [
+        .pullMerge, .pullRebase,
+        .fastForwardOnly(try GitFullRef("refs/heads/main"), upstream: "upstream/main"),
+      ])
+    #expect(!variants.publishRequiresRemote)
+  }
+
+  @Test
+  func variantsListEveryRemoteWhenFetchAndPublishNeedAChoice() throws {
+    let variants = GitRemoteSyncPolicy.variants(for: try input(remotes: ["backup", "origin"]))
+    let backup = try GitRemoteName("backup")
+    let origin = try GitRemoteName("origin")
+
+    #expect(variants.fetchRequiresRemote)
+    #expect(variants.publishRequiresRemote)
+    #expect(
+      variants.fetch == [
+        .fetch(backup), .fetchPrune(backup), .fetch(origin), .fetchPrune(origin), .fetchAll,
+      ])
+    #expect(variants.publish == [.publish(backup), .publish(origin)])
+  }
+
+  @Test
+  func variantsAreEmptyWhileBusyBlockedOrWithoutARepository() throws {
+    for input in [
+      GitRemoteSyncPolicyInput.noRepository, .remoteContext, try input(isBusy: true),
+      try input(isAuthorityStale: true),
+    ] {
+      #expect(GitRemoteSyncPolicy.variants(for: input) == .none)
+    }
+  }
+
+  @Test
+  func variantsStayAvailableOnDetachedHeadForFetchOnly() throws {
+    let variants = GitRemoteSyncPolicy.variants(
+      for: try input(localFullRef: nil, remotes: ["backup", "origin"]))
+
+    #expect(!variants.fetch.isEmpty)
+    #expect(variants.pull.isEmpty)
+    #expect(variants.publish.isEmpty)
+  }
+
+  @Test
+  func unresolvedBlockPinsFetchVariantsToTheBlockedRemoteAndStopsDelete() throws {
+    let block = GitRemoteSyncUnresolvedBlock(
+      repositoryID: GitRepositoryID(root: "/tmp/project"),
+      remoteName: try GitRemoteName("origin"), action: .deleteRemoteBranch)
+    let blocked = try input(remotes: ["backup", "origin"], unresolvedBlock: block)
+
+    let variants = GitRemoteSyncPolicy.variants(for: blocked)
+    #expect(variants.fetch == [.fetchPrune(nil), .fetchAll])
+    #expect(
+      GitRemoteSyncPolicy.deleteRemoteBranchUnavailableReason(
+        remote: try GitRemoteName("origin"), for: blocked) == .unresolvedOutcome)
+    #expect(
+      GitRemoteSyncPolicy.deleteRemoteBranchUnavailableReason(
+        remote: try GitRemoteName("origin"), for: try input(remotes: ["origin"])) == nil)
+    #expect(
+      GitRemoteSyncPolicy.deleteRemoteBranchUnavailableReason(
+        remote: try GitRemoteName("gone"), for: try input(remotes: ["origin"])) == .noRemotes)
+  }
+
+  @Test
+  func pushVariantsOfferChoosingAndUnsettingTheUpstreamOnlyWhenPushCanRun() throws {
+    let upstream = try makeUpstream(remoteName: "origin")
+    let variants = GitRemoteSyncPolicy.variants(for: try input(remotes: ["origin"], upstream: upstream))
+
+    #expect(variants.push == [.chooseUpstream, .unsetUpstream(try GitFullRef("refs/heads/main"))])
+    #expect(GitRemoteSyncPolicy.variants(for: try input(remotes: ["origin"])).push.isEmpty)
+    #expect(
+      GitRemoteSyncPolicy.variants(
+        for: try input(remotes: ["origin"], upstream: upstream, isBusy: true)
+      ).push.isEmpty)
+  }
+
   private func input(
     repositoryID: GitRepositoryID = GitRepositoryID(root: "/tmp/project"),
     localFullRef: String? = "refs/heads/main",

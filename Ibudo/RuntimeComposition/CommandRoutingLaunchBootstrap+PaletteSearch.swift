@@ -248,7 +248,9 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     _ graph: ForwardedWorkspaceGraph, context: RootSearchContext
   ) -> [RootSearchRow] {
     let panels = graph.panels
-    var rows = workspaceSwitcherRows() + remoteServerRows() + actionSource.rows(context: context)
+    var rows =
+      workspaceSwitcherRows() + remoteServerRows()
+      + actionSource.usingPaletteOptions(from: graph.actionRegistry).rows(context: context)
     if panels.supports(ForwardedWorkspacePanels.snippetReadMethods) {
       rows += SnippetRootSearchSource(
         snippets: panels.snippets.snippets, editRefusal: panels.actionRefusal("snippet.edit"),

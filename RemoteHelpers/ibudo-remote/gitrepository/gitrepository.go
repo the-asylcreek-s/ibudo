@@ -30,13 +30,16 @@ type Service struct {
 func New() *Service {
 	git := remotegit.New()
 	git.RestrictReadCommands = runtime.GOOS == "darwin"
-	return &Service{git: git, github: remotegithub.NewWithBaseline(git, remotegithub.LaunchdBaseline)}
+	github := remotegithub.NewWithBaseline(git, remotegithub.LaunchdBaseline)
+	git.NetworkEnvironment = github.NetworkEnvironment
+	return &Service{git: git, github: github}
 }
 
 // NewWithOwnerGitHubRuntime supplies the environment and transport for an embedded owner service.
 func NewWithOwnerGitHubRuntime(environment func(context.Context, string) (map[string]string, error), transport func(map[string]string, string) (*http.Transport, error)) *Service {
 	s := New()
 	s.github = remotegithub.NewWithOwnerRuntime(s.git, environment, transport)
+	s.git.NetworkEnvironment = s.github.NetworkEnvironment
 	return s
 }
 

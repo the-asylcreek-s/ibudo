@@ -418,7 +418,9 @@ extension CommandRoutingLaunchBootstrap {
 
     private func makeGitBranchActions() -> GitBranchActionHandlers {
       let reference = foundation.runtimeReference
-      return .make { reference.runtime?.gitFocusedRepoRuntimeStore }
+      return .make(
+        store: { reference.runtime?.gitFocusedRepoRuntimeStore },
+        coordinator: { reference.runtime?.gitRuntimeCoordinator })
     }
 
     private func makeGitRemoteSyncActions() -> GitRemoteSyncActionHandlers {
@@ -801,7 +803,9 @@ extension CommandRoutingLaunchBootstrap {
           await graph?.git?.openNativeDiff(context, targetID: targetID, stash: stash)
             ?? .unavailable(ForwardedWorkspaceGraph.gitUnavailable)
         }),
-      gitBranchActions: .make { [weak graph] in graph?.git?.store },
+      gitBranchActions: .make(
+        store: { [weak graph] in graph?.git?.store },
+        coordinator: { [weak graph] in graph?.git?.coordinator }),
       remoteSyncActions: .make { [weak graph] in graph?.git?.coordinator },
       gitHubActions: gitHubActions { [weak graph] id, context in
         guard let graph else { return nil }
@@ -861,6 +865,8 @@ extension CommandRoutingLaunchBootstrap {
             return descriptor.availability(request, context)
           }
         },
+        paletteOptions: descriptor.paletteOptions,
+        listsInPaletteRoot: descriptor.listsInPaletteRoot,
         asyncHandler: graph.panels.scopedHandler(descriptor.asyncHandler, for: descriptor.id),
         handler: descriptor.handler)
     })

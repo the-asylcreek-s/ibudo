@@ -262,15 +262,8 @@ final class AppConfigurationOwner {
       ghosttyFontDefaults = ghosttyFonts(current)
       ghosttyFontsRead = true
     }
-    let appearance = current.config.appearance
     FontState.shared.apply(
-      FontResolver.resolve(
-        FontPreferences(
-          uiFamily: appearance.uiFont, uiStyle: appearance.uiFontStyle,
-          uiSize: appearance.uiFontSize,
-          monoFamily: appearance.monoFont, monoSize: appearance.monoFontSize,
-          monoWeight: appearance.monoFontWeight, monoStyle: appearance.monoFontStyle),
-        ghostty: ghosttyFontDefaults))
+      FontResolver.resolve(current.config.appearance.fontPreferences, ghostty: ghosttyFontDefaults))
   }
 
   /// Runs after every reload: the theme depends on the Ghostty config and theme files as well as on

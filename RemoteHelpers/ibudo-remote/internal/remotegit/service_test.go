@@ -456,6 +456,22 @@ func TestMergeBaseIsAllowed(t *testing.T) {
 	}
 }
 
+func TestNetworkVariantArgumentsAreAccepted(t *testing.T) {
+	t.Parallel()
+	for _, args := range [][]string{
+		{"fetch", "--prune", "--", "origin"},
+		{"fetch", "--all"},
+		{"pull", "--no-edit", "--no-rebase", "origin", "refs/heads/main"},
+		{"pull", "--rebase", "origin", "refs/heads/main"},
+		{"push", "--porcelain", "--delete", "--force-with-lease=refs/heads/feature:" + strings.Repeat("a", 40), "--", "origin", "refs/heads/feature"},
+		{"ls-remote", "--symref", "--", "origin", "HEAD"},
+	} {
+		if !validArguments(args) {
+			t.Fatalf("network variant rejected: %v", args)
+		}
+	}
+}
+
 func TestRejectDiffOutputFileArguments(t *testing.T) {
 	t.Parallel()
 	for _, args := range [][]string{{"diff", "--output", "victim"}, {"diff", "--output=victim"}, {"diff", "--outp=victim"}, {"fetch", "--upload-pa=touch pwned", "origin"}, {"push", "--rec", "cmd", "origin"}, {"pull", "--ex=cmd"}} {

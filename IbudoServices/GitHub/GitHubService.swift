@@ -39,7 +39,7 @@ public struct GitHubResolvedRepository: Equatable, Sendable {
 public struct GitHubService: Sendable {
   static let pullRequestSelection = """
     number title state isDraft baseRefName headRefName headRefOid author { login avatarUrl(size:64) }
-    headRepository { nameWithOwner url } isCrossRepository mergeable mergeStateStatus url updatedAt
+    headRepository { nameWithOwner url } isCrossRepository mergeable mergeStateStatus reviewDecision url updatedAt
     """
 
   let executor: any GitHubHTTPExecuting
@@ -520,7 +520,7 @@ public struct GitHubService: Sendable {
   private func currentPullRequestInput(_ head: GitHubHeadRefIdentity) throws -> Data {
     let names = head.repositoryID.nameWithOwner.split(separator: "/")
     let query = """
-      query($owner:String!,$name:String!,$qualifiedName:String!){repository(owner:$owner,name:$name){ref(qualifiedName:$qualifiedName){target{oid} associatedPullRequests(first:30,states:OPEN){nodes{author{login avatarUrl(size:64)} number title state isDraft baseRefName headRefName headRefOid repository{nameWithOwner url} headRepository{nameWithOwner url} isCrossRepository mergeable mergeStateStatus url updatedAt}}}}}
+      query($owner:String!,$name:String!,$qualifiedName:String!){repository(owner:$owner,name:$name){ref(qualifiedName:$qualifiedName){target{oid} associatedPullRequests(first:30,states:OPEN){nodes{author{login avatarUrl(size:64)} number title state isDraft baseRefName headRefName headRefOid repository{nameWithOwner url} headRepository{nameWithOwner url} isCrossRepository mergeable mergeStateStatus reviewDecision url updatedAt}}}}}
       """
     return try JSONSerialization.data(withJSONObject: [
       "query": query,

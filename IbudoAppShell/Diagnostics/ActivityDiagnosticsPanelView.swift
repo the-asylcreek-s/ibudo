@@ -34,7 +34,7 @@ struct ActivityDiagnosticsPanelView: View {
       if controller.showsDiagnostics {
         diagnostics(viewerDiagnostics ?? controller)
       } else if unavailable {
-        ContentUnavailableView("Activity unavailable", systemImage: "clock")
+        ThemedUnavailableView("Activity unavailable", systemImage: "clock")
       } else {
         if controller.showsOwnerHealth {
           DisclosureGroup("Recording health") {

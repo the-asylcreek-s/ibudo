@@ -901,12 +901,11 @@ private struct DiffPaneRuntimeBridge: View {
 
 private struct DiffRendererUnavailableView: View {
   var body: some View {
-    ContentUnavailableView(
+    ThemedUnavailableView(
       "Diff Unavailable",
       systemImage: "arrow.left.arrow.right",
-      description: Text("Repository diff content will be provided by the next Git workflow.")
+      description: "Repository diff content will be provided by the next Git workflow."
     )
-    .font(IbudoTheme.swiftUIFont(size: 12))
   }
 }
 

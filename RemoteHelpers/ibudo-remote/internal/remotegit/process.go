@@ -21,10 +21,16 @@ func (service *Service) run(parent context.Context, root string, request Request
 	base := []string{"-C", root, "-c", "color.ui=false", "-c", "core.pager=cat", "-c", "diff.external=", "-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit"}
 	executable := service.Executable
 	env := environment(request.Environment)
-	if request.Snapshot != nil {
-		env = snapshotEnvironment(request.Snapshot, request.Environment)
+	snapshot := request.Snapshot
+	if owner, err := service.networkSnapshot(ctx, root, request); err != nil {
+		return Result{ExitCode: 1, TimedOut: errors.Is(ctx.Err(), context.DeadlineExceeded), Cancelled: parent.Err() != nil}
+	} else if owner != nil {
+		snapshot = owner
+	}
+	if snapshot != nil {
+		env = snapshotEnvironment(snapshot, request.Environment)
 		if executable == "git" {
-			executable = snapshotExecutable("git", request.Snapshot, root)
+			executable = snapshotExecutable("git", snapshot, root)
 		}
 	}
 	arguments := append(base, request.Arguments...)

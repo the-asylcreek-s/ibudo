@@ -477,9 +477,12 @@ targets:
           - Diagnostics/ServerActivityQuitTests.swift
           - Diagnostics/DiagnosticLifecycleRecorderTests.swift
           - RuntimeLaunchBootstrapGitRemoteSyncDispatchTests.swift
+          - RuntimeLaunchBootstrapGitRemoteBranchDeleteTests.swift
           - RuntimeLaunchBootstrapGitRemoteSyncTests.swift
           - RuntimeLaunchBootstrapGitRemoteSyncEffectsTests.swift
           - RuntimeLaunchBootstrapGitRemoteSyncProductionTests.swift
+          - RuntimeLaunchBootstrapGitRemoteSyncServerTests.swift
+          - RuntimeLaunchBootstrapGitRemoteSyncNotificationTests.swift
           - SSHCredentialKeychainProtectedAddTests.swift
           - SSHCredentialPrivacyAcceptanceSentinels.swift
           - SSHCredentialPrivacyAcceptanceHarness.swift
@@ -561,6 +564,7 @@ targets:
           - RemoteFileTreeRuntimeTests.swift
           - FileTreeFocusedPaneFolderTests.swift
           - GitFocusedSourceTests.swift
+          - GitBranchUpstreamAvailabilityTests.swift
           - FilePreviewRuntimeModelTests.swift
           - RemoteFilePreviewRuntimeTests.swift
           - RemoteFilePreviewRecoveryTests.swift
@@ -590,7 +594,6 @@ targets:
           - LocalPortScannerEnvironmentTests.swift
           - GitPanelViewTests.swift
           - GitPanelRepositoryPickerHostedTests.swift
-          - GitPanelRemoteSyncTests.swift
           - SSHRemoteCapabilityRuntimeIntegrationTests.swift
           - GitPanelBranchPickerTests.swift
           - GitBranchInputHostedAppTests.swift
@@ -637,6 +640,7 @@ targets:
           - RuntimeLaunchBootstrapGitHubTests+LoadOnOpen.swift
           - RuntimeLaunchBootstrapGitHubTests+Restoration.swift
           - RuntimeLaunchBootstrapGitHubTests+TerminationPersistence.swift
+          - RuntimeLaunchBootstrapGitHubTests+MergeBlockers.swift
           - GitHubPresentationRefreshGitRunner.swift
           - RuntimeLaunchBootstrapGitHubTests+Support.swift
           - RuntimeLaunchBootstrapGitContextTests+MutationsAndCommit.swift
@@ -708,6 +712,7 @@ targets:
           - ForwardedPaletteActionsTests.swift
           - GitOwnerFixture.swift
           - ForwardedGitOwnershipTests.swift
+          - ForwardedPaletteOptionsTests.swift
           - GestureFailurePresenterTests.swift
           - ForwardedGitFocusedPaneTests.swift
           - ForwardedPaneOwnershipTests.swift
@@ -721,6 +726,7 @@ targets:
           - PaneAlertCoordinatorTests.swift
           - PaneAlertNotifierTests.swift
           - PaneStatusNotificationTests.swift
+          - GitRemoteSyncNotificationServiceTests.swift
           - PaneStatusStoreOwnershipTests.swift
           - BrowserPaneOpenTests.swift
           - BrowserSharedPageTests.swift
@@ -950,6 +956,7 @@ targets:
       - IbudoTests/RemoteFileTreeRuntimeTests.swift
       - IbudoTests/FileTreeFocusedPaneFolderTests.swift
       - IbudoTests/GitFocusedSourceTests.swift
+      - IbudoTests/GitBranchUpstreamAvailabilityTests.swift
       - IbudoTests/FilePreviewRuntimeModelTests.swift
       - IbudoTests/RemoteFilePreviewRuntimeTests.swift
       - IbudoTests/RemoteFilePreviewRecoveryTests.swift
@@ -969,7 +976,6 @@ targets:
       - IbudoTests/ComposerSourceCommentProjectionTests.swift
       - IbudoTests/ComposerSourceCommentsViewTests.swift
       - IbudoTests/GitPanelViewTests.swift
-      - IbudoTests/GitPanelRemoteSyncTests.swift
       - IbudoTests/GitPanelBranchPickerTests.swift
       - IbudoTests/GitPanelViewTests+HistoryStash.swift
       - IbudoTests/GitPanelViewTests+GitHub.swift
@@ -1013,9 +1019,12 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests.swift
       - IbudoTests/TerminalContextInvalidationRuntimeTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitRemoteSyncDispatchTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitRemoteBranchDeleteTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitRemoteSyncTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitRemoteSyncEffectsTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitRemoteSyncProductionTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitRemoteSyncServerTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitRemoteSyncNotificationTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitSSHPrivacyTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitHubTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitHubTests+CreatePresentation.swift
@@ -1025,6 +1034,7 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapGitHubTests+PullRequestLists.swift
       - IbudoTests/RuntimeLaunchBootstrapGitHubTests+LoadOnOpen.swift
       - IbudoTests/RuntimeLaunchBootstrapGitHubTests+TerminationPersistence.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitHubTests+MergeBlockers.swift
       - IbudoTests/GitHubPresentationRefreshGitRunner.swift
       - IbudoTests/RuntimeLaunchBootstrapGitHubTests+Restoration.swift
       - IbudoTests/RuntimeLaunchBootstrapGitHubTests+Support.swift
@@ -1177,6 +1187,7 @@ targets:
       - IbudoTests/ForwardedPaletteActionsTests.swift
       - IbudoTests/GitOwnerFixture.swift
       - IbudoTests/ForwardedGitOwnershipTests.swift
+      - IbudoTests/ForwardedPaletteOptionsTests.swift
       - IbudoTests/GestureFailurePresenterTests.swift
       - IbudoTests/ForwardedGitFocusedPaneTests.swift
       - IbudoTests/ForwardedPaneOwnershipTests.swift
@@ -1190,6 +1201,7 @@ targets:
       - IbudoTests/PaneAlertCoordinatorTests.swift
       - IbudoTests/PaneAlertNotifierTests.swift
       - IbudoTests/PaneStatusNotificationTests.swift
+      - IbudoTests/GitRemoteSyncNotificationServiceTests.swift
       - IbudoTests/PaneStatusStoreOwnershipTests.swift
       - IbudoTests/BrowserPaneOpenTests.swift
       - IbudoTests/BrowserSharedPageTests.swift

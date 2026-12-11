@@ -19,6 +19,8 @@ public struct GitHubMergePullRequestFormPresentation: Equatable, Sendable {
   public let localDeletionNote: String?
   public let pullRequestNumber: Int?
   public let headShortSHA: String?
+  /// Why GitHub would refuse the merge now; Merge stays disabled while any remain.
+  public let blockers: [GitHubMergeBlocker]
 
   public init(
     targetTitle: String, baseTitle: String, headTitle: String,
@@ -29,7 +31,8 @@ public struct GitHubMergePullRequestFormPresentation: Equatable, Sendable {
     requiresSwitchForLocalDeletion: Bool = false,
     switchTargets: [String] = [], selectedSwitchTarget: String? = nil,
     localDeletionNote: String? = nil,
-    pullRequestNumber: Int? = nil, headShortSHA: String? = nil
+    pullRequestNumber: Int? = nil, headShortSHA: String? = nil,
+    blockers: [GitHubMergeBlocker] = []
   ) {
     self.targetTitle = targetTitle
     self.baseTitle = baseTitle
@@ -46,6 +49,7 @@ public struct GitHubMergePullRequestFormPresentation: Equatable, Sendable {
     self.localDeletionNote = localDeletionNote
     self.pullRequestNumber = pullRequestNumber
     self.headShortSHA = headShortSHA
+    self.blockers = blockers
   }
 }
 
@@ -105,6 +109,10 @@ public final class GitHubMergePullRequestFormState {
   public private(set) var steps: [GitHubMergeStepRow] = []
   /// The merge is on GitHub; the sheet stays open while cleanup and the refresh finish.
   public private(set) var isMerged = false
+  /// A background re-read of GitHub is running; Merge waits for it.
+  public var isRefreshing = false
+  /// Asks the sheet's refresh loop to re-read GitHub now.
+  public var refreshRequested = false
   private var lastStepAt = Date()
 
   public init(
@@ -132,7 +140,8 @@ public final class GitHubMergePullRequestFormState {
   }
 
   public var canSubmit: Bool {
-    guard resultDetails == nil, !isLoading, presentation.isSubmissionEnabled else {
+    guard resultDetails == nil, !isLoading, !isRefreshing, presentation.isSubmissionEnabled
+    else {
       return false
     }
     if deleteLocalHead && !canDeleteLocalHead { return false }
@@ -160,6 +169,22 @@ public final class GitHubMergePullRequestFormState {
     submitTitle = presentation.queueStatusTitle == nil ? "Merge" : "Queue Merge"
     isLoading = false
     feedback = nil
+    reconcile()
+  }
+
+  /// Takes fresh GitHub facts while keeping the user's choices that still apply.
+  public func refresh(_ presentation: GitHubMergePullRequestFormPresentation) {
+    let method = selectedMethod
+    let target = switchTarget
+    // New blockers explain a refused merge better than its message does.
+    if presentation.blockers != self.presentation.blockers { feedback = nil }
+    self.presentation = presentation
+    submitTitle = presentation.queueStatusTitle == nil ? "Merge" : "Queue Merge"
+    selectedMethod =
+      method.map(presentation.allowedMethods.contains) == true ? method : presentation.selectedMethod
+    switchTarget =
+      target.map(presentation.switchTargets.contains) == true
+      ? target : presentation.selectedSwitchTarget
     reconcile()
   }
 
@@ -276,6 +301,18 @@ public struct GitHubMergePullRequestFormView: View {
   }
 
   private var header: some View {
+    HStack(alignment: .top, spacing: 8) {
+      headerText
+      if !state.isLoading, !showsProgress, state.resultDetails == nil,
+        !state.presentation.blockers.isEmpty
+      {
+        refreshButton
+      }
+    }
+    .padding(AppChromeStyle.innerPadding)
+  }
+
+  private var headerText: some View {
     VStack(alignment: .leading, spacing: 4) {
       Text(state.resultTitle ?? mergeTitle)
         .font(AppChromeStyle.titleFont(size: 14))
@@ -298,8 +335,23 @@ public struct GitHubMergePullRequestFormView: View {
       .padding(.top, 3)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(AppChromeStyle.innerPadding)
     .accessibilityIdentifier("github-merge-context")
+  }
+
+  private var refreshButton: some View {
+    Button {
+      state.refreshRequested = true
+    } label: {
+      Image(systemName: "arrow.clockwise")
+        .symbolEffect(.rotate, isActive: state.isRefreshing)
+        .frame(width: 20, height: 20)
+    }
+    .buttonStyle(GitPanelButtonStyle())
+    .foregroundStyle(AppChromeStyle.secondaryText)
+    .disabled(state.isRefreshing)
+    .help("Check GitHub again")
+    .accessibilityLabel("Check GitHub again")
+    .accessibilityIdentifier("github-merge-refresh")
   }
 
   private var mergeTitle: String {
@@ -314,11 +366,12 @@ public struct GitHubMergePullRequestFormView: View {
   }
 
   private var stepList: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      ForEach(Array(state.steps.enumerated()), id: \.offset) { index, row in
-        let isCurrent =
-          row.status == .pending
-          && !state.steps[..<index].contains { $0.status == .pending }
+    // Rows may still update after a refusal empties `steps`, so they must not index into it.
+    let steps = state.steps
+    let current = steps.firstIndex { $0.status == .pending }
+    return VStack(alignment: .leading, spacing: 10) {
+      ForEach(Array(steps.enumerated()), id: \.offset) { index, row in
+        let isCurrent = index == current
         HStack(spacing: 8) {
           stepIcon(row.status, isCurrent: isCurrent)
             .frame(width: 11)
@@ -363,6 +416,10 @@ public struct GitHubMergePullRequestFormView: View {
       } else if showsProgress {
         stepList
       } else {
+        if !state.isLoading, !state.presentation.blockers.isEmpty {
+          blockerList
+          SeparatorLine(axis: .horizontal)
+        }
         if state.isLoading {
           HStack(spacing: 8) {
             ProgressView()
@@ -387,6 +444,7 @@ public struct GitHubMergePullRequestFormView: View {
               accessibilityLabel: "Merge method",
               accessibilityIdentifier: "github-merge-method"
             )
+            .fixedSize()
           }
         }
 
@@ -439,6 +497,46 @@ public struct GitHubMergePullRequestFormView: View {
     .toggleStyle(.checkbox)
     .padding(AppChromeStyle.innerPadding)
     .frame(maxWidth: .infinity, alignment: .topLeading)
+  }
+
+  private var blockerList: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      ForEach(Array(state.presentation.blockers.enumerated()), id: \.offset) { _, blocker in
+        let text = blockerText(blocker)
+        HStack(spacing: 8) {
+          Text(blocker.isWaiting ? "○" : "✕")
+            .foregroundStyle(blocker.isWaiting ? IbudoTheme.warning : IbudoTheme.error)
+            .frame(width: 11)
+          Text(text.title)
+          Spacer(minLength: 0)
+          if let detail = text.detail {
+            Text(detail)
+              .font(AppChromeStyle.bodyFont(size: 10.5))
+              .foregroundStyle(AppChromeStyle.secondaryText)
+          }
+        }
+      }
+    }
+    .font(AppChromeStyle.bodyFont(size: 11.5))
+    .accessibilityElement(children: .combine)
+    .accessibilityIdentifier("github-merge-blockers")
+  }
+
+  private func blockerText(_ blocker: GitHubMergeBlocker) -> (title: String, detail: String?) {
+    let base = state.presentation.baseTitle
+    switch blocker {
+    case .draft: return ("Draft pull request", nil)
+    case .conflicts: return ("Conflicts with \(base)", nil)
+    case .checkingMergeability: return ("GitHub is checking mergeability", nil)
+    case .reviewRequired: return ("Needs an approving review", "required by \(base)")
+    case .changesRequested: return ("Changes requested", nil)
+    case .checksRunning(let done, let total): return ("Checks running", "\(done) of \(total) done")
+    case .checksFailing(let failed, let total) where failed > 0:
+      return ("Checks failing", "\(failed) of \(total) failed")
+    case .checksFailing: return ("Checks not passing", nil)
+    case .behind: return ("Behind \(base)", "update the branch first")
+    case .blockedByRules: return ("Blocked by \(base)'s rules", nil)
+    }
   }
 
   private var localDeletionNote: String? {

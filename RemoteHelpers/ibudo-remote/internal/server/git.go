@@ -36,6 +36,7 @@ func serveGit(reader *frameReaderTask, writer *outboundScheduler) error {
 	done := make(chan gitCompletion, 8)
 	service := remotegit.New()
 	github := remotegithub.New(service)
+	service.NetworkEnvironment = github.NetworkEnvironment
 	defer github.Close()
 	defer func() {
 		cancel()

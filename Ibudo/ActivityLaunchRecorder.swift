@@ -39,7 +39,9 @@ enum ActivityLaunchRecorder {
 
   private static func isGitRemoteAction(_ actionID: ActionID) -> Bool {
     switch actionID.rawValue {
-    case "git.fetch", "git.pull", "git.push", "git.publish": true
+    case "git.fetch", "git.fetch_prune", "git.fetch_all", "git.pull", "git.pull_merge",
+      "git.pull_rebase", "git.push", "git.publish":
+      true
     default: false
     }
   }

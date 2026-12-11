@@ -64,14 +64,16 @@ public struct GitBranchRootSearchSource: Sendable {
       id: "git-branch:\(branch.fullRefName)",
       kind: .gitBranch,
       title: branch.remoteQualifiedDisplayName,
-      subtitle: reason.map { subtitle($0) } ?? subtitle(branch),
+      subtitle: reason.map { subtitle($0, for: branch) } ?? subtitle(branch),
       category: ActionCategory.git.rawValue,
       typeLabel: RootSearchResultKind.gitBranch.typeLabel,
       actionID: nil,
       context: .gitPanel,
       primaryAction: policy.map { primaryAction($0.primary, reason: reason, context: context) }
         ?? unavailablePrimaryAction(title: "Unavailable"),
-      secondaryActions: policy.map { secondaryActions($0.secondary, context: context) } ?? [],
+      secondaryActions: resolved.map {
+        allSecondaryActions(for: branch, policy: $0.policy, index: $0.index, context: context)
+      } ?? [],
       searchableText: [
         branch.displayName,
         branch.remoteQualifiedDisplayName,
@@ -87,9 +89,22 @@ public struct GitBranchRootSearchSource: Sendable {
   private func subtitle(_ branch: GitBranchEntry) -> String {
     switch branch.kind {
     case .local:
-      branch.upstreamDisplayName ?? "Local branch"
+      relation(branch) ?? "Local branch"
     case .remoteTracking:
       "Remote branch"
+    }
+  }
+
+  /// The upstream and how far the branch is from it, as of the last fetch. Nil without an upstream.
+  private func relation(_ branch: GitBranchEntry) -> String? {
+    guard let upstream = branch.upstreamDisplayName else { return nil }
+    switch branch.upstreamTrack {
+    case .gone: return "upstream gone"
+    case .upToDate: return "\(upstream) · up to date"
+    case .ahead(let count): return "\(upstream) · \(count) ahead"
+    case .behind(let count): return "\(upstream) · \(count) behind"
+    case .diverged(let ahead, let behind): return "\(upstream) · \(ahead) ahead, \(behind) behind"
+    case nil: return upstream
     }
   }
 
@@ -116,10 +131,10 @@ public struct GitBranchRootSearchSource: Sendable {
     }
   }
 
-  private func subtitle(_ reason: UnavailableReason) -> String {
+  private func subtitle(_ reason: UnavailableReason, for branch: GitBranchEntry) -> String {
     switch reason {
     case .current:
-      "Current branch"
+      relation(branch).map { "Current branch · \($0)" } ?? "Current branch"
     case .otherWorktree(let path):
       "Checked out in \(URL(fileURLWithPath: path).lastPathComponent)"
     case .onCurrentBranch:
@@ -206,13 +221,79 @@ public struct GitBranchRootSearchSource: Sendable {
     )
   }
 
+  /// Branch-specific ⌘K entries lead on local rows; on remote rows they follow Checkout As.
+  private func allSecondaryActions(
+    for branch: GitBranchEntry,
+    policy: GitBranchRowPolicy,
+    index: GitBranchPolicyIndex,
+    context: ActionContextSnapshot
+  ) -> [RootSearchAction] {
+    let existing = policy.secondaries.flatMap { secondaryActions($0, context: context) }
+    let extras = GitBranchPaletteOption.options(
+      for: branch, index: index, status: status, repositoryID: repositoryID
+    ).compactMap { paletteOption($0, context: context) }
+    return branch.kind == .local ? extras + existing : existing + extras
+  }
+
+  private func paletteOption(
+    _ option: GitBranchPaletteOption, context: ActionContextSnapshot
+  ) -> RootSearchAction? {
+    func payload(_ ref: String, _ extra: [String: ActionPayload] = [:]) -> [String: ActionPayload] {
+      ["repository_id": .string(repositoryID.root), "full_ref_name": .string(ref)].merging(extra) {
+        $1
+      }
+    }
+    switch option {
+    case .fastForward(let target, let upstream):
+      // Shown only while it can run: the live check also covers the worktree and the snapshot.
+      let action = secondaryAction(
+        title: "Fast-forward to \(upstream)", actionID: .fastForwardBranch,
+        payload: payload(target.fullRefName), context: context)
+      return action.enabled ? action : nil
+    case .pullCurrent:
+      return runnableAction(title: "Pull", id: "git.pull", payload: [:], context: context)
+    case .pushCurrent:
+      return runnableAction(title: "Push", id: "git.push", payload: [:], context: context)
+    case .setUpstream(let target, let upstream):
+      return secondaryAction(
+        title: "Set Upstream to \(upstream)", actionID: .setUpstream,
+        payload: payload(
+          target.fullRefName, ["upstream_full_ref_name": .string(target.upstreamFullRefName)]),
+        context: context)
+    case .unsetUpstream(let target):
+      return secondaryAction(
+        title: "Unset Upstream", actionID: .unsetUpstream, payload: payload(target.fullRefName),
+        context: context)
+    case .setAsUpstreamOfCurrent(let target, let branchName):
+      return secondaryAction(
+        title: "Set as Upstream of \(branchName)", actionID: .setUpstream,
+        payload: payload(
+          target.fullRefName, ["upstream_full_ref_name": .string(target.upstreamFullRefName)]),
+        context: context)
+    case .deleteOnRemote(let target):
+      return secondaryAction(
+        title: "Delete on Remote", actionID: .deleteRemoteBranch,
+        payload: payload(
+          target.fullRefName, ["object_id": .string(target.objectID.rawValue)]),
+        context: context)
+    }
+  }
+
+  /// Pull and Push of the current branch; shown only while they can run.
+  private func runnableAction(
+    title: String, id: ActionID, payload: [String: ActionPayload], context: ActionContextSnapshot
+  ) -> RootSearchAction? {
+    let request = ActionRequest(id: id, payload: payload)
+    let current = availability(request, context)
+    guard current == .available else { return nil }
+    return RootSearchAction(title: title, actionID: id, payload: payload, availability: current)
+  }
+
   private func secondaryActions(
     _ action: GitBranchSecondaryAction,
     context: ActionContextSnapshot
   ) -> [RootSearchAction] {
     switch action {
-    case .none:
-      []
     case .openRenameCurrentBranchModal(let target):
       [
         secondaryAction(

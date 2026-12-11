@@ -10,6 +10,10 @@ public struct GitBranchActionHandlers: Sendable {
   public let checkoutRemoteBranch: AsyncActionHandler
   public let switchBranch: AsyncActionHandler
   public let deleteBranch: AsyncActionHandler
+  public let fastForwardBranch: AsyncActionHandler
+  public let setUpstream: AsyncActionHandler
+  public let unsetUpstream: AsyncActionHandler
+  public let deleteRemoteBranch: AsyncActionHandler
 
   public init(
     availability: @escaping ActionAvailabilityEvaluator = Self.baseAvailability,
@@ -41,7 +45,20 @@ public struct GitBranchActionHandlers: Sendable {
         GitLocalBranchDeleteTarget, ActionContextSnapshot, ActionDispatchConfirmation
       ) async -> ActionDispatchResult = { _, _, _ in
         .unavailable(unavailableRuntime())
-      }
+      },
+    fastForwardBranch:
+      @escaping @MainActor @Sendable (GitLocalBranchTarget, ActionContextSnapshot) async ->
+      GitActionResult = { _, _ in .unavailable(unavailableRuntime()) },
+    setUpstream:
+      @escaping @MainActor @Sendable (GitSetBranchUpstreamTarget, ActionContextSnapshot) async ->
+      GitActionResult = { _, _ in .unavailable(unavailableRuntime()) },
+    unsetUpstream:
+      @escaping @MainActor @Sendable (GitLocalBranchTarget, ActionContextSnapshot) async ->
+      GitActionResult = { _, _ in .unavailable(unavailableRuntime()) },
+    deleteRemoteBranch:
+      @escaping @MainActor @Sendable (
+        GitRemoteBranchDeleteTarget, ActionContextSnapshot, ActionDispatchConfirmation
+      ) async -> ActionDispatchResult = { _, _, _ in .unavailable(unavailableRuntime()) }
   ) {
     let resolvedAvailability = Self.combinedAvailability(availability)
     self.availability = resolvedAvailability
@@ -79,6 +96,24 @@ public struct GitBranchActionHandlers: Sendable {
       mutationUnavailable: mutationUnavailable,
       operation: switchBranch
     )
+    self.fastForwardBranch = Self.mutationAction(
+      availability: resolvedAvailability,
+      target: Self.localTarget,
+      mutationUnavailable: mutationUnavailable,
+      operation: fastForwardBranch
+    )
+    self.setUpstream = Self.mutationAction(
+      availability: resolvedAvailability,
+      target: Self.setUpstreamTarget,
+      mutationUnavailable: mutationUnavailable,
+      operation: setUpstream
+    )
+    self.unsetUpstream = Self.mutationAction(
+      availability: resolvedAvailability,
+      target: Self.localTarget,
+      mutationUnavailable: mutationUnavailable,
+      operation: unsetUpstream
+    )
     self.deleteBranch = { request, context, confirmation, _ in
       if case .none = confirmation {
         switch resolvedAvailability(request, context) {
@@ -93,6 +128,21 @@ public struct GitBranchActionHandlers: Sendable {
         return .unavailable(Self.missingTarget())
       }
       return await deleteBranch(target, context, confirmation)
+    }
+    self.deleteRemoteBranch = { request, context, confirmation, _ in
+      if case .none = confirmation {
+        switch resolvedAvailability(request, context) {
+        case .available:
+          break
+        case .unavailable(let unavailable), .hidden(let unavailable):
+          mutationUnavailable(request, context, unavailable)
+          return .unavailable(unavailable)
+        }
+      }
+      guard let target = Self.deleteRemoteTarget(request, context) else {
+        return .unavailable(Self.missingTarget())
+      }
+      return await deleteRemoteBranch(target, context, confirmation)
     }
   }
 
@@ -201,6 +251,41 @@ public struct GitBranchActionHandlers: Sendable {
     ActionUnavailable(
       reason: "A valid explicit branch name is required.",
       diagnosticCode: "git_branch_name_invalid"
+    )
+  }
+
+  public static func noUpstream() -> ActionUnavailable {
+    ActionUnavailable(
+      reason: "The selected branch has no upstream.",
+      diagnosticCode: "git_branch_upstream_missing"
+    )
+  }
+
+  public static func upstreamGone() -> ActionUnavailable {
+    ActionUnavailable(
+      reason: "The selected branch's upstream no longer exists.",
+      diagnosticCode: "git_branch_upstream_gone"
+    )
+  }
+
+  public static func fastForwardDiverged() -> ActionUnavailable {
+    ActionUnavailable(
+      reason: "The selected branch has diverged from its upstream and cannot be fast-forwarded.",
+      diagnosticCode: "git_branch_fast_forward_diverged"
+    )
+  }
+
+  public static func remoteDefaultBranch() -> ActionUnavailable {
+    ActionUnavailable(
+      reason: "The remote's default branch cannot be deleted from here.",
+      diagnosticCode: "git_branch_remote_default"
+    )
+  }
+
+  public static func nothingToFastForward() -> ActionUnavailable {
+    ActionUnavailable(
+      reason: "The selected branch has nothing to fast-forward.",
+      diagnosticCode: "git_branch_fast_forward_not_needed"
     )
   }
 
@@ -358,6 +443,19 @@ public struct GitBranchActionHandlers: Sendable {
     return GitLocalBranchTarget(repositoryID: repositoryID, fullRefName: fullRefName)
   }
 
+  private static func setUpstreamTarget(
+    _ request: ActionRequest, _ context: ActionContextSnapshot
+  ) -> GitSetBranchUpstreamTarget? {
+    guard let repositoryID = repositoryID(request, context),
+      let fullRefName = localRefPayload("full_ref_name", request),
+      let upstream = remoteRefPayload("upstream_full_ref_name", request)
+    else {
+      return nil
+    }
+    return GitSetBranchUpstreamTarget(
+      repositoryID: repositoryID, fullRefName: fullRefName, upstreamFullRefName: upstream)
+  }
+
   private static func deleteTarget(_ request: ActionRequest, _ context: ActionContextSnapshot) -> GitLocalBranchDeleteTarget? {
     guard let repositoryID = repositoryID(request, context),
       let fullRefName = localRefPayload("full_ref_name", request),
@@ -373,6 +471,20 @@ public struct GitBranchActionHandlers: Sendable {
     )
   }
 
+  private static func deleteRemoteTarget(
+    _ request: ActionRequest, _ context: ActionContextSnapshot
+  ) -> GitRemoteBranchDeleteTarget? {
+    guard let repositoryID = repositoryID(request, context),
+      let fullRefName = remoteRefPayload("full_ref_name", request),
+      let rawObjectID = stringPayload("object_id", request),
+      let objectID = try? GitObjectID(rawObjectID)
+    else {
+      return nil
+    }
+    return GitRemoteBranchDeleteTarget(
+      repositoryID: repositoryID, fullRefName: fullRefName, objectID: objectID)
+  }
+
   private static func validTarget(_ request: ActionRequest, _ context: ActionContextSnapshot) -> Bool {
     switch request.id.rawValue {
     case GitBranchActionID.createBranch.rawValue:
@@ -385,10 +497,16 @@ public struct GitBranchActionHandlers: Sendable {
       remotePresentationTarget(request, context) != nil
     case GitBranchActionID.checkoutRemoteBranch.rawValue:
       remoteCheckoutTarget(request, context) != nil
-    case GitBranchActionID.switchBranch.rawValue:
+    case GitBranchActionID.switchBranch.rawValue,
+      GitBranchActionID.fastForwardBranch.rawValue,
+      GitBranchActionID.unsetUpstream.rawValue:
       localTarget(request, context) != nil
+    case GitBranchActionID.setUpstream.rawValue:
+      setUpstreamTarget(request, context) != nil
     case GitBranchActionID.deleteBranch.rawValue:
       deleteTarget(request, context) != nil
+    case GitBranchActionID.deleteRemoteBranch.rawValue:
+      deleteRemoteTarget(request, context) != nil
     default:
       false
     }
@@ -451,15 +569,28 @@ public struct GitBranchActionHandlers: Sendable {
       key = "remote_full_ref_name"
       prefix = "refs/remotes/"
     case GitBranchActionID.switchBranch.rawValue,
-      GitBranchActionID.deleteBranch.rawValue:
+      GitBranchActionID.deleteBranch.rawValue,
+      GitBranchActionID.fastForwardBranch.rawValue,
+      GitBranchActionID.unsetUpstream.rawValue:
       key = "full_ref_name"
       prefix = "refs/heads/"
+    case GitBranchActionID.deleteRemoteBranch.rawValue:
+      key = "full_ref_name"
+      prefix = "refs/remotes/"
+    case GitBranchActionID.setUpstream.rawValue:
+      return refIsInvalid("full_ref_name", prefix: "refs/heads/", request)
+        || refIsInvalid("upstream_full_ref_name", prefix: "refs/remotes/", request)
     default:
       return false
     }
     guard case .string(let value) = request.payload[key], !value.isEmpty else {
       return false
     }
+    return !value.hasPrefix(prefix)
+  }
+
+  private static func refIsInvalid(_ key: String, prefix: String, _ request: ActionRequest) -> Bool {
+    guard case .string(let value) = request.payload[key], !value.isEmpty else { return false }
     return !value.hasPrefix(prefix)
   }
 

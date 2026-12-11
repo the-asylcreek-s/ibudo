@@ -293,7 +293,7 @@ struct GitBranchPickerModel: Sendable, Equatable {
         iconName: iconName(branch, status: status),
         isCurrent: isCurrent(branch, status: status),
         primaryRequest: mutationsEnabled ? request(policy.primary) : nil,
-        secondaryRequest: mutationsEnabled ? request(policy.secondary) : nil,
+        secondaryRequest: mutationsEnabled ? policy.secondaries.first.map(request) : nil,
         mutationsEnabled: mutationsEnabled
       )
     }
@@ -348,10 +348,8 @@ struct GitBranchPickerModel: Sendable, Equatable {
     }
   }
 
-  private static func request(_ action: GitBranchSecondaryAction) -> ActionRequest? {
+  private static func request(_ action: GitBranchSecondaryAction) -> ActionRequest {
     switch action {
-    case .none:
-      nil
     case .openRenameCurrentBranchModal(let target):
       ActionRequest(
         id: ActionID(GitBranchActionID.openRenameCurrentBranchModal.rawValue),

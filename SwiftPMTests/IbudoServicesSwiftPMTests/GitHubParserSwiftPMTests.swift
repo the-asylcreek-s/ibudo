@@ -168,6 +168,21 @@ struct GitHubParserSwiftPMTests {
   }
 
   @Test
+  func parsesReviewDecisionAndTreatsUnknownValuesAsAbsent() throws {
+    let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "o/r")
+    func decision(_ value: String) throws -> GitHubReviewDecision? {
+      let json = Self.pullRequestRow(number: 1).replacingOccurrences(
+        of: "\"mergeable\":", with: "\"reviewDecision\":\(value),\"mergeable\":")
+      return try GitHubParsers.pullRequests(Data("[\(json)]".utf8), repository: repository)[0]
+        .reviewDecision
+    }
+    #expect(try decision("\"REVIEW_REQUIRED\"") == .reviewRequired)
+    #expect(try decision("\"CHANGES_REQUESTED\"") == .changesRequested)
+    #expect(try decision("null") == nil)
+    #expect(try decision("\"FUTURE_VALUE\"") == nil)
+  }
+
+  @Test
   func unknownPullRequestStateFailsInsteadOfBecomingOpen() throws {
     let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "o/r")
     let json = Self.pullRequestRow(number: 1).replacingOccurrences(

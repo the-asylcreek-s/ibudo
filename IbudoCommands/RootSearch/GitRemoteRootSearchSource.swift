@@ -1,7 +1,7 @@
 import Foundation
 import IbudoCore
 
-/// Configured remotes for the Remotes palette scope. Enter fetches from the remote; publish sits on ⌘K.
+/// Configured remotes for the Remotes palette scope. Enter fetches from the remote; prune, publish and copy URL sit on ⌘K.
 /// Availability comes from the remote-sync actions, so it follows `GitRemoteSyncPolicy`.
 public struct GitRemoteRootSearchSource: Sendable {
   private let repositoryID: GitRepositoryID
@@ -42,7 +42,11 @@ public struct GitRemoteRootSearchSource: Sendable {
       category: ActionCategory.git.rawValue,
       typeLabel: RootSearchResultKind.gitRemote.typeLabel, actionID: nil, context: .gitPanel,
       primaryAction: action("Fetch", "git.fetch"),
-      secondaryActions: [action("Publish Current Branch", "git.publish")],
+      secondaryActions: [
+        action("Fetch and Prune", "git.fetch_prune"),
+        action("Publish Current Branch", "git.publish"),
+        action("Copy URL", "git.copy_remote_url"),
+      ],
       usageID: RootSearchRow.itemUsageID(
         "git-remote", RootSearchRow.usageScope(for: repositoryID.endpoint), repositoryID.root,
         remote.rawValue))

@@ -67,7 +67,6 @@ struct GitPanelModel: Equatable, Sendable {
   let diffScopeHistory: GitDiffScopeHistory
   let repositoryPicker: GitPanelRepositoryPickerModel
   let branchPicker: GitBranchPickerModel
-  let remoteSync: GitPanelRemoteSyncModel?
 
   static func == (lhs: GitPanelModel, rhs: GitPanelModel) -> Bool {
     lhs.repositoryKey == rhs.repositoryKey
@@ -83,7 +82,6 @@ struct GitPanelModel: Equatable, Sendable {
       && lhs.diffScope == rhs.diffScope && lhs.diffScopeHistory == rhs.diffScopeHistory
       && lhs.repositoryPicker == rhs.repositoryPicker
       && lhs.branchPicker == rhs.branchPicker
-      && lhs.remoteSync == rhs.remoteSync
       && lhs.hasRepositorySnapshot == rhs.hasRepositorySnapshot
       && lhs.isWorkingTreeTruncated == rhs.isWorkingTreeTruncated
       && lhs.latestCommit == rhs.latestCommit
@@ -184,7 +182,6 @@ struct GitPanelModel: Equatable, Sendable {
     var headerDeletions = 0
     var stageAllEnabled = false
     var unstageAllEnabled = false
-    var remoteSyncModel: GitPanelRemoteSyncModel? = nil
 
     switch state {
     case .resolving(let target):
@@ -208,8 +205,6 @@ struct GitPanelModel: Equatable, Sendable {
       pullRequests = nil
       showsCommitControls = true
     case .resolved(let context):
-      remoteSyncModel = GitPanelRemoteSyncModel(
-        context: context, projection: transient.remoteSyncProjection)
       let resolved = Self.resolvedContent(
         context: context,
         transient: transient,
@@ -256,8 +251,6 @@ struct GitPanelModel: Equatable, Sendable {
         && transient.pendingRowOperations.isEmpty
         && !transient.isBulkOperationPending
     case .refreshFailed(let context, _):
-      remoteSyncModel = GitPanelRemoteSyncModel(
-        context: context, projection: transient.remoteSyncProjection)
       let resolved = Self.resolvedContent(
         context: context,
         transient: transient,
@@ -332,7 +325,6 @@ struct GitPanelModel: Equatable, Sendable {
     deletions = headerDeletions
     isStageAllEnabled = stageAllEnabled
     isUnstageAllEnabled = unstageAllEnabled
-    remoteSync = remoteSyncModel
   }
 
   var visibleText: [String] {
@@ -387,9 +379,6 @@ struct GitPanelModel: Equatable, Sendable {
     if let branchInlineNotification {
       text.append(branchInlineNotification.message)
       text.append(branchInlineNotification.recovery)
-    }
-    if let remoteSync {
-      text.append(contentsOf: [remoteSync.outcomeTitle, remoteSync.outcomeDetail].compactMap { $0 })
     }
     return text
   }

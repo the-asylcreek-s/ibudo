@@ -169,6 +169,33 @@ public enum GitHubPullRequestMergeState: String, Codable, Sendable {
   case unknown
 }
 
+public enum GitHubReviewDecision: String, Codable, Sendable {
+  case approved
+  case changesRequested = "changes_requested"
+  case reviewRequired = "review_required"
+}
+
+/// Why GitHub would not merge a pull request right now.
+public enum GitHubMergeBlocker: Equatable, Sendable {
+  case draft
+  case conflicts
+  case checkingMergeability
+  case reviewRequired
+  case changesRequested
+  case checksRunning(done: Int, total: Int)
+  case checksFailing(failed: Int, total: Int)
+  case behind
+  case blockedByRules
+
+  /// Waiting blockers can clear without anyone acting, so the sheet re-reads them sooner.
+  public var isWaiting: Bool {
+    switch self {
+    case .checkingMergeability, .checksRunning: true
+    default: false
+    }
+  }
+}
+
 public struct GitHubPullRequestSummary: Codable, Equatable, Sendable, Identifiable {
   public static let maximumTitleLength = GitHubContractBounds.title
   public let id: GitHubPullRequestID
@@ -182,6 +209,7 @@ public struct GitHubPullRequestSummary: Codable, Equatable, Sendable, Identifiab
   public let crossRepository: GitHubCrossRepositoryClassification
   public let mergeability: GitHubPullRequestMergeability
   public let mergeState: GitHubPullRequestMergeState
+  public let reviewDecision: GitHubReviewDecision?
   public let url: URL
   public let updatedAt: Date
   public let author: GitHubAuthor?
@@ -192,6 +220,7 @@ public struct GitHubPullRequestSummary: Codable, Equatable, Sendable, Identifiab
     headRepositoryID: GitHubRepositoryID?,
     crossRepository: GitHubCrossRepositoryClassification,
     mergeability: GitHubPullRequestMergeability, mergeState: GitHubPullRequestMergeState,
+    reviewDecision: GitHubReviewDecision? = nil,
     url: URL, updatedAt: Date, author: GitHubAuthor? = nil
   ) throws {
     self.id = id
@@ -206,6 +235,7 @@ public struct GitHubPullRequestSummary: Codable, Equatable, Sendable, Identifiab
     self.crossRepository = crossRepository
     self.mergeability = mergeability
     self.mergeState = mergeState
+    self.reviewDecision = reviewDecision
     self.url = try GitHubMetadataValidator.webURL(url, field: "url")
     self.updatedAt = updatedAt
     self.author = author
@@ -227,6 +257,8 @@ public struct GitHubPullRequestSummary: Codable, Equatable, Sendable, Identifiab
         GitHubCrossRepositoryClassification.self, forKey: .crossRepository),
       mergeability: container.decode(GitHubPullRequestMergeability.self, forKey: .mergeability),
       mergeState: container.decode(GitHubPullRequestMergeState.self, forKey: .mergeState),
+      reviewDecision: container.decodeIfPresent(
+        GitHubReviewDecision.self, forKey: .reviewDecision),
       url: container.decode(URL.self, forKey: .url),
       updatedAt: container.decode(Date.self, forKey: .updatedAt),
       author: container.decodeIfPresent(GitHubAuthor.self, forKey: .author))
