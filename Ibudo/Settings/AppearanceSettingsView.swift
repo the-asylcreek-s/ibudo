@@ -60,7 +60,9 @@ struct AppearanceSettingsView: View {
       configuration: configuration, navigation: navigation)
     SettingsSection(
       title: "Window",
-      settings: [.backgroundOpacity, .backgroundGlass, .bottomBar, .bottomBarPinnedSidebar],
+      settings: [
+        .backgroundOpacity, .backgroundGlass, .bottomBar, .bottomBarPinnedSidebar, .paneTabs,
+      ],
       footer: "Window changes apply immediately.",
       configuration: configuration, navigation: navigation)
   }

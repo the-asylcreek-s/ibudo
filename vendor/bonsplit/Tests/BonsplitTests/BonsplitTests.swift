@@ -770,6 +770,19 @@ final class BonsplitTests: XCTestCase {
         XCTAssertEqual(segments.right, 0, accuracy: 0.0001)
     }
 
+    func testGroupedTabsPartToShowWhereAReorderedTabWouldLand() {
+        func offsets(source: Int, target: Int) -> [CGFloat] {
+            (0..<4).map { TabBarStyling.partingOffset(index: $0, source: source, target: target, width: 10) }
+        }
+        // Tab 0 held before tab 3: tabs 1 and 2 close up behind it.
+        XCTAssertEqual(offsets(source: 0, target: 3), [0, -10, -10, 0])
+        // Tab 3 held before tab 1: tabs 1 and 2 step aside.
+        XCTAssertEqual(offsets(source: 3, target: 1), [0, 10, 10, 0])
+        // Held over its own slot, on either side, nothing moves.
+        XCTAssertEqual(offsets(source: 2, target: 2), [0, 0, 0, 0])
+        XCTAssertEqual(offsets(source: 2, target: 3), [0, 0, 0, 0])
+    }
+
     @MainActor
     func testPaneDropOverlayDoesNotResizeHostedContentDuringHover() {
         let window = NSWindow(

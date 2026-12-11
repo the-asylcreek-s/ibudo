@@ -16,6 +16,13 @@ enum TabBarMetrics {
     static let tabHorizontalPadding: CGFloat = 6
     static let tabSpacing: CGFloat = 0
     static let activeIndicatorHeight: CGFloat = 2
+    /// Grouped tabs (`TabStyle.grouped`) fill the row between these insets.
+    static let groupedTabHeight: CGFloat = 22
+    static let groupPadding: CGFloat = 2
+    static let groupInset: CGFloat = 6
+    static let groupedTabMinWidth: CGFloat = 96
+    /// Trailing strip of the last grouped tab that drops a dragged tab at the end of the row.
+    static let groupEndDropWidth: CGFloat = 24
 
     // MARK: - Tab Content
 

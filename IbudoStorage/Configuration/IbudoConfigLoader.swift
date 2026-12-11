@@ -131,6 +131,10 @@ public struct IbudoConfigLoader {
       config.appearance.bottomBar = try enumValue(
         value, key: "appearance.bottom_bar", type: IbudoConfig.BottomBar.self)
     },
+    "appearance.pane_tabs": { value, config in
+      config.appearance.paneTabs = try enumValue(
+        value, key: "appearance.pane_tabs", type: IbudoConfig.PaneTabs.self)
+    },
     "appearance.bottom_bar_pinned_sidebar": { value, config in
       let raw = try nonEmptyString(value, key: "appearance.bottom_bar_pinned_sidebar")
       config.appearance.bottomBarPinnedSidebar =

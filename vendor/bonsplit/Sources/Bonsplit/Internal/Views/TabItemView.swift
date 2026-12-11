@@ -54,11 +54,17 @@ struct TabItemView: View {
   let onDragBegan: () -> Void
   let onDragEnded: () -> Void
   var badgePopover: () -> AnyView? = { nil }
+  /// The grouped style's equal share of the row; nil sizes the tab to its title.
+  var width: CGFloat? = nil
+  var isPaneFocused = true
+
+  private var isGrouped: Bool { appearance.tabStyle == .grouped }
 
   @State private var isBadgePopoverPresented = false
   @State private var badgeHoverExit: Task<Void, Never>?
   @State private var handlePassthrough: [CGRect] = []
   @State private var isHovered = false
+  @State private var isPressed = false
   @State private var isCloseHovered = false
   @State private var isZoomHovered = false
   @State private var showGlobeFallback = true
@@ -105,7 +111,13 @@ struct TabItemView: View {
 
   var body: some View {
     HStack(spacing: 0) {
-      // Icon + title block uses the standard spacing, but keep the close affordance tight.
+      // Grouped tabs follow Safari and Finder: close at the leading edge on hover, the rest
+      // centred. The inset keeps it clear of the capsule's rounded end.
+      if isGrouped {
+        trailingAccessory
+          .padding(.leading, appearance.scaled(3))
+        Spacer(minLength: 0)
+      }
       HStack(spacing: appearance.scaled(TabBarMetrics.contentSpacing)) {
         let iconSlotSize = TabBarMetrics.iconSize * appearance.iconScale
         let iconTint =
@@ -189,7 +201,8 @@ struct TabItemView: View {
           .padding(.vertical, appearance.scaled(2))
           .background(
             TabBarColors.activeText(for: appearance).opacity(0.08),
-            in: RoundedRectangle(cornerRadius: 4))
+            in: RoundedRectangle(cornerRadius: 4)
+          )
           .frame(maxWidth: appearance.scaled(96)).fixedSize(horizontal: true, vertical: false)
           .layoutPriority(1)
           .safeHelp(tab.tooltip == nil ? badge : nil)
@@ -227,19 +240,14 @@ struct TabItemView: View {
       }
 
       Spacer(minLength: 0)
-
-      // Close button / dirty indicator / shortcut hint share the same trailing slot.
-      trailingAccessory
+      if isGrouped {
+        Color.clear.frame(width: shortcutHintSlotWidth + appearance.scaled(3), height: 1)
+      } else {
+        trailingAccessory
+      }
     }
     .padding(.horizontal, appearance.scaled(TabBarMetrics.tabHorizontalPadding))
-    .offset(y: isSelected ? 0.5 : 0)
-    .frame(
-      minWidth: appearance.scaled(TabBarMetrics.tabMinWidth),
-      maxWidth: appearance.scaled(TabBarMetrics.tabMaxWidth),
-      minHeight: appearance.scaled(TabBarMetrics.tabHeight),
-      maxHeight: appearance.scaled(TabBarMetrics.tabHeight)
-    )
-    .padding(.bottom, isSelected ? 1 : 0)
+    .modifier(TabItemFrame(appearance: appearance, width: width, isSelected: isSelected))
     .background(tabBackground.saturation(saturation))
     .animation(.easeInOut(duration: 0.14), value: showsShortcutHint)
     .contentShape(Rectangle())
@@ -262,7 +270,11 @@ struct TabItemView: View {
         passthroughRects: handlePassthrough,
         onSelect: onSelect,
         onDragBegan: onDragBegan,
-        onDragEnded: onDragEnded
+        onDragEnded: onDragEnded,
+        onPressChanged: { pressed in
+          guard isGrouped || !pressed else { return }
+          withAnimation(.spring(response: 0.25, dampingFraction: 0.6)) { isPressed = pressed }
+        }
       )
     }
     .onHover { hovering in
@@ -333,7 +345,8 @@ struct TabItemView: View {
         Text(shortcutHintLabel)
           .font(
             appearance.tabFont(
-              size: accessoryFontSize, weight: .semibold, fallbackDesign: .rounded))
+              size: accessoryFontSize, weight: .semibold, fallbackDesign: .rounded)
+          )
           .monospacedDigit()
           .lineLimit(1)
           .fixedSize(horizontal: true, vertical: false)
@@ -486,8 +499,24 @@ struct TabItemView: View {
 
   @ViewBuilder
   private var tabBackground: some View {
+    if isGrouped { groupedBackground } else { classicBackground }
+  }
+
+  /// The selected tab is a glass pill in the focused pane; others light up on hover. Pressing
+  /// swells the pill like interactive glass, which the drag handle's click capture would block.
+  private var groupedBackground: some View {
+    Group {
+      if isSelected && isPaneFocused {
+        Capsule().fill(Color.white.opacity(isPressed ? 0.1 : 0.04)).modifier(TabPillGlass())
+      } else if isHovered || isPressed {
+        Capsule().fill(TabBarColors.activeText(for: appearance).opacity(isPressed ? 0.14 : 0.08))
+      }
+    }
+    .scaleEffect(isPressed ? 1.04 : 1)
+  }
+
+  private var classicBackground: some View {
     ZStack(alignment: .top) {
-      // Background fill (hover)
       if TabItemStyling.shouldShowHoverBackground(isHovered: isHovered, isSelected: isSelected) {
         Rectangle()
           .fill(TabBarColors.hoveredTabBackground(for: appearance))
@@ -530,18 +559,22 @@ struct TabItemView: View {
       if tab.isPinned {
         if isSelected || isHovered || isCloseHovered || !tab.isDirty {
           Image(systemName: "pin.fill")
-            .font(.system(size: TabBarMetrics.closeIconSize * appearance.iconScale, weight: .semibold))
+            .font(
+              .system(size: TabBarMetrics.closeIconSize * appearance.iconScale, weight: .semibold)
+            )
             .foregroundStyle(TabBarColors.inactiveText(for: appearance))
             .frame(width: accessorySlotSize, height: accessorySlotSize)
             .saturation(saturation)
         }
-      } else if isSelected || isHovered || isCloseHovered {
-        // Close button (always visible on active tab, shown on hover for others)
+      } else if isHovered || isCloseHovered || (isSelected && !isGrouped) {
+        // Close button: on hover, and always on a classic selected tab
         Button {
           onClose()
         } label: {
           Image(systemName: "xmark")
-            .font(.system(size: TabBarMetrics.closeIconSize * appearance.iconScale, weight: .semibold))
+            .font(
+              .system(size: TabBarMetrics.closeIconSize * appearance.iconScale, weight: .semibold)
+            )
             .foregroundStyle(
               isCloseHovered
                 ? TabBarColors.activeText(for: appearance)
@@ -805,5 +838,39 @@ private struct MiddleClickMonitorView: NSViewRepresentable {
   func updateNSView(_ nsView: NSView, context: Context) {
     context.coordinator.view = nsView
     context.coordinator.onMiddleClick = onMiddleClick
+  }
+}
+
+/// Grouped tabs take their share of the row; classic tabs size to their titles and sit the
+/// selected one half a point low to meet the bar's hairline gap.
+private struct TabItemFrame: ViewModifier {
+  let appearance: BonsplitConfiguration.Appearance
+  let width: CGFloat?
+  let isSelected: Bool
+
+  func body(content: Content) -> some View {
+    if appearance.tabStyle == .grouped {
+      content.frame(width: width, height: appearance.scaled(TabBarMetrics.groupedTabHeight))
+    } else {
+      content
+        .offset(y: isSelected ? 0.5 : 0)
+        .frame(
+          minWidth: appearance.scaled(TabBarMetrics.tabMinWidth),
+          maxWidth: appearance.scaled(TabBarMetrics.tabMaxWidth),
+          minHeight: appearance.scaled(TabBarMetrics.tabHeight),
+          maxHeight: appearance.scaled(TabBarMetrics.tabHeight)
+        )
+        .padding(.bottom, isSelected ? 1 : 0)
+    }
+  }
+}
+
+private struct TabPillGlass: ViewModifier {
+  func body(content: Content) -> some View {
+    if #available(macOS 26.0, *) {
+      content.glassEffect(.regular, in: Capsule())
+    } else {
+      content.background(.thickMaterial, in: Capsule())
+    }
   }
 }

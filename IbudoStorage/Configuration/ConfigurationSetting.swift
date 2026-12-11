@@ -31,6 +31,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
   case backgroundGlass = "appearance.background_glass"
   case bottomBar = "appearance.bottom_bar"
   case bottomBarPinnedSidebar = "appearance.bottom_bar_pinned_sidebar"
+  case paneTabs = "appearance.pane_tabs"
   case uiFont = "appearance.ui_font"
   case uiFontStyle = "appearance.ui_font_style"
   case uiFontSize = "appearance.ui_font_size"
@@ -56,8 +57,8 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
 
   public var category: ConfigurationSettingCategory {
     switch self {
-    case .backgroundOpacity, .backgroundGlass, .bottomBar, .bottomBarPinnedSidebar, .uiFont,
-      .uiFontStyle,
+    case .backgroundOpacity, .backgroundGlass, .bottomBar, .bottomBarPinnedSidebar, .paneTabs,
+      .uiFont, .uiFontStyle,
       .uiFontSize, .monoFont, .monoFontStyle, .monoFontSize, .monoFontWeight:
       .appearance
     case .ghosttyConfigPath, .ghosttyReadUserConfig, .shellIntegration, .lastPaneExit: .terminal
@@ -74,6 +75,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .backgroundGlass: "Background glass"
     case .bottomBar: "Bottom bar"
     case .bottomBarPinnedSidebar: "Pinned sidebar"
+    case .paneTabs: "Pane tabs"
     case .ghosttyConfigPath: "Ghostty config path"
     case .ghosttyReadUserConfig: "Read Ghostty user config"
     case .uiFont: "Interface font"
@@ -104,6 +106,8 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .bottomBar: "Docked keeps the bar below the panes. Floating puts glass controls over them."
     case .bottomBarPinnedSidebar:
       "The sidebar button that stays beside the floating button when it is collapsed."
+    case .paneTabs:
+      "Classic underlines the selected tab. Glass fits the tabs to the pane header and marks the focused pane's tab with glass."
     case .ghosttyConfigPath: "The user-authored Ghostty configuration file."
     case .ghosttyReadUserConfig: "Inherit terminal appearance from Ghostty configuration."
     case .uiFont: "Font for the app interface. Unset uses the system font."
@@ -136,7 +140,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
 
   public var applyTiming: ConfigurationSettingApplyTiming {
     switch self {
-    case .backgroundOpacity, .backgroundGlass, .bottomBar, .bottomBarPinnedSidebar,
+    case .backgroundOpacity, .backgroundGlass, .bottomBar, .bottomBarPinnedSidebar, .paneTabs,
       .downloadsDirectory,
       .uiFont, .uiFontStyle, .uiFontSize:
       .live
@@ -192,6 +196,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .backgroundGlass:
       .choice([IbudoConfig.BackgroundGlass.off, .regular, .clear].map(\.rawValue))
     case .bottomBar: .choice([IbudoConfig.BottomBar.docked, .floating].map(\.rawValue))
+    case .paneTabs: .choice([IbudoConfig.PaneTabs.classic, .glass].map(\.rawValue))
     case .bottomBarPinnedSidebar:
       .choice(PanelModeID.allCases.map(\.rawValue) + [IbudoConfig.bottomBarPinnedSidebarNone])
     case .ghosttyReadUserConfig, .shellIntegration: .toggle
@@ -215,6 +220,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .backgroundOpacity: String(config.appearance.backgroundOpacity)
     case .backgroundGlass: config.appearance.backgroundGlass.rawValue
     case .bottomBar: config.appearance.bottomBar.rawValue
+    case .paneTabs: config.appearance.paneTabs.rawValue
     case .bottomBarPinnedSidebar:
       config.appearance.bottomBarPinnedSidebar?.rawValue ?? IbudoConfig.bottomBarPinnedSidebarNone
     case .ghosttyConfigPath: config.ghostty.configPath
