@@ -150,7 +150,8 @@ extension GitActionHandlers {
 @MainActor
 extension GitBranchActionHandlers {
   static func make(
-    store: @escaping @MainActor @Sendable () -> GitFocusedRepoRuntimeStore?
+    store: @escaping @MainActor @Sendable () -> GitFocusedRepoRuntimeStore?,
+    coordinator: @escaping @MainActor @Sendable () -> GitRuntimeCoordinator?
   ) -> GitBranchActionHandlers {
     return GitBranchActionHandlers(
       availability: { request, context in
@@ -238,6 +239,31 @@ extension GitBranchActionHandlers {
           context: context,
           confirmation: confirmation
         )
+      },
+      fastForwardBranch: { target, context in
+        guard let runtime = store() else {
+          return .unavailable(GitBranchActionHandlers.unavailableRuntime())
+        }
+        return await runtime.fastForwardBranch(target: target, context: context)
+      },
+      setUpstream: { target, context in
+        guard let runtime = store() else {
+          return .unavailable(GitBranchActionHandlers.unavailableRuntime())
+        }
+        return await runtime.setBranchUpstream(target: target, context: context)
+      },
+      unsetUpstream: { target, context in
+        guard let runtime = store() else {
+          return .unavailable(GitBranchActionHandlers.unavailableRuntime())
+        }
+        return await runtime.unsetBranchUpstream(target: target, context: context)
+      },
+      deleteRemoteBranch: { target, context, confirmation in
+        guard let runtime = coordinator() else {
+          return .unavailable(GitBranchActionHandlers.unavailableRuntime())
+        }
+        return await runtime.deleteRemoteBranch(
+          target: target, context: context, confirmation: confirmation)
       }
     )
   }
@@ -265,6 +291,18 @@ extension GitRemoteSyncActionHandlers {
         }
         return await runtime.dispatchRemoteSyncAction(
           action, context: context)
+      },
+      variants: { context in
+        guard Thread.isMainThread else { return .none }
+        return MainActor.assumeIsolated {
+          coordinator()?.remoteSyncVariants(for: context) ?? .none
+        }
+      },
+      copyRemoteURL: { remote, context in
+        guard let runtime = coordinator() else {
+          return .unavailable(GitRemoteSyncActionHandlers.unavailableRuntime())
+        }
+        return await runtime.copyRemoteURL(remote, context: context)
       })
   }
 }

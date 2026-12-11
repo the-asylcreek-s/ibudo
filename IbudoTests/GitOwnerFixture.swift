@@ -415,13 +415,17 @@ actor GitOwnerFixture: ServerServiceTransport {
       case "symbolic-ref":
         output = args.contains("--short") ? branchName + "\n" : "refs/heads/\(branchName)\n"
       case "for-each-ref" where args.contains("refs/heads"):
-        if let paletteBranch { output = "refs/heads/\(paletteBranch)\0\(oid)\0\0 \0\0\0\n" }
+        if let paletteBranch { output = "refs/heads/\(paletteBranch)\0\(oid)\0\0 \0\0\0\0\n" }
         if hasPublishedBranch {
-          output += "refs/heads/\(branchName)\0\(oid)\0refs/remotes/origin/topic\0*\0\0\0\n"
-          output += "refs/remotes/origin/topic\0\(oid)\0\0 \0\0\0\n"
+          output += "refs/heads/\(branchName)\0\(oid)\0refs/remotes/origin/topic\0*\0\0\0\0\n"
+          output += "refs/remotes/origin/topic\0\(oid)\0\0 \0\0\0\0\n"
         }
       case "for-each-ref" where args.last == "refs/heads/\(branchName)":
-        output = "refs/heads/\(branchName)\0\(oid)\0\0\0\0\n"
+        // Must agree with the branch list above, or the current upstream reads as stale.
+        output =
+          hasPublishedBranch
+          ? "refs/heads/\(branchName)\0\(oid)\0refs/remotes/origin/topic\0origin\0refs/heads/topic\0\n"
+          : "refs/heads/\(branchName)\0\(oid)\0\0\0\0\n"
       case "check-ref-format":
         output = try XCTUnwrap(args.last) + "\n"
       case "show-ref":

@@ -9,6 +9,9 @@ enum GitBranchWorkflowTarget: Sendable, Equatable {
   case checkoutRemote(GitRemoteBranchCheckoutTarget)
   case switchLocal(GitLocalBranchTarget)
   case delete(GitLocalBranchDeleteTarget)
+  case fastForward(GitLocalBranchTarget)
+  case setUpstream(GitSetBranchUpstreamTarget)
+  case unsetUpstream(GitLocalBranchTarget)
 
   var activityDisplayName: String {
     switch self {
@@ -17,6 +20,9 @@ enum GitBranchWorkflowTarget: Sendable, Equatable {
     case .checkoutRemote(let target): "\(target.remoteFullRefName) → \(target.localName)"
     case .switchLocal(let target): target.fullRefName
     case .delete(let target): target.fullRefName
+    case .fastForward(let target): target.fullRefName
+    case .setUpstream(let target): "\(target.fullRefName) → \(target.upstreamFullRefName)"
+    case .unsetUpstream(let target): target.fullRefName
     }
   }
 
@@ -27,6 +33,9 @@ enum GitBranchWorkflowTarget: Sendable, Equatable {
     case .checkoutRemote(let target): target.repositoryID
     case .switchLocal(let target): target.repositoryID
     case .delete(let target): target.repositoryID
+    case .fastForward(let target): target.repositoryID
+    case .setUpstream(let target): target.repositoryID
+    case .unsetUpstream(let target): target.repositoryID
     }
   }
 }
@@ -158,6 +167,30 @@ final class GitBranchWorkflowCoordinator {
       )
     case .delete(let target):
       return await mutationService.deleteBranch(
+        repoRoot: repoRoot,
+        target: target,
+        operationID: operationID,
+        requestID: requestID,
+        authorization: authorization
+      )
+    case .fastForward(let target):
+      return await mutationService.fastForwardBranch(
+        repoRoot: repoRoot,
+        target: target,
+        operationID: operationID,
+        requestID: requestID,
+        authorization: authorization
+      )
+    case .setUpstream(let target):
+      return await mutationService.setBranchUpstream(
+        repoRoot: repoRoot,
+        target: target,
+        operationID: operationID,
+        requestID: requestID,
+        authorization: authorization
+      )
+    case .unsetUpstream(let target):
+      return await mutationService.unsetBranchUpstream(
         repoRoot: repoRoot,
         target: target,
         operationID: operationID,

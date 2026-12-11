@@ -409,7 +409,9 @@ extension CommandRoutingLaunchBootstrap {
         },
         cancelDynamicConfirmation: { prompt, request, _ in
           guard let store = inputs.runtimeReference.runtime?.workspaceGitStore else { return }
-          if request.id.rawValue == GitBranchActionID.deleteBranch.rawValue {
+          if request.id.rawValue == GitBranchActionID.deleteBranch.rawValue
+            || request.id.rawValue == GitBranchActionID.deleteRemoteBranch.rawValue
+          {
             store.cancelBranchDeleteConfirmation(prompt.id)
           } else {
             Task { await store.cancelStashConfirmation(prompt.id) }

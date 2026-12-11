@@ -45,10 +45,14 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(palette.flatRows.map(\.title), ["origin", "backup"])
     XCTAssertEqual(palette.flatRows.first?.primaryAction.actionID, "git.fetch")
     XCTAssertEqual(palette.flatRows.first?.primaryAction.payload, ["remote": .string("origin")])
-    XCTAssertEqual(palette.flatRows.first?.secondaryActions.map(\.actionID), ["git.publish"])
+    XCTAssertEqual(
+      palette.flatRows.first?.secondaryActions.map(\.actionID),
+      ["git.fetch_prune", "git.publish", "git.copy_remote_url"])
     // With two remotes and no upstream, both can be named explicitly.
     XCTAssertEqual(palette.flatRows.map(\.primaryAction.enabled), [true, true])
-    XCTAssertEqual(palette.flatRows.compactMap { $0.secondaryActions.first?.enabled }, [true, true])
+    XCTAssertEqual(
+      palette.flatRows.compactMap { $0.secondaryActions.first { $0.actionID == "git.publish" }?.enabled },
+      [true, true])
     palette.close()
 
     // Leaving the scopes withdraws the palette's claim on history targets.

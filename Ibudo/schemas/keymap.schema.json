@@ -182,6 +182,14 @@
                       "description" : "Fetch"
                     },
                     {
+                      "const" : "git.fetch_all",
+                      "description" : "Fetch All Remotes"
+                    },
+                    {
+                      "const" : "git.fetch_prune",
+                      "description" : "Fetch and Prune"
+                    },
+                    {
                       "const" : "git.open_diff_pane",
                       "description" : "Open Diff Pane"
                     },
@@ -192,6 +200,14 @@
                     {
                       "const" : "git.pull",
                       "description" : "Pull"
+                    },
+                    {
+                      "const" : "git.pull_merge",
+                      "description" : "Pull (Merge)"
+                    },
+                    {
+                      "const" : "git.pull_rebase",
+                      "description" : "Pull (Rebase)"
                     },
                     {
                       "const" : "git.push",
@@ -1711,6 +1727,35 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "git.copy_remote_url"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "remote" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+                              "remote"
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "git.create_branch"
                           }
                         ],
@@ -1777,6 +1822,43 @@
                         "items" : [
                           {
                             "const" : "git.delete_branch"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "full_ref_name" : {
+                                "type" : "string"
+                              },
+                              "object_id" : {
+                                "type" : "string"
+                              },
+                              "repository_id" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+                              "full_ref_name",
+                              "object_id",
+                              "repository_id"
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "git.delete_remote_branch"
                           }
                         ],
                         "minItems" : 1
@@ -2195,7 +2277,96 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "git.fast_forward_branch"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "full_ref_name" : {
+                                "type" : "string"
+                              },
+                              "repository_id" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+                              "full_ref_name",
+                              "repository_id"
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "git.fetch"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "remote" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "git.fetch_all"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "git.fetch_prune"
                           }
                         ],
                         "minItems" : 1
@@ -2466,6 +2637,60 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "git.pull_merge"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "git.pull_rebase"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "git.push"
                           }
                         ],
@@ -2584,6 +2809,43 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "git.set_upstream"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "full_ref_name" : {
+                                "type" : "string"
+                              },
+                              "repository_id" : {
+                                "type" : "string"
+                              },
+                              "upstream_full_ref_name" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+                              "full_ref_name",
+                              "repository_id",
+                              "upstream_full_ref_name"
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "git.stage_all"
                           }
                         ],
@@ -2674,6 +2936,39 @@
                         "items" : [
                           {
                             "const" : "git.switch_branch"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "full_ref_name" : {
+                                "type" : "string"
+                              },
+                              "repository_id" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+                              "full_ref_name",
+                              "repository_id"
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "git.unset_upstream"
                           }
                         ],
                         "minItems" : 1
@@ -6358,6 +6653,10 @@
                           "description" : "Commit"
                         },
                         {
+                          "const" : "git.copy_remote_url",
+                          "description" : "Copy Remote URL"
+                        },
+                        {
                           "const" : "git.create_branch",
                           "description" : "Create Branch"
                         },
@@ -6368,6 +6667,10 @@
                         {
                           "const" : "git.delete_branch",
                           "description" : "Delete Branch"
+                        },
+                        {
+                          "const" : "git.delete_remote_branch",
+                          "description" : "Delete Branch on Remote"
                         },
                         {
                           "const" : "git.diff_pane.next_file",
@@ -6426,8 +6729,20 @@
                           "description" : "Drop Stash"
                         },
                         {
+                          "const" : "git.fast_forward_branch",
+                          "description" : "Fast-Forward Branch"
+                        },
+                        {
                           "const" : "git.fetch",
                           "description" : "Fetch"
+                        },
+                        {
+                          "const" : "git.fetch_all",
+                          "description" : "Fetch All Remotes"
+                        },
+                        {
+                          "const" : "git.fetch_prune",
+                          "description" : "Fetch and Prune"
                         },
                         {
                           "const" : "git.open_checkout_remote_branch_modal",
@@ -6462,6 +6777,14 @@
                           "description" : "Pull"
                         },
                         {
+                          "const" : "git.pull_merge",
+                          "description" : "Pull (Merge)"
+                        },
+                        {
+                          "const" : "git.pull_rebase",
+                          "description" : "Pull (Rebase)"
+                        },
+                        {
                           "const" : "git.push",
                           "description" : "Push"
                         },
@@ -6478,6 +6801,10 @@
                           "description" : "Revert All"
                         },
                         {
+                          "const" : "git.set_upstream",
+                          "description" : "Set Upstream"
+                        },
+                        {
                           "const" : "git.stage_all",
                           "description" : "Stage All"
                         },
@@ -6492,6 +6819,10 @@
                         {
                           "const" : "git.switch_branch",
                           "description" : "Switch Branch"
+                        },
+                        {
+                          "const" : "git.unset_upstream",
+                          "description" : "Unset Upstream"
                         },
                         {
                           "const" : "git.unstage_all",

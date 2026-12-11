@@ -163,6 +163,39 @@ extension GitFocusedRepoRuntimeStore {
     )
   }
 
+  func fastForwardBranch(
+    target: GitLocalBranchTarget,
+    context: ActionContextSnapshot
+  ) async -> GitActionResult {
+    await performBranchMutation(
+      .fastForward(target),
+      actionID: ActionID(GitBranchActionID.fastForwardBranch.rawValue),
+      context: context
+    )
+  }
+
+  func setBranchUpstream(
+    target: GitSetBranchUpstreamTarget,
+    context: ActionContextSnapshot
+  ) async -> GitActionResult {
+    await performBranchMutation(
+      .setUpstream(target),
+      actionID: ActionID(GitBranchActionID.setUpstream.rawValue),
+      context: context
+    )
+  }
+
+  func unsetBranchUpstream(
+    target: GitLocalBranchTarget,
+    context: ActionContextSnapshot
+  ) async -> GitActionResult {
+    await performBranchMutation(
+      .unsetUpstream(target),
+      actionID: ActionID(GitBranchActionID.unsetUpstream.rawValue),
+      context: context
+    )
+  }
+
   func deleteBranch(
     target: GitLocalBranchDeleteTarget,
     context: ActionContextSnapshot,
@@ -478,7 +511,7 @@ extension GitFocusedRepoRuntimeStore {
     }
   }
 
-  private func validatedBranchModel(
+  func validatedBranchModel(
     _ repositoryID: GitRepositoryID,
     context: ActionContextSnapshot
   ) -> GitFocusedRepoRuntimeModel? {
@@ -614,6 +647,13 @@ extension GitFocusedRepoRuntimeStore {
       }
       return branch.checkedOutWorktreePath == nil
         ? nil : GitBranchActionHandlers.otherWorktree()
+    case GitBranchActionID.fastForwardBranch.rawValue,
+      GitBranchActionID.setUpstream.rawValue,
+      GitBranchActionID.unsetUpstream.rawValue:
+      return Self.upstreamActionUnavailability(
+        request, snapshot: snapshot, currentFullRef: authoritativeCurrentFullRef(in: snapshot))
+    case GitBranchActionID.deleteRemoteBranch.rawValue:
+      return Self.remoteBranchDeleteUnavailability(request, snapshot: snapshot)
     default:
       return GitBranchActionHandlers.missingTarget()
     }
@@ -685,7 +725,7 @@ extension GitFocusedRepoRuntimeStore {
       ? GitBranchActionHandlers.nameCollision() : nil
   }
 
-  private func authoritativeCurrentFullRef(in snapshot: GitRepositorySnapshot) -> String? {
+  func authoritativeCurrentFullRef(in snapshot: GitRepositorySnapshot) -> String? {
     guard !snapshot.branch.isDetached, let currentName = snapshot.branch.currentName else {
       return nil
     }
@@ -696,21 +736,21 @@ extension GitFocusedRepoRuntimeStore {
     GitBranchActionHandlers.mutationPending()
   }
 
-  private func branchTargetStale() -> ActionUnavailable {
+  func branchTargetStale() -> ActionUnavailable {
     ActionUnavailable(
       reason: "The selected branch is no longer current.",
       diagnosticCode: "git_branch_target_stale"
     )
   }
 
-  private func branchConfirmationInvalid() -> ActionUnavailable {
+  func branchConfirmationInvalid() -> ActionUnavailable {
     ActionUnavailable(
       reason: "The branch deletion confirmation is invalid or already used.",
       diagnosticCode: "git_branch_confirmation_invalid"
     )
   }
 
-  private func branchDispatchResult(
+  func branchDispatchResult(
     _ result: GitActionResult,
     actionID: ActionID
   ) -> ActionDispatchResult {
@@ -783,6 +823,9 @@ extension GitFocusedRepoRuntimeStore {
     case "git.checkout_remote_branch": "Check out remote branch"
     case "git.switch_branch": "Switch branch"
     case "git.delete_branch": "Delete branch"
+    case "git.fast_forward_branch": "Fast-forward branch"
+    case "git.set_upstream": "Set upstream"
+    case "git.unset_upstream": "Unset upstream"
     default: "Git branch operation"
     }
     recordActivity?(

@@ -345,6 +345,7 @@ final class IbudoAppLaunch {
     )
     let windowMetadataCache = SessionWindowMetadataCache()
     let localControlStore = isRunningUnderXCTest ? nil : LocalControlDiscoveryStore()
+    GitRuntimeComposition.remoteSyncNotifier = ImagePasteNotificationService.shared
     let initializedRuntime = try RuntimeLaunchBootstrap.runtime(
       localServer: localServer,
       localServerStartup: localServerStartup,

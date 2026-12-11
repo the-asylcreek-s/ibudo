@@ -43,7 +43,7 @@ struct GitScopeRootSearchSourcesSwiftPMTests {
   }
 
   @Test
-  func remoteRowsFetchFromThatRemoteAndFollowActionAvailability() throws {
+  func remoteRowsFetchFromThatRemoteAndOfferPruneCopyUrlAndPublishOnCommandK() throws {
     let origin = try GitRemoteName("origin")
     let backup = try GitRemoteName("backup")
     let rows = GitRemoteRootSearchSource(
@@ -61,9 +61,12 @@ struct GitScopeRootSearchSourcesSwiftPMTests {
     #expect(backupRow.primaryAction.actionID == "git.fetch")
     #expect(backupRow.primaryAction.payload == ["remote": .string("backup")])
     #expect(backupRow.primaryAction.enabled)
-    #expect(backupRow.secondaryActions.map(\.actionID) == ["git.publish"])
-    #expect(backupRow.secondaryActions.map(\.enabled) == [false])
-    #expect(backupRow.secondaryActions.first?.unavailableReason == "Upstream is set.")
+    #expect(backupRow.secondaryActions.map(\.title) == ["Fetch and Prune", "Publish Current Branch", "Copy URL"])
+    #expect(
+      backupRow.secondaryActions.map(\.actionID) == ["git.fetch_prune", "git.publish", "git.copy_remote_url"])
+    #expect(backupRow.secondaryActions.map(\.enabled) == [true, false, true])
+    #expect(backupRow.secondaryActions.allSatisfy { $0.payload == ["remote": .string("backup")] })
+    #expect(backupRow.secondaryActions[1].unavailableReason == "Upstream is set.")
     #expect(backupRow.primaryAction.unavailableReason == nil)
   }
 

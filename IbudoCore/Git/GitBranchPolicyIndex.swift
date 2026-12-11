@@ -10,6 +10,7 @@ public struct GitBranchPolicyIndex: Sendable {
   private let localsByName: [String: Local]
   private let localsByRef: [String: GitBranchEntry]
   private let firstDescendant: [String: Local]
+  private let remotesByLocalName: [String: [GitBranchEntry]]
 
   public init(branches: [GitBranchEntry]) throws {
     try self.init(branches: branches, checkCancellation: { try Task.checkCancellation() })
@@ -20,9 +21,13 @@ public struct GitBranchPolicyIndex: Sendable {
     var names: [String: Local] = [:]
     var refs: [String: GitBranchEntry] = [:]
     var descendants: [String: Local] = [:]
+    var remotes: [String: [GitBranchEntry]] = [:]
     for (order, branch) in branches.enumerated() {
       try checkCancellation()
-      guard branch.kind == .local else { continue }
+      guard branch.kind == .local else {
+        remotes[branch.localName, default: []].append(branch)
+        continue
+      }
       let local = Local(order: order, branch: branch)
       let name = branch.localName
       if names[name] == nil { names[name] = local }
@@ -37,10 +42,16 @@ public struct GitBranchPolicyIndex: Sendable {
     localsByName = names
     localsByRef = refs
     firstDescendant = descendants
+    remotesByLocalName = remotes
   }
 
   public func localBranch(fullRefName: String) -> GitBranchEntry? {
     localsByRef[fullRefName]
+  }
+
+  /// Remote-tracking branches whose name after the remote equals `localName`.
+  public func remoteBranches(localName: String) -> [GitBranchEntry] {
+    remotesByLocalName[localName] ?? []
   }
 
   public func derivedLocalState(for remote: GitBranchEntry) -> GitDerivedLocalBranchState {

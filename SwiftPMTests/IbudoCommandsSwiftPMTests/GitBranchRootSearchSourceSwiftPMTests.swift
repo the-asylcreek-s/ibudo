@@ -50,9 +50,10 @@ struct GitBranchRootSearchSourceSwiftPMTests {
     #expect(currentRow.title == "main")
     #expect(currentRow.primaryAction.actionID == nil)
     #expect(currentRow.primaryAction.enabled == false)
-    #expect(currentRow.secondaryActions.map(\.title) == ["Rename Branch"])
     #expect(
-      currentRow.secondaryActions.first?.payload == [
+      currentRow.secondaryActions.map(\.title) == ["Pull", "Push", "Unset Upstream", "Rename Branch"])
+    #expect(
+      currentRow.secondaryActions.last?.payload == [
         "repository_id": .string("/repo"),
         "current_full_ref_name": .string("refs/heads/main"),
       ])
@@ -83,7 +84,9 @@ struct GitBranchRootSearchSourceSwiftPMTests {
         "remote_full_ref_name": .string("refs/remotes/origin/release/nested"),
         "local_name": .string("release/nested"),
       ])
-    #expect(remoteRow.secondaryActions.map(\.title) == ["Checkout Branch As"])
+    #expect(
+      remoteRow.secondaryActions.map(\.title)
+        == ["Checkout Branch As", "Set as Upstream of main", "Delete on Remote"])
     #expect(
       remoteRow.secondaryActions.first?.payload == [
         "repository_id": .string("/repo"),
@@ -186,7 +189,7 @@ struct GitBranchRootSearchSourceSwiftPMTests {
         ($0.title, "\($0.primaryAction.title) | \($0.subtitle ?? "")")
       })
 
-    #expect(summary["main"] == "Current Branch | Current branch")
+    #expect(summary["main"] == "Current Branch | Current branch · origin/main")
     #expect(summary["origin/main"] == "On main | Remote branch · current upstream")
     #expect(summary["occupied"] == "In Another Worktree | Checked out in occupied")
     #expect(summary["origin/linked"] == "In Another Worktree | Checked out in linked")
@@ -202,6 +205,149 @@ struct GitBranchRootSearchSourceSwiftPMTests {
     #expect(reasons["occupied"] == "Checked out in another worktree: occupied.")
     #expect(reasons["origin/main"] == "The local branch main is already checked out.")
     #expect(reasons["topic"] == .some(nil))
+  }
+
+  @Test
+  func localSubtitlesShowTheUpstreamRelation() throws {
+    let tracks: [(String, GitBranchUpstreamTrack?)] = [
+      ("synced", .upToDate), ("behind", .behind(3)), ("ahead", .ahead(2)),
+      ("diverged", .diverged(ahead: 2, behind: 1)), ("gone", .gone), ("unknown", nil),
+    ]
+    var branches = [try local("main")]
+    for (name, track) in tracks {
+      branches.append(
+        try local(name, upstreamFullRefName: "refs/remotes/origin/main", upstreamTrack: track))
+    }
+    branches.append(try local("solo"))
+
+    let rows = source(branches: branches).rows(context: context())
+    let subtitles = Dictionary(uniqueKeysWithValues: rows.map { ($0.title, $0.subtitle ?? "") })
+
+    #expect(subtitles["synced"] == "origin/main · up to date")
+    #expect(subtitles["behind"] == "origin/main · 3 behind")
+    #expect(subtitles["ahead"] == "origin/main · 2 ahead")
+    #expect(subtitles["diverged"] == "origin/main · 2 ahead, 1 behind")
+    #expect(subtitles["gone"] == "upstream gone")
+    #expect(subtitles["unknown"] == "origin/main")
+    #expect(subtitles["solo"] == "Local branch")
+  }
+
+  @Test
+  func currentLocalRowOffersFastForwardPullPushAndUnsetUpstream() throws {
+    let upstream = try remote("origin", "main", objectID: "b")
+    let main = try local(
+      "main", upstreamFullRefName: upstream.fullRefName, upstreamTrack: .behind(1))
+
+    let row = try #require(source(branches: [main, upstream]).rows(context: context()).first)
+
+    #expect(
+      row.secondaryActions.map(\.title)
+        == ["Fast-forward to origin/main", "Pull", "Push", "Unset Upstream", "Rename Branch"])
+    #expect(
+      row.secondaryActions.map { $0.actionID?.rawValue } == [
+        "git.fast_forward_branch", "git.pull", "git.push", "git.unset_upstream",
+        "git.open_rename_current_branch_modal",
+      ])
+    #expect(row.secondaryActions[0].payload == [
+      "repository_id": .string("/repo"), "full_ref_name": .string("refs/heads/main"),
+    ])
+  }
+
+  @Test
+  func fastForwardPullAndPushAppearOnlyWhileTheyCanRun() throws {
+    let upstream = try remote("origin", "main", objectID: "b")
+    let main = try local(
+      "main", upstreamFullRefName: upstream.fullRefName, upstreamTrack: .behind(1))
+    let source = GitBranchRootSearchSource(
+      repositoryID: repositoryID, branches: [main, upstream],
+      status: GitBranchSnapshot(currentName: "main"),
+      availability: { request, _ in
+        ["git.fast_forward_branch", "git.pull", "git.push"].contains(request.id.rawValue)
+          ? .unavailable(GitBranchActionHandlers.mutationPending()) : .available
+      })
+
+    let row = try #require(source.rows(context: context()).first)
+
+    #expect(row.secondaryActions.map(\.title) == ["Unset Upstream", "Rename Branch"])
+  }
+
+  @Test
+  func otherLocalRowWithoutUpstreamOffersSetUpstreamPerRemoteThatHasTheBranch() throws {
+    let main = try local("main")
+    let topic = try local("topic")
+    let origin = try remote("origin", "topic", objectID: "b")
+    let fork = try remote("fork", "topic", objectID: "c")
+    let elsewhere = try remote("origin", "other", objectID: "d")
+
+    let rows = source(branches: [main, topic, origin, fork, elsewhere]).rows(context: context())
+    let row = try #require(rows.first { $0.title == "topic" })
+
+    #expect(
+      row.secondaryActions.map(\.title)
+        == ["Set Upstream to fork/topic", "Set Upstream to origin/topic", "Delete Branch"])
+    #expect(row.secondaryActions[0].actionID == "git.set_upstream")
+    #expect(row.secondaryActions[0].payload == [
+      "repository_id": .string("/repo"), "full_ref_name": .string("refs/heads/topic"),
+      "upstream_full_ref_name": .string("refs/remotes/fork/topic"),
+    ])
+  }
+
+  @Test
+  func otherLocalRowWithAnUpstreamOffersUnsetAndNoFastForwardInAnotherWorktree() throws {
+    let upstream = try remote("origin", "topic", objectID: "b")
+    let free = try local(
+      "free", upstreamFullRefName: upstream.fullRefName, upstreamTrack: .behind(2))
+    let occupied = try local(
+      "occupied", upstreamFullRefName: upstream.fullRefName, upstreamTrack: .behind(2),
+      checkedOutWorktreePath: "/worktrees/occupied")
+
+    let rows = source(branches: [try local("main"), free, occupied, upstream])
+      .rows(context: context())
+
+    #expect(
+      try #require(rows.first { $0.title == "free" }).secondaryActions.map(\.title)
+        == ["Fast-forward to origin/topic", "Unset Upstream", "Delete Branch"])
+    #expect(
+      try #require(rows.first { $0.title == "occupied" }).secondaryActions.map(\.title)
+        == ["Unset Upstream"])
+  }
+
+  @Test
+  func remoteTrackingRowOffersSetAsUpstreamOfCurrentAndDeleteOnRemote() throws {
+    let tracked = try remote("origin", "main", objectID: "b")
+    let other = try remote("origin", "dev", objectID: "c")
+    let main = try local("main", upstreamFullRefName: tracked.fullRefName)
+
+    let rows = source(branches: [main, tracked, other]).rows(context: context())
+    let trackedRow = try #require(rows.first { $0.title == "origin/main" })
+    let otherRow = try #require(rows.first { $0.title == "origin/dev" })
+
+    // Already the current branch's upstream, so there is nothing to set.
+    #expect(trackedRow.secondaryActions.map(\.title) == ["Checkout Branch As", "Delete on Remote"])
+    #expect(
+      otherRow.secondaryActions.map(\.title)
+        == ["Checkout Branch As", "Set as Upstream of main", "Delete on Remote"])
+    #expect(otherRow.secondaryActions[1].payload == [
+      "repository_id": .string("/repo"), "full_ref_name": .string("refs/heads/main"),
+      "upstream_full_ref_name": .string("refs/remotes/origin/dev"),
+    ])
+    #expect(otherRow.secondaryActions[2].actionID == "git.delete_remote_branch")
+    #expect(otherRow.secondaryActions[2].payload == [
+      "repository_id": .string("/repo"), "full_ref_name": .string("refs/remotes/origin/dev"),
+      "object_id": .string(String(repeating: "c", count: 40)),
+    ])
+  }
+
+  @Test
+  func detachedHeadHasNoCurrentBranchToSetAsUpstreamOf() throws {
+    let other = try remote("origin", "dev", objectID: "c")
+    let source = GitBranchRootSearchSource(
+      repositoryID: repositoryID, branches: [try local("main"), other],
+      status: GitBranchSnapshot(isDetached: true))
+
+    let row = try #require(source.rows(context: context()).last)
+
+    #expect(row.secondaryActions.map(\.title) == ["Checkout Branch As", "Delete on Remote"])
   }
 
   @Test
@@ -283,6 +429,7 @@ struct GitBranchRootSearchSourceSwiftPMTests {
     _ name: String,
     objectID: Character = "a",
     upstreamFullRefName: String? = nil,
+    upstreamTrack: GitBranchUpstreamTrack? = nil,
     checkedOutWorktreePath: String? = nil
   ) throws -> GitBranchEntry {
     GitBranchEntry(
@@ -295,6 +442,7 @@ struct GitBranchRootSearchSourceSwiftPMTests {
         of: "refs/remotes/",
         with: ""
       ),
+      upstreamTrack: upstreamTrack,
       checkedOutWorktreePath: checkedOutWorktreePath
     )
   }

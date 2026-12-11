@@ -201,13 +201,15 @@ struct GitBranchContractSwiftPMTests {
     #expect(currentPolicy.availability == .current)
     #expect(currentPolicy.primary == .unavailable)
     #expect(
-      currentPolicy.secondary
-        == .openRenameCurrentBranchModal(
-          GitCurrentBranchTarget(
-            repositoryID: repositoryID,
-            fullRefName: "refs/heads/main"
+      currentPolicy.secondaries
+        == [
+          .openRenameCurrentBranchModal(
+            GitCurrentBranchTarget(
+              repositoryID: repositoryID,
+              fullRefName: "refs/heads/main"
+            )
           )
-        )
+        ]
     )
 
     let availablePolicy = GitBranchRowPolicy.policy(
@@ -227,14 +229,16 @@ struct GitBranchContractSwiftPMTests {
         )
     )
     #expect(
-      availablePolicy.secondary
-        == .deleteLocal(
-          GitLocalBranchDeleteTarget(
-            repositoryID: repositoryID,
-            fullRefName: "refs/heads/topic",
-            objectID: available.objectID
+      availablePolicy.secondaries
+        == [
+          .deleteLocal(
+            GitLocalBranchDeleteTarget(
+              repositoryID: repositoryID,
+              fullRefName: "refs/heads/topic",
+              objectID: available.objectID
+            )
           )
-        )
+        ]
     )
 
     let linkedPolicy = GitBranchRowPolicy.policy(
@@ -245,7 +249,7 @@ struct GitBranchContractSwiftPMTests {
     )
     #expect(linkedPolicy.availability == .checkedOutInOtherWorktree(path: "/tmp/linked"))
     #expect(linkedPolicy.primary == .unavailable)
-    #expect(linkedPolicy.secondary == .none)
+    #expect(linkedPolicy.secondaries.isEmpty)
   }
 
   @Test
@@ -260,7 +264,7 @@ struct GitBranchContractSwiftPMTests {
 
     #expect(policy.availability == .available)
     #expect(policy.primary.actionID == .switchBranch)
-    #expect(policy.secondary.actionID == .deleteBranch)
+    #expect(policy.secondaries.map(\.actionID) == [.deleteBranch])
   }
 
   @Test
@@ -287,14 +291,16 @@ struct GitBranchContractSwiftPMTests {
         )
     )
     #expect(
-      free.secondary
-        == .openCheckoutRemoteBranchModal(
-          GitRemoteBranchTarget(
-            repositoryID: repositoryID,
-            fullRefName: remote.fullRefName,
-            proposedLocalName: "topic"
+      free.secondaries
+        == [
+          .openCheckoutRemoteBranchModal(
+            GitRemoteBranchTarget(
+              repositoryID: repositoryID,
+              fullRefName: remote.fullRefName,
+              proposedLocalName: "topic"
+            )
           )
-        )
+        ]
     )
 
     let same = GitBranchRowPolicy.policy(
@@ -312,7 +318,7 @@ struct GitBranchContractSwiftPMTests {
           )
         )
     )
-    #expect(same.secondary.actionID == .openCheckoutRemoteBranchModal)
+    #expect(same.secondaries.map(\.actionID) == [.openCheckoutRemoteBranchModal])
 
     let current = GitBranchRowPolicy.policy(
       for: remote,
@@ -322,7 +328,7 @@ struct GitBranchContractSwiftPMTests {
     )
     #expect(current.availability == .available)
     #expect(current.primary == .unavailable)
-    #expect(current.secondary.actionID == .openCheckoutRemoteBranchModal)
+    #expect(current.secondaries.map(\.actionID) == [.openCheckoutRemoteBranchModal])
 
     let occupied = try local(
       "topic",
@@ -339,7 +345,7 @@ struct GitBranchContractSwiftPMTests {
       otherWorktree.availability == .checkedOutInOtherWorktree(path: "/tmp/linked")
     )
     #expect(otherWorktree.primary == .unavailable)
-    #expect(otherWorktree.secondary.actionID == .openCheckoutRemoteBranchModal)
+    #expect(otherWorktree.secondaries.map(\.actionID) == [.openCheckoutRemoteBranchModal])
 
     let conflicting = GitBranchRowPolicy.policy(
       for: remote,
@@ -349,7 +355,7 @@ struct GitBranchContractSwiftPMTests {
     )
     #expect(conflicting.availability == .unavailable)
     #expect(conflicting.primary == .unavailable)
-    #expect(conflicting.secondary.actionID == .openCheckoutRemoteBranchModal)
+    #expect(conflicting.secondaries.map(\.actionID) == [.openCheckoutRemoteBranchModal])
   }
 
   private func local(

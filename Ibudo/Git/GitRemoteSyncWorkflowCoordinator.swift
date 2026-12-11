@@ -9,6 +9,9 @@ struct GitRemoteSyncWorkflowRequest: Sendable {
   let authority: GitRemoteSyncAuthority
   let action: GitRemoteSyncAction
   var bundle: GitRepositoryServiceBundle? = nil
+  /// What the post-command refresh reads through. A local repository has no `bundle` (its commands
+  /// run through the app's runner) yet its refresh still needs the server binding.
+  var refreshBundle: GitRepositoryServiceBundle? = nil
   var executionRuntime: GitRepositoryExecutionRuntime? = nil
 
   var executionContext: GitRemoteSyncExecutionContext {
@@ -36,6 +39,8 @@ struct GitRemoteSyncWorkflowAdmission: Sendable, Equatable {
 struct GitRemoteSyncRefreshAcceptance: Sendable, Equatable {
   let accepted: Bool
   let localHeadChanged: Bool
+  /// The repository as the refresh left it, for the completion notice.
+  var snapshot: GitRepositorySnapshot? = nil
 
   static let acceptedUnchanged = Self(accepted: true, localHeadChanged: false)
 }
@@ -73,6 +78,7 @@ final class GitRemoteSyncWorkflowCoordinator {
   private let refreshGitHub: GitHubRefresh
   private let projectionChanged: ProjectionChanged
   private let activityRecorder: GitRemoteSyncActivityRecorder?
+  private let notifier: (any GitRemoteSyncNotifying)?
   private let clearProjections: ClearProjections
   private var projections: [GitRepositoryID: GitRemoteSyncProjection] = [:]
   private var tasks: [GitRepositoryID: Task<Void, Never>] = [:]
@@ -85,6 +91,7 @@ final class GitRemoteSyncWorkflowCoordinator {
     refreshGitHub: @escaping GitHubRefresh = { _, _ in },
     projectionChanged: @escaping ProjectionChanged = { _, _ in },
     activityRecorder: GitRemoteSyncActivityRecorder? = nil,
+    notifier: (any GitRemoteSyncNotifying)? = nil,
     clearProjections: @escaping ClearProjections = {}
   ) {
     self.execute = execute
@@ -93,6 +100,7 @@ final class GitRemoteSyncWorkflowCoordinator {
     self.refreshGitHub = refreshGitHub
     self.projectionChanged = projectionChanged
     self.activityRecorder = activityRecorder
+    self.notifier = notifier
     self.clearProjections = clearProjections
   }
 
@@ -103,6 +111,7 @@ final class GitRemoteSyncWorkflowCoordinator {
     refreshGitHub: @escaping GitHubRefresh = { _, _ in },
     projectionChanged: @escaping ProjectionChanged = { _, _ in },
     activityRecorder: GitRemoteSyncActivityRecorder? = nil,
+    notifier: (any GitRemoteSyncNotifying)? = nil,
     clearProjections: @escaping ClearProjections = {}
   ) {
     self.init(
@@ -110,7 +119,8 @@ final class GitRemoteSyncWorkflowCoordinator {
         await execute(action, authority, operationID, requestID)
       }, currentGeneration: currentGeneration, refresh: refresh,
       refreshGitHub: refreshGitHub, projectionChanged: projectionChanged,
-      activityRecorder: activityRecorder, clearProjections: clearProjections)
+      activityRecorder: activityRecorder, notifier: notifier,
+      clearProjections: clearProjections)
   }
 
   convenience init(
@@ -120,6 +130,7 @@ final class GitRemoteSyncWorkflowCoordinator {
     refreshGitHub: @escaping GitHubRefresh = { _, _ in },
     projectionChanged: @escaping ProjectionChanged = { _, _ in },
     activityRecorder: GitRemoteSyncActivityRecorder? = nil,
+    notifier: (any GitRemoteSyncNotifying)? = nil,
     clearProjections: @escaping ClearProjections = {}
   ) {
     self.init(
@@ -132,7 +143,8 @@ final class GitRemoteSyncWorkflowCoordinator {
             operationID: operationID, action: action))
       }, currentGeneration: currentGeneration, refresh: refresh,
       refreshGitHub: refreshGitHub, projectionChanged: projectionChanged,
-      activityRecorder: activityRecorder, clearProjections: clearProjections)
+      activityRecorder: activityRecorder, notifier: notifier,
+      clearProjections: clearProjections)
   }
 
   func start(_ request: GitRemoteSyncWorkflowRequest) -> GitRemoteSyncWorkflowAdmission {
@@ -183,7 +195,8 @@ final class GitRemoteSyncWorkflowCoordinator {
     projections[repositoryID] = projection
     notify(repositoryID, projection)
     let requestID = GitRequestID(UUID().uuidString)
-    request.executionRuntime?.bindOperation(operationID, bundle: request.bundle)
+    request.executionRuntime?.bindOperation(
+      operationID, bundle: request.refreshBundle ?? request.bundle)
     tasks[repositoryID] = Task { [weak self] in
       defer { request.executionRuntime?.bindOperation(operationID, bundle: nil) }
       guard let self else { return }
@@ -290,7 +303,7 @@ final class GitRemoteSyncWorkflowCoordinator {
 
     var unresolvedBlock = projections[repositoryID]?.unresolvedBlock
     if refreshAcceptance?.accepted == true, outcome == .succeeded,
-      case .fetch(let remoteName) = request.action
+      let remoteName = Self.fetchedRemote(request.action)
     {
       unresolvedBlock = GitRemoteSyncPolicy.unresolvedBlock(
         afterAcceptedFetchOf: remoteName, repositoryID: repositoryID,
@@ -319,16 +332,34 @@ final class GitRemoteSyncWorkflowCoordinator {
         commandStartDisposition: result.commandStartDisposition,
         startedAt: startedAt)
     }
+    if let notifier,
+      let notice = GitRemoteSyncNotice.make(
+        action: request.action, outcome: presentationOutcome,
+        commandSucceeded: outcome == .succeeded,
+        diagnosticCode: diagnosticCode, snapshot: refreshAcceptance?.snapshot)
+    {
+      // Unawaited: a first-run permission prompt must not hold the operation or app quit.
+      Task { await notifier.notify(notice, repositoryID: repositoryID, operationID: operationID) }
+    }
   }
 
   private func notify(_ repositoryID: GitRepositoryID, _ projection: GitRemoteSyncProjection) {
     projectionChanged(repositoryID, projection)
   }
 
+  /// The one remote a successful fetch refreshed. `fetch --all` skips `skipFetchAll` remotes yet
+  /// exits 0, so it cannot prove any particular remote was refreshed.
+  private static func fetchedRemote(_ action: GitRemoteSyncAction) -> GitRemoteName? {
+    switch action {
+    case .fetch(let remote), .fetchPrune(let remote): remote
+    default: nil
+    }
+  }
+
   private static func isBlockedByUnresolvedState(_ action: GitRemoteSyncAction) -> Bool {
     switch action {
-    case .push, .publish: true
-    case .fetch, .pull: false
+    case .push, .publish, .deleteRemoteBranch: true
+    case .fetch, .fetchPrune, .fetchAll, .pull, .pullMerge, .pullRebase: false
     }
   }
 
@@ -338,7 +369,8 @@ final class GitRemoteSyncWorkflowCoordinator {
     switch action {
     case .push: .push
     case .publish: .publish
-    case .fetch, .pull: nil
+    case .deleteRemoteBranch: .deleteRemoteBranch
+    case .fetch, .fetchPrune, .fetchAll, .pull, .pullMerge, .pullRebase: nil
     }
   }
 
@@ -346,8 +378,11 @@ final class GitRemoteSyncWorkflowCoordinator {
     for action: GitRemoteSyncAction, authority: GitRemoteSyncAuthority
   ) -> GitRemoteName? {
     switch action {
-    case .fetch(let remoteName), .publish(let remoteName): remoteName
-    case .push, .pull: authority.upstream?.remoteName
+    case .fetch(let remoteName), .fetchPrune(let remoteName), .publish(let remoteName),
+      .deleteRemoteBranch(let remoteName, _, _):
+      remoteName
+    case .push, .pull, .pullMerge, .pullRebase: authority.upstream?.remoteName
+    case .fetchAll: nil
     }
   }
 }

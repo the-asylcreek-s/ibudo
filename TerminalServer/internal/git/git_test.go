@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -302,6 +303,26 @@ func TestHostGitReadShapesAndMutationLeaseBoundary(t *testing.T) {
 		}
 	}
 }
+func TestHostGitNetworkVariantsNeedALeaseExceptReadbacks(t *testing.T) {
+	t.Parallel()
+	for _, args := range [][]string{{"ls-remote", "--symref", "--", "origin", "HEAD"}, {"ls-remote", "--", "origin", "refs/heads/feature"}} {
+		if gitRequiresLease(gitrepository.Request{Method: "git.run", Arguments: args}) {
+			t.Fatalf("readback needs lease: %v", args)
+		}
+	}
+	for _, args := range [][]string{
+		{"fetch", "--prune", "--", "origin"},
+		{"fetch", "--all"},
+		{"pull", "--no-edit", "--no-rebase", "origin", "refs/heads/main"},
+		{"pull", "--rebase", "origin", "refs/heads/main"},
+		{"push", "--porcelain", "--delete", "--force-with-lease=refs/heads/feature:" + strings.Repeat("a", 40), "--", "origin", "refs/heads/feature"},
+	} {
+		if !gitRequiresLease(gitrepository.Request{Method: "git.run", Arguments: args}) {
+			t.Fatalf("network mutation missing lease: %v", args)
+		}
+	}
+}
+
 func TestHostGitIdleLeaseCancelsRunningChild(t *testing.T) {
 	t.Parallel()
 	g, repo := gitFixture(t)
@@ -344,5 +365,19 @@ func TestHostGitStashUntrackedFingerprintNeedsNoMutationLease(t *testing.T) {
 	r.Request.Arguments = []string{"hash-object", "-w", "--no-filters", "--", "untracked.txt"}
 	if _, code := gitCall(g, "git.command.start", r); code != "lease_lost" {
 		t.Fatalf("object write bypassed lease: %s", code)
+	}
+}
+
+func TestHostGitLocalBranchActionsRequireALease(t *testing.T) {
+	t.Parallel()
+	for _, args := range [][]string{
+		{"merge", "--ff-only", "refs/remotes/origin/topic"},
+		{"fetch", ".", "refs/remotes/origin/topic:refs/heads/topic"},
+		{"branch", "--set-upstream-to=refs/remotes/origin/topic", "--", "topic"},
+		{"branch", "--unset-upstream", "--", "topic"},
+	} {
+		if !gitRequiresLease(gitrepository.Request{Method: "git.run", Arguments: args}) {
+			t.Fatalf("local branch action missing lease: %v", args)
+		}
 	}
 }

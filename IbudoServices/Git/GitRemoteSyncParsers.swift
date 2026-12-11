@@ -7,6 +7,13 @@ public enum GitRemoteRefReadOutcome: Sendable, Equatable {
   case unreadable(action: GitRemoteSyncAction)
 }
 
+enum GitRemoteHeadSymref: Equatable {
+  case branch(GitFullRef)
+  /// The remote advertises no HEAD symref.
+  case none
+  case unreadable
+}
+
 public enum GitPushPorcelainOutcome: Sendable, Equatable {
   case updated
   case upToDate
@@ -67,6 +74,25 @@ public enum GitRemoteSyncParser {
       let objectID = try? GitObjectID(String(fields[0]))
     else { return .unreadable(action: action) }
     return .present(action: action, objectID: objectID)
+  }
+
+  /// Reads the branch a remote's HEAD points at from `ls-remote --symref -- <remote> HEAD`.
+  static func remoteHeadSymref(result: GitCommandResult) -> GitRemoteHeadSymref {
+    guard result.succeeded, !result.stdoutTruncated,
+      result.stdout.count <= maximumOutputBytes,
+      let output = String(data: result.stdout, encoding: .utf8)
+    else { return .unreadable }
+    let lines = output.split(whereSeparator: \.isNewline)
+    guard lines.count <= maximumRecordCount else { return .unreadable }
+    // A non-bare remote with a detached HEAD can also print `ref: …\trefs/remotes/origin/HEAD`.
+    for line in lines where line.hasPrefix("ref: ") && line.hasSuffix("\tHEAD") {
+      let fields = line.dropFirst("ref: ".count).split(separator: "\t", omittingEmptySubsequences: false)
+      guard fields.count == 2, fields[1] == "HEAD", fields[0].utf8.count <= maximumRefLength,
+        let target = try? GitFullRef(String(fields[0]))
+      else { return .unreadable }
+      return .branch(target)
+    }
+    return .none
   }
 
   public static func pushPorcelain(

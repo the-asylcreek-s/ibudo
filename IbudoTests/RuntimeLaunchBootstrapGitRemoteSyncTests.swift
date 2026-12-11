@@ -157,16 +157,11 @@ final class RuntimeLaunchBootstrapGitRemoteSyncTests: XCTestCase {
     let firstRevision = model.panelPresentationRevision
     let firstTransient = nativeWorkspaceTabGitPanelTransientState(
       tabID: firstContext.workspaceTabID, runtime: runtime)
-    XCTAssertEqual(firstTransient.remoteSyncProjection?.contextGeneration, 1)
-    XCTAssertEqual(firstTransient.remoteSyncProjection?.projection, projection)
+    XCTAssertEqual(model.remoteSyncProjection?.contextGeneration, 1)
+    XCTAssertEqual(model.remoteSyncProjection?.projection, projection)
     guard case .unavailable(.busy) = firstTransient.remoteSyncAvailability?.fetch else {
       return XCTFail("Expected runtime-projected busy Fetch availability")
     }
-    let firstPanel = GitPanelModel(
-      state: .resolved(firstContext), transient: firstTransient)
-    XCTAssertEqual(
-      firstPanel.remoteSync?.outcomeTitle,
-      "The remote result could not be confirmed.")
 
     try replaceSelectedPane(
       in: runtime, withKind: .terminal,
@@ -177,12 +172,8 @@ final class RuntimeLaunchBootstrapGitRemoteSyncTests: XCTestCase {
     XCTAssertEqual(secondContext.contextGeneration, 2)
     let secondTransient = nativeWorkspaceTabGitPanelTransientState(
       tabID: secondContext.workspaceTabID, runtime: runtime)
-    XCTAssertNil(secondTransient.remoteSyncProjection)
+    XCTAssertNil(try focusedGitModel(in: runtime).remoteSyncProjection)
     XCTAssertNotNil(secondTransient.remoteSyncAvailability)
-    XCTAssertNil(
-      GitPanelModel(
-        state: .resolved(secondContext), transient: secondTransient
-      ).remoteSync?.outcomeTitle)
     XCTAssertGreaterThan(secondRevision, firstRevision)
 
     try replaceSelectedPane(
@@ -190,16 +181,10 @@ final class RuntimeLaunchBootstrapGitRemoteSyncTests: XCTestCase {
       terminalContext: TerminalPaneContext(requestedCWD: firstRepository.path))
     await runtime.reconcileGitFocusedRepoRuntime()
     let returnedContext = try resolvedContext(in: runtime)
-    let returnedTransient = nativeWorkspaceTabGitPanelTransientState(
-      tabID: returnedContext.workspaceTabID, runtime: runtime)
     XCTAssertEqual(returnedContext.contextGeneration, 3)
-    XCTAssertEqual(returnedTransient.remoteSyncProjection?.contextGeneration, 3)
-    XCTAssertEqual(returnedTransient.remoteSyncProjection?.projection, projection)
-    let returnedPanel = GitPanelModel(
-      state: .resolved(returnedContext), transient: returnedTransient)
-    XCTAssertEqual(
-      returnedPanel.remoteSync?.outcomeTitle,
-      "The remote result could not be confirmed.")
+    let returnedModel = try focusedGitModel(in: runtime)
+    XCTAssertEqual(returnedModel.remoteSyncProjection?.contextGeneration, 3)
+    XCTAssertEqual(returnedModel.remoteSyncProjection?.projection, projection)
     XCTAssertGreaterThan(model.panelPresentationRevision, secondRevision)
   }
 
