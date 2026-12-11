@@ -875,6 +875,8 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
       confirmation: .none)
     guard case .succeeded = selection else { throw ServerServiceError.disconnected }
     graph.serveDiffOpens()
+    // A late usage-score load legitimately refreshes and re-ranks Files, so settle it before counting searches.
+    await local.waitForPendingCommandUsageLoad()
     return (local, graph)
   }
 
