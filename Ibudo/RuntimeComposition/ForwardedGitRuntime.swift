@@ -65,10 +65,7 @@ final class ForwardedGitRuntime {
     runtimeTraceRecorder: trace, activityEventStore: nil,
     remoteSyncWorkflowCoordinator: assembly.remoteSyncWorkflowCoordinator,
     acquireRemoteSyncAuthority: assembly.remoteSyncAuthority,
-    copyText: { text in
-      NSPasteboard.general.clearContents()
-      return NSPasteboard.general.setString(text, forType: .string)
-    })
+    copyText: pasteboard.textWriter())
 
   private var diffCreated = false
 
