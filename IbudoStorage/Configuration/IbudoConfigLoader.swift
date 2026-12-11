@@ -127,6 +127,21 @@ public struct IbudoConfigLoader {
       config.appearance.backgroundGlass = try enumValue(
         value, key: "appearance.background_glass", type: IbudoConfig.BackgroundGlass.self)
     },
+    "appearance.bottom_bar": { value, config in
+      config.appearance.bottomBar = try enumValue(
+        value, key: "appearance.bottom_bar", type: IbudoConfig.BottomBar.self)
+    },
+    "appearance.pane_tabs": { value, config in
+      config.appearance.paneTabs = try enumValue(
+        value, key: "appearance.pane_tabs", type: IbudoConfig.PaneTabs.self)
+    },
+    "appearance.bottom_bar_pinned_sidebar": { value, config in
+      let raw = try nonEmptyString(value, key: "appearance.bottom_bar_pinned_sidebar")
+      config.appearance.bottomBarPinnedSidebar =
+        raw == IbudoConfig.bottomBarPinnedSidebarNone
+        ? nil
+        : try enumValue(value, key: "appearance.bottom_bar_pinned_sidebar", type: PanelModeID.self)
+    },
     "appearance.ui_font": { value, config in
       config.appearance.uiFont = try nonEmptyString(value, key: "appearance.ui_font")
     },

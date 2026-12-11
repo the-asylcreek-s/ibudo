@@ -8,13 +8,19 @@ struct WorkspaceTabDragStrip: NSViewRepresentable {
   let model: WorkspaceTabStripModel
   let dispatchAction: (ActionRequest) -> ActionDispatchResult
   var onDragCancelled: (WorkspaceTabDragCancellation) -> Void = { _ in }
+  /// Capsule highlight for the floating bar instead of the docked hairline.
+  var floating = false
+  /// Every tab in order when `model` shows only some of them; moves and drops resolve against it.
+  var allTabIDs: [WorkspaceTabID]?
 
   func makeNSView(context: Context) -> WorkspaceTabDragScrollView {
     WorkspaceTabDragScrollView()
   }
 
   func updateNSView(_ view: WorkspaceTabDragScrollView, context: Context) {
-    view.update(model: model, dispatch: dispatchAction, onDragCancelled: onDragCancelled)
+    view.update(
+      model: model, dispatch: dispatchAction, onDragCancelled: onDragCancelled, floating: floating,
+      allTabIDs: allTabIDs)
   }
 
   static func dismantleNSView(_ view: WorkspaceTabDragScrollView, coordinator: ()) {
@@ -40,6 +46,7 @@ final class WorkspaceTabDragScrollView: NSScrollView, NSDraggingSource, ThemeRef
   private var dragCancellation: ((WorkspaceTabDragCancellation) -> Void)?
   private var dragOriginPosition: Int?
   private var proposedDestination: (beforeID: WorkspaceTabID?, position: Int)?
+  private var allTabIDs: [WorkspaceTabID]?
 
   override var mouseDownCanMoveWindow: Bool { false }
 
@@ -69,7 +76,9 @@ final class WorkspaceTabDragScrollView: NSScrollView, NSDraggingSource, ThemeRef
   func update(
     model: WorkspaceTabStripModel,
     dispatch: @escaping (ActionRequest) -> ActionDispatchResult,
-    onDragCancelled: @escaping (WorkspaceTabDragCancellation) -> Void = { _ in }
+    onDragCancelled: @escaping (WorkspaceTabDragCancellation) -> Void = { _ in },
+    floating: Bool = false,
+    allTabIDs: [WorkspaceTabID]? = nil
   ) {
     // A close, creation, selection or workspace switch invalidates the captured drag.
     if self.model.tabs.map(\.id) != model.tabs.map(\.id)
@@ -80,7 +89,9 @@ final class WorkspaceTabDragScrollView: NSScrollView, NSDraggingSource, ThemeRef
     self.model = model
     self.dispatch = dispatch
     self.onDragCancelled = onDragCancelled
-    let root = WorkspaceTabDragContent(model: model, owner: self, dispatch: dispatch)
+    self.allTabIDs = allTabIDs
+    let root = WorkspaceTabDragContent(
+      model: model, owner: self, dispatch: dispatch, floating: floating, allTabIDs: allTabIDs)
     if let host {
       host.rootView = root
     } else {
@@ -200,9 +211,7 @@ final class WorkspaceTabDragScrollView: NSScrollView, NSDraggingSource, ThemeRef
     guard isLocalDrag(sender) else { return false }
     _ = updateDestination(sender, scroll: false)
     guard let insertionIndex else { return false }
-    let destinationID =
-      model.tabs.indices.contains(insertionIndex) ? model.tabs[insertionIndex].id : nil
-    return commitDrop(before: destinationID)
+    return commitDrop(before: destinationID(at: insertionIndex))
   }
 
   func commitDrop(before destinationID: WorkspaceTabID?) -> Bool {
@@ -260,10 +269,19 @@ final class WorkspaceTabDragScrollView: NSScrollView, NSDraggingSource, ThemeRef
     insertionIndex = index
     if let draggedTabID, let source = model.tabs.firstIndex(where: { $0.id == draggedTabID }) {
       proposedDestination = (
-        beforeID: model.tabs.indices.contains(index) ? model.tabs[index].id : nil,
+        beforeID: destinationID(at: index),
         position: index - (source < index ? 1 : 0) + 1
       )
     }
+  }
+
+  /// A drop past the last shown tab lands right after it, ahead of any tabs hidden behind it.
+  private func destinationID(at index: Int) -> WorkspaceTabID? {
+    if model.tabs.indices.contains(index) { return model.tabs[index].id }
+    guard let last = model.tabs.last?.id, let allTabIDs,
+      let position = allTabIDs.firstIndex(of: last)
+    else { return nil }
+    return allTabIDs.indices.contains(position + 1) ? allTabIDs[position + 1] : nil
   }
 
   static func insertionIndex(at position: CGFloat, widths: [CGFloat]) -> Int {
@@ -285,13 +303,18 @@ private struct WorkspaceTabDragContent: View {
   let model: WorkspaceTabStripModel
   weak var owner: WorkspaceTabDragScrollView?
   let dispatch: (ActionRequest) -> ActionDispatchResult
+  var floating = false
+  var allTabIDs: [WorkspaceTabID]?
+  @Namespace private var highlight
+
+  private var order: [WorkspaceTabID] { allTabIDs ?? model.tabs.map(\.id) }
 
   var body: some View {
     HStack(spacing: 0) {
       ForEach(model.tabs) { tab in
         WorkspaceTabButton(
           tab: tab, selectTab: { _ = model.selectTab(tab.id, dispatch: dispatch) },
-          dragOwner: owner
+          dragOwner: owner, floatingHighlight: floating ? highlight : nil
         )
         .ibudoContextMenu {
           [
@@ -300,14 +323,14 @@ private struct WorkspaceTabDragContent: View {
               else { return }
               _ = dispatch(WorkspaceTabStripModel.renameTabRequest(tab.id, title: title))
             },
-            .action(title: "Close Tab", isEnabled: model.tabs.count > 1) {
+            .action(title: "Close Tab", isEnabled: order.count > 1) {
               _ = model.closeTab(tab.id, dispatch: dispatch)
             },
             .separator,
-            .action(title: "Move Tab Left", isEnabled: model.tabs.first?.id != tab.id) {
+            .action(title: "Move Tab Left", isEnabled: order.first != tab.id) {
               move(tab.id, offset: -1)
             },
-            .action(title: "Move Tab Right", isEnabled: model.tabs.last?.id != tab.id) {
+            .action(title: "Move Tab Right", isEnabled: order.last != tab.id) {
               move(tab.id, offset: 1)
             },
           ]
@@ -318,14 +341,17 @@ private struct WorkspaceTabDragContent: View {
       Spacer(minLength: 0)
     }
     .frame(height: AppChromeStyle.tabStripHeight)
+    .animation(
+      floating ? .spring(response: 0.42, dampingFraction: 0.72) : nil, value: model.selectedTabID)
   }
 
   private func move(_ id: WorkspaceTabID, offset: Int) {
-    guard let index = model.tabs.firstIndex(where: { $0.id == id }),
-      model.tabs.indices.contains(index + offset)
-    else { return }
+    let order = order
+    guard let index = order.firstIndex(of: id), order.indices.contains(index + offset) else {
+      return
+    }
     let beforeIndex = offset < 0 ? index - 1 : index + 2
-    let beforeID = model.tabs.indices.contains(beforeIndex) ? model.tabs[beforeIndex].id : nil
+    let beforeID = order.indices.contains(beforeIndex) ? order[beforeIndex] : nil
     _ = model.reorderTab(id, before: beforeID, dispatch: dispatch)
   }
 }

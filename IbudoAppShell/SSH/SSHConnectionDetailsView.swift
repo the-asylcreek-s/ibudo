@@ -2,24 +2,19 @@ import Foundation
 import IbudoCore
 import SwiftUI
 
-public struct SSHStartupProgressView: View {
-  private let progress: SSHStartupProgress?
-  private let profileLabel: String
-  private let reconnect: @MainActor () async -> Bool
-  @State private var detailsExpanded = false
+/// What an SSH pane's connection went through and what to do about it. Shown in the pane badge's
+/// hover card and on the pane when the connection or its remote helper is down.
+struct SSHConnectionDetailsView: View {
+  let progress: SSHStartupProgress?
+  let profileLabel: String
+  let reconnect: @MainActor () async -> Bool
+  /// Restarts the remote helper in place, keeping the shell. Nil while a restart can't help.
+  let retryHelper: (@MainActor () -> Bool)?
   @State private var openingConnection = false
   @State private var reconnectFailed = false
+  @State private var retryFailed = false
 
-  public init(
-    progress: SSHStartupProgress?, profileLabel: String,
-    reconnect: @escaping @MainActor () async -> Bool
-  ) {
-    self.progress = progress
-    self.profileLabel = profileLabel
-    self.reconnect = reconnect
-  }
-
-  public var body: some View {
+  var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       HStack(spacing: 8) {
         if openingConnection || progress?.isRunning == true {
@@ -40,33 +35,37 @@ public struct SSHStartupProgressView: View {
           }
         }
         if connectionIsOver { reconnectButton }
-        Button(detailsExpanded ? "Hide details" : "Details") { detailsExpanded.toggle() }
-          .buttonStyle(.plain)
       }
-      if detailsExpanded {
-        VStack(alignment: .leading, spacing: 6) {
-          ForEach(progress?.completedStages ?? [], id: \.rawValue) { stage in
-            Label(stage.completedTitle, systemImage: "checkmark").foregroundStyle(IbudoTheme.secondaryText)
+      VStack(alignment: .leading, spacing: 6) {
+        ForEach(progress?.completedStages ?? [], id: \.rawValue) { stage in
+          Label(stage.completedTitle, systemImage: "checkmark").foregroundStyle(
+            IbudoTheme.secondaryText)
+        }
+        if let status = progress?.toolIntegrationStatus {
+          Label(status.title, systemImage: status.symbol).foregroundStyle(IbudoTheme.secondaryText)
+        }
+        Text(guidance).fixedSize(horizontal: false, vertical: true)
+        if let error = progress?.serverError {
+          Text(error).foregroundStyle(IbudoTheme.secondaryText)
+        }
+        if progress?.attention == .helperDown {
+          if let retryHelper {
+            action(
+              retryHelperButton(retryHelper),
+              note: "Restarts the remote helper. The shell keeps running.")
           }
-          if let status = progress?.toolIntegrationStatus {
-            Label(status.title, systemImage: status.symbol).foregroundStyle(IbudoTheme.secondaryText)
-          }
-          Text(guidance).fixedSize(horizontal: false, vertical: true)
-          if let error = progress?.serverError {
-            Text(error).foregroundStyle(IbudoTheme.secondaryText)
-          }
-          if let progress, !progress.isManaged, !connectionIsOver {
-            HStack(spacing: 8) {
-              reconnectButton
-              Text("Replaces this terminal with a fresh connection.")
-                .foregroundStyle(IbudoTheme.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-          }
+        } else if let progress, !progress.isManaged, !connectionIsOver {
+          action(reconnectButton, note: "Replaces this terminal with a fresh connection.")
         }
       }
       if reconnectFailed {
-        Text("A new connection couldn’t be opened. Check that this saved profile still exists and is valid.")
+        Text(
+          "A new connection couldn’t be opened. Check that this saved profile still exists and is valid."
+        )
+        .fixedSize(horizontal: false, vertical: true)
+      }
+      if retryFailed {
+        Text("The remote helper couldn’t be restarted for this pane.")
           .fixedSize(horizontal: false, vertical: true)
       }
     }
@@ -74,18 +73,18 @@ public struct SSHStartupProgressView: View {
     .padding(.horizontal, 10)
     .padding(.vertical, 7)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .overlay(alignment: .top) { Divider() }
-    .onChange(of: progress?.processGeneration) { _, _ in resetDetails() }
-    .onChange(of: progress?.capabilityGeneration) { _, _ in resetDetails() }
+    .onChange(of: progress?.processGeneration) { _, _ in resetFailures() }
+    .onChange(of: progress?.capabilityGeneration) { _, _ in resetFailures() }
   }
 
-  /// The SSH process itself is gone, so Reconnect is the next step rather than a detail.
-  private var connectionIsOver: Bool {
-    if let progress, progress.isManaged { return progress.canReconnect }
-    return switch progress?.phase {
-    case .stopped(.connectionEnded), .stopped(.connectionFailed), .stopped(.connectionLost),
-      .stopped(.connectionCancelled): true
-    default: false
+  private var connectionIsOver: Bool { progress?.connectionIsOver ?? false }
+
+  private func action(_ button: some View, note: String) -> some View {
+    HStack(spacing: 8) {
+      button
+      Text(note)
+        .foregroundStyle(IbudoTheme.secondaryText)
+        .fixedSize(horizontal: false, vertical: true)
     }
   }
 
@@ -103,6 +102,15 @@ public struct SSHStartupProgressView: View {
     }
     .disabled(openingConnection)
     .help("Reconnect this SSH pane to its saved profile.")
+  }
+
+  private func retryHelperButton(_ retryHelper: @escaping @MainActor () -> Bool) -> some View {
+    Button {
+      retryFailed = !retryHelper()
+    } label: {
+      Text("Retry helper").font(AppChromeStyle.bodyFont(size: 11))
+    }
+    .help("Restart the remote helper for this SSH pane.")
   }
 
   private var title: String {
@@ -143,9 +151,9 @@ public struct SSHStartupProgressView: View {
       .accessibilityValue("\(Int(progress.elapsed(at: date))) seconds")
   }
 
-  private func resetDetails() {
-    detailsExpanded = false
+  private func resetFailures() {
     reconnectFailed = false
+    retryFailed = false
   }
 }
 
@@ -195,8 +203,8 @@ extension SSHStartupFailure {
   }
 }
 
-private extension SSHToolIntegrationStatus {
-  var title: String {
+extension SSHToolIntegrationStatus {
+  fileprivate var title: String {
     switch self {
     case .installing: "Installing Neovim and tmux plugins…"
     case .installed: "Neovim and tmux plugins installed/updated"
@@ -205,7 +213,7 @@ private extension SSHToolIntegrationStatus {
     }
   }
 
-  var symbol: String {
+  fileprivate var symbol: String {
     switch self {
     case .installing: "arrow.triangle.2.circlepath"
     case .installed, .reused: "checkmark"

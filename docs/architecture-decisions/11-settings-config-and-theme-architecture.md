@@ -43,6 +43,9 @@ theme_source = "ghostty"
 theme = "gruvbox"
 background_opacity = 0.5
 background_glass = "regular"
+bottom_bar = "docked"          # or "floating"
+bottom_bar_pinned_sidebar = "git"  # stays beside the collapsed floating button; "none" for none
+pane_tabs = "glass"            # or "classic"
 # Optional: ui_font, ui_font_style, ui_font_size (12-20, default 13), mono_font,
 # mono_font_style, mono_font_size (10-18), mono_font_weight (100-900)
 

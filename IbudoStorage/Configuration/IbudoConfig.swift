@@ -65,6 +65,10 @@ public struct IbudoConfig: Equatable, Sendable {
     public var theme: String?
     public var backgroundOpacity: Double
     public var backgroundGlass: BackgroundGlass
+    public var bottomBar: BottomBar = .docked
+    /// The sidebar the floating bar keeps showing while no sidebar is open; nil shows none.
+    public var bottomBarPinnedSidebar: PanelModeID? = .git
+    public var paneTabs: PaneTabs = .glass
     public var uiFont: String?
     /// A face name of `uiFont` (or of the system font), like "Light".
     public var uiFontStyle: String?
@@ -108,6 +112,19 @@ public struct IbudoConfig: Equatable, Sendable {
     case regular
     case clear
   }
+
+  public enum BottomBar: String, Sendable {
+    case docked
+    case floating
+  }
+
+  public enum PaneTabs: String, Sendable {
+    case classic
+    case glass
+  }
+
+  /// Config value for "no sidebar" in `appearance.bottom_bar_pinned_sidebar`.
+  public static let bottomBarPinnedSidebarNone = "none"
 
   public struct Browser: Equatable, Sendable {
     public var defaultSearchEngine: BrowserSearchEngine

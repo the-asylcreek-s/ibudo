@@ -30,6 +30,13 @@ public enum SSHStartupPhase: Sendable, Equatable {
   case stopped(SSHStartupFailure)
 }
 
+public enum SSHConnectionAttention: Sendable, Equatable {
+  case connecting
+  /// The shell is still connected but the remote helper (files, git, directory tracking) is not.
+  case helperDown
+  case lost
+}
+
 public enum SSHToolIntegrationStatus: Sendable, Equatable {
   case installing
   case installed
@@ -128,6 +135,28 @@ public struct SSHStartupProgress: Sendable, Equatable {
   public var isRunning: Bool {
     if case .running = phase { return true }
     return false
+  }
+
+  /// The SSH process itself is gone, so Reconnect is the next step rather than a detail.
+  public var connectionIsOver: Bool {
+    if isManaged { return canReconnect }
+    return switch phase {
+    case .stopped(.connectionEnded), .stopped(.connectionFailed), .stopped(.connectionLost),
+      .stopped(.connectionCancelled): true
+    default: false
+    }
+  }
+
+  /// What the pane header flags: nothing while the connection is up and healthy.
+  public var attention: SSHConnectionAttention? {
+    switch phase {
+    case .running: .connecting
+    case .ready, .directoryTrackingInactive: nil
+    case .stopped(.remoteServicesUnavailable), .stopped(.remoteServicesDegraded),
+      .stopped(.remoteServicesEnded):
+      .helperDown
+    case .stopped: .lost
+    }
   }
 
   public func elapsed(at now: Date) -> TimeInterval {

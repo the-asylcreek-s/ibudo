@@ -564,37 +564,49 @@ struct AppShellView: View {
       )
       .id(workspaceGraphID)
       .overlay(alignment: .bottom) {
+        if BottomBarPreferences.shared.isFloating {
+          FloatingBottomBar(content: bottomBarContent)
+            .padding(.bottom, composerModel?.isVisible == true ? composerModel?.drawerHeight ?? 0 : 0)
+        }
+      }
+      .overlay(alignment: .bottom) {
         if let leaderKey = leaderKey() {
           LeaderKeyOverlay(presentation: leaderKey)
         }
       }
 
-      StatusBarView(
-        workspaceNavigation: workspaceNavigation(),
-        modes: sidebarModes.filter { !unavailableWorkspacePanels.contains($0.id) },
-        activeMode: statusBarActiveMode,
-        selectMode: selectSidebarMode,
-        isComposerVisible: composerProjection()?.presentation.isVisible ?? false,
-        sourceCommentCount: composerProjection()?.composerDraft.sourceComments.count ?? 0,
-        toggleComposer: composerProjection() == nil
-          ? nil : { _ = dispatchComposerAction(ActionRequest(id: "composer.toggle")) },
-        paneAttention: paneAttention
-      )
-      .frame(height: AppChromeStyle.statusBarHeight)
-      .onChange(of: imagePasteActivityEvent(), initial: true) { _, eventID in
-        guard let eventID else { return }
-        guard
-          case .succeeded = dispatchWorkspaceTabAction(
-            ActionRequest(id: "workspace_tab.show_activity_sidebar"))
-        else { return }
-        rightSidebarSplitController.restoreSidebar()
-        sidebarPresentationRevision += 1
-        makeDiagnosticsController().revealEvent(id: eventID.eventID)
-        consumeImagePasteActivityEvent(eventID)
-        recordRightSidebarPresentation(isRightSidebarPresented)
+      if !BottomBarPreferences.shared.isFloating {
+        StatusBarView(content: bottomBarContent)
+          .frame(height: AppChromeStyle.statusBarHeight)
       }
     }
+    .onChange(of: imagePasteActivityEvent(), initial: true) { _, eventID in
+      guard let eventID else { return }
+      guard
+        case .succeeded = dispatchWorkspaceTabAction(
+          ActionRequest(id: "workspace_tab.show_activity_sidebar"))
+      else { return }
+      rightSidebarSplitController.restoreSidebar()
+      sidebarPresentationRevision += 1
+      makeDiagnosticsController().revealEvent(id: eventID.eventID)
+      consumeImagePasteActivityEvent(eventID)
+      recordRightSidebarPresentation(isRightSidebarPresented)
+    }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+
+  private var bottomBarContent: BottomBarContent {
+    BottomBarContent(
+      workspaceNavigation: workspaceNavigation(),
+      modes: sidebarModes.filter { !unavailableWorkspacePanels.contains($0.id) },
+      activeMode: statusBarActiveMode,
+      selectMode: selectSidebarMode,
+      isComposerVisible: composerProjection()?.presentation.isVisible ?? false,
+      sourceCommentCount: composerProjection()?.composerDraft.sourceComments.count ?? 0,
+      toggleComposer: composerProjection() == nil
+        ? nil : { _ = dispatchComposerAction(ActionRequest(id: "composer.toggle")) },
+      paneAttention: paneAttention
+    )
   }
 
   private var rightSidebarColumn: some View {

@@ -22,23 +22,34 @@ final class AppChromeDescriptorTests: XCTestCase {
   }
 
   func testActivityRendersOnlyWhenRuntimeSelectsAndShowsIt() {
-    XCTAssertTrue(RightSidebarPresentationState(activeMode: .activity, isVisible: true)
-      .rendersActivityPanel(activeMode: .activity))
-    XCTAssertFalse(RightSidebarPresentationState(activeMode: .activity, isVisible: false)
-      .rendersActivityPanel(activeMode: .activity))
-    XCTAssertFalse(RightSidebarPresentationState(activeMode: .files, isVisible: true)
-      .rendersActivityPanel(activeMode: .activity))
+    XCTAssertTrue(
+      RightSidebarPresentationState(activeMode: .activity, isVisible: true)
+        .rendersActivityPanel(activeMode: .activity))
+    XCTAssertFalse(
+      RightSidebarPresentationState(activeMode: .activity, isVisible: false)
+        .rendersActivityPanel(activeMode: .activity))
+    XCTAssertFalse(
+      RightSidebarPresentationState(activeMode: .files, isVisible: true)
+        .rendersActivityPanel(activeMode: .activity))
   }
 
   @MainActor
   func testSidebarBookkeepingUsesPassiveContextWithoutReadingActionContext() {
     var activeReads = 0
     var passiveReads = 0
-    let action = { activeReads += 1; return ActionContextSnapshot() }
-    let passive = { passiveReads += 1; return ActionContextSnapshot(focusedWindowID: "observed") }
-    let window = MainWindowView(currentActionContext: action, sidebarActionContext: passive,
+    let action = {
+      activeReads += 1
+      return ActionContextSnapshot()
+    }
+    let passive = {
+      passiveReads += 1
+      return ActionContextSnapshot(focusedWindowID: "observed")
+    }
+    let window = MainWindowView(
+      currentActionContext: action, sidebarActionContext: passive,
       onWindowResolved: { _ in })
-    let shell = AppShellView(currentActionContext: action, sidebarActionContext: window.sidebarActionContext)
+    let shell = AppShellView(
+      currentActionContext: action, sidebarActionContext: window.sidebarActionContext)
     XCTAssertEqual(shell.sidebarActionContext().focusedWindowID, "observed")
     XCTAssertEqual(shell.sidebarActionContext().focusedWindowID, "observed")
     XCTAssertEqual(passiveReads, 2)
@@ -124,5 +135,46 @@ final class AppChromeDescriptorTests: XCTestCase {
     } else {
       XCTFail("Expected close request")
     }
+  }
+
+  func testFloatingActionButtonBreaksOutOnlyWhatNeedsTheUser() {
+    let sidebars: [PanelModeID] = [.files, .git, .ssh]
+    func collapsed(attention: Int?, comments: Int, composerOpen: Bool, pinned: PanelModeID?)
+      -> [FloatingActionItem]
+    {
+      FloatingActionItem.items(
+        isExpanded: false, sidebars: sidebars, pinnedSidebar: pinned, attentionCount: attention,
+        hasComposer: true, commentCount: comments, isComposerVisible: composerOpen)
+    }
+
+    XCTAssertEqual(
+      collapsed(attention: 2, comments: 3, composerOpen: false, pinned: .git),
+      [.bell, .composer, .sidebar(.git)])
+    XCTAssertEqual(
+      collapsed(attention: 0, comments: 3, composerOpen: true, pinned: .git), [.sidebar(.git)])
+    XCTAssertEqual(collapsed(attention: nil, comments: 0, composerOpen: false, pinned: nil), [])
+    // A pinned sidebar the workspace cannot show is left out rather than offered dead.
+    XCTAssertEqual(collapsed(attention: 0, comments: 0, composerOpen: false, pinned: .ports), [])
+  }
+
+  func testExpandedFloatingActionButtonKeepsThePinnedSidebarBesideTheButton() {
+    let items = FloatingActionItem.items(
+      isExpanded: true, sidebars: [.files, .git, .ssh], pinnedSidebar: .ssh, attentionCount: 0,
+      hasComposer: true, commentCount: 0, isComposerVisible: false)
+    XCTAssertEqual(items, [.bell, .composer, .sidebar(.git), .sidebar(.files), .sidebar(.ssh)])
+  }
+
+  func testFloatingTabPillKeepsTheSelectedTabWhenTabsOverflow() {
+    let tabs = (1...5).map { index in
+      WorkspaceTabStripItem(
+        id: WorkspaceTabID("tab-\(index)"), index: index, title: "Tab \(index)",
+        isSelected: index == 5)
+    }
+    let visible = FloatingTabPill.visibleTabs(tabs, budget: 250, overflowWidth: 30) { _ in 100 }
+    XCTAssertEqual(visible.map(\.index), [1, 5])
+    let none = FloatingTabPill.visibleTabs(tabs, budget: 50, overflowWidth: 30) { _ in 100 }
+    XCTAssertEqual(none.map(\.index), [5])
+    let all = FloatingTabPill.visibleTabs(tabs, budget: 500, overflowWidth: 30) { _ in 100 }
+    XCTAssertEqual(all.count, 5)
   }
 }

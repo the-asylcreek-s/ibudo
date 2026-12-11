@@ -237,6 +237,10 @@ enum TabBarColors {
         case .success:
             return chromeColor(appearance.chromeColors.successHex).map { Color(nsColor: $0) }
                 ?? Color(nsColor: .systemGreen)
+        case .caution:
+            let warning = chromeColor(appearance.chromeColors.warningHex) ?? .systemYellow
+            let error = chromeColor(appearance.chromeColors.errorHex) ?? .systemRed
+            return Color(nsColor: warning.blended(withFraction: 0.5, of: error) ?? .systemOrange)
         }
     }
 

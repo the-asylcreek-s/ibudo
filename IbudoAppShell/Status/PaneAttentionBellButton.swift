@@ -26,26 +26,37 @@ struct PaneAttentionBellButton: View {
   let inbox: PaneAttentionInbox
   let reveal: (PaneContentID) -> Void
   var store: PaneStatusStore = .shared
+  /// Set by the floating bar: a round glass button with a count badge.
+  var floatingDiameter: CGFloat?
   @StateObject private var interaction = ComposerSourceCommentsInteraction()
 
   var body: some View {
     Button {
       if !inbox.isEmpty { interaction.openSummary() }
     } label: {
-      HStack(spacing: 3) {
+      if let floatingDiameter {
         Image(systemName: "bell")
           .font(IbudoTheme.iconFont(size: AppChromeStyle.toolbarIconSize, weight: .medium))
-        if inbox.count > 0 {
-          Text("\(inbox.count)")
-            .monospacedDigit()
-            .accessibilityIdentifier(Self.countIdentifier)
+          .foregroundStyle(AppChromeStyle.selectedText)
+          .frame(width: floatingDiameter, height: floatingDiameter)
+          .contentShape(Circle())
+      } else {
+        HStack(spacing: 3) {
+          Image(systemName: "bell")
+            .font(IbudoTheme.iconFont(size: AppChromeStyle.toolbarIconSize, weight: .medium))
+          if inbox.count > 0 {
+            Text("\(inbox.count)")
+              .monospacedDigit()
+              .accessibilityIdentifier(Self.countIdentifier)
+          }
         }
+        .foregroundStyle(AppChromeStyle.secondaryText)
+        .frame(minWidth: IbudoTheme.scaled(22), minHeight: AppChromeStyle.smallControlHeight)
+        .contentShape(Rectangle())
       }
-      .foregroundStyle(AppChromeStyle.secondaryText)
-      .frame(minWidth: IbudoTheme.scaled(22), minHeight: AppChromeStyle.smallControlHeight)
-      .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
+    .modifier(FloatingBellGlass(isFloating: floatingDiameter != nil, count: inbox.count))
     .help(help)
     .accessibilityLabel(help)
     .accessibilityIdentifier(Self.buttonIdentifier)
@@ -57,7 +68,10 @@ struct PaneAttentionBellButton: View {
     )
     .layoutPriority(1)
     .pointingHandCursor()
-    .popover(isPresented: $interaction.isSummaryPresented, arrowEdge: .bottom) {
+    .popover(
+      isPresented: $interaction.isSummaryPresented,
+      arrowEdge: floatingDiameter == nil ? .bottom : .trailing
+    ) {
       PaneAttentionPopover(
         inbox: inbox, store: store,
         open: { paneID in
@@ -77,6 +91,22 @@ struct PaneAttentionBellButton: View {
     case (_, 0): "Pane notifications"
     case (0, let count): "Pane notifications · \(count) finished"
     case (let needs, _): "Pane notifications · \(needs) need you"
+    }
+  }
+}
+
+private struct FloatingBellGlass: ViewModifier {
+  let isFloating: Bool
+  let count: Int
+
+  func body(content: Content) -> some View {
+    if isFloating {
+      content
+        // Inside the glass so it draws above it; outside, interactive glass covers it.
+        .overlay(alignment: .topTrailing) { FloatingBadge(count: count) }
+        .glassEffect(.regular.interactive(), in: Circle())
+    } else {
+      content
     }
   }
 }

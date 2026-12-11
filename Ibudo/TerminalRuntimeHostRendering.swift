@@ -1,9 +1,9 @@
 import AppKit
 import Bonsplit
-import OSLog
 import IbudoAppShell
 import IbudoCore
 import IbudoTerminalRuntime
+import OSLog
 import SwiftUI
 
 @MainActor
@@ -20,7 +20,8 @@ func terminalHostView(
   VStack(spacing: 0) {
     if let sshContext, case .profile = sshContext.launchIdentity,
       sshContext.serverResource == nil
-        || (sshContext.processState == .launchFailed && sshContext.startupProgress?.isManaged != true
+        || (sshContext.processState == .launchFailed
+          && sshContext.startupProgress?.isManaged != true
           && registry.sshProcessSnapshot(for: paneContentID) == nil)
     {
       // Owner lookup can fail before a viewer exists, leaving no adapter host to show recovery.
@@ -40,15 +41,31 @@ func terminalHostView(
         isFocused: isFocused,
         isVisible: isVisible
       )
-    }
-    if let sshContext, case .profile = sshContext.launchIdentity,
-      sshContext.serverResource != nil
-    {
-      SSHStartupProgressView(
-        progress: sshContext.startupProgress, profileLabel: sshContext.resolvedDisplayLabel,
-        reconnect: { await reconnectSSHPane(paneContentID) })
+      .modifier(
+        SSHPaneConnectionStatusModifier(
+          paneContentID: paneContentID, progress: sshContext?.startupProgress,
+          profileLabel: profileSSHLabel(sshContext),
+          actions: SSHPaneConnectionActions(
+            reconnect: { await reconnectSSHPane(paneContentID) },
+            retryHelper: helperRetry(registry, paneContentID))))
     }
   }
+}
+
+/// Only profile panes with a live server resource report their connection.
+/// Nil while a restart can't help, such as a server-owned pane whose helper is only degraded.
+@MainActor
+private func helperRetry(
+  _ registry: TerminalRuntimeRegistry, _ paneContentID: PaneContentID
+) -> (@MainActor () -> Bool)? {
+  guard registry.canRetrySSHRemoteCapability(for: paneContentID) else { return nil }
+  return { registry.retrySSHRemoteCapability(for: paneContentID) }
+}
+
+private func profileSSHLabel(_ context: SSHTerminalPaneContext?) -> String? {
+  guard let context, case .profile = context.launchIdentity, context.serverResource != nil
+  else { return nil }
+  return context.resolvedDisplayLabel
 }
 
 @MainActor
@@ -138,13 +155,15 @@ final class TerminalHostContainerView: NSView, SplitDividerResizeObserver {
   // DIAG(forwarded-pane-blank): temporary host ownership trace.
   private func logHost(_ event: String, _ detail: String = "") {
     terminalHostLogger.notice(
-      "\(event, privacy: .public) \(Self.describe(self), privacy: .public) \(detail, privacy: .public)")
+      "\(event, privacy: .public) \(Self.describe(self), privacy: .public) \(detail, privacy: .public)"
+    )
   }
 
   static func describe(_ view: NSView?) -> String {
     guard let view else { return "nil" }
     let id = String(UInt(bitPattern: ObjectIdentifier(view).hashValue) & 0xFFFFFF, radix: 16)
-    var text = "\(type(of: view))#\(id) win=\(view.window != nil) hiddenTree=\(view.isHiddenOrHasHiddenAncestor)"
+    var text =
+      "\(type(of: view))#\(id) win=\(view.window != nil) hiddenTree=\(view.isHiddenOrHasHiddenAncestor)"
     text += " frame=\(Int(view.frame.width))x\(Int(view.frame.height))"
     if let container = view as? TerminalHostContainerView {
       text += " pane=\(container.paneContentID.rawValue.prefix(8)) visible=\(container.isVisible)"
@@ -192,7 +211,9 @@ final class TerminalHostContainerView: NSView, SplitDividerResizeObserver {
     let needsHostInstall = paneChanged || !hostedViewIsAttached || hostedViewNeedsReplacement
     if needsHostInstall || paneChanged {
       logHost(
-        "update", "next=\(paneContentID.rawValue.prefix(8)) paneChanged=\(paneChanged) install=\(needsHostInstall)")
+        "update",
+        "next=\(paneContentID.rawValue.prefix(8)) paneChanged=\(paneChanged) install=\(needsHostInstall)"
+      )
     }
     guard needsHostInstall else {
       applyHostedFrame()
@@ -297,7 +318,8 @@ final class TerminalHostContainerView: NSView, SplitDividerResizeObserver {
     }
     logHost(
       "install.taken",
-      "taking=\(takingOwnership) host=\(type(of: nextHostedView)) from=\(Self.describe(nextHostedView.superview))")
+      "taking=\(takingOwnership) host=\(type(of: nextHostedView)) from=\(Self.describe(nextHostedView.superview))"
+    )
     let previousOwner = nextHostedView.superview as? TerminalHostContainerView
     if nextHostedView.superview !== self {
       nextHostedView.removeFromSuperview()

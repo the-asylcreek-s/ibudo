@@ -43,6 +43,7 @@ struct TabDragHandle: NSViewRepresentable {
   let onSelect: () -> Void
   let onDragBegan: () -> Void
   let onDragEnded: () -> Void
+  var onPressChanged: (Bool) -> Void = { _ in }
 
   func makeNSView(context: Context) -> HandleView {
     let view = HandleView()
@@ -62,6 +63,7 @@ struct TabDragHandle: NSViewRepresentable {
     view.onSelect = onSelect
     view.onDragBegan = onDragBegan
     view.onDragEnded = onDragEnded
+    view.onPressChanged = onPressChanged
   }
 
   /// The pasteboard item a tab drag carries; drop targets decode `TabTransferData` from it.
@@ -91,6 +93,7 @@ struct TabDragHandle: NSViewRepresentable {
     var onSelect: (() -> Void)?
     var onDragBegan: (() -> Void)?
     var onDragEnded: (() -> Void)?
+    var onPressChanged: ((Bool) -> Void)?
     private var downEvent: NSEvent?
     private var sessionRetain: HandleView?
     private var trackingArea: NSTrackingArea?
@@ -172,6 +175,7 @@ struct TabDragHandle: NSViewRepresentable {
 
     override func mouseDown(with event: NSEvent) {
       downEvent = event
+      onPressChanged?(true)
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -181,10 +185,12 @@ struct TabDragHandle: NSViewRepresentable {
           event.locationInWindow.y - downEvent.locationInWindow.y) >= Self.dragThreshold
       else { return }
       self.downEvent = nil
+      onPressChanged?(false)
       beginDrag(with: downEvent)
     }
 
     override func mouseUp(with event: NSEvent) {
+      onPressChanged?(false)
       guard downEvent != nil else { return }
       downEvent = nil
       if bounds.contains(convert(event.locationInWindow, from: nil)) {
