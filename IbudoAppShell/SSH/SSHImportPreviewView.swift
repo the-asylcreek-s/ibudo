@@ -34,16 +34,16 @@ public struct SSHImportPreviewView: View {
       }
 
       if let rootFailureMessage = state.rootFailureMessage {
-        ContentUnavailableView(
+        ThemedUnavailableView(
           "Import Preview Unavailable",
           systemImage: "exclamationmark.triangle",
-          description: Text(rootFailureMessage)
+          description: rootFailureMessage
         )
       } else if state.preview?.outcomes.isEmpty != false {
-        ContentUnavailableView(
+        ThemedUnavailableView(
           "No SSH Hosts Found",
           systemImage: "network",
-          description: Text("The config contains no importable host declarations.")
+          description: "The config contains no importable host declarations."
         )
       } else {
         List {
