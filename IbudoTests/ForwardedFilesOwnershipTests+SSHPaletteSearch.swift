@@ -80,6 +80,8 @@ extension ForwardedFilesOwnershipTests {
       runtime.terminalRuntimeBootstrap.managedSSHRuntime?.cancelPreparations()
       await runtime.gitRuntimeCoordinator.stopRefreshRuntime()
     }
+    // A late usage-score load legitimately refreshes and re-ranks Files, so settle it before counting searches.
+    await runtime.waitForPendingCommandUsageLoad()
     let tabID = runtime.workspaceTabStore.selectedTabID
     runtime.terminalRuntimeBootstrap.prepareRestoredManagedSSH(in: runtime.workspaceTabStore)
     try await waitForFiles {
