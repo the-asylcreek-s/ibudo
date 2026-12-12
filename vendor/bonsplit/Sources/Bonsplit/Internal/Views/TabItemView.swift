@@ -514,17 +514,21 @@ struct TabItemView: View {
     if isGrouped { groupedBackground } else { classicBackground }
   }
 
-  /// The selected tab is a glass pill in the focused pane; others light up on hover. Pressing
-  /// swells the pill like interactive glass, which the drag handle's click capture would block.
+  /// The selected tab is a glass pill in the focused pane; every other tab is a faint pill, so a
+  /// tab cut off at a scroll edge still shows its shape under the edge fade. Pressing swells the
+  /// pill like interactive glass, which the drag handle's click capture would block. The inset
+  /// leaves a gap between neighbouring pills without changing the tabs' widths.
   private var groupedBackground: some View {
     Group {
       if isSelected && isPaneFocused {
         Capsule().fill(Color.white.opacity(isPressed ? 0.1 : 0.04)).modifier(TabPillGlass())
           .matchedSelection("pill", in: selectionNamespace)
-      } else if isHovered || isPressed {
-        Capsule().fill(TabBarColors.activeText(for: appearance).opacity(isPressed ? 0.14 : 0.08))
+      } else {
+        Capsule().fill(
+          TabBarColors.activeText(for: appearance).opacity(isPressed ? 0.15 : isHovered ? 0.09 : 0.05))
       }
     }
+    .padding(.horizontal, appearance.scaled(1.5))
     .scaleEffect(isPressed ? 1.04 : 1)
   }
 
