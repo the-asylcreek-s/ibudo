@@ -273,42 +273,45 @@ public struct FilePreviewPaneView: View {
 
       Spacer(minLength: 0)
 
-      if showsTextWrapToggle {
-        IconToggleButton(
-          systemName: "text.alignleft",
-          tooltip: "Wrap text",
-          isOn: $wrapsTextLines
-        )
-      }
-      if textPresentation.allows(.renderedMarkdown) {
-        IconToggleButton(
-          systemName: "doc.richtext",
-          tooltip: "Preview Markdown",
-          isOn: markdownPreviewBinding
-        )
-      }
-      IconActionButton(systemName: "doc.on.doc", tooltip: "Copy path") {
-        dispatch(.copyPath)
-      }
-      if localFileActionsAvailable {
-        IconActionButton(systemName: "folder", tooltip: "Reveal in Finder") {
-          dispatch(.revealInFinder)
+      HStack(spacing: 2) {
+        if showsTextWrapToggle {
+          IconToggleButton(
+            systemName: "text.alignleft",
+            tooltip: "Wrap text",
+            isOn: $wrapsTextLines
+          )
         }
-        IconActionButton(systemName: "arrow.up.right.square", tooltip: "Open externally") {
-          dispatch(.openExternally)
+        if textPresentation.allows(.renderedMarkdown) {
+          IconToggleButton(
+            systemName: "doc.richtext",
+            tooltip: "Preview Markdown",
+            isOn: markdownPreviewBinding
+          )
+        }
+        IconActionButton(systemName: "doc.on.doc", tooltip: "Copy path") {
+          dispatch(.copyPath)
+        }
+        if localFileActionsAvailable {
+          IconActionButton(systemName: "folder", tooltip: "Reveal in Finder") {
+            dispatch(.revealInFinder)
+          }
+          IconActionButton(systemName: "arrow.up.right.square", tooltip: "Open externally") {
+            dispatch(.openExternally)
+          }
+        }
+        if downloadAvailable {
+          IconActionButton(systemName: "arrow.down", tooltip: "Download") {
+            dispatch(.download)
+          }
+        }
+        IconActionButton(systemName: "arrow.clockwise", tooltip: "Refresh preview") {
+          dispatch(.refresh)
         }
       }
-      if downloadAvailable {
-        IconActionButton(systemName: "arrow.down", tooltip: "Download") {
-          dispatch(.download)
-        }
-      }
-      IconActionButton(systemName: "arrow.clockwise", tooltip: "Refresh preview") {
-        dispatch(.refresh)
-      }
+      .iconButtonGroup()
     }
     .padding(.horizontal, 10)
-    .padding(.vertical, 8)
+    .padding(.vertical, 6)
   }
 
   private var content: some View {

@@ -230,9 +230,7 @@ struct GitSidebarDiffToolbar: View {
         icon(fileTreeTitle, symbol: "sidebar.right",
           active: showsFileTree, enabled: canShowFileTree, action: toggleFileTree)
       }
-      .padding(3)
-      .background(AppChromeStyle.selectedTabFill,
-        in: RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
+      .iconButtonGroup()
     }
     .padding(.horizontal, 10).padding(.vertical, 6)
   }
@@ -244,18 +242,8 @@ struct GitSidebarDiffToolbar: View {
 
   private func icon(_ title: String, symbol: String, active: Bool = false,
     enabled: Bool = true, action: @escaping () -> Void) -> some View {
-    Button(action: action) {
-      Image(systemName: symbol)
-        .font(IbudoTheme.iconFont(size: 12))
-        .foregroundStyle(active ? IbudoTheme.accent : AppChromeStyle.secondaryText)
-        .frame(width: IbudoTheme.scaled(26), height: IbudoTheme.scaled(26))
-        .background(active ? IbudoTheme.accent.opacity(0.12) : Color.clear,
-          in: RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
-        .contentShape(Rectangle())
-    }
-    .buttonStyle(GitPanelButtonStyle())
-    .help(title).accessibilityLabel(title)
-    .disabled(!isEnabled || !enabled)
+    IconActionButton(systemName: symbol, tooltip: title, isActive: active, action: action)
+      .disabled(!isEnabled || !enabled)
   }
 }
 
