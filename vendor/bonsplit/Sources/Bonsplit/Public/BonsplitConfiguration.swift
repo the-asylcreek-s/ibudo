@@ -243,6 +243,10 @@ extension BonsplitConfiguration {
     public var chromeColors: ChromeColors
     public var usesSharedBackdrop: Bool
 
+    /// Draws the tab bar flush with its content while the layout is a single pane holding a
+    /// single tab: no pill, hairline, accent or separators, and the tab is centred in the row.
+    public var soloPaneBlendsWithContent: Bool
+
     // MARK: - Presets
 
     public static let `default` = Appearance()
@@ -281,7 +285,8 @@ extension BonsplitConfiguration {
       animationDuration: Double = 0.15,
       enableAnimations: Bool = true,
       chromeColors: ChromeColors = .init(),
-      usesSharedBackdrop: Bool = false
+      usesSharedBackdrop: Bool = false,
+      soloPaneBlendsWithContent: Bool = false
     ) {
       self.tabBarHeight = tabBarHeight
       self.tabMinWidth = tabMinWidth
@@ -300,6 +305,7 @@ extension BonsplitConfiguration {
       self.enableAnimations = enableAnimations
       self.chromeColors = chromeColors
       self.usesSharedBackdrop = usesSharedBackdrop
+      self.soloPaneBlendsWithContent = soloPaneBlendsWithContent
     }
 
     /// A tab bar metric at `iconScale`, rounded to half points; the metric itself at 1.

@@ -111,6 +111,11 @@ final class BonsplitChromeColorsTests: XCTestCase {
 
         XCTAssertTrue(appearance.usesSharedBackdrop)
     }
+
+    func testSoloPaneBlendDefaultsToOff() {
+        XCTAssertFalse(BonsplitConfiguration.Appearance().soloPaneBlendsWithContent)
+        XCTAssertFalse(BonsplitConfiguration.Appearance.default.soloPaneBlendsWithContent)
+    }
 }
 
 private extension NSColor {
