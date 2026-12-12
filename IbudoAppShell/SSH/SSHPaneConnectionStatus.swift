@@ -132,7 +132,8 @@ private struct SSHConnectionOverlay: View {
         }
       }
     }
-    .animation(.easeInOut(duration: 0.2), value: progress.phase)
+    .chromeAnimation(.easeInOut(duration: 0.2), value: progress.phase)
+    .chromeAnimation(.easeInOut(duration: 0.2), value: dismissedFailure)
     .onChange(of: progress.processGeneration) { _, _ in dismissedFailure = nil }
     .onChange(of: progress.capabilityGeneration) { _, _ in dismissedFailure = nil }
   }

@@ -31,6 +31,16 @@ public enum FilePreviewPaneState {
   case loading
   case ready(FilePreviewPaneContent)
   case failed(title: String, message: String)
+
+  /// Which state, without its content: changing kind crossfades, new content of one kind swaps in place.
+  var kind: Int {
+    switch self {
+    case .idle: 0
+    case .loading: 1
+    case .ready: 2
+    case .failed: 3
+    }
+  }
 }
 
 public enum FilePreviewPaneContent {
@@ -301,8 +311,15 @@ public struct FilePreviewPaneView: View {
     .padding(.vertical, 8)
   }
 
-  @ViewBuilder
   private var content: some View {
+    ZStack {
+      stateContent.id(state.kind).transition(.opacity)
+    }
+    .chromeAnimation(value: state.kind)
+  }
+
+  @ViewBuilder
+  private var stateContent: some View {
     switch state {
     case .idle:
       metadataView(title: "Preview unavailable", message: path)
@@ -320,25 +337,29 @@ public struct FilePreviewPaneView: View {
   private func readyContent(_ content: FilePreviewPaneContent) -> some View {
     switch content {
     case .text(let content):
-      if showsRenderedMarkdown {
-        FilePreviewMarkdownRenderedView(
-          markdown: content.text,
-          source: textPresentation.source,
-          paneID: request.paneContentID.rawValue,
-          dispatch: dispatchRequest
-        ) {
-          FilePreviewTextView(
-            content: content,
-            wrapsLines: wrapsTextLines,
-            filePath: path,
-            syntaxHighlight: syntaxHighlight,
-            sourceCommentEntryEnabled: false
-          )
+      ZStack {
+        if showsRenderedMarkdown {
+          FilePreviewMarkdownRenderedView(
+            markdown: content.text,
+            source: textPresentation.source,
+            paneID: request.paneContentID.rawValue,
+            dispatch: dispatchRequest
+          ) {
+            FilePreviewTextView(
+              content: content,
+              wrapsLines: wrapsTextLines,
+              filePath: path,
+              syntaxHighlight: syntaxHighlight,
+              sourceCommentEntryEnabled: false
+            )
+          }
+          .environment(\.filePreviewLinkedImageLoader, linkedImageLoader)
+          .transition(.opacity)
+        } else {
+          sourceTextView(content).transition(.opacity)
         }
-        .environment(\.filePreviewLinkedImageLoader, linkedImageLoader)
-      } else {
-        sourceTextView(content)
       }
+      .chromeAnimation(value: showsRenderedMarkdown)
     case .image(let content):
       FilePreviewImageView(content: content)
     case .native(let content):

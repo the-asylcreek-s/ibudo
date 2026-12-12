@@ -17,13 +17,18 @@ struct SSHConnectionDetailsView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       HStack(spacing: 8) {
-        if openingConnection || progress?.isRunning == true {
-          ProgressView().controlSize(.mini).frame(width: 12, height: 12)
-        } else {
-          Image(systemName: progress?.phase == .ready ? "checkmark.circle" : "info.circle")
-            .foregroundStyle(IbudoTheme.secondaryText)
+        ZStack {
+          if openingConnection || progress?.isRunning == true {
+            ProgressView().controlSize(.mini).transition(.opacity)
+          } else {
+            Image(systemName: progress?.phase == .ready ? "checkmark.circle" : "info.circle")
+              .foregroundStyle(IbudoTheme.secondaryText)
+              .contentTransition(.symbolEffect(.replace))
+              .transition(.opacity)
+          }
         }
-        Text(title).lineLimit(1).help(title)
+        .frame(width: 12, height: 12)
+        Text(title).lineLimit(1).help(title).contentTransition(.opacity)
         Spacer(minLength: 4)
         if let progress, !progress.isManaged, !openingConnection {
           if progress.settledAt == nil {
@@ -39,7 +44,9 @@ struct SSHConnectionDetailsView: View {
       VStack(alignment: .leading, spacing: 6) {
         ForEach(progress?.completedStages ?? [], id: \.rawValue) { stage in
           Label(stage.completedTitle, systemImage: "checkmark").foregroundStyle(
-            IbudoTheme.secondaryText)
+            IbudoTheme.secondaryText
+          )
+          .transition(.opacity)
         }
         if let status = progress?.toolIntegrationStatus {
           Label(status.title, systemImage: status.symbol).foregroundStyle(IbudoTheme.secondaryText)
@@ -73,6 +80,8 @@ struct SSHConnectionDetailsView: View {
     .padding(.horizontal, 10)
     .padding(.vertical, 7)
     .frame(maxWidth: .infinity, alignment: .leading)
+    .chromeAnimation(value: progress)
+    .chromeAnimation(value: openingConnection)
     .onChange(of: progress?.processGeneration) { _, _ in resetFailures() }
     .onChange(of: progress?.capabilityGeneration) { _, _ in resetFailures() }
   }

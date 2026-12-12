@@ -21,21 +21,24 @@ public struct UploadPickerView: View {
       }.frame(maxHeight: .infinity)
       Divider()
       if model.running {
-        HStack {
-          ProgressView().controlSize(.small)
-          Text(
-            model.cancelling
-              ? "Cancelling…"
-              : (model.finalizing ? "Finalizing \(model.currentName)…" : model.currentName))
-          Spacer()
-          Text(
-            "\(model.completedCount)/\(model.batchCount) · \(size(model.transferred)) / \(size(model.batchBytes))"
-          )
+        Group {
+          HStack {
+            ProgressView().controlSize(.small)
+            Text(
+              model.cancelling
+                ? "Cancelling…"
+                : (model.finalizing ? "Finalizing \(model.currentName)…" : model.currentName))
+            Spacer()
+            Text(
+              "\(model.completedCount)/\(model.batchCount) · \(size(model.transferred)) / \(size(model.batchBytes))"
+            )
+          }
+          ProgressView(value: Double(model.transferred), total: Double(max(1, model.batchBytes)))
         }
-        ProgressView(value: Double(model.transferred), total: Double(max(1, model.batchBytes)))
+        .transition(ChromeMotion.fade)
       }
       if !model.results.isEmpty {
-        results
+        results.transition(ChromeMotion.fade)
       }
       HStack {
         Text(destinationSummary)
@@ -236,7 +239,7 @@ public struct UploadPickerView: View {
           ForEach(entries) { entry in
             Button {
               if entry.isDirectory {
-                model.source.expand(entry.path)
+                ChromeMotion.animate { model.source.expand(entry.path) }
               } else {
                 model.select(
                   entry, visible: model.source.flattened(model.source.root),
@@ -244,12 +247,14 @@ public struct UploadPickerView: View {
               }
             } label: {
               HStack(spacing: 6) {
-                Image(
-                  systemName: entry.isDirectory
-                    ? (model.source.expanded.contains(entry.path)
-                      ? "chevron.down" : "chevron.right")
-                    : "doc"
-                )
+                Group {
+                  if entry.isDirectory {
+                    Image(systemName: "chevron.right")
+                      .disclosureRotation(model.source.expanded.contains(entry.path))
+                  } else {
+                    Image(systemName: "doc")
+                  }
+                }
                 .frame(width: 14)
                 Text(entry.name).lineLimit(1)
                 Spacer(minLength: 4)
@@ -263,7 +268,7 @@ public struct UploadPickerView: View {
             }.buttonStyle(.plain)
               .accessibilityAddTraits(model.selected[entry.path] == nil ? [] : .isSelected)
             if entry.isDirectory && model.source.expanded.contains(entry.path) {
-              sourceRows(entry.path, depth: depth + 1)
+              sourceRows(entry.path, depth: depth + 1).transition(ChromeMotion.fade)
             }
           }
           if entries.isEmpty {
@@ -289,13 +294,12 @@ public struct UploadPickerView: View {
           ForEach(entries) { entry in
             if entry.isDirectory {
               Button {
-                model.target.expand(entry.path)
+                ChromeMotion.animate { model.target.expand(entry.path) }
               } label: {
                 HStack(spacing: 6) {
-                  Image(
-                    systemName: model.target.expanded.contains(entry.path)
-                      ? "chevron.down" : "chevron.right"
-                  ).frame(width: 14)
+                  Image(systemName: "chevron.right")
+                    .disclosureRotation(model.target.expanded.contains(entry.path))
+                    .frame(width: 14)
                   Image(systemName: "folder")
                   Text(entry.name).lineLimit(1)
                   Spacer()
@@ -304,7 +308,7 @@ public struct UploadPickerView: View {
                     model.target.folder == entry.path ? IbudoTheme.accent.opacity(0.3) : .clear)
               }.buttonStyle(.plain)
               if model.target.expanded.contains(entry.path) {
-                destinationRows(entry.path, depth: depth + 1)
+                destinationRows(entry.path, depth: depth + 1).transition(ChromeMotion.fade)
               }
             } else {
               HStack(spacing: 6) {
@@ -354,7 +358,8 @@ public struct UploadPickerView: View {
             }
           }.frame(maxHeight: 110)
             .onChange(of: model.revealedAttemptID, initial: true) { _, id in
-              if let id { proxy.scrollTo(id, anchor: .center) }
+              guard let id else { return }
+              ChromeMotion.animate(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .center) }
             }
         }
       }

@@ -58,8 +58,8 @@ extension BonsplitWorkspaceTabSurface {
     var appearance = BonsplitConfiguration.Appearance(
       tabBarHeight: 33,
       tabTitleFontSize: 11,
-      animationDuration: 0.15,
-      enableAnimations: false,
+      animationDuration: ChromeMotion.sidebarDuration,
+      enableAnimations: !ChromeMotion.reducesMotion,
       chromeColors: chromeColors(),
       usesSharedBackdrop: true
     )

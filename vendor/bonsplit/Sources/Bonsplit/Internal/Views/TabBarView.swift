@@ -82,6 +82,10 @@ struct TabBarView: View {
   @State private var contentWidth: CGFloat = 0
   @State private var containerWidth: CGFloat = 0
   @State private var selectedTabFrameInBar: CGRect?
+  /// Animated copy of the focus saturation so focus moving between panes fades the bar.
+  @State private var animatedSaturation: Double?
+  @Namespace private var selectionNamespace
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @StateObject private var controlKeyMonitor = TabControlShortcutKeyMonitor()
 
   private var isGrouped: Bool { appearance.tabStyle == .grouped }
@@ -137,7 +141,7 @@ struct TabBarView: View {
   }
 
   private var tabBarSaturation: Double {
-    shouldShowFullSaturation ? 1.0 : 0.0
+    animatedSaturation ?? (shouldShowFullSaturation ? 1.0 : 0.0)
   }
 
   private var appearance: BonsplitConfiguration.Appearance {
@@ -263,6 +267,8 @@ struct TabBarView: View {
       }
     }
     .frame(height: appearance.scaled(TabBarMetrics.barHeight))
+    // Switching between grouped (glass) and classic tabs morphs the row; the bar height is fixed.
+    .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isGrouped)
     .coordinateSpace(name: "tabBar")
     .background(tabBarBackground)
     .background(
@@ -293,6 +299,11 @@ struct TabBarView: View {
     }
     .onAppear {
       controlKeyMonitor.start()
+    }
+    .onChange(of: shouldShowFullSaturation) { _, isFull in
+      withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) {
+        animatedSaturation = isFull ? 1 : 0
+      }
     }
     .onPreferenceChange(SelectedTabFramePreferenceKey.self) { frame in
       selectedTabFrameInBar = frame
@@ -359,7 +370,8 @@ struct TabBarView: View {
       onDragEnded: { endTabDrag() },
       badgePopover: { controller.leadingBadgePopover?(TabID(id: tab.id)) },
       width: width,
-      isPaneFocused: isFocused
+      isPaneFocused: isFocused,
+      selectionNamespace: selectionNamespace
     )
     .offset(x: partingOffset(at: index, width: width))
     .opacity(isDraggedOutOfPlace(tab) ? 0 : 1)

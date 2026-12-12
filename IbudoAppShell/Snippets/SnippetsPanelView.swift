@@ -17,13 +17,14 @@ struct SnippetsPanelView: View {
 
       switch model.content(query: state.query) {
       case .loading:
-        SnippetsPanelMessage(title: "Loading snippets")
+        SnippetsPanelMessage(title: "Loading snippets").transition(ChromeMotion.fade)
       case .failed(let message):
-        SnippetsPanelMessage(title: message)
+        SnippetsPanelMessage(title: message).transition(ChromeMotion.fade)
       case .empty:
         SnippetsPanelEmptyState(
           model: model, create: { state.beginCreate() },
-          allowsCreate: !unavailableActions.contains("snippet.create"))
+          allowsCreate: !unavailableActions.contains("snippet.create")
+        ).transition(ChromeMotion.fade)
       case .rows(let snippets):
         SnippetsPanelRows(
           snippets: snippets,
@@ -37,6 +38,7 @@ struct SnippetsPanelView: View {
           },
           unavailableActions: unavailableActions
         )
+        .transition(ChromeMotion.fade)
       }
 
       if state.editor == nil, state.pendingDeleteConfirmation == nil,
@@ -47,6 +49,8 @@ struct SnippetsPanelView: View {
     }
     .disabled(state.isDispatching)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
+    // Keyed on the unfiltered list so adds and deletes animate but typing a filter does not.
+    .chromeAnimation(ChromeMotion.standard, value: model.snippets.map(\.id))
   }
 }
 

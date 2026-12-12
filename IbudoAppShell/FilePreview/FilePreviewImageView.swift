@@ -62,6 +62,8 @@ public struct FilePreviewImageView: View {
                 height: image.size.height * displayScale
               )
               .offset(canPan ? currentPan : .zero)
+              .chromeAnimation(value: zoom)
+              .chromeAnimation(value: committedPan)
           } else {
             Text(content.displayName)
               .font(AppChromeStyle.bodyFont(size: 12))

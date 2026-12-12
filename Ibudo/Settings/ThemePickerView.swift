@@ -135,6 +135,7 @@ private struct ThemeRowView: View {
       .padding(.horizontal, IbudoTheme.scaled(8)).padding(.vertical, IbudoTheme.scaled(5))
       .background(isActive ? IbudoTheme.accent.opacity(0.12) : .clear, in: .rect(cornerRadius: 6))
       .contentShape(Rectangle())
+      .chromeAnimation(value: isActive)
     }
     .buttonStyle(.plain)
     // Sits over the appearance label, which hides while it shows.

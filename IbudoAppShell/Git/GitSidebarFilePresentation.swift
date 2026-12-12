@@ -56,8 +56,8 @@ struct GitSidebarFileHeader: View {
       }
       Button(action: expand) {
         HStack(spacing: 6) {
-          Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-            .font(IbudoTheme.iconFont(size: 9)).frame(width: 10)
+          Image(systemName: "chevron.right")
+            .font(IbudoTheme.iconFont(size: 9)).disclosureRotation(isExpanded).frame(width: 10)
           GitSidebarStatusBadge(row: row)
           if row.title == row.path, let slash = row.path.lastIndex(of: "/") {
             // Keep the filename readable; the folder truncates from its root end.

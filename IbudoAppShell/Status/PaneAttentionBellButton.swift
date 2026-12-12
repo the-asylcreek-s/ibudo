@@ -48,6 +48,7 @@ struct PaneAttentionBellButton: View {
             Text("\(inbox.count)")
               .monospacedDigit()
               .accessibilityIdentifier(Self.countIdentifier)
+              .transition(ChromeMotion.fade)
           }
         }
         .foregroundStyle(AppChromeStyle.secondaryText)
@@ -56,7 +57,7 @@ struct PaneAttentionBellButton: View {
       }
     }
     .buttonStyle(.plain)
-    .modifier(FloatingBellGlass(isFloating: floatingDiameter != nil, count: inbox.count))
+    .modifier(FloatingBellGlass(isFloating: floatingDiameter != nil))
     .help(help)
     .accessibilityLabel(help)
     .accessibilityIdentifier(Self.buttonIdentifier)
@@ -95,15 +96,13 @@ struct PaneAttentionBellButton: View {
   }
 }
 
+/// The floating stack draws the count badge above its glass container.
 private struct FloatingBellGlass: ViewModifier {
   let isFloating: Bool
-  let count: Int
 
   func body(content: Content) -> some View {
     if isFloating {
       content
-        // Inside the glass so it draws above it; outside, interactive glass covers it.
-        .overlay(alignment: .topTrailing) { FloatingBadge(count: count) }
         .glassEffect(.regular.interactive(), in: Circle())
     } else {
       content

@@ -107,6 +107,7 @@ struct ComposerSourceCommentsView: View {
           summary
         }
         .onDisappear(perform: interaction.cancelDismissal)
+        .transition(ChromeMotion.pop)
       }
     }
     .onChange(of: rows.isEmpty) { _, isEmpty in

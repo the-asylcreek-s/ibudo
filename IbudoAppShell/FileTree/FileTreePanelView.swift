@@ -153,39 +153,43 @@ struct FileTreePanelView: View {
         toggleNoise: { _ = dispatch(model.toggleNoiseRequest()) }
       )
 
-      if model.allowsSearch && state.hasActiveSearch && !model.isRemote {
-        switch model.searchContent(for: state) {
-        case .inactive:
-          EmptyView()
-        case .message(let title, let detail):
-          FileTreePanelMessage(title: title, detail: detail)
-        case .results(let limited, let totalResultCount):
-          FileTreePanelSearchRows(
-            model: model,
-            state: $state,
-            dispatch: dispatch,
-            dispatchOpen: dispatchSearchOpen,
-            limited: limited,
-            totalResultCount: totalResultCount
-          )
-        }
-      } else {
-        switch model.content {
-        case .message(let title, let detail):
-          FileTreePanelMessage(
-            title: title, detail: model.remoteRecoveryDetail ?? detail,
-            recoveryRequest: model.remoteRecoveryRequest, dispatch: dispatch)
-        case .rows(let limited, let totalEntryCount):
-          FileTreePanelRows(
-            model: model,
-            state: $state,
-            dispatch: dispatch,
-            selectEntry: selectEntry,
-            limited: limited,
-            totalEntryCount: totalEntryCount
-          )
+      Group {
+        if isShowingSearch {
+          switch model.searchContent(for: state) {
+          case .inactive:
+            EmptyView()
+          case .message(let title, let detail):
+            FileTreePanelMessage(title: title, detail: detail)
+          case .results(let limited, let totalResultCount):
+            FileTreePanelSearchRows(
+              model: model,
+              state: $state,
+              dispatch: dispatch,
+              dispatchOpen: dispatchSearchOpen,
+              limited: limited,
+              totalResultCount: totalResultCount
+            )
+          }
+        } else {
+          switch model.content {
+          case .message(let title, let detail):
+            FileTreePanelMessage(
+              title: title, detail: model.remoteRecoveryDetail ?? detail,
+              recoveryRequest: model.remoteRecoveryRequest, dispatch: dispatch)
+          case .rows(let limited, let totalEntryCount):
+            FileTreePanelRows(
+              model: model,
+              state: $state,
+              dispatch: dispatch,
+              selectEntry: selectEntry,
+              limited: limited,
+              totalEntryCount: totalEntryCount
+            )
+          }
         }
       }
+      .id(isShowingSearch)
+      .transition(ChromeMotion.fade)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .onChange(of: state.searchQuery) { _, _ in
@@ -204,6 +208,10 @@ struct FileTreePanelView: View {
     .onChange(of: model.visibleSearchRows(for: state).map(\.id)) { _, _ in
       state.reconcileSearchSelection(model: model)
     }
+  }
+
+  private var isShowingSearch: Bool {
+    model.allowsSearch && state.hasActiveSearch && !model.isRemote
   }
 
   private func moveSearchSelection(_ offset: Int) {
@@ -538,10 +546,13 @@ private struct FileTreePanelRows: View {
             isSelected: model.selectedEntryID == row.id,
             isExpanded: model.state.expandedEntryIDs.contains(row.id),
             primaryAction: { run(state.primaryAction(rowID: row.id, model: model)) },
-            toggleExpansion: { run(state.toggleExpansion(rowID: row.id, model: model)) },
+            toggleExpansion: {
+              ChromeMotion.animate { run(state.toggleExpansion(rowID: row.id, model: model)) }
+            },
             dispatch: dispatch,
             model: model
           )
+          .transition(ChromeMotion.fade)
         }
       }
     }
@@ -628,8 +639,9 @@ private struct FileTreePanelRowView: View {
   var body: some View {
     HStack(spacing: 6) {
       Button(action: toggleExpansion) {
-        Image(systemName: disclosureSymbol)
+        Image(systemName: "chevron.right")
           .font(IbudoTheme.iconFont(size: 9, weight: .semibold))
+          .disclosureRotation(isExpanded)
           .foregroundStyle(row.isContainer ? AppChromeStyle.tertiaryText : Color.clear)
           .frame(width: IbudoTheme.scaled(12), height: IbudoTheme.scaled(18))
       }
@@ -664,10 +676,6 @@ private struct FileTreePanelRowView: View {
     .ibudoContextMenu {
       FileTreePanelContextMenu.items(row: row, model: model, dispatch: dispatch)
     }
-  }
-
-  private var disclosureSymbol: String {
-    isExpanded ? "chevron.down" : "chevron.right"
   }
 }
 

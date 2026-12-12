@@ -15,13 +15,15 @@ struct CommandPalettePills: View {
     }
     .padding(.horizontal, CommandPaletteListLayout.pillBottomInset)
     .padding(.bottom, CommandPaletteListLayout.pillBottomInset)
-    .allowsHitTesting(false)
+    .chromeAnimation(
+      value: [model.feedback != nil, model.showsPrimaryAction, model.showsActionsAffordance])
+      .allowsHitTesting(false)
   }
 
   @ViewBuilder
   private var leadingPill: some View {
     if let feedback = model.feedback {
-      pill { pillText(feedback) }
+      pill { pillText(feedback) }.transition(.opacity)
     }
   }
 
@@ -39,6 +41,7 @@ struct CommandPalettePills: View {
           CommandPaletteShortcutKeys(display: ShortcutDisplay(strokes: [model.actionsShortcutKeys]))
         }
       }
+      .transition(.opacity)
     }
   }
 

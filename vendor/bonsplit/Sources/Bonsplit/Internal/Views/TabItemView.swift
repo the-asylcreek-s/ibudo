@@ -57,6 +57,10 @@ struct TabItemView: View {
   /// The grouped style's equal share of the row; nil sizes the tab to its title.
   var width: CGFloat? = nil
   var isPaneFocused = true
+  /// Shared by the tabs of one bar so the selection indicator slides between them.
+  var selectionNamespace: Namespace.ID? = nil
+
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var isGrouped: Bool { appearance.tabStyle == .grouped }
 
@@ -248,7 +252,13 @@ struct TabItemView: View {
     }
     .padding(.horizontal, appearance.scaled(TabBarMetrics.tabHorizontalPadding))
     .modifier(TabItemFrame(appearance: appearance, width: width, isSelected: isSelected))
-    .background(tabBackground.saturation(saturation))
+    .background(
+      tabBackground.saturation(saturation)
+        .animation(
+          reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.85), value: isSelected
+        )
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: isPaneFocused)
+    )
     .animation(.easeInOut(duration: 0.14), value: showsShortcutHint)
     .contentShape(Rectangle())
     // Middle click to close (macOS convention).
@@ -508,6 +518,7 @@ struct TabItemView: View {
     Group {
       if isSelected && isPaneFocused {
         Capsule().fill(Color.white.opacity(isPressed ? 0.1 : 0.04)).modifier(TabPillGlass())
+          .matchedSelection("pill", in: selectionNamespace)
       } else if isHovered || isPressed {
         Capsule().fill(TabBarColors.activeText(for: appearance).opacity(isPressed ? 0.14 : 0.08))
       }
@@ -529,6 +540,7 @@ struct TabItemView: View {
         Rectangle()
           .fill(TabBarColors.accent(for: appearance))
           .frame(height: TabBarMetrics.activeIndicatorHeight)
+          .matchedSelection("accent", in: selectionNamespace)
       }
 
       // Right border separator
@@ -872,5 +884,12 @@ private struct TabPillGlass: ViewModifier {
     } else {
       content.background(.thickMaterial, in: Capsule())
     }
+  }
+}
+
+extension View {
+  @ViewBuilder
+  fileprivate func matchedSelection(_ id: String, in namespace: Namespace.ID?) -> some View {
+    if let namespace { matchedGeometryEffect(id: id, in: namespace) } else { self }
   }
 }

@@ -19,6 +19,14 @@ struct PaneProgressBarView: View {
   var store: PaneStatusStore = .shared
 
   var body: some View {
+    // Bonsplit disables animations across pane content to protect the Metal surface;
+    // the bar is plain SwiftUI, so it opts back in.
+    ZStack { bar }
+      .transaction { $0.disablesAnimations = false }
+  }
+
+  @ViewBuilder
+  private var bar: some View {
     if let bar = store.status(for: paneID).bar {
       GeometryReader { geometry in
         Rectangle()
@@ -26,9 +34,11 @@ struct PaneProgressBarView: View {
           .frame(
             width: geometry.size.width * CGFloat(bar.percent) / 100, height: geometry.size.height
           )
-          .animation(.easeInOut(duration: 0.2), value: bar.percent)
+          .chromeAnimation(.easeInOut(duration: 0.2), value: bar.percent)
+          .chromeAnimation(.easeInOut(duration: 0.2), value: bar.tone)
       }
       .frame(height: 2)
+      .transition(ChromeMotion.fade)
       .clipped()
       .allowsHitTesting(false)
       .accessibilityElement(children: .ignore)

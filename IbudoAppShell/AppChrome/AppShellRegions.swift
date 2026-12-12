@@ -151,8 +151,8 @@ struct WorkspaceTabButton: View {
   let tab: WorkspaceTabStripItem
   let selectTab: () -> Void
   weak var dragOwner: WorkspaceTabDragScrollView?
-  /// Set in the floating bar: capsule fills, with the selection sliding between tabs.
-  var floatingHighlight: Namespace.ID?
+  /// Floating bar: capsule hover fill. The strip draws the selection marker behind all tabs.
+  var floating = false
   @State private var isHovered = false
 
   var body: some View {
@@ -181,24 +181,12 @@ struct WorkspaceTabButton: View {
     .frame(width: AppChromeStyle.workspaceTabButtonWidth(index: tab.index, title: tab.title))
     .frame(height: AppChromeStyle.tabStripHeight)
     .background {
-      if let floatingHighlight {
-        ZStack {
-          if isHovered { Capsule().fill(AppChromeStyle.selectedTabFill) }
-          if tab.isSelected {
-            Capsule().fill(AppChromeStyle.selectedText.opacity(0.14))
-              .matchedGeometryEffect(id: "selected", in: floatingHighlight)
-          }
+      if floating {
+        if isHovered {
+          Capsule().fill(AppChromeStyle.selectedTabFill).padding(.vertical, IbudoTheme.scaled(2))
         }
-        .padding(.vertical, IbudoTheme.scaled(2))
       } else if isHovered {
         AppChromeStyle.selectedTabFill
-      }
-    }
-    .overlay(alignment: .bottom) {
-      if tab.isSelected && floatingHighlight == nil {
-        Rectangle()
-          .fill(AppChromeStyle.selectedText)
-          .frame(height: AppChromeStyle.workspaceTabActiveHairlineHeight)
       }
     }
     .accessibilityLabel(tab.title)
@@ -311,6 +299,17 @@ struct RightSidebarView: View {
   }
 
   var body: some View {
+    ZStack {
+      panelContent
+        .id(activeMode.id)
+        .transition(.opacity)
+    }
+    .chromeAnimation(value: activeMode.id)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .background(AppChromeStyle.regionSunkenFill)
+  }
+
+  private var panelContent: some View {
     VStack(spacing: 0) {
       if unavailable && activeMode.id != .activity {
         ThemedUnavailableView(
@@ -381,7 +380,6 @@ struct RightSidebarView: View {
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .background(AppChromeStyle.regionSunkenFill)
   }
 }
 
@@ -429,10 +427,14 @@ struct StatusBarView: View {
             if sourceCommentCount > 0 {
               Text("\(sourceCommentCount)")
                 .monospacedDigit()
+                .contentTransition(.numericText())
+                .transition(.opacity)
                 .accessibilityIdentifier("status-source-comments-count")
             }
           }
           .foregroundStyle(isComposerVisible ? IbudoTheme.accent : AppChromeStyle.secondaryText)
+          .chromeAnimation(value: sourceCommentCount)
+          .chromeAnimation(value: isComposerVisible)
           .frame(minWidth: IbudoTheme.scaled(22), minHeight: AppChromeStyle.smallControlHeight)
           .contentShape(Rectangle())
         }
@@ -453,6 +455,7 @@ struct StatusBarView: View {
             .foregroundStyle(
               isActive(mode) ? IbudoTheme.accent : AppChromeStyle.secondaryText
             )
+            .chromeAnimation(value: isActive(mode))
             .frame(width: IbudoTheme.scaled(22), height: AppChromeStyle.smallControlHeight)
         }
         .buttonStyle(.plain)

@@ -29,21 +29,30 @@ struct CenterShellView: View {
       )
       .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-      if let visibleComposerModel {
-        ComposerDrawerView(
-          model: visibleComposerModel,
-          updateDraftBody: updateComposerDraft,
-          removeSourceComment: removeComposerSourceComment,
-          openSourceComment: openComposerSourceComment,
-          removeAllSourceComments: removeAllComposerSourceComments,
-          dispatchAction: dispatchComposerAction,
-          recordFocusTrace: recordComposerFocusTrace,
-          focusRequests: focusRequests
-        )
-        .frame(height: visibleComposerModel.drawerHeight)
+      ZStack(alignment: .bottom) {
+        if let visibleComposerModel {
+          ComposerDrawerView(
+            model: visibleComposerModel,
+            updateDraftBody: updateComposerDraft,
+            removeSourceComment: removeComposerSourceComment,
+            openSourceComment: openComposerSourceComment,
+            removeAllSourceComments: removeAllComposerSourceComments,
+            dispatchAction: dispatchComposerAction,
+            recordFocusTrace: recordComposerFocusTrace,
+            focusRequests: focusRequests
+          )
+          .frame(height: visibleComposerModel.drawerHeight)
+          .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
       }
+      // Slides the drawer itself in and out.
+      .chromeAnimation(.easeOut(duration: 0.2), value: visibleComposerModel != nil)
     }
+    // Showing, hiding, expanding and compacting ease the drawer and the panes' reserved height
+    // together (accepted live); Bonsplit keeps the terminal surfaces themselves from animating.
+    .chromeAnimation(.easeOut(duration: 0.2), value: visibleComposerModel?.drawerHeight)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .clipped()
     .background(AppChromeStyle.regionSunkenFill)
   }
 }

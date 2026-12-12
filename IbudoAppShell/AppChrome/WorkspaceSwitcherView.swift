@@ -428,7 +428,9 @@ private struct WorkspaceSwitcherMenu: View {
         || press.modifiers.contains(.shift)
       guard let highlight, let index = entries.firstIndex(of: highlight) else { return .ignored }
       let offset = backward ? entries.count - 1 : 1
-      highlightedEntry = entries[(index + offset) % entries.count]
+      ChromeMotion.animate(.easeOut(duration: 0.12)) {
+        highlightedEntry = entries[(index + offset) % entries.count]
+      }
       return .handled
     }
     .onKeyPress(.return) {

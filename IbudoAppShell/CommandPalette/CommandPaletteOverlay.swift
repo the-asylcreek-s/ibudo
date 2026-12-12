@@ -293,6 +293,7 @@ public struct CommandPaletteOverlay: View {
 
   public var body: some View {
     ZStack { paletteContent }
+      .chromeAnimation(value: controller.isOpen)
       .background(CommandPaletteKeyboardHost(controller: controller, hints: hints))
       .onChange(of: controller.isOpen) { hints.reset() }
       .onChange(of: controller.isActionListOpen) { hints.reset() }
@@ -346,8 +347,10 @@ public struct CommandPaletteOverlay: View {
                 .padding(.top, CommandPaletteActionListLayout.topInset)
                 .padding(.trailing, CommandPaletteActionListLayout.trailingInset)
                 .zIndex(1)
+                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
               }
             }
+            .chromeAnimation(value: controller.isActionListOpen)
           }
           .position(
             x: geometry.size.width / 2,
@@ -355,6 +358,7 @@ public struct CommandPaletteOverlay: View {
           )
         }
       }
+      .transition(.opacity.combined(with: .scale(scale: 0.98)))
     }
   }
 }
@@ -464,6 +468,8 @@ private struct CommandPaletteActionListPanel: View {
         style: .continuous
       )
     )
+    // Inside the palette's glass container an animated insert would otherwise morph out of the palette glass.
+    .glassEffectTransition(.identity)
     .contentShape(Rectangle())
     .onTapGesture {}
   }
@@ -473,7 +479,7 @@ private struct CommandPaletteActionListPanel: View {
       return
     }
     if animated {
-      withAnimation(.easeOut(duration: 0.12)) {
+      ChromeMotion.animate(.easeOut(duration: 0.12)) {
         proxy.scrollTo(rowID)
       }
     } else {
@@ -500,6 +506,7 @@ private struct CommandPalettePanel: View {
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
             .background(AppChromeStyle.chipFill, in: RoundedRectangle(cornerRadius: 4))
+            .transition(.opacity.combined(with: .move(edge: .leading)))
         }
 
         CommandPaletteSearchField(
@@ -519,6 +526,7 @@ private struct CommandPalettePanel: View {
           onRunRow: { controller.runRow(at: $0) }
         )
       }
+      .chromeAnimation(value: controller.activeScope?.title)
       .frame(height: CommandPaletteListLayout.searchFieldHeight)
       .padding(.horizontal, 16)
 
@@ -604,7 +612,7 @@ private struct CommandPaletteRows: View {
     )
     guard target != scrollOffset else { return }
     if animated {
-      withAnimation(.easeOut(duration: 0.12)) { scrollPosition.scrollTo(y: target) }
+      ChromeMotion.animate(.easeOut(duration: 0.12)) { scrollPosition.scrollTo(y: target) }
     } else {
       scrollPosition.scrollTo(y: target)
     }

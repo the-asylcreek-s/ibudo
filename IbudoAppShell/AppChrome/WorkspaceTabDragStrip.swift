@@ -305,7 +305,6 @@ private struct WorkspaceTabDragContent: View {
   let dispatch: (ActionRequest) -> ActionDispatchResult
   var floating = false
   var allTabIDs: [WorkspaceTabID]?
-  @Namespace private var highlight
 
   private var order: [WorkspaceTabID] { allTabIDs ?? model.tabs.map(\.id) }
 
@@ -314,8 +313,9 @@ private struct WorkspaceTabDragContent: View {
       ForEach(model.tabs) { tab in
         WorkspaceTabButton(
           tab: tab, selectTab: { _ = model.selectTab(tab.id, dispatch: dispatch) },
-          dragOwner: owner, floatingHighlight: floating ? highlight : nil
+          dragOwner: owner, floating: floating
         )
+        .transition(.opacity)
         .ibudoContextMenu {
           [
             .action(title: "Rename Tab...") {
@@ -341,8 +341,43 @@ private struct WorkspaceTabDragContent: View {
       Spacer(minLength: 0)
     }
     .frame(height: AppChromeStyle.tabStripHeight)
-    .animation(
-      floating ? .spring(response: 0.42, dampingFraction: 0.72) : nil, value: model.selectedTabID)
+    // Opening, closing and reordering tabs slide the strip; new and closed tabs fade.
+    .chromeAnimation(ChromeMotion.selectionSpring, value: model.tabs.map(\.id))
+    .background(alignment: .leading) { selectionMarker }
+  }
+
+  /// One marker behind the strip, placed from the tab widths, so it always slides to the selected
+  /// tab. A per-tab marker matched across tabs dropped the slide in this hosted strip.
+  @ViewBuilder
+  private var selectionMarker: some View {
+    if let frame = selectedTabFrame {
+      Group {
+        if floating {
+          Capsule().fill(AppChromeStyle.selectedText.opacity(0.14))
+            .padding(.vertical, IbudoTheme.scaled(2))
+        } else {
+          Rectangle()
+            .fill(AppChromeStyle.selectedText)
+            .frame(height: AppChromeStyle.workspaceTabActiveHairlineHeight)
+            .frame(maxHeight: .infinity, alignment: .bottom)
+        }
+      }
+      .frame(width: frame.width)
+      .offset(x: frame.minX)
+      .chromeAnimation(ChromeMotion.selectionSpring, value: frame)
+    }
+  }
+
+  private var selectedTabFrame: CGRect? {
+    var minX: CGFloat = 0
+    for tab in model.tabs {
+      let width = AppChromeStyle.workspaceTabButtonWidth(index: tab.index, title: tab.title)
+      if tab.id == model.selectedTabID {
+        return CGRect(x: minX, y: 0, width: width, height: AppChromeStyle.tabStripHeight)
+      }
+      minX += width
+    }
+    return nil
   }
 
   private func move(_ id: WorkspaceTabID, offset: Int) {

@@ -25,7 +25,7 @@ final class AppShellRightSidebarSplitViewTests: XCTestCase {
       minimumSidebarWidth: 150, idealSidebarWidth: 200, maximumSidebarWidth: 300)
     container.layoutSubtreeIfNeeded()
     let leadingHost = try XCTUnwrap(container.splitView.arrangedSubviews.first)
-    weak var sidebarHost = container.splitView.arrangedSubviews.last as? NSHostingView<Text>
+    weak var sidebarHost = container.sidebarHost
     container.splitView.setPosition(549, ofDividerAt: 0)
     container.layoutSubtreeIfNeeded()
     let userWidth = try XCTUnwrap(sidebarHost).frame.width
@@ -34,7 +34,7 @@ final class AppShellRightSidebarSplitViewTests: XCTestCase {
     XCTAssertTrue(container.collapseSidebar())
     XCTAssertFalse(container.collapseSidebar())
     XCTAssertNotNil(sidebarHost)
-    XCTAssertNil(sidebarHost?.superview)
+    XCTAssertFalse(try XCTUnwrap(sidebarHost).isDescendant(of: container.splitView))
     XCTAssertEqual(container.splitView.arrangedSubviews.count, 1)
     window.setContentSize(NSSize(width: 1000, height: 500))
     container.layoutSubtreeIfNeeded()
@@ -49,7 +49,7 @@ final class AppShellRightSidebarSplitViewTests: XCTestCase {
     XCTAssertFalse(container.restoreSidebar())
     container.layoutSubtreeIfNeeded()
     XCTAssertTrue(container.splitView.arrangedSubviews.first === leadingHost)
-    XCTAssertTrue(container.splitView.arrangedSubviews.last === sidebarHost)
+    XCTAssertTrue(try XCTUnwrap(sidebarHost).isDescendant(of: container.splitView))
     XCTAssertEqual(container.splitView.arrangedSubviews.count, 2)
     XCTAssertEqual(try XCTUnwrap(sidebarHost).frame.width, userWidth, accuracy: 1)
     XCTAssertEqual(container.splitView.holdingPriorityForSubview(at: 1), .defaultHigh)

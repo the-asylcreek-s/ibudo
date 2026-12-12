@@ -68,18 +68,16 @@ struct GitPanelNativeDiffList: View {
     VStack(spacing: 0) {
       if model.showsCommitControls { toolbar(rows: rows, displayedRows: displayedRows) }
       if rows.count > GitSidebarDiffState.multiFileLimit { largeDiffToolbar(rows: rows) }
-      HSplitView {
-        // Measure text at the allocated pane width, not HSplitView's speculative minimum width.
+      GitDiffRailSplit(isRailPresented: displaysFileTree) {
+        // Measure text at the allocated pane width, not the split's speculative minimum width.
         GeometryReader { geometry in
           diffList(width: geometry.size.width, rows: rows, displayedRows: displayedRows)
-        }.frame(minWidth: 120, maxWidth: .infinity)
-        if displaysFileTree {
-          GitSidebarFileNavigator(rows: rows,
-            selectedPath: rows.count > GitSidebarDiffState.multiFileLimit ? displayedRows.first?.path : model.selectedPath,
-            statistics: preview.availableStatistics, reviewedPaths: preview.reviewedPaths, isEnabled: context != nil && !model.isRetargeting,
-            select: selectFile, filterBinding: $fileFilter)
-            .frame(minWidth: 120, idealWidth: 220, maxWidth: 500)
         }
+      } rail: {
+        GitSidebarFileNavigator(rows: rows,
+          selectedPath: rows.count > GitSidebarDiffState.multiFileLimit ? displayedRows.first?.path : model.selectedPath,
+          statistics: preview.availableStatistics, reviewedPaths: preview.reviewedPaths, isEnabled: context != nil && !model.isRetargeting,
+          select: selectFile, filterBinding: $fileFilter)
       }
       .onGeometryChange(for: Bool.self) { $0.size.width >= Self.fileTreeMinimumWidth } action: { fitsFileTree = $0 }
     }
@@ -249,12 +247,14 @@ struct GitPanelNativeDiffList: View {
             GitPanelSectionRefreshMessage(message: message).padding(10)
           }
           if let clean = model.cleanStateTitle {
-            Text(clean).font(AppChromeStyle.bodyFont(size: 11)).padding(24)
+            Text(clean).font(AppChromeStyle.bodyFont(size: 11)).padding(24).transition(
+              ChromeMotion.fade)
           } else if rows.isEmpty, model.hasRepositorySnapshot, !model.isWorkingTreeTruncated {
             Text("No uncommitted changes")
-              .font(AppChromeStyle.bodyFont(size: 11)).padding(24)
+              .font(AppChromeStyle.bodyFont(size: 11)).padding(24).transition(ChromeMotion.fade)
           } else if displayedRows.isEmpty, !rows.isEmpty {
             Text("No matching files").font(AppChromeStyle.bodyFont(size: 11)).padding(24)
+              .transition(ChromeMotion.fade)
           }
           if preview.showsStatisticsFailure {
             Text("Change counts unavailable. Expand a file to retry its diff.")
@@ -265,6 +265,7 @@ struct GitPanelNativeDiffList: View {
               fileHeader(for: row, isPinned: isPinned)
             } content: {
               diffContent(for: row, width: width)
+                .transition(ChromeMotion.fade)
             }
             .id(row.path)
           }
