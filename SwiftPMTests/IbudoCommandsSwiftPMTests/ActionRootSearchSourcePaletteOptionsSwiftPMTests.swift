@@ -25,7 +25,7 @@ struct ActionRootSearchSourcePaletteOptionsSwiftPMTests {
     // The variants' own IDs stay out of the root list.
     #expect(rows.map(\.id) == ["action:git.fetch", "action:diagnostics.copy_action_context"])
     let fetch = rows[0]
-    #expect(fetch.primaryAction.title == "Open Command" && fetch.primaryAction.enabled)
+    #expect(fetch.primaryAction.title == "Run" && fetch.primaryAction.enabled)
     #expect(fetch.secondaryActions.map(\.title) == ["Fetch and Prune", "Fetch All Remotes"])
     #expect(fetch.secondaryActions.map(\.actionID) == ["git.fetch_prune", "git.fetch_all"])
     #expect(fetch.secondaryActions.allSatisfy { $0.enabled })

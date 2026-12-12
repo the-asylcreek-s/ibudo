@@ -14,7 +14,7 @@ enum RootSearchRowFixture {
     category: String = "System",
     context: ActionContext = .workspace,
     shortcut: ShortcutDisplay? = nil,
-    primaryActionTitle: String = "Open Command",
+    primaryActionTitle: String = "Run",
     secondaryActions: [RootSearchAction]? = nil,
     actionCategory: ActionCategory? = nil
   ) -> RootSearchRow {

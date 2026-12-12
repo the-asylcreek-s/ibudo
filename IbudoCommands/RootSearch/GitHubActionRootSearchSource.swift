@@ -126,7 +126,7 @@ public struct GitHubActionRootSearchSource: Sendable {
       subtitle: "git", category: "Navigation", typeLabel: "Command",
       actionID: actionID, context: .gitPanel,
       primaryAction: RootSearchAction(
-        title: "Open Command", actionID: actionID, payload: payload, enabled: true),
+        title: "Run", actionID: actionID, payload: payload, enabled: true),
       secondaryActions: [
         RootSearchAction(title: "Actions", actionID: nil, enabled: false)
       ],
