@@ -96,12 +96,16 @@ final class SettingsConfigurationTests: XCTestCase {
 
   func testNewItemPositionsApplyLiveWithoutReloadingTerminals() throws {
     var terminalReloads = 0
-    var reloadedPositions: [NewItemPosition] = []
+    var reloadedPane: NewItemPosition?
+    var reloadedTab: NewItemPosition?
     owner.applyTerminals = { _ in
       terminalReloads += 1
       return TerminalConfigReloadSummary(appliedCount: 1)
     }
-    owner.didReload = { reloadedPositions.append($0.config.terminal.newPanePosition) }
+    owner.didReload = {
+      reloadedPane = $0.config.terminal.newPanePosition
+      reloadedTab = $0.config.terminal.newTabPosition
+    }
     for setting in [ConfigurationSetting.newPanePosition, .newTabPosition] {
       XCTAssertEqual(setting.applyTiming, .live)
       XCTAssertEqual(setting.value(in: owner.current.config), "end")
@@ -114,7 +118,8 @@ final class SettingsConfigurationTests: XCTestCase {
     XCTAssertEqual(owner.current.config.terminal.newPanePosition, .afterCurrent)
     XCTAssertEqual(owner.current.config.terminal.newTabPosition, .afterCurrent)
     XCTAssertEqual(terminalReloads, 0)
-    XCTAssertTrue(reloadedPositions.contains(.afterCurrent))
+    XCTAssertEqual(reloadedPane, .afterCurrent)
+    XCTAssertEqual(reloadedTab, .afterCurrent)
   }
 
   func testIndependentKeymapFailureDoesNotBlockConfigSave() throws {

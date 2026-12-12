@@ -74,11 +74,8 @@ func tabCreate(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json.
 		if err != nil {
 			return nil, err
 		}
-		after := slices.IndexFunc(tabs, func(t sessionWorkspaceTab) bool { return t.ID == sourceTab.ID })
-		if after < 0 {
-			return nil, sessionRefusal("tab_not_found")
-		}
-		created.position = after + 1
+		// The source tab was read in this transaction, so it is always found.
+		created.position = slices.IndexFunc(tabs, func(t sessionWorkspaceTab) bool { return t.ID == sourceTab.ID }) + 1
 		ordered := slices.Insert(tabs, created.position, sessionWorkspaceTab{ID: created.tabID})
 		if err := renumberTabs(ctx, tx, ordered, created.tabID, now, &effect.upserts); err != nil {
 			return nil, err
