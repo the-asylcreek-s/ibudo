@@ -45,6 +45,8 @@ struct TerminalConfigRuntimeBridge {
       let policy = GhosttyTerminalRuntimeAdapter.ownerLaunchPolicy(
         for: effective,
         whenLastPaneExits: whenLastPaneExits ?? configuration?.config.terminal.whenLastPaneExits ?? .default,
+        newPanePosition: configuration?.config.terminal.newPanePosition ?? .default,
+        newTabPosition: configuration?.config.terminal.newTabPosition ?? .default,
         controlSocketPath: controlSocketPath)
     else { throw ServerServiceError.invalidResponse }
     return policy
