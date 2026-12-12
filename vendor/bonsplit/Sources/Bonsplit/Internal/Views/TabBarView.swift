@@ -226,7 +226,9 @@ struct TabBarView: View {
               }
             }
             .overlay(alignment: .trailing) {
-              if isGrouped && !isSolo && splitViewController.draggingTab != nil { groupedEndDropTarget }
+              if isGrouped && !isSolo && splitViewController.draggingTab != nil {
+                groupedEndDropTarget
+              }
             }
             .animation(
               isGrouped ? .spring(response: 0.3, dampingFraction: 0.8) : nil, value: dropTargetIndex
