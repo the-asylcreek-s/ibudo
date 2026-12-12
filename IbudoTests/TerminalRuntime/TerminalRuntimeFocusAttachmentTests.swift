@@ -34,6 +34,31 @@ final class TerminalRuntimeFocusAttachmentTests: XCTestCase {
     XCTAssertEqual(registry.focusedPaneID, surviving)
   }
 
+  func testPendingFocusForRestoredPaneSurvivesReconnectButNotRemoval() {
+    for removed in [false, true] {
+      let registry = TerminalRuntimeRegistry(adapter: AttachmentFocusTerminalRuntimeAdapter())
+      let paneID: PaneContentID = "restored"
+      let window = NSWindow()
+      registry.bindMainWindow(window)
+      let container = TerminalHostContainerView(
+        registry: registry, paneContentID: paneID, isFocused: false)
+      window.contentView = container
+      XCTAssertFalse(registry.focus(paneID, intendedWindowID: "main-window"))
+
+      if removed {
+        registry.detachFromLayout(paneID)
+      } else {
+        registry.detachRenderer(paneID)
+      }
+      _ = registry.prepareLocalTerminal(
+        LocalTerminalLaunchRequest(
+          workspaceTabID: "tab", paneContentID: paneID, paneIndex: 1, requestedCWD: "/"))
+      container.repairHost()
+
+      XCTAssertEqual(registry.isFocusRealized(paneID, in: window), !removed)
+    }
+  }
+
   func testRealizedFocusRequiresExpectedHostWindowIdentity() {
     let adapter = AttachmentFocusTerminalRuntimeAdapter()
     let registry = TerminalRuntimeRegistry(adapter: adapter)
