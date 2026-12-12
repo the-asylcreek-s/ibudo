@@ -189,6 +189,8 @@ struct TabItemView: View {
               : TabBarColors.inactiveText(for: appearance)
           )
           .saturation(saturation)
+          // A grouped tab has a fixed width, so its title is served before its badge.
+          .layoutPriority(isGrouped ? 1 : 0)
 
         if let badge = tab.leadingBadge {
           HStack(spacing: appearance.scaled(1)) {
@@ -207,8 +209,7 @@ struct TabItemView: View {
             TabBarColors.activeText(for: appearance).opacity(0.08),
             in: RoundedRectangle(cornerRadius: 4)
           )
-          .frame(maxWidth: appearance.scaled(96)).fixedSize(horizontal: true, vertical: false)
-          .layoutPriority(1)
+          .modifier(TabBadgeFrame(appearance: appearance))
           .safeHelp(tab.tooltip == nil ? badge : nil)
         }
 
@@ -863,6 +864,7 @@ private struct TabItemFrame: ViewModifier {
   func body(content: Content) -> some View {
     if appearance.tabStyle == .grouped {
       content.frame(width: width, height: appearance.scaled(TabBarMetrics.groupedTabHeight))
+        .clipped()
     } else {
       content
         .offset(y: isSelected ? 0.5 : 0)
@@ -874,6 +876,40 @@ private struct TabItemFrame: ViewModifier {
         )
         .padding(.bottom, isSelected ? 1 : 0)
     }
+  }
+}
+
+/// A classic tab grows to fit its badge. A grouped tab's width is set by the row, so its badge
+/// truncates, keeping its dot and a few characters.
+private struct TabBadgeFrame: ViewModifier {
+  let appearance: BonsplitConfiguration.Appearance
+
+  func body(content: Content) -> some View {
+    if appearance.tabStyle == .grouped {
+      WidthCap(maxWidth: appearance.scaled(96)) { content }
+        .frame(minWidth: appearance.scaled(TabBarMetrics.groupedBadgeMinWidth), alignment: .leading)
+    } else {
+      content
+        .frame(maxWidth: appearance.scaled(96)).fixedSize(horizontal: true, vertical: false)
+        .layoutPriority(1)
+    }
+  }
+}
+
+/// Caps the width offered to its view but, unlike `.frame(maxWidth:)`, which takes all it is
+/// offered up to the cap, sizes to the view.
+private struct WidthCap: Layout {
+  let maxWidth: CGFloat
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let width = proposal.width.map { min($0, maxWidth) } ?? maxWidth
+    return subviews[0].sizeThatFits(ProposedViewSize(width: width, height: proposal.height))
+  }
+
+  func placeSubviews(
+    in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+  ) {
+    subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
   }
 }
 

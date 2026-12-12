@@ -100,12 +100,16 @@ struct TabBarView: View {
     isGrouped ? 0 : appearance.scaled(30)
   }
 
-  /// Grouped tabs share the row equally, down to a minimum, then the row scrolls. Classic tabs
-  /// size to their titles.
+  /// Grouped tabs share the row equally, down to a minimum that leaves room for a title and, when
+  /// any tab has one, a badge; then the row scrolls. Classic tabs size to their titles.
   private func tabWidth(in width: CGFloat) -> CGFloat? {
     guard isGrouped else { return nil }
     let share = (width - endDropWidth) / CGFloat(max(1, pane.tabs.count))
-    return max(appearance.scaled(TabBarMetrics.groupedTabMinWidth), floor(share))
+    let hasBadge = pane.tabs.contains { $0.leadingBadge != nil }
+    let minimum =
+      TabBarMetrics.groupedTabMinWidth
+      + (hasBadge ? TabBarMetrics.contentSpacing + TabBarMetrics.groupedBadgeMinWidth : 0)
+    return max(appearance.scaled(minimum), floor(share))
   }
 
   /// Where the tab being reordered within this grouped bar came from; nil for other drags.
