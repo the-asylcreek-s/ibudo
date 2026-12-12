@@ -88,6 +88,49 @@ extension GitRepositoryExecutionRuntimeTests {
     XCTAssertEqual(readCount, 1, "Same-directory rebind must not wait for another cache lookup")
   }
 
+  func testPickedRepositoryIsKeptPerFolderWhenFocusReturns() async throws {
+    // Discovery compares canonical roots, which the symlinked temp directory never matches; like the
+    // sibling discovery test, use a folder without symlinks in its path.
+    let root = FileManager.default.homeDirectoryForCurrentUser
+      .appendingPathComponent("Documents/ibudo-pick-test-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let folderOne = root.appendingPathComponent("one", isDirectory: true)
+    let folderTwo = root.appendingPathComponent("two", isDirectory: true)
+    let alpha = folderOne.appendingPathComponent("alpha", isDirectory: true)
+    let zulu = folderOne.appendingPathComponent("zulu", isDirectory: true)
+    let other = folderTwo.appendingPathComponent("other", isDirectory: true)
+    for repo in [alpha, zulu, other] {
+      try FileManager.default.createDirectory(
+        at: repo.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try FileManager.default.moveItem(at: try makeGitRepository(), to: repo)
+    }
+    let store = GitRepositoryStore()
+    let runtime = GitRepositoryExecutionRuntime(
+      repositoryStore: store,
+      operationQueue: GitOperationQueue(repositoryStore: store),
+      captureRemote: { _ in throw GitRemoteTransportError.unavailable })
+    let model = selectionModel(runtime: runtime, cacheLookup: { await store.model(for: $0) })
+    defer { model.close() }
+    func target(_ folder: URL, pane: PaneContentID) -> GitFocusedRepoTarget {
+      GitFocusedRepoTarget(
+        workspaceID: "workspace", workspaceTabID: "tab", sourcePaneContentID: pane,
+        sourcePaneTitle: "", sourcePaneIndex: 0, localCWD: folder.path, cwdSource: .shellReported)
+    }
+
+    _ = await model.retargetAndResolve(target(folderOne, pane: "one"))
+    let picked = try XCTUnwrap(
+      model.repositoryCandidates.first { $0.root.hasSuffix("/zulu") }, "zulu must be a candidate")
+    await cacheSnapshot(picked, in: store)
+    await model.selectRepository(picked)
+    XCTAssertEqual(model.state.resolvedContext?.repositoryID, picked)
+
+    _ = await model.retargetAndResolve(target(folderTwo, pane: "two"))
+    XCTAssertEqual(model.repositoryCandidates.count, 1)
+    _ = await model.retargetAndResolve(target(folderOne, pane: "one"))
+    XCTAssertEqual(model.state.resolvedContext?.repositoryID, picked)
+    XCTAssertEqual(model.executionBundle?.repositoryID, picked)
+  }
+
   func testDeletedLocalGitDirectoryCannotReuseCandidateWhenEnclosingRepositoryAppears() async throws
   {
     let directory = FileManager.default.homeDirectoryForCurrentUser

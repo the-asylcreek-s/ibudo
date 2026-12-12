@@ -471,6 +471,7 @@ targets:
           - ComposerSourceCommentProjectionTests.swift
           - ComposerSourceCommentsViewTests.swift
           - ConfigurationLaunchBootstrapTests.swift
+          - Diagnostics/ActivityDiagnosticsPanelLayoutTests.swift
           - Diagnostics/ActivityDiagnosticsOwnerTests.swift
           - Diagnostics/SSHImagePasteOwnerTests.swift
           - Diagnostics/UploadActivityOwnerTests.swift
@@ -873,6 +874,7 @@ targets:
     sources:
       - IbudoTests/Commands/WorkspaceTabActionTests.swift
       - IbudoTests/ConfigurationLaunchBootstrapTests.swift
+      - IbudoTests/Diagnostics/ActivityDiagnosticsPanelLayoutTests.swift
       - IbudoTests/Diagnostics/DiagnosticLifecycleRecorderTests.swift
       - IbudoTests/NvimSourceCommentTests.swift
       - IbudoTests/PaletteFrecencyPersistenceTests.swift

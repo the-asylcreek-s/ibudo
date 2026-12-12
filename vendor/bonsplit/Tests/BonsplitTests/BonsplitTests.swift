@@ -770,6 +770,50 @@ final class BonsplitTests: XCTestCase {
         XCTAssertEqual(segments.right, 0, accuracy: 0.0001)
     }
 
+    func testSoloPaneBlendsOnlyForOnePaneHoldingOneTab() throws {
+        var appearance = BonsplitConfiguration.Appearance(soloPaneBlendsWithContent: true)
+        appearance.tabStyle = .grouped
+        let pane = PaneState(tabs: [TabItem(title: "one")])
+        func blends(_ root: SplitNode) -> Bool {
+            TabBarStyling.blendsWithContent(appearance: appearance, rootNode: root)
+        }
+
+        XCTAssertTrue(blends(.pane(pane)))
+
+        pane.tabs.append(TabItem(title: "two"))
+        XCTAssertFalse(blends(.pane(pane)), "a second tab restores the bar")
+
+        pane.tabs.removeLast()
+        appearance.tabStyle = .classic
+        XCTAssertFalse(blends(.pane(pane)), "classic bars never blend")
+
+        appearance.tabStyle = .grouped
+        appearance.soloPaneBlendsWithContent = false
+        XCTAssertFalse(blends(.pane(pane)), "the flag gates the blend")
+    }
+
+    @MainActor
+    func testSoloPaneBlendFollowsSplitsAndClosedPanes() throws {
+        var config = BonsplitConfiguration()
+        config.appearance.soloPaneBlendsWithContent = true
+        config.appearance.tabStyle = .grouped
+        let controller = BonsplitController(configuration: config)
+        func blends() -> Bool {
+            TabBarStyling.blendsWithContent(
+                appearance: controller.configuration.appearance,
+                rootNode: controller.internalController.rootNode)
+        }
+        let paneId = try XCTUnwrap(controller.focusedPaneId)
+        XCTAssertEqual(controller.internalController.rootNode.allPanes.first?.tabs.count, 1)
+        XCTAssertTrue(blends())
+
+        let secondPane = try XCTUnwrap(controller.splitPane(paneId, orientation: .horizontal))
+        XCTAssertFalse(blends())
+
+        XCTAssertTrue(controller.closePane(secondPane))
+        XCTAssertTrue(blends())
+    }
+
     func testGroupedTabsPartToShowWhereAReorderedTabWouldLand() {
         func offsets(source: Int, target: Int) -> [CGFloat] {
             (0..<4).map { TabBarStyling.partingOffset(index: $0, source: source, target: target, width: 10) }

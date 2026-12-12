@@ -115,19 +115,28 @@ func tabReorder(ctx context.Context, _ *hostServices, tx *sql.Tx, arguments json
 	}
 
 	effect := &sessionEffect{}
+	if err := renumberTabs(ctx, tx, reordered, "", now, &effect.upserts); err != nil {
+		return nil, err
+	}
+	return effect, nil
+}
+
+// renumberTabs sets ordered's positions to 0..n-1 and writes only the rows whose
+// position changes, except skipID, a row the caller writes itself.
+func renumberTabs(ctx context.Context, tx *sql.Tx, ordered []sessionWorkspaceTab, skipID string, now time.Time, upserts *sessionSnapshot) error {
 	stamp := activity.Timestamp(now)
-	for position, tab := range reordered {
-		if tab.Position != nil && *tab.Position == position {
+	for position, tab := range ordered {
+		if tab.ID == skipID || (tab.Position != nil && *tab.Position == position) {
 			continue
 		}
 		index := position
 		tab.Position, tab.UpdatedAt = &index, stamp
 		if _, err := tx.ExecContext(ctx, "UPDATE session_workspace_tabs SET position = ?, updated_at = ? WHERE id = ?", index, stamp, tab.ID); err != nil {
-			return nil, err
+			return err
 		}
-		effect.upserts.WorkspaceTabs = append(effect.upserts.WorkspaceTabs, tab)
+		upserts.WorkspaceTabs = append(upserts.WorkspaceTabs, tab)
 	}
-	return effect, nil
+	return nil
 }
 
 func workspaceRename(ctx context.Context, _ *hostServices, tx *sql.Tx, arguments json.RawMessage, now time.Time) (*sessionEffect, error) {

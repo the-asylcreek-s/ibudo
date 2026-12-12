@@ -169,10 +169,25 @@ func previewPayload(id, tab, title, location string) string {
 		`"sanitizedEnvironmentOverrides":{},"updatedAt":"1970-01-01T00:00:00Z","version":1,"workspaceTabID":%q}`, location, title, id, tab)
 }
 
+const afterCurrentPolicy = `{"version":1,"newPanePosition":"after_current","newTabPosition":"after_current"}`
+
+// setTerminalPolicy publishes policy as the owner's terminal policy; empty publishes none.
+func setTerminalPolicy(t *testing.T, h *hostServices, policy string) {
+	t.Helper()
+	if policy == "" {
+		return
+	}
+	h.terminalPolicyPath = filepath.Join(t.TempDir(), "terminal-policy.json")
+	if err := saveTerminalPolicy(h.terminalPolicyPath, []byte(policy)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSessionPaneCreatePlacements(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name, source, placement string
+		policy                  string
 		root                    layout.Node
 		slots                   []layout.Slot
 		slotID                  string
@@ -183,6 +198,31 @@ func TestSessionPaneCreatePlacements(t *testing.T) {
 			name: "same slot", source: "p1", placement: "sameSlot", slotID: "s1",
 			root:      layoutTestSplitNode("b0", layout.AxisHorizontal, 0.5, layoutTestLeaf("s1"), layoutTestLeaf("s2")),
 			slots:     []layout.Slot{maskedSlot("s1", "p1", "N1"), maskedSlot("s2", "p2", "p3")},
+			positions: map[string]int{"p1": 0, "N1": 1, "p2": 2, "p3": 3}, upserted: []string{"N1", "p2", "p3"},
+		},
+		{
+			name: "same slot after the source", source: "p2", placement: "sameSlot", slotID: "s2", policy: afterCurrentPolicy,
+			root:      layoutTestSplitNode("b0", layout.AxisHorizontal, 0.5, layoutTestLeaf("s1"), layoutTestLeaf("s2")),
+			slots:     []layout.Slot{maskedSlot("s1", "p1"), maskedSlot("s2", "p2", "N1", "p3")},
+			positions: map[string]int{"p1": 0, "p2": 1, "N1": 2, "p3": 3}, upserted: []string{"N1", "p3"},
+		},
+		{
+			name: "same slot after the last pane appends", source: "p3", placement: "sameSlot", slotID: "s2", policy: afterCurrentPolicy,
+			root:      layoutTestSplitNode("b0", layout.AxisHorizontal, 0.5, layoutTestLeaf("s1"), layoutTestLeaf("s2")),
+			slots:     []layout.Slot{maskedSlot("s1", "p1"), maskedSlot("s2", "p2", "p3", "N1")},
+			positions: map[string]int{"p1": 0, "p2": 1, "p3": 2, "N1": 3}, upserted: []string{"N1"},
+		},
+		{
+			name: "same slot with the end policy appends", source: "p2", placement: "sameSlot", slotID: "s2", policy: `{"version":1,"newPanePosition":"end"}`,
+			root:      layoutTestSplitNode("b0", layout.AxisHorizontal, 0.5, layoutTestLeaf("s1"), layoutTestLeaf("s2")),
+			slots:     []layout.Slot{maskedSlot("s1", "p1"), maskedSlot("s2", "p2", "p3", "N1")},
+			positions: map[string]int{"p1": 0, "p2": 1, "p3": 2, "N1": 3}, upserted: []string{"N1"},
+		},
+		{
+			name: "split right ignores the policy", source: "p1", placement: "splitRight", slotID: "S1", policy: afterCurrentPolicy,
+			root: layoutTestSplitNode("b0", layout.AxisHorizontal, 0.5,
+				layoutTestSplitNode("B1", layout.AxisHorizontal, 0.5, layoutTestLeaf("s1"), layoutTestLeaf("S1")), layoutTestLeaf("s2")),
+			slots:     []layout.Slot{maskedSlot("s1", "p1"), maskedSlot("s2", "p2", "p3"), maskedSlot("S1", "N1")},
 			positions: map[string]int{"p1": 0, "N1": 1, "p2": 2, "p3": 3}, upserted: []string{"N1", "p2", "p3"},
 		},
 		{
@@ -202,6 +242,7 @@ func TestSessionPaneCreatePlacements(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := paneCreateHost(t, false)
+			setTerminalPolicy(t, h, tc.policy)
 			before := sessionRead(t, h)
 			pinSessionIDs(t, h, "N1", "S1", "B1")
 			reply, code := runCommand(h, "c1", "pane.create", createArguments("t1", tc.source, tc.placement, "terminal", ""))

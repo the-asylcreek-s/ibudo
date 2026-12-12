@@ -668,6 +668,23 @@ extension GhosttyTerminalRuntimeSPMTests {
     #expect(payload?["scrollbackLimitLines"] as? UInt == 2_000)
   }
 
+  @Test func testOwnerPolicyPublishesNewItemPositions() throws {
+    let configuration = EffectiveTerminalConfiguration(
+      contents: "", fingerprint: "positions-policy", layerNames: ["ibudo_toml"])
+    let defaults = try #require(GhosttyTerminalRuntimeAdapter.ownerLaunchPolicy(
+      for: configuration, whenLastPaneExits: .default))
+    let defaultPayload = try JSONSerialization.jsonObject(with: JSONEncoder().encode(defaults)) as? [String: Any]
+    #expect(defaultPayload?["newPanePosition"] as? String == "end")
+    #expect(defaultPayload?["newTabPosition"] as? String == "end")
+
+    let policy = try #require(GhosttyTerminalRuntimeAdapter.ownerLaunchPolicy(
+      for: configuration, whenLastPaneExits: .default,
+      newPanePosition: .afterCurrent, newTabPosition: .afterCurrent))
+    let payload = try JSONSerialization.jsonObject(with: JSONEncoder().encode(policy)) as? [String: Any]
+    #expect(payload?["newPanePosition"] as? String == "after_current")
+    #expect(payload?["newTabPosition"] as? String == "after_current")
+  }
+
   @Test func testOwnerPolicyPublishesResolvedAppearance() throws {
     let configuration = EffectiveTerminalConfiguration(
       contents: "background = #102030\npalette = 1=#123456\ncursor-style = bar\n",

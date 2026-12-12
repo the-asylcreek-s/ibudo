@@ -136,7 +136,7 @@ func createPane(ctx context.Context, h *hostServices, tx *sql.Tx, args *paneCrea
 	slotID := slot.ID
 	switch args.Placement {
 	case paneCreatePlacementSame:
-		err = state.AppendPane(slotID, paneID, now)
+		err = h.addPaneToSlot(state, slotID, args.SourcePaneID, paneID, now)
 	default:
 		var branchID string
 		if slotID, err = h.mintSessionID(); err == nil {
@@ -159,6 +159,16 @@ func createPane(ctx context.Context, h *hostServices, tx *sql.Tx, args *paneCrea
 		title = args.ssh.title
 	}
 	return writeNewPane(ctx, tx, args, panes, tabLayout, layoutVersion, paneID, slotID, title, contextKey, paneContext, now)
+}
+
+// addPaneToSlot adds a pane to the slot holding sourceID: right after it when the
+// owner's policy says so, else at the end.
+func (h *hostServices) addPaneToSlot(state *layout.State, slotID, sourceID, paneID string, now time.Time) error {
+	// A missing or invalid policy keeps the default, as for the last-pane exit.
+	if policy, _ := loadTerminalPolicy(h.terminalPolicyPath); policy.NewPanePosition == newPositionAfterCurrent {
+		return state.InsertPaneAfter(sourceID, paneID, now)
+	}
+	return state.AppendPane(slotID, paneID, now)
 }
 
 // writeNewPane stores a pane the layout already holds: its row, the siblings

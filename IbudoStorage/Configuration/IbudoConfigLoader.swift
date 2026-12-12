@@ -211,6 +211,14 @@ public struct IbudoConfigLoader {
         type: TerminalLastPaneExitPolicy.self
       )
     },
+    "terminal.new_pane_position": { value, config in
+      config.terminal.newPanePosition = try enumValue(
+        value, key: "terminal.new_pane_position", type: NewItemPosition.self)
+    },
+    "terminal.new_tab_position": { value, config in
+      config.terminal.newTabPosition = try enumValue(
+        value, key: "terminal.new_tab_position", type: NewItemPosition.self)
+    },
     "keymap.leader": { value, config in
       config.keymap.leader = try shortcut(value, key: "keymap.leader")
     },

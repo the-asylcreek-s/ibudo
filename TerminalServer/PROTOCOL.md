@@ -449,6 +449,10 @@ The server atomically replaces the private `terminal-policy.json` in
 `--state-dir`. Standalone owners can install the same file by atomically
 renaming it into place. Only `version: 1` is required.
 
+`newPanePosition` and `newTabPosition` are `end` (the default) or
+`after_current`; any other value makes the policy invalid. They decide where
+`pane.create` with `sameSlot`, `diff.open` and `tab.create` put the new item.
+
 ```json
 {
   "version": 1,
@@ -460,6 +464,8 @@ renaming it into place. Only `version: 1` is required.
   "scrollbackLimit": 10000000,
   "scrollbackLimitLines": 2000,
   "whenLastPaneExits": "close_workspace_tab",
+  "newPanePosition": "after_current",
+  "newTabPosition": "after_current",
   "appearance": {
     "colors": {"foreground": "#ebdbb2", "background": "#1d2021", "cursor-color": "#ebdbb2"},
     "palette": {"1": "#cc241d"},
@@ -721,7 +727,7 @@ the client can resend once before the original deadline, using the same
 | `pane.reorder_in_slot` | `{paneID,targetIndex}` | Moves the pane within its slot. See "Layout commands". |
 | `pane.split_with_pane` | `{paneID,targetSlotID,edge}` | Moves the pane into a new slot on one edge of a slot. See "Layout commands". |
 | `layout.set_ratio` | `{workspaceTabID,branchID,ratio}` | Sets a divider's ratio. See "Layout commands". |
-| `tab.create` | `{sourcePaneID}` | Adds a tab with one terminal at the end of the source pane's workspace. See below. |
+| `tab.create` | `{sourcePaneID}` | Adds a tab with one terminal at the end of the source pane's workspace, or after the source tab per the terminal policy. See below. |
 | `workspace.create` | `{name?}` | Adds a workspace with one tab and one terminal. See below. |
 | `workspace.delete` | `{workspaceID,acknowledged?}` | Deletes the workspace with its tabs and panes. See below. |
 | `file_preview.set_metadata` | `{paneID,metadata}` | Sets the preview metadata. |
@@ -770,7 +776,9 @@ writes nothing and records no batch. None of them moves selection.
 
 ##### `pane.create`
 
-`placement` is `sameSlot` (append to the source pane's slot), `splitRight` or
+`placement` is `sameSlot` (append to the source pane's slot, or insert right
+after the source pane when the terminal policy `newPanePosition` is
+`after_current`), `splitRight` or
 `splitBelow` (a new slot after the source slot, split horizontally or
 vertically). `kind` is `terminal`, `filePreview` or `browser`. `location` is required for
 `filePreview` and refused for the other kinds:
@@ -915,7 +923,7 @@ the same path. Arguments: `{workspaceTabID,sourcePaneID?,diff}`.
   name an `sshTerminal` pane of the tab, whose connection resolves the stash.
   Anything else is `invalid_diff`.
 - `sourcePaneID` is the pane the sender has selected; a new pane goes in its
-  slot, as `pane.create` places `sameSlot`. When absent the server uses
+  slot, as `pane.create` places `sameSlot` (including `newPanePosition`). When absent the server uses
   `diff.sourcePaneContentID`.
 - Reuse: the first Diff pane of the tab that a slot holds and that has the same
   `repositoryID` (by value, not spelling), `sourceWorkspaceID`,
@@ -1085,7 +1093,9 @@ never written: the app that asked selects what was created, once the rows have
 arrived. No command deletes the default workspace or leaves a workspace without
 tabs.
 
-- `tab.create` adds a tab at the end of the source pane's workspace, titled
+- `tab.create` adds a tab at the end of the source pane's workspace, or right
+  after the source tab when the terminal policy `newTabPosition` is
+  `after_current` (later tabs shift by one position), titled
   `Tab N` (N = tabs in the workspace + 1), with one terminal `Terminal 1` in a
   one-slot layout. The terminal starts in the source pane's reported directory,
   else its requested one, else the source tab's first terminal's, else the home

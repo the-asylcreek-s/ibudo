@@ -120,7 +120,7 @@ struct SettingsRootView: View {
         footer:
           "Changes reload supported local terminals. Existing SSH sessions require a restart. Shell integration cannot rerun shell startup scripts."
       )
-      settingsSection("Behavior", settings: [.lastPaneExit])
+      settingsSection("Behavior", settings: [.lastPaneExit, .newPanePosition, .newTabPosition])
     case ConfigurationSettingCategory.browser.rawValue:
       settingsSection("Browser", settings: [.searchEngine, .pullRequestDestination])
     case ConfigurationSettingCategory.shortcuts.rawValue:
