@@ -471,6 +471,7 @@ targets:
           - ComposerSourceCommentProjectionTests.swift
           - ComposerSourceCommentsViewTests.swift
           - ConfigurationLaunchBootstrapTests.swift
+          - ActivityDiagnosticsPanelLayoutTests.swift
           - Diagnostics/ActivityDiagnosticsOwnerTests.swift
           - Diagnostics/SSHImagePasteOwnerTests.swift
           - Diagnostics/UploadActivityOwnerTests.swift
@@ -871,6 +872,7 @@ targets:
     type: bundle.unit-test
     platform: macOS
     sources:
+      - IbudoTests/ActivityDiagnosticsPanelLayoutTests.swift
       - IbudoTests/Commands/WorkspaceTabActionTests.swift
       - IbudoTests/ConfigurationLaunchBootstrapTests.swift
       - IbudoTests/Diagnostics/DiagnosticLifecycleRecorderTests.swift
