@@ -772,6 +772,7 @@ final class BonsplitTests: XCTestCase {
 
     func testSoloPaneBlendsOnlyForOnePaneHoldingOneTab() throws {
         var appearance = BonsplitConfiguration.Appearance(soloPaneBlendsWithContent: true)
+        appearance.tabStyle = .grouped
         let pane = PaneState(tabs: [TabItem(title: "one")])
         func blends(_ root: SplitNode) -> Bool {
             TabBarStyling.blendsWithContent(appearance: appearance, rootNode: root)
@@ -783,6 +784,10 @@ final class BonsplitTests: XCTestCase {
         XCTAssertFalse(blends(.pane(pane)), "a second tab restores the bar")
 
         pane.tabs.removeLast()
+        appearance.tabStyle = .classic
+        XCTAssertFalse(blends(.pane(pane)), "classic bars never blend")
+
+        appearance.tabStyle = .grouped
         appearance.soloPaneBlendsWithContent = false
         XCTAssertFalse(blends(.pane(pane)), "the flag gates the blend")
     }
@@ -791,6 +796,7 @@ final class BonsplitTests: XCTestCase {
     func testSoloPaneBlendFollowsSplitsAndClosedPanes() throws {
         var config = BonsplitConfiguration()
         config.appearance.soloPaneBlendsWithContent = true
+        config.appearance.tabStyle = .grouped
         let controller = BonsplitController(configuration: config)
         func blends() -> Bool {
             TabBarStyling.blendsWithContent(

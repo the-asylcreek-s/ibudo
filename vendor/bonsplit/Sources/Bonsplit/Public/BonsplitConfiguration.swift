@@ -243,8 +243,8 @@ extension BonsplitConfiguration {
     public var chromeColors: ChromeColors
     public var usesSharedBackdrop: Bool
 
-    /// Draws the tab bar flush with its content while the layout is a single pane holding a
-    /// single tab: no pill, hairline, accent or separators, and the tab is centred in the row.
+    /// Draws a grouped (glass) tab bar flush with its content while the layout is a single pane
+    /// holding a single tab: no pill, and the tab is centred in the row. Classic bars ignore it.
     public var soloPaneBlendsWithContent: Bool
 
     // MARK: - Presets
