@@ -883,19 +883,21 @@ private struct TabItemFrame: ViewModifier {
   let isFlush: Bool
 
   func body(content: Content) -> some View {
-    if appearance.tabStyle == .grouped {
-      content.frame(width: width, height: appearance.scaled(TabBarMetrics.groupedTabHeight))
-        .clipped()
-    } else if isFlush {
+    if isFlush {
       // Its centring spacers would otherwise share the row with the drag zones beside it.
+      let height = appearance.scaled(
+        appearance.tabStyle == .grouped ? TabBarMetrics.groupedTabHeight : TabBarMetrics.tabHeight)
       content
         .frame(
           minWidth: appearance.scaled(TabBarMetrics.tabMinWidth),
           maxWidth: appearance.scaled(TabBarMetrics.tabMaxWidth),
-          minHeight: appearance.scaled(TabBarMetrics.tabHeight),
-          maxHeight: appearance.scaled(TabBarMetrics.tabHeight)
+          minHeight: height,
+          maxHeight: height
         )
         .fixedSize(horizontal: true, vertical: false)
+    } else if appearance.tabStyle == .grouped {
+      content.frame(width: width, height: appearance.scaled(TabBarMetrics.groupedTabHeight))
+        .clipped()
     } else {
       content
         .offset(y: isSelected ? 0.5 : 0)

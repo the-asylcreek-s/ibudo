@@ -106,10 +106,6 @@ struct TabBarView: View {
     TabBarStyling.blendsWithContent(appearance: appearance, rootNode: splitViewController.rootNode)
   }
 
-  /// A solo classic tab keeps its title width and sits between two empty drag zones, so the bar
-  /// still moves the window beside it. A solo grouped tab fills the row like any grouped tab.
-  private var centersSoloTab: Bool { isSolo && !isGrouped }
-
   private var tabRowHeight: CGFloat {
     appearance.scaled(isGrouped ? TabBarMetrics.groupedTabHeight : TabBarMetrics.tabHeight)
   }
@@ -122,8 +118,10 @@ struct TabBarView: View {
 
   /// Grouped tabs share the row equally, down to a minimum that leaves room for a title and, when
   /// any tab has one, a badge; then the row scrolls. Classic tabs size to their titles.
+  /// A solo tab in either style keeps its title width and sits between two empty drag zones, so
+  /// the bar still moves the window beside it.
   private func tabWidth(in width: CGFloat) -> CGFloat? {
-    guard isGrouped else { return nil }
+    guard isGrouped, !isSolo else { return nil }
     let share = (width - endDropWidth) / CGFloat(max(1, pane.tabs.count))
     let hasBadge = pane.tabs.contains { $0.leadingBadge != nil }
     let minimum =
@@ -214,21 +212,21 @@ struct TabBarView: View {
         ScrollViewReader { proxy in
           ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: appearance.scaled(TabBarMetrics.tabSpacing)) {
-              if centersSoloTab { emptySpaceZone(dropIndex: 0).frame(maxWidth: .infinity) }
+              if isSolo { emptySpaceZone(dropIndex: 0).frame(maxWidth: .infinity) }
               ForEach(Array(pane.tabs.enumerated()), id: \.element.id) { index, tab in
                 tabItem(for: tab, at: index, width: tabWidth)
                   .id(tab.id)
               }
 
               // Unified drop zone after the last tab.
-              if centersSoloTab {
+              if isSolo {
                 emptySpaceZone(dropIndex: pane.tabs.count).frame(maxWidth: .infinity)
               } else if !isGrouped {
                 dropZoneAfterTabs
               }
             }
             .overlay(alignment: .trailing) {
-              if isGrouped && splitViewController.draggingTab != nil { groupedEndDropTarget }
+              if isGrouped && !isSolo && splitViewController.draggingTab != nil { groupedEndDropTarget }
             }
             .animation(
               isGrouped ? .spring(response: 0.3, dampingFraction: 0.8) : nil, value: dropTargetIndex
@@ -236,9 +234,9 @@ struct TabBarView: View {
             .padding(.horizontal, appearance.scaled(TabBarMetrics.barPadding))
             .padding(.trailing, showSplitButtons ? appearance.scaled(114) : 0)
             .animation(nil, value: pane.tabs.map(\.id))
-            // Grouped tabs and a solo classic tab's drag zones fill the row; never narrower than
-            // it, so a row that fits can't be scrolled off its start, and a wider one scrolls.
-            .frame(minWidth: isGrouped || centersSoloTab ? rowWidth : nil, alignment: .leading)
+            // Grouped tabs and a solo tab's drag zones fill the row; never narrower than it, so a
+            // row that fits can't be scrolled off its start, and a wider one scrolls.
+            .frame(minWidth: isGrouped || isSolo ? rowWidth : nil, alignment: .leading)
             .background(
               GeometryReader { contentGeo in
                 Color.clear
