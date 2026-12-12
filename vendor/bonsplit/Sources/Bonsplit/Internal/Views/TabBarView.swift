@@ -236,10 +236,9 @@ struct TabBarView: View {
             .padding(.horizontal, appearance.scaled(TabBarMetrics.barPadding))
             .padding(.trailing, showSplitButtons ? appearance.scaled(114) : 0)
             .animation(nil, value: pane.tabs.map(\.id))
-            // Grouped tabs fill the row; never narrower than it, so a row that fits can't be
-            // scrolled off its start.
-            .frame(minWidth: isGrouped ? rowWidth : nil, alignment: .leading)
-            .frame(width: centersSoloTab ? rowWidth : nil)
+            // Grouped tabs and a solo classic tab's drag zones fill the row; never narrower than
+            // it, so a row that fits can't be scrolled off its start, and a wider one scrolls.
+            .frame(minWidth: isGrouped || centersSoloTab ? rowWidth : nil, alignment: .leading)
             .background(
               GeometryReader { contentGeo in
                 Color.clear

@@ -887,7 +887,15 @@ private struct TabItemFrame: ViewModifier {
       content.frame(width: width, height: appearance.scaled(TabBarMetrics.groupedTabHeight))
         .clipped()
     } else if isFlush {
-      content.frame(width: width, height: appearance.scaled(TabBarMetrics.tabHeight))
+      // Its centring spacers would otherwise share the row with the drag zones beside it.
+      content
+        .frame(
+          minWidth: appearance.scaled(TabBarMetrics.tabMinWidth),
+          maxWidth: appearance.scaled(TabBarMetrics.tabMaxWidth),
+          minHeight: appearance.scaled(TabBarMetrics.tabHeight),
+          maxHeight: appearance.scaled(TabBarMetrics.tabHeight)
+        )
+        .fixedSize(horizontal: true, vertical: false)
     } else {
       content
         .offset(y: isSelected ? 0.5 : 0)
