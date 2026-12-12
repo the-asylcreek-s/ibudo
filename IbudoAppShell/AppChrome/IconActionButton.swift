@@ -16,7 +16,8 @@ struct IconActionButton: View {
         .frame(width: IbudoTheme.scaled(26), height: IbudoTheme.scaled(26))
         .background(
           isActive ? IbudoTheme.accent.opacity(0.12) : Color.clear,
-          in: RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
+          in: RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius)
+        )
         .contentShape(Rectangle())
     }
     .buttonStyle(GitPanelButtonStyle())
