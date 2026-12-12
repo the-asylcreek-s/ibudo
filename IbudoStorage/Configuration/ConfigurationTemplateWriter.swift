@@ -133,6 +133,8 @@ public struct ConfigurationTemplateWriter {
 
     [terminal]
     when_last_pane_exits = \(tomlString(config.terminal.whenLastPaneExits.rawValue))
+    new_pane_position = \(tomlString(config.terminal.newPanePosition.rawValue))
+    new_tab_position = \(tomlString(config.terminal.newTabPosition.rawValue))
 
     [keymap]
     leader = \(tomlString(config.keymap.leader.normalized))

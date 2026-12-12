@@ -337,7 +337,7 @@ struct ConfigurationSourceEditorSwiftPMTests {
   }
 
   @Test func inventoryDefaultsValidateThroughLoader() {
-    #expect(ConfigurationSetting.allCases.count == 26)
+    #expect(ConfigurationSetting.allCases.count == 28)
     // Settings whose default is "absent" have no value to write back.
     for setting in ConfigurationSetting.allCases {
       let value = setting.value(in: .defaults)

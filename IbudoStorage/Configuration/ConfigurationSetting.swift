@@ -45,6 +45,8 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
   case ghosttyReadUserConfig = "ghostty.read_user_config"
   case shellIntegration = "terminal.profile.global.shell_integration"
   case lastPaneExit = "terminal.when_last_pane_exits"
+  case newPanePosition = "terminal.new_pane_position"
+  case newTabPosition = "terminal.new_tab_position"
   case searchEngine = "browser.default_search_engine"
   case pullRequestDestination = "browser.pull_request_open_destination"
   case leader = "keymap.leader"
@@ -63,7 +65,9 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
       .bottomBarFadedOpacity, .paneTabs, .uiFont, .uiFontStyle,
       .uiFontSize, .monoFont, .monoFontStyle, .monoFontSize, .monoFontWeight:
       .appearance
-    case .ghosttyConfigPath, .ghosttyReadUserConfig, .shellIntegration, .lastPaneExit: .terminal
+    case .ghosttyConfigPath, .ghosttyReadUserConfig, .shellIntegration, .lastPaneExit,
+      .newPanePosition, .newTabPosition:
+      .terminal
     case .searchEngine, .pullRequestDestination: .browser
     case .leader, .leaderTimeout, .paletteNumberHintDelay: .shortcuts
     case .restoreOnStartup, .githubCacheTTL, .runtimeLogRetention, .downloadsDirectory:
@@ -90,6 +94,8 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .monoFontWeight: "Monospace font weight"
     case .shellIntegration: "Shell integration"
     case .lastPaneExit: "When the last pane exits"
+    case .newPanePosition: "New pane opens"
+    case .newTabPosition: "New workspace tab opens"
     case .searchEngine: "Default search engine"
     case .pullRequestDestination: "Open pull requests in"
     case .leader: "Leader shortcut"
@@ -128,6 +134,8 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .shellIntegration:
       "Override shell integration. Reload cannot rerun an existing shell's startup scripts."
     case .lastPaneExit: "Choose what happens when a workspace's final terminal exits."
+    case .newPanePosition: "Right after the focused pane, or at the end of its split."
+    case .newTabPosition: "Right after the current workspace tab, or at the end."
     case .searchEngine: "Search provider used for browser search input."
     case .pullRequestDestination: "Choose the browser used to open GitHub pull requests."
     case .leader: "A shortcut prefix for leader bindings in keymap.jsonc."
@@ -147,7 +155,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     switch self {
     case .backgroundOpacity, .backgroundGlass, .bottomBar, .bottomBarPinnedSidebar,
       .bottomBarFadedOpacity, .paneTabs, .downloadsDirectory,
-      .uiFont, .uiFontStyle, .uiFontSize:
+      .uiFont, .uiFontStyle, .uiFontSize, .newPanePosition, .newTabPosition:
       .live
     case .ghosttyConfigPath, .ghosttyReadUserConfig, .monoFont, .monoFontStyle, .monoFontSize,
       .monoFontWeight, .shellIntegration:
@@ -211,6 +219,8 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
       .number
     case .lastPaneExit:
       .choice([TerminalLastPaneExitPolicy.newTerminal, .closeWorkspaceTab].map(\.rawValue))
+    case .newPanePosition, .newTabPosition:
+      .choice([NewItemPosition.end, .afterCurrent].map(\.rawValue))
     case .searchEngine: .choice(BrowserSearchEngine.allCases.map(\.rawValue))
     case .pullRequestDestination: .choice(GitHubPullRequestOpenDestination.allCases.map(\.rawValue))
     case .restoreOnStartup:
@@ -241,6 +251,8 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .monoFontWeight: config.appearance.monoFontWeight.map { String($0) } ?? ""
     case .shellIntegration: String(config.terminal.global.shellIntegration)
     case .lastPaneExit: config.terminal.whenLastPaneExits.rawValue
+    case .newPanePosition: config.terminal.newPanePosition.rawValue
+    case .newTabPosition: config.terminal.newTabPosition.rawValue
     case .searchEngine: config.browser.defaultSearchEngine.rawValue
     case .pullRequestDestination: config.browser.pullRequestOpenDestination.rawValue
     case .leader: config.keymap.leader.normalized

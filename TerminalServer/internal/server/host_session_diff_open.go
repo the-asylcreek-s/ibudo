@@ -261,7 +261,7 @@ func diffOpen(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json.R
 	if err != nil {
 		return nil, sessionRefusal("internal_error")
 	}
-	if state.AppendPane(slot.ID, paneID, now) != nil {
+	if h.addPaneToSlot(state, slot.ID, sourceID, paneID, now) != nil {
 		return nil, sessionRefusal("invalid_layout")
 	}
 	create := &paneCreateArguments{WorkspaceTabID: args.WorkspaceTabID, Kind: "diff"}

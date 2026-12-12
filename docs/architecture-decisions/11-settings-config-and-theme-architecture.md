@@ -59,7 +59,13 @@ shell_integration = true
 
 [terminal.profile.per_pane]
 enabled = true
+
+[terminal]
+new_pane_position = "end"   # or "after_current": a new pane opens right after the focused pane
+new_tab_position = "end"    # or "after_current": a new workspace tab opens right after the current one
 ```
+
+The owner publishes both positions in its terminal policy, so forwarded viewers get the owner's placement. Split right and down are not affected.
 
 Setting or resetting `mono_font` or `ui_font` to a different value removes the matching `*_font_style`, since a face name belongs to its family.
 

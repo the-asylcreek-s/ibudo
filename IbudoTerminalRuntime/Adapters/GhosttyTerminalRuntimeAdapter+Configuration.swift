@@ -263,6 +263,8 @@ public struct TerminalOwnerLaunchPolicy: Encodable, Sendable {
   public let locale: String?
   public let shellIntegration: Bool
   public let whenLastPaneExits: TerminalLastPaneExitPolicy
+  public let newPanePosition: NewItemPosition
+  public let newTabPosition: NewItemPosition
   public let scrollbackLimit: UInt
   public let scrollbackLimitLines: UInt?
   /// The owner's resolved theme; the server answers program colour queries with it.
@@ -273,6 +275,8 @@ extension GhosttyTerminalRuntimeAdapter {
   public static func ownerLaunchPolicy(
     for configuration: EffectiveTerminalConfiguration,
     whenLastPaneExits: TerminalLastPaneExitPolicy,
+    newPanePosition: NewItemPosition = .end,
+    newTabPosition: NewItemPosition = .end,
     controlSocketPath: String? = nil
   ) -> TerminalOwnerLaunchPolicy? {
     let controller = TerminalController(configSource: configSource(for: configuration), theme: TerminalTheme())
@@ -287,6 +291,8 @@ extension GhosttyTerminalRuntimeAdapter {
       locale: getenv("LANG").map { String(cString: $0) },
       shellIntegration: !isShellIntegrationDisabled(in: configuration, finalizedValue: finalizedValue),
       whenLastPaneExits: whenLastPaneExits,
+      newPanePosition: newPanePosition,
+      newTabPosition: newTabPosition,
       scrollbackLimit: resolved.scrollbackLimit,
       scrollbackLimitLines: resolved.scrollbackLimitLines,
       appearance: controller.resolvedAppearance)

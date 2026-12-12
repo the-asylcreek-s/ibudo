@@ -5,6 +5,14 @@ public enum TerminalLastPaneExitPolicy: String, Sendable, Codable, Equatable {
   public static let `default`: Self = .newTerminal
 }
 
+/// Where a new pane or workspace tab opens. The owner publishes it; the server places the item.
+public enum NewItemPosition: String, Sendable, Codable, Equatable, CaseIterable {
+  case afterCurrent = "after_current"
+  case end
+
+  public static let `default`: Self = .end
+}
+
 public struct TerminalPaneContext: Sendable, Codable, Equatable {
   public var requestedCWD: String
   public var reportedCWD: String?

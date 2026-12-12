@@ -36,6 +36,7 @@ final class TerminalConfigReloadCoordinatorTests: XCTestCase {
       config_path = "\(ghostty.path)"
       [terminal]
       when_last_pane_exits = "close_workspace_tab"
+      new_pane_position = "after_current"
       [terminal.profile.global]
       shell_integration = false
       """.write(to: paths.configURL, atomically: true, encoding: .utf8)
@@ -46,6 +47,8 @@ final class TerminalConfigReloadCoordinatorTests: XCTestCase {
     try policyData.write(to: root.appendingPathComponent("terminal-policy.json"), options: .atomic)
     let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: policyData) as? [String: Any])
     XCTAssertEqual(payload["whenLastPaneExits"] as? String, "close_workspace_tab")
+    XCTAssertEqual(payload["newPanePosition"] as? String, "after_current")
+    XCTAssertEqual(payload["newTabPosition"] as? String, "end")
     XCTAssertEqual(payload["shellIntegration"] as? Bool, false)
 
     let helper = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()

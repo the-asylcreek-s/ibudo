@@ -113,6 +113,60 @@ func TestTabCreateRows(t *testing.T) {
 	}
 }
 
+func TestTabCreatePositions(t *testing.T) {
+	home := t.TempDir()
+	// ws holds t1, t2 and t3 at positions 0..2.
+	for _, tc := range []struct {
+		name, policy, source string
+		positions            map[string]int
+		upserted             []string
+	}{
+		{"after the first tab", afterCurrentPolicy, "p1",
+			map[string]int{"t1": 0, "NT": 1, "t2": 2, "t3": 3}, []string{"NT", "t2", "t3"}},
+		{"after a middle tab", afterCurrentPolicy, "t2term",
+			map[string]int{"t1": 0, "t2": 1, "NT": 2, "t3": 3}, []string{"NT", "t3"}},
+		{"after the last tab", afterCurrentPolicy, "ssh2",
+			map[string]int{"t1": 0, "t2": 1, "t3": 2, "NT": 3}, []string{"NT"}},
+		{"end policy", `{"version":1,"newTabPosition":"end"}`, "p1",
+			map[string]int{"t1": 0, "t2": 1, "t3": 2, "NT": 3}, []string{"NT"}},
+		{"no policy", "", "p1",
+			map[string]int{"t1": 0, "t2": 1, "t3": 2, "NT": 3}, []string{"NT"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("HOME", home)
+			h := paneCreateHost(t, true)
+			setTerminalPolicy(t, h, tc.policy)
+			pinSessionIDs(t, h, "NT", "NP", "NS")
+			after := h.sessionCounter
+			if _, code := runCommand(h, "c1", "tab.create", tabCreateArgs(tc.source)); code != "" {
+				t.Fatal(code)
+			}
+			batch := lastBatch(t, h, after)
+			var upserted []string
+			for _, tab := range batch.Upserts.WorkspaceTabs {
+				upserted = append(upserted, tab.ID)
+			}
+			slices.Sort(upserted)
+			if !slices.Equal(upserted, tc.upserted) || len(batch.Deletes) != 0 || len(batch.Upserts.PaneTabs) != 1 || len(batch.Upserts.LayoutSnapshots) != 1 {
+				t.Fatalf("batch = %+v", batch)
+			}
+			positions := map[string]int{}
+			for _, tab := range sessionRead(t, h).Snapshot.WorkspaceTabs {
+				positions[tab.ID] = *tab.Position
+			}
+			if !reflect.DeepEqual(positions, tc.positions) {
+				t.Fatal(positions)
+			}
+			for _, tab := range batch.Upserts.WorkspaceTabs {
+				if *tab.Position != tc.positions[tab.ID] {
+					t.Fatalf("batch row %s at %d", tab.ID, *tab.Position)
+				}
+			}
+			requireWorkspacesHaveTabs(t, h)
+		})
+	}
+}
+
 func TestTabCreateRefusals(t *testing.T) {
 	h := paneCreateHost(t, true)
 	counter := h.sessionCounter
