@@ -36,6 +36,7 @@ struct GitSidebarFileNavigator: View {
       }
       .listStyle(.sidebar)
       .scrollContentBackground(.hidden)
+      .chromeAnimation(value: collapsedFolderIDs)
       .overlay {
         if visibleRows.isEmpty {
           Text("No matching files")
@@ -82,8 +83,10 @@ private struct GitSidebarNavigatorRow: View {
               .foregroundStyle(Color(hex: IbudoTheme.paletteHex(at: 9)))
           }
         case .folder(let folder):
-          Image(systemName: folder.isExpanded ? "chevron.down" : "chevron.right")
-            .font(IbudoTheme.iconFont(size: 9)).frame(width: 12)
+          Image(systemName: "chevron.right")
+            .font(IbudoTheme.iconFont(size: 9))
+            .disclosureRotation(folder.isExpanded)
+            .frame(width: 12)
           Text(folder.title).lineLimit(1).truncationMode(.middle)
           Spacer(minLength: 0)
         case .section: EmptyView()

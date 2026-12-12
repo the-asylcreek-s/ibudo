@@ -39,6 +39,7 @@ public struct SSHProfileEditorView: View {
           if isAdvancedOptionsExpanded {
             advancedFields
               .padding(.top, 10)
+              .transition(.opacity)
           }
           provenance
           if let failureMessage = editor.failureMessage {
@@ -48,6 +49,7 @@ public struct SSHProfileEditorView: View {
           }
         }
         .padding(AppChromeStyle.innerPadding)
+        .chromeAnimation(value: isAdvancedOptionsExpanded)
       }
       .disabled(saveDisabled)
 
@@ -173,7 +175,8 @@ public struct SSHProfileEditorView: View {
         isAdvancedOptionsExpanded.toggle()
       } label: {
         HStack(spacing: 5) {
-          Image(systemName: isAdvancedOptionsExpanded ? "chevron.up" : "chevron.down")
+          Image(systemName: "chevron.down")
+            .rotationEffect(.degrees(isAdvancedOptionsExpanded ? 180 : 0))
           Text("Advanced options")
         }
       }

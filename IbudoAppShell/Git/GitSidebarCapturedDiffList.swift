@@ -72,17 +72,15 @@ struct GitSidebarCapturedDiffList: View {
         GitSidebarLargeDiffToolbar(files: rows, selectedPath: displayedRows.first?.path, isEnabled: isEnabled,
           select: select)
       }
-      HSplitView {
+      GitDiffRailSplit(isRailPresented: displaysFileTree) {
         GeometryReader { geometry in
           list(rows: rows, displayedRows: displayedRows, width: geometry.size.width, provider: provider,
             isEnabled: isEnabled)
-        }.frame(minWidth: 120, maxWidth: .infinity)
-        if displaysFileTree {
-          GitSidebarFileNavigator(rows: rows, selectedPath: showsOneFile ? displayedRows.first?.path : selectedPath,
-            statistics: statistics, reviewedPaths: state.reviewedPaths, isEnabled: isEnabled,
-            select: select, filterBinding: $fileFilter)
-            .frame(minWidth: 120, idealWidth: 220, maxWidth: 500)
         }
+      } rail: {
+        GitSidebarFileNavigator(rows: rows, selectedPath: showsOneFile ? displayedRows.first?.path : selectedPath,
+          statistics: statistics, reviewedPaths: state.reviewedPaths, isEnabled: isEnabled,
+          select: select, filterBinding: $fileFilter)
       }
     }
     .task(id: LoadIdentity(context: context, source: source, isActive: isActive, reloadToken: state.reloadToken)) {

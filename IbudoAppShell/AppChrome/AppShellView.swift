@@ -491,7 +491,9 @@ struct AppShellView: View {
       idealSidebarWidth: rightSidebarSizing.idealWidth,
       maximumSidebarWidth: rightSidebarSizing.maximumWidth,
       controller: rightSidebarSplitController,
-      isSidebarPresented: isRightSidebarPresented
+      isSidebarPresented: isRightSidebarPresented,
+      presentationScope: AnyHashable(
+        [workspacePanelOwner, AnyHashable(workspaceTabStripModel().selectedTabID)])
     ) {
       leadingShellContent
     } sidebar: {
@@ -564,20 +566,31 @@ struct AppShellView: View {
       )
       .id(workspaceGraphID)
       .overlay(alignment: .bottom) {
-        if BottomBarPreferences.shared.isFloating {
-          FloatingBottomBar(content: bottomBarContent)
-            .padding(.bottom, composerModel?.isVisible == true ? composerModel?.drawerHeight ?? 0 : 0)
+        // Only the floating bar fades; the docked bar's height changes the panes, so it stays instant.
+        ZStack(alignment: .bottom) {
+          if BottomBarPreferences.shared.isFloating {
+            FloatingBottomBar(content: bottomBarContent)
+              .padding(.bottom, composerModel?.isVisible == true ? composerModel?.drawerHeight ?? 0 : 0)
+              .chromeAnimation(
+                .easeOut(duration: 0.2),
+                value: composerModel?.isVisible == true ? composerModel?.drawerHeight : nil
+              )
+              .transition(.opacity)
+          }
         }
+        .chromeAnimation(.easeOut(duration: 0.3), value: BottomBarPreferences.shared.isFloating)
       }
       .overlay(alignment: .bottom) {
         if let leaderKey = leaderKey() {
           LeaderKeyOverlay(presentation: leaderKey)
+            .transition(ChromeMotion.fade)
         }
       }
 
       if !BottomBarPreferences.shared.isFloating {
         StatusBarView(content: bottomBarContent)
           .frame(height: AppChromeStyle.statusBarHeight)
+          .modifier(FadeInOnAppear())
       }
     }
     .onChange(of: imagePasteActivityEvent(), initial: true) { _, eventID in

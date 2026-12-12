@@ -236,10 +236,11 @@ struct GitPanelHistory: View {
 
   private func sectionHeading(_ title: String, count: Int, expanded: Binding<Bool>) -> some View {
     Button {
-      expanded.wrappedValue.toggle()
+      ChromeMotion.animate(ChromeMotion.standard) { expanded.wrappedValue.toggle() }
     } label: {
       HStack(spacing: 6) {
-        Image(systemName: expanded.wrappedValue ? "chevron.down" : "chevron.right")
+        Image(systemName: "chevron.right")
+          .disclosureRotation(expanded.wrappedValue)
           .frame(width: 10)
         Text(title)
         Text("\(count)")

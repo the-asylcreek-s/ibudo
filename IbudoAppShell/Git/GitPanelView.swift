@@ -153,7 +153,7 @@ struct GitPanelView: View {
               }
             }
           }
-          .opacity(model.selectedTab == .history ? 1 : 0)
+          .chromeOpacity(model.selectedTab == .history ? 1 : 0)
           .allowsHitTesting(model.selectedTab == .history)
           .disabled(model.selectedTab != .history)
           .accessibilityHidden(model.selectedTab != .history)
@@ -168,7 +168,7 @@ struct GitPanelView: View {
             dispatch: dispatch,
             updateInteraction: updateInteraction
           )
-          .opacity(model.selectedTab == .diff ? 1 : 0)
+          .chromeOpacity(model.selectedTab == .diff ? 1 : 0)
           .allowsHitTesting(model.selectedTab == .diff)
           .disabled(model.selectedTab != .diff)
           .accessibilityHidden(model.selectedTab != .diff)

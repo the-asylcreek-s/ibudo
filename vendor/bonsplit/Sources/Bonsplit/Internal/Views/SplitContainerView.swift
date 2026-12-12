@@ -258,15 +258,17 @@ struct SplitContainerView<Content: View, EmptyContent: View>: NSViewRepresentabl
 
                     // Wait for layout
                     DispatchQueue.main.async {
+                        guard !context.coordinator.isDismantled else { return }
                         // Show the new pane and animate
                         splitView.arrangedSubviews[newPaneIndex].isHidden = false
 
-                        SplitAnimator.shared.animate(
+                        context.coordinator.entryAnimationID = SplitAnimator.shared.animate(
                             splitView: splitView,
                             from: startPosition,
                             to: targetPosition,
                             duration: duration
                         ) {
+                            context.coordinator.entryAnimationID = nil
                             context.coordinator.isAnimating = false
                             context.coordinator.lastAppliedPosition = targetRatio
 #if DEBUG
@@ -300,6 +302,16 @@ struct SplitContainerView<Content: View, EmptyContent: View>: NSViewRepresentabl
         }
 
         return splitView
+    }
+
+    /// A split closed mid-slide must not keep moving its divider: layout in the detached split
+    /// would pull the surviving pane's content back out of its new container.
+    static func dismantleNSView(_ splitView: NSSplitView, coordinator: Coordinator) {
+        coordinator.isDismantled = true
+        if let id = coordinator.entryAnimationID {
+            SplitAnimator.shared.cancel(id)
+            coordinator.entryAnimationID = nil
+        }
     }
 
     func updateNSView(_ splitView: NSSplitView, context: Context) {
@@ -467,6 +479,9 @@ struct SplitContainerView<Content: View, EmptyContent: View>: NSViewRepresentabl
         private var minimumPaneHeight: CGFloat
         weak var splitView: NSSplitView?
         var isAnimating = false
+        /// The running entry slide, cancelled if the split goes away before it ends.
+        var entryAnimationID: UUID?
+        var isDismantled = false
         var didApplyInitialDividerPosition = false
         /// Initial divider placement can run before NSSplitView has a real size.
         /// Retry a few turns so entry animations are not dropped on first layout.
@@ -523,6 +538,11 @@ struct SplitContainerView<Content: View, EmptyContent: View>: NSViewRepresentabl
                 didApplyInitialDividerPosition = false
                 initialDividerApplyAttempts = 0
                 isAnimating = false
+                if let entryAnimationID {
+                    // Only called from updateNSView, on the main thread.
+                    MainActor.assumeIsolated { SplitAnimator.shared.cancel(entryAnimationID) }
+                    self.entryAnimationID = nil
+                }
                 isDragging = false
                 didMoveDivider = false
                 didResizeDivider = false

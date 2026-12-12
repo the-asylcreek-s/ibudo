@@ -192,11 +192,13 @@ public struct SSHProfilesPanelView: View {
     switch model.content {
     case .loading:
       SSHProfilesPanelMessage(title: "Loading profiles", showsProgress: true)
+        .transition(ChromeMotion.fade)
     case .refreshFailed(let hasLastSafeRows):
       VStack(spacing: 0) {
         SSHProfilesPanelFailure(refresh: refresh)
         if hasLastSafeRows { rows }
       }
+      .transition(ChromeMotion.fade)
     case .empty:
       SSHProfilesPanelEmpty(
         create: unavailableActions.contains("ssh.open_create_profile_modal")
@@ -204,10 +206,12 @@ public struct SSHProfilesPanelView: View {
         importProfiles: allowsViewerActions
           ? { perform(ActionRequest(id: "ssh.import_openssh_config")) } : nil
       )
+      .transition(ChromeMotion.fade)
     case .noResults:
       SSHProfilesPanelNoResults(clear: state.clearFilters)
+        .transition(ChromeMotion.fade)
     case .rows:
-      rows
+      rows.transition(ChromeMotion.fade)
     }
   }
 

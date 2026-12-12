@@ -66,12 +66,20 @@ struct CommandPaletteRowTrailing: View {
   var showsNumberHints = false
   var numberHint: Int?
 
+  /// Both layers stay mounted so the swap crossfades instead of popping.
   var body: some View {
-    if showsNumberHints {
+    ZStack(alignment: .trailing) {
+      defaultContent.chromeOpacity(showsNumberHints ? 0 : 1)
       if let numberHint {
         CommandPaletteKeyCap(text: String(numberHint), tint: AppChromeStyle.selectedText)
+          .chromeOpacity(showsNumberHints ? 1 : 0)
       }
-    } else if let shortcut = row.shortcut {
+    }
+  }
+
+  @ViewBuilder
+  private var defaultContent: some View {
+    if let shortcut = row.shortcut {
       CommandPaletteShortcutKeys(display: shortcut)
     } else {
       Text(row.typeLabel)

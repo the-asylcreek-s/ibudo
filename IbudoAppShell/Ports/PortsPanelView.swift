@@ -56,7 +56,9 @@ struct PortsPanelView: View {
       }
       if let message = controller.actionMessage {
         Text(message).font(AppChromeStyle.bodyFont(size: 11)).accessibilityIdentifier(
-          "ports-action-message")
+          "ports-action-message"
+        )
+        .transition(ChromeMotion.fade)
       }
       if !controller.canUseListenerURLs {
         Text("Opening this host's ports requires a configured access route.")
@@ -65,10 +67,14 @@ struct PortsPanelView: View {
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 0) {
           ForEach(controller.snapshot.listeners, id: \.id) { listener in
-            row(listener)
-            Divider()
+            VStack(spacing: 0) {
+              row(listener)
+              Divider()
+            }
+            .transition(.opacity.combined(with: .move(edge: .top)))
           }
         }
+        .chromeAnimation(ChromeMotion.standard, value: controller.snapshot.listeners.map(\.id))
       }
       if controller.canUseListenerURLs {
         Text("URLs use HTTP. Some listeners are not web servers.")
@@ -76,6 +82,7 @@ struct PortsPanelView: View {
       }
     }
     .padding(AppChromeStyle.innerPadding)
+    .chromeAnimation(value: controller.isRefreshing)
   }
 
   private func row(_ listener: LocalPortListener) -> some View {

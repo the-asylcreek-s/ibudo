@@ -54,9 +54,11 @@ struct LeaderKeyOverlay: View {
         if !hints.isEmpty {
           panel(columnCount: columnCount, rowCount: rowCount)
             .padding(.bottom, titleHeight / 2)
+            .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .bottom)))
         }
         title
       }
+      .chromeAnimation(value: hints.isEmpty)
       .padding(.horizontal, 12)
       .padding(.bottom, 8)
       .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottom)
@@ -74,6 +76,7 @@ struct LeaderKeyOverlay: View {
         Capsule().fill(IbudoTheme.backgroundSurface)
           .shadow(color: .black.opacity(hints.isEmpty ? 0.35 : 0), radius: 8, y: 2))
       .overlay(Capsule().strokeBorder(tint.opacity(0.5)))
+      .chromeAnimation(value: presentation.isRejected)
       .accessibilityLabel("Leader keys: \(presentation.keys.joined(separator: " "))")
       .accessibilityIdentifier("leader-key-sequence")
   }

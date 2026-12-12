@@ -9,6 +9,12 @@ struct TabStatusGlyphView: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
+    ZStack { mark }
+      .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: glyph)
+  }
+
+  @ViewBuilder
+  private var mark: some View {
     switch glyph {
     case .spinner:
       TabLoadingSpinner(
@@ -29,15 +35,21 @@ struct TabStatusGlyphView: View {
       Image(systemName: "xmark")
         .font(.system(size: size * 0.9, weight: .bold))
         .foregroundStyle(TabBarColors.statusTone(.error, for: appearance))
+        .transition(pop)
     case .done:
       Image(systemName: "checkmark")
         .font(.system(size: size * 0.9, weight: .bold))
         .foregroundStyle(TabBarColors.statusTone(.success, for: appearance))
+        .transition(pop)
     case .needsYou:
       Circle()
         .fill(TabBarColors.statusTone(.warning, for: appearance))
         .frame(width: size * 0.62, height: size * 0.62)
         .frame(width: size, height: size)
+        .transition(pop)
     }
   }
+
+  /// Marks that need the user's eye pop in; the spinner and ring stay put.
+  private var pop: AnyTransition { .scale(scale: 0.5).combined(with: .opacity) }
 }

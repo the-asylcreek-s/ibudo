@@ -30,7 +30,9 @@ struct ActivityHistoryView: View {
       if controller.events.isEmpty && !controller.isReadingEvents && controller.eventsError == nil {
         ThemedUnavailableView(
           "No activity yet", systemImage: "clock",
-          description: "App activity will appear here as it happens.")
+          description: "App activity will appear here as it happens."
+        )
+        .transition(ChromeMotion.fade)
       } else {
         ScrollViewReader { proxy in
           ScrollView {
@@ -40,7 +42,9 @@ struct ActivityHistoryView: View {
                   event: event,
                   expanded: Binding(
                     get: { controller.expandedEventIDs.contains(event.id) },
-                    set: { controller.setEventExpanded($0, id: event.id) }
+                    set: { expanded in
+                      ChromeMotion.animate { controller.setEventExpanded(expanded, id: event.id) }
+                    }
                   ), copyRemotePath: { controller.copyRetainedRemotePath(eventID: event.id) }
                 )
                 .id(event.id)
@@ -72,7 +76,7 @@ struct ActivityHistoryView: View {
 
   private func scrollToRevealedEvent(_ proxy: ScrollViewProxy) {
     guard let id = controller.consumeRevealScrollTarget() else { return }
-    proxy.scrollTo(id, anchor: .top)
+    ChromeMotion.animate(ChromeMotion.standard) { proxy.scrollTo(id, anchor: .top) }
   }
 }
 

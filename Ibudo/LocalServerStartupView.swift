@@ -108,16 +108,22 @@ struct LocalServerStartupView<Content: View>: View {
   @ViewBuilder let content: () -> Content
 
   var body: some View {
-    Group {
-      if let startup, let phase = startup.phase {
-        LocalServerStartupScreen(
-          phase: phase, retry: startup.start, restart: startup.restart,
-          keepRunning: startup.keepRunning
-        )
-        .task { startup.begin(prepareWorkspace: prepareWorkspace) }
-      } else {
+    ZStack {
+      if startup?.phase == nil {
         content()
       }
+      // Only the startup screen fades: fading the workspace would fade its terminal surfaces.
+      ZStack {
+        if let startup, let phase = startup.phase {
+          LocalServerStartupScreen(
+            phase: phase, retry: startup.start, restart: startup.restart,
+            keepRunning: startup.keepRunning
+          )
+          .task { startup.begin(prepareWorkspace: prepareWorkspace) }
+          .transition(.opacity)
+        }
+      }
+      .chromeAnimation(.easeOut(duration: 0.25), value: startup?.phase == nil)
     }
   }
 }

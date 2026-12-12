@@ -22,19 +22,16 @@ struct NativeDiffPaneView: View {
             previous: { actionFailure = state.perform("git.diff_pane.previous_file") },
             next: { actionFailure = state.perform("git.diff_pane.next_file") })
         }
-        HSplitView {
+        // A failed read with nothing to list shows only the failure, not an empty rail.
+        GitDiffRailSplit(isRailPresented: state.railVisible && document.fileRail != nil
+          && !(state.rows.isEmpty && document.diffPane?.failure != nil)) {
           GeometryReader { geometry in contents(document, width: geometry.size.width) }
-            .frame(minWidth: 120, maxWidth: .infinity)
-          // A failed read with nothing to list shows only the failure, not an empty rail.
-          if state.railVisible, document.fileRail != nil,
-            !(state.rows.isEmpty && document.diffPane?.failure != nil) {
-            GitSidebarFileNavigator(rows: state.rows,
-              selectedPath: state.orderedPaths.count > GitSidebarDiffState.multiFileLimit ? state.displayedPaths.first : document.fileRail?.selectedPath?.rawValue,
-              statistics: state.statistics, reviewedPaths: state.reviewedPaths, isEnabled: state.isVisible,
-              select: state.selectPath,
-              filterBinding: Binding(get: { state.filterText }, set: state.changeFilter))
-              .frame(minWidth: 120, idealWidth: 220, maxWidth: 500)
-          }
+        } rail: {
+          GitSidebarFileNavigator(rows: state.rows,
+            selectedPath: state.orderedPaths.count > GitSidebarDiffState.multiFileLimit ? state.displayedPaths.first : document.fileRail?.selectedPath?.rawValue,
+            statistics: state.statistics, reviewedPaths: state.reviewedPaths, isEnabled: state.isVisible,
+            select: state.selectPath,
+            filterBinding: Binding(get: { state.filterText }, set: state.changeFilter))
         }
       } else {
         ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -133,11 +130,13 @@ struct NativeDiffPaneView: View {
               if state.expanded.contains(path) {
                 ForEach(state.files(at: path), id: \.fileID) { file in
                   NativeDiffFileView(state: state, file: file, width: width)
+                    .transition(.opacity)
                 }
               }
             }.id(path)
           }
         }
+        .chromeAnimation(value: state.expanded)
       }
       .coordinateSpace(name: "git-sidebar-scroll")
       .onChange(of: state.activation) { reveal(using: proxy) }

@@ -8,7 +8,7 @@ struct NativeDiffFileView: View {
   @State private var syntax = GitSidebarSyntaxState()
 
   var body: some View {
-    Group {
+    VStack(spacing: 0) {
       if state.isConflict(file), state.presentationSupport?.provider.conflictFile != nil || state.conflictPreview.conflicts[file.displayPath] != nil {
         conflictContent
       } else if file.loadState != nil {
@@ -16,13 +16,16 @@ struct NativeDiffFileView: View {
           ProgressView().controlSize(.small)
           Text("Loading diff…").font(AppChromeStyle.bodyFont(size: 11))
           Spacer()
-        }.padding(12)
+        }
+        .padding(12)
+        .transition(.opacity)
       } else if let support = state.presentationSupport, file.fallback == nil, file.hunks?.isEmpty == false {
         GitSidebarExpandableDiff(file: file, width: width, comments: support.sourceComments,
           context: support.context, provider: support.provider, isActive: state.isVisible,
           canStageHunks: state.canStageHunks(in: file), syntax: syntax,
           nativeInteraction: GitDiffNativeInteraction(hints: state.hints, revision: state.activation,
             selectionChanged: state.selected, editorWindowChanged: state.commentEditorChanged, authorityID: state.identity?.requestID))
+        .transition(.opacity)
       } else if let hunks = file.hunks, !hunks.isEmpty {
         ForEach(hunks, id: \.hunkID) { hunk in
           GitSidebarDiffText(hunks: [hunk], fileID: file.fileID,
@@ -48,6 +51,7 @@ struct NativeDiffFileView: View {
           .frame(maxWidth: .infinity, alignment: .leading).padding(12)
       }
     }
+    .chromeAnimation(value: file.loadState != nil)
     .disabled(!state.isVisible)
     .task(id: LoadRequest(fileID: file.fileID, generation: state.document?.generation, loadState: file.loadState, visible: state.isVisible)) {
       state.requestPath(file.displayPath)

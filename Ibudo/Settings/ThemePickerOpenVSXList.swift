@@ -6,32 +6,49 @@ import SwiftUI
 /// picks the theme.
 struct ThemePickerOpenVSXList: View {
   let model: ThemePickerModel
+  /// The last results, kept on screen (dimmed) while the next search runs.
+  @State private var previousResults: [OpenVSXExtension] = []
 
   var body: some View {
     LazyVStack(alignment: .leading, spacing: 0) {
       switch model.searchState {
       case .idle: note("Type to search Open VSX themes")
-      case .searching: note("Searching…")
+      case .searching where previousResults.isEmpty: note("Searching…")
+      case .searching: results(previousResults, isStale: true)
       case .failed(let message): note(message, color: IbudoTheme.error)
       case .results(let extensions):
         if extensions.isEmpty { note("No themes found.") }
-        ForEach(extensions) { item in
-          Text(item.headerText).font(IbudoTheme.swiftUIFont(size: 11))
-            .foregroundStyle(IbudoTheme.secondaryText).lineLimit(1)
-            .padding(.horizontal, IbudoTheme.scaled(8))
-            .padding(.top, IbudoTheme.scaled(10)).padding(.bottom, IbudoTheme.scaled(2))
-          ForEach(item.variants) { variant in
-            VariantRow(
-              variant: variant, isActive: model.isActive(variant),
-              isFetching: model.fetching.contains(variant.id),
-              error: model.variantErrors[variant.id]
-            ) { Task { await model.choose(variant) } }
-          }
-        }
+        results(extensions, isStale: false)
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .themeListScroll()
+    .onChange(of: model.searchState) { _, state in
+      switch state {
+      case .results(let extensions): previousResults = extensions
+      case .idle, .failed: previousResults = []
+      case .searching: break
+      }
+    }
+  }
+
+  private func results(_ extensions: [OpenVSXExtension], isStale: Bool) -> some View {
+    ForEach(extensions) { item in
+      Group {
+        Text(item.headerText).font(IbudoTheme.swiftUIFont(size: 11))
+          .foregroundStyle(IbudoTheme.secondaryText).lineLimit(1)
+          .padding(.horizontal, IbudoTheme.scaled(8))
+          .padding(.top, IbudoTheme.scaled(10)).padding(.bottom, IbudoTheme.scaled(2))
+        ForEach(item.variants) { variant in
+          VariantRow(
+            variant: variant, isActive: model.isActive(variant),
+            isFetching: model.fetching.contains(variant.id),
+            error: model.variantErrors[variant.id]
+          ) { Task { await model.choose(variant) } }
+        }
+      }
+      .chromeOpacity(isStale ? 0.5 : 1)
+    }
   }
 
   private func note(_ text: String, color: Color = IbudoTheme.secondaryText) -> some View {
@@ -66,6 +83,7 @@ private struct VariantRow: View {
       .padding(.horizontal, IbudoTheme.scaled(8)).padding(.vertical, IbudoTheme.scaled(5))
       .background(isActive ? IbudoTheme.accent.opacity(0.12) : .clear, in: .rect(cornerRadius: 6))
       .contentShape(Rectangle())
+      .chromeAnimation(value: isActive)
     }
     .buttonStyle(.plain)
     .accessibilityAddTraits(isActive ? .isSelected : [])

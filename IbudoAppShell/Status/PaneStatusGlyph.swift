@@ -10,6 +10,12 @@ struct PaneStatusGlyph: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
+    ZStack { mark }
+      .chromeAnimation(value: indicator)
+  }
+
+  @ViewBuilder
+  private var mark: some View {
     switch indicator {
     case .spinner:
       Spinner(size: size, color: IbudoTheme.accent, isAnimated: !reduceMotion)
@@ -28,16 +34,19 @@ struct PaneStatusGlyph: View {
         .font(.system(size: size * 0.9, weight: .bold))
         .foregroundStyle(IbudoTheme.error)
         .frame(width: size, height: size)
+        .transition(.scale(scale: 0.5).combined(with: .opacity))
     case .done:
       Image(systemName: "checkmark")
         .font(.system(size: size * 0.9, weight: .bold))
         .foregroundStyle(IbudoTheme.success)
         .frame(width: size, height: size)
+        .transition(.scale(scale: 0.5).combined(with: .opacity))
     case .needsYou:
       Circle()
         .fill(IbudoTheme.warning)
         .frame(width: size * 0.62, height: size * 0.62)
         .frame(width: size, height: size)
+        .transition(.scale(scale: 0.5).combined(with: .opacity))
     }
   }
 

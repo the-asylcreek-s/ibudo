@@ -73,7 +73,7 @@ private struct ProximityFade: ViewModifier {
   func body(content: Content) -> some View {
     content
       .opacity(isNear ? 1 : 0.3)
-      .animation(.easeInOut(duration: 0.25), value: isNear)
+      .chromeAnimation(.easeInOut(duration: 0.25), value: isNear)
       .background(PointerProximityProbe(reach: IbudoTheme.scaled(56)) { isNear = $0 })
   }
 }
@@ -178,7 +178,7 @@ private struct FloatingWorkspaceCluster: View {
         .pointingHandCursor()
       }
     }
-    .animation(FloatingMetrics.spring, value: model)
+    .chromeAnimation(FloatingMetrics.spring, value: model)
   }
 }
 
@@ -354,9 +354,12 @@ private struct FloatingActionCluster: View {
         ForEach(shown, id: \.self) { item in
           view(for: item, inbox: inbox)
             .glassEffectID(item.glassID, in: glass)
+            .anchorPreference(key: FloatingBadgeAnchors.self, value: .bounds) {
+              [item.glassID: FloatingBadgeAnchor(badge: badge(for: item, inbox: inbox), bounds: $0)]
+            }
         }
         Button {
-          withAnimation(FloatingMetrics.spring) { isPinned.toggle() }
+          ChromeMotion.animate(FloatingMetrics.spring) { isPinned.toggle() }
         } label: {
           Image(systemName: isExpanded ? "chevron.down" : "circle.grid.2x2")
             .font(IbudoTheme.iconFont(size: 14, weight: .semibold))
@@ -374,12 +377,40 @@ private struct FloatingActionCluster: View {
         .onHover { inside in
           guard inside else { return }
           hoverExit?.cancel()
-          if !isHovered { withAnimation(FloatingMetrics.spring) { isHovered = true } }
+          if !isHovered { ChromeMotion.animate(FloatingMetrics.spring) { isHovered = true } }
+        }
+      }
+    }
+    // Badges draw above the whole container: inside a button's glass they are clipped while it
+    // animates, and beside it the container's glass covers them.
+    .overlayPreferenceValue(FloatingBadgeAnchors.self) { anchors in
+      GeometryReader { proxy in
+        ForEach(anchors.keys.sorted(), id: \.self) { key in
+          if let anchor = anchors[key] {
+            let rect = proxy[anchor.bounds]
+            Color.clear
+              .frame(width: rect.width, height: rect.height)
+              .overlay(alignment: .topTrailing) {
+                FloatingBadge(count: anchor.badge.count, color: anchor.badge.color)
+              }
+              .position(x: rect.midX, y: rect.midY)
+              // Leaves with its button; a fade here would outlive the glass morph.
+              .transition(.identity)
+          }
         }
       }
     }
     .onHover(perform: clusterHover)
-    .animation(FloatingMetrics.spring, value: shown)
+    .chromeAnimation(FloatingMetrics.spring, value: shown)
+  }
+
+  private func badge(for item: FloatingActionItem, inbox: PaneAttentionInbox?) -> FloatingBadgeValue
+  {
+    switch item {
+    case .bell: FloatingBadgeValue(count: inbox?.count ?? 0, color: IbudoTheme.error)
+    case .composer: FloatingBadgeValue(count: content.sourceCommentCount, color: IbudoTheme.accent)
+    case .sidebar: FloatingBadgeValue(count: 0, color: .clear)
+    }
   }
 
   /// Once open, the stack stays open while the pointer is anywhere over it.
@@ -389,7 +420,7 @@ private struct FloatingActionCluster: View {
     hoverExit = Task {
       try? await Task.sleep(for: .milliseconds(320))
       guard !Task.isCancelled else { return }
-      withAnimation(FloatingMetrics.spring) { isHovered = false }
+      ChromeMotion.animate(FloatingMetrics.spring) { isHovered = false }
     }
   }
 
@@ -403,8 +434,7 @@ private struct FloatingActionCluster: View {
       }
     case .composer:
       FloatingIconButton(
-        symbol: "pencil.and.scribble", help: composerHelp, isOn: content.isComposerVisible,
-        badge: content.sourceCommentCount, badgeColor: IbudoTheme.accent
+        symbol: "pencil.and.scribble", help: composerHelp, isOn: content.isComposerVisible
       ) { content.toggleComposer?() }
     case .sidebar(let id):
       if let mode = content.modes.first(where: { $0.id == id }) {
@@ -427,8 +457,6 @@ private struct FloatingIconButton: View {
   let symbol: String
   let help: String
   var isOn = false
-  var badge = 0
-  var badgeColor: Color = IbudoTheme.error
   let action: () -> Void
 
   var body: some View {
@@ -440,15 +468,34 @@ private struct FloatingIconButton: View {
         .contentShape(Circle())
     }
     .buttonStyle(.plain)
-    // Inside the glass so it draws above it; outside, interactive glass covers it.
-    .overlay(alignment: .topTrailing) { FloatingBadge(count: badge, color: badgeColor) }
     .glassEffect(
       isOn ? .regular.tint(IbudoTheme.accent.opacity(0.75)).interactive() : .regular.interactive(),
       in: Circle()
     )
+    .chromeAnimation(value: isOn)
     .help(help)
     .accessibilityLabel(help)
     .pointingHandCursor()
+  }
+}
+
+private struct FloatingBadgeValue: Equatable {
+  let count: Int
+  let color: Color
+}
+
+private struct FloatingBadgeAnchor {
+  let badge: FloatingBadgeValue
+  let bounds: Anchor<CGRect>
+}
+
+private struct FloatingBadgeAnchors: PreferenceKey {
+  static let defaultValue: [String: FloatingBadgeAnchor] = [:]
+
+  static func reduce(
+    value: inout [String: FloatingBadgeAnchor], nextValue: () -> [String: FloatingBadgeAnchor]
+  ) {
+    value.merge(nextValue()) { $1 }
   }
 }
 
@@ -465,8 +512,20 @@ struct FloatingBadge: View {
         .padding(.horizontal, 4)
         .frame(minWidth: 15, minHeight: 15)
         .background(color, in: Capsule())
+        .contentTransition(.numericText())
+        .chromeAnimation(value: count)
         .offset(x: 5, y: -4)
         .allowsHitTesting(false)
+        .transition(Self.transition)
     }
+  }
+
+  /// The badge sits outside the glass, so its entrance waits for the button's glass to arrive.
+  private static var transition: AnyTransition {
+    guard !ChromeMotion.reducesMotion else { return .identity }
+    let pop = AnyTransition.scale(scale: 0.5).combined(with: .opacity)
+    return .asymmetric(
+      insertion: pop.animation(ChromeMotion.quick.delay(0.3)),
+      removal: pop.animation(ChromeMotion.quick))
   }
 }
