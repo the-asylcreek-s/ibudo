@@ -681,7 +681,8 @@ public final class TerminalRuntimeRegistry {
   }
 
   public func presentActive(_ paneContentID: PaneContentID) {
-    guard pendingFocusIntent?.paneContentID != paneContentID else {
+    // A closing tab can present its placeholder once more after focus moved to the next tab.
+    guard isLive(paneContentID), pendingFocusIntent?.paneContentID != paneContentID else {
       return
     }
     focus(paneContentID)
