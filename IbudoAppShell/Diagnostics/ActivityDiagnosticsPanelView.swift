@@ -52,6 +52,7 @@ struct ActivityDiagnosticsPanelView: View {
     }
     .font(AppChromeStyle.bodyFont(size: 12))
     .padding(12)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .accessibilityIdentifier("activity.panel")
     .onAppear { controller.openActivity() }
     .onDisappear {
