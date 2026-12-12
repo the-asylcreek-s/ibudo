@@ -61,7 +61,8 @@ extension BonsplitWorkspaceTabSurface {
       animationDuration: ChromeMotion.sidebarDuration,
       enableAnimations: !ChromeMotion.reducesMotion,
       chromeColors: chromeColors(),
-      usesSharedBackdrop: true
+      usesSharedBackdrop: true,
+      soloPaneBlendsWithContent: true
     )
     applyFonts(to: &appearance)
     appearance.showSplitButtons = false

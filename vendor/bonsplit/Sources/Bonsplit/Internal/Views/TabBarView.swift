@@ -21,6 +21,17 @@ enum TabBarStyling {
     return 0
   }
 
+  /// Whether the bar sits flush with its content: the layout is one pane holding one tab.
+  /// Reads the real root, so a zoomed pane inside a split keeps its normal bar.
+  static func blendsWithContent(
+    appearance: BonsplitConfiguration.Appearance, rootNode: SplitNode
+  ) -> Bool {
+    guard appearance.soloPaneBlendsWithContent, case .pane(let pane) = rootNode else {
+      return false
+    }
+    return pane.tabs.count == 1
+  }
+
   static func separatorSegments(
     totalWidth: CGFloat,
     gap: ClosedRange<CGFloat>?
@@ -90,6 +101,15 @@ struct TabBarView: View {
 
   private var isGrouped: Bool { appearance.tabStyle == .grouped }
 
+  /// One pane with one tab: the bar blends with the content (see `TabBarStyling`).
+  private var isSolo: Bool {
+    TabBarStyling.blendsWithContent(appearance: appearance, rootNode: splitViewController.rootNode)
+  }
+
+  /// The tab fills the row and centres its content: always when grouped, and when a classic bar
+  /// is solo.
+  private var fillsRow: Bool { isGrouped || isSolo }
+
   private var tabRowHeight: CGFloat {
     appearance.scaled(isGrouped ? TabBarMetrics.groupedTabHeight : TabBarMetrics.tabHeight)
   }
@@ -97,13 +117,13 @@ struct TabBarView: View {
   /// Room kept after the last classic tab. Grouped tabs fill the row and take end drops on the
   /// last tab's trailing edge instead (`groupedEndDropTarget`).
   private var endDropWidth: CGFloat {
-    isGrouped ? 0 : appearance.scaled(30)
+    fillsRow ? 0 : appearance.scaled(30)
   }
 
   /// Grouped tabs share the row equally, down to a minimum that leaves room for a title and, when
   /// any tab has one, a badge; then the row scrolls. Classic tabs size to their titles.
   private func tabWidth(in width: CGFloat) -> CGFloat? {
-    guard isGrouped else { return nil }
+    guard fillsRow else { return nil }
     let share = (width - endDropWidth) / CGFloat(max(1, pane.tabs.count))
     let hasBadge = pane.tabs.contains { $0.leadingBadge != nil }
     let minimum =
@@ -180,10 +200,10 @@ struct TabBarView: View {
               }
 
               // Unified drop zone after the last tab.
-              if !isGrouped { dropZoneAfterTabs }
+              if !fillsRow { dropZoneAfterTabs }
             }
             .overlay(alignment: .trailing) {
-              if isGrouped && splitViewController.draggingTab != nil { groupedEndDropTarget }
+              if fillsRow && splitViewController.draggingTab != nil { groupedEndDropTarget }
             }
             .animation(
               isGrouped ? .spring(response: 0.3, dampingFraction: 0.8) : nil, value: dropTargetIndex
@@ -193,7 +213,7 @@ struct TabBarView: View {
             .animation(nil, value: pane.tabs.map(\.id))
             // Grouped tabs fill the row; never narrower than it, so a row that fits can't be
             // scrolled off its start.
-            .frame(minWidth: isGrouped ? rowWidth : nil, alignment: .leading)
+            .frame(minWidth: fillsRow ? rowWidth : nil, alignment: .leading)
             .background(
               GeometryReader { contentGeo in
                 Color.clear
@@ -273,6 +293,7 @@ struct TabBarView: View {
     .frame(height: appearance.scaled(TabBarMetrics.barHeight))
     // Switching between grouped (glass) and classic tabs morphs the row; the bar height is fixed.
     .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isGrouped)
+    .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isSolo)
     .coordinateSpace(name: "tabBar")
     .background(tabBarBackground)
     .background(
@@ -375,6 +396,7 @@ struct TabBarView: View {
       badgePopover: { controller.leadingBadgePopover?(TabID(id: tab.id)) },
       width: width,
       isPaneFocused: isFocused,
+      isFlush: isSolo,
       selectionNamespace: selectionNamespace
     )
     .offset(x: partingOffset(at: index, width: width))
@@ -656,7 +678,7 @@ struct TabBarView: View {
     Rectangle()
       .fill(barFill)
       .overlay(alignment: .bottom) {
-        if !isGrouped {
+        if !isGrouped && !isSolo {
           GeometryReader { geometry in
             let separator = TabBarColors.separator(for: appearance)
             let gapRange: ClosedRange<CGFloat>? = selectedTabFrameInBar.map { frame in

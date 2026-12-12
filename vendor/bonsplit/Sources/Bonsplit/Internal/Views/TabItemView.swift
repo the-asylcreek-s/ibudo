@@ -57,12 +57,19 @@ struct TabItemView: View {
   /// The grouped style's equal share of the row; nil sizes the tab to its title.
   var width: CGFloat? = nil
   var isPaneFocused = true
+  /// The bar's only tab: drawn without a pill, accent, hover fill or separator, and centred in
+  /// the row in either style.
+  var isFlush = false
   /// Shared by the tabs of one bar so the selection indicator slides between them.
   var selectionNamespace: Namespace.ID? = nil
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var isGrouped: Bool { appearance.tabStyle == .grouped }
+
+  /// Grouped tabs, and a flush classic tab, fill the row, centre their content and keep no side
+  /// slots; the close button takes the icon's place.
+  private var fillsRow: Bool { isGrouped || isFlush }
 
   @State private var isBadgePopoverPresented = false
   @State private var badgeHoverExit: Task<Void, Never>?
@@ -115,8 +122,7 @@ struct TabItemView: View {
 
   var body: some View {
     HStack(spacing: 0) {
-      // Grouped tabs are centred and keep no side slots; the close button takes the icon's place.
-      if isGrouped { Spacer(minLength: 0) }
+      if fillsRow { Spacer(minLength: 0) }
       HStack(spacing: appearance.scaled(TabBarMetrics.contentSpacing)) {
         let iconSlotSize = TabBarMetrics.iconSize * appearance.iconScale
         let iconTint =
@@ -163,7 +169,7 @@ struct TabItemView: View {
         .opacity(groupedAccessoryCoversIcon ? 0 : 1)
         .animation(.easeInOut(duration: TabBarMetrics.hoverDuration), value: groupedAccessoryCoversIcon)
         .overlay {
-          if isGrouped { trailingAccessory }
+          if fillsRow { trailingAccessory }
         }
         .onAppear {
           updateRenderedFaviconImage()
@@ -243,16 +249,19 @@ struct TabItemView: View {
       }
 
       Spacer(minLength: 0)
-      if !isGrouped { trailingAccessory }
+      if !fillsRow { trailingAccessory }
     }
     .padding(.horizontal, appearance.scaled(TabBarMetrics.tabHorizontalPadding))
-    .modifier(TabItemFrame(appearance: appearance, width: width, isSelected: isSelected))
+    .modifier(
+      TabItemFrame(appearance: appearance, width: width, isSelected: isSelected, isFlush: isFlush)
+    )
     .background(
       tabBackground.saturation(saturation)
         .animation(
           reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.85), value: isSelected
         )
         .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: isPaneFocused)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isFlush)
     )
     .animation(.easeInOut(duration: 0.14), value: showsShortcutHint)
     .contentShape(Rectangle())
@@ -315,7 +324,7 @@ struct TabItemView: View {
 
   /// Mirrors when `trailingAccessory` draws anything: the hint, the close button, the pin or the dirty dot.
   private var groupedAccessoryCoversIcon: Bool {
-    guard isGrouped else { return false }
+    guard fillsRow else { return false }
     return showsShortcutHint || isHovered || isCloseHovered || tab.isPinned
       || (tab.isDirty && !isSelected)
   }
@@ -509,9 +518,16 @@ struct TabItemView: View {
 
   // MARK: - Tab Background
 
+  /// A flush tab draws nothing, so its icon and title sit straight on the content's backdrop.
   @ViewBuilder
   private var tabBackground: some View {
-    if isGrouped { groupedBackground } else { classicBackground }
+    if isFlush {
+      Color.clear
+    } else if isGrouped {
+      groupedBackground
+    } else {
+      classicBackground
+    }
   }
 
   /// The selected tab is a glass pill in the focused pane; every other tab is a faint pill, so a
@@ -584,8 +600,8 @@ struct TabItemView: View {
             .frame(width: accessorySlotSize, height: accessorySlotSize)
             .saturation(saturation)
         }
-      } else if isHovered || isCloseHovered || (isSelected && !isGrouped) {
-        // Close button: on hover, and always on a classic selected tab
+      } else if isHovered || isCloseHovered || (isSelected && !fillsRow) {
+        // Close button: on hover, and always on a classic selected tab that has its own slot
         Button {
           onClose()
         } label: {
@@ -859,17 +875,20 @@ private struct MiddleClickMonitorView: NSViewRepresentable {
   }
 }
 
-/// Grouped tabs take their share of the row; classic tabs size to their titles and sit the
-/// selected one half a point low to meet the bar's hairline gap.
+/// Grouped tabs take their share of the row, as does a flush classic tab; other classic tabs size
+/// to their titles and sit the selected one half a point low to meet the bar's hairline gap.
 private struct TabItemFrame: ViewModifier {
   let appearance: BonsplitConfiguration.Appearance
   let width: CGFloat?
   let isSelected: Bool
+  let isFlush: Bool
 
   func body(content: Content) -> some View {
     if appearance.tabStyle == .grouped {
       content.frame(width: width, height: appearance.scaled(TabBarMetrics.groupedTabHeight))
         .clipped()
+    } else if isFlush {
+      content.frame(width: width, height: appearance.scaled(TabBarMetrics.tabHeight))
     } else {
       content
         .offset(y: isSelected ? 0.5 : 0)

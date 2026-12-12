@@ -81,6 +81,11 @@ extension AppShellBonsplitLayoutAdapterTests {
     XCTAssertTrue(surface.controller.configuration.allowSplits)
     XCTAssertFalse(surface.controller.configuration.allowTabReordering)
     XCTAssertFalse(surface.controller.configuration.allowCrossPaneTabMove)
+    XCTAssertTrue(appearance.soloPaneBlendsWithContent)
+
+    surface.applyTheme()
+
+    XCTAssertTrue(surface.controller.configuration.appearance.soloPaneBlendsWithContent)
   }
 
   func testVisibleSplitControlsDispatchActionsWithWorkspaceTabAndPaneIDs() {
