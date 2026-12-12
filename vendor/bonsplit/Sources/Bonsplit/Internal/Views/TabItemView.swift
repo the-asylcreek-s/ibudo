@@ -103,7 +103,7 @@ struct TabItemView: View {
     Circle()
       .fill(TabBarColors.statusTone(tone, for: appearance))
       .frame(width: appearance.scaled(6), height: appearance.scaled(6))
-      .frame(width: appearance.scaled(12), height: appearance.scaled(12))
+      .frame(width: appearance.scaled(8), height: appearance.scaled(12))
       .contentShape(Rectangle())
       .tabDragHandlePassthrough()
       .onHover(perform: badgeHover)
@@ -115,13 +115,8 @@ struct TabItemView: View {
 
   var body: some View {
     HStack(spacing: 0) {
-      // Grouped tabs follow Safari and Finder: close at the leading edge on hover, the rest
-      // centred. The inset keeps it clear of the capsule's rounded end.
-      if isGrouped {
-        trailingAccessory
-          .padding(.leading, appearance.scaled(3))
-        Spacer(minLength: 0)
-      }
+      // Grouped tabs are centred and keep no side slots; the close button takes the icon's place.
+      if isGrouped { Spacer(minLength: 0) }
       HStack(spacing: appearance.scaled(TabBarMetrics.contentSpacing)) {
         let iconSlotSize = TabBarMetrics.iconSize * appearance.iconScale
         let iconTint =
@@ -165,6 +160,11 @@ struct TabItemView: View {
           tx.animation = nil
         }
         .frame(width: iconSlotSize, height: iconSlotSize, alignment: .center)
+        .opacity(groupedAccessoryCoversIcon ? 0 : 1)
+        .animation(.easeInOut(duration: TabBarMetrics.hoverDuration), value: groupedAccessoryCoversIcon)
+        .overlay {
+          if isGrouped { trailingAccessory }
+        }
         .onAppear {
           updateRenderedFaviconImage()
           updateGlobeFallback()
@@ -189,11 +189,9 @@ struct TabItemView: View {
               : TabBarColors.inactiveText(for: appearance)
           )
           .saturation(saturation)
-          // A grouped tab has a fixed width, so its title is served before its badge.
-          .layoutPriority(isGrouped ? 1 : 0)
 
         if let badge = tab.leadingBadge {
-          HStack(spacing: appearance.scaled(1)) {
+          HStack(spacing: appearance.scaled(2)) {
             if let tone = tab.leadingBadgeTone {
               statusDot(tone)
             }
@@ -245,11 +243,7 @@ struct TabItemView: View {
       }
 
       Spacer(minLength: 0)
-      if isGrouped {
-        Color.clear.frame(width: shortcutHintSlotWidth + appearance.scaled(3), height: 1)
-      } else {
-        trailingAccessory
-      }
+      if !isGrouped { trailingAccessory }
     }
     .padding(.horizontal, appearance.scaled(TabBarMetrics.tabHorizontalPadding))
     .modifier(TabItemFrame(appearance: appearance, width: width, isSelected: isSelected))
@@ -317,6 +311,13 @@ struct TabItemView: View {
   private var shortcutHintLabel: String? {
     guard let controlShortcutDigit else { return nil }
     return "\(shortcutModifierSymbol)\(controlShortcutDigit)"
+  }
+
+  /// Mirrors when `trailingAccessory` draws anything: the hint, the close button, the pin or the dirty dot.
+  private var groupedAccessoryCoversIcon: Bool {
+    guard isGrouped else { return false }
+    return showsShortcutHint || isHovered || isCloseHovered || tab.isPinned
+      || (tab.isDirty && !isSelected)
   }
 
   private var showsShortcutHint: Bool {
