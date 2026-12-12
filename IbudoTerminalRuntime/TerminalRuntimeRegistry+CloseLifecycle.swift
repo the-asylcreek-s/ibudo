@@ -264,8 +264,14 @@ extension TerminalRuntimeRegistry {
 
   /// Retires the viewer renderer for a committed removal. The owner closes the process.
   public func detachFromLayout(_ paneContentID: PaneContentID) {
+    cancelPendingFocus(for: paneContentID)
+    detachRenderer(paneContentID)
+  }
+
+  /// Retires the renderer and its focus. If a restored SSH pane has no entry yet,
+  /// keep its pending focus for the first renderer that attaches after reconnect.
+  public func detachRenderer(_ paneContentID: PaneContentID) {
     guard entries[paneContentID] != nil else {
-      cancelPendingFocus(for: paneContentID)
       sshStartupProgressSnapshots[paneContentID] = nil
       return
     }

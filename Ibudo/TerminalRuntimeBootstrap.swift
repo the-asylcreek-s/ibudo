@@ -540,7 +540,10 @@ public final class TerminalRuntimeBootstrap {
             sshContext: request.paneContent.sshTerminalContext,
             allowsSSHReplacement: self?.isForwarded == false || self?.managedSSHRuntime != nil,
             reconnectSSHPane: { [weak self] paneContentID in
-              await self?.reconnectSSHPane(paneContentID) ?? false
+              guard let self, canReconnectSSHPane(paneContentID) else { return false }
+              // Claim the clicked pane now so a later focus change wins during reconnect.
+              onObservedFocus?(paneContentID)
+              return await reconnectSSHPane(paneContentID)
             }
           ))
       },

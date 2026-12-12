@@ -166,7 +166,7 @@ final class ManagedSSHConnectionRuntime {
     // A down process can have already cleared its capability binding while leaving the old
     // terminal renderer alive to show the failure.
     if attached.map({ $0 != attempt }) ?? false || viewer.attempt.map({ $0 != attempt }) ?? false {
-      registry.detachFromLayout(paneID)
+      registry.detachRenderer(paneID)
       changed = true
     }
     viewers[paneID]?.attempt = attempt

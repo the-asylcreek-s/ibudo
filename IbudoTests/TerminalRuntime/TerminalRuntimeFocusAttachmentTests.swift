@@ -6,6 +6,59 @@ import XCTest
 
 @MainActor
 final class TerminalRuntimeFocusAttachmentTests: XCTestCase {
+  func testClosingTabCannotReplaceSurvivingTerminalsPendingFocus() {
+    let registry = TerminalRuntimeRegistry(adapter: AttachmentFocusTerminalRuntimeAdapter())
+    let closing: PaneContentID = "closing"
+    let surviving: PaneContentID = "surviving"
+    for paneID in [closing, surviving] {
+      _ = registry.prepareLocalTerminal(
+        LocalTerminalLaunchRequest(
+          workspaceTabID: WorkspaceTabID(paneID.rawValue), paneContentID: paneID,
+          paneIndex: 1, requestedCWD: "/"))
+    }
+    let window = NSWindow()
+    registry.bindMainWindow(window)
+    let outgoing = TerminalHostContainerView(
+      registry: registry, paneContentID: closing, isFocused: true)
+    window.contentView = outgoing
+    XCTAssertTrue(registry.isFocusRealized(closing))
+
+    registry.detachFromLayout(closing)
+    XCTAssertFalse(registry.focus(surviving, intendedWindowID: "main-window"))
+    // The old tab gets one last SwiftUI update before the new host enters the window.
+    outgoing.update(paneContentID: closing, isFocused: true)
+    window.contentView = TerminalHostContainerView(
+      registry: registry, paneContentID: surviving, isFocused: false)
+
+    XCTAssertIdentical(window.firstResponder, registry.hostView(for: surviving))
+    XCTAssertEqual(registry.focusedPaneID, surviving)
+  }
+
+  func testPendingFocusForRestoredPaneSurvivesReconnectButNotRemoval() {
+    for removed in [false, true] {
+      let registry = TerminalRuntimeRegistry(adapter: AttachmentFocusTerminalRuntimeAdapter())
+      let paneID: PaneContentID = "restored"
+      let window = NSWindow()
+      registry.bindMainWindow(window)
+      let container = TerminalHostContainerView(
+        registry: registry, paneContentID: paneID, isFocused: false)
+      window.contentView = container
+      XCTAssertFalse(registry.focus(paneID, intendedWindowID: "main-window"))
+
+      if removed {
+        registry.detachFromLayout(paneID)
+      } else {
+        registry.detachRenderer(paneID)
+      }
+      _ = registry.prepareLocalTerminal(
+        LocalTerminalLaunchRequest(
+          workspaceTabID: "tab", paneContentID: paneID, paneIndex: 1, requestedCWD: "/"))
+      container.repairHost()
+
+      XCTAssertEqual(registry.isFocusRealized(paneID, in: window), !removed)
+    }
+  }
+
   func testRealizedFocusRequiresExpectedHostWindowIdentity() {
     let adapter = AttachmentFocusTerminalRuntimeAdapter()
     let registry = TerminalRuntimeRegistry(adapter: adapter)
