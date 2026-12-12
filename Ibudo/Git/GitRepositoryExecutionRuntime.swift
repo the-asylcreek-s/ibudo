@@ -61,7 +61,7 @@ final class GitRepositoryExecutionRuntime {
   private let operationQueue: GitOperationQueue
   private let captureRemote: @MainActor (ResolvedTerminalContextSnapshot) throws -> RemoteSource
   private var sources: [PaneContentID: (String, RemoteSource)] = [:]
-  private var selected: [WorkspaceTabID: GitRepositoryDiscoverySelection] = [:]
+  private var selected: [WorkspaceTabID: [GitRepositoryDiscoveryContext: GitRepositoryID]] = [:]
   private var focused: [WorkspaceTabID: GitRepositoryServiceBundle] = [:]
   private var captured: [PaneContentID: GitRepositoryServiceBundle] = [:]
   private var activeCapturedPaneIDs: Set<PaneContentID> = []
@@ -202,7 +202,6 @@ final class GitRepositoryExecutionRuntime {
   {
     beginFollowing(tabID: target.workspaceTabID)
     let context = discoveryContext(target)
-    if selected[target.workspaceTabID]?.context != context { selected[target.workspaceTabID] = nil }
     discoveryRequests[target.workspaceTabID] = (requestID, target.sourcePaneContentID)
     defer {
       if discoveryRequests[target.workspaceTabID]?.id == requestID {
@@ -219,7 +218,8 @@ final class GitRepositoryExecutionRuntime {
       repositoryStatuses.stop()
     }
     let (execution, remoteBackend) = try await discoverExecution(
-      target, context: context, selection: selected[target.workspaceTabID], requestID: requestID)
+      target, context: context, selection: selection(for: target.workspaceTabID, in: context),
+      requestID: requestID)
     let discovery = execution.discovery
     if discoveryRequests[target.workspaceTabID]?.id == requestID,
       discovery.error == nil, !discovery.repositories.isEmpty
@@ -237,10 +237,18 @@ final class GitRepositoryExecutionRuntime {
     _ target: GitFocusedRepoTarget, requestID: GitRequestID
   ) async throws -> GitFocusedRepositoryExecution {
     let context = discoveryContext(target)
-    let selection = selected[target.workspaceTabID].flatMap { $0.context == context ? $0 : nil }
     let (execution, _) = try await discoverExecution(
-      target, context: context, selection: selection, requestID: requestID)
+      target, context: context, selection: selection(for: target.workspaceTabID, in: context),
+      requestID: requestID)
     return execution
+  }
+
+  private func selection(
+    for tabID: WorkspaceTabID, in context: GitRepositoryDiscoveryContext
+  ) -> GitRepositoryDiscoverySelection? {
+    selected[tabID]?[context].map {
+      GitRepositoryDiscoverySelection(context: context, repositoryID: $0)
+    }
   }
 
   private func discoverExecution(
@@ -468,7 +476,7 @@ final class GitRepositoryExecutionRuntime {
     _ repositoryID: GitRepositoryID, in context: GitRepositoryDiscoveryContext,
     tabID: WorkspaceTabID
   ) {
-    selected[tabID] = GitRepositoryDiscoverySelection(context: context, repositoryID: repositoryID)
+    selected[tabID, default: [:]][context] = repositoryID
     if repositoryStatuses.target?.workspaceTabID == tabID {
       repositoryStatuses.select(repositoryID)
     }
