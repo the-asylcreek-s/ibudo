@@ -177,20 +177,23 @@ struct SettingsFieldView: View {
         commit()
       }
       .fixedSize()
-    case .opacity:
+    case .opacity(let range):
+      let current =
+        Double(field.text) ?? Double(setting.value(in: configuration.current.config)) ?? 0
       HStack {
         Slider(
           value: Binding(
-            get: {
-              Double(field.text) ?? configuration.current.config.appearance.backgroundOpacity
-            },
-            set: { value in
+            get: { current },
+            set: { raw in
+              // Whole percents: a stepped float like 0.4000000000000001 would fail the range check.
+              let value = min(max((raw * 100).rounded() / 100, range.lowerBound), range.upperBound)
               beginEditing()
               field.text = String(value)
               field.removesOverride = false
               field.dirty = true
-              configuration.previewOpacity(value)
-            }), in: 0...1, step: 0.01,
+              // Only the window background has a live preview; other sliders apply on release.
+              if setting == .backgroundOpacity { configuration.previewOpacity(value) }
+            }), in: range, step: 0.01,
           onEditingChanged: { editing in
             if editing { beginEditing() } else if field.dirty { commit() }
           }
@@ -198,9 +201,9 @@ struct SettingsFieldView: View {
           minWidth: IbudoTheme.scaled(100), idealWidth: IbudoTheme.scaled(150),
           maxWidth: IbudoTheme.scaled(180))
           .accessibilityLabel(setting.label)
-          .accessibilityValue("\(Int((Double(field.text) ?? 0.5) * 100)) percent")
+          .accessibilityValue("\(Int((current * 100).rounded())) percent")
           .accessibilityIdentifier(setting.rawValue)
-        Text("\(Int((Double(field.text) ?? 0.5) * 100))%")
+        Text("\(Int((current * 100).rounded()))%")
           .monospacedDigit().frame(width: IbudoTheme.scaled(45), alignment: .trailing)
       }.accessibilityElement(children: .contain)
     }

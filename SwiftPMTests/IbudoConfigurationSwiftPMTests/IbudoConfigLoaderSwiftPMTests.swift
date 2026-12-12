@@ -145,6 +145,20 @@ struct IbudoConfigLoaderSwiftPMTests {
   }
 
   @Test
+  func loadsBottomBarFadedOpacity() throws {
+    let url = try writeConfig(
+      """
+      [appearance]
+      bottom_bar_faded_opacity = 0.35
+      """)
+
+    let result = IbudoConfigLoader().loadConfig(from: url)
+
+    #expect(result.diagnostics.isEmpty)
+    #expect(result.config.appearance.bottomBarFadedOpacity == 0.35)
+  }
+
+  @Test
   func loadsPaletteNumberHintDelay() throws {
     let url = try writeConfig(
       """
@@ -312,6 +326,17 @@ private let invalidConfigCases = [
       """,
     expectedDomain: .config,
     expectedLocation: "appearance.background_opacity",
+    expectedSeverity: nil,
+    preservesSource: true
+  ),
+  InvalidConfigCase(
+    name: "bottom bar faded opacity above its range",
+    source: """
+      [appearance]
+      bottom_bar_faded_opacity = 0.5
+      """,
+    expectedDomain: .config,
+    expectedLocation: "appearance.bottom_bar_faded_opacity",
     expectedSeverity: nil,
     preservesSource: true
   ),

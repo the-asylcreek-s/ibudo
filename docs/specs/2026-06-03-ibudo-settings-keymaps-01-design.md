@@ -127,6 +127,7 @@ Initial validation rules:
 | `appearance.theme` | Non-empty string. |
 | `appearance.background_opacity` | Number from `0.0` through `1.0`. |
 | `appearance.background_glass` | One of `"off"`, `"regular"`, or `"clear"`. |
+| `appearance.bottom_bar_faded_opacity` | Number from `0.0` through `0.4`. |
 | `ghostty.config_path` | Non-empty string. |
 | `ghostty.read_user_config` | Boolean. |
 | `terminal.profile.global.font_family` | Non-empty string. |

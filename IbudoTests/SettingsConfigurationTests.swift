@@ -80,6 +80,20 @@ final class SettingsConfigurationTests: XCTestCase {
     XCTAssertEqual(reloads, 2)
   }
 
+  func testFadedBarOpacitySaveReachesTheBarAndRejectsValuesAboveItsRange() throws {
+    let preferences = BottomBarPreferences.shared
+    let original = (preferences.isFloating, preferences.pinnedSidebar, preferences.fadedOpacity)
+    defer {
+      preferences.apply(
+        floating: original.0, pinnedSidebar: original.1, fadedOpacity: original.2)
+    }
+
+    XCTAssertTrue(owner.save(.bottomBarFadedOpacity, value: "0.4", expected: try owner.source()))
+    XCTAssertEqual(preferences.fadedOpacity, 0.4)
+    XCTAssertFalse(owner.save(.bottomBarFadedOpacity, value: "0.5", expected: try owner.source()))
+    XCTAssertEqual(owner.current.config.appearance.bottomBarFadedOpacity, 0.4)
+  }
+
   func testIndependentKeymapFailureDoesNotBlockConfigSave() throws {
     try Data("not JSON".utf8).write(to: owner.current.paths.keymapURL)
     XCTAssertTrue(owner.save(.backgroundOpacity, value: "0.8", expected: try owner.source()))

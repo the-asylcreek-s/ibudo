@@ -256,7 +256,8 @@ final class AppConfigurationOwner {
       glass: current.config.appearance.backgroundGlass.rawValue)
     BottomBarPreferences.shared.apply(
       floating: current.config.appearance.bottomBar == .floating,
-      pinnedSidebar: current.config.appearance.bottomBarPinnedSidebar)
+      pinnedSidebar: current.config.appearance.bottomBarPinnedSidebar,
+      fadedOpacity: current.config.appearance.bottomBarFadedOpacity)
     PaneTabsPreference.shared.apply(glass: current.config.appearance.paneTabs == .glass)
   }
 

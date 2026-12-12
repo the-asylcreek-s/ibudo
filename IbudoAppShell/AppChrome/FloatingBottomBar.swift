@@ -13,12 +13,15 @@ public final class BottomBarPreferences {
   public private(set) var isFloating = false
   /// Sidebar button that stays beside the collapsed floating button; nil pins none.
   public private(set) var pinnedSidebar: PanelModeID? = .git
+  /// Opacity of the side groups while the pointer is away from them.
+  public private(set) var fadedOpacity = 0.2
 
   private init() {}
 
-  public func apply(floating: Bool, pinnedSidebar: PanelModeID?) {
+  public func apply(floating: Bool, pinnedSidebar: PanelModeID?, fadedOpacity: Double) {
     if isFloating != floating { isFloating = floating }
     if self.pinnedSidebar != pinnedSidebar { self.pinnedSidebar = pinnedSidebar }
+    if self.fadedOpacity != fadedOpacity { self.fadedOpacity = fadedOpacity }
   }
 }
 
@@ -72,7 +75,7 @@ private struct ProximityFade: ViewModifier {
 
   func body(content: Content) -> some View {
     content
-      .opacity(isNear ? 1 : 0.3)
+      .opacity(isNear ? 1 : BottomBarPreferences.shared.fadedOpacity)
       .chromeAnimation(.easeInOut(duration: 0.25), value: isNear)
       .background(PointerProximityProbe(reach: IbudoTheme.scaled(56)) { isNear = $0 })
   }
