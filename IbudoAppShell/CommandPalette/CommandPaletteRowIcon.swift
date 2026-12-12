@@ -37,7 +37,7 @@ enum CommandPaletteRowIcon {
     return id == "git.open_diff_pane" || id.hasPrefix("git.diff_pane.")
   }
 
-  /// Tinted tiles mark kinds that are not commands; everything else stays neutral.
+  /// Tinted icons mark kinds that are not commands; everything else stays neutral.
   @MainActor static func tint(for kind: RootSearchResultKind) -> Color? {
     switch kind {
     case .ssh: Color(hex: IbudoTheme.paletteHex(at: 14))
@@ -69,18 +69,13 @@ enum CommandPaletteRowIcon {
   }
 }
 
-struct CommandPaletteRowIconTile: View {
+struct CommandPaletteRowIconView: View {
   let row: RootSearchRow
 
   var body: some View {
-    let tint = CommandPaletteRowIcon.tint(for: row.kind)
     Image(systemName: CommandPaletteRowIcon.symbol(for: row))
       .font(IbudoTheme.iconFont(size: 11, weight: .medium))
-      .foregroundStyle(tint ?? AppChromeStyle.secondaryText)
+      .foregroundStyle(CommandPaletteRowIcon.tint(for: row.kind) ?? AppChromeStyle.secondaryText)
       .frame(width: IbudoTheme.scaled(20), height: IbudoTheme.scaled(20))
-      .background(
-        (tint ?? IbudoTheme.foreground).opacity(tint == nil ? 0.07 : 0.18),
-        in: RoundedRectangle(cornerRadius: 5, style: .continuous)
-      )
   }
 }

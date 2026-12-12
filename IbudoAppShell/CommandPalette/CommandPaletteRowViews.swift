@@ -10,7 +10,7 @@ struct CommandPaletteRow: View {
 
   var body: some View {
     HStack(spacing: 10) {
-      CommandPaletteRowIconTile(row: row)
+      CommandPaletteRowIconView(row: row)
 
       HStack(spacing: 8) {
         Text(Self.highlighted(row.title, ranges: row.matchedRanges))
