@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,8 +27,9 @@ type workspaceCreateArguments struct {
 	Name string `json:"name"`
 }
 
-// tabCreate puts a new tab at the end of the source pane's workspace. Its
-// terminal starts in the source pane's working folder.
+// tabCreate puts a new tab in the source pane's workspace: right after the
+// source tab when the owner's policy says so, else at the end. Its terminal
+// starts in the source pane's working folder.
 func tabCreate(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json.RawMessage, now time.Time) (*sessionEffect, error) {
 	args := decodeSessionRequest[tabCreateArguments](bytes.NewReader(arguments))
 	if args == nil || args.SourcePaneID == "" {
@@ -66,6 +68,22 @@ func tabCreate(ctx context.Context, h *hostServices, tx *sql.Tx, arguments json.
 		tabID: ids[0], paneID: ids[1], slotID: ids[2], cwd: cwd,
 	}
 	effect := &sessionEffect{}
+	// A missing or invalid policy keeps the default, as for the last-pane exit.
+	if policy, _ := loadTerminalPolicy(h.terminalPolicyPath); policy.NewTabPosition == newPositionAfterCurrent {
+		tabs, err := readWorkspaceTabs(ctx, tx, sourceTab.WorkspaceID)
+		if err != nil {
+			return nil, err
+		}
+		after := slices.IndexFunc(tabs, func(t sessionWorkspaceTab) bool { return t.ID == sourceTab.ID })
+		if after < 0 {
+			return nil, sessionRefusal("tab_not_found")
+		}
+		created.position = after + 1
+		ordered := slices.Insert(tabs, created.position, sessionWorkspaceTab{ID: created.tabID})
+		if err := renumberTabs(ctx, tx, ordered, created.tabID, now, &effect.upserts); err != nil {
+			return nil, err
+		}
+	}
 	if err := created.write(ctx, tx, fmt.Sprintf("Tab %d", count+1), now, &effect.upserts); err != nil {
 		return nil, err
 	}

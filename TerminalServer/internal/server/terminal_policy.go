@@ -15,6 +15,12 @@ import (
 const terminalPolicyLimit = 64 * 1024
 const defaultLastPaneExit = "new_terminal"
 
+// Values of newPanePosition and newTabPosition; empty means newPositionEnd.
+const (
+	newPositionEnd          = "end"
+	newPositionAfterCurrent = "after_current"
+)
+
 var errInvalidTerminalPolicy = errors.New("invalid terminal policy")
 
 type terminalPolicy struct {
@@ -27,6 +33,8 @@ type terminalPolicy struct {
 	Locale               string            `json:"locale,omitempty"`
 	ShellIntegration     *bool             `json:"shellIntegration,omitempty"`
 	WhenLastPaneExits    string            `json:"whenLastPaneExits,omitempty"`
+	NewPanePosition      string            `json:"newPanePosition,omitempty"`
+	NewTabPosition       string            `json:"newTabPosition,omitempty"`
 	ScrollbackLimit      *uint64           `json:"scrollbackLimit,omitempty"`
 	ScrollbackLimitLines *uint64           `json:"scrollbackLimitLines,omitempty"`
 	// Appearance is the owner Mac's theme, used to answer program colour queries.
@@ -51,6 +59,11 @@ func decodeTerminalPolicy(data []byte) (terminalPolicy, error) {
 		(policy.WhenLastPaneExits != "" && policy.WhenLastPaneExits != defaultLastPaneExit &&
 			policy.WhenLastPaneExits != "close_workspace_tab") {
 		return terminalPolicy{}, errInvalidTerminalPolicy
+	}
+	for _, position := range []string{policy.NewPanePosition, policy.NewTabPosition} {
+		if position != "" && position != newPositionEnd && position != newPositionAfterCurrent {
+			return terminalPolicy{}, errInvalidTerminalPolicy
+		}
 	}
 	if policy.Command != nil {
 		if _, err := policy.Command.argv(); err != nil {

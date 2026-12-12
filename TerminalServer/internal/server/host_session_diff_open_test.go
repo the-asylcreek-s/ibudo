@@ -238,6 +238,36 @@ func TestSessionDiffOpenCreatesTheRowForEachSource(t *testing.T) {
 	}
 }
 
+func TestSessionDiffOpenAfterTheSenderWhenPublished(t *testing.T) {
+	t.Parallel()
+	h, _ := diffHost(t, nil)
+	setTerminalPolicy(t, h, afterCurrentPolicy)
+	counter := h.sessionCounter
+	pinSessionIDs(t, h, "N1")
+	reply, code := openDiff(h, "c1", diffArguments(t, "t1", "p2", diffFixture(t, "commit")))
+	if code != "" {
+		t.Fatal(code)
+	}
+	if want := (map[string]string{"paneID": "N1", "slotID": "s2", "outcome": "created"}); !reflect.DeepEqual(reply.Created, want) {
+		t.Fatal(reply.Created)
+	}
+	var upserted []string
+	for _, pane := range lastBatch(t, h, counter).Upserts.PaneTabs {
+		upserted = append(upserted, pane.ID)
+	}
+	slices.Sort(upserted)
+	if !slices.Equal(upserted, []string{"N1", "p3"}) {
+		t.Fatal(upserted)
+	}
+	if got, want := tabPositions(t, h, "t1"), (map[string]int{"p1": 0, "p2": 1, "N1": 2, "p3": 3}); !reflect.DeepEqual(got, want) {
+		t.Fatal(got)
+	}
+	stored := storedLayout(t, h, "t1")
+	if got := stored.SlotHolding("N1"); got == nil || !slices.Equal(got.ContentIDs, []string{"p2", "N1", "p3"}) {
+		t.Fatal("the pane is not right after the sender", got)
+	}
+}
+
 func TestSessionDiffOpenStoresTheContextAsGiven(t *testing.T) {
 	t.Parallel()
 	h, _ := diffHost(t, nil)

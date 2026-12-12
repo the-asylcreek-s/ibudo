@@ -427,6 +427,34 @@ func TestLayoutOperations(t *testing.T) {
 		})
 	})
 
+	t.Run("insertPaneAfter", func(t *testing.T) {
+		runLayoutOpCases(t, []layoutOpCase{
+			{
+				name: "inserts after a middle pane",
+				op:   func(s *State) error { return s.InsertPaneAfter("p2", "p6", layoutTestNow) },
+				want: base + " | s1=p1,p2,p6,p3 s2=p4 s3=p5", touched: []string{"s1"},
+				check: func(t *testing.T, got *State) {
+					if got.Slot("s1").UpdatedAt != layoutTestNowStamp {
+						t.Fatalf("updatedAt = %s", got.Slot("s1").UpdatedAt)
+					}
+				},
+			},
+			{
+				name: "inserts after the last pane",
+				op:   func(s *State) error { return s.InsertPaneAfter("p3", "p6", layoutTestNow) },
+				want: base + " | s1=p1,p2,p3,p6 s2=p4 s3=p5", touched: []string{"s1"},
+			},
+			{
+				name: "unknown pane", err: errLayoutPaneNotFound,
+				op: func(s *State) error { return s.InsertPaneAfter("ghost", "p6", layoutTestNow) },
+			},
+			{
+				name: "duplicate pane", err: errLayoutPaneExists,
+				op: func(s *State) error { return s.InsertPaneAfter("p1", "p5", layoutTestNow) },
+			},
+		})
+	})
+
 	t.Run("removePane", func(t *testing.T) {
 		runLayoutOpCases(t, []layoutOpCase{
 			{
