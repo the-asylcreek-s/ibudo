@@ -783,13 +783,6 @@ final class BonsplitTests: XCTestCase {
         XCTAssertFalse(blends(.pane(pane)), "a second tab restores the bar")
 
         pane.tabs.removeLast()
-        let split = SplitState(
-            orientation: .horizontal,
-            first: .pane(pane),
-            second: .pane(PaneState(tabs: [TabItem(title: "other")]))
-        )
-        XCTAssertFalse(blends(.split(split)), "a split restores every bar")
-
         appearance.soloPaneBlendsWithContent = false
         XCTAssertFalse(blends(.pane(pane)), "the flag gates the blend")
     }

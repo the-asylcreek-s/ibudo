@@ -57,8 +57,7 @@ struct TabItemView: View {
   /// The grouped style's equal share of the row; nil sizes the tab to its title.
   var width: CGFloat? = nil
   var isPaneFocused = true
-  /// The bar's only tab: drawn without a pill, accent, hover fill or separator, and centred in
-  /// the row in either style.
+  /// The bar's only tab: drawn without a pill, accent, hover fill or separator.
   var isFlush = false
   /// Shared by the tabs of one bar so the selection indicator slides between them.
   var selectionNamespace: Namespace.ID? = nil
@@ -67,8 +66,8 @@ struct TabItemView: View {
 
   private var isGrouped: Bool { appearance.tabStyle == .grouped }
 
-  /// Grouped tabs, and a flush classic tab, fill the row, centre their content and keep no side
-  /// slots; the close button takes the icon's place.
+  /// Grouped tabs and a flush tab centre their content and keep no side slots; the close button
+  /// takes the icon's place.
   private var fillsRow: Bool { isGrouped || isFlush }
 
   @State private var isBadgePopoverPresented = false
@@ -875,8 +874,8 @@ private struct MiddleClickMonitorView: NSViewRepresentable {
   }
 }
 
-/// Grouped tabs take their share of the row, as does a flush classic tab; other classic tabs size
-/// to their titles and sit the selected one half a point low to meet the bar's hairline gap.
+/// Grouped tabs take their share of the row; classic tabs size to their titles, and sit the
+/// selected one half a point low to meet the bar's hairline gap unless flush.
 private struct TabItemFrame: ViewModifier {
   let appearance: BonsplitConfiguration.Appearance
   let width: CGFloat?
