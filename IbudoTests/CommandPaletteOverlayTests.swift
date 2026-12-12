@@ -22,7 +22,7 @@ final class CommandPaletteOverlayTests: XCTestCase {
       feedback: nil
     )
 
-    XCTAssertEqual(model.bottomPrimaryActionTitle, "Open Command")
+    XCTAssertEqual(model.bottomPrimaryActionTitle, "Run")
     XCTAssertTrue(model.showsActionsAffordance)
     XCTAssertEqual(model.actionsAffordanceLabel, "Actions")
     XCTAssertEqual(model.actionsShortcutKeys, ["⌘", "K"])
@@ -41,7 +41,7 @@ final class CommandPaletteOverlayTests: XCTestCase {
       feedback: nil
     )
 
-    XCTAssertEqual(model.bottomPrimaryActionTitle, "Open Command")
+    XCTAssertEqual(model.bottomPrimaryActionTitle, "Run")
     XCTAssertFalse(model.showsActionsAffordance)
   }
 
@@ -142,7 +142,7 @@ final class CommandPaletteOverlayTests: XCTestCase {
 
     XCTAssertTrue(model.showsPrimaryAction)
     XCTAssertTrue(model.showsTrailingPill)
-    XCTAssertEqual(model.bottomPrimaryActionTitle, "Open Command")
+    XCTAssertEqual(model.bottomPrimaryActionTitle, "Run")
   }
 
   func testIndexedRowsExposeStableFlatIndexes() {

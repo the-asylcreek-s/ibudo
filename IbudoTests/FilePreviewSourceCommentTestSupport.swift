@@ -562,8 +562,10 @@ extension FilePreviewSourceCommentTests {
   func toggleTextWrappingInWindow(in hosted: HostedSourceCommentPane) throws {
     let initialValue = hosted.container.scrollView.hasHorizontalScroller
     let headerY = hosted.host.isFlipped ? 18.0 : hosted.host.bounds.height - 18.0
+    // Starts at the Wrap button's centre (leftmost of five 26pt header buttons) and walks left,
+    // so a small header change still hits it before reaching the title.
     for x in stride(
-      from: hosted.host.bounds.width - 150, through: hosted.host.bounds.width - 210, by: -12)
+      from: hosted.host.bounds.width - 138, through: hosted.host.bounds.width - 210, by: -12)
     {
       let windowPoint = hosted.host.convert(NSPoint(x: x, y: headerY), to: nil)
       for eventType in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {

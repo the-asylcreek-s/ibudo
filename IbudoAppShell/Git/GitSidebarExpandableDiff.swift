@@ -28,7 +28,6 @@ struct GitSidebarExpandableDiff: View {
     VStack(spacing: 0) {
       ForEach(hunks.indices, id: \.self) { index in
         if let gap = gaps.first(where: { $0.afterHunk == index }) { controls(gap) }
-        if file.lane == .staged { stagedTag }
         ForEach(DiffHunkSection.sections(displayed: hunks[index], originals: file.hunks ?? [])) { section in
           GitSidebarCommentedDiff(file: displayedFile, width: width, comments: comments,
             session: provider.commentSession(context, commentFile ?? displayedFile, max(commentContextLines, presentation.contextLines)),
@@ -73,17 +72,6 @@ struct GitSidebarExpandableDiff: View {
       guard isActive else { return }
       await syntax.load(file: file, context: context, provider: provider)
     }
-  }
-
-  // Staged hunks lead a partly staged file; the tag tells them apart from the unstaged ones below.
-  private var stagedTag: some View {
-    Text("staged")
-      .font(AppChromeStyle.bodyFont(size: 10)).foregroundStyle(AppChromeStyle.secondaryText)
-      .padding(.horizontal, 5).padding(.vertical, 1)
-      .background(AppChromeStyle.selectedTabFill, in: RoundedRectangle(cornerRadius: 4))
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .padding(.leading, 12).padding(.vertical, 4)
-      .accessibilityLabel("Staged hunk")
   }
 
   private var supportsHunkStaging: Bool {

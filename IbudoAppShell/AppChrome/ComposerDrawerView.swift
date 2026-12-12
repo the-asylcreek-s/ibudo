@@ -46,29 +46,28 @@ struct ComposerDrawerView: View {
 
         Spacer(minLength: 0)
 
-        IconActionButton(systemName: "doc.on.doc", tooltip: "Copy Formatted Composer Text") {
-          _ = dispatch(.copy)
-        }
-        .disabled(!model.canCopy)
-        .pointingHandCursor()
+        HStack(spacing: 2) {
+          IconActionButton(systemName: "doc.on.doc", tooltip: "Copy Formatted Composer Text") {
+            _ = dispatch(.copy)
+          }
+          .disabled(!model.canCopy)
 
-        IconActionButton(
-          systemName: model.toggleSizeSymbolName,
-          tooltip: model.drawerState == .compact ? "Expand Composer" : "Compact Composer"
-        ) {
-          _ = dispatch(.toggleSize)
-        }
-        .pointingHandCursor()
+          IconActionButton(
+            systemName: model.toggleSizeSymbolName,
+            tooltip: model.drawerState == .compact ? "Expand Composer" : "Compact Composer"
+          ) {
+            _ = dispatch(.toggleSize)
+          }
 
-        IconActionButton(systemName: "trash", tooltip: "Clear Composer") {
-          _ = dispatch(.clear)
-        }
-        .pointingHandCursor()
+          IconActionButton(systemName: "trash", tooltip: "Clear Composer") {
+            _ = dispatch(.clear)
+          }
 
-        IconActionButton(systemName: "xmark", tooltip: "Hide Composer") {
-          _ = dispatch(.hide)
+          IconActionButton(systemName: "xmark", tooltip: "Hide Composer") {
+            _ = dispatch(.hide)
+          }
         }
-        .pointingHandCursor()
+        .iconButtonGroup()
       }
       .frame(height: 34)
       .padding(.horizontal, AppChromeStyle.innerPadding)

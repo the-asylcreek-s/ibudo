@@ -91,7 +91,7 @@ public struct ActionRootSearchSource: Sendable {
           availability?(request, captured) ?? descriptor.availability(request, captured)
         guard rowAvailability == .available else { return nil }
         primaryAction = RootSearchAction(
-          title: "Open Command", actionID: descriptor.id, enabled: true)
+          title: "Run", actionID: descriptor.id, enabled: true)
       }
 
       return RootSearchRow(

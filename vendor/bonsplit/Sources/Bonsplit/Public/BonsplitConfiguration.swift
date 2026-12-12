@@ -220,7 +220,7 @@ extension BonsplitConfiguration {
       /// Tabs size to their titles, with a line on the selected tab and a hairline under the bar.
       case classic
       /// Tabs share the bar's width; the focused pane's selected tab is a glass pill, the close
-      /// button sits at the leading edge on hover, and tabs part to make room for a drag.
+      /// button replaces the icon on hover, and tabs part to make room for a drag.
       case grouped
     }
 

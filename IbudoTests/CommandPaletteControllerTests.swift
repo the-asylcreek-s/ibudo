@@ -919,7 +919,7 @@ final class CommandPaletteControllerTests: XCTestCase {
       typeLabel: RootSearchResultKind.action.typeLabel,
       actionID: nil,
       context: .workspace,
-      primaryAction: RootSearchAction(title: "Open Command", actionID: nil, enabled: false),
+      primaryAction: RootSearchAction(title: "Run", actionID: nil, enabled: false),
       secondaryActions: [
         RootSearchAction(title: "Actions", actionID: nil, enabled: false)
       ]

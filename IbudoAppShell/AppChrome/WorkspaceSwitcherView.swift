@@ -283,12 +283,10 @@ private struct WorkspaceSwitcherRow: View {
   let select: () -> Void
   let rename: () -> Void
   let delete: () -> Void
-  let highlightOnHover: () -> Void
   var store: PaneStatusStore = .shared
-  @State private var isHovered = false
 
   var body: some View {
-    let actionOpacity = isHovered || isHighlighted ? 1.0 : 0.0
+    let actionOpacity = isHighlighted ? 1.0 : 0.0
     let attention = store.summary(for: item.paneIDs)
     HStack(spacing: 6) {
       Button(action: select) {
@@ -347,10 +345,6 @@ private struct WorkspaceSwitcherRow: View {
       in: RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius)
     )
     .padding(.horizontal, Self.horizontalPadding)
-    .onHover { hovering in
-      isHovered = hovering
-      if hovering { highlightOnHover() }
-    }
   }
 }
 
@@ -364,11 +358,12 @@ private struct WorkspaceSwitcherMenu: View {
   let delete: (WorkspaceSwitcherItem) -> Void
   let dismiss: () -> Void
   @State private var highlightedEntry: WorkspaceSwitcherMenuEntry?
+  @State private var entryFrames: [WorkspaceSwitcherEntryFrame] = []
   @FocusState private var isFocused: Bool
 
   var body: some View {
     let entries = model.menuEntries
-    let highlight = highlightedEntry.flatMap { entries.contains($0) ? $0 : nil } ?? entries.first
+    let highlight = highlightedEntry.flatMap { entries.contains($0) ? $0 : nil }
 
     VStack(spacing: 0) {
       ForEach(model.sections) { section in
@@ -391,9 +386,9 @@ private struct WorkspaceSwitcherMenu: View {
             serverAccessibilityTitle: section.accessibilityTitle,
             select: { activate(entry.action) },
             rename: { rename(item) },
-            delete: { delete(item) },
-            highlightOnHover: { highlightedEntry = entry }
+            delete: { delete(item) }
           )
+          .workspaceSwitcherEntryFrame(entry)
         }
       }
 
@@ -413,6 +408,18 @@ private struct WorkspaceSwitcherMenu: View {
     }
     .padding(.vertical, 6)
     .frame(width: AppChromeStyle.workspaceSwitcherPopoverWidth)
+    .coordinateSpace(.named(WorkspaceSwitcherEntryFrame.coordinateSpace))
+    .onPreferenceChange(WorkspaceSwitcherEntryFrame.Key.self) { entryFrames = $0 }
+    // AppKit tracking, not SwiftUI hover: in this popover `onHover` fired for rows up to 43pt from
+    // the pointer, and `onContinuousHover` went silent over the buttons, so the highlight ran ahead.
+    .background {
+      PointerTrackingRegion { location in
+        let hovered = location.flatMap { point in
+          entryFrames.first { $0.frame.contains(point) }?.entry
+        }
+        if hovered != highlightedEntry { highlightedEntry = hovered }
+      }
+    }
     .focusable()
     .focusEffectDisabled()
     .focused($isFocused)
@@ -426,10 +433,15 @@ private struct WorkspaceSwitcherMenu: View {
       let backward =
         press.key == .upArrow || press.key == KeyEquivalent("\u{19}")
         || press.modifiers.contains(.shift)
-      guard let highlight, let index = entries.firstIndex(of: highlight) else { return .ignored }
-      let offset = backward ? entries.count - 1 : 1
+      guard !entries.isEmpty else { return .ignored }
+      let next: Int
+      if let highlight, let index = entries.firstIndex(of: highlight) {
+        next = (index + (backward ? entries.count - 1 : 1)) % entries.count
+      } else {
+        next = backward ? entries.count - 1 : 0
+      }
       ChromeMotion.animate(.easeOut(duration: 0.12)) {
-        highlightedEntry = entries[(index + offset) % entries.count]
+        highlightedEntry = entries[next]
       }
       return .handled
     }
@@ -526,7 +538,7 @@ private struct WorkspaceSwitcherMenu: View {
     .buttonStyle(.plain)
     .accessibilityLabel(label)
     .pointingHandCursor()
-    .onHover { if $0 { highlightedEntry = entry } }
+    .workspaceSwitcherEntryFrame(entry)
   }
 
   private func footerButton(
@@ -559,6 +571,98 @@ private struct WorkspaceSwitcherMenu: View {
     .buttonStyle(.plain)
     .disabled(!enabled)
     .pointingHandCursor()
-    .onHover { if $0 && enabled { highlightedEntry = entry } }
+    .workspaceSwitcherEntryFrame(entry)
+  }
+}
+
+/// Where each highlightable entry sits, so the pointer tracker can map a location to an entry.
+private struct WorkspaceSwitcherEntryFrame: Equatable, Sendable {
+  static let coordinateSpace = "WorkspaceSwitcherMenu"
+
+  let entry: WorkspaceSwitcherMenuEntry
+  let frame: CGRect
+
+  struct Key: PreferenceKey {
+    static let defaultValue: [WorkspaceSwitcherEntryFrame] = []
+    static func reduce(
+      value: inout [WorkspaceSwitcherEntryFrame], nextValue: () -> [WorkspaceSwitcherEntryFrame]
+    ) {
+      value.append(contentsOf: nextValue())
+    }
+  }
+}
+
+extension View {
+  fileprivate func workspaceSwitcherEntryFrame(_ entry: WorkspaceSwitcherMenuEntry) -> some View {
+    background {
+      GeometryReader { geometry in
+        Color.clear.preference(
+          key: WorkspaceSwitcherEntryFrame.Key.self,
+          value: [
+            WorkspaceSwitcherEntryFrame(
+              entry: entry,
+              frame: geometry.frame(in: .named(WorkspaceSwitcherEntryFrame.coordinateSpace))
+            )
+          ]
+        )
+      }
+    }
+  }
+}
+
+/// Reports the pointer in this view's top-left coordinates, or `nil` once it leaves.
+private struct PointerTrackingRegion: NSViewRepresentable {
+  let pointerMoved: (CGPoint?) -> Void
+
+  func makeNSView(context: Context) -> PointerTrackingNSView {
+    let view = PointerTrackingNSView()
+    view.pointerMoved = pointerMoved
+    return view
+  }
+
+  func updateNSView(_ view: PointerTrackingNSView, context: Context) {
+    view.pointerMoved = pointerMoved
+  }
+}
+
+private final class PointerTrackingNSView: NSView {
+  var pointerMoved: (CGPoint?) -> Void = { _ in }
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    setAccessibilityElement(false)
+    addTrackingArea(
+      NSTrackingArea(
+        rect: .zero,
+        options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited, .mouseMoved],
+        owner: self
+      ))
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError()
+  }
+
+  override var isFlipped: Bool { true }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    nil
+  }
+
+  override func mouseEntered(with event: NSEvent) {
+    report(event)
+  }
+
+  override func mouseMoved(with event: NSEvent) {
+    report(event)
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    pointerMoved(nil)
+  }
+
+  private func report(_ event: NSEvent) {
+    pointerMoved(convert(event.locationInWindow, from: nil))
   }
 }

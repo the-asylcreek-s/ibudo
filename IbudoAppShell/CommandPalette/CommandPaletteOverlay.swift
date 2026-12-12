@@ -292,8 +292,9 @@ public struct CommandPaletteOverlay: View {
   }
 
   public var body: some View {
+    // Faster than `ChromeMotion.quick`: the palette is summoned from the keyboard and typed into at once.
     ZStack { paletteContent }
-      .chromeAnimation(value: controller.isOpen)
+      .chromeAnimation(.easeOut(duration: 0.1), value: controller.isOpen)
       .background(CommandPaletteKeyboardHost(controller: controller, hints: hints))
       .onChange(of: controller.isOpen) { hints.reset() }
       .onChange(of: controller.isActionListOpen) { hints.reset() }
