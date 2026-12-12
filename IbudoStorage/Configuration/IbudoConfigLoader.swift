@@ -131,6 +131,11 @@ public struct IbudoConfigLoader {
       config.appearance.bottomBar = try enumValue(
         value, key: "appearance.bottom_bar", type: IbudoConfig.BottomBar.self)
     },
+    "appearance.bottom_bar_faded_opacity": { value, config in
+      config.appearance.bottomBarFadedOpacity = try double(
+        value, key: "appearance.bottom_bar_faded_opacity",
+        range: IbudoConfig.bottomBarFadedOpacityRange)
+    },
     "appearance.pane_tabs": { value, config in
       config.appearance.paneTabs = try enumValue(
         value, key: "appearance.pane_tabs", type: IbudoConfig.PaneTabs.self)

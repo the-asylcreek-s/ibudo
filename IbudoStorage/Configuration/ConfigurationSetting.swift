@@ -20,7 +20,8 @@ public enum ConfigurationSettingControlKind: Equatable, Sendable {
   case text
   case toggle
   case number
-  case opacity
+  /// A slider over `range`, shown as a percentage.
+  case opacity(ClosedRange<Double>)
   case choice([String])
   /// A folder path, chosen with a folder panel and shown read-only.
   case folder
@@ -31,6 +32,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
   case backgroundGlass = "appearance.background_glass"
   case bottomBar = "appearance.bottom_bar"
   case bottomBarPinnedSidebar = "appearance.bottom_bar_pinned_sidebar"
+  case bottomBarFadedOpacity = "appearance.bottom_bar_faded_opacity"
   case paneTabs = "appearance.pane_tabs"
   case uiFont = "appearance.ui_font"
   case uiFontStyle = "appearance.ui_font_style"
@@ -57,8 +59,8 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
 
   public var category: ConfigurationSettingCategory {
     switch self {
-    case .backgroundOpacity, .backgroundGlass, .bottomBar, .bottomBarPinnedSidebar, .paneTabs,
-      .uiFont, .uiFontStyle,
+    case .backgroundOpacity, .backgroundGlass, .bottomBar, .bottomBarPinnedSidebar,
+      .bottomBarFadedOpacity, .paneTabs, .uiFont, .uiFontStyle,
       .uiFontSize, .monoFont, .monoFontStyle, .monoFontSize, .monoFontWeight:
       .appearance
     case .ghosttyConfigPath, .ghosttyReadUserConfig, .shellIntegration, .lastPaneExit: .terminal
@@ -75,6 +77,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .backgroundGlass: "Background glass"
     case .bottomBar: "Bottom bar"
     case .bottomBarPinnedSidebar: "Pinned sidebar"
+    case .bottomBarFadedOpacity: "Faded bar opacity"
     case .paneTabs: "Pane tabs"
     case .ghosttyConfigPath: "Ghostty config path"
     case .ghosttyReadUserConfig: "Read Ghostty user config"
@@ -106,6 +109,8 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .bottomBar: "Docked keeps the bar below the panes. Floating puts glass controls over them."
     case .bottomBarPinnedSidebar:
       "The sidebar button that stays beside the floating button when it is collapsed."
+    case .bottomBarFadedOpacity:
+      "How visible the floating bar's side groups stay while the pointer is away. 0 hides them."
     case .paneTabs:
       "Classic underlines the selected tab. Glass fits the tabs to the pane header and marks the focused pane's tab with glass."
     case .ghosttyConfigPath: "The user-authored Ghostty configuration file."
@@ -140,8 +145,8 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
 
   public var applyTiming: ConfigurationSettingApplyTiming {
     switch self {
-    case .backgroundOpacity, .backgroundGlass, .bottomBar, .bottomBarPinnedSidebar, .paneTabs,
-      .downloadsDirectory,
+    case .backgroundOpacity, .backgroundGlass, .bottomBar, .bottomBarPinnedSidebar,
+      .bottomBarFadedOpacity, .paneTabs, .downloadsDirectory,
       .uiFont, .uiFontStyle, .uiFontSize:
       .live
     case .ghosttyConfigPath, .ghosttyReadUserConfig, .monoFont, .monoFontStyle, .monoFontSize,
@@ -192,7 +197,8 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
 
   public var controlKind: ConfigurationSettingControlKind {
     switch self {
-    case .backgroundOpacity: .opacity
+    case .backgroundOpacity: .opacity(0...1)
+    case .bottomBarFadedOpacity: .opacity(IbudoConfig.bottomBarFadedOpacityRange)
     case .backgroundGlass:
       .choice([IbudoConfig.BackgroundGlass.off, .regular, .clear].map(\.rawValue))
     case .bottomBar: .choice([IbudoConfig.BottomBar.docked, .floating].map(\.rawValue))
@@ -223,6 +229,7 @@ public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
     case .paneTabs: config.appearance.paneTabs.rawValue
     case .bottomBarPinnedSidebar:
       config.appearance.bottomBarPinnedSidebar?.rawValue ?? IbudoConfig.bottomBarPinnedSidebarNone
+    case .bottomBarFadedOpacity: String(config.appearance.bottomBarFadedOpacity)
     case .ghosttyConfigPath: config.ghostty.configPath
     case .ghosttyReadUserConfig: String(config.ghostty.readUserConfig)
     case .uiFont: config.appearance.uiFont ?? ""

@@ -118,6 +118,7 @@ public struct ConfigurationTemplateWriter {
     bottom_bar = \(tomlString(config.appearance.bottomBar.rawValue))
     pane_tabs = \(tomlString(config.appearance.paneTabs.rawValue))
     bottom_bar_pinned_sidebar = \(tomlString(config.appearance.bottomBarPinnedSidebar?.rawValue ?? IbudoConfig.bottomBarPinnedSidebarNone))
+    bottom_bar_faded_opacity = \(number(config.appearance.bottomBarFadedOpacity))
 
     [browser]
     default_search_engine = \(tomlString(config.browser.defaultSearchEngine.rawValue))

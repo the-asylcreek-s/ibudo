@@ -68,6 +68,8 @@ public struct IbudoConfig: Equatable, Sendable {
     public var bottomBar: BottomBar = .docked
     /// The sidebar the floating bar keeps showing while no sidebar is open; nil shows none.
     public var bottomBarPinnedSidebar: PanelModeID? = .git
+    /// How visible the floating bar's side groups stay while the pointer is away from them.
+    public var bottomBarFadedOpacity: Double = 0.2
     public var paneTabs: PaneTabs = .glass
     public var uiFont: String?
     /// A face name of `uiFont` (or of the system font), like "Light".
@@ -125,6 +127,8 @@ public struct IbudoConfig: Equatable, Sendable {
 
   /// Config value for "no sidebar" in `appearance.bottom_bar_pinned_sidebar`.
   public static let bottomBarPinnedSidebarNone = "none"
+  /// Above this the faded groups read as a second, dimmed bar rather than faded chrome.
+  public static let bottomBarFadedOpacityRange: ClosedRange<Double> = 0...0.4
 
   public struct Browser: Equatable, Sendable {
     public var defaultSearchEngine: BrowserSearchEngine

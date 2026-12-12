@@ -84,7 +84,8 @@ final class IbudoAppLaunch {
         opacity: appearance.backgroundOpacity, glass: appearance.backgroundGlass.rawValue)
       BottomBarPreferences.shared.apply(
         floating: appearance.bottomBar == .floating,
-        pinnedSidebar: appearance.bottomBarPinnedSidebar)
+        pinnedSidebar: appearance.bottomBarPinnedSidebar,
+        fadedOpacity: appearance.bottomBarFadedOpacity)
       PaneTabsPreference.shared.apply(glass: appearance.paneTabs == .glass)
       FontState.shared.apply(
         FontResolver.resolve(
