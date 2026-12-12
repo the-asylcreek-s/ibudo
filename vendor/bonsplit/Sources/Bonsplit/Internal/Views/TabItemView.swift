@@ -57,7 +57,7 @@ struct TabItemView: View {
   /// The grouped style's equal share of the row; nil sizes the tab to its title.
   var width: CGFloat? = nil
   var isPaneFocused = true
-  /// The bar's only tab: drawn without a pill, accent, hover fill or separator.
+  /// The grouped bar's only tab: drawn without a pill, sized to its title.
   var isFlush = false
   /// Shared by the tabs of one bar so the selection indicator slides between them.
   var selectionNamespace: Namespace.ID? = nil
@@ -65,10 +65,6 @@ struct TabItemView: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var isGrouped: Bool { appearance.tabStyle == .grouped }
-
-  /// Grouped tabs and a flush tab centre their content and keep no side slots; the close button
-  /// takes the icon's place.
-  private var fillsRow: Bool { isGrouped || isFlush }
 
   @State private var isBadgePopoverPresented = false
   @State private var badgeHoverExit: Task<Void, Never>?
@@ -121,7 +117,8 @@ struct TabItemView: View {
 
   var body: some View {
     HStack(spacing: 0) {
-      if fillsRow { Spacer(minLength: 0) }
+      // Grouped tabs are centred and keep no side slots; the close button takes the icon's place.
+      if isGrouped { Spacer(minLength: 0) }
       HStack(spacing: appearance.scaled(TabBarMetrics.contentSpacing)) {
         let iconSlotSize = TabBarMetrics.iconSize * appearance.iconScale
         let iconTint =
@@ -168,7 +165,7 @@ struct TabItemView: View {
         .opacity(groupedAccessoryCoversIcon ? 0 : 1)
         .animation(.easeInOut(duration: TabBarMetrics.hoverDuration), value: groupedAccessoryCoversIcon)
         .overlay {
-          if fillsRow { trailingAccessory }
+          if isGrouped { trailingAccessory }
         }
         .onAppear {
           updateRenderedFaviconImage()
@@ -248,7 +245,7 @@ struct TabItemView: View {
       }
 
       Spacer(minLength: 0)
-      if !fillsRow { trailingAccessory }
+      if !isGrouped { trailingAccessory }
     }
     .padding(.horizontal, appearance.scaled(TabBarMetrics.tabHorizontalPadding))
     .modifier(
@@ -323,7 +320,7 @@ struct TabItemView: View {
 
   /// Mirrors when `trailingAccessory` draws anything: the hint, the close button, the pin or the dirty dot.
   private var groupedAccessoryCoversIcon: Bool {
-    guard fillsRow else { return false }
+    guard isGrouped else { return false }
     return showsShortcutHint || isHovered || isCloseHovered || tab.isPinned
       || (tab.isDirty && !isSelected)
   }
@@ -599,8 +596,8 @@ struct TabItemView: View {
             .frame(width: accessorySlotSize, height: accessorySlotSize)
             .saturation(saturation)
         }
-      } else if isHovered || isCloseHovered || (isSelected && !fillsRow) {
-        // Close button: on hover, and always on a classic selected tab that has its own slot
+      } else if isHovered || isCloseHovered || (isSelected && !isGrouped) {
+        // Close button: on hover, and always on a classic selected tab
         Button {
           onClose()
         } label: {
@@ -874,8 +871,8 @@ private struct MiddleClickMonitorView: NSViewRepresentable {
   }
 }
 
-/// Grouped tabs take their share of the row; classic tabs size to their titles, and sit the
-/// selected one half a point low to meet the bar's hairline gap unless flush.
+/// Grouped tabs take their share of the row, or their title's width when flush; classic tabs size
+/// to their titles and sit the selected one half a point low to meet the bar's hairline gap.
 private struct TabItemFrame: ViewModifier {
   let appearance: BonsplitConfiguration.Appearance
   let width: CGFloat?
@@ -885,8 +882,7 @@ private struct TabItemFrame: ViewModifier {
   func body(content: Content) -> some View {
     if isFlush {
       // Its centring spacers would otherwise share the row with the drag zones beside it.
-      let height = appearance.scaled(
-        appearance.tabStyle == .grouped ? TabBarMetrics.groupedTabHeight : TabBarMetrics.tabHeight)
+      let height = appearance.scaled(TabBarMetrics.groupedTabHeight)
       content
         .frame(
           minWidth: appearance.scaled(TabBarMetrics.tabMinWidth),

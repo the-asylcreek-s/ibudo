@@ -21,12 +21,15 @@ enum TabBarStyling {
     return 0
   }
 
-  /// Whether the bar sits flush with its content: the layout is one pane holding one tab.
-  /// Reads the real root, so a zoomed pane inside a split keeps its normal bar.
+  /// Whether a grouped (glass) bar sits flush with its content: the layout is one pane holding
+  /// one tab. Classic bars never blend. Reads the real root, so a zoomed pane inside a split keeps
+  /// its normal bar.
   static func blendsWithContent(
     appearance: BonsplitConfiguration.Appearance, rootNode: SplitNode
   ) -> Bool {
-    guard appearance.soloPaneBlendsWithContent, case .pane(let pane) = rootNode else {
+    guard appearance.soloPaneBlendsWithContent, appearance.tabStyle == .grouped,
+      case .pane(let pane) = rootNode
+    else {
       return false
     }
     return pane.tabs.count == 1
@@ -118,8 +121,8 @@ struct TabBarView: View {
 
   /// Grouped tabs share the row equally, down to a minimum that leaves room for a title and, when
   /// any tab has one, a badge; then the row scrolls. Classic tabs size to their titles.
-  /// A solo tab in either style keeps its title width and sits between two empty drag zones, so
-  /// the bar still moves the window beside it.
+  /// A solo tab keeps its title width and sits between two empty drag zones, so the bar still
+  /// moves the window beside it.
   private func tabWidth(in width: CGFloat) -> CGFloat? {
     guard isGrouped, !isSolo else { return nil }
     let share = (width - endDropWidth) / CGFloat(max(1, pane.tabs.count))
@@ -236,9 +239,9 @@ struct TabBarView: View {
             .padding(.horizontal, appearance.scaled(TabBarMetrics.barPadding))
             .padding(.trailing, showSplitButtons ? appearance.scaled(114) : 0)
             .animation(nil, value: pane.tabs.map(\.id))
-            // Grouped tabs and a solo tab's drag zones fill the row; never narrower than it, so a
+            // Grouped tabs, or a solo tab's drag zones, fill the row; never narrower than it, so a
             // row that fits can't be scrolled off its start, and a wider one scrolls.
-            .frame(minWidth: isGrouped || isSolo ? rowWidth : nil, alignment: .leading)
+            .frame(minWidth: isGrouped ? rowWidth : nil, alignment: .leading)
             .background(
               GeometryReader { contentGeo in
                 Color.clear
@@ -688,7 +691,7 @@ struct TabBarView: View {
     Rectangle()
       .fill(barFill)
       .overlay(alignment: .bottom) {
-        if !isGrouped && !isSolo {
+        if !isGrouped {
           GeometryReader { geometry in
             let separator = TabBarColors.separator(for: appearance)
             let gapRange: ClosedRange<CGFloat>? = selectedTabFrameInBar.map { frame in
