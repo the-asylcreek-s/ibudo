@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import IbudoCore
 import IbudoWebAssets
@@ -13,8 +14,10 @@ public final class NativeSyntaxHighlighter: @unchecked Sendable {
   private var engine: Engine?
   /// Shiki theme JSON for the next engine. `nil` means the bundled Gruvbox Dark Hard.
   private var themeJSON: String?
+  /// Distinguishes results by the theme that coloured them.
+  private var themeID = 0
   /// A refresh can cancel a request mid-tokenization; keeping finished results lets the retry reuse that work.
-  private var recent = RecentResults(capacity: 4)
+  private var recent = RecentResults(capacity: 64)
   private var idleRelease: DispatchWorkItem?
   /// The engine holds tens of MB (JavaScriptCore heap, compiled Oniguruma regexes, loaded grammars),
   /// so it is dropped once highlighting goes quiet. With native Oniguruma a rebuild costs
@@ -35,23 +38,33 @@ public final class NativeSyntaxHighlighter: @unchecked Sendable {
 
   var isEngineLoaded: Bool { queue.sync { engine != nil } }
 
+  /// Test seam: how many JavaScriptCore contexts this highlighter has created.
+  var engineBuildCount: Int { queue.sync { enginesBuilt } }
+  private var enginesBuilt = 0
+
   /// Switches the colours for later requests. Callers must discard results they requested earlier.
+  /// A live engine keeps its context, loaded grammars and compiled regexes and only swaps the theme.
   public func setTheme(_ theme: ThemeDefinition) {
     guard let json = try? theme.textMateThemeJSON() else { return }
     queue.async { [self] in
       themeJSON = json
-      engine = nil
+      themeID += 1
       recent.removeAll()
+      do { try engine?.setTheme(json) } catch { engine = nil }
     }
   }
 
-  public func highlight(_ source: String, language: String) async throws -> [NativeSyntaxToken] {
+  /// - Parameter maxLine: Only the first `maxLine` lines need colors. Defaults to ``NativeSyntaxLineLimit/current``.
+  ///   The returned tokens for those lines are identical to a full highlight; later lines may be missing.
+  public func highlight(_ source: String, language: String, maxLine: Int? = nil) async throws -> [NativeSyntaxToken] {
     try Task.checkCancellation()
+    let maxLine = maxLine ?? NativeSyntaxLineLimit.current
     guard source.utf8.count <= 262_144,
       !source.split(separator: "\n", omittingEmptySubsequences: false).contains(where: {
         $0.utf16.count > 10_000
       })
     else { return [] }
+    if let maxLine, maxLine < 1 { return [] }
     let cancelled = CancellationFlag()
     let timingRecorder = NativeSyntaxTimingRecorder.current
     let enqueued = ContinuousClock.now
@@ -64,8 +77,8 @@ public final class NativeSyntaxHighlighter: @unchecked Sendable {
           var cached = false
           let result = Result { () throws -> [NativeSyntaxToken] in
             guard !cancelled.value else { throw CancellationError() }
-            let key = RecentResults.Key(language: language.lowercased(), source: source)
-            if let tokens = recent.tokens(for: key) {
+            let key = RecentResults.Key(language: language.lowercased(), themeID: themeID, source: source)
+            if let tokens = recent.tokens(for: key, maxLine: maxLine) {
               cached = true
               return tokens
             }
@@ -73,12 +86,16 @@ public final class NativeSyntaxHighlighter: @unchecked Sendable {
               "Tokenize", "language=\(language, privacy: .public) bytes=\(source.utf8.count)")
             var tokenCount = 0
             defer { signposter.endInterval("Tokenize", interval, "tokens=\(tokenCount)") }
-            if engine == nil { engine = try Engine(themeJSON: themeJSON ?? Self.defaultThemeJSON()) }
+            if engine == nil {
+              engine = try Engine(themeJSON: themeJSON ?? Self.defaultThemeJSON())
+              enginesBuilt += 1
+            }
             guard !cancelled.value else { throw CancellationError() }
             coldLanguage = engine!.isCold(language)
-            let tokens = try engine!.highlight(source, language: language)
+            let prefix = maxLine.flatMap { Self.leadingLines(of: source, count: $0) }
+            let tokens = try engine!.highlight(prefix ?? source, language: language)
             tokenCount = tokens.count
-            recent.insert(tokens, for: key)
+            recent.insert(tokens, for: key, coveredLines: prefix == nil ? nil : maxLine)
             return tokens
           }
           // Record before resuming so the caller always sees this call's timing.
@@ -111,31 +128,77 @@ private extension NativeSyntaxHighlighter {
     return Double(duration.seconds) * 1_000 + Double(duration.attoseconds) / 1e15
   }
 
+  /// The first `count` lines without their terminator, or nil when the source has no more lines than that.
+  /// Tokenizing is forward-only, so a prefix yields the same tokens for the lines it keeps.
+  static func leadingLines(of source: String, count: Int) -> String? {
+    let utf8 = source.utf8
+    var seen = 0
+    var index = utf8.startIndex
+    while index < utf8.endIndex {
+      if utf8[index] == UInt8(ascii: "\n") {
+        seen += 1
+        if seen == count { return String(source[..<index]) }
+      }
+      index = utf8.index(after: index)
+    }
+    return nil
+  }
+
+  /// Hash-keyed so lookups compare 32-byte digests instead of whole sources.
   struct RecentResults {
     struct Key: Hashable {
       let language: String
-      let source: String
+      let themeID: Int
+      let utf8Count: Int
+      let digest: SHA256Digest
+
+      init(language: String, themeID: Int, source: String) {
+        self.language = language
+        self.themeID = themeID
+        var source = source
+        utf8Count = source.utf8.count
+        digest = source.withUTF8 { SHA256.hash(data: UnsafeRawBufferPointer($0)) }
+      }
+    }
+
+    private struct Entry {
+      let tokens: [NativeSyntaxToken]
+      /// Lines tokenized, or nil when the whole source was.
+      let coveredLines: Int?
     }
 
     let capacity: Int
-    private var entries: [(key: Key, tokens: [NativeSyntaxToken])] = []
+    private var entries: [Key: Entry] = [:]
+    /// Least recently used first.
+    private var order: [Key] = []
 
     init(capacity: Int) { self.capacity = capacity }
 
-    mutating func tokens(for key: Key) -> [NativeSyntaxToken]? {
-      guard let index = entries.firstIndex(where: { $0.key == key }) else { return nil }
-      let entry = entries.remove(at: index)
-      entries.append(entry)
+    /// A full result satisfies any `maxLine`; a truncated one only requests up to the lines it covered.
+    mutating func tokens(for key: Key, maxLine: Int?) -> [NativeSyntaxToken]? {
+      guard let entry = entries[key] else { return nil }
+      if let covered = entry.coveredLines {
+        guard let maxLine, maxLine <= covered else { return nil }
+      }
+      touch(key)
       return entry.tokens
     }
 
-    mutating func insert(_ tokens: [NativeSyntaxToken], for key: Key) {
-      entries.removeAll { $0.key == key }
-      entries.append((key, tokens))
-      if entries.count > capacity { entries.removeFirst() }
+    mutating func insert(_ tokens: [NativeSyntaxToken], for key: Key, coveredLines: Int?) {
+      entries[key] = Entry(tokens: tokens, coveredLines: coveredLines)
+      touch(key)
+      if order.count > capacity { entries[order.removeFirst()] = nil }
     }
 
-    mutating func removeAll() { entries.removeAll() }
+    mutating func removeAll() {
+      entries.removeAll()
+      order.removeAll()
+    }
+
+    private mutating func touch(_ key: Key) {
+      if let index = order.firstIndex(of: key) { order.remove(at: index) }
+      order.append(key)
+    }
   }
 
   /// Runs on `queue`.
@@ -154,61 +217,5 @@ private extension NativeSyntaxHighlighter {
     private var cancelled = false
     var value: Bool { lock.withLock { cancelled } }
     func cancel() { lock.withLock { cancelled = true } }
-  }
-
-  final class Engine {
-    let context: JSContext
-    let root: URL
-    struct Language: Decodable {
-      let canonical: String
-      let grammars: [String]
-    }
-    let languages: [String: Language]
-    var loaded = Set<String>()
-
-    init(themeJSON: String) throws {
-      guard let root = IbudoWebAssets.bundle.url(forResource: "NativeSyntax", withExtension: nil),
-        let context = JSContext()
-      else { throw Failure.missingResources }
-      self.root = root
-      self.context = context
-      languages = try JSONDecoder().decode(
-        [String: Language].self, from: Data(contentsOf: root.appendingPathComponent("languages.json")))
-      ibudo_oniguruma_install(context.jsGlobalContextRef)
-      context.evaluateScript(try String(contentsOf: root.appendingPathComponent("engine.js"), encoding: .utf8))
-      context.evaluateScript("IbudoSyntax.initialize(\(themeJSON))")
-      guard context.exception == nil else { throw Failure.engineInitialization }
-    }
-
-    func isCold(_ language: String) -> Bool {
-      languages[language.lowercased()].map { !loaded.contains($0.canonical) } ?? false
-    }
-
-    func highlight(_ source: String, language: String) throws -> [NativeSyntaxToken] {
-      guard let entry = languages[language.lowercased()] else { return [] }
-      let canonical = entry.canonical
-      var grammars: Any = []
-      if !loaded.contains(canonical) {
-        grammars = try entry.grammars.map { name in
-          try JSONSerialization.jsonObject(
-            with: Data(contentsOf: root.appendingPathComponent("languages/\(name).json")))
-        }
-      }
-      context.exception = nil
-      guard let result = context.objectForKeyedSubscript("IbudoSyntax")?
-        .objectForKeyedSubscript("highlight")?.call(withArguments: [source, canonical, grammars]),
-        context.exception == nil
-      else { throw Failure.tokenization }
-      loaded.insert(canonical)
-      // An interrupted tokenization must be retried on a later request.
-      if result.isNull { throw Failure.tokenizationTimedOut }
-      guard let values = result.toArray(), values.count <= 50_000 else { throw Failure.tokenization }
-      let data = try JSONSerialization.data(withJSONObject: values)
-      let tokens = try JSONDecoder().decode([NativeSyntaxToken].self, from: data)
-      let count = source.utf16.count
-      guard tokens.allSatisfy({ $0.offset >= 0 && $0.length > 0 && $0.offset <= count - $0.length })
-      else { throw Failure.tokenization }
-      return tokens
-    }
   }
 }

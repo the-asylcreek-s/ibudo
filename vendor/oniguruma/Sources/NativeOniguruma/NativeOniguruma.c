@@ -29,7 +29,7 @@ typedef struct {
 
 typedef struct {
   uint64_t id;
-  unsigned char *utf8;
+  unsigned char *utf8;  // points just past this struct for pure-ASCII text, else a separate allocation
   int utf8Length;
   int utf16Length;
   int *utf16ToUTF8;  // NULL when every code unit is ASCII
@@ -40,9 +40,14 @@ static JSClassRef scannerClass;
 static JSClassRef textClass;
 static atomic_uint_fast64_t nextTextID = 1;
 
+// Public JavaScriptCore symbol that is only declared in its private headers.
+extern void JSReportExtraMemoryCost(JSContextRef context, size_t size);
+
+static bool usesInlineUTF8(const Text *text) { return text->utf8 == (const unsigned char *)(text + 1); }
+
 static void freeText(Text *text) {
   if (!text) return;
-  free(text->utf8);
+  if (!usesInlineUTF8(text)) free(text->utf8);
   free(text->utf16ToUTF8);
   free(text->utf8ToUTF16);
   free(text);
@@ -71,6 +76,22 @@ static JSValueRef fail(JSContextRef context, JSValueRef *exception, const char *
 static Text *makeText(JSStringRef string) {
   size_t utf16Length = JSStringGetLength(string);
   const JSChar *units = JSStringGetCharactersPtr(string);
+  // Pure ASCII (nearly all source) needs no offset maps: UTF-16 index == UTF-8 byte offset.
+  // Text and bytes share one allocation.
+  Text *ascii = calloc(1, sizeof(Text) + utf16Length + 1);
+  if (ascii) {
+    unsigned char *bytes = (unsigned char *)(ascii + 1);
+    size_t i = 0;
+    for (; i < utf16Length && units[i] < 0x80; i++) bytes[i] = (unsigned char)units[i];
+    if (i == utf16Length) {
+      ascii->id = atomic_fetch_add(&nextTextID, 1);
+      ascii->utf8 = bytes;
+      ascii->utf8Length = (int)utf16Length;
+      ascii->utf16Length = (int)utf16Length;
+      return ascii;
+    }
+    free(ascii);
+  }
   Text *text = calloc(1, sizeof(Text));
   unsigned char *utf8 = malloc(utf16Length * 3 + 1);
   int *utf16ToUTF8 = malloc(sizeof(int) * (utf16Length + 1));
@@ -119,13 +140,8 @@ static Text *makeText(JSStringRef string) {
   text->utf8 = utf8;
   text->utf8Length = length;
   text->utf16Length = (int)utf16Length;
-  if (length == (int)utf16Length) {
-    free(utf16ToUTF8);
-    free(utf8ToUTF16);
-  } else {
-    text->utf16ToUTF8 = utf16ToUTF8;
-    text->utf8ToUTF16 = utf8ToUTF16;
-  }
+  text->utf16ToUTF8 = utf16ToUTF8;
+  text->utf8ToUTF16 = utf8ToUTF16;
   return text;
 }
 
@@ -165,6 +181,7 @@ static JSValueRef createScanner(JSContextRef context, JSObjectRef function, JSOb
     freeScanner(scanner);
     return fail(context, exception, "Out of memory");
   }
+  size_t patternBytes = 0;
   for (int i = 0; i < patternCount; i++) {
     JSStringRef source = JSValueToStringCopy(context, JSObjectGetPropertyAtIndex(context, patterns, i, NULL), exception);
     Text *pattern = source ? makeText(source) : NULL;
@@ -174,6 +191,7 @@ static JSValueRef createScanner(JSContextRef context, JSObjectRef function, JSOb
                                     ONIG_OPTION_CAPTURE_GROUP, ONIG_ENCODING_UTF8, ONIG_SYNTAX_DEFAULT, &info)
                          : ONIGERR_MEMORY;
     if (status == ONIG_NORMAL) {
+      patternBytes += pattern->utf8Length;
       scanner->regexes[i] = (Regex){.regex = regexes[i], .region = onig_region_new(),
                                     .hasGAnchor = hasGAnchor(pattern->utf8, pattern->utf8Length)};
     }
@@ -197,7 +215,20 @@ static JSValueRef createScanner(JSContextRef context, JSObjectRef function, JSOb
     return fail(context, exception, "Could not create scanner");
   }
   free(regexes);
+  // Compiled regexes are native memory the collector cannot see; report a rough estimate so it paces collections.
+  JSReportExtraMemoryCost(context, patternCount * sizeof(Regex) + patternBytes * 32);
   return JSObjectMake(context, scannerClass, scanner);
+}
+
+/// Frees the compiled regexes now. The pointer is cleared so the finalizer and repeat calls are no-ops.
+static JSValueRef disposeScanner(JSContextRef context, JSObjectRef function, JSObjectRef this, size_t count,
+                                 const JSValueRef arguments[], JSValueRef *exception) {
+  if (count > 0 && JSValueIsObjectOfClass(context, arguments[0], scannerClass)) {
+    JSObjectRef object = (JSObjectRef)arguments[0];
+    freeScanner(JSObjectGetPrivate(object));
+    JSObjectSetPrivate(object, NULL);
+  }
+  return JSValueMakeUndefined(context);
 }
 
 static JSValueRef createString(JSContextRef context, JSObjectRef function, JSObjectRef this, size_t count,
@@ -245,6 +276,7 @@ static JSValueRef findNextMatch(JSContextRef context, JSObjectRef function, JSOb
     return fail(context, exception, "Expected scanner and string");
   Scanner *scanner = JSObjectGetPrivate((JSObjectRef)arguments[0]);
   Text *text = JSObjectGetPrivate((JSObjectRef)arguments[1]);
+  if (!scanner) return fail(context, exception, "Scanner was disposed");
   if (!text) return fail(context, exception, "String was disposed");
   JSObjectRef resultsObject = JSValueToObject(context, arguments[4], exception);
   if (!resultsObject || JSValueGetTypedArrayType(context, resultsObject, NULL) != kJSTypedArrayTypeInt32Array)
@@ -311,6 +343,7 @@ void ibudo_oniguruma_install(JSGlobalContextRef context) {
   pthread_once(&once, initialize);
   JSObjectRef binding = JSObjectMake(context, NULL, NULL);
   define(context, binding, "createScanner", createScanner);
+  define(context, binding, "disposeScanner", disposeScanner);
   define(context, binding, "createString", createString);
   define(context, binding, "disposeString", disposeString);
   define(context, binding, "findNextMatch", findNextMatch);

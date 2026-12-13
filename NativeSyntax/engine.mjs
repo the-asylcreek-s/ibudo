@@ -1,17 +1,41 @@
-import { createHighlighterCoreSync } from 'shiki/core';
+import { codeToTokensBase, createShikiPrimitive } from 'shiki/core';
 import { createNativeOnigurumaEngine } from './native-engine.mjs';
+
+const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+const MAX_TOKENS = 50000;
 
 let highlighter;
 let themeName;
-export function initialize(theme) {
-  themeName = theme.name;
-  highlighter = createHighlighterCoreSync({ engine: createNativeOnigurumaEngine(), themes: [theme], langs: [] });
+// Shiki looks themes up by name and skips re-applying the one it applied last, so two alternating
+// names let a later theme replace the previous one in place without rebuilding the highlighter.
+let themeSlot = 0;
+
+function nameTheme(theme) {
+  themeSlot ^= 1;
+  themeName = `ibudo-${themeSlot}`;
+  return { ...theme, name: themeName };
 }
 
-export function highlight(source, language, grammars) {
+export function initialize(theme) {
+  highlighter = createShikiPrimitive({
+    engine: createNativeOnigurumaEngine(), themes: [nameTheme(theme)], langs: [],
+  });
+}
+
+export function setTheme(theme) {
+  if (!highlighter) throw new Error('Native syntax engine is not initialized');
+  highlighter.loadThemeSync(nameTheme(theme));
+}
+
+/**
+ * Returns `{ tokens, palette }` or null when tokenization was interrupted. `tokens` is a flat Int32Array of
+ * [offset, length, paletteIndex, ...] in UTF-16 units; `palette` holds the validated `#rrggbb` colors.
+ * `grammarJSON` lists only grammars the highlighter has not loaded yet, as raw JSON text.
+ */
+export function highlight(source, language, grammarJSON) {
   if (!highlighter) throw new Error('Native syntax engine is not initialized');
   const cold = !highlighter.getLoadedLanguages().includes(language);
-  if (cold) highlighter.loadLanguageSync(...grammars);
+  if (cold) highlighter.loadLanguageSync(...grammarJSON.map(text => JSON.parse(text)));
   const grammar = highlighter.getLanguage(language);
   const tokenizeLine = grammar.tokenizeLine2;
   const timedOut = Symbol('tokenization timed out');
@@ -22,11 +46,11 @@ export function highlight(source, language, grammars) {
     if (result.stoppedEarly) throw timedOut;
     return result;
   };
-  let result;
+  let lines;
   try {
     for (let attempt = 0; attempt < (cold ? 2 : 1); attempt++) {
       try {
-        result = highlighter.codeToTokens(source, {
+        lines = codeToTokensBase(highlighter, source, {
           lang: language, theme: themeName,
           tokenizeMaxLineLength: 10000, tokenizeTimeLimit: 500,
         });
@@ -38,14 +62,33 @@ export function highlight(source, language, grammars) {
   } finally {
     grammar.tokenizeLine2 = tokenizeLine;
   }
-  if (!result) return null;
-  const tokens = [];
-  for (const line of result.tokens) {
+  if (!lines) return null;
+  const palette = [];
+  const paletteIndex = new Map();
+  let packed = new Int32Array(3 * 4096);
+  let count = 0;
+  for (const line of lines) {
     for (const token of line) {
-      if (!token.content.length || !/^#[0-9a-f]{6}$/i.test(token.color ?? '')) continue;
-      tokens.push({ offset: token.offset, length: token.content.length, color: token.color });
-      if (tokens.length > 50000) return [];
+      const length = token.content.length;
+      if (!length) continue;
+      let index = paletteIndex.get(token.color);
+      if (index === undefined) {
+        if (!HEX_COLOR.test(token.color ?? '')) continue;
+        index = palette.length;
+        palette.push(token.color);
+        paletteIndex.set(token.color, index);
+      }
+      if (count === MAX_TOKENS) return { tokens: new Int32Array(0), palette: [] };
+      if (3 * count === packed.length) {
+        const grown = new Int32Array(packed.length * 2);
+        grown.set(packed);
+        packed = grown;
+      }
+      packed[3 * count] = token.offset;
+      packed[3 * count + 1] = length;
+      packed[3 * count + 2] = index;
+      count++;
     }
   }
-  return tokens;
+  return { tokens: packed.slice(0, 3 * count), palette };
 }

@@ -29,6 +29,20 @@ final class GitSidebarSyntaxState {
   private var highlightedSyntaxRevision: Int?
   private var hasReportedFailure = false
 
+  /// The last old/new source line the visible hunks read colors for (see `DiffSyntaxHighlights.tokens(for:)`).
+  static func neededLines(in file: DiffFile) -> (old: Int, new: Int) {
+    var old = 0
+    var new = 0
+    for line in file.hunks?.flatMap(\.lines) ?? [] {
+      switch line.kind {
+      case .deletion: old = max(old, line.oldLineNumber ?? 0)
+      case .context, .addition: new = max(new, line.newLineNumber ?? 0)
+      case .noNewline: break
+      }
+    }
+    return (old, new)
+  }
+
   func load(file: DiffFile, context: GitFocusedRepoContext, provider: GitSidebarDiffProvider) async {
     let next = GitSidebarSyntaxRequest(file: file, context: context)
     if request?.file != file || request?.revision.presentation != next.revision.presentation
@@ -50,7 +64,11 @@ final class GitSidebarSyntaxState {
     }
     diagnostic.retainedStaleData = highlights != nil
     defer { provider.diagnose(context, diagnostic) }
-    func measuredHighlight(_ side: String, _ text: String, _ language: String) async throws -> [NativeSyntaxToken] {
+    // Only lines the visible hunks show need colors, so tokenizing stops right after the last one.
+    let needed = Self.neededLines(in: file)
+    func measuredHighlight(
+      _ side: String, _ text: String, _ language: String, lines: Int
+    ) async throws -> [NativeSyntaxToken] {
       let recorder = NativeSyntaxTimingRecorder()
       let started = ContinuousClock.now
       defer {
@@ -59,7 +77,9 @@ final class GitSidebarSyntaxState {
           totalMilliseconds: GitSidebarDiagnostic.milliseconds(since: started), timing: recorder.timing))
       }
       return try await NativeSyntaxTimingRecorder.$current.withValue(recorder) {
-        try await highlight(text, language)
+        try await NativeSyntaxLineLimit.$current.withValue(lines) {
+          try await highlight(text, language)
+        }
       }
     }
     do {
@@ -85,9 +105,9 @@ final class GitSidebarSyntaxState {
       // Colors are reusable only while the complete source remains unchanged.
       highlights = nil
       highlightedSource = nil
-      let old = try await measuredHighlight("old", source.oldText, language)
+      let old = try await measuredHighlight("old", source.oldText, language, lines: needed.old)
       try Task.checkCancellation()
-      let new = try await measuredHighlight("new", source.newText, language)
+      let new = try await measuredHighlight("new", source.newText, language, lines: needed.new)
       try Task.checkCancellation()
       guard generation == current, ThemeState.shared.syntaxRevision == next.syntaxRevision else {
         diagnostic.outcome = .stale

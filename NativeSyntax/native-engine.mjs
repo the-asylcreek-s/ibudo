@@ -20,7 +20,9 @@ export function createNativeOnigurumaEngine(binding = globalThis.__ibudoOnigurum
     constructor(patterns) {
       this.handle = binding.createScanner(patterns);
     }
-    dispose() {}
+    dispose() {
+      binding.disposeScanner(this.handle);
+    }
     findNextMatchSync(string, startPosition, options) {
       const owned = typeof string === 'string' ? new NativeString(string) : null;
       const count = binding.findNextMatch(this.handle, (owned ?? string).handle, startPosition,
