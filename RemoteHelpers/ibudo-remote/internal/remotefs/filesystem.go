@@ -333,7 +333,8 @@ func list(root *os.Root, name, absolute string) (any, error) {
 		if !validPath(path.Join(absolute, child.Name())) {
 			return nil, errInvalidPath
 		}
-		if budget += len(child.Name())*2 + 96; budget > listedBudgetBytes {
+		// Conservative JSON escape bound: each byte can expand up to 6 bytes (\u00XX).
+		if budget += len(child.Name())*6 + 96; budget > listedBudgetBytes {
 			truncated = true
 			break
 		}

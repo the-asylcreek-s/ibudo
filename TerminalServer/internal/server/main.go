@@ -553,6 +553,7 @@ func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, m
 		}
 	}
 	if err == nil {
+		t.emu.SetReplyWriter(t.master)
 		err = t.emu.ConfigureTerminfo(t.cmd.Env)
 	}
 	if err == nil {

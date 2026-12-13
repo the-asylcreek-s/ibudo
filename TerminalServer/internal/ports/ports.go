@@ -55,7 +55,9 @@ func Scan(ctx context.Context) hostPortScan {
 			result := runScan(scanCtx)
 			cancel()
 			flight.Lock()
-			flight.call = nil
+			if flight.call == call {
+				flight.call = nil
+			}
 			flight.Unlock()
 			call.result = result
 			close(call.done)
@@ -70,6 +72,9 @@ func Scan(ctx context.Context) hostPortScan {
 		flight.Lock()
 		call.waiters--
 		if call.waiters == 0 {
+			if flight.call == call {
+				flight.call = nil
+			}
 			call.cancel()
 		}
 		flight.Unlock()

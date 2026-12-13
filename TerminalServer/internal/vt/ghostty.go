@@ -218,7 +218,10 @@ func NewWithScrollback(cols, rows, fd int, scrollbackLimit uint64, scrollbackLim
 	if scrollbackLimitLines != nil {
 		lines = C.size_t(*scrollbackLimitLines)
 	}
-	ctx := (*C.terminal_ctx)(C.malloc(C.sizeof_terminal_ctx))
+	ctx := (*C.terminal_ctx)(C.calloc(1, C.sizeof_terminal_ctx))
+	if ctx == nil {
+		return nil, fmt.Errorf("Ghostty context allocation failed")
+	}
 	ctx.fd = C.int(fd)
 	t := C.new_terminal(C.int(cols), C.int(rows), ctx, C.size_t(scrollbackLimit), lines)
 	if t == nil {

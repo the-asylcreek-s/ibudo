@@ -123,3 +123,45 @@ func TestCancelledWaiterDoesNotStopSharedScan(t *testing.T) {
 		t.Fatalf("remaining waiter lost the scan: %+v", result.Listeners)
 	}
 }
+
+func TestLastCancelledWaiterClearsFlightForNextCaller(t *testing.T) {
+	firstCancelled := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	var runs atomic.Int32
+	original := runScan
+	runScan = func(ctx context.Context) hostPortScan {
+		if runs.Add(1) == 1 {
+			<-ctx.Done()
+			close(firstCancelled)
+			<-releaseFirst
+			return hostPortScan{Listeners: hostPortProcessResult{Cancelled: true}}
+		}
+		return hostPortScan{Listeners: hostPortProcessResult{Stdout: []byte("fresh")}}
+	}
+	defer func() { runScan = original }()
+	ctx, cancel := context.WithCancel(context.Background())
+	firstDone := make(chan hostPortScan)
+	go func() { firstDone <- Scan(ctx) }()
+	for {
+		flight.Lock()
+		started := flight.call != nil
+		flight.Unlock()
+		if started {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	if result := <-firstDone; !result.Listeners.Cancelled {
+		t.Fatal("first caller should observe cancellation")
+	}
+	<-firstCancelled
+	// First scan goroutine is still winding down, so a new caller must start a fresh scan.
+	if result := Scan(context.Background()); result.Listeners.Cancelled || string(result.Listeners.Stdout) != "fresh" {
+		t.Fatalf("second caller joined dying scan: %+v", result)
+	}
+	close(releaseFirst)
+	if runs.Load() != 2 {
+		t.Fatalf("%d scans ran, want 2", runs.Load())
+	}
+}

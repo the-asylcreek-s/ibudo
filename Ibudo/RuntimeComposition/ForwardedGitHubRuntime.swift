@@ -16,6 +16,8 @@ final class ForwardedGitHubRuntime {
   private var selectedTargetID: String?
   /// Backend for author avatar downloads; nil while the owner is stale, offline, or not displayed.
   let avatarBackend: GitHubBackendProvider
+  /// Scoped to this forwarded server so repository caches never mix with local or other servers.
+  let avatarService = GitAuthorAvatarService()
 
   static func supportsReads(_ handshake: ServerHandshake) -> Bool {
     ServerGitHubService.listMethods.isSubset(of: handshake.info.methods)

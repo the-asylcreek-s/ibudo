@@ -246,10 +246,13 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
     try await waitForPullRequestTarget(in: graph)
     let repositoryID = try XCTUnwrap(graph.actionContext().repo?.repositoryID)
 
-    guard case .forwarded(let backend) = await fixture.runtime.gitAuthorAvatarRoute(for: repositoryID)
+    guard case .forwarded(let backend, let service) = await fixture.runtime.gitAuthorAvatarRoute(for: repositoryID)
     else { return XCTFail("Forwarded workspaces must fetch avatars through the owner") }
     XCTAssertNotNil(backend.server)
     XCTAssertNil(backend.forwardedGitHub, "`perform` rejects avatar requests on the read-service backend")
+    XCTAssertTrue(
+      service !== fixture.runtime.gitAuthorAvatarService,
+      "Forwarded workspaces must use an isolated avatar service so same-path repos never mix caches")
 
     fixture.servers.activateLocal()
     if case .forwarded = await fixture.runtime.gitAuthorAvatarRoute(for: repositoryID) {

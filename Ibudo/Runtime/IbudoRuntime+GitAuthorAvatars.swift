@@ -4,7 +4,7 @@ import IbudoServices
 
 enum GitAuthorAvatarRoute {
   case local(GitHubRemoteBackend?)
-  case forwarded(GitHubRemoteBackend)
+  case forwarded(GitHubRemoteBackend, GitAuthorAvatarService)
   /// Forwarded owner stale, offline, or without GitHub support: no avatars rather than a local fetch.
   case unavailable
 }
@@ -13,14 +13,16 @@ extension IbudoRuntime {
   var gitAuthorAvatarProvider: GitAuthorAvatarProvider {
     GitAuthorAvatarProvider { [weak self] context, sources in
       guard let self else { return [:] }
-      let backend: GitHubRemoteBackend?
       switch await self.gitAuthorAvatarRoute(for: context.repositoryID) {
-      case .local(let local): backend = local
-      case .forwarded(let forwarded): backend = forwarded
-      case .unavailable: return [:]
+      case .local(let local):
+        return await self.gitAuthorAvatarService.images(
+          repository: context.repositoryID, sources: sources, backend: local)
+      case .forwarded(let forwarded, let service):
+        return await service.images(
+          repository: context.repositoryID, sources: sources, backend: forwarded)
+      case .unavailable:
+        return [:]
       }
-      return await self.gitAuthorAvatarService.images(
-        repository: context.repositoryID, sources: sources, backend: backend)
     }
   }
 
@@ -32,7 +34,7 @@ extension IbudoRuntime {
       guard remoteServers.isCurrent(graph), let github = graph.git?.github,
         let backend = await github.avatarBackend(repositoryID)
       else { return .unavailable }
-      return .forwarded(backend)
+      return .forwarded(backend, github.avatarService)
     case .unavailable:
       return .unavailable
     }
