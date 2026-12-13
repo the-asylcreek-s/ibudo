@@ -180,6 +180,43 @@ struct LocalServerStreamStateTests {
     try await reader.value
   }
 
+  @Test(.timeLimit(.minutes(1))) func readerPausesOnMainActorPathWhileBacklogged() async throws {
+    let log = EventLog()
+    let parserGate = DispatchSemaphore(value: 0)
+    let (state, memory) = makeState(log: log, gate: parserGate, highWater: 1024, lowWater: 256)
+    state.route.withLock { $0.following = true }
+    let filter = LocalServerQueryFilter()
+    let chunk = String(repeating: "c", count: 512)
+    let ingested = Counter()
+    let reader = Task.detached {
+      for index in 0..<12 {
+        let line = try Self.output(chunk, sequence: UInt64(index))
+        state.ingest(
+          line, generation: 1, filter: filter, epoch: 0, workingDirectories: { _ in },
+          mainActor: { frame, delivered in
+            if let encoded = frame.event["data"] as? String,
+              let data = Data(base64Encoded: encoded)
+            {
+              memory.receive(data)
+            }
+            delivered()
+          })
+        ingested.increment()
+      }
+    }
+    try await waitFor { ingested.value >= 1 }
+    try await Task.sleep(for: .milliseconds(50))
+    let pausedAt = ingested.value
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(ingested.value == pausedAt)
+    #expect(pausedAt < 12)
+
+    for _ in 0..<12 { parserGate.signal() }
+    try await reader.value
+    #expect(ingested.value == 12)
+    #expect(memory.waitForPendingOutput())
+  }
+
   private func waitFor(_ condition: () -> Bool) async throws {
     for _ in 0..<1000 where !condition() { try await Task.sleep(for: .milliseconds(5)) }
     #expect(condition())
