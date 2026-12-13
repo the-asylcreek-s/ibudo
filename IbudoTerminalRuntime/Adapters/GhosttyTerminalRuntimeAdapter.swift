@@ -572,9 +572,12 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
         didApply = applied
       case .reacquired(let next, let applied):
         controllerLeases[paneContentID] = next
+        // Update session controller before swapping the view controller: setting `view.controller`
+        // tears down and rebuilds the Ghostty surface synchronously, firing `detachSurface()` and
+        // `attachSurface()`, which re-attaches `localServerSession` and replays the server snapshot.
+        handle.localServerSession?.controller = next.controller
         handle.viewState.replaceController(next.controller)
         handle.view.controller = next.controller
-        handle.localServerSession?.controller = next.controller
         didApply = applied
       }
     } else {

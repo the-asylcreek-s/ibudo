@@ -66,9 +66,26 @@ final class GhosttyControllerPool {
       }
       if turnReload.source != source, entry.holderCount > 1 {
         release(entry)
-        let next = acquire(source: source)
-        let didApply = next.controller.lastConfigurationIssue == nil
-        return .reacquired(next, didApply: didApply)
+        // Join another entry that already applied `source` in this turn, otherwise create a fresh
+        // controller so imported files are reloaded and a failed sibling's entry is never reused.
+        if let existing = entries.first(where: {
+          $0 !== entry && $0.turnReload?.source == source
+        }), var otherReload = existing.turnReload, otherReload.served.insert(paneContentID).inserted {
+          existing.holderCount += 1
+          existing.turnReload = otherReload
+          return .reacquired(existing, didApply: otherReload.didApply)
+        }
+        let fresh = GhosttyPooledController(source: source)
+        createdControllerCount += 1
+        appliedReloadCount += 1
+        fresh.holderCount = 1
+        let didApply = fresh.controller.lastConfigurationIssue == nil
+        fresh.turnReload = (source, didApply, [paneContentID])
+        entries.append(fresh)
+        DispatchQueue.main.async { [weak fresh] in
+          MainActor.assumeIsolated { fresh?.turnReload = nil }
+        }
+        return .reacquired(fresh, didApply: didApply)
       }
     }
     // No same-source short-circuit: imported files can change under an identical source.

@@ -8,6 +8,8 @@ let highlighter;
 let themeName;
 // Shiki caches the last theme name it applied and skips re-applying when the name matches, so
 // each setTheme gets a monotonic name. Two back-to-back swaps before a highlight never collide.
+// Shiki keeps resolved theme entries by name (a few KB each), which is bounded in practice by
+// rare user/appearance theme switches.
 let themeSequence = 0;
 
 function nameTheme(theme) {
