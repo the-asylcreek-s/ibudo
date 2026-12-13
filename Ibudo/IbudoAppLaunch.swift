@@ -139,9 +139,14 @@ final class IbudoAppLaunch {
     guard FileManager.default.fileExists(atPath: hostDatabaseURL.path) else {
       throw ManagedSSHServerBootstrap.SessionMethodsMissing()
     }
-    let clientDatabase = try StorageLaunchBootstrap.openClient(
-      beside: hostDatabaseURL,
-      hostGeneration: status.databaseGeneration, recorder: lifecycleRecorder)
+    // Open client.sqlite off @MainActor while theme resolution and owner policy publish run.
+    let hostDBURL = hostDatabaseURL
+    let databaseGeneration = status.databaseGeneration
+    let recorder = lifecycleRecorder
+    let clientDatabaseTask = Task.detached(priority: .userInitiated) {
+      try StorageLaunchBootstrap.openClient(
+        beside: hostDBURL, hostGeneration: databaseGeneration, recorder: recorder)
+    }
     let credentialService = ServerSSHCredentialService(
       client: service.client, owner: service.identity)
     #if DEBUG
@@ -156,8 +161,6 @@ final class IbudoAppLaunch {
           attributes: ["method": .string(method)]
         ).finish(status: .failed)
       })
-    StorageLaunchBootstrap.recordOwnerSummary(
-      status: status, clientDatabase: clientDatabase, recorder: lifecycleRecorder)
     do {
       // The theme must be in place before the policy publish (its colour-query appearance)
       // and before the first terminal is composed.
@@ -171,6 +174,9 @@ final class IbudoAppLaunch {
       } catch {
         lifecycleRecorder.record(.warning("server.terminal_policy.publish_failed"))
       }
+      let clientDatabase = try await clientDatabaseTask.value
+      StorageLaunchBootstrap.recordOwnerSummary(
+        status: status, clientDatabase: clientDatabase, recorder: lifecycleRecorder)
       let viewState = SessionViewStateStore(root: storageRoot, serverID: service.serverID)
       let localServer = self.localServer
       let startingFresh =

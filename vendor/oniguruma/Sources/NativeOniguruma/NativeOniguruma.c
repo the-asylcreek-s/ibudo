@@ -40,9 +40,6 @@ static JSClassRef scannerClass;
 static JSClassRef textClass;
 static atomic_uint_fast64_t nextTextID = 1;
 
-// Public JavaScriptCore symbol that is only declared in its private headers.
-extern void JSReportExtraMemoryCost(JSContextRef context, size_t size);
-
 static bool usesInlineUTF8(const Text *text) { return text->utf8 == (const unsigned char *)(text + 1); }
 
 static void freeText(Text *text) {
@@ -181,7 +178,6 @@ static JSValueRef createScanner(JSContextRef context, JSObjectRef function, JSOb
     freeScanner(scanner);
     return fail(context, exception, "Out of memory");
   }
-  size_t patternBytes = 0;
   for (int i = 0; i < patternCount; i++) {
     JSStringRef source = JSValueToStringCopy(context, JSObjectGetPropertyAtIndex(context, patterns, i, NULL), exception);
     Text *pattern = source ? makeText(source) : NULL;
@@ -191,7 +187,6 @@ static JSValueRef createScanner(JSContextRef context, JSObjectRef function, JSOb
                                     ONIG_OPTION_CAPTURE_GROUP, ONIG_ENCODING_UTF8, ONIG_SYNTAX_DEFAULT, &info)
                          : ONIGERR_MEMORY;
     if (status == ONIG_NORMAL) {
-      patternBytes += pattern->utf8Length;
       scanner->regexes[i] = (Regex){.regex = regexes[i], .region = onig_region_new(),
                                     .hasGAnchor = hasGAnchor(pattern->utf8, pattern->utf8Length)};
     }
@@ -215,8 +210,6 @@ static JSValueRef createScanner(JSContextRef context, JSObjectRef function, JSOb
     return fail(context, exception, "Could not create scanner");
   }
   free(regexes);
-  // Compiled regexes are native memory the collector cannot see; report a rough estimate so it paces collections.
-  JSReportExtraMemoryCost(context, patternCount * sizeof(Regex) + patternBytes * 32);
   return JSObjectMake(context, scannerClass, scanner);
 }
 
