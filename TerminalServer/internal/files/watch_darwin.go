@@ -408,6 +408,13 @@ func (p *watchPool) acquire(path, target, alias string, after uint64, exclusions
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if poolable && !p.closed {
+		if w := p.entries[path]; w != nil && C.files_poisoned(w.watch) != 0 {
+			delete(p.entries, path)
+			w.pooled = false
+			if w.refs == 0 {
+				p.destroyLocked(w)
+			}
+		}
 		if w := p.entries[path]; w != nil {
 			if after == 0 || after >= w.start {
 				w.refs++

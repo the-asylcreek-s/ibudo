@@ -97,9 +97,14 @@ final class FileSearchRuntimeModel {
     guard !query.normalizedText.isEmpty else {
       return Array(candidates.prefix(resultLimit))
     }
-    return await Task.detached(priority: .userInitiated) {
+    let task = Task.detached(priority: .userInitiated) {
       Self.bestMatches(in: candidates, query: query, limit: resultLimit)
-    }.value
+    }
+    return await withTaskCancellationHandler {
+      await task.value
+    } onCancel: {
+      task.cancel()
+    }
   }
 
   private nonisolated static func bestMatches(
@@ -117,7 +122,10 @@ final class FileSearchRuntimeModel {
       }
       return lhs.record.id.rawValue < rhs.record.id.rawValue
     }
-    for record in candidates {
+    for (index, record) in candidates.enumerated() {
+      if index & 0xFF == 0, Task.isCancelled {
+        return []
+      }
       let score = FileSearchPolicy.score(record: record, prepared: prepared)
       if score > 0 {
         best.insert(FileSearchResult(record: record, score: score))

@@ -14,8 +14,9 @@ public final class AppDatabase: @unchecked Sendable {
     self.queue = queue
   }
 
-  /// `usesWAL` is for a database only this process touches. The server database is shared with the
-  /// owner service, which keeps it in rollback-journal mode.
+  /// `usesWAL` opens a GRDB `DatabasePool` for client-owned databases (`client.sqlite`).
+  /// `server.sqlite` is opened by the owner service (which manages WAL itself), so diagnostic
+  /// reads from the app stay on `DatabaseQueue`.
   public static func open(at databaseURL: URL, usesWAL: Bool = false) throws -> AppDatabase {
     try prepareDatabaseFiles(at: databaseURL)
     var configuration = Configuration()

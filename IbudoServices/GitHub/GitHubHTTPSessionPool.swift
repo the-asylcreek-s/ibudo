@@ -98,11 +98,13 @@ final class GitHubPooledHTTPSession: NSObject, URLSessionDataDelegate, @unchecke
 
   func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
     let oversized: HTTPURLResponse? = pending.withLock { pending in
-      guard var entry = pending[dataTask.taskIdentifier], let response = entry.response else {
+      guard let response = pending[dataTask.taskIdentifier]?.response else {
         return nil
       }
-      entry.body.append(data)
-      pending[dataTask.taskIdentifier] = entry
+      pending[dataTask.taskIdentifier]?.body.append(data)
+      guard let entry = pending[dataTask.taskIdentifier] else {
+        return nil
+      }
       return entry.body.count > entry.limit ? response : nil
     }
     if let oversized {
