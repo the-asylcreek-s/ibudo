@@ -252,6 +252,9 @@ final class ForwardedFilesTree {
       .startWatching(scope)
       defer { subscription.stop() }
       guard !Task.isCancelled else { return }
+      self?.searchWatchTask?.cancel()
+      self?.searchWatchTask = nil
+      self?.searchWatchIsLive = false
       self?.watchSubscription = subscription
       var hasBaseline = false
       for await item in subscription.items {
@@ -344,15 +347,21 @@ final class ForwardedFilesTree {
       .startWatching(scope)
       defer { subscription.stop() }
       guard !Task.isCancelled else { return }
-      self?.searchWatchIsLive = true
       var hasBaseline = false
       for await item in subscription.items {
         guard !Task.isCancelled, let self else { return }
         guard case .event = item else { continue }
-        if hasBaseline { scheduleWatchedSearchRefresh() }
-        hasBaseline = true
+        if hasBaseline {
+          scheduleWatchedSearchRefresh()
+        } else {
+          hasBaseline = true
+          searchWatchIsLive = true
+        }
       }
-      if !Task.isCancelled { self?.searchWatchIsLive = false }
+      if !Task.isCancelled {
+        self?.searchWatchIsLive = false
+        self?.searchWatchTask = nil
+      }
     }
   }
 

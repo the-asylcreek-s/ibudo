@@ -99,13 +99,20 @@ func linkedGitDirectories(root, dotGit string, size int64) (gitDir, commonDir st
 		return "", "", false
 	}
 	if !filepath.IsAbs(target) {
-		target = filepath.Join(root, target)
+		resolvedRoot, err := filepath.EvalSymlinks(root)
+		if err != nil {
+			return "", "", false
+		}
+		target = filepath.Join(resolvedRoot, target)
 	}
 	gitDir, err := filepath.EvalSymlinks(target)
 	if err != nil {
 		return "", "", false
 	}
 	if info, err := os.Stat(gitDir); err != nil || !info.IsDir() {
+		return "", "", false
+	}
+	if _, err := os.Stat(filepath.Join(gitDir, "HEAD")); err != nil {
 		return "", "", false
 	}
 	commonDir = gitDir

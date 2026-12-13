@@ -87,6 +87,7 @@ func TestLinkedWorktreeDirectoriesAreReadFromDotGitWithoutGit(t *testing.T) {
 		}
 	}
 	write(filepath.Join(root, ".git"), "gitdir: "+linked+"\n")
+	write(filepath.Join(linked, "HEAD"), "ref: refs/heads/feature\n")
 	write(filepath.Join(linked, "commondir"), "../..\n")
 	// The token is bound to nothing, so any git process would fail.
 	gitDir, commonDir, ok := g.gitDirectories(context.Background(), "unbound", root)
@@ -104,6 +105,7 @@ func TestLinkedWorktreeDirectoriesAreReadFromDotGitWithoutGit(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(filepath.Join(submodule, ".git"), "gitdir: ../../modules/sub\n")
+	write(filepath.Join(module, "HEAD"), "ref: refs/heads/main\n")
 	gitDir, commonDir, ok = g.gitDirectories(context.Background(), "unbound", submodule)
 	if !ok || gitDir != module || commonDir != module {
 		t.Fatalf("submodule: got %q %q %v, want %q", gitDir, commonDir, ok, module)
