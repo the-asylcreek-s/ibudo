@@ -360,7 +360,9 @@ struct SplitContainerView<Content: View, EmptyContent: View>: NSViewRepresentabl
                 in: firstContainer,
                 node: splitState.first,
                 nodeTypeChanged: firstType != context.coordinator.firstNodeType,
-                controller: &context.coordinator.firstHostingController
+                controller: &context.coordinator.firstHostingController,
+                lastKey: &context.coordinator.firstHostedKey,
+                isDragging: context.coordinator.isDragging
             )
             context.coordinator.firstNodeType = firstType
 
@@ -368,7 +370,9 @@ struct SplitContainerView<Content: View, EmptyContent: View>: NSViewRepresentabl
                 in: secondContainer,
                 node: splitState.second,
                 nodeTypeChanged: secondType != context.coordinator.secondNodeType,
-                controller: &context.coordinator.secondHostingController
+                controller: &context.coordinator.secondHostingController,
+                lastKey: &context.coordinator.secondHostedKey,
+                isDragging: context.coordinator.isDragging
             )
             context.coordinator.secondNodeType = secondType
         }
@@ -417,7 +421,9 @@ struct SplitContainerView<Content: View, EmptyContent: View>: NSViewRepresentabl
         in container: NSView,
         node: SplitNode,
         nodeTypeChanged: Bool,
-        controller: inout NSHostingController<AnyView>?
+        controller: inout NSHostingController<AnyView>?,
+        lastKey: inout HostedContentKey?,
+        isDragging: Bool
     ) {
         // Historically we recreated the NSHostingController when the child node type changed
         // (pane <-> split) to force a full detach/reattach of native AppKit subviews.
@@ -430,8 +436,14 @@ struct SplitContainerView<Content: View, EmptyContent: View>: NSViewRepresentabl
         // atomic from AppKit's perspective and avoids the transient blank frame.
         _ = nodeTypeChanged // keep signature; behavior is intentionally identical either way.
 
+        let key = hostedContentKey(for: node)
         if let current = controller {
-            current.rootView = AnyView(makeView(for: node))
+            // A divider drag re-runs updateNSView at display rate with the same hosted
+            // content; rebuilding the AnyView each time makes SwiftUI re-diff both subtrees.
+            if Self.shouldReplaceRootView(previous: lastKey, next: key, isDragging: isDragging) {
+                current.rootView = AnyView(makeView(for: node))
+                lastKey = key
+            }
             // Ensure fill if container bounds changed without a layout pass yet.
             current.view.frame = container.bounds
             return
@@ -440,6 +452,36 @@ struct SplitContainerView<Content: View, EmptyContent: View>: NSViewRepresentabl
         let newController = makeHostingController(for: node)
         installHostingController(newController, into: container)
         controller = newController
+        lastKey = key
+    }
+
+    /// What the hosted root view is built from, apart from the builder closures.
+    struct HostedContentKey: Equatable {
+        let nodeID: UUID
+        let isSplit: Bool
+        let showSplitButtons: Bool
+        let contentViewLifecycle: ContentViewLifecycle
+        let enableAnimations: Bool
+        let animationDuration: Double
+    }
+
+    private func hostedContentKey(for node: SplitNode) -> HostedContentKey {
+        let isSplit: Bool
+        if case .split = node { isSplit = true } else { isSplit = false }
+        return HostedContentKey(
+            nodeID: node.id,
+            isSplit: isSplit,
+            showSplitButtons: showSplitButtons,
+            contentViewLifecycle: contentViewLifecycle,
+            enableAnimations: enableAnimations,
+            animationDuration: animationDuration
+        )
+    }
+
+    /// Outside a drag every update replaces the root view, because the builder closures
+    /// may have captured new state. During a drag only a change of the hosted content does.
+    static func shouldReplaceRootView(previous: HostedContentKey?, next: HostedContentKey, isDragging: Bool) -> Bool {
+        !(isDragging && previous == next)
     }
 
     @ViewBuilder
@@ -502,6 +544,8 @@ struct SplitContainerView<Content: View, EmptyContent: View>: NSViewRepresentabl
         /// Retain hosting controllers so SwiftUI content stays alive
         var firstHostingController: NSHostingController<AnyView>?
         var secondHostingController: NSHostingController<AnyView>?
+        var firstHostedKey: HostedContentKey?
+        var secondHostedKey: HostedContentKey?
 
         init(
             splitState: SplitState,

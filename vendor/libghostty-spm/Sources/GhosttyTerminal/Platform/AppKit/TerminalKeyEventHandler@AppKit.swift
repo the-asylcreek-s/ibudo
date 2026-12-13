@@ -48,14 +48,36 @@
             !modifierFlags.contains(.command)
         }
 
+        /// The binding as last read, so a key press does not look it up in
+        /// the defaults. Both the read and the reset run on the main thread.
+        private nonisolated(unsafe) static var cachedQuotedKeystrokeBinding: String?
+        private static let quotedKeystrokeBindingObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification,
+            object: nil,
+            queue: .main,
+        ) { _ in
+            cachedQuotedKeystrokeBinding = nil
+        }
+
         private static func isQuotedKeystroke(_ event: NSEvent) -> Bool {
-            let binding = UserDefaults.standard.string(forKey: "NSQuotedKeystrokeBinding") ?? "^q"
+            _ = quotedKeystrokeBindingObserver
+            let binding: String
+            if let cached = cachedQuotedKeystrokeBinding {
+                binding = cached
+            } else {
+                binding = UserDefaults.standard.string(forKey: "NSQuotedKeystrokeBinding") ?? "^q"
+                cachedQuotedKeystrokeBinding = binding
+            }
             return keyBinding(
                 binding,
                 matches: event.charactersIgnoringModifiers,
                 modifierFlags: event.modifierFlags,
             )
         }
+
+        private nonisolated static let bindingPrefixes: [Character: NSEvent.ModifierFlags] = [
+            "^": .control, "~": .option, "$": .shift, "@": .command,
+        ]
 
         /// Whether a key in Cocoa's key binding syntax (`^` Control, `~`
         /// Option, `$` Shift, `@` Command, then the character; an uppercase
@@ -68,12 +90,9 @@
             matches characters: String?,
             modifierFlags: NSEvent.ModifierFlags,
         ) -> Bool {
-            let prefixes: [Character: NSEvent.ModifierFlags] = [
-                "^": .control, "~": .option, "$": .shift, "@": .command,
-            ]
             var required: NSEvent.ModifierFlags = []
             var rest = Substring(binding)
-            while rest.count > 1, let first = rest.first, let flag = prefixes[first] {
+            while rest.count > 1, let first = rest.first, let flag = Self.bindingPrefixes[first] {
                 required.insert(flag)
                 rest.removeFirst()
             }

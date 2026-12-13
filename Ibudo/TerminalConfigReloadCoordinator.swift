@@ -62,6 +62,8 @@ final class TerminalConfigReloadCoordinator {
 
   func reload(configuration: ConfigurationBootstrapResult?) -> TerminalConfigReloadSummary {
     var summary = TerminalConfigReloadSummary()
+    // Imported files may have changed, so nothing resolved from them before is trustworthy.
+    GhosttyTerminalRuntimeAdapter.invalidateResolvedConfigurationCache()
     reload(
       stores: allStoreProvider(), registry: registry, forwarded: false,
       configuration: configuration, summary: &summary)

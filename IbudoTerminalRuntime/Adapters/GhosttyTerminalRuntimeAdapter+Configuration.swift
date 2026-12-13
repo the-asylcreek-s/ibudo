@@ -71,7 +71,7 @@ extension GhosttyTerminalRuntimeAdapter {
     if let configuration = request.effectiveConfiguration,
       Self.isShellIntegrationDisabled(
         in: configuration,
-        finalizedValue: TerminalController.isShellIntegrationDisabled(for: Self.configSource(for: configuration)))
+        finalizedValue: Self.resolvedSnapshot(for: Self.configSource(for: configuration)).shellIntegrationDisabled)
     {
       return .disabled
     }
@@ -109,15 +109,46 @@ extension GhosttyTerminalRuntimeAdapter {
   public static func resolveHostConfiguration(
     for configuration: EffectiveTerminalConfiguration
   ) -> TerminalResolvedHostConfiguration? {
-    TerminalController(configSource: configSource(for: configuration), theme: TerminalTheme())
-      .resolvedHostConfiguration
+    resolvedSnapshot(for: configSource(for: configuration)).hostConfiguration
   }
 
   /// The colours Ghostty finalizes for `configuration`, imports included.
   public static func resolveColors(
     for configuration: EffectiveTerminalConfiguration
   ) -> ResolvedTerminalColors? {
-    colors(of: TerminalController(configSource: configSource(for: configuration), theme: TerminalTheme()))
+    resolvedSnapshot(for: configSource(for: configuration)).colors
+  }
+
+  /// What Ghostty resolves for one config source. Resolving needs a throwaway controller, so
+  /// each source is resolved once until a reload says its imported files may have changed.
+  struct ResolvedConfigurationSnapshot {
+    let hostConfiguration: TerminalResolvedHostConfiguration?
+    let colors: ResolvedTerminalColors?
+    let appearance: TerminalResolvedAppearance?
+    /// Nil when Ghostty could not load the source.
+    let shellIntegrationDisabled: Bool?
+  }
+
+  private static var resolvedSnapshots: [TerminalController.ConfigSource: ResolvedConfigurationSnapshot] = [:]
+  private(set) static var resolvedSnapshotMissCount = 0
+
+  static func resolvedSnapshot(for source: TerminalController.ConfigSource) -> ResolvedConfigurationSnapshot {
+    if let cached = resolvedSnapshots[source] { return cached }
+    let controller = TerminalController(configSource: source, theme: TerminalTheme())
+    let snapshot = ResolvedConfigurationSnapshot(
+      hostConfiguration: controller.resolvedHostConfiguration,
+      colors: colors(of: controller),
+      appearance: controller.resolvedAppearance,
+      shellIntegrationDisabled: controller.lastConfigurationIssue == nil
+        ? controller.isShellIntegrationDisabled : nil)
+    resolvedSnapshotMissCount += 1
+    resolvedSnapshots[source] = snapshot
+    return snapshot
+  }
+
+  /// Imported files can change without changing a source, so a reload drops what was resolved.
+  public static func invalidateResolvedConfigurationCache() {
+    resolvedSnapshots.removeAll()
   }
 
   /// Where Ghostty resolves `theme = <name>` for its built-in themes.
@@ -275,9 +306,9 @@ extension GhosttyTerminalRuntimeAdapter {
     whenLastPaneExits: TerminalLastPaneExitPolicy,
     controlSocketPath: String? = nil
   ) -> TerminalOwnerLaunchPolicy? {
-    let controller = TerminalController(configSource: configSource(for: configuration), theme: TerminalTheme())
-    guard let resolved = controller.resolvedHostConfiguration else { return nil }
-    let finalizedValue = controller.lastConfigurationIssue == nil ? controller.isShellIntegrationDisabled : nil
+    let snapshot = resolvedSnapshot(for: configSource(for: configuration))
+    guard let resolved = snapshot.hostConfiguration else { return nil }
+    let finalizedValue = snapshot.shellIntegrationDisabled
     let shell = resolved.environment["SHELL"] ?? ProcessInfo.processInfo.environment["SHELL"] ?? ""
     return TerminalOwnerLaunchPolicy(
       controlSocketPath: controlSocketPath,
@@ -289,6 +320,6 @@ extension GhosttyTerminalRuntimeAdapter {
       whenLastPaneExits: whenLastPaneExits,
       scrollbackLimit: resolved.scrollbackLimit,
       scrollbackLimitLines: resolved.scrollbackLimitLines,
-      appearance: controller.resolvedAppearance)
+      appearance: snapshot.appearance)
   }
 }

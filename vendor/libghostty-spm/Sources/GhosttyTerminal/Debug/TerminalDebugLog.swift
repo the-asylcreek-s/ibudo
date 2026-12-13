@@ -42,7 +42,14 @@ public enum TerminalDebugLog {
 
     private final class Store: @unchecked Sendable {
         let lock = NSLock()
-        var isEnabled = false
+        var isEnabled = false {
+            didSet { isEnabledFastPath = isEnabled }
+        }
+
+        /// A lock-free copy of `isEnabled` for the hot path: a plain aligned
+        /// Bool, written under the lock. A stale read costs one extra or
+        /// missed log line, and the locked snapshot decides what is emitted.
+        nonisolated(unsafe) var isEnabledFastPath = false
         var categories: TerminalDebugCategory = .standard
         var sink: Sink = { message in
             Swift.print(message)
@@ -93,6 +100,8 @@ public enum TerminalDebugLog {
         _ category: TerminalDebugCategory,
         _ message: @autoclosure () -> String,
     ) {
+        // Logging is off almost always, and this is called per key and per frame.
+        guard store.isEnabledFastPath else { return }
         let snapshot = snapshot()
         guard snapshot.isEnabled else { return }
         guard snapshot.categories.contains(category) else { return }

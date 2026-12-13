@@ -262,43 +262,25 @@ public final class BonsplitController {
   ) {
     guard let (pane, tabIndex) = findTabInternal(tabId) else { return }
 
-    if let title = title {
-      pane.tabs[tabIndex].title = title
-    }
-    if let icon = icon {
-      pane.tabs[tabIndex].icon = icon
-    }
-    if let iconImageData = iconImageData {
-      pane.tabs[tabIndex].iconImageData = iconImageData
-    }
-    if let leadingBadge { pane.tabs[tabIndex].leadingBadge = leadingBadge }
-    if let tooltip { pane.tabs[tabIndex].tooltip = tooltip }
-    if let kind = kind {
-      pane.tabs[tabIndex].kind = kind
-    }
-    if let hasCustomTitle = hasCustomTitle {
-      pane.tabs[tabIndex].hasCustomTitle = hasCustomTitle
-    }
-    if let isDirty = isDirty {
-      pane.tabs[tabIndex].isDirty = isDirty
-    }
-    if let showsNotificationBadge = showsNotificationBadge {
-      pane.tabs[tabIndex].showsNotificationBadge = showsNotificationBadge
-    }
-    if let isLoading = isLoading {
-      pane.tabs[tabIndex].isLoading = isLoading
-    }
-    if let isPinned = isPinned {
-      pane.tabs[tabIndex].isPinned = isPinned
-    }
     // Status reports can arrive many times a second; an unchanged write would still redraw every
     // view that reads the tabs.
-    if let statusGlyph, pane.tabs[tabIndex].statusGlyph != statusGlyph {
-      pane.tabs[tabIndex].statusGlyph = statusGlyph
+    func assign<Value: Equatable>(_ keyPath: WritableKeyPath<TabItem, Value>, _ value: Value?) {
+      guard let value, pane.tabs[tabIndex][keyPath: keyPath] != value else { return }
+      pane.tabs[tabIndex][keyPath: keyPath] = value
     }
-    if let leadingBadgeTone, pane.tabs[tabIndex].leadingBadgeTone != leadingBadgeTone {
-      pane.tabs[tabIndex].leadingBadgeTone = leadingBadgeTone
-    }
+    assign(\.title, title)
+    assign(\.icon, icon)
+    assign(\.iconImageData, iconImageData)
+    assign(\.leadingBadge, leadingBadge)
+    assign(\.tooltip, tooltip)
+    assign(\.kind, kind)
+    assign(\.hasCustomTitle, hasCustomTitle)
+    assign(\.isDirty, isDirty)
+    assign(\.showsNotificationBadge, showsNotificationBadge)
+    assign(\.isLoading, isLoading)
+    assign(\.isPinned, isPinned)
+    assign(\.statusGlyph, statusGlyph)
+    assign(\.leadingBadgeTone, leadingBadgeTone)
   }
 
   /// Close a tab by ID
