@@ -41,6 +41,7 @@ public enum AppShellRouteContextProvider {
     let keyCode: UInt16
     let modifierFlags: NSEvent.ModifierFlags
     let windowNumber: Int
+    let firstResponder: ObjectIdentifier?
     let transitionRevision: UInt64?
   }
 
@@ -134,6 +135,7 @@ public enum AppShellRouteContextProvider {
         timestamp: event.timestamp, type: event.type, keyCode: event.keyCode,
         modifierFlags: event.modifierFlags.intersection(.deviceIndependentFlagsMask),
         windowNumber: event.windowNumber,
+        firstResponder: event.window?.firstResponder.map(ObjectIdentifier.init),
         transitionRevision: focusTransitionCoordinator?.transitionRevision)
     default:
       return nil

@@ -565,14 +565,15 @@ actor SessionPersistenceTransport: ServerServiceTransport {
       }
       return try envelopeReply(requestID, result: info)
     case "changes.wait":
-      if snippetListReleased {
+      let domains = payload["domains"] as? [String]
+      if snippetListReleased || domains?.contains("snippets") == true {
         snippetObservationStarted = true
         waitingForSnippetObservation?.resume()
         waitingForSnippetObservation = nil
       }
       let after = try XCTUnwrap(payload["after"] as? UInt64)
       waits.append(after)
-      waitDomains.append(payload["domains"] as? [String])
+      waitDomains.append(domains)
       let next = if revision > after { revision } else {
         try await withTaskCancellationHandler {
           try await withCheckedThrowingContinuation { waiters[requestID] = $0 }
@@ -654,6 +655,9 @@ actor SessionPersistenceTransport: ServerServiceTransport {
         } else {
           exchange.output = try JSONSerialization.data(withJSONObject: ["snippet": snippet, "deleted": false])
         }
+      }
+      if exchange.method == "list" {
+        snippetListReleased = true
       }
       exchange.state = "completed"
       exchange.revision = revision

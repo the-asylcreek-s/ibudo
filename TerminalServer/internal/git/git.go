@@ -330,8 +330,9 @@ func (g *Service) inputLocked(r Request) (any, string) {
 	}
 	input.touched = time.Now()
 	return struct {
-		Bytes int `json:"bytes"`
-	}{len(input.data)}, ""
+		Bytes          int  `json:"bytes"`
+		UnorderedInput bool `json:"unorderedInput,omitempty"`
+	}{Bytes: len(input.data), UnorderedInput: true}, ""
 }
 
 func (g *Service) expireInput(id string) {

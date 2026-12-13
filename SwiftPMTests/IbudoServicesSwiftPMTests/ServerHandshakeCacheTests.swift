@@ -119,6 +119,22 @@ struct ServerHandshakeCacheTests {
     #expect(afterRestart.host?.identity.epoch == "restarted")
     #expect(await transport.count("server.info") == 2)
   }
+
+  @Test
+  func sshConnectionsReuseHandshakeAndSurviveARestart() async throws {
+    let transport = IdentityTransport()
+    let service = ServerSSHService(client: ServerServiceClient(transport: transport))
+    let first = try await service.connections()
+    #expect(first.cursor.identity.epoch == "epoch")
+    let second = try await service.connections()
+    #expect(second.cursor.identity.epoch == "epoch")
+    #expect(await transport.count("server.info") == 1)
+
+    await transport.restart(epoch: "restarted")
+    let third = try await service.connections()
+    #expect(third.cursor.identity.epoch == "restarted")
+    #expect(await transport.count("server.info") == 2)
+  }
 }
 
 /// A server whose identity changes only through `restart`, like a process replacement.
@@ -175,6 +191,8 @@ private actor IdentityTransport: ServerServiceTransport {
           "listeners": try Self.processResult(),
           "processes": try Self.processResult(),
         ]
+      case "ssh.connections.list":
+        reply["result"] = ["connections": [] as [Any]]
       default:
         reply["result"] = [:] as [String: Any]
       }
