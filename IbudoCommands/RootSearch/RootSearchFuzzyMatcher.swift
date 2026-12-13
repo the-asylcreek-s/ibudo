@@ -68,7 +68,7 @@ public enum RootSearchFuzzy {
     // Only file rows have a path subtitle; command subtitles are labels, not text to spell out.
     // A space in the path could spell a multi-word query, which is scored by its words instead.
     if row.kind == .file, !query.contains(where: \.isWhitespace),
-      let path = row.subtitle?.lowercased(), isSubsequence(query, of: path)
+      let path = row.searchableSubtitle, isSubsequence(query, of: path)
     {
       return RootSearchMatch(score: 300, ranges: [])
     }
@@ -116,10 +116,18 @@ public enum RootSearchFuzzy {
     return index == needle.endIndex
   }
 
+  private static func isSubsequence(_ needle: [Character], of haystack: String) -> Bool {
+    var index = 0
+    for character in haystack where index < needle.count && character == needle[index] { index += 1 }
+    return index == needle.count
+  }
+
   /// Title letters in order, in runs that each start a later word: `tgs` and `togsid` find
   /// Toggle Git Sidebar, `co` finds Close Pane. A run that starts mid-word, as `git` would in
   /// "ri·g·ht spl·it", does not count. Returns the matched character offsets.
   private static func wordStartPositions(query: [Character], title: String) -> [Int]? {
+    // Word-start runs are a subsequence of the title, so most rows are rejected without splitting it.
+    guard isSubsequence(query, of: title) else { return nil }
     var words: [(start: Int, characters: [Character])] = []
     for (offset, character) in title.enumerated() {
       guard isWordCharacter(character) else { continue }
@@ -129,8 +137,12 @@ public enum RootSearchFuzzy {
         words.append((offset, [character]))
       }
     }
+    // A (query index, first word) pair that failed once always fails, so it is never searched again.
+    var failed: Set<Int> = []
     func match(from queryIndex: Int, word firstWord: Int) -> [Int]? {
       guard queryIndex < query.count else { return [] }
+      let memo = queryIndex * (words.count + 1) + firstWord
+      if failed.contains(memo) { return nil }
       for wordIndex in firstWord..<words.count
       where words[wordIndex].characters.first == query[queryIndex] {
         let word = words[wordIndex]
@@ -149,6 +161,7 @@ public enum RootSearchFuzzy {
           if let rest = match(from: run.next, word: wordIndex + 1) { return run.positions + rest }
         }
       }
+      failed.insert(memo)
       return nil
     }
     return match(from: 0, word: 0)

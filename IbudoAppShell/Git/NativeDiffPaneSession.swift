@@ -111,6 +111,30 @@ private final class NativeDiffHostingView: NSHostingView<NativeDiffPaneView>, Pa
   override var acceptsFirstResponder: Bool { true }
 }
 
+/// A document's paths and lane files, grouped once per document instead of filtered per lookup.
+struct NativeDiffDocumentIndex {
+  let orderedPaths: [String]
+  let filesByPath: [String: [DiffFile]]
+
+  init(_ document: DiffDocument?) {
+    var grouped: [String: [DiffFile]] = [:]
+    for file in document?.files ?? [] { grouped[file.displayPath, default: []].append(file) }
+    // Staged lane first; commit and stash files have no lane.
+    filesByPath = grouped.mapValues { $0.sorted { ($0.lane == .staged ? 0 : 1) < ($1.lane == .staged ? 0 : 1) } }
+    orderedPaths = grouped.keys.sorted()
+  }
+}
+
+private struct NativeDiffCommentSourceCache {
+  struct Entry {
+    let file: DiffFile
+    let source: GitSidebarCommentSource?
+  }
+  let identity: DiffRendererIdentity
+  let contextGeneration: Int
+  let entries: [String: Entry]
+}
+
 @MainActor
 final class NativeDiffPaneState: ObservableObject {
   let paneID: String
@@ -119,10 +143,20 @@ final class NativeDiffPaneState: ObservableObject {
   let dispatch: @MainActor (ActionRequest) -> ActionDispatchResult
   private let supportProvider: @MainActor (DiffRendererIdentity) -> NativeDiffPaneSupport?
   private let scopeProvider: @MainActor (String) -> GitDiffScopeMenu?
-  @Published private(set) var support: NativeDiffPaneSupport?
+  @Published private(set) var support: NativeDiffPaneSupport? { didSet { rowIndex = nil } }
   private var retainedPresentationSupport: NativeDiffPaneSupport?
   var presentationSupport: NativeDiffPaneSupport? { support ?? retainedPresentationSupport }
-  @Published private(set) var document: DiffDocument?
+
+  @Published private(set) var document: DiffDocument? {
+    didSet {
+      documentIndex = nil
+      rowIndex = nil
+    }
+  }
+  private var documentIndex: NativeDiffDocumentIndex?
+  /// Derived from `document` and `support`; both reset it when they change.
+  var rowIndex: NativeDiffRowIndex?
+  private var commentSources: NativeDiffCommentSourceCache?
   private(set) var identity: DiffRendererIdentity?
   @Published var isVisible = true
   /// Expanded paths; every lane of a path expands together.
@@ -205,7 +239,14 @@ final class NativeDiffPaneState: ObservableObject {
   }
 
   /// One entry per path; a path's lane files render together under it.
-  var orderedPaths: [String] { Self.orderedPaths(in: document) }
+  var orderedPaths: [String] { index.orderedPaths }
+
+  private var index: NativeDiffDocumentIndex {
+    if let documentIndex { return documentIndex }
+    let built = NativeDiffDocumentIndex(document)
+    documentIndex = built
+    return built
+  }
 
   static func orderedPaths(in document: DiffDocument?) -> [String] {
     var seen: Set<String> = []
@@ -213,10 +254,7 @@ final class NativeDiffPaneState: ObservableObject {
   }
 
   /// A path's lane diffs, staged first; commit and stash files have no lane.
-  func files(at path: String) -> [DiffFile] {
-    (document?.files ?? []).filter { $0.displayPath == path }
-      .sorted { ($0.lane == .staged ? 0 : 1) < ($1.lane == .staged ? 0 : 1) }
-  }
+  func files(at path: String) -> [DiffFile] { index.filesByPath[path] ?? [] }
 
   private var exceedsMultiFileLimit: Bool { orderedPaths.count > GitSidebarDiffState.multiFileLimit }
 
@@ -327,9 +365,7 @@ final class NativeDiffPaneState: ObservableObject {
   private func resolveSupport(_ identity: DiffRendererIdentity) {
     support = supportProvider(identity)
     if let support {
-      let sources = Dictionary(uniqueKeysWithValues: (document?.files ?? []).compactMap { file in
-        support.provider.commentSession(support.context, file, 3).map { (file.fileID, $0.source) }
-      })
+      let sources = resolveCommentSources(support, identity: identity)
       var provider = GitSidebarDiffProvider.unavailable
       // Keeps an image on screen through a refresh; a stale read is cancelled, not failed.
       provider.imageData = support.provider.imageData
@@ -347,6 +383,25 @@ final class NativeDiffPaneState: ObservableObject {
         sourceComments: support.sourceComments, canMutate: false,
         stageOrUnstageAll: { "The diff is refreshing." })
     }
+  }
+
+  /// Incremental file loads re-resolve support on the same identity; only files that changed get a new session.
+  private func resolveCommentSources(_ support: NativeDiffPaneSupport,
+    identity: DiffRendererIdentity) -> [String: GitSidebarCommentSource] {
+    let generation = support.context.contextGeneration
+    let previous = commentSources?.identity == identity && commentSources?.contextGeneration == generation
+      ? commentSources?.entries ?? [:] : [:]
+    var entries: [String: NativeDiffCommentSourceCache.Entry] = [:]
+    for file in document?.files ?? [] {
+      if let cached = previous[file.fileID], cached.file == file {
+        entries[file.fileID] = cached
+      } else {
+        entries[file.fileID] = .init(file: file,
+          source: support.provider.commentSession(support.context, file, 3)?.source)
+      }
+    }
+    commentSources = NativeDiffCommentSourceCache(identity: identity, contextGeneration: generation, entries: entries)
+    return entries.compactMapValues(\.source)
   }
 
   private func applyProjection(_ document: DiffDocument) {

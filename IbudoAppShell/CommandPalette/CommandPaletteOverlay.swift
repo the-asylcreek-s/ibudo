@@ -548,12 +548,17 @@ private struct CommandPalettePanel: View {
   }
 }
 
+/// Read only when revealing the selected row; a plain class keeps scrolling from re-rendering the list.
+private final class ScrollOffsetBox {
+  var offset: CGFloat = 0
+}
+
 private struct CommandPaletteRows: View {
   let model: CommandPaletteRenderModel
   let showsNumberHints: Bool
   let onRun: (CommandPaletteIndexedRow) -> Void
   @State private var scrollPosition = ScrollPosition()
-  @State private var scrollOffset: CGFloat = 0
+  @State private var scrollTracker = ScrollOffsetBox()
 
   var body: some View {
     ScrollView {
@@ -595,7 +600,7 @@ private struct CommandPaletteRows: View {
     }
     .scrollPosition($scrollPosition)
     .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, offset in
-      scrollOffset = offset
+      scrollTracker.offset = offset
     }
     .frame(maxHeight: CommandPaletteListLayout.resultsViewportHeight)
     .onAppear { revealSelectedRow(animated: false) }
@@ -609,9 +614,9 @@ private struct CommandPaletteRows: View {
     let target = CommandPaletteListLayout.scrollOffset(
       revealing: model.selectedIndex,
       sectionRowCounts: model.indexedSections.map(\.rows.count),
-      currentOffset: scrollOffset
+      currentOffset: scrollTracker.offset
     )
-    guard target != scrollOffset else { return }
+    guard target != scrollTracker.offset else { return }
     if animated {
       ChromeMotion.animate(.easeOut(duration: 0.12)) { scrollPosition.scrollTo(y: target) }
     } else {

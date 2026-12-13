@@ -123,7 +123,7 @@ struct NativeDiffPaneView: View {
           }
           ForEach(state.displayedPaths, id: \.self) { path in
             GitSidebarFileSection { pinned in
-              if let row = state.rows.first(where: { $0.path == path }) {
+              if let row = state.row(for: path) {
                 header(path, row: row, isPinned: pinned)
               }
             } content: {

@@ -49,7 +49,7 @@ public final class CommandPaletteNumberHints {
   func reset() {
     timer?.cancel()
     timer = nil
-    isVisible = false
+    if isVisible { isVisible = false }
   }
 
   func waitForTimerForTesting() async { await timer?.value }

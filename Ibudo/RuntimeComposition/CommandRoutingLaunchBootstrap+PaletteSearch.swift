@@ -339,9 +339,9 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       && (fileSnapshot != nil || sshPaletteFolder(in: captured) != nil)
     let sections = RootSearchEngine().search(
       query,
-      rows: readyRows(nonFileRows(searchContext: context), waitingForFiles: waitsForFiles)
+      rows: readyRows(cachedNonFileRows(captured: captured, searchContext: context), waitingForFiles: waitsForFiles)
         + retained.filter { $0.kind == .gitBranch }
-        + githubRows(capturedContext: captured, searchContext: context)
+        + cachedGithubRows(captured: captured, searchContext: context)
         + retained.filter { $0.kind == .file },
       usage: inputs.usageScoreCache.scores, context: context, limit: 50, scope: activeScope
     ).sections
@@ -437,8 +437,8 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let context = rootSearchContext(captured)
     let identity = sourceIdentity()
     let generation = searchSources.begin(context: captured, identity: identity)
-    let ready = nonFileRows(searchContext: context)
-    let github = githubRows(capturedContext: captured, searchContext: context)
+    let ready = cachedNonFileRows(captured: captured, searchContext: context)
+    let github = cachedGithubRows(captured: captured, searchContext: context)
     let usage = inputs.usageScoreCache.scores
     let scope = activeScope
     let searchesFiles = scopeSearchesFiles
@@ -605,6 +605,28 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     }
     let current = runtime?.terminalContextProviderSnapshot().remoteToolProvider(for: paneID)
     return RemoteToolPaletteContext.refreshing(captured, current: current)
+  }
+
+  private func rowCacheKey(_ captured: ActionContextSnapshot) -> CommandPaletteRowCacheKey {
+    let controller = inputs.controllerReference.controller
+    return CommandPaletteRowCacheKey(
+      session: controller?.searchSessionID ?? 0, revision: controller?.searchRowsRevision ?? 0,
+      context: captured, scopeID: activeScope?.id)
+  }
+
+  /// Typing reuses these; opening the palette or any source refresh rebuilds them.
+  func cachedNonFileRows(
+    captured: ActionContextSnapshot, searchContext: RootSearchContext
+  ) -> [RootSearchRow] {
+    searchSources.nonFileRows(key: rowCacheKey(captured)) { nonFileRows(searchContext: searchContext) }
+  }
+
+  func cachedGithubRows(
+    captured: ActionContextSnapshot, searchContext: RootSearchContext
+  ) -> [RootSearchRow] {
+    searchSources.githubRows(key: rowCacheKey(captured)) {
+      githubRows(capturedContext: captured, searchContext: searchContext)
+    }
   }
 
   func nonFileRows(

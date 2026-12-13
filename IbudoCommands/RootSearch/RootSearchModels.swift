@@ -177,6 +177,8 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
   let searchableActionID: String
   let searchableHaystack: String
   let searchableGroups: [String]
+  /// Lowercased once at creation; only file rows, whose path subtitle is matched per keystroke, carry it.
+  let searchableSubtitle: String?
 
   public init(
     id: String,
@@ -201,10 +203,11 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
     // Command rows hide their subtitle, the action category; it only groups them, below titles.
     let hiddenCategory = actionCategory == nil ? nil : subtitle
     let searchableActionID = actionID?.rawValue.lowercased() ?? ""
+    let lowercasedSubtitle = subtitle?.lowercased()
     // The action ID is left out: it is hidden, and only an exact or prefix ID match counts.
     let searchableHaystack = [
       searchableTitle,
-      hiddenCategory == nil ? subtitle?.lowercased() : nil,
+      hiddenCategory == nil ? lowercasedSubtitle : nil,
       searchableText?.lowercased(),
     ]
     .compactMap { $0 }
@@ -230,6 +233,7 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
       // File rows are ranked by path; a "file" group word would match every candidate.
       searchableGroups: kind == .file
         ? [] : Self.searchableGroups(labels: [typeLabel, category, hiddenCategory].compactMap { $0 }),
+      searchableSubtitle: kind == .file ? lowercasedSubtitle : nil,
       usageID: usageID ?? actionID ?? Self.itemUsageID(id),
       actionCategory: actionCategory
     )
@@ -268,6 +272,7 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
     searchableActionID: String,
     searchableHaystack: String,
     searchableGroups: [String],
+    searchableSubtitle: String?,
     usageID: ActionID,
     actionCategory: ActionCategory?
   ) {
@@ -291,6 +296,7 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
     self.searchableActionID = searchableActionID
     self.searchableHaystack = searchableHaystack
     self.searchableGroups = searchableGroups
+    self.searchableSubtitle = searchableSubtitle
   }
 
   // Length prefixes keep scope and item components unambiguous.
@@ -332,6 +338,7 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
       searchableActionID: searchableActionID,
       searchableHaystack: searchableHaystack,
       searchableGroups: searchableGroups,
+      searchableSubtitle: searchableSubtitle,
       usageID: usageID,
       actionCategory: actionCategory
     )

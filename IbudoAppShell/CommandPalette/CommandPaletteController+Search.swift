@@ -41,6 +41,8 @@ final class CommandPaletteSearchState {
   var generation = 0
   var hasUserSelection = false
   var isSearching = false
+  /// Advances on open and on every source refresh, never on typing; row caches key on it.
+  var rowsRevision = 0
   fileprivate var identity: CommandPaletteSearchIdentity?
   fileprivate var pendingPrimaryActivation = false
 
@@ -60,6 +62,7 @@ final class CommandPaletteSearchState {
 extension CommandPaletteController {
   public var capturedWorkspaceIdentity: AnyHashable? { searchState.openedWorkspaceIdentity }
   public var searchSessionID: Int { paletteSessionGeneration }
+  public var searchRowsRevision: Int { searchState.rowsRevision }
 
   public func trackWorkspaceIdentity(_ identity: @escaping @MainActor () -> AnyHashable?) {
     searchState.workspaceIdentity = identity
@@ -122,6 +125,7 @@ extension CommandPaletteController {
 
   func refresh(trigger: CommandPaletteSearchTrigger) {
     guard searchState.workspaceIsCurrent else { return }
+    if trigger != .input { searchState.rowsRevision += 1 }
     let query = RootSearchQuery(query)
     let identity = currentSearchIdentity
     let retaining = trigger == .sourceRefresh && searchState.identity == identity

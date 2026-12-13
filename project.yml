@@ -558,6 +558,7 @@ targets:
           - NativeDiffPaneSupportTests.swift
           - NativeDiffMutationActivityTests.swift
           - GitSidebarDiffStateTests.swift
+          - GitSidebarReviewFingerprintTests.swift
           - GitPanelNativeDiffListExpansionTests.swift
           - GitSidebarCommentTests.swift
           - GitSidebarSyntaxStateTests.swift
@@ -902,6 +903,7 @@ targets:
       - IbudoTests/NativeDiffPaneSupportTests.swift
       - IbudoTests/NativeDiffMutationActivityTests.swift
       - IbudoTests/GitSidebarDiffStateTests.swift
+      - IbudoTests/GitSidebarReviewFingerprintTests.swift
       - IbudoTests/GitPanelNativeDiffListExpansionTests.swift
       - IbudoTests/GitSidebarCommentTests.swift
       - IbudoTests/GitSidebarSyntaxStateTests.swift

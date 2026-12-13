@@ -6,20 +6,49 @@ import SwiftUI
 struct GitSidebarFileSection<Header: View, Content: View>: View {
   @ViewBuilder let header: (Bool) -> Header
   @ViewBuilder let content: () -> Content
-  @State private var headerOffset: CGFloat = 0
+  @State private var sticky = GitSidebarStickyOffset()
 
+  // The section body reads no sticky state, so scrolling never re-evaluates `content()`.
   var body: some View {
     VStack(spacing: 0) {
-      header(headerOffset > 0)
-        .offset(y: headerOffset)
-        .zIndex(1)
+      GitSidebarStickyHeader(sticky: sticky, header: header)
       content()
     }
     .onGeometryChange(for: CGFloat.self) { geometry in
       let frame = geometry.frame(in: .named("git-sidebar-scroll"))
       return min(max(0, -frame.minY), max(0, frame.height - 34))
-    } action: { headerOffset = $0 }
+    } action: { sticky.update($0) }
   }
+}
+
+@MainActor @Observable
+final class GitSidebarStickyOffset {
+  private(set) var value: CGFloat = 0
+  private(set) var isPinned = false
+
+  func update(_ offset: CGFloat) {
+    if value != offset { value = offset }
+    let pinned = offset > 0
+    if isPinned != pinned { isPinned = pinned }
+  }
+}
+
+/// Re-evaluates the header only when the pinned flag flips; the offset moves it without rebuilding it.
+private struct GitSidebarStickyHeader<Header: View>: View {
+  let sticky: GitSidebarStickyOffset
+  let header: (Bool) -> Header
+
+  var body: some View {
+    header(sticky.isPinned)
+      .modifier(GitSidebarStickyOffsetModifier(sticky: sticky))
+      .zIndex(1)
+  }
+}
+
+private struct GitSidebarStickyOffsetModifier: ViewModifier {
+  let sticky: GitSidebarStickyOffset
+
+  func body(content: Content) -> some View { content.offset(y: sticky.value) }
 }
 
 struct GitSidebarFileHeader: View {

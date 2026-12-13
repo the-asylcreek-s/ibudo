@@ -9,6 +9,14 @@ struct CommandPaletteSourceIdentity: Hashable {
   let filePane: PaneContentID?
 }
 
+/// Rows that only change when the palette opens or a source refreshes, so typing reuses them.
+struct CommandPaletteRowCacheKey: Equatable {
+  let session: Int
+  let revision: Int
+  let context: ActionContextSnapshot
+  let scopeID: String?
+}
+
 @MainActor
 final class CommandPaletteSearchSources {
   private(set) var generation = 0
@@ -17,6 +25,22 @@ final class CommandPaletteSearchSources {
   var branches: GitBranchSearchSnapshot?
   var files: [RootSearchRow] = []
   var publishedSlowRows: [RootSearchRow] = []
+  private var nonFileRowCache: (key: CommandPaletteRowCacheKey, rows: [RootSearchRow])?
+  private var githubRowCache: (key: CommandPaletteRowCacheKey, rows: [RootSearchRow])?
+
+  func nonFileRows(key: CommandPaletteRowCacheKey, build: () -> [RootSearchRow]) -> [RootSearchRow] {
+    if let nonFileRowCache, nonFileRowCache.key == key { return nonFileRowCache.rows }
+    let rows = build()
+    nonFileRowCache = (key, rows)
+    return rows
+  }
+
+  func githubRows(key: CommandPaletteRowCacheKey, build: () -> [RootSearchRow]) -> [RootSearchRow] {
+    if let githubRowCache, githubRowCache.key == key { return githubRowCache.rows }
+    let rows = build()
+    githubRowCache = (key, rows)
+    return rows
+  }
 
   // The caller re-filters this bounded cache for every new query.
   func retainedCandidates(

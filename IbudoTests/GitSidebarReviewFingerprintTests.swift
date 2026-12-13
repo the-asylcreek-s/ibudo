@@ -1,0 +1,62 @@
+import CryptoKit
+import Foundation
+import IbudoCore
+import XCTest
+
+@testable import IbudoAppShell
+
+@MainActor
+final class GitSidebarReviewFingerprintTests: XCTestCase {
+  func testCanMarkReviewedAgreesWithFingerprintAvailability() {
+    func file(hunks: [DiffHunk]?, fallback: DiffFallback?) -> DiffFile {
+      DiffFile(fileID: "f", displayPath: "f", oldDisplayPath: nil, status: .modified,
+        stats: DiffStats(additions: 0, deletions: 0), language: nil, isBinary: false, isGenerated: false,
+        sizeClass: .renderable, sizeReasons: [], hunks: hunks, fallback: fallback)
+    }
+    let withHunk = file(hunks: [DiffHunk(hunkID: "h", header: "@@ -0,0 +1 @@",
+      oldRange: DiffRange(start: 0, count: 0), newRange: DiffRange(start: 1, count: 1),
+      lines: [DiffLine(lineID: "l", kind: .addition, oldLineNumber: nil, newLineNumber: 1, content: "x")])],
+      fallback: nil)
+    let patch = DiffFallback.boundedRawPatch(content: "p", availableBytes: 1, totalBytes: 1, isTruncated: false)
+    let cases: [[DiffFile]] = [
+      [], [withHunk], [file(hunks: [], fallback: nil)], [file(hunks: nil, fallback: nil)],
+      [file(hunks: nil, fallback: .unavailable(reason: "r"))],
+      [file(hunks: nil, fallback: .metadataOnly(reason: "mode"))],
+      [file(hunks: nil, fallback: patch)],
+      [withHunk, file(hunks: [], fallback: nil)],
+    ]
+    for files in cases {
+      XCTAssertEqual(GitSidebarDiffState.canFingerprint(files), GitSidebarDiffState.reviewFingerprint(files) != nil)
+    }
+  }
+
+  func testReviewFingerprintKeepsTheLengthPrefixedSHA256Digest() {
+    let hunk = DiffHunk(hunkID: "h", header: "@@ -1,2 +1,2 @@ é",
+      oldRange: DiffRange(start: 1, count: 2), newRange: DiffRange(start: 1, count: 2), lines: [
+        DiffLine(lineID: "a", kind: .context, oldLineNumber: 1, newLineNumber: 1, content: "plain"),
+        DiffLine(lineID: "b", kind: .deletion, oldLineNumber: 2, newLineNumber: nil, content: "日本語 🙂"),
+        DiffLine(lineID: "c", kind: .addition, oldLineNumber: nil, newLineNumber: 2, content: ""),
+      ])
+    let file = DiffFile(fileID: "f", displayPath: "dir/ünï.swift", oldDisplayPath: "old.swift", status: .renamed,
+      stats: DiffStats(additions: 1, deletions: 1), language: nil, isBinary: false, isGenerated: false,
+      sizeClass: .renderable, sizeReasons: [], hunks: [hunk], fallback: nil)
+    // The digest as first written: every field is "<utf8 count>:<bytes>", built through Data copies.
+    var digest = SHA256()
+    func append(_ field: String) {
+      digest.update(data: Data("\(field.utf8.count):".utf8))
+      digest.update(data: Data(field.utf8))
+    }
+    append(file.displayPath)
+    append(file.oldDisplayPath ?? "")
+    append(file.status.rawValue)
+    append(hunk.header)
+    for line in hunk.lines {
+      append(line.kind.rawValue)
+      append(line.oldLineNumber.map(String.init) ?? "")
+      append(line.newLineNumber.map(String.init) ?? "")
+      append(line.content)
+    }
+    let expected = digest.finalize().map { String(format: "%02x", $0) }.joined()
+    XCTAssertEqual(GitSidebarDiffState.reviewFingerprint(file), expected)
+  }
+}
