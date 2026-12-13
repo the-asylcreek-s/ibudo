@@ -94,6 +94,34 @@ final class SettingsConfigurationTests: XCTestCase {
     XCTAssertEqual(owner.current.config.appearance.bottomBarFadedOpacity, 0.4)
   }
 
+  func testNewItemPositionsApplyLiveWithoutReloadingTerminals() throws {
+    var terminalReloads = 0
+    var reloadedPane: NewItemPosition?
+    var reloadedTab: NewItemPosition?
+    owner.applyTerminals = { _ in
+      terminalReloads += 1
+      return TerminalConfigReloadSummary(appliedCount: 1)
+    }
+    owner.didReload = {
+      reloadedPane = $0.config.terminal.newPanePosition
+      reloadedTab = $0.config.terminal.newTabPosition
+    }
+    for setting in [ConfigurationSetting.newPanePosition, .newTabPosition] {
+      XCTAssertEqual(setting.applyTiming, .live)
+      XCTAssertEqual(setting.value(in: owner.current.config), "end")
+    }
+
+    XCTAssertTrue(owner.save(.newPanePosition, value: "after_current", expected: try owner.source()))
+    XCTAssertTrue(owner.save(.newTabPosition, value: "after_current", expected: try owner.source()))
+    XCTAssertFalse(owner.save(.newTabPosition, value: "start", expected: try owner.source()))
+
+    XCTAssertEqual(owner.current.config.terminal.newPanePosition, .afterCurrent)
+    XCTAssertEqual(owner.current.config.terminal.newTabPosition, .afterCurrent)
+    XCTAssertEqual(terminalReloads, 0)
+    XCTAssertEqual(reloadedPane, .afterCurrent)
+    XCTAssertEqual(reloadedTab, .afterCurrent)
+  }
+
   func testIndependentKeymapFailureDoesNotBlockConfigSave() throws {
     try Data("not JSON".utf8).write(to: owner.current.paths.keymapURL)
     XCTAssertTrue(owner.save(.backgroundOpacity, value: "0.8", expected: try owner.source()))

@@ -53,6 +53,23 @@ func (s *State) AppendPane(slotID, paneID string, now time.Time) error {
 	})
 }
 
+// InsertPaneAfter puts paneID right after afterID in the slot holding afterID.
+// The slot's selection is unchanged.
+func (s *State) InsertPaneAfter(afterID, paneID string, now time.Time) error {
+	return s.transact(func(next *State) error {
+		slot := next.SlotHolding(afterID)
+		if slot == nil {
+			return errLayoutPaneNotFound
+		}
+		if next.SlotHolding(paneID) != nil {
+			return errLayoutPaneExists
+		}
+		slot.ContentIDs = slices.Insert(slot.ContentIDs, slices.Index(slot.ContentIDs, afterID)+1, paneID)
+		slot.UpdatedAt = Timestamp(now)
+		return nil
+	})
+}
+
 func (s *State) RemovePane(paneID string, now time.Time) error {
 	return s.transact(func(next *State) error {
 		slot := next.SlotHolding(paneID)

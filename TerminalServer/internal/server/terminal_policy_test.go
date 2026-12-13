@@ -73,6 +73,28 @@ func TestTerminalPolicyOwnerPublication(t *testing.T) {
 	}
 }
 
+func TestTerminalPolicyNewPositions(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		payload string
+		valid   bool
+	}{
+		{`{"version":1}`, true},
+		{`{"version":1,"newPanePosition":"end","newTabPosition":"end"}`, true},
+		{`{"version":1,"newPanePosition":"after_current","newTabPosition":"after_current"}`, true},
+		{`{"version":1,"newPanePosition":"start"}`, false},
+		{`{"version":1,"newTabPosition":"afterCurrent"}`, false},
+	} {
+		if _, err := decodeTerminalPolicy([]byte(tc.payload)); (err == nil) != tc.valid {
+			t.Fatalf("%s: err = %v", tc.payload, err)
+		}
+	}
+	policy, err := decodeTerminalPolicy([]byte(afterCurrentPolicy))
+	if err != nil || policy.NewPanePosition != newPositionAfterCurrent || policy.NewTabPosition != newPositionAfterCurrent {
+		t.Fatalf("policy = %+v, %v", policy, err)
+	}
+}
+
 func TestHostDefaultsAppliesPublishedTerminalPolicy(t *testing.T) {
 	dir := t.TempDir()
 	h, err := newHostServices(dir, "epoch")

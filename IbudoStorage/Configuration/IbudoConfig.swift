@@ -144,6 +144,8 @@ public struct IbudoConfig: Equatable, Sendable {
     public var global: Global
     public var perPane: PerPane
     public var whenLastPaneExits: TerminalLastPaneExitPolicy
+    public var newPanePosition: NewItemPosition = .default
+    public var newTabPosition: NewItemPosition = .default
 
     public struct Global: Equatable, Sendable {
       public var shellIntegration: Bool

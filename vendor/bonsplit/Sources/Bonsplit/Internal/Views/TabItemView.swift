@@ -58,6 +58,8 @@ struct TabItemView: View {
   /// The grouped style's equal share of the row; nil sizes the tab to its title.
   var width: CGFloat? = nil
   var isPaneFocused = true
+  /// The grouped bar's only tab: drawn without a pill, sized to its title.
+  var isFlush = false
   /// Shared by the tabs of one bar so the selection indicator slides between them.
   var selectionNamespace: Namespace.ID? = nil
 
@@ -247,13 +249,16 @@ struct TabItemView: View {
       if !isGrouped { trailingAccessory }
     }
     .padding(.horizontal, appearance.scaled(TabBarMetrics.tabHorizontalPadding))
-    .modifier(TabItemFrame(appearance: appearance, width: width, isSelected: isSelected))
+    .modifier(
+      TabItemFrame(appearance: appearance, width: width, isSelected: isSelected, isFlush: isFlush)
+    )
     .background(
       tabBackground.saturation(saturation)
         .animation(
           reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.85), value: isSelected
         )
         .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: isPaneFocused)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isFlush)
     )
     .animation(.easeInOut(duration: 0.14), value: showsShortcutHint)
     .contentShape(Rectangle())
@@ -511,9 +516,16 @@ struct TabItemView: View {
 
   // MARK: - Tab Background
 
+  /// A flush tab draws nothing, so its icon and title sit straight on the content's backdrop.
   @ViewBuilder
   private var tabBackground: some View {
-    if isGrouped { groupedBackground } else { classicBackground }
+    if isFlush {
+      Color.clear
+    } else if isGrouped {
+      groupedBackground
+    } else {
+      classicBackground
+    }
   }
 
   /// The selected tab is a glass pill in the focused pane; every other tab is a faint pill, so a
@@ -876,15 +888,27 @@ private struct MiddleClickMonitorView: NSViewRepresentable {
   }
 }
 
-/// Grouped tabs take their share of the row; classic tabs size to their titles and sit the
-/// selected one half a point low to meet the bar's hairline gap.
+/// Grouped tabs take their share of the row, or their title's width when flush; classic tabs size
+/// to their titles and sit the selected one half a point low to meet the bar's hairline gap.
 private struct TabItemFrame: ViewModifier {
   let appearance: BonsplitConfiguration.Appearance
   let width: CGFloat?
   let isSelected: Bool
+  let isFlush: Bool
 
   func body(content: Content) -> some View {
-    if appearance.tabStyle == .grouped {
+    if isFlush {
+      // Its centring spacers would otherwise share the row with the drag zones beside it.
+      let height = appearance.scaled(TabBarMetrics.groupedTabHeight)
+      content
+        .frame(
+          minWidth: appearance.scaled(TabBarMetrics.tabMinWidth),
+          maxWidth: appearance.scaled(TabBarMetrics.tabMaxWidth),
+          minHeight: height,
+          maxHeight: height
+        )
+        .fixedSize(horizontal: true, vertical: false)
+    } else if appearance.tabStyle == .grouped {
       content.frame(width: width, height: appearance.scaled(TabBarMetrics.groupedTabHeight))
         .clipped()
     } else {
