@@ -70,7 +70,9 @@ bounded_value() {
   value="$1"
   [ -n "$value" ] || return 1
   [ "${#value}" -le 512 ] || return 1
-  IBUDO_TMUX_BOUND_VALUE="$value" ruby -e 'value = ENV.fetch("IBUDO_TMUX_BOUND_VALUE"); exit(value.match?(/[[:cntrl:]]/) ? 1 : 0)'
+  case "$value" in
+    *[[:cntrl:]]*) return 1 ;;
+  esac
 }
 
 mapping_complete() {
@@ -380,9 +382,15 @@ cancel() {
     unlock_recovery "$proof"
     exit 0
   fi
-  clear_lease "$proof"
-  option_unset "@ibudo-tmux-recovery-state-$proof"
-  clear_recovery_metadata "$proof"
+  # Same options as clear_lease, the state unset and clear_recovery_metadata, in one tmux call.
+  tmux set-option -gq "@ibudo-tmux-recovery-active-$proof" off \; \
+    set-option -gu "@ibudo-tmux-recovery-lease-$proof" \; \
+    set-option -gu "@ibudo-tmux-recovery-epoch-$proof" \; \
+    set-option -gu "@ibudo-tmux-recovery-next-delay-$proof" \; \
+    set-option -gu "@ibudo-tmux-recovery-state-$proof" \; \
+    set-option -gu "@ibudo-tmux-recovery-reason-$proof" \; \
+    set-option -gu "@ibudo-tmux-recovery-attempt-$proof" \; \
+    set-option -gu "@ibudo-tmux-recovery-was-suspended-$proof" 2>/dev/null || true
   unlock_recovery "$proof"
 }
 

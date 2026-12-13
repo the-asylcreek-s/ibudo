@@ -51,23 +51,29 @@ final class TmuxProcessCommandRunner: TmuxCommandRunning, @unchecked Sendable {
     process.terminationHandler = { _ in
       terminationSignal.signal()
     }
+    // Drain both pipes while the process runs; a full pipe buffer would otherwise
+    // block the child and look like a timeout.
+    let stdoutCollector = PipeCollector(stdoutPipe.fileHandleForReading)
+    let stderrCollector = PipeCollector(stderrPipe.fileHandleForReading)
 
     do {
       try process.run()
     } catch {
+      stdoutCollector.cancel()
+      stderrCollector.cancel()
       return .failure(.missingExecutable)
     }
 
     if terminationSignal.wait(timeout: .now() + request.timeout) == .timedOut {
       process.terminate()
       _ = terminationSignal.wait(timeout: .now() + 0.25)
+      stdoutCollector.cancel()
+      stderrCollector.cancel()
       return .failure(.timeout)
     }
 
-    let stdout =
-      String(data: stdoutPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-    let stderr =
-      String(data: stderrPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+    let stdout = String(data: stdoutCollector.finish(), encoding: .utf8) ?? ""
+    let stderr = String(data: stderrCollector.finish(), encoding: .utf8) ?? ""
 
     guard process.terminationStatus == 0 else {
       if stderr.contains("no server running") || stderr.contains("failed to connect") {
@@ -80,5 +86,46 @@ final class TmuxProcessCommandRunner: TmuxCommandRunning, @unchecked Sendable {
     }
 
     return .success(stdout)
+  }
+}
+
+/// Reads a pipe to EOF on a background queue so the child never blocks on a full pipe buffer.
+private final class PipeCollector: @unchecked Sendable {
+  private let handle: FileHandle
+  private let lock = NSLock()
+  private var data = Data()
+  private let reachedEOF = DispatchSemaphore(value: 0)
+
+  init(_ handle: FileHandle) {
+    self.handle = handle
+    handle.readabilityHandler = { [weak self] handle in
+      let chunk = handle.availableData
+      guard let self else {
+        handle.readabilityHandler = nil
+        return
+      }
+      if chunk.isEmpty {
+        handle.readabilityHandler = nil
+        self.reachedEOF.signal()
+      } else {
+        self.lock.lock()
+        self.data.append(chunk)
+        self.lock.unlock()
+      }
+    }
+  }
+
+  /// Returns everything read once the writer has closed, or what arrived within a short grace
+  /// period if something else still holds the pipe open.
+  func finish() -> Data {
+    _ = reachedEOF.wait(timeout: .now() + 0.25)
+    cancel()
+    lock.lock()
+    defer { lock.unlock() }
+    return data
+  }
+
+  func cancel() {
+    handle.readabilityHandler = nil
   }
 }

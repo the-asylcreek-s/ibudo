@@ -183,8 +183,9 @@ ruby -e '
   end
   sync_source = File.read(ARGV.fetch(1))
   commit_body = sync_source.split("commit_client_mapping()", 2).fetch(1).split("refresh_client_mapping()", 2).fetch(0)
-  alias_commit = commit_body.index(%q[add.call(pane_proof)])
-  primary_commit = commit_body.index(%q[add.call(primary)])
+  slots = commit_body[/for mapping_slot in ([a-z ]+); do/, 1].to_s.split
+  alias_commit = slots.index("pane")
+  primary_commit = slots.index("primary")
   refresh_body = sync_source.split("refresh_client_mapping()", 2).fetch(1).split(%q[enabled="$(option_get], 2).fetch(0)
   clients = refresh_body.index(%q[append_client "$client_proof"])
   commit = refresh_body.index(%q[commit_client_mapping "$current_tty_proof" "$current_pane_proof"])

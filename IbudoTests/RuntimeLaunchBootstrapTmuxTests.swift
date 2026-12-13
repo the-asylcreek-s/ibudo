@@ -66,9 +66,10 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
         $0.contains("#{pane_tty}")
       } ?? false)
     XCTAssertEqual(commands.first { $0.commandName == "display-message" }?.target, "%3")
-    XCTAssertEqual(commands.first { $0.commandName == "list-windows" }?.target, "$1")
+    // The chained refresh targets the display pane; tmux resolves its session and window.
+    XCTAssertEqual(commands.first { $0.commandName == "list-windows" }?.target, "%3")
     XCTAssertFalse(commands.first { $0.commandName == "list-windows" }?.argv.contains("-a") ?? true)
-    XCTAssertEqual(commands.first { $0.commandName == "list-panes" }?.target, "@2")
+    XCTAssertEqual(commands.first { $0.commandName == "list-panes" }?.target, "%3")
     XCTAssertFalse(commands.first { $0.commandName == "list-panes" }?.argv.contains("-a") ?? true)
   }
 

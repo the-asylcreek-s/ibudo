@@ -1318,6 +1318,7 @@ targets:
           - tool-integrations/ibudo-tmux/README.md
           - tool-integrations/ibudo.nvim/README.md
       - IbudoTests/FileWatchProductionSmokeTests.swift
+      - IbudoTests/TmuxNvimRealToolTests.swift
       - IbudoTests/TestSupport/EnvironmentSessionPersistenceScheduler.swift
       - IbudoTests/TestSupport/TestFixtures.swift
       - IbudoTests/TestSupport/SessionRestoreFixture.swift

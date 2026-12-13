@@ -339,13 +339,20 @@ final class ForwardedToolsRuntime {
   private func startReadTask(for binding: Binding) {
     readTask?.cancel()
     readTask = Task { [weak self] in
+      var idleReads = 0
       while !Task.isCancelled {
         guard await self?.update(binding) == true else { return }
-        let interval = self?.pollInterval ?? .seconds(1)
-        try? await Task.sleep(for: interval)
+        // A registration expires after its lease, so live tools keep the configured cadence.
+        // With none, back off to 4x: nothing to keep fresh, and a new one only needs noticing.
+        // Rebinding (focus, server or pane change) starts a new task and so resets this.
+        idleReads = await self?.hasLiveObservation == true ? 0 : idleReads + 1
+        let base = self?.pollInterval ?? .seconds(1)
+        try? await Task.sleep(for: base * (1 << min(max(idleReads - 1, 0), 2)))
       }
     }
   }
+
+  private var hasLiveObservation: Bool { liveObservation != nil }
 
   private func update(_ binding: Binding) async -> Bool {
     guard self.binding == binding, activeTarget() == binding.target else {

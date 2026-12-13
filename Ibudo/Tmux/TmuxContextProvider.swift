@@ -122,21 +122,45 @@ struct TmuxContextProvider {
       )
     }
 
-    let displayResult = await run(
+    // Everything below hangs off the display target, so it runs as one tmux invocation.
+    // list-windows / list-panes accept the pane target and resolve its session / window.
+    var batch: [(name: String, argv: [String])] = [
+      ("display-message", ["-p", "-t", displayTarget.rawValue, TmuxFormat.activePane])
+    ]
+    if client != nil {
+      batch.append(("list-sessions", ["-F", TmuxFormat.sessions]))
+    }
+    batch.append(("list-windows", ["-t", displayTarget.rawValue, "-F", TmuxFormat.windows]))
+    batch.append(("list-panes", ["-t", displayTarget.rawValue, "-F", TmuxFormat.panes]))
+    let batchResult = await runBatch(
       executableURL: executableURL,
       selector: selector,
-      command: "display-message",
-      arguments: ["-p", "-t", displayTarget.rawValue, TmuxFormat.activePane]
+      commands: batch
     )
-    guard case .success(let displayOutput) = displayResult else {
+    guard case .success(let batchOutput) = batchResult else {
       return staleFailure(
-        diagnosticCode(from: displayResult),
+        diagnosticCode(from: batchResult),
         previous: request.previousProvider,
         selector: selector,
         serverPID: hint.serverPID,
         now: request.now
       )
     }
+    var sections = TmuxBatchOutput.sections(from: batchOutput)
+    guard sections.count == batch.count else {
+      return staleFailure(
+        .parseFailed,
+        previous: request.previousProvider,
+        selector: selector,
+        serverPID: hint.serverPID,
+        now: request.now
+      )
+    }
+    let displayOutput = sections.removeFirst()
+    let sessionsOutput = client == nil ? nil : sections.removeFirst()
+    let windowsOutput = sections.removeFirst()
+    let panesOutput = sections.removeFirst()
+
     guard let activePane = try? TmuxFormatParser.parsePanes(displayOutput).first else {
       return staleFailure(
         .parseFailed,
@@ -148,42 +172,6 @@ struct TmuxContextProvider {
     }
     let activeSessionID = activePane.sessionID
     let activeWindowID = activePane.windowID
-
-    let sessionsResult: TmuxCommandResult? =
-      client == nil
-      ? nil
-      : await run(
-        executableURL: executableURL,
-        selector: selector,
-        command: "list-sessions",
-        arguments: ["-F", TmuxFormat.sessions]
-      )
-    let windowsResult = await run(
-      executableURL: executableURL,
-      selector: selector,
-      command: "list-windows",
-      arguments: ["-t", activeSessionID, "-F", TmuxFormat.windows]
-    )
-    let panesResult = await run(
-      executableURL: executableURL,
-      selector: selector,
-      command: "list-panes",
-      arguments: ["-t", activeWindowID, "-F", TmuxFormat.panes]
-    )
-
-    guard case .success(let windowsOutput) = windowsResult,
-      case .success(let panesOutput) = panesResult
-    else {
-      return staleFailure(
-        diagnosticCode(
-          from: [displayResult, sessionsResult, windowsResult, panesResult]
-            .compactMap { $0 }),
-        previous: request.previousProvider,
-        selector: selector,
-        serverPID: hint.serverPID,
-        now: request.now
-      )
-    }
 
     guard
       let windows = try? TmuxFormatParser.parseWindows(windowsOutput),
@@ -198,7 +186,7 @@ struct TmuxContextProvider {
       )
     }
     let sessions: [TmuxSessionSnapshot]
-    if let sessionsResult, case .success(let sessionsOutput) = sessionsResult {
+    if let sessionsOutput {
       guard let parsedSessions = try? TmuxFormatParser.parseSessions(sessionsOutput) else {
         return staleFailure(
           .parseFailed,
@@ -299,6 +287,25 @@ struct TmuxContextProvider {
     )
   }
 
+  /// Runs several tmux commands in one process (`cmd ; cmd ...`), each followed by a marker line.
+  private func runBatch(
+    executableURL: URL,
+    selector: TmuxServerSelector,
+    commands: [(name: String, argv: [String])]
+  ) async -> TmuxCommandResult {
+    var argv = selector.argv
+    for (index, command) in commands.enumerated() {
+      if index > 0 {
+        argv.append(";")
+      }
+      argv += [command.name] + command.argv
+      argv += [";", "display-message", "-p", TmuxBatchOutput.marker]
+    }
+    return await runner.run(
+      TmuxCommandRequest(executableURL: executableURL, argv: argv, timeout: timeout)
+    )
+  }
+
   private func isStale(_ hint: TmuxTerminalIdentityHint, now: Date) -> Bool {
     now.timeIntervalSince(hint.observedAt) > identityStaleAfter
   }
@@ -364,17 +371,6 @@ struct TmuxContextProvider {
     }
   }
 
-  private func diagnosticCode(from results: [TmuxCommandResult])
-    -> TmuxTerminalContextDiagnosticCode
-  {
-    for result in results {
-      if case .failure = result {
-        return diagnosticCode(from: result)
-      }
-    }
-    return .commandFailed
-  }
-
   private func toolContext(
     _ code: TmuxTerminalContextDiagnosticCode,
     displayName: String? = nil
@@ -413,6 +409,25 @@ struct TmuxContextProvider {
       }
     }
     return nil
+  }
+}
+
+enum TmuxBatchOutput {
+  static let marker = "ibudo-section-end"
+
+  /// Splits batched output into one string per command, in command order.
+  static func sections(from output: String) -> [String] {
+    var sections: [String] = []
+    var rows: [Substring] = []
+    for line in output.split(separator: "\n", omittingEmptySubsequences: false) {
+      if line == marker {
+        sections.append(rows.isEmpty ? "" : rows.joined(separator: "\n") + "\n")
+        rows = []
+      } else {
+        rows.append(line)
+      }
+    }
+    return sections
   }
 }
 

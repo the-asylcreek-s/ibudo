@@ -38,11 +38,9 @@ refresh_client_route() {
   client_route="$(tmux list-clients -f '#{==:#{client_control_mode},0}' -F '#{client_name}|#{client_tty}|#{session_id}|#{window_id}|#{pane_id}|#{pane_tty}' 2>/dev/null |
     awk -F'|' -v name="$target_client" '$1 == name { found += 1; route = $0 } END { if (found == 1) print route }')"
   [ -n "$client_route" ] || return 0
-  routed_client_tty="$(printf '%s\n' "$client_route" | awk -F'|' '{ print $2 }')"
-  routed_session_id="$(printf '%s\n' "$client_route" | awk -F'|' '{ print $3 }')"
-  routed_window_id="$(printf '%s\n' "$client_route" | awk -F'|' '{ print $4 }')"
-  routed_pane_id="$(printf '%s\n' "$client_route" | awk -F'|' '{ print $5 }')"
-  routed_pane_tty="$(printf '%s\n' "$client_route" | awk -F'|' '{ print $6 }')"
+  IFS='|' read -r _ routed_client_tty routed_session_id routed_window_id routed_pane_id routed_pane_tty <<ROUTE
+$client_route
+ROUTE
   client_name="$target_client"
   [ -n "$routed_client_tty" ] && client_tty="$routed_client_tty"
   [ -n "$routed_session_id" ] && session_id="$routed_session_id"
@@ -63,6 +61,60 @@ option_unset() {
   tmux set-option -gu "$1" 2>/dev/null || true
 }
 
+# read_options var=@option ...
+# One tmux call fills every var with its global option value (empty when unset).
+read_options() {
+  ro_args=""
+  for ro_pair in "$@"; do
+    ro_args="$ro_args show-options -gqv ${ro_pair#*=} ; display-message -p ibudo-option-end ;"
+  done
+  # shellcheck disable=SC2086
+  ro_output="$(tmux $ro_args 2>/dev/null; printf .)"
+  ro_output="${ro_output%.}"
+  for ro_pair in "$@"; do
+    ro_value=""
+    ro_seen=0
+    while :; do
+      case "$ro_output" in
+        *'
+'*) ro_line="${ro_output%%'
+'*}"; ro_output="${ro_output#*'
+'}" ;;
+        *) ro_line="$ro_output"; ro_output="" ;;
+      esac
+      [ "$ro_line" != ibudo-option-end ] || break
+      if [ "$ro_seen" = 1 ]; then ro_value="$ro_value
+$ro_line"; else ro_value="$ro_line"; ro_seen=1; fi
+      [ -n "$ro_output" ] || break
+    done
+    eval "${ro_pair%%=*}=\$ro_value"
+  done
+}
+
+# unset_options @option ... ; set_options @option value ...
+# Each runs as a single chained tmux call.
+unset_options() {
+  uo_remaining=$#
+  while [ "$uo_remaining" -gt 0 ]; do
+    set -- "$@" ';' set-option -gu "$1"
+    shift
+    uo_remaining=$((uo_remaining - 1))
+  done
+  [ "$#" -eq 0 ] || shift
+  [ "$#" -eq 0 ] || tmux "$@" 2>/dev/null || true
+}
+
+set_options() {
+  so_remaining=$(($# / 2))
+  while [ "$so_remaining" -gt 0 ]; do
+    set -- "$@" ';' set-option -gq "$1" "$2"
+    shift 2
+    so_remaining=$((so_remaining - 1))
+  done
+  [ "$#" -eq 0 ] || shift
+  [ "$#" -eq 0 ] || tmux "$@" 2>/dev/null || true
+}
+
 hash_value() {
   printf '%s' "$1" | shasum -a 256 | awk '{print $1}'
 }
@@ -71,8 +123,35 @@ new_epoch() {
   hash_value "$1|$$|$(date +%s)|$(date +%N 2>/dev/null || true)"
 }
 
+# Joins words into a command line for `sh`; safe words stay bare, others are single-quoted.
+shell_join() {
+  join_out=""
+  for join_arg in "$@"; do
+    case "$join_arg" in
+      '') join_word="''" ;;
+      *[!A-Za-z0-9_.,:+/@-]*)
+        join_rest="$join_arg"
+        join_word=""
+        while :; do
+          case "$join_rest" in
+            *\'*)
+              join_word="$join_word${join_rest%%\'*}'\\''"
+              join_rest="${join_rest#*\'}"
+              ;;
+            *) break ;;
+          esac
+        done
+        join_word="'$join_word$join_rest'"
+        ;;
+      *) join_word="$join_arg" ;;
+    esac
+    join_out="$join_out${join_out:+ }$join_word"
+  done
+  printf '%s' "$join_out"
+}
+
 queue_sync() {
-  command="$(ruby -rshellwords -e 'puts Shellwords.shelljoin(ARGV)' \
+  command="$(shell_join \
     env \
     "IBUDO_TMUX_QUEUED_UPDATE=1" \
     "IBUDO_TMUX_HOOK_SCOPE=$hook_scope" \
@@ -226,7 +305,9 @@ bounded_env() {
   value="${1:-}"
   [ -n "$value" ] || return 1
   [ "${#value}" -le 512 ] || return 1
-  IBUDO_TMUX_BOUND_VALUE="$value" ruby -e 'value = ENV.fetch("IBUDO_TMUX_BOUND_VALUE"); exit(value.match?(/[[:cntrl:]]/) ? 1 : 0)' || return 1
+  case "$value" in
+    *[[:cntrl:]]*) return 1 ;;
+  esac
   printf '%s' "$value"
 }
 
@@ -240,8 +321,10 @@ first_bounded() {
 mapped_proof() {
   proof="$1"
   [ -n "$proof" ] || return 1
-  [ -n "$(option_get "@ibudo-tmux-client-$proof-socket")" ] || return 1
-  primary="$(option_get "@ibudo-tmux-client-$proof-primary")"
+  read_options \
+    mapped_socket="@ibudo-tmux-client-$proof-socket" \
+    primary="@ibudo-tmux-client-$proof-primary"
+  [ -n "$mapped_socket" ] || return 1
   [ -n "$primary" ] && proof="$primary"
   printf '%s' "$proof"
 }
@@ -420,42 +503,66 @@ append_client() {
 }
 
 backup_committed_mapping() {
-  [ "$(option_get "@ibudo-tmux-client-$client_proof-registered-epoch")" = "$current_epoch" ] || return 0
   prefix="@ibudo-tmux-client-$client_proof"
   backup_prefix="@ibudo-tmux-commit-backup-$client_proof"
-  for suffix in socket app-boot workspace workspace-tab pane name tty pane-tty tmux-socket tmux-pid session window tmux-pane primary; do
-    option_set "$backup_prefix-$suffix" "$(option_get "$prefix-$suffix")"
-  done
-  option_set "$backup_prefix-epoch" "$current_epoch"
+  read_options \
+    backup_registered="$prefix-registered-epoch" backup_socket="$prefix-socket" \
+    backup_app_boot="$prefix-app-boot" backup_workspace="$prefix-workspace" \
+    backup_workspace_tab="$prefix-workspace-tab" backup_pane="$prefix-pane" \
+    backup_name="$prefix-name" backup_tty="$prefix-tty" backup_pane_tty="$prefix-pane-tty" \
+    backup_tmux_socket="$prefix-tmux-socket" backup_tmux_pid="$prefix-tmux-pid" \
+    backup_session="$prefix-session" backup_window="$prefix-window" \
+    backup_tmux_pane="$prefix-tmux-pane" backup_primary="$prefix-primary"
+  [ "$backup_registered" = "$current_epoch" ] || return 0
+  set_options \
+    "$backup_prefix-socket" "$backup_socket" "$backup_prefix-app-boot" "$backup_app_boot" \
+    "$backup_prefix-workspace" "$backup_workspace" \
+    "$backup_prefix-workspace-tab" "$backup_workspace_tab" "$backup_prefix-pane" "$backup_pane" \
+    "$backup_prefix-name" "$backup_name" "$backup_prefix-tty" "$backup_tty" \
+    "$backup_prefix-pane-tty" "$backup_pane_tty" "$backup_prefix-tmux-socket" "$backup_tmux_socket" \
+    "$backup_prefix-tmux-pid" "$backup_tmux_pid" "$backup_prefix-session" "$backup_session" \
+    "$backup_prefix-window" "$backup_window" "$backup_prefix-tmux-pane" "$backup_tmux_pane" \
+    "$backup_prefix-primary" "$backup_primary" "$backup_prefix-epoch" "$current_epoch"
 }
 
 commit_client_mapping() {
   current_tty_proof="$1"
   current_pane_proof="$2"
-  ruby -e '
-    primary, tty_proof, pane_proof, epoch, *values = ARGV
-    suffixes = %w[socket app-boot workspace workspace-tab pane name tty pane-tty tmux-socket tmux-pid session window tmux-pane]
-    fields = suffixes.zip(values).to_h
-    commands = []
-    add = lambda do |proof|
-      return if proof.empty?
-      fields.merge("primary" => primary).each do |suffix, value|
-        commands << ";" unless commands.empty?
-        commands.concat(["set-option", "-gq", "@ibudo-tmux-client-#{proof}-#{suffix}", value])
-      end
-      commands.concat([";", "set-option", "-gq", "@ibudo-tmux-client-#{proof}-epoch", epoch])
-    end
-    add.call(tty_proof)
-    add.call(pane_proof)
-    unless pane_proof.empty?
-      commands.concat([";", "set-option", "-gq", "@ibudo-tmux-pane-#{pane_proof}-client", primary])
-    end
-    add.call(primary)
-    exec("tmux", *commands)
-  ' "$client_proof" "$current_tty_proof" "$current_pane_proof" "$published_epoch" \
-    "$ibudo_socket" "$app_boot_id" "$workspace_id" "$workspace_tab_id" "$ibudo_pane_id" \
-    "$client_name" "$client_tty" "$pane_tty" "$socket_path" "$server_pid" \
-    "$session_id" "$window_id" "$pane_id"
+  # One tmux call writes the mapping under the tty, pane and primary proofs.
+  set --
+  for mapping_slot in tty pane primary; do
+    case "$mapping_slot" in
+      tty) mapping_proof="$current_tty_proof" ;;
+      pane) mapping_proof="$current_pane_proof" ;;
+      primary) mapping_proof="$client_proof" ;;
+    esac
+    [ -n "$mapping_proof" ] || continue
+    for mapping_suffix in socket app-boot workspace workspace-tab pane name tty pane-tty tmux-socket tmux-pid session window tmux-pane primary; do
+      case "$mapping_suffix" in
+        socket) mapping_value="$ibudo_socket" ;;
+        app-boot) mapping_value="$app_boot_id" ;;
+        workspace) mapping_value="$workspace_id" ;;
+        workspace-tab) mapping_value="$workspace_tab_id" ;;
+        pane) mapping_value="$ibudo_pane_id" ;;
+        name) mapping_value="$client_name" ;;
+        tty) mapping_value="$client_tty" ;;
+        pane-tty) mapping_value="$pane_tty" ;;
+        tmux-socket) mapping_value="$socket_path" ;;
+        tmux-pid) mapping_value="$server_pid" ;;
+        session) mapping_value="$session_id" ;;
+        window) mapping_value="$window_id" ;;
+        tmux-pane) mapping_value="$pane_id" ;;
+        primary) mapping_value="$client_proof" ;;
+      esac
+      [ "$#" -eq 0 ] || set -- "$@" ';'
+      set -- "$@" set-option -gq "@ibudo-tmux-client-$mapping_proof-$mapping_suffix" "$mapping_value"
+    done
+    set -- "$@" ';' set-option -gq "@ibudo-tmux-client-$mapping_proof-epoch" "$published_epoch"
+    if [ "$mapping_slot" = pane ]; then
+      set -- "$@" ';' set-option -gq "@ibudo-tmux-pane-$mapping_proof-client" "$client_proof"
+    fi
+  done
+  tmux "$@"
   attempts=0
   while [ "$attempts" -lt 100 ]; do
     [ "$(option_get "@ibudo-tmux-client-$client_proof-epoch")" = "$published_epoch" ] && return 0
@@ -466,14 +573,8 @@ commit_client_mapping() {
 }
 
 acknowledge_client_mapping() {
-  ruby -e '
-    proof, epoch = ARGV
-    exec(
-      "tmux",
-      "set-option", "-gq", "@ibudo-tmux-client-#{proof}-registered-epoch", epoch,
-      ";", "set-option", "-gu", "@ibudo-tmux-client-#{proof}-commit-pending"
-    )
-  ' "$client_proof" "$published_epoch"
+  tmux set-option -gq "@ibudo-tmux-client-$client_proof-registered-epoch" "$published_epoch" \; \
+    set-option -gu "@ibudo-tmux-client-$client_proof-commit-pending"
   attempts=0
   while [ "$attempts" -lt 100 ]; do
     [ "$(option_get "@ibudo-tmux-client-$client_proof-registered-epoch")" = "$published_epoch" ] &&
@@ -484,10 +585,17 @@ acknowledge_client_mapping() {
   return 1
 }
 
+unset_mapping_options() {
+  prefix="$1"
+  unset_options \
+    "$prefix-socket" "$prefix-app-boot" "$prefix-workspace" "$prefix-workspace-tab" \
+    "$prefix-pane" "$prefix-name" "$prefix-tty" "$prefix-pane-tty" "$prefix-tmux-socket" \
+    "$prefix-tmux-pid" "$prefix-session" "$prefix-window" "$prefix-tmux-pane" \
+    "$prefix-primary" "$prefix-epoch"
+}
+
 clear_committed_mapping_backup() {
-  for suffix in socket app-boot workspace workspace-tab pane name tty pane-tty tmux-socket tmux-pid session window tmux-pane primary epoch; do
-    option_unset "@ibudo-tmux-commit-backup-$client_proof-$suffix"
-  done
+  unset_mapping_options "@ibudo-tmux-commit-backup-$client_proof"
 }
 
 unset_mapping_for_proof() {
@@ -495,9 +603,7 @@ unset_mapping_for_proof() {
   [ -n "$proof" ] || return 0
   [ "$proof" != "$client_proof" ] || return 0
   [ "$(option_get "@ibudo-tmux-client-$proof-primary")" = "$client_proof" ] || return 0
-  for suffix in socket app-boot workspace workspace-tab pane name tty pane-tty tmux-socket tmux-pid session window tmux-pane primary epoch; do
-    option_unset "@ibudo-tmux-client-$proof-$suffix"
-  done
+  unset_mapping_options "@ibudo-tmux-client-$proof"
 }
 
 refresh_client_mapping() {

@@ -64,8 +64,37 @@ bounded_env() {
   value="${1:-}"
   [ -n "$value" ] || return 1
   [ "${#value}" -le 512 ] || return 1
-  IBUDO_TMUX_BOUND_VALUE="$value" ruby -e 'value = ENV.fetch("IBUDO_TMUX_BOUND_VALUE"); exit(value.match?(/[[:cntrl:]]/) ? 1 : 0)' || return 1
+  case "$value" in
+    *[[:cntrl:]]*) return 1 ;;
+  esac
   printf '%s' "$value"
+}
+
+# Joins words into a command line for `sh`; safe words stay bare, others are single-quoted.
+shell_join() {
+  join_out=""
+  for join_arg in "$@"; do
+    case "$join_arg" in
+      '') join_word="''" ;;
+      *[!A-Za-z0-9_.,:+/@-]*)
+        join_rest="$join_arg"
+        join_word=""
+        while :; do
+          case "$join_rest" in
+            *\'*)
+              join_word="$join_word${join_rest%%\'*}'\\''"
+              join_rest="${join_rest#*\'}"
+              ;;
+            *) break ;;
+          esac
+        done
+        join_word="'$join_word$join_rest'"
+        ;;
+      *) join_word="$join_arg" ;;
+    esac
+    join_out="$join_out${join_out:+ }$join_word"
+  done
+  printf '%s' "$join_out"
 }
 
 first_bounded() {
@@ -172,8 +201,7 @@ unregister_client() {
       release_mapping_lock
       return 0
     }
-    command="$(ruby -rshellwords -e 'puts Shellwords.shelljoin(ARGV)' \
-      "$plugin_root/scripts/unregister.sh" run "$client_proof" "$observed_epoch")"
+    command="$(shell_join "$plugin_root/scripts/unregister.sh" run "$client_proof" "$observed_epoch")"
     tmux run-shell -b "$command" >/dev/null 2>&1 || true
     release_mapping_lock
     return 0

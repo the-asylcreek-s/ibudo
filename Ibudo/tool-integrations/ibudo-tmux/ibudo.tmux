@@ -293,7 +293,9 @@ bounded_env() {
   value="${1:-}"
   [ -n "$value" ] || return 1
   [ "${#value}" -le 512 ] || return 1
-  IBUDO_TMUX_BOUND_VALUE="$value" ruby -e 'value = ENV.fetch("IBUDO_TMUX_BOUND_VALUE"); exit(value.match?(/[[:cntrl:]]/) ? 1 : 0)' || return 1
+  case "$value" in
+    *[[:cntrl:]]*) return 1 ;;
+  esac
   printf '%s' "$value"
 }
 
