@@ -179,6 +179,10 @@ func TestSessionNativeInterop(t *testing.T) {
 	if sessionRead(t, h).SessionRevision == reply.SessionRevision {
 		t.Fatal("pane.rename did not write")
 	}
+	// Close the pooled WAL connections so SQLite checkpoints the write into the main database file before copying.
+	if err := h.storage.Close(); err != nil {
+		t.Fatal(err)
+	}
 	data, err := os.ReadFile(h.storage.Path())
 	if err != nil {
 		t.Fatal(err)
