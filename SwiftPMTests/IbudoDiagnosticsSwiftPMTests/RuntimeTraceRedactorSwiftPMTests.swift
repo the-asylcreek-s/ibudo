@@ -65,6 +65,32 @@ struct RuntimeTraceRedactorSwiftPMTests {
   }
 
   @Test
+  func attributeSizeLimitMatchesSerializedBytesAtTheBoundary() throws {
+    let samples: [[String: RuntimeTraceAttributeValue]] = [
+      [:],
+      ["path": .string("/Users/a/b/c"), "n": .number(0.1), "ok": .bool(true), "none": .null],
+      ["text": .string("tab\there \"quoted\" \u{1}ctl é 日本 😀"), "big": .number(1.7976931348623157e308)],
+      ["a": .string(String(repeating: "/", count: 40)), "b": .number(-12_345.678)],
+    ]
+    for attributes in samples {
+      let exact = try JSONSerialization.data(
+        withJSONObject: attributes.mapValues(RuntimeTraceRedactor.jsonValue),
+        options: [.sortedKeys]
+      ).count
+      for limit in max(2, exact - 3)...(exact + 3) {
+        let redactor = RuntimeTraceRedactor(
+          limits: RuntimeTraceRedactionLimits(
+            stringValueMaxLength: 2_000, attributeJSONMaxBytes: limit,
+            eventAttributeJSONMaxBytes: limit, eventCountLimit: 64))
+        let sanitized = try redactor.sanitize(span(attributes: attributes))
+        #expect(
+          (sanitized.attributes["trace.attributes_truncated"] != nil) == (exact > limit),
+          "exact \(exact) limit \(limit)")
+      }
+    }
+  }
+
+  @Test
   func redactsAuthorizationInErrorText() throws {
     let redactor = RuntimeTraceRedactor()
     let record = span(

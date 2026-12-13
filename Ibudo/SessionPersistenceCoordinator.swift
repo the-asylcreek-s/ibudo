@@ -18,10 +18,19 @@ protocol SessionPersistenceScheduling: AnyObject {
     after delay: TimeInterval,
     _ operation: @escaping @MainActor () -> Void
   ) -> SessionPersistenceScheduledWork
+  /// Whether a scheduled save may finish on the writer queue after the callback returns. A
+  /// scheduler that says no (the default, for tests) has the file on disk when the callback ends.
+  var savesInBackground: Bool { get }
+}
+
+extension SessionPersistenceScheduling {
+  var savesInBackground: Bool { false }
 }
 
 @MainActor
 final class SessionPersistenceDispatchScheduler: SessionPersistenceScheduling {
+  var savesInBackground: Bool { true }
+
   func schedule(
     after delay: TimeInterval,
     _ operation: @escaping @MainActor () -> Void
@@ -126,13 +135,10 @@ final class SessionPersistenceCoordinator {
     applyingRestore = startsApplyingRestore
     serverSessionPersistence?.viewState?.bind(scheduler: scheduler) { [weak self] in
       guard let self else { throw CancellationError() }
-      let rows = try projectRows(from: writeSnapshotProvider())
-      var state = SessionViewStateRows.extract(rows)
-      if let windowID = rows.windows.first?.id {
-        state.windows[windowID]?.legacySelectedTabID =
-          state.workspaces[WorkspaceStore.defaultWorkspaceID.rawValue]?.selectedTabID
-      }
-      return state
+      let context = windowMetadataProvider()
+      return projection.viewState(
+        from: writeSnapshotProvider().workspaceStore, selectedWindowID: context.windowID,
+        windowMetadata: context.metadata)
     }
   }
 
@@ -221,18 +227,6 @@ final class SessionPersistenceCoordinator {
   private func recordResetFailure(_ error: Error) {
     traceReset(status: .failed, diagnosticCode: "session_restore_reset_failed")
     recordResetActivity(status: .failed, error: error)
-  }
-
-  private func projectRows(
-    from writeSnapshot: SessionPersistenceWriteSnapshot
-  ) throws -> SessionRowSnapshot {
-    let context = windowMetadataProvider()
-    return try projection.snapshot(
-      from: writeSnapshot.workspaceStore,
-      selectedWindowID: context.windowID,
-      windowMetadata: context.metadata,
-      now: now()
-    )
   }
 
   private func traceReset(

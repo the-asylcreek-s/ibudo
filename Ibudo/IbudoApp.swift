@@ -476,7 +476,8 @@ struct IbudoApp: App {
             event: event,
             runtime: runtime.commandRoutingRuntime,
             routeContext: routeContext,
-            pendingCancellationContext: { AppShellRouteContextProvider.routeContext(for: event) },
+            // Asked after the dispatch, so it must see where focus is by then.
+            pendingCancellationContext: { AppShellRouteContextProvider.freshRouteContext(for: event) },
             runtimeTraceRecorder: runtime.runtimeTraceRecorder,
             recorder: lifecycleRecorder,
             recordActivity: { _ in },

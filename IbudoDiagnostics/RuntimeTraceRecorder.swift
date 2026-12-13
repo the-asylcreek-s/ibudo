@@ -2,9 +2,11 @@ import Foundation
 
 public final class RuntimeTraceRecorder: @unchecked Sendable {
   private let idGenerator: RuntimeTraceIDGenerator
-  private let redactor: RuntimeTraceRedactor
-  private let encoder: RuntimeTraceNDJSONEncoder
+  private let renderer: RuntimeTraceLineRenderer
   private let lineSink: @Sendable (String) -> Void
+  /// When set, completed spans go here unrendered; the receiver sanitizes and encodes them off
+  /// the caller's thread.
+  private let recordSink: (@Sendable (RuntimeTraceSpanRecord) -> Void)?
 
   public init(
     idGenerator: RuntimeTraceIDGenerator = RuntimeTraceIDGenerator(),
@@ -13,13 +15,16 @@ public final class RuntimeTraceRecorder: @unchecked Sendable {
     lineSink: @escaping @Sendable (String) -> Void
   ) {
     self.idGenerator = idGenerator
-    self.redactor = redactor
-    self.encoder = encoder
+    self.renderer = RuntimeTraceLineRenderer(redactor: redactor, encoder: encoder)
     self.lineSink = lineSink
+    self.recordSink = nil
   }
 
-  public convenience init(writer: RuntimeTraceFileWriter) {
-    self.init(lineSink: writer.enqueue)
+  public init(writer: RuntimeTraceFileWriter) {
+    self.idGenerator = RuntimeTraceIDGenerator()
+    self.renderer = RuntimeTraceLineRenderer()
+    self.lineSink = writer.enqueue
+    self.recordSink = writer.enqueue(record:)
   }
 
   public func startSpan(
@@ -44,25 +49,10 @@ public final class RuntimeTraceRecorder: @unchecked Sendable {
   }
 
   public func recordCompletedSpan(_ record: RuntimeTraceSpanRecord) {
-    guard isSafeToSerialize(record) else {
-      lineSink(fallbackLine(for: record))
-      return
-    }
-
-    do {
-      let sanitized = try redactor.sanitize(record)
-      guard isSafeToSerialize(sanitized) else {
-        lineSink(fallbackLine(for: sanitized))
-        return
-      }
-      do {
-        let line = try encoder.encodeLine(sanitized)
-        lineSink(line)
-      } catch {
-        lineSink(fallbackLine(for: sanitized))
-      }
-    } catch {
-      lineSink(fallbackLine(for: record))
+    if let recordSink {
+      recordSink(record)
+    } else {
+      lineSink(renderer.line(for: record))
     }
   }
 
@@ -126,43 +116,6 @@ public final class RuntimeTraceRecorder: @unchecked Sendable {
 
   internal func emit(_ line: String) {
     lineSink(line)
-  }
-
-  private func fallbackLine(for record: RuntimeTraceSpanRecord) -> String {
-    var object: [String: Any] = [
-      "name": "runtime_trace.record_failed",
-      "category": RuntimeTraceCategory.diagnostics.rawValue,
-      "traceId": record.context.traceID,
-      "spanId": record.context.spanID,
-      "status": RuntimeTraceStatus.failed.rawValue,
-      "diagnostic.code": "runtime_trace.record_failed",
-    ]
-
-    if let parentSpanID = record.context.parentSpanID {
-      object["parentSpanId"] = parentSpanID
-    }
-
-    guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
-      let fallback = String(data: data, encoding: .utf8)
-    else {
-      return "{\"status\":\"failed\"}"
-    }
-
-    return fallback
-  }
-
-  private func isSafeToSerialize(_ record: RuntimeTraceSpanRecord) -> Bool {
-    !containsInvalidNumericValue(record.attributes)
-      && !record.events.contains(where: { containsInvalidNumericValue($0.attributes) })
-  }
-
-  private func containsInvalidNumericValue(_ attributes: [String: RuntimeTraceAttributeValue]) -> Bool {
-    attributes.values.contains { value in
-      if case .number(let number) = value {
-        return number.isNaN || number.isInfinite
-      }
-      return false
-    }
   }
 }
 
@@ -267,5 +220,72 @@ public final class RuntimeTraceSpan: @unchecked Sendable {
 
   private func errorSummary(_ error: Error) -> String {
     "\(type(of: error)).\(String(describing: error))"
+  }
+}
+
+/// Turns a completed span into one NDJSON line. A record that cannot be made safe becomes a
+/// static failure line that carries no span content.
+public struct RuntimeTraceLineRenderer: Sendable {
+  private let redactor: RuntimeTraceRedactor
+  private let encoder: RuntimeTraceNDJSONEncoder
+
+  public init(
+    redactor: RuntimeTraceRedactor = RuntimeTraceRedactor(),
+    encoder: RuntimeTraceNDJSONEncoder = RuntimeTraceNDJSONEncoder()
+  ) {
+    self.redactor = redactor
+    self.encoder = encoder
+  }
+
+  public func line(for record: RuntimeTraceSpanRecord) -> String {
+    guard isSafeToSerialize(record) else { return fallbackLine(for: record) }
+    do {
+      let sanitized = try redactor.sanitize(record)
+      guard isSafeToSerialize(sanitized) else { return fallbackLine(for: sanitized) }
+      do {
+        return try encoder.encodeLine(sanitized)
+      } catch {
+        return fallbackLine(for: sanitized)
+      }
+    } catch {
+      return fallbackLine(for: record)
+    }
+  }
+
+  private func fallbackLine(for record: RuntimeTraceSpanRecord) -> String {
+    var object: [String: Any] = [
+      "name": "runtime_trace.record_failed",
+      "category": RuntimeTraceCategory.diagnostics.rawValue,
+      "traceId": record.context.traceID,
+      "spanId": record.context.spanID,
+      "status": RuntimeTraceStatus.failed.rawValue,
+      "diagnostic.code": "runtime_trace.record_failed",
+    ]
+
+    if let parentSpanID = record.context.parentSpanID {
+      object["parentSpanId"] = parentSpanID
+    }
+
+    guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
+      let fallback = String(data: data, encoding: .utf8)
+    else {
+      return "{\"status\":\"failed\"}"
+    }
+
+    return fallback
+  }
+
+  private func isSafeToSerialize(_ record: RuntimeTraceSpanRecord) -> Bool {
+    !containsInvalidNumericValue(record.attributes)
+      && !record.events.contains(where: { containsInvalidNumericValue($0.attributes) })
+  }
+
+  private func containsInvalidNumericValue(_ attributes: [String: RuntimeTraceAttributeValue]) -> Bool {
+    attributes.values.contains { value in
+      if case .number(let number) = value {
+        return number.isNaN || number.isInfinite
+      }
+      return false
+    }
   }
 }

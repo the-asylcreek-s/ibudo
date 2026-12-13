@@ -28,6 +28,7 @@ public final class FocusTransitionCoordinator {
   private let restorePaneResponder: @MainActor (PaneContentID, NSResponder, NSWindow) -> Bool?
   private let cancelPendingPaneFocus: @MainActor () -> Void
   private var focusRevision = 0
+  private var lastPresentationKey: PresentationKey?
   private var pendingPaneFocus: PendingPaneFocus?
   private weak var mainWindow: NSWindow?
   private var nextRestorationID = 0
@@ -576,9 +577,25 @@ public final class FocusTransitionCoordinator {
     focusedWindowID: String?,
     windowHasModalSurface: Bool
   ) -> ShortcutRouteContext {
-    var actionContext =
-      event.window.flatMap(AppShellRouteContextProvider.actionContext(for:))
-      ?? currentActionContext()
+    routeContext(
+      for: event,
+      actionContext: event.window.flatMap(AppShellRouteContextProvider.actionContext(for:))
+        ?? currentActionContext(),
+      firstResponder: firstResponder,
+      focusedWindowID: focusedWindowID,
+      windowHasModalSurface: windowHasModalSurface
+    )
+  }
+
+  /// `resolvedActionContext` is the context the caller already read for this event.
+  public func routeContext(
+    for event: NSEvent,
+    actionContext resolvedActionContext: ActionContextSnapshot,
+    firstResponder: NSResponder?,
+    focusedWindowID: String?,
+    windowHasModalSurface: Bool
+  ) -> ShortcutRouteContext {
+    var actionContext = resolvedActionContext
     actionContext.focusedWindowID = focusedWindowID
     let firstResponderIsNativeTextInput = FocusResponderAdapter.isNativeTextInput(firstResponder)
     let firstResponderIsComposer = FocusResponderAdapter.isComposerTextInput(firstResponder)
@@ -594,7 +611,7 @@ public final class FocusTransitionCoordinator {
     )
     actionContext = actionContext.clearingKeyboardOwner(unless: owner)
     actionContext.composerFocused = owner == .composer
-    updateFocusPresentation(owner: owner, actionContext: actionContext)
+    updateFocusPresentation(owner: owner, actionContext: actionContext, skippingUnchanged: true)
 
     return ShortcutRouteContext(
       activeContexts: AppShellRouteContextProvider.activeContextsForCoordinator(
@@ -819,26 +836,37 @@ extension FocusTransitionCoordinator {
 
   private func updateFocusPresentation(
     owner: FocusTransitionOwner,
-    actionContext: ActionContextSnapshot
+    actionContext: ActionContextSnapshot,
+    skippingUnchanged: Bool = false
   ) {
     updateFocusPresentation(
       paneID: actionContext.keyboardOwnerPane?.id,
       owner: owner,
-      actionContext: actionContext
+      actionContext: actionContext,
+      skippingUnchanged: skippingUnchanged
     )
   }
 
   private func updateFocusPresentation(
     paneID: PaneContentID?,
     owner: FocusTransitionOwner,
-    actionContext: ActionContextSnapshot
+    actionContext: ActionContextSnapshot,
+    skippingUnchanged: Bool = false
   ) {
+    let presentedPaneID: PaneContentID?
     switch owner {
     case .terminal, .pane:
-      focusPresentationUpdater(paneID, actionContext)
+      presentedPaneID = paneID
     case .commandPalette, .composer, .nativeTextInput, .modal, .none:
-      focusPresentationUpdater(nil, actionContext)
+      presentedPaneID = nil
     }
+    // Typing re-derives the same owner on every key; presenting it again would only repeat the
+    // same claim. Anything that moved focus since (a revision bump) presents again.
+    let key = PresentationKey(
+      paneID: presentedPaneID, tabID: actionContext.workspaceTab?.id, revision: focusRevision)
+    if skippingUnchanged, key == lastPresentationKey { return }
+    lastPresentationKey = key
+    focusPresentationUpdater(presentedPaneID, actionContext)
   }
 
   private func currentOwner(
@@ -884,6 +912,12 @@ extension FocusTransitionCoordinator {
     let claimingOwner: FocusTransitionOwner
     let captureRevision: Int
     let recordsDiagnostics: Bool
+  }
+
+  private struct PresentationKey: Equatable {
+    let paneID: PaneContentID?
+    let tabID: WorkspaceTabID?
+    let revision: Int
   }
 
   private struct PendingPaneFocus {

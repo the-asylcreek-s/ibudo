@@ -728,3 +728,142 @@ actor SessionPersistenceTransport: ServerServiceTransport {
     ])
   }
 }
+
+/// The shared rows a stream batch is compared against are patched, not rebuilt. A random walk of
+/// edits, adds and cascading deletes must leave them equal to a rebuild from the mirror.
+extension ServerSessionPersistenceTests {
+  func testSharedRowsPatchedByBatchesEqualARebuildOfTheMirror() throws {
+    let store = try LocalSessionViewStateSaverTests.richWorkspaceStore()
+    let rows = try SessionSnapshotProjection().snapshot(
+      from: store, selectedWindowID: "main-window", now: Date(timeIntervalSince1970: 7))
+    var mirror = SessionRowMirror(snapshot: rows, sequence: 0, sessionRevision: "r0")
+    var observed = try SharedSessionRows(rows)
+    var state: UInt64 = 2_026
+    func next(_ bound: Int) -> Int {
+      state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+      return Int((state >> 33) % UInt64(max(bound, 1)))
+    }
+    func edit(_ payload: String, _ change: (inout [String: Any]) -> Void) -> String {
+      var object =
+        (try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any]) ?? [:]
+      change(&object)
+      let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()
+      return String(decoding: data, as: UTF8.self)
+    }
+
+    var applied = 0
+    var emptyPatches = 0
+    var rejected = 0
+    for step in 1...200 {
+      let snapshot = mirror.snapshot
+      guard !snapshot.paneTabs.isEmpty, !snapshot.workspaceTabs.isEmpty,
+        !snapshot.workspaces.isEmpty, !snapshot.layoutSnapshots.isEmpty
+      else {
+        mirror = SessionRowMirror(snapshot: rows, sequence: UInt64(step - 1), sessionRevision: "r")
+        observed = try SharedSessionRows(rows)
+        continue
+      }
+      let pane = snapshot.paneTabs[next(snapshot.paneTabs.count)]
+      let tab = snapshot.workspaceTabs[next(snapshot.workspaceTabs.count)]
+      let workspace = snapshot.workspaces[next(snapshot.workspaces.count)]
+      let layout = snapshot.layoutSnapshots[next(snapshot.layoutSnapshots.count)]
+      let stamp = Date(timeIntervalSince1970: Double(step))
+      var batch = SessionRowBatch(sequence: UInt64(step), sessionRevision: "r\(step)")
+      var kind = next(12)
+      if (6...8).contains(kind), next(4) != 0 { kind = 9 }  // deletes cascade; keep them rarer
+      switch kind {
+      case 0:  // a title change is device-local noise in the shared rows
+        batch.paneTabs = [
+          SessionPaneTabRow(
+            id: pane.id, workspaceTabID: pane.workspaceTabID, position: pane.position,
+            kind: pane.kind, payload: edit(pane.payload) { $0["lastProgramTitle"] = "t\(step)" },
+            updatedAt: stamp)
+        ]
+      case 1:
+        batch.paneTabs = [
+          SessionPaneTabRow(
+            id: pane.id, workspaceTabID: pane.workspaceTabID, position: next(5), kind: pane.kind,
+            payload: pane.payload, updatedAt: stamp)
+        ]
+      case 2:
+        batch.workspaceTabs = [
+          SessionWorkspaceTabRow(
+            id: tab.id, windowID: tab.windowID, workspaceID: tab.workspaceID, position: tab.position,
+            payload: edit(tab.payload) { $0["focusHistory"] = ["x\(step)"] }, updatedAt: stamp)
+        ]
+      case 3:
+        batch.workspaceTabs = [
+          SessionWorkspaceTabRow(
+            id: tab.id, windowID: tab.windowID, workspaceID: tab.workspaceID, position: tab.position,
+            payload: edit(tab.payload) { $0["titleOverride"] = "title \(step)" }, updatedAt: stamp)
+        ]
+      case 4:
+        batch.workspaces = [
+          SessionWorkspaceRow(
+            id: workspace.id, windowID: workspace.windowID, position: workspace.position,
+            payload: edit(workspace.payload) { $0["name"] = "renamed \(step)" }, updatedAt: stamp)
+        ]
+      case 5:
+        batch.layoutSnapshots = [
+          SessionLayoutSnapshotRow(
+            workspaceTabID: layout.workspaceTabID, layoutVersion: layout.layoutVersion,
+            payload: edit(layout.payload) {
+              var state = $0["layoutState"] as? [String: Any] ?? [:]
+              state["selectedSlotID"] = "slot-\(step)"
+              $0["layoutState"] = state
+            }, updatedAt: stamp)
+        ]
+      case 6:
+        batch.deletes = [SessionRowKey(table: .paneTabs, id: pane.id)]
+      case 7:
+        batch.deletes = [SessionRowKey(table: .workspaceTabs, id: tab.id)]
+      case 8:
+        batch.deletes = [SessionRowKey(table: .workspaces, id: workspace.id)]
+      case 9:
+        batch.paneTabs = [
+          SessionPaneTabRow(
+            id: "added-\(step)", workspaceTabID: tab.id, position: 9, kind: pane.kind,
+            payload: pane.payload, updatedAt: stamp)
+        ]
+      case 10:
+        batch.workspaces = [
+          SessionWorkspaceRow(
+            id: "w-\(step)", windowID: workspace.windowID, position: 9, payload: workspace.payload,
+            updatedAt: stamp)
+        ]
+        batch.workspaceTabs = [
+          SessionWorkspaceTabRow(
+            id: "t-\(step)", windowID: tab.windowID, workspaceID: "w-\(step)", position: 0,
+            payload: tab.payload, updatedAt: stamp)
+        ]
+      default:
+        let window = try XCTUnwrap(snapshot.windows.first)
+        batch.windows = [
+          SessionWindowRow(
+            id: window.id, selectedWorkspaceID: workspace.id,
+            payload: edit(window.payload) { $0["isMiniaturized"] = step % 2 == 0 },
+            updatedAt: stamp)
+        ]
+      }
+
+      let before = mirror
+      guard case .applied(let delta) = mirror.apply(batch) else {
+        rejected += 1
+        mirror = SessionRowMirror(
+          snapshot: before.snapshot, sequence: UInt64(step), sessionRevision: "r\(step)")
+        continue
+      }
+      applied += 1
+      let rebuilt = try SharedSessionRows(mirror.snapshot)
+      let patch = try observed.patch(for: batch, before: delta.before, after: mirror)
+      var patched = observed
+      patched.apply(patch)
+      XCTAssertEqual(patched, rebuilt, "step \(step)")
+      XCTAssertEqual(patch.isEmpty, observed == rebuilt, "step \(step)")
+      if patch.isEmpty { emptyPatches += 1 }
+      observed = patched
+    }
+    XCTAssertGreaterThan(applied, 40, "rejected \(rejected)")
+    XCTAssertGreaterThan(emptyPatches, 3, "device-local edits must not look like changes")
+  }
+}

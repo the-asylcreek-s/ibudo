@@ -95,6 +95,77 @@ extension CommandRoutingLaunchBootstrapTests {
     XCTAssertTrue(context.firstResponderHasMarkedText)
   }
 
+  func testRouteContextDiagnosticsFollowChangesAndShortcutsNotEveryPlainKey() throws {
+    let previousCoordinator = AppShellRouteContextProvider.focusTransitionCoordinator
+    let previousRecorder = AppShellRouteContextProvider.recordRouteContextDiagnostics
+    AppShellRouteContextProvider.focusTransitionCoordinator = nil
+    AppShellRouteContextProvider.isCommandPaletteOpen = { false }
+    AppShellRouteContextProvider.isComposerFocused = { false }
+    AppShellRouteContextProvider.resetRouteContextMemoForTesting()
+    var recorded = 0
+    AppShellRouteContextProvider.recordRouteContextDiagnostics = { _ in recorded += 1 }
+    defer {
+      AppShellRouteContextProvider.focusTransitionCoordinator = previousCoordinator
+      AppShellRouteContextProvider.recordRouteContextDiagnostics = previousRecorder
+      AppShellRouteContextProvider.resetRouteContextMemoForTesting()
+    }
+    let pane = PaneActionContext(id: "term-1", index: 0, kind: .terminal, title: "Terminal")
+    let actionContext = ActionContextSnapshot(
+      workspaceTab: WorkspaceTabContext(id: "tab-1", index: 0, title: "Tab"),
+      keyboardOwnerPane: pane, selectedPane: pane, deliveryTargetPane: pane)
+    func route(_ event: NSEvent, responder: NSResponder? = nil) {
+      _ = AppShellRouteContextProvider.routeContext(
+        for: event, currentActionContext: { actionContext }, firstResponder: responder,
+        focusedWindowID: nil)
+    }
+
+    route(keyEvent(characters: "a", modifierFlags: [], keyCode: 0))
+    XCTAssertEqual(recorded, 1, "the first key records the state")
+    route(keyEvent(characters: "b", modifierFlags: [.shift], keyCode: 11))
+    route(keyEvent(characters: "c", modifierFlags: [], keyCode: 8))
+    XCTAssertEqual(recorded, 1, "plain keys that change nothing add no span")
+    route(keyEvent(characters: "c", modifierFlags: [.command], keyCode: 8))
+    XCTAssertEqual(recorded, 2, "a chord can be a shortcut")
+    route(keyEvent(characters: "d", modifierFlags: [], keyCode: 2), responder: NSTextView())
+    XCTAssertEqual(recorded, 3, "moving the first responder changes the state")
+  }
+
+  func testRouteContextOfOneKeystrokeIsSharedUntilAskedFresh() throws {
+    let previousCoordinator = AppShellRouteContextProvider.focusTransitionCoordinator
+    let previousContext = AppShellRouteContextProvider.currentActionContext
+    let previousRecorder = AppShellRouteContextProvider.recordRouteContextDiagnostics
+    AppShellRouteContextProvider.focusTransitionCoordinator = nil
+    AppShellRouteContextProvider.isCommandPaletteOpen = { false }
+    AppShellRouteContextProvider.isComposerFocused = { false }
+    AppShellRouteContextProvider.recordRouteContextDiagnostics = { _ in }
+    AppShellRouteContextProvider.resetRouteContextMemoForTesting()
+    var reads = 0
+    AppShellRouteContextProvider.currentActionContext = {
+      reads += 1
+      return ActionContextSnapshot()
+    }
+    defer {
+      AppShellRouteContextProvider.focusTransitionCoordinator = previousCoordinator
+      AppShellRouteContextProvider.currentActionContext = previousContext
+      AppShellRouteContextProvider.recordRouteContextDiagnostics = previousRecorder
+      AppShellRouteContextProvider.resetRouteContextMemoForTesting()
+    }
+    let event = keyEvent(characters: "k", modifierFlags: [.command], keyCode: 40, timestamp: 501.25)
+
+    _ = AppShellRouteContextProvider.routeContext(for: event)
+    _ = AppShellRouteContextProvider.routeContext(for: event)
+    XCTAssertEqual(reads, 1, "the terminal host, the monitor and the menu share one answer")
+    _ = AppShellRouteContextProvider.freshRouteContext(for: event)
+    XCTAssertEqual(reads, 2, "asking after a dispatch reads focus again")
+    _ = AppShellRouteContextProvider.routeContext(
+      for: keyEvent(characters: "k", modifierFlags: [.command], keyCode: 40, timestamp: 502))
+    XCTAssertEqual(reads, 3, "the next keystroke is a new question")
+    let untimed = keyEvent(characters: "k", modifierFlags: [.command], keyCode: 40)
+    _ = AppShellRouteContextProvider.routeContext(for: untimed)
+    _ = AppShellRouteContextProvider.routeContext(for: untimed)
+    XCTAssertEqual(reads, 5, "an event without a timestamp is never shared")
+  }
+
   func testRouteContextUsesNativeInputOwnerWhilePreservingSelectedTerminalContext() throws {
     let firstResponder = MarkedNativeInputResponder()
     let pane = PaneActionContext(

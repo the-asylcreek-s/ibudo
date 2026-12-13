@@ -229,3 +229,190 @@ struct SessionRowMirrorSwiftPMTests {
     #expect(mirror == untouched)
   }
 }
+
+/// The delta and the indexes are kept incrementally; a random walk of batches must match what a
+/// full rebuild of every tab would say.
+@Suite("SessionRowMirror incremental parity")
+struct SessionRowMirrorIncrementalParityTests {
+  private struct Generator {
+    var state: UInt64
+    mutating func next(_ bound: Int) -> Int {
+      state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+      return Int((state >> 33) % UInt64(bound))
+    }
+  }
+
+  private let stamp = Date(timeIntervalSince1970: 1)
+
+  private func seedMirror() -> SessionRowMirror {
+    var workspaces = [SessionWorkspaceRow(id: "base", windowID: "w", position: 1, payload: "ws-base", updatedAt: stamp)]
+    var tabs: [SessionWorkspaceTabRow] = []
+    var panes: [SessionPaneTabRow] = []
+    var layouts: [SessionLayoutSnapshotRow] = []
+    for workspace in 0..<3 {
+      let workspaceID = workspace == 0 ? "base" : "w\(workspace)"
+      if workspace > 0 {
+        workspaces.append(
+          SessionWorkspaceRow(
+            id: workspaceID, windowID: "w", position: workspace + 1, payload: "ws-\(workspaceID)",
+            updatedAt: stamp))
+      }
+      for tab in 0..<3 {
+        let tabID = "t\(workspace)\(tab)"
+        tabs.append(
+          SessionWorkspaceTabRow(
+            id: tabID, windowID: "w", workspaceID: workspaceID, position: tab,
+            payload: "tab-\(tabID)", updatedAt: stamp))
+        layouts.append(
+          SessionLayoutSnapshotRow(
+            workspaceTabID: tabID, layoutVersion: 1, payload: "layout-\(tabID)", updatedAt: stamp))
+        for pane in 0..<2 {
+          panes.append(
+            SessionPaneTabRow(
+              id: "p\(workspace)\(tab)\(pane)", workspaceTabID: tabID, position: pane,
+              kind: "terminal", payload: "pane", updatedAt: stamp))
+        }
+      }
+    }
+    return SessionRowMirror(
+      snapshot: SessionRowSnapshot(
+        windows: [SessionWindowRow(id: "w", payload: "win", updatedAt: stamp)],
+        workspaces: workspaces, workspaceTabs: tabs, paneTabs: panes, layoutSnapshots: layouts,
+        updatedAt: stamp),
+      sequence: 0, sessionRevision: "rev-0")
+  }
+
+  private func randomBatch(
+    _ rng: inout Generator, sequence: UInt64, from mirror: SessionRowMirror
+  ) -> SessionRowBatch {
+    let snapshot = mirror.snapshot
+    var batch = SessionRowBatch(sequence: sequence, sessionRevision: "rev-\(sequence)")
+    let stampNow = Date(timeIntervalSince1970: Double(sequence))
+    guard !snapshot.workspaceTabs.isEmpty, !snapshot.paneTabs.isEmpty, !snapshot.workspaces.isEmpty
+    else { return batch }
+    for _ in 0...rng.next(3) {
+      let tab = snapshot.workspaceTabs[rng.next(snapshot.workspaceTabs.count)]
+      let pane = snapshot.paneTabs[rng.next(snapshot.paneTabs.count)]
+      let workspace = snapshot.workspaces[rng.next(snapshot.workspaces.count)]
+      switch rng.next(11) {
+      case 0:
+        batch.paneTabs.append(
+          SessionPaneTabRow(
+            id: pane.id, workspaceTabID: pane.workspaceTabID, position: pane.position,
+            kind: pane.kind, payload: "edited-\(sequence)", updatedAt: stampNow))
+      case 1:
+        batch.paneTabs.append(
+          SessionPaneTabRow(
+            id: pane.id, workspaceTabID: tab.id, position: rng.next(4), kind: pane.kind,
+            payload: pane.payload, updatedAt: stampNow))
+      case 2:
+        batch.paneTabs.append(
+          SessionPaneTabRow(
+            id: "new-\(sequence)-\(rng.next(1_000))", workspaceTabID: tab.id, position: 9,
+            kind: "terminal", payload: "fresh", updatedAt: stampNow))
+      case 3:
+        batch.deletes.append(SessionRowKey(table: .paneTabs, id: pane.id))
+      case 4:
+        batch.workspaceTabs.append(
+          SessionWorkspaceTabRow(
+            id: tab.id, windowID: tab.windowID, workspaceID: tab.workspaceID,
+            position: rng.next(5), payload: tab.payload, updatedAt: stampNow))
+      case 5:
+        batch.workspaceTabs.append(
+          SessionWorkspaceTabRow(
+            id: tab.id, windowID: tab.windowID, workspaceID: workspace.id, position: tab.position,
+            payload: tab.payload, updatedAt: stampNow))
+      case 6:
+        batch.deletes.append(SessionRowKey(table: .workspaceTabs, id: tab.id))
+      case 7:
+        batch.workspaces.append(
+          SessionWorkspaceRow(
+            id: workspace.id, windowID: workspace.windowID, position: rng.next(6),
+            payload: rng.next(2) == 0 ? workspace.payload : "renamed-\(sequence)",
+            updatedAt: stampNow))
+      case 8:
+        batch.deletes.append(SessionRowKey(table: .workspaces, id: workspace.id))
+      case 9:
+        batch.layoutSnapshots.append(
+          SessionLayoutSnapshotRow(
+            workspaceTabID: tab.id, layoutVersion: 1, payload: "layout-\(sequence)",
+            updatedAt: stampNow))
+      default:
+        let id = "nw-\(sequence)"
+        batch.workspaces.append(
+          SessionWorkspaceRow(id: id, windowID: "w", position: 7, payload: "ws-\(id)", updatedAt: stampNow))
+        batch.workspaceTabs.append(
+          SessionWorkspaceTabRow(
+            id: "nt-\(sequence)", windowID: "w", workspaceID: id, position: 0, payload: "nt",
+            updatedAt: stampNow))
+      }
+    }
+    return batch
+  }
+
+  private func sameContent(_ lhs: SessionTabRows, _ rhs: SessionTabRows) -> Bool {
+    let zero = Date.distantPast
+    return lhs.tab.id == rhs.tab.id && lhs.tab.windowID == rhs.tab.windowID
+      && lhs.tab.workspaceID == rhs.tab.workspaceID && lhs.tab.payload == rhs.tab.payload
+      && lhs.panes.map { $0.withUpdatedAt(zero) } == rhs.panes.map { $0.withUpdatedAt(zero) }
+      && lhs.layout?.withUpdatedAt(zero) == rhs.layout?.withUpdatedAt(zero)
+  }
+
+  @Test(arguments: [1, 7, 42, 2_026, 99_999] as [UInt64])
+  func randomBatchesMatchAFullRebuild(seed: UInt64) {
+    var rng = Generator(state: seed)
+    var mirror = seedMirror()
+    var applied = 0
+    for step in 1...300 {
+      let batch = randomBatch(&rng, sequence: UInt64(step), from: mirror)
+      let before = mirror
+      guard case .applied(let delta) = mirror.apply(batch) else {
+        #expect(mirror == before)
+        mirror = SessionRowMirror(
+          snapshot: before.snapshot, sequence: UInt64(step), sessionRevision: "rev-\(step)")
+        continue
+      }
+      applied += 1
+
+      let beforeSnapshot = before.snapshot
+      let afterSnapshot = mirror.snapshot
+      let afterTabIDs = afterSnapshot.workspaceTabs.map(\.id).sorted()
+      let expectedChanged = afterTabIDs.filter { id in
+        let old = before.tabRows(id)
+        let new = mirror.tabRows(id)
+        guard let old, let new else { return old != nil || new != nil }
+        return !sameContent(old, new)
+      }
+      #expect(delta.tabsChanged == expectedChanged, "seed \(seed) step \(step)")
+      let expectedRemoved = beforeSnapshot.workspaceTabs.map(\.id).sorted().filter { id in
+        !afterTabIDs.contains(id)
+      }
+      #expect(delta.tabsRemoved.map(\.tabID) == expectedRemoved, "seed \(seed) step \(step)")
+
+      let newOrder = mirror.orderedWorkspaceIDs()
+      let oldWorkspaceIDs = Set(before.orderedWorkspaceIDs())
+      let expectedOrder = newOrder.filter { id in
+        guard oldWorkspaceIDs.contains(id) else { return false }
+        let oldTabs = before.orderedTabIDs(in: id)
+        let newTabs = mirror.orderedTabIDs(in: id)
+        return oldTabs.filter(newTabs.contains) != newTabs.filter(oldTabs.contains)
+      }
+      let expectedMembership = newOrder.filter { id in
+        oldWorkspaceIDs.contains(id)
+          && Set(before.orderedTabIDs(in: id)) != Set(mirror.orderedTabIDs(in: id))
+      }
+      #expect(delta.workspacesWithTabOrderChange == expectedOrder, "seed \(seed) step \(step)")
+      #expect(delta.workspacesWithTabMembershipChange == expectedMembership, "seed \(seed) step \(step)")
+
+      // The indexes must equal the ones a fresh mirror derives from the same rows.
+      let rebuilt = SessionRowMirror(
+        snapshot: afterSnapshot, sequence: UInt64(step), sessionRevision: "rev-\(step)")
+      #expect(rebuilt == mirror, "seed \(seed) step \(step)")
+      let authoritative = Set(
+        mirror.orderedWorkspaceIDs().flatMap { mirror.orderedTabIDs(in: $0) }
+          .flatMap { mirror.tabRows($0)?.panes ?? [] }.map(\.id))
+      #expect(mirror.authoritativePaneIDs() == authoritative, "seed \(seed) step \(step)")
+    }
+    #expect(applied > 30, "seed \(seed) applied only \(applied) batches")
+  }
+}

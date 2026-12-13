@@ -463,3 +463,152 @@ enum SessionViewStateRows {
       decoding: JSONSerialization.data(withJSONObject: json, options: [.sortedKeys]), as: UTF8.self)
   }
 }
+
+/// The shared part of a session, row by row: what `SessionViewStateRows.sharedContent` returns,
+/// kept as dictionaries so a batch re-normalizes only the rows it touches.
+@MainActor
+struct SharedSessionRows: Equatable {
+  struct Patch {
+    var windows: [SessionWindowRow] = []
+    var workspaces: [SessionWorkspaceRow] = []
+    var tabs: [SessionWorkspaceTabRow] = []
+    var panes: [SessionPaneTabRow] = []
+    var layouts: [SessionLayoutSnapshotRow] = []
+    var removals: [SessionRowKey] = []
+
+    var isEmpty: Bool {
+      windows.isEmpty && workspaces.isEmpty && tabs.isEmpty && panes.isEmpty && layouts.isEmpty
+        && removals.isEmpty
+    }
+  }
+
+  private var windows: [String: SessionWindowRow]
+  private var workspaces: [String: SessionWorkspaceRow]
+  private var tabs: [String: SessionWorkspaceTabRow]
+  private var panes: [String: SessionPaneTabRow]
+  private var layouts: [String: SessionLayoutSnapshotRow]
+
+  init(_ rows: SessionRowSnapshot) throws {
+    let shared = try SessionViewStateRows.sharedContent(rows)
+    windows = Dictionary(shared.windows.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+    workspaces = Dictionary(
+      shared.workspaces.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+    tabs = Dictionary(
+      shared.workspaceTabs.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+    panes = Dictionary(shared.paneTabs.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+    layouts = Dictionary(
+      shared.layoutSnapshots.map { ($0.workspaceTabID, $0) }, uniquingKeysWith: { _, last in last })
+  }
+
+  /// Ordered as `sharedContent` orders its rows.
+  var snapshot: SessionRowSnapshot {
+    SessionRowSnapshot(
+      windows: windows.values.sorted { $0.id < $1.id },
+      workspaces: workspaces.values.sorted { $0.id < $1.id },
+      workspaceTabs: tabs.values.sorted { $0.id < $1.id },
+      paneTabs: panes.values.sorted { $0.id < $1.id },
+      layoutSnapshots: layouts.values.sorted { $0.workspaceTabID < $1.workspaceTabID },
+      updatedAt: .distantPast)
+  }
+
+  /// What the batch changes in the shared rows. `before` and `after` are the mirror around it.
+  /// Throws when a touched row cannot be normalized.
+  func patch(
+    for batch: SessionRowBatch, before: SessionRowMirror, after: SessionRowMirror
+  ) throws -> Patch {
+    var candidates = Set<SessionRowKey>()
+    var removedTabs = Set<String>()
+    func add(_ table: SessionTable, _ id: String) { candidates.insert(SessionRowKey(table: table, id: id)) }
+
+    var workspacesTouched = !batch.workspaces.isEmpty
+    for row in batch.windows { add(.windows, row.id) }
+    for row in batch.workspaces { add(.workspaces, row.id) }
+    for row in batch.workspaceTabs { add(.workspaceTabs, row.id) }
+    for row in batch.paneTabs { add(.paneTabs, row.id) }
+    for row in batch.layoutSnapshots { add(.layoutSnapshots, row.workspaceTabID) }
+    for key in batch.deletes {
+      candidates.insert(key)
+      switch key.table {
+      case .workspaces:
+        workspacesTouched = true
+        removedTabs.formUnion(before.tabIDs(inWorkspace: key.id))
+      case .workspaceTabs:
+        removedTabs.insert(key.id)
+      default:
+        break
+      }
+    }
+    for tabID in removedTabs {
+      add(.workspaceTabs, tabID)
+      add(.layoutSnapshots, tabID)
+      for paneID in before.paneIDs(inTab: tabID) { add(.paneTabs, paneID) }
+    }
+    // A window's normalized form reads its workspaces.
+    if workspacesTouched || candidates.contains(where: { $0.table == .windows }) {
+      for id in Set(windows.keys).union(after.windowIDs) { add(.windows, id) }
+    }
+
+    var present = after.rows(for: candidates)
+    if candidates.contains(where: { $0.table == .windows }) {
+      present.workspaces = after.workspaceRows
+    }
+    let normalized = try SessionViewStateRows.sharedContent(present)
+
+    var patch = Patch()
+    for row in normalized.windows where candidates.contains(.init(table: .windows, id: row.id)) {
+      if windows[row.id] != row { patch.windows.append(row) }
+    }
+    for row in normalized.workspaces
+    where candidates.contains(.init(table: .workspaces, id: row.id)) {
+      if workspaces[row.id] != row { patch.workspaces.append(row) }
+    }
+    for row in normalized.workspaceTabs {
+      if tabs[row.id] != row { patch.tabs.append(row) }
+    }
+    for row in normalized.paneTabs {
+      if panes[row.id] != row { patch.panes.append(row) }
+    }
+    for row in normalized.layoutSnapshots {
+      if layouts[row.workspaceTabID] != row { patch.layouts.append(row) }
+    }
+    let presentKeys = Set(
+      present.windows.map { SessionRowKey(table: .windows, id: $0.id) }
+        + present.workspaces.map { SessionRowKey(table: .workspaces, id: $0.id) }
+        + present.workspaceTabs.map { SessionRowKey(table: .workspaceTabs, id: $0.id) }
+        + present.paneTabs.map { SessionRowKey(table: .paneTabs, id: $0.id) }
+        + present.layoutSnapshots.map {
+          SessionRowKey(table: .layoutSnapshots, id: $0.workspaceTabID)
+        })
+    for key in candidates where !presentKeys.contains(key) && holds(key) {
+      patch.removals.append(key)
+    }
+    return patch
+  }
+
+  private func holds(_ key: SessionRowKey) -> Bool {
+    switch key.table {
+    case .windows: windows[key.id] != nil
+    case .workspaces: workspaces[key.id] != nil
+    case .workspaceTabs: tabs[key.id] != nil
+    case .paneTabs: panes[key.id] != nil
+    case .layoutSnapshots: layouts[key.id] != nil
+    }
+  }
+
+  mutating func apply(_ patch: Patch) {
+    for row in patch.windows { windows[row.id] = row }
+    for row in patch.workspaces { workspaces[row.id] = row }
+    for row in patch.tabs { tabs[row.id] = row }
+    for row in patch.panes { panes[row.id] = row }
+    for row in patch.layouts { layouts[row.workspaceTabID] = row }
+    for key in patch.removals {
+      switch key.table {
+      case .windows: windows[key.id] = nil
+      case .workspaces: workspaces[key.id] = nil
+      case .workspaceTabs: tabs[key.id] = nil
+      case .paneTabs: panes[key.id] = nil
+      case .layoutSnapshots: layouts[key.id] = nil
+      }
+    }
+  }
+}
