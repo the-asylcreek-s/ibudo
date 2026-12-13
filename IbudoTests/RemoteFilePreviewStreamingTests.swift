@@ -106,8 +106,58 @@ final class RemoteFilePreviewStreamingTests: XCTestCase {
       XCTAssertEqual(result.content, .empty)
       XCTAssertEqual(result.resolution, failure == .changed ? .remoteError : .remoteUnavailable)
       XCTAssertTrue(try fixture.cacheDirectories().isEmpty)
-      XCTAssertEqual(fixture.reads.count, 2)
+      XCTAssertGreaterThanOrEqual(fixture.reads.count, 2)
+      XCTAssertLessThanOrEqual(fixture.reads.count, 3)
     }
+  }
+
+  func testPipelinedStreamingRunsChunksConcurrentlyAndAssemblesInOrder() async throws {
+    let chunkSize = SSHRemoteFilesLimits.maximumReadBytes
+    var source = Data()
+    for i in 0..<6 {
+      source.append(Data(String(repeating: String(UnicodeScalar(65 + i)!), count: chunkSize).utf8))
+    }
+    let cacheRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: cacheRoot) }
+    let location = try RemoteFileLocation(
+      sourcePaneContentID: "ssh", launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "book"),
+      rootPath: "/project", path: "/project/big.txt")
+    let request = FilePreviewRuntimeLoadRequest(
+      requestID: "req",
+      identity: .init(
+        workspaceID: "w", tabID: "t", paneID: "p", location: .remote(location),
+        generation: .initial))
+    let target = TerminalContextTarget(
+      locality: .remote, paneContentID: "ssh", cwdSource: .sshRemote, path: "/project",
+      remoteConnectionGeneration: SSHCapabilityConnectionGeneration(),
+      remoteCapabilitySessionID: "helper", remoteSession: nil, remoteTool: nil,
+      registrationGeneration: nil, localToolInstanceID: nil)
+    var inFlight = 0
+    var maxInFlight = 0
+    let runtime = RemoteFilePreviewRuntime(
+      capture: { _, _ in
+        .init(
+          reader: { _, rpc in
+            inFlight += 1
+            maxInFlight = max(maxInFlight, inFlight)
+            defer { inFlight -= 1 }
+            let offset = Int(rpc.offset!)
+            // Complete later chunks slightly earlier to verify offset-ordered assembly.
+            let chunkIndex = offset / chunkSize
+            let delayMS = chunkIndex == 0 ? 1 : max(1, (6 - chunkIndex) * 5)
+            try await Task.sleep(for: .milliseconds(delayMS))
+            let end = min(source.count, offset + rpc.maxBytes!)
+            return .read(
+              .init(
+                kind: .file, size: Int64(source.count), offset: Int64(offset), text: nil,
+                isBinary: false, hasMore: end < source.count,
+                data: source.subdata(in: offset..<end), revision: Fixture.revision))
+          }, isCurrent: { true })
+      }, restoredShellTarget: { _ in target }, cacheRoot: cacheRoot)
+    let result = await runtime.load(request)
+    guard case .text(let content) = result.content else { return XCTFail("Expected text") }
+    XCTAssertEqual(Data(content.text.utf8), source)
+    XCTAssertGreaterThan(maxInFlight, 1, "Expected chunks after chunk 0 to pipeline concurrently")
   }
 
   func testUnsupportedBinaryDoesNotCreateCache() async throws {

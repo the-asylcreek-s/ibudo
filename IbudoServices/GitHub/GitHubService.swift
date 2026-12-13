@@ -192,7 +192,7 @@ public struct GitHubService: Sendable {
     let rows: [GitHubPullRequestSummary]?
     do {
       rows = try GitHubParsers.pullRequestList(
-        graphQL: body, repository: repositoryID, includesAvatars: forwardedOwner == nil)
+        graphQL: body, repository: repositoryID, includesAvatars: true)
     } catch { throw GitHubServiceError.malformedOutput }
     guard let rows else { throw GitHubServiceError.repositoryUnresolved }
     return rows
@@ -249,7 +249,7 @@ public struct GitHubService: Sendable {
     let detail: GitHubPullRequestSummary??
     do {
       detail = try GitHubParsers.pullRequestDetail(
-        graphQL: body, repository: id.repositoryID, includesAvatars: forwardedOwner == nil)
+        graphQL: body, repository: id.repositoryID, includesAvatars: true)
     } catch { throw GitHubServiceError.malformedOutput }
     guard let detail else { throw GitHubServiceError.repositoryUnresolved }
     guard let summary = detail, summary.id == id else { throw GitHubServiceError.malformedOutput }
@@ -456,8 +456,7 @@ public struct GitHubService: Sendable {
     _ data: Data, repository: GitHubRepositoryID
   ) throws -> [GitHubPullRequestSummary] {
     do {
-      return try GitHubParsers.pullRequests(
-        data, repository: repository, includesAvatars: forwardedOwner == nil)
+      return try GitHubParsers.pullRequests(data, repository: repository, includesAvatars: true)
     } catch {
       throw GitHubServiceError.malformedOutput
     }

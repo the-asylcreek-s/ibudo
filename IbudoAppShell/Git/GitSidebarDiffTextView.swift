@@ -145,8 +145,18 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder, The
     let additionWord: NSColor
     let deletionWord: NSColor
   }
-  /// Resolved once per theme; parsing palette hex per drawn line made scrolling expensive.
+  /// Resolved once per theme; parsing palette hex or rebuilding attributes per drawn line made scrolling expensive.
   private var resolvedChangeColors: ChangeColors?
+  private var resolvedNumberAttributes: [NSAttributedString.Key: Any]?
+  private var numberAttributes: [NSAttributedString.Key: Any] {
+    if let resolvedNumberAttributes { return resolvedNumberAttributes }
+    let attributes: [NSAttributedString.Key: Any] = [
+      .font: IbudoTheme.codeFont(offset: -2),
+      .foregroundColor: NSColor(AppChromeStyle.tertiaryText),
+    ]
+    resolvedNumberAttributes = attributes
+    return attributes
+  }
   private var changeColors: ChangeColors {
     if let resolvedChangeColors { return resolvedChangeColors }
     let additionHex = IbudoTheme.paletteHex(at: 14)
@@ -170,6 +180,7 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder, The
     // The text and word highlights bake theme colours in, so force a rebuild.
     foreground = nil
     resolvedChangeColors = nil
+    resolvedNumberAttributes = nil
     update(hunks: hunks)
   }
 
@@ -235,7 +246,7 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder, The
       layoutManager?.addTemporaryAttribute(.backgroundColor, value: color, forCharacterRange: range)
     }
     // Defer layout until size(for:) supplies the actual wrapping width.
-    setNeedsDisplay(bounds, avoidAdditionalLayout: true)
+    setNeedsDisplay(visibleRect.isEmpty ? bounds : visibleRect, avoidAdditionalLayout: true)
     invalidateIntrinsicContentSize()
   }
 
@@ -259,12 +270,16 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder, The
     guard !isRestoringNativeSelection, let onNativeSelection else { return }
     let endPosition = charRange.length == 0 ? charRange.location : NSMaxRange(charRange) - 1
     guard charRange.location != NSNotFound,
-      let first = rows.first(where: { NSLocationInRange(charRange.location, $0.range) }),
-      let last = rows.first(where: { NSLocationInRange(endPosition, $0.range) }),
-      let firstLine = first.line, let lastLine = last.line else {
+      let firstIndex = rowIndex(at: charRange.location),
+      let lastIndex = rowIndex(at: endPosition),
+      NSLocationInRange(charRange.location, rows[firstIndex].range),
+      NSLocationInRange(endPosition, rows[lastIndex].range),
+      let firstLine = rows[firstIndex].line, let lastLine = rows[lastIndex].line else {
       onNativeSelection(nil)
       return
     }
+    let first = rows[firstIndex]
+    let last = rows[lastIndex]
     func anchor(_ line: DiffLine, offset: Int) -> DiffLineAnchor {
       DiffLineAnchor(fileID: fileID, lineID: line.lineID,
         side: line.kind == .deletion ? .old : .new,
@@ -328,7 +343,7 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder, The
     if self.comments != comments || self.allowsComments != allowsComments {
       self.comments = comments
       self.allowsComments = allowsComments
-      setNeedsDisplay(bounds, avoidAdditionalLayout: true)
+      setNeedsDisplay(visibleRect.isEmpty ? bounds : visibleRect, avoidAdditionalLayout: true)
     }
   }
 
@@ -683,18 +698,26 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder, The
     }
   }
 
+  /// NSTextView passes its full bounds to `drawBackground(in:)` even when AppKit only paints one viewport tile.
+  /// Clipping to the current CGContext clip box keeps large-diff scrolling O(visible lines) while staying tile-safe.
+  private func clippedDrawRect(_ rect: NSRect) -> NSRect {
+    guard let clip = NSGraphicsContext.current?.cgContext.boundingBoxOfClipPath,
+      !clip.isNull, !clip.isInfinite
+    else { return rect }
+    return rect.intersection(clip)
+  }
+
   override func drawBackground(in rect: NSRect) {
-    super.drawBackground(in: rect)
+    let effectiveRect = clippedDrawRect(rect)
+    guard !effectiveRect.isEmpty else { return }
+    super.drawBackground(in: effectiveRect)
     let colors = changeColors
-    let numberAttributes: [NSAttributedString.Key: Any] = [
-      .font: IbudoTheme.codeFont(offset: -2),
-      .foregroundColor: NSColor(AppChromeStyle.tertiaryText)
-    ]
+    let numberAttributes = self.numberAttributes
     let collectsGutter = needsCommentGutter
     var geometries: [Int: (row: NSRect, firstLine: NSRect)] = [:]
     // One pass fills change backgrounds, gathers marker geometry and draws the line numbers.
     // NSTextView can tile text without calling draw(_:), so the gutter is drawn here too.
-    enumerateRows(in: rect) { row, fragment, firstFragment in
+    enumerateRows(in: effectiveRect) { index, row, fragment, firstFragment in
       let background: NSColor?
       if let region = self.conflictRegion, let line = row.line?.newLineNumber {
         background = GitSidebarConflictPresentation.backgroundColor(line: line, region: region)
@@ -710,7 +733,7 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder, The
         NSRect(x: 0, y: fragment.minY, width: self.bounds.width, height: fragment.height).fill()
       }
       if collectsGutter, row.line != nil, row.kind != .noNewline,
-        let index = self.rowIndex(at: row.range.location), geometries[index] == nil,
+        geometries[index] == nil,
         let layoutManager = self.layoutManager, let textContainer = self.textContainer {
         // Use the whole wrapped row so the marker does not move between drawing tiles.
         let glyphs = layoutManager.glyphRange(forCharacterRange: row.range, actualCharacterRange: nil)
@@ -732,15 +755,27 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder, The
     if collectsGutter { drawCommentGutter(geometries: geometries) }
   }
 
-  private func enumerateRows(in rect: NSRect, body: @escaping (Row, NSRect, Bool) -> Void) {
-    guard let layoutManager, let textContainer else { return }
+  private func enumerateRows(in rect: NSRect, body: @escaping (Int, Row, NSRect, Bool) -> Void) {
+    guard let layoutManager, let textContainer, !rows.isEmpty else { return }
     let glyphs = layoutManager.glyphRange(forBoundingRect: rect.offsetBy(dx: -textContainerOrigin.x, dy: -textContainerOrigin.y),
       in: textContainer)
+    var cursor: Int?
     layoutManager.enumerateLineFragments(forGlyphRange: glyphs) { fragment, _, _, glyphRange, _ in
       let character = layoutManager.characterIndexForGlyph(at: glyphRange.location)
-      guard let index = self.rowIndex(at: character) else { return }
+      let index: Int
+      if var current = cursor, character >= self.rows[current].range.location {
+        while current + 1 < self.rows.count, self.rows[current + 1].range.location <= character {
+          current += 1
+        }
+        index = current
+      } else if let found = self.rowIndex(at: character) {
+        index = found
+      } else {
+        return
+      }
+      cursor = index
       let row = self.rows[index]
-      body(row, fragment.offsetBy(dx: self.textContainerOrigin.x, dy: self.textContainerOrigin.y),
+      body(index, row, fragment.offsetBy(dx: self.textContainerOrigin.x, dy: self.textContainerOrigin.y),
         character == row.range.location)
     }
   }

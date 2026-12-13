@@ -26,6 +26,12 @@ func (s *Service) readPR(ctx context.Context, w *workflow, method string, reques
 	if method == "github.pr.checksBatch" {
 		return s.readChecksBatch(ctx, w, repo, request.Numbers, result)
 	}
+	if method == "github.pr.avatar" {
+		return s.readAvatar(ctx, w, repo, request.AvatarURL, result)
+	}
+	if method == "github.pr.commitAvatars" {
+		return s.readCommitAvatars(ctx, w, repo, request.Commits, result)
+	}
 	var definitions, viewer, selection string
 	var variables map[string]any
 	if method == "github.pr.current" || method == "github.pr.list" && request.Selection == "currentBranch" {

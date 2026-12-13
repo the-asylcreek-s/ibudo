@@ -73,8 +73,18 @@ struct ServerGitHubServiceTests {
         repositoryID: repository.id, selection: .initial, generation: 0)
       let rows = try await service.pullRequests(query)
       #expect(rows.map(\.url.absoluteString) == ["https://github.com/owner/repo/pull/7"])
-      #expect(rows.first?.author?.avatarURL == nil)
+      #expect(
+        rows.first?.author?.avatarURL?.absoluteString == "https://avatars.githubusercontent.com/u/1")
     }
+    let avatarService = GitAuthorAvatarService(executor: RejectUnexpectedGitHubHTTP())
+    let commitOID = String(repeating: "b", count: 40)
+    let prAvatar = GitAuthorAvatarSource.image(
+      host: "github.com", url: try #require(URL(string: "https://avatars.githubusercontent.com/u/1")))
+    let commitAvatar = GitAuthorAvatarSource.commit(commitOID, email: "owner@example.com")
+    let images = await avatarService.images(
+      repository: binding.repositoryID, sources: [prAvatar, commitAvatar], backend: backend)
+    #expect(images[prAvatar] == Data("avatar-bytes".utf8))
+    #expect(images[commitAvatar] == Data("avatar-bytes".utf8))
     let current: ServerGitHubReadResult<String?> = try await owner.read(.current)
     #expect(current.data == nil)
     let receipt = try await owner.begin(
@@ -85,8 +95,9 @@ struct ServerGitHubServiceTests {
       operationID: "forwarded-close")
     #expect(receipt.result?.outcome == .applied)
     #expect(await transport.operations == [
-      "github.pr.repository:", "github.pr.list:", "github.pr.current:",
-      "github.mutation.begin:forwarded-close",
+      "github.pr.repository:", "github.pr.list:",
+      "github.pr.repository:", "github.pr.commitAvatars:", "github.pr.avatar:",
+      "github.pr.current:", "github.mutation.begin:forwarded-close",
     ])
     #expect(throws: ServerServiceError.staleIdentity) {
       try ServerGitHubService.forwarded(
@@ -277,7 +288,9 @@ actor GitHubOwnerStub: ServerServiceTransport {
         "hostname": "test", "home": "/home", "os": "darwin",
         "directOwnerGUI": true, "serverOwnedStorage": true,
         "methods": ["github.pr.current"]
-          + (supportsList ? ["github.pr.repository", "github.pr.list"] : [])
+          + (supportsList
+            ? ["github.pr.repository", "github.pr.list", "github.pr.avatar", "github.pr.commitAvatars"]
+            : [])
           + (supportsChecks ? ["github.pr.checks"] : [])
           + (supportsChecksBatch ? ["github.pr.checksBatch"] : [])
           + (journal
@@ -444,6 +457,19 @@ actor GitHubOwnerStub: ServerServiceTransport {
       case "github.pr.current":
         result = [
           "repository": ["host": "github.com", "nameWithOwner": "owner/repo"], "data": NSNull(),
+        ]
+      case "github.pr.avatar":
+        result = [
+          "repository": ["host": "github.com", "nameWithOwner": "owner/repo"],
+          "data": ["body": Data("avatar-bytes".utf8).base64EncodedString()],
+        ]
+      case "github.pr.commitAvatars":
+        result = [
+          "repository": ["host": "github.com", "nameWithOwner": "owner/repo"],
+          "data": ["repository": [
+            "nameWithOwner": "owner/repo",
+            "c0": ["author": ["avatarUrl": "https://avatars.githubusercontent.com/u/1"]],
+          ]],
         ]
       default: throw ServerServiceError.unsupported
       }

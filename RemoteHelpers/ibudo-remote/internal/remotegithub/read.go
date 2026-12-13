@@ -28,6 +28,10 @@ type ReadRequest struct {
 	BaseRef string `json:"baseRef,omitempty"`
 	// Numbers lists the pull requests of github.pr.checksBatch.
 	Numbers []int32 `json:"numbers,omitempty"`
+	// AvatarURL is the allowlisted avatar image URL for github.pr.avatar.
+	AvatarURL string `json:"avatarUrl,omitempty"`
+	// Commits lists the 40-char commit OIDs of github.pr.commitAvatars.
+	Commits []string `json:"commits,omitempty"`
 }
 
 type ReadResult struct {
@@ -58,10 +62,24 @@ func (r ReadRequest) valid(method string) bool {
 	if method != "github.pr.checksBatch" && numbers != nil {
 		return false
 	}
+	commits := r.Commits
+	r.Commits = nil
+	if method != "github.pr.commitAvatars" && commits != nil {
+		return false
+	}
 	args := ReadRequest{Root: r.Root, Repository: r.Repository}
 	switch method {
 	case "github.pr.checksBatch":
 		if !validChecksNumbers(numbers) {
+			return false
+		}
+	case "github.pr.avatar":
+		if r.AvatarURL == "" || len(r.AvatarURL) > 4096 {
+			return false
+		}
+		args.AvatarURL = r.AvatarURL
+	case "github.pr.commitAvatars":
+		if !validCommitOIDs(commits) {
 			return false
 		}
 	case "github.pr.repository":

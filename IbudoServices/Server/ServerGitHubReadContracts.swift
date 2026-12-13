@@ -14,6 +14,10 @@ public enum ServerGitHubRead: Sendable {
   case head(fullRef: String, remote: String?)
   case createMetadata(field: GitHubCreateMetadataField, query: String?)
   case mergeAuthority(number: Int, baseRef: String? = nil)
+  /// Fetches an allowlisted avatar image through the repository owner.
+  case avatar(url: String)
+  /// Resolves commit author avatar URLs for up to 64 commit OIDs through the repository owner.
+  case commitAvatars(commits: [String])
 
   var method: String {
     switch self {
@@ -26,6 +30,8 @@ public enum ServerGitHubRead: Sendable {
     case .head: "head"
     case .createMetadata: "createMetadata"
     case .mergeAuthority: "mergeAuthority"
+    case .avatar: "avatar"
+    case .commitAvatars: "commitAvatars"
     }
   }
 }
@@ -63,7 +69,8 @@ struct ServerGitHubReadPayload: Encodable, Sendable {
   let read: ServerGitHubRead
 
   private enum CodingKeys: String, CodingKey {
-    case filter, selection, number, numbers, cursor, fullRef, remote, field, query, baseRef
+    case filter, selection, number, numbers, cursor, fullRef, remote, field, query, baseRef,
+      avatarUrl, commits
   }
 
   func encode(to encoder: Encoder) throws {
@@ -91,6 +98,10 @@ struct ServerGitHubReadPayload: Encodable, Sendable {
     case .createMetadata(let field, let query):
       try fields.encode(field.rawValue, forKey: .field)
       try fields.encodeIfPresent(query, forKey: .query)
+    case .avatar(let url):
+      try fields.encode(url, forKey: .avatarUrl)
+    case .commitAvatars(let commits):
+      try fields.encode(commits, forKey: .commits)
     }
   }
 }

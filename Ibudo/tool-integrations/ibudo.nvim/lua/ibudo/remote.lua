@@ -6,74 +6,46 @@ local dev_root = (uv.fs_realpath(dev_directory) or dev_directory) .. "/"
 local script = debug.getinfo(1, "S").source:sub(2)
 local source = uv.fs_realpath(script) or script
 local debug_plugin = source:sub(1, #dev_root) == dev_root
-local active_debug_route
 
-local function helper_environment(debug_route)
-  if debug_route == nil then
-    if active_debug_route ~= nil then
-      debug_route = active_debug_route
-    else
-      debug_route = debug_plugin or (not vim.env.TMUX and vim.env.IBUDO_REMOTE_TOOL_DEBUG == "1")
-    end
-  end
+local function helper_environment()
+  local debug_route = debug_plugin or (not vim.env.TMUX and vim.env.IBUDO_REMOTE_TOOL_DEBUG == "1")
   return { IBUDO_REMOTE_TOOL_DEBUG = debug_route and "1" or "" }
-end
-
-local function tmux_helper_candidates(env_helper)
-  local preferred_debug = debug_plugin
-  local preferred_path = vim.fn.expand(preferred_debug and "~/.ibudo/dev/tool-helper" or "~/.ibudo/tool-helper")
-  local fallback_path = vim.fn.expand(preferred_debug and "~/.ibudo/tool-helper" or "~/.ibudo/dev/tool-helper")
-  local candidates = {}
-  local primary_path = vim.fn.executable(preferred_path) == 1 and preferred_path or env_helper
-  if primary_path and primary_path ~= "" and vim.fn.executable(primary_path) == 1 then
-    candidates[#candidates + 1] = { path = primary_path, debug = preferred_debug }
-  end
-  if fallback_path ~= primary_path and vim.fn.executable(fallback_path) == 1 then
-    candidates[#candidates + 1] = { path = fallback_path, debug = not preferred_debug }
-  end
-  return candidates
 end
 
 function M.helper()
   local helper = vim.env.IBUDO_REMOTE_TOOL_HELPER
   local dual_helper = vim.env.IBUDO_REMOTE_TOOL_DUAL_HELPER
   if vim.env.TMUX and vim.env.TMUX_PANE then
-    local unavailable_fallback
-    for _, candidate in ipairs(tmux_helper_candidates(helper or dual_helper)) do
-      local options = { text = true, env = helper_environment(candidate.debug) }
-      local mode = vim.system({ candidate.path, "internal-tool-route-mode" }, options):wait(2000)
+    helper = helper or dual_helper
+    local current_helper = vim.fn.expand(debug_plugin and "~/.ibudo/dev/tool-helper" or "~/.ibudo/tool-helper")
+    if vim.fn.executable(current_helper) == 1 then
+      helper = current_helper
+    end
+    if helper and helper ~= "" and vim.fn.executable(helper) == 1 then
+      local options = { text = true, env = helper_environment() }
+      local mode = vim.system({ helper, "internal-tool-route-mode" }, options):wait(2000)
       if mode.code == 0 then
         if mode.stdout == "dual-comments-open" then
-          active_debug_route = candidate.debug
-          return candidate.path, true, true, true
+          return helper, true, true, true
         end
         if mode.stdout == "dual-comments" then
-          active_debug_route = candidate.debug
-          return candidate.path, true, true
+          return helper, true, true
         end
         if mode.stdout == "dual" or mode.stdout == "remote" then
-          active_debug_route = candidate.debug
-          return candidate.path, mode.stdout == "dual"
+          return helper, mode.stdout == "dual"
         end
-        if mode.stdout == "unavailable" and not vim.env.IBUDO_SOCKET_PATH and not unavailable_fallback then
-          unavailable_fallback = candidate
+        if mode.stdout == "unavailable" and not vim.env.IBUDO_SOCKET_PATH then
+          return helper
         end
-      else
-        local probe = vim.system({ candidate.path, "internal-tool-route" }, options):wait(2000)
-        if probe.code ~= 4 then
-          active_debug_route = candidate.debug
-          return candidate.path
-        end
+        return nil
+      end
+      local probe = vim.system({ helper, "internal-tool-route" }, options):wait(2000)
+      if probe.code ~= 4 then
+        return helper
       end
     end
-    if unavailable_fallback then
-      active_debug_route = unavailable_fallback.debug
-      return unavailable_fallback.path
-    end
-    active_debug_route = nil
     return nil
   end
-  active_debug_route = nil
   if dual_helper and dual_helper ~= "" then
     return dual_helper, true, vim.env.IBUDO_REMOTE_TOOL_COMMENTS == "1", vim.env.IBUDO_REMOTE_TOOL_OPEN == "1"
   end

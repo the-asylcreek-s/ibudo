@@ -48,13 +48,15 @@ final class ForwardedGitHubRuntime {
       else { return GitHubRemoteBackend(unavailable: repositoryID) }
       return GitHubRemoteBackend(server: server, binding: binding, forwardedGitHub: service)
     }
-    // Avatar fetches go through the owner's `github.avatar` command, which `perform` only serves
-    // for a backend without the forwarded read service.
+    // Forwarded avatar reads use the owner's typed `github.pr.avatar` and `github.pr.commitAvatars`
+    // RPCs because raw `github.*` commands are fenced to the local owner GUI.
     avatarBackend = { [weak graph] repositoryID in
       guard graph?.ownsDisplayedGit() == true, graph?.servicesAvailable == true,
-        let binding = try? await server.binding(for: repositoryID)
+        let binding = try? await server.binding(for: repositoryID),
+        let service = try? ServerGitHubService.forwarded(
+          client: client, handshake: handshake, binding: binding)
       else { return nil }
-      return GitHubRemoteBackend(server: server, binding: binding)
+      return GitHubRemoteBackend(server: server, binding: binding, forwardedGitHub: service)
     }
     let service = GitHubService()
     let reference = GitHubWorkflowExecutorReference()

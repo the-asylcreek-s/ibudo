@@ -6,6 +6,7 @@ import OSLog
 
 @MainActor
 struct RemoteFilePreviewContentLoader {
+  private static let pipelineDepth = 4
   let limits: LocalFilePreviewLimits
   let cacheRoot: URL
 
@@ -37,14 +38,16 @@ struct RemoteFilePreviewContentLoader {
         pathExtension: pathExtension.isEmpty ? nil : pathExtension), sniff: sniff)
     switch resolution {
     case .text:
+      let targetEnd = Int64(min(byteCount, limits.textReadByteLimit))
       var bytes = Data(data.prefix(limits.textReadByteLimit))
-      while bytes.count < min(byteCount, limits.textReadByteLimit) {
-        let next = try await read(
-          request, location: location, binding: binding, offset: Int64(bytes.count),
-          revision: revision, size: first.size,
-          maxBytes: min(
-            SSHRemoteFilesLimits.maximumReadBytes, limits.textReadByteLimit - bytes.count))
-        bytes.append(next.data!)
+      bytes.reserveCapacity(Int(targetEnd))
+      try await streamRemaining(
+        request, location: location, binding: binding,
+        startOffset: Int64(bytes.count), targetEnd: targetEnd,
+        firstChunkSize: data.count, revision: revision, size: first.size
+      ) { chunk in
+        bytes.append(chunk)
+        return true
       }
       let limits = self.limits
       let decodedContent = await Self.decodeText(
@@ -67,18 +70,24 @@ struct RemoteFilePreviewContentLoader {
       let writer = try await RemotePreviewFileWriter.open(
         cacheRoot: cacheRoot, pathExtension: pathExtension, initialChunk: data)
       var offset = Int64(data.count)
+      var oversizedCount: Int?
       do {
-        while offset < first.size {
-          let next = try await read(
-            request, location: location, binding: binding, offset: offset,
-            revision: revision, size: first.size)
-          guard next.data!.count <= byteLimit - Int(offset) else {
-            await writer.close()
-            let received = Int(offset) + next.data!.count
-            return (.oversized(byteCount: received, limit: byteLimit), received, .empty)
+        try await streamRemaining(
+          request, location: location, binding: binding,
+          startOffset: offset, targetEnd: first.size,
+          firstChunkSize: data.count, revision: revision, size: first.size
+        ) { chunk in
+          guard chunk.count <= byteLimit - Int(offset) else {
+            oversizedCount = Int(offset) + chunk.count
+            return false
           }
-          try await writer.write(next.data!)
-          offset += Int64(next.data!.count)
+          try await writer.write(chunk)
+          offset += Int64(chunk.count)
+          return true
+        }
+        if let received = oversizedCount {
+          await writer.close()
+          return (.oversized(byteCount: received, limit: byteLimit), received, .empty)
         }
         try Task.checkCancellation()
         guard binding.isCurrent() else { throw SSHRemoteFilesError.staleContext }
@@ -119,6 +128,68 @@ struct RemoteFilePreviewContentLoader {
       text: decoded.text, totalByteCount: byteCount, loadedByteCount: decoded.byteCount,
       lineLimit: limits.textLineLimit)
     return (decoded, content)
+  }
+
+  /// Pipelines fixed-size chunk reads after chunk 0 and delivers bytes strictly in offset order.
+  /// Falls back to sequential reads if the server returns short chunks.
+  private func streamRemaining(
+    _ request: FilePreviewRuntimeLoadRequest, location: RemoteFileLocation,
+    binding: RemoteFilePreviewRuntime.Binding,
+    startOffset: Int64, targetEnd: Int64, firstChunkSize: Int,
+    revision: String, size: Int64,
+    consume: (Data) async throws -> Bool
+  ) async throws {
+    var offset = startOffset
+    guard offset < targetEnd else { return }
+    let chunkSize = SSHRemoteFilesLimits.maximumReadBytes
+    let canPipeline = firstChunkSize == chunkSize && targetEnd - offset > Int64(chunkSize)
+    if canPipeline {
+      var requests: [(offset: Int64, maxBytes: Int)] = []
+      var cursor = offset
+      while cursor < targetEnd {
+        let count = Int(min(Int64(chunkSize), targetEnd - cursor))
+        requests.append((cursor, count))
+        cursor += Int64(count)
+      }
+      var nextLaunch = 0
+      var inFlight: [(expected: Int, task: Task<SSHRemoteFileRead, Error>)] = []
+      defer { inFlight.forEach { $0.task.cancel() } }
+      var shortRead = false
+      while nextLaunch < requests.count || !inFlight.isEmpty {
+        try Task.checkCancellation()
+        while inFlight.count < Self.pipelineDepth, nextLaunch < requests.count {
+          let item = requests[nextLaunch]
+          nextLaunch += 1
+          let task = Task { @MainActor in
+            try await self.read(
+              request, location: location, binding: binding, offset: item.offset,
+              revision: revision, size: size, maxBytes: item.maxBytes)
+          }
+          inFlight.append((item.maxBytes, task))
+        }
+        let next = inFlight.removeFirst()
+        let chunk = try await next.task.value
+        let data = chunk.data!
+        let keepGoing = try await consume(data)
+        offset += Int64(data.count)
+        if !keepGoing { return }
+        if data.count < next.expected {
+          shortRead = true
+          break
+        }
+      }
+      guard shortRead else { return }
+    }
+    while offset < targetEnd {
+      let maxBytes = Int(min(Int64(chunkSize), targetEnd - offset))
+      let next = try await read(
+        request, location: location, binding: binding, offset: offset,
+        revision: revision, size: size, maxBytes: maxBytes)
+      let chunk = next.data!
+      let keepGoing = try await consume(chunk)
+      offset += Int64(chunk.count)
+      if !keepGoing { return }
+    }
   }
 
   private func read(

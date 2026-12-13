@@ -1,3 +1,4 @@
+import AppKit
 import CryptoKit
 import Foundation
 import IbudoCore
@@ -58,5 +59,37 @@ final class GitSidebarReviewFingerprintTests: XCTestCase {
     }
     let expected = digest.finalize().map { String(format: "%02x", $0) }.joined()
     XCTAssertEqual(GitSidebarDiffState.reviewFingerprint(file), expected)
+  }
+
+  func testDiffTextViewClipsBackgroundDrawingToGraphicsContextClipRect() {
+    let lines = (1...2_000).map { index in
+      DiffLine(
+        lineID: "l:\(index)", kind: .addition, oldLineNumber: nil, newLineNumber: index,
+        content: "2026-12-13T12:00:00Z INFO diff-scroll-clip-test line \(index)")
+    }
+    let hunk = DiffHunk(
+      hunkID: "h0", header: "@@ -0,0 +1,2000 @@",
+      oldRange: DiffRange(start: 0, count: 0), newRange: DiffRange(start: 1, count: 2_000),
+      lines: lines)
+    let view = GitSidebarDiffTextView()
+    view.update(hunks: [hunk])
+    let size = view.size(for: 760)
+    view.frame = NSRect(origin: .zero, size: size)
+    XCTAssertGreaterThan(size.height, 20_000)
+
+    let rep = NSBitmapImageRep(
+      bitmapDataPlanes: nil, pixelsWide: 760, pixelsHigh: 600, bitsPerSample: 8,
+      samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+      bytesPerRow: 0, bitsPerPixel: 0)!
+    let context = NSGraphicsContext(bitmapImageRep: rep)!
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = context
+    context.cgContext.clip(to: CGRect(x: 0, y: 10_000, width: 760, height: 600))
+    let started = ContinuousClock.now
+    // Simulate NSTextView passing its full bounds while Core Graphics clips to the viewport tile.
+    view.drawBackground(in: view.bounds)
+    let elapsed = ContinuousClock.now - started
+    NSGraphicsContext.restoreGraphicsState()
+    XCTAssertLessThan(elapsed, .milliseconds(100))
   }
 }
