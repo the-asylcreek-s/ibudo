@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import IbudoCore
 
@@ -117,11 +118,16 @@ public struct GitLocalRepositoryFiles: GitRepositoryFiles {
   private func info(of url: URL) throws -> GitRepositoryFileInfo {
     do {
       let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .isDirectoryKey, .fileSizeKey, .contentModificationDateKey])
+      var st = Darwin.stat()
+      let modTimeNS: Int64? =
+        Darwin.lstat(url.path, &st) == 0
+        ? Int64(st.st_mtimespec.tv_sec) * 1_000_000_000 + Int64(st.st_mtimespec.tv_nsec)
+        : values.contentModificationDate.map { Int64($0.timeIntervalSince1970 * 1_000_000_000) }
       return GitRepositoryFileInfo(
         kind: values.isSymbolicLink == true ? .symlink : values.isDirectory == true ? .directory
           : values.isRegularFile == true ? .regular : .unavailable,
         size: Int64(values.fileSize ?? 0),
-        modTimeNS: values.contentModificationDate.map { Int64($0.timeIntervalSince1970 * 1_000_000_000) })
+        modTimeNS: modTimeNS)
     } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
       return GitRepositoryFileInfo(kind: .missing)
     }

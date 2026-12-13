@@ -182,12 +182,15 @@ func (g *sshRemoteGit) execute(ctx context.Context, request gitrepository.Reques
 	if err != nil {
 		return failure("invalid_request")
 	}
-	pending, err := client.StartRequest(sshclient.GitChannel, payload)
+	pending, err := client.StartRequestContext(ctx, sshclient.GitChannel, payload)
 	if errors.Is(err, sshclient.ErrRequestBudget) {
 		if canRenew && g.retire(client) {
 			return g.execute(ctx, originalRequest, input, emit, false)
 		}
 		return failure("unavailable")
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return gitrepository.Result{ExitCode: 1, Code: "interrupted", Cancelled: true}
 	}
 	// A non-budget write failure may already have reached the remote helper.
 	if emit(gitrepository.Event{Kind: "dispatched"}) != nil || err != nil {

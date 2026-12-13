@@ -10,6 +10,7 @@ var ErrRequestBudget = errors.New("helper request history exhausted")
 func (c *Client) Retire() {
 	c.mu.Lock()
 	c.retiring = true
+	c.notifySlotLocked()
 	drained := len(c.pending) == 0 && len(c.incoming) == 0
 	c.mu.Unlock()
 	if drained {

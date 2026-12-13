@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 	"time"
 
@@ -268,5 +269,40 @@ func TestSSHGitCapabilitiesUseLazyGitChannel(t *testing.T) {
 	}
 	if _, code := h.executeSSHGit(context.Background(), "ssh.git.capabilities", request); code != "stale_generation" {
 		t.Fatalf("replaced helper capability query: %q", code)
+	}
+}
+
+func TestSSHGitQueuesMoreThanEightConcurrentReads(t *testing.T) {
+	t.Parallel()
+	_, remote, repo := sshGitFixture(t)
+	content := make([]byte, 24*gitrepository.ChunkBytes)
+	for i := range content {
+		content[i] = byte('a' + (i % 26))
+	}
+	if err := os.WriteFile(filepath.Join(repo.Root, "large.txt"), content, 0600); err != nil {
+		t.Fatal(err)
+	}
+	const concurrent = 24
+	var wg sync.WaitGroup
+	errs := make(chan error, concurrent)
+	for i := 0; i < concurrent; i++ {
+		wg.Add(1)
+		go func(chunk int) {
+			defer wg.Done()
+			offset := int64(chunk * gitrepository.ChunkBytes)
+			req := gitrepository.Request{
+				Method: "git.read", Repository: repo.Token, Root: repo.Root,
+				Path: "large.txt", Offset: offset, MaxBytes: gitrepository.ChunkBytes,
+			}
+			result := remote.Execute(context.Background(), req, nil, func(gitrepository.Event) error { return nil })
+			if result.ExitCode != 0 || len(result.Data) != gitrepository.ChunkBytes {
+				errs <- fmt.Errorf("chunk %d: exit=%d code=%q bytes=%d", chunk, result.ExitCode, result.Code, len(result.Data))
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
 	}
 }

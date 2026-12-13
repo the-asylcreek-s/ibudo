@@ -140,31 +140,41 @@ public final class GitWorkingTreeDiffService: @unchecked Sendable {
     -> [String: DiffStats]
   {
     try validate(request.repositoryID)
-    var stats: [String: DiffStats] = [:]
-    for lane in Self.trackedLanes(request) {
-      let base = lane == .staged ? try await resolveStagedBase(request) : nil
-      let args = statisticsArguments(for: lane, stagedBase: base)
-      let result = try await runSidebarRead(args, request: request, limit: 2 * 1_024 * 1_024)
-      guard !result.stdoutTruncated else { throw GitWorkingTreeDiffError.commandFailed }
-      stats.merge(parseNumstat(result.stdout), uniquingKeysWith: Self.sum)
-    }
+    let lanes = Self.trackedLanes(request)
     let untrackedPaths = request.workingTree.changedFiles
       .filter { $0.isInUncommittedScope && Self.isUntracked($0) }.map(\.path)
     let loader = untrackedLoader
-    let untrackedStats: [DiffStats?]
-    do {
-      untrackedStats = try await boundedOrderedMap(untrackedPaths, limit: 4) { path in
-        try await loader.statistics(
-          repositoryID: request.repositoryID, path: path, byteLimit: 2 * 1_024 * 1_024)
+    async let stagedStats: [String: DiffStats] =
+      lanes.contains(.staged) ? sidebarLaneStatistics(.staged, request: request) : [:]
+    async let unstagedStats: [String: DiffStats] =
+      lanes.contains(.unstaged) ? sidebarLaneStatistics(.unstaged, request: request) : [:]
+    async let untrackedStats: [DiffStats?] = {
+      do {
+        return try await boundedOrderedMap(untrackedPaths, limit: 4) { path in
+          try await loader.statistics(
+            repositoryID: request.repositoryID, path: path, byteLimit: 2 * 1_024 * 1_024)
+        }
+      } catch is CancellationError {
+        throw GitWorkingTreeDiffError.cancelled
       }
-    } catch is CancellationError {
-      throw GitWorkingTreeDiffError.cancelled
-    }
-    for (path, untracked) in zip(untrackedPaths, untrackedStats) {
+    }()
+    var stats = try await stagedStats
+    stats.merge(try await unstagedStats, uniquingKeysWith: Self.sum)
+    for (path, untracked) in zip(untrackedPaths, try await untrackedStats) {
       guard let untracked else { continue }
       stats[path] = stats[path].map { Self.sum($0, untracked) } ?? untracked
     }
     return stats
+  }
+
+  private func sidebarLaneStatistics(
+    _ lane: DiffLaneIdentity, request: GitWorkingTreeDiffRequest
+  ) async throws -> [String: DiffStats] {
+    let base = lane == .staged ? try await resolveStagedBase(request) : nil
+    let args = statisticsArguments(for: lane, stagedBase: base)
+    let result = try await runSidebarRead(args, request: request, limit: 2 * 1_024 * 1_024)
+    guard !result.stdoutTruncated else { throw GitWorkingTreeDiffError.commandFailed }
+    return parseNumstat(result.stdout)
   }
 
   static func isUntracked(_ status: GitChangedFile) -> Bool {
@@ -508,39 +518,49 @@ public final class GitWorkingTreeDiffService: @unchecked Sendable {
     _ request: GitWorkingTreeDiffRequest
   ) async throws -> [DiffLaneIdentity: [String: DiffStats]] {
     let includedStatuses = request.workingTree.changedFiles.filter(\.isInUncommittedScope)
-    var statsByLane: [DiffLaneIdentity: [String: DiffStats]] = [:]
-    for lane in Self.trackedLanes(request) {
-      let stagedBase = lane == .staged ? try await resolveStagedBase(request) : nil
-      let result = await commandRunner.run(
-        GitCommandRequest(
-          repoRoot: request.repoRoot, repositoryID: request.repositoryID,
-          arguments: statisticsArguments(for: lane, stagedBase: stagedBase),
-          timeout: timeout,
-          requestID: request.requestID,
-          stdoutLimit: .max,
-          stderrLimit: 65_536
-        ))
-      if Task.isCancelled || result.cancelled { throw GitWorkingTreeDiffError.cancelled }
-      if result.timedOut { throw GitWorkingTreeDiffError.timeout }
-      guard result.succeeded else { throw GitWorkingTreeDiffError.commandFailed }
-      statsByLane[lane] = parseNumstat(result.stdout)
-    }
-
-    // Counting an untracked file's lines reads it in full, so read several at once.
+    let lanes = Self.trackedLanes(request)
     let untrackedPaths = includedStatuses.filter(Self.isUntracked).map(\.path)
     let loader = untrackedLoader
-    let untrackedStats: [DiffStats]
-    do {
-      untrackedStats = try await boundedOrderedMap(untrackedPaths, limit: 4) { path in
-        try await loader.statistics(repositoryID: request.repositoryID, path: path)
+    async let stagedStats: [String: DiffStats]? =
+      lanes.contains(.staged) ? metadataLaneStatistics(.staged, request: request) : nil
+    async let unstagedStats: [String: DiffStats]? =
+      lanes.contains(.unstaged) ? metadataLaneStatistics(.unstaged, request: request) : nil
+    // Counting an untracked file's lines reads it in full, so read several at once.
+    async let untrackedStats: [DiffStats] = {
+      do {
+        return try await boundedOrderedMap(untrackedPaths, limit: 4) { path in
+          try await loader.statistics(repositoryID: request.repositoryID, path: path)
+        }
+      } catch is CancellationError {
+        throw GitWorkingTreeDiffError.cancelled
       }
-    } catch is CancellationError {
-      throw GitWorkingTreeDiffError.cancelled
-    }
-    for (path, stats) in zip(untrackedPaths, untrackedStats) {
+    }()
+    var statsByLane: [DiffLaneIdentity: [String: DiffStats]] = [:]
+    if let staged = try await stagedStats { statsByLane[.staged] = staged }
+    if let unstaged = try await unstagedStats { statsByLane[.unstaged] = unstaged }
+    for (path, stats) in zip(untrackedPaths, try await untrackedStats) {
       statsByLane[.unstaged, default: [:]][path] = stats
     }
     return statsByLane
+  }
+
+  private func metadataLaneStatistics(
+    _ lane: DiffLaneIdentity, request: GitWorkingTreeDiffRequest
+  ) async throws -> [String: DiffStats] {
+    let stagedBase = lane == .staged ? try await resolveStagedBase(request) : nil
+    let result = await commandRunner.run(
+      GitCommandRequest(
+        repoRoot: request.repoRoot, repositoryID: request.repositoryID,
+        arguments: statisticsArguments(for: lane, stagedBase: stagedBase),
+        timeout: timeout,
+        requestID: request.requestID,
+        stdoutLimit: .max,
+        stderrLimit: 65_536
+      ))
+    if Task.isCancelled || result.cancelled { throw GitWorkingTreeDiffError.cancelled }
+    if result.timedOut { throw GitWorkingTreeDiffError.timeout }
+    guard result.succeeded else { throw GitWorkingTreeDiffError.commandFailed }
+    return parseNumstat(result.stdout)
   }
 
   private func statisticsArguments(

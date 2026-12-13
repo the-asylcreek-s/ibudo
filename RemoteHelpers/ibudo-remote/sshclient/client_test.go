@@ -5,10 +5,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -215,4 +217,113 @@ func TestOversizedRequestsDoNotExhaustLiveHelper(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("helper failed to stop")
 	}
+}
+
+func TestStartRequestContextQueuesPastGitPendingLimit(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	clientSide, serverSide := net.Pipe()
+	defer serverSide.Close()
+	a := &Artifact{Platform: "darwin-arm64", SHA256: strings.Repeat("a", 64), Capabilities: []Capability{protocol.GitTransport}}
+	release := make(chan struct{})
+	seen := make(chan string, 16)
+	serverDone := make(chan struct{})
+	go func() {
+		defer close(serverDone)
+		reader := bufio.NewReader(serverSide)
+		line, err := reader.ReadBytes('\n')
+		if err != nil {
+			return
+		}
+		var hello protocol.ClientHello
+		if json.Unmarshal(line, &hello) != nil {
+			return
+		}
+		resp, _ := protocol.MakeServerHello(hello, a.Platform, a.SHA256, a.Capabilities)
+		_ = json.NewEncoder(serverSide).Encode(resp)
+		var writeMu sync.Mutex
+		for {
+			line, err := reader.ReadBytes('\n')
+			if err != nil {
+				return
+			}
+			frame, err := protocol.DecodeFrameLine(line, protocol.Git)
+			if err != nil || frame.MessageKind != protocol.RequestKind {
+				continue
+			}
+			seen <- frame.RequestID
+			go func(id string) {
+				<-release
+				reply, _ := protocol.EncodeFrameLine(Frame{
+					ProtocolVersion: 1, Channel: GitChannel, RequestID: id,
+					Sequence: 1, MessageKind: protocol.ResponseKind, Payload: []byte(`{"exitCode":0}`),
+				})
+				writeMu.Lock()
+				_, _ = serverSide.Write(reply)
+				writeMu.Unlock()
+			}(frame.RequestID)
+		}
+	}()
+	c, err := Connect(ctx, clientSide, Git, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+
+	// Fill all 8 Git pending slots first.
+	held := make([]*Request, 8)
+	for i := range held {
+		req, err := c.StartRequestContext(ctx, GitChannel, []byte(`{"method":"git.stat"}`))
+		if err != nil {
+			t.Fatalf("slot %d failed: %v", i, err)
+		}
+		held[i] = req
+		<-seen
+	}
+
+	// A cancelled context waiting for slot 9 fails with context.Canceled without closing the client.
+	cancelCtx, cancelWait := context.WithCancel(ctx)
+	cancelErr := make(chan error, 1)
+	go func() {
+		_, err := c.StartRequestContext(cancelCtx, GitChannel, []byte(`{"method":"git.stat"}`))
+		cancelErr <- err
+	}()
+	cancelWait()
+	if err := <-cancelErr; !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled waiter got %v, want context.Canceled", err)
+	}
+
+	// Four more concurrent callers queue and succeed as soon as the first 8 finish.
+	var wg sync.WaitGroup
+	errs := make(chan error, 4)
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			req, err := c.StartRequestContext(ctx, GitChannel, []byte(`{"method":"git.stat"}`))
+			if err != nil {
+				errs <- err
+				return
+			}
+			_, err = req.Next(ctx)
+			errs <- err
+		}()
+	}
+
+	close(release)
+	for _, req := range held {
+		if _, err := req.Next(ctx); err != nil {
+			t.Fatalf("held request failed: %v", err)
+		}
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("queued request failed: %v", err)
+		}
+	}
+	c.Close()
+	<-serverDone
 }

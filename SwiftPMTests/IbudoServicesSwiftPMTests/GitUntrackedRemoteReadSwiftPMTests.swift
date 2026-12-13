@@ -98,6 +98,78 @@ final class GitUntrackedRemoteReadSwiftPMTests: XCTestCase {
     let afterSecond = await files.snapshot().offsets.count
     XCTAssertEqual(afterSecond, afterFirst * 2)
   }
+
+  func testSidebarAndMetadataStatisticsShareCacheAcrossByteLimits() async throws {
+    let lines = (0..<18_001).map { "line \($0) padding text for realistic chunk size\n" }.joined()
+    let files = LatencyFiles(content: Data(lines.utf8))
+    let loader = GitUntrackedDiffLoader(files: files)
+    let sidebar = try await loader.statistics(
+      repositoryID: repositoryID, path: "untracked-large.log", byteLimit: 2 * 1_024 * 1_024)
+    XCTAssertEqual(sidebar, DiffStats(additions: 18_001, deletions: 0))
+    let afterSidebar = await files.snapshot().offsets.count
+    XCTAssertGreaterThan(afterSidebar, 0)
+
+    let metadata = try await loader.statistics(
+      repositoryID: repositoryID, path: "untracked-large.log", byteLimit: nil)
+    XCTAssertEqual(metadata, sidebar)
+    let afterMetadata = await files.snapshot().offsets.count
+    XCTAssertEqual(afterMetadata, afterSidebar, "Unlimited and bounded stats must not evict each other")
+
+    // Sidebar load with lineLimit also reuses the cached count without reading a single chunk.
+    let preview = try await loader.load(
+      repositoryID: repositoryID, path: "untracked-large.log", generation: 1, fileIndex: 0,
+      byteLimit: 2 * 1_024 * 1_024, lineLimit: 10_000)
+    XCTAssertEqual(preview.fallback, .metadataOnly(reason: "sidebar_preview_limit"))
+    let afterPreview = await files.snapshot().offsets.count
+    XCTAssertEqual(afterPreview, afterSidebar)
+  }
+
+  func testLoadStopsEarlyOnLineLimitAndCachesUnchangedContent() async throws {
+    let lines = (0..<18_001).map { "line \($0) padding text for realistic chunk size\n" }.joined()
+    let data = Data(lines.utf8)
+    let totalChunks = (data.count + GitRemoteLimits.chunkBytes - 1) / GitRemoteLimits.chunkBytes
+    let files = LatencyFiles(content: data)
+    let loader = GitUntrackedDiffLoader(files: files)
+
+    let preview = try await loader.load(
+      repositoryID: repositoryID, path: "untracked-large.log", generation: 1, fileIndex: 0,
+      byteLimit: 2 * 1_024 * 1_024, lineLimit: 10_000)
+    XCTAssertEqual(preview.fallback, .metadataOnly(reason: "sidebar_preview_limit"))
+    let previewReads = await files.snapshot().offsets.count
+    XCTAssertLessThan(previewReads, totalChunks, "Line-limited load should stop before reading the whole file")
+
+    // Full load caches unchanged content across revalidation polls.
+    let full1 = try await loader.load(
+      repositoryID: repositoryID, path: "untracked-large.log", generation: 1, fileIndex: 0)
+    XCTAssertEqual(full1.hunks?.first?.lines.count, 18_001)
+    let afterFull1 = await files.snapshot().offsets.count
+    let full2 = try await loader.load(
+      repositoryID: repositoryID, path: "untracked-large.log", generation: 2, fileIndex: 3)
+    XCTAssertEqual(full2.fileID, "unstaged:2:untracked:3")
+    XCTAssertEqual(full2.hunks?.first?.lines.count, 18_001)
+    let afterFull2 = await files.snapshot().offsets.count
+    XCTAssertEqual(afterFull2, afterFull1, "Unchanged untracked file must not stream again on revalidation")
+
+    // A new mtime invalidates the rendered cache.
+    await files.setModTime(2)
+    _ = try await loader.load(
+      repositoryID: repositoryID, path: "untracked-large.log", generation: 3, fileIndex: 0)
+    let afterTouch = await files.snapshot().offsets.count
+    XCTAssertGreaterThan(afterTouch, afterFull2)
+  }
+
+  func testTransientTransportErrorThrowsInsteadOfUnavailableFallback() async throws {
+    let files = LatencyFiles(content: Data("hello\n".utf8))
+    await files.setReadError(GitRemoteTransportError.interrupted(didStart: false, dispatched: true))
+    let loader = GitUntrackedDiffLoader(files: files)
+    do {
+      _ = try await loader.load(
+        repositoryID: repositoryID, path: "a.txt", generation: 1, fileIndex: 0)
+      XCTFail("Expected transient transport error to propagate")
+    } catch let error as GitRemoteTransportError {
+      XCTAssertEqual(error, .interrupted(didStart: false, dispatched: true))
+    }
+  }
 }
 
 /// A one-file remote whose reads take time, so overlapping reads are observable.
@@ -107,6 +179,7 @@ private actor LatencyFiles: GitRepositoryFiles {
   private var reportedSize: Int64?
   private var modTime: Int64?
   private var kind = GitRepositoryFileInfo.Kind.regular
+  private var readError: (any Error)?
   private var recorded = Snapshot()
   private var inFlight = 0
 
@@ -120,6 +193,7 @@ private actor LatencyFiles: GitRepositoryFiles {
   func setModTime(_ value: Int64) { modTime = value }
   func setContent(_ value: Data) { content = value }
   func setKind(_ value: GitRepositoryFileInfo.Kind) { kind = value }
+  func setReadError(_ error: (any Error)?) { readError = error }
 
   func stat(repositoryID: GitRepositoryID, path: String) async throws -> GitRepositoryFileInfo {
     GitRepositoryFileInfo(
@@ -129,6 +203,7 @@ private actor LatencyFiles: GitRepositoryFiles {
   func read(repositoryID: GitRepositoryID, path: String, offset: Int64, maxBytes: Int)
     async throws -> Data
   {
+    if let readError { throw readError }
     recorded.offsets.append(offset)
     inFlight += 1
     recorded.maxInFlight = max(recorded.maxInFlight, inFlight)
