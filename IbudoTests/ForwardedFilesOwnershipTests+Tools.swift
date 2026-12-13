@@ -768,4 +768,32 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(
       handlers.toggleNoiseAvailability(ActionRequest(id: "file_tree.toggle_noise"), context), unavailable)
   }
+
+  func testForwardedToolsChangesWaitWakesWithoutPolling() async throws {
+    ForwardedToolsRuntime.defaultPollIntervalForTesting = .seconds(60)
+    let owner = FilesOwnerFixture(
+      replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))])
+    let (local, graph) = try await makeRuntime(
+      owner: owner,
+      methods: ["tools.read", "tools.action", "changes.wait"],
+      changeDomains: ["tools"])
+
+    // Wait for the initial read and the idle `changes.wait` subscription.
+    for _ in 0..<200 {
+      if await owner.toolsWaitCount >= 1 { break }
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    let initialWaits = await owner.toolsWaitCount
+    XCTAssertGreaterThanOrEqual(initialWaits, 1, "Expected ForwardedToolsRuntime to subscribe via changes.wait")
+    let readsWhileIdle = await owner.toolRequests.count
+    try await Task.sleep(for: .milliseconds(50))
+    let readsAfterIdle = await owner.toolRequests.count
+    XCTAssertEqual(readsAfterIdle, readsWhileIdle, "Idle changes.wait must not poll tools.read")
+
+    // Publishing tools wakes `changes.wait` immediately despite the 60s poll interval.
+    await owner.publishTools(hostToolSnapshot(incarnation: "wake-1", epoch: "epoch"))
+    try await waitForHostToolRow("tool-buffer", local: local, graph: graph, incarnation: "wake-1")
+    let waitsAfterWake = await owner.toolsWaitCount
+    XCTAssertGreaterThanOrEqual(waitsAfterWake, initialWaits + 1)
+  }
 }

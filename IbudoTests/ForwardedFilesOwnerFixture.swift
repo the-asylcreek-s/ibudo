@@ -31,6 +31,8 @@ actor FilesOwnerFixture: ServerServiceTransport {
   private(set) var watchedFiles: [String] = []
   private var failFirstSearch: Bool
   private var toolSnapshots: [String: RemoteToolSnapshotEvent] = [:]
+  private(set) var toolsRevision: UInt64 = 0
+  private(set) var toolsWaitCount = 0
   private var toolReadsDisconnected = false
   private(set) var failedToolReads = 0
 
@@ -40,6 +42,7 @@ actor FilesOwnerFixture: ServerServiceTransport {
 
   func removeTools(for paneID: String) {
     toolSnapshots.removeValue(forKey: paneID)
+    toolsRevision += 1
   }
 
   private var unreachable = false
@@ -55,6 +58,7 @@ actor FilesOwnerFixture: ServerServiceTransport {
 
   func publishTools(_ snapshot: RemoteToolSnapshotEvent) {
     toolSnapshots[snapshot.address.paneContentID] = snapshot
+    toolsRevision += 1
   }
 
   func setToolExpiryFixture(ttl: Int, unixMillis: Int64) {
@@ -166,6 +170,23 @@ actor FilesOwnerFixture: ServerServiceTransport {
     }
     if method.hasPrefix("composer.") {
       return try await exchangeComposer(method, call: call)
+    }
+    if method == "changes.wait",
+      let payload = call["payload"] as? [String: Any],
+      payload["domains"] as? [String] == ["tools"]
+    {
+      toolsWaitCount += 1
+      let after = (payload["toolsAfter"] as? UInt64)
+        ?? (payload["toolsAfter"] as? Int).map(UInt64.init) ?? 0
+      while toolsRevision <= after { try await Task.sleep(for: .milliseconds(5)) }
+      return try JSONSerialization.data(withJSONObject: [
+        "type": "service",
+        "service": [
+          "id": try XCTUnwrap(call["id"] as? String), "version": 1, "revision": 1,
+          "result": ["toolsRevision": toolsRevision],
+          "identity": ["serverID": identity.serverID, "epoch": toolReplyEpoch ?? identity.epoch],
+        ],
+      ])
     }
     if method == "changes.wait",
       let payload = call["payload"] as? [String: Any],
@@ -367,10 +388,11 @@ actor FilesOwnerFixture: ServerServiceTransport {
           "incarnation": snapshot.address.remoteCapabilitySessionID,
           "expiresInMs": toolExpiryFixture?.ttl ?? 15_000,
           "expiresAtUnixMs": toolExpiryFixture?.unixMillis ?? Int64(Date().addingTimeInterval(15).timeIntervalSince1970 * 1000),
+          "toolsRevision": toolsRevision,
           "snapshot": try JSONSerialization.jsonObject(with: JSONEncoder().encode(snapshot)),
         ]
       } else {
-        result = ["terminalID": terminal, "state": "unavailable"]
+        result = ["terminalID": terminal, "state": "unavailable", "toolsRevision": toolsRevision]
       }
     case "tools.action":
       let action = try XCTUnwrap(payload["action"])

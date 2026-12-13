@@ -819,7 +819,8 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     confirmPaletteAction: @escaping @MainActor (ActionConfirmationPrompt) -> Bool = { _ in false },
     localControlEndpointFactory: LocalControlEndpointFactory? = nil,
     sshProfiles: SSHProfileRuntimeStore = SSHProfileRuntimeStore(loadProfiles: { [] }),
-    usesSystemPasteboard: Bool = false
+    usesSystemPasteboard: Bool = false,
+    changeDomains: [String] = []
   ) async throws -> (IbudoRuntime, ForwardedWorkspaceGraph) {
     // Ghostty reads `.general` itself, so a test pasting through a real terminal needs it.
     let board = usesSystemPasteboard ? NSPasteboard.general : pasteboard
@@ -844,14 +845,16 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
       let (owner, methods) = reconnect.flatMap {
         $0.owner.identity.epoch == epoch ? $0 : nil
       } ?? (owner, methods)
+      var infoObject: [String: Any] = [
+        "hostname": "owner", "home": "/remote-home", "os": "darwin",
+        "methods": Array(
+          ServerSessionService.methods.union([ServerSessionStream.method]).union(methods)),
+        "hostDefaults": true, "sessionLayoutCleanup": true,
+      ]
+      if !changeDomains.isEmpty { infoObject["changeDomains"] = changeDomains }
       let info = try JSONDecoder().decode(
         ServerInfo.self,
-        from: JSONSerialization.data(withJSONObject: [
-          "hostname": "owner", "home": "/remote-home", "os": "darwin",
-          "methods": Array(
-            ServerSessionService.methods.union([ServerSessionStream.method]).union(methods)),
-          "hostDefaults": true, "sessionLayoutCleanup": true,
-        ]))
+        from: JSONSerialization.data(withJSONObject: infoObject))
       let handshake = ServerHandshake(
         info: info, cursor: ServerChangeCursor(identity: owner.identity, revision: 1))
       let loaded = try await ServerSessionService.loadForwarded(
@@ -878,7 +881,9 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     runtime.apply(listing, identity: viewer.identity)
     try await waitForFiles { runtime.connectedGraph(for: owner.identity.serverID) != nil }
     let graph = try XCTUnwrap(runtime.connectedGraph(for: owner.identity.serverID))
-    graph.tools.pollInterval = .milliseconds(10)
+    if changeDomains.isEmpty {
+      graph.tools.pollInterval = .milliseconds(10)
+    }
     paneServer = graph.standInPaneCreateServer()
     let selection = runtime.dispatchSwitcherAction(
       .select(
