@@ -524,6 +524,7 @@ targets:
           - SSHSecretInsertionSignedHostAcceptanceTests.swift
           - SSHSecretInsertionEvidenceRuntimeFixture.swift
           - FileWatchProductionSmokeTests.swift
+          - TmuxNvimRealToolTests.swift
           - GitRepositoryWatchProductionSmokeTests.swift
           - GitRepositoryExecutionRuntimeTests.swift
           - GitRepositoryExecutionRuntimeTests+GitHubRefresh.swift
