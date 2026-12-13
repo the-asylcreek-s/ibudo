@@ -609,9 +609,15 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
 
   private func rowCacheKey(_ captured: ActionContextSnapshot) -> CommandPaletteRowCacheKey {
     let controller = inputs.controllerReference.controller
+    let runtime = inputs.runtimeReference.runtime
+    let composerDraft = captured.workspaceTab.flatMap { tabContext in
+      runtime?.tabStore(containing: tabContext.id)?.tabs
+        .first(where: { $0.id == tabContext.id })?.composerState.composerDraft
+    }
     return CommandPaletteRowCacheKey(
       session: controller?.searchSessionID ?? 0, revision: controller?.searchRowsRevision ?? 0,
-      context: captured, scopeID: activeScope?.id)
+      context: captured, scopeID: activeScope?.id, composerDraft: composerDraft,
+      remoteServersRevision: runtime?.remoteServers.snapshotRevision ?? 0)
   }
 
   /// Typing reuses these; opening the palette or any source refresh rebuilds them.
@@ -722,18 +728,22 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
   static func observeWorkspaceSwitcher(
     controller: CommandPaletteController, runtimeReference: RuntimeReference
   ) {
-    let trackedSections = controller.isOpen
-      ? runtimeReference.runtime.map(observedPaletteSections) : nil
+    let tracked = controller.isOpen
+      ? runtimeReference.runtime.map {
+        (sections: observedPaletteSections($0), snapshotRevision: $0.remoteServers.snapshotRevision)
+      } : nil
     withObservationTracking {
       if controller.isOpen, let runtime = runtimeReference.runtime {
         _ = observedPaletteSections(runtime)
+        _ = runtime.remoteServers.snapshotRevision
       }
     } onChange: { [weak controller, weak runtimeReference] in
       Task { @MainActor in
         guard let controller, let runtimeReference else { return }
         observeWorkspaceSwitcher(controller: controller, runtimeReference: runtimeReference)
-        if let trackedSections, let runtime = runtimeReference.runtime,
-          controller.isOpen, observedPaletteSections(runtime) != trackedSections
+        if let tracked, let runtime = runtimeReference.runtime, controller.isOpen,
+          observedPaletteSections(runtime) != tracked.sections
+            || runtime.remoteServers.snapshotRevision != tracked.snapshotRevision
         {
           controller.refreshResultsIfOpen()
         }

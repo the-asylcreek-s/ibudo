@@ -15,6 +15,8 @@ struct CommandPaletteRowCacheKey: Equatable {
   let revision: Int
   let context: ActionContextSnapshot
   let scopeID: String?
+  let composerDraft: ComposerDraft?
+  let remoteServersRevision: Int
 }
 
 @MainActor
