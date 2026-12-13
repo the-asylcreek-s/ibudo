@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -10,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"ibudo-terminal-server/internal/hostapi"
@@ -181,10 +184,38 @@ func (s *server) forget(id string) {
 	}
 }
 
-func (s *server) saveLedger() error {
-	if s.dir == "" {
-		return nil
-	}
+// How long a title or cwd report may wait before it reaches disk, and the window
+// in which reports share one session invalidation. A per-server field overrides
+// each, so tests need not wait.
+const (
+	defaultMetadataFlushDelay      = 750 * time.Millisecond
+	defaultMetadataInvalidateDelay = 75 * time.Millisecond
+)
+
+// ledgerState is the ledger's disk bookkeeping. Lifecycle mutations (remember,
+// recordExit, forget, SSH state) write synchronously through saveLedger.
+// Metadata reports only mark the ledger dirty; one background flush writes them,
+// outside s.mu. Versions are taken under s.mu and checked under writeMu, so a
+// slower write of an older snapshot can never replace a newer one.
+type ledgerState struct {
+	version      uint64 // guarded by server.mu
+	dirty        bool   // guarded by server.mu: metadata changed since the last write
+	flushPending bool   // guarded by server.mu: a flush timer is armed
+	flushDelay   time.Duration
+	flushes      atomic.Int64 // completed writes, for tests
+
+	writeMu sync.Mutex
+	written uint64 // guarded by writeMu
+
+	invalidatePending bool // guarded by server.mu
+	invalidateArmed   bool // guarded by server.mu
+	invalidateDelay   time.Duration
+
+	// writeHook, when set, runs inside a write once it holds writeMu.
+	writeHook func()
+}
+
+func (s *server) ledgerSnapshotLocked() []byte {
 	entries := make([]ledgerEntry, 0, len(s.ledger))
 	for id, code := range s.ledger {
 		entry := ledgerEntry{ID: id, Lost: s.lost[id], ExitCode: code, Managed: s.managedLedger[id], InvalidManaged: s.invalidManaged[id]}
@@ -195,6 +226,116 @@ func (s *server) saveLedger() error {
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].ID < entries[j].ID })
 	data, _ := json.Marshal(entries)
+	return data
+}
+
+// saveLedger writes the ledger before returning. It requires s.mu, which it
+// holds through the write, and covers any pending metadata flush.
+func (s *server) saveLedger() error {
+	if s.dir == "" {
+		return nil
+	}
+	s.persist.version++
+	if err := s.writeLedger(s.persist.version, s.ledgerSnapshotLocked()); err != nil {
+		return err
+	}
+	s.persist.dirty = false
+	return nil
+}
+
+// markMetadataDirtyLocked schedules the one flush that covers every report
+// made before it fires. Requires s.mu.
+func (s *server) markMetadataDirtyLocked() {
+	if s.dir == "" {
+		return
+	}
+	s.persist.dirty = true
+	if s.persist.flushPending {
+		return
+	}
+	s.persist.flushPending = true
+	delay := cmp.Or(s.persist.flushDelay, defaultMetadataFlushDelay)
+	time.AfterFunc(delay, s.flushMetadataLedger)
+}
+
+// flushMetadataLedger snapshots under s.mu and writes without it, so terminal
+// output, attaches and session reads never wait on an fsync for a title.
+func (s *server) flushMetadataLedger() {
+	s.mu.Lock()
+	s.persist.flushPending = false
+	if !s.persist.dirty || s.dir == "" {
+		s.mu.Unlock()
+		return
+	}
+	s.persist.dirty = false
+	s.persist.version++
+	version, data := s.persist.version, s.ledgerSnapshotLocked()
+	s.mu.Unlock()
+	if err := s.writeLedger(version, data); err != nil {
+		log.Printf("terminal metadata ledger write failed: %v", err)
+		s.mu.Lock()
+		// The next report or lifecycle write retries.
+		s.persist.dirty = true
+		s.mu.Unlock()
+	}
+}
+
+// drainLedger is the graceful-stop flush: it writes pending metadata and waits
+// out a flush already in flight. Requires s.mu.
+func (s *server) drainLedger() {
+	if s.persist.dirty {
+		if err := s.saveLedger(); err != nil {
+			log.Printf("terminal ledger write failed: %v", err)
+		}
+	}
+	// Locking and unlocking waits out a flush that is already writing.
+	s.persist.writeMu.Lock()
+	s.persist.writeMu.Unlock()
+}
+
+// invalidateMetadataLocked wakes session streams for a metadata change. The first
+// report wakes them at once; reports in the next window share one more wake.
+// Requires s.mu.
+func (s *server) invalidateMetadataLocked() {
+	if s.persist.invalidateArmed {
+		s.persist.invalidatePending = true
+		return
+	}
+	s.persist.invalidateArmed = true
+	s.host.invalidate(hostapi.DomainSession)
+	time.AfterFunc(cmp.Or(s.persist.invalidateDelay, defaultMetadataInvalidateDelay), s.metadataInvalidateWindowEnded)
+}
+
+func (s *server) metadataInvalidateWindowEnded() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.persist.invalidateArmed = false
+	if s.persist.invalidatePending {
+		s.persist.invalidatePending = false
+		s.invalidateMetadataLocked()
+	}
+}
+
+// writeLedger replaces the file with data unless a newer version is already on
+// disk.
+func (s *server) writeLedger(version uint64, data []byte) error {
+	s.persist.writeMu.Lock()
+	defer s.persist.writeMu.Unlock()
+	if version < s.persist.written {
+		return nil
+	}
+	if s.persist.writeHook != nil {
+		s.persist.writeHook()
+	}
+	if err := s.replaceLedgerFile(data); err != nil {
+		return err
+	}
+	s.persist.written = version
+	s.persist.flushes.Add(1)
+	return nil
+}
+
+func (s *server) replaceLedgerFile(data []byte) error {
 	temp := s.ledgerPath() + ".tmp"
 	file, err := os.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
 	if err != nil {

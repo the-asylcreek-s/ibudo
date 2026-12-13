@@ -265,7 +265,7 @@ func (h *hostServices) commitSession(ctx context.Context, readsTerminals bool,
 		if effect, err = run(tx, time.Now()); err != nil || effect.writesNothing() {
 			return err
 		}
-		stored, err := readSessionSnapshot(ctx, tx)
+		stored, err := h.sessionRowsAfter(ctx, tx, generation, effect)
 		if err != nil {
 			return err
 		}
@@ -275,6 +275,7 @@ func (h *hostServices) commitSession(ctx context.Context, readsTerminals bool,
 		if err = tx.Commit(); err != nil {
 			return err
 		}
+		h.sessionCache = &sessionCache{generation, stored}
 		remainingTabs = stored.WorkspaceTabs
 		if readsTerminals && h.owner != nil {
 			// Under owner.mu, retire the removed SSH bindings and fence local terminals.
@@ -307,6 +308,25 @@ func (h *hostServices) commitSession(ctx context.Context, readsTerminals bool,
 	}
 	batch, hostCursor := h.recordSessionBatch(token, effect.upserts, effect.deletes, effect.reveal)
 	return effect, batch.Sequence, hostCursor, release, nil
+}
+
+// sessionRowsAfter returns every session row as the transaction leaves them.
+// Requires sessionMu. With a cache for this generation it applies the effect to
+// the cached rows instead of reading five tables.
+func (h *hostServices) sessionRowsAfter(ctx context.Context, tx *sql.Tx, generation string, effect *sessionEffect) (sessionSnapshot, error) {
+	cache := h.sessionCache
+	if cache == nil || cache.generation != generation {
+		return readSessionSnapshot(ctx, tx)
+	}
+	stored := cache.snapshot.withEffect(effect.upserts, effect.deletes)
+	if check := sessionCacheCheckForTesting; check != nil {
+		fresh, err := readSessionSnapshot(ctx, tx)
+		if err != nil {
+			return stored, err
+		}
+		check(stored, fresh)
+	}
+	return stored, nil
 }
 
 // writeSession is a write the server starts itself. It takes sessionMu and has

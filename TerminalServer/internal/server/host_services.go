@@ -44,6 +44,7 @@ type hostServices struct {
 	sessionCounter     uint64
 	sessionLog         sessionBatchLog
 	sessionReceipts    sessionReceipts // Guarded by sessionMu.
+	sessionCache       *sessionCache   // Guarded by sessionMu.
 	sessionResets      uint64
 	activity           *activity.Log
 	trace              *trace.Trace

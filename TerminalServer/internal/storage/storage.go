@@ -67,7 +67,17 @@ type Store struct {
 	startupError        error
 	beforeCreatePublish func() error
 	BusyTimeout         time.Duration
+
+	// pool is opened on first use, after startup has migrated or recovered the
+	// file, and closed by Close or when a retry publishes another database.
+	poolMu      sync.Mutex
+	pool        *sql.DB
+	poolTimeout time.Duration
+	poolClosed  bool
 }
+
+// poolMaxConns bounds concurrent transactions. SQLite still serializes writers.
+const poolMaxConns = 4
 
 func hostDatabasePath(stateDir string, macStorage bool) string {
 	if macStorage {
@@ -110,6 +120,47 @@ func (s *Store) PublishStartup(opened *Store) {
 	s.generation = opened.generation
 	s.recovered = s.recovered || opened.recovered
 	s.startupError = opened.startupError
+	// The retry may have moved or replaced the file the pool was opened on.
+	s.closePool(false)
+}
+
+// Close releases the pooled connections. SQLite checkpoints and removes the WAL
+// when the last one closes. The store refuses further work.
+func (s *Store) Close() error {
+	return s.closePool(true)
+}
+
+func (s *Store) closePool(final bool) error {
+	s.poolMu.Lock()
+	defer s.poolMu.Unlock()
+	s.poolClosed = s.poolClosed || final
+	pool := s.pool
+	s.pool = nil
+	if pool == nil {
+		return nil
+	}
+	return pool.Close()
+}
+
+func (s *Store) database() (*sql.DB, error) {
+	s.poolMu.Lock()
+	defer s.poolMu.Unlock()
+	if s.poolClosed {
+		return nil, ErrUnavailable
+	}
+	if s.pool != nil && s.poolTimeout == s.BusyTimeout {
+		return s.pool, nil
+	}
+	if s.pool != nil {
+		s.pool.Close()
+		s.pool = nil
+	}
+	db, err := openHostDatabaseWithBusyTimeout(s.databasePath, "rw", s.BusyTimeout, true)
+	if err != nil {
+		return nil, err
+	}
+	s.pool, s.poolTimeout = db, s.BusyTimeout
+	return db, nil
 }
 
 func (s *Store) SetStartupError(err error) {
@@ -130,11 +181,10 @@ func (s *Store) WithDatabase(ctx context.Context, operation func(*sql.DB) error)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	db, err := openHostDatabaseWithBusyTimeout(s.databasePath, "rw", s.BusyTimeout)
+	db, err := s.database()
 	if err != nil {
 		return ErrUnavailable
 	}
-	defer db.Close()
 	if err = db.PingContext(ctx); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -145,10 +195,12 @@ func (s *Store) WithDatabase(ctx context.Context, operation func(*sql.DB) error)
 }
 
 func OpenDatabase(path, mode string) (*sql.DB, error) {
-	return openHostDatabaseWithBusyTimeout(path, mode, 0)
+	return openHostDatabaseWithBusyTimeout(path, mode, 0, false)
 }
 
-func openHostDatabaseWithBusyTimeout(path, mode string, busyTimeout time.Duration) (*sql.DB, error) {
+// pooled opens the long-lived handle behind Store.WithDatabase. Its database is
+// in WAL mode (see enableWAL), where NORMAL syncs only checkpoints.
+func openHostDatabaseWithBusyTimeout(path, mode string, busyTimeout time.Duration, pooled bool) (*sql.DB, error) {
 	uri := url.URL{Scheme: "file", Path: path}
 	query := url.Values{
 		"mode": {mode}, "_foreign_keys": {"on"}, "_busy_timeout": {"5000"},
@@ -168,15 +220,50 @@ func openHostDatabaseWithBusyTimeout(path, mode string, busyTimeout time.Duratio
 	if query.Get("mode") == "rw" {
 		query.Set("_txlock", "immediate")
 	}
+	if pooled {
+		query.Set("_synchronous", "NORMAL")
+	}
 	uri.RawQuery = query.Encode()
 	db, err := sql.Open("sqlite3", uri.String())
-	if err == nil {
+	if err != nil {
+		return db, err
+	}
+	if pooled {
+		db.SetMaxOpenConns(poolMaxConns)
+		db.SetMaxIdleConns(poolMaxConns)
+		// Bounds the descriptors of a store nobody closed.
+		db.SetConnMaxIdleTime(time.Minute)
+	} else {
 		db.SetMaxOpenConns(1)
 	}
-	return db, err
+	return db, nil
+}
+
+// enableWAL runs once per startup, after the probe has resolved any hot
+// rollback journal. Switching modes needs the database to itself, so another
+// process holding it surfaces as busy here rather than on a later write.
+func (s *Store) enableWAL() error {
+	db, err := OpenDatabase(s.databasePath, "rw")
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	var mode string
+	return db.QueryRow("PRAGMA journal_mode = WAL").Scan(&mode)
 }
 
 func (s *Store) start() error {
+	err := s.openOrCreate()
+	if err == nil {
+		err = s.enableWAL()
+	}
+	if SQLiteBusy(err) {
+		return ErrBusy
+	}
+	return err
+}
+
+func (s *Store) openOrCreate() error {
 	if filepath.Base(s.databasePath) == hostDatabaseFileName {
 		if err := adoptLegacyHostDatabase(s.databasePath); err != nil {
 			return err

@@ -52,7 +52,12 @@ func (a *Log) ExecuteOwnerWrite(ctx context.Context, method string, payload json
 		if hostapi.Decode(payload, &req) != nil || !validOwnerActivityAppend(req) {
 			return "invalid_request"
 		}
-		write = func(tx *sql.Tx) error { return insertOwnerActivity(ctx, tx, req) }
+		write = func(tx *sql.Tx) error {
+			if err := insertOwnerActivity(ctx, tx, req); err != nil {
+				return err
+			}
+			return a.prune.afterInsert(ctx, tx, a.PruneEvery)
+		}
 	case "activity.reclassify":
 		var req hostActivityReclassification
 		if hostapi.Decode(payload, &req) != nil || !validOwnerActivityFields(req.ID, req.ExpectedCategory, req.EventType, req.Severity, req.Status, req.Summary, req.DiagnosticCode, req.Message, req.Recovery, req.DurationMS, req.Metadata) {
@@ -169,7 +174,7 @@ func insertOwnerActivity(ctx context.Context, tx *sql.Tx, req hostActivityAppend
 		}
 		return err
 	}
-	return pruneHostActivity(ctx, tx, time.Now())
+	return nil
 }
 
 func reclassifyOwnerActivity(ctx context.Context, tx *sql.Tx, req hostActivityReclassification) error {

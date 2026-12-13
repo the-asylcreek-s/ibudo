@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -9,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"maps"
+	"slices"
 
 	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/storage"
@@ -116,6 +118,88 @@ func readSessionSnapshot(ctx context.Context, tx *sql.Tx) (snapshot sessionSnaps
 			return []any{&r.WorkspaceTabID, &r.LayoutVersion, &r.Payload, &r.UpdatedAt}
 		})
 	return snapshot, err
+}
+
+// sessionCache holds the rows as of the last commit under one storage
+// generation, so a command need not read every table back. Only this server
+// writes them, through commitSession, which applies each effect here. Reads,
+// resets and stream snapshots still read the database and refresh the cache,
+// and a generation change or a reset drops it. Guarded by sessionMu.
+type sessionCache struct {
+	generation string
+	snapshot   sessionSnapshot
+}
+
+// sessionCacheCheckForTesting, when set, receives the cache-derived rows and a
+// fresh read of the same transaction after every cached commit.
+var sessionCacheCheckForTesting func(cached, fresh sessionSnapshot)
+
+// withEffect returns the rows after the effect, as the database orders them. It
+// leaves the receiver unchanged, so a failed commit keeps the cache valid.
+func (s sessionSnapshot) withEffect(upserts sessionSnapshot, deletes []sessionRowKey) sessionSnapshot {
+	next := sessionSnapshot{
+		Windows:         mergeSessionRows(s.Windows, upserts.Windows, deletes, sessionTableWindows, func(r sessionWindow) string { return r.ID }, compareSessionWindows),
+		Workspaces:      mergeSessionRows(s.Workspaces, upserts.Workspaces, deletes, sessionTableWorkspaces, func(r sessionWorkspace) string { return r.ID }, compareSessionWorkspaces),
+		WorkspaceTabs:   mergeSessionRows(s.WorkspaceTabs, upserts.WorkspaceTabs, deletes, sessionTableWorkspaceTabs, func(r sessionWorkspaceTab) string { return r.ID }, compareSessionWorkspaceTabs),
+		PaneTabs:        mergeSessionRows(s.PaneTabs, upserts.PaneTabs, deletes, sessionTablePaneTabs, func(r sessionPaneTab) string { return r.ID }, compareSessionPaneTabs),
+		LayoutSnapshots: mergeSessionRows(s.LayoutSnapshots, upserts.LayoutSnapshots, deletes, sessionTableLayouts, func(r sessionLayout) string { return r.WorkspaceTabID }, compareSessionLayouts),
+	}
+	return next
+}
+
+func mergeSessionRows[T any](rows, upserts []T, deletes []sessionRowKey, table sessionTable, key func(T) string, compare func(a, b T) int) []T {
+	if len(upserts) == 0 && !slices.ContainsFunc(deletes, func(d sessionRowKey) bool { return d.Table == table }) {
+		return rows
+	}
+	removed := make(map[string]bool, len(upserts)+len(deletes))
+	for _, row := range upserts {
+		removed[key(row)] = true
+	}
+	for _, d := range deletes {
+		if d.Table == table {
+			removed[d.ID] = true
+		}
+	}
+	merged := make([]T, 0, len(rows)+len(upserts))
+	for _, row := range rows {
+		if !removed[key(row)] {
+			merged = append(merged, row)
+		}
+	}
+	merged = append(merged, upserts...)
+	slices.SortStableFunc(merged, compare)
+	return merged
+}
+
+// SQLite sorts NULL before any integer and text by bytes, as these do.
+func comparePosition(a, b *int) int {
+	switch {
+	case a == nil && b == nil:
+		return 0
+	case a == nil:
+		return -1
+	case b == nil:
+		return 1
+	}
+	return cmp.Compare(*a, *b)
+}
+
+func compareSessionWindows(a, b sessionWindow) int { return cmp.Compare(a.ID, b.ID) }
+
+func compareSessionWorkspaces(a, b sessionWorkspace) int {
+	return cmp.Or(cmp.Compare(a.WindowID, b.WindowID), comparePosition(a.Position, b.Position), cmp.Compare(a.ID, b.ID))
+}
+
+func compareSessionWorkspaceTabs(a, b sessionWorkspaceTab) int {
+	return cmp.Or(cmp.Compare(a.WorkspaceID, b.WorkspaceID), comparePosition(a.Position, b.Position), cmp.Compare(a.ID, b.ID))
+}
+
+func compareSessionPaneTabs(a, b sessionPaneTab) int {
+	return cmp.Or(cmp.Compare(a.WorkspaceTabID, b.WorkspaceTabID), comparePosition(a.Position, b.Position), cmp.Compare(a.ID, b.ID))
+}
+
+func compareSessionLayouts(a, b sessionLayout) int {
+	return cmp.Compare(a.WorkspaceTabID, b.WorkspaceTabID)
 }
 
 func (h *hostServices) sessionRevision(generation string, snapshot sessionSnapshot, counter uint64) (string, error) {
@@ -294,6 +378,7 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 		}
 		switch method {
 		case "read":
+			h.sessionCache = &sessionCache{generation, snapshot}
 			keys, err := readSessionResetKeys(ctx, tx)
 			if err != nil {
 				return err
@@ -345,6 +430,7 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 	case err == nil:
 		if reset != nil {
 			released = removedSSH
+			h.sessionCache = nil
 			h.sessionResets++
 			h.pruneComposerTabs(nil)
 			_, revision = h.recordSessionWrite(staged.revision, sessionSnapshot{}, staged.deletes, nil, true)

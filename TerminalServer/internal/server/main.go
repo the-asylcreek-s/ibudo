@@ -32,6 +32,7 @@ import (
 	"ibudo-remote/terminalnotification"
 
 	"ibudo-terminal-server/internal/activity"
+	"ibudo-terminal-server/internal/files"
 	"ibudo-terminal-server/internal/hostapi"
 	"ibudo-terminal-server/internal/vt"
 )
@@ -308,6 +309,7 @@ type server struct {
 	// code once the shell exits. It is persisted so a replacement server reports
 	// lost sessions instead of spawning new shells.
 	ledger           map[string]*int
+	persist          ledgerState
 	terminalMetadata map[string]terminalMetadata
 	// programStatus is each terminal's OSC 7501 records. It is memory only: a restart loses them.
 	programStatus  map[string]*programStatusSet
@@ -1314,6 +1316,8 @@ func Main() {
 		s.host.uploads.abandon()
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		// Titles and directories reported since the last flush must outlive the stop.
+		s.drainLedger()
 		// A server stop loses shells; it is not a pane's ordinary process exit.
 		// Include clients whose first attach is still in flight, before killing any shell.
 		for conn := range s.connections {
@@ -1334,6 +1338,9 @@ func Main() {
 		for deadline := time.Now().Add(s.effectiveHangupGrace() + time.Second); s.running() && time.Now().Before(deadline); {
 			time.Sleep(20 * time.Millisecond)
 		}
+		files.CloseWatchPool()
+		// Checkpoints the SQLite WAL so the next start finds a single file.
+		s.host.storage.Close()
 		os.Exit(0)
 	}()
 	log.Printf("listening on %s, server pid %d", *socket, os.Getpid())

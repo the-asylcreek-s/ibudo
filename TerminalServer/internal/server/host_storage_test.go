@@ -9,7 +9,7 @@ import (
 	"ibudo-terminal-server/internal/storage"
 )
 
-func storageFixture(t *testing.T) (*storage.Store, string) {
+func storageFixture(t testing.TB) (*storage.Store, string) {
 	t.Helper()
 	s := storage.New(t.TempDir(), false)
 	if s.StartupFailure() != nil {

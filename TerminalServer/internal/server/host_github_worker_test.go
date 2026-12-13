@@ -58,6 +58,14 @@ var (
 )
 
 func TestMain(m *testing.M) {
+	// Every cached session commit in the suite must equal a fresh read.
+	sessionCacheCheckForTesting = func(cached, fresh sessionSnapshot) {
+		if !reflect.DeepEqual(cached, fresh) {
+			cachedJSON, _ := json.Marshal(cached)
+			freshJSON, _ := json.Marshal(fresh)
+			panic(fmt.Sprintf("session cache diverged from the database:\ncached: %s\nfresh:  %s", cachedJSON, freshJSON))
+		}
+	}
 	code := m.Run()
 	if githubTemplate.dir != "" {
 		_ = os.RemoveAll(githubTemplate.dir)

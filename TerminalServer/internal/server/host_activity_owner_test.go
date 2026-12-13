@@ -81,6 +81,7 @@ func TestActivityOwnerRPC(t *testing.T) {
 		expect(t, call(owner, "activity.reclassify", payload), "activity_foreign_producer")
 	})
 	t.Run("retention", func(t *testing.T) {
+		a.PruneEvery = 1 // prune on the next append, not after the default batch
 		err := store.WithDatabase(owner, func(db *sql.DB) error {
 			_, err := db.Exec(`
 				WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<10000)
