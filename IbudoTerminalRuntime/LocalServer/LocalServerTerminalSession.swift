@@ -137,6 +137,7 @@ final class LocalServerTerminalSession {
   }
   private var cellSize = CellSize()
 
+  // The resize closure below only reads columns and rows, so sub-cell drags need not repaint.
   lazy var memory = InMemoryTerminalSession(
     write: { [weak self] data in
       // Preserve the Ghostty IO mailbox order for ordinary and tagged writes.
@@ -154,6 +155,7 @@ final class LocalServerTerminalSession {
         self?.acknowledge(columns: Int(size.columns), rows: Int(size.rows), parsedOutput: parsed)
       }
     },
+    suppressesPixelOnlyResizes: true,
     trackedPaste: { [weak self] id, bytes in
       DispatchQueue.main.async { [weak self] in
         guard let self, pendingPaste?.id == id, acceptsInput, let connection else { return }
@@ -429,22 +431,38 @@ final class LocalServerTerminalSession {
           startupToken = nil
         }
       }
+      await connectToServer(token: token)
+    }
+  }
+
+  /// Connects to the socket directly; only a failed connect pays for the `--ensure` helper process.
+  private func openTerminalStream(token: UUID) async throws -> (
+    stream: LocalServerConnection, supportsInputAcknowledgements: Bool
+  )? {
+    do {
+      return try await serverConnection.openTerminalStream()
+    } catch {
+      guard case .local(let server) = serverConnection else { throw error }
+      // `ensureRunning` ignores cancellation, so quitting must not start a server.
+      try Task.checkCancellation()
       do {
-        if case .local(let server) = serverConnection { try await server.ensureRunning() }
-        guard !Task.isCancelled, startupToken == token, !retired, !terminating, surfaceAttached
-        else { return }
-        await connectToServer(token: token)
+        try await server.ensureRunning()
       } catch {
-        guard !Task.isCancelled, startupToken == token else { return }
+        guard !Task.isCancelled, startupToken == token else { return nil }
         onConnectionStatus?("Local server unavailable. Retrying…\n\(error.localizedDescription)")
         retryConnection()
+        return nil
       }
+      guard !Task.isCancelled, startupToken == token, !retired, !terminating, surfaceAttached
+      else { return nil }
+      return try await serverConnection.openTerminalStream()
     }
   }
 
   private func connectToServer(token: UUID) async {
     do {
-      let (client, supportsAcknowledgements) = try await serverConnection.openTerminalStream()
+      guard let (client, supportsAcknowledgements) = try await openTerminalStream(token: token)
+      else { return }
       guard !Task.isCancelled, startupToken == token, !retired, !terminating, surfaceAttached,
         connection == nil, let requestedGrid, requestedGrid == acknowledgedGrid
       else {

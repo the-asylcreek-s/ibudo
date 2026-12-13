@@ -87,6 +87,9 @@ final class TerminalSurfaceCoordinator {
     var onPostRender: (() -> Void)?
 
     private var lastMetrics: TerminalViewportMetrics?
+    /// What was last sent to the current surface; cleared with it on teardown.
+    private var lastAppliedPixelSize: (width: UInt32, height: UInt32)?
+    private var lastAppliedScale: Double?
 
     /// The live surface's font size, which Ghostty cannot report; kept by
     /// +FontSize. `nil` while there is no surface, so every build reports
@@ -487,8 +490,16 @@ final class TerminalSurfaceCoordinator {
             "sync view=\(String(format: "%.2f", size.width))x\(String(format: "%.2f", size.height)) scale=\(String(format: "%.2f", scale)) pixels=\(pixelWidth)x\(pixelHeight)",
         )
 
-        surface.setContentScale(x: scale, y: scale)
-        surface.setSize(width: pixelWidth, height: pixelHeight)
+        // Sub-point layout passes land on the same pixel size; each C call is a
+        // message to the engine's IO thread, so only send what changed.
+        if lastAppliedScale != scale {
+            surface.setContentScale(x: scale, y: scale)
+            lastAppliedScale = scale
+        }
+        if lastAppliedPixelSize?.width != pixelWidth || lastAppliedPixelSize?.height != pixelHeight {
+            surface.setSize(width: pixelWidth, height: pixelHeight)
+            lastAppliedPixelSize = (pixelWidth, pixelHeight)
+        }
         syncedViewSize = size
         syncedScale = scale
 
@@ -758,6 +769,8 @@ final class TerminalSurfaceCoordinator {
         surface = nil
         fontSize = nil
         lastMetrics = nil
+        lastAppliedPixelSize = nil
+        lastAppliedScale = nil
         syncedViewSize = nil
         syncedScale = nil
         // Retire any armed timer with the surface it was armed for, and

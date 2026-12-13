@@ -102,6 +102,12 @@ public final class InMemoryTerminalSession: @unchecked Sendable {
         surfaceAccess.currentSurface
     }
 
+    /// Whether a surface is attached. Cheaper than ``readViewportText()``,
+    /// which reads every visible row: use it to gate delivery, not to probe.
+    public var hasAttachedSurface: Bool {
+        surfaceAccess.currentSurface != nil
+    }
+
     // MARK: - Viewport Read
 
     /// Returns the active viewport as a UTF-8 string, or `nil` if no surface

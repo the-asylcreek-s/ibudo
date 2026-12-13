@@ -96,6 +96,11 @@ final class GhosttyTerminalHandle {
   var surfaceReadiness: GhosttySurfaceReadinessState
   var surfaceCreationRetryWorkItem: DispatchWorkItem?
   var hiddenSurfaceReleaseWorkItem: DispatchWorkItem?
+  /// Last visibility the host reported, so repeated reports can be ignored. `nil` after the
+  /// adapter changed the view's visibility itself.
+  var lastRenderingVisible: Bool?
+  /// Frame size when a deferred resize was last scheduled.
+  var lastDeferredResizeFrameSize: CGSize?
   var deferredResizeWorkItem: DispatchWorkItem?
   var immediateDeferredResizeWorkItem: DispatchWorkItem?
   var isApplyingDeferredResize = false

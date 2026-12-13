@@ -234,20 +234,17 @@
         override open func setFrameSize(_ newSize: NSSize) {
             super.setFrameSize(newSize)
             core.fitToSize()
-            core.requestImmediateTick()
         }
 
         override open func layout() {
             super.layout()
             core.fitToSize()
-            core.requestImmediateTick()
         }
 
         override open func viewDidChangeBackingProperties() {
             super.viewDidChangeBackingProperties()
             updateMetalLayerMetrics()
             core.fitToSize()
-            core.requestImmediateTick()
         }
 
         public func fitToSize() {

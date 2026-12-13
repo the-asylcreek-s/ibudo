@@ -211,4 +211,51 @@ extension GhosttyTerminalRuntimeSPMTests {
       ]
     )
   }
+
+  @Test func testRepeatedHiddenReportsKeepTheSameSurfaceReleaseTimer() throws {
+    let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath)
+    let paneID = PaneContentID("pane-ghostty-hidden")
+    _ = adapter.prepare(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: "tab-1", paneContentID: paneID, paneIndex: 1,
+        requestedCWD: "/tmp/ghostty-cwd")
+    )
+    let handle = try #require(adapter.handles[paneID])
+
+    adapter.setRenderingVisible(false, for: paneID)
+    let timer = try #require(handle.hiddenSurfaceReleaseWorkItem)
+    adapter.setRenderingVisible(false, for: paneID)
+    adapter.setRenderingVisible(false, for: paneID)
+
+    #expect(handle.hiddenSurfaceReleaseWorkItem === timer)
+    #expect(!timer.isCancelled)
+    #expect(!handle.view.isSurfaceReleased)
+
+    timer.perform()
+    #expect(handle.view.isSurfaceReleased)
+    #expect(handle.hiddenSurfaceReleaseWorkItem == nil)
+
+    // A repeated hidden report must not undo the release, and a visible one must restore it.
+    adapter.setRenderingVisible(false, for: paneID)
+    #expect(handle.hiddenSurfaceReleaseWorkItem == nil)
+    adapter.setRenderingVisible(true, for: paneID)
+    #expect(!handle.view.isSurfaceReleased)
+  }
+
+  @Test func testVisibleReportRestoresSurfaceReleasedWhileLastReportWasVisible() throws {
+    let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath)
+    let paneID = PaneContentID("pane-ghostty-visible")
+    _ = adapter.prepare(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: "tab-1", paneContentID: paneID, paneIndex: 1,
+        requestedCWD: "/tmp/ghostty-cwd")
+    )
+    let handle = try #require(adapter.handles[paneID])
+
+    adapter.setRenderingVisible(true, for: paneID)
+    handle.view.releaseSurface()
+    adapter.setRenderingVisible(true, for: paneID)
+
+    #expect(!handle.view.isSurfaceReleased)
+  }
 }

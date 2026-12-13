@@ -207,13 +207,13 @@ final class IbudoGhosttyTerminalView: TerminalView, TerminalPaneHostView {
 
   override func setFrameSize(_ newSize: NSSize) {
     super.setFrameSize(newSize)
-    adapter?.scheduleDeferredResize(for: paneContentID)
+    adapter?.scheduleDeferredResizeIfFrameChanged(for: paneContentID)
     retrySurfaceCreationIfReady()
   }
 
   override func layout() {
     super.layout()
-    adapter?.scheduleDeferredResize(for: paneContentID)
+    adapter?.scheduleDeferredResizeIfFrameChanged(for: paneContentID)
     retrySurfaceCreationIfReady()
   }
 

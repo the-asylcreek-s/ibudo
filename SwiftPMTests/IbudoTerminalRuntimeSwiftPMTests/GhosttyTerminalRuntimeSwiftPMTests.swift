@@ -500,6 +500,16 @@ struct GhosttyTerminalRuntimeSPMTests {
     #expect(output.received == [Data("detached-output".utf8)])
   }
 
+  @Test func testSSHOutputBridgeForTerminalSessionHoldsOutputWithoutASurface() {
+    let session = InMemoryTerminalSession(write: { _ in }, resize: { _ in })
+    let bridge = BoundedSSHTerminalOutputBridge(terminalSession: session)
+
+    bridge.receive(Data("detached".utf8))
+
+    #expect(!session.hasAttachedSurface)
+    #expect(session.pendingOutputByteCount == 0)
+  }
+
   @Test func testSSHOutputBridgeBoundsDetachedOutputBuffer() {
     let output = RecordingSSHOutputSurface()
     let bridge = BoundedSSHTerminalOutputBridge(
