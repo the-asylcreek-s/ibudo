@@ -1,6 +1,7 @@
 package terminalnotification
 
 import (
+	"bytes"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -34,12 +35,20 @@ func NewTmuxParser() *Parser { return &Parser{passthrough: &Parser{}} }
 func (p *Parser) Idle() bool { return p.mode == notificationGround }
 
 func (p *Parser) Consume(data []byte, emit func(title, body string)) {
-	for _, b := range data {
-		switch p.mode {
-		case notificationGround:
-			if b == 0x1b {
-				p.mode = notificationEscape
+	for len(data) > 0 {
+		if p.mode == notificationGround {
+			// Plain output holds no ESC; skip to the next one with SIMD instead of a byte loop.
+			i := bytes.IndexByte(data, 0x1b)
+			if i < 0 {
+				return
 			}
+			data = data[i+1:]
+			p.mode = notificationEscape
+			continue
+		}
+		b := data[0]
+		data = data[1:]
+		switch p.mode {
 		case notificationEscape:
 			switch b {
 			case ']':

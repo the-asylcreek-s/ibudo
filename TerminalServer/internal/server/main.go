@@ -254,6 +254,9 @@ type terminal struct {
 	busyWatching bool
 	lastBusy     bool
 	busyInterval time.Duration
+
+	busyCached    bool
+	busyCheckedAt time.Time
 }
 
 // defaultBusyPollInterval is how often an attached terminal's foreground job is checked. The
@@ -306,7 +309,7 @@ func (t *terminal) release() {
 }
 
 func (t *terminal) event(kind string, data []byte) event {
-	return event{Type: kind, Data: data, TerminalID: t.id, Busy: t.busy(), Exited: t.exited, ExitCode: t.exitCode, Backend: "ghostty", PID: t.pid, ServerPID: os.Getpid(), Sequence: t.sequence, Cols: t.cols, Rows: t.rows}
+	return event{Type: kind, Data: data, TerminalID: t.id, Busy: t.busyThrottled(), Exited: t.exited, ExitCode: t.exitCode, Backend: "ghostty", PID: t.pid, ServerPID: os.Getpid(), Sequence: t.sequence, Cols: t.cols, Rows: t.rows}
 }
 
 // Requires t.mu. Size ownership is relative to the receiving viewer.
@@ -602,10 +605,14 @@ func (s *server) read(t *terminal) {
 		t.mu.Lock()
 		t.emu.Write(b)
 		statusEvents := t.emu.TakeStatusEvents() // always taken, so the buffer stays empty
-		var metadata terminalMetadata
+		// The emulator flags a title or directory change, so a flood of output copies no strings.
+		titleChanged, pwdChanged := t.emu.TakeMetadataChanges()
+		metadata := lastMetadata
 		if s.host != nil {
-			metadata.Title = t.emu.TitleReport()
-			if t.managed == nil {
+			if titleChanged {
+				metadata.Title = t.emu.TitleReport()
+			}
+			if pwdChanged && t.managed == nil {
 				metadata.CWD = t.emu.PWDReport()
 			}
 		}
@@ -905,6 +912,8 @@ func (v *viewer) writeEvents(done <-chan struct{}) {
 			conn.Close()
 		}
 	}()
+	// One buffer for the viewer's whole lifetime, instead of one per large snapshot.
+	buffered := bufio.NewWriterSize(conn, 32<<10)
 	var pending *event
 	for {
 		var e event
@@ -941,7 +950,7 @@ func (v *viewer) writeEvents(done <-chan struct{}) {
 		events := append([]event{e}, resynced...)
 		for _, e := range events {
 			conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-			if writeEvent(conn, e) != nil {
+			if writeEvent(buffered, e) != nil || buffered.Flush() != nil {
 				return
 			}
 			if e.Type == "snapshot" {

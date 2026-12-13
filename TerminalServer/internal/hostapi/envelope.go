@@ -18,6 +18,9 @@ const (
 	DomainActivity       Domain = "activity"
 	DomainGitHub         Domain = "github"
 	DomainStorage        Domain = "storage"
+	// DomainTools is announced through Info.ChangeDomains. It has its own counter, not the host
+	// revision: a tool context update must not advance the cursor every other waiter holds.
+	DomainTools Domain = "tools"
 )
 
 type Request struct {
@@ -53,9 +56,11 @@ type Info struct {
 	ServerOwnedStorage bool              `json:"serverOwnedStorage"`
 	DirectOwnerGUI     bool              `json:"directOwnerGUI"`
 	HostDefaults       bool              `json:"hostDefaults"`
-	SessionCleanup     bool              `json:"sessionLayoutCleanup,omitempty"`
-	LargeFileChunks    bool              `json:"largeFileChunks"`
-	WhenLastPaneExits  string            `json:"whenLastPaneExits"`
+	// ChangeDomains lists the optional domains changes.wait publishes; clients poll for any not listed.
+	ChangeDomains     []string `json:"changeDomains,omitempty"`
+	SessionCleanup    bool     `json:"sessionLayoutCleanup,omitempty"`
+	LargeFileChunks   bool     `json:"largeFileChunks"`
+	WhenLastPaneExits string   `json:"whenLastPaneExits"`
 
 	InputAcknowledgements bool `json:"inputAcknowledgements"`
 }

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"ibudo-terminal-server/internal/vt"
 )
@@ -68,6 +69,18 @@ func decodeTerminalPolicy(data []byte) (terminalPolicy, error) {
 	return policy, nil
 }
 
+// policyCache keeps the last valid policy per path. The file is replaced by rename, so an
+// unchanged file (same inode, size and modification time) needs no read or decode.
+var policyCache struct {
+	sync.Mutex
+	entries map[string]cachedPolicy
+}
+
+type cachedPolicy struct {
+	info   os.FileInfo
+	policy terminalPolicy
+}
+
 func loadTerminalPolicy(path string) (terminalPolicy, error) {
 	if path == "" {
 		return terminalPolicy{}, nil
@@ -79,6 +92,26 @@ func loadTerminalPolicy(path string) (terminalPolicy, error) {
 	if err != nil || !info.Mode().IsRegular() || info.Size() > terminalPolicyLimit {
 		return terminalPolicy{}, errInvalidTerminalPolicy
 	}
+	policyCache.Lock()
+	cached, hit := policyCache.entries[path]
+	policyCache.Unlock()
+	if hit && os.SameFile(cached.info, info) && cached.info.Size() == info.Size() && cached.info.ModTime().Equal(info.ModTime()) {
+		return cached.policy, nil
+	}
+	policy, err := readTerminalPolicy(path)
+	if err != nil {
+		return terminalPolicy{}, err
+	}
+	policyCache.Lock()
+	if policyCache.entries == nil {
+		policyCache.entries = map[string]cachedPolicy{}
+	}
+	policyCache.entries[path] = cachedPolicy{info: info, policy: policy}
+	policyCache.Unlock()
+	return policy, nil
+}
+
+func readTerminalPolicy(path string) (terminalPolicy, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return terminalPolicy{}, errInvalidTerminalPolicy

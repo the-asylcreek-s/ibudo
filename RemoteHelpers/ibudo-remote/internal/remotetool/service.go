@@ -11,7 +11,6 @@ import (
 	"os/exec"
 	"sort"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 )
@@ -48,25 +47,45 @@ type Service struct {
 	hostTmuxTTY       string
 	observeTmux       func([]HostTmuxClient)
 	tmuxNotifications *tmuxNotifications
+	expiryTimer       *time.Timer
 }
 
 func New(enqueue func(Snapshot) bool) *Service {
-	s := &Service{entries: map[string]*entry{}, generations: map[string]uint64{}, enqueue: enqueue, now: time.Now, done: make(chan struct{})}
-	go func() {
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-s.done:
-				return
-			case <-ticker.C:
-				s.mu.Lock()
-				s.expire()
-				s.mu.Unlock()
-			}
+	return &Service{entries: map[string]*entry{}, generations: map[string]uint64{}, enqueue: enqueue, now: time.Now, done: make(chan struct{})}
+}
+
+// scheduleExpiry arms one timer for the earliest registration expiry, so an idle
+// service holds no ticker. Requires s.mu.
+func (s *Service) scheduleExpiry() {
+	if s.expiryTimer != nil {
+		s.expiryTimer.Stop()
+		s.expiryTimer = nil
+	}
+	var earliest time.Time
+	for _, e := range s.entries {
+		if earliest.IsZero() || e.expires.Before(earliest) {
+			earliest = e.expires
 		}
-	}()
-	return s
+	}
+	select {
+	case <-s.done:
+		return
+	default:
+	}
+	if earliest.IsZero() {
+		return
+	}
+	s.expiryTimer = time.AfterFunc(max(earliest.Sub(s.now()), 50*time.Millisecond), func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		select {
+		case <-s.done:
+			return
+		default:
+		}
+		s.expire()
+		s.scheduleExpiry()
+	})
 }
 func (s *Service) Configure(c Configuration) error {
 	derived, err := DeriveChannel(c.Channel)
@@ -140,6 +159,7 @@ func (s *Service) publish() Snapshot {
 	}
 	s.publishHostTmuxClients()
 	s.publishTmuxNotifications()
+	s.scheduleExpiry()
 	return v
 }
 func (s *Service) expire() {
@@ -384,6 +404,12 @@ func (s *Service) fits(candidate Registration, replacing string) bool {
 	return err == nil && len(data) <= 60*1024
 }
 
+type observedProcess struct {
+	parent     int
+	owner      int
+	foreground bool
+}
+
 func processForeground(corePID, uiPID int) bool {
 	return foregroundProcessPID(corePID, uiPID) != 0
 }
@@ -393,36 +419,13 @@ func foregroundProcessPID(corePID, uiPID int) int {
 	if corePID <= 0 || corePID > 2147483647 || uiPID < 0 || uiPID > 2147483647 {
 		return 0
 	}
-	ids := strconv.Itoa(corePID)
+	pids := []int{corePID}
 	if uiPID > 0 && uiPID != corePID {
-		ids += "," + strconv.Itoa(uiPID)
+		pids = append(pids, uiPID)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), psTimeout)
-	defer cancel()
-	var output boundedOutput
-	cmd := exec.CommandContext(ctx, "ps", "-p", ids, "-o", "pid=,ppid=,uid=,stat=")
-	cmd.Stdout = &output
-	if cmd.Run() != nil {
+	processes, ok := observeProcesses(pids)
+	if !ok {
 		return 0
-	}
-	type observedProcess struct {
-		parent     int
-		owner      int
-		foreground bool
-	}
-	processes := map[int]observedProcess{}
-	for _, line := range strings.Split(output.String(), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) != 4 {
-			continue
-		}
-		pid, e1 := strconv.Atoi(fields[0])
-		parent, e2 := strconv.Atoi(fields[1])
-		owner, e3 := strconv.Atoi(fields[2])
-		if e1 != nil || e2 != nil || e3 != nil {
-			return 0
-		}
-		processes[pid] = observedProcess{parent, owner, strings.Contains(fields[3], "+")}
 	}
 	core, ok := processes[corePID]
 	if !ok || core.owner != os.Geteuid() {

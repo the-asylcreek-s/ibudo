@@ -1,7 +1,16 @@
-Apply the canonical VT replay to sized buffers, including the size query.
+Apply the canonical VT replay to sized buffers, including the size query, and to the streaming writer.
 
 --- a/src/terminal/c/formatter.zig
 +++ b/src/terminal/c/formatter.zig
+@@ -290,7 +290,7 @@
+     var adapter: io_c.WriterAdapter = .initBuffered(writer, &buffer);
+     format_: {
+         switch (wrapper.kind) {
+-            .terminal => |*t| t.format(adapter.writer()) catch break :format_,
++            .terminal => |*t| (if (t.opts.emit == .vt) replayTerminal(t.*, adapter.writer()) else t.format(adapter.writer())) catch break :format_,
+         }
+         adapter.writer().flush() catch break :format_;
+         return .success;
 @@ -317,12 +317,12 @@
          &.{});
  

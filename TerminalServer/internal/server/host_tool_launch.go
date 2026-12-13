@@ -101,6 +101,9 @@ func (s *server) prepareHostTools(r request, cmd *exec.Cmd) *hosttools.Session {
 		log.Printf("owner tool ingress unavailable: %v", err)
 		return nil
 	}
+	if s.host != nil {
+		tools.SetOnChange(s.host.notifyToolsChanged)
+	}
 	cmd.Env = append(cmd.Env, tools.Environment()...)
 	if debug {
 		cmd.Env = append(cmd.Env, hosttools.DebugEnvironmentKey+"=1")

@@ -6,7 +6,10 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestHostPortsDiscoverOwnedListener(t *testing.T) {
@@ -32,5 +35,91 @@ func TestHostListenerPIDsAreValidatedAndDeduplicated(t *testing.T) {
 	pids := hostListenerPIDs([]byte("p12\np3\np12\np-1\np0\np3,4\np3;echo bad\ncnothing\n"))
 	if strings.Join(pids, ",") != "3,12" {
 		t.Fatalf("unexpected PIDs: %v", pids)
+	}
+}
+
+func TestConcurrentScansShareOneRun(t *testing.T) {
+	var runs atomic.Int32
+	release := make(chan struct{})
+	original := runScan
+	runScan = func(context.Context) hostPortScan {
+		runs.Add(1)
+		<-release
+		return hostPortScan{Listeners: hostPortProcessResult{Stdout: []byte("shared")}}
+	}
+	defer func() { runScan = original }()
+	var wg sync.WaitGroup
+	results := make([]string, 4)
+	for i := range results {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			results[i] = string(Scan(context.Background()).Listeners.Stdout)
+		}()
+	}
+	// Every caller must have joined the in-flight scan before it finishes.
+	for {
+		flight.Lock()
+		joined := flight.call != nil && flight.call.waiters == len(results)
+		flight.Unlock()
+		if joined {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	close(release)
+	wg.Wait()
+	if runs.Load() != 1 {
+		t.Fatalf("%d scans ran, want 1", runs.Load())
+	}
+	for _, result := range results {
+		if result != "shared" {
+			t.Fatalf("unexpected result %q", result)
+		}
+	}
+}
+
+func TestCancelledWaiterDoesNotStopSharedScan(t *testing.T) {
+	release := make(chan struct{})
+	original := runScan
+	runScan = func(ctx context.Context) hostPortScan {
+		select {
+		case <-release:
+			return hostPortScan{Listeners: hostPortProcessResult{Stdout: []byte("done")}}
+		case <-ctx.Done():
+			return hostPortScan{Listeners: hostPortProcessResult{Cancelled: true}}
+		}
+	}
+	defer func() { runScan = original }()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancelled := make(chan hostPortScan)
+	go func() { cancelled <- Scan(ctx) }()
+	other := make(chan hostPortScan)
+	for {
+		flight.Lock()
+		started := flight.call != nil
+		flight.Unlock()
+		if started {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	go func() { other <- Scan(context.Background()) }()
+	for {
+		flight.Lock()
+		joined := flight.call != nil && flight.call.waiters == 2
+		flight.Unlock()
+		if joined {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	if result := <-cancelled; !result.Listeners.Cancelled {
+		t.Fatal("cancelled caller should report cancellation")
+	}
+	close(release)
+	if result := <-other; string(result.Listeners.Stdout) != "done" {
+		t.Fatalf("remaining waiter lost the scan: %+v", result.Listeners)
 	}
 }

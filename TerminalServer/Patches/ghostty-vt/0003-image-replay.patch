@@ -41,7 +41,7 @@ index 3ba5173..eac29a8 100644
              formatter.end_y = chunk.end - 1;
              formatter.trailing_state = page_state;
              formatter.rectangle = self.rectangle;
-+            if (self.images) |images| formatter.images = .{ .storage = images, .node = chunk.node };
++            if (self.images) |images| if (images.placements.count() > 0) { formatter.images = .{ .storage = images, .node = chunk.node }; };
  
              // For rectangle selection, apply start_x and end_x to all chunks
              if (self.rectangle) {

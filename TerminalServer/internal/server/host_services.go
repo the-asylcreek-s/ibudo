@@ -52,6 +52,8 @@ type hostServices struct {
 	revision           uint64
 	domainRevisions    map[hostapi.Domain]uint64
 	changed            chan struct{}
+	toolsRevision      uint64
+	toolsChanged       chan struct{}
 
 	sshRowWake                chan struct{} // cap 1: a pending pass of the SSH row writer
 	sshRowStartupSweepDone    bool          // guarded by sessionMu
@@ -132,6 +134,34 @@ func (h *hostServices) invalidateLocked(domain hostapi.Domain) uint64 {
 	close(h.changed)
 	h.changed = make(chan struct{})
 	return h.revision
+}
+
+// notifyToolsChanged wakes changes.wait calls that watch the tools domain.
+func (h *hostServices) notifyToolsChanged() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.toolsRevision++
+	if h.toolsChanged != nil {
+		close(h.toolsChanged)
+	}
+	h.toolsChanged = make(chan struct{})
+}
+
+func (h *hostServices) currentToolsRevision() uint64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.toolsRevision
+}
+
+// toolsWaitState is the tools counterpart of changeWaitState. The caller read toolsAfter from
+// tools.read, so a change between that read and this wait is never missed.
+func (h *hostServices) toolsWaitState(toolsAfter uint64) (changed <-chan struct{}, relevant bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.toolsChanged == nil {
+		h.toolsChanged = make(chan struct{})
+	}
+	return h.toolsChanged, h.toolsRevision > toolsAfter
 }
 
 func (h *hostServices) changeWaitState(after uint64, domains []hostapi.Domain) (revision uint64, changed <-chan struct{}, relevant bool) {
@@ -439,12 +469,26 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 		var payload struct {
 			After   *uint64          `json:"after"`
 			Domains []hostapi.Domain `json:"domains"`
+			// ToolsAfter is the toolsRevision of the client's last tools.read. It only matters
+			// when Domains includes tools, which wakes the wait without moving the host revision.
+			ToolsAfter *uint64 `json:"toolsAfter"`
 		}
 		if json.Unmarshal(req.Payload, &payload) != nil || payload.After == nil {
 			return fail("invalid_request", "A revision cursor is required.")
 		}
 		after := *payload.After
-		revision, changed, relevant := h.changeWaitState(after, payload.Domains)
+		watchTools := payload.ToolsAfter != nil && slices.Contains(payload.Domains, hostapi.DomainTools)
+		state := func() (uint64, <-chan struct{}, <-chan struct{}, bool) {
+			revision, changed, relevant := h.changeWaitState(after, payload.Domains)
+			var toolsChanged <-chan struct{}
+			if watchTools {
+				var toolsRelevant bool
+				toolsChanged, toolsRelevant = h.toolsWaitState(*payload.ToolsAfter)
+				relevant = relevant || toolsRelevant
+			}
+			return revision, changed, toolsChanged, relevant
+		}
+		revision, changed, toolsChanged, relevant := state()
 		if after > revision {
 			return fail("stale_cursor", "Refresh after an invalid revision cursor.")
 		}
@@ -458,10 +502,12 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 					return fail("cancelled", "The read was cancelled.")
 				case <-timer.C:
 					// A change may have been ready alongside the timer.
-					revision, _, relevant = h.changeWaitState(after, payload.Domains)
+					revision, _, _, relevant = state()
 					break wait
 				case <-changed:
-					revision, changed, relevant = h.changeWaitState(after, payload.Domains)
+					revision, changed, toolsChanged, relevant = state()
+				case <-toolsChanged:
+					revision, changed, toolsChanged, relevant = state()
 				}
 			}
 		}

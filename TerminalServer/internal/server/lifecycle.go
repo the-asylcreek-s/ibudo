@@ -42,7 +42,21 @@ func (t *terminal) foregroundGroup() int {
 
 func (t *terminal) busy() bool {
 	group := t.foregroundGroup()
-	return group > 0 && group != t.pid
+	busy := group > 0 && group != t.pid
+	t.busyCached, t.busyCheckedAt = busy, time.Now()
+	return busy
+}
+
+// busyCacheWindow bounds how stale the Busy flag on a stream of output events may be.
+const busyCacheWindow = 75 * time.Millisecond
+
+// busyThrottled answers from the last check while it is recent: every output chunk builds an
+// event, and each fresh answer costs an ioctl. Requires t.mu.
+func (t *terminal) busyThrottled() bool {
+	if !t.busyCheckedAt.IsZero() && time.Since(t.busyCheckedAt) < busyCacheWindow {
+		return t.busyCached
+	}
+	return t.busy()
 }
 
 // Hang up first, as closing a terminal window does: the shell saves its state

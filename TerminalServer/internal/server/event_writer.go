@@ -84,7 +84,10 @@ func writeEvent(w io.Writer, e event) error {
 	if err != nil {
 		return err
 	}
-	buffer := bufio.NewWriterSize(w, 32<<10)
+	buffer, ok := w.(*bufio.Writer)
+	if !ok {
+		buffer = bufio.NewWriterSize(w, 32<<10)
+	}
 	if _, err := buffer.Write(metadata[:len(metadata)-1]); err != nil {
 		return err
 	}

@@ -445,4 +445,7 @@ func TestHostToolContextUpdateDoesNotAdvanceHostRevision(t *testing.T) {
 	if got := s.host.currentRevision(); got != hostRevision {
 		t.Fatalf("tool context update advanced host revision from %d to %d", hostRevision, got)
 	}
+	if after.ToolsRevision <= before.ToolsRevision {
+		t.Fatalf("tool context update did not advance the tools revision: %d, %d", before.ToolsRevision, after.ToolsRevision)
+	}
 }

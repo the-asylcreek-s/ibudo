@@ -2,7 +2,9 @@ package server
 
 import (
 	"encoding/json"
+	"maps"
 	"os/exec"
+	"sync"
 	"time"
 
 	"ibudo-remote/hosttools"
@@ -16,17 +18,36 @@ type hostToolObservation struct {
 	Incarnation string              `json:"incarnation,omitempty"`
 	ExpiresInMS int64               `json:"expiresInMs,omitempty"`
 	Snapshot    *hosttools.Snapshot `json:"snapshot,omitempty"`
+	// ToolsRevision pairs with changes.wait's toolsAfter. It is read before the observation, so
+	// a change after this read always compares greater.
+	ToolsRevision uint64 `json:"toolsRevision"`
+}
+
+// hostToolDiscoveryTTL bounds how long server.info reuses the PATH lookups: every handshake
+// asks, and each lookup stats every PATH entry. A tool installed meanwhile shows up within the TTL.
+var hostToolDiscoveryTTL = 30 * time.Second
+
+var hostToolDiscovery struct {
+	sync.Mutex
+	at     time.Time
+	result map[string]string
 }
 
 func discoverHostTools() map[string]string {
-	discovery := make(map[string]string, 2)
-	for _, name := range []string{"tmux", "nvim"} {
-		discovery[name] = "missing"
-		if findHostTool(name) != "" {
-			discovery[name] = "found"
+	hostToolDiscovery.Lock()
+	defer hostToolDiscovery.Unlock()
+	if hostToolDiscovery.result == nil || time.Since(hostToolDiscovery.at) >= hostToolDiscoveryTTL {
+		discovery := make(map[string]string, 2)
+		for _, name := range []string{"tmux", "nvim"} {
+			discovery[name] = "missing"
+			if findHostTool(name) != "" {
+				discovery[name] = "found"
+			}
 		}
+		hostToolDiscovery.result, hostToolDiscovery.at = discovery, time.Now()
 	}
-	return discovery
+	// A copy: the caller owns the map it encodes.
+	return maps.Clone(hostToolDiscovery.result)
 }
 
 func findHostTool(name string) string {
@@ -73,7 +94,7 @@ func (h *hostServices) executeTools(method string, payload json.RawMessage) (any
 		if !hostapi.ValidTerminalID(request.TerminalID) {
 			return nil, "invalid_request", hostapi.RequestErrorDetail(hostapi.TerminalIDProblem)
 		}
-		result := hostToolObservation{TerminalID: request.TerminalID, State: "unavailable"}
+		result := hostToolObservation{TerminalID: request.TerminalID, State: "unavailable", ToolsRevision: h.currentToolsRevision()}
 		if tools := h.toolSession(request.TerminalID); tools != nil {
 			snapshot, until := tools.Observation()
 			result.Incarnation = snapshot.Address.RemoteCapabilitySessionID
