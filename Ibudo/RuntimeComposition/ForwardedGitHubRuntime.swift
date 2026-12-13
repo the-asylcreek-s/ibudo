@@ -56,7 +56,9 @@ final class ForwardedGitHubRuntime {
         try await service.forwardedHead(
           fullRef: $0.headFullRef, remote: $0.remote.remoteName, expected: $0.remote.repositoryID)
       },
-      resolveMergeAuthority: { try await service.mergeAuthority(repository: $0, number: $1) },
+      resolveMergeAuthority: {
+        try await service.mergeAuthority(repository: $0, number: $1, expectedBaseRefName: $2)
+      },
       readPullRequest: { try await service.pullRequest($0) },
       ownerMutation: owner, forwardedMethods: methods, executorReference: reference,
       browserHandoff: { [weak graph] in

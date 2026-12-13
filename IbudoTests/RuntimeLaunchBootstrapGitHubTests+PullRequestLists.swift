@@ -408,6 +408,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       crossRepository: approved.crossRepository, mergeability: .mergeable,
       mergeState: .blocked, url: approved.url, updatedAt: approved.updatedAt)
     let list = GitHubMergeListBox(stale)
+    let authorityBaseRefs = GitHubMergeAuthorityBaseRefs()
     let persistence = GitHubPersistenceAdapter(
       cacheTTL: 300,
       loadRepository: { _, _ in nil }, saveRepository: { _, _ in },
@@ -441,8 +442,9 @@ extension RuntimeLaunchBootstrapGitHubTests {
           defaultBranch: "main", allowedMergeMethods: [.mergeCommit],
           defaultMergeMethod: .mergeCommit)
       },
-      resolveMergeAuthority: { _, number in
-        try GitHubPullRequestMergeAuthority(
+      resolveMergeAuthority: { _, number, baseRef in
+        await authorityBaseRefs.record(baseRef)
+        return try GitHubPullRequestMergeAuthority(
           repositoryID: repositoryID, pullRequestNumber: number, baseRefName: "main",
           mode: .ordinary(allowedMethods: [.mergeCommit], defaultMethod: .mergeCommit))
       },
@@ -488,6 +490,9 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let prepared = await invocation.prepare()
 
     XCTAssertEqual(prepared?.pullRequest, approved)
+    // The authority read gets the pull request's base, so its branch rules are read alongside.
+    let baseRefs = await authorityBaseRefs.values
+    XCTAssertEqual(baseRefs, [stale.baseRefName])
     if holdingListReads {
       // The sheet is ready while the list read is still outstanding, and shows the live pull request.
       let model = await store.model(for: context.repositoryID)
@@ -509,6 +514,11 @@ final class GitHubMergePresentationCapture: GitHubWorkflowExecutorTestDouble {
     self.invocation = invocation
     return .succeeded
   }
+}
+
+actor GitHubMergeAuthorityBaseRefs {
+  private(set) var values: [String?] = []
+  func record(_ baseRef: String?) { values.append(baseRef) }
 }
 
 actor GitHubMergeListBox {

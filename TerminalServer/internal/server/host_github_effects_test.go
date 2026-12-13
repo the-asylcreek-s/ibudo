@@ -617,7 +617,8 @@ func TestGitHubMutationRejectsUnboundSpoofedStaleAndDenied(t *testing.T) {
 		}
 		h.storage.SetStartupError(nil)
 	}
-	if reads.Load() != 2 || writes.Load() != 0 || f.environments.Load() != 4 {
+	// The owner environment is captured once and shared across the mutations for its TTL.
+	if reads.Load() != 2 || writes.Load() != 0 || f.environments.Load() != 1 {
 		t.Fatalf("rejected requests reached unexpected work, reads=%d writes=%d envs=%d", reads.Load(), writes.Load(), f.environments.Load())
 	}
 }

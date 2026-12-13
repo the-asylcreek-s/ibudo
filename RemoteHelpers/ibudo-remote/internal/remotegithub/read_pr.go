@@ -23,6 +23,9 @@ func (s *Service) readPR(ctx context.Context, w *workflow, method string, reques
 		Viewer     json.RawMessage `json:"viewer,omitempty"`
 	}
 	repo := result.Repository
+	if method == "github.pr.checksBatch" {
+		return s.readChecksBatch(ctx, w, repo, request.Numbers, result)
+	}
 	var definitions, viewer, selection string
 	var variables map[string]any
 	if method == "github.pr.current" || method == "github.pr.list" && request.Selection == "currentBranch" {
@@ -65,13 +68,7 @@ func (s *Service) readPR(ctx context.Context, w *workflow, method string, reques
 		variables = map[string]any{"number": request.Number}
 	case "github.pr.checks":
 		definitions = ",$number:Int!,$cursor:String"
-		selection = `pullRequest(number:$number) { commits(last:1) { nodes { commit { oid statusCheckRollup {
-			contexts(first:100,after:$cursor) { pageInfo { hasNextPage endCursor } nodes {
-				__typename
-				... on CheckRun { name status conclusion startedAt checkSuite { workflowRun { event workflow { name } } } }
-				... on StatusContext { context state }
-			} }
-		} } } } }`
+		selection = "pullRequest(number:$number) { " + checkContexts(true) + " }"
 		variables = map[string]any{"number": request.Number}
 		if request.Cursor != "" {
 			variables["cursor"] = request.Cursor

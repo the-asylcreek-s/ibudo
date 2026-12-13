@@ -57,6 +57,7 @@ func TestReadsShareOneContextUntilItExpires(t *testing.T) {
 	s, binding, counters := readFixture(t)
 	now := time.Now()
 	s.reads.now = func() time.Time { return now }
+	s.network.now = func() time.Time { return now }
 	ctx := context.Background()
 	request := ReadRequest{Root: binding.Root, Repository: binding.Repository, Number: 7}
 
@@ -182,5 +183,77 @@ func TestMergeAuthorityReadsRulesAlongsideTheHintedBase(t *testing.T) {
 	detail := request
 	if _, code = s.Read(ctx, "github.pr.detail", detail); code != "invalid_request" {
 		t.Fatalf("hint on another method: %q", code)
+	}
+}
+
+func TestBeginReadsAndMutationsShareOneOwnerEnvironment(t *testing.T) {
+	t.Parallel()
+	s, binding, counters := readFixture(t)
+	now := time.Now()
+	s.reads.now = func() time.Time { return now }
+	s.network.now = func() time.Time { return now }
+	ctx := context.Background()
+	begin := remotegit.Request{Method: "github.begin", Repository: binding.Repository, Root: binding.Root, TimeoutMS: 5000}
+	for range 2 {
+		if result := s.Execute(ctx, begin, nil, func(remotegit.Event) error { return nil }); result.Context == "" {
+			t.Fatal(result)
+		}
+	}
+	if _, code := s.Read(ctx, "github.pr.detail", ReadRequest{Root: binding.Root, Repository: binding.Repository, Number: 7}); code != "" {
+		t.Fatal(code)
+	}
+	checkout, code := s.OpenMutationCheckout(ctx, binding.Repository, binding.Root)
+	if code != "" {
+		t.Fatal(code)
+	}
+	if _, err := s.NetworkEnvironment(ctx, binding.Root); err != nil {
+		t.Fatal(err)
+	}
+	if counters.resolves.Load() != 1 {
+		t.Fatalf("environment captured %d times within the TTL", counters.resolves.Load())
+	}
+	if checkout.Base.NameWithOwner != "test/base" || checkout.work.environment["GH_TOKEN"] != "synthetic" {
+		t.Fatalf("checkout lost the shared context: %+v", checkout.Base)
+	}
+
+	// Begin gets its own copy, so one workflow cannot change another's environment.
+	first, _ := s.network.get(ctx, binding.Root)
+	first["GH_TOKEN"] = "changed"
+	if second, _ := s.network.get(ctx, binding.Root); second["GH_TOKEN"] != "synthetic" {
+		t.Fatal("callers share one map")
+	}
+
+	now = now.Add(networkEnvironmentTTL + time.Second)
+	if result := s.Execute(ctx, begin, nil, func(remotegit.Event) error { return nil }); result.Context == "" {
+		t.Fatal(result)
+	}
+	if counters.resolves.Load() != 2 {
+		t.Fatalf("expired environment was reused: %d captures", counters.resolves.Load())
+	}
+}
+
+func TestRejectedCredentialsDropTheSharedEnvironmentForMutationsAndBegin(t *testing.T) {
+	t.Parallel()
+	s, binding, counters := readFixture(t)
+	ctx := context.Background()
+	checkout, code := s.OpenMutationCheckout(ctx, binding.Repository, binding.Root)
+	if code != "" {
+		t.Fatal(code)
+	}
+	counters.status.Store(401)
+	if _, code := checkout.PullRequest(ctx, 7); code != "authenticationRequired" {
+		t.Fatalf("code = %q", code)
+	}
+	counters.status.Store(200)
+	begin := remotegit.Request{Method: "github.begin", Repository: binding.Repository, Root: binding.Root, TimeoutMS: 5000}
+	if result := s.Execute(ctx, begin, nil, func(remotegit.Event) error { return nil }); result.Context == "" {
+		t.Fatal(result)
+	}
+	if counters.resolves.Load() != 2 {
+		t.Fatalf("rejected credentials stayed cached: %d captures", counters.resolves.Load())
+	}
+	again, code := s.OpenMutationCheckout(ctx, binding.Repository, binding.Root)
+	if code != "" || again.work == checkout.work || counters.resolves.Load() != 2 {
+		t.Fatalf("code=%q captures=%d", code, counters.resolves.Load())
 	}
 }

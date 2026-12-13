@@ -178,6 +178,9 @@ func (s *Service) sendHTTP(ctx context.Context, w *workflow, request remotegit.R
 		var code string
 		token, code = w.token(ctx, request.Host)
 		if code != "" {
+			if code == "authenticationRequired" || code == "credentialExecutableMissing" {
+				s.invalidate(w)
+			}
 			return failure(code)
 		}
 	}
@@ -220,6 +223,9 @@ func (s *Service) sendHTTP(ctx context.Context, w *workflow, request remotegit.R
 		}
 	}
 	result := remotegit.Result{StatusCode: response.StatusCode, Headers: headers, Outcome: "responseReceived"}
+	if response.StatusCode == 401 {
+		s.invalidate(w)
+	}
 	if response.StatusCode >= 300 && response.StatusCode < 400 {
 		result.Failure = "redirectRefused"
 		return result

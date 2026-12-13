@@ -39,7 +39,11 @@ extension GitHubWorkflowCoordinator {
       }
     }
     guard let binding = target.binding else { return .failed(Self.createRepositoryChangedMessage) }
-    if forwardedMethods == nil {
+    // A forwarded owner's metadata read resolves the repository and may rebind the target
+    // and store. The reads overlap only while the store already holds this binding, which
+    // that rebind then leaves untouched; the first load of a binding stays in order.
+    let bound = await repositoryStore.model(for: target.localRepositoryID)?.binding == binding
+    if forwardedMethods == nil || bound {
       // Repository metadata and the current branch's pull request are separate reads.
       async let metadata: Void = refreshCreateMetadata(
         targetID: targetID, target: target, binding: binding)
@@ -47,7 +51,6 @@ extension GitHubWorkflowCoordinator {
         targetID: targetID, target: target, binding: binding)
       _ = await (metadata, current)
     } else {
-      // A forwarded owner's list read refreshes metadata and rebinds the target itself.
       await refreshCreateMetadata(targetID: targetID, target: target, binding: binding)
       await refreshCreateCurrent(targetID: targetID, target: target, binding: binding)
     }

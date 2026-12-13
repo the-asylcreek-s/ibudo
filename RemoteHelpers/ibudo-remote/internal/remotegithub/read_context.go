@@ -122,6 +122,7 @@ func (s *Service) evictStale(request ReadRequest, entry *readContext, code strin
 		c.mu.Lock()
 		c.dropLocked(readKey(request), entry)
 		c.mu.Unlock()
+		s.network.invalidate(request.Root)
 	}
 }
 
@@ -154,6 +155,18 @@ func (c *readCache) evictLocked() {
 	}
 	if len(c.entries) >= maximumReadContexts && oldest != nil {
 		c.dropLocked(oldestKey, oldest)
+	}
+}
+
+// dropWorkflow evicts the entries built on w, after a failure that its environment, token
+// or remotes could cause.
+func (c *readCache) dropWorkflow(w *workflow) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for key, entry := range c.entries {
+		if entry.w == w {
+			c.dropLocked(key, entry)
+		}
 	}
 }
 

@@ -48,7 +48,8 @@ extension GitHubWorkflowCoordinator {
       }
       guard repository.id == authority.binding.repositoryID else { return nil }
       let mergeAuthority = try await trackedRead {
-        try await self.resolveMergeAuthority(repository, summary.id.number)
+        try await self.resolveMergeAuthority(
+          repository, summary.id.number, summary.baseRefName)
       }
       guard !isTerminating else { return nil }
       var summary = summary

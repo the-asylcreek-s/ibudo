@@ -312,7 +312,7 @@ extension GitHubWorkflowCoordinator {
   typealias ObserveCreateHead =
     @Sendable (WorkflowCreateRemoteSelection) async throws -> GitHubCreateHeadObservation
   typealias ResolveMergeAuthority =
-    @Sendable (GitHubResolvedRepository, Int) async throws ->
+    @Sendable (GitHubResolvedRepository, Int, String?) async throws ->
     GitHubPullRequestMergeAuthority
   typealias ReadPullRequest =
     @Sendable (GitHubPullRequestID) async throws -> GitHubPullRequestSummary

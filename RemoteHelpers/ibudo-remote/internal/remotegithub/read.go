@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"reflect"
 	"strings"
 	"time"
 
@@ -25,6 +26,8 @@ type ReadRequest struct {
 	// BaseRef hints the pull request's base branch for github.pr.mergeAuthority, so the
 	// branch rules are read alongside the pull request instead of after it.
 	BaseRef string `json:"baseRef,omitempty"`
+	// Numbers lists the pull requests of github.pr.checksBatch.
+	Numbers []int32 `json:"numbers,omitempty"`
 }
 
 type ReadResult struct {
@@ -50,8 +53,17 @@ var listStates = map[string][]string{
 }
 
 func (r ReadRequest) valid(method string) bool {
+	numbers := r.Numbers
+	r.Numbers = nil
+	if method != "github.pr.checksBatch" && numbers != nil {
+		return false
+	}
 	args := ReadRequest{Root: r.Root, Repository: r.Repository}
 	switch method {
+	case "github.pr.checksBatch":
+		if !validChecksNumbers(numbers) {
+			return false
+		}
 	case "github.pr.repository":
 	case "github.pr.list":
 		if listStates[r.Filter] == nil || r.Selection != "repository" && r.Selection != "currentBranch" {
@@ -86,7 +98,7 @@ func (r ReadRequest) valid(method string) bool {
 	default:
 		return false
 	}
-	return args == r
+	return reflect.DeepEqual(args, r)
 }
 
 func (s *Service) Read(ctx context.Context, method string, request ReadRequest) (ReadResult, string) {
@@ -151,6 +163,7 @@ func (s *Service) graphQLRead(ctx context.Context, w *workflow, repo remotegit.G
 		return "malformedOutput"
 	}
 	if !strings.EqualFold(identity.Repository.NameWithOwner, repo.NameWithOwner) {
+		s.invalidate(w)
 		return "repositoryUnresolved"
 	}
 	if json.Unmarshal(envelope.Data, output) != nil {

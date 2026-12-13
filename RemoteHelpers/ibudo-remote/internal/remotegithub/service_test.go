@@ -400,7 +400,12 @@ func TestWorkflowBaselineProviderRefreshesWithoutInheritedSecrets(t *testing.T) 
 		}
 		return copyEnvironment(baseline), nil
 	}
+	now := time.Now()
+	service.network.now = func() time.Time { return now }
 	first := execute(service, request)
+	// Within the TTL a workflow reuses the captured environment; once it lapses the
+	// session inputs are read anew.
+	now = now.Add(networkEnvironmentTTL + time.Second)
 	second := execute(service, request)
 	if first.Context == "" || second.Context == "" || calls != 2 {
 		t.Fatal("provider not refreshed")

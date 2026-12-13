@@ -6,6 +6,9 @@ public typealias GitHubCheckBatchResults = [GitHubPullRequestID: Result<GitHubCh
 struct GitHubCheckReader: Sendable {
   static let batchSize = 12
   static let batchConcurrency = 4
+  /// What one `github.pr.checksBatch` request may carry; the owner splits it into
+  /// `batchSize` aliases per query.
+  static let forwardedBatchSize = 30
 
   let executor: any GitHubHTTPExecuting
   let timeout: TimeInterval
@@ -30,14 +33,11 @@ struct GitHubCheckReader: Sendable {
   /// and pages on only for a pull request that reports another page.
   func readMany(_ ids: [GitHubPullRequestID]) async -> GitHubCheckBatchResults {
     let forwarded = GitHubService(executor: executor, timeout: timeout).forwardedOwner != nil
+    let size = forwarded ? Self.forwardedBatchSize : Self.batchSize
     var chunks: [[GitHubPullRequestID]] = []
-    if forwarded {
-      chunks = ids.map { [$0] }
-    } else {
-      for group in Dictionary(grouping: ids, by: \.repositoryID).values {
-        chunks += stride(from: 0, to: group.count, by: Self.batchSize).map {
-          Array(group[$0..<min($0 + Self.batchSize, group.count)])
-        }
+    for group in Dictionary(grouping: ids, by: \.repositoryID).values {
+      chunks += stride(from: 0, to: group.count, by: size).map {
+        Array(group[$0..<min($0 + size, group.count)])
       }
     }
     return await withTaskGroup(of: GitHubCheckBatchResults.self) { group in
@@ -66,6 +66,13 @@ struct GitHubCheckReader: Sendable {
     let wires: [String: PullRequestWire?]
     do {
       wires = try await firstPages(ids)
+    } catch ServerServiceError.unsupported {
+      // An owner that does not advertise github.pr.checksBatch.
+      return await readIndividually(ids)
+    } catch ServerServiceError.remote(let code, _)
+      where ["unsupported_method", "invalid_request", "too_large"].contains(code)
+    {
+      return await readIndividually(ids)
     } catch GitHubServiceError.malformedOutput {
       // One unreadable pull request (for example a deleted one) must not fail the others.
       return await readIndividually(ids)
@@ -104,6 +111,19 @@ struct GitHubCheckReader: Sendable {
 
   private func firstPages(_ ids: [GitHubPullRequestID]) async throws -> [String: PullRequestWire?] {
     let repositoryID = ids[0].repositoryID
+    let service = GitHubService(executor: executor, timeout: timeout)
+    if service.forwardedOwner != nil {
+      let body = try JSONEncoder().encode(
+        try await service.readForwarded(
+          .checksBatch(numbers: ids.map(\.number)), repository: repositoryID
+        ).data)
+      guard let batch = try? JSONDecoder().decode(ForwardedBatch.self, from: body) else {
+        throw GitHubServiceError.malformedOutput
+      }
+      var wires: [String: PullRequestWire?] = [:]
+      for (index, id) in ids.enumerated() { wires["p\(index)"] = batch.pullRequests[String(id.number)] ?? nil }
+      return wires
+    }
     let parts = repositoryID.nameWithOwner.split(separator: "/")
     var variables: [String: Any] = ["owner": String(parts[0]), "name": String(parts[1])]
     var definitions = ""
@@ -247,6 +267,9 @@ struct GitHubCheckReader: Sendable {
   }
 
   private struct SingleRepository: Decodable { let pullRequest: PullRequestWire? }
+
+  /// The owner's answer: each requested number, with `null` where the pull request is unreadable.
+  private struct ForwardedBatch: Decodable { let pullRequests: [String: PullRequestWire?] }
 
   /// Aliases `p0`, `p1`, … hold the pull requests of one batch, `nil` where one is missing.
   private struct AliasedRepository: Decodable {

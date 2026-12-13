@@ -442,7 +442,9 @@ func TestGitHubCloseOwnsRunnerAndLostReply(t *testing.T) {
 				t.Fatalf("recovery overlapped the runner: %+v", active)
 			}
 			retry := fixtureStatus(t, fixtureMutationRPC(t, h, context.Background(), "begin", scope, input))
-			if retry.Revision != active.Revision || !retry.Running || f.environments.Load() != 2 {
+			// The first begin captured the owner environment; the retry shares it, and the
+			// unchanged revision shows it did not run again.
+			if retry.Revision != active.Revision || !retry.Running || f.environments.Load() != 1 {
 				t.Fatalf("exact retry resolved mutable facts again: %+v, envs=%d", retry, f.environments.Load())
 			}
 			close(unblock)

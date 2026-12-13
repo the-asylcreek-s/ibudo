@@ -217,9 +217,9 @@ final class IbudoRuntime {
       try await GitHubService(executor: gitHubHTTPExecutor).createHeadObservation(
         repository: selection.remote.repositoryID, fullRef: selection.headFullRef)
     },
-    resolveMergeAuthority: { [gitHubHTTPExecutor] repository, number in
+    resolveMergeAuthority: { [gitHubHTTPExecutor] repository, number, baseRef in
       try await GitHubService(executor: gitHubHTTPExecutor).mergeAuthority(
-        repository: repository, number: number)
+        repository: repository, number: number, expectedBaseRefName: baseRef)
     },
     readPullRequest: { [gitHubHTTPExecutor] id in
       try await GitHubService(executor: gitHubHTTPExecutor).pullRequest(id)

@@ -13,7 +13,9 @@ import (
 	"ibudo-remote/internal/remotegit"
 )
 
-// MutationCheckout holds one owner environment and its private token cache.
+// MutationCheckout shares the checkout's read context: the owner environment, the remotes
+// and the token cache. The context is dropped when GitHub rejects its credentials or the
+// repository stops resolving, and after readContextTTL.
 type MutationCheckout struct {
 	service *Service
 	work    *workflow
@@ -25,16 +27,11 @@ func (s *Service) OpenMutationCheckout(ctx context.Context, token, root string) 
 	if !s.git.ValidateCheckoutBinding(ctx, token, root) {
 		return nil, "invalid_repository"
 	}
-	env, err := s.ownerEnvironment(ctx, root)
-	if err != nil {
-		return nil, readFailure(ctx, "environmentUnavailable")
-	}
-	w := &workflow{root: root, repository: token, environment: env, tokens: map[string]string{}}
-	remotes, base, code := s.readRepositories(ctx, w)
+	shared, code := s.readContext(ctx, ReadRequest{Root: root, Repository: token})
 	if code != "" {
 		return nil, readFailure(ctx, code)
 	}
-	return &MutationCheckout{s, w, base, remotes}, ""
+	return &MutationCheckout{s, shared.w, shared.base, shared.remotes}, ""
 }
 
 func (c *MutationCheckout) Remote(name string) remotegit.GitHubRepository {

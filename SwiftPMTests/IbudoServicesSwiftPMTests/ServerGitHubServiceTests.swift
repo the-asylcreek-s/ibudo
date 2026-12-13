@@ -168,6 +168,8 @@ func makeGitHubOwnerService(_ transport: GitHubOwnerStub) async throws -> Server
 actor GitHubOwnerStub: ServerServiceTransport {
   let journal: Bool
   let supportsList: Bool
+  let supportsChecks: Bool
+  let supportsChecksBatch: Bool
   let dropBegin: Bool
   let loseFirstReceipt: Bool
   let runningBegin: Bool
@@ -203,10 +205,13 @@ actor GitHubOwnerStub: ServerServiceTransport {
     journal: Bool = true, dropBegin: Bool = true, restartBeforeBegin: Bool = false,
     loseFirstReceipt: Bool = false, runningBegin: Bool = false,
     unknownOperationAfterReceiptFailures: Int? = nil, supportsList: Bool = false,
+    supportsChecks: Bool = false, supportsChecksBatch: Bool = false,
     pendingMergeCleanup: Bool = false
   ) {
     self.journal = journal
     self.supportsList = supportsList
+    self.supportsChecks = supportsChecks
+    self.supportsChecksBatch = supportsChecksBatch
     self.dropBegin = dropBegin
     self.loseFirstReceipt = loseFirstReceipt
     self.runningBegin = runningBegin
@@ -224,6 +229,28 @@ actor GitHubOwnerStub: ServerServiceTransport {
         "error": ["code": "stale_identity", "message": "restarted", "phase": "before_execution"],
       ],
     ])
+  }
+
+  private static func checkPage(
+    passing: Int, next: String?, number: Int, name: String = "first"
+  ) -> [String: Any] {
+    let runs = (0..<passing).map { index -> [String: Any] in
+      [
+        "__typename": "CheckRun", "name": "\(name)-\(number)-\(index)", "status": "COMPLETED",
+        "conclusion": "SUCCESS", "startedAt": "2026-01-01T00:00:00Z",
+      ]
+    }
+    return [
+      "commits": ["nodes": [[
+        "commit": [
+          "oid": String(repeating: "a", count: 40),
+          "statusCheckRollup": ["contexts": [
+            "pageInfo": ["hasNextPage": next != nil, "endCursor": (next ?? NSNull()) as Any],
+            "nodes": runs,
+          ]],
+        ]
+      ]]]
+    ]
   }
 
   func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
@@ -251,6 +278,8 @@ actor GitHubOwnerStub: ServerServiceTransport {
         "directOwnerGUI": true, "serverOwnedStorage": true,
         "methods": ["github.pr.current"]
           + (supportsList ? ["github.pr.repository", "github.pr.list"] : [])
+          + (supportsChecks ? ["github.pr.checks"] : [])
+          + (supportsChecksBatch ? ["github.pr.checksBatch"] : [])
           + (journal
             ? [
               "github.mutation.begin", "github.mutation.progress", "github.mutation.complete",
@@ -389,6 +418,28 @@ actor GitHubOwnerStub: ServerServiceTransport {
             "url": "https://github.com/owner/repo/pull/7", "updatedAt": "2026-11-25T08:00:00Z",
             "author": ["login": "owner", "avatarUrl": "https://avatars.githubusercontent.com/u/1"],
           ]]]]],
+        ]
+      case "github.pr.checks":
+        let number = try #require(payload["number"] as? Int)
+        result = [
+          "repository": ["host": "github.com", "nameWithOwner": "owner/repo"],
+          "data": ["repository": [
+            "nameWithOwner": "owner/repo",
+            "pullRequest": Self.checkPage(
+              passing: 1, next: nil, number: number, name: payload["cursor"] == nil ? "first" : "second"),
+          ]],
+        ]
+      case "github.pr.checksBatch":
+        let numbers = try #require(payload["numbers"] as? [Int])
+        var pullRequests: [String: Any] = [:]
+        for number in numbers {
+          pullRequests[String(number)] =
+            number == 3
+            ? NSNull() : Self.checkPage(passing: 1, next: number == 4 ? "page-2" : nil, number: number)
+        }
+        result = [
+          "repository": ["host": "github.com", "nameWithOwner": "owner/repo"],
+          "data": ["pullRequests": pullRequests],
         ]
       case "github.pr.current":
         result = [

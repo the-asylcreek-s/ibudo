@@ -9,6 +9,8 @@ public enum ServerGitHubRead: Sendable {
   case current
   case detail(number: Int)
   case checks(number: Int, cursor: String?)
+  /// Page one of the checks of several pull requests of the repository, in one request.
+  case checksBatch(numbers: [Int])
   case head(fullRef: String, remote: String?)
   case createMetadata(field: GitHubCreateMetadataField, query: String?)
   case mergeAuthority(number: Int, baseRef: String? = nil)
@@ -20,6 +22,7 @@ public enum ServerGitHubRead: Sendable {
     case .current: "current"
     case .detail: "detail"
     case .checks: "checks"
+    case .checksBatch: "checksBatch"
     case .head: "head"
     case .createMetadata: "createMetadata"
     case .mergeAuthority: "mergeAuthority"
@@ -60,7 +63,7 @@ struct ServerGitHubReadPayload: Encodable, Sendable {
   let read: ServerGitHubRead
 
   private enum CodingKeys: String, CodingKey {
-    case filter, selection, number, cursor, fullRef, remote, field, query, baseRef
+    case filter, selection, number, numbers, cursor, fullRef, remote, field, query, baseRef
   }
 
   func encode(to encoder: Encoder) throws {
@@ -77,6 +80,8 @@ struct ServerGitHubReadPayload: Encodable, Sendable {
     case .mergeAuthority(let number, let baseRef):
       try fields.encode(number, forKey: .number)
       try fields.encodeIfPresent(baseRef, forKey: .baseRef)
+    case .checksBatch(let numbers):
+      try fields.encode(numbers, forKey: .numbers)
     case .checks(let number, let cursor):
       try fields.encode(number, forKey: .number)
       try fields.encodeIfPresent(cursor, forKey: .cursor)
