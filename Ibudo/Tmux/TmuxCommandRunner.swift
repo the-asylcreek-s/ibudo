@@ -72,8 +72,10 @@ final class TmuxProcessCommandRunner: TmuxCommandRunning, @unchecked Sendable {
       return .failure(.timeout)
     }
 
-    let stdout = String(data: stdoutCollector.finish(), encoding: .utf8) ?? ""
-    let stderr = String(data: stderrCollector.finish(), encoding: .utf8) ?? ""
+    let drainGrace = max(0.25, min(request.timeout, 1.0))
+    let stdoutResult = stdoutCollector.finish(timeout: drainGrace)
+    let stderrResult = stderrCollector.finish(timeout: 0.25)
+    let stderr = String(data: stderrResult.data, encoding: .utf8) ?? ""
 
     guard process.terminationStatus == 0 else {
       if stderr.contains("no server running") || stderr.contains("failed to connect") {
@@ -85,6 +87,10 @@ final class TmuxProcessCommandRunner: TmuxCommandRunning, @unchecked Sendable {
       return .failure(.commandFailed(process.terminationStatus))
     }
 
+    guard stdoutResult.reachedEOF else {
+      return .failure(.timeout)
+    }
+    let stdout = String(data: stdoutResult.data, encoding: .utf8) ?? ""
     return .success(stdout)
   }
 }
@@ -115,14 +121,13 @@ private final class PipeCollector: @unchecked Sendable {
     }
   }
 
-  /// Returns everything read once the writer has closed, or what arrived within a short grace
-  /// period if something else still holds the pipe open.
-  func finish() -> Data {
-    _ = reachedEOF.wait(timeout: .now() + 0.25)
+  /// Returns everything read once the writer has closed, plus whether EOF was actually observed.
+  func finish(timeout: TimeInterval = 0.25) -> (data: Data, reachedEOF: Bool) {
+    let sawEOF = reachedEOF.wait(timeout: .now() + timeout) == .success
     cancel()
     lock.lock()
     defer { lock.unlock() }
-    return data
+    return (data, sawEOF)
   }
 
   func cancel() {

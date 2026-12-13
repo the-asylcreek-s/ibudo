@@ -46,18 +46,30 @@ final class GhosttyControllerPool {
     entries.removeAll { $0 === entry }
   }
 
+  enum ReloadResult {
+    case applied(Bool)
+    case reacquired(GhosttyPooledController, didApply: Bool)
+  }
+
   /// Applies `source` to the shared controller. The panes of one reload arrive in the same
   /// main-actor turn; only the first of them reaches Ghostty, the others share its outcome.
-  /// A pane asking again within the turn is a new reload.
+  /// If a sibling pane in the same turn resolves a different source, it splits onto its own lease
+  /// rather than overwriting the shared controller.
   func reload(
     _ entry: GhosttyPooledController, to source: TerminalController.ConfigSource,
     for paneContentID: PaneContentID
-  ) -> Bool {
-    if var turnReload = entry.turnReload, turnReload.source == source,
-      turnReload.served.insert(paneContentID).inserted
-    {
-      entry.turnReload = turnReload
-      return turnReload.didApply
+  ) -> ReloadResult {
+    if var turnReload = entry.turnReload {
+      if turnReload.source == source, turnReload.served.insert(paneContentID).inserted {
+        entry.turnReload = turnReload
+        return .applied(turnReload.didApply)
+      }
+      if turnReload.source != source, entry.holderCount > 1 {
+        release(entry)
+        let next = acquire(source: source)
+        let didApply = next.controller.lastConfigurationIssue == nil
+        return .reacquired(next, didApply: didApply)
+      }
     }
     // No same-source short-circuit: imported files can change under an identical source.
     let didApply = entry.controller.updateConfigSource(source)
@@ -67,6 +79,6 @@ final class GhosttyControllerPool {
     DispatchQueue.main.async { [weak entry] in
       MainActor.assumeIsolated { entry?.turnReload = nil }
     }
-    return didApply
+    return .applied(didApply)
   }
 }

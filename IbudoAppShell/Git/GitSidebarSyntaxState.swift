@@ -4,6 +4,9 @@ import Observation
 
 struct GitSidebarSyntaxRequest: Equatable {
   let file: DiffFile
+  /// Highest old/new line number currently shown (including any locally expanded context).
+  let neededOldLines: Int
+  let neededNewLines: Int
   let revision: GitSidebarDiffRevision
   /// Native providers reject reads for any other request, so a load they rejected must rerun under the next one.
   let requestID: GitRequestID
@@ -11,8 +14,11 @@ struct GitSidebarSyntaxRequest: Equatable {
   let syntaxRevision: Int
 
   @MainActor
-  init(file: DiffFile, context: GitFocusedRepoContext) {
+  init(file: DiffFile, displayedFile: DiffFile? = nil, context: GitFocusedRepoContext) {
     self.file = file
+    let needed = GitSidebarSyntaxState.neededLines(in: displayedFile ?? file)
+    neededOldLines = needed.old
+    neededNewLines = needed.new
     revision = GitSidebarDiffRevision(context)
     requestID = context.requestID
     syntaxRevision = ThemeState.shared.syntaxRevision
@@ -27,6 +33,7 @@ final class GitSidebarSyntaxState {
   private var highlightedSource: DiffSyntaxSource?
   private var highlightedLanguage: String?
   private var highlightedSyntaxRevision: Int?
+  private var highlightedNeededLines: (old: Int, new: Int)?
   private var hasReportedFailure = false
 
   /// The last old/new source line the visible hunks read colors for (see `DiffSyntaxHighlights.tokens(for:)`).
@@ -43,13 +50,17 @@ final class GitSidebarSyntaxState {
     return (old, new)
   }
 
-  func load(file: DiffFile, context: GitFocusedRepoContext, provider: GitSidebarDiffProvider) async {
-    let next = GitSidebarSyntaxRequest(file: file, context: context)
+  func load(
+    file: DiffFile, displayedFile: DiffFile? = nil, context: GitFocusedRepoContext,
+    provider: GitSidebarDiffProvider
+  ) async {
+    let next = GitSidebarSyntaxRequest(file: file, displayedFile: displayedFile, context: context)
     if request?.file != file || request?.revision.presentation != next.revision.presentation
       || request?.syntaxRevision != next.syntaxRevision
     {
       highlights = nil
       highlightedSource = nil
+      highlightedNeededLines = nil
       hasReportedFailure = false
     }
     request = next
@@ -64,8 +75,8 @@ final class GitSidebarSyntaxState {
     }
     diagnostic.retainedStaleData = highlights != nil
     defer { provider.diagnose(context, diagnostic) }
-    // Only lines the visible hunks show need colors, so tokenizing stops right after the last one.
-    let needed = Self.neededLines(in: file)
+    // Only lines the displayed diff shows (including expanded gaps) need colors, so tokenizing stops right after the last one.
+    let needed = (old: next.neededOldLines, new: next.neededNewLines)
     func measuredHighlight(
       _ side: String, _ text: String, _ language: String, lines: Int
     ) async throws -> [NativeSyntaxToken] {
@@ -94,7 +105,8 @@ final class GitSidebarSyntaxState {
       }
       let source = try DiffSyntaxSource(visible: file, expanded: expanded)
       let language = file.language ?? (file.displayPath as NSString).lastPathComponent
-      if highlights != nil, highlightedSource == source, highlightedLanguage == language,
+      let covered = highlightedNeededLines.map { $0.old >= needed.old && $0.new >= needed.new } ?? false
+      if highlights != nil, covered, highlightedSource == source, highlightedLanguage == language,
         highlightedSyntaxRevision == next.syntaxRevision
       {
         diagnostic.outcome = .reused
@@ -102,9 +114,14 @@ final class GitSidebarSyntaxState {
         hasReportedFailure = false
         return
       }
-      // Colors are reusable only while the complete source remains unchanged.
-      highlights = nil
-      highlightedSource = nil
+      // Keep existing colors while extending coverage on an unchanged source; clear them when the source changed.
+      if highlightedSource != source || highlightedLanguage != language
+        || highlightedSyntaxRevision != next.syntaxRevision
+      {
+        highlights = nil
+        highlightedSource = nil
+        highlightedNeededLines = nil
+      }
       let old = try await measuredHighlight("old", source.oldText, language, lines: needed.old)
       try Task.checkCancellation()
       let new = try await measuredHighlight("new", source.newText, language, lines: needed.new)
@@ -117,6 +134,7 @@ final class GitSidebarSyntaxState {
       highlightedSource = source
       highlightedLanguage = language
       highlightedSyntaxRevision = next.syntaxRevision
+      highlightedNeededLines = needed
       diagnostic.outcome = .succeeded
       hasReportedFailure = false
       diagnostic.count = old.count + new.count
@@ -133,6 +151,7 @@ final class GitSidebarSyntaxState {
       if error is DiffContextExpansion.Failure {
         highlights = nil
         highlightedSource = nil
+        highlightedNeededLines = nil
       }
     }
   }
@@ -149,5 +168,6 @@ final class GitSidebarSyntaxState {
     highlightedSource = nil
     highlightedLanguage = nil
     highlightedSyntaxRevision = nil
+    highlightedNeededLines = nil
   }
 }

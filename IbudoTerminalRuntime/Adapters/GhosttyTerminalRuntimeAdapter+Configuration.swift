@@ -129,6 +129,7 @@ extension GhosttyTerminalRuntimeAdapter {
     let shellIntegrationDisabled: Bool?
   }
 
+  private static let maxResolvedSnapshotCount = 16
   private static var resolvedSnapshots: [TerminalController.ConfigSource: ResolvedConfigurationSnapshot] = [:]
   private(set) static var resolvedSnapshotMissCount = 0
 
@@ -142,6 +143,9 @@ extension GhosttyTerminalRuntimeAdapter {
       shellIntegrationDisabled: controller.lastConfigurationIssue == nil
         ? controller.isShellIntegrationDisabled : nil)
     resolvedSnapshotMissCount += 1
+    if resolvedSnapshots.count >= maxResolvedSnapshotCount {
+      resolvedSnapshots.removeAll(keepingCapacity: true)
+    }
     resolvedSnapshots[source] = snapshot
     return snapshot
   }

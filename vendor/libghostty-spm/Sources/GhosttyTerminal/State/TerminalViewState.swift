@@ -82,6 +82,10 @@ public final class TerminalViewState: ObservableObject {
     public var onClose: ((Bool) -> Void)?
     @Published public internal(set) var controller: TerminalController
 
+    public func replaceController(_ controller: TerminalController) {
+        self.controller = controller
+    }
+
     #if canImport(UIKit)
         #if !targetEnvironment(macCatalyst)
             /// Items of the software keyboard's input accessory bar, in order.

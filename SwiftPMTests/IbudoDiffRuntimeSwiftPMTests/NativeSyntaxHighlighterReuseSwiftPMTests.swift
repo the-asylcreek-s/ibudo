@@ -38,6 +38,36 @@ final class NativeSyntaxHighlighterReuseSwiftPMTests: XCTestCase {
     XCTAssertEqual(live.engineBuildCount, 1, "A theme switch must not rebuild the JavaScriptCore context")
   }
 
+  func testConsecutiveThemeSwapsBeforeHighlightApplyTheLatestTheme() async throws {
+    let source = "let value = \"text\""
+    let first = keywordStringTheme(keyword: "#ff0000", string: "#00ff00")
+    let second = keywordStringTheme(keyword: "#0000ff", string: "#ffff00")
+    let expectedFirst = try await {
+      let highlighter = NativeSyntaxHighlighter()
+      highlighter.setTheme(first)
+      return try await NativeSyntaxTestSupport.highlight(source, language: "swift", using: highlighter)
+    }()
+    let expectedSecond = try await {
+      let highlighter = NativeSyntaxHighlighter()
+      highlighter.setTheme(second)
+      return try await NativeSyntaxTestSupport.highlight(source, language: "swift", using: highlighter)
+    }()
+
+    let live = NativeSyntaxHighlighter()
+    _ = try await NativeSyntaxTestSupport.highlight(source, language: "swift", using: live)
+    // Two back-to-back theme swaps without an intervening highlight must still apply the second theme.
+    live.setTheme(first)
+    live.setTheme(second)
+    let afterTwoSwaps = try await NativeSyntaxTestSupport.highlight(source, language: "swift", using: live)
+    XCTAssertEqual(afterTwoSwaps, expectedSecond)
+
+    live.setTheme(second)
+    live.setTheme(first)
+    let afterTwoMoreSwaps = try await NativeSyntaxTestSupport.highlight(source, language: "swift", using: live)
+    XCTAssertEqual(afterTwoMoreSwaps, expectedFirst)
+    XCTAssertEqual(live.engineBuildCount, 1)
+  }
+
   private let numberedSource = (1...40).map { line -> String in
     switch line {
     case 3: return "/* comment begins"

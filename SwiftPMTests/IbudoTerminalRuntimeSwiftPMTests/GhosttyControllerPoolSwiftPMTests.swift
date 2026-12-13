@@ -69,6 +69,25 @@ struct GhosttyControllerPoolSwiftPMTests {
     #expect(adapter.controllerPool.createdControllerCount == 1)
   }
 
+  @Test func conflictingTurnReloadSplitsPaneOntoDistinctController() {
+    let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath)
+    prepare(adapter, "a", "font-size = 13\n")
+    prepare(adapter, "b", "font-size = 13\n")
+    #expect(adapter.handles["a"]?.viewState.controller === adapter.handles["b"]?.viewState.controller)
+
+    let configA = configuration("font-size = 16\n")
+    let configB = configuration("font-size = 20\n")
+    #expect(adapter.reloadConfiguration(configA, for: "a", source: .explicitAction)
+      == .applied("a", fingerprint: configA.fingerprint))
+    #expect(adapter.reloadConfiguration(configB, for: "b", source: .explicitAction)
+      == .applied("b", fingerprint: configB.fingerprint))
+
+    #expect(adapter.handles["a"]?.viewState.controller !== adapter.handles["b"]?.viewState.controller)
+    #expect(adapter.debugRenderedConfiguration(for: "a")?.contains("font-size = 16") == true)
+    #expect(adapter.debugRenderedConfiguration(for: "b")?.contains("font-size = 20") == true)
+    #expect(adapter.controllerPool.liveControllerCount == 2)
+  }
+
   @Test func resolvedSnapshotIsCachedUntilInvalidated() {
     GhosttyTerminalRuntimeAdapter.invalidateResolvedConfigurationCache()
     let config = configuration("font-size = 19\n")

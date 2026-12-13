@@ -6,13 +6,13 @@ const MAX_TOKENS = 50000;
 
 let highlighter;
 let themeName;
-// Shiki looks themes up by name and skips re-applying the one it applied last, so two alternating
-// names let a later theme replace the previous one in place without rebuilding the highlighter.
-let themeSlot = 0;
+// Shiki caches the last theme name it applied and skips re-applying when the name matches, so
+// each setTheme gets a monotonic name. Two back-to-back swaps before a highlight never collide.
+let themeSequence = 0;
 
 function nameTheme(theme) {
-  themeSlot ^= 1;
-  themeName = `ibudo-${themeSlot}`;
+  themeSequence += 1;
+  themeName = `ibudo-${themeSequence}`;
   return { ...theme, name: themeName };
 }
 

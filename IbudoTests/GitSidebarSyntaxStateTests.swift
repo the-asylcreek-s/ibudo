@@ -257,6 +257,43 @@ final class GitSidebarSyntaxStateTests: XCTestCase {
     XCTAssertEqual(seen.suffix(2), [20, 26], "Revealing more lines must tokenize further than the earlier highlight covered")
   }
 
+  func testLocalTrailingContextExpansionExtendsLineLimitWithoutFlashing() async {
+    actor Limits {
+      var seen: [Int?] = []
+      func record(_ limit: Int?) { seen.append(limit) }
+    }
+    let limits = Limits()
+    let state = GitSidebarSyntaxState()
+    let base = editedFile(visible: 17...23)
+    let locallyExpanded = editedFile(visible: 17...29).visible
+    var provider = GitSidebarDiffProvider.unavailable
+    provider.contextFile = { _, _, _, _ in base.expanded }
+    provider.syntaxHighlight = { text, _ in
+      await limits.record(NativeSyntaxLineLimit.current)
+      let limit = NativeSyntaxLineLimit.current ?? Int.max
+      var tokens: [NativeSyntaxToken] = []
+      var offset = 0
+      for (index, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+        if index + 1 <= limit, line.count >= 3 {
+          tokens.append(NativeSyntaxToken(offset: offset, length: 3, color: "#ff0000"))
+        }
+        offset += line.utf16.count + 1
+      }
+      return tokens
+    }
+    await state.load(file: base.visible, displayedFile: base.visible, context: context(), provider: provider)
+    XCTAssertNil(state.highlights?.tokens(for: locallyExpanded.hunks!)["c28"])
+
+    // Expanding trailing context keeps `file` identical while `displayedFile` grows past line 23.
+    XCTAssertNotEqual(
+      GitSidebarSyntaxRequest(file: base.visible, displayedFile: base.visible, context: context()),
+      GitSidebarSyntaxRequest(file: base.visible, displayedFile: locallyExpanded, context: context()))
+    await state.load(file: base.visible, displayedFile: locallyExpanded, context: context(), provider: provider)
+    let seen = await limits.seen
+    XCTAssertEqual(seen, [20, 23, 20, 29])
+    XCTAssertEqual(state.highlights?.tokens(for: locallyExpanded.hunks!)["c28"]?.first?.color, "#ff0000")
+  }
+
   /// A 30-line file whose line 20 changed, with the hunk showing `visible` old/new line numbers.
   private func editedFile(visible: ClosedRange<Int>) -> (visible: DiffFile, expanded: DiffFile) {
     func lines(_ range: ClosedRange<Int>) -> [DiffLine] {

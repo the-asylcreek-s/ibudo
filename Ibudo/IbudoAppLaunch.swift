@@ -139,6 +139,11 @@ final class IbudoAppLaunch {
     guard FileManager.default.fileExists(atPath: hostDatabaseURL.path) else {
       throw ManagedSSHServerBootstrap.SessionMethodsMissing()
     }
+    let credentialService = ServerSSHCredentialService(
+      client: service.client, owner: service.identity)
+    #if DEBUG
+      try await SSHSecretInsertionUIEvidenceHarness.prepareStorage(service: credentialService)
+    #endif
     // Open client.sqlite off @MainActor while theme resolution and owner policy publish run.
     let hostDBURL = hostDatabaseURL
     let databaseGeneration = status.databaseGeneration
@@ -147,11 +152,6 @@ final class IbudoAppLaunch {
       try StorageLaunchBootstrap.openClient(
         beside: hostDBURL, hostGeneration: databaseGeneration, recorder: recorder)
     }
-    let credentialService = ServerSSHCredentialService(
-      client: service.client, owner: service.identity)
-    #if DEBUG
-      try await SSHSecretInsertionUIEvidenceHarness.prepareStorage(service: credentialService)
-    #endif
     let trace = diagnosticsRuntime.traceRecorder
     let activityStore = ServerActivityWriter(
       service: ServerActivityService(client: service.client, owner: service.identity),

@@ -145,8 +145,8 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       baseEnvironment: baseEnvironment,
       launchEnvironment: launchEnvironment
     )
-    let viewState = makeViewState(
-      for: request.paneContentID, source: Self.configSource(for: effectiveConfiguration))
+    let (viewState, controllerLease) = makeViewState(
+      source: Self.configSource(for: effectiveConfiguration))
     // Constructing the controller above initializes Ghostty's process locale.
     let serverEnvironment =
       local && managedResource == nil && request.workspaceID == nil
@@ -267,6 +267,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       self.emitProcessExitIfNeeded(for: handle)
     }
     handles[request.paneContentID] = handle
+    installControllerLease(controllerLease, for: request.paneContentID)
     retiredHosts[request.paneContentID] = nil
     failedHosts[request.paneContentID] = nil
     emitMetadata(request.paneContentID, .shellIntegrationStatus(shellIntegrationStatus))
@@ -275,15 +276,22 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   }
 
   /// Panes whose launch configuration resolves to one source share a single Ghostty app.
+  /// The caller binds the returned lease after inserting `handles[paneContentID]` so an
+  /// intervening `handles.didSet` cannot release an in-flight lease early.
   private func makeViewState(
-    for paneContentID: PaneContentID, source: TerminalController.ConfigSource
-  ) -> TerminalViewState {
+    source: TerminalController.ConfigSource
+  ) -> (TerminalViewState, GhosttyPooledController) {
+    let lease = controllerPool.acquire(source: source)
+    return (TerminalViewState(controller: lease.controller), lease)
+  }
+
+  private func installControllerLease(
+    _ lease: GhosttyPooledController, for paneContentID: PaneContentID
+  ) {
     if let stale = controllerLeases.removeValue(forKey: paneContentID) {
       controllerPool.release(stale)
     }
-    let lease = controllerPool.acquire(source: source)
     controllerLeases[paneContentID] = lease
-    return TerminalViewState(controller: lease.controller)
   }
 
   /// A destroyed pane lets go of its controller; the last one out retires it.
@@ -356,8 +364,8 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       baseEnvironment: baseEnvironment,
       launchEnvironment: baseEnvironment
     )
-    let viewState = makeViewState(
-      for: request.paneContentID, source: Self.configSource(for: effectiveConfiguration))
+    let (viewState, controllerLease) = makeViewState(
+      source: Self.configSource(for: effectiveConfiguration))
     let acceptedConfiguration = acceptedInitialConfiguration(
       effectiveConfiguration,
       viewState: viewState
@@ -420,6 +428,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     handle.delegate = delegate
     terminalView.delegate = delegate
     handles[request.paneContentID] = handle
+    installControllerLease(controllerLease, for: request.paneContentID)
     retiredHosts[request.paneContentID] = nil
     failedHosts[request.paneContentID] = nil
 
@@ -558,12 +567,20 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     let source = Self.configSource(for: reloadConfiguration)
     let didApply: Bool
     if let lease = controllerLeases[paneContentID] {
-      didApply = controllerPool.reload(lease, to: source, for: paneContentID)
+      switch controllerPool.reload(lease, to: source, for: paneContentID) {
+      case .applied(let applied):
+        didApply = applied
+      case .reacquired(let next, let applied):
+        controllerLeases[paneContentID] = next
+        handle.viewState.replaceController(next.controller)
+        handle.view.controller = next.controller
+        handle.localServerSession?.controller = next.controller
+        didApply = applied
+      }
     } else {
       // Imported files can change without changing the generated config or its fingerprint.
       didApply = handle.viewState.controller.updateConfigSource(source)
     }
-    Self.invalidateResolvedConfigurationCache()
     guard didApply else {
       return .failed(
         TerminalConfigReloadFailure(

@@ -34,17 +34,16 @@ typedef struct {
   int utf16Length;
   int *utf16ToUTF8;  // NULL when every code unit is ASCII
   int *utf8ToUTF16;
+  bool inlineUTF8;
 } Text;
 
 static JSClassRef scannerClass;
 static JSClassRef textClass;
 static atomic_uint_fast64_t nextTextID = 1;
 
-static bool usesInlineUTF8(const Text *text) { return text->utf8 == (const unsigned char *)(text + 1); }
-
 static void freeText(Text *text) {
   if (!text) return;
-  if (!usesInlineUTF8(text)) free(text->utf8);
+  if (!text->inlineUTF8) free(text->utf8);
   free(text->utf16ToUTF8);
   free(text->utf8ToUTF16);
   free(text);
@@ -85,6 +84,7 @@ static Text *makeText(JSStringRef string) {
       ascii->utf8 = bytes;
       ascii->utf8Length = (int)utf16Length;
       ascii->utf16Length = (int)utf16Length;
+      ascii->inlineUTF8 = true;
       return ascii;
     }
     free(ascii);
@@ -143,16 +143,16 @@ static Text *makeText(JSStringRef string) {
 }
 
 static int utf8Offset(const Text *text, int utf16Offset) {
-  if (!text->utf16ToUTF8) return utf16Offset;
   if (utf16Offset < 0) return 0;
   if (utf16Offset > text->utf16Length) return text->utf8Length;
+  if (!text->utf16ToUTF8) return utf16Offset;
   return text->utf16ToUTF8[utf16Offset];
 }
 
 /// Unmatched groups report -1; the shim converts it exactly as Shiki reads it back from the WASM heap.
 static int utf16Offset(const Text *text, int utf8Offset) {
-  if (!text->utf8ToUTF16) return utf8Offset;
   if (utf8Offset < 0 || utf8Offset > text->utf8Length) return text->utf16Length;
+  if (!text->utf8ToUTF16) return utf8Offset;
   return text->utf8ToUTF16[utf8Offset];
 }
 
@@ -276,7 +276,11 @@ static JSValueRef findNextMatch(JSContextRef context, JSObjectRef function, JSOb
     return fail(context, exception, "Expected Int32Array results");
   size_t capacity = JSObjectGetTypedArrayLength(context, resultsObject, NULL);
   int32_t *results = JSObjectGetTypedArrayBytesPtr(context, resultsObject, NULL);
-  int position = utf8Offset(text, (int)JSValueToNumber(context, arguments[2], NULL));
+  double rawPosition = JSValueToNumber(context, arguments[2], NULL);
+  int clampedPosition = (rawPosition <= 0 || rawPosition != rawPosition)
+    ? 0
+    : (rawPosition >= text->utf16Length ? text->utf16Length : (int)rawPosition);
+  int position = utf8Offset(text, clampedPosition);
   OnigOptionType options = (OnigOptionType)JSValueToNumber(context, arguments[3], NULL);
 
   OnigRegion *best = NULL;

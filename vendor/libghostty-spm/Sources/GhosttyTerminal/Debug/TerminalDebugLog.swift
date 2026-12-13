@@ -1,5 +1,6 @@
 import Foundation
 import GhosttyKit
+import os
 
 public struct TerminalDebugCategory: OptionSet, Sendable {
     public let rawValue: UInt16
@@ -41,18 +42,21 @@ public enum TerminalDebugLog {
     }
 
     private final class Store: @unchecked Sendable {
-        let lock = NSLock()
-        var isEnabled = false {
-            didSet { isEnabledFastPath = isEnabled }
-        }
-
-        /// A lock-free copy of `isEnabled` for the hot path: a plain aligned
-        /// Bool, written under the lock. A stale read costs one extra or
-        /// missed log line, and the locked snapshot decides what is emitted.
-        nonisolated(unsafe) var isEnabledFastPath = false
+        let lock: UnsafeMutablePointer<os_unfair_lock_s>
+        var isEnabled = false
         var categories: TerminalDebugCategory = .standard
         var sink: Sink = { message in
             Swift.print(message)
+        }
+
+        init() {
+            lock = .allocate(capacity: 1)
+            lock.initialize(to: os_unfair_lock_s())
+        }
+
+        deinit {
+            lock.deinitialize(count: 1)
+            lock.deallocate()
         }
     }
 
@@ -101,11 +105,15 @@ public enum TerminalDebugLog {
         _ message: @autoclosure () -> String,
     ) {
         // Logging is off almost always, and this is called per key and per frame.
-        guard store.isEnabledFastPath else { return }
-        let snapshot = snapshot()
-        guard snapshot.isEnabled else { return }
-        guard snapshot.categories.contains(category) else { return }
-        snapshot.sink(
+        // Check under os_unfair_lock without retaining `sink` or allocating a Snapshot.
+        os_unfair_lock_lock(store.lock)
+        guard store.isEnabled, store.categories.contains(category) else {
+            os_unfair_lock_unlock(store.lock)
+            return
+        }
+        let sink = store.sink
+        os_unfair_lock_unlock(store.lock)
+        sink(
             "[GhosttyTerminal][\(timestamp())][\(label(for: category))] \(message())",
         )
     }
@@ -179,8 +187,8 @@ public enum TerminalDebugLog {
     }
 
     private static func snapshot() -> Snapshot {
-        store.lock.lock()
-        defer { store.lock.unlock() }
+        os_unfair_lock_lock(store.lock)
+        defer { os_unfair_lock_unlock(store.lock) }
         return Snapshot(
             isEnabled: store.isEnabled,
             categories: store.categories,
@@ -191,8 +199,8 @@ public enum TerminalDebugLog {
     private static func updateStore(
         _ body: (Store) -> Void,
     ) {
-        store.lock.lock()
-        defer { store.lock.unlock() }
+        os_unfair_lock_lock(store.lock)
+        defer { os_unfair_lock_unlock(store.lock) }
         body(store)
     }
 
