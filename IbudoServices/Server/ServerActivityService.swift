@@ -1,25 +1,16 @@
 import Foundation
 import IbudoCore
 
-/// Reads the shared owner's history without depending on process-local revision notifications.
+/// Reads the shared owner's history and wakes on its `activity` revisions instead of polling.
 public actor ServerActivityService {
   public let client: ServerServiceClient
   private let pinnedOwner: ServerIdentity?
-  private let pauseBetweenPolls: @Sendable () async throws -> Void
   private var owner: ServerIdentity?
   private var ownerGeneration = 0
 
   public init(client: ServerServiceClient, owner: ServerIdentity? = nil) {
     self.client = client
     pinnedOwner = owner
-    pauseBetweenPolls = { try await Task.sleep(for: .seconds(2)) }
-  }
-
-  init(client: ServerServiceClient, pauseBetweenPolls: @escaping @Sendable () async throws -> Void)
-  {
-    self.client = client
-    pinnedOwner = nil
-    self.pauseBetweenPolls = pauseBetweenPolls
   }
 
   public func recordingHealth() async throws -> ServerServiceResult<OwnerActivityRecordingHealth> {
@@ -83,7 +74,7 @@ public actor ServerActivityService {
       }
       // Keep the first page's cursor for change-driven reads so commits during paging
       // still wake the observer.
-      if offset == 0 || eventType == nil { cursor = result.cursor }
+      if offset == 0 { cursor = result.cursor }
       offset = page.nextOffset
       if !page.hasMore { break }
     }
@@ -98,7 +89,6 @@ public actor ServerActivityService {
         guard event.id == id else { throw ServerServiceError.invalidResponse }
         snapshot.append(try event.record())
       }
-      if eventType == nil { cursor = result.cursor }
     }
     try checkOwner(identity, generation: generation)
     return ServerServiceResult(value: snapshot, cursor: cursor)
@@ -129,14 +119,21 @@ public actor ServerActivityService {
         previous = result.value
       }
       try Task.checkCancellation()
-      if eventType != nil {
-        while try await client.waitForChanges(after: result.cursor, domains: [.activity])
-          == result.cursor
-        {
-          try Task.checkCancellation()
+      do {
+        if eventType != nil {
+          while try await client.waitForChanges(after: result.cursor, domains: [.activity])
+            == result.cursor
+          {
+            try Task.checkCancellation()
+          }
+        } else {
+          // The owner raises `activity` for GUI writes and terminal notifications but not for
+          // every event it records itself, so a wait that times out reads again, not parks.
+          _ = try await client.waitForChanges(after: result.cursor, domains: [.activity])
         }
-      } else {
-        try await pauseBetweenPolls()
+      } catch ServerServiceError.staleIdentity {
+        // A replaced process ends the wait. Read the history again from the new owner.
+        continue
       }
     }
   }

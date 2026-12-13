@@ -72,6 +72,56 @@ struct PerServerConnectionTests {
     #expect(await second.socket.acceptConnection(timeoutMilliseconds: 100) == -1)
   }
 
+  @Test func laterOpensOfTheSameEpochSkipTheCapabilityRequest() async throws {
+    let peer = try ForwardedPeer()
+    let endpoint = peer.endpoint
+    let probe = Task { try await endpoint.probe() }
+    try await peer.answerInfo(inputAcknowledgements: true)
+    let probeFD = try await peer.accept()
+    defer { close(probeFD) }
+    try await peer.answerHello(probeFD)
+    let handshake = try await probe.value
+    #expect(handshake.cursor.identity == ServerIdentity(serverID: "installation", epoch: "epoch"))
+
+    // The attach verifies the stream's hello against the cached epoch and sends no `server.info`.
+    let attach = Task { try await ServerConnection.forwarded(endpoint).openTerminalStream() }
+    let attachFD = try await peer.accept()
+    defer { close(attachFD) }
+    try await peer.answerHello(attachFD)
+    let (stream, supportsInputAcknowledgements) = try await attach.value
+    #expect(supportsInputAcknowledgements)
+    stream.stop()
+    #expect(try await readFrame(attachFD) == nil)
+    #expect(await peer.socket.acceptConnection(timeoutMilliseconds: 100) == -1)
+  }
+
+  @Test func replacedServerRunClearsTheCachedCapabilities() async throws {
+    let peer = try ForwardedPeer()
+    let endpoint = peer.endpoint
+    let first = Task { try await endpoint.probe() }
+    try await peer.answerInfo()
+    let firstFD = try await peer.accept()
+    defer { close(firstFD) }
+    try await peer.answerHello(firstFD)
+    _ = try await first.value
+
+    // The stream says another run answers now. The cache cannot vouch for it.
+    let replaced = Task { try await endpoint.probe() }
+    let replacedFD = try await peer.accept()
+    defer { close(replacedFD) }
+    try await peer.answerHello(replacedFD, epoch: "replacement")
+    try await peer.answerInfo()
+    await #expect(throws: ServerServiceError.staleIdentity) { try await replaced.value }
+
+    // The failure dropped the cache, so the next open asks for capabilities again.
+    let next = Task { try await endpoint.probe() }
+    try await peer.answerInfo()
+    let nextFD = try await peer.accept()
+    defer { close(nextFD) }
+    try await peer.answerHello(nextFD)
+    _ = try await next.value
+  }
+
   @Test func wrongPinStopsBeforeOpeningAViewer() async throws {
     let peer = try ForwardedPeer()
     let endpoint = ServerConnection.Forwarded(socketPath: peer.socket.path, pinnedServerID: "other")
@@ -241,7 +291,6 @@ struct PerServerConnectionTests {
     try await peer.finishDetachedList()
 
     attachSurface(adapter, paneID: paneID, session: session)
-    try await peer.answerInfo()
     let fd = try await peer.accept(timeoutSeconds: 25)
     defer { close(fd) }
     try await peer.answerHello(fd)
@@ -270,7 +319,6 @@ struct PerServerConnectionTests {
     #expect(await local.acceptConnection(timeoutMilliseconds: 100) == -1)
 
     // The background retry attaches the same terminal on a new stream.
-    try await peer.answerInfo()
     let retryFD = try await peer.accept(timeoutSeconds: 25)
     defer { close(retryFD) }
     try await peer.answerHello(retryFD)
@@ -302,7 +350,6 @@ struct PerServerConnectionTests {
     session.attachSurface()
     session.resizeRequested(initial)
     session.acknowledge(columns: 80, rows: 24)
-    try await peer.answerInfo()
     let fd = try await peer.accept()
     defer { close(fd) }
     try await peer.answerHello(fd)
@@ -404,7 +451,6 @@ struct PerServerConnectionTests {
     }
     session.attachSurface()
     resize(80)
-    if !local { try await peer.answerInfo() }
     let fd = try await peer.accept()
     defer { close(fd) }
     if !local { try await peer.answerHello(fd) }
@@ -520,10 +566,16 @@ struct PerServerConnectionTests {
         workspaceTabID: "tab", paneContentID: paneID, paneIndex: 0, requestedCWD: "/"))
     let session = try #require(adapter.handles[paneID]?.localServerSession)
     defer { session.retire() }
-    try await peer.finishDetachedList()
+    // Both streams read the same capability answer, so the server lacks host defaults from the start.
+    try await peer.answerInfo(hostDefaults: nil)
+    let listFD = try await peer.accept()
+    defer { close(listFD) }
+    try await peer.answerHello(listFD)
+    #expect(try await readFrame(listFD)?.op == "list")
+    try send(["type": "list"], to: listFD)
+    #expect(try await readFrame(listFD) == nil)
 
     attachSurface(adapter, paneID: paneID, session: session)
-    try await peer.answerInfo(hostDefaults: nil)
     let fd = try await peer.accept()
     defer { close(fd) }
     try await peer.answerHello(fd)
@@ -560,7 +612,6 @@ struct PerServerConnectionTests {
     try await peer.finishDetachedList()
 
     attachSurface(adapter, paneID: paneID, session: session)
-    try await peer.answerInfo()
     let fd = try await peer.accept()
     defer { close(fd) }
     try await peer.answerHello(fd)
@@ -569,7 +620,6 @@ struct PerServerConnectionTests {
     #expect(try await readFrame(fd) == nil)
 
     #expect(startNewShell == nil)
-    try await peer.answerInfo()
     let replacementFD = try await peer.accept()
     defer { close(replacementFD) }
     try await peer.answerHello(replacementFD)
@@ -603,7 +653,6 @@ struct PerServerConnectionTests {
     try await peer.finishDetachedList()
 
     attachSurface(adapter, paneID: paneID, session: session)
-    try await peer.answerInfo()
     let fd = try await peer.accept()
     defer { close(fd) }
     try await peer.answerHello(fd)
@@ -614,7 +663,6 @@ struct PerServerConnectionTests {
 
     let retryAction = try #require(retry)
     retryAction()
-    try await peer.answerInfo()
     let retryFD = try await peer.accept()
     defer { close(retryFD) }
     try await peer.answerHello(retryFD)
@@ -650,7 +698,8 @@ struct PerServerConnectionTests {
 
     session.terminate()
     session.retire()
-    try await peer.answerInfo()
+    // A matching run keeps its cached capabilities. A replaced one drops them.
+    if !matches { try await peer.answerInfo() }
     let closeFD = try await peer.accept()
     defer { close(closeFD) }
     try await peer.answerHello(closeFD, epoch: epoch)

@@ -190,6 +190,78 @@ final class ServerServiceTransportTests: XCTestCase {
     } catch { XCTAssertTrue(error is CancellationError) }
   }
 
+  func testCancellationWakesABlockedReadWithoutWaitingForTheTimeout() async throws {
+    let peer = try Peer { fd in
+      var byte: UInt8 = 0
+      _ = read(fd, &byte, 1)
+    }
+    defer { peer.wait() }
+    let task = Task {
+      try await UnixServerServiceTransport(socketPath: peer.path).exchange(
+        Data("{}".utf8), timeout: 30)
+    }
+    try await Task.sleep(for: .milliseconds(100))
+    let cancelledAt = ContinuousClock.now
+    task.cancel()
+    do {
+      _ = try await task.value
+      XCTFail("did not cancel")
+    } catch { XCTAssertTrue(error is CancellationError) }
+    XCTAssertLessThan(ContinuousClock.now - cancelledAt, .seconds(1))
+  }
+
+  func testAlreadyCancelledTaskNeverConnects() async throws {
+    let task = Task {
+      while !Task.isCancelled { await Task.yield() }
+      return try await UnixServerServiceTransport(socketPath: "/nonexistent/ibudo.sock").exchange(
+        Data("{}".utf8), timeout: 1)
+    }
+    task.cancel()
+    do {
+      _ = try await task.value
+      XCTFail("did not cancel")
+    } catch { XCTAssertTrue(error is CancellationError) }
+  }
+
+  func testCancellingWhileCompletingLeaksNoDescriptors() async throws {
+    let before = openDescriptorCount()
+    for round in 0..<200 {
+      let task = Task {
+        try await UnixServerServiceTransport(socketPath: "/nonexistent/ibudo.sock").exchange(
+          Data("{}".utf8), timeout: 1)
+      }
+      if round % 2 == 0 { await Task.yield() }
+      task.cancel()
+      do {
+        _ = try await task.value
+        XCTFail("connected to a missing socket")
+      } catch {
+        // The race ends in either cancellation or the failed connect. Both release the wake pipe.
+        XCTAssertTrue(error is CancellationError || error is ServerServiceError, "\(error)")
+      }
+    }
+    for _ in 0..<10 {
+      let peer = try Peer { fd in
+        var byte: UInt8 = 0
+        _ = read(fd, &byte, 1)
+      }
+      let task = Task {
+        try await UnixServerServiceTransport(socketPath: peer.path).exchange(
+          Data("{}".utf8), timeout: 30)
+      }
+      try await Task.sleep(for: .milliseconds(10))
+      task.cancel()
+      _ = try? await task.value
+      peer.wait()
+    }
+    // Leaked wake pipes would add two descriptors per exchange.
+    XCTAssertLessThan(openDescriptorCount() - before, 8)
+  }
+
+  private func openDescriptorCount() -> Int {
+    (0..<4096).filter { fcntl(Int32($0), F_GETFD) != -1 }.count
+  }
+
   func testOversizedResponse() async throws {
     let peer = try Peer { fd in
       let bytes = [UInt8](repeating: 65, count: 8192)

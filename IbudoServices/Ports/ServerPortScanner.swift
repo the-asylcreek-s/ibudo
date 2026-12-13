@@ -16,13 +16,14 @@ public struct ServerPortScanner: LocalPortScanning {
   public func scan(requestID: LocalPortRequestID?, generation: Int) async -> LocalPortSnapshot {
     var host: PortHost?
     do {
-      let handshake = try await client.handshake(expectedServerID: expectedServerID)
-      host = PortHost(
-        identity: handshake.cursor.identity, name: handshake.info.hostname, isLocal: isLocal)
       let scannedAt = Date()
-      let response = try await client.execute(
-        method: "ports.scan", payload: Empty(), identity: handshake.cursor.identity,
-        timeout: 15, returning: Scan.self)
+      let response: ServerServiceResult<Scan>
+      do {
+        response = try await scanOnce(&host)
+      } catch ServerServiceError.staleIdentity {
+        // A restarted server rejects the cached identity once. Scanning only reads.
+        response = try await scanOnce(&host)
+      }
       let parsed = await LocalPortScanner(
         processRunner: CapturedResults(scan: response.value), now: { scannedAt }
       )
@@ -44,6 +45,15 @@ public struct ServerPortScanner: LocalPortScanning {
         ],
         host: host)
     }
+  }
+
+  private func scanOnce(_ host: inout PortHost?) async throws -> ServerServiceResult<Scan> {
+    let handshake = try await client.verifiedHandshake(expectedServerID: expectedServerID)
+    host = PortHost(
+      identity: handshake.cursor.identity, name: handshake.info.hostname, isLocal: isLocal)
+    return try await client.execute(
+      method: "ports.scan", payload: Empty(), identity: handshake.cursor.identity,
+      timeout: 15, returning: Scan.self)
   }
 
   private struct Empty: Encodable, Sendable {}

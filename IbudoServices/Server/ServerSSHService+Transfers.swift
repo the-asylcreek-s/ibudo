@@ -46,6 +46,19 @@ extension ServerSSHService {
       ).value
       return try JSONEncoder().encode(value)
     }
+    if Self.directUploadMethods.contains(method) {
+      // The chunk is forwarded as received. Only the routing fields are read, and the body is
+      // measured without decoding it.
+      let route = try JSONDecoder().decode(UploadRoute.self, from: payload)
+      guard route.connectionID == resource.connectionID, route.generation == resource.generation,
+        route.sessionID == sessionID, route.decodedDataByteCount <= ServerSSHUploadRequest.maximumChunkBytes
+      else { throw ServerServiceError.staleIdentity }
+      let value = try await client.execute(
+        method: method, encodedPayload: payload, identity: resource.owner,
+        timeout: 30, returning: ServerSSHUploadStatus.self
+      ).value
+      return try JSONEncoder().encode(value)
+    }
     let request = try JSONDecoder().decode(ServerSSHUploadRequest.self, from: payload)
     guard request.connectionID == resource.connectionID, request.generation == resource.generation,
       request.sessionID == sessionID, request.data.map({ $0.count <= ServerSSHUploadRequest.maximumChunkBytes }) ?? true
@@ -68,15 +81,27 @@ extension ServerSSHService {
         method: method, payload: request, returning: Home.self
       ).value
       return try JSONEncoder().encode(value)
-    case "ssh.upload.status", "ssh.upload.append", "ssh.upload.commit", "ssh.upload.cancel",
-      "ssh.upload.release":
-      let value = try await client.execute(
-        method: method, payload: request, identity: resource.owner,
-        timeout: 30, returning: ServerSSHUploadStatus.self
-      ).value
-      return try JSONEncoder().encode(value)
     default:
       throw ServerServiceError.unsupported
     }
+  }
+
+  private static let directUploadMethods: Set<String> = [
+    "ssh.upload.status", "ssh.upload.append", "ssh.upload.commit", "ssh.upload.cancel",
+    "ssh.upload.release",
+  ]
+}
+
+private struct UploadRoute: Decodable {
+  let connectionID: String
+  let generation: String
+  let sessionID: String
+  private let data: String?
+
+  /// Base64 length arithmetic, so a megabyte chunk is not decoded just to be measured.
+  var decodedDataByteCount: Int {
+    guard let data else { return 0 }
+    let padding = data.hasSuffix("==") ? 2 : data.hasSuffix("=") ? 1 : 0
+    return data.utf8.count / 4 * 3 - padding
   }
 }

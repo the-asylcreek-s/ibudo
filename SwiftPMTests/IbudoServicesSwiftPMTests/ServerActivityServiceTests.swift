@@ -111,34 +111,40 @@ struct ServerActivityServiceTests {
   }
 
   @Test
-  func pollingReplacesExternalInsertReclassificationAndPruneWithoutRevisionChanges() async throws {
+  func unfilteredObserverWakesOnActivityChangesInsteadOfPolling() async throws {
     let transport = ActivityTransport(events: [.init(id: "old", second: 1)])
-    let gate = ActivityPollGate()
     let snapshots = ActivitySnapshots()
-    let service = ServerActivityService(
-      client: ServerServiceClient(transport: transport),
-      pauseBetweenPolls: { try await gate.pause() })
+    let service = ServerActivityService(client: ServerServiceClient(transport: transport))
     let task = Task {
       try await service.observeHistory(limit: 10) { await snapshots.append($0) }
     }
-    await gate.waitForPoll(1)
+    await snapshots.waitForCount(1)
+    await transport.waitForChangesWaiter()
+    // Nothing changed, so the observer stays parked on the wait without rereading history.
+    #expect(await transport.offsets == [0])
+    #expect(await transport.waitDomains == [["activity"]])
+
+    // A wait that times out reads again, so events the owner does not announce still arrive.
+    await transport.expireWaits()
+    await transport.waitForChangesWaiter()
+    #expect(await transport.offsets == [0, 0])
+    #expect(await snapshots.values.count == 1)
+
     await transport.replace([.init(id: "new", second: 2), .init(id: "old", second: 1)])
-    await gate.advance()
-    await gate.waitForPoll(2)
-    await gate.advance()
-    await gate.waitForPoll(3)
-    #expect(await snapshots.values.count == 2)
+    await transport.commit()
+    await snapshots.waitForCount(2)
+    await transport.waitForChangesWaiter()
     await transport.replace([.init(id: "new", second: 2, status: "failed", summary: "Completed")])
-    await gate.advance()
-    await gate.waitForPoll(4)
+    await transport.commit()
+    await snapshots.waitForCount(3)
+
     let values = await snapshots.values
     #expect(values.map { $0.map(\.draft.id) } == [["old"], ["new", "old"], ["new"]])
     #expect(values.last?.first?.draft.summary == "Completed")
     #expect(values.last?.first?.draft.status == .failed)
+    #expect(await transport.offsets == [0, 0, 0, 0])
     task.cancel()
-    await gate.advance()
     await expectCancellation(task)
-    #expect(await transport.offsets.count == 4)
   }
 
   @Test
@@ -206,20 +212,16 @@ struct ServerActivityServiceTests {
       events: [
         .init(id: "a", second: 2), .init(id: "b", second: 1),
       ], pageCount: 1, replaceEpochOnSecondPage: true)
-    let gate = ActivityPollGate()
     let snapshots = ActivitySnapshots()
-    let service = ServerActivityService(
-      client: ServerServiceClient(transport: transport),
-      pauseBetweenPolls: { try await gate.pause() })
+    let service = ServerActivityService(client: ServerServiceClient(transport: transport))
     let task = Task {
       try await service.observeHistory(limit: 2) { await snapshots.append($0) }
     }
-    await gate.waitForPoll(1)
+    await snapshots.waitForCount(1)
     #expect(await transport.offsets == [0, 1, 0, 1])
     #expect(await snapshots.values.count == 1)
     #expect(await snapshots.values.first?.map(\.draft.id) == ["a", "b"])
     task.cancel()
-    await gate.advance()
     await expectCancellation(task)
   }
 
@@ -364,6 +366,11 @@ private actor ActivityTransport: ServerServiceTransport {
   private(set) var getIDs: [String] = []
   private(set) var lastFilter: [String: String] = [:]
   private(set) var largestResponse = 0
+  private(set) var waitDomains: [[String]] = []
+  private var revision: UInt64 = 0
+  private var expiringWait = false
+  private var changeWaiters: [CheckedContinuation<Void, Never>] = []
+  private var waiterObservers: [CheckedContinuation<Void, Never>] = []
 
   init(
     events: [ActivityFixture], pageCount: Int = 10_000, pauseHistory: Bool = false,
@@ -384,6 +391,41 @@ private actor ActivityTransport: ServerServiceTransport {
     changedEpochHealth = changeEpoch
   }
   func replace(_ events: [ActivityFixture]) { self.events = events }
+  func commit() {
+    revision += 1
+    wakeChangeWaiters()
+  }
+  func waitForChangesWaiter() async {
+    if !changeWaiters.isEmpty { return }
+    await withCheckedContinuation { waiterObservers.append($0) }
+  }
+  /// The owner's wait timer fires without a change.
+  func expireWaits() {
+    expiringWait = true
+    wakeChangeWaiters()
+  }
+  private func wakeChangeWaiters() {
+    changeWaiters.forEach { $0.resume() }
+    changeWaiters.removeAll()
+  }
+  private func waitForRevision(after: UInt64) async throws {
+    while revision <= after {
+      try Task.checkCancellation()
+      if expiringWait {
+        expiringWait = false
+        return
+      }
+      await withTaskCancellationHandler {
+        await withCheckedContinuation { continuation in
+          changeWaiters.append(continuation)
+          waiterObservers.forEach { $0.resume() }
+          waiterObservers.removeAll()
+        }
+      } onCancel: {
+        Task { await self.wakeChangeWaiters() }
+      }
+    }
+  }
   func changeEpoch() { epoch = "new-epoch" }
   func changeInstallation() { owner = "different-installation" }
   func waitForHistory() async {
@@ -437,6 +479,10 @@ private actor ActivityTransport: ServerServiceTransport {
       }
       let next = offset + page.count
       result = ["events": page, "nextOffset": next, "hasMore": next < events.count]
+    case "changes.wait":
+      waitDomains.append(payload["domains"] as? [String] ?? [])
+      try await waitForRevision(after: try #require(payload["after"] as? NSNumber).uint64Value)
+      result = [:]
     case "activity.get":
       let id = try #require(payload["id"] as? String)
       getIDs.append(id)
@@ -447,7 +493,7 @@ private actor ActivityTransport: ServerServiceTransport {
       "type": "service",
       "service": [
         "version": 1, "id": requestID,
-        "identity": ["serverID": owner, "epoch": epoch], "revision": 0, "result": result,
+        "identity": ["serverID": owner, "epoch": epoch], "revision": revision, "result": result,
       ],
     ])
     largestResponse = max(largestResponse, data.count)
@@ -464,28 +510,16 @@ private actor ActivityTransport: ServerServiceTransport {
 
 private actor ActivitySnapshots {
   private(set) var values: [[ActivityEventRecord]] = []
-  func append(_ records: [ActivityEventRecord]) { values.append(records) }
-}
-
-private actor ActivityPollGate {
-  private var count = 0
-  private var continuation: CheckedContinuation<Void, Never>?
   private var waiters: [(Int, CheckedContinuation<Void, Never>)] = []
-  func pause() async throws {
-    count += 1
-    let ready = waiters.filter { $0.0 <= count }
-    waiters.removeAll { $0.0 <= count }
+  func append(_ records: [ActivityEventRecord]) {
+    values.append(records)
+    let ready = waiters.filter { $0.0 <= values.count }
+    waiters.removeAll { $0.0 <= values.count }
     ready.forEach { $0.1.resume() }
-    await withCheckedContinuation { continuation = $0 }
-    try Task.checkCancellation()
   }
-  func waitForPoll(_ count: Int) async {
-    if self.count >= count { return }
+  func waitForCount(_ count: Int) async {
+    if values.count >= count { return }
     await withCheckedContinuation { waiters.append((count, $0)) }
-  }
-  func advance() {
-    continuation?.resume()
-    continuation = nil
   }
 }
 

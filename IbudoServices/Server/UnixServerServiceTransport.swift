@@ -13,11 +13,13 @@ public struct UnixServerServiceTransport: ServerServiceTransport {
   }
 
   public func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
-    let cancellation = Cancellation()
+    try Task.checkCancellation()
+    let cancellation = try Cancellation()
     return try await withTaskCancellationHandler {
-      try Task.checkCancellation()
-      return try await withCheckedThrowingContinuation { continuation in
+      try await withCheckedThrowingContinuation { continuation in
         DispatchQueue.global(qos: .utility).async {
+          // The worker owns the wake pipe from here and always releases it.
+          defer { cancellation.close() }
           continuation.resume(
             with: Result {
               try perform(request, timeout: timeout, cancellation: cancellation)
@@ -119,29 +121,75 @@ public struct UnixServerServiceTransport: ServerServiceTransport {
       try cancellation.check()
       let remaining = deadline - ProcessInfo.processInfo.systemUptime
       guard remaining > 0 else { throw ServerServiceError.timeout }
-      var descriptor = pollfd(fd: fd, events: events, revents: 0)
-      let result = poll(&descriptor, 1, Int32(min(remaining * 1000 + 1, 20)))
+      var descriptors = [
+        pollfd(fd: fd, events: events, revents: 0),
+        pollfd(fd: cancellation.wakeDescriptor, events: Int16(POLLIN), revents: 0),
+      ]
+      let result = poll(&descriptors, 2, Int32(min(remaining * 1000 + 1, 30_001)))
       if result < 0 {
         if errno == EINTR { continue }
         throw ServerServiceError.transport(errno)
       }
+      if descriptors[1].revents != 0 { throw CancellationError() }
       if result > 0 { return }
     }
   }
 
+  /// `cancel()` wakes a blocked `poll` through a pipe. The worker thread closes both ends once
+  /// it is done, and the lock keeps a late `cancel()` from writing to a closed descriptor.
   private final class Cancellation: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
+    private var isClosed = false
+    private let readDescriptor: Int32
+    private let writeDescriptor: Int32
+
+    init() throws {
+      var pair: [Int32] = [-1, -1]
+      try NativeDescriptorInheritance.withCreationOrFork {
+        guard Darwin.pipe(&pair) == 0 else { throw ServerServiceError.transport(errno) }
+        for descriptor in pair {
+          guard fcntl(descriptor, F_SETFD, FD_CLOEXEC) == 0,
+            fcntl(descriptor, F_SETFL, O_NONBLOCK) == 0
+          else {
+            let code = errno
+            Darwin.close(pair[0])
+            Darwin.close(pair[1])
+            throw ServerServiceError.transport(code)
+          }
+        }
+      }
+      readDescriptor = pair[0]
+      writeDescriptor = pair[1]
+    }
+
+    /// Only valid on the worker thread, which is the only one that closes it.
+    var wakeDescriptor: Int32 { readDescriptor }
+
     func cancel() {
       lock.lock()
+      defer { lock.unlock() }
       cancelled = true
-      lock.unlock()
+      guard !isClosed else { return }
+      var byte: UInt8 = 1
+      // A full pipe already holds a wake-up, so a failed write needs no handling.
+      _ = Darwin.write(writeDescriptor, &byte, 1)
     }
+
     func check() throws {
       lock.lock()
       let value = cancelled
       lock.unlock()
       if value { throw CancellationError() }
+    }
+
+    func close() {
+      lock.lock()
+      defer { lock.unlock() }
+      guard !isClosed else { return }
+      isClosed = true
+      Darwin.close(readDescriptor)
+      Darwin.close(writeDescriptor)
     }
   }
 }

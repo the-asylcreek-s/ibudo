@@ -9,7 +9,7 @@ public actor ServerSSHService {
   public init(client: ServerServiceClient) { self.client = client }
 
   public func identity() async throws -> ServerIdentity {
-    let handshake = try await client.handshake(expectedServerID: serverID)
+    let handshake = try await client.verifiedHandshake(expectedServerID: serverID)
     guard serverID == nil || serverID == handshake.cursor.identity.serverID else {
       throw ServerServiceError.staleIdentity
     }

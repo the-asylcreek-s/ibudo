@@ -26,7 +26,6 @@ struct LocalServerTerminalSessionTests {
         columns: 80, rows: 24, widthPixels: 800, heightPixels: 480,
         cellWidthPixels: 10, cellHeightPixels: 20))
     session.acknowledge(columns: 80, rows: 24)
-    try await peer.answerInfo()
     let fd = try await peer.accept()
     defer { close(fd) }
     try await peer.answerHello(fd)
@@ -71,7 +70,6 @@ struct LocalServerTerminalSessionTests {
         columns: 80, rows: 24, widthPixels: 800, heightPixels: 480,
         cellWidthPixels: 10, cellHeightPixels: 20))
     session.acknowledge(columns: 80, rows: 24)
-    try await peer.answerInfo()
     let fd = try await peer.accept()
     defer { close(fd) }
     try await peer.answerHello(fd)
@@ -129,7 +127,6 @@ struct LocalServerTerminalSessionTests {
         columns: 80, rows: 24, widthPixels: 800, heightPixels: 480,
         cellWidthPixels: 10, cellHeightPixels: 20))
     session.acknowledge(columns: 80, rows: 24)
-    try await peer.answerInfo()
     let fd = try await peer.accept()
     defer { close(fd) }
     try await peer.answerHello(fd)
