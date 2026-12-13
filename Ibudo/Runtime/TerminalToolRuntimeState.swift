@@ -215,11 +215,17 @@ final class TerminalContextProviderState {
     _ hint: TmuxTerminalIdentityHint,
     mutation: (TmuxTerminalIdentityHint) -> TmuxIdentityRecordResult
   ) -> (result: TmuxIdentityRecordResult, didChangeContext: Bool) {
+    let previous = tmuxIdentityRegistry.identityHint(for: hint.paneContentID)
     let generation = tmuxIdentityRegistry.generation
     let result = mutation(hint)
     let didMutate = result.didMutate && tmuxIdentityRegistry.generation != generation
     if didMutate {
-      store.removeTmuxProvider(for: hint.paneContentID)
+      let sameServer = previous.map {
+        $0.socketPath == hint.socketPath && $0.serverPID == hint.serverPID
+      } ?? false
+      if !sameServer {
+        store.removeTmuxProvider(for: hint.paneContentID)
+      }
     }
     return (result, didMutate)
   }

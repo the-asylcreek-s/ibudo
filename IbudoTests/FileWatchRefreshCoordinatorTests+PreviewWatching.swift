@@ -161,6 +161,21 @@ extension FileWatchRefreshCoordinatorTests {
       ])
   }
 
+  func testPreviewSkipsRedundantInitialRefreshWhenAlreadyLoadingOrJustLoaded() async throws {
+    let harness = FileWatchCoordinatorHarness()
+    var preview = try previewCandidate(path: "/workspace/README.md", paneID: "pane-preview")
+    preview.skipInitialRefresh = true
+
+    await harness.coordinator.reconcile(
+      context: actionContext(keyboardOwnerPane: pane("pane-preview", kind: .filePreview)),
+      fileTreePanelState: nil,
+      previewCandidate: { $0 == "pane-preview" ? preview : nil }
+    )
+
+    let events = await harness.events.values()
+    XCTAssertEqual(events, ["watch:previewPane:/workspace"])
+  }
+
   func testStaleWatcherEventsAreDiscardedAfterRetargetAndShutdown() async throws {
     let harness = FileWatchCoordinatorHarness()
     await harness.watchFilesPanel(try fileTreePanel(rootPath: "/workspace/one"))

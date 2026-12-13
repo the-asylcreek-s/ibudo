@@ -84,10 +84,20 @@ extension CommandPaletteController {
     guard isOpen else {
       return
     }
-    if openedContext != context {
+    let sameFocusTarget =
+      openedContext?.focusedWindowID == context.focusedWindowID
+      && openedContext?.workspace?.id == context.workspace?.id
+      && openedContext?.workspaceTab?.id == context.workspaceTab?.id
+      && openedContext?.selectedPane?.id == context.selectedPane?.id
+      && openedContext?.selectedPane?.localCWD == context.selectedPane?.localCWD
+      && openedContext?.selectedPane?.remoteCWD == context.selectedPane?.remoteCWD
+    if !sameFocusTarget, openedContext != context {
       closeActionList()
     }
     openedContext = context
+    if sameFocusTarget {
+      searchState.identity = currentSearchIdentity
+    }
     refresh(trigger: .sourceRefresh)
   }
 
@@ -142,10 +152,15 @@ extension CommandPaletteController {
     // The provider includes retained enrichment; the controller never merges prior-query rows.
     let ready = searchRows(query)
     searchState.isSearching = searchState.searchRowsAsync != nil && !query.normalized.isEmpty
-    publishSearchSections(
-      ready, preservingSelection: retaining,
-      pending: searchState.isSearching)
-    searchState.trace(trigger, "ready", "published", flatRows.count, searchMilliseconds(start))
+    let deferEmptyReadyDuringSourceRefresh =
+      retaining && query.normalized.isEmpty && searchState.searchRowsAsync != nil && ready.isEmpty
+      && !flatRows.isEmpty
+    if !deferEmptyReadyDuringSourceRefresh {
+      publishSearchSections(
+        ready, preservingSelection: retaining,
+        pending: searchState.isSearching)
+      searchState.trace(trigger, "ready", "published", flatRows.count, searchMilliseconds(start))
+    }
     if searchState.pendingPrimaryActivation, selectedRow != nil {
       searchState.pendingPrimaryActivation = false
       runSelected()
@@ -159,6 +174,7 @@ extension CommandPaletteController {
     }
     searchState.task = Task { @MainActor [weak self] in
       guard !Task.isCancelled, self?.searchState.workspaceIsCurrent == true else { return }
+      var asyncPublished = false
       await searchRowsAsync(query, trigger) { [weak self] sections, phase in
         guard let self else { return false }
         guard !Task.isCancelled, isOpen, searchState.generation == generation,
@@ -169,6 +185,7 @@ extension CommandPaletteController {
             searchMilliseconds(start))
           return false
         }
+        asyncPublished = true
         publishSearchSections(
           sections, preservingSelection: true, pending: !query.normalized.isEmpty)
         searchState.trace(trigger, phase, "published", flatRows.count, searchMilliseconds(start))
@@ -181,7 +198,9 @@ extension CommandPaletteController {
       guard let self, searchState.generation == generation else { return }
       searchState.task = nil
       searchState.isSearching = !query.normalized.isEmpty && hasPendingSearchSource()
-      if !query.normalized.isEmpty, flatRows.isEmpty,
+      if deferEmptyReadyDuringSourceRefresh && !asyncPublished {
+        publishSearchSections(ready, preservingSelection: retaining)
+      } else if !query.normalized.isEmpty, flatRows.isEmpty,
         results.sections.allSatisfy({ $0.note == nil })
       {
         publishSearchSections([], preservingSelection: true)

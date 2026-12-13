@@ -87,11 +87,25 @@ func (g *Service) inlineLocked(ctx context.Context, r Request, reply any) (any, 
 	if job.state != "completed" || job.acknowledged || job.lease != nil || gitRequiresLease(job.request) || len(job.stdout)+len(job.stderr)+len(job.data) > gitInlineBytes {
 		return job.snapshot(), ""
 	}
-	inline := InlineStatus{Status: job.snapshot(), Inline: true, Stdout: job.stdout, Stderr: job.stderr, Data: job.data}
+	inline := InlineStatus{
+		Status: job.snapshot(),
+		Inline: true,
+		Stdout: nonNilBytes(job.stdout),
+		Stderr: nonNilBytes(job.stderr),
+		Data:   nonNilBytes(job.data),
+	}
 	job.stdout, job.stderr, job.data = nil, nil, nil
 	job.reserved = 0
 	job.acknowledged = true
 	return inline, ""
+}
+
+// nonNilBytes keeps empty inline streams as JSON "" rather than null.
+func nonNilBytes(b []byte) []byte {
+	if b == nil {
+		return []byte{}
+	}
+	return b
 }
 
 func (g *Service) startLocked(r Request) (any, string) {

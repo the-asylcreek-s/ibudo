@@ -16,6 +16,17 @@ final class ServerGitInlineTests: XCTestCase {
     XCTAssertEqual(counts.statuses + counts.pages + counts.acks, 0)
   }
 
+  func testInlineReplyWithNullEmptyStreamsFinishesInOneRoundTrip() async throws {
+    let (runner, binding, wire, _) = try await fixture(.inlineNullEmptyStreams)
+    let result = await runner.run(Self.request(binding, ["rev-parse", "HEAD"]))
+    XCTAssertTrue(result.succeeded)
+    XCTAssertEqual(result.stdout, Data("inline".utf8))
+    XCTAssertTrue(result.stderr.isEmpty)
+    let counts = await wire.counts()
+    XCTAssertEqual(counts.starts, 1)
+    XCTAssertEqual(counts.statuses + counts.pages + counts.acks, 0)
+  }
+
   func testServerIgnoringInlineKeepsStatusPageAck() async throws {
     let (runner, binding, wire, _) = try await fixture(.legacy)
     let result = await runner.run(Self.request(binding, ["rev-parse", "HEAD"]))
@@ -119,7 +130,7 @@ final class ServerGitInlineTests: XCTestCase {
 
 private actor InlineWire: ServerServiceTransport {
   enum Mode {
-    case inline, legacy
+    case inline, inlineNullEmptyStreams, legacy
     case paged(Int)
   }
   struct Counts {
@@ -211,6 +222,12 @@ private actor InlineWire: ServerServiceTransport {
         result["stdout"] = Data("inline".utf8).base64EncodedString()
         result["stderr"] = ""
         result["data"] = ""
+      } else if case .inlineNullEmptyStreams = mode, payload["inline"] as? Bool == true {
+        result["inline"] = true
+        result["stdoutBytes"] = 6
+        result["stdout"] = Data("inline".utf8).base64EncodedString()
+        result["stderr"] = NSNull()
+        result["data"] = NSNull()
       }
       receipts[payload["id"] as! String] = result
     case "git.command.status":

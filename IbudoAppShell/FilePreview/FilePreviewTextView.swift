@@ -534,7 +534,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
     textView.textContainer?.widthTracksTextView = false
     textView.textContainer?.heightTracksTextView = false
     textView.isHorizontallyResizable = true
-    textView.isVerticallyResizable = true
+    textView.isVerticallyResizable = false
     textView.minSize = .zero
     textView.maxSize = NSSize(
       width: CGFloat.greatestFiniteMagnitude,
@@ -600,7 +600,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
       viewport.height, ceil(CGFloat(content.lineCount) * lineHeight + inset.height * 2))
 
     textView.textContainer?.containerSize = NSSize(
-      width: width,
+      width: max(0, width - inset.width * 2),
       height: CGFloat.greatestFiniteMagnitude
     )
     let size = NSSize(width: width, height: height)

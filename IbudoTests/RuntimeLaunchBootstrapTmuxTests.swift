@@ -405,4 +405,51 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let commands = await runner.commandSnapshot()
     XCTAssertEqual(commands.map(\.commandName), Self.tmuxRefreshCommandNames)
   }
+
+  func testTmuxTimestampOnlyUpdatesAndSameServerPaneChangesPreserveSnapshotWithoutFlicker()
+    async throws
+  {
+    let runtime = try RuntimeLaunchBootstrapTests.runtime()
+    let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
+    let baseTime = Date(timeIntervalSince1970: 1_700_000_000)
+    let initialHint = TmuxTerminalIdentityHint(
+      workspaceTabID: tabID,
+      paneContentID: paneID,
+      socketPath: "/private/tmp/tmux-501/default",
+      socketName: "default",
+      tmuxPaneID: "%12",
+      serverPID: 4242,
+      focusedTerminalProofSource: "pane_tty",
+      focusedTerminalProofValue: "/dev/ttys004",
+      observedAt: baseTime
+    )
+    XCTAssertTrue(runtime.recordTmuxIdentityHint(initialHint, instanceID: "tmux-1"))
+    var provider = Self.availableProvider()
+    provider.lastSeenAt = Date()
+    provider.staleAfter = Date().addingTimeInterval(60).timeIntervalSince1970
+    runtime.recordTmuxTerminalContextProvider(provider, for: paneID)
+    let initialGeneration = runtime.terminalContextProviderSnapshot().generation
+
+    var timestampOnlyHint = initialHint
+    timestampOnlyHint.observedAt = baseTime.addingTimeInterval(2)
+    XCTAssertTrue(runtime.updateTmuxIdentityHint(timestampOnlyHint, instanceID: "tmux-1"))
+    XCTAssertEqual(runtime.terminalContextProviderSnapshot().generation, initialGeneration)
+    XCTAssertEqual(
+      runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).status, .available)
+
+    var fresherProvider = provider
+    fresherProvider.lastSeenAt = Date().addingTimeInterval(1)
+    fresherProvider.staleAfter = Date().addingTimeInterval(61).timeIntervalSince1970
+    runtime.recordTmuxTerminalContextProvider(fresherProvider, for: paneID)
+    XCTAssertEqual(runtime.terminalContextProviderSnapshot().generation, initialGeneration)
+
+    var sameServerPaneChange = initialHint
+    sameServerPaneChange.tmuxPaneID = "%13"
+    sameServerPaneChange.observedAt = baseTime.addingTimeInterval(4)
+    XCTAssertTrue(runtime.updateTmuxIdentityHint(sameServerPaneChange, instanceID: "tmux-1"))
+    XCTAssertEqual(
+      runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).status, .available)
+  }
 }

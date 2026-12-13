@@ -174,7 +174,8 @@ final class LocalServerConnection: @unchecked Sendable {
           let line = Data(pending[offset..<newline])
           offset = newline + 1
           searchStart = offset
-          receive(line)
+          // Drain Objective-C autoreleases (e.g. JSONSerialization) on this long-lived reader loop.
+          autoreleasepool { receive(line) }
         }
         if offset > 0 { pending.removeSubrange(0..<offset) }
       }

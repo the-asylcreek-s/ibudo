@@ -59,12 +59,12 @@ public final class NativeSyntaxHighlighter: @unchecked Sendable {
   public func highlight(_ source: String, language: String, maxLine: Int? = nil) async throws -> [NativeSyntaxToken] {
     try Task.checkCancellation()
     let maxLine = maxLine ?? NativeSyntaxLineLimit.current
-    guard source.utf8.count <= 262_144,
-      !source.split(separator: "\n", omittingEmptySubsequences: false).contains(where: {
-        $0.utf16.count > 10_000
-      })
-    else { return [] }
     if let maxLine, maxLine < 1 { return [] }
+    let prefix = maxLine.flatMap { Self.leadingLines(of: source, count: $0) }
+    let target = prefix ?? source
+    guard target.utf8.count <= 2 * 1_024 * 1_024,
+      !Self.hasOverlongLine(target, maxUTF16: 10_000)
+    else { return [] }
     let cancelled = CancellationFlag()
     let timingRecorder = NativeSyntaxTimingRecorder.current
     let enqueued = ContinuousClock.now
@@ -83,7 +83,7 @@ public final class NativeSyntaxHighlighter: @unchecked Sendable {
               return tokens
             }
             let interval = signposter.beginInterval(
-              "Tokenize", "language=\(language, privacy: .public) bytes=\(source.utf8.count)")
+              "Tokenize", "language=\(language, privacy: .public) bytes=\(target.utf8.count)")
             var tokenCount = 0
             defer { signposter.endInterval("Tokenize", interval, "tokens=\(tokenCount)") }
             if engine == nil {
@@ -92,8 +92,7 @@ public final class NativeSyntaxHighlighter: @unchecked Sendable {
             }
             guard !cancelled.value else { throw CancellationError() }
             coldLanguage = engine!.isCold(language)
-            let prefix = maxLine.flatMap { Self.leadingLines(of: source, count: $0) }
-            let tokens = try engine!.highlight(prefix ?? source, language: language)
+            let tokens = try engine!.highlight(target, language: language)
             tokenCount = tokens.count
             recent.insert(tokens, for: key, coveredLines: prefix == nil ? nil : maxLine)
             return tokens
@@ -126,6 +125,29 @@ private extension NativeSyntaxHighlighter {
   static func milliseconds(_ start: ContinuousClock.Instant, _ end: ContinuousClock.Instant) -> Double {
     let duration = start.duration(to: end).components
     return Double(duration.seconds) * 1_000 + Double(duration.attoseconds) / 1e15
+  }
+
+  /// Scans line lengths without allocating a split array. A line's UTF-16 count never exceeds its
+  /// UTF-8 byte count, so only lines longer than `maxUTF16` bytes inspect UTF-16 length.
+  static func hasOverlongLine(_ source: String, maxUTF16: Int) -> Bool {
+    let utf8 = source.utf8
+    var lineStart = utf8.startIndex
+    var lineBytes = 0
+    var index = lineStart
+    while index < utf8.endIndex {
+      if utf8[index] == UInt8(ascii: "\n") {
+        if lineBytes > maxUTF16, source[lineStart..<index].utf16.count > maxUTF16 {
+          return true
+        }
+        index = utf8.index(after: index)
+        lineStart = index
+        lineBytes = 0
+        continue
+      }
+      lineBytes += 1
+      index = utf8.index(after: index)
+    }
+    return lineBytes > maxUTF16 && source[lineStart..<utf8.endIndex].utf16.count > maxUTF16
   }
 
   /// The first `count` lines without their terminator, or nil when the source has no more lines than that.

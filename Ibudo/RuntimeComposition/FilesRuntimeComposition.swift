@@ -148,6 +148,12 @@ enum FilesRuntimeComposition {
           reason: event.kind.rawValue
         )
       },
+      watchStarted: { [filePreviewRuntimeStore] scope in
+        guard case .previewPane(let preview) = scope else { return }
+        await MainActor.run {
+          filePreviewRuntimeStore.model(for: preview.paneID)?.skipNextWatchAttachRefresh = false
+        }
+      },
       trace: { [runtimeTraceRecorder] name, attributes, status in
         let span = runtimeTraceRecorder.startSpan(
           name: name,

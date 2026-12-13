@@ -24,6 +24,8 @@ final class FilePreviewRuntimeModel {
   /// Survives tab switches, which rebuild the pane view and its @State.
   @ObservationIgnored var textPresentationMode = FilePreviewTextPresentationMode.source
   @ObservationIgnored var wrapsTextLines = false
+  /// Consumed when the first file watch attaches after a reconcile load so initial open loads once.
+  @ObservationIgnored var skipNextWatchAttachRefresh = false
 
   // Pane bodies re-run on every shell change; re-indexing a large file's lines each time stalled them.
   @ObservationIgnored private var presentedText: IbudoAppShell.FilePreviewTextContent?
@@ -37,6 +39,11 @@ final class FilePreviewRuntimeModel {
 
   var hasLoadedContent: Bool {
     if case .ready = state { return true }
+    return false
+  }
+
+  var isLoading: Bool {
+    if case .loading = state { return true }
     return false
   }
 

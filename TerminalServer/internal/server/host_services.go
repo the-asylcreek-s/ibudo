@@ -244,6 +244,7 @@ func (h *hostServices) execute(ctx context.Context, req hostapi.Request) hostapi
 			info.Methods = append(info.Methods, hostUploadMethods...)
 			info.Methods = append(info.Methods, "files.paste.begin", "files.paste.finish", "relay.open")
 			info.Methods = append(info.Methods, "tools.read", "tools.action")
+			info.ChangeDomains = []string{string(hostapi.DomainTools)}
 			info.Tools = discoverHostTools()
 		}
 		if h.remoteServers != nil {

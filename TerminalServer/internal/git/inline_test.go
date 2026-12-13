@@ -74,6 +74,19 @@ func TestInlineStartReturnsFinishedReadAndReleasesJob(t *testing.T) {
 	if reply.State != "completed" || !reply.Inline || string(reply.Stdout) != "rev-parse" {
 		t.Fatalf("%+v", reply)
 	}
+	raw, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
+	}
+	for _, stream := range []string{"stdout", "stderr", "data"} {
+		if _, ok := fields[stream].(string); !ok {
+			t.Fatalf("inline %s must marshal as string, not %T (%s)", stream, fields[stream], string(raw))
+		}
+	}
 	// The job was acknowledged, so its pages are gone.
 	_, code = gitCall(g, "git.command.page", Request{Owner: "viewer", ID: "a", Repository: "repo", Root: "/repo", Stream: "stdout"})
 	if code != "unknown_operation" {

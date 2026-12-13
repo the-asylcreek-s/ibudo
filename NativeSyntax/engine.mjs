@@ -2,7 +2,7 @@ import { codeToTokensBase, createShikiPrimitive } from 'shiki/core';
 import { createNativeOnigurumaEngine } from './native-engine.mjs';
 
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
-const MAX_TOKENS = 50000;
+const MAX_TOKENS = 250000;
 
 let highlighter;
 let themeName;
@@ -54,7 +54,7 @@ export function highlight(source, language, grammarJSON) {
       try {
         lines = codeToTokensBase(highlighter, source, {
           lang: language, theme: themeName,
-          tokenizeMaxLineLength: 10000, tokenizeTimeLimit: 500,
+          tokenizeMaxLineLength: 10000, tokenizeTimeLimit: 2000,
         });
         break;
       } catch (error) {
@@ -80,7 +80,7 @@ export function highlight(source, language, grammarJSON) {
         palette.push(token.color);
         paletteIndex.set(token.color, index);
       }
-      if (count === MAX_TOKENS) return { tokens: new Int32Array(0), palette: [] };
+      if (count === MAX_TOKENS) return { tokens: packed.slice(0, 3 * count), palette };
       if (3 * count === packed.length) {
         const grown = new Int32Array(packed.length * 2);
         grown.set(packed);

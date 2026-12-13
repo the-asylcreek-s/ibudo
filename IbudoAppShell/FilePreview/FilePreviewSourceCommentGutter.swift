@@ -603,11 +603,14 @@ public final class FilePreviewLineNumberGutterView: NSView {
       width: textContainer.containerSize.width,
       height: visibleRect.height
     )
-    layoutManager.ensureLayout(for: textContainer)
+    layoutManager.ensureLayout(forBoundingRect: textRect, in: textContainer)
     let glyphRange = layoutManager.glyphRange(forBoundingRect: textRect, in: textContainer)
 
     var fragments: [FilePreviewLineFragment] = []
+    var visibleCharacterEnd = 0
     if glyphRange.length > 0 {
+      visibleCharacterEnd = NSMaxRange(
+        layoutManager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil))
       layoutManager.enumerateLineFragments(forGlyphRange: glyphRange) {
         lineFragmentRect, _, _, glyphRange, _ in
         let characterRange = layoutManager.characterRange(
@@ -623,10 +626,13 @@ public final class FilePreviewLineNumberGutterView: NSView {
           ))
       }
     }
-    if let trailingFragment = trailingEmptyLineFragment(
-      in: textRect,
-      layoutManager: layoutManager
-    ) {
+    let textLength = textView.textStorage?.length ?? 0
+    if glyphRange.length == 0 || visibleCharacterEnd >= textLength,
+      let trailingFragment = trailingEmptyLineFragment(
+        in: textRect,
+        layoutManager: layoutManager
+      )
+    {
       fragments.append(trailingFragment)
     }
     return fragments

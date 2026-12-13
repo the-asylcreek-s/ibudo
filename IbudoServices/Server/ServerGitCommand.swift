@@ -99,13 +99,16 @@ extension ServerGitService {
           identity: identity, returning: Status<Result>.self
         ).value
       }
-      if status.inline == true, status.state == "completed", let result = status.result,
-        let stdout = status.stdout, let stderr = status.stderr, let data = status.data,
-        stdout.count == status.stdoutBytes, stderr.count == status.stderrBytes,
-        data.count == status.dataBytes
-      {
-        if status.didStart { onStart() }
-        return CommandOutput(result: result, stdout: stdout, stderr: stderr, data: data)
+      if status.inline == true, status.state == "completed", let result = status.result {
+        let stdout = status.stdout ?? Data()
+        let stderr = status.stderr ?? Data()
+        let data = status.data ?? Data()
+        if stdout.count == status.stdoutBytes, stderr.count == status.stderrBytes,
+          data.count == status.dataBytes
+        {
+          if status.didStart { onStart() }
+          return CommandOutput(result: result, stdout: stdout, stderr: stderr, data: data)
+        }
       }
       var current = status
       while true {

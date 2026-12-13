@@ -177,17 +177,20 @@ final class LocalServerStreamState: @unchecked Sendable {
     workingDirectories: ([String]) -> Void,
     mainActor: (LocalServerFrame, @escaping @Sendable () -> Void) -> Void
   ) {
-    guard let frame = LocalServerFrame(line) else { return }
-    if frame.type == "output",
-      feedDirectly(
-        frame, generation: expected, filter: filter, workingDirectories: workingDirectories)
-    {
-      gate.waitWhileBacklogged(epoch: epoch)
-      return
+    let handledDirectly = autoreleasepool { () -> Bool in
+      guard let frame = LocalServerFrame(line) else { return true }
+      if frame.type == "output",
+        feedDirectly(
+          frame, generation: expected, filter: filter, workingDirectories: workingDirectories)
+      {
+        return true
+      }
+      let delivered = DispatchSemaphore(value: 0)
+      mainActor(frame) { delivered.signal() }
+      delivered.wait()
+      return false
     }
-    let delivered = DispatchSemaphore(value: 0)
-    mainActor(frame) { delivered.signal() }
-    delivered.wait()
+    _ = handledDirectly
     gate.waitWhileBacklogged(epoch: epoch)
   }
 

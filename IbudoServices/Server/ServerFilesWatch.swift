@@ -22,10 +22,14 @@ public struct ServerFilesWatchSource: LocalFileWatchSource {
         }
         var after: UInt64 = 0
         var previousOwner: ServerIdentity?
+        var reconnectPending = false
         while !Task.isCancelled {
           do {
             let owner = try await service.identity()
-            if previousOwner != owner { after = 0 }
+            if let previousOwner, previousOwner != owner {
+              after = 0
+              reconnectPending = true
+            }
             previousOwner = owner
             let change = try await service.client.execute(
               method: "files.watch",
@@ -37,6 +41,8 @@ public struct ServerFilesWatchSource: LocalFileWatchSource {
                 }(), after: after), identity: owner,
               timeout: 30, returning: Change.self
             ).value
+            let isPreviewScope: Bool
+            if case .previewPane = scope { isPreviewScope = true } else { isPreviewScope = false }
             if after != 0, change.changed, case .treeRoot = scope,
               let directories = change.directories
             {
@@ -47,7 +53,7 @@ public struct ServerFilesWatchSource: LocalFileWatchSource {
                 scope: scope, kind: .directoryChanges,
                 changedPaths: directories.map(absolutePath),
                 invalidatedDirectories: (change.invalidatedDirectories ?? []).map(absolutePath)))
-            } else if after == 0 || change.changed {
+            } else if change.changed || (after == 0 && (!isPreviewScope || reconnectPending)) {
               let path: String
               switch scope {
               case .treeRoot: path = scope.watchRootPath
@@ -55,6 +61,7 @@ public struct ServerFilesWatchSource: LocalFileWatchSource {
               }
               continuation.yield(.rawEvent(scope: scope, kind: .rescan, changedPaths: [path]))
             }
+            reconnectPending = false
             after = change.after
           } catch {
             guard !Task.isCancelled else { break }
@@ -66,6 +73,7 @@ public struct ServerFilesWatchSource: LocalFileWatchSource {
                   message: "Files server is unavailable.")))
             // Keep the subscription alive across an explicit server replacement.
             after = 0
+            reconnectPending = true
             try? await Task.sleep(for: .seconds(2))
           }
         }

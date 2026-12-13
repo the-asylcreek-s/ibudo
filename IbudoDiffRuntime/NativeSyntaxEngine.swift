@@ -76,7 +76,7 @@ extension NativeSyntaxHighlighter {
       else { throw Failure.tokenization }
       let byteLength = JSObjectGetTypedArrayByteLength(global, object, nil)
       let count = byteLength / stride
-      guard byteLength % stride == 0, count <= 50_000 else { throw Failure.tokenization }
+      guard byteLength % stride == 0, count <= 250_000 else { throw Failure.tokenization }
       guard count > 0 else { return [] }
       guard let base = JSObjectGetTypedArrayBytesPtr(global, object, nil) else { throw Failure.tokenization }
       let buffer = UnsafeRawBufferPointer(start: base, count: byteLength)
