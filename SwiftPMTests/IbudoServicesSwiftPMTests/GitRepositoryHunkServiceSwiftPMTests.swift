@@ -347,7 +347,7 @@ private struct HunkRepository: Sendable {
   func read() throws -> String { try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8) }
   func diff(_ lane: DiffLaneIdentity = .unstaged, context: Int = 3) throws -> DiffFile {
     let raw = try git(["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--full-index", "--find-renames",
-      "--find-copies-harder", "--unified=\(context)", "--src-prefix=a/", "--dst-prefix=b/"]
+      "--unified=\(context)", "--src-prefix=a/", "--dst-prefix=b/"]
       + (lane == .staged ? ["--cached"] : []))
     return try #require(GitUnifiedPatchParser().parse(Data(raw.utf8), lane: lane, generation: 0,
       renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 0)).files.first)

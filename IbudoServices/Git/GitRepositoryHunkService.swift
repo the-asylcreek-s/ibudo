@@ -48,7 +48,7 @@ private struct GitHunkExecutor: Sendable {
   func patch(file: DiffFile, hunk: DiffHunk, anchorLine: DiffLine?) async throws -> (data: Data, reverse: Bool) {
     let paths = [file.oldDisplayPath, file.displayPath].compactMap { $0 }.map { ":(literal)" + $0 }
     let result = await run(["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--full-index",
-      "--find-renames", "--find-copies-harder", "--unified=3", "--src-prefix=a/", "--dst-prefix=b/"]
+      "--find-renames", "--unified=3", "--src-prefix=a/", "--dst-prefix=b/"]
       + (file.lane == .staged ? ["--cached"] : []) + ["--"] + paths)
     guard result.succeeded else {
       throw GitRepositoryMutationService.commandError(result, repoRoot: repositoryID.root, family: family)

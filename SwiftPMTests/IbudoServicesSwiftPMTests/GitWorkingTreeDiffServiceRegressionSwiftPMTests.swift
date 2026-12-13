@@ -6,7 +6,7 @@ import Testing
 @Suite("GitWorkingTreeDiffServiceRegressionSwiftPMTests", .serialized)
 struct GitWorkingTreeDiffServiceRegressionSwiftPMTests {
   @Test
-  func stagedCopyUsesUnchangedSourceMetadata() async throws {
+  func stagedCopyOfUnchangedSourceIsAnAddition() async throws {
     let repo = try RegressionGitRepository()
     defer { try? repo.remove() }
     try repo.write("source.txt", Data("copy source\n".utf8))
@@ -23,8 +23,8 @@ struct GitWorkingTreeDiffServiceRegressionSwiftPMTests {
     let snapshot = try await service.acquire(request(repo: repo, status: status))
 
     let copied = try #require(snapshot.document.files.first)
-    #expect(copied.status == .copied)
-    #expect(copied.oldDisplayPath == "source.txt")
+    #expect(copied.status == .added)
+    #expect(copied.oldDisplayPath == nil)
     #expect(copied.displayPath == "copied.txt")
   }
 

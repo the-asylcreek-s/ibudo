@@ -18,6 +18,26 @@ public protocol GitRepositoryFiles: Sendable {
   func markerExists(
     repositoryID: GitRepositoryID, marker: GitRemoteAdministrativeMarker, requestID: GitRequestID
   ) async throws -> Bool
+  /// Feeds a regular file to `body` in `GitRemoteLimits.chunkBytes` pieces until it returns `false`
+  /// or the file ends.
+  func streamChunks(
+    repositoryID: GitRepositoryID, path: String, _ body: (Data) throws -> Bool
+  ) async throws
+}
+
+extension GitRepositoryFiles {
+  public func streamChunks(
+    repositoryID: GitRepositoryID, path: String, _ body: (Data) throws -> Bool
+  ) async throws {
+    var offset: Int64 = 0
+    while true {
+      let chunk = try await read(
+        repositoryID: repositoryID, path: path, offset: offset, maxBytes: GitRemoteLimits.chunkBytes)
+      if chunk.isEmpty { return }
+      if try !body(chunk) { return }
+      offset += Int64(chunk.count)
+    }
+  }
 }
 
 public struct GitLocalRepositoryFiles: GitRepositoryFiles {
@@ -28,7 +48,10 @@ public struct GitLocalRepositoryFiles: GitRepositoryFiles {
   }
 
   public func stat(repositoryID: GitRepositoryID, path: String) async throws -> GitRepositoryFileInfo {
-    let url = try fileURL(repositoryID: repositoryID, path: path)
+    try info(of: try fileURL(repositoryID: repositoryID, path: path))
+  }
+
+  private func info(of url: URL) throws -> GitRepositoryFileInfo {
     do {
       let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .isDirectoryKey, .fileSizeKey])
       return GitRepositoryFileInfo(
@@ -44,13 +67,27 @@ public struct GitLocalRepositoryFiles: GitRepositoryFiles {
     repositoryID: GitRepositoryID, path: String, offset: Int64, maxBytes: Int
   ) async throws -> Data {
     guard offset >= 0, maxBytes > 0 else { throw GitRemoteTransportError.invalidRepository }
-    let url = try fileURL(repositoryID: repositoryID, path: path)
-    let info = try await stat(repositoryID: repositoryID, path: path)
-    guard info.kind == .regular else { throw GitRemoteTransportError.invalidRepository }
-    let handle = try FileHandle(forReadingFrom: url)
+    let handle = try openRegularFile(repositoryID: repositoryID, path: path)
     defer { try? handle.close() }
     try handle.seek(toOffset: UInt64(offset))
     return try handle.read(upToCount: min(maxBytes, GitRemoteLimits.chunkBytes)) ?? Data()
+  }
+
+  /// Resolves containment and the file kind once, then streams the file over one handle.
+  public func streamChunks(
+    repositoryID: GitRepositoryID, path: String, _ body: (Data) throws -> Bool
+  ) async throws {
+    let handle = try openRegularFile(repositoryID: repositoryID, path: path)
+    defer { try? handle.close() }
+    while let chunk = try handle.read(upToCount: GitRemoteLimits.chunkBytes), !chunk.isEmpty {
+      if try !body(chunk) { return }
+    }
+  }
+
+  private func openRegularFile(repositoryID: GitRepositoryID, path: String) throws -> FileHandle {
+    let url = try fileURL(repositoryID: repositoryID, path: path)
+    guard try info(of: url).kind == .regular else { throw GitRemoteTransportError.invalidRepository }
+    return try FileHandle(forReadingFrom: url)
   }
 
   public func markerExists(

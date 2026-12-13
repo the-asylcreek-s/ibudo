@@ -6,8 +6,9 @@ import Testing
 @Suite("GitCapturedDiffListingSwiftPMTests", .serialized)
 struct GitCapturedDiffListingSwiftPMTests {
   /// One `--raw --numstat -z` read pairs each file's status and paths with its counts.
+  /// A copy of an unchanged source is not paired: `--find-copies-harder` is off, so it lists as added.
   @Test
-  func listsRenamesCopiesBinariesTypechangesAndTabsFromOneRead() async throws {
+  func listsRenamesBinariesTypechangesAndTabsFromOneRead() async throws {
     let repo = try RefreshTemporaryGitRepository()
     defer { try? repo.remove() }
     try repo.write("tab\tname.txt", "a\nb\n")
@@ -38,8 +39,8 @@ struct GitCapturedDiffListingSwiftPMTests {
     #expect(Set(files.keys) == ["moved\tname.txt", "copy.txt", "blob.bin", "link"])
     #expect(files["moved\tname.txt"]?.status == .renamed)
     #expect(files["moved\tname.txt"]?.oldDisplayPath == "tab\tname.txt")
-    #expect(files["copy.txt"]?.status == .copied)
-    #expect(files["copy.txt"]?.oldDisplayPath == "source.txt")
+    #expect(files["copy.txt"]?.status == .added)
+    #expect(files["copy.txt"]?.oldDisplayPath == nil)
     #expect(files["blob.bin"]?.status == .modified)
     #expect(files["blob.bin"]?.stats == DiffStats(additions: 0, deletions: 0))
     #expect(files["link"]?.status == .typeChanged)

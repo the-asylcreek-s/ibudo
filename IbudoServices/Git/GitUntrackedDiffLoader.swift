@@ -31,16 +31,18 @@ public struct GitUntrackedDiffLoader: Sendable {
           reason: head?.contains(0) == true ? "binary" : "sidebar_preview_limit")
       }
       var data = Data()
-      while true {
+      var exceedsLimit = false
+      try await files.streamChunks(repositoryID: repositoryID, path: path.value) { chunk in
         guard !Task.isCancelled else { throw GitWorkingTreeDiffError.cancelled }
-        let chunk = try await files.read(
-          repositoryID: repositoryID, path: path.value, offset: Int64(data.count),
-          maxBytes: GitRemoteLimits.chunkBytes)
-        if chunk.isEmpty { break }
         if let byteLimit, data.count + chunk.count > byteLimit {
-          return fallback(fileID: fileID, path: path.value, reason: "sidebar_preview_limit")
+          exceedsLimit = true
+          return false
         }
         data.append(chunk)
+        return true
+      }
+      if exceedsLimit {
+        return fallback(fileID: fileID, path: path.value, reason: "sidebar_preview_limit")
       }
       return render(data: data, path: path.value, fileID: fileID, lineLimit: lineLimit)
     } catch is CancellationError {
@@ -69,17 +71,25 @@ public struct GitUntrackedDiffLoader: Sendable {
       var offset: Int64 = 0
       var additions = 0
       var lastByte: UInt8?
-      while true {
+      var exceedsLimit = false
+      var isBinary = false
+      try await files.streamChunks(repositoryID: repositoryID, path: path) { chunk in
         guard !Task.isCancelled else { throw GitWorkingTreeDiffError.cancelled }
-        let chunk = try await files.read(
-          repositoryID: repositoryID, path: path, offset: offset, maxBytes: GitRemoteLimits.chunkBytes)
-        if chunk.isEmpty { break }
-        if let byteLimit, offset + Int64(chunk.count) > byteLimit { return nil }
-        if chunk.contains(0) { return empty }
-        additions += chunk.filter { $0 == 10 }.count
+        if let byteLimit, offset + Int64(chunk.count) > byteLimit {
+          exceedsLimit = true
+          return false
+        }
+        if chunk.contains(0) {
+          isBinary = true
+          return false
+        }
+        for byte in chunk where byte == 10 { additions += 1 }
         offset += Int64(chunk.count)
         lastByte = chunk.last
+        return true
       }
+      if exceedsLimit { return nil }
+      if isBinary { return empty }
       if let lastByte, lastByte != 10 { additions += 1 }
       return DiffStats(additions: additions, deletions: 0)
     } catch is CancellationError {

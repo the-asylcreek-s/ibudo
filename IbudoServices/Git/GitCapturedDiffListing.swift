@@ -8,7 +8,7 @@ enum GitCapturedDiffListing {
   /// One read, so a working-tree comparison can't change between the statuses and the counts.
   static func arguments(base: String, target: String?) -> [String] {
     ["diff", "--no-ext-diff", "--no-textconv", "--raw", "--numstat", "-z", "--find-renames",
-     "--find-copies-harder", base] + (target.map { [$0] } ?? []) + ["--"]
+     base] + (target.map { [$0] } ?? []) + ["--"]
   }
 
   private struct Entry {
